@@ -46,6 +46,7 @@
 #include "render/iso_snapshot.h"
 #include "render/iso_png.h"
 #include "ui/preview_atlas.h"
+#include "ui/control_icons.h"
 #include "render/iso_save.h"
 
 #include "player/player.h"
@@ -1557,6 +1558,7 @@ struct Engine {
             // Шрифт HUD знает только латиницу до 95-го кода, поэтому
             // подписи короткие и заглавными.
             touch.setButtonLabel(id, input::buttonLabel(slot));
+            touch.setButtonIcon(id, (i16)ui::padIcon(slot));
             return id;
         };
 

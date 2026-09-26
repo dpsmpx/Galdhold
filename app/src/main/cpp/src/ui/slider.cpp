@@ -3,6 +3,7 @@
  * @brief Интерфейс: immediate-mode UI поверх Vulkan, HUD, меню.
  */
 #include "slider.h"
+#include "ui_theme.h"
 #include "../config/localization.h"
 #include "../core/log.h"
 #include <algorithm>
@@ -18,23 +19,31 @@ namespace {
 /// налезают друг на друга; иначе подпись сверху, значение снизу
 /// справа. Узкая колонка настроек укладывала «ИНВЕРСИЯ ПО X» поверх
 /// «ВЫКЛ».
+///
+/// Размеры — в dp и ступенях темы, а не в пикселях: подписи
+/// настроек писались ступенью 1.6 пикселя и на плотном экране
+/// выходили в 11 пикселей высотой в строке на 112.
 void labelAndValue(UiContext& ui, Rect r, const std::string& label,
                    const char* value, UiColor valueColor) {
-    const float pad = 12.f;
-    const float th = ui.textHeight(1.6f);
-    const float lw = label.empty() ? 0.f : ui.textWidth(label, 1.6f);
-    const float vw = ui.textWidth(value, 1.6f);
+    const float pad = ui.dp(theme::SPACE_M_DP);
+    const float body = ui.widgetTextScale();
+    const float lw = label.empty() ? 0.f : ui.textWidth(label, body);
+    const float vw = ui.textWidth(value, body);
     const bool stacked = lw + vw + pad * 3.f > r.w;
     if (stacked) {
-        // Подпись шире строки — на ступень мельче.
-        const float ls = lw + pad * 2.f > r.w ? 1.3f : 1.6f;
-        const float gapY = (r.h - th * 2.f) / 3.f;
+        // Две строки. Подпись шире строки — мельче, пока не влезет.
+        const float ls = ui.fitScale(label, r.w - pad * 2.f, body);
+        const float vs = ui.fitScale(value, r.w - pad * 2.f, body);
+        // И по высоте обе строки обязаны поместиться.
+        float lh = ui.textHeight(ls), vh = ui.textHeight(vs);
+        const float gapY = std::max(0.f, (r.h - lh - vh) / 3.f);
         if (!label.empty()) ui.text(label, r.x + pad, r.y + gapY, ls, COL_WHITE);
-        ui.text(value, r.x + r.w - vw - pad, r.y + gapY * 2.f + th, 1.6f, valueColor);
+        ui.text(value, r.x + r.w - ui.textWidth(value, vs) - pad,
+                r.y + gapY * 2.f + lh, vs, valueColor);
     } else {
-        const float y = r.y + (r.h - th) * 0.5f;
-        if (!label.empty()) ui.text(label, r.x + pad, y, 1.6f, COL_WHITE);
-        ui.text(value, r.x + r.w - vw - pad, y, 1.6f, valueColor);
+        const float y = r.y + (r.h - ui.textHeight(body)) * 0.5f;
+        if (!label.empty()) ui.text(label, r.x + pad, y, body, COL_WHITE);
+        ui.text(value, r.x + r.w - vw - pad, y, body, valueColor);
     }
 }
 } // namespace
@@ -57,31 +66,38 @@ bool sliderWidget(UiContext& ui,
     if (norm < 0.f) norm = 0.f;
     if (norm > 1.f) norm = 1.f;
 
-    // Подпись слева от дорожки — пока та остаётся дорожкой. Узкая
-    // колонка настроек оставляла ей двадцать точек, и подпись,
-    // бегунок и число ложились друг на друга. Тогда подпись и число
-    // встают строкой над дорожкой, а дорожка берёт всю ширину.
+    // Подпись с числом — строкой над дорожкой, дорожка — во всю
+    // ширину под ними. Раньше подпись стояла слева от дорожки, пока
+    // та оставалась дорожкой, а в узкой колонке вставала сверху: в
+    // одной колонке настроек выходили ползунки двух видов, и с
+    // крупными буквами «сверху» стало почти всегда — пусть будет
+    // всегда. Длиннее и дорожка: она больше не делит строку с
+    // подписью.
     char valBuf[32];
     if (step >= 1.f) std::snprintf(valBuf, sizeof(valBuf), "%d", (int)(*value + 0.5f));
     else             std::snprintf(valBuf, sizeof(valBuf), "%.2f", *value);
-    const float valW = ui.textWidth(valBuf, 1.4f);
+    const float valueScale = ui.widgetTextScale();
+    const float valW = ui.textWidth(valBuf, valueScale);
 
-    const float labelW = label.empty() ? 0.f : ui.textWidth(label, 1.6f);
-    const float gap = 12.f;
-    const float trackH = 12.f;
+    float labelScale = ui.widgetTextScale();
+    float labelW = label.empty() ? 0.f : ui.textWidth(label, labelScale);
+    const float gap = ui.dp(theme::SPACE_M_DP);
+    const float trackH = std::round(ui.dp(6.f));
     float trackX = r.x + labelW + (label.empty() ? 0.f : gap);
     float trackW = r.w - labelW - (label.empty() ? 0.f : gap) - valW - gap;
-    float trackY = r.y + (r.h - trackH) * 0.5f;
-    const bool stacked = !label.empty() && trackW < r.w * 0.40f;
-    // Подпись шире самой строки — на ступень мельче: иначе она уходит
-    // в соседнюю колонку.
-    const float labelScale = labelW > r.w ? 1.3f : 1.6f;
+    float trackY = std::round(r.y + (r.h - trackH) * 0.5f);
+    const bool stacked = !label.empty();
     if (stacked) {
+        // Подпись — во всю ширину колонки, число — в конце дорожки:
+        // так подписи достаётся вся строка, и длинная русская
+        // («МЁРТВАЯ ЗОНА ДЖОЙСТИКА») остаётся крупной. Шире строки —
+        // мельче, пока не влезет: иначе она уходит в соседнюю колонку.
+        labelScale = ui.fitScale(label, r.w, labelScale);
         trackX = r.x;
         trackW = r.w - valW - gap;
-        trackY = r.y + r.h - trackH - 12.f;
+        trackY = std::round(r.y + r.h - trackH - ui.dp(theme::SPACE_M_DP));
     }
-    if (trackW < 20.f) trackW = 20.f;
+    if (trackW < ui.dp(20.f)) trackW = ui.dp(20.f);
 
     // Касание ловит вся часть строки от начала дорожки до правого края
     // (при подписи сверху — вся строка): палец, уехавший на число за
@@ -117,33 +133,41 @@ bool sliderWidget(UiContext& ui,
     }
 
     // ---- Рендер ----
+    const float stroke = std::max(1.f, std::round(ui.dp(theme::STROKE_DP)));
     ui.rect(trackX, trackY, trackW, trackH, rgba(40, 40, 40, 255));
-    ui.rectOutline(trackX, trackY, trackW, trackH, 2.f, COL_BLACK);
+    ui.rectOutline(trackX, trackY, trackW, trackH, stroke, COL_BLACK);
 
     float fillW = trackW * norm;
     ui.rect(trackX, trackY, fillW, trackH, rgba(120, 180, 240, 255));
 
-    float thumbW = 22.f;
+    const float thumbW = std::round(ui.dp(10.f));
+    const float thumbOver = std::round(ui.dp(4.f));
     float thumbX = trackX + fillW - thumbW * 0.5f;
     if (thumbX < trackX - thumbW * 0.5f) thumbX = trackX - thumbW * 0.5f;
     if (thumbX > trackX + trackW - thumbW * 0.5f)
         thumbX = trackX + trackW - thumbW * 0.5f;
 
-    ui.rect(thumbX, trackY - 6.f, thumbW, trackH + 12.f,
+    ui.rect(thumbX, trackY - thumbOver, thumbW, trackH + thumbOver * 2.f,
             pressed ? rgba(255, 240, 160, 255) : rgba(220, 220, 220, 255));
-    ui.rectOutline(thumbX, trackY - 6.f, thumbW, trackH + 12.f, 2.f, COL_BLACK);
+    ui.rectOutline(thumbX, trackY - thumbOver, thumbW, trackH + thumbOver * 2.f,
+                   stroke, COL_BLACK);
 
     // Значение — справа: в строку с подписью, если та встала над
     // дорожкой, иначе в конце дорожки. Число считалось заново уже
     // ПОСЛЕ перетаскивания — берём то же, что показывает бегунок.
     if (step >= 1.f) std::snprintf(valBuf, sizeof(valBuf), "%d", (int)(*value + 0.5f));
     else             std::snprintf(valBuf, sizeof(valBuf), "%.2f", *value);
-    const float lineY = stacked ? r.y + 4.f
-                                : r.y + (r.h - ui.textHeight(labelScale)) * 0.5f;
+    // Над дорожкой строке — место от верха строки до бегунка.
+    const float aboveTrack = trackY - thumbOver - r.y;
+    const float lineY = stacked
+        ? r.y + std::max(0.f, (aboveTrack - ui.textHeight(labelScale)) * 0.5f)
+        : r.y + (r.h - ui.textHeight(labelScale)) * 0.5f;
     if (!label.empty()) ui.text(label, r.x, lineY, labelScale, COL_WHITE);
-    ui.text(valBuf, r.x + r.w - ui.textWidth(valBuf, 1.4f),
-            trackY + (trackH - ui.textHeight(1.4f)) * 0.5f,
-            1.4f, rgba(220, 220, 220, 255));
+    // Число — в конце дорожки, по её середине, но не ниже строки.
+    const float valueY = std::min(trackY + (trackH - ui.textHeight(valueScale)) * 0.5f,
+                                  r.y + r.h - ui.textHeight(valueScale));
+    ui.text(valBuf, r.x + r.w - ui.textWidth(valBuf, valueScale), valueY,
+            valueScale, rgba(220, 220, 220, 255));
 
     return changed;
 }
@@ -162,7 +186,8 @@ void toggleWidget(UiContext& ui,
     if (pressed) bg = rgba(180, 180, 180, 255);
 
     ui.rect(r.x, r.y, r.w, r.h, bg);
-    ui.rectOutline(r.x, r.y, r.w, r.h, 2.f, COL_BLACK);
+    ui.rectOutline(r.x, r.y, r.w, r.h,
+                   std::max(1.f, std::round(ui.dp(theme::STROKE_DP))), COL_BLACK);
 
     // Ключи On и Off в таблице строк были с самого начала и не
     // звались ни разу: тумблеры настроек писали «ON» и «OFF»
@@ -188,7 +213,8 @@ void cycleWidget(UiContext& ui,
 
     UiColor bg = pressed ? rgba(180, 180, 180, 255) : rgba(60, 60, 80, 220);
     ui.rect(r.x, r.y, r.w, r.h, bg);
-    ui.rectOutline(r.x, r.y, r.w, r.h, 2.f, COL_BLACK);
+    ui.rectOutline(r.x, r.y, r.w, r.h,
+                   std::max(1.f, std::round(ui.dp(theme::STROKE_DP))), COL_BLACK);
 
     labelAndValue(ui, r, label, options[cur], rgba(255, 240, 160, 255));
 }

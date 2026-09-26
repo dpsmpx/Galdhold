@@ -163,6 +163,10 @@ void TouchInput::setButtonLabel(u32 id, const char* text) {
     if (Button* b = findButton(id)) b->label = text;
 }
 
+void TouchInput::setButtonIcon(u32 id, i16 icon) {
+    if (Button* b = findButton(id)) b->icon = icon;
+}
+
 glm::vec2 TouchInput::buttonCenterPx(u32 id) const {
     const Button* b = findButton(id);
     return b ? buttonCenterPx(*b) : glm::vec2{0, 0};
