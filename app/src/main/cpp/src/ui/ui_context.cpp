@@ -76,6 +76,14 @@ bool UiContext::itemIcon(u16 itemId, float x, float y, float size, UiColor c) {
     return true;
 }
 
+void UiContext::atlasQuad(const float uv[4], float x, float y, float w, float h,
+                          UiColor c) {
+    if (!r_) return;
+    r_->pushQuad({ toNdcX(x, screenW_), toNdcY(y, screenH_) },
+                 { toNdcW(w, screenW_), toNdcH(h, screenH_) },
+                 uv[0], uv[1], uv[2], uv[3], c);
+}
+
 void UiContext::imageQuad(ImageSlot slot, float x, float y, float w, float h,
                           UiColor c, float u0, float v0, float u1, float v1) {
     if (!r_) return;

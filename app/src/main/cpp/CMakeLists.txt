@@ -155,6 +155,7 @@ add_library(native-lib SHARED
     src/player/player_rig.cpp
 
     # Интерфейс
+    src/ui/control_icons.cpp
     src/ui/drag_drop.cpp
     src/ui/preview_atlas.cpp
     src/ui/scroll.cpp

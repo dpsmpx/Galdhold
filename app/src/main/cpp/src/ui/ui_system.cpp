@@ -105,8 +105,14 @@ void UiSystem::rebuildLayout() {
     // доходила: до сих пор она двигала один джойстик. Левша
     // переключал тумблер, палка переезжала, а кнопки оставались на
     // месте.
+    //
+    // Тумблер называется «Джойстик слева» и по умолчанию включён: это
+    // ОБЫЧНАЯ раскладка, палка под левым пальцем, кнопки и столбец
+    // навигации справа. Зеркало — когда он выключен. Раньше сюда шло
+    // само значение, и по умолчанию экран был отражён: столбец и
+    // кнопки уезжали налево, туда же, где джойстик.
     layout_ = HudLayout((f32)screenW_, (f32)screenH_, m, SafeInsets{},
-                        cfg::settingsConst().joystickLeftHanded);
+                        !cfg::settingsConst().joystickLeftHanded);
 }
 
 bool UiSystem::routeTouch(i32 id, float px, float py, int phase) {
@@ -418,7 +424,7 @@ void UiSystem::drawHud(player::Player& player,
 {
     const auto& st = player.controller.state();
 
-    auto drawMenuButton = [&](Rect r, const char* label,
+    auto drawMenuButton = [&](Rect r, ControlIcon icon,
                               std::function<void()> onClick)
     {
         int idx = ui_.pushInteractiveRect(r, std::move(onClick));
@@ -427,10 +433,16 @@ void UiSystem::drawHud(player::Player& player,
                  hudTint(pressed ? theme::Accent : theme::Panel));
         ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
                         hudTint(pressed ? theme::AccentPressed : theme::Stroke));
-        const f32 tw = ui_.textWidth(label, theme::TEXT_BODY);
-        const f32 th = ui_.textHeight(theme::TEXT_BODY);
-        ui_.text(label, r.x + (r.w - tw) * 0.5f, r.y + (r.h - th) * 0.5f,
-                 theme::TEXT_BODY, pressed ? theme::Ink : theme::TextPrimary);
+        // Значок, а не слово: те же пиксельные значки, что на круглых
+        // кнопках, и так же в целом масштабе.
+        float uv[4];
+        controlIconUv(icon, uv);
+        const u32 k = pixelArtScale(std::min(r.w, r.h) * NAV_ICON_FRACTION,
+                                    CONTROL_ICON_PX);
+        const f32 is = (f32)(k * CONTROL_ICON_PX);
+        ui_.atlasQuad(uv, std::round(r.x + (r.w - is) * 0.5f),
+                      std::round(r.y + (r.h - is) * 0.5f), is, is,
+                      pressed ? rgba(40, 44, 54, 255) : hudTint(COL_WHITE));
     };
 
     // Кнопок было семь. При нормальном размере касания столбец из
@@ -444,12 +456,13 @@ void UiSystem::drawHud(player::Player& player,
     // решало, чья она, по порядку в списке. У меню своя кнопка
     // закрытия, навигация под ним не нужна.
     //
-    // Подпись паузы — словом: «|||» шрифт не рисует (в нём нет
-    // вертикальной черты), и кнопка паузы была пустым квадратом.
+    // Подписаны они значками (ui/control_icons.h): словом «МЕНЮ» и
+    // «СУМКА» они выбивались из круглых кнопок, у которых подписи
+    // тоже стали значками.
     if (!layout_.hudCompact()) {
-        drawMenuButton(layout_.navButton(0), cfg::tr("MENU"),
+        drawMenuButton(layout_.navButton(0), ControlIcon::Menu,
                        [this]() { openScreen(Screen::PauseMenu); });
-        drawMenuButton(layout_.navButton(1), cfg::tr("INV"),
+        drawMenuButton(layout_.navButton(1), ControlIcon::Bag,
                        [this]() { openInventory(); });
     }
 
@@ -514,17 +527,29 @@ void UiSystem::drawTouchControls() {
         const float     r = touch_->buttonRadiusPx(b.id);
         if (r <= 0.f) continue;
 
-        const UiColor fill = b.pressed ? rgba(230, 230, 230, alpha)
-                                       : rgba( 20,  20,  26, (u8)(alpha * 0.7f));
-        ui_.circle(c.x, c.y, r, fill);
-        ui_.ring(c.x, c.y, r - 3.f, r,
-                 b.pressed ? rgba(255, 235, 140, alpha)
-                           : rgba(210, 210, 220, alpha));
+        // Подложка — ступенчатый диск из атласа (ui/control_icons.h)
+        // ровно в зону касания; значок — посередине, в целое число
+        // пикселей экрана на пиксель рисунка: дробный шаг размазал бы
+        // ступени значка, а подложке с её крупными ступенями он не
+        // заметен.
+        float uv[4];
+        padDiscUv(b.pressed, uv);
+        const float d = std::round(r * 2.f);
+        const float x0 = std::round(c.x - d * 0.5f), y0 = std::round(c.y - d * 0.5f);
+        ui_.atlasQuad(uv, x0, y0, d, d, rgba(255, 255, 255, alpha));
 
-        if (b.label) {
-            const float tw = ui_.textWidth(b.label, 2.f);
-            const float th = ui_.textHeight(2.f);
-            ui_.text(b.label, c.x - tw * 0.5f, c.y - th * 0.5f, 2.f,
+        if (b.icon >= 0 && b.icon < (i16)CONTROL_ICON_COUNT) {
+            const u32 k = pixelArtScale(d * PAD_ICON_FRACTION, CONTROL_ICON_PX);
+            const float is = (float)(k * CONTROL_ICON_PX);
+            controlIconUv((ControlIcon)b.icon, uv);
+            // Нажатая кнопка светлая — значок на ней тёмный.
+            ui_.atlasQuad(uv, std::round(c.x - is * 0.5f), std::round(c.y - is * 0.5f),
+                          is, is, b.pressed ? rgba(40, 44, 54, alpha)
+                                            : rgba(255, 255, 255, alpha));
+        } else if (b.label) {
+            const float tw = ui_.textWidth(b.label, theme::TEXT_LABEL);
+            const float th = ui_.textHeight(theme::TEXT_LABEL);
+            ui_.text(b.label, c.x - tw * 0.5f, c.y - th * 0.5f, theme::TEXT_LABEL,
                      b.pressed ? COL_BLACK : rgba(235, 235, 245, alpha));
         }
     }

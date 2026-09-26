@@ -16,6 +16,9 @@
  */
 #include "ui/ui_system.h"
 #include "ui/ui_atlas.h"
+#include "ui/control_icons.h"
+#include "input/touch.h"
+#include "input/touch_layout.h"
 #include "render/iso_png.h"
 #include "player/player.h"
 #include "world/chunk_manager.h"
@@ -274,8 +277,10 @@ int main(int argc, char** argv) {
 
     // Через настоящую настройку, а не через флаг мимо неё: снимок
     // обязан показывать то, что увидит игрок, переключивший тумблер.
+    // `--mirror` — раскладка левши, то есть тумблер «Джойстик слева»
+    // ВЫКЛЮЧЕН; по умолчанию он включён.
     config::settings() = config::Settings{};
-    config::settings().joystickLeftHanded = o.mirror;
+    config::settings().joystickLeftHanded = !o.mirror;
 
     ui::UiSystem sys;
     sys.setDensityDpi(o.dpi);
@@ -443,6 +448,22 @@ int main(int argc, char** argv) {
                 hm->marks[i].weight = 0.2f + 0.8f * (f32)i / (f32)o.hurts;
             }
         }
+    }
+
+    // Круглые кнопки — те же, что заводит Engine::setupButtons: из
+    // общей раскладки и со своими значками. Без них снимок HUD
+    // показывал бы экран без управления.
+    input::TouchInput touch;
+    if (o.screen == ui::Screen::Hud) {
+        touch.setViewport(o.w, o.h);
+        touch.setJoystickLeftHanded(!o.mirror);
+        for (u32 slot = 0; slot < input::DEFAULT_BUTTON_COUNT; ++slot) {
+            const u32 id = touch.addButton(input::buttonCenterNdc(sys.layout(), slot),
+                                           input::buttonRadiusPx(sys.layout(), slot));
+            touch.setButtonLabel(id, input::buttonLabel(slot));
+            touch.setButtonIcon(id, (i16)ui::padIcon(slot));
+        }
+        sys.attachTouch(&touch);
     }
 
     sys.tickUi(1.f / 60.f);

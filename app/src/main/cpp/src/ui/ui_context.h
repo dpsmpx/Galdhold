@@ -44,6 +44,9 @@ public:
     /// Значок предмета из атласа — квадрат со стороной size.
     /// false — значка у предмета нет (номер пуст), ничего не нарисовано.
     bool itemIcon(u16 itemId, float x, float y, float size, UiColor c);
+    /// Прямоугольник, закрашенный куском атласа интерфейса:
+    /// значок кнопки, подложка. uv — [u0, v0, u1, v1].
+    void atlasQuad(const float uv[4], float x, float y, float w, float h, UiColor c);
     /// Есть ли что показывать в imageQuad.
     bool hasImage(ImageSlot slot) const;
     /// Картинка для imageQuad; владеет ею вызывающий.

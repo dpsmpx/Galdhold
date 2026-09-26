@@ -3,6 +3,7 @@
  * @brief Интерфейс: immediate-mode UI поверх Vulkan, HUD, меню.
  */
 #include "ui_atlas.h"
+#include "control_icons.h"
 #include "font_data.h"
 #include "../items/item_def.h"
 #include "../items/item_models.h"
@@ -101,6 +102,20 @@ UiAtlasData buildUiAtlas() {
         a.pixels[idx + 3] = 255;
         a.whiteU = (float(px) + 0.5f) / (float)a.width;
         a.whiteV = (float(py) + 0.5f) / (float)a.height;
+    }
+
+    // Значки и подложки кнопок управления — справа от шрифта, в той
+    // же полосе (ui/control_icons.h).
+    for (u32 i = 0; i < CONTROL_ICON_COUNT; ++i) {
+        const u32 x = CONTROL_ATLAS_X + i * CONTROL_ICON_PX;
+        drawControlIcon((ControlIcon)i,
+                        &a.pixels[((usize)CONTROL_ATLAS_Y * a.width + x) * 4],
+                        a.width * 4);
+    }
+    for (u32 k = 0; k < 2; ++k) {
+        const u32 x = CONTROL_ATLAS_X + k * PAD_DISC_PX;
+        drawPadDisc(k == 1, &a.pixels[((usize)PAD_DISC_ATLAS_Y * a.width + x) * 4],
+                    a.width * 4);
     }
 
     // Значки предметов: модель каждого предмета, отрисованная на

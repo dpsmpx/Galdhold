@@ -12,6 +12,7 @@
 #include "text_entry.h"
 #include "hud_layout.h"
 #include "preview_atlas.h"
+#include "control_icons.h"
 #include "../player/player.h"
 #include "../world/chunk_manager.h"
 #include "../save/save_slot.h"
@@ -914,6 +915,10 @@ private:
     static constexpr f32 MAIN_MENU_TITLE_SCALE = 6.f;
     static constexpr u8  MAIN_MENU_PANEL_ALPHA = 196;
     static constexpr f32 MAIN_MENU_FADE_DP     = 72.f;
+    /// Значок на круглой кнопке и на кнопке навигации — такая доля
+    /// её поперечника, не больше.
+    static constexpr f32 PAD_ICON_FRACTION = 0.62f;
+    static constexpr f32 NAV_ICON_FRACTION = 0.66f;
     /// Подложка блока задания: заметна как кнопка, но тише полос.
     static constexpr u8 QUEST_BLOCK_ALPHA = 128;
 
