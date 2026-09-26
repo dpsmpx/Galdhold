@@ -4,8 +4,10 @@
  */
 #include "ui_context.h"
 #include "ui_atlas.h"
+#include "ui_theme.h"
 #include "font_data.h"
 #include "../core/log.h"
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <functional>
@@ -107,11 +109,48 @@ void UiContext::rectOutline(float x, float y, float w, float h, float th, UiColo
     rect(x + w - th, y, th, h, c);
 }
 
+float UiContext::glyphPx(float scale) const {
+    const float g = std::floor(scale * textUnitPx_ + 0.5f);
+    return g < 1.f ? 1.f : g;
+}
+
+float UiContext::fitScale(const std::string& s, float maxW, float scale,
+                          float maxH) const {
+    float g = glyphPx(scale);
+    // Ширина линейна по пикселю шрифта: ширина при одном пикселе,
+    // умноженная на число пикселей.
+    const float unitW = textWidth(s, 1.f / textUnitPx_);
+    while (g > 1.f && (unitW * g > maxW || 7.f * g > maxH)) g -= 1.f;
+    // Ступень, которая даёт ровно g: середина отрезка округления,
+    // чтобы накопленная ошибка деления не уронила её на соседнюю.
+    return g == glyphPx(scale) ? scale : g / textUnitPx_;
+}
+
 void UiContext::text(const std::string& s, float x, float y, float scale, UiColor c) {
     if (textSink_) textSink_->push_back(s);
+    const float g = glyphPx(scale);
+    // Строка начинается с целого пикселя: иначе при ровном размере
+    // пикселя шрифта его граница ляжет между пикселями экрана, и
+    // столбцы глифа снова выйдут разной ширины.
+    x = std::round(x);
+    y = std::round(y);
+    if (runSink_) {
+        usize n = 0, lines = 1, longest = 0;
+        for (usize i = 0; i < s.size(); ) {
+            const u32 cp = utf8Next(s.data(), s.size(), i);
+            if (cp == (u32)'\n') { ++lines; longest = std::max(longest, n); n = 0; }
+            else ++n;
+        }
+        longest = std::max(longest, n);
+        // Ширина — до последнего закрашенного столбца: пустой
+        // межбуквенный столбец за последней буквой никуда не лезет.
+        const float w = longest ? ((float)longest * 6.f - 1.f) * g : 0.f;
+        runSink_->push_back({ s, x, y, w,
+                              (float)(lines - 1) * 9.f * g + 7.f * g });
+    }
     if (!r_) return;
     float cx = x;
-    const float cw = 6.f * scale;
+    const float cw = 6.f * g;
 
     // Строка читается ПО СИМВОЛАМ, а не по байтам.
     //
@@ -121,7 +160,7 @@ void UiContext::text(const std::string& s, float x, float y, float scale, UiColo
     for (usize i = 0; i < s.size(); ) {
         const u32 cp = utf8Next(s.data(), s.size(), i);
         if (cp == (u32)'\n') {
-            y += 9.f * scale;
+            y += 9.f * g;
             cx = x;
             continue;
         }
@@ -137,8 +176,8 @@ void UiContext::text(const std::string& s, float x, float y, float scale, UiColo
 
         float nx = toNdcX(cx, screenW_);
         float ny = toNdcY(y,  screenH_);
-        float nw = toNdcW(5.f * scale, screenW_);
-        float nh = toNdcH(7.f * scale, screenH_);
+        float nw = toNdcW(5.f * g, screenW_);
+        float nh = toNdcH(7.f * g, screenH_);
         r_->pushQuad({ nx, ny }, { nw, nh }, u0, v0, u1, v1, c);
         cx += cw;
     }
@@ -188,7 +227,7 @@ float UiContext::textWidth(const std::string& s, float scale) const {
     // двадцать байт, и по байтам центрирование уезжало вдвое.
     usize n = 0;
     for (usize i = 0; i < s.size(); ) { utf8Next(s.data(), s.size(), i); ++n; }
-    return (float)n * 6.f * scale;
+    return (float)n * 6.f * glyphPx(scale);
 }
 
 // Разбивка на строки по словам.
@@ -197,10 +236,10 @@ float UiContext::textWidth(const std::string& s, float scale) const {
 // и символы больше не одно и то же, и по байтам русская реплика
 // переносилась бы вдвое раньше, чем нужно.
 static std::vector<std::string> wrapLines(const std::string& s,
-                                          float maxWidth, float scale)
+                                          float maxWidth, float glyph)
 {
     std::vector<std::string> out;
-    const float cw = 6.f * scale;
+    const float cw = 6.f * glyph;
     const usize perLine = (cw > 0.f && maxWidth > cw)
                         ? (usize)(maxWidth / cw) : (usize)1;
 
@@ -242,8 +281,8 @@ float UiContext::textWrapped(const std::string& s, float x, float y,
                              float maxWidth, float scale, UiColor c)
 {
     if (textSink_) textSink_->push_back(s);
-    const auto lines = wrapLines(s, maxWidth, scale);
-    const float step = 9.f * scale;
+    const auto lines = wrapLines(s, maxWidth, glyphPx(scale));
+    const float step = lineStep(scale);
     for (usize i = 0; i < lines.size(); ++i)
         text(lines[i], x, y + (float)i * step, scale, c);
     return (float)lines.size() * step;
@@ -252,7 +291,7 @@ float UiContext::textWrapped(const std::string& s, float x, float y,
 float UiContext::wrappedHeight(const std::string& s, float maxWidth,
                                float scale) const
 {
-    return (float)wrapLines(s, maxWidth, scale).size() * 9.f * scale;
+    return (float)wrapLines(s, maxWidth, glyphPx(scale)).size() * lineStep(scale);
 }
 
 int UiContext::pushInteractiveRect(Rect r, std::function<void()> onTap) {
@@ -281,11 +320,15 @@ bool UiContext::button(const std::string& label, Rect r, int interactiveIdx,
 
     UiColor fill = pressed ? rgba(180,180,180,255) : bg;
     rect(r.x, r.y, r.w, r.h, fill);
-    rectOutline(r.x, r.y, r.w, r.h, 2.f, COL_BLACK);
+    rectOutline(r.x, r.y, r.w, r.h,
+                std::max(1.f, std::round(dp(theme::STROKE_DP))), COL_BLACK);
 
-    float tw = textWidth(label, 2.f);
-    float th = textHeight(2.f);
-    text(label, r.x + (r.w - tw) * 0.5f, r.y + (r.h - th) * 0.5f, 2.f, fg);
+    // Подпись — основным текстом; длинная ужимается до ширины кнопки
+    // за вычетом полей, а не вылезает за рамку.
+    const float s = fitScale(label, r.w - dp(theme::SPACE_M_DP) * 2.f, theme::TEXT_BODY);
+    float tw = textWidth(label, s);
+    float th = textHeight(s);
+    text(label, r.x + (r.w - tw) * 0.5f, r.y + (r.h - th) * 0.5f, s, fg);
 
     for (auto& t : pendingTaps_) {
         if (!t.done && r.contains(t.px, t.py)) {
@@ -299,6 +342,13 @@ bool UiContext::button(const std::string& label, Rect r, int interactiveIdx,
 bool UiContext::isInteractivePressed(int idx) const {
     if (idx < 0 || idx >= (int)interactives_.size()) return false;
     return interactives_[idx].pressed;
+}
+
+void UiContext::cancelPress() {
+    if (!capture_.active) return;
+    for (auto& it : interactives_)
+        if (sameRect(it.rect, capture_.rect)) { it.pressed = false; it.ownerTouch = -1; }
+    capture_ = Capture{};
 }
 
 bool UiContext::handleTouch(i32 id, float px, float py, int phase) {

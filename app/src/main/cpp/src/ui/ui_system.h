@@ -161,15 +161,31 @@ struct SettingsLayout {
     f32  colGap = 0.f;
     u32  perCol = 1;
     Rect resetAll{0.f, 0.f, 0.f, 0.f};
+    /// Где строки видны: панель без полей. Что не поместилось —
+    /// листается (UiSystem::settingsScroll).
+    Rect view{0.f, 0.f, 0.f, 0.f};
+    f32  scroll = 0.f;
 
     /// Строки укладываются по колонкам, а не одним столбцом: вкладка
-    /// «Управление» в один столбец не помещается на экран, а прокрутки
-    /// у настроек нет.
+    /// «Управление» в один столбец не помещается на экран. Колонка
+    /// при этом не уже SETTINGS_COL_MIN_DP: на 640x360 их выходило
+    /// шесть по 80 точек, и подписи ложились на ползунки соседей.
+    /// Что не влезло по высоте — листается.
     Rect row(u32 i) const {
         const u32 col = perCol ? (i / perCol) : 0u;
         const u32 r   = perCol ? (i % perCol) : i;
         return { panel.x + pad + (f32)col * (colW + colGap),
-                 panel.y + pad + (f32)r * (rowH + rowGap), colW, rowH };
+                 panel.y + pad + (f32)r * (rowH + rowGap) - scroll, colW, rowH };
+    }
+    /// Строка видна целиком. Графической обрезки нет, поэтому
+    /// строка, вышедшая за панель хоть краем, не рисуется вовсе.
+    bool shown(const Rect& r) const {
+        return r.y >= view.y - 0.5f && r.y + r.h <= view.y + view.h + 0.5f;
+    }
+    /// Высота содержимого вкладки из `rows` строк.
+    f32 contentHeight(u32 rows) const {
+        const u32 n = rows < perCol ? rows : perCol;
+        return n ? (f32)n * (rowH + rowGap) - rowGap : 0.f;
     }
 };
 
@@ -216,6 +232,13 @@ public:
     /// Куда складывать всё, что вышло на экран буквами.
     /// См. UiContext::setTextSink. В игре не зовётся.
     void setTextSink(std::vector<std::string>* sink) { ui_.setTextSink(sink); }
+    /// Где легла каждая строка и какие области нажимаются — для
+    /// проверки «текст не вылезает из своей кнопки». В игре не зовётся.
+    void setTextRunSink(std::vector<UiContext::TextRun>* sink) { ui_.setTextRunSink(sink); }
+    std::vector<Rect> interactiveRects() const { return ui_.interactiveRects(); }
+    /// Пикселей экрана на пиксель шрифта при ступени — как нарисует
+    /// этот кадр.
+    f32 glyphPx(f32 scale) const { return ui_.glyphPx(scale); }
 
     /// Насколько содержимое инвентаря выше отведённой ему области.
     /// Ноль — помещается целиком.
@@ -419,6 +442,14 @@ public:
     Rect settingsTabRect(u32 index) const;
     /// Ширина кнопки «сбросить всё».
     static constexpr f32 RESET_W_DP = 220.f;
+    /// Колонка настроек не уже этого: подпись, дорожка и число.
+    static constexpr f32 SETTINGS_COL_MIN_DP = 180.f;
+    f32 settingsScrollMax() const { return settingsScroll.maxOffset; }
+    f32 settingsScrollOffset() const { return settingsScroll.offset; }
+    void scrollSettingsTo(f32 o) {
+        settingsScroll.offset = o; settingsScroll.velocity = 0.f;
+        settingsScroll.clampOffset();
+    }
 
     /// Поле, которое сейчас набирают.
     TextEntry& activeField() {
@@ -941,6 +972,7 @@ private:
     /// ступеней, а помещается пять-шесть.
     Scroll enchantScroll;
     Scroll questScroll;
+    Scroll settingsScroll;
     Scroll tradeScroll;
     /// Сумка, экипировка и пояс не помещаются на узкий экран все
     /// сразу: 27 + 6 + 9 ячеек требуют около 320 точек при 232

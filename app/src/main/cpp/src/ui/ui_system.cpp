@@ -113,6 +113,10 @@ void UiSystem::rebuildLayout() {
     // кнопки уезжали налево, туда же, где джойстик.
     layout_ = HudLayout((f32)screenW_, (f32)screenH_, m, SafeInsets{},
                         !cfg::settingsConst().joystickLeftHanded);
+    // Буквы — по той же мерке, что раскладка: плотность, масштаб
+    // интерфейса игрока и ужатие под маленький экран.
+    ui_.setTextUnitPx(layout_.dp(theme::TEXT_DP_PER_UNIT));
+    ui_.setDpPx(layout_.dp(1.f));
 }
 
 bool UiSystem::routeTouch(i32 id, float px, float py, int phase) {
@@ -191,6 +195,7 @@ void UiSystem::tickUi(f32 dt) {
     skillScroll.tick(dt);
     pauseScroll.tick(dt);
     questScroll.tick(dt);
+    settingsScroll.tick(dt);
     tradeScroll.tick(dt);
     invScroll.tick(dt);
 
@@ -628,31 +633,37 @@ void UiSystem::drawXpBar(player::Player& player) {
     ui_.rect(r.x, r.y, r.w, r.h, hudTint(theme::XpBed));
     ui_.rect(r.x, r.y, r.w * prog->levelProgress(), r.h, hudTint(theme::Xp));
 
-    // Подписи под полосой — в её концах, но не под столбцом
-    // навигации: число опыта печаталось у самого правого края и
-    // ложилось на кнопку «меню». У левши столбец слева, и уступать
-    // ему приходится уровню.
-    f32 textL = r.x + layout_.dp(theme::SPACE_S_DP);
-    f32 textR = r.x + r.w - layout_.dp(theme::SPACE_S_DP);
-    if (!layout_.hudCompact()) {
-        const Rect nav = layout_.navButton(0);
-        const f32 gap = layout_.dp(theme::SPACE_S_DP);
-        if (nav.x > (f32)screenW_ * 0.5f) textR = std::min(textR, nav.x - gap);
-        else                              textL = std::max(textL, nav.x + nav.w + gap);
-    }
-
-    char buf[64];
-    std::snprintf(buf, sizeof(buf), cfg::tr("LV %u"), prog->level);
-    ui_.text(buf, textL, r.y + r.h + layout_.dp(theme::SPACE_XS_DP),
-             theme::TEXT_LABEL, theme::TextPrimary);
-
+    // Уровень и опыт — одной строкой под полосой, со стороны столбца
+    // навигации, перед ним. Раньше уровень стоял в левом конце, над
+    // полосами ресурсов, и места ему там было 12 dp: крупные буквы
+    // легли на рамку полос. Со стороны столбца между полосой опыта и
+    // кнопкой «меню» свободно. У левши столбец слева — строка тоже.
+    char lv[32];
+    std::snprintf(lv, sizeof(lv), cfg::tr("LV %u"), prog->level);
     char xpText[64];
     std::snprintf(xpText, sizeof(xpText), "%llu / %llu",
                   (unsigned long long)prog->xpWithinLevel(),
                   (unsigned long long)prog->xpForNextLevel());
-    const f32 tw = ui_.textWidth(xpText, theme::TEXT_CAPTION);
-    ui_.text(xpText, textR - tw, r.y + r.h + layout_.dp(theme::SPACE_XS_DP),
-             theme::TEXT_CAPTION, theme::TextSecondary);
+    const f32 gap = layout_.dp(theme::SPACE_S_DP);
+    const f32 sc  = theme::TEXT_LABEL;
+    const f32 lw  = ui_.textWidth(lv, sc);
+    const f32 xw  = ui_.textWidth(xpText, sc);
+    const f32 y   = r.y + r.h + layout_.dp(theme::SPACE_XS_DP);
+    // Под меню строки нет: там справа сверху кнопка закрытия, а
+    // слева — сжатый столбец HUD, и строке негде встать ни там, ни
+    // там. Уровень и опыт видны на самом экране игры.
+    if (layout_.hudCompact()) return;
+    const bool atLeft = layout_.mirrored();
+    f32 x;
+    if (atLeft) {
+        const Rect nav = layout_.navButton(0);
+        x = std::max(r.x + gap, nav.x + nav.w + gap);
+    } else {
+        const f32 right = std::min(r.x + r.w - gap, layout_.navButton(0).x - gap);
+        x = right - lw - gap - xw;
+    }
+    ui_.text(lv, x, y, sc, theme::TextPrimary);
+    ui_.text(xpText, x + lw + gap, y, sc, theme::TextSecondary);
 }
 
 void UiSystem::drawTargetBar() {
@@ -754,10 +765,16 @@ void UiSystem::drawHudResources(player::Player& player) {
         // восемь точек она не поместится, а цвет и длина говорят то
         // же самое. Читать «HP» игрок, открывший инвентарь, не
         // нанимался.
-        if (!compact)
-            ui_.text(T(bars[i].label), r.x + layout_.dp(theme::SPACE_XS_DP),
-                     r.y + (r.h - ui_.textHeight(theme::TEXT_CAPTION)) * 0.5f,
-                     theme::TEXT_CAPTION, theme::TextPrimary);
+        // Ступень — самая крупная, что встаёт в высоту полосы с
+        // пикселем воздуха сверху и снизу.
+        if (!compact) {
+            const char* bl = T(bars[i].label);
+            const f32 bs = ui_.fitScale(bl, r.w, theme::TEXT_LABEL,
+                                        r.h - layout_.dp(2.f));
+            ui_.text(bl, r.x + layout_.dp(theme::SPACE_XS_DP),
+                     r.y + (r.h - ui_.textHeight(bs)) * 0.5f,
+                     bs, theme::TextPrimary);
+        }
     }
 
     // ---- Воздух ----
@@ -773,9 +790,11 @@ void UiSystem::drawHudResources(player::Player& player) {
         ui_.rect(r.x, r.y, r.w, r.h, hudTint(theme::MpBed));
         ui_.rect(r.x, r.y, r.w * cachedAirPct, r.h,
                  hudTint(cachedAirPct < 0.25f ? theme::Danger : theme::Mp));
+        const f32 as = ui_.fitScale(T(StrKey::Hud_Air), r.w, theme::TEXT_LABEL,
+                                    r.h - layout_.dp(2.f));
         ui_.text(T(StrKey::Hud_Air), r.x + layout_.dp(theme::SPACE_XS_DP),
-                 r.y + (r.h - ui_.textHeight(theme::TEXT_CAPTION)) * 0.5f,
-                 theme::TEXT_CAPTION, theme::TextPrimary);
+                 r.y + (r.h - ui_.textHeight(as)) * 0.5f,
+                 as, theme::TextPrimary);
     }
 
     // Золото под меню не печатается: инвентарь и торговля показывают
@@ -829,9 +848,12 @@ void UiSystem::drawResonanceBar(player::Player& player) {
     // полоску высотой в восемь точек она не помещается и лезет
     // наружу, а делений Резонанса и так достаточно, чтобы прочитать
     // его одним взглядом.
-    if (!layout_.hudCompact())
+    if (!layout_.hudCompact()) {
+        const f32 rs = ui_.fitScale(T(StrKey::Hud_Resonance), bw, theme::TEXT_LABEL,
+                                    bh - layout_.dp(2.f));
         ui_.text(T(StrKey::Hud_Resonance), bx + layout_.dp(theme::SPACE_XS_DP),
-                 by + layout_.dp(1.f), theme::TEXT_CAPTION, hudTint(COL_WHITE));
+                 by + (bh - ui_.textHeight(rs)) * 0.5f, rs, hudTint(COL_WHITE));
+    }
 
     if (res.finisherReady) {
         const char* txt = T(StrKey::Hud_FinisherReady);
@@ -851,14 +873,22 @@ void UiSystem::drawStatusIcons(player::Player& player) {
         ui_.rect(r.x, r.y, r.w, r.h, hudTint(c));
         ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
                         hudTint(COL_BLACK));
-        const float tw = ui_.textWidth(label, theme::TEXT_CAPTION);
-        const float th = ui_.textHeight(theme::TEXT_CAPTION);
+        // Четыре буквы в квадрате 24 dp: подпись ужимается под него,
+        // иначе «FROST» с крупным шрифтом вылезает за рамку.
+        const f32 fs = ui_.fitScale(label, r.w - layout_.dp(2.f) * 2.f,
+                                    theme::TEXT_CAPTION);
+        const float tw = ui_.textWidth(label, fs);
+        const float th = ui_.textHeight(fs);
         ui_.text(label, r.x + (r.w - tw) * 0.5f, r.y + (r.h - th) * 0.5f,
-                 theme::TEXT_CAPTION, hudTint(COL_WHITE));
+                 fs, hudTint(COL_WHITE));
     };
 
     if (se.burnTime > 0.f)   icon(rgba(220, 100, 40, 220), cfg::tr("FIRE"));
-    if (se.slowTime > 0.f)   icon(rgba(80, 160, 240, 220), cfg::tr("FROST"));
+    // Подписи — не длиннее четырёх букв на обоих языках: на 640x360
+    // квадрат значка — 24 пикселя, и пять букв даже пикселем шрифта
+    // (29 пикселей) в него не входят. «FROST», «ОГОНЬ», «МОРОЗ» и
+    // «ОГЛУШ» вылезали за рамку.
+    if (se.slowTime > 0.f)   icon(rgba(80, 160, 240, 220), cfg::tr("COLD"));
     if (se.stunTime > 0.f)   icon(rgba(240, 220, 80, 220), cfg::tr("STUN"));
     if (se.poisonTime > 0.f) icon(rgba(120, 220, 80, 220), cfg::tr("POIS"));
 }
@@ -1098,9 +1128,10 @@ void UiSystem::drawMenuBackdrop(const char* title) {
              withAlpha(theme::Ink, theme::ALPHA_SCRIM));
     if (!title || !title[0]) return;
     const Rect t = layout_.menuTitle();
+    const f32 ts = ui_.fitScale(title, t.w, theme::TEXT_TITLE);
     ui_.text(title, t.x,
-             t.y + (t.h - ui_.textHeight(theme::TEXT_TITLE)) * 0.5f,
-             theme::TEXT_TITLE, theme::TextPrimary);
+             t.y + (t.h - ui_.textHeight(ts)) * 0.5f,
+             ts, theme::TextPrimary);
 }
 
 void UiSystem::drawPauseMenu(player::Player& player) {
@@ -1256,20 +1287,32 @@ void UiSystem::drawInventory(player::Player& player) {
                         layout_.dp(theme::STROKE_DP),
                         pressed ? theme::AccentPressed : theme::Stroke);
         const char* lbl = T(StrKey::Menu_Crafting);
-        const f32 lw = ui_.textWidth(lbl, theme::TEXT_BODY);
+        const f32 ls = ui_.fitScale(lbl, craft.w - layout_.dp(theme::SPACE_S_DP) * 2.f,
+                                    theme::TEXT_BODY);
+        const f32 lw = ui_.textWidth(lbl, ls);
         ui_.text(lbl, craft.x + (craft.w - lw) * 0.5f,
-                 craft.y + (craft.h - ui_.textHeight(theme::TEXT_BODY)) * 0.5f,
-                 theme::TEXT_BODY, pressed ? theme::Ink : theme::TextPrimary);
+                 craft.y + (craft.h - ui_.textHeight(ls)) * 0.5f,
+                 ls, pressed ? theme::Ink : theme::TextPrimary);
     }
 
     if (auto* wal = player.wallet()) {
         char gold[32];
         wal->format(gold, sizeof(gold));
-        const f32 tw = ui_.textWidth(gold, theme::TEXT_BODY);
-        // Золото — левее кнопки ремесла, в той же строке.
-        ui_.text(gold, craft.x - layout_.dp(theme::SPACE_M_DP) - tw,
-                 title.y + (title.h - ui_.textHeight(theme::TEXT_BODY)) * 0.5f,
-                 theme::TEXT_BODY, theme::Accent);
+        // Золото — левее кнопки ремесла, в той же строке, но не
+        // поверх заголовка: на узком экране между ними остаётся
+        // немного, и золото ужимается до этого места, а совсем не
+        // влезшее не рисуется — оно видно и на HUD.
+        const Rect mt = layout_.menuTitle();
+        const f32 gap = layout_.dp(theme::SPACE_M_DP);
+        const char* ttl = T(StrKey::Inv_Title);
+        const f32 titleEnd = mt.x + ui_.textWidth(ttl, ui_.fitScale(ttl, mt.w, theme::TEXT_TITLE));
+        const f32 room = craft.x - gap - (titleEnd + gap);
+        const f32 gs = ui_.fitScale(gold, room, theme::TEXT_BODY);
+        const f32 tw = ui_.textWidth(gold, gs);
+        if (tw <= room)
+            ui_.text(gold, craft.x - gap - tw,
+                     title.y + (title.h - ui_.textHeight(gs)) * 0.5f,
+                     gs, theme::Accent);
     }
 
     // Содержимое едет целиком: сумка, экипировка и пояс — один
@@ -1293,14 +1336,20 @@ void UiSystem::drawInventory(player::Player& player) {
                  items::INV_MAIN_SLOTS, view);
 
     // ---- Экипировка: броня и аксессуары ----
+    //
+    // Между сетками — место под подпись: её высота от плотности
+    // зависит, и зазор в 16 dp, в который она раньше помещалась,
+    // крупные буквы уже не вмещают — подпись легла бы на ячейки.
+    const f32 stripGap = ui_.textHeight(theme::TEXT_LABEL)
+                       + layout_.dp(theme::SPACE_S_DP) * 2.f;
     const Rect mb = main.bounds();
-    const Rect eqArea{ left.x, mb.y + mb.h + layout_.dp(theme::SPACE_L_DP),
+    const Rect eqArea{ left.x, mb.y + mb.h + stripGap,
                        left.w, layout_.dp(theme::TOUCH_REGULAR_DP) };
     // Подпись едет вместе со своей сеткой и пропадает вместе с ней:
     // надпись «EQUIPPED» над пустым местом сообщала бы о ячейках,
     // которых на экране нет.
     const auto stripLabel = [&](StrKey key, const Rect& area) {
-        const f32 ty = area.y - layout_.dp(theme::SPACE_M_DP)
+        const f32 ty = area.y - layout_.dp(theme::SPACE_S_DP)
                      - ui_.textHeight(theme::TEXT_LABEL);
         if (ty < view.y || ty > view.y + view.h) return;
         ui_.text(T(key), area.x, ty, theme::TEXT_LABEL, theme::TextSecondary);
@@ -1318,7 +1367,7 @@ void UiSystem::drawInventory(player::Player& player) {
     // пояса положить в пояс стало бы нечем. Проверка на это есть, и
     // она поймала попытку.
     const Rect eb = eq.bounds();
-    const Rect hbArea{ left.x, eb.y + eb.h + layout_.dp(theme::SPACE_L_DP),
+    const Rect hbArea{ left.x, eb.y + eb.h + stripGap,
                        left.w, layout_.dp(theme::TOUCH_REGULAR_DP) };
     stripLabel(StrKey::Inv_Hotbar, hbArea);
 
@@ -1512,7 +1561,13 @@ void UiSystem::feedScrollDrag(Scroll& sc, const Rect& area, bool blocked) {
     const i32 id = ui_.activePointerId();
     const f32 y  = ui_.pointerY();
 
-    if (sc.dragging) { sc.updateDrag(id, y); return; }
+    if (sc.dragging) {
+        sc.updateDrag(id, y);
+        // Палец поехал — это прокрутка, а не нажатие: строка, с
+        // которой начали листать, при отпускании не срабатывает.
+        if (std::fabs(y - sc.dragStartY) > layout_.dp(theme::SPACE_S_DP)) ui_.cancelPress();
+        return;
+    }
     if (blocked) return;
     if (sc.maxOffset <= 0.f) return;          // листать нечего
     if (!area.contains(ui_.pointerX(), y)) return;
@@ -1728,7 +1783,14 @@ SettingsLayout UiSystem::settingsLayout() const {
     // внизу под ней отнимала у строк целый ряд высоты — на 1280x720
     // в колонку помещалось две строки, и колонок выходило шесть,
     // по сто восемьдесят точек: подписи ложились на ползунки.
-    L.resetAll = layout_.titleAction(RESET_W_DP);
+    //
+    // Ширина — не меньше подписи: на 640x360 «RESET TO DEFAULTS» в
+    // 220 точках ужималась до пикселя шрифта, семи пикселей высотой.
+    // Больше половины строки заголовка titleAction всё равно не даст.
+    const f32 resetNeedDp =
+        (ui_.textWidth(T(StrKey::Settings_ResetAll), theme::TEXT_BODY)
+         + layout_.dp(theme::SPACE_M_DP) * 2.f) / layout_.dp(1.f);
+    L.resetAll = layout_.titleAction(std::max(RESET_W_DP, resetNeedDp));
     L.panel  = layout_.menuBelowTabs();
     L.rowH   = layout_.dp(theme::TOUCH_REGULAR_DP);
     L.rowGap = layout_.dp(theme::SPACE_S_DP);
@@ -1740,14 +1802,24 @@ SettingsLayout UiSystem::settingsLayout() const {
     // четыре настройки были недостижимы, прокрутки у настроек нет.
     // Колонок столько, сколько нужно, чтобы всё поместилось.
     const f32 availH = L.panel.h - L.pad * 2.f;
-    L.perCol = (u32)((availH + L.rowGap) / (L.rowH + L.rowGap));
+    const f32 innerW = L.panel.w - L.pad * 2.f;
+    const u32 fitRows = std::max(1u, (u32)((availH + L.rowGap) / (L.rowH + L.rowGap)));
 
     // Ширина колонки зависит от их числа, а оно — от вкладки; берём
     // худший случай, чтобы колонки не прыгали между вкладками.
-    const u32 maxRows  = settingsRowCount(SettingsTab::Input, true);
-    const u32 colCount = L.perCol ? ((maxRows + L.perCol - 1) / L.perCol) : 1;
-    L.colW = (L.panel.w - L.pad * 2.f - L.colGap * (f32)(colCount - 1))
-           / (f32)(colCount ? colCount : 1);
+    //
+    // Колонок столько, чтобы всё встало без прокрутки, — но не уже
+    // SETTINGS_COL_MIN_DP. Не хватило ширины — колонки длиннее
+    // панели, и они листаются.
+    const u32 maxRows   = settingsRowCount(SettingsTab::Input, true);
+    const f32 minColW   = layout_.dp(SETTINGS_COL_MIN_DP);
+    const u32 widthCols = std::max(1u, (u32)((innerW + L.colGap) / (minColW + L.colGap)));
+    const u32 needCols  = (maxRows + fitRows - 1) / fitRows;
+    const u32 colCount  = std::max(1u, std::min(needCols, widthCols));
+    L.perCol = (maxRows + colCount - 1) / colCount;
+    L.colW = (innerW - L.colGap * (f32)(colCount - 1)) / (f32)colCount;
+    L.view = { L.panel.x + L.pad, L.panel.y + L.pad, innerW, availH };
+    L.scroll = settingsScroll.offset;
 
     return L;
 }
@@ -1780,10 +1852,15 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                         layout_.dp(active ? theme::STROKE_SELECTED_DP
                                           : theme::STROKE_DP),
                         active ? theme::Accent : theme::Stroke);
-        const f32 tw = ui_.textWidth(tabNames[i], theme::TEXT_LABEL);
+        // Подпись вкладки — основным текстом: мелкие подписи
+        // настроек и были главной жалобой на читаемость. Узкая
+        // вкладка ужимает её, а не выпускает за рамку.
+        const f32 ts = ui_.fitScale(tabNames[i], r.w - layout_.dp(theme::SPACE_S_DP) * 2.f,
+                                    theme::TEXT_BODY);
+        const f32 tw = ui_.textWidth(tabNames[i], ts);
         ui_.text(tabNames[i], r.x + (r.w - tw) * 0.5f,
-                 r.y + (r.h - ui_.textHeight(theme::TEXT_LABEL)) * 0.5f,
-                 theme::TEXT_LABEL, pressed ? theme::Ink : theme::TextPrimary);
+                 r.y + (r.h - ui_.textHeight(ts)) * 0.5f,
+                 ts, pressed ? theme::Ink : theme::TextPrimary);
     }
 
     auto& s = cfg::settings();
@@ -1795,37 +1872,72 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
     ui_.rectOutline(panel.x, panel.y, panel.w, panel.h,
                     layout_.dp(theme::STROKE_DP), theme::Stroke);
 
+    // Одна ступень на все подписи настроек — самая крупная, при
+    // которой каждая встаёт в колонку. Каждая строка ужималась сама
+    // по себе, и в одной колонке соседствовали подписи двух размеров:
+    // «ЧУВСТВИТЕЛЬНОСТЬ КАМЕРЫ» мелко, «РАДИУС ДЖОЙСТИКА» крупно.
+    // Считается по подписям всех вкладок: при переключении вкладки
+    // размер не прыгает.
+    {
+        static constexpr StrKey LABELS[] = {
+            StrKey::Settings_CameraSens,   StrKey::Settings_InvertX,
+            StrKey::Settings_InvertY,      StrKey::Settings_JoystickLeft,
+            StrKey::Settings_JoystickRadius, StrKey::Settings_JoystickDeadzone,
+            StrKey::Settings_JoystickOpacity, StrKey::Settings_ButtonScale,
+            StrKey::Settings_ButtonOpacity, StrKey::Settings_ButtonLayout,
+            StrKey::Settings_UiScale,      StrKey::Settings_UiOpacity,
+            StrKey::Settings_ShowFps,      StrKey::Settings_ShowDebug,
+            StrKey::Settings_Master,       StrKey::Settings_Music,
+            StrKey::Settings_Sfx,          StrKey::Settings_Language,
+            StrKey::Settings_Autosave,     StrKey::Settings_AutosaveInterval,
+            StrKey::Settings_Logging,      StrKey::Settings_ViewDistance,
+            StrKey::Settings_UnlimitedFps,
+        };
+        const f32 labelW = L.colW - layout_.dp(theme::SPACE_M_DP) * 2.f;
+        f32 ls = theme::TEXT_BODY;
+        for (StrKey k : LABELS) ls = std::min(ls, ui_.fitScale(T(k), labelW, ls));
+        ui_.setWidgetTextScale(ls);
+    }
+
+    // Не поместившееся по высоте листается пальцем — кроме касаний
+    // ползунков: там палец тянет бегунок, а не список.
+    settingsScroll.setContentHeight(
+        L.contentHeight(settingsRowCount(settingsTab, buttonLayoutMode)), L.view.h);
+    std::vector<Rect> sliderRows;
+
+    // Строка видна — рисуется; нет — пропускается, но место за ней
+    // сохраняется: номер строки растёт в любом случае.
     u32 rowIdx = 0;
-    auto nextRow = [&L, &rowIdx]() -> Rect { return L.row(rowIdx++); };
+    auto nextRow = [&L, &rowIdx](Rect& out) -> bool {
+        out = L.row(rowIdx++);
+        return L.shown(out);
+    };
 
     switch (settingsTab) {
         case SettingsTab::Input: {
             // Sensitivity
-            {
-                Rect r = nextRow();
+            if (Rect r; nextRow(r)) {
+                sliderRows.push_back(r);
                 sliderWidget(ui_, r, &cfg::settings().cameraSensitivity,
                              0.1f, 5.0f, T(StrKey::Settings_CameraSens),
                              0.05f, [this](float){ notifySettingsChanged(); });
             }
             // Invert X
-            {
-                Rect r = nextRow();
+            if (Rect r; nextRow(r)) {
                 const int idx = ui_.pushInteractiveRect(r, [this]() {
                     cfg::settings().invertX = !cfg::settings().invertX; notifySettingsChanged();
                 });
                 toggleWidget(ui_, r, idx, &s.invertX, T(StrKey::Settings_InvertX));
             }
             // Invert Y
-            {
-                Rect r = nextRow();
+            if (Rect r; nextRow(r)) {
                 const int idx = ui_.pushInteractiveRect(r, [this]() {
                     cfg::settings().invertY = !cfg::settings().invertY; notifySettingsChanged();
                 });
                 toggleWidget(ui_, r, idx, &s.invertY, T(StrKey::Settings_InvertY));
             }
             // Joystick left
-            {
-                Rect r = nextRow();
+            if (Rect r; nextRow(r)) {
                 int idx = ui_.pushInteractiveRect(r, [this]() {
                     cfg::settings().joystickLeftHanded = !cfg::settings().joystickLeftHanded; notifySettingsChanged();
                 });
@@ -1833,43 +1945,42 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                              T(StrKey::Settings_JoystickLeft));
             }
             // Joystick radius
-            {
-                Rect r = nextRow();
+            if (Rect r; nextRow(r)) {
+                sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.joystickRadius,
                              80.f, 220.f, T(StrKey::Settings_JoystickRadius),
                              5.f, [this](float){ notifySettingsChanged(); });
             }
             // Deadzone
-            {
-                Rect r = nextRow();
+            if (Rect r; nextRow(r)) {
+                sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.joystickDeadzone,
                              0.05f, 0.40f, T(StrKey::Settings_JoystickDeadzone),
                              0.01f, [this](float){ notifySettingsChanged(); });
             }
             // Прозрачность джойстика
-            {
-                Rect r = nextRow();
+            if (Rect r; nextRow(r)) {
+                sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.joystickOpacity,
                              0.2f, 1.0f, T(StrKey::Settings_JoystickOpacity),
                              0.05f, [this](float){ notifySettingsChanged(); });
             }
             // Размер кнопок
-            {
-                Rect r = nextRow();
+            if (Rect r; nextRow(r)) {
+                sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.buttonScale,
                              0.6f, 1.6f, T(StrKey::Settings_ButtonScale),
                              0.05f, [this](float){ notifySettingsChanged(); });
             }
             // Прозрачность кнопок
-            {
-                Rect r = nextRow();
+            if (Rect r; nextRow(r)) {
+                sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.buttonOpacity,
                              0.2f, 1.0f, T(StrKey::Settings_ButtonOpacity),
                              0.05f, [this](float){ notifySettingsChanged(); });
             }
             // Режим перемещения кнопок (ТЗ 5.2)
-            {
-                Rect r = nextRow();
+            if (Rect r; nextRow(r)) {
                 const int idx = ui_.pushInteractiveRect(r, [this]() {
                     buttonLayoutMode = !buttonLayoutMode;
                 });
@@ -1877,13 +1988,20 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                              T(StrKey::Settings_ButtonLayout));
             }
             if (buttonLayoutMode) {
-                const Rect hint = nextRow();
-                ui_.text(T(StrKey::Settings_LayoutHint),
-                         hint.x, hint.y + (hint.h -
-                             ui_.textHeight(theme::TEXT_CAPTION)) * 0.5f,
-                         theme::TEXT_CAPTION, theme::TextSecondary);
+                if (Rect hint; nextRow(hint)) {
+                    // Подсказка длинная — переносится по словам и
+                    // ужимается, пока две строки не встанут в строку.
+                    const std::string h = T(StrKey::Settings_LayoutHint);
+                    f32 hs = theme::TEXT_BODY;
+                    while (ui_.glyphPx(hs) > 1.f &&
+                           ui_.wrappedHeight(h, hint.w, hs) > hint.h)
+                        hs = (ui_.glyphPx(hs) - 1.f) / ui_.textUnitPx();
+                    const f32 hh = ui_.wrappedHeight(h, hint.w, hs);
+                    ui_.textWrapped(h, hint.x, hint.y + (hint.h - hh) * 0.5f,
+                                    hint.w, hs, theme::TextSecondary);
+                }
 
-                Rect r = nextRow();
+                if (Rect r; nextRow(r)) {
                 int idx = ui_.pushInteractiveRect(r, [this]() {
                     for (u32 i = 0; i < cfg::Settings::BUTTON_SLOTS; ++i) {
                         cfg::settings().buttonOffsetX[i] = 0.f;
@@ -1893,36 +2011,35 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                 });
                 ui_.button(T(StrKey::Settings_ResetLayout), r, idx,
                            rgba(90, 90, 110, 255), COL_WHITE);
+                }
             }
             break;
         }
 
         case SettingsTab::Ui: {
-            {
-                Rect r = nextRow();
+            if (Rect r; nextRow(r)) {
                 // Пределы — те же, что у Metrics: ползунок шёл от 0.75
                 // до 1.5, а масштаб молча упирался в 0.85 и 1.30, и
                 // крайние четверти ползунка не делали ничего.
+                sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.uiScale, theme::USER_SCALE_MIN,
                              theme::USER_SCALE_MAX,
                              T(StrKey::Settings_UiScale), 0.05f,
                              [this](float){ notifySettingsChanged(); });
             }
-            {
-                Rect r = nextRow();
+            if (Rect r; nextRow(r)) {
+                sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.uiOpacity, 0.4f, 1.0f,
                              T(StrKey::Settings_UiOpacity), 0.05f,
                              [this](float){ notifySettingsChanged(); });
             }
-            {
-                Rect r = nextRow();
+            if (Rect r; nextRow(r)) {
                 int idx = ui_.pushInteractiveRect(r, [this]() {
                     cfg::settings().showFps = !cfg::settings().showFps; notifySettingsChanged();
                 });
                 toggleWidget(ui_, r, idx, &s.showFps, T(StrKey::Settings_ShowFps));
             }
-            {
-                Rect r = nextRow();
+            if (Rect r; nextRow(r)) {
                 int idx = ui_.pushInteractiveRect(r, [this]() {
                     cfg::settings().showDebugPos = !cfg::settings().showDebugPos; notifySettingsChanged();
                 });
@@ -1932,20 +2049,20 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
         }
 
         case SettingsTab::Audio: {
-            {
-                Rect r = nextRow();
+            if (Rect r; nextRow(r)) {
+                sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.masterVolume, 0.f, 1.f,
                              T(StrKey::Settings_Master), 0.05f,
                              [this](float){ notifySettingsChanged(); });
             }
-            {
-                Rect r = nextRow();
+            if (Rect r; nextRow(r)) {
+                sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.musicVolume, 0.f, 1.f,
                              T(StrKey::Settings_Music), 0.05f,
                              [this](float){ notifySettingsChanged(); });
             }
-            {
-                Rect r = nextRow();
+            if (Rect r; nextRow(r)) {
+                sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.sfxVolume, 0.f, 1.f,
                              T(StrKey::Settings_Sfx), 0.05f,
                              [this](float){ notifySettingsChanged(); });
@@ -1955,8 +2072,7 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
 
         case SettingsTab::Game: {
             // Language cycle
-            {
-                Rect r = nextRow();
+            if (Rect r; nextRow(r)) {
                 const char* opts[(u32)cfg::Language::Count] = {
                     cfg::languageName(cfg::Language::English),
                     cfg::languageName(cfg::Language::Russian),
@@ -1972,24 +2088,22 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                 cycleWidget(ui_, r, idx, T(StrKey::Settings_Language), opts,
                             (u32)cfg::Language::Count, &cur);
             }
-            {
-                Rect r = nextRow();
+            if (Rect r; nextRow(r)) {
                 int idx = ui_.pushInteractiveRect(r, [this]() {
                     cfg::settings().autosaveEnabled = !cfg::settings().autosaveEnabled; notifySettingsChanged();
                 });
                 toggleWidget(ui_, r, idx, &s.autosaveEnabled,
                              T(StrKey::Settings_Autosave));
             }
-            {
-                Rect r = nextRow();
+            if (Rect r; nextRow(r)) {
+                sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.autosaveInterval, 60.f, 900.f,
                              T(StrKey::Settings_AutosaveInterval), 30.f,
                              [this](float){ notifySettingsChanged(); });
             }
             // Журнал: выключается целиком, вместе с logcat. Отчёт о
             // падении пишется всё равно — см. core/crashlog.h.
-            {
-                Rect r = nextRow();
+            if (Rect r; nextRow(r)) {
                 int idx = ui_.pushInteractiveRect(r, [this]() {
                     cfg::settings().logEnabled = !cfg::settings().logEnabled;
                     notifySettingsChanged();
@@ -1999,8 +2113,7 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
             }
             // Изометрический снимок мира — не настройка, а действие,
             // поэтому кнопка, а не переключатель.
-            {
-                Rect r = nextRow();
+            if (Rect r; nextRow(r)) {
                 const int idx = ui_.pushInteractiveRect(r, [this]() {
                     openScreen(Screen::IsoSnapshot);
                     if (onIsoParamsChanged) onIsoParamsChanged();
@@ -2012,9 +2125,9 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
         }
 
         case SettingsTab::Render: {
-            {
-                Rect r = nextRow();
+            if (Rect r; nextRow(r)) {
                 f32 vd = (f32)s.viewDistance;
+                sliderRows.push_back(r);
                 sliderWidget(ui_, r, &vd, 4.f, 12.f,
                              T(StrKey::Settings_ViewDistance), 1.f,
                              [this](float v) {
@@ -2022,8 +2135,7 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                                  notifySettingsChanged();
                              });
             }
-            {
-                Rect r = nextRow();
+            if (Rect r; nextRow(r)) {
                 int idx = ui_.pushInteractiveRect(r, [this]() {
                     cfg::settings().unlimitedFps = !cfg::settings().unlimitedFps; notifySettingsChanged();
                 });
@@ -2051,6 +2163,21 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
         });
         ui_.button(T(StrKey::Settings_ResetAll), r, idx,
                    theme::Danger, theme::TextPrimary);
+    }
+    ui_.setWidgetTextScale(theme::TEXT_BODY);
+
+    bool onSlider = false;
+    if (ui_.hasActivePointer())
+        for (const Rect& r : sliderRows)
+            if (r.contains(ui_.pointerX(), ui_.pointerY())) onSlider = true;
+    feedScrollDrag(settingsScroll, L.view, onSlider);
+    // Полоса прокрутки: видно, что вниз есть ещё.
+    if (settingsScroll.maxOffset > 0.f) {
+        const f32 bw = layout_.dp(theme::SPACE_XS_DP);
+        const f32 content = L.view.h + settingsScroll.maxOffset;
+        const f32 bh = std::max(layout_.dp(theme::SPACE_L_DP), L.view.h * L.view.h / content);
+        const f32 by = L.view.y + (L.view.h - bh) * (settingsScroll.offset / settingsScroll.maxOffset);
+        ui_.rect(panel.x + panel.w - bw * 2.f, by, bw, bh, theme::Stroke);
     }
 }
 
@@ -2572,7 +2699,7 @@ void UiSystem::drawQuestDetails(player::Player& player) {
     const std::string desc = quests::questDescription(*q);
     if (!desc.empty()) {
         y += ui_.textWrapped(desc, d.x + pad, y, tw,
-                             theme::TEXT_CAPTION, theme::TextSecondary);
+                             theme::TEXT_LABEL, theme::TextSecondary);
         y += layout_.dp(theme::SPACE_L_DP);
     }
 
@@ -2599,14 +2726,14 @@ void UiSystem::drawQuestDetails(player::Player& player) {
     if (q->rewards.xp) {
         std::snprintf(rew, sizeof(rew), "%s +%llu", T(StrKey::Hud_Xp),
                       (unsigned long long)q->rewards.xp);
-        ui_.text(rew, d.x + pad, y, theme::TEXT_CAPTION, theme::Xp);
-        y += ui_.textHeight(theme::TEXT_CAPTION) + layout_.dp(theme::SPACE_XS_DP);
+        ui_.text(rew, d.x + pad, y, theme::TEXT_LABEL, theme::Xp);
+        y += ui_.textHeight(theme::TEXT_LABEL) + layout_.dp(theme::SPACE_XS_DP);
     }
     if (q->rewards.gold) {
         std::snprintf(rew, sizeof(rew), "%s +%u", T(StrKey::Hud_Gold),
                       (unsigned)q->rewards.gold);
-        ui_.text(rew, d.x + pad, y, theme::TEXT_CAPTION, theme::Accent);
-        y += ui_.textHeight(theme::TEXT_CAPTION) + layout_.dp(theme::SPACE_XS_DP);
+        ui_.text(rew, d.x + pad, y, theme::TEXT_LABEL, theme::Accent);
+        y += ui_.textHeight(theme::TEXT_LABEL) + layout_.dp(theme::SPACE_XS_DP);
     }
     if (q->rewards.itemCount) {
         // «x3» без названия — не обещание, а загадка. Номер здесь
@@ -2617,7 +2744,7 @@ void UiSystem::drawQuestDetails(player::Player& player) {
             std::snprintf(rew, sizeof(rew), "%s x%u",
                           items::items().name(itemId),
                           (unsigned)q->rewards.itemCount);
-            ui_.text(rew, d.x + pad, y, theme::TEXT_CAPTION, theme::TextSecondary);
+            ui_.text(rew, d.x + pad, y, theme::TEXT_LABEL, theme::TextSecondary);
         }
     }
 }
@@ -2763,7 +2890,7 @@ void UiSystem::drawQuestTracker(player::Player& player) {
     Rect hit = r;
     if (title.empty()) {
         const char* lbl = T(StrKey::Menu_Quests);
-        hit.w = std::min(r.w, std::max(ui_.textWidth(lbl, theme::TEXT_CAPTION) + pad * 2.f,
+        hit.w = std::min(r.w, std::max(ui_.textWidth(lbl, theme::TEXT_LABEL) + pad * 2.f,
                                        layout_.dp(theme::TOUCH_REGULAR_DP) * 1.5f));
     }
 
@@ -2782,24 +2909,33 @@ void UiSystem::drawQuestTracker(player::Player& player) {
 
     const f32 tx = hit.x + pad;
     if (title.empty()) {
+        const f32 es = ui_.fitScale(T(StrKey::Menu_Quests), hit.w - pad * 2.f,
+                                    theme::TEXT_LABEL, hit.h - pad * 2.f);
         ui_.text(T(StrKey::Menu_Quests), tx,
-                 hit.y + (hit.h - ui_.textHeight(theme::TEXT_CAPTION)) * 0.5f,
-                 theme::TEXT_CAPTION,
+                 hit.y + (hit.h - ui_.textHeight(es)) * 0.5f, es,
                  hudTint(pressed ? theme::Ink : theme::TextSecondary));
         return;
     }
 
-    const f32 lineH = ui_.textHeight(theme::TEXT_CAPTION);
-    const f32 ty = hit.y + (hit.h - lineH * 2.f - layout_.dp(theme::SPACE_XS_DP)) * 0.5f;
-    ui_.text(title, tx, ty, theme::TEXT_CAPTION,
+    // Две строки — название и счёт — самой крупной ступенью до
+    // подписи, что встаёт в блок: блок в 40 dp высотой носил две
+    // строки по 5 dp, а читать его приходится на ходу. Длинное
+    // название ужимается, а не вылезает из блока, и в крайнем случае
+    // сокращается.
+    const f32 lineGap = layout_.dp(theme::SPACE_XS_DP);
+    const f32 textW = hit.x + hit.w - pad - tx;
+    const f32 lineMaxH = (hit.h - lineGap - pad) * 0.5f;
+    const f32 ts = ui_.fitScale(title, textW, theme::TEXT_LABEL, lineMaxH);
+    const f32 lineH = ui_.textHeight(ts);
+    const f32 ty = hit.y + (hit.h - lineH * 2.f - lineGap) * 0.5f;
+    ui_.text(fitText(title, textW, ts), tx, ty, ts,
              hudTint(pressed ? theme::Ink
                              : (q->isComplete() ? theme::Success : theme::TextPrimary)));
 
     char prog[48];
     std::snprintf(prog, sizeof(prog), "%d / %d",
                   (int)q->progress, (int)q->tmpl.requiredCount);
-    ui_.text(prog, tx, ty + lineH + layout_.dp(theme::SPACE_XS_DP),
-             theme::TEXT_CAPTION,
+    ui_.text(prog, tx, ty + lineH + lineGap, ts,
              hudTint(pressed ? theme::Ink : theme::TextSecondary));
 }
 
@@ -3220,9 +3356,12 @@ void UiSystem::drawWorldsScreen() {
         ui_.rect(r.x, r.y, r.w, r.h, pressed ? st.fillPressed : st.fill);
         ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
                         st.stroke);
-        const f32 tw = ui_.textWidth(label, size);
+        // Подпись — не крупнее, чем встаёт в кнопку с полями.
+        const f32 fs = ui_.fitScale(label, r.w - layout_.dp(theme::SPACE_S_DP) * 2.f,
+                                    size, r.h - layout_.dp(theme::SPACE_XS_DP) * 2.f);
+        const f32 tw = ui_.textWidth(label, fs);
         ui_.text(label, r.x + (r.w - tw) * 0.5f,
-                 r.y + (r.h - ui_.textHeight(size)) * 0.5f, size,
+                 r.y + (r.h - ui_.textHeight(fs)) * 0.5f, fs,
                  pressed || &st == &BTN_PRIMARY ? theme::Ink : theme::TextPrimary);
     };
 
@@ -3238,8 +3377,17 @@ void UiSystem::drawWorldsScreen() {
     const u32 S = save::SaveSlotManager::NUM_SLOTS;
 
     const f32 pad = layout_.dp(theme::SPACE_S_DP);
-    const f32 small = theme::TEXT_CAPTION;
     const f32 lineGap = layout_.dp(theme::SPACE_XS_DP);
+    // Строки карточки — подписью, если название и три строки под ним
+    // встают над кнопками; на тесном экране — ступенью мельче.
+    f32 small = theme::TEXT_LABEL;
+    {
+        const Rect c0 = layout_.menuCell(0, 0, COLS, P);
+        const f32 room = c0.h - pad * 3.f - layout_.dp(theme::TOUCH_MIN_DP) * 0.7f;
+        const f32 need = ui_.textHeight(theme::TEXT_LABEL)
+                       + (ui_.textHeight(small) + lineGap) * 3.f;
+        if (need > room) small = theme::TEXT_CAPTION;
+    }
 
     for (u32 p = 0; p < P; ++p) {
         for (u32 s = 0; s < S; ++s) {
@@ -3301,7 +3449,7 @@ void UiSystem::drawWorldsScreen() {
                          theme::TextDisabled);
                 // В пустой мир можно ПРИНЕСТИ файл — это единственное,
                 // что с пустой ячейкой вообще можно сделать.
-                textButton(bRight, T(StrKey::World_Import), BTN_NORMAL, small,
+                textButton(bRight, T(StrKey::World_Import), BTN_NORMAL, theme::TEXT_BODY,
                            [this, p, s]() {
                                if (onImportRequested) onImportRequested(p, s);
                            });
@@ -3328,13 +3476,13 @@ void UiSystem::drawWorldsScreen() {
             if (current && ty + ui_.textHeight(small) <= bLeft.y)
                 ui_.text(T(StrKey::World_Current), tx, ty, small, theme::Accent);
 
-            textButton(bLeft, T(StrKey::World_Export), BTN_NORMAL, small,
+            textButton(bLeft, T(StrKey::World_Export), BTN_NORMAL, theme::TEXT_BODY,
                        [this, p, s]() {
                            if (onExportRequested) onExportRequested(p, s);
                        });
             // Удаление спрашивает: мир, которого не вернуть, не
             // удаляют одним касанием по тесной кнопке.
-            textButton(bRight, T(StrKey::Delete), BTN_DANGER, small,
+            textButton(bRight, T(StrKey::Delete), BTN_DANGER, theme::TEXT_BODY,
                        [this, p, s]() {
                            askConfirm(T(StrKey::World_DeleteAsk),
                                       T(StrKey::Delete), [this, p, s]() {
@@ -4359,11 +4507,14 @@ void UiSystem::drawCloseButton(std::function<void()> onClose) {
     ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
                     pressed ? theme::Danger : theme::Stroke);
 
-    const f32 tw = ui_.textWidth("X", theme::TEXT_BODY);
+    // Крест — ступенью заголовка и основным цветом: мелкий серый «X»
+    // в углу искали глазами. Ширина — по закрашенным столбцам, без
+    // пустого межбуквенного за буквой, иначе крест не по центру.
+    const f32 xs = theme::TEXT_TITLE;
+    const f32 tw = ui_.textWidth("X", xs) - ui_.glyphPx(xs);
     ui_.text("X", r.x + (r.w - tw) * 0.5f,
-             r.y + (r.h - ui_.textHeight(theme::TEXT_BODY)) * 0.5f,
-             theme::TEXT_BODY,
-             pressed ? theme::TextPrimary : theme::TextSecondary);
+             r.y + (r.h - ui_.textHeight(xs)) * 0.5f,
+             xs, theme::TextPrimary);
 }
 
 // ============================================================

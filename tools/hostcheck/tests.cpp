@@ -9840,60 +9840,144 @@ void testRussianTextIsActuallyDrawn() {
 void testSettingsFitAndDoSomething() {
     group("настройки: помещаются и работают");
 
-    // ---- 1. Двенадцать строк влезают на любой экран ----
-    struct Size { f32 w, h; i32 dpi; const char* name; };
+    // ---- 1. Двенадцать строк достижимы на любом экране ----
+    //
+    // Раньше колонок заводилось столько, чтобы всё встало без
+    // прокрутки, — и на 640x360 их выходило шесть по 80 точек:
+    // подписи ложились на ползунки соседей. Теперь колонка не уже
+    // SETTINGS_COL_MIN_DP, а что не встало по высоте — листается.
+    // Спрашивается настоящая раскладка экрана, а не её пересказ.
+    struct Size { i32 w, h; i32 dpi; const char* name; };
     const Size sizes[] = {
-        { 2306.f, 1080.f, 400, "2306x1080" },
-        { 1280.f,  720.f, 320, "1280x720"  },
-        {  960.f,  540.f, 240, "960x540"   },
-        { 2560.f, 1600.f, 280, "2560x1600" },
+        { 2306, 1080, 400, "2306x1080" },
+        { 1280,  720, 320, "1280x720"  },
+        {  960,  540, 240, "960x540"   },
+        { 2560, 1600, 280, "2560x1600" },
+        {  640,  360, 240, "640x360"   },
     };
     const u32 MAX_ROWS = 12;   // столько во вкладке «Управление»
 
     int problems = 0;
-    for (const auto& sz : sizes) {
-        const ui::HudLayout L(sz.w, sz.h,
-                              ui::theme::Metrics::fromDensityDpi(sz.dpi),
-                              ui::SafeInsets{});
-        const ui::Rect panel = L.menuArea();
-        const f32 rowH = L.dp(ui::theme::TOUCH_REGULAR_DP);
-        const f32 gap  = L.dp(ui::theme::SPACE_S_DP);
-        const f32 pad  = L.dp(ui::theme::PANEL_PAD_DP);
-
-        const f32 availH = panel.h - pad * 2.f;
-        const u32 perCol = (u32)((availH + gap) / (rowH + gap));
-        if (perCol == 0) {
-            ++problems;
-            char msg[128];
-            std::snprintf(msg, sizeof(msg), "%s: в панель не влезает ни одна строка",
-                          sz.name);
-            check(false, msg);
-            continue;
+    {
+        world::blocks();
+        items::items();
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+        world::ChunkManager wd(0x5150Bull, 1);
+        const config::Settings savedCfg = config::settingsConst();
+        config::settings() = config::Settings{};
+        for (const auto& sz : sizes) {
+            ui::UiSystem sys;
+            sys.setDensityDpi(sz.dpi);
+            sys.setScreenSize(sz.w, sz.h);
+            sys.screen = ui::Screen::Settings;
+            sys.settingsTab = ui::SettingsTab::Input;
+            sys.buttonLayoutMode = true;     // все двенадцать строк
+            sys.tickUi(1.f / 60.f);
+            sys.buildFrame(pl, wd, 60.f);
+            const ui::SettingsLayout L = sys.settingsLayout();
+            char msg[200];
+            if (L.perCol == 0 || L.view.h < L.rowH) {
+                ++problems;
+                std::snprintf(msg, sizeof(msg), "%s: в панель не влезает ни одна строка",
+                              sz.name);
+                check(false, msg);
+                continue;
+            }
+            // Нижняя строка достаётся прокруткой: её низ — не дальше
+            // низа видимой области плюс весь ход прокрутки.
+            f32 deepest = 0.f;
+            for (u32 i = 0; i < MAX_ROWS; ++i) {
+                const ui::Rect r = L.row(i);
+                if (r.x + r.w > L.view.x + L.view.w + 0.5f) {
+                    ++problems;
+                    std::snprintf(msg, sizeof(msg), "%s: строка %u правее панели", sz.name, i);
+                    check(false, msg);
+                }
+                deepest = std::max(deepest, r.y + r.h);
+            }
+            const f32 need = deepest - (L.view.y + L.view.h);
+            if (need > sys.settingsScrollMax() + 0.5f) {
+                ++problems;
+                std::snprintf(msg, sizeof(msg),
+                              "%s: нижней строке нужно %.0f прокрутки, есть %.0f",
+                              sz.name, (double)need, (double)sys.settingsScrollMax());
+                check(false, msg);
+            }
+            const bool oneCol = L.perCol >= MAX_ROWS;
+            if (!oneCol && L.colW + 0.5f < sys.layout().dp(ui::UiSystem::SETTINGS_COL_MIN_DP)) {
+                ++problems;
+                std::snprintf(msg, sizeof(msg), "%s: колонка %.0f уже %.0f dp", sz.name,
+                              (double)L.colW, (double)ui::UiSystem::SETTINGS_COL_MIN_DP);
+                check(false, msg);
+            }
+            // И строка остаётся нажимаемой.
+            if (L.rowH + 0.01f < sys.layout().dp(ui::theme::TOUCH_MIN_DP)) {
+                ++problems;
+                check(false, "строка настроек мельче 48 dp");
+            }
+            // Прокрученная до конца, последняя строка видна целиком.
+            sys.scrollSettingsTo(1e9f);
+            sys.tickUi(1.f / 60.f);
+            sys.buildFrame(pl, wd, 60.f);
+            const ui::SettingsLayout E = sys.settingsLayout();
+            if (!E.shown(E.row(MAX_ROWS - 1)) && E.perCol > 0) {
+                // Последняя по номеру может стоять выше в своей
+                // колонке, но нижняя строка первой колонки — самая
+                // низкая, и она обязана показаться.
+                if (!E.shown(E.row(E.perCol - 1))) {
+                    ++problems;
+                    std::snprintf(msg, sizeof(msg),
+                                  "%s: прокрутка до конца не показывает нижний ряд", sz.name);
+                    check(false, msg);
+                }
+            }
         }
-        const u32 cols = (MAX_ROWS + perCol - 1) / perCol;
-        const f32 colGap = L.dp(ui::theme::SPACE_L_DP);
-        const f32 colW = (panel.w - pad * 2.f - colGap * (f32)(cols - 1)) / (f32)cols;
-
-        // Последняя строка последней колонки не должна выйти за панель.
-        const u32 lastCol = (MAX_ROWS - 1) / perCol;
-        const u32 lastRow = (MAX_ROWS - 1) % perCol;
-        const f32 x = panel.x + pad + (f32)lastCol * (colW + colGap);
-        const f32 y = panel.y + pad + (f32)lastRow * (rowH + gap);
-        if (y + rowH > panel.y + panel.h + 0.5f ||
-            x + colW > panel.x + panel.w + 0.5f) {
-            ++problems;
-            char msg[176];
-            std::snprintf(msg, sizeof(msg),
-                          "%s: двенадцатая настройка за панелью", sz.name);
-            check(false, msg);
-        }
-        // И строка остаётся нажимаемой.
-        if (rowH + 0.01f < L.dp(ui::theme::TOUCH_MIN_DP)) {
-            ++problems;
-            check(false, "строка настроек мельче 48 dp");
-        }
+        config::settings() = savedCfg;
     }
     check(problems == 0, "все двенадцать настроек достижимы на всех экранах");
+
+    // ---- 1б. Палец листает, а не переключает ----
+    //
+    // На маленьком экране настройки листаются, и начать листать
+    // приходится с какой-нибудь строки. Тумблер, с которого начали,
+    // при отпускании не переключается: прокрутка отменяет нажатие.
+    {
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+        world::ChunkManager wd(0x5150Bull, 1);
+        const config::Settings savedCfg = config::settingsConst();
+        config::settings() = config::Settings{};
+        ui::UiSystem sys;
+        sys.setDensityDpi(240);
+        sys.setScreenSize(640, 360);
+        sys.screen = ui::Screen::Settings;
+        sys.settingsTab = ui::SettingsTab::Input;
+        auto frame = [&]() { sys.tickUi(1.f / 60.f); sys.buildFrame(pl, wd, 60.f); };
+        frame();
+        const ui::SettingsLayout L = sys.settingsLayout();
+        const ui::Rect r = L.row(1);                       // инверсия X
+        check(L.shown(r) && sys.settingsScrollMax() > 0.f,
+              "640x360: тумблер виден, и настройкам есть куда листать");
+        const bool before = config::settings().invertX;
+        const f32 cx = r.x + r.w * 0.5f, cy = r.y + r.h * 0.5f;
+        // Протягиваем меньше половины строки: палец остаётся над
+        // тумблером, и без отмены нажатия отпускание его бы
+        // переключило.
+        const f32 up = std::min(sys.settingsScrollMax(), r.h * 0.3f);
+        sys.routeTouch(1, cx, cy, 0);        frame();
+        sys.routeTouch(1, cx, cy - up, 2);   frame();
+        sys.routeTouch(1, cx, cy - up, 1);   frame();
+        char m[160];
+        std::snprintf(m, sizeof(m), "протянули на %.0f — список уехал на %.0f",
+                      (double)up, (double)sys.settingsScrollOffset());
+        check(sys.settingsScrollOffset() > up * 0.5f && r.contains(cx, cy - up), m);
+        check(config::settings().invertX == before,
+              "а тумблер, с которого начали листать, не переключился");
+        config::settings() = savedCfg;
+    }
 
     // ---- 2. Ни одного слайдера без потребителя ----
     //
@@ -12636,6 +12720,21 @@ void testSettingsButtonsWork() {
         sys.routeTouch(1, cx, cy, 1);
         frame();
     };
+    // Строка настроек, до которой при надобности долистали — как
+    // сделал бы палец. Не поместившиеся по высоте строки листаются
+    // (крупный масштаб интерфейса, маленький экран), и нажать
+    // спрятанную, не долистав, нельзя.
+    auto row = [&](u32 i) {
+        frame();
+        ui::SettingsLayout L = sys.settingsLayout();
+        const ui::Rect r = L.row(i);
+        if (!L.shown(r)) {
+            sys.scrollSettingsTo(L.scroll + (r.y + r.h) - (L.view.y + L.view.h));
+            frame();
+            L = sys.settingsLayout();
+        }
+        return L.row(i);
+    };
 
     // Вкладки не должны налезать на панель: иначе первая строка
     // настроек перекрыта, и нажать её нечем.
@@ -12687,11 +12786,10 @@ void testSettingsButtonsWork() {
         int rows = 0;
         for (u32 t = 0; t < (u32)ui::SettingsTab::Count; ++t) {
             tap(sys.settingsTabRect(t));
-            const ui::SettingsLayout L = sys.settingsLayout();
             const u32 n = ui::settingsRowCount((ui::SettingsTab)t,
                                                sys.buttonLayoutMode);
             for (u32 r = 0; r < n; ++r) {
-                tap(L.row(r));
+                tap(row(r));
                 ++rows;
                 // Строка может БЫТЬ ДЕЙСТВИЕМ, а не настройкой:
                 // «Изометрический снимок мира» уводит на свой экран.
@@ -12738,16 +12836,15 @@ void testSettingsButtonsWork() {
     };
     for (const ToggleCase& c : cases) {
         tap(sys.settingsTabRect((u32)c.tab));
-        const ui::SettingsLayout L = sys.settingsLayout();
         const bool before = config::settings().*c.field;
         const int  seen   = changes;
-        tap(L.row(c.row));
+        tap(row(c.row));
         char m[160];
         std::snprintf(m, sizeof(m), "%s переключается нажатием", c.what);
         check(config::settings().*c.field != before, m);
         std::snprintf(m, sizeof(m), "%s: игра узнала об изменении", c.what);
         check(changes > seen, m);
-        tap(L.row(c.row));
+        tap(row(c.row));
         std::snprintf(m, sizeof(m), "%s возвращается вторым нажатием", c.what);
         check(config::settings().*c.field == before, m);
     }
@@ -12755,13 +12852,12 @@ void testSettingsButtonsWork() {
     // ---- 6. Язык переключается по кругу ----
     {
         tap(sys.settingsTabRect((u32)ui::SettingsTab::Game));
-        const ui::SettingsLayout L = sys.settingsLayout();
         const config::Language start = config::settings().language;
-        tap(L.row(0));
+        tap(row(0));
         check(config::settings().language != start, "язык меняется нажатием");
         check(config::L().language() == config::settings().language,
               "и таблица строк переключается вместе с настройкой");
-        for (u32 i = 1; i < (u32)config::Language::Count; ++i) tap(L.row(0));
+        for (u32 i = 1; i < (u32)config::Language::Count; ++i) tap(row(0));
         check(config::settings().language == start,
               "полный круг возвращает исходный язык");
     }
@@ -12785,10 +12881,9 @@ void testSettingsButtonsWork() {
     // ---- 8. Слайдер двигается пальцем ----
     {
         tap(sys.settingsTabRect((u32)ui::SettingsTab::Audio));
-        const ui::SettingsLayout L = sys.settingsLayout();
         // Не общая громкость: она по умолчанию на максимуме, и
         // вправо её тянуть некуда — проверка прошла бы вхолостую.
-        const ui::Rect r = L.row(1);            // громкость музыки
+        const ui::Rect r = row(1);              // громкость музыки
         const f32 before = config::settings().musicVolume;
         // Тянем к правому краю дорожки: значение обязано вырасти.
         const f32 y = r.y + r.h * 0.5f;
@@ -29837,6 +29932,249 @@ void testControlIconsReadAtAGlance() {
     }
 }
 
+// ------------------------------------------------------------
+// Текст читается и помещается.
+//
+// Размер букв раньше задавался в пикселях экрана и от плотности не
+// зависел: на телефоне 2400x1080 основной текст выходил в 14
+// пикселей, подписи настроек — в 11, и дробные ступени рисовали
+// столбцы одной буквы разной ширины. Теперь ступень — доля dp, а
+// пиксель шрифта — целый квадрат пикселей экрана. Буквы стали
+// крупнее, и проверяется обратная сторона: крупный текст не
+// вылезает из своей кнопки и не наезжает на соседний.
+// ------------------------------------------------------------
+void testTextIsReadableAndFits() {
+    group("текст: крупный, ровный и на своём месте");
+    char m[260];
+
+    // ---- 1. Пиксель шрифта — целый и растёт с плотностью ----
+    {
+        ui::UiSystem lo, hi;
+        lo.setDensityDpi(320); lo.setScreenSize(1280, 720);
+        hi.setDensityDpi(420); hi.setScreenSize(2400, 1080);
+        u32 fractional = 0;
+        for (u32 i = 0; i < ui::theme::TEXT_SCALE_COUNT; ++i) {
+            const f32 g = hi.glyphPx(ui::theme::TEXT_SCALES[i]);
+            if (g != std::floor(g) || g < 1.f) ++fractional;
+        }
+        check(fractional == 0, "пиксель шрифта — целое число пикселей экрана");
+        std::snprintf(m, sizeof(m),
+                      "2400x1080 @420: основной текст %.0f px, подписи %.0f px "
+                      "(было 14 и 11)",
+                      (double)(7.f * hi.glyphPx(ui::theme::TEXT_BODY)),
+                      (double)(7.f * hi.glyphPx(ui::theme::TEXT_LABEL)));
+        check(hi.glyphPx(ui::theme::TEXT_BODY) >= 3.f &&
+              hi.glyphPx(ui::theme::TEXT_LABEL) >= 3.f, m);
+        check(hi.glyphPx(ui::theme::TEXT_TITLE) > hi.glyphPx(ui::theme::TEXT_BODY),
+              "заголовок крупнее основного текста");
+        check(hi.glyphPx(ui::theme::TEXT_BODY) >= lo.glyphPx(ui::theme::TEXT_BODY),
+              "на плотном экране буквы не мельче в пикселях");
+
+        // Масштаб интерфейса из настроек растит и буквы.
+        const config::Settings saved = config::settingsConst();
+        config::settings() = config::Settings{};
+        config::settings().uiScale = 1.3f;
+        ui::UiSystem big;
+        big.setDensityDpi(420); big.setScreenSize(2400, 1080);
+        check(big.glyphPx(ui::theme::TEXT_BODY) > hi.glyphPx(ui::theme::TEXT_BODY),
+              "ползунок масштаба интерфейса увеличивает и текст");
+        config::settings() = saved;
+    }
+
+    // ---- 2. fitScale ужимает ровно до ширины ----
+    {
+        ui::UiContext ctx;
+        ctx.setTextUnitPx(1.68f);
+        const std::string s = "RESET TO DEFAULTS";
+        const f32 full = ctx.textWidth(s, ui::theme::TEXT_BODY);
+        const f32 k = ctx.fitScale(s, full - 1.f, ui::theme::TEXT_BODY);
+        check(ctx.textWidth(s, k) <= full - 1.f && ctx.glyphPx(k) + 1.f == ctx.glyphPx(ui::theme::TEXT_BODY),
+              "не влезает на пиксель — ступень ровно на пиксель шрифта мельче");
+        check(ctx.fitScale(s, full, ui::theme::TEXT_BODY) == ui::theme::TEXT_BODY,
+              "влезает — ступень та же");
+        check(ctx.glyphPx(ctx.fitScale(s, 1.f, ui::theme::TEXT_BODY)) == 1.f,
+              "мельче одного пикселя шрифт не становится");
+    }
+
+    // ---- 3. Экраны: текст в своих кнопках и не наезжает на текст ----
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+    crafting::recipes();
+    world::enchantRecipes();
+    const config::Settings savedCfg = config::settingsConst();
+
+    struct Size { const char* name; i32 w, h, dpi; };
+    const Size SIZES[] = {
+        { "2400x1080 @420", 2400, 1080, 420 },
+        { "1280x720 @320",  1280,  720, 320 },
+        { "1920x1080 @400", 1920, 1080, 400 },
+        { "640x360 @240",    640,  360, 240 },
+    };
+    struct Shot { ui::Screen sc; int tab; const char* name; };
+    const Shot SHOTS[] = {
+        { ui::Screen::Hud,        -1, "HUD" },
+        { ui::Screen::PauseMenu,  -1, "пауза" },
+        { ui::Screen::Inventory,  -1, "сумка" },
+        { ui::Screen::SkillTree,  -1, "навыки" },
+        { ui::Screen::Attributes, -1, "атрибуты" },
+        { ui::Screen::QuestLog,   -1, "журнал" },
+        { ui::Screen::Reputation, -1, "репутация" },
+        { ui::Screen::SaveLoad,   -1, "сохранения" },
+        { ui::Screen::Crafting,   -1, "ремесло" },
+        { ui::Screen::Trade,      -1, "торговля" },
+        { ui::Screen::Enchant,    -1, "зачарование" },
+        { ui::Screen::Settings,    0, "настройки: управление" },
+        { ui::Screen::Settings,    1, "настройки: интерфейс" },
+        { ui::Screen::Settings,    2, "настройки: звук" },
+        { ui::Screen::Settings,    3, "настройки: игра" },
+        { ui::Screen::Settings,    4, "настройки: графика" },
+        { ui::Screen::MainMenu,   -1, "главное меню" },
+        { ui::Screen::Worlds,     -1, "миры" },
+        { ui::Screen::NewWorld,   -1, "новый мир" },
+    };
+
+    int frames = 0, overflow = 0, collide = 0, offscreen = 0;
+    int reported = 0;
+    for (int lang = 0; lang < 2; ++lang) {
+        config::settings() = config::Settings{};
+        config::settings().language = lang ? config::Language::Russian
+                                           : config::Language::English;
+        config::L().setLanguage(config::settings().language);
+        for (const Size& sz : SIZES) {
+            ecs::Registry reg;
+            player::Player pl;
+            pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+            world::ChunkManager wd(0x5C7EEllu, 1);
+            if (auto* inv = pl.inventory()) {
+                inv->addItem(items::ITEM_IRON_INGOT, 32);
+                inv->addItem(items::ITEM_WOOD, 40);
+                inv->addItem(items::ITEM_POTION_MANA_SMALL, 3);
+            }
+            if (auto* wal = pl.wallet()) wal->receive(2000);
+
+            for (const Shot& sh : SHOTS) {
+                ui::UiSystem sys;
+                sys.setDensityDpi(sz.dpi);
+                sys.setScreenSize(sz.w, sz.h);
+                sys.showFps = false;
+                if (sh.sc == ui::Screen::MainMenu) sys.atMainMenu = true;
+                if (sh.sc == ui::Screen::Worlds || sh.sc == ui::Screen::NewWorld) {
+                    sys.atMainMenu = true;
+                    sys.navStack[0] = ui::Screen::MainMenu;
+                    sys.navDepth = 1;
+                }
+                sys.screen = sh.sc;
+                if (sh.tab >= 0) sys.settingsTab = (ui::SettingsTab)sh.tab;
+                std::vector<ui::UiContext::TextRun> runs;
+                sys.setTextRunSink(&runs);
+                sys.tickUi(1.f / 60.f);
+                sys.buildFrame(pl, wd, 60.f);
+                ++frames;
+                const std::vector<ui::Rect> hits = sys.interactiveRects();
+
+                auto say = [&](const char* what, const ui::UiContext::TextRun& r,
+                               const char* extra) {
+                    if (reported++ >= 40) return;
+                    std::snprintf(m, sizeof(m), "%s %s, %s: «%s» %s (%.0f,%.0f %.0fx%.0f)%s",
+                                  lang ? "ru" : "en", sz.name, sh.name, r.s.c_str(), what,
+                                  (double)r.x, (double)r.y, (double)r.w, (double)r.h, extra);
+                    check(false, m);
+                };
+
+                for (usize i = 0; i < runs.size(); ++i) {
+                    const auto& a = runs[i];
+                    if (a.w <= 0.f) continue;
+                    if (a.x < -0.5f || a.y < -0.5f ||
+                        a.x + a.w > (f32)sz.w + 0.5f || a.y + a.h > (f32)sz.h + 0.5f) {
+                        ++offscreen; say("за краем экрана", a, "");
+                    }
+                    // В своей кнопке: область, в которой середина строки.
+                    const f32 cx = a.x + a.w * 0.5f, cy = a.y + a.h * 0.5f;
+                    for (const ui::Rect& h : hits) {
+                        if (!h.contains(cx, cy)) continue;
+                        if (a.x < h.x - 0.5f || a.y < h.y - 0.5f ||
+                            a.x + a.w > h.x + h.w + 0.5f || a.y + a.h > h.y + h.h + 0.5f) {
+                            char ex[80];
+                            std::snprintf(ex, sizeof(ex), " — вылезает из кнопки %.0f,%.0f %.0fx%.0f",
+                                          (double)h.x, (double)h.y, (double)h.w, (double)h.h);
+                            ++overflow; say("", a, ex);
+                            break;
+                        }
+                    }
+                    for (usize j = i + 1; j < runs.size(); ++j) {
+                        const auto& b = runs[j];
+                        if (b.w <= 0.f) continue;
+                        const f32 ox = std::min(a.x + a.w, b.x + b.w) - std::max(a.x, b.x);
+                        const f32 oy = std::min(a.y + a.h, b.y + b.h) - std::max(a.y, b.y);
+                        if (ox <= 0.5f || oy <= 0.5f) continue;
+                        // Тень строки — та же строка со сдвигом в пиксель-два.
+                        const f32 shadow = std::max(4.f, a.h * 0.1f);
+                        if (a.s == b.s && std::fabs(a.x - b.x) <= shadow &&
+                            std::fabs(a.y - b.y) <= shadow) continue;
+                        char ex[200];
+                        std::snprintf(ex, sizeof(ex), " — наезжает на «%s» (%.0f,%.0f %.0fx%.0f)",
+                                      b.s.c_str(), (double)b.x, (double)b.y, (double)b.w, (double)b.h);
+                        ++collide; say("", a, ex);
+                    }
+                }
+            }
+        }
+    }
+    config::settings() = savedCfg;
+    config::L().setLanguage(savedCfg.language);
+
+    std::snprintf(m, sizeof(m), "кадров %d: строк за краем %d, вылезших из кнопок %d, "
+                  "наехавших друг на друга %d", frames, offscreen, overflow, collide);
+    check(offscreen == 0 && overflow == 0 && collide == 0, m);
+
+    // ---- 4. Значки состояний: подпись в своём квадрате ----
+    //
+    // Квадрат 24 dp не нажимается, и проверка кнопок выше его не
+    // видит. «FROST» крупным шрифтом вылезал за рамку.
+    {
+        config::settings() = config::Settings{};
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+        world::ChunkManager wd(0x5C7EEllu, 1);
+        pl.statuses.burnTime = pl.statuses.slowTime =
+            pl.statuses.stunTime = pl.statuses.poisonTime = 5.f;
+        u32 shown = 0, out = 0;
+        for (int lang = 0; lang < 2; ++lang)
+        for (const Size& sz : SIZES) {
+            config::settings().language = lang ? config::Language::Russian
+                                               : config::Language::English;
+            config::L().setLanguage(config::settings().language);
+            ui::UiSystem sys;
+            sys.setDensityDpi(sz.dpi);
+            sys.setScreenSize(sz.w, sz.h);
+            std::vector<ui::UiContext::TextRun> runs;
+            sys.setTextRunSink(&runs);
+            sys.tickUi(1.f / 60.f);
+            sys.buildFrame(pl, wd, 60.f);
+            for (u32 i = 0; i < 4; ++i) {
+                const ui::Rect r = sys.layout().statusIcon(i);
+                for (const auto& t : runs) {
+                    if (!r.contains(t.x + t.w * 0.5f, t.y + t.h * 0.5f)) continue;
+                    ++shown;
+                    if (t.x < r.x - 0.5f || t.x + t.w > r.x + r.w + 0.5f ||
+                        t.y < r.y - 0.5f || t.y + t.h > r.y + r.h + 0.5f) {
+                        ++out;
+                        std::snprintf(m, sizeof(m), "%s: «%s» вылезает из значка %.0fx%.0f",
+                                      sz.name, t.s.c_str(), (double)r.w, (double)r.h);
+                        check(false, m);
+                    }
+                }
+            }
+        }
+        std::snprintf(m, sizeof(m), "подписей значков состояний %u, вылезших %u", shown, out);
+        check(shown == 2 * 4 * (u32)(sizeof(SIZES) / sizeof(SIZES[0])) && out == 0, m);
+        config::settings() = savedCfg;
+        config::L().setLanguage(savedCfg.language);
+    }
+}
+
 int main() {
     std::printf("hostcheck: проверки логики\n");
     testNoise();
@@ -30041,6 +30379,7 @@ int main() {
     testCloudsAreNotOneColour();
     testSkyObjectsAreCells();
     testControlIconsReadAtAGlance();
+    testTextIsReadableAndFits();
 
     std::printf("\n  итог: %d из %d проверок пройдено\n", g_total - g_failed, g_total);
     if (g_failed) {

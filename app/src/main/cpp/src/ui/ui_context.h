@@ -78,7 +78,63 @@ public:
                       float maxWidth, float scale, UiColor c);
     /// Сколько места займёт такой текст, ничего не рисуя.
     float wrappedHeight(const std::string& s, float maxWidth, float scale) const;
-    float textHeight(float scale) const { return 7.f * scale; }
+    float textHeight(float scale) const { return 7.f * glyphPx(scale); }
+    /// Шаг строки при переносе: высота глифа и два пикселя шрифта.
+    float lineStep(float scale) const { return 9.f * glyphPx(scale); }
+
+    /// ---- Размер букв ----
+    ///
+    /// Ступень шрифта (theme::TEXT_*) — не пиксели экрана. Раньше она
+    /// ими была: «BODY = 2» значило два пикселя экрана на пиксель
+    /// шрифта на любом телефоне, и на плотном экране 2400x1080 текст
+    /// выходил в 14 пикселей — меньше трёх миллиметров, в строке
+    /// настроек высотой 112. Дробные ступени (1.3, 1.6) к тому же
+    /// рисовали буквы неровно: часть столбцов глифа в один пиксель,
+    /// часть в два, и «B» с «8» сливались.
+    ///
+    /// Теперь ступень умножается на `textUnitPx` — сколько пикселей
+    /// экрана в единице ступени при этой плотности и масштабе
+    /// интерфейса (theme::TEXT_DP_PER_UNIT) — и округляется до целого:
+    /// пиксель шрифта всегда целый квадрат пикселей экрана. Без
+    /// UiSystem (в проверках самого контекста) единица — один пиксель.
+    void  setTextUnitPx(float px) { textUnitPx_ = px > 0.f ? px : 1.f; }
+    float textUnitPx() const { return textUnitPx_; }
+    /// Пикселей экрана на пиксель шрифта при ступени `scale`: целое,
+    /// не меньше одного.
+    float glyphPx(float scale) const;
+    /// Крупнейшая ступень не больше `scale`, при которой строка
+    /// помещается в `maxW`. Мельче одного пикселя шрифт не бывает:
+    /// что не влезло и так, обрезает вызывающий (fitText).
+    /// `maxH` — то же по высоте глифа: подпись внутри полосы.
+    float fitScale(const std::string& s, float maxW, float scale,
+                   float maxH = 1e9f) const;
+    /// Ступень подписей виджетов (ползунок, тумблер, выбор из
+    /// списка). Экран, где их много в одной сетке, задаёт одну на
+    /// всех — самую крупную, при которой встаёт каждая подпись, —
+    /// чтобы соседние строки не были написаны разным размером, и
+    /// возвращает обычную после себя. По умолчанию — основной текст.
+    void  setWidgetTextScale(float s) { widgetScale_ = s; }
+    float widgetTextScale() const { return widgetScale_; }
+    /// Точки интерфейса (dp) в пиксели экрана — для виджетов, которым
+    /// не передаётся раскладка. Задаёт UiSystem вместе с размером букв.
+    void  setDpPx(float px) { dpPx_ = px > 0.f ? px : 1.f; }
+    float dp(float v) const { return v * dpPx_; }
+
+    /// Где на экране легла каждая строка — для проверок: текст не
+    /// вылезает из своей кнопки и не наезжает на соседний.
+    struct TextRun {
+        std::string s;
+        float x = 0.f, y = 0.f, w = 0.f, h = 0.f;
+    };
+    void setTextRunSink(std::vector<TextRun>* sink) { runSink_ = sink; }
+    /// Прямоугольники нажимаемых областей этого кадра — для тех же
+    /// проверок.
+    std::vector<Rect> interactiveRects() const {
+        std::vector<Rect> out;
+        out.reserve(interactives_.size());
+        for (const Interactive& it : interactives_) out.push_back(it.rect);
+        return out;
+    }
 
     /// ---- Кнопка ----
     bool button(const std::string& label, Rect r, int interactiveIdx,
@@ -87,6 +143,10 @@ public:
     // ---- Интерактивные области ----
     int  pushInteractiveRect(Rect r, std::function<void()> onTap);
     bool isInteractivePressed(int idx) const;
+    /// Отменить начатое нажатие: палец не отпустят как «тап». Зовёт
+    /// прокрутка, когда палец поехал: иначе список, который листали,
+    /// начав с тумблера, переключал этот тумблер при отпускании.
+    void cancelPress();
 
     /// ---- Маршрутизация тача ----
     bool handleTouch(i32 id, float px, float py, int phase);
@@ -142,6 +202,10 @@ private:
 
     UiRenderer* r_ = nullptr;
     std::vector<std::string>* textSink_ = nullptr;
+    std::vector<TextRun>*     runSink_  = nullptr;
+    float textUnitPx_ = 1.f;
+    float dpPx_       = 1.f;
+    float widgetScale_ = 2.f;   // theme::TEXT_BODY
     i32 screenW_ = 1080;
     i32 screenH_ = 1920;
 
