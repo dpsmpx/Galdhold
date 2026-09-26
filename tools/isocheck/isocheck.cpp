@@ -13,9 +13,17 @@
  *
  *   ./tools/isocheck/run.sh
  *   ./tools/isocheck/run.sh --size 100 --view 2 --px 12
+ *   ./tools/isocheck/run.sh --all-views --no-nature
+ *
+ * Растения и мелкие природные вещи рисуются по умолчанию, тем же
+ * путём, что в игре. --no-nature выключает их: такой снимок обязан
+ * совпасть байт в байт с голым ландшафтом прежних версий — этим и
+ * проверяется, что воксели и вода от растений не поменялись.
  */
 #include "render/iso_snapshot.h"
 #include "render/iso_png.h"
+#include "render/flora_batch.h"
+#include "world/flora.h"
 #include "world/chunk_manager.h"
 #include "world/block.h"
 #include "core/job_system.h"
@@ -86,6 +94,17 @@ int main(int argc, char** argv) {
     u64 seed = 20260920ULL;
     const char* out = "build/isocheck/iso.png";
     bool allViews = false;
+    // Середина области. Выровненная по чанкам область (--pos 32 32
+    // --size 64) нужна сверке «до/после»: в ней нечего обрезать.
+    f32 posX = 8.5f, posZ = 8.5f;
+    bool nature = true;
+    // Превью мира: то, что игра снимает при выгрузке мира, — область
+    // 64x64 вокруг игрока, четыре пикселя на блок, доведённое до
+    // конца одним вызовом IsoSnapshot::runNow (main.cpp,
+    // renderWorldPreview). Здесь меряется его цена: холодная — мир ещё
+    // не построен, и тёплая — как при выходе из игры, когда чанки
+    // вокруг игрока давно в памяти.
+    bool worldPreview = false;
 
     for (int i = 1; i < argc; ++i) {
         auto next = [&](const char* d) { return i + 1 < argc ? argv[++i] : d; };
@@ -95,6 +114,12 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--seed"))  seed = std::strtoull(next("1"), nullptr, 10);
         else if (!std::strcmp(argv[i], "--out"))   out = next(out);
         else if (!std::strcmp(argv[i], "--all-views")) allViews = true;
+        else if (!std::strcmp(argv[i], "--pos")) {
+            posX = (f32)std::atof(next("8.5"));
+            posZ = (f32)std::atof(next("8.5"));
+        }
+        else if (!std::strcmp(argv[i], "--no-nature")) nature = false;
+        else if (!std::strcmp(argv[i], "--world-preview")) worldPreview = true;
     }
 
     int layerMsgs = 0;
@@ -173,7 +198,55 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    const glm::vec3 player{ 8.5f, 70.f, 8.5f };
+    const glm::vec3 player{ posX, 70.f, posZ };
+
+    if (worldPreview) {
+        // Те же числа, что в main.cpp: WORLD_PREVIEW_*.
+        render::IsoRequest req;
+        req.area = render::iso::areaAround(player, 64);
+        req.pixelsPerBlock = 4.f;
+        req.maxSide = 512;
+        constexpr f32 LIMIT_SEC = 2.0f;
+        int rc = 0;
+        for (int pass = 0; pass < 2; ++pass) {
+            const auto t0 = std::chrono::steady_clock::now();
+            const bool ok = snap.runNow(req, *world, LIMIT_SEC);
+            const double ms = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - t0).count();
+            std::printf("isocheck: превью мира (%s): %s, %ux%u, %.0f мс\n",
+                        pass == 0 ? "холодное" : "тёплое",
+                        ok ? "готово" : "НЕ ВЫШЛО", snap.width(), snap.height(), ms);
+            if (!ok) { rc = 1; continue; }
+            if (pass == 1) {
+                if (!render::writePngFile(out, snap.pixels().data(),
+                                          snap.width(), snap.height())) rc = 1;
+                std::vector<u8> back; u32 bw = 0, bh = 0;
+                if (!render::readPngFile(out, back, bw, bh) ||
+                    back != snap.pixels()) {
+                    std::printf("isocheck: превью не читается обратно\n");
+                    rc = 1;
+                }
+                usize drawn = 0;
+                const auto& p8 = snap.pixels();
+                for (usize i = 0; i + 2 < p8.size(); i += 3)
+                    if (p8[i] > 16 || p8[i + 1] > 20 || p8[i + 2] > 26) ++drawn;
+                const usize total = (usize)snap.width() * snap.height();
+                std::printf("isocheck:   -> %s, территории %.1f%%, растений %u\n",
+                            out, 100.0 * (double)drawn / (double)(total ? total : 1),
+                            snap.floraCount());
+                if (drawn * 4 < total) rc = 1;
+                if (snap.width() > 512 || snap.height() > 512) rc = 1;
+            }
+        }
+        std::printf("isocheck: сообщений слоя проверки: %d\n", layerMsgs);
+        if (layerMsgs) rc = 1;
+        snap.destroy();
+        world.reset();
+        jobs::gJobs.stop();
+        vkDestroyDevice(dev, nullptr);
+        return rc;
+    }
+
     const u32 first = allViews ? 0 : viewIdx;
     const u32 last  = allViews ? 3 : viewIdx;
     int rc = 0;
@@ -184,6 +257,7 @@ int main(int argc, char** argv) {
         req.view  = (render::iso::View)v;
         req.pixelsPerBlock = px;
         req.maxSide = 8192;
+        req.nature = nature;
 
         const auto t0 = std::chrono::steady_clock::now();
         snap.begin(req);
@@ -239,6 +313,53 @@ int main(int argc, char** argv) {
         if (drawn * 4 < total) {
             std::printf("isocheck: картинка почти пуста — рисовать было нечем\n");
             rc = 1;
+        }
+
+        // ---- Растения: есть и не срезаны сверху ----
+        //
+        // Верх кадра считается по коробке области, и растения обязаны
+        // в неё поместиться: макушка выше yMax ушла бы за край
+        // картинки.
+        //
+        // Сверка — с самим миром, а не с числом «побольше нуля»: в
+        // области над морем растений нет, и снимок без них верен.
+        // Сколько их стоит в области (тем же отбором, что у меширования
+        // чанка), столько снимок и обязан показать — за вычетом тех,
+        // что у кромки не помещаются целиком: их немного.
+        if (nature) {
+            u32 standing = 0;
+            const auto& A = req.area;
+            const render::iso::ChunkRange cr =
+                render::iso::chunkRange(A, world::CHUNK_SIZE, 0);
+            for (i32 cz = cr.z0; cz <= cr.z1; ++cz)
+                for (i32 cx = cr.x0; cx <= cr.x1; ++cx) {
+                    auto ch = world->findChunk(cx, cz);
+                    if (!ch) continue;
+                    auto voxel = [&](i32 x, i32 y, i32 z) -> u16 {
+                        return (u32)y < (u32)world::CHUNK_SIZE_Y
+                             ? ch->voxels[world::chunkIndex(x, y, z)] : world::AIR;
+                    };
+                    const glm::vec3 org{ (f32)(cx * world::CHUNK_SIZE), 0.f,
+                                         (f32)(cz * world::CHUNK_SIZE) };
+                    for (const auto& f : ch->flora) {
+                        if (!world::floraStillStands(f, voxel)) continue;
+                        const glm::vec3 b = render::FloraBatch::basePosition(org, f);
+                        if (b.x >= (f32)A.x0 && b.x < (f32)A.x1() &&
+                            b.z >= (f32)A.z0 && b.z < (f32)A.z1()) ++standing;
+                    }
+                }
+            std::printf("isocheck:   растений на снимке %u из %u стоящих в области, "
+                        "макушка %.1f при верхе кадра %d\n",
+                        snap.floraCount(), standing, (double)snap.floraTop(), snap.yMax());
+            if (snap.floraCount() > standing ||
+                (double)snap.floraCount() < 0.8 * (double)standing) {
+                std::printf("isocheck: растения на снимке не сходятся с миром\n");
+                rc = 1;
+            }
+            if (snap.floraTop() > (f32)snap.yMax()) {
+                std::printf("isocheck: макушки растений выше кадра\n");
+                rc = 1;
+            }
         }
 
         // ---- Швов на стыке тайлов нет ----

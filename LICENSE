@@ -1,180 +1,342 @@
-VoxelRPG Proprietary Source-Available License 1.0
+VoxelRPG Proprietary Source-Available License
 
-Copyright (c) 2026 dpsmpx
+Version 1.1, edition of 26 September 2026
 
-All rights reserved.
+Copyright (c) 2026 dpsmpx. All rights reserved.
 
-This license applies to the original source code and other original materials of the VoxelRPG project (the "Software") authored by dpsmpx, except for Third-Party Components identified in the repository or otherwise distributed under their own licenses.
+OFFICIAL LANGUAGE NOTICE: This English text is a translation of the official Russian text of the License (file LICENSE_ru), provided for convenience only. The Russian text is the official and authoritative text and prevails in case of any discrepancy (Section 23).
 
-1. Ownership
 
-The Software is proprietary software.
+PREAMBLE
 
-All copyrights and other intellectual property rights in the Software remain with the copyright holder, except for rights in Third-Party Components owned by their respective authors.
+The source code of VoxelRPG is available for inspection, but it is not open-source software. This License permits you to study the source code, to build and run the Software, and to make private modifications for personal non-commercial purposes. It does not permit you to distribute the source code or the Software in any form, to create forks for independent development or distribution, to use the source code for commercial purposes, to create derivative or competing products based on it, or to use it to train or build artificial intelligence systems. All rights not expressly granted by this License are reserved by the Copyright Holder.
 
-This license grants only the limited rights expressly stated below. No other rights are granted.
+The Preamble explains the purpose of the License and neither limits nor extends its terms.
 
-2. Source Availability
 
-The source code of the Software may be made publicly available for the purpose of inspection, study, learning, evaluation, and discussion.
+1. DEFINITIONS
 
-Public access to the source code does not grant a general right to redistribute, republish, sublicense, sell, or otherwise exploit the source code.
+1.1. "Copyright Holder" means the author of VoxelRPG, the holder of the exclusive right in the Software, acting under the pseudonym dpsmpx, and the author's successors in title.
 
-The source code remains copyrighted and proprietary.
+1.2. "Licensee" or "you" means any natural person or legal entity that has performed any of the actions listed in Section 2.3 and has thereby accepted the terms of this License.
 
-3. Permitted Use
+1.3. "License" means this text in the version determined under Section 16.
 
-Subject to the terms of this license, you may:
+1.4. "Software" means the computer game VoxelRPG in all its forms and parts: source code and object code, including shaders, scripts, build and configuration files, development and verification tools, tests, documentation, user-interface and other texts, data, tables, procedural-generation parameters and algorithms as expressed in code, graphics and audio materials and the results of their procedural generation, and the change history of the Official Repository, excluding Third-Party Components.
 
-1. view and study the publicly available source code;
+1.5. "Source Code" means the Software in source-text form, together with any other files of the Official Repository that are not Third-Party Components.
 
-2. download a copy for your own personal inspection or development purposes;
+1.6. "Official Repository" means the repository https://github.com/dpsmpx/3D_Voxel_OpenWorld_RPG and any other repositories and resources expressly designated as official by the Copyright Holder.
 
-3. compile and run the Software privately for personal use;
+1.7. "Official Build" means an executable form of the Software (including an APK file) produced and published by the Copyright Holder, including in the releases section of the Official Repository or by its automated build system, or by a person holding the Copyright Holder's Written Permission to do so, or through another channel expressly designated by the Copyright Holder. A build produced by anyone else, including a build of the unmodified Source Code, is not an Official Build.
 
-4. make private modifications for personal use, provided that the resulting modified source code and modified binaries are not distributed, published, sublicensed, sold, or otherwise made available to third parties;
+1.8. "Release" means a specific state of the Software identified by a version number, a tag or a commit identifier (hash) in the Official Repository, or by the version number of an Official Build.
 
-5. install and use an unmodified official build of the Software obtained from the copyright holder or an authorized distributor, including for lawful commercial or internal use.
+1.9. "Portion" means any part of the Software, regardless of its size or proportion of the Software, that by its nature may be recognized as an independent result of creative work (Article 1259(7) of the Civil Code of the Russian Federation, the "Civil Code"), including any file, function, class, method, shader, script, data table, set of constants or parameters, text, and the selection and arrangement of such parts. The size of a Portion is irrelevant for the purposes of this License: the terms applicable to the Software apply to each of its Portions.
 
-Private modifications do not create any right to distribute or publicly release those modifications.
+1.10. "Derived Material" means any result of processing (modification) of the Software or any Portion, including modified Source Code, a translation into another programming language, a port to another platform, engine or library, refactoring, adaptation, a build of modified Source Code, a patch, a set of differences (diff), and any material created through Reference Use.
 
-4. Official Distribution
+1.11. "Reference Use" means using the Source Code as a template, model or step-by-step guide when creating other software or other material, including: a line-by-line or file-by-file paraphrase of the Source Code; its translation into another programming language; reproduction of the specific structure, sequence and organization of the code, the file layout, data formats, constants, tables, shaders or procedural-generation parameters; development while comparing the code being created against the Source Code; and submitting the Source Code or any Portion to an artificial intelligence system as input in order to obtain equivalent code. Applying the ideas, principles and methods referred to in Section 3.4 is not Reference Use if they are implemented independently, without copying any Portion and without such comparison.
 
-Official builds of the Software may be distributed only by the copyright holder or by parties expressly authorized by the copyright holder.
+1.12. "Private Modification" means Derived Material created by a natural person solely for personal non-commercial purposes in compliance with all conditions of Section 5.
 
-You may obtain, install, and use official builds distributed through authorized channels.
+1.13. "Commercial Use" means any use aimed, directly or indirectly, at obtaining income or any other economic benefit, or connected with any business or professional activity, including: sale, rental, licensing or subscription; advertising, in-game purchases, paid access, or donations in exchange for access or features; monetization of publications and broadcasts; providing services to third parties, including development, consulting, training and hosting; use within the activities of an organization, including internal use; and use in the development of goods, works or services. Studying, building and running the unmodified Source Code by an organization solely for the purpose of deciding whether to enter into a separate agreement with the Copyright Holder (Section 11) is not Commercial Use.
 
-You may provide links to authorized official download pages, stores, or distribution channels, provided that you do not independently host, mirror, repackage, or redistribute the Software.
+1.14. "Derivative Product" means any software, game, game engine, framework, library, modification, tool, service, asset pack, educational or reference material, or any other product or material, whether paid or free of charge, that contains any Portion or Derived Material, is built (compiled) from them, or was created through Reference Use.
 
-5. Prohibited Actions
+1.15. "Derivative Commercial Product" means a Derivative Product that is created, offered, distributed, provided or used in the course of Commercial Use, including where such use is planned.
 
-Except where expressly permitted by this license or by a separate written agreement with the copyright holder, you may not:
+1.16. "Competing Product" means any product or service, whether paid or free of charge, that simultaneously:
+(a) by its purpose, functions or content is capable of replacing the Software or any of its subsystems (including a game, game engine, voxel engine, or a system for world generation, rendering, lighting, weather, combat, progression, user interface or audio), or of competing with the Software for users; and
+(b) contains any Portion or Derived Material or was created through Reference Use.
 
-1. redistribute, publish, mirror, or republish the source code of the Software;
+1.17. "Third Party" means any person other than the Licensee and the Copyright Holder. For the purposes of Section 5, Third Parties include, among others, the Licensee's family members, friends, employer, colleagues, customers, contractors and educational institution.
 
-2. upload or distribute the Software or any portion of it through third-party repositories, file hosts, package repositories, torrents, peer-to-peer networks, or other distribution services;
+1.18. "Third-Party Components" means libraries, header files, tools and other materials of third parties that are included in the Official Repository or used by the Software and are distributed under their own licenses (including GLM, EnTT, zlib, Vulkan-Headers and the Android NDK).
 
-3. distribute, publish, sell, rent, sublicense, or otherwise provide modified versions of the Software to any third party;
+1.19. "Artificial Intelligence System" means any machine-learning model, neural network, language model, generative or analytical system, and any dataset, corpus, vector index, embedding store or retrieval system intended for creating, training, fine-tuning, evaluating or operating such models.
 
-4. distribute modified source code, modified binaries, modified APKs, forks, ports, or derivative versions of the Software;
+1.20. "Contribution" means changes, code, texts, suggestions and other materials submitted to the Copyright Holder through the Official Repository (including as a pull request or an issue) or otherwise for possible inclusion in the Software.
 
-5. create or maintain a public or private fork intended for independent redistribution or development of a competing or derivative version of the Software;
+1.21. "Written Permission" and "written agreement" mean a document signed by the Copyright Holder, or a message sent by the Copyright Holder from an e-mail address or account listed in the Official Repository, that expressly grants the relevant right and specifies its scope. Comments, reactions, acceptance of a Contribution and other actions of the Copyright Holder in the Official Repository are not Written Permission unless expressly designated as such.
 
-6. incorporate substantial portions of the Software into another software product, game, engine, framework, library, service, or commercial product;
 
-7. sell or sublicense the source code or derivative works based on the Software;
+2. LEGAL NATURE OF THE LICENSE AND ACCEPTANCE
 
-8. remove, obscure, or alter copyright notices or other notices identifying the Software or its copyright holder;
+2.1. This License is a public offer by the Copyright Holder (Article 437(2) of the Civil Code) to conclude a license agreement granting a simple (non-exclusive) license under the simplified procedure (open license, Article 1286.1 of the Civil Code). The License is a contract of adhesion (Article 428 of the Civil Code): its terms can be accepted only as a whole.
 
-9. represent a modified or independently distributed version of the Software as an official release;
+2.2. The License is granted free of charge, worldwide, for the entire term of the exclusive right in the Software, unless terminated earlier on the grounds set out in Section 17.
 
-10. use the Software's source code to create or distribute a competing product or a derivative commercial product.
+2.3. The License is deemed accepted (by conduct under Article 438(3) of the Civil Code), and the license agreement is deemed concluded in written form, at the moment you first perform any of the following actions:
+(a) download, clone or otherwise copy the Source Code or any Portion to any device or medium, including as an archive;
+(b) create a copy (fork) of the Official Repository, including by the built-in functions of the platform hosting it;
+(c) build (compile), install or run the Software built from the Source Code;
+(d) modify the Source Code or create any other Derived Material;
+(e) submit a Contribution;
+(f) access the Source Code by automated means (scrapers, crawlers, the platform's programming interface and the like), except indexing by general-purpose search engines solely for displaying links to the Official Repository;
+(g) otherwise use the Software in any manner listed in Section 4.
 
-6. Private Modifications
+2.4. By performing any of the actions listed in Section 2.3, you confirm that before performing them you have read the full text of the License and that you understand and accept its terms. The text of the License is placed in the root directory of the Official Repository and of each Release (files LICENSE_ru and LICENSE) and is available to an unlimited number of persons before the Software is used.
 
-Private modifications are permitted only when the modified version remains under the exclusive control of the person or organization making the modification.
+2.5. If you perform any of the actions listed in Section 2.3 on behalf of an organization, you represent that you are authorized to accept the License on its behalf; in that case the organization is the Licensee. If you have no such authority, you personally are deemed the Licensee. A person without full legal capacity may accept the License only with the consent of their legal representative.
 
-A private modification must not be:
+2.6. If you do not agree to the terms of the License, you may not perform any of the actions listed in Section 2.3 and you obtain no rights in the Software. Without accepting the License, you may only view the pages of the Official Repository in a web browser to the extent permitted by the terms of the hosting platform and by applicable law. Any other use of the Software without accepting the License infringes the Copyright Holder's exclusive right.
 
-- published;
-- uploaded to a public repository;
-- distributed to customers, users, friends, or other third parties;
-- included in a publicly distributed application or service;
-- sold, licensed, sublicensed, or otherwise transferred.
+2.7. The License is concluded with the Copyright Holder regardless of where a copy of the Software was obtained. A copy made or provided in breach of the License confers no rights on its recipient; such a recipient must stop using it and may use the Software only on the basis of a copy obtained from the Official Repository and under the terms of the License.
 
-Nothing in this section prevents the copyright holder from granting separate written permission for such activities.
 
-7. Commercialization by the Copyright Holder
+3. OWNERSHIP
 
-The copyright holder retains the unrestricted right to:
+3.1. The Software is proprietary software. The exclusive right and all other intellectual property rights in the Software and in each of its Portions belong to the Copyright Holder, except for rights in Third-Party Components, which belong to their respective right holders.
 
+3.2. Public availability of the Source Code does not place it in the public domain, does not constitute a waiver of any rights by the Copyright Holder, and does not grant any rights other than those expressly stated in the License. Rights not expressly stated in the License are deemed not granted (Article 1235(1) of the Civil Code).
+
+3.3. The License grants a right to use the Software within the limits stated in it and is not an agreement on the alienation of the exclusive right.
+
+3.4. The License does not restrict the use of ideas, concepts, principles, methods, processes, systems, means and solutions of technical or other problems, facts or programming languages, which are not protected by copyright (Article 1259(5) of the Civil Code), provided that they are implemented independently, without copying any Portion and without Reference Use.
+
+3.5. Creating Derived Material, including a Private Modification, does not grant you any rights in the Software or its Portions other than those expressly stated in the License and does not limit the rights of the Copyright Holder. Any use of Derived Material requires compliance with the License with respect to the Portions contained in it.
+
+
+4. GRANTED RIGHTS
+
+4.1. Subject to your compliance with all terms of the License, the Copyright Holder grants you a simple (non-exclusive), non-transferable license, without the right to grant sublicenses, to use the Software in the following ways and strictly within the following limits:
+(1) to view, read, study and analyze the Source Code, including in the Official Repository;
+(2) to reproduce the Source Code (download, clone, store in device memory) in the number of copies necessary for study and for Private Modifications, on devices, media and accounts under your exclusive control;
+(3) to build (compile) the Software from the Source Code and run it on devices under your exclusive control: for a natural person, for personal non-commercial purposes; for an organization, only from the unmodified Source Code and only for the purposes stated in the last sentence of Section 1.13;
+(4) for a natural person, to create and use Private Modifications under Section 5;
+(5) to quote Portions of the Source Code in bug reports and discussions in the Official Repository, and in scientific, educational, critical, polemical and informational publications, provided that all of the following conditions are met: a single quoted excerpt does not exceed 50 lines; the quotations in a single publication do not exceed 150 lines in total; the source (VoxelRPG, the Official Repository) and the Copyright Holder are indicated; and the quotations do not add up to a working program or module and are not used in a Derivative Product;
+(6) to describe, discuss, review and criticize the Software, and to publish links to the Official Repository and to the distribution channels of Official Builds;
+(7) to submit Contributions and to create forks for preparing them under Section 9;
+(8) to install and use Official Builds under Section 6.
+
+4.2. Every copy of the Source Code, including a modified copy, must contain the files LICENSE_ru and LICENSE unchanged, as well as all copyright and license notices contained in the Software.
+
+4.3. The License does not grant any right of distribution, import, rental, public display, broadcasting or cable communication, making available to the public, translation or processing of the Software (beyond Section 5), or any right to use the Software in any other manner not expressly listed in Section 4.1.
+
+
+5. PRIVATE MODIFICATIONS
+
+5.1. A natural person may modify the Source Code and build and use the modified Software only if all of the following conditions are met at the same time:
+(1) the modifications are created and used solely for personal non-commercial purposes: study, experimentation, testing and personal play;
+(2) the modified Source Code, builds and any other Derived Material are stored only on devices, media and accounts under the exclusive control of that person. Remote storage (including a private repository or a cloud drive) is allowed only if that person alone has access to it: no public access, no co-authors or other members, and no shared-access links;
+(3) neither the Private Modification nor any part of it is provided to any Third Party in any form: not as code, a build, a patch, a set of differences or a description allowing the changes to be reproduced, not by installation on another person's device, and not by providing remote access, including to a server;
+(4) the Private Modification is not used for Commercial Use and is not included in a Derivative Commercial Product, a Competing Product or any other Derivative Product other than the Private Modification itself;
+(5) the Private Modification is not represented as an Official Build or an official version of the Software;
+(6) the requirements of Section 4.2 are met.
+
+5.2. Joint work on a Private Modification is not permitted: each natural person may have only their own Private Modifications, created by that person independently from Source Code obtained from the Official Repository.
+
+5.3. Screenshots and video recordings of a Private Modification in operation may be published without monetization, provided that all of the following conditions are met: the publication expressly states that the modification is unofficial and not affiliated with the Copyright Holder; the publication does not disclose Source Code beyond the limits of Section 4.1(5); and the publication contains no builds, patches, sets of differences or instructions allowing the modification to be reproduced.
+
+5.4. Parts of a Private Modification may be submitted to the Copyright Holder as a Contribution under Section 9. Any other exception to Section 5.1 requires the Copyright Holder's Written Permission.
+
+5.5. Derived Material created or used in breach of any condition of this Section is not a Private Modification; its creation and use constitute a breach of the License from the moment of the breach.
+
+
+6. OFFICIAL BUILDS AND DISTRIBUTION
+
+6.1. Only the Copyright Holder and persons holding the Copyright Holder's Written Permission may distribute the Software, including Official Builds.
+
+6.2. You may obtain, install and use unmodified Official Builds obtained from the Official Repository or from another channel designated by the Copyright Holder, including for lawful commercial and internal purposes, in accordance with the License and with the terms under which the relevant Official Build is distributed.
+
+6.3. You may publish links to the pages and distribution channels of Official Builds. You may not independently host, mirror, repackage, modify, re-sign or otherwise distribute Official Builds, including free of charge.
+
+6.4. A build produced by anyone other than the Copyright Holder, including a build of the unmodified Source Code, may be used only within the limits of Sections 4.1(3) and 4.1(4) and may not be provided to any Third Party.
+
+
+7. PROHIBITED ACTIONS
+
+7.1. Unless expressly permitted by the License or by the Copyright Holder's Written Permission, you may not:
+(1) distribute, publish, make available to the public, mirror or otherwise provide to any Third Party the Source Code or any Portion;
+(2) upload the Software, any Portion or any Derived Material to any third-party resource, including repositories, file hosts, package registries, application stores, torrents and peer-to-peer networks, cloud storage with shared access, messengers and forums, and services whose terms allow uploaded data to be used for training Artificial Intelligence Systems;
+(3) distribute, sell, rent, lend or otherwise provide to any Third Party modified versions of the Software or any Derived Material, whether as source code, builds, APK files, patches, sets of differences, instructions for reproducing changes or in any other form;
+(4) create or maintain forks of the Software, public or private, other than storage of Private Modifications (Section 5.1) and forks for preparing Contributions (Section 9.2);
+(5) incorporate any Portion or Derived Material, in any amount, into any other program, game, engine, framework, library, modification, tool, service, asset pack, educational or other material, except quotation within the limits of Section 4.1(5);
+(6) create, develop, distribute, provide or use Derivative Products other than Private Modifications;
+(7) create, develop, distribute, provide or use Derivative Commercial Products or Competing Products, regardless of the amount or proportion of the Software used in them and without the exceptions provided for Private Modifications;
+(8) make Commercial Use of the Source Code, any Portion, any Derived Material, or any build not produced by the Copyright Holder;
+(9) sell, rent, sublicense, assign or otherwise transfer the rights under the License, or the Source Code, Derived Material or Derivative Products;
+(10) provide services to Third Parties using the Source Code, Derived Material or builds not produced by the Copyright Holder, including hosting them on servers for remote access, such as game servers and cloud gaming;
+(11) remove, obscure or alter copyright notices, license notices or other copyright management information (Article 1300 of the Civil Code), or circumvent technical protection measures (Article 1299 of the Civil Code);
+(12) represent a modified version of the Software, or a version distributed by anyone other than the Copyright Holder, as official, or claim authorship of the Software or any Portion;
+(13) use the Software in any manner described in Section 8;
+(14) instruct or allow any other person to perform any of the above actions, or assist them in doing so.
+
+7.2. The prohibitions of Section 7.1 apply regardless of whether the use is paid or free of charge, public or non-public, performed personally or through third parties, and regardless of the amount or proportion of the Software in the relevant material.
+
+
+8. PROHIBITION OF ARTIFICIAL INTELLIGENCE USE
+
+8.1. Without a separate Written Permission of the Copyright Holder, you may not use the Software, any Portion or any Derived Material, including the Source Code, comments, documentation and change history, to create, train, pre-train, fine-tune, distill, evaluate, test or improve any Artificial Intelligence System, including by:
+(1) including them in datasets, text or code corpora, vector indexes or embedding stores;
+(2) collecting and analyzing them by automated means (text and data mining) for any of those purposes;
+(3) using them in retrieval-augmented generation systems intended to produce code or other materials for Third Parties;
+(4) submitting them to an Artificial Intelligence System as input in order to obtain Derived Material, a translation into another programming language, a paraphrase or an equivalent implementation intended for a Derivative Product or for distribution;
+(5) uploading them to services whose terms allow uploaded data to be used for training Artificial Intelligence Systems.
+
+8.2. A natural person may, while studying the Source Code and working on a Private Modification, use AI-based tools (for example, to explain code or to find errors) provided that, under the terms of the tool's provider, the submitted data is neither used for training Artificial Intelligence Systems nor provided to Third Parties, and the tool's output is used only within the limits of Section 4.1 and Section 5.
+
+8.3. This Section constitutes an express prohibition by the Copyright Holder of text and data mining of the Software, including an express reservation of rights within the meaning of Article 4(3) of Directive (EU) 2019/790 and similar provisions of the laws of other states.
+
+8.4. Any output of an Artificial Intelligence System obtained in breach of this Section is Derived Material created in breach of the License.
+
+
+9. CONTRIBUTIONS AND FORKS FOR PREPARING THEM
+
+9.1. You may submit a Contribution to the Official Repository. The Copyright Holder is under no obligation to review, accept or include a Contribution in the Software, or to explain the reasons for a refusal.
+
+9.2. If the platform hosting the Official Repository allows a copy (fork) of it to be created by built-in functions, such a fork is permitted solely for preparing and submitting a Contribution. Changes in the fork are limited to the changes submitted as part of the Contribution. The fork may not be used for independent development, distribution of builds, publication of other changes or any other purpose, and must be deleted within 30 days after the corresponding pull request is closed or upon the Copyright Holder's request. Creating and keeping such a fork on the platform hosting the Official Repository does not breach Section 7.1(2) or Section 8.1(5). The terms of the platform do not extend the rights granted by the License.
+
+9.3. By submitting a Contribution, you:
+(1) represent that you are the author of the Contribution or are otherwise entitled to provide it, that the Contribution does not infringe the rights of third parties, and that it contains no materials distributed under terms incompatible with the proprietary distribution of the Software;
+(2) grant the Copyright Holder, free of charge, a simple (non-exclusive) license to use the Contribution in any manner, including reproducing, processing, including it in the Software, distributing it and making Commercial Use of it as part of the Software and separately, with the right to grant sublicenses, worldwide, for the entire term of the exclusive right, without any right of unilateral withdrawal on your part;
+(3) consent to the Contribution being used without indication of your name, except for the information retained in the change history of the Official Repository;
+(4) agree that a Contribution included in the Software becomes part of it and is used under the terms determined by the Copyright Holder, including the terms of the License.
+
+9.4. Submitting a Contribution does not alienate the exclusive right in it to the Copyright Holder.
+
+
+10. COMMERCIALIZATION RIGHTS OF THE COPYRIGHT HOLDER
+
+10.1. The Copyright Holder retains the unrestricted right to:
 - sell the Software;
-- distribute official builds;
-- offer paid versions, editions, expansions, updates, services, or other commercial products based on the Software;
-- license the Software under separate commercial agreements;
-- grant additional permissions to selected parties by written agreement.
+- distribute Official Builds;
+- offer paid versions, editions, expansions, updates, services and other commercial products based on the Software;
+- grant rights in the Software under separate agreements, including on commercial terms;
+- grant additional permissions to selected persons by written agreement.
 
-Nothing in this public license limits those rights.
+10.2. The License does not limit these rights in any way.
 
-8. Separate Commercial Licenses
 
-The copyright holder may grant additional rights under a separate written commercial or proprietary license.
+11. SEPARATE LICENSES
 
-A separate written agreement may permit rights otherwise prohibited by this license, including source-code redistribution, modification, integration, commercial redistribution, or creation of derivative works.
+11.1. The Copyright Holder may grant additional rights under a separate written agreement, including rights prohibited by the License: redistribution of the Source Code, processing, integration, commercial redistribution and creation of derivative works.
 
-Unless such an agreement expressly states otherwise, this license remains applicable.
+11.2. A separate agreement applies only within the rights expressly granted by it. In all other respects the License continues to apply between the parties unless the agreement expressly provides otherwise.
 
-9. Third-Party Components
 
-The Software may contain or depend upon Third-Party Components distributed under separate licenses.
+12. THIRD-PARTY COMPONENTS
 
-Those components are not relicensed by this document.
+12.1. The Software may contain or depend on Third-Party Components. The License does not change the terms under which they are distributed.
 
-You must comply with the applicable license of each Third-Party Component.
+12.2. You must comply with the license of each Third-Party Component.
 
-Where a Third-Party Component grants rights broader than this license, those rights apply only to that Third-Party Component and do not extend to the original VoxelRPG code.
+12.3. Where the license of a Third-Party Component grants broader rights than the License, those rights apply only to that Third-Party Component and do not extend to the Software.
 
-10. Trademarks and Branding
 
-This license does not grant any right to use the name "VoxelRPG", associated logos, trademarks, service marks, artwork, or other branding of the copyright holder except as necessary to accurately identify the official Software.
+13. NAME, TRADEMARKS AND BRANDING
 
-No modified or derivative product may represent itself as an official VoxelRPG release.
+13.1. The License does not grant any right to use the name "VoxelRPG", associated logos, trademarks, service marks, artwork or other branding of the Copyright Holder, except for references to the extent necessary to accurately identify the Software and its Official Builds.
 
-11. No Patent License
+13.2. You may not use such designations, or designations confusingly similar to them, in product names, domain names, accounts, application-store listings or in any other manner capable of suggesting an affiliation with the Copyright Holder or an official status.
 
-No patent license is granted by this license except to the limited extent that such a license is legally unavoidable for exercising the rights expressly granted herein.
+13.3. No modified product or Derivative Product may be represented as an official VoxelRPG release.
 
-12. Termination
 
-Your rights under this license terminate automatically if you materially violate its terms.
+14. NO PATENT LICENSE
 
-Upon termination, you must stop exercising the rights granted by this license and, where legally required, cease distribution or use of unauthorized copies or modified versions.
+14.1. The License grants no rights to use inventions, utility models or industrial designs, except where such a right, to the minimum extent necessary, inevitably follows by operation of law from the rights expressly granted by the License.
 
-The copyright holder may, at its sole discretion and in writing, reinstate rights after a violation.
 
-Sections concerning ownership, prohibited use, third-party rights, trademarks, warranty disclaimer, limitation of liability, and applicable legal rights survive termination to the extent permitted by law.
+15. NO IMPLIED RIGHTS
 
-13. No Warranty
+15.1. The License grants no rights by implication, by the conduct of the parties, by exhaustion or on any other ground beyond the rights expressly stated in it, except for rights that cannot be excluded by law.
 
-THE SOFTWARE IS PROVIDED "AS IS" AND "AS AVAILABLE", WITHOUT WARRANTIES OF ANY KIND, EXPRESS OR IMPLIED, TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW.
 
-THE COPYRIGHT HOLDER DISCLAIMS ALL WARRANTIES INCLUDING, WITHOUT LIMITATION, WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE, AND NON-INFRINGEMENT, EXCEPT WHERE SUCH DISCLAIMERS ARE NOT PERMITTED BY APPLICABLE LAW.
+16. LICENSE VERSIONS AND THEIR BINDING TO RELEASES
 
-14. Limitation of Liability
+16.1. This text is version 1.1 of the License, edition of 26 September 2026. It replaces version 1.0 with respect to each Release in whose root directory it is contained.
 
-TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE COPYRIGHT HOLDER SHALL NOT BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, EXEMPLARY, OR OTHER DAMAGES ARISING FROM OR RELATED TO THE SOFTWARE OR THE USE OR INABILITY TO USE THE SOFTWARE.
+16.2. Each Release is used under the version of the License contained in the files LICENSE_ru and LICENSE in the root directory of that Release. An Official Build is used under the version of the License supplied with it or, if none is supplied, under the version contained in the Release of the Official Repository from which the Official Build was produced.
 
-NOTHING IN THIS LICENSE EXCLUDES OR LIMITS LIABILITY THAT CANNOT LAWFULLY BE EXCLUDED OR LIMITED.
+16.3. The version applicable to your copy is determined by the Release from which the copy was obtained. If the Release cannot be determined, the version published in the Official Repository at the time you obtained the copy applies.
 
-15. No Implied Rights
+16.4. The Copyright Holder may publish new versions of the License. A new version applies to the Releases published with it and does not change the terms under which you use Releases obtained earlier. Obtaining and using a Release that contains a new version constitutes acceptance of that version with respect to that Release.
 
-Nothing in this license grants any rights by implication, estoppel, exhaustion, or otherwise beyond the rights expressly stated herein, except where such rights cannot legally be excluded.
+16.5. Each Release is used under its own version of the License. Derived Material containing Portions of several Releases must comply with each of the applicable versions at the same time.
 
-16. Changes to the License
+16.6. Releases published in the Official Repository without a License file are not licensed: all rights in them are reserved, and no rights are granted in them other than those provided by the terms of the platform hosting the Official Repository and by mandatory provisions of applicable law.
 
-The copyright holder may publish future versions of this license.
+16.7. The Copyright Holder may grant rights in any Release on other terms under a separate written agreement.
 
-Unless explicitly stated otherwise, a particular version of the Software remains governed by the license version supplied with that version.
 
-The copyright holder may also distribute the Software under different terms under a separate written agreement.
+17. TERM AND TERMINATION
 
-17. Severability
+17.1. The License remains in force for the term stated in Section 2.2 unless terminated earlier.
 
-If any provision of this license is found to be invalid or unenforceable, that provision shall be interpreted or limited to the minimum extent necessary to make it enforceable, and the remaining provisions shall remain in effect to the fullest extent permitted by applicable law.
+17.2. Upon any breach of the License, all rights granted to you under it terminate automatically from the moment of the breach, without notice. Independently of this, the Copyright Holder may unilaterally withdraw from the license agreement with you in the event of a breach of its terms (Article 450.1 of the Civil Code).
 
-18. Acceptance
+17.3. Upon termination of the License, you must immediately stop using the Software, except for Official Builds used under their own distribution terms, and within 10 days delete all copies of the Source Code, Derived Material and builds not produced by the Copyright Holder in your possession, including Private Modifications and backups, and, upon the Copyright Holder's request, confirm the deletion in writing.
 
-By exercising any rights granted by this license, you agree to be bound by its terms.
+17.4. Rights may be reinstated only by the Copyright Holder's Written Permission, at the Copyright Holder's sole discretion.
 
-If you do not agree to these terms, you may view publicly accessible repository pages only to the extent permitted by the applicable platform's terms and applicable law, but you may not exercise the additional rights granted by this license.
+17.5. You may terminate the License with respect to yourself at any time by ceasing to use the Software and deleting the copies referred to in Section 17.3.
 
-19. Applicable Law
+17.6. Sections 3, 7, 8, 12 to 15 and 18 to 24, Sections 9.3, 9.4 and 17.3, and any other provisions that by their nature are intended to survive, remain in force after termination of the License to the extent permitted by applicable law.
 
-This license is governed by and construed in accordance with the laws of the Russian Federation, without regard to its conflict of law rules.
 
-Any disputes arising from or related to this license shall be subject to the exclusive jurisdiction of the courts of the Russian Federation at the location of the copyright holder.
+18. LICENSEE LIABILITY AND REMEDIES
 
-Несмотря на английский язык настоящего текста, официальным языком лицензии признаётся русский, и в случае расхождений приоритет имеет русскоязычная версия.
+18.1. Any use of the Software in a manner not provided for by the License, after its termination, or otherwise beyond the rights granted constitutes an infringement of the Copyright Holder's exclusive right (Article 1237(3) of the Civil Code).
+
+18.2. In the event of an infringement, the Copyright Holder may use all remedies provided by law, including demanding cessation of the infringement, seizure and destruction of infringing copies, publication of the court decision, and compensation of damages or, at the Copyright Holder's option, payment of statutory compensation under Article 1301 of the Civil Code, and may send takedown requests to operators of platforms and services.
+
+18.3. You are liable for the actions of persons to whom you have provided the Software, any Portion or any Derived Material in breach of the License as for your own actions.
+
+18.4. The remedies provided by the License and by law are cumulative.
+
+
+19. NO WARRANTY
+
+19.1. THE SOFTWARE IS PROVIDED "AS IS" AND "AS AVAILABLE", WITHOUT WARRANTIES OF ANY KIND, EXPRESS OR IMPLIED, TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW.
+
+19.2. THE COPYRIGHT HOLDER GIVES NO WARRANTIES, INCLUDING WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, ABSENCE OF ERRORS, UNINTERRUPTED OPERATION, COMPATIBILITY OR NON-INFRINGEMENT OF THIRD-PARTY RIGHTS, EXCEPT WHERE SUCH A DISCLAIMER IS NOT PERMITTED BY APPLICABLE LAW. THE COPYRIGHT HOLDER IS UNDER NO OBLIGATION TO PROVIDE SUPPORT, FIX ERRORS OR RELEASE UPDATES.
+
+
+20. LIMITATION OF LIABILITY OF THE COPYRIGHT HOLDER
+
+20.1. TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE COPYRIGHT HOLDER SHALL NOT BE LIABLE FOR ANY DAMAGES, INCLUDING DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY AND CONSEQUENTIAL DAMAGES, LOSS OF PROFIT AND LOSS OF DATA, ARISING IN CONNECTION WITH THE SOFTWARE, ITS USE OR INABILITY TO USE IT.
+
+20.2. NOTHING IN THE LICENSE EXCLUDES OR LIMITS ANY LIABILITY THAT CANNOT BE EXCLUDED OR LIMITED BY LAW, INCLUDING LIABILITY FOR INTENTIONAL BREACH OF AN OBLIGATION (ARTICLE 401(4) OF THE CIVIL CODE).
+
+
+21. MANDATORY PROVISIONS
+
+21.1. The License does not limit rights granted to users by mandatory provisions of applicable law, including Articles 1274 and 1280 of the Civil Code, within the limits and on the conditions established by such provisions.
+
+21.2. If any restriction of the License conflicts with a mandatory provision of applicable law, it applies to the maximum extent permitted by that provision.
+
+
+22. GOVERNING LAW AND DISPUTE RESOLUTION
+
+22.1. The License and all relations arising in connection with it are governed by the law of the Russian Federation, without regard to its conflict-of-laws rules. This does not limit the Copyright Holder's right to protect the exclusive right under the law of the state in which protection is sought.
+
+22.2. Disputes arising out of or in connection with the License are subject to the competent court of the Russian Federation at the Copyright Holder's place of residence (location), unless otherwise required by mandatory rules on jurisdiction.
+
+22.3. The Copyright Holder may also seek protection of its rights in the court at the Licensee's place of residence (location) or at the place of the infringement, and may seek interim and provisional measures in any state.
+
+
+23. LANGUAGE OF THE LICENSE
+
+23.1. The official text of the License is the Russian-language text (file LICENSE_ru). This English-language text (file LICENSE) is a translation provided for convenience.
+
+23.2. In case of any discrepancy, inconsistency or ambiguity between the texts, and in the interpretation of the License, the Russian-language text prevails. The English-language text may be used only as an auxiliary aid.
+
+23.3. The numbering of the sections and clauses of both texts is identical. The terms of this English text correspond to the terms defined in Section 1 of the Russian text.
+
+
+24. FINAL PROVISIONS
+
+24.1. If any provision of the License is held invalid or unenforceable, it applies to the maximum extent permitted, and the remaining provisions remain in force.
+
+24.2. The Copyright Holder's failure to exercise any right or to make any claim does not constitute a waiver of that right or claim.
+
+24.3. The License constitutes the entire agreement of the parties regarding its subject matter. Separate written agreements with the Copyright Holder and the licenses of Third-Party Components apply within their own subject matter.
+
+24.4. The words "including" and "among others" introduce non-exhaustive lists. Section headings are for convenience only and do not affect interpretation.
+
+24.5. Communications to the Copyright Holder, including requests for Written Permission, are to be sent through the Issues section of the Official Repository or to the contacts listed in the Official Repository.
 
 ---
 
