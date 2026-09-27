@@ -189,6 +189,7 @@ WeaponRegistry::WeaponRegistry() {
         d.recoveryTime      = 0.15f;
         d.shape             = anim::AttackShape::Chop;
         d.guardFraction     = 0.15f;
+        d.thrown = true;
         defs_[WEAPON_THROWING_KNIFE] = d;
     }
 

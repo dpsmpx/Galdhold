@@ -199,6 +199,11 @@ public:
     /// Для block id → item id.
     u16 blockToItem(u16 blockId) const;
 
+    /// Предмет, которым является оружие: меч в руке стражника — это
+    /// тот же «Iron Sword», что лежит на земле, и рисуется его же
+    /// моделью. ITEM_NONE — у оружия нет предмета (кулак, заклинание).
+    u16 itemForWeapon(u16 weaponId) const;
+
 private:
     ItemRegistry();
     ItemDef defs_[ITEM_MAX_DEFS];

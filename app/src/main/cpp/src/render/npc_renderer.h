@@ -1,55 +1,68 @@
 /**
  * @file npc_renderer.h
- * @brief Рендер: меширование чанков, отсечение, инстансинг, камера.
+ * @brief Рендер: жители и игрок воксельными моделями, предмет в руке, метки.
  */
 #pragma once
 #include "../core/types.h"
-#include "../vk/vk_buffer.h"
-#include "instance_ring.h"
-#include "../vk/vk_pipeline.h"
-#include "../vk/vk_shader.h"
 #include "../vk/vk_context.h"
 #include "../ecs/registry.h"
-#include "mob_renderer.h"
+#include "creature_models.h"
+#include "voxel_model_renderer.h"
+#include "../entity/part_models.h"
 #include <android/asset_manager.h>
 #include <glm/glm.hpp>
 #include <vector>
 
 namespace render {
 
+/// Двуногие — жители и игрок — воксельными моделями того же вокселя,
+/// что у предметов и мобов.
+///
+/// В руке рисуется модель самого предмета: меч стражника — тот же
+/// «Iron Sword», что лежит на земле, воксель в воксель. Метки над
+/// старостой и торговцем — воксельные «!» и монета, а не плоские
+/// цветные коробки.
 class NpcRenderer {
 public:
     bool init(vk::Context& ctx, AAssetManager* mgr, VkDescriptorSetLayout descLayout);
     void destroy();
 
-    /// timeSec — монотонное время кадра: на нём идёт дыхание
-/// в покое. Фаза шага берётся из ecs::Gait, она идёт путём.
+    /// Меши: все облики жителей, игрок, метки, оружие. Без видеокарты.
+    void buildModels();
+
+    /// timeSec — монотонное время кадра: на нём идёт дыхание в покое.
+    /// Фаза шага берётся из ecs::Gait, она идёт путём.
     /// showPlayer — рисовать ли игрока. От первого лица его модель
     /// закрывала бы обзор собственной грудью.
     void rebuild(ecs::Registry& reg, f32 timeSec, bool showPlayer);
     void upload(vk::Context& ctx);
-    /// set передаётся явно и привязывается своим layout'ом. Раньше
-    /// дескрипторы брались те, что оставил после себя рендер чанков:
-    /// Vulkan гарантирует их сохранность только при совместимых
-    /// layout'ах, а совместимость ломается от любого расхождения —
-    /// например от push-константы, которой у чанков теперь есть.
+    /// set передаётся явно и привязывается своим layout'ом.
     void render(vk::Context& ctx, VkDescriptorSet set);
 
-    u32 instanceCount() const { return instanceCount_; }
+    u32 instanceCount() const { return models_.instanceCount(); }
+    u32 drawCount() const { return models_.drawCount(); }
+
+    /// Что будет нарисовано этим кадром — до upload.
+    const ModelInstances& frame() const { return models_.pending(); }
+    const CreatureModels& models() const { return set_; }
+    /// Меш модели предмета в руке; NONE — у предмета её нет.
+    u32 heldMesh(u16 itemId) const {
+        return itemId < heldMesh_.size() ? heldMesh_[itemId] : CreatureModels::NONE;
+    }
+    u32 markerMesh(entity::Marker m) const { return markerMesh_[(u32)m]; }
 
 private:
     /// Игрок — такой же двуногий; своего конвейера ему не нужно.
     void appendPlayer(ecs::Registry& reg, f32 timeSec);
+    /// Оружие в руке — у всякого, у кого оно есть.
+    void appendHeld(ecs::Registry& reg, ecs::Entity e, const entity::Rig& rig,
+                    const entity::Pose& pose, const glm::vec3& root, f32 yaw, f32 flash);
 
-    VkDevice             dev_ = VK_NULL_HANDLE;
-    vk::ShaderCache      shaders_;
-    vk::GraphicsPipeline pipeline_;
-    vk::Buffer           vbo_;
-    vk::Buffer           ibo_;
-    InstanceRing         instances_;
-
-    std::vector<MobInstance> cpu_;
-    u32 instanceCount_ = 0;
+    VoxelModelRenderer models_;
+    CreatureModels     set_;
+    std::vector<u32>   heldMesh_;
+    u32                markerMesh_[(u32)entity::Marker::Count]{};
+    bool               built_ = false;
 };
 
 } // namespace render

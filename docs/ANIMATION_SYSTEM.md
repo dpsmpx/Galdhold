@@ -23,6 +23,8 @@
                 ↓
         entity::resolve → ResolvedPart[]  (коробка + кватернион)
                 ↓
+        render::placeCreature → модель части на месте коробки
+                ↓
                 GPU
 ```
 

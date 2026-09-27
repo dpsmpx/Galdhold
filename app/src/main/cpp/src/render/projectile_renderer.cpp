@@ -4,6 +4,9 @@
  */
 #include "projectile_renderer.h"
 #include "../combat/projectile.h"
+#include "../combat/weapon.h"
+#include "../items/item_def.h"
+#include "../items/item_models.h"
 #include "../ecs/components.h"
 #include "../core/orientation.h"
 #include "../core/log.h"
@@ -103,6 +106,34 @@ void particleInstances(const world::Particles& p, const glm::vec3& eye,
     }
 }
 
+u32 projectileMesh(const combat::Projectile& p) {
+    if (p.isSpell || p.needle) return PROJ_MESH_NONE;
+    if (p.itemId) return PROJ_MESH_ITEMS + p.itemId;
+    const combat::WeaponDef& w = combat::weapons().get(p.weaponId);
+    if (w.thrown) {
+        const u16 item = items::items().itemForWeapon(p.weaponId);
+        if (item) return PROJ_MESH_ITEMS + item;
+    }
+    return p.weaponId == combat::WEAPON_HEAVY_CROSSBOW ? PROJ_MESH_BOLT : PROJ_MESH_ARROW;
+}
+
+void projectilePose(const combat::Projectile& p, const glm::vec3& at, u32 mesh,
+                    f32 modelHeight, glm::vec3& pos, glm::vec4& rot)
+{
+    // Стрела и болт собраны вдоль +Z — туда и смотрит dirQuat.
+    rot = orient::dirQuat(p.velocity);
+    if (mesh >= PROJ_MESH_ITEMS) {
+        // Предмет лежит клинком вдоль +X: четверть оборота к +Z, и он
+        // вертится — нож через голову, сюрикен плашмя.
+        rot = orient::qmul(rot, orient::axisQuat(glm::vec3(0.f, 1.f, 0.f), -1.5707963f));
+        const f32 spin = p.lifeRemaining * 18.f;
+        const bool knife = combat::weapons().get(p.weaponId).thrown;
+        rot = orient::qmul(rot, orient::axisQuat(knife ? glm::vec3(0.f, 0.f, 1.f)
+                                                       : glm::vec3(0.f, 1.f, 0.f), spin));
+    }
+    pos = at - orient::qrot(rot, glm::vec3(0.f, modelHeight * 0.5f, 0.f));
+}
+
 bool ProjectileRenderer::init(vk::Context& ctx, AAssetManager* mgr, VkDescriptorSetLayout descLayout) {
     dev_ = ctx.device();
     instances_.init(dev_, ctx.physicalDevice());
@@ -151,6 +182,20 @@ bool ProjectileRenderer::init(vk::Context& ctx, AAssetManager* mgr, VkDescriptor
     if (!pipeline_.create(dev_, shaders_, d)) return false;
 
     cpu_.reserve(256);
+
+    // Стрела, болт и модели всех предметов — одним буфером.
+    if (!models_.init(ctx, mgr, descLayout)) return false;
+    std::vector<VoxelMesh> meshes(PROJ_MESH_ITEMS + items::ITEM_COUNT);
+    meshes[PROJ_MESH_ARROW] = meshVoxelModel(items::arrowModel(false));
+    meshes[PROJ_MESH_BOLT]  = meshVoxelModel(items::arrowModel(true));
+    for (u16 id = 1; id < items::ITEM_COUNT; ++id)
+        if (items::items().get(id).name)
+            meshes[PROJ_MESH_ITEMS + id] = meshVoxelModel(items::itemModel(id));
+    meshHeight_.assign(meshes.size(), 0.f);
+    for (usize i = 0; i < meshes.size(); ++i)
+        meshHeight_[i] = meshes[i].boundsMax.y - meshes[i].boundsMin.y;
+    if (!models_.setModels(ctx, meshes)) return false;
+
     LOGI("ProjectileRenderer готов");
     return true;
 }
@@ -167,6 +212,7 @@ void ProjectileRenderer::setParticles(const MobInstance* data, u32 count) {
 
 void ProjectileRenderer::rebuild(ecs::Registry& reg) {
     cpu_.clear();
+    models_.begin();
 
     // --- Снаряды ---
     {
@@ -177,25 +223,29 @@ void ProjectileRenderer::rebuild(ecs::Registry& reg) {
             auto* tf = reg.get<ecs::Transform>(e);
             if (!p || !tf) continue;
 
+            // Стрела, болт, летящий предмет — моделью.
+            const u32 mesh = projectileMesh(*p);
+            if (mesh != PROJ_MESH_NONE) {
+                const f32 h = mesh < meshHeight_.size() ? meshHeight_[mesh] : 0.f;
+                glm::vec3 pos;
+                glm::vec4 rot;
+                projectilePose(*p, tf->position, mesh, h, pos, rot);
+                models_.add(mesh, pos, rot, 1.f, 0xFFFFFFFFu);
+                continue;
+            }
+
             MobInstance inst{};
             inst.pos   = tf->position;
             inst.colorGpu = packInstanceColor(p->colorRGBA);
 
-            // Снаряд летит вдоль своей скорости — и выглядеть обязан
-            // так же. Заклинание это сгусток, ему направление не
-            // нужно; стрела — древко, и раньше она летела кубом,
-            // потому что формат инстанса поворота не нёс вовсе.
+            // Светится только заклинание. Сгусток направления не
+            // знает; игла летит вдоль скорости — ледяной штрих.
             if (p->needle) {
-                // Игла: тоньше стрелы и длиннее её относительно
-                // толщины — ледяной штрих, а не древко.
                 inst.size = glm::vec3(p->scale, p->scale, p->scale * 11.f);
                 inst.rot  = orient::dirQuat(p->velocity);
-            } else if (p->isSpell) {
+            } else {
                 inst.size = glm::vec3(p->scale * 2.f);
                 inst.rot  = orient::yawQuat(0.f);
-            } else {
-                inst.size = glm::vec3(p->scale, p->scale, p->scale * 6.f);
-                inst.rot  = orient::dirQuat(p->velocity);
             }
             cpu_.push_back(inst);
         }
@@ -250,7 +300,7 @@ void ProjectileRenderer::rebuild(ecs::Registry& reg) {
 }
 
 void ProjectileRenderer::upload(vk::Context& ctx) {
-    (void)ctx;
+    models_.upload(ctx);
     instanceCount_ = (u32)cpu_.size();
     if (instanceCount_ == 0) return;
     // Пишем прямо в память, видимую процессору: ни временного буфера,
@@ -261,6 +311,8 @@ void ProjectileRenderer::upload(vk::Context& ctx) {
 }
 
 void ProjectileRenderer::render(vk::Context& ctx, VkDescriptorSet set) {
+    // Непрозрачные модели — до полупрозрачного свечения.
+    models_.render(ctx, set);
     if (instanceCount_ == 0 || !instances_.handle() || !pipeline_.valid()) return;
     VkCommandBuffer cmd = ctx.currentCmd();
 
@@ -277,6 +329,7 @@ void ProjectileRenderer::render(vk::Context& ctx, VkDescriptorSet set) {
 }
 
 void ProjectileRenderer::destroy() {
+    models_.destroy();
     vbo_.destroy();
     ibo_.destroy();
     instances_.destroy();

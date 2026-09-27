@@ -3,6 +3,7 @@
  * @brief Оснастка двуногого: одна для NPC, стражи и игрока.
  */
 #include "humanoid_rig.h"
+#include "../render/voxel_model.h"
 
 namespace entity {
 
@@ -88,29 +89,13 @@ Rig humanoidRig(const HumanoidSpec& spec) {
     // Звено руки в половину торса: вся рука выходит длиной с торс и
     // достаёт кончиками до бедра — так силуэт читается как человек.
     const f32 armHalf = torsoLen * 0.5f;
-    const i8 iForearmR =
+    // Предмет держит ПРЕДПЛЕЧЬЕ, а не торс: иначе при замахе рука
+    // уходит, а клинок остаётся висеть.
+    rig.hand =
         addLimb(rig, iTorso, PartRole::UpperArmR, PartRole::LowerArmR,
                 glm::vec3( armX, armY, 0.f), armHalf, armHalf, limb, spec.accentColor);
     addLimb(rig, iTorso, PartRole::UpperArmL, PartRole::LowerArmL,
             glm::vec3(-armX, armY, 0.f), armHalf, armHalf, limb, spec.accentColor);
-
-    // Оружие в правой руке. Крепится к ПРЕДПЛЕЧЬЮ, а не к торсу:
-    // иначе при замахе рука уходит, а клинок остаётся висеть.
-    if (spec.weaponFrac > 0.f) {
-        const f32 bladeLen = H * spec.weaponFrac;
-        const f32 bladeTh  = H * spec.weaponThickFrac;
-        Part w;
-        w.parent    = iForearmR;
-        w.role      = PartRole::Prop;
-        // Сустав — в кисти, то есть у нижнего конца предплечья.
-        w.pivot     = glm::vec3(0.f, -armHalf, 0.f);
-        // Клинок смотрит вперёд и вниз от кисти: так он виден с
-        // игровой камеры и не протыкает собственную ногу.
-        w.boxOffset = glm::vec3(0.f, -bladeLen * 0.35f, bladeLen * 0.42f);
-        w.size      = glm::vec3(bladeTh, bladeLen * 0.82f, bladeTh * 2.2f);
-        w.color     = spec.weaponColor;
-        rig.add(w);
-    }
 
     // Ноги: бёдра у низа торса, то есть в его собственном нуле.
     const f32 legX = shoulderW * 0.25f;
@@ -119,6 +104,16 @@ Rig humanoidRig(const HumanoidSpec& spec) {
             glm::vec3( legX, 0.f, 0.f), legHalf, legHalf, limb, spec.accentColor);
     addLimb(rig, iTorso, PartRole::UpperLegFL, PartRole::LowerLegFL,
             glm::vec3(-legX, 0.f, 0.f), legHalf, legHalf, limb, spec.accentColor);
+
+    // Облик. Кисти — цвета головы, если не сказано иного: рука, до
+    // конца уходящая в рукав, читается культёй.
+    rig.look = spec.look;
+    if (rig.look.hands == 0 && rig.look.face == Face::Human)
+        rig.look.hands = spec.headColor;
+
+    // Коробки — в целые воксели модели, и только потом опора: низ
+    // подошвы после этого лежит на решётке, а значит и на земле.
+    voxelize(rig, render::MODEL_VOXEL);
 
     // Опора выводится из геометрии — тем же правилом, что у мобов.
     {

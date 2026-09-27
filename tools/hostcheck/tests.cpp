@@ -90,6 +90,9 @@
 #include "render/camera.h"
 #include "render/lights.h"
 #include "render/mob_renderer.h"
+#include "render/npc_renderer.h"
+#include "render/creature_models.h"
+#include "entity/part_models.h"
 #include "physics/character_controller.h"
 #include "physics/creature_motion.h"
 #include "input/touch.h"
@@ -2451,7 +2454,7 @@ void testWorldSharesOneLightingModel() {
     // размер набора дескрипторов сходится.
     const char* files[] = {
         "voxel.vert", "voxel.frag", "sky.frag",
-        "mob.vert", "mob.frag", "projectile.vert", "projectile.frag",
+        "mob.frag", "projectile.vert", "projectile.frag",
         "outline.vert", "voxmodel.vert", "flora.vert",
     };
     std::string reference;
@@ -4708,7 +4711,7 @@ namespace {
 std::vector<std::pair<std::string, std::string>> allShaders() {
     static const char* names[] = {
         "voxel.vert", "voxel.frag", "sky.vert", "sky.frag",
-        "mob.vert", "mob.frag",
+        "mob.frag",
         "outline.vert", "outline.frag", "projectile.vert", "projectile.frag",
         "ui.vert", "ui.frag", "voxmodel.vert", "flora.vert",
     };
@@ -10648,7 +10651,7 @@ void testEntityFacingHasNoSidewaysMotion() {
     // и после перехода на кватернион такая проверка ловила бы не
     // расхождение соглашений, а лишь то, что текст шейдера изменился.
     {
-        // Дословно из mob.vert:
+        // Дословно из voxmodel.vert:
         //   return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
         auto shaderQrot = [](const glm::vec4& q, const glm::vec3& v) {
             const glm::vec3 x{ q.x, q.y, q.z };
@@ -10675,8 +10678,7 @@ void testEntityFacingHasNoSidewaysMotion() {
         // Текст шейдера всё же читаем — но на форму поворота, а не на
         // конкретные символы: подмена qrot матрицей другой ручности
         // численную проверку выше обошла бы стороной.
-        for (const char* n : { "app/src/main/cpp/shaders/mob.vert",
-                               "app/src/main/cpp/shaders/projectile.vert",
+        for (const char* n : { "app/src/main/cpp/shaders/projectile.vert",
                                "app/src/main/cpp/shaders/voxmodel.vert" }) {
             const std::string vs = readSource(n);
             if (vs.empty()) continue;
@@ -11047,8 +11049,10 @@ void testPlayerHasModel() {
         for (u8 i = 0; i < n; ++i)
             top = std::max(top, p[i].center.y + p[i].size.y * 0.5f);
 
-        // Коллайдер задан полувысотой 0.90 — значит рост 1.80.
-        check(std::fabs(top - 1.80f) < 1e-3f,
+        // Коллайдер задан полувысотой 0.90 — значит рост 1.80. Модель
+        // собрана из вокселей в 1/32 блока, и 1.80 на их решётку не
+        // ложится: рост совпадает с точностью до полувокселя.
+        check(std::fabs(top - 1.80f) <= render::MODEL_VOXEL * 0.5f + 1e-4f,
               "рост модели совпадает с высотой коллайдера");
         check(std::fabs(entity::lowestPoint(rig, rest, 0.f)) < 1e-3f,
               "и подошва стоит на опоре");
@@ -11559,29 +11563,17 @@ void testGuardsDefendTheVillage() {
     // «Дали оружие» должно быть видно с порога, а не только в таблице
     // урона.
     {
+        // Оружие больше не вшито в скелет коробкой: в руке рисуется
+        // модель самого предмета (см. «существа: в кадр уходят
+        // воксельные модели»). Здесь — что держать есть чем, и держит
+        // РУКА, а не торс: иначе при замахе рука уходит, а меч висит.
         const entity::Rig& guard = npc::rigFor(npc::NPC_GUARD, 0x1234u);
-        const entity::Rig& plain = npc::rigFor(npc::NPC_VILLAGER, 0x1234u);
-        auto props = [](const entity::Rig& r) {
-            int n = 0;
-            for (u8 i = 0; i < r.count; ++i)
-                if (r.parts[i].role == entity::PartRole::Prop && r.parts[i].visible) ++n;
-            return n;
-        };
-        std::snprintf(m, sizeof(m), "у стражника на модели %d предмет(а) в руке",
-                      props(guard));
-        check(props(guard) == 1, m);
-        check(props(plain) == 0, "у безоружного селянина — ничего");
-
-        // Клинок крепится к РУКЕ, а не к торсу: иначе при замахе рука
-        // уходит, а меч остаётся висеть.
-        bool onArm = false;
-        for (u8 i = 0; i < guard.count; ++i) {
-            if (guard.parts[i].role != entity::PartRole::Prop) continue;
-            const i8 par = guard.parts[i].parent;
-            if (par >= 0 && par < (i8)guard.count &&
-                guard.parts[par].role == entity::PartRole::LowerArmR) onArm = true;
-        }
-        check(onArm, "и держит его рукой, а не торсом");
+        const bool arm = guard.hand >= 0 && guard.hand < (i8)guard.count &&
+                         guard.parts[guard.hand].role == entity::PartRole::LowerArmR;
+        check(arm, "стражник держит оружие предплечьем правой руки");
+        check(items::items().itemForWeapon(
+                  npc::npcRegistry().get(npc::NPC_GUARD).weaponId) != items::ITEM_NONE,
+              "и у его оружия есть предмет, модель которого видна в руке");
     }
 
     // ---- 3. Настоящий бой на площадке ----
@@ -15174,6 +15166,7 @@ void testEveryPassSetsViewport() {
     // сказать об этом было некому.
     static const char* files[] = {
         "app/src/main/cpp/src/render/chunk_renderer.cpp",
+        "app/src/main/cpp/src/render/voxel_model_renderer.cpp",
         "app/src/main/cpp/src/render/mob_renderer.cpp",
         "app/src/main/cpp/src/render/npc_renderer.cpp",
         "app/src/main/cpp/src/render/item_renderer.cpp",
@@ -15216,8 +15209,10 @@ void testEveryPassSetsViewport() {
         }
     }
 
-    check(draws >= 9, "проходы, которые рисуют, найдены");
-    if (draws < 9) std::printf("       найдено только %zu\n", draws);
+    // Существа, жители и предметы своих конвейеров больше не держат —
+    // их рисует VoxelModelRenderer, он в списке и считается один раз.
+    check(draws >= 7, "проходы, которые рисуют, найдены");
+    if (draws < 7) std::printf("       найдено только %zu\n", draws);
     check(missing == 0, "каждый из них задаёт вьюпорт и ножницы сам");
     if (missing) std::printf("       первый без вьюпорта: %s\n", firstBad.c_str());
 
@@ -24314,10 +24309,14 @@ void testNpcsVaryBetweenIndividuals() {
             const auto m = measure(npc::rigFor(npc::NPC_VILLAGER, seed));
             shirts.insert(m.shirt);
             skins.insert(m.skin);
-            heights.insert((int)std::lround(m.top * 1000.f));
+            heights.insert((int)std::lround(m.top / render::MODEL_VOXEL));
         }
-        check(heights.size() >= npc::NPC_VARIANTS - 2,
-              "почти каждый облик своего роста");
+        // Рост — целое число вокселей модели: ±8% от 1.75 — это девять
+        // ступеней решётки, и шестнадцать обликов делят их между собой.
+        char m2[120];
+        std::snprintf(m2, sizeof(m2), "обликов разного роста %zu из %u",
+                      heights.size(), (unsigned)npc::NPC_VARIANTS);
+        check(heights.size() >= 6, m2);
         check(shirts.size() >= 8, "и своего оттенка рубахи");
         check(skins.size() >= 4, "оттенков кожи несколько");
     }
@@ -24735,7 +24734,9 @@ void testHumanoidRigIsWholeBody() {
             top = std::max(top, p[i].center.y + p[i].size.y * 0.5f);
         std::snprintf(m, sizeof(m), "рост %.1f: макушка там, где заказано (%.3f)",
                       H, top);
-        check(std::fabs(top - H) < 1e-3f, m);
+        // Макушка на решётке вокселя модели — не дальше полувокселя
+        // от заказанного роста.
+        check(std::fabs(top - H) <= render::MODEL_VOXEL * 0.5f + 1e-4f, m);
 
         // ---- Ни одна часть не под землёй ----
         int sunk = 0;
@@ -24822,9 +24823,13 @@ void testHumanoidRigIsWholeBody() {
 
         bool proportional = true;
         for (u8 i = 0; i < ra.count && i < rb.count; ++i) {
+            // Каждая часть — целые воксели: удвоение сходится с
+            // точностью до вокселя на удвоенной и вокселя на большой.
             const glm::vec3 sa = ra.parts[i].size * 2.f;
             const glm::vec3 sb = rb.parts[i].size;
-            if (glm::length(sa - sb) > 1e-3f) proportional = false;
+            const glm::vec3 d = glm::abs(sa - sb);
+            if (glm::max(d.x, glm::max(d.y, d.z)) > render::MODEL_VOXEL * 2.f + 1e-4f)
+                proportional = false;
         }
         check(proportional, "вдвое выше — значит вдвое крупнее целиком");
     }
@@ -30415,6 +30420,21 @@ void testTradeTellsTruePrice() {
     check(q.unitPrice != ownValue / 2,
           "и это не то же число, что считал экран");
 
+    // Сама цена — продажная, со спредом, а не любая, лишь бы экран и
+    // касса сошлись: иначе порча, взявшая цену покупки, прошла бы обе
+    // сверки выше, оставаясь неверной.
+    {
+        const auto* rep = reg.get<factions::Reputation>(pl.entity());
+        const auto tier = rep ? rep->tier(factions::FactionId::Villagers)
+                              : factions::ReputationTier::Neutral;
+        const auto want = trade::priceFor(SOLD, BASE, tier, true, true);
+        std::snprintf(m, sizeof(m), "продажная цена %u, покупная %u",
+                      (unsigned)want.sellPrice, (unsigned)want.buyPrice);
+        check(true, m);
+        check(q.unitPrice == want.sellPrice, "за продажу дают продажную цену");
+        check(q.unitPrice < want.buyPrice, "и она ниже цены, за которую тот же товар продают");
+    }
+
     // ---- Что написано на экране ----
     std::vector<std::string> sink;
     {
@@ -30485,6 +30505,21 @@ void testTradeRefusalIsVisibleAndDead() {
     const auto q = trade::quoteSell(reg, pl.entity(), trader, UNTRADED, 1);
     check(q.result == trade::TradeResult::NotAllowed, "сделки нет");
     check(q.unitPrice == 0, "и цены у неё нет");
+
+    // Второй отказ — товар в ассортименте есть, но скупать его
+    // торговец не станет: продаёт, а назад не берёт.
+    {
+        const ecs::Entity seller = makeTrader(reg, UNTRADED, 50);
+        if (auto* ti = reg.get<trade::TradeInventory>(seller))
+            if (auto* en = ti->find(UNTRADED)) en->isSellable = false;
+        const auto qs = trade::quoteSell(reg, pl.entity(), seller, UNTRADED, 1);
+        check(qs.result == trade::TradeResult::NotAllowed,
+              "товар, который только продают, назад не берут");
+        const u32 before = inv->countOf(UNTRADED);
+        check(trade::sell(reg, pl.entity(), seller, UNTRADED, 1) ==
+                  trade::TradeResult::NotAllowed && inv->countOf(UNTRADED) == before,
+              "и касса с этим согласна");
+    }
 
     std::vector<std::string> sink;
     ui::UiSystem sys;
@@ -30593,6 +30628,486 @@ void testWholeBagIsOffered() {
     config::L().setLanguage(savedCfg.language);
 }
 
+// ------------------------------------------------------------
+// Существа из тех же вокселей, что предметы.
+//
+// Каждая часть скелета рисовалась цветной коробкой произвольного
+// размера, а предмет рядом — моделью из вокселей в 1/32 блока. Овца
+// рядом с мечом на земле выглядела вставленной из другой игры.
+//
+// Проверки спрашивают три вещи: из чего модели (один воксель на
+// всех), что на них нарисовано (глаза, копыта, кисти) и что уходит в
+// кадр (экземпляры моделей, а не коробки; меч в руке у кисти; метка
+// над торговцем).
+// ------------------------------------------------------------
+namespace {
+
+/// Все оснастки игры: мобы, все облики всех жителей, игрок.
+std::vector<const entity::Rig*> allRigs() {
+    std::vector<const entity::Rig*> out;
+    for (u16 id = 1; id < mobs::MOB_COUNT; ++id) out.push_back(&mobs::rigFor(id));
+    for (u16 id = 1; id < npc::NPC_COUNT; ++id)
+        for (u8 v = 0; v < npc::NPC_VARIANTS; ++v) out.push_back(&npc::rigForVariant(id, v));
+    out.push_back(&player::rig());
+    return out;
+}
+
+bool nearInt(f32 v) { return std::fabs(v - std::round(v)) < 1e-3f; }
+
+/// Воксели заданного цвета на передней грани модели (+Z, первый
+/// сплошной воксель столбца).
+u32 frontCount(const render::VoxelModel& m, u32 color) {
+    u32 n = 0;
+    for (i32 y = 0; y < m.sy; ++y)
+        for (i32 x = 0; x < m.sx; ++x)
+            for (i32 z = m.sz - 1; z >= 0; --z) {
+                if (!m.solid(x, y, z)) continue;
+                if (m.at(x, y, z) == (color | 0xFFu)) ++n;
+                break;
+            }
+    return n;
+}
+
+/// Площадка: ровный камень, над ним воздух.
+bool flatArena(world::ChunkManager& wd, i32& floorY) {
+    bool ready = false;
+    for (int i = 0; i < 900 && !ready; ++i) {
+        wd.update({ 8.f, 70.f, 8.f });
+        ready = wd.isReadyAt(8, 8) && wd.pendingJobs() == 0;
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    if (!ready) return false;
+    floorY = wd.generator().surfaceHeight(8, 8) + 4;
+    for (i32 z = -12; z <= 28; ++z)
+        for (i32 x = -12; x <= 28; ++x) {
+            wd.setVoxel(x, floorY - 1, z, world::STONE);
+            for (i32 y = floorY; y < floorY + 6; ++y) wd.setVoxel(x, y, z, world::AIR);
+        }
+    return true;
+}
+
+} // namespace
+
+void testCreaturesShareTheItemVoxel() {
+    group("существа: тот же воксель, что у предметов");
+
+    world::blocks();
+    items::items();
+    char m[220];
+    const f32 VS = render::MODEL_VOXEL;
+
+    // ---- 1. Один воксель на всех ----
+    {
+        u32 itemsOff = 0, partsOff = 0, parts = 0, markersOff = 0;
+        for (u16 id = 1; id < items::ITEM_COUNT; ++id)
+            if (items::items().get(id).name && items::itemModel(id).voxelSize != VS) ++itemsOff;
+        for (const entity::Rig* r : allRigs())
+            for (u8 i = 0; i < r->count; ++i) {
+                if (!r->parts[i].visible) continue;
+                ++parts;
+                if (entity::partModel(*r, i).voxelSize != VS) ++partsOff;
+            }
+        for (u32 k = 0; k < (u32)entity::Marker::Count; ++k)
+            if (entity::markerModel((entity::Marker)k).voxelSize != VS) ++markersOff;
+        std::snprintf(m, sizeof(m), "воксель 1/%.0f блока у предметов, у %u частей существ и у меток",
+                      (double)(1.f / VS), parts);
+        check(itemsOff == 0 && partsOff == 0 && markersOff == 0, m);
+        check(parts > 100, "частей много: мобы, все облики жителей и игрок");
+    }
+
+    // ---- 2. Части в целых вокселях, углы на решётке ----
+    {
+        u32 frac = 0, offGrid = 0, dimsOff = 0;
+        const char* bad = nullptr;
+        for (const entity::Rig* r : allRigs()) {
+            glm::vec3 piv[entity::MAX_PARTS];
+            for (u8 i = 0; i < r->count; ++i) {
+                const entity::Part& p = r->parts[i];
+                const glm::vec3 base = (p.parent >= 0) ? piv[p.parent] : glm::vec3(0.f);
+                piv[i] = base + p.pivot;
+                if (!p.visible) continue;
+                const glm::vec3 n = p.size / VS;
+                if (!nearInt(n.x) || !nearInt(n.y) || !nearInt(n.z)) { ++frac; if (!bad) bad = "размер"; }
+                const glm::vec3 lo = (piv[i] + p.boxOffset - p.size * 0.5f) / VS;
+                if (!nearInt(lo.x) || !nearInt(lo.y) || !nearInt(lo.z)) ++offGrid;
+                const render::VoxelModel md = entity::partModel(*r, i);
+                if (std::fabs((f32)md.sx * VS - p.size.x) > 1e-4f ||
+                    std::fabs((f32)md.sy * VS - p.size.y) > 1e-4f ||
+                    std::fabs((f32)md.sz * VS - p.size.z) > 1e-4f) ++dimsOff;
+            }
+        }
+        check(frac == 0, "каждая часть — целое число вокселей по каждой оси");
+        check(offGrid == 0, "углы коробок в покое лежат на решётке вокселя: тело — одна сетка");
+        check(dimsOff == 0, "модель части ровно той величины, что коробка оснастки");
+    }
+
+    // ---- 3. Что нарисовано ----
+    {
+        // Лицо: два глаза, а не один во весь лоб, — между зрачками кожа.
+        u32 faces = 0, oneEye = 0, noEye = 0;
+        for (const entity::Rig* r : allRigs()) {
+            if (r->look.face != entity::Face::Human) continue;
+            for (u8 i = 0; i < r->count; ++i) {
+                if (r->parts[i].role != entity::PartRole::Head) continue;
+                ++faces;
+                const render::VoxelModel h = entity::partModel(*r, i);
+                if (frontCount(h, r->look.eye) < 2) { ++noEye; continue; }
+                // Ряд глаз: ищем ряд с зрачками и считаем отдельные куски.
+                bool split = false;
+                for (i32 y = 0; y < h.sy && !split; ++y) {
+                    i32 runs = 0; bool in = false;
+                    for (i32 x = 0; x < h.sx; ++x) {
+                        const bool eye = h.at(x, y, h.sz - 1) == (r->look.eye | 0xFFu);
+                        if (eye && !in) ++runs;
+                        in = eye;
+                    }
+                    if (runs >= 2) split = true;
+                }
+                if (!split) ++oneEye;
+            }
+        }
+        std::snprintf(m, sizeof(m), "лиц у двуногих %u: без глаз %u, с одним глазом %u",
+                      faces, noEye, oneEye);
+        check(faces > 100 && noEye == 0 && oneEye == 0, m);
+
+        // Звери: глаза по обоим бокам головы.
+        u32 beasts = 0, blind = 0;
+        for (u16 id = 1; id < mobs::MOB_COUNT; ++id) {
+            const entity::Rig& r = mobs::rigFor(id);
+            if (r.look.face != entity::Face::Beast && r.look.face != entity::Face::Bird) continue;
+            for (u8 i = 0; i < r.count; ++i) {
+                if (r.parts[i].role != entity::PartRole::Head) continue;
+                ++beasts;
+                const render::VoxelModel h = entity::partModel(r, i);
+                bool left = false, right = false;
+                for (i32 y = 0; y < h.sy; ++y)
+                    for (i32 z = 0; z < h.sz; ++z) {
+                        left  |= h.at(0, y, z) == (r.look.eye | 0xFFu);
+                        right |= h.at(h.sx - 1, y, z) == (r.look.eye | 0xFFu);
+                    }
+                if (!left || !right) ++blind;
+            }
+        }
+        std::snprintf(m, sizeof(m), "у %u зверей и птиц глаза с обеих сторон головы", beasts);
+        check(beasts >= 5 && blind == 0, m);
+
+        // Ноги и руки: копыта, сапоги, лапы — внизу голени; кисти — внизу
+        // предплечья.
+        u32 feet = 0, bare = 0, hands = 0, stumps = 0;
+        for (const entity::Rig* r : allRigs())
+            for (u8 i = 0; i < r->count; ++i) {
+                const entity::Part& p = r->parts[i];
+                const bool leg = p.role == entity::PartRole::LowerLegFL ||
+                                 p.role == entity::PartRole::LowerLegFR ||
+                                 p.role == entity::PartRole::LowerLegBL ||
+                                 p.role == entity::PartRole::LowerLegBR;
+                const bool arm = p.role == entity::PartRole::LowerArmL ||
+                                 p.role == entity::PartRole::LowerArmR;
+                if (!(leg && r->look.feet != entity::Feet::Plain) && !(arm && r->look.hands)) continue;
+                const render::VoxelModel md = entity::partModel(*r, i);
+                const u32 bottom = md.at(md.sx / 2, 0, md.sz / 2);
+                if (leg) { ++feet; if (bottom == (p.color | 0xFFu)) ++bare; }
+                if (arm) { ++hands; if (bottom != (r->look.hands | 0xFFu)) ++stumps; }
+            }
+        std::snprintf(m, sizeof(m), "голеней с обувью или копытом %u, босых %u; предплечий с кистью %u, без %u",
+                      feet, bare, hands, stumps);
+        check(feet > 0 && bare == 0 && hands > 0 && stumps == 0, m);
+    }
+
+    // ---- 4. Меши: наружу и замкнуты, и не дороже бюджета ----
+    {
+        render::NpcRenderer npcR;
+        npcR.buildModels();
+        render::MobRenderer mobR;
+        mobR.buildModels();
+        u32 inward = 0, open = 0;
+        usize quads = 0, bytes = 0;
+        for (const auto* set : { &npcR.models(), &mobR.models() })
+            for (const render::VoxelMesh& mesh : set->meshes()) {
+                glm::vec3 area{ 0.f };
+                for (usize t = 0; t + 2 < mesh.indices.size(); t += 3) {
+                    const auto& a = mesh.vertices[mesh.indices[t]];
+                    const auto& b = mesh.vertices[mesh.indices[t + 1]];
+                    const auto& c = mesh.vertices[mesh.indices[t + 2]];
+                    const glm::vec3 n = glm::cross(b.pos - a.pos, c.pos - a.pos);
+                    if (glm::dot(n, a.normal) <= 0.f) ++inward;
+                    area += n;
+                }
+                if (glm::length(area) > 1e-4f) ++open;
+                quads += mesh.quadCount();
+                bytes += mesh.vertices.size() * sizeof(render::VoxelModelVertex) +
+                         mesh.indices.size() * sizeof(u32);
+            }
+        const usize meshes = npcR.models().meshes().size() + mobR.models().meshes().size();
+        std::snprintf(m, sizeof(m), "мешей %zu, квадов %zu, %.1f МБ на видеокарте; вывернутых граней %u",
+                      meshes, quads, (double)bytes / (1024.0 * 1024.0), inward);
+        check(inward == 0 && open == 0, m);
+        check(bytes < 16u * 1024u * 1024u, "все облики всех существ — меньше 16 МБ");
+
+        // Одно существо в кадре — не дороже тысячи квадов: деревня из
+        // десятка жителей не должна стоить больше, чем лес за ней.
+        usize worst = 0;
+        const char* worstName = "";
+        auto cost = [&](const render::CreatureModels& set, const entity::Rig& r, const char* name) {
+            usize q = 0;
+            u8 k = 0;
+            for (u8 i = 0; i < r.count; ++i) {
+                if (!r.parts[i].visible) continue;
+                const u32 id = set.partMesh(r, k++);
+                if (id != render::CreatureModels::NONE) q += set.meshes()[id].quadCount();
+            }
+            if (q > worst) { worst = q; worstName = name; }
+        };
+        for (u16 id = 1; id < mobs::MOB_COUNT; ++id)
+            cost(mobR.models(), mobs::rigFor(id), mobs::mobRegistry().get(id).name);
+        for (u16 id = 1; id < npc::NPC_COUNT; ++id)
+            for (u8 v = 0; v < npc::NPC_VARIANTS; ++v)
+                cost(npcR.models(), npc::rigForVariant(id, v), npc::npcRegistry().get(id).name);
+        cost(npcR.models(), player::rig(), "Player");
+        std::snprintf(m, sizeof(m), "самое дорогое существо — %s, %zu квадов", worstName, worst);
+        check(worst > 0 && worst <= 1000, m);
+    }
+}
+
+/// Нижняя точка всех экземпляров кадра в мире — по вершинам мешей.
+f32 lowestPoint(const render::ModelInstances& frame,
+                const std::vector<render::VoxelMesh>& meshes,
+                u32 skipA = render::CreatureModels::NONE,
+                u32 skipB = render::CreatureModels::NONE,
+                u32 skipC = render::CreatureModels::NONE) {
+    f32 low = 1e9f;
+    for (const auto& [mesh, inst] : frame) {
+        if (mesh >= meshes.size() || mesh == skipA || mesh == skipB || mesh == skipC)
+            continue;
+        const glm::quat q(inst.rot.w, inst.rot.x, inst.rot.y, inst.rot.z);
+        for (const auto& v : meshes[mesh].vertices)
+            low = std::min(low, (inst.pos + q * (v.pos * inst.scale)).y);
+    }
+    return low;
+}
+
+void testCreaturesReachTheFrame() {
+    group("существа: в кадр уходят воксельные модели");
+
+    world::blocks();
+    items::items();
+    jobs::gJobs.start(2);
+    char m[220];
+
+    world::ChunkManager wd(0x7E5E1ull, 2);
+    i32 F = 0;
+    const bool ok = flatArena(wd, F);
+    check(ok, "площадка построена");
+    if (!ok) { jobs::gJobs.stop(); return; }
+
+    ecs::Registry reg;
+
+    // ---- Моб: по экземпляру на видимую часть, вспышка доходит ----
+    {
+        const ecs::Entity sheep = mobs::spawnMob(wd, reg, mobs::MOB_SHEEP,
+                                                 glm::vec3(2.5f, (f32)F, 2.5f));
+        check(sheep.valid(), "овца поставлена");
+        render::MobRenderer mr;
+        mr.buildModels();
+        mr.rebuild(reg, 0.f);
+        const entity::Rig& rig = mobs::rigFor(mobs::MOB_SHEEP);
+        u32 visible = 0;
+        for (u8 i = 0; i < rig.count; ++i) visible += rig.parts[i].visible ? 1u : 0u;
+        std::snprintf(m, sizeof(m), "частей овцы %u, моделей в кадре %zu", visible, mr.frame().size());
+        check(mr.frame().size() == visible, m);
+        bool meshesOk = true;
+        for (const auto& [mesh, inst] : mr.frame())
+            meshesOk &= mesh < mr.models().meshes().size() && inst.flash == 0.f;
+        check(meshesOk, "каждая — меш из таблицы моделей, без вспышки");
+
+        // Копыта на земле. Модель части стоит на своём Y = 0, а
+        // оснастка знает середину коробки: забудь опустить экземпляр
+        // на полвысоты — и овца висит над травой на полноги.
+        const f32 low = lowestPoint(mr.frame(), mr.models().meshes());
+        const f32 foot = reg.get<ecs::Transform>(sheep)->position.y;
+        std::snprintf(m, sizeof(m), "нижняя точка овцы %.3f, земля под ней %.3f",
+                      (double)low, (double)foot);
+        check(std::fabs(low - foot) <= render::MODEL_VOXEL, m);
+
+        if (auto* ai = reg.get<mobs::MobAI>(sheep)) ai->damageFlash = 0.125f;
+        mr.rebuild(reg, 0.f);
+        bool flashed = !mr.frame().empty();
+        for (const auto& [mesh, inst] : mr.frame()) flashed &= std::fabs(inst.flash - 0.5f) < 1e-4f;
+        check(flashed, "удар — и все части вспыхивают вполсилы на половине срока вспышки");
+        reg.destroy(sheep);
+    }
+
+    // ---- Жители: меч стражника у кисти, метки над старостой и торговцем ----
+    {
+        const ecs::Entity guard = npc::spawnNpc(wd, reg, npc::NPC_GUARD,
+                                                glm::vec3(2.5f, (f32)F, 2.5f), 0x60A2Dull);
+        const ecs::Entity plain = npc::spawnNpc(wd, reg, npc::NPC_VILLAGER,
+                                                glm::vec3(6.5f, (f32)F, 2.5f), 0x9111Aull);
+        const ecs::Entity elder = npc::spawnNpc(wd, reg, npc::NPC_QUEST_GIVER,
+                                                glm::vec3(10.5f, (f32)F, 2.5f), 0xE1DE7ull);
+        const ecs::Entity trader = npc::spawnNpc(wd, reg, npc::NPC_TRADER,
+                                                 glm::vec3(14.5f, (f32)F, 2.5f), 0x7AADEull);
+        check(guard.valid() && plain.valid() && elder.valid() && trader.valid(),
+              "стражник, селянин, староста и торговец поставлены");
+
+        render::NpcRenderer nr;
+        nr.buildModels();
+        nr.rebuild(reg, 0.f, false);
+
+        const u16 swordItem = items::items().itemForWeapon(
+            npc::npcRegistry().get(npc::NPC_GUARD).weaponId);
+        const u32 swordMesh = nr.heldMesh(swordItem);
+        check(swordItem != items::ITEM_NONE && swordMesh != render::CreatureModels::NONE,
+              "у оружия стражника есть предмет, а у предмета — модель в руке");
+
+        // Где кисть стражника в этом кадре.
+        const auto* tf = reg.get<ecs::Transform>(guard);
+        const auto* fc = reg.get<ecs::Facing>(guard);
+        const auto* look = reg.get<ecs::Appearance>(guard);
+        const entity::Rig& gr = npc::rigFor(npc::NPC_GUARD, look ? look->seed : 0u);
+        entity::Pose pose;
+        anim::AnimState st;
+        anim::poseFor(gr, pose, st);
+        const entity::Grip grip = entity::resolveGrip(gr, pose, tf->position, fc ? fc->yaw : 0.f);
+
+        u32 swords = 0;
+        f32 gripErr = 1e9f;
+        for (const auto& [mesh, inst] : nr.frame()) {
+            if (mesh != swordMesh) continue;
+            ++swords;
+            const glm::quat q(inst.rot.w, inst.rot.x, inst.rot.y, inst.rot.z);
+            const glm::vec3 handle = inst.pos + q * render::gripPoint(items::itemModel(swordItem));
+            gripErr = std::min(gripErr, glm::length(handle - grip.pos));
+        }
+        std::snprintf(m, sizeof(m), "мечей в кадре %u, рукоять от кисти в %.4f блока", swords, (double)gripErr);
+        check(swords == 1, m);
+        check(gripErr < 1e-3f, "меч в руке — у кисти, а не где-то рядом");
+
+        u32 quest = 0, coin = 0;
+        for (const auto& [mesh, inst] : nr.frame()) {
+            quest += mesh == nr.markerMesh(entity::Marker::Quest);
+            coin  += mesh == nr.markerMesh(entity::Marker::Trade);
+        }
+        check(quest == 1, "над старостой — воксельный «!»");
+        check(coin == 1, "над торговцем — воксельная монета");
+
+        // Ступни жителей — на земле (меч и метки не в счёт).
+        const f32 low = lowestPoint(nr.frame(), nr.models().meshes(), swordMesh,
+                                    nr.markerMesh(entity::Marker::Quest),
+                                    nr.markerMesh(entity::Marker::Trade));
+        std::snprintf(m, sizeof(m), "нижняя точка жителей %.3f, земля %.3f",
+                      (double)low, (double)tf->position.y);
+        check(std::fabs(low - tf->position.y) <= render::MODEL_VOXEL, m);
+
+        // Игрок: в руке то, что надето, — только когда его видно.
+        player::Player pl;
+        pl.init(reg, glm::vec3(18.5f, (f32)F, 6.5f));
+        nr.rebuild(reg, 0.f, true);
+        u32 withPlayer = 0;
+        for (const auto& [mesh, inst] : nr.frame()) withPlayer += mesh == swordMesh;
+        nr.rebuild(reg, 0.f, false);
+        u32 without = 0;
+        for (const auto& [mesh, inst] : nr.frame()) without += mesh == swordMesh;
+        std::snprintf(m, sizeof(m), "мечей в кадре: с игроком %u, без него %u", withPlayer, without);
+        check(withPlayer == without + 1, m);
+    }
+
+    jobs::gJobs.stop();
+}
+
+void testFlyingThingsAreModels() {
+    group("снаряды и батут: то, что летит и лежит, — воксельные модели");
+
+    world::blocks();
+    items::items();
+
+    auto shot = [](u16 weapon, bool spell, u16 item) {
+        combat::Projectile p{};
+        p.weaponId = weapon;
+        p.isSpell  = spell;
+        p.itemId   = item;
+        p.velocity = glm::vec3(3.f, 1.f, 5.f);
+        p.lifeRemaining = 1.3f;
+        return p;
+    };
+    const u16 knife = items::items().itemForWeapon(combat::WEAPON_THROWING_KNIFE);
+    check(render::projectileMesh(shot(combat::WEAPON_HUNTING_BOW, false, 0)) == render::PROJ_MESH_ARROW,
+          "из лука летит стрела");
+    check(render::projectileMesh(shot(combat::WEAPON_HEAVY_CROSSBOW, false, 0)) == render::PROJ_MESH_BOLT,
+          "из арбалета — болт");
+    check(knife != items::ITEM_NONE &&
+          render::projectileMesh(shot(combat::WEAPON_THROWING_KNIFE, false, 0)) ==
+              render::PROJ_MESH_ITEMS + knife,
+          "метательный нож летит своей моделью");
+    check(render::projectileMesh(shot(0, false, items::ITEM_SHURIKEN)) ==
+              render::PROJ_MESH_ITEMS + items::ITEM_SHURIKEN,
+          "сюрикен — своей");
+    check(render::projectileMesh(shot(combat::WEAPON_FIRE_STAFF, true, 0)) == render::PROJ_MESH_NONE,
+          "а заклинание по-прежнему светится");
+
+    // Середина модели — в точке снаряда, нос — по скорости.
+    {
+        const combat::Projectile a = shot(combat::WEAPON_HUNTING_BOW, false, 0);
+        const render::VoxelModel am = items::arrowModel(false);
+        const f32 h = (f32)am.sy * am.voxelSize;
+        glm::vec3 pos; glm::vec4 rot;
+        const glm::vec3 at{ 10.f, 40.f, -3.f };
+        render::projectilePose(a, at, render::PROJ_MESH_ARROW, h, pos, rot);
+        const glm::vec3 mid = pos + orient::qrot(rot, glm::vec3(0.f, h * 0.5f, 0.f));
+        const glm::vec3 nose = orient::qrot(rot, glm::vec3(0.f, 0.f, 1.f));
+        check(glm::length(mid - at) < 1e-4f, "стрела стоит серединой в точке снаряда");
+        check(glm::dot(nose, glm::normalize(a.velocity)) > 0.999f, "и смотрит остриём по полёту");
+    }
+
+    const f32 VS = render::MODEL_VOXEL;
+    check(items::arrowModel(false).voxelSize == VS && items::arrowModel(true).voxelSize == VS &&
+          items::trampolinePadModel().voxelSize == VS,
+          "стрела, болт и батут — того же вокселя, что предметы");
+    {
+        const render::VoxelModel pad = items::trampolinePadModel();
+        const items::Trampoline tr{};
+        check(std::fabs((f32)pad.sx * VS - tr.radius * 2.f) <= VS &&
+              std::fabs((f32)pad.sy * VS - items::TRAMPOLINE_PAD_H) <= VS,
+              "площадка батута ровно того размера, в котором он подбрасывает");
+    }
+
+    // Брошенный батут доходит до кадра моделью.
+    {
+        ecs::Registry reg;
+        const ecs::Entity e = reg.create();
+        ecs::Transform tf; tf.position = glm::vec3(3.5f, 40.f, 3.5f);
+        reg.add(e, tf);
+        reg.add(e, items::Trampoline{});
+        render::ItemRenderer ir;
+        ir.rebuild(reg);
+        u32 pads = 0;
+        for (const auto& [mesh, inst] : ir.frame()) pads += mesh == render::ItemRenderer::PAD_MODEL;
+        check(pads == 1, "брошенный батут в кадре — моделью площадки");
+    }
+}
+
+void testCreatureFlashReachesTheShader() {
+    group("существа: вспышка урона доходит до цвета");
+    const std::string vs = readSource("app/src/main/cpp/shaders/voxmodel.vert");
+    check(!vs.empty(), "шейдер моделей прочитан");
+    check(vs.find("in float iFlash") != std::string::npos, "вспышка — вход экземпляра");
+    // Всё присваивание цвета целиком, без пробелов: вход, объявленный
+    // и не прочитанный, вспышки не даёт — а объявление и красная
+    // константа в тексте остаются и без него.
+    std::string expr;
+    const usize at = vs.find("vColor    =");
+    if (at != std::string::npos) {
+        const usize end = vs.find(';', at);
+        for (usize i = vs.find('=', at) + 1; i < end && i < vs.size(); ++i)
+            if (vs[i] != ' ' && vs[i] != '\n') expr += vs[i];
+    }
+    check(expr == "mix(inColor*iTint,vec4(1.0,40.0/255.0,40.0/255.0,1.0),"
+                  "clamp(iFlash,0.0,1.0))",
+          "и ведёт цвет к (255, 40, 40) долей вспышки, как вела коробка");
+    if (expr.find("iFlash") == std::string::npos)
+        std::printf("       цвет считается как: %s\n", expr.c_str());
+}
+
 int main() {
     std::printf("hostcheck: проверки логики\n");
     testNoise();
@@ -30657,6 +31172,10 @@ int main() {
     testHealthRegenWaitsForCalm();
     testMobsThreatenNewPlayer();
     testCoinsGoToTheWallet();
+    testCreaturesShareTheItemVoxel();
+    testCreaturesReachTheFrame();
+    testCreatureFlashReachesTheShader();
+    testFlyingThingsAreModels();
     testTradeTellsTruePrice();
     testTradeRefusalIsVisibleAndDead();
     testWholeBagIsOffered();

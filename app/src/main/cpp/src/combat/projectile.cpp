@@ -47,6 +47,7 @@ ecs::Entity spawnProjectile(ecs::Registry& reg,
     proj.isSpell           = p.isSpell;
     proj.needle            = p.needle;
     proj.shardColor        = p.shardColor;
+    proj.itemId            = p.itemId;
     reg.add(e, proj);
 
     reg.add(e, ecs::Kind{ ecs::EntityKind::Projectile });

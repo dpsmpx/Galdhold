@@ -24,6 +24,11 @@
 #include "render/voxel_pipeline.h"
 #include "render/flora_models.h"
 #include "render/flora_renderer.h"
+#include "render/creature_models.h"
+#include "entity/showcase.h"
+#include "entity/locomotion.h"
+#include "items/item_def.h"
+#include "items/item_models.h"
 #include "world/flora.h"
 #include "world/day_cycle.h"
 #include "world/debug_scene.h"
@@ -156,6 +161,15 @@ int main(int argc, char** argv) {
     // Минимальная детерминированная сцена вместо генератора: та же
     // функция строит её и в игре, см. world/debug_scene.
     bool  minimalScene = false;
+    // Витрина существ: весь ряд моделей — мобы, жители, игрок, — те же
+    // меши и тот же конвейер, что в игре. --showcase <фаза шага>.
+    bool  showcase = false;
+    float showcasePhase = 0.f;
+    float showcaseZ = 6.f;
+    // Камера витрины относительно середины первого ряда: отступ назад,
+    // высота, наклон и сдвиг вбок; с какой модели начинать ряд.
+    float showBack = 8.5f, showUp = 3.2f, showPitch = -0.22f, showSide = 0.f;
+    int   showFirst = 0;
     bool  camGiven = false;
     int   bestTri = -1, bestMesh = -1;
     float bestArea = 0.f;
@@ -216,6 +230,13 @@ int main(int argc, char** argv) {
         else if (a == "--flora")   drawFlora = atoi(next()) != 0;
         else if (a == "--look")    look = next();
         else if (a == "--repeat")  repeat = std::max(1, atoi(next()));
+        else if (a == "--showcase") { showcase = true; showcasePhase = (float)atof(next()); }
+        else if (a == "--showcase-z") showcaseZ = (float)atof(next());
+        else if (a == "--showcase-view") {
+            showBack = (float)atof(next()); showUp = (float)atof(next());
+            showPitch = (float)atof(next()); showSide = (float)atof(next());
+        }
+        else if (a == "--showcase-first") showFirst = atoi(next());
         else if (a == "--scene") {
             const std::string v = next();
             if (v == "minimal") minimalScene = true;
@@ -537,6 +558,31 @@ int main(int argc, char** argv) {
     } else {
         eye = { px, (float)gen.surfaceHeight((i32)px, (i32)pz) + height, pz };
     }
+
+    // Витрина: ряды моделей на земле перед камерой. Земля ищется в
+    // самих чанках, а не у генератора: в минимальной сцене рельеф
+    // свой.
+    auto groundTop = [&](float x, float z) -> float {
+        const i32 wx = (i32)std::floor(x), wz = (i32)std::floor(z);
+        const i32 cx = (i32)std::floor((float)wx / (float)world::CHUNK_SIZE);
+        const i32 cz = (i32)std::floor((float)wz / (float)world::CHUNK_SIZE);
+        const world::Chunk* c = findChunk(cx, cz);
+        if (!c) return 0.f;
+        const i32 lx = wx - cx * world::CHUNK_SIZE, lz = wz - cz * world::CHUNK_SIZE;
+        for (i32 y = world::CHUNK_SIZE_Y - 1; y > 0; --y)
+            if (c->voxels[world::chunkIndex(lx, y, lz)] != world::AIR) return (float)(y + 1);
+        return 0.f;
+    };
+    glm::vec3 showAnchor{ 0.f };
+    if (showcase) {
+        showAnchor = { eye.x, 0.f, eye.z + showcaseZ };
+        showAnchor.y = groundTop(showAnchor.x, showAnchor.z);
+        if (!camGiven) {
+            eye   = showAnchor + glm::vec3(showSide, showUp, -showBack);
+            yaw   = 0.f;
+            pitch = showPitch;
+        }
+    }
     cam.setDebugCamera(eye, yaw, pitch);
 
     // Свет суток берётся из того же DayCycle, что у игры, а не из
@@ -679,6 +725,89 @@ int main(int argc, char** argv) {
                     "(мешей %zu, вершин %zu)\n",
                     records, fin.size(), floraBatch.draws().size(), floraBatch.quads(),
                     fm.size(), fv.size());
+    }
+
+    // ---- существа: те же меши частей, та же поза, тот же конвейер ----
+    vk::GraphicsPipeline creaturePipe;
+    vk::Buffer creatureVb, creatureIb, creatureInst;
+    struct CRange { u32 first = 0, count = 0; i32 vertexOffset = 0; };
+    std::vector<CRange> cRanges;
+    std::vector<render::VoxelModelRenderer::Draw> cDraws;
+    if (showcase) {
+        items::items();
+        render::CreatureModels set;
+        entity::ShowcaseSlot slots[entity::SHOWCASE_MAX];
+        const u8 n = entity::buildShowcase(slots, entity::SHOWCASE_MAX,
+                                           showcasePhase, showcasePhase > 0.f ? 0.6f : 0.f);
+        // Сетка по пять в ряд, ряды уходят вдаль: мелкие спереди.
+        render::ModelInstances inst;
+        u32 swordMesh = render::CreatureModels::NONE;
+        const u16 sword = items::items().itemForWeapon(1);
+        for (u8 i = 0; i < n; ++i) {
+            set.addRig(*slots[i].rig);
+        }
+        if (sword) swordMesh = set.addModel(items::itemModel(sword));
+        for (u8 i = 0; i < n; ++i) {
+            entity::Pose pose;
+            anim::poseFor(*slots[i].rig, pose, slots[i].state);
+            const int k = ((int)i - showFirst + (int)n) % (int)n;
+            const float col = (float)(k % 5) - 2.f, row = (float)(k / 5);
+            glm::vec3 at = showAnchor + glm::vec3(col * 2.3f, 0.f, row * 3.4f);
+            at.y = groundTop(at.x, at.z);
+            render::placeCreature(set, *slots[i].rig, pose, at, 3.14159265f, 0.f, inst);
+            if (i < 3 && swordMesh != render::CreatureModels::NONE)
+                render::placeHeld(swordMesh, items::itemModel(sword),
+                                  entity::resolveGrip(*slots[i].rig, pose, at, 3.14159265f),
+                                  0.f, inst);
+        }
+        std::vector<render::VoxelModelVertex> cv;
+        std::vector<u32> ci;
+        usize quads = 0;
+        for (const auto& m : set.meshes()) {
+            cRanges.push_back({ (u32)ci.size(), (u32)m.indices.size(), (i32)cv.size() });
+            cv.insert(cv.end(), m.vertices.begin(), m.vertices.end());
+            ci.insert(ci.end(), m.indices.begin(), m.indices.end());
+            quads += m.quadCount();
+        }
+        // Разложить по мешам — тем же правилом, что VoxelModelRenderer::batch:
+        // экземпляры одной модели подряд, один вызов на модель.
+        std::stable_sort(inst.begin(), inst.end(),
+                         [](const auto& a, const auto& b) { return a.first < b.first; });
+        std::vector<render::VoxelModelInstance> sorted;
+        for (const auto& [mesh, one] : inst) {
+            if (cDraws.empty() || cDraws.back().model != mesh)
+                cDraws.push_back({ mesh, (u32)sorted.size(), 0 });
+            ++cDraws.back().count;
+            sorted.push_back(one);
+        }
+        if (!creatureVb.create(dev, phys, cv.size() * sizeof(render::VoxelModelVertex),
+                               vk::BufferUsage::Vertex, true) ||
+            !creatureIb.create(dev, phys, ci.size() * sizeof(u32), vk::BufferUsage::Index, true) ||
+            !creatureInst.create(dev, phys, sorted.size() * sizeof(render::VoxelModelInstance),
+                                 vk::BufferUsage::Vertex, true))
+            return 1;
+        creatureVb.write(cv.data(), cv.size() * sizeof(render::VoxelModelVertex));
+        creatureIb.write(ci.data(), ci.size() * sizeof(u32));
+        creatureInst.write(sorted.data(), sorted.size() * sizeof(render::VoxelModelInstance));
+
+        vk::PipelineDesc d{};
+        d.renderPass   = rp;
+        d.descLayout   = desc.layout();
+        d.vertName     = "shaders/voxmodel.vert.spv";
+        d.fragName     = "shaders/mob.frag.spv";
+        d.depthFormat  = DEPTH;
+        d.cullMode     = VK_CULL_MODE_BACK_BIT;
+        d.depthTest    = true;
+        d.depthWrite   = true;
+        d.blend        = false;
+        d.bindings     = render::VOXMODEL_BINDINGS;
+        d.bindingCount = render::VOXMODEL_BINDING_COUNT;
+        d.attrs        = render::VOXMODEL_ATTRS;
+        d.attrCount    = render::VOXMODEL_ATTR_COUNT;
+        if (!creaturePipe.create(dev, shaders, d)) { std::printf("vkcheck: конвейер существ\n"); return 1; }
+        std::printf("vkcheck: витрина — моделей %u, мешей %zu, квадов в мешах %zu, "
+                    "экземпляров %zu, вызовов %zu\n",
+                    (unsigned)n, set.meshes().size(), quads, sorted.size(), cDraws.size());
     }
 
     if (minimalScene) {
@@ -882,6 +1011,21 @@ int main(int argc, char** argv) {
             for (const auto& dr : floraBatch.draws()) {
                 const FloraRange& r = floraRanges[dr.mesh];
                 vkCmdDrawIndexed(cmd, r.count, dr.count, r.first, r.vertexOffset, dr.first);
+            }
+        }
+
+        // Существа — после растений, как в игре.
+        if (creaturePipe.valid() && creatureInst.handle()) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, creaturePipe.handle());
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, creaturePipe.layout(),
+                                    0, 1, &set, 0, nullptr);
+            VkBuffer vbs[2] = { creatureVb.handle(), creatureInst.handle() };
+            VkDeviceSize offs[2] = { 0, 0 };
+            vkCmdBindVertexBuffers(cmd, 0, 2, vbs, offs);
+            vkCmdBindIndexBuffer(cmd, creatureIb.handle(), 0, VK_INDEX_TYPE_UINT32);
+            for (const auto& dr : cDraws) {
+                const CRange& r = cRanges[dr.model];
+                vkCmdDrawIndexed(cmd, r.count, dr.count, r.first, r.vertexOffset, dr.firstInstance);
             }
         }
 

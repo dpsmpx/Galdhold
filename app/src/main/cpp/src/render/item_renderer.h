@@ -12,6 +12,8 @@
 #include "../ecs/registry.h"
 #include "mob_renderer.h"
 #include "voxel_model_renderer.h"
+#include "creature_models.h"
+#include "../items/item_def.h"
 #include "../items/item_pickup.h"
 #include <android/asset_manager.h>
 #include <glm/glm.hpp>
@@ -46,25 +48,21 @@ public:
     /// например от push-константы, которой у чанков теперь есть.
     void render(vk::Context& ctx, VkDescriptorSet set);
 
-    u32 instanceCount() const { return instanceCount_ + models_.instanceCount(); }
-    u32 drawCount() const { return (instanceCount_ ? 1u : 0u) + models_.drawCount(); }
+    u32 instanceCount() const { return models_.instanceCount(); }
+    u32 drawCount() const { return models_.drawCount(); }
+    /// Что будет нарисовано этим кадром — до upload.
+    const ModelInstances& frame() const { return models_.pending(); }
+
+    /// Номер меша площадки батута: сразу за моделями предметов.
+    static constexpr u32 PAD_MODEL = items::ITEM_COUNT;
 
 private:
-    VkDevice             dev_ = VK_NULL_HANDLE;
-    vk::ShaderCache      shaders_;
-    vk::GraphicsPipeline pipeline_;
-    vk::Buffer           vbo_;
-    vk::Buffer           ibo_;
-    InstanceRing         instances_;
-
     /// Выпавшие предметы: у каждого своя воксельная модель, номер
-    /// модели — номер предмета.
+    /// модели — номер предмета. Площадка батута — тоже модель, того
+    /// же вокселя: коробкой она была последней нарисованной коробкой
+    /// среди предметов.
     VoxelModelRenderer models_;
     std::vector<f32>   modelHeight_;
-
-    /// Батуты — это площадка, а не предмет: коробкой.
-    std::vector<MobInstance> cpu_;
-    u32 instanceCount_ = 0;
 };
 
 } // namespace render

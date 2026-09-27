@@ -3,7 +3,6 @@
  * @brief Оснастка NPC: двуногий с процедурной вариацией особей.
  */
 #include "npc_rig.h"
-#include "../combat/weapon.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -50,6 +49,11 @@ constexpr u32 SKIN[6] = {
     0xA9764EFFu, 0x7E5333FFu, 0x543722FFu,
 };
 
+/// Волосы: тот же приём, что с кожей, — набор, а не дрожание цвета.
+constexpr u32 HAIR[5] = {
+    0x3A2A1EFFu, 0x1E1A18FFu, 0x6A4424FFu, 0xB08A4CFFu, 0x8A3A22FFu,
+};
+
 entity::Rig buildVariant(const NpcDef& def, u8 variant) {
     const u32 seed = mix(0xA11CE5u, variant);
 
@@ -76,14 +80,16 @@ entity::Rig buildVariant(const NpcDef& def, u8 variant) {
     spec.accentColor = shade(def.accentColor, 1.f + spread(seed, 7) * 0.14f);
     spec.headColor   = SKIN[mix(seed, 8) % 6];
 
-    // Оружие. Длина — от досягаемости самого оружия, а не подобрана
-    // на глаз: у копья клинок и должен быть длиннее, чем у кинжала,
-    // и это одно и то же число, которым считается удар.
-    if (def.weaponId != combat::WEAPON_NONE) {
-        const combat::WeaponDef& w = combat::weapons().get(def.weaponId);
-        spec.weaponFrac  = std::min(0.55f, w.reach * 0.18f);
-        spec.weaponColor = 0xC8CCD4FFu;
-    }
+    // Облик: волосы из набора, пояс темнее рукавов, кисти цвета кожи.
+    //
+    // Оружия в оснастке больше нет: в руке рисуется модель самого
+    // предмета (Rig::hand), та же, что лежит на земле.
+    spec.look.hair  = HAIR[mix(seed, 9) % 5];
+    spec.look.mark  = shade(def.accentColor, 0.55f);
+    spec.look.hands = spec.headColor;
+    // Роль видна и по голове: староста сед, стражник в шлеме.
+    if (def.role == NpcRole::QuestGiver) spec.look.hair = 0xD8D4CCFFu;
+    if (def.role == NpcRole::Guard)      spec.look.hair = 0x9CA2AEFFu;
 
     return entity::humanoidRig(spec);
 }
@@ -94,12 +100,12 @@ u8 variantOf(u32 seed) {
     return (u8)(mix(seed, 0x5EED) % NPC_VARIANTS);
 }
 
-const entity::Rig& rigFor(u16 npcId, u32 seed) {
+const entity::Rig& rigForVariant(u16 npcId, u8 variant) {
     static std::array<entity::Rig, (usize)NPC_COUNT * NPC_VARIANTS> cache{};
     static std::array<bool, (usize)NPC_COUNT * NPC_VARIANTS> built{};
 
     const u16 id = (npcId < NPC_COUNT) ? npcId : (u16)NPC_NONE;
-    const u8  v  = variantOf(seed);
+    const u8  v  = (u8)(variant % NPC_VARIANTS);
     const usize slot = (usize)id * NPC_VARIANTS + v;
 
     if (!built[slot]) {
@@ -107,6 +113,10 @@ const entity::Rig& rigFor(u16 npcId, u32 seed) {
         built[slot] = true;
     }
     return cache[slot];
+}
+
+const entity::Rig& rigFor(u16 npcId, u32 seed) {
+    return rigForVariant(npcId, variantOf(seed));
 }
 
 } // namespace npc

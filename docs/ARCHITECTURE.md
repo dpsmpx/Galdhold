@@ -1093,7 +1093,8 @@ Path smoothing: удаление промежуточных waypoints с пря�
 ### 9.2 Пайплайны
 
 - **Voxel**: cull back, depth test/write on, no blend.
-- **Instanced**: same + instance binding (pos/size/color/yaw).
+- **Instanced** (`projectile.vert`): same + instance binding
+  (pos/size/color/yaw) — осколки, осадки и свечение снарядов.
 - **UI**: cull none, depth off, blend on.
 - **Outline**: cull none, depth test on, write off, blend on.
 - **Voxel model** (`voxmodel.vert` + `mob.frag`): cull back, depth
@@ -1120,6 +1121,20 @@ Path smoothing: удаление промежуточных waypoints с пря�
   то же, что у существ и блоков. Выпавший предмет лежит на земле
   плашмя со своим поворотом по месту, в полёте кувыркается вокруг
   середины, стопка лежит горкой из двух-трёх моделей.
+- **Существа** (`render::CreatureModels`, `entity::partModel`): каждая
+  видимая часть оснастки — воксельная модель того же вокселя 1/32.
+  Углы коробок частей оснастка сама кладёт на решётку вокселя
+  (`entity::voxelize`), поэтому модель части совпадает с коробкой без
+  растяжения. Глаза, рот, волосы, пояс, копыта, руно, пятна, каменная
+  кожа — вокселями модели по `Rig::look`. Одинаковые по содержимому
+  части — один меш. Мобы (`MobRenderer`), жители и игрок
+  (`NpcRenderer`) рисуются тем же `VoxelModelRenderer`; вспышка урона —
+  поле экземпляра `flash`, шейдер ведёт цвет к красному. В руке — модель
+  самого предмета надетого оружия (`ItemDefs::itemForWeapon`,
+  `render::placeHeld`), над квестодателем и торговцем — метки
+  `entity::markerModel`. Стрелы, болты, брошенные предметы и батут —
+  тоже модели этого вокселя (`items::arrowModel`,
+  `items::trampolinePadModel`, `render::projectileMesh`).
 - **Значки** (`render::renderVoxelIcon`): та же модель, отрисованная
   процессором на прозрачном фоне — ортографическая проекция, свет
   слева сверху, сглаживание двукратной выборкой, тёмный контур.

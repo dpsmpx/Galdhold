@@ -1,8 +1,9 @@
 /**
  * @file npc_renderer.cpp
- * @brief Рендер: меширование чанков, отсечение, инстансинг, камера.
+ * @brief Рендер: жители и игрок воксельными моделями, предмет в руке, метки.
  */
 #include "npc_renderer.h"
+#include "mob_renderer.h"
 #include "../npc/npc_def.h"
 #include "../npc/npc_ai.h"
 #include "../ecs/components.h"
@@ -12,72 +13,64 @@
 #include "../player/player_rig.h"
 #include "../combat/components.h"
 #include "../combat/guard.h"
+#include "../combat/weapon.h"
 #include "../entity/locomotion.h"
+#include "../items/item_def.h"
+#include "../items/item_models.h"
 #include "../core/log.h"
-#include <cstring>
-#include <cmath>
 #include <algorithm>
+#include <cmath>
+#include <vector>
 
 namespace render {
 
-// Вершинный формат и геометрия куба — общие для всех рендеров
-// MobInstance, см. MOB_ATTRS в mob_renderer.h.
+void NpcRenderer::buildModels() {
+    if (built_) return;
 
+    // Все облики всех жителей — сразу. Строить меш посреди кадра,
+    // когда облик впервые попался на глаза, значило бы грузить буфер
+    // видеокарты на ходу.
+    for (u16 id = 1; id < npc::NPC_COUNT; ++id)
+        for (u8 v = 0; v < npc::NPC_VARIANTS; ++v)
+            set_.addRig(npc::rigForVariant(id, v));
+    set_.addRig(player::rig());
+
+    for (u32 k = 0; k < (u32)entity::Marker::Count; ++k)
+        markerMesh_[k] = set_.addModel(entity::markerModel((entity::Marker)k));
+
+    // Оружие в руке — модели самих предметов.
+    heldMesh_.assign(items::ITEM_COUNT, CreatureModels::NONE);
+    for (u16 id = 1; id < items::ITEM_COUNT; ++id)
+        if (items::items().get(id).name && items::items().isWeapon(id))
+            heldMesh_[id] = set_.addModel(items::itemModel(id));
+
+    built_ = true;
+}
 
 bool NpcRenderer::init(vk::Context& ctx, AAssetManager* mgr, VkDescriptorSetLayout descLayout) {
-    dev_ = ctx.device();
-    instances_.init(dev_, ctx.physicalDevice());
-    shaders_.init(dev_, mgr);
-
-    u64 vbBytes = sizeof(MOB_CUBE_V);
-    if (!vbo_.create(dev_, ctx.physicalDevice(), vbBytes, vk::BufferUsage::Vertex, false)) return false;
-    {
-        auto* s = new vk::Buffer();
-        s->create(dev_, ctx.physicalDevice(), vbBytes, vk::BufferUsage::Staging, true);
-        s->write(MOB_CUBE_V, vbBytes);
-        ctx.submitOneShot([&](VkCommandBuffer cmd){
-            VkBufferCopy c{0,0,vbBytes};
-            vkCmdCopyBuffer(cmd, s->handle(), vbo_.handle(), 1, &c);
-        });
-        s->destroy(); delete s;
-    }
-
-    u64 ibBytes = sizeof(MOB_CUBE_I);
-    if (!ibo_.create(dev_, ctx.physicalDevice(), ibBytes, vk::BufferUsage::Index, false)) return false;
-    {
-        auto* s = new vk::Buffer();
-        s->create(dev_, ctx.physicalDevice(), ibBytes, vk::BufferUsage::Staging, true);
-        s->write(MOB_CUBE_I, ibBytes);
-        ctx.submitOneShot([&](VkCommandBuffer cmd){
-            VkBufferCopy c{0,0,ibBytes};
-            vkCmdCopyBuffer(cmd, s->handle(), ibo_.handle(), 1, &c);
-        });
-        s->destroy(); delete s;
-    }
-
-    vk::PipelineDesc d{};
-    d.renderPass  = ctx.renderPass();
-    d.descLayout  = descLayout;
-    d.vertName    = "shaders/mob.vert.spv";
-    d.fragName    = "shaders/mob.frag.spv";
-    d.depthFormat = ctx.depthFormat();
-    d.cullMode    = VK_CULL_MODE_BACK_BIT;
-    d.depthTest   = true;
-    d.depthWrite  = true;
-    d.blend       = false;
-    d.bindings     = MOB_BINDINGS;
-    d.bindingCount = MOB_BINDING_COUNT;
-    d.attrs        = MOB_ATTRS;
-    d.attrCount    = MOB_ATTR_COUNT;
-    if (!pipeline_.create(dev_, shaders_, d)) return false;
-
-    cpu_.reserve(128);
-    LOGI("NpcRenderer готов");
+    buildModels();
+    if (!models_.init(ctx, mgr, descLayout)) return false;
+    if (!models_.setModels(ctx, set_.meshes())) return false;
+    LOGI("NpcRenderer готов: мешей %zu", set_.meshes().size());
     return true;
 }
 
+void NpcRenderer::appendHeld(ecs::Registry& reg, ecs::Entity e, const entity::Rig& rig,
+                             const entity::Pose& pose, const glm::vec3& root, f32 yaw,
+                             f32 flash)
+{
+    const auto* eq = reg.get<combat::EquippedWeapon>(e);
+    if (!eq) return;
+    const u16 item = items::items().itemForWeapon(eq->weaponId);
+    const u32 mesh = heldMesh(item);
+    if (mesh == CreatureModels::NONE) return;
+    placeHeld(mesh, items::itemModel(item), entity::resolveGrip(rig, pose, root, yaw),
+              flash, models_.pending());
+}
+
 void NpcRenderer::rebuild(ecs::Registry& reg, f32 timeSec, bool showPlayer) {
-    cpu_.clear();
+    models_.begin();
+    ModelInstances& out = models_.pending();
 
     auto& pool = reg.pool<npc::NpcAI>();
     for (usize i = 0; i < pool.size(); ++i) {
@@ -92,25 +85,16 @@ void NpcRenderer::rebuild(ecs::Registry& reg, f32 timeSec, bool showPlayer) {
         const npc::NpcDef& def = npc::npcRegistry().get(tag->id);
         if (tag->id == npc::NPC_NONE) continue;
 
-        // Ориентация
-        glm::vec2 velXZ { vel->linear.x, vel->linear.z };
         // Поворот БЕРЁТСЯ из состояния сущности, а не вычисляется
         // здесь. Прежний код считал его из мгновенной скорости в
         // локальную переменную и обнулял при остановке — отсюда
         // мгновенный разворот на север, стоило NPC встать.
+        glm::vec2 velXZ { vel->linear.x, vel->linear.z };
         const auto* fc = reg.get<ecs::Facing>(e);
         const f32 yaw = fc ? fc->yaw : orient::yawFromDirection(velXZ.x, velXZ.y);
         const f32 speedNorm = glm::min(1.f, glm::length(velXZ) /
                                               std::max(0.1f, def.moveSpeed));
 
-        // ---- Оснастка ----
-        //
-        // Раньше здесь вручную собирались шесть коробок, и ноги
-        // «шагали» сдвигом по Z на sin(walkPhase) — параллельно себе,
-        // без сустава. Заодно коробка тела стояла центром в точке
-        // опоры (наполовину под землёй), а голова висела на 1.45 — с
-        // просветом там, где полагалась грудь. Теперь геометрию даёт
-        // оснастка, позу — общая локомоция, сборку — entity::resolve.
         // Облик особи, а не вида: шесть селян в деревне обязаны
         // отличаться друг от друга не только координатами.
         const auto* look = reg.get<ecs::Appearance>(e);
@@ -145,66 +129,38 @@ void NpcRenderer::rebuild(ecs::Registry& reg, f32 timeSec, bool showPlayer) {
                             ? std::min(0.8f, ai->deathTimer * 0.5f) : 0.f;
         const glm::vec3 root = tf->position - glm::vec3(0.f, deathSink, 0.f);
 
-        entity::ResolvedPart parts[entity::MAX_PARTS];
-        const u8 n = entity::resolve(rig, pose, root, yaw,
-                                     parts, entity::MAX_PARTS);
+        const f32 flash = ai->damageFlash > 0.f ? ai->damageFlash / 0.15f : 0.f;
+        placeCreature(set_, rig, pose, root, yaw, flash, out);
+        appendHeld(reg, e, rig, pose, root, yaw, flash);
 
-        for (u8 k = 0; k < n; ++k) {
-            MobInstance inst{};
-            inst.pos   = parts[k].center;
-            inst.size  = parts[k].size;
-            inst.rot   = glm::vec4(parts[k].rot.x, parts[k].rot.y,
-                                   parts[k].rot.z, parts[k].rot.w);
-            u32 rgba   = parts[k].color;
-
-            if (ai->damageFlash > 0.f) {
-                const f32 t = ai->damageFlash / 0.15f;
-                u8 r = (rgba >> 24) & 0xFF;
-                u8 g = (rgba >> 16) & 0xFF;
-                u8 b = (rgba >>  8) & 0xFF;
-                r = (u8)(r * (1.f - t) + 255.f * t);
-                g = (u8)(g * (1.f - t) +  40.f * t);
-                b = (u8)(b * (1.f - t) +  40.f * t);
-                rgba = ((u32)r << 24) | ((u32)g << 16) | ((u32)b << 8) | 0xFF;
-            }
-            inst.colorGpu = packInstanceColor(rgba);
-            cpu_.push_back(inst);
-        }
-
-        // ---- Значок над головой ----
+        // ---- Метка над головой ----
         //
-        // Не часть тела: он не поворачивается вместе с NPC и не
-        // участвует в анимации, поэтому в оснастке ему не место.
+        // Не часть тела: она не поворачивается вместе с суставами и
+        // не участвует в анимации, поэтому в оснастке ей не место.
         if (ai->state != npc::NpcAI::Dead) {
             const bool quest  = (def.role == npc::NpcRole::QuestGiver);
             const bool trader = (def.role == npc::NpcRole::Trader);
             if (quest || trader) {
-                MobInstance inst{};
-                inst.pos   = tf->position +
-                             glm::vec3(0.f, def.bodyHeight + 0.35f, 0.f);
-                inst.size  = quest ? glm::vec3(0.35f, 0.35f, 0.1f)
-                                   : glm::vec3(0.30f, 0.30f, 0.1f);
-                inst.colorGpu = packInstanceColor(
-                                     quest ? 0xFFD040FFu    // жёлтый «!»
-                                           : 0xFFC040FFu);  // золотая монета
+                VoxelModelInstance inst{};
+                inst.pos   = tf->position + glm::vec3(0.f, def.bodyHeight + 0.2f, 0.f);
+                inst.scale = 1.f;
                 inst.rot   = orient::yawQuat(yaw);
-                cpu_.push_back(inst);
+                inst.tintGpu = packInstanceColor(0xFFFFFFFFu);
+                inst.flash = 0.f;
+                out.push_back({ markerMesh(quest ? entity::Marker::Quest
+                                                 : entity::Marker::Trade), inst });
             }
         }
     }
 
     if (showPlayer) appendPlayer(reg, timeSec);
-
-    instanceCount_ = (u32)cpu_.size();
 }
 
 // Игрок рисуется ЗДЕСЬ, а не отдельным рендером.
 //
-// Он такой же двуногий, как селянин, и формат инстанса у него тот же,
-// поэтому свой конвейер, свой буфер и свой вызов отрисовки ему не
-// нужны — это была бы лишняя цена за отсутствующее отличие. Раньше
-// игрока не рисовали вовсе: камера стоит в пяти с половиной метрах
-// позади, а показывать там было нечего.
+// Он такой же двуногий, как селянин, и модели у него из того же
+// вокселя, поэтому свой конвейер, свой буфер и свой вызов отрисовки
+// ему не нужны — это была бы лишняя цена за отсутствующее отличие.
 void NpcRenderer::appendPlayer(ecs::Registry& reg, f32 timeSec) {
     auto& pool = reg.pool<ecs::PlayerTag>();
     for (usize i = 0; i < pool.size(); ++i) {
@@ -256,55 +212,23 @@ void NpcRenderer::appendPlayer(ecs::Registry& reg, f32 timeSec) {
         entity::Pose pose;
         anim::poseFor(rg, pose, st);
 
-        entity::ResolvedPart parts[entity::MAX_PARTS];
-        const u8 n = entity::resolve(rg, pose, tf->position, yaw,
-                                     parts, entity::MAX_PARTS);
-        for (u8 k = 0; k < n; ++k) {
-            MobInstance inst{};
-            inst.pos   = parts[k].center;
-            inst.size  = parts[k].size;
-            inst.colorGpu = packInstanceColor(parts[k].color);
-            inst.rot   = glm::vec4(parts[k].rot.x, parts[k].rot.y,
-                                   parts[k].rot.z, parts[k].rot.w);
-            cpu_.push_back(inst);
-        }
+        placeCreature(set_, rg, pose, tf->position, yaw, 0.f, models_.pending());
+        // В руке — то, что надето: игрок видит свой меч так же, как
+        // меч стражника. Раньше в руке игрока не было ничего.
+        appendHeld(reg, e, rg, pose, tf->position, yaw, 0.f);
     }
 }
 
 void NpcRenderer::upload(vk::Context& ctx) {
-    (void)ctx;
-    instanceCount_ = (u32)cpu_.size();
-    if (instanceCount_ == 0) return;
-    // Пишем прямо в память, видимую процессору: ни временного буфера,
-    // ни отдельной отправки в очередь, ни ожидания GPU.
-    if (!instances_.write(cpu_.data(),
-                          (u64)instanceCount_ * sizeof(MobInstance)))
-        instanceCount_ = 0;
+    models_.upload(ctx);
 }
 
 void NpcRenderer::render(vk::Context& ctx, VkDescriptorSet set) {
-    if (instanceCount_ == 0 || !instances_.handle() || !pipeline_.valid()) return;
-    VkCommandBuffer cmd = ctx.currentCmd();
-
-    ctx.setFullViewport(cmd);
-
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_.handle());
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                            pipeline_.layout(), 0, 1, &set, 0, nullptr);
-    VkBuffer vbs[2] = { vbo_.handle(), instances_.handle() };
-    VkDeviceSize offs[2] = { 0, 0 };
-    vkCmdBindVertexBuffers(cmd, 0, 2, vbs, offs);
-    vkCmdBindIndexBuffer(cmd, ibo_.handle(), 0, VK_INDEX_TYPE_UINT32);
-    vkCmdDrawIndexed(cmd, 36, instanceCount_, 0, 0, 0);
+    models_.render(ctx, set);
 }
 
 void NpcRenderer::destroy() {
-    vbo_.destroy();
-    ibo_.destroy();
-    instances_.destroy();
-    pipeline_.destroy();
-    shaders_.destroyAll();
-    dev_ = VK_NULL_HANDLE;
+    models_.destroy();
 }
 
 } // namespace render

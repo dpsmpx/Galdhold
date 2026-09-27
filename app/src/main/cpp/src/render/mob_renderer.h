@@ -1,6 +1,6 @@
 /**
  * @file mob_renderer.h
- * @brief Рендер: меширование чанков, отсечение, инстансинг, камера.
+ * @brief Рендер: мобы воксельными моделями; общий формат коробок-инстансов.
  */
 #pragma once
 #include "../core/types.h"
@@ -11,6 +11,9 @@
 #include "../vk/vk_shader.h"
 #include "../vk/vk_context.h"
 #include "../ecs/registry.h"
+#include "creature_models.h"
+#include "voxel_model.h"
+#include "voxel_model_renderer.h"
 #include <android/asset_manager.h>
 #include <glm/glm.hpp>
 #include <cmath>
@@ -30,27 +33,8 @@ namespace render {
 /// Теперь кватернион: 32 → 48 байт на коробку. При полусотне сущностей
 /// по дюжине частей это 600 коробок, то есть 28 КБ вместо 19 — цена
 /// пренебрежимая, а качание в суставе становится возможным.
-/// Цвет 0xRRGGBBAA — в слово, которое видеокарта прочитает как R,G,B,A.
-///
-/// Весь проект складывает цвет как 0xRRGGBBAA: так его видно в
-/// исходнике (тон кожи 0xF2D3B0FF — это 242, 211, 176). Атрибут же
-/// объявлен VK_FORMAT_R8G8B8A8_UNORM, а такой формат берёт четыре
-/// байта В ПОРЯДКЕ ПАМЯТИ. На порядке байтов от младшего (ARM, x86)
-/// слово 0xRRGGBBAA лежит в памяти как AA BB GG RR, и шейдер получал
-/// R=A, G=B, B=G, A=R.
-///
-/// Тот же тон кожи приходил как (255, 176, 211) — ярко-розовый; тело
-/// стражника rgb(60,60,70) — как (255, 70, 60), красное. Альфа при
-/// этом бралась из байта R, а конвейер снарядов объявлен со
-/// смешиванием: прозрачность выходила произвольной.
-///
-/// Террейн и трава этим не болеют — они хранят цвет байтами по
-/// отдельности. Здесь то же самое делается на входе в буфер.
-inline u32 packInstanceColor(u32 rgba) {
-    const u32 r = (rgba >> 24) & 0xFFu, g = (rgba >> 16) & 0xFFu;
-    const u32 b = (rgba >>  8) & 0xFFu, a =  rgba        & 0xFFu;
-    return r | (g << 8) | (b << 16) | (a << 24);
-}
+// Цвет в инстанс — через packInstanceColor (render/voxel_model.h):
+// видеокарта читает байты R, G, B, A в порядке памяти.
 
 struct MobInstance {
     glm::vec3 pos;      ///< центр коробки в мире
@@ -95,46 +79,50 @@ constexpr u32 MOB_BINDING_COUNT = 2;
 constexpr u32 MOB_ATTR_COUNT    = 5;
 
 /// Единичный куб: 24 вершины, по четыре на грань, в порядке
-/// -Z, +Z, -X, +X, -Y, +Y. Порядок граней знает mob.vert: он берёт
-/// из него нормаль как gl_VertexIndex / 4.
+/// -Z, +Z, -X, +X, -Y, +Y. На нём рисуются капли, осколки и свечение
+/// заклинаний (projectile.vert); существа и предметы — моделями.
 struct CubeVertex { glm::vec3 pos; };
 static_assert(sizeof(CubeVertex) == 12, "MOB_BINDINGS рассчитан на 12 байт");
 extern const CubeVertex MOB_CUBE_V[24];
 extern const u32        MOB_CUBE_I[36];
 
+/// Мобы — воксельными моделями того же вокселя, что у предметов.
+///
+/// Раньше каждая часть скелета была цветной коробкой произвольного
+/// размера, и овца рядом с мечом на земле выглядела вставленной из
+/// другой игры. Теперь часть — модель из вокселей (entity::partModel),
+/// меши всех видов лежат в одном буфере, и каждая модель рисуется
+/// одним вызовом на все свои экземпляры.
 class MobRenderer {
 public:
     bool init(vk::Context& ctx, AAssetManager* mgr, VkDescriptorSetLayout descLayout);
     void destroy();
 
-    /// Перестраивает инстанс-буфер из ECS-сущностей
-    /// timeSec — монотонное время кадра: на нём идёт дыхание
-/// в покое. Фаза шага берётся из ecs::Gait, она идёт путём.
+    /// Меши всех видов. Без видеокарты: их же спрашивают проверки.
+    void buildModels();
+
+    /// Экземпляры кадра из ECS. timeSec — монотонное время кадра: на
+    /// нём идёт дыхание в покое. Фаза шага берётся из ecs::Gait, она
+    /// идёт путём.
     void rebuild(ecs::Registry& reg, f32 timeSec);
 
     /// Загружает инстансы в GPU. Вызывается 1 раз за кадр.
     void upload(vk::Context& ctx);
 
-    /// Рисует
-    /// set передаётся явно и привязывается своим layout'ом. Раньше
-    /// дескрипторы брались те, что оставил после себя рендер чанков:
-    /// Vulkan гарантирует их сохранность только при совместимых
-    /// layout'ах, а совместимость ломается от любого расхождения —
-    /// например от push-константы, которой у чанков теперь есть.
+    /// set передаётся явно и привязывается своим layout'ом.
     void render(vk::Context& ctx, VkDescriptorSet set, const math::Frustum& frustum);
 
-    u32 instanceCount() const { return instanceCount_; }
+    u32 instanceCount() const { return models_.instanceCount(); }
+    u32 drawCount() const { return models_.drawCount(); }
+
+    /// Что будет нарисовано этим кадром — до upload.
+    const ModelInstances& frame() const { return models_.pending(); }
+    const CreatureModels& models() const { return set_; }
 
 private:
-    VkDevice             dev_ = VK_NULL_HANDLE;
-    vk::ShaderCache      shaders_;
-    vk::GraphicsPipeline pipeline_;
-    vk::Buffer           vbo_;   // unit cube
-    vk::Buffer           ibo_;   // 36 indices
-    InstanceRing         instances_;
-
-    std::vector<MobInstance> cpuInstances_;
-    u32 instanceCount_ = 0;
+    VoxelModelRenderer models_;
+    CreatureModels     set_;
+    bool               built_ = false;
 };
 
 } // namespace render

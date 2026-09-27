@@ -10,17 +10,6 @@
 
 namespace render {
 
-namespace {
-
-/// 0xRRGGBBAA → байты R, G, B, A в памяти (см. packInstanceColor).
-u32 toGpu(u32 rgba) {
-    const u32 r = (rgba >> 24) & 0xFFu, g = (rgba >> 16) & 0xFFu;
-    const u32 b = (rgba >>  8) & 0xFFu, a =  rgba        & 0xFFu;
-    return r | (g << 8) | (b << 16) | (a << 24);
-}
-
-} // namespace
-
 usize VoxelModel::solidCount() const {
     usize n = 0;
     for (u32 c : cells) n += (c & 0xFFu) ? 1u : 0u;
@@ -86,7 +75,7 @@ VoxelMesh meshVoxelModel(const VoxelModel& m) {
 
                         const u32 base = (u32)out.vertices.size();
                         const glm::vec3 corners[4] = { o, o + du, o + du + dv, o + dv };
-                        const u32 gpu = toGpu(c);
+                        const u32 gpu = packInstanceColor(c);
                         for (const glm::vec3& q : corners)
                             out.vertices.push_back({ q * vs + offset, gpu, n });
                         const u32 idx[6] = { base, base + 1, base + 2, base, base + 2, base + 3 };

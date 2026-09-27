@@ -86,8 +86,8 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
     mobRenderer_.rebuild(registry, timeSec_);
     mobRenderer_.upload(ctx);
 
-    // Модель игрока идёт в тот же поток инстансов, что и NPC: один
-    // конвейер, один буфер, один вызов отрисовки на всех двуногих.
+    // Модель игрока идёт в тот же поток экземпляров, что и NPC: один
+    // конвейер и один буфер на всех двуногих.
     //
     // Видна она, когда камера не в глазах, — по камере, а не по
     // режиму игрока: в главном меню камера облетает игрока снаружи,
@@ -254,9 +254,11 @@ void RenderSystem::render(vk::Context& ctx) {
         mobRenderer_.render(ctx, ds, fr);
         projRenderer_.render(ctx, ds);
         itemRenderer_.render(ctx, ds);
+        // Существа — по вызову на модель части, а не один вызов на
+        // всех: у каждой части свой меш.
         stats_.drawCalls[(u32)Pass::Entities] =
-            (npcRenderer_.instanceCount()  ? 1u : 0u) +
-            (mobRenderer_.instanceCount()  ? 1u : 0u) +
+            npcRenderer_.drawCount() +
+            mobRenderer_.drawCount() +
             (projRenderer_.instanceCount() ? 1u : 0u) +
             itemRenderer_.drawCount();
     }

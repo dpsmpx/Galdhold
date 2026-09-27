@@ -49,6 +49,53 @@ enum class PartRole : u8 {
     Count
 };
 
+// ============================================================
+// Облик: что нарисовано на частях вокселями
+// ============================================================
+//
+// Часть рисуется воксельной моделью (entity::partModel), и её цвет —
+// только заливка. Глаза, копыта, пояс, руно — это узор, а узор
+// принадлежит ВИДУ, а не части: глаза у овцы и у волка рисует одно
+// и то же правило, отличаются цвет и форма головы. Поэтому облик
+// описан один раз на оснастку, а часть получает свой узор по роли.
+
+/// Что нарисовано на голове (у комка — прямо на теле).
+enum class Face : u8 {
+    None = 0,
+    Human,     ///< глаза, рот, волосы
+    Skull,     ///< пустые глазницы, провал носа, оскал
+    Beast,     ///< глаза по бокам головы
+    Bird,      ///< глаза по бокам и гребешок
+    Blob,      ///< глаза и рот прямо на теле
+};
+
+/// Узор туловища.
+enum class Coat : u8 {
+    Plain = 0,
+    Belted,    ///< рубаха: пояс и вырез ворота
+    Wool,      ///< руно клочьями, неровные края
+    Patched,   ///< крупные пятна
+    Ridge,     ///< гребень по хребту и светлое брюхо
+    Ribs,      ///< рёбра и хребет
+    Stone,     ///< камень: пятна и трещины
+};
+
+/// Что на концах ног.
+enum class Feet : u8 { Plain = 0, Boots, Hooves, Paws, Talons };
+
+struct Look {
+    Face face = Face::None;
+    Coat coat = Coat::Plain;
+    Feet feet = Feet::Plain;
+    u32 eye      = 0x1C1A20FFu;  ///< зрачок; светящиеся глаза — светлым
+    u32 hair     = 0;            ///< 0 — волос нет
+    u32 mark     = 0;            ///< второй цвет узора: пояс, пятна, гребень
+    u32 feetColor = 0;           ///< копыта, сапоги; 0 — темнее самой ноги
+    u32 hands    = 0;            ///< кисти двуногого; 0 — рука до конца в рукаве
+    u32 tailTip  = 0;            ///< кончик хвоста; 0 — как сам хвост
+    u32 nose     = 0;            ///< пятачок: передняя грань морды; 0 — как морда
+};
+
 /// Часть оснастки.
 ///
 /// `pivot` — положение СУСТАВА в системе родителя. Вокруг него часть
@@ -121,6 +168,20 @@ struct Rig {
     /// +90 градусов».
     f32 modelYawOffset = 0.f;
 
+    /// Облик: глаза, копыта, пояс. См. Look.
+    Look look{};
+
+    /// Какая часть держит предмет: в нижнем конце её коробки — кисть.
+    /// -1 — держать нечем (зверь, комок).
+    ///
+    /// Оружие в оснастку не вшито. Раньше оно было частью скелета —
+    /// серой коробкой заданной длины, — и у игрока его не было вовсе:
+    /// то, что у него в руке, меняется посреди игры, а оснастка
+    /// строится один раз. Теперь в руке рисуется модель самого
+    /// предмета, та же, что лежит на земле, — и у стражника, и у
+    /// игрока.
+    i8 hand = -1;
+
     u8 add(const Part& p) {
         if (count >= MAX_PARTS) return (u8)(count - 1);
         parts[count] = p;
@@ -184,6 +245,89 @@ inline u8 resolve(const Rig& rig, const Pose& pose,
         ++written;
     }
     return written;
+}
+
+/// Привести геометрию оснастки к целым вокселям модели.
+///
+/// Каждая видимая часть рисуется воксельной моделью, а у модели не
+/// бывает дробного числа вокселей: коробка в 0.37 блока — это 11.84
+/// вокселя, и нарисовать её нечем. Здесь каждая коробка в позе без
+/// поворотов получает углы на решётке вокселя, отсчитанной от начала
+/// сущности. Округляются УГЛЫ, а не размер: части, сходившиеся в одной
+/// точке (торс и голова, бедро и голень), сходятся и после, — округли
+/// размер и середину по отдельности, и между ними откроется щель в
+/// воксель.
+///
+/// Суставы не трогаются: часть вращается вокруг того же места, что и
+/// раньше, — меняется только, где висит её коробка.
+inline void voxelize(Rig& rig, f32 vs) {
+    glm::vec3 pivot[MAX_PARTS];
+    for (u8 i = 0; i < rig.count && i < MAX_PARTS; ++i) {
+        Part& p = rig.parts[i];
+        const glm::vec3 base = (p.parent >= 0 && p.parent < (i8)i)
+                             ? pivot[p.parent] : glm::vec3(0.f);
+        pivot[i] = base + p.pivot;
+        if (!p.visible) continue;
+
+        const glm::vec3 c = pivot[i] + p.boxOffset;
+        glm::vec3 lo = c - p.size * 0.5f;
+        glm::vec3 hi = c + p.size * 0.5f;
+        for (int a = 0; a < 3; ++a) {
+            const f32 l = std::round(lo[a] / vs) * vs;
+            f32 h = std::round(hi[a] / vs) * vs;
+            // Тоньше вокселя части не бывает: иначе её нет вовсе.
+            if (h - l < vs * 0.5f) h = l + vs;
+            lo[a] = l;
+            hi[a] = h;
+        }
+        p.size      = hi - lo;
+        p.boxOffset = (lo + hi) * 0.5f - pivot[i];
+    }
+}
+
+/// Сколько вокселей в части по каждой оси. Часть после voxelize —
+/// целое число вокселей; округление здесь снимает только погрешность
+/// сложения.
+inline glm::ivec3 voxelDims(const Part& p, f32 vs) {
+    return glm::ivec3(std::max(1, (int)std::lround(p.size.x / vs)),
+                      std::max(1, (int)std::lround(p.size.y / vs)),
+                      std::max(1, (int)std::lround(p.size.z / vs)));
+}
+
+/// Где кисть и как она повёрнута в позе: нижний конец коробки части
+/// `rig.hand` по её собственной оси −Y.
+struct Grip {
+    bool      valid = false;
+    glm::vec3 pos{0};
+    glm::quat rot{1, 0, 0, 0};
+};
+
+inline Grip resolveGrip(const Rig& rig, const Pose& pose,
+                        const glm::vec3& rootPos, f32 rootYaw)
+{
+    Grip g;
+    if (rig.hand < 0 || rig.hand >= (i8)rig.count) return g;
+
+    const glm::quat base =
+        glm::angleAxis(rootYaw + rig.modelYawOffset, glm::vec3(0, 1, 0));
+    const glm::vec3 origin = rootPos + glm::vec3(0.f, rig.groundOffset, 0.f);
+
+    glm::quat rot[MAX_PARTS];
+    glm::vec3 piv[MAX_PARTS];
+    for (u8 i = 0; i <= (u8)rig.hand; ++i) {
+        const Part& p = rig.parts[i];
+        const bool hasParent = p.parent >= 0 && p.parent < (i8)i;
+        const glm::quat pr = hasParent ? rot[p.parent] : base;
+        const glm::vec3 pp = hasParent ? piv[p.parent] : origin;
+        rot[i] = pr * jointRotation(pose.euler[i]);
+        piv[i] = pp + pr * p.pivot;
+    }
+    const Part& h = rig.parts[rig.hand];
+    g.valid = true;
+    g.rot   = rot[rig.hand];
+    g.pos   = piv[rig.hand] +
+              g.rot * (h.boxOffset - glm::vec3(0.f, h.size.y * 0.5f, 0.f));
+    return g;
 }
 
 /// Верхняя точка оснастки в позе — для сверки с ростом коллайдера.

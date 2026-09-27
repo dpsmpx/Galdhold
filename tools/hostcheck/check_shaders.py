@@ -21,10 +21,9 @@ PAIRS = [
     ('src/render/voxel_pipeline.cpp',      'voxel.vert'),
     ('src/ui/ui_renderer.cpp',            'ui.vert'),
     ('src/render/block_outline.cpp',      'outline.vert'),
-    ('src/render/mob_renderer.cpp',       'mob.vert'),
-    ('src/render/npc_renderer.cpp',       'mob.vert'),
+    # Мобы, жители и предметы своего конвейера не держат: они рисуются
+    # VoxelModelRenderer'ом — его пара ниже, voxmodel.vert.
     ('src/render/projectile_renderer.cpp','projectile.vert'),
-    ('src/render/item_renderer.cpp',      'mob.vert'),
     ('src/render/voxel_model_renderer.cpp', 'voxmodel.vert'),
     ('src/render/flora_renderer.cpp',     'flora.vert'),
 ]
