@@ -286,6 +286,16 @@ u16 ItemRegistry::blockToItem(u16 blockId) const {
     return blockToItem_[blockId];
 }
 
+u16 ItemRegistry::itemForWeapon(u16 weaponId) const {
+    if (weaponId == 0) return ITEM_NONE;
+    for (u16 id = 1; id < ITEM_MAX_DEFS; ++id) {
+        const ItemDef& d = defs_[id];
+        if (d.name && d.category == ItemCategory::Weapon &&
+            d.payload.weaponId == weaponId) return id;
+    }
+    return ITEM_NONE;
+}
+
 const char* rarityName(ItemRarity r) {
     switch (r) {
         case ItemRarity::Common:    return config::tr("Common");

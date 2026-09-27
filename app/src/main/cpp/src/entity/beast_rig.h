@@ -48,6 +48,12 @@ struct BeastSpec {
     u32 headColor   = 0xC8C8C8FFu;
     u32 legColor    = 0x787878FFu;
     u32 accentColor = 0xE0A040FFu;   ///< клюв, рога, кончик хвоста
+    /// Морда своим цветом; 0 — цветом accentColor. Нужно кабану: клыки
+    /// у него белые, а рыло бурое.
+    u32 snoutColor  = 0;
+
+    /// Облик: глаза, шкура, копыта. См. entity::Look.
+    Look look{ Face::Beast, Coat::Plain, Feet::Hooves };
 };
 
 /// Собрать зверя.

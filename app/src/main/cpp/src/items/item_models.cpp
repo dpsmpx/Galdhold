@@ -4,6 +4,7 @@
  */
 #include "item_models.h"
 #include "item_def.h"
+#include "throwable.h"
 #include "../world/block.h"
 #include <algorithm>
 #include <cmath>
@@ -26,8 +27,9 @@ constexpr f32 SOLID_PITCH =  0.5235988f;
 constexpr f32 FLAT_YAW    =  0.7853982f;
 constexpr f32 FLAT_PITCH  =  1.2217305f;
 
-/// Размер вокселя по умолчанию: шестнадцать вокселей — полблока.
-constexpr f32 VOXEL = 1.f / 32.f;
+/// Размер вокселя: общий для предметов и существ (render::MODEL_VOXEL),
+/// шестнадцать вокселей — полблока.
+constexpr f32 VOXEL = render::MODEL_VOXEL;
 
 u32 rgb(u8 r, u8 g, u8 b) {
     return ((u32)r << 24) | ((u32)g << 16) | ((u32)b << 8) | 0xFFu;
@@ -682,6 +684,63 @@ const ModelTable& table() {
 }
 
 } // namespace
+
+render::VoxelModel arrowModel(bool bolt) {
+    // Поперечник в шесть вокселей — ради оперения: древко в два.
+    const i32 L = bolt ? 18 : 26;
+    VoxelModel m = make(6, 6, L, true);
+    B b{ m, bolt ? 0xB017u : 0xA770u };
+    const u32 shaft = bolt ? rgb(92, 70, 48) : rgb(176, 136, 88);
+    const u32 head  = rgb(150, 156, 166), tip = rgb(214, 220, 228);
+    const u32 vane  = bolt ? rgb(70, 52, 36) : rgb(236, 232, 224);
+    const i32 tail = bolt ? 3 : 5;
+    b.box(2, 2, tail - 1, 3, 3, L - 5, shaft, 0.04f);
+    // Оперение — крестом, у стрелы с красной полосой.
+    for (i32 z = 0; z <= tail; ++z) {
+        const u32 c = (!bolt && z == tail - 2) ? rgb(186, 44, 40) : vane;
+        b.box(0, 2, z, 5, 3, z, c);
+        b.box(2, 0, z, 3, 5, z, c);
+    }
+    // Наконечник: плечики и сужение к острию.
+    b.box(1, 1, L - 4, 4, 4, L - 3, head, 0.03f);
+    b.box(2, 2, L - 2, 3, 3, L - 1, tip);
+    return m;
+}
+
+render::VoxelModel trampolinePadModel() {
+    // Сторона — два радиуса площадки, высота — её высота: модель
+    // занимает ровно то место, в котором батут подбрасывает.
+    const f32 side = 2.f * Trampoline{}.radius;
+    const i32 N = std::max(8, (i32)std::lround(side / VOXEL));
+    const i32 H = std::max(4, (i32)std::lround(TRAMPOLINE_PAD_H / VOXEL));
+    VoxelModel m = make(N, H, N, false);
+    B b{ m, 0x7A4Du };
+    const u32 metal = rgb(92, 100, 116), leg = rgb(52, 56, 64);
+    const u32 mat = rgb(46, 110, 216), ring = rgb(236, 236, 240);
+    const u32 spring = rgb(170, 176, 186);
+    const i32 top = H - 1, frameY = H - 3, rim = 3;
+    for (i32 z = 0; z < N; z += N - 3)
+        for (i32 x = 0; x < N; x += N - 3) b.box(x, 0, z, x + 2, frameY - 1, z + 2, leg);
+    // Рама.
+    b.box(0, frameY, 0, N - 1, top, rim - 1, metal, 0.04f);
+    b.box(0, frameY, N - rim, N - 1, top, N - 1, metal, 0.04f);
+    b.box(0, frameY, 0, rim - 1, top, N - 1, metal, 0.04f);
+    b.box(N - rim, frameY, 0, N - 1, top, N - 1, metal, 0.04f);
+    // Пружины вдоль рамы через воксель, мат внутри, мишень посередине.
+    for (i32 k = rim; k < N - rim; ++k) {
+        const u32 c = (k % 2) ? spring : metal;
+        b.put(k, top, rim, c); b.put(k, top, N - rim - 1, c);
+        b.put(rim, top, k, c); b.put(N - rim - 1, top, k, c);
+    }
+    b.box(rim + 1, top - 1, rim + 1, N - rim - 2, top, N - rim - 2, mat);
+    const f32 c0 = (f32)N * 0.5f;
+    for (i32 z = rim + 1; z < N - rim - 1; ++z)
+        for (i32 x = rim + 1; x < N - rim - 1; ++x) {
+            const f32 r = std::hypot((f32)x + 0.5f - c0, (f32)z + 0.5f - c0);
+            if (std::fabs(r - (f32)N * 0.22f) < 1.1f || r < 2.2f) b.put(x, top, z, ring);
+        }
+    return m;
+}
 
 const render::VoxelModel& itemModel(u16 itemId) {
     const ModelTable& t = table();

@@ -25,6 +25,11 @@ const entity::Rig& rig() {
         spec.shoulderFrac = 0.36f;
         spec.limbFrac     = 0.11f;
 
+        // Тёмно-русые волосы, кожаный пояс, сапоги.
+        spec.look.hair  = 0x4A3222FFu;
+        spec.look.mark  = 0x5A3A22FFu;
+        spec.look.feetColor = 0x3A2A1EFFu;
+
         cached = entity::humanoidRig(spec);
         built = true;
     }

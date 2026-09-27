@@ -11,6 +11,8 @@
 #include "../vk/vk_context.h"
 #include "../ecs/registry.h"
 #include "mob_renderer.h"
+#include "voxel_model_renderer.h"
+#include "../combat/projectile.h"
 #include "../world/precipitation.h"
 #include "../world/particles.h"
 #include <android/asset_manager.h>
@@ -67,6 +69,29 @@ constexpr f32 PARTICLE_NEAR_FULL = 0.90f;
 void particleInstances(const world::Particles& p, const glm::vec3& eye,
                        std::vector<MobInstance>& out);
 
+/// Номера мешей летящего: стрела, болт, дальше — модели предметов по
+/// номеру предмета.
+constexpr u32 PROJ_MESH_ARROW = 0;
+constexpr u32 PROJ_MESH_BOLT  = 1;
+constexpr u32 PROJ_MESH_ITEMS = 2;
+constexpr u32 PROJ_MESH_NONE  = 0xFFFFFFFFu;
+
+/// Чем рисовать снаряд: моделью (стрела, болт, летящий предмет) или
+/// свечением (PROJ_MESH_NONE — заклинание, игла).
+///
+/// Стрела летела светящейся коробкой — тем же конвейером, что огненный
+/// шар, — и читалась заклинанием. Метательный нож и сюрикен в полёте
+/// переставали быть ножом и сюрикеном. Теперь всё, что летит из
+/// оружия и само есть вещь, — воксельная модель того же вокселя, что
+/// лежит на земле; светятся только заклинания.
+u32 projectileMesh(const combat::Projectile& p);
+
+/// Как стоит модель летящего: вдоль скорости, предмет ещё и вертится.
+/// `modelHeight` — высота модели (меш стоит на Y = 0): поворот идёт
+/// вокруг её середины, а середина — в точке снаряда.
+void projectilePose(const combat::Projectile& p, const glm::vec3& at, u32 mesh,
+                    f32 modelHeight, glm::vec3& pos, glm::vec4& rot);
+
 class ProjectileRenderer {
 public:
     bool init(vk::Context& ctx, AAssetManager* mgr, VkDescriptorSetLayout descLayout);
@@ -103,9 +128,16 @@ public:
     /// например от push-константы, которой у чанков теперь есть.
     void render(vk::Context& ctx, VkDescriptorSet set);
 
-    u32 instanceCount() const { return instanceCount_; }
+    u32 instanceCount() const { return instanceCount_ + models_.instanceCount(); }
+    u32 drawCount() const { return (instanceCount_ ? 1u : 0u) + models_.drawCount(); }
+    /// Летящие модели этого кадра — до upload.
+    const ModelInstances& modelFrame() const { return models_.pending(); }
 
 private:
+    /// Стрелы, болты и летящие предметы.
+    VoxelModelRenderer   models_;
+    std::vector<f32>     meshHeight_;
+
     VkDevice             dev_ = VK_NULL_HANDLE;
     vk::ShaderCache      shaders_;
     vk::GraphicsPipeline pipeline_;

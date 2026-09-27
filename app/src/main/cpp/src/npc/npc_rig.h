@@ -22,6 +22,11 @@ constexpr u8 NPC_VARIANTS = 16;
 /// Оснастка вида и облика. `seed` — из ecs::Appearance.
 const entity::Rig& rigFor(u16 npcId, u32 seed);
 
+/// Та же оснастка по номеру облика, 0..NPC_VARIANTS-1. Нужна рендеру:
+/// меши всех обликов строятся заранее, а не посреди кадра, когда
+/// облик впервые попался на глаза.
+const entity::Rig& rigForVariant(u16 npcId, u8 variant);
+
 /// Тот же выбор облика, что делает rigFor. Нужен спавнеру: длину шага
 /// он берёт из ТОЙ ЖЕ оснастки, которую потом нарисует рендер.
 u8 variantOf(u32 seed);

@@ -15,6 +15,7 @@ layout(location = 3) in vec3 iPos;
 layout(location = 4) in float iScale;
 layout(location = 5) in vec4 iRot;        // кватернион (x, y, z, w)
 layout(location = 6) in vec4 iTint;       // множитель цвета, u8x4 UNORM
+layout(location = 7) in float iFlash;     // вспышка урона, 0..1
 
 layout(set = 0, binding = 0) uniform CameraUbo {
     mat4 viewProj;
@@ -59,6 +60,9 @@ void main() {
     vec3 world = iPos + qrot(iRot, inPos * iScale);
     gl_Position = cam.viewProj * vec4(world, 1.0);
     vNormal   = qrot(iRot, inNormal);
-    vColor    = inColor * iTint;
+    // Вспышка урона: цвет ведётся к (255, 40, 40) — то же правило, что
+    // было у коробок существ, только теперь для каждого вокселя.
+    vColor    = mix(inColor * iTint, vec4(1.0, 40.0 / 255.0, 40.0 / 255.0, 1.0),
+                    clamp(iFlash, 0.0, 1.0));
     vWorldPos = world;
 }

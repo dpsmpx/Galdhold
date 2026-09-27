@@ -313,6 +313,7 @@ walkPhase += distanceTravelled / strideLength · 2π
 | 5 | Фаза шага идёт путём, а не временем | `ecs::Gait`, `entity/locomotion.h` |
 | 6 | Звери: приметы вида вместо оттенка серого; плоское описание удалено | `entity/beast_rig.*`, `entity/mob_rigs.cpp` |
 | 7 | Процедурная вариация особей NPC | `ecs::Appearance`, `npc/npc_rig.cpp` |
+| 8 | Части — воксельные модели вокселя предметов (1/32); `mob.vert` и коробки удалены | `entity/part_models.*`, `render/creature_models.*`, `docs/ARCHITECTURE.md` §9.2.2 |
 
 Подробности — в `docs/CHARACTER_STYLE_GUIDE.md` (как выглядит
 существо) и `docs/ANIMATION_SYSTEM.md` (как оно движется).

@@ -3,6 +3,7 @@
  * @brief Оснастка зверя: четвероногие и птицы.
  */
 #include "beast_rig.h"
+#include "../render/voxel_model.h"
 
 namespace entity {
 
@@ -87,7 +88,7 @@ Rig beastRig(const BeastSpec& spec) {
         snout.boxOffset = glm::vec3(0.f, 0.f, spec.snoutLen * 0.5f);
         snout.size      = glm::vec3(spec.headWidth * 0.55f,
                                     spec.headSize * 0.45f, spec.snoutLen);
-        snout.color     = spec.accentColor;
+        snout.color     = spec.snoutColor ? spec.snoutColor : spec.accentColor;
         rig.add(snout);
     }
 
@@ -194,6 +195,11 @@ Rig beastRig(const BeastSpec& spec) {
         if (excess > 0.f) rig.parts[i].pivot.y -= excess;
         break;
     }
+
+    rig.look = spec.look;
+
+    // Коробки — в целые воксели модели, и только потом опора.
+    voxelize(rig, render::MODEL_VOXEL);
 
     rig.groundOffset = -lowestPoint(rig, rig.rest, 0.f);
     rig.strideLength = strideFromLegs(rig);

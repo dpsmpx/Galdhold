@@ -62,11 +62,14 @@ echo "==> Сборка..."
     -D__ANDROID__ -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL -DHOSTCHECK=1 \
     -DVK_USE_PLATFORM_ANDROID_KHR \
     -I "$SRC" -I "$PROJ/tools/hostcheck/include" -isystem "$TP/glm" \
-    -isystem "$TP/Vulkan-Headers/include" \
+    -isystem "$TP/Vulkan-Headers/include" -isystem "$TP/entt/include" \
     -o "$OUT/vkcheck" \
     "$PROJ/tools/vkcheck/vkcheck.cpp" \
     "$SRC"/vk/{vk_buffer,vk_pipeline,vk_shader,vk_descriptors,vk_renderpass}.cpp \
-    "$SRC"/render/{mesh_builder,voxel_pipeline,voxel_model,flora_models,flora_batch}.cpp \
+    "$SRC"/render/{mesh_builder,voxel_pipeline,voxel_model,flora_models,flora_batch,creature_models}.cpp \
+    "$SRC"/entity/{part_models,mob_rigs,beast_rig,humanoid_rig,showcase}.cpp \
+    "$SRC"/npc/{npc_rig,npc_def}.cpp "$SRC"/player/player_rig.cpp "$SRC"/mobs/mob_def.cpp \
+    "$SRC"/items/{item_def,item_models}.cpp "$SRC"/config/{localization,content_ru,settings}.cpp \
     "$SRC"/world/{chunk,block,terrain,biome,noise,features,hydrology,landform,flora,debug_scene}.cpp \
     "$SRC"/core/crashlog.cpp \
     "$SRC"/core/shared_dir.cpp \

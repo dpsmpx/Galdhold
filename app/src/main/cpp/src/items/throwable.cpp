@@ -7,6 +7,7 @@
 #include "../physics/raycast.h"
 #include "../world/block.h"
 #include "../combat/projectile.h"
+#include "item_def.h"
 #include "../combat/components.h"
 #include "../audio/audio_events.h"
 
@@ -88,6 +89,7 @@ ecs::Entity throwShuriken(ecs::Registry& reg,
     p.colorRGBA = 0xC8CED6FFu;
     p.scale     = 0.12f;
     p.isSpell   = false;
+    p.itemId    = ITEM_SHURIKEN;     // в полёте — модель самого сюрикена
 
     // Бросок слышно. Отдельного звука у сюрикена нет, а выстрел из
     // лука — ровно то же событие: что-то маленькое ушло по воздуху.

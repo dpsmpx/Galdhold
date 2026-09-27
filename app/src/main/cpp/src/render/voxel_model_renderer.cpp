@@ -93,6 +93,7 @@ void VoxelModelRenderer::add(u32 model, const glm::vec3& pos, const glm::vec4& r
     inst.scale = scale;
     inst.rot = rot;
     inst.tintGpu = packInstanceColor(tintRgba);
+    inst.flash = 0.f;
     pending_.push_back({ model, inst });
 }
 

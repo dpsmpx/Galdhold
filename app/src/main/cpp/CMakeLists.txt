@@ -130,6 +130,7 @@ add_library(native-lib SHARED
     src/render/item_renderer.cpp
     src/render/voxel_model.cpp
     src/render/voxel_model_renderer.cpp
+    src/render/creature_models.cpp
     src/render/mesh_table.cpp
     src/render/flora_models.cpp
     src/render/flora_batch.cpp
@@ -172,6 +173,7 @@ add_library(native-lib SHARED
     src/entity/creature_info.cpp
     src/entity/humanoid_rig.cpp
     src/entity/mob_rigs.cpp
+    src/entity/part_models.cpp
     src/entity/showcase.cpp
     src/mobs/mob_def.cpp
     src/mobs/spawner.cpp

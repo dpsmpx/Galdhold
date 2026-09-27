@@ -20,7 +20,7 @@
 namespace render {
 
 /// Экземпляр модели: где стоит, как повёрнута, во сколько раз
-/// увеличена и чем подкрашена. 48 байт.
+/// увеличена, чем подкрашена и насколько вспыхнула. 48 байт.
 struct VoxelModelInstance {
     glm::vec3 pos;      ///< куда встаёт начало модели (низ, середина)
     f32       scale;
@@ -28,7 +28,12 @@ struct VoxelModelInstance {
     /// Множитель цвета — байты R, G, B, A, как их читает видеокарта.
     /// Присваивать через packInstanceColor().
     u32       tintGpu;
-    f32       _pad[3];
+    /// Вспышка урона, 0..1: цвет ведётся к красному (255, 40, 40)
+    /// ровно так, как его вела коробка существа. Не множителем:
+    /// умножение тёмного волка на красный даёт почти чёрное, а
+    /// вспышку обязано быть видно на любой шкуре.
+    f32       flash;
+    f32       _pad[2];
 };
 static_assert(sizeof(VoxelModelInstance) == 48);
 
@@ -40,7 +45,7 @@ static const vk::VertexBinding VOXMODEL_BINDINGS[2] = {
     { sizeof(VoxelModelVertex),   false },
     { sizeof(VoxelModelInstance), true  },
 };
-static const vk::VertexAttr VOXMODEL_ATTRS[7] = {
+static const vk::VertexAttr VOXMODEL_ATTRS[8] = {
     { 0, 0, VK_FORMAT_R32G32B32_SFLOAT,    0  },   // inPos
     { 1, 0, VK_FORMAT_R8G8B8A8_UNORM,      12 },   // inColor
     { 2, 0, VK_FORMAT_R32G32B32_SFLOAT,    16 },   // inNormal
@@ -48,6 +53,7 @@ static const vk::VertexAttr VOXMODEL_ATTRS[7] = {
     { 4, 1, VK_FORMAT_R32_SFLOAT,          12 },   // iScale
     { 5, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 16 },   // iRot
     { 6, 1, VK_FORMAT_R8G8B8A8_UNORM,      32 },   // iTint
+    { 7, 1, VK_FORMAT_R32_SFLOAT,          36 },   // iFlash
 };
 static_assert(offsetof(VoxelModelVertex, pos)      ==  0);
 static_assert(offsetof(VoxelModelVertex, colorGpu) == 12);
@@ -56,8 +62,9 @@ static_assert(offsetof(VoxelModelInstance, pos)     ==  0);
 static_assert(offsetof(VoxelModelInstance, scale)   == 12);
 static_assert(offsetof(VoxelModelInstance, rot)     == 16);
 static_assert(offsetof(VoxelModelInstance, tintGpu) == 32);
+static_assert(offsetof(VoxelModelInstance, flash)   == 36);
 constexpr u32 VOXMODEL_BINDING_COUNT = 2;
-constexpr u32 VOXMODEL_ATTR_COUNT    = 7;
+constexpr u32 VOXMODEL_ATTR_COUNT    = 8;
 
 /// Рисует сложные воксельные модели — сотни мелких вокселей каждая.
 ///
@@ -81,6 +88,12 @@ public:
     /// Экземпляры кадра.
     void begin() { pending_.clear(); }
     void add(u32 model, const glm::vec3& pos, const glm::vec4& rot, f32 scale, u32 tintRgba);
+    /// Экземпляры кадра, собранные снаружи (существа, предмет в руке).
+    std::vector<std::pair<u32, VoxelModelInstance>>& pending() { return pending_; }
+    /// Что будет нарисовано этим кадром — до upload. Спрашивают
+    /// проверки: «из чего нарисовано существо» иначе видно только на
+    /// устройстве.
+    const std::vector<std::pair<u32, VoxelModelInstance>>& pending() const { return pending_; }
 
     void upload(vk::Context& ctx);
     void render(vk::Context& ctx, VkDescriptorSet set);

@@ -1,6 +1,6 @@
 /**
  * @file mob_renderer.cpp
- * @brief Рендер: меширование чанков, отсечение, инстансинг, камера.
+ * @brief Рендер: мобы воксельными моделями; общий формат коробок-инстансов.
  */
 #include "mob_renderer.h"
 #include "../mobs/mob_def.h"
@@ -18,9 +18,8 @@
 namespace render {
 
 // Единичный куб: 24 вершины, по четыре на грань, в порядке
-// -Z, +Z, -X, +X, -Y, +Y. Этот порядок знает mob.vert — он берёт из
-// него нормаль как gl_VertexIndex / 4. Раньше таблица лежала в
-// анонимном пространстве имён каждого из четырёх рендеров.
+// -Z, +Z, -X, +X, -Y, +Y. На нём рисуются капли, осколки и свечение
+// заклинаний; существа и предметы — воксельными моделями.
 const CubeVertex MOB_CUBE_V[24] = {
     // -Z
     {{-0.5f,-0.5f,-0.5f}},{{ 0.5f,-0.5f,-0.5f}},{{ 0.5f, 0.5f,-0.5f}},{{-0.5f, 0.5f,-0.5f}},
@@ -47,57 +46,24 @@ const u32 MOB_CUBE_I[36] = {
     20,22,21,  20,23,22,     // +Y
 };
 
+void MobRenderer::buildModels() {
+    if (built_) return;
+    for (u16 id = 1; id < mobs::MOB_COUNT; ++id)
+        set_.addRig(mobs::rigFor(id));
+    built_ = true;
+}
+
 bool MobRenderer::init(vk::Context& ctx, AAssetManager* mgr, VkDescriptorSetLayout descLayout) {
-    dev_ = ctx.device();
-    instances_.init(dev_, ctx.physicalDevice());
-    shaders_.init(dev_, mgr);
-
-    // VBO
-    u64 vbBytes = sizeof(MOB_CUBE_V);
-    if (!vbo_.create(dev_, ctx.physicalDevice(), vbBytes, vk::BufferUsage::Vertex, false)) return false;
-    auto* svb = new vk::Buffer();
-    svb->create(dev_, ctx.physicalDevice(), vbBytes, vk::BufferUsage::Staging, true);
-    svb->write(MOB_CUBE_V, vbBytes);
-    ctx.submitOneShot([&](VkCommandBuffer cmd){
-        VkBufferCopy c{0,0,vbBytes};
-        vkCmdCopyBuffer(cmd, svb->handle(), vbo_.handle(), 1, &c);
-    });
-    svb->destroy(); delete svb;
-
-    // IBO
-    u64 ibBytes = sizeof(MOB_CUBE_I);
-    if (!ibo_.create(dev_, ctx.physicalDevice(), ibBytes, vk::BufferUsage::Index, false)) return false;
-    auto* sib = new vk::Buffer();
-    sib->create(dev_, ctx.physicalDevice(), ibBytes, vk::BufferUsage::Staging, true);
-    sib->write(MOB_CUBE_I, ibBytes);
-    ctx.submitOneShot([&](VkCommandBuffer cmd){
-        VkBufferCopy c{0,0,ibBytes};
-        vkCmdCopyBuffer(cmd, sib->handle(), ibo_.handle(), 1, &c);
-    });
-    sib->destroy(); delete sib;
-
-    vk::PipelineDesc d{};
-    d.renderPass  = ctx.renderPass();
-    d.descLayout  = descLayout;
-    d.vertName    = "shaders/mob.vert.spv";
-    d.fragName    = "shaders/mob.frag.spv";
-    d.depthFormat = ctx.depthFormat();
-    d.cullMode    = VK_CULL_MODE_BACK_BIT;
-    d.depthTest   = true;
-    d.depthWrite  = true;
-    d.blend       = false;
-    d.bindings     = MOB_BINDINGS;
-    d.bindingCount = MOB_BINDING_COUNT;
-    d.attrs        = MOB_ATTRS;
-    d.attrCount    = MOB_ATTR_COUNT;
-    if (!pipeline_.create(dev_, shaders_, d)) return false;
-
-    LOGI("MobRenderer готов");
+    buildModels();
+    if (!models_.init(ctx, mgr, descLayout)) return false;
+    if (!models_.setModels(ctx, set_.meshes())) return false;
+    LOGI("MobRenderer готов: мешей частей %zu", set_.meshes().size());
     return true;
 }
 
 void MobRenderer::rebuild(ecs::Registry& reg, f32 timeSec) {
-    cpuInstances_.clear();
+    models_.begin();
+    ModelInstances& out = models_.pending();
 
     auto& pool = reg.pool<mobs::MobAI>();
     for (usize i = 0; i < pool.size(); ++i) {
@@ -112,7 +78,6 @@ void MobRenderer::rebuild(ecs::Registry& reg, f32 timeSec) {
         const mobs::MobDef& def = mobs::mobRegistry().get(tag->id);
         if (tag->id == mobs::MOB_NONE) continue;
 
-        // Ориентация: смотрим вдоль velocity (XZ)
         // Поворот БЕРЁТСЯ из состояния сущности, а не вычисляется
         // здесь. Прежний код считал его из мгновенной скорости в
         // локальную переменную и обнулял при остановке — отсюда
@@ -124,11 +89,9 @@ void MobRenderer::rebuild(ecs::Registry& reg, f32 timeSec) {
         const f32 speedNorm = glm::min(1.f, glm::length(velXZ) / std::max(0.1f, def.chaseSpeed));
         const bool dying = (ai->deathTimer > 0.f);
 
-        // Оснастка вместо плоского списка коробок.
-        //
         // Определение вида даёт иерархию, анимация — позу, а сборка
-        // в мировые коробки живёт в entity::resolve. Рендер больше не
-        // знает, что такое «нога»: он ставит то, что ему дали.
+        // в мировые части живёт в entity::resolve. Рендер не знает,
+        // что такое «нога»: он ставит модель туда, где часть.
         const entity::Rig& rig = mobs::rigFor(tag->id);
 
         anim::AnimState st;
@@ -156,69 +119,22 @@ void MobRenderer::rebuild(ecs::Registry& reg, f32 timeSec) {
         entity::Pose pose;
         anim::poseFor(rig, pose, st);
 
-        entity::ResolvedPart parts[entity::MAX_PARTS];
-        const u8 n = entity::resolve(rig, pose, tf->position, yaw,
-                                     parts, entity::MAX_PARTS);
-
-        for (u8 p = 0; p < n; ++p) {
-            MobInstance inst{};
-            inst.pos   = parts[p].center;
-            inst.size  = parts[p].size;
-            inst.rot   = glm::vec4(parts[p].rot.x, parts[p].rot.y,
-                                   parts[p].rot.z, parts[p].rot.w);
-            u32 rgba   = parts[p].color;
-
-            // Красная вспышка при получении урона
-            if (ai->damageFlash > 0.f) {
-                u8 r = (rgba >> 24) & 0xFF;
-                u8 g = (rgba >> 16) & 0xFF;
-                u8 b = (rgba >>  8) & 0xFF;
-                f32 t = ai->damageFlash / 0.25f;
-                r = (u8)(r * (1.f - t) + 255.f * t);
-                g = (u8)(g * (1.f - t) +  40.f * t);
-                b = (u8)(b * (1.f - t) +  40.f * t);
-                rgba = ((u32)r << 24) | ((u32)g << 16) | ((u32)b << 8) | 0xFF;
-            }
-            inst.colorGpu = packInstanceColor(rgba);
-
-            cpuInstances_.push_back(inst);
-        }
+        // Вспышка при получении урона: четверть секунды к красному.
+        const f32 flash = ai->damageFlash > 0.f ? ai->damageFlash / 0.25f : 0.f;
+        placeCreature(set_, rig, pose, tf->position, yaw, flash, out);
     }
-
-    instanceCount_ = (u32)cpuInstances_.size();
 }
 
 void MobRenderer::upload(vk::Context& ctx) {
-    (void)ctx;
-    instanceCount_ = (u32)cpuInstances_.size();
-    if (instanceCount_ == 0) return;
-    // Пишем прямо в память, видимую процессору: ни временного буфера,
-    // ни отдельной отправки в очередь, ни ожидания GPU.
-    if (!instances_.write(cpuInstances_.data(),
-                          (u64)instanceCount_ * sizeof(MobInstance)))
-        instanceCount_ = 0;
+    models_.upload(ctx);
 }
 
 void MobRenderer::render(vk::Context& ctx, VkDescriptorSet set, const math::Frustum&) {
-    if (instanceCount_ == 0 || !instances_.handle() || !pipeline_.valid()) return;
-    VkCommandBuffer cmd = ctx.currentCmd();
-
-    ctx.setFullViewport(cmd);
-
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_.handle());
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                            pipeline_.layout(), 0, 1, &set, 0, nullptr);
-    VkBuffer vbs[2] = { vbo_.handle(), instances_.handle() };
-    VkDeviceSize offs[2] = { 0, 0 };
-    vkCmdBindVertexBuffers(cmd, 0, 2, vbs, offs);
-    vkCmdBindIndexBuffer(cmd, ibo_.handle(), 0, VK_INDEX_TYPE_UINT32);
-    vkCmdDrawIndexed(cmd, 36, instanceCount_, 0, 0, 0);
+    models_.render(ctx, set);
 }
 
 void MobRenderer::destroy() {
-    vbo_.destroy(); ibo_.destroy(); instances_.destroy();
-    pipeline_.destroy();
-    shaders_.destroyAll();
+    models_.destroy();
 }
 
 } // namespace render

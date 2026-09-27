@@ -6,6 +6,7 @@
 #include "beast_rig.h"
 #include "humanoid_rig.h"
 #include "../mobs/mob_def.h"
+#include "../render/voxel_model.h"
 #include <array>
 
 namespace mobs {
@@ -13,7 +14,11 @@ namespace mobs {
 namespace {
 
 using entity::BeastSpec;
+using entity::Coat;
+using entity::Face;
+using entity::Feet;
 using entity::HumanoidSpec;
+using entity::Look;
 using entity::Part;
 using entity::PartRole;
 using entity::Rig;
@@ -63,6 +68,11 @@ Rig sheepRig(const MobDef& def) {
     s.headColor   = rgba(202, 202, 196);
     s.legColor    = rgba(120, 120, 115);
     s.accentColor = rgba(60, 58, 56);
+    // Руно клочьями и тёмные копытца: белая коробка на ногах иначе
+    // неотличима от любой другой белой коробки.
+    s.look = Look{ Face::Beast, Coat::Wool, Feet::Hooves };
+    s.look.mark      = rgba(242, 240, 232);
+    s.look.feetColor = rgba(48, 44, 42);
     return entity::beastRig(s);
 }
 
@@ -87,6 +97,12 @@ Rig cowRig(const MobDef& def) {
     s.headColor   = rgba(230, 230, 220);
     s.legColor    = rgba(60, 45, 30);
     s.accentColor = rgba(232, 226, 200);
+    // Пегая: крупные белые пятна по бурому, чёрные копыта и кисть на
+    // хвосте.
+    s.look = Look{ Face::Beast, Coat::Patched, Feet::Hooves };
+    s.look.mark      = rgba(236, 232, 222);
+    s.look.feetColor = rgba(34, 28, 24);
+    s.look.tailTip   = rgba(40, 30, 22);
     return entity::beastRig(s);
 }
 
@@ -109,6 +125,10 @@ Rig chickenRig(const MobDef& def) {
     s.headColor   = rgba(248, 248, 248);
     s.legColor    = rgba(222, 142, 24);
     s.accentColor = rgba(230, 150, 30);
+    // Красный гребешок — первое, по чему узнают курицу.
+    s.look = Look{ Face::Bird, Coat::Plain, Feet::Talons };
+    s.look.mark      = rgba(214, 38, 38);
+    s.look.feetColor = rgba(196, 116, 18);
     return entity::beastRig(s);
 }
 
@@ -134,11 +154,53 @@ Rig wolfRig(const MobDef& def) {
     s.headColor   = rgba(72, 72, 82);
     s.legColor    = rgba(52, 52, 62);
     s.accentColor = rgba(40, 40, 46);
+    // Тёмный хребет над светлым брюхом, лапы, светлый кончик хвоста и
+    // жёлтые глаза: волк в сумерках — это прежде всего взгляд.
+    s.look = Look{ Face::Beast, Coat::Ridge, Feet::Paws };
+    s.look.eye       = rgba(236, 196, 60);
+    s.look.mark      = rgba(58, 58, 66);
+    s.look.feetColor = rgba(38, 38, 44);
+    s.look.tailTip   = rgba(170, 170, 176);
+    return entity::beastRig(s);
+}
+
+/// Кабан. Раньше он строился оснасткой ВОЛКА — теми же цветами, ушами
+/// и мордой, — и отличался от волка только ростом: «отличается
+/// мастью» было написано в комментарии, а в коде масть не менялась.
+Rig boarRig(const MobDef& def) {
+    BeastSpec s;
+    s.height     = def.bodyHeight;
+    s.bodyLength = 1.20f;
+    s.bodyWidth  = 0.66f;
+    s.bodyDepth  = 0.62f;
+    s.legLength  = 0.34f;
+    s.legThick   = 0.16f;
+    s.headSize   = 0.44f;
+    s.headWidth  = 0.42f;
+    // Уши торчком, но короткие; рыло — широкий пятачок; клыки
+    // вбок — рогами, только короткими и белыми.
+    s.earSize    = 0.12f;
+    s.earLean    = 0.35f;
+    s.snoutLen   = 0.20f;
+    s.hornLen    = 0.10f;
+    s.tailLength = 0.18f;
+    s.tailThick  = 0.06f;
+    s.tailLift   = -0.6f;
+    s.bodyColor   = rgba(92, 66, 48);
+    s.headColor   = rgba(84, 60, 44);
+    s.legColor    = rgba(62, 44, 32);
+    s.accentColor = rgba(232, 222, 196);
+    s.snoutColor  = rgba(112, 80, 62);
+    s.look = Look{ Face::Beast, Coat::Ridge, Feet::Hooves };
+    s.look.eye       = rgba(28, 18, 14);
+    s.look.mark      = rgba(52, 36, 26);
+    s.look.feetColor = rgba(36, 28, 22);
+    s.look.nose      = rgba(196, 126, 118);
     return entity::beastRig(s);
 }
 
 Rig humanoidMob(const MobDef& def, u32 body, u32 head, u32 limb,
-                f32 shoulder, f32 legFrac)
+                f32 shoulder, f32 legFrac, const Look& look)
 {
     HumanoidSpec s;
     s.height       = def.bodyHeight;
@@ -148,7 +210,14 @@ Rig humanoidMob(const MobDef& def, u32 body, u32 head, u32 limb,
     s.shoulderFrac = shoulder;
     s.legFrac      = legFrac;
     s.torsoFrac    = 1.f - legFrac - s.headFrac;
+    s.look         = look;
     return entity::humanoidRig(s);
+}
+
+Look lookOf(Face f, Coat c, Feet ft, u32 eye, u32 hair, u32 mark, u32 feet, u32 hands) {
+    Look l{ f, c, ft };
+    l.eye = eye; l.hair = hair; l.mark = mark; l.feetColor = feet; l.hands = hands;
+    return l;
 }
 
 /// Комок: ни ног, ни головы. Единственный вид, которому оснастка не
@@ -171,18 +240,17 @@ Rig blobRig(const MobDef& def) {
     body.boxOffset = glm::vec3(0.f, h * 0.5f, 0.f);
     body.size      = glm::vec3(h, h, h);
     body.color     = rgba(80, 200, 80);
-    const i8 iBody = (i8)rig.add(body);
+    rig.add(body);
 
-    // Ядро внутри — комок просвечивает, и его видно.
-    Part core;
-    core.parent    = iBody;
-    core.role      = PartRole::Prop;
-    core.pivot     = glm::vec3(0.f, h * 0.5f, 0.f);
-    core.boxOffset = glm::vec3(0.f);
-    core.size      = glm::vec3(h * 0.5f);
-    core.color     = rgba(120, 240, 120);
-    rig.add(core);
+    // Ядра внутри больше нет. Оно было «просвечивает, и его видно» —
+    // но существа рисуются без смешивания, и ядро внутри непрозрачного
+    // кубика не видел никто. Лицо теперь нарисовано прямо на теле, а
+    // округлость даёт сама модель.
+    rig.look = Look{ Face::Blob, Coat::Plain, Feet::Plain };
+    rig.look.eye  = rgba(20, 52, 22);
+    rig.look.mark = rgba(150, 240, 140);
 
+    entity::voxelize(rig, render::MODEL_VOXEL);
     rig.groundOffset = -entity::lowestPoint(rig, rig.rest, 0.f);
     rig.strideLength = h * 1.2f;   // ног нет, но прыжки соразмерны росту
     return rig;
@@ -198,32 +266,59 @@ Rig buildRig(u16 id, const MobDef& def) {
         // Кабан сложён как зверь — той же оснасткой, что и волк:
         // четыре ноги, туловище, голова. Отличается мастью и тем,
         // что ниже и шире.
-        case MOB_BOAR:    return wolfRig(def);
+        case MOB_BOAR:    return boarRig(def);
 
         case MOB_SKELETON:
+            // Кость: пустые глазницы, рёбра, без волос и без обуви.
             return humanoidMob(def, rgba(226, 226, 214), rgba(238, 238, 228),
-                               rgba(206, 206, 194), 0.28f, 0.48f);
+                               rgba(206, 206, 194), 0.28f, 0.48f,
+                               lookOf(Face::Skull, Coat::Ribs, Feet::Plain,
+                                      rgba(20, 18, 16), 0, rgba(150, 148, 136),
+                                      0, 0));
         case MOB_GOBLIN:
+            // Лысый, с жёлтыми глазами и босой.
             return humanoidMob(def, rgba(92, 132, 70), rgba(116, 156, 88),
-                               rgba(74, 106, 56), 0.34f, 0.40f);
+                               rgba(74, 106, 56), 0.34f, 0.40f,
+                               lookOf(Face::Human, Coat::Belted, Feet::Plain,
+                                      rgba(240, 214, 40), 0, rgba(70, 50, 30),
+                                      0, rgba(116, 156, 88)));
         case MOB_BANDIT:
             // Бурое с кожей: разбойник узнаётся тем, что он ОДЕТ, а
-            // не голый костяк и не зелёная шкура.
+            // не голый костяк и не зелёная шкура. Чёрные волосы и
+            // сапоги.
             return humanoidMob(def, rgba(96, 72, 48), rgba(198, 164, 128),
-                               rgba(72, 54, 36), 0.32f, 0.46f);
+                               rgba(72, 54, 36), 0.32f, 0.46f,
+                               lookOf(Face::Human, Coat::Belted, Feet::Boots,
+                                      rgba(24, 20, 18), rgba(34, 28, 24),
+                                      rgba(40, 30, 22), rgba(38, 28, 20),
+                                      rgba(198, 164, 128)));
         case MOB_WITCH:
             // Тёмное платье и бледное лицо: фигура узнаётся силуэтом
-            // раньше, чем цветом, поэтому она узкая и высокая.
+            // раньше, чем цветом, поэтому она узкая и высокая. Чёрные
+            // волосы и зелёные глаза.
             return humanoidMob(def, rgba(58, 44, 78), rgba(206, 196, 178),
-                               rgba(44, 34, 60), 0.26f, 0.52f);
+                               rgba(44, 34, 60), 0.26f, 0.52f,
+                               lookOf(Face::Human, Coat::Belted, Feet::Boots,
+                                      rgba(90, 220, 90), rgba(22, 18, 26),
+                                      rgba(110, 70, 150), rgba(30, 24, 36),
+                                      rgba(206, 196, 178)));
         case MOB_BOSS_WARDEN:
             // Приземистый и широкий: угроза читается пропорциями, а
-            // не одним лишь размером.
+            // не одним лишь размером. Камень с трещинами и глаза,
+            // горящие холодным светом.
             return humanoidMob(def, rgba(96, 102, 112), rgba(120, 126, 138),
-                               rgba(84, 90, 100), 0.46f, 0.42f);
+                               rgba(84, 90, 100), 0.46f, 0.42f,
+                               lookOf(Face::Skull, Coat::Stone, Feet::Plain,
+                                      rgba(120, 230, 255), 0, rgba(62, 66, 74),
+                                      0, 0));
         case MOB_BOSS_HOLLOW:
+            // Бледный череп над тёмным балахоном и лиловый огонь в
+            // глазницах.
             return humanoidMob(def, rgba(48, 44, 66), rgba(214, 208, 190),
-                               rgba(40, 36, 56), 0.32f, 0.46f);
+                               rgba(40, 36, 56), 0.32f, 0.46f,
+                               lookOf(Face::Skull, Coat::Belted, Feet::Plain,
+                                      rgba(200, 120, 255), 0, rgba(90, 70, 120),
+                                      0, rgba(214, 208, 190)));
 
         default: return Rig{};
     }
