@@ -89,6 +89,12 @@ bool applyConsumable(ecs::Registry& reg, ecs::Entity player, const ItemDef& def)
         }
     }
 
+    // Эликсир забвения: вложенное в атрибуты возвращается очками.
+    // Забывать нечего — эликсир не пьётся и остаётся в сумке: он
+    // стоит подземелья, и пропасть зря ему нельзя.
+    if (def.forgetsAttributes && progression::forgetAttributes(reg, player) > 0)
+        didSomething = true;
+
     return didSomething;
 }
 

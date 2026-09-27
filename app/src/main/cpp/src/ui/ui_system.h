@@ -347,6 +347,20 @@ public:
     /// ---- Trade ----
     TradeContext tradeCtx{};
 
+    /// ---- Атрибуты: черновик распределения ----
+    ///
+    /// Сколько очков положено в каждую строку в этот заход, но ещё не
+    /// вложено. «−» снимает только отсюда: вложенное очко назад не
+    /// вынимается, иначе персонажа перестраивали бы нажатием кнопки.
+    /// Уйти с экрана, не нажав «Применить», — черновик забыт.
+    std::array<i32, 4> attrDraft{};
+    /// Вложить черновик. Возвращает, сколько очков вложено.
+    i32 commitAttrDraft(player::Player& player);
+    /// «Применить» в строке заголовка атрибутов.
+    Rect attrApplyButton() const {
+        return layout_.titleAction(MODE_BUTTON_W_DP);
+    }
+
     /// ---- Enchant ----
     EnchantContext enchantCtx{};
     u32 nearbyAltar = 0;
@@ -672,6 +686,8 @@ public:
     /// бесконечную цепочку одних и тех же двух экранов.
     void openScreen(Screen s) {
         if (s == screen) return;
+        // Черновик атрибутов живёт один заход на экран.
+        if (s == Screen::Attributes) attrDraft = {};
         for (u32 i = 0; i < navDepth; ++i) {
             if (navStack[i] == s) { navDepth = i; screen = s; return; }
         }
@@ -840,6 +856,21 @@ private:
     void drawStepper(const Rect& r, const char* label,
                      bool pressed, bool enabled);
 
+    /// Вес кнопки: главное действие экрана выделено рамкой акцента,
+    /// остальные — обычной рамкой. Третьего вида нет: кнопка, которая
+    /// выглядит иначе, должна и значить иное.
+    enum class ButtonTone : u8 { Normal, Primary };
+    /// Кнопка с подписью — одного вида на всю игру. Возвращает, нажата
+    /// ли она в этом кадре. Выключенная не зовёт `onTap` и видна
+    /// приглушённой; касание по ней всё равно поглощается.
+    bool drawButton(const Rect& r, const char* label, ButtonTone tone,
+                    bool enabled, std::function<void()> onTap);
+    /// Та же кнопка со значком вместо подписи: пиксельный значок
+    /// кнопок управления, целым числом пикселей экрана на пиксель.
+    bool drawIconButton(const Rect& r, ControlIcon icon, ButtonTone tone,
+                        bool enabled, std::function<void()> onTap);
+
+
     void drawDialogueScreen(player::Player& player,
                             world::ChunkManager& world);
     void drawQuestLogScreen(player::Player& player);
@@ -949,6 +980,9 @@ private:
     /// Значок на круглой кнопке и на кнопке навигации — такая доля
     /// её поперечника, не больше.
     static constexpr f32 PAD_ICON_FRACTION = 0.62f;
+    /// Доля значка в кнопке меню со значком: та же, что у кнопок
+    /// управления, — значок один и тот же рисунок везде.
+    static constexpr f32 ICON_BUTTON_FRACTION = 0.62f;
     static constexpr f32 NAV_ICON_FRACTION = 0.66f;
     /// Подложка блока задания: заметна как кнопка, но тише полос.
     static constexpr u8 QUEST_BLOCK_ALPHA = 128;

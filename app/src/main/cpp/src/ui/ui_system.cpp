@@ -2309,6 +2309,29 @@ void UiSystem::drawSkillTreeScreen(player::Player& player) {
 // ============================================================
 // Attributes
 // ============================================================
+i32 UiSystem::commitAttrDraft(player::Player& player) {
+    auto* prog = player.progression();
+    auto* attr = player.attributes();
+    if (!prog || !attr) { attrDraft = {}; return 0; }
+    i32* rows[4] = { &attr->strength, &attr->agility,
+                     &attr->intelligence, &attr->endurance };
+    i32 spent = 0;
+    for (u32 i = 0; i < 4; ++i) {
+        // Черновик не верится на слово: очков могло стать меньше, пока
+        // экран был открыт, а строка — упереться в потолок.
+        i32 add = std::max(0, attrDraft[i]);
+        add = std::min(add, prog->availableAttrPoints - spent);
+        add = std::min(add, progression::ATTR_MAX - *rows[i]);
+        if (add <= 0) continue;
+        *rows[i] += add;
+        spent += add;
+    }
+    prog->availableAttrPoints -= spent;
+    if (spent > 0) prog->derivedDirty = true;
+    attrDraft = {};
+    return spent;
+}
+
 void UiSystem::drawAttributesScreen(player::Player& player) {
     drawMenuBackdrop(T(StrKey::Menu_Attributes));
 
@@ -2320,29 +2343,53 @@ void UiSystem::drawAttributesScreen(player::Player& player) {
         ? reg->get<progression::AttributeBuffs>(player.entity()) : nullptr;
 
     const Rect title = layout_.menuTitle();
-    drawCloseButton([this]() { closeToPrevious(); });
+    // Закрыть — значит отказаться от черновика: вложение идёт только
+    // через «Применить».
+    drawCloseButton([this]() { attrDraft = {}; closeToPrevious(); });
 
-    // Свободные очки — то, ради чего сюда заходят, поэтому крупно и
-    // акцентом, пока они есть.
+    i32 drafted = 0;
+    for (i32 d : attrDraft) drafted += std::max(0, d);
+    const i32 left = std::max(0, prog->availableAttrPoints - drafted);
+
+    // ---- Применить ----
+    const Rect apply = attrApplyButton();
+    drawButton(apply, T(StrKey::Apply), ButtonTone::Primary, drafted > 0,
+               [this, &player]() {
+                   if (commitAttrDraft(player) > 0)
+                       notify(T(StrKey::Menu_Attributes), theme::NotifyPriority::Low);
+               });
+
+    // Свободные очки — то, ради чего сюда заходят. Подпись — «очки»:
+    // здесь стояло «УР», и свободное очко, возвращённое кнопкой «−»,
+    // читалось как поднятый уровень.
+    //
+    // Место между заголовком и «Применить» на узком экране — на одно
+    // число: тогда подпись опускается, число остаётся.
     char pts[64];
-    std::snprintf(pts, sizeof(pts), "%s %d", T(StrKey::Hud_Level),
-                  prog->availableAttrPoints);
+    std::snprintf(pts, sizeof(pts), cfg::tr("POINTS %d"), left);
+    {
+        const char* head = T(StrKey::Menu_Attributes);
+        const f32 hs = ui_.fitScale(head, title.w, theme::TEXT_TITLE);
+        const f32 from = title.x + ui_.textWidth(head, hs) + layout_.dp(theme::SPACE_L_DP);
+        const f32 room = apply.x - layout_.dp(theme::SPACE_L_DP) - from;
+        if (ui_.textWidth(pts, theme::TEXT_BODY) > room)
+            std::snprintf(pts, sizeof(pts), "%d", left);
+    }
     const f32 pw = ui_.textWidth(pts, theme::TEXT_BODY);
-    ui_.text(pts, titleTextRight() - pw,
+    ui_.text(pts, apply.x - layout_.dp(theme::SPACE_L_DP) - pw,
              title.y + (title.h - ui_.textHeight(theme::TEXT_BODY)) * 0.5f,
-             theme::TEXT_BODY,
-             prog->availableAttrPoints > 0 ? theme::Accent : theme::TextSecondary);
+             theme::TEXT_BODY, left > 0 ? theme::Accent : theme::TextSecondary);
 
-    struct AttrRow { const char* label; const char* desc; i32* value; UiColor color; };
-    AttrRow rows[4] = {
+    struct AttrRow { const char* label; const char* desc; i32 value; UiColor color; };
+    const AttrRow rows[4] = {
         { cfg::tr("STRENGTH"),     cfg::tr("+MELEE DAMAGE, +CRIT DAMAGE"),
-          &attr->strength,     theme::Hp },
+          attr->strength,     theme::Hp },
         { cfg::tr("AGILITY"),      cfg::tr("+ATTACK SPEED, +CRIT, +MOVE"),
-          &attr->agility,      theme::Sp },
+          attr->agility,      theme::Sp },
         { cfg::tr("INTELLIGENCE"), cfg::tr("+MANA, +SPELL POWER"),
-          &attr->intelligence, theme::Mp },
+          attr->intelligence, theme::Mp },
         { cfg::tr("ENDURANCE"),    cfg::tr("+HEALTH, +RESIST, +STAMINA"),
-          &attr->endurance,    theme::Accent },
+          attr->endurance,    theme::Accent },
     };
 
     for (u32 i = 0; i < 4; ++i) {
@@ -2361,55 +2408,104 @@ void UiSystem::drawAttributesScreen(player::Player& player) {
                      - ui_.textHeight(theme::TEXT_CAPTION),
                  theme::TEXT_CAPTION, theme::TextSecondary);
 
-        // Действующий эликсир показан прибавкой рядом с числом и
-        // цветом самого числа. Иначе выпитый эликсир никак себя не
-        // обнаруживает: очки те же, а считается игра по другим.
+        // Число — вложенное вместе с черновиком. Черновик виден
+        // акцентом и прибавкой «+N»: это ещё не вложено.
+        const i32 draft = std::max(0, attrDraft[i]);
+        // Действующий эликсир показан прибавкой рядом с числом. Иначе
+        // выпитый эликсир никак себя не обнаруживает: очки те же, а
+        // считается игра по другим.
         const i32 bonus = buffs ? buffs->add[i] : 0;
 
         char val[16];
-        std::snprintf(val, sizeof(val), "%d", *rows[i].value);
+        std::snprintf(val, sizeof(val), "%d", rows[i].value + draft);
         const Rect minus = layout_.attrButton(i, false);
         const f32 vw = ui_.textWidth(val, theme::TEXT_TITLE);
         const f32 vx = minus.x - layout_.dp(theme::SPACE_L_DP) - vw;
         ui_.text(val, vx, r.y + (r.h - ui_.textHeight(theme::TEXT_TITLE)) * 0.5f,
-                 theme::TEXT_TITLE, bonus > 0 ? theme::Accent : theme::TextPrimary);
-        if (bonus > 0) {
-            char add[16];
-            std::snprintf(add, sizeof(add), "+%d", bonus);
+                 theme::TEXT_TITLE, draft > 0 ? theme::Accent : theme::TextPrimary);
+        char add[32] = "";
+        if (draft > 0 && bonus > 0)
+            std::snprintf(add, sizeof(add), "+%d  %+d", draft, bonus);
+        else if (draft > 0)
+            std::snprintf(add, sizeof(add), "+%d", draft);
+        else if (bonus > 0)
+            std::snprintf(add, sizeof(add), "%+d", bonus);
+        if (add[0]) {
             const f32 aw = ui_.textWidth(add, theme::TEXT_CAPTION);
             ui_.text(add, vx - layout_.dp(theme::SPACE_S_DP) - aw,
                      r.y + (r.h - ui_.textHeight(theme::TEXT_CAPTION)) * 0.5f,
                      theme::TEXT_CAPTION, theme::Accent);
         }
 
-        // ---- убавить ----
-        const bool canSub = (*rows[i].value > 1);
+        // ---- убавить: только из черновика ----
+        const bool canSub = draft > 0;
         {
-            const int idx = ui_.pushInteractiveRect(minus, [this, prog, i, rows]() {
-                if (*rows[i].value <= 1) return;
-                *rows[i].value -= 1;
-                prog->availableAttrPoints += 1;
-                prog->derivedDirty = true;
-                notify(rows[i].label, theme::NotifyPriority::Low);
+            const int idx = ui_.pushInteractiveRect(minus, [this, i]() {
+                if (attrDraft[i] > 0) attrDraft[i] -= 1;
             });
             drawStepper(minus, "-", ui_.isInteractivePressed(idx) && canSub, canSub);
         }
 
-        // ---- прибавить ----
-        const bool canAdd = prog->availableAttrPoints > 0 && *rows[i].value < 99;
+        // ---- прибавить: в черновик ----
+        const bool canAdd = left > 0 &&
+                            rows[i].value + draft < progression::ATTR_MAX;
         {
             const Rect pr = layout_.attrButton(i, true);
-            const int idx = ui_.pushInteractiveRect(pr, [this, prog, i, rows, canAdd]() {
-                if (!canAdd) return;
-                *rows[i].value += 1;
-                prog->availableAttrPoints -= 1;
-                prog->derivedDirty = true;
-                // Обратная связь: иначе непонятно, засчиталось ли.
-                notify(rows[i].label, theme::NotifyPriority::Low);
+            const int idx = ui_.pushInteractiveRect(pr, [this, i, canAdd]() {
+                if (canAdd) attrDraft[i] += 1;
             });
             drawStepper(pr, "+", ui_.isInteractivePressed(idx) && canAdd, canAdd);
         }
     }
+}
+
+bool UiSystem::drawButton(const Rect& r, const char* label, ButtonTone tone,
+                          bool enabled, std::function<void()> onTap)
+{
+    const int idx = ui_.pushInteractiveRect(
+        r, [enabled, tap = std::move(onTap)]() {
+            if (!enabled) return;
+            audio::events().uiClick();
+            if (tap) tap();
+        });
+    const bool pressed = enabled && ui_.isInteractivePressed(idx);
+    const bool primary = tone == ButtonTone::Primary;
+
+    const UiColor fill = !enabled ? withAlpha(theme::Panel, theme::ALPHA_DISABLED)
+                       : (pressed ? theme::Accent : theme::PanelRaised);
+    const UiColor edge = !enabled ? withAlpha(theme::Stroke, theme::ALPHA_DISABLED)
+                       : pressed ? theme::AccentPressed
+                       : (primary ? theme::Accent : theme::Stroke);
+    ui_.rect(r.x, r.y, r.w, r.h, fill);
+    ui_.rectOutline(r.x, r.y, r.w, r.h,
+                    layout_.dp(primary && enabled ? theme::STROKE_SELECTED_DP
+                                                  : theme::STROKE_DP), edge);
+    if (label && label[0]) {
+        const f32 ls = ui_.fitScale(label, r.w - layout_.dp(theme::SPACE_S_DP) * 2.f,
+                                    theme::TEXT_BODY);
+        const f32 tw = ui_.textWidth(label, ls);
+        ui_.text(label, r.x + (r.w - tw) * 0.5f,
+                 r.y + (r.h - ui_.textHeight(ls)) * 0.5f, ls,
+                 !enabled ? theme::TextDisabled
+                          : (pressed ? theme::Ink : theme::TextPrimary));
+    }
+    return pressed;
+}
+
+bool UiSystem::drawIconButton(const Rect& r, ControlIcon icon, ButtonTone tone,
+                              bool enabled, std::function<void()> onTap)
+{
+    const bool pressed = drawButton(r, nullptr, tone, enabled, std::move(onTap));
+    float uv[4];
+    controlIconUv(icon, uv);
+    const u32 k = pixelArtScale(std::min(r.w, r.h) * ICON_BUTTON_FRACTION,
+                                CONTROL_ICON_PX);
+    const f32 is = (f32)(k * CONTROL_ICON_PX);
+    const UiColor tint = !enabled ? withAlpha(theme::TextPrimary, theme::ALPHA_DISABLED)
+                       : (pressed ? theme::Ink : theme::TextPrimary);
+    ui_.atlasQuad(uv, std::round(r.x + (r.w - is) * 0.5f),
+                  std::round(r.y + (r.h - is) * 0.5f), is, is, tint);
+    return pressed;
 }
 
 // Кнопка «+»/«−» одного вида на всю игру.

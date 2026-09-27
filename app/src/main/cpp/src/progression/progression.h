@@ -89,4 +89,11 @@ void tickProgression(ecs::Registry& reg, f32 dt);
 /// Производные — быстрый доступ через кэш компонента.
 const DerivedStats& derivedOf(ecs::Registry& reg, ecs::Entity e);
 
+/// Забыть вложенное в атрибуты: все четыре строки — в ноль, каждое
+/// очко возвращается свободным. Единственная дорога назад — эликсир
+/// забвения (items::ItemDef::forgetsAttributes); кнопки «убавить» у
+/// вложенного очка нет.
+/// @return сколько очков вернулось; 0 — забывать было нечего
+i32 forgetAttributes(ecs::Registry& reg, ecs::Entity e);
+
 } // namespace progression

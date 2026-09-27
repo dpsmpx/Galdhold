@@ -629,8 +629,29 @@ struct Engine {
             s.save(settingsPath);
         };
 
-        ui->onUseItem = [this](u32 slotIndex) {
+        // Что было в ячейке — до того, как предмет потрачен.
+        auto itemIn = [this](u32 slotIndex) -> u16 {
+            auto* inv = player ? player->inventory() : nullptr;
+            return (inv && slotIndex < items::INV_TOTAL_SLOTS)
+                 ? inv->at(slotIndex).itemId : (u16)items::ITEM_NONE;
+        };
+        // Выпитый эликсир забвения говорит, сколько очков вернул:
+        // «использовано» после похода в подземелье — слишком мало.
+        auto sayConsumed = [this](u16 itemId) {
+            if (items::items().get(itemId).forgetsAttributes) {
+                const auto* prog = player ? player->progression() : nullptr;
+                char buf[96];
+                std::snprintf(buf, sizeof(buf), cfg::tr("Forgotten. Points free: %d"),
+                              prog ? prog->availableAttrPoints : 0);
+                ui->notify(buf, ui::theme::NotifyPriority::High);
+                return;
+            }
+            ui->notify(cfg::tr("Consumed"), ui::theme::NotifyPriority::Low);
+        };
+
+        ui->onUseItem = [this, itemIn, sayConsumed](u32 slotIndex) {
             if (!player) return;
+            const u16 itemId = itemIn(slotIndex);
             auto res = player->useItem(*world, slotIndex);
             if (res == items::UseResult::Equipped) {
                 audio::events().uiClick();
@@ -638,7 +659,7 @@ struct Engine {
             } else if (res == items::UseResult::NoEffect) {
                 ui->notify(cfg::tr("No effect"), ui::theme::NotifyPriority::Low);
             } else if (res == items::UseResult::Consumed) {
-                ui->notify(cfg::tr("Consumed"), ui::theme::NotifyPriority::Low);
+                sayConsumed(itemId);
             }
         };
 
@@ -651,14 +672,15 @@ struct Engine {
 
         // Пояс прямо в игре, без инвентаря: что делает касание
         // ячейки, решает Player::tapHotbar; здесь только звук и слово.
-        ui->onHotbarTap = [this](u32 i) {
+        ui->onHotbarTap = [this, itemIn, sayConsumed](u32 i) {
             if (!player || !world) return;
+            const u16 itemId = itemIn(items::INV_HOTBAR_OFFSET + i);
             const auto res = player->tapHotbar(*world, (u8)i);
             if (res == items::UseResult::Equipped) {
                 audio::events().uiClick();
                 ui->setStatus(cfg::tr("Equipped"));
             } else if (res == items::UseResult::Consumed) {
-                ui->notify(cfg::tr("Consumed"), ui::theme::NotifyPriority::Low);
+                sayConsumed(itemId);
             } else if (res == items::UseResult::NoEffect) {
                 ui->notify(cfg::tr("No effect"), ui::theme::NotifyPriority::Low);
             } else {

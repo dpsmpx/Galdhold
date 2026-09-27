@@ -49,6 +49,7 @@ const ContentPair CONTENT_RU[] = {
     { "Leather",                "Кожа" },
     { "Bone",                   "Кость" },
     { "Cloth",                  "Ткань" },
+    { "Heart of the Deep",      "Сердце глубин" },
     { "Gold",                   "Золото" },
 
     // ---- Предметы: метательное и оружие ----
@@ -80,6 +81,7 @@ const ContentPair CONTENT_RU[] = {
     { "Elixir of Agility",      "Эликсир ловкости" },
     { "Elixir of Intellect",    "Эликсир разума" },
     { "Elixir of Endurance",    "Эликсир стойкости" },
+    { "Elixir of Oblivion",     "Эликсир забвения" },
     { "Bread",                  "Хлеб" },
     { "Raw Meat",               "Сырое мясо" },
     { "Cooked Meat",            "Жареное мясо" },
@@ -461,6 +463,9 @@ const ContentPair CONTENT_RU[] = {
     { "+HEALTH, +RESIST, +STAMINA",
       "+ЗДОРОВЬЕ, +СОПРОТИВЛЕНИЕ, +ВЫНОСЛИВОСТЬ" },
     { "Skill Points: %d",       "Очки навыков: %d" },
+    { "POINTS %d",              "ОЧКИ %d" },
+    { "Forgotten. Points free: %d",
+      "Забыто. Свободных очков: %d" },
     { "LV %u",                  "УР %u" },
     { "Level %u",               "Уровень %u" },
     { "Lv %u  |  %us",          "Ур %u  |  %uс" },

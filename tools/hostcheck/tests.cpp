@@ -43,6 +43,7 @@
 #include "crafting/crafting.h"
 #include "crafting/recipe.h"
 #include "items/item_use.h"
+#include "items/loot_table.h"
 #include "combat/resonance.h"
 #include "combat/swing.h"
 #include "combat/guard.h"
@@ -22891,7 +22892,7 @@ void testElixirsGrantTimedBuff() {
     // Базовый атрибут при этом НЕ тронут: он сохраняется, и эликсир
     // не должен оседать в сейве прибавкой навсегда.
     auto* attr = reg.get<ecs::Attributes>(e);
-    check(attr && attr->endurance == 10, "базовая стойкость не тронута");
+    check(attr && attr->endurance == 0, "базовая стойкость не тронута");
 
     // ---- Минута прошла — всё вернулось ----
     for (int i = 0; i < 61 * 60; ++i) progression::tickProgression(reg, 1.f / 60.f);
@@ -26356,7 +26357,10 @@ void testPlayerSaveRoundTrip() {
     reg.add(player, ecs::Health{ 42.f, 155.f, 1.5f, 0.f });
     reg.add(player, ecs::Mana{ 7.f, 99.f, 2.5f });
     reg.add(player, ecs::Stamina{ 33.f, 120.f, 9.f });
-    reg.add(player, ecs::Attributes{ 17, 13, 21, 11 });
+    // Девятый уровень даёт шестнадцать очков: двенадцать вложены,
+    // четыре свободны. Числа согласованы — иначе загрузка поправила
+    // бы свободные очки по уровню и вложенному.
+    reg.add(player, ecs::Attributes{ 5, 3, 2, 2 });
 
     progression::Progression prog;
     prog.xp = 123456;
@@ -26421,8 +26425,8 @@ void testPlayerSaveRoundTrip() {
     check(h2 && h2->current == 42.f && h2->max == 155.f, "здоровье сохранилось");
 
     auto* a2 = reg2.get<ecs::Attributes>(p2);
-    check(a2 && a2->strength == 17 && a2->agility == 13 &&
-          a2->intelligence == 21 && a2->endurance == 11, "атрибуты сохранились");
+    check(a2 && a2->strength == 5 && a2->agility == 3 &&
+          a2->intelligence == 2 && a2->endurance == 2, "атрибуты сохранились");
 
     auto* pr2 = reg2.get<progression::Progression>(p2);
     check(pr2 && pr2->xp == 123456 && pr2->level == 9 &&
@@ -31108,6 +31112,269 @@ void testCreatureFlashReachesTheShader() {
         std::printf("       цвет считается как: %s\n", expr.c_str());
 }
 
+// ------------------------------------------------------------
+// Атрибуты: с нуля, черновиком и назад — только через подземелье
+// ------------------------------------------------------------
+void testAttributesStartFromZero() {
+    group("атрибуты: персонаж начинает с нуля и не слабее прежнего");
+
+    world::blocks();
+    items::items();
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+
+    const auto* a = pl.attributes();
+    const auto* prog = pl.progression();
+    check(a && a->strength == 0 && a->agility == 0 &&
+          a->intelligence == 0 && a->endurance == 0,
+          "во всех четырёх строках ноль");
+    check(prog && prog->availableAttrPoints == 0, "и свободных очков нет");
+    if (!a || !prog) return;
+
+    // Основа формул — прежний стартовый персонаж с 10/10/10/10:
+    // убрав бесплатные очки, игра не стала труднее.
+    const progression::SkillTree tree{};
+    const auto d0 = progression::computeDerived(ecs::Attributes{}, tree, 1);
+    check(std::fabs(d0.maxHealth - 150.f) < 1e-3f &&
+          std::fabs(d0.maxMana - 120.f) < 1e-3f &&
+          std::fabs(d0.maxStamina - 130.f) < 1e-3f,
+          "здоровье, мана и выносливость — 150/120/130, как у прежнего старта");
+    check(std::fabs(d0.meleeDamageMult - 1.2f) < 1e-4f &&
+          std::fabs(d0.attackSpeedMult - 1.12f) < 1e-4f &&
+          std::fabs(d0.damageResistPhysical - 0.06f) < 1e-4f,
+          "урон, скорость удара и защита — тоже");
+
+    progression::tickProgression(reg, 1.f / 60.f);
+    const auto* h = reg.get<ecs::Health>(pl.entity());
+    check(h && std::fabs(h->max - 150.f) < 1e-3f, "и до полосы здоровья это доходит");
+
+    // Очко стоит столько же, сколько стоило: +5 здоровья за стойкость.
+    ecs::Attributes one{};
+    one.endurance = 1;
+    const auto d1 = progression::computeDerived(one, tree, 1);
+    check(std::fabs(d1.maxHealth - d0.maxHealth - 5.f) < 1e-3f,
+          "очко стойкости — пять здоровья");
+
+    // Второй уровень — два очка, и уровень от них не меняется.
+    auto* p = pl.progression();
+    u32 ups = 0;
+    p->addXP(progression::xpTotalForLevel(2), ups);
+    check(p->level == 2 && p->availableAttrPoints == 2,
+          "второй уровень даёт два очка");
+}
+
+void testAttributeDraftCannotBeUndone() {
+    group("атрибуты: «−» снимает только черновик, уровень не трогается");
+
+    world::blocks();
+    items::items();
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings() = config::Settings{};
+    config::settings().language = config::Language::Russian;
+    config::L().setLanguage(config::Language::Russian);
+
+    constexpr i32 W = 1600, H = 900, DPI = 400;
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+    world::ChunkManager wd(0xA77Bull, 1);
+    auto* prog = pl.progression();
+    auto* attr = pl.attributes();
+    if (!prog || !attr) { config::settings() = savedCfg; return; }
+    u32 ups = 0;
+    prog->addXP(progression::xpTotalForLevel(3), ups);   // четыре очка
+    const u32 level = prog->level;
+
+    ui::UiSystem sys;
+    sys.setDensityDpi(DPI);
+    sys.setScreenSize(W, H);
+    sys.screen = ui::Screen::PauseMenu;
+    sys.openScreen(ui::Screen::Attributes);
+
+    std::vector<std::string> sink;
+    auto frame = [&]() {
+        sys.setTextSink(&sink);
+        sink.clear();
+        sys.tickUi(1.f / 60.f);
+        sys.buildFrame(pl, wd, 60.f);
+        sys.setTextSink(nullptr);
+    };
+    auto tap = [&](ui::Rect r) {
+        const f32 cx = r.x + r.w * 0.5f, cy = r.y + r.h * 0.5f;
+        frame();
+        sys.routeTouch(1, cx, cy, 0);
+        frame();
+        scrubStackBelow();
+        sys.routeTouch(1, cx, cy, 1);
+        frame();
+    };
+    const auto& L = sys.layout();
+
+    // ---- Прибавить дважды: в черновик, не в персонажа ----
+    tap(L.attrButton(0, true));
+    tap(L.attrButton(0, true));
+    check(attr->strength == 0 && prog->availableAttrPoints == 4,
+          "«+» кладёт в черновик: сила и очки персонажа прежние");
+    check(onScreen(sink, "ОЧКИ 2"), "а на экране осталось два свободных");
+
+    // ---- Убавить: из черновика, и уровень на месте ----
+    tap(L.attrButton(0, false));
+    check(sys.attrDraft[0] == 1, "«−» снимает очко из черновика");
+    check(onScreen(sink, "ОЧКИ 3"), "свободных снова три");
+    check(prog->level == level, "уровень от этого не меняется");
+    // Прежний заголовок писал свободные очки подписью уровня: «УР 3».
+    bool levelLabel = false;
+    for (const std::string& t : sink) levelLabel |= t.rfind("УР ", 0) == 0;
+    check(!levelLabel, "и нигде на экране очки не подписаны уровнем");
+
+    // ---- Применить ----
+    tap(sys.attrApplyButton());
+    check(attr->strength == 1 && prog->availableAttrPoints == 3,
+          "«Применить» вкладывает черновик");
+
+    // ---- Вложенное назад не вынимается ----
+    tap(L.attrButton(0, false));
+    tap(L.attrButton(0, false));
+    check(attr->strength == 1 && prog->availableAttrPoints == 3 &&
+          prog->level == level,
+          "«−» по вложенному очку не делает ничего");
+
+    // ---- Закрыть, не применив, — черновик забыт ----
+    tap(L.attrButton(3, true));
+    tap(L.closeButton());
+    check(attr->endurance == 0 && prog->availableAttrPoints == 3,
+          "закрыли без «Применить» — ничего не вложено");
+    sys.openScreen(ui::Screen::Attributes);
+    check(sys.attrDraft[3] == 0, "и черновик не дожидается следующего захода");
+
+    config::settings() = savedCfg;
+    config::L().setLanguage(savedCfg.language);
+}
+
+void testOblivionElixirIsEarned() {
+    group("атрибуты: забыть вложенное — только эликсиром из подземелья");
+
+    world::blocks();
+    items::items();
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+    auto* prog = pl.progression();
+    auto* attr = pl.attributes();
+    auto* inv = pl.inventory();
+    if (!prog || !attr || !inv) return;
+
+    // ---- Путь: сердце падает только с хозяев подземелий ----
+    bool heartFromBosses = true, heartElsewhere = false;
+    for (u16 m = 1; m < mobs::MOB_COUNT; ++m) {
+        bool has = false;
+        f32 chance = 0.f;
+        for (const auto& e : items::loot().get(m).entries)
+            if (e.itemId == items::ITEM_DEEP_HEART) { has = true; chance = e.chance; }
+        if (mobs::mobRegistry().get(m).isBoss) heartFromBosses &= has && chance >= 1.f;
+        else heartElsewhere |= has;
+    }
+    check(heartFromBosses, "сердце глубин падает с каждого хозяина подземелья, всегда");
+    check(!heartElsewhere, "и больше ни с кого");
+
+    const auto recipes = crafting::recipes().findByOutput(items::ITEM_ELIXIR_OBLIVION);
+    bool alchemy = false, needsHeart = false;
+    for (const auto* r : recipes) {
+        alchemy |= r->station == crafting::StationType::Alchemy;
+        for (const auto& in : r->inputs) needsHeart |= in.itemId == items::ITEM_DEEP_HEART;
+    }
+    check(recipes.size() == 1 && alchemy && needsHeart,
+          "эликсир варится на столе алхимика и только из сердца");
+
+    // Добыча босса не истлевает: босс один и не вернётся.
+    {
+        jobs::gJobs.start(2);
+        world::ChunkManager wd(0xB055ull, 1);
+        i32 F = 0;
+        const bool ok = flatArena(wd, F);
+        const ecs::Entity boss = ok
+            ? mobs::spawnMob(wd, reg, mobs::MOB_BOSS_WARDEN,
+                             glm::vec3(4.5f, (f32)F, 4.5f))
+            : ecs::Entity{};
+        if (auto* ag = reg.get<ecs::AIAgent>(boss)) ag->state = ecs::AIAgent::Dead;
+        mobs::updateMobs(wd, reg, pl.entity(), glm::vec3(0.f, (f32)F, 0.f), 1.f / 60.f);
+        bool heartWaits = false;
+        auto& pool = reg.pool<items::ItemPickup>();
+        for (usize i = 0; i < pool.size(); ++i) {
+            const auto* ip = pool.get(pool.entityAt((u32)i));
+            if (ip && ip->stack.itemId == items::ITEM_DEEP_HEART) heartWaits = ip->waits;
+        }
+        check(ok && boss.valid() && heartWaits, "сердце с босса лежит и ждёт, не истлевая");
+        jobs::gJobs.stop();
+    }
+
+    // ---- Вложили пять очков ----
+    u32 ups = 0;
+    prog->addXP(progression::xpTotalForLevel(4), ups);   // шесть очков
+    attr->strength = 3; attr->endurance = 2;
+    prog->availableAttrPoints -= 5;
+    prog->derivedDirty = true;
+    progression::tickProgression(reg, 1.f / 60.f);
+    const f32 hpInvested = prog->derived.maxHealth;
+
+    auto& slot = inv->activeSlot();
+    slot.itemId = items::ITEM_ELIXIR_OBLIVION;
+    slot.count  = 1;
+    const u32 at = items::INV_HOTBAR_OFFSET + inv->activeHotbar;
+
+    const auto r = items::useItemFromSlot(reg, pl.entity(), at);
+    check(r == items::UseResult::Consumed, "эликсир выпит");
+    check(attr->strength == 0 && attr->endurance == 0,
+          "вложенное забыто");
+    check(prog->availableAttrPoints == progression::totalAttributePointsFromLevel(prog->level),
+          "и каждое очко уровня снова свободно");
+    progression::tickProgression(reg, 1.f / 60.f);
+    check(prog->derived.maxHealth < hpInvested, "здоровье от стойкости ушло вместе с ней");
+
+    // Забывать нечего — эликсир не тратится: он стоил подземелья.
+    slot.itemId = items::ITEM_ELIXIR_OBLIVION;
+    slot.count  = 1;
+    const auto r2 = items::useItemFromSlot(reg, pl.entity(), at);
+    check(r2 == items::UseResult::NoEffect && slot.count == 1,
+          "без вложенного эликсир не пьётся и остаётся в сумке");
+
+    // Торговцы сердца не держат: иначе дорога через подземелье
+    // заменялась бы кошельком.
+    bool sold = false;
+    for (u32 seed = 0; seed < 64; ++seed) {
+        trade::TradeInventory ti;
+        trade::generateTraderInventory(ti, seed);
+        for (const auto& e : ti.entries)
+            sold |= e.itemId == items::ITEM_DEEP_HEART ||
+                    e.itemId == items::ITEM_ELIXIR_OBLIVION;
+    }
+    check(!sold, "ни сердце, ни эликсир в лавке не купить");
+}
+
+void testSaveKeepsPointsHonest() {
+    group("атрибуты: свободные очки выводятся из уровня при загрузке");
+
+    items::items();
+    ecs::Registry reg;
+    const ecs::Entity player = reg.create();
+    reg.add(player, ecs::Attributes{ 2, 1, 0, 1 });   // вложено четыре
+    progression::Progression prog;
+    prog.level = 5;                                   // всего восемь
+    prog.availableAttrPoints = 40;                    // испорчено
+    reg.add(player, prog);
+
+    save::ByteWriter w;
+    save::serializePlayer(w, reg, player);
+    ecs::Registry reg2;
+    const ecs::Entity p2 = reg2.create();
+    save::ByteReader r(w.data());
+    check(save::deserializePlayer(r, reg2, p2), "прочитано");
+    const auto* pr = reg2.get<progression::Progression>(p2);
+    check(pr && pr->availableAttrPoints == 4,
+          "свободных ровно столько, сколько уровень дал сверх вложенного");
+}
+
 int main() {
     std::printf("hostcheck: проверки логики\n");
     testNoise();
@@ -31175,6 +31442,10 @@ int main() {
     testCreaturesShareTheItemVoxel();
     testCreaturesReachTheFrame();
     testCreatureFlashReachesTheShader();
+    testAttributesStartFromZero();
+    testAttributeDraftCannotBeUndone();
+    testOblivionElixirIsEarned();
+    testSaveKeepsPointsHonest();
     testFlyingThingsAreModels();
     testTradeTellsTruePrice();
     testTradeRefusalIsVisibleAndDead();
