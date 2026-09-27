@@ -10,17 +10,22 @@ namespace vk {
 
 bool GraphicsPipeline::create(VkDevice dev, ShaderCache& shaders, const PipelineDesc& d) {
     dev_ = dev;
+    desc_ = d;
+    shaders_ = &shaders;
+    const char* fragName = d.depthOnly ? nullptr : d.fragName;
     Shader* vs = shaders.get(d.vertName);
-    Shader* fs = shaders.get(d.fragName);
-    if (!vs || !fs) {
-        LOGE("Pipeline: шейдеры не загружены: %s / %s", d.vertName, d.fragName);
+    Shader* fs = fragName ? shaders.get(fragName) : nullptr;
+    if (!vs || (fragName && !fs)) {
+        LOGE("Pipeline: шейдеры не загружены: %s / %s", d.vertName,
+             fragName ? fragName : "(нет)");
         return false;
     }
 
     VkPipelineShaderStageCreateInfo stages[2] = {
         vs->stage(VK_SHADER_STAGE_VERTEX_BIT),
-        fs->stage(VK_SHADER_STAGE_FRAGMENT_BIT),
+        {},
     };
+    if (fs) stages[1] = fs->stage(VK_SHADER_STAGE_FRAGMENT_BIT);
 
     // ------------------------------------------------------------
     // Vertex input
@@ -75,7 +80,8 @@ bool GraphicsPipeline::create(VkDevice dev, ShaderCache& shaders, const Pipeline
     rs.rasterizerDiscardEnable = VK_FALSE;
 
     VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
-    ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    ms.rasterizationSamples = d.samples >= 4 ? VK_SAMPLE_COUNT_4_BIT
+                            : d.samples >= 2 ? VK_SAMPLE_COUNT_2_BIT : VK_SAMPLE_COUNT_1_BIT;
 
     VkPipelineDepthStencilStateCreateInfo dss{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
     dss.depthTestEnable  = d.depthTest;
@@ -98,8 +104,9 @@ bool GraphicsPipeline::create(VkDevice dev, ShaderCache& shaders, const Pipeline
     }
 
     VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-    cb.attachmentCount = 1;
-    cb.pAttachments    = &cba;
+    // Проход только глубины цветовых вложений не имеет.
+    cb.attachmentCount = d.depthOnly ? 0u : 1u;
+    cb.pAttachments    = d.depthOnly ? nullptr : &cba;
 
     // ------------------------------------------------------------
     // Pipeline layout (+ push constants Phase 7)
@@ -122,7 +129,7 @@ bool GraphicsPipeline::create(VkDevice dev, ShaderCache& shaders, const Pipeline
     }
 
     VkGraphicsPipelineCreateInfo pci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
-    pci.stageCount          = 2;
+    pci.stageCount          = fs ? 2u : 1u;
     pci.pStages             = stages;
     pci.pVertexInputState   = &vi;
     pci.pInputAssemblyState = &ia;
@@ -137,15 +144,26 @@ bool GraphicsPipeline::create(VkDevice dev, ShaderCache& shaders, const Pipeline
     pci.subpass             = 0;
 
     if (vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &pci, nullptr, &pipeline_) != VK_SUCCESS) {
-        LOGE("vkCreateGraphicsPipelines fail: %s/%s", d.vertName, d.fragName);
+        LOGE("vkCreateGraphicsPipelines fail: %s/%s", d.vertName, fragName ? fragName : "(нет)");
         vkDestroyPipelineLayout(dev, layout_, nullptr);
         layout_ = VK_NULL_HANDLE;
         return false;
     }
 
-    LOGI("Pipeline создан: %s/%s%s",
-         d.vertName, d.fragName, d.bindingCount > 1 ? " [instanced]" : "");
+    LOGI("Pipeline создан: %s/%s%s%s",
+         d.vertName, fragName ? fragName : "(только глубина)",
+         d.bindingCount > 1 ? " [instanced]" : "",
+         d.samples > 1 ? " [MSAA]" : "");
     return true;
+}
+
+bool GraphicsPipeline::recreate(VkRenderPass rp, u32 samples) {
+    if (!shaders_ || !dev_) return false;
+    PipelineDesc d = desc_;
+    d.renderPass = rp;
+    d.samples    = samples;
+    destroy();
+    return create(dev_, *shaders_, d);
 }
 
 void GraphicsPipeline::destroy() {

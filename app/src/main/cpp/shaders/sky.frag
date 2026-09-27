@@ -28,6 +28,14 @@ layout(set = 0, binding = 0) uniform CameraUbo {
     vec4 lightInfo;
     vec4 lightPos[8];    // xyz — где, w — радиус гашения
     vec4 lightColor[8];  // rgb — цвет, линейный; w — яркость
+
+    // Настройки графики (config/graphics.h), см. Camera::toUbo.
+    vec4 quality;        // x небо, y вода, z затенение углов (0..2), w яркость (1 — как есть)
+    vec4 quality2;       // x ветер в растениях, y каскадов тени, z выборок PCF, w 1/сторона карты
+    vec4 shadowSplits;   // xyz — дальние границы каскадов, w — где тень начинает гаснуть
+    vec4 shadowTexel;    // xyz — тексель каскада, блоков
+    vec4 shadowBias;     // xyz — сдвиг глубины каскада
+    mat4 shadowMat[3];   // мир -> карта теней каскада
 } cam;
 
 layout(location = 0) out vec4 outColor;
@@ -85,6 +93,16 @@ const float CLOUD_NIGHT  = 0.18;   // свет облака без солнца,
 // горизонта туман должен переходить в небо незаметно, а он приходит
 // оттуда линейным. Разные пространства дали бы видимый стык по
 // линии горизонта.
+
+// Яркость из настроек (cam.quality.w, 0.8..1.2): кривая полутонов
+// c + k·c·(1 − c). Чёрное и белое остаются на месте, двигаются
+// полутона; цвета материалов не трогаются. Без pow — три умножения и
+// ни одного логарифма, которого mediump не прощает. При 1 — как было.
+vec3 brightness(vec3 srgb) {
+    float k = (cam.quality.w - 1.0) * 2.0;
+    return srgb + k * srgb * (1.0 - srgb);
+}
+
 vec3 toLinear(vec3 c) { return c * c; }
 vec3 toSrgb(vec3 c)   { return sqrt(max(c, vec3(0.0))); }
 
@@ -189,17 +207,26 @@ void main() {
     // кончается.
     sky = mix(sky, horizon * 0.55, 1.0 - smoothstep(-0.25, 0.0, up));
 
-    // Тёплая полоса у самого горизонта в стороне солнца — то, из-за
-    // чего рассвет читается как рассвет.
-    float toSun = max(dot(normalize(vec3(dir.x, 0.0, dir.z)),
-                          normalize(vec3(cam.sunDir.x, 0.0, cam.sunDir.z))), 0.0);
-    sky = mix(sky, sunTint, exp(-abs(up) * 7.0) * (toSun * toSun * toSun) * 0.55 * above);
+    // Качество неба из настроек (cam.quality.x). 0 — только градиент
+    // выше: небо не плоское, но без светил, облаков и звёзд. 1 — ещё
+    // полоса у горизонта, сияние, диски солнца и луны, облака в один
+    // ярус, радуга. 2 — всё, включая звёзды и второй ярус облаков.
+    // Ветки одни на весь кадр: дешёвый уровень не считает лишнего.
+    int skyQ = int(cam.quality.x + 0.5);
 
-    // Широкое сияние вокруг солнца — часть атмосферы, а не светила:
-    // оно остаётся плавным. Шестая степень — три умножения.
-    float d  = max(dot(dir, cam.sunDir.xyz), 0.0);
-    float d2 = d * d;
-    sky += sunTint * (d2 * d2 * d2) * 0.08 * above;
+    if (skyQ >= 1) {
+        // Тёплая полоса у самого горизонта в стороне солнца — то, из-за
+        // чего рассвет читается как рассвет.
+        float toSun = max(dot(normalize(vec3(dir.x, 0.0, dir.z)),
+                              normalize(vec3(cam.sunDir.x, 0.0, cam.sunDir.z))), 0.0);
+        sky = mix(sky, sunTint, exp(-abs(up) * 7.0) * (toSun * toSun * toSun) * 0.55 * above);
+
+        // Широкое сияние вокруг солнца — часть атмосферы, а не светила:
+        // оно остаётся плавным. Шестая степень — три умножения.
+        float d  = max(dot(dir, cam.sunDir.xyz), 0.0);
+        float d2 = d * d;
+        sky += sunTint * (d2 * d2 * d2) * 0.08 * above;
+    }
 
     // ============================================================
     // Звёзды — квадратные точки
@@ -216,7 +243,7 @@ void main() {
     // экране точка мерцала бы, попадая то в пиксель, то мимо.
     //
     // Ветвь — по uniform: днём звёзд не считается вовсе.
-    if (night > 0.01) {
+    if (skyQ >= 2 && night > 0.01) {
         float s = 1.0 + max(dir.y, 0.0);
         vec2 g = dir.xz * (STAR_GRID / s);
         float chance = STAR_CHANCE * s * s;
@@ -257,7 +284,7 @@ void main() {
     // Радиусы сравниваются в квадрате — без корня. Ветвь по uniform:
     // ночью, когда солнце под горизонтом, диска не считается.
     vec3 frame = sunFrame(dir, cam.sunDir.xyz);
-    if (above > 0.0) {
+    if (skyQ >= 1 && above > 0.0) {
         vec3 sc = bodyCell(frame, SUN_CELL);
         float sr = dot(sc.xy, sc.xy);
         float sunDisc = step(sr, SUN_RADIUS * SUN_RADIUS);
@@ -285,7 +312,7 @@ void main() {
     // диска), умноженная на moonTone.
     //
     // Ветвь по uniform: днём луны не считается.
-    if (night > 0.01) {
+    if (skyQ >= 1 && night > 0.01) {
         vec3 mc = bodyCell(vec3(-frame.x, frame.y, -frame.z), MOON_CELL);
         vec2 q = mc.xy;
         float mr = dot(q, q);
@@ -323,7 +350,7 @@ void main() {
     //
     // Ветвь — по uniform: при ясной погоде облаков не считается вовсе.
     float cloudAmt = cam.weather.x;
-    if (cloudAmt > 0.01) {
+    if (skyQ >= 1 && cloudAmt > 0.01) {
         // Чем облачнее, тем ниже порог: от редких кучевых до сплошного
         // полога со ступенчатым низом.
         float thr   = mix(0.86, 0.20, cloudAmt);
@@ -333,7 +360,11 @@ void main() {
         float layer = 0.0;     // ярус, где луч вошёл в облако, с единицы; 0 — мимо
         float nHit = 0.0, nFar = 0.0;
         vec2  dcHit = vec2(0.0), p0 = vec2(0.0), prev = vec2(0.0);
+        // Ярусов — сколько позволяет качество: второй — только на
+        // высоком, он и есть половина цены облаков.
+        int layers = skyQ >= 2 ? CLOUD_LAYERS : 1;
         for (int k = 0; k < CLOUD_LAYERS; ++k) {
+            if (k >= layers) break;
             float t = (CLOUD_BASE + float(k) * CLOUD_STEP - cam.cameraPos.y) * invUp;
             vec2 p = cam.cameraPos.xz + dir.xz * t - drift;
             vec2 cell = floor(p * (1.0 / CLOUD_CELL));
@@ -407,7 +438,7 @@ void main() {
     // свет обратно. Оттого радуга и стоит всегда спиной к солнцу и
     // тем ниже, чем солнце выше.
     float rb = cam.weather.z;
-    if (rb > 0.01) {
+    if (skyQ >= 1 && rb > 0.01) {
         float ang = degrees(acos(clamp(dot(dir, -cam.sunDir.xyz), -1.0, 1.0)));
 
         // Основная дуга: 40.5..42.4 градуса.
@@ -427,5 +458,5 @@ void main() {
         sky += arc * rb * (1.0 - cloudAmt * 0.8);
     }
 
-    outColor = vec4(toSrgb(shoulder(sky)), 1.0);
+    outColor = vec4(brightness(toSrgb(shoulder(sky))), 1.0);
 }

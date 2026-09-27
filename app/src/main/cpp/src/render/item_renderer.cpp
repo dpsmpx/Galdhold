@@ -72,6 +72,7 @@ void ItemRenderer::rebuild(ecs::Registry& reg) {
         auto* p  = pool.get(e);
         auto* tf = reg.get<ecs::Transform>(e);
         if (!p || !tf) continue;
+        if (range_.culls(tf->position)) continue;
         if (p->stack.empty()) continue;
         const u16 id = p->stack.itemId;
         if (id >= modelHeight_.size()) continue;

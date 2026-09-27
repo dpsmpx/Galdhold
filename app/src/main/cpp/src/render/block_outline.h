@@ -25,6 +25,8 @@ public:
     void render(vk::Context& ctx, VkDescriptorSet uboSet,
                 const glm::ivec3& blockPos, bool visible);
 
+    /// Конвейер — для пересборки под проход сцены (MSAA).
+    vk::GraphicsPipeline& pipeline() { return pipeline_; }
 private:
     VkDevice             dev_ = VK_NULL_HANDLE;
     vk::ShaderCache      shaders_;

@@ -11,14 +11,38 @@
 
 namespace render {
 
+ParticleBudget particleBudget(config::ParticleQuality q) {
+    ParticleBudget b;
+    switch (q) {
+        case config::ParticleQuality::High:
+            break;
+        case config::ParticleQuality::Medium:
+            b.precipDensity = 0.7f;
+            b.debrisDensity = 0.7f;  b.debrisRange = 24.f;
+            break;
+        case config::ParticleQuality::Low:
+            b.precipDensity = 0.4f;  b.precipRange = 12.f;
+            b.debrisDensity = 0.35f; b.debrisRange = 14.f;
+            break;
+        case config::ParticleQuality::Off:
+        default:
+            b.precipDensity = 0.f;
+            b.debrisDensity = 0.f;
+            break;
+    }
+    return b;
+}
+
 void precipInstances(const world::Precipitation& p, f32 snowMix,
-                     const glm::vec3& eye, std::vector<MobInstance>& out)
+                     const glm::vec3& eye, std::vector<MobInstance>& out,
+                     const ParticleBudget& budget)
 {
-    precipInstances(p.drops(), snowMix, eye, out);
+    precipInstances(p.drops(), snowMix, eye, out, budget);
 }
 
 void precipInstances(const std::vector<world::Drop>& drops, f32 snowMix,
-                     const glm::vec3& eye, std::vector<MobInstance>& out)
+                     const glm::vec3& eye, std::vector<MobInstance>& out,
+                     const ParticleBudget& budget)
 {
     out.clear();
     const bool snow = snowMix > 0.5f;
@@ -39,6 +63,7 @@ void precipInstances(const std::vector<world::Drop>& drops, f32 snowMix,
         const glm::vec3 to = d.pos - eye;
         const f32 distSq = to.x * to.x + to.y * to.y + to.z * to.z;
         if (distSq <= PRECIP_NEAR_HIDE * PRECIP_NEAR_HIDE) continue;
+        if (budget.precipRange > 0.f && distSq > budget.precipRange * budget.precipRange) continue;
         // Прозрачность у глаза — долей от своей: снег плотнее дождя, и
         // гаснуть обязан от своей, а не от общей.
         f32 fade = 1.f;

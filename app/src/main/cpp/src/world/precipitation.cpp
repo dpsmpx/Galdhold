@@ -108,7 +108,7 @@ void Precipitation::update(ChunkManager& world, const glm::vec3& eye,
                            f32 intensity, f32 snowMix, const glm::vec2& wind,
                            f32 dt)
 {
-    const u32 want = targetCount(intensity, snowMix);
+    const u32 want = (u32)((f32)targetCount(intensity, snowMix) * density_);
     if (want == 0) { reset(); return; }
 
     if (drops_.size() != MAX_DROPS) drops_.resize(MAX_DROPS);

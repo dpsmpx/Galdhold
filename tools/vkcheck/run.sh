@@ -35,6 +35,20 @@ mkdir -p "$OUT"
 . "$PROJ/tools/glsl-cc.sh"
 glsl_find || { echo "vkcheck: $(glsl_hint)"; exit 1; }
 
+# Сборка — только если что-то поменялось: hostcheck зовёт инструмент
+# десяток раз подряд (погода, дождь, ночь, крапчатость, режимы
+# графики), и пересобирать одно и то же каждый раз — минуты впустую.
+# Признак — метка сборки новее всех исходников, шейдеров и самого
+# сценария. VKCHECK_REBUILD=1 — собрать заново в любом случае.
+STAMP="$OUT/.built"
+FRESH=""
+if [ -z "${VKCHECK_REBUILD:-}" ] && [ -x "$OUT/vkcheck" ] && [ -f "$STAMP" ] &&
+   [ -z "$(find "$SRC" "$PROJ/tools/vkcheck" "$PROJ/app/src/main/cpp/shaders" \
+                "$PROJ/tools/hostcheck/include" -newer "$STAMP" -type f 2>/dev/null | head -1)" ]; then
+    FRESH=1
+fi
+
+if [ -z "$FRESH" ]; then
 echo "==> Шейдеры ($GLSL_CC)..."
 # Собираются в каталог ИНСТРУМЕНТА, а не в app/src/main/assets.
 #
@@ -65,15 +79,19 @@ echo "==> Сборка..."
     -isystem "$TP/Vulkan-Headers/include" -isystem "$TP/entt/include" \
     -o "$OUT/vkcheck" \
     "$PROJ/tools/vkcheck/vkcheck.cpp" \
-    "$SRC"/vk/{vk_buffer,vk_pipeline,vk_shader,vk_descriptors,vk_renderpass}.cpp \
-    "$SRC"/render/{mesh_builder,voxel_pipeline,voxel_model,flora_models,flora_batch,creature_models,cube_mesh,precip_instances}.cpp \
+    "$SRC"/vk/{vk_buffer,vk_pipeline,vk_shader,vk_descriptors,vk_renderpass,vk_scene_target}.cpp \
+    "$SRC"/render/{mesh_builder,voxel_pipeline,voxel_model,flora_models,flora_batch,creature_models,cube_mesh,precip_instances,shadow_map,shadow_cascades,composite}.cpp \
     "$SRC"/entity/{part_models,mob_rigs,beast_rig,humanoid_rig,showcase}.cpp \
     "$SRC"/npc/{npc_rig,npc_def}.cpp "$SRC"/player/player_rig.cpp "$SRC"/mobs/mob_def.cpp \
-    "$SRC"/items/{item_def,item_models}.cpp "$SRC"/config/{localization,content_ru,settings}.cpp \
+    "$SRC"/items/{item_def,item_models}.cpp "$SRC"/config/{localization,content_ru,settings,graphics}.cpp \
     "$SRC"/world/{chunk,block,terrain,biome,noise,features,hydrology,landform,flora,debug_scene}.cpp \
     "$SRC"/core/crashlog.cpp \
     "$SRC"/core/shared_dir.cpp \
     -lvulkan -ldl -lpthread
+touch "$STAMP"
+else
+echo "==> Сборка: без изменений, берём готовую"
+fi
 
 echo "==> Кадр..."
 cd "$PROJ"

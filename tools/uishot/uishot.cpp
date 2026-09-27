@@ -211,6 +211,8 @@ struct Opts {
     std::string under;
     /// Превью мира для карточек на экране миров (PNG из isocheck).
     std::string preview;
+    /// Вкладка настроек: 0 управление … 4 графика.
+    int settingsTab = 0;
 };
 
 } // namespace
@@ -264,6 +266,7 @@ int main(int argc, char** argv) {
         else if (k == "--out")    o.out = next();
         else if (k == "--under")  o.under = next();
         else if (k == "--preview") o.preview = next();
+        else if (k == "--tab")    o.settingsTab = std::atoi(next());
     }
 
     world::blocks();
@@ -281,12 +284,15 @@ int main(int argc, char** argv) {
     // `--mirror` — раскладка левши, то есть тумблер «Джойстик слева»
     // ВЫКЛЮЧЕН; по умолчанию он включён.
     config::settings() = config::Settings{};
+    // Как на первом запуске: Auto со своим уровнем.
+    config::applyPreset(config::settings().graphics);
     config::settings().joystickLeftHanded = !o.mirror;
 
     ui::UiSystem sys;
     sys.setDensityDpi(o.dpi);
     sys.setScreenSize(o.w, o.h);
     sys.screen = o.screen;
+    sys.settingsTab = (ui::SettingsTab)std::clamp(o.settingsTab, 0, (int)ui::SettingsTab::Count - 1);
 
     // Главное меню и экраны, открытые из него: игры ещё нет.
     if (o.screen == ui::Screen::MainMenu) sys.atMainMenu = true;

@@ -72,6 +72,11 @@ u32 memType(VkPhysicalDevice phys, u32 bits, VkMemoryPropertyFlags want) {
 CameraUbo IsoSnapshot::fixedLightUbo(const iso::Camera& cam, iso::View view,
                                      f32 tintSeed) {
     CameraUbo u{};
+    // Снимок — всегда в полном качестве и без теней: он не зависит от
+    // того, что выбрано в настройках, как не зависит от погоды. Ветра
+    // нет — растения на снимке стоят.
+    defaultGraphicsUbo(u);
+    u.quality2.x = 0.f;
 
     u.viewProj    = cam.viewProj();
     u.invViewProj = glm::inverse(u.viewProj);
@@ -134,6 +139,15 @@ bool IsoSnapshot::init(VkDevice dev, VkPhysicalDevice phys, VkQueue queue,
     }
     descriptors_.bindUbo(0, ubo_.handle(), sizeof(CameraUbo));
 
+    // Карта теней шейдерам сцены нужна всегда — снимку хватает заглушки:
+    // теней на нём нет (quality2.y = 0), и она не читается.
+    if (!shadowDummy_.create(dev, phys, 1, 1)) {
+        LOGE("снимок: заглушка карты теней не создана");
+        return false;
+    }
+    descriptors_.bindShadow(0, shadowDummy_.arrayView(), shadowDummy_.sampler());
+    shadowDummyReady_ = false;   // очистится первой же отправкой
+
     // Тот же проход рендера, что у игры и у офлайн-проверки. Разница
     // ровно одна: конечная раскладка цвета — источник передачи, потому
     // что картинку мы не показываем, а читаем обратно.
@@ -194,6 +208,7 @@ void IsoSnapshot::destroy() {
     floraInst_.destroy();
     floraPipe_.destroy();
     floraReady_ = false;
+    shadowDummy_.destroy();
     blendPipe_.destroy();
     opaquePipe_.destroy();
     if (renderPass_) vkDestroyRenderPass(dev_, renderPass_, nullptr);
@@ -955,6 +970,12 @@ bool IsoSnapshot::renderTile(const Tile& t) {
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     if (vkBeginCommandBuffer(cmd_, &bi) != VK_SUCCESS) return false;
+    // Заглушку карты теней — очистить и перевести в чтение один раз, до
+    // первого прохода: картинку в неопределённом состоянии читать нельзя.
+    if (!shadowDummyReady_) {
+        shadowDummy_.recordInit(cmd_);
+        shadowDummyReady_ = true;
+    }
 
     VkClearValue clears[2];
     // Фон — не небо: за границей территории ничего нет, и показывать

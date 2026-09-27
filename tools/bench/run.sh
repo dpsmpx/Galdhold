@@ -38,7 +38,7 @@ mkdir -p "$OUT"
     "$SRC"/render/mesh_builder.cpp \
     "$SRC"/world/ai/pathfinding.cpp \
     "$SRC"/audio/{audio_engine,sound_registry}.cpp \
-    "$SRC"/config/settings.cpp \
+    "$SRC"/config/settings.cpp "$SRC"/config/graphics.cpp \
     "$SRC"/core/{crashlog,job_system,shared_dir}.cpp \
     "$OUT/stubs.o" \
     -lpthread -ldl

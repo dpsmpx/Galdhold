@@ -59,7 +59,8 @@ constexpr f32 PARTICLE_NEAR_FULL = 0.90f;
 ///
 /// `eye` — где стоит камера этого кадра.
 void particleInstances(const world::Particles& p, const glm::vec3& eye,
-                       std::vector<MobInstance>& out);
+                       std::vector<MobInstance>& out,
+                       const ParticleBudget& budget = ParticleBudget{});
 
 /// Номера мешей летящего: стрела, болт, дальше — модели предметов по
 /// номеру предмета.
@@ -138,6 +139,9 @@ public:
     /// Летящие модели этого кадра — до upload.
     const ModelInstances& modelFrame() const { return models_.pending(); }
 
+    /// Конвейеры — для пересборки под проход сцены (MSAA).
+    vk::GraphicsPipeline& glowPipeline() { return pipeline_; }
+    VoxelModelRenderer& modelRenderer() { return models_; }
 private:
     /// Стрелы, болты и летящие предметы.
     VoxelModelRenderer   models_;

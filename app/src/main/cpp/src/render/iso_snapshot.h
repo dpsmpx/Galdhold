@@ -81,6 +81,7 @@
 #include "camera.h"
 #include "flora_batch.h"
 #include "flora_models.h"
+#include "shadow_map.h"
 #include "mesh_builder.h"
 #include "iso_projection.h"
 #include "mesh_table.h"
@@ -270,6 +271,9 @@ private:
     vk::GraphicsPipeline opaquePipe_, blendPipe_;
     // Растения: конвейер создаётся с остальными, модели — лениво.
     vk::GraphicsPipeline floraPipe_;
+    /// Заглушка карты теней: шейдеры сцены её объявляют.
+    ShadowMap            shadowDummy_;
+    bool                 shadowDummyReady_ = false;
     MeshTable            floraMeshes_;
     std::vector<u32>     floraQuads_;
     std::vector<FloraExtent> floraExtents_;

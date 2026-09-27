@@ -10,6 +10,7 @@
 #include "../vk/vk_staging_pool.h"
 #include "../world/chunk_manager.h"
 #include "mesh_builder.h"
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <unordered_map>
@@ -87,6 +88,30 @@ public:
 
     /// Растения видимых чанков: fn(угол чанка в мире, список). Зовётся
     /// после renderOpaque/cullOnly того же кадра — отбор делает он.
+    /// Ландшафт в карту теней: все чанки, которые могут отбросить тень
+    /// внутрь шара каскада (center, radius), — без отбора по взгляду
+    /// камеры: тень от горы за спиной ложится в кадр. Номер каскада
+    /// уходит в w сдвига чанка (shaders/shadow.vert). Возвращает число
+    /// нарисованных чанков.
+    u32 renderShadow(VkCommandBuffer cmd, VkPipeline pipe, VkPipelineLayout layout,
+                     VkDescriptorSet set, u32 cascade, const glm::mat4& lightRot,
+                     const glm::vec3& center, f32 radius);
+
+    /// Растения всех загруженных чанков ближе radius к точке — для
+    /// карты теней: там нужен и лес за спиной.
+    template <class Fn>
+    void forEachFloraNear(const glm::vec3& at, f32 radius, Fn&& fn) const {
+        constexpr f32 CH = (f32)world::CHUNK_SIZE;
+        for (const auto& [coord, cm] : meshes_) {
+            if (!cm.mesh.valid || cm.mesh.flora.empty()) continue;
+            const glm::vec3 o{ (f32)coord.x * CH, 0.f, (f32)coord.z * CH };
+            const f32 ex = std::max(std::max(o.x - at.x, at.x - (o.x + CH)), 0.f);
+            const f32 ez = std::max(std::max(o.z - at.z, at.z - (o.z + CH)), 0.f);
+            if (ex * ex + ez * ez > radius * radius) continue;
+            fn(o, cm.mesh.flora);
+        }
+    }
+
     template <class Fn>
     void forEachVisibleFlora(Fn&& fn) const {
         for (const Visible& v : visible_)

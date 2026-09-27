@@ -30,10 +30,27 @@ layout(set = 0, binding = 0) uniform CameraUbo {
     vec4 lightInfo;
     vec4 lightPos[8];    // xyz — где, w — радиус гашения
     vec4 lightColor[8];  // rgb — цвет, линейный; w — яркость
+
+    // Настройки графики (config/graphics.h), см. Camera::toUbo.
+    vec4 quality;        // x небо, y вода, z затенение углов (0..2), w яркость (1 — как есть)
+    vec4 quality2;       // x ветер в растениях, y каскадов тени, z выборок PCF, w 1/сторона карты
+    vec4 shadowSplits;   // xyz — дальние границы каскадов, w — где тень начинает гаснуть
+    vec4 shadowTexel;    // xyz — тексель каскада, блоков
+    vec4 shadowBias;     // xyz — сдвиг глубины каскада
+    mat4 shadowMat[3];   // мир -> карта теней каскада
 } cam;
 
 layout(location = 0) out vec4 outColor;
 
+// Яркость из настроек (cam.quality.w, 0.8..1.2): кривая полутонов
+// c + k·c·(1 − c). Чёрное и белое остаются на месте, двигаются
+// полутона; цвета материалов не трогаются. Без pow — три умножения и
+// ни одного логарифма, которого mediump не прощает. При 1 — как было.
+vec3 brightness(vec3 srgb) {
+    float k = (cam.quality.w - 1.0) * 2.0;
+    return srgb + k * srgb * (1.0 - srgb);
+}
+
 void main() {
-    outColor = vec4(vColor.rgb * 1.4, vColor.a);
+    outColor = vec4(brightness(vColor.rgb * 1.4), vColor.a);
 }

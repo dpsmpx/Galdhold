@@ -68,12 +68,27 @@ struct PipelineDesc {
     /// Phase 7: push constants
     u32                   pushConstantSize = 0;
     VkShaderStageFlags    pushConstantStage = VK_SHADER_STAGE_VERTEX_BIT;
+
+    /// Отсчётов MSAA на пиксель. Должно совпадать с проходом рендера:
+    /// конвейеры сцены пересоздаются, когда сглаживание меняет их число
+    /// (GraphicsPipeline::recreate).
+    u32                   samples = 1;
+    /// Только глубина: без фрагментного шейдера и без цветовых вложений
+    /// (проход теней). fragName тогда не нужен.
+    bool                  depthOnly = false;
 };
 
 class GraphicsPipeline {
 public:
     bool create(VkDevice dev, ShaderCache& shaders, const PipelineDesc& d);
     void destroy();
+
+    /// Пересобрать тем же описанием под другой проход и число отсчётов.
+    /// Нужен при смене сглаживания: MSAA меняет проход сцены, а конвейер
+    /// привязан к нему. Меши, буферы и наборы дескрипторов владельца
+    /// остаются как были. Звать, когда GPU конвейер не использует.
+    bool recreate(VkRenderPass rp, u32 samples);
+    u32  samples() const { return desc_.samples; }
 
     VkPipeline       handle() const { return pipeline_; }
     VkPipelineLayout layout() const { return layout_; }
@@ -90,6 +105,10 @@ private:
     VkDevice         dev_ = VK_NULL_HANDLE;
     VkPipeline       pipeline_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
+    /// Описание, которым создан: имена шейдеров и таблицы вершин в нём —
+    /// строковые литералы и статические массивы, они живут всю программу.
+    PipelineDesc     desc_{};
+    ShaderCache*     shaders_ = nullptr;
 };
 
 } // namespace vk

@@ -1,0 +1,59 @@
+#version 450
+// Карта теней: ландшафт глазами солнца (render/shadow_map.h).
+//
+// Вершины — те же, что у voxel.vert; номер каскада приходит в w
+// сдвига чанка: остальные три — угол чанка, как в проходе сцены.
+// Фрагментного шейдера нет: в карту пишется только глубина.
+layout(location = 0) in uint inPacked;
+layout(location = 1) in vec4 inColor;
+
+layout(set = 0, binding = 0) uniform CameraUbo {
+    mat4 viewProj;
+    mat4 invViewProj;
+    vec4 cameraPos;
+    vec4 screenSize;
+    vec4 sunDir;
+    vec4 fogParams;
+    vec4 skyColor;     // цвет неба, sRGB; w — доля дня, 0 ночь, 1 день
+    // Свет суток, посчитанный ОДИН раз за кадр в render::Camera::toUbo.
+    // Раньше каждый фрагментный шейдер считал это сам, на каждый
+    // пиксель, хотя зависит оно только от uniform. См. CameraUbo.
+    vec4 sunLight;     // rgb — цвет солнца, линейный; w — день x над горизонтом
+    vec4 ambLight;     // rgb — оттенок рассеянного света; w — его сила
+    vec4 skyLinear;    // rgb — цвет неба, линейный; w — солнце над горизонтом
+    // Погода. weather: x — доля неба под тучами, y — сила осадков,
+    // z — яркость радуги, w — снег (0 дождь, 1 снег).
+    // wind: xy — ветер в блоках в секунду, z — время в секундах,
+    // w — зерно крапчатости блоков (см. render::tintSeedOf).
+    vec4 weather;
+    vec4 wind;
+
+    // ---- Точечные источники: факелы, фонари, огонь в руке ----
+    //
+    // lightInfo.x — сколько источников прислали. Ноль — цикл в
+    // шейдере не выполняется ни разу.
+    vec4 lightInfo;
+    vec4 lightPos[8];    // xyz — где, w — радиус гашения
+    vec4 lightColor[8];  // rgb — цвет, линейный; w — яркость
+
+    // Настройки графики (config/graphics.h), см. Camera::toUbo.
+    vec4 quality;        // x небо, y вода, z затенение углов (0..2), w яркость (1 — как есть)
+    vec4 quality2;       // x ветер в растениях, y каскадов тени, z выборок PCF, w 1/сторона карты
+    vec4 shadowSplits;   // xyz — дальние границы каскадов, w — где тень начинает гаснуть
+    vec4 shadowTexel;    // xyz — тексель каскада, блоков
+    vec4 shadowBias;     // xyz — сдвиг глубины каскада
+    mat4 shadowMat[3];   // мир -> карта теней каскада
+} cam;
+
+layout(push_constant) uniform Push {
+    vec4 chunkOrigin;   // xyz — угол чанка, w — номер каскада
+} pc;
+
+void main() {
+    vec3 local = vec3(float( inPacked        & 63u),
+                      float((inPacked >>  6) & 255u),
+                      float((inPacked >> 14) & 63u));
+    vec3 world = pc.chunkOrigin.xyz + local;
+    int cascade = int(pc.chunkOrigin.w + 0.5);
+    gl_Position = cam.shadowMat[cascade] * vec4(world, 1.0);
+}

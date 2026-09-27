@@ -52,6 +52,13 @@ public:
 
     void reset();
 
+    /// Доля частиц от положенного погодой (config::ParticleQuality):
+    /// 1 — все, 0 — ни одной. Погода от этого не меняется — сила дождя,
+    /// тучи и снег считаются как прежде; меняется только то, сколько
+    /// капель летает вокруг глаза.
+    void setDensity(f32 d) { density_ = d < 0.f ? 0.f : (d > 1.f ? 1.f : d); }
+    f32  density() const   { return density_; }
+
     /// intensity — 0..1 сила осадков, snowMix — 0 дождь, 1 снег.
     void update(ChunkManager& world, const glm::vec3& eye,
                 f32 intensity, f32 snowMix, const glm::vec2& wind, f32 dt);
@@ -76,6 +83,7 @@ private:
     std::vector<Drop> drops_;
     u32 live_ = 0;
     u32 rng_  = 0x9E3779B9u;
+    f32 density_ = 1.f;
 };
 
 } // namespace world

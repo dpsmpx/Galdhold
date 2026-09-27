@@ -99,6 +99,14 @@ struct CameraUbo {
     glm::vec4 lightInfo;
     glm::vec4 lightPos[8];
     glm::vec4 lightColor[8];
+    // Настройки графики (render/camera.h): gpubench кладёт значения
+    // по умолчанию — полное качество, яркость 1, без теней.
+    glm::vec4 quality;
+    glm::vec4 quality2;
+    glm::vec4 shadowSplits;
+    glm::vec4 shadowTexel;
+    glm::vec4 shadowBias;
+    glm::mat4 shadowMat[3];
 };
 
 u32 findMem(VkPhysicalDevice phys, u32 bits, VkMemoryPropertyFlags want) {
@@ -293,6 +301,11 @@ int main(int argc, char** argv) {
             c.weather   = glm::vec4(cloud, rain, 0.f, 0.f);
             c.wind      = glm::vec4(2.f, 1.f, 30.f, 0.f);
         }
+        // Настройки графики — как у render::defaultGraphicsUbo: небо и
+        // вода полные, яркость без сдвига, теней нет.
+        c.quality  = glm::vec4(2.f, 2.f, 2.f, 1.f);
+        c.quality2 = glm::vec4(1.f, 0.f, 1.f, 0.f);
+        for (glm::mat4& m : c.shadowMat) m = glm::mat4(1.f);
         void* p = nullptr;
         VKOK(vkMapMemory(dev, uboMem, 0, sizeof(CameraUbo), 0, &p));
         std::memcpy(p, &c, sizeof(CameraUbo));

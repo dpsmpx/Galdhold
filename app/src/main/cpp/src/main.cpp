@@ -20,6 +20,7 @@
 #include <atomic>
 
 #include "core/clipboard.h"
+#include "core/frame_pacer.h"
 #include "core/file_picker.h"
 #include "core/log.h"
 #include "core/job_system.h"
@@ -177,6 +178,10 @@ constexpr f32 MENU_NIGHT_SHOW_TIME   = 0.30f;
 
 struct Engine {
     vk::Context                            vk;
+    /// Программный предел частоты кадров (config::FrameRate).
+    core::FramePacer                       pacer;
+    /// Окно — для просьбы к экрану о частоте обновления.
+    ANativeWindow*                         window_ = nullptr;
     input::TouchInput                      touch;
     ecs::Registry                          registry;
     std::unique_ptr<world::ChunkManager>   world;
@@ -384,9 +389,20 @@ struct Engine {
     std::chrono::steady_clock::time_point fpsTime;
 
     // ============================================================
+    /// Частота кадров из настроек — в три места сразу: синхронизация
+    /// с экраном (режим показа), программный предел (ожидание в конце
+    /// кадра) и просьба к экрану о частоте (90 и 120 без неё не бывает).
+    void applyFrameRate() {
+        const cfg::FrameRate fr = cfg::settingsConst().graphics.frameRate;
+        vk.setVsync(cfg::frameRateVsync(fr));
+        pacer.setCap(cfg::frameRateCap(fr));
+        core::requestDisplayFrameRate(window_, cfg::frameRateHint(fr));
+    }
+
     void onWindowInit(android_app* app) {
         ANativeWindow* w = app->window;
         if (!w) return;
+        window_ = w;
 
         LOGI("=== VoxelRPG: инициализация окна (Phase 15) ===");
 
@@ -410,8 +426,9 @@ struct Engine {
         // Режим показа надо выбрать ДО создания цепочки: это её
         // свойство. Иначе первая цепочка родится с ограничением по
         // экрану, а снялось бы оно только после первой смены тумблера.
-        vk.setVsync(!cfg::settingsConst().unlimitedFps);
+        vk.setVsync(cfg::frameRateVsync(cfg::settingsConst().graphics.frameRate));
         if (!vk.init(w)) { LOGE("Vulkan init failed"); return; }
+        applyFrameRate();
 
         const i32 ww = ANativeWindow_getWidth(w);
         const i32 wh = ANativeWindow_getHeight(w);
@@ -611,13 +628,14 @@ struct Engine {
             applyInputSettings();
 
             if (ui) ui->showFps = s.showFps;
-            if (world) world->setViewDistance(s.viewDistance);
+            if (world) world->setViewDistance(s.graphics.viewDistance);
 
             // Режим показа — свойство цепочки, поэтому смена тумблера
             // пересоздаёт её. Context сам решит, когда: он поднимет
             // признак, beginFrame вернёт false, и главный цикл позовёт
             // onResize тем же путём, что и при повороте экрана.
-            vk.setVsync(!s.unlimitedFps);
+            vk.setVsync(cfg::frameRateVsync(s.graphics.frameRate));
+            applyFrameRate();
 
             cfg::L().setLanguage(s.language);
 
@@ -1008,7 +1026,7 @@ struct Engine {
 
         worldSeed = seed;
         world = std::make_unique<world::ChunkManager>(
-            seed, cfg::settingsConst().viewDistance);
+            seed, cfg::settingsConst().graphics.viewDistance);
         // Правки игрока — и записываются, и накладываются на каждый
         // строящийся чанк: ушедший из памяти и построенный заново чанк
         // обязан вернуться с ними, а не таким, каким его сделал мир.
@@ -1514,6 +1532,8 @@ struct Engine {
         weather.update(world->generator(), focus, menuDay_.worldSeconds(),
                        menuDay_.sunElevation(), dt);
         const glm::vec3 eye = render->camera().position();
+        precip.setDensity(render::particleBudget(
+            cfg::settingsConst().graphics.particles).precipDensity);
         precip.update(*world, eye, weather.precip(), weather.snowMix(),
                       weather.wind(), dt);
         world::particles().update(*world, eye, dt);
@@ -1866,6 +1886,10 @@ struct Engine {
             const glm::vec3 eye = render
                 ? render->camera().position()
                 : player->controller.state().position;
+            // Частицы и погода из настроек: сколько капель летает вокруг
+            // глаза. Сама погода — сила дождя, тучи, снег — не меняется.
+            precip.setDensity(render::particleBudget(
+                cfg::settingsConst().graphics.particles).precipDensity);
             precip.update(*world, eye, weather.precip(), weather.snowMix(),
                           weather.wind(), dt);
 
@@ -2561,18 +2585,23 @@ struct Engine {
             // прицелом на фоне меню быть не должно.
             const physics::RayHit hit = (ui && ui->atMainMenu)
                 ? physics::RayHit{} : player->targetBlock(*world);
+            const render::ParticleBudget budget =
+                render::particleBudget(cfg::settingsConst().graphics.particles);
             render::precipInstances(precip, weather.snowMix(),
-                                    render->camera().position(), precipInstances);
+                                    render->camera().position(), precipInstances, budget);
             render->setPrecip(precipInstances.data(), (u32)precipInstances.size());
 
             render::particleInstances(world::particles(),
                                       render->camera().position(),
-                                      particleInstances);
+                                      particleInstances, budget);
             render->setParticles(particleInstances.data(),
                                  (u32)particleInstances.size());
 
         render->prepareFrame(vk, *world, registry, timeSec, dt,
                                  player.get(), hit, fps);
+            // Пресет Auto сменил уровень по замеру — настройки поменялись
+            // сами и должны пережить перезапуск.
+            if (render->takeAutoChange()) cfg::settings().save(settingsPath);
         }
     }
 };
@@ -2784,6 +2813,8 @@ extern "C" void android_main(android_app* app) {
     // рядом — время, которое GPU ДЕЙСТВИТЕЛЬНО рисовал, по его
     // собственным меткам.
     f32 msWait = 0.f, msRecord = 0.f, msSubmit = 0.f, msGpu = 0.f;
+    // Ожидание программного предела частоты (config::FrameRate).
+    f32 msPace = 0.f;
     u32 msFrames = 0;
     // Время GPU по проходам и число команд рисования в каждом.
     // Сумма проходов равна времени кадра по построению: проход
@@ -2889,6 +2920,9 @@ extern "C" void android_main(android_app* app) {
                 eng.vk.endFrame();
             }
             const auto tD = std::chrono::steady_clock::now();
+            // Программный предел частоты: ждём до срока следующего
+            // кадра. Отдельно от ожидания экрана — это разные причины.
+            msPace += eng.pacer.wait();
             // tC1..tC2 — ожидание экрана, tC2..tD — запись команд.
             // Раньше и то и другое лежало в одном числе «рисование», а
             // это разные беды: первое означает, что мы упёрлись в
@@ -3014,9 +3048,38 @@ extern "C" void android_main(android_app* app) {
                          eng.render ? eng.render->drawnVertices() : 0u,
                          (unsigned)cfg::settingsConst().renderPasses);
                 }
+                // Настройки графики и то, во что они обошлись в этом
+                // кадре. Без этой строки замер на устройстве нельзя
+                // сопоставить с настройками: «20 мс» при MSAA 4x и
+                // трёх каскадах теней и при Low — разные истории.
+                if (eng.render) {
+                    const auto& g  = cfg::settingsConst().graphics;
+                    const auto& gs = eng.render->graphicsState();
+                    LOGI("графика: пресет %s%s | угол %.0f° | сцена %ux%u (%u%%) на экране %ux%u, "
+                         "%s%s | сглаживание %s, отсчётов %u | тени %s: каскадов %u, карта %u, "
+                         "чанков %u, растений %u | свет %u | растительность %s, вода %s, небо %s, "
+                         "частицы %s, углы %s, существа %s, детали %s | кадры %s, "
+                         "ожидание предела %.1f мс | дальность %d | пересборок конвейеров %u",
+                         cfg::toKey(g.preset),
+                         g.preset == cfg::GraphicsPreset::Auto
+                             ? (g.autoLevel == 0 ? "/low" : g.autoLevel == 2 ? "/high" : "/medium") : "",
+                         (double)g.fov,
+                         gs.sceneExtent.width, gs.sceneExtent.height, gs.scalePct,
+                         gs.screenExtent.width, gs.screenExtent.height,
+                         gs.offscreen ? "своя картинка" : "прямо в кадр",
+                         g.dynamicRes != cfg::DynamicResolution::Off ? ", динамическое" : "",
+                         cfg::toKey(g.antiAliasing), gs.samples,
+                         cfg::toKey(g.shadows), gs.shadowCascades, gs.shadowMapSize,
+                         gs.shadowChunks, gs.shadowFlora, gs.lights,
+                         cfg::toKey(g.vegetation), cfg::toKey(g.water), cfg::toKey(g.sky),
+                         cfg::toKey(g.particles), cfg::toKey(g.ao),
+                         cfg::toKey(g.entityDistance), cfg::toKey(g.objectDetail),
+                         cfg::toKey(g.frameRate), (double)(msPace / n),
+                         g.viewDistance, gs.pipelineRebuilds);
+                }
 
                 msUpdate = msPrepare = msDraw = 0.f;
-                msWait = msRecord = msSubmit = msGpu = 0.f;
+                msWait = msRecord = msSubmit = msGpu = msPace = 0.f;
                 for (u32 i = 0; i < vk::Context::GPU_PASSES; ++i) {
                     msPass[i] = 0.f; drawPass[i] = 0;
                 }

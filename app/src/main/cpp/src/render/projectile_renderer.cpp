@@ -21,19 +21,32 @@ namespace render {
 // mob_renderer.h, геометрия — cube_mesh.cpp. Капли — precip_instances.cpp.
 
 void particleInstances(const world::Particles& p, const glm::vec3& eye,
-                       std::vector<MobInstance>& out)
+                       std::vector<MobInstance>& out, const ParticleBudget& budget)
 {
     out.clear();
+    if (budget.debrisDensity <= 0.f) return;
     out.reserve(p.liveCount());
 
     const f32 hideSq = PARTICLE_NEAR_HIDE * PARTICLE_NEAR_HIDE;
+    const f32 rangeSq = budget.debrisRange * budget.debrisRange;
+    // Прореживание по номеру в пуле: осколок либо есть всю свою жизнь,
+    // либо нет вовсе — горсть становится реже, а не мигает.
+    const u32 keep = (u32)(std::min(budget.debrisDensity, 1.f) * 65536.f);
 
-    for (const world::Particle& q : p.items()) {
+    const auto& items = p.items();
+    for (usize i = 0; i < items.size(); ++i) {
+        const world::Particle& q = items[i];
         if (!q.alive) continue;
+        if (keep < 65536u) {
+            u32 h = (u32)i * 2654435761u;
+            h ^= h >> 16;
+            if ((h & 0xFFFFu) >= keep) continue;
+        }
 
         const glm::vec3 d = q.pos - eye;
         const f32 distSq = d.x * d.x + d.y * d.y + d.z * d.z;
         if (distSq <= hideSq) continue;
+        if (rangeSq > 0.f && distSq > rangeSq) continue;
 
         // Гаснет ПОД КОНЕЦ, а не с первого кадра: осколок, тающий
         // всю свою жизнь, виден только как муть. Полную прозрачность

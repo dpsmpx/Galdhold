@@ -140,7 +140,7 @@ void Settings::clamp() {
     musicVolume        = std::clamp(musicVolume, 0.f, 1.f);
     sfxVolume          = std::clamp(sfxVolume, 0.f, 1.f);
     autosaveInterval   = std::clamp(autosaveInterval, 60.f, 900.f);
-    viewDistance       = std::clamp(viewDistance, 4, 12);
+    graphics.clamp();
     debugShading       = std::clamp(debugShading, 0, 6);
     renderPasses      &= 0x3Fu;
 
@@ -164,7 +164,7 @@ void Settings::clamp() {
 bool Settings::isValid() const {
     if (cameraSensitivity < 0.1f || cameraSensitivity > 5.0f) return false;
     if (uiScale < 0.85f || uiScale > 1.30f) return false;
-    if (viewDistance < 4 || viewDistance > 12) return false;
+    if (!graphics.isValid()) return false;
     if (debugShading < 0 || debugShading > 6) return false;
     if ((u8)language >= (u8)Language::Count) return false;
     return true;
@@ -241,9 +241,31 @@ bool Settings::save(const std::string& path) const {
     // а включённый с этой версии сохраняется уже под этим ключом.
     wb("log_to_file",        logEnabled);
 
+    // Графика — словами, а не номерами: «shadows=medium» читается
+    // глазами, и правка руками не требует таблицы значений.
+    std::fprintf(f, "\n[Graphics]\n");
+    const GraphicsSettings& g = graphics;
+    w("graphics_preset",      toKey(g.preset));
+    wi("graphics_auto_level", g.autoLevel);
+    wf("fov",                 g.fov);
+    wi("render_scale",        g.renderScale);
+    wi("view_distance",       g.viewDistance);
+    w("frame_rate",           toKey(g.frameRate));
+    wf("brightness",          g.brightness);
+    w("dynamic_resolution",   toKey(g.dynamicRes));
+    w("vegetation",           toKey(g.vegetation));
+    wb("vegetation_animation", g.vegetationAnim);
+    w("water",                toKey(g.water));
+    w("sky",                  toKey(g.sky));
+    w("particles",            toKey(g.particles));
+    w("ambient_occlusion",    toKey(g.ao));
+    w("dynamic_lights",       toKey(g.lights));
+    w("shadows",              toKey(g.shadows));
+    w("anti_aliasing",        toKey(g.antiAliasing));
+    w("entity_distance",      toKey(g.entityDistance));
+    w("object_detail",        toKey(g.objectDetail));
+
     std::fprintf(f, "\n[Render]\n");
-    wi("view_distance",      viewDistance);
-    wb("unlimited_fps",      unlimitedFps);
     wi("debug_shading",      debugShading);
     wi("render_passes",      (i32)renderPasses);
     wb("gpu_pass_timing",    gpuPassTiming);
@@ -269,13 +291,25 @@ bool Settings::load(const std::string& path) {
     if (!f) {
         LOGI("Settings: файл %s не найден, используются значения по умолчанию",
              path.c_str());
+        // Первый запуск: пресет Auto начинает со своего уровня, а не с
+        // прежних значений по умолчанию.
+        applyPreset(graphics);
         return false;
     }
+
+    // Файл без graphics_preset написан версией, у которой раздела
+    // «Графика» не было. Такому игроку пресет не навязывается: набор
+    // становится Custom с прежними значениями (они же значения по
+    // умолчанию), и картинка остаётся той, к которой он привык.
+    bool sawPreset = false, sawAny = false;
+    GraphicsSettings& g = graphics;
+    auto gfx = [](const char* key, const KV& kv) { return std::strcmp(kv.key, key) == 0; };
 
     char line[256];
     while (std::fgets(line, sizeof(line), f)) {
         KV kv{};
         if (!parseLine(line, kv)) continue;
+        sawAny = true;
 
         if (std::strcmp(kv.key, "camera_sensitivity") == 0)
             cameraSensitivity = readF32(kv.value, cameraSensitivity);
@@ -345,15 +379,32 @@ bool Settings::load(const std::string& path) {
         else if (std::strcmp(kv.key, "log_to_file") == 0)
             logEnabled = readBool(kv.value, logEnabled);
 
-        else if (std::strcmp(kv.key, "view_distance") == 0)
-            viewDistance = readI32(kv.value, viewDistance);
-        else if (std::strcmp(kv.key, "unlimited_fps") == 0)
-            unlimitedFps = readBool(kv.value, unlimitedFps);
-        // Ключ из старых файлов настроек. Он был обратным по смыслу и
-        // ни на что не влиял, но раз уж лежит у кого-то на диске —
-        // прочитаем, чтобы прежний выбор не пропал молча.
-        else if (std::strcmp(kv.key, "vsync") == 0)
-            unlimitedFps = !readBool(kv.value, !unlimitedFps);
+        else if (gfx("graphics_preset", kv)) sawPreset = fromKey(kv.value, g.preset) || sawPreset;
+        else if (gfx("graphics_auto_level", kv)) g.autoLevel = readI32(kv.value, g.autoLevel);
+        else if (gfx("fov", kv))             g.fov = readF32(kv.value, g.fov);
+        else if (gfx("render_scale", kv))    g.renderScale = readI32(kv.value, g.renderScale);
+        else if (gfx("view_distance", kv))   g.viewDistance = readI32(kv.value, g.viewDistance);
+        else if (gfx("frame_rate", kv))      fromKey(kv.value, g.frameRate);
+        else if (gfx("brightness", kv))      g.brightness = readF32(kv.value, g.brightness);
+        else if (gfx("dynamic_resolution", kv)) fromKey(kv.value, g.dynamicRes);
+        else if (gfx("vegetation", kv))      fromKey(kv.value, g.vegetation);
+        else if (gfx("vegetation_animation", kv))
+            g.vegetationAnim = readBool(kv.value, g.vegetationAnim);
+        else if (gfx("water", kv))           fromKey(kv.value, g.water);
+        else if (gfx("sky", kv))             fromKey(kv.value, g.sky);
+        else if (gfx("particles", kv))       fromKey(kv.value, g.particles);
+        else if (gfx("ambient_occlusion", kv)) fromKey(kv.value, g.ao);
+        else if (gfx("dynamic_lights", kv))  fromKey(kv.value, g.lights);
+        else if (gfx("shadows", kv))         fromKey(kv.value, g.shadows);
+        else if (gfx("anti_aliasing", kv))   fromKey(kv.value, g.antiAliasing);
+        else if (gfx("entity_distance", kv)) fromKey(kv.value, g.entityDistance);
+        else if (gfx("object_detail", kv))   fromKey(kv.value, g.objectDetail);
+        // Прежний тумблер частоты кадров. Его место заняла frame_rate;
+        // старый ключ читается, чтобы выбор игрока не пропал молча:
+        // снятое ограничение — Unlimited, включённое — Auto. Если в
+        // файле есть и frame_rate, он записан позже и побеждает.
+        else if (gfx("unlimited_fps", kv))
+            g.frameRate = readBool(kv.value, true) ? FrameRate::Unlimited : FrameRate::Auto;
         else if (std::strcmp(kv.key, "debug_shading") == 0)
             debugShading = readI32(kv.value, debugShading);
         else if (std::strcmp(kv.key, "render_passes") == 0)
@@ -369,7 +420,11 @@ bool Settings::load(const std::string& path) {
     }
 
     std::fclose(f);
+    if (sawAny && !sawPreset) g.preset = GraphicsPreset::Custom;
     clamp();
+    // Выбранный пресет задаёт свои поля: значения в файле могли
+    // разойтись с ним (правка руками), и прав тот, что выбран в меню.
+    applyPreset(g);
     LOGI("Settings загружены: %s", path.c_str());
     return true;
 }

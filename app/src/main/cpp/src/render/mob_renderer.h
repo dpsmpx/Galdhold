@@ -127,7 +127,12 @@ public:
     const ModelInstances& frame() const { return models_.pending(); }
     const CreatureModels& models() const { return set_; }
 
+    /// Модели — для пересборки конвейера под проход сцены (MSAA).
+    /// Дальность рисования (config::EntityDistance), до rebuild.
+    void setDrawRange(const DrawRange& r) { range_ = r; }
+    VoxelModelRenderer& modelRenderer() { return models_; }
 private:
+    DrawRange          range_{};
     VoxelModelRenderer models_;
     CreatureModels     set_;
     bool               built_ = false;

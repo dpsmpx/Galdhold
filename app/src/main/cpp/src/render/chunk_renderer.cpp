@@ -409,6 +409,52 @@ void ChunkRenderer::renderOpaque(vk::Context& ctx,
     for (const auto& v : visible_) drawMesh(cmd, layout, v, 0, v.mesh->opaqueIndices);
 }
 
+u32 ChunkRenderer::renderShadow(VkCommandBuffer cmd, VkPipeline pipe, VkPipelineLayout layout,
+                                VkDescriptorSet set, u32 cascade, const glm::mat4& lightRot,
+                                const glm::vec3& center, f32 radius)
+{
+    constexpr f32 CH = (f32)world::CHUNK_SIZE;
+    constexpr f32 CY = (f32)world::CHUNK_SIZE_Y;
+    const glm::vec3 cl = glm::vec3(lightRot * glm::vec4(center, 1.f));
+    bool bound = false;
+    u32 drawn = 0;
+    for (auto& [coord, cm] : meshes_) {
+        GpuMesh& m = cm.mesh;
+        if (!m.valid || m.opaqueIndices == 0) continue;
+        const glm::vec3 cmin{ (f32)coord.x * CH, 0.f, (f32)coord.z * CH };
+        // Колонна чанка в плоскости света: её тень ложится внутрь шара,
+        // только если колонна перекрывает шар поперёк луча и не лежит
+        // целиком ниже него (дальше от солнца).
+        glm::vec3 lo(1e30f), hi(-1e30f);
+        for (u32 k = 0; k < 8; ++k) {
+            const glm::vec3 p{ cmin.x + ((k & 1u) ? CH : 0.f), (k & 2u) ? CY : 0.f,
+                               cmin.z + ((k & 4u) ? CH : 0.f) };
+            const glm::vec3 q = glm::vec3(lightRot * glm::vec4(p, 1.f));
+            lo = glm::min(lo, q);
+            hi = glm::max(hi, q);
+        }
+        if (hi.x < cl.x - radius || lo.x > cl.x + radius ||
+            hi.y < cl.y - radius || lo.y > cl.y + radius) continue;
+        if (hi.z < cl.z - radius) continue;
+
+        if (!bound) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout,
+                                    0, 1, &set, 0, nullptr);
+            bound = true;
+        }
+        const ChunkPush push{ glm::vec4(cmin, (f32)cascade) };
+        vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), &push);
+        const VkBuffer vb = m.vb.handle();
+        VkDeviceSize offsets[] = { 0 };
+        vkCmdBindVertexBuffers(cmd, 0, 1, &vb, offsets);
+        vkCmdBindIndexBuffer(cmd, m.ib.handle(), 0, m.indexType);
+        vkCmdDrawIndexed(cmd, m.opaqueIndices, 1, 0, 0, 0);
+        ++drawn;
+    }
+    return drawn;
+}
+
 // ============================================================
 // Полупрозрачный проход: вода. Отбор и сортировку сделал
 // renderOpaque, здесь остаётся только нарисовать — и нарисовать

@@ -81,7 +81,19 @@ layout(set = 0, binding = 0) uniform CameraUbo {
     vec4 lightInfo;
     vec4 lightPos[8];    // xyz — где, w — радиус гашения
     vec4 lightColor[8];  // rgb — цвет, линейный; w — яркость
+
+    // Настройки графики (config/graphics.h), см. Camera::toUbo.
+    vec4 quality;        // x небо, y вода, z затенение углов (0..2), w яркость (1 — как есть)
+    vec4 quality2;       // x ветер в растениях, y каскадов тени, z выборок PCF, w 1/сторона карты
+    vec4 shadowSplits;   // xyz — дальние границы каскадов, w — где тень начинает гаснуть
+    vec4 shadowTexel;    // xyz — тексель каскада, блоков
+    vec4 shadowBias;     // xyz — сдвиг глубины каскада
+    mat4 shadowMat[3];   // мир -> карта теней каскада
 } cam;
+
+// Карта теней солнца (render/shadow_map.h). Объявлена всегда, читается
+// только при включённых тенях (cam.quality2.y > 0).
+layout(set = 0, binding = 1) uniform sampler2DArrayShadow shadowMap;
 
 layout(location = 0) out vec4 outColor;
 
@@ -140,6 +152,62 @@ const float FACE_LIGHT[6] = float[6](0.76, 0.76, 1.00, 0.50, 0.88, 0.88);
 // sRGB. Без этого перевода умножение на освещённость съедает
 // полутона, и мир выглядит грязным. Приближение гаммой 2.0 вместо
 // 2.2 стоит одного умножения и одного корня.
+// Тень солнца: 1 — свет, 0 — тень. Каскад — по расстоянию от камеры.
+// cam.quality2.y — сколько каскадов (0 — тени выключены, карта не
+// читается вовсе), cam.quality2.z — выборок PCF (1 или 4).
+float sunShadow(highp vec3 P, vec3 N, float ndl) {
+    int count = int(cam.quality2.y + 0.5);
+    if (count == 0 || ndl <= 0.0) return 1.0;
+    highp float dist = length(P - cam.cameraPos.xyz);
+    // Каскад — первый, чья дальняя граница дальше точки. Вложенно: у
+    // отсутствующего каскада граница ноль, и плоское сравнение
+    // «дальше нуля» выбрало бы его для любой точки.
+    int i = 0;
+    if (dist > cam.shadowSplits.x) {
+        i = 1;
+        if (dist > cam.shadowSplits.y) i = 2;
+    }
+    if (i >= count) return 1.0;
+    // Сдвиг вдоль нормали на полтора текселя: без него грань сама себя
+    // затеняет полосами («угри»). Чем круче к свету, тем меньше нужно.
+    highp float texel = cam.shadowTexel[i];
+    highp vec3 Pn = P + N * (texel * (1.0 + 1.5 * (1.0 - ndl)));
+    highp vec4 c = cam.shadowMat[i] * vec4(Pn, 1.0);
+    highp vec3 s = c.xyz / c.w;
+    highp vec2 uv = s.xy * 0.5 + 0.5;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return 1.0;
+    highp float ref = s.z - cam.shadowBias[i];
+    float lit;
+    if (cam.quality2.z > 1.5) {
+        // Четыре выборки по углам текселя; каждая — ещё 2x2 железом.
+        highp vec2 o = vec2(0.5 * cam.quality2.w);
+        lit = 0.0;
+        lit += texture(shadowMap, vec4(uv + vec2(-1.0, -1.0) * o, float(i), ref));
+        lit += texture(shadowMap, vec4(uv + vec2( 1.0, -1.0) * o, float(i), ref));
+        lit += texture(shadowMap, vec4(uv + vec2(-1.0,  1.0) * o, float(i), ref));
+        lit += texture(shadowMap, vec4(uv + vec2( 1.0,  1.0) * o, float(i), ref));
+        lit *= 0.25;
+    } else {
+        lit = texture(shadowMap, vec4(uv, float(i), ref));
+    }
+    // Последний каскад гаснет к своему краю: иначе видна линия, за
+    // которой тени обрываются разом.
+    highp float fadeStart = cam.shadowSplits.w;
+    highp float lastFar = count == 1 ? cam.shadowSplits.x
+                        : (count == 2 ? cam.shadowSplits.y : cam.shadowSplits.z);
+    float fade = clamp((dist - fadeStart) / max(lastFar - fadeStart, 0.001), 0.0, 1.0);
+    return mix(lit, 1.0, fade);
+}
+
+// Яркость из настроек (cam.quality.w, 0.8..1.2): кривая полутонов
+// c + k·c·(1 − c). Чёрное и белое остаются на месте, двигаются
+// полутона; цвета материалов не трогаются. Без pow — три умножения и
+// ни одного логарифма, которого mediump не прощает. При 1 — как было.
+vec3 brightness(vec3 srgb) {
+    float k = (cam.quality.w - 1.0) * 2.0;
+    return srgb + k * srgb * (1.0 - srgb);
+}
+
 vec3 toLinear(vec3 c) { return c * c; }
 vec3 toSrgb(vec3 c)   { return sqrt(max(c, vec3(0.0))); }
 
@@ -360,7 +428,10 @@ void main() {
     // им гасится полностью — он приходит со всех сторон и в щель не
     // попадает; прямое солнце гасится частично, иначе освещённые
     // склоны теряют контраст и мир становится плоским.
-    float ao    = 0.45 + 0.55 * shade.x;
+    // Затенение углов из настроек: 2 — как запечено, 1 — вполсилы,
+    // 0 — не учитывается вовсе.
+    float aoK   = cam.quality.z >= 1.5 ? 1.0 : (cam.quality.z >= 0.5 ? 0.5 : 0.0);
+    float ao    = mix(1.0, 0.45 + 0.55 * shade.x, aoK);
     float aoSun = mix(1.0, ao, 0.6);
 
     // Открытость неба. Под сводом пещеры не светит ни небо, ни солнце:
@@ -373,7 +444,10 @@ void main() {
 
     // Ночью остаётся только рассеянный свет, слабый и холодный.
     vec3 ambient = ambTint * (ambLvl * ao * sky);
-    vec3 sun     = sunTint * (ndl * 0.46 * sunUp * aoSun * skySun);
+    // Тень солнца — только прямому свету: рассеянный идёт от неба
+    // целиком, и в тени дерева не становится ночь.
+    float shadow = sunUp > 0.0 ? sunShadow(vWorldPos, N, ndl) : 1.0;
+    vec3 sun     = sunTint * (ndl * 0.46 * sunUp * aoSun * skySun * shadow);
 
     // Точечные источники. Затенение углов гасит их так же, как
     // рассеянный: в щель свет факела не попадает. Открытость неба —
@@ -402,56 +476,65 @@ void main() {
     if (vColor.a < 0.99 || waterTop) {
         highp vec3 V = normalize(cam.cameraPos.xyz - vWorldPos);
         highp vec3 H = normalize(V + cam.sunDir.xyz);
-        highp float spec = pow64(max(dot(N, H), 0.0)) * sunUp;
+        highp float spec = pow64(max(dot(N, H), 0.0)) * sunUp * shadow;
         // Скользящий взгляд отражает сильнее — приближение Френеля.
         highp float fres = pow4(1.0 - clamp(dot(N, V), 0.0, 1.0));
 
         if (waterTop) {
-            uint flowMeta = uint(clamp(vColor.a * 255.0 + 0.5, 0.0, 255.0));
-            uint dirQ = flowMeta & 7u;
-            uint speedQ = (flowMeta >> 3) & 7u;
-            uint turbQ = (flowMeta >> 6) & 3u;
+            // Качество воды из настроек (cam.quality.y). 2 — три волны,
+            // течение и рябь быстрой воды; 1 — две волны без ряби;
+            // 0 — гладь без волн: блик и отражение неба остаются. Ветка
+            // одна на весь кадр, и лишние волны не считаются вовсе.
+            int waterQ = int(cam.quality.y + 0.5);
+            highp float wave = 0.5;
+            if (waterQ >= 1) {
+                uint flowMeta = uint(clamp(vColor.a * 255.0 + 0.5, 0.0, 255.0));
+                uint dirQ = flowMeta & 7u;
+                uint speedQ = (flowMeta >> 3) & 7u;
+                uint turbQ = (flowMeta >> 6) & 3u;
 
-            const vec2 FLOW_DIR[8] = vec2[8](
-                vec2( 1.0,  0.0), vec2( 0.7071,  0.7071),
-                vec2( 0.0,  1.0), vec2(-0.7071,  0.7071),
-                vec2(-1.0,  0.0), vec2(-0.7071,-0.7071),
-                vec2( 0.0, -1.0), vec2( 0.7071,-0.7071));
+                const vec2 FLOW_DIR[8] = vec2[8](
+                    vec2( 1.0,  0.0), vec2( 0.7071,  0.7071),
+                    vec2( 0.0,  1.0), vec2(-0.7071,  0.7071),
+                    vec2(-1.0,  0.0), vec2(-0.7071,-0.7071),
+                    vec2( 0.0, -1.0), vec2( 0.7071,-0.7071));
 
-            highp vec2 dir = FLOW_DIR[int(dirQ)];
-            highp vec2 side = vec2(-dir.y, dir.x);
-            highp float flow = float(speedQ) * (1.0 / 7.0);
-            highp float time = cam.wind.z;
-            highp vec2 p = vWorldPos.xz;
-            highp vec2 adv = p - dir * time * (0.10 + 1.10 * flow);
+                highp vec2 dir = FLOW_DIR[int(dirQ)];
+                highp vec2 side = vec2(-dir.y, dir.x);
+                highp float flow = float(speedQ) * (1.0 / 7.0);
+                highp float time = cam.wind.z;
+                highp vec2 p = vWorldPos.xz;
+                highp vec2 adv = p - dir * time * (0.10 + 1.10 * flow);
 
-            // Triangle waves: fract + smoothstep only. No sin/cos.
-            highp float triA = 1.0 - abs(fract(
-                dot(adv, dir * 0.62 + side * 0.20) + time * 0.07) * 2.0 - 1.0);
-            highp float triB = 1.0 - abs(fract(
-                dot(p - side * time * 0.045, side * 1.15 - dir * 0.18)
-                - time * 0.05) * 2.0 - 1.0);
-            highp float triC = 1.0 - abs(fract(
-                dot(p + vec2(0.31, -0.17) * time * 0.03,
-                    vec2(0.82, 0.57)) * 0.88 - time * 0.04) * 2.0 - 1.0);
+                // Triangle waves: fract + smoothstep only. No sin/cos.
+                highp float triA = 1.0 - abs(fract(
+                    dot(adv, dir * 0.62 + side * 0.20) + time * 0.07) * 2.0 - 1.0);
+                highp float triB = 1.0 - abs(fract(
+                    dot(p - side * time * 0.045, side * 1.15 - dir * 0.18)
+                    - time * 0.05) * 2.0 - 1.0);
+                highp float waveA = smoothstep(0.62, 0.96, triA);
+                highp float waveB = smoothstep(0.62, 0.96, triB);
+                wave = (waveA + waveB) * 0.5;
 
-            highp float waveA = smoothstep(0.62, 0.96, triA);
-            highp float waveB = smoothstep(0.62, 0.96, triB);
-            highp float waveC = smoothstep(0.62, 0.96, triC);
+                if (waterQ >= 2) {
+                    highp float triC = 1.0 - abs(fract(
+                        dot(p + vec2(0.31, -0.17) * time * 0.03,
+                            vec2(0.82, 0.57)) * 0.88 - time * 0.04) * 2.0 - 1.0);
+                    highp float waveC = smoothstep(0.62, 0.96, triC);
 
-            // Standing water stays calm and crossed; stronger flow makes
-            // the principal band follow the current.
-            highp float wave = mix((waveA + waveB) * 0.5,
-                                   waveA * 0.72 + waveB * 0.18 + waveC * 0.10,
-                                   flow);
+                    // Standing water stays calm and crossed; stronger flow makes
+                    // the principal band follow the current.
+                    wave = mix(wave, waveA * 0.72 + waveB * 0.18 + waveC * 0.10, flow);
 
-            highp float turbulence = float(turbQ) * (1.0 / 3.0);
-            if (turbulence > 0.0) {
-                highp float triT = 1.0 - abs(fract(
-                    dot(adv, dir * 0.25 - side * 1.05) * 1.55
-                    - time * 0.12) * 2.0 - 1.0);
-                highp float waveT = smoothstep(0.58, 0.96, triT);
-                wave = mix(wave, max(wave, waveT), turbulence * 0.35);
+                    highp float turbulence = float(turbQ) * (1.0 / 3.0);
+                    if (turbulence > 0.0) {
+                        highp float triT = 1.0 - abs(fract(
+                            dot(adv, dir * 0.25 - side * 1.05) * 1.55
+                            - time * 0.12) * 2.0 - 1.0);
+                        highp float waveT = smoothstep(0.58, 0.96, triT);
+                        wave = mix(wave, max(wave, waveT), turbulence * 0.35);
+                    }
+                }
             }
 
             // Movement is carried mostly by the reflection, not by hue.
@@ -485,6 +568,6 @@ void main() {
     vec3        fogColor = mix(skyLin, sunTint, float(sunMix));
 
     const float outAlpha = waterTop ? WATER_ALPHA : vColor.a;
-    outColor = vec4(clamp(toSrgb(mix(lit, fogColor, float(fogAmt))),
+    outColor = vec4(clamp(brightness(toSrgb(mix(lit, fogColor, float(fogAmt)))),
                           0.0, 1.0), outAlpha);
 }
