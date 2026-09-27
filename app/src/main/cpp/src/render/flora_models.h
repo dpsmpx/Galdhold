@@ -26,9 +26,12 @@ namespace render {
 /// последняя (её видят только деревья: мелочь так далеко не рисуется).
 constexpr u32 FLORA_LODS = 4;
 
-/// Номер модели (вид, вариант) в общей таблице. Вариант берётся по
-/// модулю числа вариантов вида.
-u32 floraModelIndex(world::FloraKind k, u8 variant);
+/// Номер модели (вид, вариант, ступень размера) в общей таблице.
+/// Вариант берётся по модулю числа вариантов вида; ступень размера
+/// есть только у деревьев (world::floraSizeCount), у мелочи — одна.
+u32 floraModelIndex(world::FloraKind k, u8 variant, u8 size = 1);
+/// Модель записи растения.
+u32 floraModelIndex(const world::FloraInstance& f);
 /// Сколько всего моделей (без учёта ступеней).
 u32 floraModelCount();
 
@@ -36,9 +39,15 @@ u32 floraModelCount();
 f32 floraVoxelSize(world::FloraKind k);
 
 /// Модель растения на ступени lod, стоит на Y = 0, ствол — на оси.
-VoxelModel buildFloraModel(world::FloraKind k, u8 variant, u32 lod);
+/// Сетка чётной ширины: ось — стык вокселей, и поставленная на
+/// середину блока модель ложится гранями на сетку мира.
+VoxelModel buildFloraModel(world::FloraKind k, u8 variant, u32 lod, u8 size = 1);
 
-/// Все меши: индекс floraModelIndex(k, v) * FLORA_LODS + lod.
+/// Полуширина модели первой ступени, в блоках: докуда она достаёт
+/// от оси по X и Z при любой четверти поворота.
+f32 floraHalfWidth(world::FloraKind k, u8 variant, u8 size);
+
+/// Все меши: индекс floraModelIndex(k, v, size) * FLORA_LODS + lod.
 std::vector<VoxelMesh> buildFloraMeshes();
 
 /// Насколько растение гнётся на ветру, 0..1: трава — вся, куст —

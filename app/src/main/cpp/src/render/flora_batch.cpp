@@ -28,11 +28,24 @@ void FloraBatch::beginOrtho(f32 pixelsPerBlock) {
 }
 
 glm::vec3 FloraBatch::basePosition(const glm::vec3& origin, const FloraInstance& f) {
-    // Дерево стоит ровно на своём стволе; мелочь сдвинута внутри блока.
-    const bool tree = world::floraIsTree(f.kind);
-    return { origin.x + (f32)f.lx + 0.5f + (tree ? 0.f : world::floraOffX(f)),
+    // Дерево стоит ровно на своём стволе — на середине блока.
+    //
+    // Мелочь сдвинута внутри блока ЦЕЛЫМ числом своих вокселей и не
+    // дальше, чем позволяет её ширина: модель не выходит за свой блок.
+    // Раньше сдвиг был любой в ±0.4 блока, и пучок травы шириной в
+    // блок висел поперёк стыка с соседним. Шире блока (куст, камень)
+    // — не сдвигается вовсе: стоит серединой на середине.
+    f32 ox = 0.f, oz = 0.f;
+    if (!world::floraIsTree(f.kind)) {
+        const f32 vs = floraVoxelSize(f.kind);
+        const f32 hw = floraHalfWidth(f.kind, f.variant, f.size);
+        const i32 room = std::max(0, (i32)std::floor((0.5f - hw) / vs + 1e-4f));
+        ox = (f32)std::clamp(world::floraOffVoxX(f), -room, room) * vs;
+        oz = (f32)std::clamp(world::floraOffVoxZ(f), -room, room) * vs;
+    }
+    return { origin.x + (f32)f.lx + 0.5f + ox,
              origin.y + (f32)f.y,
-             origin.z + (f32)f.lz + 0.5f + (tree ? 0.f : world::floraOffZ(f)) };
+             origin.z + (f32)f.lz + 0.5f + oz };
 }
 
 u32 FloraBatch::orthoLod(world::FloraKind k, f32 pixelsPerBlock) {
@@ -60,11 +73,13 @@ void FloraBatch::addChunk(const glm::vec3& origin, const std::vector<FloraInstan
         if (!ortho_ && nearest > R.visible) break;
         if (pending_.size() >= cap) return;
 
-        const bool tree = world::floraIsTree(f.kind);
         const glm::vec3 base = basePosition(origin, f);
         const f32 px = base.x, pz = base.z;
 
-        f32 scale = world::floraScale(f);
+        // Размер экземпляра — единица: растение не тянется, иначе его
+        // воксели разойдутся с сеткой. Меньше единицы он бывает только
+        // у границы дальности, где мелочь вырастает из земли.
+        f32 scale = 1.f;
         u32 lod = 0;
         if (ortho_) {
             lod = orthoLod(f.kind, orthoPx_);
@@ -79,10 +94,10 @@ void FloraBatch::addChunk(const glm::vec3& origin, const std::vector<FloraInstan
         }
         if (scale < 0.02f) continue;
 
-        // Деревья и кактусы — с шагом в четверть оборота: они
-        // крупные и стоят в сетке блоков, и повёрнутые вкось читались
-        // бы чужими среди прямоугольного мира. Мелочь — как угодно.
-        const u32 yaw = tree ? (u32)(f.yaw & 0xC0u) : (u32)f.yaw;
+        // Поворот — четверть оборота, у всех: повёрнутая вкось модель
+        // ложится вокселями поперёк сетки мира. Раньше так поворачивали
+        // одни деревья, а трава и камни — на любой угол.
+        const u32 yaw = (u32)world::floraQuarter(f) << 6;
         const u32 sc = (u32)std::lround(std::clamp(scale / FLORA_MAX_SCALE, 0.f, 1.f) * 255.f);
         const u32 sway = (u32)std::lround(floraSway(f.kind) * 255.f);
         // Оттенок ±8% — по месту: два соседних куста не близнецы.
@@ -90,7 +105,7 @@ void FloraBatch::addChunk(const glm::vec3& origin, const std::vector<FloraInstan
         const u32 tone = 77u + h % 101u;
 
         Pending p;
-        p.key = lod * models + floraModelIndex(f.kind, f.variant);
+        p.key = lod * models + floraModelIndex(f);
         p.inst.pos = base;
         p.inst.params = yaw | (sc << 8) | (sway << 16) | (tone << 24);
         pending_.push_back(p);

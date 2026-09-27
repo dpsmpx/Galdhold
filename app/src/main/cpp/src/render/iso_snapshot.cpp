@@ -834,12 +834,12 @@ void IsoSnapshot::collectFlora(const world::Chunk& chunk, ChunkMeshGpu& m) {
     glm::vec3 lo(1e30f), hi(-1e30f);
     for (const world::FloraInstance& f : chunk.flora) {
         if (!world::floraStillStands(f, voxel)) continue;
-        const u32 model = floraModelIndex(f.kind, f.variant);
+        const u32 model = floraModelIndex(f);
         if (model >= floraExtents_.size()) continue;
+        // Растение не тянется: габарит модели и есть габарит на месте.
         const FloraExtent& e = floraExtents_[model];
-        const f32 scale = std::min(world::floraScale(f), FLORA_MAX_SCALE);
-        const f32 h = e.height * scale;
-        const f32 r = e.radius * scale + LEAN * floraSway(f.kind) * h * h;
+        const f32 h = e.height;
+        const f32 r = e.radius + LEAN * floraSway(f.kind) * h * h;
         const glm::vec3 b = FloraBatch::basePosition(m.origin, f);
         if (b.x - r < x0 || b.x + r > x1 || b.z - r < z0 || b.z + r > z1) continue;
         m.flora.push_back(f);
