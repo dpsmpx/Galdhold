@@ -31262,6 +31262,15 @@ void testAttributeDraftCannotBeUndone() {
     sys.openScreen(ui::Screen::Attributes);
     check(sys.attrDraft[3] == 0, "и черновик не дожидается следующего захода");
 
+    // То же — через системную «Назад»: она закрывает экран, не зная о
+    // черновике, и забыть его обязан сам повторный заход.
+    tap(L.attrButton(1, true));
+    sys.onBackPressed();
+    check(attr->agility == 0 && prog->availableAttrPoints == 3,
+          "«Назад» без «Применить» — тоже ничего не вложено");
+    sys.openScreen(ui::Screen::Attributes);
+    check(sys.attrDraft[1] == 0, "и после «Назад» черновик не возвращается");
+
     config::settings() = savedCfg;
     config::L().setLanguage(savedCfg.language);
 }
