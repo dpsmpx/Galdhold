@@ -16,6 +16,7 @@ using world::FloraInstance;
 bool FloraRenderer::init(vk::Context& ctx, AAssetManager* mgr, VkDescriptorSetLayout descLayout) {
     dev_ = ctx.device();
     instances_.init(dev_, ctx.physicalDevice());
+    shadowInstances_.init(dev_, ctx.physicalDevice());
     shaders_.init(dev_, mgr);
 
     const vk::PipelineDesc d = floraPipelineDesc(ctx.renderPass(), descLayout, ctx.depthFormat());
@@ -35,7 +36,7 @@ bool FloraRenderer::init(vk::Context& ctx, AAssetManager* mgr, VkDescriptorSetLa
 void FloraRenderer::render(vk::Context& ctx, VkDescriptorSet set, const ChunkRenderer& chunks,
                            const glm::vec3& cameraPos)
 {
-    batch_.begin(cameraPos);
+    batch_.begin(cameraPos, quality_);
     chunks.forEachVisibleFlora([&](const glm::vec3& origin, const std::vector<FloraInstance>& list) {
         batch_.addChunk(origin, list);
     });
@@ -54,8 +55,39 @@ void FloraRenderer::render(vk::Context& ctx, VkDescriptorSet set, const ChunkRen
     for (const FloraBatch::Draw& dr : batch_.draws()) meshes_.draw(cmd, dr.mesh, dr.count, dr.first);
 }
 
+void FloraRenderer::prepareShadow(const ChunkRenderer& chunks, const glm::vec3& cameraPos,
+                                  f32 range)
+{
+    shadowReady_ = false;
+    shadowBatch_.beginShadow(cameraPos, range, quality_);
+    chunks.forEachFloraNear(cameraPos, range, [&](const glm::vec3& origin,
+                                                  const std::vector<FloraInstance>& list) {
+        shadowBatch_.addChunk(origin, list);
+    });
+    shadowBatch_.finish(&meshQuads_);
+    const auto& inst = shadowBatch_.instances();
+    if (inst.empty() || shadowBatch_.draws().empty() || !meshes_.valid()) return;
+    shadowReady_ = shadowInstances_.write(inst.data(),
+                                          (u64)inst.size() * sizeof(FloraGpuInstance));
+}
+
+void FloraRenderer::renderShadow(VkCommandBuffer cmd, VkPipeline pipe, VkPipelineLayout layout,
+                                 VkDescriptorSet set, u32 cascade)
+{
+    if (!shadowReady_ || !pipe) return;
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &set,
+                            0, nullptr);
+    const glm::vec4 push((f32)cascade, 0.f, 0.f, 0.f);
+    vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), &push);
+    meshes_.bind(cmd, shadowInstances_.handle());
+    for (const FloraBatch::Draw& dr : shadowBatch_.draws())
+        meshes_.draw(cmd, dr.mesh, dr.count, dr.first);
+}
+
 void FloraRenderer::destroy() {
     meshes_.destroy();
+    shadowInstances_.destroy();
     instances_.destroy();
     pipeline_.destroy();
     shaders_.destroyAll();

@@ -70,6 +70,16 @@ struct CameraUbo {
     glm::vec4 lightPos[8];
     /// rgb — цвет, линейный; w — яркость. Ноль — источника нет.
     glm::vec4 lightColor[8];
+
+    /// Настройки графики (config/graphics.h) — заполняет
+    /// render::applyGraphicsUbo. Значения по умолчанию из toUbo — то,
+    /// как игра рисовала до раздела «Графика».
+    glm::vec4 quality;       ///< x небо, y вода, z затенение углов (0..2), w яркость
+    glm::vec4 quality2;      ///< x ветер в растениях, y каскадов тени, z PCF, w 1/сторона карты
+    glm::vec4 shadowSplits;  ///< xyz — дальние границы каскадов, w — начало угасания
+    glm::vec4 shadowTexel;   ///< xyz — тексель каскада, блоков
+    glm::vec4 shadowBias;    ///< xyz — сдвиг глубины каскада
+    glm::mat4 shadowMat[3];  ///< мир -> карта теней каскада
 };
 
 /// Зерно крапчатости блоков в том виде, в каком его получает шейдер.
@@ -81,6 +91,21 @@ struct CameraUbo {
 ///
 /// Правило одно на всех, кто строит CameraUbo: и игровой кадр, и
 /// изометрический снимок обязаны красить один мир одинаково.
+/// Поля настроек графики в буфере камеры по умолчанию: полное небо,
+/// вода и затенение углов, яркость как есть, ветер в растениях, теней
+/// нет — то, как игра рисовала до раздела «Графика». Нулями их
+/// оставлять нельзя: яркость 0 в шейдере — деление на ноль, а уровни
+/// 0 — самые бедные небо и вода. Звать каждому, кто собирает буфер
+/// камеры сам (снимок мира, проверки).
+inline void defaultGraphicsUbo(CameraUbo& u) {
+    u.quality      = glm::vec4(2.f, 2.f, 2.f, 1.f);
+    u.quality2     = glm::vec4(1.f, 0.f, 1.f, 0.f);
+    u.shadowSplits = glm::vec4(0.f);
+    u.shadowTexel  = glm::vec4(0.f);
+    u.shadowBias   = glm::vec4(0.f);
+    for (glm::mat4& m : u.shadowMat) m = glm::mat4(1.f);
+}
+
 inline f32 tintSeedOf(u64 worldSeed) {
     return (f32)(u32)(worldSeed & 0xFFFFFFull);
 }
@@ -99,6 +124,12 @@ public:
     void setViewport(u32 w, u32 h)        { screenW_ = w; screenH_ = h; }
     void setSunDir(const glm::vec3& d)    { sunDir_ = glm::normalize(d); }
     void setFog(f32 start, f32 end)       { fogStart_ = start; fogEnd_ = end; }
+    /// Угол обзора по вертикали, градусы (config::GraphicsSettings::fov).
+    void setFov(f32 degrees)              { fov_ = degrees; }
+    f32  fov() const                      { return fov_; }
+    f32  aspect() const                   { return aspect_; }
+    f32  nearPlane() const                { return near_; }
+    u32  surfaceRotation() const          { return surfaceRot_; }
 
     /// Точечные источники на этот кадр. Собирает render::LightField,
     /// а камера только переводит цвет в линейное пространство — тем
@@ -367,6 +398,8 @@ public:
         // против того же расчёта на каждый пиксель. Фаза разведена по
         // месту источника, иначе все факелы в пещере вспыхивают в
         // такт, как гирлянда.
+        defaultGraphicsUbo(u);
+
         u.lightInfo = glm::vec4((f32)lightCount_, 0.f, 0.f, 0.f);
         for (u32 i = 0; i < MAX_GPU_LIGHTS; ++i) {
             if (i >= lightCount_) {

@@ -389,7 +389,7 @@ for DIAG in 0 1; do
             -I "$SRC_DIR" -I "$PROJ/tools/hostcheck/include" -isystem "$TP/glm" \
             -o "$OUT/diagcheck" \
             "$PROJ/tools/hostcheck/diag_build_check.cpp" \
-            "$SRC_DIR/config/settings.cpp" "$SRC_DIR/core/crashlog.cpp" \
+            "$SRC_DIR/config/settings.cpp" "$SRC_DIR/config/graphics.cpp" "$SRC_DIR/core/crashlog.cpp" \
             "$SRC_DIR/core/shared_dir.cpp" \
             "$OUT/obj/_stubs.o" -lpthread -ldl \
             > "$OUT/diagcheck.err" 2>&1; then
@@ -507,6 +507,68 @@ if [ -f /usr/share/vulkan/icd.d/lvp_icd.json ] || [ -n "${VK_ICD_FILENAMES:-}" ]
             | head -20 | sed 's/^/    /'
         exit 1
     fi
+
+    # ---- Режимы графики ----
+    #
+    # Каждый режим раздела «Графика» обязан менять кадр — и менять так,
+    # как обещано: тени затемняют, MSAA и FXAA трогают только края,
+    # внутреннее разрешение не меняет размер кадра, небо Low снимает
+    # облака, яркость светлит. Рисуется тем же кодом, что в игре:
+    # vk::SceneTarget, render::CompositePass, render::ShadowMap,
+    # render::computeShadowCascades, render::applyGraphicsUbo.
+    echo "==> Режимы графики..."
+    GFX_ARGS=(--size 600 380 --time 0.35)
+    vkg() {   # $1 — имя, дальше — ключи vkcheck
+        local name="$1"; shift
+        "$PROJ/tools/vkcheck/run.sh" "$@" --out "$OUT/gfx_$name.ppm" \
+            > "$OUT/vkgfx_$name.log" 2>&1
+    }
+    gfxLuma() { grep -oE "средняя яркость нижней половины кадра: [0-9.]+" "$OUT/vkgfx_$1.log" | grep -oE "[0-9.]+$"; }
+    gfxDiff() {   # $1 — имя, $2 — поле: 3 доля, 4 среднее |д|
+        grep -oE "отличается пикселей [0-9]+ из [0-9]+ \(([0-9.]+)\), среднее \|д\| [0-9.]+" \
+            "$OUT/vkgfx_$1.log" | grep -oE "[0-9.]+" | sed -n "${2}p"
+    }
+    gfxFail() { echo "✗ $1"; grep -hE "ПРОВАЛ|\[слой\]|error" "$OUT"/vkgfx_*.log | head -10 | sed 's/^/    /'; exit 1; }
+    B="$OUT/gfx_base.ppm"
+    vkg base "${GFX_ARGS[@]}" || gfxFail "базовый кадр режимов не нарисовался"
+    grep -q "проход теней — каскадов 0, чанков 0" "$OUT/vkgfx_base.log" ||
+        gfxFail "тени выключены, а проход теней что-то рисует"
+    vkg shadows "${GFX_ARGS[@]}" --shadows medium --diff "$B" || gfxFail "кадр с тенями не нарисовался"
+    vkg msaa    "${GFX_ARGS[@]}" --msaa 4 --diff "$B"         || gfxFail "кадр с MSAA не нарисовался"
+    vkg fxaa    "${GFX_ARGS[@]}" --fxaa 1 --diff "$B"         || gfxFail "кадр с FXAA не нарисовался"
+    vkg scale   "${GFX_ARGS[@]}" --scale 50 --diff "$B"       || gfxFail "кадр с разрешением 50% не нарисовался"
+    vkg aooff   "${GFX_ARGS[@]}" --ao off --diff "$B"         || gfxFail "кадр без затенения углов не нарисовался"
+    vkg bright  "${GFX_ARGS[@]}" --brightness 1.2 --diff "$B" || gfxFail "кадр с яркостью не нарисовался"
+    SKY_ARGS=(--size 600 380 --sky 1 --time 0.30 --yaw 3.14 --pitch 0.25 --cloud 0.75)
+    vkg skyhigh "${SKY_ARGS[@]}" || gfxFail "кадр с небом High не нарисовался"
+    vkg skylow  "${SKY_ARGS[@]}" --sky-quality low --diff "$OUT/gfx_skyhigh.ppm" ||
+        gfxFail "кадр с небом Low не нарисовался"
+
+    SH_CHUNKS=$(grep -oE "проход теней — каскадов 2, чанков [0-9]+" "$OUT/vkgfx_shadows.log" | grep -oE "[0-9]+$")
+    L0=$(gfxLuma base); LS=$(gfxLuma shadows); LA=$(gfxLuma aooff); LB=$(gfxLuma bright)
+    echo "  vkcheck: яркость низа — без теней $L0, с тенями $LS, без углов $LA, яркость 1.2 — $LB"
+    echo "  vkcheck: доля кадра — тени $(gfxDiff shadows 3), MSAA $(gfxDiff msaa 3)" \
+         "(среднее $(gfxDiff msaa 4)), FXAA $(gfxDiff fxaa 3) (среднее $(gfxDiff fxaa 4))," \
+         "50% $(gfxDiff scale 3), небо Low $(gfxDiff skylow 3)"
+    [ -n "$SH_CHUNKS" ] && [ "$SH_CHUNKS" -gt 0 ] || gfxFail "тени Medium: два каскада и хоть один чанк в карте"
+    awk -v a="$L0" -v b="$LS" 'BEGIN{exit !(b < a - 0.005)}' || gfxFail "тени не затемнили кадр ($L0 -> $LS)"
+    # Затенение углов — тонкое: светлеют только углы и стыки, поэтому
+    # проверяется и направление (светлее), и то, что задето заметно.
+    awk -v a="$L0" -v b="$LA" -v d="$(gfxDiff aooff 3)" 'BEGIN{exit !(b > a && d > 0.02)}' ||
+        gfxFail "без затенения углов кадр не посветлел ($L0 -> $LA)"
+    awk -v a="$L0" -v b="$LB" 'BEGIN{exit !(b > a + 0.02)}'  || gfxFail "яркость 1.2 не посветлила кадр ($L0 -> $LB)"
+    grep -q "отсчётов 4" "$OUT/vkgfx_msaa.log" || gfxFail "MSAA 4x: в проходе сцены не 4 отсчёта"
+    # Сглаживание трогает края, а не всё: меняется заметная, но малая
+    # доля кадра, и в среднем чуть-чуть.
+    awk -v d="$(gfxDiff msaa 3)" -v m="$(gfxDiff msaa 4)" 'BEGIN{exit !(d > 0.005 && d < 0.5 && m < 8)}' ||
+        gfxFail "MSAA меняет не только края"
+    awk -v d="$(gfxDiff fxaa 3)" -v m="$(gfxDiff fxaa 4)" 'BEGIN{exit !(d > 0.002 && d < 0.5 && m < 8)}' ||
+        gfxFail "FXAA меняет не только края"
+    grep -q "сцена 300x190 (50%) на кадре 600x380" "$OUT/vkgfx_scale.log" ||
+        gfxFail "разрешение 50%: сцена не 300x190 при кадре 600x380"
+    awk -v d="$(gfxDiff scale 3)" 'BEGIN{exit !(d > 0.05)}' || gfxFail "разрешение 50% не изменило кадр"
+    awk -v d="$(gfxDiff skylow 3)" 'BEGIN{exit !(d > 0.05)}' || gfxFail "небо Low не отличается от High"
+    echo "✓ Режимы графики: тени, MSAA, FXAA, разрешение, углы, яркость, небо"
 
     # ---- Третий кадр: НОЧЬ и факел ----
     #

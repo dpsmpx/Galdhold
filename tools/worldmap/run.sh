@@ -35,7 +35,7 @@ mkdir -p "$OUT"
     "$SRC"/world/{chunk,block,terrain,biome,noise,features,hydrology,landform,flora,debug_scene}.cpp \
     "$SRC"/render/iso_png.cpp \
     "$SRC"/save/zlib_util.cpp \
-    "$SRC"/config/settings.cpp \
+    "$SRC"/config/settings.cpp "$SRC"/config/graphics.cpp \
     "$SRC"/core/{crashlog,job_system,shared_dir}.cpp \
     "$OUT/stubs.o" \
     -lz -lpthread -ldl

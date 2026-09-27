@@ -74,6 +74,21 @@ constexpr u32 VOXMODEL_ATTR_COUNT    = 8;
 /// меш — только видимые грани, соседние одного цвета слиты, — и все
 /// меши лежат в ОДНОМ буфере. Экземпляры сортируются по модели, и
 /// каждая модель рисуется одним вызовом на все свои экземпляры.
+/// Дальность, дальше которой сущности не рисуются (config::EntityDistance).
+///
+/// Только рисование: существо за пределом живёт, ходит и дерётся как
+/// прежде, его просто не видно. Дальние мобы и так в несколько точек
+/// размером, а стоят они как ближние — по вызову на модель части.
+struct DrawRange {
+    glm::vec3 eye{0.f};
+    f32       maxDist = 0.f;   ///< 0 — без предела
+    bool culls(const glm::vec3& p) const {
+        if (maxDist <= 0.f) return false;
+        const glm::vec3 d = p - eye;
+        return d.x * d.x + d.y * d.y + d.z * d.z > maxDist * maxDist;
+    }
+};
+
 class VoxelModelRenderer {
 public:
     bool init(vk::Context& ctx, AAssetManager* mgr, VkDescriptorSetLayout descLayout);
@@ -108,6 +123,8 @@ public:
                       std::vector<VoxelModelInstance>& sorted,
                       std::vector<Draw>& draws);
 
+    /// Конвейер — для пересборки под проход сцены (MSAA).
+    vk::GraphicsPipeline& pipeline() { return pipeline_; }
 private:
     VkDevice             dev_ = VK_NULL_HANDLE;
     vk::ShaderCache      shaders_;

@@ -502,7 +502,8 @@ bool Context::createDepthResources() {
 
 bool Context::createRenderPass() {
     return createVoxelRenderPass(device_, swapFormat_, depthFormat_,
-                                 VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, &renderPass_);
+                                 VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, &renderPass_) &&
+           createFinalRenderPass(device_, swapFormat_, depthFormat_, &finalPass_);
 }
 
 bool Context::createFramebuffers() {
@@ -649,6 +650,8 @@ void Context::onResize(ANativeWindow* /*window*/) {
     if (!createImageViews())   { LOGE("resize: image views"); return; }
     if (!createDepthResources()){ LOGE("resize: depth"); return; }
     if (!createFramebuffers()) { LOGE("resize: framebuffers"); return; }
+    // Картинка сцены — доля от размера экрана, а он мог смениться.
+    if (sceneWanted_ && !rebuildScene()) LOGE("resize: картинка сцены");
     ++swapchainRebuilds_;
     LOGI("Swapchain пересоздан (%llu-й раз): %ux%u",
          (unsigned long long)swapchainRebuilds_,
@@ -725,19 +728,8 @@ bool Context::beginFrame() {
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     vkBeginCommandBuffer(cmdBuffers_[currentFrame_], &bi);
 
-    // Открываем render pass
-    VkClearValue clears[2];
-    clears[0].color = {{ 0.45f, 0.62f, 0.85f, 1.0f }};
-    clears[1].depthStencil = { 1.0f, 0 };
-
-    VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-    rp.renderPass        = renderPass_;
-    rp.framebuffer       = framebuffers_[imgIdx_];
-    rp.renderArea.extent = swapExtent_;
-    rp.clearValueCount   = 2;
-    rp.pClearValues      = clears;
-    // Метка начала — до прохода рендера, чтобы в измеренное попало всё,
-    // что кадр отдаёт GPU.
+    // Метка начала — до всех проходов, чтобы в измеренное попало всё,
+    // что кадр отдаёт GPU: и тени, и сведение на экран.
     if (timeQuery_ != VK_NULL_HANDLE) {
         // Результат прошлого круга этого слота уже готов: выше мы
         // дождались его забора. Читаем ДО того, как сбросим метки.
@@ -778,10 +770,92 @@ bool Context::beginFrame() {
         passMarks_ = 0;
     }
 
-    vkCmdBeginRenderPass(cmdBuffers_[currentFrame_], &rp, VK_SUBPASS_CONTENTS_INLINE);
-
+    passOpen_ = false;
+    passExtent_ = swapExtent_;
     frameStarted_ = true;
     return true;
+}
+
+void Context::beginScenePass() {
+    if (!frameStarted_) return;
+    if (passOpen_) endPass();
+    // Очистка цветом неба: пока небо рисуется последним из
+    // непрозрачного, фон под ним никто не видит; цвет — на случай,
+    // если проход неба выключен ради замера.
+    VkClearValue clears[2];
+    clears[0].color = {{ 0.45f, 0.62f, 0.85f, 1.0f }};
+    clears[1].depthStencil = { 1.0f, 0 };
+    VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+    if (scene_.valid()) {
+        passExtent_          = scene_.extentFor(sceneScale_);
+        rp.renderPass        = scene_.renderPass();
+        rp.framebuffer       = scene_.framebuffer();
+    } else {
+        passExtent_          = swapExtent_;
+        rp.renderPass        = renderPass_;
+        rp.framebuffer       = framebuffers_[imgIdx_];
+    }
+    rp.renderArea.extent = passExtent_;
+    rp.clearValueCount   = 2;
+    rp.pClearValues      = clears;
+    vkCmdBeginRenderPass(cmdBuffers_[currentFrame_], &rp, VK_SUBPASS_CONTENTS_INLINE);
+    passOpen_ = true;
+}
+
+void Context::beginFinalPass() {
+    if (!frameStarted_) return;
+    if (passOpen_) endPass();
+    VkClearValue clears[2];
+    clears[0].color = {{ 0.f, 0.f, 0.f, 1.0f }};
+    clears[1].depthStencil = { 1.0f, 0 };
+    VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+    rp.renderPass        = finalPass_;
+    rp.framebuffer       = framebuffers_[imgIdx_];
+    rp.renderArea.extent = swapExtent_;
+    rp.clearValueCount   = 2;
+    rp.pClearValues      = clears;
+    vkCmdBeginRenderPass(cmdBuffers_[currentFrame_], &rp, VK_SUBPASS_CONTENTS_INLINE);
+    passExtent_ = swapExtent_;
+    passOpen_ = true;
+}
+
+void Context::endPass() {
+    if (!passOpen_) return;
+    vkCmdEndRenderPass(cmdBuffers_[currentFrame_]);
+    passOpen_ = false;
+}
+
+bool Context::rebuildScene() {
+    vkDeviceWaitIdle(device_);
+    scene_.destroy();
+    if (!sceneWanted_) return true;
+    return scene_.create(device_, physical_, swapFormat_, depthFormat_, swapExtent_,
+                         sceneMaxScale_, sceneSamplesWanted_);
+}
+
+bool Context::configureScene(bool offscreen, u32 samples, u32 maxScalePct) {
+    samples = offscreen ? std::max(1u, samples) : 1u;
+    maxScalePct = std::clamp(maxScalePct, 10u, 100u);
+    const u32 samplesBefore = sceneSamples();
+    const bool same = offscreen == sceneWanted_ &&
+                      (!offscreen || (samples == sceneSamplesWanted_ &&
+                                      maxScalePct == sceneMaxScale_ && scene_.valid()));
+    if (same) return false;
+    sceneWanted_ = offscreen;
+    sceneSamplesWanted_ = samples;
+    sceneMaxScale_ = maxScalePct;
+    sceneScale_ = std::min(sceneScale_, sceneMaxScale_);
+    if (!rebuildScene()) {
+        // Не вышло — рисуем как раньше, прямо в кадр экрана.
+        LOGE("Сцена: промежуточная картинка не создана, рисуем прямо в кадр");
+        sceneWanted_ = false;
+        scene_.destroy();
+    }
+    return sceneSamples() != samplesBefore;
+}
+
+void Context::setSceneScale(u32 pct) {
+    sceneScale_ = std::clamp(pct, 10u, sceneMaxScale_);
 }
 
 // Кадр обрывается, не дойдя до показа.
@@ -856,14 +930,14 @@ void Context::endFrame() {
     if (imgIdx_ >= renderFinished_.size()) {
         LOGE("endFrame: нет семафора для изображения %u из %zu",
              imgIdx_, renderFinished_.size());
-        vkCmdEndRenderPass(cmdBuffers_[currentFrame_]);
+        endPass();
         vkEndCommandBuffer(cmdBuffers_[currentFrame_]);
         discardAcquiredFrame();
         frameStarted_ = false;
         needsResize_ = true;
         return;
     }
-    vkCmdEndRenderPass(cmdBuffers_[currentFrame_]);
+    endPass();
     if (timeQuery_ != VK_NULL_HANDLE) {
         // Метки проходов, до которых кадр не дошёл, всё равно надо
         // записать: запрос, сброшенный и ни разу не записанный,
@@ -992,7 +1066,10 @@ void Context::shutdown() {
         imgAvailable_.clear();
         inFlight_.clear();
         destroySwapchain();
+        scene_.destroy();
         vkDestroyRenderPass(device_, renderPass_, nullptr);
+        if (finalPass_) vkDestroyRenderPass(device_, finalPass_, nullptr);
+        finalPass_ = VK_NULL_HANDLE;
         vkDestroyCommandPool(device_, cmdPool_, nullptr);
         vkDestroyDevice(device_, nullptr);
     }

@@ -29,6 +29,8 @@ public:
     /// кадра, с несовместимым layout'ом.
     void render(vk::Context& ctx, VkDescriptorSet set);
 
+    /// Конвейер — для пересборки под проход сцены (MSAA).
+    vk::GraphicsPipeline& pipeline() { return pipeline_; }
 private:
     VkDevice              dev_ = VK_NULL_HANDLE;
     vk::ShaderCache       shaders_;

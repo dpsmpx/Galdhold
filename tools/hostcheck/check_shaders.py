@@ -28,6 +28,9 @@ PAIRS = [
     ('src/render/cube_mesh.cpp',          'projectile.vert'),
     ('src/render/voxel_model_renderer.cpp', 'voxmodel.vert'),
     ('src/render/flora_renderer.cpp',     'flora.vert'),
+    # Тени: те же вершины, что у ландшафта и растений.
+    ('src/render/voxel_pipeline.cpp',      'shadow.vert'),
+    ('src/render/flora_renderer.cpp',     'flora_shadow.vert'),
 ]
 
 # Сколько компонентов несёт формат Vulkan.

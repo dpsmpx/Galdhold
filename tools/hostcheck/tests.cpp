@@ -91,6 +91,12 @@
 #include "render/camera.h"
 #include "render/lights.h"
 #include "render/mob_renderer.h"
+#include "render/frame_budget.h"
+#include "render/shadow_cascades.h"
+#include "render/graphics_ubo.h"
+#include "render/composite.h"
+#include "vk/vk_scene_target.h"
+#include "core/frame_pacer.h"
 #include "render/npc_renderer.h"
 #include "render/creature_models.h"
 #include "entity/part_models.h"
@@ -2314,8 +2320,12 @@ void testSkyPaysForMathNotBranches() {
     // горизонтом, облачность, радуга (все из cam.*) и номер яруса в
     // цикле с постоянным числом шагов. Новое условие по лучу или по
     // шуму — это ветвь по пикселю, и она здесь не пройдёт.
+    // Уровень качества неба (cam.quality.x) — тоже uniform: skyQ
+    // считается из него один раз, а ярус облаков сверх уровня
+    // обрывает цикл постоянной длины.
     const char* uniformIfs[] = { "if (night > ", "if (above > ", "if (cloudAmt > ",
-                                 "if (rb > ", "if (k == 0)" };
+                                 "if (rb > ", "if (k == 0)", "if (skyQ >= ",
+                                 "if (k >= layers)" };
     usize ifs = 0;
     bool allUniform = true;
     for (usize at = src.find("if (", mainAt); at != NONE; at = src.find("if (", at + 1)) {
@@ -4409,62 +4419,64 @@ void testResumeLeavesNoGhosts() {
 // исходнику то, что режим показа выбирается, а не зашит.
 // ------------------------------------------------------------
 void testFrameRateLimitSetting() {
-    group("настройки: ограничение частоты кадров доходит до цепочки");
+    group("настройки: частота кадров доходит до цепочки");
 
-    // 1. По умолчанию ограничения нет: пока частота упирается в экран,
-    //    по ней нельзя сказать ничего о запасе.
+    // 1. По умолчанию — Auto: синхронизация с экраном и без
+    //    программного предела. Прежний тумблер «без ограничения» был
+    //    включён по умолчанию ради замеров; частота для замеров теперь
+    //    одна из значений списка, а по умолчанию телефон не греется.
     {
         config::Settings s;
-        check(s.unlimitedFps, "по умолчанию ограничения кадров нет");
+        check(s.graphics.frameRate == config::FrameRate::Auto,
+              "по умолчанию частота кадров — Auto");
+        check(config::frameRateVsync(s.graphics.frameRate),
+              "и она держится за экран");
     }
 
-    // 2. Значение переживает запись и чтение.
+    // 2. Каждое значение переживает запись и чтение.
     const std::string path = "build/hostcheck/settings_fps.cfg";
     {
-        config::Settings s;
-        s.unlimitedFps = false;
-        check(s.save(path), "настройки записаны");
-
-        config::Settings back;
-        check(back.load(path), "настройки прочитаны");
-        check(!back.unlimitedFps, "выключенное состояние дошло целым");
-    }
-    {
-        config::Settings s;
-        s.unlimitedFps = true;
-        s.save(path);
-        config::Settings back;
-        back.unlimitedFps = false;
-        back.load(path);
-        check(back.unlimitedFps, "включённое состояние дошло целым");
+        bool all = true;
+        for (u32 i = 0; i < (u32)config::FrameRate::Count; ++i) {
+            config::Settings s;
+            s.graphics.frameRate = (config::FrameRate)i;
+            s.save(path);
+            config::Settings back;
+            back.load(path);
+            if (back.graphics.frameRate != (config::FrameRate)i) all = false;
+        }
+        check(all, "все восемь значений частоты доходят целыми");
     }
 
-    // 3. Старый ключ из уже лежащих на диске файлов. Он был обратным
-    //    по смыслу, и прочитать его надо обратным же образом — иначе
-    //    прежний выбор игрока молча перевернётся.
-    {
+    // 3. Старый тумблер unlimited_fps из уже лежащих на диске файлов:
+    //    включённый — Unlimited, выключенный — Auto. Такой файл написан
+    //    версией без раздела «Графика», и пресет ему не навязывается.
+    auto loadText = [&](const char* text, config::Settings& s) {
         std::FILE* f = std::fopen(path.c_str(), "wb");
-        check(f != nullptr, "файл со старым ключом создан");
-        if (f) {
-            std::fputs("[Render]\nvsync = true\n", f);
-            std::fclose(f);
-            config::Settings s;
-            s.unlimitedFps = true;
-            check(s.load(path), "файл со старым ключом прочитан");
-            check(!s.unlimitedFps,
-                  "старое vsync=true означает, что ограничение нужно");
-        }
+        if (!f) return false;
+        std::fputs(text, f);
+        std::fclose(f);
+        return s.load(path);
+    };
+    {
+        config::Settings s;
+        check(loadText("[Render]\nview_distance=9\nunlimited_fps=1\n", s),
+              "файл прежней версии прочитан");
+        check(s.graphics.frameRate == config::FrameRate::Unlimited,
+              "старое unlimited_fps=1 — это Unlimited");
+        check(s.graphics.preset == config::GraphicsPreset::Custom,
+              "файл без graphics_preset — свой набор, а не Auto");
+        check(s.graphics.viewDistance == 9, "и дальность из него на месте");
+        const config::GraphicsSettings def{};
+        check(s.graphics.shadows == def.shadows && s.graphics.renderScale == 100 &&
+              s.graphics.antiAliasing == def.antiAliasing,
+              "картинка прежняя: тени и сглаживание не включились сами");
     }
     {
-        std::FILE* f = std::fopen(path.c_str(), "wb");
-        if (f) {
-            std::fputs("[Render]\nvsync = false\n", f);
-            std::fclose(f);
-            config::Settings s;
-            s.unlimitedFps = false;
-            s.load(path);
-            check(s.unlimitedFps, "а старое vsync=false — что не нужно");
-        }
+        config::Settings s;
+        loadText("[Render]\nunlimited_fps=0\n", s);
+        check(s.graphics.frameRate == config::FrameRate::Auto,
+              "старое unlimited_fps=0 — это Auto");
     }
 
     // 3a. Пробелы вокруг ключа и значения не значат ничего.
@@ -4477,46 +4489,49 @@ void testFrameRateLimitSetting() {
     //     что правят руками. А именно так и описан в
     //     docs/RENDER_AUDIT.md способ включить диагностическую сцену.
     {
-        std::FILE* f = std::fopen(path.c_str(), "wb");
-        check(f != nullptr, "файл с пробелами создан");
-        if (f) {
-            std::fputs("# комментарий\n"
-                       "[Render]\n"
+        config::Settings s;
+        check(loadText("# комментарий\n"
+                       "[Graphics]\n"
                        "  view_distance  =  9  \n"
-                       "\tunlimited_fps\t=\tfalse\t\n",
-                       f);
-            std::fclose(f);
-            config::Settings s;
-            s.viewDistance = 7;
-            s.unlimitedFps = true;
-            check(s.load(path), "файл с пробелами прочитан");
-            check(s.viewDistance == 9, "пробелы вокруг числа не мешают");
-            check(!s.unlimitedFps, "и вокруг тумблера тоже");
-        }
+                       "\tframe_rate\t=\t45\t\n", s),
+              "файл с пробелами прочитан");
+        check(s.graphics.viewDistance == 9, "пробелы вокруг числа не мешают");
+        check(s.graphics.frameRate == config::FrameRate::Fps45, "и вокруг слова тоже");
     }
 
     // 3b. Заголовок раздела и комментарий — не пары «ключ-значение».
     {
-        std::FILE* f = std::fopen(path.c_str(), "wb");
-        if (f) {
-            std::fputs("[Render]\n# view_distance = 4\n; view_distance = 5\n", f);
-            std::fclose(f);
-            config::Settings s;
-            s.viewDistance = 8;
-            s.load(path);
-            check(s.viewDistance == 8,
-                  "закомментированный ключ не применяется");
-        }
+        config::Settings s;
+        // Свой набор: иначе пресет Auto поставил бы свою дальность, и
+        // проверка сравнивала бы не то.
+        s.graphics.preset = config::GraphicsPreset::Custom;
+        s.graphics.viewDistance = 8;
+        loadText("[Render]\n# view_distance = 4\n; view_distance = 5\n", s);
+        check(s.graphics.viewDistance == 8,
+              "закомментированный ключ не применяется");
     }
 
     std::remove(path.c_str());
 
-    // 4. И главное: цепочка показа берёт режим из настройки, а не из
-    //    зашитой константы.
+    // 4. Цепочка показа берёт режим из настройки, а не из зашитой
+    //    константы; предел ниже частоты экрана держит программный
+    //    ограничитель, а 90 и 120 кадров просятся у экрана.
+    check(config::frameRateVsync(config::FrameRate::Fps30) &&
+          !config::frameRateVsync(config::FrameRate::Unlimited),
+          "синхронизация снята только у Unlimited");
+    check(config::frameRateCap(config::FrameRate::Fps30) == 30 &&
+          config::frameRateCap(config::FrameRate::Fps45) == 45 &&
+          config::frameRateCap(config::FrameRate::Auto) == 0 &&
+          config::frameRateCap(config::FrameRate::Unlimited) == 0,
+          "программный предел — у числовых значений, у Auto и Unlimited его нет");
+    check(config::frameRateHint(config::FrameRate::Fps120) == 120.f &&
+          config::frameRateHint(config::FrameRate::Fps90) == 90.f &&
+          config::frameRateHint(config::FrameRate::Fps60) == 0.f,
+          "90 и 120 кадров просятся у экрана, меньшие — нет");
+
     const std::string vk  = readSource("app/src/main/cpp/src/vk/vk_context.cpp");
     const std::string mn  = readSource("app/src/main/cpp/src/main.cpp");
-    const std::string uis = readSource("app/src/main/cpp/src/ui/ui_system.cpp");
-    if (vk.empty() || mn.empty() || uis.empty()) {
+    if (vk.empty() || mn.empty()) {
         check(true, "исходники не найдены, проверка пропущена");
         return;
     }
@@ -4526,13 +4541,603 @@ void testFrameRateLimitSetting() {
           "зашитого FIFO не осталось");
     check(vk.find("VK_PRESENT_MODE_IMMEDIATE_KHR") != std::string::npos,
           "без ограничения просим IMMEDIATE — он и показывает максимум");
-    check(mn.find("vk.setVsync(!s.unlimitedFps)") != std::string::npos,
-          "смена тумблера доходит до контекста");
-    check(mn.find("vk.setVsync(!cfg::settingsConst().unlimitedFps)") != std::string::npos,
-          "и применяется ещё до создания первой цепочки");
-    check(uis.find("cfg::settings().unlimitedFps = !cfg::settings().unlimitedFps")
+    check(mn.find("vk.setVsync(cfg::frameRateVsync(s.graphics.frameRate))") != std::string::npos,
+          "смена частоты доходит до контекста");
+    check(mn.find("vk.setVsync(cfg::frameRateVsync(cfg::settingsConst().graphics.frameRate))")
               != std::string::npos,
-          "тумблер в меню переключает именно её");
+          "и применяется ещё до создания первой цепочки");
+}
+
+// ------------------------------------------------------------
+// Настройки графики: пределы, пресеты, файл, производные величины
+// ------------------------------------------------------------
+void testGraphicsSettingsModel() {
+    group("графика: пределы, пресеты, файл настроек");
+    using namespace config;
+
+    // ---- 1. По умолчанию — Auto и прежняя картинка в полях ----
+    {
+        const GraphicsSettings g{};
+        check(g.preset == GraphicsPreset::Auto, "пресет по умолчанию — Auto");
+        check(g.isValid(), "значения по умолчанию допустимы");
+        check(g.fov == 70.f && g.renderScale == 100 && g.viewDistance == 7,
+              "угол 70°, полное разрешение, дальность 7 — как было");
+        check(g.shadows == ShadowQuality::Off && g.antiAliasing == AntiAliasing::Off &&
+              g.vegetation == VegetationQuality::High && g.ao == AoQuality::High &&
+              g.lights == LightQuality::High,
+              "поля по умолчанию — то, как игра рисовала до раздела «Графика»");
+        check(g.autoResolved() == QualityLevel::Medium,
+              "Auto без замера начинает со среднего уровня");
+    }
+
+    // ---- 2. Пределы ----
+    {
+        GraphicsSettings g;
+        g.fov = 10.f; g.renderScale = 42; g.brightness = 3.f; g.viewDistance = 99;
+        g.autoLevel = 9;
+        g.shadows = (ShadowQuality)77; g.antiAliasing = (AntiAliasing)200;
+        check(!g.isValid(), "значения за пределами ловятся проверкой");
+        g.clamp();
+        check(g.fov == FOV_MIN && g.renderScale == RENDER_SCALE_MIN &&
+              g.brightness == BRIGHTNESS_MAX && g.viewDistance == VIEW_DISTANCE_MAX &&
+              g.autoLevel == 2,
+              "числа прижаты к пределам");
+        check(g.shadows == ShadowQuality::High && g.antiAliasing == AntiAliasing::Msaa4,
+              "перечисления — к последнему допустимому");
+        check(g.isValid(), "после прижатия всё допустимо");
+        g.renderScale = 73; g.clamp();
+        check(g.renderScale == 75, "разрешение — по сетке в 5%");
+        g.fov = std::nanf(""); g.brightness = std::nanf(""); g.clamp();
+        check(g.fov == FOV_DEFAULT && g.brightness == 1.f, "мусор вместо числа — к умолчанию");
+    }
+
+    // ---- 3. Пресеты ставят свои значения и честно дешевеют сверху вниз ----
+    {
+        GraphicsSettings lo, mid, hi;
+        applyQualityLevel(lo,  QualityLevel::Low);
+        applyQualityLevel(mid, QualityLevel::Medium);
+        applyQualityLevel(hi,  QualityLevel::High);
+        check(matchesLevel(lo, QualityLevel::Low) && matchesLevel(mid, QualityLevel::Medium) &&
+              matchesLevel(hi, QualityLevel::High), "каждый уровень узнаёт свои значения");
+        check(!matchesLevel(lo, QualityLevel::High), "и не узнаёт чужие");
+        check(lo.renderScale < mid.renderScale && mid.renderScale <= hi.renderScale,
+              "разрешение растёт от Low к High");
+        check(lo.viewDistance < mid.viewDistance && mid.viewDistance <= hi.viewDistance,
+              "дальность растёт от Low к High");
+        check(shadowCascades(lo.shadows) <= shadowCascades(mid.shadows) &&
+              shadowCascades(mid.shadows) <= shadowCascades(hi.shadows),
+              "каскадов теней не меньше на уровне выше");
+        check((u8)lo.vegetation < (u8)mid.vegetation && (u8)mid.vegetation <= (u8)hi.vegetation,
+              "растительность гуще на уровне выше");
+        check(hi.vegetation == VegetationQuality::High && hi.water == WaterQuality::High &&
+              hi.sky == SkyQuality::High && hi.ao == AoQuality::High &&
+              hi.lights == LightQuality::High && hi.particles == ParticleQuality::High,
+              "High не хуже прежней картинки ни в чём");
+        check(lo.shadows == ShadowQuality::Off && lo.antiAliasing == AntiAliasing::Off,
+              "Low без теней и сглаживания");
+
+        // Личное пресет не трогает.
+        GraphicsSettings g;
+        g.fov = 90.f; g.frameRate = FrameRate::Fps30; g.brightness = 1.1f;
+        g.dynamicRes = DynamicResolution::Performance;
+        applyQualityLevel(g, QualityLevel::Low);
+        check(g.fov == 90.f && g.frameRate == FrameRate::Fps30 && g.brightness == 1.1f &&
+              g.dynamicRes == DynamicResolution::Performance,
+              "угол, частота, яркость и динамическое разрешение пресет не трогает");
+
+        g.preset = GraphicsPreset::Auto; g.autoLevel = 2; applyPreset(g);
+        check(matchesLevel(g, QualityLevel::High), "Auto ставит уровень, на котором остановился");
+        g.shadows = ShadowQuality::High; markCustom(g);
+        check(g.preset == GraphicsPreset::Custom && g.shadows == ShadowQuality::High,
+              "ручная правка — свой набор, значения остаются");
+        applyPreset(g);
+        check(g.shadows == ShadowQuality::High, "свой набор пресет не перезаписывает");
+    }
+
+    // ---- 4. Файл: каждое поле доходит целым ----
+    const std::string path = "build/hostcheck/settings_gfx.cfg";
+    {
+        Settings s;
+        GraphicsSettings& g = s.graphics;
+        g.preset = GraphicsPreset::Custom;
+        g.fov = 83.f; g.renderScale = 65; g.viewDistance = 11; g.frameRate = FrameRate::Fps40;
+        g.brightness = 0.9f; g.dynamicRes = DynamicResolution::Balanced;
+        g.vegetation = VegetationQuality::Low; g.vegetationAnim = false;
+        g.water = WaterQuality::Medium; g.sky = SkyQuality::Low;
+        g.particles = ParticleQuality::Off; g.ao = AoQuality::Low;
+        g.lights = LightQuality::Off; g.shadows = ShadowQuality::High;
+        g.antiAliasing = AntiAliasing::Msaa4; g.entityDistance = EntityDistance::Short;
+        g.objectDetail = ObjectDetail::Low; g.autoLevel = 1;
+        check(s.save(path), "настройки графики записаны");
+        Settings back;
+        check(back.load(path), "и прочитаны");
+        const GraphicsSettings& b = back.graphics;
+        check(b.preset == g.preset && std::fabs(b.fov - g.fov) < 1e-3f &&
+              b.renderScale == g.renderScale && b.viewDistance == g.viewDistance &&
+              b.frameRate == g.frameRate && std::fabs(b.brightness - g.brightness) < 1e-3f &&
+              b.dynamicRes == g.dynamicRes && b.vegetation == g.vegetation &&
+              b.vegetationAnim == g.vegetationAnim && b.water == g.water && b.sky == g.sky &&
+              b.particles == g.particles && b.ao == g.ao && b.lights == g.lights &&
+              b.shadows == g.shadows && b.antiAliasing == g.antiAliasing &&
+              b.entityDistance == g.entityDistance && b.objectDetail == g.objectDetail &&
+              b.autoLevel == g.autoLevel,
+              "все параметры графики пережили запись и чтение");
+    }
+    {
+        // Пресет в файле прав: поля, разошедшиеся с ним (правка руками),
+        // возвращаются к его значениям.
+        std::FILE* f = std::fopen(path.c_str(), "wb");
+        if (f) {
+            std::fputs("graphics_preset=low\nshadows=high\nfov=95\n", f);
+            std::fclose(f);
+        }
+        Settings s;
+        s.load(path);
+        check(s.graphics.preset == GraphicsPreset::Low &&
+              matchesLevel(s.graphics, QualityLevel::Low),
+              "выбранный пресет задаёт свои поля");
+        check(s.graphics.fov == 95.f, "а личное остаётся из файла");
+    }
+    {
+        // Неизвестное слово в значении — поле не меняется.
+        std::FILE* f = std::fopen(path.c_str(), "wb");
+        if (f) {
+            std::fputs("graphics_preset=custom\nshadows=ultra\nwater=medium\n", f);
+            std::fclose(f);
+        }
+        Settings s;
+        s.load(path);
+        check(s.graphics.shadows == GraphicsSettings{}.shadows &&
+              s.graphics.water == WaterQuality::Medium,
+              "неизвестное значение пропускается, соседнее читается");
+    }
+    {
+        // Первый запуск: файла нет — Auto со своим уровнем.
+        std::remove(path.c_str());
+        Settings s;
+        check(!s.load(path), "файла нет");
+        check(s.graphics.preset == GraphicsPreset::Auto &&
+              matchesLevel(s.graphics, QualityLevel::Medium),
+              "первый запуск — Auto на среднем уровне");
+    }
+    std::remove(path.c_str());
+
+    // ---- 5. Ключи в файле — словами, туда и обратно ----
+    {
+        bool ok = true;
+        auto roundTrip = [&ok](auto count, auto sample) {
+            using E = decltype(sample);
+            for (u32 i = 0; i < (u32)count; ++i) {
+                E back = (E)0;
+                if (!fromKey(toKey((E)i), back) || back != (E)i) ok = false;
+            }
+        };
+        roundTrip(GraphicsPreset::Count, GraphicsPreset::Auto);
+        roundTrip(FrameRate::Count, FrameRate::Auto);
+        roundTrip(DynamicResolution::Count, DynamicResolution::Off);
+        roundTrip(VegetationQuality::Count, VegetationQuality::Off);
+        roundTrip(WaterQuality::Count, WaterQuality::Low);
+        roundTrip(SkyQuality::Count, SkyQuality::Low);
+        roundTrip(ParticleQuality::Count, ParticleQuality::Off);
+        roundTrip(AoQuality::Count, AoQuality::Off);
+        roundTrip(LightQuality::Count, LightQuality::Off);
+        roundTrip(ShadowQuality::Count, ShadowQuality::Off);
+        roundTrip(AntiAliasing::Count, AntiAliasing::Off);
+        roundTrip(EntityDistance::Count, EntityDistance::Short);
+        roundTrip(ObjectDetail::Count, ObjectDetail::Low);
+        check(ok, "каждое значение каждого перечисления — слово и обратно");
+        ShadowQuality q = ShadowQuality::Low;
+        check(!fromKey("ultra", q) && q == ShadowQuality::Low, "чужое слово не разбирается");
+    }
+
+    // ---- 6. Производные величины ----
+    {
+        check(msaaSamples(AntiAliasing::Off) == 1 && msaaSamples(AntiAliasing::Fxaa) == 1 &&
+              msaaSamples(AntiAliasing::Msaa2) == 2 && msaaSamples(AntiAliasing::Msaa4) == 4,
+              "MSAA: 1, 1, 2, 4 отсчёта");
+        GraphicsSettings g;
+        check(!needsSceneTarget(g), "полное разрешение без сглаживания — сразу в кадр экрана");
+        g.renderScale = 95;
+        check(needsSceneTarget(g), "внутреннее разрешение — через промежуточный кадр");
+        g.renderScale = 100; g.antiAliasing = AntiAliasing::Fxaa;
+        check(needsSceneTarget(g), "FXAA — тоже");
+        g.antiAliasing = AntiAliasing::Off; g.dynamicRes = DynamicResolution::Balanced;
+        check(needsSceneTarget(g), "и динамическое разрешение");
+        check(dynamicResMin(g) == 70, "Balanced опускается до 70%");
+        g.dynamicRes = DynamicResolution::Performance;
+        check(dynamicResMin(g) == 50, "Performance — до 50%");
+        g.renderScale = 45; g.clamp();
+        check(dynamicResMin(g) <= g.renderScale, "нижний предел не выше верхнего");
+        check(lightBudget(LightQuality::Off) == 0 && lightBudget(LightQuality::Low) == 3 &&
+              lightBudget(LightQuality::High) == 8, "источников света: 0, 3, 8");
+        check(entityDrawDistance(EntityDistance::Short) < entityDrawDistance(EntityDistance::Normal) &&
+              entityDrawDistance(EntityDistance::Long) == 0.f,
+              "сущности: ближе, дальше, без предела");
+        check(shadowCascades(ShadowQuality::Off) == 0 && shadowCascades(ShadowQuality::Low) == 1 &&
+              shadowCascades(ShadowQuality::Medium) == 2 && shadowCascades(ShadowQuality::High) == 3,
+              "каскадов теней: 0, 1, 2, 3");
+        check(shadowMapSize(ShadowQuality::Low) == 512 && shadowMapSize(ShadowQuality::Medium) == 1024 &&
+              shadowMapSize(ShadowQuality::High) == 2048, "карта теней: 512, 1024, 2048");
+    }
+}
+
+// ------------------------------------------------------------
+// Бюджет кадра: пресет Auto и динамическое разрешение
+// ------------------------------------------------------------
+void testFrameBudgetControllers() {
+    group("графика: Auto и динамическое разрешение решают спокойно");
+    using config::QualityLevel;
+    const f32 budget = render::frameBudgetMs(config::FrameRate::Auto);
+    check(std::fabs(budget - 1000.f / 60.f) < 1e-3f, "бюджет Auto — 60 кадров");
+    check(std::fabs(render::frameBudgetMs(config::FrameRate::Fps30) - 1000.f / 30.f) < 1e-3f,
+          "бюджет 30 — 33 мс");
+
+    // ---- AutoQuality ----
+    {
+        render::AutoQuality a;
+        a.reset(QualityLevel::High);
+        const f32 dt = 1.f / 30.f;
+        // Прогрев: сколько бы ни было медленно, решений нет.
+        bool early = false;
+        for (f32 tt = 0.f; tt < render::AutoQuality::WARMUP_SEC * 0.9f; tt += dt)
+            if (a.addFrame(30.f, budget, dt, false)) early = true;
+        check(!early && a.level() == QualityLevel::High, "в прогреве решений нет");
+        // Медленно — вниз, но не с первого кадра, а по окну.
+        bool changed = false;
+        f32 t = 0.f;
+        while (!changed && t < 20.f) { changed = a.addFrame(30.f, budget, dt, false); t += dt; }
+        check(changed && a.level() == QualityLevel::Medium, "не успевает — уровень вниз");
+        char m[140];
+        std::snprintf(m, sizeof(m), "решение пришло через %.1f с после прогрева, не раньше окна", (double)t);
+        check(t >= render::AutoQuality::WINDOW_SEC * 0.9f, m);
+        // Теперь быстро: вверх на High нельзя — оттуда уже спускались.
+        for (f32 tt = 0.f; tt < 30.f; tt += dt) a.addFrame(4.f, budget, dt, false);
+        check(a.level() == QualityLevel::Medium, "на уровень, с которого спустились, не возвращается");
+
+        render::AutoQuality b;
+        b.reset(QualityLevel::Low);
+        for (f32 tt = 0.f; tt < 30.f; tt += dt) b.addFrame(4.f, budget, dt, false);
+        check(b.level() == QualityLevel::High, "с запасом — поднимается до High");
+        render::AutoQuality c;
+        c.reset(QualityLevel::Medium);
+        for (f32 tt = 0.f; tt < 30.f; tt += dt) c.addFrame(40.f, budget, dt, true);
+        check(c.level() == QualityLevel::Medium, "кадры загрузки (busy) в замер не идут");
+        render::AutoQuality d;
+        d.reset(QualityLevel::Low);
+        for (f32 tt = 0.f; tt < 30.f; tt += dt) d.addFrame(4.f, budget, dt, false, false);
+        check(d.level() == QualityLevel::Low, "без меток GPU вверх не шагает");
+        render::AutoQuality e;
+        e.reset(QualityLevel::Medium);
+        for (f32 tt = 0.f; tt < 60.f; tt += dt) e.addFrame(10.f, budget, dt, false);
+        check(e.level() == QualityLevel::Medium && e.changes() == 0,
+              "в зазоре между порогами — ни одной смены");
+    }
+
+    // ---- DynamicResolution ----
+    {
+        render::DynamicResolution dr;
+        dr.configure(70, 100, render::DynamicResolution::targetFrac(config::DynamicResolution::Balanced));
+        check(dr.scale() == 100, "начинает с верхнего предела");
+        const f32 dt = 1.f / 60.f;
+        u32 changesInFirstSecond = 0;
+        i32 prev = dr.scale();
+        for (f32 t = 0.f; t < 1.f; t += dt) {
+            dr.update(30.f, budget, dt);
+            if (dr.scale() != prev) { ++changesInFirstSecond; prev = dr.scale(); }
+        }
+        char m[140];
+        std::snprintf(m, sizeof(m), "за секунду перегруза масштаб сменился %u раз", changesInFirstSecond);
+        check(changesInFirstSecond >= 1 && changesInFirstSecond <= 2, m);
+        for (f32 t = 0.f; t < 10.f; t += dt) dr.update(30.f, budget, dt);
+        check(dr.scale() == 70, "под долгим перегрузом — ровно нижний предел, не ниже");
+        for (f32 t = 0.f; t < 10.f; t += dt) dr.update(5.f, budget, dt);
+        check(dr.scale() == 100, "с запасом — обратно до верхнего");
+        // Цена кадра пропорциональна пикселям: при 12 мс на полном
+        // масштабе и цели ~15.5 мс держится полный, не дёргаясь.
+        const u32 before = dr.adjustments();
+        for (f32 t = 0.f; t < 10.f; t += dt) dr.update(14.f, budget, dt);
+        check(dr.adjustments() == before, "в зазоре — ни одной смены масштаба");
+
+        render::DynamicResolution perf;
+        perf.configure(50, 85, render::DynamicResolution::targetFrac(config::DynamicResolution::Performance));
+        for (f32 t = 0.f; t < 20.f; t += dt) perf.update(40.f, budget, dt);
+        check(perf.scale() == 50, "Performance опускается до 50%");
+        check(perf.maxPct() == 85, "и поднимается не выше выбранного разрешения");
+    }
+}
+
+// ------------------------------------------------------------
+// Каскады теней
+// ------------------------------------------------------------
+void testShadowCascades() {
+    group("тени: каскады накрывают взгляд и не дрожат");
+    render::ShadowView v;
+    v.eye = { 100.3f, 80.f, -40.7f };
+    v.forward = glm::normalize(glm::vec3(0.3f, -0.2f, 0.9f));
+    v.right = glm::normalize(glm::cross(v.forward, glm::vec3(0, 1, 0)));
+    v.up = glm::cross(v.right, v.forward);
+    v.tanHalfV = std::tan(glm::radians(35.f));
+    v.aspect = 2400.f / 1080.f;
+    v.nearZ = 0.1f;
+    const glm::vec3 sun = glm::normalize(glm::vec3(0.4f, 0.8f, 0.3f));
+
+    f32 splits[3];
+    render::shadowSplits(3, 0.1f, 96.f, splits);
+    check(splits[0] > 0.1f && splits[0] < splits[1] && splits[1] < splits[2] && splits[2] == 96.f,
+          "границы каскадов растут и кончаются на дальности теней");
+
+    const render::ShadowSetup a = render::computeShadowCascades(v, sun, 3, 96.f, 1024);
+    check(a.count == 3, "три каскада");
+    check(render::computeShadowCascades(v, sun, 0, 96.f, 1024).count == 0, "ноль — ни одного");
+
+    // Шар накрывает свой отрезок пирамиды целиком.
+    bool covers = true;
+    for (u32 i = 0; i < a.count; ++i) {
+        const auto& c = a.cascades[i];
+        for (f32 d : { c.splitNear, c.splitFar })
+            for (f32 sx : { -1.f, 1.f })
+                for (f32 sy : { -1.f, 1.f }) {
+                    const glm::vec3 p = v.eye + v.forward * d +
+                                        v.right * (sx * d * v.tanHalfV * v.aspect) +
+                                        v.up * (sy * d * v.tanHalfV);
+                    // Центр привязан к сетке, поэтому допуск — тексель.
+                    if (glm::length(p - c.center) > c.radius + c.texel * 2.f) covers = false;
+                    const glm::vec4 cl = c.viewProj * glm::vec4(p, 1.f);
+                    if (std::fabs(cl.x) > 1.01f || std::fabs(cl.y) > 1.01f ||
+                        cl.z < 0.f || cl.z > 1.f) covers = false;
+                }
+    }
+    check(covers, "каждый угол отрезка внутри своего каскада и его карты");
+
+    // Поворот головы не меняет размер каскада.
+    render::ShadowView turned = v;
+    turned.forward = glm::normalize(glm::vec3(-0.8f, 0.1f, 0.2f));
+    turned.right = glm::normalize(glm::cross(turned.forward, glm::vec3(0, 1, 0)));
+    turned.up = glm::cross(turned.right, turned.forward);
+    const render::ShadowSetup b = render::computeShadowCascades(turned, sun, 3, 96.f, 1024);
+    check(a.cascades[0].radius == b.cascades[0].radius && a.cascades[2].radius == b.cascades[2].radius,
+          "поворот камеры не меняет размер каскада — тексель не плывёт");
+
+    // Сдвиг камеры двигает карту целыми текселями.
+    bool snapped = true;
+    const glm::mat4 rot = render::shadowLightRotation(sun);
+    for (f32 dx : { 0.013f, 0.27f, 1.9f }) {
+        render::ShadowView m = v;
+        m.eye.x += dx;
+        const render::ShadowSetup s = render::computeShadowCascades(m, sun, 3, 96.f, 1024);
+        for (u32 i = 0; i < s.count; ++i) {
+            const glm::vec3 cl = glm::vec3(rot * glm::vec4(s.cascades[i].center, 1.f));
+            const f32 tx = cl.x / s.cascades[i].texel, ty = cl.y / s.cascades[i].texel;
+            if (std::fabs(tx - std::round(tx)) > 1e-2f || std::fabs(ty - std::round(ty)) > 1e-2f)
+                snapped = false;
+        }
+    }
+    check(snapped, "центр каскада — на сетке текселей, край тени не ползёт");
+
+    // Всё, что выше шара вплоть до верха мира, лежит перед камерой света.
+    {
+        const auto& c = a.cascades[1];
+        const glm::vec4 above = c.viewProj * glm::vec4(c.center + sun * (render::SHADOW_CASTER_REACH * 0.9f), 1.f);
+        check(above.z >= 0.f && above.z < 1.f, "высокий предмет над каскадом попадает в карту");
+    }
+    check(a.cascades[0].texel < a.cascades[2].texel, "ближний каскад подробнее дальнего");
+}
+
+// ------------------------------------------------------------
+// Каждая настройка графики меняет нагрузку или обещанный вид
+// ------------------------------------------------------------
+void testGraphicsSettingsEffects() {
+    group("графика: каждая настройка меняет то, что обещает");
+    using namespace config;
+
+    // ---- 1. Растительность: густота и дальность, деревья — всегда ----
+    {
+        // Искусственный чанк: деревья, кусты и трава рядами на
+        // расстоянии от 2 до 60 блоков от камеры.
+        std::vector<world::FloraInstance> list;
+        auto add = [&](world::FloraKind k, u8 x, u8 z) {
+            world::FloraInstance f{};
+            f.kind = k; f.lx = x; f.lz = z; f.y = 64; f.variant = 0; f.size = 1;
+            list.push_back(f);
+        };
+        for (u8 z = 0; z < 32; z += 4) add(world::FloraKind::Oak, 2, z);
+        for (u8 z = 0; z < 32; ++z) for (u8 x = 6; x < 14; x += 2) add(world::FloraKind::Bush, x, z);
+        for (u8 z = 0; z < 32; ++z) for (u8 x = 14; x < 32; ++x) add(world::FloraKind::Grass, x, z);
+        std::stable_sort(list.begin(), list.end(), [](const auto& a, const auto& b) {
+            return (u8)world::floraClass(a.kind) < (u8)world::floraClass(b.kind);
+        });
+        auto count = [&](VegetationQuality v, ObjectDetail d, u32* trees, u32* coarse) {
+            render::FloraBatch b;
+            b.begin(glm::vec3(0.f, 66.f, 0.f), render::floraQuality(v, d));
+            for (i32 cx = 0; cx < 2; ++cx)
+                for (i32 cz = 0; cz < 2; ++cz)
+                    b.addChunk(glm::vec3((f32)cx * 32.f, 0.f, (f32)cz * 32.f), list);
+            b.finish(nullptr);
+            if (trees) {
+                *trees = 0;
+                for (const auto& dr : b.draws()) {
+                    const u32 model = dr.mesh / render::FLORA_LODS;
+                    if (model < render::floraModelIndex(world::FloraKind::Bush, 0, 0)) *trees += dr.count;
+                }
+            }
+            if (coarse) {
+                *coarse = 0;
+                for (const auto& dr : b.draws()) if (dr.mesh % render::FLORA_LODS > 0) *coarse += dr.count;
+            }
+            return (u32)b.instances().size();
+        };
+        u32 tHigh = 0, tOff = 0, cHigh = 0, cLow = 0;
+        const u32 high = count(VegetationQuality::High, ObjectDetail::High, &tHigh, &cHigh);
+        const u32 med  = count(VegetationQuality::Medium, ObjectDetail::High, nullptr, nullptr);
+        const u32 low  = count(VegetationQuality::Low, ObjectDetail::High, nullptr, nullptr);
+        const u32 off  = count(VegetationQuality::Off, ObjectDetail::High, &tOff, nullptr);
+        count(VegetationQuality::High, ObjectDetail::Low, nullptr, &cLow);
+        char m[200];
+        std::snprintf(m, sizeof(m), "растений в кадре: High %u, Medium %u, Low %u, Off %u", high, med, low, off);
+        check(high > med && med > low && low > off, m);
+        check(off == tOff && tOff == tHigh && tHigh > 0,
+              "Off оставляет только деревья — все, что были: у них ствол в сетке мира");
+        std::snprintf(m, sizeof(m), "детали Low: грубых ступеней %u против %u", cLow, cHigh);
+        check(cLow > cHigh, m);
+        // Одинаковые настройки — одинаковый набор: прореживание по
+        // месту, а не по случаю.
+        check(count(VegetationQuality::Low, ObjectDetail::High, nullptr, nullptr) == low,
+              "прореживание стабильно: тот же набор при той же настройке");
+    }
+
+    // ---- 2. Частицы и погода: плотность и дальность ----
+    {
+        std::vector<world::Drop> drops;
+        for (i32 i = 0; i < 400; ++i) {
+            world::Drop d;
+            d.pos = glm::vec3((f32)(i % 20) - 10.f, 70.f + (f32)(i / 20) * 0.5f, (f32)(i % 7) * 3.f);
+            d.vel = glm::vec3(0.f, -26.f, 0.f);
+            d.alive = true;
+            drops.push_back(d);
+        }
+        const glm::vec3 eye(0.f, 70.f, -1.f);
+        std::vector<render::MobInstance> hi, lo;
+        render::precipInstances(drops, 0.f, eye, hi, render::particleBudget(ParticleQuality::High));
+        render::precipInstances(drops, 0.f, eye, lo, render::particleBudget(ParticleQuality::Low));
+        char m[160];
+        std::snprintf(m, sizeof(m), "капель в кадре: High %zu, Low %zu (дальше 12 блоков — нет)",
+                      hi.size(), lo.size());
+        check(lo.size() < hi.size(), m);
+        check(render::particleBudget(ParticleQuality::Off).precipDensity == 0.f &&
+              render::particleBudget(ParticleQuality::High).precipDensity == 1.f,
+              "Off — ни одной капли, High — все");
+
+        world::Particles pool;
+        world::Burst b{};
+        b.origin = { 0.f, 70.f, 4.f };
+        b.count = 64; b.speed = 1.f; b.size = 0.1f; b.life = 5.f; b.color = 0xFFFFFFFFu;
+        pool.emit(b);
+        std::vector<render::MobInstance> dh, dl, doff;
+        render::particleInstances(pool, eye, dh, render::particleBudget(ParticleQuality::High));
+        render::particleInstances(pool, eye, dl, render::particleBudget(ParticleQuality::Low));
+        render::particleInstances(pool, eye, doff, render::particleBudget(ParticleQuality::Off));
+        std::snprintf(m, sizeof(m), "осколков: High %zu, Low %zu, Off %zu", dh.size(), dl.size(), doff.size());
+        check(dh.size() > dl.size() && dl.size() > 0 && doff.empty(), m);
+
+        // Погода от этого не меняется: плотность — только у частиц.
+        world::Precipitation pr;
+        pr.setDensity(0.f);
+        check(pr.density() == 0.f && world::Precipitation::targetCount(1.f, 0.f) > 0,
+              "плотность частиц не трогает силу осадков");
+    }
+
+    // ---- 3. Дальность существ — только рисование ----
+    {
+        render::DrawRange r;
+        r.eye = glm::vec3(0.f);
+        r.maxDist = entityDrawDistance(EntityDistance::Short);
+        check(r.culls(glm::vec3(40.f, 0.f, 0.f)) && !r.culls(glm::vec3(20.f, 0.f, 0.f)),
+              "Short: в 40 блоках не рисуется, в 20 — рисуется");
+        r.maxDist = entityDrawDistance(EntityDistance::Long);
+        check(!r.culls(glm::vec3(900.f, 0.f, 0.f)), "Long — без предела");
+    }
+
+    // ---- 4. Внутреннее разрешение: сцена меньше, кадр прежний ----
+    {
+        const VkExtent2D full{ 2400, 1080 };
+        const VkExtent2D s50 = vk::SceneTarget::scaled(full, 50);
+        const VkExtent2D s85 = vk::SceneTarget::scaled(full, 85);
+        check(s50.width == 1200 && s50.height == 540, "50% от 2400x1080 — 1200x540");
+        check(s85.width == 2040 && s85.height == 918, "85% — 2040x918");
+        const VkExtent2D s100 = vk::SceneTarget::scaled(full, 100);
+        check(s100.width == full.width && s100.height == full.height, "100% — родное");
+        // Сведение берёт ровно занятую часть картинки и не цепляет край.
+        const render::CompositePush p = render::compositePush(s50, s85, true);
+        check(std::fabs(p.uv[0] - 1200.f / 2040.f) < 1e-5f && std::fabs(p.uv[1] - 540.f / 918.f) < 1e-5f,
+              "сведение растягивает занятую часть картинки на весь экран");
+        check(p.uv[2] < p.uv[0] && p.uv[3] < p.uv[1] && p.texel[2] == 1.f,
+              "выборка не выходит за занятое; FXAA включён");
+    }
+
+    // ---- 5. Настройки — в буфер камеры ----
+    {
+        GraphicsSettings g;
+        g.sky = SkyQuality::Low; g.water = WaterQuality::Medium; g.ao = AoQuality::Off;
+        g.brightness = 1.15f; g.vegetationAnim = false; g.shadows = ShadowQuality::Medium;
+        render::CameraUbo u{};
+        render::defaultGraphicsUbo(u);
+        check(u.quality == glm::vec4(2.f, 2.f, 2.f, 1.f) && u.quality2.y == 0.f,
+              "по умолчанию — полное качество и без теней");
+        render::ShadowSetup none;
+        render::applyGraphicsUbo(u, g, none, 0);
+        check(u.quality.x == 0.f && u.quality.y == 1.f && u.quality.z == 0.f &&
+              std::fabs(u.quality.w - 1.15f) < 1e-6f && u.quality2.x == 0.f,
+              "небо, вода, углы, яркость и ветер доходят до шейдеров");
+        check(u.quality2.y == 0.f, "без каскадов шейдер карту не читает");
+        render::ShadowView v;
+        v.eye = glm::vec3(0.f, 70.f, 0.f);
+        const render::ShadowSetup sh = render::computeShadowCascades(
+            v, glm::vec3(0.3f, 0.9f, 0.2f), shadowCascades(g.shadows), shadowDistance(g.shadows),
+            shadowMapSize(g.shadows));
+        render::applyGraphicsUbo(u, g, sh, shadowMapSize(g.shadows));
+        check(u.quality2.y == 2.f && u.quality2.z == 4.f &&
+              std::fabs(u.quality2.w - 1.f / 1024.f) < 1e-9f,
+              "Medium: два каскада, четыре выборки, карта 1024");
+        check(u.shadowSplits.x > 0.f && u.shadowSplits.y == shadowDistance(g.shadows) &&
+              u.shadowSplits.w < u.shadowSplits.y && u.shadowBias.x > 0.f,
+              "границы, угасание и сдвиг глубины на месте");
+    }
+
+    // ---- 6. Угол обзора доходит до проекции ----
+    {
+        render::Camera cam;
+        cam.setAspect(2.f);
+        cam.setFov(90.f);
+        const glm::mat4 p = cam.projection();
+        check(std::fabs(std::fabs(p[1][1]) - 1.f) < 1e-5f, "90° по вертикали — масштаб 1");
+        cam.setFov(50.f);
+        const glm::mat4 q = cam.projection();
+        check(std::fabs(q[1][1]) > std::fabs(p[1][1]), "уже угол — крупнее картинка");
+    }
+
+    // ---- 7. Ограничитель кадров: ровная сетка, после паузы — заново ----
+    {
+        const f64 per = 1.0 / 30.0;
+        check(core::FramePacer::nextDeadline(0.0, 5.0, per) == 5.0, "первый кадр — сразу");
+        check(std::fabs(core::FramePacer::nextDeadline(5.0, 5.01, per) - (5.0 + per)) < 1e-12,
+              "следующий — ровно через период, а не от «сейчас»");
+        check(core::FramePacer::nextDeadline(5.0, 6.0, per) == 6.0,
+              "после паузы сетка начинается заново, а не догоняет пачкой");
+    }
+
+    // ---- 8. Порядок и пути по исходникам ----
+    {
+        const std::string rs = readSource("app/src/main/cpp/src/render/render_system.cpp");
+        const std::string vf = readSource("app/src/main/cpp/shaders/voxel.frag");
+        const std::string mf = readSource("app/src/main/cpp/shaders/mob.frag");
+        const std::string sf = readSource("app/src/main/cpp/shaders/sky.frag");
+        const std::string fv = readSource("app/src/main/cpp/shaders/flora.vert");
+        if (rs.empty() || vf.empty() || sf.empty() || fv.empty() || mf.empty()) {
+            check(true, "исходники не найдены, проверка пропущена");
+            return;
+        }
+        const usize body = rs.find("void RenderSystem::render(");
+        const usize shadows = rs.find("renderShadows(ctx, ds)", body);
+        const usize scene = rs.find("ctx.beginScenePass();", body);
+        const usize fin = rs.find("ctx.beginFinalPass();", body);
+        const usize comp = rs.find("composite_.draw(", body);
+        const usize ui = rs.find("ui_->render(", body);
+        check(shadows != std::string::npos && scene != std::string::npos && shadows < scene,
+              "карта теней рисуется до прохода сцены");
+        check(fin != std::string::npos && scene < fin && fin < comp && comp < ui,
+              "сведение и интерфейс — после сцены, интерфейс последним");
+        check(rs.find("if (lightBudget == 0) {") != std::string::npos &&
+              rs.find("camera_.setLights(nullptr, 0);") != std::string::npos,
+              "свет Off: ни перебора блоков, ни цикла в шейдере");
+        check(vf.find("sunShadow(") != std::string::npos && mf.find("sunShadow(") != std::string::npos,
+              "тень солнца читают и ландшафт, и растения с существами");
+        check(vf.find("cam.quality.z") != std::string::npos && vf.find("cam.quality.y") != std::string::npos,
+              "ландшафт читает затенение углов и качество воды");
+        check(sf.find("int skyQ = int(cam.quality.x + 0.5);") != std::string::npos &&
+              sf.find("int layers = skyQ >= 2 ? CLOUD_LAYERS : 1;") != std::string::npos,
+              "небо: уровни и ярусы облаков по качеству");
+        check(fv.find("cam.quality2.x") != std::string::npos, "ветер в растениях выключается настройкой");
+    }
 }
 
 // ------------------------------------------------------------
@@ -12738,16 +13343,24 @@ void testSettingsButtonsWork() {
     // сделал бы палец. Не поместившиеся по высоте строки листаются
     // (крупный масштаб интерфейса, маленький экран), и нажать
     // спрятанную, не долистав, нельзя.
+    //
+    // У вкладки «Графика» своя раскладка — группами, колонка за
+    // колонкой, — поэтому строка может оказаться и ВЫШЕ видимого:
+    // следующая колонка начинается сверху.
+    auto rowRect = [&](u32 i) {
+        return sys.settingsTab == ui::SettingsTab::Render ? sys.graphicsRowRect(i)
+                                                          : sys.settingsLayout().row(i);
+    };
     auto row = [&](u32 i) {
         frame();
         ui::SettingsLayout L = sys.settingsLayout();
-        const ui::Rect r = L.row(i);
+        const ui::Rect r = rowRect(i);
         if (!L.shown(r)) {
-            sys.scrollSettingsTo(L.scroll + (r.y + r.h) - (L.view.y + L.view.h));
+            if (r.y < L.view.y) sys.scrollSettingsTo(L.scroll - (L.view.y - r.y));
+            else sys.scrollSettingsTo(L.scroll + (r.y + r.h) - (L.view.y + L.view.h));
             frame();
-            L = sys.settingsLayout();
         }
-        return L.row(i);
+        return rowRect(i);
     };
 
     // Вкладки не должны налезать на панель: иначе первая строка
@@ -12841,8 +13454,6 @@ void testSettingsButtonsWork() {
           "отладочные координаты" },
         { ui::SettingsTab::Game,   1, &config::Settings::autosaveEnabled,
           "автосохранение" },
-        { ui::SettingsTab::Render, 1, &config::Settings::unlimitedFps,
-          "без ограничения кадров" },
     };
     for (const ToggleCase& c : cases) {
         tap(sys.settingsTabRect((u32)c.tab));
@@ -12857,6 +13468,43 @@ void testSettingsButtonsWork() {
         tap(row(c.row));
         std::snprintf(m, sizeof(m), "%s возвращается вторым нажатием", c.what);
         check(config::settings().*c.field == before, m);
+    }
+
+    // ---- 5a. Тумблер графики переключает своё и делает набор своим ----
+    {
+        tap(sys.settingsTabRect((u32)ui::SettingsTab::Render));
+        auto& g = config::settings().graphics;
+        g.preset = config::GraphicsPreset::High;
+        config::applyPreset(g);
+        const bool before = g.vegetationAnim;
+        const int seen = changes;
+        tap(row((u32)ui::GfxRow::VegetationAnim));
+        check(g.vegetationAnim != before, "анимация растений переключается нажатием");
+        check(changes > seen, "анимация растений: игра узнала об изменении");
+        check(g.preset == config::GraphicsPreset::Custom,
+              "ручная правка параметра пресета делает набор своим");
+
+        // Пресет — по кругу Auto, Low, Medium, High, и каждый ставит
+        // свои значения.
+        g.preset = config::GraphicsPreset::Auto;
+        tap(row((u32)ui::GfxRow::Preset));
+        check(g.preset == config::GraphicsPreset::Low &&
+              config::matchesLevel(g, config::QualityLevel::Low),
+              "пресет Low выбирается нажатием и ставит свои значения");
+        tap(row((u32)ui::GfxRow::Preset));
+        tap(row((u32)ui::GfxRow::Preset));
+        check(g.preset == config::GraphicsPreset::High &&
+              config::matchesLevel(g, config::QualityLevel::High),
+              "за ним Medium и High");
+        tap(row((u32)ui::GfxRow::Preset));
+        check(g.preset == config::GraphicsPreset::Auto, "и снова Auto");
+
+        // Личное — FOV, частота, яркость — набор своим не делает.
+        g.preset = config::GraphicsPreset::High;
+        config::applyPreset(g);
+        tap(row((u32)ui::GfxRow::FrameRate));
+        check(g.preset == config::GraphicsPreset::High,
+              "частота кадров пресет не сбивает");
     }
 
     // ---- 6. Язык переключается по кругу ----
@@ -12876,7 +13524,7 @@ void testSettingsButtonsWork() {
     {
         config::settings().invertX      = true;
         config::settings().showFps      = false;
-        config::settings().viewDistance = 12;
+        config::settings().graphics.viewDistance = 12;
         const int seen = changes;
         const ui::SettingsLayout L = sys.settingsLayout();
         tap(L.resetAll);
@@ -12884,10 +13532,11 @@ void testSettingsButtonsWork() {
         check(sys.confirm.active && config::settings().invertX,
               "сброс спрашивает, прежде чем сбросить");
         tap(sys.layout().confirmButton(1));
-        const config::Settings def{};
+        config::Settings def{};
+        config::applyPreset(def.graphics);   // сброс ставит Auto со своим уровнем
         check(config::settings().invertX == def.invertX &&
               config::settings().showFps == def.showFps &&
-              config::settings().viewDistance == def.viewDistance,
+              config::settings().graphics.viewDistance == def.graphics.viewDistance,
               "кнопка сброса возвращает настройки по умолчанию");
         check(changes > seen, "и игра об этом узнаёт");
     }
@@ -31783,6 +32432,10 @@ int main() {
     testFrameGpuBreakdown();
     testFrameRateIsMeasuredByWallClock();
     testFrameRateLimitSetting();
+    testGraphicsSettingsModel();
+    testFrameBudgetControllers();
+    testShadowCascades();
+    testGraphicsSettingsEffects();
     testResumeLeavesNoGhosts();
     testClipboardLogTrimming();
     testWaterSortedByWaterCenter();

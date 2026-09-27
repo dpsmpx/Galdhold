@@ -4,6 +4,7 @@
  */
 #pragma once
 #include "../core/types.h"
+#include "vk_scene_target.h"
 #include <vulkan/vulkan.h>
 #include <android/native_window.h>
 #include <functional>
@@ -23,7 +24,13 @@ namespace vk {
 /// finalColorLayout — единственное, чем два случая отличаются: игра
 /// отдаёт изображение показу, проверка — копированию.
 bool createVoxelRenderPass(VkDevice dev, VkFormat color, VkFormat depth,
-                           VkImageLayout finalColorLayout, VkRenderPass* out);
+                           VkImageLayout finalColorLayout, VkRenderPass* out,
+                           bool clearColor = true);
+
+/// Проход кадра экрана для сведения сцены и интерфейса: те же вложения,
+/// что у createVoxelRenderPass (конвейеры, собранные под него, годятся
+/// и сюда), но цвет не очищается — сведение закрашивает весь кадр.
+bool createFinalRenderPass(VkDevice dev, VkFormat color, VkFormat depth, VkRenderPass* out);
 
 class Context {
 public:
@@ -31,8 +38,41 @@ public:
     void shutdown();
     void onResize(ANativeWindow* window);
 
+    /// Кадр: ожидание слота, захват картинки, начало записи команд.
+    /// Прохода рендера beginFrame НЕ открывает: до сцены в кадре бывает
+    /// проход теней, а после — сведение на экран. Проходы открывает
+    /// render::RenderSystem (beginScenePass / beginFinalPass).
     bool beginFrame();
     void endFrame();
+
+    /// Проход сцены: в промежуточную картинку, если она включена
+    /// (configureScene), иначе — прямо в кадр экрана, как раньше.
+    void beginScenePass();
+    /// Проход кадра экрана после промежуточной картинки: сведение сцены
+    /// и интерфейс в родном разрешении. Без промежуточной картинки не
+    /// нужен: интерфейс рисуется в том же проходе, что и сцена.
+    void beginFinalPass();
+    void endPass();
+    bool passOpen() const { return passOpen_; }
+
+    /// Промежуточная картинка сцены (vk/vk_scene_target.h). offscreen =
+    /// false — картинки нет, сцена идёт прямо в кадр экрана. true —
+    /// поменялось число отсчётов MSAA: конвейеры сцены надо пересобрать
+    /// под sceneRenderPass(). Ждёт простоя GPU, если что-то меняет.
+    bool configureScene(bool offscreen, u32 samples, u32 maxScalePct);
+    /// Масштаб кадра сцены, %, не выше maxScalePct: картинка не
+    /// пересоздаётся, рисуется её часть (динамическое разрешение).
+    void setSceneScale(u32 pct);
+    u32  sceneScale() const { return sceneScale_; }
+    bool sceneOffscreen() const { return scene_.valid(); }
+    const SceneTarget& scene() const { return scene_; }
+    /// Проход, под который собираются конвейеры сцены.
+    VkRenderPass sceneRenderPass() const { return scene_.valid() ? scene_.renderPass() : renderPass_; }
+    u32  sceneSamples() const { return scene_.valid() ? scene_.samples() : 1u; }
+    /// Сколько точек рисует сцена в этом кадре.
+    VkExtent2D sceneExtent() const {
+        return scene_.valid() ? scene_.extentFor(sceneScale_) : swapExtent_;
+    }
 
     /// ---- Accessors ----
     VkDevice         device()        const { return device_; }
@@ -56,17 +96,23 @@ public:
     /// этом было некому.
     ///
     /// Поэтому зовёт её КАЖДЫЙ проход, и определение одно на всех.
+    ///
+    /// «Весь кадр» — это область ОТКРЫТОГО прохода: в проходе сцены с
+    /// пониженным разрешением это её часть картинки, в проходе экрана —
+    /// весь экран.
     void setFullViewport(VkCommandBuffer cmd) const {
         VkViewport vp{};
         vp.x = 0.f; vp.y = 0.f;
-        vp.width  = (f32)swapExtent_.width;
-        vp.height = (f32)swapExtent_.height;
+        vp.width  = (f32)passExtent_.width;
+        vp.height = (f32)passExtent_.height;
         vp.minDepth = 0.f; vp.maxDepth = 1.f;
         vkCmdSetViewport(cmd, 0, 1, &vp);
 
-        VkRect2D sc{}; sc.extent = swapExtent_;
+        VkRect2D sc{}; sc.extent = passExtent_;
         vkCmdSetScissor(cmd, 0, 1, &sc);
     }
+    /// Область открытого прохода.
+    VkExtent2D passExtent() const { return passExtent_; }
     VkFormat         colorFormat()   const { return swapFormat_; }
     VkFormat         depthFormat()   const { return depthFormat_; }
     VkQueue          gfxQueue()      const { return gfxQueue_; }
@@ -263,7 +309,19 @@ private:
     VkImageView    depthView_  = VK_NULL_HANDLE;
 
     VkRenderPass               renderPass_ = VK_NULL_HANDLE;
+    /// Совместим с renderPass_ (те же вложения), но цвет не очищает:
+    /// проход после промежуточной картинки.
+    VkRenderPass               finalPass_ = VK_NULL_HANDLE;
     std::vector<VkFramebuffer> framebuffers_;
+
+    SceneTarget                scene_;
+    bool                       sceneWanted_ = false;
+    u32                        sceneSamplesWanted_ = 1;
+    u32                        sceneMaxScale_ = 100;
+    u32                        sceneScale_ = 100;
+    bool                       passOpen_ = false;
+    VkExtent2D                 passExtent_{};
+    bool                       rebuildScene();
 
     VkCommandPool                cmdPool_ = VK_NULL_HANDLE;
     std::vector<VkCommandBuffer> cmdBuffers_;

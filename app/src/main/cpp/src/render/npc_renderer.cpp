@@ -81,6 +81,7 @@ void NpcRenderer::rebuild(ecs::Registry& reg, f32 timeSec, bool showPlayer) {
         auto* vel  = reg.get<ecs::Velocity>(e);
         auto* hp   = reg.get<ecs::Health>(e);
         if (!ai || !tf || !tag || !vel || !hp) continue;
+        if (range_.culls(tf->position)) continue;
 
         const npc::NpcDef& def = npc::npcRegistry().get(tag->id);
         if (tag->id == npc::NPC_NONE) continue;

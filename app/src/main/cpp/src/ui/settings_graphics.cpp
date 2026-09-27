@@ -1,0 +1,269 @@
+/**
+ * @file settings_graphics.cpp
+ * @brief Интерфейс: вкладка «Графика» — группы настроек и их раскладка.
+ *
+ * Отдельно от ui_system.cpp: у вкладки своя раскладка (группы с
+ * заголовками, колонки по группам), и в общем файле она терялась бы
+ * среди ввода и звука.
+ */
+#include "ui_system.h"
+#include "slider.h"
+#include "../config/settings.h"
+#include "../config/localization.h"
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+namespace ui {
+
+namespace cfg = config;
+using cfg::StrKey;
+using cfg::T;
+
+namespace {
+
+struct GfxGroup { StrKey title; GfxRow first, last; };
+
+/// Группы в порядке чтения. Первая — то, что меняют чаще всего.
+constexpr GfxGroup GROUPS[] = {
+    { StrKey::Gfx_GroupGeneral,  GfxRow::Preset,       GfxRow::DynamicRes },
+    { StrKey::Gfx_GroupWorld,    GfxRow::Vegetation,   GfxRow::Particles },
+    { StrKey::Gfx_GroupLighting, GfxRow::Ao,           GfxRow::Shadows },
+    { StrKey::Gfx_GroupImage,    GfxRow::AntiAliasing, GfxRow::ObjectDetail },
+};
+constexpr u32 GROUP_COUNT = sizeof(GROUPS) / sizeof(GROUPS[0]);
+static_assert(GROUP_COUNT == GFX_GROUPS, "группы и место под их заголовки — одно число");
+
+u32 groupRows(const GfxGroup& g) { return (u32)g.last - (u32)g.first + 1u; }
+
+} // namespace
+
+u32 graphicsGroupCount() { return GROUP_COUNT; }
+
+GraphicsTabLayout UiSystem::graphicsTabLayout() const {
+    const SettingsLayout L = settingsLayout();
+    GraphicsTabLayout G;
+    G.headerH = std::round(L.rowH * 0.55f);
+    const f32 innerW = L.panel.w - L.pad * 2.f;
+    const u32 cols = std::max(1u, (u32)((innerW + L.colGap + 0.5f) / (L.colW + L.colGap)));
+
+    auto groupH = [&](u32 g) {
+        return G.headerH + L.rowGap + (f32)groupRows(GROUPS[g]) * (L.rowH + L.rowGap);
+    };
+    // Группы — подряд по колонкам, не разрываясь: делим список на
+    // cols отрезков так, чтобы самая высокая колонка была ниже всех
+    // прочих вариантов. Групп четыре — перебор дешевле любой хитрости.
+    u32 bestSplit[GROUP_COUNT] = {};   // номер колонки каждой группы
+    f32 bestH = 1e30f;
+    const u32 useCols = std::min(cols, GROUP_COUNT);
+    u32 split[GROUP_COUNT] = {};
+    // Разбиение — неубывающая последовательность номеров колонок с
+    // шагом не больше 1, от 0 и до useCols - 1.
+    auto search = [&](auto&& self, u32 g, u32 col) -> void {
+        if (g == GROUP_COUNT) {
+            if (col + 1 != useCols) return;
+            f32 h[GROUP_COUNT] = {};
+            f32 worst = 0.f;
+            for (u32 k = 0; k < GROUP_COUNT; ++k) {
+                h[split[k]] += groupH(k);
+                worst = std::max(worst, h[split[k]]);
+            }
+            if (worst < bestH - 0.01f) {
+                bestH = worst;
+                std::copy(split, split + GROUP_COUNT, bestSplit);
+            }
+            return;
+        }
+        split[g] = col;
+        self(self, g + 1, col);
+        if (g > 0 && col + 1 < useCols) {
+            split[g] = col + 1;
+            self(self, g + 1, col + 1);
+        }
+    };
+    search(search, 0, 0);
+
+    f32 colY[GROUP_COUNT] = {};
+    const f32 top = L.panel.y + L.pad - L.scroll;
+    for (u32 g = 0; g < GROUP_COUNT; ++g) {
+        const u32 c = bestSplit[g];
+        const f32 x = L.panel.x + L.pad + (f32)c * (L.colW + L.colGap);
+        f32 y = top + colY[c];
+        G.headers[g] = { x, y, L.colW, G.headerH };
+        y += G.headerH + L.rowGap;
+        for (u32 r = (u32)GROUPS[g].first; r <= (u32)GROUPS[g].last; ++r) {
+            G.rows[r] = { x, y, L.colW, L.rowH };
+            y += L.rowH + L.rowGap;
+        }
+        colY[c] = y - top;
+        G.contentH = std::max(G.contentH, colY[c] - L.rowGap);
+    }
+    G.view = L.view;
+    return G;
+}
+
+Rect UiSystem::graphicsRowRect(u32 row) const {
+    const GraphicsTabLayout G = graphicsTabLayout();
+    return row < (u32)GfxRow::Count ? G.rows[row] : Rect{};
+}
+
+void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
+    auto& g = cfg::settings().graphics;
+    const GraphicsTabLayout G = graphicsTabLayout();
+    const SettingsLayout L = settingsLayout();
+    auto shown = [&L](const Rect& r) { return L.shown(r); };
+
+    // Заголовки групп — мелким вторичным текстом: они делят список, а
+    // не спорят с ним за внимание.
+    for (u32 i = 0; i < GROUP_COUNT; ++i) {
+        const Rect& r = G.headers[i];
+        if (!shown(r)) continue;
+        const char* t = T(GROUPS[i].title);
+        const f32 s = ui_.fitScale(t, r.w, theme::TEXT_LABEL);
+        ui_.text(t, r.x, r.y + (r.h - ui_.textHeight(s)) * 0.5f, s, theme::TextSecondary);
+        const f32 lineY = std::round(r.y + r.h - layout_.dp(theme::STROKE_DP));
+        ui_.rect(r.x, lineY, r.w, std::max(1.f, std::round(layout_.dp(theme::STROKE_DP))),
+                 theme::Stroke);
+    }
+
+    // Параметр пресета поменяли руками — набор становится своим.
+    auto custom = [this]() {
+        cfg::markCustom(cfg::settings().graphics);
+        notifySettingsChanged();
+    };
+    auto personal = [this]() { notifySettingsChanged(); };
+
+    // Выбор из списка: тап — следующее значение по кругу.
+    auto cycle = [&](GfxRow row, StrKey label, const char* const* names, u32 count,
+                     u32 cur, auto&& apply) {
+        const Rect r = G.rows[(u32)row];
+        if (!shown(r)) return;
+        const int idx = ui_.pushInteractiveRect(r, [apply, cur, count]() {
+            apply((cur + 1) % count);
+        });
+        cycleWidget(ui_, r, idx, T(label), names, count, &cur);
+    };
+    auto slider = [&](GfxRow row, StrKey label, f32 value, f32 lo, f32 hi, f32 step,
+                      auto&& apply) {
+        const Rect r = G.rows[(u32)row];
+        if (!shown(r)) return;
+        sliderRows.push_back(r);
+        f32 v = value;
+        sliderWidget(ui_, r, &v, lo, hi, T(label), step,
+                     [apply](float nv) { apply(nv); });
+    };
+
+    const char* offLowMedHigh[4] = { T(StrKey::Gfx_Off), T(StrKey::Gfx_Low),
+                                     T(StrKey::Gfx_Medium), T(StrKey::Gfx_High) };
+    const char* lowMedHigh[3] = { T(StrKey::Gfx_Low), T(StrKey::Gfx_Medium),
+                                  T(StrKey::Gfx_High) };
+    const char* offLowHigh[3] = { T(StrKey::Gfx_Off), T(StrKey::Gfx_Low),
+                                  T(StrKey::Gfx_High) };
+
+    // ---- Основное ----
+    {
+        // Custom в круг не входит: его не выбирают, в него попадают,
+        // поменяв параметр руками. Показывается он пятым значением.
+        const char* names[5] = { T(StrKey::Gfx_Auto), T(StrKey::Gfx_Low),
+                                 T(StrKey::Gfx_Medium), T(StrKey::Gfx_High),
+                                 T(StrKey::Gfx_Custom) };
+        const Rect r = G.rows[(u32)GfxRow::Preset];
+        if (shown(r)) {
+            const u32 cur = (u32)g.preset;
+            const int idx = ui_.pushInteractiveRect(r, [this, cur]() {
+                auto& gg = cfg::settings().graphics;
+                const u32 next = cur >= (u32)cfg::GraphicsPreset::High ? 0u : cur + 1u;
+                gg.preset = (cfg::GraphicsPreset)next;
+                cfg::applyPreset(gg);
+                notifySettingsChanged();
+            });
+            cycleWidget(ui_, r, idx, T(StrKey::Gfx_Preset), names, 5, &cur);
+        }
+    }
+    slider(GfxRow::Fov, StrKey::Gfx_Fov, g.fov, cfg::FOV_MIN, cfg::FOV_MAX, 1.f,
+           [personal](float v) { cfg::settings().graphics.fov = std::round(v); personal(); });
+    slider(GfxRow::RenderScale, StrKey::Gfx_RenderScale, (f32)g.renderScale,
+           (f32)cfg::RENDER_SCALE_MIN, (f32)cfg::RENDER_SCALE_MAX, (f32)cfg::RENDER_SCALE_STEP,
+           [custom](float v) {
+               auto& gg = cfg::settings().graphics;
+               const i32 nv = (i32)std::lround(v);
+               if (nv == gg.renderScale) return;
+               gg.renderScale = nv;
+               custom();
+           });
+    slider(GfxRow::ViewDistance, StrKey::Settings_ViewDistance, (f32)g.viewDistance,
+           (f32)cfg::VIEW_DISTANCE_MIN, (f32)cfg::VIEW_DISTANCE_MAX, 1.f,
+           [custom](float v) {
+               auto& gg = cfg::settings().graphics;
+               const i32 nv = (i32)std::lround(v);
+               if (nv == gg.viewDistance) return;
+               gg.viewDistance = nv;
+               custom();
+           });
+    {
+        const char* names[(u32)cfg::FrameRate::Count] = {
+            T(StrKey::Gfx_Auto), "30", "40", "45", "60", "90", "120", T(StrKey::Gfx_Unlimited) };
+        cycle(GfxRow::FrameRate, StrKey::Gfx_FrameRate, names, (u32)cfg::FrameRate::Count,
+              (u32)g.frameRate, [personal](u32 v) {
+                  cfg::settings().graphics.frameRate = (cfg::FrameRate)v; personal(); });
+    }
+    // Яркость — в процентах: «105» понятнее, чем «1.05».
+    slider(GfxRow::Brightness, StrKey::Gfx_Brightness, std::round(g.brightness * 100.f),
+           cfg::BRIGHTNESS_MIN * 100.f, cfg::BRIGHTNESS_MAX * 100.f, cfg::BRIGHTNESS_STEP * 100.f,
+           [personal](float v) { cfg::settings().graphics.brightness = v / 100.f; personal(); });
+    {
+        const char* names[3] = { T(StrKey::Gfx_Off), T(StrKey::Gfx_Balanced),
+                                 T(StrKey::Gfx_Performance) };
+        cycle(GfxRow::DynamicRes, StrKey::Gfx_DynamicRes, names, 3, (u32)g.dynamicRes,
+              [personal](u32 v) {
+                  cfg::settings().graphics.dynamicRes = (cfg::DynamicResolution)v; personal(); });
+    }
+
+    // ---- Мир ----
+    cycle(GfxRow::Vegetation, StrKey::Gfx_Vegetation, offLowMedHigh, 4, (u32)g.vegetation,
+          [custom](u32 v) { cfg::settings().graphics.vegetation = (cfg::VegetationQuality)v; custom(); });
+    {
+        const Rect r = G.rows[(u32)GfxRow::VegetationAnim];
+        if (shown(r)) {
+            const int idx = ui_.pushInteractiveRect(r, [custom]() {
+                auto& gg = cfg::settings().graphics;
+                gg.vegetationAnim = !gg.vegetationAnim;
+                custom();
+            });
+            toggleWidget(ui_, r, idx, &g.vegetationAnim, T(StrKey::Gfx_VegetationAnim));
+        }
+    }
+    cycle(GfxRow::Water, StrKey::Gfx_Water, lowMedHigh, 3, (u32)g.water,
+          [custom](u32 v) { cfg::settings().graphics.water = (cfg::WaterQuality)v; custom(); });
+    cycle(GfxRow::Sky, StrKey::Gfx_Sky, lowMedHigh, 3, (u32)g.sky,
+          [custom](u32 v) { cfg::settings().graphics.sky = (cfg::SkyQuality)v; custom(); });
+    cycle(GfxRow::Particles, StrKey::Gfx_Particles, offLowMedHigh, 4, (u32)g.particles,
+          [custom](u32 v) { cfg::settings().graphics.particles = (cfg::ParticleQuality)v; custom(); });
+
+    // ---- Свет и тени ----
+    cycle(GfxRow::Ao, StrKey::Gfx_Ao, offLowHigh, 3, (u32)g.ao,
+          [custom](u32 v) { cfg::settings().graphics.ao = (cfg::AoQuality)v; custom(); });
+    cycle(GfxRow::Lights, StrKey::Gfx_Lights, offLowHigh, 3, (u32)g.lights,
+          [custom](u32 v) { cfg::settings().graphics.lights = (cfg::LightQuality)v; custom(); });
+    cycle(GfxRow::Shadows, StrKey::Gfx_Shadows, offLowMedHigh, 4, (u32)g.shadows,
+          [custom](u32 v) { cfg::settings().graphics.shadows = (cfg::ShadowQuality)v; custom(); });
+
+    // ---- Изображение и объекты ----
+    {
+        const char* names[4] = { T(StrKey::Gfx_Off), "FXAA", "MSAA 2x", "MSAA 4x" };
+        cycle(GfxRow::AntiAliasing, StrKey::Gfx_AntiAliasing, names, 4, (u32)g.antiAliasing,
+              [custom](u32 v) { cfg::settings().graphics.antiAliasing = (cfg::AntiAliasing)v; custom(); });
+    }
+    {
+        const char* names[3] = { T(StrKey::Gfx_Short), T(StrKey::Gfx_Normal), T(StrKey::Gfx_Long) };
+        cycle(GfxRow::EntityDistance, StrKey::Gfx_EntityDistance, names, 3, (u32)g.entityDistance,
+              [custom](u32 v) { cfg::settings().graphics.entityDistance = (cfg::EntityDistance)v; custom(); });
+    }
+    {
+        const char* names[2] = { T(StrKey::Gfx_Low), T(StrKey::Gfx_High) };
+        cycle(GfxRow::ObjectDetail, StrKey::Gfx_ObjectDetail, names, 2, (u32)g.objectDetail,
+              [custom](u32 v) { cfg::settings().graphics.objectDetail = (cfg::ObjectDetail)v; custom(); });
+    }
+}
+
+} // namespace ui

@@ -21,6 +21,10 @@ public:
 
     /// Привязать ресурсы к конкретному сету кадра.
     void bindUbo(u32 frame, VkBuffer ubo, u64 size);
+    /// Карта теней солнца (binding 1, render/shadow_map.h). Шейдеры
+    /// сцены объявляют её всегда, поэтому писать её обязан каждый
+    /// владелец набора — хотя бы заглушкой в одну точку.
+    void bindShadow(u32 frame, VkImageView view, VkSampler sampler);
 
 private:
     VkDevice             dev_ = VK_NULL_HANDLE;

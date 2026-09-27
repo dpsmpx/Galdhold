@@ -16,11 +16,13 @@
 namespace vk {
 
 bool createVoxelRenderPass(VkDevice dev, VkFormat color_, VkFormat depth_,
-                           VkImageLayout finalColorLayout, VkRenderPass* out) {
+                           VkImageLayout finalColorLayout, VkRenderPass* out,
+                           bool clearColor) {
     VkAttachmentDescription color{};
     color.format         = color_;
     color.samples        = VK_SAMPLE_COUNT_1_BIT;
-    color.loadOp         = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    color.loadOp         = clearColor ? VK_ATTACHMENT_LOAD_OP_CLEAR
+                                      : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
     color.storeOp        = VK_ATTACHMENT_STORE_OP_STORE;
     color.stencilLoadOp  = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
     color.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
@@ -98,6 +100,10 @@ bool createVoxelRenderPass(VkDevice dev, VkFormat color_, VkFormat depth_,
 
     VKCHECK(vkCreateRenderPass(dev, &ci, nullptr, out));
     return true;
+}
+
+bool createFinalRenderPass(VkDevice dev, VkFormat color, VkFormat depth, VkRenderPass* out) {
+    return createVoxelRenderPass(dev, color, depth, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, out, false);
 }
 
 } // namespace vk

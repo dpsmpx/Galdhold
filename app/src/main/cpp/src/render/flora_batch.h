@@ -17,6 +17,7 @@
 #pragma once
 #include "../core/types.h"
 #include "../world/flora_types.h"
+#include "../config/graphics.h"
 #include <glm/glm.hpp>
 #include <vector>
 
@@ -49,6 +50,30 @@ constexpr FloraRange FLORA_RANGES[(u32)world::FloraClass::Count] = {
     { 40.f, 18.f, 1e9f, 1e9f  },   // трава, цветы, камешки
 };
 
+/// Качество растительности и детализация объектов (config/graphics.h)
+/// — в числа для сборки кадра.
+///
+/// Растительность меняет, СКОЛЬКО растений рисуется: дальность и
+/// густоту подлеска и мелочи. Детализация — насколько подробна каждая
+/// модель: ступени детальности наступают ближе. Генерация мира не
+/// меняется ни тем, ни другим: те же записи в чанках, другое их
+/// прочтение.
+struct FloraQuality {
+    /// Множитель дальности по классам (деревья, подлесок, мелочь).
+    f32  range[(u32)world::FloraClass::Count]   = { 1.f, 1.f, 1.f };
+    /// Доля экземпляров по классам. Отбор стабилен — по месту растения,
+    /// а не по кадру: прорежённая трава не мерцает.
+    f32  density[(u32)world::FloraClass::Count] = { 1.f, 1.f, 1.f };
+    /// Множитель расстояний ступеней детальности (< 1 — грубее ближе).
+    f32  lodScale = 1.f;
+};
+
+/// Правило одно на игру и тесты. VegetationQuality::Off гасит подлесок
+/// и мелочь, но НЕ деревья: у дерева в сетке мира есть ствол из
+/// невидимых твёрдых блоков, и дерево без модели было бы невидимой
+/// стеной, в которую упирается игрок.
+FloraQuality floraQuality(config::VegetationQuality v, config::ObjectDetail d);
+
 /// Сборка кадра без видеокарты — отдельно, чтобы проверять.
 class FloraBatch {
 public:
@@ -58,7 +83,11 @@ public:
     /// леса, а не рабочая граница (обычный кадр — единицы тысяч).
     static constexpr u32 MAX_INSTANCES = 1u << 16;
 
-    void begin(const glm::vec3& camera);
+    void begin(const glm::vec3& camera, const FloraQuality& q = FloraQuality{});
+    /// Кадр для карты теней: только деревья и подлесок (мелочь тени,
+    /// видимой с высоты карты, не даёт), до range блоков от камеры, на
+    /// ступень грубее — карта теней мельче экрана.
+    void beginShadow(const glm::vec3& camera, f32 range, const FloraQuality& q = FloraQuality{});
     /// Снимок без перспективы (render/iso_snapshot.h): блок на картинке
     /// одного размера везде, и расстояние до камеры не значит ничего.
     /// Рисуется всё, что дали, без дальности и без «вырастания» у её
@@ -91,6 +120,9 @@ public:
 
 private:
     glm::vec3 camera_{0.f};
+    FloraQuality quality_{};
+    bool shadow_ = false;
+    f32  shadowRange_ = 0.f;
     bool ortho_ = false;
     f32  orthoPx_ = 0.f;
     struct Pending { u32 key; FloraGpuInstance inst; };

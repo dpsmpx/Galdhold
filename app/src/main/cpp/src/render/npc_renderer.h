@@ -51,6 +51,10 @@ public:
     }
     u32 markerMesh(entity::Marker m) const { return markerMesh_[(u32)m]; }
 
+    /// Модели — для пересборки конвейера под проход сцены (MSAA).
+    /// Дальность рисования (config::EntityDistance), до rebuild.
+    void setDrawRange(const DrawRange& r) { range_ = r; }
+    VoxelModelRenderer& modelRenderer() { return models_; }
 private:
     /// Игрок — такой же двуногий; своего конвейера ему не нужно.
     void appendPlayer(ecs::Registry& reg, f32 timeSec);
@@ -58,6 +62,7 @@ private:
     void appendHeld(ecs::Registry& reg, ecs::Entity e, const entity::Rig& rig,
                     const entity::Pose& pose, const glm::vec3& root, f32 yaw, f32 flash);
 
+    DrawRange          range_{};
     VoxelModelRenderer models_;
     CreatureModels     set_;
     std::vector<u32>   heldMesh_;

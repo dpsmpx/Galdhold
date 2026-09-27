@@ -45,6 +45,7 @@ void MobRenderer::rebuild(ecs::Registry& reg, f32 timeSec) {
         auto* vel  = reg.get<ecs::Velocity>(e);
         auto* hp   = reg.get<ecs::Health>(e);
         if (!ai || !tf || !tag || !vel || !hp) continue;
+        if (range_.culls(tf->position)) continue;
 
         const mobs::MobDef& def = mobs::mobRegistry().get(tag->id);
         if (tag->id == mobs::MOB_NONE) continue;

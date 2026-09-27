@@ -215,6 +215,32 @@ struct SettingsLayout {
 /// Сколько строк рисует вкладка.
 u32 settingsRowCount(SettingsTab tab);
 
+/// Строки вкладки «Графика» по порядку (ui/settings_graphics.cpp).
+enum class GfxRow : u8 {
+    // Основное
+    Preset = 0, Fov, RenderScale, ViewDistance, FrameRate, Brightness, DynamicRes,
+    // Мир
+    Vegetation, VegetationAnim, Water, Sky, Particles,
+    // Свет и тени
+    Ao, Lights, Shadows,
+    // Изображение и объекты
+    AntiAliasing, EntityDistance, ObjectDetail,
+    Count
+};
+constexpr u32 GFX_GROUPS = 4;
+u32 graphicsGroupCount();
+
+/// Раскладка вкладки «Графика»: строк больше, чем у любой другой, и
+/// они разбиты на группы с заголовками. Группа не рвётся между
+/// колонками; что не влезло по высоте — листается, как у всех вкладок.
+struct GraphicsTabLayout {
+    Rect headers[GFX_GROUPS];
+    Rect rows[(u32)GfxRow::Count];
+    f32  headerH  = 0.f;
+    f32  contentH = 0.f;   ///< самая высокая колонка
+    Rect view{0.f, 0.f, 0.f, 0.f};
+};
+
 /// Раскладка панели редактора кнопок: одна строка сверху по центру,
 /// на узком экране — две.
 struct ButtonLayoutUi {
@@ -498,6 +524,9 @@ public:
     ButtonLayoutUi buttonLayoutUi() const;
     /// Прямоугольник вкладки настроек.
     Rect settingsTabRect(u32 index) const;
+    /// Раскладка вкладки «Графика» и место одной её строки (GfxRow).
+    GraphicsTabLayout graphicsTabLayout() const;
+    Rect graphicsRowRect(u32 row) const;
     /// Ширина кнопки «сбросить всё».
     static constexpr f32 RESET_W_DP = 220.f;
     /// Колонка настроек не уже этого: подпись, дорожка и число.
@@ -978,6 +1007,7 @@ private:
     void drawTradeScreen(player::Player& player);
     void drawEnchantScreen(player::Player& player);
     void drawSettingsScreen(player::Player& player);
+    void drawGraphicsTab(std::vector<Rect>& sliderRows);
     /// Редактор раскладки: рамки кнопок, панель и подсказка.
     void drawButtonLayoutEditor();
     /// Всплывающее событие по центру: заголовок (может не быть) и

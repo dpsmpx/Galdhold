@@ -25,6 +25,11 @@
 #include "npc_renderer.h"
 #include "item_renderer.h"
 #include "flora_renderer.h"
+#include "shadow_map.h"
+#include "shadow_cascades.h"
+#include "composite.h"
+#include "frame_budget.h"
+#include "../config/graphics.h"
 #include "../ui/ui_system.h"
 #include <android/asset_manager.h>
 
@@ -100,6 +105,32 @@ public:
     u32 npcInstances()  const { return npcRenderer_.instanceCount(); }
     u32 itemInstances() const { return itemRenderer_.instanceCount(); }
     u32 floraInstances() const { return floraRenderer_.instanceCount(); }
+
+    /// ---- Настройки графики: что действует в этом кадре ----
+    ///
+    /// Для журнала и для проверок: сколько на самом деле стоит кадр
+    /// при выбранных настройках — внутреннее разрешение, число
+    /// отсчётов, каскады, сколько чанков и растений ушло в тени.
+    struct GraphicsState {
+        bool       offscreen = false;   ///< сцена в свою картинку
+        u32        samples = 1;         ///< MSAA
+        VkExtent2D sceneExtent{};       ///< сколько точек рисует сцена
+        VkExtent2D screenExtent{};      ///< кадр экрана (интерфейс)
+        u32        scalePct = 100;      ///< текущий масштаб (с динамическим)
+        u32        shadowCascades = 0;  ///< каскадов нарисовано в этом кадре
+        u32        shadowMapSize = 0;
+        u32        shadowChunks = 0;    ///< чанков во всех каскадах
+        u32        shadowFlora = 0;     ///< экземпляров растений в тенях
+        u32        lights = 0;          ///< источников в шейдере
+        bool       fxaa = false;
+        u32        pipelineRebuilds = 0;///< пересборок конвейеров сцены
+        u32        autoChanges = 0;     ///< смен уровня пресетом Auto
+    };
+    const GraphicsState& graphicsState() const { return gfx_; }
+
+    /// Пресет Auto сменил уровень в этом кадре: настройки поменялись
+    /// сами, и их надо сохранить (это делает main — он знает путь).
+    bool takeAutoChange() { const bool c = autoChanged_; autoChanged_ = false; return c; }
     u32 floraQuads() const { return floraRenderer_.quadCount(); }
 
 private:
@@ -124,6 +155,29 @@ private:
     LightField            lights_;
 
     ui::UiSystem*         ui_ = nullptr;
+
+    // ---- Графика ----
+    /// Настройки в кадр: цель сцены, пересборка конвейеров при смене
+    /// MSAA, карта теней, динамическое разрешение, пресет Auto.
+    void applyGraphics(vk::Context& ctx, f32 dt, bool busy);
+    void rebuildScenePipelines(vk::Context& ctx);
+    bool configureShadows(vk::Context& ctx, config::ShadowQuality q);
+    void renderShadows(vk::Context& ctx, VkDescriptorSet ds);
+
+    ShadowMap             shadowMap_;          ///< заглушка 1x1, когда теней нет
+    vk::GraphicsPipeline  shadowTerrainPipe_;
+    vk::GraphicsPipeline  shadowFloraPipe_;
+    ShadowSetup           shadowSetup_{};
+    config::ShadowQuality shadowQuality_ = config::ShadowQuality::Off;
+    bool                  shadowConfigured_ = false;
+    CompositePass         composite_;
+    VkImageView           compositeBound_ = VK_NULL_HANDLE;
+    DynamicResolution     dynRes_;
+    AutoQuality           auto_;
+    bool                  autoStarted_ = false;
+    bool                  autoChanged_ = false;
+    GraphicsState         gfx_{};
+    AAssetManager*        assets_ = nullptr;
 
     player::Player*       currentPlayer_ = nullptr;
     world::ChunkManager*  currentWorld_ = nullptr;

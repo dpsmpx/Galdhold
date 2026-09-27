@@ -2069,7 +2069,7 @@ u32 settingsRowCount(SettingsTab tab) {
         case SettingsTab::Audio:  return 3u;
         // Язык, автосейв, его интервал, журнал.
         case SettingsTab::Game:   return 5u;
-        case SettingsTab::Render: return 2u;
+        case SettingsTab::Render: return (u32)GfxRow::Count;
         default:                  return 0u;
     }
 }
@@ -2190,7 +2190,15 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
             StrKey::Settings_Sfx,          StrKey::Settings_Language,
             StrKey::Settings_Autosave,     StrKey::Settings_AutosaveInterval,
             StrKey::Settings_Logging,      StrKey::Settings_ViewDistance,
-            StrKey::Settings_UnlimitedFps,
+            StrKey::Gfx_Preset,            StrKey::Gfx_Fov,
+            StrKey::Gfx_RenderScale,       StrKey::Gfx_FrameRate,
+            StrKey::Gfx_Brightness,        StrKey::Gfx_DynamicRes,
+            StrKey::Gfx_Vegetation,        StrKey::Gfx_VegetationAnim,
+            StrKey::Gfx_Water,             StrKey::Gfx_Sky,
+            StrKey::Gfx_Particles,         StrKey::Gfx_Ao,
+            StrKey::Gfx_Lights,            StrKey::Gfx_Shadows,
+            StrKey::Gfx_AntiAliasing,      StrKey::Gfx_EntityDistance,
+            StrKey::Gfx_ObjectDetail,
         };
         const f32 labelW = L.colW - layout_.dp(theme::SPACE_M_DP) * 2.f;
         f32 ls = theme::TEXT_BODY;
@@ -2201,7 +2209,9 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
     // Не поместившееся по высоте листается пальцем — кроме касаний
     // ползунков: там палец тянет бегунок, а не список.
     settingsScroll.setContentHeight(
-        L.contentHeight(settingsRowCount(settingsTab)), L.view.h);
+        settingsTab == SettingsTab::Render ? graphicsTabLayout().contentH
+                                           : L.contentHeight(settingsRowCount(settingsTab)),
+        L.view.h);
     std::vector<Rect> sliderRows;
 
     // Строка видна — рисуется; нет — пропускается, но место за ней
@@ -2394,26 +2404,10 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
             break;
         }
 
-        case SettingsTab::Render: {
-            if (Rect r; nextRow(r)) {
-                f32 vd = (f32)s.viewDistance;
-                sliderRows.push_back(r);
-                sliderWidget(ui_, r, &vd, 4.f, 12.f,
-                             T(StrKey::Settings_ViewDistance), 1.f,
-                             [this](float v) {
-                                 cfg::settings().viewDistance = (i32)(v + 0.5f);
-                                 notifySettingsChanged();
-                             });
-            }
-            if (Rect r; nextRow(r)) {
-                int idx = ui_.pushInteractiveRect(r, [this]() {
-                    cfg::settings().unlimitedFps = !cfg::settings().unlimitedFps; notifySettingsChanged();
-                });
-                toggleWidget(ui_, r, idx, &s.unlimitedFps,
-                             T(StrKey::Settings_UnlimitedFps));
-            }
+        case SettingsTab::Render:
+            // Своя раскладка: группы с заголовками, см. settings_graphics.cpp.
+            drawGraphicsTab(sliderRows);
             break;
-        }
 
         default: break;
     }
@@ -2426,6 +2420,9 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                [this]() {
         askConfirm(T(StrKey::Settings_ResetAll), T(StrKey::Reset), [this]() {
             cfg::Settings def{};
+            // Пресет по умолчанию — Auto, и он начинает со своего
+            // уровня, а не с полей по умолчанию.
+            cfg::applyPreset(def.graphics);
             cfg::settings() = def;
             cfg::L().setLanguage(cfg::settings().language);
             // Через общий путь: он пересобирает раскладку. Сброс звал

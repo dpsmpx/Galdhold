@@ -74,6 +74,7 @@ add_library(native-lib SHARED
     # Ядро: планировщик задач, память, журнал падений
     src/core/clipboard.cpp
     src/core/crashlog.cpp
+    src/core/frame_pacer.cpp
     src/core/file_picker.cpp
     src/core/job_system.cpp
     src/core/shared_dir.cpp
@@ -83,6 +84,7 @@ add_library(native-lib SHARED
     src/config/content_ru.cpp
     src/config/playtime.cpp
     src/config/settings.cpp
+    src/config/graphics.cpp
 
     # Сенсорный ввод
     src/input/touch.cpp
@@ -91,6 +93,7 @@ add_library(native-lib SHARED
     src/vk/vk_buffer.cpp
     src/vk/vk_context.cpp
     src/vk/vk_renderpass.cpp
+    src/vk/vk_scene_target.cpp
     src/vk/vk_descriptors.cpp
     src/vk/vk_pipeline.cpp
     src/vk/vk_shader.cpp
@@ -141,6 +144,10 @@ add_library(native-lib SHARED
     src/render/mob_renderer.cpp
     src/render/cube_mesh.cpp
     src/render/precip_instances.cpp
+    src/render/frame_budget.cpp
+    src/render/shadow_cascades.cpp
+    src/render/shadow_map.cpp
+    src/render/composite.cpp
     src/render/npc_renderer.cpp
     src/render/projectile_renderer.cpp
     src/render/render_system.cpp
@@ -168,6 +175,7 @@ add_library(native-lib SHARED
     src/ui/ui_context.cpp
     src/ui/ui_renderer.cpp
     src/ui/ui_system.cpp
+    src/ui/settings_graphics.cpp
 
     # Мобы
     src/mobs/mob_ai.cpp

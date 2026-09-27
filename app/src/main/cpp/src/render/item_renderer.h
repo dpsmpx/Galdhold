@@ -56,11 +56,16 @@ public:
     /// Номер меша площадки батута: сразу за моделями предметов.
     static constexpr u32 PAD_MODEL = items::ITEM_COUNT;
 
+    /// Модели — для пересборки конвейера под проход сцены (MSAA).
+    /// Дальность рисования (config::EntityDistance), до rebuild.
+    void setDrawRange(const DrawRange& r) { range_ = r; }
+    VoxelModelRenderer& modelRenderer() { return models_; }
 private:
     /// Выпавшие предметы: у каждого своя воксельная модель, номер
     /// модели — номер предмета. Площадка батута — тоже модель, того
     /// же вокселя: коробкой она была последней нарисованной коробкой
     /// среди предметов.
+    DrawRange          range_{};
     VoxelModelRenderer models_;
     std::vector<f32>   modelHeight_;
 };

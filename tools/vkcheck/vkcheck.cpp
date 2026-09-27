@@ -26,6 +26,12 @@
 #include "render/flora_renderer.h"
 #include "render/creature_models.h"
 #include "render/precip_instances.h"
+#include "render/shadow_map.h"
+#include "render/shadow_cascades.h"
+#include "render/composite.h"
+#include "render/graphics_ubo.h"
+#include "vk/vk_scene_target.h"
+#include "config/graphics.h"
 #include "entity/showcase.h"
 #include "entity/locomotion.h"
 #include "items/item_def.h"
@@ -202,6 +208,10 @@ int main(int argc, char** argv) {
     // стояли до исправления (до неба): проверка обязана видеть разницу.
     const char* precip = "";
     bool  precipBeforeSky = false;
+    // Режимы графики — тем же кодом, что в игре (config/graphics.h).
+    // По умолчанию — как игра рисовала до раздела «Графика»: прежние
+    // кадры повторяются байт в байт.
+    config::GraphicsSettings gfx;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto next = [&]() -> const char* { return (i + 1 < argc) ? argv[++i] : "0"; };
@@ -245,6 +255,31 @@ int main(int argc, char** argv) {
         }
         else if (a == "--showcase-first") showFirst = atoi(next());
         else if (a == "--precip") precip = next();
+        else if (a == "--shadows") {
+            const char* v = next();
+            if (!config::fromKey(v, gfx.shadows)) { std::printf("vkcheck: тени %s?\n", v); return 2; }
+        }
+        else if (a == "--msaa") {
+            const int m = atoi(next());
+            gfx.antiAliasing = m >= 4 ? config::AntiAliasing::Msaa4
+                             : m >= 2 ? config::AntiAliasing::Msaa2 : config::AntiAliasing::Off;
+        }
+        else if (a == "--fxaa") { if (atoi(next())) gfx.antiAliasing = config::AntiAliasing::Fxaa; }
+        else if (a == "--scale") gfx.renderScale = atoi(next());
+        else if (a == "--sky-quality") {
+            const char* v = next();
+            if (!config::fromKey(v, gfx.sky)) { std::printf("vkcheck: небо %s?\n", v); return 2; }
+        }
+        else if (a == "--water-quality") {
+            const char* v = next();
+            if (!config::fromKey(v, gfx.water)) { std::printf("vkcheck: вода %s?\n", v); return 2; }
+        }
+        else if (a == "--ao") {
+            const char* v = next();
+            if (!config::fromKey(v, gfx.ao)) { std::printf("vkcheck: углы %s?\n", v); return 2; }
+        }
+        else if (a == "--brightness") gfx.brightness = (float)atof(next());
+        else if (a == "--fov") gfx.fov = (float)atof(next());
         else if (a == "--precip-before-sky") precipBeforeSky = true;
         else if (a == "--scene") {
             const std::string v = next();
@@ -253,6 +288,8 @@ int main(int argc, char** argv) {
         }
         else { std::printf("vkcheck: неизвестный ключ %s\n", a.c_str()); return 2; }
     }
+
+    gfx.clamp();
 
     // ---- инстанс со слоем проверки ----
     const char* layers[] = { "VK_LAYER_KHRONOS_validation" };
@@ -386,9 +423,64 @@ int main(int argc, char** argv) {
     if (!ubo.create(dev, phys, sizeof(render::CameraUbo), vk::BufferUsage::Uniform, true)) return 1;
     desc.bindUbo(0, ubo.handle(), sizeof(render::CameraUbo));
 
+    // ---- карта теней: та же, что в игре; без теней — заглушка ----
+    const u32 shadowLayers = config::shadowCascades(gfx.shadows);
+    const u32 shadowSize   = config::shadowMapSize(gfx.shadows);
+    render::ShadowMap shadowMap;
+    if (!shadowMap.create(dev, phys, shadowLayers ? shadowSize : 1u, shadowLayers ? shadowLayers : 1u)) {
+        std::printf("vkcheck: карта теней не создана\n");
+        return 1;
+    }
+    desc.bindShadow(0, shadowMap.arrayView(), shadowMap.sampler());
+    vk::GraphicsPipeline shadowTerrainPipe, shadowFloraPipe;
+    if (shadowLayers) {
+        if (!shadowTerrainPipe.create(dev, shaders, render::shadowTerrainDesc(
+                shadowMap.renderPass(), desc.layout(), shadowMap.format())) ||
+            !shadowFloraPipe.create(dev, shaders, render::shadowFloraDesc(
+                shadowMap.renderPass(), desc.layout(), shadowMap.format()))) {
+            std::printf("vkcheck: конвейеры теней\n");
+            return 1;
+        }
+    }
+
+    // ---- кадр сцены: своя картинка, как в игре, когда она нужна ----
+    //
+    // Внутреннее разрешение, MSAA и FXAA рисуют сцену в промежуточную
+    // картинку (vk::SceneTarget) и сводят её в кадр (render::CompositePass)
+    // — теми же классами, что и игра. Без них — прямо в кадр, как раньше.
+    const bool offscreen = config::needsSceneTarget(gfx);
+    vk::SceneTarget scene;
+    if (offscreen && !scene.create(dev, phys, COLOR, DEPTH, { (u32)W, (u32)H },
+                                   (u32)gfx.renderScale, config::msaaSamples(gfx.antiAliasing))) {
+        std::printf("vkcheck: ПРОВАЛ — картинка сцены не создана\n");
+        return 1;
+    }
+    const VkRenderPass sceneRp = offscreen ? scene.renderPass() : rp;
+    const u32 sceneSamples = offscreen ? scene.samples() : 1u;
+    const VkExtent2D sceneExt = offscreen ? scene.extentFor((u32)gfx.renderScale)
+                                          : VkExtent2D{ (u32)W, (u32)H };
+    render::CompositePass composite;
+    if (offscreen) {
+        if (!composite.init(dev, shaders, rp, DEPTH)) {
+            std::printf("vkcheck: ПРОВАЛ — сведение кадра не создано\n");
+            return 1;
+        }
+        composite.bindScene(scene.colorView(), scene.sampler());
+    }
+    std::printf("vkcheck: графика — сцена %ux%u (%d%%) на кадре %dx%d, %s, отсчётов %u, "
+                "FXAA %d, тени %s (каскадов %u, карта %u), небо %s, вода %s, углы %s, "
+                "яркость %.2f, угол %.0f\n",
+                sceneExt.width, sceneExt.height, gfx.renderScale, W, H,
+                offscreen ? "своя картинка" : "прямо в кадр", sceneSamples,
+                gfx.antiAliasing == config::AntiAliasing::Fxaa ? 1 : 0,
+                config::toKey(gfx.shadows), shadowLayers, shadowLayers ? shadowSize : 0u,
+                config::toKey(gfx.sky), config::toKey(gfx.water), config::toKey(gfx.ao),
+                (double)gfx.brightness, (double)gfx.fov);
+
     vk::GraphicsPipeline opaquePipe, blendPipe;
     {
-        vk::PipelineDesc d = render::voxelPipelineDesc(rp, desc.layout(), DEPTH);
+        vk::PipelineDesc d = render::voxelPipelineDesc(sceneRp, desc.layout(), DEPTH);
+        d.samples = sceneSamples;
         if (!std::strcmp(cull, "none"))  d.cullMode = VK_CULL_MODE_NONE;
         if (!std::strcmp(cull, "front")) d.cullMode = VK_CULL_MODE_FRONT_BIT;
         if (!std::strcmp(cull, "back"))  d.cullMode = VK_CULL_MODE_BACK_BIT;
@@ -408,7 +500,8 @@ int main(int argc, char** argv) {
     vk::GraphicsPipeline skyPipe;
     if (drawSky) {
         vk::PipelineDesc d{};
-        d.renderPass   = rp;
+        d.renderPass   = sceneRp;
+        d.samples      = sceneSamples;
         d.descLayout   = desc.layout();
         d.vertName     = "shaders/sky.vert.spv";
         d.fragName     = "shaders/sky.frag.spv";
@@ -640,8 +733,28 @@ int main(int argc, char** argv) {
                     (double)l.color.r, (double)l.color.g, (double)l.color.b);
     }
 
+    // Угол обзора и каскады теней — тем же расчётом, что в игре.
+    cam.setFov(gfx.fov);
+    render::ShadowSetup shadowSetup;
+    if (shadowLayers && cam.toUbo(world::SCENE_TIME_SEC).sunLight.w > 0.01f) {
+        render::ShadowView sv;
+        sv.eye      = cam.position();
+        sv.forward  = cam.forward();
+        sv.right    = glm::normalize(glm::cross(sv.forward, glm::vec3(0.f, 1.f, 0.f)));
+        sv.up       = glm::cross(sv.right, sv.forward);
+        sv.tanHalfV = std::tan(glm::radians(cam.fov()) * 0.5f);
+        sv.aspect   = (float)W / (float)H;
+        sv.nearZ    = cam.nearPlane();
+        shadowSetup = render::computeShadowCascades(sv, cam.sunDir(), shadowLayers,
+                                                    config::shadowDistance(gfx.shadows),
+                                                    shadowSize);
+    }
+
     render::CameraUbo u = cam.toUbo(world::SCENE_TIME_SEC);
-    u.screenSize = glm::vec4((float)W, (float)H, (float)shading, 0.f);
+    render::applyGraphicsUbo(u, gfx, shadowSetup, shadowLayers ? shadowSize : 0u);
+    // Небо считает луч по gl_FragCoord: размер — того, во что оно
+    // рисуется (при пониженном разрешении — часть картинки сцены).
+    u.screenSize = glm::vec4((float)sceneExt.width, (float)sceneExt.height, (float)shading, 0.f);
     ubo.write(&u, sizeof(u));
 
     // ---- растения: те же модели, та же сборка кадра, тот же шейдер ----
@@ -655,6 +768,8 @@ int main(int argc, char** argv) {
     struct FloraRange { u32 first = 0, count = 0; i32 vertexOffset = 0; };
     std::vector<FloraRange> floraRanges;
     render::FloraBatch floraBatch;
+    render::FloraBatch floraShadowBatch;
+    vk::Buffer floraShadowInst;
     if (drawFlora && !minimalScene) {
         const std::vector<render::VoxelMesh> fm = render::buildFloraMeshes();
         std::vector<render::VoxelModelVertex> fv;
@@ -673,7 +788,8 @@ int main(int argc, char** argv) {
         floraIb.write(fi.data(), fi.size() * sizeof(u32));
 
         vk::PipelineDesc d{};
-        d.renderPass   = rp;
+        d.renderPass   = sceneRp;
+        d.samples      = sceneSamples;
         d.descLayout   = desc.layout();
         d.vertName     = "shaders/flora.vert.spv";
         d.fragName     = "shaders/mob.frag.spv";
@@ -709,6 +825,28 @@ int main(int argc, char** argv) {
             if (!floraInst.create(dev, phys, fin.size() * sizeof(render::FloraGpuInstance),
                                   vk::BufferUsage::Vertex, true)) return 1;
             floraInst.write(fin.data(), fin.size() * sizeof(render::FloraGpuInstance));
+        }
+        // Деревья и подлесок в карту теней — той же сборкой, что в игре.
+        if (shadowSetup.count) {
+            floraShadowBatch.beginShadow(eye, shadowSetup.cascades[shadowSetup.count - 1].splitFar);
+            for (auto& c : chunks) {
+                standing.clear();
+                auto voxel = [&](i32 x, i32 y, i32 z) -> u16 {
+                    return (u32)y < (u32)world::CHUNK_SIZE_Y ? c->voxels[world::chunkIndex(x, y, z)]
+                                                             : world::AIR;
+                };
+                for (const auto& f : c->flora)
+                    if (world::floraStillStands(f, voxel)) standing.push_back(f);
+                floraShadowBatch.addChunk({ (float)c->coord.x * world::CHUNK_SIZE, 0.f,
+                                            (float)c->coord.z * world::CHUNK_SIZE }, standing);
+            }
+            floraShadowBatch.finish(&fq);
+            const auto& sin = floraShadowBatch.instances();
+            if (!sin.empty()) {
+                if (!floraShadowInst.create(dev, phys, sin.size() * sizeof(render::FloraGpuInstance),
+                                            vk::BufferUsage::Vertex, true)) return 1;
+                floraShadowInst.write(sin.data(), sin.size() * sizeof(render::FloraGpuInstance));
+            }
         }
         {
             // Разбор по ступеням и видам: куда уходят квады.
@@ -800,7 +938,8 @@ int main(int argc, char** argv) {
         creatureInst.write(sorted.data(), sorted.size() * sizeof(render::VoxelModelInstance));
 
         vk::PipelineDesc d{};
-        d.renderPass   = rp;
+        d.renderPass   = sceneRp;
+        d.samples      = sceneSamples;
         d.descLayout   = desc.layout();
         d.vertName     = "shaders/voxmodel.vert.spv";
         d.fragName     = "shaders/mob.frag.spv";
@@ -864,7 +1003,8 @@ int main(int argc, char** argv) {
         cubeVb.write(render::MOB_CUBE_V, sizeof(render::MOB_CUBE_V));
         cubeIb.write(render::MOB_CUBE_I, sizeof(render::MOB_CUBE_I));
         if (!inst.empty()) glowInst.write(inst.data(), inst.size() * sizeof(render::MobInstance));
-        const vk::PipelineDesc d = render::glowPipelineDesc(rp, desc.layout(), DEPTH);
+        vk::PipelineDesc d = render::glowPipelineDesc(sceneRp, desc.layout(), DEPTH);
+        d.samples = sceneSamples;
         if (!glowPipe.create(dev, shaders, d)) { std::printf("vkcheck: конвейер свечения\n"); return 1; }
         std::printf("vkcheck: осадки — %s, капель %zu, инстансов %u, рисуются %s\n",
                     snow ? "снег" : "дождь", drops.size(), glowCount,
@@ -996,26 +1136,77 @@ int main(int argc, char** argv) {
     bi.flags = repeat > 1 ? 0u : (VkCommandBufferUsageFlags)VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     VKOK(vkBeginCommandBuffer(cmd, &bi));
 
+    // Карта теней: очистить «светом» и перевести в чтение — заглушка
+    // так и остаётся, настоящая дальше перерисовывается проходами.
+    shadowMap.recordInit(cmd);
+    u32 shadowChunkDraws = 0;
+    if (shadowSetup.count && shadowTerrainPipe.valid()) {
+        VkDescriptorSet sset = desc.set(0);
+        for (u32 ci = 0; ci < shadowSetup.count; ++ci) {
+            shadowMap.begin(cmd, ci);
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowTerrainPipe.handle());
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowTerrainPipe.layout(),
+                                    0, 1, &sset, 0, nullptr);
+            for (auto& m : meshes) {
+                if (!m.opaque) continue;
+                const render::ChunkPush push{ glm::vec4(m.origin, (float)ci) };
+                vkCmdPushConstants(cmd, shadowTerrainPipe.layout(), VK_SHADER_STAGE_VERTEX_BIT,
+                                   0, sizeof(push), &push);
+                VkBuffer vb = m.vb.handle(); VkDeviceSize off = 0;
+                vkCmdBindVertexBuffers(cmd, 0, 1, &vb, &off);
+                vkCmdBindIndexBuffer(cmd, m.ib.handle(), 0, VK_INDEX_TYPE_UINT32);
+                vkCmdDrawIndexed(cmd, m.opaque, 1, 0, 0, 0);
+                ++shadowChunkDraws;
+            }
+            if (shadowFloraPipe.valid() && floraShadowInst.handle()) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowFloraPipe.handle());
+                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowFloraPipe.layout(),
+                                        0, 1, &sset, 0, nullptr);
+                const glm::vec4 cpush((float)ci, 0.f, 0.f, 0.f);
+                vkCmdPushConstants(cmd, shadowFloraPipe.layout(), VK_SHADER_STAGE_VERTEX_BIT,
+                                   0, sizeof(cpush), &cpush);
+                VkBuffer vbs[2] = { floraVb.handle(), floraShadowInst.handle() };
+                VkDeviceSize offs[2] = { 0, 0 };
+                vkCmdBindVertexBuffers(cmd, 0, 2, vbs, offs);
+                vkCmdBindIndexBuffer(cmd, floraIb.handle(), 0, VK_INDEX_TYPE_UINT32);
+                for (const auto& dr : floraShadowBatch.draws()) {
+                    const FloraRange& r = floraRanges[dr.mesh];
+                    vkCmdDrawIndexed(cmd, r.count, dr.count, r.first, r.vertexOffset, dr.first);
+                }
+            }
+            shadowMap.end(cmd);
+        }
+    }
+    std::printf("vkcheck: проход теней — каскадов %u, чанков %u, растений %zu\n",
+                shadowSetup.count, shadowChunkDraws,
+                shadowSetup.count ? floraShadowBatch.instances().size() : (usize)0);
+
     // Небо шейдером здесь НЕ рисуется: инструмент про геометрию и свет
     // террейна, и лишний полноэкранный проход только мешал бы считать
     // пиксели. Фон — заливка цветом неба этого времени суток, чтобы
     // ночной снимок не выглядел дневным.
-    VkClearValue clears[2];
+    VkClearValue clears[3];
     clears[0].color = {{ 0.45f, 0.62f, 0.85f, 1.0f }};
     if (timeGiven) {
         const glm::vec3 sc = cam.skyColor();
         clears[0].color = {{ sc.x, sc.y, sc.z, 1.0f }};
     }
     clears[1].depthStencil = { 1.0f, 0 };
+    clears[2] = clears[0];
+    // Проход сцены: в свою картинку (своим размером и числом отсчётов)
+    // или прямо в кадр.
     VkRenderPassBeginInfo rbi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-    rbi.renderPass = rp; rbi.framebuffer = fb;
-    rbi.renderArea.extent = { (u32)W, (u32)H };
-    rbi.clearValueCount = 2; rbi.pClearValues = clears;
+    rbi.renderPass = sceneRp;
+    rbi.framebuffer = offscreen ? scene.framebuffer() : fb;
+    rbi.renderArea.extent = sceneExt;
+    rbi.clearValueCount = offscreen && sceneSamples > 1 ? 3u : 2u;
+    rbi.pClearValues = clears;
     vkCmdBeginRenderPass(cmd, &rbi, VK_SUBPASS_CONTENTS_INLINE);
 
-    VkViewport vp{}; vp.width = (float)W; vp.height = (float)H; vp.maxDepth = 1.f;
+    VkViewport vp{}; vp.width = (float)sceneExt.width; vp.height = (float)sceneExt.height;
+    vp.maxDepth = 1.f;
     vkCmdSetViewport(cmd, 0, 1, &vp);
-    VkRect2D sc{}; sc.extent = { (u32)W, (u32)H };
+    VkRect2D sc{}; sc.extent = sceneExt;
     vkCmdSetScissor(cmd, 0, 1, &sc);
 
     VkDescriptorSet set = desc.set(0);
@@ -1122,6 +1313,20 @@ int main(int argc, char** argv) {
     }
 
     vkCmdEndRenderPass(cmd);
+
+    // Своя картинка — в кадр: растянуть до его размера (и через FXAA).
+    if (offscreen) {
+        VkRenderPassBeginInfo fbi2{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+        fbi2.renderPass = rp;
+        fbi2.framebuffer = fb;
+        fbi2.renderArea.extent = { (u32)W, (u32)H };
+        fbi2.clearValueCount = 2;
+        fbi2.pClearValues = clears;
+        vkCmdBeginRenderPass(cmd, &fbi2, VK_SUBPASS_CONTENTS_INLINE);
+        composite.draw(cmd, { (u32)W, (u32)H }, sceneExt, scene.allocExtent(),
+                       gfx.antiAliasing == config::AntiAliasing::Fxaa);
+        vkCmdEndRenderPass(cmd);
+    }
 
     // Копия в буфер для чтения.
     const VkDeviceSize bytes = (VkDeviceSize)W * H * 4;

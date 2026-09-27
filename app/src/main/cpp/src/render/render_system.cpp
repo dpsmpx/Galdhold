@@ -6,14 +6,18 @@
 #include "../world/debug_scene.h"
 #include "../world/fire.h"
 #include "voxel_pipeline.h"
+#include "graphics_ubo.h"
 #include "../core/log.h"
 #include "../config/settings.h"
 #include <glm/glm.hpp>
+#include <algorithm>
+#include <cmath>
 
 namespace render {
 
 bool RenderSystem::init(vk::Context& ctx, AAssetManager* mgr) {
     dev_ = ctx.device();
+    assets_ = mgr;
     shaders_.init(dev_, mgr);
 
     if (!descriptors_.create(ctx.device(), vk::Context::MAX_FRAMES)) {
@@ -35,6 +39,15 @@ bool RenderSystem::init(vk::Context& ctx, AAssetManager* mgr) {
         makeVoxelBlendDesc(d);
         if (!voxelBlendPipeline_.create(dev_, shaders_, d)) return false;
     }
+
+    // Карта теней есть всегда — хотя бы заглушкой: шейдеры сцены её
+    // объявляют, и набор дескрипторов обязан на что-то указывать.
+    if (!configureShadows(ctx, config::ShadowQuality::Off)) {
+        LOGE("Карта теней (заглушка) не создана");
+        return false;
+    }
+    if (!composite_.init(dev_, shaders_, ctx.renderPass(), ctx.depthFormat()))
+        LOGW("Сведение кадра не инициализировано — внутреннее разрешение и FXAA недоступны");
 
     if (!chunkRenderer_.init(dev_, ctx.physicalDevice())) return false;
     if (!skybox_.init(ctx, mgr, descriptors_.layout())) {
@@ -83,6 +96,25 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
     const auto ready = world.pollMeshesReady(render::ChunkRenderer::MAX_MESH_UPLOADS_PER_FRAME);
     chunkRenderer_.uploadChunks(ctx, world, ready);
 
+    // Настройки графики — до всего, что от них зависит. Кадр, в котором
+    // догружается мир, для замера не годится: он дороже обычного.
+    applyGraphics(ctx, dt, !ready.empty() || dt > 0.25f);
+    const config::GraphicsSettings& g = config::settingsConst().graphics;
+
+    // Дальность существ — только рисование: за ней они живут как жили.
+    {
+        DrawRange range;
+        range.eye = camera_.position();
+        range.maxDist = config::entityDrawDistance(g.entityDistance);
+        mobRenderer_.setDrawRange(range);
+        npcRenderer_.setDrawRange(range);
+        itemRenderer_.setDrawRange(range);
+    }
+    floraRenderer_.setQuality(floraQuality(g.vegetation, g.objectDetail));
+    // Угол обзора — из настроек; в диагностической сцене прибит, иначе
+    // кадр не сошёлся бы с tools/vkcheck.
+    camera_.setFov(config::settingsConst().debugScene ? config::FOV_DEFAULT : g.fov);
+
     mobRenderer_.rebuild(registry, timeSec_);
     mobRenderer_.upload(ctx);
 
@@ -105,7 +137,7 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
     const glm::vec3 camPos = camera_.position();
 
     // Применяем настройки viewDistance к миру
-    const i32 vd = config::settingsConst().viewDistance;
+    const i32 vd = g.viewDistance;
     world.setViewDistance(vd);
 
     // Туман привязан к дальности прорисовки, а не к постоянным числам.
@@ -137,32 +169,39 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
     // Блоки-светильники перебираются не каждый кадр — они не
     // двигаются; факел в руке добавляется каждый кадр, потому что
     // двигается он постоянно.
-    lights_.beginFrame();
-    lights_.scan(world, camPos, dt);
+    // Источники света из настроек: Off — ни перебора блоков, ни цикла в
+    // шейдере (lightInfo.x = 0); Low — три ближних; High — все восемь.
+    // Солнце к ним не относится и светит всегда.
+    const u32 lightBudget = std::min<u32>(config::lightBudget(g.lights), MAX_GPU_LIGHTS);
+    if (lightBudget == 0) {
+        camera_.setLights(nullptr, 0);
+    } else {
+        lights_.beginFrame();
+        lights_.scan(world, camPos, dt);
 
-    // Факел в руке: активная ячейка пояса, если в ней светильник.
-    if (player)
-        lights_.addTransient(LightField::heldLight(
-            player->selectedBlock(), player->controller.state().position));
+        // Факел в руке: активная ячейка пояса, если в ней светильник.
+        if (player)
+            lights_.addTransient(LightField::heldLight(
+                player->selectedBlock(), player->controller.state().position));
 
-    // Огонь: горящие пятна, горящие существа и струя из ладони.
-    // Отбирать ближние здесь незачем — nearest() ниже выберет их
-    // вместе с факелами по одному правилу.
-    for (const world::FireGlow& g : world::fires().glows()) {
-        if (g.power <= 0.f) continue;
-        PointLight l;
-        l.pos    = g.pos;
-        l.color  = glm::vec3(1.f, 0.62f, 0.28f);
-        l.radius = g.radius;
-        l.power  = g.power;
-        lights_.addTransient(l);
-    }
+        // Огонь: горящие пятна, горящие существа и струя из ладони.
+        // Отбирать ближние здесь незачем — nearest() ниже выберет их
+        // вместе с факелами по одному правилу.
+        for (const world::FireGlow& fg : world::fires().glows()) {
+            if (fg.power <= 0.f) continue;
+            PointLight l;
+            l.pos    = fg.pos;
+            l.color  = glm::vec3(1.f, 0.62f, 0.28f);
+            l.radius = fg.radius;
+            l.power  = fg.power;
+            lights_.addTransient(l);
+        }
 
-    {
         PointLight chosen[MAX_GPU_LIGHTS];
-        const u32 n = lights_.nearest(camPos, chosen, MAX_GPU_LIGHTS);
+        const u32 n = lights_.nearest(camPos, chosen, lightBudget);
         camera_.setLights(chosen, n);
     }
+    gfx_.lights = camera_.lightCount();
 
     // Камера в буфер здесь НЕ пишется — см. render(). Эта функция
     // выполняется до vkWaitForFences на заборе текущего кадра, то есть
@@ -192,10 +231,46 @@ void RenderSystem::render(vk::Context& ctx) {
     // render() вызывается только после успешного beginFrame(), то есть
     // после ожидания на заборе: здесь слот заведомо свободен.
     CameraUbo ubo = camera_.toUbo(timeSec_);
+    const config::GraphicsSettings& g = config::settingsConst().graphics;
+
+    // Каскады теней — под этот кадр. Ночью солнце не светит, и карта не
+    // рисуется вовсе: освещение от неё всё равно умножается на ноль.
+    shadowSetup_ = ShadowSetup{};
+    if (shadowQuality_ != config::ShadowQuality::Off) {
+        if (ubo.sunLight.w > 0.01f) {
+            ShadowView v;
+            v.eye      = camera_.position();
+            v.forward  = camera_.forward();
+            v.right    = glm::normalize(glm::cross(v.forward, glm::vec3(0.f, 1.f, 0.f)));
+            v.up       = glm::cross(v.right, v.forward);
+            v.tanHalfV = std::tan(glm::radians(camera_.fov()) * 0.5f);
+            v.aspect   = camera_.aspect();
+            v.nearZ    = camera_.nearPlane();
+            shadowSetup_ = computeShadowCascades(v, camera_.sunDir(),
+                                                 config::shadowCascades(shadowQuality_),
+                                                 config::shadowDistance(shadowQuality_),
+                                                 shadowMap_.size());
+        }
+    }
+    applyGraphicsUbo(ubo, g, shadowSetup_, shadowMap_.size());
+    // Пока небо считает направление луча по gl_FragCoord, ему нужен
+    // размер ТОГО, во что оно рисуется: при пониженном разрешении это
+    // часть картинки сцены, а не экран.
+    {
+        const VkExtent2D se = ctx.sceneExtent();
+        ubo.screenSize.x = (f32)se.width;
+        ubo.screenSize.y = (f32)se.height;
+    }
     uboBuffers_[frame].write(&ubo, sizeof(CameraUbo));
 
     VkDescriptorSet ds = descriptors_.set(frame);
     math::Frustum fr = camera_.frustum();
+
+    // Тени — до прохода сцены: это свои проходы в свою картинку.
+    gfx_.shadowCascades = 0;
+    gfx_.shadowChunks = 0;
+    gfx_.shadowFlora = 0;
+    if (shadowSetup_.count) renderShadows(ctx, ds);
 
     // Порядок кадра: сперва ВСЁ непрозрачное, потом небо, потом
     // полупрозрачное. Раньше он был другим — небо первым, вода сразу
@@ -230,6 +305,8 @@ void RenderSystem::render(vk::Context& ctx) {
     auto on = [mask](Pass p) { return (mask & (1u << (u32)p)) != 0; };
 
     stats_ = FrameStats{};
+
+    ctx.beginScenePass();
 
     if (on(Pass::Terrain)) {
         chunkRenderer_.renderOpaque(ctx, voxelPipeline_.handle(),
@@ -292,6 +369,20 @@ void RenderSystem::render(vk::Context& ctx) {
     }
     ctx.markPass(Pass::Overlay);
 
+    // Промежуточная картинка сцены — на экран, растянутой до родного
+    // разрешения (и через FXAA, если выбран). Интерфейс — после, уже в
+    // родном разрешении и без сглаживания сцены.
+    if (ctx.sceneOffscreen()) {
+        ctx.beginFinalPass();
+        if (compositeBound_ != ctx.scene().colorView()) {
+            composite_.bindScene(ctx.scene().colorView(), ctx.scene().sampler());
+            compositeBound_ = ctx.scene().colorView();
+        }
+        composite_.draw(ctx.currentCmd(), ctx.extent(), ctx.sceneExtent(),
+                        ctx.scene().allocExtent(),
+                        g.antiAliasing == config::AntiAliasing::Fxaa);
+    }
+
     if (on(Pass::Ui) && ui_ && currentPlayer_ && currentWorld_) {
         ui_->render(ctx, *currentPlayer_, *currentWorld_, currentFps_);
         stats_.drawCalls[(u32)Pass::Ui] = ui_->lastDrawCalls();
@@ -299,7 +390,170 @@ void RenderSystem::render(vk::Context& ctx) {
     ctx.markPass(Pass::Ui);
 }
 
+// ============================================================
+// Настройки графики
+// ============================================================
+
+void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool busy) {
+    config::GraphicsSettings& gs = config::settings().graphics;
+
+    // ---- Пресет Auto: уровень по замеру ----
+    //
+    // Меряется время GPU по меткам (без них — ничего: интервал кадра
+    // упирается в экран и о запасе не говорит). Сменил уровень — поля
+    // пресета переписаны, и main сохранит настройки.
+    if (gs.preset == config::GraphicsPreset::Auto) {
+        if (!autoStarted_) {
+            auto_.reset(gs.autoResolved());
+            autoStarted_ = true;
+        }
+        const f32 budget = frameBudgetMs(gs.frameRate);
+        const bool timed = ctx.gpuTimingAvailable() && ctx.lastGpuMs() > 0.f;
+        if (timed && auto_.addFrame(ctx.lastGpuMs(), budget, dt, busy)) {
+            gs.autoLevel = (i32)auto_.level();
+            config::applyPreset(gs);
+            autoChanged_ = true;
+            ++gfx_.autoChanges;
+            LOGI("Графика: Auto — уровень %d (медиана GPU %.1f мс при бюджете %.1f мс)",
+                 gs.autoLevel, (double)auto_.lastMedianMs(), (double)budget);
+        }
+    } else {
+        autoStarted_ = false;
+    }
+    const config::GraphicsSettings& g = gs;
+
+    // ---- Цель сцены и MSAA ----
+    const bool offscreen = config::needsSceneTarget(g) && composite_.valid();
+    const u32 samples = config::msaaSamples(g.antiAliasing);
+    if (ctx.configureScene(offscreen, samples, (u32)g.renderScale)) rebuildScenePipelines(ctx);
+    if (!ctx.sceneOffscreen()) compositeBound_ = VK_NULL_HANDLE;
+
+    // ---- Динамическое разрешение ----
+    //
+    // Решает по времени GPU; масштаб не выше выбранного разрешения и не
+    // ниже предела режима. Без него — ровно выбранное разрешение.
+    u32 scale = (u32)g.renderScale;
+    if (g.dynamicRes != config::DynamicResolution::Off && ctx.sceneOffscreen()) {
+        dynRes_.configure(config::dynamicResMin(g), g.renderScale,
+                          DynamicResolution::targetFrac(g.dynamicRes));
+        if (ctx.gpuTimingAvailable() && !busy)
+            scale = (u32)dynRes_.update(ctx.lastGpuMs(), frameBudgetMs(g.frameRate), dt);
+        else
+            scale = (u32)dynRes_.scale();
+    }
+    ctx.setSceneScale(scale);
+
+    // ---- Тени ----
+    if (!shadowConfigured_ || g.shadows != shadowQuality_) configureShadows(ctx, g.shadows);
+
+    gfx_.offscreen    = ctx.sceneOffscreen();
+    gfx_.samples      = ctx.sceneSamples();
+    gfx_.sceneExtent  = ctx.sceneExtent();
+    gfx_.screenExtent = ctx.extent();
+    gfx_.scalePct     = ctx.sceneOffscreen() ? ctx.sceneScale() : 100u;
+    gfx_.shadowMapSize = shadowQuality_ == config::ShadowQuality::Off ? 0u : shadowMap_.size();
+    gfx_.fxaa         = ctx.sceneOffscreen() && g.antiAliasing == config::AntiAliasing::Fxaa;
+}
+
+void RenderSystem::rebuildScenePipelines(vk::Context& ctx) {
+    // Конвейер привязан к проходу и числу отсчётов. Меши, буферы и
+    // наборы дескрипторов остаются — пересобираются только конвейеры,
+    // и только те, что рисуют в проход сцены (интерфейс и сведение
+    // рисуют в проход экрана и от MSAA не зависят).
+    ctx.waitIdle();
+    const VkRenderPass rp = ctx.sceneRenderPass();
+    const u32 samples = ctx.sceneSamples();
+    vk::GraphicsPipeline* pipes[] = {
+        &voxelPipeline_, &voxelBlendPipeline_,
+        &skybox_.pipeline(), &blockOutline_.pipeline(),
+        &floraRenderer_.pipeline(),
+        &mobRenderer_.modelRenderer().pipeline(), &npcRenderer_.modelRenderer().pipeline(),
+        &itemRenderer_.modelRenderer().pipeline(),
+        &projRenderer_.glowPipeline(), &projRenderer_.modelRenderer().pipeline(),
+    };
+    u32 failed = 0;
+    for (vk::GraphicsPipeline* p : pipes) {
+        // Необязательный рендерер, не собравшийся при запуске, так и
+        // остаётся без конвейера.
+        if (!p->valid()) continue;
+        if (!p->recreate(rp, samples)) ++failed;
+    }
+    ++gfx_.pipelineRebuilds;
+    if (failed) LOGE("Графика: %u конвейеров сцены не пересобрались под %u отсчётов", failed, samples);
+    else LOGI("Графика: конвейеры сцены пересобраны под %u отсчётов", samples);
+}
+
+bool RenderSystem::configureShadows(vk::Context& ctx, config::ShadowQuality q) {
+    const u32 layers = config::shadowCascades(q);
+    const u32 size   = config::shadowMapSize(q);
+    ctx.waitIdle();
+    shadowMap_.destroy();
+    bool ok = layers ? shadowMap_.create(dev_, ctx.physicalDevice(), size, layers) : false;
+    if (!ok) {
+        if (layers) LOGE("Графика: карта теней %ux%u не создана — тени выключены", size, size);
+        q = config::ShadowQuality::Off;
+        if (!shadowMap_.create(dev_, ctx.physicalDevice(), 1, 1)) return false;
+    }
+    ctx.submitOneShot([this](VkCommandBuffer c) { shadowMap_.recordInit(c); });
+    for (u32 i = 0; i < vk::Context::MAX_FRAMES; ++i)
+        descriptors_.bindShadow(i, shadowMap_.arrayView(), shadowMap_.sampler());
+
+    // Конвейеры глубины — один раз: проход карты у всех размеров один и
+    // тот же по формату, а собранный под один проход конвейер годится
+    // для любого совместимого.
+    if (q != config::ShadowQuality::Off && !shadowTerrainPipe_.valid()) {
+        const VkFormat f = shadowMap_.format();
+        if (!shadowTerrainPipe_.create(dev_, shaders_,
+                                       shadowTerrainDesc(shadowMap_.renderPass(),
+                                                         descriptors_.layout(), f)) ||
+            !shadowFloraPipe_.create(dev_, shaders_,
+                                     shadowFloraDesc(shadowMap_.renderPass(),
+                                                     descriptors_.layout(), f))) {
+            LOGE("Графика: конвейеры теней не собрались — тени выключены");
+            shadowMap_.destroy();
+            shadowMap_.create(dev_, ctx.physicalDevice(), 1, 1);
+            ctx.submitOneShot([this](VkCommandBuffer c) { shadowMap_.recordInit(c); });
+            for (u32 i = 0; i < vk::Context::MAX_FRAMES; ++i)
+                descriptors_.bindShadow(i, shadowMap_.arrayView(), shadowMap_.sampler());
+            q = config::ShadowQuality::Off;
+        }
+    }
+    shadowQuality_ = q;
+    shadowConfigured_ = true;
+    if (q != config::ShadowQuality::Off)
+        LOGI("Графика: тени — каскадов %u, карта %ux%u, дальность %.0f блоков",
+             layers, size, size, (double)config::shadowDistance(q));
+    return true;
+}
+
+void RenderSystem::renderShadows(vk::Context& ctx, VkDescriptorSet ds) {
+    if (!shadowTerrainPipe_.valid() || !shadowMap_.valid()) return;
+    VkCommandBuffer cmd = ctx.currentCmd();
+    const glm::mat4 rot = shadowLightRotation(camera_.sunDir());
+    // Растения — одна сборка на все каскады: дальше последнего каскада
+    // их тень всё равно не видна.
+    const f32 reach = shadowSetup_.cascades[shadowSetup_.count - 1].splitFar;
+    floraRenderer_.prepareShadow(chunkRenderer_, camera_.position(), reach);
+    for (u32 i = 0; i < shadowSetup_.count; ++i) {
+        const ShadowCascade& c = shadowSetup_.cascades[i];
+        shadowMap_.begin(cmd, i);
+        gfx_.shadowChunks += chunkRenderer_.renderShadow(cmd, shadowTerrainPipe_.handle(),
+                                                         shadowTerrainPipe_.layout(), ds, i,
+                                                         rot, c.center, c.radius);
+        if (shadowFloraPipe_.valid())
+            floraRenderer_.renderShadow(cmd, shadowFloraPipe_.handle(),
+                                        shadowFloraPipe_.layout(), ds, i);
+        shadowMap_.end(cmd);
+    }
+    gfx_.shadowCascades = shadowSetup_.count;
+    gfx_.shadowFlora = floraRenderer_.shadowInstanceCount();
+}
+
 void RenderSystem::shutdown() {
+    composite_.destroy();
+    shadowTerrainPipe_.destroy();
+    shadowFloraPipe_.destroy();
+    shadowMap_.destroy();
     floraRenderer_.destroy();
     itemRenderer_.destroy();
     npcRenderer_.destroy();

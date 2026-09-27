@@ -14,14 +14,49 @@ namespace render {
 using world::FloraClass;
 using world::FloraInstance;
 
-void FloraBatch::begin(const glm::vec3& camera) {
+FloraQuality floraQuality(config::VegetationQuality v, config::ObjectDetail d) {
+    using config::VegetationQuality;
+    FloraQuality q;
+    constexpr u32 MED = (u32)FloraClass::Medium, SMALL = (u32)FloraClass::Small;
+    switch (v) {
+        case VegetationQuality::High:
+            break;
+        case VegetationQuality::Medium:
+            q.range[MED] = 0.8f;  q.range[SMALL] = 0.75f;
+            q.density[SMALL] = 0.7f;
+            break;
+        case VegetationQuality::Low:
+            q.range[MED] = 0.6f;  q.range[SMALL] = 0.5f;
+            q.density[MED] = 0.75f; q.density[SMALL] = 0.4f;
+            break;
+        case VegetationQuality::Off:
+        default:
+            q.range[MED] = 0.f;   q.range[SMALL] = 0.f;
+            q.density[MED] = 0.f; q.density[SMALL] = 0.f;
+            break;
+    }
+    q.lodScale = d == config::ObjectDetail::Low ? 0.5f : 1.f;
+    return q;
+}
+
+void FloraBatch::begin(const glm::vec3& camera, const FloraQuality& q) {
     camera_ = camera;
+    quality_ = q;
+    shadow_ = false;
     ortho_ = false;
     pending_.clear();
 }
 
+void FloraBatch::beginShadow(const glm::vec3& camera, f32 range, const FloraQuality& q) {
+    begin(camera, q);
+    shadow_ = true;
+    shadowRange_ = range;
+}
+
 void FloraBatch::beginOrtho(f32 pixelsPerBlock) {
     camera_ = glm::vec3(0.f);
+    quality_ = FloraQuality{};
+    shadow_ = false;
     ortho_ = true;
     orthoPx_ = pixelsPerBlock;
     pending_.clear();
@@ -69,9 +104,26 @@ void FloraBatch::addChunk(const glm::vec3& origin, const std::vector<FloraInstan
 
     for (const FloraInstance& f : list) {
         const FloraClass cls = world::floraClass(f.kind);
-        const FloraRange& R = FLORA_RANGES[(u32)cls];
-        if (!ortho_ && nearest > R.visible) break;
+        const u32 ci = (u32)cls;
+        const FloraRange& R = FLORA_RANGES[ci];
+        // Дальность класса с поправкой качества; у карты теней — ещё и
+        // не дальше самих теней. Мелочь в карту теней не идёт вовсе.
+        f32 visible = ortho_ ? R.visible : R.visible * quality_.range[ci];
+        if (shadow_) visible = cls == FloraClass::Small ? 0.f : std::min(visible, shadowRange_);
+        // Классы идут по порядку, и дальность у следующего не длиннее:
+        // качество укорачивает подлесок и мелочь, а деревья не трогает
+        // (floraQuality), так что порядок дальностей сохраняется.
+        if (!ortho_ && nearest > visible) break;
         if (pending_.size() >= cap) return;
+        // Прореживание — по месту: одно и то же растение либо есть
+        // всегда, либо нет никогда, и трава не мерцает.
+        if (!ortho_ && quality_.density[ci] < 1.f) {
+            u32 h = ((u32)f.lx * 73856093u) ^ ((u32)f.lz * 19349663u) ^ ((u32)f.y * 83492791u) ^
+                    ((u32)(i32)std::floor(origin.x) * 2654435761u) ^
+                    ((u32)(i32)std::floor(origin.z) * 40503u);
+            h ^= h >> 15; h *= 0x2c1b3c6du; h ^= h >> 12;
+            if ((f32)(h & 0xFFFFu) >= quality_.density[ci] * 65536.f) continue;
+        }
 
         const glm::vec3 base = basePosition(origin, f);
         const f32 px = base.x, pz = base.z;
@@ -86,11 +138,14 @@ void FloraBatch::addChunk(const glm::vec3& origin, const std::vector<FloraInstan
         } else {
             const f32 dx = px - camera_.x, dz = pz - camera_.z;
             const f32 d = std::sqrt(dx * dx + dz * dz);
-            if (d > R.visible) continue;
-            lod = d < R.lod1 ? 0u : d < R.lod2 ? 1u : d < R.lod3 ? 2u : 3u;
+            if (d > visible) continue;
+            const f32 ls = quality_.lodScale;
+            lod = d < R.lod1 * ls ? 0u : d < R.lod2 * ls ? 1u : d < R.lod3 * ls ? 2u : 3u;
+            // Карта теней мельче экрана: ступень грубее ничего не теряет.
+            if (shadow_) lod = std::min(lod + 1u, FLORA_LODS - 1u);
             // У границы дальности мелочь вырастает из земли, а не
             // выскакивает: последние восемь блоков размер идёт от нуля.
-            if (cls != FloraClass::Tree) scale *= std::clamp((R.visible - d) * 0.125f, 0.f, 1.f);
+            if (cls != FloraClass::Tree) scale *= std::clamp((visible - d) * 0.125f, 0.f, 1.f);
         }
         if (scale < 0.02f) continue;
 
