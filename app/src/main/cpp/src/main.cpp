@@ -1841,6 +1841,8 @@ struct Engine {
         }
 
         playtime.tick(dt);
+        // Время в мире — в паузу, к статистике.
+        if (ui) ui->worldPlaytimeSec = playtime.seconds();
         dayCycle.tick(dt);
 
         // Выбранный в системном диалоге файл приходит из потока Java

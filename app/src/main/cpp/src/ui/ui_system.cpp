@@ -16,6 +16,7 @@
 #include "../progression/skill_tree.h"
 #include "../quests/quest.h"
 #include "../quests/quest_def.h"
+#include "../quests/story.h"
 #include "../npc/dialogue.h"
 #include "../npc/npc_def.h"
 #include "../factions/faction.h"
@@ -341,20 +342,23 @@ void UiSystem::drawItemIcon(items::ItemStack& stack, float x, float y,
     if (stack.empty()) return;
 
     const auto& def = items::items().get(stack.itemId);
-    u32 rarity = items::rarityColor(def.rarity);
+    const u32 rarity = items::rarityColor(def.rarity);
+    const u8 rr = (rarity >> 24) & 0xFF;
+    const u8 gg = (rarity >> 16) & 0xFF;
+    const u8 bb = (rarity >>  8) & 0xFF;
 
-    u8 rr = (rarity >> 24) & 0xFF;
-    u8 gg = (rarity >> 16) & 0xFF;
-    u8 bb = (rarity >>  8) & 0xFF;
-
-    UiColor bg = selected
-        ? rgba(255, 240, 160, 240)
-        : rgba(rr / 3, gg / 3, bb / 3, 240);
-    ui_.rect(x, y, size, size, bg);
-    ui_.rectOutline(x, y, size, size, 2.f, rgba(rr, gg, bb, 255));
+    // Ячейка — плашкой темы, как всё в интерфейсе; редкость — цветом
+    // рамки, а не заливкой. Синие, зелёные и лиловые подложки делали
+    // сумку пёстрее любого другого экрана, а читается редкость и по
+    // рамке. Обычному предмету — обычная рамка.
+    const bool common = def.rarity == items::ItemRarity::Common;
+    ui_.rect(x, y, size, size, selected ? theme::Accent : theme::PanelRaised);
+    ui_.rectOutline(x, y, size, size,
+                    layout_.dp(common ? theme::STROKE_DP : theme::STROKE_SELECTED_DP),
+                    common ? theme::Stroke : rgba(rr, gg, bb, 255));
 
     // Значок — модель предмета, отрисованная на прозрачном фоне
-    // (см. ui::buildUiAtlas). Цвет редкости остался рамке и подложке.
+    // (см. ui::buildUiAtlas).
     const float pad = size * 0.06f;
     if (!ui_.itemIcon(stack.itemId, x + pad, y + pad, size - pad * 2.f, COL_WHITE)) {
         const float in = size * 0.18f;
@@ -365,12 +369,17 @@ void UiSystem::drawItemIcon(items::ItemStack& stack, float x, float y,
     if (stack.count > 1) {
         char buf[8];
         std::snprintf(buf, sizeof(buf), "%u", (unsigned)stack.count);
-        float tw = ui_.textWidth(buf, 1.6f);
-        ui_.text(buf, x + size - tw - 4.f, y + size - 20.f, 1.6f, COL_WHITE);
+        const float tw = ui_.textWidth(buf, theme::TEXT_CAPTION);
+        const float in = layout_.dp(theme::SPACE_XS_DP);
+        ui_.text(buf, x + size - tw - in,
+                 y + size - ui_.textHeight(theme::TEXT_CAPTION) - in,
+                 theme::TEXT_CAPTION, selected ? theme::Ink : theme::TextPrimary);
     }
 
+    // Зачарованное — меткой цвета опыта в углу.
     if (stack.enchant.id != combat::EnchantmentId::None) {
-        ui_.rect(x + 2.f, y + 2.f, 12.f, 12.f, rgba(180, 100, 240, 255));
+        const float m = layout_.dp(6.f), in = layout_.dp(theme::SPACE_XS_DP);
+        ui_.rect(x + in, y + in, m, m, theme::Xp);
     }
 }
 
@@ -904,45 +913,54 @@ void UiSystem::drawStatusIcons(player::Player& player) {
     if (se.poisonTime > 0.f) icon(rgba(120, 220, 80, 220), cfg::tr("POIS"));
 }
 
+// Всплывающие события — той же плашкой, что всё в интерфейсе:
+// панель темы, рамка акцента, текст ступенями темы и в dp. Фиолетовая
+// плашка уровня и коричневая репутации были единственными такими в
+// игре, а размеры в пикселях на плотном экране делали их мелкими.
+void UiSystem::drawEventBanner(const char* head, const char* line, f32 yFrac,
+                               f32 alpha01, bool accent) {
+    const u8 a = (u8)(255.f * std::clamp(alpha01, 0.f, 1.f));
+    const f32 pad = layout_.dp(theme::PANEL_PAD_DP);
+    const f32 hs = head ? theme::TEXT_TITLE : 0.f;
+    const f32 hw = head ? ui_.textWidth(head, hs) : 0.f;
+    const f32 lw = line ? ui_.textWidth(line, theme::TEXT_BODY) : 0.f;
+    const f32 gap = layout_.dp(theme::SPACE_S_DP);
+    const f32 cw = std::min((f32)screenW_ - pad * 2.f, std::max(hw, lw) + pad * 2.f);
+    const f32 ch = pad * 2.f + (head ? ui_.textHeight(hs) : 0.f) +
+                   (head && line ? gap : 0.f) +
+                   (line ? ui_.textHeight(theme::TEXT_BODY) : 0.f);
+    const f32 cx = ((f32)screenW_ - cw) * 0.5f;
+    const f32 cy = (f32)screenH_ * yFrac;
+
+    ui_.rect(cx, cy, cw, ch, withAlpha(theme::Panel, (u8)((f32)theme::ALPHA_PANEL * a / 255.f)));
+    ui_.rectOutline(cx, cy, cw, ch, layout_.dp(theme::STROKE_DP),
+                    withAlpha(accent ? theme::Accent : theme::Stroke, a));
+    f32 y = cy + pad;
+    if (head) {
+        ui_.text(head, cx + (cw - hw) * 0.5f, y, hs, withAlpha(theme::Accent, a));
+        y += ui_.textHeight(hs) + gap;
+    }
+    if (line)
+        ui_.text(line, cx + (cw - lw) * 0.5f, y, theme::TEXT_BODY,
+                 withAlpha(theme::TextPrimary, a));
+}
+
 void UiSystem::drawLevelUpNotification(player::Player& player) {
     if (!player.pendingLevelUpNotification) return;
     const float t = player.levelUpFlashTimer / 2.0f;
-    u8 alpha = (u8)(255.f * std::min(1.f, t * 2.f));
-    const float cw = 400.f, ch = 90.f;
-    const float cx = ((float)screenW_ - cw) * 0.5f;
-    const float cy = (float)screenH_ * 0.30f;
-
-    ui_.rect(cx, cy, cw, ch, rgba(60, 20, 90, (u8)(alpha * 0.85f)));
-    ui_.rectOutline(cx, cy, cw, ch, 3.f, rgba(255, 220, 80, alpha));
-    const char* txt = T(StrKey::Notif_LevelUp);
-    float tw = ui_.textWidth(txt, 3.f);
-    ui_.text(txt, cx + (cw - tw) * 0.5f, cy + 12.f, 3.f,
-             rgba(255, 230, 120, alpha));
     char buf[64];
-    std::snprintf(buf, sizeof(buf), "%s %u", T(StrKey::Hud_Level),
-                  player.lastLevelGained);
-    float bw = ui_.textWidth(buf, 2.f);
-    ui_.text(buf, cx + (cw - bw) * 0.5f, cy + 56.f, 2.f,
-             rgba(255, 255, 255, alpha));
+    std::snprintf(buf, sizeof(buf), cfg::tr("Level %u"), player.lastLevelGained);
+    drawEventBanner(T(StrKey::Notif_LevelUp), buf, 0.30f, t * 2.f, true);
 }
 
 void UiSystem::drawReputationNotification(player::Player& player) {
     if (!player.reputationFlashActive) return;
     const float t = player.reputationFlashTimer / 2.0f;
-    u8 alpha = (u8)(255.f * std::min(1.f, t * 2.f));
-    const float cw = 480.f, ch = 60.f;
-    const float cx = ((float)screenW_ - cw) * 0.5f;
-    const float cy = (float)screenH_ * 0.45f;
-
-    ui_.rect(cx, cy, cw, ch, rgba(40, 30, 20, (u8)(alpha * 0.85f)));
-    ui_.rectOutline(cx, cy, cw, ch, 2.f, rgba(200, 180, 60, alpha));
     char buf[128];
     std::snprintf(buf, sizeof(buf), "%s: %s",
                   factions::factionName(player.lastRepFaction),
                   factions::tierName(player.lastRepTier));
-    float tw = ui_.textWidth(buf, 2.f);
-    ui_.text(buf, cx + (cw - tw) * 0.5f, cy + 20.f, 2.f,
-             rgba(255, 240, 180, alpha));
+    drawEventBanner(nullptr, buf, 0.45f, t * 2.f, false);
 }
 
 void UiSystem::drawHotbar(player::Player& player) {
@@ -1039,13 +1057,22 @@ const char* hotbarCaption(const items::Inventory* inv,
 // сумка — кнопкой HUD, журнал — блоком текущего задания, ремесло —
 // подсказкой у станка и кнопкой в сумке (ремесло на ходу), миры — в
 // главном меню. Порядок в списке — порядок групп на экране.
+u32 pauseStoryPercent(u8 chaptersDone) {
+    const u32 done = std::min<u32>(chaptersDone, quests::STORY_CHAPTERS);
+    return done * 100u / quests::STORY_CHAPTERS;
+}
+
+void formatPlaytime(u32 seconds, char* out, usize outSize) {
+    const u32 h = seconds / 3600u, m = (seconds / 60u) % 60u;
+    if (h > 0) std::snprintf(out, outSize, cfg::tr("%u h %u min"), h, m);
+    else       std::snprintf(out, outSize, cfg::tr("%u min"), m);
+}
+
 const std::vector<MenuEntry>& menuEntries() {
     static const std::vector<MenuEntry> items = {
         { config::StrKey::Menu_Attributes, Screen::Attributes, MenuGroup::Character },
         { config::StrKey::Menu_Skills,     Screen::SkillTree,  MenuGroup::Character },
-        { config::StrKey::Menu_Reputation, Screen::Reputation, MenuGroup::World, true },
-        { config::StrKey::Menu_SaveLoad,   Screen::SaveLoad,   MenuGroup::System },
-        { config::StrKey::Menu_Settings,   Screen::Settings,   MenuGroup::System },
+        { config::StrKey::Menu_Reputation, Screen::Reputation, MenuGroup::World },
     };
     return items;
 }
@@ -1057,7 +1084,6 @@ config::StrKey groupTitleKey(MenuGroup g) {
     switch (g) {
         case MenuGroup::Character: return config::StrKey::Menu_GroupCharacter;
         case MenuGroup::World:     return config::StrKey::Menu_GroupWorld;
-        case MenuGroup::System:    return config::StrKey::Menu_GroupSystem;
     }
     return config::StrKey::None;
 }
@@ -1071,56 +1097,60 @@ PauseLayout UiSystem::pauseLayout() const {
 
     const f32 gap    = layout_.dp(theme::SPACE_M_DP);
     const f32 rowH   = layout_.dp(theme::TOUCH_REGULAR_DP);
-    const f32 smallH = layout_.dp(theme::TOUCH_MIN_DP);
     const f32 labelH = ui_.textHeight(theme::TEXT_LABEL)
                      + layout_.dp(theme::SPACE_S_DP);
 
-    // Три группы — три столбца: в альбомной ориентации по высоте
-    // места меньше всего, и группы встают рядом, а не друг под
-    // другом. Узкий экран — стопкой, и тогда выручает прокрутка.
-    const f32 colW = (area.w - gap * (f32)(MENU_GROUPS - 1)) / (f32)MENU_GROUPS;
-    L.columns = colW >= layout_.dp(PAUSE_MIN_COL_DP);
+    // ---- Строка заголовка: значки ----
+    //
+    // Продолжить — там, где у каждого экрана кнопка закрытия: закрыть
+    // паузу и есть продолжить. Остальные — левее, тем же размером.
+    const Rect c = layout_.closeButton();
+    const f32 ig = layout_.dp(theme::SPACE_S_DP);
+    auto leftOf = [&](u32 k) { return Rect{ c.x - (f32)k * (c.w + ig), c.y, c.w, c.h }; };
+    L.resume   = leftOf(0);
+    L.toMenu   = leftOf(1);
+    L.settings = leftOf(2);
+    L.saveLoad = leftOf(3);
 
-    // «Продолжить» и «в меню» делят первый ряд. «В меню» — шириной
-    // одного столбца и над последним: выход ищут первым делом, и
-    // прятать его за прокрутку — тот же дефект, что уехавший за край.
-    const f32 menuW = L.columns ? colW : area.w * 0.36f;
-    L.resume = { area.x, area.y, area.w - menuW - gap, rowH };
-    L.toMenu = { area.x + area.w - menuW, area.y, menuW, rowH };
+    // ---- Разделы слева, статистика справа ----
+    //
+    // Столбцы не шире PAUSE_MAX_COL_DP: на широком экране середина
+    // остаётся пустой, и это лучше растянутых во всю ширину кнопок.
+    // Узкий экран — стопкой, и тогда выручает прокрутка.
+    const f32 colGap = layout_.dp(theme::SPACE_XXL_DP);
+    const f32 half   = (area.w - colGap) * 0.5f;
+    L.columns = half >= layout_.dp(PAUSE_MIN_COL_DP);
+    const f32 colW = L.columns ? std::min(half, layout_.dp(PAUSE_MAX_COL_DP)) : area.w;
+    const f32 x0 = area.x;
+    // Статистика — к правому краю, под значками строки заголовка.
+    const f32 x1 = L.columns ? area.x + area.w - colW : area.x;
 
     const auto& items = menuEntries();
     L.entries.assign(items.size(), Rect{ 0.f, 0.f, 0.f, 0.f });
-
-    const f32 top = area.y + rowH + gap * 1.5f;
-    f32 bottom = top;
-    if (L.columns) {
-        for (u32 g = 0; g < MENU_GROUPS; ++g) {
-            const f32 x = area.x + (f32)g * (colW + gap);
-            L.groupTitle[g] = { x, top, colW, labelH };
-            f32 y = top + labelH;
-            for (usize k = 0; k < items.size(); ++k) {
-                if ((u32)items[k].group != g) continue;
-                const f32 h = items[k].secondary ? smallH : rowH;
-                L.entries[k] = { x, y, colW, h };
-                y += h + gap;
-            }
-            bottom = std::max(bottom, y - gap);
+    f32 y = area.y;
+    for (u32 g = 0; g < MENU_GROUPS; ++g) {
+        L.groupTitle[g] = { x0, y, colW, labelH };
+        y += labelH;
+        for (usize k = 0; k < items.size(); ++k) {
+            if ((u32)items[k].group != g) continue;
+            L.entries[k] = { x0, y, colW, rowH };
+            y += rowH + gap;
         }
-    } else {
-        f32 y = top;
-        for (u32 g = 0; g < MENU_GROUPS; ++g) {
-            L.groupTitle[g] = { area.x, y, area.w, labelH };
-            y += labelH;
-            for (usize k = 0; k < items.size(); ++k) {
-                if ((u32)items[k].group != g) continue;
-                const f32 h = items[k].secondary ? smallH : rowH;
-                L.entries[k] = { area.x, y, area.w, h };
-                y += h + gap;
-            }
-            y += gap * 0.5f;
-        }
-        bottom = y - gap * 1.5f;
+        y += gap * 0.5f;
     }
+    const f32 sectionsBottom = y - gap * 1.5f;
+
+    f32 sy = L.columns ? area.y : sectionsBottom + gap * 2.f;
+    L.statsTitle = { x1, sy, colW, labelH };
+    sy += labelH;
+    const f32 pad   = layout_.dp(theme::SPACE_S_DP);
+    const f32 statH = std::max(layout_.dp(theme::TOUCH_MIN_DP),
+                               ui_.textHeight(theme::TEXT_BODY) * 2.2f);
+    L.statsPanel = { x1, sy, colW, pad * 2.f + statH * (f32)PAUSE_STATS };
+    for (u32 i = 0; i < PAUSE_STATS; ++i)
+        L.stats[i] = { x1 + pad, sy + pad + statH * (f32)i, colW - pad * 2.f, statH };
+
+    const f32 bottom = std::max(sectionsBottom, L.statsPanel.y + L.statsPanel.h);
     L.contentH = bottom - area.y;
     return L;
 }
@@ -1164,94 +1194,48 @@ void UiSystem::drawPauseMenu(player::Player& player) {
     const PauseLayout L = pauseLayout();
     const Rect& area = L.area;
 
-    // Прокручивается всё вместе: на узком экране группы встают
-    // стопкой и в высоту не помещаются.
+    // ---- Строка заголовка: значки ----
+    //
+    // Не прокручиваются: продолжить и выйти ищут первым делом.
+    drawIconButton(L.saveLoad, ControlIcon::Save, ButtonTone::Normal, true,
+                   [this]() { openScreen(Screen::SaveLoad); });
+    drawIconButton(L.settings, ControlIcon::Settings, ButtonTone::Normal, true,
+                   [this]() { openScreen(Screen::Settings); });
+    // Вопроса нет: выход в меню сохраняет мир, и «продолжить» там
+    // возвращает ровно сюда. Выход из приложения живёт в главном
+    // меню — отсюда его убрали, чтобы не было двух дверей наружу.
+    drawIconButton(L.toMenu, ControlIcon::Home, ButtonTone::Normal, true,
+                   [this]() { if (onExitToMenu) onExitToMenu(); });
+    drawIconButton(L.resume, ControlIcon::Resume, ButtonTone::Primary, true,
+                   [this]() { resetTo(Screen::Hud); });
+
+    // Прокручивается всё остальное: на узком экране разделы и
+    // статистика встают стопкой и в высоту не помещаются.
     pauseScroll.setContentHeight(L.contentH, area.h);
     feedScrollDrag(pauseScroll, area);
 
     auto shift = [&](Rect r) { r.y -= pauseScroll.offset; return r; };
-    // Кнопка видна, только если помещается целиком: половина кнопки
-    // поверх края хуже, чем её отсутствие.
+    // Видно, только если помещается целиком: половина кнопки поверх
+    // края хуже, чем её отсутствие.
     auto visible = [&](const Rect& r) {
         return r.y >= area.y - 0.5f && r.y + r.h <= area.y + area.h + 0.5f;
     };
-    auto label = [&](const Rect& r, const char* text, UiColor c) {
-        const f32 tw = ui_.textWidth(text, theme::TEXT_BODY);
-        ui_.text(text, r.x + (r.w - tw) * 0.5f,
-                 r.y + (r.h - ui_.textHeight(theme::TEXT_BODY)) * 0.5f,
-                 theme::TEXT_BODY, c);
+    auto label = [&](const Rect& r, const char* text) {
+        ui_.text(text, r.x, r.y, theme::TEXT_LABEL, theme::TextSecondary);
     };
 
-    // ---- Продолжить: главное действие ----
-    if (const Rect r = shift(L.resume); visible(r)) {
-        const int idx = ui_.pushInteractiveRect(r, [this]() {
-            resetTo(Screen::Hud);
-        });
-        const bool pressed = ui_.isInteractivePressed(idx);
-        ui_.rect(r.x, r.y, r.w, r.h, pressed ? theme::Accent : theme::PanelRaised);
-        ui_.rectOutline(r.x, r.y, r.w, r.h,
-                        layout_.dp(theme::STROKE_SELECTED_DP),
-                        pressed ? theme::AccentPressed : theme::Accent);
-        label(r, T(StrKey::Menu_Resume), pressed ? theme::Ink : theme::TextPrimary);
-    }
-
-    // ---- В главное меню ----
-    //
-    // Вопроса нет: выход в меню сохраняет мир, и «продолжить» там
-    // возвращает ровно сюда. Выход из приложения живёт в главном
-    // меню — отсюда его убрали, чтобы не было двух дверей наружу.
-    if (const Rect r = shift(L.toMenu); visible(r)) {
-        const int idx = ui_.pushInteractiveRect(r, [this]() {
-            if (onExitToMenu) onExitToMenu();
-        });
-        const bool pressed = ui_.isInteractivePressed(idx);
-        ui_.rect(r.x, r.y, r.w, r.h, pressed ? theme::Accent : theme::Panel);
-        ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
-                        pressed ? theme::AccentPressed : theme::Stroke);
-        label(r, T(StrKey::Menu_MainMenu),
-              pressed ? theme::Ink : theme::TextPrimary);
-    }
-
-    // ---- Подписи групп ----
-    for (u32 g = 0; g < MENU_GROUPS; ++g) {
-        const Rect r = shift(L.groupTitle[g]);
-        if (!visible(r)) continue;
-        ui_.text(T(groupTitleKey((MenuGroup)g)), r.x, r.y,
-                 theme::TEXT_LABEL, theme::TextSecondary);
-    }
-
     // ---- Разделы ----
+    for (u32 g = 0; g < MENU_GROUPS; ++g)
+        if (const Rect r = shift(L.groupTitle[g]); visible(r))
+            label(r, T(groupTitleKey((MenuGroup)g)));
+
     const auto& items = menuEntries();
     for (usize i = 0; i < items.size(); ++i) {
         const Rect r = shift(L.entries[i]);
         if (!visible(r)) continue;
-
         const Screen target = items[i].target;
-        const bool quiet = items[i].secondary;
-        const int idx = ui_.pushInteractiveRect(r, [this, target]() {
-            openScreen(target);
-        });
-        const bool pressed = ui_.isInteractivePressed(idx);
-
-        // Второстепенный раздел тише: без подъёма плашки, тонкой
-        // рамкой и приглушённой подписью — нажимается так же, но
-        // взгляд на нём не останавливается.
-        ui_.rect(r.x, r.y, r.w, r.h,
-                 pressed ? theme::Accent : (quiet ? theme::Panel : theme::PanelRaised));
-        ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
-                        pressed ? theme::AccentPressed : theme::Stroke);
-
-        const char* text = T(items[i].label);
-        if (quiet) {
-            const f32 tw = ui_.textWidth(text, theme::TEXT_LABEL);
-            ui_.text(text, r.x + (r.w - tw) * 0.5f,
-                     r.y + (r.h - ui_.textHeight(theme::TEXT_LABEL)) * 0.5f,
-                     theme::TEXT_LABEL,
-                     pressed ? theme::Ink : theme::TextSecondary);
-        } else {
-            label(r, text, pressed ? theme::Ink : theme::TextPrimary);
-        }
-
+        const bool pressed = drawButton(r, T(items[i].label), ButtonTone::Normal, true,
+                                        [this, target]() { openScreen(target); });
         const i32 badge = badgeFor(target);
         if (badge > 0) {
             char b[16];
@@ -1261,6 +1245,55 @@ void UiSystem::drawPauseMenu(player::Player& player) {
                      r.y + layout_.dp(theme::SPACE_S_DP),
                      theme::TEXT_CAPTION, pressed ? theme::Ink : theme::Accent);
         }
+    }
+
+    // ---- Статистика ----
+    //
+    // Три числа о мире, без украшений: сколько здесь прожито, сколько
+    // раз здесь умирали и сколько пройдено сюжета.
+    if (const Rect r = shift(L.statsTitle); visible(r))
+        label(r, T(StrKey::Menu_GroupStats));
+    const Rect panel = shift(L.statsPanel);
+    if (!visible(panel)) return;
+    ui_.rect(panel.x, panel.y, panel.w, panel.h, theme::Panel);
+    ui_.rectOutline(panel.x, panel.y, panel.w, panel.h,
+                    layout_.dp(theme::STROKE_DP), theme::Stroke);
+
+    auto* reg = player.registryHandle();
+    const auto* dc = reg ? reg->get<ecs::DeathCount>(player.entity()) : nullptr;
+    const auto* sp = reg ? reg->get<quests::StoryProgress>(player.entity()) : nullptr;
+    const u32 storyPct = pauseStoryPercent(sp ? sp->chapter : 0);
+
+    char v[3][48];
+    formatPlaytime(worldPlaytimeSec, v[0], sizeof(v[0]));
+    std::snprintf(v[1], sizeof(v[1]), "%u", dc ? dc->value : 0u);
+    std::snprintf(v[2], sizeof(v[2]), "%u%%", storyPct);
+    const char* names[3] = { cfg::tr("Time in world"), cfg::tr("Deaths"),
+                             cfg::tr("Main story") };
+
+    for (u32 i = 0; i < PAUSE_STATS; ++i) {
+        const Rect rr = shift(L.stats[i]);
+        const f32 ty = rr.y + (rr.h - ui_.textHeight(theme::TEXT_BODY)) * 0.5f;
+        const f32 vw = ui_.textWidth(v[i], theme::TEXT_BODY);
+        const f32 room = rr.w - vw - layout_.dp(theme::SPACE_L_DP) * 2.f;
+        const f32 ns = ui_.fitScale(names[i], room, theme::TEXT_BODY);
+        const f32 inset = layout_.dp(theme::SPACE_S_DP);
+        ui_.text(names[i], rr.x + inset,
+                 rr.y + (rr.h - ui_.textHeight(ns)) * 0.5f, ns, theme::TextSecondary);
+        ui_.text(v[i], rr.x + rr.w - inset - vw, ty, theme::TEXT_BODY, theme::TextPrimary);
+        if (i + 1 < PAUSE_STATS)
+            ui_.rect(rr.x, rr.y + rr.h - 1.f, rr.w, 1.f, theme::Stroke);
+    }
+    // Ход сюжета ещё и полосой: процент — число, полоса — «сколько
+    // осталось» одним взглядом.
+    {
+        const Rect rr = shift(L.stats[2]);
+        const f32 bh = layout_.dp(3.f);
+        const f32 by = rr.y + rr.h - bh - layout_.dp(theme::SPACE_XS_DP);
+        const f32 bx = rr.x + layout_.dp(theme::SPACE_S_DP);
+        const f32 bw = rr.w - layout_.dp(theme::SPACE_S_DP) * 2.f;
+        ui_.rect(bx, by, bw, bh, theme::Ink);
+        ui_.rect(bx, by, bw * (f32)storyPct / 100.f, bh, theme::Accent);
     }
 }
 
@@ -2353,12 +2386,10 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
             // Изометрический снимок мира — не настройка, а действие,
             // поэтому кнопка, а не переключатель.
             if (Rect r; nextRow(r)) {
-                const int idx = ui_.pushInteractiveRect(r, [this]() {
+                drawButton(r, T(StrKey::Iso_Open), ButtonTone::Normal, true, [this]() {
                     openScreen(Screen::IsoSnapshot);
                     if (onIsoParamsChanged) onIsoParamsChanged();
                 });
-                ui_.button(T(StrKey::Iso_Open), r, idx,
-                           theme::PanelRaised, theme::TextPrimary);
             }
             break;
         }
@@ -2387,10 +2418,13 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
         default: break;
     }
 
-    // Кнопка "Reset to defaults"
-    {
-        const Rect r = L.resetAll;
-        int idx = ui_.pushInteractiveRect(r, [this]() {
+    // «Сбросить всё» — обычной кнопкой и с вопросом. Красная плашка
+    // была единственной такой кнопкой в игре и кричала громче
+    // заголовка; об опасности говорит подтверждение, как у удаления
+    // сохранения и выхода.
+    drawButton(L.resetAll, T(StrKey::Settings_ResetAll), ButtonTone::Normal, true,
+               [this]() {
+        askConfirm(T(StrKey::Settings_ResetAll), T(StrKey::Reset), [this]() {
             cfg::Settings def{};
             cfg::settings() = def;
             cfg::L().setLanguage(cfg::settings().language);
@@ -2400,9 +2434,7 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
             // перетаскивания.
             notifySettingsChanged();
         });
-        ui_.button(T(StrKey::Settings_ResetAll), r, idx,
-                   theme::Danger, theme::TextPrimary);
-    }
+    });
     ui_.setWidgetTextScale(theme::TEXT_BODY);
 
     bool onSlider = false;
@@ -2464,11 +2496,9 @@ void UiSystem::drawSkillTreeScreen(player::Player& player) {
     };
     const char* branchNames[3] = { cfg::tr("STRENGTH"), cfg::tr("AGILITY"),
                                    cfg::tr("WISDOM") };
-    UiColor branchColors[3] = {
-        rgba(220, 80, 60, 255),
-        rgba(80, 200, 80, 255),
-        rgba(80, 140, 240, 255),
-    };
+    // Цвет ветви — тот же, что у характеристики на экране атрибутов:
+    // сила — цвет здоровья, ловкость — выносливости, мудрость — маны.
+    const UiColor branchColors[3] = { theme::Hp, theme::Sp, theme::Mp };
 
     // Сколько узлов в самой длинной ветви — столько рядов и считаем.
     u16 maxNodes = 1;
@@ -2494,11 +2524,16 @@ void UiSystem::drawSkillTreeScreen(player::Player& player) {
     for (int b = 0; b < 3; ++b) {
         const f32 cx = area.x + (f32)b * (colW + gap);
 
-        ui_.rect(cx, area.y, colW, headH, branchColors[b]);
+        // Шапка ветви — плашкой темы с цветной полосой снизу, как
+        // полоса слева у строки атрибута: цвет опознаёт, но не
+        // заливает.
+        ui_.rect(cx, area.y, colW, headH, theme::PanelRaised);
+        ui_.rect(cx, area.y + headH - layout_.dp(4.f), colW, layout_.dp(4.f),
+                 branchColors[b]);
         const f32 tw = ui_.textWidth(branchNames[b], theme::TEXT_LABEL);
         ui_.text(branchNames[b], cx + (colW - tw) * 0.5f,
                  area.y + (headH - ui_.textHeight(theme::TEXT_LABEL)) * 0.5f,
-                 theme::TEXT_LABEL, COL_WHITE);
+                 theme::TEXT_LABEL, theme::TextPrimary);
 
         u16 nodeCount = 0;
         const auto* nodes = skillTree().nodesInBranch(branches[b], nodeCount);
@@ -2517,21 +2552,22 @@ void UiSystem::drawSkillTreeScreen(player::Player& player) {
             bool canOpen = tree->canUnlock(def.id);
             u8   rank    = tree->rank(def.id);
 
-            UiColor bg;
-            if (maxed)        bg = rgba(220, 180, 60, 220);
-            else if (canOpen) bg = rgba(60, 100, 60, 220);
-            else              bg = rgba(40, 40, 40, 200);
-
             int ni = ui_.pushInteractiveRect(nr, [tree, id = def.id]() {
                 tree->unlock(id);
             });
+            const bool pressed = ui_.isInteractivePressed(ni);
 
-            bool pressed = ui_.isInteractivePressed(ni);
-            if (pressed) bg = rgba(140, 140, 200, 255);
-
+            // Узел — плашкой темы, как любая кнопка. Взятый до конца —
+            // рамкой и подписью акцента, как выбранное; закрытый —
+            // утоплен и приглушён, как выключенное.
+            const UiColor bg = pressed ? theme::Accent
+                             : (canOpen || maxed) ? theme::PanelRaised
+                             : withAlpha(theme::Panel, theme::ALPHA_DISABLED);
             ui_.rect(nr.x, nr.y, nr.w, nr.h, bg);
             ui_.rectOutline(nr.x, nr.y, nr.w, nr.h,
-                            layout_.dp(theme::STROKE_DP), COL_BLACK);
+                            layout_.dp(maxed ? theme::STROKE_SELECTED_DP : theme::STROKE_DP),
+                            pressed ? theme::AccentPressed
+                                    : (maxed ? theme::Accent : theme::Stroke));
 
             char label[96];
             std::snprintf(label, sizeof(label), "%s  [%u/%u]",
@@ -2540,7 +2576,9 @@ void UiSystem::drawSkillTreeScreen(player::Player& player) {
             ui_.text(label, nr.x + layout_.dp(theme::SPACE_S_DP),
                      nr.y + (nr.h - ui_.textHeight(theme::TEXT_LABEL)) * 0.5f,
                      theme::TEXT_LABEL,
-                     canOpen || maxed ? COL_WHITE : rgba(160, 160, 160, 255));
+                     pressed ? theme::Ink
+                             : maxed ? theme::Accent
+                             : canOpen ? theme::TextPrimary : theme::TextDisabled);
         }
     }
 }
@@ -2708,17 +2746,17 @@ bool UiSystem::drawButton(const Rect& r, const char* label, ButtonTone tone,
             if (tap) tap();
         });
     const bool pressed = enabled && ui_.isInteractivePressed(idx);
-    const bool primary = tone == ButtonTone::Primary;
+    // Главная — залита акцентом, как «продолжить» в главном меню:
+    // главное действие выглядит одинаково на всех экранах.
+    const bool primary = tone == ButtonTone::Primary && enabled;
 
     const UiColor fill = !enabled ? withAlpha(theme::Panel, theme::ALPHA_DISABLED)
+                       : primary  ? (pressed ? theme::AccentPressed : theme::Accent)
                        : (pressed ? theme::Accent : theme::PanelRaised);
     const UiColor edge = !enabled ? withAlpha(theme::Stroke, theme::ALPHA_DISABLED)
-                       : pressed ? theme::AccentPressed
-                       : (primary ? theme::Accent : theme::Stroke);
+                       : (pressed || primary) ? theme::Accent : theme::Stroke;
     ui_.rect(r.x, r.y, r.w, r.h, fill);
-    ui_.rectOutline(r.x, r.y, r.w, r.h,
-                    layout_.dp(primary && enabled ? theme::STROKE_SELECTED_DP
-                                                  : theme::STROKE_DP), edge);
+    ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP), edge);
     if (label && label[0]) {
         const f32 ls = ui_.fitScale(label, r.w - layout_.dp(theme::SPACE_S_DP) * 2.f,
                                     theme::TEXT_BODY);
@@ -2726,7 +2764,7 @@ bool UiSystem::drawButton(const Rect& r, const char* label, ButtonTone tone,
         ui_.text(label, r.x + (r.w - tw) * 0.5f,
                  r.y + (r.h - ui_.textHeight(ls)) * 0.5f, ls,
                  !enabled ? theme::TextDisabled
-                          : (pressed ? theme::Ink : theme::TextPrimary));
+                          : (pressed || primary ? theme::Ink : theme::TextPrimary));
     }
     return pressed;
 }
@@ -2735,13 +2773,16 @@ bool UiSystem::drawIconButton(const Rect& r, ControlIcon icon, ButtonTone tone,
                               bool enabled, std::function<void()> onTap)
 {
     const bool pressed = drawButton(r, nullptr, tone, enabled, std::move(onTap));
+    const bool dark = enabled && (pressed || tone == ButtonTone::Primary);
     float uv[4];
     controlIconUv(icon, uv);
     const u32 k = pixelArtScale(std::min(r.w, r.h) * ICON_BUTTON_FRACTION,
                                 CONTROL_ICON_PX);
     const f32 is = (f32)(k * CONTROL_ICON_PX);
+    // На светлой (нажатой или главной) плашке значок тёмный — как на
+    // нажатой круглой кнопке управления.
     const UiColor tint = !enabled ? withAlpha(theme::TextPrimary, theme::ALPHA_DISABLED)
-                       : (pressed ? theme::Ink : theme::TextPrimary);
+                       : (dark ? theme::Ink : theme::TextPrimary);
     ui_.atlasQuad(uv, std::round(r.x + (r.w - is) * 0.5f),
                   std::round(r.y + (r.h - is) * 0.5f), is, is, tint);
     return pressed;
@@ -3300,15 +3341,17 @@ void UiSystem::drawReputationScreen(player::Player& player) {
     auto colorFor = [](factions::ReputationTier t) -> UiColor {
         using factions::ReputationTier;
         switch (t) {
-            case ReputationTier::Hated:      return rgba(220, 40, 40, 255);
-            case ReputationTier::Hostile:    return rgba(200, 80, 40, 255);
-            case ReputationTier::Unfriendly: return rgba(200, 140, 40, 255);
-            case ReputationTier::Neutral:    return rgba(180, 180, 180, 255);
-            case ReputationTier::Friendly:   return rgba(120, 200, 120, 255);
-            case ReputationTier::Honored:    return rgba(80, 200, 240, 255);
-            case ReputationTier::Exalted:    return rgba(240, 200, 80, 255);
+            // Тона — из палитры темы: вражда — цветом опасности,
+            // безразличие — вторичным текстом, почёт — акцентом.
+            case ReputationTier::Hated:      return theme::Danger;
+            case ReputationTier::Hostile:    return theme::Danger;
+            case ReputationTier::Unfriendly: return theme::Hp;
+            case ReputationTier::Neutral:    return theme::TextSecondary;
+            case ReputationTier::Friendly:   return theme::Sp;
+            case ReputationTier::Honored:    return theme::Mp;
+            case ReputationTier::Exalted:    return theme::Accent;
         }
-        return COL_WHITE;
+        return theme::TextPrimary;
     };
 
     const f32 pad    = layout_.dp(theme::SPACE_L_DP);
@@ -3325,13 +3368,13 @@ void UiSystem::drawReputationScreen(player::Player& player) {
         i32 v = rep->get(f);
         auto tier = rep->tier(f);
 
-        ui_.rect(r.x, r.y, r.w, r.h, rgba(30, 40, 55, 240));
-        ui_.rectOutline(r.x, r.y, r.w, r.h, stroke, COL_BLACK);
+        ui_.rect(r.x, r.y, r.w, r.h, theme::PanelRaised);
+        ui_.rectOutline(r.x, r.y, r.w, r.h, stroke, theme::Stroke);
 
         const f32 tx = r.x + pad;
         f32 ty = r.y + pad;
         ui_.text(factions::factionName(f), tx, ty, theme::TEXT_BODY,
-                 COL_WHITE);
+                 theme::TextPrimary);
         ty += ui_.textHeight(theme::TEXT_BODY)
             + layout_.dp(theme::SPACE_S_DP);
 
@@ -3350,8 +3393,8 @@ void UiSystem::drawReputationScreen(player::Player& player) {
         const f32 barY = r.y + (r.h - barH) * 0.5f;
 
         ui_.rect(barX - stroke, barY - stroke,
-                 barW + stroke * 2.f, barH + stroke * 2.f, COL_BLACK);
-        ui_.rect(barX, barY, barW, barH, rgba(40, 40, 40, 255));
+                 barW + stroke * 2.f, barH + stroke * 2.f, theme::Stroke);
+        ui_.rect(barX, barY, barW, barH, theme::Ink);
         ui_.rect(barX, barY, barW * norm, barH, colorFor(tier));
     }
 }
@@ -3378,14 +3421,10 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
         const Rect r = layout_.titleAction(MODE_BUTTON_W_DP);
         const char* label = (saveLoadMode == SaveLoadMode::Save)
             ? cfg::tr("MODE: SAVE") : cfg::tr("MODE: LOAD");
-        int idx = ui_.pushInteractiveRect(r, [this]() {
+        drawButton(r, label, ButtonTone::Normal, true, [this]() {
             saveLoadMode = (saveLoadMode == SaveLoadMode::Save)
                 ? SaveLoadMode::Load : SaveLoadMode::Save;
         });
-        if (ui_.button(label, r, idx, rgba(80, 100, 140, 255), COL_WHITE)) {
-            saveLoadMode = (saveLoadMode == SaveLoadMode::Save)
-                ? SaveLoadMode::Load : SaveLoadMode::Save;
-        }
     }
 
     const u32 P = save::SaveSlotManager::NUM_PROFILES;
@@ -3425,35 +3464,38 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
                 }
             });
 
+            // Карточка — как любая плашка интерфейса: занятая поднята,
+            // пустая — утоплена. Зелёные и красные карточки были
+            // единственными такими в игре.
             bool pressed = ui_.isInteractivePressed(idx);
-            UiColor bg = meta.exists
-                ? (pressed ? rgba(80, 100, 80, 240) : rgba(30, 50, 40, 240))
-                : (pressed ? rgba(80, 60, 60, 240) : rgba(40, 30, 30, 240));
-
+            const UiColor bg = pressed ? theme::Accent
+                             : (meta.exists ? theme::PanelRaised : theme::Panel);
             ui_.rect(cell.x, cell.y, cell.w, cell.h, bg);
             ui_.rectOutline(cell.x, cell.y, cell.w, cell.h,
                             layout_.dp(theme::STROKE_DP),
-                            meta.exists ? rgba(180, 200, 160, 255)
-                                        : rgba(120, 100, 100, 255));
+                            pressed ? theme::AccentPressed : theme::Stroke);
+            const UiColor primary   = pressed ? theme::Ink : theme::TextPrimary;
+            const UiColor secondary = pressed ? theme::Ink : theme::TextSecondary;
 
             const f32 tx = cell.x + pad;
             f32 y = cell.y + pad;
 
             char hdr[48];
             std::snprintf(hdr, sizeof(hdr), cfg::tr("P%u  S%u"), p + 1, s + 1);
-            ui_.text(hdr, tx, y, theme::TEXT_LABEL, COL_WHITE);
+            ui_.text(hdr, tx, y, theme::TEXT_LABEL, secondary);
             y += line;
 
             if (meta.exists) {
-                ui_.text(meta.worldName, tx, y, theme::TEXT_LABEL,
-                         rgba(200, 220, 255, 255));
+                ui_.text(meta.worldName, tx, y, theme::TEXT_LABEL, primary);
                 y += line;
 
-                char buf[64];
-                std::snprintf(buf, sizeof(buf), cfg::tr("Lv %u  |  %us"),
-                              meta.playerLevel, meta.playtimeSec);
-                ui_.text(buf, tx, y, theme::TEXT_CAPTION,
-                         rgba(220, 220, 180, 255));
+                // Время — часами и минутами, как в паузе: семь тысяч
+                // секунд не читаются как «два часа».
+                char tbuf[32], buf[64];
+                formatPlaytime(meta.playtimeSec, tbuf, sizeof(tbuf));
+                std::snprintf(buf, sizeof(buf), cfg::tr("Lv %u  |  %s"),
+                              meta.playerLevel, tbuf);
+                ui_.text(buf, tx, y, theme::TEXT_CAPTION, secondary);
                 y += line;
 
                 time_t ts = (time_t)(meta.timestampMs / 1000ULL);
@@ -3466,8 +3508,7 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
                                   cfg::tr(gMonthNames[tmv->tm_mon % 12]),
                                   tmv->tm_year + 1900,
                                   tmv->tm_hour, tmv->tm_min);
-                    ui_.text(dateBuf, tx, y, theme::TEXT_CAPTION,
-                             rgba(200, 200, 200, 255));
+                    ui_.text(dateBuf, tx, y, theme::TEXT_CAPTION, secondary);
                 }
 
                 // Кнопка удаления — цель касания обычного размера, а
@@ -3477,23 +3518,15 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
                 const f32 delH = layout_.dp(theme::TOUCH_MIN_DP);
                 Rect del{ cell.x + cell.w - delW - pad,
                           cell.y + cell.h - delH - pad, delW, delH };
-                int di = ui_.pushInteractiveRect(del, [this, p, s]() {
-                    if (onDeleteRequested) onDeleteRequested(p, s);
+                // Удаление — с вопросом: сохранение не вернуть.
+                drawButton(del, cfg::tr("DEL"), ButtonTone::Normal, true, [this, p, s]() {
+                    askConfirm(T(StrKey::World_DeleteAsk), T(StrKey::Delete), [this, p, s]() {
+                        if (onDeleteRequested) onDeleteRequested(p, s);
+                    });
                 });
-                bool dpressed = ui_.isInteractivePressed(di);
-                ui_.rect(del.x, del.y, del.w, del.h,
-                         dpressed ? rgba(200, 60, 60, 255)
-                                  : rgba(120, 40, 40, 220));
-                ui_.rectOutline(del.x, del.y, del.w, del.h,
-                                layout_.dp(theme::STROKE_DP), COL_BLACK);
-                const char* dl = cfg::tr("DEL");
-                const f32 dw = ui_.textWidth(dl, theme::TEXT_LABEL);
-                ui_.text(dl, del.x + (del.w - dw) * 0.5f,
-                         del.y + (del.h - ui_.textHeight(theme::TEXT_LABEL)) * 0.5f,
-                         theme::TEXT_LABEL, COL_WHITE);
             } else {
                 ui_.text(cfg::tr("Empty"), tx, y, theme::TEXT_BODY,
-                         rgba(160, 160, 160, 255));
+                         pressed ? theme::Ink : theme::TextDisabled);
             }
         }
     }
@@ -4347,21 +4380,24 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
         bool canNow = (ar.status == crafting::CraftStatus::Ok);
         bool isSel  = (selectedRecipeIdx == idx);
 
-        UiColor bg = isSel
-            ? rgba(120, 100, 60, 240)
-            : (canNow ? rgba(40, 60, 40, 220) : rgba(40, 40, 40, 180));
-
         int ri = ui_.pushInteractiveRect(rr, [this, idx]() {
             selectedRecipeIdx = idx;
         });
+        const bool pressed = ui_.isInteractivePressed(ri);
 
-        bool pressed = ui_.isInteractivePressed(ri);
-        if (pressed) bg = rgba(150, 130, 80, 255);
-
+        // Строка — плашкой темы, как любая кнопка: выбранная — рамкой
+        // акцента, недоступная — утоплена. Зелёные строки и рамки
+        // были единственными такими в интерфейсе.
+        const UiColor bg = pressed ? theme::Accent
+                         : canNow ? theme::PanelRaised
+                         : withAlpha(theme::Panel, theme::ALPHA_DISABLED);
         ui_.rect(rr.x, rr.y, rr.w, rr.h, bg);
         ui_.rectOutline(rr.x, rr.y, rr.w, rr.h,
-                        layout_.dp(theme::STROKE_DP),
-                        canNow ? rgba(120, 220, 120, 255) : COL_BLACK);
+                        layout_.dp(isSel ? theme::STROKE_SELECTED_DP : theme::STROKE_DP),
+                        isSel ? theme::Accent : theme::Stroke);
+        const UiColor main = pressed ? theme::Ink
+                           : (canNow ? theme::TextPrimary : theme::TextDisabled);
+        const UiColor sub  = pressed ? theme::Ink : theme::TextSecondary;
 
         // Значок того, что получится, — слева во всю высоту строки.
         const f32 iconS = rr.h - layout_.dp(theme::SPACE_XS_DP) * 2.f;
@@ -4370,8 +4406,7 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
         const f32 tx = rr.x + iconS + layout_.dp(theme::SPACE_M_DP);
         f32 ty = rr.y + layout_.dp(theme::SPACE_XS_DP);
         ui_.text(items::items().name(r.output.itemId), tx, ty,
-                 theme::TEXT_LABEL,
-                 canNow ? COL_WHITE : rgba(160, 160, 160, 255));
+                 theme::TEXT_LABEL, main);
         ty += ui_.textHeight(theme::TEXT_LABEL) + layout_.dp(theme::SPACE_XS_DP);
 
         char costLine[256] = {};
@@ -4384,22 +4419,21 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
             std::strncat(costLine, piece,
                          sizeof(costLine) - std::strlen(costLine) - 1);
         }
-        ui_.text(costLine, tx, ty, theme::TEXT_CAPTION,
-                 rgba(200, 200, 200, 255));
+        ui_.text(costLine, tx, ty, theme::TEXT_CAPTION, sub);
         ty += ui_.textHeight(theme::TEXT_CAPTION)
             + layout_.dp(theme::SPACE_XS_DP);
 
         if (!canNow) {
             ui_.text(crafting::statusString(ar.status), tx, ty,
-                     theme::TEXT_CAPTION, rgba(220, 120, 120, 255));
+                     theme::TEXT_CAPTION, pressed ? theme::Ink : theme::Danger);
         }
     }
 
     // Правая панель — подробности выбранного рецепта.
     {
-        ui_.rect(pane.x, pane.y, pane.w, pane.h, rgba(30, 25, 20, 240));
+        ui_.rect(pane.x, pane.y, pane.w, pane.h, theme::Panel);
         ui_.rectOutline(pane.x, pane.y, pane.w, pane.h,
-                        layout_.dp(theme::STROKE_DP), COL_BLACK);
+                        layout_.dp(theme::STROKE_DP), theme::Stroke);
 
         const f32 px = pane.x + pad;
         f32 py = pane.y + pad;
@@ -4414,19 +4448,18 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
             ui_.text(items::items().name(r.output.itemId),
                      px + bigS + layout_.dp(theme::SPACE_S_DP),
                      py + (bigS - ui_.textHeight(theme::TEXT_TITLE)) * 0.5f,
-                     theme::TEXT_TITLE, COL_WHITE);
+                     theme::TEXT_TITLE, theme::TextPrimary);
             py += bigS + layout_.dp(theme::SPACE_M_DP);
 
             char lvlBuf[64];
             std::snprintf(lvlBuf, sizeof(lvlBuf), cfg::tr("Level %u"),
                           (unsigned)r.requiredLevel);
-            ui_.text(lvlBuf, px, py, theme::TEXT_CAPTION,
-                     rgba(200, 200, 200, 255));
+            ui_.text(lvlBuf, px, py, theme::TEXT_CAPTION, theme::TextSecondary);
             py += ui_.textHeight(theme::TEXT_CAPTION)
                 + layout_.dp(theme::SPACE_L_DP);
 
             ui_.text(T(StrKey::Craft_Ingredients), px, py, theme::TEXT_LABEL,
-                     rgba(255, 220, 120, 255));
+                     theme::TextSecondary);
             py += ui_.textHeight(theme::TEXT_LABEL)
                 + layout_.dp(theme::SPACE_M_DP);
 
@@ -4450,41 +4483,23 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
                              smallS, COL_WHITE);
                 ui_.text(line, px + layout_.dp(theme::SPACE_S_DP) * 2.f + smallS, py,
                          theme::TEXT_LABEL,
-                         ok ? rgba(180, 240, 180, 255)
-                            : rgba(240, 160, 160, 255));
+                         ok ? theme::TextPrimary : theme::Danger);
                 py += ui_.textHeight(theme::TEXT_LABEL)
                     + layout_.dp(theme::SPACE_S_DP);
             }
 
+            // Главное действие экрана — главной кнопкой; нельзя —
+            // выключенной, с причиной вместо подписи.
             if (ar.status == crafting::CraftStatus::Ok) {
-                int ci = ui_.pushInteractiveRect(act, [this, r]() {
-                    if (onCraft) onCraft(r.id);
-                });
-                bool cpress = ui_.isInteractivePressed(ci);
-                UiColor c = cpress ? rgba(80, 200, 80, 255)
-                                   : rgba(40, 120, 40, 255);
-                ui_.rect(act.x, act.y, act.w, act.h, c);
-                ui_.rectOutline(act.x, act.y, act.w, act.h,
-                                layout_.dp(theme::STROKE_DP), COL_BLACK);
-                const f32 tw = ui_.textWidth(T(StrKey::Craft_Button),
-                                             theme::TEXT_BODY);
-                ui_.text(T(StrKey::Craft_Button),
-                         act.x + (act.w - tw) * 0.5f,
-                         act.y + (act.h - ui_.textHeight(theme::TEXT_BODY)) * 0.5f,
-                         theme::TEXT_BODY, COL_WHITE);
+                drawButton(act, T(StrKey::Craft_Button), ButtonTone::Primary, true,
+                           [this, r]() { if (onCraft) onCraft(r.id); });
             } else {
-                ui_.rect(act.x, act.y, act.w, act.h, rgba(60, 40, 40, 255));
-                ui_.rectOutline(act.x, act.y, act.w, act.h,
-                                layout_.dp(theme::STROKE_DP), COL_BLACK);
-                const char* why = crafting::statusString(ar.status);
-                const f32 tw = ui_.textWidth(why, theme::TEXT_LABEL);
-                ui_.text(why, act.x + (act.w - tw) * 0.5f,
-                         act.y + (act.h - ui_.textHeight(theme::TEXT_LABEL)) * 0.5f,
-                         theme::TEXT_LABEL, rgba(220, 160, 160, 255));
+                drawButton(act, crafting::statusString(ar.status),
+                           ButtonTone::Primary, false, nullptr);
             }
         } else {
             ui_.text(T(StrKey::Craft_Select), px, py, theme::TEXT_BODY,
-                     rgba(180, 180, 180, 255));
+                     theme::TextSecondary);
         }
     }
 }
@@ -4746,7 +4761,7 @@ void UiSystem::drawEnchantScreen(player::Player& player) {
             wal->format(gbuf, sizeof(gbuf));
             std::snprintf(line + at, sizeof(line) - (usize)at, "   %s", gbuf);
         }
-        ui_.text(line, r.x, ty, theme::TEXT_LABEL, COL_WHITE);
+        ui_.text(line, r.x, ty, theme::TEXT_LABEL, theme::TextPrimary);
     }
 
     const auto& recipes = world::enchantRecipes().all();
@@ -4767,28 +4782,29 @@ void UiSystem::drawEnchantScreen(player::Player& player) {
         rr.y -= (enchantScroll.offset - (f32)start * (rowH + rowGap));
         if (rr.y + rr.h > listArea.y + listArea.h + 0.5f) break;
 
-        bool isSel = (enchantCtx.selectedIdx == idxR);
-        UiColor bg = isSel ? rgba(120, 100, 60, 240) : rgba(50, 40, 60, 220);
-
+        const bool isSel = (enchantCtx.selectedIdx == idxR);
         int idx = ui_.pushInteractiveRect(rr, [this, idxR]() {
             enchantCtx.selectedIdx = idxR;
         });
-        if (ui_.isInteractivePressed(idx)) bg = rgba(140, 120, 80, 255);
+        const bool pressed = ui_.isInteractivePressed(idx);
 
-        ui_.rect(rr.x, rr.y, rr.w, rr.h, bg);
+        // Как строка ремесла: плашка темы, выбранная — рамкой акцента.
+        ui_.rect(rr.x, rr.y, rr.w, rr.h, pressed ? theme::Accent : theme::PanelRaised);
         ui_.rectOutline(rr.x, rr.y, rr.w, rr.h,
-                        layout_.dp(theme::STROKE_DP), COL_BLACK);
+                        layout_.dp(isSel ? theme::STROKE_SELECTED_DP : theme::STROKE_DP),
+                        isSel ? theme::Accent : theme::Stroke);
+        const UiColor main = pressed ? theme::Ink : theme::TextPrimary;
+        const UiColor sub  = pressed ? theme::Ink : theme::TextSecondary;
 
         const f32 tx = rr.x + layout_.dp(theme::SPACE_M_DP);
         f32 ty = rr.y + layout_.dp(theme::SPACE_XS_DP);
 
-        ui_.text(r.name ? cfg::tr(r.name) : "?", tx, ty, theme::TEXT_LABEL,
-                 COL_WHITE);
+        ui_.text(r.name ? cfg::tr(r.name) : "?", tx, ty, theme::TEXT_LABEL, main);
         ty += ui_.textHeight(theme::TEXT_LABEL) + layout_.dp(theme::SPACE_XS_DP);
 
         char cost[64];
         std::snprintf(cost, sizeof(cost), cfg::tr("%u gold"), r.goldCost);
-        ui_.text(cost, tx, ty, theme::TEXT_CAPTION, rgba(255, 220, 100, 255));
+        ui_.text(cost, tx, ty, theme::TEXT_CAPTION, pressed ? theme::Ink : theme::Accent);
         ty += ui_.textHeight(theme::TEXT_CAPTION)
             + layout_.dp(theme::SPACE_XS_DP);
 
@@ -4800,14 +4816,14 @@ void UiSystem::drawEnchantScreen(player::Player& player) {
                           items::items().name(m.itemId), (unsigned)m.count);
             std::strncat(mats, piece, sizeof(mats) - std::strlen(mats) - 1);
         }
-        ui_.text(mats, tx, ty, theme::TEXT_CAPTION, rgba(200, 200, 200, 255));
+        ui_.text(mats, tx, ty, theme::TEXT_CAPTION, sub);
     }
 
     // Правая панель — что выбрано и кнопка «зачаровать».
     {
-        ui_.rect(pane.x, pane.y, pane.w, pane.h, rgba(30, 20, 40, 240));
+        ui_.rect(pane.x, pane.y, pane.w, pane.h, theme::Panel);
         ui_.rectOutline(pane.x, pane.y, pane.w, pane.h,
-                        layout_.dp(theme::STROKE_DP), COL_BLACK);
+                        layout_.dp(theme::STROKE_DP), theme::Stroke);
 
         const f32 px = pane.x + pad;
         const f32 py = pane.y + pad;
@@ -4817,33 +4833,21 @@ void UiSystem::drawEnchantScreen(player::Player& player) {
         {
             const auto& r = recipes[(usize)enchantCtx.selectedIdx];
             ui_.text(r.name ? cfg::tr(r.name) : "?", px, py,
-                     theme::TEXT_TITLE, COL_WHITE);
+                     theme::TEXT_TITLE, theme::TextPrimary);
 
             // Зачарование необратимо: оно тратит предмет и золото и
             // насовсем меняет оружие. Такое спрашивает.
             const Rect cr = layout_.primaryActionIn(pane);
             const char* label = r.name ? cfg::tr(r.name) : cfg::tr("ENCHANT");
-            const int ci = ui_.pushInteractiveRect(cr,
-                [this, i = enchantCtx.selectedIdx, label]() {
-                    askConfirm(label, label, [this, i]() {
-                        if (onEnchant) onEnchant((u32)i);
-                    });
-                });
-            const bool cpress = ui_.isInteractivePressed(ci);
-
-            ui_.rect(cr.x, cr.y, cr.w, cr.h,
-                     cpress ? theme::Accent : theme::PanelRaised);
-            ui_.rectOutline(cr.x, cr.y, cr.w, cr.h,
-                            layout_.dp(theme::STROKE_SELECTED_DP),
-                            cpress ? theme::AccentPressed : theme::Accent);
-            const f32 tw = ui_.textWidth(cfg::tr("ENCHANT"), theme::TEXT_BODY);
-            ui_.text(cfg::tr("ENCHANT"), cr.x + (cr.w - tw) * 0.5f,
-                     cr.y + (cr.h - ui_.textHeight(theme::TEXT_BODY)) * 0.5f,
-                     theme::TEXT_BODY,
-                     cpress ? theme::Ink : theme::TextPrimary);
+            drawButton(cr, cfg::tr("ENCHANT"), ButtonTone::Primary, true,
+                       [this, i = enchantCtx.selectedIdx, label]() {
+                           askConfirm(label, label, [this, i]() {
+                               if (onEnchant) onEnchant((u32)i);
+                           });
+                       });
         } else {
             ui_.text(cfg::tr("Select a recipe"), px, py, theme::TEXT_BODY,
-                     rgba(180, 180, 180, 255));
+                     theme::TextSecondary);
         }
     }
 }

@@ -113,6 +113,7 @@ void Player::init(ecs::Registry& reg, const glm::vec3& spawnPos) {
     rp.point = spawnPos;
     rp.set   = true;
     reg.add(entity_, rp);
+    reg.add(entity_, ecs::DeathCount{});
 
     items::Inventory inv{};
     reg.add(entity_, inv);
@@ -978,6 +979,7 @@ void Player::tickDeath(world::ChunkManager& world, f32 dt) {
         dead       = true;
         deathTimer = DEATH_DELAY;
         justDied   = true;
+        if (auto* dc = reg_->get<ecs::DeathCount>(entity_)) ++dc->value;
 
         // ---- Цена поражения ----
         //

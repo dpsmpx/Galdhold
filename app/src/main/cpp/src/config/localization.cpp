@@ -57,7 +57,7 @@ static const char* EN[STR_KEY_COUNT] = {
     /* Menu_GameTitle */    "VOXEL RPG",
     /* Menu_GroupCharacter */ "CHARACTER",
     /* Menu_GroupWorld */   "WORLD",
-    /* Menu_GroupSystem */  "GAME",
+    /* Menu_GroupStats */   "STATISTICS",
 
     /* World_Title */       "WORLDS",
     /* World_New */         "NEW WORLD",
@@ -253,7 +253,7 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Menu_GameTitle */    "VOXEL RPG",
     /* Menu_GroupCharacter */ "ПЕРСОНАЖ",
     /* Menu_GroupWorld */   "МИР",
-    /* Menu_GroupSystem */  "ИГРА",
+    /* Menu_GroupStats */   "СТАТИСТИКА",
 
     /* World_Title */       "МИРЫ",
     /* World_New */         "НОВЫЙ МИР",

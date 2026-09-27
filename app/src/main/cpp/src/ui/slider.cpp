@@ -37,12 +37,12 @@ void labelAndValue(UiContext& ui, Rect r, const std::string& label,
         // И по высоте обе строки обязаны поместиться.
         float lh = ui.textHeight(ls), vh = ui.textHeight(vs);
         const float gapY = std::max(0.f, (r.h - lh - vh) / 3.f);
-        if (!label.empty()) ui.text(label, r.x + pad, r.y + gapY, ls, COL_WHITE);
+        if (!label.empty()) ui.text(label, r.x + pad, r.y + gapY, ls, theme::TextPrimary);
         ui.text(value, r.x + r.w - ui.textWidth(value, vs) - pad,
                 r.y + gapY * 2.f + lh, vs, valueColor);
     } else {
         const float y = r.y + (r.h - ui.textHeight(body)) * 0.5f;
-        if (!label.empty()) ui.text(label, r.x + pad, y, body, COL_WHITE);
+        if (!label.empty()) ui.text(label, r.x + pad, y, body, theme::TextPrimary);
         ui.text(value, r.x + r.w - vw - pad, y, body, valueColor);
     }
 }
@@ -134,11 +134,14 @@ bool sliderWidget(UiContext& ui,
 
     // ---- Рендер ----
     const float stroke = std::max(1.f, std::round(ui.dp(theme::STROKE_DP)));
-    ui.rect(trackX, trackY, trackW, trackH, rgba(40, 40, 40, 255));
-    ui.rectOutline(trackX, trackY, trackW, trackH, stroke, COL_BLACK);
+    // Палитра — темы, как у всего интерфейса: дорожка — ложе панели,
+    // заполненная часть и бегунок — акцент. Голубая дорожка и серый
+    // бегунок были единственными такими элементами в игре.
+    ui.rect(trackX, trackY, trackW, trackH, theme::Ink);
+    ui.rectOutline(trackX, trackY, trackW, trackH, stroke, theme::Stroke);
 
     float fillW = trackW * norm;
-    ui.rect(trackX, trackY, fillW, trackH, rgba(120, 180, 240, 255));
+    ui.rect(trackX, trackY, fillW, trackH, theme::Accent);
 
     const float thumbW = std::round(ui.dp(10.f));
     const float thumbOver = std::round(ui.dp(4.f));
@@ -148,9 +151,9 @@ bool sliderWidget(UiContext& ui,
         thumbX = trackX + trackW - thumbW * 0.5f;
 
     ui.rect(thumbX, trackY - thumbOver, thumbW, trackH + thumbOver * 2.f,
-            pressed ? rgba(255, 240, 160, 255) : rgba(220, 220, 220, 255));
+            pressed ? theme::AccentPressed : theme::TextPrimary);
     ui.rectOutline(thumbX, trackY - thumbOver, thumbW, trackH + thumbOver * 2.f,
-                   stroke, COL_BLACK);
+                   stroke, theme::Ink);
 
     // Значение — справа: в строку с подписью, если та встала над
     // дорожкой, иначе в конце дорожки. Число считалось заново уже
@@ -162,12 +165,12 @@ bool sliderWidget(UiContext& ui,
     const float lineY = stacked
         ? r.y + std::max(0.f, (aboveTrack - ui.textHeight(labelScale)) * 0.5f)
         : r.y + (r.h - ui.textHeight(labelScale)) * 0.5f;
-    if (!label.empty()) ui.text(label, r.x, lineY, labelScale, COL_WHITE);
+    if (!label.empty()) ui.text(label, r.x, lineY, labelScale, theme::TextPrimary);
     // Число — в конце дорожки, по её середине, но не ниже строки.
     const float valueY = std::min(trackY + (trackH - ui.textHeight(valueScale)) * 0.5f,
                                   r.y + r.h - ui.textHeight(valueScale));
     ui.text(valBuf, r.x + r.w - ui.textWidth(valBuf, valueScale), valueY,
-            valueScale, rgba(220, 220, 220, 255));
+            valueScale, theme::TextSecondary);
 
     return changed;
 }
@@ -182,12 +185,17 @@ void toggleWidget(UiContext& ui,
 
     const bool pressed = ui.isInteractivePressed(interactiveIdx);
 
-    UiColor bg = *value ? rgba(80, 160, 80, 220) : rgba(80, 80, 80, 220);
-    if (pressed) bg = rgba(180, 180, 180, 255);
-
+    // Как любая кнопка игры: плашка и рамка темы, нажатая — акцентом.
+    // Включённое видно рамкой и значением акцента, а не зелёной
+    // заливкой: зелёный и серый тумблеры были единственными такими
+    // плашками в интерфейсе.
+    const UiColor bg = pressed ? theme::Accent : theme::PanelRaised;
     ui.rect(r.x, r.y, r.w, r.h, bg);
     ui.rectOutline(r.x, r.y, r.w, r.h,
-                   std::max(1.f, std::round(ui.dp(theme::STROKE_DP))), COL_BLACK);
+                   std::max(1.f, std::round(ui.dp(*value ? theme::STROKE_SELECTED_DP
+                                                         : theme::STROKE_DP))),
+                   pressed ? theme::AccentPressed
+                           : (*value ? theme::Accent : theme::Stroke));
 
     // Ключи On и Off в таблице строк были с самого начала и не
     // звались ни разу: тумблеры настроек писали «ON» и «OFF»
@@ -195,7 +203,8 @@ void toggleWidget(UiContext& ui,
     // английским.
     const char* stateStr = config::T(*value ? config::StrKey::On
                                             : config::StrKey::Off);
-    labelAndValue(ui, r, label, stateStr, COL_WHITE);
+    labelAndValue(ui, r, label, stateStr,
+                  pressed ? theme::Ink : (*value ? theme::Accent : theme::TextSecondary));
 }
 
 void cycleWidget(UiContext& ui,
@@ -211,12 +220,12 @@ void cycleWidget(UiContext& ui,
 
     const bool pressed = ui.isInteractivePressed(interactiveIdx);
 
-    UiColor bg = pressed ? rgba(180, 180, 180, 255) : rgba(60, 60, 80, 220);
-    ui.rect(r.x, r.y, r.w, r.h, bg);
+    ui.rect(r.x, r.y, r.w, r.h, pressed ? theme::Accent : theme::PanelRaised);
     ui.rectOutline(r.x, r.y, r.w, r.h,
-                   std::max(1.f, std::round(ui.dp(theme::STROKE_DP))), COL_BLACK);
+                   std::max(1.f, std::round(ui.dp(theme::STROKE_DP))),
+                   pressed ? theme::AccentPressed : theme::Stroke);
 
-    labelAndValue(ui, r, label, options[cur], rgba(255, 240, 160, 255));
+    labelAndValue(ui, r, label, options[cur], pressed ? theme::Ink : theme::Accent);
 }
 
 } // namespace ui

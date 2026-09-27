@@ -282,6 +282,12 @@ void serializePlayer(ByteWriter& w, ecs::Registry& reg, ecs::Entity player) {
         w.varU32(sp->activeId);
     } else w.writeU8(0);
 
+    // Счёт смертей — статистика мира в паузе.
+    {
+        const auto* dc = reg.get<ecs::DeathCount>(player);
+        w.varU32(dc ? dc->value : 0u);
+    }
+
     serializeInventory(w, reg, player);
 }
 
@@ -560,6 +566,17 @@ bool deserializePlayer(ByteReader& r, ecs::Registry& reg, ecs::Entity player) {
             }
             if (sp) { sp->chapter = chapter; sp->activeId = activeId; }
         }
+    }
+
+    {
+        u32 deaths = 0;
+        if (!r.varU32v(deaths)) return false;
+        auto* dc = reg.get<ecs::DeathCount>(player);
+        if (!dc) {
+            reg.add(player, ecs::DeathCount{});
+            dc = reg.get<ecs::DeathCount>(player);
+        }
+        if (dc) dc->value = deaths;
     }
 
     if (!deserializeInventory(r, reg, player)) return false;

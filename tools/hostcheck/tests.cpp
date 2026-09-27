@@ -9223,8 +9223,8 @@ void testPauseMenuIsGroupedAndComplete() {
         check(has(ui::Screen::Attributes) && has(ui::Screen::SkillTree),
               "атрибуты и навыки остались в паузе");
         check(has(ui::Screen::Reputation), "репутация осталась");
-        check(has(ui::Screen::SaveLoad) && has(ui::Screen::Settings),
-              "сохранение и настройки остались");
+        check(!has(ui::Screen::SaveLoad) && !has(ui::Screen::Settings),
+              "сохранения и настройки — значками в строке заголовка, не разделами");
         check(!has(ui::Screen::Inventory), "сумки в паузе нет — она на HUD");
         check(!has(ui::Screen::Crafting),  "ремесла в паузе нет");
         check(!has(ui::Screen::QuestLog),  "журнала в паузе нет — он в блоке задания");
@@ -9237,26 +9237,15 @@ void testPauseMenuIsGroupedAndComplete() {
                 if (all[i].target == all[j].target) ++dupes;
         check(dupes == 0, "ни один раздел не назван дважды");
 
-        // Группы: развитие персонажа вместе, системное вместе,
-        // репутация — в мировой и тише остальных.
         auto groupOf = [&](ui::Screen sc) {
             for (const auto& e : all) if (e.target == sc) return e.group;
-            return ui::MenuGroup::System;
+            return ui::MenuGroup::World;
         };
         check(groupOf(ui::Screen::Attributes) == ui::MenuGroup::Character &&
               groupOf(ui::Screen::SkillTree)  == ui::MenuGroup::Character,
               "атрибуты и навыки — одна группа «персонаж»");
-        check(groupOf(ui::Screen::SaveLoad) == ui::MenuGroup::System &&
-              groupOf(ui::Screen::Settings) == ui::MenuGroup::System,
-              "сохранение и настройки — одна группа «игра»");
         check(groupOf(ui::Screen::Reputation) == ui::MenuGroup::World,
               "репутация — в группе «мир»");
-        bool repQuiet = false, othersLoud = true;
-        for (const auto& e : all) {
-            if (e.target == ui::Screen::Reputation) repQuiet = e.secondary;
-            else if (e.secondary) othersLoud = false;
-        }
-        check(repQuiet && othersLoud, "тише остальных только репутация");
     }
 
     // ---- 2. Раскладка на разных экранах ----
@@ -9273,36 +9262,49 @@ void testPauseMenuIsGroupedAndComplete() {
         const ui::PauseLayout L = rig.sys.pauseLayout();
         const f32 minH = rig.sys.layout().minCellH();
 
-        std::vector<ui::Rect> all{ L.resume, L.toMenu };
+        const std::vector<ui::Rect> icons{ L.resume, L.toMenu, L.settings, L.saveLoad };
+        std::vector<ui::Rect> all = icons;
         all.insert(all.end(), L.entries.begin(), L.entries.end());
         bool sizeOk = true, overlap = false, inside = true;
         for (usize i = 0; i < all.size(); ++i) {
             const ui::Rect& r = all[i];
             if (r.h + 0.5f < minH || r.w < minH) sizeOk = false;
-            if (r.x < L.area.x - 0.5f || r.x + r.w > L.area.x + L.area.w + 0.5f)
-                inside = false;
+            if (r.x < -0.5f || r.x + r.w > (f32)sz.w + 0.5f) inside = false;
             for (usize j = i + 1; j < all.size(); ++j)
                 if (rectsOverlap(r, all[j])) overlap = true;
         }
+        // Разделы и статистика — в области меню и не друг на друге.
+        for (const ui::Rect& r : L.entries)
+            if (r.x < L.area.x - 0.5f || r.x + r.w > L.area.x + L.area.w + 0.5f)
+                inside = false;
+        if (L.statsPanel.x < L.area.x - 0.5f ||
+            L.statsPanel.x + L.statsPanel.w > L.area.x + L.area.w + 0.5f) inside = false;
+        for (const ui::Rect& r : L.entries)
+            if (rectsOverlap(r, L.statsPanel) || rectsOverlap(r, L.statsTitle)) overlap = true;
         char m[160];
         std::snprintf(m, sizeof(m), "%s: кнопки паузы не мельче пальца", sz.name);
         check(sizeOk, m);
-        std::snprintf(m, sizeof(m), "%s: кнопки паузы не накрывают друг друга", sz.name);
+        std::snprintf(m, sizeof(m), "%s: кнопки и статистика паузы не накрывают друг друга", sz.name);
         check(!overlap, m);
-        std::snprintf(m, sizeof(m), "%s: кнопки паузы в пределах экрана по ширине", sz.name);
+        std::snprintf(m, sizeof(m), "%s: паузa в пределах экрана по ширине", sz.name);
         check(inside, m);
-        // «Продолжить» и «в меню» видны без прокрутки.
-        std::snprintf(m, sizeof(m), "%s: «продолжить» и «в меню» видны сразу", sz.name);
-        check(L.resume.y + L.resume.h <= L.area.y + L.area.h + 0.5f &&
-              L.toMenu.y + L.toMenu.h <= L.area.y + L.area.h + 0.5f, m);
-        // Репутация ниже прочих кнопок.
-        f32 repH = 0.f, fullH = 0.f;
-        for (usize k = 0; k < ui::menuEntries().size(); ++k) {
-            if (ui::menuEntries()[k].secondary) repH = L.entries[k].h;
-            else fullH = L.entries[k].h;
-        }
-        std::snprintf(m, sizeof(m), "%s: репутация ниже остальных кнопок", sz.name);
-        check(repH > 0.f && repH < fullH, m);
+        // Значки — в строке заголовка, не под прокруткой, и правее
+        // самого заголовка.
+        // «PAUSE» ступенью заголовка — шесть знаков по восемь точек
+        // шрифта на единицу ступени: с запасом шире самого слова.
+        const ui::Rect title = rig.sys.layout().menuTitle();
+        const f32 titleEnd = title.x + rig.sys.layout().dp(
+            6.f * 8.f * ui::theme::TEXT_TITLE * ui::theme::TEXT_DP_PER_UNIT);
+        bool iconsInTitle = true;
+        for (const ui::Rect& r : icons)
+            iconsInTitle &= r.y + r.h <= L.area.y + 0.5f && r.x >= titleEnd;
+        std::snprintf(m, sizeof(m), "%s: значки — в строке заголовка, правее слова «пауза»", sz.name);
+        check(iconsInTitle, m);
+        // Все разделы одного вида и роста: ни один не выделяется.
+        bool sameH = true;
+        for (const ui::Rect& r : L.entries) sameH &= std::fabs(r.h - L.entries[0].h) < 0.5f;
+        std::snprintf(m, sizeof(m), "%s: разделы одного роста", sz.name);
+        check(sameH, m);
     }
 
     // ---- 3. Каждый раздел паузы открывается касанием и закрывается назад ----
@@ -9331,6 +9333,18 @@ void testPauseMenuIsGroupedAndComplete() {
                           (int)items[k].target);
             check(rig.sys.screen == ui::Screen::PauseMenu, m);
         }
+        // Значки: настройки и сохранения открываются и закрываются назад.
+        rig.sys.enterGame();
+        rig.sys.openScreen(ui::Screen::PauseMenu);
+        rig.tap([&] { return rig.sys.pauseLayout().settings; });
+        check(rig.sys.screen == ui::Screen::Settings, "шестерёнка открывает настройки");
+        rig.sys.onBackPressed();
+        check(rig.sys.screen == ui::Screen::PauseMenu, "и «назад» из них — в паузу");
+        rig.tap([&] { return rig.sys.pauseLayout().saveLoad; });
+        check(rig.sys.screen == ui::Screen::SaveLoad, "дискета открывает сохранения");
+        rig.sys.onBackPressed();
+        check(rig.sys.screen == ui::Screen::PauseMenu, "и «назад» из них — в паузу");
+
         // «Продолжить» — в игру, «в меню» — зовёт выход в меню.
         rig.sys.enterGame();
         rig.sys.openScreen(ui::Screen::PauseMenu);
@@ -12858,6 +12872,10 @@ void testSettingsButtonsWork() {
         const int seen = changes;
         const ui::SettingsLayout L = sys.settingsLayout();
         tap(L.resetAll);
+        // Сброс — с вопросом: до ответа ничего не сброшено.
+        check(sys.confirm.active && config::settings().invertX,
+              "сброс спрашивает, прежде чем сбросить");
+        tap(sys.layout().confirmButton(1));
         const config::Settings def{};
         check(config::settings().invertX == def.invertX &&
               config::settings().showFps == def.showFps &&
@@ -31526,6 +31544,77 @@ void testButtonLayoutEditor() {
     config::L().setLanguage(savedCfg.language);
 }
 
+// ------------------------------------------------------------
+// Пауза: статистика мира
+// ------------------------------------------------------------
+void testPauseShowsWorldStats() {
+    group("пауза: время в мире, смерти и ход сюжета");
+
+    world::blocks();
+    items::items();
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings() = config::Settings{};
+    config::settings().language = config::Language::Russian;
+    config::L().setLanguage(config::Language::Russian);
+
+    // ---- Числа ----
+    char b[48];
+    ui::formatPlaytime(45u * 60u + 30u, b, sizeof(b));
+    check(std::string(b) == "45 мин", "меньше часа — минутами");
+    ui::formatPlaytime(3u * 3600u + 12u * 60u, b, sizeof(b));
+    check(std::string(b) == "3 ч 12 мин", "больше — часами и минутами");
+    check(ui::pauseStoryPercent(0) == 0 && ui::pauseStoryPercent(2) == 40 &&
+          ui::pauseStoryPercent(quests::STORY_CHAPTERS) == 100 &&
+          ui::pauseStoryPercent(200) == 100,
+          "сюжет — доля завершённых глав, не больше ста");
+
+    // ---- Смерть считается ----
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+    world::ChunkManager wd(0x57A7ull, 1);
+    auto* dc = reg.get<ecs::DeathCount>(pl.entity());
+    check(dc && dc->value == 0, "новый игрок не умирал");
+    if (auto* hp = reg.get<ecs::Health>(pl.entity())) hp->current = 0.f;
+    pl.update(wd, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+    pl.update(wd, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+    check(dc && dc->value == 1, "смерть засчитана один раз, а не каждый кадр");
+
+    // ---- И переживает сохранение ----
+    if (auto* sp = reg.get<quests::StoryProgress>(pl.entity())) sp->chapter = 2;
+    else reg.add(pl.entity(), quests::StoryProgress{ 2, 0 });
+    save::ByteWriter w;
+    save::serializePlayer(w, reg, pl.entity());
+    ecs::Registry reg2;
+    const ecs::Entity p2 = reg2.create();
+    save::ByteReader r(w.data());
+    check(save::deserializePlayer(r, reg2, p2), "сохранение читается");
+    const auto* dc2 = reg2.get<ecs::DeathCount>(p2);
+    check(dc2 && dc2->value == 1, "счёт смертей переживает сохранение");
+
+    // ---- На экране ----
+    ui::UiSystem sys;
+    sys.setDensityDpi(400);
+    sys.setScreenSize(1920, 1080);
+    sys.screen = ui::Screen::PauseMenu;
+    sys.worldPlaytimeSec = 2u * 3600u + 5u * 60u;
+    std::vector<std::string> sink;
+    sys.setTextSink(&sink);
+    sys.tickUi(1.f / 60.f);
+    sys.buildFrame(pl, wd, 60.f);
+    sys.setTextSink(nullptr);
+    check(onScreen(sink, "Время в мире") && onScreen(sink, "2 ч 5 мин"),
+          "время в мире на экране");
+    check(onScreen(sink, "Смерти"), "смерти на экране");
+    check(onScreen(sink, "40%"), "сюжет пройден на 40 %");
+    // Настроек словом больше нет — только значок.
+    check(!onScreen(sink, "НАСТРОЙКИ") && !onScreen(sink, "СОХР"),
+          "у настроек и сохранений нет подписей — они значками");
+
+    config::settings() = savedCfg;
+    config::L().setLanguage(savedCfg.language);
+}
+
 int main() {
     std::printf("hostcheck: проверки логики\n");
     testNoise();
@@ -31598,6 +31687,7 @@ int main() {
     testOblivionElixirIsEarned();
     testSaveKeepsPointsHonest();
     testButtonLayoutEditor();
+    testPauseShowsWorldStats();
     testFlyingThingsAreModels();
     testTradeTellsTruePrice();
     testTradeRefusalIsVisibleAndDead();

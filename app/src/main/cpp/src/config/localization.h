@@ -26,7 +26,7 @@ enum class StrKey : u16 {
     Menu_Crafting, Menu_Trade, Menu_Worlds,
     // Главное меню и выход в него; группы паузы.
     Menu_MainMenu, Menu_Play, Menu_GameTitle,
-    Menu_GroupCharacter, Menu_GroupWorld, Menu_GroupSystem,
+    Menu_GroupCharacter, Menu_GroupWorld, Menu_GroupStats,
 
     // --- Миры ---
     // Мир перестал быть один: его создают, выбирают из списка,
