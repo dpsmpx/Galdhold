@@ -54,6 +54,8 @@ enum class Screen {
     /// паузы. Фоном — тот же мир тем же рендером, камера облетает
     /// место, где стоит игрок.
     MainMenu,
+    /// Редактор раскладки кнопок — поверх игры, с HUD как в игре.
+    ButtonLayout,
 };
 
 /// Разделы меню паузы.
@@ -68,19 +70,22 @@ enum class Screen {
 /// привязанное к месту живёт на главном экране: сумка — кнопкой
 /// HUD, журнал — блоком текущего задания, ремесло — подсказкой у
 /// станка и кнопкой в сумке, миры — в главном меню.
+///
+/// Разделы — подписанными кнопками: «атрибуты», «навыки» и
+/// «репутация» значком не назвать так, чтобы их не путали. Действия,
+/// у которых общепонятный значок есть, — продолжить, настройки,
+/// сохранения, выход в меню, — стоят значками в строке заголовка
+/// (PauseLayout), и в этом списке их нет.
 enum class MenuGroup : u8 {
     Character,   ///< развитие персонажа: атрибуты, навыки
     World,       ///< мир вокруг: репутация у фракций
-    System,      ///< сохранение и настройки
 };
-constexpr u32 MENU_GROUPS = 3;
+constexpr u32 MENU_GROUPS = 2;
 
 struct MenuEntry {
     config::StrKey label;
     Screen      target;
     MenuGroup   group;
-    /// Второстепенный раздел: кнопка ниже и тише остальных.
-    bool        secondary = false;
 };
 const std::vector<MenuEntry>& menuEntries();
 
@@ -122,13 +127,31 @@ enum class SettingsTab : u8 { Input = 0, Ui, Audio, Game, Render, Count };
 /// Отдельно от рисования, как и остальные раскладки: проверка
 /// спрашивает ровно ту геометрию, по которой пауза ловит касания.
 /// Прямоугольники — без прокрутки: рисующий сдвигает их на неё сам.
+/// Строк статистики в паузе: время в мире, смерти, ход сюжета.
+constexpr u32 PAUSE_STATS = 3;
+
+/// Сколько процентов основного сюжета пройдено: доля завершённых глав.
+u32 pauseStoryPercent(u8 chaptersDone);
+
+/// Время в мире словами игры: «3 ч 12 мин», «45 мин».
+void formatPlaytime(u32 seconds, char* out, usize outSize);
+
 struct PauseLayout {
     Rect area{0.f, 0.f, 0.f, 0.f};     ///< видимая область меню
+    /// Значки в строке заголовка, справа налево: «продолжить» — на
+    /// месте кнопки закрытия (закрыть паузу и значит продолжить), в
+    /// главное меню, настройки, сохранения.
     Rect resume{0.f, 0.f, 0.f, 0.f};
     Rect toMenu{0.f, 0.f, 0.f, 0.f};
+    Rect settings{0.f, 0.f, 0.f, 0.f};
+    Rect saveLoad{0.f, 0.f, 0.f, 0.f};
     std::array<Rect, MENU_GROUPS> groupTitle{};
     std::vector<Rect> entries;           ///< по menuEntries()
-    /// Группы стоят столбцами рядом; на узком экране — стопкой.
+    /// Статистика: подпись и строки. Не нажимается.
+    Rect statsTitle{0.f, 0.f, 0.f, 0.f};
+    Rect statsPanel{0.f, 0.f, 0.f, 0.f};
+    std::array<Rect, PAUSE_STATS> stats{};
+    /// Разделы и статистика стоят рядом; на узком экране — стопкой.
     bool columns = true;
     /// Высота всего содержимого — для прокрутки.
     f32 contentH = 0.f;
@@ -189,10 +212,23 @@ struct SettingsLayout {
     }
 };
 
-/// Сколько строк рисует вкладка. buttonLayout — включён ли режим
-/// перемещения кнопок: он добавляет к «Управлению» подсказку и кнопку
-/// сброса раскладки.
-u32 settingsRowCount(SettingsTab tab, bool buttonLayout);
+/// Сколько строк рисует вкладка.
+u32 settingsRowCount(SettingsTab tab);
+
+/// Раскладка панели редактора кнопок: одна строка сверху по центру,
+/// на узком экране — две.
+struct ButtonLayoutUi {
+    Rect panel{0.f, 0.f, 0.f, 0.f};
+    Rect reset{0.f, 0.f, 0.f, 0.f};      ///< «Сбросить» — к тому, что было
+    Rect defaults{0.f, 0.f, 0.f, 0.f};   ///< «По умолчанию» — к штатной
+    Rect minus{0.f, 0.f, 0.f, 0.f};      ///< размер выбранной меньше
+    Rect value{0.f, 0.f, 0.f, 0.f};      ///< её размер, в процентах
+    Rect plus{0.f, 0.f, 0.f, 0.f};       ///< больше
+    Rect apply{0.f, 0.f, 0.f, 0.f};      ///< «Применить» — и в игру
+    Rect hint{0.f, 0.f, 0.f, 0.f};       ///< подсказка под панелью
+    bool twoRows = false;
+    bool hintAbove = false;              ///< панель над поясом — подсказка над ней
+};
 
 struct TradeContext {
     u32 traderEntity = 0;
@@ -347,6 +383,26 @@ public:
     /// ---- Trade ----
     TradeContext tradeCtx{};
 
+    /// ---- Статистика в паузе ----
+    ///
+    /// Время в мире кладёт снаружи движок: счётчик живёт там, рядом
+    /// с сохранением. Смерти и сюжет интерфейс читает у игрока сам.
+    u32 worldPlaytimeSec = 0;
+
+    /// ---- Атрибуты: черновик распределения ----
+    ///
+    /// Сколько очков положено в каждую строку в этот заход, но ещё не
+    /// вложено. «−» снимает только отсюда: вложенное очко назад не
+    /// вынимается, иначе персонажа перестраивали бы нажатием кнопки.
+    /// Уйти с экрана, не нажав «Применить», — черновик забыт.
+    std::array<i32, 4> attrDraft{};
+    /// Вложить черновик. Возвращает, сколько очков вложено.
+    i32 commitAttrDraft(player::Player& player);
+    /// «Применить» в строке заголовка атрибутов.
+    Rect attrApplyButton() const {
+        return layout_.titleAction(MODE_BUTTON_W_DP);
+    }
+
     /// ---- Enchant ----
     EnchantContext enchantCtx{};
     u32 nearbyAltar = 0;
@@ -438,6 +494,8 @@ public:
     DialogueLayout dialogueLayout(const std::string& text, u32 choiceCount,
                                   bool hasName) const;
     SettingsLayout settingsLayout() const;
+    /// Раскладка редактора кнопок — та, по которой он рисует.
+    ButtonLayoutUi buttonLayoutUi() const;
     /// Прямоугольник вкладки настроек.
     Rect settingsTabRect(u32 index) const;
     /// Ширина кнопки «сбросить всё».
@@ -630,9 +688,47 @@ public:
     /// только ссылается на неё, пока она показана.
     void setPreviewImage(VkImageView view, VkSampler sampler);
 
-    /// Режим раскладки: кнопки можно перетаскивать по экрану (ТЗ 5.2).
-    /// Пока включён, обычные действия кнопок не срабатывают.
-    bool buttonLayoutMode = false;
+    // ---- Редактор раскладки кнопок (ТЗ 5.2) ----
+    //
+    // Открывается сразу поверх игры: игрок видит HUD таким, каким он
+    // будет, тащит кнопки пальцем и меняет размер выбранной. Пока
+    // экран открыт, раскладка живёт в черновике, а не в настройках:
+    // в settings.cfg она попадает только по «Применить», и после
+    // этого игрок сразу возвращается в игру. «Назад» — отказ.
+    struct ButtonLayoutDraft {
+        std::array<f32, config::Settings::BUTTON_SLOTS> offX{};
+        std::array<f32, config::Settings::BUTTON_SLOTS> offY{};
+        std::array<f32, config::Settings::BUTTON_SLOTS> size{};
+        /// Штатная раскладка: все на своих местах, размер — единица.
+        ButtonLayoutDraft() { size.fill(1.f); }
+    };
+    ButtonLayoutDraft layoutEdit{};
+    /// Какой раскладка была, когда редактор открыли, — для «Сбросить».
+    ButtonLayoutDraft layoutOrig{};
+    /// Выбранная кнопка: слот раскладки и её номер во вводе.
+    i32 layoutSelSlot = -1;
+    u32 layoutSelId   = 0;
+    /// Растёт, когда черновик поменяли кнопки редактора (сброс,
+    /// по умолчанию, размер), — ввод по нему узнаёт, что пора взять
+    /// раскладку из черновика. Перетаскивание его не трогает: ввод
+    /// сам двигал кнопку и уже знает, где она.
+    u32 layoutVersion = 0;
+
+    /// Открыть редактор с раскладкой из настроек.
+    void openButtonLayout();
+    /// Ввод сообщает: кнопку слота `slot` (номер `id`) отпустили
+    /// здесь. Она же становится выбранной.
+    void layoutPicked(u32 slot, u32 id, f32 offX, f32 offY);
+    /// «Применить»: черновик — в настройки (и в settings.cfg через
+    /// onSettingsChanged), и сразу обратно в игру.
+    void layoutApply();
+    /// «Сбросить»: черновик — таким, каким редактор открыли.
+    void layoutRevert();
+    /// «По умолчанию»: все кнопки на штатных местах и штатного размера.
+    void layoutDefaults();
+    /// Размер выбранной кнопки на шаг больше (`dir` > 0) или меньше.
+    void layoutResize(i32 dir);
+    static constexpr f32 LAYOUT_SIZE_STEP = 0.1f;
 
     /// Откуда пришли: экраны под текущим, ближний — последним.
     ///
@@ -672,6 +768,8 @@ public:
     /// бесконечную цепочку одних и тех же двух экранов.
     void openScreen(Screen s) {
         if (s == screen) return;
+        // Черновик атрибутов живёт один заход на экран.
+        if (s == Screen::Attributes) attrDraft = {};
         for (u32 i = 0; i < navDepth; ++i) {
             if (navStack[i] == s) { navDepth = i; screen = s; return; }
         }
@@ -840,6 +938,21 @@ private:
     void drawStepper(const Rect& r, const char* label,
                      bool pressed, bool enabled);
 
+    /// Вес кнопки: главное действие экрана выделено рамкой акцента,
+    /// остальные — обычной рамкой. Третьего вида нет: кнопка, которая
+    /// выглядит иначе, должна и значить иное.
+    enum class ButtonTone : u8 { Normal, Primary };
+    /// Кнопка с подписью — одного вида на всю игру. Возвращает, нажата
+    /// ли она в этом кадре. Выключенная не зовёт `onTap` и видна
+    /// приглушённой; касание по ней всё равно поглощается.
+    bool drawButton(const Rect& r, const char* label, ButtonTone tone,
+                    bool enabled, std::function<void()> onTap);
+    /// Та же кнопка со значком вместо подписи: пиксельный значок
+    /// кнопок управления, целым числом пикселей экрана на пиксель.
+    bool drawIconButton(const Rect& r, ControlIcon icon, ButtonTone tone,
+                        bool enabled, std::function<void()> onTap);
+
+
     void drawDialogueScreen(player::Player& player,
                             world::ChunkManager& world);
     void drawQuestLogScreen(player::Player& player);
@@ -865,6 +978,12 @@ private:
     void drawTradeScreen(player::Player& player);
     void drawEnchantScreen(player::Player& player);
     void drawSettingsScreen(player::Player& player);
+    /// Редактор раскладки: рамки кнопок, панель и подсказка.
+    void drawButtonLayoutEditor();
+    /// Всплывающее событие по центру: заголовок (может не быть) и
+    /// строка, прозрачность 0..1, рамка акцента или обычная.
+    void drawEventBanner(const char* head, const char* line, f32 yFrac,
+                         f32 alpha01, bool accent);
     /// Сказать игре, что настройки поменялись.
     ///
     /// Раньше это был лямбда-объект на стеке drawSettingsScreen, и
@@ -934,7 +1053,10 @@ private:
     /// стопкой и в высоту не помещаются.
     Scroll pauseScroll;
     /// Уже столбца пауза в столбцы не раскладывается.
-    static constexpr f32 PAUSE_MIN_COL_DP = 150.f;
+    static constexpr f32 PAUSE_MIN_COL_DP = 200.f;
+    /// Шире столбец паузы не растёт: кнопка во всю ширину планшета
+    /// не читается лучше, а пустое место — не беда.
+    static constexpr f32 PAUSE_MAX_COL_DP = 380.f;
     /// Окно превью в карточке мира: ширина к высоте. Снимок области
     /// 64x64 в изометрии чуть шире, чем выше.
     static constexpr f32 WORLD_PREVIEW_ASPECT = 1.35f;
@@ -949,6 +1071,9 @@ private:
     /// Значок на круглой кнопке и на кнопке навигации — такая доля
     /// её поперечника, не больше.
     static constexpr f32 PAD_ICON_FRACTION = 0.62f;
+    /// Доля значка в кнопке меню со значком: та же, что у кнопок
+    /// управления, — значок один и тот же рисунок везде.
+    static constexpr f32 ICON_BUTTON_FRACTION = 0.62f;
     static constexpr f32 NAV_ICON_FRACTION = 0.66f;
     /// Подложка блока задания: заметна как кнопка, но тише полос.
     static constexpr u8 QUEST_BLOCK_ALPHA = 128;

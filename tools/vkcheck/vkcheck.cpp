@@ -25,6 +25,7 @@
 #include "render/flora_models.h"
 #include "render/flora_renderer.h"
 #include "render/creature_models.h"
+#include "render/precip_instances.h"
 #include "entity/showcase.h"
 #include "entity/locomotion.h"
 #include "items/item_def.h"
@@ -195,6 +196,12 @@ int main(int argc, char** argv) {
     // время от отправки до забора. Считает процессор (lavapipe) —
     // переносится доля, а не миллисекунды.
     int   repeat = 1;
+    // Осадки: сетка капель перед камерой, тем же конвейером свечения и
+    // тем же построением инстансов, что в игре, и в том же месте кадра —
+    // после неба и воды. --precip-before-sky рисует их там, где они
+    // стояли до исправления (до неба): проверка обязана видеть разницу.
+    const char* precip = "";
+    bool  precipBeforeSky = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto next = [&]() -> const char* { return (i + 1 < argc) ? argv[++i] : "0"; };
@@ -237,6 +244,8 @@ int main(int argc, char** argv) {
             showPitch = (float)atof(next()); showSide = (float)atof(next());
         }
         else if (a == "--showcase-first") showFirst = atoi(next());
+        else if (a == "--precip") precip = next();
+        else if (a == "--precip-before-sky") precipBeforeSky = true;
         else if (a == "--scene") {
             const std::string v = next();
             if (v == "minimal") minimalScene = true;
@@ -810,6 +819,59 @@ int main(int argc, char** argv) {
                     (unsigned)n, set.meshes().size(), quads, sorted.size(), cDraws.size());
     }
 
+    // ---- осадки: капли в инстансы и конвейер свечения, как в игре ----
+    vk::GraphicsPipeline glowPipe;
+    vk::Buffer cubeVb, cubeIb, glowInst;
+    u32 glowCount = 0;
+    if (*precip) {
+        const bool snow = !std::strcmp(precip, "snow");
+        if (!snow && std::strcmp(precip, "rain")) {
+            std::printf("vkcheck: осадки бывают rain или snow, а не %s\n", precip);
+            return 2;
+        }
+        // Сетка вдаль и вширь по всему полю зрения: капли ложатся и на
+        // землю, и на небо. Разброс растёт с расстоянием — так сетка
+        // заполняет кадр, а не столбик по центру.
+        const glm::vec3 e = cam.position(), fw = cam.forward(), rt = cam.right();
+        std::vector<world::Drop> drops;
+        u32 h = 0x9E3779B9u;
+        auto rnd = [&h]() {
+            h ^= h << 13; h ^= h >> 17; h ^= h << 5;
+            return (float)(h & 0xFFFFu) / 65535.f;
+        };
+        for (int k = 0; k < 10; ++k)
+            for (int i = -8; i <= 8; ++i)
+                for (int j = -4; j <= 4; ++j) {
+                    const float dist = 2.5f + (float)k * 1.3f + rnd();
+                    world::Drop d;
+                    d.pos = e + fw * dist
+                          + rt * (((float)i + rnd() - 0.5f) / 8.f * 1.1f * dist)
+                          + glm::vec3(0.f, ((float)j + rnd() - 0.5f) / 4.f * 0.65f * dist, 0.f);
+                    d.vel   = glm::vec3(0.f, snow ? -2.4f : -26.f, 0.f);
+                    d.sway  = rnd() * 6.2831853f;
+                    d.killY = -1e9f;
+                    d.alive = true;
+                    drops.push_back(d);
+                }
+        std::vector<render::MobInstance> inst;
+        render::precipInstances(drops, snow ? 1.f : 0.f, e, inst);
+        glowCount = (u32)inst.size();
+        if (!cubeVb.create(dev, phys, sizeof(render::MOB_CUBE_V), vk::BufferUsage::Vertex, true) ||
+            !cubeIb.create(dev, phys, sizeof(render::MOB_CUBE_I), vk::BufferUsage::Index, true) ||
+            !glowInst.create(dev, phys, std::max<usize>(1, inst.size()) * sizeof(render::MobInstance),
+                             vk::BufferUsage::Vertex, true))
+            return 1;
+        cubeVb.write(render::MOB_CUBE_V, sizeof(render::MOB_CUBE_V));
+        cubeIb.write(render::MOB_CUBE_I, sizeof(render::MOB_CUBE_I));
+        if (!inst.empty()) glowInst.write(inst.data(), inst.size() * sizeof(render::MobInstance));
+        const vk::PipelineDesc d = render::glowPipelineDesc(rp, desc.layout(), DEPTH);
+        if (!glowPipe.create(dev, shaders, d)) { std::printf("vkcheck: конвейер свечения\n"); return 1; }
+        std::printf("vkcheck: осадки — %s, капель %zu, инстансов %u, рисуются %s\n",
+                    snow ? "снег" : "дождь", drops.size(), glowCount,
+                    precipBeforeSky ? "ДО неба (порядок до исправления)"
+                                    : "после неба и воды (как в игре)");
+    }
+
     if (minimalScene) {
         // Та же строка, что печатает игра: числа обязаны сойтись.
         std::printf("vkcheck: debug_scene=true | камера %.3f %.3f %.3f, "
@@ -1029,6 +1091,21 @@ int main(int argc, char** argv) {
             }
         }
 
+        // Свечение без записи глубины: нарисованное до неба небо
+        // закрашивает. Так дождь и шёл только на фоне земли.
+        auto drawGlow = [&]() {
+            if (!glowPipe.valid() || !glowCount) return;
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, glowPipe.handle());
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, glowPipe.layout(),
+                                    0, 1, &set, 0, nullptr);
+            VkBuffer vbs[2] = { cubeVb.handle(), glowInst.handle() };
+            VkDeviceSize offs[2] = { 0, 0 };
+            vkCmdBindVertexBuffers(cmd, 0, 2, vbs, offs);
+            vkCmdBindIndexBuffer(cmd, cubeIb.handle(), 0, VK_INDEX_TYPE_UINT32);
+            vkCmdDrawIndexed(cmd, 36, glowCount, 0, 0, 0);
+        };
+        if (precipBeforeSky) drawGlow();
+
         // Небо — после непрозрачного и до воды, ровно как в игре.
         if (drawSky && skyPipe.valid()) {
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, skyPipe.handle());
@@ -1039,6 +1116,9 @@ int main(int argc, char** argv) {
         }
 
         drawAll(blendPipe,  true);
+
+        // Полупрозрачное свечение — после неба и воды, как в игре.
+        if (!precipBeforeSky) drawGlow();
     }
 
     vkCmdEndRenderPass(cmd);

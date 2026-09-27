@@ -43,6 +43,7 @@
 #include "crafting/crafting.h"
 #include "crafting/recipe.h"
 #include "items/item_use.h"
+#include "items/loot_table.h"
 #include "combat/resonance.h"
 #include "combat/swing.h"
 #include "combat/guard.h"
@@ -4234,7 +4235,8 @@ void testFramePassOrder() {
     const usize opaque   = at("chunkRenderer_.renderOpaque");
     const usize npc      = at("npcRenderer_.render");
     const usize mob      = at("mobRenderer_.render");
-    const usize proj     = at("projRenderer_.render");
+    const usize proj     = at("projRenderer_.renderOpaque");
+    const usize glow     = at("projRenderer_.renderTransparent");
     const usize item     = at("itemRenderer_.render");
     const usize sky      = at("skybox_.render");
     const usize blended  = at("chunkRenderer_.renderBlended");
@@ -4257,6 +4259,13 @@ void testFramePassOrder() {
     check(sky < blended, "небо рисуется до воды");
     check(mob < blended && npc < blended && item < blended,
           "вода рисуется после непрозрачных сущностей");
+    // Свечение (дождь, снег, осколки, огоньки заклинаний) — после
+    // неба и воды. Оно не пишет глубину, и небо, нарисованное позже,
+    // затирало капли на фоне неба: дождь шёл только на фоне земли.
+    check(glow != NONE, "полупрозрачное свечение рисуется отдельно");
+    check(sky < glow, "свечение рисуется после неба");
+    check(blended < glow, "и после воды — вода не блёкнет над каплями");
+    check(glow < outline, "контур блока — после свечения");
     check(blended < outline, "контур блока — после воды");
     check(outline < ui, "интерфейс рисуется последним");
 
@@ -9222,8 +9231,8 @@ void testPauseMenuIsGroupedAndComplete() {
         check(has(ui::Screen::Attributes) && has(ui::Screen::SkillTree),
               "атрибуты и навыки остались в паузе");
         check(has(ui::Screen::Reputation), "репутация осталась");
-        check(has(ui::Screen::SaveLoad) && has(ui::Screen::Settings),
-              "сохранение и настройки остались");
+        check(!has(ui::Screen::SaveLoad) && !has(ui::Screen::Settings),
+              "сохранения и настройки — значками в строке заголовка, не разделами");
         check(!has(ui::Screen::Inventory), "сумки в паузе нет — она на HUD");
         check(!has(ui::Screen::Crafting),  "ремесла в паузе нет");
         check(!has(ui::Screen::QuestLog),  "журнала в паузе нет — он в блоке задания");
@@ -9236,26 +9245,15 @@ void testPauseMenuIsGroupedAndComplete() {
                 if (all[i].target == all[j].target) ++dupes;
         check(dupes == 0, "ни один раздел не назван дважды");
 
-        // Группы: развитие персонажа вместе, системное вместе,
-        // репутация — в мировой и тише остальных.
         auto groupOf = [&](ui::Screen sc) {
             for (const auto& e : all) if (e.target == sc) return e.group;
-            return ui::MenuGroup::System;
+            return ui::MenuGroup::World;
         };
         check(groupOf(ui::Screen::Attributes) == ui::MenuGroup::Character &&
               groupOf(ui::Screen::SkillTree)  == ui::MenuGroup::Character,
               "атрибуты и навыки — одна группа «персонаж»");
-        check(groupOf(ui::Screen::SaveLoad) == ui::MenuGroup::System &&
-              groupOf(ui::Screen::Settings) == ui::MenuGroup::System,
-              "сохранение и настройки — одна группа «игра»");
         check(groupOf(ui::Screen::Reputation) == ui::MenuGroup::World,
               "репутация — в группе «мир»");
-        bool repQuiet = false, othersLoud = true;
-        for (const auto& e : all) {
-            if (e.target == ui::Screen::Reputation) repQuiet = e.secondary;
-            else if (e.secondary) othersLoud = false;
-        }
-        check(repQuiet && othersLoud, "тише остальных только репутация");
     }
 
     // ---- 2. Раскладка на разных экранах ----
@@ -9272,36 +9270,49 @@ void testPauseMenuIsGroupedAndComplete() {
         const ui::PauseLayout L = rig.sys.pauseLayout();
         const f32 minH = rig.sys.layout().minCellH();
 
-        std::vector<ui::Rect> all{ L.resume, L.toMenu };
+        const std::vector<ui::Rect> icons{ L.resume, L.toMenu, L.settings, L.saveLoad };
+        std::vector<ui::Rect> all = icons;
         all.insert(all.end(), L.entries.begin(), L.entries.end());
         bool sizeOk = true, overlap = false, inside = true;
         for (usize i = 0; i < all.size(); ++i) {
             const ui::Rect& r = all[i];
             if (r.h + 0.5f < minH || r.w < minH) sizeOk = false;
-            if (r.x < L.area.x - 0.5f || r.x + r.w > L.area.x + L.area.w + 0.5f)
-                inside = false;
+            if (r.x < -0.5f || r.x + r.w > (f32)sz.w + 0.5f) inside = false;
             for (usize j = i + 1; j < all.size(); ++j)
                 if (rectsOverlap(r, all[j])) overlap = true;
         }
+        // Разделы и статистика — в области меню и не друг на друге.
+        for (const ui::Rect& r : L.entries)
+            if (r.x < L.area.x - 0.5f || r.x + r.w > L.area.x + L.area.w + 0.5f)
+                inside = false;
+        if (L.statsPanel.x < L.area.x - 0.5f ||
+            L.statsPanel.x + L.statsPanel.w > L.area.x + L.area.w + 0.5f) inside = false;
+        for (const ui::Rect& r : L.entries)
+            if (rectsOverlap(r, L.statsPanel) || rectsOverlap(r, L.statsTitle)) overlap = true;
         char m[160];
         std::snprintf(m, sizeof(m), "%s: кнопки паузы не мельче пальца", sz.name);
         check(sizeOk, m);
-        std::snprintf(m, sizeof(m), "%s: кнопки паузы не накрывают друг друга", sz.name);
+        std::snprintf(m, sizeof(m), "%s: кнопки и статистика паузы не накрывают друг друга", sz.name);
         check(!overlap, m);
-        std::snprintf(m, sizeof(m), "%s: кнопки паузы в пределах экрана по ширине", sz.name);
+        std::snprintf(m, sizeof(m), "%s: паузa в пределах экрана по ширине", sz.name);
         check(inside, m);
-        // «Продолжить» и «в меню» видны без прокрутки.
-        std::snprintf(m, sizeof(m), "%s: «продолжить» и «в меню» видны сразу", sz.name);
-        check(L.resume.y + L.resume.h <= L.area.y + L.area.h + 0.5f &&
-              L.toMenu.y + L.toMenu.h <= L.area.y + L.area.h + 0.5f, m);
-        // Репутация ниже прочих кнопок.
-        f32 repH = 0.f, fullH = 0.f;
-        for (usize k = 0; k < ui::menuEntries().size(); ++k) {
-            if (ui::menuEntries()[k].secondary) repH = L.entries[k].h;
-            else fullH = L.entries[k].h;
-        }
-        std::snprintf(m, sizeof(m), "%s: репутация ниже остальных кнопок", sz.name);
-        check(repH > 0.f && repH < fullH, m);
+        // Значки — в строке заголовка, не под прокруткой, и правее
+        // самого заголовка.
+        // «PAUSE» ступенью заголовка — шесть знаков по восемь точек
+        // шрифта на единицу ступени: с запасом шире самого слова.
+        const ui::Rect title = rig.sys.layout().menuTitle();
+        const f32 titleEnd = title.x + rig.sys.layout().dp(
+            6.f * 8.f * ui::theme::TEXT_TITLE * ui::theme::TEXT_DP_PER_UNIT);
+        bool iconsInTitle = true;
+        for (const ui::Rect& r : icons)
+            iconsInTitle &= r.y + r.h <= L.area.y + 0.5f && r.x >= titleEnd;
+        std::snprintf(m, sizeof(m), "%s: значки — в строке заголовка, правее слова «пауза»", sz.name);
+        check(iconsInTitle, m);
+        // Все разделы одного вида и роста: ни один не выделяется.
+        bool sameH = true;
+        for (const ui::Rect& r : L.entries) sameH &= std::fabs(r.h - L.entries[0].h) < 0.5f;
+        std::snprintf(m, sizeof(m), "%s: разделы одного роста", sz.name);
+        check(sameH, m);
     }
 
     // ---- 3. Каждый раздел паузы открывается касанием и закрывается назад ----
@@ -9330,6 +9341,18 @@ void testPauseMenuIsGroupedAndComplete() {
                           (int)items[k].target);
             check(rig.sys.screen == ui::Screen::PauseMenu, m);
         }
+        // Значки: настройки и сохранения открываются и закрываются назад.
+        rig.sys.enterGame();
+        rig.sys.openScreen(ui::Screen::PauseMenu);
+        rig.tap([&] { return rig.sys.pauseLayout().settings; });
+        check(rig.sys.screen == ui::Screen::Settings, "шестерёнка открывает настройки");
+        rig.sys.onBackPressed();
+        check(rig.sys.screen == ui::Screen::PauseMenu, "и «назад» из них — в паузу");
+        rig.tap([&] { return rig.sys.pauseLayout().saveLoad; });
+        check(rig.sys.screen == ui::Screen::SaveLoad, "дискета открывает сохранения");
+        rig.sys.onBackPressed();
+        check(rig.sys.screen == ui::Screen::PauseMenu, "и «назад» из них — в паузу");
+
         // «Продолжить» — в игру, «в меню» — зовёт выход в меню.
         rig.sys.enterGame();
         rig.sys.openScreen(ui::Screen::PauseMenu);
@@ -9858,7 +9881,7 @@ void testSettingsFitAndDoSomething() {
         { 2560, 1600, 280, "2560x1600" },
         {  640,  360, 240, "640x360"   },
     };
-    const u32 MAX_ROWS = 12;   // столько во вкладке «Управление»
+    const u32 MAX_ROWS = 10;   // столько во вкладке «Управление»
 
     int problems = 0;
     {
@@ -9876,7 +9899,6 @@ void testSettingsFitAndDoSomething() {
             sys.setScreenSize(sz.w, sz.h);
             sys.screen = ui::Screen::Settings;
             sys.settingsTab = ui::SettingsTab::Input;
-            sys.buttonLayoutMode = true;     // все двенадцать строк
             sys.tickUi(1.f / 60.f);
             sys.buildFrame(pl, wd, 60.f);
             const ui::SettingsLayout L = sys.settingsLayout();
@@ -12778,8 +12800,7 @@ void testSettingsButtonsWork() {
         int rows = 0;
         for (u32 t = 0; t < (u32)ui::SettingsTab::Count; ++t) {
             tap(sys.settingsTabRect(t));
-            const u32 n = ui::settingsRowCount((ui::SettingsTab)t,
-                                               sys.buttonLayoutMode);
+            const u32 n = ui::settingsRowCount((ui::SettingsTab)t);
             for (u32 r = 0; r < n; ++r) {
                 tap(row(r));
                 ++rows;
@@ -12794,9 +12815,6 @@ void testSettingsButtonsWork() {
                     frame();
                 }
             }
-            // Режим перемещения кнопок мог включиться нажатием —
-            // возвращаем, чтобы следующий проход считал те же строки.
-            sys.buttonLayoutMode = false;
         }
         char m[120];
         std::snprintf(m, sizeof(m), "нажато строк настроек: %d, игра жива", rows);
@@ -12862,6 +12880,10 @@ void testSettingsButtonsWork() {
         const int seen = changes;
         const ui::SettingsLayout L = sys.settingsLayout();
         tap(L.resetAll);
+        // Сброс — с вопросом: до ответа ничего не сброшено.
+        check(sys.confirm.active && config::settings().invertX,
+              "сброс спрашивает, прежде чем сбросить");
+        tap(sys.layout().confirmButton(1));
         const config::Settings def{};
         check(config::settings().invertX == def.invertX &&
               config::settings().showFps == def.showFps &&
@@ -19122,6 +19144,36 @@ void testRainAndSnowParticles() {
                     mgr.setVoxel(8 + dx, ceil, 8 + dz, world::AIR);
         }
 
+        // ---- 6b. На воду капля ложится, а не идёт до дна ----
+        //
+        // Вода не твёрдая, и капли пролетали её насквозь. Пока
+        // полупрозрачное рисовалось до воды, вода их хотя бы
+        // тонировала; теперь свечение идёт после воды, и дождь под
+        // гладью был бы виден как над сушей.
+        {
+            const i32 surf = ground + 2;
+            const i32 span = (i32)world::Precipitation::RADIUS + 6;
+            for (i32 dx = -span; dx <= span; ++dx)
+                for (i32 dz = -span; dz <= span; ++dz)
+                    mgr.setVoxel(8 + dx, surf, 8 + dz, world::WATER);
+
+            world::Precipitation p;
+            const glm::vec3 above{ 8.5f, (f32)surf + 2.6f, 8.5f };
+            for (i32 i = 0; i < 60; ++i)
+                p.update(mgr, above, 1.f, 0.f, glm::vec2{ 0.f }, 1.f / 60.f);
+            i32 under = 0, over = 0;
+            for (const auto& d : p.drops()) {
+                if (!d.alive) continue;
+                if (d.pos.y < (f32)(surf + 1) - 0.001f) ++under; else ++over;
+            }
+            check(over > 0, "над водой дождь идёт");
+            check(under == 0, "и кончается на глади, а не на дне");
+
+            for (i32 dx = -span; dx <= span; ++dx)
+                for (i32 dz = -span; dz <= span; ++dz)
+                    mgr.setVoxel(8 + dx, surf, 8 + dz, world::AIR);
+        }
+
         // ---- 7. Ясная погода гасит всё разом ----
         {
             world::Precipitation p;
@@ -19138,8 +19190,11 @@ void testRainAndSnowParticles() {
             for (i32 i = 0; i < 40; ++i)
                 p.update(mgr, eye, 1.f, 0.f, glm::vec2{ 0.f }, 1.f / 60.f);
 
+            // Глаз для инстансов — далеко вверху: у самого глаза капли
+            // гаснут, а здесь проверяется, что вдали не пропала ни одна.
+            const glm::vec3 far = eye + glm::vec3(0.f, 500.f, 0.f);
             std::vector<render::MobInstance> inst;
-            render::precipInstances(p, 0.f, inst);
+            render::precipInstances(p, 0.f, far, inst);
             check(inst.size() == p.liveCount(),
                   "инстансов ровно столько, сколько живых капель");
             check(!inst.empty(), "и они есть");
@@ -19159,13 +19214,54 @@ void testRainAndSnowParticles() {
             world::Precipitation s;
             for (i32 i = 0; i < 40; ++i)
                 s.update(mgr, eye, 1.f, 1.f, glm::vec2{ 0.f }, 1.f / 60.f);
-            render::precipInstances(s, 1.f, snowInst);
+            render::precipInstances(s, 1.f, far, snowInst);
             check(!snowInst.empty(), "снежинки тоже становятся инстансами");
             if (!snowInst.empty() && !inst.empty()) {
                 check(snowInst[0].size.x > inst[0].size.x * 2.f,
                       "снежинка крупнее капли");
                 check(snowInst[0].size.z < snowInst[0].size.x * 2.f,
                       "и не вытянута: она не летит, а кружит");
+            }
+
+            // ---- 9. У самого глаза капля не рисуется, чуть дальше — гаснет ----
+            //
+            // Вытянутая полупрозрачная капля в ладони от камеры
+            // закрывала полэкрана мутной полосой.
+            const world::Drop* d0 = nullptr;
+            for (const auto& d : p.drops())
+                if (d.alive) { d0 = &d; break; }
+            check(d0 != nullptr, "есть живая капля для проверки у глаза");
+            if (d0) {
+                const auto countNear = [&](const glm::vec3& at, f32 r) {
+                    u32 n = 0;
+                    for (const auto& d : p.drops())
+                        if (d.alive && glm::length(d.pos - at) <= r) ++n;
+                    return n;
+                };
+                std::vector<render::MobInstance> nearInst;
+                render::precipInstances(p, 0.f, d0->pos, nearInst);
+                check(nearInst.size() ==
+                          p.liveCount() - countNear(d0->pos, render::PRECIP_NEAR_HIDE),
+                      "капля у самого глаза не рисуется, остальные — да");
+
+                // Глаз на середине полосы угасания: альфа около половины.
+                const f32 mid = 0.5f * (render::PRECIP_NEAR_HIDE +
+                                        render::PRECIP_NEAR_FULL);
+                const glm::vec3 at = d0->pos + glm::vec3(mid, 0.f, 0.f);
+                render::precipInstances(p, 0.f, at, nearInst);
+                u32 fullA = 0;
+                for (const auto& i : inst) fullA = std::max(fullA, i.colorGpu >> 24);
+                bool found = false;
+                u32 midA = 0;
+                for (const auto& i : nearInst)
+                    if (glm::length(i.pos - d0->pos) < 1e-4f) {
+                        found = true; midA = i.colorGpu >> 24;
+                    }
+                char m[120];
+                std::snprintf(m, sizeof(m),
+                              "на середине угасания альфа %u из %u", midA, fullA);
+                check(found && fullA > 0 && midA * 10 > fullA * 3 &&
+                          midA * 10 < fullA * 7, m);
             }
         }
     }
@@ -22891,7 +22987,7 @@ void testElixirsGrantTimedBuff() {
     // Базовый атрибут при этом НЕ тронут: он сохраняется, и эликсир
     // не должен оседать в сейве прибавкой навсегда.
     auto* attr = reg.get<ecs::Attributes>(e);
-    check(attr && attr->endurance == 10, "базовая стойкость не тронута");
+    check(attr && attr->endurance == 0, "базовая стойкость не тронута");
 
     // ---- Минута прошла — всё вернулось ----
     for (int i = 0; i < 61 * 60; ++i) progression::tickProgression(reg, 1.f / 60.f);
@@ -26356,7 +26452,10 @@ void testPlayerSaveRoundTrip() {
     reg.add(player, ecs::Health{ 42.f, 155.f, 1.5f, 0.f });
     reg.add(player, ecs::Mana{ 7.f, 99.f, 2.5f });
     reg.add(player, ecs::Stamina{ 33.f, 120.f, 9.f });
-    reg.add(player, ecs::Attributes{ 17, 13, 21, 11 });
+    // Девятый уровень даёт шестнадцать очков: двенадцать вложены,
+    // четыре свободны. Числа согласованы — иначе загрузка поправила
+    // бы свободные очки по уровню и вложенному.
+    reg.add(player, ecs::Attributes{ 5, 3, 2, 2 });
 
     progression::Progression prog;
     prog.xp = 123456;
@@ -26421,8 +26520,8 @@ void testPlayerSaveRoundTrip() {
     check(h2 && h2->current == 42.f && h2->max == 155.f, "здоровье сохранилось");
 
     auto* a2 = reg2.get<ecs::Attributes>(p2);
-    check(a2 && a2->strength == 17 && a2->agility == 13 &&
-          a2->intelligence == 21 && a2->endurance == 11, "атрибуты сохранились");
+    check(a2 && a2->strength == 5 && a2->agility == 3 &&
+          a2->intelligence == 2 && a2->endurance == 2, "атрибуты сохранились");
 
     auto* pr2 = reg2.get<progression::Progression>(p2);
     check(pr2 && pr2->xp == 123456 && pr2->level == 9 &&
@@ -27853,6 +27952,37 @@ void testHitsLeaveAMark() {
         check(farAway.liveCount() > 0, "далёкая горсть сперва рождается");
         farAway.update(mgr, eye, 1.f / 60.f);
         check(farAway.liveCount() == 0, "и тут же гаснет: её всё равно не видно");
+
+        // Осколок, упавший в воду, ложится на гладь, а не на дно.
+        // Свечение рисуется после воды: утонувший осколок был бы виден
+        // сквозь неё без всякого оттенка, как в воздухе.
+        {
+            const i32 surf = ground + 1;
+            for (i32 dx = -3; dx <= 3; ++dx)
+                for (i32 dz = -3; dz <= 3; ++dz)
+                    mgr.setVoxel(8 + dx, surf, 8 + dz, world::WATER);
+            Particles wet;
+            Burst wb = b;
+            wb.origin = { 8.5f, (f32)surf + 3.f, 8.5f };
+            wb.spread = 0.1f;
+            wet.emit(wb);
+            i32 underWater = 0, onTop = 0;
+            for (i32 i = 0; i < 120; ++i) {
+                wet.update(mgr, eye, 1.f / 60.f);
+                for (const Particle& q : wet.items()) {
+                    if (!q.alive || !q.probed) continue;
+                    if (q.pos.y < (f32)(surf + 1) - 0.001f) ++underWater;
+                    else if (q.resting) ++onTop;
+                }
+            }
+            std::snprintf(m, sizeof(m),
+                          "в воде осколки ложатся на гладь: под водой %d, на глади %d",
+                          underWater, onTop);
+            check(underWater == 0 && onTop > 0, m);
+            for (i32 dx = -3; dx <= 3; ++dx)
+                for (i32 dz = -3; dz <= 3; ++dz)
+                    mgr.setVoxel(8 + dx, surf, 8 + dz, world::AIR);
+        }
 
         // ---- Цена кадра ----
         //
@@ -30173,6 +30303,7 @@ void testTextIsReadableAndFits() {
         { ui::Screen::MainMenu,   -1, "главное меню" },
         { ui::Screen::Worlds,     -1, "миры" },
         { ui::Screen::NewWorld,   -1, "новый мир" },
+        { ui::Screen::ButtonLayout, -1, "раскладка кнопок" },
     };
 
     int frames = 0, overflow = 0, collide = 0, offscreen = 0;
@@ -31108,6 +31239,504 @@ void testCreatureFlashReachesTheShader() {
         std::printf("       цвет считается как: %s\n", expr.c_str());
 }
 
+// ------------------------------------------------------------
+// Атрибуты: с нуля, черновиком и назад — только через подземелье
+// ------------------------------------------------------------
+void testAttributesStartFromZero() {
+    group("атрибуты: персонаж начинает с нуля и не слабее прежнего");
+
+    world::blocks();
+    items::items();
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+
+    const auto* a = pl.attributes();
+    const auto* prog = pl.progression();
+    check(a && a->strength == 0 && a->agility == 0 &&
+          a->intelligence == 0 && a->endurance == 0,
+          "во всех четырёх строках ноль");
+    check(prog && prog->availableAttrPoints == 0, "и свободных очков нет");
+    if (!a || !prog) return;
+
+    // Основа формул — прежний стартовый персонаж с 10/10/10/10:
+    // убрав бесплатные очки, игра не стала труднее.
+    const progression::SkillTree tree{};
+    const auto d0 = progression::computeDerived(ecs::Attributes{}, tree, 1);
+    check(std::fabs(d0.maxHealth - 150.f) < 1e-3f &&
+          std::fabs(d0.maxMana - 120.f) < 1e-3f &&
+          std::fabs(d0.maxStamina - 130.f) < 1e-3f,
+          "здоровье, мана и выносливость — 150/120/130, как у прежнего старта");
+    check(std::fabs(d0.meleeDamageMult - 1.2f) < 1e-4f &&
+          std::fabs(d0.attackSpeedMult - 1.12f) < 1e-4f &&
+          std::fabs(d0.damageResistPhysical - 0.06f) < 1e-4f,
+          "урон, скорость удара и защита — тоже");
+
+    progression::tickProgression(reg, 1.f / 60.f);
+    const auto* h = reg.get<ecs::Health>(pl.entity());
+    check(h && std::fabs(h->max - 150.f) < 1e-3f, "и до полосы здоровья это доходит");
+
+    // Очко стоит столько же, сколько стоило: +5 здоровья за стойкость.
+    ecs::Attributes one{};
+    one.endurance = 1;
+    const auto d1 = progression::computeDerived(one, tree, 1);
+    check(std::fabs(d1.maxHealth - d0.maxHealth - 5.f) < 1e-3f,
+          "очко стойкости — пять здоровья");
+
+    // Второй уровень — два очка, и уровень от них не меняется.
+    auto* p = pl.progression();
+    u32 ups = 0;
+    p->addXP(progression::xpTotalForLevel(2), ups);
+    check(p->level == 2 && p->availableAttrPoints == 2,
+          "второй уровень даёт два очка");
+}
+
+void testAttributeDraftCannotBeUndone() {
+    group("атрибуты: «−» снимает только черновик, уровень не трогается");
+
+    world::blocks();
+    items::items();
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings() = config::Settings{};
+    config::settings().language = config::Language::Russian;
+    config::L().setLanguage(config::Language::Russian);
+
+    constexpr i32 W = 1600, H = 900, DPI = 400;
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+    world::ChunkManager wd(0xA77Bull, 1);
+    auto* prog = pl.progression();
+    auto* attr = pl.attributes();
+    if (!prog || !attr) { config::settings() = savedCfg; return; }
+    u32 ups = 0;
+    prog->addXP(progression::xpTotalForLevel(3), ups);   // четыре очка
+    const u32 level = prog->level;
+
+    ui::UiSystem sys;
+    sys.setDensityDpi(DPI);
+    sys.setScreenSize(W, H);
+    sys.screen = ui::Screen::PauseMenu;
+    sys.openScreen(ui::Screen::Attributes);
+
+    std::vector<std::string> sink;
+    auto frame = [&]() {
+        sys.setTextSink(&sink);
+        sink.clear();
+        sys.tickUi(1.f / 60.f);
+        sys.buildFrame(pl, wd, 60.f);
+        sys.setTextSink(nullptr);
+    };
+    auto tap = [&](ui::Rect r) {
+        const f32 cx = r.x + r.w * 0.5f, cy = r.y + r.h * 0.5f;
+        frame();
+        sys.routeTouch(1, cx, cy, 0);
+        frame();
+        scrubStackBelow();
+        sys.routeTouch(1, cx, cy, 1);
+        frame();
+    };
+    const auto& L = sys.layout();
+
+    // ---- Прибавить дважды: в черновик, не в персонажа ----
+    tap(L.attrButton(0, true));
+    tap(L.attrButton(0, true));
+    check(attr->strength == 0 && prog->availableAttrPoints == 4,
+          "«+» кладёт в черновик: сила и очки персонажа прежние");
+    check(onScreen(sink, "ОЧКИ 2"), "а на экране осталось два свободных");
+
+    // ---- Убавить: из черновика, и уровень на месте ----
+    tap(L.attrButton(0, false));
+    check(sys.attrDraft[0] == 1, "«−» снимает очко из черновика");
+    check(onScreen(sink, "ОЧКИ 3"), "свободных снова три");
+    check(prog->level == level, "уровень от этого не меняется");
+    // Прежний заголовок писал свободные очки подписью уровня: «УР 3».
+    bool levelLabel = false;
+    for (const std::string& t : sink) levelLabel |= t.rfind("УР ", 0) == 0;
+    check(!levelLabel, "и нигде на экране очки не подписаны уровнем");
+
+    // ---- Применить ----
+    tap(sys.attrApplyButton());
+    check(attr->strength == 1 && prog->availableAttrPoints == 3,
+          "«Применить» вкладывает черновик");
+
+    // ---- Вложенное назад не вынимается ----
+    tap(L.attrButton(0, false));
+    tap(L.attrButton(0, false));
+    check(attr->strength == 1 && prog->availableAttrPoints == 3 &&
+          prog->level == level,
+          "«−» по вложенному очку не делает ничего");
+
+    // ---- Закрыть, не применив, — черновик забыт ----
+    tap(L.attrButton(3, true));
+    tap(L.closeButton());
+    check(attr->endurance == 0 && prog->availableAttrPoints == 3,
+          "закрыли без «Применить» — ничего не вложено");
+    sys.openScreen(ui::Screen::Attributes);
+    check(sys.attrDraft[3] == 0, "и черновик не дожидается следующего захода");
+
+    // То же — через системную «Назад»: она закрывает экран, не зная о
+    // черновике, и забыть его обязан сам повторный заход.
+    tap(L.attrButton(1, true));
+    sys.onBackPressed();
+    check(attr->agility == 0 && prog->availableAttrPoints == 3,
+          "«Назад» без «Применить» — тоже ничего не вложено");
+    sys.openScreen(ui::Screen::Attributes);
+    check(sys.attrDraft[1] == 0, "и после «Назад» черновик не возвращается");
+
+    config::settings() = savedCfg;
+    config::L().setLanguage(savedCfg.language);
+}
+
+void testOblivionElixirIsEarned() {
+    group("атрибуты: забыть вложенное — только эликсиром из подземелья");
+
+    world::blocks();
+    items::items();
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+    auto* prog = pl.progression();
+    auto* attr = pl.attributes();
+    auto* inv = pl.inventory();
+    if (!prog || !attr || !inv) return;
+
+    // ---- Путь: сердце падает только с хозяев подземелий ----
+    bool heartFromBosses = true, heartElsewhere = false;
+    for (u16 m = 1; m < mobs::MOB_COUNT; ++m) {
+        bool has = false;
+        f32 chance = 0.f;
+        for (const auto& e : items::loot().get(m).entries)
+            if (e.itemId == items::ITEM_DEEP_HEART) { has = true; chance = e.chance; }
+        if (mobs::mobRegistry().get(m).isBoss) heartFromBosses &= has && chance >= 1.f;
+        else heartElsewhere |= has;
+    }
+    check(heartFromBosses, "сердце глубин падает с каждого хозяина подземелья, всегда");
+    check(!heartElsewhere, "и больше ни с кого");
+
+    const auto recipes = crafting::recipes().findByOutput(items::ITEM_ELIXIR_OBLIVION);
+    bool alchemy = false, needsHeart = false;
+    for (const auto* r : recipes) {
+        alchemy |= r->station == crafting::StationType::Alchemy;
+        for (const auto& in : r->inputs) needsHeart |= in.itemId == items::ITEM_DEEP_HEART;
+    }
+    check(recipes.size() == 1 && alchemy && needsHeart,
+          "эликсир варится на столе алхимика и только из сердца");
+
+    // Добыча босса не истлевает: босс один и не вернётся.
+    {
+        jobs::gJobs.start(2);
+        world::ChunkManager wd(0xB055ull, 1);
+        i32 F = 0;
+        const bool ok = flatArena(wd, F);
+        const ecs::Entity boss = ok
+            ? mobs::spawnMob(wd, reg, mobs::MOB_BOSS_WARDEN,
+                             glm::vec3(4.5f, (f32)F, 4.5f))
+            : ecs::Entity{};
+        if (auto* ag = reg.get<ecs::AIAgent>(boss)) ag->state = ecs::AIAgent::Dead;
+        mobs::updateMobs(wd, reg, pl.entity(), glm::vec3(0.f, (f32)F, 0.f), 1.f / 60.f);
+        bool heartWaits = false;
+        auto& pool = reg.pool<items::ItemPickup>();
+        for (usize i = 0; i < pool.size(); ++i) {
+            const auto* ip = pool.get(pool.entityAt((u32)i));
+            if (ip && ip->stack.itemId == items::ITEM_DEEP_HEART) heartWaits = ip->waits;
+        }
+        check(ok && boss.valid() && heartWaits, "сердце с босса лежит и ждёт, не истлевая");
+        jobs::gJobs.stop();
+    }
+
+    // ---- Вложили пять очков ----
+    u32 ups = 0;
+    prog->addXP(progression::xpTotalForLevel(4), ups);   // шесть очков
+    attr->strength = 3; attr->endurance = 2;
+    prog->availableAttrPoints -= 5;
+    prog->derivedDirty = true;
+    progression::tickProgression(reg, 1.f / 60.f);
+    const f32 hpInvested = prog->derived.maxHealth;
+
+    auto& slot = inv->activeSlot();
+    slot.itemId = items::ITEM_ELIXIR_OBLIVION;
+    slot.count  = 1;
+    const u32 at = items::INV_HOTBAR_OFFSET + inv->activeHotbar;
+
+    const auto r = items::useItemFromSlot(reg, pl.entity(), at);
+    check(r == items::UseResult::Consumed, "эликсир выпит");
+    check(attr->strength == 0 && attr->endurance == 0,
+          "вложенное забыто");
+    check(prog->availableAttrPoints == progression::totalAttributePointsFromLevel(prog->level),
+          "и каждое очко уровня снова свободно");
+    progression::tickProgression(reg, 1.f / 60.f);
+    check(prog->derived.maxHealth < hpInvested, "здоровье от стойкости ушло вместе с ней");
+
+    // Забывать нечего — эликсир не тратится: он стоил подземелья.
+    slot.itemId = items::ITEM_ELIXIR_OBLIVION;
+    slot.count  = 1;
+    const auto r2 = items::useItemFromSlot(reg, pl.entity(), at);
+    check(r2 == items::UseResult::NoEffect && slot.count == 1,
+          "без вложенного эликсир не пьётся и остаётся в сумке");
+
+    // Торговцы сердца не держат: иначе дорога через подземелье
+    // заменялась бы кошельком.
+    bool sold = false;
+    for (u32 seed = 0; seed < 64; ++seed) {
+        trade::TradeInventory ti;
+        trade::generateTraderInventory(ti, seed);
+        for (const auto& e : ti.entries)
+            sold |= e.itemId == items::ITEM_DEEP_HEART ||
+                    e.itemId == items::ITEM_ELIXIR_OBLIVION;
+    }
+    check(!sold, "ни сердце, ни эликсир в лавке не купить");
+}
+
+void testSaveKeepsPointsHonest() {
+    group("атрибуты: свободные очки выводятся из уровня при загрузке");
+
+    items::items();
+    ecs::Registry reg;
+    const ecs::Entity player = reg.create();
+    reg.add(player, ecs::Attributes{ 2, 1, 0, 1 });   // вложено четыре
+    progression::Progression prog;
+    prog.level = 5;                                   // всего восемь
+    prog.availableAttrPoints = 40;                    // испорчено
+    reg.add(player, prog);
+
+    save::ByteWriter w;
+    save::serializePlayer(w, reg, player);
+    ecs::Registry reg2;
+    const ecs::Entity p2 = reg2.create();
+    save::ByteReader r(w.data());
+    check(save::deserializePlayer(r, reg2, p2), "прочитано");
+    const auto* pr = reg2.get<progression::Progression>(p2);
+    check(pr && pr->availableAttrPoints == 4,
+          "свободных ровно столько, сколько уровень дал сверх вложенного");
+}
+
+// ------------------------------------------------------------
+// Раскладка кнопок: сразу поверх игры, «Применить» — и в игру
+// ------------------------------------------------------------
+void testButtonLayoutEditor() {
+    group("раскладка кнопок: редактор поверх игры, черновик до «Применить»");
+
+    world::blocks();
+    items::items();
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings() = config::Settings{};
+    config::settings().language = config::Language::Russian;
+    config::L().setLanguage(config::Language::Russian);
+
+    constexpr i32 W = 1600, H = 900, DPI = 400;
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+    world::ChunkManager wd(0x1A70ull, 1);
+
+    input::TouchInput touch;
+    touch.setViewport(W, H);
+    u32 ids[config::Settings::BUTTON_SLOTS]{};
+    for (u32 i = 0; i < config::Settings::BUTTON_SLOTS; ++i)
+        ids[i] = touch.addButton({ 0.5f + 0.04f * (f32)i, -0.5f }, 60.f);
+
+    ui::UiSystem sys;
+    sys.setDensityDpi(DPI);
+    sys.setScreenSize(W, H);
+    sys.attachTouch(&touch);
+    int saved = 0;
+    sys.onSettingsChanged = [&saved]() { ++saved; };
+    sys.screen = ui::Screen::PauseMenu;
+    sys.openScreen(ui::Screen::Settings);
+    sys.settingsTab = ui::SettingsTab::Input;
+
+    auto frame = [&]() { sys.tickUi(1.f / 60.f); sys.buildFrame(pl, wd, 60.f); };
+    auto tap = [&](ui::Rect r) {
+        const f32 cx = r.x + r.w * 0.5f, cy = r.y + r.h * 0.5f;
+        frame();
+        sys.routeTouch(1, cx, cy, 0);
+        frame();
+        scrubStackBelow();
+        sys.routeTouch(1, cx, cy, 1);
+        frame();
+    };
+
+    // ---- Нажал пункт — сразу редактор ----
+    frame();
+    {
+        ui::SettingsLayout L = sys.settingsLayout();
+        const u32 last = ui::settingsRowCount(ui::SettingsTab::Input) - 1;
+        ui::Rect r = L.row(last);
+        if (!L.shown(r)) {
+            sys.scrollSettingsTo(L.scroll + (r.y + r.h) - (L.view.y + L.view.h));
+            frame();
+            r = sys.settingsLayout().row(last);
+        }
+        tap(r);
+    }
+    check(sys.screen == ui::Screen::ButtonLayout, "одно нажатие пункта — и редактор открыт");
+
+    // ---- HUD как в игре, но нажимается только панель ----
+    frame();
+    const ui::ButtonLayoutUi L = sys.buttonLayoutUi();
+    const std::vector<ui::Rect> hits = sys.interactiveRects();
+    bool onlyPanel = !hits.empty();
+    for (const ui::Rect& r : hits)
+        onlyPanel &= r.x >= L.panel.x - 0.5f && r.y >= L.panel.y - 0.5f &&
+                     r.x + r.w <= L.panel.x + L.panel.w + 0.5f &&
+                     r.y + r.h <= L.panel.y + L.panel.h + 0.5f;
+    check(onlyPanel, "нажимается только панель: касания кнопок идут вводу");
+    check(!sys.layout().hudCompact(), "HUD не сжат — такой же, как в игре");
+
+    // ---- Выбрали, увеличили, сбросили ----
+    sys.layoutPicked(2, ids[2], 0.25f, -0.1f);
+    const u32 v0 = sys.layoutVersion;
+    tap(L.plus);
+    tap(L.plus);
+    check(std::fabs(sys.layoutEdit.size[2] - 1.2f) < 1e-4f && sys.layoutVersion > v0,
+          "«+» дважды — выбранная кнопка на 120 %");
+    check(config::settingsConst().buttonSize[2] == 1.f &&
+          config::settingsConst().buttonOffsetX[2] == 0.f && saved == 0,
+          "в настройки ничего не ушло");
+    tap(L.reset);
+    check(sys.layoutEdit.size[2] == 1.f && sys.layoutEdit.offX[2] == 0.f,
+          "«Сбросить» — к тому, что было при открытии");
+
+    // ---- По умолчанию — к штатной раскладке ----
+    config::settings().buttonOffsetY[5] = 0.3f;
+    config::settings().buttonSize[5] = 1.4f;
+    sys.openButtonLayout();
+    frame();
+    tap(L.defaults);
+    check(sys.layoutEdit.offY[5] == 0.f && sys.layoutEdit.size[5] == 1.f,
+          "«По умолчанию» — штатное место и размер");
+    tap(L.reset);
+    check(sys.layoutEdit.offY[5] == 0.3f && sys.layoutEdit.size[5] == 1.4f,
+          "а «Сбросить» возвращает то, что было до «По умолчанию»");
+
+    // ---- «Назад» — отказ ----
+    sys.layoutPicked(1, ids[1], -0.4f, 0.2f);
+    sys.onBackPressed();
+    check(sys.screen == ui::Screen::Settings &&
+          config::settingsConst().buttonOffsetX[1] == 0.f && saved == 0,
+          "«Назад» — в настройки, и раскладка прежняя");
+
+    // ---- «Применить» — в настройки, в файл и сразу в игру ----
+    sys.openButtonLayout();
+    sys.layoutPicked(4, ids[4], -0.3f, 0.15f);
+    tap(L.plus);
+    tap(L.apply);
+    const auto& cs = config::settingsConst();
+    check(std::fabs(cs.buttonOffsetX[4] + 0.3f) < 1e-4f &&
+          std::fabs(cs.buttonOffsetY[4] - 0.15f) < 1e-4f &&
+          std::fabs(cs.buttonSize[4] - 1.1f) < 1e-4f,
+          "«Применить» кладёт раскладку в настройки");
+    check(saved == 1, "и сохраняет их тем же путём, что любую настройку");
+    check(sys.screen == ui::Screen::Hud && sys.navDepth == 0,
+          "и сразу возвращает в игру");
+
+    // ---- Размер доезжает до settings.cfg и обратно ----
+    {
+        const std::string path = "build/hostcheck/layout_settings.cfg";
+        config::Settings a;
+        a.buttonSize[7] = 1.3f;
+        a.buttonOffsetX[7] = -1.7f;
+        a.save(path);
+        config::Settings b;
+        b.load(path);
+        check(std::fabs(b.buttonSize[7] - 1.3f) < 1e-3f &&
+              std::fabs(b.buttonOffsetX[7] + 1.7f) < 1e-3f,
+              "размер и место кнопки переживают settings.cfg");
+    }
+
+    // ---- Размер — во вводе, кнопку за край не утащить ----
+    touch.setButtonSize(ids[0], 1.5f);
+    check(std::fabs(touch.buttonRadiusPx(ids[0]) - 90.f) < 1e-3f,
+          "размер кнопки меняет её зону касания");
+    touch.setLayoutMode(true);
+    glm::vec2 got{0.f};
+    touch.setLayoutCallback([&](u32, glm::vec2 off) { got = off; });
+    const glm::vec2 c = touch.buttonCenterPx(ids[0]);
+    touch.onTouch(AMOTION_EVENT_ACTION_DOWN, 0, 3, c.x, c.y, 0.f);
+    touch.onTouch(AMOTION_EVENT_ACTION_MOVE, 0, 3, (f32)W + 400.f, -300.f, 0.1f);
+    touch.onTouch(AMOTION_EVENT_ACTION_UP, 0, 3, (f32)W + 400.f, -300.f, 0.2f);
+    const glm::vec2 c2 = touch.buttonCenterPx(ids[0]);
+    const f32 r2 = touch.buttonRadiusPx(ids[0]);
+    check(c2.x + r2 <= (f32)W + 0.5f && c2.y - r2 >= -0.5f,
+          "утащенная за край кнопка остаётся на экране целиком");
+    check(got == touch.buttonOffset(ids[0]), "и отпущенная сообщает, где встала");
+
+    config::settings() = savedCfg;
+    config::L().setLanguage(savedCfg.language);
+}
+
+// ------------------------------------------------------------
+// Пауза: статистика мира
+// ------------------------------------------------------------
+void testPauseShowsWorldStats() {
+    group("пауза: время в мире, смерти и ход сюжета");
+
+    world::blocks();
+    items::items();
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings() = config::Settings{};
+    config::settings().language = config::Language::Russian;
+    config::L().setLanguage(config::Language::Russian);
+
+    // ---- Числа ----
+    char b[48];
+    ui::formatPlaytime(45u * 60u + 30u, b, sizeof(b));
+    check(std::string(b) == "45 мин", "меньше часа — минутами");
+    ui::formatPlaytime(3u * 3600u + 12u * 60u, b, sizeof(b));
+    check(std::string(b) == "3 ч 12 мин", "больше — часами и минутами");
+    check(ui::pauseStoryPercent(0) == 0 && ui::pauseStoryPercent(2) == 40 &&
+          ui::pauseStoryPercent(quests::STORY_CHAPTERS) == 100 &&
+          ui::pauseStoryPercent(200) == 100,
+          "сюжет — доля завершённых глав, не больше ста");
+
+    // ---- Смерть считается ----
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+    world::ChunkManager wd(0x57A7ull, 1);
+    auto* dc = reg.get<ecs::DeathCount>(pl.entity());
+    check(dc && dc->value == 0, "новый игрок не умирал");
+    if (auto* hp = reg.get<ecs::Health>(pl.entity())) hp->current = 0.f;
+    pl.update(wd, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+    pl.update(wd, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+    check(dc && dc->value == 1, "смерть засчитана один раз, а не каждый кадр");
+
+    // ---- И переживает сохранение ----
+    if (auto* sp = reg.get<quests::StoryProgress>(pl.entity())) sp->chapter = 2;
+    else reg.add(pl.entity(), quests::StoryProgress{ 2, 0 });
+    save::ByteWriter w;
+    save::serializePlayer(w, reg, pl.entity());
+    ecs::Registry reg2;
+    const ecs::Entity p2 = reg2.create();
+    save::ByteReader r(w.data());
+    check(save::deserializePlayer(r, reg2, p2), "сохранение читается");
+    const auto* dc2 = reg2.get<ecs::DeathCount>(p2);
+    check(dc2 && dc2->value == 1, "счёт смертей переживает сохранение");
+
+    // ---- На экране ----
+    ui::UiSystem sys;
+    sys.setDensityDpi(400);
+    sys.setScreenSize(1920, 1080);
+    sys.screen = ui::Screen::PauseMenu;
+    sys.worldPlaytimeSec = 2u * 3600u + 5u * 60u;
+    std::vector<std::string> sink;
+    sys.setTextSink(&sink);
+    sys.tickUi(1.f / 60.f);
+    sys.buildFrame(pl, wd, 60.f);
+    sys.setTextSink(nullptr);
+    check(onScreen(sink, "Время в мире") && onScreen(sink, "2 ч 5 мин"),
+          "время в мире на экране");
+    check(onScreen(sink, "Смерти"), "смерти на экране");
+    check(onScreen(sink, "40%"), "сюжет пройден на 40 %");
+    // Настроек словом больше нет — только значок.
+    check(!onScreen(sink, "НАСТРОЙКИ") && !onScreen(sink, "СОХР"),
+          "у настроек и сохранений нет подписей — они значками");
+
+    config::settings() = savedCfg;
+    config::L().setLanguage(savedCfg.language);
+}
+
 int main() {
     std::printf("hostcheck: проверки логики\n");
     testNoise();
@@ -31175,6 +31804,12 @@ int main() {
     testCreaturesShareTheItemVoxel();
     testCreaturesReachTheFrame();
     testCreatureFlashReachesTheShader();
+    testAttributesStartFromZero();
+    testAttributeDraftCannotBeUndone();
+    testOblivionElixirIsEarned();
+    testSaveKeepsPointsHonest();
+    testButtonLayoutEditor();
+    testPauseShowsWorldStats();
     testFlyingThingsAreModels();
     testTradeTellsTruePrice();
     testTradeRefusalIsVisibleAndDead();

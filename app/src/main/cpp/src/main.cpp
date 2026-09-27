@@ -629,8 +629,29 @@ struct Engine {
             s.save(settingsPath);
         };
 
-        ui->onUseItem = [this](u32 slotIndex) {
+        // Что было в ячейке — до того, как предмет потрачен.
+        auto itemIn = [this](u32 slotIndex) -> u16 {
+            auto* inv = player ? player->inventory() : nullptr;
+            return (inv && slotIndex < items::INV_TOTAL_SLOTS)
+                 ? inv->at(slotIndex).itemId : (u16)items::ITEM_NONE;
+        };
+        // Выпитый эликсир забвения говорит, сколько очков вернул:
+        // «использовано» после похода в подземелье — слишком мало.
+        auto sayConsumed = [this](u16 itemId) {
+            if (items::items().get(itemId).forgetsAttributes) {
+                const auto* prog = player ? player->progression() : nullptr;
+                char buf[96];
+                std::snprintf(buf, sizeof(buf), cfg::tr("Forgotten. Points free: %d"),
+                              prog ? prog->availableAttrPoints : 0);
+                ui->notify(buf, ui::theme::NotifyPriority::High);
+                return;
+            }
+            ui->notify(cfg::tr("Consumed"), ui::theme::NotifyPriority::Low);
+        };
+
+        ui->onUseItem = [this, itemIn, sayConsumed](u32 slotIndex) {
             if (!player) return;
+            const u16 itemId = itemIn(slotIndex);
             auto res = player->useItem(*world, slotIndex);
             if (res == items::UseResult::Equipped) {
                 audio::events().uiClick();
@@ -638,7 +659,7 @@ struct Engine {
             } else if (res == items::UseResult::NoEffect) {
                 ui->notify(cfg::tr("No effect"), ui::theme::NotifyPriority::Low);
             } else if (res == items::UseResult::Consumed) {
-                ui->notify(cfg::tr("Consumed"), ui::theme::NotifyPriority::Low);
+                sayConsumed(itemId);
             }
         };
 
@@ -651,14 +672,15 @@ struct Engine {
 
         // Пояс прямо в игре, без инвентаря: что делает касание
         // ячейки, решает Player::tapHotbar; здесь только звук и слово.
-        ui->onHotbarTap = [this](u32 i) {
+        ui->onHotbarTap = [this, itemIn, sayConsumed](u32 i) {
             if (!player || !world) return;
+            const u16 itemId = itemIn(items::INV_HOTBAR_OFFSET + i);
             const auto res = player->tapHotbar(*world, (u8)i);
             if (res == items::UseResult::Equipped) {
                 audio::events().uiClick();
                 ui->setStatus(cfg::tr("Equipped"));
             } else if (res == items::UseResult::Consumed) {
-                ui->notify(cfg::tr("Consumed"), ui::theme::NotifyPriority::Low);
+                sayConsumed(itemId);
             } else if (res == items::UseResult::NoEffect) {
                 ui->notify(cfg::tr("No effect"), ui::theme::NotifyPriority::Low);
             } else {
@@ -1529,8 +1551,7 @@ struct Engine {
             musicDirector.update(dt, musicCtx);
         }
 
-        touch.setLayoutMode(ui->buttonLayoutMode &&
-                            ui->screen == ui::Screen::Settings);
+        syncLayoutEditor();
         tickIso();
         tickWorldPreviews();
 
@@ -1601,13 +1622,12 @@ struct Engine {
         buttonIds_[cfg::Btn_Dash]     = btnDash_;
 
         // Перетаскивание кнопки сразу сохраняется в настройки.
+        // Отпущенная кнопка уходит в черновик редактора, а не в файл:
+        // в settings.cfg раскладка попадает только по «Применить».
         touch.setLayoutCallback([this](u32 buttonId, glm::vec2 off) {
-            auto& s = cfg::settings();
             for (u32 i = 0; i < cfg::Settings::BUTTON_SLOTS; ++i) {
                 if (buttonIds_[i] != buttonId) continue;
-                s.buttonOffsetX[i] = off.x;
-                s.buttonOffsetY[i] = off.y;
-                s.save(settingsPath);
+                if (ui) ui->layoutPicked(i, buttonId, off.x, off.y);
                 break;
             }
         });
@@ -1633,8 +1653,31 @@ struct Engine {
             if (!buttonIds_[i]) continue;
             touch.setButtonOffset(buttonIds_[i],
                                   { s.buttonOffsetX[i], s.buttonOffsetY[i] });
+            touch.setButtonSize(buttonIds_[i], s.buttonSize[i]);
         }
     }
+
+    /// Редактор раскладки: ввод таскает кнопки, пока он открыт, и
+    /// берёт раскладку из его черновика, когда её поменяли кнопки
+    /// редактора. Закрыли редактор — ввод снова по настройкам: после
+    /// «Применить» это новая раскладка, после «Назад» — прежняя.
+    void syncLayoutEditor() {
+        const bool editing = ui && ui->screen == ui::Screen::ButtonLayout;
+        touch.setLayoutMode(editing);
+        if (editing && ui->layoutVersion != seenLayoutVersion_) {
+            seenLayoutVersion_ = ui->layoutVersion;
+            for (u32 i = 0; i < cfg::Settings::BUTTON_SLOTS; ++i) {
+                if (!buttonIds_[i]) continue;
+                touch.setButtonOffset(buttonIds_[i],
+                                      { ui->layoutEdit.offX[i], ui->layoutEdit.offY[i] });
+                touch.setButtonSize(buttonIds_[i], ui->layoutEdit.size[i]);
+            }
+        }
+        if (!editing && wasEditingLayout_) applyInputSettings();
+        wasEditingLayout_ = editing;
+    }
+    u32  seenLayoutVersion_ = 0;
+    bool wasEditingLayout_  = false;
 
     /// Сколько враждебных мобов рядом преследуют игрока или атакуют.
     /// Музыкальный директор поднимает напряжение по этому числу.
@@ -1798,6 +1841,8 @@ struct Engine {
         }
 
         playtime.tick(dt);
+        // Время в мире — в паузу, к статистике.
+        if (ui) ui->worldPlaytimeSec = playtime.seconds();
         dayCycle.tick(dt);
 
         // Выбранный в системном диалоге файл приходит из потока Java
@@ -2431,9 +2476,7 @@ struct Engine {
             musicDirector.update(dt, musicCtx);
         }
 
-        // Режим раскладки живёт в UI, а перетаскивание — во вводе.
-        touch.setLayoutMode(ui && ui->buttonLayoutMode &&
-                            ui->screen == ui::Screen::Settings);
+        syncLayoutEditor();
 
         // ТЗ 4.6: прогресс генерации мира вокруг игрока.
         // Считаем долю чанков в ближнем радиусе, у которых уже есть меш:
@@ -2518,7 +2561,8 @@ struct Engine {
             // прицелом на фоне меню быть не должно.
             const physics::RayHit hit = (ui && ui->atMainMenu)
                 ? physics::RayHit{} : player->targetBlock(*world);
-            render::precipInstances(precip, weather.snowMix(), precipInstances);
+            render::precipInstances(precip, weather.snowMix(),
+                                    render->camera().position(), precipInstances);
             render->setPrecip(precipInstances.data(), (u32)precipInstances.size());
 
             render::particleInstances(world::particles(),

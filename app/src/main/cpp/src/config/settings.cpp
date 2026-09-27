@@ -128,8 +128,11 @@ void Settings::clamp() {
     buttonOpacity      = std::clamp(buttonOpacity, 0.2f, 1.0f);
     // Кнопку нельзя утащить за пределы экрана.
     for (u32 i = 0; i < BUTTON_SLOTS; ++i) {
-        buttonOffsetX[i] = std::clamp(buttonOffsetX[i], -1.6f, 1.6f);
-        buttonOffsetY[i] = std::clamp(buttonOffsetY[i], -1.6f, 1.6f);
+        // Штатное место — внутри экрана, кнопка — тоже: сдвиг не
+        // больше ширины экрана в NDC.
+        buttonOffsetX[i] = std::clamp(buttonOffsetX[i], -2.f, 2.f);
+        buttonOffsetY[i] = std::clamp(buttonOffsetY[i], -2.f, 2.f);
+        buttonSize[i]    = std::clamp(buttonSize[i], 0.6f, 1.6f);
     }
     uiScale            = std::clamp(uiScale, 0.85f, 1.30f);   // ui::theme::USER_SCALE_*
     uiOpacity          = std::clamp(uiOpacity, 0.4f, 1.0f);
@@ -211,6 +214,8 @@ bool Settings::save(const std::string& path) const {
         char key[32];
         std::snprintf(key, sizeof(key), "button_%u_offset", i);
         std::fprintf(f, "%s=%.4f,%.4f\n", key, buttonOffsetX[i], buttonOffsetY[i]);
+        std::snprintf(key, sizeof(key), "button_%u_size", i);
+        std::fprintf(f, "%s=%.3f\n", key, buttonSize[i]);
     }
 
     std::fprintf(f, "\n[UI]\n");
@@ -290,6 +295,12 @@ bool Settings::load(const std::string& path) {
             buttonScale = readF32(kv.value, buttonScale);
         else if (std::strcmp(kv.key, "button_opacity") == 0)
             buttonOpacity = readF32(kv.value, buttonOpacity);
+        else if (std::strncmp(kv.key, "button_", 7) == 0 &&
+                 std::strstr(kv.key, "_size")) {
+            // button_<N>_size=s
+            const u32 idx = (u32)std::atoi(kv.key + 7);
+            if (idx < BUTTON_SLOTS) buttonSize[idx] = readF32(kv.value, buttonSize[idx]);
+        }
         else if (std::strncmp(kv.key, "button_", 7) == 0 &&
                  std::strstr(kv.key, "_offset")) {
             // button_<N>_offset=x,y

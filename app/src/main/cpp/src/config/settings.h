@@ -82,6 +82,10 @@ struct Settings {
     static constexpr u32 BUTTON_SLOTS = 10;
     f32  buttonOffsetX[BUTTON_SLOTS] = {};
     f32  buttonOffsetY[BUTTON_SLOTS] = {};
+    /// Размер каждой кнопки поверх общего масштаба, 0.6 .. 1.6.
+    /// Меняется в редакторе раскладки вместе с положением.
+    f32  buttonSize[BUTTON_SLOTS] = { 1.f, 1.f, 1.f, 1.f, 1.f,
+                                      1.f, 1.f, 1.f, 1.f, 1.f };
 
     /// --- UI ---
     f32 uiScale             = 1.0f;    // 0.85 .. 1.30

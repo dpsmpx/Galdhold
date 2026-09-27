@@ -17,10 +17,11 @@ namespace progression {
 // Используем ecs::Attributes как основной контейнер (STR/AGI/INT/END).
 // Здесь — только производные характеристики.
 
-constexpr i32 ATTR_MIN = 1;
+constexpr i32 ATTR_MIN = 0;
 constexpr i32 ATTR_MAX = 99;
 
-/// Сколько очков атрибутов даётся за уровень
+/// Сколько очков атрибутов даётся за уровень. На первом уровне их
+/// нет: персонаж начинает с нуля во всех четырёх строках.
 constexpr i32 ATTR_POINTS_PER_LEVEL = 2;
 
 /// Производные характеристики, пересчитываемые при любом изменении
@@ -139,7 +140,10 @@ DerivedStats computeDerived(const ecs::Attributes& attr,
                             const SkillTree& tree,
                             u32 level);
 
-/// Хелпер: сколько очков осталось распределить.
+/// Сколько очков атрибутов всего даёт уровень `level`.
 i32 totalAttributePointsFromLevel(u32 level);
+
+/// Сколько очков вложено в атрибуты.
+i32 spentAttributePoints(const ecs::Attributes& a);
 
 } // namespace progression

@@ -17,42 +17,8 @@
 
 namespace render {
 
-// Вершинный формат и геометрия куба — общие для всех рендеров
-// MobInstance, см. MOB_ATTRS в mob_renderer.h.
-
-void precipInstances(const world::Precipitation& p, f32 snowMix,
-                     std::vector<MobInstance>& out)
-{
-    out.clear();
-    const bool snow = snowMix > 0.5f;
-
-    // Дождь — штрих, а не точка. Капля, нарисованная кубиком, читается
-    // как грязь на экране; вытянутая вдоль падения — как дождь.
-    const glm::vec3 rainSize{ 0.035f, 0.035f, 0.85f };
-    const glm::vec3 snowSize{ 0.11f,  0.11f,  0.11f };
-
-    // Дождь почти прозрачен: сплошная сетка непрозрачных полос
-    // закрывает мир. Снег плотный и белый — его и должно быть видно.
-    const u32 rainColor = 0xA5BEDC78u;   // rgba(165,190,220,120)
-    const u32 snowColor = 0xFAFAFFE1u;   // rgba(250,250,255,225)
-
-    out.reserve(p.liveCount());
-    for (const world::Drop& d : p.drops()) {
-        if (!d.alive) continue;
-        MobInstance inst{};
-        inst.pos = d.pos;
-        if (snow) {
-            inst.size = snowSize;
-            inst.colorGpu = packInstanceColor(snowColor);
-            inst.rot = orient::yawQuat(d.sway);
-        } else {
-            inst.size = rainSize;
-            inst.colorGpu = packInstanceColor(rainColor);
-            inst.rot = orient::dirQuat(d.vel);
-        }
-        out.push_back(inst);
-    }
-}
+// Осколки — в инстансы того же куба; формат — MOB_ATTRS в
+// mob_renderer.h, геометрия — cube_mesh.cpp. Капли — precip_instances.cpp.
 
 void particleInstances(const world::Particles& p, const glm::vec3& eye,
                        std::vector<MobInstance>& out)
@@ -165,20 +131,8 @@ bool ProjectileRenderer::init(vk::Context& ctx, AAssetManager* mgr, VkDescriptor
         s->destroy(); delete s;
     }
 
-    vk::PipelineDesc d{};
-    d.renderPass  = ctx.renderPass();
-    d.descLayout  = descLayout;
-    d.vertName    = "shaders/projectile.vert.spv";
-    d.fragName    = "shaders/projectile.frag.spv";
-    d.depthFormat = ctx.depthFormat();
-    d.cullMode    = VK_CULL_MODE_NONE;
-    d.depthTest   = true;
-    d.depthWrite  = false;
-    d.blend       = true;
-    d.bindings     = MOB_BINDINGS;
-    d.bindingCount = MOB_BINDING_COUNT;
-    d.attrs        = MOB_ATTRS;
-    d.attrCount    = MOB_ATTR_COUNT;
+    const vk::PipelineDesc d = glowPipelineDesc(ctx.renderPass(), descLayout,
+                                                ctx.depthFormat());
     if (!pipeline_.create(dev_, shaders_, d)) return false;
 
     cpu_.reserve(256);
@@ -310,9 +264,11 @@ void ProjectileRenderer::upload(vk::Context& ctx) {
         instanceCount_ = 0;
 }
 
-void ProjectileRenderer::render(vk::Context& ctx, VkDescriptorSet set) {
-    // Непрозрачные модели — до полупрозрачного свечения.
+void ProjectileRenderer::renderOpaque(vk::Context& ctx, VkDescriptorSet set) {
     models_.render(ctx, set);
+}
+
+void ProjectileRenderer::renderTransparent(vk::Context& ctx, VkDescriptorSet set) {
     if (instanceCount_ == 0 || !instances_.handle() || !pipeline_.valid()) return;
     VkCommandBuffer cmd = ctx.currentCmd();
 

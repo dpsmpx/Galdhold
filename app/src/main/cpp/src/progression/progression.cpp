@@ -224,4 +224,16 @@ const DerivedStats& derivedOf(ecs::Registry& reg, ecs::Entity e) {
     return prog->derived;
 }
 
+i32 forgetAttributes(ecs::Registry& reg, ecs::Entity e) {
+    auto* attr = reg.get<ecs::Attributes>(e);
+    auto* prog = reg.get<Progression>(e);
+    if (!attr || !prog) return 0;
+    const i32 spent = spentAttributePoints(*attr);
+    if (spent <= 0) return 0;
+    *attr = ecs::Attributes{};
+    prog->availableAttrPoints += spent;
+    prog->derivedDirty = true;
+    return spent;
+}
+
 } // namespace progression

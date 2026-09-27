@@ -103,6 +103,12 @@ struct ItemDef {
     /// и уходит вместе с навыком. Так в сумке лежат руны заклинаний
     /// Древа — держать заклинание в руке больше нечем.
     bool bound = false;
+
+    /// Выпитый — забывает всё вложенное в атрибуты и возвращает очки
+    /// свободными (progression::forgetAttributes). Единственная
+    /// дорога к другому распределению: кнопки «убавить» у вложенного
+    /// очка нет.
+    bool forgetsAttributes = false;
 };
 
 /// Реестр. Singleton, строится при первом обращении.
@@ -128,6 +134,9 @@ enum ItemId : u16 {
     ITEM_CACTUS       = 16,
     ITEM_BRICK        = 17,
     ITEM_TORCH        = 18,
+    /// Сердце глубин: падает только с хозяина подземелья или замка.
+    /// Без него эликсира забвения не сварить.
+    ITEM_DEEP_HEART   = 19,
 
     // --- Метательное ---
     ITEM_TRAMPOLINE   = 150,
@@ -159,6 +168,7 @@ enum ItemId : u16 {
     ITEM_ELIXIR_AGILITY      = 106,
     ITEM_ELIXIR_INTELLECT    = 107,
     ITEM_ELIXIR_ENDURANCE    = 108,
+    ITEM_ELIXIR_OBLIVION     = 109,
 
     // --- Еда ---
     ITEM_BREAD      = 200,

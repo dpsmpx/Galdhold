@@ -137,11 +137,10 @@ bool readQuest(ByteReader& r, quests::Quest& q) {
     return true;
 }
 
-// Phase 15: валидация атрибутов.
-// Атрибуты не должны превышать ATTR_MAX (99) и не быть меньше ATTR_MIN (1).
+// Валидация атрибутов: от progression::ATTR_MIN до ATTR_MAX.
 void clampAttributes(ecs::Attributes& a) {
-    constexpr i32 MIN_V = 1;
-    constexpr i32 MAX_V = 99;
+    constexpr i32 MIN_V = progression::ATTR_MIN;
+    constexpr i32 MAX_V = progression::ATTR_MAX;
     a.strength     = std::clamp(a.strength,     MIN_V, MAX_V);
     a.agility      = std::clamp(a.agility,      MIN_V, MAX_V);
     a.intelligence = std::clamp(a.intelligence, MIN_V, MAX_V);
@@ -283,6 +282,12 @@ void serializePlayer(ByteWriter& w, ecs::Registry& reg, ecs::Entity player) {
         w.varU32(sp->activeId);
     } else w.writeU8(0);
 
+    // Счёт смертей — статистика мира в паузе.
+    {
+        const auto* dc = reg.get<ecs::DeathCount>(player);
+        w.varU32(dc ? dc->value : 0u);
+    }
+
     serializeInventory(w, reg, player);
 }
 
@@ -367,6 +372,14 @@ bool deserializePlayer(ByteReader& r, ecs::Registry& reg, ecs::Entity player) {
                 // Phase 15: валидация уровня
                 if (p->level < 1) p->level = 1;
                 if (p->level > progression::MAX_LEVEL) p->level = progression::MAX_LEVEL;
+                // Каждое очко уровня либо вложено, либо свободно — третьего
+                // не бывает. Свободные выводятся из уровня и вложенного,
+                // а не верятся на слово: иначе испорченный сейв давал бы
+                // очки из ничего.
+                if (const auto* a = reg.get<ecs::Attributes>(player))
+                    p->availableAttrPoints = std::max(0,
+                        progression::totalAttributePointsFromLevel(p->level) -
+                        progression::spentAttributePoints(*a));
                 p->derivedDirty = true;
             }
         }
@@ -553,6 +566,17 @@ bool deserializePlayer(ByteReader& r, ecs::Registry& reg, ecs::Entity player) {
             }
             if (sp) { sp->chapter = chapter; sp->activeId = activeId; }
         }
+    }
+
+    {
+        u32 deaths = 0;
+        if (!r.varU32v(deaths)) return false;
+        auto* dc = reg.get<ecs::DeathCount>(player);
+        if (!dc) {
+            reg.add(player, ecs::DeathCount{});
+            dc = reg.get<ecs::DeathCount>(player);
+        }
+        if (dc) dc->value = deaths;
     }
 
     if (!deserializeInventory(r, reg, player)) return false;

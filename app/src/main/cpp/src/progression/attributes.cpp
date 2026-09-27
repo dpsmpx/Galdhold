@@ -11,72 +11,99 @@ namespace progression {
 namespace {
 
 // Единый источник формул. Любая правка баланса — только здесь.
+//
+// Атрибуты начинаются с нуля, поэтому у каждой формулы есть основа —
+// обычный человек без единого вложенного очка. Основа равна прежнему
+// стартовому персонажу, у которого в каждой строке лежало по десять
+// бесплатных очков: убрав их, игра не стала труднее ни на первой
+// минуте, ни на сотом уровне — всё, что вложено, прибавляется к той
+// же точке, что и раньше. Цена очка не менялась.
+//
+// Предел — у суммы основы и вложенного: он про итог, а не про то,
+// откуда он взялся.
+constexpr f32 BASE_HEALTH        = 150.f;
+constexpr f32 BASE_MANA          = 120.f;
+constexpr f32 BASE_STAMINA       = 130.f;
+constexpr f32 BASE_HEALTH_REGEN  = 1.3f;
+constexpr f32 BASE_MANA_REGEN    = 2.5f;
+constexpr f32 BASE_STAMINA_REGEN = 11.f;
+constexpr f32 BASE_MELEE_MULT    = 1.20f;
+constexpr f32 BASE_MAGIC_MULT    = 1.25f;
+constexpr f32 BASE_ATTACK_SPEED  = 1.12f;
+constexpr f32 BASE_CRIT_CHANCE   = 0.04f;
+constexpr f32 BASE_CRIT_DAMAGE   = 0.08f;
+constexpr f32 BASE_PHYS_RESIST   = 0.06f;
+constexpr f32 BASE_MAGIC_RESIST  = 0.06f;
+constexpr f32 BASE_DODGE         = 0.03f;
+constexpr f32 BASE_MOVE_BONUS    = 0.04f;
+constexpr f32 BASE_JUMP_BONUS    = 0.05f;
+
 inline f32 calcMaxHealth(const ecs::Attributes& a, u32 lvl) {
-    return 100.f + a.endurance * 5.f + (f32)(lvl - 1) * 3.f;
+    return BASE_HEALTH + a.endurance * 5.f + (f32)(lvl - 1) * 3.f;
 }
 
 inline f32 calcMaxMana(const ecs::Attributes& a, u32 lvl) {
-    return 80.f + a.intelligence * 4.f + (f32)(lvl - 1) * 2.f;
+    return BASE_MANA + a.intelligence * 4.f + (f32)(lvl - 1) * 2.f;
 }
 
 inline f32 calcMaxStamina(const ecs::Attributes& a, u32 lvl) {
-    return 100.f + a.endurance * 2.f + a.agility * 1.f + (f32)(lvl - 1) * 1.f;
+    return BASE_STAMINA + a.endurance * 2.f + a.agility * 1.f + (f32)(lvl - 1) * 1.f;
 }
 
 inline f32 calcHealthRegen(const ecs::Attributes& a) {
-    return 0.8f + a.endurance * 0.05f;
+    return BASE_HEALTH_REGEN + a.endurance * 0.05f;
 }
 
 inline f32 calcManaRegen(const ecs::Attributes& a) {
-    return 1.5f + a.intelligence * 0.10f;
+    return BASE_MANA_REGEN + a.intelligence * 0.10f;
 }
 
 inline f32 calcStaminaRegen(const ecs::Attributes& a) {
-    return 8.f + a.endurance * 0.20f + a.agility * 0.10f;
+    return BASE_STAMINA_REGEN + a.endurance * 0.20f + a.agility * 0.10f;
 }
 
 inline f32 calcMeleeDamageMult(const ecs::Attributes& a) {
-    return 1.f + a.strength * 0.020f;
+    return BASE_MELEE_MULT + a.strength * 0.020f;
 }
 
 inline f32 calcMagicDamageMult(const ecs::Attributes& a) {
-    return 1.f + a.intelligence * 0.025f;
+    return BASE_MAGIC_MULT + a.intelligence * 0.025f;
 }
 
 inline f32 calcAttackSpeedMult(const ecs::Attributes& a) {
-    return 1.f + a.agility * 0.012f;
+    return BASE_ATTACK_SPEED + a.agility * 0.012f;
 }
 
 inline f32 calcCritChanceBonus(const ecs::Attributes& a) {
-    return a.agility * 0.004f;   // +0.4% за 1 AGI
+    return BASE_CRIT_CHANCE + a.agility * 0.004f;   // +0.4% за 1 AGI
 }
 
 inline f32 calcCritDamageBonus(const ecs::Attributes& a) {
-    return a.strength * 0.008f;  // +0.8% за 1 STR
+    return BASE_CRIT_DAMAGE + a.strength * 0.008f;  // +0.8% за 1 STR
 }
 
 inline f32 calcPhysicalResist(const ecs::Attributes& a) {
-    f32 r = a.endurance * 0.006f;   // 0.6% за 1 END
+    const f32 r = BASE_PHYS_RESIST + a.endurance * 0.006f;   // 0.6% за 1 END
     return std::min(0.60f, r);
 }
 
 inline f32 calcMagicResist(const ecs::Attributes& a) {
-    f32 r = a.intelligence * 0.004f + a.endurance * 0.002f;
+    const f32 r = BASE_MAGIC_RESIST + a.intelligence * 0.004f + a.endurance * 0.002f;
     return std::min(0.60f, r);
 }
 
 inline f32 calcDodgeChance(const ecs::Attributes& a) {
-    f32 r = a.agility * 0.003f;   // 0.3% за 1 AGI
+    const f32 r = BASE_DODGE + a.agility * 0.003f;   // 0.3% за 1 AGI
     return std::min(0.50f, r);
 }
 
 inline f32 calcMoveSpeedMult(const ecs::Attributes& a) {
-    f32 r = a.agility * 0.004f;
+    const f32 r = BASE_MOVE_BONUS + a.agility * 0.004f;
     return 1.f + std::min(0.40f, r);
 }
 
 inline f32 calcJumpHeightMult(const ecs::Attributes& a) {
-    f32 r = a.agility * 0.005f;
+    const f32 r = BASE_JUMP_BONUS + a.agility * 0.005f;
     return 1.f + std::min(0.60f, r);
 }
 
@@ -228,6 +255,10 @@ DerivedStats computeDerived(const ecs::Attributes& attr,
 i32 totalAttributePointsFromLevel(u32 level) {
     if (level <= 1) return 0;
     return (i32)(level - 1) * ATTR_POINTS_PER_LEVEL;
+}
+
+i32 spentAttributePoints(const ecs::Attributes& a) {
+    return a.strength + a.agility + a.intelligence + a.endurance;
 }
 
 } // namespace progression

@@ -167,11 +167,15 @@ struct Fatigue {
     f32 restTimer = 0.f;   ///< сколько секунд без нагрузки
 };
 
+/// Вложенные очки атрибутов. Начинаются с нуля: всё, что в них
+/// есть, игрок вложил сам. Сила обычного человека без вложений —
+/// основа формул (progression/attributes.cpp), а не десять
+/// бесплатных очков в каждой строке.
 struct Attributes {
-    i32 strength     = 10;
-    i32 agility      = 10;
-    i32 intelligence = 10;
-    i32 endurance    = 10;
+    i32 strength     = 0;
+    i32 agility      = 0;
+    i32 intelligence = 0;
+    i32 endurance    = 0;
 };
 
 // Experience удалён: он добавлялся игроку и больше нигде не
@@ -212,6 +216,13 @@ struct AIAgent {
 struct Respawn {
     glm::vec3 point{0};
     bool      set = false;
+};
+
+/// Сколько раз игрок погиб в этом мире. Показывается в паузе рядом
+/// со временем в мире и ходом сюжета — это счёт мира, поэтому он
+/// едет в сохранении вместе с игроком.
+struct DeathCount {
+    u32 value = 0;
 };
 
 struct Collider {

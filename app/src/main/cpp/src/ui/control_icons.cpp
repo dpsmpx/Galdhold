@@ -230,6 +230,57 @@ void drawBag(Canvas& c) {
     c.rect(5, 3, 10, 3, Shade);
 }
 
+void drawSettings(Canvas& c) {
+    // Шестерёнка: восемь зубцов по ободу, втулка в середине.
+    const f32 cx = 8.f, cy = 8.f;
+    c.fill(Light, [&](f32 x, f32 y) {
+        const f32 dx = x - cx, dy = y - cy;
+        const f32 r = std::sqrt(dx * dx + dy * dy);
+        if (r <= 4.7f) return true;
+        if (r > 6.9f) return false;
+        // Зубец — там, где угол близок к одному из восьми направлений.
+        const f32 a = std::atan2(dy, dx) * (8.f / 6.2831853f);
+        return std::fabs(a - std::round(a)) < 0.24f;
+    });
+    // Тень — нижняя правая половина обода, как свет слева сверху.
+    c.fill(Shade, [&](f32 x, f32 y) {
+        const f32 dx = x - cx, dy = y - cy;
+        const f32 r = std::sqrt(dx * dx + dy * dy);
+        return r > 2.9f && r <= 4.7f && dx + dy > 1.5f;
+    });
+    c.disc(cx, cy, 2.0f, Empty);
+}
+
+void drawSave(Canvas& c) {
+    // Дискета: корпус со срезанным углом, шторка сверху, наклейка снизу.
+    c.rect(3, 3, 12, 12, Light);
+    c.dot(12, 3, Empty);
+    c.rect(5, 3, 10, 6, Shade);
+    c.rect(8, 4, 9, 5, Deep);
+    c.rect(5, 9, 10, 12, Shade);
+    c.rect(6, 10, 9, 10, Light);
+}
+
+void drawHome(Canvas& c) {
+    // Дом: скат крыши, стены, дверь.
+    c.fill(Light, [](f32 x, f32 y) {
+        return y >= 2.f && y <= 8.5f && std::fabs(x - 8.f) <= (y - 2.f) + 0.6f;
+    });
+    c.rect(4, 8, 11, 13, Light);
+    c.rect(4, 8, 11, 8, Shade);
+    c.rect(7, 10, 8, 13, Deep);
+}
+
+void drawResume(Canvas& c) {
+    // Треугольник вправо — «играть дальше».
+    c.fill(Light, [](f32 x, f32 y) {
+        return x >= 4.5f && x <= 13.f && std::fabs(y - 8.f) <= (13.f - x) * 0.62f;
+    });
+    c.fill(Shade, [](f32 x, f32 y) {
+        return x >= 4.5f && y > 9.f && std::fabs(y - 8.f) <= (13.f - x) * 0.62f;
+    });
+}
+
 } // namespace
 
 ControlIcon padIcon(u32 slot) {
@@ -263,6 +314,10 @@ void drawControlIcon(ControlIcon icon, u8* rgba, u32 strideBytes) {
         case ControlIcon::Block:    drawBlock(c);    break;
         case ControlIcon::Menu:     drawMenu(c);     break;
         case ControlIcon::Bag:      drawBag(c);      break;
+        case ControlIcon::Settings: drawSettings(c); break;
+        case ControlIcon::Save:     drawSave(c);     break;
+        case ControlIcon::Home:     drawHome(c);     break;
+        case ControlIcon::Resume:   drawResume(c);   break;
         case ControlIcon::Count:    break;
     }
     c.outline();

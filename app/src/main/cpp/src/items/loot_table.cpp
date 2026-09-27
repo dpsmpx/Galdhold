@@ -107,7 +107,19 @@ LootRegistry::LootRegistry() {
         tables_[MOB_SLIME] = t;
     }
 
-    LOGI("LootRegistry: %u таблиц", 8);
+    // ---- Хозяева подземелий ----
+    //
+    // Сердце — всегда: босс один на подземелье и не возвращается, и
+    // терять добытое ему на невезении кубика нельзя. Золото — чтобы
+    // было чем заплатить за стол алхимика на обратной дороге.
+    for (u16 boss : { (u16)MOB_BOSS_WARDEN, (u16)MOB_BOSS_HOLLOW }) {
+        LootTable t;
+        t.entries.push_back({ ITEM_DEEP_HEART, 1, 1, 1.0f, 0.f });
+        t.entries.push_back({ ITEM_GOLD_INGOT, 1, 2, 1.0f, 0.f });
+        tables_[boss] = t;
+    }
+
+    LOGI("LootRegistry: %u таблиц", 9);
 }
 
 const LootRegistry& LootRegistry::instance() {

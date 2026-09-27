@@ -530,6 +530,24 @@ VoxelModel ingot(u32 metal) {
     return m;
 }
 
+/// Сердце глубин: камень, рассечённый светящимися жилами. Тот же
+/// язык, что у кожи каменного стража: свет изнутри трещин.
+VoxelModel deepHeart() {
+    VoxelModel m = make(9, 10, 8, false);
+    B b{ m, 0xDEE9u };
+    const u32 stone = rgb(70, 68, 84), glow = rgb(170, 110, 255);
+    b.blob(4.5f, 5.2f, 4.f, 4.3f, 4.6f, 3.8f, [&](i32 x, i32 y, i32 z) {
+        // Сердце, а не шар: две доли сверху, остриё снизу.
+        const bool seam = (x + y * 2 + z) % 7 == 0 || (x * 3 + y + z * 2) % 11 == 0;
+        u32 c = seam ? glow : jit(stone, x, y, z, b.seed, 0.10f);
+        if (!seam && y >= 7 && x <= 2) c = shade(stone, 1.25f);   // блик
+        return c;
+    });
+    b.erase(4, 9, 3); b.erase(4, 9, 4); b.erase(4, 8, 4);          // ложбинка между долями
+    for (i32 z = 0; z < 8; ++z) { b.erase(0, 0, z); b.erase(8, 0, z); b.erase(0, 1, z); b.erase(8, 1, z); }
+    return m;
+}
+
 VoxelModel leatherHide() {
     VoxelModel m = make(12, 1, 10, true);
     B b{ m, 0x1EA7u };
@@ -620,6 +638,7 @@ bool buildModel(u16 id, VoxelModel& out) {
         case ITEM_LEATHER:           out = leatherHide();      return true;
         case ITEM_BONE:              out = bone();             return true;
         case ITEM_CLOTH:             out = cloth();            return true;
+        case ITEM_DEEP_HEART:        out = deepHeart();        return true;
 
         case ITEM_TRAMPOLINE:        out = trampoline();       return true;
         case ITEM_SHURIKEN:          out = shuriken();         return true;
@@ -652,6 +671,8 @@ bool buildModel(u16 id, VoxelModel& out) {
         case ITEM_ELIXIR_AGILITY:      out = elixir(rgb(70, 208, 138));  return true;
         case ITEM_ELIXIR_INTELLECT:    out = elixir(rgb(138, 79, 224));  return true;
         case ITEM_ELIXIR_ENDURANCE:    out = elixir(rgb(200, 160, 64));  return true;
+        // Туман: бледный, почти бесцветный — то, что остаётся от памяти.
+        case ITEM_ELIXIR_OBLIVION:     out = elixir(rgb(176, 184, 214)); return true;
 
         case ITEM_BREAD:             out = bread();            return true;
         case ITEM_MEAT_RAW:          out = meat(false);        return true;

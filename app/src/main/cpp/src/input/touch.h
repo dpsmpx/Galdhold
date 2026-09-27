@@ -74,6 +74,10 @@ struct VirtualJoystick {
     }
 };
 
+/// Пределы размера одной кнопки в раскладке игрока.
+constexpr f32 BUTTON_SIZE_MIN = 0.6f;
+constexpr f32 BUTTON_SIZE_MAX = 1.6f;
+
 /// Экранная кнопка. Центр задаётся в нормализованных координатах
 /// (-1..1, Y вверх), радиус — в пикселях, поэтому кнопка остаётся
 /// одного физического размера на любом соотношении сторон.
@@ -82,6 +86,8 @@ struct Button {
     glm::vec2  center{0};       // NDC, Y вверх
     glm::vec2  userOffset{0};   // сдвиг из настроек (ТЗ 5.2)
     f32        radiusPx = 60.f;
+    /// Размер этой кнопки поверх общего масштаба — из раскладки
+    /// игрока (config::Settings::buttonSize).
     f32        scale = 1.f;
     bool       pressed = false;
     bool       visible = true;
@@ -174,6 +180,9 @@ public:
     void      setButtonRadius(u32 id, f32 radiusPx);
     void      setButtonOffset(u32 id, glm::vec2 offsetNdc);
     glm::vec2 buttonOffset(u32 id) const;
+    /// Размер одной кнопки поверх общего масштаба, 0.6 .. 1.6.
+    void      setButtonSize(u32 id, f32 size);
+    f32       buttonSize(u32 id) const;
     /// Общий масштаб всех кнопок.
     void setButtonScale(f32 s) { buttonScale_ = s < 0.5f ? 0.5f : (s > 2.f ? 2.f : s); }
     f32  buttonScale() const   { return buttonScale_; }
@@ -192,6 +201,8 @@ public:
     /// перетаскивает её по экрану. Сдвиг сохраняется в настройках.
     void setLayoutMode(bool on);
     bool layoutMode() const { return layoutMode_; }
+    /// Тащат ли сейчас кнопку.
+    bool layoutDragging() const { return layoutMode_ && draggedBtn_ != 0; }
 
     /// Вызывается после перетаскивания: id кнопки и её новый сдвиг.
     using LayoutChangedFn = std::function<void(u32 buttonId, glm::vec2 offsetNdc)>;
@@ -241,7 +252,9 @@ private:
 
     /// Центр кнопки в пикселях с учётом сдвига, масштаба и зеркала.
     glm::vec2 buttonCenterPx(const Button& b) const;
-    f32       buttonRadiusPx(const Button& b) const { return b.radiusPx * buttonScale_; }
+    f32       buttonRadiusPx(const Button& b) const {
+        return b.radiusPx * buttonScale_ * b.scale;
+    }
 
     /// true, если точка лежит на половине экрана, отведённой джойстику.
     bool onJoystickHalf(f32 x) const;

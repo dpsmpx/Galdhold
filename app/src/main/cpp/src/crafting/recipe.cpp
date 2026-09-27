@@ -211,6 +211,11 @@ RecipeRegistry::RecipeRegistry() {
         { { ITEM_IRON_INGOT, 1 }, { ITEM_LEATHER, 2 }, { ITEM_BONE, 3 } },
         ITEM_ELIXIR_ENDURANCE, 1);
 
+    // Elixir of Oblivion — сердце хозяина подземелья, золото и зелень.
+    add("Elixir of Oblivion", StationType::Alchemy, 1, false,
+        { { ITEM_DEEP_HEART, 1 }, { ITEM_GOLD_INGOT, 2 }, { ITEM_LEAVES, 4 } },
+        ITEM_ELIXIR_OBLIVION, 1);
+
     LOGI("RecipeRegistry: %zu рецептов", recipes_.size());
 }
 

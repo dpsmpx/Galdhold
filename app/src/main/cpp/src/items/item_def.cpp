@@ -181,6 +181,8 @@ ItemRegistry::ItemRegistry() {
     materialItem(ITEM_LEATHER,    "Leather",     8, ItemRarity::Common,   22);
     materialItem(ITEM_BONE,       "Bone",        5, ItemRarity::Common,   23);
     materialItem(ITEM_CLOTH,      "Cloth",       4, ItemRarity::Common,   24);
+    // С хозяина подземелья, и больше ниоткуда: торговцы его не держат.
+    materialItem(ITEM_DEEP_HEART, "Heart of the Deep", 400, ItemRarity::Legendary, 25);
 
     // ============ Метательное ============
     throwableItem(ITEM_TRAMPOLINE, "Trampoline", 35,
@@ -243,6 +245,26 @@ ItemRegistry::ItemRegistry() {
                BuffAttr::Intelligence, 5, 60.f, ItemRarity::Rare, 37);
     elixirItem(ITEM_ELIXIR_ENDURANCE, "Elixir of Endurance", 120,
                BuffAttr::Endurance,    5, 60.f, ItemRarity::Rare, 38);
+
+    // Эликсир забвения: все вложенные очки атрибутов снова свободны.
+    //
+    // Перестроить персонажа можно, но не нажатием кнопки: сердце для
+    // него падает только с хозяина подземелья, а варится эликсир на
+    // алхимическом столе деревни. Дорога — подземелье, бой, дорога
+    // назад и золото на стол.
+    {
+        ItemDef d{};
+        d.name = "Elixir of Oblivion";
+        d.description = "";
+        d.category = ItemCategory::Potion;
+        d.rarity = ItemRarity::Legendary;
+        d.maxStack = 1;
+        d.value = 600;
+        d.forgetsAttributes = true;
+        d.iconTile = 39;
+        d.iconIsBlock = false;
+        reg(ITEM_ELIXIR_OBLIVION, d);
+    }
 
     // ============ Еда ============
     foodItem(ITEM_BREAD,       "Bread",        5,  15.f, 10.f, ItemRarity::Common, 40);

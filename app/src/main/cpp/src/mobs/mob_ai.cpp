@@ -286,7 +286,12 @@ void updateMobs(world::ChunkManager& world,
                         f32 rz = ((f32)(seed2 % 100) / 100.f - 0.5f) * 2.0f;
                         glm::vec3 v{ rx * 2.f, 3.0f + (f32)(seed1 % 100) / 100.f, rz * 2.f };
 
-                        items::spawnPickup(reg, dropPos, s, v);
+                        const ecs::Entity pk = items::spawnPickup(reg, dropPos, s, v);
+                        // Добыча хозяина подземелья не истлевает: босс
+                        // один и не вернётся, а бой с ним может кончиться
+                        // бегством за зельями.
+                        if (def.isBoss)
+                            if (auto* ip = reg.get<items::ItemPickup>(pk)) ip->waits = true;
                     }
                 }
             }

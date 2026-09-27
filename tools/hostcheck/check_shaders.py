@@ -23,7 +23,9 @@ PAIRS = [
     ('src/render/block_outline.cpp',      'outline.vert'),
     # Мобы, жители и предметы своего конвейера не держат: они рисуются
     # VoxelModelRenderer'ом — его пара ниже, voxmodel.vert.
-    ('src/render/projectile_renderer.cpp','projectile.vert'),
+    # Свечение (капли, осколки, заклинания): описание конвейера —
+    # glowPipelineDesc, общее у игры и tools/vkcheck.
+    ('src/render/cube_mesh.cpp',          'projectile.vert'),
     ('src/render/voxel_model_renderer.cpp', 'voxmodel.vert'),
     ('src/render/flora_renderer.cpp',     'flora.vert'),
 ]
