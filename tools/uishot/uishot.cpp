@@ -251,6 +251,7 @@ int main(int argc, char** argv) {
             else if (v == "iso")        o.screen = ui::Screen::IsoSnapshot;
             else if (v == "dialogue")   o.screen = ui::Screen::Dialogue;
             else if (v == "mainmenu")   o.screen = ui::Screen::MainMenu;
+            else if (v == "layout")     o.screen = ui::Screen::ButtonLayout;
             else { std::printf("uishot: неизвестный экран «%s»\n", v.c_str()); return 1; }
         }
         else if (k == "--target") o.target = true;
@@ -454,7 +455,7 @@ int main(int argc, char** argv) {
     // общей раскладки и со своими значками. Без них снимок HUD
     // показывал бы экран без управления.
     input::TouchInput touch;
-    if (o.screen == ui::Screen::Hud) {
+    if (o.screen == ui::Screen::Hud || o.screen == ui::Screen::ButtonLayout) {
         touch.setViewport(o.w, o.h);
         touch.setJoystickLeftHanded(!o.mirror);
         for (u32 slot = 0; slot < input::DEFAULT_BUTTON_COUNT; ++slot) {
@@ -464,6 +465,11 @@ int main(int argc, char** argv) {
             touch.setButtonIcon(id, (i16)ui::padIcon(slot));
         }
         sys.attachTouch(&touch);
+        // Редактор открывают из настроек — черновик берётся из них.
+        if (o.screen == ui::Screen::ButtonLayout) {
+            sys.screen = ui::Screen::Settings;
+            sys.openButtonLayout();
+        }
     }
 
     sys.tickUi(1.f / 60.f);

@@ -54,6 +54,8 @@ enum class Screen {
     /// паузы. Фоном — тот же мир тем же рендером, камера облетает
     /// место, где стоит игрок.
     MainMenu,
+    /// Редактор раскладки кнопок — поверх игры, с HUD как в игре.
+    ButtonLayout,
 };
 
 /// Разделы меню паузы.
@@ -189,10 +191,23 @@ struct SettingsLayout {
     }
 };
 
-/// Сколько строк рисует вкладка. buttonLayout — включён ли режим
-/// перемещения кнопок: он добавляет к «Управлению» подсказку и кнопку
-/// сброса раскладки.
-u32 settingsRowCount(SettingsTab tab, bool buttonLayout);
+/// Сколько строк рисует вкладка.
+u32 settingsRowCount(SettingsTab tab);
+
+/// Раскладка панели редактора кнопок: одна строка сверху по центру,
+/// на узком экране — две.
+struct ButtonLayoutUi {
+    Rect panel{0.f, 0.f, 0.f, 0.f};
+    Rect reset{0.f, 0.f, 0.f, 0.f};      ///< «Сбросить» — к тому, что было
+    Rect defaults{0.f, 0.f, 0.f, 0.f};   ///< «По умолчанию» — к штатной
+    Rect minus{0.f, 0.f, 0.f, 0.f};      ///< размер выбранной меньше
+    Rect value{0.f, 0.f, 0.f, 0.f};      ///< её размер, в процентах
+    Rect plus{0.f, 0.f, 0.f, 0.f};       ///< больше
+    Rect apply{0.f, 0.f, 0.f, 0.f};      ///< «Применить» — и в игру
+    Rect hint{0.f, 0.f, 0.f, 0.f};       ///< подсказка под панелью
+    bool twoRows = false;
+    bool hintAbove = false;              ///< панель над поясом — подсказка над ней
+};
 
 struct TradeContext {
     u32 traderEntity = 0;
@@ -452,6 +467,8 @@ public:
     DialogueLayout dialogueLayout(const std::string& text, u32 choiceCount,
                                   bool hasName) const;
     SettingsLayout settingsLayout() const;
+    /// Раскладка редактора кнопок — та, по которой он рисует.
+    ButtonLayoutUi buttonLayoutUi() const;
     /// Прямоугольник вкладки настроек.
     Rect settingsTabRect(u32 index) const;
     /// Ширина кнопки «сбросить всё».
@@ -644,9 +661,47 @@ public:
     /// только ссылается на неё, пока она показана.
     void setPreviewImage(VkImageView view, VkSampler sampler);
 
-    /// Режим раскладки: кнопки можно перетаскивать по экрану (ТЗ 5.2).
-    /// Пока включён, обычные действия кнопок не срабатывают.
-    bool buttonLayoutMode = false;
+    // ---- Редактор раскладки кнопок (ТЗ 5.2) ----
+    //
+    // Открывается сразу поверх игры: игрок видит HUD таким, каким он
+    // будет, тащит кнопки пальцем и меняет размер выбранной. Пока
+    // экран открыт, раскладка живёт в черновике, а не в настройках:
+    // в settings.cfg она попадает только по «Применить», и после
+    // этого игрок сразу возвращается в игру. «Назад» — отказ.
+    struct ButtonLayoutDraft {
+        std::array<f32, config::Settings::BUTTON_SLOTS> offX{};
+        std::array<f32, config::Settings::BUTTON_SLOTS> offY{};
+        std::array<f32, config::Settings::BUTTON_SLOTS> size{};
+        /// Штатная раскладка: все на своих местах, размер — единица.
+        ButtonLayoutDraft() { size.fill(1.f); }
+    };
+    ButtonLayoutDraft layoutEdit{};
+    /// Какой раскладка была, когда редактор открыли, — для «Сбросить».
+    ButtonLayoutDraft layoutOrig{};
+    /// Выбранная кнопка: слот раскладки и её номер во вводе.
+    i32 layoutSelSlot = -1;
+    u32 layoutSelId   = 0;
+    /// Растёт, когда черновик поменяли кнопки редактора (сброс,
+    /// по умолчанию, размер), — ввод по нему узнаёт, что пора взять
+    /// раскладку из черновика. Перетаскивание его не трогает: ввод
+    /// сам двигал кнопку и уже знает, где она.
+    u32 layoutVersion = 0;
+
+    /// Открыть редактор с раскладкой из настроек.
+    void openButtonLayout();
+    /// Ввод сообщает: кнопку слота `slot` (номер `id`) отпустили
+    /// здесь. Она же становится выбранной.
+    void layoutPicked(u32 slot, u32 id, f32 offX, f32 offY);
+    /// «Применить»: черновик — в настройки (и в settings.cfg через
+    /// onSettingsChanged), и сразу обратно в игру.
+    void layoutApply();
+    /// «Сбросить»: черновик — таким, каким редактор открыли.
+    void layoutRevert();
+    /// «По умолчанию»: все кнопки на штатных местах и штатного размера.
+    void layoutDefaults();
+    /// Размер выбранной кнопки на шаг больше (`dir` > 0) или меньше.
+    void layoutResize(i32 dir);
+    static constexpr f32 LAYOUT_SIZE_STEP = 0.1f;
 
     /// Откуда пришли: экраны под текущим, ближний — последним.
     ///
@@ -896,6 +951,8 @@ private:
     void drawTradeScreen(player::Player& player);
     void drawEnchantScreen(player::Player& player);
     void drawSettingsScreen(player::Player& player);
+    /// Редактор раскладки: рамки кнопок, панель и подсказка.
+    void drawButtonLayoutEditor();
     /// Сказать игре, что настройки поменялись.
     ///
     /// Раньше это был лямбда-объект на стеке drawSettingsScreen, и

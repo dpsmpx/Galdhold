@@ -1551,8 +1551,7 @@ struct Engine {
             musicDirector.update(dt, musicCtx);
         }
 
-        touch.setLayoutMode(ui->buttonLayoutMode &&
-                            ui->screen == ui::Screen::Settings);
+        syncLayoutEditor();
         tickIso();
         tickWorldPreviews();
 
@@ -1623,13 +1622,12 @@ struct Engine {
         buttonIds_[cfg::Btn_Dash]     = btnDash_;
 
         // Перетаскивание кнопки сразу сохраняется в настройки.
+        // Отпущенная кнопка уходит в черновик редактора, а не в файл:
+        // в settings.cfg раскладка попадает только по «Применить».
         touch.setLayoutCallback([this](u32 buttonId, glm::vec2 off) {
-            auto& s = cfg::settings();
             for (u32 i = 0; i < cfg::Settings::BUTTON_SLOTS; ++i) {
                 if (buttonIds_[i] != buttonId) continue;
-                s.buttonOffsetX[i] = off.x;
-                s.buttonOffsetY[i] = off.y;
-                s.save(settingsPath);
+                if (ui) ui->layoutPicked(i, buttonId, off.x, off.y);
                 break;
             }
         });
@@ -1655,8 +1653,31 @@ struct Engine {
             if (!buttonIds_[i]) continue;
             touch.setButtonOffset(buttonIds_[i],
                                   { s.buttonOffsetX[i], s.buttonOffsetY[i] });
+            touch.setButtonSize(buttonIds_[i], s.buttonSize[i]);
         }
     }
+
+    /// Редактор раскладки: ввод таскает кнопки, пока он открыт, и
+    /// берёт раскладку из его черновика, когда её поменяли кнопки
+    /// редактора. Закрыли редактор — ввод снова по настройкам: после
+    /// «Применить» это новая раскладка, после «Назад» — прежняя.
+    void syncLayoutEditor() {
+        const bool editing = ui && ui->screen == ui::Screen::ButtonLayout;
+        touch.setLayoutMode(editing);
+        if (editing && ui->layoutVersion != seenLayoutVersion_) {
+            seenLayoutVersion_ = ui->layoutVersion;
+            for (u32 i = 0; i < cfg::Settings::BUTTON_SLOTS; ++i) {
+                if (!buttonIds_[i]) continue;
+                touch.setButtonOffset(buttonIds_[i],
+                                      { ui->layoutEdit.offX[i], ui->layoutEdit.offY[i] });
+                touch.setButtonSize(buttonIds_[i], ui->layoutEdit.size[i]);
+            }
+        }
+        if (!editing && wasEditingLayout_) applyInputSettings();
+        wasEditingLayout_ = editing;
+    }
+    u32  seenLayoutVersion_ = 0;
+    bool wasEditingLayout_  = false;
 
     /// Сколько враждебных мобов рядом преследуют игрока или атакуют.
     /// Музыкальный директор поднимает напряжение по этому числу.
@@ -2453,9 +2474,7 @@ struct Engine {
             musicDirector.update(dt, musicCtx);
         }
 
-        // Режим раскладки живёт в UI, а перетаскивание — во вводе.
-        touch.setLayoutMode(ui && ui->buttonLayoutMode &&
-                            ui->screen == ui::Screen::Settings);
+        syncLayoutEditor();
 
         // ТЗ 4.6: прогресс генерации мира вокруг игрока.
         // Считаем долю чанков в ближнем радиусе, у которых уже есть меш:

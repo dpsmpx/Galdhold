@@ -9859,7 +9859,7 @@ void testSettingsFitAndDoSomething() {
         { 2560, 1600, 280, "2560x1600" },
         {  640,  360, 240, "640x360"   },
     };
-    const u32 MAX_ROWS = 12;   // столько во вкладке «Управление»
+    const u32 MAX_ROWS = 10;   // столько во вкладке «Управление»
 
     int problems = 0;
     {
@@ -9877,7 +9877,6 @@ void testSettingsFitAndDoSomething() {
             sys.setScreenSize(sz.w, sz.h);
             sys.screen = ui::Screen::Settings;
             sys.settingsTab = ui::SettingsTab::Input;
-            sys.buttonLayoutMode = true;     // все двенадцать строк
             sys.tickUi(1.f / 60.f);
             sys.buildFrame(pl, wd, 60.f);
             const ui::SettingsLayout L = sys.settingsLayout();
@@ -12779,8 +12778,7 @@ void testSettingsButtonsWork() {
         int rows = 0;
         for (u32 t = 0; t < (u32)ui::SettingsTab::Count; ++t) {
             tap(sys.settingsTabRect(t));
-            const u32 n = ui::settingsRowCount((ui::SettingsTab)t,
-                                               sys.buttonLayoutMode);
+            const u32 n = ui::settingsRowCount((ui::SettingsTab)t);
             for (u32 r = 0; r < n; ++r) {
                 tap(row(r));
                 ++rows;
@@ -12795,9 +12793,6 @@ void testSettingsButtonsWork() {
                     frame();
                 }
             }
-            // Режим перемещения кнопок мог включиться нажатием —
-            // возвращаем, чтобы следующий проход считал те же строки.
-            sys.buttonLayoutMode = false;
         }
         char m[120];
         std::snprintf(m, sizeof(m), "нажато строк настроек: %d, игра жива", rows);
@@ -30177,6 +30172,7 @@ void testTextIsReadableAndFits() {
         { ui::Screen::MainMenu,   -1, "главное меню" },
         { ui::Screen::Worlds,     -1, "миры" },
         { ui::Screen::NewWorld,   -1, "новый мир" },
+        { ui::Screen::ButtonLayout, -1, "раскладка кнопок" },
     };
 
     int frames = 0, overflow = 0, collide = 0, offscreen = 0;
@@ -31375,6 +31371,161 @@ void testSaveKeepsPointsHonest() {
           "свободных ровно столько, сколько уровень дал сверх вложенного");
 }
 
+// ------------------------------------------------------------
+// Раскладка кнопок: сразу поверх игры, «Применить» — и в игру
+// ------------------------------------------------------------
+void testButtonLayoutEditor() {
+    group("раскладка кнопок: редактор поверх игры, черновик до «Применить»");
+
+    world::blocks();
+    items::items();
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings() = config::Settings{};
+    config::settings().language = config::Language::Russian;
+    config::L().setLanguage(config::Language::Russian);
+
+    constexpr i32 W = 1600, H = 900, DPI = 400;
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+    world::ChunkManager wd(0x1A70ull, 1);
+
+    input::TouchInput touch;
+    touch.setViewport(W, H);
+    u32 ids[config::Settings::BUTTON_SLOTS]{};
+    for (u32 i = 0; i < config::Settings::BUTTON_SLOTS; ++i)
+        ids[i] = touch.addButton({ 0.5f + 0.04f * (f32)i, -0.5f }, 60.f);
+
+    ui::UiSystem sys;
+    sys.setDensityDpi(DPI);
+    sys.setScreenSize(W, H);
+    sys.attachTouch(&touch);
+    int saved = 0;
+    sys.onSettingsChanged = [&saved]() { ++saved; };
+    sys.screen = ui::Screen::PauseMenu;
+    sys.openScreen(ui::Screen::Settings);
+    sys.settingsTab = ui::SettingsTab::Input;
+
+    auto frame = [&]() { sys.tickUi(1.f / 60.f); sys.buildFrame(pl, wd, 60.f); };
+    auto tap = [&](ui::Rect r) {
+        const f32 cx = r.x + r.w * 0.5f, cy = r.y + r.h * 0.5f;
+        frame();
+        sys.routeTouch(1, cx, cy, 0);
+        frame();
+        scrubStackBelow();
+        sys.routeTouch(1, cx, cy, 1);
+        frame();
+    };
+
+    // ---- Нажал пункт — сразу редактор ----
+    frame();
+    {
+        ui::SettingsLayout L = sys.settingsLayout();
+        const u32 last = ui::settingsRowCount(ui::SettingsTab::Input) - 1;
+        ui::Rect r = L.row(last);
+        if (!L.shown(r)) {
+            sys.scrollSettingsTo(L.scroll + (r.y + r.h) - (L.view.y + L.view.h));
+            frame();
+            r = sys.settingsLayout().row(last);
+        }
+        tap(r);
+    }
+    check(sys.screen == ui::Screen::ButtonLayout, "одно нажатие пункта — и редактор открыт");
+
+    // ---- HUD как в игре, но нажимается только панель ----
+    frame();
+    const ui::ButtonLayoutUi L = sys.buttonLayoutUi();
+    const std::vector<ui::Rect> hits = sys.interactiveRects();
+    bool onlyPanel = !hits.empty();
+    for (const ui::Rect& r : hits)
+        onlyPanel &= r.x >= L.panel.x - 0.5f && r.y >= L.panel.y - 0.5f &&
+                     r.x + r.w <= L.panel.x + L.panel.w + 0.5f &&
+                     r.y + r.h <= L.panel.y + L.panel.h + 0.5f;
+    check(onlyPanel, "нажимается только панель: касания кнопок идут вводу");
+    check(!sys.layout().hudCompact(), "HUD не сжат — такой же, как в игре");
+
+    // ---- Выбрали, увеличили, сбросили ----
+    sys.layoutPicked(2, ids[2], 0.25f, -0.1f);
+    const u32 v0 = sys.layoutVersion;
+    tap(L.plus);
+    tap(L.plus);
+    check(std::fabs(sys.layoutEdit.size[2] - 1.2f) < 1e-4f && sys.layoutVersion > v0,
+          "«+» дважды — выбранная кнопка на 120 %");
+    check(config::settingsConst().buttonSize[2] == 1.f &&
+          config::settingsConst().buttonOffsetX[2] == 0.f && saved == 0,
+          "в настройки ничего не ушло");
+    tap(L.reset);
+    check(sys.layoutEdit.size[2] == 1.f && sys.layoutEdit.offX[2] == 0.f,
+          "«Сбросить» — к тому, что было при открытии");
+
+    // ---- По умолчанию — к штатной раскладке ----
+    config::settings().buttonOffsetY[5] = 0.3f;
+    config::settings().buttonSize[5] = 1.4f;
+    sys.openButtonLayout();
+    frame();
+    tap(L.defaults);
+    check(sys.layoutEdit.offY[5] == 0.f && sys.layoutEdit.size[5] == 1.f,
+          "«По умолчанию» — штатное место и размер");
+    tap(L.reset);
+    check(sys.layoutEdit.offY[5] == 0.3f && sys.layoutEdit.size[5] == 1.4f,
+          "а «Сбросить» возвращает то, что было до «По умолчанию»");
+
+    // ---- «Назад» — отказ ----
+    sys.layoutPicked(1, ids[1], -0.4f, 0.2f);
+    sys.onBackPressed();
+    check(sys.screen == ui::Screen::Settings &&
+          config::settingsConst().buttonOffsetX[1] == 0.f && saved == 0,
+          "«Назад» — в настройки, и раскладка прежняя");
+
+    // ---- «Применить» — в настройки, в файл и сразу в игру ----
+    sys.openButtonLayout();
+    sys.layoutPicked(4, ids[4], -0.3f, 0.15f);
+    tap(L.plus);
+    tap(L.apply);
+    const auto& cs = config::settingsConst();
+    check(std::fabs(cs.buttonOffsetX[4] + 0.3f) < 1e-4f &&
+          std::fabs(cs.buttonOffsetY[4] - 0.15f) < 1e-4f &&
+          std::fabs(cs.buttonSize[4] - 1.1f) < 1e-4f,
+          "«Применить» кладёт раскладку в настройки");
+    check(saved == 1, "и сохраняет их тем же путём, что любую настройку");
+    check(sys.screen == ui::Screen::Hud && sys.navDepth == 0,
+          "и сразу возвращает в игру");
+
+    // ---- Размер доезжает до settings.cfg и обратно ----
+    {
+        const std::string path = "build/hostcheck/layout_settings.cfg";
+        config::Settings a;
+        a.buttonSize[7] = 1.3f;
+        a.buttonOffsetX[7] = -1.7f;
+        a.save(path);
+        config::Settings b;
+        b.load(path);
+        check(std::fabs(b.buttonSize[7] - 1.3f) < 1e-3f &&
+              std::fabs(b.buttonOffsetX[7] + 1.7f) < 1e-3f,
+              "размер и место кнопки переживают settings.cfg");
+    }
+
+    // ---- Размер — во вводе, кнопку за край не утащить ----
+    touch.setButtonSize(ids[0], 1.5f);
+    check(std::fabs(touch.buttonRadiusPx(ids[0]) - 90.f) < 1e-3f,
+          "размер кнопки меняет её зону касания");
+    touch.setLayoutMode(true);
+    glm::vec2 got{0.f};
+    touch.setLayoutCallback([&](u32, glm::vec2 off) { got = off; });
+    const glm::vec2 c = touch.buttonCenterPx(ids[0]);
+    touch.onTouch(AMOTION_EVENT_ACTION_DOWN, 0, 3, c.x, c.y, 0.f);
+    touch.onTouch(AMOTION_EVENT_ACTION_MOVE, 0, 3, (f32)W + 400.f, -300.f, 0.1f);
+    touch.onTouch(AMOTION_EVENT_ACTION_UP, 0, 3, (f32)W + 400.f, -300.f, 0.2f);
+    const glm::vec2 c2 = touch.buttonCenterPx(ids[0]);
+    const f32 r2 = touch.buttonRadiusPx(ids[0]);
+    check(c2.x + r2 <= (f32)W + 0.5f && c2.y - r2 >= -0.5f,
+          "утащенная за край кнопка остаётся на экране целиком");
+    check(got == touch.buttonOffset(ids[0]), "и отпущенная сообщает, где встала");
+
+    config::settings() = savedCfg;
+    config::L().setLanguage(savedCfg.language);
+}
+
 int main() {
     std::printf("hostcheck: проверки логики\n");
     testNoise();
@@ -31446,6 +31597,7 @@ int main() {
     testAttributeDraftCannotBeUndone();
     testOblivionElixirIsEarned();
     testSaveKeepsPointsHonest();
+    testButtonLayoutEditor();
     testFlyingThingsAreModels();
     testTradeTellsTruePrice();
     testTradeRefusalIsVisibleAndDead();

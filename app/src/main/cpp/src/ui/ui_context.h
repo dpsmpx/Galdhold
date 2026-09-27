@@ -142,6 +142,15 @@ public:
 
     // ---- Интерактивные области ----
     int  pushInteractiveRect(Rect r, std::function<void()> onTap);
+    /// Сколько областей положено в этом кадре.
+    usize interactiveCount() const { return interactives_.size(); }
+    /// Забыть области, положенные после `count`-й: нарисованное
+    /// остаётся на экране, но не нажимается. Так редактор раскладки
+    /// показывает HUD как в игре, не отдавая ему касаний, — они
+    /// нужны кнопкам, которые игрок тащит.
+    void dropInteractives(usize count) {
+        if (count < interactives_.size()) interactives_.resize(count);
+    }
     bool isInteractivePressed(int idx) const;
     /// Отменить начатое нажатие: палец не отпустят как «тап». Зовёт
     /// прокрутка, когда палец поехал: иначе список, который листали,

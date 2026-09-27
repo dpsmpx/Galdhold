@@ -151,6 +151,17 @@ glm::vec2 TouchInput::buttonOffset(u32 id) const {
     return b ? b->userOffset : glm::vec2{0, 0};
 }
 
+void TouchInput::setButtonSize(u32 id, f32 size) {
+    if (Button* b = findButton(id))
+        b->scale = size < BUTTON_SIZE_MIN ? BUTTON_SIZE_MIN
+                 : (size > BUTTON_SIZE_MAX ? BUTTON_SIZE_MAX : size);
+}
+
+f32 TouchInput::buttonSize(u32 id) const {
+    const Button* b = findButton(id);
+    return b ? b->scale : 1.f;
+}
+
 glm::vec2 TouchInput::buttonCenter(u32 id) const {
     const Button* b = findButton(id);
     if (!b) return {0, 0};
@@ -335,14 +346,16 @@ void TouchInput::moveTouch(i32 id, f32 x, f32 y, f32 t) {
                 -((y / (f32)screenH_) * 2.f - 1.f),
             };
             ndc -= dragGrabNdc_;
+            // Кнопка целиком на экране: утащенную за край ни увидеть,
+            // ни взять обратно.
+            const f32 rx = std::min(0.95f, buttonRadiusPx(*b) / ((f32)screenW_ * 0.5f));
+            const f32 ry = std::min(0.95f, buttonRadiusPx(*b) / ((f32)screenH_ * 0.5f));
+            ndc.x = glm::clamp(ndc.x, -1.f + rx, 1.f - rx);
+            ndc.y = glm::clamp(ndc.y, -1.f + ry, 1.f - ry);
             // Раскладка хранится до зеркалирования под левшу.
             glm::vec2 base = b->center;
             if (!joystickLeft_) { ndc.x = -ndc.x; }
-            glm::vec2 off = ndc - base;
-            // Не даём утащить кнопку за край экрана.
-            off.x = glm::clamp(off.x, -1.6f, 1.6f);
-            off.y = glm::clamp(off.y, -1.6f, 1.6f);
-            b->userOffset = off;
+            b->userOffset = ndc - base;
         }
         return;
     }
