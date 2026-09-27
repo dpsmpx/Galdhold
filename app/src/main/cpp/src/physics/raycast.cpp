@@ -8,10 +8,18 @@
 
 namespace physics {
 
+bool pickable(u16 blockId) {
+    if (blockId == world::AIR || blockId == world::UNKNOWN) return false;
+    const world::BlockDef& d = world::blocks().get(blockId);
+    if (d.isLiquid) return false;
+    return d.isSolid || d.hardness >= 0.f;
+}
+
 RayHit raycastVoxels(world::ChunkManager& world,
                      const glm::vec3& origin,
                      const glm::vec3& dir,
-                     f32 maxDist)
+                     f32 maxDist,
+                     RayMode mode)
 {
     RayHit hit;
 
@@ -49,9 +57,12 @@ RayHit raycastVoxels(world::ChunkManager& world,
     // Луч идёт по соседним клеткам, то есть почти всегда по одному
     // чанку: читаем через курсор, а не ищем чанк на каждый шаг.
     auto& reg = world::blocks();
+    auto stops = [&](u16 b) {
+        return mode == RayMode::Pick ? pickable(b) : reg.isSolid(b);
+    };
     world::VoxelReader rd(world);
     u16 b0 = rd.at(x, y, z);
-    if (reg.isSolid(b0)) {
+    if (stops(b0)) {
         hit.hit = true;
         hit.block = { x, y, z };
         hit.distance = 0.f;
@@ -78,7 +89,7 @@ RayHit raycastVoxels(world::ChunkManager& world,
         if (t > maxDist) break;
 
         u16 b = rd.at(x, y, z);
-        if (reg.isSolid(b)) {
+        if (stops(b)) {
             hit.hit = true;
             hit.block = { x, y, z };
             hit.normal = normal;

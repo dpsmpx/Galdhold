@@ -11,6 +11,7 @@
 #include "../world/block.h"
 #include "../progression/progression.h"
 #include "../core/log.h"
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -53,7 +54,8 @@ void updatePickups(world::ChunkManager& world,
                    ecs::Registry& reg,
                    ecs::Entity playerEntity,
                    const glm::vec3& playerPos,
-                   f32 dt)
+                   f32 dt,
+                   std::vector<PickedUp>* picked)
 {
     auto* inv = reg.get<Inventory>(playerEntity);
     // Мёртвый не подбирает. Труп лежит на месте гибели две с
@@ -83,10 +85,35 @@ void updatePickups(world::ChunkManager& world,
             p->blinkTimer += dt * 8.f;
         }
 
+        // ---- Притяжение ----
+        //
+        // Лежащее рядом подлетает к игроку — если ему есть куда лечь.
+        // Полная сумка не тянет: иначе предмет висел бы у ног,
+        // упираясь в игрока и не попадая в сумку. Пока летит, падать
+        // ему незачем: притяжение и есть его движение.
+        bool pulled = false;
+        if (inv && p->magnet && p->pickDelay <= 0.f) {
+            const glm::vec3 chest = playerPos + glm::vec3(0.f, 0.9f, 0.f);
+            const glm::vec3 to = chest - tf->position;
+            const f32 dist = glm::length(to);
+            const bool room = p->stack.itemId == ITEM_GOLD_COIN ||
+                              inv->hasSpaceFor(p->stack.itemId, 1);
+            if (room && dist < MAGNET_RADIUS && dist > 1e-3f) {
+                // Чем ближе, тем быстрее: подлёт кончается рывком, а не
+                // замедлением у самых ног.
+                const f32 speed = 3.f + 10.f * (1.f - dist / MAGNET_RADIUS);
+                tf->position += to / dist * std::min(dist, speed * dt);
+                p->velocity = glm::vec3(0.f);
+                p->onGround = false;
+                v->linear   = glm::vec3(0.f);
+                pulled = true;
+            }
+        }
+
         // ============================================================
         // Phase 15: физика с raycast-коллизией против вокселей
         // ============================================================
-        if (!p->onGround) {
+        if (!pulled && !p->onGround) {
             // Гравитация
             p->velocity.y -= 20.f * dt;
 
@@ -155,6 +182,7 @@ void updatePickups(world::ChunkManager& world,
                 if (amount == 0) { toRemove.push_back(e); continue; }
                 wal->receive(amount);
                 audio::events().pickupItem();
+                if (picked) picked->push_back({ ITEM_GOLD_COIN, (u32)std::min<u64>(amount, 0xFFFFFFFFu) });
                 toRemove.push_back(e);
             }
             continue;
@@ -177,6 +205,7 @@ void updatePickups(world::ChunkManager& world,
             // Звук подбора: событие было написано, но не проигрывалось
             // нигде — предметы подбирались беззвучно.
             audio::events().pickupItem();
+            if (picked) picked->push_back({ pickedId, (u32)res.added });
         }
     }
 

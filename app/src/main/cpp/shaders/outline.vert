@@ -1,9 +1,19 @@
 #version 450
-layout(location = 0) in vec3 inPos;
-layout(location = 1) in vec4 inColor;
+// Рамка блока под прицелом (render/block_outline.h).
+//
+// Положение вершины — угол выделения, растянутый на его размер, плюс
+// сдвиг в блоках: растягивается угол, а не толщина ребра, и рамка
+// вокруг ствола в шесть блоков такая же тонкая, как вокруг одного.
+layout(location = 0) in vec3 inCorner;   // 0 или 1 по оси
+layout(location = 1) in vec3 inOffset;   // сдвиг, блоков
+layout(location = 2) in vec4 inLayer;    // x ореол, y сердцевина, z затемнение
 
 layout(push_constant) uniform PC {
-    vec4 blockPos;
+    vec4 pos;     // xyz — нижний угол выделения
+    vec4 size;    // xyz — размер выделения, блоков
+    vec4 halo;
+    vec4 core;
+    vec4 shade;
 } pc;
 
 layout(set = 0, binding = 0) uniform CameraUbo {
@@ -47,7 +57,7 @@ layout(set = 0, binding = 0) uniform CameraUbo {
 layout(location = 0) out vec4 vColor;
 
 void main() {
-    vec3 world = pc.blockPos.xyz + inPos * 1.004;
+    vec3 world = pc.pos.xyz + inCorner * pc.size.xyz + inOffset;
     gl_Position = cam.viewProj * vec4(world, 1.0);
-    vColor = inColor;
+    vColor = inLayer.x * pc.halo + inLayer.y * pc.core + inLayer.z * pc.shade;
 }

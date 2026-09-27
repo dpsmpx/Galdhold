@@ -1,84 +1,59 @@
 /**
  * @file block_outline.cpp
- * @brief Рендер: меширование чанков, отсечение, инстансинг, камера.
+ * @brief Рендер: рамка вокруг блока под прицелом.
+ *
+ * Рамки как рамки здесь не было. Буфер держал 24 вершины — концы
+ * двенадцати рёбер, пары для отрезков, — а конвейер у движка один на
+ * всех и собирается треугольниками. Каждые три конца рёбер становились
+ * треугольником: пять из восьми выходили вырожденными и пропадали, три
+ * ложились чёрными клиньями поперёк граней блока. Это и был «старый
+ * артефакт»: вместо рамки — три тёмных треугольника, меняющих форму с
+ * каждым поворотом камеры.
+ *
+ * Теперь ребро — брусок из треугольников, а не отрезок: на телефоне
+ * ширина линии больше пикселя не обязательна, и рамка из отрезков
+ * была бы толщиной в пиксель на экране в 400 точек на дюйм.
  */
 #include "block_outline.h"
 #include "../core/log.h"
-#include <cstring>
+#include <vector>
 
 namespace render {
-
-// Вершинный формат контура: позиция + цвет, без UV.
-static const vk::VertexBinding kBindings[1] = { { 28, false } };
-static const vk::VertexAttr kAttrs[2] = {
-    { 0, 0, VK_FORMAT_R32G32B32_SFLOAT,    0  },   // inPos
-    { 1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 12 },   // inColor
-};
-
-struct OutlineVertex {
-    glm::vec3 pos;
-    glm::vec4 color;
-};
-
-static const u32 EDGE[24][3] = {
-    {0,0,0},{1,0,0}, {1,0,0},{1,0,1}, {1,0,1},{0,0,1}, {0,0,1},{0,0,0},
-    {0,1,0},{1,1,0}, {1,1,0},{1,1,1}, {1,1,1},{0,1,1}, {0,1,1},{0,1,0},
-    {0,0,0},{0,1,0}, {1,0,0},{1,1,0}, {1,0,1},{1,1,1}, {0,0,1},{0,1,1},
-};
 
 bool BlockOutline::init(vk::Context& ctx, AAssetManager* mgr, VkDescriptorSetLayout descLayout) {
     dev_ = ctx.device();
     shaders_.init(dev_, mgr);
 
-    OutlineVertex verts[24];
-    for (int i = 0; i < 24; ++i) {
-        verts[i].pos = glm::vec3(EDGE[i][0], EDGE[i][1], EDGE[i][2]);
-        verts[i].color = glm::vec4(0.f, 0.f, 0.f, 1.f);
-    }
-    u64 bytes = sizeof(verts);
+    std::vector<OutlineVertex> verts;
+    buildOutlineMesh(verts);
+    vertexCount_ = (u32)verts.size();
+    const u64 bytes = (u64)verts.size() * sizeof(OutlineVertex);
     if (!vbo_.create(dev_, ctx.physicalDevice(), bytes, vk::BufferUsage::Vertex, false)) return false;
 
     auto* s = new vk::Buffer();
     s->create(dev_, ctx.physicalDevice(), bytes, vk::BufferUsage::Staging, true);
-    s->write(verts, bytes);
+    s->write(verts.data(), bytes);
     ctx.submitOneShot([&](VkCommandBuffer cmd){
         VkBufferCopy c{0, 0, bytes};
         vkCmdCopyBuffer(cmd, s->handle(), vbo_.handle(), 1, &c);
     });
     s->destroy(); delete s;
 
-    vk::PipelineDesc d{};
-    d.renderPass  = ctx.renderPass();
-    d.descLayout  = descLayout;
-    d.vertName    = "shaders/outline.vert.spv";
-    d.fragName    = "shaders/outline.frag.spv";
-    d.depthFormat = ctx.depthFormat();
-    d.cullMode    = VK_CULL_MODE_NONE;
-    d.depthTest   = true;
-    d.depthWrite  = false;
-    d.blend       = true;
-    d.bindings     = kBindings;
-    d.bindingCount = 1;
-    d.attrs        = kAttrs;
-    d.attrCount    = 2;
-    d.pushConstantSize  = sizeof(BlockOutlinePush);
-    d.pushConstantStage = VK_SHADER_STAGE_VERTEX_BIT;
+    const vk::PipelineDesc d = outlinePipelineDesc(ctx.renderPass(), descLayout,
+                                                   ctx.depthFormat());
     if (!pipeline_.create(dev_, shaders_, d)) return false;
 
-    LOGI("BlockOutline готов (push constants)");
+    LOGI("BlockOutline готов: %u вершин", vertexCount_);
     return true;
 }
 
 void BlockOutline::render(vk::Context& ctx, VkDescriptorSet uboSet,
-                          const glm::ivec3& bp, bool visible)
+                          const OutlineTarget& t)
 {
-    if (!visible || !pipeline_.valid()) return;
+    if (!t.visible || !pipeline_.valid() || vertexCount_ == 0) return;
     VkCommandBuffer cmd = ctx.currentCmd();
 
-    // Лёгкое расширение наружу — чтобы линии не сливались с блоками
-    BlockOutlinePush pc{};
-    pc.pos = glm::vec4((f32)bp.x - 0.002f, (f32)bp.y - 0.002f,
-                       (f32)bp.z - 0.002f, 1.f);
+    const BlockOutlinePush pc = outlinePush(t);
 
     ctx.setFullViewport(cmd);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_.handle());
@@ -90,7 +65,10 @@ void BlockOutline::render(vk::Context& ctx, VkDescriptorSet uboSet,
     VkDeviceSize offs[] = { 0 };
     const VkBuffer vb = vbo_.handle();
     vkCmdBindVertexBuffers(cmd, 0, 1, &vb, offs);
-    vkCmdDraw(cmd, 24, 1, 0, 0);
+    // Затемнение без набитого не рисуем: пустой куб поверх блока
+    // стоил бы заполнения его граней впустую каждый кадр.
+    const u32 first = t.shade.a > 0.f ? 0u : 36u;
+    vkCmdDraw(cmd, vertexCount_ - first, 1, first, 0);
 }
 
 void BlockOutline::destroy() {

@@ -17,6 +17,27 @@ struct ItemStack {
     u16 itemId = 0;
     u16 count  = 0;
     combat::Enchantment enchant{};   // только для оружия
+    /// Износ: сколько работы предмет уже сделал. Хранится именно
+    /// износ, а не остаток — у нового предмета он ноль сам собой, где
+    /// бы тот ни появился: в крафте, в лавке, в луте. Предел — в
+    /// ItemDef::maxDurability. Есть только у штучных вещей.
+    u16 wear = 0;
+
+    /// Сколько работы осталось до поломки. 0 у сломанного — и у того,
+    /// что не изнашивается вовсе (см. wears()).
+    u16 durability() const {
+        const u16 maxD = items().get(itemId).maxDurability;
+        return wear >= maxD ? 0 : (u16)(maxD - wear);
+    }
+    /// Изнашивается ли этот предмет.
+    bool wears() const { return !empty() && items().wears(itemId); }
+    /// Сломан: износ дошёл до предела. Работать им нельзя, чинить можно.
+    bool broken() const { return wears() && durability() == 0; }
+    /// Доля оставшейся прочности, 0..1; у неизнашиваемого — 1.
+    f32 durabilityFrac() const {
+        if (!wears()) return 1.f;
+        return (f32)durability() / (f32)items().get(itemId).maxDurability;
+    }
 
     bool empty() const {
         return itemId == 0 || count == 0;
@@ -48,6 +69,7 @@ struct ItemStack {
         itemId = 0;
         count = 0;
         enchant = combat::Enchantment{};
+        wear = 0;
     }
 
     /// Сравнение «совместимости» для стакирования.
@@ -57,6 +79,8 @@ struct ItemStack {
         // Зачарованное оружие не стакается даже с таким же.
         if (enchant.id != combat::EnchantmentId::None) return false;
         if (other.enchant.id != combat::EnchantmentId::None) return false;
+        // Поношенное с новым — тоже: износ у каждой вещи свой.
+        if (wear != other.wear) return false;
         return true;
     }
 

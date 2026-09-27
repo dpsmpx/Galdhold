@@ -313,15 +313,27 @@ void generateTraderInventory(TradeInventory& out, u64 seed) {
     add(ITEM_LEATHER,       8,  (u16)r(2, 5),   5,  true,  true);
     add(ITEM_IRON_INGOT,   30,  (u16)r(2, 5),   5,  true,  true);
 
-    // Случайный бонусный предмет
+    // Сырьё. Игра начинается с пустым кошельком, и первое золото —
+    // за добытое: дрова, камень, руду деревня берёт всегда. Руду
+    // торговец только скупает — плавить её дело кузницы.
+    add(ITEM_WOOD,          3,  (u16)r(4, 10), 10,  true,  true);
+    add(ITEM_STONE,         2,  (u16)r(6, 16), 16,  true,  true);
+    add(ITEM_IRON_ORE,     12,  0,              4,  false, true);
+
+    // Случайный бонусный предмет. Инструмент — чаще оружия: деревне
+    // нужнее кирка, чем меч.
     u32 roll = (u32)r(0, 100);
-    if (roll < 30) {
+    if (roll < 18) {
         add(ITEM_IRON_SWORD, 45, 1, 1, true, false);
-    } else if (roll < 55) {
+    } else if (roll < 32) {
         add(ITEM_HUNTING_BOW, 65, 1, 1, true, false);
+    } else if (roll < 50) {
+        add(ITEM_STONE_PICKAXE, 16, 1, 1, true, false);
+    } else if (roll < 60) {
+        add(ITEM_IRON_PICKAXE, 80, 1, 1, true, false);
     } else if (roll < 75) {
         add(ITEM_POTION_HEALTH_SMALL, 35, 3, 3, true, false);
-    } else if (roll < 90) {
+    } else if (roll < 88) {
         add(ITEM_POTION_MANA_SMALL, 35, 3, 3, true, false);
     } else {
         add(ITEM_GOLD_INGOT, 60, 2, 2, true, true);

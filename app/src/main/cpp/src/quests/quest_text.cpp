@@ -24,8 +24,9 @@ constexpr const char* FIRST_VILLAGE_DESC  =
     "whoever lives there.";
 constexpr const char* FIRST_WOOD_TITLE = "The first tree";
 constexpr const char* FIRST_WOOD_DESC  =
-    "Nobody is in sight. Gather wood: both the axe and everything "
-    "after it start with it.";
+    "Nobody is in sight. Break leaves for sticks and gravel for "
+    "flint, make a flint hatchet and fell a tree: everything else "
+    "starts with wood.";
 
 /// На какой глубине замурован тайник. Одно число на генератор ям и
 /// на строчку «закопано на N блоков вглубь».

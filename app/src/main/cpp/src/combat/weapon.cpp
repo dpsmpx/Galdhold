@@ -15,14 +15,38 @@ constexpr DamageType ARCANE = DamageType::Arcane;
 }
 
 WeaponRegistry::WeaponRegistry() {
-    // Пустая рука тоже бьёт: голыми руками дерутся безоружные NPC, и
-    // движение им нужно такое же настоящее. Заполнено только то, чем
-    // это движение задаётся; «нет оружия» WEAPON_NONE остаётся во
-    // всём остальном — урон, досягаемость и цена у него нулевые.
-    defs_[WEAPON_NONE].shape = anim::AttackShape::Stab;
-    // Голыми руками тоже закрываются — предплечьем. Немного, но не
-    // ноль: иначе безоружный не мог бы ни блокировать, ни отбивать.
-    defs_[WEAPON_NONE].guardFraction = 0.15f;
+    // -------------------- Кулак --------------------
+    //
+    // Пустая рука бьёт по-настоящему. Игра начинается без оружия, и
+    // «нет оружия» не может значить «нечем защититься от первого же
+    // волка»: кулаком дерутся и безоружные жители.
+    //
+    // Слабо и коротко: втрое слабее меча и вдвое ближе копья. Кулаком
+    // отбиваются, пока не сделали лучшего, а не живут им.
+    {
+        WeaponDef d{};
+        d.name              = "Fists";
+        d.style             = AttackStyle::Melee;
+        d.damageType        = PHYS;
+        d.baseDamage        = 3.f;
+        d.reach             = 1.7f;
+        d.coneAngle         = 1.0f;
+        d.projectileSpeed   = 0.f;
+        d.projectileGravity = 0.f;
+        d.manaCost          = 0.f;
+        d.staminaCost       = 2.f;
+        d.critChance        = 0.05f;
+        d.critMult          = 1.5f;
+        d.knockback         = 1.0f;
+        d.windupTime        = 0.12f;
+        d.recoveryTime      = 0.30f;
+        d.shape             = anim::AttackShape::Stab;
+        // Голыми руками тоже закрываются — предплечьем. Немного, но
+        // не ноль: иначе безоружный не мог бы ни блокировать, ни
+        // отбивать.
+        d.guardFraction     = 0.15f;
+        defs_[WEAPON_NONE] = d;
+    }
 
     // -------------------- Iron Sword --------------------
     {

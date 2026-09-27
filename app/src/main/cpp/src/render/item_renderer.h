@@ -22,13 +22,34 @@
 namespace render {
 
 /// Как лежит выпавший предмет: где начало его модели и как она
-/// повёрнута. На земле — плашмя, со своим поворотом по месту; в
-/// полёте — кувыркается вокруг своей середины.
+/// повёрнута. На земле — плашмя, но не на самой земле: парит на
+/// ладонь над ней, покачиваясь и медленно поворачиваясь (`timeSec` —
+/// время кадра). В полёте — кувыркается вокруг своей середины.
+///
+/// Плашмя на земле предмет был неотличим от мелочи, которой мир и
+/// так усыпан: камешек, цветок, щепка. Парящее и вертящееся читается
+/// сразу — «это можно взять».
 struct ModelPose {
     glm::vec3 pos{0.f};
     glm::vec4 rot{0.f, 0.f, 0.f, 1.f};
 };
-ModelPose pickupPose(const items::ItemPickup& p, const glm::vec3& at, f32 modelHeight);
+ModelPose pickupPose(const items::ItemPickup& p, const glm::vec3& at, f32 modelHeight,
+                     f32 timeSec = 0.f);
+
+/// На сколько парит лежащий предмет: середина покачивания и размах.
+constexpr f32 PICKUP_HOVER = 0.10f;
+constexpr f32 PICKUP_BOB   = 0.035f;
+
+/// Искры над подбираемым: две светящиеся точки цвета редкости кружат
+/// над каждым лежащим предметом, мерцая. Идут в общий поток частиц
+/// (ProjectileRenderer::setParticles) и дописываются в `out` — свой
+/// конвейер ради двух кубиков на предмет не нужен.
+///
+/// Только ближе `maxDist`: искра за тридцать блоков — пиксель, и
+/// рисовать её незачем. Мигающий перед исчезновением предмет искрит
+/// вместе с ним.
+void pickupGlints(ecs::Registry& reg, f32 timeSec, const glm::vec3& eye,
+                  std::vector<MobInstance>& out, f32 maxDist = 28.f);
 
 /// Сколько моделей рисовать на стопку: одна, две или три — горка
 /// видна издалека, число всё равно покажет сумка.
@@ -39,7 +60,7 @@ public:
     bool init(vk::Context& ctx, AAssetManager* mgr, VkDescriptorSetLayout descLayout);
     void destroy();
 
-    void rebuild(ecs::Registry& reg);
+    void rebuild(ecs::Registry& reg, f32 timeSec = 0.f);
     void upload(vk::Context& ctx);
     /// set передаётся явно и привязывается своим layout'ом. Раньше
     /// дескрипторы брались те, что оставил после себя рендер чанков:

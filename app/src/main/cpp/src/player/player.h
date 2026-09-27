@@ -23,6 +23,7 @@
 #include "../items/inventory.h"
 #include "../items/currency.h"
 #include "../items/item_use.h"
+#include "../items/tools.h"
 #include <glm/glm.hpp>
 
 namespace player {
@@ -138,6 +139,49 @@ constexpr f32 DROWN_INTERVAL = 1.f;
 /// сработала — выносливость снова ноль, и так каждый кадр.
 constexpr f32 SPRINT_RESUME = 25.f;
 
+/// ---- Добыча ----
+///
+/// Блок не исчезает от касания: его бьют, пока держат кнопку, и
+/// сколько бить — решают блок и инструмент (items::harvestSeconds).
+
+/// Блоки легче этого ломаются с первого кадра: факел, стекло под
+/// киркой. Держать кнопку ради них незачем.
+constexpr f32 MINE_INSTANT = 0.15f;
+/// Как часто стучит инструмент: звук удара и крошка из-под него.
+constexpr f32 MINE_HIT_PERIOD = 0.28f;
+/// Сколько отпущенный блок помнит набитое. Вернулся к нему раньше —
+/// продолжаешь с того же места, а не с нуля: палец соскользнул с
+/// кнопки — не повод начинать заново.
+constexpr f32 MINE_FORGET = 1.5f;
+/// Касание короче этого — не удар, а тычок: о нём стоит сказать, что
+/// добывают удержанием.
+constexpr f32 MINE_TAP = 0.25f;
+
+/// Чем занята рука, бьющая блок.
+struct Mining {
+    bool       active    = false;   ///< бьём прямо сейчас
+    glm::ivec3 block{0};            ///< какой блок
+    u16        blockType = 0;
+    f32        progress  = 0.f;     ///< 0..1
+    f32        seconds   = 0.f;     ///< сколько нужно на весь блок
+    u16        toolItem  = 0;       ///< чем бьём (0 — рукой)
+    f32        idle      = 0.f;     ///< сколько его не били
+    f32        hitTimer  = 0.f;     ///< до следующего стука
+    f32        holdTime  = 0.f;     ///< сколько держат кнопку
+};
+
+/// Что случилось с добычей за кадр — для звука, крошки и слова.
+struct MineEvents {
+    bool       hit      = false;   ///< стук по блоку
+    bool       broke    = false;   ///< блок добыт
+    bool       refused  = false;   ///< нажали, но взять нечем
+    bool       shortTap = false;   ///< ткнули и отпустили — надо держать
+    u16        needTool = 0;       ///< чего не хватает (ITEM_NONE — не берётся ничем)
+    glm::ivec3 block{0};
+    glm::ivec3 face{0};            ///< грань, по которой бьют (наружу)
+    u16        blockType = 0;
+};
+
 class Player {
 public:
     void init(ecs::Registry& reg, const glm::vec3& spawnPos);
@@ -161,11 +205,27 @@ public:
     glm::vec3 eyePosition() const;
     glm::vec3 centerPosition() const;
 
+    /// Откуда идёт луч прицела — та же точка, через которую камера
+    /// смотрит в центр экрана.
+    ///
+    /// От первого лица это глаза. От третьего — не глаза: камера
+    /// висит за спиной и смотрит через точку на высоте
+    /// thirdPersonHeight, и луч из глаз (на полметра выше) указывал
+    /// бы не туда, куда смотрит экран. Обводка вставала на другой
+    /// блок, чем тот, что под прицелом, — и ломался тоже он.
+    glm::vec3 aimOrigin() const;
+
+    /// Блок под прицелом: первый, который можно выбрать, — твёрдый
+    /// или факел, — не дальше `reach` от точки прицела.
     physics::RayHit targetBlock(world::ChunkManager& world, f32 reach = 5.5f) const;
     glm::vec3 aimDir() const { return aimDir_; }
 
-    /// Ломает блок под прицелом и роняет из него предмет.
-    bool tryBreakBlock(world::ChunkManager& world);
+    /// Бить блок под прицелом, пока держат кнопку.
+    ///
+    /// `pressed` — кнопку нажали в этом кадре, `held` — она зажата.
+    /// Блок ломается, когда набито его время; тогда выпадает добыча
+    /// и изнашивается инструмент.
+    MineEvents mine(world::ChunkManager& world, bool pressed, bool held, f32 dt);
     /// Ставит блок и списывает его из активной ячейки пояса.
     bool tryPlaceBlock(world::ChunkManager& world, u16 blockType);
 
@@ -245,6 +305,19 @@ public:
     /// (0 — никакой). Без слова об этом заклинание выучено, а чем
     /// его колдовать — непонятно.
     u16 grantedRune = 0;
+
+    /// Удар по блоку: что набито и чем.
+    Mining mining;
+    /// Только что ударили блок тем, чем его не взять: 1 и гаснет за
+    /// полсекунды. Рамка блока в это время красная.
+    f32 mineRefused = 0.f;
+
+    /// Предмет, сломавшийся на этом кадре (0 — ничего). Поднимает его
+    /// износ — удар, выстрел, добытый блок, — а говорит об этом main.
+    u16 brokenItem = 0;
+    /// Предмет, которому на этом кадре осталась десятая часть
+    /// прочности: о поломке предупреждают заранее, а не после.
+    u16 wornItem = 0;
 
     bool pendingLevelUpNotification = false;
     f32  levelUpFlashTimer = 0.f;
@@ -344,6 +417,18 @@ private:
 
     /// Накопить отдачу от того, что случилось за кадр.
     void noticeImpacts();
+
+    /// Сломать блок `hit` тем, что выбрал plan, и уронить добычу.
+    void harvest(world::ChunkManager& world, const physics::RayHit& hit,
+                 const items::HarvestPlan& plan);
+
+    /// Износить то, чем добыт блок или нанесён удар, и заметить
+    /// поломку или близкий её край.
+    void wearSlot(u32 slot, u16 amount);
+    void wearWeapon(u16 amount);
+    /// Запомнить износ для слова игроку: `left` — сколько осталось
+    /// после, `was` — до, `maxD` — предел.
+    void noticeWear(u16 itemId, u32 was, u32 left, u32 maxD);
 
     /// Общая реализация для update / updateWithHash.
     void updateImpl(world::ChunkManager& world,

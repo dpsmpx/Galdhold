@@ -207,6 +207,12 @@ public:
     u32 setVoxel(i32 wx, i32 wy, i32 wz, u16 block);
     u16  getVoxel(i32 wx, i32 wy, i32 wz) const;
 
+    /// Что уйдёт вместе с блоком, если его сломать: у ствола и
+    /// кактуса — весь столб того же блока, у прочих — он один.
+    /// [y0, y1] включительно. По этому же правилу валит setVoxel, и
+    /// по нему обводка показывает дерево целиком.
+    void fellRange(i32 wx, i32 wy, i32 wz, i32& y0, i32& y1) const;
+
     /// ---- Перехват изменений блоков (Phase 11) ----
     void setBlockModifyCallback(BlockModifyCallback cb) {
         std::lock_guard lk(callbackMtx_);

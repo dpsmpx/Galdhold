@@ -26,6 +26,10 @@ struct Combatant {
 struct EquippedWeapon {
     u16         weaponId = 0;
     Enchantment enchant{};
+    /// Износ оружия в руке — тот же, что у предмета в сумке
+    /// (items::ItemStack::wear): надетое уходит из сумки и живёт здесь,
+    /// и износ обязан ехать вместе с ним туда и обратно.
+    u16         wear = 0;
 };
 
 /// Машина состояний атаки.

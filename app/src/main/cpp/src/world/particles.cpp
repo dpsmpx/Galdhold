@@ -203,6 +203,26 @@ void blockBreakBurst(const glm::ivec3& block, u16 blockId) {
     particles().emit(b);
 }
 
+void blockChipBurst(const glm::ivec3& block, u16 blockId, const glm::ivec3& face) {
+    const BlockDef& def = blocks().get(blockId);
+    const glm::vec3 n(face);
+    Burst b{};
+    // Из самой грани, а не из середины блока: середины не видно.
+    b.origin = glm::vec3((f32)block.x + 0.5f, (f32)block.y + 0.5f,
+                         (f32)block.z + 0.5f) + n * 0.52f;
+    b.dir = n * 0.8f + glm::vec3(0.f, 0.5f, 0.f);
+    b.count = 3;
+    b.speed = 2.4f;
+    b.spread = 0.7f;
+    b.size = 0.08f;
+    b.life = 0.4f;
+    b.gravity = 20.f;
+    // Бок — кора у ствола, порода у руды: бьют по боку, не по кроне.
+    b.color = def.colorSide;
+    b.color2 = def.colorTop;
+    particles().emit(b);
+}
+
 void landingBurst(const glm::vec3& feet, u16 groundBlock, f32 fallSpeed) {
     // Пыль поднимает только ощутимое падение. Шаг со ступеньки её не
     // поднимает — иначе она идёт за игроком не переставая и перестаёт

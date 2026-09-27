@@ -50,9 +50,23 @@ const ContentPair CONTENT_RU[] = {
     { "Bone",                   "Кость" },
     { "Cloth",                  "Ткань" },
     { "Heart of the Deep",      "Сердце глубин" },
+    { "Stick",                  "Палка" },
+    { "Flint",                  "Кремень" },
+    { "Plank",                  "Доска" },
+
+    // ---- Предметы: инструменты ----
+    { "Flint Hatchet",          "Кремнёвый топорик" },
+    { "Flint Pickaxe",          "Кремнёвая кирка" },
+    { "Wooden Shovel",          "Деревянная лопата" },
+    { "Stone Pickaxe",          "Каменная кирка" },
+    { "Stone Axe",              "Каменный топор" },
+    { "Stone Shovel",           "Каменная лопата" },
+    { "Iron Pickaxe",           "Железная кирка" },
+    { "Iron Shovel",            "Железная лопата" },
     { "Gold",                   "Золото" },
 
     // ---- Предметы: метательное и оружие ----
+    { "Fists",                  "Кулаки" },
     { "Trampoline",             "Батут" },
     { "Shuriken",               "Сюрикен" },
     { "Iron Sword",             "Железный меч" },
@@ -150,6 +164,8 @@ const ContentPair CONTENT_RU[] = {
     { "Cloth Strips",           "Полосы ткани" },
     { "Throwing Knives",        "Метательные ножи" },
     { "Torches",                "Факелы" },
+    { "Sticks",                 "Палки" },
+    { "Planks",                 "Доски" },
 
     // ---- Навыки ----
     { "Heavy Hitter",           "Тяжёлая рука" },
@@ -394,10 +410,12 @@ const ContentPair CONTENT_RU[] = {
       "Где-то рядом есть деревня. Дойти до неё и поговорить с "
       "теми, кто там живёт." },
     { "The first tree",         "Первое дерево" },
-    { "Nobody is in sight. Gather wood: both the axe and "
-      "everything after it start with it.",
-      "Людей поблизости не видно. Набрать дерева — с него "
-      "начинается и топор, и всё остальное." },
+    { "Nobody is in sight. Break leaves for sticks and gravel for "
+      "flint, make a flint hatchet and fell a tree: everything else "
+      "starts with wood.",
+      "Людей поблизости не видно. Наломать палок с кроны, найти "
+      "кремень в щебне, сделать кремнёвый топорик и срубить дерево — "
+      "с него начинается всё остальное." },
 
     // ---- Реплики жителей ----
     { "Good day, traveller. The village is quiet today.",
@@ -516,6 +534,23 @@ const ContentPair CONTENT_RU[] = {
     { "Requires station",       "Нужен станок" },
     { "Level too low",          "Уровень слишком мал" },
     { "Requires Craft Master",  "Нужен навык «Мастер ремесла»" },
+    { "Requires a tool",        "Нужен инструмент" },
+    { "Tool: %s or better",     "Инструмент: %s или лучше" },
+    { "Durability %u / %u",     "Прочность %u / %u" },
+    { "Durability: %u",         "Прочность: %u" },
+    { "Repair: %s",             "Починить: %s" },
+    { "Repair",                 "Починить" },
+    { "Repaired",               "Починено" },
+    { "In hand",                "В руке" },
+    { "At: %s",                 "Где: %s" },
+    { "Broken — repair it first", "Сломано — сначала почините" },
+    { "%s broke — repair it",   "%s: сломано — почините" },
+    { "%s is almost broken",    "%s: вот-вот сломается" },
+
+    // ---- Добыча ----
+    { "Needs %s or better",     "Нужно: %s или лучше" },
+    { "This can't be mined",    "Это не добыть" },
+    { "Hold the button to mine", "Держите кнопку, чтобы добыть блок" },
     { "Inventory full",         "Сумка полна" },
     { "No space for output",    "Некуда положить готовое" },
     // ---- Месяцы в списке сохранений ----

@@ -46,7 +46,7 @@ ItemRegistry::ItemRegistry() {
     };
 
     auto weaponItem = [&](u16 id, u16 weaponId, const char* name,
-                          u32 value, ItemRarity rarity)
+                          u32 value, ItemRarity rarity, u16 durability)
     {
         ItemDef d{};
         d.name = name;
@@ -58,6 +58,25 @@ ItemRegistry::ItemRegistry() {
         d.payload.weaponId = weaponId;
         d.iconTile = 0;
         d.iconIsBlock = false;
+        d.maxDurability = durability;
+        reg(id, d);
+    };
+
+    // Инструмент: одна штука в ячейке, свой вид, ступень и износ.
+    auto toolItem = [&](u16 id, const char* name, u32 value,
+                        world::Tool kind, u8 tier, u16 durability)
+    {
+        ItemDef d{};
+        d.name = name;
+        d.description = "";
+        d.category = ItemCategory::Tool;
+        d.rarity = ItemRarity::Common;
+        d.maxStack = 1;
+        d.value = value;
+        d.iconIsBlock = false;
+        d.toolKind = kind;
+        d.toolTier = tier;
+        d.maxDurability = durability;
         reg(id, d);
     };
 
@@ -167,9 +186,11 @@ ItemRegistry::ItemRegistry() {
     blockItem(ITEM_BRICK,    world::BRICK,    "Brick",     64,  3, ItemRarity::Common);
     // Факел. Стопка большая: в пещеру их берут пачками.
     blockItem(ITEM_TORCH,    world::TORCH,    "Torch",     64,  2, ItemRarity::Common);
-    // Природные блоки без своего предмета: щебень рассыпается камнем,
-    // сухая трава выкапывается травой.
-    blockToItem_[world::GRAVEL]    = ITEM_STONE;
+    blockItem(ITEM_PLANK,    world::PLANK,    "Plank",     64,  1, ItemRarity::Common);
+    // Природные блоки без своего предмета: щебень рассыпается
+    // кремнём (см. items::harvestDrops), сухая трава выкапывается
+    // травой.
+    blockToItem_[world::GRAVEL]    = ITEM_FLINT;
     blockToItem_[world::DRY_GRASS] = ITEM_GRASS;
     // Ствол дерева рубится древесиной, ствол кактуса — кактусом.
     blockToItem_[world::TRUNK]       = ITEM_WOOD;
@@ -183,6 +204,23 @@ ItemRegistry::ItemRegistry() {
     materialItem(ITEM_CLOTH,      "Cloth",       4, ItemRarity::Common,   24);
     // С хозяина подземелья, и больше ниоткуда: торговцы его не держат.
     materialItem(ITEM_DEEP_HEART, "Heart of the Deep", 400, ItemRarity::Legendary, 25);
+    materialItem(ITEM_STICK,      "Stick",       1, ItemRarity::Common,   26);
+    materialItem(ITEM_FLINT,      "Flint",       2, ItemRarity::Common,   27);
+
+    // ============ Инструменты ============
+    //
+    // Износ — в добытых блоках. Кремень крошится быстро: его хватает,
+    // чтобы добраться до камня, а не чтобы жить им. Железо служит
+    // долго, и его чинят, а не делают заново.
+    //                                                  цена  вид                ст. износ
+    toolItem(ITEM_FLINT_HATCHET, "Flint Hatchet",       4, world::Tool::Axe,     1,  60);
+    toolItem(ITEM_FLINT_PICKAXE, "Flint Pickaxe",       5, world::Tool::Pickaxe, 1,  60);
+    toolItem(ITEM_WOODEN_SHOVEL, "Wooden Shovel",       4, world::Tool::Shovel,  1,  60);
+    toolItem(ITEM_STONE_PICKAXE, "Stone Pickaxe",      10, world::Tool::Pickaxe, 2, 150);
+    toolItem(ITEM_STONE_AXE,     "Stone Axe",          10, world::Tool::Axe,     2, 150);
+    toolItem(ITEM_STONE_SHOVEL,  "Stone Shovel",        7, world::Tool::Shovel,  2, 150);
+    toolItem(ITEM_IRON_PICKAXE,  "Iron Pickaxe",       55, world::Tool::Pickaxe, 3, 400);
+    toolItem(ITEM_IRON_SHOVEL,   "Iron Shovel",        30, world::Tool::Shovel,  3, 400);
 
     // ============ Метательное ============
     throwableItem(ITEM_TRAMPOLINE, "Trampoline", 35,
@@ -193,16 +231,25 @@ ItemRegistry::ItemRegistry() {
                   ThrowKind::Shuriken,  32, ItemRarity::Common,   41);
 
     // ============ Оружие ============
-    weaponItem(ITEM_IRON_SWORD,      combat::WEAPON_IRON_SWORD,      "Iron Sword",        30, ItemRarity::Common);
-    weaponItem(ITEM_IRON_AXE,        combat::WEAPON_IRON_AXE,        "Iron Axe",          35, ItemRarity::Common);
-    weaponItem(ITEM_IRON_SPEAR,      combat::WEAPON_IRON_SPEAR,      "Iron Spear",        40, ItemRarity::Uncommon);
-    weaponItem(ITEM_IRON_DAGGER,     combat::WEAPON_IRON_DAGGER,     "Iron Dagger",       25, ItemRarity::Common);
-    weaponItem(ITEM_HUNTING_BOW,     combat::WEAPON_HUNTING_BOW,     "Hunting Bow",       45, ItemRarity::Uncommon);
-    weaponItem(ITEM_HEAVY_CROSSBOW,  combat::WEAPON_HEAVY_CROSSBOW,  "Heavy Crossbow",   120, ItemRarity::Rare);
-    weaponItem(ITEM_THROWING_KNIFE,  combat::WEAPON_THROWING_KNIFE,  "Throwing Knife",    10, ItemRarity::Common);
-    weaponItem(ITEM_FIRE_STAFF,      combat::WEAPON_FIRE_STAFF,      "Fire Staff",       150, ItemRarity::Rare);
-    weaponItem(ITEM_FROST_WAND,      combat::WEAPON_FROST_WAND,      "Frost Wand",       150, ItemRarity::Rare);
-    weaponItem(ITEM_ARCANE_BRACELET, combat::WEAPON_ARCANE_BRACELET, "Arcane Bracelet",  200, ItemRarity::Epic);
+    //
+    // Последний столбец — износ: сколько попаданий, выстрелов или
+    // заклинаний оружие выдерживает до поломки. Промах оружие не
+    // тупит.
+    weaponItem(ITEM_IRON_SWORD,      combat::WEAPON_IRON_SWORD,      "Iron Sword",        30, ItemRarity::Common,   300);
+    weaponItem(ITEM_IRON_AXE,        combat::WEAPON_IRON_AXE,        "Iron Axe",          35, ItemRarity::Common,   400);
+    weaponItem(ITEM_IRON_SPEAR,      combat::WEAPON_IRON_SPEAR,      "Iron Spear",        40, ItemRarity::Uncommon, 280);
+    weaponItem(ITEM_IRON_DAGGER,     combat::WEAPON_IRON_DAGGER,     "Iron Dagger",       25, ItemRarity::Common,   250);
+    weaponItem(ITEM_HUNTING_BOW,     combat::WEAPON_HUNTING_BOW,     "Hunting Bow",       45, ItemRarity::Uncommon, 220);
+    weaponItem(ITEM_HEAVY_CROSSBOW,  combat::WEAPON_HEAVY_CROSSBOW,  "Heavy Crossbow",   120, ItemRarity::Rare,     260);
+    weaponItem(ITEM_THROWING_KNIFE,  combat::WEAPON_THROWING_KNIFE,  "Throwing Knife",    10, ItemRarity::Common,   120);
+    weaponItem(ITEM_FIRE_STAFF,      combat::WEAPON_FIRE_STAFF,      "Fire Staff",       150, ItemRarity::Rare,     180);
+    weaponItem(ITEM_FROST_WAND,      combat::WEAPON_FROST_WAND,      "Frost Wand",       150, ItemRarity::Rare,     180);
+    weaponItem(ITEM_ARCANE_BRACELET, combat::WEAPON_ARCANE_BRACELET, "Arcane Bracelet",  200, ItemRarity::Epic,     200);
+    // Железный топор — оружие, но и топор: рубит лес не хуже
+    // рабочего, и отдельного «железного топора для дров» заводить
+    // незачем.
+    defs_[ITEM_IRON_AXE].toolKind = world::Tool::Axe;
+    defs_[ITEM_IRON_AXE].toolTier = 3;
 
     // ============ Руны заклинаний ============
     //
@@ -316,6 +363,15 @@ u16 ItemRegistry::itemForWeapon(u16 weaponId) const {
             d.payload.weaponId == weaponId) return id;
     }
     return ITEM_NONE;
+}
+
+f32 toolSpeed(u8 tier) {
+    switch (tier) {
+        case 0:  return 1.f;
+        case 1:  return 2.f;
+        case 2:  return 3.f;
+        default: return 5.f;
+    }
 }
 
 const char* rarityName(ItemRarity r) {

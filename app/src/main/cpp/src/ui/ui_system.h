@@ -561,6 +561,8 @@ public:
     std::function<void(u16 itemId, u16 count)> onTradeBuy;
     std::function<void(u16 itemId, u16 count)> onTradeSell;
     std::function<void(u32 recipeId)>          onCraft;
+    /// Починить вещь: ячейка сумки или crafting::REPAIR_HAND.
+    std::function<void(i32 slot)>              onRepair;
     std::function<void(u32 recipeId)>          onEnchant;
     std::function<void(u32 slotIndex)>         onEquipHotbar;
     /// Касание ячейки пояса прямо в игре, номер ячейки 0..8.
@@ -614,6 +616,27 @@ public:
                 theme::NotifyPriority p = theme::NotifyPriority::Normal);
 
     const std::vector<Notice>& notices() const { return notices_; }
+
+    // ============================================================
+    // Подобранное
+    // ============================================================
+    //
+    // Подбор был заметен только звуком: предмет исчезал с земли, и
+    // что именно и сколько легло в сумку, узнавали, открыв её. Теперь
+    // над поясом строкой — значок и «+3 Камень» на каждый вид.
+    // Одинаковое подряд складывается в одну запись, а не множится.
+    struct PickupLine {
+        u16 itemId   = 0;
+        u32 count    = 0;
+        f32 timeLeft = 0.f;
+        f32 age      = 0.f;
+    };
+    /// Сколько строка висит после последнего пополнения.
+    static constexpr f32 PICKUP_LINE_S = 2.6f;
+    /// Сколько видов показывается сразу.
+    static constexpr u32 PICKUP_LINES_MAX = 4;
+    void notePickup(u16 itemId, u32 count);
+    const std::vector<PickupLine>& pickupFeed() const { return pickups_; }
 
     /// ---- Утилиты ----
     /// Прежнее имя: рядовое уведомление.
@@ -938,6 +961,11 @@ private:
     void drawPauseMenu(player::Player& player);
     void drawInventory(player::Player& player);
     void drawHotbar(player::Player& player);
+    /// Прицел и под ним — удар по блоку: полоса набитого и значок
+    /// того, чем бьют.
+    void drawCrosshair(player::Player& player);
+    /// Подобранное над поясом (HudLayout::pickupRow).
+    void drawPickupFeed();
     /// Одна сетка ячеек: сумка, экипировка и пояс рисуются ею же.
     ///
     /// `clip` — что из неё видно: ячейки целиком вне этого
@@ -1141,6 +1169,7 @@ private:
     /// theme::NOTIFY_MAX_VISIBLE сразу; важное вытесняет рядовое, а
     /// не наоборот.
     std::vector<Notice> notices_;
+    std::vector<PickupLine> pickups_;
 
     /// Кэш для HUD (чтобы не дёргать ECS каждый кадр)
     f32 cachedHpPct = 1.f;

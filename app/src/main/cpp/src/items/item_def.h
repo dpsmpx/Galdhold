@@ -15,7 +15,7 @@ namespace items {
 enum class ItemCategory : u8 {
     Block = 0,       // ставится в мир
     Weapon,          // экипируется как оружие
-    Tool,            // кирка/топор/лопата (Phase 13)
+    Tool,            // кирка, топор, лопата: добыча блоков
     Potion,          // расходник
     Material,        // ресурс для крафта
     Food,            // восстанавливает HP/SP
@@ -96,6 +96,22 @@ struct ItemDef {
     i32      buffAmount = 0;
     f32 effectDuration = 0.f;
 
+    /// Инструмент: чем он работает и какой ступени.
+    ///
+    /// Не только у категории Tool: железный топор — оружие, и он же
+    /// рубит лес. Ступень — 1 кремень, 2 камень, 3 железо; во сколько
+    /// раз она быстрее руки, решает toolSpeed().
+    world::Tool toolKind = world::Tool::None;
+    u8          toolTier = 0;
+
+    /// Сколько работы предмет выдерживает до поломки: ударов,
+    /// выстрелов, добытых блоков. 0 — не изнашивается (материалы,
+    /// еда, руны).
+    ///
+    /// Сломанный предмет не исчезает: он лежит в сумке, пока его не
+    /// починят (crafting::repairRuleFor), но работать им нельзя.
+    u16 maxDurability = 0;
+
     /// Требования для крафта
     u16 requiredCraftLevel = 0;
 
@@ -137,6 +153,27 @@ enum ItemId : u16 {
     /// Сердце глубин: падает только с хозяина подземелья или замка.
     /// Без него эликсира забвения не сварить.
     ITEM_DEEP_HEART   = 19,
+    /// Палка: рукоять любого инструмента и древко факела. Отламывается
+    /// с кроны голыми руками — с неё и начинается всё остальное.
+    ITEM_STICK        = 20,
+    /// Кремень: острый скол из щебня. Первое лезвие, которое можно
+    /// найти без всякого инструмента.
+    ITEM_FLINT        = 21,
+    /// Тёсаная доска — ставящийся блок, стены деревенских домов.
+    ITEM_PLANK        = 22,
+
+    // --- Инструменты ---
+    //
+    // Три ступени: кремень берётся руками, камень — кремнёвой
+    // киркой, железо — плавкой руды, которую отбивает только каменная.
+    ITEM_FLINT_HATCHET  = 70,
+    ITEM_FLINT_PICKAXE  = 71,
+    ITEM_WOODEN_SHOVEL  = 72,
+    ITEM_STONE_PICKAXE  = 73,
+    ITEM_STONE_AXE      = 74,
+    ITEM_STONE_SHOVEL   = 75,
+    ITEM_IRON_PICKAXE   = 76,
+    ITEM_IRON_SHOVEL    = 77,
 
     // --- Метательное ---
     ITEM_TRAMPOLINE   = 150,
@@ -194,6 +231,9 @@ public:
     bool   isPotion(u16 id)   const { return get(id).category == ItemCategory::Potion; }
     bool   isFood(u16 id)     const { return get(id).category == ItemCategory::Food; }
     bool   isMaterial(u16 id) const { return get(id).category == ItemCategory::Material; }
+    bool   isTool(u16 id)     const { return get(id).toolKind != world::Tool::None; }
+    /// Изнашивается ли предмет вообще.
+    bool   wears(u16 id)      const { return get(id).maxDurability > 0; }
 
     u16    maxStack(u16 id) const { return get(id).maxStack; }
     u32    value(u16 id)    const { return get(id).value; }
@@ -223,6 +263,11 @@ private:
 };
 
 inline const ItemRegistry& items() { return ItemRegistry::instance(); }
+
+/// Во сколько раз инструмент ступени `tier` быстрее голой руки:
+/// рука 1, кремень 2, камень 3, железо 5. Железо ощутимо быстрее
+/// камня, а не на полшага: за него плавят руду и ходят к наковальне.
+f32 toolSpeed(u8 tier);
 
 /// Утилиты UI
 const char* rarityName(ItemRarity r);

@@ -163,6 +163,11 @@ Particles& particles();
 /// Блок разбит: щепки его собственного цвета.
 void blockBreakBurst(const glm::ivec3& block, u16 blockId);
 
+/// Удар по блоку, который ещё держится: горсть крошки из грани, по
+/// которой бьют, — `face` смотрит из блока наружу. Без неё удержание
+/// кнопки выглядело бы стоянием на месте.
+void blockChipBurst(const glm::ivec3& block, u16 blockId, const glm::ivec3& face);
+
 /// Приземление: пыль из-под ног, цветом опоры.
 /// `fallSpeed` — модуль скорости удара о землю, блоков/с.
 void landingBurst(const glm::vec3& feet, u16 groundBlock, f32 fallSpeed);

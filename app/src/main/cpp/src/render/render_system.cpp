@@ -91,7 +91,37 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
     currentPlayer_ = player;
     currentWorld_  = &world;
     currentFps_    = fps;
-    lastHit_       = targetHit;
+
+    // ---- Рамка блока под прицелом ----
+    //
+    // Выделяется то, что уйдёт целиком: у ствола — весь столб
+    // (ChunkManager::fellRange, то же правило, по которому он и валится).
+    outline_ = OutlineTarget{};
+    if (targetHit.hit) {
+        const glm::ivec3 b = targetHit.block;
+        i32 y0 = b.y, y1 = b.y;
+        world.fellRange(b.x, b.y, b.z, y0, y1);
+        outline_.visible = true;
+        outline_.min  = { b.x, y0, b.z };
+        outline_.size = { 1, y1 - y0 + 1, 1 };
+
+        f32 progress = 0.f, pulse = 0.f, refused = 0.f;
+        bool active = false;
+        if (player) {
+            const player::Mining& m = player->mining;
+            // Набитое показываем только на том блоке, который и бьют.
+            if (m.block == b && m.blockType == targetHit.blockType) {
+                progress = m.progress;
+                active   = m.active;
+                // Стук гаснет за первую треть промежутка между стуками.
+                if (active)
+                    pulse = glm::clamp((m.hitTimer - player::MINE_HIT_PERIOD * 0.66f) /
+                                       (player::MINE_HIT_PERIOD * 0.34f), 0.f, 1.f);
+            }
+            refused = player->mineRefused;
+        }
+        outlineStyle(outline_, progress, active, refused, pulse);
+    }
 
     const auto ready = world.pollMeshesReady(render::ChunkRenderer::MAX_MESH_UPLOADS_PER_FRAME);
     chunkRenderer_.uploadChunks(ctx, world, ready);
@@ -131,7 +161,7 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
     projRenderer_.rebuild(registry);
     projRenderer_.upload(ctx);
 
-    itemRenderer_.rebuild(registry);
+    itemRenderer_.rebuild(registry, timeSec_);
     itemRenderer_.upload(ctx);
 
     const glm::vec3 camPos = camera_.position();
@@ -364,8 +394,8 @@ void RenderSystem::render(vk::Context& ctx) {
     ctx.markPass(Pass::Water);
 
     if (on(Pass::Overlay)) {
-        blockOutline_.render(ctx, ds, lastHit_.block, lastHit_.hit);
-        stats_.drawCalls[(u32)Pass::Overlay] = lastHit_.hit ? 1u : 0u;
+        blockOutline_.render(ctx, ds, outline_);
+        stats_.drawCalls[(u32)Pass::Overlay] = outline_.visible ? 1u : 0u;
     }
     ctx.markPass(Pass::Overlay);
 

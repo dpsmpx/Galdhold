@@ -64,6 +64,18 @@ struct BlockImpact {
     f32 drag    = 0.f;
 };
 
+/// Каким инструментом блок берётся.
+///
+/// Ступень инструмента (items::ItemDef::toolTier) — отдельно: кирка
+/// бывает кремнёвой, каменной и железной, а какая именно нужна, решает
+/// блок (BlockDef::minTier).
+enum class Tool : u8 {
+    None = 0,   ///< ничем особенным: рука, и любой инструмент не быстрее
+    Pickaxe,    ///< порода, руда, кладка, лёд
+    Axe,        ///< дерево, доски, листва, кактус
+    Shovel,     ///< земля, песок, щебень, снег
+};
+
 struct BlockDef {
     const char* name;
     u8  isSolid       : 1;
@@ -100,8 +112,18 @@ struct BlockDef {
     BlockColor colorTop;
     BlockColor colorSide;
     BlockColor colorBottom;
-    f32 hardness;        // время добычи в секундах
-    u32 toolFlags;       // какие инструменты эффективны
+    /// Сколько секунд блок добывается голой рукой — или, если рукой
+    /// его не взять (minTier > 0), тем, что работает как рука. Хороший
+    /// инструмент делит это время на свою скорость
+    /// (items::toolSpeed). Отрицательное — не добывается вовсе
+    /// (коренная порода, жидкости).
+    f32 hardness;
+    /// Каким инструментом блок берётся быстрее всего.
+    Tool tool = Tool::None;
+    /// Не ниже какой ступени нужен инструмент `tool`: 0 — берётся хоть
+    /// рукой, 1 — кремнёвый, 2 — каменный, 3 — железный. Кулаком
+    /// камень не отбить и дерево не срубить.
+    u8   minTier = 0;
     /// Как принимает падение. См. BlockImpact.
     BlockImpact impact{};
 
@@ -132,6 +154,8 @@ public:
     /// registerBlock: у той и так двенадцать позиционных полей, а
     /// мягких блоков — горстка.
     void setImpact(u16 id, const BlockImpact& impact);
+    /// Задать, чем и как долго блок добывается. См. BlockDef::hardness.
+    void setHarvest(u16 id, f32 hardness, Tool tool, u8 minTier);
 
     bool isSolid(u16 id)       const { return get(id).isSolid; }
     bool isTransparent(u16 id) const { return get(id).isTransparent; }

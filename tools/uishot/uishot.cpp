@@ -199,6 +199,16 @@ struct Opts {
     int questCount = 1;          ///< сколько заданий положить в журнал
     int hurts = 0;               ///< сколько отметок урона показать
     bool items = false;           ///< сумка с одним предметом каждого вида
+    /// Поношенные вещи: у инструментов и оружия износ от нуля до
+    /// поломки — видно полосу прочности во всех её цветах.
+    bool worn = false;
+    /// Удар по блоку: набитая доля, 0 — не бьют. Показывает полосу
+    /// под прицелом.
+    f32  mining = 0.f;
+    /// Строки подобранного под столбцом ресурсов.
+    bool pickups = false;
+    /// Станок рядом — для экрана ремесла (0 — на ходу).
+    int  station = 0;
     bool target = false;          ///< показать полосу цели
     f32  targetFill = 0.42f;
     f32  targetGhost = 0.63f;
@@ -258,6 +268,10 @@ int main(int argc, char** argv) {
         }
         else if (k == "--target") o.target = true;
         else if (k == "--items")  o.items = true;
+        else if (k == "--worn")   o.worn = true;
+        else if (k == "--mining") o.mining = (f32)std::atof(next());
+        else if (k == "--pickups") o.pickups = true;
+        else if (k == "--station") o.station = std::atoi(next());
         else if (k == "--fill")   o.targetFill = (f32)std::atof(next());
         else if (k == "--ghost")  o.targetGhost = (f32)std::atof(next());
         else if (k == "--phases") o.targetPhases = (u8)std::atoi(next());
@@ -406,6 +420,45 @@ int main(int argc, char** argv) {
                 inv->addItem(id, d.maxStack > 1 ? (u16)std::min<u32>(d.maxStack, 12u) : (u16)1);
             }
         }
+    }
+
+    // Поношенное: износ разной глубины, от почти нового до сломанного,
+    // и поношенный меч в руке — он появится в списке починки.
+    if (o.worn) {
+        if (auto* inv = pl.inventory()) {
+            u32 k = 0;
+            for (u32 i = 0; i < items::INV_TOTAL_SLOTS; ++i) {
+                auto& st = inv->at(i);
+                if (!st.wears()) continue;
+                const u16 maxD = st.def().maxDurability;
+                const f32 frac[] = { 0.1f, 0.45f, 0.75f, 0.92f, 1.f };
+                st.wear = (u16)((f32)maxD * frac[k++ % 5]);
+            }
+        }
+        if (auto* eq = reg.get<combat::EquippedWeapon>(pl.entity())) {
+            eq->weaponId = combat::WEAPON_IRON_SWORD;
+            eq->wear = 120;
+            pl.equipped = *eq;
+        }
+    }
+    if (o.station > 0) sys.nearbyStation = (crafting::StationType)o.station;
+    // На экране ремесла выбрана первая строка: подробности справа
+    // пустыми не снимешь.
+    if (o.screen == ui::Screen::Crafting) sys.selectedRecipeIdx = 0;
+    if (o.mining > 0.f) {
+        pl.cameraMode = player::CameraMode::FirstPerson;
+        pl.mining.active    = true;
+        pl.mining.blockType = world::STONE;
+        pl.mining.progress  = o.mining;
+        pl.mining.toolItem  = items::ITEM_STONE_PICKAXE;
+    }
+    if (o.pickups) {
+        sys.notePickup(items::ITEM_WOOD, 6);
+        sys.notePickup(items::ITEM_LEAVES, 4);
+        sys.notePickup(items::ITEM_STICK, 2);
+        sys.notePickup(items::ITEM_FLINT, 1);
+        // Строки входят за доли секунды — снимаем уже вошедшие.
+        sys.tickUi(0.4f);
     }
 
     // Разговор: реплика подлиннее и четыре ответа — столько бывает у

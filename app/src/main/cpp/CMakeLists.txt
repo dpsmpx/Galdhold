@@ -125,6 +125,7 @@ add_library(native-lib SHARED
 
     # Рендер
     src/render/block_outline.cpp
+    src/render/outline_mesh.cpp
     src/render/chunk_renderer.cpp
     src/render/iso_projection.cpp
     src/render/iso_png.cpp
@@ -241,6 +242,7 @@ add_library(native-lib SHARED
     src/items/currency.cpp
     src/items/inventory.cpp
     src/items/item_def.cpp
+    src/items/tools.cpp
     src/items/item_models.cpp
     src/items/item_pickup.cpp
     src/items/item_stack.cpp
