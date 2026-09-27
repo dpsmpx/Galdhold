@@ -134,8 +134,12 @@ void Particles::update(ChunkManager& world, const glm::vec3& eye, f32 dt) {
             const i32 top = (i32)std::floor(p.pos.y);
             const i32 bottom = std::max(0, top - GROUND_PROBE);
             p.restY = -1e9f;
+            // Вода — та же опора: осколок ложится на гладь и гаснет там.
+            // Свечение рисуется после воды, и утонувший осколок был бы
+            // виден сквозь неё, как в воздухе.
             for (i32 by = std::min(CHUNK_SIZE_Y - 1, top); by >= bottom; --by) {
-                if (vr.isSolid(bx, by, bz)) { p.restY = (f32)(by + 1); break; }
+                const BlockDef& b = blocks().get(vr.at(bx, by, bz));
+                if (b.isSolid || b.isLiquid) { p.restY = (f32)(by + 1); break; }
             }
         }
 

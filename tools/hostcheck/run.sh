@@ -468,6 +468,46 @@ if [ -f /usr/share/vulkan/icd.d/lvp_icd.json ] || [ -n "${VK_ICD_FILENAMES:-}" ]
     fi
     grep -E "^vkcheck: (погода|кадр|пикселей)" "$OUT/vkweather.log" | sed 's/^/  /'
 
+    # ---- Дождь на фоне неба ----
+    #
+    # Свечение (капли, снег, осколки) не пишет глубину. Пока оно
+    # рисовалось до неба, небо его закрашивало: дождь шёл только на
+    # фоне земли, а над горизонтом пропадал. Тот же кадр с погодой
+    # рисуется с каплями — в игровом порядке и в прежнем, — и оба
+    # сравниваются с кадром без капель: в игровом порядке капель
+    # видно заметно больше, потому что к ним добавляется всё небо.
+    echo "==> Дождь на фоне неба..."
+    WEATHER_ARGS=(--sky 1 --time 0.30 --yaw 3.14 --pitch 0.25 --cloud 0.75
+                  --rain 0.6 --rainbow 1.0 --wind 6 2)
+    if "$PROJ/tools/vkcheck/run.sh" "${WEATHER_ARGS[@]}" --precip rain \
+            --out "$OUT/rain_after.ppm" --diff "$OUT/weather.ppm" \
+            > "$OUT/vkrain_after.log" 2>&1 &&
+       "$PROJ/tools/vkcheck/run.sh" "${WEATHER_ARGS[@]}" --precip rain --precip-before-sky \
+            --out "$OUT/rain_before.ppm" --diff "$OUT/weather.ppm" \
+            > "$OUT/vkrain_before.log" 2>&1
+    then
+        rainDiff() {   # $1 — лог кадра: доля отличающихся пикселей
+            grep -oE "отличается пикселей [0-9]+ из [0-9]+ \(([0-9.]+)\)" "$1" \
+                | grep -oE "[0-9.]+" | sed -n 3p
+        }
+        AFTER=$(rainDiff "$OUT/vkrain_after.log")
+        BEFORE=$(rainDiff "$OUT/vkrain_before.log")
+        echo "  vkcheck: капли меняют $AFTER кадра после неба, $BEFORE — до неба"
+        # Капли обязаны быть видны вообще, а на фоне неба — дать
+        # прибавку не меньше половины: в этом кадре небо занимает
+        # больше половины экрана.
+        if ! awk -v a="$AFTER" -v b="$BEFORE" 'BEGIN{exit !(a > 0.02 && a > b * 1.5)}'; then
+            echo "✗ Дождь не виден на фоне неба: после неба $AFTER, до неба $BEFORE"
+            exit 1
+        fi
+        echo "✓ Дождь рисуется поверх неба"
+    else
+        echo "✗ Кадр с дождём не нарисовался:"
+        grep -hE "ПРОВАЛ|\[слой\]|error" "$OUT/vkrain_after.log" "$OUT/vkrain_before.log" \
+            | head -20 | sed 's/^/    /'
+        exit 1
+    fi
+
     # ---- Третий кадр: НОЧЬ и факел ----
     #
     # У блоков с самого начала были isEmissive и lightLevel, а читать

@@ -13,7 +13,7 @@
 #include "mob_renderer.h"
 #include "voxel_model_renderer.h"
 #include "../combat/projectile.h"
-#include "../world/precipitation.h"
+#include "precip_instances.h"
 #include "../world/particles.h"
 #include <android/asset_manager.h>
 #include <glm/glm.hpp>
@@ -21,14 +21,6 @@
 
 namespace render {
 
-/// Превратить капли в инстансы куба.
-///
-/// Отдельно от самого рендера, потому что проверять надо именно это:
-/// капля обязана лететь ВДОЛЬ своей скорости (иначе дождь идёт
-/// кубиками), снежинка — быть крупной и белой, а мёртвых частиц в
-/// списке быть не должно вовсе.
-void precipInstances(const world::Precipitation& p, f32 snowMix,
-                     std::vector<MobInstance>& out);
 
 /// Во сколько раз `shaders/projectile.frag` осветляет цвет инстанса.
 ///
@@ -126,10 +118,23 @@ public:
     /// Vulkan гарантирует их сохранность только при совместимых
     /// layout'ах, а совместимость ломается от любого расхождения —
     /// например от push-константы, которой у чанков теперь есть.
-    void render(vk::Context& ctx, VkDescriptorSet set);
+    ///
+    /// Кадр рисует рендер в ДВА приёма, и порядок между ними — не
+    /// вкус. Модели (стрела, болт, брошенный предмет) непрозрачные и
+    /// идут вместе с существами. Свечение — снаряды-заклинания,
+    /// вспышки ударов, осколки и осадки — полупрозрачное и без записи
+    /// глубины, и потому обязано идти ПОСЛЕ неба и воды: нарисованное
+    /// раньше, оно закрашивалось небом, которое идёт с проверкой
+    /// глубины, а свечения в глубине нет, — дождь и снег пропадали
+    /// на фоне неба и оставались только на фоне земли. Под водной
+    /// гладью капли тонули по той же причине.
+    void renderOpaque(vk::Context& ctx, VkDescriptorSet set);
+    void renderTransparent(vk::Context& ctx, VkDescriptorSet set);
 
     u32 instanceCount() const { return instanceCount_ + models_.instanceCount(); }
-    u32 drawCount() const { return (instanceCount_ ? 1u : 0u) + models_.drawCount(); }
+    u32 drawCount() const { return glowDrawCount() + modelDrawCount(); }
+    u32 modelDrawCount() const { return models_.drawCount(); }
+    u32 glowDrawCount() const { return instanceCount_ ? 1u : 0u; }
     /// Летящие модели этого кадра — до upload.
     const ModelInstances& modelFrame() const { return models_.pending(); }
 

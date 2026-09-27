@@ -86,6 +86,14 @@ static_assert(sizeof(CubeVertex) == 12, "MOB_BINDINGS рассчитан на 12
 extern const CubeVertex MOB_CUBE_V[24];
 extern const u32        MOB_CUBE_I[36];
 
+/// Конвейер полупрозрачного свечения на этом кубе: капли, снежинки,
+/// осколки, вспышки, огоньки заклинаний. Смешивание, проверка глубины
+/// без записи. Одно описание на игру (ProjectileRenderer) и на
+/// tools/vkcheck — иначе инструмент проверял бы свой конвейер, а не
+/// игровой.
+vk::PipelineDesc glowPipelineDesc(VkRenderPass rp, VkDescriptorSetLayout layout,
+                                  VkFormat depth);
+
 /// Мобы — воксельными моделями того же вокселя, что у предметов.
 ///
 /// Раньше каждая часть скелета была цветной коробкой произвольного

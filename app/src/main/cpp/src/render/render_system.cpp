@@ -252,14 +252,16 @@ void RenderSystem::render(vk::Context& ctx) {
     if (on(Pass::Entities)) {
         npcRenderer_.render(ctx, ds);
         mobRenderer_.render(ctx, ds, fr);
-        projRenderer_.render(ctx, ds);
+        // Только модели: свечение — в полупрозрачном проходе, после
+        // неба и воды (см. ProjectileRenderer::renderTransparent).
+        projRenderer_.renderOpaque(ctx, ds);
         itemRenderer_.render(ctx, ds);
         // Существа — по вызову на модель части, а не один вызов на
         // всех: у каждой части свой меш.
         stats_.drawCalls[(u32)Pass::Entities] =
             npcRenderer_.drawCount() +
             mobRenderer_.drawCount() +
-            (projRenderer_.instanceCount() ? 1u : 0u) +
+            projRenderer_.modelDrawCount() +
             itemRenderer_.drawCount();
     }
     ctx.markPass(Pass::Entities);
@@ -270,10 +272,17 @@ void RenderSystem::render(vk::Context& ctx) {
     }
     ctx.markPass(Pass::Sky);
 
+    // Полупрозрачное: вода, затем свечение — осадки, осколки, вспышки
+    // и заклинания. Всё это без записи глубины и смешиванием, поэтому
+    // идёт после неба: то, что нарисовано раньше, небо закрашивает.
+    // Свечение — после воды: капля перед водной гладью видна поверх
+    // неё, а не под ней.
     if (on(Pass::Water)) {
         chunkRenderer_.renderBlended(ctx, voxelBlendPipeline_.handle(),
                                      voxelPipeline_.layout(), ds);
-        stats_.drawCalls[(u32)Pass::Water] = chunkRenderer_.lastBlendedChunks();
+        projRenderer_.renderTransparent(ctx, ds);
+        stats_.drawCalls[(u32)Pass::Water] = chunkRenderer_.lastBlendedChunks() +
+                                             projRenderer_.glowDrawCount();
     }
     ctx.markPass(Pass::Water);
 

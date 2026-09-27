@@ -2561,7 +2561,8 @@ struct Engine {
             // прицелом на фоне меню быть не должно.
             const physics::RayHit hit = (ui && ui->atMainMenu)
                 ? physics::RayHit{} : player->targetBlock(*world);
-            render::precipInstances(precip, weather.snowMix(), precipInstances);
+            render::precipInstances(precip, weather.snowMix(),
+                                    render->camera().position(), precipInstances);
             render->setPrecip(precipInstances.data(), (u32)precipInstances.size());
 
             render::particleInstances(world::particles(),

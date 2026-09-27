@@ -2,7 +2,7 @@
 """Обход треугольников у статичной геометрии кубов.
 
 Куб мобов, NPC, предметов и снарядов задан таблицами MOB_CUBE_V и
-MOB_CUBE_I в mob_renderer.cpp. Ошибка в такой таблице не ловится ни
+MOB_CUBE_I в cube_mesh.cpp. Ошибка в такой таблице не ловится ни
 компилятором, ни тестами: половина граней просто просвечивает насквозь,
 и заметно это только на устройстве. Здесь разбираем таблицы и требуем,
 чтобы нормаль, посчитанная по обходу, смотрела наружу от центра куба.
@@ -27,10 +27,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 RENDER = ROOT / "app/src/main/cpp/src/render"
 # Где лежит единственная таблица куба.
-CUBE_OWNER = "mob_renderer.cpp"
+CUBE_OWNER = "cube_mesh.cpp"
 # Кто ею пользуется и потому обязан НЕ иметь своей.
-CUBE_USERS = ["item_renderer.cpp", "npc_renderer.cpp",
-              "projectile_renderer.cpp"]
+CUBE_USERS = ["mob_renderer.cpp", "item_renderer.cpp", "npc_renderer.cpp",
+              "projectile_renderer.cpp", "precip_instances.cpp"]
 
 NUM = re.compile(r"-?\d+\.?\d*")
 

@@ -4235,7 +4235,8 @@ void testFramePassOrder() {
     const usize opaque   = at("chunkRenderer_.renderOpaque");
     const usize npc      = at("npcRenderer_.render");
     const usize mob      = at("mobRenderer_.render");
-    const usize proj     = at("projRenderer_.render");
+    const usize proj     = at("projRenderer_.renderOpaque");
+    const usize glow     = at("projRenderer_.renderTransparent");
     const usize item     = at("itemRenderer_.render");
     const usize sky      = at("skybox_.render");
     const usize blended  = at("chunkRenderer_.renderBlended");
@@ -4258,6 +4259,13 @@ void testFramePassOrder() {
     check(sky < blended, "небо рисуется до воды");
     check(mob < blended && npc < blended && item < blended,
           "вода рисуется после непрозрачных сущностей");
+    // Свечение (дождь, снег, осколки, огоньки заклинаний) — после
+    // неба и воды. Оно не пишет глубину, и небо, нарисованное позже,
+    // затирало капли на фоне неба: дождь шёл только на фоне земли.
+    check(glow != NONE, "полупрозрачное свечение рисуется отдельно");
+    check(sky < glow, "свечение рисуется после неба");
+    check(blended < glow, "и после воды — вода не блёкнет над каплями");
+    check(glow < outline, "контур блока — после свечения");
     check(blended < outline, "контур блока — после воды");
     check(outline < ui, "интерфейс рисуется последним");
 
@@ -19136,6 +19144,36 @@ void testRainAndSnowParticles() {
                     mgr.setVoxel(8 + dx, ceil, 8 + dz, world::AIR);
         }
 
+        // ---- 6b. На воду капля ложится, а не идёт до дна ----
+        //
+        // Вода не твёрдая, и капли пролетали её насквозь. Пока
+        // полупрозрачное рисовалось до воды, вода их хотя бы
+        // тонировала; теперь свечение идёт после воды, и дождь под
+        // гладью был бы виден как над сушей.
+        {
+            const i32 surf = ground + 2;
+            const i32 span = (i32)world::Precipitation::RADIUS + 6;
+            for (i32 dx = -span; dx <= span; ++dx)
+                for (i32 dz = -span; dz <= span; ++dz)
+                    mgr.setVoxel(8 + dx, surf, 8 + dz, world::WATER);
+
+            world::Precipitation p;
+            const glm::vec3 above{ 8.5f, (f32)surf + 2.6f, 8.5f };
+            for (i32 i = 0; i < 60; ++i)
+                p.update(mgr, above, 1.f, 0.f, glm::vec2{ 0.f }, 1.f / 60.f);
+            i32 under = 0, over = 0;
+            for (const auto& d : p.drops()) {
+                if (!d.alive) continue;
+                if (d.pos.y < (f32)(surf + 1) - 0.001f) ++under; else ++over;
+            }
+            check(over > 0, "над водой дождь идёт");
+            check(under == 0, "и кончается на глади, а не на дне");
+
+            for (i32 dx = -span; dx <= span; ++dx)
+                for (i32 dz = -span; dz <= span; ++dz)
+                    mgr.setVoxel(8 + dx, surf, 8 + dz, world::AIR);
+        }
+
         // ---- 7. Ясная погода гасит всё разом ----
         {
             world::Precipitation p;
@@ -19152,8 +19190,11 @@ void testRainAndSnowParticles() {
             for (i32 i = 0; i < 40; ++i)
                 p.update(mgr, eye, 1.f, 0.f, glm::vec2{ 0.f }, 1.f / 60.f);
 
+            // Глаз для инстансов — далеко вверху: у самого глаза капли
+            // гаснут, а здесь проверяется, что вдали не пропала ни одна.
+            const glm::vec3 far = eye + glm::vec3(0.f, 500.f, 0.f);
             std::vector<render::MobInstance> inst;
-            render::precipInstances(p, 0.f, inst);
+            render::precipInstances(p, 0.f, far, inst);
             check(inst.size() == p.liveCount(),
                   "инстансов ровно столько, сколько живых капель");
             check(!inst.empty(), "и они есть");
@@ -19173,13 +19214,54 @@ void testRainAndSnowParticles() {
             world::Precipitation s;
             for (i32 i = 0; i < 40; ++i)
                 s.update(mgr, eye, 1.f, 1.f, glm::vec2{ 0.f }, 1.f / 60.f);
-            render::precipInstances(s, 1.f, snowInst);
+            render::precipInstances(s, 1.f, far, snowInst);
             check(!snowInst.empty(), "снежинки тоже становятся инстансами");
             if (!snowInst.empty() && !inst.empty()) {
                 check(snowInst[0].size.x > inst[0].size.x * 2.f,
                       "снежинка крупнее капли");
                 check(snowInst[0].size.z < snowInst[0].size.x * 2.f,
                       "и не вытянута: она не летит, а кружит");
+            }
+
+            // ---- 9. У самого глаза капля не рисуется, чуть дальше — гаснет ----
+            //
+            // Вытянутая полупрозрачная капля в ладони от камеры
+            // закрывала полэкрана мутной полосой.
+            const world::Drop* d0 = nullptr;
+            for (const auto& d : p.drops())
+                if (d.alive) { d0 = &d; break; }
+            check(d0 != nullptr, "есть живая капля для проверки у глаза");
+            if (d0) {
+                const auto countNear = [&](const glm::vec3& at, f32 r) {
+                    u32 n = 0;
+                    for (const auto& d : p.drops())
+                        if (d.alive && glm::length(d.pos - at) <= r) ++n;
+                    return n;
+                };
+                std::vector<render::MobInstance> nearInst;
+                render::precipInstances(p, 0.f, d0->pos, nearInst);
+                check(nearInst.size() ==
+                          p.liveCount() - countNear(d0->pos, render::PRECIP_NEAR_HIDE),
+                      "капля у самого глаза не рисуется, остальные — да");
+
+                // Глаз на середине полосы угасания: альфа около половины.
+                const f32 mid = 0.5f * (render::PRECIP_NEAR_HIDE +
+                                        render::PRECIP_NEAR_FULL);
+                const glm::vec3 at = d0->pos + glm::vec3(mid, 0.f, 0.f);
+                render::precipInstances(p, 0.f, at, nearInst);
+                u32 fullA = 0;
+                for (const auto& i : inst) fullA = std::max(fullA, i.colorGpu >> 24);
+                bool found = false;
+                u32 midA = 0;
+                for (const auto& i : nearInst)
+                    if (glm::length(i.pos - d0->pos) < 1e-4f) {
+                        found = true; midA = i.colorGpu >> 24;
+                    }
+                char m[120];
+                std::snprintf(m, sizeof(m),
+                              "на середине угасания альфа %u из %u", midA, fullA);
+                check(found && fullA > 0 && midA * 10 > fullA * 3 &&
+                          midA * 10 < fullA * 7, m);
             }
         }
     }
@@ -27870,6 +27952,37 @@ void testHitsLeaveAMark() {
         check(farAway.liveCount() > 0, "далёкая горсть сперва рождается");
         farAway.update(mgr, eye, 1.f / 60.f);
         check(farAway.liveCount() == 0, "и тут же гаснет: её всё равно не видно");
+
+        // Осколок, упавший в воду, ложится на гладь, а не на дно.
+        // Свечение рисуется после воды: утонувший осколок был бы виден
+        // сквозь неё без всякого оттенка, как в воздухе.
+        {
+            const i32 surf = ground + 1;
+            for (i32 dx = -3; dx <= 3; ++dx)
+                for (i32 dz = -3; dz <= 3; ++dz)
+                    mgr.setVoxel(8 + dx, surf, 8 + dz, world::WATER);
+            Particles wet;
+            Burst wb = b;
+            wb.origin = { 8.5f, (f32)surf + 3.f, 8.5f };
+            wb.spread = 0.1f;
+            wet.emit(wb);
+            i32 underWater = 0, onTop = 0;
+            for (i32 i = 0; i < 120; ++i) {
+                wet.update(mgr, eye, 1.f / 60.f);
+                for (const Particle& q : wet.items()) {
+                    if (!q.alive || !q.probed) continue;
+                    if (q.pos.y < (f32)(surf + 1) - 0.001f) ++underWater;
+                    else if (q.resting) ++onTop;
+                }
+            }
+            std::snprintf(m, sizeof(m),
+                          "в воде осколки ложатся на гладь: под водой %d, на глади %d",
+                          underWater, onTop);
+            check(underWater == 0 && onTop > 0, m);
+            for (i32 dx = -3; dx <= 3; ++dx)
+                for (i32 dz = -3; dz <= 3; ++dz)
+                    mgr.setVoxel(8 + dx, surf, 8 + dz, world::AIR);
+        }
 
         // ---- Цена кадра ----
         //

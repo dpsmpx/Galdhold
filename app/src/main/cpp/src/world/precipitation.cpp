@@ -82,9 +82,15 @@ bool Precipitation::respawn(VoxelReader& vr, Drop& d, const glm::vec3& eye,
     // выше точки рождения: выше бывают только кроны и башни, а сотня
     // лишних чтений вокселя на каждую рождающуюся каплю — это
     // десятки тысяч чтений в кадр.
+    //
+    // Вода для капли — та же земля. Сквозь гладь дождь шёл до дна, и
+    // под водой были видны капли: полупрозрачное рисуется после воды
+    // (иначе вода блёкнет над каплями перед ней), и тонировать их
+    // водой больше некому.
     i32 first = bottom - 1;
     for (i32 by = scanTop; by >= bottom; --by) {
-        if (vr.isSolid(bx, by, bz)) { first = by; break; }
+        const BlockDef& b = blocks().get(vr.at(bx, by, bz));
+        if (b.isSolid || b.isLiquid) { first = by; break; }
     }
 
     if (first >= top) { d.alive = false; return false; }
