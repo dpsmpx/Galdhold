@@ -64,8 +64,6 @@ f32 trunkBlocksOf(FloraKind k) {
     }
 }
 
-u8 packScale(f32 s) { return (u8)std::clamp((s - 0.5f) * (255.f / 0.8f), 0.f, 255.f); }
-
 // ---- Вероятности мелочи: одни и те же для генерации и для карты ----
 
 /// Подлесок гуще на опушке (доля деревьев около половины) и у воды.
@@ -140,14 +138,38 @@ struct Placer {
             }
     }
 
+    /// Ровно ли вокруг колонки для растения шире блока: соседи на той
+    /// же высоте (по кайме рельефа), и у соседей в своём чанке под
+    /// краем модели — твёрдая земля, а над ней — воздух. Одной каймы
+    /// мало: она не знает ни пещер, ни стволов деревьев, поставленных
+    /// раньше, — куст у ствола входил в него гранями вровень, а
+    /// папоротник над обрывом пещеры висел краем в пустоте.
+    bool flatAround(i32 lx, i32 y, i32 lz) const {
+        if (slopeAt(lx, lz) != 0) return false;
+        static const i32 DX[4] = { 1, -1, 0, 0 }, DZ[4] = { 0, 0, 1, -1 };
+        for (i32 d = 0; d < 4; ++d) {
+            const i32 nx = lx + DX[d], nz = lz + DZ[d];
+            if ((u32)nx >= (u32)CHUNK_SIZE || (u32)nz >= (u32)CHUNK_SIZE) continue;
+            if (at(nx, y, nz) != AIR) return false;
+            if (!blocks().get(at(nx, y - 1, nz)).isSolid) return false;
+        }
+        return true;
+    }
+
+    /// scale — желаемый размер дерева; у мелочи не значит ничего:
+    /// она не тянется (см. FloraInstance).
     void add(FloraKind k, i32 lx, i32 lz, i32 y, u32 h, f32 scale, u8 variant, u8 trunk = 0,
              bool centred = false) {
+        // Куст, камень, коряга шире своего блока — только на ровном:
+        // на уступе край модели висел в воздухе над нижним соседом
+        // или уходил в склон верхнего. Крона дерева нависает законно.
+        if (floraSpansNeighbours(k) && !floraIsTree(k) && !flatAround(lx, y, lz)) return;
         FloraInstance f;
         f.lx = (u8)lx; f.lz = (u8)lz; f.y = (i16)y;
         f.kind = k;
         f.variant = variant;
-        f.yaw = (u8)(h >> 16);
-        f.scale = packScale(scale);
+        f.yaw = (u8)((h >> 16) & 0xC0u);   // четверть оборота
+        f.size = floraSizeFor(k, scale);
         f.offset = centred ? 0x88 : (u8)(h >> 24);
         f.trunk = trunk;
         c.flora.push_back(f);
@@ -276,8 +298,11 @@ void placeFlora(Chunk& chunk, const FeatureContext& ctx) {
         if (!floraGroundOk(kind, P.at(lx, y - 1, lz))) return;
         // В густой роще деревья тянутся к свету — выше; одинокое в
         // поле — ниже и приземистее.
-        const f32 scale = pr.treeScale * (0.72f + 0.3f * cv) *
-                          (0.85f + 0.35f * hash01(wx, wz, P.seed ^ 0x5CA1Eull));
+        // Размер — одной из ступеней FLORA_SIZE_SCALE: под каждую
+        // модель собрана тем же вокселем, что и остальные.
+        const f32 want = pr.treeScale * (0.72f + 0.3f * cv) *
+                         (0.85f + 0.35f * hash01(wx, wz, P.seed ^ 0x5CA1Eull));
+        const f32 scale = FLORA_SIZE_SCALE[floraSizeFor(kind, want)];
         const i32 trunk = std::max(1, (i32)std::lround(trunkBlocksOf(kind) * scale));
         // Ствол и место под крону — свободны.
         for (i32 k = 0; k < trunk + 2; ++k)

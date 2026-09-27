@@ -15682,11 +15682,15 @@ void testForestGroves() {
     check(dense * 10 > total && open * 10 > total, "лес рощами: есть и чащи, и прогалины");
 
     // ---- Деревья разного роста ----
-    std::set<u8> scales;
+    //
+    // Рост — ступенью размера (world::FLORA_SIZE_SCALE), под которую
+    // модель собрана тем же вокселем: растянутое дерево вышло бы из
+    // сетки. Ступеней три, и встречаются все.
+    std::set<u8> sizes;
     for (const auto& [key, ch] : chunks)
         for (const auto& f : ch->flora)
-            if (world::floraIsTree(f.kind)) scales.insert((u8)(f.scale >> 4));
-    check(scales.size() >= 4, "деревья разного роста");
+            if (world::floraIsTree(f.kind)) sizes.insert(f.size);
+    check(sizes.size() == world::FLORA_SIZES, "деревья разного роста: все ступени размера");
 }
 
 // ------------------------------------------------------------
@@ -19452,8 +19456,11 @@ void testFloraModels() {
             if (!tree) continue;
             for (u32 l = 0; l < render::FLORA_LODS; ++l) {
                 const render::VoxelModel m = render::buildFloraModel(kind, v, l);
-                // Сетка нечётная, середина — воксель: на нём ствол.
-                if (m.sx % 2 == 0 || !m.solid(m.sx / 2, 0, m.sz / 2)) ++offAxis;
+                // Сетка чётная, ось — стык четырёх средних столбцов: ствол
+                // стоит на всех четырёх, посередине блока.
+                const i32 cx = m.sx / 2, cz = m.sz / 2;
+                if (m.sx % 2 != 0 || !m.solid(cx - 1, 0, cz - 1) || !m.solid(cx, 0, cz - 1) ||
+                    !m.solid(cx - 1, 0, cz) || !m.solid(cx, 0, cz)) ++offAxis;
                 const f32 hl = (f32)m.sy * m.voxelSize;
                 if (std::abs(hl - h) > 2.f * m.voxelSize + 0.3f) ++lodJump;
             }
@@ -19747,6 +19754,137 @@ void testFellingTakesTheWholeTree() {
 }
 
 // ------------------------------------------------------------
+// Растения в сетке мира.
+//
+// Трава, кусты, камни и деревья стоят в сетке земли, а не где
+// придётся. Раньше мелочь сдвигалась внутри блока на любую долю,
+// поворачивалась на любой угол и тянулась в 0.5..1.3 раза, а сетка
+// модели нечётной ширины держала все грани на полвокселя мимо сетки
+// земли. Проверяется главное свойство — каждая грань каждого
+// поставленного растения лежит на сетке мира шагом в воксель
+// растения, — и то, из чего оно следует.
+// ------------------------------------------------------------
+void testFloraOnTheGrid() {
+    group("растения в сетке: грани на сетке мира, мелочь в своём блоке");
+
+    world::blocks();
+    using world::FloraKind;
+    char m[220];
+
+    // ---- 1. Модели: чётная сетка, один воксель на вид ----
+    const std::vector<render::VoxelMesh> meshes = render::buildFloraMeshes();
+    u32 odd = 0, voxel = 0, spans = 0;
+    for (u32 k = 0; k < (u32)FloraKind::Count; ++k) {
+        const FloraKind kind = (FloraKind)k;
+        f32 widest = 0.f;
+        for (u8 v = 0; v < world::FLORA_VARIANTS[k]; ++v)
+            for (u8 sz = 0; sz < world::floraSizeCount(kind); ++sz) {
+                const render::VoxelModel md = render::buildFloraModel(kind, v, 0, sz);
+                if (md.sx % 2 != 0 || md.sz % 2 != 0) ++odd;
+                if (std::fabs(md.voxelSize - render::floraVoxelSize(kind)) > 1e-6f) ++voxel;
+                widest = std::max(widest, render::floraHalfWidth(kind, v, sz));
+            }
+        // Шире блока — ровно те виды, что так и помечены: их ставят
+        // только на ровное.
+        if (!world::floraIsTree(kind) &&
+            (widest > 0.5f + 1e-4f) != world::floraSpansNeighbours(kind)) {
+            ++spans;
+            std::snprintf(m, sizeof(m), "вид %u: полуширина %.3f, а помечен %s", k,
+                          (double)widest, world::floraSpansNeighbours(kind) ? "широким" : "узким");
+            check(false, m);
+        }
+    }
+    check(odd == 0, "сетка каждой модели чётной ширины: ось — стык вокселей");
+    check(voxel == 0, "у всех ступеней размера и вариантов вида один воксель");
+    check(spans == 0, "что шире блока, то и помечено широким");
+
+    // ---- 2. Мир: каждая грань на сетке, мелочь в своём блоке ----
+    usize records = 0, facesChecked = 0;
+    u32 offGrid = 0, outOfBlock = 0, skew = 0, sizes = 0, wideOnSlope = 0;
+    std::vector<world::TerrainGenerator::Column> cols;
+    for (u64 seed : { 1ull, 777ull }) {
+        world::TerrainGenerator gen(seed);
+        for (i32 i = 0; i < 16; ++i) {
+            const i32 cx = -300 + (i % 4) * 173 + (i32)(seed % 11);
+            const i32 cz = -250 + (i / 4) * 191;
+            world::Chunk ch;
+            ch.coord = { cx, 0, cz };
+            world::computeChunkColumns(gen, cx, cz, cols);
+            world::generateChunkVoxels(ch, gen, cols.data(), seed);
+            const glm::vec3 origin((f32)(cx * world::CHUNK_SIZE), 0.f, (f32)(cz * world::CHUNK_SIZE));
+            for (const world::FloraInstance& f : ch.flora) {
+                ++records;
+                if ((f.yaw & 0x3Fu) != 0u) ++skew;
+                if (world::floraIsTree(f.kind) ? f.size >= world::FLORA_SIZES : f.size != 0) ++sizes;
+                const f32 vs = render::floraVoxelSize(f.kind);
+                const glm::vec3 b = render::FloraBatch::basePosition(origin, f);
+                const f32 bx = origin.x + (f32)f.lx, bz = origin.z + (f32)f.lz;
+                // Мелочь уже блока — целиком в своём блоке.
+                const f32 hw = render::floraHalfWidth(f.kind, f.variant, f.size);
+                if (hw <= 0.5f + 1e-4f &&
+                    (b.x - hw < bx - 1e-4f || b.x + hw > bx + 1.f + 1e-4f ||
+                     b.z - hw < bz - 1e-4f || b.z + hw > bz + 1.f + 1e-4f)) ++outOfBlock;
+                // Широкая — только на ровном: соседи на той же высоте.
+                if (world::floraSpansNeighbours(f.kind) && !world::floraIsTree(f.kind) &&
+                    f.lx > 0 && f.lz > 0 && f.lx + 1 < world::CHUNK_SIZE && f.lz + 1 < world::CHUNK_SIZE) {
+                    static const i32 DX[4] = { 1, -1, 0, 0 }, DZ[4] = { 0, 0, 1, -1 };
+                    for (i32 d = 0; d < 4; ++d) {
+                        const i32 nx = f.lx + DX[d], nz = f.lz + DZ[d];
+                        const bool floor = world::blocks().get(ch.at(nx, f.y - 1, nz)).isSolid;
+                        const bool open  = ch.at(nx, f.y, nz) == world::AIR;
+                        if (!floor || !open) { ++wideOnSlope; break; }
+                    }
+                }
+                // Грани первой ступени — на сетке мира шагом в воксель.
+                const render::VoxelMesh& mesh =
+                    meshes[render::floraModelIndex(f) * render::FLORA_LODS];
+                const u32 q = world::floraQuarter(f);
+                bool bad = false;
+                for (const render::VoxelModelVertex& vtx : mesh.vertices) {
+                    glm::vec3 p = vtx.pos;
+                    for (u32 t = 0; t < q; ++t) p = glm::vec3(p.z, p.y, -p.x);
+                    p += b;
+                    for (f32 c : { p.x, p.y, p.z }) {
+                        const f32 cell = c / vs;
+                        if (std::fabs(cell - std::round(cell)) > 1e-3f) bad = true;
+                    }
+                    ++facesChecked;
+                }
+                if (bad) ++offGrid;
+            }
+        }
+    }
+    std::snprintf(m, sizeof(m), "растений %zu, вершин проверено %zu", records, facesChecked);
+    check(records > 500, m);
+    std::snprintf(m, sizeof(m), "растений с гранями мимо сетки: %u", offGrid);
+    check(offGrid == 0, m);
+    std::snprintf(m, sizeof(m), "мелочи, вылезшей из своего блока: %u", outOfBlock);
+    check(outOfBlock == 0, m);
+    std::snprintf(m, sizeof(m), "повёрнутых не на четверть оборота: %u", skew);
+    check(skew == 0, m);
+    check(sizes == 0, "ступень размера — только у деревьев, и в пределах");
+    std::snprintf(m, sizeof(m), "широких растений не на ровном: %u", wideOnSlope);
+    check(wideOnSlope == 0, m);
+
+    // ---- 3. Шейдер: размер экземпляра ровно единица ----
+    //
+    // Байт размера — доля FLORA_MAX_SCALE; единица должна
+    // представляться им точно, иначе воксели чуть разъедутся.
+    {
+        world::FloraInstance f;
+        f.kind = FloraKind::Grass; f.lx = 3; f.lz = 3; f.y = 64;
+        render::FloraBatch batch;
+        batch.begin({ 3.f, 70.f, 3.f });
+        batch.addChunk({ 0.f, 0.f, 0.f }, { f });
+        batch.finish(nullptr);
+        const bool one = batch.instances().size() == 1 &&
+            std::fabs((f32)((batch.instances()[0].params >> 8) & 0xFFu) / 255.f *
+                      render::FLORA_MAX_SCALE - 1.f) < 1e-6f;
+        check(one, "вблизи экземпляр не растянут: размер ровно 1");
+    }
+}
+
+// ------------------------------------------------------------
 // Сборка кадра растений: по мешам, по дальности, со ступенями.
 //
 // Проверяется без видеокарты: FloraBatch — ровно то, что рендер
@@ -19758,7 +19896,7 @@ void testFloraBatch() {
     using world::FloraKind;
     auto rec = [](FloraKind k, u8 lx, u8 lz, u8 yaw = 77) {
         world::FloraInstance f;
-        f.kind = k; f.lx = lx; f.lz = lz; f.y = 64; f.yaw = yaw; f.scale = 160;
+        f.kind = k; f.lx = lx; f.lz = lz; f.y = 64; f.yaw = yaw; f.size = 1;
         f.trunk = world::floraIsTree(k) ? 3 : 0;
         return f;
     };
@@ -19793,13 +19931,11 @@ void testFloraBatch() {
             lods.insert(d.mesh % render::FLORA_LODS);
     check(lods == std::set<u32>{ 0u, 2u, 3u }, "дерево рядом — первая ступень, дальше — грубее");
 
-    // Дерево стоит в сетке: поворот — четверть оборота.
+    // Всё стоит в сетке: поворот — четверть оборота, и не только у
+    // деревьев — трава и кусты тоже (запись с поворотом 77 из 256).
     bool quarter = true;
-    for (const auto& d : draws)
-        if (d.mesh / render::FLORA_LODS == render::floraModelIndex(FloraKind::Oak, 0))
-            for (u32 i = d.first; i < d.first + d.count; ++i)
-                quarter = quarter && (inst[i].params & 0x3Fu) == 0u;
-    check(quarter, "дерево повёрнуто на четверть оборота, а не вкось");
+    for (const auto& g : inst) quarter = quarter && (g.params & 0x3Fu) == 0u;
+    check(quarter, "и дерево, и куст, и трава повёрнуты на четверть оборота, а не вкось");
 
     // У границы дальности трава вырастает, а не выскакивает.
     render::FloraBatch edge;
@@ -30293,6 +30429,7 @@ int main() {
     testFloraSaneAcrossTheWorld();
     testFellingTakesTheWholeTree();
     testFloraBatch();
+    testFloraOnTheGrid();
     testBossesAndDaylightMonsters();
     testBossStaysAndStaysDead();
     testSpawnsStandOnGround();

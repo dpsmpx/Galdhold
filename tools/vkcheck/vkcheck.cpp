@@ -665,7 +665,7 @@ int main(int argc, char** argv) {
                 n[lod] += dr.count;
                 u32 model = dr.mesh / render::FLORA_LODS, kind = 0;
                 for (u32 k = 0; k < (u32)world::FloraKind::Count; ++k)
-                    if (render::floraModelIndex((world::FloraKind)k, 0) <= model) kind = k;
+                    if (render::floraModelIndex((world::FloraKind)k, 0, 0) <= model) kind = k;
                 auto& e = byKind[std::to_string(kind)];
                 e.first += dr.count; e.second += (usize)dr.count * fq[dr.mesh];
             }

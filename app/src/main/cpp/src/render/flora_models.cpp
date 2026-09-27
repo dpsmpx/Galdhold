@@ -49,6 +49,10 @@ u32 hash3(i32 x, i32 y, i32 z, u32 seed) {
 struct Grid {
     f32 vs;
     f32 grow;
+    /// Размер дерева: формы описаны в блоках для обычного дерева, и
+    /// ступень размера (world::FLORA_SIZE_SCALE) множит их, а не
+    /// воксель. Воксель у всех ступеней один.
+    f32 k = 1.f;
 };
 
 /// Пятнистость. Оттенок меняется пятнами в `patch` блока, а не по
@@ -82,30 +86,46 @@ struct Rng {
     f32 range(f32 a, f32 b) { return a + (b - a) * next(); }
 };
 
-/// Лепка модели формами в блоках. Начало — низ, середина; сетка
-/// нечётной ширины, чтобы середина пришлась на воксель и ствол на
-/// оси не распадался на два столбца.
+/// Лепка модели формами в блоках. Начало — низ, середина.
+///
+/// Сетка ЧЁТНОЙ ширины: середина модели приходится на стык вокселей,
+/// а не на воксель. Модель ставится серединой на середину блока, и
+/// тогда грани её вокселей лежат ровно на сетке мира в 1/8 (у
+/// деревьев — 1/4) блока — при любой четверти поворота, потому что
+/// поворот идёт вокруг узла этой сетки. Сетка нечётной ширины
+/// держала ось на вокселе, и все грани висели на полвокселя мимо
+/// сетки земли.
+///
+/// Формы описаны в блоках для обычного размера; ступень размера
+/// дерева (Grid::k) множит формы, но не воксель. Внутри всё считается
+/// в единицах описания: `vsu` — воксель в них, и цвет получает точку
+/// в них же — полосы коры и пятна кроны у крупного дерева лежат там
+/// же, где у обычного.
 struct Sculpt {
     VoxelModel m;
     f32 vs;
     f32 grow;
-    f32 c0;   ///< середина нулевого вокселя по X и Z, в блоках
+    f32 k;     ///< размер: блоков на единицу описания
+    f32 vsu;   ///< воксель в единицах описания
+    f32 c0;    ///< середина нулевого вокселя по X и Z, в блоках
 
-    Sculpt(f32 halfW, f32 height, Grid g) : vs(g.vs), grow(g.grow) {
-        i32 n = std::max(1, (i32)std::ceil(2.f * halfW / vs));
-        if (n % 2 == 0) ++n;
-        const i32 ny = std::max(1, (i32)std::ceil(height / vs));
+    Sculpt(f32 halfW, f32 height, Grid g) : vs(g.vs), grow(g.grow / g.k), k(g.k), vsu(g.vs / g.k) {
+        i32 n = std::max(2, (i32)std::ceil(2.f * halfW * k / vs - 1e-4f));
+        if (n % 2 != 0) ++n;
+        const i32 ny = std::max(1, (i32)std::ceil(height * k / vs - 1e-4f));
         m.resize(n, ny, n);
         m.voxelSize = vs;
         c0 = -(f32)(n - 1) * 0.5f * vs;
     }
 
+    /// Середина вокселя — в единицах описания.
     glm::vec3 centre(i32 x, i32 y, i32 z) const {
-        return { c0 + (f32)x * vs, ((f32)y + 0.5f) * vs, c0 + (f32)z * vs };
+        return glm::vec3(c0 + (f32)x * vs, ((f32)y + 0.5f) * vs, c0 + (f32)z * vs) / k;
     }
 
     template <class Inside, class Color>
-    void fill(const glm::vec3& lo, const glm::vec3& hi, Inside&& inside, Color&& color) {
+    void fill(const glm::vec3& loU, const glm::vec3& hiU, Inside&& inside, Color&& color) {
+        const glm::vec3 lo = loU * k, hi = hiU * k;
         const i32 xa = std::max(0, (i32)std::floor((lo.x - c0) / vs));
         const i32 xb = std::min(m.sx - 1, (i32)std::ceil((hi.x - c0) / vs));
         const i32 za = std::max(0, (i32)std::floor((lo.z - c0) / vs));
@@ -120,11 +140,18 @@ struct Sculpt {
                 }
     }
 
+    // Нижние пределы толщины — такие, что форма в любом месте сетки
+    // задевает середину хотя бы одного вокселя: до ближайшей середины
+    // не дальше половины диагонали вокселя (0.71 по горизонтали, 0.87
+    // в объёме). На нечётной сетке хватало половины вокселя, пока
+    // форма шла по оси; на чётной ось — стык, и тонкий стебель на
+    // оси пропадал бы целиком.
+
     /// Эллипсоид. Не мельче вокселя: иначе мелкий комок кроны
     /// пропадает на грубой ступени.
     template <class Color>
     void ellipsoid(const glm::vec3& c, const glm::vec3& r, Color&& color) {
-        const glm::vec3 re = glm::max(r + glm::vec3(grow), glm::vec3(vs * 0.5f));
+        const glm::vec3 re = glm::max(r + glm::vec3(grow), glm::vec3(vsu * 0.87f));
         fill(c - re, c + re,
              [&](const glm::vec3& p) { const glm::vec3 d = (p - c) / re; return glm::dot(d, d) <= 1.f; },
              color);
@@ -134,7 +161,7 @@ struct Sculpt {
     /// бы в точки.
     template <class Color>
     void segment(const glm::vec3& a, const glm::vec3& b, f32 r, Color&& color) {
-        const f32 re = std::max(r, vs * 0.62f);
+        const f32 re = std::max(r, vsu * 0.72f);
         const glm::vec3 ab = b - a;
         const f32 len2 = std::max(glm::dot(ab, ab), 1e-6f);
         fill(glm::min(a, b) - glm::vec3(re), glm::max(a, b) + glm::vec3(re),
@@ -146,11 +173,13 @@ struct Sculpt {
              color);
     }
 
-    /// Вертикальный цилиндр — ствол. На оси модели толщина не
-    /// ограничена снизу: осевой столбец вокселей есть всегда.
+    /// Вертикальный цилиндр — ствол. На оси он не тоньше двух
+    /// вокселей: ось — стык четырёх столбцов, и ствол стоит на всех
+    /// четырёх ровно посередине блока.
     template <class Color>
     void cylinder(f32 x, f32 z, f32 y0, f32 y1, f32 r, Color&& color) {
-        const f32 re = (x == 0.f && z == 0.f) ? r : std::max(r, vs * 0.5f);
+        const f32 re = (x == 0.f && z == 0.f) ? std::max(r, vsu * 0.75f)
+                                              : std::max(r, vsu * 0.72f);
         fill({ x - re, y0, z - re }, { x + re, y1, z + re },
              [&](const glm::vec3& p) {
                  const f32 dx = p.x - x, dz = p.z - z;
@@ -612,7 +641,8 @@ VoxelModel mushroom(Rng& r, u8 v, Grid vs) {
 u32 baseIndex(FloraKind k) {
     static const auto table = [] {
         std::array<u32, (usize)FloraKind::Count + 1> t{};
-        for (u32 i = 0; i < (u32)FloraKind::Count; ++i) t[i + 1] = t[i] + world::FLORA_VARIANTS[i];
+        for (u32 i = 0; i < (u32)FloraKind::Count; ++i)
+            t[i + 1] = t[i] + world::FLORA_VARIANTS[i] * world::floraSizeCount((FloraKind)i);
         return t;
     }();
     return table[(usize)k];
@@ -620,8 +650,14 @@ u32 baseIndex(FloraKind k) {
 
 } // namespace
 
-u32 floraModelIndex(FloraKind k, u8 variant) {
-    return baseIndex(k) + (u32)(variant % world::FLORA_VARIANTS[(u32)k]);
+u32 floraModelIndex(FloraKind k, u8 variant, u8 size) {
+    const u32 sizes = world::floraSizeCount(k);
+    return baseIndex(k) + (u32)(variant % world::FLORA_VARIANTS[(u32)k]) * sizes
+                        + (sizes > 1 ? (u32)(size % sizes) : 0u);
+}
+
+u32 floraModelIndex(const world::FloraInstance& f) {
+    return floraModelIndex(f.kind, f.variant, f.size);
 }
 
 u32 floraModelCount() { return baseIndex(FloraKind::Count); }
@@ -630,11 +666,13 @@ f32 floraVoxelSize(FloraKind k) {
     return (world::floraIsTree(k) && k != FloraKind::Cactus) ? 0.25f : 0.125f;
 }
 
-VoxelModel buildFloraModel(FloraKind k, u8 variant, u32 lod) {
+VoxelModel buildFloraModel(FloraKind k, u8 variant, u32 lod, u8 sizeClass) {
     variant = (u8)(variant % world::FLORA_VARIANTS[(u32)k]);
     lod = std::min(lod, FLORA_LODS - 1);
     const f32 size = floraVoxelSize(k) * (f32)(1u << lod);
-    const Grid vs{ size, lod > 0 ? size * 0.3f : 0.f };
+    const f32 scale = world::floraIsTree(k)
+        ? world::FLORA_SIZE_SCALE[sizeClass < world::FLORA_SIZES ? sizeClass : 1] : 1.f;
+    const Grid vs{ size, lod > 0 ? size * 0.3f : 0.f, scale };
     Rng r{ 0x5EED0000u ^ ((u32)k << 8) ^ variant };
     r.next();
     switch (k) {
@@ -666,10 +704,30 @@ std::vector<VoxelMesh> buildFloraMeshes() {
     std::vector<VoxelMesh> out(floraModelCount() * FLORA_LODS);
     for (u32 k = 0; k < (u32)FloraKind::Count; ++k)
         for (u8 v = 0; v < world::FLORA_VARIANTS[k]; ++v)
-            for (u32 lod = 0; lod < FLORA_LODS; ++lod)
-                out[floraModelIndex((FloraKind)k, v) * FLORA_LODS + lod] =
-                    meshVoxelModel(buildFloraModel((FloraKind)k, v, lod));
+            for (u8 sz = 0; sz < world::floraSizeCount((FloraKind)k); ++sz)
+                for (u32 lod = 0; lod < FLORA_LODS; ++lod)
+                    out[floraModelIndex((FloraKind)k, v, sz) * FLORA_LODS + lod] =
+                        meshVoxelModel(buildFloraModel((FloraKind)k, v, lod, sz));
     return out;
+}
+
+f32 floraHalfWidth(FloraKind k, u8 variant, u8 size) {
+    // Ширина — из самих моделей, один раз: описание формы знает
+    // только свою коробку, и держать вторую копию чисел здесь значило
+    // бы однажды разойтись с ней.
+    static const std::vector<f32> table = [] {
+        std::vector<f32> t(floraModelCount(), 0.f);
+        for (u32 kk = 0; kk < (u32)FloraKind::Count; ++kk)
+            for (u8 v = 0; v < world::FLORA_VARIANTS[kk]; ++v)
+                for (u8 sz = 0; sz < world::floraSizeCount((FloraKind)kk); ++sz) {
+                    const VoxelModel m = buildFloraModel((FloraKind)kk, v, 0, sz);
+                    t[floraModelIndex((FloraKind)kk, v, sz)] =
+                        (f32)std::max(m.sx, m.sz) * m.voxelSize * 0.5f;
+                }
+        return t;
+    }();
+    const u32 i = floraModelIndex(k, variant, size);
+    return i < table.size() ? table[i] : 0.5f;
 }
 
 f32 floraSway(FloraKind k) {
