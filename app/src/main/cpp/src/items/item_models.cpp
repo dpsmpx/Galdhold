@@ -351,6 +351,81 @@ VoxelModel bracelet() {
 }
 
 // ============================================================
+// Инструменты: рукоять вдоль X, рабочая часть на конце
+// ============================================================
+
+/// Материал рабочей части: основной цвет и цвет режущей кромки.
+struct Head { u32 body; u32 edge; };
+constexpr Head FLINT_HEAD = { 0x4A464EFFu, 0x8C8894FFu };
+constexpr Head STONE_HEAD = { 0x8E9098FFu, 0xB4B6BEFFu };
+constexpr Head IRON_HEAD  = { IRON_DARK,   STEEL_EDGE  };
+
+/// Рукоять: палка во всю длину и обмотка у рабочей части — лыко у
+/// кремня и камня, кожа у железа.
+void handle(B& b, i32 len, i32 z, u32 wrap) {
+    for (i32 x = 0; x < len; ++x)
+        b.box(x, 0, z, x, 1, z, x <= 2 ? shade(WOOD_LIGHT, 0.78f) : WOOD_LIGHT, 0.06f);
+    b.box(len - 3, 0, z, len - 2, 1, z, wrap, 0.05f);
+}
+
+/// Кирка: поперечина с двумя клювами, чуть загнутыми назад.
+VoxelModel pickaxe(const Head& h, u32 wrap) {
+    VoxelModel m = make(14, 2, 11, true);
+    B b{ m, 0x91C0u + h.body };
+    handle(b, 12, 5, wrap);
+    b.box(11, 0, 1, 12, 1, 9, h.body, 0.05f);
+    b.box(10, 0, 0, 10, 0, 0, h.edge);           // загнутые острия
+    b.box(10, 0, 10, 10, 0, 10, h.edge);
+    b.put(11, 0, 0, h.edge); b.put(11, 0, 10, h.edge);
+    b.box(13, 0, 4, 13, 1, 6, h.body, 0.05f);    // обух над рукоятью
+    return m;
+}
+
+/// Топор: лезвие на одну сторону. Кремнёвый — топорик, короче.
+VoxelModel hatchet(const Head& h, u32 wrap, i32 len) {
+    VoxelModel m = make(len + 2, 2, 7, true);
+    B b{ m, 0xA7C0u + h.body + (u32)len };
+    handle(b, len, 2, wrap);
+    b.box(len - 3, 0, 1, len, 1, 3, h.body, 0.05f);   // проух
+    b.box(len - 4, 0, 4, len + 1, 0, 5, h.body, 0.05f);
+    b.box(len - 4, 0, 6, len + 1, 0, 6, h.edge);      // кромка
+    return m;
+}
+
+/// Лопата: плоский штык на конце черенка.
+VoxelModel shovel(u32 blade, u32 edge, u32 wrap) {
+    VoxelModel m = make(16, 2, 7, true);
+    B b{ m, 0x5B0Cu + blade };
+    handle(b, 10, 3, wrap);
+    b.box(0, 0, 2, 0, 1, 4, shade(WOOD_LIGHT, 0.7f));   // рукоятка-перекладина
+    b.box(10, 0, 1, 14, 0, 5, blade, 0.05f);
+    b.box(15, 0, 2, 15, 0, 4, edge);
+    b.box(10, 1, 3, 11, 1, 3, blade, 0.05f);            // тулья
+    return m;
+}
+
+VoxelModel stick() {
+    VoxelModel m = make(14, 2, 3, true);
+    B b{ m, 0x571Cu };
+    for (i32 x = 0; x < 13; ++x)
+        b.box(x, 0, 1, x, 1, 1, (x % 4 == 0) ? shade(WOOD_LIGHT, 0.8f) : WOOD_LIGHT, 0.08f);
+    b.put(8, 0, 0, shade(WOOD_LIGHT, 0.85f));           // сучок
+    b.put(9, 0, 0, shade(WOOD_LIGHT, 0.85f));
+    return m;
+}
+
+/// Кремень: тёмный скол с острой светлой кромкой.
+VoxelModel flint() {
+    VoxelModel m = make(8, 4, 7, false);
+    B b{ m, 0xF117u };
+    b.blob(4.f, 1.2f, 3.5f, 3.9f, 2.6f, 3.3f, [&](i32 x, i32 y, i32 z) {
+        const bool edge = x >= 6 || (y >= 2 && z <= 1);
+        return jit(edge ? FLINT_HEAD.edge : FLINT_HEAD.body, x, y, z, b.seed, 0.08f);
+    });
+    return m;
+}
+
+// ============================================================
 // Руны: каменная плитка с горящим знаком
 // ============================================================
 VoxelModel rune(u32 glow, bool ice) {
@@ -639,6 +714,19 @@ bool buildModel(u16 id, VoxelModel& out) {
         case ITEM_BONE:              out = bone();             return true;
         case ITEM_CLOTH:             out = cloth();            return true;
         case ITEM_DEEP_HEART:        out = deepHeart();        return true;
+        case ITEM_STICK:             out = stick();            return true;
+        case ITEM_FLINT:             out = flint();            return true;
+
+        case ITEM_FLINT_HATCHET:     out = hatchet(FLINT_HEAD, rgb(86, 122, 58), 10); return true;
+        case ITEM_FLINT_PICKAXE:     out = pickaxe(FLINT_HEAD, rgb(86, 122, 58));     return true;
+        case ITEM_WOODEN_SHOVEL:     out = shovel(rgb(198, 164, 116), rgb(214, 184, 140),
+                                                  rgb(86, 122, 58));                 return true;
+        case ITEM_STONE_PICKAXE:     out = pickaxe(STONE_HEAD, rgb(86, 122, 58));     return true;
+        case ITEM_STONE_AXE:         out = hatchet(STONE_HEAD, rgb(86, 122, 58), 12); return true;
+        case ITEM_STONE_SHOVEL:      out = shovel(STONE_HEAD.body, STONE_HEAD.edge,
+                                                  rgb(86, 122, 58));                 return true;
+        case ITEM_IRON_PICKAXE:      out = pickaxe(IRON_HEAD, LEATHER);               return true;
+        case ITEM_IRON_SHOVEL:       out = shovel(STEEL, STEEL_EDGE, LEATHER);        return true;
 
         case ITEM_TRAMPOLINE:        out = trampoline();       return true;
         case ITEM_SHURIKEN:          out = shuriken();         return true;

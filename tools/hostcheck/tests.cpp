@@ -25,6 +25,8 @@
 #include "world/fire.h"
 #include "physics/impact.h"
 #include "items/item_models.h"
+#include "items/tools.h"
+#include "render/block_outline.h"
 #include "render/voxel_model.h"
 #include "render/voxel_model_renderer.h"
 #include "render/flora_models.h"
@@ -7084,7 +7086,7 @@ void testOneLanguageEverywhere() {
             want(crafting::stationName((crafting::StationType)s), "станок");
         // Отказ ремесла игрок читает красной строкой под рецептом —
         // и читал по-английски, пока весь экран был русским.
-        for (u8 s = 0; s <= (u8)crafting::CraftStatus::OutputBlocked; ++s)
+        for (u8 s = 0; s <= (u8)crafting::CraftStatus::MissingTool; ++s)
             want(crafting::statusString((crafting::CraftStatus)s), "отказ ремесла");
 
         std::snprintf(m, sizeof(m), "английских имён в реестрах: %d", bad);
@@ -11771,9 +11773,24 @@ void testBlockEconomy() {
             mgr.setVoxel(bx, by, bz - 1, world::AIR);
             mgr.setVoxel(bx, by, bz - 2, world::STONE);
 
-            // ---- Разрушение выдаёт предмет ----
+            // ---- Камень кулаком не взять ----
             const usize before = reg.pool<items::ItemPickup>().size();
-            check(pl.tryBreakBlock(mgr), "блок сломан");
+            check(!pl.mine(mgr, true, true, 10.f).broke, "голыми руками камень не ломается");
+            check(mgr.getVoxel(bx, by, bz - 2) == world::STONE,
+                  "и остаётся на месте");
+            check(reg.pool<items::ItemPickup>().size() == before,
+                  "и ничего из него не выпало");
+
+            // ---- С киркой — ломается, и выдаёт предмет ----
+            auto* pinv = pl.inventory();
+            check(pinv && pinv->addItem(items::ITEM_FLINT_PICKAXE, 1).leftover == 0,
+                  "кремнёвая кирка в сумке");
+            check(pl.mine(mgr, true, true, 10.f).broke, "блок сломан");
+            {
+                const i32 at = pinv ? pinv->findItem(items::ITEM_FLINT_PICKAXE) : -1;
+                check(at >= 0 && pinv->at((u32)at).wear == 1,
+                      "и кирка износилась на один блок");
+            }
             check(mgr.getVoxel(bx, by, bz - 2) == world::AIR,
                   "и воксель стал воздухом");
 
@@ -13619,6 +13636,8 @@ void testHotbarInGame() {
     ecs::Registry reg;
     player::Player pl;
     pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+    // Игрок начинает с пустыми руками; здесь в руке меч.
+    reg.get<combat::EquippedWeapon>(pl.entity())->weaponId = combat::WEAPON_IRON_SWORD;
     world::ChunkManager wd(0x5150Bull, 1);
     auto* inv = pl.inventory();
     check(inv != nullptr, "сумка есть");
@@ -17322,16 +17341,23 @@ void testItemVoxelModels() {
     }
 
     // ---- 7. Как лежит выпавшее ----
+    //
+    // Плашмя, но не на земле: парит на ладонь над ней и медленно
+    // поворачивается — иначе предмет не отличить от мелочи мира.
     {
         items::ItemPickup p{};
         p.onGround = true;
         const glm::vec3 at{ 10.3f, 40.f, -7.6f };
-        const render::ModelPose g = render::pickupPose(p, at, 0.1f);
+        const render::ModelPose g = render::pickupPose(p, at, 0.1f, 1.0f);
         check(std::fabs(g.rot.x) < 1e-6f && std::fabs(g.rot.z) < 1e-6f,
               "на земле лежит плашмя: поворот только вокруг вертикали");
-        check(g.pos.y >= at.y && g.pos.y < at.y + 0.02f, "и на самой земле");
-        const render::ModelPose g2 = render::pickupPose(p, at, 0.1f);
-        check(g2.rot == g.rot, "и не вертится от кадра к кадру");
+        check(g.pos.y >= at.y + render::PICKUP_HOVER - render::PICKUP_BOB - 1e-4f &&
+              g.pos.y <= at.y + render::PICKUP_HOVER + render::PICKUP_BOB + 1e-4f,
+              "и парит над землёй на ладонь, покачиваясь");
+        const render::ModelPose g2 = render::pickupPose(p, at, 0.1f, 1.0f);
+        check(g2.rot == g.rot && g2.pos == g.pos, "в один и тот же миг — одна и та же поза");
+        const render::ModelPose g3 = render::pickupPose(p, at, 0.1f, 1.5f);
+        check(g3.rot != g.rot, "а со временем медленно поворачивается");
 
         p.onGround = false;
         p.lifeRemaining = 123.4f;
@@ -31780,8 +31806,10 @@ void testCreaturesReachTheFrame() {
         check(std::fabs(low - tf->position.y) <= render::MODEL_VOXEL, m);
 
         // Игрок: в руке то, что надето, — только когда его видно.
+        // Начинает он с пустыми руками — меч надеваем сами.
         player::Player pl;
         pl.init(reg, glm::vec3(18.5f, (f32)F, 6.5f));
+        reg.get<combat::EquippedWeapon>(pl.entity())->weaponId = combat::WEAPON_IRON_SWORD;
         nr.rebuild(reg, 0.f, true);
         u32 withPlayer = 0;
         for (const auto& [mesh, inst] : nr.frame()) withPlayer += mesh == swordMesh;
@@ -32386,6 +32414,724 @@ void testPauseShowsWorldStats() {
     config::L().setLanguage(savedCfg.language);
 }
 
+// ------------------------------------------------------------
+// Игра начинается с нуля: пустая сумка, пустой кошелёк, кулак.
+//
+// Стартовый набор — тридцать два камня, шестнадцать полен, восемь
+// слитков, факелы, хлеб, зелья и меч в руке — делал первые часы игры
+// ненужными: железо было в руке раньше, чем игрок узнавал, где его
+// берут. Кулак при этом должен бить по-настоящему: без меча первый
+// волк не может быть приговором.
+// ------------------------------------------------------------
+void testStartFromNothing() {
+    group("старт: с пустыми руками, но не беззащитным");
+
+    items::items();
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+
+    const auto* inv = pl.inventory();
+    check(inv && inv->isEmpty(), "сумка пуста");
+    const auto* wal = pl.wallet();
+    check(wal && wal->gold == 0, "кошелёк пуст");
+    const auto* eq = reg.get<combat::EquippedWeapon>(pl.entity());
+    check(eq && eq->weaponId == combat::WEAPON_NONE, "в руке ничего нет");
+
+    const combat::WeaponDef& fist = combat::weapons().get(combat::WEAPON_NONE);
+    check(fist.style == combat::AttackStyle::Melee && fist.baseDamage > 0.f &&
+          fist.reach > 1.f, "кулак бьёт по-настоящему");
+    check(fist.baseDamage < combat::weapons().get(combat::WEAPON_IRON_SWORD).baseDamage / 2.f,
+          "но слабее меча больше чем вдвое");
+
+    // Кулак — оружие для боевого цикла: замах начинается.
+    combat::CombatInput in;
+    in.attackPressed = true;
+    combat::CombatAction act;
+    world::ChunkManager wd(0x51A87ULL, 1);
+    combat::updateCombat(wd, reg, nullptr, pl.entity(), glm::vec3(0.f, 65.f, 0.f),
+                         glm::vec3(0.f, 0.f, -1.f), in, 1.f / 60.f, act);
+    const auto* ws = reg.get<combat::WeaponState>(pl.entity());
+    check(ws && ws->phase == combat::WeaponState::Windup, "удар кулаком начинается");
+
+    // В исходнике больше нет стартового набора.
+    const std::string mainSrc = readSource("app/src/main/cpp/src/main.cpp");
+    check(mainSrc.find("ITEM_IRON_INGOT; s.count") == std::string::npos &&
+          mainSrc.find("ITEM_STONE; s.count") == std::string::npos,
+          "стартовых стопок в main.cpp нет");
+}
+
+// ------------------------------------------------------------
+// Добыча: чем и сколько.
+// ------------------------------------------------------------
+void testHarvestRules() {
+    group("добыча: кулаком — рыхлое, камень — киркой, руда — не всякой");
+
+    world::blocks();
+    items::items();
+    using items::harvestSeconds;
+    char m[200];
+
+    check(harvestSeconds(world::STONE, items::ITEM_NONE) < 0.f, "камень кулаком не взять");
+    check(harvestSeconds(world::TRUNK, items::ITEM_NONE) < 0.f, "дерево кулаком не срубить");
+    check(harvestSeconds(world::BRICK, items::ITEM_NONE) < 0.f, "кладку кулаком не разобрать");
+    check(harvestSeconds(world::IRON_ORE, items::ITEM_NONE) < 0.f, "руду кулаком не отбить");
+    for (u16 b : { (u16)world::DIRT, (u16)world::GRASS, (u16)world::SAND,
+                   (u16)world::GRAVEL, (u16)world::SNOW, (u16)world::LEAVES,
+                   (u16)world::TORCH }) {
+        std::snprintf(m, sizeof(m), "рукой берётся: %s", world::blocks().get(b).name);
+        check(harvestSeconds(b, items::ITEM_NONE) > 0.f, m);
+    }
+    check(harvestSeconds(world::STONE, items::ITEM_STONE_AXE) < 0.f,
+          "камень топором не взять — не тот инструмент");
+    check(harvestSeconds(world::IRON_ORE, items::ITEM_FLINT_PICKAXE) < 0.f,
+          "железную руду кремнём не отбить");
+    check(harvestSeconds(world::IRON_ORE, items::ITEM_STONE_PICKAXE) > 0.f,
+          "а каменной киркой — можно");
+    check(harvestSeconds(world::GOLD_ORE, items::ITEM_STONE_PICKAXE) < 0.f &&
+          harvestSeconds(world::GOLD_ORE, items::ITEM_IRON_PICKAXE) > 0.f,
+          "золото — только железом");
+    const f32 f = harvestSeconds(world::STONE, items::ITEM_FLINT_PICKAXE);
+    const f32 st = harvestSeconds(world::STONE, items::ITEM_STONE_PICKAXE);
+    const f32 ir = harvestSeconds(world::STONE, items::ITEM_IRON_PICKAXE);
+    std::snprintf(m, sizeof(m), "камень: кремень %.1f с, камень %.1f с, железо %.1f с",
+                  (double)f, (double)st, (double)ir);
+    check(f > st && st > ir && ir > 0.f, m);
+    check(f >= 2.f, "и добыча занимает время, а не касание");
+    check(harvestSeconds(world::DIRT, items::ITEM_STONE_SHOVEL) <
+          harvestSeconds(world::DIRT, items::ITEM_NONE), "лопатой землю копать быстрее");
+    check(harvestSeconds(world::TRUNK, items::ITEM_IRON_AXE) > 0.f,
+          "железный топор-оружие рубит и лес");
+    check(harvestSeconds(world::BEDROCK, items::ITEM_IRON_PICKAXE) < 0.f,
+          "коренная порода не берётся ничем");
+
+    // Всякий твёрдый блок мира чем-нибудь да берётся.
+    {
+        int bad = 0;
+        for (u16 b = 1; b < world::BLOCK_COUNT; ++b) {
+            if (b == world::BEDROCK || world::blocks().get(b).isLiquid) continue;
+            bool any = harvestSeconds(b, items::ITEM_NONE) >= 0.f;
+            for (u16 id = 1; id < items::ITEM_COUNT && !any; ++id)
+                if (items::items().isTool(id)) any = harvestSeconds(b, id) >= 0.f;
+            if (!any) {
+                ++bad;
+                std::snprintf(m, sizeof(m), "блок «%s» не берётся ничем",
+                              world::blocks().get(b).name);
+                check(false, m);
+            }
+        }
+        check(bad == 0, "каждый блок мира, кроме коренной породы, добывается");
+    }
+
+    // Подсказка «чего не хватает» называет простейший подходящий.
+    check(items::simplestToolFor(world::STONE) == items::ITEM_FLINT_PICKAXE,
+          "для камня не хватает кремнёвой кирки");
+    check(items::simplestToolFor(world::IRON_ORE) == items::ITEM_STONE_PICKAXE,
+          "для железной руды — каменной");
+    check(items::simplestToolFor(world::TRUNK) == items::ITEM_FLINT_HATCHET,
+          "для дерева — кремнёвого топорика, а не железного топора-оружия");
+    check(items::simplestToolFor(world::DIRT) == items::ITEM_NONE,
+          "землю берут рукой — ничего не нужно");
+
+    // Выбор инструмента.
+    {
+        items::Inventory inv;
+        inv.addItem(items::ITEM_STONE_PICKAXE, 1);
+        inv.addItem(items::ITEM_IRON_PICKAXE, 1);
+        inv.activeHotbar = 5;   // выбрана пустая ячейка
+        const items::HarvestPlan p = items::planHarvest(inv, nullptr, world::STONE);
+        check(p.possible && p.toolItem == items::ITEM_IRON_PICKAXE,
+              "из сумки берётся самое быстрое");
+        // Выбранная ячейка пояса — воля игрока.
+        inv.activeHotbar = 0;
+        check(inv.at(items::INV_HOTBAR_OFFSET).itemId == items::ITEM_STONE_PICKAXE,
+              "каменная кирка — в первой ячейке пояса");
+        const items::HarvestPlan q = items::planHarvest(inv, nullptr, world::STONE);
+        check(q.toolItem == items::ITEM_STONE_PICKAXE,
+              "но выбранная в поясе кирка — важнее: её выбрал игрок");
+        const items::HarvestPlan d = items::planHarvest(inv, nullptr, world::DIRT);
+        check(d.possible && d.toolItem == items::ITEM_NONE,
+              "кирку о землю не тупят: там рука не хуже");
+        // Сломанное не в счёт.
+        for (u32 i = 0; i < items::INV_TOTAL_SLOTS; ++i) {
+            auto& s = inv.at(i);
+            if (s.itemId == items::ITEM_IRON_PICKAXE || s.itemId == items::ITEM_STONE_PICKAXE)
+                s.wear = s.def().maxDurability;
+        }
+        check(!items::planHarvest(inv, nullptr, world::STONE).possible,
+              "сломанными кирками камень не взять");
+    }
+
+    // Выпадение.
+    {
+        std::vector<items::ItemStack> out;
+        items::harvestDrops(world::GRAVEL, 1, out);
+        check(out.size() == 1 && out[0].itemId == items::ITEM_FLINT,
+              "щебень даёт кремень");
+        bool stick = false, apple = false, flintFromDirt = false;
+        for (int i = 0; i < 400; ++i) {
+            out.clear();
+            items::harvestDrops(world::LEAVES, 1, out);
+            for (const auto& s : out) {
+                stick |= s.itemId == items::ITEM_STICK;
+                apple |= s.itemId == items::ITEM_APPLE;
+            }
+            out.clear();
+            items::harvestDrops(world::DIRT, 1, out);
+            for (const auto& s : out) flintFromDirt |= s.itemId == items::ITEM_FLINT;
+        }
+        check(stick, "с кроны отламываются палки");
+        check(apple, "и изредка падают яблоки");
+        check(flintFromDirt, "и в земле изредка находится кремень");
+        out.clear();
+        items::harvestDrops(world::TRUNK, 6, out);
+        u32 wood = 0, sticks = 0;
+        for (const auto& s : out) {
+            if (s.itemId == items::ITEM_WOOD) wood += s.count;
+            if (s.itemId == items::ITEM_STICK) sticks += s.count;
+        }
+        check(wood == 6 && sticks >= 1, "срубленное дерево — полено за блок ствола и сучья");
+    }
+}
+
+// ------------------------------------------------------------
+// Всё нужное достижимо: от пустых рук до железа и золота.
+//
+// Перебор до неподвижной точки: что можно добыть тем, что уже есть,
+// и что можно сделать из добытого. Станки считаются доступными
+// (деревни есть в каждом мире), инструменты рецептов — только
+// добытые.
+// ------------------------------------------------------------
+void testResourcesReachable() {
+    group("ресурсы: с пустыми руками дорога доходит до железа");
+
+    world::blocks();
+    items::items();
+    crafting::recipes();
+    char m[200];
+
+    std::vector<bool> have(items::ITEM_MAX_DEFS, false);
+    // Природные блоки, которые есть в мире.
+    const u16 natural[] = { world::DIRT, world::GRASS, world::DRY_GRASS, world::SAND,
+                            world::GRAVEL, world::SNOW, world::ICE, world::LEAVES,
+                            world::TRUNK, world::STONE, world::IRON_ORE, world::GOLD_ORE,
+                            world::CACTUS_CORE };
+    // Мирные звери — кулаком.
+    for (u16 mob : { (u16)mobs::MOB_SHEEP, (u16)mobs::MOB_COW, (u16)mobs::MOB_CHICKEN })
+        for (const auto& e : items::loot().get(mob).entries) have[e.itemId] = true;
+
+    auto canHarvest = [&](u16 block) {
+        if (items::harvestSeconds(block, items::ITEM_NONE) >= 0.f) return true;
+        for (u16 id = 1; id < items::ITEM_COUNT; ++id)
+            if (have[id] && items::items().isTool(id) &&
+                items::harvestSeconds(block, id) >= 0.f) return true;
+        return false;
+    };
+    auto run = [&](bool stations) {
+        for (bool grew = true; grew; ) {
+            grew = false;
+            for (u16 b : natural) {
+                if (!canHarvest(b)) continue;
+                for (int k = 0; k < 64; ++k) {
+                    std::vector<items::ItemStack> out;
+                    items::harvestDrops(b, 3, out);
+                    for (const auto& s : out)
+                        if (!have[s.itemId]) { have[s.itemId] = true; grew = true; }
+                }
+            }
+            for (const auto& r : crafting::recipes().all()) {
+                if (have[r.output.itemId]) continue;
+                if (!stations && r.station != crafting::StationType::None) continue;
+                if (r.requiresCraftMaster) continue;
+                bool ok = true;
+                for (const auto& in : r.inputs) ok &= (bool)have[in.itemId];
+                if (r.tool != world::Tool::None) {
+                    bool tool = false;
+                    for (u16 id = 1; id < items::ITEM_COUNT; ++id) {
+                        const auto& d = items::items().get(id);
+                        tool |= have[id] && d.toolKind == r.tool && d.toolTier >= r.toolTier;
+                    }
+                    ok &= tool;
+                }
+                if (ok) { have[r.output.itemId] = true; grew = true; }
+            }
+        }
+    };
+
+    // В поле, без единого станка.
+    run(false);
+    for (u16 id : { (u16)items::ITEM_STICK, (u16)items::ITEM_FLINT,
+                    (u16)items::ITEM_FLINT_HATCHET, (u16)items::ITEM_FLINT_PICKAXE,
+                    (u16)items::ITEM_WOOD, (u16)items::ITEM_STONE,
+                    (u16)items::ITEM_STONE_PICKAXE, (u16)items::ITEM_IRON_ORE,
+                    (u16)items::ITEM_TORCH, (u16)items::ITEM_PLANK,
+                    (u16)items::ITEM_MEAT_COOKED }) {
+        std::snprintf(m, sizeof(m), "в поле достижимо: %s", items::items().get(id).name);
+        check(have[id], m);
+    }
+    check(!have[items::ITEM_IRON_INGOT], "а слиток без горна — нет");
+
+    // С деревней.
+    run(true);
+    for (u16 id : { (u16)items::ITEM_IRON_INGOT, (u16)items::ITEM_IRON_PICKAXE,
+                    (u16)items::ITEM_GOLD_ORE, (u16)items::ITEM_GOLD_INGOT,
+                    (u16)items::ITEM_IRON_SWORD, (u16)items::ITEM_HUNTING_BOW,
+                    (u16)items::ITEM_POTION_HEALTH_SMALL, (u16)items::ITEM_POTION_MANA_SMALL }) {
+        std::snprintf(m, sizeof(m), "с деревней достижимо: %s", items::items().get(id).name);
+        check(have[id], m);
+    }
+
+    // Внутренняя логика рецептов.
+    bool woodInPotion = false, smeltOutsideForge = false, breadFromWood = false;
+    for (const auto& r : crafting::recipes().all()) {
+        if (r.station == crafting::StationType::Alchemy)
+            for (const auto& in : r.inputs) woodInPotion |= in.itemId == items::ITEM_WOOD;
+        if (r.output.itemId == items::ITEM_IRON_INGOT || r.output.itemId == items::ITEM_GOLD_INGOT)
+            smeltOutsideForge |= r.station != crafting::StationType::Anvil;
+        breadFromWood |= r.output.itemId == items::ITEM_BREAD;
+    }
+    check(!woodInPotion, "полено в зелья не идёт");
+    check(!smeltOutsideForge, "металл плавят у горна кузницы, а не на верстаке");
+    check(!breadFromWood, "хлеба из полена и листвы нет");
+}
+
+// ------------------------------------------------------------
+// Добыча со временем: блок бьют, пока держат кнопку.
+// ------------------------------------------------------------
+void testMiningTakesTime() {
+    group("добыча: удержание, время, отказ и износ");
+
+    world::blocks();
+    items::items();
+    char m[200];
+
+    jobs::gJobs.start(2);
+    {
+        world::ChunkManager mgr(0x3171EULL, 2);
+        bool ready = false;
+        for (int i = 0; i < 500 && !ready; ++i) {
+            mgr.update({ 8.f, 70.f, 8.f });
+            ready = mgr.isReadyAt(8, 8);
+            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        check(ready, "чанк сгенерирован");
+        if (!ready) { jobs::gJobs.stop(); return; }
+
+        ecs::Registry reg;
+        player::Player pl;
+        const i32 surf = mgr.generator().surfaceHeight(8, 8);
+        pl.init(reg, glm::vec3(8.5f, (f32)surf + 4.f, 8.5f));
+        pl.cameraMode = player::CameraMode::FirstPerson;
+        const glm::vec3 eye = pl.aimOrigin();
+        const i32 bx = (i32)std::floor(eye.x), by = (i32)std::floor(eye.y),
+                  bz = (i32)std::floor(eye.z);
+        mgr.setVoxel(bx, by, bz - 1, world::AIR);
+        mgr.setVoxel(bx, by, bz - 2, world::STONE);
+
+        const f32 dt = 1.f / 60.f;
+        // Кулаком: отказ, названа нужная кирка.
+        player::MineEvents ev = pl.mine(mgr, true, true, dt);
+        check(ev.refused && ev.needTool == items::ITEM_FLINT_PICKAXE,
+              "кулаком по камню — отказ, и названа кремнёвая кирка");
+        check(pl.mineRefused > 0.f, "и рамка вспыхнула красным");
+        pl.mine(mgr, false, false, dt);
+
+        auto* inv = pl.inventory();
+        inv->addItem(items::ITEM_FLINT_PICKAXE, 1);
+        const f32 need = items::harvestSeconds(world::STONE, items::ITEM_FLINT_PICKAXE);
+
+        // Короткое касание — не ломает и подсказывает держать.
+        ev = pl.mine(mgr, true, true, dt);
+        check(!ev.broke && pl.mining.progress > 0.f, "касание начинает удар, но не ломает");
+        ev = pl.mine(mgr, false, false, dt);
+        check(ev.shortTap, "отпущенное касание — повод сказать «держите кнопку»");
+        const f32 kept = pl.mining.progress;
+        check(kept > 0.f, "набитое помнится, пока блок не забыт");
+
+        // Держим до конца.
+        f32 t = 0.f;
+        bool broke = false;
+        u32 hits = 0;
+        f32 prev = pl.mining.progress;
+        bool monotonic = true;
+        for (int i = 0; i < 60 * 10 && !broke; ++i) {
+            ev = pl.mine(mgr, i == 0, true, dt);
+            t += dt;
+            hits += ev.hit;
+            broke = ev.broke;
+            if (!broke) { monotonic &= pl.mining.progress >= prev; prev = pl.mining.progress; }
+        }
+        std::snprintf(m, sizeof(m), "камень кремнёвой киркой — за %.2f с (нужно %.2f)",
+                      (double)(t + kept * need), (double)need);
+        check(broke && std::fabs(t + kept * need - need) < 0.1f, m);
+        check(monotonic, "набитое только растёт");
+        check(hits >= 3, "и по пути инструмент стучит");
+        check(mgr.getVoxel(bx, by, bz - 2) == world::AIR, "блок добыт");
+        const i32 at = inv->findItem(items::ITEM_FLINT_PICKAXE);
+        check(at >= 0 && inv->at((u32)at).wear == 1, "кирка износилась на блок");
+
+        // Другой блок — удар с нуля.
+        mgr.setVoxel(bx, by, bz - 2, world::STONE);
+        mgr.setVoxel(bx, by, bz - 3, world::STONE);
+        for (int i = 0; i < 30; ++i) pl.mine(mgr, i == 0, true, dt);
+        const f32 half = pl.mining.progress;
+        mgr.setVoxel(bx, by, bz - 2, world::AIR);
+        pl.mine(mgr, false, true, dt);
+        check(half > 0.f && pl.mining.block == glm::ivec3(bx, by, bz - 3) &&
+              pl.mining.progress < half, "новый блок — удар начинается заново");
+
+        // Мгновенное: факел снимается с первого кадра.
+        pl.mine(mgr, false, false, 5.f);
+        mgr.setVoxel(bx, by, bz - 2, world::TORCH);
+        ev = pl.mine(mgr, true, true, dt);
+        check(ev.broke && ev.blockType == world::TORCH, "факел снимается одним касанием");
+
+        // Кирка ломается на последнем блоке — и об этом скажут.
+        {
+            auto& pick = inv->at((u32)inv->findItem(items::ITEM_FLINT_PICKAXE));
+            pick.wear = pick.def().maxDurability - 1;
+            pl.brokenItem = items::ITEM_NONE;
+            mgr.setVoxel(bx, by, bz - 2, world::STONE);
+            check(pl.mine(mgr, true, true, 10.f).broke, "последний блок кирка ещё берёт");
+            check(pick.broken() && pl.brokenItem == items::ITEM_FLINT_PICKAXE,
+                  "и ломается — игроку об этом скажут");
+            check(pick.itemId == items::ITEM_FLINT_PICKAXE, "сломанная кирка остаётся в сумке");
+            mgr.setVoxel(bx, by, bz - 2, world::STONE);
+            check(!pl.mine(mgr, true, true, 10.f).broke, "но камень ею уже не взять");
+        }
+
+        // Ствол падает весь — и обводка выделяет его целиком.
+        {
+            for (i32 y = 0; y < 4; ++y) mgr.setVoxel(bx + 3, surf + 1 + y, bz, world::TRUNK);
+            i32 y0 = 0, y1 = 0;
+            mgr.fellRange(bx + 3, surf + 2, bz, y0, y1);
+            check(y0 == surf + 1 && y1 == surf + 4, "ствол выделяется от комля до макушки");
+            const u32 felled = mgr.setVoxel(bx + 3, surf + 2, bz, world::AIR);
+            check(felled == 4 && mgr.getVoxel(bx + 3, surf + 4, bz) == world::AIR,
+                  "и валится весь");
+        }
+    }
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Прочность и починка.
+// ------------------------------------------------------------
+void testDurabilityAndRepair() {
+    group("прочность: износ, поломка, починка, сохранение");
+
+    items::items();
+    crafting::recipes();
+
+    // У чего есть износ.
+    check(items::items().wears(items::ITEM_IRON_SWORD) &&
+          items::items().wears(items::ITEM_STONE_PICKAXE) &&
+          items::items().wears(items::ITEM_HUNTING_BOW), "оружие и инструменты изнашиваются");
+    check(!items::items().wears(items::ITEM_STONE) &&
+          !items::items().wears(items::ITEM_BREAD) &&
+          !items::items().wears(items::ITEM_RUNE_FLAME), "камень, хлеб и руна — нет");
+    check(items::items().get(items::ITEM_IRON_PICKAXE).maxDurability >
+          items::items().get(items::ITEM_STONE_PICKAXE).maxDurability &&
+          items::items().get(items::ITEM_STONE_PICKAXE).maxDurability >
+          items::items().get(items::ITEM_FLINT_PICKAXE).maxDurability,
+          "железо служит дольше камня, камень — дольше кремня");
+
+    // Износ и поломка.
+    items::ItemStack s;
+    s.itemId = items::ITEM_STONE_AXE; s.count = 1;
+    const u16 maxD = s.def().maxDurability;
+    check(!items::wearStack(s, (u16)(maxD - 1)) && !s.broken(), "почти до конца — ещё цел");
+    check(items::wearStack(s) && s.broken(), "последний удар ломает");
+    check(!items::wearStack(s), "сломанное второй раз не «ломается»");
+
+    // Поношенное не складывается с новым.
+    items::ItemStack a, b;
+    a.itemId = b.itemId = items::ITEM_IRON_SWORD; a.count = b.count = 1; a.wear = 5;
+    check(!a.canStackWith(b), "поношенное с новым не складывается");
+
+    // Экипировка возит износ и не надевает сломанное.
+    {
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+        auto* inv = pl.inventory();
+        items::ItemStack sw;
+        sw.itemId = items::ITEM_IRON_SWORD; sw.count = 1; sw.wear = 40;
+        inv->putStack(items::INV_HOTBAR_OFFSET, sw);
+        check(items::useItemFromSlot(reg, pl.entity(), items::INV_HOTBAR_OFFSET) ==
+                  items::UseResult::Equipped, "меч надет");
+        const auto* eq = reg.get<combat::EquippedWeapon>(pl.entity());
+        check(eq && eq->wear == 40, "и износ приехал с ним в руку");
+        items::ItemStack dg;
+        dg.itemId = items::ITEM_IRON_DAGGER; dg.count = 1;
+        inv->putStack(items::INV_HOTBAR_OFFSET + 1, dg);
+        items::useItemFromSlot(reg, pl.entity(), items::INV_HOTBAR_OFFSET + 1);
+        const i32 back = inv->findItem(items::ITEM_IRON_SWORD);
+        check(back >= 0 && inv->at((u32)back).wear == 40, "снятый меч вернулся с тем же износом");
+        inv->at((u32)back).wear = inv->at((u32)back).def().maxDurability;
+        check(items::useItemFromSlot(reg, pl.entity(), (u32)back) == items::UseResult::Broken,
+              "сломанный меч не надевается");
+
+        // Починка: у наковальни, слитками, дешевле нового.
+        crafting::CraftContext ctx{};
+        ctx.inventory = inv;
+        ctx.hand = reg.get<combat::EquippedWeapon>(pl.entity());
+        const u16 cost = crafting::repairCost(items::ITEM_IRON_SWORD,
+                                              inv->at((u32)back).wear);
+        u16 recipeCost = 0;
+        for (const auto* r : crafting::recipes().findByOutput(items::ITEM_IRON_SWORD))
+            for (const auto& in : r->inputs)
+                if (in.itemId == items::ITEM_IRON_INGOT) recipeCost = in.count;
+        check(cost > 0 && cost < recipeCost, "полная починка дешевле нового меча");
+        check(crafting::repair(ctx, back) == crafting::CraftStatus::MissingStation,
+              "без наковальни не чинится");
+        ctx.nearbyStation = crafting::StationType::Anvil;
+        check(crafting::repair(ctx, back) == crafting::CraftStatus::MissingIngredients,
+              "без слитков — тоже");
+        inv->addItem(items::ITEM_IRON_INGOT, 5);
+        std::vector<crafting::RepairOption> opts;
+        crafting::gatherRepairs(ctx, opts);
+        check(!opts.empty() && opts[0].status == crafting::CraftStatus::Ok,
+              "в списке починки меч есть, и чинить можно");
+        check(crafting::repair(ctx, back) == crafting::CraftStatus::Ok &&
+              inv->at((u32)back).wear == 0, "у наковальни со слитками — починен");
+        check(inv->countOf(items::ITEM_IRON_INGOT) == 5u - cost, "слитков ушло ровно по цене");
+
+        // Оружие в руке чинится тоже.
+        ctx.hand->wear = 30;
+        check(crafting::repair(ctx, crafting::REPAIR_HAND) == crafting::CraftStatus::Ok &&
+              ctx.hand->wear == 0, "и кинжал прямо в руке");
+
+        // Кремнёвое — в поле, кремнём.
+        items::ItemStack fh;
+        fh.itemId = items::ITEM_FLINT_HATCHET; fh.count = 1; fh.wear = 50;
+        inv->putStack(items::INV_HOTBAR_OFFSET + 5, fh);
+        inv->addItem(items::ITEM_FLINT, 1);
+        ctx.nearbyStation = crafting::StationType::None;
+        check(crafting::repair(ctx, items::INV_HOTBAR_OFFSET + 5) == crafting::CraftStatus::Ok,
+              "кремнёвый топорик чинится в поле кремнём");
+
+        // Сохранение: износ переживает запись и чтение.
+        inv->at(items::INV_HOTBAR_OFFSET + 5).wear = 17;
+        ctx.hand->wear = 9;
+        save::ByteWriter w;
+        save::serializeInventory(w, reg, pl.entity());
+        inv->at(items::INV_HOTBAR_OFFSET + 5).wear = 0;
+        ctx.hand->wear = 0;
+        save::ByteReader r(w.data());
+        check(save::deserializeInventory(r, reg, pl.entity()), "сумка прочиталась");
+        check(pl.inventory()->at(items::INV_HOTBAR_OFFSET + 5).wear == 17,
+              "износ вещи в сумке сохранился");
+        check(reg.get<combat::EquippedWeapon>(pl.entity())->wear == 9,
+              "и износ оружия в руке");
+    }
+
+    // Ремесло с инструментом: доски тешут топором, и он тупится.
+    {
+        items::Inventory inv;
+        crafting::CraftContext ctx{};
+        ctx.inventory = &inv;
+        const crafting::Recipe* planks = nullptr;
+        for (const auto* r : crafting::recipes().findByOutput(items::ITEM_PLANK)) planks = r;
+        check(planks && planks->tool == world::Tool::Axe, "доски требуют топора");
+        if (planks) {
+            inv.addItem(items::ITEM_WOOD, 2);
+            check(crafting::canCraft(ctx, *planks) == crafting::CraftStatus::MissingTool,
+                  "без топора — «нужен инструмент»");
+            inv.addItem(items::ITEM_FLINT_HATCHET, 1);
+            check(crafting::craft(ctx, *planks) == crafting::CraftStatus::Ok,
+                  "с кремнёвым топориком — тешутся");
+            const i32 h = inv.findItem(items::ITEM_FLINT_HATCHET);
+            check(h >= 0 && inv.at((u32)h).wear == 1, "и топорик затупился на единицу");
+        }
+    }
+
+    // Трофей поношен.
+    {
+        bool worn = false;
+        for (int i = 0; i < 400 && !worn; ++i) {
+            std::vector<items::ItemStack> out;
+            items::loot().get(mobs::MOB_GOBLIN).roll(out, 20.f);
+            for (const auto& st : out)
+                if (st.itemId == items::ITEM_IRON_DAGGER)
+                    worn = st.wear > 0 && !st.broken();
+        }
+        check(worn, "кинжал с гоблина — поношенный, но целый");
+    }
+}
+
+// ------------------------------------------------------------
+// Подбор: подлетает сам, пишется строкой.
+// ------------------------------------------------------------
+void testPickupReadability() {
+    group("подбор: лежащее рядом подлетает, выброшенное — нет");
+
+    items::items();
+    jobs::gJobs.start(2);
+    {
+        world::ChunkManager mgr(0x9ACCULL, 2);
+        bool ready = false;
+        for (int i = 0; i < 500 && !ready; ++i) {
+            mgr.update({ 8.f, 70.f, 8.f });
+            ready = mgr.isReadyAt(8, 8);
+            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        check(ready, "чанк сгенерирован");
+        if (ready) {
+            ecs::Registry reg;
+            player::Player pl;
+            const i32 surf = mgr.generator().surfaceHeight(8, 8);
+            const glm::vec3 feet{ 8.5f, (f32)surf + 1.f, 8.5f };
+            pl.init(reg, feet);
+
+            items::ItemStack st;
+            st.itemId = items::ITEM_FLINT; st.count = 2;
+            const ecs::Entity e = items::spawnPickup(reg, feet + glm::vec3(2.0f, 0.3f, 0.f), st);
+            if (auto* p = reg.get<items::ItemPickup>(e)) { p->onGround = true; p->pickDelay = 0.f; }
+
+            items::ItemStack dr;
+            dr.itemId = items::ITEM_STICK; dr.count = 1;
+            const ecs::Entity d = items::spawnPickup(reg, feet + glm::vec3(-2.0f, 0.3f, 0.f), dr);
+            if (auto* p = reg.get<items::ItemPickup>(d)) {
+                p->onGround = true; p->pickDelay = 0.f; p->magnet = false;
+            }
+
+            std::vector<items::PickedUp> picked;
+            for (int i = 0; i < 90; ++i)
+                items::updatePickups(mgr, reg, pl.entity(), feet, 1.f / 60.f, &picked);
+            check(pl.inventory()->countOf(items::ITEM_FLINT) == 2,
+                  "кремень в двух блоках подлетел и лёг в сумку");
+            check(picked.size() == 1 && picked[0].itemId == items::ITEM_FLINT &&
+                  picked[0].count == 2, "и подобранное названо для строки на экране");
+            check(pl.inventory()->countOf(items::ITEM_STICK) == 0 && reg.alive(d),
+                  "а выброшенная палка лежит, где лежала");
+
+            ui::UiSystem sys;
+            sys.notePickup(items::ITEM_WOOD, 3);
+            sys.notePickup(items::ITEM_LEAVES, 1);
+            sys.notePickup(items::ITEM_WOOD, 2);
+            check(sys.pickupFeed().size() == 2 && sys.pickupFeed()[0].itemId == items::ITEM_WOOD &&
+                  sys.pickupFeed()[0].count == 5, "одинаковое подряд — одной строкой, свежее сверху");
+            sys.tickUi(ui::UiSystem::PICKUP_LINE_S + 0.1f);
+            check(sys.pickupFeed().empty(), "и строка гаснет");
+        }
+    }
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Рамка блока под прицелом.
+//
+// Рамки не было: конвейер собирает треугольники, а в буфере лежали
+// концы рёбер для отрезков — выходили три чёрных клина поперёк
+// граней. А от третьего лица луч шёл из глаз, на полметра выше
+// точки, через которую смотрит камера: рамка вставала не на тот
+// блок, что в центре экрана.
+// ------------------------------------------------------------
+void testBlockOutline() {
+    group("рамка блока: геометрия, цель по лучу камеры, цвета удара");
+
+    std::vector<render::OutlineVertex> v;
+    render::buildOutlineMesh(v);
+    check(v.size() == 36u * 25u, "затемнение и двадцать четыре бруска рёбер");
+    check(v.size() % 3 == 0, "треугольниками, а не отрезками");
+
+    // Положение вершины при выделении 1x1x1 в начале координат.
+    auto P = [&](const render::OutlineVertex& x, glm::vec3 size) {
+        return x.corner * size + x.offset;
+    };
+    // Каждая грань смотрит наружу от середины своего бруска.
+    bool outward = true;
+    for (usize box = 0; box < v.size() / 36; ++box) {
+        glm::vec3 c(0.f);
+        for (usize i = 0; i < 36; ++i) c += P(v[box * 36 + i], glm::vec3(1.f));
+        c /= 36.f;
+        for (usize t = 0; t < 36; t += 3) {
+            const glm::vec3 a = P(v[box * 36 + t], glm::vec3(1.f));
+            const glm::vec3 b = P(v[box * 36 + t + 1], glm::vec3(1.f));
+            const glm::vec3 d = P(v[box * 36 + t + 2], glm::vec3(1.f));
+            const glm::vec3 n = glm::cross(b - a, d - a);
+            outward &= glm::dot(n, (a + b + d) / 3.f - c) > 0.f;
+        }
+    }
+    check(outward, "все грани намотаны наружу — задние отсекаются");
+
+    // Бруски одного слоя не перекрываются: угол не смешивается дважды.
+    auto aabb = [&](usize box, glm::vec3 size, glm::vec3& lo, glm::vec3& hi) {
+        lo = glm::vec3(1e9f); hi = glm::vec3(-1e9f);
+        for (usize i = 0; i < 36; ++i) {
+            const glm::vec3 p = P(v[box * 36 + i], size);
+            lo = glm::min(lo, p); hi = glm::max(hi, p);
+        }
+    };
+    bool apart = true;
+    const glm::vec3 tall{ 1.f, 5.f, 1.f };
+    for (usize layer = 0; layer < 2; ++layer)
+        for (usize i = 0; i < 12; ++i)
+            for (usize j = i + 1; j < 12; ++j) {
+                glm::vec3 al, ah, bl, bh;
+                aabb(1 + layer * 12 + i, tall, al, ah);
+                aabb(1 + layer * 12 + j, tall, bl, bh);
+                const glm::vec3 ov = glm::min(ah, bh) - glm::max(al, bl);
+                if (ov.x > 1e-5f && ov.y > 1e-5f && ov.z > 1e-5f) apart = false;
+            }
+    check(apart, "бруски рёбер не перекрываются — и у высокого ствола тоже");
+    {
+        glm::vec3 lo, hi;
+        aabb(1 + 12, tall, lo, hi);   // первое ребро сердцевины, вдоль X
+        const glm::vec3 ext = hi - lo;
+        check(std::fabs(std::min(ext.y, ext.z) - render::OUTLINE_CORE_W) < 1e-4f,
+              "толщина ребра не растягивается вместе с выделением");
+    }
+
+    // Цвета.
+    render::OutlineTarget t;
+    render::outlineStyle(t, 0.f, false, 0.f, 0.f);
+    const f32 idleLum = t.core.r + t.core.g + t.core.b;
+    check(t.core.a > 0.5f && idleLum < 0.5f && t.halo.r > 0.8f && t.shade.a == 0.f,
+          "спокойная рамка: тёмная сердцевина, светлый ореол, без затемнения");
+    render::outlineStyle(t, 0.2f, true, 0.f, 0.f);
+    const f32 lowShade = t.shade.a;
+    render::outlineStyle(t, 0.9f, true, 0.f, 0.f);
+    check(t.core.r > 0.7f && t.shade.a > lowShade, "удар красит рамку и темнит блок по мере набитого");
+    render::outlineStyle(t, 0.f, false, 1.f, 0.f);
+    check(t.core.r > 0.7f && t.core.g < 0.4f, "отказ — красным");
+
+    // Луч цели совпадает с лучом камеры в обоих видах.
+    {
+        world::ChunkManager wd(0x0A1Bull, 1);
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.5f, 300.f, 0.5f));   // над миром: камере ничто не мешает
+        for (const auto mode : { player::CameraMode::ThirdPerson,
+                                 player::CameraMode::FirstPerson }) {
+            pl.cameraMode = mode;
+            render::Camera cam;
+            cam.setTargetPosition(pl.controller.state().position);
+            cam.setFirstPerson(mode == player::CameraMode::FirstPerson);
+            cam.setFirstPersonEye(pl.firstPersonEye);
+            cam.setThirdPersonDistance(pl.thirdPersonDistance);
+            cam.setThirdPersonHeight(pl.thirdPersonHeight);
+            cam.setYawPitch(0.7f, -0.4f);
+            const glm::vec3 fwd = cam.forward();
+            cam.followTarget(wd, fwd);
+            const glm::vec3 o = pl.aimOrigin();
+            const glm::vec3 d = o - cam.position();
+            const f32 off = glm::length(d - fwd * glm::dot(d, fwd));
+            char m[160];
+            std::snprintf(m, sizeof(m), "%s: точка прицела на луче камеры (%.4f)",
+                          mode == player::CameraMode::FirstPerson ? "от первого лица"
+                                                                  : "от третьего лица",
+                          (double)off);
+            check(off < 1e-3f, m);
+        }
+    }
+
+    // Факел — сквозной, но выбирается.
+    check(physics::pickable(world::TORCH) && !physics::pickable(world::WATER) &&
+          !physics::pickable(world::AIR), "факел выбирается прицелом, вода и воздух — нет");
+}
+
 int main() {
     std::printf("hostcheck: проверки логики\n");
     testNoise();
@@ -32551,6 +33297,13 @@ int main() {
     testVillageHousesAreBuildings();
     testVillagesDifferFromEachOther();
     testBlockEconomy();
+    testStartFromNothing();
+    testHarvestRules();
+    testResourcesReachable();
+    testMiningTakesTime();
+    testDurabilityAndRepair();
+    testPickupReadability();
+    testBlockOutline();
     testTorchesLightTheDark();
     testGuardsDefendTheVillage();
     testCreaturesWalkClimbAndDrop();

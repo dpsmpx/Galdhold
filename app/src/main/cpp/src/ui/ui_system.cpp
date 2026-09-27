@@ -23,6 +23,7 @@
 #include "../items/item_def.h"
 #include "../items/item_use.h"
 #include "../items/item_pickup.h"
+#include "../items/tools.h"
 #include "../trade/trade.h"
 #include "../world/enchant_altar.h"
 #include "../world/world_spec.h"
@@ -31,6 +32,7 @@
 #include "../audio/audio_events.h"
 #include "../ecs/components.h"
 #include "../core/log.h"
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -184,11 +186,33 @@ void UiSystem::notify(const std::string& text, theme::NotifyPriority p) {
     if (notices_.size() > CAP) notices_.resize(CAP);
 }
 
+void UiSystem::notePickup(u16 itemId, u32 count) {
+    if (itemId == items::ITEM_NONE || count == 0) return;
+    // Тот же предмет, пока строка на экране, — в ту же строку: срубленное
+    // дерево не должно занимать три строки древесиной.
+    for (usize i = 0; i < pickups_.size(); ++i) {
+        PickupLine& l = pickups_[i];
+        if (l.itemId != itemId) continue;
+        l.count += count;
+        l.timeLeft = PICKUP_LINE_S;
+        // Пополненная строка — снова свежая: наверх.
+        std::rotate(pickups_.begin(), pickups_.begin() + (std::ptrdiff_t)i,
+                    pickups_.begin() + (std::ptrdiff_t)i + 1);
+        return;
+    }
+    pickups_.insert(pickups_.begin(), PickupLine{ itemId, count, PICKUP_LINE_S, 0.f });
+    if (pickups_.size() > PICKUP_LINES_MAX) pickups_.resize(PICKUP_LINES_MAX);
+}
+
 void UiSystem::tickUi(f32 dt) {
     for (auto& n : notices_) { n.timeLeft -= dt; n.age += dt; }
     notices_.erase(std::remove_if(notices_.begin(), notices_.end(),
                                   [](const Notice& n) { return n.timeLeft <= 0.f; }),
                    notices_.end());
+    for (auto& l : pickups_) { l.timeLeft -= dt; l.age += dt; }
+    pickups_.erase(std::remove_if(pickups_.begin(), pickups_.end(),
+                                  [](const PickupLine& l) { return l.timeLeft <= 0.f; }),
+                   pickups_.end());
 
     craftScroll.tick(dt);
     enchantScroll.tick(dt);
@@ -358,9 +382,11 @@ void UiSystem::drawItemIcon(items::ItemStack& stack, float x, float y,
                     common ? theme::Stroke : rgba(rr, gg, bb, 255));
 
     // Значок — модель предмета, отрисованная на прозрачном фоне
-    // (см. ui::buildUiAtlas).
+    // (см. ui::buildUiAtlas). Сломанное — притушено: им не работают.
     const float pad = size * 0.06f;
-    if (!ui_.itemIcon(stack.itemId, x + pad, y + pad, size - pad * 2.f, COL_WHITE)) {
+    const bool broken = stack.broken();
+    if (!ui_.itemIcon(stack.itemId, x + pad, y + pad, size - pad * 2.f,
+                      broken ? rgba(120, 110, 110, 255) : COL_WHITE)) {
         const float in = size * 0.18f;
         ui_.rect(x + in, y + in, size - in * 2.f, size - in * 2.f,
                  rgba(rr, gg, bb, 255));
@@ -380,6 +406,24 @@ void UiSystem::drawItemIcon(items::ItemStack& stack, float x, float y,
     if (stack.enchant.id != combat::EnchantmentId::None) {
         const float m = layout_.dp(6.f), in = layout_.dp(theme::SPACE_XS_DP);
         ui_.rect(x + in, y + in, m, m, theme::Xp);
+    }
+
+    // Износ — полоской у нижнего края, как привыкли: целое без неё,
+    // поношенное зеленеет, желтеет и краснеет. Сломанное — ещё и
+    // красной рамкой: цвет полосы на тёмной ячейке теряется.
+    if (stack.wears() && stack.wear > 0) {
+        const f32 in = layout_.dp(theme::SPACE_XS_DP);
+        const f32 bh = std::max(2.f, layout_.dp(3.f));
+        const f32 bw = size - in * 2.f;
+        const f32 by = y + size - in - bh;
+        const f32 frac = stack.durabilityFrac();
+        ui_.rect(x + in, by, bw, bh, withAlpha(theme::Ink, 230));
+        const UiColor col = frac > 0.5f ? theme::Success
+                          : (frac > 0.2f ? theme::Accent : theme::Danger);
+        if (frac > 0.f) ui_.rect(x + in, by, bw * frac, bh, col);
+        if (broken)
+            ui_.rectOutline(x, y, size, size,
+                            layout_.dp(theme::STROKE_SELECTED_DP), theme::Danger);
     }
 }
 
@@ -510,12 +554,8 @@ void UiSystem::drawHud(player::Player& player,
         drawDebugLine(0, buf, theme::TEXT_BODY, COL_YELLOW);
     }
 
-    if (player.cameraMode == player::CameraMode::FirstPerson) {
-        const float cx = screenW_ * 0.5f;
-        const float cy = screenH_ * 0.5f;
-        ui_.rect(cx - 10.f, cy - 1.f, 20.f, 2.f, COL_WHITE);
-        ui_.rect(cx - 1.f, cy - 10.f, 2.f, 20.f, COL_WHITE);
-    }
+    // Прицел — только на чистом HUD: под меню целиться не во что.
+    if (screen == Screen::Hud) drawCrosshair(player);
 
     drawHurtMarks(player);
     drawLostGoldMark(player);
@@ -533,6 +573,109 @@ void UiSystem::drawHud(player::Player& player,
         std::snprintf(dbg, sizeof(dbg), "POS %.1f %.1f %.1f",
                       st.position.x, st.position.y, st.position.z);
         drawDebugLine(1, dbg, theme::TEXT_LABEL, COL_WHITE);
+    }
+}
+
+// ============================================================
+// Прицел и удар по блоку
+// ============================================================
+//
+// Прицел был только от первого лица, а обводка блока от третьего
+// ставилась по лучу из глаз — не туда, куда смотрит экран. Теперь луч
+// один и тот же (Player::aimOrigin), и прицел есть в обоих видах:
+// от третьего лица он тоньше и прозрачнее — под ним фигура героя.
+//
+// Под прицелом — удар по блоку: полоса набитого и значок того, чем
+// бьют. Держать кнопку, не видя, сколько осталось, — стоять и ждать.
+void UiSystem::drawCrosshair(player::Player& player) {
+    const f32 cx = std::round(screenW_ * 0.5f);
+    const f32 cy = std::round(screenH_ * 0.5f);
+    const bool fp = player.cameraMode == player::CameraMode::FirstPerson;
+    const f32 arm = std::round(layout_.dp(fp ? 8.f : 6.f));
+    const f32 th  = std::max(2.f, std::round(layout_.dp(fp ? 1.5f : 1.25f)));
+    const u8  a   = fp ? 235 : 170;
+    // Тёмная подложка на пиксель шире: белый крест пропадал на снегу
+    // и на облачном небе.
+    const UiColor under = withAlpha(theme::Ink, (u8)(a / 2));
+    ui_.rect(cx - arm - 1.f, cy - th * 0.5f - 1.f, arm * 2.f + 2.f, th + 2.f, under);
+    ui_.rect(cx - th * 0.5f - 1.f, cy - arm - 1.f, th + 2.f, arm * 2.f + 2.f, under);
+    ui_.rect(cx - arm, cy - th * 0.5f, arm * 2.f, th, withAlpha(COL_WHITE, a));
+    ui_.rect(cx - th * 0.5f, cy - arm, th, arm * 2.f, withAlpha(COL_WHITE, a));
+
+    const player::Mining& m = player.mining;
+    if (m.progress <= 0.f || m.blockType == 0) return;
+
+    // Отпущенный блок помнит набитое (MINE_FORGET) — полоса при этом
+    // тускнеет, чтобы было видно: удар прерван, но не потерян.
+    const f32 k = m.active ? 1.f : 0.55f;
+    const f32 bw = std::round(layout_.dp(52.f));
+    const f32 bh = std::max(3.f, std::round(layout_.dp(5.f)));
+    const f32 bx = cx - bw * 0.5f;
+    const f32 by = cy + arm + layout_.dp(theme::SPACE_M_DP);
+    ui_.rect(bx - 1.f, by - 1.f, bw + 2.f, bh + 2.f, withAlpha(theme::Ink, (u8)(200 * k)));
+    ui_.rect(bx, by, bw * std::min(1.f, m.progress), bh,
+             withAlpha(theme::Accent, (u8)(255 * k)));
+
+    // Чем бьют: значок справа от полосы. Рукой — ничего: пустой значок
+    // читался бы как «инструмент не найден».
+    if (m.toolItem != items::ITEM_NONE) {
+        const f32 is = layout_.dp(22.f);
+        ui_.itemIcon(m.toolItem, bx + bw + layout_.dp(theme::SPACE_S_DP),
+                     by + bh * 0.5f - is * 0.5f, is, withAlpha(COL_WHITE, (u8)(255 * k)));
+    }
+}
+
+// Подобранное: над поясом строкой — значок и «+3 Камень» на каждый
+// вид, свежее слева. Не влезает — сперва мельчает шрифт, потом
+// пропадают имена: число и значок понятны и без них.
+void UiSystem::drawPickupFeed() {
+    const u32 shown = (u32)std::min<usize>(pickups_.size(), PICKUP_LINES_MAX);
+    if (shown == 0) return;
+    const Rect row = layout_.pickupRow();
+    const f32 pad = layout_.dp(theme::SPACE_XS_DP);
+    const f32 gap = layout_.dp(theme::SPACE_S_DP);
+    const f32 is  = row.h - pad * 2.f;
+
+    char text[PICKUP_LINES_MAX][96];
+    auto measure = [&](bool names, f32 scale) {
+        f32 w = 0.f;
+        for (u32 i = 0; i < shown; ++i) {
+            const PickupLine& l = pickups_[i];
+            if (names)
+                std::snprintf(text[i], sizeof(text[i]), "+%u %s", (unsigned)l.count,
+                              items::items().name(l.itemId));
+            else
+                std::snprintf(text[i], sizeof(text[i]), "+%u", (unsigned)l.count);
+            w += is + pad * 3.f + ui_.textWidth(text[i], scale) + (i ? gap : 0.f);
+        }
+        return w;
+    };
+    const f32 maxW = row.w;
+    f32 scale = theme::TEXT_LABEL;
+    bool names = true;
+    f32 total = measure(names, scale);
+    if (total > maxW) { scale = theme::TEXT_CAPTION; total = measure(names, scale); }
+    if (total > maxW) { names = false;               total = measure(names, scale); }
+
+    f32 x = row.x + (row.w - total) * 0.5f;
+    for (u32 i = 0; i < shown; ++i) {
+        const PickupLine& l = pickups_[i];
+        f32 k = 1.f;
+        if (l.age < theme::ANIM_TOAST_IN_S)            k = l.age / theme::ANIM_TOAST_IN_S;
+        else if (l.timeLeft < theme::ANIM_TOAST_OUT_S) k = l.timeLeft / theme::ANIM_TOAST_OUT_S;
+        k = std::clamp(k, 0.f, 1.f);
+        const u8 a = (u8)(255.f * k);
+        const f32 tw = ui_.textWidth(text[i], scale);
+        const f32 cw = is + pad * 3.f + tw;
+        // Вход — снизу вверх, из пояса: предмет «ложится» туда.
+        const f32 rise = (1.f - k) * layout_.dp(8.f);
+        // Подложка — прозрачностью HUD из настроек, как у всех плашек.
+        ui_.rect(x, row.y + rise, cw, row.h, hudTint(withAlpha(theme::Panel, (u8)(a * 0.88f))));
+        ui_.itemIcon(l.itemId, x + pad, row.y + rise + pad, is, withAlpha(COL_WHITE, a));
+        ui_.text(text[i], x + is + pad * 2.f,
+                 row.y + rise + (row.h - ui_.textHeight(scale)) * 0.5f,
+                 scale, withAlpha(theme::TextPrimary, a));
+        x += cw + gap;
     }
 }
 
@@ -1015,6 +1158,11 @@ void UiSystem::drawHotbar(player::Player& player) {
                  theme::TEXT_CAPTION, theme::TextSecondary);
     }
 
+    // Пока идёт подбор — над поясом подобранное, подпись подождёт.
+    if (!pickups_.empty() && !layout_.hudCompact()) {
+        drawPickupFeed();
+        return;
+    }
     const Rect hb = layout_.hotbar();
     if (const char* caption = hotbarCaption(inv, player.equipped)) {
         const f32 tw = ui_.textWidth(caption, theme::TEXT_LABEL);
@@ -1038,6 +1186,9 @@ const char* hotbarCaption(const items::Inventory* inv,
         if (!st.empty() && items::items().get(st.itemId).name)
             return items::items().name(st.itemId);
     }
+    // Пустая рука подписи не заслуживает: «Кулаки» над пустым поясом
+    // висели бы всё начало игры и не говорили бы ничего.
+    if (hand.weaponId == combat::WEAPON_NONE) return nullptr;
     const auto& wdef = combat::weapons().get(hand.weaponId);
     return wdef.name ? cfg::tr(wdef.name) : nullptr;
 }
@@ -1730,6 +1881,20 @@ void UiSystem::drawItemDetails(player::Player& player) {
     std::snprintf(cnt, sizeof(cnt), "x%u", (unsigned)st.count);
     ui_.text(cnt, d.x + pad, y, theme::TEXT_LABEL, theme::TextPrimary);
     y += layout_.dp(theme::SPACE_M_DP) + ui_.textHeight(theme::TEXT_LABEL);
+
+    // Прочность — числом: полоса на значке говорит «сколько примерно»,
+    // а здесь решают, хватит ли кирки до конца пещеры.
+    if (st.wears()) {
+        char dur[64];
+        if (st.broken())
+            std::snprintf(dur, sizeof(dur), "%s", cfg::tr("Broken — repair it first"));
+        else
+            std::snprintf(dur, sizeof(dur), cfg::tr("Durability %u / %u"),
+                          (unsigned)st.durability(), (unsigned)def.maxDurability);
+        ui_.text(dur, d.x + pad, y, theme::TEXT_CAPTION,
+                 st.broken() ? theme::Danger : theme::TextSecondary);
+        y += layout_.dp(theme::SPACE_M_DP) + ui_.textHeight(theme::TEXT_CAPTION);
+    }
 
     if (st.enchant.id != combat::EnchantmentId::None) {
         if (const char* en = combat::enchantmentName(st.enchant.id))
@@ -4333,9 +4498,18 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
     ctx.playerLevel   = prog ? prog->level : 1;
     ctx.nearbyStation = nearbyStation;
     ctx.craftTierBonus = player.derived().craftTierBonus;
+    if (auto* reg = player.registryHandle())
+        ctx.hand = reg->get<combat::EquippedWeapon>(player.entity());
 
     std::vector<crafting::AvailableRecipe> available;
     crafting::gatherAvailable(ctx, available);
+
+    // Починка — в том же списке, первыми строками: поношенное видно
+    // сразу, как открыл ремесло, и отдельной вкладки искать не надо.
+    // Пустым списком починки не мешает: целое в нём не значится.
+    std::vector<crafting::RepairOption> repairs;
+    crafting::gatherRepairs(ctx, repairs);
+    const i32 nRep = (i32)repairs.size();
 
     // Список слева, подробности справа — та самая форма, ради
     // которой в раскладке есть paneLeft/paneRight/paneRow. Написаны
@@ -4351,7 +4525,7 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
     const f32 pad    = layout_.dp(theme::PANEL_PAD_DP);
 
     const i32 visible = (i32)layout_.paneRowsVisible();
-    const i32 total = (i32)available.size();
+    const i32 total = nRep + (i32)available.size();
 
     craftScroll.setContentHeight((f32)total * (rowH + rowGap),
                                  (f32)visible * (rowH + rowGap));
@@ -4363,19 +4537,12 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
 
     i32 start = (i32)(craftScroll.offset / (rowH + rowGap));
 
-    for (i32 i = 0; i < visible && (start + i) < total; ++i) {
-        i32 idx = start + i;
-        auto& ar = available[idx];
-        const auto& r = *ar.recipe;
-
-        Rect rr = layout_.paneRow((u32)i);
-        rr.y -= (craftScroll.offset - (f32)start * (rowH + rowGap));
-        // Строка, не поместившаяся целиком, не рисуется: графической
-        // обрезки здесь нет.
-        if (rr.y + rr.h > listArea.y + listArea.h + 0.5f) break;
-
-        bool canNow = (ar.status == crafting::CraftStatus::Ok);
-        bool isSel  = (selectedRecipeIdx == idx);
+    // Строка списка: значок, название, строка стоимости и причина,
+    // если сейчас нельзя.
+    auto drawRow = [&](const Rect& rr, i32 idx, u16 icon, const char* name,
+                       const char* costLine, crafting::CraftStatus status) {
+        const bool canNow = (status == crafting::CraftStatus::Ok);
+        const bool isSel  = (selectedRecipeIdx == idx);
 
         int ri = ui_.pushInteractiveRect(rr, [this, idx]() {
             selectedRecipeIdx = idx;
@@ -4383,8 +4550,7 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
         const bool pressed = ui_.isInteractivePressed(ri);
 
         // Строка — плашкой темы, как любая кнопка: выбранная — рамкой
-        // акцента, недоступная — утоплена. Зелёные строки и рамки
-        // были единственными такими в интерфейсе.
+        // акцента, недоступная — утоплена.
         const UiColor bg = pressed ? theme::Accent
                          : canNow ? theme::PanelRaised
                          : withAlpha(theme::Panel, theme::ALPHA_DISABLED);
@@ -4396,37 +4562,100 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
                            : (canNow ? theme::TextPrimary : theme::TextDisabled);
         const UiColor sub  = pressed ? theme::Ink : theme::TextSecondary;
 
-        // Значок того, что получится, — слева во всю высоту строки.
+        // Значок того, что получится (или чинится), — слева во всю
+        // высоту строки.
         const f32 iconS = rr.h - layout_.dp(theme::SPACE_XS_DP) * 2.f;
-        ui_.itemIcon(r.output.itemId, rr.x + layout_.dp(theme::SPACE_XS_DP),
+        ui_.itemIcon(icon, rr.x + layout_.dp(theme::SPACE_XS_DP),
                      rr.y + layout_.dp(theme::SPACE_XS_DP), iconS, COL_WHITE);
         const f32 tx = rr.x + iconS + layout_.dp(theme::SPACE_M_DP);
         f32 ty = rr.y + layout_.dp(theme::SPACE_XS_DP);
-        ui_.text(items::items().name(r.output.itemId), tx, ty,
-                 theme::TEXT_LABEL, main);
+        ui_.text(name, tx, ty, theme::TEXT_LABEL, main);
         ty += ui_.textHeight(theme::TEXT_LABEL) + layout_.dp(theme::SPACE_XS_DP);
+        ui_.text(costLine, tx, ty, theme::TEXT_CAPTION, sub);
+        ty += ui_.textHeight(theme::TEXT_CAPTION)
+            + layout_.dp(theme::SPACE_XS_DP);
+        if (!canNow) {
+            ui_.text(crafting::statusString(status), tx, ty,
+                     theme::TEXT_CAPTION, pressed ? theme::Ink : theme::Danger);
+        }
+    };
 
+    for (i32 i = 0; i < visible && (start + i) < total; ++i) {
+        const i32 idx = start + i;
+
+        Rect rr = layout_.paneRow((u32)i);
+        rr.y -= (craftScroll.offset - (f32)start * (rowH + rowGap));
+        // Строка, не поместившаяся целиком, не рисуется: графической
+        // обрезки здесь нет.
+        if (rr.y + rr.h > listArea.y + listArea.h + 0.5f) break;
+
+        if (idx < nRep) {
+            const auto& o = repairs[(usize)idx];
+            char name[96], cost[128];
+            std::snprintf(name, sizeof(name), cfg::tr("Repair: %s"),
+                          items::items().name(o.itemId));
+            const u16 maxD = items::items().get(o.itemId).maxDurability;
+            const u32 pct = maxD ? (u32)(maxD - std::min(o.wear, maxD)) * 100u / maxD : 0u;
+            std::snprintf(cost, sizeof(cost), "%s x%u   %u%%",
+                          items::items().name(o.material), (unsigned)o.cost, (unsigned)pct);
+            drawRow(rr, idx, o.itemId, name, cost, o.status);
+            continue;
+        }
+
+        const auto& ar = available[(usize)(idx - nRep)];
+        const auto& r = *ar.recipe;
         char costLine[256] = {};
         for (usize k = 0; k < r.inputs.size(); ++k) {
             const auto& in = r.inputs[k];
             char piece[64];
-            std::snprintf(piece, sizeof(piece), "%sx%u ",
+            std::snprintf(piece, sizeof(piece), "%s x%u  ",
                           items::items().name(in.itemId),
                           (unsigned)in.count);
             std::strncat(costLine, piece,
                          sizeof(costLine) - std::strlen(costLine) - 1);
         }
-        ui_.text(costLine, tx, ty, theme::TEXT_CAPTION, sub);
-        ty += ui_.textHeight(theme::TEXT_CAPTION)
-            + layout_.dp(theme::SPACE_XS_DP);
-
-        if (!canNow) {
-            ui_.text(crafting::statusString(ar.status), tx, ty,
-                     theme::TEXT_CAPTION, pressed ? theme::Ink : theme::Danger);
-        }
+        // Сколько выйдет — рядом с названием: «Палка» из полена — это
+        // четыре палки, и узнавать это по сумке после крафта поздно.
+        char outName[96];
+        if (r.output.count > 1)
+            std::snprintf(outName, sizeof(outName), "%s x%u",
+                          items::items().name(r.output.itemId), (unsigned)r.output.count);
+        else
+            std::snprintf(outName, sizeof(outName), "%s", items::items().name(r.output.itemId));
+        drawRow(rr, idx, r.output.itemId, outName, costLine, ar.status);
     }
 
-    // Правая панель — подробности выбранного рецепта.
+    // Строка материала в правой панели: значок, имя, «есть / нужно».
+    const Rect act = layout_.primaryAction();
+    auto materialLine = [&](f32 px, f32& py, u16 itemId, u32 need) {
+        // Ниже кнопки действия материалы не пишем: она стоит на своём
+        // месте у низа панели, и список, доехав до неё, уходил бы под
+        // неё.
+        if (py + ui_.textHeight(theme::TEXT_LABEL) > act.y) return;
+        const u32 have = inv->countOf(itemId);
+        char line[128];
+        std::snprintf(line, sizeof(line), "%s  %u / %u",
+                      items::items().name(itemId), (unsigned)have, (unsigned)need);
+        const f32 smallS = ui_.textHeight(theme::TEXT_LABEL) * 1.4f;
+        ui_.itemIcon(itemId, px + layout_.dp(theme::SPACE_S_DP),
+                     py - (smallS - ui_.textHeight(theme::TEXT_LABEL)) * 0.5f,
+                     smallS, COL_WHITE);
+        ui_.text(line, px + layout_.dp(theme::SPACE_S_DP) * 2.f + smallS, py,
+                 theme::TEXT_LABEL, have >= need ? theme::TextPrimary : theme::Danger);
+        py += ui_.textHeight(theme::TEXT_LABEL) + layout_.dp(theme::SPACE_S_DP);
+    };
+    // Заголовок панели: значок в две высоты строки и название рядом.
+    auto paneTitle = [&](f32 px, f32& py, u16 itemId, const char* name) {
+        const f32 bigS = ui_.textHeight(theme::TEXT_TITLE) * 2.f;
+        ui_.itemIcon(itemId, px, py, bigS, COL_WHITE);
+        const f32 room = pane.x + pane.w - pad - (px + bigS + layout_.dp(theme::SPACE_S_DP));
+        const f32 ts = ui_.fitScale(name, room, theme::TEXT_TITLE);
+        ui_.text(name, px + bigS + layout_.dp(theme::SPACE_S_DP),
+                 py + (bigS - ui_.textHeight(ts)) * 0.5f, ts, theme::TextPrimary);
+        py += bigS + layout_.dp(theme::SPACE_M_DP);
+    };
+
+    // Правая панель — подробности выбранного.
     {
         ui_.rect(pane.x, pane.y, pane.w, pane.h, theme::Panel);
         ui_.rectOutline(pane.x, pane.y, pane.w, pane.h,
@@ -4435,55 +4664,95 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
         const f32 px = pane.x + pad;
         f32 py = pane.y + pad;
 
-        if (selectedRecipeIdx >= 0 && selectedRecipeIdx < total) {
-            auto& ar = available[selectedRecipeIdx];
+        if (selectedRecipeIdx >= 0 && selectedRecipeIdx < nRep) {
+            // ---- Починка ----
+            const auto& o = repairs[(usize)selectedRecipeIdx];
+            paneTitle(px, py, o.itemId, items::items().name(o.itemId));
+
+            const u16 maxD = items::items().get(o.itemId).maxDurability;
+            char dur[96];
+            std::snprintf(dur, sizeof(dur), cfg::tr("Durability %u / %u"),
+                          (unsigned)(maxD - std::min(o.wear, maxD)), (unsigned)maxD);
+            ui_.text(dur, px, py, theme::TEXT_CAPTION,
+                     o.wear >= maxD ? theme::Danger : theme::TextSecondary);
+            py += ui_.textHeight(theme::TEXT_CAPTION) + layout_.dp(theme::SPACE_S_DP);
+            if (o.slot == crafting::REPAIR_HAND) {
+                ui_.text(cfg::tr("In hand"), px, py, theme::TEXT_CAPTION, theme::TextSecondary);
+                py += ui_.textHeight(theme::TEXT_CAPTION) + layout_.dp(theme::SPACE_S_DP);
+            }
+            if (o.station != crafting::StationType::None) {
+                char where[96];
+                std::snprintf(where, sizeof(where), cfg::tr("At: %s"),
+                              crafting::stationName(o.station));
+                ui_.text(where, px, py, theme::TEXT_CAPTION,
+                         o.status == crafting::CraftStatus::MissingStation
+                             ? theme::Danger : theme::TextSecondary);
+                py += ui_.textHeight(theme::TEXT_CAPTION) + layout_.dp(theme::SPACE_S_DP);
+            }
+            py += layout_.dp(theme::SPACE_S_DP);
+            ui_.text(T(StrKey::Craft_Ingredients), px, py, theme::TEXT_LABEL,
+                     theme::TextSecondary);
+            py += ui_.textHeight(theme::TEXT_LABEL) + layout_.dp(theme::SPACE_M_DP);
+            materialLine(px, py, o.material, o.cost);
+
+            const i32 slot = o.slot;
+            if (o.status == crafting::CraftStatus::Ok) {
+                drawButton(act, cfg::tr("Repair"), ButtonTone::Primary, true,
+                           [this, slot]() {
+                               if (onRepair) onRepair(slot);
+                               selectedRecipeIdx = -1;
+                           });
+            } else {
+                drawButton(act, crafting::statusString(o.status),
+                           ButtonTone::Primary, false, nullptr);
+            }
+        } else if (selectedRecipeIdx >= nRep && selectedRecipeIdx < total) {
+            auto& ar = available[(usize)(selectedRecipeIdx - nRep)];
             const auto& r = *ar.recipe;
 
-            // Значок результата — рядом с названием, в две его высоты.
-            const f32 bigS = ui_.textHeight(theme::TEXT_TITLE) * 2.f;
-            ui_.itemIcon(r.output.itemId, px, py, bigS, COL_WHITE);
-            ui_.text(items::items().name(r.output.itemId),
-                     px + bigS + layout_.dp(theme::SPACE_S_DP),
-                     py + (bigS - ui_.textHeight(theme::TEXT_TITLE)) * 0.5f,
-                     theme::TEXT_TITLE, theme::TextPrimary);
-            py += bigS + layout_.dp(theme::SPACE_M_DP);
+            char outName[96];
+            if (r.output.count > 1)
+                std::snprintf(outName, sizeof(outName), "%s x%u",
+                              items::items().name(r.output.itemId), (unsigned)r.output.count);
+            else
+                std::snprintf(outName, sizeof(outName), "%s",
+                              items::items().name(r.output.itemId));
+            paneTitle(px, py, r.output.itemId, outName);
 
             char lvlBuf[64];
             std::snprintf(lvlBuf, sizeof(lvlBuf), cfg::tr("Level %u"),
                           (unsigned)r.requiredLevel);
             ui_.text(lvlBuf, px, py, theme::TEXT_CAPTION, theme::TextSecondary);
-            py += ui_.textHeight(theme::TEXT_CAPTION)
-                + layout_.dp(theme::SPACE_L_DP);
+            py += ui_.textHeight(theme::TEXT_CAPTION) + layout_.dp(theme::SPACE_S_DP);
+
+            // Чем работают: инструмент не тратится, но без него никак.
+            if (r.tool != world::Tool::None) {
+                char toolBuf[128];
+                std::snprintf(toolBuf, sizeof(toolBuf), cfg::tr("Tool: %s or better"),
+                              items::items().name(items::simplestTool(r.tool, r.toolTier)));
+                ui_.text(toolBuf, px, py, theme::TEXT_CAPTION,
+                         ar.status == crafting::CraftStatus::MissingTool
+                             ? theme::Danger : theme::TextSecondary);
+                py += ui_.textHeight(theme::TEXT_CAPTION) + layout_.dp(theme::SPACE_S_DP);
+            }
+            // Что умеет инструмент — прямо в рецепте: делая кирку,
+            // хочется знать, возьмёт ли она руду.
+            const items::ItemDef& od = items::items().get(r.output.itemId);
+            if (od.maxDurability > 0) {
+                char dur[64];
+                std::snprintf(dur, sizeof(dur), cfg::tr("Durability: %u"),
+                              (unsigned)od.maxDurability);
+                ui_.text(dur, px, py, theme::TEXT_CAPTION, theme::TextSecondary);
+                py += ui_.textHeight(theme::TEXT_CAPTION) + layout_.dp(theme::SPACE_S_DP);
+            }
+            py += layout_.dp(theme::SPACE_S_DP);
 
             ui_.text(T(StrKey::Craft_Ingredients), px, py, theme::TEXT_LABEL,
                      theme::TextSecondary);
             py += ui_.textHeight(theme::TEXT_LABEL)
                 + layout_.dp(theme::SPACE_M_DP);
 
-            const Rect act = layout_.primaryAction();
-            for (const auto& in : r.inputs) {
-                // Ниже кнопки действия материалы не пишем: она
-                // стоит на своём месте у низа панели, и список,
-                // доехав до неё, уходил бы под неё.
-                if (py + ui_.textHeight(theme::TEXT_LABEL) > act.y) break;
-
-                u32 have = inv->countOf(in.itemId);
-                bool ok = have >= in.count;
-
-                char line[128];
-                std::snprintf(line, sizeof(line), "%s  %u / %u",
-                              items::items().name(in.itemId),
-                              (unsigned)have, (unsigned)in.count);
-                const f32 smallS = ui_.textHeight(theme::TEXT_LABEL) * 1.4f;
-                ui_.itemIcon(in.itemId, px + layout_.dp(theme::SPACE_S_DP),
-                             py - (smallS - ui_.textHeight(theme::TEXT_LABEL)) * 0.5f,
-                             smallS, COL_WHITE);
-                ui_.text(line, px + layout_.dp(theme::SPACE_S_DP) * 2.f + smallS, py,
-                         theme::TEXT_LABEL,
-                         ok ? theme::TextPrimary : theme::Danger);
-                py += ui_.textHeight(theme::TEXT_LABEL)
-                    + layout_.dp(theme::SPACE_S_DP);
-            }
+            for (const auto& in : r.inputs) materialLine(px, py, in.itemId, in.count);
 
             // Главное действие экрана — главной кнопкой; нельзя —
             // выключенной, с причиной вместо подписи.

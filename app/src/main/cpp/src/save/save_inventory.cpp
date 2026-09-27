@@ -31,6 +31,7 @@ void serializeInventory(ByteWriter& w, ecs::Registry& reg, ecs::Entity player) {
             w.writeU16(s.count);
             w.writeU8((u8)s.enchant.id);
             w.writeU8(s.enchant.level);
+            w.writeU16(s.wear);
         }
     } else w.writeU8(0);
 
@@ -46,6 +47,7 @@ void serializeInventory(ByteWriter& w, ecs::Registry& reg, ecs::Entity player) {
         w.writeU16(eq->weaponId);
         w.writeU8((u8)eq->enchant.id);
         w.writeU8(eq->enchant.level);
+        w.writeU16(eq->wear);
     } else w.writeU8(0);
 }
 
@@ -74,17 +76,19 @@ bool deserializeInventory(ByteReader& r, ecs::Registry& reg, ecs::Entity player)
                     auto& s = inv->at(i);
                     if (!present) { s.clear(); continue; }
 
-                    u16 id = 0, cnt = 0;
+                    u16 id = 0, cnt = 0, wear = 0;
                     u8 enchId = 0, enchLvl = 0;
                     if (!r.u16v(id))    return false;
                     if (!r.u16v(cnt))   return false;
                     if (!r.u8v(enchId)) return false;
                     if (!r.u8v(enchLvl))return false;
+                    if (!r.u16v(wear))  return false;
 
                     s.itemId = id;
                     s.count  = cnt;
                     s.enchant.id    = (combat::EnchantmentId)enchId;
                     s.enchant.level = enchLvl;
+                    s.wear          = wear;
                 }
             }
         }
@@ -121,14 +125,16 @@ bool deserializeInventory(ByteReader& r, ecs::Registry& reg, ecs::Entity player)
                 eq = reg.get<combat::EquippedWeapon>(player);
             }
             if (eq) {
-                u16 wid = 0;
+                u16 wid = 0, wear = 0;
                 u8 enchId = 0, enchLvl = 0;
                 r.u16v(wid);
                 r.u8v(enchId);
                 r.u8v(enchLvl);
+                r.u16v(wear);
                 eq->weaponId = wid;
                 eq->enchant.id    = (combat::EnchantmentId)enchId;
                 eq->enchant.level = enchLvl;
+                eq->wear          = wear;
             }
         }
     }
@@ -160,6 +166,7 @@ void serializePickups(ByteWriter& w, ecs::Registry& reg) {
         w.writeF32(tf->position.z);
         w.writeU16(p->stack.itemId);
         w.writeU16(p->stack.count);
+        w.writeU16(p->stack.wear);
         w.writeF32(p->lifeRemaining);
         w.writeU64(p->currencyAmount);
         w.writeU8(p->waits ? 1 : 0);
@@ -171,6 +178,7 @@ bool deserializePickups(ByteReader& r, ecs::Registry& reg) {
         glm::vec3 position{0};
         u16 id = 0;
         u16 count = 0;
+        u16 wear = 0;
         f32 life = 300.f;
         u64 currencyAmount = 0;
         bool waits = false;
@@ -191,6 +199,7 @@ bool deserializePickups(ByteReader& r, ecs::Registry& reg) {
         if (!r.f32v(sp.position.z)) return false;
         if (!r.u16v(sp.id)) return false;
         if (!r.u16v(sp.count)) return false;
+        if (!r.u16v(sp.wear)) return false;
         if (!r.f32v(sp.life)) return false;
         if (!r.u64v(sp.currencyAmount)) return false;
         u8 waits = 0;
@@ -212,6 +221,7 @@ bool deserializePickups(ByteReader& r, ecs::Registry& reg) {
         items::ItemStack s;
         s.itemId = sp.id;
         s.count = sp.count;
+        s.wear = sp.wear;
         ecs::Entity e = items::spawnPickup(reg, sp.position, s);
         if (auto* p = reg.get<items::ItemPickup>(e)) {
             p->lifeRemaining = sp.life;

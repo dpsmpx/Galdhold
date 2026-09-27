@@ -183,7 +183,9 @@ private:
     world::ChunkManager*  currentWorld_ = nullptr;
     f32                   currentFps_ = 0.f;
     f32                   timeSec_ = 0.f;
-    physics::RayHit       lastHit_{};
+    /// Рамка этого кадра: что выделено (у ствола — весь столб) и
+    /// какими цветами — по удару по блоку.
+    OutlineTarget         outline_{};
     FrameStats            stats_{};
     PassSweep             passSweep_{};
 

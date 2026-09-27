@@ -110,8 +110,9 @@ ecs::Entity offerFirstSteps(ecs::Registry& reg,
         q.tmpl.targetRadius = 16;
         q.textSource = QuestTextSource::FirstStepVillage;
     } else {
-        // Людей рядом нет — тогда первое, что можно сделать голыми
-        // руками: набрать дерева. С него начинается всё остальное.
+        // Людей рядом нет — тогда первое дело: дерево. Голыми руками
+        // его не срубить, и задание говорит, с чего начать: палки с
+        // кроны, кремень из щебня, кремнёвый топорик.
         q.tmpl.type = QuestType::Collect;
         q.tmpl.targetBlockId = world::WOOD;
         q.tmpl.requiredCount = 4;

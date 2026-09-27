@@ -30,6 +30,7 @@ const char* useResultString(UseResult r) {
         case UseResult::Equipped:       return "Equipped";
         case UseResult::AlreadyEquipped:return "Already equipped";
         case UseResult::Failed:         return "Failed";
+        case UseResult::Broken:         return "Broken";
     }
     return "?";
 }
@@ -119,6 +120,8 @@ UseResult useItemFromSlot(ecs::Registry& reg,
 
     // ---- Оружие ----
     if (def.category == ItemCategory::Weapon) {
+        // Сломанным не дерутся — его сначала чинят.
+        if (s.broken()) return UseResult::Broken;
         auto* eq = reg.get<combat::EquippedWeapon>(playerEntity);
         if (!eq) {
             combat::EquippedWeapon newEq;
@@ -130,17 +133,21 @@ UseResult useItemFromSlot(ecs::Registry& reg,
         // Уже экипировано?
         if (eq->weaponId == def.payload.weaponId &&
             eq->enchant.id == s.enchant.id &&
-            eq->enchant.level == s.enchant.level)
+            eq->enchant.level == s.enchant.level &&
+            eq->wear == s.wear)
         {
             return UseResult::AlreadyEquipped;
         }
 
-        // Меняем: старое оружие возвращаем в инвентарь.
+        // Меняем: старое оружие возвращаем в инвентарь — вместе с его
+        // износом, иначе смена оружия чинила бы его даром.
         u16 oldWeaponId = eq->weaponId;
         combat::Enchantment oldEnch = eq->enchant;
+        const u16 oldWear = eq->wear;
 
         eq->weaponId = def.payload.weaponId;
         eq->enchant  = s.enchant;
+        eq->wear     = s.wear;
 
         // Слот становится пустым, старое оружие — в тот же слот.
         s.clear();
@@ -162,6 +169,7 @@ UseResult useItemFromSlot(ecs::Registry& reg,
                 back.itemId = oldItemId;
                 back.count  = 1;
                 back.enchant = oldEnch;
+                back.wear    = oldWear;
                 auto res = inv->putStack(slotIndex, back);
                 if (res.leftover > 0) {
                     // Куда-то в другое место
@@ -256,7 +264,9 @@ bool dropItemFromSlot(ecs::Registry& reg,
     else d = glm::normalize(d);
 
     glm::vec3 v = d * 4.5f + glm::vec3(0, 3.0f, 0);
-    spawnPickup(reg, worldPos + d * 0.5f, out, v);
+    const ecs::Entity e = spawnPickup(reg, worldPos + d * 0.5f, out, v);
+    // Выброшенное не тянется обратно к игроку: его выбросили нарочно.
+    if (auto* p = reg.get<ItemPickup>(e)) p->magnet = false;
     return true;
 }
 

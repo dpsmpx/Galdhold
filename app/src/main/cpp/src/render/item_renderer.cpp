@@ -19,16 +19,18 @@ namespace render {
 // Вершинный формат и геометрия куба — общие для всех рендеров
 // MobInstance, см. MOB_ATTRS в mob_renderer.h.
 
-ModelPose pickupPose(const items::ItemPickup& p, const glm::vec3& at, f32 modelHeight) {
+ModelPose pickupPose(const items::ItemPickup& p, const glm::vec3& at, f32 modelHeight,
+                     f32 timeSec) {
     // Поворот по месту: соседние предметы лежат вразнобой, а один и
-    // тот же — всегда одинаково, кадр за кадром.
+    // тот же — всегда одинаково.
     const f32 yaw = at.x * 1.7f + at.z * 2.3f;
     ModelPose pose;
     if (p.onGround) {
-        pose.rot = orient::yawQuat(yaw);
-        // На волосок над землёй: иначе нижняя грань спорит с верхом
-        // блока за один и тот же пиксель.
-        pose.pos = at + glm::vec3(0.f, 0.004f, 0.f);
+        // Парит и покачивается, фаза — по месту: горсть рядом не
+        // качается в такт, как на пружинках.
+        const f32 bob = std::sin(timeSec * 2.4f + yaw) * PICKUP_BOB;
+        pose.rot = orient::yawQuat(yaw + timeSec * 0.9f);
+        pose.pos = at + glm::vec3(0.f, PICKUP_HOVER + bob, 0.f);
         return pose;
     }
     // В полёте кувыркается — вокруг своей середины, а не вокруг
@@ -39,6 +41,42 @@ ModelPose pickupPose(const items::ItemPickup& p, const glm::vec3& at, f32 modelH
     const glm::vec3 mid{ 0.f, modelHeight * 0.5f, 0.f };
     pose.pos = at + mid - orient::qrot(pose.rot, mid);
     return pose;
+}
+
+void pickupGlints(ecs::Registry& reg, f32 timeSec, const glm::vec3& eye,
+                  std::vector<MobInstance>& out, f32 maxDist)
+{
+    auto& pool = reg.pool<items::ItemPickup>();
+    for (usize i = 0; i < pool.size(); ++i) {
+        const ecs::Entity e = pool.entityAt((u32)i);
+        const auto* p  = pool.get(e);
+        const auto* tf = reg.get<ecs::Transform>(e);
+        if (!p || !tf || p->stack.empty()) continue;
+        const glm::vec3 d = tf->position - eye;
+        if (glm::dot(d, d) > maxDist * maxDist) continue;
+        if (p->lifeRemaining < 5.f && std::sin(p->blinkTimer * 3.14159f) < 0.f) continue;
+
+        // Цвет — редкости; у обычного — тёплый белый: серая искра
+        // (цвет обычного в сумке) на свету не видна.
+        u32 c = items::rarityColor(items::items().rarity(p->stack.itemId));
+        if (items::items().rarity(p->stack.itemId) == items::ItemRarity::Common)
+            c = 0xFFF0B8FFu;
+        const f32 phase = tf->position.x * 1.3f + tf->position.z * 0.7f;
+        for (u32 k = 0; k < 2; ++k) {
+            const f32 a = timeSec * 1.6f + phase + (f32)k * 3.14159f;
+            // Мерцание: каждая искра то вспыхивает, то почти гаснет.
+            const f32 tw = 0.5f + 0.5f * std::sin(timeSec * 3.1f + phase * 2.f + (f32)k * 2.1f);
+            MobInstance inst{};
+            inst.pos = tf->position + glm::vec3(std::cos(a) * 0.24f,
+                                                0.30f + 0.08f * std::sin(a * 1.3f),
+                                                std::sin(a) * 0.24f);
+            inst.size = glm::vec3(0.035f + 0.025f * tw);
+            const u32 alpha = (u32)(90.f + 150.f * tw);
+            inst.colorGpu = packInstanceColor((c & 0xFFFFFF00u) | alpha);
+            inst.rot = orient::yawQuat(a);
+            out.push_back(inst);
+        }
+    }
 }
 
 u32 pickupCopies(u16 count) {
@@ -63,7 +101,7 @@ bool ItemRenderer::init(vk::Context& ctx, AAssetManager* mgr, VkDescriptorSetLay
     return true;
 }
 
-void ItemRenderer::rebuild(ecs::Registry& reg) {
+void ItemRenderer::rebuild(ecs::Registry& reg, f32 timeSec) {
     models_.begin();
 
     auto& pool = reg.pool<items::ItemPickup>();
@@ -81,7 +119,7 @@ void ItemRenderer::rebuild(ecs::Registry& reg) {
         // смешивания, так что мигание — это кадры, в которые его нет.
         if (p->lifeRemaining < 5.f && std::sin(p->blinkTimer * 3.14159f) < 0.f) continue;
 
-        const ModelPose pose = pickupPose(*p, tf->position, modelHeight_[id]);
+        const ModelPose pose = pickupPose(*p, tf->position, modelHeight_[id], timeSec);
         models_.add(id, pose.pos, pose.rot, 1.f, 0xFFFFFFFFu);
 
         // Стопка — горкой: ещё одна-две модели рядом, со своим

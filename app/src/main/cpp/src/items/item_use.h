@@ -20,6 +20,8 @@ enum class UseResult : u8 {
     Equipped,
     AlreadyEquipped,
     Failed,
+    /// Сломано: надеть можно только починенное.
+    Broken,
 };
 
 /// Сообщение о результате применения предмета — для строки статуса.

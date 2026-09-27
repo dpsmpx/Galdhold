@@ -73,9 +73,10 @@ void Player::init(ecs::Registry& reg, const glm::vec3& spawnPos) {
     cmb.height   = 1.8f;
     reg.add(entity_, cmb);
 
+    // Руки пустые: игра начинается с нуля. Первое оружие — кулак
+    // (combat::WEAPON_NONE бьёт по-настоящему), первое лезвие —
+    // кремень из щебня.
     combat::EquippedWeapon eq;
-    eq.weaponId = combat::WEAPON_IRON_SWORD;
-    eq.enchant.id = combat::EnchantmentId::None;
     reg.add(entity_, eq);
 
     reg.add(entity_, combat::WeaponState{});
@@ -118,8 +119,8 @@ void Player::init(ecs::Registry& reg, const glm::vec3& spawnPos) {
     items::Inventory inv{};
     reg.add(entity_, inv);
 
+    // Кошелёк пуст: первое золото — за добытое и проданное.
     items::Wallet wal{};
-    wal.gold = 100;
     reg.add(entity_, wal);
 
     equipped     = eq;
@@ -568,6 +569,15 @@ void Player::updateImpl(world::ChunkManager& world,
         combat::updateCombat(world, *reg_, hash, entity_,
                              attackOrigin, aimDir_, ci, dt, lastAction);
 
+        // Оружие тупится от работы: удар, пришедшийся в цель,
+        // выстрел, заклинание из посоха. Промах не тупит, а руна
+        // Древа — не вещь, её не износить.
+        const auto* eqNow = reg_->get<combat::EquippedWeapon>(entity_);
+        const u16 inHand = eqNow ? eqNow->weaponId : (u16)combat::WEAPON_NONE;
+        if (lastAction.didMeleeHit || lastAction.didShoot ||
+            (lastAction.didCastSpell && !combat::isTreeSpell(inHand)))
+            wearWeapon(1);
+
         auto* wsAfter = reg_->get<combat::WeaponState>(entity_);
         const auto phaseAfter = wsAfter ? wsAfter->phase
                                         : combat::WeaponState::Idle;
@@ -766,45 +776,181 @@ glm::vec3 Player::centerPosition() const {
            glm::vec3(0.f, controller.box.height * 0.5f, 0.f);
 }
 
-physics::RayHit Player::targetBlock(world::ChunkManager& world, f32 reach) const {
-    glm::vec3 origin = eyePosition();
-    return physics::raycastVoxels(world, origin, aimDir_, reach);
+glm::vec3 Player::aimOrigin() const {
+    const glm::vec3 feet = controller.state().position;
+    return cameraMode == CameraMode::FirstPerson
+         ? feet + glm::vec3(0.f, firstPersonEye, 0.f)
+         : feet + glm::vec3(0.f, thirdPersonHeight, 0.f);
 }
 
-bool Player::tryBreakBlock(world::ChunkManager& world) {
-    auto hit = targetBlock(world);
-    if (!hit.hit) return false;
-    if (hit.blockType == world::BEDROCK) return false;
+physics::RayHit Player::targetBlock(world::ChunkManager& world, f32 reach) const {
+    return physics::raycastVoxels(world, aimOrigin(), aimDir_, reach,
+                                  physics::RayMode::Pick);
+}
+
+MineEvents Player::mine(world::ChunkManager& world, bool pressed, bool held, f32 dt) {
+    MineEvents ev;
+    mining.idle += dt;
+    mineRefused = std::max(0.f, mineRefused - dt * 2.2f);
+
+    // Отпустили кнопку: удар прервался, набитое пока помнится.
+    const bool wasHeld = mining.holdTime > 0.f;
+    if (!held || dead || !reg_) {
+        if (wasHeld && mining.holdTime < MINE_TAP && mining.progress > 0.f)
+            ev.shortTap = true;
+        mining.active   = false;
+        mining.holdTime = 0.f;
+        if (mining.idle > MINE_FORGET) mining.progress = 0.f;
+        return ev;
+    }
+    mining.holdTime += dt;
+
+    const physics::RayHit hit = targetBlock(world);
+    if (!hit.hit) {
+        mining.active = false;
+        return ev;
+    }
+    ev.block     = hit.block;
+    ev.face      = hit.normal;
+    ev.blockType = hit.blockType;
+
+    // Другой блок — удар начинается заново: набитое по соседнему
+    // камню этому не засчитывается.
+    if (hit.block != mining.block || hit.blockType != mining.blockType ||
+        mining.idle > MINE_FORGET)
+    {
+        mining = Mining{};
+        mining.block     = hit.block;
+        mining.blockType = hit.blockType;
+        mining.holdTime  = dt;
+    }
+
+    auto* inv = reg_->get<items::Inventory>(entity_);
+    const auto* hand = reg_->get<combat::EquippedWeapon>(entity_);
+    const items::HarvestPlan plan = inv
+        ? items::planHarvest(*inv, hand, hit.blockType)
+        : items::HarvestPlan{};
+    if (!plan.possible) {
+        // Нечем. Говорим об этом один раз — на нажатии, а не каждый
+        // кадр удержания.
+        mining.active   = false;
+        mining.progress = 0.f;
+        if (pressed) {
+            ev.refused  = true;
+            ev.needTool = items::simplestToolFor(hit.blockType);
+            mineRefused = 1.f;
+        }
+        return ev;
+    }
+
+    mining.active   = true;
+    mining.idle     = 0.f;
+    mining.seconds  = plan.seconds;
+    mining.toolItem = plan.toolItem;
+    // Сменили инструмент посреди удара — набитая ДОЛЯ сохраняется,
+    // остаток идёт уже с новой скоростью.
+    mining.progress += dt / std::max(plan.seconds, 1e-3f);
+
+    mining.hitTimer -= dt;
+    if (mining.hitTimer <= 0.f) {
+        ev.hit = true;
+        mining.hitTimer = MINE_HIT_PERIOD;
+    }
+
+    if (mining.progress >= 1.f || plan.seconds <= MINE_INSTANT) {
+        harvest(world, hit, plan);
+        ev.broke = true;
+        ev.hit   = false;
+        const f32 hold = mining.holdTime;
+        mining = Mining{};
+        // Держат дальше — следующий блок начнёт считаться сам, без
+        // «короткого касания» в конце.
+        mining.holdTime = hold;
+    }
+    return ev;
+}
+
+void Player::harvest(world::ChunkManager& world, const physics::RayHit& hit,
+                     const items::HarvestPlan& plan)
+{
     // У дерева рубится весь ствол разом (ChunkManager::setVoxel), и
     // древесины выходит по блоку ствола.
     const u32 felled = world.setVoxel(hit.block.x, hit.block.y, hit.block.z, world::AIR);
 
-    // Блок уходил в никуда: воксель обращался в воздух, и на этом всё.
-    // Таблица «блок → предмет» была построена при старте и ни разу не
-    // спрошена — в игре, где мир состоит из блоков, добыча не давала
-    // ничего. Роняем предмет на землю, а не кладём прямо в сумку: так
-    // же поступают мобы, и полный инвентарь не съедает добытое молча.
-    const u16 itemId = items::items().blockToItem(hit.blockType);
-    if (itemId != items::ITEM_NONE && reg_) {
-        const glm::vec3 centre{ (f32)hit.block.x + 0.5f,
-                                (f32)hit.block.y + 0.5f,
-                                (f32)hit.block.z + 0.5f };
-        items::ItemStack drop;
-        drop.itemId = itemId;
-        drop.count  = (u16)std::max(1u, felled);
-        items::spawnPickup(*reg_, centre, drop, glm::vec3(0.f, 1.5f, 0.f));
-        // С кроны — листва: из неё крафтят, и дерево не должно давать
-        // меньше, чем давало, пока было из блоков.
-        if (hit.blockType == world::TRUNK) {
-            items::ItemStack leaves;
-            leaves.itemId = items::items().blockToItem(world::LEAVES);
-            leaves.count  = (u16)(1 + felled / 2);
-            if (leaves.itemId != items::ITEM_NONE)
-                items::spawnPickup(*reg_, centre + glm::vec3(0.f, 1.f, 0.f), leaves,
-                                   glm::vec3(0.4f, 1.8f, 0.2f));
-        }
+    // Добычу роняем на землю, а не кладём прямо в сумку: так же
+    // поступают мобы, и полный инвентарь не съедает добытое молча.
+    // Подбирается она сама — лежащее рядом подтягивается к игроку
+    // (items::updatePickups).
+    std::vector<items::ItemStack> drops;
+    items::harvestDrops(hit.blockType, felled, drops);
+    const glm::vec3 centre{ (f32)hit.block.x + 0.5f,
+                            (f32)hit.block.y + 0.5f,
+                            (f32)hit.block.z + 0.5f };
+    for (usize i = 0; i < drops.size(); ++i) {
+        // Каждая доля добычи — своим прыжком: горсть из трёх
+        // предметов, упавших в одну точку, читалась одним.
+        const f32 a = (f32)i * 2.39996f;
+        const f32 spread = i > 0 ? 0.9f : 0.f;
+        const glm::vec3 v{ std::cos(a) * spread, 2.2f, std::sin(a) * spread };
+        // Со срубленного дерева крона падает сверху, а не из пня.
+        const glm::vec3 at = centre + glm::vec3(0.f, i > 0 && felled > 1 ? 1.f : 0.f, 0.f);
+        items::spawnPickup(*reg_, at, drops[i], v);
     }
-    return true;
+
+    // Инструмент изнашивается блоком, который он взял. Рука — нет.
+    if (plan.toolItem == items::ITEM_NONE) return;
+    if (plan.place == items::ToolPlace::Slot)         wearSlot(plan.slot, 1);
+    else if (plan.place == items::ToolPlace::Wielded) wearWeapon(1);
+}
+
+void Player::noticeWear(u16 itemId, u32 was, u32 left, u32 maxD) {
+    if (maxD == 0) return;
+    if (left == 0 && was > 0) { brokenItem = itemId; return; }
+    // Десятая часть — предупреждение, один раз: на пересечении черты.
+    if (left * 10 <= maxD && was * 10 > maxD) wornItem = itemId;
+}
+
+void Player::wearSlot(u32 slot, u16 amount) {
+    if (!reg_) return;
+    auto* inv = reg_->get<items::Inventory>(entity_);
+    if (!inv || slot >= items::INV_TOTAL_SLOTS) return;
+    items::ItemStack& s = inv->at(slot);
+    if (!s.wears()) return;
+    const u32 was = s.durability();
+    items::wearStack(s, amount);
+    noticeWear(s.itemId, was, s.durability(), s.def().maxDurability);
+}
+
+void Player::wearWeapon(u16 amount) {
+    if (!reg_) return;
+    auto* eq = reg_->get<combat::EquippedWeapon>(entity_);
+    if (!eq || eq->weaponId == combat::WEAPON_NONE) return;
+    const u32 maxD = items::wieldedMaxDurability(*eq);
+    if (maxD == 0) return;
+    const u16 itemId = items::items().itemForWeapon(eq->weaponId);
+    const u32 was = eq->wear >= maxD ? 0u : maxD - eq->wear;
+    if (!items::wearWielded(*eq, amount)) {
+        noticeWear(itemId, was, maxD - eq->wear, maxD);
+        equipped = *eq;
+        return;
+    }
+    noticeWear(itemId, was, 0, maxD);
+
+    // Сломанным не дерутся: оружие уходит из руки в сумку — чинить,
+    // — а рука остаётся с кулаком. Иначе в руке был бы меч, который
+    // бьёт как кулак, и понять, почему, было бы не по чему.
+    items::ItemStack back;
+    back.itemId  = itemId;
+    back.count   = 1;
+    back.enchant = eq->enchant;
+    back.wear    = eq->wear;
+    *eq = combat::EquippedWeapon{};
+    equipped = *eq;
+    auto* inv = reg_->get<items::Inventory>(entity_);
+    const items::AddResult r = inv ? inv->addStack(back) : items::AddResult{ 0, 1 };
+    if (r.leftover > 0)
+        items::spawnPickup(*reg_, controller.state().position + glm::vec3(0.f, 0.8f, 0.f),
+                           back, glm::vec3(0.f, 2.f, 0.f));
 }
 
 bool Player::tryPlaceBlock(world::ChunkManager& world, u16 blockType) {

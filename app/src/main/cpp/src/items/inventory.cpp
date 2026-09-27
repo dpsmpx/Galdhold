@@ -54,6 +54,7 @@ AddResult Inventory::addStack(const ItemStack& in) {
         s.itemId = in.itemId;
         s.count  = put;
         s.enchant = in.enchant;
+        s.wear    = in.wear;
         remaining -= put;
         res.added += put;
     };
@@ -129,6 +130,7 @@ bool Inventory::splitStack(u32 slotIndex) {
     dst.itemId = s.itemId;
     dst.count  = half;
     dst.enchant = s.enchant;
+    dst.wear    = s.wear;
 
     s.count -= half;
     return true;
@@ -160,6 +162,7 @@ AddResult Inventory::putStack(u32 slotIndex, const ItemStack& in) {
         s.itemId = in.itemId;
         s.count  = put;
         s.enchant = in.enchant;
+        s.wear    = in.wear;
         res.added = put;
         res.leftover = in.count - put;
         return res;
@@ -198,7 +201,8 @@ bool Inventory::hasSpaceFor(u16 itemId, u16 amount) const {
     for (u32 i = 0; i < INV_TOTAL_SLOTS; ++i) {
         const auto& s = slots[i];
         if (s.empty()) { free += maxS; continue; }
-        if (s.itemId == itemId && s.enchant.id == combat::EnchantmentId::None) {
+        if (s.itemId == itemId && s.enchant.id == combat::EnchantmentId::None &&
+            s.wear == 0) {
             free += s.space();
         }
     }
@@ -268,8 +272,7 @@ void Inventory::sortMain() {
     ItemStack carry;
     for (const auto& s : stacks) {
         if (carry.empty()) { carry = s; continue; }
-        if (carry.itemId == s.itemId &&
-            carry.enchant.id == combat::EnchantmentId::None)
+        if (carry.itemId == s.itemId && carry.canStackWith(s))
         {
             u16 maxS = items().maxStack(carry.itemId);
             u16 need = maxS - carry.count;

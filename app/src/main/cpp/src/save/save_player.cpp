@@ -207,6 +207,7 @@ void serializePlayer(ByteWriter& w, ecs::Registry& reg, ecs::Entity player) {
         w.writeU16(eq->weaponId);
         w.writeU8((u8)eq->enchant.id);
         w.writeU8(eq->enchant.level);
+        w.writeU16(eq->wear);
     } else w.writeU8(0);
 
     if (auto* cmb = reg.get<combat::Combatant>(player)) {
@@ -425,6 +426,7 @@ bool deserializePlayer(ByteReader& r, ecs::Registry& reg, ecs::Entity player) {
                 u8 enchId = 0, enchLvl = 0;
                 r.u8v(enchId);
                 r.u8v(enchLvl);
+                r.u16v(eq->wear);
                 eq->enchant.id = (combat::EnchantmentId)enchId;
                 eq->enchant.level = enchLvl;
             }

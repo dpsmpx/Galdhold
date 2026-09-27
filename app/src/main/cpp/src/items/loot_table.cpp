@@ -40,6 +40,12 @@ void LootTable::roll(std::vector<ItemStack>& out, f32 chanceModifier) const {
         ItemStack s;
         s.itemId = e.itemId;
         s.count  = (u16)n;
+        // Трофей — не с витрины: клинок с гоблина ношен, и чинить его
+        // придётся. Новое оружие даёт наковальня, а не чужая рука.
+        if (s.wears()) {
+            const u16 maxD = s.def().maxDurability;
+            s.wear = (u16)((f32)maxD * frand(0.3f, 0.7f));
+        }
         out.push_back(s);
     }
 }

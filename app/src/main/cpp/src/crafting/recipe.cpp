@@ -41,32 +41,81 @@ RecipeRegistry::RecipeRegistry() {
         r.inputs = std::move(inputs);
         r.output.itemId = outItem;
         r.output.count  = outCount;
-        r.craftTime = 0.6f;
         recipes_.push_back(std::move(r));
+    };
+    // Чем работают над последним добавленным рецептом.
+    auto withTool = [&](world::Tool tool, u8 tier) {
+        recipes_.back().tool     = tool;
+        recipes_.back().toolTier = tier;
     };
 
     // ============ None (крафт на ходу) ============
     //
-    // Раздел был пуст, и StationType::None не значил ничего: весь
-    // крафт до единого рецепта требовал станции, а станции стоят
-    // только в деревнях. Игрок в поле не мог ни поджарить мясо, ни
-    // намотать бинт, ни сделать сюрикен из имевшегося слитка — хотя
-    // canCraft умел пропускать безстаночные рецепты с самого начала.
+    // Сюда идёт то, для чего довольно рук, костра и ножа из кремня:
+    // первые инструменты, еда, простые вещи. Плавка, оружие и зелья
+    // остаются за станками — иначе деревня перестанет быть нужна.
     //
-    // Сюда идёт то, для чего довольно рук и костра: еда и простые
-    // вещи. Плавка, оружие и зелья остаются за станками — иначе
-    // деревня перестанет быть нужна.
+    // Игра начинается с пустыми руками, и дорога от них к железу
+    // обязана быть пройдена без единой покупки:
+    //   листва → палки; щебень → кремень;
+    //   палки + кремень → кремнёвый топорик и кирка;
+    //   топорик → дерево; кирка → камень;
+    //   камень + палки → каменная кирка → железная руда;
+    //   руда → слитки у горна → железо.
 
-    // Мясо на костре. Первое, чего хочется в поле, и первое, чего
-    // было нельзя.
+    // ---- Дерево ----
+    // Палки колют из полена топором. С кроны они и так падают, но
+    // мастерской нужен ровный запас.
+    add("Sticks", StationType::None, 1, false,
+        { { ITEM_WOOD, 1 } },
+        ITEM_STICK, 4);
+    withTool(world::Tool::Axe, 1);
+
+    // Доски тешут топором: из полена — две.
+    add("Planks", StationType::None, 1, false,
+        { { ITEM_WOOD, 1 } },
+        ITEM_PLANK, 2);
+    withTool(world::Tool::Axe, 1);
+
+    // ---- Первые инструменты ----
+    // Кремень на палке, примотанный лыком из листвы.
+    add("Flint Hatchet", StationType::None, 1, false,
+        { { ITEM_FLINT, 1 }, { ITEM_STICK, 2 }, { ITEM_LEAVES, 1 } },
+        ITEM_FLINT_HATCHET, 1);
+    add("Flint Pickaxe", StationType::None, 1, false,
+        { { ITEM_FLINT, 2 }, { ITEM_STICK, 2 }, { ITEM_LEAVES, 1 } },
+        ITEM_FLINT_PICKAXE, 1);
+    // Лопату вытёсывают из доски.
+    add("Wooden Shovel", StationType::None, 1, false,
+        { { ITEM_PLANK, 1 }, { ITEM_STICK, 1 } },
+        ITEM_WOODEN_SHOVEL, 1);
+    withTool(world::Tool::Axe, 1);
+
+    // Каменные — из того, что добыто кремнёвой киркой.
+    add("Stone Pickaxe", StationType::None, 1, false,
+        { { ITEM_STONE, 3 }, { ITEM_STICK, 2 } },
+        ITEM_STONE_PICKAXE, 1);
+    add("Stone Axe", StationType::None, 1, false,
+        { { ITEM_STONE, 3 }, { ITEM_STICK, 2 } },
+        ITEM_STONE_AXE, 1);
+    add("Stone Shovel", StationType::None, 1, false,
+        { { ITEM_STONE, 1 }, { ITEM_STICK, 2 } },
+        ITEM_STONE_SHOVEL, 1);
+
+    // ---- Свет ----
+    // Лучина: полено колют топором на щепу — четыре факела. Без
+    // крафта на ходу факел бесполезен: темнота застаёт в пещере, а не
+    // в деревне.
+    add("Torches", StationType::None, 1, false,
+        { { ITEM_WOOD, 1 } },
+        ITEM_TORCH, 4);
+    withTool(world::Tool::Axe, 1);
+
+    // ---- Еда и простые вещи ----
+    // Мясо на костре. Полено — дрова.
     add("Cooked Meat", StationType::None, 1, false,
         { { ITEM_MEAT_RAW, 1 }, { ITEM_WOOD, 1 } },
         ITEM_MEAT_COOKED, 1);
-
-    // Лепёшка: мука тут условная, зато печётся на том же костре.
-    add("Bread", StationType::None, 1, false,
-        { { ITEM_WOOD, 1 }, { ITEM_LEAVES, 1 } },
-        ITEM_BREAD, 2);
 
     // Полосы ткани из кожи. Ткань нужна зельям, а выпадает она редко
     // и не оттуда, откуда кожа.
@@ -74,139 +123,126 @@ RecipeRegistry::RecipeRegistry() {
         { { ITEM_LEATHER, 1 } },
         ITEM_CLOTH, 2);
 
-    // Факелы — четвёркой из одного полена. Без крафта на ходу факел
-    // бесполезен: темнота застаёт в пещере, а не в деревне, и идти
-    // за светом обратно к верстаку значит идти сквозь ту же темноту.
-    add("Torches", StationType::None, 1, false,
-        { { ITEM_WOOD, 1 } },
-        ITEM_TORCH, 4);
-
-    // Сюрикены — четвёркой: поштучно их ковать столько же раз,
-    // сколько бросать, и крафт превратился бы в работу. Слиток ещё
-    // надо выплавить на верстаке, так что в поле их не наделать из
-    // ничего.
-    add("Shuriken", StationType::None, 1, false,
-        { { ITEM_IRON_INGOT, 1 } },
-        ITEM_SHURIKEN, 4);
-
-    // Батут: кожа на полотно, дерево на раму. Кидается под ноги и
-    // подбрасывает — им перепрыгивают монстра и разгоняются. Вещь
-    // расходная, и бегать за ней в деревню незачем.
+    // Батут: кожа на полотно, палки на раму. Кидается под ноги и
+    // подбрасывает — им перепрыгивают монстра и разгоняются.
     add("Trampoline", StationType::None, 1, false,
-        { { ITEM_LEATHER, 2 }, { ITEM_WOOD, 3 } },
+        { { ITEM_LEATHER, 2 }, { ITEM_STICK, 4 } },
         ITEM_TRAMPOLINE, 1);
 
-    // ============ Workbench ============
+    // Хлеба из дерева и листвы больше нет: зерна в мире нет, и
+    // «лепёшка из полена» была единственным рецептом без смысла.
+    // Хлеб продают торговцы.
 
-    // Iron Ingot from Iron Ore + Wood (топливо)
-    add("Smelt Iron Ingot", StationType::Workbench, 1, false,
+    // ============ Workbench ============
+    //
+    // Верстак — дерево и сборка: лук, арбалет.
+
+    // Лук — из цельного полена, тетива — жила из кожи. Первое
+    // оружие дальнего боя и первое, за чем идут к верстаку: уровня
+    // для него не нужно.
+    add("Hunting Bow", StationType::Workbench, 1, false,
+        { { ITEM_WOOD, 2 }, { ITEM_LEATHER, 2 } },
+        ITEM_HUNTING_BOW, 1);
+
+    // Арбалет: ложе из досок, дуга и замок — железо.
+    add("Heavy Crossbow", StationType::Workbench, 5, false,
+        { { ITEM_IRON_INGOT, 3 }, { ITEM_PLANK, 3 }, { ITEM_LEATHER, 2 } },
+        ITEM_HEAVY_CROSSBOW, 1);
+
+    // ============ Anvil ============
+    //
+    // Кузница: у наковальни стоит горн. Металл плавят и куют в одном
+    // месте — плавка на верстаке была столярной работой с огнём.
+
+    // Плавка: две руды на слиток, полено — топливо.
+    add("Smelt Iron Ingot", StationType::Anvil, 1, false,
         { { ITEM_IRON_ORE, 2 }, { ITEM_WOOD, 1 } },
         ITEM_IRON_INGOT, 1);
-
-    // Gold Ingot
-    add("Smelt Gold Ingot", StationType::Workbench, 3, false,
+    add("Smelt Gold Ingot", StationType::Anvil, 3, false,
         { { ITEM_GOLD_ORE, 2 }, { ITEM_WOOD, 1 } },
         ITEM_GOLD_INGOT, 1);
 
-    // Leather обработка — не нужно.
+    // Инструменты: железо на рабочую часть, палки на рукоять.
+    add("Iron Pickaxe", StationType::Anvil, 1, false,
+        { { ITEM_IRON_INGOT, 3 }, { ITEM_STICK, 2 } },
+        ITEM_IRON_PICKAXE, 1);
+    add("Iron Shovel", StationType::Anvil, 1, false,
+        { { ITEM_IRON_INGOT, 1 }, { ITEM_STICK, 2 } },
+        ITEM_IRON_SHOVEL, 1);
 
-    // Cloth из Wool? У нас нет wool — пропустим.
-
-    // ============ Anvil ============
-
-    // Iron Sword
+    // Оружие. Металла — сколько в клинке: у меча длинный, у кинжала
+    // короткий; у копья наконечник, а остальное — древко.
     add("Iron Sword", StationType::Anvil, 2, false,
-        { { ITEM_IRON_INGOT, 3 }, { ITEM_WOOD, 1 } },
+        { { ITEM_IRON_INGOT, 3 }, { ITEM_STICK, 1 } },
         ITEM_IRON_SWORD, 1);
-
-    // Iron Axe
     add("Iron Axe", StationType::Anvil, 2, false,
-        { { ITEM_IRON_INGOT, 4 }, { ITEM_WOOD, 2 } },
+        { { ITEM_IRON_INGOT, 3 }, { ITEM_STICK, 2 } },
         ITEM_IRON_AXE, 1);
-
-    // Iron Spear
     add("Iron Spear", StationType::Anvil, 3, false,
-        { { ITEM_IRON_INGOT, 4 }, { ITEM_WOOD, 3 } },
+        { { ITEM_IRON_INGOT, 2 }, { ITEM_STICK, 3 } },
         ITEM_IRON_SPEAR, 1);
-
-    // Iron Dagger
     add("Iron Dagger", StationType::Anvil, 2, false,
-        { { ITEM_IRON_INGOT, 2 }, { ITEM_WOOD, 1 } },
+        { { ITEM_IRON_INGOT, 1 }, { ITEM_STICK, 1 } },
         ITEM_IRON_DAGGER, 1);
 
-    // Throwing Knife x4
+    // Метательные ножи — четвёркой из слитка.
     add("Throwing Knives", StationType::Anvil, 2, false,
-        { { ITEM_IRON_INGOT, 1 }, { ITEM_WOOD, 1 } },
+        { { ITEM_IRON_INGOT, 1 }, { ITEM_STICK, 1 } },
         ITEM_THROWING_KNIFE, 4);
 
-    // Hunting Bow
-    add("Hunting Bow", StationType::Workbench, 2, false,
-        { { ITEM_WOOD, 4 }, { ITEM_LEATHER, 2 } },
-        ITEM_HUNTING_BOW, 1);
+    // Сюрикены — тоже четвёркой. Железо куют у наковальни, а не на
+    // коленке: слиток в поле не согнёшь.
+    add("Shuriken", StationType::Anvil, 1, false,
+        { { ITEM_IRON_INGOT, 1 } },
+        ITEM_SHURIKEN, 4);
 
-    // Heavy Crossbow
-    add("Heavy Crossbow", StationType::Anvil, 5, false,
-        { { ITEM_IRON_INGOT, 6 }, { ITEM_WOOD, 4 }, { ITEM_LEATHER, 2 } },
-        ITEM_HEAVY_CROSSBOW, 1);
-
-    // Fire Staff (требует Wis_CraftMaster)
+    // Посохи и браслет — золото и мастерство (Wis_CraftMaster).
     add("Fire Staff", StationType::Anvil, 6, true,
-        { { ITEM_GOLD_INGOT, 3 }, { ITEM_WOOD, 3 }, { ITEM_IRON_INGOT, 2 } },
+        { { ITEM_GOLD_INGOT, 3 }, { ITEM_WOOD, 2 }, { ITEM_IRON_INGOT, 1 } },
         ITEM_FIRE_STAFF, 1);
-
-    // Frost Wand
     add("Frost Wand", StationType::Anvil, 6, true,
-        { { ITEM_GOLD_INGOT, 3 }, { ITEM_ICE, 5 }, { ITEM_IRON_INGOT, 2 } },
+        { { ITEM_GOLD_INGOT, 3 }, { ITEM_ICE, 5 }, { ITEM_IRON_INGOT, 1 } },
         ITEM_FROST_WAND, 1);
-
-    // Arcane Bracelet
     add("Arcane Bracelet", StationType::Anvil, 8, true,
         { { ITEM_GOLD_INGOT, 5 }, { ITEM_ICE, 4 }, { ITEM_LEATHER, 3 } },
         ITEM_ARCANE_BRACELET, 1);
 
     // ============ Alchemy ============
+    //
+    // Зелья — из трав и того, что даёт тварь. Дерево в склянку не
+    // идёт: полено в зелье здоровья и маны было единственным
+    // «ингредиентом», которому там неоткуда взяться.
 
-    // Health Potion (small)
+    // Отвар: листва — травы, яблоко — сладость и сила.
     add("Health Potion", StationType::Alchemy, 1, false,
-        { { ITEM_MEAT_RAW, 2 }, { ITEM_WOOD, 1 } },
+        { { ITEM_APPLE, 1 }, { ITEM_LEAVES, 2 } },
         ITEM_POTION_HEALTH_SMALL, 1);
-
-    // Greater Health Potion
     add("Greater Health Potion", StationType::Alchemy, 4, false,
         { { ITEM_POTION_HEALTH_SMALL, 2 }, { ITEM_GOLD_ORE, 1 } },
         ITEM_POTION_HEALTH_LARGE, 1);
 
-    // Mana Potion
+    // Мана: травы и костяная мука.
     add("Mana Potion", StationType::Alchemy, 1, false,
-        { { ITEM_LEAVES, 3 }, { ITEM_WOOD, 1 } },
+        { { ITEM_LEAVES, 3 }, { ITEM_BONE, 1 } },
         ITEM_POTION_MANA_SMALL, 1);
-
-    // Greater Mana Potion
     add("Greater Mana Potion", StationType::Alchemy, 4, false,
         { { ITEM_POTION_MANA_SMALL, 2 }, { ITEM_GOLD_ORE, 1 } },
         ITEM_POTION_MANA_LARGE, 1);
 
-    // Stamina Potion
+    // Выносливость: крепкий мясной отвар с травами.
     add("Stamina Potion", StationType::Alchemy, 2, false,
         { { ITEM_MEAT_RAW, 1 }, { ITEM_LEAVES, 2 } },
         ITEM_POTION_STAMINA, 1);
 
-    // Elixir of Strength
     add("Elixir of Strength", StationType::Alchemy, 5, false,
         { { ITEM_IRON_INGOT, 1 }, { ITEM_MEAT_RAW, 3 }, { ITEM_BONE, 2 } },
         ITEM_ELIXIR_STRENGTH, 1);
-
-    // Elixir of Agility
     add("Elixir of Agility", StationType::Alchemy, 5, false,
         { { ITEM_LEATHER, 2 }, { ITEM_LEAVES, 3 }, { ITEM_BONE, 2 } },
         ITEM_ELIXIR_AGILITY, 1);
-
-    // Elixir of Intellect
     add("Elixir of Intellect", StationType::Alchemy, 5, false,
         { { ITEM_GOLD_INGOT, 1 }, { ITEM_LEAVES, 4 }, { ITEM_BONE, 2 } },
         ITEM_ELIXIR_INTELLECT, 1);
-
-    // Elixir of Endurance
     add("Elixir of Endurance", StationType::Alchemy, 5, false,
         { { ITEM_IRON_INGOT, 1 }, { ITEM_LEATHER, 2 }, { ITEM_BONE, 3 } },
         ITEM_ELIXIR_ENDURANCE, 1);

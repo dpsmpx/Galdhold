@@ -8,7 +8,9 @@
 #include "crafting_station.h"
 #include "../ecs/registry.h"
 #include "../core/log.h"
+#include "../items/tools.h"
 
+#include <algorithm>
 #include <vector>
 
 namespace crafting {
@@ -25,8 +27,31 @@ const char* statusString(CraftStatus s) {
         case CraftStatus::MissingSkill:      return config::tr("Requires Craft Master");
         case CraftStatus::InventoryFull:     return config::tr("Inventory full");
         case CraftStatus::OutputBlocked:     return config::tr("No space for output");
+        case CraftStatus::MissingTool:       return config::tr("Requires a tool");
     }
     return "?";
+}
+
+i32 findRecipeTool(const CraftContext& ctx, const Recipe& r) {
+    if (r.tool == world::Tool::None) return -1;
+    i32 best = -2;
+    u8  bestTier = 0xFF;
+    if (ctx.inventory) {
+        for (u32 i = 0; i < INV_TOTAL_SLOTS; ++i) {
+            const ItemStack& s = ctx.inventory->at(i);
+            if (s.empty() || s.broken()) continue;
+            const ItemDef& d = s.def();
+            if (d.toolKind != r.tool || d.toolTier < r.toolTier) continue;
+            if (d.toolTier < bestTier) { best = (i32)i; bestTier = d.toolTier; }
+        }
+    }
+    if (best == -2 && ctx.hand && ctx.hand->weaponId != 0 &&
+        !items::wieldedBroken(*ctx.hand))
+    {
+        const ItemDef& d = items::items().get(items::items().itemForWeapon(ctx.hand->weaponId));
+        if (d.toolKind == r.tool && d.toolTier >= r.toolTier) best = -1;
+    }
+    return best;
 }
 
 CraftStatus canCraft(const CraftContext& ctx, const Recipe& r) {
@@ -59,6 +84,11 @@ CraftStatus canCraft(const CraftContext& ctx, const Recipe& r) {
         }
     }
 
+    // Инструмент — после ингредиентов: без досок о топоре говорить
+    // рано, а «не хватает материалов» понятнее и чаще нужно.
+    if (r.tool != world::Tool::None && findRecipeTool(ctx, r) == -2)
+        return CraftStatus::MissingTool;
+
     // Место под output
     if (!ctx.inventory->hasSpaceFor(r.output.itemId, r.output.count)) {
         return CraftStatus::OutputBlocked;
@@ -87,6 +117,13 @@ CraftStatus craft(const CraftContext& ctx, const Recipe& r) {
             LOGE("Craft: не удалось списать %u x itemId=%u",
                  (unsigned)in.count, (unsigned)in.itemId);
         }
+    }
+
+    // ---- Инструмент тупится ----
+    if (r.tool != world::Tool::None) {
+        const i32 at = findRecipeTool(ctx, r);
+        if (at >= 0)                   items::wearStack(ctx.inventory->at((u32)at));
+        else if (at == -1 && ctx.hand) items::wearWielded(*ctx.hand);
     }
 
     // ---- Добавить output ----
@@ -122,6 +159,115 @@ void gatherAvailable(const CraftContext& ctx,
                       a.status != CraftStatus::MissingStation);
         out.push_back(a);
     }
+}
+
+// ============================================================
+// Починка
+// ============================================================
+
+RepairRule repairRuleFor(u16 itemId) {
+    // Таблица рядом с рецептами, а не в реестре предметов: чем чинить,
+    // решает то же ремесло, что решает, из чего делать.
+    //                                           чем               полная  где
+    switch (itemId) {
+        case ITEM_FLINT_HATCHET:   return { ITEM_FLINT,       1, StationType::None };
+        case ITEM_FLINT_PICKAXE:   return { ITEM_FLINT,       1, StationType::None };
+        case ITEM_WOODEN_SHOVEL:   return { ITEM_PLANK,       1, StationType::None };
+        case ITEM_STONE_PICKAXE:   return { ITEM_STONE,       2, StationType::None };
+        case ITEM_STONE_AXE:       return { ITEM_STONE,       2, StationType::None };
+        case ITEM_STONE_SHOVEL:    return { ITEM_STONE,       1, StationType::None };
+        case ITEM_IRON_PICKAXE:    return { ITEM_IRON_INGOT,  2, StationType::Anvil };
+        case ITEM_IRON_SHOVEL:     return { ITEM_IRON_INGOT,  1, StationType::Anvil };
+        case ITEM_IRON_SWORD:      return { ITEM_IRON_INGOT,  2, StationType::Anvil };
+        case ITEM_IRON_AXE:        return { ITEM_IRON_INGOT,  2, StationType::Anvil };
+        case ITEM_IRON_SPEAR:      return { ITEM_IRON_INGOT,  1, StationType::Anvil };
+        case ITEM_IRON_DAGGER:     return { ITEM_IRON_INGOT,  1, StationType::Anvil };
+        case ITEM_THROWING_KNIFE:  return { ITEM_IRON_INGOT,  1, StationType::Anvil };
+        case ITEM_HUNTING_BOW:     return { ITEM_WOOD,        1, StationType::Workbench };
+        case ITEM_HEAVY_CROSSBOW:  return { ITEM_IRON_INGOT,  2, StationType::Workbench };
+        case ITEM_FIRE_STAFF:      return { ITEM_GOLD_INGOT,  2, StationType::Anvil };
+        case ITEM_FROST_WAND:      return { ITEM_GOLD_INGOT,  2, StationType::Anvil };
+        case ITEM_ARCANE_BRACELET: return { ITEM_GOLD_INGOT,  3, StationType::Anvil };
+        default:                   return {};
+    }
+}
+
+u16 repairCost(u16 itemId, u16 wear) {
+    const RepairRule rule = repairRuleFor(itemId);
+    const u16 maxD = items::items().get(itemId).maxDurability;
+    if (rule.material == ITEM_NONE || maxD == 0 || wear == 0) return 0;
+    const u32 w = std::min<u32>(wear, maxD);
+    // Вверх: подточить почти целое всё равно стоит единицу.
+    return (u16)((w * rule.fullCost + maxD - 1) / maxD);
+}
+
+namespace {
+
+RepairOption repairOptionFor(const CraftContext& ctx, i32 slot,
+                             u16 itemId, u16 wear)
+{
+    RepairOption o;
+    o.slot   = slot;
+    o.itemId = itemId;
+    o.wear   = wear;
+    const RepairRule rule = repairRuleFor(itemId);
+    o.material = rule.material;
+    o.station  = rule.station;
+    o.cost     = repairCost(itemId, wear);
+    if (rule.station != StationType::None && ctx.nearbyStation != rule.station)
+        o.status = CraftStatus::MissingStation;
+    else if (!ctx.inventory || ctx.inventory->countOf(rule.material) < o.cost)
+        o.status = CraftStatus::MissingIngredients;
+    else
+        o.status = CraftStatus::Ok;
+    return o;
+}
+
+} // namespace
+
+void gatherRepairs(const CraftContext& ctx, std::vector<RepairOption>& out) {
+    out.clear();
+    if (ctx.hand && ctx.hand->weaponId != 0 && ctx.hand->wear > 0) {
+        const u16 id = items::items().itemForWeapon(ctx.hand->weaponId);
+        if (repairRuleFor(id).material != ITEM_NONE)
+            out.push_back(repairOptionFor(ctx, REPAIR_HAND, id, ctx.hand->wear));
+    }
+    if (!ctx.inventory) return;
+    for (u32 i = 0; i < INV_TOTAL_SLOTS; ++i) {
+        const ItemStack& s = ctx.inventory->at(i);
+        if (s.empty() || s.wear == 0) continue;
+        if (repairRuleFor(s.itemId).material == ITEM_NONE) continue;
+        out.push_back(repairOptionFor(ctx, (i32)i, s.itemId, s.wear));
+    }
+}
+
+CraftStatus repair(const CraftContext& ctx, i32 slot) {
+    if (!ctx.inventory) return CraftStatus::InventoryFull;
+
+    u16* wear = nullptr;
+    u16  itemId = ITEM_NONE;
+    if (slot == REPAIR_HAND) {
+        if (!ctx.hand || ctx.hand->weaponId == 0) return CraftStatus::RecipeNotFound;
+        wear   = &ctx.hand->wear;
+        itemId = items::items().itemForWeapon(ctx.hand->weaponId);
+    } else {
+        if (slot < 0 || slot >= (i32)INV_TOTAL_SLOTS) return CraftStatus::RecipeNotFound;
+        ItemStack& s = ctx.inventory->at((u32)slot);
+        if (s.empty()) return CraftStatus::RecipeNotFound;
+        wear   = &s.wear;
+        itemId = s.itemId;
+    }
+    if (*wear == 0 || repairRuleFor(itemId).material == ITEM_NONE)
+        return CraftStatus::RecipeNotFound;
+
+    const RepairOption o = repairOptionFor(ctx, slot, itemId, *wear);
+    if (o.status != CraftStatus::Ok) return o.status;
+
+    ctx.inventory->removeItem(o.material, o.cost);
+    *wear = 0;
+    LOGI("Repair: itemId=%u за %u x itemId=%u",
+         (unsigned)itemId, (unsigned)o.cost, (unsigned)o.material);
+    return CraftStatus::Ok;
 }
 
 StationType detectNearbyStation(ecs::Registry& reg,

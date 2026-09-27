@@ -26,6 +26,7 @@
 #include "render/flora_renderer.h"
 #include "render/creature_models.h"
 #include "render/precip_instances.h"
+#include "render/outline_mesh.h"
 #include "render/shadow_map.h"
 #include "render/shadow_cascades.h"
 #include "render/composite.h"
@@ -207,6 +208,15 @@ int main(int argc, char** argv) {
     // после неба и воды. --precip-before-sky рисует их там, где они
     // стояли до исправления (до неба): проверка обязана видеть разницу.
     const char* precip = "";
+    // Рамка блока под прицелом: --outline x y z, та же геометрия и тот
+    // же конвейер, что в игре (render/outline_mesh.h). --outline-mine —
+    // набитая доля удара, --outline-refused — вспышка отказа.
+    bool outlineGiven = false;
+    glm::ivec3 outlineAt{0};
+    int outlineH = 1;
+    float outlineMine = 0.f;
+    bool outlineRefused = false;
+    bool outlineAim = false;   ///< рамка на блок в центре кадра
     bool  precipBeforeSky = false;
     // Режимы графики — тем же кодом, что в игре (config/graphics.h).
     // По умолчанию — как игра рисовала до раздела «Графика»: прежние
@@ -255,6 +265,14 @@ int main(int argc, char** argv) {
         }
         else if (a == "--showcase-first") showFirst = atoi(next());
         else if (a == "--precip") precip = next();
+        else if (a == "--outline") {
+            outlineGiven = true;
+            outlineAt.x = atoi(next()); outlineAt.y = atoi(next()); outlineAt.z = atoi(next());
+        }
+        else if (a == "--outline-aim")     { outlineGiven = true; outlineAim = true; }
+        else if (a == "--outline-h")       outlineH = std::max(1, atoi(next()));
+        else if (a == "--outline-mine")    outlineMine = (float)atof(next());
+        else if (a == "--outline-refused") outlineRefused = true;
         else if (a == "--shadows") {
             const char* v = next();
             if (!config::fromKey(v, gfx.shadows)) { std::printf("vkcheck: тени %s?\n", v); return 2; }
@@ -1012,6 +1030,52 @@ int main(int argc, char** argv) {
                                     : "после неба и воды (как в игре)");
     }
 
+    // ---- рамка блока: как в игре, последним проходом сцены ----
+    vk::GraphicsPipeline outlinePipe;
+    vk::Buffer outlineVb;
+    u32 outlineVerts = 0;
+    render::OutlineTarget outlineT;
+    if (outlineAim) {
+        // Первый непустой блок по лучу из глаза через центр кадра —
+        // то же, что прицел игры, только шагом, а не обходом сетки:
+        // инструменту точность до сантиметра не нужна.
+        const glm::vec3 e = cam.position(), f = cam.forward();
+        for (float t = 0.f; t < 64.f; t += 0.02f) {
+            const glm::vec3 q = e + f * t;
+            const i32 wx = (i32)std::floor(q.x), wy = (i32)std::floor(q.y),
+                      wz = (i32)std::floor(q.z);
+            if (wy < 0 || wy >= world::CHUNK_SIZE_Y) continue;
+            const i32 cx = (i32)std::floor((float)wx / (float)world::CHUNK_SIZE);
+            const i32 cz = (i32)std::floor((float)wz / (float)world::CHUNK_SIZE);
+            const world::Chunk* c = findChunk(cx, cz);
+            if (!c) continue;
+            const u16 b = c->voxels[world::chunkIndex(wx - cx * world::CHUNK_SIZE, wy,
+                                                      wz - cz * world::CHUNK_SIZE)];
+            if (b == world::AIR || world::blocks().get(b).isLiquid) continue;
+            outlineAt = { wx, wy, wz };
+            break;
+        }
+    }
+    if (outlineGiven) {
+        std::vector<render::OutlineVertex> ov;
+        render::buildOutlineMesh(ov);
+        outlineVerts = (u32)ov.size();
+        if (!outlineVb.create(dev, phys, ov.size() * sizeof(render::OutlineVertex),
+                              vk::BufferUsage::Vertex, true)) return 1;
+        outlineVb.write(ov.data(), ov.size() * sizeof(render::OutlineVertex));
+        vk::PipelineDesc d = render::outlinePipelineDesc(sceneRp, desc.layout(), DEPTH);
+        d.samples = sceneSamples;
+        if (!outlinePipe.create(dev, shaders, d)) { std::printf("vkcheck: конвейер рамки\n"); return 1; }
+        outlineT.visible = true;
+        outlineT.min  = outlineAt;
+        outlineT.size = { 1, outlineH, 1 };
+        render::outlineStyle(outlineT, outlineMine, outlineMine > 0.f,
+                             outlineRefused ? 1.f : 0.f, 0.f);
+        std::printf("vkcheck: рамка вокруг (%d %d %d) высотой %d, удар %.2f%s\n",
+                    outlineAt.x, outlineAt.y, outlineAt.z, outlineH, (double)outlineMine,
+                    outlineRefused ? ", отказ" : "");
+    }
+
     if (minimalScene) {
         // Та же строка, что печатает игра: числа обязаны сойтись.
         std::printf("vkcheck: debug_scene=true | камера %.3f %.3f %.3f, "
@@ -1310,6 +1374,20 @@ int main(int argc, char** argv) {
 
         // Полупрозрачное свечение — после неба и воды, как в игре.
         if (!precipBeforeSky) drawGlow();
+
+        // Рамка — последней, как проход Overlay в игре.
+        if (outlinePipe.valid() && outlineVerts) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, outlinePipe.handle());
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, outlinePipe.layout(),
+                                    0, 1, &set, 0, nullptr);
+            const render::BlockOutlinePush pc = render::outlinePush(outlineT);
+            vkCmdPushConstants(cmd, outlinePipe.layout(), VK_SHADER_STAGE_VERTEX_BIT,
+                               0, sizeof(pc), &pc);
+            VkBuffer vb = outlineVb.handle(); VkDeviceSize off = 0;
+            vkCmdBindVertexBuffers(cmd, 0, 1, &vb, &off);
+            const u32 first = outlineT.shade.a > 0.f ? 0u : 36u;
+            vkCmdDraw(cmd, outlineVerts - first, 1, first, 0);
+        }
     }
 
     vkCmdEndRenderPass(cmd);

@@ -599,18 +599,27 @@ void ChunkManager::removeChunks(const std::vector<ChunkCoord>& coords) {
 // Изменение вокселей
 // ============================================================
 
+void ChunkManager::fellRange(i32 wx, i32 wy, i32 wz, i32& y0, i32& y1) const {
+    y0 = y1 = wy;
+    const u16 b = getVoxel(wx, wy, wz);
+    if (b != TRUNK && b != CACTUS_CORE) return;
+    while (y1 + 1 < CHUNK_SIZE_Y && getVoxel(wx, y1 + 1, wz) == b) ++y1;
+    while (y0 - 1 >= 0 && getVoxel(wx, y0 - 1, wz) == b) --y0;
+}
+
 u32 ChunkManager::setVoxel(i32 wx, i32 wy, i32 wz, u16 block) {
+    // Ствол падает целиком: столб того же блока вверх и вниз.
+    i32 y0 = wy, y1 = wy;
+    fellRange(wx, wy, wz, y0, y1);
+    const u16 was = getVoxel(wx, wy, wz);
     const u16 old = setOneVoxel(wx, wy, wz, block);
     if (old == UNKNOWN) return 0;
     u32 changed = 1;
-    // Ствол падает целиком: столб того же блока вверх и вниз.
-    if ((old == TRUNK || old == CACTUS_CORE) && block != old) {
-        for (i32 dir : { 1, -1 })
-            for (i32 y = wy + dir; y >= 0 && y < CHUNK_SIZE_Y; y += dir) {
-                if (getVoxel(wx, y, wz) != old) break;
-                setOneVoxel(wx, y, wz, AIR);
-                ++changed;
-            }
+    if (block == was) return changed;
+    for (i32 y = y0; y <= y1; ++y) {
+        if (y == wy) continue;
+        setOneVoxel(wx, y, wz, AIR);
+        ++changed;
     }
     return changed;
 }

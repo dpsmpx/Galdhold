@@ -37,7 +37,8 @@ struct RecipeIngredient {
 ///   - станция определяется stationType
 ///   - requiredLevel — минимальный уровень игрока
 ///   - unlockNode — узел дерева (Wis_CraftMaster), если требуется
-///   - craftTime   — задержка (пока не используется, Phase 13)
+///   - tool/toolTier — инструмент, которым работают: он не тратится,
+///     а изнашивается (доски тешут топором)
 struct Recipe {
     u16 id = 0;
     const char* name = nullptr;
@@ -49,7 +50,11 @@ struct Recipe {
     std::vector<RecipeIngredient> inputs;
     items::ItemStack              output;
 
-    f32 craftTime = 0.f;   // зарезервировано
+    /// Чем работают. Инструмент нужен при себе — в сумке или в руке —
+    /// и не ниже ступени toolTier; за изделие он изнашивается на одну
+    /// единицу, как за добытый блок.
+    world::Tool tool     = world::Tool::None;
+    u8          toolTier = 0;
 };
 
 /// Реестр рецептов. Строится один раз при старте.

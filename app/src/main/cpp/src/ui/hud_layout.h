@@ -343,6 +343,20 @@ public:
                  total, s };
     }
 
+    /// Строка подобранного: над поясом, на месте его подписи.
+    ///
+    /// Подобранное ложится в сумку — над поясом ему и место. Столбиком
+    /// под полосами ресурсов его на телефоне не поставить: там левые
+    /// круглые кнопки; сверху — уведомления и полоса цели. Строка
+    /// над поясом ни с чем не спорит: подпись выбранной ячейки на
+    /// пару секунд уступает ей место.
+    Rect pickupRow() const {
+        const Rect hb = hotbar();
+        const f32 h = dp(PICKUP_ROW_H_DP);
+        return { left(), hb.y - dp(theme::SPACE_XS_DP) - h, right() - left(), h };
+    }
+    static constexpr f32 PICKUP_ROW_H_DP = 26.f;
+
     Rect hotbarSlot(u32 i) const {
         const Rect hb = hotbar();
         const f32 s = hotbarSlotSize();
@@ -792,6 +806,7 @@ public:
     static constexpr f32 QUEST_DETAILS_FRAC = 0.40f;
     static constexpr f32 TRACKER_W_DP = 220.f;
     static constexpr f32 TRACKER_H_DP =  40.f;
+
 
     // ---- общее для полноэкранных экранов ----
     //

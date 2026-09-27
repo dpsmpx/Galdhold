@@ -151,7 +151,8 @@ void updateCombat(world::ChunkManager& world,
     auto* res    = reg.get<ResonanceState>(entity);
 
     if (!weapon || !wstate) return;
-    if (weapon->weaponId == 0 || weapon->weaponId >= WEAPON_MAX_DEFS) return;
+    // Пустая рука (WEAPON_NONE) — тоже оружие: кулак.
+    if (weapon->weaponId >= WEAPON_MAX_DEFS) return;
 
     const WeaponDef& def = weapons().get(weapon->weaponId);
 
@@ -391,7 +392,7 @@ bool tryStartAttack(ecs::Registry& reg, ecs::Entity entity) {
     if (!wstate) return false;
     if (wstate->phase != WeaponState::Idle) return false;
     auto* weapon = reg.get<EquippedWeapon>(entity);
-    if (!weapon || weapon->weaponId == 0) return false;
+    if (!weapon) return false;
     enterPhase(*wstate, WeaponState::Windup);
     return true;
 }

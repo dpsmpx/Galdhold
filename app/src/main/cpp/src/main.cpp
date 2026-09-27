@@ -327,6 +327,11 @@ struct Engine {
     bool evDash_    = false;
     bool evBlock_   = false;
 
+    /// Подсказку «добывают удержанием» показывали: один раз за сессию.
+    bool mineHoldHintShown_ = false;
+    /// Подобранное за кадр — для строки «+3 Камень».
+    std::vector<items::PickedUp> pickedUp_;
+
     bool running     = false;
     bool initialized = false;
 
@@ -678,6 +683,10 @@ struct Engine {
                 ui->notify(cfg::tr("No effect"), ui::theme::NotifyPriority::Low);
             } else if (res == items::UseResult::Consumed) {
                 sayConsumed(itemId);
+            } else if (res == items::UseResult::Broken) {
+                audio::events().uiError();
+                ui->notify(cfg::tr("Broken — repair it first"),
+                           ui::theme::NotifyPriority::Normal);
             }
         };
 
@@ -701,6 +710,10 @@ struct Engine {
                 sayConsumed(itemId);
             } else if (res == items::UseResult::NoEffect) {
                 ui->notify(cfg::tr("No effect"), ui::theme::NotifyPriority::Low);
+            } else if (res == items::UseResult::Broken) {
+                audio::events().uiError();
+                ui->notify(cfg::tr("Broken — repair it first"),
+                           ui::theme::NotifyPriority::Normal);
             } else {
                 audio::events().uiClick();
             }
@@ -739,13 +752,36 @@ struct Engine {
             ctx.playerLevel = prog ? prog->level : 1;
             ctx.nearbyStation = ui->nearbyStation;
             ctx.craftTierBonus = player->derived().craftTierBonus;
+            ctx.hand = registry.get<combat::EquippedWeapon>(player->entity());
 
             const auto& r = crafting::recipes().get((u16)recipeId);
             auto st = crafting::craft(ctx, r);
+            if (ctx.hand) player->equipped = *ctx.hand;
             if (st == crafting::CraftStatus::Ok) {
                 audio::events().craft();
                 ui->notify(cfg::T(cfg::StrKey::Notif_Crafted),
                                ui::theme::NotifyPriority::High);
+            } else {
+                audio::events().uiError();
+                ui->setStatus(crafting::statusString(st));
+            }
+        };
+
+        // Починка — из того же экрана ремесла и по тем же правилам:
+        // станок рядом, материал в сумке.
+        ui->onRepair = [this](i32 slot) {
+            if (!player || !ui) return;
+            auto* inv = player->inventory();
+            if (!inv) return;
+            crafting::CraftContext ctx{};
+            ctx.inventory = inv;
+            ctx.nearbyStation = ui->nearbyStation;
+            ctx.hand = registry.get<combat::EquippedWeapon>(player->entity());
+            const auto st = crafting::repair(ctx, slot);
+            if (ctx.hand) player->equipped = *ctx.hand;
+            if (st == crafting::CraftStatus::Ok) {
+                audio::events().craft();
+                ui->notify(cfg::tr("Repaired"), ui::theme::NotifyPriority::Normal);
             } else {
                 audio::events().uiError();
                 ui->setStatus(crafting::statusString(st));
@@ -799,30 +835,9 @@ struct Engine {
         player = std::make_unique<player::Player>();
         player->init(registry, playerSpawn);
 
-        if (auto* inv = player->inventory()) {
-            items::ItemStack s;
-            s.itemId = items::ITEM_POTION_HEALTH_SMALL; s.count = 3;
-            inv->addStack(s);
-
-            s.itemId = items::ITEM_BREAD; s.count = 5;
-            inv->addStack(s);
-
-            s.itemId = items::ITEM_STONE; s.count = 32;
-            inv->addStack(s);
-
-            s.itemId = items::ITEM_WOOD; s.count = 16;
-            inv->addStack(s);
-
-            s.itemId = items::ITEM_IRON_INGOT; s.count = 8;
-            inv->addStack(s);
-
-            // Факелы. Без них первая же ночь и первая же пещера —
-            // это чёрный экран: свет в игре теперь настоящий, и взять
-            // его в дорогу надо откуда-то. Дальше они крафтятся из
-            // полена, прямо в поле.
-            s.itemId = items::ITEM_TORCH; s.count = 16;
-            inv->addStack(s);
-        }
+        // Сумка пуста: игра начинается с нуля. Всё нужное добывается
+        // в мире — палки с кроны, кремень из щебня, дальше по цепочке
+        // (crafting/recipe.cpp).
 
         spawner        = std::make_unique<mobs::Spawner>();
         trapSpawner    = std::make_unique<hazards::TrapSpawner>();
@@ -2232,31 +2247,68 @@ struct Engine {
                 }
             }
 
-            if (evBreak_) {
-                glm::vec3 d = player->aimDir();
-                glm::vec3 target = player->controller.state().position +
-                                   glm::vec3(0.f, 1.3f, 0.f) + d * 2.f;
-                physics::RayHit hit = player->targetBlock(*world);
-                if (player->tryBreakBlock(*world)) {
-                    audio::events().blockBreak(hit.blockType, target);
-                    // Щепки цвета самого блока. Слом блока — самое
-                    // частое действие воксельной игры, и до сих пор
-                    // оно отвечало одним лишь звуком.
-                    world::blockBreakBurst(hit.block, hit.blockType);
-                } else if (hit.hit) {
-                    // Удар пришёлся, но блок остался: коренная порода.
-                    // Раньше это была полная тишина — неотличимая от
-                    // «палец не попал». hitBlock() как раз для такого
-                    // и написан, и до сих пор его никто не звал.
-                    audio::events().hitBlock(hit.blockType, target);
+            // ---- Добыча ----
+            //
+            // Кнопку держат, а не жмут: блок бьют, пока она зажата, и
+            // сколько бить — решают блок и инструмент (Player::mine).
+            // Нажатие этого кадра тоже в счёт: касание и первый опрос
+            // удержания приходятся на разные кадры.
+            {
+                const bool held = touch.isButtonHeld(btnBreak_) || evBreak_;
+                const player::MineEvents me = player->mine(*world, evBreak_, held, dt);
+                const glm::vec3 at = glm::vec3(me.block) + glm::vec3(0.5f);
+                if (me.broke) {
+                    audio::events().blockBreak(me.blockType, at);
+                    // Щепки цвета самого блока.
+                    world::blockBreakBurst(me.block, me.blockType);
+                } else if (me.hit) {
+                    audio::events().hitBlock(me.blockType, at);
+                    world::blockChipBurst(me.block, me.blockType, me.face);
+                } else if (me.refused) {
+                    // Удар пришёлся, но взять нечем. Раньше это была
+                    // полная тишина — неотличимая от «палец не попал»;
+                    // теперь ещё и слово: чем же его брать.
+                    audio::events().hitBlock(me.blockType, at);
+                    if (ui) {
+                        if (me.needTool != items::ITEM_NONE)
+                            ui->notify(cfg::trf("Needs %s or better",
+                                                items::items().name(me.needTool)),
+                                       ui::theme::NotifyPriority::Normal);
+                        else
+                            ui->notify(cfg::tr("This can't be mined"),
+                                       ui::theme::NotifyPriority::Low);
+                    }
+                }
+                // Ткнул и отпустил — блок не поддался. Добывают
+                // удержанием, и сказать об этом надо один раз.
+                if (me.shortTap && ui && !mineHoldHintShown_) {
+                    mineHoldHintShown_ = true;
+                    ui->notify(cfg::tr("Hold the button to mine"),
+                               ui::theme::NotifyPriority::Normal);
                 }
             }
+
+            // Износ: сломалось или вот-вот сломается. Предупреждение —
+            // заранее, пока есть время дойти до наковальни.
+            if (ui && player->brokenItem != items::ITEM_NONE) {
+                ui->notify(cfg::trf("%s broke — repair it", items::items().name(player->brokenItem)),
+                           ui::theme::NotifyPriority::High);
+                audio::events().uiError();
+            }
+            if (ui && player->wornItem != items::ITEM_NONE)
+                ui->notify(cfg::trf("%s is almost broken", items::items().name(player->wornItem)),
+                           ui::theme::NotifyPriority::Normal);
+            player->brokenItem = player->wornItem = items::ITEM_NONE;
 
             world->update(player->controller.state().position);
 
             // Phase 15: обновление пикапов с raycast-коллизией.
+            pickedUp_.clear();
             items::updatePickups(*world, registry, player->entity(),
-                                 player->controller.state().position, dt);
+                                 player->controller.state().position, dt,
+                                 &pickedUp_);
+            if (ui)
+                for (const auto& pk : pickedUp_) ui->notePickup(pk.itemId, pk.count);
             items::updateTrampolines(registry, dt);
 
             if (ui) {
@@ -2581,10 +2633,14 @@ struct Engine {
         }
 
         if (render && world && player) {
-            // В главном меню целиться не во что: рамки блока под
-            // прицелом на фоне меню быть не должно.
-            const physics::RayHit hit = (ui && ui->atMainMenu)
-                ? physics::RayHit{} : player->targetBlock(*world);
+            // Целиться можно только из игры: в главном меню, под любым
+            // экраном поверх игры (сумка, пауза, разговор) и мёртвым
+            // рамки блока быть не должно — касание там не ломает блок,
+            // и рамка обещала бы действие, которого нет.
+            const bool aiming = !player->dead &&
+                                (!ui || (!ui->atMainMenu && ui->screen == ui::Screen::Hud));
+            const physics::RayHit hit = aiming ? player->targetBlock(*world)
+                                               : physics::RayHit{};
             const render::ParticleBudget budget =
                 render::particleBudget(cfg::settingsConst().graphics.particles);
             render::precipInstances(precip, weather.snowMix(),
@@ -2594,6 +2650,9 @@ struct Engine {
             render::particleInstances(world::particles(),
                                       render->camera().position(),
                                       particleInstances, budget);
+            // Искры над тем, что лежит и ждёт, — тем же потоком.
+            render::pickupGlints(registry, timeSec, render->camera().position(),
+                                 particleInstances);
             render->setParticles(particleInstances.data(),
                                  (u32)particleInstances.size());
 
