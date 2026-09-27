@@ -550,6 +550,16 @@ const ContentPair CONTENT_RU[] = {
     { "Missing materials",      "Не хватает материалов" },
     { "Already enchanted this way", "Такое зачарование уже стоит" },
     { "Weaker than current",    "Слабее нынешнего" },
+
+    // ---- Торговля: чем кончилась сделка ----
+    //
+    // Отказ печатался по-английски посреди русской игры: «Out of
+    // stock» видел игрок, а не только журнал.
+    { "Not traded",             "Этим не торгует" },
+    { "Out of stock",           "Кончилось" },
+    { "Not enough items",       "Столько не наберётся" },
+    { "Not taken here",         "Здесь не берут" },
+    { "Nothing to sell",        "Продавать нечего" },
 };
 
 const usize CONTENT_RU_COUNT = sizeof(CONTENT_RU) / sizeof(CONTENT_RU[0]);

@@ -4,6 +4,7 @@
  */
 #include "trade.h"
 #include "../items/item_def.h"
+#include "../config/localization.h"
 #include "../core/log.h"
 #include <cmath>
 #include <random>
@@ -68,17 +69,121 @@ PriceInfo priceFor(u16 itemId, u32 basePrice,
     return p;
 }
 
+/// Отказ словами — на языке игры.
+///
+/// Здесь стояли английские строки без перевода, и это видел игрок:
+/// неудачная сделка отвечала «Out of stock» посреди русской игры.
+/// Переводится в том же месте, где отказ крафта и зачарования, —
+/// иначе перевод пришлось бы помнить каждому, кто это печатает.
 const char* statusString(TradeResult r) {
     switch (r) {
-        case TradeResult::Ok:              return "OK";
-        case TradeResult::NoEntry:         return "Not traded";
-        case TradeResult::NotEnoughStock:  return "Out of stock";
-        case TradeResult::NotEnoughGold:   return "Not enough gold";
-        case TradeResult::NotEnoughItems:  return "Not enough items";
-        case TradeResult::InventoryFull:   return "Inventory full";
-        case TradeResult::NotAllowed:      return "Not allowed";
+        case TradeResult::Ok:              return config::tr("OK");
+        case TradeResult::NoEntry:         return config::tr("Not traded");
+        case TradeResult::NotEnoughStock:  return config::tr("Out of stock");
+        case TradeResult::NotEnoughGold:   return config::tr("Not enough gold");
+        case TradeResult::NotEnoughItems:  return config::tr("Not enough items");
+        case TradeResult::InventoryFull:   return config::tr("Inventory full");
+        case TradeResult::NotAllowed:      return config::tr("Not taken here");
     }
     return "?";
+}
+
+// ============================================================
+// Одно место, где считается сделка
+// ============================================================
+namespace {
+
+/// Ступень репутации игрока у деревенских.
+///
+/// Для простоты берём Villagers — реальная логика требует faction от
+/// NPC. Phase 13 уточнит. Раньше эти четыре строки стояли дважды, в
+/// покупке и в продаже, и разойтись могли молча.
+factions::ReputationTier tierOf(ecs::Registry& reg, ecs::Entity playerEntity) {
+    if (auto* rep = reg.get<factions::Reputation>(playerEntity))
+        return rep->tier(factions::FactionId::Villagers);
+    return factions::ReputationTier::Neutral;
+}
+
+} // namespace
+
+Quote quoteBuy(ecs::Registry& reg,
+               ecs::Entity playerEntity,
+               ecs::Entity traderEntity,
+               u16 itemId, u16 count)
+{
+    Quote q;
+
+    auto* inv  = reg.get<Inventory>(playerEntity);
+    auto* wal  = reg.get<Wallet>(playerEntity);
+    auto* tinv = reg.get<TradeInventory>(traderEntity);
+    if (!inv || !wal || !tinv) return q;              // NoEntry
+
+    auto* entry = tinv->find(itemId);
+    if (!entry || !entry->isBuyable) return q;        // NoEntry
+
+    // Цена считается ДО отказов: отказ надо показать с ценой, иначе
+    // непонятно, чего именно не хватает.
+    const auto price = priceFor(itemId, entry->basePrice,
+                                tierOf(reg, playerEntity),
+                                entry->isBuyable, entry->isSellable);
+    q.unitPrice = price.buyPrice;
+
+    if (count == 0) { q.result = TradeResult::Ok; return q; }
+
+    if (entry->stock < count) {
+        q.result = TradeResult::NotEnoughStock;
+        return q;
+    }
+    if (wal->gold < (u64)q.unitPrice * count) {
+        q.result = TradeResult::NotEnoughGold;
+        return q;
+    }
+    if (!inv->hasSpaceFor(itemId, count)) {
+        q.result = TradeResult::InventoryFull;
+        return q;
+    }
+
+    q.result = TradeResult::Ok;
+    return q;
+}
+
+Quote quoteSell(ecs::Registry& reg,
+                ecs::Entity playerEntity,
+                ecs::Entity traderEntity,
+                u16 itemId, u16 count)
+{
+    Quote q;
+
+    auto* inv  = reg.get<Inventory>(playerEntity);
+    auto* wal  = reg.get<Wallet>(playerEntity);
+    auto* tinv = reg.get<TradeInventory>(traderEntity);
+    auto* tWal = reg.get<Wallet>(traderEntity);
+    if (!inv || !wal || !tinv) return q;              // NoEntry
+
+    auto* entry = tinv->find(itemId);
+    if (!entry || !entry->isSellable) {
+        q.result = TradeResult::NotAllowed;
+        return q;
+    }
+
+    const auto price = priceFor(itemId, entry->basePrice,
+                                tierOf(reg, playerEntity),
+                                entry->isBuyable, entry->isSellable);
+    q.unitPrice = price.sellPrice;
+
+    if (count == 0) { q.result = TradeResult::Ok; return q; }
+
+    if (inv->countOf(itemId) < count) {
+        q.result = TradeResult::NotEnoughItems;
+        return q;
+    }
+    if (tWal && tWal->gold < (u64)q.unitPrice * count) {
+        q.result = TradeResult::NotEnoughGold;
+        return q;
+    }
+
+    q.result = TradeResult::Ok;
+    return q;
 }
 
 // ============================================================
@@ -91,33 +196,17 @@ TradeResult buy(ecs::Registry& reg,
 {
     if (count == 0) return TradeResult::Ok;
 
+    const Quote q = quoteBuy(reg, playerEntity, traderEntity, itemId, count);
+    if (q.result != TradeResult::Ok) return q.result;
+
     auto* inv  = reg.get<Inventory>(playerEntity);
     auto* wal  = reg.get<Wallet>(playerEntity);
     auto* tinv = reg.get<TradeInventory>(traderEntity);
     auto* tWal = reg.get<Wallet>(traderEntity);
+    auto* entry = tinv ? tinv->find(itemId) : nullptr;
+    if (!inv || !wal || !entry) return TradeResult::NoEntry;
 
-    if (!inv || !wal || !tinv) return TradeResult::NoEntry;
-
-    auto* entry = tinv->find(itemId);
-    if (!entry || !entry->isBuyable) return TradeResult::NoEntry;
-    if (entry->stock < count) return TradeResult::NotEnoughStock;
-
-    // ---- Цена ----
-    factions::ReputationTier tier = factions::ReputationTier::Neutral;
-    if (auto* rep = reg.get<factions::Reputation>(playerEntity)) {
-        // Для простоты берём Villagers — реальная логика требует
-        // faction от NPC. Phase 13 уточнит.
-        tier = rep->tier(factions::FactionId::Villagers);
-    }
-
-    auto price = priceFor(itemId, entry->basePrice, tier,
-                          entry->isBuyable, entry->isSellable);
-    u64 totalCost = (u64)price.buyPrice * count;
-
-    if (wal->gold < totalCost) return TradeResult::NotEnoughGold;
-
-    // ---- Место в инвентаре ----
-    if (!inv->hasSpaceFor(itemId, count)) return TradeResult::InventoryFull;
+    const u64 totalCost = (u64)q.unitPrice * count;
 
     // ---- Транзакция ----
     wal->spend(totalCost);
@@ -129,7 +218,7 @@ TradeResult buy(ecs::Registry& reg,
     auto addRes = inv->addStack(s);
     if (addRes.leftover > 0) {
         // Возврат денег за leftover
-        u64 refund = (u64)price.buyPrice * addRes.leftover;
+        u64 refund = (u64)q.unitPrice * addRes.leftover;
         wal->receive(refund);
         if (tWal) tWal->spend(refund);
     }
@@ -153,30 +242,17 @@ TradeResult sell(ecs::Registry& reg,
 {
     if (count == 0) return TradeResult::Ok;
 
+    const Quote q = quoteSell(reg, playerEntity, traderEntity, itemId, count);
+    if (q.result != TradeResult::Ok) return q.result;
+
     auto* inv  = reg.get<Inventory>(playerEntity);
     auto* wal  = reg.get<Wallet>(playerEntity);
     auto* tinv = reg.get<TradeInventory>(traderEntity);
     auto* tWal = reg.get<Wallet>(traderEntity);
+    auto* entry = tinv ? tinv->find(itemId) : nullptr;
+    if (!inv || !wal || !entry) return TradeResult::NoEntry;
 
-    if (!inv || !wal || !tinv) return TradeResult::NoEntry;
-
-    auto* entry = tinv->find(itemId);
-    if (!entry || !entry->isSellable) return TradeResult::NotAllowed;
-
-    if (inv->countOf(itemId) < count) return TradeResult::NotEnoughItems;
-
-    factions::ReputationTier tier = factions::ReputationTier::Neutral;
-    if (auto* rep = reg.get<factions::Reputation>(playerEntity)) {
-        tier = rep->tier(factions::FactionId::Villagers);
-    }
-
-    auto price = priceFor(itemId, entry->basePrice, tier,
-                          entry->isBuyable, entry->isSellable);
-    u64 totalGain = (u64)price.sellPrice * count;
-
-    if (tWal && tWal->gold < totalGain) {
-        return TradeResult::NotEnoughGold;
-    }
+    const u64 totalGain = (u64)q.unitPrice * count;
 
     // ---- Транзакция ----
     u16 removed = inv->removeItem(itemId, count);

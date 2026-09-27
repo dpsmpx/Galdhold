@@ -4199,139 +4199,170 @@ void UiSystem::drawTradeScreen(player::Player& player) {
     // забота, а лишний вопрос «почему их две».
 
     const Rect listArea = layout_.menuBelowTabs();
-    const f32 listX = listArea.x;
-    const f32 listY = listArea.y;
+
+    auto* reg = player.registryHandle();
+    auto* tinv = reg
+        ? reg->get<trade::TradeInventory>((ecs::Entity)tradeCtx.traderEntity)
+        : nullptr;
+
+    // Одна сетка на обе вкладки.
+    //
+    // Здесь стояли числа `cellW = 140`, `cellH = 90`, `cols = 6` — в
+    // сырых пикселях, то есть 840 точек ширины независимо от экрана.
+    // На узком телефоне последние столбцы уходили за край, на
+    // планшете половина ширины пустовала. Оба списка показывают одно
+    // и то же — предмет, количество и цену, — и мерить их разными
+    // числами незачем.
+    const u32 cols = layout_.colsForWidth(listArea,
+                                          HudLayout::TRADE_CARD_W_DP);
+    const auto grid = layout_.cardGrid(listArea, cols,
+                                       HudLayout::TRADE_CARD_H_DP);
+
+    // Карточка сделки.
+    //
+    // Отказ рисуется тускло и С ПРИЧИНОЙ. Нажатие, которое ничего не
+    // делает, читается как поломка игры, а не как «этого он не
+    // берёт»; причину берём у самой сделки, чтобы экран и касса
+    // говорили одно и то же.
+    auto drawCard = [&](const Rect& rr, u16 itemId, u32 count,
+                        const trade::Quote& q, bool pressed) {
+        const bool ok = (q.result == trade::TradeResult::Ok);
+
+        ui_.rect(rr.x, rr.y, rr.w, rr.h,
+                 !ok ? theme::Panel
+                     : (pressed ? theme::Accent : theme::PanelRaised));
+        ui_.rectOutline(rr.x, rr.y, rr.w, rr.h,
+                        layout_.dp(theme::STROKE_DP), theme::Stroke);
+
+        // Значок в полвысоты, а не во всю: во всю он отнимал у имени
+        // столько ширины, что оно обрезалось.
+        const f32 pad  = layout_.dp(theme::SPACE_S_DP);
+        const f32 icon = rr.h * 0.5f;
+        ui_.itemIcon(itemId, rr.x + rr.w - pad - icon,
+                     rr.y + (rr.h - icon) * 0.5f, icon,
+                     ok ? theme::TextPrimary : theme::TextDisabled);
+
+        const f32 textW = rr.w - pad * 3.f - icon;
+
+        char lbl[96];
+        std::snprintf(lbl, sizeof(lbl), "%s x%u",
+                      cfg::tr(items::items().name(itemId)), (unsigned)count);
+        ui_.text(fitText(lbl, textW, theme::TEXT_LABEL),
+                 rr.x + pad, rr.y + pad, theme::TEXT_LABEL,
+                 pressed ? theme::Ink
+                         : (ok ? theme::TextPrimary : theme::TextDisabled));
+
+        // Вторая строка: цена, если сделка возможна, иначе причина
+        // отказа. Цена без сделки — обещание, которого не будет.
+        const f32 line2 = rr.y + rr.h - pad
+                        - ui_.textHeight(theme::TEXT_CAPTION);
+        const std::string line = ok
+            ? std::string(cfg::trf("%u gold", (unsigned)q.unitPrice))
+            : std::string(trade::statusString(q.result));
+        ui_.text(fitText(line, textW, theme::TEXT_CAPTION),
+                 rr.x + pad, line2, theme::TEXT_CAPTION,
+                 ok ? (pressed ? theme::Ink : theme::Accent)
+                    : theme::TextDisabled);
+    };
+
+    // Сколько рядов вышло — столько и прокручивается; ряд, не
+    // поместившийся целиком, не рисуется вовсе. То же правило, что у
+    // сумки и журнала с итерации 15.
+    u32 shown = 0;
+    auto place = [&](u32 index, Rect& out) {
+        const u32 c = cols ? (index % cols) : 0;
+        const u32 r = cols ? (index / cols) : 0;
+        out = grid.at(c, r);
+        out.y -= tradeScroll.offset;
+        return out.y >= listArea.y - 0.01f &&
+               out.y + out.h <= listArea.y + listArea.h + 0.01f;
+    };
 
     if (tradeCtx.tab == 0) {
-        // Ассортимент торговца. Здесь стояла строка-заглушка
-        // «(BUY list from trader)»: купить было физически не за что
-        // нажать, хотя и цены, и запас, и обработчик покупки уже были
-        // написаны.
-        auto* reg = player.registryHandle();
-        auto* tinv = reg
-            ? reg->get<trade::TradeInventory>((ecs::Entity)tradeCtx.traderEntity)
-            : nullptr;
-
-        factions::ReputationTier tier = factions::ReputationTier::Neutral;
-        if (reg) {
-            if (auto* rep = reg->get<factions::Reputation>(player.entity()))
-                tier = rep->tier(factions::FactionId::Villagers);
+        // ---- Ассортимент торговца ----
+        //
+        // Здесь стояла строка-заглушка «(BUY list from trader)»:
+        // купить было физически не за что нажать, хотя и цены, и
+        // запас, и обработчик покупки уже были написаны.
+        if (!tinv || tinv->entries.empty()) {
+            ui_.text(T(StrKey::Trade_NothingToBuy), listArea.x, listArea.y,
+                     theme::TEXT_BODY, theme::TextSecondary);
+            return;
         }
 
-        if (!tinv || tinv->entries.empty()) {
-            ui_.text(T(StrKey::Trade_NothingToBuy), listX, listY, 1.8f,
-                     rgba(180, 180, 180, 255));
-        } else {
-            // Ассортимент ПРОКРУЧИВАЕТСЯ, а не обрывается на
-            // двадцать четвёртом товаре. «Четыре ряда по шесть» было
-            // числом, взятым с потолка: у торговца бывает больше, и
-            // всё, что за ним, игрок не видел и купить не мог.
-            const f32 cellW = 140.f, cellH = 90.f;
-            const int cols = 6;
-            int shown = 0;
-            for (const auto& e : tinv->entries) {
-                if (!e.isBuyable || e.stock == 0) continue;
+        for (const auto& e : tinv->entries) {
+            if (!e.isBuyable || e.stock == 0) continue;
 
-                const int c = shown % cols, rrow = shown / cols;
-                ++shown;
+            Rect rr{};
+            const bool visible = place(shown, rr);
+            ++shown;
+            if (!visible) continue;
 
-                const auto price = trade::priceFor(e.itemId, e.basePrice, tier,
-                                                   e.isBuyable, e.isSellable);
+            const u16 itemId = e.itemId;
+            const u16 stock  = e.stock;
+            const auto q = trade::quoteBuy(*reg, player.entity(),
+                                           (ecs::Entity)tradeCtx.traderEntity,
+                                           itemId, 1);
 
-                const f32 x = listX + (f32)c * cellW;
-                const f32 y = listY + (f32)rrow * cellH - tradeScroll.offset;
-                Rect rr{ x, y, 130.f, 80.f };
+            const bool ok = (q.result == trade::TradeResult::Ok);
+            const int ri = ui_.pushInteractiveRect(rr, [this, itemId, ok]() {
+                tradeCtx.selectedIdx = (i32)itemId;
+                tradeCtx.selCount = 1;
+                if (ok && onTradeBuy) onTradeBuy(itemId, 1);
+            });
+            drawCard(rr, itemId, stock, q, ui_.isInteractivePressed(ri));
+        }
 
-                // Карточка видна, только если помещается целиком.
-                if (rr.y < listArea.y - 0.01f ||
-                    rr.y + rr.h > listArea.y + listArea.h + 0.01f) continue;
-
-                const u16 itemId = e.itemId;
-                const bool affordable = wal->gold >= price.buyPrice;
-                int ri = ui_.pushInteractiveRect(rr, [this, itemId, affordable]() {
-                    tradeCtx.selectedIdx = (i32)itemId;
-                    tradeCtx.selCount = 1;
-                    if (affordable && onTradeBuy) onTradeBuy(itemId, 1);
-                });
-                const bool pressed = ui_.isInteractivePressed(ri);
-
-                // Недоступное по деньгам показываем тусклым: иначе
-                // нажатие просто ничего не делает, и непонятно почему.
-                ui_.rect(rr.x, rr.y, rr.w, rr.h,
-                         !affordable ? rgba(40, 40, 40, 200)
-                                     : (pressed ? rgba(60, 80, 60, 240)
-                                                : rgba(40, 50, 40, 220)));
-                ui_.rectOutline(rr.x, rr.y, rr.w, rr.h, 2.f, COL_BLACK);
-
-                char lbl[64];
-                std::snprintf(lbl, sizeof(lbl), "%s x%u",
-                              items::items().name(e.itemId),
-                              (unsigned)e.stock);
-                ui_.text(lbl, rr.x + 6.f, rr.y + 8.f, 1.4f,
-                         affordable ? COL_WHITE : rgba(130, 130, 130, 255));
-                ui_.itemIcon(e.itemId, rr.x + rr.w - 42.f, rr.y + rr.h - 42.f, 38.f,
-                             affordable ? COL_WHITE : rgba(130, 130, 130, 255));
-
-                char priceBuf[32];
-                std::snprintf(priceBuf, sizeof(priceBuf), "%u g",
-                              (unsigned)price.buyPrice);
-                ui_.text(priceBuf, rr.x + 6.f, rr.y + 30.f, 1.3f,
-                         affordable ? rgba(255, 220, 100, 255)
-                                    : rgba(140, 120, 70, 255));
-            }
-            if (shown == 0) {
-                ui_.text(T(StrKey::Trade_NothingToBuy), listX, listY, 1.8f,
-                         rgba(180, 180, 180, 255));
-            }
-
-            // Сколько рядов вышло — столько и прокручивается.
-            const int rows = (shown + cols - 1) / cols;
-            tradeScroll.setContentHeight((f32)rows * cellH, listArea.h);
-            feedScrollDrag(tradeScroll, listArea);
+        if (shown == 0) {
+            ui_.text(T(StrKey::Trade_NothingToBuy), listArea.x, listArea.y,
+                     theme::TEXT_BODY, theme::TextSecondary);
         }
     } else {
-        // SELL — инвентарь
-        for (int r = 0; r < 4; ++r) {
-            for (int c = 0; c < 6; ++c) {
-                u32 slotIdx = items::INV_MAIN_OFFSET + (u32)(r * 6 + c);
-                auto& s = inv->at(slotIdx);
-                if (s.empty()) continue;
+        // ---- Что несёт игрок ----
+        //
+        // ВСЁ, что несёт: раньше рисовались четыре ряда по шесть, то
+        // есть двадцать четыре ячейки из двадцати семи, — последние
+        // три предмета сумки продать было нельзя вовсе. Пояс тоже
+        // предлагается: добыча часто едет именно там, и отказывать ей
+        // молча незачем.
+        for (u32 i = 0; i < items::INV_MAIN_SLOTS + items::INV_HOTBAR_SLOTS; ++i) {
+            const u32 slotIdx = (i < items::INV_MAIN_SLOTS)
+                ? items::INV_MAIN_OFFSET + i
+                : items::INV_HOTBAR_OFFSET + (i - items::INV_MAIN_SLOTS);
+            const auto& s = inv->at(slotIdx);
+            if (s.empty()) continue;
 
-                const auto& def = items::items().get(s.itemId);
-                const f32 x = listX + c * 140.f;
-                const f32 y = listY + r * 90.f;
+            Rect rr{};
+            const bool visible = place(shown, rr);
+            ++shown;
+            if (!visible) continue;
 
-                Rect rr{ x, y, 130.f, 80.f };
-                int ri = ui_.pushInteractiveRect(rr, [this, s]() {
-                    tradeCtx.selectedIdx = (i32)s.itemId;
-                    tradeCtx.selCount = 1;
-                    if (onTradeSell) onTradeSell(s.itemId, 1);
-                });
-                bool pressed = ui_.isInteractivePressed(ri);
+            const u16 itemId = s.itemId;
+            const u32 have   = s.count;
+            const auto q = reg
+                ? trade::quoteSell(*reg, player.entity(),
+                                   (ecs::Entity)tradeCtx.traderEntity,
+                                   itemId, 1)
+                : trade::Quote{};
 
-                ui_.rect(rr.x, rr.y, rr.w, rr.h,
-                         pressed ? rgba(80, 60, 60, 240)
-                                 : rgba(50, 40, 40, 220));
-                ui_.rectOutline(rr.x, rr.y, rr.w, rr.h, 2.f, COL_BLACK);
+            const bool ok = (q.result == trade::TradeResult::Ok);
+            const int ri = ui_.pushInteractiveRect(rr, [this, itemId, ok]() {
+                tradeCtx.selectedIdx = (i32)itemId;
+                tradeCtx.selCount = 1;
+                if (ok && onTradeSell) onTradeSell(itemId, 1);
+            });
+            drawCard(rr, itemId, have, q, ui_.isInteractivePressed(ri));
+        }
 
-                char lbl[64];
-                std::snprintf(lbl, sizeof(lbl), "%s x%u",
-                              items::items().name(s.itemId),
-                              (unsigned)s.count);
-                ui_.text(lbl, rr.x + 6.f, rr.y + 8.f, 1.4f, COL_WHITE);
-                ui_.itemIcon(s.itemId, rr.x + rr.w - 42.f, rr.y + rr.h - 42.f, 38.f,
-                             COL_WHITE);
-
-                u32 sellPrice = def.value / 2;
-                if (sellPrice < 1) sellPrice = 1;
-                char priceBuf[32];
-                std::snprintf(priceBuf, sizeof(priceBuf), "%u g",
-                              (unsigned)sellPrice);
-                ui_.text(priceBuf, rr.x + 6.f, rr.y + 30.f, 1.3f,
-                         rgba(255, 220, 100, 255));
-            }
+        if (shown == 0) {
+            ui_.text(cfg::tr("Nothing to sell"), listArea.x, listArea.y,
+                     theme::TEXT_BODY, theme::TextSecondary);
         }
     }
+
+    const u32 rows = cols ? (shown + cols - 1) / cols : 0;
+    tradeScroll.setContentHeight((f32)rows * grid.rowStride(), listArea.h);
+    feedScrollDrag(tradeScroll, listArea);
 }
 
 // ============================================================

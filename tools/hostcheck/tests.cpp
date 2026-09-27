@@ -30311,6 +30311,288 @@ void testTextIsReadableAndFits() {
     }
 }
 
+// ------------------------------------------------------------
+// Торговля говорит правду о сделке.
+//
+// Вкладка «продать» считала цену сама — «половина от value
+// предмета», — а касса брала базовую цену торговца и правила
+// репутации. Два числа за одну сделку: на ярлыке одно, в кошельке
+// другое. И отказ экран угадывал: по деньгам смотрел, по
+// ассортименту нет, — поэтому предмет, которого торговец не берёт,
+// рисовался с ценником, а нажатие по нему не делало ничего.
+//
+// Проверки спрашивают ЭКРАН: что на нём написано и что происходит от
+// нажатия. Спросить кассу мало — она и до правки считала верно.
+// ------------------------------------------------------------
+namespace {
+
+/// Торговец, который берёт заданное за заданную базовую цену.
+ecs::Entity makeTrader(ecs::Registry& reg, u16 itemId, u32 basePrice,
+                       u64 gold = 100000) {
+    const ecs::Entity e = reg.create();
+
+    trade::TradeInventory tinv;
+    trade::TradeEntry en;
+    en.itemId     = itemId;
+    en.basePrice  = basePrice;
+    en.stock      = 4;
+    en.maxStock   = 8;
+    en.isBuyable  = true;
+    en.isSellable = true;
+    tinv.entries.push_back(en);
+    tinv.gold = gold;
+    reg.add(e, tinv);
+
+    items::Wallet w;
+    w.gold = gold;
+    reg.add(e, w);
+    return e;
+}
+
+/// Есть ли среди написанного на экране строка, содержащая `needle`.
+bool onScreen(const std::vector<std::string>& sink, const std::string& needle) {
+    for (const std::string& s : sink)
+        if (s.find(needle) != std::string::npos) return true;
+    return false;
+}
+
+} // namespace
+
+void testTradeTellsTruePrice() {
+    group("торговля: цена на ярлыке — та, что заплатят");
+
+    world::blocks();
+    items::items();
+
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings() = config::Settings{};
+    config::settings().language = config::Language::English;
+    config::L().setLanguage(config::Language::English);
+
+    constexpr i32 W = 1280, H = 720, DPI = 320;
+    constexpr u16 SOLD = items::ITEM_IRON_INGOT;
+
+    // Базовая цена торговца НЕ равна собственной цене предмета: иначе
+    // старая формула («половина от value») случайно сошлась бы с
+    // новой, и проверка ничего бы не значила.
+    constexpr u32 BASE = 77;
+    const u32 ownValue = items::items().get(SOLD).value;
+    check(BASE != ownValue, "базовая цена торговца отличается от цены предмета");
+
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+    world::ChunkManager wd(0x7AAD3ull, 1);
+
+    auto* inv = pl.inventory();
+    auto* wal = pl.wallet();
+    check(inv && wal, "сумка и кошелёк есть");
+    if (!inv || !wal) { config::settings() = savedCfg; return; }
+    inv->addItem(SOLD, 3);
+
+    // Репутация выше нейтральной: множитель цен перестаёт быть
+    // единицей, и «половина базовой» разъезжается с настоящей ценой.
+    {
+        auto* rep = reg.get<factions::Reputation>(pl.entity());
+        if (!rep) {
+            factions::Reputation fresh{};
+            reg.add(pl.entity(), fresh);
+            rep = reg.get<factions::Reputation>(pl.entity());
+        }
+        check(rep != nullptr, "репутация у игрока есть");
+        if (rep) rep->add(factions::FactionId::Villagers, 600);
+    }
+
+    const ecs::Entity trader = makeTrader(reg, SOLD, BASE);
+
+    const auto q = trade::quoteSell(reg, pl.entity(), trader, SOLD, 1);
+    check(q.result == trade::TradeResult::Ok, "сделка возможна");
+
+    char m[200];
+    std::snprintf(m, sizeof(m), "цена сделки %u, старая формула дала бы %u",
+                  (unsigned)q.unitPrice, (unsigned)(ownValue / 2));
+    check(true, m);
+    check(q.unitPrice != ownValue / 2,
+          "и это не то же число, что считал экран");
+
+    // ---- Что написано на экране ----
+    std::vector<std::string> sink;
+    {
+        ui::UiSystem sys;
+        sys.setDensityDpi(DPI);
+        sys.setScreenSize(W, H);
+        sys.openTrade((u32)trader);
+        sys.tradeCtx.tab = 1;              // продать
+        sys.setTextSink(&sink);
+        sys.tickUi(1.f / 60.f);
+        sys.buildFrame(pl, wd, 60.f);
+        sys.setTextSink(nullptr);
+    }
+
+    char want[64], stale[64];
+    std::snprintf(want,  sizeof(want),  "%u gold", (unsigned)q.unitPrice);
+    std::snprintf(stale, sizeof(stale), "%u gold", (unsigned)(ownValue / 2));
+    check(onScreen(sink, want), "цена сделки стоит на карточке");
+    check(!onScreen(sink, stale), "а самодельной цены на экране нет");
+
+    // ---- И столько же приходит в кошелёк ----
+    const u64 before = wal->gold;
+    const auto st = trade::sell(reg, pl.entity(), trader, SOLD, 1);
+    check(st == trade::TradeResult::Ok, "продано");
+    std::snprintf(m, sizeof(m), "кошелёк %llu -> %llu, на ярлыке было %u",
+                  (unsigned long long)before, (unsigned long long)wal->gold,
+                  (unsigned)q.unitPrice);
+    check(true, m);
+    check(wal->gold - before == (u64)q.unitPrice,
+          "заплатили ровно столько, сколько обещал ярлык");
+
+    config::settings() = savedCfg;
+    config::L().setLanguage(savedCfg.language);
+}
+
+// ------------------------------------------------------------
+void testTradeRefusalIsVisibleAndDead() {
+    group("торговля: чего не берут — видно, и нажатие ничего не делает");
+
+    world::blocks();
+    items::items();
+
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings() = config::Settings{};
+    config::settings().language = config::Language::Russian;
+    config::L().setLanguage(config::Language::Russian);
+
+    constexpr i32 W = 1280, H = 720, DPI = 320;
+    constexpr u16 TRADED   = items::ITEM_IRON_INGOT;
+    constexpr u16 UNTRADED = items::ITEM_WOOD;
+
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+    world::ChunkManager wd(0xDEA1ull, 1);
+
+    auto* inv = pl.inventory();
+    auto* wal = pl.wallet();
+    if (!inv || !wal) { config::settings() = savedCfg; return; }
+
+    // В сумке ТОЛЬКО то, чего торговец не берёт: тогда на вкладке
+    // ровно одна карточка, и нажимать не во что больше.
+    for (u32 i = 0; i < items::INV_TOTAL_SLOTS; ++i) inv->at(i).clear();
+    inv->addItem(UNTRADED, 5);
+
+    const ecs::Entity trader = makeTrader(reg, TRADED, 50);
+
+    const auto q = trade::quoteSell(reg, pl.entity(), trader, UNTRADED, 1);
+    check(q.result == trade::TradeResult::NotAllowed, "сделки нет");
+    check(q.unitPrice == 0, "и цены у неё нет");
+
+    std::vector<std::string> sink;
+    ui::UiSystem sys;
+    sys.setDensityDpi(DPI);
+    sys.setScreenSize(W, H);
+    sys.openTrade((u32)trader);
+    sys.tradeCtx.tab = 1;
+    sys.setTextSink(&sink);
+    sys.tickUi(1.f / 60.f);
+    sys.buildFrame(pl, wd, 60.f);
+    sys.setTextSink(nullptr);
+
+    // Причина отказа написана словами, и словами языка игры.
+    const std::string why = trade::statusString(trade::TradeResult::NotAllowed);
+    check(!hasLatin(why.c_str()), "причина отказа переведена");
+    check(onScreen(sink, why), "и она стоит на карточке");
+    check(!onScreen(sink, "gold") && !onScreen(sink, "золота"),
+          "ценника у того, чего не берут, нет");
+
+    // ---- Нажатие ----
+    //
+    // Обработчик сделки подключён, как в игре: если бы карточка его
+    // позвала, продажа бы случилась.
+    int sellCalls = 0;
+    sys.onTradeSell = [&](u16 itemId, u16 count) {
+        ++sellCalls;
+        trade::sell(reg, pl.entity(), trader, itemId, count);
+    };
+
+    const ui::Rect body = sys.layout().menuBelowTabs();
+    int tapped = 0;
+    const u32 had = inv->countOf(UNTRADED);
+    const u64 goldWas = wal->gold;
+    for (const ui::Rect& r : sys.interactiveRects()) {
+        const f32 cx = r.x + r.w * 0.5f, cy = r.y + r.h * 0.5f;
+        if (!body.contains(cx, cy)) continue;   // вкладки и крестик — не карточки
+        ++tapped;
+        sys.routeTouch(1, cx, cy, 0);
+        sys.routeTouch(1, cx, cy, 1);
+    }
+
+    char m[160];
+    std::snprintf(m, sizeof(m), "карточек в списке %d, вызовов продажи %d",
+                  tapped, sellCalls);
+    check(true, m);
+    check(tapped == 1, "карточка на экране одна");
+    check(sellCalls == 0, "и нажатие по ней не начинает сделку");
+    check(inv->countOf(UNTRADED) == had, "предмет остался в сумке");
+    check(wal->gold == goldWas, "и золота не прибавилось");
+
+    config::settings() = savedCfg;
+    config::L().setLanguage(savedCfg.language);
+}
+
+// ------------------------------------------------------------
+void testWholeBagIsOffered() {
+    group("торговля: предлагается всё, что игрок несёт");
+
+    world::blocks();
+    items::items();
+
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings() = config::Settings{};
+    config::settings().language = config::Language::English;
+    config::L().setLanguage(config::Language::English);
+
+    constexpr i32 W = 1280, H = 720, DPI = 320;
+
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+    world::ChunkManager wd(0xB1A5ull, 1);
+
+    auto* inv = pl.inventory();
+    if (!inv) { config::settings() = savedCfg; return; }
+    for (u32 i = 0; i < items::INV_TOTAL_SLOTS; ++i) inv->at(i).clear();
+
+    // Двадцать седьмая ячейка сумки и пояс: и то, и другое старая
+    // сетка «четыре ряда по шесть» не рисовала вовсе — двадцать
+    // четыре ячейки из двадцати семи, и ни одной из пояса.
+    const u32 lastMain = items::INV_MAIN_OFFSET + items::INV_MAIN_SLOTS - 1;
+    inv->at(lastMain).itemId = items::ITEM_IRON_INGOT;
+    inv->at(lastMain).count  = 2;
+    inv->at(items::INV_HOTBAR_OFFSET).itemId = items::ITEM_WOOD;
+    inv->at(items::INV_HOTBAR_OFFSET).count  = 7;
+
+    const ecs::Entity trader = makeTrader(reg, items::ITEM_IRON_INGOT, 30);
+
+    std::vector<std::string> sink;
+    ui::UiSystem sys;
+    sys.setDensityDpi(DPI);
+    sys.setScreenSize(W, H);
+    sys.openTrade((u32)trader);
+    sys.tradeCtx.tab = 1;
+    sys.setTextSink(&sink);
+    sys.tickUi(1.f / 60.f);
+    sys.buildFrame(pl, wd, 60.f);
+    sys.setTextSink(nullptr);
+
+    check(onScreen(sink, items::items().name(items::ITEM_IRON_INGOT)),
+          "последняя ячейка сумки предложена");
+    check(onScreen(sink, items::items().name(items::ITEM_WOOD)),
+          "и то, что лежит на поясе, тоже");
+
+    config::settings() = savedCfg;
+    config::L().setLanguage(savedCfg.language);
+}
+
 int main() {
     std::printf("hostcheck: проверки логики\n");
     testNoise();
@@ -30375,6 +30657,9 @@ int main() {
     testHealthRegenWaitsForCalm();
     testMobsThreatenNewPlayer();
     testCoinsGoToTheWallet();
+    testTradeTellsTruePrice();
+    testTradeRefusalIsVisibleAndDead();
+    testWholeBagIsOffered();
     testLostGoldSurvivesSave();
     testLostGoldMarkOnScreen();
     testVillageRemembers();
