@@ -33,6 +33,7 @@
 #include "ecs/registry.h"
 #include "config/settings.h"
 #include "config/localization.h"
+#include "present/script.h"
 
 #include <cstdio>
 #include <cstring>
@@ -226,6 +227,12 @@ struct Opts {
     std::string preview;
     /// Вкладка настроек: 0 управление … 4 графика.
     int settingsTab = 0;
+    /// Презентация: какой кадр ролика и через сколько секунд от его
+    /// начала (текст уже проявился). Отрицательная доля загрузки —
+    /// ролик идёт; 0..1 — мир ещё строится.
+    int   presentShot = 3;
+    float presentAt = 3.f;
+    float presentLoading = -1.f;
 };
 
 } // namespace
@@ -267,6 +274,7 @@ int main(int argc, char** argv) {
             else if (v == "dialogue")   o.screen = ui::Screen::Dialogue;
             else if (v == "mainmenu")   o.screen = ui::Screen::MainMenu;
             else if (v == "layout")     o.screen = ui::Screen::ButtonLayout;
+            else if (v == "presentation") o.screen = ui::Screen::Presentation;
             else { std::printf("uishot: неизвестный экран «%s»\n", v.c_str()); return 1; }
         }
         else if (k == "--target") o.target = true;
@@ -285,6 +293,9 @@ int main(int argc, char** argv) {
         else if (k == "--under")  o.under = next();
         else if (k == "--preview") o.preview = next();
         else if (k == "--tab")    o.settingsTab = std::atoi(next());
+        else if (k == "--shot")   o.presentShot = std::atoi(next());
+        else if (k == "--at")     o.presentAt = (f32)std::atof(next());
+        else if (k == "--loading") o.presentLoading = (f32)std::atof(next());
     }
 
     world::blocks();
@@ -314,10 +325,33 @@ int main(int argc, char** argv) {
 
     // Главное меню и экраны, открытые из него: игры ещё нет.
     if (o.screen == ui::Screen::MainMenu) sys.atMainMenu = true;
-    if (o.screen == ui::Screen::Worlds || o.screen == ui::Screen::NewWorld) {
+    if (o.screen == ui::Screen::Worlds || o.screen == ui::Screen::NewWorld ||
+        o.screen == ui::Screen::Presentation) {
         sys.atMainMenu = true;
         sys.navStack[0] = ui::Screen::MainMenu;
         sys.navDepth = 1;
+    }
+
+    // Презентация: то же заполнение, что делает движок из ролика
+    // (main.cpp, updatePresentation), — по тому же сценарию.
+    if (o.screen == ui::Screen::Presentation) {
+        const u32 n = present::shotCount();
+        const u32 k = (u32)std::max(0, o.presentShot) % n;
+        const present::Sample S = present::sample(present::shotStart(k) + o.presentAt);
+        const present::Shot& sh = present::shots()[S.shot];
+        ui::PresentationView& v = sys.presentation;
+        v.loading      = o.presentLoading >= 0.f;
+        v.loadProgress = std::max(0.f, o.presentLoading);
+        v.shot  = S.shot;
+        v.shots = n;
+        v.title = sh.title;
+        v.body  = sh.body;
+        v.textAlpha = S.textAlpha;
+        v.progress  = S.progress;
+        v.headline  = sh.beat == present::Beat::Title || sh.beat == present::Beat::Finale;
+        v.markCount = std::min<u32>(n, ui::PresentationView::MAX_MARKS);
+        for (u32 i = 0; i < v.markCount; ++i)
+            v.marks[i] = present::shotStart(i) / present::totalDuration();
     }
 
     // Миры: несколько настоящих на вид карточек — с названием,

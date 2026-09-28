@@ -44,6 +44,16 @@
 #include "world/block.h"
 #include "world/terrain.h"
 #include "world/features.h"
+#include "present/scene.h"
+#include "core/orientation.h"
+#include "present/script.h"
+#include "combat/weapon.h"
+#include "combat/swing.h"
+#include "entity/mob_rigs.h"
+#include "mobs/mob_def.h"
+#include "npc/npc_def.h"
+#include "npc/npc_rig.h"
+#include "player/player_rig.h"
 
 #include <chrono>
 #include <cstdio>
@@ -229,6 +239,12 @@ int main(int argc, char** argv) {
     // По умолчанию — как игра рисовала до раздела «Графика»: прежние
     // кадры повторяются байт в байт.
     config::GraphicsSettings gfx;
+    // Кадр презентации: мир ролика с правками сцены, актёры, камера,
+    // небо и погода — из сценария в момент t (present/script.h). Те
+    // же числа, что у игры, — ради них сценарий и сцена и живут без
+    // мира и видеокарты. --present <t> или --present-shot <кадр> <доля>.
+    bool  presentMode = false;
+    float presentT = 0.f;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto next = [&]() -> const char* { return (i + 1 < argc) ? argv[++i] : "0"; };
@@ -308,6 +324,14 @@ int main(int argc, char** argv) {
         else if (a == "--brightness") gfx.brightness = (float)atof(next());
         else if (a == "--fov") gfx.fov = (float)atof(next());
         else if (a == "--precip-before-sky") precipBeforeSky = true;
+        else if (a == "--present") { presentMode = true; presentT = (float)atof(next()); }
+        else if (a == "--present-shot") {
+            presentMode = true;
+            const u32 k = (u32)std::max(0, atoi(next()));
+            const float f = (float)atof(next());
+            const u32 n = present::shotCount();
+            presentT = present::shotStart(k % n) + present::shots()[k % n].hold * f;
+        }
         else if (a == "--scene") {
             const std::string v = next();
             if (v == "minimal") minimalScene = true;
@@ -317,6 +341,22 @@ int main(int argc, char** argv) {
     }
 
     gfx.clamp();
+
+    // Мир ролика: зерно и середина сцены — его, небо рисуется всегда
+    // (в ролике оно в каждом кадре).
+    present::Sample presentS;
+    if (presentMode) {
+        presentS = present::sample(presentT);
+        presentT = std::fmod(std::max(presentT, 0.f), present::totalDuration());
+        seed = present::SCENE_SEED;
+        px = present::CENTER_X;
+        pz = present::CENTER_Z;
+        drawSky = true;
+        camGiven = true;
+        std::printf("vkcheck: презентация — t %.2f из %.2f, кадр %u%s, доля ролика %.3f\n",
+                    (double)presentT, (double)present::totalDuration(), presentS.shot,
+                    presentS.transition ? " (переход)" : "", (double)presentS.progress);
+    }
 
     // ---- инстанс со слоем проверки ----
     const char* layers[] = { "VK_LAYER_KHRONOS_validation" };
@@ -550,6 +590,8 @@ int main(int argc, char** argv) {
     // ---- мир: тот же генератор и тот же мешер ----
     world::blocks();
     world::TerrainGenerator gen(seed);
+    present::Edits presentEdits;
+    if (presentMode) presentEdits = present::buildEdits();
     // Радиус в чанках — как дальность прорисовки в игре.
     const int R = viewDist;
     struct Mesh { vk::Buffer vb, ib; u32 opaque = 0, total = 0; glm::vec3 origin{0}; };
@@ -567,6 +609,15 @@ int main(int argc, char** argv) {
             } else {
                 world::computeChunkColumns(gen, cx, cz, cols);
                 world::generateChunkVoxels(*c, gen, cols.data(), seed);
+                // Высоты поверхности — как их пишет ChunkManager: из тех
+                // же колонок. По ним ролик ставит актёров на землю.
+                for (i32 x = 0; x < world::CHUNK_SIZE; ++x)
+                    for (i32 z = 0; z < world::CHUNK_SIZE; ++z)
+                        c->surfaceY[(usize)x * world::CHUNK_SIZE + z] =
+                            (i16)cols[(usize)x * world::CHUNK_SIZE + z].surface;
+                // Площадки сцены — той же функцией, что источник правок
+                // мира ролика в игре.
+                if (presentMode) present::applyEdits(presentEdits, world::ChunkCoord{ cx, cz }, *c);
             }
             c->generated.store(true);
             chunks.push_back(c);
@@ -588,6 +639,38 @@ int main(int argc, char** argv) {
             c->voxels[world::chunkIndex(lx, y + 1, lz)] = world::TORCH;
             std::printf("vkcheck: факел в (%d %d %d)\n", t.x, y + 1, t.y);
             break;
+        }
+    }
+
+    // ---- презентация: сцена по готовому миру, блоки в момент t ----
+    present::Scene presentScene;
+    auto worldVoxel = [&](i32 x, i32 y, i32 z) -> u16 {
+        if (y < 0 || y >= world::CHUNK_SIZE_Y) return world::AIR;
+        const i32 cx = (i32)std::floor((float)x / (float)world::CHUNK_SIZE);
+        const i32 cz = (i32)std::floor((float)z / (float)world::CHUNK_SIZE);
+        const world::Chunk* c = findChunk(cx, cz);
+        if (!c) return world::AIR;
+        return c->voxels[world::chunkIndex(x - cx * world::CHUNK_SIZE, y, z - cz * world::CHUNK_SIZE)];
+    };
+    const present::VoxelFn worldVoxelFn = worldVoxel;
+    auto worldGround = [&](i32 x, i32 z) -> i32 {
+        const i32 cx = (i32)std::floor((float)x / (float)world::CHUNK_SIZE);
+        const i32 cz = (i32)std::floor((float)z / (float)world::CHUNK_SIZE);
+        const world::Chunk* c = findChunk(cx, cz);
+        if (!c) return -1;
+        const i32 lx = x - cx * world::CHUNK_SIZE, lz = z - cz * world::CHUNK_SIZE;
+        const i32 surf = c->surfaceY[(usize)lx * world::CHUNK_SIZE + lz];
+        return present::groundIn(worldVoxelFn, surf, x, z);
+    };
+    if (presentMode) {
+        presentScene.init(worldGround);
+        for (const present::TimedVoxel& tv : presentScene.timed()) {
+            const i32 cx = (i32)std::floor((float)tv.pos.x / (float)world::CHUNK_SIZE);
+            const i32 cz = (i32)std::floor((float)tv.pos.z / (float)world::CHUNK_SIZE);
+            for (auto& ch : chunks)
+                if (ch->coord.x == cx && ch->coord.z == cz)
+                    ch->voxels[world::chunkIndex(tv.pos.x - cx * world::CHUNK_SIZE, tv.pos.y,
+                                                 tv.pos.z - cz * world::CHUNK_SIZE)] = tv.at(presentT);
         }
     }
 
@@ -727,6 +810,18 @@ int main(int argc, char** argv) {
             pitch = showPitch;
         }
     }
+    if (presentMode) {
+        eye   = presentS.eye;
+        yaw   = presentS.yaw;
+        pitch = presentS.pitch;
+        timeOfDay = presentS.timeOfDay;
+        timeGiven = true;
+        cloud = presentS.cloud; rain = presentS.rain; rainbow = presentS.rainbow;
+        windX = present::WIND_X; windZ = present::WIND_Z;
+        weatherGiven = true;
+        std::printf("vkcheck: презентация — глаз %.1f %.1f %.1f, yaw %.3f, pitch %.3f\n",
+                    (double)eye.x, (double)eye.y, (double)eye.z, (double)yaw, (double)pitch);
+    }
     cam.setDebugCamera(eye, yaw, pitch);
 
     // Свет суток берётся из того же DayCycle, что у игры, а не из
@@ -773,6 +868,38 @@ int main(int argc, char** argv) {
         std::printf("vkcheck: факел — сила %.2f, радиус %.1f, цвет %.2f %.2f %.2f\n",
                     (double)l.power, (double)l.radius,
                     (double)l.color.r, (double)l.color.g, (double)l.color.b);
+    }
+
+    // Ролик: кто в кадре в момент t, и свет — факелы сцены и деревни
+    // и факел в руке героя, теми же правилами, что LightField в игре:
+    // ближние восемь.
+    std::vector<present::Actor> presentActors;
+    if (presentMode) {
+        presentScene.actors(presentT, presentActors);
+        // Перебор — тот же, что у LightField::scan: коробка вокруг
+        // глаза, а не весь мир. Лава в глубине в кадр не светит и в игре.
+        std::vector<render::PointLight> ls;
+        const i32 ex = (i32)std::floor(eye.x), ey = (i32)std::floor(eye.y),
+                  ez = (i32)std::floor(eye.z);
+        const i32 RXZ = render::LightField::SCAN_RADIUS_XZ, RY = render::LightField::SCAN_RADIUS_Y;
+        for (i32 y = std::max(0, ey - RY); y <= std::min(world::CHUNK_SIZE_Y - 1, ey + RY); ++y)
+            for (i32 z = ez - RXZ; z <= ez + RXZ; ++z)
+                for (i32 x = ex - RXZ; x <= ex + RXZ; ++x) {
+                    const u16 b = worldVoxel(x, y, z);
+                    if (b == world::AIR) continue;
+                    const render::PointLight l = render::LightField::lightOfBlock(b, { x, y, z });
+                    if (l.power > 0.f) ls.push_back(l);
+                }
+        for (const present::Actor& a : presentActors)
+            if (a.kind == present::ActorKind::Hero && a.held == items::ITEM_TORCH)
+                ls.push_back(render::LightField::heldLight(world::TORCH, a.pos));
+        std::sort(ls.begin(), ls.end(), [&](const render::PointLight& p, const render::PointLight& q) {
+            return glm::length(p.pos - eye) < glm::length(q.pos - eye);
+        });
+        const u32 nl = (u32)std::min<usize>(ls.size(), render::MAX_GPU_LIGHTS);
+        cam.setLights(ls.data(), nl);
+        std::printf("vkcheck: презентация — светильников рядом %zu, в кадр %u, актёров %zu\n",
+                    ls.size(), nl, presentActors.size());
     }
 
     // Угол обзора и каскады теней — тем же расчётом, что в игре.
@@ -924,14 +1051,91 @@ int main(int argc, char** argv) {
     struct CRange { u32 first = 0, count = 0; i32 vertexOffset = 0; };
     std::vector<CRange> cRanges;
     std::vector<render::VoxelModelRenderer::Draw> cDraws;
-    if (showcase) {
+    if (showcase || presentMode) {
         items::items();
         render::CreatureModels set;
-        entity::ShowcaseSlot slots[entity::SHOWCASE_MAX];
-        const u8 n = entity::buildShowcase(slots, entity::SHOWCASE_MAX,
-                                           showcasePhase, showcasePhase > 0.f ? 0.6f : 0.f);
-        // Сетка по пять в ряд, ряды уходят вдаль: мелкие спереди.
         render::ModelInstances inst;
+        u32 n = 0;
+        if (presentMode) {
+            // Актёры ролика — тем же путём, что их сущности в игре
+            // проходят через MobRenderer, NpcRenderer и ItemRenderer:
+            // оснастка, поза из шага и замаха, модель в руке.
+            constexpr float TAU = 6.2831853f;
+            auto holdIn = [&](u16 item, const entity::Rig& rig, const entity::Pose& pose,
+                              const glm::vec3& at, float yawA, float flash) {
+                if (item == items::ITEM_NONE) return;
+                const render::VoxelModel& m = items::itemModel(item);
+                if (m.cells.empty()) return;
+                render::placeHeld(set.addModel(m), m, entity::resolveGrip(rig, pose, at, yawA),
+                                  flash, inst, items::heldUpright(item));
+            };
+            for (const present::Actor& a : presentActors) {
+                anim::AnimState st;
+                st.time = presentT;
+                entity::Pose pose;
+                switch (a.kind) {
+                    case present::ActorKind::Hero: {
+                        const entity::Rig& rig = player::rig();
+                        set.addRig(rig);
+                        st.phase = a.walked / std::max(0.1f, rig.strideLength) * TAU;
+                        st.speedNorm = std::min(1.f, a.speed / 7.5f);
+                        st.attack = a.attack;
+                        st.attackShape = combat::weapons().get(a.weapon).shape;
+                        st.guard = a.guard;
+                        anim::poseFor(rig, pose, st);
+                        render::placeCreature(set, rig, pose, a.pos, a.yaw, 0.f, inst);
+                        const u16 item = a.weapon ? items::items().itemForWeapon(a.weapon) : a.held;
+                        holdIn(item, rig, pose, a.pos, a.yaw, 0.f);
+                        break;
+                    }
+                    case present::ActorKind::Npc: {
+                        const npc::NpcDef& def = npc::npcRegistry().get(a.type);
+                        const entity::Rig& rig = npc::rigFor(a.type, a.seed);
+                        set.addRig(rig);
+                        st.phase = a.walked / std::max(0.1f, rig.strideLength) * TAU;
+                        st.speedNorm = std::min(1.f, a.speed / std::max(0.1f, def.moveSpeed));
+                        st.attackShape = combat::weapons().get(def.weaponId).shape;
+                        anim::poseFor(rig, pose, st);
+                        render::placeCreature(set, rig, pose, a.pos, a.yaw, 0.f, inst);
+                        holdIn(items::items().itemForWeapon(def.weaponId), rig, pose, a.pos, a.yaw, 0.f);
+                        break;
+                    }
+                    case present::ActorKind::Mob: {
+                        const mobs::MobDef& def = mobs::mobRegistry().get(a.type);
+                        const entity::Rig& rig = mobs::rigFor(a.type);
+                        set.addRig(rig);
+                        st.phase = a.walked / std::max(0.1f, rig.strideLength) * TAU;
+                        st.speedNorm = std::min(1.f, a.speed / std::max(0.1f, def.chaseSpeed));
+                        combat::SwingState sw;
+                        sw.windupLeft = a.swingLeft; sw.windupTotal = a.swingTotal;
+                        sw.follow = a.swingFollow;
+                        st.attack = a.death > 0.f ? 0.f : sw.pose();
+                        st.attackShape = def.attackShape;
+                        st.death = a.death;
+                        anim::poseFor(rig, pose, st);
+                        render::placeCreature(set, rig, pose, a.pos, a.yaw, a.flash, inst);
+                        break;
+                    }
+                    case present::ActorKind::Pickup: {
+                        const render::VoxelModel& m = items::itemModel(a.type);
+                        if (m.cells.empty()) break;
+                        render::VoxelModelInstance one{};
+                        one.pos = a.pos + glm::vec3(0.f, 0.10f, 0.f);   // render::PICKUP_HOVER
+                        one.scale = 1.f;
+                        one.rot = orient::yawQuat(a.yaw + presentT * 0.9f);
+                        one.tintGpu = render::packInstanceColor(0xFFFFFFFFu);
+                        one.flash = 0.f;
+                        inst.push_back({ set.addModel(m), one });
+                        break;
+                    }
+                }
+                ++n;
+            }
+        } else {
+        entity::ShowcaseSlot slots[entity::SHOWCASE_MAX];
+        n = entity::buildShowcase(slots, entity::SHOWCASE_MAX,
+                                  showcasePhase, showcasePhase > 0.f ? 0.6f : 0.f);
+        // Сетка по пять в ряд, ряды уходят вдаль: мелкие спереди.
         u32 swordMesh = render::CreatureModels::NONE;
         const u16 sword = holdItem > 0 ? (u16)holdItem : items::items().itemForWeapon(1);
         for (u8 i = 0; i < n; ++i) {
@@ -950,6 +1154,7 @@ int main(int argc, char** argv) {
                 render::placeHeld(swordMesh, items::itemModel(sword),
                                   entity::resolveGrip(*slots[i].rig, pose, at, 3.14159265f),
                                   0.f, inst, items::heldUpright(sword));
+        }
         }
         std::vector<render::VoxelModelVertex> cv;
         std::vector<u32> ci;
@@ -1080,6 +1285,15 @@ int main(int argc, char** argv) {
             if (b == world::AIR || world::blocks().get(b).isLiquid) continue;
             outlineAt = { wx, wy, wz };
             break;
+        }
+    }
+    // Ролик: рамка на блоке, по которому бьёт герой, — с набитой долей.
+    if (presentMode) {
+        const present::MiningView mv = presentScene.mining(presentT);
+        if (mv.active) {
+            outlineGiven = true;
+            outlineAt = mv.block;
+            outlineMine = std::max(0.01f, mv.progress);
         }
     }
     if (outlineGiven) {

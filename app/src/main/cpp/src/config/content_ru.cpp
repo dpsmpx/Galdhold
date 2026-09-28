@@ -605,6 +605,68 @@ const ContentPair CONTENT_RU[] = {
     { "Not enough items",       "Столько не наберётся" },
     { "Not taken here",         "Здесь не берут" },
     { "Nothing to sell",        "Продавать нечего" },
+
+    // ---- Презентация: заголовки и рассказ кадров (present/script.cpp) ----
+    { "An open voxel world",    "Открытый воксельный мир" },
+    { "Mountains, valleys, forests and villages grow from a single seed: "
+      "the same seed always gives the same world.",
+      "Горы, долины, леса и деревни вырастают из одного зерна: одно и то "
+      "же зерно — всегда один и тот же мир." },
+    { "Rivers with a history",  "Реки с историей" },
+    { "One drainage network carves the valleys: tributaries meet, "
+      "lakes fill the hollows and wet banks turn green.",
+      "Одна речная сеть прорезает долины: притоки сливаются, озёра "
+      "заполняют низины, а влажные берега зеленеют." },
+    { "Plants smaller than a block", "Растения мельче блока" },
+    { "Trees, bushes, grass and flowers are built from voxels four to "
+      "eight times smaller than a block and grow in groves and meadows.",
+      "Деревья, кусты, трава и цветы собраны из вокселей в четыре–восемь "
+      "раз мельче блока и растут рощами и полянами." },
+    { "Villages that live their own life", "Деревни живут своей жизнью" },
+    { "Four ways of village life and seven roles: the elder gives quests, "
+      "the trader sells, the guard protects. No two villagers look alike.",
+      "Четыре уклада и семь ролей: староста даёт задания, торговец "
+      "продаёт, стражник охраняет. Двух одинаковых жителей нет." },
+    { "Mining takes time",      "Добыча требует времени" },
+    { "Fists take only loose ground; stone, ore and wood need a pickaxe "
+      "or an axe of the right tier. Tools wear out and are repaired.",
+      "Руками берётся только рыхлое; камню, руде и дереву нужны кирка "
+      "или топор нужной ступени. Инструмент изнашивается и чинится." },
+    { "Craft from what you gather", "Ремесло из собранного" },
+    { "No starting kit: sticks fall from leaves, flint from gravel - and "
+      "here is the first pickaxe. 37 recipes, in the field and at stations.",
+      "Стартового набора нет: палки падают с листвы, кремень — из "
+      "щебня, и вот первая кирка. 37 рецептов — в поле и на станциях." },
+    { "Every item is a model",  "Каждый предмет — модель" },
+    { "Tools, weapons, potions and food are made of small voxels. Loot "
+      "hovers, sparkles with its rarity color and flies to the player.",
+      "Инструменты, оружие, зелья и еда собраны из мелких вокселей. "
+      "Добыча парит, искрится цветом редкости и сама летит в руки." },
+    { "A living world",         "Живой мир" },
+    { "Twelve kinds of creatures: peaceful herds, predators and bosses. "
+      "They walk with the same physics as the player.",
+      "Двенадцать видов существ: мирные стада, хищники и боссы. Ходят "
+      "они по той же физике, что и игрок." },
+    { "Combat you can read",    "Бой, который читается" },
+    { "Every blow starts with a wind-up. Block it, parry at the last "
+      "moment or dash aside; Resonance grows with every hit.",
+      "Каждый удар начинается с замаха. Прими его на защиту, отбей в "
+      "последний миг или уйди рывком; Резонанс растёт с каждым попаданием." },
+    { "Night is dark, fire is warm", "Ночь темна, огонь согревает" },
+    { "Real light: torches, lanterns and a flame in your hand. The day "
+      "turns into night, and the night brings danger.",
+      "Настоящий свет: факелы, фонари и пламя в руке. День сменяется "
+      "ночью, а ночь приносит опасность." },
+    { "Weather made of cyclones", "Погода из циклонов" },
+    { "Clouds with thickness and shadow, rain, snow and storms come and "
+      "go - and a rainbow when the sky clears.",
+      "Тучи с толщиной и тенью, дождь, снег и бури приходят и уходят — "
+      "а когда небо расчищается, встаёт радуга." },
+    { "Your story begins here", "Ваша история начинается здесь" },
+    { "Open world, crafting, combat, villages and quests. "
+      "Build, explore, survive.",
+      "Открытый мир, ремесло, бой, деревни и задания. Стройте, "
+      "исследуйте, выживайте." },
 };
 
 const usize CONTENT_RU_COUNT = sizeof(CONTENT_RU) / sizeof(CONTENT_RU[0]);

@@ -228,6 +228,11 @@ add_library(native-lib SHARED
     src/npc/npc_def.cpp
     src/npc/npc_spawner.cpp
 
+    # Презентация: ролик по отдельному миру
+    src/present/presentation.cpp
+    src/present/scene.cpp
+    src/present/script.cpp
+
     # Сохранения
     src/save/save_export.cpp
     src/save/save_inventory.cpp

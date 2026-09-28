@@ -58,6 +58,9 @@ static const char* EN[STR_KEY_COUNT] = {
     /* Menu_GroupCharacter */ "CHARACTER",
     /* Menu_GroupWorld */   "WORLD",
     /* Menu_GroupStats */   "STATISTICS",
+    /* Menu_Presentation */ "Presentation",
+    /* Present_Loading */   "Building the scene...",
+    /* Present_Next */      "NEXT",
 
     /* World_Title */       "WORLDS",
     /* World_New */         "NEW WORLD",
@@ -286,6 +289,9 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Menu_GroupCharacter */ "ПЕРСОНАЖ",
     /* Menu_GroupWorld */   "МИР",
     /* Menu_GroupStats */   "СТАТИСТИКА",
+    /* Menu_Presentation */ "Презентация",
+    /* Present_Loading */   "Строим сцену...",
+    /* Present_Next */      "ДАЛЕЕ",
 
     /* World_Title */       "МИРЫ",
     /* World_New */         "НОВЫЙ МИР",

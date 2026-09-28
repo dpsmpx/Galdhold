@@ -86,6 +86,10 @@ public:
                       float maxWidth, float scale, UiColor c);
     /// Сколько места займёт такой текст, ничего не рисуя.
     float wrappedHeight(const std::string& s, float maxWidth, float scale) const;
+    /// Те же строки, что нарисует textWrapped, — для текста, который
+    /// выравнивают иначе, чем по левому краю (заголовок посередине).
+    std::vector<std::string> wrappedLines(const std::string& s, float maxWidth,
+                                          float scale) const;
     float textHeight(float scale) const { return 7.f * glyphPx(scale); }
     /// Шаг строки при переносе: высота глифа и два пикселя шрифта.
     float lineStep(float scale) const { return 9.f * glyphPx(scale); }
