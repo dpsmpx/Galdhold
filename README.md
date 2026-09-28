@@ -6,7 +6,7 @@
 
 ![Build](https://github.com/dpsmpx/3D_Voxel_OpenWorld_RPG/actions/workflows/build.yml/badge.svg)
 ![Lines](https://img.shields.io/badge/lines-149k-blue)
-![Checks](https://img.shields.io/badge/checks-3261-green)
+![Checks](https://img.shields.io/badge/checks-4143-green)
 ![Android](https://img.shields.io/badge/Android-7.0%2B-orange)
 ![Vulkan](https://img.shields.io/badge/Vulkan-1.1-red)
 
@@ -16,7 +16,7 @@
 музыка генерируются процедурно при запуске.
 
 > **Состояние проекта.** Код собирается и линкуется без ошибок и
-> предупреждений, логика покрыта **3261 автоматической проверкой**
+> предупреждений, логика покрыта **4143 автоматическими проверками**
 > (`tools/hostcheck/run.sh`). Проверочные кадры рисуются настоящим
 > Vulkan на хосте, а APK проверен на **двух физических Android-
 > устройствах** — Redmi Note 13 и Poco X7 Pro 5G. На них проверены
