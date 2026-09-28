@@ -184,6 +184,15 @@ public:
     void setFirstPersonEye(f32 e)      { if (!debugCamera_) firstEyeH_ = e; }
     void setThirdPersonDistance(f32 d) { if (!debugCamera_) thirdDist_ = d; }
     void setThirdPersonHeight(f32 h)   { if (!debugCamera_) thirdOff_ = h; }
+
+    /// ---- Камера ролика ----
+    ///
+    /// Презентация водит камеру сама (present/script.h): глаз ровно в
+    /// точке цели, без роста, покачивания, тряски и столкновения с
+    /// миром — путь проложен заранее. Модель героя при этом видна:
+    /// камера не в его глазах, а в стороне, как в третьем лице.
+    void setCinematic(bool on) { if (!debugCamera_) cinematic_ = on; }
+    bool cinematic() const     { return cinematic_; }
     void setHeadBob(f32 phase, f32 amount) {
         if (debugCamera_) return;
         bobPhase_ = phase; bobAmount_ = amount;
@@ -250,6 +259,8 @@ public:
     void followTarget(world::ChunkManager& world, const glm::vec3& aimDir) {
         // Прибитую камеру не двигает никто.
         if (debugCamera_) return;
+        // Камера ролика стоит там, куда её поставили.
+        if (cinematic_) { position_ = targetPos_; return; }
 
         /// Сглаженная цель (чуть выше ступней для третьего лица)
         glm::vec3 pivot = targetPos_ + glm::vec3(0, thirdOff_, 0);
@@ -452,6 +463,7 @@ private:
     f32 timeOfDay_ = 0.3f;
 
     bool firstPerson_ = false;
+    bool cinematic_ = false;   ///< см. setCinematic
 
     /// За сколько гаснет полная травма: примерно полсекунды.
     static constexpr f32 SHAKE_DECAY  = 2.2f;

@@ -51,6 +51,7 @@
 #include "render/iso_save.h"
 
 #include "player/player.h"
+#include "present/presentation.h"
 #include "physics/raycast.h"
 #include "physics/collision.h"
 
@@ -235,6 +236,12 @@ struct Engine {
     /// Окно пересоздано посреди игры (приложение сворачивали): после
     /// него возвращаемся в игру, а не в меню.
     bool                                   resumeInGame_ = false;
+
+    // ---- Презентация ----
+    /// Ролик по отдельному миру: живёт, пока открыт его экран (см.
+    /// updatePresentation). Мир игрока на это время выгружен из памяти
+    /// и видеопамяти и строится заново, когда ролик закрыт.
+    std::unique_ptr<present::Presentation> presentation_;
     /// Атлас превью миров (ui/preview_atlas.h) и надо ли его
     /// пересобрать. Собирается, только когда открыт экран миров: это
     /// чтение PNG и ожидание GPU, в игре им делать нечего.
@@ -991,6 +998,10 @@ struct Engine {
         previewsDirty_ = true;
         if (isoReady_) { isoSnap.destroy(); isoReady_ = false; }
 
+        // Ролик уходит вместе с окном: его мир, как и мир игрока,
+        // строится заново, а экран при новом окне — главное меню.
+        presentation_.reset();
+
         if (render) {
             render->setUiSystem(nullptr);
             render->shutdown();
@@ -1603,6 +1614,135 @@ struct Engine {
         touch.endFrame();
     }
 
+    // ============================================================
+    // Презентация
+    // ============================================================
+    //
+    // Экран презентации открывает главное меню; ролик строится, когда
+    // движок видит этот экран, и уходит, когда экран закрыт — кнопкой,
+    // «Назад» или сменой окна. Один признак вместо пары «открыть /
+    // закрыть»: закрыть экран можно многими путями, и ни один из них
+    // не обязан помнить про мир ролика.
+
+    /// Кадр презентации.
+    /// @return true — кадр отдан ролику, игры и меню в нём нет.
+    bool updatePresentation(f32 dt) {
+        const bool want = ui && ui->screen == ui::Screen::Presentation;
+        if (!want) {
+            if (presentation_) stopPresentation();
+            return false;
+        }
+        if (!presentation_) startPresentation();
+        present::Presentation& P = *presentation_;
+
+        syncPadButtons(true);
+        touch.setJoystickKeepOut(0.f, 0.f, 0.f, 0.f);
+
+        P.precip().setDensity(render::particleBudget(
+            cfg::settingsConst().graphics.particles).precipDensity);
+        P.update(dt);
+        if (P.takeLightsChanged()) render->invalidateLights();
+
+        // ---- Камера и небо: из сценария ----
+        const present::Sample& s = P.now();
+        world::DayCycle day;
+        day.reset(s.timeOfDay);
+        auto& cam = render->camera();
+        cam.setCinematic(true);
+        cam.setFirstPerson(false);
+        cam.setHeadBob(0.f, 0.f);
+        cam.setTargetPosition(s.eye);
+        cam.setYawPitch(s.yaw, s.pitch);
+        cam.setSunDir(day.sunDirection());
+        cam.setSky(day.skyColor(), day.skyLight(), day.timeOfDay());
+        cam.setWeather(s.cloud, s.rain, s.rainbow, 0.f,
+                       glm::vec2(present::WIND_X, present::WIND_Z));
+        cam.setWorldSeed(present::SCENE_SEED);
+        cam.followTarget(P.world(), cam.forward());
+
+        {
+            audio::AudioListener listener;
+            listener.position = cam.position();
+            listener.forward  = cam.forward();
+            listener.up       = glm::vec3(0.f, 1.f, 0.f);
+            audio::engine().update(dt, listener);
+            audio::events().setRain(s.rain);
+            musicCtx.paused = true;
+            musicCtx.inCombat = false;
+            musicCtx.nearbyHostiles = 0;
+            musicDirector.update(dt, musicCtx);
+        }
+
+        // ---- Что показать поверх ----
+        ui::PresentationView& v = ui->presentation;
+        const present::Shot& sh = present::shots()[s.shot];
+        v.loading      = P.loading();
+        v.loadProgress = P.loadProgress();
+        v.shot         = s.shot;
+        v.shots        = present::shotCount();
+        v.title        = sh.title;
+        v.body         = sh.body;
+        v.textAlpha    = s.textAlpha;
+        v.progress     = s.progress;
+        v.headline     = sh.beat == present::Beat::Title || sh.beat == present::Beat::Finale;
+        v.markCount    = std::min<u32>(present::shotCount(), ui::PresentationView::MAX_MARKS);
+        for (u32 i = 0; i < v.markCount; ++i)
+            v.marks[i] = present::shotStart(i) / present::totalDuration();
+
+        ui->tickUi(dt);
+        ui->setViewYaw(s.yaw);
+
+        evJump_ = evBreak_ = evPlace_ = evAttack_ = evFinish_ =
+            evInteract_ = evUseItem_ = evDash_ = evBlock_ = false;
+        touch.endFrame();
+        return true;
+    }
+
+    /// Открыть ролик: мир игрока — из памяти, мир ролика — в неё.
+    ///
+    /// Мир игрока выгружается целиком, а не остаётся лежать рядом:
+    /// два мира в памяти — это вдвое больше вокселей на телефоне ради
+    /// мира, которого сейчас не видно. Ничего из него не теряется:
+    /// правки игрока живут в save::WorldDeltaStore и лягут на чанки,
+    /// когда меню построит их заново.
+    void startPresentation() {
+        if (world) {
+            const auto coords = world->loadedCoords();
+            for (const auto& c : coords) render->forgetChunk(c);
+            world->removeChunks(coords);
+        }
+        world::particles().reset();
+        world::fires().reset();
+        precip.reset();
+        render->invalidateLights();
+        presentation_ = std::make_unique<present::Presentation>(
+            cfg::settingsConst().graphics.viewDistance);
+        ui->onPresentationNext = [this]() { if (presentation_) presentation_->next(); };
+        touch.cancelAll();
+        LOGI("презентация: мир ролика, зерно %llu, длина %.0f с",
+             (unsigned long long)present::SCENE_SEED, (double)present::totalDuration());
+    }
+
+    /// Закрыть ролик: его чанки — из видеопамяти, его мир — из памяти.
+    /// Мир игрока догрузится вокруг него в главном меню, как после
+    /// загрузки сохранения.
+    void stopPresentation() {
+        presentation_->forgetAll([this](const world::ChunkCoord& c) {
+            render->forgetChunk(c);
+        });
+        presentation_.reset();
+        world::particles().reset();
+        world::fires().reset();
+        precip.reset();
+        render->invalidateLights();
+        render->camera().setCinematic(false);
+        if (world && player)
+            weather.snap(world->generator(), player->controller.state().position,
+                         menuDay_.worldSeconds());
+        touch.cancelAll();
+        LOGI("презентация закрыта");
+    }
+
     void setupButtons() {
         // Положения и размеры — в ui/hud_layout.h, вместе со всей
         // остальной экранной геометрией. Здесь остаются только
@@ -1873,6 +2013,9 @@ struct Engine {
             updateDebugScene(timeSec);
             return;
         }
+
+        // Презентация: свой мир, своя камера, игры нет.
+        if (updatePresentation(dt)) return;
 
         // Главное меню: мир — фон, игры нет (см. updateMainMenu).
         if (ui && ui->atMainMenu) {
@@ -2644,6 +2787,28 @@ struct Engine {
                      spatialHash.cellCount(),
                      timeBuf);
             }
+        }
+
+        // Презентация: свой мир, свой реестр, свой герой.
+        if (render && presentation_) {
+            present::Presentation& P = *presentation_;
+            const render::ParticleBudget budget =
+                render::particleBudget(cfg::settingsConst().graphics.particles);
+            render::precipInstances(P.precip(), 0.f, render->camera().position(),
+                                    precipInstances, budget);
+            render->setPrecip(precipInstances.data(), (u32)precipInstances.size());
+            render::particleInstances(world::particles(), render->camera().position(),
+                                      particleInstances, budget);
+            // Время ролика, а не приложения: вода, трава и искры
+            // качаются одинаково при каждом показе.
+            const f32 t = P.time();
+            render::pickupGlints(P.registry(), t, render->camera().position(),
+                                 particleInstances);
+            render->setParticles(particleInstances.data(), (u32)particleInstances.size());
+            render->prepareFrame(vk, P.world(), P.registry(), t, dt,
+                                 &P.hero(), P.target(), fps);
+            if (render->takeAutoChange()) cfg::settings().save(settingsPath);
+            return;
         }
 
         if (render && world && player) {

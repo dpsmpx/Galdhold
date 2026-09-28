@@ -56,6 +56,10 @@ enum class Screen {
     MainMenu,
     /// Редактор раскладки кнопок — поверх игры, с HUD как в игре.
     ButtonLayout,
+    /// Презентация: ролик по отдельному миру (present/presentation.h).
+    /// Открывается из главного меню и закрывается в него; мир под
+    /// экраном — мир ролика, а не игрока.
+    Presentation,
 };
 
 /// Разделы меню паузы.
@@ -162,11 +166,51 @@ struct PauseLayout {
 struct MainMenuLayout {
     Rect panel{0.f, 0.f, 0.f, 0.f};      ///< затемнённая полоса слева
     Rect title{0.f, 0.f, 0.f, 0.f};
-    /// Продолжить, миры, настройки, выход — сверху вниз.
-    static constexpr u32 BUTTONS = 4;
+    /// Продолжить, миры, презентация, настройки, выход — сверху вниз.
+    static constexpr u32 BUTTONS = 5;
     std::array<Rect, BUTTONS> buttons{};
     /// Строка под «продолжить»: какой мир продолжится.
     Rect caption{0.f, 0.f, 0.f, 0.f};
+};
+
+/// Раскладка экрана презентации: кинополосы, кнопки и место текста.
+///
+/// Мир ролика — главное на этом экране, поэтому всё, что поверх него,
+/// прижато к краям: сверху полоса с номером кадра и кнопками, снизу —
+/// полоса хода ролика, над ней — заголовок и рассказ.
+struct PresentationLayout {
+    Rect barTop{0.f, 0.f, 0.f, 0.f};
+    Rect barBottom{0.f, 0.f, 0.f, 0.f};
+    Rect close{0.f, 0.f, 0.f, 0.f};      ///< выйти в главное меню
+    Rect next{0.f, 0.f, 0.f, 0.f};       ///< следующий кадр
+    Rect chapter{0.f, 0.f, 0.f, 0.f};    ///< «3 / 12»
+    Rect progress{0.f, 0.f, 0.f, 0.f};   ///< ход ролика
+    /// Где рассказ: нижний край — над нижней полосой, высота — сколько
+    /// ему можно занять (сам текст выбирает, сколько займёт).
+    Rect text{0.f, 0.f, 0.f, 0.f};
+    /// Середина экрана — для заголовка в начале и в конце ролика.
+    Rect headline{0.f, 0.f, 0.f, 0.f};
+};
+
+/// Что показывает экран презентации. Заполняет движок из ролика
+/// (present::Presentation) — интерфейс о ролике не знает ничего,
+/// как не знает о торговле и о снимке мира.
+struct PresentationView {
+    bool  loading = true;
+    f32   loadProgress = 0.f;
+    u32   shot = 0;                 ///< идущий кадр (или тот, к которому летим)
+    u32   shots = 1;
+    /// По-английски, как в сценарии: переводит экран (config::tr).
+    const char* title = nullptr;
+    const char* body  = nullptr;
+    f32   textAlpha = 0.f;          ///< 0..1 — текст проявляется и гаснет
+    f32   progress = 0.f;           ///< доля ролика, 0..1
+    /// Заголовок — посередине, крупно: так начинается и кончается ролик.
+    bool  headline = false;
+    /// Где начинаются кадры, доли ролика: отметки на полосе хода.
+    static constexpr u32 MAX_MARKS = 24;
+    std::array<f32, MAX_MARKS> marks{};
+    u32   markCount = 0;
 };
 
 /// Раскладка экрана настроек.
@@ -507,6 +551,7 @@ public:
     /// Раскладки — ровно те, по которым экраны рисуют и ловят касания.
     PauseLayout pauseLayout() const;
     MainMenuLayout mainMenuLayout() const;
+    PresentationLayout presentationLayout() const;
     /// Кнопка ремесла в строке заголовка сумки.
     Rect inventoryCraftButton() const {
         return layout_.titleAction(MODE_BUTTON_W_DP);
@@ -698,6 +743,7 @@ public:
             case Screen::NewWorld:
             case Screen::IsoSnapshot:
             case Screen::MainMenu:
+            case Screen::Presentation:
                 return false;
             default:
                 return true;
@@ -752,6 +798,15 @@ public:
     /// Картинка предпросмотра. Владеет ею вызывающий: интерфейс
     /// только ссылается на неё, пока она показана.
     void setPreviewImage(VkImageView view, VkSampler sampler);
+
+    // ---- Презентация ----
+    //
+    // Ролик ведёт движок: он видит, что открыт экран презентации, и
+    // строит её мир; экран закрыт — мир ролика уходит. Интерфейсу
+    // остаётся показать, что ему дали, и сказать про «Далее».
+    PresentationView presentation;
+    /// «Далее»: следующий кадр ролика.
+    std::function<void()> onPresentationNext;
 
     // ---- Редактор раскладки кнопок (ТЗ 5.2) ----
     //
@@ -1040,6 +1095,8 @@ private:
     void drawWorldsScreen();
     /// Главное меню поверх открытого мира.
     void drawMainMenu();
+    /// Презентация: текст и кнопки поверх мира ролика.
+    void drawPresentation();
     void drawNewWorldScreen();
     void drawIsoSnapshotScreen();
     /// Экранная клавиатура. Область — то, что от экрана осталось.

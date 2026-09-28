@@ -340,6 +340,9 @@ void UiSystem::buildFrame(player::Player& player,
         case Screen::MainMenu:
             drawMainMenu();
             break;
+        case Screen::Presentation:
+            drawPresentation();
+            break;
         case Screen::ButtonLayout: {
             const usize from = ui_.interactiveCount();
             drawHud(player, world, fps);
@@ -3763,25 +3766,39 @@ MainMenuLayout UiSystem::mainMenuLayout() const {
     const f32 avail = layout_.bottom() - pad - top;
     const u32 N = MainMenuLayout::BUTTONS;
 
+    // Столбцом, пока влезает хотя бы с рядами на палец. Иначе — на
+    // низком экране, 640x360 — главная кнопка остаётся во всю ширину,
+    // а остальные встают под ней парами: рядов три вместо пяти, и
+    // «выход» не уезжает за нижний край.
+    const f32 minH = layout_.minCellH();
+    const bool pairs = minH * (f32)N + gap * (f32)(N - 1) + capH > avail;
+    const u32 rows = pairs ? 1u + (N - 1u + 1u) / 2u : N;
+
     // Ряд обычной высоты, пока влезает; на низком экране — ниже, но
     // не мельче цели касания.
     f32 rowH = layout_.dp(theme::TOUCH_REGULAR_DP);
-    const f32 need = rowH * (f32)N + gap * (f32)(N - 1) + capH;
+    const f32 need = rowH * (f32)rows + gap * (f32)(rows - 1) + capH;
     if (need > avail) {
-        rowH = std::max(layout_.minCellH(),
-                        (avail - capH - gap * (f32)(N - 1)) / (f32)N);
+        rowH = std::max(minH, (avail - capH - gap * (f32)(rows - 1)) / (f32)rows);
     }
-    const f32 blockH = rowH * (f32)N + gap * (f32)(N - 1) + capH;
+    const f32 blockH = rowH * (f32)rows + gap * (f32)(rows - 1) + capH;
 
     // Кнопки — посередине оставшейся высоты: сверху название, снизу
     // пусто, и столбец, прижатый к названию, оставлял бы низ голым.
     f32 y = top + std::max(0.f, (avail - blockH) * 0.5f);
-    for (u32 i = 0; i < N; ++i) {
-        L.buttons[i] = { x, y, btnW, rowH };
-        y += rowH + gap;
-        if (i == 0) {
-            L.caption = { x, y - gap + layout_.dp(theme::SPACE_XS_DP), btnW, capH };
-            y += capH;
+    L.buttons[0] = { x, y, btnW, rowH };
+    y += rowH + gap;
+    L.caption = { x, y - gap + layout_.dp(theme::SPACE_XS_DP), btnW, capH };
+    y += capH;
+    const f32 half = (btnW - gap) * 0.5f;
+    for (u32 i = 1; i < N; ++i) {
+        if (pairs) {
+            const u32 k = i - 1;
+            L.buttons[i] = { x + (f32)(k % 2) * (half + gap),
+                             y + (f32)(k / 2) * (rowH + gap), half, rowH };
+        } else {
+            L.buttons[i] = { x, y, btnW, rowH };
+            y += rowH + gap;
         }
     }
     return L;
@@ -3838,6 +3855,10 @@ void UiSystem::drawMainMenu() {
         { saved ? StrKey::Menu_Continue : StrKey::Menu_Play, &BTN_PRIMARY,
           [this]() { if (onContinue) onContinue(); } },
         { StrKey::Menu_Worlds,   &BTN_NORMAL, [this]() { openScreen(Screen::Worlds); } },
+        // Ролик строит движок, увидев открытый экран: интерфейсу
+        // достаточно его открыть (см. main.cpp, updatePresentation).
+        { StrKey::Menu_Presentation, &BTN_NORMAL,
+          [this]() { presentation = PresentationView{}; openScreen(Screen::Presentation); } },
         { StrKey::Menu_Settings, &BTN_NORMAL, [this]() { openScreen(Screen::Settings); } },
         { StrKey::Menu_Quit,     &BTN_QUIET,  [this]() { askQuit(); } },
     };
@@ -3853,13 +3874,17 @@ void UiSystem::drawMainMenu() {
                                           : theme::STROKE_DP),
                         st.stroke);
         const char* lbl = T(items[i].label);
-        const f32 tw = ui_.textWidth(lbl, theme::TEXT_BODY);
+        // На низком экране кнопки стоят парами, вдвое уже: подпись
+        // мельчает, но в кнопку помещается.
+        const f32 ls = ui_.fitScale(lbl, r.w - layout_.dp(theme::SPACE_S_DP) * 2.f,
+                                    theme::TEXT_BODY);
+        const f32 tw = ui_.textWidth(lbl, ls);
         const UiColor fg = pressed || &st == &BTN_PRIMARY ? theme::Ink
                          : (&st == &BTN_QUIET ? theme::TextSecondary
                                               : theme::TextPrimary);
         ui_.text(lbl, r.x + (r.w - tw) * 0.5f,
-                 r.y + (r.h - ui_.textHeight(theme::TEXT_BODY)) * 0.5f,
-                 theme::TEXT_BODY, fg);
+                 r.y + (r.h - ui_.textHeight(ls)) * 0.5f,
+                 ls, fg);
     }
 
     // Что продолжится — названием мира.
@@ -3869,6 +3894,211 @@ void UiSystem::drawMainMenu() {
         ui_.text(currentWorldName, c.x + (c.w - tw) * 0.5f, c.y,
                  theme::TEXT_CAPTION, theme::TextSecondary);
     }
+}
+
+// ============================================================
+// Презентация
+// ============================================================
+//
+// Экран — рамка вокруг ролика, а не меню: мир ролика и есть то, что
+// показывают. Поэтому всё прижато к краям и сделано кинополосами:
+// сверху номер кадра и кнопки, снизу ход ролика, над ним — заголовок и
+// рассказ. Начало и конец ролика — заголовком посередине, крупно.
+
+PresentationLayout UiSystem::presentationLayout() const {
+    PresentationLayout L;
+    const f32 W = (f32)screenW_, H = (f32)screenH_;
+    const f32 pad = layout_.dp(theme::SPACE_L_DP);
+    const f32 gap = layout_.dp(theme::SPACE_S_DP);
+    const f32 btn = layout_.dp(theme::TOUCH_MIN_DP);
+
+    // Верх: ряд кнопок под вырезом экрана.
+    const f32 rowY = layout_.top() + gap;
+    L.barTop = { 0.f, 0.f, W, rowY + btn + gap };
+    L.close  = { layout_.right() - pad - btn, rowY, btn, btn };
+    const f32 nextW = std::max(btn * 2.f,
+                               ui_.textWidth(T(StrKey::Present_Next), theme::TEXT_BODY)
+                               + layout_.dp(theme::SPACE_XL_DP) * 2.f);
+    L.next    = { L.close.x - gap - nextW, rowY, nextW, btn };
+    L.chapter = { layout_.left() + pad, rowY, std::max(0.f, L.next.x - gap - layout_.left() - pad), btn };
+
+    // Низ: тонкая полоса хода в своей кинополосе.
+    const f32 progH = std::max(2.f, layout_.dp(4.f));
+    const f32 barH  = (H - layout_.bottom()) + pad * 2.f + progH;
+    L.barBottom = { 0.f, H - barH, W, barH };
+    L.progress  = { layout_.left() + pad, L.barBottom.y + pad,
+                    std::max(0.f, layout_.right() - layout_.left() - pad * 2.f), progH };
+
+    // Рассказ — слева над нижней полосой: широкая строка читается
+    // хуже, поэтому не шире 720 dp и не больше двух третей экрана.
+    const f32 textW = std::min(layout_.dp(720.f), (layout_.right() - layout_.left()) * 0.66f);
+    const f32 textTop = L.barTop.y + L.barTop.h + pad;
+    const f32 textBottom = L.barBottom.y - pad;
+    L.text = { layout_.left() + pad, textTop, textW, std::max(0.f, textBottom - textTop) };
+
+    // Заголовок посередине — между полосами, во всю ширину с полями.
+    L.headline = { layout_.left() + pad, textTop,
+                   std::max(0.f, layout_.right() - layout_.left() - pad * 2.f),
+                   std::max(0.f, textBottom - textTop) };
+    return L;
+}
+
+void UiSystem::drawPresentation() {
+    const PresentationLayout L = presentationLayout();
+    const PresentationView& v = presentation;
+    const f32 W = (f32)screenW_, H = (f32)screenH_;
+    const f32 pad = layout_.dp(theme::SPACE_L_DP);
+
+    // Выйти можно всегда — и пока мир строится тоже.
+    auto closeButton = [&]() {
+        const Rect r = L.close;
+        const int idx = ui_.pushInteractiveRect(r, [this]() {
+            audio::events().uiBack();
+            closeToPrevious();
+        });
+        const bool pressed = ui_.isInteractivePressed(idx);
+        ui_.rect(r.x, r.y, r.w, r.h, pressed ? theme::Danger : withAlpha(theme::PanelRaised, 220));
+        ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
+                        pressed ? theme::Danger : theme::Stroke);
+        const f32 xs = theme::TEXT_BODY;
+        const f32 tw = ui_.textWidth("X", xs) - ui_.glyphPx(xs);
+        ui_.text("X", r.x + (r.w - tw) * 0.5f, r.y + (r.h - ui_.textHeight(xs)) * 0.5f,
+                 xs, theme::TextPrimary);
+    };
+
+    // ---- Мир ещё строится ----
+    //
+    // Мир ролика нарастает чанк за чанком, и смотреть на это незачем:
+    // экран закрыт, пока не построено то, что видно в первом кадре.
+    if (v.loading) {
+        ui_.rect(0.f, 0.f, W, H, theme::Ink);
+        const char* title = T(StrKey::Menu_GameTitle);
+        const f32 ts = ui_.fitScale(title, W - pad * 2.f, MAIN_MENU_TITLE_SCALE);
+        const f32 tw = ui_.textWidth(title, ts);
+        const f32 th = ui_.textHeight(ts);
+        const f32 barW = std::min(W - pad * 2.f, layout_.dp(420.f));
+        const f32 barH = layout_.dp(theme::SPACE_S_DP);
+        const f32 lblH = ui_.textHeight(theme::TEXT_LABEL);
+        const f32 blockH = th + pad * 2.f + lblH + layout_.dp(theme::SPACE_S_DP) + barH;
+        const f32 y0 = (H - blockH) * 0.5f;
+        ui_.text(title, (W - tw) * 0.5f, y0, ts, theme::TextPrimary);
+
+        const char* lbl = T(StrKey::Present_Loading);
+        const f32 lw = ui_.textWidth(lbl, theme::TEXT_LABEL);
+        const f32 ly = y0 + th + pad * 2.f;
+        ui_.text(lbl, (W - lw) * 0.5f, ly, theme::TEXT_LABEL, theme::TextSecondary);
+
+        const f32 p = std::clamp(v.loadProgress, 0.f, 1.f);
+        const f32 bx = (W - barW) * 0.5f;
+        const f32 by = ly + lblH + layout_.dp(theme::SPACE_S_DP);
+        ui_.rect(bx, by, barW, barH, theme::Panel);
+        if (p > 0.f) ui_.rect(bx, by, barW * p, barH, theme::Accent);
+        closeButton();
+        return;
+    }
+
+    // ---- Кинополосы ----
+    ui_.rect(L.barTop.x, L.barTop.y, L.barTop.w, L.barTop.h, withAlpha(theme::Ink, 200));
+    ui_.rect(L.barBottom.x, L.barBottom.y, L.barBottom.w, L.barBottom.h,
+             withAlpha(theme::Ink, 200));
+
+    // Номер кадра.
+    {
+        char buf[16];
+        std::snprintf(buf, sizeof(buf), "%u / %u", (unsigned)(v.shot + 1),
+                      (unsigned)std::max(1u, v.shots));
+        const Rect c = L.chapter;
+        ui_.text(buf, c.x, c.y + (c.h - ui_.textHeight(theme::TEXT_LABEL)) * 0.5f,
+                 theme::TEXT_LABEL, theme::TextSecondary);
+    }
+
+    // «Далее».
+    {
+        const Rect r = L.next;
+        const int idx = ui_.pushInteractiveRect(r, [this]() {
+            audio::events().uiClick();
+            if (onPresentationNext) onPresentationNext();
+        });
+        const bool pressed = ui_.isInteractivePressed(idx);
+        ui_.rect(r.x, r.y, r.w, r.h, pressed ? theme::AccentPressed : withAlpha(theme::PanelRaised, 220));
+        ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
+                        pressed ? theme::Accent : theme::Stroke);
+        const char* lbl = T(StrKey::Present_Next);
+        const f32 ls = ui_.fitScale(lbl, r.w - layout_.dp(theme::SPACE_S_DP) * 2.f, theme::TEXT_BODY);
+        const f32 lw = ui_.textWidth(lbl, ls);
+        ui_.text(lbl, r.x + (r.w - lw) * 0.5f, r.y + (r.h - ui_.textHeight(ls)) * 0.5f,
+                 ls, theme::TextPrimary);
+    }
+    closeButton();
+
+    // Ход ролика: полоса с отметками начала кадров.
+    {
+        const Rect r = L.progress;
+        ui_.rect(r.x, r.y, r.w, r.h, withAlpha(theme::Stroke, 200));
+        ui_.rect(r.x, r.y, r.w * std::clamp(v.progress, 0.f, 1.f), r.h, theme::Accent);
+        const f32 mw = std::max(2.f, layout_.dp(2.f));
+        for (u32 i = 0; i < v.markCount && i < PresentationView::MAX_MARKS; ++i) {
+            const f32 x = r.x + r.w * std::clamp(v.marks[i], 0.f, 1.f);
+            ui_.rect(x - mw * 0.5f, r.y - mw, mw, r.h + mw * 2.f, theme::Ink);
+        }
+    }
+
+    // ---- Заголовок и рассказ ----
+    const f32 a = std::clamp(v.textAlpha, 0.f, 1.f);
+    if (a <= 0.01f || !v.title) return;
+    const u8 alpha = (u8)(a * 255.f + 0.5f);
+    const char* title = config::tr(v.title);
+    const char* body  = v.body ? config::tr(v.body) : "";
+
+    if (v.headline) {
+        // Посередине: название игры, под ним — заголовок кадра и
+        // рассказ. Строки — по центру, каждая своя.
+        const Rect h = L.headline;
+        const char* game = T(StrKey::Menu_GameTitle);
+        const f32 gs = ui_.fitScale(game, h.w, MAIN_MENU_TITLE_SCALE);
+        const f32 ts = ui_.fitScale(title, h.w, theme::TEXT_DISPLAY);
+        const f32 bodyW = std::min(h.w, layout_.dp(760.f));
+        const auto lines = ui_.wrappedLines(body, bodyW, theme::TEXT_BODY);
+        const f32 step = ui_.lineStep(theme::TEXT_BODY);
+        const f32 gap = layout_.dp(theme::SPACE_M_DP);
+        const f32 blockH = ui_.textHeight(gs) + gap * 2.f + ui_.textHeight(ts) + gap
+                         + step * (f32)lines.size();
+        f32 y = h.y + std::max(0.f, (h.h - blockH) * 0.5f);
+        const f32 cx = h.x + h.w * 0.5f;
+        const f32 off = std::max(2.f, layout_.dp(2.f));
+        ui_.text(game, cx - ui_.textWidth(game, gs) * 0.5f + off, y + off, gs,
+                 withAlpha(theme::Accent, (u8)(alpha * 0.6f)));
+        ui_.text(game, cx - ui_.textWidth(game, gs) * 0.5f, y, gs,
+                 withAlpha(theme::TextPrimary, alpha));
+        y += ui_.textHeight(gs) + gap * 2.f;
+        ui_.text(title, cx - ui_.textWidth(title, ts) * 0.5f, y, ts,
+                 withAlpha(theme::Accent, alpha));
+        y += ui_.textHeight(ts) + gap;
+        for (const std::string& line : lines) {
+            ui_.text(line, cx - ui_.textWidth(line, theme::TEXT_BODY) * 0.5f, y,
+                     theme::TEXT_BODY, withAlpha(theme::TextPrimary, alpha));
+            y += step;
+        }
+        return;
+    }
+
+    // Слева над нижней полосой: подложка, акцентная черта, заголовок,
+    // рассказ. Подложка — под текст, а не во всю высоту места.
+    const Rect t = L.text;
+    const f32 in = layout_.dp(theme::SPACE_M_DP);
+    const f32 accentW = std::max(3.f, layout_.dp(4.f));
+    const f32 innerW = std::max(0.f, t.w - in * 2.f - accentW);
+    const f32 ts = ui_.fitScale(title, innerW, theme::TEXT_TITLE);
+    const f32 bodyH = ui_.wrappedHeight(body, innerW, theme::TEXT_BODY);
+    const f32 gap = layout_.dp(theme::SPACE_S_DP);
+    const f32 boxH = std::min(t.h, in * 2.f + ui_.textHeight(ts) + gap + bodyH);
+    const f32 boxY = t.y + t.h - boxH;
+    ui_.rect(t.x, boxY, t.w, boxH, withAlpha(theme::Ink, (u8)(170.f * a)));
+    ui_.rect(t.x, boxY, accentW, boxH, withAlpha(theme::Accent, alpha));
+    const f32 tx = t.x + accentW + in;
+    ui_.text(title, tx, boxY + in, ts, withAlpha(theme::Accent, alpha));
+    ui_.textWrapped(body, tx, boxY + in + ui_.textHeight(ts) + gap, innerW,
+                    theme::TEXT_BODY, withAlpha(theme::TextPrimary, alpha));
 }
 
 // ============================================================
