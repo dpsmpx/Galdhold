@@ -6,6 +6,7 @@
 #include "ui_atlas.h"
 #include "../core/log.h"
 #include <cstring>
+#include <utility>
 
 namespace ui {
 
@@ -114,6 +115,7 @@ void UiRenderer::setSurfaceRotation(u32 degrees) {
 void UiRenderer::beginFrame() {
     verts_.clear();
     runs_.clear();
+    clip_ = false;
 }
 void UiRenderer::endFrame() {}
 
@@ -172,7 +174,23 @@ void UiRenderer::pushQuad(glm::vec2 pos, glm::vec2 size,
     u8 r = (rgba >> 24) & 0xFF, g = (rgba >> 16) & 0xFF;
     u8 b = (rgba >>  8) & 0xFF, a = (rgba      ) & 0xFF;
     auto& V = verts_;
-    const glm::vec2 p1 = pos + size;
+    glm::vec2 p1 = pos + size;
+
+    if (clip_) {
+        // Сторона задом наперёд — переставить, чтобы min был min.
+        if (p1.x < pos.x) { std::swap(pos.x, p1.x); std::swap(u0, u1); }
+        if (p1.y < pos.y) { std::swap(pos.y, p1.y); std::swap(v0, v1); }
+        const glm::vec2 q0 = glm::max(pos, clipMin_);
+        const glm::vec2 q1 = glm::min(p1,  clipMax_);
+        if (q0.x >= q1.x || q0.y >= q1.y) return;       // целиком снаружи
+        // uv отрезаются той же долей стороны, что и сам прямоугольник:
+        // буква на краю списка обрезается, а не сжимается.
+        const float du = (u1 - u0) / (p1.x - pos.x);
+        const float dv = (v1 - v0) / (p1.y - pos.y);
+        u0 += (q0.x - pos.x) * du;  u1 -= (p1.x - q1.x) * du;
+        v0 += (q0.y - pos.y) * dv;  v1 -= (p1.y - q1.y) * dv;
+        pos = q0; p1 = q1;
+    }
 
     // Ровно шесть вершин: рисуем списком треугольников без индексов.
     // Раньше сюда клались ещё и четыре угла «для себя», и на квад
@@ -194,9 +212,40 @@ void UiRenderer::pushTri(glm::vec2 a, glm::vec2 b, glm::vec2 c, u32 rgba) {
     auto& V = verts_;
     // -1 — признак сплошной заливки, см. shaders/ui.frag.
     const glm::vec2 uv{ -1.f, -1.f };
-    V.push_back({ rotate(a), uv, r, g, bl, al });
-    V.push_back({ rotate(b), uv, r, g, bl, al });
-    V.push_back({ rotate(c), uv, r, g, bl, al });
+    if (!clip_) {
+        V.push_back({ rotate(a), uv, r, g, bl, al });
+        V.push_back({ rotate(b), uv, r, g, bl, al });
+        V.push_back({ rotate(c), uv, r, g, bl, al });
+        return;
+    }
+    // Треугольник режется четырьмя сторонами обрезки по очереди
+    // (Сазерленд — Ходжмен); остаток — выпуклый многоугольник не
+    // больше чем из семи вершин, веером обратно в треугольники.
+    glm::vec2 buf[2][8] = { { a, b, c } };
+    int n = 3, cur = 0;
+    auto cut = [&](int axis, float bound, bool keepAbove) {
+        const glm::vec2* in = buf[cur];
+        glm::vec2* out = buf[cur ^ 1];
+        int m = 0;
+        for (int i = 0; i < n; ++i) {
+            const glm::vec2 p = in[i], q = in[(i + 1) % n];
+            const float dp = keepAbove ? p[axis] - bound : bound - p[axis];
+            const float dq = keepAbove ? q[axis] - bound : bound - q[axis];
+            if (dp >= 0.f) out[m++] = p;
+            if ((dp >= 0.f) != (dq >= 0.f)) out[m++] = p + (q - p) * (dp / (dp - dq));
+        }
+        n = m; cur ^= 1;
+    };
+    cut(0, clipMin_.x, true);  if (n >= 3) cut(0, clipMax_.x, false);
+    if (n >= 3) cut(1, clipMin_.y, true);
+    if (n >= 3) cut(1, clipMax_.y, false);
+    if (n < 3) return;
+    const glm::vec2* P = buf[cur];
+    for (int i = 1; i + 1 < n; ++i) {
+        V.push_back({ rotate(P[0]),     uv, r, g, bl, al });
+        V.push_back({ rotate(P[i]),     uv, r, g, bl, al });
+        V.push_back({ rotate(P[i + 1]), uv, r, g, bl, al });
+    }
 }
 
 bool UiRenderer::ensureCapacity(FrameBuf& b, u32 vertsNeeded) {

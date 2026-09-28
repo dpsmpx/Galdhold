@@ -5,6 +5,7 @@
 #pragma once
 #include "../core/types.h"
 #include "../render/voxel_model.h"
+#include <glm/glm.hpp>
 
 namespace items {
 
@@ -31,5 +32,17 @@ render::VoxelModel arrowModel(bool bolt);
 
 /// Площадка брошенного батута: рама на ножках, пружины, мат.
 render::VoxelModel trampolinePadModel();
+
+/// Держат ли предмет в руке моделью: оружие, инструменты, факел. Блоки,
+/// еда и зелья в руке не рисуются — их не держат, а ставят и едят.
+bool heldInHand(u16 itemId);
+/// Держат ли его стоймя (факел), а не как клинок.
+bool heldUpright(u16 itemId);
+
+/// Блок мира, который рисуется моделью своего предмета, а не гранями
+/// (поставленный факел): коробка этой модели внутри блока, в долях
+/// блока — модель стоит серединой на середине блока, низом на полу.
+/// false — блок как блок, коробка — он весь.
+bool placedModelBox(u16 blockId, glm::vec3& lo, glm::vec3& hi);
 
 } // namespace items

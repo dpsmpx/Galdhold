@@ -193,6 +193,13 @@ int main(int argc, char** argv) {
     // Факел в руке. Светит из точки камеры; без ключа источников нет
     // вовсе, и прежние снимки повторяются байт в байт.
     float torch = 0.f;
+    // Поставленные факелы: столбцы (x, z), факел встаёт на землю —
+    // рисуется моделью предмета, как в игре (--torch-at x z, можно
+    // несколько раз).
+    std::vector<glm::ivec2> torchAt;
+    // Что держат в руке первые три фигуры витрины (номер предмета):
+    // по умолчанию меч; факел держат стоймя.
+    int holdItem = 0;
     // Растения: модели, сборка кадра и шейдер — те же, что в игре.
     // Выключаются ключом --flora 0: сравнить «до» и «после».
     bool  drawFlora = true;
@@ -254,6 +261,8 @@ int main(int argc, char** argv) {
         else if (a == "--wind")    { windX = (float)atof(next()); windZ = (float)atof(next()); weatherGiven = true; }
         // Свет от факела видно только глазами, а глаза здесь — кадр.
         else if (a == "--torch")   torch = (float)atof(next());
+        else if (a == "--torch-at") { const int x = atoi(next()); torchAt.push_back({ x, atoi(next()) }); }
+        else if (a == "--hold")    holdItem = atoi(next());
         else if (a == "--flora")   drawFlora = atoi(next()) != 0;
         else if (a == "--look")    look = next();
         else if (a == "--repeat")  repeat = std::max(1, atoi(next()));
@@ -566,6 +575,21 @@ int main(int argc, char** argv) {
         for (auto& c : chunks) if (c->coord.x == cx && c->coord.z == cz) return c.get();
         return nullptr;
     };
+    // Факелы — на первый воздух над землёй своего столбца, до мешера.
+    for (const glm::ivec2& t : torchAt) {
+        const i32 cx = (i32)std::floor((float)t.x / (float)world::CHUNK_SIZE);
+        const i32 cz = (i32)std::floor((float)t.y / (float)world::CHUNK_SIZE);
+        world::Chunk* c = nullptr;
+        for (auto& ch : chunks) if (ch->coord.x == cx && ch->coord.z == cz) c = ch.get();
+        if (!c) continue;
+        const i32 lx = t.x - cx * world::CHUNK_SIZE, lz = t.y - cz * world::CHUNK_SIZE;
+        for (i32 y = world::CHUNK_SIZE_Y - 2; y > 0; --y) {
+            if (c->voxels[world::chunkIndex(lx, y, lz)] == world::AIR) continue;
+            c->voxels[world::chunkIndex(lx, y + 1, lz)] = world::TORCH;
+            std::printf("vkcheck: факел в (%d %d %d)\n", t.x, y + 1, t.y);
+            break;
+        }
+    }
 
     std::vector<world::Quad> quads;
     std::vector<render::VoxelVertex> verts;
@@ -832,6 +856,7 @@ int main(int argc, char** argv) {
                 return (u32)y < (u32)world::CHUNK_SIZE_Y ? c->voxels[world::chunkIndex(x, y, z)]
                                                          : world::AIR;
             };
+            world::collectBlockModels(voxel, standing);   // факелы — как в игре
             for (const auto& f : c->flora)
                 if (world::floraStillStands(f, voxel)) standing.push_back(f);
             floraBatch.addChunk({ (float)c->coord.x * world::CHUNK_SIZE, 0.f,
@@ -853,6 +878,7 @@ int main(int argc, char** argv) {
                     return (u32)y < (u32)world::CHUNK_SIZE_Y ? c->voxels[world::chunkIndex(x, y, z)]
                                                              : world::AIR;
                 };
+                world::collectBlockModels(voxel, standing);
                 for (const auto& f : c->flora)
                     if (world::floraStillStands(f, voxel)) standing.push_back(f);
                 floraShadowBatch.addChunk({ (float)c->coord.x * world::CHUNK_SIZE, 0.f,
@@ -907,7 +933,7 @@ int main(int argc, char** argv) {
         // Сетка по пять в ряд, ряды уходят вдаль: мелкие спереди.
         render::ModelInstances inst;
         u32 swordMesh = render::CreatureModels::NONE;
-        const u16 sword = items::items().itemForWeapon(1);
+        const u16 sword = holdItem > 0 ? (u16)holdItem : items::items().itemForWeapon(1);
         for (u8 i = 0; i < n; ++i) {
             set.addRig(*slots[i].rig);
         }
@@ -923,7 +949,7 @@ int main(int argc, char** argv) {
             if (i < 3 && swordMesh != render::CreatureModels::NONE)
                 render::placeHeld(swordMesh, items::itemModel(sword),
                                   entity::resolveGrip(*slots[i].rig, pose, at, 3.14159265f),
-                                  0.f, inst);
+                                  0.f, inst, items::heldUpright(sword));
         }
         std::vector<render::VoxelModelVertex> cv;
         std::vector<u32> ci;
@@ -1067,8 +1093,8 @@ int main(int argc, char** argv) {
         d.samples = sceneSamples;
         if (!outlinePipe.create(dev, shaders, d)) { std::printf("vkcheck: конвейер рамки\n"); return 1; }
         outlineT.visible = true;
-        outlineT.min  = outlineAt;
-        outlineT.size = { 1, outlineH, 1 };
+        outlineT.min  = glm::vec3(outlineAt);
+        outlineT.size = glm::vec3(1.f, (f32)outlineH, 1.f);
         render::outlineStyle(outlineT, outlineMine, outlineMine > 0.f,
                              outlineRefused ? 1.f : 0.f, 0.f);
         std::printf("vkcheck: рамка вокруг (%d %d %d) высотой %d, удар %.2f%s\n",

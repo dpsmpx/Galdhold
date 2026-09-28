@@ -16,6 +16,7 @@
 #include "../combat/weapon.h"
 #include "../entity/locomotion.h"
 #include "../items/item_def.h"
+#include "../items/inventory.h"
 #include "../items/item_models.h"
 #include "../core/log.h"
 #include <algorithm>
@@ -38,10 +39,10 @@ void NpcRenderer::buildModels() {
     for (u32 k = 0; k < (u32)entity::Marker::Count; ++k)
         markerMesh_[k] = set_.addModel(entity::markerModel((entity::Marker)k));
 
-    // Оружие в руке — модели самих предметов.
+    // В руке — модели самих предметов: оружие, инструменты и факел.
     heldMesh_.assign(items::ITEM_COUNT, CreatureModels::NONE);
     for (u16 id = 1; id < items::ITEM_COUNT; ++id)
-        if (items::items().get(id).name && items::items().isWeapon(id))
+        if (items::items().get(id).name && items::heldInHand(id))
             heldMesh_[id] = set_.addModel(items::itemModel(id));
 
     built_ = true;
@@ -60,12 +61,21 @@ void NpcRenderer::appendHeld(ecs::Registry& reg, ecs::Entity e, const entity::Ri
                              f32 flash)
 {
     const auto* eq = reg.get<combat::EquippedWeapon>(e);
-    if (!eq) return;
-    const u16 item = items::items().itemForWeapon(eq->weaponId);
+    u16 item = eq ? items::items().itemForWeapon(eq->weaponId) : 0;
+    // Кулак: в руке то, что выбрано на поясе, если это держат в руке —
+    // кирка, топор, лопата, факел. Факел из ячейки пояса и раньше
+    // светил из руки (LightField::heldLight), только самого факела в
+    // ней видно не было, как и кирки, которой игрок бьёт камень.
+    if (!eq || eq->weaponId == combat::WEAPON_NONE) {
+        if (const auto* inv = reg.get<items::Inventory>(e)) {
+            const items::ItemStack& s = inv->hotbarSlot(inv->activeHotbar);
+            if (!s.empty() && heldMesh(s.itemId) != CreatureModels::NONE) item = s.itemId;
+        }
+    }
     const u32 mesh = heldMesh(item);
     if (mesh == CreatureModels::NONE) return;
     placeHeld(mesh, items::itemModel(item), entity::resolveGrip(rig, pose, root, yaw),
-              flash, models_.pending());
+              flash, models_.pending(), items::heldUpright(item));
 }
 
 void NpcRenderer::rebuild(ecs::Registry& reg, f32 timeSec, bool showPlayer) {

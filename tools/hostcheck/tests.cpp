@@ -6466,6 +6466,186 @@ void testInventoryScrolls() {
 }
 
 // ------------------------------------------------------------
+// Бросок списка не уносит его до конца.
+//
+// Скорость инерции считалась как `-dy / 0.016`, где `dy` — ВЕСЬ путь
+// пальца от начала жеста. Полтора сантиметра свайпа давали десятки
+// тысяч точек в секунду, и при отпускании список ремесла уезжал до
+// упора — с любой скоростью, вверх и вниз: середина списка пальцем
+// была недостижима.
+// ------------------------------------------------------------
+void testScrollFling() {
+    group("прокрутка: бросок листает, а не уносит до конца");
+
+    char m[220];
+
+    // Жест: палец едет со скоростью `speed` (пикселей в секунду, со
+    // знаком: минус — вверх, список листается вниз) `moveS` секунд,
+    // стоит `holdS` секунд и отрывается. Кадры по `fps`. Потом
+    // список докатывается пять секунд. Возвращает смещение после
+    // отпускания и итоговое.
+    struct Result { f32 atRelease, final; };
+    auto gesture = [](ui::Scroll& sc, f32 fps, f32 startY, f32 speed,
+                      f32 moveS, f32 holdS) {
+        const f32 dt = 1.f / fps;
+        f32 y = startY;
+        sc.tick(dt);
+        sc.beginDrag(1, y);
+        for (f32 t = 0.f; t < moveS - 1e-4f; t += dt) {
+            sc.tick(dt); y += speed * dt; sc.updateDrag(1, y);
+        }
+        for (f32 t = 0.f; t < holdS - 1e-4f; t += dt) {
+            sc.tick(dt); sc.updateDrag(1, y);
+        }
+        sc.tick(dt);
+        sc.endDrag(1, y);
+        Result r{ sc.offset, 0.f };
+        for (int i = 0; i < (int)(fps * 5.f); ++i) sc.tick(dt);
+        r.final = sc.offset;
+        return r;
+    };
+
+    constexpr f32 VIEW = 400.f, CONTENT = 6000.f;   // запас 5600
+    auto fresh = [&](f32 at) {
+        ui::Scroll sc;
+        sc.setContentHeight(CONTENT, VIEW);
+        sc.offset = at;
+        return sc;
+    };
+
+    // ---- Медленный свайп — ровно туда, куда довёл палец ----
+    //
+    // Старая формула бросала и его: 150 точек пути давали 9 тысяч
+    // точек в секунду, и список уезжал до конца.
+    {
+        ui::Scroll sc = fresh(1000.f);
+        const Result r = gesture(sc, 60.f, 600.f, -300.f, 0.5f, 0.f);
+        std::snprintf(m, sizeof(m),
+                      "медленный свайп: палец провёл 150, список ушёл на %.0f "
+                      "(после отпускания докатился на %.0f)",
+                      (double)(r.atRelease - 1000.f), (double)(r.final - r.atRelease));
+        check(r.atRelease > 1140.f && r.atRelease < 1160.f, m);
+        check(r.final - r.atRelease < 0.25f * VIEW, m);
+        check(r.final < sc.maxOffset - 1.f, "и до конца списка не уехал");
+    }
+
+    // ---- Остановил палец и отпустил — список стоит ----
+    {
+        ui::Scroll sc = fresh(1000.f);
+        const Result r = gesture(sc, 60.f, 600.f, -1500.f, 0.2f, 0.15f);
+        std::snprintf(m, sizeof(m),
+                      "палец постоял и оторвался — инерции нет (докат %.2f)",
+                      (double)(r.final - r.atRelease));
+        check(std::fabs(r.final - r.atRelease) < 0.5f, m);
+    }
+
+    // ---- Быстрый бросок листает, но не дальше полутора окон ----
+    //
+    // Вниз и вверх одинаково: жаловались на оба направления.
+    for (int dir = -1; dir <= 1; dir += 2) {
+        ui::Scroll sc = fresh(2800.f);
+        const Result r = gesture(sc, 60.f, 600.f, (f32)dir * 6000.f, 0.08f, 0.f);
+        const f32 coast = std::fabs(r.final - r.atRelease);
+        std::snprintf(m, sizeof(m),
+                      "бросок %s: докат %.0f при окне %.0f — листает, "
+                      "но не до края (итог %.0f из %.0f)",
+                      dir < 0 ? "вниз" : "вверх", (double)coast, (double)VIEW,
+                      (double)r.final, (double)sc.maxOffset);
+        check(coast > 0.5f * VIEW, m);
+        check(coast <= ui::Scroll::FLING_MAX_VIEWS * VIEW + 1.f, m);
+        check(r.final > 1.f && r.final < sc.maxOffset - 1.f, m);
+    }
+
+    // ---- Путь броска не зависит от частоты кадров ----
+    {
+        ui::Scroll a = fresh(1000.f), b = fresh(1000.f);
+        const Result ra = gesture(a, 30.f,  600.f, -1200.f, 0.2f, 0.f);
+        const Result rb = gesture(b, 120.f, 600.f, -1200.f, 0.2f, 0.f);
+        std::snprintf(m, sizeof(m),
+                      "один жест при 30 и 120 кадрах: %.0f и %.0f",
+                      (double)ra.final, (double)rb.final);
+        check(std::fabs(ra.final - rb.final) < 0.08f * VIEW, m);
+    }
+
+    // ---- Край — пружиной, а не броском за край ----
+    {
+        ui::Scroll sc = fresh(50.f);
+        const Result r = gesture(sc, 60.f, 600.f, 3000.f, 0.1f, 0.f);
+        std::snprintf(m, sizeof(m),
+                      "потянул за верхний край: вернулся к нулю (%.1f)",
+                      (double)r.final);
+        check(r.final == 0.f, m);
+    }
+
+    // ---- Настоящее касание: список ремесла ----
+    //
+    // Тем путём, каким приходит палец: `routeTouch` и кадры UI.
+    {
+        world::blocks();
+        items::items();
+        const config::Settings savedCfg = config::settingsConst();
+        config::settings() = config::Settings{};
+
+        constexpr i32 W = 2400, H = 1080, DPI = 440;
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+        world::ChunkManager wd(0x5150Bull, 1);
+
+        ui::UiSystem sys;
+        sys.setDensityDpi(DPI);
+        sys.setScreenSize(W, H);
+        sys.openCrafting(crafting::StationType::Anvil);
+        auto frame = [&]() { sys.tickUi(1.f / 60.f); sys.buildFrame(pl, wd, 60.f); };
+        frame();
+
+        const ui::HudLayout& L = sys.layout();
+        const f32 rowStep = L.dp(ui::theme::TOUCH_REGULAR_DP) + L.dp(ui::theme::SPACE_S_DP);
+        const f32 max = sys.craftScrollMax();
+        std::snprintf(m, sizeof(m), "список ремесла длиннее окна (запас %.0f, строк %.1f)",
+                      (double)max, (double)(max / rowStep));
+        check(max > 6.f * rowStep, m);
+
+        const ui::Rect area = L.paneLeft();
+        const f32 x = area.x + area.w * 0.5f;
+
+        // Палец ведёт список на две строки за полсекунды и отрывается
+        // на ходу — как листают, чтобы найти рецепт ниже.
+        auto swipe = [&](i32 id, f32 fromY, f32 dist, int frames) {
+            sys.routeTouch(id, x, fromY, 0);
+            frame();
+            for (int i = 1; i <= frames; ++i) {
+                sys.routeTouch(id, x, fromY + dist * (f32)i / (f32)frames, 2);
+                frame();
+            }
+            sys.routeTouch(id, x, fromY + dist, 1);
+            frame();
+            for (int i = 0; i < 300; ++i) frame();
+            return sys.craftScrollOffset();
+        };
+
+        const f32 y0 = area.y + area.h * 0.8f;
+        const f32 down = swipe(21, y0, -2.f * rowStep, 30);
+        std::snprintf(m, sizeof(m),
+                      "свайп на две строки: список ушёл на %.1f строки из %.1f",
+                      (double)(down / rowStep), (double)(max / rowStep));
+        check(down > 1.5f * rowStep, m);
+        check(down < 3.5f * rowStep, m);
+        check(down < max - rowStep, "середина списка достижима: до конца не уехал");
+
+        // И обратно: вверх на строку — не к самому началу.
+        const f32 y1 = area.y + area.h * 0.3f;
+        const f32 up = swipe(22, y1, 1.f * rowStep, 30);
+        std::snprintf(m, sizeof(m),
+                      "свайп обратно на строку: смещение %.1f строки (было %.1f)",
+                      (double)(up / rowStep), (double)(down / rowStep));
+        check(up > 0.3f * rowStep && up < down - 0.3f * rowStep, m);
+
+        config::settings() = savedCfg;
+    }
+}
+
+// ------------------------------------------------------------
 // Журнал и ассортимент прокручиваются, а не обрываются.
 //
 // Строк в журнале помещается мало: на 1280x720 — ДВЕ, на 2400x1080 —
@@ -10554,11 +10734,11 @@ void testSettingsFitAndDoSomething() {
             sys.tickUi(1.f / 60.f);
             sys.buildFrame(pl, wd, 60.f);
             const ui::SettingsLayout E = sys.settingsLayout();
-            if (!E.shown(E.row(MAX_ROWS - 1)) && E.perCol > 0) {
+            if (!E.fullyShown(E.row(MAX_ROWS - 1)) && E.perCol > 0) {
                 // Последняя по номеру может стоять выше в своей
                 // колонке, но нижняя строка первой колонки — самая
                 // низкая, и она обязана показаться.
-                if (!E.shown(E.row(E.perCol - 1))) {
+                if (!E.fullyShown(E.row(E.perCol - 1))) {
                     ++problems;
                     std::snprintf(msg, sizeof(msg),
                                   "%s: прокрутка до конца не показывает нижний ряд", sz.name);
@@ -10591,7 +10771,7 @@ void testSettingsFitAndDoSomething() {
         frame();
         const ui::SettingsLayout L = sys.settingsLayout();
         const ui::Rect r = L.row(1);                       // инверсия X
-        check(L.shown(r) && sys.settingsScrollMax() > 0.f,
+        check(L.fullyShown(r) && sys.settingsScrollMax() > 0.f,
               "640x360: тумблер виден, и настройкам есть куда листать");
         const bool before = config::settings().invertX;
         const f32 cx = r.x + r.w * 0.5f, cy = r.y + r.h * 0.5f;
@@ -13372,7 +13552,7 @@ void testSettingsButtonsWork() {
         frame();
         ui::SettingsLayout L = sys.settingsLayout();
         const ui::Rect r = rowRect(i);
-        if (!L.shown(r)) {
+        if (!L.fullyShown(r)) {
             if (r.y < L.view.y) sys.scrollSettingsTo(L.scroll - (L.view.y - r.y));
             else sys.scrollSettingsTo(L.scroll + (r.y + r.h) - (L.view.y + L.view.h));
             frame();
@@ -13699,8 +13879,9 @@ void testHotbarInGame() {
     // ---- 2. Идти и переключать пояс одновременно ----
     {
         taps.clear();
-        down(1, 0, 300.f, 300.f, 10.f);
-        move(1, 300.f, 150.f, 10.1f);
+        // Зона джойстика — нижний угол своей стороны (input::JOY_ZONE_*).
+        down(1, 0, 300.f, 800.f, 10.f);
+        move(1, 300.f, 650.f, 10.1f);
         const glm::vec2 walk = t.moveAxis();
         const ui::Rect r = sys.layout().hotbarSlot(1);
         down(2, 1, r.x + r.w * 0.5f, r.y + r.h * 0.5f, 10.2f);
@@ -13710,7 +13891,7 @@ void testHotbarInGame() {
         check(t.joystick().active && t.joystick().touchId == 1 &&
               glm::length(t.moveAxis() - walk) < 1e-4f,
               "а ходьба не прервалась ни на кадр");
-        up(1, 0, 300.f, 150.f, 10.3f);
+        up(1, 0, 300.f, 650.f, 10.3f);
     }
 
     // ---- 3. Кольцо джойстика не наплывает на пояс ----
@@ -13871,6 +14052,205 @@ void testSprintByDoubleTap() {
         check(t->sprintActive(), "кнопка геймпада включает бег");
         t->injectGamepadSprint(false);
         check(!t->sprintActive(), "и отпускается");
+    }
+}
+
+// ------------------------------------------------------------
+// Зона джойстика — нижний угол своей стороны; щипок в середине —
+// дальность камеры.
+//
+// Джойстику отдавалась вся половина экрана во всю высоту: палец,
+// опущенный у полос здоровья или у самой середины, начинал ходьбу, а
+// обзор жил только на другой половине. Дальность камеры от третьего
+// лица была постоянной — 5.5 блока, и поменять её было нечем.
+// ------------------------------------------------------------
+void testJoystickZoneAndPinch() {
+    group("управление: зона джойстика и щипок камеры");
+
+    char m[200];
+    constexpr f32 W = 2400.f, H = 1080.f;
+    auto make = [&](bool left) {
+        auto t = std::make_unique<input::TouchInput>();
+        t->setViewport((i32)W, (i32)H);
+        t->setJoystickLeftHanded(left);
+        return t;
+    };
+    auto down = [](input::TouchInput& t, i32 id, i32 idx, f32 x, f32 y, f32 at) {
+        const i32 act = idx == 0 ? AMOTION_EVENT_ACTION_DOWN
+            : (AMOTION_EVENT_ACTION_POINTER_DOWN | (idx << AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT));
+        t.onTouch(act, idx, id, x, y, at);
+    };
+    auto up = [](input::TouchInput& t, i32 id, i32 idx, f32 x, f32 y, f32 at) {
+        const i32 act = idx == 0 ? AMOTION_EVENT_ACTION_UP
+            : (AMOTION_EVENT_ACTION_POINTER_UP | (idx << AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT));
+        t.onTouch(act, idx, id, x, y, at);
+    };
+    auto move = [](input::TouchInput& t, i32 id, f32 x, f32 y, f32 at) {
+        t.onTouch(AMOTION_EVENT_ACTION_MOVE, 0, id, x, y, at);
+    };
+
+    // ---- 1. Зона меньше половины экрана и лежит в нижнем углу ----
+    {
+        auto t = make(true);
+        const glm::vec4 z = t->joystickZone();
+        const f32 share = z.z * z.w / (W * H);
+        std::snprintf(m, sizeof(m), "зона джойстика — %.0f%% экрана (было 50%%)",
+                      (double)(share * 100.f));
+        check(share < 0.30f && share > 0.12f, m);
+        check(z.x == 0.f && z.y + z.w == H, "зона прижата к левому нижнему углу");
+
+        // Нижний левый угол — джойстик.
+        down(*t, 1, 0, W * 0.15f, H * 0.80f, 0.f);
+        check(t->joystick().active, "палец внизу слева — джойстик");
+        up(*t, 1, 0, W * 0.15f, H * 0.80f, 0.1f);
+
+        // Верх левой стороны и середина — уже не джойстик, а обзор.
+        const glm::vec2 lookSpots[] = {
+            { W * 0.15f, H * 0.20f },   // у полос здоровья
+            { W * 0.45f, H * 0.60f },   // у середины, на «старой» половине
+        };
+        for (const glm::vec2 p : lookSpots) {
+            down(*t, 2, 0, p.x, p.y, 1.f);
+            const bool joy = t->joystick().active;
+            move(*t, 2, p.x + 60.f, p.y, 1.05f);
+            const glm::vec2 cd = t->cameraDelta();
+            std::snprintf(m, sizeof(m),
+                          "палец в (%.0f%%, %.0f%%): джойстик %s, камера сдвинута на %.3f",
+                          (double)(p.x / W * 100.f), (double)(p.y / H * 100.f),
+                          joy ? "да" : "нет", (double)cd.x);
+            check(!joy && cd.x > 0.f, m);
+            t->endFrame();
+            up(*t, 2, 0, p.x + 60.f, p.y, 1.1f);
+        }
+    }
+
+    // ---- 2. Зеркально для левши ----
+    {
+        auto t = make(false);
+        const glm::vec4 z = t->joystickZone();
+        check(z.x + z.z == W && z.y + z.w == H, "у левши зона в правом нижнем углу");
+        down(*t, 1, 0, W * 0.85f, H * 0.80f, 0.f);
+        check(t->joystick().active, "палец внизу справа — джойстик левши");
+        up(*t, 1, 0, W * 0.85f, H * 0.80f, 0.1f);
+        down(*t, 1, 0, W * 0.15f, H * 0.80f, 1.f);
+        check(!t->joystick().active, "а внизу слева — нет");
+        up(*t, 1, 0, W * 0.15f, H * 0.80f, 1.1f);
+    }
+
+    // ---- 3. Второй палец на стороне джойстика — обзор, не ходьба ----
+    {
+        auto t = make(true);
+        down(*t, 1, 0, W * 0.15f, H * 0.80f, 0.f);
+        move(*t, 1, W * 0.15f, H * 0.80f - 100.f, 0.05f);
+        const glm::vec2 walk = t->moveAxis();
+        down(*t, 2, 1, W * 0.30f, H * 0.25f, 0.1f);
+        move(*t, 2, W * 0.30f + 50.f, H * 0.25f, 0.15f);
+        check(t->cameraDelta().x > 0.f, "идёшь и смотришь одной стороной экрана");
+        check(glm::length(t->moveAxis() - walk) < 1e-4f, "ходьба при этом не сбита");
+        t->endFrame();
+        up(*t, 2, 1, W * 0.30f + 50.f, H * 0.25f, 0.2f);
+        up(*t, 1, 0, W * 0.15f, H * 0.80f - 100.f, 0.2f);
+    }
+
+    // ---- 4. Щипок: раздвинул — ближе, свёл — дальше ----
+    {
+        auto t = make(true);
+        const f32 cx = W * 0.5f, cy = H * 0.5f;
+        down(*t, 1, 0, cx - 100.f, cy, 0.f);
+        down(*t, 2, 1, cx + 100.f, cy, 0.02f);
+        check(t->pinching(), "два пальца в середине — щипок");
+        // Раздвигаем вдвое: 200 -> 400 точек между пальцами.
+        move(*t, 1, cx - 150.f, cy, 0.05f);
+        move(*t, 2, cx + 150.f, cy, 0.05f);
+        move(*t, 1, cx - 200.f, cy, 0.08f);
+        move(*t, 2, cx + 200.f, cy, 0.08f);
+        std::snprintf(m, sizeof(m), "раздвинул пальцы вдвое — дальность x%.3f",
+                      (double)t->pinchZoom());
+        check(std::fabs(t->pinchZoom() - 0.5f) < 1e-3f, m);
+        check(glm::length(t->cameraDelta()) < 1e-6f, "щипок камеру не поворачивает");
+        t->endFrame();
+        check(t->pinchZoom() == 1.f, "за кадр — свой множитель, он сбрасывается");
+
+        move(*t, 1, cx - 100.f, cy, 0.12f);
+        move(*t, 2, cx + 100.f, cy, 0.12f);
+        std::snprintf(m, sizeof(m), "свёл обратно — дальность x%.3f",
+                      (double)t->pinchZoom());
+        check(std::fabs(t->pinchZoom() - 2.f) < 1e-3f, m);
+        t->endFrame();
+
+        // Один палец убран — щипок кончился; оставшийся не дёргает взгляд.
+        up(*t, 2, 1, cx + 100.f, cy, 0.2f);
+        check(!t->pinching(), "палец убран — щипка нет");
+        move(*t, 1, cx - 40.f, cy, 0.25f);
+        check(glm::length(t->cameraDelta()) < 1e-6f,
+              "оставшийся палец взгляд не дёргает");
+        up(*t, 1, 0, cx - 40.f, cy, 0.3f);
+    }
+
+    // ---- 5. Щипок только в середине ----
+    {
+        auto t = make(true);
+        // Оба пальца у правого края, где обзор и кнопки: это не щипок.
+        down(*t, 1, 0, W * 0.88f, H * 0.30f, 0.f);
+        down(*t, 2, 1, W * 0.95f, H * 0.35f, 0.02f);
+        check(!t->pinching(), "два пальца у края — не щипок");
+        up(*t, 2, 1, W * 0.95f, H * 0.35f, 0.1f);
+        up(*t, 1, 0, W * 0.88f, H * 0.30f, 0.1f);
+    }
+
+    // ---- 6. Дальность: от метра до десяти ----
+    {
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+        pl.cameraMode = player::CameraMode::ThirdPerson;
+        pl.thirdPersonDistance = 5.f;
+        pl.zoomCamera(0.5f);
+        check(std::fabs(pl.thirdPersonDistance - 2.5f) < 1e-4f, "щипок вдвое — вдвое ближе");
+        for (int i = 0; i < 10; ++i) pl.zoomCamera(0.5f);
+        std::snprintf(m, sizeof(m), "ближе метра не подходит (%.2f)",
+                      (double)pl.thirdPersonDistance);
+        check(pl.thirdPersonDistance == player::Player::CAM_DIST_MIN &&
+              player::Player::CAM_DIST_MIN == 1.f, m);
+        for (int i = 0; i < 10; ++i) pl.zoomCamera(2.f);
+        std::snprintf(m, sizeof(m), "дальше десяти не отходит (%.2f)",
+                      (double)pl.thirdPersonDistance);
+        check(pl.thirdPersonDistance == player::Player::CAM_DIST_MAX &&
+              player::Player::CAM_DIST_MAX == 10.f, m);
+
+        pl.cameraMode = player::CameraMode::FirstPerson;
+        pl.zoomCamera(0.5f);
+        check(pl.cameraMode == player::CameraMode::FirstPerson,
+              "от первого лица приближать некуда — вид прежний");
+        pl.zoomCamera(1.2f);
+        check(pl.cameraMode == player::CameraMode::ThirdPerson &&
+              pl.thirdPersonDistance == player::Player::CAM_DIST_MIN,
+              "отдаление от первого лица выводит в третье, на метр");
+
+        // Настройка хранит дальность и не даёт выйти из пределов.
+        config::Settings st;
+        st.cameraDistance = 25.f;
+        st.clamp();
+        check(st.cameraDistance == 10.f, "настройка дальности ограничена десятью");
+        const std::string path = "build/hostcheck/settings_camdist.cfg";
+        st.cameraDistance = 3.25f;
+        check(st.save(path), "настройки с дальностью записаны");
+        config::Settings back;
+        back.load(path);
+        std::snprintf(m, sizeof(m), "дальность пережила перезапуск (%.2f)",
+                      (double)back.cameraDistance);
+        check(std::fabs(back.cameraDistance - 3.25f) < 1e-3f, m);
+        std::remove(path.c_str());
+    }
+
+    // ---- 7. Игра читает щипок ----
+    {
+        const std::string src = readSource("app/src/main/cpp/src/main.cpp");
+        check(src.find("touch.pinchZoom()") != std::string::npos &&
+              src.find("player->zoomCamera(") != std::string::npos,
+              "главный цикл передаёт щипок камере игрока");
+        check(src.find("settingsConst().cameraDistance") != std::string::npos,
+              "и берёт сохранённую дальность при создании игрока");
     }
 }
 
@@ -17371,6 +17751,240 @@ void testItemVoxelModels() {
 }
 
 // ------------------------------------------------------------
+// Все предметы — из мелких вокселей, и в мире они те же.
+//
+// Значок факела — палка с паклей и пламенем из мелких вокселей, а
+// поставленный факел рисовался мешером чанка гранями во весь блок:
+// крупный оранжевый куб. Игрок видел в сумке одно, а в мире другое.
+// Теперь блок TORCH для мешера невидим, и в мире стоит модель
+// предмета — та же, из которой отрисован значок.
+// ------------------------------------------------------------
+void testModelsAreVoxelsEverywhere() {
+    group("модели: из мелких вокселей, в сумке и в мире одни");
+
+    world::blocks();
+    items::items();
+    char m[240];
+
+    std::vector<u16> ids;
+    for (u16 id = 1; id < items::ITEM_COUNT; ++id)
+        if (items::items().get(id).name) ids.push_back(id);
+
+    // ---- 1. Ни одного предмета-кубика ----
+    //
+    // Блок в сумке — блок в миниатюре, и кубом ему быть положено, но
+    // кубом из вокселей с узором материала, а не одним цветным кубом.
+    // Всё остальное — не коробка вовсе.
+    {
+        std::string boxes, plain;
+        for (u16 id : ids) {
+            const render::VoxelModel& md = items::itemModel(id);
+            usize n = 0;
+            std::vector<u32> colors;
+            glm::ivec3 lo(1 << 20), hi(-1);
+            for (i32 y = 0; y < md.sy; ++y)
+                for (i32 z = 0; z < md.sz; ++z)
+                    for (i32 x = 0; x < md.sx; ++x) {
+                        if (!md.solid(x, y, z)) continue;
+                        ++n;
+                        colors.push_back(md.at(x, y, z));
+                        lo = glm::min(lo, glm::ivec3(x, y, z));
+                        hi = glm::max(hi, glm::ivec3(x, y, z));
+                    }
+            std::sort(colors.begin(), colors.end());
+            colors.erase(std::unique(colors.begin(), colors.end()), colors.end());
+            const glm::ivec3 ext = hi - lo + 1;
+            const bool solidBox = n == (usize)ext.x * ext.y * ext.z;
+            const items::ItemDef& d = items::items().get(id);
+            const bool block = d.category == items::ItemCategory::Block &&
+                               d.payload.blockId != world::TORCH;
+            const char* name = d.name;
+            if (solidBox && !block) { boxes += " "; boxes += name; }
+            if (block && (std::min({ ext.x, ext.y, ext.z }) < 8 || colors.size() < 8)) {
+                plain += " "; plain += name;
+            }
+            if (!block && (n < 12 || colors.size() < 4)) { plain += " "; plain += name; }
+        }
+        std::snprintf(m, sizeof(m), "не блоки — не коробки:%s",
+                      boxes.empty() ? " все" : boxes.c_str());
+        check(boxes.empty(), m);
+        std::snprintf(m, sizeof(m), "у каждой модели много вокселей и оттенков%s%s",
+                      plain.empty() ? "" : ", а мало у:", plain.c_str());
+        check(plain.empty(), m);
+    }
+
+    // ---- 2. Значок в атласе — отрисованная модель, байт в байт ----
+    {
+        const ui::UiAtlasData a = ui::buildUiAtlas();
+        constexpr u32 S = ui::ICON_SIZE;
+        std::vector<u8> px(S * S * 4);
+        u32 differ = 0;
+        for (u16 id : ids) {
+            float uv[4];
+            if (!ui::itemIconUv(id, uv)) { ++differ; continue; }
+            render::renderVoxelIcon(items::itemModel(id), S, px.data(), S * 4);
+            const u32 x0 = (u32)std::lround(uv[0] * (f32)a.width);
+            const u32 y0 = (u32)std::lround(uv[1] * (f32)a.height);
+            for (u32 y = 0; y < S; ++y)
+                if (std::memcmp(&a.pixels[((usize)(y0 + y) * a.width + x0) * 4],
+                                &px[(usize)y * S * 4], S * 4) != 0) { ++differ; break; }
+        }
+        std::snprintf(m, sizeof(m), "значок каждого из %zu предметов — его модель (расхождений %u)",
+                      ids.size(), differ);
+        check(differ == 0, m);
+    }
+
+    // ---- 3. Факел в мире — модель предмета, а не куб ----
+    {
+        const world::BlockDef& t = world::blocks().get(world::TORCH);
+        check(t.isInvisible, "мешер чанка факел не рисует");
+
+        auto chunk = std::make_unique<world::Chunk>();
+        world::ChunkNeighbors nb;
+        std::vector<world::Quad> quads;
+        for (i32 z = 0; z < world::CHUNK_SIZE; ++z)
+            for (i32 x = 0; x < world::CHUNK_SIZE; ++x)
+                chunk->voxels[world::chunkIndex(x, 10, z)] = world::STONE;
+        const u32 bare = world::buildGreedyMesh(*chunk, nb, quads);
+        chunk->voxels[world::chunkIndex(7, 11, 9)] = world::TORCH;
+        const u32 lit = world::buildGreedyMesh(*chunk, nb, quads);
+        std::snprintf(m, sizeof(m), "квадов без факела %u, с факелом %u", bare, lit);
+        check(bare == lit, m);
+
+        std::vector<world::FloraInstance> placed;
+        auto voxel = [&](i32 x, i32 y, i32 z) -> u16 {
+            return (u32)y < (u32)world::CHUNK_SIZE_Y ? chunk->voxels[world::chunkIndex(x, y, z)]
+                                                     : world::AIR;
+        };
+        world::collectBlockModels(voxel, placed);
+        check(placed.size() == 1 && placed[0].kind == world::FloraKind::Torch &&
+              placed[0].lx == 7 && placed[0].y == 11 && placed[0].lz == 9,
+              "вместо граней — запись модели на месте факела");
+        check(!placed.empty() && world::floraStillStands(placed[0], voxel),
+              "стоит, пока стоит блок");
+        chunk->voxels[world::chunkIndex(7, 11, 9)] = world::AIR;
+        check(!placed.empty() && !world::floraStillStands(placed[0], voxel),
+              "и пропадает вместе с ним");
+
+        // Модель — ровно модель предмета, того же вокселя.
+        const render::VoxelModel& item = items::itemModel(items::ITEM_TORCH);
+        const render::VoxelModel w = render::buildFloraModel(world::FloraKind::Torch, 0, 0);
+        check(w.sx == item.sx && w.sy == item.sy && w.sz == item.sz && w.cells == item.cells &&
+              w.voxelSize == render::MODEL_VOXEL,
+              "в мире стоит та же модель, что на значке, тем же вокселем");
+        const f32 h = (f32)item.sy * item.voxelSize, wd = (f32)item.sx * item.voxelSize;
+        std::snprintf(m, sizeof(m), "факел %.2f блока высотой и %.2f шириной — не блок",
+                      (double)h, (double)wd);
+        check(h >= 0.4f && h <= 0.6f && wd <= 0.25f, m);
+        u32 coarse = 0;
+        for (u32 lod = 1; lod < render::FLORA_LODS; ++lod)
+            coarse += render::buildFloraModel(world::FloraKind::Torch, 0, lod).solidCount() > 0;
+        check(coarse == render::FLORA_LODS - 1, "издалека факел не пропадает ни на одной ступени");
+
+        // Поставленное не гаснет с настройкой травы.
+        check(world::floraClass(world::FloraKind::Torch) == world::FloraClass::Tree &&
+              render::floraSway(world::FloraKind::Torch) == 0.f,
+              "факел — классом деревьев и не качается на ветру");
+        render::FloraBatch batch;
+        batch.begin(glm::vec3(8.f, 12.f, 8.f),
+                    render::floraQuality(config::VegetationQuality::Off, config::ObjectDetail::Low));
+        world::FloraInstance f = placed.empty() ? world::FloraInstance{} : placed[0];
+        batch.addChunk(glm::vec3(0.f), { f });
+        batch.finish(nullptr);
+        check(batch.instances().size() == 1, "растительность выключена — факел всё равно стоит");
+        if (!batch.instances().empty()) {
+            const glm::vec3 p = batch.instances()[0].pos;
+            check(std::fabs(p.x - 7.5f) < 1e-4f && std::fabs(p.z - 9.5f) < 1e-4f &&
+                  std::fabs(p.y - 11.f) < 1e-4f,
+                  "серединой на середине блока, низом на полу");
+        }
+    }
+
+    // ---- 4. Рамка цели — по модели, а не вокруг пустого куба ----
+    {
+        glm::vec3 lo, hi;
+        check(items::placedModelBox(world::TORCH, lo, hi), "у факела своя коробка");
+        check(lo.y == 0.f && hi.y < 0.7f && hi.x - lo.x < 0.3f &&
+              std::fabs((lo.x + hi.x) * 0.5f - 0.5f) < 1e-4f &&
+              std::fabs((lo.z + hi.z) * 0.5f - 0.5f) < 1e-4f,
+              "коробка факела — палка посреди блока");
+        check(!items::placedModelBox(world::STONE, lo, hi), "у камня — весь блок");
+        const std::string src = readSource("app/src/main/cpp/src/render/render_system.cpp");
+        check(src.find("placedModelBox(targetHit.blockType") != std::string::npos,
+              "рамка под прицелом берёт коробку модели");
+    }
+
+    // ---- 5. В руке — то, что выбрано на поясе ----
+    //
+    // Факел из ячейки пояса светил из руки, а самого факела в ней не
+    // было; кирки, которой бьют камень, — тоже.
+    {
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.5f, 64.f, 0.5f));
+        auto* inv = pl.inventory();
+        check(inv != nullptr, "сумка есть");
+        if (!inv) return;
+        inv->clearAll();
+        inv->activeHotbar = 0;
+        inv->hotbarSlot(0) = items::ItemStack{ items::ITEM_TORCH, 4, {} };
+        inv->hotbarSlot(1) = items::ItemStack{ items::ITEM_STONE_PICKAXE, 1, {} };
+        inv->hotbarSlot(2) = items::ItemStack{ items::ITEM_STONE, 8, {} };
+
+        render::NpcRenderer nr;
+        nr.buildModels();
+        auto held = [&](u16 item) {
+            nr.rebuild(reg, 0.f, true);
+            const u32 mesh = nr.heldMesh(item);
+            u32 n = 0;
+            for (const auto& [msh, inst] : nr.frame()) n += msh == mesh ? 1u : 0u;
+            return mesh != render::CreatureModels::NONE ? n : 0u;
+        };
+        check(held(items::ITEM_TORCH) == 1, "факел с пояса — в руке");
+        {
+            // И держат его за древко, у кисти.
+            const auto* tf = reg.get<ecs::Transform>(pl.entity());
+            const auto* fc = reg.get<ecs::Facing>(pl.entity());
+            const auto* gt = reg.get<ecs::Gait>(pl.entity());
+            anim::AnimState st;
+            st.phase = gt ? gt->phase : 0.f;
+            entity::Pose pose;
+            anim::poseFor(player::rig(), pose, st);
+            const entity::Grip grip = entity::resolveGrip(player::rig(), pose, tf->position,
+                                                          fc ? fc->yaw : 0.f);
+            const u32 mesh = nr.heldMesh(items::ITEM_TORCH);
+            f32 err = 1e9f;
+            for (const auto& [msh, inst] : nr.frame()) {
+                if (msh != mesh) continue;
+                const glm::quat q(inst.rot.w, inst.rot.x, inst.rot.y, inst.rot.z);
+                const glm::vec3 at = inst.pos +
+                    q * render::gripPoint(items::itemModel(items::ITEM_TORCH), true);
+                err = std::min(err, glm::length(at - grip.pos));
+            }
+            std::snprintf(m, sizeof(m), "древко факела у кисти (%.4f блока)", (double)err);
+            check(err < 1e-3f, m);
+        }
+        inv->activeHotbar = 1;
+        check(held(items::ITEM_STONE_PICKAXE) == 1, "кирка с пояса — в руке");
+        inv->activeHotbar = 2;
+        u32 any = 0;
+        nr.rebuild(reg, 0.f, true);
+        for (u16 id : { (u16)items::ITEM_TORCH, (u16)items::ITEM_STONE_PICKAXE, (u16)items::ITEM_STONE })
+            for (const auto& [msh, inst] : nr.frame())
+                any += (nr.heldMesh(id) != render::CreatureModels::NONE && msh == nr.heldMesh(id)) ? 1u : 0u;
+        check(any == 0 && nr.heldMesh(items::ITEM_STONE) == render::CreatureModels::NONE,
+              "камень не держат в руке — его ставят");
+        inv->activeHotbar = 0;
+        if (auto* eq = reg.get<combat::EquippedWeapon>(pl.entity()))
+            eq->weaponId = combat::WEAPON_IRON_SWORD;
+        const u16 sword = items::items().itemForWeapon(combat::WEAPON_IRON_SWORD);
+        check(held(sword) == 1 && held(items::ITEM_TORCH) == 0,
+              "с мечом в руке — меч, а не выбранное на поясе");
+    }
+}
+
+
+// ------------------------------------------------------------
 // Мягкое приземление: листва, снег, солома, песок, лёд, вода.
 //
 // Падение стоит столько, с какой высоты началось, за вычетом того,
@@ -20433,7 +21047,8 @@ void testFloraSaneAcrossTheWorld() {
     check(inBuilding == 0, "в постройках и на дорогах деревья не растут");
     check(unsorted == 0, "записи в чанке лежат по классам: мелочь дальних чанков отбрасывается разом");
     check(maxPer < 1200, "записей в чанке — сотни, а не тысячи");
-    check(kindsSeen + 2 >= (usize)world::FloraKind::Count, "в мире встречается почти всё разнообразие видов");
+    // Факел — не растение: его не сажает генерация, его ставят.
+    check(kindsSeen + 2 >= (usize)world::FloraKind::Torch, "в мире встречается почти всё разнообразие видов");
 }
 
 // ------------------------------------------------------------
@@ -29507,9 +30122,9 @@ void testHudWasFinallyLookedAt() {
             check(navRight == !lefty,
                   lefty ? "у левши столбец слева" : "по умолчанию столбец справа");
 
-            // Палка — на половине напротив столбца: касание там,
-            // мимо кнопок, её заводит.
-            const f32 freeX = navRight ? 320.f : 960.f, freeY = 200.f;
+            // Палка — в нижнем углу напротив столбца (input::JOY_ZONE_*):
+            // касание там, мимо кнопок, её заводит.
+            const f32 freeX = navRight ? 320.f : 960.f, freeY = 400.f;
             u32 onButton = 0;
             for (const glm::vec3& cc : circles)
                 if (glm::length(glm::vec2(cc.x, cc.y) - glm::vec2(freeX, freeY)) <= cc.z) ++onButton;
@@ -32240,7 +32855,7 @@ void testButtonLayoutEditor() {
         ui::SettingsLayout L = sys.settingsLayout();
         const u32 last = ui::settingsRowCount(ui::SettingsTab::Input) - 1;
         ui::Rect r = L.row(last);
-        if (!L.shown(r)) {
+        if (!L.fullyShown(r)) {
             sys.scrollSettingsTo(L.scroll + (r.y + r.h) - (L.view.y + L.view.h));
             frame();
             r = sys.settingsLayout().row(last);
@@ -33191,6 +33806,7 @@ int main() {
     testCompactHudUnderMenus();
     testInventoryScrolls();
     testQuestAndTradeListsScroll();
+    testScrollFling();
     testHurtDirection();
     testFirstStepsGiveAGoal();
     testOneLanguageEverywhere();
@@ -33276,6 +33892,7 @@ int main() {
     testFallsTrapsAndAmbushes();
     testSoftLandings();
     testItemVoxelModels();
+    testModelsAreVoxelsEverywhere();
     testSecretTreasureAndItsQuest();
     testStoryChainRunsInOrder();
     testQuestTemplatesHaveOneShape();
@@ -33313,6 +33930,7 @@ int main() {
     testUiCompactAndClosable();
     testEveryButtonHasAnAction();
     testSprintByDoubleTap();
+    testJoystickZoneAndPinch();
     testHotbarInGame();
     testPlayerControls();
     testWalkingNeverTeleports();

@@ -200,9 +200,16 @@ struct SettingsLayout {
         return { panel.x + pad + (f32)col * (colW + colGap),
                  panel.y + pad + (f32)r * (rowH + rowGap) - scroll, colW, rowH };
     }
-    /// Строка видна целиком. Графической обрезки нет, поэтому
-    /// строка, вышедшая за панель хоть краем, не рисуется вовсе.
+    /// Строка видна хоть частью. Вкладка обрезана по `view`
+    /// (UiContext::setClip): край строки режется, а не ложится на
+    /// вкладки или кнопку сброса. Раньше обрезки не было, и строка,
+    /// вышедшая за панель хоть краем, не рисовалась вовсе — при
+    /// прокрутке строки пропадали шагом.
     bool shown(const Rect& r) const {
+        return r.y < view.y + view.h && r.y + r.h > view.y;
+    }
+    /// Строка видна целиком — до неё не надо докручивать.
+    bool fullyShown(const Rect& r) const {
         return r.y >= view.y - 0.5f && r.y + r.h <= view.y + view.h + 0.5f;
     }
     /// Высота содержимого вкладки из `rows` строк.
@@ -302,8 +309,6 @@ public:
     /// этот кадр.
     f32 glyphPx(f32 scale) const { return ui_.glyphPx(scale); }
 
-    /// Насколько содержимое инвентаря выше отведённой ему области.
-    /// Ноль — помещается целиком.
     /// Куда смотрит игрок, в радианах.
     ///
     /// Нужен отметкам урона: они показывают направление ОТНОСИТЕЛЬНО
@@ -312,11 +317,19 @@ public:
     void setViewYaw(f32 yaw) { viewYaw_ = yaw; }
     f32  viewYaw() const { return viewYaw_; }
 
+    /// Насколько содержимое инвентаря выше отведённой ему области.
+    /// Ноль — помещается целиком.
     f32 inventoryScrollMax() const { return invScroll.maxOffset; }
     f32 inventoryScrollOffset() const { return invScroll.offset; }
     f32 questScrollMax() const { return questScroll.maxOffset; }
     f32 questScrollOffset() const { return questScroll.offset; }
     f32 tradeScrollMax() const { return tradeScroll.maxOffset; }
+    f32 craftScrollMax() const { return craftScroll.maxOffset; }
+    f32 craftScrollOffset() const { return craftScroll.offset; }
+    void scrollCraftingTo(f32 o) {
+        craftScroll.offset = o; craftScroll.velocity = 0.f;
+        craftScroll.clampOffset();
+    }
     void scrollQuestsTo(f32 o) {
         questScroll.offset = o; questScroll.velocity = 0.f;
         questScroll.clampOffset();

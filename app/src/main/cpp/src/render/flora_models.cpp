@@ -3,6 +3,8 @@
  * @brief Рендер: модели растений и мелких природных вещей из мелких вокселей.
  */
 #include "flora_models.h"
+#include "../items/item_def.h"
+#include "../items/item_models.h"
 #include "../world/block.h"
 #include <algorithm>
 #include <array>
@@ -638,6 +640,33 @@ VoxelModel mushroom(Rng& r, u8 v, Grid vs) {
     return std::move(s.m);
 }
 
+/// Модель предмета крупнее в 2^lod раз по вокселю — для дальних
+/// ступеней блоков-моделей (факел). Крупный воксель занят, если занят
+/// хоть один мелкий под ним: древко в два вокселя толщиной иначе
+/// пропадало бы уже на второй ступени. Цвет — самого верхнего из них:
+/// пламя сверху, и у дальнего факела остаётся огонёк, а не палка.
+VoxelModel coarsen(const VoxelModel& src, u32 lod) {
+    if (lod == 0) return src;
+    const i32 f = 1 << lod;
+    VoxelModel m;
+    m.resize((src.sx + f - 1) / f, (src.sy + f - 1) / f, (src.sz + f - 1) / f);
+    m.voxelSize = src.voxelSize * (f32)f;
+    m.iconYaw = src.iconYaw;
+    m.iconPitch = src.iconPitch;
+    for (i32 y = 0; y < m.sy; ++y)
+        for (i32 z = 0; z < m.sz; ++z)
+            for (i32 x = 0; x < m.sx; ++x) {
+                u32 c = 0u;
+                for (i32 dy = f - 1; dy >= 0 && !c; --dy)
+                    for (i32 dz = 0; dz < f && !c; ++dz)
+                        for (i32 dx = 0; dx < f && !c; ++dx)
+                            if (src.solid(x * f + dx, y * f + dy, z * f + dz))
+                                c = src.at(x * f + dx, y * f + dy, z * f + dz);
+                if (c) m.set(x, y, z, c);
+            }
+    return m;
+}
+
 u32 baseIndex(FloraKind k) {
     static const auto table = [] {
         std::array<u32, (usize)FloraKind::Count + 1> t{};
@@ -663,12 +692,18 @@ u32 floraModelIndex(const world::FloraInstance& f) {
 u32 floraModelCount() { return baseIndex(FloraKind::Count); }
 
 f32 floraVoxelSize(FloraKind k) {
+    // Факел — предмет, и воксель у него предметный: тот же, что у
+    // значка и у факела в руке (render::MODEL_VOXEL).
+    if (k == FloraKind::Torch) return MODEL_VOXEL;
     return (world::floraIsTree(k) && k != FloraKind::Cactus) ? 0.25f : 0.125f;
 }
 
 VoxelModel buildFloraModel(FloraKind k, u8 variant, u32 lod, u8 sizeClass) {
     variant = (u8)(variant % world::FLORA_VARIANTS[(u32)k]);
     lod = std::min(lod, FLORA_LODS - 1);
+    // Поставленный факел — ровно модель предмета: что в сумке на
+    // значке, то и на стене пещеры.
+    if (k == FloraKind::Torch) return coarsen(items::itemModel(items::ITEM_TORCH), lod);
     const f32 size = floraVoxelSize(k) * (f32)(1u << lod);
     const f32 scale = world::floraIsTree(k)
         ? world::FLORA_SIZE_SCALE[sizeClass < world::FLORA_SIZES ? sizeClass : 1] : 1.f;
@@ -695,6 +730,7 @@ VoxelModel buildFloraModel(FloraKind k, u8 variant, u32 lod, u8 sizeClass) {
         case FloraKind::Log:       return fallenLog(r, variant, vs);
         case FloraKind::Stump:     return stump(r, variant, vs);
         case FloraKind::Mushroom:  return mushroom(r, variant, vs);
+        case FloraKind::Torch:     break;   // выше: модель предмета
         case FloraKind::Count:     break;
     }
     return {};

@@ -121,6 +121,7 @@ const char* languageName(Language l) {
 
 void Settings::clamp() {
     cameraSensitivity  = std::clamp(cameraSensitivity, 0.1f, 5.0f);
+    cameraDistance     = std::clamp(cameraDistance, 1.f, 10.f);
     joystickRadius     = std::clamp(joystickRadius, 80.f, 220.f);
     joystickDeadzone   = std::clamp(joystickDeadzone, 0.05f, 0.40f);
     joystickOpacity    = std::clamp(joystickOpacity, 0.2f, 1.0f);
@@ -200,6 +201,7 @@ bool Settings::save(const std::string& path) const {
 
     std::fprintf(f, "[Input]\n");
     wf("camera_sensitivity", cameraSensitivity);
+    wf("camera_distance",    cameraDistance);
     wb("invert_x",           invertX);
     wb("invert_y",           invertY);
     wb("joystick_left",      joystickLeftHanded);
@@ -311,7 +313,9 @@ bool Settings::load(const std::string& path) {
         if (!parseLine(line, kv)) continue;
         sawAny = true;
 
-        if (std::strcmp(kv.key, "camera_sensitivity") == 0)
+        if (std::strcmp(kv.key, "camera_distance") == 0)
+            cameraDistance = readF32(kv.value, cameraDistance);
+        else if (std::strcmp(kv.key, "camera_sensitivity") == 0)
             cameraSensitivity = readF32(kv.value, cameraSensitivity);
         else if (std::strcmp(kv.key, "invert_x") == 0)
             invertX = readBool(kv.value, invertX);

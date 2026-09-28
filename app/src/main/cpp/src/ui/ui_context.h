@@ -32,6 +32,14 @@ public:
     void beginFrame();
     void endFrame();
 
+    /// Обрезка по прямоугольнику в пикселях: рисунок и нажимаемые
+    /// области не выходят за него до `clearClip()`. Прокручиваемый
+    /// список ставит её на свою область — строка на краю видна
+    /// частью и нажимается только там, где видна. Вложенной обрезки
+    /// нет: новая заменяет прежнюю. Кадр начинается без неё.
+    void setClip(Rect r);
+    void clearClip();
+
     /// ---- Примитивы ----
     void rect(float x, float y, float w, float h, UiColor c);
     void rectOutline(float x, float y, float w, float h, float thickness, UiColor c);
@@ -221,6 +229,9 @@ private:
     std::vector<Interactive> interactives_;
     std::vector<PendingTap>  pendingTaps_;
     Capture                  capture_;
+
+    bool clipOn_   = false;
+    Rect clipRect_ { 0.f, 0.f, 0.f, 0.f };
 
     /// Активный тач — тот, который начал первое касание в этом кадре
     /// и ещё не завершился. Используется для слайдеров и drag.
