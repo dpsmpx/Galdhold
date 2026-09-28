@@ -76,7 +76,8 @@ glm::quat holdRotation();
 /// `upright` — модель стоящая, длинной осью вверх (факел): её держат
 /// за низ древка, и верх модели идёт туда же, куда у клинка остриё.
 void placeHeld(u32 mesh, const VoxelModel& model, const entity::Grip& grip,
-               f32 flash, ModelInstances& out, bool upright = false);
+               f32 flash, ModelInstances& out, bool upright = false,
+               f32 scale = 1.f);
 
 /// Где у модели хват, в её собственных координатах меша.
 glm::vec3 gripPoint(const VoxelModel& model, bool upright = false);

@@ -104,9 +104,6 @@ BiomeId TerrainGenerator::biomeAt(i32 x, i32 z) const {
     return column(x, z).climate.biome;
 }
 
-BiomeField::Sample TerrainGenerator::sampleClimate(i32 x, i32 z, i32 surfaceY) const {
-    return biome_.sample(x, z, surfaceY);
-}
 
 TerrainGenerator::CaveDensity
 TerrainGenerator::caveDensity(f32 x, f32 y, f32 z) const {

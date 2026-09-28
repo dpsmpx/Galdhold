@@ -51,9 +51,6 @@ public:
     void recordBlock(i32 wx, i32 wy, i32 wz, u16 newId,
                      u16 oldId = world::UNKNOWN);
 
-    /// Очистить дельту конкретного чанка.
-    void clearChunk(world::ChunkCoord c);
-
     /// Полный сброс (при новой игре).
     void clearAll();
 

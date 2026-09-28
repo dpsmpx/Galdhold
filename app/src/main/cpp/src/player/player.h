@@ -203,7 +203,6 @@ public:
                         f32 cameraPitch);
 
     glm::vec3 eyePosition() const;
-    glm::vec3 centerPosition() const;
 
     /// Откуда идёт луч прицела — та же точка, через которую камера
     /// смотрит в центр экрана.
@@ -328,6 +327,11 @@ public:
     /// прочности: о поломке предупреждают заранее, а не после.
     u16 wornItem = 0;
 
+    /// Броню тупят удары (combat::applyDamage), а слово о её износе
+    /// говорит игрок: сверка надетого с прошлым кадром поднимает
+    /// brokenItem и wornItem. Зовётся из update каждый кадр.
+    void watchArmor();
+
     bool pendingLevelUpNotification = false;
     f32  levelUpFlashTimer = 0.f;
     u32  lastLevelGained   = 1;
@@ -438,6 +442,10 @@ private:
     /// Запомнить износ для слова игроку: `left` — сколько осталось
     /// после, `was` — до, `maxD` — предел.
     void noticeWear(u16 itemId, u32 was, u32 left, u32 maxD);
+
+    /// Надетое на прошлом кадре — для watchArmor.
+    u16 armorItem_[items::INV_ARMOR_SLOTS]{};
+    u32 armorLeft_[items::INV_ARMOR_SLOTS]{};
 
     /// Общая реализация для update / updateWithHash.
     void updateImpl(world::ChunkManager& world,

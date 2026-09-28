@@ -91,9 +91,6 @@ struct SkillTree {
     /// Открыть/повысить ранг. Возвращает true при успехе.
     bool unlock(SkillNodeId id);
 
-    /// Сколько очков вложено в ветку (для UI)
-    i32 spentInBranch(SkillBranch b) const;
-
     /// Сброс дерева (перераспределение, Phase 13)
     void reset();
 };

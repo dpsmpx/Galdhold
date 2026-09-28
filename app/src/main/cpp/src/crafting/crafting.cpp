@@ -5,12 +5,15 @@
 #include "crafting.h"
 #include "../config/localization.h"
 #include "../ecs/components.h"
+#include "../world/block.h"
+#include "../world/chunk_manager.h"
 #include "crafting_station.h"
 #include "../ecs/registry.h"
 #include "../core/log.h"
 #include "../items/tools.h"
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace crafting {
@@ -188,6 +191,15 @@ RepairRule repairRuleFor(u16 itemId) {
         case ITEM_FIRE_STAFF:      return { ITEM_GOLD_INGOT,  2, StationType::Anvil };
         case ITEM_FROST_WAND:      return { ITEM_GOLD_INGOT,  2, StationType::Anvil };
         case ITEM_ARCANE_BRACELET: return { ITEM_GOLD_INGOT,  3, StationType::Anvil };
+        // Броня: кожу латают кожей на верстаке, железо — у наковальни.
+        case ITEM_LEATHER_CAP:     return { ITEM_LEATHER,     1, StationType::Workbench };
+        case ITEM_LEATHER_TUNIC:   return { ITEM_LEATHER,     3, StationType::Workbench };
+        case ITEM_LEATHER_PANTS:   return { ITEM_LEATHER,     2, StationType::Workbench };
+        case ITEM_LEATHER_BOOTS:   return { ITEM_LEATHER,     1, StationType::Workbench };
+        case ITEM_IRON_HELMET:     return { ITEM_IRON_INGOT,  1, StationType::Anvil };
+        case ITEM_IRON_CHESTPLATE: return { ITEM_IRON_INGOT,  3, StationType::Anvil };
+        case ITEM_IRON_GREAVES:    return { ITEM_IRON_INGOT,  2, StationType::Anvil };
+        case ITEM_IRON_BOOTS:      return { ITEM_IRON_INGOT,  1, StationType::Anvil };
         default:                   return {};
     }
 }
@@ -268,6 +280,54 @@ CraftStatus repair(const CraftContext& ctx, i32 slot) {
     LOGI("Repair: itemId=%u за %u x itemId=%u",
          (unsigned)itemId, (unsigned)o.cost, (unsigned)o.material);
     return CraftStatus::Ok;
+}
+
+StationType stationOfBlock(u16 blockId) {
+    switch (blockId) {
+        case world::WORKBENCH:     return StationType::Workbench;
+        case world::ANVIL:         return StationType::Anvil;
+        case world::ALCHEMY_TABLE: return StationType::Alchemy;
+        default:                   return StationType::None;
+    }
+}
+
+StationType detectNearbyStation(ecs::Registry& reg, world::ChunkManager& world,
+                                const glm::vec3& pos, f32 radius)
+{
+    StationType best = detectNearbyStation(reg, pos, radius);
+    // Расстояние до найденной сущности — заново: функция выше отдаёт
+    // только вид. Сущностей-станков в деревне единицы.
+    f32 bestD2 = radius * radius;
+    if (best != StationType::None) {
+        auto& pool = reg.pool<CraftingStation>();
+        for (usize i = 0; i < pool.size(); ++i) {
+            const auto* tf = reg.get<ecs::Transform>(pool.entityAt((u32)i));
+            if (!tf) continue;
+            glm::vec3 d = tf->position - pos;
+            d.y = 0.f;
+            bestD2 = std::min(bestD2, glm::dot(d, d));
+        }
+    }
+
+    // Блоки: коробка вокруг ступней — радиус по горизонтали, от шага
+    // вниз до роста вверх (станок стоит на полу, а игрок — рядом).
+    const i32 r = (i32)std::ceil(radius);
+    const i32 px = (i32)std::floor(pos.x), py = (i32)std::floor(pos.y),
+              pz = (i32)std::floor(pos.z);
+    world::VoxelReader rd(world);
+    for (i32 y = py - 1; y <= py + 2; ++y)
+        for (i32 z = pz - r; z <= pz + r; ++z)
+            for (i32 x = px - r; x <= px + r; ++x) {
+                const StationType t = stationOfBlock(rd.at(x, y, z));
+                if (t == StationType::None) continue;
+                // До ближней точки блока, а не до его середины: игрок
+                // стоит у края станка, и «в трёх шагах» — от края.
+                const f32 dx = std::clamp(pos.x, (f32)x, (f32)x + 1.f) - pos.x;
+                const f32 dz = std::clamp(pos.z, (f32)z, (f32)z + 1.f) - pos.z;
+                const f32 d2 = dx * dx + dz * dz;
+                if (d2 < bestD2) { bestD2 = d2; best = t; }
+            }
+    return best;
 }
 
 StationType detectNearbyStation(ecs::Registry& reg,

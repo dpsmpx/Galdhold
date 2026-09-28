@@ -24,9 +24,6 @@ public:
     /// Загружает SPIR-V из ассета APK. path — например "shaders/voxel.vert.spv".
     bool loadFromAsset(VkDevice dev, AAssetManager* mgr, const char* path);
 
-    /// Загружает SPIR-V из файла (отладочный путь, вне APK).
-    bool loadFromFile(VkDevice dev, const char* path);
-
     /// Создаёт VkShaderModule из буфера SPIR-V. size должен быть кратен 4.
     bool loadFromMemory(VkDevice dev, const void* data, usize size);
 

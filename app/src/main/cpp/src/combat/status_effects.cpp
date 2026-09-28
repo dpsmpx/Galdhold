@@ -16,6 +16,7 @@
 #include "../quests/quest.h"
 #include "../audio/audio_events.h"
 #include "../entity/creature_info.h"
+#include "../items/inventory.h"
 #include "../world/particles.h"
 #include <algorithm>
 
@@ -209,6 +210,12 @@ f32 applyDamage(ecs::Registry& reg, ecs::Entity target, const DamageInstance& dm
     if (final > 0.f) {
         h->invulnTime = std::max(h->invulnTime, 0.15f);
         h->sinceHurt  = 0.f;
+        // Пропущенный удар тупит надетую броню — удар кого-то, а не
+        // тик яда или горения: иначе десять секунд отравы стоили бы
+        // шлему больше, чем схватка. Сумка есть только у игрока; о
+        // поломке ему скажет Player (watchArmor).
+        if (incoming.sourceEntity != 0)
+            if (auto* inv = reg.get<items::Inventory>(target)) inv->wearArmor();
     }
 
     auto* se = reg.get<StatusEffects>(target);

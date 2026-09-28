@@ -12,9 +12,10 @@ namespace items {
 /// Инвентарь:
 ///   - 27 основных слотов
 ///   -  9 слотов хотбара
-///   -  4 слота экипировки (weapon/head/chest/legs) — Phase 13
-///   -  1 слот аксессуара
-/// Итого 41 слот.
+///   -  4 слота брони (голова, тело, ноги, ступни)
+///   -  2 слота украшений (кольцо, амулет)
+/// Итого 42 слота. Оружие в руке лежит не здесь, а в
+/// combat::EquippedWeapon.
 constexpr u32 INV_MAIN_SLOTS    = 27;
 constexpr u32 INV_HOTBAR_SLOTS  =  9;
 constexpr u32 INV_ARMOR_SLOTS   =  4;
@@ -27,11 +28,34 @@ constexpr u32 INV_ARMOR_OFFSET  = INV_HOTBAR_OFFSET + INV_HOTBAR_SLOTS;
 constexpr u32 INV_ACC_OFFSET    = INV_ARMOR_OFFSET + INV_ARMOR_SLOTS;
 constexpr u32 INV_TOTAL_SLOTS   = INV_ACC_OFFSET + INV_ACC_SLOTS;  // 42
 
+/// Слоты брони по назначению.
+enum ArmorSlot : u32 {
+    ARMOR_HEAD  = 0,
+    ARMOR_CHEST = 1,
+    ARMOR_LEGS  = 2,
+    ARMOR_FEET  = 3,
+};
+
 /// Слоты аксессуаров по назначению.
 enum AccessorySlot : u32 {
     ACC_RING   = 0,
     ACC_AMULET = 1,
 };
+
+/// Ячейка сумки, куда надевается предмет с этим местом;
+/// INV_TOTAL_SLOTS — никуда (не экипировка).
+u32 equipSlotIndex(EquipSlot slot);
+
+/// Ячейка экипировки (брони или украшения)?
+inline bool isEquipSlot(u32 slot) {
+    return slot >= INV_ARMOR_OFFSET && slot < INV_TOTAL_SLOTS;
+}
+
+/// Можно ли положить предмет в ячейку. Обычные ячейки берут всё; в
+/// ячейку экипировки ложится только то, что надевается именно туда:
+/// меч в ячейке шлема не защищал бы ничего, а сапоги на пальце
+/// давали бы защиту кольца. Пустое (ITEM_NONE) — можно везде.
+bool slotAccepts(u32 slot, u16 itemId);
 
 /// Индекс активного слота хотбара: 0..8
 using HotbarIndex = u8;
@@ -76,37 +100,33 @@ struct Inventory {
     /// Удалить с конкретного слота N штук.
     u16 removeFromSlot(u32 slotIndex, u16 count);
 
-    /// Обменять содержимое двух слотов.
-    void swapSlots(u32 a, u32 b);
-
-    /// Разбить слот: переложить половину в свободное место.
-    /// (Shift+click в UI). Возвращает true, если успешно.
-    bool splitStack(u32 slotIndex);
+    /// Обменять содержимое двух слотов. false — обмен не сделан:
+    /// номер вне сумки или предмет не годится в ячейку экипировки
+    /// (slotAccepts).
+    bool swapSlots(u32 a, u32 b);
 
     /// Взять полностью стек из слота (для курсора drag-and-drop).
     /// Возвращает содержимое, слот становится пустым.
     ItemStack takeStack(u32 slotIndex);
 
     /// Положить стек в слот. Возвращает leftover (сколько
-    /// не влезло). Если слот не пуст и не совместим — не трогаем.
+    /// не влезло). Если слот не пуст и не совместим — не трогаем;
+    /// в ячейку экипировки — только то, что туда надевается.
     AddResult putStack(u32 slotIndex, const ItemStack& stack);
 
     /// ---- Поиск / количество ----
     u32  countOf(u16 itemId) const;
     bool has(u16 itemId, u16 amount) const;
+    /// Влезет ли столько в сумку и пояс — туда, куда кладёт
+    /// addStack. Ячейки экипировки не в счёт: подобранное туда не
+    /// ложится.
     bool hasSpaceFor(u16 itemId, u16 amount) const;
 
     /// Найти первый слот с этим itemId. Возвращает -1, если нет.
     i32  findItem(u16 itemId) const;
 
-    /// Найти первый пустой слот. -1, если нет.
-    i32  findEmpty() const;
-
     /// ---- Массовые операции ----
     void clearAll();
-
-    /// Очистить только хотбар (не влияет на основные слоты).
-    void clearHotbar();
 
     bool isEmpty() const;
 
@@ -114,10 +134,21 @@ struct Inventory {
     /// Сортирует основные слоты (не хотбар) по: категория → itemId.
     void sortMain();
 
+    /// ---- Экипировка ----
+    /// Что даёт всё надетое вместе; сломанное не в счёт.
+    EquipBonus wornBonus() const;
+
+    /// Отпечаток надетого: меняется, когда надели, сняли или что-то
+    /// из надетого сломалось. По нему прогрессия узнаёт, что
+    /// производные пора пересчитать, не пересчитывая их каждый кадр.
+    u32 equipmentSignature() const;
+
+    /// Пропущенный удар тупит надетую броню на единицу. Возвращает,
+    /// сколько вещей этим сломалось.
+    u32 wearArmor();
+
     /// ---- Сводки для UI ----
-    u32 totalItemCount() const;      // сумма всех count
     u32 usedSlotCount()  const;      // сколько слотов занято
-    u32 totalInventoryValue() const; // суммарная стоимость
 };
 
 } // namespace items

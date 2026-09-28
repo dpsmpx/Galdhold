@@ -92,6 +92,8 @@ bool floraStillStands(const FloraInstance& f, VoxelFn&& voxel) {
     const i32 y = f.y;
     if (f.kind == FloraKind::Torch)
         return y >= 0 && y < CHUNK_SIZE_Y && voxel(f.lx, y, f.lz) == TORCH;
+    if (f.kind == FloraKind::Station)
+        return y >= 0 && y < CHUNK_SIZE_Y && voxel(f.lx, y, f.lz) == stationBlockOf(f.variant);
     if (y < 1 || y >= CHUNK_SIZE_Y - 1) return false;
     if (floraIsTree(f.kind)) {
         // Дерево стоит, пока цел его ствол: срубленное уходит целиком
@@ -112,10 +114,13 @@ void collectBlockModels(VoxelFn&& voxel, std::vector<FloraInstance>& out) {
     for (i32 y = 0; y < CHUNK_SIZE_Y; ++y)
         for (i32 z = 0; z < CHUNK_SIZE; ++z)
             for (i32 x = 0; x < CHUNK_SIZE; ++x) {
-                if (voxel(x, y, z) != TORCH) continue;
+                const u16 b = voxel(x, y, z);
+                const bool station = isStationBlock(b);
+                if (b != TORCH && !station) continue;
                 FloraInstance f;
                 f.lx = (u8)x; f.lz = (u8)z; f.y = (i16)y;
-                f.kind = FloraKind::Torch;
+                f.kind = station ? FloraKind::Station : FloraKind::Torch;
+                f.variant = station ? stationVariantOf(b) : 0;
                 f.size = 0;
                 f.offset = 0x88;   // ровно середина блока
                 out.push_back(f);

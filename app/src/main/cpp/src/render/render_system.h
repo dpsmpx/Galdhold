@@ -127,6 +127,7 @@ public:
         u32        shadowMapSize = 0;
         u32        shadowChunks = 0;    ///< чанков во всех каскадах
         u32        shadowFlora = 0;     ///< экземпляров растений в тенях
+        u32        shadowModels = 0;    ///< экземпляров моделей (мобы, жители, предметы) в тенях
         u32        lights = 0;          ///< источников в шейдере
         bool       fxaa = false;
         u32        pipelineRebuilds = 0;///< пересборок конвейеров сцены
@@ -173,6 +174,9 @@ private:
     ShadowMap             shadowMap_;          ///< заглушка 1x1, когда теней нет
     vk::GraphicsPipeline  shadowTerrainPipe_;
     vk::GraphicsPipeline  shadowFloraPipe_;
+    /// Мобы, жители и предметы на земле: без него существа стояли на
+    /// солнце без тени, и казалось, что они парят над землёй.
+    vk::GraphicsPipeline  shadowModelPipe_;
     ShadowSetup           shadowSetup_{};
     config::ShadowQuality shadowQuality_ = config::ShadowQuality::Off;
     bool                  shadowConfigured_ = false;

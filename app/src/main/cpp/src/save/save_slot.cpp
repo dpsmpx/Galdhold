@@ -177,6 +177,18 @@ bool continueWorld(const SaveSlotManager& slots,
     return true;
 }
 
+bool firstFreeSlot(const SaveSlotManager& slots, u32& outProfile, u32& outSlot) {
+    for (u32 p = 0; p < SaveSlotManager::NUM_PROFILES; ++p)
+        for (u32 s = 0; s < SaveSlotManager::NUM_SLOTS; ++s) {
+            const SaveSlot sl = slots.slot(p, s);
+            if (sl.dataExists() || sl.metaExists()) continue;
+            outProfile = p;
+            outSlot = s;
+            return true;
+        }
+    return false;
+}
+
 // ============================================================
 // Превью миров
 // ============================================================

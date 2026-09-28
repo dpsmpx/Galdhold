@@ -111,6 +111,14 @@ RecipeRegistry::RecipeRegistry() {
         ITEM_TORCH, 4);
     withTool(world::Tool::Axe, 1);
 
+    // ---- Верстак ----
+    // Свой верстак — из досок, и тешут его на месте топором. Кузница и
+    // алхимия собираются уже на нём (раздел Workbench ниже).
+    add("Workbench", StationType::None, 1, false,
+        { { ITEM_PLANK, 6 }, { ITEM_STICK, 2 } },
+        ITEM_WORKBENCH, 1);
+    withTool(world::Tool::Axe, 1);
+
     // ---- Еда и простые вещи ----
     // Мясо на костре. Полено — дрова.
     add("Cooked Meat", StationType::None, 1, false,
@@ -135,7 +143,7 @@ RecipeRegistry::RecipeRegistry() {
 
     // ============ Workbench ============
     //
-    // Верстак — дерево и сборка: лук, арбалет.
+    // Верстак — дерево и сборка: лук, арбалет, другие станки.
 
     // Лук — из цельного полена, тетива — жила из кожи. Первое
     // оружие дальнего боя и первое, за чем идут к верстаку: уровня
@@ -148,6 +156,33 @@ RecipeRegistry::RecipeRegistry() {
     add("Heavy Crossbow", StationType::Workbench, 5, false,
         { { ITEM_IRON_INGOT, 3 }, { ITEM_PLANK, 3 }, { ITEM_LEATHER, 2 } },
         ITEM_HEAVY_CROSSBOW, 1);
+
+    // Другие станки. Наковальня с горном — из камня и руды, без
+    // слитков: плавить слитки она и нужна, и мир, где до деревни
+    // далеко, больше не застревает на камне.
+    add("Anvil and Forge", StationType::Workbench, 1, false,
+        { { ITEM_STONE, 12 }, { ITEM_IRON_ORE, 3 }, { ITEM_WOOD, 2 } },
+        ITEM_ANVIL, 1);
+    withTool(world::Tool::Pickaxe, 2);
+    add("Alchemy Table", StationType::Workbench, 2, false,
+        { { ITEM_PLANK, 4 }, { ITEM_SAND, 3 }, { ITEM_LEAVES, 2 } },
+        ITEM_ALCHEMY_TABLE, 1);
+
+    // Кожаная броня: шьют на верстаке, ткань — на подкладку и завязки.
+    // Первая защита, до которой доходят без железа: кожа падает со
+    // зверя, которого бьют ещё кремнёвым топориком.
+    add("Leather Cap", StationType::Workbench, 1, false,
+        { { ITEM_LEATHER, 3 }, { ITEM_CLOTH, 1 } },
+        ITEM_LEATHER_CAP, 1);
+    add("Leather Tunic", StationType::Workbench, 2, false,
+        { { ITEM_LEATHER, 6 }, { ITEM_CLOTH, 2 } },
+        ITEM_LEATHER_TUNIC, 1);
+    add("Leather Pants", StationType::Workbench, 2, false,
+        { { ITEM_LEATHER, 5 }, { ITEM_CLOTH, 1 } },
+        ITEM_LEATHER_PANTS, 1);
+    add("Leather Boots", StationType::Workbench, 1, false,
+        { { ITEM_LEATHER, 3 }, { ITEM_CLOTH, 1 } },
+        ITEM_LEATHER_BOOTS, 1);
 
     // ============ Anvil ============
     //
@@ -195,6 +230,27 @@ RecipeRegistry::RecipeRegistry() {
     add("Shuriken", StationType::Anvil, 1, false,
         { { ITEM_IRON_INGOT, 1 } },
         ITEM_SHURIKEN, 4);
+
+    // Железная броня: пластины на кожаной основе — кожа держит их на
+    // теле. Уровень выше, чем у меча: доспех стоит полдюжины слитков.
+    add("Iron Helmet", StationType::Anvil, 3, false,
+        { { ITEM_IRON_INGOT, 3 }, { ITEM_LEATHER, 1 } },
+        ITEM_IRON_HELMET, 1);
+    add("Iron Chestplate", StationType::Anvil, 4, false,
+        { { ITEM_IRON_INGOT, 6 }, { ITEM_LEATHER, 2 } },
+        ITEM_IRON_CHESTPLATE, 1);
+    add("Iron Greaves", StationType::Anvil, 4, false,
+        { { ITEM_IRON_INGOT, 5 }, { ITEM_LEATHER, 1 } },
+        ITEM_IRON_GREAVES, 1);
+    add("Iron Boots", StationType::Anvil, 3, false,
+        { { ITEM_IRON_INGOT, 3 }, { ITEM_LEATHER, 1 } },
+        ITEM_IRON_BOOTS, 1);
+
+    // Кольцо — из золотых слитков: руду для них отбивает только
+    // железная кирка, и выплавить их можно лишь с третьего уровня.
+    add("Gold Ring", StationType::Anvil, 4, false,
+        { { ITEM_GOLD_INGOT, 2 } },
+        ITEM_GOLD_RING, 1);
 
     // Посохи и браслет — золото и мастерство (Wis_CraftMaster).
     add("Fire Staff", StationType::Anvil, 6, true,
@@ -246,6 +302,12 @@ RecipeRegistry::RecipeRegistry() {
     add("Elixir of Endurance", StationType::Alchemy, 5, false,
         { { ITEM_IRON_INGOT, 1 }, { ITEM_LEATHER, 2 }, { ITEM_BONE, 3 } },
         ITEM_ELIXIR_ENDURANCE, 1);
+
+    // Оберег: кость на шнурке, заговорённая на столе алхимика. Не
+    // зелье, но делается там же — чары варят, а не куют.
+    add("Bone Amulet", StationType::Alchemy, 3, false,
+        { { ITEM_BONE, 4 }, { ITEM_CLOTH, 1 }, { ITEM_GOLD_ORE, 1 } },
+        ITEM_BONE_AMULET, 1);
 
     // Elixir of Oblivion — сердце хозяина подземелья, золото и зелень.
     add("Elixir of Oblivion", StationType::Alchemy, 1, false,

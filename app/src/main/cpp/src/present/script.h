@@ -53,6 +53,8 @@ struct Shot {
     f32       rainbowA, rainbowB;
     const char* title;        ///< по-английски; переводит интерфейс (config::tr)
     const char* body;
+    /// Короткое имя этапа — на кнопке выбора этапа (тоже по-английски).
+    const char* tag;
 };
 
 /// Кадры ролика по порядку.

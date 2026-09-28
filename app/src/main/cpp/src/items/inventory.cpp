@@ -111,30 +111,68 @@ u16 Inventory::removeFromSlot(u32 slotIndex, u16 count) {
     return take;
 }
 
-void Inventory::swapSlots(u32 a, u32 b) {
-    if (a >= INV_TOTAL_SLOTS || b >= INV_TOTAL_SLOTS) return;
-    if (a == b) return;
-    std::swap(slots[a], slots[b]);
+u32 equipSlotIndex(EquipSlot slot) {
+    switch (slot) {
+        case EquipSlot::Head:   return INV_ARMOR_OFFSET + ARMOR_HEAD;
+        case EquipSlot::Chest:  return INV_ARMOR_OFFSET + ARMOR_CHEST;
+        case EquipSlot::Legs:   return INV_ARMOR_OFFSET + ARMOR_LEGS;
+        case EquipSlot::Feet:   return INV_ARMOR_OFFSET + ARMOR_FEET;
+        case EquipSlot::Ring:   return INV_ACC_OFFSET + ACC_RING;
+        case EquipSlot::Amulet: return INV_ACC_OFFSET + ACC_AMULET;
+        default:                return INV_TOTAL_SLOTS;
+    }
 }
 
-bool Inventory::splitStack(u32 slotIndex) {
-    if (slotIndex >= INV_TOTAL_SLOTS) return false;
-    auto& s = slots[slotIndex];
-    if (s.empty() || s.count < 2) return false;
+bool slotAccepts(u32 slot, u16 itemId) {
+    if (slot >= INV_TOTAL_SLOTS) return false;
+    if (!isEquipSlot(slot) || itemId == ITEM_NONE) return true;
+    return equipSlotIndex(items().get(itemId).equipSlot) == slot;
+}
 
-    i32 emptyIdx = findEmpty();
-    if (emptyIdx < 0) return false;
-
-    u16 half = s.count / 2;
-    auto& dst = slots[emptyIdx];
-    dst.itemId = s.itemId;
-    dst.count  = half;
-    dst.enchant = s.enchant;
-    dst.wear    = s.wear;
-
-    s.count -= half;
+bool Inventory::swapSlots(u32 a, u32 b) {
+    if (a >= INV_TOTAL_SLOTS || b >= INV_TOTAL_SLOTS) return false;
+    if (a == b) return true;
+    // Обмен кладёт каждый предмет в чужую ячейку — проверяются обе.
+    if (!slotAccepts(a, slots[b].itemId) || !slotAccepts(b, slots[a].itemId))
+        return false;
+    std::swap(slots[a], slots[b]);
     return true;
 }
+
+EquipBonus Inventory::wornBonus() const {
+    EquipBonus sum;
+    for (u32 i = INV_ARMOR_OFFSET; i < INV_TOTAL_SLOTS; ++i) {
+        const ItemStack& s = slots[i];
+        if (s.empty() || s.broken()) continue;
+        sum += items().get(s.itemId).equip;
+    }
+    return sum;
+}
+
+u32 Inventory::equipmentSignature() const {
+    // FNV-1a по номерам надетого и признаку поломки. Износ сам по
+    // себе в отпечаток не входит: тупящаяся броня защищает так же,
+    // пока не сломалась.
+    u32 h = 2166136261u;
+    for (u32 i = INV_ARMOR_OFFSET; i < INV_TOTAL_SLOTS; ++i) {
+        const ItemStack& s = slots[i];
+        const u32 v = s.empty() ? 0u : ((u32)s.itemId << 1) | (s.broken() ? 1u : 0u);
+        h = (h ^ v) * 16777619u;
+    }
+    return h;
+}
+
+u32 Inventory::wearArmor() {
+    u32 brokeNow = 0;
+    for (u32 i = INV_ARMOR_OFFSET; i < INV_ARMOR_OFFSET + INV_ARMOR_SLOTS; ++i) {
+        ItemStack& s = slots[i];
+        if (!s.wears() || s.broken()) continue;
+        ++s.wear;
+        if (s.broken()) ++brokeNow;
+    }
+    return brokeNow;
+}
+
 
 ItemStack Inventory::takeStack(u32 slotIndex) {
     ItemStack out;
@@ -151,6 +189,10 @@ AddResult Inventory::putStack(u32 slotIndex, const ItemStack& in) {
         return res;
     }
     if (in.empty()) return res;
+    if (!slotAccepts(slotIndex, in.itemId)) {
+        res.leftover = in.count;
+        return res;
+    }
 
     auto& s = slots[slotIndex];
 
@@ -197,8 +239,11 @@ bool Inventory::hasSpaceFor(u16 itemId, u16 amount) const {
     u16 maxS = items().maxStack(itemId);
     if (maxS == 0) maxS = 1;
 
+    // Только сумка и пояс: туда кладёт addStack. Пустые ячейки
+    // экипировки считались свободным местом, и шесть «лишних» ячеек
+    // обещали место, которого у подбора нет.
     u32 free = 0;
-    for (u32 i = 0; i < INV_TOTAL_SLOTS; ++i) {
+    for (u32 i = 0; i < INV_ARMOR_OFFSET; ++i) {
         const auto& s = slots[i];
         if (s.empty()) { free += maxS; continue; }
         if (s.itemId == itemId && s.enchant.id == combat::EnchantmentId::None &&
@@ -217,27 +262,12 @@ i32 Inventory::findItem(u16 itemId) const {
     return -1;
 }
 
-i32 Inventory::findEmpty() const {
-    // Сначала хотбар, потом main.
-    for (u32 i = 0; i < INV_HOTBAR_SLOTS; ++i) {
-        if (slots[INV_HOTBAR_OFFSET + i].empty()) return (i32)(INV_HOTBAR_OFFSET + i);
-    }
-    for (u32 i = 0; i < INV_MAIN_SLOTS; ++i) {
-        if (slots[INV_MAIN_OFFSET + i].empty()) return (i32)(INV_MAIN_OFFSET + i);
-    }
-    return -1;
-}
 
 void Inventory::clearAll() {
     for (auto& s : slots) s.clear();
     activeHotbar = 0;
 }
 
-void Inventory::clearHotbar() {
-    for (u32 i = 0; i < INV_HOTBAR_SLOTS; ++i) {
-        slots[INV_HOTBAR_OFFSET + i].clear();
-    }
-}
 
 bool Inventory::isEmpty() const {
     for (const auto& s : slots) if (!s.empty()) return false;
@@ -301,11 +331,6 @@ void Inventory::sortMain() {
     }
 }
 
-u32 Inventory::totalItemCount() const {
-    u32 n = 0;
-    for (const auto& s : slots) n += s.count;
-    return n;
-}
 
 u32 Inventory::usedSlotCount() const {
     u32 n = 0;
@@ -313,12 +338,5 @@ u32 Inventory::usedSlotCount() const {
     return n;
 }
 
-u32 Inventory::totalInventoryValue() const {
-    u32 n = 0;
-    for (const auto& s : slots) {
-        if (!s.empty()) n += s.totalValue();
-    }
-    return n;
-}
 
 } // namespace items

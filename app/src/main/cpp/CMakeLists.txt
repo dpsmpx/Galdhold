@@ -119,6 +119,7 @@ add_library(native-lib SHARED
     src/world/hydrology.cpp
     src/world/landform.cpp
     src/world/flora.cpp
+    src/world/gen_layers.cpp
     src/world/terrain.cpp
     src/world/weather.cpp
     src/world/world_spec.cpp

@@ -69,5 +69,9 @@ vk::PipelineDesc shadowTerrainDesc(VkRenderPass rp, VkDescriptorSetLayout layout
 /// То же для растений: вершины и экземпляры как у flora.vert.
 vk::PipelineDesc shadowFloraDesc(VkRenderPass rp, VkDescriptorSetLayout layout,
                                  VkFormat depth);
+/// То же для воксельных моделей — мобов, жителей, предметов на земле:
+/// вершины и экземпляры как у voxmodel.vert, шейдер voxmodel_shadow.vert.
+vk::PipelineDesc shadowModelDesc(VkRenderPass rp, VkDescriptorSetLayout layout,
+                                 VkFormat depth);
 
 } // namespace render

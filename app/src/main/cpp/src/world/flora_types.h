@@ -16,6 +16,7 @@
  */
 #pragma once
 #include "../core/types.h"
+#include "block.h"
 
 namespace world {
 
@@ -51,8 +52,19 @@ enum class FloraKind : u8 {
     /// модель предмета (items::itemModel), по записи на блок
     /// (world::collectBlockModels).
     Torch,
+    /// Станок ремесла, поставленный игроком (world::WORKBENCH, ANVIL,
+    /// ALCHEMY_TABLE): вариант — какой станок. Тоже модель предмета.
+    Station,
     Count
 };
+
+/// Блок станка по варианту записи и обратно.
+inline u16 stationBlockOf(u8 variant) {
+    return variant == 0 ? WORKBENCH : (variant == 1 ? ANVIL : ALCHEMY_TABLE);
+}
+inline u8 stationVariantOf(u16 block) {
+    return block == WORKBENCH ? 0 : (block == ANVIL ? 1 : 2);
+}
 
 /// Сколько вариантов у каждого вида (модели разные, не только цвет).
 constexpr u8 FLORA_VARIANTS[(u32)FloraKind::Count] = {
@@ -61,6 +73,7 @@ constexpr u8 FLORA_VARIANTS[(u32)FloraKind::Count] = {
     3, 2, 4, 2,            // трава, цветы (4 цвета), тростник
     2, 3, 2, 1, 2,         // камни, коряга, пень, грибы
     1,                     // факел
+    3,                     // станки: верстак, наковальня, алхимия
 };
 
 /// Класс по дальности отрисовки: мелочь видна вблизи, деревья — до
@@ -71,7 +84,8 @@ inline FloraClass floraClass(FloraKind k) {
     // Факел — классом деревьев: виден до тумана, не прореживается
     // качеством растительности и не «вырастает» у границы дальности.
     // Поставленное игроком не может исчезать с настройкой травы.
-    if (k <= FloraKind::Cactus || k == FloraKind::Torch) return FloraClass::Tree;
+    if (k <= FloraKind::Cactus || k == FloraKind::Torch || k == FloraKind::Station)
+        return FloraClass::Tree;
     if (k <= FloraKind::Fern || k == FloraKind::Rock || k == FloraKind::Log ||
         k == FloraKind::Stump || k == FloraKind::Reeds) return FloraClass::Medium;
     return FloraClass::Small;

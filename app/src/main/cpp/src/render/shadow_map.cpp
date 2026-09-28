@@ -4,6 +4,7 @@
  */
 #include "shadow_map.h"
 #include "flora_pipeline.h"
+#include "voxel_model_renderer.h"
 #include "voxel_pipeline.h"
 #include "../vk/vk_scene_target.h"
 #include "../core/log.h"
@@ -233,6 +234,17 @@ vk::PipelineDesc shadowFloraDesc(VkRenderPass rp, VkDescriptorSetLayout layout, 
     d.cullMode  = VK_CULL_MODE_FRONT_BIT;
     // Номер каскада — постоянной: тот же поток экземпляров рисуется в
     // каждый слой, меняется только матрица.
+    d.pushConstantSize  = 16;
+    d.pushConstantStage = VK_SHADER_STAGE_VERTEX_BIT;
+    return d;
+}
+
+vk::PipelineDesc shadowModelDesc(VkRenderPass rp, VkDescriptorSetLayout layout, VkFormat depth) {
+    vk::PipelineDesc d = voxModelPipelineDesc(rp, layout, depth);
+    d.vertName  = "shaders/voxmodel_shadow.vert.spv";
+    d.fragName  = nullptr;
+    d.depthOnly = true;
+    d.cullMode  = VK_CULL_MODE_FRONT_BIT;
     d.pushConstantSize  = 16;
     d.pushConstantStage = VK_SHADER_STAGE_VERTEX_BIT;
     return d;

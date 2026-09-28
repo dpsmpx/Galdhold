@@ -41,6 +41,7 @@
 #include "world/debug_scene.h"
 #include "world/block.h"
 #include "world/enchant_altar.h"
+#include "world/gen_layers.h"
 #include "world/day_cycle.h"
 
 #include "render/render_system.h"
@@ -226,6 +227,33 @@ struct Engine {
     /// Что заказано сейчас: предпросмотр или итоговый снимок.
     bool                                   isoCapturing_ = false;
 
+    // ---- Слои генерации мира (экран ui::Screen::GenLayers) ----
+    /// Расчёт карты слоёв. Идёт задачей в фоне со СВОИМ генератором по
+    /// зерну мира: чужой генератор мира мог бы уйти из-под задачи
+    /// (выход в меню, новый мир), а свой живёт, пока жива задача, —
+    /// её держит shared_ptr. Плитки гидросети он считает заново: это
+    /// секунда-другая, для отладочного вида приемлемо.
+    struct GenLayerJob {
+        std::atomic<bool> cancel{false};
+        std::atomic<bool> done{false};
+        std::atomic<i32>  rows{0};
+        bool ok = false;
+        u64 seed = 0;
+        i32 cx = 0, cz = 0, px = 0, scale = 1;
+        std::unique_ptr<world::TerrainGenerator> gen;
+        world::GenLayerGrid grid;
+    };
+    std::shared_ptr<GenLayerJob>           genJob_;     ///< считается
+    std::shared_ptr<GenLayerJob>           genDone_;    ///< посчитана, показана
+    u32                                    genShownLayer_ = ~0u;
+    u32                                    genRecenterSeen_ = ~0u;
+    /// Картинка слоя в интерфейсе. Как у снимка: пересоздаётся на
+    /// каждую перекраску.
+    vk::Texture2D                          genLayerTex;
+    /// Сторона карты слоёв, пиксели: 256 при 2..16 блоках на пиксель —
+    /// от 512 до 4096 блоков вокруг игрока.
+    static constexpr i32                   GEN_LAYER_PX = 256;
+
     // ---- Главное меню ----
     /// Сутки, которые видит меню: копия игровых, идущая сама по себе.
     /// Игровые в меню стоят — сидение в меню не должно сдвигать время
@@ -236,6 +264,9 @@ struct Engine {
     /// Окно пересоздано посреди игры (приложение сворачивали): после
     /// него возвращаемся в игру, а не в меню.
     bool                                   resumeInGame_ = false;
+    /// Окно ушло, а движок остался: устройство, мир, звук ждут
+    /// onWindowInit (см. «Жизненный цикл окна»).
+    bool                                   suspended_ = false;
 
     // ---- Презентация ----
     /// Ролик по отдельному миру: живёт, пока открыт его экран (см.
@@ -274,6 +305,17 @@ struct Engine {
 
     u32  lastSaveProfile = 0;
     u32  lastSaveSlot    = 0;
+
+    /// Слот, в котором живёт открытый мир: туда пишут выход в меню,
+    /// закрытие окна, автосейв и быстрое сохранение. Нет — мир ещё ни
+    /// разу не сохраняли, и первое сохранение займёт первый свободный
+    /// слот (saveWorld).
+    ///
+    /// Раньше всё это писалось в слот автосохранения: новый мир, в
+    /// котором поиграли, затирал там прежний, если того не сохранили
+    /// вручную.
+    struct WorldHome { bool valid = false; u32 profile = 0, slot = 0; };
+    WorldHome home_;
 
     std::string settingsPath;
     /// Нужен для JNI: буфер обмена живёт на стороне Java, а
@@ -414,6 +456,13 @@ struct Engine {
     void onWindowInit(android_app* app) {
         ANativeWindow* w = app->window;
         if (!w) return;
+        // Окно вернулось после сворачивания — на то же устройство, в ту
+        // же игру. Не вышло — разбираем прежнее и строим всё заново.
+        if (suspended_) {
+            if (resumeWindow(app)) return;
+            LOGW("окно: вернуться на прежнее устройство не вышло — полная сборка");
+            shutdownAll();
+        }
         window_ = w;
 
         LOGI("=== VoxelRPG: инициализация окна (Phase 15) ===");
@@ -513,7 +562,7 @@ struct Engine {
         ui->onQuit = [this]() { wantQuit = true; };
         ui->onContinue   = [this]() { enterGameFromMenu(); };
         ui->onExitToMenu = [this]() { exitToMenu(); };
-        ui->onSave = [this]() { doSave(lastSaveProfile, lastSaveSlot); };
+        ui->onSave = [this]() { saveWorld(); };
         ui->onSaveRequested = [this](u32 p, u32 s) { doSave(p, s); };
         ui->onLoadRequested = [this](u32 p, u32 s) { doLoad(p, s); };
         ui->onDeleteRequested = [this](u32 p, u32 s) {
@@ -530,6 +579,9 @@ struct Engine {
                 st.lastSlot    = -1;
                 st.save(settingsPath);
             }
+            // Удалили слот открытого мира — у мира больше нет дома:
+            // следующее сохранение найдёт ему свободный.
+            if (home_.valid && home_.profile == p && home_.slot == s) home_ = {};
 
             refreshSlots();
             ui->notify(cfg::T(cfg::StrKey::Notif_Deleted),
@@ -537,25 +589,22 @@ struct Engine {
         };
 
         ui->onCreateWorld = [this](const char* name, const char* seedText) {
-            // Пустое поле зерна — не ошибка, а «мне всё равно»:
-            // именно так мир и создают в первый раз.
-            const u64 seed = (seedText && seedText[0] != '\0')
-                           ? world::seedFromText(seedText)
-                           : world::randomWorldSeed();
-            makeWorld(seed);
-
-            if (name && name[0] != '\0')
-                std::snprintf(worldName, sizeof(worldName), "%s", name);
-            else
-                world::defaultWorldName(worldName, sizeof(worldName), seed);
-
-            if (ui) {
-                ui->currentWorldSeed = seed;
-                ui->currentWorldName = worldName;
-                ui->enterGame();
-                ui->notify(cfg::T(cfg::StrKey::Notif_WorldCreated),
-                           ui::theme::NotifyPriority::High);
+            // Новый мир занимает первый свободный слот. Свободных нет —
+            // спросить: займёт слот автосохранения, и то, что там
+            // лежало, пропадёт.
+            u32 p = 0, s = 0;
+            const bool free = save::firstFreeSlot(saveMgr.slots(), p, s);
+            if (!free) {
+                p = save::SaveManager::AUTOSAVE_PROFILE;
+                s = save::SaveManager::AUTOSAVE_SLOT;
             }
+            // Строки полей — копией: подтверждение приходит кадром позже.
+            const std::string nm = name ? name : "";
+            const std::string sd = seedText ? seedText : "";
+            auto create = [this, nm, sd, p, s]() { createWorld(nm, sd, p, s); };
+            if (free || !ui) create();
+            else ui->askConfirm(cfg::T(cfg::StrKey::World_SlotsFull),
+                                cfg::T(cfg::StrKey::World_Replace), create);
         };
 
         ui->onExportRequested = [this](u32 p, u32 s) {
@@ -686,6 +735,14 @@ struct Engine {
             if (res == items::UseResult::Equipped) {
                 audio::events().uiClick();
                 ui->setStatus(cfg::tr("Equipped"));
+            } else if (res == items::UseResult::Unequipped) {
+                audio::events().uiClick();
+                ui->setStatus(cfg::tr("Taken off"));
+                // Вещь уехала из ячейки — сведения о ней тоже.
+                ui->selectedInvSlot = -1;
+            } else if (res == items::UseResult::NoRoom) {
+                audio::events().uiError();
+                ui->notify(cfg::tr("Inventory full"), ui::theme::NotifyPriority::Normal);
             } else if (res == items::UseResult::NoEffect) {
                 ui->notify(cfg::tr("No effect"), ui::theme::NotifyPriority::Low);
             } else if (res == items::UseResult::Consumed) {
@@ -736,8 +793,9 @@ struct Engine {
             if (!inv) return;
             if (slotIndex >= items::INV_TOTAL_SLOTS ||
                 (u32)dst >= items::INV_TOTAL_SLOTS) return;
-            inv->swapSlots(slotIndex, (u32)dst);
-            audio::events().uiClick();
+            // В ячейку экипировки — только то, что туда надевается.
+            if (inv->swapSlots(slotIndex, (u32)dst)) audio::events().uiClick();
+            else                                     audio::events().uiError();
         };
 
         ui->onDropItem = [this](u32 slotIndex) {
@@ -934,7 +992,26 @@ struct Engine {
     /// когда ждать уже некого.
     void releaseWorld() { world.reset(); }
 
-    void onWindowTerm() {
+    // ============================================================
+    // Жизненный цикл окна
+    // ============================================================
+    //
+    // Сворачивание отнимает окно, а не процесс. Прежде на каждое
+    // сворачивание движок разбирался целиком — устройство Vulkan, мир,
+    // звук, спавнеры, модели растений — и при возвращении строил всё
+    // заново из сохранения: секунды ожидания, заново синтезированный
+    // банк звуков и мир, в котором жители и мобы расставлены иначе.
+    //
+    // Теперь окно уходит одно: onWindowTerm отпускает поверхность и
+    // цепочку показа (vk::Context::releaseSurface), закрывает звуковой
+    // поток, но держит устройство, мир, игрока и интерфейс. onWindowInit
+    // возвращает окно на то же устройство (resumeWindow) и продолжает с
+    // того же кадра. Полная разборка — shutdownAll — только при выходе
+    // и если вернуть окно на прежнее устройство не вышло.
+
+    /// Уход из игры — общее у сворачивания и выхода: мир в свой слот,
+    /// превью, настройки, журнал в буфер обмена.
+    void leaveWindow() {
         // Отладочная сцена — не мир игрока: записать её в автосейв
         // значит затереть настоящее сохранение ровной землёй.
         const bool inGame = initialized && player && world &&
@@ -943,18 +1020,15 @@ struct Engine {
             // Только из игры. В главном меню мир уже сохранён —
             // выходом в меню, — или в нём вовсе не играли: свежий мир
             // первого запуска записывать незачем.
-            LOGI("Автосейв при выходе...");
-            doSave(save::SaveManager::AUTOSAVE_PROFILE,
-                   save::SaveManager::AUTOSAVE_SLOT);
+            LOGI("Сохранение мира при выходе...");
+            saveWorld();
             // Мир выгружается — самое время снять его превью: после
             // этого места мира в памяти уже не будет.
             renderWorldPreview();
         }
-        // Окно вернётся — вернуться туда же, где были.
+        // Окно вернётся — вернуться туда же, где были (это нужно полной
+        // сборке: при возвращении на то же устройство экран и так тот же).
         resumeInGame_ = inGame;
-
-        musicDirector.shutdown();
-        audio::engine().shutdown();
 
         cfg::settings().save(settingsPath);
 
@@ -965,8 +1039,8 @@ struct Engine {
         // не позже: на этом шаге приложение ещё на переднем плане, а
         // часть прошивок молча отказывает фоновым в записи в буфер.
         //
-        // Сюда приходят оба пути выхода: и закрытие окна системой, и
-        // выход из меню игры (wantQuit тоже зовёт onWindowTerm).
+        // Сюда приходят все пути: сворачивание (onWindowTerm), закрытие
+        // приложения системой и выход из меню игры (shutdownAll).
         //
         // Только если журнал ведётся на момент выхода: выключенный
         // журнал — это просьба не оставлять его нигде, и буфер
@@ -976,6 +1050,56 @@ struct Engine {
                 LOGW("Журнал в буфер обмена не попал — файл на месте: %s",
                      crash::logPath());
         }
+    }
+
+    /// APP_CMD_TERM_WINDOW: окно ушло (свернули, выключили экран).
+    void onWindowTerm() {
+        if (!initialized) return;
+        leaveWindow();
+        // Окна больше нет — рисовать нельзя, чем бы ни был фокус.
+        initialized = false;
+        updateRunning();
+        // Палец, лежавший на экране в момент сворачивания, не поднимется
+        // никогда: его отпускание пришло бы уже не нам.
+        touch.cancelAll();
+        audio::engine().suspend();
+        vk.releaseSurface();
+        suspended_ = true;
+        LOGI("окно ушло: устройство, мир и звук ждут его возвращения");
+    }
+
+    /// APP_CMD_INIT_WINDOW после onWindowTerm: то же устройство, та же
+    /// игра, новая поверхность. false — не вышло, нужна полная сборка.
+    bool resumeWindow(android_app* app) {
+        ANativeWindow* w = app->window;
+        if (!w || !vk.hasDevice() || !render || !ui) return false;
+        if (!vk.recreateSurface(w)) return false;
+        window_ = w;
+        activity = app->activity;
+        const i32 ww = ANativeWindow_getWidth(w);
+        const i32 wh = ANativeWindow_getHeight(w);
+        winW_ = ww; winH_ = wh;
+        touch.setViewport(ww, wh);
+        ui->setScreenSize(ww, wh);
+        ui->setSurfaceRotation(vk.surfaceRotationDegrees());
+        applySurfaceGeometry();
+        applyFrameRate();
+        audio::engine().resume();
+        suspended_ = false;
+        initialized = true;
+        updateRunning();
+        return true;
+    }
+
+    /// Полная разборка: выход из игры или окно, которое не удалось
+    /// вернуть на прежнее устройство.
+    void shutdownAll() {
+        if (initialized) leaveWindow();
+        if (!initialized && !suspended_) return;
+        suspended_ = false;
+
+        musicDirector.shutdown();
+        audio::engine().shutdown();
 
         // Окна больше нет — рисовать нельзя, чем бы ни был фокус.
         initialized = false;
@@ -996,6 +1120,14 @@ struct Engine {
         if (ui) ui->setWorldPreviewImage(VK_NULL_HANDLE, VK_NULL_HANDLE);
         worldPreviewTex.destroy();
         previewsDirty_ = true;
+        // Карта слоёв: расчёт бросаем, картинку отпускаем. Задача сама
+        // держит свой генератор и доживёт спокойно.
+        if (genJob_) genJob_->cancel.store(true, std::memory_order_relaxed);
+        genJob_.reset();
+        genDone_.reset();
+        genShownLayer_ = ~0u;
+        if (ui) { ui->setGenLayerImage(VK_NULL_HANDLE, VK_NULL_HANDLE); ui->genView.ready = false; }
+        genLayerTex.destroy();
         if (isoReady_) { isoSnap.destroy(); isoReady_ = false; }
 
         // Ролик уходит вместе с окном: его мир, как и мир игрока,
@@ -1043,6 +1175,9 @@ struct Engine {
     /// прежнего мира останутся стоять в новом.
     void makeWorld(u64 seed) {
         haveFinitePlayerPos_ = false;   // точка из прежнего мира не годится
+        // Своего слота у нового мира ещё нет: его даст загрузка, создание
+        // или первое сохранение.
+        home_ = {};
 
         // Меши старого мира лежат в видеопамяти и к новому рельефу
         // отношения не имеют. Забыть их обязан рендер, и поимённо —
@@ -1112,6 +1247,51 @@ struct Engine {
              probe.chunksBuilt());
     }
 
+    /// Создать мир с этим названием и зерном и сразу сохранить его в
+    /// выбранный слот: слот занят с первой минуты, и второй новый мир
+    /// его уже не возьмёт.
+    void createWorld(const std::string& name, const std::string& seedText,
+                     u32 profile, u32 slot) {
+        // Пустое поле зерна — не ошибка, а «мне всё равно»:
+        // именно так мир и создают в первый раз.
+        const u64 seed = !seedText.empty() ? world::seedFromText(seedText.c_str())
+                                           : world::randomWorldSeed();
+        makeWorld(seed);
+
+        if (!name.empty())
+            std::snprintf(worldName, sizeof(worldName), "%s", name.c_str());
+        else
+            world::defaultWorldName(worldName, sizeof(worldName), seed);
+
+        home_ = { true, profile, slot };
+        saveWorld();
+
+        if (ui) {
+            ui->currentWorldSeed = seed;
+            ui->currentWorldName = worldName;
+            ui->enterGame();
+            ui->notify(cfg::T(cfg::StrKey::Notif_WorldCreated),
+                       ui::theme::NotifyPriority::High);
+        }
+    }
+
+    /// Сохранить открытый мир в его слот. Своего нет — в первый
+    /// свободный; свободных нет — в слот автосохранения (создание мира
+    /// об этом спрашивает заранее, здесь же это первый мир первого
+    /// запуска при полностью занятых слотах).
+    ///
+    /// Отладочная сцена — не мир игрока: её не пишут никуда.
+    void saveWorld() {
+        if (cfg::settingsConst().debugScene) return;
+        if (!home_.valid) {
+            u32 p = save::SaveManager::AUTOSAVE_PROFILE;
+            u32 s = save::SaveManager::AUTOSAVE_SLOT;
+            save::firstFreeSlot(saveMgr.slots(), p, s);
+            home_ = { true, p, s };
+        }
+        doSave(home_.profile, home_.slot);
+    }
+
     /// Запомнить, в каком мире играли: с него начнётся следующий
     /// запуск. Пишется в настройки сразу — приложение на Android
     /// закрывают, не выходя из него.
@@ -1141,6 +1321,11 @@ struct Engine {
     /// Положить выбранный файл в слот и сказать об этом игроку.
     void applyImport(const std::string& file, u32 p, u32 s) {
         const auto st = save::importSlot(file, saveMgr.slots().slot(p, s));
+        // Загруженный файл лёг в слот открытого мира — слот теперь
+        // чужой, и следующее сохранение не должно его затереть.
+        if (st == save::TransferStatus::Ok && home_.valid &&
+            home_.profile == p && home_.slot == s)
+            home_ = {};
         if (!ui) return;
         if (st == save::TransferStatus::Ok) {
             refreshSlots();
@@ -1165,6 +1350,9 @@ struct Engine {
         if (st == save::SaveStatus::Ok) {
             lastSaveProfile = profile;
             lastSaveSlot    = slot;
+            // Сохранили в слот — мир теперь живёт там: выход и автосейв
+            // пойдут туда же.
+            home_ = { true, profile, slot };
             rememberWorld(profile, slot);
             if (ui) {
                 char buf[96];
@@ -1215,6 +1403,7 @@ struct Engine {
             }
             lastSaveProfile = profile;
             lastSaveSlot    = slot;
+            home_ = { true, profile, slot };
             rememberWorld(profile, slot);
 
             if (auto* tf = registry.get<ecs::Transform>(player->entity())) {
@@ -1339,6 +1528,97 @@ struct Engine {
         }
         ui->iso.savedPath = path;
         ui->setStatus(cfg::L().get(cfg::StrKey::Iso_Saved));
+    }
+
+    /// Задача расчёта карты слоёв (см. GenLayerJob).
+    static void runGenLayerJob(void* data) {
+        auto* holder = static_cast<std::shared_ptr<GenLayerJob>*>(data);
+        const std::shared_ptr<GenLayerJob> job = *holder;
+        delete holder;
+        if (!job->cancel.load(std::memory_order_relaxed)) {
+            job->gen = std::make_unique<world::TerrainGenerator>(job->seed);
+            job->ok = world::buildGenLayerGrid(*job->gen, job->cx, job->cz, job->px,
+                                               job->scale, job->grid, &job->cancel,
+                                               &job->rows);
+        }
+        job->done.store(true, std::memory_order_release);
+    }
+
+    /// Экран слоёв генерации: заказать расчёт, забрать готовое,
+    /// перекрасить под выбранный слой. Раз в кадр, пока экран открыт.
+    void tickGenLayers() {
+        if (!ui) return;
+        if (ui->screen != ui::Screen::GenLayers) {
+            // Ушли с экрана — считать незачем. Готовую карту держим:
+            // вернётся — увидит её сразу.
+            if (genJob_) { genJob_->cancel.store(true, std::memory_order_relaxed); genJob_.reset(); }
+            return;
+        }
+        auto& v = ui->genView;
+        if (v.scaleIdx >= ui::UiSystem::GEN_SCALE_COUNT) v.scaleIdx = 1;
+        const i32 scale = ui::UiSystem::GEN_SCALES[v.scaleIdx];
+        const glm::vec3 at = player ? player->controller.state().position : glm::vec3(0.f);
+        v.playerX = at.x;
+        v.playerZ = at.z;
+
+        // ---- Готово? ----
+        if (genJob_ && genJob_->done.load(std::memory_order_acquire)) {
+            if (genJob_->ok) { genDone_ = genJob_; genShownLayer_ = ~0u; }
+            genJob_.reset();
+        }
+
+        // ---- Нужен новый расчёт? ----
+        const bool stale = !genDone_ || genDone_->scale != scale ||
+                           genDone_->seed != worldSeed || v.recenter != genRecenterSeen_;
+        if (stale && !genJob_ && jobs::gJobs.running()) {
+            auto job = std::make_shared<GenLayerJob>();
+            job->seed = worldSeed;
+            job->cx = (i32)std::floor(at.x);
+            job->cz = (i32)std::floor(at.z);
+            job->px = GEN_LAYER_PX;
+            job->scale = scale;
+            genRecenterSeen_ = v.recenter;
+            genJob_ = job;
+            jobs::gJobs.submit(&runGenLayerJob, new std::shared_ptr<GenLayerJob>(job));
+        }
+        v.busy = genJob_ != nullptr;
+        v.progress = genJob_ ? (f32)genJob_->rows.load(std::memory_order_relaxed) /
+                                   (f32)std::max(1, genJob_->px)
+                             : 1.f;
+
+        // ---- Перекрасить под выбранный слой ----
+        if (!genDone_ || genShownLayer_ == v.layer) return;
+        genShownLayer_ = v.layer;
+        std::vector<u8> rgb;
+        world::renderGenLayer(*genDone_->gen, genDone_->grid, (world::GenLayer)v.layer, rgb);
+        const u32 n = (u32)genDone_->grid.px;
+        std::vector<u8> rgba((usize)n * n * 4);
+        for (usize i = 0, c = (usize)n * n; i < c; ++i) {
+            rgba[i * 4 + 0] = rgb[i * 3 + 0];
+            rgba[i * 4 + 1] = rgb[i * 3 + 1];
+            rgba[i * 4 + 2] = rgb[i * 3 + 2];
+            rgba[i * 4 + 3] = 255;
+        }
+        // Прежнюю картинку ещё читают кадры, ушедшие в GPU (см.
+        // showIsoPreview). Перекраска — по нажатию, ожидание не видно.
+        vk.waitIdle();
+        ui->setGenLayerImage(VK_NULL_HANDLE, VK_NULL_HANDLE);
+        genLayerTex.destroy();
+        v.ready = false;
+        // Пиксели чёткие, без размытия: карта — это данные, и граница
+        // биома не должна расплываться в градиент.
+        if (!genLayerTex.create(vk.device(), vk.physicalDevice(), vk.gfxQueue(), vk.gfxFamily(),
+                                n, n, VK_FORMAT_R8G8B8A8_UNORM, rgba.data(), rgba.size(),
+                                VK_FILTER_NEAREST)) {
+            LOGW("слои мира: текстура не создана");
+            return;
+        }
+        ui->setGenLayerImage(genLayerTex.view(), genLayerTex.sampler());
+        v.ready = true;
+        v.cx = genDone_->cx;
+        v.cz = genDone_->cz;
+        v.px = genDone_->grid.px;
+        v.scale = genDone_->scale;
     }
 
     /// Кладёт готовую картинку в текстуру интерфейса.
@@ -1511,8 +1791,7 @@ struct Engine {
     void exitToMenu() {
         if (!ui || !player || !world) return;
         if (!cfg::settingsConst().debugScene) {
-            doSave(save::SaveManager::AUTOSAVE_PROFILE,
-                   save::SaveManager::AUTOSAVE_SLOT);
+            saveWorld();
             renderWorldPreview();
         }
         enterMainMenu();
@@ -1604,6 +1883,7 @@ struct Engine {
 
         syncLayoutEditor();
         tickIso();
+        tickGenLayers();
         tickWorldPreviews();
 
         ui->tickUi(dt);
@@ -1686,8 +1966,10 @@ struct Engine {
         v.progress     = s.progress;
         v.headline     = sh.beat == present::Beat::Title || sh.beat == present::Beat::Finale;
         v.markCount    = std::min<u32>(present::shotCount(), ui::PresentationView::MAX_MARKS);
-        for (u32 i = 0; i < v.markCount; ++i)
+        for (u32 i = 0; i < v.markCount; ++i) {
             v.marks[i] = present::shotStart(i) / present::totalDuration();
+            v.tags[i]  = present::shots()[i].tag;
+        }
 
         ui->tickUi(dt);
         ui->setViewYaw(s.yaw);
@@ -1718,6 +2000,7 @@ struct Engine {
         presentation_ = std::make_unique<present::Presentation>(
             cfg::settingsConst().graphics.viewDistance);
         ui->onPresentationNext = [this]() { if (presentation_) presentation_->next(); };
+        ui->onPresentationGoto = [this](u32 shot) { if (presentation_) presentation_->go(shot); };
         touch.cancelAll();
         LOGI("презентация: мир ролика, зерно %llu, длина %.0f с",
              (unsigned long long)present::SCENE_SEED, (double)present::totalDuration());
@@ -2078,8 +2361,7 @@ struct Engine {
             autosaveTimer += dt;
             if (autosaveTimer >= s.autosaveInterval) {
                 autosaveTimer = 0.f;
-                doSave(save::SaveManager::AUTOSAVE_PROFILE,
-                       save::SaveManager::AUTOSAVE_SLOT);
+                saveWorld();
             }
         }
 
@@ -2478,7 +2760,7 @@ struct Engine {
                     ui->target = combat::FocusView{};
 
                 ui->nearbyStation = crafting::detectNearbyStation(
-                    registry, player->controller.state().position, 3.0f);
+                    registry, *world, player->controller.state().position, 3.0f);
 
                 ui->nearbyAltar = 0;
                 {
@@ -2743,6 +3025,7 @@ struct Engine {
         // Снимок мира двигается по шагу в кадр: подготовка
         // территории и рендер тайлов не должны съедать кадр целиком.
         tickIso();
+        tickGenLayers();
         tickWorldPreviews();
 
         if (ui) {
@@ -2963,9 +3246,12 @@ static void handleCmd(android_app* app, int32_t cmd) {
             eng->updateRunning();
             break;
         case APP_CMD_LOST_FOCUS:
-            if (eng->initialized && eng->player && eng->world) {
-                eng->doSave(save::SaveManager::AUTOSAVE_PROFILE,
-                            save::SaveManager::AUTOSAVE_SLOT);
+            // Только из игры: в главном меню мир уже сохранён выходом в
+            // меню или в нём вовсе не играли — и свежий мир первого
+            // запуска не должен занимать слот.
+            if (eng->initialized && eng->player && eng->world &&
+                !(eng->ui && eng->ui->atMainMenu)) {
+                eng->saveWorld();
             }
             eng->hasFocus = false;
             eng->updateRunning();
@@ -2980,7 +3266,9 @@ static void handleCmd(android_app* app, int32_t cmd) {
             // Отдаём дальние чанки, оставляя ближний круг. Потоковая
             // загрузка вернёт их обратно по бюджету, когда память
             // появится, и по мере того, как игрок пойдёт в их сторону.
-            if (!eng->initialized || !eng->world || !eng->player) {
+            // И свёрнутому тоже: мир теперь живёт, пока окна нет, и
+            // система просит память как раз у фоновых приложений.
+            if (!eng->world || !eng->player) {
                 LOGW("APP_CMD_LOW_MEMORY (мир ещё не создан)");
                 break;
             }
@@ -3084,7 +3372,7 @@ extern "C" void android_main(android_app* app) {
             if (res < 0 && res != ALOOPER_POLL_CALLBACK) break;
             if (source) source->process(app, source);
             if (app->destroyRequested) {
-                if (eng.initialized) eng.onWindowTerm();
+                eng.shutdownAll();
                 eng.releaseWorld();
                 jobs::gJobs.stop();
                 return;
@@ -3093,7 +3381,7 @@ extern "C" void android_main(android_app* app) {
 
         if (eng.wantQuit) {
             eng.wantQuit = false;
-            if (eng.initialized) eng.onWindowTerm();
+            eng.shutdownAll();
             eng.releaseWorld();
             jobs::gJobs.stop();
             ANativeActivity_finish(app->activity);
@@ -3295,7 +3583,7 @@ extern "C" void android_main(android_app* app) {
                     const auto& gs = eng.render->graphicsState();
                     LOGI("графика: пресет %s%s | угол %.0f° | сцена %ux%u (%u%%) на экране %ux%u, "
                          "%s%s | сглаживание %s, отсчётов %u | тени %s: каскадов %u, карта %u, "
-                         "чанков %u, растений %u | свет %u | растительность %s, вода %s, небо %s, "
+                         "чанков %u, растений %u, существ и вещей %u | свет %u | растительность %s, вода %s, небо %s, "
                          "частицы %s, углы %s, существа %s, детали %s | кадры %s, "
                          "ожидание предела %.1f мс | дальность %d | пересборок конвейеров %u",
                          cfg::toKey(g.preset),
@@ -3308,7 +3596,7 @@ extern "C" void android_main(android_app* app) {
                          g.dynamicRes != cfg::DynamicResolution::Off ? ", динамическое" : "",
                          cfg::toKey(g.antiAliasing), gs.samples,
                          cfg::toKey(g.shadows), gs.shadowCascades, gs.shadowMapSize,
-                         gs.shadowChunks, gs.shadowFlora, gs.lights,
+                         gs.shadowChunks, gs.shadowFlora, gs.shadowModels, gs.lights,
                          cfg::toKey(g.vegetation), cfg::toKey(g.water), cfg::toKey(g.sky),
                          cfg::toKey(g.particles), cfg::toKey(g.ao),
                          cfg::toKey(g.entityDistance), cfg::toKey(g.objectDetail),

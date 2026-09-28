@@ -42,23 +42,9 @@ bool VoxelModelRenderer::init(vk::Context& ctx, AAssetManager* mgr,
     instances_.init(dev_, ctx.physicalDevice());
     shaders_.init(dev_, mgr);
 
-    vk::PipelineDesc d{};
-    d.renderPass  = ctx.renderPass();
-    d.descLayout  = descLayout;
-    // Освещение — то же, что у существ: модели лежат на тех же
-    // блоках и под тем же солнцем.
-    d.vertName    = "shaders/voxmodel.vert.spv";
-    d.fragName    = "shaders/mob.frag.spv";
-    d.depthFormat = ctx.depthFormat();
-    d.cullMode    = VK_CULL_MODE_BACK_BIT;
-    d.depthTest   = true;
-    d.depthWrite  = true;
-    d.blend       = false;
-    d.bindings     = VOXMODEL_BINDINGS;
-    d.bindingCount = VOXMODEL_BINDING_COUNT;
-    d.attrs        = VOXMODEL_ATTRS;
-    d.attrCount    = VOXMODEL_ATTR_COUNT;
-    if (!pipeline_.create(dev_, shaders_, d)) return false;
+    if (!pipeline_.create(dev_, shaders_,
+                          voxModelPipelineDesc(ctx.renderPass(), descLayout, ctx.depthFormat())))
+        return false;
 
     pending_.reserve(256);
     sorted_.reserve(256);
@@ -137,6 +123,20 @@ void VoxelModelRenderer::render(vk::Context& ctx, VkDescriptorSet set) {
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_.handle());
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
                             pipeline_.layout(), 0, 1, &set, 0, nullptr);
+    meshes_.bind(cmd, instances_.handle());
+    for (const Draw& d : draws_) meshes_.draw(cmd, d.model, d.count, d.firstInstance);
+}
+
+void VoxelModelRenderer::renderShadow(VkCommandBuffer cmd, VkPipeline pipe,
+                                      VkPipelineLayout layout, VkDescriptorSet set,
+                                      u32 cascade) const
+{
+    if (instanceCount_ == 0 || !instances_.handle() || !pipe || !meshes_.valid()) return;
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &set,
+                            0, nullptr);
+    const glm::vec4 push((f32)cascade, 0.f, 0.f, 0.f);
+    vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), &push);
     meshes_.bind(cmd, instances_.handle());
     for (const Draw& d : draws_) meshes_.draw(cmd, d.model, d.count, d.firstInstance);
 }

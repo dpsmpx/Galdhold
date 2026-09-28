@@ -54,9 +54,6 @@ public:
     f32 ridged3D(f32 x, f32 y, f32 z, u32 octaves,
                  f32 lacunarity = 2.0f, f32 gain = 0.5f) const;
 
-    /// Доменное искажение: смещает точку выборки другим шумом.
-    f32 warped3D(f32 x, f32 y, f32 z, f32 strength) const;
-
 private:
     f32 grad(i32 hash, f32 x, f32 y, f32 z) const;
 

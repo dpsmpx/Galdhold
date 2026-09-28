@@ -6,7 +6,6 @@
 #include "log.h"
 #include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -36,44 +35,53 @@ void JobSystem::start(u32 workerCount) {
 }
 
 void JobSystem::stop() {
-    if (!running_.exchange(false)) return;
+    // Флаг меняется под общим замком: воркер, проверивший условие сна,
+    // но ещё не уснувший, держит этот замок — и уведомление не
+    // проскочит мимо него. Без замка оно терялось, и join ждал вечно.
+    {
+        std::lock_guard lk(globalMtx_);
+        if (!running_.exchange(false)) return;
+    }
     wakeup_.notify_all();
     for (auto& w : workers_) if (w->thread.joinable()) w->thread.join();
     workers_.clear();
     LOGI("JobSystem: остановлен");
 }
 
-u32 JobSystem::currentWorkerId() const { return tlsWorkerId_; }
 
-void JobSystem::submit(JobFn fn, void* data) {
-    u32 wid = tlsWorkerId_;
-    Job j{fn, data, nullptr};
+void JobSystem::enqueue(const Job& j) {
+    const u32 wid = tlsWorkerId_;
     if (wid != 0xFFFFFFFFu) {
         Worker& w = *workers_[wid];
         std::lock_guard lk(w.mtx);
         w.local.push_back(j);
+        queued_.fetch_add(1, std::memory_order_release);
     } else {
         std::lock_guard lk(globalMtx_);
         globalQueue_.push_back(j);
+        queued_.fetch_add(1, std::memory_order_release);
     }
-    activeJobs_.fetch_add(1, std::memory_order_relaxed);
+    // Уведомление — только после захвата общего замка.
+    //
+    // Воркер решает уснуть под этим замком: проверил очереди, пусто —
+    // и wait отпускает замок, уже засыпая. Задача, положенная в СВОЮ
+    // очередь без общего замка, могла лечь ровно между проверкой и
+    // сном, и уведомление уходило в пустоту. Раньше это закрывал опрос
+    // каждые 2 мс — ценой пробуждений всех воркеров пятьсот раз в
+    // секунду в меню и на паузе. Пустой захват замка ставит нас после
+    // того, кто уже проверил условие: он либо спит (и уведомление его
+    // разбудит), либо ещё не проверял (и увидит задачу).
+    if (wid != 0xFFFFFFFFu) { std::lock_guard lk(globalMtx_); }
     wakeup_.notify_one();
+}
+
+void JobSystem::submit(JobFn fn, void* data) {
+    enqueue(Job{ fn, data, nullptr });
 }
 
 void JobSystem::submit(Counter* c, JobFn fn, void* data) {
     c->add(1);
-    u32 wid = tlsWorkerId_;
-    Job j{fn, data, c};
-    if (wid != 0xFFFFFFFFu) {
-        Worker& w = *workers_[wid];
-        std::lock_guard lk(w.mtx);
-        w.local.push_back(j);
-    } else {
-        std::lock_guard lk(globalMtx_);
-        globalQueue_.push_back(j);
-    }
-    activeJobs_.fetch_add(1, std::memory_order_relaxed);
-    wakeup_.notify_one();
+    enqueue(Job{ fn, data, c });
 }
 
 // Выполнить одну задачу с корректной обработкой counter
@@ -89,6 +97,7 @@ bool JobSystem::popJob(Job& out, u32 workerId) {
         if (!w.local.empty()) {
             out = w.local.back();
             w.local.pop_back();
+            queued_.fetch_sub(1, std::memory_order_acq_rel);
             return true;
         }
     }
@@ -97,6 +106,7 @@ bool JobSystem::popJob(Job& out, u32 workerId) {
         if (!globalQueue_.empty()) {
             out = globalQueue_.front();
             globalQueue_.pop_front();
+            queued_.fetch_sub(1, std::memory_order_acq_rel);
             return true;
         }
     }
@@ -116,6 +126,7 @@ bool JobSystem::trySteal(Job& out, u32 myId) {
         if (!w.local.empty()) {
             out = w.local.front();
             w.local.pop_front();
+            queued_.fetch_sub(1, std::memory_order_acq_rel);
             return true;
         }
     }
@@ -124,39 +135,32 @@ bool JobSystem::trySteal(Job& out, u32 myId) {
 
 void JobSystem::workerLoop(u32 workerId) {
     tlsWorkerId_ = workerId;
+    bool woke = false;
     for (;;) {
         Job j;
-        bool got = false;
-
-        if (popJob(j, workerId)) got = true;
-        else if (trySteal(j, workerId)) got = true;
-
-        if (got) {
+        if (popJob(j, workerId) || trySteal(j, workerId)) {
             runJob(j);
-            activeJobs_.fetch_sub(1, std::memory_order_relaxed);
+            woke = false;
             continue;
         }
+        // Проснулся — и работы не нашёл: её успел забрать другой. Не
+        // ошибка, но частые такие пробуждения значили бы, что будят
+        // зря; проверка это число и спрашивает.
+        if (woke) idleWakeups_.fetch_add(1, std::memory_order_relaxed);
 
-        // Ждём новую работу
+        // Работы нет — спим, пока её не положат или не остановят.
+        // Без таймаута: уведомление не теряется (см. enqueue и stop).
         std::unique_lock lk(globalMtx_);
-        wakeup_.wait_for(lk, std::chrono::milliseconds(2), [this]{
-            if (!running_.load(std::memory_order_acquire)) return true;
-            if (!globalQueue_.empty()) return true;
-            for (auto& w : workers_) {
-                std::lock_guard l(w->mtx);
-                if (!w->local.empty()) return true;
-            }
-            return false;
+        wakeup_.wait(lk, [this] {
+            return !running_.load(std::memory_order_acquire) ||
+                   queued_.load(std::memory_order_acquire) > 0;
         });
-        if (!running_.load(std::memory_order_acquire) && globalQueue_.empty()) {
-            // Дать шанс доработать очереди воркеров
-            bool anyWork = false;
-            for (auto& w : workers_) {
-                std::lock_guard l(w->mtx);
-                if (!w->local.empty()) { anyWork = true; break; }
-            }
-            if (!anyWork) return;
-        }
+        // Остановлены — сперва доработать то, что ещё лежит в
+        // очередях, потом выйти.
+        if (!running_.load(std::memory_order_acquire) &&
+            queued_.load(std::memory_order_acquire) == 0)
+            return;
+        woke = true;
     }
 }
 

@@ -169,6 +169,11 @@ void Presentation::next() {
     seek(shotStart(target));
 }
 
+void Presentation::go(u32 shot) {
+    if (loading_ || !scene_.ready()) return;
+    seek(shotStart(shot % shotCount()));
+}
+
 void Presentation::advance(f32 from, f32 to, bool fireEvents) {
     t_ = to;
     now_ = sample(t_);

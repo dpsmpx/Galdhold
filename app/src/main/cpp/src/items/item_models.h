@@ -45,4 +45,8 @@ bool heldUpright(u16 itemId);
 /// false — блок как блок, коробка — он весь.
 bool placedModelBox(u16 blockId, glm::vec3& lo, glm::vec3& hi);
 
+/// Каким предметом рисуется поставленный блок: факел, станки.
+/// ITEM_NONE — блок рисуется гранями.
+u16 placedModelItem(u16 blockId);
+
 } // namespace items

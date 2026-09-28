@@ -31,6 +31,8 @@ const char* useResultString(UseResult r) {
         case UseResult::AlreadyEquipped:return "Already equipped";
         case UseResult::Failed:         return "Failed";
         case UseResult::Broken:         return "Broken";
+        case UseResult::Unequipped:     return "Taken off";
+        case UseResult::NoRoom:         return "Inventory full";
     }
     return "?";
 }
@@ -179,6 +181,28 @@ UseResult useItemFromSlot(ecs::Registry& reg,
         }
 
         return UseResult::Equipped;
+    }
+
+    // ---- Броня и украшения ----
+    if (def.category == ItemCategory::Armor) {
+        // Из ячейки экипировки — снять: в сумку или пояс, куда
+        // положил бы подбор.
+        if (isEquipSlot(slotIndex)) {
+            if (!inv->hasSpaceFor(s.itemId, s.count)) return UseResult::NoRoom;
+            const ItemStack off = s;
+            s.clear();
+            inv->addStack(off);
+            return UseResult::Unequipped;
+        }
+        // Сломанное не надевают: защиты от него нет, а место оно
+        // заняло бы.
+        if (s.broken()) return UseResult::Broken;
+        const u32 dst = equipSlotIndex(def.equipSlot);
+        if (dst >= INV_TOTAL_SLOTS) return UseResult::NotUsable;
+        // Надетое прежде ложится туда, откуда взяли новое: обмен, как
+        // у оружия, — сумка не нужна свободной.
+        return inv->swapSlots(slotIndex, dst) ? UseResult::Equipped
+                                              : UseResult::Failed;
     }
 
     // ---- Зелья / Еда ----

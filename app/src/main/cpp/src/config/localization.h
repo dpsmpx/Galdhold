@@ -28,7 +28,7 @@ enum class StrKey : u16 {
     Menu_MainMenu, Menu_Play, Menu_GameTitle,
     Menu_GroupCharacter, Menu_GroupWorld, Menu_GroupStats,
     // Презентация: кнопка в главном меню и её экран.
-    Menu_Presentation, Present_Loading, Present_Next,
+    Menu_Presentation, Present_Loading, Present_Next, Present_Stages,
 
     // --- Миры ---
     // Мир перестал быть один: его создают, выбирают из списка,
@@ -44,6 +44,7 @@ enum class StrKey : u16 {
     // --- Инвентарь ---
     Inv_Title, Inv_Use, Inv_Drop, Inv_Sort,
     Inv_Equipped, Inv_Hotbar, Inv_Hint_Tap, Inv_Hint_LongTap,
+    Inv_Wear, Inv_TakeOff,
 
     // --- Крафт ---
     Craft_Title, Craft_Workbench, Craft_Anvil, Craft_Alchemy,
@@ -121,6 +122,9 @@ enum class StrKey : u16 {
     Iso_Saved, Iso_PreviewWait,
     Iso_ErrMemory, Iso_ErrGeneration, Iso_ErrTarget, Iso_ErrSave,
 
+    // --- Слои генерации мира ---
+    GenL_Title, GenL_Open, GenL_Around, GenL_Scale, GenL_Busy,
+
     // --- Уведомления ---
     Notif_LevelUp, Notif_Crafted, Notif_Saved, Notif_Loaded,
     Notif_Deleted, Notif_RepGained, Notif_Loading,
@@ -147,7 +151,7 @@ enum class StrKey : u16 {
     Hud_Use, Ench_Altar,
 
     // --- Уведомления про миры ---
-    Notif_WorldCreated, Notif_WorldDeleted,
+    Notif_WorldCreated, Notif_WorldDeleted, World_SlotsFull, World_Replace,
     Notif_Exported, Notif_ExportFailed,
     Notif_Imported, Notif_ImportFailed,
 

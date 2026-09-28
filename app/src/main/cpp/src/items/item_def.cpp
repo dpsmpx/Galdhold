@@ -171,6 +171,24 @@ ItemRegistry::ItemRegistry() {
         reg(id, d);
     };
 
+    // Экипировка: одна в ячейке, своё место на теле и своя прибавка.
+    auto armorItem = [&](u16 id, const char* name, u32 value, ItemRarity rarity,
+                         EquipSlot slot, const EquipBonus& bonus, u16 durability)
+    {
+        ItemDef d{};
+        d.name = name;
+        d.description = "";
+        d.category = ItemCategory::Armor;
+        d.rarity = rarity;
+        d.maxStack = 1;
+        d.value = value;
+        d.iconIsBlock = false;
+        d.equipSlot = slot;
+        d.equip = bonus;
+        d.maxDurability = durability;
+        reg(id, d);
+    };
+
     // ============ Материалы (block items) ============
     blockItem(ITEM_STONE,    world::STONE,    "Stone",     64,  1, ItemRarity::Common);
     blockItem(ITEM_DIRT,     world::DIRT,     "Dirt",      64,  1, ItemRarity::Common);
@@ -187,6 +205,10 @@ ItemRegistry::ItemRegistry() {
     // Факел. Стопка большая: в пещеру их берут пачками.
     blockItem(ITEM_TORCH,    world::TORCH,    "Torch",     64,  2, ItemRarity::Common);
     blockItem(ITEM_PLANK,    world::PLANK,    "Plank",     64,  1, ItemRarity::Common);
+    // Станки: носят по одному-два, стоят как собранный инструмент.
+    blockItem(ITEM_WORKBENCH,     world::WORKBENCH,     "Workbench",     4, 12, ItemRarity::Common);
+    blockItem(ITEM_ANVIL,         world::ANVIL,         "Anvil",         4, 40, ItemRarity::Uncommon);
+    blockItem(ITEM_ALCHEMY_TABLE, world::ALCHEMY_TABLE, "Alchemy Table", 4, 30, ItemRarity::Uncommon);
     // Природные блоки без своего предмета: щебень рассыпается
     // кремнём (см. items::harvestDrops), сухая трава выкапывается
     // травой.
@@ -250,6 +272,40 @@ ItemRegistry::ItemRegistry() {
     // незачем.
     defs_[ITEM_IRON_AXE].toolKind = world::Tool::Axe;
     defs_[ITEM_IRON_AXE].toolTier = 3;
+
+    // ============ Экипировка ============
+    //
+    // Износ брони — в пропущенных ударах: каждый удар, прошедший
+    // сквозь защиту, тупит всё надетое на единицу. Кожи хватает на
+    // первые вылазки, железо служит втрое дольше, и его чинят у
+    // наковальни, а не шьют заново.
+    //
+    // Полный кожаный комплект снимает 17 % урона, железный — 32 % и
+    // немного магии; вместе с Древом сумма упирается в тот же потолок
+    // 70 %, что и без брони (progression::computeDerived).
+    {
+        auto phys = [](f32 p, f32 m = 0.f) { EquipBonus b; b.physical = p; b.magic = m; return b; };
+        //                                                     цена  редкость               место              прибавка          износ
+        armorItem(ITEM_LEATHER_CAP,     "Leather Cap",         20, ItemRarity::Common,   EquipSlot::Head,  phys(0.03f),        160);
+        armorItem(ITEM_LEATHER_TUNIC,   "Leather Tunic",       40, ItemRarity::Common,   EquipSlot::Chest, phys(0.06f),        220);
+        armorItem(ITEM_LEATHER_PANTS,   "Leather Pants",       32, ItemRarity::Common,   EquipSlot::Legs,  phys(0.05f),        200);
+        armorItem(ITEM_LEATHER_BOOTS,   "Leather Boots",       20, ItemRarity::Common,   EquipSlot::Feet,  phys(0.03f),        160);
+        armorItem(ITEM_IRON_HELMET,     "Iron Helmet",         70, ItemRarity::Uncommon, EquipSlot::Head,  phys(0.06f, 0.01f), 360);
+        armorItem(ITEM_IRON_CHESTPLATE, "Iron Chestplate",    150, ItemRarity::Uncommon, EquipSlot::Chest, phys(0.12f, 0.02f), 480);
+        armorItem(ITEM_IRON_GREAVES,    "Iron Greaves",       110, ItemRarity::Uncommon, EquipSlot::Legs,  phys(0.09f, 0.01f), 420);
+        armorItem(ITEM_IRON_BOOTS,      "Iron Boots",          60, ItemRarity::Uncommon, EquipSlot::Feet,  phys(0.05f),        360);
+
+        // Кольцо — удача в бою и немного живучести; амулет из кости —
+        // оберег от чар и спокойная мана. Не изнашиваются.
+        EquipBonus ring;
+        ring.crit = 0.05f;
+        ring.maxHealth = 15.f;
+        armorItem(ITEM_GOLD_RING,   "Gold Ring",   140, ItemRarity::Rare,     EquipSlot::Ring,   ring,   0);
+        EquipBonus amulet;
+        amulet.magic = 0.06f;
+        amulet.manaRegen = 1.f;
+        armorItem(ITEM_BONE_AMULET, "Bone Amulet",  60, ItemRarity::Uncommon, EquipSlot::Amulet, amulet, 0);
+    }
 
     // ============ Руны заклинаний ============
     //

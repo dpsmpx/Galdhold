@@ -499,11 +499,13 @@ int main(int argc, char** argv) {
         return 1;
     }
     desc.bindShadow(0, shadowMap.arrayView(), shadowMap.sampler());
-    vk::GraphicsPipeline shadowTerrainPipe, shadowFloraPipe;
+    vk::GraphicsPipeline shadowTerrainPipe, shadowFloraPipe, shadowModelPipe;
     if (shadowLayers) {
         if (!shadowTerrainPipe.create(dev, shaders, render::shadowTerrainDesc(
                 shadowMap.renderPass(), desc.layout(), shadowMap.format())) ||
             !shadowFloraPipe.create(dev, shaders, render::shadowFloraDesc(
+                shadowMap.renderPass(), desc.layout(), shadowMap.format())) ||
+            !shadowModelPipe.create(dev, shaders, render::shadowModelDesc(
                 shadowMap.renderPass(), desc.layout(), shadowMap.format()))) {
             std::printf("vkcheck: конвейеры теней\n");
             return 1;
@@ -1114,6 +1116,9 @@ int main(int argc, char** argv) {
                         st.death = a.death;
                         anim::poseFor(rig, pose, st);
                         render::placeCreature(set, rig, pose, a.pos, a.yaw, a.flash, inst);
+                        if (def.weaponId)
+                            holdIn(items::items().itemForWeapon(def.weaponId), rig, pose,
+                                   a.pos, a.yaw, a.flash);
                         break;
                     }
                     case present::ActorKind::Pickup: {
@@ -1186,21 +1191,8 @@ int main(int argc, char** argv) {
         creatureIb.write(ci.data(), ci.size() * sizeof(u32));
         creatureInst.write(sorted.data(), sorted.size() * sizeof(render::VoxelModelInstance));
 
-        vk::PipelineDesc d{};
-        d.renderPass   = sceneRp;
-        d.samples      = sceneSamples;
-        d.descLayout   = desc.layout();
-        d.vertName     = "shaders/voxmodel.vert.spv";
-        d.fragName     = "shaders/mob.frag.spv";
-        d.depthFormat  = DEPTH;
-        d.cullMode     = VK_CULL_MODE_BACK_BIT;
-        d.depthTest    = true;
-        d.depthWrite   = true;
-        d.blend        = false;
-        d.bindings     = render::VOXMODEL_BINDINGS;
-        d.bindingCount = render::VOXMODEL_BINDING_COUNT;
-        d.attrs        = render::VOXMODEL_ATTRS;
-        d.attrCount    = render::VOXMODEL_ATTR_COUNT;
+        vk::PipelineDesc d = render::voxModelPipelineDesc(sceneRp, desc.layout(), DEPTH);
+        d.samples = sceneSamples;
         if (!creaturePipe.create(dev, shaders, d)) { std::printf("vkcheck: конвейер существ\n"); return 1; }
         std::printf("vkcheck: витрина — моделей %u, мешей %zu, квадов в мешах %zu, "
                     "экземпляров %zu, вызовов %zu\n",
@@ -1443,7 +1435,7 @@ int main(int argc, char** argv) {
     // Карта теней: очистить «светом» и перевести в чтение — заглушка
     // так и остаётся, настоящая дальше перерисовывается проходами.
     shadowMap.recordInit(cmd);
-    u32 shadowChunkDraws = 0;
+    u32 shadowChunkDraws = 0, shadowModelDraws = 0;
     if (shadowSetup.count && shadowTerrainPipe.valid()) {
         VkDescriptorSet sset = desc.set(0);
         for (u32 ci = 0; ci < shadowSetup.count; ++ci) {
@@ -1478,12 +1470,33 @@ int main(int argc, char** argv) {
                     vkCmdDrawIndexed(cmd, r.count, dr.count, r.first, r.vertexOffset, dr.first);
                 }
             }
+            // Существа витрины — тем же конвейером глубины, что в игре
+            // (render::shadowModelDesc, voxmodel_shadow.vert).
+            if (shadowModelPipe.valid() && creatureInst.handle()) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowModelPipe.handle());
+                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowModelPipe.layout(),
+                                        0, 1, &sset, 0, nullptr);
+                const glm::vec4 cpush((float)ci, 0.f, 0.f, 0.f);
+                vkCmdPushConstants(cmd, shadowModelPipe.layout(), VK_SHADER_STAGE_VERTEX_BIT,
+                                   0, sizeof(cpush), &cpush);
+                VkBuffer vbs[2] = { creatureVb.handle(), creatureInst.handle() };
+                VkDeviceSize offs[2] = { 0, 0 };
+                vkCmdBindVertexBuffers(cmd, 0, 2, vbs, offs);
+                vkCmdBindIndexBuffer(cmd, creatureIb.handle(), 0, VK_INDEX_TYPE_UINT32);
+                for (const auto& dr : cDraws) {
+                    const auto& r = cRanges[dr.model];
+                    vkCmdDrawIndexed(cmd, r.count, dr.count, r.first, r.vertexOffset, dr.firstInstance);
+                    ++shadowModelDraws;
+                }
+            }
             shadowMap.end(cmd);
         }
     }
-    std::printf("vkcheck: проход теней — каскадов %u, чанков %u, растений %zu\n",
+    std::printf("vkcheck: проход теней — каскадов %u, чанков %u, растений %zu, "
+                "вызовов существ %u\n",
                 shadowSetup.count, shadowChunkDraws,
-                shadowSetup.count ? floraShadowBatch.instances().size() : (usize)0);
+                shadowSetup.count ? floraShadowBatch.instances().size() : (usize)0,
+                shadowModelDraws);
 
     // Небо шейдером здесь НЕ рисуется: инструмент про геометрию и свет
     // террейна, и лишний полноэкранный проход только мешал бы считать

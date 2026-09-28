@@ -154,13 +154,7 @@ bool TouchInput::isButtonHeld(u32 id) const {
     return b && b->pressed;
 }
 
-void TouchInput::setButtonCenter(u32 id, glm::vec2 centerNdc) {
-    if (Button* b = findButton(id)) b->center = centerNdc;
-}
 
-void TouchInput::setButtonRadius(u32 id, f32 radiusPx) {
-    if (Button* b = findButton(id)) b->radiusPx = radiusPx;
-}
 
 void TouchInput::setButtonOffset(u32 id, glm::vec2 offsetNdc) {
     if (Button* b = findButton(id)) b->userOffset = offsetNdc;
@@ -177,10 +171,6 @@ void TouchInput::setButtonSize(u32 id, f32 size) {
                  : (size > BUTTON_SIZE_MAX ? BUTTON_SIZE_MAX : size);
 }
 
-f32 TouchInput::buttonSize(u32 id) const {
-    const Button* b = findButton(id);
-    return b ? b->scale : 1.f;
-}
 
 glm::vec2 TouchInput::buttonCenter(u32 id) const {
     const Button* b = findButton(id);

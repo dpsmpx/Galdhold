@@ -131,10 +131,19 @@ public:
     /// Дальность рисования (config::EntityDistance), до rebuild.
     void setDrawRange(const DrawRange& r) { range_ = r; }
     VoxelModelRenderer& modelRenderer() { return models_; }
+
+    /// Меш того, что вид держит в руке (MobDef::weaponId), или NONE.
+    u32 weaponMesh(u16 mobId) const {
+        return mobId < weaponMesh_.size() ? weaponMesh_[mobId] : CreatureModels::NONE;
+    }
+    /// Во сколько раз оружие в руке вида крупнее обычного: по росту,
+    /// рядом с человеком — один.
+    static f32 heldScale(f32 bodyHeight);
 private:
     DrawRange          range_{};
     VoxelModelRenderer models_;
     CreatureModels     set_;
+    std::vector<u32>   weaponMesh_;
     bool               built_ = false;
 };
 

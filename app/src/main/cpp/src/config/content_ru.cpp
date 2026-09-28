@@ -85,6 +85,18 @@ const ContentPair CONTENT_RU[] = {
     { "Ice Needles Rune",       "Руна ледяных игл" },
     { "Flame Rune",             "Руна пламени" },
 
+    // ---- Предметы: экипировка ----
+    { "Leather Cap",            "Кожаная шапка" },
+    { "Leather Tunic",          "Кожаная куртка" },
+    { "Leather Pants",          "Кожаные штаны" },
+    { "Leather Boots",          "Кожаные сапоги" },
+    { "Iron Helmet",            "Железный шлем" },
+    { "Iron Chestplate",        "Железная кираса" },
+    { "Iron Greaves",           "Железные поножи" },
+    { "Iron Boots",             "Железные сапоги" },
+    { "Gold Ring",              "Золотое кольцо" },
+    { "Bone Amulet",            "Костяной амулет" },
+
     // ---- Предметы: зелья и еда ----
     { "Health Potion",          "Зелье здоровья" },
     { "Greater Health Potion",  "Большое зелье здоровья" },
@@ -159,6 +171,7 @@ const ContentPair CONTENT_RU[] = {
     { "Workbench",              "Верстак" },
     { "Anvil",                  "Наковальня" },
     { "Alchemy Table",          "Алхимический стол" },
+    { "Anvil and Forge",        "Наковальня с горном" },
     { "Smelt Iron Ingot",       "Выплавить железный слиток" },
     { "Smelt Gold Ingot",       "Выплавить золотой слиток" },
     { "Cloth Strips",           "Полосы ткани" },
@@ -546,6 +559,32 @@ const ContentPair CONTENT_RU[] = {
     { "Broken — repair it first", "Сломано — сначала почините" },
     { "%s broke — repair it",   "%s: сломано — почините" },
     { "%s is almost broken",    "%s: вот-вот сломается" },
+    // Слои генерации мира (world/gen_layers.cpp).
+    { "Relief",                 "Рельеф" },
+    { "Height",                 "Высота" },
+    { "Large landforms",        "Крупный рельеф" },
+    { "Hills and ridges",       "Холмы и гребни" },
+    { "Slope",                  "Крутизна" },
+    { "Landform",               "Тип рельефа" },
+    { "Region",                 "Область" },
+    { "Humidity",               "Влажность" },
+    { "Temperature",            "Температура" },
+    { "Biome",                  "Биом" },
+    { "Water",                  "Вода" },
+    { "River basins",           "Водосборы" },
+    { "Near water",             "Близость воды" },
+    { "Trees",                  "Деревья" },
+    { "Undergrowth",            "Мелочь: трава, цветы, камни" },
+    { "%d x %d blocks",         "%d на %d блоков" },
+
+    // Что даёт надетое: строка в сведениях о предмете.
+    { "Armor %.0f%%",           "Защита %.0f%%" },
+    { "Magic %.0f%%",           "От магии %.0f%%" },
+    { "Crit +%.0f%%",           "Крит +%.0f%%" },
+    { "Dodge +%.0f%%",          "Уворот +%.0f%%" },
+    { "Health +%.0f",           "Здоровье +%.0f" },
+    { "Mana +%.1f/s",           "Мана +%.1f/с" },
+    { "Taken off",              "Снято" },
 
     // ---- Добыча ----
     { "Needs %s or better",     "Нужно: %s или лучше" },
@@ -634,9 +673,9 @@ const ContentPair CONTENT_RU[] = {
       "или топор нужной ступени. Инструмент изнашивается и чинится." },
     { "Craft from what you gather", "Ремесло из собранного" },
     { "No starting kit: sticks fall from leaves, flint from gravel - and "
-      "here is the first pickaxe. 37 recipes, in the field and at stations.",
+      "here is the first pickaxe. 50 recipes, in the field and at stations.",
       "Стартового набора нет: палки падают с листвы, кремень — из "
-      "щебня, и вот первая кирка. 37 рецептов — в поле и на станциях." },
+      "щебня, и вот первая кирка. 50 рецептов — в поле и на станциях." },
     { "Every item is a model",  "Каждый предмет — модель" },
     { "Tools, weapons, potions and food are made of small voxels. Loot "
       "hovers, sparkles with its rarity color and flies to the player.",
@@ -662,6 +701,19 @@ const ContentPair CONTENT_RU[] = {
       "go - and a rainbow when the sky clears.",
       "Тучи с толщиной и тенью, дождь, снег и бури приходят и уходят — "
       "а когда небо расчищается, встаёт радуга." },
+    // Короткие имена этапов — на кнопках выбора этапа.
+    { "World",                  "Мир" },
+    { "Rivers",                 "Реки" },
+    { "Village",                "Деревня" },
+    { "Plants",                 "Растения" },
+    { "Mining",                 "Добыча" },
+    { "Crafting",               "Ремесло" },
+    { "Items",                  "Предметы" },
+    { "Creatures",              "Существа" },
+    { "Combat",                 "Бой" },
+    { "Weather",                "Погода" },
+    { "Night",                  "Ночь" },
+    { "Finale",                 "Финал" },
     { "Your story begins here", "Ваша история начинается здесь" },
     { "Open world, crafting, combat, villages and quests. "
       "Build, explore, survive.",

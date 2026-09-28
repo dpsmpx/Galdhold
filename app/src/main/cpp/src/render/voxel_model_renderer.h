@@ -66,6 +66,32 @@ static_assert(offsetof(VoxelModelInstance, flash)   == 36);
 constexpr u32 VOXMODEL_BINDING_COUNT = 2;
 constexpr u32 VOXMODEL_ATTR_COUNT    = 8;
 
+/// Конвейер моделей для прохода сцены — общий у игры и tools/vkcheck:
+/// освещение mob.frag, запись глубины, отсечение тыльных граней.
+/// Встроенный, как floraPipelineDesc: vkcheck собирается без рендера
+/// моделей, а описание ему нужно то же.
+inline vk::PipelineDesc voxModelPipelineDesc(VkRenderPass rp, VkDescriptorSetLayout layout,
+                                             VkFormat depth)
+{
+    vk::PipelineDesc d{};
+    d.renderPass  = rp;
+    d.descLayout  = layout;
+    // Освещение — то же, что у существ: модели лежат на тех же
+    // блоках и под тем же солнцем.
+    d.vertName    = "shaders/voxmodel.vert.spv";
+    d.fragName    = "shaders/mob.frag.spv";
+    d.depthFormat = depth;
+    d.cullMode    = VK_CULL_MODE_BACK_BIT;
+    d.depthTest   = true;
+    d.depthWrite  = true;
+    d.blend       = false;
+    d.bindings     = VOXMODEL_BINDINGS;
+    d.bindingCount = VOXMODEL_BINDING_COUNT;
+    d.attrs        = VOXMODEL_ATTRS;
+    d.attrCount    = VOXMODEL_ATTR_COUNT;
+    return d;
+}
+
 /// Рисует сложные воксельные модели — сотни мелких вокселей каждая.
 ///
 /// Кубом-на-воксель такую модель рисовать нельзя: меч — полторы
@@ -112,6 +138,11 @@ public:
 
     void upload(vk::Context& ctx);
     void render(vk::Context& ctx, VkDescriptorSet set);
+    /// Тень: те же экземпляры кадра — в слой `cascade` карты теней
+    /// (render/shadow_map.h, shadowModelDesc). Экземпляры выгружены в
+    /// prepareFrame, до прохода теней, и годятся обоим проходам.
+    void renderShadow(VkCommandBuffer cmd, VkPipeline pipe, VkPipelineLayout layout,
+                      VkDescriptorSet set, u32 cascade) const;
 
     u32 instanceCount() const { return instanceCount_; }
     u32 drawCount() const { return (u32)draws_.size(); }
