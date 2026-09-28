@@ -5,7 +5,7 @@
 жителями, погода, смена суток и настоящий свет от факелов.
 
 ![Build](https://github.com/dpsmpx/3D_Voxel_OpenWorld_RPG/actions/workflows/build.yml/badge.svg)
-![Lines](https://img.shields.io/badge/lines-116k-blue)
+![Lines](https://img.shields.io/badge/lines-149k-blue)
 ![Checks](https://img.shields.io/badge/checks-3261-green)
 ![Android](https://img.shields.io/badge/Android-7.0%2B-orange)
 ![Vulkan](https://img.shields.io/badge/Vulkan-1.1-red)
