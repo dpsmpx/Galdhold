@@ -114,6 +114,14 @@ BlockRegistry& blocks() {
         // огонь, а не палка.
         reg(TORCH,    "Torch",     false, true,  false, true, 14, bcolor(255,186, 84),   bcolor(126, 88, 52),   bcolor(126, 88, 52));
 
+        // Станки. Твёрдые (об них спотыкаются и на них встают) и
+        // прозрачные — как стволы: мешер выводит грани соседей, а сам
+        // станок рисует его модель. Цвета — щепок при сломе: доска,
+        // железо, тёмное дерево.
+        reg(WORKBENCH,    "Workbench",     true, true, false, false, 0, bcolor(196,152, 98), bcolor(150,108, 62), bcolor(120, 84, 48));
+        reg(ANVIL,        "Anvil",         true, true, false, false, 0, bcolor(118,122,132), bcolor( 84, 88, 98), bcolor(104, 74, 44));
+        reg(ALCHEMY_TABLE,"Alchemy Table", true, true, false, false, 0, bcolor(112, 82, 58), bcolor( 86, 60, 42), bcolor( 70, 48, 34));
+
         // Щебень — между камнем и землёй и по цвету, и по светлоте:
         // осыпь под скалой обязана читаться переходом, а не пятном.
         // Крапчатый, как всё природное и разнородное.
@@ -132,7 +140,8 @@ BlockRegistry& blocks() {
         // Факел — тоже: гранями во весь блок он был крупным оранжевым
         // кубом, а рисует его теперь модель предмета, та же, что на
         // значке (render/flora_models, world::collectBlockModels).
-        for (u16 id : { (u16)TRUNK, (u16)CACTUS_CORE, (u16)TORCH }) {
+        for (u16 id : { (u16)TRUNK, (u16)CACTUS_CORE, (u16)TORCH,
+                        (u16)WORKBENCH, (u16)ANVIL, (u16)ALCHEMY_TABLE }) {
             BlockDef d = inst.get(id);
             d.isInvisible = 1;
             inst.registerBlock(id, d);
@@ -211,6 +220,11 @@ BlockRegistry& blocks() {
         inst.setHarvest(TRUNK,     6.0f, Tool::Axe,     1);
         inst.setHarvest(WOOD,      4.0f, Tool::Axe,     1);
         inst.setHarvest(PLANK,     3.0f, Tool::Axe,     1);
+        // Станки разбирают тем же, чем строили: дерево — топором,
+        // наковальню — киркой. Разобранный отдаёт себя целиком.
+        inst.setHarvest(WORKBENCH,     3.0f, Tool::Axe,     1);
+        inst.setHarvest(ALCHEMY_TABLE, 3.0f, Tool::Axe,     1);
+        inst.setHarvest(ANVIL,         5.0f, Tool::Pickaxe, 1);
         // Порода: только киркой.
         inst.setHarvest(STONE,     4.0f, Tool::Pickaxe, 1);
         inst.setHarvest(BRICK,     5.0f, Tool::Pickaxe, 1);

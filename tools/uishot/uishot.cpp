@@ -192,6 +192,8 @@ void triangle(Canvas& c, const Sampler& at, const Screen& sc,
 
 struct Opts {
     i32 w = 1920, h = 1080, dpi = 420;
+    /// Масштаб интерфейса игрока (настройка uiScale, 0.85..1.30).
+    f32 uiScale = 1.f;
     bool mirror = false;
     /// Какой экран снимать. HUD — по умолчанию; журнал заданий —
     /// потому что он обещает игроку награду, и обещание надо
@@ -203,6 +205,9 @@ struct Opts {
     /// Поношенные вещи: у инструментов и оружия износ от нуля до
     /// поломки — видно полосу прочности во всех её цветах.
     bool worn = false;
+    /// Надетая экипировка и выбранная кираса в сумке: видно ячейки
+    /// брони и строку того, что вещь даёт.
+    bool armor = false;
     /// Удар по блоку: набитая доля, 0 — не бьют. Показывает полосу
     /// под прицелом.
     f32  mining = 0.f;
@@ -233,6 +238,7 @@ struct Opts {
     int   presentShot = 3;
     float presentAt = 3.f;
     float presentLoading = -1.f;
+    bool  presentPicker = false;   ///< открыт выбор этапа
 };
 
 } // namespace
@@ -245,6 +251,7 @@ int main(int argc, char** argv) {
         if      (k == "--w")      o.w = std::atoi(next());
         else if (k == "--h")      o.h = std::atoi(next());
         else if (k == "--dpi")    o.dpi = std::atoi(next());
+        else if (k == "--ui-scale") o.uiScale = (f32)std::atof(next());
         else if (k == "--mirror") o.mirror = true;
         else if (k == "--quests") o.questCount = std::atoi(next());
         else if (k == "--lang") {
@@ -275,11 +282,13 @@ int main(int argc, char** argv) {
             else if (v == "mainmenu")   o.screen = ui::Screen::MainMenu;
             else if (v == "layout")     o.screen = ui::Screen::ButtonLayout;
             else if (v == "presentation") o.screen = ui::Screen::Presentation;
+            else if (v == "genlayers")  o.screen = ui::Screen::GenLayers;
             else { std::printf("uishot: неизвестный экран «%s»\n", v.c_str()); return 1; }
         }
         else if (k == "--target") o.target = true;
         else if (k == "--items")  o.items = true;
         else if (k == "--worn")   o.worn = true;
+        else if (k == "--armor")  o.armor = true;
         else if (k == "--mining") o.mining = (f32)std::atof(next());
         else if (k == "--pickups") o.pickups = true;
         else if (k == "--station") o.station = std::atoi(next());
@@ -296,6 +305,7 @@ int main(int argc, char** argv) {
         else if (k == "--shot")   o.presentShot = std::atoi(next());
         else if (k == "--at")     o.presentAt = (f32)std::atof(next());
         else if (k == "--loading") o.presentLoading = (f32)std::atof(next());
+        else if (k == "--stages") o.presentPicker = true;
     }
 
     world::blocks();
@@ -316,6 +326,7 @@ int main(int argc, char** argv) {
     // Как на первом запуске: Auto со своим уровнем.
     config::applyPreset(config::settings().graphics);
     config::settings().joystickLeftHanded = !o.mirror;
+    config::settings().uiScale = o.uiScale;
 
     ui::UiSystem sys;
     sys.setDensityDpi(o.dpi);
@@ -350,8 +361,11 @@ int main(int argc, char** argv) {
         v.progress  = S.progress;
         v.headline  = sh.beat == present::Beat::Title || sh.beat == present::Beat::Finale;
         v.markCount = std::min<u32>(n, ui::PresentationView::MAX_MARKS);
-        for (u32 i = 0; i < v.markCount; ++i)
+        for (u32 i = 0; i < v.markCount; ++i) {
             v.marks[i] = present::shotStart(i) / present::totalDuration();
+            v.tags[i]  = present::shots()[i].tag;
+        }
+        sys.presentationPicker = o.presentPicker;
     }
 
     // Миры: несколько настоящих на вид карточек — с названием,
@@ -477,6 +491,22 @@ int main(int argc, char** argv) {
             eq->weaponId = combat::WEAPON_IRON_SWORD;
             eq->wear = 120;
             pl.equipped = *eq;
+        }
+    }
+    if (o.armor) {
+        if (auto* inv = pl.inventory()) {
+            const u16 worn[] = { items::ITEM_IRON_HELMET, items::ITEM_LEATHER_TUNIC,
+                                 items::ITEM_IRON_GREAVES, items::ITEM_LEATHER_BOOTS,
+                                 items::ITEM_GOLD_RING, items::ITEM_BONE_AMULET };
+            for (u16 id : worn) {
+                items::ItemStack& st = inv->at(items::equipSlotIndex(items::items().get(id).equipSlot));
+                st.itemId = id;
+                st.count = 1;
+            }
+            inv->at(items::equipSlotIndex(items::EquipSlot::Chest)).wear = 150;
+            inv->at(0).itemId = items::ITEM_IRON_CHESTPLATE;
+            inv->at(0).count = 1;
+            sys.selectedInvSlot = 0;
         }
     }
     if (o.station > 0) sys.nearbyStation = (crafting::StationType)o.station;

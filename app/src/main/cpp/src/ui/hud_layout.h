@@ -7,6 +7,7 @@
 #include "ui_types.h"
 #include "ui_theme.h"
 #include <algorithm>
+#include <cmath>
 
 namespace ui {
 
@@ -477,16 +478,84 @@ public:
     bool hudCompact() const { return hudCompact_; }
 
     /// Высота полосы ресурса — своя в каждом из двух видов столбца.
+    /// Тонкие полосы — и под меню, и на HUD низкого экрана (hudTight).
     f32 resBarH() const {
-        return dp(hudCompact_ ? RES_BAR_COMPACT_H_DP : RES_BAR_H_DP);
+        return dp(barsThin() ? RES_BAR_COMPACT_H_DP : RES_BAR_H_DP);
     }
+
+    // ---- столбец HUD на низком экране ----
+    //
+    // Полный столбец — четыре полосы, золото, воздух и строка
+    // задания — занимает около 180 точек, а бюджетный экран в высоту
+    // 360; круглые кнопки «PUT» и «USE» стоят на 108..160 и ложились
+    // на его низ. Подвинуть их некуда: место каждой подбиралось
+    // перебором с запасом в шесть точек. Поэтому решено, ЧТО
+    // показывать, и решено по месту, а не по списку устройств:
+    //
+    //   1. Строка задания не помещается над кнопками — она уходит
+    //      наверх, в середину, в ту же полосу, что делят плашка
+    //      подгрузки и полоса цели. Строка — справка, а не бой: в
+    //      драке место отдаётся полосе цели, при подгрузке — плашке
+    //      (UiSystem::drawHud), и строка возвращается, как только
+    //      они уходят.
+    //   2. Не помещаются и золото с воздухом — полосы становятся
+    //      тонкими, без подписей, как под меню: цвет и длина говорят
+    //      то же, что «HP», а золото и воздух остаются на месте.
+    //
+    // Сверяется со штатной раскладкой кнопок (PAD_BUTTONS): свою
+    // игрок двигает сам в редакторе, но штатная обязана быть годной
+    // без него.
+
+    /// Верх самой высокой круглой кнопки, стоящей в ширину столбца;
+    /// низ рабочей области, если таких нет.
+    f32 columnPadTop() const {
+        // В незеркальных координатах: flipX — сам себе обратный.
+        const f32 x0 = left() + dp(theme::SPACE_L_DP), x1 = x0 + dp(RES_BAR_W_DP);
+        f32 top = bottom();
+        for (u32 i = 0; i < PAD_BUTTON_COUNT; ++i) {
+            const PadCircle c = padButton(i);
+            const f32 cx = flipX(c.cx);
+            if (cx + c.r < x0 || cx - c.r > x1) continue;
+            top = std::min(top, c.cy - c.r);
+        }
+        return top;
+    }
+
+    /// Низ полного столбца (полосы с подписями), со строкой задания
+    /// или без неё. Считается из постоянных, а не через resourceBar:
+    /// тот сам зависит от ответа (resBarH).
+    f32 fullColumnBottom(bool withTracker) const {
+        const f32 h = dp(RES_BAR_H_DP), xs = dp(theme::SPACE_XS_DP);
+        const Rect xb = xpBar();
+        f32 y = xb.y + xb.h + dp(theme::SPACE_M_DP)
+              + (f32)RES_BARS * (h + xs) + h;                 // Резонанс
+        y += xs + dp(GOLD_LINE_H_DP);                         // золото
+        y += xs + dp(RES_BAR_H_DP) * 0.6f;                    // воздух
+        if (withTracker)                                      // задание
+            y += dp(theme::SPACE_M_DP) +
+                 std::max(dp(TRACKER_H_DP), dp(theme::TOUCH_MIN_DP));
+        return y;
+    }
+
+    /// Строка задания — наверху, в середине (см. выше, пункт 1).
+    bool questOnTop() const {
+        return fullColumnBottom(true) + dp(PAD_CLEAR_DP) > columnPadTop();
+    }
+    /// Полосы HUD тонкие: иначе золото и воздух легли бы на кнопки.
+    bool hudTight() const {
+        return fullColumnBottom(false) + dp(PAD_CLEAR_DP) > columnPadTop();
+    }
+    /// Полосы без подписей: под меню или на низком экране.
+    bool barsThin() const { return hudCompact_ || hudTight(); }
 
     Rect hudLeftColumn() const {
         const Rect first = resourceBar(0);
         // В сжатом виде столбец кончается на Резонансе: золото,
         // воздух и строка задания под экраном меню не рисуются, и
-        // резервировать под них место незачем.
-        const Rect last  = hudCompact_ ? resonanceBar() : questTracker();
+        // резервировать под них место незачем. Строка задания,
+        // ушедшая наверх, — тоже не столбец.
+        const Rect last  = hudCompact_ ? resonanceBar()
+                         : questOnTop() ? airBar() : questTracker();
         const f32 x = std::min(first.x, last.x);
         const f32 wdt = std::max(first.x + first.w, last.x + last.w) - x;
         return { x, first.y, wdt, (last.y + last.h) - first.y };
@@ -798,6 +867,12 @@ public:
     /// вылезала за край экрана. Увидеть это было нечем — строки не
     /// было в списке проверяемых прямоугольников.
     Rect questTracker() const {
+        // На низком экране — в полосе цели, по середине (questOnTop).
+        if (questOnTop()) {
+            const f32 wdt = dp(TRACKER_W_DP);
+            return { left() + (right() - left() - wdt) * 0.5f, targetBar().y,
+                     wdt, dp(TRACKER_H_DP) };
+        }
         const Rect air = airBar();
         return { air.x, air.y + air.h + dp(theme::SPACE_M_DP),
                  air.w, dp(TRACKER_H_DP) };
@@ -1113,8 +1188,25 @@ public:
     /// туда же смотрит палец.
     Rect invDetails() const {
         const Rect a = menuArea();
-        const f32 hgt = a.h * INV_DETAILS_FRAC;
+        // Не ниже того, что в панель ложится: ряд кнопок и над ним
+        // две колонки текста — слева имя и строка редкости, справа три
+        // строки подписи (прочность, защита, чары). Доля экрана на
+        // 1280x720 давала 90 точек, и строка редкости уходила под
+        // кнопки.
+        const f32 pad = dp(theme::PANEL_PAD_DP), gap = dp(theme::SPACE_M_DP);
+        const f32 cap = textPx(theme::TEXT_CAPTION), body = textPx(theme::TEXT_BODY);
+        const f32 text = std::max(body + gap + cap, cap * 3.f + gap * 2.f);
+        const f32 need = pad * 2.f + text + gap + dp(theme::TOUCH_REGULAR_DP);
+        const f32 hgt = std::min(a.h, std::max(a.h * INV_DETAILS_FRAC, need));
         return { a.x, a.y + a.h - hgt, a.w, hgt };
+    }
+
+    /// Высота строки текста ступени `scale` в пикселях — как её
+    /// считает UiContext::textHeight: буквы идут по TEXT_DP_PER_UNIT
+    /// точек на единицу ступени, с округлением пикселя шрифта.
+    f32 textPx(f32 scale) const {
+        const f32 g = std::floor(scale * dp(theme::TEXT_DP_PER_UNIT) + 0.5f);
+        return 7.f * (g < 1.f ? 1.f : g);
     }
     /// Ячейки сумки — во всю ширину области.
     ///
@@ -1131,14 +1223,19 @@ public:
     Rect invLeft() const { return menuArea(); }
 
     /// Кнопка действия над предметом, внизу панели сведений.
+    ///
+    /// В ряд, а не столбиком: три кнопки одна над другой выше панели
+    /// в 45 % экрана — на 2400x1080 они вылезали над её верхом и
+    /// закрывали имя предмета, прочность и строку защиты. Панель во
+    /// всю ширину, и ряду места хватает с запасом.
     Rect invAction(u32 i, u32 count) const {
         const Rect d = invDetails();
         const f32 pad = dp(theme::PANEL_PAD_DP);
         const f32 gap = dp(theme::SPACE_S_DP);
         const f32 bh = dp(theme::TOUCH_REGULAR_DP);
-        const f32 total = (f32)count * (bh + gap) - gap;
-        return { d.x + pad, d.y + d.h - pad - total + (f32)i * (bh + gap),
-                 d.w - pad * 2.f, bh };
+        const f32 n = (f32)(count > 0 ? count : 1);
+        const f32 bw = (d.w - pad * 2.f - gap * (n - 1.f)) / n;
+        return { d.x + pad + (f32)i * (bw + gap), d.y + d.h - pad - bh, bw, bh };
     }
 
     static constexpr f32 INV_DETAILS_FRAC = 0.45f;
@@ -1210,6 +1307,9 @@ public:
     static constexpr f32 RES_BAR_COMPACT_H_DP = 8.f;
     static constexpr f32 RES_BAR_W_DP = 160.f;
     static constexpr f32 GOLD_LINE_H_DP  = 12.f;
+    /// Зазор между низом столбца HUD и круглой кнопкой под ним — тот
+    /// же, с каким подбиралось место самих кнопок.
+    static constexpr f32 PAD_CLEAR_DP    =  6.f;
     static constexpr f32 DEBUG_LINE_H_DP = 15.f;
     static constexpr f32 DEBUG_W_DP      = 200.f;
     static constexpr f32 HOTBAR_GAP_DP =  6.f;

@@ -178,16 +178,6 @@ bool SkillTree::unlock(SkillNodeId id) {
     return true;
 }
 
-i32 SkillTree::spentInBranch(SkillBranch b) const {
-    i32 sum = 0;
-    for (u16 i = 1; i < SKILL_NODE_COUNT; ++i) {
-        const auto& def = skillTree().get((SkillNodeId)i);
-        if (def.branch == b) {
-            sum += (i32)ranks[i];
-        }
-    }
-    return sum;
-}
 
 void SkillTree::reset() {
     std::memset(ranks, 0, sizeof(ranks));

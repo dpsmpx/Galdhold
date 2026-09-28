@@ -395,6 +395,142 @@ VoxelModel bracelet() {
 }
 
 // ============================================================
+// Экипировка: броня стоит, как на манекене; украшения лежат
+// ============================================================
+
+/// Материал брони: основной цвет, отделка (край, ремень, заклёпки)
+/// и светлая деталь (шов у кожи, ребро пластины у железа).
+struct ArmorLook { u32 body; u32 trim; u32 light; bool iron; };
+constexpr ArmorLook LEATHER_LOOK = { 0x8A5C34FFu, 0x5E3C22FFu, 0xD6B88CFFu, false };
+constexpr ArmorLook IRON_LOOK    = { STEEL,       IRON_DARK,   STEEL_EDGE,  true  };
+
+/// Шлем или шапка: купол на ободе. У железа — наносник и заклёпки
+/// по ободу, у кожи — шов по макушке и уши.
+VoxelModel helmet(const ArmorLook& a) {
+    VoxelModel m = make(12, 10, 12, false);
+    B b{ m, 0xE1A0u + a.body };
+    b.blob(6.f, 2.5f, 6.f, 6.f, 7.5f, 6.f, [&](i32 x, i32 y, i32 z) {
+        if (y <= 3) return a.trim;
+        // Шов или ребро гребнем через макушку, спереди назад.
+        if (x == 5 || x == 6) return a.light;
+        return jit(a.body, x, y, z, 0xE1A0u, 0.04f);
+    });
+    // Внизу купол полый: смотрят в шлем снизу — видно, что его надевают.
+    for (i32 z = 2; z <= 9; ++z)
+        for (i32 x = 2; x <= 9; ++x) b.erase(x, 2, z);
+    if (a.iron) {
+        b.box(5, 0, 11, 6, 3, 11, a.trim);                       // наносник
+        for (i32 x = 1; x <= 10; x += 3) b.put(x, 3, 11, a.light); // заклёпки
+    } else {
+        b.box(0, 0, 4, 0, 3, 7, a.body, 0.04f);                   // уши
+        b.box(11, 0, 4, 11, 3, 7, a.body, 0.04f);
+    }
+    return m;
+}
+
+/// Куртка или кираса: торс, плечи шире, вырез у горла.
+VoxelModel chestArmor(const ArmorLook& a) {
+    VoxelModel m = make(14, 14, 6, false);
+    B b{ m, 0xC4E5u + a.body };
+    b.box(2, 0, 0, 11, 10, 5, a.body, 0.04f);
+    b.box(0, 9, 0, 13, 12, 5, a.body, 0.04f);
+    b.box(0, 12, 0, 13, 12, 5, a.trim);                           // кромка плеч
+    // Вырез у горла спереди и сверху.
+    for (i32 y = 9; y <= 12; ++y)
+        for (i32 x = 5; x <= 8; ++x)
+            if (y >= 11 || (x >= 6 && x <= 7)) b.erase(x, y, 5);
+    b.box(5, 12, 1, 8, 12, 4, a.trim);
+    if (a.iron) {
+        // Пластины внахлёст: нижний край каждой темнее — так видно
+        // ряды, — и светлое ребро посередине груди.
+        for (i32 y = 1; y <= 8; y += 3) b.box(2, y, 5, 11, y, 5, a.trim);
+        b.box(6, 0, 5, 7, 9, 5, a.light);
+    } else {
+        // Пояс с пряжкой и шнуровка на груди.
+        b.box(2, 2, 0, 11, 3, 5, a.trim);
+        b.box(6, 2, 5, 7, 3, 5, GOLDEN);
+        for (i32 y = 5; y <= 9; y += 2) b.box(6, y, 5, 7, y, 5, a.light);
+    }
+    return m;
+}
+
+/// Штаны или поножи: пояс и две штанины с просветом.
+VoxelModel legArmor(const ArmorLook& a) {
+    VoxelModel m = make(12, 14, 6, false);
+    B b{ m, 0x1E65u + a.body };
+    b.box(1, 10, 0, 10, 13, 5, a.body, 0.04f);
+    b.box(1, 0, 0, 4, 10, 5, a.body, 0.04f);
+    b.box(7, 0, 0, 10, 10, 5, a.body, 0.04f);
+    b.box(1, 13, 0, 10, 13, 5, a.trim);                           // пояс
+    if (a.iron) {
+        // Наколенники и нижний обод.
+        b.box(1, 5, 5, 4, 6, 5, a.light);
+        b.box(7, 5, 5, 10, 6, 5, a.light);
+        b.box(1, 0, 0, 4, 0, 5, a.trim);
+        b.box(7, 0, 0, 10, 0, 5, a.trim);
+    } else {
+        // Шов по внешней стороне штанин и пряжка.
+        b.box(1, 1, 2, 1, 12, 3, a.light);
+        b.box(10, 1, 2, 10, 12, 3, a.light);
+        b.box(5, 13, 5, 6, 13, 5, GOLDEN);
+    }
+    return m;
+}
+
+/// Пара сапог: голенище и стопа носком вперёд, подошва темнее.
+VoxelModel boots(const ArmorLook& a) {
+    VoxelModel m = make(13, 7, 10, false);
+    B b{ m, 0xB007u + a.body };
+    for (i32 x0 : { 0, 8 }) {
+        b.box(x0, 1, 0, x0 + 4, 6, 4, a.body, 0.04f);
+        b.box(x0, 1, 5, x0 + 4, 2, 9, a.body, 0.04f);
+        b.box(x0, 0, 0, x0 + 4, 0, 9, a.trim);                    // подошва
+        b.box(x0, 6, 0, x0 + 4, 6, 4, a.iron ? a.light : a.trim); // отворот
+        if (a.iron) b.box(x0, 1, 9, x0 + 4, 2, 9, a.light);       // оковка носка
+        else        b.box(x0 + 2, 3, 5, x0 + 2, 3, 5, a.light);   // завязка
+    }
+    return m;
+}
+
+/// Кольцо: золотой ободок и рубин с бликом.
+VoxelModel ring() {
+    VoxelModel m = make(10, 3, 10, true);
+    B b{ m, 0x9196u };
+    for (i32 z = 0; z < 10; ++z)
+        for (i32 x = 0; x < 10; ++x) {
+            const f32 dx = (f32)x + 0.5f - 5.f, dz = (f32)z + 0.5f - 5.f;
+            const f32 r = std::sqrt(dx * dx + dz * dz);
+            if (r < 3.f || r >= 4.9f) continue;
+            b.put(x, 0, z, shade(GOLDEN, 0.86f));
+            b.put(x, 1, z, r > 4.f ? GOLDEN : rgb(250, 212, 96));
+        }
+    b.box(4, 1, 0, 5, 2, 1, rgb(206, 30, 52));                    // рубин
+    b.put(4, 2, 0, rgb(255, 150, 160));
+    return m;
+}
+
+/// Костяной оберег на шнурке.
+VoxelModel amulet() {
+    VoxelModel m = make(12, 2, 14, true);
+    B b{ m, 0xA11Eu };
+    const u32 cord = rgb(120, 84, 52), boneC = rgb(232, 222, 196);
+    // Шнурок — дуга сверху, концы сходятся к подвеске.
+    for (i32 z = 0; z < 9; ++z)
+        for (i32 x = 0; x < 12; ++x) {
+            const f32 dx = ((f32)x + 0.5f - 6.f) / 5.5f, dz = ((f32)z + 0.5f - 7.f) / 7.f;
+            const f32 r = std::sqrt(dx * dx + dz * dz);
+            if (r >= 0.84f && r < 1.f) b.put(x, 0, z, cord, 0.05f);
+        }
+    // Подвеска: клык, заострённый книзу, с вырезанным знаком.
+    b.box(4, 0, 8, 7, 1, 10, boneC, 0.04f);
+    b.box(5, 0, 11, 6, 1, 12, boneC, 0.04f);
+    b.put(5, 0, 13, boneC);
+    b.box(5, 1, 9, 6, 1, 9, rgb(96, 60, 150));
+    b.put(5, 1, 10, rgb(96, 60, 150));
+    return m;
+}
+
+// ============================================================
 // Инструменты: рукоять вдоль X, рабочая часть на конце
 // ============================================================
 
@@ -730,6 +866,135 @@ VoxelModel coins() {
     return m;
 }
 
+// ============================================================
+// Станки ремесла
+// ============================================================
+//
+// Ставятся блоком и в мире рисуются этой же моделью (как факел):
+// шириной почти в блок, чётной — серединой на середину блока, гранями
+// на сетку в 1/32. Что стоит в мире, то и на значке в сумке.
+//
+// Шума по вокселю (jit) на крупных гранях нет: в мире станок рисуется
+// этим же мешем, а каждый воксель своего оттенка — отдельный квад.
+// С шумом верстак выходил в четыре тысячи квадов; фактуру дают полосы
+// досок и борозды коры — они с соседями сливаются.
+
+/// Ножки и столешница стола: общее у верстака и алхимического стола.
+void tableFrame(B& b, i32 top, u32 wood, u32 dark) {
+    // Столешница из досок: стыки — тёмными полосами поперёк.
+    for (i32 z = 0; z < 28; ++z)
+        for (i32 x = 0; x < 28; ++x)
+            for (i32 y = top; y < top + 4; ++y)
+                b.put(x, y, z, (x % 7 == 6) ? shade(wood, 0.78f) : wood);
+    // Край столешницы темнее: доска видна торцом.
+    for (i32 z = 0; z < 28; ++z)
+        for (i32 x = 0; x < 28; ++x)
+            if (x == 0 || x == 27 || z == 0 || z == 27) b.put(x, top, z, dark);
+    // Ножки три на три, и царга между ними — стол не качается.
+    for (i32 lz : { 1, 24 })
+        for (i32 lx : { 1, 24 })
+            b.box(lx, 0, lz, lx + 2, top - 1, lz + 2, dark);
+    b.box(3, top - 4, 2, 24, top - 3, 2, dark);
+    b.box(3, top - 4, 25, 24, top - 3, 25, dark);
+    b.box(2, top - 4, 3, 2, top - 3, 24, dark);
+    b.box(25, top - 4, 3, 25, top - 3, 24, dark);
+    // Полка у пола: доски вдоль, через одну светлее.
+    for (i32 z = 3; z <= 24; ++z)
+        b.box(3, 4, z, 24, 4, z, shade(dark, (z / 4) % 2 ? 1.14f : 1.04f));
+}
+
+/// Верстак: столешница с разметкой в три на три, на ней молоток и
+/// брусок в тисках.
+VoxelModel workbench() {
+    VoxelModel m = make(28, 30, 28, false);
+    B b{ m, 0xB3C4u };
+    const u32 wood = rgb(196, 152, 98), dark = rgb(128, 90, 52);
+    tableFrame(b, 20, wood, dark);
+    // Разметка сетки ремесла: выжженные линии на столешнице.
+    const u32 burn = rgb(92, 62, 36);
+    for (i32 i : { 9, 18 }) {
+        b.box(i, 23, 3, i, 23, 24, burn);
+        b.box(3, 23, i, 24, 23, i, burn);
+    }
+    // Молоток: рукоять и железный боёк.
+    b.box(5, 24, 16, 5, 24, 25, rgb(150, 108, 62));
+    b.box(4, 24, 14, 7, 26, 16, rgb(120, 124, 134));
+    // Тиски с зажатым бруском.
+    b.box(18, 24, 4, 24, 27, 6, rgb(84, 88, 98));
+    b.box(19, 24, 7, 23, 25, 12, rgb(214, 184, 140));
+    return m;
+}
+
+/// Наковальня на колоде и горн: тёмное железо, рог в одну сторону,
+/// тлеющие угли в каменной чаше рядом.
+VoxelModel anvil() {
+    VoxelModel m = make(28, 22, 28, false);
+    B b{ m, 0xA7C4u };
+    const u32 bark = rgb(104, 74, 44), ring = rgb(176, 136, 88);
+    const u32 iron = rgb(84, 88, 98), steel = rgb(132, 138, 150);
+    // Колода: кора по бокам — вертикальными бороздами (шум по вокселю
+    // рвал бы слияние граней: в мире станок рисуется этим же мешем),
+    // годовые кольца сверху.
+    auto barkAt = [&](i32 x, i32 z) {
+        return ((x + z) % 3 == 0) ? shade(bark, 0.82f) : bark;
+    };
+    b.blob(14.f, 5.f, 14.f, 8.f, 5.5f, 8.f, [&](i32 x, i32 y, i32 z) {
+        const f32 r = std::hypot((f32)x + 0.5f - 14.f, (f32)z + 0.5f - 14.f);
+        if (y >= 9) return ((i32)r % 3 == 0) ? shade(ring, 0.84f) : ring;
+        return barkAt(x, z);
+    });
+    for (i32 z = 7; z <= 20; ++z)
+        for (i32 x = 7; x <= 20; ++x)
+            for (i32 y = 0; y <= 8; ++y) b.put(x, y, z, barkAt(x, z));
+    b.box(8, 9, 8, 19, 9, 19, ring);
+    // Пята и шейка наковальни.
+    b.box(8, 10, 10, 19, 11, 17, iron);
+    b.box(11, 12, 12, 16, 14, 15, iron);
+    // Лицо: широкое, светлое сверху — по нему бьют.
+    b.box(5, 15, 10, 22, 18, 17, iron);
+    b.box(5, 18, 10, 22, 18, 17, steel);
+    // Рог сужается к концу.
+    b.box(23, 16, 11, 24, 18, 16, iron);
+    b.box(25, 17, 12, 26, 18, 15, iron);
+    b.box(27, 18, 13, 27, 18, 14, iron);
+    // Горн у ножки: каменная чаша и угли.
+    b.box(0, 0, 0, 6, 3, 6, rgb(128, 124, 118));
+    b.box(0, 2, 0, 6, 2, 6, rgb(108, 104, 98));
+    b.box(1, 3, 1, 5, 3, 5, rgb(62, 52, 46));
+    b.put(2, 4, 2, rgb(255, 142, 40));
+    b.put(4, 4, 3, rgb(226, 84, 28));
+    b.put(3, 4, 4, rgb(255, 208, 76));
+    return m;
+}
+
+/// Алхимический стол: тёмное дерево, склянки трёх цветов, ступка.
+VoxelModel alchemyTable() {
+    VoxelModel m = make(28, 30, 28, false);
+    B b{ m, 0xA1C4u };
+    const u32 wood = rgb(112, 82, 58), dark = rgb(70, 48, 34);
+    tableFrame(b, 16, wood, dark);
+    const u32 glass = rgb(210, 226, 232), cork = rgb(170, 128, 82);
+    // Круглая колба с красным.
+    b.blob(7.f, 23.f, 8.f, 4.f, 4.f, 4.f, [&](i32 x, i32 y, i32 z) {
+        return y < 24 ? rgb(216, 40, 58) : glass;
+    });
+    b.box(6, 26, 7, 7, 28, 8, glass);
+    b.put(6, 29, 7, cork);
+    // Высокая бутыль с синим.
+    b.box(17, 20, 5, 20, 26, 8, glass);
+    b.box(17, 20, 5, 20, 24, 8, rgb(47, 107, 232));
+    b.box(18, 27, 6, 19, 28, 7, glass);
+    b.put(18, 29, 6, cork);
+    // Плоская склянка с зелёным.
+    b.box(15, 20, 16, 19, 22, 19, rgb(76, 192, 74));
+    b.box(16, 23, 17, 18, 23, 18, glass);
+    // Ступка с пестиком.
+    b.box(5, 20, 18, 10, 22, 23, rgb(150, 146, 138));
+    b.box(6, 22, 19, 9, 22, 22, rgb(96, 92, 86));
+    b.box(8, 23, 20, 8, 26, 20, rgb(170, 166, 158));
+    return m;
+}
+
 /// Запасной вид: кубик цвета редкости. Предметов с ним нет.
 VoxelModel fallback(u16 itemId) {
     VoxelModel m = make(6, 6, 6, false);
@@ -743,8 +1008,13 @@ bool buildModel(u16 id, VoxelModel& out) {
     if (!def.name) return false;
 
     if (def.category == ItemCategory::Block) {
-        if (def.payload.blockId == world::TORCH) out = torch();
-        else out = miniBlock(def.payload.blockId);
+        switch (def.payload.blockId) {
+            case world::TORCH:         out = torch();        break;
+            case world::WORKBENCH:     out = workbench();    break;
+            case world::ANVIL:         out = anvil();        break;
+            case world::ALCHEMY_TABLE: out = alchemyTable(); break;
+            default:                   out = miniBlock(def.payload.blockId); break;
+        }
         return true;
     }
 
@@ -790,6 +1060,17 @@ bool buildModel(u16 id, VoxelModel& out) {
                         rgb(120, 200, 240), 9, true);
             return true;
         case ITEM_ARCANE_BRACELET:   out = bracelet();         return true;
+
+        case ITEM_LEATHER_CAP:       out = helmet(LEATHER_LOOK);     return true;
+        case ITEM_LEATHER_TUNIC:     out = chestArmor(LEATHER_LOOK); return true;
+        case ITEM_LEATHER_PANTS:     out = legArmor(LEATHER_LOOK);   return true;
+        case ITEM_LEATHER_BOOTS:     out = boots(LEATHER_LOOK);      return true;
+        case ITEM_IRON_HELMET:       out = helmet(IRON_LOOK);        return true;
+        case ITEM_IRON_CHESTPLATE:   out = chestArmor(IRON_LOOK);    return true;
+        case ITEM_IRON_GREAVES:      out = legArmor(IRON_LOOK);      return true;
+        case ITEM_IRON_BOOTS:        out = boots(IRON_LOOK);         return true;
+        case ITEM_GOLD_RING:         out = ring();                   return true;
+        case ITEM_BONE_AMULET:       out = amulet();                 return true;
 
         case ITEM_RUNE_ICE_NEEDLES:  out = rune(rgb(150, 230, 255), true);  return true;
         case ITEM_RUNE_FLAME:        out = rune(rgb(255, 130, 40), false);  return true;
@@ -904,9 +1185,20 @@ bool heldInHand(u16 itemId) {
 
 bool heldUpright(u16 itemId) { return itemId == ITEM_TORCH; }
 
+u16 placedModelItem(u16 blockId) {
+    switch (blockId) {
+        case world::TORCH:         return ITEM_TORCH;
+        case world::WORKBENCH:     return ITEM_WORKBENCH;
+        case world::ANVIL:         return ITEM_ANVIL;
+        case world::ALCHEMY_TABLE: return ITEM_ALCHEMY_TABLE;
+        default:                   return ITEM_NONE;
+    }
+}
+
 bool placedModelBox(u16 blockId, glm::vec3& lo, glm::vec3& hi) {
-    if (blockId != world::TORCH) return false;
-    const VoxelModel& m = itemModel(ITEM_TORCH);
+    const u16 item = placedModelItem(blockId);
+    if (item == ITEM_NONE) return false;
+    const VoxelModel& m = itemModel(item);
     const glm::vec3 ext = glm::vec3((f32)m.sx, (f32)m.sy, (f32)m.sz) * m.voxelSize;
     lo = { 0.5f - ext.x * 0.5f, 0.f,   0.5f - ext.z * 0.5f };
     hi = { 0.5f + ext.x * 0.5f, ext.y, 0.5f + ext.z * 0.5f };

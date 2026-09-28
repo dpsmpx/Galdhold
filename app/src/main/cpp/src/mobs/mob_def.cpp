@@ -4,6 +4,7 @@
  */
 #include "mob_def.h"
 #include "../config/localization.h"
+#include "../combat/weapon.h"
 #include "../core/log.h"
 
 namespace mobs {
@@ -127,6 +128,7 @@ MobRegistry::MobRegistry() {
         d.xpReward = 55;
         d.windupTime   = 0.45f;
         d.attackShape  = anim::AttackShape::Slash;
+        d.weaponId     = combat::WEAPON_IRON_SWORD;
         defs_[MOB_SKELETON] = d;
     }
 
@@ -151,6 +153,7 @@ MobRegistry::MobRegistry() {
         // помогает не уклонение, а то, чтобы не подпускать.
         d.windupTime   = 0.26f;
         d.attackShape  = anim::AttackShape::Stab;
+        d.weaponId     = combat::WEAPON_IRON_DAGGER;
         defs_[MOB_GOBLIN] = d;
     }
 
@@ -211,6 +214,7 @@ MobRegistry::MobRegistry() {
         // тварей, и единственная, от кого уклониться проще всего.
         d.windupTime   = 0.65f;
         d.attackShape  = anim::AttackShape::Cast;
+        d.weaponId     = combat::WEAPON_FROST_WAND;
         defs_[MOB_WITCH] = d;
     }
 
@@ -266,6 +270,7 @@ MobRegistry::MobRegistry() {
         d.xpReward = 90;
         d.windupTime   = 0.38f;
         d.attackShape  = anim::AttackShape::Slash;
+        d.weaponId     = combat::WEAPON_IRON_SWORD;
         defs_[MOB_BANDIT] = d;
     }
 
@@ -299,6 +304,7 @@ MobRegistry::MobRegistry() {
         // вдвое дольше) надо успеть выйти из круга в пять метров.
         d.windupTime   = 0.80f;
         d.attackShape  = anim::AttackShape::Chop;
+        d.weaponId     = combat::WEAPON_IRON_AXE;
         defs_[MOB_BOSS_WARDEN] = d;
     }
 
@@ -330,6 +336,7 @@ MobRegistry::MobRegistry() {
         // на последней фазе укорачивается ещё.
         d.windupTime   = 0.42f;
         d.attackShape  = anim::AttackShape::Slash;
+        d.weaponId     = combat::WEAPON_IRON_SWORD;
         defs_[MOB_BOSS_HOLLOW] = d;
     }
 

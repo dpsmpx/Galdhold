@@ -694,7 +694,7 @@ u32 floraModelCount() { return baseIndex(FloraKind::Count); }
 f32 floraVoxelSize(FloraKind k) {
     // Факел — предмет, и воксель у него предметный: тот же, что у
     // значка и у факела в руке (render::MODEL_VOXEL).
-    if (k == FloraKind::Torch) return MODEL_VOXEL;
+    if (k == FloraKind::Torch || k == FloraKind::Station) return MODEL_VOXEL;
     return (world::floraIsTree(k) && k != FloraKind::Cactus) ? 0.25f : 0.125f;
 }
 
@@ -704,6 +704,9 @@ VoxelModel buildFloraModel(FloraKind k, u8 variant, u32 lod, u8 sizeClass) {
     // Поставленный факел — ровно модель предмета: что в сумке на
     // значке, то и на стене пещеры.
     if (k == FloraKind::Torch) return coarsen(items::itemModel(items::ITEM_TORCH), lod);
+    // Станок — тоже модель своего предмета.
+    if (k == FloraKind::Station)
+        return coarsen(items::itemModel(items::placedModelItem(world::stationBlockOf(variant))), lod);
     const f32 size = floraVoxelSize(k) * (f32)(1u << lod);
     const f32 scale = world::floraIsTree(k)
         ? world::FLORA_SIZE_SCALE[sizeClass < world::FLORA_SIZES ? sizeClass : 1] : 1.f;
@@ -731,6 +734,7 @@ VoxelModel buildFloraModel(FloraKind k, u8 variant, u32 lod, u8 sizeClass) {
         case FloraKind::Stump:     return stump(r, variant, vs);
         case FloraKind::Mushroom:  return mushroom(r, variant, vs);
         case FloraKind::Torch:     break;   // выше: модель предмета
+        case FloraKind::Station:   break;
         case FloraKind::Count:     break;
     }
     return {};

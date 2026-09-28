@@ -9,6 +9,8 @@
 #include "../combat/components.h"
 #include "../progression/skill_tree.h"
 #include "recipe.h"
+
+namespace world { class ChunkManager; }
 #include <vector>
 
 namespace crafting {
@@ -122,5 +124,14 @@ CraftStatus repair(const CraftContext& ctx, i32 slot);
 StationType detectNearbyStation(ecs::Registry& reg,
                                 const glm::vec3& pos,
                                 f32 radius);
+
+/// То же — и среди поставленных станков мира (блоки WORKBENCH, ANVIL,
+/// ALCHEMY_TABLE): свой верстак работает так же, как деревенский.
+/// Берётся ближайший из тех и других.
+StationType detectNearbyStation(ecs::Registry& reg, world::ChunkManager& world,
+                                const glm::vec3& pos, f32 radius);
+
+/// Какой станок этот блок (None — не станок).
+StationType stationOfBlock(u16 blockId);
 
 } // namespace crafting

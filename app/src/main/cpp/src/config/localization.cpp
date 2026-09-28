@@ -61,6 +61,7 @@ static const char* EN[STR_KEY_COUNT] = {
     /* Menu_Presentation */ "Presentation",
     /* Present_Loading */   "Building the scene...",
     /* Present_Next */      "NEXT",
+    /* Present_Stages */    "STAGES",
 
     /* World_Title */       "WORLDS",
     /* World_New */         "NEW WORLD",
@@ -94,6 +95,8 @@ static const char* EN[STR_KEY_COUNT] = {
     /* Inv_Hotbar */        "HOTBAR",
     /* Inv_Hint_Tap */      "Tap to use",
     /* Inv_Hint_LongTap */  "Long tap to drop",
+    /* Inv_Wear */          "Wear",
+    /* Inv_TakeOff */       "Take off",
 
     /* Craft_Title */       "CRAFTING",
     /* Craft_Workbench */   "Workbench",
@@ -203,6 +206,11 @@ static const char* EN[STR_KEY_COUNT] = {
     /* Iso_ErrGeneration */ "World did not finish generating",
     /* Iso_ErrTarget */     "Render target error",
     /* Iso_ErrSave */       "Could not save the file",
+    /* GenL_Title */        "WORLD GENERATION LAYERS",
+    /* GenL_Open */         "World generation layers",
+    /* GenL_Around */       "Around me",
+    /* GenL_Scale */        "Blocks per pixel",
+    /* GenL_Busy */         "Computing",
 
     /* Notif_LevelUp */     "LEVEL UP!",
     /* Notif_Crafted */     "Crafted!",
@@ -233,6 +241,8 @@ static const char* EN[STR_KEY_COUNT] = {
 
     /* Notif_WorldCreated */  "World created",
     /* Notif_WorldDeleted */  "World deleted",
+    /* World_SlotsFull */     "All slots are taken: the new world will replace the autosave slot (P3 S3).",
+    /* World_Replace */       "REPLACE",
     /* Notif_Exported */      "World exported",
     /* Notif_ExportFailed */  "Export failed",
     /* Notif_Imported */      "World imported",
@@ -292,6 +302,7 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Menu_Presentation */ "Презентация",
     /* Present_Loading */   "Строим сцену...",
     /* Present_Next */      "ДАЛЕЕ",
+    /* Present_Stages */    "ЭТАПЫ",
 
     /* World_Title */       "МИРЫ",
     /* World_New */         "НОВЫЙ МИР",
@@ -325,6 +336,8 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Inv_Hotbar */        "ХОТБАР",
     /* Inv_Hint_Tap */      "Тап — использовать",
     /* Inv_Hint_LongTap */  "Долгий тап — выбросить",
+    /* Inv_Wear */          "Надеть",
+    /* Inv_TakeOff */       "Снять",
 
     /* Craft_Title */       "КРАФТ",
     /* Craft_Workbench */   "Верстак",
@@ -434,6 +447,11 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Iso_ErrGeneration */ "Мир не догенерировался",
     /* Iso_ErrTarget */     "Ошибка цели рендера",
     /* Iso_ErrSave */       "Не удалось сохранить файл",
+    /* GenL_Title */        "СЛОИ ГЕНЕРАЦИИ МИРА",
+    /* GenL_Open */         "Слои генерации мира",
+    /* GenL_Around */       "Вокруг меня",
+    /* GenL_Scale */        "Блоков на пиксель",
+    /* GenL_Busy */         "Считается",
 
     /* Notif_LevelUp */     "НОВЫЙ УРОВЕНЬ!",
     /* Notif_Crafted */     "Создано!",
@@ -464,6 +482,8 @@ static const char* RU[STR_KEY_COUNT] = {
 
     /* Notif_WorldCreated */  "Мир создан",
     /* Notif_WorldDeleted */  "Мир удалён",
+    /* World_SlotsFull */     "Свободных слотов нет: новый мир займёт слот автосохранения (П3 С3).",
+    /* World_Replace */       "ЗАМЕНИТЬ",
     /* Notif_Exported */      "Мир выгружен",
     /* Notif_ExportFailed */  "Выгрузить не вышло",
     /* Notif_Imported */      "Мир загружен",

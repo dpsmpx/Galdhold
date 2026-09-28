@@ -22,7 +22,42 @@ enum class ItemCategory : u8 {
     Key,             // открывает что-то
     Currency,        // золото и подобное
     Throwable,       // бросается перед собой: батут, сюрикен
+    Armor,           // надевается в ячейку экипировки: броня, кольцо, амулет
     Count
+};
+
+/// Куда надевается предмет категории Armor. Ячейки — в сумке
+/// (items::equipSlotIndex): четыре брони и два украшения.
+enum class EquipSlot : u8 {
+    None = 0,
+    Head,
+    Chest,
+    Legs,
+    Feet,
+    Ring,
+    Amulet,
+};
+
+/// Что даёт надетое. Складывается по всем ячейкам экипировки и
+/// прибавляется к производным характеристикам (progression) поверх
+/// атрибутов и Древа; сломанное не даёт ничего.
+///
+/// Защита — доля снимаемого урона, как damageResistPhysical у
+/// производных: 0.06 — шесть процентов. Потолки у суммы те же, что у
+/// Древа, — броня не делает неуязвимым.
+struct EquipBonus {
+    f32 physical  = 0.f;   ///< защита от оружия, когтей, падения камней
+    f32 magic     = 0.f;   ///< защита от огня, холода, молнии, чар
+    f32 crit      = 0.f;   ///< прибавка к шансу крита
+    f32 dodge     = 0.f;   ///< прибавка к шансу уворота
+    f32 maxHealth = 0.f;   ///< прибавка к запасу здоровья
+    f32 manaRegen = 0.f;   ///< маны в секунду сверх обычного
+
+    EquipBonus& operator+=(const EquipBonus& o) {
+        physical += o.physical; magic += o.magic; crit += o.crit;
+        dodge += o.dodge; maxHealth += o.maxHealth; manaRegen += o.manaRegen;
+        return *this;
+    }
 };
 
 /// Редкость. Определяет цвет иконки в UI и вес в дропе.
@@ -112,6 +147,10 @@ struct ItemDef {
     /// починят (crafting::repairRuleFor), но работать им нельзя.
     u16 maxDurability = 0;
 
+    /// Экипировка (категория Armor): куда надевается и что даёт.
+    EquipSlot  equipSlot = EquipSlot::None;
+    EquipBonus equip{};
+
     /// Требования для крафта
     u16 requiredCraftLevel = 0;
 
@@ -161,6 +200,12 @@ enum ItemId : u16 {
     ITEM_FLINT        = 21,
     /// Тёсаная доска — ставящийся блок, стены деревенских домов.
     ITEM_PLANK        = 22,
+    /// Станки ремесла — ставящиеся блоки (world::WORKBENCH и др.):
+    /// свой верстак, кузница и алхимия там, где игрок живёт, а не
+    /// только в деревне.
+    ITEM_WORKBENCH    = 23,
+    ITEM_ANVIL        = 24,
+    ITEM_ALCHEMY_TABLE= 25,
 
     // --- Инструменты ---
     //
@@ -178,6 +223,22 @@ enum ItemId : u16 {
     // --- Метательное ---
     ITEM_TRAMPOLINE   = 150,
     ITEM_SHURIKEN     = 151,
+
+    // --- Экипировка ---
+    //
+    // Кожа шьётся на верстаке и держит удар зверя; железо куют у
+    // наковальни — вдвое крепче и тяжелее по цене. Украшения не
+    // изнашиваются: кольцо не тупится о волка.
+    ITEM_LEATHER_CAP      = 170,
+    ITEM_LEATHER_TUNIC    = 171,
+    ITEM_LEATHER_PANTS    = 172,
+    ITEM_LEATHER_BOOTS    = 173,
+    ITEM_IRON_HELMET      = 174,
+    ITEM_IRON_CHESTPLATE  = 175,
+    ITEM_IRON_GREAVES     = 176,
+    ITEM_IRON_BOOTS       = 177,
+    ITEM_GOLD_RING        = 178,
+    ITEM_BONE_AMULET      = 179,
 
     // --- Руны заклинаний Древа ---
     ITEM_RUNE_ICE_NEEDLES = 160,
@@ -232,6 +293,7 @@ public:
     bool   isFood(u16 id)     const { return get(id).category == ItemCategory::Food; }
     bool   isMaterial(u16 id) const { return get(id).category == ItemCategory::Material; }
     bool   isTool(u16 id)     const { return get(id).toolKind != world::Tool::None; }
+    bool   isArmor(u16 id)    const { return get(id).category == ItemCategory::Armor; }
     /// Изнашивается ли предмет вообще.
     bool   wears(u16 id)      const { return get(id).maxDurability > 0; }
 

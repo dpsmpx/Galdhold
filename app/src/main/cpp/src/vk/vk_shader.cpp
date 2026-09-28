@@ -22,17 +22,6 @@ bool Shader::loadFromAsset(VkDevice dev, AAssetManager* mgr, const char* path) {
     return ok;
 }
 
-bool Shader::loadFromFile(VkDevice dev, const char* path) {
-    FILE* f = std::fopen(path, "rb");
-    if (!f) { LOGE("Shader file не найден: %s", path); return false; }
-    std::fseek(f, 0, SEEK_END);
-    long sz = std::ftell(f);
-    std::fseek(f, 0, SEEK_SET);
-    std::vector<u8> buf((usize)sz);
-    std::fread(buf.data(), 1, (usize)sz, f);
-    std::fclose(f);
-    return loadFromMemory(dev, buf.data(), buf.size());
-}
 
 bool Shader::loadFromMemory(VkDevice dev, const void* data, usize size) {
     if (size == 0 || (size % 4) != 0) {

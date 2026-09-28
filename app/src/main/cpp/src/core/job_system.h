@@ -66,7 +66,11 @@ public:
     /// обязан это спрашивать: после stop() очередь никто не разберёт,
     /// и ожидание стало бы вечным.
     bool running() const { return running_.load(std::memory_order_acquire); }
-    u32 currentWorkerId() const;   // UINT32_MAX для внешних потоков
+
+    /// Сколько раз воркер проснулся и не нашёл работы. Воркеры спят,
+    /// пока работы нет, — без опроса по таймеру; это число и
+    /// показывает, что опроса нет (проверка его и спрашивает).
+    u64 idleWakeups() const { return idleWakeups_.load(std::memory_order_relaxed); }
 
 public:
     struct Job {
@@ -85,13 +89,20 @@ public:
     bool popJob(Job& out, u32 workerId);
     bool trySteal(Job& out, u32 myWorkerId);
     void workerLoop(u32 workerId);
+    /// Положить задачу в очередь (свою — из воркера, общую — снаружи)
+    /// и разбудить спящего.
+    void enqueue(const Job& j);
 
     std::vector<std::unique_ptr<Worker>> workers_;
     std::mutex              globalMtx_;
     std::deque<Job>         globalQueue_;
     std::condition_variable wakeup_;
     std::atomic<bool>       running_{false};
-    std::atomic<u32>        activeJobs_{0};
+    /// Задач в очередях — общей и всех своих. Условие сна воркера:
+    /// ноль здесь и работа идёт. Пересчитывать очереди под общим
+    /// замком, захватывая замок каждого воркера, больше незачем.
+    std::atomic<u32>        queued_{0};
+    std::atomic<u64>        idleWakeups_{0};
     static thread_local u32 tlsWorkerId_;
     friend struct ParallelRange;
 };

@@ -10,6 +10,8 @@
 #include "../entity/rig.h"
 #include "../entity/mob_rigs.h"
 #include "../entity/locomotion.h"
+#include "../items/item_def.h"
+#include "../items/item_models.h"
 #include "../core/log.h"
 #include <cstring>
 #include <cmath>
@@ -21,7 +23,18 @@ void MobRenderer::buildModels() {
     if (built_) return;
     for (u16 id = 1; id < mobs::MOB_COUNT; ++id)
         set_.addRig(mobs::rigFor(id));
+    // Оружие в руке — модель самого предмета, та же, что у игрока.
+    weaponMesh_.assign(mobs::MOB_COUNT, CreatureModels::NONE);
+    for (u16 id = 1; id < mobs::MOB_COUNT; ++id) {
+        const u16 w = mobs::mobRegistry().get(id).weaponId;
+        const u16 item = w ? items::items().itemForWeapon(w) : items::ITEM_NONE;
+        if (item != items::ITEM_NONE) weaponMesh_[id] = set_.addModel(items::itemModel(item));
+    }
     built_ = true;
+}
+
+f32 MobRenderer::heldScale(f32 bodyHeight) {
+    return std::clamp(bodyHeight / 1.8f, 1.f, 2.2f);
 }
 
 bool MobRenderer::init(vk::Context& ctx, AAssetManager* mgr, VkDescriptorSetLayout descLayout) {
@@ -94,6 +107,11 @@ void MobRenderer::rebuild(ecs::Registry& reg, f32 timeSec) {
         // Вспышка при получении урона: четверть секунды к красному.
         const f32 flash = ai->damageFlash > 0.f ? ai->damageFlash / 0.25f : 0.f;
         placeCreature(set_, rig, pose, tf->position, yaw, flash, out);
+        if (const u32 wm = weaponMesh(tag->id); wm != CreatureModels::NONE) {
+            const u16 item = items::items().itemForWeapon(def.weaponId);
+            placeHeld(wm, items::itemModel(item), entity::resolveGrip(rig, pose, tf->position, yaw),
+                      flash, out, items::heldUpright(item), heldScale(def.bodyHeight));
+        }
     }
 }
 

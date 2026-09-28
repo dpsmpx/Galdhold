@@ -200,17 +200,10 @@ public:
 
     // ---- Настройка раскладки (ТЗ 5.2) ----
     /// Сдвиг кнопки относительно штатного места, в NDC.
-    /// Базовое положение кнопки. Задаётся при старте и заново после
-    /// смены размера окна: раскладка считается в точках экрана, а
-    /// хранится в NDC, и при повороте точки другие.
-    void      setButtonCenter(u32 id, glm::vec2 centerNdc);
-    /// Радиус в точках — тоже пересчитывается вместе с масштабом HUD.
-    void      setButtonRadius(u32 id, f32 radiusPx);
     void      setButtonOffset(u32 id, glm::vec2 offsetNdc);
     glm::vec2 buttonOffset(u32 id) const;
     /// Размер одной кнопки поверх общего масштаба, 0.6 .. 1.6.
     void      setButtonSize(u32 id, f32 size);
-    f32       buttonSize(u32 id) const;
     /// Общий масштаб всех кнопок.
     void setButtonScale(f32 s) { buttonScale_ = s < 0.5f ? 0.5f : (s > 2.f ? 2.f : s); }
     f32  buttonScale() const   { return buttonScale_; }

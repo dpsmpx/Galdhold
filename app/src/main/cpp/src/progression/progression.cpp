@@ -7,6 +7,7 @@
 #include "resource_regen.h"
 #include "../core/log.h"
 #include "../ecs/components.h"
+#include "../items/inventory.h"
 #include <algorithm>
 #include <cmath>
 
@@ -151,6 +152,17 @@ void tickProgression(ecs::Registry& reg, f32 dt) {
         auto* buffs = reg.get<AttributeBuffs>(e);
         if (buffs && buffs->tick(dt)) prog->derivedDirty = true;
 
+        // Надели, сняли или сломали броню — тоже. Сверяется отпечаток,
+        // а не событие: вещи в ячейки экипировки кладут и перенос
+        // пальцем, и «надеть», и загрузка сейва, и ловить каждый путь
+        // отдельно значило бы однажды один из них забыть.
+        const auto* inv = reg.get<items::Inventory>(e);
+        const u32 sig = inv ? inv->equipmentSignature() : 0u;
+        if (sig != prog->equipSig) {
+            prog->equipSig = sig;
+            prog->derivedDirty = true;
+        }
+
         // Пересчёт производных при изменении
         if (prog->derivedDirty) {
             auto* attr = reg.get<ecs::Attributes>(e);
@@ -160,6 +172,7 @@ void tickProgression(ecs::Registry& reg, f32 dt) {
             if (!attr) attr = &defaultAttr;
             if (!tree) tree = &defaultTree;
             prog->recalc(boosted(*attr, buffs), *tree);
+            if (inv) applyEquipment(prog->derived, inv->wornBonus());
         }
 
         const auto& d = prog->derived;
@@ -215,6 +228,15 @@ void tickProgression(ecs::Registry& reg, f32 dt) {
             }
         }
     }
+}
+
+void applyEquipment(DerivedStats& d, const items::EquipBonus& worn) {
+    d.damageResistPhysical = std::min(0.70f, d.damageResistPhysical + worn.physical);
+    d.damageResistMagic    = std::min(0.70f, d.damageResistMagic    + worn.magic);
+    d.dodgeChance          = std::min(0.60f, d.dodgeChance          + worn.dodge);
+    d.critChanceBonus += worn.crit;
+    d.maxHealth       += worn.maxHealth;
+    d.manaRegen       += worn.manaRegen;
 }
 
 const DerivedStats& derivedOf(ecs::Registry& reg, ecs::Entity e) {

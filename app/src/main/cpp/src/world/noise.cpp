@@ -157,13 +157,5 @@ f32 SimplexNoise::ridged3D(f32 x, f32 y, f32 z, u32 octaves,
     return norm > 0.0f ? sum / norm : 0.0f;
 }
 
-f32 SimplexNoise::warped3D(f32 x, f32 y, f32 z, f32 strength) const {
-    // Смещаем точку выборки тремя независимыми срезами того же шума —
-    // получаются «завихрения» на границах биомов.
-    const f32 wx = sample3D(x + 17.3f, y + 4.1f,  z + 91.7f);
-    const f32 wy = sample3D(x - 53.9f, y + 62.5f, z - 7.3f);
-    const f32 wz = sample3D(x + 8.6f,  y - 31.2f, z + 44.8f);
-    return sample3D(x + wx * strength, y + wy * strength, z + wz * strength);
-}
 
 } // namespace world

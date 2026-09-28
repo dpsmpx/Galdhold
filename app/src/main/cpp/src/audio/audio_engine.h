@@ -86,6 +86,16 @@ public:
     bool init(u32 sampleRate = 48000);
     void shutdown();
 
+    /// Приложение свёрнуто: закрыть поток — фоновой игре звучать
+    /// незачем, а открытый поток держит аудиотракт и батарею. Банк
+    /// звуков, голоса и музыка остаются: после resume() они доиграют с
+    /// того же места, и синтезировать всё заново (секунды при запуске)
+    /// не придётся.
+    void suspend();
+    /// Вернуться после suspend(). false — поток не открылся; update()
+    /// будет пробовать ещё раз в секунду, как после отключения.
+    bool resume();
+
     bool isRunning() const { return stream_ != nullptr; }
 
     void update(f32 dt, const AudioListener& listener);
@@ -96,9 +106,7 @@ public:
 
     void stop(VoiceHandle v, f32 fadeSec = 0.f);
     void setVoiceGain(VoiceHandle v, f32 gain);
-    void setVoicePosition(VoiceHandle v, const glm::vec3& pos);
     void setVoiceIsMusic(VoiceHandle v, bool isMusic);
-    bool isMusicVoice(VoiceHandle v) const;
 
     void setMasterVolume(f32 v) {
         masterVolume_.store(std::clamp(v, 0.f, 1.f));
@@ -147,6 +155,8 @@ private:
     /// Между init() и shutdown(): звук нужен, даже если поток сейчас
     /// потерян и переоткрыть его пока не вышло.
     bool wantStream_ = false;
+    /// Свёрнуто: поток закрыт намеренно (suspend), resume() его вернёт.
+    bool suspended_ = false;
     f32  reopenIn_ = 0.f;          ///< сек до следующей попытки
     std::atomic<bool> disconnected_{ false };
 

@@ -19,9 +19,11 @@
 #include "../items/inventory.h"
 #include "../crafting/crafting.h"
 #include "../combat/focus.h"
+#include "../config/localization.h"
 #include "../config/settings.h"
 #include "../input/touch.h"
 #include <android/asset_manager.h>
+#include <algorithm>
 #include <functional>
 #include <array>
 #include <string>
@@ -60,6 +62,9 @@ enum class Screen {
     /// Открывается из главного меню и закрывается в него; мир под
     /// экраном — мир ролика, а не игрока.
     Presentation,
+    /// Слои генерации мира: карта вокруг игрока по звеньям цепочки
+    /// (world/gen_layers.h) — то, что на хосте рисует tools/worldmap.
+    GenLayers,
 };
 
 /// Разделы меню паузы.
@@ -183,6 +188,7 @@ struct PresentationLayout {
     Rect barBottom{0.f, 0.f, 0.f, 0.f};
     Rect close{0.f, 0.f, 0.f, 0.f};      ///< выйти в главное меню
     Rect next{0.f, 0.f, 0.f, 0.f};       ///< следующий кадр
+    Rect stages{0.f, 0.f, 0.f, 0.f};     ///< открыть выбор этапа
     Rect chapter{0.f, 0.f, 0.f, 0.f};    ///< «3 / 12»
     Rect progress{0.f, 0.f, 0.f, 0.f};   ///< ход ролика
     /// Где рассказ: нижний край — над нижней полосой, высота — сколько
@@ -190,6 +196,14 @@ struct PresentationLayout {
     Rect text{0.f, 0.f, 0.f, 0.f};
     /// Середина экрана — для заголовка в начале и в конце ролика.
     Rect headline{0.f, 0.f, 0.f, 0.f};
+
+    /// Выбор этапа: панель посередине и сетка кнопок, по кнопке на
+    /// кадр ролика. Сетка — не ряд: двенадцать подписанных кнопок в
+    /// строку на телефоне не помещаются.
+    static constexpr u32 MAX_STAGES = 24;
+    Rect stagePanel{0.f, 0.f, 0.f, 0.f};
+    std::array<Rect, MAX_STAGES> stageCells{};
+    u32 stageCount = 0;
 };
 
 /// Что показывает экран презентации. Заполняет движок из ролика
@@ -211,6 +225,9 @@ struct PresentationView {
     static constexpr u32 MAX_MARKS = 24;
     std::array<f32, MAX_MARKS> marks{};
     u32   markCount = 0;
+    /// Короткие имена этапов (по кадру; по-английски) — на кнопках
+    /// выбора этапа. Их столько же, сколько отметок.
+    std::array<const char*, MAX_MARKS> tags{};
 };
 
 /// Раскладка экрана настроек.
@@ -556,6 +573,28 @@ public:
     Rect inventoryCraftButton() const {
         return layout_.titleAction(MODE_BUTTON_W_DP);
     }
+    /// «Сортировать» — левее ремесла, в той же строке заголовка, и не
+    /// на заголовке: ширина — сколько осталось между ними, не больше
+    /// SORT_BUTTON_W_DP. Не осталось и цели касания — ширина ноль, и
+    /// кнопки нет (на 640x360 при плотном экране строка занята
+    /// заголовком и ремеслом целиком; сумку там разбирают руками).
+    Rect inventorySortButton() const {
+        const Rect c = inventoryCraftButton();
+        const Rect t = layout_.menuTitle();
+        const f32 gap = layout_.dp(theme::SPACE_M_DP);
+        const char* ttl = config::L().get(config::StrKey::Inv_Title);
+        const f32 titleEnd = t.x + ui_.textWidth(ttl, ui_.fitScale(ttl, t.w, theme::TEXT_TITLE));
+        const f32 room = c.x - gap - (titleEnd + gap);
+        // Не уже цели касания и не уже подписи, читаемой мелкой
+        // ступенью: «Сортировать» в квадрате 48 dp сжалась бы в точки.
+        const char* lbl = config::L().get(config::StrKey::Inv_Sort);
+        const f32 need = std::max(layout_.dp(theme::TOUCH_MIN_DP),
+                                  ui_.textWidth(lbl, theme::TEXT_LABEL) +
+                                      layout_.dp(theme::SPACE_S_DP) * 2.f);
+        f32 w = std::max(need, std::min(room, layout_.dp(SORT_BUTTON_W_DP)));
+        if (w > room) w = 0.f;
+        return { c.x - gap - w, c.y, w, c.h };
+    }
     /// «Новый мир» в строке заголовка экрана миров.
     Rect worldsNewButton() const {
         return layout_.titleAction(MODE_BUTTON_W_DP);
@@ -742,6 +781,7 @@ public:
             case Screen::Worlds:
             case Screen::NewWorld:
             case Screen::IsoSnapshot:
+            case Screen::GenLayers:
             case Screen::MainMenu:
             case Screen::Presentation:
                 return false;
@@ -799,14 +839,57 @@ public:
     /// только ссылается на неё, пока она показана.
     void setPreviewImage(VkImageView view, VkSampler sampler);
 
+    // ---- Слои генерации мира ----
+    //
+    // Экран выбирает слой и масштаб; карту считает игра в фоне
+    // (main.cpp, tickGenLayers) и кладёт в гнездо ImageSlot::GenLayers.
+    // Экран сам ничего не считает: у него нет генератора, и держать
+    // второй такой же ради отладочного вида было бы дорого.
+    /// Блоков на пиксель — ступенями: 256 пикселей по стороне дают
+    /// от 512 до 4096 блоков.
+    static constexpr i32 GEN_SCALES[] = { 2, 4, 8, 16 };
+    static constexpr u32 GEN_SCALE_COUNT = 4;
+    struct GenLayerView {
+        // ---- выбор игрока ----
+        u32 layer    = 0;     ///< world::GenLayer
+        u32 scaleIdx = 1;     ///< GEN_SCALES
+        /// Растёт на каждое «вокруг меня»: игра пересчитывает карту с
+        /// центром там, где игрок стоит сейчас.
+        u32 recenter = 0;
+        // ---- от игры ----
+        bool busy = false;    ///< карта считается
+        f32  progress = 0.f;  ///< 0..1
+        bool ready = false;   ///< картинка лежит в гнезде
+        i32  cx = 0, cz = 0;  ///< центр посчитанной карты, блоки
+        i32  px = 0;          ///< её сторона, пиксели
+        i32  scale = 1;       ///< блоков на пиксель
+        f32  playerX = 0.f, playerZ = 0.f;   ///< где игрок сейчас
+    };
+    GenLayerView genView;
+    void setGenLayerImage(VkImageView view, VkSampler sampler);
+
+    /// Раскладка экрана — та же, по которой он рисует (проверкам).
+    struct GenLayersLayout {
+        Rect map;                                   ///< квадрат карты
+        Rect prev, name, next;                      ///< ряд выбора слоя
+        Rect info;                                  ///< строка: масштаб, охват
+        std::array<Rect, GEN_SCALE_COUNT> scales;   ///< блоков на пиксель
+        Rect around;                                ///< «вокруг меня»
+    };
+    GenLayersLayout genLayersLayout() const;
+
     // ---- Презентация ----
     //
     // Ролик ведёт движок: он видит, что открыт экран презентации, и
     // строит её мир; экран закрыт — мир ролика уходит. Интерфейсу
     // остаётся показать, что ему дали, и сказать про «Далее».
     PresentationView presentation;
+    /// Открыт выбор этапа (сетка поверх ролика).
+    bool presentationPicker = false;
     /// «Далее»: следующий кадр ролика.
     std::function<void()> onPresentationNext;
+    /// Выбран этап: перейти к кадру с этим номером.
+    std::function<void(u32 shot)> onPresentationGoto;
 
     // ---- Редактор раскладки кнопок (ТЗ 5.2) ----
     //
@@ -944,6 +1027,12 @@ public:
                 // С корня «назад» уходит из игры — как у любого
                 // приложения, но с вопросом: палец промахивается.
                 askQuit();
+                break;
+            case Screen::Presentation:
+                // Открытый выбор этапа закрывается первым — ролик
+                // остаётся на экране.
+                if (presentationPicker) presentationPicker = false;
+                else closeToPrevious();
                 break;
             case Screen::Dialogue:
                 // Диалог закрывается своим обработчиком, чтобы NPC
@@ -1099,6 +1188,7 @@ private:
     void drawPresentation();
     void drawNewWorldScreen();
     void drawIsoSnapshotScreen();
+    void drawGenLayersScreen();
     /// Экранная клавиатура. Область — то, что от экрана осталось.
     void drawKeyboard(Rect area);
     void drawCraftingScreen(player::Player& player);
@@ -1176,6 +1266,7 @@ private:
     /// Скролл
     /// Ширина кнопки режима в строке заголовка экрана сохранений.
     static constexpr f32 MODE_BUTTON_W_DP = 160.f;
+    static constexpr f32 SORT_BUTTON_W_DP = 96.f;
 
     /// Пауза прокручивается целиком: на узком экране группы встают
     /// стопкой и в высоту не помещаются.

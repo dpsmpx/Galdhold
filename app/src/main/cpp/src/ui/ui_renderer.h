@@ -26,8 +26,9 @@ namespace ui {
 enum class ImageSlot : u8 {
     IsoPreview = 0,   ///< предпросмотр изометрического снимка
     WorldPreviews,    ///< атлас превью миров (см. ui/preview_atlas.h)
+    GenLayers,        ///< карта слоя генерации (экран «Слои мира»)
 };
-constexpr u32 IMAGE_SLOTS = 2;
+constexpr u32 IMAGE_SLOTS = 3;
 
 /// Формат UI-вершины: pos(NDC) + uv + цвет
 struct UiVertex {

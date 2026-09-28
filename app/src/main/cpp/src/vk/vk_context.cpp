@@ -658,6 +658,55 @@ void Context::onResize(ANativeWindow* /*window*/) {
          swapExtent_.width, swapExtent_.height);
 }
 
+void Context::releaseSurface() {
+    if (!device_) return;
+    // Кадры, ушедшие в GPU, ещё пишут в картинки цепочки и ждут показа.
+    vkDeviceWaitIdle(device_);
+    destroySwapchainSync();
+    destroySwapchain();
+    if (surface_) vkDestroySurfaceKHR(instance_, surface_, nullptr);
+    surface_ = VK_NULL_HANDLE;
+    needsResize_ = false;
+    frameStarted_ = false;
+    LOGI("Vulkan: окно ушло — поверхность отпущена, устройство остаётся");
+}
+
+bool Context::recreateSurface(ANativeWindow* window) {
+    if (!device_ || !instance_ || !window) return false;
+    if (surface_) releaseSurface();
+    if (!createSurface(window)) return false;
+
+    // Очередь выбиралась под прежнюю поверхность. Новая почти всегда
+    // такая же, но спросить стоит один вызов, а ошибиться — показ в
+    // никуда.
+    VkBool32 present = VK_FALSE;
+    vkGetPhysicalDeviceSurfaceSupportKHR(physical_, gfxFamily_, surface_, &present);
+    if (!present) {
+        LOGW("Vulkan: очередь не показывает в новую поверхность");
+        return false;
+    }
+
+    // Проходы и конвейеры собраны под формат прежней цепочки: сменился
+    // он — годятся они только после полной пересборки.
+    const VkFormat before = swapFormat_;
+    if (!createSwapchain()) return false;
+    if (swapFormat_ != before) {
+        LOGW("Vulkan: формат цепочки сменился (%d -> %d)", (int)before, (int)swapFormat_);
+        return false;
+    }
+    if (!createSwapchainSync())   return false;
+    if (!createImageViews())      return false;
+    if (!createDepthResources())  return false;
+    if (!createFramebuffers())    return false;
+    // Картинка сцены — доля от размера экрана, а он мог смениться,
+    // пока приложение было свёрнуто (поворот).
+    if (sceneWanted_ && !rebuildScene()) LOGE("Vulkan: картинка сцены после возвращения окна");
+    ++surfaceReturns_;
+    LOGI("Vulkan: окно вернулось (%llu-й раз) — %ux%u на прежнем устройстве",
+         (unsigned long long)surfaceReturns_, swapExtent_.width, swapExtent_.height);
+    return true;
+}
+
 bool Context::beginFrame() {
     // Показ предыдущего кадра сообщил, что swapchain устарел. Раньше
     // этот ответ игнорировался: кадры продолжали уходить в устаревшую

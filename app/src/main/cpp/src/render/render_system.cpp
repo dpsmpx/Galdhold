@@ -308,6 +308,7 @@ void RenderSystem::render(vk::Context& ctx) {
     gfx_.shadowCascades = 0;
     gfx_.shadowChunks = 0;
     gfx_.shadowFlora = 0;
+    gfx_.shadowModels = 0;
     if (shadowSetup_.count) renderShadows(ctx, ds);
 
     // Порядок кадра: сперва ВСЁ непрозрачное, потом небо, потом
@@ -546,6 +547,9 @@ bool RenderSystem::configureShadows(vk::Context& ctx, config::ShadowQuality q) {
                                                          descriptors_.layout(), f)) ||
             !shadowFloraPipe_.create(dev_, shaders_,
                                      shadowFloraDesc(shadowMap_.renderPass(),
+                                                     descriptors_.layout(), f)) ||
+            !shadowModelPipe_.create(dev_, shaders_,
+                                     shadowModelDesc(shadowMap_.renderPass(),
                                                      descriptors_.layout(), f))) {
             LOGE("Графика: конвейеры теней не собрались — тени выключены");
             shadowMap_.destroy();
@@ -581,16 +585,34 @@ void RenderSystem::renderShadows(vk::Context& ctx, VkDescriptorSet ds) {
         if (shadowFloraPipe_.valid())
             floraRenderer_.renderShadow(cmd, shadowFloraPipe_.handle(),
                                         shadowFloraPipe_.layout(), ds, i);
+        // Существа и предметы — теми же экземплярами, что и в проходе
+        // сцены: мобы, жители (с игроком) и вещи на земле. Снаряды
+        // малы и быстры — тень им не нужна. Отбора по каскаду нет:
+        // сущностей в кадре десятки, а не тысячи, как растений, и
+        // лишняя пара вызовов дешевле отдельной сборки.
+        if (shadowModelPipe_.valid()) {
+            const VkPipeline mp = shadowModelPipe_.handle();
+            const VkPipelineLayout ml = shadowModelPipe_.layout();
+            mobRenderer_.modelRenderer().renderShadow(cmd, mp, ml, ds, i);
+            npcRenderer_.modelRenderer().renderShadow(cmd, mp, ml, ds, i);
+            itemRenderer_.modelRenderer().renderShadow(cmd, mp, ml, ds, i);
+        }
         shadowMap_.end(cmd);
     }
     gfx_.shadowCascades = shadowSetup_.count;
     gfx_.shadowFlora = floraRenderer_.shadowInstanceCount();
+    gfx_.shadowModels = shadowModelPipe_.valid()
+        ? mobRenderer_.modelRenderer().instanceCount() +
+          npcRenderer_.modelRenderer().instanceCount() +
+          itemRenderer_.modelRenderer().instanceCount()
+        : 0;
 }
 
 void RenderSystem::shutdown() {
     composite_.destroy();
     shadowTerrainPipe_.destroy();
     shadowFloraPipe_.destroy();
+    shadowModelPipe_.destroy();
     shadowMap_.destroy();
     floraRenderer_.destroy();
     itemRenderer_.destroy();

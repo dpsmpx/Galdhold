@@ -29,7 +29,8 @@ const Shot SHOTS[] = {
       0.30f, 0.32f,  0.25f, 0.25f,  0.f, 0.f,  0.f, 0.f,
       "An open voxel world",
       "Mountains, valleys, forests and villages grow from a single seed: "
-      "the same seed always gives the same world." },
+      "the same seed always gives the same world.",
+      "World" },
 
     // С юга, над рекой: слияние двух русел и деревня на террасах.
     { Beat::Rivers, 8.5f,
@@ -38,7 +39,8 @@ const Shot SHOTS[] = {
       0.33f, 0.35f,  0.3f, 0.3f,  0.f, 0.f,  0.f, 0.f,
       "Rivers with a history",
       "One drainage network carves the valleys: tributaries meet, "
-      "lakes fill the hollows and wet banks turn green." },
+      "lakes fill the hollows and wet banks turn green.",
+      "Rivers" },
 
     // Вдоль площади с колодцем: жители гуляют, стражник обходит,
     // староста и торговец ждут на своих местах.
@@ -48,7 +50,8 @@ const Shot SHOTS[] = {
       0.36f, 0.38f,  0.3f, 0.3f,  0.f, 0.f,  0.f, 0.f,
       "Villages that live their own life",
       "Four ways of village life and seven roles: the elder gives quests, "
-      "the trader sells, the guard protects. No two villagers look alike." },
+      "the trader sells, the guard protects. No two villagers look alike.",
+      "Village" },
 
     // Низко, на уровне травы: сосняк к северу от луга.
     { Beat::Flora, 8.5f,
@@ -57,7 +60,8 @@ const Shot SHOTS[] = {
       0.39f, 0.41f,  0.3f, 0.3f,  0.f, 0.f,  0.f, 0.f,
       "Plants smaller than a block",
       "Trees, bushes, grass and flowers are built from voxels four to "
-      "eight times smaller than a block and grow in groves and meadows." },
+      "eight times smaller than a block and grow in groves and meadows.",
+      "Plants" },
 
     // Из-за плеча героя: руда перед ним, рамка набивает удары.
     { Beat::Mining, 9.5f,
@@ -66,7 +70,8 @@ const Shot SHOTS[] = {
       0.42f, 0.43f,  0.3f, 0.3f,  0.f, 0.f,  0.f, 0.f,
       "Mining takes time",
       "Fists take only loose ground; stone, ore and wood need a pickaxe "
-      "or an axe of the right tier. Tools wear out and are repaired." },
+      "or an axe of the right tier. Tools wear out and are repaired.",
+      "Mining" },
 
     // Навстречу герою: материалы на земле перед камерой сходятся в
     // кирку, и она летит ему в руку.
@@ -76,7 +81,8 @@ const Shot SHOTS[] = {
       0.44f, 0.45f,  0.3f, 0.3f,  0.f, 0.f,  0.f, 0.f,
       "Craft from what you gather",
       "No starting kit: sticks fall from leaves, flint from gravel - and "
-      "here is the first pickaxe. 37 recipes, in the field and at stations." },
+      "here is the first pickaxe. 50 recipes, in the field and at stations.",
+      "Crafting" },
 
     // Вдоль стола: камера едет над столешницей мимо стопок.
     { Beat::Items, 9.f,
@@ -85,7 +91,8 @@ const Shot SHOTS[] = {
       0.46f, 0.47f,  0.3f, 0.3f,  0.f, 0.f,  0.f, 0.f,
       "Every item is a model",
       "Tools, weapons, potions and food are made of small voxels. Loot "
-      "hovers, sparkles with its rarity color and flies to the player." },
+      "hovers, sparkles with its rarity color and flies to the player.",
+      "Items" },
 
     // С края луга: стадо пасётся, волк и кабан ходят поодаль.
     { Beat::Creatures, 10.f,
@@ -94,7 +101,8 @@ const Shot SHOTS[] = {
       0.48f, 0.50f,  0.3f, 0.3f,  0.f, 0.f,  0.f, 0.f,
       "A living world",
       "Twelve kinds of creatures: peaceful herds, predators and bosses. "
-      "They walk with the same physics as the player." },
+      "They walk with the same physics as the player.",
+      "Creatures" },
 
     // Сбоку от поединка: замахи обоих видны в профиль.
     { Beat::Combat, 10.f,
@@ -103,7 +111,8 @@ const Shot SHOTS[] = {
       0.52f, 0.54f,  0.3f, 0.3f,  0.f, 0.f,  0.f, 0.f,
       "Combat you can read",
       "Every blow starts with a wind-up. Block it, parry at the last "
-      "moment or dash aside; Resonance grows with every hit." },
+      "moment or dash aside; Resonance grows with every hit.",
+      "Combat" },
 
     // Спиной к низкому солнцу: радуга встаёт напротив него, когда
     // дождь кончается и небо расчищается.
@@ -113,7 +122,8 @@ const Shot SHOTS[] = {
       0.69f, 0.71f,  0.95f, 0.35f,  0.85f, 0.f,  0.f, 1.f,
       "Weather made of cyclones",
       "Clouds with thickness and shadow, rain, snow and storms come and "
-      "go - and a rainbow when the sky clears." },
+      "go - and a rainbow when the sky clears.",
+      "Weather" },
 
     // Ночь у колодца: факелы загораются по одному, у героя — свой.
     { Beat::Night, 10.f,
@@ -122,7 +132,8 @@ const Shot SHOTS[] = {
       0.90f, 0.92f,  0.15f, 0.15f,  0.f, 0.f,  0.f, 0.f,
       "Night is dark, fire is warm",
       "Real light: torches, lanterns and a flame in your hand. The day "
-      "turns into night, and the night brings danger." },
+      "turns into night, and the night brings danger.",
+      "Night" },
 
     // Рассвет: камера поднимается над деревней и уходит в небо.
     { Beat::Finale, 9.5f,
@@ -131,7 +142,8 @@ const Shot SHOTS[] = {
       0.26f, 0.29f,  0.3f, 0.3f,  0.f, 0.f,  0.f, 0.f,
       "Your story begins here",
       "Open world, crafting, combat, villages and quests. "
-      "Build, explore, survive." },
+      "Build, explore, survive.",
+      "Finale" },
 };
 constexpr u32 SHOT_COUNT = (u32)(sizeof(SHOTS) / sizeof(SHOTS[0]));
 static_assert(SHOT_COUNT == (u32)Beat::Count, "по кадру на каждую тему, по порядку");

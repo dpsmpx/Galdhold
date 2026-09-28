@@ -26,6 +26,7 @@
 #include "../items/tools.h"
 #include "../trade/trade.h"
 #include "../world/enchant_altar.h"
+#include "../world/gen_layers.h"
 #include "../world/world_spec.h"
 #include "../config/settings.h"
 #include "../config/localization.h"
@@ -337,6 +338,9 @@ void UiSystem::buildFrame(player::Player& player,
         case Screen::IsoSnapshot:
             drawIsoSnapshotScreen();
             break;
+        case Screen::GenLayers:
+            drawGenLayersScreen();
+            break;
         case Screen::MainMenu:
             drawMainMenu();
             break;
@@ -565,7 +569,13 @@ void UiSystem::drawHud(player::Player& player,
 
     // Строка задания — только на чистом HUD: под меню её место
     // отдано самому меню, а цель задания там и так открыта в журнале.
-    if (!layout_.hudCompact()) drawQuestTracker(player);
+    //
+    // На низком экране строка стоит наверху, в полосе цели и плашки
+    // подгрузки (HudLayout::questOnTop), и уступает её обеим: в драке
+    // нужна полоса цели, при подгрузке — плашка.
+    const bool bandBusy = layout_.questOnTop() &&
+                          (loading() || ((target.dead || target.fill > 0.f) && target.alpha > 0.f));
+    if (!layout_.hudCompact() && !bandBusy) drawQuestTracker(player);
     // Подсказка «Использовать: наковальня» — тоже только на чистом HUD.
     // Под открытым ремеслом она звала открыть то, что уже открыто, и
     // просвечивала сквозь полупрозрачные строки недоступных рецептов.
@@ -915,6 +925,9 @@ void UiSystem::drawHudResources(player::Player& player) {
     };
 
     const bool compact = layout_.hudCompact();
+    // Подписи — только у полных полос: под меню и на низком экране
+    // полосы тонкие (HudLayout::barsThin).
+    const bool thin = layout_.barsThin();
 
     for (u32 i = 0; i < 3; ++i) {
         const Rect r = layout_.resourceBar(i);
@@ -936,7 +949,7 @@ void UiSystem::drawHudResources(player::Player& player) {
         // нанимался.
         // Ступень — самая крупная, что встаёт в высоту полосы с
         // пикселем воздуха сверху и снизу.
-        if (!compact) {
+        if (!thin) {
             const char* bl = T(bars[i].label);
             const f32 bs = ui_.fitScale(bl, r.w, theme::TEXT_LABEL,
                                         r.h - layout_.dp(2.f));
@@ -1499,10 +1512,38 @@ void UiSystem::drawInventory(player::Player& player) {
                  ls, pressed ? theme::Ink : theme::TextPrimary);
     }
 
+    // Сортировка сумки: по виду, редкости и номеру, одинаковое — в
+    // стопки (Inventory::sortMain). Написана была давно, строка
+    // «Сортировать» лежала в словаре — а кнопки не было, и звать её
+    // было нечем. Пояс и экипировку не трогает: их раскладывает сам
+    // игрок.
+    const Rect sort = inventorySortButton();
+    if (sort.w > 0.f) {
+        const int idx = ui_.pushInteractiveRect(sort, [this, inv]() {
+            drag.clear();
+            selectedInvSlot = -1;
+            inv->sortMain();
+            audio::events().uiClick();
+        });
+        const bool pressed = ui_.isInteractivePressed(idx);
+        ui_.rect(sort.x, sort.y, sort.w, sort.h,
+                 pressed ? theme::Accent : theme::PanelRaised);
+        ui_.rectOutline(sort.x, sort.y, sort.w, sort.h,
+                        layout_.dp(theme::STROKE_DP),
+                        pressed ? theme::AccentPressed : theme::Stroke);
+        const char* lbl = T(StrKey::Inv_Sort);
+        const f32 ls = ui_.fitScale(lbl, sort.w - layout_.dp(theme::SPACE_S_DP) * 2.f,
+                                    theme::TEXT_BODY);
+        const f32 lw = ui_.textWidth(lbl, ls);
+        ui_.text(lbl, sort.x + (sort.w - lw) * 0.5f,
+                 sort.y + (sort.h - ui_.textHeight(ls)) * 0.5f,
+                 ls, pressed ? theme::Ink : theme::TextPrimary);
+    }
+
     if (auto* wal = player.wallet()) {
         char gold[32];
         wal->format(gold, sizeof(gold));
-        // Золото — левее кнопки ремесла, в той же строке, но не
+        // Золото — левее кнопки сортировки, в той же строке, но не
         // поверх заголовка: на узком экране между ними остаётся
         // немного, и золото ужимается до этого места, а совсем не
         // влезшее не рисуется — оно видно и на HUD.
@@ -1510,11 +1551,11 @@ void UiSystem::drawInventory(player::Player& player) {
         const f32 gap = layout_.dp(theme::SPACE_M_DP);
         const char* ttl = T(StrKey::Inv_Title);
         const f32 titleEnd = mt.x + ui_.textWidth(ttl, ui_.fitScale(ttl, mt.w, theme::TEXT_TITLE));
-        const f32 room = craft.x - gap - (titleEnd + gap);
+        const f32 room = sort.x - gap - (titleEnd + gap);
         const f32 gs = ui_.fitScale(gold, room, theme::TEXT_BODY);
         const f32 tw = ui_.textWidth(gold, gs);
         if (tw <= room)
-            ui_.text(gold, craft.x - gap - tw,
+            ui_.text(gold, sort.x - gap - tw,
                      title.y + (title.h - ui_.textHeight(gs)) * 0.5f,
                      gs, theme::Accent);
     }
@@ -1884,22 +1925,31 @@ void UiSystem::drawItemDetails(player::Player& player) {
         ui_.itemIcon(st.itemId, d.x + d.w - pad - big, d.y + pad, big, COL_WHITE);
     }
 
+    // Две колонки над рядом кнопок. Слева — что это: имя, редкость и
+    // число; справа — в каком оно виде и что даёт: прочность, защита,
+    // чары. Столбцом в одну колонку пять строк не помещались в панель
+    // над кнопками, и нижние — как раз защита и прочность — уходили
+    // под них.
+    const f32 capH = ui_.textHeight(theme::TEXT_CAPTION);
+    const f32 rowGap = layout_.dp(theme::SPACE_M_DP);
+
     // Название цветом редкости — и рядом словом, потому что одним
     // цветом ценность передавать нельзя.
     if (def.name) {
         ui_.text(items::items().name(st.itemId), d.x + pad, y, theme::TEXT_BODY,
                  items::rarityColor(def.rarity));
-        y += layout_.dp(theme::SPACE_L_DP) + ui_.textHeight(theme::TEXT_BODY);
+        y += layout_.dp(theme::SPACE_M_DP) + ui_.textHeight(theme::TEXT_BODY);
     }
-    if (const char* rn = items::rarityName(def.rarity)) {
-        ui_.text(rn, d.x + pad, y, theme::TEXT_CAPTION, theme::TextSecondary);
-        y += layout_.dp(theme::SPACE_M_DP) + ui_.textHeight(theme::TEXT_CAPTION);
+    {
+        // Редкость и число — одной строкой.
+        char info[96];
+        const char* rn = items::rarityName(def.rarity);
+        std::snprintf(info, sizeof(info), "%s   x%u", rn ? rn : "", (unsigned)st.count);
+        ui_.text(info, d.x + pad, y, theme::TEXT_CAPTION, theme::TextSecondary);
     }
 
-    char cnt[48];
-    std::snprintf(cnt, sizeof(cnt), "x%u", (unsigned)st.count);
-    ui_.text(cnt, d.x + pad, y, theme::TEXT_LABEL, theme::TextPrimary);
-    y += layout_.dp(theme::SPACE_M_DP) + ui_.textHeight(theme::TEXT_LABEL);
+    f32 ry = d.y + pad;
+    const f32 rx = d.x + d.w * 0.5f;
 
     // Прочность — числом: полоса на значке говорит «сколько примерно»,
     // а здесь решают, хватит ли кирки до конца пещеры.
@@ -1910,14 +1960,39 @@ void UiSystem::drawItemDetails(player::Player& player) {
         else
             std::snprintf(dur, sizeof(dur), cfg::tr("Durability %u / %u"),
                           (unsigned)st.durability(), (unsigned)def.maxDurability);
-        ui_.text(dur, d.x + pad, y, theme::TEXT_CAPTION,
+        ui_.text(dur, rx, ry, theme::TEXT_CAPTION,
                  st.broken() ? theme::Danger : theme::TextSecondary);
-        y += layout_.dp(theme::SPACE_M_DP) + ui_.textHeight(theme::TEXT_CAPTION);
+        ry += rowGap + capH;
+    }
+
+    // Что даёт надетое — числами: выбирая между кожей и железом,
+    // сравнивают проценты, а не цвет рамки.
+    if (def.category == items::ItemCategory::Armor) {
+        const items::EquipBonus& e = def.equip;
+        char line[160];
+        usize n = 0;
+        auto add = [&](const char* fmt, f32 v) {
+            if (v <= 0.f || n >= sizeof(line)) return;
+            if (n > 0) n += (usize)std::snprintf(line + n, sizeof(line) - n, ", ");
+            if (n < sizeof(line))
+                n += (usize)std::snprintf(line + n, sizeof(line) - n, fmt, v);
+        };
+        line[0] = '\0';
+        add(cfg::tr("Armor %.0f%%"),        e.physical * 100.f);
+        add(cfg::tr("Magic %.0f%%"),        e.magic * 100.f);
+        add(cfg::tr("Crit +%.0f%%"),        e.crit * 100.f);
+        add(cfg::tr("Dodge +%.0f%%"),       e.dodge * 100.f);
+        add(cfg::tr("Health +%.0f"),        e.maxHealth);
+        add(cfg::tr("Mana +%.1f/s"),        e.manaRegen);
+        if (n > 0) {
+            ui_.text(line, rx, ry, theme::TEXT_CAPTION, theme::TextPrimary);
+            ry += rowGap + capH;
+        }
     }
 
     if (st.enchant.id != combat::EnchantmentId::None) {
         if (const char* en = combat::enchantmentName(st.enchant.id))
-            ui_.text(en, d.x + pad, y, theme::TEXT_CAPTION, theme::Xp);
+            ui_.text(en, rx, ry, theme::TEXT_CAPTION, theme::Xp);
     }
 
     // ---- Действия ----
@@ -1929,7 +2004,13 @@ void UiSystem::drawItemDetails(player::Player& player) {
     struct Action { const char* label; bool danger; std::function<void()> run; };
     std::vector<Action> acts;
 
-    acts.push_back({ T(StrKey::Inv_Use), false, [this, slot]() {
+    // Броню «надевают» и «снимают»: «использовать» о шлеме не
+    // говорит, что он окажется на голове.
+    const bool armor = def.category == items::ItemCategory::Armor;
+    const StrKey useKey = !armor ? StrKey::Inv_Use
+                        : items::isEquipSlot(slot) ? StrKey::Inv_TakeOff
+                        : StrKey::Inv_Wear;
+    acts.push_back({ T(useKey), false, [this, slot]() {
         if (onUseItem) onUseItem(slot);
     }});
 
@@ -2584,6 +2665,13 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                 drawButton(r, T(StrKey::Iso_Open), ButtonTone::Normal, true, [this]() {
                     openScreen(Screen::IsoSnapshot);
                     if (onIsoParamsChanged) onIsoParamsChanged();
+                });
+            }
+            // Слои генерации — рядом со снимком: тоже взгляд на мир
+            // сверху, только по звеньям генератора, а не рендером.
+            if (Rect r; nextRow(r)) {
+                drawButton(r, T(StrKey::GenL_Open), ButtonTone::Normal, true, [this]() {
+                    openScreen(Screen::GenLayers);
                 });
             }
             break;
@@ -3858,7 +3946,11 @@ void UiSystem::drawMainMenu() {
         // Ролик строит движок, увидев открытый экран: интерфейсу
         // достаточно его открыть (см. main.cpp, updatePresentation).
         { StrKey::Menu_Presentation, &BTN_NORMAL,
-          [this]() { presentation = PresentationView{}; openScreen(Screen::Presentation); } },
+          [this]() {
+              presentation = PresentationView{};
+              presentationPicker = false;
+              openScreen(Screen::Presentation);
+          } },
         { StrKey::Menu_Settings, &BTN_NORMAL, [this]() { openScreen(Screen::Settings); } },
         { StrKey::Menu_Quit,     &BTN_QUIET,  [this]() { askQuit(); } },
     };
@@ -3920,7 +4012,11 @@ PresentationLayout UiSystem::presentationLayout() const {
                                ui_.textWidth(T(StrKey::Present_Next), theme::TEXT_BODY)
                                + layout_.dp(theme::SPACE_XL_DP) * 2.f);
     L.next    = { L.close.x - gap - nextW, rowY, nextW, btn };
-    L.chapter = { layout_.left() + pad, rowY, std::max(0.f, L.next.x - gap - layout_.left() - pad), btn };
+    const f32 stagesW = std::max(btn * 2.f,
+                                 ui_.textWidth(T(StrKey::Present_Stages), theme::TEXT_BODY)
+                                 + layout_.dp(theme::SPACE_XL_DP) * 2.f);
+    L.stages  = { L.next.x - gap - stagesW, rowY, stagesW, btn };
+    L.chapter = { layout_.left() + pad, rowY, std::max(0.f, L.stages.x - gap - layout_.left() - pad), btn };
 
     // Низ: тонкая полоса хода в своей кинополосе.
     const f32 progH = std::max(2.f, layout_.dp(4.f));
@@ -3940,6 +4036,34 @@ PresentationLayout UiSystem::presentationLayout() const {
     L.headline = { layout_.left() + pad, textTop,
                    std::max(0.f, layout_.right() - layout_.left() - pad * 2.f),
                    std::max(0.f, textBottom - textTop) };
+
+    // ---- Выбор этапа: сетка кнопок посередине ----
+    //
+    // Столбцов — сколько нужно, чтобы сетка встала между полосами:
+    // четыре на обычном экране, шесть и двенадцать — на низком. Ряд
+    // не ниже цели касания.
+    const u32 n = std::min<u32>(presentation.markCount, PresentationLayout::MAX_STAGES);
+    L.stageCount = n;
+    if (n > 0) {
+        const f32 availW = std::min(layout_.dp(760.f), L.headline.w);
+        const f32 availH = L.headline.h;
+        u32 cols = 4;
+        for (const u32 c : { 4u, 6u, 12u }) {
+            cols = std::min(c, n);
+            const u32 rows = (n + cols - 1) / cols;
+            if ((f32)rows * btn + (f32)(rows - 1) * gap + pad * 2.f <= availH) break;
+        }
+        const u32 rows = (n + cols - 1) / cols;
+        const f32 panelH = (f32)rows * btn + (f32)(rows - 1) * gap + pad * 2.f;
+        L.stagePanel = { layout_.left() + (layout_.right() - layout_.left() - availW) * 0.5f,
+                         L.headline.y + std::max(0.f, (availH - panelH) * 0.5f),
+                         availW, panelH };
+        const f32 cellW = (availW - pad * 2.f - gap * (f32)(cols - 1)) / (f32)cols;
+        for (u32 i = 0; i < n; ++i)
+            L.stageCells[i] = { L.stagePanel.x + pad + (f32)(i % cols) * (cellW + gap),
+                                L.stagePanel.y + pad + (f32)(i / cols) * (btn + gap),
+                                cellW, btn };
+    }
     return L;
 }
 
@@ -4012,23 +4136,29 @@ void UiSystem::drawPresentation() {
                  theme::TEXT_LABEL, theme::TextSecondary);
     }
 
-    // «Далее».
-    {
-        const Rect r = L.next;
-        const int idx = ui_.pushInteractiveRect(r, [this]() {
+    // Кнопки строки: «этапы» и «далее» — одна отрисовка на обе.
+    auto barButton = [&](Rect r, StrKey label, bool lit, std::function<void()> onTap) {
+        const int idx = ui_.pushInteractiveRect(r, [tap = std::move(onTap)]() {
             audio::events().uiClick();
-            if (onPresentationNext) onPresentationNext();
+            tap();
         });
         const bool pressed = ui_.isInteractivePressed(idx);
-        ui_.rect(r.x, r.y, r.w, r.h, pressed ? theme::AccentPressed : withAlpha(theme::PanelRaised, 220));
+        ui_.rect(r.x, r.y, r.w, r.h, pressed ? theme::AccentPressed
+                                   : (lit ? theme::Accent : withAlpha(theme::PanelRaised, 220)));
         ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
-                        pressed ? theme::Accent : theme::Stroke);
-        const char* lbl = T(StrKey::Present_Next);
+                        pressed || lit ? theme::Accent : theme::Stroke);
+        const char* lbl = T(label);
         const f32 ls = ui_.fitScale(lbl, r.w - layout_.dp(theme::SPACE_S_DP) * 2.f, theme::TEXT_BODY);
         const f32 lw = ui_.textWidth(lbl, ls);
         ui_.text(lbl, r.x + (r.w - lw) * 0.5f, r.y + (r.h - ui_.textHeight(ls)) * 0.5f,
-                 ls, theme::TextPrimary);
-    }
+                 ls, pressed || lit ? theme::Ink : theme::TextPrimary);
+    };
+    barButton(L.stages, StrKey::Present_Stages, presentationPicker,
+              [this]() { presentationPicker = !presentationPicker; });
+    barButton(L.next, StrKey::Present_Next, false, [this]() {
+        presentationPicker = false;
+        if (onPresentationNext) onPresentationNext();
+    });
     closeButton();
 
     // Ход ролика: полоса с отметками начала кадров.
@@ -4041,6 +4171,43 @@ void UiSystem::drawPresentation() {
             const f32 x = r.x + r.w * std::clamp(v.marks[i], 0.f, 1.f);
             ui_.rect(x - mw * 0.5f, r.y - mw, mw, r.h + mw * 2.f, theme::Ink);
         }
+    }
+
+    // ---- Выбор этапа ----
+    //
+    // Поверх ролика, между полосами: мимо панели — закрыть, по кнопке
+    // — перейти к этапу. Ролик под сеткой идёт дальше; рассказ на это
+    // время прячется — сетка и есть то, что сейчас читают.
+    if (presentationPicker && L.stageCount > 0) {
+        const f32 midY = L.barTop.y + L.barTop.h;
+        const f32 midH = std::max(0.f, L.barBottom.y - midY);
+        ui_.pushInteractiveRect({ 0.f, midY, W, midH }, [this]() { presentationPicker = false; });
+        ui_.rect(0.f, midY, W, midH, withAlpha(theme::Ink, 150));
+        const Rect pn = L.stagePanel;
+        ui_.pushInteractiveRect(pn, []() {});   // касание по самой панели не закрывает её
+        ui_.rect(pn.x, pn.y, pn.w, pn.h, withAlpha(theme::Panel, 235));
+        ui_.rectOutline(pn.x, pn.y, pn.w, pn.h, layout_.dp(theme::STROKE_DP), theme::Stroke);
+        for (u32 i = 0; i < L.stageCount; ++i) {
+            const Rect r = L.stageCells[i];
+            const bool current = i == v.shot;
+            const int idx = ui_.pushInteractiveRect(r, [this, i]() {
+                audio::events().uiClick();
+                presentationPicker = false;
+                if (onPresentationGoto) onPresentationGoto(i);
+            });
+            const bool pressed = ui_.isInteractivePressed(idx);
+            ui_.rect(r.x, r.y, r.w, r.h, pressed ? theme::AccentPressed
+                                       : (current ? theme::Accent : theme::PanelRaised));
+            ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
+                            current || pressed ? theme::Accent : theme::Stroke);
+            const char* tag = v.tags[i] ? config::tr(v.tags[i]) : "";
+            const f32 ls = ui_.fitScale(tag, r.w - layout_.dp(theme::SPACE_S_DP) * 2.f,
+                                        theme::TEXT_LABEL, r.h);
+            const f32 lw = ui_.textWidth(tag, ls);
+            ui_.text(tag, r.x + (r.w - lw) * 0.5f, r.y + (r.h - ui_.textHeight(ls)) * 0.5f,
+                     ls, current || pressed ? theme::Ink : theme::TextPrimary);
+        }
+        return;
     }
 
     // ---- Заголовок и рассказ ----
@@ -4322,6 +4489,154 @@ void UiSystem::setPreviewImage(VkImageView view, VkSampler sampler) {
 
 void UiSystem::setWorldPreviewImage(VkImageView view, VkSampler sampler) {
     ui_.setImage(ImageSlot::WorldPreviews, view, sampler);
+}
+
+void UiSystem::setGenLayerImage(VkImageView view, VkSampler sampler) {
+    ui_.setImage(ImageSlot::GenLayers, view, sampler);
+}
+
+// ============================================================
+// Слои генерации мира
+// ============================================================
+//
+// Карта вокруг игрока по звеньям цепочки генерации — то, что на хосте
+// рисует tools/worldmap. Считает её игра в фоне (main.cpp,
+// tickGenLayers): экран только выбирает слой и масштаб и показывает
+// готовую картинку. Смена слоя — перекраска уже посчитанных колонок,
+// мгновенно; смена масштаба и «вокруг меня» — новый расчёт.
+UiSystem::GenLayersLayout UiSystem::genLayersLayout() const {
+    GenLayersLayout L;
+    const Rect panel = layout_.menuArea();
+    const f32 pad = layout_.dp(theme::PANEL_PAD_DP);
+    const f32 gap = layout_.dp(theme::SPACE_M_DP);
+    const f32 colGap = layout_.dp(theme::SPACE_L_DP);
+    const f32 infoH = ui_.textHeight(theme::TEXT_LABEL) * 2.f + layout_.dp(theme::SPACE_XS_DP);
+
+    // Карта — квадрат слева, насколько позволяет высота и чуть больше
+    // половины ширины: справа нужно место под три ряда кнопок.
+    const f32 side = std::max(0.f, std::min(panel.h - pad * 2.f,
+                                            (panel.w - pad * 2.f - colGap) * 0.55f));
+    L.map = { panel.x + pad, panel.y + pad, side, side };
+
+    const f32 x = L.map.x + side + colGap;
+    const f32 w = std::max(0.f, panel.x + panel.w - pad - x);
+    // Ряд — обычной высоты, пока влезают три ряда и строка сведений;
+    // иначе ужимается, но не ниже цели касания.
+    const f32 room = (panel.h - pad * 2.f - infoH - gap * 3.f) / 3.f;
+    const f32 rowH = std::clamp(room, layout_.dp(theme::TOUCH_MIN_DP),
+                                layout_.dp(theme::TOUCH_REGULAR_DP));
+    f32 y = panel.y + pad;
+    L.prev = { x, y, rowH, rowH };
+    L.next = { x + w - rowH, y, rowH, rowH };
+    L.name = { x + rowH + gap, y, std::max(0.f, w - rowH * 2.f - gap * 2.f), rowH };
+    y += rowH + gap;
+    L.info = { x, y, w, infoH };
+    y += infoH + gap;
+    const f32 bw = (w - gap * (f32)(GEN_SCALE_COUNT - 1)) / (f32)GEN_SCALE_COUNT;
+    for (u32 i = 0; i < GEN_SCALE_COUNT; ++i)
+        L.scales[i] = { x + (f32)i * (bw + gap), y, std::max(0.f, bw), rowH };
+    y += rowH + gap;
+    L.around = { x, y, w, rowH };
+    return L;
+}
+
+void UiSystem::drawGenLayersScreen() {
+    drawMenuBackdrop(T(StrKey::GenL_Title));
+    drawCloseButton([this]() { closeToPrevious(); });
+
+    const GenLayersLayout L = genLayersLayout();
+    const Rect panel = layout_.menuArea();
+    ui_.rect(panel.x, panel.y, panel.w, panel.h, theme::Panel);
+    ui_.rectOutline(panel.x, panel.y, panel.w, panel.h,
+                    layout_.dp(theme::STROKE_DP), theme::Stroke);
+
+    GenLayerView& v = genView;
+    const u32 count = world::GEN_LAYER_COUNT;
+    if (v.layer >= count) v.layer = 0;
+    if (v.scaleIdx >= GEN_SCALE_COUNT) v.scaleIdx = 1;
+
+    // ---- Карта ----
+    const Rect m = L.map;
+    ui_.rect(m.x, m.y, m.w, m.h, theme::Ink);
+    if (v.ready && ui_.hasImage(ImageSlot::GenLayers)) {
+        ui_.imageQuad(ImageSlot::GenLayers, m.x, m.y, m.w, m.h, COL_WHITE);
+        // Где игрок сейчас: карта посчитана вокруг места, где он стоял,
+        // а он мог и уйти. Ушёл за край — метки нет, есть «вокруг меня».
+        const f32 span = (f32)(v.px * v.scale);
+        if (span > 0.f) {
+            const f32 fx = (v.playerX - ((f32)v.cx - span * 0.5f)) / span;
+            const f32 fz = (v.playerZ - ((f32)v.cz - span * 0.5f)) / span;
+            if (fx >= 0.f && fx <= 1.f && fz >= 0.f && fz <= 1.f) {
+                const f32 px = m.x + fx * m.w, pz = m.y + fz * m.h;
+                const f32 r = layout_.dp(4.f), t = layout_.dp(2.f);
+                ui_.rect(px - r - t, pz - t * 1.5f, (r + t) * 2.f, t * 3.f, theme::Ink);
+                ui_.rect(px - t * 1.5f, pz - r - t, t * 3.f, (r + t) * 2.f, theme::Ink);
+                ui_.rect(px - r, pz - t * 0.5f, r * 2.f, t, theme::Danger);
+                ui_.rect(px - t * 0.5f, pz - r, t, r * 2.f, theme::Danger);
+            }
+        }
+    }
+    ui_.rectOutline(m.x, m.y, m.w, m.h, layout_.dp(theme::STROKE_DP), theme::Stroke);
+    if (v.busy) {
+        // Считается: подпись и полоса поверх прежней карты (или пустоты).
+        char buf[64];
+        std::snprintf(buf, sizeof(buf), "%s %d%%", T(StrKey::GenL_Busy),
+                      (int)(v.progress * 100.f + 0.5f));
+        const f32 ts = ui_.fitScale(buf, m.w - layout_.dp(theme::SPACE_M_DP) * 2.f,
+                                    theme::TEXT_LABEL);
+        const f32 tw = ui_.textWidth(buf, ts), th = ui_.textHeight(ts);
+        const f32 pad = layout_.dp(theme::SPACE_S_DP);
+        const f32 bx = m.x + (m.w - tw) * 0.5f - pad, by = m.y + (m.h - th) * 0.5f - pad;
+        ui_.rect(bx, by, tw + pad * 2.f, th + pad * 2.f, withAlpha(theme::Panel, 230));
+        ui_.text(buf, m.x + (m.w - tw) * 0.5f, m.y + (m.h - th) * 0.5f, ts, theme::TextPrimary);
+        const f32 barH = layout_.dp(4.f);
+        ui_.rect(m.x, m.y + m.h - barH, m.w * std::clamp(v.progress, 0.f, 1.f), barH,
+                 theme::Accent);
+    }
+
+    // ---- Слой: назад, имя, вперёд ----
+    drawButton(L.prev, "<", ButtonTone::Normal, true, [this]() {
+        genView.layer = (genView.layer + count - 1) % count;
+    });
+    drawButton(L.next, ">", ButtonTone::Normal, true, [this]() {
+        genView.layer = (genView.layer + 1) % count;
+    });
+    {
+        const char* name = cfg::tr(world::genLayerTitle((world::GenLayer)v.layer));
+        const f32 ns = ui_.fitScale(name, L.name.w, theme::TEXT_BODY, L.name.h);
+        const f32 nw = ui_.textWidth(name, ns);
+        ui_.text(name, L.name.x + (L.name.w - nw) * 0.5f,
+                 L.name.y + (L.name.h - ui_.textHeight(ns)) * 0.5f, ns, theme::TextPrimary);
+    }
+
+    // ---- Сведения: масштаб и охват ----
+    {
+        const i32 scale = GEN_SCALES[v.scaleIdx];
+        char line1[96], line2[96];
+        std::snprintf(line1, sizeof(line1), "%s: %d", T(StrKey::GenL_Scale), scale);
+        const i32 span = v.px > 0 ? v.px * v.scale : 0;
+        if (span > 0) std::snprintf(line2, sizeof(line2), cfg::tr("%d x %d blocks"), span, span);
+        else          line2[0] = '\0';
+        const f32 s1 = ui_.fitScale(line1, L.info.w, theme::TEXT_LABEL);
+        ui_.text(line1, L.info.x, L.info.y, s1, theme::TextSecondary);
+        if (line2[0]) {
+            const f32 s2 = ui_.fitScale(line2, L.info.w, theme::TEXT_LABEL);
+            ui_.text(line2, L.info.x,
+                     L.info.y + ui_.textHeight(theme::TEXT_LABEL) + layout_.dp(theme::SPACE_XS_DP),
+                     s2, theme::TextDisabled);
+        }
+    }
+
+    // ---- Масштаб: блоков на пиксель ----
+    for (u32 i = 0; i < GEN_SCALE_COUNT; ++i) {
+        char lbl[8];
+        std::snprintf(lbl, sizeof(lbl), "%d", GEN_SCALES[i]);
+        drawButton(L.scales[i], lbl, i == v.scaleIdx ? ButtonTone::Primary : ButtonTone::Normal,
+                   true, [this, i]() { genView.scaleIdx = i; });
+    }
+
+    drawButton(L.around, T(StrKey::GenL_Around), ButtonTone::Normal, true,
+               [this]() { ++genView.recenter; });
 }
 
 void UiSystem::drawIsoSnapshotScreen() {

@@ -29,6 +29,7 @@
 #include "render/block_outline.h"
 #include "render/voxel_model.h"
 #include "render/voxel_model_renderer.h"
+#include "render/shadow_map.h"
 #include "render/flora_models.h"
 #include "render/flora_batch.h"
 #include "render/item_renderer.h"
@@ -76,6 +77,7 @@
 #include "ui/font_data.h"
 #include "world/biome.h"
 #include "world/features.h"
+#include "world/gen_layers.h"
 #include "world/flora.h"
 #include "world/village_deeds.h"
 #include "core/memory.h"
@@ -279,6 +281,36 @@ void testTerrain() {
         for (i32 x = 0; x < 120 && !caveFound; ++x)
             if (gen.isCave(x, y, x / 3)) caveFound = true;
     check(caveFound, "пещеры генерируются");
+
+    // Руда: генерация чанка обходит жилы (applyOres), а точечный
+    // запрос oreAt — воксели; ответ обязан совпадать до вокселя, и
+    // oreAt здесь эталон. Прежде это правило жило только в
+    // комментарии, а сам oreAt не звал никто.
+    {
+        u32 ore = 0, mismatch = 0;
+        for (i32 c = 0; c < 6; ++c) {
+            auto ch = std::make_unique<world::Chunk>();
+            ch->coord = { c * 7 - 20, 0, c * 5 - 13 };
+            ch->voxels.fill(world::STONE);
+            world::FeatureContext ctx{ &gen, 0xC0FFEEull };
+            world::applyOres(*ch, ctx);
+            const i32 bx = ch->coord.x * world::CHUNK_SIZE, bz = ch->coord.z * world::CHUNK_SIZE;
+            for (i32 x = 0; x < world::CHUNK_SIZE; ++x)
+                for (i32 z = 0; z < world::CHUNK_SIZE; ++z) {
+                    // Выше поверхности-3 руда не кладётся, ниже 2 — тоже.
+                    const i32 limit = gen.column(bx + x, bz + z).surface - 3;
+                    for (i32 y = 2; y < limit && y < world::CHUNK_SIZE_Y; ++y) {
+                        const u16 got = ch->voxels[world::chunkIndex(x, y, z)];
+                        if (got != world::STONE) ++ore;
+                        if (got != gen.oreAt(bx + x, y, bz + z)) ++mismatch;
+                    }
+                }
+        }
+        char m[160];
+        std::snprintf(m, sizeof(m), "руда чанка совпадает с точечным запросом до вокселя "
+                      "(руды %u, расхождений %u)", ore, mismatch);
+        check(ore > 0 && mismatch == 0, m);
+    }
 }
 
 // ------------------------------------------------------------
@@ -670,6 +702,64 @@ void testJobSystem() {
         c.wait();
         check(ctx.n.load() == 100, "parallelFor из воркера не блокирует его навсегда");
         js.stop();
+    }
+
+    // Без работы воркеры спят, а не опрашивают очередь. Раньше они
+    // просыпались каждые 2 мс — пятьсот раз в секунду каждый, в меню и
+    // на паузе тоже.
+    {
+        jobs::JobSystem js;
+        js.start(3);
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        char m[160];
+        std::snprintf(m, sizeof(m), "без работы воркеры спят: пробуждений впустую за 0,25 с — %llu",
+                      (unsigned long long)js.idleWakeups());
+        check(js.idleWakeups() < 5, m);
+
+        // Задачи, которые задачи кладут в свои очереди, будят соседей и
+        // выполняются все: уведомление при постановке в свою очередь
+        // не теряется.
+        struct Fan { jobs::JobSystem* js; jobs::Counter* c; std::atomic<int> n{0}; };
+        struct Node { Fan* fan; int depth; };
+        static std::vector<Node> nodes;
+        nodes.assign(1 + 4 + 16 + 64 + 256, Node{});
+        static std::atomic<int> nextNode{0};
+        nextNode.store(0);
+        jobs::Counter c;
+        Fan fan{ &js, &c };
+        struct Run {
+            static void job(void* p) {
+                Node* nd = (Node*)p;
+                nd->fan->n.fetch_add(1);
+                if (nd->depth >= 4) return;
+                for (int k = 0; k < 4; ++k) {
+                    Node* ch = &nodes[(usize)nextNode.fetch_add(1)];
+                    ch->fan = nd->fan;
+                    ch->depth = nd->depth + 1;
+                    nd->fan->js->submit(nd->fan->c, &Run::job, ch);
+                }
+            }
+        };
+        Node* root = &nodes[(usize)nextNode.fetch_add(1)];
+        root->fan = &fan;
+        root->depth = 0;
+        js.submit(&c, &Run::job, root);
+        c.wait();
+        check(fan.n.load() == 341, "задачи из задач выполняются все — ни одна не потерялась");
+        js.stop();
+    }
+    // Остановка будит уснувших: флаг меняется под общим замком, и
+    // join не ждёт вечно даже без опроса.
+    {
+        bool ok = true;
+        for (int i = 0; i < 200; ++i) {
+            jobs::JobSystem js;
+            js.start(2);
+            if (i % 2) std::this_thread::sleep_for(std::chrono::microseconds(50));
+            js.stop();
+            ok &= !js.running();
+        }
+        check(ok, "двести запусков и остановок подряд — ни одна не зависла");
     }
 }
 
@@ -2710,8 +2800,10 @@ void testDebugSceneIsolated() {
           "после отладочного кадра управление возвращается");
 
     // 3. Автосейв не затирает настоящее сохранение отладочным миром.
-    const usize term = m.find("void onWindowTerm()");
-    check(term != std::string::npos, "onWindowTerm на месте");
+    // Сохранение при уходе из игры — в leaveWindow: его зовут и
+    // сворачивание (onWindowTerm), и выход (shutdownAll).
+    const usize term = m.find("void leaveWindow()");
+    check(term != std::string::npos, "leaveWindow на месте");
     if (term != std::string::npos)
         check(m.substr(term, 600).find("!cfg::settingsConst().debugScene")
                   != std::string::npos,
@@ -4128,7 +4220,7 @@ void testFrameGpuBreakdown() {
         if (q != NONE) {
             // Выход обязан идти через wantQuit, а не через
             // ANativeActivity_finish напрямую: иначе не отработает
-            // onWindowTerm, и журнал не попадёт в буфер обмена.
+            // leaveWindow, и журнал не попадёт в буфер обмена.
             const std::string w = mainSrc.substr(q, 400);
             check(w.find("wantQuit = true") != NONE,
                   "и выходит обычным путём, с копированием журнала");
@@ -4137,7 +4229,8 @@ void testFrameGpuBreakdown() {
         }
         // Сам путь wantQuit обязан копировать журнал — иначе автовыход
         // отнимает у замера его результат.
-        const usize term = mainSrc.find("void onWindowTerm");
+        const usize term = mainSrc.find("void leaveWindow()");
+        check(term != NONE, "уход из игры собран в leaveWindow");
         if (term != NONE) {
             const std::string tw = mainSrc.substr(term, 3000);
             check(tw.find("copyFileToClipboard") != NONE,
@@ -5777,9 +5870,13 @@ void testMenusDoNotSitOnHud() {
     // последней полосы ресурсов — а ниже той с шестой итерации
     // стоят ещё три элемента, и строка ложилась на золото.
     {
-        const ui::HudLayout L(1280.f, 720.f,
-                              ui::theme::Metrics::fromDensityDpi(320),
+        // Планшет: там строка задания стоит в столбце, под золотом и
+        // воздухом. На низком экране она уходит наверх — это ниже.
+        const ui::HudLayout L(2560.f, 1600.f,
+                              ui::theme::Metrics::fromDensityDpi(280),
                               ui::SafeInsets{});
+        check(!L.questOnTop() && !L.hudTight(),
+              "на планшете столбец HUD целый: строка задания в нём, полосы с подписями");
         const ui::Rect col = L.hudLeftColumn();
         const ui::Rect parts[] = { L.resourceBar(0), L.resourceBar(1),
                                    L.resourceBar(2), L.resonanceBar(),
@@ -5802,6 +5899,44 @@ void testMenusDoNotSitOnHud() {
               "и ниже полосы воздуха");
         check(std::fabs(L.questTracker().w - L.goldLine().w) < 0.01f,
               "и по ширине столбца, а не своей");
+    }
+
+    // ---- Низкий экран: строка задания наверху, полосы тонкие ----
+    //
+    // Столбец целиком (около 180 точек) выше, чем есть до кнопок
+    // «PUT» и «USE», когда экран в точках низок: у бюджетного экрана
+    // с крупным интерфейсом (настройка uiScale) по короткой стороне
+    // остаётся 360 точек, и кнопки начинаются на 108-й. Строка
+    // задания уходит в полосу цели, полосы теряют подписи — и столбец
+    // кончается над кнопками.
+    {
+        const ui::HudLayout L(1280.f, 720.f,
+                              ui::theme::Metrics::fromDensityDpi(320, ui::theme::USER_SCALE_MAX),
+                              ui::SafeInsets{});
+        const ui::Rect q = L.questTracker(), tb = L.targetBar();
+        check(L.questOnTop() && std::fabs(q.y - tb.y) < 0.01f &&
+              std::fabs((q.x + q.w * 0.5f) - (tb.x + tb.w * 0.5f)) < 0.5f,
+              "1280x720, крупный интерфейс: строка задания — наверху, посередине, в полосе цели");
+        const ui::Rect col = L.hudLeftColumn();
+        check(col.y + col.h + L.dp(ui::HudLayout::PAD_CLEAR_DP) <= L.columnPadTop() + 0.01f,
+              "а столбец кончается над круглыми кнопками, с зазором");
+        check(L.hudTight() == (L.fullColumnBottom(false) + L.dp(ui::HudLayout::PAD_CLEAR_DP) >
+                               L.columnPadTop()) && L.barsThin() == L.hudTight(),
+              "полосы тонкие ровно тогда, когда полный столбец не помещается");
+        // Под меню — как было: тонкие полосы и без строки задания.
+        ui::HudLayout M = L;
+        M.setHudCompact(true);
+        check(M.barsThin(), "под меню полосы тонкие всегда");
+
+        // Строка уступает полосу цели и плашку подгрузки — это в
+        // отрисовке, её и проверяем по исходнику.
+        const std::string src = readSource("app/src/main/cpp/src/ui/ui_system.cpp");
+        const usize at = src.find("const bool bandBusy");
+        const usize call = src.find("drawQuestTracker(player);", at);
+        check(at != std::string::npos && call != std::string::npos &&
+              src.find("loading()", at) < call && src.find("target.alpha", at) < call &&
+              src.find("!bandBusy", at) < call + 30,
+              "строка наверху не рисуется поверх полосы цели и плашки подгрузки");
     }
 
     // ---- Фон и заголовок рисуются В ОДНОМ месте ----
@@ -6207,6 +6342,35 @@ void testCompactHudUnderMenus() {
         const ui::Rect d = L.invDetails();
         check(std::fabs(d.w - a.w) < 0.01f && d.y > a.y,
               "а сведения всплывают снизу, во всю ширину");
+
+        // Кнопки действий — внутри панели и в один ряд: столбиком
+        // три кнопки были выше панели и закрывали имя, прочность и
+        // строку защиты.
+        struct Sz { f32 w, h; u32 dpi; };
+        const Sz SIZES[] = { { 2400, 1080, 420 }, { 1280, 720, 320 }, { 640, 360, 160 } };
+        u32 outside = 0, covered = 0;
+        for (const Sz& z : SIZES) {
+            const ui::HudLayout K(z.w, z.h, ui::theme::Metrics::fromDensityDpi(z.dpi),
+                                  ui::SafeInsets{});
+            const ui::Rect p = K.invDetails();
+            // Над кнопками должно остаться место под текст панели: слева
+            // имя и строка редкости, справа три строки подписи
+            // (прочность, защита, чары).
+            const f32 cap  = K.textPx(ui::theme::TEXT_CAPTION);
+            const f32 body = K.textPx(ui::theme::TEXT_BODY);
+            const f32 gapM = K.dp(ui::theme::SPACE_M_DP);
+            const f32 text = K.dp(ui::theme::PANEL_PAD_DP) +
+                             std::max(body + gapM + cap, cap * 3.f + gapM * 2.f);
+            for (u32 i = 0; i < 3; ++i) {
+                const ui::Rect r = K.invAction(i, 3);
+                if (r.x < p.x || r.y < p.y || r.x + r.w > p.x + p.w + 0.5f ||
+                    r.y + r.h > p.y + p.h + 0.5f) ++outside;
+                if (r.y < p.y + text) ++covered;
+                if (i > 0 && K.invAction(i - 1, 3).x + K.invAction(i - 1, 3).w > r.x) ++outside;
+            }
+        }
+        check(outside == 0, "кнопки действий над предметом — в ряд и внутри панели");
+        check(covered == 0, "и над ними остаётся место под имя, редкость и три строки справа");
     }
 }
 
@@ -7601,7 +7765,7 @@ void testNoEnglishOnScreen() {
         ui::Screen::SaveLoad,   ui::Screen::Crafting,
         ui::Screen::Trade,      ui::Screen::Enchant,
         ui::Screen::Worlds,     ui::Screen::NewWorld,
-        ui::Screen::IsoSnapshot,
+        ui::Screen::IsoSnapshot, ui::Screen::GenLayers,
     };
 
     char m[220];
@@ -9201,10 +9365,16 @@ void testHudAndButtonsDoNotOverlap() {
       // только управление, кнопки левши приезжали под столбец
       // навигации: на 1280x720 «PUT» попадала ровно на него. Теперь
       // зеркалится весь экран, и проверяются оба варианта целиком.
+      // И с самым крупным интерфейсом (настройка uiScale): экран в
+      // точках тогда ниже всего, и именно там низ столбца HUD ложился
+      // на круглые кнопки.
+      for (int big = 0; big < 2; ++big)
       for (int mirror = 0; mirror < 2; ++mirror) {
-        const char* mode = mirror ? " (левша)" : "";
+        const char* mode = big ? (mirror ? " (крупно, левша)" : " (крупно)")
+                               : (mirror ? " (левша)" : "");
         const ui::HudLayout L(sz.w, sz.h,
-                              ui::theme::Metrics::fromDensityDpi(sz.dpi),
+                              ui::theme::Metrics::fromDensityDpi(
+                                  sz.dpi, big ? ui::theme::USER_SCALE_MAX : 1.f),
                               ui::SafeInsets{}, mirror != 0);
 
         // ---- прямоугольники HUD, которые всегда на экране ----
@@ -9259,7 +9429,26 @@ void testHudAndButtonsDoNotOverlap() {
         // ничем не отличается от прямоугольника, которого нет.
         rects.push_back({ "строка золота", L.goldLine() });
         rects.push_back({ "полоса воздуха", L.airBar() });
-        rects.push_back({ "строка задания", L.questTracker() });
+        // Строка задания — нажимаемый блок, и касание у неё не мельче
+        // пальца (UiSystem::questTrackerRect): сверяется её настоящий
+        // размер.
+        {
+            ui::Rect qt = L.questTracker();
+            qt.h = std::max(qt.h, L.dp(ui::theme::TOUCH_MIN_DP));
+            rects.push_back({ "строка задания", qt });
+        }
+        // На низком экране строка задания уходит наверх, в полосу
+        // цели и плашки подгрузки, и делит её с ними, уступая обеим
+        // (UiSystem::drawHud) — как они делят её между собой.
+        const bool questTop = L.questOnTop();
+        auto sharesBand = [&](const char* a, const char* b) {
+            if (!questTop) return false;
+            const bool qa = std::strcmp(a, "строка задания") == 0;
+            const bool qb = std::strcmp(b, "строка задания") == 0;
+            const bool la = std::strcmp(a, "плашка подгрузки") == 0;
+            const bool lb = std::strcmp(b, "плашка подгрузки") == 0;
+            return (qa && lb) || (qb && la);
+        };
         for (u32 i = 0; i < ui::HudLayout::STATUS_ICONS; ++i)
             rects.push_back({ "значок состояния", L.statusIcon(i) });
         for (u32 i = 0; i < L.hotbarVisibleSlots(); ++i)
@@ -9275,6 +9464,7 @@ void testHudAndButtonsDoNotOverlap() {
             const ui::Rect tb = L.targetBar();
             for (const auto& [name, r] : rects) {
                 if (std::strcmp(name, "плашка подгрузки") == 0) continue;
+                if (questTop && std::strcmp(name, "строка задания") == 0) continue;
                 if (!overlaps(tb, r)) continue;
                 ++problems;
                 char msg[176];
@@ -9308,6 +9498,7 @@ void testHudAndButtonsDoNotOverlap() {
         for (usize a = 0; a < rects.size(); ++a)
             for (usize b = a + 1; b < rects.size(); ++b) {
                 if (!overlaps(rects[a].second, rects[b].second)) continue;
+                if (sharesBand(rects[a].first, rects[b].first)) continue;
                 ++problems;
                 char msg[160];
                 std::snprintf(msg, sizeof(msg), "%s%s: %s налезает на %s",
@@ -9334,25 +9525,12 @@ void testHudAndButtonsDoNotOverlap() {
                     check(false, msg);
                 }
                 for (const auto& [name, r] : rects) {
-                    // Низ левого столбца против круглых кнопок пока
-                    // НЕ сверяется, и это записано, а не умолчано.
-                    //
-                    // Столбец с золотом, воздухом и строкой задания
-                    // занимает около 180 точек из 360, что есть вся
-                    // высота бюджетного экрана; кнопки «PUT» и «USE»
-                    // стоят на 108..160. Развести их отступом
-                    // нельзя — места нет ни у столбца, ни у кнопок,
-                    // и решать надо, ЧТО из этого показывать на
-                    // мелком экране, а не двигать на пять точек.
-                    // Направление 16 в docs/AAA_DIRECTION.md.
-                    //
-                    // Друг с другом и с остальным HUD эти три
-                    // прямоугольника сверяются полностью — именно
-                    // так и нашлась строка задания, лежавшая на
-                    // строке золота.
-                    if (std::strcmp(name, "строка золота") == 0 ||
-                        std::strcmp(name, "полоса воздуха") == 0 ||
-                        std::strcmp(name, "строка задания") == 0) continue;
+                    // Исключений больше нет. Низ столбца — золото,
+                    // воздух и строку задания — кнопки «PUT» и «USE»
+                    // на низком экране накрывали, и сверка с ними была
+                    // отключена. Теперь строка задания там уходит
+                    // наверх, а полосы становятся тонкими
+                    // (HudLayout::questOnTop, hudTight).
                     if (!circleHitsRect(c.x, c.y, def.r, r)) continue;
                     ++problems;
                     char msg[176];
@@ -17542,13 +17720,20 @@ void testItemVoxelModels() {
             if (md.solidCount() == 0) ++empty;
             const i32 longest = std::max({ md.sx, md.sy, md.sz });
             const f32 world = (f32)longest * md.voxelSize;
-            if (longest > 16 || world > 0.6f || world < 0.1f) ++tooBig;
+            // Станок ставится блоком и стоит в мире этой же моделью —
+            // он размером с блок, а не с ладонь.
+            const items::ItemDef& d = items::items().get(id);
+            const bool station = d.category == items::ItemCategory::Block &&
+                                 world::isStationBlock(d.payload.blockId);
+            if (station) {
+                if (longest > 32 || world > 1.f || world < 0.7f) ++tooBig;
+            } else if (longest > 16 || world > 0.6f || world < 0.1f) ++tooBig;
         }
         std::snprintf(m, sizeof(m), "своя модель у всех %zu предметов%s%s", ids.size(),
                       firstBad ? ", а нет у: " : "", firstBad ? firstBad : "");
         check(missing == 0, m);
         check(empty == 0, "и ни одна не пуста");
-        check(tooBig == 0, "размером с ладонь: до шестнадцати вокселей, 0.1..0.6 блока");
+        check(tooBig == 0, "размером с ладонь: до шестнадцати вокселей, 0.1..0.6 блока; станок — с блок");
     }
 
     // ---- 2. Меш: только видимые грани, слитые, наружу ----
@@ -22161,6 +22346,92 @@ void testStepsSoundLikeStepsAndRainLikeRain() {
         // Важно, что новый после этого не заводится.
         ev.setRain(0.f);
         check(eng.activeVoiceCount() <= during, "а кончившись — стихает");
+    }
+}
+
+// ------------------------------------------------------------
+// Мир живёт в своём слоте.
+//
+// Выход в меню, закрытие окна и автосейв писали любой мир в слот
+// автосохранения: новый мир, в котором поиграли, затирал там прежний.
+// Теперь у мира есть свой слот — тот, из которого его открыли, или
+// первый свободный.
+// ------------------------------------------------------------
+void testWorldKeepsItsSlot() {
+    group("сохранения: мир пишется в свой слот, новый — в первый свободный");
+    items::items();
+    world::blocks();
+
+    // Свой каталог: init() создаёт в нём saves, но сам его — нет.
+    ::mkdir("build", 0777);
+    ::mkdir("build/hostcheck", 0777);
+    ::mkdir("build/hostcheck/slots_home", 0777);
+    save::SaveManager mgr;
+    mgr.init("build/hostcheck/slots_home");
+    for (u32 p = 0; p < save::SaveSlotManager::NUM_PROFILES; ++p)
+        for (u32 q = 0; q < save::SaveSlotManager::NUM_SLOTS; ++q) {
+            const save::SaveSlot sl = mgr.slots().slot(p, q);
+            std::remove(sl.dataPath().c_str());
+            std::remove(sl.metaPath().c_str());
+        }
+
+    u32 p = 9, q = 9;
+    check(save::firstFreeSlot(mgr.slots(), p, q) && p == 0 && q == 0,
+          "в пустом каталоге первый свободный — П1 С1");
+
+    constexpr u64 SEED = 0x5107A11ull;
+    world::ChunkManager wd(SEED, 2);
+    world::DayCycle day;
+    save::WorldDeltaStore deltas;
+    ecs::Registry reg;
+    const ecs::Entity player = reg.create();
+    reg.add(player, ecs::Transform{});
+    reg.add(player, items::Wallet{});
+    npc::NpcSpawner spawner;
+    hazards::TreasureKeeper treasures;
+    auto fill = [&](u32 pp, u32 qq) {
+        return mgr.save(mgr.slots().slot(pp, qq), wd, reg, player, deltas, SEED, 1, day,
+                        spawner, treasures, "Занято") == save::SaveStatus::Ok;
+    };
+    check(fill(0, 0) && fill(0, 1), "два слота заняты");
+    check(save::firstFreeSlot(mgr.slots(), p, q) && p == 0 && q == 2,
+          "следующий свободный — за занятыми");
+
+    // Метаданные без сейва — слот всё равно не свободен: там лежит
+    // чей-то мир, пусть и повреждённый.
+    const save::SaveSlot half = mgr.slots().slot(0, 2);
+    check(fill(0, 2), "третий занят");
+    std::remove(half.dataPath().c_str());
+    check(save::firstFreeSlot(mgr.slots(), p, q) && p == 1 && q == 0,
+          "слот с одними метаданными не отдаётся новому миру");
+
+    bool allFilled = true;
+    for (u32 pp = 0; pp < save::SaveSlotManager::NUM_PROFILES; ++pp)
+        for (u32 qq = 0; qq < save::SaveSlotManager::NUM_SLOTS; ++qq)
+            if (!(pp == 0 && qq == 2)) allFilled &= fill(pp, qq);
+    check(allFilled && !save::firstFreeSlot(mgr.slots(), p, q),
+          "все заняты — свободного нет, и создание мира спросит");
+
+    for (u32 pp = 0; pp < save::SaveSlotManager::NUM_PROFILES; ++pp)
+        for (u32 qq = 0; qq < save::SaveSlotManager::NUM_SLOTS; ++qq) {
+            const save::SaveSlot sl = mgr.slots().slot(pp, qq);
+            std::remove(sl.dataPath().c_str());
+            std::remove(sl.metaPath().c_str());
+        }
+
+    // Выход, закрытие окна, потеря фокуса и автосейв идут через
+    // saveWorld — в слот мира, а не в слот автосохранения.
+    const std::string m = readSource("app/src/main/cpp/src/main.cpp");
+    check(!m.empty(), "main.cpp прочитан");
+    const usize bad = m.find("doSave(save::SaveManager::AUTOSAVE_PROFILE");
+    check(bad == std::string::npos, "ни одно сохранение не пишет мимо слота мира в автосохранение");
+    for (const char* at : { "void exitToMenu()", "void leaveWindow()", "case APP_CMD_LOST_FOCUS:",
+                            "autosaveTimer = 0.f;" }) {
+        const usize from = m.find(at);
+        char msg[160];
+        std::snprintf(msg, sizeof(msg), "«%s» сохраняет мир в его слот", at);
+        check(from != std::string::npos &&
+              m.substr(from, 900).find("saveWorld()") != std::string::npos, msg);
     }
 }
 
@@ -31515,8 +31786,10 @@ static void presentationView(ui::PresentationView& v, int shot) {
     const u32 n = present::shotCount();
     v.shots = n;
     v.markCount = std::min<u32>(n, ui::PresentationView::MAX_MARKS);
-    for (u32 i = 0; i < v.markCount; ++i)
+    for (u32 i = 0; i < v.markCount; ++i) {
         v.marks[i] = present::shotStart(i) / present::totalDuration();
+        v.tags[i]  = present::shots()[i].tag;
+    }
     if (shot == 99) { v.loading = true; v.loadProgress = 0.4f; return; }
     const present::Sample S = present::sample(present::shotStart((u32)shot % n) + 3.f);
     const present::Shot& sh = present::shots()[S.shot];
@@ -31634,6 +31907,7 @@ void testTextIsReadableAndFits() {
         { ui::Screen::Presentation,  9, "презентация: кадр 10" },
         { ui::Screen::Presentation, 10, "презентация: кадр 11" },
         { ui::Screen::Presentation, 11, "презентация: финал" },
+        { ui::Screen::Presentation, 50, "презентация: выбор этапа" },
     };
 
     int frames = 0, overflow = 0, collide = 0, offscreen = 0;
@@ -31669,7 +31943,8 @@ void testTextIsReadableAndFits() {
                 sys.screen = sh.sc;
                 if (sh.sc == ui::Screen::Presentation) {
                     sys.atMainMenu = true;
-                    presentationView(sys.presentation, sh.tab);
+                    presentationView(sys.presentation, sh.tab == 50 ? 4 : sh.tab);
+                    sys.presentationPicker = sh.tab == 50;
                 } else if (sh.tab >= 0) {
                     sys.settingsTab = (ui::SettingsTab)sh.tab;
                 }
@@ -32154,6 +32429,624 @@ bool flatArena(world::ChunkManager& wd, i32& floorY) {
 
 } // namespace
 
+// ------------------------------------------------------------
+// Станки, которые строит игрок.
+//
+// Верстак, кузница и алхимия стояли только в деревнях, и мир, где до
+// деревни далеко, застревал на камне: руду без горна не выплавить.
+// Теперь станок — ставящийся блок: рецепт, модель в руке и в мире,
+// свой набор рецептов рядом.
+// ------------------------------------------------------------
+void testPlayerBuiltStations() {
+    group("станки: игрок ставит свой верстак, горн и алхимический стол");
+    world::blocks();
+    items::items();
+    char m[200];
+
+    struct S { u16 item, block; crafting::StationType type; };
+    const S ALL[] = {
+        { items::ITEM_WORKBENCH,     world::WORKBENCH,     crafting::StationType::Workbench },
+        { items::ITEM_ANVIL,         world::ANVIL,         crafting::StationType::Anvil },
+        { items::ITEM_ALCHEMY_TABLE, world::ALCHEMY_TABLE, crafting::StationType::Alchemy },
+    };
+    for (const S& st : ALL) {
+        const items::ItemDef& d = items::items().get(st.item);
+        const render::VoxelModel& mdl = items::itemModel(st.item);
+        std::set<u32> colors;
+        for (u32 c : mdl.cells) if (c & 0xFFu) colors.insert(c);
+        glm::vec3 lo, hi;
+        const bool box = items::placedModelBox(st.block, lo, hi);
+        std::snprintf(m, sizeof(m), "%s: ставится блоком, модель из %zu вокселей и %zu оттенков, "
+                      "в мире рисуется ею", d.name ? d.name : "?", mdl.solidCount(), colors.size());
+        check(d.category == items::ItemCategory::Block && d.payload.blockId == st.block &&
+              items::items().blockToItem(st.block) == st.item &&
+              world::isStationBlock(st.block) && world::blocks().isSolid(st.block) &&
+              mdl.solidCount() > 300 && colors.size() >= 6 && box &&
+              lo.y == 0.f && hi.x - lo.x > 0.7f && hi.x - lo.x <= 1.f && hi.y <= 1.f &&
+              crafting::stationOfBlock(st.block) == st.type, m);
+    }
+
+    // Рецепты: верстак — руками из досок; кузница и алхимия — на
+    // верстаке, и кузнице слитки не нужны (их плавят в ней же).
+    auto recipeOf = [](u16 item) -> const crafting::Recipe* {
+        const auto r = crafting::recipes().findByOutput(item);
+        return r.empty() ? nullptr : r.front();
+    };
+    const crafting::Recipe* wb = recipeOf(items::ITEM_WORKBENCH);
+    const crafting::Recipe* an = recipeOf(items::ITEM_ANVIL);
+    const crafting::Recipe* al = recipeOf(items::ITEM_ALCHEMY_TABLE);
+    check(wb && wb->station == crafting::StationType::None, "верстак собирают руками, без станка");
+    check(an && an->station == crafting::StationType::Workbench &&
+          al && al->station == crafting::StationType::Workbench,
+          "кузницу и алхимический стол — на верстаке");
+    bool noIngot = an != nullptr;
+    if (an) for (const auto& in : an->inputs) noIngot &= in.itemId != items::ITEM_IRON_INGOT &&
+                                                     in.itemId != items::ITEM_GOLD_INGOT;
+    check(noIngot, "кузнице не нужны слитки: плавят их как раз в ней");
+
+    // В мире: запись модели в чанке, пока стоит блок.
+    {
+        const i32 X = 3, Y = 50, Z = 4;
+        u16 here = world::ANVIL;
+        auto voxel = [&](i32 x, i32 y, i32 z) -> u16 {
+            if (x == X && y == Y && z == Z) return here;
+            return y < Y ? world::STONE : world::AIR;
+        };
+        std::vector<world::FloraInstance> placed;
+        world::collectBlockModels(voxel, placed);
+        check(placed.size() == 1 && placed[0].kind == world::FloraKind::Station &&
+              world::stationBlockOf(placed[0].variant) == world::ANVIL,
+              "поставленная наковальня — запись своей модели в чанке");
+        check(!placed.empty() && world::floraStillStands(placed[0], voxel), "пока стоит блок — стоит и модель");
+        here = world::AIR;
+        check(!placed.empty() && !world::floraStillStands(placed[0], voxel), "сломали — модели нет");
+        bool same = true;
+        for (u8 v = 0; v < 3; ++v)
+            same &= render::buildFloraModel(world::FloraKind::Station, v, 0).cells ==
+                    items::itemModel(items::placedModelItem(world::stationBlockOf(v))).cells;
+        check(same, "в мире — та же модель, что на значке");
+        check(world::floraClass(world::FloraKind::Station) == world::FloraClass::Tree &&
+              render::floraSway(world::FloraKind::Station) == 0.f,
+              "станок виден до тумана и не качается на ветру");
+    }
+
+    // Рядом с поставленным станком открываются его рецепты.
+    jobs::gJobs.start(2);
+    {
+        world::ChunkManager wd(0x57A7104ull, 1);
+        i32 F = 0;
+        const bool ok = flatArena(wd, F);
+        check(ok, "площадка построена");
+        if (ok) {
+            ecs::Registry reg;
+            const glm::vec3 at{ 2.5f, (f32)F, 2.5f };
+            check(crafting::detectNearbyStation(reg, wd, at, 3.f) == crafting::StationType::None,
+                  "на пустой площадке станка нет");
+            wd.setVoxel(5, F, 2, world::WORKBENCH);
+            check(crafting::detectNearbyStation(reg, wd, at, 3.f) == crafting::StationType::Workbench,
+                  "свой верстак в трёх шагах — рецепты верстака");
+            wd.setVoxel(3, F, 3, world::ALCHEMY_TABLE);
+            check(crafting::detectNearbyStation(reg, wd, at, 3.f) == crafting::StationType::Alchemy,
+                  "из двух станков — ближний");
+            check(crafting::detectNearbyStation(reg, wd, at + glm::vec3(12.f, 0.f, 0.f), 3.f) ==
+                  crafting::StationType::None, "отошёл — станка нет");
+        }
+    }
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Слои генерации мира — в игре, а не только на хосте.
+//
+// Карта по звеньям генератора была одной утилитой tools/worldmap, и
+// на устройстве её не было вовсе. Раскраска теперь общая
+// (world/gen_layers.h), worldmap зовёт её же, а в игре есть экран.
+// ------------------------------------------------------------
+void testGenLayers() {
+    group("слои генерации: общая раскраска, экран в игре");
+    world::blocks();
+    char m[200];
+
+    // ---- 1. Имена и словарь ----
+    u32 badName = 0;
+    for (u32 l = 0; l < world::GEN_LAYER_COUNT; ++l) {
+        const auto layer = (world::GenLayer)l;
+        world::GenLayer back{};
+        const char* title = world::genLayerTitle(layer);
+        if (!world::genLayerById(world::genLayerId(layer), back) || back != layer ||
+            std::strcmp(config::tr(title), title) == 0) ++badName;
+    }
+    std::snprintf(m, sizeof(m), "у всех %u слоёв имя для командной строки и русское название",
+                  world::GEN_LAYER_COUNT);
+    check(badName == 0, m);
+    world::GenLayer none{};
+    check(!world::genLayerById("nonsense", none), "неизвестный слой не находится");
+
+    // ---- 2. Карта: считается, красится, детерминирована ----
+    world::TerrainGenerator gen(0x6E1A7E5ull);
+    world::GenLayerGrid g;
+    const bool built = world::buildGenLayerGrid(gen, 0, 0, 48, 16, g);
+    check(built && g.cells.size() == 48u * 48u && g.worldX(24) == 0 && g.worldZ(0) == -384,
+          "сетка 48×48 с шагом 16 вокруг центра");
+    u32 flat = 0;
+    const char* flatName = nullptr;
+    for (u32 l = 0; l < world::GEN_LAYER_COUNT; ++l) {
+        std::vector<u8> rgb;
+        world::renderGenLayer(gen, g, (world::GenLayer)l, rgb);
+        std::set<u32> colors;
+        for (usize i = 0; i + 2 < rgb.size(); i += 3)
+            colors.insert((u32)rgb[i] << 16 | (u32)rgb[i + 1] << 8 | rgb[i + 2]);
+        if (rgb.size() != 48u * 48u * 3u || colors.size() < 3) {
+            ++flat;
+            if (!flatName) flatName = world::genLayerId((world::GenLayer)l);
+        }
+    }
+    std::snprintf(m, sizeof(m), "каждый слой — картинка, а не заливка%s%s",
+                  flatName ? ": однотонный " : "", flatName ? flatName : "");
+    check(flat == 0, m);
+    {
+        world::TerrainGenerator gen2(0x6E1A7E5ull);
+        world::GenLayerGrid g2;
+        world::buildGenLayerGrid(gen2, 0, 0, 48, 16, g2);
+        std::vector<u8> a, b;
+        world::renderGenLayer(gen, g, world::GenLayer::Basins, a);
+        world::renderGenLayer(gen2, g2, world::GenLayer::Basins, b);
+        check(a == b, "тот же сид — та же карта (водосборы берутся из гидросети)");
+    }
+    {
+        std::atomic<bool> cancel{ true };
+        std::atomic<i32> rows{ 0 };
+        world::GenLayerGrid g3;
+        check(!world::buildGenLayerGrid(gen, 0, 0, 64, 8, g3, &cancel, &rows) && rows.load() == 0,
+              "отменённый расчёт бросается сразу");
+    }
+
+    // ---- 3. worldmap зовёт ту же раскраску, своей копии у него нет ----
+    {
+        const std::string wm = readSource("tools/worldmap/worldmap.cpp");
+        check(!wm.empty() && wm.find("renderGenLayer(") != std::string::npos &&
+              wm.find("void layerPixel(") == std::string::npos,
+              "tools/worldmap рисует слои общей раскраской");
+    }
+
+    // ---- 4. Экран: из настроек, слой, масштаб, «вокруг меня» ----
+    {
+        UiRig rig(2400, 1080, 420);
+        rig.sys.enterGame();
+        rig.sys.openScreen(ui::Screen::Settings);
+        rig.sys.openScreen(ui::Screen::GenLayers);
+        rig.frame();
+        const auto L = rig.sys.genLayersLayout();
+        const ui::Rect area = rig.sys.layout().menuArea();
+        auto inside = [&](const ui::Rect& r) {
+            return r.w > 0.f && r.h > 0.f && r.x >= area.x - 0.5f && r.y >= area.y - 0.5f &&
+                   r.x + r.w <= area.x + area.w + 0.5f && r.y + r.h <= area.y + area.h + 0.5f;
+        };
+        bool ok = inside(L.map) && std::fabs(L.map.w - L.map.h) < 0.5f && inside(L.prev) &&
+                  inside(L.next) && inside(L.around);
+        for (const auto& r : L.scales) ok = ok && inside(r) && !rectsOverlap(r, L.map);
+        check(ok && !rectsOverlap(L.map, L.prev) && !rectsOverlap(L.map, L.around),
+              "карта — квадрат, кнопки рядом с ней и в пределах экрана");
+
+        rig.tap([&] { return rig.sys.genLayersLayout().next; });
+        check(rig.sys.genView.layer == 1, "«>» — следующий слой");
+        rig.tap([&] { return rig.sys.genLayersLayout().prev; });
+        rig.tap([&] { return rig.sys.genLayersLayout().prev; });
+        check(rig.sys.genView.layer == world::GEN_LAYER_COUNT - 1,
+              "«<» с первого — на последний");
+        rig.tap([&] { return rig.sys.genLayersLayout().scales[3]; });
+        check(rig.sys.genView.scaleIdx == 3, "масштаб выбирается кнопкой");
+        const u32 before = rig.sys.genView.recenter;
+        rig.tap([&] { return rig.sys.genLayersLayout().around; });
+        check(rig.sys.genView.recenter == before + 1, "«вокруг меня» просит пересчёт");
+        rig.sys.onBackPressed();
+        check(rig.sys.screen == ui::Screen::Settings, "и экран закрывается в настройки");
+
+        // На бюджетном экране — тоже целиком.
+        UiRig small(1280, 720, 320);
+        small.sys.enterGame();
+        small.sys.openScreen(ui::Screen::Settings);
+        small.sys.openScreen(ui::Screen::GenLayers);
+        small.frame();
+        const auto S = small.sys.genLayersLayout();
+        const ui::Rect sa = small.sys.layout().menuArea();
+        check(S.around.y + S.around.h <= sa.y + sa.h + 0.5f &&
+              S.around.h + 0.5f >= small.sys.layout().dp(ui::theme::TOUCH_MIN_DP),
+              "1280x720: все ряды помещаются, кнопки не мельче пальца");
+    }
+
+    // ---- 5. Игра считает карту в фоне и кладёт её в гнездо ----
+    {
+        const std::string mainSrc = readSource("app/src/main/cpp/src/main.cpp");
+        const usize t = mainSrc.find("void tickGenLayers()");
+        check(t != std::string::npos &&
+              mainSrc.find("jobs::gJobs.submit(&runGenLayerJob", t) != std::string::npos &&
+              mainSrc.find("setGenLayerImage(genLayerTex.view()", t) != std::string::npos,
+              "игра считает карту задачей в фоне и показывает её на экране");
+    }
+}
+
+// ------------------------------------------------------------
+// Тени существ и вещей.
+//
+// Проход теней рисовал ландшафт и растения, а мобы, жители и
+// предметы на земле стояли на солнце без тени — казалось, что они
+// парят. Теперь у воксельных моделей свой конвейер глубины.
+// ------------------------------------------------------------
+void testCreatureShadows() {
+    group("тени: мобы, жители и предметы отбрасывают тень");
+
+    const vk::PipelineDesc d = render::shadowModelDesc(VK_NULL_HANDLE, VK_NULL_HANDLE,
+                                                       VK_FORMAT_D32_SFLOAT);
+    const vk::PipelineDesc m = render::voxModelPipelineDesc(VK_NULL_HANDLE, VK_NULL_HANDLE,
+                                                            VK_FORMAT_D32_SFLOAT);
+    check(d.vertName && std::strcmp(d.vertName, "shaders/voxmodel_shadow.vert.spv") == 0 &&
+          d.fragName == nullptr && d.depthOnly && d.cullMode == VK_CULL_MODE_FRONT_BIT &&
+          d.pushConstantSize == 16 && d.pushConstantStage == VK_SHADER_STAGE_VERTEX_BIT,
+          "конвейер глубины: свой вершинный шейдер, без фрагментного, каскад в постоянной");
+    // По содержимому, а не по адресу: таблицы форматов — static const
+    // в заголовке, и у каждого файла своя копия.
+    bool sameLayout = d.bindingCount == m.bindingCount && d.attrCount == m.attrCount &&
+                      d.bindings && d.attrs && m.bindings && m.attrs;
+    for (u32 i = 0; sameLayout && i < d.bindingCount; ++i)
+        sameLayout = d.bindings[i].stride == m.bindings[i].stride &&
+                     d.bindings[i].perInstance == m.bindings[i].perInstance;
+    for (u32 i = 0; sameLayout && i < d.attrCount; ++i)
+        sameLayout = d.attrs[i].location == m.attrs[i].location &&
+                     d.attrs[i].binding == m.attrs[i].binding &&
+                     d.attrs[i].format == m.attrs[i].format &&
+                     d.attrs[i].offset == m.attrs[i].offset;
+    check(sameLayout, "вершины и экземпляры — те же, что в проходе сцены: буферы общие");
+
+    const std::string shader = readSource("app/src/main/cpp/shaders/voxmodel_shadow.vert");
+    check(shader.find("cam.shadowMat[") != std::string::npos &&
+          shader.find("qrot(iRot, inPos * iScale)") != std::string::npos,
+          "шейдер ставит модель так же, как voxmodel.vert, и смотрит глазами солнца");
+
+    const std::string rs = readSource("app/src/main/cpp/src/render/render_system.cpp");
+    const usize at = rs.find("void RenderSystem::renderShadows(");
+    const usize end = rs.find("\n}", at);
+    const std::string body = at == std::string::npos ? std::string() : rs.substr(at, end - at);
+    check(body.find("mobRenderer_.modelRenderer().renderShadow(") != std::string::npos &&
+          body.find("npcRenderer_.modelRenderer().renderShadow(") != std::string::npos &&
+          body.find("itemRenderer_.modelRenderer().renderShadow(") != std::string::npos,
+          "в каждом каскаде рисуются мобы, жители с игроком и предметы на земле");
+    // Экземпляры выгружаются в prepareFrame — до прохода теней, иначе
+    // тень рисовалась бы по прошлому кадру.
+    const usize up = rs.find("mobRenderer_.upload(ctx);");
+    const usize sh = rs.find("renderShadows(ctx, ds);");
+    check(up != std::string::npos && sh != std::string::npos && up < sh,
+          "экземпляры кадра выгружены раньше, чем рисуются тени");
+}
+
+// ------------------------------------------------------------
+// Жизненный цикл окна: сворачивание не разбирает движок.
+//
+// На каждое сворачивание уходило всё — устройство Vulkan, мир, звук,
+// спавнеры, модели растений — и строилось заново при возвращении.
+// Теперь уходят поверхность и цепочка показа, а звуковой поток
+// закрывается до возвращения; устройство, мир и игрок остаются.
+// Настоящего окна Android на хосте нет, поэтому договор проверяется
+// по исходнику — тем же способом, каким его однажды и сломали бы.
+// ------------------------------------------------------------
+void testWindowLifecycle() {
+    group("окно: сворачивание держит устройство, мир и звук");
+
+    const std::string m = readSource("app/src/main/cpp/src/main.cpp");
+    check(!m.empty(), "main.cpp прочитан");
+    auto body = [&](const char* sig) -> std::string {
+        const usize at = m.find(sig);
+        if (at == std::string::npos) return {};
+        const usize end = m.find("\n    }\n", at);
+        return m.substr(at, end == std::string::npos ? 4000 : end - at);
+    };
+
+    const std::string term = body("void onWindowTerm() {");
+    check(!term.empty() && term.find("vk.releaseSurface()") != std::string::npos &&
+          term.find("audio::engine().suspend()") != std::string::npos &&
+          term.find("suspended_ = true") != std::string::npos &&
+          term.find("leaveWindow()") != std::string::npos,
+          "окно ушло: мир сохранён, поверхность отпущена, звук на паузе");
+    check(term.find("vk.shutdown()") == std::string::npos &&
+          term.find("world.reset()") == std::string::npos &&
+          term.find("registry.clear()") == std::string::npos &&
+          term.find("render.reset()") == std::string::npos &&
+          term.find("audio::engine().shutdown()") == std::string::npos,
+          "и ничего не разбирает: ни устройства, ни мира, ни сущностей, ни звука");
+
+    const std::string init = body("void onWindowInit(android_app* app) {");
+    const usize res = init.find("resumeWindow(app)");
+    const usize full = init.find("crash::step(");
+    check(res != std::string::npos && full != std::string::npos && res < full,
+          "вернувшееся окно сперва пробует прежнее устройство, и только потом полную сборку");
+
+    const std::string resume = body("bool resumeWindow(android_app* app) {");
+    check(resume.find("vk.recreateSurface(w)") != std::string::npos &&
+          resume.find("audio::engine().resume()") != std::string::npos &&
+          resume.find("ui->setScreenSize(") != std::string::npos &&
+          resume.find("applySurfaceGeometry()") != std::string::npos &&
+          resume.find("makeWorld(") == std::string::npos,
+          "возвращение — новая поверхность, размеры и звук; мир не строится заново");
+
+    const std::string all = body("void shutdownAll() {");
+    check(all.find("vk.shutdown()") != std::string::npos &&
+          all.find("world.reset()") != std::string::npos &&
+          all.find("audio::engine().shutdown()") != std::string::npos,
+          "полная разборка — только при выходе");
+    usize quits = 0;
+    for (usize at = m.find("eng.shutdownAll();"); at != std::string::npos;
+         at = m.find("eng.shutdownAll();", at + 1)) ++quits;
+    check(quits == 2 && m.find("eng.onWindowTerm();") == std::string::npos,
+          "выход из меню и закрытие приложения разбирают всё, а не сворачиваются");
+
+    // Контекст: поверхность уходит одна, устройство остаётся.
+    const std::string ctx = readSource("app/src/main/cpp/src/vk/vk_context.cpp");
+    auto fn = [&](const char* sig) -> std::string {
+        const usize at = ctx.find(sig);
+        if (at == std::string::npos) return {};
+        return ctx.substr(at, ctx.find("\n}\n", at) - at);
+    };
+    const std::string rel = fn("void Context::releaseSurface() {");
+    check(rel.find("vkDestroySurfaceKHR") != std::string::npos &&
+          rel.find("destroySwapchain()") != std::string::npos &&
+          rel.find("vkDestroyDevice") == std::string::npos &&
+          rel.find("vkDeviceWaitIdle") != std::string::npos,
+          "releaseSurface: дождаться GPU, отпустить цепочку и поверхность, устройство не трогать");
+    const std::string rec = fn("bool Context::recreateSurface(ANativeWindow* window) {");
+    check(rec.find("vkGetPhysicalDeviceSurfaceSupportKHR") != std::string::npos &&
+          rec.find("swapFormat_ != before") != std::string::npos &&
+          rec.find("createFramebuffers()") != std::string::npos,
+          "recreateSurface проверяет показ и формат цепочки — проходы собраны под прежний");
+
+    // Звук: пауза не отпускает голоса и банк звуков.
+    const std::string au = readSource("app/src/main/cpp/src/audio/audio_engine.cpp");
+    const usize sp = au.find("void AudioEngine::suspend() {");
+    const std::string sus = sp == std::string::npos ? std::string()
+                                                    : au.substr(sp, au.find("\n}\n", sp) - sp);
+    check(!sus.empty() && sus.find("closeStream()") != std::string::npos &&
+          sus.find("freeVoice") == std::string::npos &&
+          sus.find("SoundRegistry") == std::string::npos,
+          "звук на паузе: поток закрыт, голоса и банк звуков на месте");
+    {
+        audio::AudioEngine e;
+        e.suspend();
+        check(!e.resume() && !e.isRunning(),
+              "пауза и возвращение без запущенного звука ничего не ломают");
+    }
+}
+
+// ------------------------------------------------------------
+// Броня и украшения.
+//
+// У сумки шесть ячеек экипировки, а надеть в них было нечего:
+// прочность и починка касались одного оружия. Теперь есть кожа,
+// железо, кольцо и амулет: их делают, надевают, они защищают,
+// тупятся от ударов и чинятся.
+// ------------------------------------------------------------
+void testArmorAndAccessories() {
+    group("экипировка: броня и украшения надеваются, защищают и тупятся");
+    world::blocks();
+    items::items();
+    char m[200];
+    using namespace items;
+
+    struct A { u16 id; EquipSlot slot; bool wears; };
+    const A ALL[] = {
+        { ITEM_LEATHER_CAP,     EquipSlot::Head,   true },
+        { ITEM_LEATHER_TUNIC,   EquipSlot::Chest,  true },
+        { ITEM_LEATHER_PANTS,   EquipSlot::Legs,   true },
+        { ITEM_LEATHER_BOOTS,   EquipSlot::Feet,   true },
+        { ITEM_IRON_HELMET,     EquipSlot::Head,   true },
+        { ITEM_IRON_CHESTPLATE, EquipSlot::Chest,  true },
+        { ITEM_IRON_GREAVES,    EquipSlot::Legs,   true },
+        { ITEM_IRON_BOOTS,      EquipSlot::Feet,   true },
+        { ITEM_GOLD_RING,       EquipSlot::Ring,   false },
+        { ITEM_BONE_AMULET,     EquipSlot::Amulet, false },
+    };
+
+    // ---- 1. Предметы: место, прибавка, модель, рецепт, починка ----
+    u32 bad = 0;
+    const char* firstBad = nullptr;
+    EquipBonus leatherSet, ironSet;
+    for (const A& a : ALL) {
+        const ItemDef& d = items::items().get(a.id);
+        const EquipBonus& e = d.equip;
+        const bool gives = e.physical > 0.f || e.magic > 0.f || e.crit > 0.f ||
+                           e.dodge > 0.f || e.maxHealth > 0.f || e.manaRegen > 0.f;
+        const bool ok = d.name && d.category == ItemCategory::Armor && d.equipSlot == a.slot &&
+                        d.maxStack == 1 && gives && hasOwnModel(a.id) &&
+                        items::items().wears(a.id) == a.wears &&
+                        !crafting::recipes().findByOutput(a.id).empty() &&
+                        (crafting::repairRuleFor(a.id).material != ITEM_NONE) == a.wears &&
+                        std::strcmp(config::tr(d.name), d.name) != 0;
+        if (!ok) { ++bad; if (!firstBad) firstBad = d.name ? d.name : "?"; }
+        if (a.id >= ITEM_LEATHER_CAP && a.id <= ITEM_LEATHER_BOOTS) leatherSet += e;
+        if (a.id >= ITEM_IRON_HELMET && a.id <= ITEM_IRON_BOOTS)    ironSet += e;
+    }
+    std::snprintf(m, sizeof(m), "десять вещей: своё место, прибавка, модель, рецепт, починка, "
+                  "русское имя%s%s", firstBad ? " — нет у " : "", firstBad ? firstBad : "");
+    check(bad == 0, m);
+    std::snprintf(m, sizeof(m), "железо крепче кожи: %.0f%% против %.0f%%",
+                  (double)(ironSet.physical * 100.f), (double)(leatherSet.physical * 100.f));
+    check(ironSet.physical > leatherSet.physical * 1.5f && ironSet.physical < 0.5f, m);
+    {
+        const auto* r = crafting::recipes().findByOutput(ITEM_LEATHER_TUNIC).front();
+        const auto* i = crafting::recipes().findByOutput(ITEM_IRON_CHESTPLATE).front();
+        check(r->station == crafting::StationType::Workbench &&
+              i->station == crafting::StationType::Anvil,
+              "кожу шьют на верстаке, железо куют у наковальни");
+    }
+
+    // ---- 2. Ячейки экипировки берут только своё ----
+    const u32 HEAD = equipSlotIndex(EquipSlot::Head);
+    const u32 CHEST = equipSlotIndex(EquipSlot::Chest);
+    const u32 RING = equipSlotIndex(EquipSlot::Ring);
+    check(HEAD == INV_ARMOR_OFFSET + ARMOR_HEAD && RING == INV_ACC_OFFSET + ACC_RING &&
+          equipSlotIndex(EquipSlot::None) == INV_TOTAL_SLOTS,
+          "места на теле — ячейки экипировки в сумке");
+    check(slotAccepts(HEAD, ITEM_IRON_HELMET) && !slotAccepts(CHEST, ITEM_IRON_HELMET) &&
+          !slotAccepts(HEAD, ITEM_IRON_SWORD) && !slotAccepts(RING, ITEM_BONE_AMULET) &&
+          slotAccepts(HEAD, ITEM_NONE) && slotAccepts(0, ITEM_IRON_HELMET) &&
+          slotAccepts(INV_HOTBAR_OFFSET, ITEM_STONE),
+          "шлем — только на голову, меч — никуда, в сумку — что угодно");
+    {
+        Inventory inv;
+        inv.addItem(ITEM_IRON_SWORD, 1);
+        const i32 at = inv.findItem(ITEM_IRON_SWORD);
+        check(at >= 0 && !inv.swapSlots((u32)at, HEAD) && inv.at(HEAD).empty() &&
+              inv.at((u32)at).itemId == ITEM_IRON_SWORD,
+              "меч в ячейку шлема не переложить — и он остался где был");
+        ItemStack st; st.itemId = ITEM_STONE; st.count = 5;
+        check(inv.putStack(CHEST, st).leftover == 5 && inv.at(CHEST).empty(),
+              "и камень туда не положить");
+        inv.clearAll();
+        inv.addItem(ITEM_IRON_HELMET, 1);
+        const i32 h = inv.findItem(ITEM_IRON_HELMET);
+        check(h >= 0 && inv.swapSlots((u32)h, HEAD) && inv.at(HEAD).itemId == ITEM_IRON_HELMET,
+              "шлем переносится на голову пальцем");
+        // Обмен проверяет обе стороны: меч не встанет на голову и
+        // обменом «шлем — в пояс».
+        inv.addItem(ITEM_IRON_SWORD, 1);
+        const i32 sw = inv.findItem(ITEM_IRON_SWORD);
+        check(sw >= 0 && !inv.swapSlots(HEAD, (u32)sw) && inv.at(HEAD).itemId == ITEM_IRON_HELMET,
+              "обмен шлема на меч не проходит: меч оказался бы на голове");
+
+        // Подбор в ячейки экипировки не кладёт — и места там не
+        // обещает.
+        Inventory full;
+        for (u32 i = 0; i < INV_ARMOR_OFFSET; ++i) { full.at(i).itemId = ITEM_IRON_SWORD; full.at(i).count = 1; }
+        check(!full.hasSpaceFor(ITEM_LEATHER_CAP, 1),
+              "сумка и пояс полны — места нет, пустые ячейки брони не в счёт");
+    }
+
+    // ---- 3. Надеть, сменить, снять ----
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(0.f, 80.f, 0.f));
+    const ecs::Entity pe = pl.entity();
+    Inventory* inv = reg.get<Inventory>(pe);
+    check(inv != nullptr, "у игрока есть сумка");
+    if (!inv) return;
+    inv->clearAll();
+    inv->addItem(ITEM_LEATHER_TUNIC, 1);
+    inv->addItem(ITEM_IRON_CHESTPLATE, 1);
+    const i32 tunic = inv->findItem(ITEM_LEATHER_TUNIC);
+    check(useItemFromSlot(reg, pe, (u32)tunic) == UseResult::Equipped &&
+          inv->at(CHEST).itemId == ITEM_LEATHER_TUNIC && inv->at((u32)tunic).empty(),
+          "«надеть» кладёт куртку на тело, её ячейка пустеет");
+    const i32 plate = inv->findItem(ITEM_IRON_CHESTPLATE);
+    check(plate >= 0 && plate != (i32)CHEST &&
+          useItemFromSlot(reg, pe, (u32)plate) == UseResult::Equipped &&
+          inv->at(CHEST).itemId == ITEM_IRON_CHESTPLATE &&
+          inv->at((u32)plate).itemId == ITEM_LEATHER_TUNIC,
+          "кираса сменяет куртку, куртка ложится на её место");
+    check(useItemFromSlot(reg, pe, CHEST) == UseResult::Unequipped &&
+          inv->at(CHEST).empty() && inv->countOf(ITEM_IRON_CHESTPLATE) == 1,
+          "из ячейки экипировки «снять» — в сумку");
+
+    // Снять некуда — остаётся надетым.
+    {
+        Inventory keep = *inv;
+        inv->clearAll();
+        inv->at(HEAD).itemId = ITEM_IRON_HELMET; inv->at(HEAD).count = 1;
+        for (u32 i = 0; i < INV_ARMOR_OFFSET; ++i) { inv->at(i).itemId = ITEM_STONE; inv->at(i).count = 64; }
+        check(useItemFromSlot(reg, pe, HEAD) == UseResult::NoRoom &&
+              inv->at(HEAD).itemId == ITEM_IRON_HELMET,
+              "сумка полна — шлем не снимается и не теряется");
+        *inv = keep;
+    }
+
+    // Сломанное не надевают.
+    {
+        const i32 t = inv->findItem(ITEM_LEATHER_TUNIC);
+        inv->at((u32)t).wear = items::items().get(ITEM_LEATHER_TUNIC).maxDurability;
+        check(inv->at((u32)t).broken() &&
+              useItemFromSlot(reg, pe, (u32)t) == UseResult::Broken && inv->at(CHEST).empty(),
+              "сломанную куртку не надеть — сначала починить");
+        inv->at((u32)t).wear = 0;
+    }
+
+    // ---- 4. Надетое прибавляется к производным ----
+    progression::tickProgression(reg, 0.01f);
+    const progression::DerivedStats bare = progression::derivedOf(reg, pe);
+    useItemFromSlot(reg, pe, (u32)inv->findItem(ITEM_IRON_CHESTPLATE));
+    inv->addItem(ITEM_GOLD_RING, 1);
+    useItemFromSlot(reg, pe, (u32)inv->findItem(ITEM_GOLD_RING));
+    progression::tickProgression(reg, 0.01f);
+    const progression::DerivedStats worn = progression::derivedOf(reg, pe);
+    const EquipBonus& cp = items::items().get(ITEM_IRON_CHESTPLATE).equip;
+    const EquipBonus& rg = items::items().get(ITEM_GOLD_RING).equip;
+    std::snprintf(m, sizeof(m), "кираса и кольцо: защита %.2f → %.2f, крит %.2f → %.2f, "
+                  "здоровье %.0f → %.0f",
+                  (double)bare.damageResistPhysical, (double)worn.damageResistPhysical,
+                  (double)bare.critChanceBonus, (double)worn.critChanceBonus,
+                  (double)bare.maxHealth, (double)worn.maxHealth);
+    check(std::abs(worn.damageResistPhysical - bare.damageResistPhysical - cp.physical) < 1e-4f &&
+          std::abs(worn.critChanceBonus - bare.critChanceBonus - rg.crit) < 1e-4f &&
+          std::abs(worn.maxHealth - bare.maxHealth - rg.maxHealth) < 1e-3f, m);
+    {
+        progression::DerivedStats d{};
+        EquipBonus lots; lots.physical = 5.f; lots.dodge = 5.f;
+        progression::applyEquipment(d, lots);
+        check(d.damageResistPhysical <= 0.70f + 1e-6f && d.dodgeChance <= 0.60f + 1e-6f,
+              "потолок защиты и уворота тот же, что у Древа");
+    }
+
+    // ---- 5. Защита снимает урон, удар тупит броню ----
+    const ecs::Entity wolf = reg.create();
+    reg.add(wolf, ecs::Transform{ glm::vec3(0.f, 80.f, -3.f) });
+    reg.add(wolf, ecs::Health{ 20.f, 20.f, 0.f, 0.f });
+    reg.add(wolf, mobs::MobTag{ 1 });
+    auto* hp = reg.get<ecs::Health>(pe);
+    auto hitFor = [&](u32 source) {
+        hp->current = hp->max;
+        hp->invulnTime = 0.f;
+        // Уворот — бросок кости (3 % и у новичка); проверке нужен
+        // удар, который дошёл.
+        if (auto* pr = reg.get<progression::Progression>(pe)) pr->derived.dodgeChance = 0.f;
+        combat::DamageInstance hit{};
+        hit.amount = 40.f;
+        hit.sourceEntity = source;
+        hit.targetEntity = (u32)pe;
+        combat::applyDamage(reg, pe, hit);
+        return hp->max - hp->current;
+    };
+    const u16 wear0 = inv->at(CHEST).wear;
+    const f32 armored = hitFor((u32)wolf);
+    check(inv->at(CHEST).wear == wear0 + 1 && inv->at(RING).wear == 0,
+          "укус волка тупит кирасу на единицу, кольцо — не тупится");
+    hitFor(0);
+    check(inv->at(CHEST).wear == wear0 + 1, "тик яда или горения броню не тупит");
+
+    // Слово о поломке говорит игрок: кирасе остался один удар.
+    pl.watchArmor();
+    pl.brokenItem = pl.wornItem = ITEM_NONE;
+    inv->at(CHEST).wear = items::items().get(ITEM_IRON_CHESTPLATE).maxDurability - 1;
+    pl.watchArmor();
+    hitFor((u32)wolf);
+    pl.watchArmor();
+    check(inv->at(CHEST).broken() && pl.brokenItem == ITEM_IRON_CHESTPLATE,
+          "последний удар ломает кирасу — и игроку об этом скажут");
+    progression::tickProgression(reg, 0.01f);
+    const f32 brokenHit = hitFor((u32)wolf);
+    std::snprintf(m, sizeof(m), "в кирасе удар снял %.1f, в сломанной — %.1f",
+                  (double)armored, (double)brokenHit);
+    check(armored < brokenHit - 1.f &&
+          std::abs(progression::derivedOf(reg, pe).damageResistPhysical -
+                   bare.damageResistPhysical) < 1e-4f, m);
+
+    // Починка: у наковальни железом.
+    {
+        crafting::CraftContext ctx;
+        ctx.inventory = inv;
+        ctx.nearbyStation = crafting::StationType::Anvil;
+        inv->addItem(ITEM_IRON_INGOT, 5);
+        check(crafting::repair(ctx, (i32)CHEST) == crafting::CraftStatus::Ok &&
+              inv->at(CHEST).wear == 0 && !inv->at(CHEST).broken(),
+              "сломанную кирасу чинят у наковальни, не снимая");
+    }
+}
+
 void testCreaturesShareTheItemVoxel() {
     group("существа: тот же воксель, что у предметов");
 
@@ -32401,6 +33294,44 @@ void testCreaturesReachTheFrame() {
         for (const auto& [mesh, inst] : mr.frame()) flashed &= std::fabs(inst.flash - 0.5f) < 1e-4f;
         check(flashed, "удар — и все части вспыхивают вполсилы на половине срока вспышки");
         reg.destroy(sheep);
+    }
+
+    // ---- Враждебные двуногие — с оружием в руке ----
+    //
+    // Бандит, скелет и страж замахивались пустыми руками: у мобов не
+    // было оружия вовсе. Теперь вид знает своё (MobDef::weaponId), и
+    // модель предмета стоит у кисти, у великана — крупнее.
+    {
+        const u16 armed[] = { mobs::MOB_SKELETON, mobs::MOB_GOBLIN, mobs::MOB_BANDIT,
+                              mobs::MOB_WITCH, mobs::MOB_BOSS_WARDEN, mobs::MOB_BOSS_HOLLOW };
+        render::MobRenderer mr;
+        mr.buildModels();
+        bool known = true;
+        for (u16 id : armed)
+            known &= mobs::mobRegistry().get(id).weaponId != 0 &&
+                     mr.weaponMesh(id) != render::CreatureModels::NONE;
+        check(known, "у каждого вооружённого двуногого есть своё оружие и его модель");
+        check(mr.weaponMesh(mobs::MOB_WOLF) == render::CreatureModels::NONE &&
+              mr.weaponMesh(mobs::MOB_SHEEP) == render::CreatureModels::NONE,
+              "у зверя оружия нет");
+
+        const ecs::Entity sk = mobs::spawnMob(wd, reg, mobs::MOB_SKELETON,
+                                              glm::vec3(2.5f, (f32)F, 2.5f));
+        check(sk.valid(), "скелет поставлен");
+        mr.rebuild(reg, 0.f);
+        const entity::Rig& rig = mobs::rigFor(mobs::MOB_SKELETON);
+        u32 visible = 0;
+        for (u8 i = 0; i < rig.count; ++i) visible += rig.parts[i].visible ? 1u : 0u;
+        u32 held = 0;
+        for (const auto& [mesh, inst] : mr.frame())
+            held += mesh == mr.weaponMesh(mobs::MOB_SKELETON) ? 1u : 0u;
+        std::snprintf(m, sizeof(m), "у скелета %u частей и меч: в кадре %zu моделей, мечей %u",
+                      visible, mr.frame().size(), held);
+        check(held == 1 && mr.frame().size() == visible + 1, m);
+        reg.destroy(sk);
+        check(render::MobRenderer::heldScale(mobs::mobRegistry().get(mobs::MOB_BOSS_WARDEN).bodyHeight) > 1.5f &&
+              render::MobRenderer::heldScale(mobs::mobRegistry().get(mobs::MOB_BANDIT).bodyHeight) == 1.f,
+              "секира стража крупнее меча разбойника — по росту");
     }
 
     // ---- Жители: меч стражника у кисти, метки над старостой и торговцем ----
@@ -33941,8 +34872,8 @@ void testPresentationScript() {
         config::settings() = saved;
         config::L().setLanguage(saved.language);
     }
-    std::snprintf(m, sizeof(m), "«37 рецептов» — столько и есть (%zu)", crafting::recipes().count());
-    check(crafting::recipes().count() == 37, m);
+    std::snprintf(m, sizeof(m), "«50 рецептов» — столько и есть (%zu)", crafting::recipes().count());
+    check(crafting::recipes().count() == 50, m);
     check((u32)mobs::MOB_COUNT - 1u == 12u, "«двенадцать видов существ» — столько и есть");
     check((u32)npc::NpcRole::Count == 7u, "«семь ролей» жителей — столько и есть");
 }
@@ -34254,6 +35185,9 @@ void testPresentationRuns() {
             P.seek(present::shotStart(2) + 1.f);
             P.next();
             check(P.now().shot == 3 && !P.now().transition, "«далее» — сразу следующий кадр");
+            P.go(8);
+            check(P.now().shot == 8 && !P.now().transition && P.now().local < 0.1f,
+                  "выбор этапа — сразу к началу выбранного кадра");
 
             // Время идёт, события сыплют осколки.
             P.seek(M + 0.9f);
@@ -34294,6 +35228,26 @@ void testPresentationScreen() {
     rig.sys.onPresentationNext = [&]() { ++nexts; };
     rig.tap([&] { return rig.sys.presentationLayout().next; });
     check(nexts == 1, "«далее» зовёт движок");
+    // Выбор этапа: сетка открывается кнопкой, этап — касанием.
+    int went = -1;
+    rig.sys.onPresentationGoto = [&](u32 s) { went = (int)s; };
+    rig.tap([&] { return rig.sys.presentationLayout().stages; });
+    check(rig.sys.presentationPicker, "«этапы» открывают выбор этапа");
+    rig.tap([&] { return rig.sys.presentationLayout().stageCells[7]; });
+    check(went == 7 && !rig.sys.presentationPicker,
+          "касание этапа переходит к нему и закрывает выбор");
+    rig.tap([&] { return rig.sys.presentationLayout().stages; });
+    rig.sys.onBackPressed();
+    check(!rig.sys.presentationPicker && rig.sys.screen == ui::Screen::Presentation,
+          "«назад» сперва закрывает выбор, а не ролик");
+    rig.tap([&] { return rig.sys.presentationLayout().stages; });
+    rig.tap([&] {
+        const ui::PresentationLayout L = rig.sys.presentationLayout();
+        return ui::Rect{ L.barTop.x + 4.f, L.barTop.y + L.barTop.h + 4.f, 8.f, 8.f };
+    });
+    check(!rig.sys.presentationPicker && rig.sys.screen == ui::Screen::Presentation,
+          "касание мимо сетки закрывает выбор");
+
     rig.tap([&] { return rig.sys.presentationLayout().close; });
     check(rig.sys.screen == ui::Screen::MainMenu, "крестик — тоже в главное меню");
 
@@ -34313,6 +35267,19 @@ void testPresentationScreen() {
         std::snprintf(m, sizeof(m), "%dx%d: рассказ — между полосами, и ему есть место", sz.w, sz.h);
         check(L.text.y >= L.barTop.y + L.barTop.h && L.text.y + L.text.h <= L.barBottom.y &&
               L.text.h > (f32)sz.h * 0.3f, m);
+        presentationView(r.sys.presentation, 2);
+        const ui::PresentationLayout P = r.sys.presentationLayout();
+        bool cellsOk = P.stageCount == present::shotCount() &&
+                       !rectsOverlap(P.stages, P.next) && P.stages.h >= minH;
+        for (u32 i = 0; i < P.stageCount; ++i) {
+            const ui::Rect& c = P.stageCells[i];
+            cellsOk &= c.h >= minH && c.y >= P.barTop.y + P.barTop.h &&
+                       c.y + c.h <= P.barBottom.y && c.x >= 0.f && c.x + c.w <= (f32)sz.w;
+            for (u32 j = i + 1; j < P.stageCount; ++j) cellsOk &= !rectsOverlap(c, P.stageCells[j]);
+        }
+        std::snprintf(m, sizeof(m), "%dx%d: кнопки этапов — все, не мельче пальца, между полосами",
+                      sz.w, sz.h);
+        check(cellsOk, m);
     }
     config::settings() = savedCfg;
     config::L().setLanguage(savedCfg.language);
@@ -34550,6 +35517,12 @@ int main() {
     testCloudsAreNotOneColour();
     testSkyObjectsAreCells();
     testControlIconsReadAtAGlance();
+    testWorldKeepsItsSlot();
+    testPlayerBuiltStations();
+    testArmorAndAccessories();
+    testGenLayers();
+    testCreatureShadows();
+    testWindowLifecycle();
     testPresentationScript();
     testPresentationScene();
     testPresentationEdits();

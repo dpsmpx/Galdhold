@@ -1,0 +1,71 @@
+#version 450
+// Карта теней: воксельные модели глазами солнца (render/shadow_map.h).
+//
+// Мобы, жители и предметы на земле тени не отбрасывали: проход теней
+// рисовал только ландшафт и растения. Здесь — та же сборка экземпляра,
+// что в voxmodel.vert (место, поворот кватернионом, масштаб), и
+// матрица каскада вместо камеры. Номер каскада — в push-константе, как
+// у растений: тот же поток экземпляров рисуется в каждый слой.
+layout(location = 0) in vec3 inPos;       // вершина модели
+layout(location = 1) in vec4 inColor;     // цвет вокселя, u8x4 UNORM
+layout(location = 2) in vec3 inNormal;    // осевая нормаль грани
+
+// Экземпляр — формат VoxelModelInstance целиком: привязка общая с
+// основным проходом. Подкраска и вспышка тени не меняют.
+layout(location = 3) in vec3 iPos;
+layout(location = 4) in float iScale;
+layout(location = 5) in vec4 iRot;        // кватернион (x, y, z, w)
+layout(location = 6) in vec4 iTint;
+layout(location = 7) in float iFlash;
+
+layout(set = 0, binding = 0) uniform CameraUbo {
+    mat4 viewProj;
+    mat4 invViewProj;
+    vec4 cameraPos;
+    vec4 screenSize;
+    vec4 sunDir;
+    vec4 fogParams;   // start, end, timeOfDay, time
+    vec4 skyColor;     // цвет неба, sRGB; w — доля дня, 0 ночь, 1 день
+    // Свет суток, посчитанный ОДИН раз за кадр в render::Camera::toUbo.
+    // Раньше каждый фрагментный шейдер считал это сам, на каждый
+    // пиксель, хотя зависит оно только от uniform. См. CameraUbo.
+    vec4 sunLight;     // rgb — цвет солнца, линейный; w — день x над горизонтом
+    vec4 ambLight;     // rgb — оттенок рассеянного света; w — его сила
+    vec4 skyLinear;    // rgb — цвет неба, линейный; w — солнце над горизонтом
+    // Погода. weather: x — доля неба под тучами, y — сила осадков,
+    // z — яркость радуги, w — снег (0 дождь, 1 снег).
+    // wind: xy — ветер в блоках в секунду, z — время в секундах,
+    // w — зерно крапчатости блоков (см. render::tintSeedOf).
+    vec4 weather;
+    vec4 wind;
+
+    // ---- Точечные источники: факелы, фонари, огонь в руке ----
+    //
+    // lightInfo.x — сколько источников прислали. Ноль — цикл в
+    // шейдере не выполняется ни разу.
+    vec4 lightInfo;
+    vec4 lightPos[8];    // xyz — где, w — радиус гашения
+    vec4 lightColor[8];  // rgb — цвет, линейный; w — яркость
+
+    // Настройки графики (config/graphics.h), см. Camera::toUbo.
+    vec4 quality;        // x небо, y вода, z затенение углов (0..2), w яркость (1 — как есть)
+    vec4 quality2;       // x ветер в растениях, y каскадов тени, z выборок PCF, w 1/сторона карты
+    vec4 shadowSplits;   // xyz — дальние границы каскадов, w — где тень начинает гаснуть
+    vec4 shadowTexel;    // xyz — тексель каскада, блоков
+    vec4 shadowBias;     // xyz — сдвиг глубины каскада
+    mat4 shadowMat[3];   // мир -> карта теней каскада
+} cam;
+
+layout(push_constant) uniform Push {
+    vec4 cascade;   // x — номер каскада
+} pc;
+
+// Поворот вектора кватернионом — та же формула, что в voxmodel.vert.
+vec3 qrot(vec4 q, vec3 v) {
+    return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+}
+
+void main() {
+    vec3 world = iPos + qrot(iRot, inPos * iScale);
+    gl_Position = cam.shadowMat[int(pc.cascade.x + 0.5)] * vec4(world, 1.0);
+}

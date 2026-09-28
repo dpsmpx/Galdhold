@@ -13,13 +13,15 @@
 //   ./tools/worldmap/run.sh --seed 1 --layer relief --out build/worldmap/s1
 //   ./tools/worldmap/run.sh --seed 1 --layer all --stats
 //
-// Слои — по звеньям цепочки генерации:
+// Слои — по звеньям цепочки генерации; раскраска общая с игрой
+// (world/gen_layers.h, экран «Слои мира»):
 //   macro       крупный рельеф: высота, по которой течёт вода;
 //   meso        средние формы: холмы, гребни, террасы (высота минус крупная);
 //   height      итоговая высота;  slope — крутизна;
 //   landform    тип рельефа;  region — характер области;
 //   humidity, temperature — климат;  biome — биом;
-//   water       реки, озёра, море;  influence — близость воды (сырость);
+//   water       реки, озёра, море;  basins — водосборы гидросети;
+//   influence   близость воды (сырость);
 //   vegetation  доля деревьев;  decor — густота мелочи (трава, цветы, камни);
 //   relief      сводная карта: рельеф с отмывкой, цвет поверхности, вода.
 // all — все подряд.
@@ -31,6 +33,7 @@
 // ============================================================
 #include "world/terrain.h"
 #include "world/features.h"
+#include "world/gen_layers.h"
 #include "world/flora.h"
 #include "world/block.h"
 #include "world/chunk.h"
@@ -61,140 +64,13 @@ struct Opts {
     i32 chunks = 400;          ///< сколько чанков мерить в --stats
 };
 
-struct Cell {
-    TerrainGenerator::Column col;
-    hydro::ColumnWater water;
-    i32 ground = 0;            ///< земля после рек
-    i32 wx = 0, wz = 0;
-};
+using Cell = GenLayerCell;
 
-
-u8 clamp8(f32 v) { return (u8)std::clamp(v, 0.f, 255.f); }
-
-void rgbOf(u32 c, f32& r, f32& g, f32& b) {
-    r = (f32)((c >> 24) & 0xFF); g = (f32)((c >> 16) & 0xFF); b = (f32)((c >> 8) & 0xFF);
-}
-
-/// Зелёная шкала 0..1: от голой земли к чаще.
-void greens(f32 v, u8* o) {
-    v = std::clamp(v, 0.f, 1.f);
-    o[0] = clamp8(236 - v * 206); o[1] = clamp8(232 - v * 112); o[2] = clamp8(210 - v * 180);
-}
-
-/// Цвет для числа в [-1, 1]: синий — ноль — красный.
-void diverging(f32 v, u8* o) {
-    v = std::clamp(v, -1.f, 1.f);
-    if (v < 0.f) { o[0] = clamp8(255 + v * 200); o[1] = clamp8(255 + v * 140); o[2] = 255; }
-    else         { o[0] = 255; o[1] = clamp8(255 - v * 140); o[2] = clamp8(255 - v * 200); }
-}
-
-const u32 BIOME_RGB[BIOME_COUNT] = {
-    0x2E5A9Cu, 0xE8D8A0u, 0x8CC66Au, 0x3E8C3Au, 0x4E7A5Au, 0xE0C878u,
-    0xC0B060u, 0xE8F0F4u, 0x8A8A8Au, 0x5A7A4Au, 0x8A3A2Au, 0x4A3A3Au,
-};
-
-void grid(const Opts& o, const TerrainGenerator& gen, std::vector<Cell>& cells) {
-    const i32 n = o.px;
-    cells.resize((usize)n * n);
-    const i32 x0 = o.cx - n * o.scale / 2, z0 = o.cz - n * o.scale / 2;
-    for (i32 j = 0; j < n; ++j)
-        for (i32 i = 0; i < n; ++i) {
-            const i32 wx = x0 + i * o.scale, wz = z0 + j * o.scale;
-            Cell& c = cells[(usize)j * n + i];
-            c.wx = wx; c.wz = wz;
-            c.col = gen.column(wx, wz);
-            c.water = gen.hydrology().column(wx, wz, c.col.surface);
-            c.ground = c.water.kind == hydro::ColumnWater::None ? c.col.surface
-                                                                : c.water.surface;
-        }
-}
-
-/// Вода в колонке: река, озеро или море.
-bool wetCell(const Cell& c) {
-    if (c.water.waterTop >= 0) return true;
-    return c.ground <= TerrainGenerator::SEA_LEVEL;
-}
-
-void layerPixel(const Opts& o, const TerrainGenerator& gen, const std::vector<Cell>& cells,
-                i32 i, i32 j, const std::string& layer, u8* p)
-{
-    const i32 n = o.px;
-    const Cell& c = cells[(usize)j * n + i];
-    auto at = [&](i32 a, i32 b) -> const Cell& {
-        a = std::clamp(a, 0, n - 1); b = std::clamp(b, 0, n - 1);
-        return cells[(usize)b * n + a];
-    };
-    const f32 gx = (f32)(at(i + 1, j).ground - at(i - 1, j).ground) / (2.f * o.scale);
-    const f32 gz = (f32)(at(i, j + 1).ground - at(i, j - 1).ground) / (2.f * o.scale);
-    const f32 slope = std::sqrt(gx * gx + gz * gz);
-
-    if (layer == "height") {
-        const u8 v = clamp8((f32)c.ground * 2.f);
-        p[0] = p[1] = p[2] = v;
-    } else if (layer == "macro") {
-        const u8 v = clamp8(c.col.heightRoute * 2.f);
-        p[0] = p[1] = p[2] = v;
-    } else if (layer == "meso") {
-        diverging(((f32)c.col.surface - c.col.heightRoute) / 24.f, p);
-    } else if (layer == "influence") {
-        if (wetCell(c)) { p[0] = 40; p[1] = 90; p[2] = 200; }
-        else {
-            const f32 v = std::clamp(c.water.near, 0.f, 1.f);
-            p[0] = clamp8(240 - v * 170); p[1] = clamp8(236 - v * 60); p[2] = clamp8(220 - v * 60);
-        }
-    } else if (layer == "vegetation") {
-        if (wetCell(c)) { p[0] = 40; p[1] = 90; p[2] = 200; }
-        else greens(floraTreeCover(gen, c.col, c.wx, c.wz, c.water.near) / 0.85f, p);
-    } else if (layer == "decor") {
-        if (wetCell(c)) { p[0] = 40; p[1] = 90; p[2] = 200; }
-        else greens(floraDecorDensity(gen, c.col, c.wx, c.wz, c.water.near), p);
-    } else if (layer == "biome") {
-        const u32 rgb = BIOME_RGB[c.col.climate.biome];
-        p[0] = (u8)(rgb >> 16); p[1] = (u8)(rgb >> 8); p[2] = (u8)rgb;
-    } else if (layer == "humidity") {
-        diverging(-c.col.climate.humidity, p);
-    } else if (layer == "temperature") {
-        diverging(c.col.climate.temperature, p);
-    } else if (layer == "slope") {
-        const u8 v = clamp8(255.f - slope * 100.f);
-        p[0] = p[1] = p[2] = v;
-    } else if (layer == "water") {
-        if (wetCell(c)) { p[0] = 40; p[1] = 90; p[2] = 200; }
-        else if (c.water.bank) { p[0] = 120; p[1] = 170; p[2] = 230; }
-        else { const u8 v = clamp8(40 + c.ground * 1.5f); p[0] = p[1] = p[2] = v; }
-    } else if (layer == "landform") {
-        const u32 rgb = landformDebugColor(c.col.landform);
-        p[0] = (u8)(rgb >> 16); p[1] = (u8)(rgb >> 8); p[2] = (u8)rgb;
-    } else if (layer == "region") {
-        diverging(c.col.climate.region * 2.f - 1.f, p);
-    } else {  // relief
-        const BiomeDef& bd = BiomeField(0).def(c.col.climate.biome);
-        u32 top = blocks().get(bd.surfaceBlock).colorTop;
-        if (c.col.climate.biome == Mountains && c.ground > TerrainGenerator::SNOW_LINE)
-            top = blocks().get(SNOW).colorTop;
-        f32 r, g, b; rgbOf(top, r, g, b);
-        // Отмывка: свет с северо-запада, как на бумажных картах.
-        const f32 shade = std::clamp(1.f + (-gx - gz) * 0.55f, 0.45f, 1.45f);
-        const f32 alt = 0.85f + (f32)c.ground / 300.f;
-        r *= shade * alt; g *= shade * alt; b *= shade * alt;
-        if (wetCell(c)) {
-            const f32 depth = (f32)std::max(0, (c.water.waterTop >= 0 ? c.water.waterTop
-                                                                      : TerrainGenerator::SEA_LEVEL)
-                                               - c.ground);
-            const f32 k = std::clamp(depth / 14.f, 0.f, 1.f);
-            r = 70 - 40 * k; g = 130 - 50 * k; b = 210 - 40 * k;
-        }
-        p[0] = clamp8(r); p[1] = clamp8(g); p[2] = clamp8(b);
-    }
-}
-
-void writeLayer(const Opts& o, const TerrainGenerator& gen, const std::vector<Cell>& cells,
-                const std::string& layer) {
-    std::vector<u8> rgb((usize)o.px * o.px * 3);
-    for (i32 j = 0; j < o.px; ++j)
-        for (i32 i = 0; i < o.px; ++i)
-            layerPixel(o, gen, cells, i, j, layer, &rgb[((usize)j * o.px + i) * 3]);
-    const std::string path = o.out + "_" + layer + ".png";
+void writeLayer(const Opts& o, const TerrainGenerator& gen, const GenLayerGrid& g,
+                GenLayer layer) {
+    std::vector<u8> rgb;
+    renderGenLayer(gen, g, layer, rgb);
+    const std::string path = o.out + "_" + genLayerId(layer) + ".png";
     if (render::writePngFile(path.c_str(), rgb.data(), (u32)o.px, (u32)o.px))
         std::printf("worldmap: %s\n", path.c_str());
     else
@@ -207,7 +83,8 @@ f64 pct(std::vector<f64>& v, f64 q) {
     return v[(usize)std::min<f64>((f64)v.size() - 1, q * (f64)(v.size() - 1))];
 }
 
-void printStats(const Opts& o, const TerrainGenerator& gen, const std::vector<Cell>& cells) {
+void printStats(const Opts& o, const TerrainGenerator& gen, const GenLayerGrid& g) {
+    const std::vector<Cell>& cells = g.cells;
     const i32 n = o.px;
     std::vector<f64> hs, slopes;
     hs.reserve(cells.size()); slopes.reserve(cells.size());
@@ -218,7 +95,7 @@ void printStats(const Opts& o, const TerrainGenerator& gen, const std::vector<Ce
             const Cell& c = cells[(usize)j * n + i];
             hs.push_back(c.ground);
             ++biomeCount[c.col.climate.biome];
-            if (wetCell(c)) ++wet;
+            if (genLayerWet(c)) ++wet;
             if (c.water.kind == hydro::ColumnWater::Channel) ++river;
             if (i + 1 < n) {
                 const Cell& r = cells[(usize)j * n + i + 1];
@@ -310,7 +187,7 @@ void printStats(const Opts& o, const TerrainGenerator& gen, const std::vector<Ce
     static const char* NAMES[] = { "дуб", "берёза", "ель", "акация", "пальма", "сухостой", "кактус",
                                    "куст", "сухой куст", "папоротник", "трава", "высокая трава",
                                    "цветы", "тростник", "галька", "камень", "бревно", "пень", "грибы",
-                                   "факел" };
+                                   "факел", "станок" };
     static_assert(sizeof(NAMES) / sizeof(NAMES[0]) == (usize)FloraKind::Count);
     std::printf("растения по видам:");
     for (usize k = 0; k < (usize)FloraKind::Count; ++k)
@@ -337,17 +214,22 @@ int main(int argc, char** argv) {
     }
     blocks();
     TerrainGenerator gen(o.seed);
-    std::vector<Cell> cells;
+    GenLayerGrid grid;
     const auto t0 = std::chrono::steady_clock::now();
-    grid(o, gen, cells);
+    buildGenLayerGrid(gen, o.cx, o.cz, o.px, o.scale, grid);
     const f64 ms = std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - t0).count();
     std::printf("worldmap: %d x %d колонок за %.0f мс (с гидросетью)\n", o.px, o.px, ms);
 
-    static const char* ALL[] = { "relief", "macro", "meso", "height", "biome", "humidity",
-                                 "temperature", "slope", "water", "influence", "landform",
-                                 "region", "vegetation", "decor" };
-    if (o.layer == "all") for (const char* l : ALL) writeLayer(o, gen, cells, l);
-    else if (o.layer != "none") writeLayer(o, gen, cells, o.layer);
-    if (o.stats) printStats(o, gen, cells);
+    if (o.layer == "all") {
+        for (u32 l = 0; l < GEN_LAYER_COUNT; ++l) writeLayer(o, gen, grid, (GenLayer)l);
+    } else if (o.layer != "none") {
+        GenLayer l;
+        if (!genLayerById(o.layer, l)) {
+            std::printf("worldmap: нет слоя «%s»\n", o.layer.c_str());
+            return 2;
+        }
+        writeLayer(o, gen, grid, l);
+    }
+    if (o.stats) printStats(o, gen, grid);
     return 0;
 }

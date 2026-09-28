@@ -100,7 +100,7 @@ glm::vec3 gripPoint(const VoxelModel& m, bool upright) {
 }
 
 void placeHeld(u32 mesh, const VoxelModel& model, const entity::Grip& grip,
-               f32 flash, ModelInstances& out, bool upright)
+               f32 flash, ModelInstances& out, bool upright, f32 scale)
 {
     if (!grip.valid || mesh == CreatureModels::NONE) return;
     // Стоящую модель (факел) держат не как клинок: остриё клинка идёт
@@ -115,8 +115,10 @@ void placeHeld(u32 mesh, const VoxelModel& model, const entity::Grip& grip,
         : glm::quat(1.f, 0.f, 0.f, 0.f);
     const glm::quat rot = grip.rot * holdRotation() * lay;
     VoxelModelInstance inst{};
-    inst.pos   = grip.pos - rot * gripPoint(model, upright);
-    inst.scale = 1.f;
+    // Великан держит оружие под свою руку: модель та же, крупнее, и
+    // хват — в той же точке кисти.
+    inst.pos   = grip.pos - rot * (gripPoint(model, upright) * scale);
+    inst.scale = scale;
     inst.rot   = toVec4(rot);
     inst.tintGpu = packInstanceColor(0xFFFFFFFFu);
     inst.flash = std::clamp(flash, 0.f, 1.f);

@@ -44,6 +44,9 @@ struct Progression {
     /// Кэш производных (пересчитывается при изменении)
     DerivedStats derived{};
     bool derivedDirty = true;
+    /// Отпечаток надетого (items::Inventory::equipmentSignature) на
+    /// момент последнего пересчёта: надели, сняли, сломали — другой.
+    u32 equipSig = 0;
 
     /// Возвращает true, если в результате добавления XP подняли уровень.
     /// levelUpsOut — сколько уровней получено за один вызов.
@@ -85,6 +88,10 @@ void rewardKillXP(ecs::Registry& reg,
 ///   - регенерация ресурсов
 ///   - тик статусов (вынесено отдельно, см. combat)
 void tickProgression(ecs::Registry& reg, f32 dt);
+
+/// Прибавить надетое к производным. Потолки защиты и уворота — те
+/// же, что у Древа (computeDerived): броня не делает неуязвимым.
+void applyEquipment(DerivedStats& d, const items::EquipBonus& worn);
 
 /// Производные — быстрый доступ через кэш компонента.
 const DerivedStats& derivedOf(ecs::Registry& reg, ecs::Entity e);

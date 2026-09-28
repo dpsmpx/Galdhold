@@ -307,6 +307,7 @@ void Player::updateImpl(world::ChunkManager& world,
     // предметы, а лежит. Дать ему ещё кадр обычной жизни значило бы
     // показать труп, идущий по своим делам.
     tickDeath(world, dt);
+    watchArmor();
     if (dead) {
         controller.update(world, physics::MoveInput{}, dt);
         return;
@@ -771,10 +772,6 @@ glm::vec3 Player::eyePosition() const {
     return controller.state().position + glm::vec3(0.f, firstPersonEye, 0.f);
 }
 
-glm::vec3 Player::centerPosition() const {
-    return controller.state().position +
-           glm::vec3(0.f, controller.box.height * 0.5f, 0.f);
-}
 
 void Player::zoomCamera(f32 factor) {
     if (!(factor > 0.f)) return;
@@ -921,6 +918,22 @@ void Player::noticeWear(u16 itemId, u32 was, u32 left, u32 maxD) {
     if (left == 0 && was > 0) { brokenItem = itemId; return; }
     // Десятая часть — предупреждение, один раз: на пересечении черты.
     if (left * 10 <= maxD && was * 10 > maxD) wornItem = itemId;
+}
+
+void Player::watchArmor() {
+    auto* inv = reg_ ? reg_->get<items::Inventory>(entity_) : nullptr;
+    if (!inv) return;
+    for (u32 i = 0; i < items::INV_ARMOR_SLOTS; ++i) {
+        const items::ItemStack& s = inv->at(items::INV_ARMOR_OFFSET + i);
+        const u16 id   = s.empty() ? (u16)items::ITEM_NONE : s.itemId;
+        const u32 left = s.wears() ? s.durability() : 0u;
+        // Та же вещь, и прочности убыло — удар. Другая вещь (надели,
+        // сняли, починили) — просто запоминаем.
+        if (id != items::ITEM_NONE && id == armorItem_[i] && left < armorLeft_[i])
+            noticeWear(id, armorLeft_[i], left, s.def().maxDurability);
+        armorItem_[i] = id;
+        armorLeft_[i] = left;
+    }
 }
 
 void Player::wearSlot(u32 slot, u16 amount) {

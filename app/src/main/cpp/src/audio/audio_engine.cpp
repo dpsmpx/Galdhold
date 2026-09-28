@@ -220,8 +220,9 @@ void AudioEngine::closeStream() {
 }
 
 void AudioEngine::shutdown() {
-    const bool wanted = wantStream_;
+    const bool wanted = wantStream_ || suspended_;
     wantStream_ = false;
+    suspended_ = false;
     disconnected_.store(false, std::memory_order_relaxed);
     if (!stream_ && !wanted) return;
     closeStream();
@@ -230,6 +231,26 @@ void AudioEngine::shutdown() {
     // остановки, остались бы действительными после повторного пуска.
     for (i32 i = 0; i < MAX_VOICES; ++i) freeVoice(i);
     LOGI("AudioEngine: остановлен");
+}
+
+void AudioEngine::suspend() {
+    if (!wantStream_) return;
+    wantStream_ = false;
+    suspended_ = true;
+    disconnected_.store(false, std::memory_order_relaxed);
+    closeStream();
+    LOGI("AudioEngine: приостановлен");
+}
+
+bool AudioEngine::resume() {
+    if (!suspended_) return stream_ != nullptr;
+    suspended_ = false;
+    wantStream_ = true;
+    disconnected_.store(false, std::memory_order_relaxed);
+    reopenIn_ = 0.f;
+    if (openStream()) return true;
+    reopenIn_ = 1.f;   // дальше — update(), раз в секунду
+    return false;
 }
 
 i32 AudioEngine::claimVoice() {
@@ -358,23 +379,12 @@ void AudioEngine::setVoiceGain(VoiceHandle v, f32 gain) {
     vo->baseGain.store(gain, std::memory_order_relaxed);
 }
 
-void AudioEngine::setVoicePosition(VoiceHandle v, const glm::vec3& pos) {
-    Voice* vo = resolve(v);
-    if (!vo) return;
-    if (vo->state.load(std::memory_order_acquire) == VoiceState_Active) {
-        vo->position = pos;
-    }
-}
 
 void AudioEngine::setVoiceIsMusic(VoiceHandle v, bool isMusic) {
     if (!resolve(v)) return;
     isMusic_[v.id].store(isMusic, std::memory_order_relaxed);
 }
 
-bool AudioEngine::isMusicVoice(VoiceHandle v) const {
-    if (!resolve(v)) return false;
-    return isMusic_[v.id].load(std::memory_order_relaxed);
-}
 
 u32 AudioEngine::activeVoiceCount() const {
     u32 n = 0;

@@ -31,6 +31,8 @@ PAIRS = [
     # Тени: те же вершины, что у ландшафта и растений.
     ('src/render/voxel_pipeline.cpp',      'shadow.vert'),
     ('src/render/flora_renderer.cpp',     'flora_shadow.vert'),
+    # Тень существ и вещей: экземпляры как у voxmodel.vert.
+    ('src/render/voxel_model_renderer.cpp', 'voxmodel_shadow.vert'),
 ]
 
 # Сколько компонентов несёт формат Vulkan.

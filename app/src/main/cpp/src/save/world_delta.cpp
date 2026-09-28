@@ -67,10 +67,6 @@ void WorldDeltaStore::recordBlock(i32 wx, i32 wy, i32 wz, u16 newId, u16 oldId) 
     d.mods.push_back({ idx, newId, oldId });
 }
 
-void WorldDeltaStore::clearChunk(world::ChunkCoord c) {
-    std::lock_guard lk(mtx_);
-    deltas_.erase(c);
-}
 
 void WorldDeltaStore::clearAll() {
     std::lock_guard lk(mtx_);
