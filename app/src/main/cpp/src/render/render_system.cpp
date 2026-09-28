@@ -9,6 +9,7 @@
 #include "graphics_ubo.h"
 #include "../core/log.h"
 #include "../config/settings.h"
+#include "../items/item_models.h"
 #include <glm/glm.hpp>
 #include <algorithm>
 #include <cmath>
@@ -102,8 +103,15 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
         i32 y0 = b.y, y1 = b.y;
         world.fellRange(b.x, b.y, b.z, y0, y1);
         outline_.visible = true;
-        outline_.min  = { b.x, y0, b.z };
-        outline_.size = { 1, y1 - y0 + 1, 1 };
+        outline_.min  = glm::vec3((f32)b.x, (f32)y0, (f32)b.z);
+        outline_.size = glm::vec3(1.f, (f32)(y1 - y0 + 1), 1.f);
+        // Поставленный факел обводится по своей модели: рамка во весь
+        // блок вокруг тонкой палки читалась бы пустым кубом.
+        glm::vec3 lo, hi;
+        if (items::placedModelBox(targetHit.blockType, lo, hi)) {
+            outline_.min  = glm::vec3((f32)b.x, (f32)b.y, (f32)b.z) + lo;
+            outline_.size = hi - lo;
+        }
 
         f32 progress = 0.f, pulse = 0.f, refused = 0.f;
         bool active = false;

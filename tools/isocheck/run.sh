@@ -58,7 +58,8 @@ echo "==> Сборка..."
     "$SRC"/world/{chunk,chunk_manager,block,terrain,biome,noise,features,hydrology,landform,flora,debug_scene}.cpp \
     "$SRC"/core/{crashlog,shared_dir,job_system}.cpp \
     "$SRC"/save/zlib_util.cpp \
-    "$SRC"/config/settings.cpp "$SRC"/config/graphics.cpp \
+    "$SRC"/items/{item_def,item_models}.cpp \
+    "$SRC"/config/{localization,content_ru,settings,graphics}.cpp \
     -lvulkan -lz -ldl -lpthread
 
 echo "==> Снимок..."

@@ -275,6 +275,15 @@ public:
     /// Камера
     CameraMode cameraMode = CameraMode::ThirdPerson;
     f32 thirdPersonDistance = 5.5f;
+    /// Пределы дальности камеры от третьего лица, в блоках — они же
+    /// метры: щипок двигает камеру между ними.
+    static constexpr f32 CAM_DIST_MIN = 1.f;
+    static constexpr f32 CAM_DIST_MAX = 10.f;
+    /// Щипок: дальность умножается на factor и не выходит из пределов.
+    /// От первого лица отдаление выводит в третье — на ближнюю
+    /// дальность: камеры ближе, чем в глазах, не бывает, а щипок,
+    /// который от первого лица не делает ничего, выглядел бы сломанным.
+    void zoomCamera(f32 factor);
     f32 thirdPersonHeight   = 1.10f;
     f32 firstPersonEye      = 1.62f;
 

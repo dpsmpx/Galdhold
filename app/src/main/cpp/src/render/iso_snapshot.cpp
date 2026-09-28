@@ -847,7 +847,12 @@ void IsoSnapshot::collectFlora(const world::Chunk& chunk, ChunkMeshGpu& m) {
     const f32 z0 = (f32)req_.area.z0, z1 = (f32)req_.area.z1();
     constexpr f32 LEAN = 0.036f * 1.25f;
     glm::vec3 lo(1e30f), hi(-1e30f);
-    for (const world::FloraInstance& f : chunk.flora) {
+    // Факелы — тоже моделью (блок невидим для мешера), как в игре.
+    static thread_local std::vector<world::FloraInstance> placed;
+    placed.clear();
+    world::collectBlockModels(voxel, placed);
+    placed.insert(placed.end(), chunk.flora.begin(), chunk.flora.end());
+    for (const world::FloraInstance& f : placed) {
         if (!world::floraStillStands(f, voxel)) continue;
         const u32 model = floraModelIndex(f);
         if (model >= floraExtents_.size()) continue;

@@ -34,6 +34,23 @@ bool TouchInput::onJoystickHalf(f32 x) const {
     return joystickLeft_ ? (x < mid) : (x > mid);
 }
 
+glm::vec4 TouchInput::joystickZone() const {
+    const f32 w = (f32)screenW_ * JOY_ZONE_W;
+    const f32 y = (f32)screenH_ * JOY_ZONE_TOP;
+    return { joystickLeft_ ? 0.f : (f32)screenW_ - w, y, w, (f32)screenH_ - y };
+}
+
+bool TouchInput::inJoystickZone(f32 x, f32 y) const {
+    const glm::vec4 z = joystickZone();
+    return x >= z.x && x < z.x + z.z && y >= z.y && y < z.y + z.w;
+}
+
+bool TouchInput::inPinchZone(glm::vec2 p) const {
+    const f32 u = p.x / (f32)screenW_, v = p.y / (f32)screenH_;
+    return u >= PINCH_ZONE_X0 && u <= PINCH_ZONE_X1 &&
+           v >= PINCH_ZONE_Y0 && v <= PINCH_ZONE_Y1;
+}
+
 glm::vec2 TouchInput::joystickCenterFor(glm::vec2 p) const {
     if (keepOut_.z <= 0.f || keepOut_.w <= 0.f) return p;
     // Запретная область, раздутая на радиус кольца: центр внутри неё
@@ -92,6 +109,9 @@ void TouchInput::cancelAll() {
     joystick_.active  = false;
     joystick_.touchId = -1;
     cameraDelta_ = {0, 0};
+    pinching_ = false;
+    pinchA_ = pinchB_ = -1;
+    zoom_ = 1.f;
 }
 
 void TouchInput::clearButtons() {
@@ -266,6 +286,7 @@ void TouchInput::beginTouch(i32 id, f32 x, f32 y, f32 t) {
     tp->duration  = 0.f;
     tp->active    = true;
     tp->uiConsumed = false;
+    tp->look       = false;
 
     // 1. UI имеет приоритет над игровым вводом.
     if (uiRouter_ && uiRouter_(id, x, y, 0)) {
@@ -301,8 +322,11 @@ void TouchInput::beginTouch(i32 id, f32 x, f32 y, f32 t) {
         return;
     }
 
-    // 3. Джойстик появляется под пальцем на своей половине экрана.
-    if (onJoystickHalf(x) && !joystick_.active) {
+    // 3. Джойстик появляется под пальцем в своей зоне — нижнем углу
+    //    своей стороны. Зона была половиной экрана во всю высоту, и
+    //    палец, опущенный у полос здоровья или у середины, шёл, а не
+    //    смотрел.
+    if (inJoystickZone(x, y) && !joystick_.active) {
         joystick_.active  = true;
         joystick_.touchId = id;
         joystick_.center  = joystickCenterFor({x, y});
@@ -320,6 +344,33 @@ void TouchInput::beginTouch(i32 id, f32 x, f32 y, f32 t) {
 
         joyPressTime_ = t;
         joyPressPos_  = {x, y};
+        return;
+    }
+
+    // 4. Всё остальное — обзор. В режиме раскладки камеру не крутят:
+    //    там тащат кнопки, а мимо кнопки палец просто промахнулся.
+    if (layoutMode_) return;
+    tp->look = true;
+    tryStartPinch(*tp);
+}
+
+// Щипок начинается, когда на экране два пальца обзора и середина
+// между ними — в средней части экрана. С этого момента оба пальца
+// камеру не вращают: щипок, сползающий вбок, иначе ещё и поворачивал
+// бы взгляд.
+void TouchInput::tryStartPinch(TouchPoint& second) {
+    if (pinching_) return;
+    for (auto& o : touches_) {
+        if (!o.active || !o.look || o.id == second.id) continue;
+        const f32 span = glm::length(second.pos - o.pos);
+        if (span < PINCH_MIN_SPAN_PX) continue;
+        if (!inPinchZone((second.pos + o.pos) * 0.5f)) continue;
+        pinching_  = true;
+        pinchA_    = o.id;
+        pinchB_    = second.id;
+        pinchSpan_ = span;
+        o.look = second.look = false;
+        return;
     }
 }
 
@@ -368,12 +419,24 @@ void TouchInput::moveTouch(i32 id, f32 x, f32 y, f32 t) {
         return;
     }
 
-    // Палец, удерживающий кнопку, камеру не вращает.
-    for (const auto& b : buttons_)
-        if (b.pressed && b.touchId == id) return;
+    // Щипок: дальность камеры — обратно расстоянию между пальцами.
+    // Раздвинули вдвое — камера вдвое ближе, как у приближения
+    // картинки: к игроку тянутся раздвиганием.
+    if (pinching_ && (id == pinchA_ || id == pinchB_)) {
+        const TouchPoint* a = findTouch(pinchA_);
+        const TouchPoint* b = findTouch(pinchB_);
+        if (a && b) {
+            const f32 span = glm::length(a->pos - b->pos);
+            if (span >= PINCH_MIN_SPAN_PX && pinchSpan_ >= PINCH_MIN_SPAN_PX)
+                zoom_ *= pinchSpan_ / span;
+            pinchSpan_ = std::max(span, PINCH_MIN_SPAN_PX);
+        }
+        return;
+    }
 
-    // Камера — свайп по половине экрана, противоположной джойстику.
-    if (!onJoystickHalf(x)) {
+    // Камера — палец обзора: всё, что не интерфейс, не кнопка, не
+    // джойстик и не щипок. Палец, удерживающий кнопку, её не вращает.
+    if (tp->look) {
         // Нормируем на высоту экрана: одинаковый свайп пальцем даёт
         // одинаковый поворот на любом разрешении.
         glm::vec2 d = tp->delta / (f32)screenH_;
@@ -397,6 +460,14 @@ void TouchInput::endTouch(i32 id, f32 x, f32 y, f32 t) {
         dragTouch_  = -1;
         *tp = TouchPoint{};
         return;
+    }
+
+    // Конец щипка — с любым из двух пальцев. Оставшийся палец камеру
+    // так и не вращает до отпускания: он был частью щипка, и взгляд,
+    // дёрнувшийся, когда игрок убирает руку, был бы неожиданностью.
+    if (pinching_ && (id == pinchA_ || id == pinchB_)) {
+        pinching_ = false;
+        pinchA_ = pinchB_ = -1;
     }
 
     if (tp->uiConsumed) {
@@ -465,6 +536,7 @@ void TouchInput::injectGamepadButton(u32 buttonId, bool down) {
 void TouchInput::endFrame() {
     cameraDelta_ = {0, 0};
     padLook_     = {0, 0};
+    zoom_        = 1.f;
     for (auto& t : touches_) t.delta = {0, 0};
 }
 

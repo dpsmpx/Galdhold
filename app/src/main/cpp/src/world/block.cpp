@@ -129,7 +129,10 @@ BlockRegistry& blocks() {
         // щепки окрашены ею.
         reg(TRUNK,      "Trunk",   true,  true,  false, false, 0, bcolor( 70,128, 58),   bcolor(104, 74, 44),   bcolor(104, 74, 44));
         reg(CACTUS_CORE,"Cactus",  true,  true,  false, false, 0, bcolor( 96,150, 88),   bcolor( 68,118, 66),   bcolor( 68,118, 66));
-        for (u16 id : { (u16)TRUNK, (u16)CACTUS_CORE }) {
+        // Факел — тоже: гранями во весь блок он был крупным оранжевым
+        // кубом, а рисует его теперь модель предмета, та же, что на
+        // значке (render/flora_models, world::collectBlockModels).
+        for (u16 id : { (u16)TRUNK, (u16)CACTUS_CORE, (u16)TORCH }) {
             BlockDef d = inst.get(id);
             d.isInvisible = 1;
             inst.registerBlock(id, d);

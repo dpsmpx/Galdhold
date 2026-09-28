@@ -309,7 +309,8 @@ void printStats(const Opts& o, const TerrainGenerator& gen, const std::vector<Ce
                 sum / (f64)o.chunks, sum / (f64)o.chunks * sizeof(FloraInstance) / 1024.0);
     static const char* NAMES[] = { "дуб", "берёза", "ель", "акация", "пальма", "сухостой", "кактус",
                                    "куст", "сухой куст", "папоротник", "трава", "высокая трава",
-                                   "цветы", "тростник", "галька", "камень", "бревно", "пень", "грибы" };
+                                   "цветы", "тростник", "галька", "камень", "бревно", "пень", "грибы",
+                                   "факел" };
     static_assert(sizeof(NAMES) / sizeof(NAMES[0]) == (usize)FloraKind::Count);
     std::printf("растения по видам:");
     for (usize k = 0; k < (usize)FloraKind::Count; ++k)

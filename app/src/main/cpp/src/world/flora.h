@@ -22,6 +22,7 @@
 #include "features.h"
 #include "flora_types.h"
 #include "../core/types.h"
+#include <vector>
 
 namespace world {
 
@@ -69,6 +70,13 @@ void placeFlora(Chunk& chunk, const FeatureContext& ctx);
 /// землю, — вместе со стволом: дерево не висит над ямой.
 void pruneFlora(Chunk& chunk);
 
+/// Блоки, которые рисуются не гранями, а моделью, — сейчас факел: по
+/// записи на каждый, В НАЧАЛО списка. Записи чанка лежат по классам,
+/// деревья первыми, и факел идёт их классом (floraClass).
+/// voxel(x, y, z) — блок в локальных координатах чанка.
+template <class VoxelFn>
+void collectBlockModels(VoxelFn&& voxel, std::vector<FloraInstance>& out);
+
 /// Видно ли растение при текущих вокселях: цела ли земля под ним, не
 /// занято ли место, стоит ли ствол. voxel(x, y, z) — блок в локальных
 /// координатах чанка (y — мировая высота).
@@ -82,6 +90,8 @@ bool floraGroundOk(FloraKind k, u16 ground);
 template <class VoxelFn>
 bool floraStillStands(const FloraInstance& f, VoxelFn&& voxel) {
     const i32 y = f.y;
+    if (f.kind == FloraKind::Torch)
+        return y >= 0 && y < CHUNK_SIZE_Y && voxel(f.lx, y, f.lz) == TORCH;
     if (y < 1 || y >= CHUNK_SIZE_Y - 1) return false;
     if (floraIsTree(f.kind)) {
         // Дерево стоит, пока цел его ствол: срубленное уходит целиком
@@ -95,6 +105,21 @@ bool floraStillStands(const FloraInstance& f, VoxelFn&& voxel) {
     }
     if (!floraGroundOk(f.kind, voxel(f.lx, y - 1, f.lz))) return false;
     return voxel(f.lx, y, f.lz) == AIR;
+}
+
+template <class VoxelFn>
+void collectBlockModels(VoxelFn&& voxel, std::vector<FloraInstance>& out) {
+    for (i32 y = 0; y < CHUNK_SIZE_Y; ++y)
+        for (i32 z = 0; z < CHUNK_SIZE; ++z)
+            for (i32 x = 0; x < CHUNK_SIZE; ++x) {
+                if (voxel(x, y, z) != TORCH) continue;
+                FloraInstance f;
+                f.lx = (u8)x; f.lz = (u8)z; f.y = (i16)y;
+                f.kind = FloraKind::Torch;
+                f.size = 0;
+                f.offset = 0x88;   // ровно середина блока
+                out.push_back(f);
+            }
 }
 
 } // namespace world

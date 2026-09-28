@@ -198,15 +198,59 @@ VoxelModel miniBlock(u16 blockId) {
 }
 
 /// Факел: стоящая палка с намотанной паклей и пламенем.
+///
+/// Эта же модель стоит в мире, когда факел поставлен (блок TORCH
+/// рисуется ею через render/flora_models, а не гранями во весь блок),
+/// поэтому она в полблока высотой и чётной ширины: ставится серединой
+/// на середину блока и ложится гранями на сетку в 1/32 блока.
 VoxelModel torch() {
-    VoxelModel m = make(5, 13, 5, false);
+    VoxelModel m = make(6, 16, 6, false);
     B b{ m, 0x70C4u };
-    b.box(2, 0, 2, 2, 8, 2, rgb(126, 88, 52), 0.08f);
-    b.box(1, 8, 1, 3, 9, 3, rgb(70, 62, 58), 0.10f);
-    b.box(1, 10, 1, 3, 10, 3, rgb(255, 128, 36));
-    b.box(2, 11, 1, 2, 11, 3, rgb(255, 196, 64));
-    b.box(1, 11, 2, 3, 11, 2, rgb(255, 196, 64));
-    b.put(2, 12, 2, rgb(255, 244, 190));
+    const u32 wood  = rgb(126, 88, 52);
+    const u32 tar   = rgb(62, 52, 46);
+    const u32 rope  = rgb(150, 124, 86);
+    const u32 ember = rgb(226, 84, 28);
+    const u32 fire  = rgb(255, 142, 40);
+    const u32 gold  = rgb(255, 208, 76);
+    const u32 core  = rgb(255, 246, 196);
+
+    // Древко два на два, волокна вдоль — крапчатостью по высоте.
+    for (i32 y = 0; y <= 8; ++y)
+        for (i32 z = 2; z <= 3; ++z)
+            for (i32 x = 2; x <= 3; ++x)
+                b.put(x, y, z, (x + z + y / 3) % 3 == 0 ? shade(wood, 0.86f) : wood, 0.06f);
+
+    // Намотка: пропитанная пакля, перехваченная верёвкой; углы
+    // скруглены — это пучок, а не коробка.
+    b.box(1, 8, 1, 4, 10, 4, tar, 0.10f);
+    for (i32 z = 1; z <= 4; ++z)
+        for (i32 x = 1; x <= 4; ++x)
+            if (x == 1 || x == 4 || z == 1 || z == 4) b.put(x, 9, z, rope, 0.08f);
+    for (i32 y = 8; y <= 10; y += 2)
+        for (i32 z : { 1, 4 })
+            for (i32 x : { 1, 4 }) b.erase(x, y, z);
+
+    // Пламя в пять слоёв, сужается кверху: тлеющий край и огонь у
+    // пакли, жёлтое в середине, белое ядро на макушке. Его видно
+    // издалека и днём: огонёк, а не тёмная шапка.
+    auto ring = [&](i32 y, u32 rim, u32 mid) {
+        for (i32 z = 1; z <= 4; ++z)
+            for (i32 x = 1; x <= 4; ++x) {
+                if ((x == 1 || x == 4) && (z == 1 || z == 4)) continue;
+                const bool edge = x == 1 || x == 4 || z == 1 || z == 4;
+                b.put(x, y, z, edge ? rim : mid);
+            }
+    };
+    ring(11, ember, fire);
+    ring(12, fire, gold);
+    b.box(2, 13, 1, 3, 13, 4, fire);
+    b.box(1, 13, 2, 4, 13, 3, fire);
+    b.box(2, 13, 2, 3, 13, 3, gold);
+    b.box(2, 14, 2, 3, 14, 3, gold);
+    b.put(2, 14, 2, core);
+    b.put(3, 14, 3, core);
+    b.put(2, 15, 3, core);
+    b.put(3, 15, 2, gold);
     return m;
 }
 
@@ -849,6 +893,24 @@ render::VoxelModel trampolinePadModel() {
             if (std::fabs(r - (f32)N * 0.22f) < 1.1f || r < 2.2f) b.put(x, top, z, ring);
         }
     return m;
+}
+
+bool heldInHand(u16 itemId) {
+    const ItemDef& d = items().get(itemId);
+    if (!d.name) return false;
+    return d.category == ItemCategory::Weapon || d.category == ItemCategory::Tool ||
+           itemId == ITEM_TORCH;
+}
+
+bool heldUpright(u16 itemId) { return itemId == ITEM_TORCH; }
+
+bool placedModelBox(u16 blockId, glm::vec3& lo, glm::vec3& hi) {
+    if (blockId != world::TORCH) return false;
+    const VoxelModel& m = itemModel(ITEM_TORCH);
+    const glm::vec3 ext = glm::vec3((f32)m.sx, (f32)m.sy, (f32)m.sz) * m.voxelSize;
+    lo = { 0.5f - ext.x * 0.5f, 0.f,   0.5f - ext.z * 0.5f };
+    hi = { 0.5f + ext.x * 0.5f, ext.y, 0.5f + ext.z * 0.5f };
+    return true;
 }
 
 const render::VoxelModel& itemModel(u16 itemId) {

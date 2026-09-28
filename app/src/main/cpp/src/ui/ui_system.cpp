@@ -563,7 +563,10 @@ void UiSystem::drawHud(player::Player& player,
     // Строка задания — только на чистом HUD: под меню её место
     // отдано самому меню, а цель задания там и так открыта в журнале.
     if (!layout_.hudCompact()) drawQuestTracker(player);
-    drawInteractPrompt();
+    // Подсказка «Использовать: наковальня» — тоже только на чистом HUD.
+    // Под открытым ремеслом она звала открыть то, что уже открыто, и
+    // просвечивала сквозь полупрозрачные строки недоступных рецептов.
+    if (screen == Screen::Hud) drawInteractPrompt();
 
     drawLevelUpNotification(player);
     drawReputationNotification(player);
@@ -1366,11 +1369,13 @@ void UiSystem::drawPauseMenu(player::Player& player) {
     feedScrollDrag(pauseScroll, area);
 
     auto shift = [&](Rect r) { r.y -= pauseScroll.offset; return r; };
-    // Видно, только если помещается целиком: половина кнопки поверх
-    // края хуже, чем её отсутствие.
+    // На краю кнопка видна частью: всё ниже обрезано по области
+    // (UiContext::setClip), и поверх кнопок «в меню» и «продолжить»
+    // ничего не ляжет. Пропускается только целиком невидимое.
     auto visible = [&](const Rect& r) {
-        return r.y >= area.y - 0.5f && r.y + r.h <= area.y + area.h + 0.5f;
+        return r.y < area.y + area.h && r.y + r.h > area.y;
     };
+    ui_.setClip(area);
     auto label = [&](const Rect& r, const char* text) {
         ui_.text(text, r.x, r.y, theme::TEXT_LABEL, theme::TextSecondary);
     };
@@ -1405,7 +1410,7 @@ void UiSystem::drawPauseMenu(player::Player& player) {
     if (const Rect r = shift(L.statsTitle); visible(r))
         label(r, T(StrKey::Menu_GroupStats));
     const Rect panel = shift(L.statsPanel);
-    if (!visible(panel)) return;
+    if (!visible(panel)) { ui_.clearClip(); return; }
     ui_.rect(panel.x, panel.y, panel.w, panel.h, theme::Panel);
     ui_.rectOutline(panel.x, panel.y, panel.w, panel.h,
                     layout_.dp(theme::STROKE_DP), theme::Stroke);
@@ -1446,6 +1451,7 @@ void UiSystem::drawPauseMenu(player::Player& player) {
         ui_.rect(bx, by, bw, bh, theme::Ink);
         ui_.rect(bx, by, bw * (f32)storyPct / 100.f, bh, theme::Accent);
     }
+    ui_.clearClip();
 }
 
 // ============================================================
@@ -1544,10 +1550,12 @@ void UiSystem::drawInventory(player::Player& player) {
     // надпись «EQUIPPED» над пустым местом сообщала бы о ячейках,
     // которых на экране нет.
     const auto stripLabel = [&](StrKey key, const Rect& area) {
-        const f32 ty = area.y - layout_.dp(theme::SPACE_S_DP)
-                     - ui_.textHeight(theme::TEXT_LABEL);
-        if (ty < view.y || ty > view.y + view.h) return;
+        const f32 th = ui_.textHeight(theme::TEXT_LABEL);
+        const f32 ty = area.y - layout_.dp(theme::SPACE_S_DP) - th;
+        if (ty + th <= view.y || ty >= view.y + view.h) return;
+        ui_.setClip(view);
         ui_.text(T(key), area.x, ty, theme::TEXT_LABEL, theme::TextSecondary);
+        ui_.clearClip();
     };
     stripLabel(StrKey::Inv_Equipped, eqArea);
 
@@ -1611,26 +1619,31 @@ void UiSystem::drawSlotGrid(player::Player& player,
     auto* inv = player.inventory();
     if (!inv) return;
 
-    // Ячейка рисуется, только если помещается в область ЦЕЛИКОМ.
+    // Ряд на краю области виден частью.
     //
-    // Сперва отсекались лишь ячейки, ушедшие за край полностью, — и
-    // проверка показала, что этого мало: частично уехавший ряд
-    // рисуется весь и вылезает на заголовок экрана (девяносто восемь
-    // лишних вершин над областью). Нажать такую ячейку можно было бы
-    // там, где её не видно.
-    //
-    // Графической обрезки у этого интерфейса нет, поэтому выбор
-    // простой: ряд либо виден весь, либо не виден вовсе. При
-    // прокрутке он пропадает шагом — зато ничего никуда не наползает.
+    // Сперва отсекались лишь ячейки, ушедшие за край полностью, и
+    // частично уехавший ряд рисовался весь — вылезал на заголовок
+    // экрана, и нажать его можно было там, где его не видно. Потом,
+    // пока графической обрезки не было, ряд либо был виден весь, либо
+    // не виден вовсе и при прокрутке пропадал шагом. Теперь всё
+    // обрезано по области (UiContext::setClip), а касание ловится
+    // только видимой частью ячейки.
     const bool clipped = clip.h > 0.f;
     auto hidden = [&](const Rect& r) {
-        return clipped && (r.y < clip.y - 0.01f ||
-                           r.y + r.h > clip.y + clip.h + 0.01f);
+        return clipped && (r.y + r.h <= clip.y || r.y >= clip.y + clip.h);
     };
+    auto visiblePart = [&](const Rect& r) {
+        if (!clipped) return r;
+        const f32 y0 = std::max(r.y, clip.y);
+        const f32 y1 = std::min(r.y + r.h, clip.y + clip.h);
+        return Rect{ r.x, y0, r.w, y1 - y0 };
+    };
+    if (clipped) ui_.setClip(clip);
 
     for (u32 i = 0; i < count; ++i) {
         const Rect r = g.at(i);
         if (hidden(r)) continue;
+        const Rect hit = visiblePart(r);
         const u32 slot = firstSlot + i;
 
         const int idx = ui_.pushInteractiveRect(r, [this, slot]() {
@@ -1648,7 +1661,7 @@ void UiSystem::drawSlotGrid(player::Player& player,
         // начало переноса. Само решение принимается позже: по сдвигу
         // или по времени.
         if (!drag.active && dragPressSlot_ < 0 && ui_.hasActivePointer() &&
-            r.contains(ui_.pointerX(), ui_.pointerY()) &&
+            hit.contains(ui_.pointerX(), ui_.pointerY()) &&
             !inv->at(slot).empty())
         {
             dragPressSlot_ = (i32)slot;
@@ -1660,7 +1673,7 @@ void UiSystem::drawSlotGrid(player::Player& player,
         // но pointerX/Y хранят координаты именно события UP — то есть
         // точное место, где палец оторвали.
         if (drag.active && dragPointerWas_ && !ui_.hasActivePointer() &&
-            r.contains(ui_.pointerX(), ui_.pointerY()))
+            hit.contains(ui_.pointerX(), ui_.pointerY()))
         {
             dragDropSlot_ = (i32)slot;
         }
@@ -1695,6 +1708,7 @@ void UiSystem::drawSlotGrid(player::Player& player,
             ui_.rect(r.x, r.y, m, m, theme::Accent);
         }
     }
+    if (clipped) ui_.clearClip();
 }
 
 // ============================================================
@@ -1751,7 +1765,9 @@ void moveBetweenSlots(items::Inventory& inv, u32 src, u32 dst, u16 count) {
 void UiSystem::feedScrollDrag(Scroll& sc, const Rect& area, bool blocked) {
     const bool ptr = ui_.hasActivePointer();
 
-    if (!ptr) { sc.endDrag(sc.touchId); return; }
+    // Отпускание несёт своё положение: по нему досчитывается след
+    // пальца, и бросок получает ту скорость, с которой палец ушёл.
+    if (!ptr) { sc.endDrag(sc.touchId, ui_.pointerY()); return; }
 
     const i32 id = ui_.activePointerId();
     const f32 y  = ui_.pointerY();
@@ -2387,6 +2403,7 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
         return L.shown(out);
     };
 
+    ui_.setClip(L.view);
     switch (settingsTab) {
         case SettingsTab::Input: {
             // Sensitivity
@@ -2576,6 +2593,7 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
 
         default: break;
     }
+    ui_.clearClip();
 
     // «Сбросить всё» — обычной кнопкой и с вопросом. Красная плашка
     // была единственной такой кнопкой в игре и кричала громче
@@ -2679,8 +2697,9 @@ void UiSystem::drawSkillTreeScreen(player::Player& player) {
                      area.w, area.h - headH - gap };
     const auto grid = layout_.cardGrid(rows, 3, theme::TOUCH_MIN_DP);
 
-    skillScroll.setContentHeight((f32)maxNodes * grid.rowStride(),
-                                 (f32)grid.rowsVisible() * grid.rowStride());
+    // Окно — вся область рядов: ряд на краю режется, а не пропадает.
+    skillScroll.setContentHeight((f32)maxNodes * grid.rowStride() - grid.gap,
+                                 rows.h);
     feedScrollDrag(skillScroll, rows);
 
     for (int b = 0; b < 3; ++b) {
@@ -2700,15 +2719,16 @@ void UiSystem::drawSkillTreeScreen(player::Player& player) {
         u16 nodeCount = 0;
         const auto* nodes = skillTree().nodesInBranch(branches[b], nodeCount);
 
+        // Ряды обрезаны по своей области: на краю узел виден частью и
+        // нажимается только там, где виден, — ни на шапку ветви, ни
+        // на пояс он не ложится.
+        ui_.setClip(rows);
         for (u16 i = 0; i < nodeCount; ++i) {
             const auto& def = nodes[i];
             Rect nr = grid.at((u32)b, (u32)i);
             nr.y -= skillScroll.offset;
-            // Ряд, не поместившийся целиком, не рисуется и не ловит
-            // касаний: половина ряда поверх пояса хуже, чем её
-            // отсутствие. То же правило, что у сумки и журнала.
-            if (nr.y < rows.y - 0.5f) continue;
-            if (nr.y + nr.h > rows.y + rows.h + 0.5f) break;
+            if (nr.y + nr.h <= rows.y) continue;
+            if (nr.y >= rows.y + rows.h) break;
 
             bool maxed   = tree->rank(def.id) >= def.maxRank;
             bool canOpen = tree->canUnlock(def.id);
@@ -2742,6 +2762,7 @@ void UiSystem::drawSkillTreeScreen(player::Player& player) {
                              : maxed ? theme::Accent
                              : canOpen ? theme::TextPrimary : theme::TextDisabled);
         }
+        ui_.clearClip();
     }
 }
 
@@ -3130,11 +3151,10 @@ void UiSystem::drawQuestLogScreen(player::Player& player) {
         const Rect base = layout_.questRow(row++);
         const Rect r{ base.x, base.y - questScroll.offset, base.w, base.h };
 
-        // Строка видна, только если помещается целиком: графической
-        // обрезки здесь нет, и половина строки поверх заголовка —
-        // хуже, чем её отсутствие.
-        if (r.y < listArea.y - 0.01f ||
-            r.y + r.h > listArea.y + listArea.h + 0.01f) return;
+        // Строка на краю видна частью: список обрезан по своей
+        // области (UiContext::setClip), и поверх заголовка ничего не
+        // ляжет. Пропускается только целиком невидимая.
+        if (r.y >= listArea.y + listArea.h || r.y + r.h <= listArea.y) return;
 
         const int idx = ui_.pushInteractiveRect(r, [this, questIdx]() {
             selectedQuest = (selectedQuest == questIdx) ? -1 : questIdx;
@@ -3171,6 +3191,7 @@ void UiSystem::drawQuestLogScreen(player::Player& player) {
                  - ui_.textHeight(theme::TEXT_LABEL),
              theme::TEXT_LABEL, theme::Accent);
 
+    ui_.setClip(listArea);
     if (log->activeQuests.empty()) {
         const Rect r = layout_.questRow(row++);
         ui_.text(T(StrKey::Quest_None), r.x + layout_.dp(theme::SPACE_M_DP),
@@ -3190,6 +3211,7 @@ void UiSystem::drawQuestLogScreen(player::Player& player) {
         const auto& h = log->history[log->history.size() - 1 - i];
         rowButton(quests::questTitle(h), 1.f, true, -1);
     }
+    ui_.clearClip();
 
     // Сколько строк вышло — столько и прокручивается.
     {
@@ -3606,17 +3628,18 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
     const f32 line = ui_.textHeight(theme::TEXT_LABEL)
                    + layout_.dp(theme::SPACE_XS_DP);
 
-    saveScroll.setContentHeight((f32)P * grid.rowStride(),
-                                (f32)grid.rowsVisible() * grid.rowStride());
+    // Окно — вся область: карточки на краю режутся, а не пропадают.
+    saveScroll.setContentHeight((f32)P * grid.rowStride() - grid.gap, area.h);
     feedScrollDrag(saveScroll, area);
 
+    ui_.setClip(area);
     for (u32 p = 0; p < P; ++p) {
         for (u32 s = 0; s < S; ++s) {
             const auto& meta = slotMeta[p][s];
             Rect cell = grid.at(s, p);
             cell.y -= saveScroll.offset;
-            if (cell.y < area.y - 0.5f) continue;
-            if (cell.y + cell.h > area.y + area.h + 0.5f) continue;
+            if (cell.y + cell.h <= area.y) continue;
+            if (cell.y >= area.y + area.h) continue;
 
             int idx = ui_.pushInteractiveRect(cell, [this, p, s]() {
                 if (saveLoadMode == SaveLoadMode::Save) {
@@ -3692,6 +3715,7 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
             }
         }
     }
+    ui_.clearClip();
 }
 
 namespace {
@@ -4524,11 +4548,13 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
     const f32 rowGap = layout_.dp(theme::SPACE_S_DP);
     const f32 pad    = layout_.dp(theme::PANEL_PAD_DP);
 
-    const i32 visible = (i32)layout_.paneRowsVisible();
     const i32 total = nRep + (i32)available.size();
 
-    craftScroll.setContentHeight((f32)total * (rowH + rowGap),
-                                 (f32)visible * (rowH + rowGap));
+    // Окно прокрутки — вся область списка, а не целое число строк в
+    // ней: строки режутся по краю (UiContext::setClip), и в конце
+    // списка последняя встаёт к самому низу области.
+    craftScroll.setContentHeight((f32)total * (rowH + rowGap) - rowGap,
+                                 listArea.h);
 
     // Список листается и пальцем, а не одними кнопками «вверх» и
     // «вниз»: перетаскивание у Scroll написано с самого начала и не
@@ -4580,14 +4606,17 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
         }
     };
 
-    for (i32 i = 0; i < visible && (start + i) < total; ++i) {
+    // Строки на краях видны частью: сверху — уезжающая под заголовок,
+    // снизу — въезжающая. Раньше обрезки не было, и верхняя ложилась
+    // на заголовок и полосы здоровья, а нижняя, не влезшая целиком,
+    // не рисовалась вовсе — под списком зияла дыра в строку.
+    ui_.setClip(listArea);
+    for (i32 i = 0; (start + i) < total; ++i) {
         const i32 idx = start + i;
 
         Rect rr = layout_.paneRow((u32)i);
         rr.y -= (craftScroll.offset - (f32)start * (rowH + rowGap));
-        // Строка, не поместившаяся целиком, не рисуется: графической
-        // обрезки здесь нет.
-        if (rr.y + rr.h > listArea.y + listArea.h + 0.5f) break;
+        if (rr.y >= listArea.y + listArea.h) break;
 
         if (idx < nRep) {
             const auto& o = repairs[(usize)idx];
@@ -4624,6 +4653,7 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
             std::snprintf(outName, sizeof(outName), "%s", items::items().name(r.output.itemId));
         drawRow(rr, idx, r.output.itemId, outName, costLine, ar.status);
     }
+    ui_.clearClip();
 
     // Строка материала в правой панели: значок, имя, «есть / нужно».
     const Rect act = layout_.primaryAction();
@@ -4881,19 +4911,19 @@ void UiSystem::drawTradeScreen(player::Player& player) {
                     : theme::TextDisabled);
     };
 
-    // Сколько рядов вышло — столько и прокручивается; ряд, не
-    // поместившийся целиком, не рисуется вовсе. То же правило, что у
-    // сумки и журнала с итерации 15.
+    // Сколько рядов вышло — столько и прокручивается. Ряд на краю
+    // виден частью: карточки обрезаны по области списка
+    // (UiContext::setClip) и на вкладки и пояс не ложатся.
     u32 shown = 0;
     auto place = [&](u32 index, Rect& out) {
         const u32 c = cols ? (index % cols) : 0;
         const u32 r = cols ? (index / cols) : 0;
         out = grid.at(c, r);
         out.y -= tradeScroll.offset;
-        return out.y >= listArea.y - 0.01f &&
-               out.y + out.h <= listArea.y + listArea.h + 0.01f;
+        return out.y < listArea.y + listArea.h && out.y + out.h > listArea.y;
     };
 
+    ui_.setClip(listArea);
     if (tradeCtx.tab == 0) {
         // ---- Ассортимент торговца ----
         //
@@ -4901,6 +4931,7 @@ void UiSystem::drawTradeScreen(player::Player& player) {
         // купить было физически не за что нажать, хотя и цены, и
         // запас, и обработчик покупки уже были написаны.
         if (!tinv || tinv->entries.empty()) {
+            ui_.clearClip();
             ui_.text(T(StrKey::Trade_NothingToBuy), listArea.x, listArea.y,
                      theme::TEXT_BODY, theme::TextSecondary);
             return;
@@ -4976,8 +5007,11 @@ void UiSystem::drawTradeScreen(player::Player& player) {
         }
     }
 
+    ui_.clearClip();
+
     const u32 rows = cols ? (shown + cols - 1) / cols : 0;
-    tradeScroll.setContentHeight((f32)rows * grid.rowStride(), listArea.h);
+    tradeScroll.setContentHeight(rows ? (f32)rows * grid.rowStride() - grid.gap : 0.f,
+                                 listArea.h);
     feedScrollDrag(tradeScroll, listArea);
 }
 
@@ -5032,21 +5066,21 @@ void UiSystem::drawEnchantScreen(player::Player& player) {
 
     const auto& recipes = world::enchantRecipes().all();
     const i32 total = (i32)recipes.size();
-    const i32 visible = (i32)layout_.paneRowsVisibleIn(listArea);
-
-    enchantScroll.setContentHeight((f32)total * (rowH + rowGap),
-                                   (f32)visible * (rowH + rowGap));
+    // Как у ремесла: окно — вся область, края строк режутся.
+    enchantScroll.setContentHeight((f32)total * (rowH + rowGap) - rowGap,
+                                   listArea.h);
     feedScrollDrag(enchantScroll, listArea);
 
     const i32 start = (i32)(enchantScroll.offset / (rowH + rowGap));
 
-    for (i32 i = 0; i < visible && (start + i) < total; ++i) {
+    ui_.setClip(listArea);
+    for (i32 i = 0; (start + i) < total; ++i) {
         const i32 idxR = start + i;
         const auto& r = recipes[(usize)idxR];
 
         Rect rr = layout_.paneRowIn(listArea, (u32)i);
         rr.y -= (enchantScroll.offset - (f32)start * (rowH + rowGap));
-        if (rr.y + rr.h > listArea.y + listArea.h + 0.5f) break;
+        if (rr.y >= listArea.y + listArea.h) break;
 
         const bool isSel = (enchantCtx.selectedIdx == idxR);
         int idx = ui_.pushInteractiveRect(rr, [this, idxR]() {
@@ -5084,6 +5118,7 @@ void UiSystem::drawEnchantScreen(player::Player& player) {
         }
         ui_.text(mats, tx, ty, theme::TEXT_CAPTION, sub);
     }
+    ui_.clearClip();
 
     // Правая панель — что выбрано и кнопка «зачаровать».
     {

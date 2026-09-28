@@ -284,6 +284,9 @@ void ChunkManager::jobMesh(void* data) {
         auto voxel = [c](i32 x, i32 y, i32 z) -> u16 {
             return (u32)y < (u32)CHUNK_SIZE_Y ? c->voxels[chunkIndex(x, y, z)] : AIR;
         };
+        // Поставленные факелы — моделью предмета, первыми: они идут
+        // классом деревьев, а записи лежат по классам.
+        collectBlockModels(voxel, flora);
         for (const FloraInstance& f : c->flora)
             if (floraStillStands(f, voxel)) flora.push_back(f);
 

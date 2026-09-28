@@ -72,10 +72,13 @@ glm::quat holdRotation();
 /// Точка хвата — третий воксель от начала модели: там у всех
 /// предметов рукоять (у меча навершие, у топора и копья — низ
 /// древка). Экземпляр ставится так, чтобы эта точка пришлась в кисть.
+///
+/// `upright` — модель стоящая, длинной осью вверх (факел): её держат
+/// за низ древка, и верх модели идёт туда же, куда у клинка остриё.
 void placeHeld(u32 mesh, const VoxelModel& model, const entity::Grip& grip,
-               f32 flash, ModelInstances& out);
+               f32 flash, ModelInstances& out, bool upright = false);
 
 /// Где у модели хват, в её собственных координатах меша.
-glm::vec3 gripPoint(const VoxelModel& model);
+glm::vec3 gripPoint(const VoxelModel& model, bool upright = false);
 
 } // namespace render

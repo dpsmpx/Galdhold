@@ -43,6 +43,14 @@ enum class FloraKind : u8 {
     Log,          ///< упавший ствол
     Stump,
     Mushroom,
+    // ---- не растения: блоки, которые рисуются моделью ----
+    /// Поставленный факел. Блок TORCH в сетке мира — невидимый для
+    /// мешера чанка: грани во весь блок делали из него крупный
+    /// оранжевый куб, а в сумке и в руке он — палка с паклей и
+    /// пламенем из мелких вокселей. Теперь и в мире стоит та же
+    /// модель предмета (items::itemModel), по записи на блок
+    /// (world::collectBlockModels).
+    Torch,
     Count
 };
 
@@ -52,6 +60,7 @@ constexpr u8 FLORA_VARIANTS[(u32)FloraKind::Count] = {
     3, 2, 2,               // подлесок
     3, 2, 4, 2,            // трава, цветы (4 цвета), тростник
     2, 3, 2, 1, 2,         // камни, коряга, пень, грибы
+    1,                     // факел
 };
 
 /// Класс по дальности отрисовки: мелочь видна вблизи, деревья — до
@@ -59,7 +68,10 @@ constexpr u8 FLORA_VARIANTS[(u32)FloraKind::Count] = {
 enum class FloraClass : u8 { Tree = 0, Medium, Small, Count };
 
 inline FloraClass floraClass(FloraKind k) {
-    if (k <= FloraKind::Cactus) return FloraClass::Tree;
+    // Факел — классом деревьев: виден до тумана, не прореживается
+    // качеством растительности и не «вырастает» у границы дальности.
+    // Поставленное игроком не может исчезать с настройкой травы.
+    if (k <= FloraKind::Cactus || k == FloraKind::Torch) return FloraClass::Tree;
     if (k <= FloraKind::Fern || k == FloraKind::Rock || k == FloraKind::Log ||
         k == FloraKind::Stump || k == FloraKind::Reeds) return FloraClass::Medium;
     return FloraClass::Small;

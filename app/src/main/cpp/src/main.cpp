@@ -834,6 +834,11 @@ struct Engine {
 
         player = std::make_unique<player::Player>();
         player->init(registry, playerSpawn);
+        // Дальность камеры — та, до которой игрок довёл щипком в
+        // прошлый раз: это привычка руки, а не состояние мира.
+        player->thirdPersonDistance =
+            std::clamp(cfg::settingsConst().cameraDistance,
+                       player::Player::CAM_DIST_MIN, player::Player::CAM_DIST_MAX);
 
         // Сумка пуста: игра начинается с нуля. Всё нужное добывается
         // в мире — палки с кроны, кремень из щебня, дальше по цепочке
@@ -2028,6 +2033,15 @@ struct Engine {
             cameraYawPitch.x = std::remainder(cameraYawPitch.x, 6.28318531f);
             cameraYawPitch.y = glm::clamp(
                 cameraYawPitch.y - camDelta.y * 3.0f, -1.5f, 1.5f);
+
+            // Щипок двумя пальцами в середине экрана — дальность
+            // камеры от третьего лица, от метра до десяти. Запоминается
+            // в настройках и пишется на диск вместе с ними при уходе
+            // приложения в фон.
+            if (const f32 zoom = touch.pinchZoom(); zoom != 1.f) {
+                player->zoomCamera(zoom);
+                cfg::settings().cameraDistance = player->thirdPersonDistance;
+            }
 
             player::PlayerInput pin;
             pin.moveAxis      = touch.moveAxis();

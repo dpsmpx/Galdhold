@@ -66,6 +66,9 @@ constexpr bool DIAGNOSTIC_BUILD =
 struct Settings {
     /// --- Управление (ТЗ 5.2) ---
     f32  cameraSensitivity  = 1.2f;    // 0.1 .. 5.0
+    /// Дальность камеры от третьего лица, блоков: её двигает щипок в
+    /// середине экрана, и она переживает перезапуск.
+    f32  cameraDistance     = 5.5f;    // 1 .. 10
     bool invertX            = false;
     bool invertY            = false;
     bool joystickLeftHanded = true;

@@ -108,8 +108,8 @@ void outlineStyle(OutlineTarget& t, f32 progress, bool active, f32 refused, f32 
 
 BlockOutlinePush outlinePush(const OutlineTarget& t) {
     BlockOutlinePush pc{};
-    pc.pos   = glm::vec4(glm::vec3(t.min), 1.f);
-    pc.size  = glm::vec4(glm::vec3(t.size), 0.f);
+    pc.pos   = glm::vec4(t.min, 1.f);
+    pc.size  = glm::vec4(t.size, 0.f);
     pc.halo  = t.halo;
     pc.core  = t.core;
     pc.shade = t.shade;

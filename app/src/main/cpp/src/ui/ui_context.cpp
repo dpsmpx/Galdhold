@@ -36,6 +36,7 @@ bool UiContext::sameRect(const Rect& a, const Rect& b) {
 void UiContext::beginFrame() {
     interactives_.clear();
     pendingTaps_.clear();
+    clipOn_ = false;
     if (r_) r_->beginFrame();
 }
 
@@ -56,6 +57,18 @@ static inline float toNdcX(float px, i32 W) { return (px / (float)W) * 2.f - 1.f
 static inline float toNdcY(float py, i32 H) { return (py / (float)H) * 2.f - 1.f; }
 static inline float toNdcW(float w,  i32 W) { return (w / (float)W) * 2.f; }
 static inline float toNdcH(float h,  i32 H) { return (h / (float)H) * 2.f; }
+
+void UiContext::setClip(Rect r) {
+    clipOn_   = true;
+    clipRect_ = r;
+    if (r_) r_->setClip({ toNdcX(r.x, screenW_),       toNdcY(r.y, screenH_) },
+                        { toNdcX(r.x + r.w, screenW_), toNdcY(r.y + r.h, screenH_) });
+}
+
+void UiContext::clearClip() {
+    clipOn_ = false;
+    if (r_) r_->clearClip();
+}
 
 void UiContext::rect(float x, float y, float w, float h, UiColor c) {
     if (!r_) return;
@@ -127,14 +140,13 @@ float UiContext::fitScale(const std::string& s, float maxW, float scale,
 }
 
 void UiContext::text(const std::string& s, float x, float y, float scale, UiColor c) {
-    if (textSink_) textSink_->push_back(s);
     const float g = glyphPx(scale);
     // Строка начинается с целого пикселя: иначе при ровном размере
     // пикселя шрифта его граница ляжет между пикселями экрана, и
     // столбцы глифа снова выйдут разной ширины.
     x = std::round(x);
     y = std::round(y);
-    if (runSink_) {
+    if (runSink_ || textSink_) {
         usize n = 0, lines = 1, longest = 0;
         for (usize i = 0; i < s.size(); ) {
             const u32 cp = utf8Next(s.data(), s.size(), i);
@@ -144,9 +156,22 @@ void UiContext::text(const std::string& s, float x, float y, float scale, UiColo
         longest = std::max(longest, n);
         // Ширина — до последнего закрашенного столбца: пустой
         // межбуквенный столбец за последней буквой никуда не лезет.
-        const float w = longest ? ((float)longest * 6.f - 1.f) * g : 0.f;
-        runSink_->push_back({ s, x, y, w,
-                              (float)(lines - 1) * 9.f * g + 7.f * g });
+        float rx = x, ry = y;
+        float rw = longest ? ((float)longest * 6.f - 1.f) * g : 0.f;
+        float rh = (float)(lines - 1) * 9.f * g + 7.f * g;
+        // Под обрезкой на экран выходит только видимая часть строки —
+        // её и записываем; целиком обрезанной на экране нет вовсе.
+        bool seen = true;
+        if (clipOn_) {
+            const float x0 = std::max(rx, clipRect_.x);
+            const float y0 = std::max(ry, clipRect_.y);
+            const float x1 = std::min(rx + rw, clipRect_.x + clipRect_.w);
+            const float y1 = std::min(ry + rh, clipRect_.y + clipRect_.h);
+            seen = x0 < x1 && y0 < y1;
+            rx = x0; ry = y0; rw = x1 - x0; rh = y1 - y0;
+        }
+        if (seen && textSink_) textSink_->push_back(s);
+        if (seen && runSink_)  runSink_->push_back({ s, rx, ry, rw, rh });
     }
     if (!r_) return;
     float cx = x;
@@ -296,6 +321,18 @@ float UiContext::wrappedHeight(const std::string& s, float maxWidth,
 
 int UiContext::pushInteractiveRect(Rect r, std::function<void()> onTap) {
     int idx = (int)interactives_.size();
+    // Под обрезкой нажимается только видимая часть: строка списка,
+    // уехавшая под заголовок, не перехватывает касание у заголовка.
+    // Целиком невидимая остаётся в списке пустой — номер области
+    // вызывающему всё равно нужен.
+    if (clipOn_) {
+        const float x0 = std::max(r.x, clipRect_.x);
+        const float y0 = std::max(r.y, clipRect_.y);
+        const float x1 = std::min(r.x + r.w, clipRect_.x + clipRect_.w);
+        const float y1 = std::min(r.y + r.h, clipRect_.y + clipRect_.h);
+        r = (x0 < x1 && y0 < y1) ? Rect{ x0, y0, x1 - x0, y1 - y0 }
+                                 : Rect{ r.x, r.y, 0.f, 0.f };
+    }
     Interactive it;
     it.rect = r;
     it.onTap = std::move(onTap);

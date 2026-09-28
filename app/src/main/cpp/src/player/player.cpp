@@ -776,6 +776,19 @@ glm::vec3 Player::centerPosition() const {
            glm::vec3(0.f, controller.box.height * 0.5f, 0.f);
 }
 
+void Player::zoomCamera(f32 factor) {
+    if (!(factor > 0.f)) return;
+    if (cameraMode == CameraMode::FirstPerson) {
+        // Приближать от первого лица некуда; отдаление — выход в третье.
+        if (factor <= 1.f) return;
+        cameraMode = CameraMode::ThirdPerson;
+        thirdPersonDistance = CAM_DIST_MIN;
+        return;
+    }
+    thirdPersonDistance = std::clamp(thirdPersonDistance * factor,
+                                     CAM_DIST_MIN, CAM_DIST_MAX);
+}
+
 glm::vec3 Player::aimOrigin() const {
     const glm::vec3 feet = controller.state().position;
     return cameraMode == CameraMode::FirstPerson

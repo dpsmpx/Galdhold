@@ -209,6 +209,9 @@ struct Opts {
     bool pickups = false;
     /// Станок рядом — для экрана ремесла (0 — на ходу).
     int  station = 0;
+    /// Прокрутка списка ремесла, в пикселях: строка на полпути
+    /// показывает, как список обрезается сверху и снизу.
+    f32  scroll = 0.f;
     bool target = false;          ///< показать полосу цели
     f32  targetFill = 0.42f;
     f32  targetGhost = 0.63f;
@@ -272,6 +275,7 @@ int main(int argc, char** argv) {
         else if (k == "--mining") o.mining = (f32)std::atof(next());
         else if (k == "--pickups") o.pickups = true;
         else if (k == "--station") o.station = std::atoi(next());
+        else if (k == "--scroll") o.scroll = (f32)std::atof(next());
         else if (k == "--fill")   o.targetFill = (f32)std::atof(next());
         else if (k == "--ghost")  o.targetGhost = (f32)std::atof(next());
         else if (k == "--phases") o.targetPhases = (u8)std::atoi(next());
@@ -533,6 +537,12 @@ int main(int argc, char** argv) {
 
     sys.tickUi(1.f / 60.f);
     sys.buildFrame(pl, wd, 60.f);
+    // Смещение ставится после первого кадра: границы прокрутки
+    // список узнаёт, только нарисовавшись.
+    if (o.scroll > 0.f && o.screen == ui::Screen::Crafting) {
+        sys.scrollCraftingTo(o.scroll);
+        sys.buildFrame(pl, wd, 60.f);
+    }
 
     const std::vector<ui::UiVertex>& v = sys.frameVertices();
     if (v.size() < 3) {

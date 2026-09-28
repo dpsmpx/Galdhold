@@ -79,6 +79,9 @@ void placeCreature(const CreatureModels& models, const entity::Rig& rig,
     }
 }
 
+/// Насколько стоящая модель в руке поднята от «вперёд» к «вверх».
+constexpr f32 UPRIGHT_LIFT = 0.5f;
+
 glm::quat holdRotation() {
     // Клинок (+X модели) — вниз по предплечью, плоскость (Y модели) —
     // вбок; потом наклон вперёд на полрадиана.
@@ -87,19 +90,32 @@ glm::quat holdRotation() {
     return tilt * down;
 }
 
-glm::vec3 gripPoint(const VoxelModel& m) {
+glm::vec3 gripPoint(const VoxelModel& m, bool upright) {
     const f32 vs = m.voxelSize;
+    // Стоящую модель держат за древко на четвёртом вокселе от низа —
+    // по оси, посередине.
+    if (upright) return { 0.f, (f32)std::min(3, std::max(0, m.sy - 1)) * vs + vs * 0.5f, 0.f };
     const f32 gx = (f32)std::min(2, std::max(0, m.sx - 1)) + 0.5f;
     return { gx * vs - (f32)m.sx * vs * 0.5f, (f32)m.sy * vs * 0.5f, 0.f };
 }
 
 void placeHeld(u32 mesh, const VoxelModel& model, const entity::Grip& grip,
-               f32 flash, ModelInstances& out)
+               f32 flash, ModelInstances& out, bool upright)
 {
     if (!grip.valid || mesh == CreatureModels::NONE) return;
-    const glm::quat rot = grip.rot * holdRotation();
+    // Стоящую модель (факел) держат не как клинок: остриё клинка идёт
+    // вниз по предплечью, а пламя вниз — это факел, который гасят.
+    // В кисти (после holdRotation) ось +Z модели смотрит вперёд и
+    // чуть вверх, а −X — вверх по предплечью. Верх стоящей модели
+    // кладётся на +Z и поднимается к −X на UPRIGHT_LIFT: факел несут
+    // перед собой пламенем вверх.
+    const glm::quat lay = upright
+        ? glm::angleAxis(-UPRIGHT_LIFT, glm::vec3(0.f, 1.f, 0.f)) *
+          glm::angleAxis(1.5707963f, glm::vec3(1.f, 0.f, 0.f))
+        : glm::quat(1.f, 0.f, 0.f, 0.f);
+    const glm::quat rot = grip.rot * holdRotation() * lay;
     VoxelModelInstance inst{};
-    inst.pos   = grip.pos - rot * gripPoint(model);
+    inst.pos   = grip.pos - rot * gripPoint(model, upright);
     inst.scale = 1.f;
     inst.rot   = toVec4(rot);
     inst.tintGpu = packInstanceColor(0xFFFFFFFFu);
