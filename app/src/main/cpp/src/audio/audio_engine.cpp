@@ -3,7 +3,7 @@
  * @brief Звук: движок AAudio, процедурные эффекты, динамическая музыка.
  */
 #include "audio_engine.h"
-#include "sound_registry.h"
+#include "sound.h"
 #include "../core/log.h"
 
 #include <aaudio/AAudio.h>
@@ -150,7 +150,8 @@ bool AudioEngine::init(u32 sampleRate) {
     const AAudioApi* aa = aaudioApi();
     if (!aa) return false;
 
-    SoundRegistry::instance().init(sampleRate);
+    // Банк готовит звуки под частоту потока — его задаёт игра.
+    if (soundBank().prepare) soundBank().prepare(sampleRate);
 
     disconnected_.store(false, std::memory_order_relaxed);
     reopenIn_ = 0.f;
@@ -294,7 +295,7 @@ const Voice* AudioEngine::resolve(VoiceHandle h) const {
 namespace {
 /// Общая часть play и play3D: они отличались только двумя полями, а
 /// повторяли по два десятка строк настройки голоса.
-VoiceHandle startVoice(Voice& v, i32 idx, SoundId id, const Sound& snd,
+VoiceHandle startVoice(Voice& v, i32 idx, u16 id, const Sound& snd,
                        f32 gain, bool looping,
                        bool spatialized, const glm::vec3& pos,
                        std::atomic<bool>& isMusicFlag)
@@ -324,31 +325,36 @@ VoiceHandle startVoice(Voice& v, i32 idx, SoundId id, const Sound& snd,
     v.state.store(VoiceState_Active, std::memory_order_release);
     return h;
 }
+
+/// Звук банка по номеру; nullptr — играть нечего.
+const Sound* bankSound(u16 id) {
+    if (id == NO_SOUND || !soundBank().get) return nullptr;
+    const Sound* snd = soundBank().get(id);
+    return snd && snd->valid() ? snd : nullptr;
+}
 } // namespace
 
-VoiceHandle AudioEngine::play(SoundId id, f32 gain, bool looping) {
-    if (id == SOUND_NONE || id >= SOUND_COUNT) return {};
-    const Sound& snd = SoundRegistry::instance().get(id);
-    if (!snd.valid()) return {};
+VoiceHandle AudioEngine::play(u16 id, f32 gain, bool looping) {
+    const Sound* snd = bankSound(id);
+    if (!snd) return {};
 
     const i32 idx = claimVoice();
     if (idx < 0) return {};
 
-    return startVoice(voices_[idx], idx, id, snd, gain, looping,
+    return startVoice(voices_[idx], idx, id, *snd, gain, looping,
                       /*spatialized=*/false, glm::vec3(0.f), isMusic_[idx]);
 }
 
-VoiceHandle AudioEngine::play3D(SoundId id, const glm::vec3& pos,
+VoiceHandle AudioEngine::play3D(u16 id, const glm::vec3& pos,
                                  f32 gain, bool looping)
 {
-    if (id == SOUND_NONE || id >= SOUND_COUNT) return {};
-    const Sound& snd = SoundRegistry::instance().get(id);
-    if (!snd.valid()) return {};
+    const Sound* snd = bankSound(id);
+    if (!snd) return {};
 
     const i32 idx = claimVoice();
     if (idx < 0) return {};
 
-    return startVoice(voices_[idx], idx, id, snd, gain, looping,
+    return startVoice(voices_[idx], idx, id, *snd, gain, looping,
                       /*spatialized=*/true, pos, isMusic_[idx]);
 }
 

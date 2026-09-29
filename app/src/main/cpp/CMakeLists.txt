@@ -275,6 +275,7 @@ add_library(native-lib SHARED
     src/audio/audio_events.cpp
     src/audio/music.cpp
     src/audio/sound_registry.cpp
+    src/audio/sound.cpp
 )
 
 target_include_directories(native-lib PRIVATE src)

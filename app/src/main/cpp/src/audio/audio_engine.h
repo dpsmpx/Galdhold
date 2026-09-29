@@ -4,7 +4,8 @@
  */
 #pragma once
 #include "../core/types.h"
-#include "audio_types.h"
+#include "sound.h"
+#include "voice.h"
 #include "sound.h"
 #include <atomic>
 #include <glm/glm.hpp>
@@ -37,7 +38,7 @@ enum VoiceState : u32 {
 struct Voice {
     std::atomic<u32> state{ VoiceState_Free };
 
-    SoundId       soundId      = SOUND_NONE;
+    u16           soundId      = NO_SOUND;
     const Sound*  sound        = nullptr;
     /// Положение в источнике, 16.16 долей сэмпла. Только микшер.
     u64           cursor       = 0;
@@ -74,9 +75,9 @@ public:
     /// Дробная часть курсора воспроизведения: 16 бит.
     ///
     /// Нужна затем, что частота звука и частота потока не обязаны
-    /// совпадать. Музыка синтезируется на MUSIC_RATE — у синусного
-    /// пэда выше шести килогерц нет ничего, а шестнадцать дорожек на
-    /// полной частоте стоили бы полсотни мегабайт.
+    /// совпадать: звук банка вправе быть записан на своей частоте (у
+    /// VoxelRPG музыка синтезируется вчетверо ниже потока — у
+    /// синусного пэда выше шести килогерц нет ничего).
     static constexpr u32 FIXED_SHIFT = 16;
     static constexpr u32 FIXED_ONE   = 1u << FIXED_SHIFT;
 
@@ -100,8 +101,8 @@ public:
 
     void update(f32 dt, const AudioListener& listener);
 
-    VoiceHandle play(SoundId id, f32 gain = 1.f, bool looping = false);
-    VoiceHandle play3D(SoundId id, const glm::vec3& pos,
+    VoiceHandle play(u16 id, f32 gain = 1.f, bool looping = false);
+    VoiceHandle play3D(u16 id, const glm::vec3& pos,
                        f32 gain = 1.f, bool looping = false);
 
     void stop(VoiceHandle v, f32 fadeSec = 0.f);

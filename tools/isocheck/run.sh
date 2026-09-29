@@ -56,7 +56,6 @@ echo "==> Сборка..."
     "$SRC"/render/{mesh_builder,voxel_pipeline,iso_projection,iso_png,iso_snapshot,shadow_map}.cpp \
     "$SRC"/render/{voxel_model,mesh_table,flora_models,flora_batch,flora_catalog}.cpp \
     "$SRC"/world/{chunk,chunk_manager,voxel_world,block,block_types,flora_kinds,terrain,biome,noise,features,hydrology,landform,flora,debug_scene}.cpp \
-    "$SRC"/content/content.cpp \
     "$SRC"/core/{crashlog,shared_dir,job_system}.cpp \
     "$SRC"/save/zlib_util.cpp \
     "$SRC"/items/{item_def,item_models}.cpp \

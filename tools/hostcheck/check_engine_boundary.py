@@ -7,11 +7,10 @@
 `app/src/main/cpp/src` — движок, игра или «смешанный» (в нём сейчас и
 то и другое; его предстоит разделить).
 
-Проверка падает, если:
-- движковый файл включает игровой или смешанный, и этого нет в списке
-  KNOWN — долге, записанном на момент проведения границы;
-- запись из KNOWN больше не нужна: нарушение устранено, а строка
-  осталась. Список обязан только сокращаться, и сокращать его — сюда.
+Проверка падает, если движковый файл включает игровой или смешанный.
+Исключений нет: долг, записанный при проведении границы (38 включений),
+выплачен на этапе 1.2, и новый не заводится — зависимость движка от
+игры решается интерфейсом или реестром движка, который игра наполняет.
 
 Новый файл в каталоге, целиком отданном движку (core/, vk/, …),
 становится движковым сам. В смешанных каталогах новый файл по
@@ -46,7 +45,7 @@ ENGINE = [
     "world/day_cycle.h", "world/world_spec.*", "world/ai/*",
     "physics/*",
     "input/touch.*",
-    "audio/audio_engine.*", "audio/sound.h",
+    "audio/audio_engine.*", "audio/sound.*", "audio/voice.h",
     "config/graphics.*",
     "save/zlib_util.*", "save/save_format.h", "save/save_slot.*",
     "save/world_delta.*", "save/save_export.*",
@@ -60,18 +59,11 @@ ENGINE = [
 # Смешанные: движковое и игровое в одном файле. Разделить.
 MIXED = [
     "render/render_system.*",   # кадр движка + рендеры существ, предметов
-    "audio/audio_types.h",      # типы звука + перечень звуков игры
     "config/localization.*",    # механизм перевода + ключи интерфейса игры
     "config/settings.*",        # графика и отладка + настройки игры
     "save/save_manager.*",      # слоты и файл + состав сохранения игры
     "main.cpp",                 # цикл кадра + склейка игры + Android
 ]
-
-# Нарушения на момент проведения границы: (движковый файл, что включает).
-KNOWN = {
-    ("audio/audio_engine.cpp", "audio/sound_registry.h"),
-    ("audio/audio_engine.h", "audio/audio_types.h"),
-}
 
 INCLUDE = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.M)
 
@@ -121,21 +113,17 @@ def main():
             if tgt and classify(tgt) != "engine":
                 found.add((f, tgt))
 
-    new = sorted(found - KNOWN)
-    gone = sorted(KNOWN - found)
-    for f, t in new:
+    for f, t in sorted(found):
         print(f"✗ движок включает игру: {f} → {t} ({classify(t)})")
-    for f, t in gone:
-        print(f"✗ нарушение устранено, уберите его из KNOWN: {f} → {t}")
-    ok = ok and not new and not gone
+    ok = ok and not found
 
     counts = {"engine": 0, "mixed": 0, "game": 0}
     for f in files:
         counts[classify(f)] += 1
     print(f"  файлов: движок {counts['engine']}, смешанных {counts['mixed']}, "
-          f"игра {counts['game']}; известных нарушений {len(found & KNOWN)}")
+          f"игра {counts['game']}")
     if ok:
-        print("✓ Граница движка: новых зависимостей движка от игры нет")
+        print("✓ Граница движка: движок от игры не зависит")
     return 0 if ok else 1
 
 

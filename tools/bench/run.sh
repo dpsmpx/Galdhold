@@ -37,7 +37,7 @@ mkdir -p "$OUT"
     "$SRC"/world/{chunk,block,block_types,terrain,biome,noise,features,hydrology,landform,flora,chunk_manager,voxel_world,debug_scene}.cpp \
     "$SRC"/render/mesh_builder.cpp \
     "$SRC"/world/ai/pathfinding.cpp \
-    "$SRC"/audio/{audio_engine,sound_registry}.cpp \
+    "$SRC"/audio/{audio_engine,sound,sound_registry}.cpp \
     "$SRC"/config/settings.cpp "$SRC"/config/graphics.cpp \
     "$SRC"/core/{crashlog,job_system,shared_dir}.cpp \
     "$OUT/stubs.o" \

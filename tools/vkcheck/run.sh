@@ -86,7 +86,6 @@ echo "==> Сборка..."
     "$SRC"/present/{scene,script}.cpp "$SRC"/combat/weapon.cpp \
     "$SRC"/items/{item_def,item_models}.cpp "$SRC"/config/{localization,content_ru,settings,graphics}.cpp \
     "$SRC"/world/{chunk,block,block_types,flora_kinds,terrain,biome,noise,features,hydrology,landform,flora,debug_scene}.cpp \
-    "$SRC"/content/content.cpp \
     "$SRC"/core/crashlog.cpp \
     "$SRC"/core/shared_dir.cpp \
     -lvulkan -ldl -lpthread

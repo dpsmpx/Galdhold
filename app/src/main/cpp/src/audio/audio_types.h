@@ -1,15 +1,20 @@
 /**
  * @file audio_types.h
- * @brief Звук: движок AAudio, процедурные эффекты, динамическая музыка.
+ * @brief Звук VoxelRPG: какие звуки есть в игре и музыка мест.
+ *
+ * Движок звука (audio_engine.h) знает только номер звука и банк
+ * (sound.h); перечень звуков игры — здесь.
  */
 #pragma once
 #include "../core/types.h"
-#include <glm/glm.hpp>
+#include "sound.h"
+#include "voice.h"
 
 namespace audio {
 
 /// Идентификатор звука. Все звуки процедурно генерируются
-/// в SoundRegistry при старте.
+/// в SoundRegistry при старте. SOUND_NONE совпадает с движковым
+/// NO_SOUND: номер ноль — «без звука».
 enum SoundId : u16 {
     SOUND_NONE = 0,
 
@@ -140,35 +145,5 @@ inline SoundId musicForVillage(u32 style) {
          ? (SoundId)((u32)SOUND_MUSIC_VILLAGE_FIRST + style)
          : SOUND_MUSIC_VILLAGE_FARMSTEAD;
 }
-
-/// 3D-слушатель. Обновляется из main каждый кадр.
-struct AudioListener {
-    glm::vec3 position{0.f};
-    glm::vec3 forward{0.f, 0.f, 1.f};
-    glm::vec3 up{0.f, 1.f, 0.f};
-    glm::vec3 right{1.f, 0.f, 0.f};
-
-    void updateBasis() {
-        // right = forward × up
-        right = glm::cross(forward, up);
-        f32 len = glm::length(right);
-        if (len > 0.001f) right /= len;
-    }
-};
-
-/// Хендл голоса. Индекс в пуле + генерация (для защиты от
-/// повторного использования после освобождения).
-struct VoiceHandle {
-    i32 id = -1;   // -1 = invalid
-    u32 gen = 0;
-
-    bool valid() const { return id >= 0; }
-    bool operator==(const VoiceHandle& o) const {
-        return id == o.id && gen == o.gen;
-    }
-    bool operator!=(const VoiceHandle& o) const {
-        return !(*this == o);
-    }
-};
 
 } // namespace audio

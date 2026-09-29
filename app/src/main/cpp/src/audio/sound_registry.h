@@ -1,6 +1,6 @@
 /**
  * @file sound_registry.h
- * @brief Звук: движок AAudio, процедурные эффекты, динамическая музыка.
+ * @brief Звук VoxelRPG: процедурные эффекты и музыка игры.
  */
 #pragma once
 #include "../core/types.h"
@@ -30,5 +30,9 @@ private:
 };
 
 inline SoundRegistry& sounds() { return SoundRegistry::instance(); }
+
+/// Отдать звуки игры движку: банк (audio::setSoundBank) готовится
+/// реестром при AudioEngine::init. Звать на старте.
+void registerSoundBank();
 
 } // namespace audio

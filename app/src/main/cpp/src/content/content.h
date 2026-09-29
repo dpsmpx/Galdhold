@@ -8,7 +8,7 @@ namespace content {
 
 /// Зарегистрировать содержимое VoxelRPG в реестрах движка: блоки
 /// (world::registerBlockTypes), виды растений и их модели
-/// (render::registerFloraContent). Звать на старте, до первого мира:
+/// (render::registerFloraContent), звуки (audio::registerSoundBank). Звать на старте, до первого мира:
 /// движок своего содержимого, кроме воздуха, не знает. Повторный вызов
 /// ничего не делает.
 void registerAll();
