@@ -184,7 +184,9 @@ struct MineEvents {
 
 class Player {
 public:
-    void init(ecs::Registry& reg, const glm::vec3& spawnPos);
+    /// `participant` — номер участника: из него устойчивый номер
+    /// сущности игрока (ecs/stable_id.h), тот же в каждом сеансе.
+    void init(ecs::Registry& reg, const glm::vec3& spawnPos, u32 participant = 0);
 
     /// Базовый апдейт без spatial hash (fallback).
     void update(world::ChunkManager& world,

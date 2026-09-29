@@ -80,7 +80,7 @@ ecs::Entity offerFirstSteps(ecs::Registry& reg,
     Quest q{};
     q.id          = nextQuestId();
     q.state       = QuestState::Active;   // принимать не у кого
-    q.ownerEntity = (u32)player;
+    q.ownerId     = reg.stableId(player);
     q.tmpl.type   = QuestType::Explore;
     q.tmpl.difficulty   = QuestDifficulty::Easy;
     q.tmpl.giverFaction = factions::FactionId::Villagers;
@@ -150,7 +150,7 @@ ecs::Entity offerStoryChapter(ecs::Registry& reg,
     q.textSource   = QuestTextSource::Story;
     q.storyChapter = ch;
     q.state        = QuestState::Available;
-    q.ownerEntity  = (u32)player;
+    q.ownerId      = reg.stableId(player);
     q.tmpl.type    = def.type;
     q.tmpl.difficulty = (QuestDifficulty)(u8)((ch < 4) ? ch + 1 : 4);
     q.tmpl.giverFaction = factions::FactionId::Villagers;

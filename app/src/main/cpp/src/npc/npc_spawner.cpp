@@ -9,6 +9,7 @@
 #include "npc_def.h"
 #include "npc_ai.h"
 #include "../ecs/components.h"
+#include "../content/stable_kinds.h"
 #include "../combat/components.h"
 #include "../trade/trade.h"
 #include "../items/currency.h"
@@ -94,6 +95,11 @@ ecs::Entity spawnNpc(world::ChunkManager& world,
     tag.id = typeId;
     tag.persistKey = persistKey;
     reg.add(e, tag);
+    // Устойчивый номер — из того же ключа: житель, ушедший из памяти
+    // и вернувшийся, остаётся тем же для всех, кто на него ссылается
+    // (квестодатель в журнале заданий, в будущем — команды и снимки).
+    if (persistKey != 0)
+        reg.setStableId(e, ecs::keyedStableId(content::STABLE_NPC, persistKey));
 
     // Оружие в руках — настоящее, из общего реестра.
     if (def.weaponId != combat::WEAPON_NONE)

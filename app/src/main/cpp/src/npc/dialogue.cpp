@@ -267,7 +267,7 @@ bool choiceIsAvailable(ecs::Registry& reg,
         bool anyReady = false;
         for (auto qe : log->activeQuests) {
             auto* q = reg.get<quests::Quest>(qe);
-            if (q && q->giverEntity == 0) continue;
+            if (q && q->giverId == 0) continue;
             if (q && q->state == quests::QuestState::Completed) {
                 anyReady = true;
                 break;
@@ -355,8 +355,8 @@ bool startDialogue(ecs::Registry& reg,
             }
 
             quests::QuestGenOptions opts{};
-            opts.giverEntity  = npcEntity;
-            opts.ownerEntity  = playerEntity;
+            opts.giverId      = reg.stableId(reg.fromId(npcEntity));
+            opts.ownerId      = reg.stableId(reg.fromId(playerEntity));
             opts.faction      = FactionId::Villagers;
             opts.giverPos     = npcPos;
             opts.playerLevel  = playerLevel;
@@ -369,7 +369,10 @@ bool startDialogue(ecs::Registry& reg,
             if (auto* tag = reg.get<NpcTag>(npcEntity))
                 opts.allowTreasure =
                     npcRegistry().get(tag->id).role == NpcRole::QuestGiver;
-            opts.seed         = (u64)npcEntity * 0xABCDEFULL + playerLevel;
+            // Случайность — по ключу (DECISIONS, раздел 4): от
+            // устойчивого номера жителя, а не от номера сущности,
+            // который у того же жителя в каждом появлении свой.
+            opts.seed         = opts.giverId * 0xABCDEFULL + playerLevel;
 
             // Репутация
             if (auto* rep = reg.get<Reputation>(playerEntity)) {
@@ -389,10 +392,8 @@ bool startDialogue(ecs::Registry& reg,
             }
             if (!qe.valid()) qe = quests::generateQuest(reg, world, opts);
             if (qe.valid()) {
-                if (auto* q = reg.get<quests::Quest>(qe)) {
-                    q->giverEntity = npcEntity;
-                    q->giverPersistKey = npcTag->persistKey;
-                }
+                if (auto* q = reg.get<quests::Quest>(qe))
+                    q->giverId = opts.giverId;
             }
             ai->offeredQuest = (u32)qe;
         }
@@ -428,16 +429,11 @@ bool startDialogue(ecs::Registry& reg,
         auto* log = reg.get<quests::QuestLog>(playerEntity);
         if (log) {
             bool anyReady = false;
-            const auto* currentTag = reg.get<NpcTag>(npcEntity);
+            const u64 speaker = reg.stableId(reg.fromId(npcEntity));
             for (auto qe : log->activeQuests) {
                 auto* q = reg.get<quests::Quest>(qe);
                 if (!q || q->state != quests::QuestState::Completed) continue;
-                const bool sameGiver =
-                    (q->giverPersistKey != 0 && currentTag)
-                        ? q->giverPersistKey == currentTag->persistKey
-                        : (q->giverEntity != 0
-                            ? q->giverEntity == npcEntity
-                            : true);
+                const bool sameGiver = q->giverId == 0 || q->giverId == speaker;
                 if (sameGiver) { anyReady = true; break; }
             }
             if (anyReady) {
@@ -482,7 +478,7 @@ bool applyChoice(ecs::Registry& reg,
 
         // Переводим квест в Active
         q->state = quests::QuestState::Active;
-        q->ownerEntity = dlg.playerEntity;
+        q->ownerId     = reg.stableId(reg.fromId(dlg.playerEntity));
         q->progress    = 0;
 
         // Добавляем в журнал игрока
@@ -505,19 +501,15 @@ bool applyChoice(ecs::Registry& reg,
         auto* log = reg.get<quests::QuestLog>(dlg.playerEntity);
         if (!log) { dlg.active = false; return false; }
 
-        // Сдаём только квест этого NPC. После перезапуска сравниваем
-        // стабильный persistKey, а runtime ECS ID используем как fallback.
-        const auto* currentTag = reg.get<NpcTag>(dlg.npcEntity);
+        // Сдаём только квест этого NPC — по устойчивому номеру: он тот
+        // же и после загрузки, и после того, как житель ушёл из памяти
+        // и вернулся.
+        const u64 speaker = reg.stableId(reg.fromId(dlg.npcEntity));
         for (auto qe : log->activeQuests) {
             auto* q = reg.get<quests::Quest>(qe);
             if (!q) continue;
             if (q->state != quests::QuestState::Completed) continue;
-            const bool sameGiver =
-                (q->giverPersistKey != 0 && currentTag)
-                    ? q->giverPersistKey == currentTag->persistKey
-                    : (q->giverEntity != 0
-                        ? q->giverEntity == dlg.npcEntity
-                        : true);
+            const bool sameGiver = q->giverId == 0 || q->giverId == speaker;
             if (!sameGiver) continue;
 
             // «Принеси» — это обмен: сперва отдать, потом получить.

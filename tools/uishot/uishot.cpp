@@ -452,7 +452,7 @@ int main(int argc, char** argv) {
             (quests::QuestDifficulty)(qi % (int)quests::QuestDifficulty::Count);
         q.progress = 5;
         q.state = quests::QuestState::Active;
-        q.ownerEntity = (u32)pl.entity();
+        q.ownerId = reg.stableId(pl.entity());
         q.rewards.xp = 240;
         q.rewards.gold = 120;
         q.rewards.itemBlockId = world::IRON_ORE;

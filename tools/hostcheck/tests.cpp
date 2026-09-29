@@ -97,6 +97,8 @@
 #include "platform/headless/headless_runner.h"
 #include "core/fixed_step.h"
 #include "ecs/interpolation.h"
+#include "ecs/stable_id.h"
+#include "content/stable_kinds.h"
 #include "config/settings.h"
 #include "render/camera.h"
 #include "render/lights.h"
@@ -6880,7 +6882,7 @@ void testQuestAndTradeListsScroll() {
             q.tmpl.requiredCount = 3;
             q.progress = 1;
             q.state = quests::QuestState::Active;
-            q.ownerEntity = (u32)pl.entity();
+            q.ownerId = reg.stableId(pl.entity());
             // Название тем длиннее, чем дальше задание в списке.
             //
             // Иначе прокрутку не отличить от её отсутствия: строк
@@ -7767,7 +7769,7 @@ void testNoEnglishOnScreen() {
         q.tmpl.targetMobId = mobs::MOB_WOLF;
         q.tmpl.requiredCount = 6;
         q.state = quests::QuestState::Active;
-        q.ownerEntity = (u32)pl.entity();
+        q.ownerId = reg.stableId(pl.entity());
         const ecs::Entity qe = reg.create();
         reg.add(qe, q);
         log->addActive(qe);
@@ -8347,8 +8349,8 @@ void testTurnInLightsTheVillage() {
     q.state = quests::QuestState::Completed;
     q.tmpl.type = quests::QuestType::Explore;
     q.tmpl.difficulty = quests::QuestDifficulty::Easy;
-    q.giverEntity = (u32)giver;
-    q.ownerEntity = (u32)player;
+    q.giverId = reg.stableId(giver);
+    q.ownerId = reg.stableId(player);
     const ecs::Entity qe = reg.create();
     reg.add(qe, q);
     reg.get<quests::QuestLog>(player)->addActive(qe);
@@ -8426,8 +8428,8 @@ void testTurnInLightsTheVillage() {
         q2.id = quests::nextQuestId();
         q2.state = quests::QuestState::Completed;
         q2.tmpl.type = quests::QuestType::Explore;
-        q2.giverEntity = (u32)giver;
-        q2.ownerEntity = (u32)player;
+        q2.giverId = reg.stableId(giver);
+        q2.ownerId = reg.stableId(player);
         const ecs::Entity qe2 = reg.create();
         reg.add(qe2, q2);
         reg.get<quests::QuestLog>(player)->addActive(qe2);
@@ -9246,7 +9248,7 @@ void testFirstStepsGiveAGoal() {
         quests::Quest own{};
         own.id = quests::nextQuestId();
         own.state = quests::QuestState::Active;
-        own.ownerEntity = (u32)pl.entity();
+        own.ownerId = reg.stableId(pl.entity());
         const ecs::Entity oe = reg.create();
         reg.add(oe, own);
         pl.questLog()->addActive(oe);
@@ -28203,7 +28205,7 @@ void testQuestProgress() {
     q.tmpl.targetMobId = mobId;
     q.tmpl.requiredCount = 2;
     q.state = quests::QuestState::Active;
-    q.ownerEntity = (u32)player;
+    q.ownerId = reg.stableId(player);
     reg.add(questEnt, q);
 
     quests::QuestLog qlog;
@@ -28405,7 +28407,7 @@ void testQuestRewardsReachThePlayer() {
         q.tmpl.requiredCount = 1;
         q.progress = 1;
         q.state = quests::QuestState::Completed;
-        q.ownerEntity = (u32)w.player;
+        q.ownerId = w.reg.stableId(w.player);
         q.rewards.xp = 50;
         q.rewards.gold = 120;
         q.rewards.itemBlockId = world::IRON_ORE;
@@ -28455,7 +28457,7 @@ void testQuestRewardsReachThePlayer() {
         q.tmpl.requiredCount = 1;
         q.progress = 1;
         q.state = quests::QuestState::Completed;
-        q.ownerEntity = (u32)w.player;
+        q.ownerId = w.reg.stableId(w.player);
         q.rewards.itemBlockId = world::IRON_ORE;
         q.rewards.itemCount = 2;
         addQuest(w, q);
@@ -28484,7 +28486,7 @@ void testQuestRewardsReachThePlayer() {
         q.tmpl.targetBlockId = world::WOOD;
         q.tmpl.requiredCount = 4;
         q.state = quests::QuestState::Active;
-        q.ownerEntity = (u32)w.player;
+        q.ownerId = w.reg.stableId(w.player);
         auto* live = addQuest(w, q);
         auto* inv = w.reg.get<items::Inventory>(w.player);
 
@@ -28536,7 +28538,7 @@ void testQuestRewardsReachThePlayer() {
         q.tmpl.targetBlockId = world::WOOD;
         q.tmpl.requiredCount = 4;
         q.state = quests::QuestState::Active;
-        q.ownerEntity = (u32)w.player;
+        q.ownerId = w.reg.stableId(w.player);
         q.rewards.gold = 70;
         addQuest(w, q);
 
@@ -35536,6 +35538,136 @@ void testFixedStep() {
     }
 }
 
+// ============================================================
+// Устойчивые номера сущностей (DECISIONS Р3)
+// ============================================================
+void testStableIds() {
+    group("устойчивые номера сущностей: реестр, ключи, квестодатель");
+
+    // ---- 1. Реестр выдаёт номер каждой сущности и находит по нему ----
+    {
+        ecs::Registry reg;
+        const ecs::Entity a = reg.create(), b = reg.create();
+        const u64 ia = reg.stableId(a), ib = reg.stableId(b);
+        check(ia != ecs::NO_STABLE_ID && ib != ecs::NO_STABLE_ID && ia != ib,
+              "у каждой новой сущности свой номер");
+        check(!ecs::isKeyedStableId(ia), "номер по счёту — без ключевого бита");
+        check(reg.byStableId(ia) == a && reg.byStableId(ib) == b, "по номеру находится сущность");
+
+        reg.destroy(a);
+        check(!reg.byStableId(ia).valid(), "уничтоженная по номеру не находится");
+        const ecs::Entity c = reg.create();
+        check(reg.stableId(c) != ia, "номер не переходит к новой сущности на том же месте");
+
+        const u64 key = ecs::keyedStableId(content::STABLE_NPC, 42);
+        reg.setStableId(b, key);
+        check(reg.stableId(b) == key && reg.byStableId(key) == b && !reg.byStableId(ib).valid(),
+              "номер из ключа заменяет номер по счёту");
+
+        reg.destroyAllExcept(b);
+        check(reg.byStableId(key) == b && !reg.byStableId(reg.stableId(c)).valid(),
+              "смена мира не трогает номер оставшегося");
+    }
+
+    // ---- 2. Ключ: тот же ключ — тот же номер, виды не пересекаются ----
+    check(ecs::keyedStableId(content::STABLE_NPC, 7) == ecs::keyedStableId(content::STABLE_NPC, 7),
+          "один ключ — один номер");
+    check(ecs::keyedStableId(content::STABLE_NPC, 0) !=
+              ecs::keyedStableId(content::STABLE_PARTICIPANT, 0),
+          "житель 0 и участник 0 — разные номера");
+    check(ecs::isKeyedStableId(ecs::keyedStableId(content::STABLE_NPC, 1)),
+          "у номера из ключа поднят старший бит");
+    {
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+        check(reg.stableId(pl.entity()) == ecs::keyedStableId(content::STABLE_PARTICIPANT, 0),
+              "игрок — номер своего участника");
+    }
+
+    // ---- 3. Житель уходит из памяти и возвращается тем же ----
+    //
+    // Задание раньше помнило квестодателя номером сущности и отдельно
+    // ключом особи; номер сущности после возвращения жителя был уже
+    // другим. Теперь — устойчивым номером, и сдать задание можно тому
+    // же жителю в новом появлении.
+    jobs::gJobs.start(2);
+    {
+        constexpr u64 SEED = 0x57AB1Eu;
+        world::ChunkManager world(SEED, 2);
+        bool ready = false;
+        for (int i = 0; i < 900 && !ready; ++i) {
+            world.update({ 8.f, 70.f, 8.f });
+            ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
+            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        check(ready, "мир построен");
+        if (ready) {
+            const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+            for (i32 z = -8; z <= 24; ++z)
+                for (i32 x = -8; x <= 24; ++x) {
+                    world.setVoxel(x, F - 1, z, world::STONE);
+                    for (i32 y = F; y < F + 6; ++y) world.setVoxel(x, y, z, world::AIR);
+                }
+
+            ecs::Registry reg;
+            constexpr u64 KEY = 0xC0FFEEull;
+            const glm::vec3 at{ 8.5f, (f32)F, 8.5f };
+            const ecs::Entity first = npc::spawnNpc(world, reg, npc::NPC_QUEST_GIVER, at, KEY);
+            check(first.valid(), "квестодатель на месте");
+            const u64 giverId = reg.stableId(first);
+            check(giverId == ecs::keyedStableId(content::STABLE_NPC, KEY),
+                  "житель получает номер из своего постоянного ключа");
+
+            player::Player pl;
+            pl.init(reg, glm::vec3(10.f, (f32)F, 8.5f));
+            quests::Quest q{};
+            q.id = quests::nextQuestId();
+            q.state = quests::QuestState::Completed;
+            q.tmpl.type = quests::QuestType::Explore;
+            q.tmpl.difficulty = quests::QuestDifficulty::Easy;
+            q.giverId = giverId;
+            q.ownerId = reg.stableId(pl.entity());
+            const ecs::Entity qe = reg.create();
+            reg.add(qe, q);
+            pl.questLog()->addActive(qe);
+
+            // Житель уходит из памяти (чанк выгружен) и появляется снова.
+            reg.destroy(first);
+            reg.create();   // место в хранилище занимает кто-то другой
+            const ecs::Entity again = npc::spawnNpc(world, reg, npc::NPC_QUEST_GIVER, at, KEY);
+            check(again.valid() && reg.stableId(again) == giverId,
+                  "вернувшийся житель — с тем же номером");
+            check(reg.byStableId(giverId) == again, "и по номеру находится именно он");
+
+            npc::ActiveDialogue dlg;
+            dlg.active = true;
+            dlg.playerEntity = (u32)pl.entity();
+            dlg.npcEntity = (u32)again;
+            npc::DialogueChoice done;
+            done.action = npc::DialogueAction::CompleteQuest;
+            npc::applyChoice(reg, world, dlg, done);
+            check(pl.questLog()->activeQuests.empty(),
+                  "задание сдано тому же жителю в новом появлении");
+
+            // А чужому жителю — нет.
+            quests::Quest q2 = q;
+            q2.id = quests::nextQuestId();
+            const ecs::Entity qe2 = reg.create();
+            reg.add(qe2, q2);
+            pl.questLog()->addActive(qe2);
+            const ecs::Entity other = npc::spawnNpc(world, reg, npc::NPC_QUEST_GIVER,
+                                                    { 12.5f, (f32)F, 8.5f }, KEY + 1);
+            dlg.active = true;
+            dlg.npcEntity = (u32)other;
+            npc::applyChoice(reg, world, dlg, done);
+            check(pl.questLog()->activeQuests.size() == 1,
+                  "другому жителю чужое задание не сдаётся");
+        }
+    }
+    jobs::gJobs.stop();
+}
+
 int main() {
     content::registerAll();   // содержимое игры — до первого мира
     std::printf("hostcheck: проверки логики\n");
@@ -35777,6 +35909,7 @@ int main() {
     testWindowLifecycle();
     testHeadlessPlatform();
     testFixedStep();
+    testStableIds();
     testPresentationScript();
     testPresentationScene();
     testPresentationEdits();

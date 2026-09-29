@@ -14,8 +14,8 @@ namespace quests {
 
 /// Опции генерации. Передаются от NPC-квестодателя.
 struct QuestGenOptions {
-    u32                 giverEntity   = 0;
-    u32                 ownerEntity   = 0;
+    u64                 giverId       = 0;   ///< устойчивый номер квестодателя
+    u64                 ownerId       = 0;   ///< устойчивый номер игрока
     factions::FactionId faction       = factions::FactionId::Villagers;
     factions::ReputationTier repTier  = factions::ReputationTier::Neutral;
 
