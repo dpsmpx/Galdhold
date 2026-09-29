@@ -4,7 +4,7 @@
  */
 #include "quest_generator.h"
 #include "quest.h"
-#include "../world/block.h"
+#include "../world/block_types.h"
 #include "../ecs/components.h"
 #include "../progression/progression.h"
 #include "../progression/resource_regen.h"

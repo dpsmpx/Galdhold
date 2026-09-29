@@ -3,7 +3,7 @@
  * @brief Мир: где что растёт — растения и мелкая природная мелочь.
  */
 #include "flora.h"
-#include "block.h"
+#include "block_types.h"
 #include <algorithm>
 #include <cmath>
 

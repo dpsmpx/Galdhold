@@ -8,7 +8,7 @@
 #include "../audio/audio_events.h"
 #include "../ecs/components.h"
 #include "../physics/raycast.h"
-#include "../world/block.h"
+#include "../world/block_types.h"
 #include "../progression/progression.h"
 #include "../core/log.h"
 #include <algorithm>

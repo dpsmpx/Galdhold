@@ -17,6 +17,7 @@
 // ============================================================
 #include "world/features.h"
 #include "world/terrain.h"
+#include "world/block_types.h"
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -166,6 +167,7 @@ void timeChunks(u64 seed) {
 } // namespace
 
 int main() {
+    world::registerBlockTypes();   // блоки игры — до первого мира
     constexpr u64 SEEDS[] = { 0xC0FFEEULL, 0x5A4A9ULL, 0x20260913ULL };
 
     Stats st;

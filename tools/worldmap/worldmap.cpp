@@ -35,7 +35,7 @@
 #include "world/features.h"
 #include "world/gen_layers.h"
 #include "world/flora.h"
-#include "world/block.h"
+#include "world/block_types.h"
 #include "world/chunk.h"
 #include "render/iso_png.h"
 
@@ -198,6 +198,7 @@ void printStats(const Opts& o, const TerrainGenerator& gen, const GenLayerGrid& 
 } // namespace
 
 int main(int argc, char** argv) {
+    world::registerBlockTypes();   // блоки игры — до первого мира
     Opts o;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];

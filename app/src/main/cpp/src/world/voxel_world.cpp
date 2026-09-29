@@ -24,7 +24,14 @@ namespace world {
 VoxelWorld::VoxelWorld(std::unique_ptr<WorldSource> source, i32 viewDistance)
     : source_(std::move(source)), boundary_(source_->boundaryBlock()),
       viewDistance_(viewDistance)
-{}
+{
+    // Блоки регистрирует потребитель движка на старте. Мир из одного
+    // воздуха — забытая регистрация, а не пустой мир: всё, что спросит
+    // реестр, получит нули, и ошибка всплывёт далеко отсюда.
+    if (blocks().count() <= 1)
+        LOGE("VoxelWorld: в реестре блоков один воздух — "
+             "потребитель не зарегистрировал блоки до создания мира");
+}
 
 VoxelWorld::~VoxelWorld() {
     // ПЕРВЫМ делом объявляем себя умершими.
@@ -552,7 +559,7 @@ void VoxelWorld::removeChunks(const std::vector<ChunkCoord>& coords) {
 void VoxelWorld::fellRange(i32 wx, i32 wy, i32 wz, i32& y0, i32& y1) const {
     y0 = y1 = wy;
     const u16 b = getVoxel(wx, wy, wz);
-    if (b != TRUNK && b != CACTUS_CORE) return;
+    if (!blocks().get(b).fellsWhole) return;
     while (y1 + 1 < CHUNK_SIZE_Y && getVoxel(wx, y1 + 1, wz) == b) ++y1;
     while (y0 - 1 >= 0 && getVoxel(wx, y0 - 1, wz) == b) --y0;
 }

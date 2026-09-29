@@ -104,6 +104,7 @@ add_library(native-lib SHARED
     src/world/ai/pathfinding.cpp
     src/world/biome.cpp
     src/world/block.cpp
+    src/world/block_types.cpp
     src/world/chunk.cpp
     src/world/chunk_manager.cpp
     src/world/voxel_world.cpp

@@ -11,7 +11,7 @@ namespace physics {
 bool pickable(u16 blockId) {
     if (blockId == world::AIR || blockId == world::UNKNOWN) return false;
     const world::BlockDef& d = world::blocks().get(blockId);
-    if (d.isLiquid) return false;
+    if (d.isLiquid()) return false;
     return d.isSolid || d.hardness >= 0.f;
 }
 

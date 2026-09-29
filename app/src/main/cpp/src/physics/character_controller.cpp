@@ -29,10 +29,14 @@ void CharacterController::detectEnvironment(world::VoxelWorld& world) {
     u16 bM = blockAt(mid);
     u16 bE = blockAt(eyes);
 
-    state_.inWater   = (bF == world::WATER) || (bM == world::WATER);
-    state_.inLava    = (bF == world::LAVA)  || (bM == world::LAVA);
-    state_.waistDeep = (bM == world::WATER);
-    state_.submerged = (bE == world::WATER);
+    const world::BlockRegistry& reg = world::blocks();
+    const world::Liquid lF = reg.get(bF).liquid;
+    const world::Liquid lM = reg.get(bM).liquid;
+    const world::Liquid lE = reg.get(bE).liquid;
+    state_.inWater   = (lF == world::Liquid::Water) || (lM == world::Liquid::Water);
+    state_.inLava    = (lF == world::Liquid::Lava)  || (lM == world::Liquid::Lava);
+    state_.waistDeep = (lM == world::Liquid::Water);
+    state_.submerged = (lE == world::Liquid::Water);
     if (!state_.inWater) state_.surfacing = false;
 }
 

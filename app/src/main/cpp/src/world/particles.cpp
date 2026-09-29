@@ -139,7 +139,7 @@ void Particles::update(VoxelWorld& world, const glm::vec3& eye, f32 dt) {
             // виден сквозь неё, как в воздухе.
             for (i32 by = std::min(CHUNK_SIZE_Y - 1, top); by >= bottom; --by) {
                 const BlockDef& b = blocks().get(vr.at(bx, by, bz));
-                if (b.isSolid || b.isLiquid) { p.restY = (f32)(by + 1); break; }
+                if (b.isSolid || b.isLiquid()) { p.restY = (f32)(by + 1); break; }
             }
         }
 

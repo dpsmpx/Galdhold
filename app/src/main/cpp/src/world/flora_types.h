@@ -16,7 +16,7 @@
  */
 #pragma once
 #include "../core/types.h"
-#include "block.h"
+#include "block_types.h"
 
 namespace world {
 

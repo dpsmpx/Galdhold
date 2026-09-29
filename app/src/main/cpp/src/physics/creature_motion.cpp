@@ -236,7 +236,7 @@ void stepCreature(world::VoxelWorld& world,
         const i32 mx = (i32)std::floor(pos.x);
         const i32 my = (i32)std::floor(pos.y + b.height * 0.5f);
         const i32 mz = (i32)std::floor(pos.z);
-        m.inWater = (rd.at(mx, my, mz) == world::WATER);
+        m.inWater = world::blocks().get(rd.at(mx, my, mz)).liquid == world::Liquid::Water;
     }
 
     // ---- Вертикаль ----

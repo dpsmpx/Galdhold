@@ -12,7 +12,7 @@
 #include "../combat/components.h"
 #include "../trade/trade.h"
 #include "../items/currency.h"
-#include "../world/block.h"
+#include "../world/block_types.h"
 #include "../core/log.h"
 #include <algorithm>
 #include <cmath>

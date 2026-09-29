@@ -3,7 +3,7 @@
  * @brief Мир: чанки, процедурная генерация, биомы, структуры, цикл суток.
  */
 #include "terrain.h"
-#include "block.h"
+#include "block_types.h"
 #include "chunk.h"
 #include <algorithm>
 #include <cmath>

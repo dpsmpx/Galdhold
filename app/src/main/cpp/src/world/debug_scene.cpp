@@ -3,7 +3,7 @@
  * @brief Минимальная детерминированная сцена для сверки рендеров.
  */
 #include "debug_scene.h"
-#include "block.h"
+#include "block_types.h"
 #include "terrain.h"
 
 namespace world {

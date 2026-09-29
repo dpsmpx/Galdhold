@@ -39,6 +39,7 @@ ENGINE = [
     "render/mesh_table.*", "render/outline_mesh.*", "render/pass_sweep.*",
     "render/precip_instances.*", "render/shadow_*", "render/skybox.*",
     "render/voxel_model*", "render/voxel_pipeline.*",
+    "world/block.h", "world/block.cpp",
     "world/chunk.*", "world/voxel_world.*", "world/world_source.h",
     "world/noise.*", "world/particles.*", "world/precipitation.*",
     "world/day_cycle.h", "world/world_spec.*", "world/ai/*",
@@ -57,7 +58,6 @@ ENGINE = [
 
 # Смешанные: движковое и игровое в одном файле. Разделить.
 MIXED = [
-    "world/block.*",            # реестр блоков (движок) + блоки VoxelRPG
     "render/render_system.*",   # кадр движка + рендеры существ, предметов
     "audio/audio_types.h",      # типы звука + перечень звуков игры
     "config/localization.*",    # механизм перевода + ключи интерфейса игры
@@ -71,32 +71,18 @@ MIXED = [
 KNOWN = {
     ("audio/audio_engine.cpp", "audio/sound_registry.h"),
     ("audio/audio_engine.h", "audio/audio_types.h"),
-    ("physics/character_controller.cpp", "world/block.h"),
-    ("physics/collision.cpp", "world/block.h"),
-    ("physics/creature_motion.cpp", "world/block.h"),
-    ("physics/impact.h", "world/block.h"),
-    ("physics/raycast.cpp", "world/block.h"),
     ("render/flora_batch.cpp", "render/flora_models.h"),
     ("render/flora_batch.h", "world/flora_types.h"),
     ("render/flora_renderer.cpp", "render/flora_models.h"),
-    ("render/iso_snapshot.cpp", "world/block.h"),
     ("render/iso_snapshot.cpp", "world/flora.h"),
     ("render/iso_snapshot.h", "render/flora_models.h"),
-    ("render/lights.cpp", "world/block.h"),
-    ("render/lights.h", "world/block.h"),
-    ("render/mesh_builder.cpp", "world/block.h"),
-    ("save/world_delta.cpp", "world/block.h"),
     ("ui/slider.cpp", "ui/ui_theme.h"),
     ("ui/slider.cpp", "config/localization.h"),
     ("ui/ui_context.cpp", "ui/ui_atlas.h"),
     ("ui/ui_context.cpp", "ui/ui_theme.h"),
     ("ui/ui_context.h", "config/localization.h"),
     ("ui/ui_renderer.cpp", "ui/ui_atlas.h"),
-    ("world/ai/pathfinding.cpp", "world/block.h"),
-    ("world/chunk.h", "world/block.h"),
     ("world/chunk.h", "world/flora_types.h"),
-    ("world/particles.cpp", "world/block.h"),
-    ("world/precipitation.cpp", "world/block.h"),
 }
 
 INCLUDE = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.M)

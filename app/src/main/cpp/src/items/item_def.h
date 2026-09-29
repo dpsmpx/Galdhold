@@ -4,7 +4,7 @@
  */
 #pragma once
 #include "../core/types.h"
-#include "../world/block.h"
+#include "../world/block_types.h"
 #include "../combat/weapon.h"
 #include "../combat/enchantment.h"
 

@@ -5,7 +5,7 @@
 #include "throwable.h"
 #include "../ecs/components.h"
 #include "../physics/raycast.h"
-#include "../world/block.h"
+#include "../world/block_types.h"
 #include "../combat/projectile.h"
 #include "item_def.h"
 #include "../combat/components.h"

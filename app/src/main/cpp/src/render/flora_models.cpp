@@ -5,7 +5,7 @@
 #include "flora_models.h"
 #include "../items/item_def.h"
 #include "../items/item_models.h"
-#include "../world/block.h"
+#include "../world/block_types.h"
 #include <algorithm>
 #include <array>
 #include <cmath>

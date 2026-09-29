@@ -39,7 +39,7 @@
 
 #include "world/chunk_manager.h"
 #include "world/debug_scene.h"
-#include "world/block.h"
+#include "world/block_types.h"
 #include "world/enchant_altar.h"
 #include "world/gen_layers.h"
 #include "world/day_cycle.h"
@@ -3314,6 +3314,9 @@ extern "C" void android_main(android_app* app) {
 
     crash::step("старт планировщика задач");
     jobs::gJobs.start();
+
+    // Блоки игры — до первого мира: движок знает только воздух.
+    world::registerBlockTypes();
 
     Engine eng;
     app->userData     = &eng;

@@ -83,7 +83,7 @@
 #include "core/memory.h"
 #include "ecs/registry.h"
 #include "save/save_format.h"
-#include "world/block.h"
+#include "world/block_types.h"
 #include "world/chunk.h"
 #include "world/debug_scene.h"
 #include "world/chunk_manager.h"
@@ -23446,7 +23446,7 @@ void testTreeSpells() {
         while (top > 0 && !world::blocks().get(world.getVoxel(gx, top, gz)).isSolid) --top;
         const glm::ivec3 base{ gx, top, gz }, cell{ gx, top + 1, gz };
         const u16 cellBlock = world.getVoxel(cell.x, cell.y, cell.z);
-        const bool dry = !world::blocks().get(cellBlock).isLiquid;
+        const bool dry = !world::blocks().get(cellBlock).isLiquid();
 
         // Струя, направленная под ноги, поджигает землю сама.
         {
@@ -34100,7 +34100,7 @@ void testHarvestRules() {
     {
         int bad = 0;
         for (u16 b = 1; b < world::BLOCK_COUNT; ++b) {
-            if (b == world::BEDROCK || world::blocks().get(b).isLiquid) continue;
+            if (b == world::BEDROCK || world::blocks().get(b).isLiquid()) continue;
             bool any = harvestSeconds(b, items::ITEM_NONE) >= 0.f;
             for (u16 id = 1; id < items::ITEM_COUNT && !any; ++id)
                 if (items::items().isTool(id)) any = harvestSeconds(b, id) >= 0.f;
@@ -35286,6 +35286,7 @@ void testPresentationScreen() {
 }
 
 int main() {
+    world::registerBlockTypes();   // блоки игры — до первого мира
     std::printf("hostcheck: проверки логики\n");
     testNoise();
     testTerrain();

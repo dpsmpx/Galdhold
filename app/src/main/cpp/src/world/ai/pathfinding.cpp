@@ -69,7 +69,7 @@ bool isStandable(world::VoxelReader& rd, i32 x, i32 y, i32 z, const MoveParams& 
     // Разрешим "висеть" в воде/лаве
     if (mp.allowWater) {
         u16 below = rd.at(x, y - 1, z);
-        if (below == world::WATER) return true;
+        if (world::blocks().get(below).liquid == world::Liquid::Water) return true;
     }
     return false;
 }

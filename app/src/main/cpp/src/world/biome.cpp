@@ -4,7 +4,7 @@
  */
 #include "biome.h"
 #include "noise.h"
-#include "block.h"
+#include "block_types.h"
 #include "landform.h"
 #include <cmath>
 #include <array>

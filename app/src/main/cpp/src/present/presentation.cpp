@@ -4,7 +4,7 @@
  */
 #include "presentation.h"
 #include "../world/chunk.h"
-#include "../world/block.h"
+#include "../world/block_types.h"
 #include "../world/particles.h"
 #include "../ecs/components.h"
 #include "../combat/components.h"
