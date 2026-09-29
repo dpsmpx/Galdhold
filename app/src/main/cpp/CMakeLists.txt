@@ -76,7 +76,6 @@ add_library(native-lib SHARED
     src/core/clipboard.cpp
     src/core/crashlog.cpp
     src/core/frame_pacer.cpp
-    src/core/file_picker.cpp
     src/core/job_system.cpp
     src/core/shared_dir.cpp
 
@@ -99,9 +98,13 @@ add_library(native-lib SHARED
     src/vk/vk_pipeline.cpp
     src/vk/vk_shader.cpp
     src/platform/dir_assets.cpp
+    src/platform/services.cpp
     src/platform/android/android_assets.cpp
     src/platform/android/android_window.cpp
     src/platform/android/aaudio_output.cpp
+    src/platform/android/android_services.cpp
+    src/platform/android/android_clipboard.cpp
+    src/platform/android/android_file_picker.cpp
     src/vk/vk_staging_pool.cpp
     src/vk/vk_texture.cpp
 

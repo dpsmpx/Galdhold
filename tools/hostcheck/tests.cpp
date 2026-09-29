@@ -92,7 +92,7 @@
 #include "render/mesh_builder.h"
 #include "render/chunk_renderer.h"
 #include "core/clipboard.h"
-#include "core/file_picker.h"
+#include "platform/android/android_file_picker.h"
 #include "config/settings.h"
 #include "render/camera.h"
 #include "render/lights.h"
@@ -22550,7 +22550,7 @@ void testContinueLastWorldAndFilePicker() {
         const std::string java =
             readSource("app/src/main/java/com/voxelrpg/game/MainActivity.java");
         const std::string cpp =
-            readSource("app/src/main/cpp/src/core/file_picker.cpp");
+            readSource("app/src/main/cpp/src/platform/android/android_file_picker.cpp");
         const std::string manifest =
             readSource("app/src/main/AndroidManifest.xml");
         check(!java.empty(), "класс активности на месте");
@@ -22605,7 +22605,7 @@ void testContinueLastWorldAndFilePicker() {
         const std::string src = readSource("app/src/main/cpp/src/main.cpp");
         check(!src.empty(), "main.cpp прочитан");
         if (src.empty()) return;
-        const usize picker = src.find("sys::openWorldPicker");
+        const usize picker = src.find("services_.openFilePicker()");
         const usize folder = src.find("importFromFolder");
         check(picker != std::string::npos, "системный выбор файла вызывается");
         check(folder != std::string::npos, "запасной путь на месте");

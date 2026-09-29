@@ -21,7 +21,6 @@
 
 #include "core/clipboard.h"
 #include "core/frame_pacer.h"
-#include "core/file_picker.h"
 #include "core/log.h"
 #include "core/job_system.h"
 #include "core/math.h"
@@ -44,6 +43,7 @@
 #include "platform/android/android_assets.h"
 #include "platform/android/android_window.h"
 #include "platform/android/aaudio_output.h"
+#include "platform/android/android_services.h"
 #include "world/enchant_altar.h"
 #include "world/gen_layers.h"
 #include "world/day_cycle.h"
@@ -323,9 +323,9 @@ struct Engine {
     WorldHome home_;
 
     std::string settingsPath;
-    /// Нужен для JNI: буфер обмена живёт на стороне Java, а
-    /// добраться до него можно только через объект активности.
-    ANativeActivity* activity = nullptr;
+    /// Службы системы: каталоги, плотность экрана, буфер обмена и
+    /// выбор файла. На Android — через активность и JNI.
+    platform::AndroidServices services_;
     /// Ассеты APK (шейдеры): через них рендер и интерфейс грузят SPIR-V.
     platform::AndroidAssets assets_;
     /// Звуковой вывод AAudio: в него микширует audio::engine().
@@ -476,12 +476,10 @@ struct Engine {
 
         LOGI("=== VoxelRPG: инициализация окна (Phase 15) ===");
 
-        activity = app->activity;
+        services_.reset(app->activity, app->config);
         assets_.reset(app->activity->assetManager);
-        internalDataPath = app->activity->internalDataPath ?
-                           app->activity->internalDataPath : "/tmp";
-        externalDataPath = app->activity->externalDataPath ?
-                           app->activity->externalDataPath : "";
+        internalDataPath = services_.dataDir();
+        externalDataPath = services_.sharedDir();
         settingsPath = internalDataPath + "/settings.cfg";
 
         crash::step("чтение настроек");
@@ -562,8 +560,7 @@ struct Engine {
         // Плотность экрана. Без неё размеры считались от числа
         // пикселей, и цель касания выходила 20..36 dp при норме 48:
         // кнопка меню HUD была 3.2 мм при подушечке пальца 8..10 мм.
-        ui->setDensityDpi(app->config ? AConfiguration_getDensity(app->config)
-                                      : 0);
+        ui->setDensityDpi(services_.densityDpi());
         ui->setScreenSize(ww, wh);
         ui->attachTouch(&touch);
         ui->setSurfaceRotation(vk.surfaceRotationDegrees());
@@ -645,7 +642,7 @@ struct Engine {
             // клал мир в единственную известную игре папку и жал
             // кнопку, пока не попадётся нужный.
             importInto = { p, s };
-            if (sys::openWorldPicker(activity)) return;
+            if (services_.openFilePicker()) return;
 
             // Диалога нет (запуск поверх голой NativeActivity) —
             // берём первый файл из общего каталога. Не изящно, зато
@@ -1056,8 +1053,8 @@ struct Engine {
         // Только если журнал ведётся на момент выхода: выключенный
         // журнал — это просьба не оставлять его нигде, и буфер
         // обмена, затёртый старым файлом, игрок бы не понял.
-        if (activity && crash::logPath()[0] && crash::enabled()) {
-            if (!sys::copyFileToClipboard(activity, crash::logPath()))
+        if (crash::logPath()[0] && crash::enabled()) {
+            if (!platform::copyFileToClipboard(services_, crash::logPath()))
                 LOGW("Журнал в буфер обмена не попал — файл на месте: %s",
                      crash::logPath());
         }
@@ -1086,7 +1083,7 @@ struct Engine {
         window_.reset(app->window);
         const platform::Window& w = window_;
         if (!vk.recreateSurface(w)) return false;
-        activity = app->activity;
+        services_.reset(app->activity, app->config);
         const i32 ww = w.width();
         const i32 wh = w.height();
         winW_ = ww; winH_ = wh;
@@ -1842,7 +1839,7 @@ struct Engine {
         // Мир из системного диалога выбирают теперь именно отсюда —
         // из списка миров в главном меню.
         {
-            const std::string picked = sys::takePickedFile();
+            const std::string picked = services_.takePickedFile();
             if (!picked.empty())
                 applyImport(picked, importInto.profile, importInto.slot);
         }
@@ -2329,7 +2326,7 @@ struct Engine {
         // и ждёт, пока его заберут. Забираем здесь: игровой цикл —
         // единственное место, где можно трогать сейвы.
         {
-            const std::string picked = sys::takePickedFile();
+            const std::string picked = services_.takePickedFile();
             if (!picked.empty())
                 applyImport(picked, importInto.profile, importInto.slot);
         }

@@ -1,9 +1,9 @@
 /**
- * @file file_picker.h
- * @brief Системный выбор файла через активность Android.
+ * @file android_file_picker.h
+ * @brief Платформа Android: системный выбор файла через активность.
  */
 #pragma once
-#include "types.h"
+#include "../../core/types.h"
 #include <string>
 
 struct ANativeActivity;
