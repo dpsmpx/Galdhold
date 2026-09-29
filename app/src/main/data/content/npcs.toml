@@ -1,0 +1,142 @@
+# Жители VoxelRPG: кто они.
+#
+# Где и сколько их в деревне — генератор деревень (npc/npc_spawner.cpp),
+# как они выглядят в деталях — оснастка (npc/npc_rig.cpp), что говорят —
+# диалоги по ключу dialogue. Здесь — роль, фракция, здоровье, скорость,
+# бой, размеры тела и основные цвета. Имя раздела — ключ вида; список
+# видов — npc::NpcTypeId в npc/npc_def.h, и каждый вид обязан быть
+# описан здесь ровно один раз.
+#
+# Поля (обязательные отмечены *):
+#   name*          английское имя, оно же ключ словаря перевода
+#   role*          villager | quest_giver | trader | blacksmith | guard |
+#                  healer | courier
+#   faction*       none | villagers | traders | mages | bandits | wildlings
+#   max_health*    здоровье
+#   move_speed*    шаг, блоков в секунду
+#   attack_damage  урон голыми руками (у вооружённого решает оружие)
+#   attack_range   досягаемость удара
+#   aggro_range    с какого расстояния замечает врага деревни
+#   body_radius*   полуширина тела
+#   body_height*   рост
+#   hostile        нападает на игрока без повода
+#   weapon         что держит в руке — имя оружия из реестра оружия
+#   defender       встаёт на защиту деревни
+#   body_color*    одежда, "#RRGGBB"
+#   head_color*    лицо и руки
+#   accent_color*  отделка
+#   dialogue*      ключ корня диалога
+#
+# Здоровье жителей подобрано против урона тварей (content/mobs.toml).
+# Урон тварей подняли в два с половиной раза — чтобы бой был опасен
+# игроку, — и здоровье жителей поднято так же: иначе волк загрызал
+# селянина раньше, чем тот успевал побежать, а стражник падал от первой
+# же стаи.
+
+[villager]
+name         = "Villager"
+role         = "villager"
+faction      = "villagers"
+max_health   = 50
+move_speed   = 1.8
+body_radius  = 0.35
+body_height  = 1.75
+body_color   = "#966446"
+head_color   = "#C8A078"
+accent_color = "#503C28"
+dialogue     = "villager"
+
+[quest_giver]
+name         = "Elder"
+role         = "quest_giver"
+faction      = "villagers"
+max_health   = 75
+move_speed   = 1.4
+body_radius  = 0.35
+body_height  = 1.70
+body_color   = "#503C78"
+head_color   = "#C8AA8C"
+accent_color = "#DCB43C"
+dialogue     = "elder"
+
+[trader]
+name         = "Trader"
+role         = "trader"
+faction      = "traders"
+max_health   = 60
+move_speed   = 1.6
+body_radius  = 0.35
+body_height  = 1.75
+body_color   = "#C88C28"
+head_color   = "#DCB48C"
+accent_color = "#F0C83C"
+dialogue     = "trader"
+
+[blacksmith]
+name          = "Blacksmith"
+role          = "blacksmith"
+faction       = "villagers"
+max_health    = 85
+move_speed    = 1.5
+attack_damage = 6
+attack_range  = 1.8
+aggro_range   = 10
+body_radius   = 0.40
+body_height   = 1.85
+# Кузнец берётся за топор, когда в деревню лезут: он и так весь день им
+# машет.
+weapon        = "Iron Axe"
+defender      = true
+body_color    = "#3C3C46"
+head_color    = "#C8AA82"
+accent_color  = "#B4643C"
+dialogue      = "blacksmith"
+
+[guard]
+name          = "Guard"
+role          = "guard"
+faction       = "villagers"
+max_health    = 110
+move_speed    = 2.5
+attack_damage = 7
+attack_range  = 2.0
+aggro_range   = 18
+body_radius   = 0.40
+body_height   = 1.85
+# Меч. Стража стояла с пустыми руками и била «уроном 7» из воздуха — ни
+# замаха, ни отбрасывания, ни клинка на виду.
+weapon        = "Iron Sword"
+defender      = true
+body_color    = "#465A82"
+head_color    = "#C8AA82"
+accent_color  = "#DCDCDC"
+dialogue      = "guard"
+
+[healer]
+name         = "Healer"
+role         = "healer"
+faction      = "mages"
+max_health   = 55
+move_speed   = 1.6
+body_radius  = 0.35
+body_height  = 1.72
+body_color   = "#C864B4"
+head_color   = "#DCBEA0"
+accent_color = "#78C8F0"
+dialogue     = "healer"
+
+# Посыльный ходит по дороге из деревни в деревню и потому быстрее
+# прочих: житель, бредущий со скоростью 1.8, преодолевал бы перегон в
+# двести пятьдесят блоков две с половиной минуты.
+[courier]
+name         = "Courier"
+role         = "courier"
+faction      = "traders"
+max_health   = 60
+move_speed   = 3.2
+body_radius  = 0.35
+body_height  = 1.74
+body_color   = "#785A3C"
+head_color   = "#CDA57D"
+accent_color = "#DCBE5A"
+dialogue     = "villager"

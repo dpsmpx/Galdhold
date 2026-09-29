@@ -21,6 +21,7 @@
 #include "core/job_system.h"
 #include "world/block_types.h"
 #include "content/content.h"
+#include "platform/dir_assets.h"
 #include "world/chunk.h"
 #include "world/chunk_manager.h"
 #include "world/terrain.h"
@@ -127,7 +128,9 @@ glm::vec3 positionAt(Profile p, f32 t) {
 } // namespace
 
 int main(int argc, char** argv) {
-    content::registerAll();   // содержимое игры — до первого мира
+    // Содержимое игры — до первого мира; файлы контента — из исходников.
+    const platform::DirAssets gameData({ "app/src/main/data" });
+    if (!content::registerAll(gameData)) return 1;
     double minutes = 20.0;
     Profile profile = Profile::Walk;
     bool quiet = false;

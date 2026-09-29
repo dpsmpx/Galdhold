@@ -149,10 +149,6 @@ public:
         bindStable(e, id);
     }
 
-    /// Сколько номеров по счёту выдано. Счёт не сбрасывается сменой
-    /// мира: номер, выданный раньше, не достанется другой сущности.
-    u64 issuedStableIds() const { return nextStable_ - 1; }
-
     bool alive(Entity e) const { return reg_.valid(e.toEntt()); }
 
     /// Восстанавливает дескриптор по «голому» индексу.

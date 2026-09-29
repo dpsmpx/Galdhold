@@ -1406,6 +1406,8 @@ VoxelRPG — **проприетарное** программное обеспе�
 
 - **GLM** — MIT, https://github.com/g-truc/glm
 - **EnTT** — MIT, https://github.com/skypjack/entt
+- **toml++** — MIT, https://github.com/marzer/tomlplusplus
+- **SDL3** — zlib License, https://github.com/libsdl-org/SDL (сборка для компьютера)
 - **zlib** — zlib License, https://zlib.net
 - **Vulkan-Headers** — Apache 2.0
 - **Android NDK** — Apache 2.0

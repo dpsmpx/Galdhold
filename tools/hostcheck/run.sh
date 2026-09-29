@@ -47,6 +47,15 @@ if [ ! -f "$TP/entt/include/entt/entt.hpp" ]; then
     cp "$TP/entt-src/single_include/entt/entt.hpp" "$TP/entt/include/entt/"
     rm -rf "$TP/entt-src"
 fi
+# toml++ — разбор файлов контента (решение Р11). Заголовочная, MIT;
+# собирается в одной единице трансляции (src/data/toml.cpp).
+if [ ! -f "$TP/tomlplusplus/include/toml++/toml.hpp" ]; then
+    echo "==> Клонирую toml++..."
+    rm -rf "$TP/tomlplusplus"
+    git clone --depth=1 -q --branch v3.4.0 \
+        https://github.com/marzer/tomlplusplus.git "$TP/tomlplusplus" || {
+        echo "hostcheck: не удалось получить toml++"; exit 1; }
+fi
 if [ ! -d "$TP/Vulkan-Headers/include" ]; then
     echo "==> Клонирую Vulkan-Headers..."
     git clone --depth=1 -q --branch v1.3.280 \
@@ -90,7 +99,7 @@ FLAGS=(
     -D__ANDROID__ -DVK_USE_PLATFORM_ANDROID_KHR -DGLM_FORCE_DEPTH_ZERO_TO_ONE
     -DGLM_ENABLE_EXPERIMENTAL -DENTT_NO_ETO -DHOSTCHECK=1
     -I "$SRC_DIR" -I "$PROJ/tools/hostcheck/include"
-    -isystem "$TP/glm" -isystem "$TP/entt/include" -isystem "$TP/Vulkan-Headers/include"
+    -isystem "$TP/glm" -isystem "$TP/entt/include" -isystem "$TP/tomlplusplus/include" -isystem "$TP/Vulkan-Headers/include"
     -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers
     # Как в настоящей сборке: без исключений и RTTI. Иначе хост
     # принимает try/throw, dynamic_cast и typeid, а устройство — нет.
@@ -272,7 +281,7 @@ echo "==> Компьютер (SDL3): платформа и точка входа
 for f in src/platform/sdl/sdl_platform.cpp src/main.cpp; do
     if ! "$CXX" -std=c++20 -fsyntax-only -Werror \
             -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL -DENTT_NO_ETO \
-            -I "$SRC_DIR" -isystem "$TP/glm" -isystem "$TP/entt/include" \
+            -I "$SRC_DIR" -isystem "$TP/glm" -isystem "$TP/entt/include" -isystem "$TP/tomlplusplus/include" \
             -isystem "$TP/Vulkan-Headers/include" -isystem "$TP/SDL/include" \
             -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
             -fno-exceptions -fno-rtti "$CPP_DIR/$f" 2> "$OUT/desktop.err"; then
@@ -328,7 +337,7 @@ if ! "$CXX" -std=c++20 -O1 -g0 \
         -D__ANDROID__ -DVK_USE_PLATFORM_ANDROID_KHR \
         -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL -DENTT_NO_ETO -DHOSTCHECK=1 \
         -I "$SRC_DIR" -I "$PROJ/tools/hostcheck/include" \
-        -isystem "$TP/glm" -isystem "$TP/entt/include" -isystem "$TP/Vulkan-Headers/include" \
+        -isystem "$TP/glm" -isystem "$TP/entt/include" -isystem "$TP/tomlplusplus/include" -isystem "$TP/Vulkan-Headers/include" \
         -o "$OUT/tests" "$PROJ/tools/hostcheck/tests.cpp" "$OUT"/obj/*.o \
         -lz -lpthread -ldl \
         2> "$OUT/tests-build.err"; then
@@ -350,7 +359,7 @@ if ! "$CXX" -std=c++20 -O1 -g0 \
         -D__ANDROID__ -DVK_USE_PLATFORM_ANDROID_KHR \
         -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL -DENTT_NO_ETO -DHOSTCHECK=1 \
         -I "$SRC_DIR" -I "$PROJ/tools/hostcheck/include" \
-        -isystem "$TP/glm" -isystem "$TP/entt/include" -isystem "$TP/Vulkan-Headers/include" \
+        -isystem "$TP/glm" -isystem "$TP/entt/include" -isystem "$TP/tomlplusplus/include" -isystem "$TP/Vulkan-Headers/include" \
         -o "$OUT/rivercheck" "$PROJ/tools/rivercheck/rivercheck.cpp" "$OUT"/obj/*.o \
         -lz -lpthread -ldl \
         2> "$OUT/rivercheck-build.err"; then
@@ -394,7 +403,7 @@ for TOOL in bench vkcheck isocheck worldmap; do
             -D__ANDROID__ -DVK_USE_PLATFORM_ANDROID_KHR \
             -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL -DENTT_NO_ETO -DHOSTCHECK=1 \
             -I "$SRC_DIR" -I "$PROJ/tools/hostcheck/include" \
-            -isystem "$TP/glm" -isystem "$TP/entt/include" -isystem "$TP/Vulkan-Headers/include" \
+            -isystem "$TP/glm" -isystem "$TP/entt/include" -isystem "$TP/tomlplusplus/include" -isystem "$TP/Vulkan-Headers/include" \
             -o "$OUT/tools/$TOOL" "$MAIN" "${TOOL_OBJS[@]}" "$OUT/obj/_stubs.o" \
             -Wl,--allow-multiple-definition \
             -lz -lpthread -ldl 2> "$OUT/tools/$TOOL.err"; then
@@ -413,7 +422,7 @@ for TOOL in soak uishot; do
             -D__ANDROID__ -DVK_USE_PLATFORM_ANDROID_KHR \
             -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL -DENTT_NO_ETO -DHOSTCHECK=1 \
             -I "$SRC_DIR" -I "$PROJ/tools/hostcheck/include" \
-            -isystem "$TP/glm" -isystem "$TP/entt/include" -isystem "$TP/Vulkan-Headers/include" \
+            -isystem "$TP/glm" -isystem "$TP/entt/include" -isystem "$TP/tomlplusplus/include" -isystem "$TP/Vulkan-Headers/include" \
             -o "$OUT/tools/$TOOL" "$MAIN" "$OUT"/obj/*.o \
             -lz -lpthread -ldl 2> "$OUT/tools/$TOOL.err"; then
         echo "✗ $TOOL не собирается с текущим кодом игры:"

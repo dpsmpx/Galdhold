@@ -1,351 +1,161 @@
 /**
  * @file mob_def.cpp
- * @brief Мобы: определения, конечный автомат ИИ, спавн, боссы.
+ * @brief Мобы: реестр видов, описания — из content/mobs.toml.
  */
 #include "mob_def.h"
 #include "../config/localization.h"
 #include "../combat/weapon.h"
+#include "../data/toml.h"
 #include "../core/log.h"
+#include <algorithm>
+#include <string>
+#include <string_view>
+#include <utility>
 
 namespace mobs {
 
-// Цвета ушли вместе с плоским описанием модели: вид теперь
-// описывается оснасткой в entity/mob_rigs.cpp, там же и его палитра.
+namespace {
+
+/// Ключи видов в файле контента. Порядок — как в MobId; проверка ниже
+/// следит, чтобы ни один вид не остался без ключа.
+constexpr const char* KEYS[MOB_COUNT] = {
+    "",              // MOB_NONE
+    "sheep",
+    "cow",
+    "chicken",
+    "wolf",
+    "skeleton",
+    "goblin",
+    "slime",
+    "witch",
+    "boar",
+    "bandit",
+    "boss_warden",
+    "boss_hollow",
+};
+static_assert(sizeof(KEYS) / sizeof(KEYS[0]) == MOB_COUNT, "у каждого вида — свой ключ");
+
+/// Один вид: поля таблицы → MobDef. Умолчания — у самого MobDef.
+MobDef readMob(data::Table& t, std::string& name, data::Errors& err) {
+    MobDef d{};
+    name          = t.string("name", err);
+    d.category    = (MobCategory)t.choice("category", { "passive", "hostile" }, 0, err);
+    if (!t.has("category")) t.fail(err, "category", "обязательное поле не задано");
+
+    d.maxHealth    = t.number("max_health", err);
+    d.walkSpeed    = t.number("walk_speed", err);
+    d.chaseSpeed   = t.number("chase_speed", err);
+    d.attackDamage = t.number("attack_damage", d.attackDamage, err);
+    d.attackRange  = t.number("attack_range", d.attackRange, err);
+    d.aggroRange   = t.number("aggro_range", d.aggroRange, err);
+    d.windupTime   = t.number("windup", d.windupTime, err);
+    d.attackShape  = (anim::AttackShape)t.choice(
+        "attack_shape",
+        { "none", "slash", "chop", "thrust", "stab", "draw", "cast", "bite" },
+        (u32)d.attackShape, err);
+
+    if (t.has("weapon")) {
+        const std::string w = t.string("weapon", err);
+        // По имени из реестра оружия: так файл не зависит от номеров,
+        // а опечатка в имени видна сразу.
+        d.weaponId = combat::weaponByName(w);
+        if (d.weaponId == combat::WEAPON_NONE)
+            t.fail(err, "weapon", "«" + w + "» — такого оружия в реестре нет");
+    }
+
+    d.bodyRadius = t.number("body_radius", err);
+    d.bodyHeight = t.number("body_height", err);
+    d.eyeHeight  = t.number("eye_height", err);
+
+    d.hostile   = t.boolean("hostile", d.hostile, err);
+    d.canSwim   = t.boolean("can_swim", d.canSwim, err);
+    d.canFly    = t.boolean("can_fly", d.canFly, err);
+    d.dayActive = t.boolean("day_active", d.dayActive, err);
+    d.xpReward  = (u64)std::max<i64>(0, t.integer("xp", (i64)d.xpReward, err));
+
+    d.isBoss         = t.boolean("boss", d.isBoss, err);
+    d.phaseCount     = (u8)std::clamp<i64>(t.integer("phases", d.phaseCount, err), 1, 8);
+    d.enrageMult     = t.number("enrage_mult", d.enrageMult, err);
+    d.slamRadius     = t.number("slam_radius", d.slamRadius, err);
+    d.slamDamage     = t.number("slam_damage", d.slamDamage, err);
+    d.slamWindupMult = t.number("slam_windup_mult", d.slamWindupMult, err);
+
+    d.poisonDps  = t.number("poison_dps", d.poisonDps, err);
+    d.poisonTime = t.number("poison_time", d.poisonTime, err);
+    d.healAmount = t.number("heal_amount", d.healAmount, err);
+    d.healPeriod = t.number("heal_period", d.healPeriod, err);
+    d.healBelow  = t.number("heal_below", d.healBelow, err);
+
+    // Числа, которые не бывают нулём или меньше: тело без размера
+    // проваливается сквозь мир, а тварь без здоровья умирает, не
+    // родившись.
+    if (d.maxHealth <= 0.f)  t.fail(err, "max_health", "должно быть больше нуля");
+    if (d.bodyRadius <= 0.f) t.fail(err, "body_radius", "должно быть больше нуля");
+    if (d.bodyHeight <= 0.f) t.fail(err, "body_height", "должно быть больше нуля");
+    if (d.windupTime <= 0.f) t.fail(err, "windup", "замах мгновенным не бывает");
+
+    t.finish(err);
+    return d;
+}
+
+} // namespace
 
 MobRegistry::MobRegistry() {
     // MOB_NONE — «никто». Имя ему нужно не для показа, а чтобы
     // get() на неизвестный id возвращал def с ЧИТАЕМЫМ name:
     // именно его подставляют в текст квеста, и нулевой указатель
     // там валит игру в printf, а не в понятном месте.
-    defs_[MOB_NONE].name = "nothing";
-
-    // ---- Урон ----
-    //
-    // Числа урона подобраны против игрока первого уровня: полтораста
-    // здоровья, шесть процентов защиты. Раньше волк кусал на четыре
-    // раз в полторы секунды, а здоровье отрастало и посреди драки —
-    // стоящего столбом игрока первый зверь убивал больше минуты, и
-    // бой не стоил ничего. Теперь одиночный волк убивает за двадцать
-    // с небольшим секунд, стая из трёх — за семь-восемь, разбойник —
-    // секунд за пятнадцать. Уйти из-под замаха, закрыться, парировать
-    // и отступить — всё это снова имеет цену.
-
-    // -------------------- SHEEP --------------------
-    {
-        MobDef d{};
-        d.name = "Sheep";
-        d.category = MobCategory::Passive;
-        d.maxHealth = 8.f;
-        d.walkSpeed = 1.6f;
-        d.chaseSpeed = 2.2f;
-        d.attackDamage = 0.f;
-        d.attackRange = 0.f;
-        d.aggroRange = 0.f;
-        d.bodyRadius = 0.5f;
-        d.bodyHeight = 1.2f;
-        d.eyeHeight = 1.0f;
-        d.hostile = false;
-        d.canSwim = true;
-        d.xpReward = 12;
-        defs_[MOB_SHEEP] = d;
-    }
-
-    // -------------------- COW --------------------
-    {
-        MobDef d{};
-        d.name = "Cow";
-        d.category = MobCategory::Passive;
-        d.maxHealth = 12.f;
-        d.walkSpeed = 1.4f;
-        d.chaseSpeed = 2.0f;
-        d.bodyRadius = 0.55f;
-        d.bodyHeight = 1.35f;
-        d.eyeHeight = 1.15f;
-        d.canSwim = true;
-        d.xpReward = 20;
-        defs_[MOB_COW] = d;
-    }
-
-    // -------------------- CHICKEN --------------------
-    {
-        MobDef d{};
-        d.name = "Chicken";
-        d.category = MobCategory::Passive;
-        d.maxHealth = 4.f;
-        d.walkSpeed = 1.8f;
-        d.chaseSpeed = 2.4f;
-        d.bodyRadius = 0.3f;
-        d.bodyHeight = 0.7f;
-        d.eyeHeight = 0.55f;
-        d.canSwim = false;
-        d.xpReward = 8;
-        defs_[MOB_CHICKEN] = d;
-    }
-
-    // -------------------- WOLF --------------------
-    {
-        MobDef d{};
-        d.name = "Wolf";
-        d.category = MobCategory::Hostile;
-        d.maxHealth = 14.f;
-        d.walkSpeed = 2.5f;
-        d.chaseSpeed = 5.5f;
-        d.attackDamage = 10.f;
-        d.attackRange = 1.7f;
-        d.aggroRange = 14.f;
-        d.bodyRadius = 0.5f;
-        d.bodyHeight = 1.0f;
-        d.eyeHeight = 0.85f;
-        d.hostile = true;
-        d.canSwim = true;
-        d.xpReward = 40;
-        // Волк охотится и днём. Он зверь, а не нежить: прятаться от
-        // солнца ему незачем.
-        d.dayActive = true;
-        // Волк бьёт коротко: это его характер — успеть отойти можно,
-        // но только если смотришь на него.
-        d.windupTime   = 0.30f;
-        d.attackShape  = anim::AttackShape::Bite;
-        defs_[MOB_WOLF] = d;
-    }
-
-    // -------------------- SKELETON --------------------
-    {
-        MobDef d{};
-        d.name = "Skeleton";
-        d.category = MobCategory::Hostile;
-        d.maxHealth = 18.f;
-        d.walkSpeed = 1.8f;
-        d.chaseSpeed = 3.6f;
-        d.attackDamage = 12.f;
-        d.attackRange = 2.0f;
-        d.aggroRange = 16.f;
-        d.bodyRadius = 0.35f;
-        d.bodyHeight = 1.9f;
-        d.eyeHeight = 1.7f;
-        d.hostile = true;
-        d.canSwim = false;
-        d.xpReward = 55;
-        d.windupTime   = 0.45f;
-        d.attackShape  = anim::AttackShape::Slash;
-        d.weaponId     = combat::WEAPON_IRON_SWORD;
-        defs_[MOB_SKELETON] = d;
-    }
-
-    // -------------------- GOBLIN --------------------
-    {
-        MobDef d{};
-        d.name = "Goblin";
-        d.category = MobCategory::Hostile;
-        d.maxHealth = 12.f;
-        d.walkSpeed = 2.4f;
-        d.chaseSpeed = 4.8f;
-        d.attackDamage = 8.f;
-        d.attackRange = 1.6f;
-        d.aggroRange = 12.f;
-        d.bodyRadius = 0.4f;
-        d.bodyHeight = 1.4f;
-        d.eyeHeight = 1.2f;
-        d.hostile = true;
-        d.canSwim = true;
-        d.xpReward = 35;
-        // Гоблин мельче и быстрее всех: замах едва заметен. Против него
-        // помогает не уклонение, а то, чтобы не подпускать.
-        d.windupTime   = 0.26f;
-        d.attackShape  = anim::AttackShape::Stab;
-        d.weaponId     = combat::WEAPON_IRON_DAGGER;
-        defs_[MOB_GOBLIN] = d;
-    }
-
-    // -------------------- SLIME --------------------
-    {
-        MobDef d{};
-        d.name = "Slime";
-        d.category = MobCategory::Hostile;
-        d.maxHealth = 20.f;
-        d.walkSpeed = 0.9f;
-        d.chaseSpeed = 2.8f;
-        d.attackDamage = 8.f;
-        d.attackRange = 1.4f;
-        d.aggroRange = 10.f;
-        d.bodyRadius = 0.6f;
-        d.bodyHeight = 1.0f;
-        d.eyeHeight = 0.6f;
-        d.hostile = true;
-        d.canSwim = true;
-        d.xpReward = 50;
-        // Слизень собирается в комок и прыгает: долго и очень заметно.
-        d.windupTime   = 0.55f;
-        d.attackShape  = anim::AttackShape::Bite;
-        defs_[MOB_SLIME] = d;
-    }
-
-    // -------------------- ВЕДЬМА --------------------
-    //
-    // Не сильнее гоблина в лоб, и в этом весь смысл: её опасность в
-    // том, что бой с ней НЕ КОНЧАЕТСЯ. Удар травит, а сама она
-    // залечивается — переждать её, отбежав и отдышавшись, нельзя.
-    {
-        MobDef d{};
-        d.name = "Witch";
-        d.category = MobCategory::Hostile;
-        d.maxHealth = 34.f;
-        d.walkSpeed = 1.5f;
-        d.chaseSpeed = 3.0f;
-        d.attackDamage = 8.f;
-        d.attackRange = 2.0f;
-        d.aggroRange = 14.f;
-        d.bodyRadius = 0.32f;
-        d.bodyHeight = 1.75f;
-        d.eyeHeight = 1.6f;
-        d.hostile = true;
-        d.canSwim = true;
-        d.xpReward = 55;
-        // Яд: вдвое больше урона, чем сам удар, но растянуто. Бежать
-        // от неё бесполезно — отрава идёт следом.
-        d.poisonDps  = 3.2f;
-        d.poisonTime = 5.f;
-        // Лечится, когда ей плохо: раз в шесть секунд по восьмой
-        // части запаса. Добивать надо быстро.
-        d.healAmount = 8.f;
-        d.healPeriod = 6.f;
-        d.healBelow  = 0.6f;
-        // Ведьма читает заклинание — самый длинный замах среди обычных
-        // тварей, и единственная, от кого уклониться проще всего.
-        d.windupTime   = 0.65f;
-        d.attackShape  = anim::AttackShape::Cast;
-        d.weaponId     = combat::WEAPON_FROST_WAND;
-        defs_[MOB_WITCH] = d;
-    }
-
-    // -------------------- КАБАН --------------------
-    //
-    // Первый зверь, который опасен при свете. Медленнее волка на
-    // разгоне, но здоровее и бьёт сильнее: волка переживают бегом,
-    // кабана — только дракой или деревом.
-    {
-        MobDef d{};
-        d.name = "Boar";
-        d.category = MobCategory::Hostile;
-        d.maxHealth = 26.f;
-        d.walkSpeed = 1.9f;
-        d.chaseSpeed = 4.6f;
-        d.attackDamage = 16.f;
-        d.attackRange = 1.8f;
-        d.aggroRange = 11.f;
-        d.bodyRadius = 0.55f;
-        d.bodyHeight = 1.1f;
-        d.eyeHeight = 0.9f;
-        d.hostile = true;
-        d.canSwim = true;
-        d.dayActive = true;
-        d.xpReward = 60;
-        // Кабан разгоняется всем телом: тяжело и небыстро.
-        d.windupTime   = 0.50f;
-        d.attackShape  = anim::AttackShape::Bite;
-        defs_[MOB_BOAR] = d;
-    }
-
-    // -------------------- РАЗБОЙНИК --------------------
-    //
-    // Двуногий и с оружием: бьёт дальше зверя и быстрее его думает.
-    // Водится у дорог — из-за него дорога и перестаёт быть простой
-    // дорогой.
-    {
-        MobDef d{};
-        d.name = "Bandit";
-        d.category = MobCategory::Hostile;
-        d.maxHealth = 30.f;
-        d.walkSpeed = 2.2f;
-        d.chaseSpeed = 4.4f;
-        d.attackDamage = 15.f;
-        d.attackRange = 2.1f;
-        d.aggroRange = 16.f;
-        d.bodyRadius = 0.35f;
-        d.bodyHeight = 1.8f;
-        d.eyeHeight = 1.62f;
-        d.hostile = true;
-        d.canSwim = true;
-        d.dayActive = true;
-        d.xpReward = 90;
-        d.windupTime   = 0.38f;
-        d.attackShape  = anim::AttackShape::Slash;
-        d.weaponId     = combat::WEAPON_IRON_SWORD;
-        defs_[MOB_BANDIT] = d;
-    }
-
-    // -------------------- БОСС: КАМЕННЫЙ СТРАЖ --------------------
-    // Три фазы: обычные удары, затем добавляется удар по площади,
-    // на последней трети здоровья — ускорение и усиленный урон.
-    {
-        MobDef d{};
-        d.name = "Stone Warden";
-        d.category = MobCategory::Hostile;
-        d.maxHealth = 600.f;
-        d.walkSpeed = 1.6f;
-        d.chaseSpeed = 3.4f;
-        d.attackDamage = 32.f;
-        d.attackRange = 3.2f;
-        d.aggroRange = 26.f;
-        d.bodyRadius = 1.3f;
-        d.bodyHeight = 3.4f;
-        d.eyeHeight = 2.9f;
-        d.hostile = true;
-        d.canSwim = false;
-        d.xpReward = 4000;
-
-        d.isBoss     = true;
-        d.phaseCount = 3;
-        d.enrageMult = 1.7f;
-        d.slamRadius = 5.0f;
-        d.slamDamage = 45.f;
-        // Страж бьёт каменной рукой сверху вниз. Замах вдвое длиннее
-        // волчьего, и это не поблажка: под удар по площади (ещё
-        // вдвое дольше) надо успеть выйти из круга в пять метров.
-        d.windupTime   = 0.80f;
-        d.attackShape  = anim::AttackShape::Chop;
-        d.weaponId     = combat::WEAPON_IRON_AXE;
-        defs_[MOB_BOSS_WARDEN] = d;
-    }
-
-    // -------------------- БОСС: ПОЛЫЙ ВЛАДЫКА --------------------
-    // Две фазы: во второй резко ускоряется и бьёт сериями.
-    {
-        MobDef d{};
-        d.name = "Hollow Lord";
-        d.category = MobCategory::Hostile;
-        d.maxHealth = 420.f;
-        d.walkSpeed = 2.4f;
-        d.chaseSpeed = 5.2f;
-        d.attackDamage = 26.f;
-        d.attackRange = 2.4f;
-        d.aggroRange = 24.f;
-        d.bodyRadius = 0.8f;
-        d.bodyHeight = 2.6f;
-        d.eyeHeight = 2.3f;
-        d.hostile = true;
-        d.canSwim = false;
-        d.xpReward = 2800;
-
-        d.isBoss     = true;
-        d.phaseCount = 2;
-        d.enrageMult = 2.0f;
-        d.slamRadius = 0.f;       // без АоЕ: берёт скоростью
-        d.slamDamage = 0.f;
-        // Владыка берёт скоростью: замах вдвое короче, чем у Стража, и
-        // на последней фазе укорачивается ещё.
-        d.windupTime   = 0.42f;
-        d.attackShape  = anim::AttackShape::Slash;
-        d.weaponId     = combat::WEAPON_IRON_SWORD;
-        defs_[MOB_BOSS_HOLLOW] = d;
-    }
-
-    LOGI("MobRegistry: зарегистрировано %d мобов", (int)MOB_COUNT - 1);
+    names_[MOB_NONE] = "nothing";
+    for (u16 i = 0; i < MOB_COUNT; ++i) defs_[i].name = names_[i].c_str();
 }
 
-const MobRegistry& MobRegistry::instance() {
+MobRegistry& MobRegistry::mutableInstance() {
     static MobRegistry r;
     return r;
+}
+
+const MobRegistry& MobRegistry::instance() { return mutableInstance(); }
+
+void MobRegistry::define(u16 id, const MobDef& def, std::string name) {
+    if (id == MOB_NONE || id >= MOB_COUNT) return;
+    MobRegistry& r = mutableInstance();
+    r.names_[id] = std::move(name);
+    r.defs_[id] = def;
+    // Строка имени живёт в реестре: массив строк не переезжает, и
+    // указатель в определении остаётся верным.
+    r.defs_[id].name = r.names_[id].c_str();
+}
+
+bool MobRegistry::load(const platform::Assets& assets, data::Errors& err) {
+    const usize before = err.count();
+    data::Document doc;
+    if (!doc.load(assets, "content/mobs.toml", err)) return false;
+    data::Table root = doc.root();
+
+    bool described[MOB_COUNT] = {};
+    for (const std::string& k : root.keys()) {
+        u16 id = MOB_NONE;
+        for (u16 i = 1; i < MOB_COUNT; ++i)
+            if (k == KEYS[i]) { id = i; break; }
+        data::Table t = root.table(k, err);
+        if (id == MOB_NONE) {
+            root.fail(err, k, "такого вида нет в mobs::MobId");
+            continue;
+        }
+        if (!t.valid()) continue;
+        std::string name;
+        const MobDef d = readMob(t, name, err);
+        define(id, d, std::move(name));
+        described[id] = true;
+    }
+    for (u16 i = 1; i < MOB_COUNT; ++i)
+        if (!described[i])
+            err.add(doc.name() + ": вид [" + KEYS[i] + "] не описан");
+
+    const bool ok = err.count() == before;
+    LOGI("MobRegistry: из %s — %d видов%s", doc.name().c_str(), (int)MOB_COUNT - 1,
+         ok ? "" : ", с ошибками");
+    return ok;
 }
 
 const char* MobRegistry::name(u16 id) const {

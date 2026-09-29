@@ -3673,9 +3673,11 @@ extern "C" void android_main(android_app* app) {
 
 
     // Содержимое игры — до первого мира: движок знает только воздух.
-    content::registerAll();
-
+    // Файлы контента лежат в APK, их читают через менеджер ассетов.
     platform::AndroidPlatform platform;
+    platform.assets.reset(app->activity ? app->activity->assetManager : nullptr);
+    content::registerAll(platform.assets);
+
     Engine eng(platform.host());
     platform::runAndroid(app, platform, eng);
 }
@@ -3705,7 +3707,9 @@ int main(int argc, char** argv) {
     LOGI("================================================");
 
     // Содержимое игры — до первого мира: движок знает только воздух.
-    content::registerAll();
+    // Файлы контента tools/desktop/run.sh кладёт в тот же каталог
+    // ассетов, что и шейдеры, — как в APK.
+    content::registerAll(platform.assets);
 
     Engine eng(platform.host());
     platform::runSdl(platform, eng);

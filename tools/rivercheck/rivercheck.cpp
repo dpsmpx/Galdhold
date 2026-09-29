@@ -19,6 +19,7 @@
 #include "world/terrain.h"
 #include "world/block_types.h"
 #include "content/content.h"
+#include "platform/dir_assets.h"
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -168,7 +169,9 @@ void timeChunks(u64 seed) {
 } // namespace
 
 int main() {
-    content::registerAll();   // содержимое игры — до первого мира
+    // Содержимое игры — до первого мира; файлы контента — из исходников.
+    const platform::DirAssets gameData({ "app/src/main/data" });
+    if (!content::registerAll(gameData)) return 1;
     constexpr u64 SEEDS[] = { 0xC0FFEEULL, 0x5A4A9ULL, 0x20260913ULL };
 
     Stats st;

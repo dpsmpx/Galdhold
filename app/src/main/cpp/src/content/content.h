@@ -4,13 +4,23 @@
  */
 #pragma once
 
+namespace platform { class Assets; }
+
 namespace content {
 
-/// Зарегистрировать содержимое VoxelRPG в реестрах движка: блоки
-/// (world::registerBlockTypes), виды растений и их модели
-/// (render::registerFloraContent), звуки (audio::registerSoundBank). Звать на старте, до первого мира:
-/// движок своего содержимого, кроме воздуха, не знает. Повторный вызов
-/// ничего не делает.
-void registerAll();
+/// Зарегистрировать содержимое VoxelRPG. Звать на старте, до первого
+/// мира: движок своего содержимого, кроме воздуха, не знает.
+///
+/// Два источника (DECISIONS Р8). Кодом — то, что генерируется или
+/// связано с кодом рендера: блоки (world::registerBlockTypes), виды
+/// растений и их модели (render::registerFloraContent), звуки
+/// (audio::registerSoundBank). Файлами TOML из ассетов (`content/…`,
+/// на Android — из APK, на компьютере — с диска) — то, что правится
+/// без компиляции: виды мобов (content/mobs.toml) и жителей
+/// (content/npcs.toml).
+///
+/// Возвращает false, если в файлах контента нашлись ошибки; они уже
+/// в журнале, а игра идёт дальше с тем, что прочлось.
+bool registerAll(const platform::Assets& assets);
 
 } // namespace content

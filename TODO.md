@@ -5,6 +5,14 @@ Git и `docs/CHANGELOG.md`, устройство систем — в `docs/`.
 
 ## Обычный долг
 
+- **Остальной контент — в TOML**: виды мобов и жителей описаны
+  файлами (`content/mobs.toml`, `content/npcs.toml`, механизм —
+  `docs/ARCHITECTURE.md` §1.5), а в коде ещё записаны оружие
+  (`combat/weapon.cpp`), предметы (`items/item_def.cpp`), рецепты
+  (`crafting/recipe.cpp`), таблицы добычи (`items/loot_table.cpp`),
+  диалоги, сюжетные главы и перевод (`config/content_ru.cpp`).
+  Переносить по реестру за раз тем же путём: файл, `load`, сверка
+  значений с прежними, проверка в hostcheck.
 - **Действия в экранах — командами**: движение, бой, добыча и
   установка идут командами участника (`player::PlayerCommand`,
   `docs/ARCHITECTURE.md` §1.3), а действия из экранов интерфейса —

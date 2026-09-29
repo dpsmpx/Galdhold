@@ -33,7 +33,8 @@ list(FILTER GAME_SOURCES EXCLUDE REGEX "/platform/android/")
 add_executable(voxelrpg ${GAME_SOURCES})
 target_include_directories(voxelrpg PRIVATE "${SRC}")
 target_include_directories(voxelrpg SYSTEM PRIVATE
-    "${TP}/glm" "${TP}/entt/include" "${TP}/Vulkan-Headers/include")
+    "${TP}/glm" "${TP}/entt/include" "${TP}/Vulkan-Headers/include"
+    "${TP}/tomlplusplus/include")
 target_compile_definitions(voxelrpg PRIVATE
     GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_ENABLE_EXPERIMENTAL ENTT_NO_ETO)
 # Как на устройстве: без исключений и RTTI.

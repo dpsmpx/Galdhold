@@ -196,7 +196,9 @@ android {
             // Ассеты берутся ТОЛЬКО из каталога сборки, куда их кладёт
             // задача compileShaders (см. ниже). Каталог src/main/assets
             // в APK больше не попадает — и не может его испортить.
-            assets.srcDirs  = [shaderAssetsDir]
+            // Вторым каталогом — файлы контента (content/*.toml): они
+            // исходники, собирать их не из чего, и в APK они идут как есть.
+            assets.srcDirs  = [shaderAssetsDir, 'src/main/data']
         }
     }
 

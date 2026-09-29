@@ -29,7 +29,7 @@ ENGINE = [
     "core/*",
     "platform/*",
     "ecs/entity.h", "ecs/registry.h", "ecs/components.h", "ecs/interpolation.h",
-    "ecs/stable_id.h", "sim/*",
+    "ecs/stable_id.h", "sim/*", "data/*",
     "vk/*",
     "render/block_outline.*", "render/box_instance.h", "render/camera.h",
     "render/chunk_renderer.*",

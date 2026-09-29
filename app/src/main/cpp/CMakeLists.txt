@@ -72,6 +72,9 @@ add_library(native-lib SHARED
     src/main.cpp
     src/content/content.cpp
 
+    # Файлы данных: разбор TOML (одна единица трансляции с toml++)
+    src/data/toml.cpp
+
     # Ядро: планировщик задач, память, журнал падений
     src/core/clipboard.cpp
     src/core/crashlog.cpp
@@ -291,7 +294,7 @@ add_library(native-lib SHARED
 
 target_include_directories(native-lib PRIVATE src)
 
-# Заголовочные зависимости: GLM и EnTT. Обе клонируются build.sh
+# Заголовочные зависимости: GLM, EnTT и toml++. Все клонируются build.sh
 # в third_party/ и в репозиторий не коммитятся.
 set(TP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../third_party")
 
@@ -308,6 +311,15 @@ if(EXISTS "${TP_DIR}/entt/include/entt/entt.hpp")
 else()
     message(FATAL_ERROR
         "EnTT не найден в third_party/entt. Запустите build.sh — он её клонирует.")
+endif()
+
+# toml++ — разбор файлов контента (решение Р11). Заголовочная; её
+# включает одна единица трансляции, src/data/toml.cpp.
+if(EXISTS "${TP_DIR}/tomlplusplus/include/toml++/toml.hpp")
+    target_include_directories(native-lib SYSTEM PRIVATE "${TP_DIR}/tomlplusplus/include")
+else()
+    message(FATAL_ERROR
+        "toml++ не найден в third_party/tomlplusplus. Запустите build.sh — он её клонирует.")
 endif()
 
 target_compile_options(native-lib PRIVATE

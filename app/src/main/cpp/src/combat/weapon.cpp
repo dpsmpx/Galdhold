@@ -3,6 +3,7 @@
  * @brief Бой: урон, оружие, зачарования, система «Резонанс», статусы.
  */
 #include "weapon.h"
+#include <string_view>
 #include "../core/log.h"
 
 namespace combat {
@@ -359,6 +360,12 @@ const WeaponRegistry& WeaponRegistry::instance() {
 const WeaponDef& WeaponRegistry::get(u16 id) const {
     if (id >= WEAPON_MAX_DEFS) return defs_[WEAPON_NONE];
     return defs_[id];
+}
+
+u16 weaponByName(std::string_view name) {
+    for (u16 w = 1; w < WEAPON_COUNT; ++w)
+        if (name == weapons().get(w).name) return w;
+    return WEAPON_NONE;
 }
 
 } // namespace combat

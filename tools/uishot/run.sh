@@ -24,7 +24,7 @@ CXX="${CXX:-clang++}"
   -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL -DHOSTCHECK=1 \
   -DVK_USE_PLATFORM_ANDROID_KHR \
   -I "$CPP/src" -I "$PROJ/tools/hostcheck/include" \
-  -isystem "$TP/glm" -isystem "$TP/entt/include" \
+  -isystem "$TP/glm" -isystem "$TP/entt/include" -isystem "$TP/tomlplusplus/include" \
   -isystem "$TP/Vulkan-Headers/include" \
   -o "$OUT/uishot" "$PROJ/tools/uishot/uishot.cpp" "$OBJ"/*.o \
   -lz -ldl -lpthread 2> "$OUT/build.err" || {

@@ -25,6 +25,7 @@
 #include "world/chunk_manager.h"
 #include "world/block_types.h"
 #include "content/content.h"
+#include "platform/dir_assets.h"
 #include "items/item_def.h"
 #include "mobs/mob_def.h"
 #include "combat/weapon.h"
@@ -246,7 +247,9 @@ struct Opts {
 } // namespace
 
 int main(int argc, char** argv) {
-    content::registerAll();   // содержимое игры — до первого мира
+    // Содержимое игры — до первого мира; файлы контента — из исходников.
+    const platform::DirAssets gameData({ "app/src/main/data" });
+    if (!content::registerAll(gameData)) return 1;
     Opts o;
     for (int i = 1; i < argc; ++i) {
         const std::string k = argv[i];

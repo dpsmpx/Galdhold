@@ -8,8 +8,12 @@
 #include "../physics/creature_motion.h"
 #include "../combat/swing.h"
 #include "../world/ai/pathfinding.h"
+#include <string>
 #include <vector>
 #include <glm/glm.hpp>
+
+namespace platform { class Assets; }
+namespace data { class Errors; }
 
 namespace npc {
 
@@ -27,19 +31,21 @@ enum class NpcRole : u8 {
 
 /// Определение типа NPC.
 struct NpcDef {
-    const char* name;
-    NpcRole     role;
-    factions::FactionId faction;
+    /// Английское имя, оно же ключ словаря перевода. Строку держит
+    /// реестр: определения приходят из файла (content/npcs.toml).
+    const char* name = "";
+    NpcRole     role = NpcRole::Villager;
+    factions::FactionId faction = factions::FactionId::None;
 
-    f32 maxHealth;
-    f32 moveSpeed;
-    f32 attackDamage;      // для стражи
-    f32 attackRange;
-    f32 aggroRange;
-    f32 bodyRadius;
-    f32 bodyHeight;
+    f32 maxHealth    = 0.f;
+    f32 moveSpeed    = 0.f;
+    f32 attackDamage = 0.f;   // для стражи
+    f32 attackRange  = 0.f;
+    f32 aggroRange   = 0.f;
+    f32 bodyRadius   = 0.f;
+    f32 bodyHeight   = 0.f;
 
-    bool hostile;          // атакует ли игрока без провокации
+    bool hostile = false;     // атакует ли игрока без провокации
 
     /// Оружие в руках, combat::WeaponId. Ноль — безоружный.
     ///
@@ -47,19 +53,20 @@ struct NpcDef {
     /// определении NPC: у стражи оттуда же берутся длина замаха,
     /// отбрасывание и скорость ударов, и правится это в одном месте
     /// на всю игру. Оснастка по нему же вешает клинок в правую руку.
-    u16 weaponId;
+    u16 weaponId = 0;
 
     /// Бросается ли на угрозу деревне. Стража и кузнец — да, пекарь
     /// — нет: иначе «защитники» это вся деревня разом.
-    bool defender;
+    bool defender = false;
 
-    /// Внешний вид — параметры для воксельного рендера
-    u32 bodyColor;
-    u32 headColor;
-    u32 accentColor;
+    /// Внешний вид — параметры для воксельного рендера, 0xRRGGBBAA.
+    u32 bodyColor   = 0xFFFFFFFFu;
+    u32 headColor   = 0xFFFFFFFFu;
+    u32 accentColor = 0xFFFFFFFFu;
 
-    /// Диалоговые ключи (используются DialogueSystem)
-    const char* dialogueRoot;
+    /// Диалоговые ключи (используются DialogueSystem). Строку держит
+    /// реестр.
+    const char* dialogueRoot = "";
 };
 
 enum NpcTypeId : u16 {
@@ -74,6 +81,11 @@ enum NpcTypeId : u16 {
     NPC_COUNT
 };
 
+/// Виды жителей.
+///
+/// Кто такой каждый вид — роль, фракция, здоровье, бой, цвета, — описывает
+/// файл content/npcs.toml (DECISIONS Р8). Список видов остаётся в коде
+/// (NpcTypeId): генератор деревень и диалоги ссылаются на конкретных.
 class NpcRegistry {
 public:
     static const NpcRegistry& instance();
@@ -85,10 +97,19 @@ public:
     /// словаря содержимого. Для показа читать его напрямую нельзя.
     const char* name(u16 id) const;
 
+    /// Описания видов из content/npcs.toml — те же правила, что у
+    /// mobs::MobRegistry::load.
+    static bool load(const platform::Assets& assets, data::Errors& err);
+
+    /// Запись вида — из файла или от генератора.
+    static void define(u16 id, const NpcDef& def, std::string name, std::string dialogue);
 
 private:
     NpcRegistry();
-    NpcDef defs_[NPC_COUNT];
+    static NpcRegistry& mutableInstance();
+    NpcDef      defs_[NPC_COUNT];
+    std::string names_[NPC_COUNT];
+    std::string dialogues_[NPC_COUNT];
 };
 
 inline const NpcRegistry& npcRegistry() { return NpcRegistry::instance(); }

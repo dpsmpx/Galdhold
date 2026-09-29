@@ -30,7 +30,7 @@ if [ ! -d "$TP/SDL" ]; then
     git clone -q --depth 1 --branch "$SDL_TAG" \
         https://github.com/libsdl-org/SDL.git "$TP/SDL"
 fi
-for dep in glm entt Vulkan-Headers; do
+for dep in glm entt Vulkan-Headers tomlplusplus; do
     [ -d "$TP/$dep" ] || { echo "desktop: нет $TP/$dep — запустите tools/hostcheck/run.sh, он их скачает"; exit 1; }
 done
 
@@ -38,6 +38,10 @@ echo "==> Шейдеры..."
 . "$PROJ/tools/glsl-cc.sh"
 glsl_find || { echo "desktop: $(glsl_hint)"; exit 1; }
 mkdir -p "$OUT/assets/shaders"
+# Файлы контента — рядом с шейдерами, как в APK: игра читает их из
+# того же каталога ассетов.
+rm -rf "$OUT/assets/content"
+cp -r "$PROJ/app/src/main/data/." "$OUT/assets/"
 for f in "$PROJ"/app/src/main/cpp/shaders/*.vert "$PROJ"/app/src/main/cpp/shaders/*.frag; do
     glsl_compile "$f" "$OUT/assets/shaders/$(basename "$f").spv"
 done

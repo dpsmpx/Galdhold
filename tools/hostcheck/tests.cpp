@@ -100,6 +100,8 @@
 #include "ecs/stable_id.h"
 #include "sim/command_queue.h"
 #include "sim/participants.h"
+#include "data/toml.h"
+#include "platform/dir_assets.h"
 #include "player/player_command.h"
 #include "content/stable_kinds.h"
 #include "config/settings.h"
@@ -2296,9 +2298,12 @@ void testApkCarriesTheShadersItWasBuiltFrom() {
     //
     // Это и есть замок. Пока assets.srcDirs указывает на рабочее дерево,
     // в APK попадает то, что там оставил кто угодно.
-    check(g.find("assets.srcDirs  = [shaderAssetsDir]") != NONE ||
-          g.find("assets.srcDirs = [shaderAssetsDir]") != NONE,
-          "assets.srcDirs указывает на каталог сборки");
+    // Второй каталог законен ровно один — исходники файлов контента
+    // (src/main/data): их не собирают и туда не пишет ни один
+    // инструмент (проверка ниже).
+    check(g.find("assets.srcDirs  = [shaderAssetsDir, 'src/main/data']") != NONE ||
+          g.find("assets.srcDirs = [shaderAssetsDir, 'src/main/data']") != NONE,
+          "assets.srcDirs — каталог сборки шейдеров и исходники контента, и только они");
     const usize as = g.find("assets.srcDirs");
     if (as != NONE) {
         const std::string line = g.substr(as, g.find('\n', as) - as);
@@ -2333,6 +2338,27 @@ void testApkCarriesTheShadersItWasBuiltFrom() {
         }
     }
     check(clean, "ни один инструмент не пишет в app/src/main/assets");
+
+    // Исходники контента инструменты только читают: сборка для
+    // компьютера копирует их ИЗ src/main/data к себе, и никак иначе.
+    bool dataClean = true;
+    for (const char* path : { "tools/desktop/run.sh", "tools/vkcheck/run.sh",
+                              "tools/hostcheck/run.sh", "tools/gpubench/run.sh",
+                              "build.sh" }) {
+        for (const std::string& line : splitLines(readSource(path))) {
+            const std::string l = trimmed(line);
+            if (l.empty() || l[0] == '#' || l.find("src/main/data") == NONE) continue;
+            // Разрешено: читать (cp ИЗ каталога, -A каталога в aapt2).
+            const usize at = l.find("src/main/data");
+            const bool readsOnly = l.rfind("cp ", 0) == 0 || l.find("-A ") != NONE;
+            const usize dst = l.rfind(' ');
+            if (!readsOnly || (l.rfind("cp ", 0) == 0 && dst != NONE && dst < at)) {
+                std::printf("       %s трогает исходники контента: %s\n", path, l.c_str());
+                dataClean = false;
+            }
+        }
+    }
+    check(dataClean, "исходники контента инструменты только читают");
 }
 
 
@@ -35859,8 +35885,125 @@ void testParticipants() {
     }
 }
 
+// ============================================================
+// Контент в файлах TOML (DECISIONS Р8, Р11)
+// ============================================================
+bool g_contentLoaded = false;
+
+void testContentFiles() {
+    group("контент: файлы TOML, разбор и проверка схемы");
+    check(g_contentLoaded, "файлы контента прочитаны без ошибок");
+
+    // ---- 1. Разбор и ошибки с местом ----
+    {
+        data::Errors err;
+        data::Document doc;
+        check(!doc.parse("a = [1, 2", "broken.toml", err) && err.count() == 1 &&
+              err.list()[0].rfind("broken.toml:1:", 0) == 0,
+              "сломанный файл — ошибка с именем файла и строкой");
+    }
+    {
+        data::Errors err;
+        data::Document doc;
+        const char* text =
+            "[wolf]\n"
+            "name = \"Wolf\"\n"
+            "speed = \"fast\"\n"
+            "shape = \"claws\"\n"
+            "typo_field = 1\n";
+        check(doc.parse(text, "t.toml", err), "файл разобран");
+        data::Table root = doc.root();
+        data::Table wolf = root.table("wolf", err);
+        check(wolf.string("name", err) == "Wolf", "строка читается");
+        check(wolf.number("speed", 2.5f, err) == 2.5f && err.count() == 1 &&
+              err.list()[0].find("t.toml:3: [wolf] speed") != std::string::npos,
+              "не тот тип — ошибка с полем и строкой, значение по умолчанию");
+        check(wolf.choice("shape", { "bite", "slash" }, 0, err) == 0 && err.count() == 2 &&
+              err.list()[1].find("можно: bite, slash") != std::string::npos,
+              "имя не из перечня — ошибка с перечнем допустимых");
+        wolf.number("max_health", err);
+        check(err.count() == 3 && err.list()[2].find("обязательное") != std::string::npos,
+              "обязательного поля нет — ошибка");
+        wolf.finish(err);
+        check(err.count() == 4 && err.list()[3].find("typo_field") != std::string::npos,
+              "поле, которого схема не знает, — ошибка, а не молчание");
+        check(root.keys() == std::vector<std::string>({ "wolf" }), "ключи — в порядке файла");
+    }
+
+    // ---- 2. Мобы: всё из файла, и файл проверяется целиком ----
+    {
+        const auto& wolf = mobs::mobRegistry().get(mobs::MOB_WOLF);
+        check(std::string(wolf.name) == "Wolf" && wolf.maxHealth == 14.f &&
+              wolf.windupTime == 0.30f && wolf.dayActive &&
+              wolf.attackShape == anim::AttackShape::Bite,
+              "волк прочитан из content/mobs.toml");
+        const auto& boss = mobs::mobRegistry().get(mobs::MOB_BOSS_WARDEN);
+        check(boss.isBoss && boss.phaseCount == 3 && boss.slamRadius == 5.f &&
+              boss.weaponId == combat::WEAPON_IRON_AXE,
+              "босс — с фазами, ударом по площади и оружием по имени");
+        bool all = true;
+        for (u16 i = 1; i < mobs::MOB_COUNT; ++i) {
+            const auto& d = mobs::mobRegistry().get(i);
+            if (!d.name[0] || d.maxHealth <= 0.f || d.bodyHeight <= 0.f) all = false;
+        }
+        check(all, "описан каждый вид из MobId");
+
+        const auto& guard = npc::npcRegistry().get(npc::NPC_GUARD);
+        check(std::string(guard.name) == "Guard" && guard.defender &&
+              guard.weaponId == combat::WEAPON_IRON_SWORD &&
+              guard.faction == factions::FactionId::Villagers &&
+              guard.bodyColor == 0x465A82FFu && std::string(guard.dialogueRoot) == "guard",
+              "стражник прочитан из content/npcs.toml: оружие по имени, цвет, диалог");
+        bool allNpc = true;
+        for (u16 i = 1; i < npc::NPC_COUNT; ++i) {
+            const auto& d = npc::npcRegistry().get(i);
+            if (!d.name[0] || !d.dialogueRoot[0] || d.maxHealth <= 0.f) allNpc = false;
+        }
+        check(allNpc, "описан каждый вид из NpcTypeId");
+    }
+    {
+        data::Errors err;
+        data::Document doc;
+        doc.parse("[x]\na = \"#12AB3c\"\nb = \"#12345678\"\nc = \"red\"\n", "c.toml", err);
+        data::Table x = doc.root().table("x", err);
+        check(x.color("a", err) == 0x12AB3CFFu && x.color("b", err) == 0x12345678u && err.ok(),
+              "цвет #RRGGBB и #RRGGBBAA");
+        x.color("c", err);
+        check(err.count() == 1, "не цвет — ошибка");
+    }
+    {
+        // Неизвестный вид и забытый вид — ошибки загрузки.
+        struct Mem : platform::Assets {
+            std::string text;
+            bool read(const char*, std::vector<u8>& out) const override {
+                out.assign(text.begin(), text.end());
+                return true;
+            }
+        } mem;
+        mem.text = "[dragon]\nname = \"Dragon\"\n";
+        data::Errors err;
+        check(!mobs::MobRegistry::load(mem, err), "файл с чужим видом не проходит");
+        bool unknown = false, missing = false;
+        for (const std::string& e : err.list()) {
+            if (e.find("[dragon]") != std::string::npos || e.find("dragon") != std::string::npos)
+                unknown = true;
+            if (e.find("[wolf] не описан") != std::string::npos) missing = true;
+        }
+        check(unknown && missing, "названы и чужой вид, и забытый");
+
+        // Вернуть настоящие описания: реестр общий для всех проверок.
+        const platform::DirAssets gameData({ "app/src/main/data" });
+        data::Errors again;
+        check(mobs::MobRegistry::load(gameData, again), "настоящий файл читается снова");
+    }
+}
+
 int main() {
-    content::registerAll();   // содержимое игры — до первого мира
+    // Содержимое игры — до первого мира; файлы контента — из исходников.
+    {
+        const platform::DirAssets gameData({ "app/src/main/data" });
+        g_contentLoaded = content::registerAll(gameData);
+    }
     std::printf("hostcheck: проверки логики\n");
     testNoise();
     testTerrain();
@@ -36103,6 +36246,7 @@ int main() {
     testStableIds();
     testCommands();
     testParticipants();
+    testContentFiles();
     testPresentationScript();
     testPresentationScene();
     testPresentationEdits();
