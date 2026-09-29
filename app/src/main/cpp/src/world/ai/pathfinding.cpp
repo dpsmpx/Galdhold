@@ -130,7 +130,7 @@ struct AStar {
 };
 }
 
-PathResult findPath(world::ChunkManager& world,
+PathResult findPath(world::VoxelWorld& world,
                     const glm::ivec3& start,
                     const glm::ivec3& goal,
                     const MoveParams& mp,
@@ -141,7 +141,7 @@ PathResult findPath(world::ChunkManager& world,
 
     // Один курсор на весь поиск. A* с бюджетом в полторы тысячи шагов
     // делает тысячи чтений вокселей, и почти все — в одном и том же
-    // чанке. Через ChunkManager::getVoxel каждое стоило поиска в
+    // чанке. Через VoxelWorld::getVoxel каждое стоило поиска в
     // хэш-таблице и двух захватов замков; здесь чанк ищется только
     // при переходе через его границу.
     world::VoxelReader rd(world);
@@ -304,7 +304,7 @@ bool hasLineOfSight(world::VoxelReader& rd,
 
 } // namespace
 
-void smoothPath(world::ChunkManager& world,
+void smoothPath(world::VoxelWorld& world,
                 std::vector<glm::ivec3>& path,
                 const MoveParams& mp)
 {

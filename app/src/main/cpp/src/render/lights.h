@@ -4,7 +4,7 @@
  */
 #pragma once
 #include "../core/types.h"
-#include "../world/chunk_manager.h"
+#include "../world/voxel_world.h"
 #include "../world/block.h"
 #include <glm/glm.hpp>
 #include <vector>
@@ -54,7 +54,7 @@ public:
     static constexpr f32 RESCAN_MOVE = 4.f;
 
     /// Пересобрать список блоков-светильников, если пора.
-    void scan(world::ChunkManager& world, const glm::vec3& around, f32 dt);
+    void scan(world::VoxelWorld& world, const glm::vec3& around, f32 dt);
 
     /// Подвижный огонь на ЭТОТ кадр: факел в руке, горящий снаряд.
     /// Живёт до следующего beginFrame.

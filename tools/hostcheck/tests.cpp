@@ -1500,7 +1500,7 @@ void testNeighborArrivalTriggersRemesh() {
     // только своего чанка, но и четырёх соседей. Без этого чанк,
     // смешированный без соседа, навсегда остался бы с дырой на стыке —
     // ровно то, ради чего UNKNOWN и вводился.
-    const std::string cm = readSource("app/src/main/cpp/src/world/chunk_manager.cpp");
+    const std::string cm = readSource("app/src/main/cpp/src/world/voxel_world.cpp");
     if (cm.empty()) { check(true, "исходник не найден, проверка пропущена"); return; }
 
     const usize gen = cm.find("c->generated.store(true");

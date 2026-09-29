@@ -18,7 +18,7 @@
  * Поэтому снимок владеет своей целью. Но НИЧЕМ, кроме цели: всё
  * содержательное берётся готовым и ровно то же, что в игре —
  *
- *   * `world::ChunkManager::getChunk` — настоящая генерация мира;
+ *   * `world::VoxelWorld::getChunk` — настоящая генерация мира;
  *   * `world::buildGreedyMesh`        — тот же жадный мешер;
  *   * `render::buildChunkVertices`    — та же упаковка вершины;
  *   * `render::voxelPipelineDesc`     — то же описание конвейера;
@@ -77,7 +77,7 @@
 #include "../vk/vk_descriptors.h"
 #include "../vk/vk_pipeline.h"
 #include "../vk/vk_shader.h"
-#include "../world/chunk_manager.h"
+#include "../world/voxel_world.h"
 #include "camera.h"
 #include "flora_batch.h"
 #include "flora_models.h"
@@ -160,7 +160,7 @@ public:
     /// Один шаг. Зовётся из игрового цикла раз в кадр: подготовка
     /// территории и рендер тайлов не должны съедать кадр целиком.
     /// @return true, если что-то сделано (есть смысл звать ещё).
-    bool step(world::ChunkManager& world);
+    bool step(world::VoxelWorld& world);
 
     /// Начать и довести снимок до конца прямо сейчас, не возвращаясь
     /// в цикл кадров.
@@ -173,7 +173,7 @@ public:
     ///
     /// @return true — картинка готова (pixels()); false — не вышло
     ///         или не уложились в `maxSeconds`, заказ снят.
-    bool runNow(const IsoRequest& req, world::ChunkManager& world,
+    bool runNow(const IsoRequest& req, world::VoxelWorld& world,
                 f32 maxSeconds);
 
     /// Перерисовать УЖЕ подготовленную территорию под другой вид или
@@ -242,7 +242,7 @@ private:
 
     bool ensureTarget(u32 w, u32 h);
     void destroyTarget();
-    bool buildOneMesh(world::ChunkManager& world, usize index);
+    bool buildOneMesh(world::VoxelWorld& world, usize index);
     /// Поперечный разрез по кромке области — из настоящих блоков.
     void appendAreaWalls(const world::Chunk& chunk, world::ChunkCoord coord,
                          std::vector<world::Quad>& quads) const;
@@ -257,7 +257,7 @@ private:
     void drawFlora(const math::Frustum& fr);
     bool natureOn() const { return req_.nature && floraReady_; }
     void computeTiles();
-    void scanHeights(world::ChunkManager& world);
+    void scanHeights(world::VoxelWorld& world);
     void releaseMeshes();
 
     VkDevice         dev_   = VK_NULL_HANDLE;

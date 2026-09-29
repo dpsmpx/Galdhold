@@ -4,7 +4,7 @@
  */
 #pragma once
 #include "../core/types.h"
-#include "../world/chunk_manager.h"
+#include "../world/voxel_world.h"
 #include <glm/glm.hpp>
 
 namespace physics {
@@ -33,7 +33,7 @@ bool pickable(u16 blockId);
 /// DDA-обход воксельной сетки (Amanatides & Woo, 1987).
 /// Возвращает первое попадание в блок (какой считается — `mode`)
 /// или miss.
-RayHit raycastVoxels(world::ChunkManager& world,
+RayHit raycastVoxels(world::VoxelWorld& world,
                      const glm::vec3& origin,
                      const glm::vec3& dir,
                      f32 maxDist,

@@ -4,7 +4,7 @@
  */
 #pragma once
 #include "../core/types.h"
-#include "../world/chunk_manager.h"
+#include "../world/voxel_world.h"
 #include "save_format.h"
 #include <memory>
 #include <unordered_map>
@@ -66,7 +66,7 @@ public:
     /// разрушенное раньше мира, обнуляет его, и поздняя задача
     /// генерации просто не находит правок, а не лезет в освобождённую
     /// память. Порядок разрушения поэтому не важен.
-    void attach(world::ChunkManager& world);
+    void attach(world::VoxelWorld& world);
 
     WorldDeltaStore() = default;
     ~WorldDeltaStore();

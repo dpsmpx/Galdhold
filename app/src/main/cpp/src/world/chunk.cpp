@@ -3,7 +3,6 @@
  * @brief Мир: чанки, процедурная генерация, биомы, структуры, цикл суток.
  */
 #include "chunk.h"
-#include "terrain.h"
 #include "../core/memory.h"
 #include "../core/log.h"
 #include <cstring>
@@ -251,8 +250,8 @@ u8 estimateWaterFlow(const Chunk& c, const ChunkNeighbors& nb,
     if (!sampleSurfaceY(c, nb, x, z, bed)) return 0;
 
     const i32 depth = waterTopY - bed;
-    if (waterTopY <= TerrainGenerator::SEA_LEVEL + 1 &&
-        bed <= TerrainGenerator::SEA_LEVEL - 2 && depth >= 4)
+    const i32 sea = c.seaLevel;
+    if (sea != Chunk::NO_SEA && waterTopY <= sea + 1 && bed <= sea - 2 && depth >= 4)
         return 0;
 
     i32 east = 0, west = 0, north = 0, south = 0;
@@ -417,7 +416,7 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
                     // Раньше третье считалось первым, и по краю
                     // незагруженного чанка вырастала наружная стена во
                     // всю толщу земли. Когда сосед подгрузится,
-                    // ChunkManager перестроит этот чанк, и настоящая
+                    // VoxelWorld перестроит этот чанк, и настоящая
                     // граница появится сама.
                     if (neighbor == UNKNOWN) continue;
 

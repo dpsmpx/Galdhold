@@ -4,7 +4,7 @@
  */
 #pragma once
 #include "../core/types.h"
-#include "../world/chunk_manager.h"
+#include "../world/voxel_world.h"
 #include "collision.h"
 #include <glm/glm.hpp>
 
@@ -99,7 +99,7 @@ class CharacterController {
 public:
     CharacterController() = default;
 
-    void update(world::ChunkManager& world, const MoveInput& input, f32 dt);
+    void update(world::VoxelWorld& world, const MoveInput& input, f32 dt);
 
     CharacterState&       state()       { return state_; }
     const CharacterState& state() const { return state_; }
@@ -192,27 +192,27 @@ public:
 
 private:
     CharacterState state_;
-    void detectEnvironment(world::ChunkManager& world);
+    void detectEnvironment(world::VoxelWorld& world);
     /// Phase 15: возвращает true, если назначен автоматический подъём
     /// на один блок вверх.
-    bool tryStepUp(world::ChunkManager& world,
+    bool tryStepUp(world::VoxelWorld& world,
                    const glm::vec3& moveDelta);
     /// Phase 15: если игрок стоит близко к земле и падает медленно —
     /// притягиваем вниз.
-    void snapDown(world::ChunkManager& world, f32 dt);
+    void snapDown(world::VoxelWorld& world, f32 dt);
     /// Счёт падения за кадр: сколько оно стоит, чем кончилась посадка,
     /// не проломлена ли опора.
-    void settleFall(world::ChunkManager& world, bool startedOnGround,
+    void settleFall(world::VoxelWorld& world, bool startedOnGround,
                     f32 yBefore, f32 vyBefore);
     /// Можно ли выбраться из воды на берег, в который тело упёрлось:
     /// над стеной не выше двух блоков от ступней есть опора и место
     /// для тела. Отвесная скала не берег — по ней из воды не вылезти.
-    bool ledgeAhead(world::ChunkManager& world) const;
+    bool ledgeAhead(world::VoxelWorld& world) const;
     /// Сколько «вязкости» пересекли ступни, пройдя от fromY вниз до
     /// toY: сумма BlockImpact::drag по пройденной глубине.
-    f32 liquidDepthCrossed(world::ChunkManager& world, f32 fromY, f32 toY) const;
+    f32 liquidDepthCrossed(world::VoxelWorld& world, f32 fromY, f32 toY) const;
     /// Блок, на котором тело стоит больше всего площадью ступней.
-    bool supportUnder(world::ChunkManager& world, glm::ivec3& cell, u16& block) const;
+    bool supportUnder(world::VoxelWorld& world, glm::ivec3& cell, u16& block) const;
 };
 
 } // namespace physics

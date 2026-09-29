@@ -27,14 +27,14 @@ constexpr f32 STEP_PROBES[2] = { 0.55f, 1.05f };
 
 } // namespace
 
-bool fits(world::ChunkManager& world, const glm::vec3& feet,
+bool fits(world::VoxelWorld& world, const glm::vec3& feet,
           const CreatureBody& b)
 {
     const PlayerBox box = b.box();
     return !overlapsSolid(world, box.min(feet), box.max(feet));
 }
 
-bool grounded(world::ChunkManager& world, const glm::vec3& feet,
+bool grounded(world::VoxelWorld& world, const glm::vec3& feet,
               const CreatureBody& b)
 {
     const PlayerBox box = b.box();
@@ -49,7 +49,7 @@ bool grounded(world::ChunkManager& world, const glm::vec3& feet,
     return overlapsSolid(world, bmin, bmax);
 }
 
-bool spawnFooting(world::ChunkManager& world, const glm::vec3& feet,
+bool spawnFooting(world::VoxelWorld& world, const glm::vec3& feet,
                   const CreatureBody& b)
 {
     const i32 x = (i32)std::floor(feet.x);
@@ -71,7 +71,7 @@ bool spawnFooting(world::ChunkManager& world, const glm::vec3& feet,
 namespace {
 
 /// Поиск высоты в одной колонке — см. settle.
-bool settleColumn(world::ChunkManager& world, glm::vec3& feet,
+bool settleColumn(world::VoxelWorld& world, glm::vec3& feet,
                   const CreatureBody& b, i32 maxUp)
 {
     // Уровни перебираются ЦЕЛЫЕ: стоят в воксельном мире на верхней
@@ -117,7 +117,7 @@ bool settleColumn(world::ChunkManager& world, glm::vec3& feet,
 
 } // namespace
 
-bool settle(world::ChunkManager& world, glm::vec3& feet,
+bool settle(world::VoxelWorld& world, glm::vec3& feet,
             const CreatureBody& b, i32 maxUp)
 {
     // Незагруженный чанк отвечает «камень» на любой вопрос — так
@@ -161,7 +161,7 @@ bool tryJump(CreatureMotion& m, glm::vec3& vel, const CreatureBody& b) {
 namespace {
 
 /// Назначить подъём на ступень, если впереди есть куда встать.
-bool assignStep(world::ChunkManager& world,
+bool assignStep(world::VoxelWorld& world,
                 CreatureMotion& m,
                 const glm::vec3& pos,
                 const glm::vec2& dir,
@@ -200,7 +200,7 @@ bool assignStep(world::ChunkManager& world,
 
 /// Притянуть к земле при спуске: без этого шаг с блока вниз — это
 /// маленький полёт, и существо съезжает по лестнице прыжками.
-void snapDown(world::ChunkManager& world, glm::vec3& pos, glm::vec3& vel,
+void snapDown(world::VoxelWorld& world, glm::vec3& pos, glm::vec3& vel,
               const CreatureBody& b, CreatureMotion& m)
 {
     for (f32 drop = 0.06f; drop <= SNAP_DOWN; drop += 0.06f) {
@@ -217,7 +217,7 @@ void snapDown(world::ChunkManager& world, glm::vec3& pos, glm::vec3& vel,
 
 } // namespace
 
-void stepCreature(world::ChunkManager& world,
+void stepCreature(world::VoxelWorld& world,
                   CreatureMotion& m,
                   glm::vec3& pos,
                   glm::vec3& vel,

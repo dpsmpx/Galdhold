@@ -112,7 +112,7 @@ void Particles::emit(const Burst& b) {
     }
 }
 
-void Particles::update(ChunkManager& world, const glm::vec3& eye, f32 dt) {
+void Particles::update(VoxelWorld& world, const glm::vec3& eye, f32 dt) {
     if (pool_.empty()) { live_ = 0; return; }
 
     // Один курсор на кадр: осколки одной горсти стоят в пуле подряд и

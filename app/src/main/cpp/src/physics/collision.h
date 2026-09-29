@@ -4,7 +4,7 @@
  */
 #pragma once
 #include "../core/types.h"
-#include "../world/chunk_manager.h"
+#include "../world/voxel_world.h"
 #include <glm/glm.hpp>
 
 namespace physics {
@@ -38,13 +38,13 @@ struct PlayerBox {
 };
 
 /// Проверка пересечения AABB с твёрдыми вокселями.
-bool overlapsSolid(world::ChunkManager& world,
+bool overlapsSolid(world::VoxelWorld& world,
                    const glm::vec3& bmin,
                    const glm::vec3& bmax);
 
 /// Разрешает движение по осям (Y → X → Z). Модифицирует pos и delta.
 /// Возвращает флаги столкновений.
-CollisionFlags resolveMovement(world::ChunkManager& world,
+CollisionFlags resolveMovement(world::VoxelWorld& world,
                                glm::vec3& pos,
                                glm::vec3& delta,
                                const PlayerBox& box);

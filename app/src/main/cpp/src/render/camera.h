@@ -7,7 +7,7 @@
 #include "lights.h"
 #include "../core/math.h"
 #include "../physics/raycast.h"
-#include "../world/chunk_manager.h"
+#include "../world/voxel_world.h"
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/matrix_inverse.hpp>
@@ -256,7 +256,7 @@ public:
 
     /// Вычислить позицию камеры с учётом коллизии. Вызывается после
     /// setTargetPosition.
-    void followTarget(world::ChunkManager& world, const glm::vec3& aimDir) {
+    void followTarget(world::VoxelWorld& world, const glm::vec3& aimDir) {
         // Прибитую камеру не двигает никто.
         if (debugCamera_) return;
         // Камера ролика стоит там, куда её поставили.

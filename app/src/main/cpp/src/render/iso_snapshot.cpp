@@ -394,7 +394,7 @@ f32 IsoSnapshot::progress() const {
     return 0.f;
 }
 
-void IsoSnapshot::scanHeights(world::ChunkManager& world) {
+void IsoSnapshot::scanHeights(world::VoxelWorld& world) {
     world::VoxelReader rd(world);
 
     // Границы кадра по высоте считаются по ПОВЕРХНОСТИ, а не по
@@ -604,7 +604,7 @@ void IsoSnapshot::appendAreaWalls(const world::Chunk& chunk,
     }
 }
 
-bool IsoSnapshot::buildOneMesh(world::ChunkManager& world, usize index) {
+bool IsoSnapshot::buildOneMesh(world::VoxelWorld& world, usize index) {
     const world::ChunkCoord c = drawChunks_[index];
     auto self = world.findChunk(c.x, c.z);
     if (!self || !self->generated.load(std::memory_order_acquire)) return false;
@@ -617,7 +617,7 @@ bool IsoSnapshot::buildOneMesh(world::ChunkManager& world, usize index) {
     // Согласованное чтение.
     //
     // Те же замки и в том же порядке, что берёт задача меширования
-    // (`ChunkManager::jobMesh`): общий разделяемый замок на свой чанк
+    // (`VoxelWorld::jobMesh`): общий разделяемый замок на свой чанк
     // и на всех соседей, захват по возрастанию адреса. Порядок — не
     // осторожность, а обязательство: две задачи на соседних чанках
     // иначе встают в клинч.
@@ -687,7 +687,7 @@ bool IsoSnapshot::buildOneMesh(world::ChunkManager& world, usize index) {
     return true;
 }
 
-bool IsoSnapshot::step(world::ChunkManager& world) {
+bool IsoSnapshot::step(world::VoxelWorld& world) {
     // Зерно мира — отсюда: снимок обязан красить блоки ровно так же,
     // как игровой кадр, а крапчатость считается из зерна. Мир здесь
     // первый и единственный раз оказывается под рукой.
@@ -765,7 +765,7 @@ bool IsoSnapshot::step(world::ChunkManager& world) {
     return false;
 }
 
-bool IsoSnapshot::runNow(const IsoRequest& req, world::ChunkManager& world,
+bool IsoSnapshot::runNow(const IsoRequest& req, world::VoxelWorld& world,
                          f32 maxSeconds) {
     begin(req);
     const auto t0 = std::chrono::steady_clock::now();

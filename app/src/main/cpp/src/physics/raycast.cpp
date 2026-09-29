@@ -15,7 +15,7 @@ bool pickable(u16 blockId) {
     return d.isSolid || d.hardness >= 0.f;
 }
 
-RayHit raycastVoxels(world::ChunkManager& world,
+RayHit raycastVoxels(world::VoxelWorld& world,
                      const glm::vec3& origin,
                      const glm::vec3& dir,
                      f32 maxDist,

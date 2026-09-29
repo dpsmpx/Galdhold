@@ -11,7 +11,7 @@
 
 namespace render {
 
-void LightField::scan(world::ChunkManager& world, const glm::vec3& around,
+void LightField::scan(world::VoxelWorld& world, const glm::vec3& around,
                       f32 dt)
 {
     timer_ += dt;

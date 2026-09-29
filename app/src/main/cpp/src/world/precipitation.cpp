@@ -104,7 +104,7 @@ bool Precipitation::respawn(VoxelReader& vr, Drop& d, const glm::vec3& eye,
     return true;
 }
 
-void Precipitation::update(ChunkManager& world, const glm::vec3& eye,
+void Precipitation::update(VoxelWorld& world, const glm::vec3& eye,
                            f32 intensity, f32 snowMix, const glm::vec2& wind,
                            f32 dt)
 {

@@ -10,7 +10,7 @@
 
 namespace physics {
 
-void CharacterController::detectEnvironment(world::ChunkManager& world) {
+void CharacterController::detectEnvironment(world::VoxelWorld& world) {
     world::VoxelReader rd(world);
     auto blockAt = [&](const glm::vec3& p) -> u16 {
         return rd.at((i32)std::floor(p.x),
@@ -44,7 +44,7 @@ void CharacterController::detectEnvironment(world::ChunkManager& world) {
 // да — назначаем подъём; поднимает игрока обычное движение, кадр за
 // кадром.
 // ============================================================
-bool CharacterController::tryStepUp(world::ChunkManager& world,
+bool CharacterController::tryStepUp(world::VoxelWorld& world,
                                     const glm::vec3& moveDelta)
 {
     if (!enableStepUp) return false;
@@ -184,7 +184,7 @@ bool CharacterController::tryStepUp(world::ChunkManager& world,
 // (см. collision.cpp) -> вытолкнуло вверх -> snapDown поставил на
 // верх блока -> и снова.
 // ============================================================
-void CharacterController::snapDown(world::ChunkManager& world, f32 dt) {
+void CharacterController::snapDown(world::VoxelWorld& world, f32 dt) {
     if (!enableSnapDown) return;
     if (state_.onGround) return;
     if (state_.inWater || state_.inLava) return;
@@ -221,7 +221,7 @@ void CharacterController::snapDown(world::ChunkManager& world, f32 dt) {
     }
 }
 
-void CharacterController::update(world::ChunkManager& world,
+void CharacterController::update(world::VoxelWorld& world,
                                  const MoveInput& input, f32 dt)
 {
     if (dt <= 0.f) return;
@@ -472,7 +472,7 @@ void CharacterController::update(world::ChunkManager& world,
     settleFall(world, startedOnGround, yBeforeMove, vyBeforeMove);
 }
 
-bool CharacterController::ledgeAhead(world::ChunkManager& world) const {
+bool CharacterController::ledgeAhead(world::VoxelWorld& world) const {
     if (state_.wallDir == glm::vec2(0.f)) return false;
     auto& reg = world::blocks();
     world::VoxelReader rd(world);
@@ -498,7 +498,7 @@ bool CharacterController::ledgeAhead(world::ChunkManager& world) const {
     return false;
 }
 
-f32 CharacterController::liquidDepthCrossed(world::ChunkManager& world,
+f32 CharacterController::liquidDepthCrossed(world::VoxelWorld& world,
                                             f32 fromY, f32 toY) const
 {
     // Столб под серединой ступней: в жидкость входят ногами.
@@ -518,7 +518,7 @@ f32 CharacterController::liquidDepthCrossed(world::ChunkManager& world,
     return k;
 }
 
-bool CharacterController::supportUnder(world::ChunkManager& world,
+bool CharacterController::supportUnder(world::VoxelWorld& world,
                                        glm::ivec3& cell, u16& block) const
 {
     // Ступни стоят ровно на границе блоков: опора — на пять
@@ -560,7 +560,7 @@ bool CharacterController::supportUnder(world::ChunkManager& world,
 // посадке мягкая опора гасит своё, а проломленная уходит из-под ног,
 // и тело летит дальше с остатком.
 // ============================================================
-void CharacterController::settleFall(world::ChunkManager& world, bool startedOnGround,
+void CharacterController::settleFall(world::VoxelWorld& world, bool startedOnGround,
                                      f32 yBefore, f32 vyBefore)
 {
     state_.landingDrop = 0.f;
