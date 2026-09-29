@@ -1214,7 +1214,7 @@ export RELEASE_KEY_PASSWORD=...
 | [docs/direction/AAA_DIRECTION.md](docs/direction/AAA_DIRECTION.md), [docs/direction/AI_ITERATIONS.md](docs/direction/AI_ITERATIONS.md) | куда игре расти и что по этому списку уже сделано |
 | [docs/direction/CUBE_WORLD_COMPARISON.md](docs/direction/CUBE_WORLD_COMPARISON.md) | сравнение с Cube World: визуальный стиль и перемещение |
 | [docs/direction/COMPETITIVENESS_AUDIT.md](docs/direction/COMPETITIVENESS_AUDIT.md) | конкурентоспособность рядом с Minecraft, Valheim, Veloren и другими |
-| [docs/direction/ENGINE_SEPARATION.md](docs/direction/ENGINE_SEPARATION.md) | выделение движка из игры: VoxelEngine, VoxelRPG, EarthVoxel |
+| [docs/direction/ENGINE_SEPARATION.md](docs/direction/ENGINE_SEPARATION.md) | выделение движка из игры: движок и VoxelRPG как его первый потребитель |
 
 ### Планы — `ROADMAP/`
 
