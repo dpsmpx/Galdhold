@@ -1,18 +1,15 @@
 /**
  * @file audio_engine.h
- * @brief Звук: движок AAudio, процедурные эффекты, динамическая музыка.
+ * @brief Звук: микшер голосов поверх вывода платформы (platform::AudioOutput).
  */
 #pragma once
 #include "../core/types.h"
+#include "../platform/audio_output.h"
 #include "sound.h"
 #include "voice.h"
-#include "sound.h"
 #include <atomic>
 #include <glm/glm.hpp>
 #include <algorithm>
-
-struct AAudioStreamStruct;
-typedef struct AAudioStreamStruct AAudioStream;
 
 namespace audio {
 
@@ -97,7 +94,11 @@ public:
     /// будет пробовать ещё раз в секунду, как после отключения.
     bool resume();
 
-    bool isRunning() const { return stream_ != nullptr; }
+    bool isRunning() const { return out_ && out_->isOpen(); }
+
+    /// Вывод платформы. Задаётся до init(); без него звука нет, а
+    /// микшер и голоса работают (так их проверяют тесты).
+    void setOutput(platform::AudioOutput* out) { out_ = out; }
 
     void update(f32 dt, const AudioListener& listener);
 
@@ -126,7 +127,7 @@ public:
 
     void mixInto(f32* out, u32 frames);
 
-    /// Из обратного вызова ошибки AAudio (его поток). Поток, отключённый
+    /// Из обратного вызова вывода (его поток). Поток, отключённый
     /// системой (сняли наушники, отвалился Bluetooth), больше не играет,
     /// и закрывать его из этого обратного вызова нельзя — только
     /// пометить, а переоткрыть в update() на игровом потоке.
@@ -150,7 +151,7 @@ private:
     bool openStream();
     void closeStream();
 
-    AAudioStream* stream_ = nullptr;
+    platform::AudioOutput* out_ = nullptr;
     u32 sampleRate_ = 48000;
     u32 requestedRate_ = 48000;
     /// Между init() и shutdown(): звук нужен, даже если поток сейчас

@@ -101,6 +101,7 @@ add_library(native-lib SHARED
     src/platform/dir_assets.cpp
     src/platform/android/android_assets.cpp
     src/platform/android/android_window.cpp
+    src/platform/android/aaudio_output.cpp
     src/vk/vk_staging_pool.cpp
     src/vk/vk_texture.cpp
 

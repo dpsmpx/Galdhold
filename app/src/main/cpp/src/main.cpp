@@ -43,6 +43,7 @@
 #include "content/content.h"
 #include "platform/android/android_assets.h"
 #include "platform/android/android_window.h"
+#include "platform/android/aaudio_output.h"
 #include "world/enchant_altar.h"
 #include "world/gen_layers.h"
 #include "world/day_cycle.h"
@@ -327,6 +328,8 @@ struct Engine {
     ANativeActivity* activity = nullptr;
     /// Ассеты APK (шейдеры): через них рендер и интерфейс грузят SPIR-V.
     platform::AndroidAssets assets_;
+    /// Звуковой вывод AAudio: в него микширует audio::engine().
+    platform::AndroidAudioOutput  audioOut_;
     std::string internalDataPath;
     /// Общее хранилище: оттуда выгруженный мир видят другие
     /// программы. Система оставляет путь пустым, если хранилище на
@@ -923,6 +926,7 @@ struct Engine {
         altarSpawner   = std::make_unique<world::EnchantAltarSpawner>();
 
         // ---- Phase 14: audio init ----
+        audio::engine().setOutput(&audioOut_);
         if (audio::engine().init(48000)) {
             auto& s = cfg::settingsConst();
             audio::engine().setMasterVolume(s.masterVolume);
@@ -1107,6 +1111,9 @@ struct Engine {
 
         musicDirector.shutdown();
         audio::engine().shutdown();
+        // Вывод — член этого объекта, а движок звука живёт до конца
+        // процесса: ссылка на вывод не должна его пережить.
+        audio::engine().setOutput(nullptr);
 
         // Окна больше нет — рисовать нельзя, чем бы ни был фокус.
         initialized = false;
