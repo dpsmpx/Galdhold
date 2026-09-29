@@ -23,6 +23,7 @@
 #include "player/player.h"
 #include "world/chunk_manager.h"
 #include "world/block_types.h"
+#include "content/content.h"
 #include "items/item_def.h"
 #include "mobs/mob_def.h"
 #include "combat/weapon.h"
@@ -244,7 +245,7 @@ struct Opts {
 } // namespace
 
 int main(int argc, char** argv) {
-    world::registerBlockTypes();   // блоки игры — до первого мира
+    content::registerAll();   // содержимое игры — до первого мира
     Opts o;
     for (int i = 1; i < argc; ++i) {
         const std::string k = argv[i];

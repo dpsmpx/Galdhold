@@ -5,7 +5,7 @@
 #pragma once
 #include "../core/types.h"
 #include "block.h"
-#include "flora_types.h"
+#include "flora_kinds.h"
 #include <array>
 #include <atomic>
 #include <glm/glm.hpp>
@@ -132,7 +132,7 @@ struct Chunk {
     static constexpr i16 NO_SEA = -32768;
     i16 seaLevel = NO_SEA;
 
-    /// Растения и мелкие природные вещи чанка (world/flora.h). Пишет
+    /// Растения и мелкие модели чанка (world/flora_kinds.h). Пишет
     /// генерация под voxelMutex, как и воксели; после неё список не
     /// меняется — срубленное дерево или вскопанная трава отсеиваются
     /// при мешировании по вокселям. Порядок — по FloraClass.

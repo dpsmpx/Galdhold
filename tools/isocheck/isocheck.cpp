@@ -26,6 +26,7 @@
 #include "world/flora.h"
 #include "world/chunk_manager.h"
 #include "world/block_types.h"
+#include "content/content.h"
 #include "core/job_system.h"
 #include <cstdio>
 #include <cstdarg>
@@ -88,7 +89,7 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL dbgCb(
 }
 
 int main(int argc, char** argv) {
-    world::registerBlockTypes();   // блоки игры — до первого мира
+    content::registerAll();   // содержимое игры — до первого мира
     i32 size = 100;
     u32 viewIdx = 0;
     f32 px = 12.f;

@@ -25,9 +25,8 @@
  *   * `shaders/voxel.vert|frag`       — те же шейдеры и материалы;
  *   * `render::CameraUbo`             — тот же блок формы;
  *   * `vk::createVoxelRenderPass`     — тот же проход рендера;
- *   * `world::Chunk::flora`            — те же растения, отобранные
- *                                        `floraStillStands`, как при
- *                                        мешировании чанка;
+ *   * `world::WorldSource::models`     — те же растения и модели, что
+ *                                        отбирает меширование чанка;
  *   * `render::buildFloraMeshes`,
  *     `render::FloraBatch`,
  *     `render::floraPipelineDesc`     — те же модели, экземпляры и
@@ -80,7 +79,7 @@
 #include "../world/voxel_world.h"
 #include "camera.h"
 #include "flora_batch.h"
-#include "flora_models.h"
+#include "flora_catalog.h"
 #include "shadow_map.h"
 #include "mesh_builder.h"
 #include "iso_projection.h"
@@ -251,8 +250,10 @@ private:
     /// живут до destroy(). Большинство игроков снимков не делает, и
     /// держать ради них меши в видеопамяти с самого старта незачем.
     bool ensureFloraModels();
-    /// Растения чанка: отбор и габариты. Зовётся под замками вокселей.
-    void collectFlora(const world::Chunk& chunk, ChunkMeshGpu& m);
+    /// Растения чанка: отбор источником мира и габариты. Зовётся под
+    /// замками вокселей.
+    void collectFlora(const world::WorldSource& src, const world::Chunk& chunk,
+                      ChunkMeshGpu& m);
     /// Нарисовать растения чанков, попавших в тайл.
     void drawFlora(const math::Frustum& fr);
     bool natureOn() const { return req_.nature && floraReady_; }

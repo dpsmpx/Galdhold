@@ -4,6 +4,8 @@
  */
 #pragma once
 #include "voxel_world.h"
+#include "block_types.h"
+#include "flora_types.h"
 #include "terrain.h"
 #include "features.h"
 #include <functional>

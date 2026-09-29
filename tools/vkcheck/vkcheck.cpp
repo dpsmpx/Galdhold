@@ -42,6 +42,7 @@
 #include "world/debug_scene.h"
 #include "world/chunk.h"
 #include "world/block_types.h"
+#include "content/content.h"
 #include "world/terrain.h"
 #include "world/features.h"
 #include "present/scene.h"
@@ -143,7 +144,7 @@ u32 memType(VkPhysicalDevice p, u32 bits, VkMemoryPropertyFlags want) {
 } // namespace
 
 int main(int argc, char** argv) {
-    world::registerBlockTypes();   // блоки игры — до первого мира
+    content::registerAll();   // содержимое игры — до первого мира
     int   W = 900, H = 560;
     u64   seed = 12648430;
     float px = 33.6f, pz = -2.7f, height = 5.f, yaw = 1.2f, pitch = -0.10f;

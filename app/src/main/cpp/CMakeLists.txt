@@ -70,6 +70,7 @@ add_custom_target(voxel_build_sha ALL
 
 add_library(native-lib SHARED
     src/main.cpp
+    src/content/content.cpp
 
     # Ядро: планировщик задач, память, журнал падений
     src/core/clipboard.cpp
@@ -105,6 +106,7 @@ add_library(native-lib SHARED
     src/world/biome.cpp
     src/world/block.cpp
     src/world/block_types.cpp
+    src/world/flora_kinds.cpp
     src/world/chunk.cpp
     src/world/chunk_manager.cpp
     src/world/voxel_world.cpp
@@ -141,6 +143,7 @@ add_library(native-lib SHARED
     src/render/mesh_table.cpp
     src/render/flora_models.cpp
     src/render/flora_batch.cpp
+    src/render/flora_catalog.cpp
     src/render/flora_renderer.cpp
     src/render/lights.cpp
     src/render/mesh_builder.cpp

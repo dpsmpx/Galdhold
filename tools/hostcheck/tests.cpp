@@ -84,6 +84,7 @@
 #include "ecs/registry.h"
 #include "save/save_format.h"
 #include "world/block_types.h"
+#include "content/content.h"
 #include "world/chunk.h"
 #include "world/debug_scene.h"
 #include "world/chunk_manager.h"
@@ -15207,9 +15208,12 @@ void testIsoSnapshotIsTerrainOnlyAndTimeless() {
         check(both.find("voxelPipelineDesc") != std::string::npos,
               "и берёт то же описание конвейера");
 
-        // Растения — те же, что в игре, и тем же путём.
-        check(src.find("world::floraStillStands(f, voxel)") != std::string::npos,
-              "растения отбираются по вокселям тем же floraStillStands, что при мешировании");
+        // Растения — те же, что в игре, и тем же путём: их отбирает
+        // источник мира, как и при мешировании чанка.
+        const std::string vw = readSource("app/src/main/cpp/src/world/voxel_world.cpp");
+        check(src.find("src.models(chunk, placed)") != std::string::npos &&
+              vw.find("mgr->source_->models(*c, flora)") != std::string::npos,
+              "растения отбирает тот же источник мира (WorldSource::models), что и меширование");
         check(src.find("buildFloraMeshes()") != std::string::npos &&
               src.find("floraPipelineDesc(") != std::string::npos,
               "и рисуются теми же моделями и тем же описанием конвейера");
@@ -35286,7 +35290,7 @@ void testPresentationScreen() {
 }
 
 int main() {
-    world::registerBlockTypes();   // блоки игры — до первого мира
+    content::registerAll();   // содержимое игры — до первого мира
     std::printf("hostcheck: проверки логики\n");
     testNoise();
     testTerrain();

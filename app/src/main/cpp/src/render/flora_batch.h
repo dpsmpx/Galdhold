@@ -3,7 +3,7 @@
  * @brief Рендер: сборка кадра растений — экземпляры по мешам, без видеокарты.
  *
  * Растение в чанке — запись в десять байт (world::FloraInstance), а
- * модель у вида одна на весь мир (render/flora_models.h). Кадр
+ * модель у вида одна на весь мир (render/flora_catalog.h). Кадр
  * собирается так: по видимым чанкам записи превращаются в экземпляры
  * по 16 байт, экземпляры раскладываются по мешам (модель × ступень
  * детальности), и каждый меш рисуется одним вызовом на все свои
@@ -16,7 +16,7 @@
  */
 #pragma once
 #include "../core/types.h"
-#include "../world/flora_types.h"
+#include "../world/flora_kinds.h"
 #include "../config/graphics.h"
 #include <glm/glm.hpp>
 #include <vector>
@@ -110,7 +110,7 @@ public:
     /// Растения чанка с началом origin (мировые координаты угла).
     void addChunk(const glm::vec3& origin, const std::vector<world::FloraInstance>& list);
     /// Разложить по мешам. meshQuads — квадов в каждом меше (номер
-    /// floraModelIndex * FLORA_LODS + ступень): пустые меши
+    /// модели * FLORA_LODS + ступень): пустые меши
     /// пропускаются, сумма идёт в сводку. nullptr — не пропускать.
     void finish(const std::vector<u32>* meshQuads);
 

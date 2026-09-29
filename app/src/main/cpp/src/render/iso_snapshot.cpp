@@ -10,7 +10,6 @@
 #include "../core/math.h"
 #include "../vk/vk_context.h"
 #include "../world/block.h"
-#include "../world/flora.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -647,7 +646,7 @@ bool IsoSnapshot::buildOneMesh(world::VoxelWorld& world, usize index) {
         appendAreaWalls(*self, c, scratchQuads_);
         meshes_[index].origin = glm::vec3((f32)(c.x * world::CHUNK_SIZE), 0.f,
                                           (f32)(c.z * world::CHUNK_SIZE));
-        if (natureOn()) collectFlora(*self, meshes_[index]);
+        if (natureOn()) collectFlora(world.source(), *self, meshes_[index]);
         buildChunkVertices(*self, scratchQuads_, scratchVerts_, scratchIdx_,
                            meshes_[index].opaqueIndices,
                            &meshes_[index].blendCenter);
@@ -823,13 +822,15 @@ bool IsoSnapshot::ensureFloraModels() {
         return false;
     }
     floraReady_ = true;
-    LOGI("снимок: моделей растений %u, мешей %zu", floraModelCount(), meshes.size());
+    LOGI("снимок: моделей растений %u, мешей %zu",
+         world::floraKinds().modelCount(), meshes.size());
     return true;
 }
 
-// Растения чанка — те же, что увидит игра: отбор по вокселям тем же
-// floraStillStands, что и в задаче меширования чанка. Срубленное
-// дерево, вскопанная трава и цветок под водой отсеиваются здесь.
+// Растения чанка — те же, что увидит игра: их отбирает тот же
+// источник мира (WorldSource::models), что и в задаче меширования
+// чанка. Срубленное дерево, вскопанная трава и цветок под водой
+// отсеиваются там.
 //
 // Своё правило одно: растение целиком внутри области. Кадр кроится по
 // коробке области (iso::makeCamera), и крона, свешенная за кромку,
@@ -837,12 +838,10 @@ bool IsoSnapshot::ensureFloraModels() {
 // кромкой висело бы над срезом. Габарит — коробка модели на размер
 // экземпляра плюс наибольший наклон макушки на ветру (flora.vert:
 // направление 0.036, порыв до 1.25, растёт с квадратом высоты).
-void IsoSnapshot::collectFlora(const world::Chunk& chunk, ChunkMeshGpu& m) {
+void IsoSnapshot::collectFlora(const world::WorldSource& src, const world::Chunk& chunk,
+                               ChunkMeshGpu& m) {
     m.flora.clear();
-    auto voxel = [&](i32 x, i32 y, i32 z) -> u16 {
-        return (u32)y < (u32)world::CHUNK_SIZE_Y ? chunk.voxels[world::chunkIndex(x, y, z)]
-                                                 : world::AIR;
-    };
+    const world::FloraKinds& kinds = world::floraKinds();
     const f32 x0 = (f32)req_.area.x0, x1 = (f32)req_.area.x1();
     const f32 z0 = (f32)req_.area.z0, z1 = (f32)req_.area.z1();
     constexpr f32 LEAN = 0.036f * 1.25f;
@@ -850,16 +849,14 @@ void IsoSnapshot::collectFlora(const world::Chunk& chunk, ChunkMeshGpu& m) {
     // Факелы — тоже моделью (блок невидим для мешера), как в игре.
     static thread_local std::vector<world::FloraInstance> placed;
     placed.clear();
-    world::collectBlockModels(voxel, placed);
-    placed.insert(placed.end(), chunk.flora.begin(), chunk.flora.end());
+    src.models(chunk, placed);
     for (const world::FloraInstance& f : placed) {
-        if (!world::floraStillStands(f, voxel)) continue;
-        const u32 model = floraModelIndex(f);
+        const u32 model = kinds.modelIndex(f);
         if (model >= floraExtents_.size()) continue;
         // Растение не тянется: габарит модели и есть габарит на месте.
         const FloraExtent& e = floraExtents_[model];
         const f32 h = e.height;
-        const f32 r = e.radius + LEAN * floraSway(f.kind) * h * h;
+        const f32 r = e.radius + LEAN * kinds.get(f.kind).sway * h * h;
         const glm::vec3 b = FloraBatch::basePosition(m.origin, f);
         if (b.x - r < x0 || b.x + r > x1 || b.z - r < z0 || b.z + r > z1) continue;
         m.flora.push_back(f);
