@@ -94,6 +94,7 @@
 #include "core/clipboard.h"
 #include "platform/android/android_file_picker.h"
 #include "platform/android/android_input.h"
+#include "platform/headless/headless_runner.h"
 #include "config/settings.h"
 #include "render/camera.h"
 #include "render/lights.h"
@@ -35311,6 +35312,66 @@ void testPresentationScreen() {
     config::L().setLanguage(savedCfg.language);
 }
 
+// ------------------------------------------------------------
+// Платформа без окна: приложение крутится кадрами и выходит
+//
+// Режим для CI и автоматических прогонов (решения Р2, Р5): окна нет,
+// ассеты из каталога, звука нет. Раннер обязан дать кадры, пока
+// приложение их просит, остановиться по его выходу или по пределу и
+// ровно один раз позвать shutdown().
+// ------------------------------------------------------------
+namespace {
+struct CountingApp final : platform::App {
+    u32 frames = 0, shutdowns = 0, quitAfter = 0;
+    void onWindowInit() override {}
+    void onWindowTerm() override {}
+    void onWindowResized() override {}
+    void onFocus(bool) override {}
+    void onLowMemory() override {}
+    bool acceptsInput() const override { return false; }
+    void onTouch(const platform::TouchEvent&) override {}
+    void onPadAxes(const platform::PadAxes&) override {}
+    bool onKey(platform::Key, bool) override { return false; }
+    bool wantsFrames() const override { return true; }
+    void frame() override { ++frames; }
+    bool wantsQuit() const override { return quitAfter && frames >= quitAfter; }
+    void shutdown() override { ++shutdowns; }
+};
+} // namespace
+
+void testHeadlessPlatform() {
+    group("платформа без окна: кадры, выход, службы");
+
+    // Ассеты — из каталога исходников шейдеров: он есть в репозитории.
+    platform::HeadlessPlatform hp({ "no/such/dir", "app/src/main/cpp/shaders" }, "/tmp");
+    {
+        CountingApp a;
+        a.quitAfter = 5;
+        const u32 n = platform::runHeadless(hp, a, 100);
+        check(n == 5 && a.frames == 5, "приложение вышло само — кадров столько, сколько оно просило");
+        check(a.shutdowns == 1, "shutdown позван ровно один раз");
+    }
+    {
+        CountingApp a;
+        const u32 n = platform::runHeadless(hp, a, 7);
+        check(n == 7 && a.shutdowns == 1, "предел кадров останавливает цикл");
+    }
+    check(!jobs::gJobs.running(), "свой планировщик раннер за собой останавливает");
+
+    const platform::Host h = hp.host();
+    VkSurfaceKHR surf = VK_NULL_HANDLE;
+    check(h.window.width() == 0 && !h.window.createSurface(VK_NULL_HANDLE, &surf),
+          "окна нет — и поверхности не создать");
+    check(!h.audio.available(), "звукового вывода нет");
+    check(h.services.dataDir() == "/tmp" && !h.services.copyToClipboard("x"),
+          "каталог данных задан, буфера обмена нет");
+    std::vector<u8> text;
+    check(h.assets.read("voxel.vert", text) && !text.empty(),
+          "ассеты читаются из каталогов по порядку");
+    check(!h.assets.read("нет_такого.spv", text) && text.empty(),
+          "а чего нет — того нет");
+}
+
 int main() {
     content::registerAll();   // содержимое игры — до первого мира
     std::printf("hostcheck: проверки логики\n");
@@ -35550,6 +35611,7 @@ int main() {
     testGenLayers();
     testCreatureShadows();
     testWindowLifecycle();
+    testHeadlessPlatform();
     testPresentationScript();
     testPresentationScene();
     testPresentationEdits();

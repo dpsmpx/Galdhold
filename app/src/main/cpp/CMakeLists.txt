@@ -99,6 +99,7 @@ add_library(native-lib SHARED
     src/vk/vk_shader.cpp
     src/platform/dir_assets.cpp
     src/platform/services.cpp
+    src/platform/headless/headless_runner.cpp
     src/platform/android/android_assets.cpp
     src/platform/android/android_window.cpp
     src/platform/android/aaudio_output.cpp
