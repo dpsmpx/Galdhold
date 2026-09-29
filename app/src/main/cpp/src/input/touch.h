@@ -4,6 +4,7 @@
  */
 #pragma once
 #include "../core/types.h"
+#include "../platform/input.h"
 #include <glm/glm.hpp>
 #include <array>
 #include <functional>
@@ -146,11 +147,10 @@ public:
     i32  viewportWidth()  const { return screenW_; }
     i32  viewportHeight() const { return screenH_; }
 
-    /// Разбирает один MotionEvent. action — сырое значение
-    /// AMotionEvent_getAction, pointerIdx — индекс в событии.
+    /// Одно касание в пикселях окна. События системы переводит в
+    /// такие платформа (у Android — platform::androidTouch).
     /// Возвращает true, если событие обработано.
-    bool onTouch(i32 action, i32 pointerIdx, i32 pointerId,
-                 f32 x, f32 y, f32 timeSec);
+    bool onTouch(const platform::TouchEvent& e);
 
     void setCameraSensitivity(f32 s) { cameraSensitivity_ = s; }
     void invertX(bool v)             { invertX_ = v; }

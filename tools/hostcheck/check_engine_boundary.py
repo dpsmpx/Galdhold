@@ -63,7 +63,6 @@ MIXED = [
     "config/localization.*",    # механизм перевода + ключи интерфейса игры
     "config/settings.*",        # графика и отладка + настройки игры
     "save/save_manager.*",      # слоты и файл + состав сохранения игры
-    "main.cpp",                 # цикл кадра + склейка игры + Android
 ]
 
 INCLUDE = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.M)

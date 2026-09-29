@@ -105,6 +105,8 @@ add_library(native-lib SHARED
     src/platform/android/android_services.cpp
     src/platform/android/android_clipboard.cpp
     src/platform/android/android_file_picker.cpp
+    src/platform/android/android_input.cpp
+    src/platform/android/android_runner.cpp
     src/vk/vk_staging_pool.cpp
     src/vk/vk_texture.cpp
 

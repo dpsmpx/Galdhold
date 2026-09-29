@@ -93,6 +93,7 @@
 #include "render/chunk_renderer.h"
 #include "core/clipboard.h"
 #include "platform/android/android_file_picker.h"
+#include "platform/android/android_input.h"
 #include "config/settings.h"
 #include "render/camera.h"
 #include "render/lights.h"
@@ -194,6 +195,15 @@ void check(bool cond, const char* what) {
         ++g_failed;
         std::printf("    FAIL %s  [%s]\n", what, g_group);
     }
+}
+
+/// Касание сырым MotionEvent Android — тем же переводом, что у
+/// платформы (platform::androidTouch), и в движковый TouchInput.
+bool touchRaw(input::TouchInput& t, i32 action, i32 idx, i32 id,
+              f32 x, f32 y, f32 at) {
+    platform::TouchEvent e;
+    if (!platform::androidTouch(action, idx, id, x, y, at, e)) return false;
+    return t.onTouch(e);
 }
 
 // ------------------------------------------------------------
@@ -4452,7 +4462,7 @@ void testResumeLeavesNoGhosts() {
 
         // Палец на кнопке прыжка: центр кнопки в пикселях.
         const glm::vec2 c = t.buttonCenterPx(jump);
-        t.onTouch(AMOTION_EVENT_ACTION_DOWN, 0, 7, c.x, c.y, 0.f);
+        touchRaw(t, AMOTION_EVENT_ACTION_DOWN, 0, 7, c.x, c.y, 0.f);
         check(t.isButtonHeld(jump), "кнопка прыжка зажата");
 
         t.clearButtons();
@@ -4462,8 +4472,8 @@ void testResumeLeavesNoGhosts() {
         const u32 again = t.addButton(glm::vec2(0.8f, -0.6f), 60.f);
         check(t.buttonCount() == 1, "новая раскладка — единственная");
         check(!t.isButtonHeld(again), "новая кнопка не наследует чужое нажатие");
-        t.onTouch(AMOTION_EVENT_ACTION_UP, 0, 7, c.x, c.y, 0.1f);
-        t.onTouch(AMOTION_EVENT_ACTION_DOWN, 0, 8, c.x, c.y, 0.2f);
+        touchRaw(t, AMOTION_EVENT_ACTION_UP, 0, 7, c.x, c.y, 0.1f);
+        touchRaw(t, AMOTION_EVENT_ACTION_DOWN, 0, 8, c.x, c.y, 0.2f);
         check(t.isButtonHeld(again), "и ловит касание сама");
     }
 
@@ -14031,15 +14041,15 @@ void testHotbarInGame() {
     auto down = [&](i32 id, i32 idx, f32 x, f32 y, f32 at) {
         const i32 act = idx == 0 ? AMOTION_EVENT_ACTION_DOWN
             : (AMOTION_EVENT_ACTION_POINTER_DOWN | (idx << AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT));
-        t.onTouch(act, idx, id, x, y, at);
+        touchRaw(t, act, idx, id, x, y, at);
     };
     auto up = [&](i32 id, i32 idx, f32 x, f32 y, f32 at) {
         const i32 act = idx == 0 ? AMOTION_EVENT_ACTION_UP
             : (AMOTION_EVENT_ACTION_POINTER_UP | (idx << AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT));
-        t.onTouch(act, idx, id, x, y, at);
+        touchRaw(t, act, idx, id, x, y, at);
     };
     auto move = [&](i32 id, f32 x, f32 y, f32 at) {
-        t.onTouch(AMOTION_EVENT_ACTION_MOVE, 0, id, x, y, at);
+        touchRaw(t, AMOTION_EVENT_ACTION_MOVE, 0, id, x, y, at);
     };
 
     // ---- 1. Касание ячейки — это ячейка, а не джойстик ----
@@ -14156,13 +14166,13 @@ void testSprintByDoubleTap() {
     constexpr f32 JX = 400.f, JY = 800.f;
 
     auto down = [](input::TouchInput& t, f32 x, f32 y, f32 at) {
-        t.onTouch(AMOTION_EVENT_ACTION_DOWN, 0, 1, x, y, at);
+        touchRaw(t, AMOTION_EVENT_ACTION_DOWN, 0, 1, x, y, at);
     };
     auto up = [](input::TouchInput& t, f32 x, f32 y, f32 at) {
-        t.onTouch(AMOTION_EVENT_ACTION_UP, 0, 1, x, y, at);
+        touchRaw(t, AMOTION_EVENT_ACTION_UP, 0, 1, x, y, at);
     };
     auto move = [](input::TouchInput& t, f32 x, f32 y, f32 at) {
-        t.onTouch(AMOTION_EVENT_ACTION_MOVE, 0, 1, x, y, at);
+        touchRaw(t, AMOTION_EVENT_ACTION_MOVE, 0, 1, x, y, at);
     };
 
     // ---- 1. Одиночное нажатие бег не включает ----
@@ -14262,15 +14272,15 @@ void testJoystickZoneAndPinch() {
     auto down = [](input::TouchInput& t, i32 id, i32 idx, f32 x, f32 y, f32 at) {
         const i32 act = idx == 0 ? AMOTION_EVENT_ACTION_DOWN
             : (AMOTION_EVENT_ACTION_POINTER_DOWN | (idx << AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT));
-        t.onTouch(act, idx, id, x, y, at);
+        touchRaw(t, act, idx, id, x, y, at);
     };
     auto up = [](input::TouchInput& t, i32 id, i32 idx, f32 x, f32 y, f32 at) {
         const i32 act = idx == 0 ? AMOTION_EVENT_ACTION_UP
             : (AMOTION_EVENT_ACTION_POINTER_UP | (idx << AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT));
-        t.onTouch(act, idx, id, x, y, at);
+        touchRaw(t, act, idx, id, x, y, at);
     };
     auto move = [](input::TouchInput& t, i32 id, f32 x, f32 y, f32 at) {
-        t.onTouch(AMOTION_EVENT_ACTION_MOVE, 0, id, x, y, at);
+        touchRaw(t, AMOTION_EVENT_ACTION_MOVE, 0, id, x, y, at);
     };
 
     // ---- 1. Зона меньше половины экрана и лежит в нижнем углу ----
@@ -22431,7 +22441,8 @@ void testWorldKeepsItsSlot() {
     check(!m.empty(), "main.cpp прочитан");
     const usize bad = m.find("doSave(save::SaveManager::AUTOSAVE_PROFILE");
     check(bad == std::string::npos, "ни одно сохранение не пишет мимо слота мира в автосохранение");
-    for (const char* at : { "void exitToMenu()", "void leaveWindow()", "case APP_CMD_LOST_FOCUS:",
+    for (const char* at : { "void exitToMenu()", "void leaveWindow()",
+                            "void onFocus(bool gained) override {",
                             "autosaveTimer = 0.f;" }) {
         const usize from = m.find(at);
         char msg[160];
@@ -30409,7 +30420,7 @@ void testHudWasFinallyLookedAt() {
             for (const glm::vec3& cc : circles)
                 if (glm::length(glm::vec2(cc.x, cc.y) - glm::vec2(freeX, freeY)) <= cc.z) ++onButton;
             check(onButton == 0, "точка касания для палки не на кнопке");
-            t.onTouch(AMOTION_EVENT_ACTION_DOWN, 0, 1, freeX, freeY, 0.f);
+            touchRaw(t, AMOTION_EVENT_ACTION_DOWN, 0, 1, freeX, freeY, 0.f);
             std::snprintf(m, sizeof(m),
                           "%s: джойстик заводится напротив кнопок (x=%.0f)",
                           lefty ? "левша" : "правша", (double)freeX);
@@ -32747,7 +32758,7 @@ void testWindowLifecycle() {
         return m.substr(at, end == std::string::npos ? 4000 : end - at);
     };
 
-    const std::string term = body("void onWindowTerm() {");
+    const std::string term = body("void onWindowTerm() override {");
     check(!term.empty() && term.find("vk.releaseSurface()") != std::string::npos &&
           term.find("audio::engine().suspend()") != std::string::npos &&
           term.find("suspended_ = true") != std::string::npos &&
@@ -32760,13 +32771,13 @@ void testWindowLifecycle() {
           term.find("audio::engine().shutdown()") == std::string::npos,
           "и ничего не разбирает: ни устройства, ни мира, ни сущностей, ни звука");
 
-    const std::string init = body("void onWindowInit(android_app* app) {");
-    const usize res = init.find("resumeWindow(app)");
+    const std::string init = body("void onWindowInit() override {");
+    const usize res = init.find("resumeWindow()");
     const usize full = init.find("crash::step(");
     check(res != std::string::npos && full != std::string::npos && res < full,
           "вернувшееся окно сперва пробует прежнее устройство, и только потом полную сборку");
 
-    const std::string resume = body("bool resumeWindow(android_app* app) {");
+    const std::string resume = body("bool resumeWindow() {");
     check(resume.find("vk.recreateSurface(w)") != std::string::npos &&
           resume.find("audio::engine().resume()") != std::string::npos &&
           resume.find("ui->setScreenSize(") != std::string::npos &&
@@ -32779,11 +32790,20 @@ void testWindowLifecycle() {
           all.find("world.reset()") != std::string::npos &&
           all.find("audio::engine().shutdown()") != std::string::npos,
           "полная разборка — только при выходе");
+    // Выход из меню и закрытие активности идут через App::shutdown:
+    // полная разборка и мир, а не сворачивание.
+    const std::string quit = body("void shutdown() override {");
+    check(quit.find("shutdownAll();") != std::string::npos &&
+          quit.find("releaseWorld();") != std::string::npos &&
+          quit.find("onWindowTerm") == std::string::npos,
+          "выход приложения разбирает всё, а не сворачивается");
+    const std::string run =
+        readSource("app/src/main/cpp/src/platform/android/android_runner.cpp");
     usize quits = 0;
-    for (usize at = m.find("eng.shutdownAll();"); at != std::string::npos;
-         at = m.find("eng.shutdownAll();", at + 1)) ++quits;
-    check(quits == 2 && m.find("eng.onWindowTerm();") == std::string::npos,
-          "выход из меню и закрытие приложения разбирают всё, а не сворачиваются");
+    for (usize at = run.find("a.shutdown();"); at != std::string::npos;
+         at = run.find("a.shutdown();", at + 1)) ++quits;
+    check(quits == 2,
+          "платформа зовёт его и на выход из меню, и на закрытие активности");
 
     // Контекст: поверхность уходит одна, устройство остаётся.
     const std::string ctx = readSource("app/src/main/cpp/src/vk/vk_context.cpp");
@@ -33927,9 +33947,9 @@ void testButtonLayoutEditor() {
     glm::vec2 got{0.f};
     touch.setLayoutCallback([&](u32, glm::vec2 off) { got = off; });
     const glm::vec2 c = touch.buttonCenterPx(ids[0]);
-    touch.onTouch(AMOTION_EVENT_ACTION_DOWN, 0, 3, c.x, c.y, 0.f);
-    touch.onTouch(AMOTION_EVENT_ACTION_MOVE, 0, 3, (f32)W + 400.f, -300.f, 0.1f);
-    touch.onTouch(AMOTION_EVENT_ACTION_UP, 0, 3, (f32)W + 400.f, -300.f, 0.2f);
+    touchRaw(touch, AMOTION_EVENT_ACTION_DOWN, 0, 3, c.x, c.y, 0.f);
+    touchRaw(touch, AMOTION_EVENT_ACTION_MOVE, 0, 3, (f32)W + 400.f, -300.f, 0.1f);
+    touchRaw(touch, AMOTION_EVENT_ACTION_UP, 0, 3, (f32)W + 400.f, -300.f, 0.2f);
     const glm::vec2 c2 = touch.buttonCenterPx(ids[0]);
     const f32 r2 = touch.buttonRadiusPx(ids[0]);
     check(c2.x + r2 <= (f32)W + 0.5f && c2.y - r2 >= -0.5f,
