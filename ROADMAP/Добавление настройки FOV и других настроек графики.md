@@ -1,3 +1,7 @@
+> **Выполнено.** Раздел «Графика» с пресетами Auto/Low/Medium/High/своё,
+> тенями солнца, FXAA и MSAA — `docs/GRAPHICS_SETTINGS.md`. Замеры на
+> устройствах — в `TODO.md`. Ниже — исходная постановка задачи.
+
 ## Задача: добавить полноценные настройки графики
 
 Переработай систему настроек так, чтобы игрок мог управлять как производительностью, так и ключевыми визуальными особенностями VoxelRPG. Сначала изучи существующие `config/settings.*`, `render/camera.*`, `RenderSystem`, `ChunkRenderer`, `FloraRenderer`, water/sky/particle/entity renderers и Vulkan context. Не создавай дублирующие параметры и не ломай существующую совместимость `settings.cfg`.

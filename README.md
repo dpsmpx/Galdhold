@@ -1210,7 +1210,7 @@ export RELEASE_KEY_PASSWORD=...
 
 | Файл | О чём |
 |------|-------|
-| [docs/direction/TECHNICAL_TASK.md](docs/direction/TECHNICAL_TASK.md) | исходное техзадание |
+| [docs/direction/TECHNICAL_TASK.md](docs/direction/TECHNICAL_TASK.md) | исходное техзадание — архив: проект его перерос, опорой оно не служит |
 | [docs/direction/AAA_DIRECTION.md](docs/direction/AAA_DIRECTION.md), [docs/direction/AI_ITERATIONS.md](docs/direction/AI_ITERATIONS.md) | куда игре расти и что по этому списку уже сделано |
 | [docs/direction/CUBE_WORLD_COMPARISON.md](docs/direction/CUBE_WORLD_COMPARISON.md) | сравнение с Cube World: визуальный стиль и перемещение |
 | [docs/direction/COMPETITIVENESS_AUDIT.md](docs/direction/COMPETITIVENESS_AUDIT.md) | конкурентоспособность рядом с Minecraft, Valheim, Veloren и другими |
