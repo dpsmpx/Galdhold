@@ -16,13 +16,15 @@
  */
 #include "ui/ui_system.h"
 #include "ui/ui_atlas.h"
+#include "ui/game_atlas.h"
 #include "ui/control_icons.h"
 #include "input/touch.h"
 #include "input/touch_layout.h"
 #include "render/iso_png.h"
 #include "player/player.h"
 #include "world/chunk_manager.h"
-#include "world/block.h"
+#include "world/block_types.h"
+#include "content/content.h"
 #include "items/item_def.h"
 #include "mobs/mob_def.h"
 #include "combat/weapon.h"
@@ -244,6 +246,7 @@ struct Opts {
 } // namespace
 
 int main(int argc, char** argv) {
+    content::registerAll();   // содержимое игры — до первого мира
     Opts o;
     for (int i = 1; i < argc; ++i) {
         const std::string k = argv[i];

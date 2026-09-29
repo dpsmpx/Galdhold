@@ -3,7 +3,6 @@
  * @brief Мир: чанки, процедурная генерация, биомы, структуры, цикл суток.
  */
 #include "chunk.h"
-#include "terrain.h"
 #include "../core/memory.h"
 #include "../core/log.h"
 #include <cstring>
@@ -232,7 +231,7 @@ bool sampleWaterNear(const Chunk& c, const ChunkNeighbors& nb,
     for (i32 dy = -1; dy <= 1; ++dy) {
         const i32 yy = y + dy;
         if (yy < 0 || yy >= CHUNK_SIZE_Y) continue;
-        if (sampleVoxel(c, nb, x, yy, z) == WATER) return true;
+        if (blocks().get(sampleVoxel(c, nb, x, yy, z)).liquid == Liquid::Water) return true;
     }
     return false;
 }
@@ -251,8 +250,8 @@ u8 estimateWaterFlow(const Chunk& c, const ChunkNeighbors& nb,
     if (!sampleSurfaceY(c, nb, x, z, bed)) return 0;
 
     const i32 depth = waterTopY - bed;
-    if (waterTopY <= TerrainGenerator::SEA_LEVEL + 1 &&
-        bed <= TerrainGenerator::SEA_LEVEL - 2 && depth >= 4)
+    const i32 sea = c.seaLevel;
+    if (sea != Chunk::NO_SEA && waterTopY <= sea + 1 && bed <= sea - 2 && depth >= 4)
         return 0;
 
     i32 east = 0, west = 0, north = 0, south = 0;
@@ -417,7 +416,7 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
                     // Раньше третье считалось первым, и по краю
                     // незагруженного чанка вырастала наружная стена во
                     // всю толщу земли. Когда сосед подгрузится,
-                    // ChunkManager перестроит этот чанк, и настоящая
+                    // VoxelWorld перестроит этот чанк, и настоящая
                     // граница появится сама.
                     if (neighbor == UNKNOWN) continue;
 
@@ -430,12 +429,12 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
                         // пропускает свет.
                         if (neighbor == AIR) shouldEmit = true;
                         else if (nd.isTransparent && neighbor != cur) shouldEmit = true;
-                    } else if (cd.isTransparent && !cd.isLiquid) {
+                    } else if (cd.isTransparent && !cd.isLiquid()) {
                         // Листва и стекло: не склеиваем одинаковые блоки.
                         if (neighbor == AIR ||
-                            (nd.isTransparent && !nd.isLiquid && neighbor != cur))
+                            (nd.isTransparent && !nd.isLiquid() && neighbor != cur))
                             shouldEmit = true;
-                    } else if (cd.isLiquid) {
+                    } else if (cd.isLiquid()) {
                         // Вода: верхняя грань и берега.
                         if (face == 2 && neighbor == AIR) shouldEmit = true;
                         else if (face != 2 && face != 3 && neighbor == AIR) shouldEmit = true;
@@ -446,7 +445,7 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
                         mask[k]    = cur;
                         aoMask[k]  = faceAo(vol, reg, n, ax);
                         skyMask[k] = faceSky(skyMap, n, ax);
-                        if (cur == WATER && face == 2) {
+                        if (cd.liquid == Liquid::Water && face == 2) {
                             const i32 sx = c[0];
                             const i32 sz = c[2];
                             // Запечённое генерацией течение — пока
@@ -517,7 +516,7 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
                     q.sky[2] = (u8)((sky >>  6) & 7);
                     q.sky[3] = (u8)((sky >>  9) & 7);
 
-                    q.waterFlow = (b == WATER && face == 2) ? flow : 0;
+                    q.waterFlow = (reg.get(b).liquid == Liquid::Water && face == 2) ? flow : 0;
 
                     outQuads.push_back(q);
 

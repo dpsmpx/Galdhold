@@ -15,7 +15,7 @@
 #include "../combat/projectile.h"
 #include "precip_instances.h"
 #include "../world/particles.h"
-#include <android/asset_manager.h>
+#include "../platform/assets.h"
 #include <glm/glm.hpp>
 #include <vector>
 
@@ -59,7 +59,7 @@ constexpr f32 PARTICLE_NEAR_FULL = 0.90f;
 ///
 /// `eye` — где стоит камера этого кадра.
 void particleInstances(const world::Particles& p, const glm::vec3& eye,
-                       std::vector<MobInstance>& out,
+                       std::vector<BoxInstance>& out,
                        const ParticleBudget& budget = ParticleBudget{});
 
 /// Номера мешей летящего: стрела, болт, дальше — модели предметов по
@@ -87,7 +87,7 @@ void projectilePose(const combat::Projectile& p, const glm::vec3& at, u32 mesh,
 
 class ProjectileRenderer {
 public:
-    bool init(vk::Context& ctx, AAssetManager* mgr, VkDescriptorSetLayout descLayout);
+    bool init(vk::Context& ctx, const platform::Assets* mgr, VkDescriptorSetLayout descLayout);
     void destroy();
 
     void rebuild(ecs::Registry& reg);
@@ -100,7 +100,7 @@ public:
     /// список инстансов.
     ///
     /// Зовётся ДО rebuild(): тот собирает кадр целиком.
-    void setPrecip(const MobInstance* data, u32 count);
+    void setPrecip(const BoxInstance* data, u32 count);
 
     /// Осколки: тот же поток кубов, что и осадки.
     ///
@@ -109,7 +109,7 @@ public:
     /// прохода, ни правки меширования.
     ///
     /// Зовётся ДО rebuild().
-    void setParticles(const MobInstance* data, u32 count);
+    void setParticles(const BoxInstance* data, u32 count);
 
     u32 precipCount() const { return precipCount_; }
     u32 particleCount() const { return particleCount_; }
@@ -154,9 +154,9 @@ private:
     vk::Buffer           ibo_;
     InstanceRing         instances_;
 
-    std::vector<MobInstance> cpu_;
-    std::vector<MobInstance> precip_;
-    std::vector<MobInstance> particles_;
+    std::vector<BoxInstance> cpu_;
+    std::vector<BoxInstance> precip_;
+    std::vector<BoxInstance> particles_;
     u32 instanceCount_ = 0;
     u32 precipCount_ = 0;
     u32 particleCount_ = 0;

@@ -18,16 +18,15 @@
  * Поэтому снимок владеет своей целью. Но НИЧЕМ, кроме цели: всё
  * содержательное берётся готовым и ровно то же, что в игре —
  *
- *   * `world::ChunkManager::getChunk` — настоящая генерация мира;
+ *   * `world::VoxelWorld::getChunk` — настоящая генерация мира;
  *   * `world::buildGreedyMesh`        — тот же жадный мешер;
  *   * `render::buildChunkVertices`    — та же упаковка вершины;
  *   * `render::voxelPipelineDesc`     — то же описание конвейера;
  *   * `shaders/voxel.vert|frag`       — те же шейдеры и материалы;
  *   * `render::CameraUbo`             — тот же блок формы;
  *   * `vk::createVoxelRenderPass`     — тот же проход рендера;
- *   * `world::Chunk::flora`            — те же растения, отобранные
- *                                        `floraStillStands`, как при
- *                                        мешировании чанка;
+ *   * `world::WorldSource::models`     — те же растения и модели, что
+ *                                        отбирает меширование чанка;
  *   * `render::buildFloraMeshes`,
  *     `render::FloraBatch`,
  *     `render::floraPipelineDesc`     — те же модели, экземпляры и
@@ -77,10 +76,10 @@
 #include "../vk/vk_descriptors.h"
 #include "../vk/vk_pipeline.h"
 #include "../vk/vk_shader.h"
-#include "../world/chunk_manager.h"
+#include "../world/voxel_world.h"
 #include "camera.h"
 #include "flora_batch.h"
-#include "flora_models.h"
+#include "flora_catalog.h"
 #include "shadow_map.h"
 #include "mesh_builder.h"
 #include "iso_projection.h"
@@ -90,7 +89,7 @@
 #include <vector>
 #include <vulkan/vulkan.h>
 
-struct AAssetManager;
+namespace platform { class Assets; }
 
 namespace render {
 
@@ -149,7 +148,7 @@ public:
     static constexpr i32 SKIRT_BELOW = 8;
 
     bool init(VkDevice dev, VkPhysicalDevice phys, VkQueue queue,
-              u32 queueFamily, VkFormat depthFormat, AAssetManager* assets);
+              u32 queueFamily, VkFormat depthFormat, const platform::Assets* assets);
     void destroy();
 
     /// Начать снимок. Прежний результат сбрасывается.
@@ -160,7 +159,7 @@ public:
     /// Один шаг. Зовётся из игрового цикла раз в кадр: подготовка
     /// территории и рендер тайлов не должны съедать кадр целиком.
     /// @return true, если что-то сделано (есть смысл звать ещё).
-    bool step(world::ChunkManager& world);
+    bool step(world::VoxelWorld& world);
 
     /// Начать и довести снимок до конца прямо сейчас, не возвращаясь
     /// в цикл кадров.
@@ -173,7 +172,7 @@ public:
     ///
     /// @return true — картинка готова (pixels()); false — не вышло
     ///         или не уложились в `maxSeconds`, заказ снят.
-    bool runNow(const IsoRequest& req, world::ChunkManager& world,
+    bool runNow(const IsoRequest& req, world::VoxelWorld& world,
                 f32 maxSeconds);
 
     /// Перерисовать УЖЕ подготовленную территорию под другой вид или
@@ -242,7 +241,7 @@ private:
 
     bool ensureTarget(u32 w, u32 h);
     void destroyTarget();
-    bool buildOneMesh(world::ChunkManager& world, usize index);
+    bool buildOneMesh(world::VoxelWorld& world, usize index);
     /// Поперечный разрез по кромке области — из настоящих блоков.
     void appendAreaWalls(const world::Chunk& chunk, world::ChunkCoord coord,
                          std::vector<world::Quad>& quads) const;
@@ -251,13 +250,15 @@ private:
     /// живут до destroy(). Большинство игроков снимков не делает, и
     /// держать ради них меши в видеопамяти с самого старта незачем.
     bool ensureFloraModels();
-    /// Растения чанка: отбор и габариты. Зовётся под замками вокселей.
-    void collectFlora(const world::Chunk& chunk, ChunkMeshGpu& m);
+    /// Растения чанка: отбор источником мира и габариты. Зовётся под
+    /// замками вокселей.
+    void collectFlora(const world::WorldSource& src, const world::Chunk& chunk,
+                      ChunkMeshGpu& m);
     /// Нарисовать растения чанков, попавших в тайл.
     void drawFlora(const math::Frustum& fr);
     bool natureOn() const { return req_.nature && floraReady_; }
     void computeTiles();
-    void scanHeights(world::ChunkManager& world);
+    void scanHeights(world::VoxelWorld& world);
     void releaseMeshes();
 
     VkDevice         dev_   = VK_NULL_HANDLE;

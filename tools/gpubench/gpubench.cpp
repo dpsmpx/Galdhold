@@ -29,6 +29,8 @@
 // --sky-only меряет одно небо — для сравнения «до/после».
 // ============================================================
 #include "core/types.h"
+#include "world/block_types.h"
+#include "content/content.h"
 #include <vulkan/vulkan.h>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -122,6 +124,7 @@ u32 findMem(VkPhysicalDevice phys, u32 bits, VkMemoryPropertyFlags want) {
 } // namespace
 
 int main(int argc, char** argv) {
+    content::registerAll();   // содержимое игры — до первого мира
     u32 W = 2306, H = 1080;      // разрешение телефона из журнала
     int iters = 8;               // проходов на замер
     float cloud = 0.f, rain = 0.f, sunY = 0.6f;

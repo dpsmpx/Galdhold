@@ -90,7 +90,7 @@ bool Precipitation::respawn(VoxelReader& vr, Drop& d, const glm::vec3& eye,
     i32 first = bottom - 1;
     for (i32 by = scanTop; by >= bottom; --by) {
         const BlockDef& b = blocks().get(vr.at(bx, by, bz));
-        if (b.isSolid || b.isLiquid) { first = by; break; }
+        if (b.isSolid || b.isLiquid()) { first = by; break; }
     }
 
     if (first >= top) { d.alive = false; return false; }
@@ -104,7 +104,7 @@ bool Precipitation::respawn(VoxelReader& vr, Drop& d, const glm::vec3& eye,
     return true;
 }
 
-void Precipitation::update(ChunkManager& world, const glm::vec3& eye,
+void Precipitation::update(VoxelWorld& world, const glm::vec3& eye,
                            f32 intensity, f32 snowMix, const glm::vec2& wind,
                            f32 dt)
 {

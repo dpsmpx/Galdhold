@@ -3,14 +3,14 @@
  * @brief Рендер: геометрия и цвета рамки блока под прицелом.
  */
 #include "outline_mesh.h"
-#include "mob_renderer.h"
+#include "box_instance.h"
 #include <vector>
 
 namespace render {
 
 namespace {
 
-/// Коробка из единичного куба (MOB_CUBE_V, ±0.5 по осям): по каждой
+/// Коробка из единичного куба (UNIT_CUBE_V, ±0.5 по осям): по каждой
 /// оси вершина получает угол `cornerOf(axis, v)` и сдвиг
 /// `offsetOf(axis, v)`. Оба растут вместе с координатой вершины,
 /// поэтому обход граней куба — наружу, против часовой стрелки —
@@ -20,7 +20,7 @@ void emitBox(std::vector<OutlineVertex>& out, const glm::vec4& layer,
              Corner cornerOf, Offset offsetOf)
 {
     for (u32 i = 0; i < 36; ++i) {
-        const glm::vec3 v = MOB_CUBE_V[MOB_CUBE_I[i]].pos;
+        const glm::vec3 v = UNIT_CUBE_V[UNIT_CUBE_I[i]].pos;
         OutlineVertex o;
         for (int a = 0; a < 3; ++a) {
             o.corner[a] = cornerOf(a, v[a]);

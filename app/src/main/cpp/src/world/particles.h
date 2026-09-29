@@ -4,7 +4,7 @@
  */
 #pragma once
 #include "../core/types.h"
-#include "chunk_manager.h"
+#include "voxel_world.h"
 #include <glm/glm.hpp>
 #include <vector>
 
@@ -115,7 +115,7 @@ public:
     /// где мира нет, — из расчёта урона, например.
     void emit(const Burst& b);
 
-    void update(ChunkManager& world, const glm::vec3& eye, f32 dt);
+    void update(VoxelWorld& world, const glm::vec3& eye, f32 dt);
 
     const std::vector<Particle>& items() const { return pool_; }
 

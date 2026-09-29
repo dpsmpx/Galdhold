@@ -4,7 +4,7 @@
  */
 #include "gen_layers.h"
 #include "biome.h"
-#include "block.h"
+#include "block_types.h"
 #include "flora.h"
 #include "landform.h"
 #include <algorithm>

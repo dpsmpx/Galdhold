@@ -13,7 +13,7 @@ namespace {
 constexpr f32 EPS = 1e-4f;
 }
 
-bool overlapsSolid(world::ChunkManager& world,
+bool overlapsSolid(world::VoxelWorld& world,
                    const glm::vec3& bmin,
                    const glm::vec3& bmax)
 {
@@ -37,7 +37,7 @@ bool overlapsSolid(world::ChunkManager& world,
 }
 
 // Движение по одной оси. Возвращает true, если упёрлись.
-static bool moveAxis(world::ChunkManager& world,
+static bool moveAxis(world::VoxelWorld& world,
                      glm::vec3& pos,
                      f32& delta,
                      const PlayerBox& box,
@@ -159,7 +159,7 @@ static bool moveAxis(world::ChunkManager& world,
     return true;
 }
 
-CollisionFlags resolveMovement(world::ChunkManager& world,
+CollisionFlags resolveMovement(world::VoxelWorld& world,
                                glm::vec3& pos,
                                glm::vec3& delta,
                                const PlayerBox& box)

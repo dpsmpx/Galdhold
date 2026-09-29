@@ -5,7 +5,7 @@
 #include "crafting.h"
 #include "../config/localization.h"
 #include "../ecs/components.h"
-#include "../world/block.h"
+#include "../world/block_types.h"
 #include "../world/chunk_manager.h"
 #include "crafting_station.h"
 #include "../ecs/registry.h"

@@ -15,7 +15,7 @@
 #include "creature_models.h"
 #include "../items/item_def.h"
 #include "../items/item_pickup.h"
-#include <android/asset_manager.h>
+#include "../platform/assets.h"
 #include <glm/glm.hpp>
 #include <vector>
 
@@ -49,7 +49,7 @@ constexpr f32 PICKUP_BOB   = 0.035f;
 /// рисовать её незачем. Мигающий перед исчезновением предмет искрит
 /// вместе с ним.
 void pickupGlints(ecs::Registry& reg, f32 timeSec, const glm::vec3& eye,
-                  std::vector<MobInstance>& out, f32 maxDist = 28.f);
+                  std::vector<BoxInstance>& out, f32 maxDist = 28.f);
 
 /// Сколько моделей рисовать на стопку: одна, две или три — горка
 /// видна издалека, число всё равно покажет сумка.
@@ -57,7 +57,7 @@ u32 pickupCopies(u16 count);
 
 class ItemRenderer {
 public:
-    bool init(vk::Context& ctx, AAssetManager* mgr, VkDescriptorSetLayout descLayout);
+    bool init(vk::Context& ctx, const platform::Assets* mgr, VkDescriptorSetLayout descLayout);
     void destroy();
 
     void rebuild(ecs::Registry& reg, f32 timeSec = 0.f);

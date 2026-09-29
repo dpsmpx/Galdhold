@@ -5,7 +5,7 @@
 #include "flora_models.h"
 #include "../items/item_def.h"
 #include "../items/item_models.h"
-#include "../world/block.h"
+#include "../world/block_types.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -667,29 +667,17 @@ VoxelModel coarsen(const VoxelModel& src, u32 lod) {
     return m;
 }
 
-u32 baseIndex(FloraKind k) {
-    static const auto table = [] {
-        std::array<u32, (usize)FloraKind::Count + 1> t{};
-        for (u32 i = 0; i < (u32)FloraKind::Count; ++i)
-            t[i + 1] = t[i] + world::FLORA_VARIANTS[i] * world::floraSizeCount((FloraKind)i);
-        return t;
-    }();
-    return table[(usize)k];
-}
-
 } // namespace
 
 u32 floraModelIndex(FloraKind k, u8 variant, u8 size) {
-    const u32 sizes = world::floraSizeCount(k);
-    return baseIndex(k) + (u32)(variant % world::FLORA_VARIANTS[(u32)k]) * sizes
-                        + (sizes > 1 ? (u32)(size % sizes) : 0u);
+    return world::floraKinds().modelIndex(k, variant, size);
 }
 
 u32 floraModelIndex(const world::FloraInstance& f) {
-    return floraModelIndex(f.kind, f.variant, f.size);
+    return world::floraKinds().modelIndex(f);
 }
 
-u32 floraModelCount() { return baseIndex(FloraKind::Count); }
+u32 floraModelCount() { return world::floraKinds().modelCount(); }
 
 f32 floraVoxelSize(FloraKind k) {
     // Факел — предмет, и воксель у него предметный: тот же, что у
@@ -740,7 +728,9 @@ VoxelModel buildFloraModel(FloraKind k, u8 variant, u32 lod, u8 sizeClass) {
     return {};
 }
 
-std::vector<VoxelMesh> buildFloraMeshes() {
+namespace {
+
+std::vector<VoxelMesh> buildMeshes() {
     std::vector<VoxelMesh> out(floraModelCount() * FLORA_LODS);
     for (u32 k = 0; k < (u32)FloraKind::Count; ++k)
         for (u8 v = 0; v < world::FLORA_VARIANTS[k]; ++v)
@@ -751,7 +741,7 @@ std::vector<VoxelMesh> buildFloraMeshes() {
     return out;
 }
 
-f32 floraHalfWidth(FloraKind k, u8 variant, u8 size) {
+f32 halfWidth(FloraKind k, u8 variant, u8 size) {
     // Ширина — из самих моделей, один раз: описание формы знает
     // только свою коробку, и держать вторую копию чисел здесь значило
     // бы однажды разойтись с ней.
@@ -769,6 +759,8 @@ f32 floraHalfWidth(FloraKind k, u8 variant, u8 size) {
     const u32 i = floraModelIndex(k, variant, size);
     return i < table.size() ? table[i] : 0.5f;
 }
+
+} // namespace
 
 f32 floraSway(FloraKind k) {
     switch (k) {
@@ -789,18 +781,26 @@ f32 floraSway(FloraKind k) {
     }
 }
 
-std::vector<FloraExtent> floraExtents(const std::vector<VoxelMesh>& meshes) {
-    std::vector<FloraExtent> out(floraModelCount());
-    for (u32 m = 0; m < (u32)out.size(); ++m) {
-        const u32 i = m * FLORA_LODS;
-        if (i >= meshes.size()) break;
-        const VoxelMesh& mesh = meshes[i];
-        const f32 ax = std::max(std::fabs(mesh.boundsMin.x), std::fabs(mesh.boundsMax.x));
-        const f32 az = std::max(std::fabs(mesh.boundsMin.z), std::fabs(mesh.boundsMax.z));
-        out[m].height = std::max(mesh.boundsMax.y, 0.f);
-        out[m].radius = std::sqrt(ax * ax + az * az);
+void registerFloraContent() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    world::FloraKinds& kinds = world::floraKinds();
+    for (u32 i = 0; i < (u32)FloraKind::Count; ++i) {
+        const FloraKind k = (FloraKind)i;
+        world::FloraKindDef d;
+        d.cls       = world::floraClass(k);
+        d.onTrunk   = world::floraIsTree(k);
+        d.variants  = world::FLORA_VARIANTS[i];
+        d.sizes     = (u8)world::floraSizeCount(k);
+        d.voxelSize = floraVoxelSize(k);
+        d.sway      = floraSway(k);
+        kinds.set(k, d);
     }
-    return out;
+    FloraModelSet set;
+    set.buildMeshes = &buildMeshes;
+    set.halfWidth   = &halfWidth;
+    setFloraModels(set);
 }
 
 } // namespace render

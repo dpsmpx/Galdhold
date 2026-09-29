@@ -31,14 +31,14 @@
 #include "frame_budget.h"
 #include "../config/graphics.h"
 #include "../ui/ui_system.h"
-#include <android/asset_manager.h>
+#include "../platform/assets.h"
 
 namespace render {
 
 
 class RenderSystem {
 public:
-    bool init(vk::Context& ctx, AAssetManager* mgr);
+    bool init(vk::Context& ctx, const platform::Assets* mgr);
     void shutdown();
 
     void prepareFrame(vk::Context& ctx,
@@ -54,12 +54,12 @@ public:
     void setUiSystem(ui::UiSystem* u) { ui_ = u; }
 
     /// Осадки на этот кадр. Зовётся ДО prepareFrame.
-    void setPrecip(const MobInstance* data, u32 count) {
+    void setPrecip(const BoxInstance* data, u32 count) {
         projRenderer_.setPrecip(data, count);
     }
 
     /// Осколки на этот кадр. Зовётся ДО prepareFrame.
-    void setParticles(const MobInstance* data, u32 count) {
+    void setParticles(const BoxInstance* data, u32 count) {
         projRenderer_.setParticles(data, count);
     }
 
@@ -187,7 +187,7 @@ private:
     bool                  autoStarted_ = false;
     bool                  autoChanged_ = false;
     GraphicsState         gfx_{};
-    AAssetManager*        assets_ = nullptr;
+    const platform::Assets*        assets_ = nullptr;
 
     player::Player*       currentPlayer_ = nullptr;
     world::ChunkManager*  currentWorld_ = nullptr;

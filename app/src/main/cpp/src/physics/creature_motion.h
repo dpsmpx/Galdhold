@@ -4,7 +4,7 @@
  */
 #pragma once
 #include "../core/types.h"
-#include "../world/chunk_manager.h"
+#include "../world/voxel_world.h"
 #include "collision.h"
 #include <glm/glm.hpp>
 
@@ -55,17 +55,17 @@ struct CreatureMotion {
 
 /// Помещается ли тело ступнями в точку: ни один твёрдый воксель не
 /// пересекает коробку.
-bool fits(world::ChunkManager& world, const glm::vec3& feet,
+bool fits(world::VoxelWorld& world, const glm::vec3& feet,
           const CreatureBody& b);
 
 /// Есть ли под ногами опора (в пределах тонкого слоя под коробкой).
-bool grounded(world::ChunkManager& world, const glm::vec3& feet,
+bool grounded(world::VoxelWorld& world, const glm::vec3& feet,
               const CreatureBody& b);
 
 /// Годится ли опора под ступнями для рождения (см. world::Footing):
 /// земля — да; постройка — только под крышей; ствол, кактус, листва
 /// и пустота под серединой тела — нет.
-bool spawnFooting(world::ChunkManager& world, const glm::vec3& feet,
+bool spawnFooting(world::VoxelWorld& world, const glm::vec3& feet,
                   const CreatureBody& b);
 
 /// Поднять точку до ближайшей высоты, где тело помещается и стоит на
@@ -79,14 +79,14 @@ bool spawnFooting(world::ChunkManager& world, const glm::vec3& feet,
 /// пока он не оказывался на крыше. Подъём из толщи тоже приводил
 /// наверх: точка в стене дома выходила на кровлю, точка у ствола —
 /// на его верх под кроной.
-bool settle(world::ChunkManager& world, glm::vec3& feet,
+bool settle(world::VoxelWorld& world, glm::vec3& feet,
             const CreatureBody& b, i32 maxUp = 6);
 
 /// Один шаг движения существа.
 ///
 /// wantsMove — есть ли у существа намерение идти. От него зависит и
 /// подъём на ступень, и счёт застревания: стоящий на месте не застрял.
-void stepCreature(world::ChunkManager& world,
+void stepCreature(world::VoxelWorld& world,
                   CreatureMotion& m,
                   glm::vec3& pos,
                   glm::vec3& vel,

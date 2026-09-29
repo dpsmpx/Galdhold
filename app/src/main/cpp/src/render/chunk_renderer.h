@@ -8,7 +8,7 @@
 #include "../vk/vk_buffer.h"
 #include "../vk/vk_context.h"
 #include "../vk/vk_staging_pool.h"
-#include "../world/chunk_manager.h"
+#include "../world/voxel_world.h"
 #include "mesh_builder.h"
 #include <algorithm>
 #include <cmath>
@@ -36,7 +36,7 @@ public:
     /// Мир передаётся не ради чтения: у очереди готовых мешей нет
     /// второй попытки, и то, что не удалось выгрузить, возвращается
     /// в неё здесь же.
-    void uploadChunks(vk::Context& ctx, world::ChunkManager& world,
+    void uploadChunks(vk::Context& ctx, world::VoxelWorld& world,
                       const std::vector<world::MeshReady>& ready);
 
     void forgetChunk(world::ChunkCoord c);

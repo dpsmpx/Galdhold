@@ -5,6 +5,7 @@
 #pragma once
 #include "../core/types.h"
 #include "audio_engine.h"
+#include "audio_types.h"
 #include <glm/glm.hpp>
 
 namespace audio {

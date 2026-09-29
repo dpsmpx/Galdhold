@@ -1,9 +1,9 @@
 /**
- * @file file_picker.cpp
- * @brief Системный выбор файла через активность Android.
+ * @file android_file_picker.cpp
+ * @brief Платформа Android: системный выбор файла через активность.
  */
-#include "file_picker.h"
-#include "log.h"
+#include "android_file_picker.h"
+#include "../../core/log.h"
 
 #include <android/native_activity.h>
 #include <jni.h>

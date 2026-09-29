@@ -9,7 +9,7 @@
 #include "mob_ai.h"
 #include "../ecs/components.h"
 #include "../combat/components.h"
-#include "../world/block.h"
+#include "../world/block_types.h"
 #include "../core/log.h"
 #include <algorithm>
 #include <cmath>

@@ -3,7 +3,6 @@
  * @brief Рендер: воксельные модели из мелких вокселей, по экземпляру на вещь.
  */
 #include "voxel_model_renderer.h"
-#include "mob_renderer.h"
 #include "../core/log.h"
 #include <algorithm>
 #include <utility>
@@ -35,7 +34,7 @@ bool uploadStatic(vk::Context& ctx, vk::Buffer& dst, vk::BufferUsage usage,
 
 } // namespace
 
-bool VoxelModelRenderer::init(vk::Context& ctx, AAssetManager* mgr,
+bool VoxelModelRenderer::init(vk::Context& ctx, const platform::Assets* mgr,
                               VkDescriptorSetLayout descLayout)
 {
     dev_ = ctx.device();

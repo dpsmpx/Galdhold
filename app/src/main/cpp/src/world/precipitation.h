@@ -4,7 +4,7 @@
  */
 #pragma once
 #include "../core/types.h"
-#include "chunk_manager.h"
+#include "voxel_world.h"
 #include <glm/glm.hpp>
 #include <vector>
 
@@ -60,7 +60,7 @@ public:
     f32  density() const   { return density_; }
 
     /// intensity — 0..1 сила осадков, snowMix — 0 дождь, 1 снег.
-    void update(ChunkManager& world, const glm::vec3& eye,
+    void update(VoxelWorld& world, const glm::vec3& eye,
                 f32 intensity, f32 snowMix, const glm::vec2& wind, f32 dt);
 
     const std::vector<Drop>& drops() const { return drops_; }

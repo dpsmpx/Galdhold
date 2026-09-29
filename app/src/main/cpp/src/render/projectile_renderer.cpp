@@ -17,11 +17,11 @@
 
 namespace render {
 
-// Осколки — в инстансы того же куба; формат — MOB_ATTRS в
-// mob_renderer.h, геометрия — cube_mesh.cpp. Капли — precip_instances.cpp.
+// Осколки — в инстансы того же куба; формат — BOX_ATTRS в
+// box_instance.h, геометрия — cube_mesh.cpp. Капли — precip_instances.cpp.
 
 void particleInstances(const world::Particles& p, const glm::vec3& eye,
-                       std::vector<MobInstance>& out, const ParticleBudget& budget)
+                       std::vector<BoxInstance>& out, const ParticleBudget& budget)
 {
     out.clear();
     if (budget.debrisDensity <= 0.f) return;
@@ -72,7 +72,7 @@ void particleInstances(const world::Particles& p, const glm::vec3& eye,
         const u32 rgba = dim(q.color, 24) | dim(q.color, 16) | dim(q.color, 8)
                        | (u32)a;
 
-        MobInstance inst{};
+        BoxInstance inst{};
         inst.pos  = q.pos;
         inst.size = glm::vec3(q.size);
         inst.colorGpu = packInstanceColor(rgba);
@@ -113,17 +113,17 @@ void projectilePose(const combat::Projectile& p, const glm::vec3& at, u32 mesh,
     pos = at - orient::qrot(rot, glm::vec3(0.f, modelHeight * 0.5f, 0.f));
 }
 
-bool ProjectileRenderer::init(vk::Context& ctx, AAssetManager* mgr, VkDescriptorSetLayout descLayout) {
+bool ProjectileRenderer::init(vk::Context& ctx, const platform::Assets* mgr, VkDescriptorSetLayout descLayout) {
     dev_ = ctx.device();
     instances_.init(dev_, ctx.physicalDevice());
     shaders_.init(dev_, mgr);
 
-    u64 vbBytes = sizeof(MOB_CUBE_V);
+    u64 vbBytes = sizeof(UNIT_CUBE_V);
     if (!vbo_.create(dev_, ctx.physicalDevice(), vbBytes, vk::BufferUsage::Vertex, false)) return false;
     {
         auto* s = new vk::Buffer();
         s->create(dev_, ctx.physicalDevice(), vbBytes, vk::BufferUsage::Staging, true);
-        s->write(MOB_CUBE_V, vbBytes);
+        s->write(UNIT_CUBE_V, vbBytes);
         ctx.submitOneShot([&](VkCommandBuffer cmd){
             VkBufferCopy c{0,0,vbBytes};
             vkCmdCopyBuffer(cmd, s->handle(), vbo_.handle(), 1, &c);
@@ -131,12 +131,12 @@ bool ProjectileRenderer::init(vk::Context& ctx, AAssetManager* mgr, VkDescriptor
         s->destroy(); delete s;
     }
 
-    u64 ibBytes = sizeof(MOB_CUBE_I);
+    u64 ibBytes = sizeof(UNIT_CUBE_I);
     if (!ibo_.create(dev_, ctx.physicalDevice(), ibBytes, vk::BufferUsage::Index, false)) return false;
     {
         auto* s = new vk::Buffer();
         s->create(dev_, ctx.physicalDevice(), ibBytes, vk::BufferUsage::Staging, true);
-        s->write(MOB_CUBE_I, ibBytes);
+        s->write(UNIT_CUBE_I, ibBytes);
         ctx.submitOneShot([&](VkCommandBuffer cmd){
             VkBufferCopy c{0,0,ibBytes};
             vkCmdCopyBuffer(cmd, s->handle(), ibo_.handle(), 1, &c);
@@ -167,12 +167,12 @@ bool ProjectileRenderer::init(vk::Context& ctx, AAssetManager* mgr, VkDescriptor
     return true;
 }
 
-void ProjectileRenderer::setPrecip(const MobInstance* data, u32 count) {
+void ProjectileRenderer::setPrecip(const BoxInstance* data, u32 count) {
     precip_.assign(data, data + count);
     precipCount_ = count;
 }
 
-void ProjectileRenderer::setParticles(const MobInstance* data, u32 count) {
+void ProjectileRenderer::setParticles(const BoxInstance* data, u32 count) {
     particles_.assign(data, data + count);
     particleCount_ = count;
 }
@@ -201,7 +201,7 @@ void ProjectileRenderer::rebuild(ecs::Registry& reg) {
                 continue;
             }
 
-            MobInstance inst{};
+            BoxInstance inst{};
             inst.pos   = tf->position;
             inst.colorGpu = packInstanceColor(p->colorRGBA);
 
@@ -239,7 +239,7 @@ void ProjectileRenderer::rebuild(ecs::Registry& reg) {
             u8 b = (c >>  8) & 0xFF;
             u32 faded = ((u32)r << 24) | ((u32)g << 16) | ((u32)b << 8) | a;
 
-            MobInstance inst{};
+            BoxInstance inst{};
             inst.pos   = tf->position;
             inst.size  = glm::vec3(s);
             inst.colorGpu = packInstanceColor(faded);
@@ -273,7 +273,7 @@ void ProjectileRenderer::upload(vk::Context& ctx) {
     // Пишем прямо в память, видимую процессору: ни временного буфера,
     // ни отдельной отправки в очередь, ни ожидания GPU.
     if (!instances_.write(cpu_.data(),
-                          (u64)instanceCount_ * sizeof(MobInstance)))
+                          (u64)instanceCount_ * sizeof(BoxInstance)))
         instanceCount_ = 0;
 }
 

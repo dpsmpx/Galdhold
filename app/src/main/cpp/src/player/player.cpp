@@ -17,7 +17,7 @@
 #include "../items/throwable.h"
 #include "../quests/quest.h"
 #include "../npc/npc_ai.h"
-#include "../world/block.h"
+#include "../world/block_types.h"
 #include "../audio/audio_events.h"
 #include "../world/particles.h"
 #include <cmath>

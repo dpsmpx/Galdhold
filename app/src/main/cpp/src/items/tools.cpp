@@ -4,7 +4,7 @@
  */
 #include "tools.h"
 #include "item_def.h"
-#include "../world/block.h"
+#include "../world/block_types.h"
 #include <algorithm>
 #include <random>
 #include <vector>
@@ -32,7 +32,7 @@ void add(std::vector<ItemStack>& out, u16 itemId, u32 count) {
 
 /// Годится ли предмет для блока и какой ступени он там.
 /// -1 — не годится (не тот вид или ступень ниже нужной).
-i32 fitTier(const world::BlockDef& b, u16 toolItem) {
+i32 fitTier(const world::BlockHarvest& b, u16 toolItem) {
     if (toolItem == ITEM_NONE) return b.minTier == 0 ? 0 : -1;
     const ItemDef& d = items().get(toolItem);
     if (d.toolKind == world::Tool::None || d.toolKind != b.tool)
@@ -46,15 +46,16 @@ i32 fitTier(const world::BlockDef& b, u16 toolItem) {
 f32 harvestSeconds(u16 blockId, u16 toolItem) {
     const world::BlockDef& b = world::blocks().get(blockId);
     if (b.hardness < 0.f) return -1.f;
-    const i32 tier = fitTier(b, toolItem);
+    const i32 tier = fitTier(world::harvestOf(blockId), toolItem);
     if (tier < 0) return -1.f;
     return b.hardness / toolSpeed((u8)tier);
 }
 
 u16 simplestToolFor(u16 blockId) {
     const world::BlockDef& b = world::blocks().get(blockId);
-    if (b.hardness < 0.f || b.minTier == 0) return ITEM_NONE;
-    return simplestTool(b.tool, b.minTier);
+    const world::BlockHarvest& h = world::harvestOf(blockId);
+    if (b.hardness < 0.f || h.minTier == 0) return ITEM_NONE;
+    return simplestTool(h.tool, h.minTier);
 }
 
 u16 simplestTool(world::Tool kind, u8 tier) {

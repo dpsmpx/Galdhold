@@ -939,4 +939,13 @@ const Sound& SoundRegistry::get(SoundId id) const {
     return sounds_[id];
 }
 
+void registerSoundBank() {
+    SoundBank bank;
+    bank.prepare = [](u32 sampleRate) { sounds().init(sampleRate); };
+    bank.get = [](u16 id) -> const Sound* {
+        return id < SOUND_COUNT ? &sounds().get((SoundId)id) : nullptr;
+    };
+    setSoundBank(bank);
+}
+
 } // namespace audio

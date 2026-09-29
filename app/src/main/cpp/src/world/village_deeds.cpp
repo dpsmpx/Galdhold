@@ -4,7 +4,7 @@
  */
 #include "village_deeds.h"
 #include "chunk_manager.h"
-#include "block.h"
+#include "block_types.h"
 #include "../core/log.h"
 #include <cmath>
 

@@ -34,14 +34,14 @@ ParticleBudget particleBudget(config::ParticleQuality q) {
 }
 
 void precipInstances(const world::Precipitation& p, f32 snowMix,
-                     const glm::vec3& eye, std::vector<MobInstance>& out,
+                     const glm::vec3& eye, std::vector<BoxInstance>& out,
                      const ParticleBudget& budget)
 {
     precipInstances(p.drops(), snowMix, eye, out, budget);
 }
 
 void precipInstances(const std::vector<world::Drop>& drops, f32 snowMix,
-                     const glm::vec3& eye, std::vector<MobInstance>& out,
+                     const glm::vec3& eye, std::vector<BoxInstance>& out,
                      const ParticleBudget& budget)
 {
     out.clear();
@@ -74,7 +74,7 @@ void precipInstances(const std::vector<world::Drop>& drops, f32 snowMix,
             const u32 a = (u32)((f32)(rgba & 0xFFu) * fade + 0.5f);
             return (rgba & 0xFFFFFF00u) | std::min(a, 255u);
         };
-        MobInstance inst{};
+        BoxInstance inst{};
         inst.pos = d.pos;
         if (snow) {
             inst.size = snowSize;

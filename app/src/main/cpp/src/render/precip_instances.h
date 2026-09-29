@@ -7,7 +7,7 @@
  */
 #pragma once
 #include "../core/types.h"
-#include "mob_renderer.h"
+#include "box_instance.h"
 #include "../world/precipitation.h"
 #include "../config/graphics.h"
 #include <glm/glm.hpp>
@@ -36,12 +36,12 @@ struct ParticleBudget {
 ParticleBudget particleBudget(config::ParticleQuality q);
 
 void precipInstances(const world::Precipitation& p, f32 snowMix,
-                     const glm::vec3& eye, std::vector<MobInstance>& out,
+                     const glm::vec3& eye, std::vector<BoxInstance>& out,
                      const ParticleBudget& budget = ParticleBudget{});
 /// То же по готовому списку капель: так их рисует tools/vkcheck, у
 /// которого нет мира, чтобы капли в нём падали.
 void precipInstances(const std::vector<world::Drop>& drops, f32 snowMix,
-                     const glm::vec3& eye, std::vector<MobInstance>& out,
+                     const glm::vec3& eye, std::vector<BoxInstance>& out,
                      const ParticleBudget& budget = ParticleBudget{});
 
 /// Ближе — капли не рисуется вовсе; до PRECIP_NEAR_FULL она набирает

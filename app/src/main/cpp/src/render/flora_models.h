@@ -16,19 +16,20 @@
 #pragma once
 #include "../core/types.h"
 #include "../world/flora_types.h"
+#include "flora_catalog.h"
 #include "voxel_model.h"
 #include <vector>
 
 namespace render {
 
-/// Ступени детальности: воксель своего размера, вдвое, вчетверо и
-/// вовосьмеро крупнее. Ближние растения — первая, лес у горизонта —
-/// последняя (её видят только деревья: мелочь так далеко не рисуется).
-constexpr u32 FLORA_LODS = 4;
+/// Зарегистрировать виды VoxelRPG в world::floraKinds() и их модели в
+/// render::setFloraModels(). Звать на старте, до первого мира.
+void registerFloraContent();
 
-/// Номер модели (вид, вариант, ступень размера) в общей таблице.
-/// Вариант берётся по модулю числа вариантов вида; ступень размера
-/// есть только у деревьев (world::floraSizeCount), у мелочи — одна.
+/// Номер модели (вид, вариант, ступень размера) в общей таблице —
+/// world::floraKinds().modelIndex. Вариант берётся по модулю числа
+/// вариантов вида; ступень размера есть только у деревьев
+/// (world::floraSizeCount), у мелочи — одна.
 u32 floraModelIndex(world::FloraKind k, u8 variant, u8 size = 1);
 /// Модель записи растения.
 u32 floraModelIndex(const world::FloraInstance& f);
@@ -43,24 +44,8 @@ f32 floraVoxelSize(world::FloraKind k);
 /// середину блока модель ложится гранями на сетку мира.
 VoxelModel buildFloraModel(world::FloraKind k, u8 variant, u32 lod, u8 size = 1);
 
-/// Полуширина модели первой ступени, в блоках: докуда она достаёт
-/// от оси по X и Z при любой четверти поворота.
-f32 floraHalfWidth(world::FloraKind k, u8 variant, u8 size);
-
-/// Все меши: индекс floraModelIndex(k, v, size) * FLORA_LODS + lod.
-std::vector<VoxelMesh> buildFloraMeshes();
-
 /// Насколько растение гнётся на ветру, 0..1: трава — вся, куст —
 /// немного, дерево — едва, камень — никак.
 f32 floraSway(world::FloraKind k);
-
-/// Габарит модели в её собственных единицах (до размера экземпляра):
-/// высота над основанием и радиус от оси, покрывающий любой поворот.
-struct FloraExtent { f32 height = 0.f; f32 radius = 0.f; };
-
-/// Габарит первой ступени каждой модели — по мешам из buildFloraMeshes,
-/// индекс — floraModelIndex. Первая ступень самая подробная, и её
-/// коробка не меньше коробки любой другой.
-std::vector<FloraExtent> floraExtents(const std::vector<VoxelMesh>& meshes);
 
 } // namespace render

@@ -231,7 +231,7 @@ static void releaseQuads(world::Chunk& chunk) {
 // submitOneShot с ожиданием fence — восемь полных остановок GPU на
 // чанк. Теперь все копии кадра идут одним пакетом.
 // ============================================================
-void ChunkRenderer::uploadChunks(vk::Context& ctx, world::ChunkManager& world,
+void ChunkRenderer::uploadChunks(vk::Context& ctx, world::VoxelWorld& world,
                                  const std::vector<world::MeshReady>& ready)
 {
     frameNo_ = ctx.framesPresented();

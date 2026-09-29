@@ -5,7 +5,7 @@
 #include "scene.h"
 #include "../world/chunk.h"
 #include "../world/chunk_manager.h"
-#include "../world/block.h"
+#include "../world/block_types.h"
 #include "../items/item_def.h"
 #include "../mobs/mob_def.h"
 #include "../npc/npc_def.h"

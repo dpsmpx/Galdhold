@@ -6,7 +6,7 @@
 #include "components.h"
 #include "../ecs/components.h"
 #include "../physics/raycast.h"
-#include "../world/block.h"
+#include "../world/block_types.h"
 #include <cmath>
 #include <algorithm>
 #include <vector>

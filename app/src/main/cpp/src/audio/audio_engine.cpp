@@ -1,13 +1,11 @@
 /**
  * @file audio_engine.cpp
- * @brief Звук: движок AAudio, процедурные эффекты, динамическая музыка.
+ * @brief Звук: микшер голосов поверх вывода платформы (platform::AudioOutput).
  */
 #include "audio_engine.h"
-#include "sound_registry.h"
+#include "sound.h"
 #include "../core/log.h"
 
-#include <aaudio/AAudio.h>
-#include <dlfcn.h>
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -22,109 +20,12 @@ AudioEngine& engine() {
 
 namespace {
 
-// AAudio появился в API 26, а минимальная версия по ТЗ — 24 (Android 7.0).
-// При обычной линковке с libaaudio.so приложение на Android 7 не
-// запустилось бы вовсе: динамический компоновщик не нашёл бы библиотеку
-// ещё до первой строки кода. Поэтому символы берутся в рантайме — на
-// Android 7 игра работает молча, на 8.0 и новее со звуком.
-struct AAudioApi {
-    aaudio_result_t (*createStreamBuilder)(AAudioStreamBuilder**);
-    void (*setDirection)(AAudioStreamBuilder*, aaudio_direction_t);
-    void (*setPerformanceMode)(AAudioStreamBuilder*, aaudio_performance_mode_t);
-    void (*setFormat)(AAudioStreamBuilder*, aaudio_format_t);
-    void (*setChannelCount)(AAudioStreamBuilder*, int32_t);
-    void (*setSampleRate)(AAudioStreamBuilder*, int32_t);
-    void (*setDataCallback)(AAudioStreamBuilder*, AAudioStream_dataCallback, void*);
-    void (*setErrorCallback)(AAudioStreamBuilder*, AAudioStream_errorCallback, void*);
-    aaudio_result_t (*openStream)(AAudioStreamBuilder*, AAudioStream**);
-    aaudio_result_t (*deleteBuilder)(AAudioStreamBuilder*);
-    aaudio_result_t (*requestStart)(AAudioStream*);
-    aaudio_result_t (*requestStop)(AAudioStream*);
-    aaudio_result_t (*closeStream)(AAudioStream*);
-    int32_t (*getSampleRate)(AAudioStream*);
-    int32_t (*getChannelCount)(AAudioStream*);
-    int32_t (*getFramesPerBurst)(AAudioStream*);
-};
-
-/// nullptr, если AAudio на этом устройстве нет (Android 7.0 и 7.1).
-const AAudioApi* aaudioApi() {
-    static AAudioApi api{};
-    static const AAudioApi* result = [&]() -> const AAudioApi* {
-        void* lib = dlopen("libaaudio.so", RTLD_NOW | RTLD_LOCAL);
-        if (!lib) {
-            LOGI("AudioEngine: libaaudio нет (нужен Android 8.0+) — играем без звука");
-            return nullptr;
-        }
-        bool ok = true;
-        auto sym = [&](const char* name) -> void* {
-            void* p = dlsym(lib, name);
-            if (!p) {
-                LOGE("AudioEngine: в libaaudio нет символа %s", name);
-                ok = false;
-            }
-            return p;
-        };
-        api.createStreamBuilder = reinterpret_cast<decltype(api.createStreamBuilder)>(
-            sym("AAudio_createStreamBuilder"));
-        api.setDirection = reinterpret_cast<decltype(api.setDirection)>(
-            sym("AAudioStreamBuilder_setDirection"));
-        api.setPerformanceMode = reinterpret_cast<decltype(api.setPerformanceMode)>(
-            sym("AAudioStreamBuilder_setPerformanceMode"));
-        api.setFormat = reinterpret_cast<decltype(api.setFormat)>(
-            sym("AAudioStreamBuilder_setFormat"));
-        api.setChannelCount = reinterpret_cast<decltype(api.setChannelCount)>(
-            sym("AAudioStreamBuilder_setChannelCount"));
-        api.setSampleRate = reinterpret_cast<decltype(api.setSampleRate)>(
-            sym("AAudioStreamBuilder_setSampleRate"));
-        api.setDataCallback = reinterpret_cast<decltype(api.setDataCallback)>(
-            sym("AAudioStreamBuilder_setDataCallback"));
-        api.setErrorCallback = reinterpret_cast<decltype(api.setErrorCallback)>(
-            sym("AAudioStreamBuilder_setErrorCallback"));
-        api.openStream = reinterpret_cast<decltype(api.openStream)>(
-            sym("AAudioStreamBuilder_openStream"));
-        api.deleteBuilder = reinterpret_cast<decltype(api.deleteBuilder)>(
-            sym("AAudioStreamBuilder_delete"));
-        api.requestStart = reinterpret_cast<decltype(api.requestStart)>(
-            sym("AAudioStream_requestStart"));
-        api.requestStop = reinterpret_cast<decltype(api.requestStop)>(
-            sym("AAudioStream_requestStop"));
-        api.closeStream = reinterpret_cast<decltype(api.closeStream)>(
-            sym("AAudioStream_close"));
-        api.getSampleRate = reinterpret_cast<decltype(api.getSampleRate)>(
-            sym("AAudioStream_getSampleRate"));
-        api.getChannelCount = reinterpret_cast<decltype(api.getChannelCount)>(
-            sym("AAudioStream_getChannelCount"));
-        api.getFramesPerBurst = reinterpret_cast<decltype(api.getFramesPerBurst)>(
-            sym("AAudioStream_getFramesPerBurst"));
-
-        if (!ok) {
-            dlclose(lib);
-            return nullptr;
-        }
-        return &api;
-    }();
-    return result;
+/// Обратные вызовы вывода платформы — со звукового потока.
+void fillFromEngine(void* user, f32* out, u32 frames) {
+    ((AudioEngine*)user)->mixInto(out, frames);
 }
-
-aaudio_data_callback_result_t onAudioData(AAudioStream* /*stream*/,
-                                          void* userData,
-                                          void* audioData,
-                                          int32_t numFrames)
-{
-    AudioEngine* eng = (AudioEngine*)userData;
-    eng->mixInto((f32*)audioData, (u32)numFrames);
-    return AAUDIO_CALLBACK_RESULT_CONTINUE;
-}
-
-void onAudioError(AAudioStream* /*stream*/,
-                  void* userData,
-                  aaudio_result_t error)
-{
-    LOGE("AAudio error: %d", (int)error);
-    // Раньше ошибка только писалась в журнал: после смены устройства
-    // вывода звук пропадал до перезапуска игры.
-    if (error == AAUDIO_ERROR_DISCONNECTED)
-        ((AudioEngine*)userData)->onStreamDisconnected();
+void outputLost(void* user) {
+    ((AudioEngine*)user)->onStreamDisconnected();
 }
 
 } // namespace
@@ -140,17 +41,17 @@ AudioEngine::~AudioEngine() {
 }
 
 bool AudioEngine::init(u32 sampleRate) {
-    if (stream_) return true;
+    if (isRunning()) return true;
     sampleRate_ = sampleRate;
     requestedRate_ = sampleRate;
 
-    // Проверяем доступность AAudio до синтеза банка звуков: на
-    // Android 7 иначе впустую тратились бы секунды и мегабайты на то,
-    // что всё равно некуда играть.
-    const AAudioApi* aa = aaudioApi();
-    if (!aa) return false;
+    // Проверяем вывод до синтеза банка звуков: на Android 7 (AAudio
+    // нет) иначе впустую тратились бы секунды и мегабайты на то, что
+    // всё равно некуда играть.
+    if (!out_ || !out_->available()) return false;
 
-    SoundRegistry::instance().init(sampleRate);
+    // Банк готовит звуки под частоту потока — его задаёт игра.
+    if (soundBank().prepare) soundBank().prepare(sampleRate);
 
     disconnected_.store(false, std::memory_order_relaxed);
     reopenIn_ = 0.f;
@@ -160,63 +61,16 @@ bool AudioEngine::init(u32 sampleRate) {
 }
 
 bool AudioEngine::openStream() {
-    const AAudioApi* aa = aaudioApi();
-    if (!aa) return false;
-
-    AAudioStreamBuilder* builder = nullptr;
-    aaudio_result_t r = aa->createStreamBuilder(&builder);
-    if (r != AAUDIO_OK) {
-        LOGE("AudioEngine: AAudio_createStreamBuilder fail: %d", (int)r);
-        return false;
-    }
-
-    aa->setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
-    aa->setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
-    aa->setFormat(builder, AAUDIO_FORMAT_PCM_FLOAT);
-    aa->setChannelCount(builder, 2);
-    aa->setSampleRate(builder, (i32)requestedRate_);
-    aa->setDataCallback(builder, onAudioData, this);
-    aa->setErrorCallback(builder, onAudioError, this);
-
-    AAudioStream* stream = nullptr;
-    r = aa->openStream(builder, &stream);
-    aa->deleteBuilder(builder);
-
-    if (r != AAUDIO_OK) {
-        LOGE("AudioEngine: openStream fail: %d", (int)r);
-        return false;
-    }
-    stream_ = stream;
-
+    if (!out_) return false;
+    if (!out_->open(requestedRate_, &fillFromEngine, &outputLost, this)) return false;
     // Частоту узнаём ДО пуска: её читает микшер на звуковом потоке, и
-    // запись после requestStart была гонкой с первым же обратным вызовом.
-    i32 actualRate = aa->getSampleRate(stream_);
-    i32 actualChannels = aa->getChannelCount(stream_);
-    i32 framesPerBurst = aa->getFramesPerBurst(stream_);
-    if (actualRate > 0) sampleRate_ = (u32)actualRate;
-
-    r = aa->requestStart(stream_);
-    if (r != AAUDIO_OK) {
-        LOGE("AudioEngine: requestStart fail: %d", (int)r);
-        aa->closeStream(stream_);
-        stream_ = nullptr;
-        return false;
-    }
-
-    LOGI("AudioEngine: stream open at %d Hz, %d ch, burst=%d",
-         actualRate, actualChannels, framesPerBurst);
-    return true;
+    // запись после пуска была гонкой с первым же обратным вызовом.
+    sampleRate_ = out_->sampleRate();
+    return out_->start();
 }
 
 void AudioEngine::closeStream() {
-    if (!stream_) return;
-    // Поток открыт — значит, таблица символов точно загрузилась.
-    const AAudioApi* aa = aaudioApi();
-    if (aa) {
-        aa->requestStop(stream_);
-        aa->closeStream(stream_);
-    }
-    stream_ = nullptr;
+    if (out_) out_->close();
 }
 
 void AudioEngine::shutdown() {
@@ -224,7 +78,7 @@ void AudioEngine::shutdown() {
     wantStream_ = false;
     suspended_ = false;
     disconnected_.store(false, std::memory_order_relaxed);
-    if (!stream_ && !wanted) return;
+    if (!isRunning() && !wanted) return;
     closeStream();
 
     // Через freeVoice, а не напрямую: иначе дескрипторы, выданные до
@@ -243,7 +97,7 @@ void AudioEngine::suspend() {
 }
 
 bool AudioEngine::resume() {
-    if (!suspended_) return stream_ != nullptr;
+    if (!suspended_) return isRunning();
     suspended_ = false;
     wantStream_ = true;
     disconnected_.store(false, std::memory_order_relaxed);
@@ -294,7 +148,7 @@ const Voice* AudioEngine::resolve(VoiceHandle h) const {
 namespace {
 /// Общая часть play и play3D: они отличались только двумя полями, а
 /// повторяли по два десятка строк настройки голоса.
-VoiceHandle startVoice(Voice& v, i32 idx, SoundId id, const Sound& snd,
+VoiceHandle startVoice(Voice& v, i32 idx, u16 id, const Sound& snd,
                        f32 gain, bool looping,
                        bool spatialized, const glm::vec3& pos,
                        std::atomic<bool>& isMusicFlag)
@@ -324,31 +178,36 @@ VoiceHandle startVoice(Voice& v, i32 idx, SoundId id, const Sound& snd,
     v.state.store(VoiceState_Active, std::memory_order_release);
     return h;
 }
+
+/// Звук банка по номеру; nullptr — играть нечего.
+const Sound* bankSound(u16 id) {
+    if (id == NO_SOUND || !soundBank().get) return nullptr;
+    const Sound* snd = soundBank().get(id);
+    return snd && snd->valid() ? snd : nullptr;
+}
 } // namespace
 
-VoiceHandle AudioEngine::play(SoundId id, f32 gain, bool looping) {
-    if (id == SOUND_NONE || id >= SOUND_COUNT) return {};
-    const Sound& snd = SoundRegistry::instance().get(id);
-    if (!snd.valid()) return {};
+VoiceHandle AudioEngine::play(u16 id, f32 gain, bool looping) {
+    const Sound* snd = bankSound(id);
+    if (!snd) return {};
 
     const i32 idx = claimVoice();
     if (idx < 0) return {};
 
-    return startVoice(voices_[idx], idx, id, snd, gain, looping,
+    return startVoice(voices_[idx], idx, id, *snd, gain, looping,
                       /*spatialized=*/false, glm::vec3(0.f), isMusic_[idx]);
 }
 
-VoiceHandle AudioEngine::play3D(SoundId id, const glm::vec3& pos,
+VoiceHandle AudioEngine::play3D(u16 id, const glm::vec3& pos,
                                  f32 gain, bool looping)
 {
-    if (id == SOUND_NONE || id >= SOUND_COUNT) return {};
-    const Sound& snd = SoundRegistry::instance().get(id);
-    if (!snd.valid()) return {};
+    const Sound* snd = bankSound(id);
+    if (!snd) return {};
 
     const i32 idx = claimVoice();
     if (idx < 0) return {};
 
-    return startVoice(voices_[idx], idx, id, snd, gain, looping,
+    return startVoice(voices_[idx], idx, id, *snd, gain, looping,
                       /*spatialized=*/true, pos, isMusic_[idx]);
 }
 
@@ -419,7 +278,7 @@ void AudioEngine::update(f32 dt, const AudioListener& listener) {
     // не трогаем: музыка и эффекты доиграют уже в новое устройство.
     // Новое устройство может быть ещё не готово — тогда раз в секунду.
     if (wantStream_ &&
-        (!stream_ || disconnected_.load(std::memory_order_acquire))) {
+        (!isRunning() || disconnected_.load(std::memory_order_acquire))) {
         reopenIn_ -= dt;
         if (reopenIn_ <= 0.f) {
             disconnected_.store(false, std::memory_order_relaxed);

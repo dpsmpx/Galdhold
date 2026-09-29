@@ -11,7 +11,7 @@
 #include "instance_ring.h"
 #include "mesh_table.h"
 #include "voxel_model.h"
-#include <android/asset_manager.h>
+#include "../platform/assets.h"
 #include <glm/glm.hpp>
 #include <cstddef>
 #include <utility>
@@ -40,7 +40,7 @@ static_assert(sizeof(VoxelModelInstance) == 48);
 /// Вершинный формат моделей: меш (привязка 0) и экземпляр (1).
 /// Смещения набраны числами — и сверены с полями static_assert'ами
 /// ниже: разъехавшиеся руками смещения и были исходной ошибкой у
-/// рендеров MobInstance.
+/// рендеров BoxInstance.
 static const vk::VertexBinding VOXMODEL_BINDINGS[2] = {
     { sizeof(VoxelModelVertex),   false },
     { sizeof(VoxelModelInstance), true  },
@@ -117,7 +117,7 @@ struct DrawRange {
 
 class VoxelModelRenderer {
 public:
-    bool init(vk::Context& ctx, AAssetManager* mgr, VkDescriptorSetLayout descLayout);
+    bool init(vk::Context& ctx, const platform::Assets* mgr, VkDescriptorSetLayout descLayout);
     void destroy();
 
     /// Загрузить меши. Номер модели — индекс в массиве.

@@ -3,8 +3,6 @@
  * @brief Интерфейс: immediate-mode UI поверх Vulkan, HUD, меню.
  */
 #include "ui_context.h"
-#include "ui_atlas.h"
-#include "ui_theme.h"
 #include "font_data.h"
 #include "../core/log.h"
 #include <algorithm>
@@ -79,16 +77,6 @@ void UiContext::rect(float x, float y, float w, float h, UiColor c) {
     // -1 — признак сплошной заливки, см. shaders/ui.frag: текстура
     // для неё не нужна вовсе.
     r_->pushQuad({ nx, ny }, { nw, nh }, -1.f, -1.f, -1.f, -1.f, c);
-}
-
-bool UiContext::itemIcon(u16 itemId, float x, float y, float size, UiColor c) {
-    float uv[4];
-    if (!itemIconUv(itemId, uv)) return false;
-    if (!r_) return true;
-    r_->pushQuad({ toNdcX(x, screenW_), toNdcY(y, screenH_) },
-                 { toNdcW(size, screenW_), toNdcH(size, screenH_) },
-                 uv[0], uv[1], uv[2], uv[3], c);
-    return true;
 }
 
 void UiContext::atlasQuad(const float uv[4], float x, float y, float w, float h,
@@ -364,11 +352,12 @@ bool UiContext::button(const std::string& label, Rect r, int interactiveIdx,
     UiColor fill = pressed ? rgba(180,180,180,255) : bg;
     rect(r.x, r.y, r.w, r.h, fill);
     rectOutline(r.x, r.y, r.w, r.h,
-                std::max(1.f, std::round(dp(theme::STROKE_DP))), COL_BLACK);
+                std::max(1.f, std::round(dp(buttonStyle_.strokeDp))), COL_BLACK);
 
     // Подпись — основным текстом; длинная ужимается до ширины кнопки
     // за вычетом полей, а не вылезает за рамку.
-    const float s = fitScale(label, r.w - dp(theme::SPACE_M_DP) * 2.f, theme::TEXT_BODY);
+    const float s = fitScale(label, r.w - dp(buttonStyle_.padDp) * 2.f,
+                             buttonStyle_.textScale);
     float tw = textWidth(label, s);
     float th = textHeight(s);
     text(label, r.x + (r.w - tw) * 0.5f, r.y + (r.h - th) * 0.5f, s, fg);

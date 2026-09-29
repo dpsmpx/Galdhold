@@ -103,7 +103,7 @@ WorldDeltaStore::~WorldDeltaStore() {
     anchor_->store = nullptr;
 }
 
-void WorldDeltaStore::attach(world::ChunkManager& world) {
+void WorldDeltaStore::attach(world::VoxelWorld& world) {
     if (!anchor_) {
         anchor_ = std::make_shared<Anchor>();
         anchor_->store = this;

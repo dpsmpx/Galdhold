@@ -18,12 +18,11 @@ static const vk::VertexAttr kAttrs[3] = {
     { 2, 0, VK_FORMAT_R8G8B8A8_UNORM, 16 },   // inColor
 };
 
-bool UiRenderer::init(vk::Context& ctx, AAssetManager* mgr) {
+bool UiRenderer::init(vk::Context& ctx, const platform::Assets* mgr, const UiAtlasData& a) {
     dev_ = ctx.device();
     phys_ = ctx.physicalDevice();
     shaders_.init(dev_, mgr);
 
-    UiAtlasData a = buildUiAtlas();
     if (!fontAtlas_.create(ctx.device(), ctx.physicalDevice(),
                            ctx.gfxQueue(), ctx.gfxFamily(),
                            a.width, a.height, VK_FORMAT_R8G8B8A8_UNORM,

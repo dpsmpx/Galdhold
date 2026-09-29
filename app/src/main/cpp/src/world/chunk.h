@@ -5,7 +5,7 @@
 #pragma once
 #include "../core/types.h"
 #include "block.h"
-#include "flora_types.h"
+#include "flora_kinds.h"
 #include <array>
 #include <atomic>
 #include <glm/glm.hpp>
@@ -94,10 +94,9 @@ struct Chunk {
     mutable std::shared_mutex  voxelMutex;
     std::array<u16, CHUNK_VOL> voxels{};   ///< ID блоков
 
-    /// Высота поверхности по колонкам, индексация x * CHUNK_SIZE + z —
-    /// та же, что у TerrainGenerator::Column.
+    /// Высота поверхности по колонкам, индексация x * CHUNK_SIZE + z.
     ///
-    /// Ровно то число, которое вернул бы generator().surfaceHeight()
+    /// Ровно то число, которое вернул бы WorldSource::surfaceHeight()
     /// для этой колонки: генерация всё равно считает его для каждой
     /// колонки чанка, и выбросить его, чтобы через кадр посчитать
     /// заново, — самая дорогая мелочь в проекте. Расчёт колонки — это
@@ -126,7 +125,14 @@ struct Chunk {
     /// относится waterFlow. Ноль — ничего не запечено.
     std::array<u8, CHUNK_SIZE * CHUNK_SIZE> waterFlowY{};
 
-    /// Растения и мелкие природные вещи чанка (world/flora.h). Пишет
+    /// Уровень моря там, где стоит чанк, — его ставит источник мира.
+    /// Мешер по нему отличает открытое море от реки там, где игрок
+    /// нарушил воду: у глубокой воды на уровне моря течения нет.
+    /// NO_SEA — моря нет, стоячей считается только замкнутая вода.
+    static constexpr i16 NO_SEA = -32768;
+    i16 seaLevel = NO_SEA;
+
+    /// Растения и мелкие модели чанка (world/flora_kinds.h). Пишет
     /// генерация под voxelMutex, как и воксели; после неё список не
     /// меняется — срубленное дерево или вскопанная трава отсеиваются
     /// при мешировании по вокселям. Порядок — по FloraClass.

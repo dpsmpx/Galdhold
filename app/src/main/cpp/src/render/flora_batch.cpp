@@ -4,7 +4,7 @@
  */
 #include "flora_batch.h"
 #include "../world/chunk.h"
-#include "flora_models.h"
+#include "flora_catalog.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -71,8 +71,9 @@ glm::vec3 FloraBatch::basePosition(const glm::vec3& origin, const FloraInstance&
     // блок висел поперёк стыка с соседним. Шире блока (куст, камень)
     // — не сдвигается вовсе: стоит серединой на середине.
     f32 ox = 0.f, oz = 0.f;
-    if (!world::floraIsTree(f.kind)) {
-        const f32 vs = floraVoxelSize(f.kind);
+    const world::FloraKindDef& kind = world::floraKinds().get(f.kind);
+    if (!kind.onTrunk) {
+        const f32 vs = kind.voxelSize;
         const f32 hw = floraHalfWidth(f.kind, f.variant, f.size);
         const i32 room = std::max(0, (i32)std::floor((0.5f - hw) / vs + 1e-4f));
         ox = (f32)std::clamp(world::floraOffVoxX(f), -room, room) * vs;
@@ -84,7 +85,7 @@ glm::vec3 FloraBatch::basePosition(const glm::vec3& origin, const FloraInstance&
 }
 
 u32 FloraBatch::orthoLod(world::FloraKind k, f32 pixelsPerBlock) {
-    f32 px = floraVoxelSize(k) * pixelsPerBlock;
+    f32 px = world::floraKinds().get(k).voxelSize * pixelsPerBlock;
     u32 lod = 0;
     while (lod + 1 < FLORA_LODS && px < ORTHO_MIN_VOXEL_PX) { px *= 2.f; ++lod; }
     return lod;
@@ -98,12 +99,14 @@ void FloraBatch::addChunk(const glm::vec3& origin, const std::vector<FloraInstan
     const f32 ex = std::max(std::max(origin.x - camera_.x, camera_.x - (origin.x + CH)), 0.f);
     const f32 ez = std::max(std::max(origin.z - camera_.z, camera_.z - (origin.z + CH)), 0.f);
     const f32 nearest = std::sqrt(ex * ex + ez * ez);
-    const u32 models = floraModelCount();
+    const world::FloraKinds& kinds = world::floraKinds();
+    const u32 models = kinds.modelCount();
 
     const u32 cap = ortho_ ? ORTHO_MAX_INSTANCES : MAX_INSTANCES;
 
     for (const FloraInstance& f : list) {
-        const FloraClass cls = world::floraClass(f.kind);
+        const world::FloraKindDef& kind = kinds.get(f.kind);
+        const FloraClass cls = kind.cls;
         const u32 ci = (u32)cls;
         const FloraRange& R = FLORA_RANGES[ci];
         // Дальность класса с поправкой качества; у карты теней — ещё и
@@ -154,13 +157,13 @@ void FloraBatch::addChunk(const glm::vec3& origin, const std::vector<FloraInstan
         // одни деревья, а трава и камни — на любой угол.
         const u32 yaw = (u32)world::floraQuarter(f) << 6;
         const u32 sc = (u32)std::lround(std::clamp(scale / FLORA_MAX_SCALE, 0.f, 1.f) * 255.f);
-        const u32 sway = (u32)std::lround(floraSway(f.kind) * 255.f);
+        const u32 sway = (u32)std::lround(kind.sway * 255.f);
         // Оттенок ±8% — по месту: два соседних куста не близнецы.
         const u32 h = (u32)f.offset * 31u + (u32)f.yaw * 17u + (u32)f.lx * 7u + (u32)f.lz * 13u;
         const u32 tone = 77u + h % 101u;
 
         Pending p;
-        p.key = lod * models + floraModelIndex(f);
+        p.key = lod * models + kinds.modelIndex(f);
         p.inst.pos = base;
         p.inst.params = yaw | (sc << 8) | (sway << 16) | (tone << 24);
         pending_.push_back(p);
@@ -168,7 +171,7 @@ void FloraBatch::addChunk(const glm::vec3& origin, const std::vector<FloraInstan
 }
 
 void FloraBatch::finish(const std::vector<u32>* meshQuads) {
-    const u32 models = floraModelCount();
+    const u32 models = world::floraKinds().modelCount();
     const u32 keys = models * FLORA_LODS;
     counts_.assign(keys + 1, 0u);
     for (const Pending& p : pending_) ++counts_[p.key + 1];

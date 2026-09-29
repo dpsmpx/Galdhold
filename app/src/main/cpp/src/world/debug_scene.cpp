@@ -3,7 +3,8 @@
  * @brief Минимальная детерминированная сцена для сверки рендеров.
  */
 #include "debug_scene.h"
-#include "block.h"
+#include "block_types.h"
+#include "terrain.h"
 
 namespace world {
 
@@ -16,6 +17,8 @@ void buildMinimalScene(Chunk& c) {
                 c.setUnlocked(x, y, z, AIR);
 
     const i32 G = SCENE_GROUND_Y;
+    // Море — как в мире игры: сцена сверяет рендер, а не правила воды.
+    c.seaLevel = (i16)TerrainGenerator::SEA_LEVEL;
 
     // ---- ровная земля ----
     // Камень до G-4, земля до G-1, трава на G-1. Верх травы — ровно

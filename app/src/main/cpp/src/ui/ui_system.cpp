@@ -3,6 +3,7 @@
  * @brief Интерфейс: immediate-mode UI поверх Vulkan, HUD, меню.
  */
 #include "ui_system.h"
+#include "game_atlas.h"
 #include "hud_layout.h"
 #include "slider.h"
 #include "hud_resources.h"
@@ -59,13 +60,14 @@ static const char* gMonthNames[12] = {
 // ============================================================
 // Init
 // ============================================================
-bool UiSystem::init(vk::Context& ctx, AAssetManager* mgr) {
+bool UiSystem::init(vk::Context& ctx, const platform::Assets* mgr) {
     dev_ = ctx.device();
-    if (!renderer_.init(ctx, mgr)) {
+    if (!renderer_.init(ctx, mgr, buildUiAtlas())) {
         LOGE("UiRenderer init failed");
         return false;
     }
     ui_.init(&renderer_, screenW_, screenH_);
+    ui_.setButtonStyle({ theme::STROKE_DP, theme::SPACE_M_DP, theme::TEXT_BODY });
     LOGI("UiSystem готов (Phase 13)");
     return true;
 }
@@ -83,6 +85,7 @@ void UiSystem::setScreenSize(i32 w, i32 h) {
     // нечем: проверки, зовущие buildFrame, щупали области касания, а
     // они собираются другим списком и работали.
     ui_.init(&renderer_, w, h);
+    ui_.setButtonStyle({ theme::STROKE_DP, theme::SPACE_M_DP, theme::TEXT_BODY });
     rebuildLayout();
 }
 
@@ -392,7 +395,7 @@ void UiSystem::drawItemIcon(items::ItemStack& stack, float x, float y,
     // (см. ui::buildUiAtlas). Сломанное — притушено: им не работают.
     const float pad = size * 0.06f;
     const bool broken = stack.broken();
-    if (!ui_.itemIcon(stack.itemId, x + pad, y + pad, size - pad * 2.f,
+    if (!itemIcon(ui_, stack.itemId, x + pad, y + pad, size - pad * 2.f,
                       broken ? rgba(120, 110, 110, 255) : COL_WHITE)) {
         const float in = size * 0.18f;
         ui_.rect(x + in, y + in, size - in * 2.f, size - in * 2.f,
@@ -636,7 +639,7 @@ void UiSystem::drawCrosshair(player::Player& player) {
     // читался бы как «инструмент не найден».
     if (m.toolItem != items::ITEM_NONE) {
         const f32 is = layout_.dp(22.f);
-        ui_.itemIcon(m.toolItem, bx + bw + layout_.dp(theme::SPACE_S_DP),
+        itemIcon(ui_, m.toolItem, bx + bw + layout_.dp(theme::SPACE_S_DP),
                      by + bh * 0.5f - is * 0.5f, is, withAlpha(COL_WHITE, (u8)(255 * k)));
     }
 }
@@ -687,7 +690,7 @@ void UiSystem::drawPickupFeed() {
         const f32 rise = (1.f - k) * layout_.dp(8.f);
         // Подложка — прозрачностью HUD из настроек, как у всех плашек.
         ui_.rect(x, row.y + rise, cw, row.h, hudTint(withAlpha(theme::Panel, (u8)(a * 0.88f))));
-        ui_.itemIcon(l.itemId, x + pad, row.y + rise + pad, is, withAlpha(COL_WHITE, a));
+        itemIcon(ui_, l.itemId, x + pad, row.y + rise + pad, is, withAlpha(COL_WHITE, a));
         ui_.text(text[i], x + is + pad * 2.f,
                  row.y + rise + (row.h - ui_.textHeight(scale)) * 0.5f,
                  scale, withAlpha(theme::TextPrimary, a));
@@ -1922,7 +1925,7 @@ void UiSystem::drawItemDetails(player::Player& player) {
     // Сам предмет — крупно, в углу панели.
     {
         const f32 big = layout_.dp(theme::SPACE_XXL_DP) * 1.5f;
-        ui_.itemIcon(st.itemId, d.x + d.w - pad - big, d.y + pad, big, COL_WHITE);
+        itemIcon(ui_, st.itemId, d.x + d.w - pad - big, d.y + pad, big, COL_WHITE);
     }
 
     // Две колонки над рядом кнопок. Слева — что это: имя, редкость и
@@ -5136,7 +5139,7 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
         // Значок того, что получится (или чинится), — слева во всю
         // высоту строки.
         const f32 iconS = rr.h - layout_.dp(theme::SPACE_XS_DP) * 2.f;
-        ui_.itemIcon(icon, rr.x + layout_.dp(theme::SPACE_XS_DP),
+        itemIcon(ui_, icon, rr.x + layout_.dp(theme::SPACE_XS_DP),
                      rr.y + layout_.dp(theme::SPACE_XS_DP), iconS, COL_WHITE);
         const f32 tx = rr.x + iconS + layout_.dp(theme::SPACE_M_DP);
         f32 ty = rr.y + layout_.dp(theme::SPACE_XS_DP);
@@ -5212,7 +5215,7 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
         std::snprintf(line, sizeof(line), "%s  %u / %u",
                       items::items().name(itemId), (unsigned)have, (unsigned)need);
         const f32 smallS = ui_.textHeight(theme::TEXT_LABEL) * 1.4f;
-        ui_.itemIcon(itemId, px + layout_.dp(theme::SPACE_S_DP),
+        itemIcon(ui_, itemId, px + layout_.dp(theme::SPACE_S_DP),
                      py - (smallS - ui_.textHeight(theme::TEXT_LABEL)) * 0.5f,
                      smallS, COL_WHITE);
         ui_.text(line, px + layout_.dp(theme::SPACE_S_DP) * 2.f + smallS, py,
@@ -5222,7 +5225,7 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
     // Заголовок панели: значок в две высоты строки и название рядом.
     auto paneTitle = [&](f32 px, f32& py, u16 itemId, const char* name) {
         const f32 bigS = ui_.textHeight(theme::TEXT_TITLE) * 2.f;
-        ui_.itemIcon(itemId, px, py, bigS, COL_WHITE);
+        itemIcon(ui_, itemId, px, py, bigS, COL_WHITE);
         const f32 room = pane.x + pane.w - pad - (px + bigS + layout_.dp(theme::SPACE_S_DP));
         const f32 ts = ui_.fitScale(name, room, theme::TEXT_TITLE);
         ui_.text(name, px + bigS + layout_.dp(theme::SPACE_S_DP),
@@ -5429,7 +5432,7 @@ void UiSystem::drawTradeScreen(player::Player& player) {
         // столько ширины, что оно обрезалось.
         const f32 pad  = layout_.dp(theme::SPACE_S_DP);
         const f32 icon = rr.h * 0.5f;
-        ui_.itemIcon(itemId, rr.x + rr.w - pad - icon,
+        itemIcon(ui_, itemId, rr.x + rr.w - pad - icon,
                      rr.y + (rr.h - icon) * 0.5f, icon,
                      ok ? theme::TextPrimary : theme::TextDisabled);
 

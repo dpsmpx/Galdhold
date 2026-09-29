@@ -3,7 +3,7 @@
  * @brief Мир: огонь на поверхностях и на телах — пламя магии огня.
  */
 #include "fire.h"
-#include "block.h"
+#include "block_types.h"
 #include "particles.h"
 #include "../combat/components.h"
 #include "../combat/damage.h"
@@ -29,11 +29,11 @@ constexpr u32 STEAM      = 0xE6ECF0C8u;
 bool burnable(u16 block) {
     if (block == UNKNOWN) return false;
     const BlockDef& d = blocks().get(block);
-    return !d.isSolid && !d.isLiquid;
+    return !d.isSolid && !d.isLiquid();
 }
 
 bool isWater(u16 block) {
-    return block != UNKNOWN && blocks().get(block).isLiquid && block != LAVA;
+    return block != UNKNOWN && blocks().get(block).isLiquid() && block != LAVA;
 }
 
 void steamPuff(const glm::vec3& at) {

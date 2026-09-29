@@ -2254,6 +2254,7 @@ void generateChunkVoxels(Chunk& chunk, const TerrainGenerator& terrain,
 {
     chunk.waterFlow.fill(0);
     chunk.waterFlowY.fill(0);
+    chunk.seaLevel = (i16)TerrainGenerator::SEA_LEVEL;
 
     // Высоты с каймой в один блок: крутизна на краю чанка считается
     // по настоящим соседям, ровно так же, как её посчитает соседний

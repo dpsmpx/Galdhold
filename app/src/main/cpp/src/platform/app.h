@@ -1,0 +1,59 @@
+/**
+ * @file app.h
+ * @brief Платформа: приложение, которое она запускает, и что она ему даёт.
+ */
+#pragma once
+#include "assets.h"
+#include "audio_output.h"
+#include "input.h"
+#include "services.h"
+#include "window.h"
+
+namespace platform {
+
+/// Что платформа даёт приложению. Объекты живут дольше приложения;
+/// окно действительно между onWindowInit и onWindowTerm.
+struct Host {
+    Window&       window;
+    Services&     services;
+    const Assets& assets;
+    AudioOutput&  audio;
+};
+
+/// Приложение поверх платформы: игра, полигон. Платформа крутит цикл —
+/// разбирает события системы и ввода и, пока приложение просит, зовёт
+/// frame(); всё содержательное решает приложение.
+class App {
+public:
+    virtual ~App() = default;
+
+    // ---- Окно и жизнь приложения ----
+    /// Окно появилось (Host::window готово).
+    virtual void onWindowInit() = 0;
+    /// Окно ушло: свернули, выключили экран.
+    virtual void onWindowTerm() = 0;
+    /// Окно сменило размер или повернулось.
+    virtual void onWindowResized() = 0;
+    virtual void onFocus(bool gained) = 0;
+    /// Системе не хватает памяти: отдать, что можно.
+    virtual void onLowMemory() = 0;
+
+    // ---- Ввод ----
+    /// Готово ли приложение принимать ввод; нет — события не трогаются.
+    virtual bool acceptsInput() const = 0;
+    virtual void onTouch(const TouchEvent& e) = 0;
+    virtual void onPadAxes(const PadAxes& a) = 0;
+    /// false — кнопка не нужна, пусть её обработает система.
+    virtual bool onKey(Key k, bool down) = 0;
+
+    // ---- Кадр ----
+    /// Рисовать ли сейчас: окно есть и приложение на переднем плане.
+    virtual bool wantsFrames() const = 0;
+    virtual void frame() = 0;
+    /// Приложение решило выйти само (кнопка «Выход»).
+    virtual bool wantsQuit() const = 0;
+    /// Последнее перед выходом: сохранить и разобрать всё.
+    virtual void shutdown() = 0;
+};
+
+} // namespace platform

@@ -4,7 +4,7 @@
  */
 #pragma once
 #include "../../core/types.h"
-#include "../chunk_manager.h"
+#include "../voxel_world.h"
 #include <glm/glm.hpp>
 #include <vector>
 
@@ -47,14 +47,14 @@ struct PathResult {
     f32 length = 0.f;
 };
 
-PathResult findPath(world::ChunkManager& world,
+PathResult findPath(world::VoxelWorld& world,
                     const glm::ivec3& startBlock,
                     const glm::ivec3& goalBlock,
                     const MoveParams& mp,
                     i32 maxIterations = 2000);
 
 /// Упрощение пути: удаляем промежуточные точки, где есть прямая видимость.
-void smoothPath(world::ChunkManager& world,
+void smoothPath(world::VoxelWorld& world,
                 std::vector<glm::ivec3>& path,
                 const MoveParams& mp);
 

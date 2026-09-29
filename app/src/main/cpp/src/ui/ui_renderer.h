@@ -10,7 +10,8 @@
 #include "../vk/vk_texture.h"
 #include "../vk/vk_buffer.h"
 #include "../vk/vk_descriptors.h"
-#include <android/asset_manager.h>
+#include "ui_atlas.h"
+#include "../platform/assets.h"
 #include <glm/glm.hpp>
 #include <array>
 #include <vector>
@@ -39,7 +40,9 @@ struct UiVertex {
 
 class UiRenderer {
 public:
-    bool init(vk::Context& ctx, AAssetManager* mgr);
+    /// atlas — атлас интерфейса: основа движка (ui::buildBaseAtlas) и
+    /// то, что дорисовал потребитель.
+    bool init(vk::Context& ctx, const platform::Assets* mgr, const UiAtlasData& atlas);
     void destroy();
 
     /// Один "батч" = один descriptor set (атлас). Мы держим 2 батча:

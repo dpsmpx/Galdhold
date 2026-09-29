@@ -4,7 +4,7 @@
  */
 #include "flora_renderer.h"
 #include "chunk_renderer.h"
-#include "flora_models.h"
+#include "flora_catalog.h"
 #include "../core/log.h"
 #include <chrono>
 #include <vector>
@@ -13,7 +13,7 @@ namespace render {
 
 using world::FloraInstance;
 
-bool FloraRenderer::init(vk::Context& ctx, AAssetManager* mgr, VkDescriptorSetLayout descLayout) {
+bool FloraRenderer::init(vk::Context& ctx, const platform::Assets* mgr, VkDescriptorSetLayout descLayout) {
     dev_ = ctx.device();
     instances_.init(dev_, ctx.physicalDevice());
     shadowInstances_.init(dev_, ctx.physicalDevice());
@@ -29,7 +29,7 @@ bool FloraRenderer::init(vk::Context& ctx, AAssetManager* mgr, VkDescriptorSetLa
     meshQuads_.resize(meshes.size());
     for (usize i = 0; i < meshes.size(); ++i) meshQuads_[i] = meshes[i].quadCount();
     LOGI("FloraRenderer готов: моделей %u, мешей %zu, собраны за %.1f мс",
-         floraModelCount(), meshes.size(), ms);
+         world::floraKinds().modelCount(), meshes.size(), ms);
     return true;
 }
 

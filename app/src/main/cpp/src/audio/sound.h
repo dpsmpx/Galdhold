@@ -1,6 +1,6 @@
 /**
  * @file sound.h
- * @brief Звук: движок AAudio, процедурные эффекты, динамическая музыка.
+ * @brief Звук: буфер звука и банк, из которого движок берёт звуки по номеру.
  */
 #pragma once
 #include "../core/types.h"
@@ -31,5 +31,23 @@ struct Sound {
         return samples[frame];
     }
 };
+
+/// Номер ноль — «без звука»: его движок не играет.
+constexpr u16 NO_SOUND = 0;
+
+/// Банк звуков: что играть по номеру.
+///
+/// Какие звуки есть и как они звучат, решает потребитель движка: он
+/// задаёт банк на старте, до AudioEngine::init. Движок зовёт prepare
+/// один раз, когда узнаёт частоту потока, и берёт звуки через get.
+struct SoundBank {
+    /// Подготовить звуки к частоте потока (синтез, загрузка).
+    void (*prepare)(u32 sampleRate) = nullptr;
+    /// Звук по номеру; nullptr — такого нет.
+    const Sound* (*get)(u16 id) = nullptr;
+};
+
+void setSoundBank(const SoundBank& bank);
+const SoundBank& soundBank();
 
 } // namespace audio

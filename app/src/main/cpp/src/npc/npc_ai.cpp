@@ -8,7 +8,7 @@
 #include "../combat/status_effects.h"
 #include "../combat/hit_detection.h"
 #include "../factions/faction.h"
-#include "../world/block.h"
+#include "../world/block_types.h"
 #include "../world/ai/pathfinding.h"
 #include "../physics/creature_motion.h"
 #include "../combat/weapon.h"

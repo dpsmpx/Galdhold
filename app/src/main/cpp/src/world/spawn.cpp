@@ -4,7 +4,7 @@
  */
 #include "spawn.h"
 #include "features.h"
-#include "block.h"
+#include "block_types.h"
 #include <memory>
 #include <vector>
 #include <cstdlib>

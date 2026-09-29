@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Обход треугольников у статичной геометрии кубов.
 
-Куб мобов, NPC, предметов и снарядов задан таблицами MOB_CUBE_V и
-MOB_CUBE_I в cube_mesh.cpp. Ошибка в такой таблице не ловится ни
+Куб мобов, NPC, предметов и снарядов задан таблицами UNIT_CUBE_V и
+UNIT_CUBE_I в cube_mesh.cpp. Ошибка в такой таблице не ловится ни
 компилятором, ни тестами: половина граней просто просвечивает насквозь,
 и заметно это только на устройстве. Здесь разбираем таблицы и требуем,
 чтобы нормаль, посчитанная по обходу, смотрела наружу от центра куба.
@@ -80,18 +80,18 @@ def cross(a, b):
 
 def check(path: Path):
     text = strip_comments(path.read_text(encoding="utf-8"))
-    vb = block(text, "MOB_CUBE_V")
-    ib = block(text, "MOB_CUBE_I")
+    vb = block(text, "UNIT_CUBE_V")
+    ib = block(text, "UNIT_CUBE_I")
     if vb is None or ib is None:
-        return [f"{path.name}: не нашёл таблиц MOB_CUBE_V/MOB_CUBE_I"]
+        return [f"{path.name}: не нашёл таблиц UNIT_CUBE_V/UNIT_CUBE_I"]
 
     verts = parse_verts(vb)
     idx = parse_idx(ib)
     errs = []
     if not verts:
-        return [f"{path.name}: MOB_CUBE_V не разобрался"]
+        return [f"{path.name}: UNIT_CUBE_V не разобрался"]
     if len(idx) % 3:
-        return [f"{path.name}: в MOB_CUBE_I {len(idx)} индексов, не кратно трём"]
+        return [f"{path.name}: в UNIT_CUBE_I {len(idx)} индексов, не кратно трём"]
 
     cx = sum(v[0] for v in verts) / len(verts)
     cy = sum(v[1] for v in verts) / len(verts)

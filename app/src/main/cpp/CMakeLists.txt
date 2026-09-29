@@ -70,12 +70,12 @@ add_custom_target(voxel_build_sha ALL
 
 add_library(native-lib SHARED
     src/main.cpp
+    src/content/content.cpp
 
     # Ядро: планировщик задач, память, журнал падений
     src/core/clipboard.cpp
     src/core/crashlog.cpp
     src/core/frame_pacer.cpp
-    src/core/file_picker.cpp
     src/core/job_system.cpp
     src/core/shared_dir.cpp
 
@@ -97,6 +97,17 @@ add_library(native-lib SHARED
     src/vk/vk_descriptors.cpp
     src/vk/vk_pipeline.cpp
     src/vk/vk_shader.cpp
+    src/platform/dir_assets.cpp
+    src/platform/services.cpp
+    src/platform/headless/headless_runner.cpp
+    src/platform/android/android_assets.cpp
+    src/platform/android/android_window.cpp
+    src/platform/android/aaudio_output.cpp
+    src/platform/android/android_services.cpp
+    src/platform/android/android_clipboard.cpp
+    src/platform/android/android_file_picker.cpp
+    src/platform/android/android_input.cpp
+    src/platform/android/android_runner.cpp
     src/vk/vk_staging_pool.cpp
     src/vk/vk_texture.cpp
 
@@ -104,8 +115,11 @@ add_library(native-lib SHARED
     src/world/ai/pathfinding.cpp
     src/world/biome.cpp
     src/world/block.cpp
+    src/world/block_types.cpp
+    src/world/flora_kinds.cpp
     src/world/chunk.cpp
     src/world/chunk_manager.cpp
+    src/world/voxel_world.cpp
     src/world/debug_scene.cpp
     src/world/enchant_altar.cpp
     src/world/features.cpp
@@ -139,6 +153,7 @@ add_library(native-lib SHARED
     src/render/mesh_table.cpp
     src/render/flora_models.cpp
     src/render/flora_batch.cpp
+    src/render/flora_catalog.cpp
     src/render/flora_renderer.cpp
     src/render/lights.cpp
     src/render/mesh_builder.cpp
@@ -174,6 +189,7 @@ add_library(native-lib SHARED
     src/ui/slider.cpp
     src/ui/text_entry.cpp
     src/ui/ui_atlas.cpp
+    src/ui/game_atlas.cpp
     src/ui/ui_context.cpp
     src/ui/ui_renderer.cpp
     src/ui/ui_system.cpp
@@ -269,6 +285,7 @@ add_library(native-lib SHARED
     src/audio/audio_events.cpp
     src/audio/music.cpp
     src/audio/sound_registry.cpp
+    src/audio/sound.cpp
 )
 
 target_include_directories(native-lib PRIVATE src)

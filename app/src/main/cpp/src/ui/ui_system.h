@@ -22,7 +22,7 @@
 #include "../config/localization.h"
 #include "../config/settings.h"
 #include "../input/touch.h"
-#include <android/asset_manager.h>
+#include "../platform/assets.h"
 #include <algorithm>
 #include <functional>
 #include <array>
@@ -344,7 +344,7 @@ const char* hotbarCaption(const items::Inventory* inv,
 
 class UiSystem {
 public:
-    bool init(vk::Context& ctx, AAssetManager* mgr);
+    bool init(vk::Context& ctx, const platform::Assets* mgr);
     void destroy();
 
     void setScreenSize(i32 w, i32 h);

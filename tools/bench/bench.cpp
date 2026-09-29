@@ -18,7 +18,7 @@
 #include "core/job_system.h"
 #include "audio/audio_engine.h"
 #include "audio/sound_registry.h"
-#include "world/block.h"
+#include "world/block_types.h"
 #include "world/chunk.h"
 #include "world/chunk_manager.h"
 #include "world/features.h"
@@ -114,6 +114,7 @@ void bench(const char* name, F&& body, const char* unit = nullptr, double units 
 } // namespace
 
 int main(int argc, char** argv) {
+    world::registerBlockTypes();   // блоки игры — до первого мира
     if (argc > 1) g_filter = argv[1];
 
     std::printf("bench: горячие участки кадра (хост, %s)\n\n",

@@ -5,7 +5,6 @@
 #pragma once
 #include "../core/types.h"
 #include "../vk/vk_context.h"
-#include "../config/localization.h"
 #include "ui_types.h"
 #include "ui_renderer.h"
 #include <functional>
@@ -51,7 +50,6 @@ public:
                    float u1 = 1.f, float v1 = 1.f);
     /// Значок предмета из атласа — квадрат со стороной size.
     /// false — значка у предмета нет (номер пуст), ничего не нарисовано.
-    bool itemIcon(u16 itemId, float x, float y, float size, UiColor c);
     /// Прямоугольник, закрашенный куском атласа интерфейса:
     /// значок кнопки, подложка. uv — [u0, v0, u1, v1].
     void atlasQuad(const float uv[4], float x, float y, float w, float h, UiColor c);
@@ -96,7 +94,7 @@ public:
 
     /// ---- Размер букв ----
     ///
-    /// Ступень шрифта (theme::TEXT_*) — не пиксели экрана. Раньше она
+    /// Ступень шрифта (у VoxelRPG — theme::TEXT_*) — не пиксели экрана. Раньше она
     /// ими была: «BODY = 2» значило два пикселя экрана на пиксель
     /// шрифта на любом телефоне, и на плотном экране 2400x1080 текст
     /// выходил в 14 пикселей — меньше трёх миллиметров, в строке
@@ -147,6 +145,17 @@ public:
         for (const Interactive& it : interactives_) out.push_back(it.rect);
         return out;
     }
+
+    /// Как рисуется button(): толщина рамки и поля по бокам — в dp,
+    /// подпись — ступенью шрифта. Числа задаёт игра (её оформление);
+    /// до того кнопка рисуется этими.
+    struct ButtonStyle {
+        float strokeDp  = 2.f;
+        float padDp     = 12.f;
+        float textScale = 2.f;
+    };
+    void setButtonStyle(const ButtonStyle& s) { buttonStyle_ = s; }
+    const ButtonStyle& buttonStyle() const { return buttonStyle_; }
 
     /// ---- Кнопка ----
     bool button(const std::string& label, Rect r, int interactiveIdx,
@@ -226,7 +235,8 @@ private:
     std::vector<TextRun>*     runSink_  = nullptr;
     float textUnitPx_ = 1.f;
     float dpPx_       = 1.f;
-    float widgetScale_ = 2.f;   // theme::TEXT_BODY
+    float widgetScale_ = 2.f;
+    ButtonStyle buttonStyle_{};
     i32 screenW_ = 1080;
     i32 screenH_ = 1920;
 

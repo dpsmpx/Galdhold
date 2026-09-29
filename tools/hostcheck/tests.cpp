@@ -34,6 +34,7 @@
 #include "render/flora_batch.h"
 #include "render/item_renderer.h"
 #include "ui/ui_atlas.h"
+#include "ui/game_atlas.h"
 #include "trade/trade.h"
 #include "ecs/components.h"
 #include "npc/dialogue.h"
@@ -83,14 +84,17 @@
 #include "core/memory.h"
 #include "ecs/registry.h"
 #include "save/save_format.h"
-#include "world/block.h"
+#include "world/block_types.h"
+#include "content/content.h"
 #include "world/chunk.h"
 #include "world/debug_scene.h"
 #include "world/chunk_manager.h"
 #include "render/mesh_builder.h"
 #include "render/chunk_renderer.h"
 #include "core/clipboard.h"
-#include "core/file_picker.h"
+#include "platform/android/android_file_picker.h"
+#include "platform/android/android_input.h"
+#include "platform/headless/headless_runner.h"
 #include "config/settings.h"
 #include "render/camera.h"
 #include "render/lights.h"
@@ -149,6 +153,7 @@
 #include "entity/creature_info.h"
 #include "ui/ui_theme.h"
 #include "ui/ui_atlas.h"
+#include "ui/game_atlas.h"
 #include "ui/font_data.h"
 #include "ui/ui_system.h"
 #include "ui/control_icons.h"
@@ -191,6 +196,15 @@ void check(bool cond, const char* what) {
         ++g_failed;
         std::printf("    FAIL %s  [%s]\n", what, g_group);
     }
+}
+
+/// Касание сырым MotionEvent Android — тем же переводом, что у
+/// платформы (platform::androidTouch), и в движковый TouchInput.
+bool touchRaw(input::TouchInput& t, i32 action, i32 idx, i32 id,
+              f32 x, f32 y, f32 at) {
+    platform::TouchEvent e;
+    if (!platform::androidTouch(action, idx, id, x, y, at, e)) return false;
+    return t.onTouch(e);
 }
 
 // ------------------------------------------------------------
@@ -1500,7 +1514,7 @@ void testNeighborArrivalTriggersRemesh() {
     // только своего чанка, но и четырёх соседей. Без этого чанк,
     // смешированный без соседа, навсегда остался бы с дырой на стыке —
     // ровно то, ради чего UNKNOWN и вводился.
-    const std::string cm = readSource("app/src/main/cpp/src/world/chunk_manager.cpp");
+    const std::string cm = readSource("app/src/main/cpp/src/world/voxel_world.cpp");
     if (cm.empty()) { check(true, "исходник не найден, проверка пропущена"); return; }
 
     const usize gen = cm.find("c->generated.store(true");
@@ -4449,7 +4463,7 @@ void testResumeLeavesNoGhosts() {
 
         // Палец на кнопке прыжка: центр кнопки в пикселях.
         const glm::vec2 c = t.buttonCenterPx(jump);
-        t.onTouch(AMOTION_EVENT_ACTION_DOWN, 0, 7, c.x, c.y, 0.f);
+        touchRaw(t, AMOTION_EVENT_ACTION_DOWN, 0, 7, c.x, c.y, 0.f);
         check(t.isButtonHeld(jump), "кнопка прыжка зажата");
 
         t.clearButtons();
@@ -4459,8 +4473,8 @@ void testResumeLeavesNoGhosts() {
         const u32 again = t.addButton(glm::vec2(0.8f, -0.6f), 60.f);
         check(t.buttonCount() == 1, "новая раскладка — единственная");
         check(!t.isButtonHeld(again), "новая кнопка не наследует чужое нажатие");
-        t.onTouch(AMOTION_EVENT_ACTION_UP, 0, 7, c.x, c.y, 0.1f);
-        t.onTouch(AMOTION_EVENT_ACTION_DOWN, 0, 8, c.x, c.y, 0.2f);
+        touchRaw(t, AMOTION_EVENT_ACTION_UP, 0, 7, c.x, c.y, 0.1f);
+        touchRaw(t, AMOTION_EVENT_ACTION_DOWN, 0, 8, c.x, c.y, 0.2f);
         check(t.isButtonHeld(again), "и ловит касание сама");
     }
 
@@ -5094,7 +5108,7 @@ void testGraphicsSettingsEffects() {
             drops.push_back(d);
         }
         const glm::vec3 eye(0.f, 70.f, -1.f);
-        std::vector<render::MobInstance> hi, lo;
+        std::vector<render::BoxInstance> hi, lo;
         render::precipInstances(drops, 0.f, eye, hi, render::particleBudget(ParticleQuality::High));
         render::precipInstances(drops, 0.f, eye, lo, render::particleBudget(ParticleQuality::Low));
         char m[160];
@@ -5110,7 +5124,7 @@ void testGraphicsSettingsEffects() {
         b.origin = { 0.f, 70.f, 4.f };
         b.count = 64; b.speed = 1.f; b.size = 0.1f; b.life = 5.f; b.color = 0xFFFFFFFFu;
         pool.emit(b);
-        std::vector<render::MobInstance> dh, dl, doff;
+        std::vector<render::BoxInstance> dh, dl, doff;
         render::particleInstances(pool, eye, dh, render::particleBudget(ParticleQuality::High));
         render::particleInstances(pool, eye, dl, render::particleBudget(ParticleQuality::Low));
         render::particleInstances(pool, eye, doff, render::particleBudget(ParticleQuality::Off));
@@ -14028,15 +14042,15 @@ void testHotbarInGame() {
     auto down = [&](i32 id, i32 idx, f32 x, f32 y, f32 at) {
         const i32 act = idx == 0 ? AMOTION_EVENT_ACTION_DOWN
             : (AMOTION_EVENT_ACTION_POINTER_DOWN | (idx << AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT));
-        t.onTouch(act, idx, id, x, y, at);
+        touchRaw(t, act, idx, id, x, y, at);
     };
     auto up = [&](i32 id, i32 idx, f32 x, f32 y, f32 at) {
         const i32 act = idx == 0 ? AMOTION_EVENT_ACTION_UP
             : (AMOTION_EVENT_ACTION_POINTER_UP | (idx << AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT));
-        t.onTouch(act, idx, id, x, y, at);
+        touchRaw(t, act, idx, id, x, y, at);
     };
     auto move = [&](i32 id, f32 x, f32 y, f32 at) {
-        t.onTouch(AMOTION_EVENT_ACTION_MOVE, 0, id, x, y, at);
+        touchRaw(t, AMOTION_EVENT_ACTION_MOVE, 0, id, x, y, at);
     };
 
     // ---- 1. Касание ячейки — это ячейка, а не джойстик ----
@@ -14153,13 +14167,13 @@ void testSprintByDoubleTap() {
     constexpr f32 JX = 400.f, JY = 800.f;
 
     auto down = [](input::TouchInput& t, f32 x, f32 y, f32 at) {
-        t.onTouch(AMOTION_EVENT_ACTION_DOWN, 0, 1, x, y, at);
+        touchRaw(t, AMOTION_EVENT_ACTION_DOWN, 0, 1, x, y, at);
     };
     auto up = [](input::TouchInput& t, f32 x, f32 y, f32 at) {
-        t.onTouch(AMOTION_EVENT_ACTION_UP, 0, 1, x, y, at);
+        touchRaw(t, AMOTION_EVENT_ACTION_UP, 0, 1, x, y, at);
     };
     auto move = [](input::TouchInput& t, f32 x, f32 y, f32 at) {
-        t.onTouch(AMOTION_EVENT_ACTION_MOVE, 0, 1, x, y, at);
+        touchRaw(t, AMOTION_EVENT_ACTION_MOVE, 0, 1, x, y, at);
     };
 
     // ---- 1. Одиночное нажатие бег не включает ----
@@ -14259,15 +14273,15 @@ void testJoystickZoneAndPinch() {
     auto down = [](input::TouchInput& t, i32 id, i32 idx, f32 x, f32 y, f32 at) {
         const i32 act = idx == 0 ? AMOTION_EVENT_ACTION_DOWN
             : (AMOTION_EVENT_ACTION_POINTER_DOWN | (idx << AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT));
-        t.onTouch(act, idx, id, x, y, at);
+        touchRaw(t, act, idx, id, x, y, at);
     };
     auto up = [](input::TouchInput& t, i32 id, i32 idx, f32 x, f32 y, f32 at) {
         const i32 act = idx == 0 ? AMOTION_EVENT_ACTION_UP
             : (AMOTION_EVENT_ACTION_POINTER_UP | (idx << AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT));
-        t.onTouch(act, idx, id, x, y, at);
+        touchRaw(t, act, idx, id, x, y, at);
     };
     auto move = [](input::TouchInput& t, i32 id, f32 x, f32 y, f32 at) {
-        t.onTouch(AMOTION_EVENT_ACTION_MOVE, 0, id, x, y, at);
+        touchRaw(t, AMOTION_EVENT_ACTION_MOVE, 0, id, x, y, at);
     };
 
     // ---- 1. Зона меньше половины экрана и лежит в нижнем углу ----
@@ -15207,9 +15221,12 @@ void testIsoSnapshotIsTerrainOnlyAndTimeless() {
         check(both.find("voxelPipelineDesc") != std::string::npos,
               "и берёт то же описание конвейера");
 
-        // Растения — те же, что в игре, и тем же путём.
-        check(src.find("world::floraStillStands(f, voxel)") != std::string::npos,
-              "растения отбираются по вокселям тем же floraStillStands, что при мешировании");
+        // Растения — те же, что в игре, и тем же путём: их отбирает
+        // источник мира, как и при мешировании чанка.
+        const std::string vw = readSource("app/src/main/cpp/src/world/voxel_world.cpp");
+        check(src.find("src.models(chunk, placed)") != std::string::npos &&
+              vw.find("mgr->source_->models(*c, flora)") != std::string::npos,
+              "растения отбирает тот же источник мира (WorldSource::models), что и меширование");
         check(src.find("buildFloraMeshes()") != std::string::npos &&
               src.find("floraPipelineDesc(") != std::string::npos,
               "и рисуются теми же моделями и тем же описанием конвейера");
@@ -16268,7 +16285,7 @@ void testEntityInstanceBudget() {
         // бюджет назван, чтобы следующее усложнение моделей упёрлось
         // в проверку, а не в кадр на устройстве.
         check(perEntity <= 20.f, "на сущность уходит не больше двадцати коробок");
-        check(fifty * sizeof(render::MobInstance) <= 64u * 1024u,
+        check(fifty * sizeof(render::BoxInstance) <= 64u * 1024u,
               "полсотни существ укладываются в 64 КБ инстанс-буфера");
     }
 
@@ -16331,7 +16348,7 @@ void testInstanceColorByteOrder() {
     // Атрибут объявлен VK_FORMAT_R8G8B8A8_UNORM. Такой формат берёт
     // четыре байта В ПОРЯДКЕ ПАМЯТИ, а не разряды слова. Значит
     // проверять надо именно память, а не число.
-    render::MobInstance inst{};
+    render::BoxInstance inst{};
     inst.colorGpu = render::packInstanceColor(0xF2D3B0FFu);   // тон кожи
 
     u8 bytes[4];
@@ -16375,13 +16392,13 @@ void testInstanceColorByteOrder() {
     // Поле называется colorGpu нарочно: забытое место присваивания не
     // соберётся. Проверка стережёт и это имя, и формат атрибута — на
     // нём держится вся раскладка байтов.
-    const std::string h = readSource("app/src/main/cpp/src/render/mob_renderer.h");
+    const std::string h = readSource("app/src/main/cpp/src/render/box_instance.h");
     if (!h.empty()) {
         check(h.find("u32       colorGpu;") != std::string::npos,
               "поле инстанса называется colorGpu");
         check(h.find("VK_FORMAT_R8G8B8A8_UNORM") != std::string::npos,
               "атрибут цвета читает байты в порядке памяти");
-        check(h.find("static_assert(offsetof(MobInstance, colorGpu) == 24);")
+        check(h.find("static_assert(offsetof(BoxInstance, colorGpu) == 24);")
               != std::string::npos, "смещение цвета сверяется компилятором");
     }
     usize raws = 0;
@@ -20670,7 +20687,7 @@ void testRainAndSnowParticles() {
             // Глаз для инстансов — далеко вверху: у самого глаза капли
             // гаснут, а здесь проверяется, что вдали не пропала ни одна.
             const glm::vec3 far = eye + glm::vec3(0.f, 500.f, 0.f);
-            std::vector<render::MobInstance> inst;
+            std::vector<render::BoxInstance> inst;
             render::precipInstances(p, 0.f, far, inst);
             check(inst.size() == p.liveCount(),
                   "инстансов ровно столько, сколько живых капель");
@@ -20687,7 +20704,7 @@ void testRainAndSnowParticles() {
                 check(fwd.y < -0.9f, "и смотрит вниз, куда и падает");
             }
 
-            std::vector<render::MobInstance> snowInst;
+            std::vector<render::BoxInstance> snowInst;
             world::Precipitation s;
             for (i32 i = 0; i < 40; ++i)
                 s.update(mgr, eye, 1.f, 1.f, glm::vec2{ 0.f }, 1.f / 60.f);
@@ -20715,7 +20732,7 @@ void testRainAndSnowParticles() {
                         if (d.alive && glm::length(d.pos - at) <= r) ++n;
                     return n;
                 };
-                std::vector<render::MobInstance> nearInst;
+                std::vector<render::BoxInstance> nearInst;
                 render::precipInstances(p, 0.f, d0->pos, nearInst);
                 check(nearInst.size() ==
                           p.liveCount() - countNear(d0->pos, render::PRECIP_NEAR_HIDE),
@@ -22425,7 +22442,8 @@ void testWorldKeepsItsSlot() {
     check(!m.empty(), "main.cpp прочитан");
     const usize bad = m.find("doSave(save::SaveManager::AUTOSAVE_PROFILE");
     check(bad == std::string::npos, "ни одно сохранение не пишет мимо слота мира в автосохранение");
-    for (const char* at : { "void exitToMenu()", "void leaveWindow()", "case APP_CMD_LOST_FOCUS:",
+    for (const char* at : { "void exitToMenu()", "void leaveWindow()",
+                            "void onFocus(bool gained) override {",
                             "autosaveTimer = 0.f;" }) {
         const usize from = m.find(at);
         char msg[160];
@@ -22544,7 +22562,7 @@ void testContinueLastWorldAndFilePicker() {
         const std::string java =
             readSource("app/src/main/java/com/voxelrpg/game/MainActivity.java");
         const std::string cpp =
-            readSource("app/src/main/cpp/src/core/file_picker.cpp");
+            readSource("app/src/main/cpp/src/platform/android/android_file_picker.cpp");
         const std::string manifest =
             readSource("app/src/main/AndroidManifest.xml");
         check(!java.empty(), "класс активности на месте");
@@ -22599,7 +22617,7 @@ void testContinueLastWorldAndFilePicker() {
         const std::string src = readSource("app/src/main/cpp/src/main.cpp");
         check(!src.empty(), "main.cpp прочитан");
         if (src.empty()) return;
-        const usize picker = src.find("sys::openWorldPicker");
+        const usize picker = src.find("services_.openFilePicker()");
         const usize folder = src.find("importFromFolder");
         check(picker != std::string::npos, "системный выбор файла вызывается");
         check(folder != std::string::npos, "запасной путь на месте");
@@ -23446,7 +23464,7 @@ void testTreeSpells() {
         while (top > 0 && !world::blocks().get(world.getVoxel(gx, top, gz)).isSolid) --top;
         const glm::ivec3 base{ gx, top, gz }, cell{ gx, top + 1, gz };
         const u16 cellBlock = world.getVoxel(cell.x, cell.y, cell.z);
-        const bool dry = !world::blocks().get(cellBlock).isLiquid;
+        const bool dry = !world::blocks().get(cellBlock).isLiquid();
 
         // Струя, направленная под ноги, поджигает землю сама.
         {
@@ -29497,7 +29515,7 @@ void testHitsLeaveAMark() {
         // Догоревшие в список для рендера не попадают: к этому
         // моменту часть горсти уже погасла.
         {
-            std::vector<render::MobInstance> inst;
+            std::vector<render::BoxInstance> inst;
             render::particleInstances(p, eye, inst);
             std::snprintf(m, sizeof(m),
                           "в список рендера попали только живые: %u из %u в пуле",
@@ -29587,7 +29605,7 @@ void testHitsLeaveAMark() {
 
         // Глаз далеко: гашение у камеры проверяется отдельно, ниже.
         const glm::vec3 far{ 1.f, 90.f, 2.f };
-        std::vector<render::MobInstance> inst;
+        std::vector<render::BoxInstance> inst;
         render::particleInstances(p, far, inst);
         check(inst.size() == p.liveCount(),
               "инстансов ровно столько, сколько живых осколков");
@@ -29603,7 +29621,7 @@ void testHitsLeaveAMark() {
             // И повёрнут: гранями по осям мира стоял бы блок, а не
             // обломок.
             i32 axisAligned = 0;
-            for (const render::MobInstance& q : inst) {
+            for (const render::BoxInstance& q : inst) {
                 const glm::vec3 fwd = orient::qrot(q.rot, glm::vec3(0, 0, 1));
                 if (std::fabs(fwd.z) > 0.999f) ++axisAligned;
             }
@@ -29635,12 +29653,12 @@ void testHitsLeaveAMark() {
             // осветлённая копия.
             world::particles().reset();
             world::blockBreakBurst({ 2, 70, 2 }, world::STONE);
-            std::vector<render::MobInstance> chips;
+            std::vector<render::BoxInstance> chips;
             render::particleInstances(world::particles(), glm::vec3(0.f, 90.f, 0.f), chips);
             const world::BlockDef& st = world::blocks().get(world::STONE);
             const i32 wantR = (i32)((st.colorTop >> 24) & 0xFFu);
             i32 sum = 0, n = 0;
-            for (const render::MobInstance& q : chips) {
+            for (const render::BoxInstance& q : chips) {
                 // Обратно из порядка видеокарты: R — младший байт.
                 const i32 r = (i32)(q.colorGpu & 0xFFu);
                 sum += (i32)((f32)r * render::PROJECTILE_FRAG_GAIN);
@@ -30009,7 +30027,7 @@ void testYouCanSeeWhoYouFight() {
         b.color = 0xFFFFFFFFu;
         p.emit(b);
 
-        std::vector<render::MobInstance> inst;
+        std::vector<render::BoxInstance> inst;
 
         // Глаз ровно там же, где горсть.
         render::particleInstances(p, glm::vec3(0.f, 64.f, 0.f), inst);
@@ -30403,7 +30421,7 @@ void testHudWasFinallyLookedAt() {
             for (const glm::vec3& cc : circles)
                 if (glm::length(glm::vec2(cc.x, cc.y) - glm::vec2(freeX, freeY)) <= cc.z) ++onButton;
             check(onButton == 0, "точка касания для палки не на кнопке");
-            t.onTouch(AMOTION_EVENT_ACTION_DOWN, 0, 1, freeX, freeY, 0.f);
+            touchRaw(t, AMOTION_EVENT_ACTION_DOWN, 0, 1, freeX, freeY, 0.f);
             std::snprintf(m, sizeof(m),
                           "%s: джойстик заводится напротив кнопок (x=%.0f)",
                           lefty ? "левша" : "правша", (double)freeX);
@@ -32741,7 +32759,7 @@ void testWindowLifecycle() {
         return m.substr(at, end == std::string::npos ? 4000 : end - at);
     };
 
-    const std::string term = body("void onWindowTerm() {");
+    const std::string term = body("void onWindowTerm() override {");
     check(!term.empty() && term.find("vk.releaseSurface()") != std::string::npos &&
           term.find("audio::engine().suspend()") != std::string::npos &&
           term.find("suspended_ = true") != std::string::npos &&
@@ -32754,13 +32772,13 @@ void testWindowLifecycle() {
           term.find("audio::engine().shutdown()") == std::string::npos,
           "и ничего не разбирает: ни устройства, ни мира, ни сущностей, ни звука");
 
-    const std::string init = body("void onWindowInit(android_app* app) {");
-    const usize res = init.find("resumeWindow(app)");
+    const std::string init = body("void onWindowInit() override {");
+    const usize res = init.find("resumeWindow()");
     const usize full = init.find("crash::step(");
     check(res != std::string::npos && full != std::string::npos && res < full,
           "вернувшееся окно сперва пробует прежнее устройство, и только потом полную сборку");
 
-    const std::string resume = body("bool resumeWindow(android_app* app) {");
+    const std::string resume = body("bool resumeWindow() {");
     check(resume.find("vk.recreateSurface(w)") != std::string::npos &&
           resume.find("audio::engine().resume()") != std::string::npos &&
           resume.find("ui->setScreenSize(") != std::string::npos &&
@@ -32773,11 +32791,20 @@ void testWindowLifecycle() {
           all.find("world.reset()") != std::string::npos &&
           all.find("audio::engine().shutdown()") != std::string::npos,
           "полная разборка — только при выходе");
+    // Выход из меню и закрытие активности идут через App::shutdown:
+    // полная разборка и мир, а не сворачивание.
+    const std::string quit = body("void shutdown() override {");
+    check(quit.find("shutdownAll();") != std::string::npos &&
+          quit.find("releaseWorld();") != std::string::npos &&
+          quit.find("onWindowTerm") == std::string::npos,
+          "выход приложения разбирает всё, а не сворачивается");
+    const std::string run =
+        readSource("app/src/main/cpp/src/platform/android/android_runner.cpp");
     usize quits = 0;
-    for (usize at = m.find("eng.shutdownAll();"); at != std::string::npos;
-         at = m.find("eng.shutdownAll();", at + 1)) ++quits;
-    check(quits == 2 && m.find("eng.onWindowTerm();") == std::string::npos,
-          "выход из меню и закрытие приложения разбирают всё, а не сворачиваются");
+    for (usize at = run.find("a.shutdown();"); at != std::string::npos;
+         at = run.find("a.shutdown();", at + 1)) ++quits;
+    check(quits == 2,
+          "платформа зовёт его и на выход из меню, и на закрытие активности");
 
     // Контекст: поверхность уходит одна, устройство остаётся.
     const std::string ctx = readSource("app/src/main/cpp/src/vk/vk_context.cpp");
@@ -32792,7 +32819,7 @@ void testWindowLifecycle() {
           rel.find("vkDestroyDevice") == std::string::npos &&
           rel.find("vkDeviceWaitIdle") != std::string::npos,
           "releaseSurface: дождаться GPU, отпустить цепочку и поверхность, устройство не трогать");
-    const std::string rec = fn("bool Context::recreateSurface(ANativeWindow* window) {");
+    const std::string rec = fn("bool Context::recreateSurface(const platform::Window& window) {");
     check(rec.find("vkGetPhysicalDeviceSurfaceSupportKHR") != std::string::npos &&
           rec.find("swapFormat_ != before") != std::string::npos &&
           rec.find("createFramebuffers()") != std::string::npos,
@@ -33921,9 +33948,9 @@ void testButtonLayoutEditor() {
     glm::vec2 got{0.f};
     touch.setLayoutCallback([&](u32, glm::vec2 off) { got = off; });
     const glm::vec2 c = touch.buttonCenterPx(ids[0]);
-    touch.onTouch(AMOTION_EVENT_ACTION_DOWN, 0, 3, c.x, c.y, 0.f);
-    touch.onTouch(AMOTION_EVENT_ACTION_MOVE, 0, 3, (f32)W + 400.f, -300.f, 0.1f);
-    touch.onTouch(AMOTION_EVENT_ACTION_UP, 0, 3, (f32)W + 400.f, -300.f, 0.2f);
+    touchRaw(touch, AMOTION_EVENT_ACTION_DOWN, 0, 3, c.x, c.y, 0.f);
+    touchRaw(touch, AMOTION_EVENT_ACTION_MOVE, 0, 3, (f32)W + 400.f, -300.f, 0.1f);
+    touchRaw(touch, AMOTION_EVENT_ACTION_UP, 0, 3, (f32)W + 400.f, -300.f, 0.2f);
     const glm::vec2 c2 = touch.buttonCenterPx(ids[0]);
     const f32 r2 = touch.buttonRadiusPx(ids[0]);
     check(c2.x + r2 <= (f32)W + 0.5f && c2.y - r2 >= -0.5f,
@@ -34100,7 +34127,7 @@ void testHarvestRules() {
     {
         int bad = 0;
         for (u16 b = 1; b < world::BLOCK_COUNT; ++b) {
-            if (b == world::BEDROCK || world::blocks().get(b).isLiquid) continue;
+            if (b == world::BEDROCK || world::blocks().get(b).isLiquid()) continue;
             bool any = harvestSeconds(b, items::ITEM_NONE) >= 0.f;
             for (u16 id = 1; id < items::ITEM_COUNT && !any; ++id)
                 if (items::items().isTool(id)) any = harvestSeconds(b, id) >= 0.f;
@@ -35285,7 +35312,68 @@ void testPresentationScreen() {
     config::L().setLanguage(savedCfg.language);
 }
 
+// ------------------------------------------------------------
+// Платформа без окна: приложение крутится кадрами и выходит
+//
+// Режим для CI и автоматических прогонов (решения Р2, Р5): окна нет,
+// ассеты из каталога, звука нет. Раннер обязан дать кадры, пока
+// приложение их просит, остановиться по его выходу или по пределу и
+// ровно один раз позвать shutdown().
+// ------------------------------------------------------------
+namespace {
+struct CountingApp final : platform::App {
+    u32 frames = 0, shutdowns = 0, quitAfter = 0;
+    void onWindowInit() override {}
+    void onWindowTerm() override {}
+    void onWindowResized() override {}
+    void onFocus(bool) override {}
+    void onLowMemory() override {}
+    bool acceptsInput() const override { return false; }
+    void onTouch(const platform::TouchEvent&) override {}
+    void onPadAxes(const platform::PadAxes&) override {}
+    bool onKey(platform::Key, bool) override { return false; }
+    bool wantsFrames() const override { return true; }
+    void frame() override { ++frames; }
+    bool wantsQuit() const override { return quitAfter && frames >= quitAfter; }
+    void shutdown() override { ++shutdowns; }
+};
+} // namespace
+
+void testHeadlessPlatform() {
+    group("платформа без окна: кадры, выход, службы");
+
+    // Ассеты — из каталога исходников шейдеров: он есть в репозитории.
+    platform::HeadlessPlatform hp({ "no/such/dir", "app/src/main/cpp/shaders" }, "/tmp");
+    {
+        CountingApp a;
+        a.quitAfter = 5;
+        const u32 n = platform::runHeadless(hp, a, 100);
+        check(n == 5 && a.frames == 5, "приложение вышло само — кадров столько, сколько оно просило");
+        check(a.shutdowns == 1, "shutdown позван ровно один раз");
+    }
+    {
+        CountingApp a;
+        const u32 n = platform::runHeadless(hp, a, 7);
+        check(n == 7 && a.shutdowns == 1, "предел кадров останавливает цикл");
+    }
+    check(!jobs::gJobs.running(), "свой планировщик раннер за собой останавливает");
+
+    const platform::Host h = hp.host();
+    VkSurfaceKHR surf = VK_NULL_HANDLE;
+    check(h.window.width() == 0 && !h.window.createSurface(VK_NULL_HANDLE, &surf),
+          "окна нет — и поверхности не создать");
+    check(!h.audio.available(), "звукового вывода нет");
+    check(h.services.dataDir() == "/tmp" && !h.services.copyToClipboard("x"),
+          "каталог данных задан, буфера обмена нет");
+    std::vector<u8> text;
+    check(h.assets.read("voxel.vert", text) && !text.empty(),
+          "ассеты читаются из каталогов по порядку");
+    check(!h.assets.read("нет_такого.spv", text) && text.empty(),
+          "а чего нет — того нет");
+}
+
 int main() {
+    content::registerAll();   // содержимое игры — до первого мира
     std::printf("hostcheck: проверки логики\n");
     testNoise();
     testTerrain();
@@ -35523,6 +35611,7 @@ int main() {
     testGenLayers();
     testCreatureShadows();
     testWindowLifecycle();
+    testHeadlessPlatform();
     testPresentationScript();
     testPresentationScene();
     testPresentationEdits();

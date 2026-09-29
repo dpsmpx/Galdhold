@@ -5,8 +5,8 @@
 #pragma once
 #include "../core/types.h"
 #include "vk_scene_target.h"
+#include "../platform/window.h"
 #include <vulkan/vulkan.h>
-#include <android/native_window.h>
 #include <functional>
 #include <vector>
 
@@ -19,7 +19,7 @@ namespace vk {
 /// подпрохода, операции загрузки и раскладки вложений — это ровно то
 /// место, где ошибка видна только на устройстве. Пока числа жили
 /// внутри Context, проверить их было нечем: Context требует окна
-/// Android и цепочки показа, а проверка идёт без экрана.
+/// и цепочки показа, а проверка идёт без экрана.
 ///
 /// finalColorLayout — единственное, чем два случая отличаются: игра
 /// отдаёт изображение показу, проверка — копированию.
@@ -34,9 +34,10 @@ bool createFinalRenderPass(VkDevice dev, VkFormat color, VkFormat depth, VkRende
 
 class Context {
 public:
-    bool init(ANativeWindow* window);
+    bool init(const platform::Window& window);
     void shutdown();
-    void onResize(ANativeWindow* window);
+    /// Окно сменило размер или повернулось: пересобрать цепочку показа.
+    void onResize();
 
     // ---- Окно ушло и вернулось ----
     //
@@ -53,7 +54,7 @@ public:
     /// устройстве. false — не вышло (очередь не умеет показывать в эту
     /// поверхность или формат цепочки стал другим, и проходы под него
     /// не годятся); тогда нужна полная разборка и init.
-    bool recreateSurface(ANativeWindow* window);
+    bool recreateSurface(const platform::Window& window);
     bool hasDevice() const  { return device_ != VK_NULL_HANDLE; }
     bool hasSurface() const { return surface_ != VK_NULL_HANDLE; }
     /// Сколько раз окно возвращалось на то же устройство.
@@ -283,8 +284,8 @@ private:
     VkSurfaceTransformFlagBitsKHR surfaceTransform_ =
         VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
 
-    bool createInstance();
-    bool createSurface(ANativeWindow* w);
+    bool createInstance(const platform::Window& window);
+    bool createSurface(const platform::Window& w);
     bool pickPhysicalDevice();
     bool createLogicalDevice();
     /// Режим показа по настройке vsyncWanted_; заодно запоминает, что

@@ -1,17 +1,15 @@
 /**
  * @file audio_engine.h
- * @brief Звук: движок AAudio, процедурные эффекты, динамическая музыка.
+ * @brief Звук: микшер голосов поверх вывода платформы (platform::AudioOutput).
  */
 #pragma once
 #include "../core/types.h"
-#include "audio_types.h"
+#include "../platform/audio_output.h"
 #include "sound.h"
+#include "voice.h"
 #include <atomic>
 #include <glm/glm.hpp>
 #include <algorithm>
-
-struct AAudioStreamStruct;
-typedef struct AAudioStreamStruct AAudioStream;
 
 namespace audio {
 
@@ -37,7 +35,7 @@ enum VoiceState : u32 {
 struct Voice {
     std::atomic<u32> state{ VoiceState_Free };
 
-    SoundId       soundId      = SOUND_NONE;
+    u16           soundId      = NO_SOUND;
     const Sound*  sound        = nullptr;
     /// Положение в источнике, 16.16 долей сэмпла. Только микшер.
     u64           cursor       = 0;
@@ -74,9 +72,9 @@ public:
     /// Дробная часть курсора воспроизведения: 16 бит.
     ///
     /// Нужна затем, что частота звука и частота потока не обязаны
-    /// совпадать. Музыка синтезируется на MUSIC_RATE — у синусного
-    /// пэда выше шести килогерц нет ничего, а шестнадцать дорожек на
-    /// полной частоте стоили бы полсотни мегабайт.
+    /// совпадать: звук банка вправе быть записан на своей частоте (у
+    /// VoxelRPG музыка синтезируется вчетверо ниже потока — у
+    /// синусного пэда выше шести килогерц нет ничего).
     static constexpr u32 FIXED_SHIFT = 16;
     static constexpr u32 FIXED_ONE   = 1u << FIXED_SHIFT;
 
@@ -96,12 +94,16 @@ public:
     /// будет пробовать ещё раз в секунду, как после отключения.
     bool resume();
 
-    bool isRunning() const { return stream_ != nullptr; }
+    bool isRunning() const { return out_ && out_->isOpen(); }
+
+    /// Вывод платформы. Задаётся до init(); без него звука нет, а
+    /// микшер и голоса работают (так их проверяют тесты).
+    void setOutput(platform::AudioOutput* out) { out_ = out; }
 
     void update(f32 dt, const AudioListener& listener);
 
-    VoiceHandle play(SoundId id, f32 gain = 1.f, bool looping = false);
-    VoiceHandle play3D(SoundId id, const glm::vec3& pos,
+    VoiceHandle play(u16 id, f32 gain = 1.f, bool looping = false);
+    VoiceHandle play3D(u16 id, const glm::vec3& pos,
                        f32 gain = 1.f, bool looping = false);
 
     void stop(VoiceHandle v, f32 fadeSec = 0.f);
@@ -125,7 +127,7 @@ public:
 
     void mixInto(f32* out, u32 frames);
 
-    /// Из обратного вызова ошибки AAudio (его поток). Поток, отключённый
+    /// Из обратного вызова вывода (его поток). Поток, отключённый
     /// системой (сняли наушники, отвалился Bluetooth), больше не играет,
     /// и закрывать его из этого обратного вызова нельзя — только
     /// пометить, а переоткрыть в update() на игровом потоке.
@@ -149,7 +151,7 @@ private:
     bool openStream();
     void closeStream();
 
-    AAudioStream* stream_ = nullptr;
+    platform::AudioOutput* out_ = nullptr;
     u32 sampleRate_ = 48000;
     u32 requestedRate_ = 48000;
     /// Между init() и shutdown(): звук нужен, даже если поток сейчас

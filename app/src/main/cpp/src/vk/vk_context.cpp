@@ -95,8 +95,8 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(
 
 } // namespace
 
-bool Context::init(ANativeWindow* window) {
-    if (!createInstance()) return false;
+bool Context::init(const platform::Window& window) {
+    if (!createInstance(window)) return false;
     if (!createSurface(window)) return false;
     if (!pickPhysicalDevice()) return false;
     if (!createLogicalDevice()) return false;
@@ -127,8 +127,9 @@ bool Context::init(ANativeWindow* window) {
 // в toolchains/llvm/.../lib/linux/arm64) и пересобрать APK. Поэтому
 // проверка «есть ли слой» и есть выключатель: отдельного флага
 // сборки не нужно, а забыть его переключить невозможно.
-bool Context::createInstance() {
-    std::vector<const char*> exts   = { "VK_KHR_surface", "VK_KHR_android_surface" };
+bool Context::createInstance(const platform::Window& window) {
+    std::vector<const char*> exts;
+    window.vulkanExtensions(exts);
     std::vector<const char*> layers;
 
     const bool haveValidation = instanceLayerPresent("VK_LAYER_KHRONOS_validation");
@@ -181,11 +182,8 @@ bool Context::createInstance() {
     return true;
 }
 
-bool Context::createSurface(ANativeWindow* w) {
-    VkAndroidSurfaceCreateInfoKHR ci{VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR};
-    ci.window = w;
-    VKCHECK(vkCreateAndroidSurfaceKHR(instance_, &ci, nullptr, &surface_));
-    return true;
+bool Context::createSurface(const platform::Window& w) {
+    return w.createSurface(instance_, &surface_);
 }
 
 bool Context::pickPhysicalDevice() {
@@ -641,7 +639,7 @@ bool Context::surfaceExtentChanged() const {
            caps.currentExtent.height != swapExtent_.height;
 }
 
-void Context::onResize(ANativeWindow* /*window*/) {
+void Context::onResize() {
     destroySwapchain();
     if (!createSwapchain())    { LOGE("resize: swapchain"); return; }
     // Число изображений при пересоздании может измениться, а семафоры
@@ -671,8 +669,8 @@ void Context::releaseSurface() {
     LOGI("Vulkan: окно ушло — поверхность отпущена, устройство остаётся");
 }
 
-bool Context::recreateSurface(ANativeWindow* window) {
-    if (!device_ || !instance_ || !window) return false;
+bool Context::recreateSurface(const platform::Window& window) {
+    if (!device_ || !instance_) return false;
     if (surface_) releaseSurface();
     if (!createSurface(window)) return false;
 

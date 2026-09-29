@@ -3,7 +3,6 @@
  * @brief Сенсорное управление: джойстик, экранные кнопки, геймпад.
  */
 #include "touch.h"
-#include <android/input.h>
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -225,42 +224,25 @@ void TouchInput::setJoystickLeftHanded(bool leftHanded) {
 }
 
 // ============================================================
-// Разбор MotionEvent
+// Разбор касания
 // ============================================================
 
-bool TouchInput::onTouch(i32 action, i32 pointerIdx, i32 pointerId,
-                         f32 x, f32 y, f32 timeSec)
-{
-    const i32 masked  = action & AMOTION_EVENT_ACTION_MASK;
-    const i32 changed = (action & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK)
-                        >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT;
-
-    switch (masked) {
-        case AMOTION_EVENT_ACTION_DOWN:
-        case AMOTION_EVENT_ACTION_POINTER_DOWN:
-            // В событии перечислены все пальцы, но опустился только один.
-            if (pointerIdx != changed) return false;
-            beginTouch(pointerId, x, y, timeSec);
+bool TouchInput::onTouch(const platform::TouchEvent& e) {
+    switch (e.phase) {
+        case platform::TouchPhase::Down:
+            beginTouch(e.pointerId, e.x, e.y, e.timeSec);
             return true;
-
-        case AMOTION_EVENT_ACTION_UP:
-        case AMOTION_EVENT_ACTION_POINTER_UP:
-            if (pointerIdx != changed) return false;
-            endTouch(pointerId, x, y, timeSec);
+        case platform::TouchPhase::Up:
+            endTouch(e.pointerId, e.x, e.y, e.timeSec);
             return true;
-
-        case AMOTION_EVENT_ACTION_MOVE:
-            // MOVE относится ко всем пальцам сразу.
-            moveTouch(pointerId, x, y, timeSec);
+        case platform::TouchPhase::Move:
+            moveTouch(e.pointerId, e.x, e.y, e.timeSec);
             return true;
-
-        case AMOTION_EVENT_ACTION_CANCEL:
+        case platform::TouchPhase::Cancel:
             cancelAll();
             return true;
-
-        default:
-            return false;
     }
+    return false;
 }
 
 void TouchInput::beginTouch(i32 id, f32 x, f32 y, f32 t) {

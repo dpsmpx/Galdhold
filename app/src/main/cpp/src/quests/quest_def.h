@@ -4,7 +4,7 @@
  */
 #pragma once
 #include "../core/types.h"
-#include "../world/block.h"
+#include "../world/block_types.h"
 #include "../mobs/mob_def.h"
 #include "../factions/faction.h"
 #include <string>

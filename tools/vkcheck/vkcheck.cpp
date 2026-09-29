@@ -41,7 +41,8 @@
 #include "world/day_cycle.h"
 #include "world/debug_scene.h"
 #include "world/chunk.h"
-#include "world/block.h"
+#include "world/block_types.h"
+#include "platform/dir_assets.h"
 #include "world/terrain.h"
 #include "world/features.h"
 #include "present/scene.h"
@@ -68,11 +69,10 @@
 #include <vector>
 
 // ------------------------------------------------------------
-// Ассеты: ShaderCache открывает их через AAssetManager. На хосте
-// подменяем его чтением из каталога assets, чтобы путь загрузки
-// шейдера был тот же самый, что в игре.
+// Ассеты: ShaderCache читает их через platform::Assets — на хосте из
+// каталога assets (platform::DirAssets), тем же путём загрузки
+// шейдера, что и в игре.
 // ------------------------------------------------------------
-struct AAsset { std::vector<char> data; };
 static std::string g_assetRoot = "app/src/main/assets/";
 static std::string g_debugRoot;   ///< шейдеры самого инструмента
 
@@ -88,25 +88,6 @@ int __android_log_print(int, const char* tag, const char* fmt, ...) {
     return 0;
 }
 
-AAsset* AAssetManager_open(AAssetManager*, const char* name, int) {
-    std::FILE* f = std::fopen((g_assetRoot + name).c_str(), "rb");
-    if (!f && !g_debugRoot.empty())
-        f = std::fopen((g_debugRoot + name).c_str(), "rb");
-    if (!f) return nullptr;
-    std::fseek(f, 0, SEEK_END);
-    const long n = std::ftell(f);
-    std::fseek(f, 0, SEEK_SET);
-    auto* a = new AAsset{};
-    a->data.resize((size_t)n);
-    if (std::fread(a->data.data(), 1, (size_t)n, f) != (size_t)n) { /* пусто */ }
-    std::fclose(f);
-    return a;
-}
-off_t       AAsset_getLength(AAsset* a) { return (off_t)a->data.size(); }
-long        AAsset_getLength64(AAsset* a) { return (long)a->data.size(); }
-const void* AAsset_getBuffer(AAsset* a) { return a->data.data(); }
-int         AAsset_read(AAsset*, void*, size_t) { return 0; }
-void        AAsset_close(AAsset* a) { delete a; }
 }
 
 // ------------------------------------------------------------
@@ -143,6 +124,10 @@ u32 memType(VkPhysicalDevice p, u32 bits, VkMemoryPropertyFlags want) {
 } // namespace
 
 int main(int argc, char** argv) {
+    // Содержимое игры — до первого мира: только то, что снимку нужно
+    // (у инструмента свой список исходников, звука в нём нет).
+    world::registerBlockTypes();
+    render::registerFloraContent();
     int   W = 900, H = 560;
     u64   seed = 12648430;
     float px = 33.6f, pz = -2.7f, height = 5.f, yaw = 1.2f, pitch = -0.10f;
@@ -481,8 +466,9 @@ int main(int argc, char** argv) {
     VKOK(vkCreateFramebuffer(dev, &fbi, nullptr, &fb));
 
     // ---- конвейер: настоящие шейдеры и настоящее описание ----
+    platform::DirAssets assets({ g_assetRoot, g_debugRoot });
     vk::ShaderCache shaders;
-    shaders.init(dev, nullptr);
+    shaders.init(dev, &assets);
     vk::DescriptorSet desc;
     if (!desc.create(dev, 1)) { std::printf("vkcheck: дескрипторы\n"); return 1; }
 
@@ -1233,17 +1219,17 @@ int main(int argc, char** argv) {
                     d.alive = true;
                     drops.push_back(d);
                 }
-        std::vector<render::MobInstance> inst;
+        std::vector<render::BoxInstance> inst;
         render::precipInstances(drops, snow ? 1.f : 0.f, e, inst);
         glowCount = (u32)inst.size();
-        if (!cubeVb.create(dev, phys, sizeof(render::MOB_CUBE_V), vk::BufferUsage::Vertex, true) ||
-            !cubeIb.create(dev, phys, sizeof(render::MOB_CUBE_I), vk::BufferUsage::Index, true) ||
-            !glowInst.create(dev, phys, std::max<usize>(1, inst.size()) * sizeof(render::MobInstance),
+        if (!cubeVb.create(dev, phys, sizeof(render::UNIT_CUBE_V), vk::BufferUsage::Vertex, true) ||
+            !cubeIb.create(dev, phys, sizeof(render::UNIT_CUBE_I), vk::BufferUsage::Index, true) ||
+            !glowInst.create(dev, phys, std::max<usize>(1, inst.size()) * sizeof(render::BoxInstance),
                              vk::BufferUsage::Vertex, true))
             return 1;
-        cubeVb.write(render::MOB_CUBE_V, sizeof(render::MOB_CUBE_V));
-        cubeIb.write(render::MOB_CUBE_I, sizeof(render::MOB_CUBE_I));
-        if (!inst.empty()) glowInst.write(inst.data(), inst.size() * sizeof(render::MobInstance));
+        cubeVb.write(render::UNIT_CUBE_V, sizeof(render::UNIT_CUBE_V));
+        cubeIb.write(render::UNIT_CUBE_I, sizeof(render::UNIT_CUBE_I));
+        if (!inst.empty()) glowInst.write(inst.data(), inst.size() * sizeof(render::BoxInstance));
         vk::PipelineDesc d = render::glowPipelineDesc(sceneRp, desc.layout(), DEPTH);
         d.samples = sceneSamples;
         if (!glowPipe.create(dev, shaders, d)) { std::printf("vkcheck: конвейер свечения\n"); return 1; }
@@ -1274,7 +1260,7 @@ int main(int argc, char** argv) {
             if (!c) continue;
             const u16 b = c->voxels[world::chunkIndex(wx - cx * world::CHUNK_SIZE, wy,
                                                       wz - cz * world::CHUNK_SIZE)];
-            if (b == world::AIR || world::blocks().get(b).isLiquid) continue;
+            if (b == world::AIR || world::blocks().get(b).isLiquid()) continue;
             outlineAt = { wx, wy, wz };
             break;
         }

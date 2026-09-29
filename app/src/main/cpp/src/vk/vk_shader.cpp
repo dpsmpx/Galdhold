@@ -11,14 +11,14 @@
 
 namespace vk {
 
-bool Shader::loadFromAsset(VkDevice dev, AAssetManager* mgr, const char* path) {
-    AAsset* a = AAssetManager_open(mgr, path, AASSET_MODE_BUFFER);
-    if (!a) { LOGE("Shader asset не найден: %s", path); return false; }
-    usize size = (usize)AAsset_getLength(a);
-    const void* data = AAsset_getBuffer(a);
-    bool ok = loadFromMemory(dev, data, size);
-    AAsset_close(a);
-    if (ok) LOGI("Shader загружен: %s (%zu байт)", path, size);
+bool Shader::loadFromAsset(VkDevice dev, const platform::Assets* assets, const char* path) {
+    std::vector<u8> data;
+    if (!assets || !assets->read(path, data)) {
+        LOGE("Shader asset не найден: %s", path);
+        return false;
+    }
+    const bool ok = loadFromMemory(dev, data.data(), data.size());
+    if (ok) LOGI("Shader загружен: %s (%zu байт)", path, data.size());
     return ok;
 }
 
@@ -52,7 +52,7 @@ Shader* ShaderCache::get(const char* name) {
     auto it = cache_.find(name);
     if (it != cache_.end()) return it->second.get();
     auto s = std::make_unique<Shader>();
-    if (!s->loadFromAsset(dev_, mgr_, name)) return nullptr;
+    if (!s->loadFromAsset(dev_, assets_, name)) return nullptr;
     auto* raw = s.get();
     cache_[name] = std::move(s);
     return raw;

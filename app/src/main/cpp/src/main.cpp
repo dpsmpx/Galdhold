@@ -21,7 +21,6 @@
 
 #include "core/clipboard.h"
 #include "core/frame_pacer.h"
-#include "core/file_picker.h"
 #include "core/log.h"
 #include "core/job_system.h"
 #include "core/math.h"
@@ -39,7 +38,10 @@
 
 #include "world/chunk_manager.h"
 #include "world/debug_scene.h"
-#include "world/block.h"
+#include "world/block_types.h"
+#include "content/content.h"
+#include "platform/app.h"
+#include "platform/android/android_runner.h"
 #include "world/enchant_altar.h"
 #include "world/gen_layers.h"
 #include "world/day_cycle.h"
@@ -178,12 +180,18 @@ constexpr f32 MENU_ORBIT_PITCH       = -0.30f;
 /// это пустой экран, а не атмосфера.
 constexpr f32 MENU_NIGHT_SHOW_TIME   = 0.30f;
 
-struct Engine {
+struct Engine final : platform::App {
+    /// Платформа даёт окно, службы, ассеты и звуковой вывод; живут они
+    /// дольше игры.
+    explicit Engine(const platform::Host& host)
+        : window_(host.window), services_(host.services),
+          assets_(host.assets), audioOut_(host.audio) {}
+
     vk::Context                            vk;
     /// Программный предел частоты кадров (config::FrameRate).
     core::FramePacer                       pacer;
-    /// Окно — для просьбы к экрану о частоте обновления.
-    ANativeWindow*                         window_ = nullptr;
+    /// Окно, в которое рисуем, — его даёт платформа.
+    platform::Window&                      window_;
     input::TouchInput                      touch;
     ecs::Registry                          registry;
     std::unique_ptr<world::ChunkManager>   world;
@@ -297,8 +305,8 @@ struct Engine {
     world::Precipitation                   precip;
     /// Их же в виде инстансов — буфер живёт между кадрами, чтобы не
     /// выделять память шестьдесят раз в секунду.
-    std::vector<render::MobInstance>       precipInstances;
-    std::vector<render::MobInstance>       particleInstances;
+    std::vector<render::BoxInstance>       precipInstances;
+    std::vector<render::BoxInstance>       particleInstances;
 
     cfg::PlaytimeTracker playtime;
     f32  autosaveTimer  = 0.f;
@@ -318,9 +326,13 @@ struct Engine {
     WorldHome home_;
 
     std::string settingsPath;
-    /// Нужен для JNI: буфер обмена живёт на стороне Java, а
-    /// добраться до него можно только через объект активности.
-    ANativeActivity* activity = nullptr;
+    /// Службы системы: каталоги, плотность экрана, буфер обмена и
+    /// выбор файла. На Android — через активность и JNI.
+    platform::Services& services_;
+    /// Ассеты APK (шейдеры): через них рендер и интерфейс грузят SPIR-V.
+    const platform::Assets& assets_;
+    /// Звуковой вывод AAudio: в него микширует audio::engine().
+    platform::AudioOutput& audioOut_;
     std::string internalDataPath;
     /// Общее хранилище: оттуда выгруженный мир видят другие
     /// программы. Система оставляет путь пустым, если хранилище на
@@ -450,28 +462,24 @@ struct Engine {
         const cfg::FrameRate fr = cfg::settingsConst().graphics.frameRate;
         vk.setVsync(cfg::frameRateVsync(fr));
         pacer.setCap(cfg::frameRateCap(fr));
-        core::requestDisplayFrameRate(window_, cfg::frameRateHint(fr));
+        window_.requestFrameRate(cfg::frameRateHint(fr));
     }
 
-    void onWindowInit(android_app* app) {
-        ANativeWindow* w = app->window;
-        if (!w) return;
+    /// APP_CMD_INIT_WINDOW: окно появилось (платформа уже взяла его).
+    void onWindowInit() override {
         // Окно вернулось после сворачивания — на то же устройство, в ту
         // же игру. Не вышло — разбираем прежнее и строим всё заново.
         if (suspended_) {
-            if (resumeWindow(app)) return;
+            if (resumeWindow()) return;
             LOGW("окно: вернуться на прежнее устройство не вышло — полная сборка");
             shutdownAll();
         }
-        window_ = w;
+        const platform::Window& w = window_;
 
         LOGI("=== VoxelRPG: инициализация окна (Phase 15) ===");
 
-        activity = app->activity;
-        internalDataPath = app->activity->internalDataPath ?
-                           app->activity->internalDataPath : "/tmp";
-        externalDataPath = app->activity->externalDataPath ?
-                           app->activity->externalDataPath : "";
+        internalDataPath = services_.dataDir();
+        externalDataPath = services_.sharedDir();
         settingsPath = internalDataPath + "/settings.cfg";
 
         crash::step("чтение настроек");
@@ -491,8 +499,8 @@ struct Engine {
         if (!vk.init(w)) { LOGE("Vulkan init failed"); return; }
         applyFrameRate();
 
-        const i32 ww = ANativeWindow_getWidth(w);
-        const i32 wh = ANativeWindow_getHeight(w);
+        const i32 ww = w.width();
+        const i32 wh = w.height();
         winW_ = ww; winH_ = wh;
 
         crash::step("менеджер сохранений");
@@ -525,7 +533,7 @@ struct Engine {
 
         crash::step("система рендера");
         render = std::make_unique<render::RenderSystem>();
-        if (!render->init(vk, app->activity->assetManager)) {
+        if (!render->init(vk, &assets_)) {
             LOGE("RenderSystem init failed");
             return;
         }
@@ -542,18 +550,17 @@ struct Engine {
         isoReady_ = isoSnap.init(vk.device(), vk.physicalDevice(),
                                  vk.gfxQueue(), vk.gfxFamily(),
                                  vk.depthFormat(),
-                                 app->activity->assetManager);
+                                 &assets_);
         if (!isoReady_) LOGW("снимок мира недоступен");
 
-        if (!ui->init(vk, app->activity->assetManager)) {
+        if (!ui->init(vk, &assets_)) {
             LOGE("UI init failed");
             return;
         }
         // Плотность экрана. Без неё размеры считались от числа
         // пикселей, и цель касания выходила 20..36 dp при норме 48:
         // кнопка меню HUD была 3.2 мм при подушечке пальца 8..10 мм.
-        ui->setDensityDpi(app->config ? AConfiguration_getDensity(app->config)
-                                      : 0);
+        ui->setDensityDpi(services_.densityDpi());
         ui->setScreenSize(ww, wh);
         ui->attachTouch(&touch);
         ui->setSurfaceRotation(vk.surfaceRotationDegrees());
@@ -635,7 +642,7 @@ struct Engine {
             // клал мир в единственную известную игре папку и жал
             // кнопку, пока не попадётся нужный.
             importInto = { p, s };
-            if (sys::openWorldPicker(activity)) return;
+            if (services_.openFilePicker()) return;
 
             // Диалога нет (запуск поверх голой NativeActivity) —
             // берём первый файл из общего каталога. Не изящно, зато
@@ -916,6 +923,7 @@ struct Engine {
         altarSpawner   = std::make_unique<world::EnchantAltarSpawner>();
 
         // ---- Phase 14: audio init ----
+        audio::engine().setOutput(&audioOut_);
         if (audio::engine().init(48000)) {
             auto& s = cfg::settingsConst();
             audio::engine().setMasterVolume(s.masterVolume);
@@ -1045,15 +1053,15 @@ struct Engine {
         // Только если журнал ведётся на момент выхода: выключенный
         // журнал — это просьба не оставлять его нигде, и буфер
         // обмена, затёртый старым файлом, игрок бы не понял.
-        if (activity && crash::logPath()[0] && crash::enabled()) {
-            if (!sys::copyFileToClipboard(activity, crash::logPath()))
+        if (crash::logPath()[0] && crash::enabled()) {
+            if (!platform::copyFileToClipboard(services_, crash::logPath()))
                 LOGW("Журнал в буфер обмена не попал — файл на месте: %s",
                      crash::logPath());
         }
     }
 
     /// APP_CMD_TERM_WINDOW: окно ушло (свернули, выключили экран).
-    void onWindowTerm() {
+    void onWindowTerm() override {
         if (!initialized) return;
         leaveWindow();
         // Окна больше нет — рисовать нельзя, чем бы ни был фокус.
@@ -1070,14 +1078,12 @@ struct Engine {
 
     /// APP_CMD_INIT_WINDOW после onWindowTerm: то же устройство, та же
     /// игра, новая поверхность. false — не вышло, нужна полная сборка.
-    bool resumeWindow(android_app* app) {
-        ANativeWindow* w = app->window;
-        if (!w || !vk.hasDevice() || !render || !ui) return false;
+    bool resumeWindow() {
+        if (!vk.hasDevice() || !render || !ui) return false;
+        const platform::Window& w = window_;
         if (!vk.recreateSurface(w)) return false;
-        window_ = w;
-        activity = app->activity;
-        const i32 ww = ANativeWindow_getWidth(w);
-        const i32 wh = ANativeWindow_getHeight(w);
+        const i32 ww = w.width();
+        const i32 wh = w.height();
         winW_ = ww; winH_ = wh;
         touch.setViewport(ww, wh);
         ui->setScreenSize(ww, wh);
@@ -1100,6 +1106,9 @@ struct Engine {
 
         musicDirector.shutdown();
         audio::engine().shutdown();
+        // Вывод — член этого объекта, а движок звука живёт до конца
+        // процесса: ссылка на вывод не должна его пережить.
+        audio::engine().setOutput(nullptr);
 
         // Окна больше нет — рисовать нельзя, чем бы ни был фокус.
         initialized = false;
@@ -1828,7 +1837,7 @@ struct Engine {
         // Мир из системного диалога выбирают теперь именно отсюда —
         // из списка миров в главном меню.
         {
-            const std::string picked = sys::takePickedFile();
+            const std::string picked = services_.takePickedFile();
             if (!picked.empty())
                 applyImport(picked, importInto.profile, importInto.slot);
         }
@@ -2315,7 +2324,7 @@ struct Engine {
         // и ждёт, пока его заберут. Забираем здесь: игровой цикл —
         // единственное место, где можно трогать сейвы.
         {
-            const std::string picked = sys::takePickedFile();
+            const std::string picked = services_.takePickedFile();
             if (!picked.empty())
                 applyImport(picked, importInto.profile, importInto.slot);
         }
@@ -3125,172 +3134,376 @@ struct Engine {
             if (render->takeAutoChange()) cfg::settings().save(settingsPath);
         }
     }
-};
 
-static int32_t handleInput(android_app* app, AInputEvent* e) {
-    auto* eng = static_cast<Engine*>(app->userData);
-    if (!eng || !eng->initialized) return 0;
+    // ============================================================
+    // platform::App: что платформа зовёт у игры
+    // ============================================================
 
-    const i32 type   = AInputEvent_getType(e);
-    const i32 source = AInputEvent_getSource(e);
-
-    // ---- Стики геймпада (ТЗ 5.2, опционально) ----
-    if (type == AINPUT_EVENT_TYPE_MOTION &&
-        (source & AINPUT_SOURCE_CLASS_JOYSTICK)) {
-        auto dead = [](f32 v) { return std::fabs(v) < 0.18f ? 0.f : v; };
-        const f32 lx = dead(AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_X, 0));
-        const f32 ly = dead(AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_Y, 0));
-        const f32 rx = dead(AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_Z, 0));
-        const f32 ry = dead(AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_RZ, 0));
-
-        eng->touch.injectGamepadMove({ lx, -ly });   // экранный Y вниз
-        // Правый стик масштабируем так, чтобы чувствительность совпадала
-        // со свайпом: свайп нормирован на высоту экрана.
-        eng->touch.injectGamepadLook({ rx * 0.02f, ry * 0.02f });
-        return 1;
+    /// APP_CMD_WINDOW_RESIZED и APP_CMD_CONFIG_CHANGED.
+    void onWindowResized() override {
+        if (!initialized) return;
+        const i32 ww = window_.width();
+        const i32 wh = window_.height();
+        winW_ = ww; winH_ = wh;
+        vk.onResize();
+        touch.setViewport(ww, wh);
+        if (ui) ui->setScreenSize(ww, wh);
+        applySurfaceGeometry();
     }
 
-    // ---- Касания ----
-    if (type == AINPUT_EVENT_TYPE_MOTION) {
-        const i32 action  = AMotionEvent_getAction(e);
-        const usize count = AMotionEvent_getPointerCount(e);
-        const f32 t = (f32)AMotionEvent_getEventTime(e) / 1e9f;
-
-        for (usize i = 0; i < count; ++i) {
-            const i32 pid = AMotionEvent_getPointerId(e, i);
-            const f32 x   = AMotionEvent_getX(e, i);
-            const f32 y   = AMotionEvent_getY(e, i);
-            eng->touch.onTouch(action, (i32)i, pid, x, y, t);
-        }
-        return 1;
-    }
-
-    // ---- Клавиши: кнопка «Назад» и кнопки геймпада ----
-    if (type == AINPUT_EVENT_TYPE_KEY) {
-        const i32 action = AKeyEvent_getAction(e);
-        const i32 key    = AKeyEvent_getKeyCode(e);
-        const bool down  = (action == AKEY_EVENT_ACTION_DOWN);
-
-        switch (key) {
-            case AKEYCODE_BACK:
-                // Назад закрывает открытый экран, а не приложение.
-                if (down && eng->ui) eng->ui->onBackPressed();
-                return 1;
-
-            case AKEYCODE_BUTTON_A:
-                eng->touch.injectGamepadButton(eng->btnJump_, down);
-                return 1;
-            case AKEYCODE_BUTTON_X:
-                eng->touch.injectGamepadButton(eng->btnAttack_, down);
-                return 1;
-            case AKEYCODE_BUTTON_Y:
-                eng->touch.injectGamepadButton(eng->btnInteract_, down);
-                return 1;
-            case AKEYCODE_BUTTON_B:
-                eng->touch.injectGamepadButton(eng->btnUseItem_, down);
-                return 1;
-            case AKEYCODE_BUTTON_L1:
-                eng->touch.injectGamepadButton(eng->btnBreak_, down);
-                return 1;
-            case AKEYCODE_BUTTON_R1:
-                eng->touch.injectGamepadButton(eng->btnPlace_, down);
-                return 1;
-            case AKEYCODE_BUTTON_THUMBL:
-                eng->touch.injectGamepadSprint(down);
-                return 1;
-            // Рывок на левом бампере: он под тем же пальцем, что и
-            // стик направления, а рвутся туда, куда идут.
-            case AKEYCODE_BUTTON_L2:
-                eng->touch.injectGamepadButton(eng->btnDash_, down);
-                return 1;
-            // Защита — на правом курке, под тем же пальцем, что и
-            // атака на X: блок и удар чередуют одной рукой.
-            case AKEYCODE_BUTTON_R2:
-                eng->touch.injectGamepadButton(eng->btnBlock_, down);
-                return 1;
-            case AKEYCODE_BUTTON_START:
-                if (down && eng->ui) eng->ui->togglePause();
-                return 1;
-            default:
-                break;
-        }
-    }
-    return 0;
-}
-
-static void handleCmd(android_app* app, int32_t cmd) {
-    auto* eng = static_cast<Engine*>(app->userData);
-    if (!eng) return;
-
-    switch (cmd) {
-        case APP_CMD_INIT_WINDOW:
-            if (app->window) eng->onWindowInit(app);
-            break;
-        case APP_CMD_TERM_WINDOW:
-            eng->onWindowTerm();
-            break;
-        case APP_CMD_WINDOW_RESIZED:
-        case APP_CMD_CONFIG_CHANGED: {
-            if (!app->window || !eng->initialized) break;
-            const i32 ww = ANativeWindow_getWidth(app->window);
-            const i32 wh = ANativeWindow_getHeight(app->window);
-            eng->winW_ = ww; eng->winH_ = wh;
-            eng->vk.onResize(app->window);
-            eng->touch.setViewport(ww, wh);
-            if (eng->ui) eng->ui->setScreenSize(ww, wh);
-            eng->applySurfaceGeometry();
-            break;
-        }
-        case APP_CMD_GAINED_FOCUS:
-            eng->hasFocus = true;
-            eng->updateRunning();
-            break;
-        case APP_CMD_LOST_FOCUS:
+    void onFocus(bool gained) override {
+        if (!gained) {
             // Только из игры: в главном меню мир уже сохранён выходом в
             // меню или в нём вовсе не играли — и свежий мир первого
             // запуска не должен занимать слот.
-            if (eng->initialized && eng->player && eng->world &&
-                !(eng->ui && eng->ui->atMainMenu)) {
-                eng->saveWorld();
-            }
-            eng->hasFocus = false;
-            eng->updateRunning();
-            break;
-        case APP_CMD_LOW_MEMORY: {
-            // Системе не хватает памяти. Больше всего её держит мир:
-            // чанк — это четверть мегабайта вокселей, а их в круге
-            // полторы сотни, то есть под сорок мегабайт, и это без
-            // мешей в видеопамяти. Если не отдать ничего, система
-            // выберет сама — и выберет весь процесс.
-            //
-            // Отдаём дальние чанки, оставляя ближний круг. Потоковая
-            // загрузка вернёт их обратно по бюджету, когда память
-            // появится, и по мере того, как игрок пойдёт в их сторону.
-            // И свёрнутому тоже: мир теперь живёт, пока окна нет, и
-            // система просит память как раз у фоновых приложений.
-            if (!eng->world || !eng->player) {
-                LOGW("APP_CMD_LOW_MEMORY (мир ещё не создан)");
-                break;
-            }
-            constexpr i32 KEEP_CHUNKS = 3;   // ~96 блоков вокруг игрока
-            const glm::vec3 pos = eng->player->controller.state().position;
-            const usize before = eng->world->loadedChunks();
-            auto doomed = eng->world->collectUnloadCandidates(pos, KEEP_CHUNKS);
-            if (eng->render)
-                for (const auto& c : doomed) eng->render->forgetChunk(c);
-            eng->world->removeChunks(doomed);
-            LOGW("APP_CMD_LOW_MEMORY: чанков было %zu, выгружено %zu, осталось %zu",
-                 before, doomed.size(), eng->world->loadedChunks());
-            break;
+            if (initialized && player && world && !(ui && ui->atMainMenu))
+                saveWorld();
         }
-        default:
-            break;
+        hasFocus = gained;
+        updateRunning();
     }
-}
+
+    /// APP_CMD_LOW_MEMORY.
+    void onLowMemory() override {
+        // Системе не хватает памяти. Больше всего её держит мир:
+        // чанк — это четверть мегабайта вокселей, а их в круге
+        // полторы сотни, то есть под сорок мегабайт, и это без
+        // мешей в видеопамяти. Если не отдать ничего, система
+        // выберет сама — и выберет весь процесс.
+        //
+        // Отдаём дальние чанки, оставляя ближний круг. Потоковая
+        // загрузка вернёт их обратно по бюджету, когда память
+        // появится, и по мере того, как игрок пойдёт в их сторону.
+        // И свёрнутому тоже: мир теперь живёт, пока окна нет, и
+        // система просит память как раз у фоновых приложений.
+        if (!world || !player) {
+            LOGW("APP_CMD_LOW_MEMORY (мир ещё не создан)");
+            return;
+        }
+        constexpr i32 KEEP_CHUNKS = 3;   // ~96 блоков вокруг игрока
+        const glm::vec3 pos = player->controller.state().position;
+        const usize before = world->loadedChunks();
+        auto doomed = world->collectUnloadCandidates(pos, KEEP_CHUNKS);
+        if (render)
+            for (const auto& c : doomed) render->forgetChunk(c);
+        world->removeChunks(doomed);
+        LOGW("APP_CMD_LOW_MEMORY: чанков было %zu, выгружено %zu, осталось %zu",
+             before, doomed.size(), world->loadedChunks());
+    }
+
+    bool acceptsInput() const override { return initialized; }
+
+    void onTouch(const platform::TouchEvent& e) override { touch.onTouch(e); }
+
+    /// Стики геймпада (ТЗ 5.2, опционально).
+    void onPadAxes(const platform::PadAxes& a) override {
+        auto dead = [](f32 v) { return std::fabs(v) < 0.18f ? 0.f : v; };
+        touch.injectGamepadMove({ dead(a.lx), -dead(a.ly) });   // экранный Y вниз
+        // Правый стик масштабируем так, чтобы чувствительность совпадала
+        // со свайпом: свайп нормирован на высоту экрана.
+        touch.injectGamepadLook({ dead(a.rx) * 0.02f, dead(a.ry) * 0.02f });
+    }
+
+    /// Кнопка «Назад» и кнопки геймпада.
+    bool onKey(platform::Key k, bool down) override {
+        using platform::Key;
+        switch (k) {
+            case Key::Back:
+                // Назад закрывает открытый экран, а не приложение.
+                if (down && ui) ui->onBackPressed();
+                return true;
+            case Key::PadA:      touch.injectGamepadButton(btnJump_, down);     return true;
+            case Key::PadX:      touch.injectGamepadButton(btnAttack_, down);   return true;
+            case Key::PadY:      touch.injectGamepadButton(btnInteract_, down); return true;
+            case Key::PadB:      touch.injectGamepadButton(btnUseItem_, down);  return true;
+            case Key::PadL1:     touch.injectGamepadButton(btnBreak_, down);    return true;
+            case Key::PadR1:     touch.injectGamepadButton(btnPlace_, down);    return true;
+            case Key::PadThumbL: touch.injectGamepadSprint(down);               return true;
+            // Рывок на левом бампере: он под тем же пальцем, что и
+            // стик направления, а рвутся туда, куда идут.
+            case Key::PadL2:     touch.injectGamepadButton(btnDash_, down);     return true;
+            // Защита — на правом курке, под тем же пальцем, что и
+            // атака на X: блок и удар чередуют одной рукой.
+            case Key::PadR2:     touch.injectGamepadButton(btnBlock_, down);    return true;
+            case Key::Start:
+                if (down && ui) ui->togglePause();
+                return true;
+        }
+        return false;
+    }
+
+    bool wantsFrames() const override { return running && initialized; }
+    bool wantsQuit() const override { return wantQuit; }
+
+    /// Выход: из меню игры (wantQuit) или система закрывает активность.
+    void shutdown() override {
+        wantQuit = false;
+        shutdownAll();
+        releaseWorld();
+    }
+
+    // ---- Замер кадра ----
+    //
+    // Время отсчитывается от старта приложения: секунды от эпохи
+    // (~1.75e9) во float дают шаг дискретизации ~128 с, из-за чего
+    // ломался цикл дня и ночи и анимация в шейдерах.
+    const std::chrono::steady_clock::time_point startTime = std::chrono::steady_clock::now();
+    std::chrono::steady_clock::time_point lastTime = startTime;
+    // Окно сводки измеряется НАСТОЯЩИМИ часами, а не накопленным dt.
+    //
+    // dt в диагностической сборке прибит к 1/60 (debug_scene живёт на
+    // постоянном шаге), и «кадров в секунду» из него выходило
+    // тождественно 60.0 при любой настоящей частоте: числитель и
+    // знаменатель росли на один и тот же кадр. В журнале это выглядело
+    // как ровно 60.0/с, тогда как игра шла за девяносто, и сводка
+    // молча врала ровно там, где на неё и смотрят.
+    std::chrono::steady_clock::time_point statWall = startTime;
+    u64 lastPresented = 0;
+    u32 statReports = 0;
+    f32 msUpdate = 0.f, msPrepare = 0.f, msDraw = 0.f;
+    // «Рисование» само по себе не отвечает ни на один вопрос: внутри
+    // него и ожидание экрана, и запись команд. Держим их врозь, а
+    // рядом — время, которое GPU ДЕЙСТВИТЕЛЬНО рисовал, по его
+    // собственным меткам.
+    f32 msWait = 0.f, msRecord = 0.f, msSubmit = 0.f, msGpu = 0.f;
+    // Ожидание программного предела частоты (config::FrameRate).
+    f32 msPace = 0.f;
+    u32 msFrames = 0;
+    // Время GPU по проходам и число команд рисования в каждом.
+    // Сумма проходов равна времени кадра по построению: проход
+    // начинается там, где кончился предыдущий.
+    f32 msPass[vk::Context::GPU_PASSES] = {};
+    u32 drawPass[vk::Context::GPU_PASSES] = {};
+
+    /// Один кадр: логика, подготовка, рисование, сводка.
+    void frame() override {
+        const auto now = std::chrono::steady_clock::now();
+        f32 dt = std::chrono::duration<f32>(now - lastTime).count();
+        lastTime = now;
+        if (dt > 0.1f) dt = 0.1f;
+        if (dt < 0.f)  dt = 0.f;
+
+        // Отладочная сцена живёт на постоянном шаге: настоящий dt
+        // пляшет от загрузки телефона, и всё, что на него смотрит,
+        // делало бы кадр разным от запуска к запуску.
+        const bool dbgScene = cfg::settingsConst().debugScene;
+        if (dbgScene) dt = world::SCENE_FIXED_DT;
+
+        // Время отсчитывается от старта приложения: секунды от
+        // эпохи (~1.75e9) во float дают шаг дискретизации ~128 с,
+        // из-за чего ломался цикл дня и ночи и анимация в шейдерах.
+        f32 timeSec = std::chrono::duration<f32>(now - startTime).count();
+        // И на постоянном времени.
+        if (dbgScene) timeSec = world::SCENE_TIME_SEC;
+
+        // Покадровая раскладка по этапам. Без неё «15 кадров в
+        // секунду» ничего не говорит: узкое место может быть в
+        // логике, в записи команд или в ожидании GPU, и лечится
+        // оно в каждом случае по-разному.
+        const auto tA = std::chrono::steady_clock::now();
+        update(dt, timeSec);
+        const auto tB = std::chrono::steady_clock::now();
+        prepareFrame(timeSec, dt);
+        const auto tC = std::chrono::steady_clock::now();
+
+        const auto tC1 = std::chrono::steady_clock::now();
+        const bool haveFrame = vk.beginFrame();
+        const auto tC2 = std::chrono::steady_clock::now();
+        if (!haveFrame) {
+            // Цепочка устарела — обычно из-за поворота экрана.
+            // Пересоздали её, значит обязаны заново перенести
+            // размеры и угол в камеру и интерфейс.
+            vk.onResize();
+            applySurfaceGeometry();
+        }
+        // tC2..tC3 — запись команд, tC3..tD — отправка и показ.
+        //
+        // Держать их врозь пришлось после журнала с устройства:
+        // «запись команд 10.5 мс» при шестидесяти трёх чанках и
+        // 1884 индексах — это не запись. Число повторяло время
+        // GPU (10.9 мс) кадр в кадр, а значит процессор стоял и
+        // ждал GPU, и стоял он ВНУТРИ этого отрезка. Отрезок
+        // накрывал и запись, и vkQueueSubmit с vkQueuePresentKHR,
+        // то есть ровно те два места, где ожидание и живёт.
+        auto tC3 = tC2;
+        if (haveFrame) {
+            if (render) render->render(vk);
+            tC3 = std::chrono::steady_clock::now();
+            vk.endFrame();
+        }
+        const auto tD = std::chrono::steady_clock::now();
+        // Программный предел частоты: ждём до срока следующего
+        // кадра. Отдельно от ожидания экрана — это разные причины.
+        msPace += pacer.wait();
+        // tC1..tC2 — ожидание экрана, tC2..tD — запись команд.
+        // Раньше и то и другое лежало в одном числе «рисование», а
+        // это разные беды: первое означает, что мы упёрлись в
+        // вертикальную синхронизацию или в GPU, второе — что
+        // процессор не успевает записать кадр.
+
+        auto ms = [](auto a, auto b) {
+            return std::chrono::duration<f32, std::milli>(b - a).count();
+        };
+        msUpdate  += ms(tA, tB);
+        msPrepare += ms(tB, tC);
+        msDraw    += ms(tC, tD);
+        msWait    += ms(tC1, tC2);
+        msRecord  += ms(tC2, tC3);
+        msSubmit  += ms(tC3, tD);
+        msGpu     += vk.lastGpuMs();
+        // Развёртка ест ПОЛНОЕ время кадра: метка вокруг
+        // командного буфера тайлеру не мешает, в отличие от
+        // меток внутри прохода.
+        if (render && render->passSweep().active() &&
+            render->passSweep().tick(dt, vk.lastGpuMs())) {
+            render->passSweep().report();
+            // Замер сделан — держать сборку открытой незачем, она
+            // только греет телефон и портит следующий замер. Выход
+            // идёт обычным путём, значит журнал по дороге попадает
+            // в буфер обмена.
+            if (cfg::settingsConst().exitAfterSweep) {
+                LOGI("развёртка закончена — выходим");
+                wantQuit = true;
+            }
+        }
+        for (u32 i = 0; i < vk::Context::GPU_PASSES; ++i) {
+            msPass[i]   += vk.passMs((vk::Context::GpuPass)i);
+            drawPass[i] += render
+                         ? render->stats().drawCalls[i] : 0u;
+        }
+        ++msFrames;
+
+        // Сводка раз в три секунды. Без неё «чёрный экран» не
+        // отличить от «кадры идут, но в них нечего показать»:
+        // по числу показанных кадров, положению камеры и числу
+        // нарисованных чанков видно, какая именно это беда.
+        // Первые отчёты — каждую секунду: приложение могут свернуть
+        // через пару секунд, и редкая сводка ничего не успеет сказать.
+        const f32 statSec =
+            std::chrono::duration<f32>(now - statWall).count();
+        if (statSec >= (statReports < 10 ? 1.f : 3.f)) {
+            ++statReports;
+            const u64 presented = vk.framesPresented();
+            const f32 fps = (f32)(presented - lastPresented) / statSec;
+            lastPresented = presented;
+            statWall = now;
+            const glm::vec3 cam = render ? render->camera().position()
+                                             : glm::vec3(0.f);
+            const f32 n = msFrames ? (f32)msFrames : 1.f;
+            LOGI("кадры: показано %llu (%.1f/с), показ=%d, цепочка %llu | камера %.1f %.1f %.1f "
+                 "| чанки: загружено %zu, нарисовано %u, индексов %u, "
+                 "дыр %u (ждут меша %u) "
+                 "| мобы %u, NPC %u, предметы %u, снаряды %u "
+                 "| интерфейс: вершин %u, нарисовано %u, экран %d "
+                 "| мс: логика %.1f, подготовка %.1f, рисование %.1f "
+                 "(ожидание экрана %.1f, запись команд %.1f, "
+                 "отправка и показ %.1f, GPU %s%.1f)",
+                 (unsigned long long)presented, (double)fps,
+                 (int)vk.lastPresentResult(),
+                 (unsigned long long)vk.swapchainRebuilds(),
+                 (double)cam.x, (double)cam.y, (double)cam.z,
+                 world ? world->loadedChunks() : (usize)0,
+                 render ? render->drawnChunks() : 0u,
+                 render ? render->drawnIndices() : 0u,
+                 render ? render->emptyChunks() : 0u,
+                 render ? render->waitingChunks() : 0u,
+                 render ? render->mobInstances() : 0u,
+                 render ? render->npcInstances() : 0u,
+                 // Выпавшие предметы и снаряды в сводке не
+                 // печатались вовсе. А это кубы 0.35 блока,
+                 // которые рисуются поверх уже готового ландшафта:
+                 // по картинке сотня таких кубиков неотличима от
+                 // артефакта рендера, по числу — сразу видна.
+                 render ? render->itemInstances() : 0u,
+                 render ? render->projInstances() : 0u,
+                 ui ? ui->lastVertices() : 0u,
+                 ui ? ui->lastDrawn() : 0u,
+                 ui ? (int)ui->screen : -1,
+                 (double)(msUpdate / n), (double)(msPrepare / n),
+                 (double)(msDraw / n),
+                 (double)(msWait / n), (double)(msRecord / n),
+                 (double)(msSubmit / n),
+                 vk.gpuTimingAvailable() ? "" : "нет:",
+                 (double)(msGpu / n));
+            // Раскладка кадра по проходам. Отдельной строкой, а не
+            // в общей: в одну она не влезает, а читают её тогда,
+            // когда общая уже сказала «GPU занят» и остался вопрос
+            // «чем именно».
+            //
+            // Мобильный GPU плиточный, и метка ВНУТРИ прохода
+            // рендера показывает, когда GPU дошёл до этой точки в
+            // потоке команд, а не сколько он красил именно этот
+            // проход: фрагментная работа всех проходов перемешана
+            // по плиткам. Поэтому числа годятся как порядок
+            // величин и как сдвиг между сборками, но цену прохода
+            // меряют вычитанием — render_passes в settings.cfg
+            // выключает проход, и разность полного времени кадра
+            // и есть его цена.
+            {
+                char buf[512];
+                int off = std::snprintf(buf, sizeof(buf),
+                    "проходы GPU (мс / команд): ");
+                for (u32 i = 0; i < vk::Context::GPU_PASSES && off > 0 &&
+                                off < (int)sizeof(buf); ++i) {
+                    off += std::snprintf(buf + off, sizeof(buf) - (usize)off,
+                        "%s %.2f/%u  ",
+                        vk::Context::passName((vk::Context::GpuPass)i),
+                        (double)(msPass[i] / n),
+                        (unsigned)((f32)drawPass[i] / n + 0.5f));
+                }
+                LOGI("%s| чанки: рассмотрено %u, отсечено %u, "
+                     "нарисовано %u, вершин %u, маска проходов 0x%02X",
+                     buf,
+                     render ? render->consideredChunks() : 0u,
+                     render ? render->culledChunks() : 0u,
+                     render ? render->drawnChunks() : 0u,
+                     render ? render->drawnVertices() : 0u,
+                     (unsigned)cfg::settingsConst().renderPasses);
+            }
+            // Настройки графики и то, во что они обошлись в этом
+            // кадре. Без этой строки замер на устройстве нельзя
+            // сопоставить с настройками: «20 мс» при MSAA 4x и
+            // трёх каскадах теней и при Low — разные истории.
+            if (render) {
+                const auto& g  = cfg::settingsConst().graphics;
+                const auto& gs = render->graphicsState();
+                LOGI("графика: пресет %s%s | угол %.0f° | сцена %ux%u (%u%%) на экране %ux%u, "
+                     "%s%s | сглаживание %s, отсчётов %u | тени %s: каскадов %u, карта %u, "
+                     "чанков %u, растений %u, существ и вещей %u | свет %u | растительность %s, вода %s, небо %s, "
+                     "частицы %s, углы %s, существа %s, детали %s | кадры %s, "
+                     "ожидание предела %.1f мс | дальность %d | пересборок конвейеров %u",
+                     cfg::toKey(g.preset),
+                     g.preset == cfg::GraphicsPreset::Auto
+                         ? (g.autoLevel == 0 ? "/low" : g.autoLevel == 2 ? "/high" : "/medium") : "",
+                     (double)g.fov,
+                     gs.sceneExtent.width, gs.sceneExtent.height, gs.scalePct,
+                     gs.screenExtent.width, gs.screenExtent.height,
+                     gs.offscreen ? "своя картинка" : "прямо в кадр",
+                     g.dynamicRes != cfg::DynamicResolution::Off ? ", динамическое" : "",
+                     cfg::toKey(g.antiAliasing), gs.samples,
+                     cfg::toKey(g.shadows), gs.shadowCascades, gs.shadowMapSize,
+                     gs.shadowChunks, gs.shadowFlora, gs.shadowModels, gs.lights,
+                     cfg::toKey(g.vegetation), cfg::toKey(g.water), cfg::toKey(g.sky),
+                     cfg::toKey(g.particles), cfg::toKey(g.ao),
+                     cfg::toKey(g.entityDistance), cfg::toKey(g.objectDetail),
+                     cfg::toKey(g.frameRate), (double)(msPace / n),
+                     g.viewDistance, gs.pipelineRebuilds);
+            }
+
+            msUpdate = msPrepare = msDraw = 0.f;
+            msWait = msRecord = msSubmit = msGpu = msPace = 0.f;
+            for (u32 i = 0; i < vk::Context::GPU_PASSES; ++i) {
+                msPass[i] = 0.f; drawPass[i] = 0;
+            }
+            msFrames = 0;
+        }
+    }
+};
 
 // ============================================================
 // Точка входа. Вызывается из android_native_app_glue (код на C),
-// поэтому имя не должно искажаться C++-манглингом.
+// поэтому имя не должно искажаться C++-манглингом. Цикл событий и
+// кадров — у платформы (platform::runAndroid), игра — Engine.
 // ============================================================
 extern "C" void android_main(android_app* app) {
     // Первым делом — журнал: всё, что случится раньше, увидеть нельзя.
@@ -3312,307 +3525,11 @@ extern "C" void android_main(android_app* app) {
     if (crash::sharedLogPath()[0]) LOGI("журнал (читается из Termux): %s",
                                         crash::sharedLogPath());
 
-    crash::step("старт планировщика задач");
-    jobs::gJobs.start();
 
-    Engine eng;
-    app->userData     = &eng;
-    app->onAppCmd     = handleCmd;
-    app->onInputEvent = handleInput;
+    // Содержимое игры — до первого мира: движок знает только воздух.
+    content::registerAll();
 
-    const auto startTime = std::chrono::steady_clock::now();
-    auto lastTime = startTime;
-    // Окно сводки измеряется НАСТОЯЩИМИ часами, а не накопленным dt.
-    //
-    // dt в диагностической сборке прибит к 1/60 (debug_scene живёт на
-    // постоянном шаге), и «кадров в секунду» из него выходило
-    // тождественно 60.0 при любой настоящей частоте: числитель и
-    // знаменатель росли на один и тот же кадр. В журнале это выглядело
-    // как ровно 60.0/с, тогда как игра шла за девяносто, и сводка
-    // молча врала ровно там, где на неё и смотрят.
-    auto statWall = std::chrono::steady_clock::now();
-    u64 lastPresented = 0;
-    u32 statReports = 0;
-    f32 msUpdate = 0.f, msPrepare = 0.f, msDraw = 0.f;
-    // «Рисование» само по себе не отвечает ни на один вопрос: внутри
-    // него и ожидание экрана, и запись команд. Держим их врозь, а
-    // рядом — время, которое GPU ДЕЙСТВИТЕЛЬНО рисовал, по его
-    // собственным меткам.
-    f32 msWait = 0.f, msRecord = 0.f, msSubmit = 0.f, msGpu = 0.f;
-    // Ожидание программного предела частоты (config::FrameRate).
-    f32 msPace = 0.f;
-    u32 msFrames = 0;
-    // Время GPU по проходам и число команд рисования в каждом.
-    // Сумма проходов равна времени кадра по построению: проход
-    // начинается там, где кончился предыдущий.
-    f32 msPass[vk::Context::GPU_PASSES] = {};
-    u32 drawPass[vk::Context::GPU_PASSES] = {};
-
-    while (true) {
-        // ALooper_pollAll помечен недоступным начиная с NDK r27: он мог
-        // проглотить пробуждение. У ALooper_pollOnce есть отличие,
-        // которое нельзя терять при замене: он возвращает
-        // ALOOPER_POLL_CALLBACK, когда отработал колбэк дескриптора.
-        // Это не конец очереди — опрос надо продолжать, а source при
-        // этом не заполняется.
-        for (;;) {
-            // Таймаут пересчитывается на каждый опрос, и это существенно.
-            // Пока рисовать нечего, ждём события бесконечно. Но готовность
-            // окна наступает внутри обработки команды — прямо в этом цикле.
-            // Со значением, вычисленным до цикла, следующий опрос снова
-            // ждал бы бесконечно, и поток не доходил бы до отрисовки:
-            // приложение запускалось, звучало и показывало пустой экран,
-            // просыпаясь только на команды системы.
-            const int timeoutMs = (eng.running && eng.initialized) ? 0 : -1;
-
-            int events = 0;
-            android_poll_source* source = nullptr;
-            const int res = ALooper_pollOnce(timeoutMs, nullptr, &events,
-                                             reinterpret_cast<void**>(&source));
-            if (res < 0 && res != ALOOPER_POLL_CALLBACK) break;
-            if (source) source->process(app, source);
-            if (app->destroyRequested) {
-                eng.shutdownAll();
-                eng.releaseWorld();
-                jobs::gJobs.stop();
-                return;
-            }
-        }
-
-        if (eng.wantQuit) {
-            eng.wantQuit = false;
-            eng.shutdownAll();
-            eng.releaseWorld();
-            jobs::gJobs.stop();
-            ANativeActivity_finish(app->activity);
-            return;
-        }
-
-        if (eng.running && eng.initialized) {
-            const auto now = std::chrono::steady_clock::now();
-            f32 dt = std::chrono::duration<f32>(now - lastTime).count();
-            lastTime = now;
-            if (dt > 0.1f) dt = 0.1f;
-            if (dt < 0.f)  dt = 0.f;
-
-            // Отладочная сцена живёт на постоянном шаге: настоящий dt
-            // пляшет от загрузки телефона, и всё, что на него смотрит,
-            // делало бы кадр разным от запуска к запуску.
-            const bool dbgScene = cfg::settingsConst().debugScene;
-            if (dbgScene) dt = world::SCENE_FIXED_DT;
-
-            // Время отсчитывается от старта приложения: секунды от
-            // эпохи (~1.75e9) во float дают шаг дискретизации ~128 с,
-            // из-за чего ломался цикл дня и ночи и анимация в шейдерах.
-            f32 timeSec = std::chrono::duration<f32>(now - startTime).count();
-            // И на постоянном времени.
-            if (dbgScene) timeSec = world::SCENE_TIME_SEC;
-
-            // Покадровая раскладка по этапам. Без неё «15 кадров в
-            // секунду» ничего не говорит: узкое место может быть в
-            // логике, в записи команд или в ожидании GPU, и лечится
-            // оно в каждом случае по-разному.
-            const auto tA = std::chrono::steady_clock::now();
-            eng.update(dt, timeSec);
-            const auto tB = std::chrono::steady_clock::now();
-            eng.prepareFrame(timeSec, dt);
-            const auto tC = std::chrono::steady_clock::now();
-
-            const auto tC1 = std::chrono::steady_clock::now();
-            const bool haveFrame = eng.vk.beginFrame();
-            const auto tC2 = std::chrono::steady_clock::now();
-            if (!haveFrame) {
-                // Цепочка устарела — обычно из-за поворота экрана.
-                // Пересоздали её, значит обязаны заново перенести
-                // размеры и угол в камеру и интерфейс.
-                if (app->window) {
-                    eng.vk.onResize(app->window);
-                    eng.applySurfaceGeometry();
-                }
-            }
-            // tC2..tC3 — запись команд, tC3..tD — отправка и показ.
-            //
-            // Держать их врозь пришлось после журнала с устройства:
-            // «запись команд 10.5 мс» при шестидесяти трёх чанках и
-            // 1884 индексах — это не запись. Число повторяло время
-            // GPU (10.9 мс) кадр в кадр, а значит процессор стоял и
-            // ждал GPU, и стоял он ВНУТРИ этого отрезка. Отрезок
-            // накрывал и запись, и vkQueueSubmit с vkQueuePresentKHR,
-            // то есть ровно те два места, где ожидание и живёт.
-            auto tC3 = tC2;
-            if (haveFrame) {
-                if (eng.render) eng.render->render(eng.vk);
-                tC3 = std::chrono::steady_clock::now();
-                eng.vk.endFrame();
-            }
-            const auto tD = std::chrono::steady_clock::now();
-            // Программный предел частоты: ждём до срока следующего
-            // кадра. Отдельно от ожидания экрана — это разные причины.
-            msPace += eng.pacer.wait();
-            // tC1..tC2 — ожидание экрана, tC2..tD — запись команд.
-            // Раньше и то и другое лежало в одном числе «рисование», а
-            // это разные беды: первое означает, что мы упёрлись в
-            // вертикальную синхронизацию или в GPU, второе — что
-            // процессор не успевает записать кадр.
-
-            auto ms = [](auto a, auto b) {
-                return std::chrono::duration<f32, std::milli>(b - a).count();
-            };
-            msUpdate  += ms(tA, tB);
-            msPrepare += ms(tB, tC);
-            msDraw    += ms(tC, tD);
-            msWait    += ms(tC1, tC2);
-            msRecord  += ms(tC2, tC3);
-            msSubmit  += ms(tC3, tD);
-            msGpu     += eng.vk.lastGpuMs();
-            // Развёртка ест ПОЛНОЕ время кадра: метка вокруг
-            // командного буфера тайлеру не мешает, в отличие от
-            // меток внутри прохода.
-            if (eng.render && eng.render->passSweep().active() &&
-                eng.render->passSweep().tick(dt, eng.vk.lastGpuMs())) {
-                eng.render->passSweep().report();
-                // Замер сделан — держать сборку открытой незачем, она
-                // только греет телефон и портит следующий замер. Выход
-                // идёт обычным путём, значит журнал по дороге попадает
-                // в буфер обмена.
-                if (cfg::settingsConst().exitAfterSweep) {
-                    LOGI("развёртка закончена — выходим");
-                    eng.wantQuit = true;
-                }
-            }
-            for (u32 i = 0; i < vk::Context::GPU_PASSES; ++i) {
-                msPass[i]   += eng.vk.passMs((vk::Context::GpuPass)i);
-                drawPass[i] += eng.render
-                             ? eng.render->stats().drawCalls[i] : 0u;
-            }
-            ++msFrames;
-
-            // Сводка раз в три секунды. Без неё «чёрный экран» не
-            // отличить от «кадры идут, но в них нечего показать»:
-            // по числу показанных кадров, положению камеры и числу
-            // нарисованных чанков видно, какая именно это беда.
-            // Первые отчёты — каждую секунду: приложение могут свернуть
-            // через пару секунд, и редкая сводка ничего не успеет сказать.
-            const f32 statSec =
-                std::chrono::duration<f32>(now - statWall).count();
-            if (statSec >= (statReports < 10 ? 1.f : 3.f)) {
-                ++statReports;
-                const u64 presented = eng.vk.framesPresented();
-                const f32 fps = (f32)(presented - lastPresented) / statSec;
-                lastPresented = presented;
-                statWall = now;
-                const glm::vec3 cam = eng.render ? eng.render->camera().position()
-                                                 : glm::vec3(0.f);
-                const f32 n = msFrames ? (f32)msFrames : 1.f;
-                LOGI("кадры: показано %llu (%.1f/с), показ=%d, цепочка %llu | камера %.1f %.1f %.1f "
-                     "| чанки: загружено %zu, нарисовано %u, индексов %u, "
-                     "дыр %u (ждут меша %u) "
-                     "| мобы %u, NPC %u, предметы %u, снаряды %u "
-                     "| интерфейс: вершин %u, нарисовано %u, экран %d "
-                     "| мс: логика %.1f, подготовка %.1f, рисование %.1f "
-                     "(ожидание экрана %.1f, запись команд %.1f, "
-                     "отправка и показ %.1f, GPU %s%.1f)",
-                     (unsigned long long)presented, (double)fps,
-                     (int)eng.vk.lastPresentResult(),
-                     (unsigned long long)eng.vk.swapchainRebuilds(),
-                     (double)cam.x, (double)cam.y, (double)cam.z,
-                     eng.world ? eng.world->loadedChunks() : (usize)0,
-                     eng.render ? eng.render->drawnChunks() : 0u,
-                     eng.render ? eng.render->drawnIndices() : 0u,
-                     eng.render ? eng.render->emptyChunks() : 0u,
-                     eng.render ? eng.render->waitingChunks() : 0u,
-                     eng.render ? eng.render->mobInstances() : 0u,
-                     eng.render ? eng.render->npcInstances() : 0u,
-                     // Выпавшие предметы и снаряды в сводке не
-                     // печатались вовсе. А это кубы 0.35 блока,
-                     // которые рисуются поверх уже готового ландшафта:
-                     // по картинке сотня таких кубиков неотличима от
-                     // артефакта рендера, по числу — сразу видна.
-                     eng.render ? eng.render->itemInstances() : 0u,
-                     eng.render ? eng.render->projInstances() : 0u,
-                     eng.ui ? eng.ui->lastVertices() : 0u,
-                     eng.ui ? eng.ui->lastDrawn() : 0u,
-                     eng.ui ? (int)eng.ui->screen : -1,
-                     (double)(msUpdate / n), (double)(msPrepare / n),
-                     (double)(msDraw / n),
-                     (double)(msWait / n), (double)(msRecord / n),
-                     (double)(msSubmit / n),
-                     eng.vk.gpuTimingAvailable() ? "" : "нет:",
-                     (double)(msGpu / n));
-                // Раскладка кадра по проходам. Отдельной строкой, а не
-                // в общей: в одну она не влезает, а читают её тогда,
-                // когда общая уже сказала «GPU занят» и остался вопрос
-                // «чем именно».
-                //
-                // Мобильный GPU плиточный, и метка ВНУТРИ прохода
-                // рендера показывает, когда GPU дошёл до этой точки в
-                // потоке команд, а не сколько он красил именно этот
-                // проход: фрагментная работа всех проходов перемешана
-                // по плиткам. Поэтому числа годятся как порядок
-                // величин и как сдвиг между сборками, но цену прохода
-                // меряют вычитанием — render_passes в settings.cfg
-                // выключает проход, и разность полного времени кадра
-                // и есть его цена.
-                {
-                    char buf[512];
-                    int off = std::snprintf(buf, sizeof(buf),
-                        "проходы GPU (мс / команд): ");
-                    for (u32 i = 0; i < vk::Context::GPU_PASSES && off > 0 &&
-                                    off < (int)sizeof(buf); ++i) {
-                        off += std::snprintf(buf + off, sizeof(buf) - (usize)off,
-                            "%s %.2f/%u  ",
-                            vk::Context::passName((vk::Context::GpuPass)i),
-                            (double)(msPass[i] / n),
-                            (unsigned)((f32)drawPass[i] / n + 0.5f));
-                    }
-                    LOGI("%s| чанки: рассмотрено %u, отсечено %u, "
-                         "нарисовано %u, вершин %u, маска проходов 0x%02X",
-                         buf,
-                         eng.render ? eng.render->consideredChunks() : 0u,
-                         eng.render ? eng.render->culledChunks() : 0u,
-                         eng.render ? eng.render->drawnChunks() : 0u,
-                         eng.render ? eng.render->drawnVertices() : 0u,
-                         (unsigned)cfg::settingsConst().renderPasses);
-                }
-                // Настройки графики и то, во что они обошлись в этом
-                // кадре. Без этой строки замер на устройстве нельзя
-                // сопоставить с настройками: «20 мс» при MSAA 4x и
-                // трёх каскадах теней и при Low — разные истории.
-                if (eng.render) {
-                    const auto& g  = cfg::settingsConst().graphics;
-                    const auto& gs = eng.render->graphicsState();
-                    LOGI("графика: пресет %s%s | угол %.0f° | сцена %ux%u (%u%%) на экране %ux%u, "
-                         "%s%s | сглаживание %s, отсчётов %u | тени %s: каскадов %u, карта %u, "
-                         "чанков %u, растений %u, существ и вещей %u | свет %u | растительность %s, вода %s, небо %s, "
-                         "частицы %s, углы %s, существа %s, детали %s | кадры %s, "
-                         "ожидание предела %.1f мс | дальность %d | пересборок конвейеров %u",
-                         cfg::toKey(g.preset),
-                         g.preset == cfg::GraphicsPreset::Auto
-                             ? (g.autoLevel == 0 ? "/low" : g.autoLevel == 2 ? "/high" : "/medium") : "",
-                         (double)g.fov,
-                         gs.sceneExtent.width, gs.sceneExtent.height, gs.scalePct,
-                         gs.screenExtent.width, gs.screenExtent.height,
-                         gs.offscreen ? "своя картинка" : "прямо в кадр",
-                         g.dynamicRes != cfg::DynamicResolution::Off ? ", динамическое" : "",
-                         cfg::toKey(g.antiAliasing), gs.samples,
-                         cfg::toKey(g.shadows), gs.shadowCascades, gs.shadowMapSize,
-                         gs.shadowChunks, gs.shadowFlora, gs.shadowModels, gs.lights,
-                         cfg::toKey(g.vegetation), cfg::toKey(g.water), cfg::toKey(g.sky),
-                         cfg::toKey(g.particles), cfg::toKey(g.ao),
-                         cfg::toKey(g.entityDistance), cfg::toKey(g.objectDetail),
-                         cfg::toKey(g.frameRate), (double)(msPace / n),
-                         g.viewDistance, gs.pipelineRebuilds);
-                }
-
-                msUpdate = msPrepare = msDraw = 0.f;
-                msWait = msRecord = msSubmit = msGpu = msPace = 0.f;
-                for (u32 i = 0; i < vk::Context::GPU_PASSES; ++i) {
-                    msPass[i] = 0.f; drawPass[i] = 0;
-                }
-                msFrames = 0;
-            }
-        } else {
-            std::this_thread::sleep_for(std::chrono::milliseconds(16));
-        }
-    }
+    platform::AndroidPlatform platform;
+    Engine eng(platform.host());
+    platform::runAndroid(app, platform, eng);
 }

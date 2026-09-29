@@ -7,7 +7,7 @@
 #include "../vk/vk_pipeline.h"
 #include "../vk/vk_shader.h"
 #include "../vk/vk_context.h"
-#include <android/asset_manager.h>
+#include "../platform/assets.h"
 
 namespace render {
 
@@ -21,7 +21,7 @@ namespace render {
 /// закрашивал две трети посчитанного.
 class Skybox {
 public:
-    bool init(vk::Context& ctx, AAssetManager* mgr, VkDescriptorSetLayout descLayout);
+    bool init(vk::Context& ctx, const platform::Assets* mgr, VkDescriptorSetLayout descLayout);
     void destroy();
     /// set привязывается своим layout'ом. Когда небо рисовалось
     /// первым в кадре, оно не привязывало дескрипторы вовсе: шейдер
