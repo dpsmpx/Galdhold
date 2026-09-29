@@ -9,7 +9,7 @@
 #include "creature_models.h"
 #include "voxel_model_renderer.h"
 #include "../entity/part_models.h"
-#include <android/asset_manager.h>
+#include "../platform/assets.h"
 #include <glm/glm.hpp>
 #include <vector>
 
@@ -24,7 +24,7 @@ namespace render {
 /// цветные коробки.
 class NpcRenderer {
 public:
-    bool init(vk::Context& ctx, AAssetManager* mgr, VkDescriptorSetLayout descLayout);
+    bool init(vk::Context& ctx, const platform::Assets* mgr, VkDescriptorSetLayout descLayout);
     void destroy();
 
     /// Меши: все облики жителей, игрок, метки, оружие. Без видеокарты.

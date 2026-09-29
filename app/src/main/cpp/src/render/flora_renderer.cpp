@@ -13,7 +13,7 @@ namespace render {
 
 using world::FloraInstance;
 
-bool FloraRenderer::init(vk::Context& ctx, AAssetManager* mgr, VkDescriptorSetLayout descLayout) {
+bool FloraRenderer::init(vk::Context& ctx, const platform::Assets* mgr, VkDescriptorSetLayout descLayout) {
     dev_ = ctx.device();
     instances_.init(dev_, ctx.physicalDevice());
     shadowInstances_.init(dev_, ctx.physicalDevice());

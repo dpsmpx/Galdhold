@@ -60,7 +60,7 @@ static const char* gMonthNames[12] = {
 // ============================================================
 // Init
 // ============================================================
-bool UiSystem::init(vk::Context& ctx, AAssetManager* mgr) {
+bool UiSystem::init(vk::Context& ctx, const platform::Assets* mgr) {
     dev_ = ctx.device();
     if (!renderer_.init(ctx, mgr, buildUiAtlas())) {
         LOGE("UiRenderer init failed");

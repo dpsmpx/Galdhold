@@ -15,7 +15,7 @@
 #include "creature_models.h"
 #include "../items/item_def.h"
 #include "../items/item_pickup.h"
-#include <android/asset_manager.h>
+#include "../platform/assets.h"
 #include <glm/glm.hpp>
 #include <vector>
 
@@ -57,7 +57,7 @@ u32 pickupCopies(u16 count);
 
 class ItemRenderer {
 public:
-    bool init(vk::Context& ctx, AAssetManager* mgr, VkDescriptorSetLayout descLayout);
+    bool init(vk::Context& ctx, const platform::Assets* mgr, VkDescriptorSetLayout descLayout);
     void destroy();
 
     void rebuild(ecs::Registry& reg, f32 timeSec = 0.f);

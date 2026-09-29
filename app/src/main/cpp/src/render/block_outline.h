@@ -9,14 +9,14 @@
 #include "../vk/vk_shader.h"
 #include "../vk/vk_pipeline.h"
 #include "outline_mesh.h"
-#include <android/asset_manager.h>
+#include "../platform/assets.h"
 #include <glm/glm.hpp>
 
 namespace render {
 
 class BlockOutline {
 public:
-    bool init(vk::Context& ctx, AAssetManager* mgr, VkDescriptorSetLayout descLayout);
+    bool init(vk::Context& ctx, const platform::Assets* mgr, VkDescriptorSetLayout descLayout);
     void destroy();
 
     void render(vk::Context& ctx, VkDescriptorSet uboSet, const OutlineTarget& t);

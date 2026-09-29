@@ -14,7 +14,7 @@
 #include "flora_pipeline.h"
 #include "instance_ring.h"
 #include "voxel_model_renderer.h"
-#include <android/asset_manager.h>
+#include "../platform/assets.h"
 #include <glm/glm.hpp>
 #include <cstddef>
 #include <vector>
@@ -25,7 +25,7 @@ class ChunkRenderer;
 
 class FloraRenderer {
 public:
-    bool init(vk::Context& ctx, AAssetManager* mgr, VkDescriptorSetLayout descLayout);
+    bool init(vk::Context& ctx, const platform::Assets* mgr, VkDescriptorSetLayout descLayout);
     void destroy();
 
     /// Собрать экземпляры видимых чанков и нарисовать. Зовётся сразу

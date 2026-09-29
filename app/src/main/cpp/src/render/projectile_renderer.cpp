@@ -113,7 +113,7 @@ void projectilePose(const combat::Projectile& p, const glm::vec3& at, u32 mesh,
     pos = at - orient::qrot(rot, glm::vec3(0.f, modelHeight * 0.5f, 0.f));
 }
 
-bool ProjectileRenderer::init(vk::Context& ctx, AAssetManager* mgr, VkDescriptorSetLayout descLayout) {
+bool ProjectileRenderer::init(vk::Context& ctx, const platform::Assets* mgr, VkDescriptorSetLayout descLayout) {
     dev_ = ctx.device();
     instances_.init(dev_, ctx.physicalDevice());
     shaders_.init(dev_, mgr);

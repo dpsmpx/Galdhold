@@ -34,7 +34,7 @@ bool uploadStatic(vk::Context& ctx, vk::Buffer& dst, vk::BufferUsage usage,
 
 } // namespace
 
-bool VoxelModelRenderer::init(vk::Context& ctx, AAssetManager* mgr,
+bool VoxelModelRenderer::init(vk::Context& ctx, const platform::Assets* mgr,
                               VkDescriptorSetLayout descLayout)
 {
     dev_ = ctx.device();

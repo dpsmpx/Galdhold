@@ -5,7 +5,7 @@
 #pragma once
 #include "../core/types.h"
 #include <vulkan/vulkan.h>
-#include <android/asset_manager.h>
+#include "../platform/assets.h"
 #include <string>
 #include <memory>
 #include <unordered_map>
@@ -13,16 +13,16 @@
 namespace vk {
 
 /// Один SPIR-V модуль. Шейдеры компилируются glslc на этапе
-/// сборки (см. build.sh) и попадают в APK как ассеты
-/// `assets/shaders/<имя>.spv`.
+/// сборки (см. build.sh) и попадают в ассеты платформы
+/// `shaders/<имя>.spv` (platform::Assets).
 class Shader {
 public:
     Shader() = default;
     Shader(const Shader&)            = delete;
     Shader& operator=(const Shader&) = delete;
 
-    /// Загружает SPIR-V из ассета APK. path — например "shaders/voxel.vert.spv".
-    bool loadFromAsset(VkDevice dev, AAssetManager* mgr, const char* path);
+    /// Загружает SPIR-V из ассетов. path — например "shaders/voxel.vert.spv".
+    bool loadFromAsset(VkDevice dev, const platform::Assets* assets, const char* path);
 
     /// Создаёт VkShaderModule из буфера SPIR-V. size должен быть кратен 4.
     bool loadFromMemory(VkDevice dev, const void* data, usize size);
@@ -43,7 +43,7 @@ private:
 /// сколько бы пайплайнов его ни использовало.
 class ShaderCache {
 public:
-    void init(VkDevice dev, AAssetManager* mgr) { dev_ = dev; mgr_ = mgr; }
+    void init(VkDevice dev, const platform::Assets* assets) { dev_ = dev; assets_ = assets; }
 
     /// Возвращает загруженный шейдер или nullptr, если ассет не найден.
     Shader* get(const char* name);
@@ -52,7 +52,7 @@ public:
 
 private:
     VkDevice        dev_ = VK_NULL_HANDLE;
-    AAssetManager*  mgr_ = nullptr;
+    const platform::Assets* assets_ = nullptr;
     std::unordered_map<std::string, std::unique_ptr<Shader>> cache_;
 };
 

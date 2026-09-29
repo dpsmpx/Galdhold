@@ -89,7 +89,7 @@
 #include <vector>
 #include <vulkan/vulkan.h>
 
-struct AAssetManager;
+namespace platform { class Assets; }
 
 namespace render {
 
@@ -148,7 +148,7 @@ public:
     static constexpr i32 SKIRT_BELOW = 8;
 
     bool init(VkDevice dev, VkPhysicalDevice phys, VkQueue queue,
-              u32 queueFamily, VkFormat depthFormat, AAssetManager* assets);
+              u32 queueFamily, VkFormat depthFormat, const platform::Assets* assets);
     void destroy();
 
     /// Начать снимок. Прежний результат сбрасывается.

@@ -16,7 +16,7 @@
 
 namespace render {
 
-bool RenderSystem::init(vk::Context& ctx, AAssetManager* mgr) {
+bool RenderSystem::init(vk::Context& ctx, const platform::Assets* mgr) {
     dev_ = ctx.device();
     assets_ = mgr;
     shaders_.init(dev_, mgr);

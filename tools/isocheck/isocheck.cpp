@@ -26,6 +26,7 @@
 #include "world/flora.h"
 #include "world/chunk_manager.h"
 #include "world/block_types.h"
+#include "platform/dir_assets.h"
 #include "render/flora_models.h"
 #include "core/job_system.h"
 #include <cstdio>
@@ -42,9 +43,9 @@
 
 // ------------------------------------------------------------
 // Ассеты и журнал на хосте — тем же способом, что в tools/vkcheck:
-// ShaderCache обязан пройти ТОТ ЖЕ путь загрузки, что и в игре.
+// ShaderCache обязан пройти ТОТ ЖЕ путь загрузки, что и в игре
+// (platform::Assets, на хосте — каталог).
 // ------------------------------------------------------------
-struct AAsset { std::vector<char> data; };
 static std::string g_assetRoot = "build/isocheck/assets/";
 
 extern "C" {
@@ -56,23 +57,6 @@ int __android_log_print(int, const char* tag, const char* fmt, ...) {
     va_end(ap);
     return 0;
 }
-AAsset* AAssetManager_open(AAssetManager*, const char* name, int) {
-    std::FILE* f = std::fopen((g_assetRoot + name).c_str(), "rb");
-    if (!f) return nullptr;
-    std::fseek(f, 0, SEEK_END);
-    const long n = std::ftell(f);
-    std::fseek(f, 0, SEEK_SET);
-    auto* a = new AAsset{};
-    a->data.resize((size_t)n);
-    if (std::fread(a->data.data(), 1, (size_t)n, f) != (size_t)n) { /* пусто */ }
-    std::fclose(f);
-    return a;
-}
-off_t       AAsset_getLength(AAsset* a) { return (off_t)a->data.size(); }
-long        AAsset_getLength64(AAsset* a) { return (long)a->data.size(); }
-const void* AAsset_getBuffer(AAsset* a) { return a->data.data(); }
-int         AAsset_read(AAsset*, void*, size_t) { return 0; }
-void        AAsset_close(AAsset* a) { delete a; }
 }
 
 #define VKOK(x) do { VkResult _r = (x); if (_r != VK_SUCCESS) { \
@@ -198,7 +182,8 @@ int main(int argc, char** argv) {
     auto world = std::make_unique<world::ChunkManager>(seed, 6);
 
     render::IsoSnapshot snap;
-    if (!snap.init(dev, phys, queue, fam, VK_FORMAT_D32_SFLOAT, nullptr)) {
+    platform::DirAssets assets({ g_assetRoot });
+    if (!snap.init(dev, phys, queue, fam, VK_FORMAT_D32_SFLOAT, &assets)) {
         std::printf("isocheck: подсистема снимка не поднялась\n");
         return 1;
     }

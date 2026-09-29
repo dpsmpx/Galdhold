@@ -83,7 +83,7 @@ u32 pickupCopies(u16 count) {
     return count >= 16 ? 3u : (count >= 2 ? 2u : 1u);
 }
 
-bool ItemRenderer::init(vk::Context& ctx, AAssetManager* mgr, VkDescriptorSetLayout descLayout) {
+bool ItemRenderer::init(vk::Context& ctx, const platform::Assets* mgr, VkDescriptorSetLayout descLayout) {
     // Модели всех предметов — один раз, одним буфером. Номер модели —
     // номер предмета; у пустых номеров меш пустой, и рисовать их нечем.
     if (!models_.init(ctx, mgr, descLayout)) return false;

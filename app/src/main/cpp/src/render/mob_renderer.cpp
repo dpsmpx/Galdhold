@@ -37,7 +37,7 @@ f32 MobRenderer::heldScale(f32 bodyHeight) {
     return std::clamp(bodyHeight / 1.8f, 1.f, 2.2f);
 }
 
-bool MobRenderer::init(vk::Context& ctx, AAssetManager* mgr, VkDescriptorSetLayout descLayout) {
+bool MobRenderer::init(vk::Context& ctx, const platform::Assets* mgr, VkDescriptorSetLayout descLayout) {
     buildModels();
     if (!models_.init(ctx, mgr, descLayout)) return false;
     if (!models_.setModels(ctx, set_.meshes())) return false;

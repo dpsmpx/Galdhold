@@ -121,7 +121,7 @@ CameraUbo IsoSnapshot::fixedLightUbo(const iso::Camera& cam, iso::View view,
 
 bool IsoSnapshot::init(VkDevice dev, VkPhysicalDevice phys, VkQueue queue,
                        u32 queueFamily, VkFormat depthFormat,
-                       AAssetManager* assets)
+                       const platform::Assets* assets)
 {
     dev_ = dev; phys_ = phys; queue_ = queue; family_ = queueFamily;
     depthFormat_ = depthFormat;

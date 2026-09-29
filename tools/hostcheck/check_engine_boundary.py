@@ -27,6 +27,7 @@ SRC = os.path.join(PROJ, "app", "src", "main", "cpp", "src")
 # Движок. Шаблоны относительно src/.
 ENGINE = [
     "core/*",
+    "platform/*",
     "ecs/entity.h", "ecs/registry.h", "ecs/components.h",
     "vk/*",
     "render/block_outline.*", "render/box_instance.h", "render/camera.h",

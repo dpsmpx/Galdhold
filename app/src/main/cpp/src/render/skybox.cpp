@@ -7,7 +7,7 @@
 
 namespace render {
 
-bool Skybox::init(vk::Context& ctx, AAssetManager* mgr, VkDescriptorSetLayout descLayout) {
+bool Skybox::init(vk::Context& ctx, const platform::Assets* mgr, VkDescriptorSetLayout descLayout) {
     dev_ = ctx.device();
     shaders_.init(dev_, mgr);
 

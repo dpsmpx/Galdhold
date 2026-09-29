@@ -41,6 +41,7 @@
 #include "world/debug_scene.h"
 #include "world/block_types.h"
 #include "content/content.h"
+#include "platform/android/android_assets.h"
 #include "world/enchant_altar.h"
 #include "world/gen_layers.h"
 #include "world/day_cycle.h"
@@ -322,6 +323,8 @@ struct Engine {
     /// Нужен для JNI: буфер обмена живёт на стороне Java, а
     /// добраться до него можно только через объект активности.
     ANativeActivity* activity = nullptr;
+    /// Ассеты APK (шейдеры): через них рендер и интерфейс грузят SPIR-V.
+    platform::AndroidAssets assets_;
     std::string internalDataPath;
     /// Общее хранилище: оттуда выгруженный мир видят другие
     /// программы. Система оставляет путь пустым, если хранилище на
@@ -469,6 +472,7 @@ struct Engine {
         LOGI("=== VoxelRPG: инициализация окна (Phase 15) ===");
 
         activity = app->activity;
+        assets_.reset(app->activity->assetManager);
         internalDataPath = app->activity->internalDataPath ?
                            app->activity->internalDataPath : "/tmp";
         externalDataPath = app->activity->externalDataPath ?
@@ -526,7 +530,7 @@ struct Engine {
 
         crash::step("система рендера");
         render = std::make_unique<render::RenderSystem>();
-        if (!render->init(vk, app->activity->assetManager)) {
+        if (!render->init(vk, &assets_)) {
             LOGE("RenderSystem init failed");
             return;
         }
@@ -543,10 +547,10 @@ struct Engine {
         isoReady_ = isoSnap.init(vk.device(), vk.physicalDevice(),
                                  vk.gfxQueue(), vk.gfxFamily(),
                                  vk.depthFormat(),
-                                 app->activity->assetManager);
+                                 &assets_);
         if (!isoReady_) LOGW("снимок мира недоступен");
 
-        if (!ui->init(vk, app->activity->assetManager)) {
+        if (!ui->init(vk, &assets_)) {
             LOGE("UI init failed");
             return;
         }

@@ -11,7 +11,7 @@
 #include "instance_ring.h"
 #include "mesh_table.h"
 #include "voxel_model.h"
-#include <android/asset_manager.h>
+#include "../platform/assets.h"
 #include <glm/glm.hpp>
 #include <cstddef>
 #include <utility>
@@ -117,7 +117,7 @@ struct DrawRange {
 
 class VoxelModelRenderer {
 public:
-    bool init(vk::Context& ctx, AAssetManager* mgr, VkDescriptorSetLayout descLayout);
+    bool init(vk::Context& ctx, const platform::Assets* mgr, VkDescriptorSetLayout descLayout);
     void destroy();
 
     /// Загрузить меши. Номер модели — индекс в массиве.

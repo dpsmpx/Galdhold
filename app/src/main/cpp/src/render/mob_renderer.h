@@ -15,7 +15,7 @@
 #include "creature_models.h"
 #include "voxel_model.h"
 #include "voxel_model_renderer.h"
-#include <android/asset_manager.h>
+#include "../platform/assets.h"
 #include <glm/glm.hpp>
 #include <cmath>
 #include <cstddef>
@@ -32,7 +32,7 @@ namespace render {
 /// одним вызовом на все свои экземпляры.
 class MobRenderer {
 public:
-    bool init(vk::Context& ctx, AAssetManager* mgr, VkDescriptorSetLayout descLayout);
+    bool init(vk::Context& ctx, const platform::Assets* mgr, VkDescriptorSetLayout descLayout);
     void destroy();
 
     /// Меши всех видов. Без видеокарты: их же спрашивают проверки.

@@ -15,7 +15,7 @@
 #include "../combat/projectile.h"
 #include "precip_instances.h"
 #include "../world/particles.h"
-#include <android/asset_manager.h>
+#include "../platform/assets.h"
 #include <glm/glm.hpp>
 #include <vector>
 
@@ -87,7 +87,7 @@ void projectilePose(const combat::Projectile& p, const glm::vec3& at, u32 mesh,
 
 class ProjectileRenderer {
 public:
-    bool init(vk::Context& ctx, AAssetManager* mgr, VkDescriptorSetLayout descLayout);
+    bool init(vk::Context& ctx, const platform::Assets* mgr, VkDescriptorSetLayout descLayout);
     void destroy();
 
     void rebuild(ecs::Registry& reg);
