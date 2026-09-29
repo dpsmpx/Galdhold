@@ -42,6 +42,7 @@
 #include "world/block_types.h"
 #include "content/content.h"
 #include "platform/android/android_assets.h"
+#include "platform/android/android_window.h"
 #include "world/enchant_altar.h"
 #include "world/gen_layers.h"
 #include "world/day_cycle.h"
@@ -185,7 +186,8 @@ struct Engine {
     /// Программный предел частоты кадров (config::FrameRate).
     core::FramePacer                       pacer;
     /// Окно — для просьбы к экрану о частоте обновления.
-    ANativeWindow*                         window_ = nullptr;
+    /// Окно, в которое рисуем: ANativeWindow за движковым интерфейсом.
+    platform::AndroidWindow                window_;
     input::TouchInput                      touch;
     ecs::Registry                          registry;
     std::unique_ptr<world::ChunkManager>   world;
@@ -454,12 +456,11 @@ struct Engine {
         const cfg::FrameRate fr = cfg::settingsConst().graphics.frameRate;
         vk.setVsync(cfg::frameRateVsync(fr));
         pacer.setCap(cfg::frameRateCap(fr));
-        core::requestDisplayFrameRate(window_, cfg::frameRateHint(fr));
+        window_.requestFrameRate(cfg::frameRateHint(fr));
     }
 
     void onWindowInit(android_app* app) {
-        ANativeWindow* w = app->window;
-        if (!w) return;
+        if (!app->window) return;
         // Окно вернулось после сворачивания — на то же устройство, в ту
         // же игру. Не вышло — разбираем прежнее и строим всё заново.
         if (suspended_) {
@@ -467,7 +468,8 @@ struct Engine {
             LOGW("окно: вернуться на прежнее устройство не вышло — полная сборка");
             shutdownAll();
         }
-        window_ = w;
+        window_.reset(app->window);
+        const platform::Window& w = window_;
 
         LOGI("=== VoxelRPG: инициализация окна (Phase 15) ===");
 
@@ -496,8 +498,8 @@ struct Engine {
         if (!vk.init(w)) { LOGE("Vulkan init failed"); return; }
         applyFrameRate();
 
-        const i32 ww = ANativeWindow_getWidth(w);
-        const i32 wh = ANativeWindow_getHeight(w);
+        const i32 ww = w.width();
+        const i32 wh = w.height();
         winW_ = ww; winH_ = wh;
 
         crash::step("менеджер сохранений");
@@ -1076,13 +1078,13 @@ struct Engine {
     /// APP_CMD_INIT_WINDOW после onWindowTerm: то же устройство, та же
     /// игра, новая поверхность. false — не вышло, нужна полная сборка.
     bool resumeWindow(android_app* app) {
-        ANativeWindow* w = app->window;
-        if (!w || !vk.hasDevice() || !render || !ui) return false;
+        if (!app->window || !vk.hasDevice() || !render || !ui) return false;
+        window_.reset(app->window);
+        const platform::Window& w = window_;
         if (!vk.recreateSurface(w)) return false;
-        window_ = w;
         activity = app->activity;
-        const i32 ww = ANativeWindow_getWidth(w);
-        const i32 wh = ANativeWindow_getHeight(w);
+        const i32 ww = w.width();
+        const i32 wh = w.height();
         winW_ = ww; winH_ = wh;
         touch.setViewport(ww, wh);
         ui->setScreenSize(ww, wh);
@@ -3240,7 +3242,7 @@ static void handleCmd(android_app* app, int32_t cmd) {
             const i32 ww = ANativeWindow_getWidth(app->window);
             const i32 wh = ANativeWindow_getHeight(app->window);
             eng->winW_ = ww; eng->winH_ = wh;
-            eng->vk.onResize(app->window);
+            eng->vk.onResize();
             eng->touch.setViewport(ww, wh);
             if (eng->ui) eng->ui->setScreenSize(ww, wh);
             eng->applySurfaceGeometry();
@@ -3434,7 +3436,7 @@ extern "C" void android_main(android_app* app) {
                 // Пересоздали её, значит обязаны заново перенести
                 // размеры и угол в камеру и интерфейс.
                 if (app->window) {
-                    eng.vk.onResize(app->window);
+                    eng.vk.onResize();
                     eng.applySurfaceGeometry();
                 }
             }

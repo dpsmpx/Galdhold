@@ -100,6 +100,7 @@ add_library(native-lib SHARED
     src/vk/vk_shader.cpp
     src/platform/dir_assets.cpp
     src/platform/android/android_assets.cpp
+    src/platform/android/android_window.cpp
     src/vk/vk_staging_pool.cpp
     src/vk/vk_texture.cpp
 

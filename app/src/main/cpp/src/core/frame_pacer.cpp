@@ -6,7 +6,6 @@
 #include "log.h"
 #include <chrono>
 #include <cstdint>
-#include <dlfcn.h>
 #include <thread>
 
 namespace core {
@@ -40,23 +39,6 @@ f32 FramePacer::wait() {
     if (deadline_ <= now) return 0.f;
     std::this_thread::sleep_for(std::chrono::duration<f64>(deadline_ - now));
     return (f32)((nowSec() - now) * 1000.0);
-}
-
-bool requestDisplayFrameRate(ANativeWindow* window, f32 fps) {
-    if (!window) return false;
-    // Функция появилась в Android 11 (API 30), а игра идёт и на 7-м:
-    // прямой вызов не дал бы загрузиться библиотеке на старых
-    // телефонах. Ищем её сами.
-    using SetFrameRate = int32_t (*)(ANativeWindow*, float, int8_t);
-    static SetFrameRate fn = []() -> SetFrameRate {
-        void* lib = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL);
-        return lib ? (SetFrameRate)dlsym(lib, "ANativeWindow_setFrameRate") : nullptr;
-    }();
-    if (!fn) return false;
-    // 0 — ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT.
-    const int32_t r = fn(window, fps, 0);
-    if (r != 0) LOGW("Экран: частота %.0f не принята (%d)", (double)fps, (int)r);
-    return r == 0;
 }
 
 } // namespace core

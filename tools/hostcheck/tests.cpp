@@ -32798,7 +32798,7 @@ void testWindowLifecycle() {
           rel.find("vkDestroyDevice") == std::string::npos &&
           rel.find("vkDeviceWaitIdle") != std::string::npos,
           "releaseSurface: дождаться GPU, отпустить цепочку и поверхность, устройство не трогать");
-    const std::string rec = fn("bool Context::recreateSurface(ANativeWindow* window) {");
+    const std::string rec = fn("bool Context::recreateSurface(const platform::Window& window) {");
     check(rec.find("vkGetPhysicalDeviceSurfaceSupportKHR") != std::string::npos &&
           rec.find("swapFormat_ != before") != std::string::npos &&
           rec.find("createFramebuffers()") != std::string::npos,
