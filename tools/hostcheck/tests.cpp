@@ -1,7 +1,7 @@
 // ============================================================
-// tools/hostcheck/tests.cpp — проверки логики, не зависящей от
-// Android и Vulkan: шум, ECS, аллокаторы, планировщик задач,
-// формат сохранений, жадное меширование.
+// tools/hostcheck/tests.cpp — проверки VoxelRPG: логика игры, её
+// мир, интерфейс, сохранения и то, как игра пользуется движком.
+// Всё, что проверяется одним движком, — в engine_tests.cpp.
 //
 // Собирается и запускается скриптом tools/hostcheck/run.sh.
 // ============================================================
@@ -182,30 +182,10 @@
 #include <chrono>
 #include <limits>
 
-/// Читает файл проекта целиком. Определение ниже по тексту:
-/// часть проверок пользуется им раньше.
-static std::string readSource(const char* path);
+// Каркас: group, check, итог и readSource — общий с проверками движка.
+#include "check.h"
 
 namespace {
-
-int g_failed = 0;
-int g_total  = 0;
-const char* g_group = "";
-
-void group(const char* name) {
-    g_group = name;
-    std::printf("\n  %s\n", name);
-}
-
-void check(bool cond, const char* what) {
-    ++g_total;
-    if (cond) {
-        std::printf("    ok   %s\n", what);
-    } else {
-        ++g_failed;
-        std::printf("    FAIL %s  [%s]\n", what, g_group);
-    }
-}
 
 /// Касание сырым MotionEvent Android — тем же переводом, что у
 /// платформы (platform::androidTouch), и в движковый TouchInput.
@@ -214,56 +194,6 @@ bool touchRaw(input::TouchInput& t, i32 action, i32 idx, i32 id,
     platform::TouchEvent e;
     if (!platform::androidTouch(action, idx, id, x, y, at, e)) return false;
     return t.onTouch(e);
-}
-
-// ------------------------------------------------------------
-// Шум: диапазон, детерминированность, зависимость от seed
-// ------------------------------------------------------------
-void testNoise() {
-    group("world::SimplexNoise");
-
-    world::SimplexNoise n(12345);
-
-    f32 lo = 1e9f, hi = -1e9f;
-    f64 sum = 0.0;
-    const int N = 40000;
-    for (int i = 0; i < N; ++i) {
-        const f32 x = (f32)(i % 211) * 0.137f;
-        const f32 y = (f32)(i % 97)  * 0.311f;
-        const f32 z = (f32)(i % 313) * 0.079f;
-        const f32 v = n.sample3D(x, y, z);
-        lo = v < lo ? v : lo;
-        hi = v > hi ? v : hi;
-        sum += v;
-    }
-    check(lo >= -1.05f && hi <= 1.05f, "значения лежат в [-1, 1]");
-    check(hi - lo > 1.0f, "шум не вырожден (есть размах)");
-    check(std::fabs(sum / N) < 0.1f, "среднее близко к нулю");
-
-    check(n.sample3D(1.5f, 2.5f, 3.5f) == n.sample3D(1.5f, 2.5f, 3.5f),
-          "детерминирован при повторном вызове");
-
-    world::SimplexNoise same(12345);
-    check(same.sample3D(7.1f, 0.3f, 2.2f) == n.sample3D(7.1f, 0.3f, 2.2f),
-          "одинаковый seed даёт одинаковый результат");
-
-    world::SimplexNoise other(999);
-    check(other.sample3D(7.1f, 0.3f, 2.2f) != n.sample3D(7.1f, 0.3f, 2.2f),
-          "другой seed даёт другой результат");
-
-    // Непрерывность: соседние точки не должны отличаться скачком.
-    f32 maxJump = 0.f;
-    for (int i = 0; i < 2000; ++i) {
-        const f32 x = (f32)i * 0.01f;
-        const f32 d = std::fabs(n.sample3D(x, 4.f, 9.f) - n.sample3D(x + 0.01f, 4.f, 9.f));
-        maxJump = d > maxJump ? d : maxJump;
-    }
-    check(maxJump < 0.2f, "функция непрерывна (нет разрывов)");
-
-    const f32 f = n.fbm3D(3.f, 1.f, 2.f, 4);
-    check(f >= -1.05f && f <= 1.05f, "fbm3D нормирован");
-    const f32 r = n.ridged3D(3.f, 1.f, 2.f, 3);
-    check(r >= 0.f && r <= 1.05f, "ridged3D в [0, 1]");
 }
 
 // ------------------------------------------------------------
@@ -516,319 +446,6 @@ void testLandformHierarchy() {
         check(near > 0.3f && far > 0.3f, "горы крутые и там и там");
         check(far < near * 1.6f && far > near / 1.6f, "вдали узор не сжат и не растянут");
     }
-}
-
-// ------------------------------------------------------------
-// ECS: поколения, переиспользование индексов, пулы
-// ------------------------------------------------------------
-struct Pos { float x, y; };
-struct Tag  { int v; };
-
-void testRegistry() {
-    group("ecs::Registry");
-
-    ecs::Registry reg;
-    const ecs::Entity a = reg.create();
-    const ecs::Entity b = reg.create();
-
-    check(a.valid() && b.valid(), "созданные сущности валидны");
-    check(a != b, "дескрипторы различаются");
-    check(reg.alive(a) && reg.alive(b), "обе живы");
-    check(reg.aliveCount() == 2, "счётчик живых верен");
-
-    reg.add<Pos>(a, Pos{1.f, 2.f});
-    reg.add<Tag>(a, Tag{7});
-    reg.add<Pos>(b, Pos{3.f, 4.f});
-
-    check(reg.get<Pos>(a) && reg.get<Pos>(a)->x == 1.f, "компонент читается");
-    check(reg.has<Tag>(a) && !reg.has<Tag>(b), "has<> различает сущности");
-
-    reg.destroy(a);
-    check(!reg.alive(a), "после destroy сущность мертва");
-    check(reg.get<Pos>(a) == nullptr, "компоненты удалены вместе с сущностью");
-    check(reg.alive(b) && reg.get<Pos>(b)->x == 3.f, "соседняя сущность не задета");
-    check(reg.aliveCount() == 1, "счётчик уменьшился");
-
-    // Индекс переиспользуется, но старый дескриптор не должен воскреснуть.
-    const ecs::Entity c = reg.create();
-    check(c.id == a.id, "индекс переиспользован");
-    check(c != a, "поколение отличает новую сущность от старой");
-    check(reg.alive(c) && !reg.alive(a), "старый дескриптор остался мёртвым");
-
-    reg.destroy(a);   // повторное удаление старого дескриптора
-    check(reg.alive(c), "повторный destroy старого дескриптора безвреден");
-
-    // Перегрузка по «голому» индексу.
-    reg.add<Tag>(c, Tag{42});
-    check(reg.get<Tag>((u32)c.id) && reg.get<Tag>((u32)c.id)->v == 42,
-          "доступ по u32-индексу работает");
-
-    // View обходит только сущности со всеми компонентами.
-    ecs::Registry v;
-    const ecs::Entity e1 = v.create(), e2 = v.create(), e3 = v.create();
-    v.add<Pos>(e1, Pos{}); v.add<Tag>(e1, Tag{1});
-    v.add<Pos>(e2, Pos{});
-    v.add<Tag>(e3, Tag{3});
-    int visited = 0;
-    v.view<Pos, Tag>().each([&](ecs::Entity, Pos&, Tag&) { ++visited; });
-    check(visited == 1, "View пересекает наборы компонентов");
-
-    // Долгий цикл создания и удаления не должен течь.
-    // Хранилище — именно EnTT (требование ТЗ 3.2), а не своя реализация.
-    {
-        ecs::Registry e;
-        const ecs::Entity x = e.create();
-        e.add<Pos>(x, Pos{9.f, 9.f});
-        auto& raw = e.raw();
-        check(raw.valid(x.toEntt()), "сущность видна напрямую в entt::registry");
-        check(raw.all_of<Pos>(x.toEntt()), "компонент лежит в хранилище EnTT");
-        check(raw.storage<Pos>().size() == 1, "размер совпадает с storage EnTT");
-        check(&raw.get<Pos>(x.toEntt()) == e.get<Pos>(x),
-              "обёртка и EnTT указывают на один объект");
-    }
-
-    ecs::Registry churn;
-    for (int i = 0; i < 5000; ++i) {
-        const ecs::Entity e = churn.create();
-        churn.add<Pos>(e, Pos{});
-        churn.destroy(e);
-    }
-    check(churn.aliveCount() == 0, "циклы create/destroy не накапливают сущности");
-    check(churn.pool<Pos>().size() == 0, "пул компонентов пуст после удалений");
-}
-
-// ------------------------------------------------------------
-// Аллокаторы
-// ------------------------------------------------------------
-void testMemory() {
-    group("mem::Arena / mem::Pool");
-
-    mem::Arena arena(4096);
-    void* first = arena.alloc(16);
-    check(first != nullptr, "первое выделение не падает");
-
-    bool aligned = true;
-    for (int i = 0; i < 200; ++i) {
-        void* p = arena.alloc(64, 16);
-        if (!p || ((usize)p & 15u) != 0) { aligned = false; break; }
-    }
-    check(aligned, "выравнивание соблюдается через границы блоков");
-
-    void* big = arena.alloc(1 << 16);   // больше размера блока
-    check(big != nullptr, "запрос больше блока обслуживается");
-
-    arena.reset();
-    check(arena.alloc(32) != nullptr, "после reset арена снова выдаёт память");
-
-    struct Node { int v; Node* next; };
-    mem::Pool<Node> pool(64);
-    std::vector<Node*> live;
-    for (int i = 0; i < 500; ++i) {
-        Node* n = pool.alloc();
-        if (!n) break;
-        n->v = i;
-        live.push_back(n);
-    }
-    check(live.size() == 500, "пул выдал все запрошенные объекты");
-
-    bool stable = true;
-    for (usize i = 0; i < live.size(); ++i)
-        if (live[i]->v != (int)i) stable = false;
-    check(stable, "адреса остаются валидными после роста пула");
-
-    for (Node* n : live) pool.free(n);
-    check(pool.liveCount() == 0, "все слоты возвращены");
-
-    Node* again = pool.alloc();
-    check(again != nullptr, "слоты переиспользуются");
-    pool.free(again);
-
-    // ---- std::pmr поверх арены (требование ТЗ 3.2) ----
-    mem::Arena pmrArena(1 << 16);
-    mem::ArenaResource res(pmrArena);
-
-    std::pmr::vector<int> v(&res);
-    for (int i = 0; i < 5000; ++i) v.push_back(i);
-    bool contentOk = (v.size() == 5000);
-    for (int i = 0; i < 5000 && contentOk; ++i)
-        if (v[(usize)i] != i) contentOk = false;
-    check(contentOk, "std::pmr::vector поверх арены хранит данные верно");
-
-    const usize usedBefore = pmrArena.totalBytes();
-    check(usedBefore > 0, "выделения ушли в арену, а не в кучу");
-
-    v.clear();
-    v.shrink_to_fit();
-    pmrArena.reset();
-    std::pmr::vector<int> v2(&res);
-    v2.push_back(7);
-    check(v2.size() == 1 && v2[0] == 7, "после reset арену можно использовать снова");
-    check(res.is_equal(res), "ресурс равен сам себе");
-}
-
-// ------------------------------------------------------------
-// Планировщик задач
-// ------------------------------------------------------------
-std::atomic<int> g_jobCounter{0};
-void incJob(void*) { g_jobCounter.fetch_add(1, std::memory_order_relaxed); }
-
-void testJobSystem() {
-    group("jobs::JobSystem");
-
-    jobs::gJobs.start(4);
-
-    g_jobCounter.store(0);
-    jobs::Counter c;
-    for (int i = 0; i < 200; ++i) jobs::gJobs.submit(&c, &incJob, nullptr);
-    c.wait();
-    check(g_jobCounter.load() == 200, "все задачи выполнены, счётчик дошёл до нуля");
-
-    // Регрессия: parallelFor увеличивал счётчик дважды и вис навсегда.
-    std::atomic<int> sum{0};
-    jobs::gJobs.parallelFor(10000, 64, [&](u32 b, u32 e) {
-        int local = 0;
-        for (u32 i = b; i < e; ++i) local += 1;
-        sum.fetch_add(local, std::memory_order_relaxed);
-    });
-    check(sum.load() == 10000, "parallelFor обходит весь диапазон и не виснет");
-
-    std::atomic<int> single{0};
-    jobs::gJobs.parallelFor(1, 64, [&](u32 b, u32 e) {
-        single.fetch_add((int)(e - b), std::memory_order_relaxed);
-    });
-    check(single.load() == 1, "parallelFor корректен на одном элементе");
-
-    jobs::gJobs.parallelFor(0, 64, [&](u32, u32) { single.fetch_add(1000); });
-    check(single.load() == 1, "пустой диапазон ничего не выполняет");
-
-    jobs::gJobs.stop();
-
-    // Регрессия: без воркеров задачи некому было разбирать, и
-    // parallelFor ждал вечно.
-    {
-        jobs::JobSystem idle;                       // не запущен
-        std::atomic<int> n{0};
-        idle.parallelFor(1000, 16, [&](u32 b, u32 e) { n.fetch_add((int)(e - b)); });
-        check(n.load() == 1000, "parallelFor без воркеров выполняется на месте, а не виснет");
-    }
-    // Регрессия: из задачи единственного воркера parallelFor раскладывал
-    // куски в его же очередь и ждал их, не разбирая её, — вечно.
-    {
-        jobs::JobSystem js;
-        js.start(1);
-        struct Ctx { jobs::JobSystem* js; std::atomic<int> n{0}; } ctx{ &js };
-        jobs::Counter c;
-        js.submit(&c, [](void* p) {
-            auto* x = (Ctx*)p;
-            x->js->parallelFor(100, 4, [x](u32 b, u32 e) { x->n.fetch_add((int)(e - b)); });
-        }, &ctx);
-        c.wait();
-        check(ctx.n.load() == 100, "parallelFor из воркера не блокирует его навсегда");
-        js.stop();
-    }
-
-    // Без работы воркеры спят, а не опрашивают очередь. Раньше они
-    // просыпались каждые 2 мс — пятьсот раз в секунду каждый, в меню и
-    // на паузе тоже.
-    {
-        jobs::JobSystem js;
-        js.start(3);
-        std::this_thread::sleep_for(std::chrono::milliseconds(250));
-        char m[160];
-        std::snprintf(m, sizeof(m), "без работы воркеры спят: пробуждений впустую за 0,25 с — %llu",
-                      (unsigned long long)js.idleWakeups());
-        check(js.idleWakeups() < 5, m);
-
-        // Задачи, которые задачи кладут в свои очереди, будят соседей и
-        // выполняются все: уведомление при постановке в свою очередь
-        // не теряется.
-        struct Fan { jobs::JobSystem* js; jobs::Counter* c; std::atomic<int> n{0}; };
-        struct Node { Fan* fan; int depth; };
-        static std::vector<Node> nodes;
-        nodes.assign(1 + 4 + 16 + 64 + 256, Node{});
-        static std::atomic<int> nextNode{0};
-        nextNode.store(0);
-        jobs::Counter c;
-        Fan fan{ &js, &c };
-        struct Run {
-            static void job(void* p) {
-                Node* nd = (Node*)p;
-                nd->fan->n.fetch_add(1);
-                if (nd->depth >= 4) return;
-                for (int k = 0; k < 4; ++k) {
-                    Node* ch = &nodes[(usize)nextNode.fetch_add(1)];
-                    ch->fan = nd->fan;
-                    ch->depth = nd->depth + 1;
-                    nd->fan->js->submit(nd->fan->c, &Run::job, ch);
-                }
-            }
-        };
-        Node* root = &nodes[(usize)nextNode.fetch_add(1)];
-        root->fan = &fan;
-        root->depth = 0;
-        js.submit(&c, &Run::job, root);
-        c.wait();
-        check(fan.n.load() == 341, "задачи из задач выполняются все — ни одна не потерялась");
-        js.stop();
-    }
-    // Остановка будит уснувших: флаг меняется под общим замком, и
-    // join не ждёт вечно даже без опроса.
-    {
-        bool ok = true;
-        for (int i = 0; i < 200; ++i) {
-            jobs::JobSystem js;
-            js.start(2);
-            if (i % 2) std::this_thread::sleep_for(std::chrono::microseconds(50));
-            js.stop();
-            ok &= !js.running();
-        }
-        check(ok, "двести запусков и остановок подряд — ни одна не зависла");
-    }
-}
-
-// ------------------------------------------------------------
-// Формат сохранений
-// ------------------------------------------------------------
-void testSaveFormat() {
-    group("save::ByteWriter / ByteReader");
-
-    save::ByteWriter w;
-    w.writeU8(0xAB);
-    w.writeU16(0x1234);
-    w.writeU32(0xDEADBEEF);
-    w.writeU64(0x0123456789ABCDEFull);
-    w.writeI32(-42);
-    w.writeF32(3.5f);
-    w.writeF64(-2.25);
-    w.varU32(300);
-    w.varI32(-77);
-    w.str(std::string("привет"));
-
-    save::ByteReader r(w.data());
-    u8 a8 = 0; u16 a16 = 0; u32 a32 = 0; u64 a64 = 0;
-    check(r.u8v(a8)  && a8  == 0xAB,       "u8 туда-обратно");
-    check(r.u16v(a16) && a16 == 0x1234,    "u16 туда-обратно");
-    check(r.u32v(a32) && a32 == 0xDEADBEEF,"u32 туда-обратно");
-    check(r.u64v(a64) && a64 == 0x0123456789ABCDEFull, "u64 туда-обратно");
-
-    i32 ai = 0; f32 af = 0; f64 ad = 0;
-    check(r.i32v(ai) && ai == -42,   "знаковое i32 переживает запись");
-    check(r.f32v(af) && af == 3.5f,  "f32 переживает запись");
-    check(r.f64v(ad) && ad == -2.25, "f64 переживает запись");
-
-    u32 av = 0; i32 avi = 0;
-    check(r.varU32v(av) && av == 300, "varint u32");
-    check(r.varI32v(avi) && avi == -77, "zigzag varint i32");
-
-    std::string s;
-    check(r.strv(s) && s == "привет", "строка в UTF-8");
-    check(r.ok(), "чтение без ошибок");
-    check(r.remaining() == 0, "буфер прочитан целиком");
-
-    // Обрезанный буфер должен выставить ошибку, а не читать за границу.
-    save::ByteReader bad(w.data().data(), 2);
-    u32 dummy = 0;
-    check(!bad.u32v(dummy) && !bad.ok(), "чтение за границей помечается ошибкой");
 }
 
 // ------------------------------------------------------------
@@ -1228,55 +845,6 @@ void testVoxelShading() {
 }
 
 // ------------------------------------------------------------
-// Игровые сутки
-// ------------------------------------------------------------
-void testDayCycle() {
-    group("world::DayCycle");
-
-    world::DayCycle c;
-    c.reset(0.30f, 0);
-    check(!c.isNight(), "утро — не ночь");
-    check(c.day() == 0, "счётчик суток стартует с нуля");
-
-    // Полдень ярче полуночи.
-    c.reset(0.50f, 0);
-    const f32 noonLight = c.skyLight();
-    c.reset(0.00f, 0);
-    const f32 midnightLight = c.skyLight();
-    check(noonLight > midnightLight, "днём светлее, чем ночью");
-    check(midnightLight >= 0.10f, "ночью не абсолютная темнота");
-    check(noonLight <= 1.01f, "освещённость не превышает единицу");
-
-    c.reset(0.00f, 0);
-    check(c.isNight(), "полночь — ночь");
-    c.reset(0.90f, 0);
-    check(c.isNight(), "поздний вечер — ночь");
-
-    // Солнце поднимается к полудню и садится к полуночи.
-    c.reset(0.50f, 0);
-    check(c.sunElevation() > 0.9f, "в полдень солнце в зените");
-    c.reset(0.00f, 0);
-    check(c.sunElevation() < -0.9f, "в полночь солнце в надире");
-
-    // Переход суток происходит ровно один раз.
-    c.reset(0.99f, 3);
-    i32 changes = 0;
-    for (int i = 0; i < 200; ++i) {
-        c.tick(world::DayCycle::DAY_LENGTH_SEC * 0.001f);
-        if (c.dayJustChanged()) ++changes;
-    }
-    check(changes == 1, "смена суток срабатывает один раз");
-    check(c.day() == 4, "номер суток увеличился");
-    check(c.timeOfDay() >= 0.f && c.timeOfDay() < 1.f, "время суток остаётся в [0,1)");
-
-    // Сериализация восстанавливает состояние.
-    world::DayCycle d;
-    d.setRaw(0.625f, 12);
-    check(d.day() == 12 && std::fabs(d.rawTime() - 0.625f) < 1e-5f,
-          "состояние восстанавливается из сохранения");
-}
-
-// ------------------------------------------------------------
 // Фазы боя с боссом
 // ------------------------------------------------------------
 void testBossPhases() {
@@ -1323,31 +891,6 @@ void testBossPhases() {
 }
 
 } // namespace
-
-// ------------------------------------------------------------
-// Нулевые дескрипторы Vulkan
-//
-// Драйвер их не проверяет: разыменовывает и роняет процесс внутри
-// libvulkan, где от нашего кода не остаётся ни имени функции, ни
-// строки. Ровно так игра падала при первом кадре — интерфейс дорастил
-// свой буфер, передав нулевое физическое устройство.
-// ------------------------------------------------------------
-// ------------------------------------------------------------
-// Часть договоров о работе с Vulkan проверяется по исходному
-// тексту: настоящего VkDevice на хосте нет, а заглушки не выделяют
-// памяти и ничего не синхронизируют. Читаем файл целиком; пустая
-// строка означает «запустили не из корня проекта».
-// ------------------------------------------------------------
-static std::string readSource(const char* path) {
-    std::FILE* f = std::fopen(path, "rb");
-    if (!f) return {};
-    std::string out;
-    char buf[4096];
-    usize n;
-    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) out.append(buf, n);
-    std::fclose(f);
-    return out;
-}
 
 /// Все .cpp и .h дерева исходников, кроме перечисленных.
 ///
@@ -2999,192 +2542,6 @@ void testDebugShadingWired() {
     }
 }
 
-void testRenderPassSync() {
-    group("vk: зависимость прохода рендера");
-
-    // Проход рендера живёт в отдельном модуле: его же строит
-    // офлайн-проверка графики tools/vkcheck, а vk_context.cpp тянет
-    // за собой окно Android.
-    const std::string rp = readSource("app/src/main/cpp/src/vk/vk_renderpass.cpp");
-    const std::string src = readSource("app/src/main/cpp/src/vk/vk_context.cpp");
-    if (src.empty() || rp.empty()) {
-        check(true, "исходники vk не найдены, проверка пропущена");
-        return;
-    }
-
-    const usize beg = rp.find("bool createVoxelRenderPass(");
-    check(beg != std::string::npos, "createVoxelRenderPass на месте");
-    if (beg == std::string::npos) return;
-    const std::string body = rp.substr(beg);
-
-    const usize dep = body.find("VkSubpassDependency dep{}");
-    check(dep != std::string::npos, "зависимость подпрохода объявлена");
-    if (dep == std::string::npos) return;
-    const std::string d = body.substr(dep);
-
-    const usize src_ = d.find("dep.srcStageMask");
-    const usize dst_ = d.find("dep.dstStageMask");
-    check(src_ != std::string::npos && dst_ != std::string::npos && src_ < dst_,
-          "обе половины зависимости заданы");
-    if (src_ == std::string::npos || dst_ == std::string::npos) return;
-
-    const std::string srcHalf = d.substr(src_, dst_ - src_);
-    check(srcHalf.find("LATE_FRAGMENT_TESTS") != std::string::npos,
-          "ждём позднюю стадию тестов глубины прошлого кадра");
-    check(srcHalf.find("VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT") != std::string::npos,
-          "и делаем его записи глубины доступными");
-    check(srcHalf.find("VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT") != std::string::npos,
-          "то же для цвета");
-
-    const std::string dstHalf = d.substr(dst_);
-    check(dstHalf.find("VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT") != std::string::npos,
-          "тест глубины читает — чтение указано во второй половине");
-
-    // --- Отвергнутая отправка не должна оборачиваться зависанием ---
-    //
-    // Забор кадра подаёт vkQueueSubmit. Если отправку отвергли, его не
-    // подадут никогда, а ждут его без срока: приложение замирает без
-    // единой строки в журнале. И показывать после провала отправки
-    // нельзя — показ ждёт семафор, которого тоже никто не подаст.
-    const usize efb = src.find("void Context::endFrame()");
-    check(efb != std::string::npos, "endFrame на месте");
-    if (efb != std::string::npos) {
-        const std::string ef = src.substr(efb);
-        const usize fail = ef.find("if (sub != VK_SUCCESS)");
-        const usize pres = ef.find("vkQueuePresentKHR");
-        check(fail != std::string::npos && pres != std::string::npos && fail < pres,
-              "неудача отправки разбирается до показа");
-        if (fail != std::string::npos && pres != std::string::npos && fail < pres) {
-            const std::string branch = ef.substr(fail, pres - fail);
-            check(branch.find("return;") != std::string::npos,
-                  "после отвергнутой отправки кадр не показывается");
-        }
-    }
-
-    check(src.find("if (framePending_[currentFrame_])") != std::string::npos,
-          "забор ждут, только если его кто-то обещал подать");
-
-    // --- Слой проверки включается сам, если он есть ---
-    check(src.find("instanceLayerPresent(\"VK_LAYER_KHRONOS_validation\")")
-              != std::string::npos,
-          "наличие слоя проверки спрашивают у загрузчика");
-    check(src.find("(void)layers;") == std::string::npos,
-          "и не выбрасывают список слоёв, не дойдя до vkCreateInstance");
-    check(src.find("ci.enabledLayerCount       = (u32)layers.size();")
-              != std::string::npos,
-          "найденный слой попадает в VkInstanceCreateInfo");
-}
-
-// ------------------------------------------------------------
-// Договор vk::Buffer::map().
-//
-// map() возвращал сохранённый при создании указатель, а unmap() его
-// обнулял — и второй map() отдавал nullptr, ничего об этом не
-// сообщая. Единственный, кто этим пользовался, — интерфейс: он писал
-// вершины, снимал отображение и на следующем кадре получал nullptr,
-// молча пропуская отрисовку. Интерфейс жил ровно два первых кадра за
-// весь запуск; в журнале это выглядело как «вершин 3468,
-// нарисовано 0» и держалось много сборок подряд.
-//
-// Заглушки Vulkan на хосте не выделяют настоящей памяти, поэтому
-// проверяем то, что от них не зависит: договор о том, что map()
-// после unmap() обязан вернуть отображение, а не тишину.
-// ------------------------------------------------------------
-void testBufferMapContract() {
-    group("vk::Buffer: отображение памяти");
-
-    // Смотрим на исходный текст: на хосте настоящий VkDevice создать
-    // нечем, а договор проверить надо.
-    const char* path = "app/src/main/cpp/src/vk/vk_buffer.cpp";
-    std::FILE* f = std::fopen(path, "rb");
-    if (!f) {   // запуск не из корня проекта — проверку пропускаем
-        check(true, "исходник vk_buffer.cpp не найден, проверка пропущена");
-        return;
-    }
-    std::string src;
-    char buf[4096];
-    usize n;
-    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) src.append(buf, n);
-    std::fclose(f);
-
-    const usize mapPos = src.find("void* Buffer::map()");
-    check(mapPos != std::string::npos, "map() на месте");
-    if (mapPos == std::string::npos) return;
-
-    const usize mapEnd = src.find("\n}", mapPos);
-    const std::string body = src.substr(mapPos, mapEnd - mapPos);
-
-    check(body.find("vkMapMemory") != std::string::npos,
-          "map() создаёт отображение, если его нет, а не возвращает тишину");
-
-    // И тот, кто этим пользуется, отображение больше не снимает.
-    std::FILE* uf = std::fopen("app/src/main/cpp/src/ui/ui_renderer.cpp", "rb");
-    check(uf != nullptr, "исходник ui_renderer.cpp на месте");
-    if (uf) {
-        std::string ui;
-        while ((n = std::fread(buf, 1, sizeof(buf), uf)) > 0) ui.append(buf, n);
-        std::fclose(uf);
-        check(ui.find(".unmap()") == std::string::npos,
-              "интерфейс не снимает отображение своих вершинных буферов");
-    }
-
-    // --- Данные кадра пишутся после ожидания на заборе ---
-    //
-    // Буферов камеры столько же, сколько кадров в работе, и выбираются
-    // они по номеру кадра. Слот, в который пишем сейчас, последний раз
-    // читался кадром, отправленным двумя кадрами назад; дождаться его
-    // можно только на заборе, а забор ждёт beginFrame(). Значит писать
-    // в такой буфер из prepareFrame(), который идёт ДО beginFrame(),
-    // нельзя: процессор перепишет матрицы прямо во время того, как GPU
-    // рисует ими предыдущий кадр, и геометрия перестанет сходиться
-    // сама с собой.
-    std::FILE* rf = std::fopen("app/src/main/cpp/src/render/render_system.cpp", "rb");
-    check(rf != nullptr, "исходник render_system.cpp на месте");
-    if (rf) {
-        std::string rs;
-        while ((n = std::fread(buf, 1, sizeof(buf), rf)) > 0) rs.append(buf, n);
-        std::fclose(rf);
-
-        const usize prep = rs.find("void RenderSystem::prepareFrame");
-        const usize rend = rs.find("void RenderSystem::render(");
-        check(prep != std::string::npos && rend != std::string::npos &&
-              prep < rend, "prepareFrame и render на месте");
-
-        if (prep != std::string::npos && rend != std::string::npos && prep < rend) {
-            const std::string prepBody = rs.substr(prep, rend - prep);
-            check(prepBody.find("uboBuffers_[") == std::string::npos ||
-                  prepBody.find("uboBuffers_[frame].write") == std::string::npos,
-                  "prepareFrame не пишет в буфер камеры: забор ещё не дождан");
-
-            const std::string rendBody = rs.substr(rend);
-            check(rendBody.find("uboBuffers_[frame].write") != std::string::npos,
-                  "render пишет камеру сам — после ожидания на заборе");
-        }
-    }
-
-    // --- Семафор показа принадлежит изображению, а не слоту кадра ---
-    //
-    // renderFinished_ ждёт vkQueuePresentKHR, а показ асинхронный: он
-    // может быть ещё не выполнен, когда очередь кадров вернётся к тому
-    // же слоту. Выбирая семафор по номеру кадра, мы подавали сигнал на
-    // семафор, которого кто-то ещё ждёт, — а это неопределённое
-    // поведение, из которого на экран попадает недорисованное.
-    std::FILE* vf = std::fopen("app/src/main/cpp/src/vk/vk_context.cpp", "rb");
-    check(vf != nullptr, "исходник vk_context.cpp на месте");
-    if (vf) {
-        std::string vc;
-        while ((n = std::fread(buf, 1, sizeof(buf), vf)) > 0) vc.append(buf, n);
-        std::fclose(vf);
-
-        check(vc.find("renderFinished_[imgIdx_]") != std::string::npos,
-              "семафор показа выбирается по изображению");
-        check(vc.find("renderFinished_[currentFrame_]") == std::string::npos,
-              "и не по слоту кадра");
-        check(vc.find("imagesInFlight_[imgIdx_]") != std::string::npos,
-              "занятость изображения отслеживается отдельно от слота кадра");
-    }
-}
-
 // ------------------------------------------------------------
 // Потоковая загрузка: бюджет на кадр и порядок от ближнего
 //
@@ -3540,75 +2897,6 @@ void testMeshQueueLosesNothing() {
     // обработчика нехватки памяти, где чанк мог уже уйти.
     mgr.requeueMesh(nullptr);
     check(true, "пустой чанк возврат переживает");
-}
-
-// ------------------------------------------------------------
-// Ни один выход из выгрузки не теряет меш
-//
-// ChunkManager::requeueMesh умеет вернуть меш в очередь — но толку от
-// этого ровно столько, сколько путей выхода из uploadChunks им
-// пользуются. Забранный меш из очереди уже вычеркнут, и второго
-// шанса не будет: пропущенный путь — это дыра в ландшафте, которая
-// не зарастёт.
-//
-// Путей ровно три: пакет передачи не открылся (тогда потеряны ВСЕ
-// меши кадра), выгрузка не удалась (потерян один), выгрузка удалась
-// (меш на месте, квады можно отпускать). Проверяем, что первые два
-// возвращают, а третий — отпускает.
-// ------------------------------------------------------------
-void testFailedUploadGoesBackToTheQueue() {
-    group("рендер: неудавшаяся выгрузка возвращается в очередь");
-
-    const std::string cr =
-        readSource("app/src/main/cpp/src/render/chunk_renderer.cpp");
-    if (cr.empty()) {
-        check(true, "исходник не найден, проверка пропущена");
-        return;
-    }
-
-    const usize body = cr.find("void ChunkRenderer::uploadChunks(");
-    check(body != std::string::npos, "ChunkRenderer::uploadChunks на месте");
-    if (body == std::string::npos) return;
-    const usize bodyEnd = cr.find("\n}\n", body);
-    check(bodyEnd != std::string::npos, "конец uploadChunks найден");
-    if (bodyEnd == std::string::npos) return;
-    const std::string win = cr.substr(body, bodyEnd - body);
-
-    // Пакет не открылся — возвращаем весь забранный кадр.
-    const usize batch = win.find("beginTransferBatch");
-    check(batch != std::string::npos, "пакет передачи открывается здесь же");
-    if (batch == std::string::npos) return;
-    const usize batchFail = win.find("VK_NULL_HANDLE", batch);
-    const usize batchLoop = win.find("for (const auto& rm : ready)", batch);
-    check(batchFail != std::string::npos, "неоткрывшийся пакет обрабатывается");
-    check(batchLoop != std::string::npos && batchLoop > batchFail,
-          "и обрабатывается обходом всего забранного");
-    if (batchFail == std::string::npos || batchLoop == std::string::npos) return;
-    const usize batchRequeue = win.find("requeueMesh", batchFail);
-    check(batchRequeue != std::string::npos && batchRequeue < win.find("staging_.collect"),
-          "не открывшийся пакет возвращает в очередь ВСЕ меши кадра");
-
-    // Каждый из трёх исходов разобран, и разобран по-своему.
-    const usize done    = win.find("Upload::Done");
-    const usize nothing = win.find("Upload::Nothing");
-    const usize failed  = win.find("Upload::Failed");
-    check(done    != std::string::npos, "исход «выгружено» разобран");
-    check(nothing != std::string::npos, "исход «нечего выгружать» разобран");
-    check(failed  != std::string::npos, "исход «не смогли» разобран");
-    if (done == std::string::npos || nothing == std::string::npos ||
-        failed == std::string::npos) return;
-
-    auto tail = [&](usize from) {
-        const usize nl = win.find('\n', from);
-        return win.substr(from, nl == std::string::npos ? std::string::npos
-                                                        : nl - from);
-    };
-    check(tail(done).find("releaseQuads") != std::string::npos,
-          "выгруженный меш отпускает свои квады");
-    check(tail(nothing).find("requeueMesh") == std::string::npos,
-          "чанк без квадов в очередь не возвращается");
-    check(tail(failed).find("requeueMesh") != std::string::npos,
-          "неудавшаяся выгрузка возвращается в очередь");
 }
 
 // ------------------------------------------------------------
@@ -4921,168 +4209,6 @@ void testGraphicsSettingsModel() {
 }
 
 // ------------------------------------------------------------
-// Бюджет кадра: пресет Auto и динамическое разрешение
-// ------------------------------------------------------------
-void testFrameBudgetControllers() {
-    group("графика: Auto и динамическое разрешение решают спокойно");
-    using config::QualityLevel;
-    const f32 budget = render::frameBudgetMs(config::FrameRate::Auto);
-    check(std::fabs(budget - 1000.f / 60.f) < 1e-3f, "бюджет Auto — 60 кадров");
-    check(std::fabs(render::frameBudgetMs(config::FrameRate::Fps30) - 1000.f / 30.f) < 1e-3f,
-          "бюджет 30 — 33 мс");
-
-    // ---- AutoQuality ----
-    {
-        render::AutoQuality a;
-        a.reset(QualityLevel::High);
-        const f32 dt = 1.f / 30.f;
-        // Прогрев: сколько бы ни было медленно, решений нет.
-        bool early = false;
-        for (f32 tt = 0.f; tt < render::AutoQuality::WARMUP_SEC * 0.9f; tt += dt)
-            if (a.addFrame(30.f, budget, dt, false)) early = true;
-        check(!early && a.level() == QualityLevel::High, "в прогреве решений нет");
-        // Медленно — вниз, но не с первого кадра, а по окну.
-        bool changed = false;
-        f32 t = 0.f;
-        while (!changed && t < 20.f) { changed = a.addFrame(30.f, budget, dt, false); t += dt; }
-        check(changed && a.level() == QualityLevel::Medium, "не успевает — уровень вниз");
-        char m[140];
-        std::snprintf(m, sizeof(m), "решение пришло через %.1f с после прогрева, не раньше окна", (double)t);
-        check(t >= render::AutoQuality::WINDOW_SEC * 0.9f, m);
-        // Теперь быстро: вверх на High нельзя — оттуда уже спускались.
-        for (f32 tt = 0.f; tt < 30.f; tt += dt) a.addFrame(4.f, budget, dt, false);
-        check(a.level() == QualityLevel::Medium, "на уровень, с которого спустились, не возвращается");
-
-        render::AutoQuality b;
-        b.reset(QualityLevel::Low);
-        for (f32 tt = 0.f; tt < 30.f; tt += dt) b.addFrame(4.f, budget, dt, false);
-        check(b.level() == QualityLevel::High, "с запасом — поднимается до High");
-        render::AutoQuality c;
-        c.reset(QualityLevel::Medium);
-        for (f32 tt = 0.f; tt < 30.f; tt += dt) c.addFrame(40.f, budget, dt, true);
-        check(c.level() == QualityLevel::Medium, "кадры загрузки (busy) в замер не идут");
-        render::AutoQuality d;
-        d.reset(QualityLevel::Low);
-        for (f32 tt = 0.f; tt < 30.f; tt += dt) d.addFrame(4.f, budget, dt, false, false);
-        check(d.level() == QualityLevel::Low, "без меток GPU вверх не шагает");
-        render::AutoQuality e;
-        e.reset(QualityLevel::Medium);
-        for (f32 tt = 0.f; tt < 60.f; tt += dt) e.addFrame(10.f, budget, dt, false);
-        check(e.level() == QualityLevel::Medium && e.changes() == 0,
-              "в зазоре между порогами — ни одной смены");
-    }
-
-    // ---- DynamicResolution ----
-    {
-        render::DynamicResolution dr;
-        dr.configure(70, 100, render::DynamicResolution::targetFrac(config::DynamicResolution::Balanced));
-        check(dr.scale() == 100, "начинает с верхнего предела");
-        const f32 dt = 1.f / 60.f;
-        u32 changesInFirstSecond = 0;
-        i32 prev = dr.scale();
-        for (f32 t = 0.f; t < 1.f; t += dt) {
-            dr.update(30.f, budget, dt);
-            if (dr.scale() != prev) { ++changesInFirstSecond; prev = dr.scale(); }
-        }
-        char m[140];
-        std::snprintf(m, sizeof(m), "за секунду перегруза масштаб сменился %u раз", changesInFirstSecond);
-        check(changesInFirstSecond >= 1 && changesInFirstSecond <= 2, m);
-        for (f32 t = 0.f; t < 10.f; t += dt) dr.update(30.f, budget, dt);
-        check(dr.scale() == 70, "под долгим перегрузом — ровно нижний предел, не ниже");
-        for (f32 t = 0.f; t < 10.f; t += dt) dr.update(5.f, budget, dt);
-        check(dr.scale() == 100, "с запасом — обратно до верхнего");
-        // Цена кадра пропорциональна пикселям: при 12 мс на полном
-        // масштабе и цели ~15.5 мс держится полный, не дёргаясь.
-        const u32 before = dr.adjustments();
-        for (f32 t = 0.f; t < 10.f; t += dt) dr.update(14.f, budget, dt);
-        check(dr.adjustments() == before, "в зазоре — ни одной смены масштаба");
-
-        render::DynamicResolution perf;
-        perf.configure(50, 85, render::DynamicResolution::targetFrac(config::DynamicResolution::Performance));
-        for (f32 t = 0.f; t < 20.f; t += dt) perf.update(40.f, budget, dt);
-        check(perf.scale() == 50, "Performance опускается до 50%");
-        check(perf.maxPct() == 85, "и поднимается не выше выбранного разрешения");
-    }
-}
-
-// ------------------------------------------------------------
-// Каскады теней
-// ------------------------------------------------------------
-void testShadowCascades() {
-    group("тени: каскады накрывают взгляд и не дрожат");
-    render::ShadowView v;
-    v.eye = { 100.3f, 80.f, -40.7f };
-    v.forward = glm::normalize(glm::vec3(0.3f, -0.2f, 0.9f));
-    v.right = glm::normalize(glm::cross(v.forward, glm::vec3(0, 1, 0)));
-    v.up = glm::cross(v.right, v.forward);
-    v.tanHalfV = std::tan(glm::radians(35.f));
-    v.aspect = 2400.f / 1080.f;
-    v.nearZ = 0.1f;
-    const glm::vec3 sun = glm::normalize(glm::vec3(0.4f, 0.8f, 0.3f));
-
-    f32 splits[3];
-    render::shadowSplits(3, 0.1f, 96.f, splits);
-    check(splits[0] > 0.1f && splits[0] < splits[1] && splits[1] < splits[2] && splits[2] == 96.f,
-          "границы каскадов растут и кончаются на дальности теней");
-
-    const render::ShadowSetup a = render::computeShadowCascades(v, sun, 3, 96.f, 1024);
-    check(a.count == 3, "три каскада");
-    check(render::computeShadowCascades(v, sun, 0, 96.f, 1024).count == 0, "ноль — ни одного");
-
-    // Шар накрывает свой отрезок пирамиды целиком.
-    bool covers = true;
-    for (u32 i = 0; i < a.count; ++i) {
-        const auto& c = a.cascades[i];
-        for (f32 d : { c.splitNear, c.splitFar })
-            for (f32 sx : { -1.f, 1.f })
-                for (f32 sy : { -1.f, 1.f }) {
-                    const glm::vec3 p = v.eye + v.forward * d +
-                                        v.right * (sx * d * v.tanHalfV * v.aspect) +
-                                        v.up * (sy * d * v.tanHalfV);
-                    // Центр привязан к сетке, поэтому допуск — тексель.
-                    if (glm::length(p - c.center) > c.radius + c.texel * 2.f) covers = false;
-                    const glm::vec4 cl = c.viewProj * glm::vec4(p, 1.f);
-                    if (std::fabs(cl.x) > 1.01f || std::fabs(cl.y) > 1.01f ||
-                        cl.z < 0.f || cl.z > 1.f) covers = false;
-                }
-    }
-    check(covers, "каждый угол отрезка внутри своего каскада и его карты");
-
-    // Поворот головы не меняет размер каскада.
-    render::ShadowView turned = v;
-    turned.forward = glm::normalize(glm::vec3(-0.8f, 0.1f, 0.2f));
-    turned.right = glm::normalize(glm::cross(turned.forward, glm::vec3(0, 1, 0)));
-    turned.up = glm::cross(turned.right, turned.forward);
-    const render::ShadowSetup b = render::computeShadowCascades(turned, sun, 3, 96.f, 1024);
-    check(a.cascades[0].radius == b.cascades[0].radius && a.cascades[2].radius == b.cascades[2].radius,
-          "поворот камеры не меняет размер каскада — тексель не плывёт");
-
-    // Сдвиг камеры двигает карту целыми текселями.
-    bool snapped = true;
-    const glm::mat4 rot = render::shadowLightRotation(sun);
-    for (f32 dx : { 0.013f, 0.27f, 1.9f }) {
-        render::ShadowView m = v;
-        m.eye.x += dx;
-        const render::ShadowSetup s = render::computeShadowCascades(m, sun, 3, 96.f, 1024);
-        for (u32 i = 0; i < s.count; ++i) {
-            const glm::vec3 cl = glm::vec3(rot * glm::vec4(s.cascades[i].center, 1.f));
-            const f32 tx = cl.x / s.cascades[i].texel, ty = cl.y / s.cascades[i].texel;
-            if (std::fabs(tx - std::round(tx)) > 1e-2f || std::fabs(ty - std::round(ty)) > 1e-2f)
-                snapped = false;
-        }
-    }
-    check(snapped, "центр каскада — на сетке текселей, край тени не ползёт");
-
-    // Всё, что выше шара вплоть до верха мира, лежит перед камерой света.
-    {
-        const auto& c = a.cascades[1];
-        const glm::vec4 above = c.viewProj * glm::vec4(c.center + sun * (render::SHADOW_CASTER_REACH * 0.9f), 1.f);
-        check(above.z >= 0.f && above.z < 1.f, "высокий предмет над каскадом попадает в карту");
-    }
-    check(a.cascades[0].texel < a.cascades[2].texel, "ближний каскад подробнее дальнего");
-}
-
-// ------------------------------------------------------------
 // Каждая настройка графики меняет нагрузку или обещанный вид
 // ------------------------------------------------------------
 void testGraphicsSettingsEffects() {
@@ -5297,79 +4423,6 @@ void testGraphicsSettingsEffects() {
               "небо: уровни и ярусы облаков по качеству");
         check(fv.find("cam.quality2.x") != std::string::npos, "ветер в растениях выключается настройкой");
     }
-}
-
-// ------------------------------------------------------------
-// Журнал в буфер обмена: срезка длинного файла
-//
-// Сама отправка — это JNI, её на хосте не выполнить. А вот подготовка
-// текста — обычный код, и ошибка в ней даёт не отказ, а мусор в
-// буфере: заметишь только тогда, когда журнал понадобится, то есть в
-// самый неподходящий момент.
-//
-// Ограничение не выдумано: транзакция Binder — около мегабайта на весь
-// процесс, и журнал длинной сессии перерастает его легко.
-// ------------------------------------------------------------
-void testClipboardLogTrimming() {
-    group("журнал: подготовка текста для буфера обмена");
-
-    const std::string path = "build/hostcheck/cliptest.log";
-
-    // Короткий файл уходит целиком.
-    {
-        const std::string body = "======== запуск ========\nI: строка\nI: ещё строка\n";
-        std::FILE* f = std::fopen(path.c_str(), "wb");
-        check(f != nullptr, "короткий файл создан");
-        if (f) { std::fwrite(body.data(), 1, body.size(), f); std::fclose(f); }
-        const std::string got = sys::clipboardTextFromFile(path.c_str());
-        check(got == body, "короткий журнал уходит целиком");
-    }
-
-    // Длинный — началом и хвостом, и всё вместе влезает в предел.
-    {
-        const usize total = sys::CLIPBOARD_MAX_BYTES * 3;
-        std::string body;
-        body.reserve(total);
-        // Каждая строка пронумерована: по номерам видно, что взяты
-        // именно начало и хвост, а не что попало.
-        for (u64 i = 0; body.size() < total; ++i) {
-            char line[64];
-            std::snprintf(line, sizeof(line), "I: строка %llu\n",
-                          (unsigned long long)i);
-            body += line;
-        }
-        std::FILE* f = std::fopen(path.c_str(), "wb");
-        check(f != nullptr, "длинный файл создан");
-        if (f) { std::fwrite(body.data(), 1, body.size(), f); std::fclose(f); }
-
-        const std::string got = sys::clipboardTextFromFile(path.c_str());
-        check(!got.empty(), "из длинного журнала что-то взято");
-        check(got.size() < body.size(), "взято меньше, чем есть");
-        // Предел плюс отметка о пропуске — она короткая и постоянная.
-        check(got.size() <= sys::CLIPBOARD_MAX_BYTES + 256,
-              "взятое укладывается в предел транзакции");
-
-        check(got.compare(0, 24, body.compare(0, 24, got, 0, 24) == 0
-                                     ? got.substr(0, 24) : std::string()) == 0,
-              "текст начинается с начала файла");
-        check(got.rfind("пропущено") != std::string::npos,
-              "о пропуске середины сказано прямо");
-        // Хвост файла обязан быть хвостом текста: именно там то, на
-        // чём всё кончилось.
-        const std::string lastLines = body.substr(body.size() - 64);
-        check(got.size() >= lastLines.size() &&
-              got.compare(got.size() - lastLines.size(), lastLines.size(),
-                          lastLines) == 0,
-              "и заканчивается концом файла");
-    }
-
-    // Нет файла — нет текста, и это не падение.
-    check(sys::clipboardTextFromFile("build/hostcheck/нет-такого.log").empty(),
-          "отсутствующий файл даёт пустой текст");
-    check(sys::clipboardTextFromFile(nullptr).empty(),
-          "нулевой путь тоже");
-
-    std::remove(path.c_str());
 }
 
 // ------------------------------------------------------------
@@ -5710,49 +4763,6 @@ void testSettingsTogglesActuallyToggle() {
                   "выбор из списка — тоже");
         }
     }
-}
-
-// ------------------------------------------------------------
-void testUiTapSurvivesRedraw() {
-    group("ui: нажатие переживает перерисовку");
-
-    ui::UiContext ctx;
-    ctx.init(nullptr, 1000, 500);   // без рендерера: рисование само себя гасит
-
-    int taps = 0;
-    const ui::Rect r{ 100.f, 100.f, 200.f, 80.f };
-    auto frame = [&]() {
-        ctx.beginFrame();
-        const int idx = ctx.pushInteractiveRect(r, [&]() { ++taps; });
-        ctx.endFrame();
-        return idx;
-    };
-
-    frame();
-    check(ctx.handleTouch(1, 150.f, 140.f, 0), "нажатие попало в кнопку");
-
-    const int idx = frame();   // вот здесь список и пересобирается
-    check(ctx.isInteractivePressed(idx),
-          "кнопка осталась нажатой после перерисовки");
-
-    check(ctx.handleTouch(1, 150.f, 140.f, 1), "отпускание принято");
-    check(taps == 1, "обработчик вызван ровно один раз");
-
-    // Палец увели за пределы кнопки — нажатия нет.
-    frame();
-    ctx.handleTouch(2, 150.f, 140.f, 0);
-    frame();
-    ctx.handleTouch(2, 900.f, 400.f, 2);
-    const int idx2 = frame();
-    check(!ctx.isInteractivePressed(idx2), "уведённый палец снимает подсветку");
-    ctx.handleTouch(2, 900.f, 400.f, 1);
-    check(taps == 1, "и кнопку не нажимает");
-
-    // Касание мимо всего интерфейс не забирает: иначе оно не дойдёт
-    // ни до джойстика, ни до экранных кнопок.
-    frame();
-    check(!ctx.handleTouch(3, 900.f, 400.f, 0),
-          "касание мимо кнопок интерфейс не перехватывает");
 }
 
 // ------------------------------------------------------------
@@ -11809,74 +10819,6 @@ void testEntityFacingHasNoSidewaysMotion() {
 }
 
 // ------------------------------------------------------------
-// Доворот: плавный, по кратчайшей дуге, и без сброса на остановке.
-// ------------------------------------------------------------
-void testFacingTurnsSmoothly() {
-    group("ориентация: доворот плавный");
-
-    constexpr f32 PI = 3.14159265359f;
-
-    // ---- 1. Кратчайшая дуга ----
-    //
-    // Без приведения разницы к (-pi, pi] существо, поворачиваясь с
-    // 170° на -170°, поедет через весь круг вместо двадцати градусов.
-    {
-        const f32 from =  170.f * PI / 180.f;
-        const f32 to   = -170.f * PI / 180.f;
-        const f32 d = orient::angleDelta(from, to);
-        check(std::fabs(std::fabs(d) - 20.f * PI / 180.f) < 1e-4f,
-              "с 170° на -170° это двадцать градусов, а не триста сорок");
-        check(d > 0.f, "и в сторону возрастания угла");
-    }
-
-    // ---- 2. Доворот занимает время, а не кадр ----
-    {
-        ecs::Facing f{};
-        f.turnRate = 4.f;                 // рад/с
-        const glm::vec3 east{ 3.f, 0.f, 0.f };
-
-        orient::advanceFacing(f, east, 1.f / 60.f);
-        check(std::fabs(f.moveYaw - PI * 0.5f) < 1e-4f,
-              "направление движения обновилось сразу");
-        check(f.yaw < PI * 0.5f - 0.01f,
-              "а модель ещё только начала доворачиваться");
-
-        // За достаточное время доворот завершается.
-        for (int i = 0; i < 200; ++i) orient::advanceFacing(f, east, 1.f / 60.f);
-        check(std::fabs(f.yaw - PI * 0.5f) < 1e-3f, "и в итоге довернулась");
-    }
-
-    // ---- 3. Остановка НЕ разворачивает на север ----
-    //
-    // Прежний код обнулял угол при скорости ниже порога: существо
-    // мгновенно разворачивалось на север, стоило ему встать.
-    {
-        ecs::Facing f{};
-        const glm::vec3 west{ -3.f, 0.f, 0.f };
-        for (int i = 0; i < 200; ++i) orient::advanceFacing(f, west, 1.f / 60.f);
-        const f32 facedWest = f.yaw;
-        check(std::fabs(facedWest + PI * 0.5f) < 1e-3f, "шёл на запад");
-
-        for (int i = 0; i < 120; ++i)
-            orient::advanceFacing(f, glm::vec3(0.f), 1.f / 60.f);
-        check(std::fabs(f.yaw - facedWest) < 1e-4f,
-              "встал — и остался смотреть на запад, а не на север");
-    }
-
-    // ---- 4. Дрожание скорости не дёргает модель ----
-    {
-        ecs::Facing f{};
-        const f32 tiny = orient::MOVE_EPSILON * 0.5f;
-        for (int i = 0; i < 60; ++i) {
-            const glm::vec3 jitter{ (i % 2 ? tiny : -tiny), 0.f, 0.f };
-            orient::advanceFacing(f, jitter, 1.f / 60.f);
-        }
-        check(std::fabs(f.yaw) < 1e-4f,
-              "скорость ниже порога значимости направление не меняет");
-    }
-}
-
-// ------------------------------------------------------------
 // Оснастка: иерархия, опора, вращение вместо сдвига.
 //
 // Прежняя «оснастка» была плоским списком коробок со смещением от
@@ -11984,92 +10926,6 @@ void testRigHierarchyIsSound() {
         }
     }
     check(problems == 0, "оснастка всех видов состоятельна");
-}
-
-// ------------------------------------------------------------
-// Сборка позы: части вращаются и держатся друг за друга.
-// ------------------------------------------------------------
-void testRigResolveRotatesParts() {
-    group("оснастка: суставы вращаются, а не сдвигаются");
-
-    constexpr f32 PI = 3.14159265359f;
-
-    // Простая оснастка: корень → торс → бедро → голень.
-    entity::Rig rig;
-    entity::Part root; root.parent = -1; root.role = entity::PartRole::Root;
-    root.visible = false;
-    const u8 iR = rig.add(root);
-
-    entity::Part torso; torso.parent = (i8)iR; torso.role = entity::PartRole::Torso;
-    torso.pivot = { 0.f, 1.f, 0.f }; torso.size = { 0.6f, 0.6f, 1.0f };
-    const u8 iT = rig.add(torso);
-
-    entity::Part up; up.parent = (i8)iT; up.role = entity::PartRole::UpperLegFR;
-    up.pivot = { 0.2f, -0.3f, 0.3f }; up.boxOffset = { 0.f, -0.25f, 0.f };
-    up.size = { 0.15f, 0.5f, 0.15f };
-    const u8 iU = rig.add(up);
-
-    entity::Part lo; lo.parent = (i8)iU; lo.role = entity::PartRole::LowerLegFR;
-    lo.pivot = { 0.f, -0.5f, 0.f }; lo.boxOffset = { 0.f, -0.25f, 0.f };
-    lo.size = { 0.14f, 0.5f, 0.14f };
-    rig.add(lo);
-
-    entity::ResolvedPart out[entity::MAX_PARTS];
-
-    // ---- 1. В нулевой позе части стоят там, где описаны ----
-    {
-        entity::Pose p; p.clear();
-        const u8 n = entity::resolve(rig, p, glm::vec3(0.f), 0.f, out, entity::MAX_PARTS);
-        check(n == 3, "невидимый корень не рисуется");
-        check(std::fabs(out[0].center.y - 1.f) < 1e-4f, "торс на своей высоте");
-        check(std::fabs(out[1].center.y - 0.45f) < 1e-4f, "бедро висит под торсом");
-        check(std::fabs(out[2].center.y - (-0.05f)) < 1e-4f, "голень под бедром");
-    }
-
-    // ---- 2. Поворот бедра УВОДИТ голень ----
-    //
-    // Это и есть проверка иерархии: в плоском списке голень осталась
-    // бы на месте.
-    {
-        entity::Pose p; p.clear();
-        p.euler[2].x = 0.6f;              // качнули бедро
-        entity::resolve(rig, p, glm::vec3(0.f), 0.f, out, entity::MAX_PARTS);
-        const f32 kneeZ = out[2].center.z;
-        entity::Pose z; z.clear();
-        entity::ResolvedPart ref[entity::MAX_PARTS];
-        entity::resolve(rig, z, glm::vec3(0.f), 0.f, ref, entity::MAX_PARTS);
-        check(std::fabs(kneeZ - ref[2].center.z) > 0.1f,
-              "поворот бедра уводит голень: части держатся друг за друга");
-        // И сама коробка бедра ПОВЕРНУТА, а не просто сдвинута.
-        check(std::fabs(out[1].rot.x) > 1e-3f,
-              "бедро повёрнуто, а не сдвинуто параллельно себе");
-    }
-
-    // ---- 3. Поворот сущности разворачивает всю оснастку ----
-    {
-        entity::Pose p; p.clear();
-        entity::resolve(rig, p, glm::vec3(0.f), PI * 0.5f, out, entity::MAX_PARTS);
-        // Бедро было справа-впереди (x +0.2, z +0.3); при развороте
-        // на восток «вперёд» уходит в +X.
-        check(out[1].center.x > 0.2f, "оснастка развернулась вместе с сущностью");
-        check(std::fabs(out[1].center.z + 0.2f) < 0.05f, "и ровно на девяносто градусов");
-    }
-
-    // ---- 4. Поправка ориентации модели — только через оснастку ----
-    //
-    // Единственное законное место. Прятать её в рендере или ИИ
-    // нельзя: именно так появляются «этому мобу +90 градусов».
-    {
-        entity::Rig r2 = rig;
-        r2.modelYawOffset = PI * 0.5f;
-        entity::Pose p; p.clear();
-        entity::ResolvedPart a[entity::MAX_PARTS], b[entity::MAX_PARTS];
-        entity::resolve(rig, p, glm::vec3(0.f), PI * 0.5f, a, entity::MAX_PARTS);
-        entity::resolve(r2,  p, glm::vec3(0.f), 0.f,       b, entity::MAX_PARTS);
-        check(std::fabs(a[1].center.x - b[1].center.x) < 1e-4f &&
-              std::fabs(a[1].center.z - b[1].center.z) < 1e-4f,
-              "поправка модели равносильна повороту сущности");
-    }
 }
 
 // ------------------------------------------------------------
@@ -14778,163 +13634,6 @@ void testPlayerControls() {
 // изометрично»: подобранный на глаз угол проходит любой осмотр и
 // проваливает счёт.
 
-// ------------------------------------------------------------
-// PNG: файл, который откроет не игра
-//
-// Снимок уходит в галерею телефона и на другой компьютер. Значит
-// проверять надо не «функция что-то вернула», а что получился
-// настоящий PNG: подпись, IHDR с нужными полями, контрольные суммы
-// каждого блока и — главное — что распакованные пиксели совпадают с
-// исходными до байта.
-//
-// Поэтому здесь лежит маленький РАЗБОРЩИК, а не сверка с эталонным
-// файлом. Эталон поймал бы только изменение байтов; разборщик ловит
-// то, из-за чего файл не откроется.
-// ------------------------------------------------------------
-namespace {
-
-/// Читает PNG обратно. Понимает ровно то, что пишет encodePng.
-struct PngRead {
-    bool ok = false;
-    const char* why = "";
-    u32 w = 0, h = 0;
-    u8  depth = 0, colorType = 0, interlace = 0;
-    u32 chunks = 0;
-    bool crcOk = true;
-    std::vector<u8> rgb;
-};
-
-PngRead decodePng(const std::vector<u8>& f) {
-    PngRead r;
-    auto fail = [&](const char* why) { r.why = why; r.ok = false; return r; };
-
-    static const u8 SIG[8] = { 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A };
-    if (f.size() < 8 || std::memcmp(f.data(), SIG, 8) != 0)
-        return fail("нет подписи PNG");
-
-    auto be32 = [&](usize at) -> u32 {
-        return ((u32)f[at] << 24) | ((u32)f[at+1] << 16) |
-               ((u32)f[at+2] << 8) | (u32)f[at+3];
-    };
-
-    std::vector<u8> idat;
-    bool sawIhdr = false, sawIend = false;
-    usize p = 8;
-    while (p + 12 <= f.size()) {
-        const u32 len = be32(p);
-        if (p + 12 + len > f.size()) return fail("блок выходит за файл");
-        const char* type = (const char*)&f[p + 4];
-        const u32 crcHave = be32(p + 8 + len);
-        const u32 crcWant = save::crc32_compute(&f[p + 4], 4 + len);
-        if (crcHave != crcWant) r.crcOk = false;
-        ++r.chunks;
-
-        if (!std::memcmp(type, "IHDR", 4)) {
-            if (len != 13) return fail("IHDR не 13 байт");
-            r.w = be32(p + 8); r.h = be32(p + 12);
-            r.depth     = f[p + 16];
-            r.colorType = f[p + 17];
-            r.interlace = f[p + 20];
-            sawIhdr = true;
-        } else if (!std::memcmp(type, "IDAT", 4)) {
-            idat.insert(idat.end(), &f[p + 8], &f[p + 8] + len);
-        } else if (!std::memcmp(type, "IEND", 4)) {
-            sawIend = true;
-        }
-        p += 12 + len;
-    }
-    if (!sawIhdr) return fail("нет IHDR");
-    if (!sawIend) return fail("нет IEND");
-    if (idat.empty()) return fail("нет IDAT");
-    if (r.w == 0 || r.h == 0) return fail("нулевой размер");
-
-    const usize stride = (usize)r.w * 3;
-    const std::vector<u8> raw =
-        save::zdecompress(idat, (u64)(stride + 1) * r.h + 64);
-    if (raw.size() != (stride + 1) * (usize)r.h) return fail("длина распакованного не та");
-
-    // Снятие фильтра. Три типа — ровно те, что пишет encodePng.
-    r.rgb.assign(stride * r.h, 0);
-    for (u32 y = 0; y < r.h; ++y) {
-        const u8  ft  = raw[(stride + 1) * y];
-        const u8* src = &raw[(stride + 1) * y + 1];
-        u8* dst  = &r.rgb[stride * y];
-        const u8* up = y ? &r.rgb[stride * (y - 1)] : nullptr;
-        for (usize i = 0; i < stride; ++i) {
-            const u8 a = i >= 3 ? dst[i - 3] : 0;
-            const u8 b = up ? up[i] : 0;
-            switch (ft) {
-                case 0: dst[i] = src[i]; break;
-                case 1: dst[i] = (u8)(src[i] + a); break;
-                case 2: dst[i] = (u8)(src[i] + b); break;
-                default: return fail("неизвестный фильтр строки");
-            }
-        }
-    }
-    r.ok = true;
-    return r;
-}
-
-} // namespace
-
-void testPngIsReadableByOthers() {
-    group("снимок: PNG читается разборщиком со стороны");
-
-    // Картинка с градиентами, резкими краями и шумом: у всех трёх
-    // фильтров есть шанс выиграть, значит проверяются все три.
-    const u32 W = 137, H = 91;
-    std::vector<u8> src((usize)W * H * 3);
-    for (u32 y = 0; y < H; ++y)
-        for (u32 x = 0; x < W; ++x) {
-            u8* px = &src[((usize)y * W + x) * 3];
-            px[0] = (u8)(x * 255 / (W - 1));              // градиент по X
-            px[1] = (u8)(y * 255 / (H - 1));              // градиент по Y
-            px[2] = (u8)(((x / 8) + (y / 8)) % 2 ? 20 : 220);  // шахматка
-            if (x == y) { px[0] = 255; px[1] = 0; px[2] = 0; }  // резкая линия
-        }
-
-    const std::vector<u8> png = render::encodePng(src.data(), W, H);
-    check(!png.empty(), "PNG собрался");
-    if (png.empty()) return;
-
-    const PngRead r = decodePng(png);
-    char m[200];
-    std::snprintf(m, sizeof(m), "файл разобран (%s)", r.ok ? "ок" : r.why);
-    check(r.ok, m);
-    if (!r.ok) return;
-
-    check(r.crcOk, "контрольные суммы всех блоков сошлись");
-    std::snprintf(m, sizeof(m), "размер из IHDR: %u x %u", r.w, r.h);
-    check(r.w == W && r.h == H, m);
-    check(r.depth == 8, "восемь бит на канал");
-    check(r.colorType == 2, "истинный цвет без альфы");
-    check(r.interlace == 0, "без чересстрочности");
-    check(r.chunks >= 3, "есть IHDR, IDAT и IEND");
-
-    usize diff = 0;
-    for (usize i = 0; i < src.size(); ++i)
-        if (src[i] != r.rgb[i]) ++diff;
-    std::snprintf(m, sizeof(m), "пиксели совпали побайтно (расхождений %zu из %zu)",
-                  diff, src.size());
-    check(diff == 0, m);
-
-    std::snprintf(m, sizeof(m), "сжатие: %zu байт вместо %zu сырых",
-                  png.size(), src.size());
-    check(png.size() < src.size(), m);
-
-    // Вырожденные размеры не роняют и не дают битый файл.
-    {
-        const u8 one[3] = { 7, 8, 9 };
-        const std::vector<u8> tiny = render::encodePng(one, 1, 1);
-        const PngRead t = decodePng(tiny);
-        check(t.ok && t.w == 1 && t.h == 1, "картинка 1x1 — тоже честный PNG");
-        check(t.ok && t.rgb.size() == 3 && t.rgb[0] == 7 && t.rgb[2] == 9,
-              "и её единственный пиксель на месте");
-    }
-    check(render::encodePng(nullptr, 4, 4).empty(), "без данных PNG не собирается");
-    check(render::encodePng(src.data(), 0, 4).empty(), "нулевая ширина отвергается");
-}
-
 
 // ------------------------------------------------------------
 // Превью миров: PNG читается обратно, атлас собирается, лишние
@@ -15134,170 +13833,6 @@ void testWorldPreviewFiles() {
 
 
 // ------------------------------------------------------------
-// Снимок: какие чанки берём и как зовём файл
-
-// ------------------------------------------------------------
-// Снимок не зависит от того, КОГДА его сделали
-//
-// Два снимка одного мира, сделанные днём и ночью, в дождь и в ясную
-// погоду, с факелом в руке и без, обязаны совпасть. Это утверждение
-// о ЧИСЛАХ в блоке формы, и сверять его надо с ними: по картинке
-// «чуть темнее» от «другое время суток» не отличить.
-//
-// И второе: в снимок не попадают сущности. Здесь это проверяется не
-// отключением, а отсутствием — рендер снимка не знает о мобах, NPC,
-// предметах, снарядах, осадках и небе вовсе, и выключать в нём
-// нечего.
-// ------------------------------------------------------------
-void testIsoSnapshotIsTerrainOnlyAndTimeless() {
-    group("снимок: только территория, свет закреплён");
-
-    using namespace render::iso;
-    const Box box{ Area{ 0, 0, 100 }, 40.f, 90.f };
-
-    // ---- Свет закреплён и одинаков для всех четырёх сторон ----
-    {
-        render::CameraUbo u[4];
-        for (u32 v = 0; v < 4; ++v) {
-            const Camera cam = makeCamera(box, (View)v, 8.f, 0);
-            u[v] = render::IsoSnapshot::fixedLightUbo(cam, (View)v);
-        }
-        int sunDiffers = 0;
-        for (u32 v = 1; v < 4; ++v)
-            if (u[v].sunDir != u[0].sunDir) ++sunDiffers;
-        check(sunDiffers == 0,
-              "солнце стоит одинаково на всех четырёх видах");
-
-        char m[200];
-        std::snprintf(m, sizeof(m), "погода обнулена: тучи %.2f, осадки %.2f",
-                      (double)u[0].weather.x, (double)u[0].weather.y);
-        check(u[0].weather == glm::vec4(0.f), m);
-        check(u[0].wind == glm::vec4(0.f), "ветра нет");
-
-        std::snprintf(m, sizeof(m), "точечных источников нет: %.0f",
-                      (double)u[0].lightInfo.x);
-        check(u[0].lightInfo.x == 0.f, m);
-        int lit = 0;
-        for (u32 i = 0; i < render::MAX_GPU_LIGHTS; ++i)
-            if (u[0].lightColor[i] != glm::vec4(0.f)) ++lit;
-        check(lit == 0, "и ни один не светит");
-
-        // Туман унесён за горизонт: при ортографии он дал бы разную
-        // плотность в разных углах картинки.
-        std::snprintf(m, sizeof(m), "туман начинается на %.0f блоках",
-                      (double)u[0].fogParams.x);
-        check(u[0].fogParams.x > 1.0e5f, m);
-        check(u[0].fogParams.y > u[0].fogParams.x, "и кончается ещё дальше");
-
-        // Солнце — направление, а не что попало.
-        const f32 len = glm::length(glm::vec3(u[0].sunDir));
-        std::snprintf(m, sizeof(m), "направление на солнце нормировано (%.4f)",
-                      (double)len);
-        check(std::fabs(len - 1.f) < 1e-3f, m);
-        check(u[0].sunDir.y > 0.f, "и солнце над горизонтом, а не под");
-    }
-
-    // ---- Зритель бесконечно далеко: блик одинаков по всему кадру ----
-    //
-    // Шейдер берёт направление на зрителя как (cameraPos - точка).
-    // При ортографии оно обязано быть одним на весь кадр, иначе вода
-    // бликует в центре иначе, чем по краям.
-    {
-        const Camera cam = makeCamera(box, View::North, 8.f, 0);
-        const render::CameraUbo u = render::IsoSnapshot::fixedLightUbo(cam, View::North);
-        const glm::vec3 eye = glm::vec3(u.cameraPos);
-        const glm::vec3 a = glm::normalize(eye - glm::vec3(0.f, 40.f, 0.f));
-        const glm::vec3 b = glm::normalize(eye - glm::vec3(100.f, 90.f, 100.f));
-        const f32 deg = std::acos(glm::clamp(glm::dot(a, b), -1.f, 1.f))
-                      * 180.f / 3.14159265f;
-        char m[190];
-        std::snprintf(m, sizeof(m),
-                      "направление на зрителя одно на весь кадр (расхождение %.4f°)",
-                      (double)deg);
-        check(deg < 0.2f, m);
-    }
-
-    // ---- Сущностей в снимке нет по устройству, а не по флажку ----
-    {
-        const std::string src =
-            readSource("app/src/main/cpp/src/render/iso_snapshot.cpp");
-        const std::string hdr =
-            readSource("app/src/main/cpp/src/render/iso_snapshot.h");
-        if (src.empty() || hdr.empty()) {
-            check(true, "исходники не найдены, проверка пропущена");
-            return;
-        }
-        const std::string both = src + hdr;
-        struct Banned { const char* what; const char* why; };
-        const Banned banned[] = {
-            { "MobRenderer",        "мобы" },
-            { "NpcRenderer",        "NPC" },
-            { "ItemRenderer",       "предметы" },
-            { "ProjectileRenderer", "снаряды" },
-            { "Skybox",             "небо" },
-            { "setPrecip",          "осадки" },
-            { "Particles",          "осколки" },
-            { "UiSystem",           "интерфейс" },
-            { "DayCycle",           "время суток" },
-            { "Weather",            "погода" },
-            { "LightField",         "источники света" },
-            { "ecs::",              "сущности ECS" },
-            { "Registry",           "реестр сущностей" },
-            { "ItemEntity",         "предметы на земле" },
-        };
-        int found = 0;
-        char m[220];
-        for (const Banned& b : banned) {
-            if (both.find(b.what) == std::string::npos) continue;
-            ++found;
-            std::snprintf(m, sizeof(m), "в снимок затесались %s (%s)",
-                          b.why, b.what);
-            check(false, m);
-        }
-        std::snprintf(m, sizeof(m),
-                      "рендер снимка не знает ни об одной динамической сущности "
-                      "(запрещённых упоминаний %d)", found);
-        check(found == 0, m);
-
-        // Зато знает о ландшафте — иначе проверка выше проходила бы
-        // на пустом файле.
-        check(both.find("buildGreedyMesh") != std::string::npos,
-              "и при этом мешит ландшафт тем же жадным мешером");
-        check(both.find("buildChunkVertices") != std::string::npos,
-              "и собирает вершины тем же сборщиком");
-        check(both.find("voxelPipelineDesc") != std::string::npos,
-              "и берёт то же описание конвейера");
-
-        // Растения — те же, что в игре, и тем же путём: их отбирает
-        // источник мира, как и при мешировании чанка.
-        const std::string vw = readSource("app/src/main/cpp/src/world/voxel_world.cpp");
-        check(src.find("src.models(chunk, placed)") != std::string::npos &&
-              vw.find("mgr->source_->models(*c, flora)") != std::string::npos,
-              "растения отбирает тот же источник мира (WorldSource::models), что и меширование");
-        check(src.find("buildFloraMeshes()") != std::string::npos &&
-              src.find("floraPipelineDesc(") != std::string::npos,
-              "и рисуются теми же моделями и тем же описанием конвейера");
-        check(src.find("floraBatch_.beginOrtho(cam_.pixelsPerUnit)") != std::string::npos,
-              "ступень растений — по размеру вокселя в пикселях, а не по дальности");
-        // Камера fixedLightUbo унесена на сто тысяч блоков ради блика
-        // воды: расстояние от неё отдало бы всё грубейшей ступени.
-        {
-            const usize at = src.find("void IsoSnapshot::drawFlora(");
-            const usize end = at == std::string::npos ? at : src.find("\n}\n", at);
-            const std::string body = (at != std::string::npos && end != std::string::npos)
-                                   ? src.substr(at, end - at) : std::string();
-            check(!body.empty() && body.find("cameraPos") == std::string::npos &&
-                  body.find("begin(eye") == std::string::npos,
-                  "дальняя камера блока формы для растений не берётся");
-        }
-        check(src.find("yMax_ = std::max(yMax_, (i32)std::ceil(floraTop_) + 1)") != std::string::npos,
-              "верх кадра учитывает макушки растений");
-        check(src.find("clipQuadsToBox(req_.area, yMin_, c, scratchQuads_)") != std::string::npos,
-              "меш чанка обрезается по коробке снимка");
-    }
-}
-
-// ------------------------------------------------------------
 // Снимок: растения мира — те же, что в игре, и в кадре целиком.
 // ------------------------------------------------------------
 void testIsoSnapshotShowsNature() {
@@ -15406,413 +13941,6 @@ void testIsoSnapshotShowsNature() {
             check(std::memcmp(&qs[2], &inside, sizeof(world::Quad)) == 0,
                   "грань внутри коробки не тронута");
         }
-    }
-}
-
-// ------------------------------------------------------------
-void testIsoChunksAndFileName() {
-    group("снимок: чанки области и имя файла");
-
-    using namespace render::iso;
-    constexpr i32 CS = 32;
-
-    // ---- Область целиком накрыта чанками ----
-    {
-        const Area a{ 10, 10, 100 };           // блоки 10..109
-        const ChunkRange r = chunkRange(a, CS, 0);
-        char m[190];
-        std::snprintf(m, sizeof(m), "чанки [%d..%d] x [%d..%d] на область [%d..%d]",
-                      r.x0, r.x1, r.z0, r.z1, a.x0, a.x1() - 1);
-        check(r.x0 == 0 && r.x1 == 3, m);      // 10/32=0, 109/32=3
-        check(r.z0 == 0 && r.z1 == 3, "по Z так же");
-        check(r.count() == 16, "шестнадцать чанков на сотню блоков");
-
-        // Ни один блок области не остался снаружи.
-        check(r.x0 * CS <= a.x0 && (r.x1 + 1) * CS >= a.x1(),
-              "область целиком внутри взятых чанков по X");
-        check(r.z0 * CS <= a.z0 && (r.z1 + 1) * CS >= a.z1(),
-              "и по Z");
-    }
-
-    // ---- Отрицательные координаты: округление ВНИЗ ----
-    //
-    // Обычное целочисленное деление округляет к нулю, и блок -1
-    // попал бы в чанк 0 вместо -1: у края области пропал бы
-    // целый чанк, и на снимке была бы дыра.
-    {
-        const Area a{ -40, -40, 100 };         // блоки -40..59
-        const ChunkRange r = chunkRange(a, CS, 0);
-        char m[190];
-        std::snprintf(m, sizeof(m), "чанки [%d..%d] на блоки [%d..%d]",
-                      r.x0, r.x1, a.x0, a.x1() - 1);
-        check(r.x0 == -2, m);                  // -40 лежит в чанке -2
-        check(r.x1 == 1, "правый край в чанке 1");
-        check(r.x0 * CS <= a.x0, "левый край области накрыт");
-    }
-
-    // ---- Рамка в один чанк: она нужна мешеру ----
-    {
-        const Area a{ 0, 0, 64 };
-        const ChunkRange d = chunkRange(a, CS, 0);
-        const ChunkRange n = chunkRange(a, CS, 1);
-        check(n.x0 == d.x0 - 1 && n.x1 == d.x1 + 1, "рамка шире на чанк с каждой стороны");
-        check(n.count() > d.count(), "и чанков в ней больше");
-        char m[160];
-        std::snprintf(m, sizeof(m), "рисуем %d чанков, готовим %d",
-                      d.count(), n.count());
-        check(d.count() == 4 && n.count() == 16, m);
-    }
-
-    // ---- Ровно на границе чанка ----
-    {
-        const Area a{ 32, 32, 32 };            // блоки 32..63 — ровно чанк 1
-        const ChunkRange r = chunkRange(a, CS, 0);
-        check(r.x0 == 1 && r.x1 == 1 && r.count() == 1,
-              "область в границах одного чанка берёт ровно его");
-    }
-
-    // ---- Имя файла ----
-    //
-    // В имени обязаны читаться ВСЕ условия съёмки: из папки на сотню
-    // карт иначе не выбрать нужную.
-    {
-        // 2026-09-20 14:30:17 UTC. Проверяем состав имени, а не
-        // часовой пояс машины: время в имени местное, и сверять его
-        // с UTC значило бы проверять настройки сборочной машины.
-        const std::string n = render::isoFileName(-42, 128, 100,
-                                                  View::North, 1789223417LL);
-        char m[300];
-        std::snprintf(m, sizeof(m), "имя: %s", n.c_str());
-        check(n.rfind("voxelrpg_map_", 0) == 0, m);
-        check(n.find("x-42") != std::string::npos, "координата X со знаком");
-        check(n.find("z128") != std::string::npos, "координата Z");
-        check(n.find("100b") != std::string::npos, "размер области в блоках");
-        check(n.find("north") != std::string::npos, "сторона обзора");
-        check(n.size() > 4 && n.substr(n.size() - 4) == ".png", "расширение");
-        // Метка времени: восемь цифр, дефис, шесть цифр.
-        const usize dash = n.rfind('-');
-        check(dash != std::string::npos && dash > 8, "в имени есть метка времени");
-
-        // Ни пробелов, ни кириллицы: имя уедет на другой компьютер.
-        int bad = 0;
-        for (char c : n) {
-            const unsigned char u = (unsigned char)c;
-            const bool ok = (u >= '0' && u <= '9') || (u >= 'a' && u <= 'z') ||
-                            (u >= 'A' && u <= 'Z') || c == '_' || c == '-' || c == '.';
-            if (!ok) ++bad;
-        }
-        std::snprintf(m, sizeof(m), "имя состоит только из безопасных символов (плохих %d)", bad);
-        check(bad == 0, m);
-    }
-
-    // ---- Четыре стороны дают четыре разных имени ----
-    {
-        std::set<std::string> names;
-        for (u32 v = 0; v < 4; ++v)
-            names.insert(render::isoFileName(0, 0, 100, (View)v, 1789223417LL));
-        check(names.size() == 4, "снимки четырёх сторон не перезаписывают друг друга");
-        check(std::string(render::isoViewSlug(View::East)) == "east",
-              "сторона названа латиницей");
-    }
-
-    // ---- Размер и координаты в имени — настоящие ----
-    {
-        const std::string a = render::isoFileName(7, -3, 256, View::West, 1000000000LL);
-        check(a.find("256b") != std::string::npos, "размер 256 попал в имя");
-        check(a.find("x7_z-3") != std::string::npos, "обе координаты рядом и со знаком");
-    }
-}
-
-// ------------------------------------------------------------
-void testIsoProjectionIsTrulyIsometric() {
-    group("снимок: проекция строго изометрическая");
-
-    using namespace render::iso;
-
-    // ---- возвышение ровно atan(1/√2) ----
-    {
-        const f32 want = std::atan(1.f / std::sqrt(2.f));
-        char m[160];
-        std::snprintf(m, sizeof(m), "возвышение %.6f рад (%.4f°)",
-                      (double)elevationRad(),
-                      (double)(elevationRad() * 180.f / 3.14159265f));
-        check(std::fabs(elevationRad() - want) < 1e-6f, m);
-    }
-
-    // ---- азимуты: ровно 90° между соседними ----
-    {
-        int bad = 0;
-        for (u32 i = 0; i < 4; ++i) {
-            const f32 a = azimuthRad((View)i);
-            const f32 b = azimuthRad((View)((i + 1) % 4));
-            f32 d = b - a;
-            while (d < 0.f)                d += glm::radians(360.f);
-            while (d >= glm::radians(360.f)) d -= glm::radians(360.f);
-            if (std::fabs(d - glm::radians(90.f)) > 1e-5f) ++bad;
-        }
-        check(bad == 0, "соседние виды отличаются ровно на 90°");
-        check(std::fabs(azimuthRad(View::North) - glm::radians(45.f)) < 1e-6f,
-              "север начинается с 45°, а не с нуля");
-    }
-
-    // ---- три оси мира: 120° и равная длина ----
-    //
-    // Вот та самая проверка, ради которой возвышение не настраивается.
-    {
-        const Box box{ Area{ 0, 0, 64 }, 0.f, 64.f };
-        int badLen = 0, badAngle = 0;
-        f32 worstLen = 0.f, worstAngle = 0.f;
-
-        for (u32 vi = 0; vi < 4; ++vi) {
-            const Camera cam = makeCamera(box, (View)vi, 8.f, 0);
-            const glm::vec3 o{ 32.f, 32.f, 32.f };
-            const glm::vec2 po = worldToImage(cam, o);
-
-            // Экранные направления трёх осей мира.
-            glm::vec2 axis[3];
-            axis[0] = worldToImage(cam, o + glm::vec3(1, 0, 0)) - po;
-            axis[1] = worldToImage(cam, o + glm::vec3(0, 1, 0)) - po;
-            axis[2] = worldToImage(cam, o + glm::vec3(0, 0, 1)) - po;
-
-            f32 len[3];
-            for (int i = 0; i < 3; ++i) len[i] = glm::length(axis[i]);
-
-            // Равная мера: длины трёх осей совпадают.
-            for (int i = 0; i < 3; ++i) {
-                const f32 rel = std::fabs(len[i] - len[0]) / len[0];
-                worstLen = std::max(worstLen, rel);
-                if (rel > 1e-3f) ++badLen;
-            }
-
-            // И 60° между ПРЯМЫМИ, попарно.
-            //
-            // Не между направлениями: ось, смотрящая в камеру,
-            // проецируется в противоположную сторону, и 120°
-            // превращаются в 60°. Какие оси смотрят в камеру —
-            // зависит от стороны обзора, поэтому «120° между
-            // направлениями» верно для севера и неверно для востока.
-            // Признак изометрии, не зависящий от стороны, — угол
-            // между прямыми, и он равен 60° на всех четырёх видах.
-            for (int i = 0; i < 3; ++i) {
-                const glm::vec2 a = axis[i] / len[i];
-                const glm::vec2 b = axis[(i + 1) % 3] / len[(i + 1) % 3];
-                const f32 dot = glm::clamp(a.x * b.x + a.y * b.y, -1.f, 1.f);
-                f32 deg = std::acos(dot) * 180.f / 3.14159265f;
-                if (deg > 90.f) deg = 180.f - deg;      // прямая, не луч
-                const f32 err = std::fabs(deg - 60.f);
-                worstAngle = std::max(worstAngle, err);
-                if (err > 0.05f) ++badAngle;
-            }
-        }
-        char m[190];
-        std::snprintf(m, sizeof(m),
-                      "единичные отрезки трёх осей равны на картинке (худшее расхождение %.5f)",
-                      (double)worstLen);
-        check(badLen == 0, m);
-        std::snprintf(m, sizeof(m),
-                      "три оси ложатся прямыми через 60° (худшее отклонение %.4f°)",
-                      (double)worstAngle);
-        check(badAngle == 0, m);
-    }
-
-    // ---- ортография: масштаб не зависит от глубины ----
-    //
-    // Тот же блок, отодвинутый от камеры, обязан остаться того же
-    // размера. Перспектива провалит это первым же измерением.
-    {
-        const Box box{ Area{ 0, 0, 100 }, 0.f, 100.f };
-        const Camera cam = makeCamera(box, View::North, 8.f, 0);
-
-        f32 minLen = 1e30f, maxLen = 0.f;
-        for (int k = 0; k < 40; ++k) {
-            // Идём вдоль взгляда: глубина меняется, картинка — нет.
-            const glm::vec3 p = glm::vec3(50.f, 50.f, 50.f)
-                              + viewDirection(View::North) * (f32)k * 2.f;
-            const glm::vec2 a = worldToImage(cam, p);
-            const glm::vec2 b = worldToImage(cam, p + glm::vec3(1, 0, 0));
-            const f32 len = glm::length(b - a);
-            minLen = std::min(minLen, len);
-            maxLen = std::max(maxLen, len);
-        }
-        char m[190];
-        std::snprintf(m, sizeof(m),
-                      "размер блока не зависит от глубины: %.4f..%.4f пикселя",
-                      (double)minLen, (double)maxLen);
-        check(maxLen - minLen < 1e-2f, m);
-    }
-
-    // ---- параллельные линии остаются параллельными ----
-    {
-        const Box box{ Area{ 0, 0, 100 }, 0.f, 100.f };
-        const Camera cam = makeCamera(box, View::East, 8.f, 0);
-
-        f32 worst = 0.f;
-        const glm::vec2 ref = glm::normalize(
-            worldToImage(cam, { 0.f, 0.f, 1.f }) -
-            worldToImage(cam, { 0.f, 0.f, 0.f }));
-        for (int k = 0; k < 30; ++k) {
-            const glm::vec3 o{ (f32)k * 3.f, (f32)(k % 7) * 4.f, (f32)k };
-            const glm::vec2 d = glm::normalize(
-                worldToImage(cam, o + glm::vec3(0, 0, 1)) - worldToImage(cam, o));
-            const f32 dot = glm::clamp(d.x * ref.x + d.y * ref.y, -1.f, 1.f);
-            worst = std::max(worst, std::acos(dot) * 180.f / 3.14159265f);
-        }
-        char m[190];
-        std::snprintf(m, sizeof(m),
-                      "параллельные мировые линии параллельны на картинке (худшее расхождение %.5f°)",
-                      (double)worst);
-        // Порог — точность float на этих величинах: направление
-        // считается разностью двух координат в тысячи пикселей.
-        check(worst < 0.05f, m);
-    }
-
-    // ---- w всегда единица: перспективного деления нет вовсе ----
-    {
-        const Box box{ Area{ -50, -50, 100 }, 0.f, 100.f };
-        const Camera cam = makeCamera(box, View::South, 8.f, 0);
-        f32 worst = 0.f;
-        for (int k = 0; k < 50; ++k) {
-            const glm::vec3 p{ (f32)(k * 3 - 60), (f32)(k * 2), (f32)(k - 25) };
-            const glm::vec4 clip = cam.viewProj() * glm::vec4(p, 1.f);
-            worst = std::max(worst, std::fabs(clip.w - 1.f));
-        }
-        char m[160];
-        std::snprintf(m, sizeof(m),
-                      "однородная координата всюду равна единице (худшее %.2e)",
-                      (double)worst);
-        check(worst < 1e-5f, m);
-    }
-}
-
-// ------------------------------------------------------------
-// Область снимка: центр, округление, поворот
-// ------------------------------------------------------------
-void testIsoAreaAndOrientation() {
-    group("снимок: область, центр и четыре стороны");
-
-    using namespace render::iso;
-
-    // ---- центр — блок игрока, дробная часть не влияет ----
-    {
-        const Area a = areaAround({ 10.9f, 64.f, -3.2f }, 100);
-        const Area b = areaAround({ 10.0f, 12.f, -3.9f }, 100);
-        check(a.x0 == b.x0 && a.z0 == b.z0,
-              "снимок из любой точки блока даёт одну и ту же область");
-
-        char m[190];
-        std::snprintf(m, sizeof(m), "область [%d..%d] x [%d..%d]",
-                      a.x0, a.x1(), a.z0, a.z1());
-        check(a.size == 100, m);
-        // Блок игрока: floor(10.9) = 10, floor(-3.2) = -4.
-        check(a.x0 == 10 - 50 && a.z0 == -4 - 50,
-              "блок игрока — левый из двух центральных при чётном размере");
-        check(a.x0 <= 10 && 10 < a.x1(), "блок игрока внутри области по X");
-        check(a.z0 <= -4 && -4 < a.z1(), "блок игрока внутри области по Z");
-    }
-
-    // ---- нечётный размер: центр ровно посередине ----
-    {
-        const Area a = areaAround({ 7.5f, 0.f, 7.5f }, 101);
-        check(a.x0 == 7 - 50 && a.size == 101, "нечётная область центрирована");
-        check(a.x0 + a.size / 2 == 7, "центральный блок — блок игрока");
-    }
-
-    // ---- отрицательные координаты округляются вниз, а не к нулю ----
-    {
-        const Area a = areaAround({ -0.5f, 0.f, -0.5f }, 10);
-        check(a.x0 == -1 - 5 && a.z0 == -1 - 5,
-              "у отрицательных координат блок игрока — floor, а не усечение");
-    }
-
-    // ---- смена стороны не двигает область ----
-    //
-    // Область определяется ДО поворота: игрок, крутя вид, обязан
-    // видеть один и тот же кусок мира с четырёх сторон.
-    {
-        const glm::vec3 pos{ 123.4f, 70.f, -56.7f };
-        const Area a = areaAround(pos, 100);
-        const Box box{ a, 40.f, 90.f };
-
-        glm::vec2 centers[4];
-        u32 widths[4], heights[4];
-        for (u32 i = 0; i < 4; ++i) {
-            const Camera cam = makeCamera(box, (View)i, 8.f, 0);
-            const glm::vec3 c = box.center();
-            centers[i] = worldToImage(cam, c);
-            widths[i]  = cam.width;
-            heights[i] = cam.height;
-        }
-        int offCenter = 0, differentSize = 0;
-        for (u32 i = 0; i < 4; ++i) {
-            // Центр области — в центре картинки, на всех четырёх видах.
-            if (std::fabs(centers[i].x - (f32)widths[i]  * 0.5f) > 1.f) ++offCenter;
-            if (std::fabs(centers[i].y - (f32)heights[i] * 0.5f) > 1.f) ++offCenter;
-            // Квадратная область с четырёх сторон даёт один размер кадра.
-            if (widths[i] != widths[0] || heights[i] != heights[0]) ++differentSize;
-        }
-        check(offCenter == 0, "центр области — в центре картинки на всех видах");
-        char m[190];
-        std::snprintf(m, sizeof(m),
-                      "все четыре вида дают один размер кадра: %ux%u", widths[0], heights[0]);
-        check(differentSize == 0, m);
-    }
-
-    // ---- поворот на 90°: картинка та же, повёрнутая ----
-    //
-    // Север и юг смотрят навстречу друг другу, поэтому восточный край
-    // области на одном виде обязан оказаться там, где на другом
-    // западный. Проверяется по КОНКРЕТНЫМ углам области.
-    {
-        const Area a{ 0, 0, 100 };
-        const Box box{ a, 0.f, 50.f };
-        const Camera n = makeCamera(box, View::North, 6.f, 0);
-        const Camera s = makeCamera(box, View::South, 6.f, 0);
-
-        const glm::vec3 cornerNE{ 100.f, 0.f, 0.f };
-        const glm::vec3 cornerSW{ 0.f, 0.f, 100.f };
-        const glm::vec2 a1 = worldToImage(n, cornerNE);
-        const glm::vec2 b1 = worldToImage(s, cornerSW);
-        char m[190];
-        std::snprintf(m, sizeof(m),
-                      "разворот на 180° меняет углы местами: (%.1f,%.1f) и (%.1f,%.1f)",
-                      (double)a1.x, (double)a1.y, (double)b1.x, (double)b1.y);
-        check(std::fabs(a1.x - b1.x) < 1.f && std::fabs(a1.y - b1.y) < 1.f, m);
-    }
-
-    // ---- детерминированность ----
-    {
-        const Box box{ areaAround({ 5.5f, 0.f, 5.5f }, 100), 10.f, 80.f };
-        const Camera a = makeCamera(box, View::West, 8.f, 4096);
-        const Camera b = makeCamera(box, View::West, 8.f, 4096);
-        bool same = a.width == b.width && a.height == b.height;
-        for (int i = 0; i < 4 && same; ++i)
-            for (int j = 0; j < 4 && same; ++j)
-                if (a.viewProj()[i][j] != b.viewProj()[i][j]) same = false;
-        check(same, "два вызова подряд дают побитово одну камеру");
-    }
-
-    // ---- потолок стороны уменьшает масштаб, а не режет область ----
-    {
-        const Box box{ Area{ 0, 0, 1000 }, 0.f, 128.f };
-        const Camera free = makeCamera(box, View::North, 16.f, 0);
-        const Camera capped = makeCamera(box, View::North, 16.f, 2048);
-        check(free.width > 2048, "без потолка картинка получилась бы огромной");
-        check(capped.width <= 2048 && capped.height <= 2048,
-              "с потолком обе стороны укладываются в него");
-        check(capped.pixelsPerUnit < free.pixelsPerUnit,
-              "потолок уменьшил масштаб");
-
-        // И область всё равно влезла целиком: углы внутри кадра.
-        glm::vec3 cs[8];
-        box.corners(cs);
-        int outside = 0;
-        for (const glm::vec3& c : cs) {
-            const glm::vec2 p = worldToImage(capped, c);
-            if (p.x < -1.f || p.y < -1.f ||
-                p.x > (f32)capped.width + 1.f || p.y > (f32)capped.height + 1.f)
-                ++outside;
-        }
-        check(outside == 0, "и вся область осталась в кадре");
     }
 }
 
@@ -26423,144 +24551,6 @@ void testGaitPhaseFollowsDistance() {
 }
 
 // ------------------------------------------------------------
-// Двуногий: цельное тело, а не набор парящих коробок.
-//
-// Прежний NPC собирался в рендере руками, и собирался неправильно:
-// коробка тела стояла ЦЕНТРОМ в точке опоры, то есть наполовину под
-// землёй, голова висела на фиксированных 1.45, а между ними, там где
-// полагалась грудь, был просвет в три четверти метра. Ноги при этом
-// «шагали» сдвигом коробки по Z. Ни компилятор, ни проверки этого не
-// видели: рендер никто не разбирал.
-// ------------------------------------------------------------
-void testHumanoidRigIsWholeBody() {
-    group("двуногий: тело цельное и стоит на земле");
-
-    for (const f32 H : { 1.5f, 1.8f, 2.2f }) {
-        entity::HumanoidSpec spec;
-        spec.height = H;
-        const entity::Rig rig = entity::humanoidRig(spec);
-
-        entity::Pose rest;
-        entity::ResolvedPart p[entity::MAX_PARTS];
-        const u8 n = entity::resolve(rig, rest, glm::vec3(0.f), 0.f,
-                                     p, entity::MAX_PARTS);
-        if (n == 0) { check(false, "оснастка пуста"); continue; }
-
-        char m[176];
-
-        // ---- Подошва на опоре ----
-        const f32 lo = entity::lowestPoint(rig, rest, 0.f);
-        std::snprintf(m, sizeof(m), "рост %.1f: подошва на опоре (%.3f)", H, lo);
-        check(std::fabs(lo) < 1e-3f, m);
-
-        // ---- Макушка на заданной высоте ----
-        f32 top = p[0].center.y + p[0].size.y * 0.5f;
-        for (u8 i = 1; i < n; ++i)
-            top = std::max(top, p[i].center.y + p[i].size.y * 0.5f);
-        std::snprintf(m, sizeof(m), "рост %.1f: макушка там, где заказано (%.3f)",
-                      H, top);
-        // Макушка на решётке вокселя модели — не дальше полувокселя
-        // от заказанного роста.
-        check(std::fabs(top - H) <= render::MODEL_VOXEL * 0.5f + 1e-4f, m);
-
-        // ---- Ни одна часть не под землёй ----
-        int sunk = 0;
-        for (u8 i = 0; i < n; ++i)
-            if (p[i].center.y + p[i].size.y * 0.5f < -1e-3f) ++sunk;
-        std::snprintf(m, sizeof(m), "рост %.1f: ничего не закопано", H);
-        check(sunk == 0, m);
-
-        // ---- Тело без разрывов по вертикали ----
-        //
-        // Именно разрыв и был виден: голова сама по себе, тело само.
-        // Берём туловище, голову и ноги — то, что образует силуэт, —
-        // и требуем, чтобы их отрезки по Y смыкались.
-        f32 torsoBottom = 0.f, torsoTop = 0.f, headBottom = 0.f, legTop = 0.f;
-        bool haveTorso = false, haveHead = false, haveLeg = false;
-        u8 w = 0;
-        for (u8 i = 0; i < rig.count && w < n; ++i) {
-            if (!rig.parts[i].visible) continue;
-            const f32 b = p[w].center.y - p[w].size.y * 0.5f;
-            const f32 t = p[w].center.y + p[w].size.y * 0.5f;
-            switch (rig.parts[i].role) {
-                case entity::PartRole::Torso:
-                    torsoBottom = b; torsoTop = t; haveTorso = true; break;
-                case entity::PartRole::Head:
-                    headBottom = b; haveHead = true; break;
-                case entity::PartRole::UpperLegFL:
-                case entity::PartRole::UpperLegFR:
-                    legTop = std::max(legTop, t); haveLeg = true; break;
-                default: break;
-            }
-            ++w;
-        }
-        check(haveTorso && haveHead && haveLeg,
-              "у двуногого есть торс, голова и ноги");
-        if (haveTorso && haveHead) {
-            std::snprintf(m, sizeof(m),
-                          "рост %.1f: голова сидит на плечах, а не парит "
-                          "(зазор %.3f)", H, headBottom - torsoTop);
-            check(std::fabs(headBottom - torsoTop) < 1e-3f, m);
-        }
-        if (haveTorso && haveLeg) {
-            std::snprintf(m, sizeof(m),
-                          "рост %.1f: торс сидит на бёдрах (зазор %.3f)",
-                          H, torsoBottom - legTop);
-            check(std::fabs(torsoBottom - legTop) < 1e-3f, m);
-        }
-
-        // ---- Ноги шагают ВРАЩЕНИЕМ ----
-        //
-        // Проверка на ту самую ошибку: коробка не должна ехать
-        // параллельно себе. При повороте в бедре ступня и опускается,
-        // и уходит вперёд; при сдвиге — только уходит.
-        {
-            entity::Pose walk;
-            anim::walkPose(rig, walk, 1.2f, 1.f);
-            entity::ResolvedPart q[entity::MAX_PARTS];
-            entity::resolve(rig, walk, glm::vec3(0.f), 0.f, q, entity::MAX_PARTS);
-            int rotated = 0;
-            u8 v = 0;
-            for (u8 i = 0; i < rig.count && v < n; ++i) {
-                if (!rig.parts[i].visible) continue;
-                if (anim::isUpperLimb(rig.parts[i].role)) {
-                    // Коробка бедра обязана быть ПОВЁРНУТА, а не
-                    // просто переставлена.
-                    const glm::vec3 down = q[v].rot * glm::vec3(0, -1, 0);
-                    if (std::fabs(down.z) > 1e-3f) ++rotated;
-                }
-                ++v;
-            }
-            std::snprintf(m, sizeof(m), "рост %.1f: бедро поворачивается, "
-                                        "а не сдвигается", H);
-            check(rotated > 0, m);
-        }
-    }
-
-    // Пропорции задаются долями роста, значит модель обязана
-    // масштабироваться целиком, а не тянуться одними ногами.
-    {
-        entity::HumanoidSpec a; a.height = 1.5f;
-        entity::HumanoidSpec b; b.height = 3.0f;
-        const entity::Rig ra = entity::humanoidRig(a);
-        const entity::Rig rb = entity::humanoidRig(b);
-        check(ra.count == rb.count, "у высокого и низкого частей поровну");
-
-        bool proportional = true;
-        for (u8 i = 0; i < ra.count && i < rb.count; ++i) {
-            // Каждая часть — целые воксели: удвоение сходится с
-            // точностью до вокселя на удвоенной и вокселя на большой.
-            const glm::vec3 sa = ra.parts[i].size * 2.f;
-            const glm::vec3 sb = rb.parts[i].size;
-            const glm::vec3 d = glm::abs(sa - sb);
-            if (glm::max(d.x, glm::max(d.y, d.z)) > render::MODEL_VOXEL * 2.f + 1e-4f)
-                proportional = false;
-        }
-        check(proportional, "вдвое выше — значит вдвое крупнее целиком");
-    }
-}
-
-// ------------------------------------------------------------
 // Походка соответствует анатомии.
 // ------------------------------------------------------------
 void testGaitMatchesAnatomy() {
@@ -26907,30 +24897,6 @@ void testSaveFileRoundTrip() {
     std::remove(slot.dataPath().c_str());
 }
 
-void testVulkanGuards() {
-    group("vk: защита от нулевых дескрипторов");
-
-    vk::Buffer buf;
-    check(!buf.create(VK_NULL_HANDLE, VK_NULL_HANDLE, 1024,
-                      vk::BufferUsage::Vertex, true),
-          "буфер без устройства не создаётся");
-    check(!buf.create((VkDevice)0x1, VK_NULL_HANDLE, 1024,
-                      vk::BufferUsage::Vertex, true),
-          "буфер без физического устройства не создаётся");
-    check(!buf.create((VkDevice)0x1, (VkPhysicalDevice)0x2, 0,
-                      vk::BufferUsage::Vertex, true),
-          "буфер нулевого размера не создаётся");
-    vk::Texture2D tex;
-    check(!tex.create(VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, 0,
-                      4, 4, VK_FORMAT_R8G8B8A8_UNORM, nullptr, 64,
-                      VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, false),
-          "текстура без устройства не создаётся");
-    check(!tex.create((VkDevice)0x1, (VkPhysicalDevice)0x2, (VkQueue)0x3, 0,
-                      0, 0, VK_FORMAT_R8G8B8A8_UNORM, nullptr, 0,
-                      VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, false),
-          "текстура нулевого размера не создаётся");
-}
-
 // ------------------------------------------------------------
 // Мир отвечает на запрос вокселя честно
 //
@@ -26963,129 +24929,6 @@ void testWorldQueries() {
           "незагруженный чанк считается твёрдым");
 }
 
-
-// ------------------------------------------------------------
-// Геометрия интерфейса.
-//
-// Интерфейс строится целиком на процессоре: пиксели экрана он сам
-// переводит в координаты отсечения и сам раскладывает прямоугольники
-// на треугольники. Обе эти операции уже были сломаны — сначала
-// перевёрнутой осью Y (весь HUD уезжал за верхний край), потом
-// десятью вершинами на прямоугольник вместо шести (поток вершин
-// разъезжался, и интерфейса не было видно вовсе). Ни то, ни другое
-// компилятор поймать не может, а на устройстве оба выглядят
-// одинаково — «интерфейса нет». Поэтому проверяем здесь.
-// ------------------------------------------------------------
-void testUiGeometry() {
-    group("ui: геометрия интерфейса");
-
-    // Типичный экран: телефон в альбомной ориентации.
-    const int W = 2306, H = 1080;
-    ui::UiRenderer r;
-    ui::UiContext  ui;
-    ui.init(&r, W, H);
-
-    auto verts = [&r]() -> const std::vector<ui::UiVertex>& {
-        return r.pendingVertices();
-    };
-
-    // --- один прямоугольник = шесть вершин ---
-    ui.beginFrame();
-    ui.rect(100.f, 100.f, 50.f, 40.f, ui::COL_WHITE);
-    check(verts().size() == 6, "прямоугольник даёт ровно шесть вершин");
-
-    ui.beginFrame();
-    ui.rect(0.f, 0.f, 10.f, 10.f, ui::COL_WHITE);
-    ui.rect(20.f, 20.f, 10.f, 10.f, ui::COL_WHITE);
-    ui.rectOutline(40.f, 40.f, 30.f, 30.f, 2.f, ui::COL_WHITE);
-    check(verts().size() % 3 == 0,
-          "поток вершин делится на треугольники без остатка");
-    check(verts().size() == 6 * 6, "рамка — это четыре прямоугольника");
-
-    // --- ось Y смотрит вниз, как принято в Vulkan ---
-    ui.beginFrame();
-    ui.rect(0.f, 0.f, 4.f, 4.f, ui::COL_WHITE);       // левый верхний угол
-    const float topY = verts()[0].pos.y;
-    ui.beginFrame();
-    ui.rect(0.f, (float)H - 4.f, 4.f, 4.f, ui::COL_WHITE);  // левый нижний
-    const float bottomY = verts()[0].pos.y;
-    check(topY < 0.f,  "верх экрана — отрицательный Y в координатах отсечения");
-    check(bottomY > 0.f, "низ экрана — положительный Y");
-    check(topY < bottomY, "низ экрана ниже верха, а не наоборот");
-
-    // --- всё нарисованное в пределах экрана остаётся в пределах экрана ---
-    ui.beginFrame();
-    ui.rect(0.f, 0.f, (float)W, (float)H, ui::COL_WHITE);
-    bool inRange = true;
-    for (const auto& v : verts())
-        if (v.pos.x < -1.001f || v.pos.x > 1.001f ||
-            v.pos.y < -1.001f || v.pos.y > 1.001f) inRange = false;
-    check(inRange, "прямоугольник во весь экран не выходит за [-1, 1]");
-
-    // --- сплошная заливка не трогает атлас, буквы трогают ---
-    ui.beginFrame();
-    ui.rect(10.f, 10.f, 10.f, 10.f, ui::COL_WHITE);
-    check(verts()[0].uv.x < 0.f, "заливка помечена как «без текстуры»");
-
-    ui.beginFrame();
-    ui.text("AB", 10.f, 10.f, 2.f, ui::COL_WHITE);
-    bool textUv = !verts().empty();
-    for (const auto& v : verts())
-        if (v.uv.x < 0.f || v.uv.x > 1.f || v.uv.y < 0.f || v.uv.y > 1.f) textUv = false;
-    check(verts().size() == 12, "две буквы — два прямоугольника");
-    check(textUv, "у букв координаты атласа лежат в [0, 1]");
-
-    // --- круг и кольцо действительно что-то строят ---
-    ui.beginFrame();
-    ui.circle(100.f, 100.f, 40.f, ui::COL_WHITE, 16);
-    check(verts().size() == 16 * 3, "круг из N сегментов — N треугольников");
-    ui.beginFrame();
-    ui.ring(100.f, 100.f, 30.f, 40.f, ui::COL_WHITE, 16);
-    check(verts().size() == 16 * 6, "кольцо — по два треугольника на сегмент");
-
-    // --- доворот экрана: чистый поворот, без растяжения и без сноса ---
-    ui.beginFrame();
-    ui.rect(0.f, 0.f, 4.f, 4.f, ui::COL_WHITE);
-    const glm::vec2 base = verts()[0].pos;
-
-    r.setSurfaceRotation(90);
-    ui.beginFrame();
-    ui.rect(0.f, 0.f, 4.f, 4.f, ui::COL_WHITE);
-    const glm::vec2 rot90 = verts()[0].pos;
-
-    r.setSurfaceRotation(180);
-    ui.beginFrame();
-    ui.rect(0.f, 0.f, 4.f, 4.f, ui::COL_WHITE);
-    const glm::vec2 rot180 = verts()[0].pos;
-
-    r.setSurfaceRotation(0);
-
-    auto len = [](glm::vec2 p) { return std::sqrt(p.x * p.x + p.y * p.y); };
-    check(std::fabs(len(base) - len(rot90)) < 1e-4f,
-          "доворот на 90° не меняет длину вектора");
-    check(std::fabs(rot180.x + base.x) < 1e-4f &&
-          std::fabs(rot180.y + base.y) < 1e-4f,
-          "доворот на 180° — это смена знака обеих координат");
-    check(std::fabs(rot90.x + base.y) < 1e-4f &&
-          std::fabs(rot90.y - base.x) < 1e-4f,
-          "доворот на 90° переставляет координаты по часовой стрелке");
-
-    // --- нулевой поворот ничего не трогает ---
-    ui.beginFrame();
-    ui.rect(0.f, 0.f, 4.f, 4.f, ui::COL_WHITE);
-    check(std::fabs(verts()[0].pos.x - base.x) < 1e-6f &&
-          std::fabs(verts()[0].pos.y - base.y) < 1e-6f,
-          "без поворота координаты остаются прежними");
-
-    // --- кнопки экранного управления попадают туда, куда по ним жмут ---
-    // Прямоугольник интерактивной области задаётся в пикселях, а
-    // рисуется в координатах отсечения: если эти два перевода
-    // разойдутся, нажимать придётся мимо.
-    const ui::Rect btn{ 100.f, (float)H - 200.f, 120.f, 120.f };
-    check(btn.contains(btn.x + 1.f, btn.y + 1.f), "точка внутри кнопки — внутри");
-    check(!btn.contains(btn.x - 1.f, btn.y + 1.f), "точка слева от кнопки — снаружи");
-    check(!btn.contains(btn.x + 1.f, btn.y + btn.h), "нижняя граница не включается");
-}
 
 
 // ------------------------------------------------------------
@@ -35370,179 +33213,17 @@ void testPresentationScreen() {
     config::L().setLanguage(savedCfg.language);
 }
 
-// ------------------------------------------------------------
-// Платформа без окна: приложение крутится кадрами и выходит
-//
-// Режим для CI и автоматических прогонов (решения Р2, Р5): окна нет,
-// ассеты из каталога, звука нет. Раннер обязан дать кадры, пока
-// приложение их просит, остановиться по его выходу или по пределу и
-// ровно один раз позвать shutdown().
-// ------------------------------------------------------------
-namespace {
-struct CountingApp final : platform::App {
-    u32 frames = 0, shutdowns = 0, quitAfter = 0;
-    void onWindowInit() override {}
-    void onWindowTerm() override {}
-    void onWindowResized() override {}
-    void onFocus(bool) override {}
-    void onLowMemory() override {}
-    bool acceptsInput() const override { return false; }
-    void onTouch(const platform::TouchEvent&) override {}
-    void onPadAxes(const platform::PadAxes&) override {}
-    bool onKey(platform::Key, bool) override { return false; }
-    bool wantsFrames() const override { return true; }
-    void frame() override { ++frames; }
-    bool wantsQuit() const override { return quitAfter && frames >= quitAfter; }
-    void shutdown() override { ++shutdowns; }
-};
-} // namespace
-
-void testHeadlessPlatform() {
-    group("платформа без окна: кадры, выход, службы");
-
-    // Ассеты — из каталога исходников шейдеров: он есть в репозитории.
-    platform::HeadlessPlatform hp({ "no/such/dir", "app/src/main/cpp/shaders" }, "/tmp");
-    {
-        CountingApp a;
-        a.quitAfter = 5;
-        const u32 n = platform::runHeadless(hp, a, 100);
-        check(n == 5 && a.frames == 5, "приложение вышло само — кадров столько, сколько оно просило");
-        check(a.shutdowns == 1, "shutdown позван ровно один раз");
-    }
-    {
-        CountingApp a;
-        const u32 n = platform::runHeadless(hp, a, 7);
-        check(n == 7 && a.shutdowns == 1, "предел кадров останавливает цикл");
-    }
-    check(!jobs::gJobs.running(), "свой планировщик раннер за собой останавливает");
-
-    const platform::Host h = hp.host();
-    VkSurfaceKHR surf = VK_NULL_HANDLE;
-    check(h.window.width() == 0 && !h.window.createSurface(VK_NULL_HANDLE, &surf),
-          "окна нет — и поверхности не создать");
-    check(!h.audio.available(), "звукового вывода нет");
-    check(h.services.dataDir() == "/tmp" && !h.services.copyToClipboard("x"),
-          "каталог данных задан, буфера обмена нет");
-    std::vector<u8> text;
-    check(h.assets.read("voxel.vert", text) && !text.empty(),
-          "ассеты читаются из каталогов по порядку");
-    check(!h.assets.read("нет_такого.spv", text) && text.empty(),
-          "а чего нет — того нет");
-}
-
 // ============================================================
-// Такт симуляции (DECISIONS Р7)
+// Такт симуляции в игре (DECISIONS Р7)
 // ============================================================
 //
-// Физика, ИИ, бой и мир идут ровными тактами, кадр — как получится.
-// Проверяется главное обещание: сколько тактов пройдёт за секунду и
-// что увидит рисование, не зависит от частоты кадров.
-void testFixedStep() {
-    group("такт симуляции: часы, нажатия, сглаживание");
+// Часы такта и сглаживание проверяет движок (engine_tests.cpp);
+// здесь — что игра делит цикл на такт и кадр.
+void testTickAndFrameInGame() {
+    group("такт симуляции: игра делит цикл на такт и кадр");
     char m[160];
 
-    // ---- 1. За секунду — столько же тактов на любой частоте кадров ----
-    for (const u32 fps : { 24u, 30u, 45u, 60u, 90u, 120u, 144u }) {
-        core::FixedStep clk;
-        u32 ticks = 0;
-        bool alphaOk = true;
-        for (u32 f = 0; f < fps * 10; ++f) {
-            ticks += clk.advance(1.f / (f32)fps);
-            const f32 a = clk.alpha();
-            if (!(a >= 0.f && a <= 1.f)) alphaOk = false;
-        }
-        std::snprintf(m, sizeof(m), "%u кадров/с: за 10 с тактов %u (ждём 600)", fps, ticks);
-        check(ticks >= 599 && ticks <= 600, m);
-        std::snprintf(m, sizeof(m), "%u кадров/с: доля такта всегда в [0, 1]", fps);
-        check(alphaOk, m);
-        check(clk.ticks() == ticks, "часы помнят, сколько тактов выполнено");
-    }
-
-    // ---- 2. На частом экране такт приходится не на каждый кадр ----
-    {
-        core::FixedStep clk;
-        u32 empty = 0;
-        for (u32 f = 0; f < 120; ++f) if (clk.advance(1.f / 120.f) == 0) ++empty;
-        std::snprintf(m, sizeof(m), "120 кадров/с: кадров без такта %u из 120", empty);
-        check(empty >= 59 && empty <= 61, m);
-    }
-
-    // ---- 3. Застрявший кадр не догоняется без конца ----
-    {
-        core::FixedStep clk;
-        const u32 n = clk.advance(2.f);
-        std::snprintf(m, sizeof(m), "кадр в 2 с — тактов %u, не 120", n);
-        check(n == core::FixedStep::DEFAULT_MAX_STEPS, m);
-        check(clk.alpha() < 1.f, "упущенное забыто, а не отложено на потом");
-        check(clk.advance(1.f / 60.f) <= 2, "следующий кадр снова обычный");
-    }
-
-    // ---- 4. Негодное время не считается ----
-    {
-        core::FixedStep clk;
-        check(clk.advance(-1.f) == 0 && clk.alpha() == 0.f, "отрицательное время — ни такта");
-        check(clk.advance(std::nanf("")) == 0 && clk.alpha() == 0.f, "NaN — ни такта");
-        check(clk.advance(std::numeric_limits<f32>::infinity()) == 0 && clk.alpha() == 0.f,
-              "бесконечность — ни такта");
-        clk.advance(0.01f);
-        clk.reset();
-        check(clk.alpha() == 0.f, "сброс забывает накопленное");
-    }
-
-    // ---- 5. Прыжок одинаков на 30 и на 144 кадрах ----
-    //
-    // Та же формула, что у настоящего прыжка: скорость, тяготение,
-    // шаг. Раньше шаг был кадром — и вершина прыжка зависела от
-    // частоты кадров. Теперь шаг — такт, и частота кадров меняет
-    // только то, сколько тактов приходится на кадр.
-    {
-        auto apex = [](u32 fps) {
-            core::FixedStep clk;
-            f32 y = 0.f, vy = 8.f, top = 0.f;
-            for (u32 f = 0; f < fps * 2; ++f) {
-                const u32 n = clk.advance(1.f / (f32)fps);
-                for (u32 i = 0; i < n; ++i) {
-                    vy -= 24.f * clk.step();
-                    y  += vy * clk.step();
-                    top = std::max(top, y);
-                }
-            }
-            return top;
-        };
-        const f32 a30 = apex(30), a144 = apex(144);
-        std::snprintf(m, sizeof(m), "вершина прыжка: %.4f на 30 кадрах, %.4f на 144", (double)a30, (double)a144);
-        check(a30 == a144, m);
-    }
-
-    // ---- 6. Рисование — между прошлым и текущим тактом ----
-    {
-        ecs::Registry reg;
-        const ecs::Entity e = reg.create();
-        reg.add(e, ecs::Transform{ glm::vec3(0.f) });
-        ecs::rememberPositions(reg);
-        reg.get<ecs::Transform>(e)->position = glm::vec3(1.f, 0.f, 0.f);
-        const ecs::Transform& tf = *reg.get<ecs::Transform>(e);
-        check(std::fabs(ecs::drawPosition(reg, e, tf, 0.25f).x - 0.25f) < 1e-6f,
-              "четверть такта — четверть пути");
-        check(ecs::drawPosition(reg, e, tf, 1.f).x == 1.f, "доля 1 — положение такта");
-        check(ecs::drawPosition(reg, e, tf, 0.f).x == 0.f, "доля 0 — прошлый такт");
-
-        const ecs::Entity born = reg.create();
-        reg.add(born, ecs::Transform{ glm::vec3(5.f, 0.f, 0.f) });
-        check(ecs::drawPosition(reg, born, *reg.get<ecs::Transform>(born), 0.5f).x == 5.f,
-              "рождённый внутри такта рисуется там, где родился");
-
-        reg.get<ecs::Transform>(e)->position = glm::vec3(100.f, 0.f, 0.f);
-        check(ecs::drawPosition(reg, e, *reg.get<ecs::Transform>(e), 0.5f).x == 100.f,
-              "перенос не размазывается через полмира");
-
-        ecs::rememberPositions(reg);
-        check(reg.get<ecs::PrevPosition>(born) &&
-              reg.get<ecs::PrevPosition>(born)->position.x == 5.f,
-              "со следующего такта сглаживается и новорождённый");
-    }
-
-    // ---- 7. Игровой цикл разделён на такт и кадр ----
+    // ---- Игровой цикл разделён на такт и кадр ----
     //
     // По исходнику: иначе проверить нечем — цикл живёт в main.cpp
     // рядом с Vulkan. Симуляция обязана быть внутри simTick, всё,
@@ -35595,41 +33276,15 @@ void testFixedStep() {
 // Устойчивые номера сущностей (DECISIONS Р3)
 // ============================================================
 void testStableIds() {
-    group("устойчивые номера сущностей: реестр, ключи, квестодатель");
+    group("устойчивые номера сущностей: игрок и квестодатель");
 
-    // ---- 1. Реестр выдаёт номер каждой сущности и находит по нему ----
-    {
-        ecs::Registry reg;
-        const ecs::Entity a = reg.create(), b = reg.create();
-        const u64 ia = reg.stableId(a), ib = reg.stableId(b);
-        check(ia != ecs::NO_STABLE_ID && ib != ecs::NO_STABLE_ID && ia != ib,
-              "у каждой новой сущности свой номер");
-        check(!ecs::isKeyedStableId(ia), "номер по счёту — без ключевого бита");
-        check(reg.byStableId(ia) == a && reg.byStableId(ib) == b, "по номеру находится сущность");
-
-        reg.destroy(a);
-        check(!reg.byStableId(ia).valid(), "уничтоженная по номеру не находится");
-        const ecs::Entity c = reg.create();
-        check(reg.stableId(c) != ia, "номер не переходит к новой сущности на том же месте");
-
-        const u64 key = ecs::keyedStableId(content::STABLE_NPC, 42);
-        reg.setStableId(b, key);
-        check(reg.stableId(b) == key && reg.byStableId(key) == b && !reg.byStableId(ib).valid(),
-              "номер из ключа заменяет номер по счёту");
-
-        reg.destroyAllExcept(b);
-        check(reg.byStableId(key) == b && !reg.byStableId(reg.stableId(c)).valid(),
-              "смена мира не трогает номер оставшегося");
-    }
-
-    // ---- 2. Ключ: тот же ключ — тот же номер, виды не пересекаются ----
-    check(ecs::keyedStableId(content::STABLE_NPC, 7) == ecs::keyedStableId(content::STABLE_NPC, 7),
-          "один ключ — один номер");
+    // ---- 1. Виды номеров игры не пересекаются ----
+    //
+    // Реестр и ключи проверяет движок (engine_tests.cpp); виды —
+    // игры (content/stable_kinds.h).
     check(ecs::keyedStableId(content::STABLE_NPC, 0) !=
               ecs::keyedStableId(content::STABLE_PARTICIPANT, 0),
           "житель 0 и участник 0 — разные номера");
-    check(ecs::isKeyedStableId(ecs::keyedStableId(content::STABLE_NPC, 1)),
-          "у номера из ключа поднят старший бит");
     {
         ecs::Registry reg;
         player::Player pl;
@@ -35638,7 +33293,7 @@ void testStableIds() {
               "игрок — номер своего участника");
     }
 
-    // ---- 3. Житель уходит из памяти и возвращается тем же ----
+    // ---- 2. Житель уходит из памяти и возвращается тем же ----
     //
     // Задание раньше помнило квестодателя номером сущности и отдельно
     // ключом особи; номер сущности после возвращения жителя был уже
@@ -35725,27 +33380,9 @@ void testStableIds() {
 // Команды участников (DECISIONS Р3)
 // ============================================================
 void testCommands() {
-    group("команды: очередь по тактам, ввод не доходит до такта");
+    group("команды: команда игрока, ввод не доходит до такта");
 
-    // ---- 1. Очередь отдаёт команды своему такту ----
-    {
-        sim::CommandQueue<int> q;
-        q.push(5, 0, 50);
-        q.push(6, 1, 61);
-        q.push(4, 1, 40);   // опоздавшая
-        q.push(5, 1, 51);
-        std::vector<int> got;
-        q.drain(5, [&](sim::ParticipantId, int c) { got.push_back(c); });
-        check(got == std::vector<int>({ 50, 40, 51 }),
-              "такт 5 исполняет свои и опоздавшие, в порядке прихода");
-        check(q.pending() == 1, "команда будущего такта ждёт");
-        got.clear();
-        q.drain(6, [&](sim::ParticipantId who, int c) { got.push_back(c + (int)who * 1000); });
-        check(got == std::vector<int>({ 1061 }), "и приходит на свой такт со своим участником");
-        check(q.pending() == 0, "очередь пуста");
-    }
-
-    // ---- 2. Команда в понятиях игрока ----
+    // ---- 1. Команда в понятиях игрока ----
     {
         player::PlayerCommand c;
         c.move = { 0.f, 1.f };
@@ -35758,7 +33395,7 @@ void testCommands() {
               "нажатие защиты поднимает её в тот же такт, лишнего нет");
     }
 
-    // ---- 3. Такт исполняет команды, а не кнопки ----
+    // ---- 2. Такт исполняет команды, а не кнопки ----
     {
         const std::string src = readSource("app/src/main/cpp/src/main.cpp");
         const usize a = src.find("void act(const player::PlayerCommand& c, f32 dt)");
@@ -35794,24 +33431,11 @@ void testParticipants() {
     group("участники: мир живёт вокруг каждого, а не одного игрока");
     char m[160];
 
-    // ---- 1. Помощники списка ----
-    {
-        const sim::ParticipantView two[] = {
-            { ecs::Entity{}, glm::vec3(0.f) }, { ecs::Entity{}, glm::vec3(100.f, 0.f, 0.f) } };
-        const sim::ParticipantView* n = sim::nearestParticipant(two, glm::vec3(90.f, 0.f, 0.f));
-        check(n == &two[1], "ближайший — тот, кто ближе");
-        check(sim::nearestParticipantDist2(two, glm::vec3(50.f, 7.f, 0.f)) == 2500.f,
-              "расстояние — по горизонтали до ближайшего");
-        check(sim::cellsAround(two, 256.f, 1).size() == 9,
-              "общие ячейки двоих не повторяются");
-        check(sim::nearestParticipant({}, glm::vec3(0.f)) == nullptr, "пустой список — никого");
-    }
-
     jobs::gJobs.start(2);
     constexpr u64 SEED = 0xA11CEu;
     world::ChunkManager world(SEED, 2);
 
-    // ---- 2. Мир подгружается вокруг двоих, выгружается вдали от всех ----
+    // ---- 1. Мир подгружается вокруг двоих, выгружается вдали от всех ----
     const glm::vec3 A{ 8.f, 70.f, 8.f };
     const glm::vec3 B{ 8.f + 40.f * (f32)world::CHUNK_SIZE, 70.f, 8.f };
     const glm::vec3 centers[] = { A, B };
@@ -35857,7 +33481,7 @@ void testParticipants() {
         const ecs::Entity ea = body(posA), eb = body(posB);
         const sim::ParticipantView who[] = { { ea, posA }, { eb, posB } };
 
-        // ---- 3. Тварь нападает на ближайшего, а не на «игрока» ----
+        // ---- 2. Тварь нападает на ближайшего, а не на «игрока» ----
         const ecs::Entity wolf = mobs::spawnMob(world, reg, mobs::MOB_WOLF,
                                                 { posB.x + 3.f, (f32)F, posB.z });
         check(wolf.valid(), "волк на месте");
@@ -35867,7 +33491,7 @@ void testParticipants() {
             check(ai && ai->target == eb, "волк выбрал второго участника — того, кто рядом");
         }
 
-        // ---- 4. Подбирает ближайший ----
+        // ---- 3. Подбирает ближайший ----
         items::ItemStack st; st.itemId = items::ITEM_STONE; st.count = 3;
         items::spawnPickup(reg, posB + glm::vec3(0.5f, 0.1f, 0.f), st);
         std::vector<items::PickedUp> picked;
@@ -35879,7 +33503,7 @@ void testParticipants() {
         check(gotB == 3 && gotA == 0, m);
         check(!picked.empty() && picked[0].by == eb, "и подобравший назван по имени");
 
-        // ---- 5. Тварь уходит, только когда далеко от всех ----
+        // ---- 4. Тварь уходит, только когда далеко от всех ----
         {
             mobs::Spawner sp;
             world::DayCycle day;
@@ -35895,7 +33519,7 @@ void testParticipants() {
     }
     jobs::gJobs.stop();
 
-    // ---- 6. Игра отдаёт системам мира список участников ----
+    // ---- 5. Игра отдаёт системам мира список участников ----
     {
         const std::string src = readSource("app/src/main/cpp/src/main.cpp");
         check(src.find("mobs::updateMobs(*world, registry, participants_, dt)") != std::string::npos &&
@@ -35915,46 +33539,10 @@ void testParticipants() {
 bool g_contentLoaded = false;
 
 void testContentFiles() {
-    group("контент: файлы TOML, разбор и проверка схемы");
+    group("контент: файлы TOML игры и проверка схемы");
     check(g_contentLoaded, "файлы контента прочитаны без ошибок");
 
-    // ---- 1. Разбор и ошибки с местом ----
-    {
-        data::Errors err;
-        data::Document doc;
-        check(!doc.parse("a = [1, 2", "broken.toml", err) && err.count() == 1 &&
-              err.list()[0].rfind("broken.toml:1:", 0) == 0,
-              "сломанный файл — ошибка с именем файла и строкой");
-    }
-    {
-        data::Errors err;
-        data::Document doc;
-        const char* text =
-            "[wolf]\n"
-            "name = \"Wolf\"\n"
-            "speed = \"fast\"\n"
-            "shape = \"claws\"\n"
-            "typo_field = 1\n";
-        check(doc.parse(text, "t.toml", err), "файл разобран");
-        data::Table root = doc.root();
-        data::Table wolf = root.table("wolf", err);
-        check(wolf.string("name", err) == "Wolf", "строка читается");
-        check(wolf.number("speed", 2.5f, err) == 2.5f && err.count() == 1 &&
-              err.list()[0].find("t.toml:3: [wolf] speed") != std::string::npos,
-              "не тот тип — ошибка с полем и строкой, значение по умолчанию");
-        check(wolf.choice("shape", { "bite", "slash" }, 0, err) == 0 && err.count() == 2 &&
-              err.list()[1].find("можно: bite, slash") != std::string::npos,
-              "имя не из перечня — ошибка с перечнем допустимых");
-        wolf.number("max_health", err);
-        check(err.count() == 3 && err.list()[2].find("обязательное") != std::string::npos,
-              "обязательного поля нет — ошибка");
-        wolf.finish(err);
-        check(err.count() == 4 && err.list()[3].find("typo_field") != std::string::npos,
-              "поле, которого схема не знает, — ошибка, а не молчание");
-        check(root.keys() == std::vector<std::string>({ "wolf" }), "ключи — в порядке файла");
-    }
-
-    // ---- 2. Мобы: всё из файла, и файл проверяется целиком ----
+    // ---- Мобы и жители: всё из файла, и файл проверяется целиком ----
     {
         const auto& wolf = mobs::mobRegistry().get(mobs::MOB_WOLF);
         check(std::string(wolf.name) == "Wolf" && wolf.maxHealth == 14.f &&
@@ -35984,16 +33572,6 @@ void testContentFiles() {
             if (!d.name[0] || !d.dialogueRoot[0] || d.maxHealth <= 0.f) allNpc = false;
         }
         check(allNpc, "описан каждый вид из NpcTypeId");
-    }
-    {
-        data::Errors err;
-        data::Document doc;
-        doc.parse("[x]\na = \"#12AB3c\"\nb = \"#12345678\"\nc = \"red\"\n", "c.toml", err);
-        data::Table x = doc.root().table("x", err);
-        check(x.color("a", err) == 0x12AB3CFFu && x.color("b", err) == 0x12345678u && err.ok(),
-              "цвет #RRGGBB и #RRGGBBAA");
-        x.color("c", err);
-        check(err.count() == 1, "не цвет — ошибка");
     }
     {
         // Неизвестный вид и забытый вид — ошибки загрузки.
@@ -36029,24 +33607,16 @@ int main() {
         g_contentLoaded = content::registerAll(gameData);
     }
     std::printf("hostcheck: проверки логики\n");
-    testNoise();
     testTerrain();
     testLandformHierarchy();
     testRivers();
-    testRegistry();
-    testMemory();
-    testJobSystem();
-    testSaveFormat();
     testGreedyMesh();
     testMeshCoversGround();
     testMeshWindingFacesOutward();
     testChunkSeamAcrossOrigin();
     testVoxelShading();
-    testDayCycle();
     testBossPhases();
 
-    testVulkanGuards();
-    testRenderPassSync();
     testDebugShadingWired();
     testMinimalScene();
     testDebugSceneIsolated();
@@ -36068,20 +33638,15 @@ int main() {
     testUnloadAcceptsTighterRadius();
     testWorldStaysWithinMemoryBudget();
     testMeshQueueLosesNothing();
-    testFailedUploadGoesBackToTheQueue();
     testFramePassOrder();
     testFrameGpuBreakdown();
     testFrameRateIsMeasuredByWallClock();
     testFrameRateLimitSetting();
     testGraphicsSettingsModel();
-    testFrameBudgetControllers();
-    testShadowCascades();
     testGraphicsSettingsEffects();
     testResumeLeavesNoGhosts();
-    testClipboardLogTrimming();
     testWaterSortedByWaterCenter();
     testSettingsTogglesActuallyToggle();
-    testUiTapSurvivesRedraw();
     testMenusDoNotSitOnHud();
     testCompactHudUnderMenus();
     testInventoryScrolls();
@@ -36137,11 +33702,8 @@ int main() {
     testAttributeSteppersArePressable();
     testCraftTradeEnchantShareOneLook();
     testEntityFacingHasNoSidewaysMotion();
-    testFacingTurnsSmoothly();
     testRigHierarchyIsSound();
-    testRigResolveRotatesParts();
     testGaitMatchesAnatomy();
-    testHumanoidRigIsWholeBody();
     testBeastsHaveCharacter();
     testNpcsVaryBetweenIndividuals();
     testLocomotionStatesAndTransitions();
@@ -36214,12 +33776,7 @@ int main() {
     testHotbarInGame();
     testPlayerControls();
     testWalkingNeverTeleports();
-    testIsoProjectionIsTrulyIsometric();
-    testPngIsReadableByOthers();
     testWorldPreviewFiles();
-    testIsoAreaAndOrientation();
-    testIsoChunksAndFileName();
-    testIsoSnapshotIsTerrainOnlyAndTimeless();
     testIsoSnapshotShowsNature();
     testShowcaseHoldsEveryModel();
     testEntityInstanceBudget();
@@ -36229,8 +33786,6 @@ int main() {
     testEveryAudioEventIsFired();
     testGaitPhaseFollowsDistance();
     testPlayerHasModel();
-    testBufferMapContract();
-    testUiGeometry();
     testMeshFitsPacking();
     testWorldQueries();
     testVoxelReader();
@@ -36265,8 +33820,7 @@ int main() {
     testGenLayers();
     testCreatureShadows();
     testWindowLifecycle();
-    testHeadlessPlatform();
-    testFixedStep();
+    testTickAndFrameInGame();
     testStableIds();
     testCommands();
     testParticipants();
@@ -36278,11 +33832,5 @@ int main() {
     testPresentationScreen();
     testTextIsReadableAndFits();
 
-    std::printf("\n  итог: %d из %d проверок пройдено\n", g_total - g_failed, g_total);
-    if (g_failed) {
-        std::printf("  ПРОВАЛЕНО: %d\n", g_failed);
-        return 1;
-    }
-    std::printf("  все проверки пройдены\n");
-    return 0;
+    return summary();
 }

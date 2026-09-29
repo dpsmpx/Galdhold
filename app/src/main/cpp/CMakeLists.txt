@@ -68,74 +68,127 @@ add_custom_target(voxel_build_sha ALL
     BYPRODUCTS ${VOXEL_SHA_H}
     COMMENT "отпечаток сборки")
 
+# ============================================================
+# Движок — своя цель сборки (решение Р1): voxel_engine собирается
+# только из движковых исходников (список — cmake/engine_sources.cmake,
+# общий с tools/desktop) и не видит игры. Библиотека объектная: в
+# libnative-lib.so входят все её объекты, как и раньше, когда
+# исходники движка стояли в общем списке. Что движок линкуется сам,
+# без игры, проверяет tools/hostcheck/run.sh --engine.
+# ============================================================
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/engine_sources.cmake)
+
+set(VOXEL_WARNINGS
+    -Wall -Wextra
+    -Wno-unused-parameter
+    # Структуры Vulkan инициализируются как VkXxx{VK_STRUCTURE_TYPE_...}:
+    # остальные поля зануляются, и предупреждение про pNext — шум.
+    -Wno-missing-field-initializers
+    -fvisibility=hidden
+)
+
+# Диагностическая сборка: -DVOXEL_DEBUG_SCENE=ON.
+#
+# Включает минимальную детерминированную сцену НА УРОВНЕ СБОРКИ. На
+# свежем устройстве settings.cfg отсутствует, и полагаться на его
+# ручную правку нельзя; а уже существующий файл с debug_scene = false
+# не должен уметь выключить диагностический APK обратно.
+#
+# Определение — для обеих целей: от него зависят значения по
+# умолчанию в config/engine_settings.h, и движок с игрой, собранные
+# с разным флагом, разошлись бы в одной и той же структуре.
+#
+# По умолчанию выключено: обычные сборки остаются обычной игрой.
+option(VOXEL_DEBUG_SCENE "Собрать диагностический APK с минимальной сценой" OFF)
+if(VOXEL_DEBUG_SCENE)
+    add_compile_definitions(VOXEL_DEBUG_SCENE=1)
+    message(STATUS "VoxelRPG: диагностическая сборка, debug_scene=true")
+endif()
+
+add_library(voxel_engine OBJECT
+    ${VOXEL_ENGINE_SOURCES}
+    ${VOXEL_ENGINE_ANDROID_SOURCES}
+)
+
+target_include_directories(voxel_engine PUBLIC src)
+
+# Заголовочные зависимости: GLM, EnTT и toml++. Все клонируются build.sh
+# в third_party/ и в репозиторий не коммитятся.
+set(TP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../third_party")
+
+if(EXISTS "${TP_DIR}/glm/glm")
+    target_include_directories(voxel_engine SYSTEM PUBLIC "${TP_DIR}/glm")
+else()
+    message(FATAL_ERROR
+        "GLM не найден в third_party/glm. Запустите build.sh — он её клонирует.")
+endif()
+
+# EnTT — ECS из ТЗ 3.2. Собирается без исключений и RTTI.
+if(EXISTS "${TP_DIR}/entt/include/entt/entt.hpp")
+    target_include_directories(voxel_engine SYSTEM PUBLIC "${TP_DIR}/entt/include")
+else()
+    message(FATAL_ERROR
+        "EnTT не найден в third_party/entt. Запустите build.sh — он её клонирует.")
+endif()
+
+# toml++ — разбор файлов контента (решение Р11). Заголовочная; её
+# включает одна единица трансляции движка, src/data/toml.cpp, поэтому
+# игре она не видна.
+if(EXISTS "${TP_DIR}/tomlplusplus/include/toml++/toml.hpp")
+    target_include_directories(voxel_engine SYSTEM PRIVATE "${TP_DIR}/tomlplusplus/include")
+else()
+    message(FATAL_ERROR
+        "toml++ не найден в third_party/tomlplusplus. Запустите build.sh — он её клонирует.")
+endif()
+
+target_compile_options(voxel_engine PRIVATE ${VOXEL_WARNINGS})
+
+# Платформа Android движка стоит на android_native_app_glue.
+if(TARGET native_app_glue)
+    target_link_libraries(voxel_engine PUBLIC native_app_glue)
+endif()
+
+find_library(Z_LIB z)
+if(Z_LIB)
+    target_link_libraries(voxel_engine PUBLIC ${Z_LIB})
+else()
+    target_link_libraries(voxel_engine PUBLIC z)
+endif()
+
+# libaaudio намеренно НЕ линкуется: она появилась в API 26, а минимум
+# по ТЗ — API 24. Запись DT_NEEDED на неё сделала бы .so незагружаемым
+# на Android 7.0/7.1 — приложение не стартовало бы вообще, вместо того
+# чтобы просто работать без звука. Символы берутся через dlopen в
+# platform/android/aaudio_output.cpp.
+target_link_libraries(voxel_engine PUBLIC
+    android
+    log
+    vulkan
+)
+
+# ============================================================
+# VoxelRPG: игра поверх движка.
+# ============================================================
 add_library(native-lib SHARED
     src/main.cpp
     src/content/content.cpp
 
-    # Файлы данных: разбор TOML (одна единица трансляции с toml++)
-    src/data/toml.cpp
-
-    # Перевод: механизм движка (строки — у игры, config/)
-    src/i18n/dictionary.cpp
-
-    # Ядро: планировщик задач, память, журнал падений
-    src/core/clipboard.cpp
-    src/core/crashlog.cpp
-    src/core/fixed_step.cpp
-    src/core/frame_pacer.cpp
-    src/core/job_system.cpp
-    src/core/shared_dir.cpp
-
-    # Настройки, локализация, таймер игры
+    # Настройки, строки игры, таймер игры
     src/config/localization.cpp
     src/config/content_ru.cpp
     src/config/playtime.cpp
     src/config/settings.cpp
-    src/config/graphics.cpp
 
-    # Сенсорный ввод
-    src/input/touch.cpp
-
-    # Vulkan: контекст, буферы, пайплайны
-    src/vk/vk_buffer.cpp
-    src/vk/vk_context.cpp
-    src/vk/vk_renderpass.cpp
-    src/vk/vk_scene_target.cpp
-    src/vk/vk_descriptors.cpp
-    src/vk/vk_pipeline.cpp
-    src/vk/vk_shader.cpp
-    src/platform/dir_assets.cpp
-    src/platform/services.cpp
-    src/platform/headless/headless_runner.cpp
-    src/platform/android/android_assets.cpp
-    src/platform/android/android_window.cpp
-    src/platform/android/aaudio_output.cpp
-    src/platform/android/android_services.cpp
-    src/platform/android/android_clipboard.cpp
-    src/platform/android/android_file_picker.cpp
-    src/platform/android/android_input.cpp
-    src/platform/android/android_runner.cpp
-    src/vk/vk_staging_pool.cpp
-    src/vk/vk_texture.cpp
-
-    # Мир: чанки, генерация, навигация
-    src/world/ai/pathfinding.cpp
+    # Мир: генерация, поселения, погода, огонь
     src/world/biome.cpp
-    src/world/block.cpp
     src/world/block_types.cpp
-    src/world/flora_kinds.cpp
-    src/world/chunk.cpp
     src/world/chunk_manager.cpp
-    src/world/voxel_world.cpp
     src/world/debug_scene.cpp
     src/world/enchant_altar.cpp
     src/world/features.cpp
     src/world/village_deeds.cpp
     src/world/hazards.cpp
-    src/world/noise.cpp
-    src/world/precipitation.cpp
     src/world/fire.cpp
-    src/world/particles.cpp
     src/world/spawn.cpp
     src/world/hydrology.cpp
     src/world/landform.cpp
@@ -143,47 +196,15 @@ add_library(native-lib SHARED
     src/world/gen_layers.cpp
     src/world/terrain.cpp
     src/world/weather.cpp
-    src/world/world_spec.cpp
 
-    # Рендер
-    src/render/block_outline.cpp
+    # Рендер игры: слой сцены (существа, предметы, снаряды) и модели
     src/render/entity_layer.cpp
-    src/render/outline_mesh.cpp
-    src/render/chunk_renderer.cpp
-    src/render/iso_projection.cpp
-    src/render/iso_png.cpp
-    src/render/iso_snapshot.cpp
-    src/render/iso_save.cpp
     src/render/item_renderer.cpp
-    src/render/voxel_model.cpp
-    src/render/voxel_model_renderer.cpp
     src/render/creature_models.cpp
-    src/render/mesh_table.cpp
     src/render/flora_models.cpp
-    src/render/flora_batch.cpp
-    src/render/flora_catalog.cpp
-    src/render/flora_renderer.cpp
-    src/render/lights.cpp
-    src/render/mesh_builder.cpp
-    src/render/pass_sweep.cpp
     src/render/mob_renderer.cpp
-    src/render/cube_mesh.cpp
-    src/render/precip_instances.cpp
-    src/render/frame_budget.cpp
-    src/render/shadow_cascades.cpp
-    src/render/shadow_map.cpp
-    src/render/composite.cpp
     src/render/npc_renderer.cpp
     src/render/projectile_renderer.cpp
-    src/render/render_system.cpp
-    src/render/voxel_pipeline.cpp
-    src/render/skybox.cpp
-
-    # Физика
-    src/physics/character_controller.cpp
-    src/physics/collision.cpp
-    src/physics/creature_motion.cpp
-    src/physics/raycast.cpp
 
     # Игрок
     src/player/player.cpp
@@ -192,24 +213,15 @@ add_library(native-lib SHARED
     # Интерфейс
     src/ui/control_icons.cpp
     src/ui/drag_drop.cpp
-    src/ui/preview_atlas.cpp
-    src/ui/scroll.cpp
     src/ui/slider.cpp
-    src/ui/text_entry.cpp
-    src/ui/ui_atlas.cpp
     src/ui/game_atlas.cpp
-    src/ui/ui_context.cpp
-    src/ui/ui_renderer.cpp
     src/ui/ui_system.cpp
     src/ui/settings_graphics.cpp
 
     # Мобы
     src/mobs/mob_ai.cpp
-    src/entity/beast_rig.cpp
     src/entity/creature_info.cpp
-    src/entity/humanoid_rig.cpp
     src/entity/mob_rigs.cpp
-    src/entity/part_models.cpp
     src/entity/showcase.cpp
     src/mobs/mob_def.cpp
     src/mobs/spawner.cpp
@@ -258,16 +270,11 @@ add_library(native-lib SHARED
     src/present/scene.cpp
     src/present/script.cpp
 
-    # Сохранения
-    src/save/save_export.cpp
-    src/save/save_file.cpp
+    # Сохранения игры: что лежит в слоте
     src/save/save_inventory.cpp
     src/save/save_manager.cpp
     src/save/save_npc.cpp
     src/save/save_player.cpp
-    src/save/save_slot.cpp
-    src/save/world_delta.cpp
-    src/save/zlib_util.cpp
 
     # Предметы и инвентарь
     src/items/currency.cpp
@@ -289,72 +296,22 @@ add_library(native-lib SHARED
     # Торговля
     src/trade/trade.cpp
 
-    # Звук
-    src/audio/audio_engine.cpp
+    # Звук игры: события, музыка, реестр звуков
     src/audio/audio_events.cpp
     src/audio/music.cpp
     src/audio/sound_registry.cpp
-    src/audio/sound.cpp
 )
 
-target_include_directories(native-lib PRIVATE src)
-
-# Заголовочные зависимости: GLM, EnTT и toml++. Все клонируются build.sh
-# в third_party/ и в репозиторий не коммитятся.
-set(TP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../third_party")
-
-if(EXISTS "${TP_DIR}/glm/glm")
-    target_include_directories(native-lib SYSTEM PRIVATE "${TP_DIR}/glm")
-else()
-    message(FATAL_ERROR
-        "GLM не найден в third_party/glm. Запустите build.sh — он её клонирует.")
-endif()
-
-# EnTT — ECS из ТЗ 3.2. Собирается без исключений и RTTI.
-if(EXISTS "${TP_DIR}/entt/include/entt/entt.hpp")
-    target_include_directories(native-lib SYSTEM PRIVATE "${TP_DIR}/entt/include")
-else()
-    message(FATAL_ERROR
-        "EnTT не найден в third_party/entt. Запустите build.sh — он её клонирует.")
-endif()
-
-# toml++ — разбор файлов контента (решение Р11). Заголовочная; её
-# включает одна единица трансляции, src/data/toml.cpp.
-if(EXISTS "${TP_DIR}/tomlplusplus/include/toml++/toml.hpp")
-    target_include_directories(native-lib SYSTEM PRIVATE "${TP_DIR}/tomlplusplus/include")
-else()
-    message(FATAL_ERROR
-        "toml++ не найден в third_party/tomlplusplus. Запустите build.sh — он её клонирует.")
-endif()
-
-target_compile_options(native-lib PRIVATE
-    -Wall -Wextra
-    -Wno-unused-parameter
-    # Структуры Vulkan инициализируются как VkXxx{VK_STRUCTURE_TYPE_...}:
-    # остальные поля зануляются, и предупреждение про pNext — шум.
-    -Wno-missing-field-initializers
-    -fvisibility=hidden
-)
+# Движок входит в библиотеку игры целиком и приносит с собой свои
+# пути заголовков (src/, GLM, EnTT) и системные библиотеки.
+target_link_libraries(native-lib PRIVATE voxel_engine)
+target_compile_options(native-lib PRIVATE ${VOXEL_WARNINGS})
 
 add_dependencies(native-lib voxel_build_sha)
 target_include_directories(native-lib PRIVATE ${VOXEL_SHA_DIR})
 
-# Диагностическая сборка: -DVOXEL_DEBUG_SCENE=ON.
-#
-# Включает минимальную детерминированную сцену НА УРОВНЕ СБОРКИ. На
-# свежем устройстве settings.cfg отсутствует, и полагаться на его
-# ручную правку нельзя; а уже существующий файл с debug_scene = false
-# не должен уметь выключить диагностический APK обратно.
-#
-# По умолчанию выключено: обычные сборки остаются обычной игрой.
-option(VOXEL_DEBUG_SCENE "Собрать диагностический APK с минимальной сценой" OFF)
-if(VOXEL_DEBUG_SCENE)
-    target_compile_definitions(native-lib PRIVATE VOXEL_DEBUG_SCENE=1)
-    message(STATUS "VoxelRPG: диагностическая сборка, debug_scene=true")
-endif()
-
 if(TARGET native_app_glue)
-    target_link_libraries(native-lib native_app_glue)
+    target_link_libraries(native-lib PRIVATE native_app_glue)
 
     # Без этой строки приложение падает мгновенно и без следа.
     #
@@ -368,21 +325,3 @@ if(TARGET native_app_glue)
     # -u объявляет символ нужным, и объект вытягивается из архива.
     target_link_options(native-lib PRIVATE -u ANativeActivity_onCreate)
 endif()
-
-find_library(Z_LIB z)
-if(Z_LIB)
-    target_link_libraries(native-lib ${Z_LIB})
-else()
-    target_link_libraries(native-lib z)
-endif()
-
-# libaaudio намеренно НЕ линкуется: она появилась в API 26, а минимум
-# по ТЗ — API 24. Запись DT_NEEDED на неё сделала бы .so незагружаемым
-# на Android 7.0/7.1 — приложение не стартовало бы вообще, вместо того
-# чтобы просто работать без звука. Символы берутся через dlopen в
-# audio_engine.cpp.
-target_link_libraries(native-lib
-    android
-    log
-    vulkan
-)

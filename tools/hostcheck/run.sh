@@ -9,8 +9,19 @@
 # заголовки-заглушки Android/AAudio из tools/hostcheck/include
 # и заглушки символов Vulkan/Android из stubs.c.
 #
-#   ./tools/hostcheck/run.sh            — компиляция + линковка
-#   ./tools/hostcheck/run.sh --syntax   — только компиляция
+#   ./tools/hostcheck/run.sh            — движок, затем игра: всё ниже
+#   ./tools/hostcheck/run.sh --engine   — только движок: он собирается
+#                                         без игры, линкуется отдельно
+#                                         и проходит свои проверки
+#   ./tools/hostcheck/run.sh --game     — только игра (движок в ней
+#                                         компилируется как её часть)
+#   ./tools/hostcheck/run.sh --syntax   — только компиляция; вместе с
+#                                         --engine — только движка
+#
+# Движок и игра проверяются раздельно (решение Р1): CI запускает
+# --game на каждом изменении, а --engine — когда изменение задевает
+# движок (check_engine_boundary.py --changed). Без ключа — оба, то
+# есть всё, что CI запустил бы на изменение движка.
 #
 # Возвращает 0, только если всё собралось и слинковалось.
 # ============================================================
@@ -23,7 +34,15 @@ TP="$PROJ/third_party"
 OUT="$PROJ/build/hostcheck"
 
 SYNTAX_ONLY=0
-[ "${1:-}" = "--syntax" ] && SYNTAX_ONLY=1
+MODE=all
+for arg in "$@"; do
+    case "$arg" in
+        --syntax) SYNTAX_ONLY=1 ;;
+        --engine) MODE=engine ;;
+        --game)   MODE=game ;;
+        *) echo "hostcheck: неизвестный ключ $arg (есть --engine, --game, --syntax)"; exit 2 ;;
+    esac
+done
 
 CXX="${CXX:-clang++}"
 CC="${CC:-clang}"
@@ -72,25 +91,39 @@ if [ ! -f "$TP/SDL/include/SDL3/SDL.h" ]; then
         echo "hostcheck: не удалось получить SDL3"; exit 1; }
 fi
 
-# ---- список исходников: диск против CMakeLists ----
-# Платформа компьютера (src/platform/sdl) в APK не входит — её
-# проверяет свой шаг ниже, уже без Android.
+# ---- список исходников: диск против CMake ----
+# Движок — cmake/engine_sources.cmake, игра — цель native-lib в
+# CMakeLists.txt. Платформа компьютера (src/platform/sdl) в APK не
+# входит — её проверяет свой шаг ниже, уже без Android.
 mapfile -t DISK < <(cd "$CPP_DIR" && find src -name '*.cpp' -not -path 'src/platform/sdl/*' | sort)
-mapfile -t CMAKE_LIST < <(sed -n '/add_library(native-lib SHARED/,/^)/p' \
-    "$CPP_DIR/CMakeLists.txt" | grep -oE 'src/[A-Za-z0-9_/.-]+\.cpp' | sort)
+mapfile -t ENGINE_LIST < <(sed 's/#.*//' "$CPP_DIR/cmake/engine_sources.cmake" \
+    | grep -oE 'src/[A-Za-z0-9_/.-]+\.cpp' | grep -v '^src/platform/sdl/' | sort)
+mapfile -t CMAKE_LIST < <( { printf '%s\n' "${ENGINE_LIST[@]}"
+    sed -n '/add_library(native-lib SHARED/,/^)/p' "$CPP_DIR/CMakeLists.txt" \
+        | grep -oE 'src/[A-Za-z0-9_/.-]+\.cpp'; } | sort)
 
 MISSING=$(comm -13 <(printf '%s\n' "${DISK[@]}") <(printf '%s\n' "${CMAKE_LIST[@]}"))
 ORPHAN=$(comm -23 <(printf '%s\n' "${DISK[@]}") <(printf '%s\n' "${CMAKE_LIST[@]}"))
 FAIL=0
 if [ -n "$MISSING" ]; then
-    echo "✗ В CMakeLists.txt перечислены отсутствующие файлы:"; echo "$MISSING" | sed 's/^/    /'
+    echo "✗ В списках CMake перечислены отсутствующие файлы:"; echo "$MISSING" | sed 's/^/    /'
     FAIL=1
 fi
 if [ -n "$ORPHAN" ]; then
-    echo "✗ Файлы на диске не перечислены в CMakeLists.txt:"; echo "$ORPHAN" | sed 's/^/    /'
+    echo "✗ Файлы на диске не перечислены ни в CMakeLists.txt, ни в cmake/engine_sources.cmake:"
+    echo "$ORPHAN" | sed 's/^/    /'
     FAIL=1
 fi
 [ "$FAIL" -eq 1 ] && exit 1
+mapfile -t GAME_LIST < <(comm -23 <(printf '%s\n' "${DISK[@]}") <(printf '%s\n' "${ENGINE_LIST[@]}"))
+
+# ---- граница движка ----
+# Движок не включает игру; сборка и проверки разделены по той же
+# карте. Дёшево, поэтому — до компиляции и в любом режиме.
+echo "==> Граница движка..."
+if ! python3 "$PROJ/tools/hostcheck/check_engine_boundary.py"; then
+    exit 1
+fi
 
 # ---- компиляция ----
 rm -rf "$OUT"; mkdir -p "$OUT/obj"
@@ -113,84 +146,154 @@ fi
 
 NPROC="$(nproc 2>/dev/null || echo 4)"
 LOG="$OUT/compile.log"; : > "$LOG"
-echo "==> Компиляция ${#DISK[@]} файлов (-j$NPROC)..."
 
-compile_one() {
-    local f="$1"
-    local obj="$OUT/obj/$(echo "${f%.cpp}" | tr '/' '_').o"
-    local args=("${COMPILE_FLAGS[@]}")
-    [ "$SYNTAX_ONLY" -eq 0 ] && args+=(-o "$obj")
-    if ! "$CXX" "${args[@]}" "$CPP_DIR/$f" 2> "$OUT/$(echo "$f" | tr '/' '_').err"; then
-        { echo "########## $f"; cat "$OUT/$(echo "$f" | tr '/' '_').err"; } >> "$LOG"
-        return 1
-    fi
-    # предупреждения тоже собираем
-    if [ -s "$OUT/$(echo "$f" | tr '/' '_').err" ]; then
-        { echo "########## $f"; cat "$OUT/$(echo "$f" | tr '/' '_').err"; } >> "$LOG"
-    fi
-    return 0
-}
-export -f compile_one
-export CXX OUT CPP_DIR SYNTAX_ONLY LOG
-export COMPILE_FLAGS_STR="${COMPILE_FLAGS[*]}"
+obj_of() { echo "$OUT/obj/$(echo "${1%.cpp}" | tr '/' '_').o"; }
 
-BAD=0
-pids=(); running=0
-for f in "${DISK[@]}"; do
-    (
-        obj="$OUT/obj/$(echo "${f%.cpp}" | tr '/' '_').o"
+# compile_files ЧТО ФАЙЛ… — компиляция в $OUT/obj. Ошибка или
+# предупреждение завершают проверку.
+compile_files() {
+    local what="$1"; shift
+    local files=("$@") running=0 f err part="$OUT/compile-part.log"
+    rm -f "$OUT/failed.txt"
+    echo "==> Компиляция: $what, ${#files[@]} файлов (-j$NPROC)..."
+    for f in "${files[@]}"; do
+        (
+            args=("${COMPILE_FLAGS[@]}")
+            [ "$SYNTAX_ONLY" -eq 0 ] && args+=(-o "$(obj_of "$f")")
+            "$CXX" "${args[@]}" "$CPP_DIR/$f" 2> "$OUT/$(echo "$f" | tr '/' '_').err" \
+                || echo "$f" >> "$OUT/failed.txt"
+        ) &
+        running=$((running+1))
+        if [ "$running" -ge "$NPROC" ]; then wait -n 2>/dev/null || wait; running=$((running-1)); fi
+    done
+    wait
+
+    : > "$part"
+    for f in "${files[@]}"; do
         err="$OUT/$(echo "$f" | tr '/' '_').err"
-        args=(${COMPILE_FLAGS_STR})
-        [ "$SYNTAX_ONLY" -eq 0 ] && args+=(-o "$obj")
-        "$CXX" "${args[@]}" "$CPP_DIR/$f" 2> "$err" || echo "$f" >> "$OUT/failed.txt"
-    ) &
-    pids+=($!); running=$((running+1))
-    if [ "$running" -ge "$NPROC" ]; then wait -n 2>/dev/null || wait; running=$((running-1)); fi
-done
-wait
+        [ -s "$err" ] && { echo "########## $f"; cat "$err"; } >> "$part"
+    done
+    cat "$part" >> "$LOG"
 
-for f in "${DISK[@]}"; do
-    err="$OUT/$(echo "$f" | tr '/' '_').err"
-    [ -s "$err" ] && { echo "########## $f"; cat "$err"; } >> "$LOG"
-done
-
-# grep -c печатает «0» и выходит с кодом 1, когда совпадений нет.
-# Связка «|| echo 0» дописывала к этому нулю ещё один, счётчик
-# становился двухстрочным, и сравнение ниже падало с «integer
-# expression expected» — то есть проверка предупреждений молча не
-# работала. «|| true» оставляет ровно то, что напечатал grep.
-ERRORS=$( { grep -c "error:" "$LOG" || true; } 2>/dev/null )
-WARNS=$( { grep -c "warning:" "$LOG" || true; } 2>/dev/null )
-if [ -s "$OUT/failed.txt" ]; then
-    BADN=$(sort -u "$OUT/failed.txt" | wc -l)
-    echo "✗ Не скомпилировалось файлов: $BADN из ${#DISK[@]}, ошибок: $ERRORS"
-    grep "error:" "$LOG" | head -40
-    echo "    полный лог: $LOG"
-    exit 1
-fi
-echo "✓ Скомпилировано ${#DISK[@]}/${#DISK[@]}, ошибок: 0, предупреждений: $WARNS"
-# Держим ноль намеренно: каждое предупреждение здесь оказалось либо
-# мёртвым кодом, либо забытой строкой, и разбирать их поштучно проще,
-# пока их ноль, чем когда накопилось два десятка. Отключается на
-# случай другой версии компилятора: HOSTCHECK_WARN_FATAL=0.
-if [ "$WARNS" -gt 0 ]; then
-    echo "    предупреждения: $LOG"
-    grep -E "warning:" "$LOG" | sed 's|^|    |' | head -20
-    if [ "${HOSTCHECK_WARN_FATAL:-1}" -eq 1 ]; then
-        echo "✗ Предупреждения считаются ошибкой (HOSTCHECK_WARN_FATAL=0 чтобы снять)"
+    # grep -c печатает «0» и выходит с кодом 1, когда совпадений нет.
+    # Связка «|| echo 0» дописывала к этому нулю ещё один, счётчик
+    # становился двухстрочным, и сравнение ниже падало с «integer
+    # expression expected» — то есть проверка предупреждений молча не
+    # работала. «|| true» оставляет ровно то, что напечатал grep.
+    local errors warns
+    errors=$( { grep -c "error:" "$part" || true; } 2>/dev/null )
+    warns=$( { grep -c "warning:" "$part" || true; } 2>/dev/null )
+    if [ -s "$OUT/failed.txt" ]; then
+        echo "✗ Не скомпилировалось файлов: $(sort -u "$OUT/failed.txt" | wc -l) из ${#files[@]}, ошибок: $errors"
+        grep "error:" "$part" | head -40
+        echo "    полный лог: $LOG"
         exit 1
     fi
+    echo "✓ Скомпилировано ${#files[@]}/${#files[@]}, ошибок: 0, предупреждений: $warns"
+    # Держим ноль намеренно: каждое предупреждение здесь оказалось либо
+    # мёртвым кодом, либо забытой строкой, и разбирать их поштучно проще,
+    # пока их ноль, чем когда накопилось два десятка. Отключается на
+    # случай другой версии компилятора: HOSTCHECK_WARN_FATAL=0.
+    if [ "$warns" -gt 0 ]; then
+        echo "    предупреждения: $LOG"
+        grep -E "warning:" "$part" | sed 's|^|    |' | head -20
+        if [ "${HOSTCHECK_WARN_FATAL:-1}" -eq 1 ]; then
+            echo "✗ Предупреждения считаются ошибкой (HOSTCHECK_WARN_FATAL=0 чтобы снять)"
+            exit 1
+        fi
+    fi
+}
+
+# Заглушки символов Vulkan и Android — и движку, и игре.
+if [ "$SYNTAX_ONLY" -eq 0 ]; then
+    "$CC" -c -fPIC -O0 -o "$OUT/obj/_stubs.o" "$PROJ/tools/hostcheck/stubs.c" \
+         -I "$PROJ/tools/hostcheck/include" -isystem "$TP/Vulkan-Headers/include" \
+         -DVK_USE_PLATFORM_ANDROID_KHR 2> "$OUT/stubs.err" || {
+            echo "✗ Не скомпилировались заглушки"; cat "$OUT/stubs.err"; exit 1; }
+fi
+
+# ============================================================
+# Движок (решение Р1): собирается, линкуется и проверяется без игры.
+# ============================================================
+if [ "$MODE" != game ]; then
+    compile_files "движок" "${ENGINE_LIST[@]}"
+
+    # Платформа компьютера — тоже движок: без __ANDROID__, без
+    # заглушек NDK и с заголовками SDL. Полная сборка и запуск —
+    # tools/desktop/run.sh.
+    echo "==> Движок: платформа компьютера (SDL3)..."
+    if ! "$CXX" -std=c++20 -fsyntax-only -Werror \
+            -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL -DENTT_NO_ETO \
+            -I "$SRC_DIR" -isystem "$TP/glm" -isystem "$TP/entt/include" \
+            -isystem "$TP/Vulkan-Headers/include" -isystem "$TP/SDL/include" \
+            -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
+            -fno-exceptions -fno-rtti "$CPP_DIR/src/platform/sdl/sdl_platform.cpp" \
+            2> "$OUT/desktop-engine.err"; then
+        echo "✗ платформа SDL3 не собирается:"
+        head -20 "$OUT/desktop-engine.err" | sed 's/^/    /'
+        exit 1
+    fi
+    echo "✓ платформа SDL3 компилируется"
+
+    if [ "$SYNTAX_ONLY" -eq 0 ]; then
+        ENGINE_OBJS=()
+        for f in "${ENGINE_LIST[@]}"; do ENGINE_OBJS+=("$(obj_of "$f")"); done
+
+        # Движок — отдельной библиотекой, без единого объекта игры.
+        # Граница выше смотрит на #include; здесь — на символы: вызов
+        # игры через объявление без включения тоже не пройдёт.
+        echo "==> Движок: линковка без игры..."
+        if ! "$CXX" -shared -o "$OUT/libvoxel_engine.so" "${ENGINE_OBJS[@]}" "$OUT/obj/_stubs.o" \
+                -lz -lpthread -ldl -Wl,--no-undefined 2> "$OUT/link-engine.err"; then
+            echo "✗ Движок не линкуется без игры:"
+            grep -E "undefined|error" "$OUT/link-engine.err" | sed 's/^/    /' | head -40
+            echo "    полный лог: $OUT/link-engine.err"
+            exit 1
+        fi
+        echo "✓ Движок слинкован без игры: $OUT/libvoxel_engine.so ($(du -h "$OUT/libvoxel_engine.so" | cut -f1)), неразрешённых символов нет"
+
+        # Проверки движка — только с объектами движка: включить игру
+        # им не даёт граница, слинковаться с ней — этот список.
+        echo "==> Проверки движка..."
+        if ! "$CXX" -std=c++20 -O1 -g0 \
+                -D__ANDROID__ -DVK_USE_PLATFORM_ANDROID_KHR \
+                -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL -DENTT_NO_ETO -DHOSTCHECK=1 \
+                -I "$SRC_DIR" -I "$PROJ/tools/hostcheck/include" \
+                -isystem "$TP/glm" -isystem "$TP/entt/include" -isystem "$TP/Vulkan-Headers/include" \
+                -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
+                -fno-exceptions -fno-rtti \
+                -o "$OUT/engine_tests" "$PROJ/tools/hostcheck/engine_tests.cpp" \
+                "${ENGINE_OBJS[@]}" "$OUT/obj/_stubs.o" -lz -lpthread -ldl \
+                2> "$OUT/engine-tests-build.err"; then
+            echo "✗ Проверки движка не собрались:"
+            head -30 "$OUT/engine-tests-build.err" | sed 's/^/    /'
+            exit 1
+        fi
+        if ! "$OUT/engine_tests"; then
+            echo "✗ Проверки движка не прошли"
+            exit 1
+        fi
+    fi
+fi
+
+if [ "$MODE" = engine ]; then
+    [ "$SYNTAX_ONLY" -eq 0 ] && echo "✓ Движок проверен отдельно от игры"
+    exit 0
+fi
+
+# ============================================================
+# VoxelRPG: игра поверх движка.
+# ============================================================
+if [ "$MODE" = game ]; then
+    compile_files "игра с движком" "${DISK[@]}"
+else
+    compile_files "игра" "${GAME_LIST[@]}"
 fi
 
 [ "$SYNTAX_ONLY" -eq 1 ] && exit 0
 
 # ---- линковка ----
 echo "==> Линковка..."
-"$CC" -c -fPIC -O0 -o "$OUT/obj/_stubs.o" "$PROJ/tools/hostcheck/stubs.c" \
-     -I "$PROJ/tools/hostcheck/include" -isystem "$TP/Vulkan-Headers/include" \
-     -DVK_USE_PLATFORM_ANDROID_KHR 2> "$OUT/stubs.err" || {
-        echo "✗ Не скомпилировались заглушки"; cat "$OUT/stubs.err"; exit 1; }
-
 if ! "$CXX" -shared -o "$OUT/libnative-lib.so" "$OUT"/obj/*.o -lz -lpthread -ldl \
         -Wl,--no-undefined 2> "$OUT/link.err"; then
     echo "✗ Линковка не прошла:"
@@ -273,29 +376,23 @@ fi
 # шести были намотаны наоборот. Компилятору такая таблица безразлична.
 # ---- компьютер (SDL3) ----
 #
-# Та же игра без Android: платформа SDL и точка входа main() собираются
-# без __ANDROID__, без заглушек NDK и с заголовками SDL. Полная сборка
-# и запуск — tools/desktop/run.sh; здесь — что код компьютерной ветки
-# вообще компилируется, без предупреждений.
-echo "==> Компьютер (SDL3): платформа и точка входа..."
-for f in src/platform/sdl/sdl_platform.cpp src/main.cpp; do
-    if ! "$CXX" -std=c++20 -fsyntax-only -Werror \
-            -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL -DENTT_NO_ETO \
-            -I "$SRC_DIR" -isystem "$TP/glm" -isystem "$TP/entt/include" -isystem "$TP/tomlplusplus/include" \
-            -isystem "$TP/Vulkan-Headers/include" -isystem "$TP/SDL/include" \
-            -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
-            -fno-exceptions -fno-rtti "$CPP_DIR/$f" 2> "$OUT/desktop.err"; then
-        echo "✗ $f не собирается для компьютера:"
-        head -20 "$OUT/desktop.err" | sed 's/^/    /'
-        exit 1
-    fi
-done
-echo "✓ платформа SDL3 и main() для компьютера компилируются"
-
-echo "==> Граница движка..."
-if ! python3 "$PROJ/tools/hostcheck/check_engine_boundary.py"; then
+# Та же игра без Android: точка входа main() собирается без
+# __ANDROID__, без заглушек NDK и с заголовками SDL (платформу SDL3
+# проверил шаг движка). Полная сборка и запуск — tools/desktop/run.sh;
+# здесь — что код компьютерной ветки вообще компилируется, без
+# предупреждений.
+echo "==> Компьютер (SDL3): точка входа..."
+if ! "$CXX" -std=c++20 -fsyntax-only -Werror \
+        -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL -DENTT_NO_ETO \
+        -I "$SRC_DIR" -isystem "$TP/glm" -isystem "$TP/entt/include" \
+        -isystem "$TP/Vulkan-Headers/include" -isystem "$TP/SDL/include" \
+        -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
+        -fno-exceptions -fno-rtti "$CPP_DIR/src/main.cpp" 2> "$OUT/desktop.err"; then
+    echo "✗ src/main.cpp не собирается для компьютера:"
+    head -20 "$OUT/desktop.err" | sed 's/^/    /'
     exit 1
 fi
+echo "✓ main() для компьютера компилируется"
 
 echo "==> Обход граней..."
 if ! python3 "$PROJ/tools/hostcheck/check_winding.py"; then

@@ -2,12 +2,12 @@
 """Граница движка: движковые файлы не включают игровые.
 
 Решение Р1 (docs/direction/DECISIONS.md): движок логически
-самостоятелен и не зависит от VoxelRPG. Пока движок и игра лежат в
-одном дереве исходников, граница проведена этой картой: каждый файл
-`app/src/main/cpp/src` — движок, игра или «смешанный» (в нём сейчас и
-то и другое; его предстоит разделить).
+самостоятелен и не зависит от VoxelRPG. Движок и игра лежат в одном
+дереве исходников, и граница проведена этой картой: каждый файл
+`app/src/main/cpp/src` — движок или игра. Смешанных, где лежало и то
+и другое, больше нет (шаг 1.8); новый такой файл делится сразу.
 
-Проверка падает, если движковый файл включает игровой или смешанный.
+Проверка падает, если движковый файл включает игровой.
 Исключений нет: долг, записанный при проведении границы (38 включений),
 выплачен на этапе 1.2, и новый не заводится — зависимость движка от
 игры решается интерфейсом или реестром движка, который игра наполняет.
@@ -15,6 +15,16 @@
 Новый файл в каталоге, целиком отданном движку (core/, vk/, …),
 становится движковым сам. В смешанных каталогах новый файл по
 умолчанию игровой: движковым его делает строка в ENGINE.
+
+Та же карта делит сборку (этап 1.8): движковые .cpp — ровно список
+цели voxel_engine (app/src/main/cpp/cmake/engine_sources.cmake),
+игровые — ровно список native-lib (app/src/main/cpp/CMakeLists.txt).
+Проверки движка (tools/hostcheck/engine_tests.cpp) включают только
+движок: они собираются без игры.
+
+С ключом --changed ФАЙЛ… печатает, что задевают изменённые файлы:
+engine — движок (или то, что к игре не отнести), иначе game. По
+этому CI решает, запускать ли проверки движка.
 """
 import fnmatch
 import os
@@ -22,7 +32,11 @@ import re
 import sys
 
 PROJ = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
-SRC = os.path.join(PROJ, "app", "src", "main", "cpp", "src")
+CPP = os.path.join(PROJ, "app", "src", "main", "cpp")
+SRC = os.path.join(CPP, "src")
+ENGINE_CMAKE = os.path.join(CPP, "cmake", "engine_sources.cmake")
+GAME_CMAKE = os.path.join(CPP, "CMakeLists.txt")
+ENGINE_TESTS = os.path.join(PROJ, "tools", "hostcheck", "engine_tests.cpp")
 
 # Движок. Шаблоны относительно src/.
 ENGINE = [
@@ -59,19 +73,11 @@ ENGINE = [
     "entity/humanoid_rig.*", "entity/beast_rig.*",
 ]
 
-# Смешанные: движковое и игровое в одном файле. Разделить.
-MIXED = [
-]
-
 INCLUDE = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.M)
 
 
 def classify(rel):
-    if any(fnmatch.fnmatch(rel, p) for p in ENGINE):
-        return "engine"
-    if any(fnmatch.fnmatch(rel, p) for p in MIXED):
-        return "mixed"
-    return "game"
+    return "engine" if any(fnmatch.fnmatch(rel, p) for p in ENGINE) else "game"
 
 
 def resolve(rel_file, inc):
@@ -84,7 +90,93 @@ def resolve(rel_file, inc):
     return None
 
 
+def cmake_sources(path, block=None):
+    """Файлы src/…cpp из CMake-файла: из всего или из блока `block(`…`)`."""
+    with open(path, encoding="utf-8") as fh:
+        text = re.sub(r"#[^\n]*", "", fh.read())
+    if block is not None:
+        at = text.find(block)
+        if at < 0:
+            return None
+        text = text[at:text.find(")", at)]
+    return [s[len("src/"):] for s in re.findall(r"src/[A-Za-z0-9_/.-]+\.cpp", text)]
+
+
+def check_build_lists(files):
+    """Списки сборки совпадают с картой: движок — в voxel_engine, игра — в native-lib."""
+    ok = True
+    cpp = [f for f in files if f.endswith(".cpp")]
+    engine = cmake_sources(ENGINE_CMAKE)
+    game = cmake_sources(GAME_CMAKE, "add_library(native-lib SHARED")
+    if game is None:
+        print("✗ в CMakeLists.txt нет цели native-lib")
+        return False
+    for name, listed, want, where in (
+            ("движок", engine, "engine", "cmake/engine_sources.cmake"),
+            ("игра", game, "game", "CMakeLists.txt (native-lib)")):
+        for f in sorted(set(listed)):
+            if f not in files:
+                print(f"✗ {where}: нет такого файла: src/{f}")
+                ok = False
+            elif classify(f) != want:
+                print(f"✗ {where}: src/{f} по карте границы — {classify(f)}, а не {name}")
+                ok = False
+        dup = sorted({f for f in listed if listed.count(f) > 1})
+        for f in dup:
+            print(f"✗ {where}: src/{f} перечислен дважды")
+            ok = False
+        for f in cpp:
+            if classify(f) == want and f not in listed:
+                print(f"✗ {where}: не перечислен src/{f} ({name})")
+                ok = False
+    return ok
+
+
+def check_engine_tests():
+    """Проверки движка включают только движок."""
+    if not os.path.isfile(ENGINE_TESTS):
+        print("✗ нет tools/hostcheck/engine_tests.cpp")
+        return False
+    with open(ENGINE_TESTS, encoding="utf-8") as fh:
+        text = fh.read()
+    ok = True
+    here = os.path.dirname(ENGINE_TESTS)
+    for m in INCLUDE.finditer(text):
+        inc = m.group(1)
+        if os.path.isfile(os.path.join(here, inc)):
+            continue          # своё: общий каркас проверок
+        tgt = inc if os.path.isfile(os.path.join(SRC, inc)) else None
+        if tgt is None:
+            print(f"✗ engine_tests.cpp: не найден {inc}")
+            ok = False
+        elif classify(tgt) != "engine":
+            print(f"✗ проверки движка включают игру: {inc} ({classify(tgt)})")
+            ok = False
+    return ok
+
+
+def changed(paths):
+    """engine, если изменение задевает движок или его не отнести к игре."""
+    for p in paths:
+        p = p.replace(os.sep, "/")
+        if p.startswith("app/src/main/cpp/src/"):
+            if classify(p[len("app/src/main/cpp/src/"):]) == "engine":
+                return "engine"
+            continue
+        # Контент и документы игры движок не трогают. Всё прочее —
+        # шейдеры, сборка, проверки, CI — может задеть и его.
+        if p.startswith("app/src/main/data/") or p.startswith(("docs/", "ROADMAP/")) \
+                or p.endswith(".md"):
+            continue
+        return "engine"
+    return "game"
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "--changed":
+        print(changed(sys.argv[2:]))
+        return 0
+
     files = []
     for root, _, names in os.walk(SRC):
         for n in names:
@@ -95,7 +187,7 @@ def main():
     ok = True
     # Шаблон, которому не соответствует ни один файл, — след
     # переименования: граница молча перестала бы охватывать файл.
-    for pat in ENGINE + MIXED:
+    for pat in ENGINE:
         if not any(fnmatch.fnmatch(f, pat) for f in files):
             print(f"✗ шаблон границы ни к чему не относится: {pat}")
             ok = False
@@ -112,16 +204,19 @@ def main():
                 found.add((f, tgt))
 
     for f, t in sorted(found):
-        print(f"✗ движок включает игру: {f} → {t} ({classify(t)})")
+        print(f"✗ движок включает игру: {f} → {t}")
     ok = ok and not found
 
-    counts = {"engine": 0, "mixed": 0, "game": 0}
+    ok = check_build_lists(files) and ok
+    ok = check_engine_tests() and ok
+
+    counts = {"engine": 0, "game": 0}
     for f in files:
         counts[classify(f)] += 1
-    print(f"  файлов: движок {counts['engine']}, смешанных {counts['mixed']}, "
-          f"игра {counts['game']}")
+    print(f"  файлов: движок {counts['engine']}, игра {counts['game']}")
     if ok:
-        print("✓ Граница движка: движок от игры не зависит")
+        print("✓ Граница движка: движок от игры не зависит, сборка и проверки "
+              "разделены по карте")
     return 0 if ok else 1
 
 
