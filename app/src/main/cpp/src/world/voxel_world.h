@@ -13,6 +13,7 @@
 #include <shared_mutex>
 #include <atomic>
 #include <functional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -181,7 +182,12 @@ public:
     /// Чанк только если он уже загружен; генерацию не запускает.
     std::shared_ptr<Chunk> findChunk(i32 cx, i32 cz) const;
 
-    void update(const glm::vec3& playerPos);
+    /// Подгрузка вокруг точек — участников (DECISIONS Р3): мир живёт
+    /// рядом с каждым, и ближние к кому-нибудь чанки заводятся раньше
+    /// дальних. Бюджет новых чанков на вызов общий.
+    void update(std::span<const glm::vec3> centers);
+    /// То же вокруг одной точки.
+    void update(const glm::vec3& center) { update(std::span<const glm::vec3>(&center, 1)); }
 
     /// Забирает чанки, у которых появились новые меши для выгрузки на GPU.
     /// Забирает готовые меши, но не больше maxCount за раз: остальные
@@ -256,8 +262,15 @@ public:
     /// система просит освободить её, единственное, что у мира есть
     /// отдать, — это дальние чанки, и отдавать их надо сразу и
     /// много, а не по обычному кругу.
-    std::vector<ChunkCoord> collectUnloadCandidates(const glm::vec3& playerPos,
+    ///
+    /// Точек несколько — участников: выгружается то, что далеко от
+    /// всех.
+    std::vector<ChunkCoord> collectUnloadCandidates(std::span<const glm::vec3> centers,
                                                     i32 radiusChunks = -1);
+    std::vector<ChunkCoord> collectUnloadCandidates(const glm::vec3& center,
+                                                    i32 radiusChunks = -1) {
+        return collectUnloadCandidates(std::span<const glm::vec3>(&center, 1), radiusChunks);
+    }
     void removeChunks(const std::vector<ChunkCoord>& coords);
 
     // ============================================================
@@ -300,7 +313,11 @@ public:
     /// Отдельным списком, а не выгрузкой на месте: меши этих чанков
     /// лежат в видеопамяти, и забыть их обязан ещё и рендер. Кто
     /// вызвал — тот и проводит их по общему пути выгрузки.
-    std::vector<ChunkCoord> collectOverBudget(const glm::vec3& playerPos) const;
+    /// Дальность — до ближайшей из точек.
+    std::vector<ChunkCoord> collectOverBudget(std::span<const glm::vec3> centers) const;
+    std::vector<ChunkCoord> collectOverBudget(const glm::vec3& center) const {
+        return collectOverBudget(std::span<const glm::vec3>(&center, 1));
+    }
 
     void setViewDistance(i32 d) { viewDistance_ = d; }
     i32  viewDistance() const   { return viewDistance_; }

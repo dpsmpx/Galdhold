@@ -148,7 +148,7 @@
 - [+] 1.3 Платформенный интерфейс (Android и режим без окна) и разделение `main.cpp` на цикл движка, игру и платформу: `platform/` — окно, ассеты, звуковой вывод, службы, ввод, `App`, `runAndroid`, `runHeadless` (`docs/ARCHITECTURE.md` §1.2).
 - [+] 1.4 Реализация платформы на SDL3 для Linux: `platform/sdl`, сборка и запуск — `tools/desktop/run.sh`; hostcheck проверяет компиляцию компьютерной ветки.
 - [+] 1.5 Фиксированный такт симуляции и сглаживание при рисовании: `core::FixedStep`, `Engine::simTick` / `presentFrame`, `ecs/interpolation.h` (`docs/ARCHITECTURE.md` §1.3).
-- [ ] 1.6 Участники, команды, устойчивые ID сущностей.
+- [+] 1.6 Участники, команды, устойчивые ID сущностей: `sim::Participants` и мир вокруг всех участников (`docs/ARCHITECTURE.md` §1.4), команды `player::PlayerCommand` через `sim::CommandQueue` (§1.3), устойчивые номера `ecs/stable_id.h` (§2.4). Действия из экранов интерфейса — ещё прямыми вызовами (`TODO.md`).
 - [ ] 1.7 Контент в файлах TOML.
 - [ ] 1.8 Движок — отдельная цель сборки; проверки движка и игры раздельно, по путям файлов. Перед этим — вынести движковые части смешанных файлов (`render_system`, `localization`, `settings`, `save_manager`).
 

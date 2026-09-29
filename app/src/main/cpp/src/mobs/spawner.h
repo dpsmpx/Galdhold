@@ -9,6 +9,7 @@
 #include "../world/terrain.h"
 #include "../world/day_cycle.h"
 #include "../world/features.h"
+#include "../sim/participants.h"
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -40,9 +41,11 @@ ecs::Entity spawnMob(world::ChunkManager& world,
 class Spawner {
 public:
     /// day — игровые сутки: от них зависит, какие мобы появятся.
+    /// who — участники: твари появляются вокруг каждого по очереди, а
+    /// уходят, когда далеко от всех.
     void update(world::ChunkManager& world,
                 ecs::Registry& reg,
-                const glm::vec3& playerPos,
+                sim::Participants who,
                 const world::DayCycle& day,
                 u64 worldSeed,
                 f32 dt);
@@ -90,6 +93,8 @@ private:
     /// там, где ходят.
     void updateAmbushes(world::ChunkManager& world, ecs::Registry& reg,
                         const glm::vec3& playerPos, u64 worldSeed);
+    /// Вокруг кого ставить следующую тварь: участники по очереди.
+    u32 spawnTurn_ = 0;
 
     f32 ambushTimer_ = 0.f;
     /// Сработавшие: второй раз в том же месте засады не бывает.
@@ -140,10 +145,10 @@ private:
     /// это сотня колонок на полсотни тысяч. Подземелье из-за этого
     /// стояло пустым колодцем с одним боссом наверху.
     void updateGarrison(world::ChunkManager& world, ecs::Registry& reg,
-                        const glm::vec3& playerPos, u64 worldSeed, f32 dt);
+                        sim::Participants who, u64 worldSeed, f32 dt);
 
     void updateBosses(world::ChunkManager& world, ecs::Registry& reg,
-                      const glm::vec3& playerPos, u64 worldSeed, f32 dt);
+                      sim::Participants who, u64 worldSeed, f32 dt);
 
     /// Освещённость точки, [0, 1]: небесный свет, если над точкой
     /// открытое небо, иначе темнота пещеры. Враждебные мобы

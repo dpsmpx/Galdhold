@@ -13,6 +13,7 @@
 #include <atomic>
 #include <chrono>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <memory_resource>
 #include <mutex>
@@ -374,14 +375,13 @@ void VoxelWorld::requeueMesh(const std::shared_ptr<Chunk>& chunk) {
 // Потоковая загрузка вокруг игрока
 // ============================================================
 
-void VoxelWorld::update(const glm::vec3& playerPos) {
+void VoxelWorld::update(std::span<const glm::vec3> centers) {
+    if (centers.empty()) return;
     if (!cameraKnown_.load(std::memory_order_acquire)) {
-        cameraX_.store(playerPos.x, std::memory_order_relaxed);
-        cameraY_.store(playerPos.y, std::memory_order_relaxed);
-        cameraZ_.store(playerPos.z, std::memory_order_relaxed);
+        cameraX_.store(centers[0].x, std::memory_order_relaxed);
+        cameraY_.store(centers[0].y, std::memory_order_relaxed);
+        cameraZ_.store(centers[0].z, std::memory_order_relaxed);
     }
-    const i32 pcx = (i32)std::floor(playerPos.x / (f32)CHUNK_SIZE);
-    const i32 pcz = (i32)std::floor(playerPos.z / (f32)CHUNK_SIZE);
 
     rebuildStreamOrder();
 
@@ -402,23 +402,31 @@ void VoxelWorld::update(const glm::vec3& playerPos) {
     // заводил бы сперва угол квадрата, а чанк под ногами игрока —
     // последним. Обход идёт по возрастанию расстояния, поэтому мир
     // нарастает вокруг игрока, а не от угла.
+    //
+    // Точек несколько — обход по кольцам общий: сперва ближнее кольцо
+    // у всех, потом следующее, и никто не ждёт, пока вокруг другого
+    // достроится весь круг.
     u32 created = 0;
     for (const auto& off : streamOrder_) {
-        const ChunkCoord c{ pcx + off.dx, pcz + off.dz };
-        {
-            std::shared_lock lk(chunksMtx_);
-            if (chunks_.count(c)) continue;
-        }
         if (created >= MAX_NEW_CHUNKS_PER_UPDATE) break;   // остальные — в следующем кадре
-        getChunk(c.x, c.z);
-        ++created;
+        for (const glm::vec3& at : centers) {
+            const ChunkCoord c{ (i32)std::floor(at.x / (f32)CHUNK_SIZE) + off.dx,
+                                (i32)std::floor(at.z / (f32)CHUNK_SIZE) + off.dz };
+            {
+                std::shared_lock lk(chunksMtx_);
+                if (chunks_.count(c)) continue;
+            }
+            if (created >= MAX_NEW_CHUNKS_PER_UPDATE) break;
+            getChunk(c.x, c.z);
+            ++created;
+        }
     }
 
     // Фоновая подготовка источника: у VoxelRPG — плитки гидросети,
     // заказанные заранее, пока до их чанков ещё сотни блоков.
     static thread_local std::vector<std::function<void()>> tasks;
     tasks.clear();
-    source_->prefetch(playerPos, viewDistance_, tasks);
+    for (const glm::vec3& at : centers) source_->prefetch(at, viewDistance_, tasks);
     for (auto& fn : tasks) {
         auto* ctx = new TaskJob{ host_, std::move(fn) };
         host_->inFlight.fetch_add(1, std::memory_order_acq_rel);
@@ -468,25 +476,31 @@ void VoxelWorld::rebuildStreamOrder() {
               });
 }
 
-std::vector<ChunkCoord> VoxelWorld::collectUnloadCandidates(const glm::vec3& playerPos,
+/// Квадрат расстояния в чанках до ближайшей из точек.
+static i64 nearestChunkDist2(const ChunkCoord& coord, std::span<const glm::vec3> centers) {
+    i64 best = std::numeric_limits<i64>::max();
+    for (const glm::vec3& at : centers) {
+        const i64 dx = coord.x - (i32)std::floor(at.x / (f32)CHUNK_SIZE);
+        const i64 dz = coord.z - (i32)std::floor(at.z / (f32)CHUNK_SIZE);
+        best = std::min(best, dx * dx + dz * dz);
+    }
+    return best;
+}
+
+std::vector<ChunkCoord> VoxelWorld::collectUnloadCandidates(std::span<const glm::vec3> centers,
                                                              i32 radiusChunks) {
     std::vector<ChunkCoord> out;
-    const i32 pcx = (i32)std::floor(playerPos.x / (f32)CHUNK_SIZE);
-    const i32 pcz = (i32)std::floor(playerPos.z / (f32)CHUNK_SIZE);
     // Гистерезис, чтобы чанки не мигали на границе круга.
-    const i32 R = radiusChunks >= 0 ? radiusChunks : viewDistance_ + 2;
+    const i64 R = radiusChunks >= 0 ? radiusChunks : viewDistance_ + 2;
 
     std::shared_lock lk(chunksMtx_);
-    for (auto& [coord, chunk] : chunks_) {
-        const i32 dx = coord.x - pcx;
-        const i32 dz = coord.z - pcz;
-        if (dx*dx + dz*dz > R*R) out.push_back(coord);
-    }
+    for (auto& [coord, chunk] : chunks_)
+        if (nearestChunkDist2(coord, centers) > R * R) out.push_back(coord);
     return out;
 }
 
 std::vector<ChunkCoord> VoxelWorld::collectOverBudget(
-    const glm::vec3& playerPos) const
+    std::span<const glm::vec3> centers) const
 {
     std::vector<ChunkCoord> out;
     const usize cap = chunkCapacity();
@@ -498,14 +512,9 @@ std::vector<ChunkCoord> VoxelWorld::collectOverBudget(
     {
         std::shared_lock lk(chunksMtx_);
         if (chunks_.size() <= cap) return out;
-        const i32 pcx = (i32)std::floor(playerPos.x / (f32)CHUNK_SIZE);
-        const i32 pcz = (i32)std::floor(playerPos.z / (f32)CHUNK_SIZE);
         far.reserve(chunks_.size());
-        for (const auto& [coord, chunk] : chunks_) {
-            const i64 dx = coord.x - pcx;
-            const i64 dz = coord.z - pcz;
-            far.push_back({ coord, dx * dx + dz * dz });
-        }
+        for (const auto& [coord, chunk] : chunks_)
+            far.push_back({ coord, nearestChunkDist2(coord, centers) });
     }
 
     const usize excess = far.size() - cap;

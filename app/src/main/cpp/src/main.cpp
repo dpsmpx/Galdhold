@@ -116,6 +116,7 @@
 #include "ecs/components.h"
 #include "ecs/interpolation.h"
 #include "sim/command_queue.h"
+#include "sim/participants.h"
 
 // Музыкальный трек места вычисляется сложением: номер биома или
 // уклада прибавляется к номеру первого трека блока. Значит, порядок
@@ -212,6 +213,12 @@ struct Engine final : platform::App {
     /// Команды участников на такты (sim/command_queue.h). Пока
     /// участник один — хозяин мира с вводом этого устройства.
     sim::CommandQueue<player::PlayerCommand> commands_;
+    /// Участники глазами систем мира (sim/participants.h): чья
+    /// сущность и где. Пока — один хозяин мира, `player`; гости
+    /// появятся на этапе кооператива, а мир уже живёт вокруг всех из
+    /// списка.
+    std::vector<sim::ParticipantView>      participants_;
+    std::vector<glm::vec3>                 participantCenters_;
     /// Окно, в которое рисуем, — его даёт платформа.
     platform::Window&                      window_;
     input::TouchInput                      touch;
@@ -2495,43 +2502,56 @@ struct Engine final : platform::App {
             if (who == sim::HOST_PARTICIPANT) act(c, dt);
         });
 
-        // Мир
-        if (spawner && player) {
-            const glm::vec3 ppos = player->controller.state().position;
-            spawner->update(*world, registry, ppos, dayCycle, worldSeed, dt);
-            mobs::updateMobs(*world, registry, player->entity(), ppos, dt);
+        // ---- Мир вокруг участников (DECISIONS Р3) ----
+        //
+        // Системы мира не знают, кто из участников сидит за этим
+        // устройством: твари, жители, ловушки, станки и алтари живут
+        // вокруг каждого из списка, подбирает ближайший. Сообщения на
+        // экран — только своему игроку.
+        refreshParticipants();
+        const ecs::Entity self = player->entity();
+
+        if (spawner) {
+            spawner->update(*world, registry, participants_, dayCycle, worldSeed, dt);
+            mobs::updateMobs(*world, registry, participants_, dt);
         }
-        if (npcSpawner && player) {
-            const glm::vec3 ppos = player->controller.state().position;
-            npcSpawner->update(*world, registry, ppos, worldSeed, dt);
-            npc::updateNpcs(*world, registry, player->entity(), ppos, dt);
+        if (npcSpawner) {
+            npcSpawner->update(*world, registry, participants_, worldSeed, dt);
+            npc::updateNpcs(*world, registry, participants_, dt);
         }
         // Ловушки: сперва заводим и перезаряжаем, потом смотрим,
         // не наступил ли кто. В обратном порядке только что
         // заведённая ловушка срабатывала бы в тот же кадр, ещё до
         // того, как игрок её увидит.
-        if (trapSpawner && player) {
-            const glm::vec3 ppos = player->controller.state().position;
-            trapSpawner->update(*world, registry, ppos, worldSeed, dt);
-            const f32 hurt = hazards::tickTraps(registry, player->entity(),
-                                                ppos, dt);
-            if (hurt > 0.f && ui)
-                ui->notify(cfg::T(cfg::StrKey::Notif_Trap),
-                           ui::theme::NotifyPriority::High);
+        if (trapSpawner) {
+            trapSpawner->update(*world, registry, participants_, worldSeed, dt);
+            for (const sim::ParticipantView& p : participants_) {
+                const f32 hurt = hazards::tickTraps(registry, p.entity, p.position, dt);
+                if (hurt > 0.f && ui && p.entity == self)
+                    ui->notify(cfg::T(cfg::StrKey::Notif_Trap),
+                               ui::theme::NotifyPriority::High);
 
-            // Тайник: докопавшемуся высыпается всё разом.
-            if (treasures.update(*world, registry, ppos, worldSeed) > 0 && ui)
-                ui->notify(cfg::T(cfg::StrKey::Notif_Treasure),
-                           ui::theme::NotifyPriority::High);
+                // Тайник: докопавшемуся высыпается всё разом.
+                if (treasures.update(*world, registry, p.position, worldSeed) > 0 &&
+                    ui && p.entity == self)
+                    ui->notify(cfg::T(cfg::StrKey::Notif_Treasure),
+                               ui::theme::NotifyPriority::High);
+            }
         }
-        if (stationSpawner && player) {
-            const glm::vec3 ppos = player->controller.state().position;
-            stationSpawner->update(registry, *world, ppos, worldSeed, dt);
-        }
-        if (altarSpawner && player) {
-            const glm::vec3 ppos = player->controller.state().position;
-            altarSpawner->update(registry, *world, ppos, worldSeed, dt);
-        }
+        if (stationSpawner)
+            stationSpawner->update(registry, *world, participants_, worldSeed, dt);
+        if (altarSpawner)
+            altarSpawner->update(registry, *world, participants_, worldSeed, dt);
+
+        // Лежащее падает, истлевает и подбирается и тогда, когда у
+        // своего игрока открыт экран: мир не стоит ради одного
+        // участника. Подобранное показывается тому, кто подобрал.
+        pickedUp_.clear();
+        items::updatePickups(*world, registry, participants_, dt, &pickedUp_);
+        if (ui)
+            for (const auto& pk : pickedUp_)
+                if (pk.by == self) ui->notePickup(pk.itemId, pk.count);
+        items::updateTrampolines(registry, dt);
 
         combat::updateProjectiles(*world, registry, dt);
         combat::updateHitFx(registry, dt);
@@ -2540,24 +2560,30 @@ struct Engine final : platform::App {
         // пылать ещё кадр. Дождь гасит открытое пламя, снег — нет.
         world::fires().update(*world, registry,
                               weather.precip() * (1.f - weather.snowMix()), dt);
-        // Отметки «откуда ударили» гаснут сами: у них своё время
-        // жизни, не привязанное ни к бою, ни к здоровью.
-        if (auto* hm = registry.get<combat::HurtMarks>(player->entity()))
-            combat::tickHurtMarks(*hm, dt);
-
         progression::tickProgression(registry, dt);
-        quests::tickQuestTime(registry, (u32)player->entity(), dt);
-        // Цели «принеси N таких-то» считаются по сумке, а не по
-        // событиям подбора: потратил принесённое — цель снова не
-        // выполнена.
-        quests::syncCarriedProgress(registry, (u32)player->entity());
+
+        // Своё у каждого участника: отметки «откуда ударили», сроки
+        // заданий и цели «принеси N таких-то».
+        for (const sim::ParticipantView& p : participants_) {
+            // Отметки гаснут сами: у них своё время жизни, не
+            // привязанное ни к бою, ни к здоровью.
+            if (auto* hm = registry.get<combat::HurtMarks>(p.entity))
+                combat::tickHurtMarks(*hm, dt);
+            quests::tickQuestTime(registry, (u32)p.entity, dt);
+            // Цели «принеси N таких-то» считаются по сумке, а не по
+            // событиям подбора: потратил принесённое — цель снова не
+            // выполнена.
+            quests::syncCarriedProgress(registry, (u32)p.entity);
+        }
 
         locCheckTimer_ += dt;
         if (locCheckTimer_ >= 0.5f) {
             locCheckTimer_ = 0.f;
-            auto p = player->controller.state().position;
-            const glm::ivec3 ip{ (i32)p.x, (i32)p.y, (i32)p.z };
-            quests::notifyLocationReached(registry, (u32)player->entity(), ip);
+            for (const sim::ParticipantView& p : participants_) {
+                const glm::ivec3 ip{ (i32)p.position.x, (i32)p.position.y,
+                                     (i32)p.position.z };
+                quests::notifyLocationReached(registry, (u32)p.entity, ip);
+            }
 
             // Первая цель. Выдаётся здесь, а не при рождении: цель
             // ищется В МИРЕ, а мир вокруг игрока к первому кадру ещё
@@ -2565,6 +2591,8 @@ struct Engine final : platform::App {
             // что и «дошёл ли» — чаще незачем, а сама выдача
             // случается ровно однажды: журнал перестаёт быть пустым.
             if (!firstStepsDone_) {
+                const glm::vec3 p = player->controller.state().position;
+                const glm::ivec3 ip{ (i32)p.x, (i32)p.y, (i32)p.z };
                 firstStepsDone_ =
                     quests::offerFirstSteps(registry, *world,
                                             player->entity(), ip).valid();
@@ -2576,6 +2604,16 @@ struct Engine final : platform::App {
         // тактов нажатий не теряет — они ждут следующего.
         evJump_ = evBreak_ = evPlace_ = evAttack_ = evFinish_ =
             evInteract_ = evUseItem_ = evDash_ = evBlock_ = false;
+    }
+
+    /// Список участников — по их нынешним положениям.
+    void refreshParticipants() {
+        participants_.clear();
+        participantCenters_.clear();
+        if (!player) return;
+        participants_.push_back({ player->entity(), player->controller.state().position });
+        for (const sim::ParticipantView& p : participants_)
+            participantCenters_.push_back(p.position);
     }
 
     /// Команда хозяина мира на этот такт — из ввода этого устройства:
@@ -2834,14 +2872,6 @@ struct Engine final : platform::App {
                        ui::theme::NotifyPriority::Normal);
         player->brokenItem = player->wornItem = items::ITEM_NONE;
 
-        // Phase 15: обновление пикапов с raycast-коллизией.
-        pickedUp_.clear();
-        items::updatePickups(*world, registry, player->entity(),
-                             player->controller.state().position, dt,
-                             &pickedUp_);
-        if (ui)
-            for (const auto& pk : pickedUp_) ui->notePickup(pk.itemId, pk.count);
-        items::updateTrampolines(registry, dt);
     }
 
     /// Представление игрового кадра: всё, что только показывает.
@@ -2937,10 +2967,6 @@ struct Engine final : platform::App {
                 footstepTimer = 0.f;
             }
 
-            // Подгрузка мира вокруг игрока — не симуляция: она только
-            // заказывает чанки, и чем чаще, тем раньше они придут.
-            world->update(player->controller.state().position);
-
             if (ui) {
                 // Кого игрок сейчас бьёт — в интерфейс обычной
                 // структурой, как и всё остальное: сам он реестр не
@@ -2972,44 +2998,50 @@ struct Engine final : platform::App {
                     }
                 }
             }
+        }
 
-            unloadTimer += dt;
-            if (unloadTimer >= 2.0f) {
-                unloadTimer = 0.f;
-                const glm::vec3 pp = player->controller.state().position;
-                auto toUnload = world->collectUnloadCandidates(pp);
+        // Подгрузка и выгрузка мира — вокруг всех участников и при
+        // открытом экране тоже: мир не стоит ради одного участника.
+        // Это не симуляция — подгрузка только заказывает чанки, и
+        // чем чаще, тем раньше они придут.
+        refreshParticipants();
+        world->update(participantCenters_);
 
-                // Сверх круга — ещё и потолок памяти. Круг считает
-                // чанки, потолок считает мегабайты, и второе система
-                // спрашивает строже: при дальности 12 круг держит под
-                // 450 чанков, это 115 МБ одних вокселей, а на планшете
-                // дальность больше и предела не было вовсе.
-                //
-                // Тем же путём, что и обычная выгрузка: меши этих
-                // чанков лежат в видеопамяти, и забыть их обязан ещё
-                // и рендер.
-                auto overBudget = world->collectOverBudget(pp);
-                if (!overBudget.empty()) {
-                    LOGI("память мира: %zu МБ при потолке %zu МБ — "
-                         "выгружаем %zu дальних чанков",
-                         world->residentBytes() >> 20,
-                         world->memoryBudget()  >> 20,
-                         overBudget.size());
-                    toUnload.insert(toUnload.end(),
-                                    overBudget.begin(), overBudget.end());
-                    std::sort(toUnload.begin(), toUnload.end(),
-                              [](const world::ChunkCoord& a,
-                                 const world::ChunkCoord& b) {
-                                  return a.x != b.x ? a.x < b.x : a.z < b.z;
-                              });
-                    toUnload.erase(std::unique(toUnload.begin(), toUnload.end()),
-                                   toUnload.end());
-                }
+        unloadTimer += dt;
+        if (unloadTimer >= 2.0f) {
+            unloadTimer = 0.f;
+            auto toUnload = world->collectUnloadCandidates(participantCenters_);
 
-                if (!toUnload.empty()) {
-                    for (const auto& c : toUnload) render->forgetChunk(c);
-                    world->removeChunks(toUnload);
-                }
+            // Сверх круга — ещё и потолок памяти. Круг считает
+            // чанки, потолок считает мегабайты, и второе система
+            // спрашивает строже: при дальности 12 круг держит под
+            // 450 чанков, это 115 МБ одних вокселей, а на планшете
+            // дальность больше и предела не было вовсе.
+            //
+            // Тем же путём, что и обычная выгрузка: меши этих
+            // чанков лежат в видеопамяти, и забыть их обязан ещё
+            // и рендер.
+            auto overBudget = world->collectOverBudget(participantCenters_);
+            if (!overBudget.empty()) {
+                LOGI("память мира: %zu МБ при потолке %zu МБ — "
+                     "выгружаем %zu дальних чанков",
+                     world->residentBytes() >> 20,
+                     world->memoryBudget()  >> 20,
+                     overBudget.size());
+                toUnload.insert(toUnload.end(),
+                                overBudget.begin(), overBudget.end());
+                std::sort(toUnload.begin(), toUnload.end(),
+                          [](const world::ChunkCoord& a,
+                             const world::ChunkCoord& b) {
+                              return a.x != b.x ? a.x < b.x : a.z < b.z;
+                          });
+                toUnload.erase(std::unique(toUnload.begin(), toUnload.end()),
+                               toUnload.end());
+            }
+
+            if (!toUnload.empty()) {
+                for (const auto& c : toUnload) render->forgetChunk(c);
+                world->removeChunks(toUnload);
             }
         }
 

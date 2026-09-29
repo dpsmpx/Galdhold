@@ -6,6 +6,7 @@
 #include "../core/types.h"
 #include "../ecs/registry.h"
 #include "chunk_manager.h"
+#include "../sim/participants.h"
 #include <vector>
 #include <glm/glm.hpp>
 
@@ -43,8 +44,10 @@ void trapPointsNear(const glm::vec3& around, u64 worldSeed,
 /// Заводит и убирает ловушки вокруг игрока.
 class TrapSpawner {
 public:
+    /// who — участники: ловушки заводятся вокруг каждого и уходят,
+    /// когда далеко от всех.
     void update(world::ChunkManager& world, ecs::Registry& reg,
-                const glm::vec3& playerPos, u64 worldSeed, f32 dt);
+                sim::Participants who, u64 worldSeed, f32 dt);
 
     u32 activeTrapCount() const { return activeCount_; }
 

@@ -7,6 +7,7 @@
 #include "../ecs/registry.h"
 #include "../world/chunk_manager.h"
 #include "npc_def.h"
+#include "../sim/participants.h"
 
 namespace npc {
 
@@ -18,10 +19,12 @@ namespace npc {
 ///     останавливаются при диалоге.
 ///   - Villager: Idle / Wander, убегают от врагов.
 ///   - Все NPC: при получении урона переходят в Flee/Combat.
+///
+/// `who` — участники: стража видит врагом любого из них, кто в ссоре
+/// с её фракцией, а житель бежит от ближайшего.
 void updateNpcs(world::ChunkManager& world,
                 ecs::Registry& reg,
-                ecs::Entity playerEntity,
-                const glm::vec3& playerPos,
+                sim::Participants who,
                 f32 dt);
 
 /// Найти ближайшего NPC, доступного для взаимодействия.

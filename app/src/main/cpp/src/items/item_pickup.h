@@ -8,6 +8,7 @@
 #include "../world/chunk_manager.h"
 #include "item_stack.h"
 #include "inventory.h"
+#include "../sim/participants.h"
 #include <glm/glm.hpp>
 #include <vector>
 
@@ -57,6 +58,8 @@ constexpr f32 MAGNET_RADIUS = 2.6f;
 struct PickedUp {
     u16 itemId = 0;
     u32 count  = 0;
+    /// Кто подобрал: строку на экране показывают только своему.
+    ecs::Entity by{};
 };
 
 ecs::Entity spawnPickup(ecs::Registry& reg,
@@ -65,11 +68,13 @@ ecs::Entity spawnPickup(ecs::Registry& reg,
                         const glm::vec3& initialVelocity = glm::vec3(0));
 
 /// Phase 15: обновление с raycast-коллизией против вокселей.
+///
+/// Предмет падает и истлевает один раз, а подбирает его ближайший из
+/// участников `who`, у кого есть тело, сумка и место в ней.
 /// `picked` — куда дописать подобранное (может быть nullptr).
 void updatePickups(world::ChunkManager& world,
                    ecs::Registry& reg,
-                   ecs::Entity playerEntity,
-                   const glm::vec3& playerPos,
+                   sim::Participants who,
                    f32 dt,
                    std::vector<PickedUp>* picked = nullptr);
 

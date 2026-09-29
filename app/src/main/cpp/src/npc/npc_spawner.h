@@ -6,6 +6,7 @@
 #include "../core/types.h"
 #include "../ecs/registry.h"
 #include "../world/chunk_manager.h"
+#include "../sim/participants.h"
 #include <vector>
 
 namespace npc {
@@ -68,9 +69,11 @@ ecs::Entity spawnNpc(world::ChunkManager& world,
 /// приближения/удаления игрока.
 class NpcSpawner {
 public:
+    /// who — участники: деревни заселяются вокруг каждого, жители
+    /// уходят из памяти, когда далеко от всех.
     void update(world::ChunkManager& world,
                 ecs::Registry& reg,
-                const glm::vec3& playerPos,
+                sim::Participants who,
                 u64 worldSeed,
                 f32 dt = 1.f / 60.f);
 

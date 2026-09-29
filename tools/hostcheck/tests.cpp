@@ -99,6 +99,7 @@
 #include "ecs/interpolation.h"
 #include "ecs/stable_id.h"
 #include "sim/command_queue.h"
+#include "sim/participants.h"
 #include "player/player_command.h"
 #include "content/stable_kinds.h"
 #include "config/settings.h"
@@ -8592,7 +8593,7 @@ void testDeathCostsGold() {
         // Прогоняем больше времени, чем живёт обычный предмет.
         const glm::vec3 far{ 1000.f, 80.f, 1000.f };
         for (int i = 0; i < 400; ++i)
-            items::updatePickups(wd, reg, pl.entity(), far, 1.f);
+            items::updatePickups(wd, reg, sim::one({ pl.entity(), far }), 1.f);
 
         check(pickupsWaiting() == 1,
               "и через четыреста секунд он всё ещё ждёт");
@@ -8668,8 +8669,8 @@ void testDeathPenalty() {
         const f32 dt = 1.f / 60.f;
         auto frame = [&]() {
             pl.update(wd, player::PlayerInput{}, dt, 0.f, 0.f);
-            items::updatePickups(wd, reg, pl.entity(),
-                                 pl.controller.state().position, dt);
+            items::updatePickups(wd, reg, sim::one({ pl.entity(),
+                                 pl.controller.state().position }), dt);
         };
 
         hp->current = 0.f;
@@ -8877,7 +8878,7 @@ void testCoinsGoToTheWallet() {
     if (auto* p = reg.get<items::ItemPickup>(e)) p->pickDelay = 0.f;
 
     for (int i = 0; i < 60; ++i)
-        items::updatePickups(wd, reg, pl.entity(), tf->position, 1.f / 60.f);
+        items::updatePickups(wd, reg, sim::one({ pl.entity(), tf->position }), 1.f / 60.f);
 
     char m[200];
     std::snprintf(m, sizeof(m), "кошелёк %llu -> %llu, в сумке монет %u",
@@ -8959,7 +8960,7 @@ void testLostGoldSurvivesSave() {
     world::ChunkManager wd(0x5A7Eull, 1);
     const glm::vec3 far{ 900.f, 80.f, 900.f };
     for (int i = 0; i < 400; ++i)
-        items::updatePickups(wd, reg2, ecs::Entity{}, far, 1.f);
+        items::updatePickups(wd, reg2, sim::one({ ecs::Entity{}, far }), 1.f);
 
     u32 left = 0;
     {
@@ -12630,8 +12631,8 @@ void testGuardsDefendTheVillage() {
         auto tick = [&](ecs::Registry& reg, f32 seconds) {
             const f32 dt = 1.f / 60.f;
             for (f32 t = 0.f; t < seconds; t += dt) {
-                npc::updateNpcs(world, reg, ecs::Entity{}, nowhere, dt);
-                mobs::updateMobs(world, reg, ecs::Entity{}, nowhere, dt);
+                npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
+                mobs::updateMobs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
                 combat::tickStatuses(reg, dt);
             }
         };
@@ -12734,8 +12735,8 @@ void testGuardsDefendTheVillage() {
             {
                 const f32 dt = 1.f / 60.f;
                 for (f32 t = 0.f; t < 2.0f; t += dt) {
-                    npc::updateNpcs(world, reg, ecs::Entity{}, nowhere, dt);
-                    mobs::updateMobs(world, reg, ecs::Entity{}, nowhere, dt);
+                    npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
+                    mobs::updateMobs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
                     combat::tickStatuses(reg, dt);
                     if (reg.get<npc::NpcAI>(guard)->guardTarget == (u32)b) took = true;
                 }
@@ -12865,7 +12866,7 @@ void testGuardsDefendTheVillage() {
             {
                 const f32 dt = 1.f / 60.f;
                 for (f32 t = 0.f; t < 0.4f; t += dt)
-                    mobs::updateMobs(world, reg, ecs::Entity{}, nowhere, dt);
+                    mobs::updateMobs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
             }
             {
                 auto* w = reg.get<ecs::Transform>(wolf);
@@ -12883,7 +12884,7 @@ void testGuardsDefendTheVillage() {
             {
                 const f32 dt = 1.f / 60.f;
                 for (f32 t = 0.f; t < 60.f; t += dt) {
-                    mobs::updateMobs(world, reg, ecs::Entity{}, nowhere, dt);
+                    mobs::updateMobs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
                     if (auto* w = reg.get<ecs::Transform>(wolf)) {
                         bestZ = std::max(bestZ, w->position.z);
                         nearest = std::min(nearest, glm::length(glm::vec2{
@@ -12918,8 +12919,8 @@ void testGuardsDefendTheVillage() {
             {
                 const f32 dt = 1.f / 60.f;
                 for (f32 t = 0.f; t < 4.f && !planned; t += dt) {
-                    npc::updateNpcs(world, reg, ecs::Entity{}, nowhere, dt);
-                    mobs::updateMobs(world, reg, ecs::Entity{}, nowhere, dt);
+                    npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
+                    mobs::updateMobs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
                     auto* ai = reg.get<npc::NpcAI>(guard);
                     if (ai && ai->path.size() > 2) planned = true;
                 }
@@ -17187,7 +17188,7 @@ void testCourierWalksTheRoad() {
     // Посыльные проверяются раз в четыре секунды — это 240 кадров.
     ecs::Entity courier{};
     for (int i = 0; i < 60 * 9 && !courier.valid(); ++i) {
-        spawner.update(world, reg, playerPos, SEED);
+        spawner.update(world, reg, sim::one({ ecs::Entity{}, playerPos }), SEED);
         courier = findCourier();
     }
     check(courier.valid(), "посыльный вышел на дорогу");
@@ -17214,7 +17215,7 @@ void testCourierWalksTheRoad() {
     const f32 before = glm::distance(glm::vec2(tf->position.x, tf->position.z),
                                      glm::vec2(target.x, target.z));
     for (int i = 0; i < 60 * 3; ++i)
-        npc::updateNpcs(world, reg, ecs::Entity{}, playerPos, 1.f / 60.f);
+        npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, playerPos }), 1.f / 60.f);
     const f32 after = glm::distance(glm::vec2(tf->position.x, tf->position.z),
                                     glm::vec2(target.x, target.z));
     {
@@ -17232,7 +17233,7 @@ void testCourierWalksTheRoad() {
     const glm::vec3 home = ai->homePos;
     tf->position = glm::vec3(target.x, tf->position.y, target.z);
     for (int i = 0; i < 12; ++i)
-        npc::updateNpcs(world, reg, ecs::Entity{}, playerPos, 1.f / 60.f);
+        npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, playerPos }), 1.f / 60.f);
     check(glm::distance(glm::vec2(ai->travelTarget.x, ai->travelTarget.z),
                         glm::vec2(home.x, home.z)) < 0.01f,
           "дойдя, он повернул к тому концу, откуда вышел");
@@ -17242,7 +17243,7 @@ void testCourierWalksTheRoad() {
 
     // ---- Их не становится толпа ----
     for (int i = 0; i < 60 * 30; ++i)
-        spawner.update(world, reg, playerPos, SEED);
+        spawner.update(world, reg, sim::one({ ecs::Entity{}, playerPos }), SEED);
     int couriers = 0;
     {
         auto& pool = reg.pool<npc::NpcTag>();
@@ -18694,7 +18695,7 @@ void testFallsTrapsAndAmbushes() {
                     if (!ok) continue;
                     const u32 before = (u32)areg.pool<mobs::MobTag>().size();
                     for (int i = 0; i < 60; ++i)
-                        sp.update(w2, areg, p, day, SEED, 1.f / 60.f);
+                        sp.update(w2, areg, sim::one({ ecs::Entity{}, p }), day, SEED, 1.f / 60.f);
                     const u32 after = (u32)areg.pool<mobs::MobTag>().size();
                     if (sp.sprungAmbushCount() > 0) {
                         sprung = (int)(after - before);
@@ -18713,7 +18714,7 @@ void testFallsTrapsAndAmbushes() {
                     (f32)a.center.y,
                     (f32)(a.center.z + b.center.z) * 0.5f };
                 for (int i = 0; i < 300; ++i)
-                    sp.update(w2, areg, mid, day, SEED, 1.f / 60.f);
+                    sp.update(w2, areg, sim::one({ ecs::Entity{}, mid }), day, SEED, 1.f / 60.f);
                 check(sp.sprungAmbushCount() == was,
                       "и второй раз в том же месте не повторяется");
             }
@@ -18962,7 +18963,7 @@ void testSwampsAndWitches() {
         hp->current = def.maxHealth * 0.9f;
         const f32 scratched = hp->current;
         for (int i = 0; i < 60 * 20; ++i)
-            mobs::updateMobs(world, reg, ecs::Entity{}, { 200.f, 64.f, 200.f },
+            mobs::updateMobs(world, reg, sim::one({ ecs::Entity{}, { 200.f, 64.f, 200.f } }),
                              1.f / 60.f);
         {
             char m[140];
@@ -18978,7 +18979,7 @@ void testSwampsAndWitches() {
         hp->current = def.maxHealth * 0.3f;
         const f32 hurt = hp->current;
         for (int i = 0; i < 60 * 20; ++i)
-            mobs::updateMobs(world, reg, ecs::Entity{}, { 200.f, 64.f, 200.f },
+            mobs::updateMobs(world, reg, sim::one({ ecs::Entity{}, { 200.f, 64.f, 200.f } }),
                              1.f / 60.f);
         {
             char m[140];
@@ -19007,7 +19008,7 @@ void testSwampsAndWitches() {
         auto* ghp = reg.get<ecs::Health>(g);
         const f32 gWas = ghp ? ghp->current : 0.f;
         for (int i = 0; i < 60 * 20; ++i)
-            mobs::updateMobs(world, reg, ecs::Entity{}, { 200.f, 64.f, 200.f },
+            mobs::updateMobs(world, reg, sim::one({ ecs::Entity{}, { 200.f, 64.f, 200.f } }),
                              1.f / 60.f);
         if (ghp) check(ghp->current <= gWas + 0.01f,
                        "а гоблин так не умеет");
@@ -21602,22 +21603,22 @@ void testBossStaysAndStaysDead() {
         mobs::Spawner sp;
         world::DayCycle day;
         day.reset(0.5f, 0);
-        for (i32 i = 0; i < 12; ++i) sp.update(mgr, reg, near, day, SEED, 0.5f);
+        for (i32 i = 0; i < 12; ++i) sp.update(mgr, reg, sim::one({ ecs::Entity{}, near }), day, SEED, 0.5f);
         check(bossesIn(reg).size() == 1, "босс в замке поставлен");
 
         // ---- Уход ----
         const glm::vec3 away = near + glm::vec3(200.f, 0.f, 0.f);
-        for (i32 i = 0; i < 20; ++i) sp.update(mgr, reg, away, day, SEED, 0.5f);
+        for (i32 i = 0; i < 20; ++i) sp.update(mgr, reg, sim::one({ ecs::Entity{}, away }), day, SEED, 0.5f);
         check(bossesIn(reg).size() == 1, "игрок ушёл на двести блоков — босс на месте");
 
         // ---- Смерть ----
         const auto bosses = bossesIn(reg);
         if (!bosses.empty())
             if (auto* ag = reg.get<ecs::AIAgent>(bosses[0])) ag->state = ecs::AIAgent::Dead;
-        sp.update(mgr, reg, near, day, SEED, 0.016f);
+        sp.update(mgr, reg, sim::one({ ecs::Entity{}, near }), day, SEED, 0.016f);
         check(sp.bossDefeated(key), "смерть босса замечена");
         for (ecs::Entity e : bossesIn(reg)) reg.destroy(e);
-        for (i32 i = 0; i < 12; ++i) sp.update(mgr, reg, near, day, SEED, 0.5f);
+        for (i32 i = 0; i < 12; ++i) sp.update(mgr, reg, sim::one({ ecs::Entity{}, near }), day, SEED, 0.5f);
         check(bossesIn(reg).empty(), "убитый босс не появляется снова");
 
         // ---- Сохранение и возвращение в игру ----
@@ -21631,7 +21632,7 @@ void testBossStaysAndStaysDead() {
         check(save::deserializeBosses(rd, &sp2), "список побеждённых прочитан");
         check(sp2.bossDefeated(key), "и в нём этот замок");
         ecs::Registry reg2;
-        for (i32 i = 0; i < 12; ++i) sp2.update(mgr, reg2, near, day, SEED, 0.5f);
+        for (i32 i = 0; i < 12; ++i) sp2.update(mgr, reg2, sim::one({ ecs::Entity{}, near }), day, SEED, 0.5f);
         check(bossesIn(reg2).empty(), "после загрузки убитый босс не воскресает");
 
         // Без спавнера пишется пустой список, и файл читается.
@@ -21777,8 +21778,8 @@ void testSpawnsStandOnGround() {
         for (i32 round = 0; round < 2; ++round) {
             day.reset(round == 0 ? 0.02f : 0.40f, 0);
             for (i32 i = 0; i < 240; ++i) {
-                sp.update(mgr, reg, at, day, seed, 0.5f);
-                if (withNpc) ns.update(mgr, reg, at, seed, 0.5f);
+                sp.update(mgr, reg, sim::one({ ecs::Entity{}, at }), day, seed, 0.5f);
+                if (withNpc) ns.update(mgr, reg, sim::one({ ecs::Entity{}, at }), seed, 0.5f);
             }
         }
         auto judge = [&](const glm::vec3& p, f32 h, bool isMob) {
@@ -21956,7 +21957,7 @@ void testBossesAndDaylightMonsters() {
                 day.reset(0.5f, 0);        // ровно полдень
 
                 for (i32 i = 0; i < 400; ++i)
-                    sp.update(mgr, reg, at, day, SEED, 0.5f);
+                    sp.update(mgr, reg, sim::one({ ecs::Entity{}, at }), day, SEED, 0.5f);
 
                 i32 hostile = 0, peaceful = 0;
                 std::map<u16, i32> seen;
@@ -22060,7 +22061,7 @@ void testBossesAndDaylightMonsters() {
             day.reset(0.5f, 0);          // полдень: босса это не касается
 
             for (i32 i = 0; i < 12; ++i)
-                sp.update(mgr, reg, near, day, SEED, 0.5f);
+                sp.update(mgr, reg, sim::one({ ecs::Entity{}, near }), day, SEED, 0.5f);
 
             // Ищем боссов рядом с залом.
             i32 bosses = 0, inside = 0;
@@ -22123,7 +22124,7 @@ void testBossesAndDaylightMonsters() {
                 day.reset(0.02f, 0);     // ночь: обычным тварям нужен мрак
 
                 for (i32 i = 0; i < 200; ++i)
-                    sp.update(mgr, reg, at, day, SEED, 0.5f);
+                    sp.update(mgr, reg, sim::one({ ecs::Entity{}, at }), day, SEED, 0.5f);
 
                 // Сколько тварей оказалось ВЫШЕ земли, но внутри
                 // ствола, — то есть на этажах дерева.
@@ -22957,7 +22958,7 @@ void testLairHoldsOneBeast() {
     ecs::Registry reg;
     mobs::Spawner spawner;
     for (int i = 0; i < 300; ++i)
-        spawner.update(world, reg, playerPos, day, SEED, 0.6f);
+        spawner.update(world, reg, sim::one({ ecs::Entity{}, playerPos }), day, SEED, 0.6f);
 
     int inside = 0, wrongInside = 0, total = 0;
     {
@@ -24822,8 +24823,8 @@ void testReputationCanBeLost() {
             gai->wanderTarget = guardPos + glm::vec3(20.f, 0.f, 0.f);
             gai->stateTime = 0.f;
 
-            npc::updateNpcs(world, reg, player,
-                            pl.controller.state().position, 1.f / 60.f);
+            npc::updateNpcs(world, reg, sim::one({ player,
+                            pl.controller.state().position }), 1.f / 60.f);
 
             check(gai->state == npc::NpcAI::Combat,
                   "стража переходит в бой с ненавистным");
@@ -25049,7 +25050,7 @@ void testDeadNpcStaysDead() {
     npc::NpcSpawner spawner;
 
     auto pump = [&](const glm::vec3& pos, int frames) {
-        for (int i = 0; i < frames; ++i) spawner.update(mgr, reg, pos, SEED);
+        for (int i = 0; i < frames; ++i) spawner.update(mgr, reg, sim::one({ ecs::Entity{}, pos }), SEED);
     };
     auto liveKeys = [&](ecs::Registry& r) {
         std::set<u64> out;
@@ -25112,7 +25113,7 @@ void testDeadNpcStaysDead() {
     // остальным, что заводится при вселении.
     bool victimEverSeen = false;
     for (int i = 0; i < 120; ++i) {
-        spawner.update(mgr, reg, home, SEED);
+        spawner.update(mgr, reg, sim::one({ ecs::Entity{}, home }), SEED);
         if (liveKeys(reg).count(victim)) victimEverSeen = true;
     }
     check(!victimEverSeen, "убитый не вселился ни на один кадр");
@@ -25146,12 +25147,12 @@ void testDeadNpcStaysDead() {
     {
         ecs::Registry reg2;
         npc::NpcSpawner sp2;
-        for (int i = 0; i < 60; ++i) sp2.update(mgr, reg2, home, SEED);
+        for (int i = 0; i < 60; ++i) sp2.update(mgr, reg2, sim::one({ ecs::Entity{}, home }), SEED);
         const std::set<u64> live = liveKeys(reg2);
         check(live.count(victim) == 1, "до загрузки житель на месте");
 
         sp2.setDeadKeys({ victim });
-        sp2.update(mgr, reg2, home, SEED);
+        sp2.update(mgr, reg2, sim::one({ ecs::Entity{}, home }), SEED);
         const std::set<u64> after = liveKeys(reg2);
         check(after.count(victim) == 0, "после загрузки его убрали");
         check(after.size() == live.size() - 1,
@@ -25796,7 +25797,7 @@ void testVillageHousesAreBuildings() {
         const glm::vec3 at{ (f32)site.center.x, 64.f, (f32)site.center.z };
         // Спавнер копит свой таймер по 1/60 за вызов и просыпается
         // раз в 0.75 с. Один вызов не делает ничего.
-        for (int i = 0; i < 60; ++i) sp.update(mgr, reg, at, SEED);
+        for (int i = 0; i < 60; ++i) sp.update(mgr, reg, sim::one({ ecs::Entity{}, at }), SEED);
 
         auto& pool = reg.pool<npc::NpcTag>();
         int far = 0, total = 0;
@@ -28722,7 +28723,7 @@ void testAttacksAnnounceThemselves() {
             const f32 dt = 1.f / 60.f;
             for (int i = 0; i < 60 * 6 && hitAfter < 0.f; ++i) {
                 auto* dtf = reg.get<ecs::Transform>(dummy);
-                mobs::updateMobs(world, reg, dummy, dtf->position, dt);
+                mobs::updateMobs(world, reg, sim::one({ dummy, dtf->position }), dt);
                 combat::tickStatuses(reg, dt);
                 if (dh->current < 1000.f) hitAfter = (f32)i * dt;
             }
@@ -28749,7 +28750,7 @@ void testAttacksAnnounceThemselves() {
             f32 warnedAt = -1.f, hurtAt = -1.f;
             for (int i = 0; i < 60 * 6 && hurtAt < 0.f; ++i) {
                 auto* dtf = reg.get<ecs::Transform>(dummy);
-                mobs::updateMobs(world, reg, dummy, dtf->position, dt);
+                mobs::updateMobs(world, reg, sim::one({ dummy, dtf->position }), dt);
                 combat::tickStatuses(reg, dt);
                 if (warnedAt < 0.f && wai->swing.winding()) warnedAt = (f32)i * dt;
                 if (dh->current < 1000.f) hurtAt = (f32)i * dt;
@@ -28787,7 +28788,7 @@ void testAttacksAnnounceThemselves() {
                     dtf->position = dummyAt + glm::vec3(0.f, 0.f, 14.f);
                     dodgedOnce = true;
                 }
-                mobs::updateMobs(world, reg, dummy, dtf->position, dt);
+                mobs::updateMobs(world, reg, sim::one({ dummy, dtf->position }), dt);
                 combat::tickStatuses(reg, dt);
                 if (dodgedOnce) break;
             }
@@ -28796,7 +28797,7 @@ void testAttacksAnnounceThemselves() {
             // Досчитываем замах до конца, оставаясь далеко.
             f32 tookDamage = 0.f;
             for (int i = 0; i < 60; ++i) {
-                mobs::updateMobs(world, reg, dummy, dtf->position, dt);
+                mobs::updateMobs(world, reg, sim::one({ dummy, dtf->position }), dt);
                 combat::tickStatuses(reg, dt);
                 tookDamage = 1000.f - dh->current;
                 if (!wai->swing.busy()) break;
@@ -28827,7 +28828,7 @@ void testAttacksAnnounceThemselves() {
 
             bool stunnedIt = false;
             for (int i = 0; i < 60 * 8 && !stunnedIt; ++i) {
-                mobs::updateMobs(world, reg, dummy, dtf->position, dt);
+                mobs::updateMobs(world, reg, sim::one({ dummy, dtf->position }), dt);
                 combat::tickStatuses(reg, dt);
                 if (wai->swing.winding() && wse) {
                     wse->stunTime = 0.8f;
@@ -28837,7 +28838,7 @@ void testAttacksAnnounceThemselves() {
             check(stunnedIt, "волка удалось оглушить в замахе");
             const f32 before = dh->current;
             for (int i = 0; i < 40; ++i) {
-                mobs::updateMobs(world, reg, dummy, dtf->position, dt);
+                mobs::updateMobs(world, reg, sim::one({ dummy, dtf->position }), dt);
                 combat::tickStatuses(reg, dt);
             }
             check(dh->current >= before,
@@ -28865,8 +28866,8 @@ void testAttacksAnnounceThemselves() {
             bool sawWindup = false;
             f32  hurtAt = -1.f, warnedAt = -1.f;
             for (int i = 0; i < 60 * 8 && hurtAt < 0.f; ++i) {
-                npc::updateNpcs(world, reg, ecs::Entity{}, nowhere, dt);
-                mobs::updateMobs(world, reg, ecs::Entity{}, nowhere, dt);
+                npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
+                mobs::updateMobs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
                 combat::tickStatuses(reg, dt);
                 if (!sawWindup && gai->swing.winding()) {
                     sawWindup = true;
@@ -30772,7 +30773,7 @@ void testGuardBlocksParriesAndBreaks() {
                 toWolf.y = 0.f;
                 g->tick(dt, raise, toWolf);
 
-                mobs::updateMobs(world, reg, def, dtf->position, dt);
+                mobs::updateMobs(world, reg, sim::one({ def, dtf->position }), dt);
                 combat::tickStatuses(reg, dt);
 
                 if (g->pending == combat::GuardResult::Parried) parried = true;
@@ -30805,7 +30806,7 @@ void testGuardBlocksParriesAndBreaks() {
                                  - dtf->position;
                 toWolf.y = 0.f;
                 g->tick(dt, true, toWolf);   // держим всё время
-                mobs::updateMobs(world, reg, def, dtf->position, dt);
+                mobs::updateMobs(world, reg, sim::one({ def, dtf->position }), dt);
                 combat::tickStatuses(reg, dt);
                 if (g->pending == combat::GuardResult::Blocked) blocked = true;
                 else g->takeResult();
@@ -33738,7 +33739,7 @@ void testOblivionElixirIsEarned() {
                              glm::vec3(4.5f, (f32)F, 4.5f))
             : ecs::Entity{};
         if (auto* ag = reg.get<ecs::AIAgent>(boss)) ag->state = ecs::AIAgent::Dead;
-        mobs::updateMobs(wd, reg, pl.entity(), glm::vec3(0.f, (f32)F, 0.f), 1.f / 60.f);
+        mobs::updateMobs(wd, reg, sim::one({ pl.entity(), glm::vec3(0.f, (f32)F, 0.f) }), 1.f / 60.f);
         bool heartWaits = false;
         auto& pool = reg.pool<items::ItemPickup>();
         for (usize i = 0; i < pool.size(); ++i) {
@@ -34625,7 +34626,7 @@ void testPickupReadability() {
 
             std::vector<items::PickedUp> picked;
             for (int i = 0; i < 90; ++i)
-                items::updatePickups(mgr, reg, pl.entity(), feet, 1.f / 60.f, &picked);
+                items::updatePickups(mgr, reg, sim::one({ pl.entity(), feet }), 1.f / 60.f, &picked);
             check(pl.inventory()->countOf(items::ITEM_FLINT) == 2,
                   "кремень в двух блоках подлетел и лёг в сумку");
             check(picked.size() == 1 && picked[0].itemId == items::ITEM_FLINT &&
@@ -35736,6 +35737,128 @@ void testCommands() {
     }
 }
 
+// ============================================================
+// Мир вокруг всех участников (DECISIONS Р3)
+// ============================================================
+void testParticipants() {
+    group("участники: мир живёт вокруг каждого, а не одного игрока");
+    char m[160];
+
+    // ---- 1. Помощники списка ----
+    {
+        const sim::ParticipantView two[] = {
+            { ecs::Entity{}, glm::vec3(0.f) }, { ecs::Entity{}, glm::vec3(100.f, 0.f, 0.f) } };
+        const sim::ParticipantView* n = sim::nearestParticipant(two, glm::vec3(90.f, 0.f, 0.f));
+        check(n == &two[1], "ближайший — тот, кто ближе");
+        check(sim::nearestParticipantDist2(two, glm::vec3(50.f, 7.f, 0.f)) == 2500.f,
+              "расстояние — по горизонтали до ближайшего");
+        check(sim::cellsAround(two, 256.f, 1).size() == 9,
+              "общие ячейки двоих не повторяются");
+        check(sim::nearestParticipant({}, glm::vec3(0.f)) == nullptr, "пустой список — никого");
+    }
+
+    jobs::gJobs.start(2);
+    constexpr u64 SEED = 0xA11CEu;
+    world::ChunkManager world(SEED, 2);
+
+    // ---- 2. Мир подгружается вокруг двоих, выгружается вдали от всех ----
+    const glm::vec3 A{ 8.f, 70.f, 8.f };
+    const glm::vec3 B{ 8.f + 40.f * (f32)world::CHUNK_SIZE, 70.f, 8.f };
+    const glm::vec3 centers[] = { A, B };
+    bool ready = false;
+    for (int i = 0; i < 1500 && !ready; ++i) {
+        world.update(centers);
+        ready = world.isReadyAt((i32)A.x, (i32)A.z) && world.isReadyAt((i32)B.x, (i32)B.z) &&
+                world.pendingJobs() == 0;
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(ready, "чанки под обоими участниками построены");
+    {
+        const auto gone = world.collectUnloadCandidates(centers);
+        bool nearKept = true;
+        for (const auto& c : gone)
+            if ((c.x == 0 && c.z == 0) || (c.x == 40 && c.z == 0)) nearKept = false;
+        check(nearKept, "чанки под участниками в выгрузку не попадают");
+        const auto onlyA = world.collectUnloadCandidates(A);
+        bool bGone = false;
+        for (const auto& c : onlyA) if (c.x == 40 && c.z == 0) bGone = true;
+        check(bGone, "а без второго участника его окрестность выгружается");
+    }
+
+    if (ready) {
+        // Площадка вокруг второго участника: ровный камень.
+        const i32 F = world.generator().surfaceHeight((i32)B.x, (i32)B.z) + 6;
+        for (i32 z = (i32)B.z - 12; z <= (i32)B.z + 12; ++z)
+            for (i32 x = (i32)B.x - 12; x <= (i32)B.x + 12; ++x) {
+                world.setVoxel(x, F - 1, z, world::STONE);
+                for (i32 y = F; y < F + 6; ++y) world.setVoxel(x, y, z, world::AIR);
+            }
+
+        ecs::Registry reg;
+        auto body = [&](const glm::vec3& at) {
+            const ecs::Entity e = reg.create();
+            reg.add(e, ecs::Transform{ at });
+            reg.add(e, ecs::Health{ 100.f, 100.f, 0.f, 0.f });
+            reg.add(e, items::Inventory{});
+            return e;
+        };
+        const glm::vec3 posA{ B.x - 100.f, (f32)F, B.z };   // далеко
+        const glm::vec3 posB{ B.x, (f32)F, B.z };
+        const ecs::Entity ea = body(posA), eb = body(posB);
+        const sim::ParticipantView who[] = { { ea, posA }, { eb, posB } };
+
+        // ---- 3. Тварь нападает на ближайшего, а не на «игрока» ----
+        const ecs::Entity wolf = mobs::spawnMob(world, reg, mobs::MOB_WOLF,
+                                                { posB.x + 3.f, (f32)F, posB.z });
+        check(wolf.valid(), "волк на месте");
+        if (wolf.valid()) {
+            for (int i = 0; i < 60; ++i) mobs::updateMobs(world, reg, who, 1.f / 60.f);
+            const auto* ai = reg.get<mobs::MobAI>(wolf);
+            check(ai && ai->target == eb, "волк выбрал второго участника — того, кто рядом");
+        }
+
+        // ---- 4. Подбирает ближайший ----
+        items::ItemStack st; st.itemId = items::ITEM_STONE; st.count = 3;
+        items::spawnPickup(reg, posB + glm::vec3(0.5f, 0.1f, 0.f), st);
+        std::vector<items::PickedUp> picked;
+        for (int i = 0; i < 120; ++i)
+            items::updatePickups(world, reg, who, 1.f / 60.f, &picked);
+        const u32 gotB = reg.get<items::Inventory>(eb)->countOf(items::ITEM_STONE);
+        const u32 gotA = reg.get<items::Inventory>(ea)->countOf(items::ITEM_STONE);
+        std::snprintf(m, sizeof(m), "камень у второго участника: %u, у первого: %u", gotB, gotA);
+        check(gotB == 3 && gotA == 0, m);
+        check(!picked.empty() && picked[0].by == eb, "и подобравший назван по имени");
+
+        // ---- 5. Тварь уходит, только когда далеко от всех ----
+        {
+            mobs::Spawner sp;
+            world::DayCycle day;
+            const ecs::Entity lone = mobs::spawnMob(world, reg, mobs::MOB_WOLF,
+                                                    { posB.x - 4.f, (f32)F, posB.z + 4.f });
+            for (int i = 0; i < 5; ++i) sp.update(world, reg, who, day, SEED, 0.5f);
+            check(lone.valid() && reg.alive(lone), "рядом со вторым участником тварь живёт");
+            const sim::ParticipantView onlyA[] = { { ea, posA } };
+            for (int i = 0; i < 5; ++i) sp.update(world, reg, onlyA, day, SEED, 0.5f);
+            // Первому до неё под сотню блоков — дальше круга ухода.
+            check(!reg.alive(lone), "а вдали от всех уходит");
+        }
+    }
+    jobs::gJobs.stop();
+
+    // ---- 6. Игра отдаёт системам мира список участников ----
+    {
+        const std::string src = readSource("app/src/main/cpp/src/main.cpp");
+        check(src.find("mobs::updateMobs(*world, registry, participants_, dt)") != std::string::npos &&
+              src.find("npc::updateNpcs(*world, registry, participants_, dt)") != std::string::npos &&
+              src.find("items::updatePickups(*world, registry, participants_, dt, &pickedUp_)")
+                  != std::string::npos &&
+              src.find("world->update(participantCenters_)") != std::string::npos,
+              "ИИ, подбор и подгрузка мира получают всех участников");
+        check(src.find("player->entity(), ppos") == std::string::npos,
+              "и нигде — одного игрока с его положением");
+    }
+}
+
 int main() {
     content::registerAll();   // содержимое игры — до первого мира
     std::printf("hostcheck: проверки логики\n");
@@ -35979,6 +36102,7 @@ int main() {
     testFixedStep();
     testStableIds();
     testCommands();
+    testParticipants();
     testPresentationScript();
     testPresentationScene();
     testPresentationEdits();

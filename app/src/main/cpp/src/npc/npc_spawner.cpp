@@ -333,7 +333,7 @@ void NpcSpawner::updateCouriers(world::ChunkManager& world, ecs::Registry& reg,
 
 void NpcSpawner::update(world::ChunkManager& world,
                         ecs::Registry& reg,
-                        const glm::vec3& playerPos,
+                        sim::Participants who,
                         u64 worldSeed,
                         f32 dt)
 {
@@ -371,92 +371,87 @@ void NpcSpawner::update(world::ChunkManager& world,
     }
 
     // ---- Спавн ----
+    //
+    // Деревни вокруг всех участников, каждая по разу.
     if (spawnTimer_ >= 0.75f) {
         spawnTimer_ = 0.f;
 
-        const i32 playerSx = (i32)std::floor(playerPos.x / (f32)SUPER_BLOCKS);
-        const i32 playerSz = (i32)std::floor(playerPos.z / (f32)SUPER_BLOCKS);
+        for (const glm::ivec2 cell : sim::cellsAround(who, (f32)SUPER_BLOCKS, 2)) {
+            const i32 sx = cell.x;
+            const i32 sz = cell.y;
 
-        for (i32 dz = -2; dz <= 2; ++dz) {
-            for (i32 dx = -2; dx <= 2; ++dx) {
-                const i32 sx = playerSx + dx;
-                const i32 sz = playerSz + dz;
+            // Уже есть NPC из этой деревни?
+            // Проверяем по наличию хотя бы одного NpcAI с ключом super-chunk.
+            // Простой способ — используем первый ключ как маркер.
+            bool anyExists = false;
+            {
+                auto& pool = reg.pool<NpcAI>();
+                for (usize i = 0; i < pool.size(); ++i) {
+                    auto* ai = pool.get(pool.entityAt((u32)i));
+                    if (!ai) continue;
+                    // Используем homePos как маркер деревни
+                    // Ищем совпадение по super-chunk
+                    i32 nSx = (i32)std::floor(ai->homePos.x / (f32)SUPER_BLOCKS);
+                    i32 nSz = (i32)std::floor(ai->homePos.z / (f32)SUPER_BLOCKS);
+                    if (nSx == sx && nSz == sz) {
+                        anyExists = true;
+                        break;
+                    }
+                }
+            }
+            if (anyExists) continue;
 
-                // Уже есть NPC из этой деревни?
-                // Проверяем по наличию хотя бы одного NpcAI с ключом super-chunk.
-                // Простой способ — используем первый ключ как маркер.
-                bool anyExists = false;
+            std::vector<NpcSpec> specs;
+            std::vector<u64> keys;
+            if (!generateVillageNpcs(world, sx, sz, worldSeed, specs, keys)) continue;
+
+            // Не заселяем деревню, до которой далеко всем.
+            if (specs.empty() ||
+                sim::nearestParticipantDist2(who, specs[0].pos) > SPAWN_DIST * SPAWN_DIST)
+                continue;
+
+            for (usize si = 0; si < specs.size(); ++si) {
+                const NpcSpec& s = specs[si];
+
+                // Постоянный ключ особи. Он же решает, вселять ли
+                // её вообще: убитого не воскрешаем.
+                const u64 key = (si < keys.size()) ? keys[si] : (u64)si;
+                if (isDead(key)) continue;
+
+                const NpcDef& def = npcRegistry().get(s.typeId);
+                if (def.maxHealth <= 0.f) continue;
+
+                const ecs::Entity e = spawnNpc(world, reg, s.typeId,
+                                               s.pos, key);
+                if (!e.valid()) continue;
+
+                // Торговцу — прилавок. Без него trade::buy и
+                // trade::sell всегда отвечали «нет такой позиции»:
+                // компонент TradeInventory не добавлялся никому,
+                // а значит вся торговля — цены, репутация, запас,
+                // ежедневное обновление ассортимента и целый экран
+                // интерфейса — была недостижима.
+                //
+                // Зерно — от координат деревни и типа NPC: у
+                // одного и того же торговца ассортимент один и тот
+                // же от запуска к запуску.
+                if (def.role == NpcRole::Trader ||
+                    def.role == NpcRole::Blacksmith)
                 {
-                    auto& pool = reg.pool<NpcAI>();
-                    for (usize i = 0; i < pool.size(); ++i) {
-                        auto* ai = pool.get(pool.entityAt((u32)i));
-                        if (!ai) continue;
-                        // Используем homePos как маркер деревни
-                        // Ищем совпадение по super-chunk
-                        i32 nSx = (i32)std::floor(ai->homePos.x / (f32)SUPER_BLOCKS);
-                        i32 nSz = (i32)std::floor(ai->homePos.z / (f32)SUPER_BLOCKS);
-                        if (nSx == sx && nSz == sz) {
-                            anyExists = true;
-                            break;
-                        }
-                    }
+                    trade::TradeInventory shop;
+                    const u64 shopSeed = worldSeed
+                        ^ ((u64)(u32)sx * 0x9E3779B97F4A7C15ull)
+                        ^ ((u64)(u32)sz * 0xC4CEB9FE1A85EC53ull)
+                        ^ ((u64)s.typeId * 0xFF51AFD7ED558CCDull);
+                    trade::generateTraderInventory(shop, shopSeed);
+                    reg.add(e, std::move(shop));
+                    // Кошелёк торговца: без него продажа проходила
+                    // бы вообще без проверки, хватает ли у него
+                    // денег, — золото бралось бы из ниоткуда.
+                    reg.add(e, items::Wallet{ shop.gold });
                 }
-                if (anyExists) continue;
 
-                std::vector<NpcSpec> specs;
-                std::vector<u64> keys;
-                if (!generateVillageNpcs(world, sx, sz, worldSeed, specs, keys)) continue;
-
-                // Проверка расстояния до игрока — не спавним далеко
-                f32 ddx = specs.empty() ? 9999.f
-                                        : specs[0].pos.x - playerPos.x;
-                f32 ddz = specs.empty() ? 9999.f
-                                        : specs[0].pos.z - playerPos.z;
-                if (ddx * ddx + ddz * ddz > SPAWN_DIST * SPAWN_DIST) continue;
-
-                for (usize si = 0; si < specs.size(); ++si) {
-                    const NpcSpec& s = specs[si];
-
-                    // Постоянный ключ особи. Он же решает, вселять ли
-                    // её вообще: убитого не воскрешаем.
-                    const u64 key = (si < keys.size()) ? keys[si] : (u64)si;
-                    if (isDead(key)) continue;
-
-                    const NpcDef& def = npcRegistry().get(s.typeId);
-                    if (def.maxHealth <= 0.f) continue;
-
-                    const ecs::Entity e = spawnNpc(world, reg, s.typeId,
-                                                   s.pos, key);
-                    if (!e.valid()) continue;
-
-                    // Торговцу — прилавок. Без него trade::buy и
-                    // trade::sell всегда отвечали «нет такой позиции»:
-                    // компонент TradeInventory не добавлялся никому,
-                    // а значит вся торговля — цены, репутация, запас,
-                    // ежедневное обновление ассортимента и целый экран
-                    // интерфейса — была недостижима.
-                    //
-                    // Зерно — от координат деревни и типа NPC: у
-                    // одного и того же торговца ассортимент один и тот
-                    // же от запуска к запуску.
-                    if (def.role == NpcRole::Trader ||
-                        def.role == NpcRole::Blacksmith)
-                    {
-                        trade::TradeInventory shop;
-                        const u64 shopSeed = worldSeed
-                            ^ ((u64)(u32)sx * 0x9E3779B97F4A7C15ull)
-                            ^ ((u64)(u32)sz * 0xC4CEB9FE1A85EC53ull)
-                            ^ ((u64)s.typeId * 0xFF51AFD7ED558CCDull);
-                        trade::generateTraderInventory(shop, shopSeed);
-                        reg.add(e, std::move(shop));
-                        // Кошелёк торговца: без него продажа проходила
-                        // бы вообще без проверки, хватает ли у него
-                        // денег, — золото бралось бы из ниоткуда.
-                        reg.add(e, items::Wallet{ shop.gold });
-                    }
-
-                    ++activeCount_;
-                }
+                ++activeCount_;
             }
         }
     }
@@ -469,7 +464,8 @@ void NpcSpawner::update(world::ChunkManager& world,
     courierTimer_ += dt;
     if (courierTimer_ >= 4.0f) {
         courierTimer_ = 0.f;
-        updateCouriers(world, reg, playerPos, worldSeed);
+        for (const sim::ParticipantView& p : who)
+            updateCouriers(world, reg, p.position, worldSeed);
     }
 
     // ---- Деспавн ----
@@ -484,11 +480,9 @@ void NpcSpawner::update(world::ChunkManager& world,
             auto* tf = reg.get<Transform>(e);
             if (!ai || !tf) continue;
 
-            glm::vec3 d = tf->position - playerPos;
-            d.y = 0.f;
-            if (glm::length(d) > DESPAWN_DIST) {
+            // Уходит тот, кто далеко от всех участников.
+            if (sim::nearestParticipantDist2(who, tf->position) > DESPAWN_DIST * DESPAWN_DIST)
                 toRemove.push_back(e);
-            }
         }
         for (auto e : toRemove) {
             reg.destroy(e);

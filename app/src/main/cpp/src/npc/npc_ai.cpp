@@ -187,23 +187,25 @@ ecs::Entity findNearestEnemy(ecs::Registry& reg,
 constexpr f32 DEFEND_RADIUS = 34.f;
 
 ecs::Entity findGuardTarget(ecs::Registry& reg,
-                            ecs::Entity player,
+                            sim::Participants who,
                             const NpcDef& def,
                             const glm::vec3& pos,
                             const glm::vec3& home,
                             f32 maxDist)
 {
-    if (player.valid() && def.faction != factions::FactionId::None) {
-        if (auto* rep = reg.get<factions::Reputation>(player)) {
-            if (factions::modifiersFor(rep->tier(def.faction)).hostile) {
-                auto* tf = reg.get<Transform>(player);
-                auto* hp = reg.get<ecs::Health>(player);
-                if (tf && hp && hp->current > 0.f) {
-                    glm::vec3 d = tf->position - pos;
-                    d.y = 0.f;
-                    if (glm::dot(d, d) < maxDist * maxDist) return player;
-                }
-            }
+    // Участник, поссорившийся с фракцией стражи, — враг. Любой из
+    // них, а не только тот, кто сидит за этим устройством.
+    if (def.faction != factions::FactionId::None) {
+        for (const sim::ParticipantView& p : who) {
+            if (!p.entity.valid()) continue;
+            auto* rep = reg.get<factions::Reputation>(p.entity);
+            if (!rep || !factions::modifiersFor(rep->tier(def.faction)).hostile) continue;
+            auto* tf = reg.get<Transform>(p.entity);
+            auto* hp = reg.get<ecs::Health>(p.entity);
+            if (!tf || !hp || hp->current <= 0.f) continue;
+            glm::vec3 d = tf->position - pos;
+            d.y = 0.f;
+            if (glm::dot(d, d) < maxDist * maxDist) return p.entity;
         }
     }
     return findNearestEnemy(reg, pos, home, maxDist, DEFEND_RADIUS);
@@ -306,8 +308,7 @@ ecs::Entity threatNear(ecs::Registry& reg, const glm::vec3& pos, f32 radius) {
 
 void updateNpcs(world::ChunkManager& world,
                 ecs::Registry& reg,
-                ecs::Entity playerEntity,
-                const glm::vec3& playerPos,
+                sim::Participants who,
                 f32 dt)
 {
     // Два пути на кадр — как у мобов. Защитникам они нужнее всего, и
@@ -386,7 +387,7 @@ void updateNpcs(world::ChunkManager& world,
         // Теперь осмотр идёт ВСЕГДА, два раза в секунду.
         if (def.defender && def.aggroRange > 0.f && ai->scanCooldown <= 0.f) {
             ai->scanCooldown = 0.5f;
-            const ecs::Entity enemy = findGuardTarget(reg, playerEntity, def,
+            const ecs::Entity enemy = findGuardTarget(reg, who, def,
                                                       pos, ai->homePos,
                                                       def.aggroRange);
             // Увидеть врага надо ГЛАЗАМИ: сквозь стену дома тварь
@@ -556,10 +557,11 @@ void updateNpcs(world::ChunkManager& world,
         }
 
         case NpcAI::Flee: {
-            // Бежим от ближайшей твари, а если её нет — от игрока.
-            // Прежний вариант всегда убегал от игрока: житель,
-            // которого грызёт волк, бежал ОТ подошедшей подмоги.
-            glm::vec3 from = playerPos;
+            // Бежим от ближайшей твари, а если её нет — от ближайшего
+            // участника. Прежний вариант всегда убегал от игрока:
+            // житель, которого грызёт волк, бежал ОТ подошедшей подмоги.
+            const sim::ParticipantView* nearest = sim::nearestParticipant(who, pos);
+            glm::vec3 from = nearest ? nearest->position : pos;
             if (const ecs::Entity th = threatNear(reg, pos, 14.f); th.valid())
                 if (auto* ttf = reg.get<Transform>(th)) from = ttf->position;
 
