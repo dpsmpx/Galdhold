@@ -53,3 +53,9 @@ Git и `docs/CHANGELOG.md`, устройство систем — в `docs/`.
   в строке заголовка сумки и на 640x360 при плотном экране туда не
   помещается (`UiSystem::inventorySortButton` отдаёт нулевую ширину).
   Найти ей место, где она есть на любом экране.
+- **Старые ключи `settings.cfg`**: `Settings::load`
+  (`config/settings.cpp`) читает прежний тумблер `unlimited_fps` и
+  отдельно разбирает файл без `graphics_preset` — вопреки правилу
+  «совместимость не нужна» (`CLAUDE.md`). Убрать оба пути и проверки,
+  которые их требуют (`tools/hostcheck/tests.cpp`, «Старый тумблер
+  unlimited_fps»).
