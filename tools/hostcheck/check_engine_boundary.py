@@ -50,7 +50,7 @@ ENGINE = [
     "config/graphics.*",
     "save/zlib_util.*", "save/save_format.h", "save/save_slot.*",
     "save/world_delta.*", "save/save_export.*",
-    "ui/ui_context.*", "ui/ui_renderer.*", "ui/scroll.*", "ui/slider.*",
+    "ui/ui_context.*", "ui/ui_renderer.*", "ui/scroll.*", "ui/ui_atlas.*",
     "ui/text_entry.*", "ui/font_data.h", "ui/ui_types.h",
     "ui/preview_atlas.*",
     "entity/rig.h", "entity/locomotion.h", "entity/part_models.*",
@@ -64,7 +64,6 @@ MIXED = [
     "config/localization.*",    # механизм перевода + ключи интерфейса игры
     "config/settings.*",        # графика и отладка + настройки игры
     "save/save_manager.*",      # слоты и файл + состав сохранения игры
-    "ui/ui_atlas.*",            # шрифт + значки предметов
     "main.cpp",                 # цикл кадра + склейка игры + Android
 ]
 
@@ -72,12 +71,6 @@ MIXED = [
 KNOWN = {
     ("audio/audio_engine.cpp", "audio/sound_registry.h"),
     ("audio/audio_engine.h", "audio/audio_types.h"),
-    ("ui/slider.cpp", "ui/ui_theme.h"),
-    ("ui/slider.cpp", "config/localization.h"),
-    ("ui/ui_context.cpp", "ui/ui_atlas.h"),
-    ("ui/ui_context.cpp", "ui/ui_theme.h"),
-    ("ui/ui_context.h", "config/localization.h"),
-    ("ui/ui_renderer.cpp", "ui/ui_atlas.h"),
 }
 
 INCLUDE = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.M)

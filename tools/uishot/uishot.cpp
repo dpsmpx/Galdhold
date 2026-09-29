@@ -16,6 +16,7 @@
  */
 #include "ui/ui_system.h"
 #include "ui/ui_atlas.h"
+#include "ui/game_atlas.h"
 #include "ui/control_icons.h"
 #include "input/touch.h"
 #include "input/touch_layout.h"

@@ -179,6 +179,7 @@ add_library(native-lib SHARED
     src/ui/slider.cpp
     src/ui/text_entry.cpp
     src/ui/ui_atlas.cpp
+    src/ui/game_atlas.cpp
     src/ui/ui_context.cpp
     src/ui/ui_renderer.cpp
     src/ui/ui_system.cpp
