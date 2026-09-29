@@ -5,6 +5,15 @@ Git и `docs/CHANGELOG.md`, устройство систем — в `docs/`.
 
 ## Обычный долг
 
+- **Действия в экранах — командами**: движение, бой, добыча и
+  установка идут командами участника (`player::PlayerCommand`,
+  `docs/ARCHITECTURE.md` §1.3), а действия из экранов интерфейса —
+  прямыми вызовами из обработчиков `ui->on…` в `main.cpp`
+  (`onUseItem`, `onEquipHotbar`, `onHotbarTap`, `onMoveItem`,
+  `onDropItem`, `onCraft`, `onRepair`, `onEnchant`, `onTradeBuy`,
+  `onTradeSell`) и выбор в диалоге (`npc::applyChoice`). Перевести их
+  в команды с номером участника и устойчивыми номерами целей
+  (торговец, станок) — DECISIONS Р3.
 - **Графика на устройствах**: раздел «Графика» проверен на lavapipe
   (`tools/vkcheck`, `tools/hostcheck`), на телефонах — нет. На Redmi
   Note 13 и Poco X7 Pro 5G замерить (строка журнала `графика:` и

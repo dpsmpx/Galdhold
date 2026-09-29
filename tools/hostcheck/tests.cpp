@@ -98,6 +98,8 @@
 #include "core/fixed_step.h"
 #include "ecs/interpolation.h"
 #include "ecs/stable_id.h"
+#include "sim/command_queue.h"
+#include "player/player_command.h"
 #include "content/stable_kinds.h"
 #include "config/settings.h"
 #include "render/camera.h"
@@ -35496,7 +35498,7 @@ void testFixedStep() {
     // что только показывает, — внутри presentFrame.
     {
         const std::string src = readSource("app/src/main/cpp/src/main.cpp");
-        const usize tick = src.find("void simTick(f32 dt, bool uiBlockingInput)");
+        const usize tick = src.find("void simTick(u64 tick, f32 dt, bool uiBlockingInput)");
         const usize pres = src.find("void presentFrame(f32 dt, bool uiBlockingInput)");
         const usize next = pres == std::string::npos ? pres : src.find("void prepareFrame(", pres);
         check(tick != std::string::npos && pres != std::string::npos &&
@@ -35666,6 +35668,72 @@ void testStableIds() {
         }
     }
     jobs::gJobs.stop();
+}
+
+// ============================================================
+// Команды участников (DECISIONS Р3)
+// ============================================================
+void testCommands() {
+    group("команды: очередь по тактам, ввод не доходит до такта");
+
+    // ---- 1. Очередь отдаёт команды своему такту ----
+    {
+        sim::CommandQueue<int> q;
+        q.push(5, 0, 50);
+        q.push(6, 1, 61);
+        q.push(4, 1, 40);   // опоздавшая
+        q.push(5, 1, 51);
+        std::vector<int> got;
+        q.drain(5, [&](sim::ParticipantId, int c) { got.push_back(c); });
+        check(got == std::vector<int>({ 50, 40, 51 }),
+              "такт 5 исполняет свои и опоздавшие, в порядке прихода");
+        check(q.pending() == 1, "команда будущего такта ждёт");
+        got.clear();
+        q.drain(6, [&](sim::ParticipantId who, int c) { got.push_back(c + (int)who * 1000); });
+        check(got == std::vector<int>({ 1061 }), "и приходит на свой такт со своим участником");
+        check(q.pending() == 0, "очередь пуста");
+    }
+
+    // ---- 2. Команда в понятиях игрока ----
+    {
+        player::PlayerCommand c;
+        c.move = { 0.f, 1.f };
+        c.held = player::HOLD_SPRINT | player::HOLD_ATTACK;
+        c.pressed = player::PRESS_JUMP | player::PRESS_BLOCK;
+        const player::PlayerInput in = player::toInput(c);
+        check(in.moveAxis.y == 1.f && in.sprint && in.attackHeld && in.jumpPressed,
+              "движение, бег, удержание удара и прыжок доходят до игрока");
+        check(in.blockHeld && !in.attackPressed && !in.dashPressed,
+              "нажатие защиты поднимает её в тот же такт, лишнего нет");
+    }
+
+    // ---- 3. Такт исполняет команды, а не кнопки ----
+    {
+        const std::string src = readSource("app/src/main/cpp/src/main.cpp");
+        const usize a = src.find("void act(const player::PlayerCommand& c, f32 dt)");
+        const usize p = src.find("void presentFrame(f32 dt, bool uiBlockingInput)");
+        const usize t = src.find("void simTick(u64 tick, f32 dt, bool uiBlockingInput)");
+        check(a != std::string::npos && p != std::string::npos && t != std::string::npos &&
+              t < a && a < p, "команду исполняет своя функция");
+        if (a != std::string::npos && p != std::string::npos && a < p) {
+            const std::string body = src.substr(a, p - a);
+            check(body.find("touch.") == std::string::npos,
+                  "исполнение команды не трогает экранного ввода");
+            check(body.find("evJump_") == std::string::npos &&
+                  body.find("evBreak_") == std::string::npos &&
+                  body.find("evPlace_") == std::string::npos &&
+                  body.find("evUseItem_") == std::string::npos &&
+                  body.find("cameraYawPitch") == std::string::npos,
+                  "ни нажатий, ни взгляда камеры — только поля команды");
+        }
+        if (t != std::string::npos && a != std::string::npos && t < a) {
+            const std::string tick = src.substr(t, a - t);
+            check(tick.find("commands_.push(tick, sim::HOST_PARTICIPANT, sampleLocalCommand())")
+                      != std::string::npos &&
+                  tick.find("commands_.drain(tick,") != std::string::npos,
+                  "такт берёт ввод командой и исполняет очередь");
+        }
+    }
 }
 
 int main() {
@@ -35910,6 +35978,7 @@ int main() {
     testHeadlessPlatform();
     testFixedStep();
     testStableIds();
+    testCommands();
     testPresentationScript();
     testPresentationScene();
     testPresentationEdits();

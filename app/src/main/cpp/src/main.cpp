@@ -58,6 +58,7 @@
 #include "render/iso_save.h"
 
 #include "player/player.h"
+#include "player/player_command.h"
 #include "present/presentation.h"
 #include "physics/raycast.h"
 #include "physics/collision.h"
@@ -114,6 +115,7 @@
 #include "ecs/registry.h"
 #include "ecs/components.h"
 #include "ecs/interpolation.h"
+#include "sim/command_queue.h"
 
 // Музыкальный трек места вычисляется сложением: номер биома или
 // уклада прибавляется к номеру первого трека блока. Значит, порядок
@@ -207,6 +209,9 @@ struct Engine final : platform::App {
     /// Такты идут и прошлые положения что-то значат. Сбрасывается
     /// меню, роликом и стендом: пока тактов нет, мир может смениться.
     bool                                   simSettled_ = false;
+    /// Команды участников на такты (sim/command_queue.h). Пока
+    /// участник один — хозяин мира с вводом этого устройства.
+    sim::CommandQueue<player::PlayerCommand> commands_;
     /// Окно, в которое рисуем, — его даёт платформа.
     platform::Window&                      window_;
     input::TouchInput                      touch;
@@ -2346,6 +2351,7 @@ struct Engine final : platform::App {
         if (!simSettled_) {
             simSettled_ = true;
             simClock_.reset();
+            commands_.clear();
             ecs::rememberPositions(registry);
             prevPlayerPos_ = player->controller.state().position;
         }
@@ -2442,15 +2448,18 @@ struct Engine final : platform::App {
         // частоты кадров: прыжок, падение, сроки ИИ и боя на 30
         // кадрах выходили не такими, как на 120.
         const u32 ticks = simClock_.advance(dt);
-        for (u32 i = 0; i < ticks; ++i) simTick(simClock_.step(), uiBlockingInput);
+        const u64 firstTick = simClock_.ticks() - ticks;
+        for (u32 i = 0; i < ticks; ++i)
+            simTick(firstTick + i, simClock_.step(), uiBlockingInput);
         statTicks_ += ticks;
         drawAlpha_ = simClock_.alpha();
 
         presentFrame(dt, uiBlockingInput);
     }
 
-    /// Один такт симуляции. dt — длина такта, всегда одна и та же.
-    void simTick(f32 dt, bool uiBlockingInput) {
+    /// Один такт симуляции. tick — его номер, dt — длина такта, всегда
+    /// одна и та же.
+    void simTick(u64 tick, f32 dt, bool uiBlockingInput) {
         // Где всё было до такта: между этим и тем, что станет после,
         // рисование и смешивает (ecs/interpolation.h).
         ecs::rememberPositions(registry);
@@ -2474,259 +2483,17 @@ struct Engine final : platform::App {
         // Phase 15: spatial hash стареет по тактам (лениво).
         spatialHash.tick();
 
-        if (!uiBlockingInput) {
-            player::PlayerInput pin;
-            pin.moveAxis      = touch.moveAxis();
-            pin.jumpPressed   = evJump_;
-            pin.jumpHeld      = touch.isButtonHeld(btnJump_);
-            // Бег — двойное нажатие по джойстику, а не кнопка.
-            pin.sprint        = touch.sprintActive();
-            pin.attackPressed = evAttack_;
-            pin.attackHeld    = touch.isButtonHeld(btnAttack_);
-            pin.finisherInput = evFinish_;
-            pin.interactPressed = evInteract_;
-            pin.dashPressed   = evDash_;
-            // Удержание ИЛИ нажатие этого кадра: касание и первый
-            // опрос удержания приходятся на разные кадры, и без «или»
-            // защита вставала бы на кадр позже касания — а окно
-            // парирования всего в двести двадцать миллисекунд.
-            pin.blockHeld     = touch.isButtonHeld(btnBlock_) || evBlock_;
-
-            // Phase 15: обновляем spatial hash перед боем
-            spatialHash.ensureFresh(registry);
-
-            // Пока чанк под игроком не сгенерирован, мир о нём ничего
-            // не знает: всё вокруг считается камнем, и столкновения
-            // вытолкнут игрока вверх. Ждём — это доли секунды на старте.
-            const glm::vec3 prePos = player->controller.state().position;
-            const bool groundKnown = world->isReadyAt((i32)std::floor(prePos.x),
-                                                      (i32)std::floor(prePos.z));
-            if (!groundKnown) {
-                if (!waitingForGround) {
-                    waitingForGround = true;
-                    LOGI("Жду генерацию чанка под игроком (%.1f %.1f)",
-                         (double)prePos.x, (double)prePos.z);
-                }
-            } else {
-                if (waitingForGround) {
-                    waitingForGround = false;
-                    LOGI("Чанк под игроком готов, физика включена");
-                }
-
-                player->updateWithHash(*world, &spatialHash, pin, dt,
-                                       cameraYawPitch.x, cameraYawPitch.y);
-
-                // Смерть, возвращение и запомненный колодец — игрок
-                // должен узнать о каждом.
-                if (ui) {
-                    if (player->justDied) {
-                        // Цена поражения называется вслух и сразу:
-                        // молча отнятое золото читается как поломка,
-                        // а не как правило игры.
-                        const auto gold = (unsigned long long)player->lostGold;
-                        const auto xp   = (unsigned long long)player->lostXp;
-                        if (gold > 0 && xp > 0) {
-                            ui->notify(cfg::trf("Lost %llu gold and %llu XP — the gold "
-                                                "waits where you fell", gold, xp),
-                                       ui::theme::NotifyPriority::High);
-                        } else if (gold > 0) {
-                            ui->notify(cfg::trf("Lost %llu gold — it waits "
-                                                "where you fell", gold),
-                                       ui::theme::NotifyPriority::High);
-                        } else if (xp > 0) {
-                            ui->notify(cfg::trf("You died and lost %llu XP", xp),
-                                       ui::theme::NotifyPriority::High);
-                        } else {
-                            ui->notify(cfg::T(cfg::StrKey::Notif_Died),
-                                       ui::theme::NotifyPriority::High);
-                        }
-                        // Прошлый узелок пропал — об этом тоже вслух:
-                        // иначе игрок пойдёт за ним и не найдёт.
-                        if (player->burnedGold > 0)
-                            ui->notify(cfg::trf("The %llu gold left at your last "
-                                                "death is gone",
-                                                (unsigned long long)player->burnedGold),
-                                       ui::theme::NotifyPriority::Normal);
-                        player->lostGold = player->lostXp = player->burnedGold = 0;
-                    }
-                    if (player->justRespawned)
-                        ui->notify(cfg::T(cfg::StrKey::Notif_Respawned),
-                                   ui::theme::NotifyPriority::High);
-                    if (player->newRespawnPoint)
-                        ui->notify(cfg::T(cfg::StrKey::Notif_WellBound),
-                                   ui::theme::NotifyPriority::Normal);
-                    // Логово: без слова об этом «вокруг одни волки»
-                    // читается как поломка спавна.
-                    // Удар о землю: без слова игрок не поймёт, за
-                    // что у него убавилось здоровья.
-                    if (player->lastFallDamage > 0.f)
-                        ui->notify(cfg::T(cfg::StrKey::Notif_Fall),
-                                   ui::theme::NotifyPriority::High);
-                    // Деревня: чем она живёт, видно по домам, но
-                    // сказать об этом словами дешевле и вернее.
-                    if (player->justDrowned)
-                        ui->notify(cfg::T(cfg::StrKey::Notif_Drowning),
-                                   ui::theme::NotifyPriority::High);
-                    // Про парирование рассказываем ровно один раз и
-                    // ровно тогда, когда игрок уже что-то принял на
-                    // защиту: до первого блока объяснять нечего, а
-                    // после него у него в руках половина механики и
-                    // не хватает второй.
-                    if (player->pendingParryHint) {
-                        player->pendingParryHint = false;
-                        ui->notify(cfg::T(cfg::StrKey::Hint_Parry),
-                                   ui::theme::NotifyPriority::High);
-                    }
-                    // Выученное заклинание: чем его колдовать, иначе
-                    // не догадаться — руна молча появилась в поясе.
-                    if (player->grantedRune != 0) {
-                        const auto& rdef = items::items().get(player->grantedRune);
-                        ui->notify(cfg::trf("New spell: %s. Equip its rune and attack to cast.",
-                                            cfg::tr(combat::weapons().get(
-                                                rdef.payload.weaponId).name)),
-                                   ui::theme::NotifyPriority::High);
-                        player->grantedRune = 0;
-                    }
-                    if (player->enteredVillage) {
-                        cfg::StrKey k = cfg::StrKey::Notif_VillageFarmstead;
-                        switch (player->villageStyle) {
-                            case world::VillageStyle::Stonemason:
-                                k = cfg::StrKey::Notif_VillageStonemason; break;
-                            case world::VillageStyle::Garrison:
-                                k = cfg::StrKey::Notif_VillageGarrison;   break;
-                            case world::VillageStyle::Woodland:
-                                k = cfg::StrKey::Notif_VillageWoodland;   break;
-                            default: break;
-                        }
-                        ui->notify(cfg::T(k), ui::theme::NotifyPriority::Normal);
-                    }
-                    if (player->enteredLair) {
-                        cfg::StrKey k = cfg::StrKey::Notif_LairWolves;
-                        switch (player->lairKind) {
-                            case world::LairKind::Skeletons:
-                                k = cfg::StrKey::Notif_LairSkeletons; break;
-                            case world::LairKind::Goblins:
-                                k = cfg::StrKey::Notif_LairGoblins;   break;
-                            case world::LairKind::Slimes:
-                                k = cfg::StrKey::Notif_LairSlimes;    break;
-                            default: break;
-                        }
-                        ui->notify(cfg::T(k), ui::theme::NotifyPriority::High);
-                    }
-                }
-
-                // Спасение из-под мира. Провалиться теперь неоткуда — ниже
-                // нулевой отметки мир отвечает камнем, — но сохранения,
-                // сделанные до этой починки, хранят игрока далеко внизу, да
-                // и любая будущая щель в столкновениях не должна означать
-                // падение без возврата.
-                glm::vec3 p = player->controller.state().position;
-                // NaN проходил мимо обеих проверок высоты (сравнения с NaN
-                // ложны), а (i32)floor(NaN) — неопределённое поведение: игрок
-                // навсегда «исчезал», и то же NaN уходило в сохранение.
-                const bool finite = std::isfinite(p.x) && std::isfinite(p.y) &&
-                                    std::isfinite(p.z);
-                if (!finite) {
-                    p = haveFinitePlayerPos_ ? lastFinitePlayerPos_
-                                             : glm::vec3(0.f, -1.f, 0.f);
-                    p.y = -1.f;                // пусть спасёт ветка ниже
-                }
-                if (!finite || p.y < 0.f || p.y > (f32)world::CHUNK_SIZE_Y + 16.f) {
-                    const i32 surf = world->generator().surfaceHeight(
-                        (i32)std::floor(p.x), (i32)std::floor(p.z));
-                    const glm::vec3 rescued{ p.x, (f32)surf + 1.5f, p.z };
-                    LOGW("Игрок вне мира (y=%.1f) — возвращён на поверхность y=%.1f",
-                         (double)p.y, (double)rescued.y);
-                    player->controller.setPosition(rescued);
-                } else {
-                    lastFinitePlayerPos_ = p;
-                    haveFinitePlayerPos_ = true;
-                }
-            }
-
-            if (evUseItem_) {
-                if (auto* inv = player->inventory()) {
-                    u32 slot = items::INV_HOTBAR_OFFSET + inv->activeHotbar;
-                    player->useItem(*world, slot);
-                }
-            }
-
-            if (evPlace_) {
-                u16 blockId = player->selectedBlock();
-                if (blockId != 0) {
-                    glm::vec3 before = player->controller.state().position;
-                    if (player->tryPlaceBlock(*world, blockId)) {
-                        glm::vec3 d = player->aimDir();
-                        glm::vec3 target = player->controller.state().position +
-                                           glm::vec3(0.f, 1.3f, 0.f) + d * 2.f;
-                        audio::events().blockPlace(blockId, target);
-                    }
-                    (void)before;
-                }
-            }
-
-            // ---- Добыча ----
-            //
-            // Кнопку держат, а не жмут: блок бьют, пока она зажата, и
-            // сколько бить — решают блок и инструмент (Player::mine).
-            // Нажатие этого кадра тоже в счёт: касание и первый опрос
-            // удержания приходятся на разные кадры.
-            {
-                const bool held = touch.isButtonHeld(btnBreak_) || evBreak_;
-                const player::MineEvents me = player->mine(*world, evBreak_, held, dt);
-                const glm::vec3 at = glm::vec3(me.block) + glm::vec3(0.5f);
-                if (me.broke) {
-                    audio::events().blockBreak(me.blockType, at);
-                    // Щепки цвета самого блока.
-                    world::blockBreakBurst(me.block, me.blockType);
-                } else if (me.hit) {
-                    audio::events().hitBlock(me.blockType, at);
-                    world::blockChipBurst(me.block, me.blockType, me.face);
-                } else if (me.refused) {
-                    // Удар пришёлся, но взять нечем. Раньше это была
-                    // полная тишина — неотличимая от «палец не попал»;
-                    // теперь ещё и слово: чем же его брать.
-                    audio::events().hitBlock(me.blockType, at);
-                    if (ui) {
-                        if (me.needTool != items::ITEM_NONE)
-                            ui->notify(cfg::trf("Needs %s or better",
-                                                items::items().name(me.needTool)),
-                                       ui::theme::NotifyPriority::Normal);
-                        else
-                            ui->notify(cfg::tr("This can't be mined"),
-                                       ui::theme::NotifyPriority::Low);
-                    }
-                }
-                // Ткнул и отпустил — блок не поддался. Добывают
-                // удержанием, и сказать об этом надо один раз.
-                if (me.shortTap && ui && !mineHoldHintShown_) {
-                    mineHoldHintShown_ = true;
-                    ui->notify(cfg::tr("Hold the button to mine"),
-                               ui::theme::NotifyPriority::Normal);
-                }
-            }
-
-            // Износ: сломалось или вот-вот сломается. Предупреждение —
-            // заранее, пока есть время дойти до наковальни.
-            if (ui && player->brokenItem != items::ITEM_NONE) {
-                ui->notify(cfg::trf("%s broke — repair it", items::items().name(player->brokenItem)),
-                           ui::theme::NotifyPriority::High);
-                audio::events().uiError();
-            }
-            if (ui && player->wornItem != items::ITEM_NONE)
-                ui->notify(cfg::trf("%s is almost broken", items::items().name(player->wornItem)),
-                           ui::theme::NotifyPriority::Normal);
-            player->brokenItem = player->wornItem = items::ITEM_NONE;
-
-            // Phase 15: обновление пикапов с raycast-коллизией.
-            pickedUp_.clear();
-            items::updatePickups(*world, registry, player->entity(),
-                                 player->controller.state().position, dt,
-                                 &pickedUp_);
-            if (ui)
-                for (const auto& pk : pickedUp_) ui->notePickup(pk.itemId, pk.count);
-            items::updateTrampolines(registry, dt);
-        }
+        // ---- Ввод → команда → участник (DECISIONS Р3) ----
+        //
+        // Такт не читает кнопок: ввод этого устройства становится
+        // командой хозяина мира, и исполняется команда, а не нажатие.
+        // Пока открыт экран поверх игры, команды нет — игрок стоит,
+        // как стоял и раньше.
+        if (!uiBlockingInput)
+            commands_.push(tick, sim::HOST_PARTICIPANT, sampleLocalCommand());
+        commands_.drain(tick, [&](sim::ParticipantId who, const player::PlayerCommand& c) {
+            if (who == sim::HOST_PARTICIPANT) act(c, dt);
+        });
 
         // Мир
         if (spawner && player) {
@@ -2809,6 +2576,272 @@ struct Engine final : platform::App {
         // тактов нажатий не теряет — они ждут следующего.
         evJump_ = evBreak_ = evPlace_ = evAttack_ = evFinish_ =
             evInteract_ = evUseItem_ = evDash_ = evBlock_ = false;
+    }
+
+    /// Команда хозяина мира на этот такт — из ввода этого устройства:
+    /// экранных кнопок, клавиатуры и геймпада (они все приходят через
+    /// input::TouchInput) и направления взгляда.
+    player::PlayerCommand sampleLocalCommand() const {
+        player::PlayerCommand c;
+        c.move  = touch.moveAxis();
+        c.yaw   = cameraYawPitch.x;
+        c.pitch = cameraYawPitch.y;
+        if (touch.isButtonHeld(btnJump_))   c.held |= player::HOLD_JUMP;
+        if (touch.isButtonHeld(btnAttack_)) c.held |= player::HOLD_ATTACK;
+        if (touch.isButtonHeld(btnBlock_))  c.held |= player::HOLD_BLOCK;
+        if (touch.isButtonHeld(btnBreak_))  c.held |= player::HOLD_BREAK;
+        // Бег — двойное нажатие по джойстику, а не кнопка.
+        if (touch.sprintActive())           c.held |= player::HOLD_SPRINT;
+        if (evJump_)     c.pressed |= player::PRESS_JUMP;
+        if (evAttack_)   c.pressed |= player::PRESS_ATTACK;
+        if (evFinish_)   c.pressed |= player::PRESS_FINISHER;
+        if (evInteract_) c.pressed |= player::PRESS_INTERACT;
+        if (evDash_)     c.pressed |= player::PRESS_DASH;
+        if (evBlock_)    c.pressed |= player::PRESS_BLOCK;
+        if (evBreak_)    c.pressed |= player::PRESS_BREAK;
+        if (evPlace_)    c.pressed |= player::PRESS_PLACE;
+        if (evUseItem_)  c.pressed |= player::PRESS_USE_ITEM;
+        return c;
+    }
+
+    /// Исполнить команду игрока на такте: движение и бой, установка,
+    /// предмет из пояса, добыча, подбор.
+    void act(const player::PlayerCommand& c, f32 dt) {
+        // Phase 15: обновляем spatial hash перед боем
+        spatialHash.ensureFresh(registry);
+
+        // Пока чанк под игроком не сгенерирован, мир о нём ничего
+        // не знает: всё вокруг считается камнем, и столкновения
+        // вытолкнут игрока вверх. Ждём — это доли секунды на старте.
+        const glm::vec3 prePos = player->controller.state().position;
+        const bool groundKnown = world->isReadyAt((i32)std::floor(prePos.x),
+                                                  (i32)std::floor(prePos.z));
+        if (!groundKnown) {
+            if (!waitingForGround) {
+                waitingForGround = true;
+                LOGI("Жду генерацию чанка под игроком (%.1f %.1f)",
+                     (double)prePos.x, (double)prePos.z);
+            }
+        } else {
+            if (waitingForGround) {
+                waitingForGround = false;
+                LOGI("Чанк под игроком готов, физика включена");
+            }
+
+            player->updateWithHash(*world, &spatialHash, player::toInput(c), dt,
+                                   c.yaw, c.pitch);
+
+            // Смерть, возвращение и запомненный колодец — игрок
+            // должен узнать о каждом.
+            if (ui) {
+                if (player->justDied) {
+                    // Цена поражения называется вслух и сразу:
+                    // молча отнятое золото читается как поломка,
+                    // а не как правило игры.
+                    const auto gold = (unsigned long long)player->lostGold;
+                    const auto xp   = (unsigned long long)player->lostXp;
+                    if (gold > 0 && xp > 0) {
+                        ui->notify(cfg::trf("Lost %llu gold and %llu XP — the gold "
+                                            "waits where you fell", gold, xp),
+                                   ui::theme::NotifyPriority::High);
+                    } else if (gold > 0) {
+                        ui->notify(cfg::trf("Lost %llu gold — it waits "
+                                            "where you fell", gold),
+                                   ui::theme::NotifyPriority::High);
+                    } else if (xp > 0) {
+                        ui->notify(cfg::trf("You died and lost %llu XP", xp),
+                                   ui::theme::NotifyPriority::High);
+                    } else {
+                        ui->notify(cfg::T(cfg::StrKey::Notif_Died),
+                                   ui::theme::NotifyPriority::High);
+                    }
+                    // Прошлый узелок пропал — об этом тоже вслух:
+                    // иначе игрок пойдёт за ним и не найдёт.
+                    if (player->burnedGold > 0)
+                        ui->notify(cfg::trf("The %llu gold left at your last "
+                                            "death is gone",
+                                            (unsigned long long)player->burnedGold),
+                                   ui::theme::NotifyPriority::Normal);
+                    player->lostGold = player->lostXp = player->burnedGold = 0;
+                }
+                if (player->justRespawned)
+                    ui->notify(cfg::T(cfg::StrKey::Notif_Respawned),
+                               ui::theme::NotifyPriority::High);
+                if (player->newRespawnPoint)
+                    ui->notify(cfg::T(cfg::StrKey::Notif_WellBound),
+                               ui::theme::NotifyPriority::Normal);
+                // Логово: без слова об этом «вокруг одни волки»
+                // читается как поломка спавна.
+                // Удар о землю: без слова игрок не поймёт, за
+                // что у него убавилось здоровья.
+                if (player->lastFallDamage > 0.f)
+                    ui->notify(cfg::T(cfg::StrKey::Notif_Fall),
+                               ui::theme::NotifyPriority::High);
+                // Деревня: чем она живёт, видно по домам, но
+                // сказать об этом словами дешевле и вернее.
+                if (player->justDrowned)
+                    ui->notify(cfg::T(cfg::StrKey::Notif_Drowning),
+                               ui::theme::NotifyPriority::High);
+                // Про парирование рассказываем ровно один раз и
+                // ровно тогда, когда игрок уже что-то принял на
+                // защиту: до первого блока объяснять нечего, а
+                // после него у него в руках половина механики и
+                // не хватает второй.
+                if (player->pendingParryHint) {
+                    player->pendingParryHint = false;
+                    ui->notify(cfg::T(cfg::StrKey::Hint_Parry),
+                               ui::theme::NotifyPriority::High);
+                }
+                // Выученное заклинание: чем его колдовать, иначе
+                // не догадаться — руна молча появилась в поясе.
+                if (player->grantedRune != 0) {
+                    const auto& rdef = items::items().get(player->grantedRune);
+                    ui->notify(cfg::trf("New spell: %s. Equip its rune and attack to cast.",
+                                        cfg::tr(combat::weapons().get(
+                                            rdef.payload.weaponId).name)),
+                               ui::theme::NotifyPriority::High);
+                    player->grantedRune = 0;
+                }
+                if (player->enteredVillage) {
+                    cfg::StrKey k = cfg::StrKey::Notif_VillageFarmstead;
+                    switch (player->villageStyle) {
+                        case world::VillageStyle::Stonemason:
+                            k = cfg::StrKey::Notif_VillageStonemason; break;
+                        case world::VillageStyle::Garrison:
+                            k = cfg::StrKey::Notif_VillageGarrison;   break;
+                        case world::VillageStyle::Woodland:
+                            k = cfg::StrKey::Notif_VillageWoodland;   break;
+                        default: break;
+                    }
+                    ui->notify(cfg::T(k), ui::theme::NotifyPriority::Normal);
+                }
+                if (player->enteredLair) {
+                    cfg::StrKey k = cfg::StrKey::Notif_LairWolves;
+                    switch (player->lairKind) {
+                        case world::LairKind::Skeletons:
+                            k = cfg::StrKey::Notif_LairSkeletons; break;
+                        case world::LairKind::Goblins:
+                            k = cfg::StrKey::Notif_LairGoblins;   break;
+                        case world::LairKind::Slimes:
+                            k = cfg::StrKey::Notif_LairSlimes;    break;
+                        default: break;
+                    }
+                    ui->notify(cfg::T(k), ui::theme::NotifyPriority::High);
+                }
+            }
+
+            // Спасение из-под мира. Провалиться теперь неоткуда — ниже
+            // нулевой отметки мир отвечает камнем, — но сохранения,
+            // сделанные до этой починки, хранят игрока далеко внизу, да
+            // и любая будущая щель в столкновениях не должна означать
+            // падение без возврата.
+            glm::vec3 p = player->controller.state().position;
+            // NaN проходил мимо обеих проверок высоты (сравнения с NaN
+            // ложны), а (i32)floor(NaN) — неопределённое поведение: игрок
+            // навсегда «исчезал», и то же NaN уходило в сохранение.
+            const bool finite = std::isfinite(p.x) && std::isfinite(p.y) &&
+                                std::isfinite(p.z);
+            if (!finite) {
+                p = haveFinitePlayerPos_ ? lastFinitePlayerPos_
+                                         : glm::vec3(0.f, -1.f, 0.f);
+                p.y = -1.f;                // пусть спасёт ветка ниже
+            }
+            if (!finite || p.y < 0.f || p.y > (f32)world::CHUNK_SIZE_Y + 16.f) {
+                const i32 surf = world->generator().surfaceHeight(
+                    (i32)std::floor(p.x), (i32)std::floor(p.z));
+                const glm::vec3 rescued{ p.x, (f32)surf + 1.5f, p.z };
+                LOGW("Игрок вне мира (y=%.1f) — возвращён на поверхность y=%.1f",
+                     (double)p.y, (double)rescued.y);
+                player->controller.setPosition(rescued);
+            } else {
+                lastFinitePlayerPos_ = p;
+                haveFinitePlayerPos_ = true;
+            }
+        }
+
+        if (c.presses(player::PRESS_USE_ITEM)) {
+            if (auto* inv = player->inventory()) {
+                u32 slot = items::INV_HOTBAR_OFFSET + inv->activeHotbar;
+                player->useItem(*world, slot);
+            }
+        }
+
+        if (c.presses(player::PRESS_PLACE)) {
+            u16 blockId = player->selectedBlock();
+            if (blockId != 0) {
+                glm::vec3 before = player->controller.state().position;
+                if (player->tryPlaceBlock(*world, blockId)) {
+                    glm::vec3 d = player->aimDir();
+                    glm::vec3 target = player->controller.state().position +
+                                       glm::vec3(0.f, 1.3f, 0.f) + d * 2.f;
+                    audio::events().blockPlace(blockId, target);
+                }
+                (void)before;
+            }
+        }
+
+        // ---- Добыча ----
+        //
+        // Кнопку держат, а не жмут: блок бьют, пока она зажата, и
+        // сколько бить — решают блок и инструмент (Player::mine).
+        // Нажатие этого такта тоже в счёт: касание и первый опрос
+        // удержания приходятся на разные такты.
+        {
+            const bool pressed = c.presses(player::PRESS_BREAK);
+            const bool held = c.holds(player::HOLD_BREAK) || pressed;
+            const player::MineEvents me = player->mine(*world, pressed, held, dt);
+            const glm::vec3 at = glm::vec3(me.block) + glm::vec3(0.5f);
+            if (me.broke) {
+                audio::events().blockBreak(me.blockType, at);
+                // Щепки цвета самого блока.
+                world::blockBreakBurst(me.block, me.blockType);
+            } else if (me.hit) {
+                audio::events().hitBlock(me.blockType, at);
+                world::blockChipBurst(me.block, me.blockType, me.face);
+            } else if (me.refused) {
+                // Удар пришёлся, но взять нечем. Раньше это была
+                // полная тишина — неотличимая от «палец не попал»;
+                // теперь ещё и слово: чем же его брать.
+                audio::events().hitBlock(me.blockType, at);
+                if (ui) {
+                    if (me.needTool != items::ITEM_NONE)
+                        ui->notify(cfg::trf("Needs %s or better",
+                                            items::items().name(me.needTool)),
+                                   ui::theme::NotifyPriority::Normal);
+                    else
+                        ui->notify(cfg::tr("This can't be mined"),
+                                   ui::theme::NotifyPriority::Low);
+                }
+            }
+            // Ткнул и отпустил — блок не поддался. Добывают
+            // удержанием, и сказать об этом надо один раз.
+            if (me.shortTap && ui && !mineHoldHintShown_) {
+                mineHoldHintShown_ = true;
+                ui->notify(cfg::tr("Hold the button to mine"),
+                           ui::theme::NotifyPriority::Normal);
+            }
+        }
+
+        // Износ: сломалось или вот-вот сломается. Предупреждение —
+        // заранее, пока есть время дойти до наковальни.
+        if (ui && player->brokenItem != items::ITEM_NONE) {
+            ui->notify(cfg::trf("%s broke — repair it", items::items().name(player->brokenItem)),
+                       ui::theme::NotifyPriority::High);
+            audio::events().uiError();
+        }
+        if (ui && player->wornItem != items::ITEM_NONE)
+            ui->notify(cfg::trf("%s is almost broken", items::items().name(player->wornItem)),
+                       ui::theme::NotifyPriority::Normal);
+        player->brokenItem = player->wornItem = items::ITEM_NONE;
+
+        // Phase 15: обновление пикапов с raycast-коллизией.
+        pickedUp_.clear();
+        items::updatePickups(*world, registry, player->entity(),
+                             player->controller.state().position, dt,
+                             &pickedUp_);
+        if (ui)
+            for (const auto& pk : pickedUp_) ui->notePickup(pk.itemId, pk.count);
+        items::updateTrampolines(registry, dt);
     }
 
     /// Представление игрового кадра: всё, что только показывает.
