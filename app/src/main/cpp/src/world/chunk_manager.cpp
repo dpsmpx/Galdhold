@@ -9,9 +9,15 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <memory>
 #include <vector>
 
 namespace world {
+
+ChunkManager::ChunkManager(u64 seed, i32 viewDistance)
+    : VoxelWorld(std::make_unique<TerrainSource>(seed), viewDistance) {}
+
+ChunkManager::~ChunkManager() = default;
 
 void TerrainSource::generate(Chunk& c) const {
     const i32 cx = c.coord.x, cz = c.coord.z;

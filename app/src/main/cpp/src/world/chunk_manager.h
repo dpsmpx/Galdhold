@@ -53,8 +53,13 @@ private:
 /// Мир VoxelRPG: воксельный мир движка, наполняемый TerrainSource.
 class ChunkManager : public VoxelWorld {
 public:
-    explicit ChunkManager(u64 seed, i32 viewDistance = 8)
-        : VoxelWorld(std::make_unique<TerrainSource>(seed), viewDistance) {}
+    explicit ChunkManager(u64 seed, i32 viewDistance = 8);
+    /// Вне заголовка нарочно: деструктор — ключевая функция класса, и
+    /// таблица виртуальных функций вместе со сведениями о типе
+    /// создаётся только в chunk_manager.cpp. Иначе её строил бы каждый
+    /// включивший, в том числе тесты, собранные с RTTI, — и ссылался бы
+    /// на сведения о типе VoxelWorld, которых в сборке без RTTI нет.
+    ~ChunkManager() override;
 
     const TerrainGenerator& generator() const {
         return static_cast<const TerrainSource&>(source()).generator();
