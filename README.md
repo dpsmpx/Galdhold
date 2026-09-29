@@ -30,8 +30,8 @@
 > недоступен, поэтому аппаратная проверка не заменяет отдельные
 > validation-погоны на хосте.
 >
-> Что проверено и чем — [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md).
-> Полный аудит игровых цепочек — [docs/GAMEPLAY_AUDIT.md](docs/GAMEPLAY_AUDIT.md).
+> Что проверено и чем — [docs/audits/CODE_REVIEW.md](docs/audits/CODE_REVIEW.md).
+> Полный аудит игровых цепочек — [docs/audits/GAMEPLAY_AUDIT.md](docs/audits/GAMEPLAY_AUDIT.md).
 > Текущие незавершённые хвосты — [TODO.md](TODO.md).
 > Полная история изменений — [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
@@ -467,6 +467,8 @@
 следственные связи, а затем перейти к финальной полировке и
 продакшен-подготовке.
 
+Полный список этапов с постановками задач — [ROADMAP/ROADMAP.md](ROADMAP/ROADMAP.md).
+
 ### Ближайшие и крупные этапы
 
 - **Sky Voxel Redesign.** Переработка неба в соответствии с новой
@@ -874,8 +876,13 @@ export RELEASE_KEY_PASSWORD=...
 ├── build.sh                        сборка APK в Termux
 ├── build_gradle.sh                 сборка через gradle
 ├── README.md
-├── Technical_Task.md               исходное техзадание
-├── docs/                           архитектура, аудиты, история изменений
+├── CLAUDE.md                       правила работы над проектом
+├── TODO.md                         что сейчас не закончено
+├── LICENSE, LICENSE_ru             лицензия (официальный текст — русский)
+├── ROADMAP/                        планы разработки: ROADMAP.md и задачи к нему
+├── docs/                           устройство систем, правила, история изменений
+│   ├── audits/                     аудиты и ревью на момент проведения
+│   └── direction/                  техзадание, направление, сравнения, стратегия
 ├── app/
 │   ├── build.gradle
 │   └── src/main/
@@ -1167,22 +1174,53 @@ export RELEASE_KEY_PASSWORD=...
 
 ## Документация
 
+В корне — только точки входа: этот README, [TODO.md](TODO.md),
+[CLAUDE.md](CLAUDE.md) и лицензия. Остальное разложено по каталогам:
+`docs/` — как устроено сейчас, `docs/audits/` — аудиты на момент
+проведения, `docs/direction/` — куда проект движется, `ROADMAP/` —
+планы разработки.
+
+### Устройство и правила — `docs/`
+
 | Файл | О чём |
 |------|-------|
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | устройство систем и связи между ними |
 | [docs/CHANGELOG.md](docs/CHANGELOG.md) | что и почему менялось, по датам |
 | [docs/WORLD_GENERATION.md](docs/WORLD_GENERATION.md) | генерация мира: цепочка причин, масштабы, растения, замеры |
-| [docs/ENGINEERING_AUDIT.md](docs/ENGINEERING_AUDIT.md) | инженерный аудит: дефекты, исправления, остаточный долг |
-| [TODO.md](TODO.md) | что сейчас не закончено |
-| [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md) | что проверено и чем |
-| [docs/GAMEPLAY_AUDIT.md](docs/GAMEPLAY_AUDIT.md) | аудит игровых цепочек, интеграции и ранее найденных неиспользуемых путей |
-| [docs/STABILITY_AUDIT.md](docs/STABILITY_AUDIT.md) | падения, гонки, утечки |
-| [docs/RENDER_AUDIT.md](docs/RENDER_AUDIT.md), [docs/RENDER_ARCH_AUDIT.md](docs/RENDER_ARCH_AUDIT.md) | разбор рендера |
-| [docs/UI_DESIGN_SYSTEM.md](docs/UI_DESIGN_SYSTEM.md), [docs/UI_UX_AUDIT.md](docs/UI_UX_AUDIT.md) | правила интерфейса и их нарушения |
+| [docs/GRAPHICS_SETTINGS.md](docs/GRAPHICS_SETTINGS.md) | настройки графики: пресеты, цена каждой настройки, что пересоздаётся |
+| [docs/UI_DESIGN_SYSTEM.md](docs/UI_DESIGN_SYSTEM.md) | правила интерфейса |
 | [docs/ANIMATION_SYSTEM.md](docs/ANIMATION_SYSTEM.md), [docs/ENTITY_VISUAL_ARCHITECTURE.md](docs/ENTITY_VISUAL_ARCHITECTURE.md) | оснастка, поза, походка |
 | [docs/CHARACTER_STYLE_GUIDE.md](docs/CHARACTER_STYLE_GUIDE.md), [docs/VILLAGE_STYLE_GUIDE.md](docs/VILLAGE_STYLE_GUIDE.md) | как должны выглядеть существа и деревни |
-| [docs/AAA_DIRECTION.md](docs/AAA_DIRECTION.md), [docs/AI_ITERATIONS.md](docs/AI_ITERATIONS.md) | куда игре расти и что по этому списку уже сделано |
-| [docs/CUBE_WORLD_COMPARISON.md](docs/CUBE_WORLD_COMPARISON.md) | сравнение с Cube World: визуальный стиль и перемещение |
+| [TODO.md](TODO.md) | что сейчас не закончено |
+
+### Аудиты — `docs/audits/`
+
+| Файл | О чём |
+|------|-------|
+| [docs/audits/CODE_REVIEW.md](docs/audits/CODE_REVIEW.md) | что проверено и чем |
+| [docs/audits/ENGINEERING_AUDIT.md](docs/audits/ENGINEERING_AUDIT.md) | инженерный аудит: дефекты, исправления, остаточный долг |
+| [docs/audits/GAMEPLAY_AUDIT.md](docs/audits/GAMEPLAY_AUDIT.md) | аудит игровых цепочек, интеграции и ранее найденных неиспользуемых путей |
+| [docs/audits/STABILITY_AUDIT.md](docs/audits/STABILITY_AUDIT.md) | падения, гонки, утечки |
+| [docs/audits/RENDER_AUDIT.md](docs/audits/RENDER_AUDIT.md), [docs/audits/RENDER_ARCH_AUDIT.md](docs/audits/RENDER_ARCH_AUDIT.md) | разбор рендера |
+| [docs/audits/UI_UX_AUDIT.md](docs/audits/UI_UX_AUDIT.md) | нарушения правил интерфейса |
+| [docs/audits/CHATGPT_AUDIT.md](docs/audits/CHATGPT_AUDIT.md) | статический аудит ChatGPT: сохранения, мир, квесты, бой |
+| [docs/audits/TECHNOLOGY_AUDIT.md](docs/audits/TECHNOLOGY_AUDIT.md) | аудит технологического стека и его аналогов |
+
+### Направление — `docs/direction/`
+
+| Файл | О чём |
+|------|-------|
+| [docs/direction/TECHNICAL_TASK.md](docs/direction/TECHNICAL_TASK.md) | исходное техзадание |
+| [docs/direction/AAA_DIRECTION.md](docs/direction/AAA_DIRECTION.md), [docs/direction/AI_ITERATIONS.md](docs/direction/AI_ITERATIONS.md) | куда игре расти и что по этому списку уже сделано |
+| [docs/direction/CUBE_WORLD_COMPARISON.md](docs/direction/CUBE_WORLD_COMPARISON.md) | сравнение с Cube World: визуальный стиль и перемещение |
+| [docs/direction/COMPETITIVENESS_AUDIT.md](docs/direction/COMPETITIVENESS_AUDIT.md) | конкурентоспособность рядом с Minecraft, Valheim, Veloren и другими |
+| [docs/direction/ENGINE_SEPARATION.md](docs/direction/ENGINE_SEPARATION.md) | выделение движка из игры: VoxelEngine, VoxelRPG, EarthVoxel |
+
+### Планы — `ROADMAP/`
+
+| Файл | О чём |
+|------|-------|
+| [ROADMAP/ROADMAP.md](ROADMAP/ROADMAP.md) | этапы разработки: сделанное и оставшееся, у крупных этапов — отдельный файл с постановкой задачи |
 
 ---
 
