@@ -95,6 +95,8 @@ jobs:
           mkdir -p third_party/entt/include/entt
           cp third_party/entt-src/single_include/entt/entt.hpp \
              third_party/entt/include/entt/
+          git clone --depth=1 -q --branch v3.4.0 \
+              https://github.com/marzer/tomlplusplus.git third_party/tomlplusplus
 
       # Отдельного шага компиляции шейдеров здесь больше нет: их
       # собирает сама сборка APK (задача compileShaders в
@@ -127,6 +129,10 @@ jobs:
           need 'assets/shaders/voxel.vert.spv'
           need 'assets/shaders/voxel.frag.spv'
           need 'AndroidManifest.xml'
+          # Файлы контента: без них у мобов и жителей нет ни здоровья,
+          # ни размеров, и мир населён пустыми телами.
+          need 'assets/content/mobs.toml'
+          need 'assets/content/npcs.toml'
 
           # Шейдер в APK обязан быть собран ИЗ ТЕКУЩЕГО исходника.
           #
