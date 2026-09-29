@@ -5094,7 +5094,7 @@ void testGraphicsSettingsEffects() {
             drops.push_back(d);
         }
         const glm::vec3 eye(0.f, 70.f, -1.f);
-        std::vector<render::MobInstance> hi, lo;
+        std::vector<render::BoxInstance> hi, lo;
         render::precipInstances(drops, 0.f, eye, hi, render::particleBudget(ParticleQuality::High));
         render::precipInstances(drops, 0.f, eye, lo, render::particleBudget(ParticleQuality::Low));
         char m[160];
@@ -5110,7 +5110,7 @@ void testGraphicsSettingsEffects() {
         b.origin = { 0.f, 70.f, 4.f };
         b.count = 64; b.speed = 1.f; b.size = 0.1f; b.life = 5.f; b.color = 0xFFFFFFFFu;
         pool.emit(b);
-        std::vector<render::MobInstance> dh, dl, doff;
+        std::vector<render::BoxInstance> dh, dl, doff;
         render::particleInstances(pool, eye, dh, render::particleBudget(ParticleQuality::High));
         render::particleInstances(pool, eye, dl, render::particleBudget(ParticleQuality::Low));
         render::particleInstances(pool, eye, doff, render::particleBudget(ParticleQuality::Off));
@@ -16268,7 +16268,7 @@ void testEntityInstanceBudget() {
         // бюджет назван, чтобы следующее усложнение моделей упёрлось
         // в проверку, а не в кадр на устройстве.
         check(perEntity <= 20.f, "на сущность уходит не больше двадцати коробок");
-        check(fifty * sizeof(render::MobInstance) <= 64u * 1024u,
+        check(fifty * sizeof(render::BoxInstance) <= 64u * 1024u,
               "полсотни существ укладываются в 64 КБ инстанс-буфера");
     }
 
@@ -16331,7 +16331,7 @@ void testInstanceColorByteOrder() {
     // Атрибут объявлен VK_FORMAT_R8G8B8A8_UNORM. Такой формат берёт
     // четыре байта В ПОРЯДКЕ ПАМЯТИ, а не разряды слова. Значит
     // проверять надо именно память, а не число.
-    render::MobInstance inst{};
+    render::BoxInstance inst{};
     inst.colorGpu = render::packInstanceColor(0xF2D3B0FFu);   // тон кожи
 
     u8 bytes[4];
@@ -16375,13 +16375,13 @@ void testInstanceColorByteOrder() {
     // Поле называется colorGpu нарочно: забытое место присваивания не
     // соберётся. Проверка стережёт и это имя, и формат атрибута — на
     // нём держится вся раскладка байтов.
-    const std::string h = readSource("app/src/main/cpp/src/render/mob_renderer.h");
+    const std::string h = readSource("app/src/main/cpp/src/render/box_instance.h");
     if (!h.empty()) {
         check(h.find("u32       colorGpu;") != std::string::npos,
               "поле инстанса называется colorGpu");
         check(h.find("VK_FORMAT_R8G8B8A8_UNORM") != std::string::npos,
               "атрибут цвета читает байты в порядке памяти");
-        check(h.find("static_assert(offsetof(MobInstance, colorGpu) == 24);")
+        check(h.find("static_assert(offsetof(BoxInstance, colorGpu) == 24);")
               != std::string::npos, "смещение цвета сверяется компилятором");
     }
     usize raws = 0;
@@ -20670,7 +20670,7 @@ void testRainAndSnowParticles() {
             // Глаз для инстансов — далеко вверху: у самого глаза капли
             // гаснут, а здесь проверяется, что вдали не пропала ни одна.
             const glm::vec3 far = eye + glm::vec3(0.f, 500.f, 0.f);
-            std::vector<render::MobInstance> inst;
+            std::vector<render::BoxInstance> inst;
             render::precipInstances(p, 0.f, far, inst);
             check(inst.size() == p.liveCount(),
                   "инстансов ровно столько, сколько живых капель");
@@ -20687,7 +20687,7 @@ void testRainAndSnowParticles() {
                 check(fwd.y < -0.9f, "и смотрит вниз, куда и падает");
             }
 
-            std::vector<render::MobInstance> snowInst;
+            std::vector<render::BoxInstance> snowInst;
             world::Precipitation s;
             for (i32 i = 0; i < 40; ++i)
                 s.update(mgr, eye, 1.f, 1.f, glm::vec2{ 0.f }, 1.f / 60.f);
@@ -20715,7 +20715,7 @@ void testRainAndSnowParticles() {
                         if (d.alive && glm::length(d.pos - at) <= r) ++n;
                     return n;
                 };
-                std::vector<render::MobInstance> nearInst;
+                std::vector<render::BoxInstance> nearInst;
                 render::precipInstances(p, 0.f, d0->pos, nearInst);
                 check(nearInst.size() ==
                           p.liveCount() - countNear(d0->pos, render::PRECIP_NEAR_HIDE),
@@ -29497,7 +29497,7 @@ void testHitsLeaveAMark() {
         // Догоревшие в список для рендера не попадают: к этому
         // моменту часть горсти уже погасла.
         {
-            std::vector<render::MobInstance> inst;
+            std::vector<render::BoxInstance> inst;
             render::particleInstances(p, eye, inst);
             std::snprintf(m, sizeof(m),
                           "в список рендера попали только живые: %u из %u в пуле",
@@ -29587,7 +29587,7 @@ void testHitsLeaveAMark() {
 
         // Глаз далеко: гашение у камеры проверяется отдельно, ниже.
         const glm::vec3 far{ 1.f, 90.f, 2.f };
-        std::vector<render::MobInstance> inst;
+        std::vector<render::BoxInstance> inst;
         render::particleInstances(p, far, inst);
         check(inst.size() == p.liveCount(),
               "инстансов ровно столько, сколько живых осколков");
@@ -29603,7 +29603,7 @@ void testHitsLeaveAMark() {
             // И повёрнут: гранями по осям мира стоял бы блок, а не
             // обломок.
             i32 axisAligned = 0;
-            for (const render::MobInstance& q : inst) {
+            for (const render::BoxInstance& q : inst) {
                 const glm::vec3 fwd = orient::qrot(q.rot, glm::vec3(0, 0, 1));
                 if (std::fabs(fwd.z) > 0.999f) ++axisAligned;
             }
@@ -29635,12 +29635,12 @@ void testHitsLeaveAMark() {
             // осветлённая копия.
             world::particles().reset();
             world::blockBreakBurst({ 2, 70, 2 }, world::STONE);
-            std::vector<render::MobInstance> chips;
+            std::vector<render::BoxInstance> chips;
             render::particleInstances(world::particles(), glm::vec3(0.f, 90.f, 0.f), chips);
             const world::BlockDef& st = world::blocks().get(world::STONE);
             const i32 wantR = (i32)((st.colorTop >> 24) & 0xFFu);
             i32 sum = 0, n = 0;
-            for (const render::MobInstance& q : chips) {
+            for (const render::BoxInstance& q : chips) {
                 // Обратно из порядка видеокарты: R — младший байт.
                 const i32 r = (i32)(q.colorGpu & 0xFFu);
                 sum += (i32)((f32)r * render::PROJECTILE_FRAG_GAIN);
@@ -30009,7 +30009,7 @@ void testYouCanSeeWhoYouFight() {
         b.color = 0xFFFFFFFFu;
         p.emit(b);
 
-        std::vector<render::MobInstance> inst;
+        std::vector<render::BoxInstance> inst;
 
         // Глаз ровно там же, где горсть.
         render::particleInstances(p, glm::vec3(0.f, 64.f, 0.f), inst);

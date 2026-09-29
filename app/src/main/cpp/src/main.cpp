@@ -297,8 +297,8 @@ struct Engine {
     world::Precipitation                   precip;
     /// Их же в виде инстансов — буфер живёт между кадрами, чтобы не
     /// выделять память шестьдесят раз в секунду.
-    std::vector<render::MobInstance>       precipInstances;
-    std::vector<render::MobInstance>       particleInstances;
+    std::vector<render::BoxInstance>       precipInstances;
+    std::vector<render::BoxInstance>       particleInstances;
 
     cfg::PlaytimeTracker playtime;
     f32  autosaveTimer  = 0.f;

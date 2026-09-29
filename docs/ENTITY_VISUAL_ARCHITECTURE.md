@@ -20,7 +20,7 @@ MobRenderer::rebuild()        ← yaw считается ЗДЕСЬ, кажды�
         │  yaw = atan2(vel.x, vel.z)
         │  offset частей поворачивается на процессоре
         ▼
-MobInstance { pos, size, color, yaw }
+BoxInstance { pos, size, color, yaw }
         │
 shaders/mob.vert              ← куб поворачивается ЗДЕСЬ, второй раз
         ▼
@@ -276,8 +276,8 @@ z' = -x·sin(yaw) + z·cos(yaw)
 ### 6.4b Вершинный формат объявляется один раз
 
 Четыре рендера (мобы, NPC, предметы, снаряды) делят формат инстанса
-`MobInstance`. Его таблица `VertexAttr`, таблицы куба и смещения полей
-объявляются **в одном месте** — `render/mob_renderer.h`. Дословные
+`BoxInstance`. Его таблица `VertexAttr`, таблицы куба и смещения полей
+объявляются **в одном месте** — `render/box_instance.h`. Дословные
 копии в каждом рендере и были исходной ошибкой: при смене формата
 правку получал один файл из четырёх, а остальные продолжали читать
 чужие байты. Vulkan об этом не сообщает, картинка просто становится
@@ -307,7 +307,7 @@ walkPhase += distanceTravelled / strideLength · 2π
 |---|---|---|
 | 1 | Аудит цепочки, причина бокового хода доказана численно | этот документ |
 | 2 | Единый источник истины поворота; `Facing` как состояние | `core/orientation.h`, `ecs/components.h` |
-| 3 | Иерархия частей, поза, сборка; кватернион в инстансе; единый вершинный формат | `entity/rig.h`, `entity/locomotion.h`, `entity/mob_rigs.cpp`, `render/mob_renderer.h` |
+| 3 | Иерархия частей, поза, сборка; кватернион в инстансе; единый вершинный формат | `entity/rig.h`, `entity/locomotion.h`, `entity/mob_rigs.cpp`, `render/box_instance.h` |
 | 3 | Двуногий; рендер NPC переведён на оснастку | `entity/humanoid_rig.*`, `render/npc_renderer.cpp` |
 | 4 | Модель игрока — её не было вовсе | `player/player_rig.*` |
 | 5 | Фаза шага идёт путём, а не временем | `ecs::Gait`, `entity/locomotion.h` |

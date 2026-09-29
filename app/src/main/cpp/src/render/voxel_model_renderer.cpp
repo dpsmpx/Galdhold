@@ -3,7 +3,6 @@
  * @brief Рендер: воксельные модели из мелких вокселей, по экземпляру на вещь.
  */
 #include "voxel_model_renderer.h"
-#include "mob_renderer.h"
 #include "../core/log.h"
 #include <algorithm>
 #include <utility>

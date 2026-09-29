@@ -54,12 +54,12 @@ public:
     void setUiSystem(ui::UiSystem* u) { ui_ = u; }
 
     /// Осадки на этот кадр. Зовётся ДО prepareFrame.
-    void setPrecip(const MobInstance* data, u32 count) {
+    void setPrecip(const BoxInstance* data, u32 count) {
         projRenderer_.setPrecip(data, count);
     }
 
     /// Осколки на этот кадр. Зовётся ДО prepareFrame.
-    void setParticles(const MobInstance* data, u32 count) {
+    void setParticles(const BoxInstance* data, u32 count) {
         projRenderer_.setParticles(data, count);
     }
 

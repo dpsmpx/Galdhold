@@ -40,7 +40,7 @@ static_assert(sizeof(VoxelModelInstance) == 48);
 /// Вершинный формат моделей: меш (привязка 0) и экземпляр (1).
 /// Смещения набраны числами — и сверены с полями static_assert'ами
 /// ниже: разъехавшиеся руками смещения и были исходной ошибкой у
-/// рендеров MobInstance.
+/// рендеров BoxInstance.
 static const vk::VertexBinding VOXMODEL_BINDINGS[2] = {
     { sizeof(VoxelModelVertex),   false },
     { sizeof(VoxelModelInstance), true  },

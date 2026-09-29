@@ -17,7 +17,7 @@
 namespace render {
 
 // Вершинный формат и геометрия куба — общие для всех рендеров
-// MobInstance, см. MOB_ATTRS в mob_renderer.h.
+// BoxInstance, см. BOX_ATTRS в box_instance.h.
 
 ModelPose pickupPose(const items::ItemPickup& p, const glm::vec3& at, f32 modelHeight,
                      f32 timeSec) {
@@ -44,7 +44,7 @@ ModelPose pickupPose(const items::ItemPickup& p, const glm::vec3& at, f32 modelH
 }
 
 void pickupGlints(ecs::Registry& reg, f32 timeSec, const glm::vec3& eye,
-                  std::vector<MobInstance>& out, f32 maxDist)
+                  std::vector<BoxInstance>& out, f32 maxDist)
 {
     auto& pool = reg.pool<items::ItemPickup>();
     for (usize i = 0; i < pool.size(); ++i) {
@@ -66,7 +66,7 @@ void pickupGlints(ecs::Registry& reg, f32 timeSec, const glm::vec3& eye,
             const f32 a = timeSec * 1.6f + phase + (f32)k * 3.14159f;
             // Мерцание: каждая искра то вспыхивает, то почти гаснет.
             const f32 tw = 0.5f + 0.5f * std::sin(timeSec * 3.1f + phase * 2.f + (f32)k * 2.1f);
-            MobInstance inst{};
+            BoxInstance inst{};
             inst.pos = tf->position + glm::vec3(std::cos(a) * 0.24f,
                                                 0.30f + 0.08f * std::sin(a * 1.3f),
                                                 std::sin(a) * 0.24f);

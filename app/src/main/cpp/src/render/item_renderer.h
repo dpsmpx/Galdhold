@@ -49,7 +49,7 @@ constexpr f32 PICKUP_BOB   = 0.035f;
 /// рисовать её незачем. Мигающий перед исчезновением предмет искрит
 /// вместе с ним.
 void pickupGlints(ecs::Registry& reg, f32 timeSec, const glm::vec3& eye,
-                  std::vector<MobInstance>& out, f32 maxDist = 28.f);
+                  std::vector<BoxInstance>& out, f32 maxDist = 28.f);
 
 /// Сколько моделей рисовать на стопку: одна, две или три — горка
 /// видна издалека, число всё равно покажет сумка.

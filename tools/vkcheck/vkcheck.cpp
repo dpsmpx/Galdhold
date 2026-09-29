@@ -1233,17 +1233,17 @@ int main(int argc, char** argv) {
                     d.alive = true;
                     drops.push_back(d);
                 }
-        std::vector<render::MobInstance> inst;
+        std::vector<render::BoxInstance> inst;
         render::precipInstances(drops, snow ? 1.f : 0.f, e, inst);
         glowCount = (u32)inst.size();
-        if (!cubeVb.create(dev, phys, sizeof(render::MOB_CUBE_V), vk::BufferUsage::Vertex, true) ||
-            !cubeIb.create(dev, phys, sizeof(render::MOB_CUBE_I), vk::BufferUsage::Index, true) ||
-            !glowInst.create(dev, phys, std::max<usize>(1, inst.size()) * sizeof(render::MobInstance),
+        if (!cubeVb.create(dev, phys, sizeof(render::UNIT_CUBE_V), vk::BufferUsage::Vertex, true) ||
+            !cubeIb.create(dev, phys, sizeof(render::UNIT_CUBE_I), vk::BufferUsage::Index, true) ||
+            !glowInst.create(dev, phys, std::max<usize>(1, inst.size()) * sizeof(render::BoxInstance),
                              vk::BufferUsage::Vertex, true))
             return 1;
-        cubeVb.write(render::MOB_CUBE_V, sizeof(render::MOB_CUBE_V));
-        cubeIb.write(render::MOB_CUBE_I, sizeof(render::MOB_CUBE_I));
-        if (!inst.empty()) glowInst.write(inst.data(), inst.size() * sizeof(render::MobInstance));
+        cubeVb.write(render::UNIT_CUBE_V, sizeof(render::UNIT_CUBE_V));
+        cubeIb.write(render::UNIT_CUBE_I, sizeof(render::UNIT_CUBE_I));
+        if (!inst.empty()) glowInst.write(inst.data(), inst.size() * sizeof(render::BoxInstance));
         vk::PipelineDesc d = render::glowPipelineDesc(sceneRp, desc.layout(), DEPTH);
         d.samples = sceneSamples;
         if (!glowPipe.create(dev, shaders, d)) { std::printf("vkcheck: конвейер свечения\n"); return 1; }
