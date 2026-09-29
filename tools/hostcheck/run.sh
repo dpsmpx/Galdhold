@@ -251,6 +251,11 @@ fi
 # ---- обход граней ----
 # Половина каждого куба мобов и NPC просвечивала насквозь: три грани из
 # шести были намотаны наоборот. Компилятору такая таблица безразлична.
+echo "==> Граница движка..."
+if ! python3 "$PROJ/tools/hostcheck/check_engine_boundary.py"; then
+    exit 1
+fi
+
 echo "==> Обход граней..."
 if ! python3 "$PROJ/tools/hostcheck/check_winding.py"; then
     exit 1
