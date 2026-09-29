@@ -1,0 +1,75 @@
+/**
+ * @file entity_layer.h
+ * @brief VoxelRPG в кадре движка: существа, предметы, снаряды, свечение.
+ *
+ * Слой сцены игры (render/scene_layer.h). Кадр — ландшафт, растения,
+ * небо, вода, тени — рисует движок; всё, что VoxelRPG ставит в мир
+ * сверх этого, рисует этот слой: мобы, жители вместе с игроком,
+ * предметы на земле и батуты, снаряды и вспышки ударов, а ещё осадки
+ * и осколки — они идут тем же потоком свечения, что и заклинания.
+ */
+#pragma once
+#include "scene_layer.h"
+#include "box_instance.h"
+#include "mob_renderer.h"
+#include "npc_renderer.h"
+#include "item_renderer.h"
+#include "projectile_renderer.h"
+#include "block_outline.h"
+#include "lights.h"
+#include "../physics/raycast.h"
+#include "../world/voxel_world.h"
+#include <vector>
+
+namespace player { class Player; }
+
+namespace render {
+
+class EntityLayer final : public SceneLayer {
+public:
+    bool init(vk::Context& ctx, const platform::Assets* assets,
+              VkDescriptorSetLayout layout) override;
+    void destroy() override;
+    void prepare(vk::Context& ctx, const SceneLayerFrame& frame) override;
+    u32 renderOpaque(vk::Context& ctx, VkDescriptorSet ds,
+                     const math::Frustum& frustum) override;
+    u32 renderTransparent(vk::Context& ctx, VkDescriptorSet ds) override;
+    u32 renderShadow(VkCommandBuffer cmd, VkPipeline pipe, VkPipelineLayout layout,
+                     VkDescriptorSet ds, u32 cascade) override;
+    void scenePipelines(std::vector<vk::GraphicsPipeline*>& out) override;
+
+    /// Рисовать ли игрока: в игре и в меню — да, в ролике и стенде его
+    /// нет. Его модель идёт в поток двуногих вместе с жителями.
+    void setShowPlayer(bool show) { showPlayer_ = show; }
+
+    /// Осадки и частицы на этот кадр. Зовутся ДО prepareFrame.
+    void setPrecip(const BoxInstance* data, u32 count) { proj_.setPrecip(data, count); }
+    void setParticles(const BoxInstance* data, u32 count) { proj_.setParticles(data, count); }
+
+    // ---- Для сводки кадров ----
+    u32 mobInstances()      const { return mob_.instanceCount(); }
+    u32 npcInstances()      const { return npc_.instanceCount(); }
+    u32 itemInstances()     const { return item_.instanceCount(); }
+    u32 projInstances()     const { return proj_.instanceCount(); }
+    u32 precipInstances()   const { return proj_.precipCount(); }
+    u32 particleInstances() const { return proj_.particleCount(); }
+
+private:
+    MobRenderer        mob_;
+    NpcRenderer        npc_;
+    ItemRenderer       item_;
+    ProjectileRenderer proj_;
+    bool               showPlayer_ = true;
+};
+
+/// Рамка под прицелом: у ствола — весь столб (VoxelWorld::fellRange,
+/// то же правило, по которому он и валится), у поставленного факела —
+/// его модель; набитое добычей — только на том блоке, который бьют.
+OutlineTarget aimOutline(const world::VoxelWorld& world, const physics::RayHit& hit,
+                         const player::Player* player);
+
+/// Источники света, которые знает только игра: факел в руке и огонь —
+/// горящие пятна, горящие существа и струя из ладони.
+void gameLights(const player::Player* player, std::vector<PointLight>& out);
+
+} // namespace render

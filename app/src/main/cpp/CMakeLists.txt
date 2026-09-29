@@ -75,6 +75,9 @@ add_library(native-lib SHARED
     # Файлы данных: разбор TOML (одна единица трансляции с toml++)
     src/data/toml.cpp
 
+    # Перевод: механизм движка (строки — у игры, config/)
+    src/i18n/dictionary.cpp
+
     # Ядро: планировщик задач, память, журнал падений
     src/core/clipboard.cpp
     src/core/crashlog.cpp
@@ -144,6 +147,7 @@ add_library(native-lib SHARED
 
     # Рендер
     src/render/block_outline.cpp
+    src/render/entity_layer.cpp
     src/render/outline_mesh.cpp
     src/render/chunk_renderer.cpp
     src/render/iso_projection.cpp
@@ -256,6 +260,7 @@ add_library(native-lib SHARED
 
     # Сохранения
     src/save/save_export.cpp
+    src/save/save_file.cpp
     src/save/save_inventory.cpp
     src/save/save_manager.cpp
     src/save/save_npc.cpp

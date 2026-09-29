@@ -29,9 +29,10 @@ ENGINE = [
     "core/*",
     "platform/*",
     "ecs/entity.h", "ecs/registry.h", "ecs/components.h", "ecs/interpolation.h",
-    "ecs/stable_id.h", "sim/*", "data/*",
+    "ecs/stable_id.h", "sim/*", "data/*", "i18n/*",
     "vk/*",
     "render/block_outline.*", "render/box_instance.h", "render/camera.h",
+    "render/render_system.*", "render/scene_layer.h",
     "render/chunk_renderer.*",
     "render/composite.*", "render/cube_mesh.cpp", "render/flora_batch.*",
     "render/flora_catalog.*",
@@ -48,8 +49,8 @@ ENGINE = [
     "physics/*",
     "input/touch.*",
     "audio/audio_engine.*", "audio/sound.*", "audio/voice.h",
-    "config/graphics.*",
-    "save/zlib_util.*", "save/save_format.h", "save/save_slot.*",
+    "config/graphics.*", "config/engine_settings.h",
+    "save/zlib_util.*", "save/save_format.h", "save/save_slot.*", "save/save_file.*",
     "save/world_delta.*", "save/save_export.*",
     "ui/ui_context.*", "ui/ui_renderer.*", "ui/scroll.*", "ui/ui_atlas.*",
     "ui/text_entry.*", "ui/font_data.h", "ui/ui_types.h",
@@ -60,10 +61,6 @@ ENGINE = [
 
 # Смешанные: движковое и игровое в одном файле. Разделить.
 MIXED = [
-    "render/render_system.*",   # кадр движка + рендеры существ, предметов
-    "config/localization.*",    # механизм перевода + ключи интерфейса игры
-    "config/settings.*",        # графика и отладка + настройки игры
-    "save/save_manager.*",      # слоты и файл + состав сохранения игры
 ]
 
 INCLUDE = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.M)

@@ -60,7 +60,7 @@ echo "==> Сборка..."
     "$SRC"/core/{crashlog,shared_dir,job_system}.cpp \
     "$SRC"/save/zlib_util.cpp \
     "$SRC"/items/{item_def,item_models}.cpp \
-    "$SRC"/config/{localization,content_ru,settings,graphics}.cpp \
+    "$SRC"/config/{localization,content_ru,settings,graphics}.cpp "$SRC"/i18n/dictionary.cpp \
     -lvulkan -lz -ldl -lpthread
 
 echo "==> Снимок..."

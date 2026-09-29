@@ -85,7 +85,7 @@ echo "==> Сборка..."
     "$SRC"/entity/{part_models,mob_rigs,beast_rig,humanoid_rig,showcase}.cpp \
     "$SRC"/npc/{npc_rig,npc_def}.cpp "$SRC"/player/player_rig.cpp "$SRC"/mobs/mob_def.cpp \
     "$SRC"/present/{scene,script}.cpp "$SRC"/combat/weapon.cpp \
-    "$SRC"/items/{item_def,item_models}.cpp "$SRC"/config/{localization,content_ru,settings,graphics}.cpp \
+    "$SRC"/items/{item_def,item_models}.cpp "$SRC"/config/{localization,content_ru,settings,graphics}.cpp "$SRC"/i18n/dictionary.cpp \
     "$SRC"/world/{chunk,block,block_types,flora_kinds,terrain,biome,noise,features,hydrology,landform,flora,debug_scene}.cpp \
     "$SRC"/core/crashlog.cpp \
     "$SRC"/core/shared_dir.cpp \

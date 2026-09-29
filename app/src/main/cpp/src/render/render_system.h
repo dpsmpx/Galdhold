@@ -11,61 +11,66 @@
 #include "../vk/vk_texture.h"
 #include "../vk/vk_buffer.h"
 #include "../ecs/registry.h"
-#include "../physics/raycast.h"
-#include "../player/player.h"
-#include "../world/chunk_manager.h"
+#include "../world/voxel_world.h"
 #include "camera.h"
 #include "lights.h"
 #include "pass_sweep.h"
 #include "chunk_renderer.h"
 #include "skybox.h"
 #include "block_outline.h"
-#include "mob_renderer.h"
-#include "projectile_renderer.h"
-#include "npc_renderer.h"
-#include "item_renderer.h"
+#include "scene_layer.h"
 #include "flora_renderer.h"
 #include "shadow_map.h"
 #include "shadow_cascades.h"
 #include "composite.h"
 #include "frame_budget.h"
-#include "../config/graphics.h"
-#include "../ui/ui_system.h"
+#include "../config/engine_settings.h"
 #include "../platform/assets.h"
+#include <functional>
+#include <utility>
+#include <vector>
 
 namespace render {
 
-
+/// Кадр движка: ландшафт, растения, небо, вода, контур блока, тени,
+/// сведение. Что ещё стоит в мире, рисует слой потребителя
+/// (SceneLayer), а интерфейс — его же рисовальщик поверх всего
+/// (setOverlay).
 class RenderSystem {
 public:
-    bool init(vk::Context& ctx, const platform::Assets* mgr);
+    /// `settings` — настройки графики и отладки кадра; рендер их читает,
+    /// а пресет Auto меняет уровень прямо в них (takeAutoChange скажет,
+    /// что их пора сохранить). `layer` — слой потребителя, может не быть.
+    bool init(vk::Context& ctx, const platform::Assets* mgr,
+              config::EngineSettings& settings, SceneLayer* layer = nullptr);
     void shutdown();
 
-    /// alpha — доля между тактами симуляции: существа, предметы и
-    /// снаряды рисуются между прошлым и текущим тактом
-    /// (ecs/interpolation.h). 1 — положения последнего такта; так
-    /// рисуется всё, что живёт не тактами (ролик, стенды).
+    /// alpha — доля между тактами симуляции: слой рисует свои модели
+    /// между прошлым и текущим тактом (ecs/interpolation.h). 1 —
+    /// положения последнего такта; так рисуется всё, что живёт не
+    /// тактами (ролик, стенды).
     void prepareFrame(vk::Context& ctx,
-                      world::ChunkManager& world,
+                      world::VoxelWorld& world,
                       ecs::Registry& registry,
-                      f32 timeSec, f32 dt,
-                      player::Player* player,
-                      const physics::RayHit& targetHit,
-                      f32 fps, f32 alpha = 1.f);
+                      f32 timeSec, f32 dt, f32 alpha = 1.f);
 
     void render(vk::Context& ctx);
 
-    void setUiSystem(ui::UiSystem* u) { ui_ = u; }
+    /// Рамка под прицелом на этот кадр (outlineStyle — её вид). Что
+    /// обводить, решает потребитель: у дерева — весь ствол, у факела —
+    /// его модель. Зовётся ДО prepareFrame.
+    void setOutline(const OutlineTarget& o) { outline_ = o; }
 
-    /// Осадки на этот кадр. Зовётся ДО prepareFrame.
-    void setPrecip(const BoxInstance* data, u32 count) {
-        projRenderer_.setPrecip(data, count);
+    /// Источники света, которые знает только потребитель: факел в
+    /// руке, огонь. Блоки-светильники мира рендер находит сам.
+    /// Зовётся ДО prepareFrame.
+    void setTransientLights(const PointLight* lights, u32 count) {
+        transientLights_.assign(lights, lights + count);
     }
 
-    /// Осколки на этот кадр. Зовётся ДО prepareFrame.
-    void setParticles(const BoxInstance* data, u32 count) {
-        projRenderer_.setParticles(data, count);
-    }
+    /// Рисовальщик поверх кадра — интерфейс. Зовётся последним, в
+    /// родном разрешении; возвращает число вызовов рисования.
+    void setOverlay(std::function<u32(vk::Context&)> overlay) { overlay_ = std::move(overlay); }
 
     void forgetChunk(world::ChunkCoord coord) {
         chunkRenderer_.forgetChunk(coord);
@@ -108,12 +113,6 @@ public:
     /// Чанки в кадре, которым нечем рисоваться, — это и есть дыры.
     u32 emptyChunks()   const { return chunkRenderer_.lastEmptyChunks(); }
     u32 waitingChunks() const { return chunkRenderer_.lastWaitingChunks(); }
-    u32 mobInstances()  const { return mobRenderer_.instanceCount(); }
-    u32 projInstances() const { return projRenderer_.instanceCount(); }
-    u32 precipInstances() const { return projRenderer_.precipCount(); }
-    u32 particleInstances() const { return projRenderer_.particleCount(); }
-    u32 npcInstances()  const { return npcRenderer_.instanceCount(); }
-    u32 itemInstances() const { return itemRenderer_.instanceCount(); }
     u32 floraInstances() const { return floraRenderer_.instanceCount(); }
 
     /// ---- Настройки графики: что действует в этом кадре ----
@@ -156,16 +155,15 @@ private:
     ChunkRenderer         chunkRenderer_;
     Skybox                skybox_;
     BlockOutline          blockOutline_;
-    MobRenderer           mobRenderer_;
-    ProjectileRenderer    projRenderer_;
-    NpcRenderer           npcRenderer_;
-    ItemRenderer          itemRenderer_;
     FloraRenderer         floraRenderer_;
 
     Camera                camera_;
     LightField            lights_;
 
-    ui::UiSystem*         ui_ = nullptr;
+    SceneLayer*           layer_ = nullptr;
+    config::EngineSettings* settings_ = nullptr;
+    std::function<u32(vk::Context&)> overlay_;
+    std::vector<PointLight> transientLights_;
 
     // ---- Графика ----
     /// Настройки в кадр: цель сцены, пересборка конвейеров при смене
@@ -193,9 +191,6 @@ private:
     GraphicsState         gfx_{};
     const platform::Assets*        assets_ = nullptr;
 
-    player::Player*       currentPlayer_ = nullptr;
-    world::ChunkManager*  currentWorld_ = nullptr;
-    f32                   currentFps_ = 0.f;
     f32                   timeSec_ = 0.f;
     /// Рамка этого кадра: что выделено (у ствола — весь столб) и
     /// какими цветами — по удару по блоку.

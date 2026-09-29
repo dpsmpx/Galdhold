@@ -2977,8 +2977,8 @@ void testDebugShadingWired() {
         check(d != std::string::npos, "система рендера ставит номер вида");
         if (d != std::string::npos) {
             const std::string w = rs.substr(d, 220);
-            check(w.find("config::settingsConst().debugShading") != std::string::npos,
-                  "и вне развёртки берёт его из настроек");
+            check(w.find("settings_->debugShading") != std::string::npos,
+                  "и вне развёртки берёт его из настроек движка");
         }
     }
     check(cam.find("(f32)debugShading_") != std::string::npos,
@@ -3944,7 +3944,8 @@ void testFrameGpuBreakdown() {
           "метки внутри прохода можно выключить");
     check(ctxc.find("if (!passTiming_ ||") != NONE,
           "и выключенные они ничего не пишут");
-    const std::string cfgh = readSource("app/src/main/cpp/src/config/settings.h");
+    // Отладка кадра — настройки движка (config/engine_settings.h).
+    const std::string cfgh = readSource("app/src/main/cpp/src/config/engine_settings.h");
     if (!cfgh.empty()) {
         const usize g = cfgh.find("bool gpuPassTiming");
         check(g != NONE, "настройка меток по проходам есть");
@@ -4300,7 +4301,7 @@ void testFrameGpuBreakdown() {
           "пул запросов создаётся под это число");
 
     // ---- 7. Маска по умолчанию — все проходы ----
-    const std::string cfg = readSource("app/src/main/cpp/src/config/settings.h");
+    const std::string cfg = readSource("app/src/main/cpp/src/config/engine_settings.h");
     if (!cfg.empty()) {
         const usize m = cfg.find("renderPasses");
         check(m != NONE, "маска проходов есть в настройках");
@@ -4387,16 +4388,29 @@ void testFramePassOrder() {
 
     auto at = [&](const char* what) { return win.find(what); };
 
+    // Модели потребителя — существа, предметы, снаряды — кадр рисует
+    // слоем сцены (render/scene_layer.h): непрозрачное слоя идёт тем же
+    // местом, что шли они сами, свечение — тем же, что шло свечение.
     const usize opaque   = at("chunkRenderer_.renderOpaque");
-    const usize npc      = at("npcRenderer_.render");
-    const usize mob      = at("mobRenderer_.render");
-    const usize proj     = at("projRenderer_.renderOpaque");
-    const usize glow     = at("projRenderer_.renderTransparent");
-    const usize item     = at("itemRenderer_.render");
+    const usize models   = at("layer_->renderOpaque");
+    const usize npc = models, mob = models, proj = models, item = models;
+    const usize glow     = at("layer_->renderTransparent");
     const usize sky      = at("skybox_.render");
     const usize blended  = at("chunkRenderer_.renderBlended");
     const usize outline  = at("blockOutline_.render");
-    const usize ui       = at("ui_->render");
+    const usize ui       = at("overlay_(ctx)");
+    {
+        // А внутри слоя VoxelRPG — все четыре рода моделей.
+        const std::string el = readSource("app/src/main/cpp/src/render/entity_layer.cpp");
+        const usize ro = el.find("u32 EntityLayer::renderOpaque(");
+        const std::string body = ro == std::string::npos ? std::string()
+                               : el.substr(ro, el.find("\n}\n", ro) - ro);
+        check(body.find("npc_.render(") != std::string::npos &&
+              body.find("mob_.render(") != std::string::npos &&
+              body.find("proj_.renderOpaque(") != std::string::npos &&
+              body.find("item_.render(") != std::string::npos,
+              "слой VoxelRPG рисует жителей, мобов, снаряды и предметы непрозрачными");
+    }
 
     const usize NONE = std::string::npos;
     check(opaque != NONE && sky != NONE && blended != NONE,
@@ -5266,7 +5280,7 @@ void testGraphicsSettingsEffects() {
         const usize scene = rs.find("ctx.beginScenePass();", body);
         const usize fin = rs.find("ctx.beginFinalPass();", body);
         const usize comp = rs.find("composite_.draw(", body);
-        const usize ui = rs.find("ui_->render(", body);
+        const usize ui = rs.find("overlay_(ctx)", body);
         check(shadows != std::string::npos && scene != std::string::npos && shadows < scene,
               "карта теней рисуется до прохода сцены");
         check(fin != std::string::npos && scene < fin && fin < comp && comp < ui,
@@ -18147,8 +18161,8 @@ void testModelsAreVoxelsEverywhere() {
               std::fabs((lo.z + hi.z) * 0.5f - 0.5f) < 1e-4f,
               "коробка факела — палка посреди блока");
         check(!items::placedModelBox(world::STONE, lo, hi), "у камня — весь блок");
-        const std::string src = readSource("app/src/main/cpp/src/render/render_system.cpp");
-        check(src.find("placedModelBox(targetHit.blockType") != std::string::npos,
+        const std::string src = readSource("app/src/main/cpp/src/render/entity_layer.cpp");
+        check(src.find("placedModelBox(hit.blockType") != std::string::npos,
               "рамка под прицелом берёт коробку модели");
     }
 
@@ -32758,19 +32772,27 @@ void testCreatureShadows() {
           "шейдер ставит модель так же, как voxmodel.vert, и смотрит глазами солнца");
 
     const std::string rs = readSource("app/src/main/cpp/src/render/render_system.cpp");
+    const std::string el = readSource("app/src/main/cpp/src/render/entity_layer.cpp");
     const usize at = rs.find("void RenderSystem::renderShadows(");
     const usize end = rs.find("\n}", at);
     const std::string body = at == std::string::npos ? std::string() : rs.substr(at, end - at);
-    check(body.find("mobRenderer_.modelRenderer().renderShadow(") != std::string::npos &&
-          body.find("npcRenderer_.modelRenderer().renderShadow(") != std::string::npos &&
-          body.find("itemRenderer_.modelRenderer().renderShadow(") != std::string::npos,
-          "в каждом каскаде рисуются мобы, жители с игроком и предметы на земле");
+    check(body.find("layer_->renderShadow(") != std::string::npos,
+          "в каждом каскаде кадр зовёт тени слоя");
+    const usize lat = el.find("u32 EntityLayer::renderShadow(");
+    const std::string lbody = lat == std::string::npos ? std::string()
+                            : el.substr(lat, el.find("\n}", lat) - lat);
+    check(lbody.find("mob_.modelRenderer().renderShadow(") != std::string::npos &&
+          lbody.find("npc_.modelRenderer().renderShadow(") != std::string::npos &&
+          lbody.find("item_.modelRenderer().renderShadow(") != std::string::npos,
+          "слой VoxelRPG рисует в каскад мобов, жителей с игроком и предметы на земле");
     // Экземпляры выгружаются в prepareFrame — до прохода теней, иначе
     // тень рисовалась бы по прошлому кадру.
-    const usize up = rs.find("mobRenderer_.upload(ctx);");
+    const usize up = rs.find("layer_->prepare(ctx, lf);");
     const usize sh = rs.find("renderShadows(ctx, ds);");
     check(up != std::string::npos && sh != std::string::npos && up < sh,
           "экземпляры кадра выгружены раньше, чем рисуются тени");
+    check(el.find("mob_.upload(ctx);") != std::string::npos,
+          "и слой в prepare действительно выгружает их");
 }
 
 // ------------------------------------------------------------
@@ -35460,6 +35482,8 @@ void testFixedStep() {
         core::FixedStep clk;
         check(clk.advance(-1.f) == 0 && clk.alpha() == 0.f, "отрицательное время — ни такта");
         check(clk.advance(std::nanf("")) == 0 && clk.alpha() == 0.f, "NaN — ни такта");
+        check(clk.advance(std::numeric_limits<f32>::infinity()) == 0 && clk.alpha() == 0.f,
+              "бесконечность — ни такта");
         clk.advance(0.01f);
         clk.reset();
         check(clk.alpha() == 0.f, "сброс забывает накопленное");
@@ -35562,7 +35586,7 @@ void testFixedStep() {
             check(p.find("ecs::smoothPosition(") != std::string::npos,
                   "камера идёт за игроком между тактами");
         }
-        check(src.find("fps, drawAlpha_)") != std::string::npos,
+        check(src.find("registry, timeSec, dt, drawAlpha_)") != std::string::npos,
               "доля такта доходит до рисования");
     }
 }

@@ -51,6 +51,7 @@
 #include "world/day_cycle.h"
 
 #include "render/render_system.h"
+#include "render/entity_layer.h"
 #include "render/iso_snapshot.h"
 #include "render/iso_png.h"
 #include "ui/preview_atlas.h"
@@ -225,6 +226,15 @@ struct Engine final : platform::App {
     ecs::Registry                          registry;
     std::unique_ptr<world::ChunkManager>   world;
     std::unique_ptr<render::RenderSystem>  render;
+    /// VoxelRPG в кадре движка: существа, предметы, снаряды, свечение
+    /// (render/entity_layer.h). Кадр движка зовёт его в своих местах.
+    render::EntityLayer                    entityLayer_;
+    /// Кого и в каком мире показывает интерфейс поверх кадра: игрока в
+    /// игре и меню, героя в ролике.
+    player::Player*                        overlayPlayer_ = nullptr;
+    world::ChunkManager*                   overlayWorld_ = nullptr;
+    /// Свет, который знает только игра: факел в руке, огонь.
+    std::vector<render::PointLight>        gameLights_;
     std::unique_ptr<player::Player>        player;
     std::unique_ptr<ui::UiSystem>          ui;
     std::unique_ptr<mobs::Spawner>         spawner;
@@ -562,7 +572,7 @@ struct Engine final : platform::App {
 
         crash::step("система рендера");
         render = std::make_unique<render::RenderSystem>();
-        if (!render->init(vk, &assets_)) {
+        if (!render->init(vk, &assets_, cfg::settings(), &entityLayer_)) {
             LOGE("RenderSystem init failed");
             return;
         }
@@ -926,7 +936,12 @@ struct Engine final : platform::App {
             ui->setStatus(trade::statusString(st));
         };
 
-        render->setUiSystem(ui.get());
+        // Интерфейс — поверх кадра движка, последним.
+        render->setOverlay([this](vk::Context& c) -> u32 {
+            if (!ui || !overlayPlayer_ || !overlayWorld_) return 0u;
+            ui->render(c, *overlayPlayer_, *overlayWorld_, fps);
+            return ui->lastDrawCalls();
+        });
 
         touch.setUiRouter([this](i32 id, float px, float py, int phase) -> bool {
             if (!ui) return false;
@@ -1173,7 +1188,7 @@ struct Engine final : platform::App {
         presentation_.reset();
 
         if (render) {
-            render->setUiSystem(nullptr);
+            render->setOverlay(nullptr);
             render->shutdown();
             render.reset();
         }
@@ -3220,6 +3235,11 @@ struct Engine final : platform::App {
             }
         }
 
+        // Кого показывает интерфейс, решает этот кадр: указатели с
+        // прошлого могли пережить свой мир (ролик закрыт, мир сменён).
+        overlayPlayer_ = nullptr;
+        overlayWorld_  = nullptr;
+
         // Презентация: свой мир, свой реестр, свой герой.
         if (render && presentation_) {
             present::Presentation& P = *presentation_;
@@ -3227,7 +3247,7 @@ struct Engine final : platform::App {
                 render::particleBudget(cfg::settingsConst().graphics.particles);
             render::precipInstances(P.precip(), 0.f, render->camera().position(),
                                     precipInstances, budget);
-            render->setPrecip(precipInstances.data(), (u32)precipInstances.size());
+            entityLayer_.setPrecip(precipInstances.data(), (u32)precipInstances.size());
             render::particleInstances(world::particles(), render->camera().position(),
                                       particleInstances, budget);
             // Время ролика, а не приложения: вода, трава и искры
@@ -3235,9 +3255,13 @@ struct Engine final : platform::App {
             const f32 t = P.time();
             render::pickupGlints(P.registry(), t, render->camera().position(),
                                  particleInstances);
-            render->setParticles(particleInstances.data(), (u32)particleInstances.size());
-            render->prepareFrame(vk, P.world(), P.registry(), t, dt,
-                                 &P.hero(), P.target(), fps);
+            entityLayer_.setParticles(particleInstances.data(), (u32)particleInstances.size());
+            render->setOutline(render::aimOutline(P.world(), P.target(), &P.hero()));
+            render::gameLights(&P.hero(), gameLights_);
+            render->setTransientLights(gameLights_.data(), (u32)gameLights_.size());
+            overlayPlayer_ = &P.hero();
+            overlayWorld_  = &P.world();
+            render->prepareFrame(vk, P.world(), P.registry(), t, dt);
             if (render->takeAutoChange()) cfg::settings().save(settingsPath);
             return;
         }
@@ -3255,7 +3279,7 @@ struct Engine final : platform::App {
                 render::particleBudget(cfg::settingsConst().graphics.particles);
             render::precipInstances(precip, weather.snowMix(),
                                     render->camera().position(), precipInstances, budget);
-            render->setPrecip(precipInstances.data(), (u32)precipInstances.size());
+            entityLayer_.setPrecip(precipInstances.data(), (u32)precipInstances.size());
 
             render::particleInstances(world::particles(),
                                       render->camera().position(),
@@ -3263,11 +3287,15 @@ struct Engine final : platform::App {
             // Искры над тем, что лежит и ждёт, — тем же потоком.
             render::pickupGlints(registry, timeSec, render->camera().position(),
                                  particleInstances, drawAlpha_);
-            render->setParticles(particleInstances.data(),
-                                 (u32)particleInstances.size());
+            entityLayer_.setParticles(particleInstances.data(),
+                                      (u32)particleInstances.size());
 
-        render->prepareFrame(vk, *world, registry, timeSec, dt,
-                                 player.get(), hit, fps, drawAlpha_);
+            render->setOutline(render::aimOutline(*world, hit, player.get()));
+            render::gameLights(player.get(), gameLights_);
+            render->setTransientLights(gameLights_.data(), (u32)gameLights_.size());
+            overlayPlayer_ = player.get();
+            overlayWorld_  = world.get();
+            render->prepareFrame(vk, *world, registry, timeSec, dt, drawAlpha_);
             // Пресет Auto сменил уровень по замеру — настройки поменялись
             // сами и должны пережить перезапуск.
             if (render->takeAutoChange()) cfg::settings().save(settingsPath);
@@ -3550,15 +3578,15 @@ struct Engine final : platform::App {
                  render ? render->drawnIndices() : 0u,
                  render ? render->emptyChunks() : 0u,
                  render ? render->waitingChunks() : 0u,
-                 render ? render->mobInstances() : 0u,
-                 render ? render->npcInstances() : 0u,
+                 render ? entityLayer_.mobInstances() : 0u,
+                 render ? entityLayer_.npcInstances() : 0u,
                  // Выпавшие предметы и снаряды в сводке не
                  // печатались вовсе. А это кубы 0.35 блока,
                  // которые рисуются поверх уже готового ландшафта:
                  // по картинке сотня таких кубиков неотличима от
                  // артефакта рендера, по числу — сразу видна.
-                 render ? render->itemInstances() : 0u,
-                 render ? render->projInstances() : 0u,
+                 render ? entityLayer_.itemInstances() : 0u,
+                 render ? entityLayer_.projInstances() : 0u,
                  ui ? ui->lastVertices() : 0u,
                  ui ? ui->lastDrawn() : 0u,
                  ui ? (int)ui->screen : -1,
