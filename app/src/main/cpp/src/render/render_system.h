@@ -41,13 +41,17 @@ public:
     bool init(vk::Context& ctx, const platform::Assets* mgr);
     void shutdown();
 
+    /// alpha — доля между тактами симуляции: существа, предметы и
+    /// снаряды рисуются между прошлым и текущим тактом
+    /// (ecs/interpolation.h). 1 — положения последнего такта; так
+    /// рисуется всё, что живёт не тактами (ролик, стенды).
     void prepareFrame(vk::Context& ctx,
                       world::ChunkManager& world,
                       ecs::Registry& registry,
                       f32 timeSec, f32 dt,
                       player::Player* player,
                       const physics::RayHit& targetHit,
-                      f32 fps);
+                      f32 fps, f32 alpha = 1.f);
 
     void render(vk::Context& ctx);
 

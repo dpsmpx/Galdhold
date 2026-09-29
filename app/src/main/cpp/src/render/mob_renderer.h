@@ -40,8 +40,9 @@ public:
 
     /// Экземпляры кадра из ECS. timeSec — монотонное время кадра: на
     /// нём идёт дыхание в покое. Фаза шага берётся из ecs::Gait, она
-    /// идёт путём.
-    void rebuild(ecs::Registry& reg, f32 timeSec);
+    /// идёт путём. alpha — доля между тактами симуляции
+    /// (ecs/interpolation.h); 1 — положения последнего такта.
+    void rebuild(ecs::Registry& reg, f32 timeSec, f32 alpha = 1.f);
 
     /// Загружает инстансы в GPU. Вызывается 1 раз за кадр.
     void upload(vk::Context& ctx);

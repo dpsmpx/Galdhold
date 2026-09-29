@@ -83,7 +83,7 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
                                 f32 timeSec, f32 dt,
                                 player::Player* player,
                                 const physics::RayHit& targetHit,
-                                f32 fps)
+                                f32 fps, f32 alpha)
 {
     // В минимальной сцене время стоит: иначе трава качается по
     // fogParams.w и два кадра не совпадут никогда.
@@ -153,7 +153,7 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
     // кадр не сошёлся бы с tools/vkcheck.
     camera_.setFov(config::settingsConst().debugScene ? config::FOV_DEFAULT : g.fov);
 
-    mobRenderer_.rebuild(registry, timeSec_);
+    mobRenderer_.rebuild(registry, timeSec_, alpha);
     mobRenderer_.upload(ctx);
 
     // Модель игрока идёт в тот же поток экземпляров, что и NPC: один
@@ -163,13 +163,13 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
     // режиму игрока: в главном меню камера облетает игрока снаружи,
     // в каком бы виде он ни играл.
     npcRenderer_.rebuild(registry, timeSec_,
-                         player && !camera_.firstPerson());
+                         player && !camera_.firstPerson(), alpha);
     npcRenderer_.upload(ctx);
 
-    projRenderer_.rebuild(registry);
+    projRenderer_.rebuild(registry, alpha);
     projRenderer_.upload(ctx);
 
-    itemRenderer_.rebuild(registry, timeSec_);
+    itemRenderer_.rebuild(registry, timeSec_, alpha);
     itemRenderer_.upload(ctx);
 
     const glm::vec3 camPos = camera_.position();

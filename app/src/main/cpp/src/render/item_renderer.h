@@ -48,8 +48,12 @@ constexpr f32 PICKUP_BOB   = 0.035f;
 /// Только ближе `maxDist`: искра за тридцать блоков — пиксель, и
 /// рисовать её незачем. Мигающий перед исчезновением предмет искрит
 /// вместе с ним.
+///
+/// alpha — доля между тактами симуляции (ecs/interpolation.h): искры
+/// идут за предметом, а не за его положением на прошлом такте.
 void pickupGlints(ecs::Registry& reg, f32 timeSec, const glm::vec3& eye,
-                  std::vector<BoxInstance>& out, f32 maxDist = 28.f);
+                  std::vector<BoxInstance>& out, f32 alpha = 1.f,
+                  f32 maxDist = 28.f);
 
 /// Сколько моделей рисовать на стопку: одна, две или три — горка
 /// видна издалека, число всё равно покажет сумка.
@@ -60,7 +64,8 @@ public:
     bool init(vk::Context& ctx, const platform::Assets* mgr, VkDescriptorSetLayout descLayout);
     void destroy();
 
-    void rebuild(ecs::Registry& reg, f32 timeSec = 0.f);
+    /// alpha — доля между тактами симуляции (ecs/interpolation.h).
+    void rebuild(ecs::Registry& reg, f32 timeSec = 0.f, f32 alpha = 1.f);
     void upload(vk::Context& ctx);
     /// set передаётся явно и привязывается своим layout'ом. Раньше
     /// дескрипторы брались те, что оставил после себя рендер чанков:

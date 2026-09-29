@@ -90,7 +90,8 @@ public:
     bool init(vk::Context& ctx, const platform::Assets* mgr, VkDescriptorSetLayout descLayout);
     void destroy();
 
-    void rebuild(ecs::Registry& reg);
+    /// alpha — доля между тактами симуляции (ecs/interpolation.h).
+    void rebuild(ecs::Registry& reg, f32 alpha = 1.f);
 
     /// Осадки: те же кубы, тот же формат инстанса, то же смешивание.
     ///

@@ -95,6 +95,8 @@
 #include "platform/android/android_file_picker.h"
 #include "platform/android/android_input.h"
 #include "platform/headless/headless_runner.h"
+#include "core/fixed_step.h"
+#include "ecs/interpolation.h"
 #include "config/settings.h"
 #include "render/camera.h"
 #include "render/lights.h"
@@ -35375,6 +35377,165 @@ void testHeadlessPlatform() {
           "а чего нет — того нет");
 }
 
+// ============================================================
+// Такт симуляции (DECISIONS Р7)
+// ============================================================
+//
+// Физика, ИИ, бой и мир идут ровными тактами, кадр — как получится.
+// Проверяется главное обещание: сколько тактов пройдёт за секунду и
+// что увидит рисование, не зависит от частоты кадров.
+void testFixedStep() {
+    group("такт симуляции: часы, нажатия, сглаживание");
+    char m[160];
+
+    // ---- 1. За секунду — столько же тактов на любой частоте кадров ----
+    for (const u32 fps : { 24u, 30u, 45u, 60u, 90u, 120u, 144u }) {
+        core::FixedStep clk;
+        u32 ticks = 0;
+        bool alphaOk = true;
+        for (u32 f = 0; f < fps * 10; ++f) {
+            ticks += clk.advance(1.f / (f32)fps);
+            const f32 a = clk.alpha();
+            if (!(a >= 0.f && a <= 1.f)) alphaOk = false;
+        }
+        std::snprintf(m, sizeof(m), "%u кадров/с: за 10 с тактов %u (ждём 600)", fps, ticks);
+        check(ticks >= 599 && ticks <= 600, m);
+        std::snprintf(m, sizeof(m), "%u кадров/с: доля такта всегда в [0, 1]", fps);
+        check(alphaOk, m);
+        check(clk.ticks() == ticks, "часы помнят, сколько тактов выполнено");
+    }
+
+    // ---- 2. На частом экране такт приходится не на каждый кадр ----
+    {
+        core::FixedStep clk;
+        u32 empty = 0;
+        for (u32 f = 0; f < 120; ++f) if (clk.advance(1.f / 120.f) == 0) ++empty;
+        std::snprintf(m, sizeof(m), "120 кадров/с: кадров без такта %u из 120", empty);
+        check(empty >= 59 && empty <= 61, m);
+    }
+
+    // ---- 3. Застрявший кадр не догоняется без конца ----
+    {
+        core::FixedStep clk;
+        const u32 n = clk.advance(2.f);
+        std::snprintf(m, sizeof(m), "кадр в 2 с — тактов %u, не 120", n);
+        check(n == core::FixedStep::DEFAULT_MAX_STEPS, m);
+        check(clk.alpha() < 1.f, "упущенное забыто, а не отложено на потом");
+        check(clk.advance(1.f / 60.f) <= 2, "следующий кадр снова обычный");
+    }
+
+    // ---- 4. Негодное время не считается ----
+    {
+        core::FixedStep clk;
+        check(clk.advance(-1.f) == 0 && clk.alpha() == 0.f, "отрицательное время — ни такта");
+        check(clk.advance(std::nanf("")) == 0 && clk.alpha() == 0.f, "NaN — ни такта");
+        clk.advance(0.01f);
+        clk.reset();
+        check(clk.alpha() == 0.f, "сброс забывает накопленное");
+    }
+
+    // ---- 5. Прыжок одинаков на 30 и на 144 кадрах ----
+    //
+    // Та же формула, что у настоящего прыжка: скорость, тяготение,
+    // шаг. Раньше шаг был кадром — и вершина прыжка зависела от
+    // частоты кадров. Теперь шаг — такт, и частота кадров меняет
+    // только то, сколько тактов приходится на кадр.
+    {
+        auto apex = [](u32 fps) {
+            core::FixedStep clk;
+            f32 y = 0.f, vy = 8.f, top = 0.f;
+            for (u32 f = 0; f < fps * 2; ++f) {
+                const u32 n = clk.advance(1.f / (f32)fps);
+                for (u32 i = 0; i < n; ++i) {
+                    vy -= 24.f * clk.step();
+                    y  += vy * clk.step();
+                    top = std::max(top, y);
+                }
+            }
+            return top;
+        };
+        const f32 a30 = apex(30), a144 = apex(144);
+        std::snprintf(m, sizeof(m), "вершина прыжка: %.4f на 30 кадрах, %.4f на 144", (double)a30, (double)a144);
+        check(a30 == a144, m);
+    }
+
+    // ---- 6. Рисование — между прошлым и текущим тактом ----
+    {
+        ecs::Registry reg;
+        const ecs::Entity e = reg.create();
+        reg.add(e, ecs::Transform{ glm::vec3(0.f) });
+        ecs::rememberPositions(reg);
+        reg.get<ecs::Transform>(e)->position = glm::vec3(1.f, 0.f, 0.f);
+        const ecs::Transform& tf = *reg.get<ecs::Transform>(e);
+        check(std::fabs(ecs::drawPosition(reg, e, tf, 0.25f).x - 0.25f) < 1e-6f,
+              "четверть такта — четверть пути");
+        check(ecs::drawPosition(reg, e, tf, 1.f).x == 1.f, "доля 1 — положение такта");
+        check(ecs::drawPosition(reg, e, tf, 0.f).x == 0.f, "доля 0 — прошлый такт");
+
+        const ecs::Entity born = reg.create();
+        reg.add(born, ecs::Transform{ glm::vec3(5.f, 0.f, 0.f) });
+        check(ecs::drawPosition(reg, born, *reg.get<ecs::Transform>(born), 0.5f).x == 5.f,
+              "рождённый внутри такта рисуется там, где родился");
+
+        reg.get<ecs::Transform>(e)->position = glm::vec3(100.f, 0.f, 0.f);
+        check(ecs::drawPosition(reg, e, *reg.get<ecs::Transform>(e), 0.5f).x == 100.f,
+              "перенос не размазывается через полмира");
+
+        ecs::rememberPositions(reg);
+        check(reg.get<ecs::PrevPosition>(born) &&
+              reg.get<ecs::PrevPosition>(born)->position.x == 5.f,
+              "со следующего такта сглаживается и новорождённый");
+    }
+
+    // ---- 7. Игровой цикл разделён на такт и кадр ----
+    //
+    // По исходнику: иначе проверить нечем — цикл живёт в main.cpp
+    // рядом с Vulkan. Симуляция обязана быть внутри simTick, всё,
+    // что только показывает, — внутри presentFrame.
+    {
+        const std::string src = readSource("app/src/main/cpp/src/main.cpp");
+        const usize tick = src.find("void simTick(f32 dt, bool uiBlockingInput)");
+        const usize pres = src.find("void presentFrame(f32 dt, bool uiBlockingInput)");
+        const usize next = pres == std::string::npos ? pres : src.find("void prepareFrame(", pres);
+        check(tick != std::string::npos && pres != std::string::npos &&
+              next != std::string::npos && tick < pres,
+              "такт и кадр — отдельные функции");
+        if (tick != std::string::npos && pres != std::string::npos && next != std::string::npos) {
+            const std::string t = src.substr(tick, pres - tick);
+            const std::string p = src.substr(pres, next - pres);
+            static const char* SIM[] = {
+                "player->updateWithHash", "mobs::updateMobs", "npc::updateNpcs",
+                "combat::updateProjectiles", "combat::tickStatuses",
+                "items::updatePickups", "world::fires().update", "dayCycle.tick",
+                "weather.update(", "spawner->update", "player->mine(",
+                "ecs::rememberPositions(registry)",
+            };
+            for (const char* s : SIM) {
+                std::snprintf(m, sizeof(m), "%s — в такте, а не в кадре", s);
+                check(t.find(s) != std::string::npos && p.find(s) == std::string::npos, m);
+            }
+            static const char* VIEW[] = {
+                "precip.update(", "world::particles().update(", "orient::advanceFacing",
+                "cam.tickShake(dt)", "audio::engine().update(", "ui->tickUi(dt)",
+                "touch.endFrame()", "world->update(",
+            };
+            for (const char* s : VIEW) {
+                std::snprintf(m, sizeof(m), "%s — в кадре, а не в такте", s);
+                check(p.find(s) != std::string::npos && t.find(s) == std::string::npos, m);
+            }
+            // Нажатие — одному такту: сбрасывается в такте, а не в
+            // кадре, иначе кадр без такта его терял бы.
+            check(t.find("evJump_ = evBreak_") != std::string::npos &&
+                  p.find("evJump_ = evBreak_") == std::string::npos,
+                  "нажатия сбрасывает такт, который их прочёл");
+            check(p.find("ecs::smoothPosition(") != std::string::npos,
+                  "камера идёт за игроком между тактами");
+        }
+        check(src.find("fps, drawAlpha_)") != std::string::npos,
+              "доля такта доходит до рисования");
+    }
+}
+
 int main() {
     content::registerAll();   // содержимое игры — до первого мира
     std::printf("hostcheck: проверки логики\n");
@@ -35615,6 +35776,7 @@ int main() {
     testCreatureShadows();
     testWindowLifecycle();
     testHeadlessPlatform();
+    testFixedStep();
     testPresentationScript();
     testPresentationScene();
     testPresentationEdits();

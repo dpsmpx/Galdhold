@@ -28,7 +28,7 @@ SRC = os.path.join(PROJ, "app", "src", "main", "cpp", "src")
 ENGINE = [
     "core/*",
     "platform/*",
-    "ecs/entity.h", "ecs/registry.h", "ecs/components.h",
+    "ecs/entity.h", "ecs/registry.h", "ecs/components.h", "ecs/interpolation.h",
     "vk/*",
     "render/block_outline.*", "render/box_instance.h", "render/camera.h",
     "render/chunk_renderer.*",

@@ -19,6 +19,7 @@
 #include <atomic>
 
 #include "core/clipboard.h"
+#include "core/fixed_step.h"
 #include "core/frame_pacer.h"
 #include "core/log.h"
 #include "core/job_system.h"
@@ -112,6 +113,7 @@
 
 #include "ecs/registry.h"
 #include "ecs/components.h"
+#include "ecs/interpolation.h"
 
 // Музыкальный трек места вычисляется сложением: номер биома или
 // уклада прибавляется к номеру первого трека блока. Значит, порядок
@@ -193,6 +195,18 @@ struct Engine final : platform::App {
     vk::Context                            vk;
     /// Программный предел частоты кадров (config::FrameRate).
     core::FramePacer                       pacer;
+    /// Часы такта симуляции (DECISIONS Р7): физика, ИИ, бой и мир
+    /// идут ровными тактами, кадр — как получится.
+    core::FixedStep                        simClock_;
+    /// Доля между прошлым и текущим тактом, на которую рисуются
+    /// существа, предметы и камера (ecs/interpolation.h). Вне игры — 1.
+    f32                                    drawAlpha_ = 1.f;
+    /// Где был игрок до последнего такта: камера идёт за ним между
+    /// тактами так же, как его модель.
+    glm::vec3                              prevPlayerPos_{ 0.f };
+    /// Такты идут и прошлые положения что-то значат. Сбрасывается
+    /// меню, роликом и стендом: пока тактов нет, мир может смениться.
+    bool                                   simSettled_ = false;
     /// Окно, в которое рисуем, — его даёт платформа.
     platform::Window&                      window_;
     input::TouchInput                      touch;
@@ -2293,6 +2307,8 @@ struct Engine final : platform::App {
 
     void update(f32 dt, f32 timeSec) {
         if (!player || !world || !render) return;
+        // Вне игры тактов нет — рисуется всё там, где стоит.
+        drawAlpha_ = 1.f;
 
         // Отладочная сцена — отдельный, очень короткий путь.
         //
@@ -2305,23 +2321,37 @@ struct Engine final : platform::App {
         // Остаётся ровно то, без чего сцены не будет: подгрузка
         // чанков вокруг неподвижной камеры.
         if (cfg::settingsConst().debugScene) {
+            simSettled_ = false;
             updateDebugScene(timeSec);
             return;
         }
 
         // Презентация: свой мир, своя камера, игры нет.
-        if (updatePresentation(dt)) return;
+        if (updatePresentation(dt)) {
+            simSettled_ = false;
+            return;
+        }
 
         // Главное меню: мир — фон, игры нет (см. updateMainMenu).
         if (ui && ui->atMainMenu) {
+            simSettled_ = false;
             updateMainMenu(dt);
             return;
         }
 
-        playtime.tick(dt);
+        // Вход в игру — из меню, ролика или стенда. Пока тактов не
+        // было, мир мог поменяться целиком (загрузка, новый мир), и
+        // прошлые положения тактов уже ничего не значат: первый кадр
+        // смешивал бы их с новыми. Начинаем отсчёт заново.
+        if (!simSettled_) {
+            simSettled_ = true;
+            simClock_.reset();
+            ecs::rememberPositions(registry);
+            prevPlayerPos_ = player->controller.state().position;
+        }
+
         // Время в мире — в паузу, к статистике.
         if (ui) ui->worldPlaytimeSec = playtime.seconds();
-        dayCycle.tick(dt);
 
         // Выбранный в системном диалоге файл приходит из потока Java
         // и ждёт, пока его заберут. Забираем здесь: игровой цикл —
@@ -2330,42 +2360,6 @@ struct Engine final : platform::App {
             const std::string picked = services_.takePickedFile();
             if (!picked.empty())
                 applyImport(picked, importInto.profile, importInto.slot);
-        }
-
-        if (world && player) {
-            weather.update(world->generator(),
-                           player->controller.state().position,
-                           dayCycle.worldSeconds(),
-                           dayCycle.sunElevation(), dt);
-
-            // Осадки идут вокруг ГЛАЗ, а не вокруг ног: от третьего
-            // лица камера стоит на пару блоков выше и позади, и
-            // столб дождя вокруг ступней в кадр попадал бы краем.
-            const glm::vec3 eye = render
-                ? render->camera().position()
-                : player->controller.state().position;
-            // Частицы и погода из настроек: сколько капель летает вокруг
-            // глаза. Сама погода — сила дождя, тучи, снег — не меняется.
-            precip.setDensity(render::particleBudget(
-                cfg::settingsConst().graphics.particles).precipDensity);
-            precip.update(*world, eye, weather.precip(), weather.snowMix(),
-                          weather.wind(), dt);
-
-            // Осколки живут в том же кадре и вокруг тех же глаз.
-            world::particles().update(*world, eye, dt);
-
-            // Дождь слышно. Снег — нет: он и в жизни беззвучен, и
-            // шипение под снегопадом читалось бы как дождь.
-            audio::events().setRain(weather.precip() *
-                                    (1.f - weather.snowMix()));
-        }
-
-        // ТЗ 4.4: торговец обновляет ассортимент раз в игровой день.
-        if (dayCycle.dayJustChanged()) {
-            auto& shops = registry.pool<trade::TradeInventory>();
-            for (usize i = 0; i < shops.size(); ++i) shops.at((u32)i).restock();
-            LOGI("Новый игровой день: %u, ассортимент торговцев обновлён",
-                 dayCycle.day());
         }
 
         const auto& s = cfg::settingsConst();
@@ -2409,51 +2403,6 @@ struct Engine final : platform::App {
             }
         }
 
-        // Phase 15: обновляем spatial hash раз в кадр (лениво).
-        spatialHash.tick();
-
-        // Ориентация сущностей.
-        //
-        // Один проход на кадр: направление движения берётся из
-        // скорости, а модельный yaw догоняет его с ограниченной
-        // угловой скоростью по кратчайшей дуге. Рендер это состояние
-        // только ЧИТАЕТ — раньше он вычислял угол сам, каждый кадр
-        // заново, и обнулял при остановке.
-        {
-            auto& facings = registry.pool<ecs::Facing>();
-            for (usize i = 0; i < facings.size(); ++i) {
-                ecs::Entity fe = facings.entityAt((u32)i);
-                auto* fc = facings.get(fe);
-                auto* fv = registry.get<ecs::Velocity>(fe);
-                if (!fc || !fv) continue;
-                orient::advanceFacing(*fc, fv->linear, dt);
-
-                // Фаза шага — здесь же и из той же скорости. Раньше её
-                // двигал ИИ строчками `walkPhase += dt * 9.f`, своими
-                // на каждое состояние: скорость и длина шага не были
-                // связаны ничем, и ноги скользили.
-                if (auto* g = registry.get<ecs::Gait>(fe))
-                    anim::advanceGait(*g, fv->linear, dt);
-
-                // Состояние передвижения — оттуда же. Выбирается по
-                // фактической скорости и признаку опоры, а не по
-                // состоянию ИИ: преследовать можно и в падении.
-                if (auto* lo = registry.get<ecs::Locomotion>(fe)) {
-                    const f32 sp = std::sqrt(fv->linear.x * fv->linear.x +
-                                             fv->linear.z * fv->linear.z);
-                    f32 maxSp = 6.f;
-                    if (auto* mt = registry.get<mobs::MobTag>(fe))
-                        maxSp = std::max(0.5f,
-                                mobs::mobRegistry().get(mt->id).chaseSpeed);
-                    else if (auto* nt = registry.get<npc::NpcTag>(fe))
-                        maxSp = std::max(0.5f,
-                                npc::npcRegistry().get(nt->id).moveSpeed);
-                    anim::advanceLocomotion(*lo, std::min(1.f, sp / maxSp),
-                                            fv->linear.y, lo->grounded, dt);
-                }
-            }
-        }
-
         if (!uiBlockingInput) {
             // Обзор. Знаки здесь были плюсовые, и получалось «тяну
             // мир за собой»: палец вправо — камера влево, палец вниз —
@@ -2479,7 +2428,53 @@ struct Engine final : platform::App {
                 player->zoomCamera(zoom);
                 cfg::settings().cameraDistance = player->thirdPersonDistance;
             }
+        }
 
+        // ---- Такты симуляции (DECISIONS Р7) ----
+        //
+        // Физика, ИИ, бой и мир идут ровными тактами core::FixedStep:
+        // сколько их набежало за кадр, столько и выполняется — ни
+        // одного на частом экране, два-три на медленном. Всё, что
+        // только показывает (камера, частицы, анимация, звук,
+        // интерфейс), идёт кадром — presentFrame.
+        //
+        // Раньше всё шло одним шагом кадра, и поведение зависело от
+        // частоты кадров: прыжок, падение, сроки ИИ и боя на 30
+        // кадрах выходили не такими, как на 120.
+        const u32 ticks = simClock_.advance(dt);
+        for (u32 i = 0; i < ticks; ++i) simTick(simClock_.step(), uiBlockingInput);
+        statTicks_ += ticks;
+        drawAlpha_ = simClock_.alpha();
+
+        presentFrame(dt, uiBlockingInput);
+    }
+
+    /// Один такт симуляции. dt — длина такта, всегда одна и та же.
+    void simTick(f32 dt, bool uiBlockingInput) {
+        // Где всё было до такта: между этим и тем, что станет после,
+        // рисование и смешивает (ecs/interpolation.h).
+        ecs::rememberPositions(registry);
+        prevPlayerPos_ = player->controller.state().position;
+
+        playtime.tick(dt);
+        dayCycle.tick(dt);
+        weather.update(world->generator(),
+                       player->controller.state().position,
+                       dayCycle.worldSeconds(),
+                       dayCycle.sunElevation(), dt);
+
+        // ТЗ 4.4: торговец обновляет ассортимент раз в игровой день.
+        if (dayCycle.dayJustChanged()) {
+            auto& shops = registry.pool<trade::TradeInventory>();
+            for (usize i = 0; i < shops.size(); ++i) shops.at((u32)i).restock();
+            LOGI("Новый игровой день: %u, ассортимент торговцев обновлён",
+                 dayCycle.day());
+        }
+
+        // Phase 15: spatial hash стареет по тактам (лениво).
+        spatialHash.tick();
+
+        if (!uiBlockingInput) {
             player::PlayerInput pin;
             pin.moveAxis      = touch.moveAxis();
             pin.jumpPressed   = evJump_;
@@ -2496,9 +2491,6 @@ struct Engine final : platform::App {
             // защита вставала бы на кадр позже касания — а окно
             // парирования всего в двести двадцать миллисекунд.
             pin.blockHeld     = touch.isButtonHeld(btnBlock_) || evBlock_;
-
-            // Записываем скорость до апдейта (для звука шагов).
-            glm::vec3 prevPos = player->controller.state().position;
 
             // Phase 15: обновляем spatial hash перед боем
             spatialHash.ensureFresh(registry);
@@ -2652,31 +2644,6 @@ struct Engine final : platform::App {
                 }
             }
 
-            // Phase 14: звук шагов
-            if (player->controller.state().onGround) {
-                f32 hs = glm::length(glm::vec2(
-                    player->controller.state().velocity.x,
-                    player->controller.state().velocity.z));
-                if (hs > 0.6f) {
-                    footstepTimer -= dt;
-                    if (footstepTimer <= 0.f) {
-                        footstepTimer = std::max(0.20f, 0.55f - hs * 0.05f);
-
-                        glm::vec3 p = player->controller.state().position;
-                        i32 bx = (i32)std::floor(p.x);
-                        i32 by = (i32)std::floor(p.y - 0.1f);
-                        i32 bz = (i32)std::floor(p.z);
-                        u16 block = world->getVoxel(bx, by, bz);
-                        audio::events().footstep(block, p);
-                    }
-                } else {
-                    footstepTimer = 0.f;
-                }
-            } else {
-                footstepTimer = 0.f;
-            }
-            (void)prevPos;
-
             if (evUseItem_) {
                 if (auto* inv = player->inventory()) {
                     u32 slot = items::INV_HOTBAR_OFFSET + inv->activeHotbar;
@@ -2751,8 +2718,6 @@ struct Engine final : platform::App {
                            ui::theme::NotifyPriority::Normal);
             player->brokenItem = player->wornItem = items::ITEM_NONE;
 
-            world->update(player->controller.state().position);
-
             // Phase 15: обновление пикапов с raycast-коллизией.
             pickedUp_.clear();
             items::updatePickups(*world, registry, player->entity(),
@@ -2761,124 +2726,7 @@ struct Engine final : platform::App {
             if (ui)
                 for (const auto& pk : pickedUp_) ui->notePickup(pk.itemId, pk.count);
             items::updateTrampolines(registry, dt);
-
-            if (ui) {
-                // Кого игрок сейчас бьёт — в интерфейс обычной
-                // структурой, как и всё остальное: сам он реестр не
-                // спрашивает.
-                if (auto* f = registry.get<combat::FocusTarget>(player->entity()))
-                    combat::focusView(registry, *f, ui->target);
-                else
-                    ui->target = combat::FocusView{};
-
-                ui->nearbyStation = crafting::detectNearbyStation(
-                    registry, *world, player->controller.state().position, 3.0f);
-
-                ui->nearbyAltar = 0;
-                {
-                    const glm::vec3 pos = player->controller.state().position;
-                    auto& pool = registry.pool<world::EnchantAltar>();
-                    f32 bestD2 = 9.f;
-                    for (usize k = 0; k < pool.size(); ++k) {
-                        ecs::Entity e = pool.entityAt((u32)k);
-                        auto* tf = registry.get<ecs::Transform>(e);
-                        if (!tf) continue;
-                        glm::vec3 d = tf->position - pos;
-                        d.y = 0.f;
-                        f32 d2 = glm::dot(d, d);
-                        if (d2 < bestD2) {
-                            bestD2 = d2;
-                            ui->nearbyAltar = (u32)e;
-                        }
-                    }
-                }
-            }
-
-            unloadTimer += dt;
-            if (unloadTimer >= 2.0f) {
-                unloadTimer = 0.f;
-                const glm::vec3 pp = player->controller.state().position;
-                auto toUnload = world->collectUnloadCandidates(pp);
-
-                // Сверх круга — ещё и потолок памяти. Круг считает
-                // чанки, потолок считает мегабайты, и второе система
-                // спрашивает строже: при дальности 12 круг держит под
-                // 450 чанков, это 115 МБ одних вокселей, а на планшете
-                // дальность больше и предела не было вовсе.
-                //
-                // Тем же путём, что и обычная выгрузка: меши этих
-                // чанков лежат в видеопамяти, и забыть их обязан ещё
-                // и рендер.
-                auto overBudget = world->collectOverBudget(pp);
-                if (!overBudget.empty()) {
-                    LOGI("память мира: %zu МБ при потолке %zu МБ — "
-                         "выгружаем %zu дальних чанков",
-                         world->residentBytes() >> 20,
-                         world->memoryBudget()  >> 20,
-                         overBudget.size());
-                    toUnload.insert(toUnload.end(),
-                                    overBudget.begin(), overBudget.end());
-                    std::sort(toUnload.begin(), toUnload.end(),
-                              [](const world::ChunkCoord& a,
-                                 const world::ChunkCoord& b) {
-                                  return a.x != b.x ? a.x < b.x : a.z < b.z;
-                              });
-                    toUnload.erase(std::unique(toUnload.begin(), toUnload.end()),
-                                   toUnload.end());
-                }
-
-                if (!toUnload.empty()) {
-                    for (const auto& c : toUnload) render->forgetChunk(c);
-                    world->removeChunks(toUnload);
-                }
-            }
         }
-
-        // Камера
-        auto& cam = render->camera();
-        cam.setTargetPosition(player->controller.state().position);
-        cam.setFirstPerson(player->cameraMode == player::CameraMode::FirstPerson);
-        cam.setFirstPersonEye(player->firstPersonEye);
-        cam.setThirdPersonDistance(player->thirdPersonDistance);
-        cam.setThirdPersonHeight(player->thirdPersonHeight);
-        cam.setHeadBob(player->bobPhase, player->bobAmount);
-        // Отдача камеры: игрок за кадр уже узнал и о своём попадании,
-        // и о своей боли — камере остаётся забрать накопленное.
-        cam.addShake(player->takeCameraShake());
-        cam.tickShake(dt);
-        cam.setYawPitch(cameraYawPitch.x, cameraYawPitch.y);
-        cam.setSunDir(dayCycle.sunDirection());
-        cam.setSky(dayCycle.skyColor(), dayCycle.skyLight(), dayCycle.timeOfDay());
-        cam.setWeather(weather.cloud(), weather.precip(), weather.rainbow(),
-                       weather.snowMix(), weather.wind());
-        // Зерно мира — каждый кадр, а не в makeWorld.
-        //
-        // Мир меняется двумя путями: созданием нового и загрузкой
-        // сохранения, и каждый из них пришлось бы помнить отдельно.
-        // Присваивание float'а раз в кадр стоит ровно ничего, а
-        // разойтись с текущим миром уже не может.
-        cam.setWorldSeed(worldSeed);
-
-        // Минимальная детерминированная сцена: камера, солнце и небо
-        // прибиты к числам из world/debug_scene.h — тем самым, по
-        // которым tools/vkcheck --scene minimal рисует свой кадр.
-        // Подвижная камера, ходящее солнце и качающаяся от времени
-        // не дали бы сравнить два кадра никогда.
-        if (config::settingsConst().debugScene) {
-            cam.setFirstPerson(true);
-            cam.setHeadBob(0.f, 0.f);
-            cam.setFirstPersonEye(0.f);
-            cam.setThirdPersonDistance(0.f);
-            cam.setTargetPosition({ world::SCENE_EYE_X, world::SCENE_EYE_Y,
-                                    world::SCENE_EYE_Z });
-            cam.setYawPitch(world::SCENE_YAW, world::SCENE_PITCH);
-            cam.setSunDir({ world::SCENE_SUN_X, world::SCENE_SUN_Y,
-                            world::SCENE_SUN_Z });
-            cam.setSky({ world::SCENE_SKY_R, world::SCENE_SKY_G,
-                         world::SCENE_SKY_B },
-                       world::SCENE_SKY_LIGHT, world::SCENE_TIME_OF_DAY);
-        }
-        cam.followTarget(*world, player->aimDir());
 
         // Мир
         if (spawner && player) {
@@ -2955,6 +2803,232 @@ struct Engine final : platform::App {
                                             player->entity(), ip).valid();
             }
         }
+
+        // Нажатие достаётся одному такту: на медленном кадре их
+        // несколько, и прыжок не должен выполниться дважды. Кадр без
+        // тактов нажатий не теряет — они ждут следующего.
+        evJump_ = evBreak_ = evPlace_ = evAttack_ = evFinish_ =
+            evInteract_ = evUseItem_ = evDash_ = evBlock_ = false;
+    }
+
+    /// Представление игрового кадра: всё, что только показывает.
+    /// Идёт с шагом кадра, после тактов.
+    void presentFrame(f32 dt, bool uiBlockingInput) {
+        {
+            // Осадки идут вокруг ГЛАЗ, а не вокруг ног: от третьего
+            // лица камера стоит на пару блоков выше и позади, и
+            // столб дождя вокруг ступней в кадр попадал бы краем.
+            const glm::vec3 eye = render
+                ? render->camera().position()
+                : player->controller.state().position;
+            // Частицы и погода из настроек: сколько капель летает вокруг
+            // глаза. Сама погода — сила дождя, тучи, снег — не меняется.
+            precip.setDensity(render::particleBudget(
+                cfg::settingsConst().graphics.particles).precipDensity);
+            precip.update(*world, eye, weather.precip(), weather.snowMix(),
+                          weather.wind(), dt);
+
+            // Осколки живут в том же кадре и вокруг тех же глаз.
+            world::particles().update(*world, eye, dt);
+
+            // Дождь слышно. Снег — нет: он и в жизни беззвучен, и
+            // шипение под снегопадом читалось бы как дождь.
+            audio::events().setRain(weather.precip() *
+                                    (1.f - weather.snowMix()));
+        }
+
+        // Ориентация сущностей.
+        //
+        // Один проход на кадр: направление движения берётся из
+        // скорости, а модельный yaw догоняет его с ограниченной
+        // угловой скоростью по кратчайшей дуге. Рендер это состояние
+        // только ЧИТАЕТ — раньше он вычислял угол сам, каждый кадр
+        // заново, и обнулял при остановке.
+        {
+            auto& facings = registry.pool<ecs::Facing>();
+            for (usize i = 0; i < facings.size(); ++i) {
+                ecs::Entity fe = facings.entityAt((u32)i);
+                auto* fc = facings.get(fe);
+                auto* fv = registry.get<ecs::Velocity>(fe);
+                if (!fc || !fv) continue;
+                orient::advanceFacing(*fc, fv->linear, dt);
+
+                // Фаза шага — здесь же и из той же скорости. Раньше её
+                // двигал ИИ строчками `walkPhase += dt * 9.f`, своими
+                // на каждое состояние: скорость и длина шага не были
+                // связаны ничем, и ноги скользили.
+                if (auto* g = registry.get<ecs::Gait>(fe))
+                    anim::advanceGait(*g, fv->linear, dt);
+
+                // Состояние передвижения — оттуда же. Выбирается по
+                // фактической скорости и признаку опоры, а не по
+                // состоянию ИИ: преследовать можно и в падении.
+                if (auto* lo = registry.get<ecs::Locomotion>(fe)) {
+                    const f32 sp = std::sqrt(fv->linear.x * fv->linear.x +
+                                             fv->linear.z * fv->linear.z);
+                    f32 maxSp = 6.f;
+                    if (auto* mt = registry.get<mobs::MobTag>(fe))
+                        maxSp = std::max(0.5f,
+                                mobs::mobRegistry().get(mt->id).chaseSpeed);
+                    else if (auto* nt = registry.get<npc::NpcTag>(fe))
+                        maxSp = std::max(0.5f,
+                                npc::npcRegistry().get(nt->id).moveSpeed);
+                    anim::advanceLocomotion(*lo, std::min(1.f, sp / maxSp),
+                                            fv->linear.y, lo->grounded, dt);
+                }
+            }
+        }
+
+        if (!uiBlockingInput) {
+            // Phase 14: звук шагов
+            if (player->controller.state().onGround) {
+                f32 hs = glm::length(glm::vec2(
+                    player->controller.state().velocity.x,
+                    player->controller.state().velocity.z));
+                if (hs > 0.6f) {
+                    footstepTimer -= dt;
+                    if (footstepTimer <= 0.f) {
+                        footstepTimer = std::max(0.20f, 0.55f - hs * 0.05f);
+
+                        glm::vec3 p = player->controller.state().position;
+                        i32 bx = (i32)std::floor(p.x);
+                        i32 by = (i32)std::floor(p.y - 0.1f);
+                        i32 bz = (i32)std::floor(p.z);
+                        u16 block = world->getVoxel(bx, by, bz);
+                        audio::events().footstep(block, p);
+                    }
+                } else {
+                    footstepTimer = 0.f;
+                }
+            } else {
+                footstepTimer = 0.f;
+            }
+
+            // Подгрузка мира вокруг игрока — не симуляция: она только
+            // заказывает чанки, и чем чаще, тем раньше они придут.
+            world->update(player->controller.state().position);
+
+            if (ui) {
+                // Кого игрок сейчас бьёт — в интерфейс обычной
+                // структурой, как и всё остальное: сам он реестр не
+                // спрашивает.
+                if (auto* f = registry.get<combat::FocusTarget>(player->entity()))
+                    combat::focusView(registry, *f, ui->target);
+                else
+                    ui->target = combat::FocusView{};
+
+                ui->nearbyStation = crafting::detectNearbyStation(
+                    registry, *world, player->controller.state().position, 3.0f);
+
+                ui->nearbyAltar = 0;
+                {
+                    const glm::vec3 pos = player->controller.state().position;
+                    auto& pool = registry.pool<world::EnchantAltar>();
+                    f32 bestD2 = 9.f;
+                    for (usize k = 0; k < pool.size(); ++k) {
+                        ecs::Entity e = pool.entityAt((u32)k);
+                        auto* tf = registry.get<ecs::Transform>(e);
+                        if (!tf) continue;
+                        glm::vec3 d = tf->position - pos;
+                        d.y = 0.f;
+                        f32 d2 = glm::dot(d, d);
+                        if (d2 < bestD2) {
+                            bestD2 = d2;
+                            ui->nearbyAltar = (u32)e;
+                        }
+                    }
+                }
+            }
+
+            unloadTimer += dt;
+            if (unloadTimer >= 2.0f) {
+                unloadTimer = 0.f;
+                const glm::vec3 pp = player->controller.state().position;
+                auto toUnload = world->collectUnloadCandidates(pp);
+
+                // Сверх круга — ещё и потолок памяти. Круг считает
+                // чанки, потолок считает мегабайты, и второе система
+                // спрашивает строже: при дальности 12 круг держит под
+                // 450 чанков, это 115 МБ одних вокселей, а на планшете
+                // дальность больше и предела не было вовсе.
+                //
+                // Тем же путём, что и обычная выгрузка: меши этих
+                // чанков лежат в видеопамяти, и забыть их обязан ещё
+                // и рендер.
+                auto overBudget = world->collectOverBudget(pp);
+                if (!overBudget.empty()) {
+                    LOGI("память мира: %zu МБ при потолке %zu МБ — "
+                         "выгружаем %zu дальних чанков",
+                         world->residentBytes() >> 20,
+                         world->memoryBudget()  >> 20,
+                         overBudget.size());
+                    toUnload.insert(toUnload.end(),
+                                    overBudget.begin(), overBudget.end());
+                    std::sort(toUnload.begin(), toUnload.end(),
+                              [](const world::ChunkCoord& a,
+                                 const world::ChunkCoord& b) {
+                                  return a.x != b.x ? a.x < b.x : a.z < b.z;
+                              });
+                    toUnload.erase(std::unique(toUnload.begin(), toUnload.end()),
+                                   toUnload.end());
+                }
+
+                if (!toUnload.empty()) {
+                    for (const auto& c : toUnload) render->forgetChunk(c);
+                    world->removeChunks(toUnload);
+                }
+            }
+        }
+
+        // Камера
+        auto& cam = render->camera();
+        // Камера идёт за игроком между тактами, как и его модель
+        // (ecs/interpolation.h): иначе на частом экране картинка
+        // стояла бы кадр-другой и прыгала.
+        cam.setTargetPosition(ecs::smoothPosition(
+            prevPlayerPos_, player->controller.state().position, drawAlpha_));
+        cam.setFirstPerson(player->cameraMode == player::CameraMode::FirstPerson);
+        cam.setFirstPersonEye(player->firstPersonEye);
+        cam.setThirdPersonDistance(player->thirdPersonDistance);
+        cam.setThirdPersonHeight(player->thirdPersonHeight);
+        cam.setHeadBob(player->bobPhase, player->bobAmount);
+        // Отдача камеры: игрок за кадр уже узнал и о своём попадании,
+        // и о своей боли — камере остаётся забрать накопленное.
+        cam.addShake(player->takeCameraShake());
+        cam.tickShake(dt);
+        cam.setYawPitch(cameraYawPitch.x, cameraYawPitch.y);
+        cam.setSunDir(dayCycle.sunDirection());
+        cam.setSky(dayCycle.skyColor(), dayCycle.skyLight(), dayCycle.timeOfDay());
+        cam.setWeather(weather.cloud(), weather.precip(), weather.rainbow(),
+                       weather.snowMix(), weather.wind());
+        // Зерно мира — каждый кадр, а не в makeWorld.
+        //
+        // Мир меняется двумя путями: созданием нового и загрузкой
+        // сохранения, и каждый из них пришлось бы помнить отдельно.
+        // Присваивание float'а раз в кадр стоит ровно ничего, а
+        // разойтись с текущим миром уже не может.
+        cam.setWorldSeed(worldSeed);
+
+        // Минимальная детерминированная сцена: камера, солнце и небо
+        // прибиты к числам из world/debug_scene.h — тем самым, по
+        // которым tools/vkcheck --scene minimal рисует свой кадр.
+        // Подвижная камера, ходящее солнце и качающаяся от времени
+        // не дали бы сравнить два кадра никогда.
+        if (config::settingsConst().debugScene) {
+            cam.setFirstPerson(true);
+            cam.setHeadBob(0.f, 0.f);
+            cam.setFirstPersonEye(0.f);
+            cam.setThirdPersonDistance(0.f);
+            cam.setTargetPosition({ world::SCENE_EYE_X, world::SCENE_EYE_Y,
+                                    world::SCENE_EYE_Z });
+            cam.setYawPitch(world::SCENE_YAW, world::SCENE_PITCH);
+            cam.setSunDir({ world::SCENE_SUN_X, world::SCENE_SUN_Y,
+                            world::SCENE_SUN_Z });
+            cam.setSky({ world::SCENE_SKY_R, world::SCENE_SKY_G,
+                         world::SCENE_SKY_B },
+                       world::SCENE_SKY_LIGHT, world::SCENE_TIME_OF_DAY);
+        }
+        cam.followTarget(*world, player->aimDir());
 
         // Phase 14: audio update
         {
@@ -3048,9 +3122,6 @@ struct Engine final : platform::App {
             ui->setViewYaw(cameraYawPitch.x);
         }
 
-        evJump_ = evBreak_ = evPlace_ = evAttack_ = evFinish_ =
-            evInteract_ = evUseItem_ = evDash_ = evBlock_ = false;
-
         touch.endFrame();
     }
 
@@ -3126,12 +3197,12 @@ struct Engine final : platform::App {
                                       particleInstances, budget);
             // Искры над тем, что лежит и ждёт, — тем же потоком.
             render::pickupGlints(registry, timeSec, render->camera().position(),
-                                 particleInstances);
+                                 particleInstances, drawAlpha_);
             render->setParticles(particleInstances.data(),
                                  (u32)particleInstances.size());
 
         render->prepareFrame(vk, *world, registry, timeSec, dt,
-                                 player.get(), hit, fps);
+                                 player.get(), hit, fps, drawAlpha_);
             // Пресет Auto сменил уровень по замеру — настройки поменялись
             // сами и должны пережить перезапуск.
             if (render->takeAutoChange()) cfg::settings().save(settingsPath);
@@ -3272,6 +3343,9 @@ struct Engine final : platform::App {
     // Ожидание программного предела частоты (config::FrameRate).
     f32 msPace = 0.f;
     u32 msFrames = 0;
+    /// Тактов симуляции за время сводки: их отношение к кадрам
+    /// показывает, во что обходится частота такта на этом устройстве.
+    u32 statTicks_ = 0;
     // Время GPU по проходам и число команд рисования в каждом.
     // Сумма проходов равна времени кадра по построению: проход
     // начинается там, где кончился предыдущий.
@@ -3398,6 +3472,7 @@ struct Engine final : platform::App {
                  "дыр %u (ждут меша %u) "
                  "| мобы %u, NPC %u, предметы %u, снаряды %u "
                  "| интерфейс: вершин %u, нарисовано %u, экран %d "
+                 "| тактов на кадр %.2f "
                  "| мс: логика %.1f, подготовка %.1f, рисование %.1f "
                  "(ожидание экрана %.1f, запись команд %.1f, "
                  "отправка и показ %.1f, GPU %s%.1f)",
@@ -3422,6 +3497,7 @@ struct Engine final : platform::App {
                  ui ? ui->lastVertices() : 0u,
                  ui ? ui->lastDrawn() : 0u,
                  ui ? (int)ui->screen : -1,
+                 (double)((f32)statTicks_ / n),
                  (double)(msUpdate / n), (double)(msPrepare / n),
                  (double)(msDraw / n),
                  (double)(msWait / n), (double)(msRecord / n),
@@ -3499,6 +3575,7 @@ struct Engine final : platform::App {
                 msPass[i] = 0.f; drawPass[i] = 0;
             }
             msFrames = 0;
+            statTicks_ = 0;
         }
     }
 };

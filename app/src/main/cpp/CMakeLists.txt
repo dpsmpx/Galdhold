@@ -75,6 +75,7 @@ add_library(native-lib SHARED
     # Ядро: планировщик задач, память, журнал падений
     src/core/clipboard.cpp
     src/core/crashlog.cpp
+    src/core/fixed_step.cpp
     src/core/frame_pacer.cpp
     src/core/job_system.cpp
     src/core/shared_dir.cpp

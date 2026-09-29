@@ -7,6 +7,7 @@
 #include "../npc/npc_def.h"
 #include "../npc/npc_ai.h"
 #include "../ecs/components.h"
+#include "../ecs/interpolation.h"
 #include "../core/orientation.h"
 #include "../entity/rig.h"
 #include "../npc/npc_rig.h"
@@ -78,7 +79,7 @@ void NpcRenderer::appendHeld(ecs::Registry& reg, ecs::Entity e, const entity::Ri
               flash, models_.pending(), items::heldUpright(item));
 }
 
-void NpcRenderer::rebuild(ecs::Registry& reg, f32 timeSec, bool showPlayer) {
+void NpcRenderer::rebuild(ecs::Registry& reg, f32 timeSec, bool showPlayer, f32 alpha) {
     models_.begin();
     ModelInstances& out = models_.pending();
 
@@ -91,7 +92,8 @@ void NpcRenderer::rebuild(ecs::Registry& reg, f32 timeSec, bool showPlayer) {
         auto* vel  = reg.get<ecs::Velocity>(e);
         auto* hp   = reg.get<ecs::Health>(e);
         if (!ai || !tf || !tag || !vel || !hp) continue;
-        if (range_.culls(tf->position)) continue;
+        const glm::vec3 at = ecs::drawPosition(reg, e, *tf, alpha);
+        if (range_.culls(at)) continue;
 
         const npc::NpcDef& def = npc::npcRegistry().get(tag->id);
         if (tag->id == npc::NPC_NONE) continue;
@@ -138,7 +140,7 @@ void NpcRenderer::rebuild(ecs::Registry& reg, f32 timeSec, bool showPlayer) {
         // Смерть: тело ещё и оседает — заваливание задаёт поза.
         const f32 deathSink = (ai->state == npc::NpcAI::Dead)
                             ? std::min(0.8f, ai->deathTimer * 0.5f) : 0.f;
-        const glm::vec3 root = tf->position - glm::vec3(0.f, deathSink, 0.f);
+        const glm::vec3 root = at - glm::vec3(0.f, deathSink, 0.f);
 
         const f32 flash = ai->damageFlash > 0.f ? ai->damageFlash / 0.15f : 0.f;
         placeCreature(set_, rig, pose, root, yaw, flash, out);
@@ -153,7 +155,7 @@ void NpcRenderer::rebuild(ecs::Registry& reg, f32 timeSec, bool showPlayer) {
             const bool trader = (def.role == npc::NpcRole::Trader);
             if (quest || trader) {
                 VoxelModelInstance inst{};
-                inst.pos   = tf->position + glm::vec3(0.f, def.bodyHeight + 0.2f, 0.f);
+                inst.pos   = at + glm::vec3(0.f, def.bodyHeight + 0.2f, 0.f);
                 inst.scale = 1.f;
                 inst.rot   = orient::yawQuat(yaw);
                 inst.tintGpu = packInstanceColor(0xFFFFFFFFu);
@@ -164,7 +166,7 @@ void NpcRenderer::rebuild(ecs::Registry& reg, f32 timeSec, bool showPlayer) {
         }
     }
 
-    if (showPlayer) appendPlayer(reg, timeSec);
+    if (showPlayer) appendPlayer(reg, timeSec, alpha);
 }
 
 // Игрок рисуется ЗДЕСЬ, а не отдельным рендером.
@@ -172,13 +174,14 @@ void NpcRenderer::rebuild(ecs::Registry& reg, f32 timeSec, bool showPlayer) {
 // Он такой же двуногий, как селянин, и модели у него из того же
 // вокселя, поэтому свой конвейер, свой буфер и свой вызов отрисовки
 // ему не нужны — это была бы лишняя цена за отсутствующее отличие.
-void NpcRenderer::appendPlayer(ecs::Registry& reg, f32 timeSec) {
+void NpcRenderer::appendPlayer(ecs::Registry& reg, f32 timeSec, f32 alpha) {
     auto& pool = reg.pool<ecs::PlayerTag>();
     for (usize i = 0; i < pool.size(); ++i) {
         const ecs::Entity e = pool.entityAt((u32)i);
         const auto* tf = reg.get<ecs::Transform>(e);
         const auto* vel = reg.get<ecs::Velocity>(e);
         if (!tf || !vel) continue;
+        const glm::vec3 at = ecs::drawPosition(reg, e, *tf, alpha);
 
         const auto* fc = reg.get<ecs::Facing>(e);
         const auto* gt = reg.get<ecs::Gait>(e);
@@ -223,10 +226,10 @@ void NpcRenderer::appendPlayer(ecs::Registry& reg, f32 timeSec) {
         entity::Pose pose;
         anim::poseFor(rg, pose, st);
 
-        placeCreature(set_, rg, pose, tf->position, yaw, 0.f, models_.pending());
+        placeCreature(set_, rg, pose, at, yaw, 0.f, models_.pending());
         // В руке — то, что надето: игрок видит свой меч так же, как
         // меч стражника. Раньше в руке игрока не было ничего.
-        appendHeld(reg, e, rg, pose, tf->position, yaw, 0.f);
+        appendHeld(reg, e, rg, pose, at, yaw, 0.f);
     }
 }
 
