@@ -31054,21 +31054,24 @@ void testLogCanBeTurnedOff() {
 
     // ---- Макросы LOG* спрашивают выключатель ----
     //
-    // Проверяется по исходнику: __android_log_print зовётся напрямую,
-    // и мимо флага он ушёл бы молча — файл бы молчал, а logcat нет.
+    // Проверяется по исходнику: системный журнал (VOXEL_SYSLOG — logcat
+    // на Android) зовётся напрямую, и мимо флага он ушёл бы молча —
+    // файл бы молчал, а logcat нет.
     {
         const std::string h = readSource("app/src/main/cpp/src/core/log.h");
         check(!h.empty(), "заголовок журнала прочитан");
         check(h.find("if (crash::enabled())") != std::string::npos,
               "макросы LOG* проверяют выключатель");
-        // Ровно один вызов в logcat из общего макроса, и он под
-        // проверкой; у ассерта свой, намеренно мимо неё.
+        // Ровно один вызов системного журнала из общего макроса, и он
+        // под проверкой; у ассерта свой, намеренно мимо неё.
         const usize logcatCalls = [&] {
-            usize n = 0;
-            for (usize i = h.find("__android_log_print");
-                 i != std::string::npos; i = h.find("__android_log_print", i + 1))
-                ++n;
-            return n;
+            auto count = [&](const char* what) {
+                usize n = 0;
+                for (usize i = h.find(what); i != std::string::npos; i = h.find(what, i + 1))
+                    ++n;
+                return n;
+            };
+            return count("VOXEL_SYSLOG(") - count("#define VOXEL_SYSLOG(");
         }();
         check(logcatCalls == 2,
               "в logcat пишут ровно два места: общий макрос и ассерт");

@@ -53,9 +53,20 @@ if [ ! -d "$TP/Vulkan-Headers/include" ]; then
         https://github.com/KhronosGroup/Vulkan-Headers.git "$TP/Vulkan-Headers" || {
         echo "hostcheck: не удалось получить Vulkan-Headers"; exit 1; }
 fi
+# SDL3 — для платформы компьютера (tools/desktop). Та же версия, что
+# в tools/desktop/run.sh.
+if [ ! -f "$TP/SDL/include/SDL3/SDL.h" ]; then
+    echo "==> Клонирую SDL3..."
+    rm -rf "$TP/SDL"
+    git clone --depth=1 -q --branch release-3.4.16 \
+        https://github.com/libsdl-org/SDL.git "$TP/SDL" || {
+        echo "hostcheck: не удалось получить SDL3"; exit 1; }
+fi
 
 # ---- список исходников: диск против CMakeLists ----
-mapfile -t DISK < <(cd "$CPP_DIR" && find src -name '*.cpp' | sort)
+# Платформа компьютера (src/platform/sdl) в APK не входит — её
+# проверяет свой шаг ниже, уже без Android.
+mapfile -t DISK < <(cd "$CPP_DIR" && find src -name '*.cpp' -not -path 'src/platform/sdl/*' | sort)
 mapfile -t CMAKE_LIST < <(sed -n '/add_library(native-lib SHARED/,/^)/p' \
     "$CPP_DIR/CMakeLists.txt" | grep -oE 'src/[A-Za-z0-9_/.-]+\.cpp' | sort)
 
@@ -251,6 +262,27 @@ fi
 # ---- обход граней ----
 # Половина каждого куба мобов и NPC просвечивала насквозь: три грани из
 # шести были намотаны наоборот. Компилятору такая таблица безразлична.
+# ---- компьютер (SDL3) ----
+#
+# Та же игра без Android: платформа SDL и точка входа main() собираются
+# без __ANDROID__, без заглушек NDK и с заголовками SDL. Полная сборка
+# и запуск — tools/desktop/run.sh; здесь — что код компьютерной ветки
+# вообще компилируется, без предупреждений.
+echo "==> Компьютер (SDL3): платформа и точка входа..."
+for f in src/platform/sdl/sdl_platform.cpp src/main.cpp; do
+    if ! "$CXX" -std=c++20 -fsyntax-only -Werror \
+            -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL -DENTT_NO_ETO \
+            -I "$SRC_DIR" -isystem "$TP/glm" -isystem "$TP/entt/include" \
+            -isystem "$TP/Vulkan-Headers/include" -isystem "$TP/SDL/include" \
+            -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
+            -fno-exceptions -fno-rtti "$CPP_DIR/$f" 2> "$OUT/desktop.err"; then
+        echo "✗ $f не собирается для компьютера:"
+        head -20 "$OUT/desktop.err" | sed 's/^/    /'
+        exit 1
+    fi
+done
+echo "✓ платформа SDL3 и main() для компьютера компилируются"
+
 echo "==> Граница движка..."
 if ! python3 "$PROJ/tools/hostcheck/check_engine_boundary.py"; then
     exit 1

@@ -2,10 +2,9 @@
 // src/main.cpp — точка входа VoxelRPG. Фазы 1–15.
 // ============================================================
 
+#if defined(__ANDROID__)
 #include <android_native_app_glue.h>
-#include <android/input.h>
-#include <android/keycodes.h>
-#include <android/native_window.h>
+#endif
 
 #include <chrono>
 #include <memory>
@@ -41,7 +40,11 @@
 #include "world/block_types.h"
 #include "content/content.h"
 #include "platform/app.h"
+#if defined(__ANDROID__)
 #include "platform/android/android_runner.h"
+#else
+#include "platform/sdl/sdl_platform.h"
+#endif
 #include "world/enchant_altar.h"
 #include "world/gen_layers.h"
 #include "world/day_cycle.h"
@@ -3500,6 +3503,7 @@ struct Engine final : platform::App {
     }
 };
 
+#if defined(__ANDROID__)
 // ============================================================
 // Точка входа. Вызывается из android_native_app_glue (код на C),
 // поэтому имя не должно искажаться C++-манглингом. Цикл событий и
@@ -3533,3 +3537,37 @@ extern "C" void android_main(android_app* app) {
     Engine eng(platform.host());
     platform::runAndroid(app, platform, eng);
 }
+
+#else
+
+// ============================================================
+// Точка входа на компьютере (SDL3): рабочий инструмент — настоящая
+// игра без телефона (решение Р2). Первый довод — каталог ассетов с
+// шейдерами (по умолчанию build/desktop/assets).
+// ============================================================
+int main(int argc, char** argv) {
+    const std::string assetsDir = argc > 1 ? argv[1] : "build/desktop/assets";
+
+    platform::SdlPlatform platform({ assetsDir });
+    if (!platform.init("VoxelRPG", 1280, 720, "", "VoxelRPG")) return 1;
+
+    // Журнал — в каталог данных, как на телефоне.
+    const std::string data = platform.services.dataDir();
+    crash::init(data.c_str(), nullptr);
+    LOGI("================================================");
+    LOGI(" VoxelRPG: компьютер (SDL3)");
+#ifdef VOXEL_BUILD_SHA
+    LOGI(" сборка: %s", VOXEL_BUILD_SHA);
+#endif
+    LOGI(" ассеты: %s, данные: %s", assetsDir.c_str(), data.c_str());
+    LOGI("================================================");
+
+    // Содержимое игры — до первого мира: движок знает только воздух.
+    content::registerAll();
+
+    Engine eng(platform.host());
+    platform::runSdl(platform, eng);
+    return 0;
+}
+
+#endif

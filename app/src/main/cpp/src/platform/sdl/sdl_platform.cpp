@@ -1,0 +1,447 @@
+/**
+ * @file sdl_platform.cpp
+ * @brief Платформа SDL3: окно, звук, службы и цикл на компьютере.
+ */
+#include "sdl_platform.h"
+#include "../../core/crashlog.h"
+#include "../../core/job_system.h"
+#include "../../core/log.h"
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_vulkan.h>
+#include <cmath>
+#include <mutex>
+#include <string>
+#include <vector>
+
+namespace platform {
+
+// ============================================================
+// Окно
+// ============================================================
+
+i32 SdlWindow::width() const {
+    int w = 0, h = 0;
+    if (window_) SDL_GetWindowSizeInPixels(window_, &w, &h);
+    return w;
+}
+
+i32 SdlWindow::height() const {
+    int w = 0, h = 0;
+    if (window_) SDL_GetWindowSizeInPixels(window_, &w, &h);
+    return h;
+}
+
+void SdlWindow::vulkanExtensions(std::vector<const char*>& out) const {
+    Uint32 n = 0;
+    const char* const* exts = SDL_Vulkan_GetInstanceExtensions(&n);
+    for (Uint32 i = 0; exts && i < n; ++i) out.push_back(exts[i]);
+}
+
+bool SdlWindow::createSurface(VkInstance instance, VkSurfaceKHR* out) const {
+    if (!window_) return false;
+    if (!SDL_Vulkan_CreateSurface(window_, instance, nullptr, out)) {
+        LOGE("SDL_Vulkan_CreateSurface: %s", SDL_GetError());
+        return false;
+    }
+    return true;
+}
+
+// ============================================================
+// Звук
+// ============================================================
+
+namespace {
+void SDLCALL onAudio(void* user, SDL_AudioStream* stream, int additional, int /*total*/) {
+    static_cast<SdlAudioOutput*>(user)->feed(stream, additional);
+}
+} // namespace
+
+bool SdlAudioOutput::available() const {
+    return SDL_WasInit(SDL_INIT_AUDIO) != 0;
+}
+
+bool SdlAudioOutput::open(u32 rate, Fill fill, Lost /*lost*/, void* user) {
+    close();
+    if (!available()) return false;
+    fill_ = fill;
+    user_ = user;
+    rate_ = rate;
+    // Поток сам переводит наш формат в формат устройства и переезжает на
+    // новое устройство по умолчанию: потерь потока, как у AAudio, нет.
+    SDL_AudioSpec spec{ SDL_AUDIO_F32, 2, (int)rate };
+    stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, onAudio, this);
+    if (!stream_) {
+        LOGE("SDL: звуковой поток не открыт: %s", SDL_GetError());
+        return false;
+    }
+    LOGI("SDL: звуковой поток открыт, %u Гц, 2 канала", rate);
+    return true;
+}
+
+bool SdlAudioOutput::start() {
+    if (!stream_) return false;
+    if (!SDL_ResumeAudioStreamDevice(stream_)) {
+        LOGE("SDL: звуковой поток не запущен: %s", SDL_GetError());
+        close();
+        return false;
+    }
+    return true;
+}
+
+void SdlAudioOutput::close() {
+    if (!stream_) return;
+    SDL_DestroyAudioStream(stream_);
+    stream_ = nullptr;
+}
+
+void SdlAudioOutput::feed(SDL_AudioStream* stream, int bytes) {
+    if (bytes <= 0 || !fill_) return;
+    const u32 frames = (u32)bytes / (u32)(sizeof(f32) * 2);
+    if (frames == 0) return;
+    buf_.resize((usize)frames * 2);
+    fill_(user_, buf_.data(), frames);
+    SDL_PutAudioStreamData(stream, buf_.data(), (int)(frames * sizeof(f32) * 2));
+}
+
+// ============================================================
+// Службы
+// ============================================================
+
+i32 SdlServices::densityDpi() const {
+    // Android считает dp от 160 точек на дюйм; масштаб экрана SDL — то
+    // же отношение.
+    if (!window_) return 0;
+    const float scale = SDL_GetWindowDisplayScale(window_);
+    return scale > 0.f ? (i32)std::lround(scale * 160.f) : 0;
+}
+
+bool SdlServices::copyToClipboard(const char* text) {
+    if (!text) return false;
+    if (!SDL_SetClipboardText(text)) {
+        LOGW("буфер обмена: %s", SDL_GetError());
+        return false;
+    }
+    return true;
+}
+
+namespace {
+void SDLCALL onPicked(void* user, const char* const* files, int /*filter*/) {
+    auto* s = static_cast<SdlServices*>(user);
+    if (!files) {
+        LOGW("выбор файла: %s", SDL_GetError());
+        s->picked(nullptr);
+        return;
+    }
+    s->picked(files[0]);   // nullptr — выбор отменён
+}
+} // namespace
+
+bool SdlServices::openFilePicker() {
+    {
+        std::lock_guard<std::mutex> lk(pickMutex_);
+        pending_ = true;
+        picked_.clear();
+    }
+    SDL_ShowOpenFileDialog(onPicked, this, window_, nullptr, 0, nullptr, false);
+    return true;
+}
+
+void SdlServices::picked(const char* path) {
+    std::lock_guard<std::mutex> lk(pickMutex_);
+    pending_ = false;
+    picked_ = path ? path : "";
+    if (path) LOGI("выбор файла: %s", path);
+    else      LOGI("выбор файла: отменён");
+}
+
+std::string SdlServices::takePickedFile() {
+    std::lock_guard<std::mutex> lk(pickMutex_);
+    std::string out;
+    out.swap(picked_);
+    return out;
+}
+
+bool SdlServices::filePickerPending() const {
+    std::lock_guard<std::mutex> lk(pickMutex_);
+    return pending_;
+}
+
+// ============================================================
+// Платформа
+// ============================================================
+
+SdlPlatform::~SdlPlatform() {
+    audio.close();
+    if (window.native()) SDL_DestroyWindow(window.native());
+    window.reset(nullptr);
+    SDL_Quit();
+}
+
+bool SdlPlatform::init(const char* title, i32 width, i32 height,
+                       const char* org, const char* app) {
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
+        LOGE("SDL_Init: %s", SDL_GetError());
+        return false;
+    }
+    // Звук — не условие запуска: без него игра идёт молча.
+    if (!SDL_InitSubSystem(SDL_INIT_AUDIO))
+        LOGW("SDL: звука нет: %s", SDL_GetError());
+
+    if (char* pref = SDL_GetPrefPath(org, app)) {
+        std::string dir = pref;
+        SDL_free(pref);
+        if (!dir.empty() && dir.back() == '/') dir.pop_back();
+        services.setDataDir(dir);
+    }
+
+    SDL_Window* w = SDL_CreateWindow(title, width, height,
+        SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    if (!w) {
+        LOGE("SDL_CreateWindow: %s", SDL_GetError());
+        return false;
+    }
+    window.reset(w);
+    services.setWindow(w);
+    return true;
+}
+
+// ============================================================
+// Цикл
+// ============================================================
+
+namespace {
+
+/// Клавиатура как геймпад: кнопки — в кнопки, WASD и стрелки — в стики.
+/// Что кнопка значит в игре, решает игра (App::onKey).
+bool keyboardKey(SDL_Keycode k, Key& out) {
+    switch (k) {
+        case SDLK_ESCAPE: out = Key::Back;      return true;
+        case SDLK_P:      out = Key::Start;     return true;
+        case SDLK_SPACE:  out = Key::PadA;      return true;
+        case SDLK_Q:      out = Key::PadB;      return true;
+        case SDLK_F:      out = Key::PadX;      return true;
+        case SDLK_E:      out = Key::PadY;      return true;
+        case SDLK_Z:      out = Key::PadL1;     return true;
+        case SDLK_C:      out = Key::PadR1;     return true;
+        case SDLK_LCTRL:  out = Key::PadL2;     return true;
+        case SDLK_R:      out = Key::PadR2;     return true;
+        case SDLK_LSHIFT: out = Key::PadThumbL; return true;
+        default:          return false;
+    }
+}
+
+bool gamepadKey(Uint8 button, Key& out) {
+    switch (button) {
+        case SDL_GAMEPAD_BUTTON_SOUTH:          out = Key::PadA;      return true;
+        case SDL_GAMEPAD_BUTTON_EAST:           out = Key::PadB;      return true;
+        case SDL_GAMEPAD_BUTTON_WEST:           out = Key::PadX;      return true;
+        case SDL_GAMEPAD_BUTTON_NORTH:          out = Key::PadY;      return true;
+        case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:  out = Key::PadL1;     return true;
+        case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: out = Key::PadR1;     return true;
+        case SDL_GAMEPAD_BUTTON_LEFT_STICK:     out = Key::PadThumbL; return true;
+        case SDL_GAMEPAD_BUTTON_START:          out = Key::Start;     return true;
+        case SDL_GAMEPAD_BUTTON_BACK:           out = Key::Back;      return true;
+        default:                                return false;
+    }
+}
+
+/// Состояние стиков: геймпад и клавиатура складываются. SDL присылает
+/// оси только при изменении, а игра берёт взгляд приращениями, — поэтому
+/// ненулевые стики отдаются каждый кадр.
+struct Sticks {
+    PadAxes pad;                       ///< геймпад
+    bool w = false, a = false, s = false, d = false;
+    bool up = false, dn = false, left = false, right = false;
+    bool l2 = false, r2 = false;       ///< курки как кнопки
+
+    PadAxes sum() const {
+        PadAxes o = pad;
+        o.lx += (d ? 1.f : 0.f) - (a ? 1.f : 0.f);
+        o.ly += (s ? 1.f : 0.f) - (w ? 1.f : 0.f);
+        o.rx += (right ? 1.f : 0.f) - (left ? 1.f : 0.f);
+        o.ry += (dn ? 1.f : 0.f) - (up ? 1.f : 0.f);
+        auto clamp1 = [](f32 v) { return v < -1.f ? -1.f : (v > 1.f ? 1.f : v); };
+        o.lx = clamp1(o.lx); o.ly = clamp1(o.ly);
+        o.rx = clamp1(o.rx); o.ry = clamp1(o.ry);
+        return o;
+    }
+    bool moving() const {
+        const PadAxes o = sum();
+        return o.lx != 0.f || o.ly != 0.f || o.rx != 0.f || o.ry != 0.f;
+    }
+    /// Клавиша стика; true — это была она.
+    bool key(SDL_Keycode k, bool pressed) {
+        switch (k) {
+            case SDLK_W:     w = pressed;     return true;
+            case SDLK_A:     a = pressed;     return true;
+            case SDLK_S:     s = pressed;     return true;
+            case SDLK_D:     d = pressed;     return true;
+            case SDLK_UP:    up = pressed;    return true;
+            case SDLK_DOWN:  dn = pressed;    return true;
+            case SDLK_LEFT:  left = pressed;  return true;
+            case SDLK_RIGHT: right = pressed; return true;
+            default: return false;
+        }
+    }
+};
+
+f32 axisValue(Sint16 v) { return v < 0 ? (f32)v / 32768.f : (f32)v / 32767.f; }
+
+} // namespace
+
+void runSdl(SdlPlatform& platform, App& a) {
+    crash::step("старт планировщика задач");
+    jobs::gJobs.start();
+
+    SDL_Window* win = platform.window.native();
+    a.onWindowInit();
+
+    Sticks sticks;
+    bool mouseDown = false;
+    bool minimized = false;
+    bool quit = false;
+
+    auto pixelScale = [&]() -> f32 {
+        const float d = win ? SDL_GetWindowPixelDensity(win) : 1.f;
+        return d > 0.f ? d : 1.f;
+    };
+    auto sendSticks = [&]() { if (a.acceptsInput()) a.onPadAxes(sticks.sum()); };
+
+    while (!quit) {
+        SDL_Event e;
+        bool sticksChanged = false;
+        while (SDL_PollEvent(&e)) {
+            switch (e.type) {
+                case SDL_EVENT_QUIT:
+                case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+                    quit = true;
+                    break;
+                case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+                    if (!minimized) a.onWindowResized();
+                    break;
+                case SDL_EVENT_WINDOW_FOCUS_GAINED: a.onFocus(true);  break;
+                case SDL_EVENT_WINDOW_FOCUS_LOST:   a.onFocus(false); break;
+                case SDL_EVENT_WINDOW_MINIMIZED:
+                    // Свёрнутому окну рисовать некуда: как на телефоне,
+                    // окно уходит и возвращается.
+                    if (!minimized) { minimized = true; a.onWindowTerm(); }
+                    break;
+                case SDL_EVENT_WINDOW_RESTORED:
+                    if (minimized) { minimized = false; a.onWindowInit(); }
+                    break;
+                case SDL_EVENT_LOW_MEMORY:
+                    a.onLowMemory();
+                    break;
+
+                // ---- Мышь — это палец ----
+                case SDL_EVENT_MOUSE_BUTTON_DOWN:
+                case SDL_EVENT_MOUSE_BUTTON_UP:
+                    if (e.button.button == SDL_BUTTON_LEFT && a.acceptsInput()) {
+                        const bool down = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+                        if (down == mouseDown) break;
+                        mouseDown = down;
+                        const f32 k = pixelScale();
+                        TouchEvent t;
+                        t.phase = down ? TouchPhase::Down : TouchPhase::Up;
+                        t.pointerId = 1;
+                        t.x = e.button.x * k; t.y = e.button.y * k;
+                        t.timeSec = (f32)SDL_GetTicks() / 1000.f;
+                        a.onTouch(t);
+                    }
+                    break;
+                case SDL_EVENT_MOUSE_MOTION:
+                    if (mouseDown && a.acceptsInput()) {
+                        const f32 k = pixelScale();
+                        TouchEvent t;
+                        t.phase = TouchPhase::Move;
+                        t.pointerId = 1;
+                        t.x = e.motion.x * k; t.y = e.motion.y * k;
+                        t.timeSec = (f32)SDL_GetTicks() / 1000.f;
+                        a.onTouch(t);
+                    }
+                    break;
+
+                // ---- Сенсорный экран ----
+                case SDL_EVENT_FINGER_DOWN:
+                case SDL_EVENT_FINGER_UP:
+                case SDL_EVENT_FINGER_MOTION:
+                case SDL_EVENT_FINGER_CANCELED:
+                    if (a.acceptsInput()) {
+                        TouchEvent t;
+                        t.phase = e.type == SDL_EVENT_FINGER_DOWN ? TouchPhase::Down
+                                : e.type == SDL_EVENT_FINGER_UP   ? TouchPhase::Up
+                                : e.type == SDL_EVENT_FINGER_MOTION ? TouchPhase::Move
+                                                                    : TouchPhase::Cancel;
+                        // Пальцы — после мыши: у неё номер 1.
+                        t.pointerId = 2 + (i32)(e.tfinger.fingerID & 0x3FFFFFFF);
+                        t.x = e.tfinger.x * (f32)platform.window.width();
+                        t.y = e.tfinger.y * (f32)platform.window.height();
+                        t.timeSec = (f32)SDL_GetTicks() / 1000.f;
+                        a.onTouch(t);
+                    }
+                    break;
+
+                // ---- Клавиатура ----
+                case SDL_EVENT_KEY_DOWN:
+                case SDL_EVENT_KEY_UP: {
+                    if (e.key.repeat || !a.acceptsInput()) break;
+                    const bool down = e.type == SDL_EVENT_KEY_DOWN;
+                    if (sticks.key(e.key.key, down)) { sticksChanged = true; break; }
+                    Key k;
+                    if (keyboardKey(e.key.key, k)) a.onKey(k, down);
+                    break;
+                }
+
+                // ---- Геймпад ----
+                case SDL_EVENT_GAMEPAD_ADDED:
+                    if (SDL_OpenGamepad(e.gdevice.which))
+                        LOGI("SDL: геймпад подключён");
+                    break;
+                case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+                case SDL_EVENT_GAMEPAD_BUTTON_UP: {
+                    if (!a.acceptsInput()) break;
+                    Key k;
+                    if (gamepadKey(e.gbutton.button, k))
+                        a.onKey(k, e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN);
+                    break;
+                }
+                case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
+                    const f32 v = axisValue(e.gaxis.value);
+                    switch (e.gaxis.axis) {
+                        case SDL_GAMEPAD_AXIS_LEFTX:  sticks.pad.lx = v; break;
+                        case SDL_GAMEPAD_AXIS_LEFTY:  sticks.pad.ly = v; break;
+                        case SDL_GAMEPAD_AXIS_RIGHTX: sticks.pad.rx = v; break;
+                        case SDL_GAMEPAD_AXIS_RIGHTY: sticks.pad.ry = v; break;
+                        case SDL_GAMEPAD_AXIS_LEFT_TRIGGER:
+                        case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER: {
+                            // Курок — кнопка: нажат, когда выжат наполовину.
+                            const bool left = e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER;
+                            bool& was = left ? sticks.l2 : sticks.r2;
+                            const bool now = v > 0.5f;
+                            if (now != was && a.acceptsInput())
+                                a.onKey(left ? Key::PadL2 : Key::PadR2, now);
+                            was = now;
+                            break;
+                        }
+                        default: break;
+                    }
+                    sticksChanged = true;
+                    break;
+                }
+                default:
+                    break;
+            }
+        }
+
+        if (sticksChanged || sticks.moving()) sendSticks();
+
+        if (quit || a.wantsQuit()) break;
+        if (a.wantsFrames()) a.frame();
+        else SDL_Delay(16);
+    }
+
+    a.shutdown();
+    jobs::gJobs.stop();
+}
+
+} // namespace platform
