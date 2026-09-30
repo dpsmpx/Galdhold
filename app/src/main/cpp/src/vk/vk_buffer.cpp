@@ -53,6 +53,12 @@ bool Buffer::create(VkDevice dev, VkPhysicalDevice phys,
         case BufferUsage::Uniform: vkUsage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT; break;
         case BufferUsage::Staging: vkUsage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT; break;
     }
+    // Буфер в памяти GPU процессор не видит: наполнить его можно только
+    // копированием из промежуточного, а копировать в буфер без этого
+    // флага нельзя (VUID-vkCmdCopyBuffer-dstBuffer-00120 — видно только
+    // со слоем проверки, драйверы телефонов молча терпят).
+    if (!hostVisible && usage != BufferUsage::Staging)
+        vkUsage |= VK_BUFFER_USAGE_TRANSFER_DST_BIT;
 
     VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     bci.size        = size;

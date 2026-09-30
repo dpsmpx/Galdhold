@@ -44,7 +44,13 @@
 #if defined(__ANDROID__)
 #include "platform/android/android_runner.h"
 #else
+#include "platform/headless/headless_runner.h"
+#include <cstdlib>
+#include <cstring>
+#include <sys/stat.h>
+#if !defined(VOXEL_NO_SDL)
 #include "platform/sdl/sdl_platform.h"
+#endif
 #endif
 #include "world/enchant_altar.h"
 #include "world/gen_layers.h"
@@ -3713,13 +3719,61 @@ extern "C" void android_main(android_app* app) {
 #else
 
 // ============================================================
+// Без окна: кадры игры на поверхности без экрана (lavapipe в
+// hostcheck). Главное меню с миром под ним — тот же кадр, что на
+// телефоне: сцена в свою картинку, сведение, существа, интерфейс.
+// Ответ — сколько ошибок назвал слой проверки Vulkan; журнал для
+// этого не нужен, его может выключить настройка.
+// ============================================================
+static int runWithoutWindow(const std::vector<std::string>& assets,
+                            const std::string& data, u32 frames) {
+    ::mkdir(data.c_str(), 0755);   // есть — не беда
+    platform::HeadlessPlatform platform(assets, data, 1280, 720);
+    crash::init(data.c_str(), nullptr);
+    LOGI("VoxelRPG без окна: %u кадров, данные: %s", frames, data.c_str());
+    content::registerAll(platform.assets);
+
+    Engine eng(platform.host());
+    const u32 played = platform::runHeadless(platform, eng, frames);
+    const u32 errors = vk::validationErrorCount();
+    std::printf("без окна: кадров %u из %u, ошибок слоя проверки %u%s%s\n",
+                played, frames, errors, errors ? ", первая: " : "",
+                errors ? vk::firstValidationError() : "");
+    if (errors) return 3;
+    return played == frames ? 0 : 4;
+}
+
+// ============================================================
 // Точка входа на компьютере (SDL3): рабочий инструмент — настоящая
 // игра без телефона (решение Р2). Первый довод — каталог ассетов с
 // шейдерами (по умолчанию build/desktop/assets).
+//
+//   voxelrpg [ассеты]                         — окно SDL3
+//   voxelrpg --headless N --assets КАТАЛОГ… --data КАТАЛОГ
+//                                             — N кадров без окна
 // ============================================================
 int main(int argc, char** argv) {
-    const std::string assetsDir = argc > 1 ? argv[1] : "build/desktop/assets";
+    u32 headless = 0;
+    std::vector<std::string> assetDirs;
+    std::string dataDir = "build/headless-data";
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--headless") == 0 && i + 1 < argc)
+            headless = (u32)std::max(1, std::atoi(argv[++i]));
+        else if (std::strcmp(argv[i], "--assets") == 0 && i + 1 < argc)
+            assetDirs.push_back(argv[++i]);
+        else if (std::strcmp(argv[i], "--data") == 0 && i + 1 < argc)
+            dataDir = argv[++i];
+        else
+            assetDirs.push_back(argv[i]);
+    }
+    if (assetDirs.empty()) assetDirs.push_back("build/desktop/assets");
+    if (headless) return runWithoutWindow(assetDirs, dataDir, headless);
 
+#if defined(VOXEL_NO_SDL)
+    std::fprintf(stderr, "собрано без SDL3: только --headless N\n");
+    return 2;
+#else
+    const std::string& assetsDir = assetDirs.front();
     platform::SdlPlatform platform({ assetsDir });
     if (!platform.init("VoxelRPG", 1280, 720, "", "VoxelRPG")) return 1;
 
@@ -3742,6 +3796,7 @@ int main(int argc, char** argv) {
     Engine eng(platform.host());
     platform::runSdl(platform, eng);
     return 0;
+#endif
 }
 
 #endif

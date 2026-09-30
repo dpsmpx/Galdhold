@@ -3,6 +3,7 @@
  * @brief Тонкая обёртка над Vulkan: промежуточный кадр сцены.
  */
 #include "vk_scene_target.h"
+#include "vk_context.h"   // frameDependencies
 #include "../core/log.h"
 #include <algorithm>
 #include <cstdint>
@@ -87,31 +88,10 @@ bool createSceneRenderPass(VkDevice dev, VkFormat colorFmt, VkFormat depthFmt,
     sub.pResolveAttachments     = ms ? &resolveRef : nullptr;
     sub.pDepthStencilAttachment = &depthRef;
 
-    // Вход: прошлый кадр мог ещё читать картинку при сведении на экран
-    // (фрагментный шейдер) — писать в неё можно только после.
-    // Выход: сведение на экран читает её фрагментным шейдером.
-    VkSubpassDependency dep[2] = {};
-    dep[0].srcSubpass    = VK_SUBPASS_EXTERNAL;
-    dep[0].dstSubpass    = 0;
-    dep[0].srcStageMask  = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
-                           VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
-                           VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
-                           VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-    dep[0].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
-                           VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-    dep[0].dstStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
-                           VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
-                           VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-    dep[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
-                           VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
-                           VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
-                           VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
-    dep[1].srcSubpass    = 0;
-    dep[1].dstSubpass    = VK_SUBPASS_EXTERNAL;
-    dep[1].srcStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    dep[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-    dep[1].dstStageMask  = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-    dep[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    // Те же зависимости, что у кадра экрана: иначе конвейеры,
+    // собранные под него, в этот проход не годятся.
+    VkSubpassDependency dep[2];
+    frameDependencies(dep);
 
     VkRenderPassCreateInfo ci{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
     ci.attachmentCount = ms ? 3u : 2u;

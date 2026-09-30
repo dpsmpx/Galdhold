@@ -817,6 +817,48 @@ if [ -f /usr/share/vulkan/icd.d/lvp_icd.json ] || [ -n "${VK_ICD_FILENAMES:-}" ]
         tail -5 "$OUT"/vktint_*.log 2>/dev/null | sed 's/^/    /'
         exit 1
     fi
+
+    # ---- Кадр самой игры со слоем проверки ----
+    #
+    # vkcheck рисует кадр своим путём, и две ошибки кадра игры он не
+    # видел: конвейеры сцены, собранные под проход экрана, рисовали в
+    # несовместимый проход своей картинки сцены, а в вершинные буферы
+    # копировали без права на это. Здесь игра собирается для компьютера
+    # без SDL (tools/desktop, VOXEL_DESKTOP_SDL=OFF) и играет кадры на
+    # поверхности без экрана (VK_EXT_headless_surface): главное меню с
+    # миром — сцена в свою картинку, сведение, существа, интерфейс.
+    # Любая ошибка слоя проверки — провал.
+    if command -v cmake >/dev/null 2>&1; then
+        echo "==> Кадр игры без окна со слоем проверки..."
+        GAME_BUILD="$PROJ/build/game-headless"
+        GEN=""
+        command -v ninja >/dev/null 2>&1 && GEN="-G Ninja"
+        if ! { cmake -S "$PROJ/tools/desktop" -B "$GAME_BUILD" $GEN \
+                   -DVOXEL_DESKTOP_SDL=OFF -DCMAKE_BUILD_TYPE= \
+                   -DCMAKE_CXX_COMPILER="$CXX" -DCMAKE_C_COMPILER="$CC" \
+                   -DCMAKE_CXX_FLAGS="-O1 -g0" >/dev/null &&
+               cmake --build "$GAME_BUILD" --parallel "$NPROC"; } > "$OUT/game-headless-build.log" 2>&1; then
+            echo "✗ Игра для прогона без окна не собралась:"
+            grep -E "error|undefined" "$OUT/game-headless-build.log" | head -20 | sed 's/^/    /'
+            exit 1
+        fi
+        rm -rf "$OUT/game-data"
+        if ! VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/lvp_icd.json}" \
+                "$GAME_BUILD/voxelrpg" --headless 200 --assets "$OUT" \
+                --assets "$PROJ/app/src/main/data" --data "$OUT/game-data" \
+                > "$OUT/game-headless.log" 2>&1; then
+            echo "✗ Кадр игры без окна:"
+            grep -E "^без окна:|\[vk\]" "$OUT/game-headless.log" | head -10 | sed 's/^/    /'
+            echo "    полный лог: $OUT/game-headless.log"
+            exit 1
+        fi
+        LAYER=""
+        [ -f /usr/share/vulkan/explicit_layer.d/VkLayer_khronos_validation.json ] ||
+            LAYER=" (слоя проверки нет: apt-get install -y vulkan-validationlayers)"
+        echo "✓ $(grep -E '^без окна:' "$OUT/game-headless.log")$LAYER"
+    else
+        echo "==> Кадр игры без окна: пропущено (нет cmake)"
+    fi
 else
     echo "==> Кадр настоящим Vulkan: пропущено (нет программного драйвера;"
     echo "    apt-get install -y mesa-vulkan-drivers vulkan-validationlayers)"

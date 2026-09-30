@@ -1891,9 +1891,11 @@ void testApkCarriesTheShadersItWasBuiltFrom() {
         for (const std::string& line : splitLines(readSource(path))) {
             const std::string l = trimmed(line);
             if (l.empty() || l[0] == '#' || l.find("src/main/data") == NONE) continue;
-            // Разрешено: читать (cp ИЗ каталога, -A каталога в aapt2).
+            // Разрешено: читать (cp ИЗ каталога, -A каталога в aapt2,
+            // --assets каталога игре без окна).
             const usize at = l.find("src/main/data");
-            const bool readsOnly = l.rfind("cp ", 0) == 0 || l.find("-A ") != NONE;
+            const bool readsOnly = l.rfind("cp ", 0) == 0 || l.find("-A ") != NONE ||
+                                   l.find("--assets ") != NONE;
             const usize dst = l.rfind(' ');
             if (!readsOnly || (l.rfind("cp ", 0) == 0 && dst != NONE && dst < at)) {
                 std::printf("       %s трогает исходники контента: %s\n", path, l.c_str());

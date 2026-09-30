@@ -5,19 +5,6 @@ Git и `docs/CHANGELOG.md`, устройство систем — в `docs/`.
 
 ## Обычный долг
 
-- **Ошибки слоя проверки Vulkan в кадре игры**: сборка для компьютера
-  (`tools/desktop`, lavapipe со слоем `VK_LAYER_KHRONOS_validation`) в
-  главном меню пишет в журнал три ошибки, и так же — до разделения
-  рендера (проверено на 85cbbaf). `tools/vkcheck` их не видит: он
-  рисует кадр своим путём. (1) `VUID-vkCmdDrawIndexed-renderPass-02684`
-  и `VUID-vkCmdDraw-renderPass-02684`: конвейеры сцены собраны под
-  проход экрана (`vk/vk_renderpass.cpp`, одна зависимость), а рисуют
-  ими в проходе своей картинки сцены (`vk/vk_scene_target.cpp`, две
-  зависимости) — при масштабе ниже 100%, MSAA или FXAA; по правилам
-  Vulkan такие проходы несовместимы. (2) `VUID-vkCmdCopyBuffer-dstBuffer-00120`:
-  копирование в вершинный буфер без `VK_BUFFER_USAGE_TRANSFER_DST_BIT`
-  (`vk/vk_buffer.cpp`, `BufferUsage::Vertex`). Исправить и добавить в
-  hostcheck кадр игры со слоем проверки.
 - **Остальной контент — в TOML**: виды мобов и жителей описаны
   файлами (`content/mobs.toml`, `content/npcs.toml`, механизм —
   `docs/ARCHITECTURE.md` §1.5), а в коде ещё записаны оружие

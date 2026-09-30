@@ -486,18 +486,23 @@ void testRenderPassSync() {
         return;
     }
 
-    const usize beg = rp.find("bool createVoxelRenderPass(");
-    check(beg != std::string::npos, "createVoxelRenderPass на месте");
+    // Зависимости одни на все проходы: конвейеры сцены рисуют и в кадр
+    // экрана, и в свою картинку сцены, а совместимость проходов
+    // требует полного совпадения зависимостей.
+    const std::string st = readSource("app/src/main/cpp/src/vk/vk_scene_target.cpp");
+    const usize vrp = rp.find("bool createVoxelRenderPass(");
+    check(vrp != std::string::npos && rp.find("frameDependencies(dep);", vrp) != std::string::npos,
+          "кадр экрана берёт общие зависимости");
+    check(st.find("frameDependencies(dep);") != std::string::npos,
+          "картинка сцены — те же");
+
+    const usize beg = rp.find("void frameDependencies(");
+    check(beg != std::string::npos, "общие зависимости подпрохода на месте");
     if (beg == std::string::npos) return;
-    const std::string body = rp.substr(beg);
+    const std::string d = rp.substr(beg, rp.find("\n}\n", beg) - beg);
 
-    const usize dep = body.find("VkSubpassDependency dep{}");
-    check(dep != std::string::npos, "зависимость подпрохода объявлена");
-    if (dep == std::string::npos) return;
-    const std::string d = body.substr(dep);
-
-    const usize src_ = d.find("dep.srcStageMask");
-    const usize dst_ = d.find("dep.dstStageMask");
+    const usize src_ = d.find("dep[0].srcStageMask");
+    const usize dst_ = d.find("dep[0].dstStageMask");
     check(src_ != std::string::npos && dst_ != std::string::npos && src_ < dst_,
           "обе половины зависимости заданы");
     if (src_ == std::string::npos || dst_ == std::string::npos) return;
@@ -510,9 +515,12 @@ void testRenderPassSync() {
     check(srcHalf.find("VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT") != std::string::npos,
           "то же для цвета");
 
-    const std::string dstHalf = d.substr(dst_);
+    const std::string dstHalf = d.substr(dst_, d.find("dep[1]", dst_) - dst_);
     check(dstHalf.find("VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT") != std::string::npos,
           "тест глубины читает — чтение указано во второй половине");
+    check(d.find("dep[1].dstStageMask") != std::string::npos &&
+          d.find("VK_PIPELINE_STAGE_TRANSFER_BIT", d.find("dep[1].dstStageMask")) != std::string::npos,
+          "на выходе нарисованное ждёт и копирование кадра в память");
 
     // --- Отвергнутая отправка не должна оборачиваться зависанием ---
     //
@@ -2191,9 +2199,9 @@ void testUiGeometry() {
 // ------------------------------------------------------------
 namespace {
 struct CountingApp final : platform::App {
-    u32 frames = 0, shutdowns = 0, quitAfter = 0;
-    void onWindowInit() override {}
-    void onWindowTerm() override {}
+    u32 frames = 0, shutdowns = 0, quitAfter = 0, inits = 0, terms = 0;
+    void onWindowInit() override { ++inits; }
+    void onWindowTerm() override { ++terms; }
     void onWindowResized() override {}
     void onFocus(bool) override {}
     void onLowMemory() override {}
@@ -2219,6 +2227,7 @@ void testHeadlessPlatform() {
         const u32 n = platform::runHeadless(hp, a, 100);
         check(n == 5 && a.frames == 5, "приложение вышло само — кадров столько, сколько оно просило");
         check(a.shutdowns == 1, "shutdown позван ровно один раз");
+        check(a.inits == 0 && a.terms == 0, "без поверхности окна приложение не ждёт");
     }
     {
         CountingApp a;
@@ -2239,6 +2248,23 @@ void testHeadlessPlatform() {
           "ассеты читаются из каталогов по порядку");
     check(!h.assets.read("нет_такого.spv", text) && text.empty(),
           "а чего нет — того нет");
+
+    // ---- Поверхность без экрана: кадры рисуются, как в окне ----
+    platform::HeadlessPlatform drawn({ "app/src/main/cpp/shaders" }, "/tmp", 640, 360);
+    check(drawn.window.drawing() && drawn.window.width() == 640 && drawn.window.height() == 360,
+          "с размером — поверхность без экрана нужного размера");
+    std::vector<const char*> exts;
+    drawn.window.vulkanExtensions(exts);
+    bool headlessExt = false;
+    for (const char* e : exts)
+        if (std::strcmp(e, VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME) == 0) headlessExt = true;
+    check(exts.size() == 2 && headlessExt, "экземпляру нужны VK_KHR_surface и VK_EXT_headless_surface");
+    {
+        CountingApp a;
+        platform::runHeadless(drawn, a, 3);
+        check(a.inits == 1 && a.terms == 1 && a.frames == 3,
+              "окно приходит до первого кадра и уходит после последнего");
+    }
 }
 
 // ============================================================

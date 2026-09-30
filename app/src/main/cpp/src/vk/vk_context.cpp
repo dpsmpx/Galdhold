@@ -6,6 +6,8 @@
 #include "../core/log.h"
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <cstdio>
 #include <cstring>
 #include <functional>
 #include <vector>
@@ -71,6 +73,9 @@ bool instanceExtensionPresent(const char* name) {
     return false;
 }
 
+std::atomic<u32> gValidationErrors{0};
+char             gFirstValidationError[128] = "";
+
 /// Сообщение слоя проверки уходит в тот же журнал, что и всё
 /// остальное. Это важнее, чем кажется: logcat чужого приложения на
 /// телефоне без отладчика недоступен, а файл читается из Termux.
@@ -82,8 +87,13 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(
 {
     const char* id  = (data && data->pMessageIdName) ? data->pMessageIdName : "?";
     const char* msg = (data && data->pMessage)       ? data->pMessage       : "";
-    if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT)
+    if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) {
+        // Счёт — мимо журнала: журнал выключается настройкой, а
+        // автоматический прогон обязан узнать об ошибке и без него.
+        if (gValidationErrors.fetch_add(1, std::memory_order_relaxed) == 0)
+            std::snprintf(gFirstValidationError, sizeof(gFirstValidationError), "%s", id);
         LOGE("[vk] %s: %s", id, msg);
+    }
     else if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT)
         LOGW("[vk] %s: %s", id, msg);
     else
@@ -94,6 +104,9 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(
 }
 
 } // namespace
+
+u32 validationErrorCount() { return gValidationErrors.load(std::memory_order_relaxed); }
+const char* firstValidationError() { return gFirstValidationError; }
 
 bool Context::init(const platform::Window& window) {
     if (!createInstance(window)) return false;
@@ -183,6 +196,9 @@ bool Context::createInstance(const platform::Window& window) {
 }
 
 bool Context::createSurface(const platform::Window& w) {
+    // Размер окна — на случай поверхности, которая размера не знает
+    // сама (без экрана, VK_EXT_headless_surface): тогда его задаём мы.
+    windowExtent_ = { (u32)std::max(0, w.width()), (u32)std::max(0, w.height()) };
     return w.createSurface(instance_, &surface_);
 }
 
@@ -404,8 +420,12 @@ bool Context::createSwapchain() {
         return false;
     }
     if (swapExtent_.width == UINT32_MAX) {
-        swapExtent_.width  = std::clamp(1080u, caps.minImageExtent.width,  caps.maxImageExtent.width);
-        swapExtent_.height = std::clamp(1920u, caps.minImageExtent.height, caps.maxImageExtent.height);
+        // Размер задаём мы: берём окно, а без него — телефонный кадр.
+        const bool win = windowExtent_.width > 0 && windowExtent_.height > 0;
+        swapExtent_.width  = std::clamp(win ? windowExtent_.width : 1080u,
+                                        caps.minImageExtent.width,  caps.maxImageExtent.width);
+        swapExtent_.height = std::clamp(win ? windowExtent_.height : 1920u,
+                                        caps.minImageExtent.height, caps.maxImageExtent.height);
     }
 
     u32 imgCount = caps.minImageCount + 1;
