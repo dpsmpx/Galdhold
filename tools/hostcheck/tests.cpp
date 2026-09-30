@@ -156,6 +156,7 @@
 #include "entity/showcase.h"
 #include "npc/npc_rig.h"
 #include "npc/npc_spawner.h"
+#include "settlement/settlement.h"
 #include "player/player_rig.h"
 #include "player/player.h"
 #include "entity/rig.h"
@@ -23150,14 +23151,17 @@ void testDeadNpcStaysDead() {
         check(missing == 0, "а все остальные вернулись");
     }
 
-    // ---- Список переживает сохранение ----
+    // ---- Смерть переживает сохранение ----
+    //
+    // Сохраняется не список убитых, а отклонения поселений
+    // (settlement::Settlements): кто умер — одно из них.
+    save::ByteWriter saved;
+    save::serializeSettlements(saved, spawner);
     {
-        save::ByteWriter w;
-        save::serializeNpcState(w, spawner);
-        save::ByteReader r(w.data());
+        save::ByteReader r(saved.data());
         npc::NpcSpawner restored;
-        check(save::deserializeNpcState(r, restored),
-              "список убитых записан и прочитан");
+        check(save::deserializeSettlements(r, restored),
+              "отклонения поселений записаны и прочитаны");
         check(restored.isDead(victim),
               "и убитый остался убитым после загрузки");
         check(!restored.isDead(victim ^ 1ull),
@@ -23176,12 +23180,161 @@ void testDeadNpcStaysDead() {
         const std::set<u64> live = liveKeys(reg2);
         check(live.count(victim) == 1, "до загрузки житель на месте");
 
-        sp2.setDeadKeys({ victim });
+        save::ByteReader r(saved.data());
+        check(save::deserializeSettlements(r, sp2), "загрузка поверх стоящей деревни");
         sp2.update(mgr, reg2, sim::one({ ecs::Entity{}, home }), SEED);
         const std::set<u64> after = liveKeys(reg2);
         check(after.count(victim) == 0, "после загрузки его убрали");
         check(after.size() == live.size() - 1,
               "и убрали ровно его одного");
+    }
+}
+
+// ------------------------------------------------------------
+// Поселение как данные (этап 3, шаг 3.3)
+// ------------------------------------------------------------
+//
+// Деревня была раскладкой из зерна: нарисовать и заселить можно, но ни
+// числа жителей, ни запасов, ни времени. Теперь она — база из зерна
+// (settlement::baseline) плюс отклонения (settlement::Settlements), а
+// жители-сущности — материализация записей.
+void testSettlementState() {
+    group("поселение: жители, профессии, склад — база и отклонения");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    constexpr u64 SEED = 0x71A6E;
+    world::TerrainGenerator gen(SEED);
+
+    // Поселения всех укладов из округи.
+    std::vector<std::pair<i32, i32>> cells;
+    int perStyle[(u8)world::VillageStyle::Count] = {};
+    for (i32 sz = -14; sz <= 14; ++sz)
+        for (i32 sx = -14; sx <= 14; ++sx)
+            if (world::villageAt(sx, sz, SEED, &gen).exists) cells.push_back({ sx, sz });
+    check(cells.size() > 20, "деревень в округе хватает");
+
+    // ---- 1. База: та же при каждом вопросе, из зерна и рельефа ----
+    bool same = true, keysOk = true, jobsOk = true, stockOk = true, elder = true;
+    bool woodlandMiners = false;
+    u32 perJob[(u32)settlement::Profession::Count] = {};
+    for (const auto& [sx, sz] : cells) {
+        settlement::Settlement a, b;
+        const bool okA = settlement::baseline(gen, sx, sz, SEED, a);
+        // Другой генератор с тем же зерном — как другой сеанс: база не
+        // зависит от того, какие чанки загружены и в каком порядке.
+        world::TerrainGenerator gen2(SEED);
+        const bool okB = settlement::baseline(gen2, sx, sz, SEED, b);
+        if (!okA || !okB || a.residents.size() != b.residents.size() ||
+            a.stock.size() != b.stock.size()) { same = false; continue; }
+        for (usize i = 0; i < a.residents.size(); ++i) {
+            const auto& ra = a.residents[i];
+            const auto& rb = b.residents[i];
+            if (ra.key != rb.key || ra.job != rb.job || ra.npcType != rb.npcType ||
+                ra.home != rb.home) same = false;
+            // Ключ жителя — тот же, что получит сущность.
+            if (ra.key != npc::npcPersistentKey(sx, sz, (u32)i)) keysOk = false;
+            if ((u32)ra.job >= (u32)settlement::Profession::Count) jobsOk = false;
+            ++perJob[(u32)ra.job];
+            if (a.site.style == world::VillageStyle::Woodland &&
+                ra.job == settlement::Profession::Miner) woodlandMiners = true;
+        }
+        for (usize i = 0; i < a.stock.size(); ++i) {
+            if (a.stock[i].itemId != b.stock[i].itemId || a.stock[i].count != b.stock[i].count)
+                same = false;
+            if (a.stock[i].count == 0 || (i > 0 && a.stock[i - 1].itemId >= a.stock[i].itemId))
+                stockOk = false;
+        }
+        if (a.count(settlement::Profession::Elder) != 1) elder = false;
+        ++perStyle[(u8)a.site.style];
+    }
+    check(same, "база поселения одна и та же при каждом вопросе и в другом сеансе");
+    check(keysOk, "ключ жителя — npcPersistentKey(sx, sz, номер), тот же, что у сущности");
+    check(jobsOk && elder, "у каждого жителя профессия, староста в каждой деревне ровно один");
+    check(!woodlandMiners, "в лесной деревне рудокопов нет");
+    bool allJobs = true;
+    for (u32 j = 0; j < (u32)settlement::Profession::Count; ++j) allJobs = allJobs && perJob[j] > 0;
+    check(allJobs, "в округе встречаются все профессии");
+    check(stockOk, "склад — по возрастанию предметов, без пустых строк");
+
+    // ---- 2. Склад — нормы профессий, настоящие предметы ----
+    {
+        const auto& [sx, sz] = cells[0];
+        settlement::Settlement st;
+        settlement::baseline(gen, sx, sz, SEED, st);
+        u32 wantBread = 0;
+        for (const auto& r : st.residents)
+            for (const auto& s : settlement::professions().get(r.job).reserve)
+                if (s.itemId == items::ITEM_BREAD) wantBread += s.count;
+        check(wantBread > 0 && st.stockOf(items::ITEM_BREAD) == wantBread,
+              "хлеба на складе — сумма норм всех жителей");
+        bool real = true;
+        for (const auto& s : st.stock) real = real && s.itemId > 0 && s.itemId < items::ITEM_COUNT;
+        check(real, "на складе только настоящие предметы");
+        check(st.simulatedTo == 0.0, "база посчитана к началу мира");
+    }
+
+    // ---- 3. Спавнер заселяет деревню из записей поселения ----
+    {
+        const auto& [sx, sz] = cells[0];
+        world::ChunkManager mgr(SEED, 1);
+        std::vector<npc::NpcSpec> specs;
+        std::vector<u64> keys;
+        settlement::Settlement st;
+        settlement::baseline(gen, sx, sz, SEED, st);
+        check(npc::generateVillageNpcs(mgr, sx, sz, SEED, specs, keys) &&
+                  specs.size() == st.residents.size() && keys.size() == st.residents.size(),
+              "состав деревни у спавнера — жители базы поселения");
+    }
+
+    // ---- 4. Отклонения: смерть, сохранение, база не трогается ----
+    {
+        const auto& [sx, sz] = cells[1];
+        settlement::Settlements store;
+        settlement::Settlement* s = store.at(gen, sx, sz, SEED);
+        check(s != nullptr && store.at(gen, sx, sz, SEED) == s,
+              "поселение строится один раз и дальше то же");
+        if (!s) return;
+        const u32 before = s->alive();
+        const u64 victim = s->residents.back().key;
+        check(store.markDead(s->id, victim) && s->alive() == before - 1 && store.isDead(victim),
+              "смерть жителя — отклонение: на одного живого меньше");
+        check(!store.markDead(s->id, victim), "дважды умереть нельзя");
+        check(store.deviationCount() == 1, "отклонение одно — у этого поселения");
+
+        save::ByteWriter w;
+        store.write(w);
+        settlement::Settlements loaded;
+        save::ByteReader r(w.data());
+        check(loaded.read(r) && loaded.isDead(victim) && loaded.builtCount() == 0,
+              "отклонения сохраняются, а база — нет");
+        settlement::Settlement* again = loaded.at(gen, sx, sz, SEED);
+        check(again && again->alive() == before - 1 && !again->resident(victim)->alive,
+              "после загрузки база строится заново, и отклонение ложится поверх");
+
+        settlement::Settlement fresh;
+        settlement::baseline(gen, sx, sz, SEED, fresh);
+        check(fresh.alive() == before, "сама база от отклонений не меняется");
+
+        // Поселения без отклонений в файл не попадают.
+        settlement::Settlements quiet;
+        quiet.at(gen, cells[2].first, cells[2].second, SEED);
+        save::ByteWriter q;
+        quiet.write(q);
+        check(q.size() == 1, "поселение без отклонений не пишется вовсе");
+    }
+
+    // ---- 5. Где деревни нет — поселения нет ----
+    {
+        bool none = false;
+        settlement::Settlements store;
+        for (i32 sx = -14; sx <= 14 && !none; ++sx)
+            for (i32 sz = -14; sz <= 14 && !none; ++sz)
+                if (!world::villageAt(sx, sz, SEED, &gen).exists)
+                    none = store.at(gen, sx, sz, SEED) == nullptr;
+        check(none, "без деревни поселения нет");
     }
 }
 
@@ -34017,6 +34170,7 @@ int main() {
     testLairHoldsOneBeast();
     testSystemBarsHidden();
     testSimulationRandomIsKeyed();
+    testSettlementState();
     testBlightForestAndCastles();
     testSwampsAndWitches();
     testSpawnSearchFindsGoodGround();

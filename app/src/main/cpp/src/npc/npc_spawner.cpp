@@ -118,125 +118,24 @@ ecs::Entity spawnNpc(world::ChunkManager& world,
 }
 
 
-// generateVillageNpcs объявлена в заголовке: состав деревни —
-// факт о мире, и спрашивают его снаружи.
-
-// Здесь лежала копия хэша из features.cpp — «тот же, что в
-// structs::layoutFor». Раскладку деревни теперь спрашивают у
-// генератора, и копия не нужна.
-
-
-// Детерминированное позиционирование NPC внутри деревни
-// (позиция + роль + ID).
-// Генерирует список NPC для конкретной деревни.
-// Возвращает false, если super-chunk — не Village.
+// generateVillageNpcs объявлена в заголовке: состав деревни — факт о
+// мире, и спрашивают его снаружи. Сам состав — база поселения
+// (settlement::baseline): одно правило на спавнер, поселение и
+// проверки.
 bool generateVillageNpcs(world::ChunkManager& world,
                          i32 sx, i32 sz, u64 worldSeed,
                          std::vector<NpcSpec>& out,
                          std::vector<u64>& keysOut)
 {
-    // Раскладку спрашиваем у генератора, а не повторяем его правила.
-    //
-    // Здесь лежала копия: тот же хэш, тот же порог 51, то же смещение
-    // — с комментарием «совпадает с features::structs::layoutFor».
-    // Две копии одного правила расходятся молча: достаточно сдвинуть
-    // порог в одном месте, и жители останутся стоять в чистом поле,
-    // где деревни больше нет.
-    const world::VillageSite site =
-        world::villageAt(sx, sz, worldSeed, &world.generator());
-    if (!site.exists) return false;
-
-    const u32 h  = site.seed;
-    const i32 cx = site.center.x;
-    const i32 cz = site.center.z;
-
-    const i32 wy = world.generator().surfaceHeight(cx, cz);
-
     out.clear();
     keysOut.clear();
-
-    auto addNpc = [&](u16 type, f32 ox, f32 oz) {
-        NpcSpec s;
-        s.typeId = type;
-        i32 px = cx + (i32)ox;
-        i32 pz = cz + (i32)oz;
-        i32 py = world.generator().surfaceHeight(px, pz);
-        s.pos = { (f32)px + 0.5f, (f32)py + 0.5f, (f32)pz + 0.5f };
-        out.push_back(s);
-    };
-
-    // Состав зависит от уклада. Деревни были населены одинаково —
-    // один и тот же набор до человека, — и разница между ними
-    // сводилась к тому, где стоит кузнец.
-    const world::VillageStyle style = site.style;
-
-    // 1 элдер (рядом с колодцем) — он есть везде: без него некому
-    // выдавать задания, а сюжет идёт через него.
-    addNpc(NPC_QUEST_GIVER, 2.f, 2.f);
-
-    // Торговцы. В ремесленной их больше: там есть чем торговать.
-    addNpc(NPC_TRADER, -3.f, 2.f);
-    if (style == world::VillageStyle::Stonemason || ((h >> 20) & 1))
-        addNpc(NPC_TRADER, 3.f, -3.f);
-
-    // Кузнец. В ремесленной — двое: она тем и живёт. В лесной его
-    // нет вовсе — до кузни оттуда ходят к соседям.
-    if (style != world::VillageStyle::Woodland)
-        addNpc(NPC_BLACKSMITH, -5.f, -3.f);
-    if (style == world::VillageStyle::Stonemason)
-        addNpc(NPC_BLACKSMITH, 6.f, -5.f);
-
-    // Лекарь. В сторожевой он нужнее прочего, в лесной его нет.
-    if (style != world::VillageStyle::Woodland)
-        addNpc(NPC_HEALER, 5.f, 5.f);
-
-    // Стража. В сторожевой её вдвое: деревню держат как заставу.
-    i32 guards = 3 + (i32)((h >> 22) & 0x3);
-    if (style == world::VillageStyle::Garrison) guards *= 2;
-    else if (style == world::VillageStyle::Woodland) guards = 1 + (guards / 2);
-    for (i32 i = 0; i < guards; ++i) {
-        f32 ang = (f32)i / (f32)guards * 6.28318f;
-        f32 r = 12.f + (f32)((h >> (i * 2)) & 0x7);
-        addNpc(NPC_GUARD, std::cos(ang) * r, std::sin(ang) * r);
+    settlement::Settlement s;
+    if (!settlement::baseline(world.generator(), sx, sz, worldSeed, s)) return false;
+    for (const settlement::Resident& r : s.residents) {
+        out.push_back(NpcSpec{ r.npcType, r.home });
+        keysOut.push_back(r.key);
     }
-    // Жители. В хлебной их больше всех: она тем и живёт.
-    i32 villagers = 3 + (i32)((h >> 26) & 0x3);
-    if (style == world::VillageStyle::Farmstead) villagers += 3;
-    for (i32 i = 0; i < villagers; ++i) {
-        f32 ang = (f32)((h >> (i + 4)) & 0xFF) / 255.f * 6.28318f;
-        // До девяти жителей: сдвиг 8 + 3·8 = 32 для 32-битного h — UB.
-        // «& 31» даёт то же, что процессор делал и так (ARM и x86
-        // берут сдвиг по модулю 32), — раскладка деревень не меняется.
-        f32 r   = 6.f + (f32)((h >> ((i * 3 + 8) & 31)) & 0xF);
-        addNpc(NPC_VILLAGER, std::cos(ang) * r, std::sin(ang) * r);
-    }
-
-    // Индексы для ключей
-    for (u32 i = 0; i < out.size(); ++i) {
-        keysOut.push_back(npcPersistentKey(sx, sz, i));
-    }
-
-    (void)wy;
     return true;
-}
-
-
-
-bool NpcSpawner::isDead(u64 key) const {
-    return std::binary_search(deadKeys_.begin(), deadKeys_.end(), key);
-}
-
-void NpcSpawner::markDead(u64 key) {
-    if (key == 0) return;
-    auto it = std::lower_bound(deadKeys_.begin(), deadKeys_.end(), key);
-    if (it != deadKeys_.end() && *it == key) return;
-    deadKeys_.insert(it, key);
-}
-
-void NpcSpawner::setDeadKeys(std::vector<u64> keys) {
-    std::sort(keys.begin(), keys.end());
-    keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
-    deadKeys_ = std::move(keys);
 }
 
 namespace {
@@ -361,8 +260,16 @@ void NpcSpawner::update(world::ChunkManager& world,
             auto* hp = reg.get<Health>(e);
             const bool dying = (ai->state == NpcAI::Dead) ||
                                (hp && hp->current <= 0.f);
-            if (dying) { markDead(tag->persistKey); continue; }
-            if (isDead(tag->persistKey)) loadedDead.push_back(e);
+            if (dying) {
+                // Поселение могло быть забыто загрузкой, пока житель ещё
+                // стоял: строим заново, иначе смерть некуда записать.
+                if (tag->home)
+                    settlements_.at(world.generator(), settlement::settlementX(tag->home),
+                                    settlement::settlementZ(tag->home), worldSeed);
+                settlements_.markDead(tag->home, tag->persistKey);
+                continue;
+            }
+            if (settlements_.isDead(tag->persistKey)) loadedDead.push_back(e);
         }
         for (auto e : loadedDead) {
             reg.destroy(e);
@@ -401,22 +308,22 @@ void NpcSpawner::update(world::ChunkManager& world,
             }
             if (anyExists) continue;
 
-            std::vector<NpcSpec> specs;
-            std::vector<u64> keys;
-            if (!generateVillageNpcs(world, sx, sz, worldSeed, specs, keys)) continue;
+            // Кто живёт в деревне — записи поселения: база и то, что с
+            // ней случилось.
+            settlement::Settlement* home =
+                settlements_.at(world.generator(), sx, sz, worldSeed);
+            if (!home) continue;
 
             // Не заселяем деревню, до которой далеко всем.
-            if (specs.empty() ||
-                sim::nearestParticipantDist2(who, specs[0].pos) > SPAWN_DIST * SPAWN_DIST)
+            if (home->residents.empty() ||
+                sim::nearestParticipantDist2(who, home->residents[0].home) > SPAWN_DIST * SPAWN_DIST)
                 continue;
 
-            for (usize si = 0; si < specs.size(); ++si) {
-                const NpcSpec& s = specs[si];
-
-                // Постоянный ключ особи. Он же решает, вселять ли
-                // её вообще: убитого не воскрешаем.
-                const u64 key = (si < keys.size()) ? keys[si] : (u64)si;
-                if (isDead(key)) continue;
+            for (const settlement::Resident& r : home->residents) {
+                // Убитого не воскрешаем.
+                if (!r.alive) continue;
+                const NpcSpec s{ r.npcType, r.home };
+                const u64 key = r.key;
 
                 const NpcDef& def = npcRegistry().get(s.typeId);
                 if (def.maxHealth <= 0.f) continue;
@@ -424,6 +331,7 @@ void NpcSpawner::update(world::ChunkManager& world,
                 const ecs::Entity e = spawnNpc(world, reg, s.typeId,
                                                s.pos, key);
                 if (!e.valid()) continue;
+                if (auto* tag = reg.get<NpcTag>(e)) tag->home = home->id;
 
                 // Торговцу — прилавок. Без него trade::buy и
                 // trade::sell всегда отвечали «нет такой позиции»:

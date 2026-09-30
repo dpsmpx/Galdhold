@@ -39,15 +39,12 @@ bool readKeys(ByteReader& r, std::vector<u64>& keys) {
 
 } // namespace
 
-void serializeNpcState(ByteWriter& w, const npc::NpcSpawner& spawner) {
-    writeKeys(w, spawner.deadKeys());
+void serializeSettlements(ByteWriter& w, const npc::NpcSpawner& spawner) {
+    spawner.settlements().write(w);
 }
 
-bool deserializeNpcState(ByteReader& r, npc::NpcSpawner& spawner) {
-    std::vector<u64> keys;
-    if (!readKeys(r, keys)) return false;
-    spawner.setDeadKeys(std::move(keys));
-    return true;
+bool deserializeSettlements(ByteReader& r, npc::NpcSpawner& spawner) {
+    return spawner.settlements().read(r);
 }
 
 void serializeTreasures(ByteWriter& w, const hazards::TreasureKeeper& keeper) {

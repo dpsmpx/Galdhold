@@ -1,0 +1,85 @@
+# Профессии жителей VoxelRPG: чем житель кормит деревню.
+#
+# Роль жителя (content/npcs.toml) — что с ним может сделать игрок:
+# поговорить, поторговать, взять задание. Профессия — его место в
+# хозяйстве поселения (settlement/settlement.h). Кто какой профессии —
+# решает генератор поселения по укладу деревни; здесь — что профессия
+# значит для склада. Имя раздела — ключ профессии; список —
+# settlement::Profession в settlement/profession.h, и каждая описана
+# здесь ровно один раз.
+#
+# Поля (обязательные отмечены *):
+#   name*      английское имя, оно же ключ словаря перевода
+#   reserve*   запас на складе деревни на одного жителя этой профессии
+#              в начале мира: список { item = ключ предмета, count = штук }
+#
+# Запас — это настоящие предметы из content/items.toml: их потом едят,
+# перерабатывают, продают и крадут. Хлеб у каждого — еда на несколько
+# дней; остальное — то, чем профессия занята.
+
+[elder]
+name    = "Elder"
+reserve = [
+    { item = "bread",     count = 3 },
+    { item = "gold_coin", count = 20 },
+]
+
+[trader]
+name    = "Trader"
+reserve = [
+    { item = "bread",     count = 3 },
+    { item = "gold_coin", count = 60 },
+    { item = "cloth",     count = 4 },
+]
+
+[smith]
+name    = "Blacksmith"
+reserve = [
+    { item = "bread",      count = 3 },
+    { item = "iron_ore",   count = 6 },
+    { item = "iron_ingot", count = 3 },
+]
+
+[healer]
+name    = "Healer"
+reserve = [
+    { item = "bread",               count = 3 },
+    { item = "potion_health_small", count = 3 },
+]
+
+[guard]
+name    = "Guard"
+reserve = [
+    { item = "bread", count = 3 },
+]
+
+[farmer]
+name    = "Farmer"
+reserve = [
+    { item = "bread", count = 6 },
+    { item = "apple", count = 4 },
+]
+
+[woodcutter]
+name    = "Woodcutter"
+reserve = [
+    { item = "bread", count = 3 },
+    { item = "wood",  count = 16 },
+    { item = "plank", count = 8 },
+]
+
+[miner]
+name    = "Miner"
+reserve = [
+    { item = "bread",    count = 3 },
+    { item = "stone",    count = 16 },
+    { item = "iron_ore", count = 4 },
+]
+
+[hunter]
+name    = "Hunter"
+reserve = [
+    { item = "bread",    count = 3 },
+    { item = "meat_raw", count = 4 },
+    { item = "leather",  count = 3 },
+]

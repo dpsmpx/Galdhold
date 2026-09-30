@@ -15,6 +15,7 @@
 #include "../npc/npc_def.h"
 #include "../quests/story.h"
 #include "../render/flora_models.h"
+#include "../settlement/profession.h"
 #include "../world/block_types.h"
 #include <string>
 
@@ -34,6 +35,8 @@ bool registerAll(const platform::Assets& assets) {
     mobs::MobRegistry::load(assets, err);
     items::LootRegistry::load(assets, err);
     npc::NpcRegistry::load(assets, err);
+    // Профессии ссылаются на предметы — после предметов.
+    settlement::ProfessionRegistry::load(assets, err);
     npc::DialogueRegistry::load(assets, err);
     quests::loadStory(assets, err);
     config::loadContentTranslations(assets, err);

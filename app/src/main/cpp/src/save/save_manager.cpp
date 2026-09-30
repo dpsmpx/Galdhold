@@ -51,7 +51,7 @@ SaveStatus SaveManager::save(const SaveSlot& slot,
 
     serializePlayer(body, registry, playerEntity);
     deltas.write(body);
-    serializeNpcState(body, npcSpawner);
+    serializeSettlements(body, npcSpawner);
     serializeTreasures(body, treasures);
     serializeBosses(body, mobSpawner);
     serializePickups(body, registry);
@@ -155,7 +155,7 @@ SaveStatus SaveManager::load(const SaveSlot& slot,
         return SaveStatus::CorruptedData;
     }
 
-    if (!deserializeNpcState(br, npcSpawner)) {
+    if (!deserializeSettlements(br, npcSpawner)) {
         LOGE("Save: npc deserialize failed");
         return SaveStatus::CorruptedData;
     }

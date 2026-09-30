@@ -259,6 +259,10 @@ add_library(native-lib SHARED
     src/npc/npc_def.cpp
     src/npc/npc_spawner.cpp
 
+    # Поселения: жители, склад, время
+    src/settlement/profession.cpp
+    src/settlement/settlement.cpp
+
     # Презентация: ролик по отдельному миру
     src/present/presentation.cpp
     src/present/scene.cpp

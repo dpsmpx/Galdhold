@@ -25,6 +25,7 @@ enum RandomStream : u32 {
     RAND_SPAWN_SPOT    = 8,   ///< где в чанке; кто — чанк
     RAND_SPAWN_KIND    = 9,   ///< кого ставить; кто — чанк
     RAND_FIRE          = 10,  ///< сколько горит и куда перекинется; кто — клетка
+    RAND_SETTLER_JOB   = 11,  ///< профессия селянина в базе поселения; кто — поселение
 };
 
 } // namespace content

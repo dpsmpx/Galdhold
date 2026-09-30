@@ -134,6 +134,12 @@
 "Healer" = "Целитель"
 "Courier" = "Посыльный"
 
+# ---- Профессии (content/professions.toml) ----
+"Farmer" = "Земледелец"
+"Woodcutter" = "Лесоруб"
+"Miner" = "Рудокоп"
+"Hunter" = "Охотник"
+
 # ---- Фракции и отношение ----
 "Villagers" = "Селяне"
 "Traders" = "Торговая гильдия"
