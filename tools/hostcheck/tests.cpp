@@ -3289,14 +3289,17 @@ void testFrameGpuBreakdown() {
         readSource("app/src/main/cpp/src/render/pass_sweep.cpp");
     check(!sw.empty(), "развёртка по проходам есть");
     if (!sw.empty()) {
-        // Опорный замер обязан идти первым: от него считается разность.
+        // Маски ступеней — данные: их порядок, вложенность и то, что
+        // подпись совпадает с проходом, сверяет engine_tests
+        // (testPassSweepMasks). Здесь — только что маски пишутся через
+        // passBit, а не числами: числа разъехались с проходами, когда
+        // убрали проход травы, а текстовая проверка держала их такими.
         const usize st = sw.find("STEPS[] = {");
         check(st != NONE, "комбинации перечислены");
         if (st != NONE) {
-            const usize first = sw.find("0x7F", st);
-            const usize brace = sw.find('}', st);
-            check(first != NONE && first < brace,
-                  "опорная комбинация (все проходы) идёт первой");
+            const std::string body = sw.substr(st, sw.find("\n    };", st) - st);
+            check(body.find("{ 0x") == NONE,
+                  "маски ступеней пишутся через passBit, а не числами");
         }
         check(sw.find("WARMUP_SEC") != NONE,
               "первые кадры после смены маски выбрасываются");
@@ -3317,27 +3320,6 @@ void testFrameGpuBreakdown() {
         // некому.
         check(sw.find("CUMUL_FIRST") != NONE && sw.find("CUMUL_LAST") != NONE,
               "накопительный ярус в наборе размечен");
-        // Лестница обязана начинаться с одного прохода и доходить до
-        // всех: иначе это не накопление.
-        for (const char* m : { "{ 0x01,", "{ 0x09,", "{ 0x49,", "{ 0x00," })
-            if (sw.find(m) == NONE) {
-                std::printf("       нет ступени %s\n", m);
-                check(false, "лестница идёт от пустого кадра до полного");
-                return;
-            }
-        check(true, "лестница идёт от пустого кадра до полного");
-        // Каждая следующая ступень обязана включать предыдущую: иначе
-        // разность соседних строк ничего не значит.
-        {
-            const usize c0 = sw.find("{ 0x00,");
-            const usize c1 = sw.find("{ 0x01,");
-            const usize c2 = sw.find("{ 0x09,");
-            const usize c3 = sw.find("{ 0x49,");
-            check(c0 < c1 && c1 < c2 && c2 < c3,
-                  "ступени идут по возрастанию, каждая включает прошлую");
-            check((0x01u & 0x09u) == 0x01u && (0x09u & 0x49u) == 0x09u,
-                  "и маски вложены одна в другую");
-        }
 
         // ---- Ландшафт разбит надвое ----
         //
@@ -3350,10 +3332,6 @@ void testFrameGpuBreakdown() {
         // цена всей математики фрагмента.
         check(sw.find("u8          shading;") != NONE,
               "у ступени есть отладочный вид террейна");
-        check(sw.find("{ 0x01, 1,") != NONE && sw.find("{ 0x01, 0,") != NONE,
-              "ландшафт меряется дважды: с ранним выходом и целиком");
-        check(sw.find("{ 0x01, 1,") < sw.find("{ 0x01, 0,"),
-              "сначала без света, потом целиком");
 
         // Во время развёртки вид задаёт она, а не settings.cfg:
         // иначе ступень «без света» рисовала бы обычную картинку.
@@ -3383,39 +3361,6 @@ void testFrameGpuBreakdown() {
         // кадра. Закрывать его пикселям нечем, и цена — это просто
         // «сколько стало» минус «пустой кадр», без чужих разностей.
         check(sw.find("SOLO_FIRST") != NONE, "ярус «в одиночку» размечен");
-        check(sw.find("{ 0x08,") != NONE, "небо меряется в одиночку");
-        {
-            const usize solo = sw.find("{ 0x08,");
-            const usize off  = sw.find("{ 0x7E,");
-            check(off != NONE && solo != NONE && off < solo,
-                  "ярус «в одиночку» идёт последним, после выключения по одному");
-
-            // SOLO_FIRST обязан указывать на НАСТОЯЩИЙ номер этой
-            // ступени. Мутация «SOLO_FIRST = 9» пережила первую
-            // редакцию проверки: ярус становится пустым, ступень
-            // достаётся циклу выключения по одному и печатается
-            // формулой «опорное минус эта строка» — то есть ровно тем
-            // враньём, ради которого ярус и заведён. Молча.
-            const usize st0 = sw.find("STEPS[] = {");
-            const usize stEnd = sw.find("\n    };", st0);
-            usize idx = 0, soloIdx = (usize)-1;
-            for (usize at = sw.find("{ 0x", st0);
-                 at != NONE && at < stEnd;
-                 at = sw.find("{ 0x", at + 1), ++idx)
-                if (at == solo) { soloIdx = idx; break; }
-
-            int declared = -1;
-            const usize sf = sw.find("SOLO_FIRST  = ");
-            if (sf != NONE) std::sscanf(sw.c_str() + sf + 14, "%d", &declared);
-            if (soloIdx == (usize)-1 || declared < 0 ||
-                (usize)declared != soloIdx) {
-                std::printf("       SOLO_FIRST = %d, а ступень стоит %zu-й\n",
-                            declared, soloIdx);
-                check(false, "SOLO_FIRST указывает на первую одиночную ступень");
-            } else {
-                check(true, "SOLO_FIRST указывает на первую одиночную ступень");
-            }
-        }
         if (!swc.empty()) {
             // Одиночную ступень нельзя печатать формулой «опорное
             // минус эта строка»: она мерит не то, чего не хватает
@@ -3450,59 +3395,6 @@ void testFrameGpuBreakdown() {
         check(sw.find("ORDER_FIRST") != NONE, "ярус «дальние первыми» размечен");
         check(sw.find("u8          farFirst;") != NONE,
               "у ступени есть порядок непрозрачных чанков");
-        check(sw.find("{ 0x01, 1, 1,") != NONE && sw.find("{ 0x01, 0, 1,") != NONE,
-              "обе ступени ландшафта меряются и в обратном порядке");
-
-        // Пара обязана отличаться ТОЛЬКО порядком.
-        //
-        // Иначе разность мерит не ранний тест, а что-то ещё: другую
-        // маску, другой отладочный вид. Сверяем поля впрямую.
-        {
-            struct St { u32 mask; u32 shading; u32 farFirst; };
-            std::vector<St> steps;
-            const usize st0 = sw.find("STEPS[] = {");
-            const usize stEnd = sw.find("\n    };", st0);
-            for (usize at = sw.find("{ 0x", st0); at != NONE && at < stEnd;
-                 at = sw.find("{ 0x", at + 1)) {
-                St v{};
-                if (std::sscanf(sw.c_str() + at, "{ 0x%x, %u, %u,",
-                                &v.mask, &v.shading, &v.farFirst) == 3)
-                    steps.push_back(v);
-            }
-            int orderFirst = -1, cumulFirst = -1;
-            const usize of = sw.find("ORDER_FIRST = ");
-            const usize cf = sw.find("CUMUL_FIRST = ");
-            if (of != NONE) std::sscanf(sw.c_str() + of + 14, "%d", &orderFirst);
-            if (cf != NONE) std::sscanf(sw.c_str() + cf + 14, "%d", &cumulFirst);
-            check(orderFirst > 0 && cumulFirst > 0 &&
-                  (usize)orderFirst < steps.size(),
-                  "ORDER_FIRST указывает на существующую ступень");
-
-            bool paired = true;
-            for (usize i = (usize)orderFirst; i < steps.size(); ++i) {
-                const usize ref = (usize)cumulFirst + (i - (usize)orderFirst);
-                if (ref >= steps.size()) break;
-                const St& a = steps[i];
-                const St& b = steps[ref];
-                if (a.mask != b.mask || a.shading != b.shading ||
-                    a.farFirst != 1 || b.farFirst != 0) {
-                    std::printf("       ступень %zu и её пара %zu отличаются "
-                                "не только порядком\n", i, ref);
-                    paired = false;
-                }
-            }
-            check(paired, "каждая ступень яруса отличается от своей пары только порядком");
-
-            // И в игре порядок всегда от ближнего: обратный — только
-            // на время развёртки.
-            for (usize i = 0; i < (usize)orderFirst && i < steps.size(); ++i)
-                if (steps[i].farFirst != 0) {
-                    std::printf("       ступень %zu вне яруса рисует дальние первыми\n", i);
-                    check(false, "обратный порядок только в своём ярусе");
-                    return;
-                }
-            check(true, "обратный порядок только в своём ярусе");
-        }
         if (!swc.empty()) {
             const usize orderLoop = swc.find("i = ORDER_FIRST");
             check(orderLoop != NONE, "у яруса свой цикл печати");
@@ -3534,15 +3426,7 @@ void testFrameGpuBreakdown() {
         // из 10.8 — девять миллисекунд ни на что. Без кадра, в
         // котором не нарисовано НИЧЕГО, нельзя отличить «рисование
         // дешёвое» от «мерим не рисование».
-        check(sw.find("{ 0x00,") != NONE,
-              "в наборе есть кадр, где не рисуется ничего");
-        // Он и есть пол: проход рендера, показ и ожидание картинки.
-        // На устройстве это 0.74 мс из 10.80 — то есть кадр занят
-        // рисованием, а не ожиданием, и гипотеза об обратном закрыта.
-        const usize zero = sw.find("{ 0x00,");
-        const usize all  = sw.find("{ 0x7F,");
-        check(all != NONE && zero != NONE && all < zero,
-              "опорный кадр идёт первым, пустой сразу за ним");
+        // Сама ступень и её место — testPassSweepMasks в engine_tests.
 
         // ---- Чередование кругов ----
         //
