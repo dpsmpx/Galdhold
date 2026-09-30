@@ -5642,6 +5642,42 @@ void testScrollFling() {
 // них был вечный ноль. Пятый случай «написано и не вызывается» в
 // этом проекте.
 // ------------------------------------------------------------
+
+// Склад для проверок торговли: деревня первого подходящего супер-чанка
+// в поселениях, которые кладутся службой в реестр (trade::marketOf).
+// Живёт до конца проверок: прилавок ссылается на неё номером.
+namespace {
+settlement::Settlement* testMarket(ecs::Registry& reg) {
+    constexpr u64 SEED = 0x71A6E;
+    static std::vector<std::unique_ptr<settlement::Settlements>> keep;
+    static std::unique_ptr<world::TerrainGenerator> gen;
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+    if (!gen) gen = std::make_unique<world::TerrainGenerator>(SEED);
+    auto* all = reg.service<settlement::Settlements>();
+    if (!all) {
+        keep.push_back(std::make_unique<settlement::Settlements>());
+        all = keep.back().get();
+        reg.setService(all);
+    }
+    for (i32 r = 0; r < 12; ++r)
+        for (i32 a = -r; a <= r; ++a)
+            for (i32 b = -r; b <= r; ++b) {
+                if (std::max(std::abs(a), std::abs(b)) != r) continue;
+                if (settlement::Settlement* t = all->at(*gen, a, b, SEED)) return t;
+            }
+    return nullptr;
+}
+
+/// Сколько штук предмета продаётся со склада: ровно n сверх того, что
+/// деревня держит для себя.
+void offerOnMarket(settlement::Settlement& s, u16 itemId, u32 n) {
+    s.take(itemId, s.stockOf(itemId));
+    s.put(itemId, trade::kept(s, itemId) + n);
+}
+} // namespace
+
 void testQuestAndTradeListsScroll() {
     group("журнал и торговля: списки прокручиваются");
 
@@ -5788,13 +5824,16 @@ void testQuestAndTradeListsScroll() {
         world::ChunkManager wd(0x5150Bull, 1);
 
         const ecs::Entity trader = reg.create();
+        settlement::Settlement* market = testMarket(reg);
+        check(market != nullptr, "склад для прилавка есть");
+        if (!market) return;
+        offerOnMarket(*market, items::ITEM_STONE, 5);
         trade::TradeInventory inv{};
+        inv.home = market->id;
         for (int i = 0; i < 40; ++i) {
             trade::TradeEntry e{};
             e.itemId    = items::ITEM_STONE;
             e.basePrice = 1;
-            e.stock     = 5;
-            e.maxStock  = 5;
             e.isBuyable = true;
             inv.entries.push_back(e);
         }
@@ -26482,99 +26521,130 @@ void testInventoryInvariants() {
 
 
 // ------------------------------------------------------------
-// Торговля.
+// Торговля (этап 3, шаг 3.7).
 //
 // Система была собрана целиком — цены с учётом репутации, запас,
 // ежедневное обновление ассортимента, экран интерфейса, обработчики
 // покупки и продажи — и при этом недостижима: компонент
-// TradeInventory не добавлялся ни одной сущности, а выбор в диалоге
-// «покажи товар» просто закрывал диалог. Обе связи теперь есть, и
-// проверки стерегут именно их, а заодно главный инвариант экономики:
-// золото не возникает и не пропадает.
+// TradeInventory не добавлялся ни одной сущности. Связь теперь есть.
+//
+// А запас и кошелёк у прилавка были свои, из воздуха, и раз в сутки
+// запас восстанавливался сам. Теперь прилавок — вид на склад деревни:
+// купленное уходит с её склада, проданное ложится на него, деньги —
+// её монеты. Проверки стерегут главный инвариант экономики: ни
+// предмет, ни золото не возникают и не пропадают (раздел XXVIII,
+// «Торговля: груз реально перемещается между складами»).
 // ------------------------------------------------------------
 void testTrade() {
-    group("trade: покупка и продажа");
+    group("trade: прилавок — вид на склад поселения");
 
     items::items();
-    ecs::Registry reg;
+    world::blocks();
+    npc::npcRegistry();
 
+    constexpr u64 SEED = 0x71A6E;
+    world::TerrainGenerator gen(SEED);
+    settlement::Settlements towns;
+    settlement::Settlement* town = nullptr;
+    for (i32 sz = -8; sz <= 8 && !town; ++sz)
+        for (i32 sx = -8; sx <= 8 && !town; ++sx)
+            if (settlement::Settlement* t = towns.at(gen, sx, sz, SEED);
+                t && t->count(settlement::Profession::Trader) > 0) town = t;
+    check(town != nullptr, "деревня с торговцем нашлась");
+    if (!town) return;
+
+    ecs::Registry reg;
     const ecs::Entity player = reg.create();
     reg.add(player, items::Inventory{});
     reg.add(player, items::Wallet{ 100000 });
 
     const ecs::Entity trader = reg.create();
     trade::TradeInventory shop;
-    trade::generateTraderInventory(shop, 0xC0FFEEull);
-    check(!shop.entries.empty(), "ассортимент торговца не пуст");
-    if (shop.entries.empty()) return;
-
-    const u64 shopGold = shop.gold;
+    trade::setupCounter(shop, settlement::Profession::Trader, town->id);
+    check(!shop.entries.empty(), "прилавок торговца не пуст");
     reg.add(trader, shop);
-    reg.add(trader, items::Wallet{ shopGold });
 
-    auto* tinv = reg.get<trade::TradeInventory>(trader);
     auto* pwal = reg.get<items::Wallet>(player);
-    auto* twal = reg.get<items::Wallet>(trader);
     auto* pinv = reg.get<items::Inventory>(player);
-    check(tinv && pwal && twal && pinv, "компоненты на месте");
-    if (!tinv || !pwal || !twal || !pinv) return;
 
-    auto totalGold = [&]() { return pwal->gold + twal->gold; };
-    const u64 goldAtStart = totalGold();
+    // Без поселений — без склада: сделки нет, а не сделка из воздуха.
+    check(trade::buy(reg, player, trader, items::ITEM_BREAD, 1) == trade::TradeResult::NotAllowed,
+          "склада не видно — торговли нет");
+    reg.setService(&towns);
 
-    // Ищем позицию, которую можно купить и у которой есть запас.
-    trade::TradeEntry* buyable = nullptr;
-    for (auto& e : tinv->entries)
-        if (e.isBuyable && e.stock > 0) { buyable = &e; break; }
-    check(buyable != nullptr, "есть что купить");
-    if (!buyable) return;
+    // Товар — склад деревни сверх того, что она держит для себя.
+    const u16 BREAD = items::ITEM_BREAD;
+    const u32 stock0 = town->stockOf(BREAD);
+    const u32 keep = trade::kept(*town, BREAD);
+    check(keep > 0 && keep < stock0 && trade::available(reg, trader, BREAD) == stock0 - keep,
+          "на продажу — хлеб сверх половины норм запаса жителей");
 
-    const u16 itemId = buyable->itemId;
-    const u16 stockBefore = buyable->stock;
-    const u32 haveBefore  = pinv->countOf(itemId);
+    auto together = [&](u16 id) { return (u64)pinv->countOf(id) + town->stockOf(id); };
+    auto gold     = [&]() { return pwal->gold + town->stockOf(items::ITEM_GOLD_COIN); };
+    const u64 bread0 = together(BREAD), gold0 = gold();
 
-    const auto res = trade::buy(reg, player, trader, itemId, 1);
-    check(res == trade::TradeResult::Ok, "покупка проходит");
-    check(pinv->countOf(itemId) == haveBefore + 1, "предмет попал в инвентарь");
-    check(tinv->entries[0].stock <= stockBefore || buyable->stock == stockBefore - 1,
-          "запас торговца уменьшился");
-    check(totalGold() == goldAtStart, "покупка не создаёт и не уничтожает золото");
+    check(trade::buy(reg, player, trader, BREAD, 2) == trade::TradeResult::Ok &&
+              pinv->countOf(BREAD) == 2 && town->stockOf(BREAD) == stock0 - 2,
+          "купленный хлеб ушёл со склада деревни в сумку");
+    check(together(BREAD) == bread0 && gold() == gold0,
+          "ни хлеб, ни золото не возникли и не пропали");
+    check(town->touched, "поселение тронуто — его склад уйдёт в сохранение");
 
-    // Продажа обратно.
-    trade::TradeEntry* sellable = nullptr;
-    for (auto& e : tinv->entries)
-        if (e.isSellable && e.itemId == itemId) { sellable = &e; break; }
-    if (sellable) {
-        const u64 before = totalGold();
-        const auto sres = trade::sell(reg, player, trader, itemId, 1);
-        check(sres == trade::TradeResult::Ok, "продажа проходит");
-        check(pinv->countOf(itemId) == haveBefore, "предмет ушёл из инвентаря");
-        check(totalGold() == before, "продажа не создаёт и не уничтожает золото");
+    check(trade::sell(reg, player, trader, BREAD, 1) == trade::TradeResult::Ok &&
+              town->stockOf(BREAD) == stock0 - 1 && together(BREAD) == bread0 && gold() == gold0,
+          "проданное легло на склад, монеты склада — в кошелёк");
+
+    // Сверх свободного не продаёт: остальное деревня держит для себя.
+    const u32 rest = trade::available(reg, trader, BREAD);
+    check(trade::buy(reg, player, trader, BREAD, (u16)(rest + 1)) == trade::TradeResult::NotEnoughStock,
+          "сверх того, что на продажу, купить нельзя");
+    check(trade::buy(reg, player, trader, BREAD, (u16)rest) == trade::TradeResult::Ok &&
+              town->stockOf(BREAD) == keep && trade::available(reg, trader, BREAD) == 0,
+          "выкупить можно всё свободное, и склад остаётся при своём запасе");
+
+    // Пополняется только работой: ткань здесь не делает никто.
+    const u16 CLOTH = items::ITEM_CLOTH;
+    const u32 cloth = trade::available(reg, trader, CLOTH);
+    if (cloth > 0) trade::buy(reg, player, trader, CLOTH, (u16)cloth);
+    towns.setTime(5.0 * (f64)world::DayCycle::DAY_LENGTH_SEC + 1.0);
+    towns.at(gen, town->sx, town->sz, SEED);
+    check(cloth > 0 && trade::available(reg, trader, CLOTH) == 0,
+          "раскупленное за пять суток само не вернулось: пополнения из воздуха нет");
+
+    // Продать то, чего нет, нельзя.
+    check(trade::sell(reg, player, trader, BREAD, 9999) != trade::TradeResult::Ok,
+          "продать несуществующее нельзя");
+
+    // Склад полон — не берут; денег нет — не берут, и золото не
+    // начисляется.
+    {
+        const u16 WOOD = items::ITEM_WOOD;
+        pinv->addItem(WOOD, 5);
+        town->take(WOOD, town->stockOf(WOOD));
+        town->put(WOOD, town->capacityOf(WOOD));
+        check(trade::sell(reg, player, trader, WOOD, 5) == trade::TradeResult::NoRoom,
+              "склад по дереву полон — дерево не берут");
+        town->take(WOOD, town->stockOf(WOOD));
+        const u32 coins = town->take(items::ITEM_GOLD_COIN, town->stockOf(items::ITEM_GOLD_COIN));
+        const u64 before = pwal->gold;
+        check(trade::sell(reg, player, trader, WOOD, 5) == trade::TradeResult::NotEnoughGold &&
+                  pwal->gold == before && pinv->countOf(WOOD) == 5,
+              "у деревни нет монет — не купят, и золото игроку не начислено");
+        town->put(items::ITEM_GOLD_COIN, coins);
     }
 
-    // Нельзя купить больше, чем есть в запасе.
+    // Проданное переживает сохранение: оно — склад тронутого поселения.
     {
-        const auto over = trade::buy(reg, player, trader, itemId,
-                                     (u16)(buyable->stock + 50));
-        check(over != trade::TradeResult::Ok, "сверх запаса купить нельзя");
-    }
-
-    // Нельзя продать то, чего нет.
-    {
-        const auto none = trade::sell(reg, player, trader, itemId, 9999);
-        check(none != trade::TradeResult::Ok, "продать несуществующее нельзя");
-    }
-
-    // Торговцу без денег продать нельзя. Раньше проверка стояла под
-    // условием «если у торговца есть кошелёк», а кошелька ему никто
-    // не выдавал — золото бралось бы из ниоткуда.
-    {
-        pinv->addItem(itemId, 5);
-        twal->gold = 0;
-        const u64 playerBefore = pwal->gold;
-        const auto broke = trade::sell(reg, player, trader, itemId, 5);
-        check(broke != trade::TradeResult::Ok, "у торговца без денег не купят");
-        check(pwal->gold == playerBefore, "золото игроку при этом не начислено");
+        const u32 breadNow = town->stockOf(BREAD);
+        save::ByteWriter w;
+        towns.write(w);
+        settlement::Settlements loaded;
+        save::ByteReader r(w.data());
+        loaded.setTime(towns.time());
+        settlement::Settlement* again = loaded.read(r)
+            ? loaded.at(gen, town->sx, town->sz, SEED) : nullptr;
+        check(again && again->stockOf(BREAD) == breadNow,
+              "склад после торговли пережил сохранение");
     }
 }
 
@@ -30736,26 +30806,27 @@ void testTextIsReadableAndFits() {
 // ------------------------------------------------------------
 namespace {
 
-/// Торговец, который берёт заданное за заданную базовую цену.
+/// Торговец, который берёт заданное за заданную базовую цену. Товар и
+/// деньги — на складе деревни (testMarket): четыре штуки на продажу и
+/// `gold` монет.
 ecs::Entity makeTrader(ecs::Registry& reg, u16 itemId, u32 basePrice,
                        u64 gold = 100000) {
     const ecs::Entity e = reg.create();
+    settlement::Settlement* market = testMarket(reg);
+    if (!market) return e;
+    offerOnMarket(*market, itemId, 4);
+    market->take(items::ITEM_GOLD_COIN, market->stockOf(items::ITEM_GOLD_COIN));
+    market->put(items::ITEM_GOLD_COIN, (u32)gold);
 
     trade::TradeInventory tinv;
+    tinv.home = market->id;
     trade::TradeEntry en;
     en.itemId     = itemId;
     en.basePrice  = basePrice;
-    en.stock      = 4;
-    en.maxStock   = 8;
     en.isBuyable  = true;
     en.isSellable = true;
     tinv.entries.push_back(en);
-    tinv.gold = gold;
     reg.add(e, tinv);
-
-    items::Wallet w;
-    w.gold = gold;
-    reg.add(e, w);
     return e;
 }
 
@@ -32437,11 +32508,11 @@ void testOblivionElixirIsEarned() {
           "без вложенного эликсир не пьётся и остаётся в сумке");
 
     // Торговцы сердца не держат: иначе дорога через подземелье
-    // заменялась бы кошельком.
+    // заменялась бы кошельком. Прилавки и товар — в профессиях.
     bool sold = false;
-    for (u32 seed = 0; seed < 64; ++seed) {
+    for (u32 p = 0; p < (u32)settlement::Profession::Count; ++p) {
         trade::TradeInventory ti;
-        trade::generateTraderInventory(ti, seed);
+        trade::setupCounter(ti, (settlement::Profession)p, 0);
         for (const auto& e : ti.entries)
             sold |= e.itemId == items::ITEM_DEEP_HEART ||
                     e.itemId == items::ITEM_ELIXIR_OBLIVION;

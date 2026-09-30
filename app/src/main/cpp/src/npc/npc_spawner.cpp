@@ -12,7 +12,6 @@
 #include "../content/stable_kinds.h"
 #include "../combat/components.h"
 #include "../trade/trade.h"
-#include "../items/currency.h"
 #include "../world/block_types.h"
 #include "../core/log.h"
 #include <algorithm>
@@ -238,6 +237,10 @@ void NpcSpawner::update(world::ChunkManager& world,
 {
     dt = std::clamp(dt, 0.f, 0.25f);
     spawnTimer_ += dt;
+    // Поселения — служба реестра: торговля находит по ней склад
+    // торговца (trade::marketOf). Снимает её тот, кто уничтожает
+    // спавнер.
+    reg.setService(&settlements_);
     despawnTimer_ += dt;
 
     // ---- Кто умер, тот больше не появится ----
@@ -345,27 +348,18 @@ void NpcSpawner::update(world::ChunkManager& world,
                 // Торговцу — прилавок. Без него trade::buy и
                 // trade::sell всегда отвечали «нет такой позиции»:
                 // компонент TradeInventory не добавлялся никому,
-                // а значит вся торговля — цены, репутация, запас,
-                // ежедневное обновление ассортимента и целый экран
+                // а значит вся торговля — цены, репутация, экран
                 // интерфейса — была недостижима.
                 //
-                // Зерно — от координат деревни и типа NPC: у
-                // одного и того же торговца ассортимент один и тот
-                // же от запуска к запуску.
+                // Прилавок — вид на склад этой деревни (trade.h):
+                // своего запаса и кошелька у торговца нет, торгует он
+                // предметами и монетами поселения.
                 if (def.role == NpcRole::Trader ||
                     def.role == NpcRole::Blacksmith)
                 {
                     trade::TradeInventory shop;
-                    const u64 shopSeed = worldSeed
-                        ^ ((u64)(u32)sx * 0x9E3779B97F4A7C15ull)
-                        ^ ((u64)(u32)sz * 0xC4CEB9FE1A85EC53ull)
-                        ^ ((u64)s.typeId * 0xFF51AFD7ED558CCDull);
-                    trade::generateTraderInventory(shop, shopSeed);
+                    trade::setupCounter(shop, r.job, home->id);
                     reg.add(e, std::move(shop));
-                    // Кошелёк торговца: без него продажа проходила
-                    // бы вообще без проверки, хватает ли у него
-                    // денег, — золото бралось бы из ниоткуда.
-                    reg.add(e, items::Wallet{ shop.gold });
                 }
 
                 ++activeCount_;

@@ -47,6 +47,24 @@ std::vector<Stock> stockList(data::Table& t, const char* key, data::Errors& err)
     return out;
 }
 
+/// Список ключей предметов: только существующие, каждый один раз.
+std::vector<u16> itemList(data::Table& t, const char* key, data::Errors& err) {
+    std::vector<u16> out;
+    for (const std::string& item : t.strings(key, err)) {
+        const u16 id = items::itemByKey(item);
+        if (id == items::ITEM_NONE) {
+            t.fail(err, key, "«" + item + "» — такого предмета нет");
+            continue;
+        }
+        if (std::find(out.begin(), out.end(), id) != out.end()) {
+            t.fail(err, key, "«" + item + "» в списке уже есть");
+            continue;
+        }
+        out.push_back(id);
+    }
+    return out;
+}
+
 } // namespace
 
 const char* professionKey(Profession p) {
@@ -97,6 +115,23 @@ bool ProfessionRegistry::load(const platform::Assets& assets, data::Errors& err)
         d.outputs = stockList(t, "outputs", err);
         if (d.outputs.empty() && (d.site != SiteKind::None || !d.inputs.empty()))
             t.fail(err, "outputs", "есть место или входы — должно быть и что приносит");
+        d.deals = itemList(t, "deals", err);
+        d.buys  = itemList(t, "buys", err);
+        for (data::Table& e : t.tables("wares", err)) {
+            ProfessionDef::Ware w;
+            const std::string item = e.string("item", err);
+            w.itemId = items::itemByKey(item);
+            if (w.itemId == items::ITEM_NONE)
+                e.fail(err, "item", "«" + item + "» — такого предмета нет");
+            const i64 n = e.integer("count", err);
+            const i64 wt = e.integer("weight", err);
+            if (n < 1) e.fail(err, "count", "хотя бы одна штука");
+            if (wt < 1) e.fail(err, "weight", "вес — хотя бы единица");
+            w.count  = (u32)std::max<i64>(0, n);
+            w.weight = (u32)std::max<i64>(0, wt);
+            e.finish(err);
+            if (w.itemId != items::ITEM_NONE && w.count > 0 && w.weight > 0) d.wares.push_back(w);
+        }
         t.finish(err);
         r.defs_[id] = std::move(d);
         // Строка живёт в реестре: массив не переезжает, указатель верен.

@@ -60,6 +60,18 @@ struct ProfessionDef {
     SiteKind           site = SiteKind::None;
     std::vector<Stock> inputs;
     std::vector<Stock> outputs;
+    /// Прилавок (trade::TradeInventory): что продаёт со склада деревни
+    /// и скупает на него; что только скупает.
+    std::vector<u16>   deals;
+    std::vector<u16>   buys;
+    /// Товар жителя этой профессии на складе в начале мира — один из
+    /// списка, по весу (settlement::baseline).
+    struct Ware {
+        u16 itemId = 0;
+        u32 count  = 0;
+        u32 weight = 0;
+    };
+    std::vector<Ware>  wares;
 };
 
 /// Ключ профессии в файле контента.

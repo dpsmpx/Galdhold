@@ -94,6 +94,13 @@ struct Settlement {
     u32 count(Profession p) const;
     u32 stockOf(u16 itemId) const;
     u32 capacityOf(u16 itemId) const;
+    /// Сколько предмета положено держать по нормам запаса живых жителей
+    /// (reserve в content/professions.toml).
+    u32 reserveOf(u16 itemId) const;
+    /// Положить на склад и взять с него — то, что двигает предметы
+    /// извне: торговля. take возвращает, сколько взято.
+    void put(u16 itemId, u32 count);
+    u32  take(u16 itemId, u32 count);
     const Resident* resident(u64 key) const;
     Site*       siteOf(SiteKind k);
     const Site* siteOf(SiteKind k) const;
@@ -199,6 +206,10 @@ public:
     /// участниками. Дальнее догоняет своё время, когда к нему придут:
     /// общего такта по всем поселениям мира нет.
     Settlement* at(const world::TerrainGenerator& terrain, i32 sx, i32 sz, u64 worldSeed);
+
+    /// Построенное поселение — без постройки и без догона; nullptr —
+    /// не построено (далеко от участников или забыто загрузкой).
+    Settlement* find(SettlementId id);
 
     /// Время мира, до которого at() доводит поселения.
     void setTime(f64 worldSeconds) { now_ = worldSeconds; }

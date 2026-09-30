@@ -41,6 +41,16 @@ const Resident* Settlement::resident(u64 key) const {
     return nullptr;
 }
 
+u32 Settlement::reserveOf(u16 itemId) const {
+    u32 n = 0;
+    for (const Resident& r : residents) {
+        if (!r.alive) continue;
+        for (const Stock& s : professions().get(r.job).reserve)
+            if (s.itemId == itemId) n += s.count;
+    }
+    return n;
+}
+
 u32 Settlement::capacityOf(u16 itemId) const {
     for (const Stock& s : capacity) if (s.itemId == itemId) return s.count;
     return STORE_MIN;
@@ -131,6 +141,21 @@ u32 feeds(Profession p) {
 }
 
 } // namespace
+
+void Settlement::put(u16 itemId, u32 count) {
+    addStock(stock, itemId, count);
+}
+
+u32 Settlement::take(u16 itemId, u32 count) {
+    for (auto it = stock.begin(); it != stock.end(); ++it) {
+        if (it->itemId != itemId) continue;
+        const u32 n = std::min(it->count, count);
+        it->count -= n;
+        if (it->count == 0) stock.erase(it);
+        return n;
+    }
+    return 0;
+}
 
 bool baseline(const world::TerrainGenerator& terrain, i32 sx, i32 sz, u64 worldSeed,
               Settlement& out)
@@ -229,6 +254,19 @@ bool baseline(const world::TerrainGenerator& terrain, i32 sx, i32 sz, u64 worldS
     for (const Resident& r : out.residents)
         for (const Stock& s : professions().get(r.job).reserve)
             addStock(out.stock, s.itemId, s.count);
+    // Товар торговцев — по одному на жителя, по весу, ключом жителя.
+    for (u32 i = 0; i < (u32)out.residents.size(); ++i) {
+        const auto& wares = professions().get(out.residents[i].job).wares;
+        u32 total = 0;
+        for (const auto& w : wares) total += w.weight;
+        if (total == 0) continue;
+        u32 roll = sim::belowOf(
+            sim::randomKey(worldSeed, content::RAND_TRADER_WARES, out.id, 0, i), total);
+        for (const auto& w : wares) {
+            if (roll < w.weight) { addStock(out.stock, w.itemId, w.count); break; }
+            roll -= w.weight;
+        }
+    }
     // Ёмкость — втрое против начального запаса: есть куда работать.
     for (const Stock& s : out.stock)
         out.capacity.push_back(Stock{ s.itemId, std::max(STORE_MIN, s.count * 3u) });
@@ -589,6 +627,11 @@ Settlement* Settlements::at(const world::TerrainGenerator& terrain, i32 sx, i32 
         LOGI("Поселение (%d, %d), сутки %llu: %s", sx, sz, (unsigned long long)e.day,
              eventName(e.type));
     return &s;
+}
+
+Settlement* Settlements::find(SettlementId id) {
+    auto it = built_.find(id);
+    return it != built_.end() ? &it->second : nullptr;
 }
 
 bool Settlements::isDead(SettlementId home, u64 residentKey) const {

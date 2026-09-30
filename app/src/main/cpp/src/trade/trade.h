@@ -1,6 +1,6 @@
 /**
  * @file trade.h
- * @brief Торговля с NPC: ассортимент, цены с учётом репутации.
+ * @brief Торговля с NPC: прилавок над складом поселения, цены с учётом репутации.
  */
 #pragma once
 #include "../core/types.h"
@@ -8,47 +8,58 @@
 #include "../items/currency.h"
 #include "../factions/faction.h"
 #include "../ecs/registry.h"
+#include "../settlement/settlement.h"
 
 #include <vector>
 
 namespace trade {
 
-/// Запись ассортимента.
-///   itemId          — что продаётся/покупается
-///   basePrice       — базовая цена в золоте
-///   stock           — сколько штук в наличии
-///   maxStock        — максимальное (обновление восстанавливает до max)
-///   isBuyable       — продаёт ли NPC этот предмет игроку
-///   isSellable      — скупает ли NPC этот предмет у игрока
+/// Позиция прилавка.
+///   itemId          — чем торгует
+///   basePrice       — базовая цена в золоте (value предмета)
+///   isBuyable       — продаёт ли торговец этот предмет игроку
+///   isSellable      — скупает ли торговец этот предмет у игрока
+///
+/// Запаса здесь нет: товар лежит на складе поселения.
 struct TradeEntry {
     u16 itemId         = 0;
     u32 basePrice      = 1;
-    u16 stock          = 0;
-    u16 maxStock       = 0;
     bool isBuyable     = true;   // NPC → игрок
     bool isSellable    = true;   // игрок → NPC
 };
 
-/// Компонент «ассортимент». Живёт на NPC-торговце.
+/// Прилавок. Живёт на NPC-торговце.
+///
+/// Прилавок — вид на склад поселения торговца (settlement::Settlement),
+/// а не источник: товар — предметы его склада сверх того, что деревня
+/// держит для себя, деньги — монеты того же склада (gold_coin). Здесь
+/// только то, чем торговец торгует. Раньше у прилавка был свой запас
+/// и свой кошелёк из воздуха, и раз в сутки запас сам собой
+/// восстанавливался до полного; теперь склад пополняют только работа
+/// жителей (settlement::advance) и торговля.
 struct TradeInventory {
+    settlement::SettlementId home = 0;   ///< чей склад
     std::vector<TradeEntry> entries;
-    u64 gold = 0;
-
-    /// Обновление ассортимента — раз в игровой день (ТЗ 4.4). Зовёт
-    /// игровой цикл по dayCycle.dayJustChanged(); своего таймера у
-    /// ассортимента нет.
-    ///
-    /// Здесь он был: поле restockTimer, константа в пять минут и
-    /// tick(dt), который его крутил. Крутить было некому — tick не
-    /// звали ниоткуда, — так что пополнение всё это время держалось
-    /// только на смене суток, а пятиминутный таймер существовал на
-    /// бумаге. Заодно ушло описание поля restockInterval, которого в
-    /// TradeEntry нет вовсе.
-    void restock();
 
     TradeEntry* find(u16 itemId);
     const TradeEntry* find(u16 itemId) const;
 };
+
+/// Прилавок жителя этой профессии (deals, buys и wares в
+/// content/professions.toml); цены — стоимость предметов.
+void setupCounter(TradeInventory& out, settlement::Profession job,
+                  settlement::SettlementId home);
+
+/// Склад прилавка: поселение торговца, если оно построено. Поселения —
+/// служба реестра (ecs::Registry::service<settlement::Settlements>).
+settlement::Settlement* marketOf(ecs::Registry& reg, ecs::Entity traderEntity);
+
+/// Сколько деревня держит для себя: половина норм запаса живых
+/// жителей. Сверх этого — на продажу.
+u32 kept(const settlement::Settlement& s, u16 itemId);
+
+/// Сколько штук предмета торговец может продать прямо сейчас.
+u32 available(ecs::Registry& reg, ecs::Entity traderEntity, u16 itemId);
 
 /// Один запрос покупки/продажи.
 enum class TradeResult : u8 {
@@ -59,6 +70,7 @@ enum class TradeResult : u8 {
     NotEnoughItems,
     InventoryFull,
     NotAllowed,
+    NoRoom,          ///< склад деревни по этому предмету полон
 };
 
 /// Сообщение о результате сделки — для строки статуса.
@@ -93,16 +105,15 @@ Quote quoteSell(ecs::Registry& reg,
                 ecs::Entity traderEntity,
                 u16 itemId, u16 count);
 
-/// Купить: игрок покупает у торговца. Списывает золото игрока,
-/// добавляет предметы, увеличивает золото торговца, уменьшает stock.
+/// Купить: игрок покупает у торговца. Золото игрока — в монеты склада
+/// деревни, предметы со склада — в сумку игрока.
 TradeResult buy(ecs::Registry& reg,
                 ecs::Entity playerEntity,
                 ecs::Entity traderEntity,
                 u16 itemId, u16 count);
 
-/// Продать: игрок продаёт торговцу. Уменьшает золото торговца,
-/// добавляет предметы в inventory торговца (или удаляет из мира),
-/// увеличивает золото игрока, увеличивает stock.
+/// Продать: игрок продаёт торговцу. Предметы из сумки — на склад
+/// деревни, монеты склада — в кошелёк игрока.
 TradeResult sell(ecs::Registry& reg,
                  ecs::Entity playerEntity,
                  ecs::Entity traderEntity,
@@ -120,8 +131,5 @@ PriceInfo priceFor(u16 itemId, u32 basePrice,
                    factions::ReputationTier tier,
                    bool buyable, bool sellable);
 
-/// Вспомогательное: подготовить ассортимент для NPC-роли.
-/// Используется в npc_spawner при создании торговца.
-void generateTraderInventory(TradeInventory& out, u64 seed);
 
 } // namespace trade

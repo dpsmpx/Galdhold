@@ -2693,6 +2693,25 @@ void testSaveFile() {
                       "Checksum mismatch") == 0, "у каждого исхода есть имя");
 }
 
+// Службы реестра: система, получившая только реестр, находит по типу
+// то, что положил потребитель движка (игра — поселения для торговли).
+void testRegistryServices() {
+    group("ecs: службы реестра");
+    struct First { int v = 1; };
+    struct Second { int v = 2; };
+    First a;
+    Second b;
+    ecs::Registry reg;
+    check(reg.service<First>() == nullptr, "службы нет — nullptr, а не мусор");
+    reg.setService(&a);
+    reg.setService(&b);
+    check(reg.service<First>() == &a && reg.service<Second>() == &b,
+          "службы разных типов не путаются");
+    reg.setService<First>(nullptr);
+    check(reg.service<First>() == nullptr && reg.service<Second>() == &b,
+          "снятая служба снята, другая на месте");
+}
+
 // ============================================================
 // Каталог мира (DECISIONS Р10): манифест и части
 // ============================================================
@@ -3014,5 +3033,6 @@ int main() {
     testDictionary();
     testSaveFile();
     testWorldCatalog();
+    testRegistryServices();
     return summary();
 }

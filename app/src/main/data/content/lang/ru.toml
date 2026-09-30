@@ -569,6 +569,7 @@
 "Out of stock" = "Кончилось"
 "Not enough items" = "Столько не наберётся"
 "Not taken here" = "Здесь не берут"
+"Storehouse full" = "Склад полон"
 "Nothing to sell" = "Продавать нечего"
 
 # ---- Презентация: заголовки и рассказ кадров (present/script.cpp) ----
