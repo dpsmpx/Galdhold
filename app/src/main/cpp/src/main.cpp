@@ -2290,6 +2290,9 @@ struct Engine final : platform::App {
             mobs::updateMobs(*world, registry, participants_, dt);
         }
         if (npcSpawner) {
+            // Поселения рядом с участниками живут по часам мира: за
+            // прошедшие сутки едят, работают и голодают (settlement::advance).
+            npcSpawner->settlements().setTime(dayCycle.worldSeconds());
             npcSpawner->update(*world, registry, participants_, worldSeed, dt);
             npc::updateNpcs(*world, registry, participants_, dt);
         }

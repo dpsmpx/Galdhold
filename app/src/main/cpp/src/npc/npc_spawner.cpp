@@ -245,9 +245,10 @@ void NpcSpawner::update(world::ChunkManager& world,
     // Проход идёт каждый кадр, без таймера: тело убитого живёт три
     // секунды (npc_ai), и пропустить их можно, только если спавнер
     // перестанут звать. Порядок здесь важен. Умирающего помечаем и
-    // оставляем дожить свою анимацию; живого убираем только если его
-    // ключ УЖЕ в списке — а это бывает единственным способом:
-    // список пришёл из сохранения.
+    // оставляем дожить свою анимацию; живого убираем, только если
+    // запись поселения УЖЕ говорит, что он мёртв: так бывает, когда
+    // она пришла из сохранения или житель умер от голода, пока
+    // поселение догоняло своё время.
     {
         std::vector<ecs::Entity> loadedDead;
         auto& pool = reg.pool<NpcAI>();
@@ -269,7 +270,7 @@ void NpcSpawner::update(world::ChunkManager& world,
                 settlements_.markDead(tag->home, tag->persistKey);
                 continue;
             }
-            if (settlements_.isDead(tag->persistKey)) loadedDead.push_back(e);
+            if (settlements_.isDead(tag->home, tag->persistKey)) loadedDead.push_back(e);
         }
         for (auto e : loadedDead) {
             reg.destroy(e);
@@ -286,6 +287,14 @@ void NpcSpawner::update(world::ChunkManager& world,
         for (const glm::ivec2 cell : sim::cellsAround(who, (f32)SUPER_BLOCKS, 2)) {
             const i32 sx = cell.x;
             const i32 sz = cell.y;
+
+            // Кто живёт в деревне — записи поселения: база и то, что с
+            // ней случилось. Вопрос заодно доводит поселение до
+            // текущего времени: живут те, что рядом с участниками, в
+            // том числе уже заселённые.
+            settlement::Settlement* home =
+                settlements_.at(world.generator(), sx, sz, worldSeed);
+            if (!home) continue;
 
             // Уже есть NPC из этой деревни?
             // Проверяем по наличию хотя бы одного NpcAI с ключом super-chunk.
@@ -307,12 +316,6 @@ void NpcSpawner::update(world::ChunkManager& world,
                 }
             }
             if (anyExists) continue;
-
-            // Кто живёт в деревне — записи поселения: база и то, что с
-            // ней случилось.
-            settlement::Settlement* home =
-                settlements_.at(world.generator(), sx, sz, worldSeed);
-            if (!home) continue;
 
             // Не заселяем деревню, до которой далеко всем.
             if (home->residents.empty() ||

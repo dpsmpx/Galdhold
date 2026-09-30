@@ -89,12 +89,14 @@ public:
     settlement::Settlements&       settlements()       { return settlements_; }
     const settlement::Settlements& settlements() const { return settlements_; }
 
-    /// Убит ли житель. Убитый житель удалялся через три секунды, а
-    /// деревня считалась заселённой, пока жив хотя бы один её NPC:
-    /// отойдя и вернувшись, игрок заставал её в полном составе. Смерть
-    /// теперь — отклонение поселения, и оно переживает и уход, и
-    /// сохранение.
-    bool isDead(u64 key) const { return settlements_.isDead(key); }
+    /// Умер ли житель поселения home. Убитый житель удалялся через три
+    /// секунды, а деревня считалась заселённой, пока жив хотя бы один
+    /// её NPC: отойдя и вернувшись, игрок заставал её в полном составе.
+    /// Смерть теперь — запись поселения, и она переживает и уход, и
+    /// сохранение; умереть житель может и сам — от голода.
+    bool isDead(settlement::SettlementId home, u64 key) const {
+        return settlements_.isDead(home, key);
+    }
 
 private:
     static constexpr i32 SUPER_CHUNKS = 8;
