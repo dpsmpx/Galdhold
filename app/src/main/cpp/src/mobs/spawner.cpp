@@ -11,9 +11,10 @@
 #include "../combat/components.h"
 #include "../world/block_types.h"
 #include "../core/log.h"
+#include "../sim/keyed_random.h"
+#include "../content/random_streams.h"
 #include <algorithm>
 #include <cmath>
-#include <random>
 #include <vector>
 
 namespace mobs {
@@ -22,15 +23,12 @@ using namespace ecs;
 
 namespace {
 
-std::mt19937& rng() {
-    static std::mt19937 g(0x12345678);
-    return g;
-}
+/// Ключ чанка для случайности спавна: «чей выбор» — сам чанк.
+u64 chunkKey(i32 cx, i32 cz) { return ((u64)(u32)cx << 32) | (u64)(u32)cz; }
 
-u32 urand() { return rng()(); }
-
+/// key — решение «где в этом чанке» (sim/keyed_random.h): чанк и такт.
 bool findSpawnSpot(world::ChunkManager& world,
-                   i32 cx, i32 cz,
+                   i32 cx, i32 cz, u64 key,
                    i32& outX, i32& outY, i32& outZ)
 {
     // Все двенадцать попыток бьют в один и тот же чанк, а каждая
@@ -38,9 +36,10 @@ bool findSpawnSpot(world::ChunkManager& world,
     // с половиной тысяч чтений на вызов, и так шесть раз дважды в
     // секунду. Через getVoxel это больше миллисекунды в одном кадре.
     world::VoxelReader rd(world);
-    for (int tries = 0; tries < 12; ++tries) {
-        i32 x = cx * world::CHUNK_SIZE + (i32)(urand() % world::CHUNK_SIZE);
-        i32 z = cz * world::CHUNK_SIZE + (i32)(urand() % world::CHUNK_SIZE);
+    for (u32 tries = 0; tries < 12; ++tries) {
+        const u64 k = sim::subKey(key, tries);
+        i32 x = cx * world::CHUNK_SIZE + (i32)sim::belowOf(sim::subKey(k, 0), world::CHUNK_SIZE);
+        i32 z = cz * world::CHUNK_SIZE + (i32)sim::belowOf(sim::subKey(k, 1), world::CHUNK_SIZE);
 
         // Все годные места колонки, а не первое сверху: поверхность и
         // дно пещер под ней.
@@ -65,8 +64,8 @@ bool findSpawnSpot(world::ChunkManager& world,
 
         // Чаще всего — поверхность: мир живёт наверху, и внутренности
         // не должны отнимать у него тварей. Но не всегда.
-        const i32 pick = ((urand() & 3u) == 0u && spots > 1)
-                       ? (i32)(urand() % (u32)spots)
+        const i32 pick = (sim::belowOf(sim::subKey(k, 2), 4) == 0u && spots > 1)
+                       ? (i32)sim::belowOf(sim::subKey(k, 3), (u32)spots)
                        : 0;
         outX = x; outY = spotY[pick]; outZ = z;
         return true;
@@ -497,13 +496,19 @@ void Spawner::update(world::ChunkManager& world,
         // Вокруг кого на этот раз: участники по очереди. Предел тварей
         // общий, и так ни один участник не остаётся в пустом мире,
         // пока рядом с другим набирается толпа.
-        const glm::vec3 playerPos = who[spawnTurn_++ % who.size()].position;
+        const sim::ParticipantView& around = who[spawnTurn_++ % who.size()];
+        const glm::vec3 playerPos = around.position;
+        // Куда ставить — решение участника, вокруг которого ставим;
+        // где в чанке и кого — решение самого чанка. Всё в этом такте.
+        const u64 chunkPick = sim::randomKey(worldSeed, content::RAND_SPAWN_CHUNK,
+                                             reg.stableId(around.entity), reg.sim().tick);
         const i32 pcx = (i32)std::floor(playerPos.x / world::CHUNK_SIZE);
         const i32 pcz = (i32)std::floor(playerPos.z / world::CHUNK_SIZE);
 
-        for (int attempt = 0; attempt < 6; ++attempt) {
-            const i32 dx = (i32)(urand() % 7) - 3;
-            const i32 dz = (i32)(urand() % 7) - 3;
+        for (u32 attempt = 0; attempt < 6; ++attempt) {
+            const u64 ak = sim::subKey(chunkPick, attempt);
+            const i32 dx = (i32)sim::belowOf(sim::subKey(ak, 0), 7) - 3;
+            const i32 dz = (i32)sim::belowOf(sim::subKey(ak, 1), 7) - 3;
             const i32 cx = pcx + dx;
             const i32 cz = pcz + dz;
 
@@ -513,7 +518,10 @@ void Spawner::update(world::ChunkManager& world,
             if (perChunk_[ck] >= MAX_MOBS_PER_LAIR_CHUNK) continue;
 
             i32 sx = 0, sy = 0, sz = 0;
-            if (!findSpawnSpot(world, cx, cz, sx, sy, sz)) continue;
+            if (!findSpawnSpot(world, cx, cz,
+                               sim::randomKey(worldSeed, content::RAND_SPAWN_SPOT,
+                                              chunkKey(cx, cz), reg.sim().tick, attempt),
+                               sx, sy, sz)) continue;
 
             // Не дальше круга от того, вокруг кого ставим, и не ближе
             // края ни к одному участнику: у другого на глазах тварь
@@ -544,7 +552,8 @@ void Spawner::update(world::ChunkManager& world,
             const bool blight =
                 world.generator().biomeAt(sx, sz) == world::Blight;
 
-            const u32 rv = urand();
+            const u32 rv = (u32)sim::randomKey(worldSeed, content::RAND_SPAWN_KIND,
+                                               chunkKey(cx, cz), reg.sim().tick, attempt);
             const u16 id = lair.exists
                 ? lairMobId(lair.kind)
                 : mobIdForBiome(world.generator().biomeAt(sx, sz),

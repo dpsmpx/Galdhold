@@ -41,6 +41,7 @@
 #include "save/save_format.h"
 #include "save/zlib_util.h"
 #include "sim/command_queue.h"
+#include "sim/keyed_random.h"
 #include "sim/participants.h"
 #include "ui/ui_context.h"
 #include "ui/ui_renderer.h"
@@ -2786,6 +2787,80 @@ void testPassSweepMasks() {
     check(orderOnly, "обратный порядок только в своём ярусе");
 }
 
+// Случайность симуляции по ключам (sim/keyed_random.h). Решение —
+// функция ключа: то же зерно, поток, чей, такт и номер броска — то же
+// число, и порядок, в котором сущности тянут числа, на него не влияет.
+void testKeyedRandom() {
+    group("sim: случайность по ключам");
+    using namespace sim;
+
+    // ---- 1. Тот же ключ — то же число, любая часть ключа меняет его ----
+    const u64 k = randomKey(7, 1, 42, 100, 3);
+    check(k == randomKey(7, 1, 42, 100, 3), "тот же ключ — то же число");
+    check(k != randomKey(8, 1, 42, 100, 3) && k != randomKey(7, 2, 42, 100, 3) &&
+          k != randomKey(7, 1, 43, 100, 3) && k != randomKey(7, 1, 42, 101, 3) &&
+          k != randomKey(7, 1, 42, 100, 4),
+          "зерно, поток, чей, такт и номер броска — каждый меняет число");
+    check(subKey(k, 0) != subKey(k, 1) && subKey(k, 0) != k, "броски одного решения различны");
+    // Перестановка частей — другой ключ: «чей 1, такт 2» и «чей 2, такт 1»
+    // — разные решения.
+    check(randomKey(7, 1, 1, 2) != randomKey(7, 1, 2, 1), "части ключа не переставляются");
+
+    // ---- 2. Диапазоны ----
+    bool unitOk = true, belowOk = true, betweenOk = true, rangeOk = true;
+    f64 sum = 0.0;
+    u32 hist[7] = {};
+    constexpr u32 N = 20000;
+    for (u32 i = 0; i < N; ++i) {
+        const u64 x = randomKey(1, 9, i, 0);
+        const f32 u = unitOf(x);
+        unitOk = unitOk && u >= 0.f && u < 1.f;
+        sum += u;
+        const u32 b = belowOf(x, 7);
+        belowOk = belowOk && b < 7;
+        if (b < 7) ++hist[b];
+        const i32 w = betweenOf(subKey(x, 1), -2, 2);
+        betweenOk = betweenOk && w >= -2 && w <= 2;
+        const f32 r = rangeOf(subKey(x, 2), 3.f, 8.f);
+        rangeOk = rangeOk && r >= 3.f && r < 8.f;
+    }
+    check(unitOk, "доля — в [0, 1), единицы не бывает");
+    check(belowOk && betweenOk && rangeOk, "целое и число с плавающей точкой не выходят за пределы");
+    const f64 mean = sum / N;
+    char m[160];
+    std::snprintf(m, sizeof(m), "доли ровные: среднее %.4f", mean);
+    check(mean > 0.49 && mean < 0.51, m);
+    u32 lo = N, hi = 0;
+    for (u32 h : hist) { lo = std::min(lo, h); hi = std::max(hi, h); }
+    std::snprintf(m, sizeof(m), "выбор из семи ровный: от %u до %u на корзину", lo, hi);
+    check(lo > N / 7 * 9 / 10 && hi < N / 7 * 11 / 10, m);
+    check(!chanceOf(k, 0.f) && chanceOf(k, 1.f), "вероятность 0 — никогда, 1 — всегда");
+    check(betweenOf(k, 5, 5) == 5 && belowOf(k, 0) == 0, "вырожденные пределы");
+
+    // ---- 3. Сущность в такте: зерно и такт — из реестра ----
+    ecs::Registry reg;
+    const ecs::Entity a = reg.create(), b = reg.create();
+    reg.sim() = { 11, 500 };
+    const u64 ka = entityKey(reg, 3, a), kb = entityKey(reg, 3, b);
+    check(ka == randomKey(11, 3, reg.stableId(a), 500) && ka != kb,
+          "ключ сущности — зерно и такт реестра и её устойчивый номер");
+    // Порядок обхода: вторая сущность, спросившая первой, получает то же.
+    const u64 kb2 = entityKey(reg, 3, b), ka2 = entityKey(reg, 3, a);
+    check(ka2 == ka && kb2 == kb, "порядок, в котором спрашивают, на число не влияет");
+    reg.sim().tick = 501;
+    check(entityKey(reg, 3, a) != ka, "в следующем такте — другое решение");
+    // Устойчивый номер из ключа — одно и то же решение в любом реестре.
+    ecs::Registry other;
+    other.create();                               // сдвинуть счёт
+    const ecs::Entity a2 = other.create();
+    const u64 keyed = ecs::keyedStableId(1, 77);
+    reg.setStableId(a, keyed);
+    other.setStableId(a2, keyed);
+    other.sim() = reg.sim();
+    check(entityKey(reg, 3, a) == entityKey(other, 3, a2),
+          "житель с тем же ключом решает одинаково в любом сеансе");
+}
+
 int main() {
     std::printf("hostcheck: проверки движка\n");
     testNoise();
@@ -2815,6 +2890,7 @@ int main() {
     testHeadlessPlatform();
     testFixedStep();
     testStableIds();
+    testKeyedRandom();
     testCommandQueue();
     testParticipantHelpers();
     testTomlData();

@@ -7,6 +7,8 @@
 #include "../combat/projectile.h"
 #include "../ecs/components.h"
 #include "../content/stable_kinds.h"
+#include "../content/random_streams.h"
+#include "../sim/keyed_random.h"
 #include "../combat/status_effects.h"
 #include "../combat/focus.h"
 #include "../combat/hurt_marks.h"
@@ -894,7 +896,14 @@ void Player::harvest(world::ChunkManager& world, const physics::RayHit& hit,
     // Подбирается она сама — лежащее рядом подтягивается к игроку
     // (items::updatePickups).
     std::vector<items::ItemStack> drops;
-    items::harvestDrops(hit.blockType, felled, drops);
+    // Ключ — добытчик, такт и место блока: одно и то же место в разные
+    // такты даёт разное, а один и тот же удар — одно и то же у всех.
+    const u64 where = ((u64)(u32)hit.block.x << 40) ^ ((u64)(u32)hit.block.y << 20) ^
+                      (u64)(u32)hit.block.z;
+    const u64 key = reg_ ? sim::randomKey(reg_->sim().seed, content::RAND_HARVEST,
+                                          reg_->stableId(entity_), reg_->sim().tick, where)
+                         : where;
+    items::harvestDrops(hit.blockType, felled, drops, key);
     const glm::vec3 centre{ (f32)hit.block.x + 0.5f,
                             (f32)hit.block.y + 0.5f,
                             (f32)hit.block.z + 0.5f };

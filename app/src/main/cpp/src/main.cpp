@@ -2225,6 +2225,10 @@ struct Engine final : platform::App {
     /// Один такт симуляции. tick — его номер, dt — длина такта, всегда
     /// одна и та же.
     void simTick(u64 tick, f32 dt, bool uiBlockingInput) {
+        // Ключи случайности этого такта (sim/keyed_random.h): зерно
+        // мира и номер такта — из реестра, чей выбор — у каждой
+        // системы свой.
+        registry.sim() = { worldSeed, tick };
         // Где всё было до такта: между этим и тем, что станет после,
         // рисование и смешивает (ecs/interpolation.h).
         ecs::rememberPositions(registry);

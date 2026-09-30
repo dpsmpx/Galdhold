@@ -14,8 +14,9 @@
 #include "../combat/weapon.h"
 #include "../audio/audio_events.h"
 #include "../core/log.h"
+#include "../sim/keyed_random.h"
+#include "../content/random_streams.h"
 #include <cmath>
-#include <random>
 #include <algorithm>
 #include <vector>
 
@@ -24,15 +25,6 @@ namespace npc {
 using namespace ecs;
 
 namespace {
-
-std::mt19937& rng() {
-    static std::mt19937 g(0x11AA22BB);
-    return g;
-}
-
-f32 frand(f32 lo, f32 hi) {
-    return std::uniform_real_distribution<f32>(lo, hi)(rng());
-}
 
 constexpr f32 IDLE_MIN = 2.0f;
 constexpr f32 IDLE_MAX = 5.0f;
@@ -259,7 +251,10 @@ void npcAttack(ecs::Registry& reg, ecs::Entity npc, ecs::Entity target,
 
     combat::DamageInstance d{};
     d.amount = sw.damage;
-    if (sw.critChance > 0.f && combat::rollCritical(sw.critChance)) {
+    if (sw.critChance > 0.f &&
+        combat::rollCritical(sw.critChance,
+                             sim::entityKey(reg, content::RAND_CRIT, npc,
+                                            reg.stableId(target)))) {
         d.amount *= sw.critMult;
         d.isCritical = true;
     }
@@ -455,11 +450,14 @@ void updateNpcs(world::ChunkManager& world,
                 }
             }
 
-            if (ai->stateTime > frand(IDLE_MIN, IDLE_MAX)) {
+            // Порог, угол и радиус — три броска одного ключа: житель,
+            // такт. Порог тянется каждый такт, как и прежде.
+            const u64 key = sim::entityKey(reg, content::RAND_NPC_IDLE, e);
+            if (ai->stateTime > sim::rangeOf(sim::subKey(key, 0), IDLE_MIN, IDLE_MAX)) {
                 ai->state = NpcAI::Wander;
                 ai->stateTime = 0.f;
-                f32 a = frand(0.f, 6.28318f);
-                f32 r = frand(2.f, WANDER_RADIUS);
+                f32 a = sim::rangeOf(sim::subKey(key, 1), 0.f, 6.28318f);
+                f32 r = sim::rangeOf(sim::subKey(key, 2), 2.f, WANDER_RADIUS);
                 ai->wanderTarget = ai->homePos +
                     glm::vec3(std::cos(a) * r, 0, std::sin(a) * r);
             }

@@ -892,6 +892,15 @@ void testBossPhases() {
 
 } // namespace
 
+/// Следующий такт симуляции. Спавнер тварей и ИИ решают по ключу, в
+/// котором есть такт (sim/keyed_random.h): проверка, зовущая их подряд
+/// без такта, получала бы одно и то же решение — как мир, в котором
+/// стоит время. В игре такт идёт сам (simTick).
+static ecs::Registry& nextTick(ecs::Registry& r) {
+    ++r.sim().tick;
+    return r;
+}
+
 /// Все .cpp и .h дерева исходников, кроме перечисленных.
 ///
 /// Нужно там, где вопрос звучит «а ЗОВЁТ ли это хоть кто-нибудь».
@@ -16663,7 +16672,7 @@ void testFallsTrapsAndAmbushes() {
                     if (!ok) continue;
                     const u32 before = (u32)areg.pool<mobs::MobTag>().size();
                     for (int i = 0; i < 60; ++i)
-                        sp.update(w2, areg, sim::one({ ecs::Entity{}, p }), day, SEED, 1.f / 60.f);
+                        sp.update(w2, nextTick(areg), sim::one({ ecs::Entity{}, p }), day, SEED, 1.f / 60.f);
                     const u32 after = (u32)areg.pool<mobs::MobTag>().size();
                     if (sp.sprungAmbushCount() > 0) {
                         sprung = (int)(after - before);
@@ -16682,7 +16691,7 @@ void testFallsTrapsAndAmbushes() {
                     (f32)a.center.y,
                     (f32)(a.center.z + b.center.z) * 0.5f };
                 for (int i = 0; i < 300; ++i)
-                    sp.update(w2, areg, sim::one({ ecs::Entity{}, mid }), day, SEED, 1.f / 60.f);
+                    sp.update(w2, nextTick(areg), sim::one({ ecs::Entity{}, mid }), day, SEED, 1.f / 60.f);
                 check(sp.sprungAmbushCount() == was,
                       "и второй раз в том же месте не повторяется");
             }
@@ -19571,22 +19580,22 @@ void testBossStaysAndStaysDead() {
         mobs::Spawner sp;
         world::DayCycle day;
         day.reset(0.5f, 0);
-        for (i32 i = 0; i < 12; ++i) sp.update(mgr, reg, sim::one({ ecs::Entity{}, near }), day, SEED, 0.5f);
+        for (i32 i = 0; i < 12; ++i) sp.update(mgr, nextTick(reg), sim::one({ ecs::Entity{}, near }), day, SEED, 0.5f);
         check(bossesIn(reg).size() == 1, "босс в замке поставлен");
 
         // ---- Уход ----
         const glm::vec3 away = near + glm::vec3(200.f, 0.f, 0.f);
-        for (i32 i = 0; i < 20; ++i) sp.update(mgr, reg, sim::one({ ecs::Entity{}, away }), day, SEED, 0.5f);
+        for (i32 i = 0; i < 20; ++i) sp.update(mgr, nextTick(reg), sim::one({ ecs::Entity{}, away }), day, SEED, 0.5f);
         check(bossesIn(reg).size() == 1, "игрок ушёл на двести блоков — босс на месте");
 
         // ---- Смерть ----
         const auto bosses = bossesIn(reg);
         if (!bosses.empty())
             if (auto* ag = reg.get<ecs::AIAgent>(bosses[0])) ag->state = ecs::AIAgent::Dead;
-        sp.update(mgr, reg, sim::one({ ecs::Entity{}, near }), day, SEED, 0.016f);
+        sp.update(mgr, nextTick(reg), sim::one({ ecs::Entity{}, near }), day, SEED, 0.016f);
         check(sp.bossDefeated(key), "смерть босса замечена");
         for (ecs::Entity e : bossesIn(reg)) reg.destroy(e);
-        for (i32 i = 0; i < 12; ++i) sp.update(mgr, reg, sim::one({ ecs::Entity{}, near }), day, SEED, 0.5f);
+        for (i32 i = 0; i < 12; ++i) sp.update(mgr, nextTick(reg), sim::one({ ecs::Entity{}, near }), day, SEED, 0.5f);
         check(bossesIn(reg).empty(), "убитый босс не появляется снова");
 
         // ---- Сохранение и возвращение в игру ----
@@ -19746,7 +19755,7 @@ void testSpawnsStandOnGround() {
         for (i32 round = 0; round < 2; ++round) {
             day.reset(round == 0 ? 0.02f : 0.40f, 0);
             for (i32 i = 0; i < 240; ++i) {
-                sp.update(mgr, reg, sim::one({ ecs::Entity{}, at }), day, seed, 0.5f);
+                sp.update(mgr, nextTick(reg), sim::one({ ecs::Entity{}, at }), day, seed, 0.5f);
                 if (withNpc) ns.update(mgr, reg, sim::one({ ecs::Entity{}, at }), seed, 0.5f);
             }
         }
@@ -19925,7 +19934,7 @@ void testBossesAndDaylightMonsters() {
                 day.reset(0.5f, 0);        // ровно полдень
 
                 for (i32 i = 0; i < 400; ++i)
-                    sp.update(mgr, reg, sim::one({ ecs::Entity{}, at }), day, SEED, 0.5f);
+                    sp.update(mgr, nextTick(reg), sim::one({ ecs::Entity{}, at }), day, SEED, 0.5f);
 
                 i32 hostile = 0, peaceful = 0;
                 std::map<u16, i32> seen;
@@ -20029,7 +20038,7 @@ void testBossesAndDaylightMonsters() {
             day.reset(0.5f, 0);          // полдень: босса это не касается
 
             for (i32 i = 0; i < 12; ++i)
-                sp.update(mgr, reg, sim::one({ ecs::Entity{}, near }), day, SEED, 0.5f);
+                sp.update(mgr, nextTick(reg), sim::one({ ecs::Entity{}, near }), day, SEED, 0.5f);
 
             // Ищем боссов рядом с залом.
             i32 bosses = 0, inside = 0;
@@ -20092,7 +20101,7 @@ void testBossesAndDaylightMonsters() {
                 day.reset(0.02f, 0);     // ночь: обычным тварям нужен мрак
 
                 for (i32 i = 0; i < 200; ++i)
-                    sp.update(mgr, reg, sim::one({ ecs::Entity{}, at }), day, SEED, 0.5f);
+                    sp.update(mgr, nextTick(reg), sim::one({ ecs::Entity{}, at }), day, SEED, 0.5f);
 
                 // Сколько тварей оказалось ВЫШЕ земли, но внутри
                 // ствола, — то есть на этажах дерева.
@@ -20974,7 +20983,7 @@ void testLairHoldsOneBeast() {
     ecs::Registry reg;
     mobs::Spawner spawner;
     for (int i = 0; i < 300; ++i)
-        spawner.update(world, reg, sim::one({ ecs::Entity{}, playerPos }), day, SEED, 0.6f);
+        spawner.update(world, nextTick(reg), sim::one({ ecs::Entity{}, playerPos }), day, SEED, 0.6f);
 
     int inside = 0, wrongInside = 0, total = 0;
     {
@@ -26875,7 +26884,7 @@ void testHitsHaveWeight() {
     {
         const std::string src =
             readSource("app/src/main/cpp/src/combat/combat_controller.cpp");
-        check(src.find("d.isCritical   = rollCritical(critChance);")
+        check(src.find("d.isCritical   = rollCritical(critChance,")
                   != std::string::npos,
               "крит считается по НАСЧИТАННОМУ шансу, а не по таблице оружия");
         check(src.find("d.criticalMult = critMult;") != std::string::npos,
@@ -31976,26 +31985,26 @@ void testHarvestRules() {
     // Выпадение.
     {
         std::vector<items::ItemStack> out;
-        items::harvestDrops(world::GRAVEL, 1, out);
+        items::harvestDrops(world::GRAVEL, 1, out, 0);
         check(out.size() == 1 && out[0].itemId == items::ITEM_FLINT,
               "щебень даёт кремень");
         bool stick = false, apple = false, flintFromDirt = false;
         for (int i = 0; i < 400; ++i) {
             out.clear();
-            items::harvestDrops(world::LEAVES, 1, out);
+            items::harvestDrops(world::LEAVES, 1, out, (u64)i);
             for (const auto& s : out) {
                 stick |= s.itemId == items::ITEM_STICK;
                 apple |= s.itemId == items::ITEM_APPLE;
             }
             out.clear();
-            items::harvestDrops(world::DIRT, 1, out);
+            items::harvestDrops(world::DIRT, 1, out, (u64)i);
             for (const auto& s : out) flintFromDirt |= s.itemId == items::ITEM_FLINT;
         }
         check(stick, "с кроны отламываются палки");
         check(apple, "и изредка падают яблоки");
         check(flintFromDirt, "и в земле изредка находится кремень");
         out.clear();
-        items::harvestDrops(world::TRUNK, 6, out);
+        items::harvestDrops(world::TRUNK, 6, out, 0);
         u32 wood = 0, sticks = 0;
         for (const auto& s : out) {
             if (s.itemId == items::ITEM_WOOD) wood += s.count;
@@ -32003,6 +32012,70 @@ void testHarvestRules() {
         }
         check(wood == 6 && sticks >= 1, "срубленное дерево — полено за блок ствола и сучья");
     }
+}
+
+// ------------------------------------------------------------
+// Случайность симуляции — по ключам (этап 3, шаг 3.2)
+// ------------------------------------------------------------
+//
+// В бою, добыче, ИИ тварей и жителей, спавнере и огне стояли общие
+// изменяемые генераторы: решение зависело от того, кто и в каком
+// порядке тянул число, — второй участник, другая частота кадров,
+// перезапуск. Теперь решает ключ (sim/keyed_random.h).
+void testSimulationRandomIsKeyed() {
+    group("симуляция: случайность по ключам, общих генераторов нет");
+
+    // ---- 1. Общего генератора в симуляции не осталось ----
+    //
+    // Статический генератор — общий на всех, кто его тянет. Новое
+    // зерно мира из энтропии (world_spec.cpp) — не симуляция.
+    std::string sim;
+    for (const char* dir : { "combat", "mobs", "npc", "items", "world", "player",
+                             "progression", "factions", "quests", "trade", "crafting" })
+        collectSources(std::string("app/src/main/cpp/src/") + dir, { "world_spec.cpp" }, sim);
+    check(!sim.empty(), "исходники симуляции прочитаны");
+    for (const char* bad : { "static std::mt19937", "std::random_device", "std::rand(",
+                             "std::default_random_engine" }) {
+        char m[160];
+        std::snprintf(m, sizeof(m), "в симуляции нет «%s»", bad);
+        check(sim.find(bad) == std::string::npos, m);
+    }
+
+    // ---- 2. Тот же ключ — та же добыча, другой — другая ----
+    world::blocks();
+    items::items();
+    bool same = true, differs = false;
+    for (u64 k = 0; k < 64; ++k) {
+        std::vector<items::ItemStack> a, b, c;
+        items::loot().get(mobs::MOB_GOBLIN).roll(a, 1.f, k);
+        items::loot().get(mobs::MOB_GOBLIN).roll(b, 1.f, k);
+        items::loot().get(mobs::MOB_GOBLIN).roll(c, 1.f, k + 1000);
+        if (a.size() != b.size()) same = false;
+        for (usize i = 0; i < a.size() && i < b.size(); ++i)
+            if (a[i].itemId != b[i].itemId || a[i].count != b[i].count || a[i].wear != b[i].wear)
+                same = false;
+        if (a.size() != c.size()) differs = true;
+        for (usize i = 0; i < a.size() && i < c.size(); ++i)
+            if (a[i].itemId != c[i].itemId || a[i].count != c[i].count) differs = true;
+    }
+    check(same, "добыча с тела: тот же ключ — те же предметы, число и износ");
+    check(differs, "и разные ключи дают разную добычу");
+
+    bool harvestSame = true;
+    for (u64 k = 0; k < 64; ++k) {
+        std::vector<items::ItemStack> a, b;
+        items::harvestDrops(world::LEAVES, 1, a, k);
+        items::harvestDrops(world::LEAVES, 1, b, k);
+        harvestSame = harvestSame && a.size() == b.size();
+    }
+    check(harvestSame, "выпадение из блока: тот же ключ — то же");
+
+    // ---- 3. Такт ставит цикл симуляции ----
+    const std::string mn = readSource("app/src/main/cpp/src/main.cpp");
+    const usize t = mn.find("void simTick(u64 tick, f32 dt, bool uiBlockingInput) {");
+    check(t != std::string::npos &&
+              mn.find("registry.sim() = { worldSeed, tick };", t) < mn.find("dayCycle.tick(dt);", t),
+          "зерно и такт попадают в реестр в начале такта, до всех систем");
 }
 
 // ------------------------------------------------------------
@@ -32045,7 +32118,7 @@ void testResourcesReachable() {
                 if (!canHarvest(b)) continue;
                 for (int k = 0; k < 64; ++k) {
                     std::vector<items::ItemStack> out;
-                    items::harvestDrops(b, 3, out);
+                    items::harvestDrops(b, 3, out, (u64)k);
                     for (const auto& s : out)
                         if (!have[s.itemId]) { have[s.itemId] = true; grew = true; }
                 }
@@ -32362,7 +32435,7 @@ void testDurabilityAndRepair() {
         bool worn = false;
         for (int i = 0; i < 400 && !worn; ++i) {
             std::vector<items::ItemStack> out;
-            items::loot().get(mobs::MOB_GOBLIN).roll(out, 20.f);
+            items::loot().get(mobs::MOB_GOBLIN).roll(out, 20.f, (u64)i);
             for (const auto& st : out)
                 if (st.itemId == items::ITEM_IRON_DAGGER)
                     worn = st.wear > 0 && !st.broken();
@@ -33499,10 +33572,10 @@ void testParticipants() {
             world::DayCycle day;
             const ecs::Entity lone = mobs::spawnMob(world, reg, mobs::MOB_WOLF,
                                                     { posB.x - 4.f, (f32)F, posB.z + 4.f });
-            for (int i = 0; i < 5; ++i) sp.update(world, reg, who, day, SEED, 0.5f);
+            for (int i = 0; i < 5; ++i) sp.update(world, nextTick(reg), who, day, SEED, 0.5f);
             check(lone.valid() && reg.alive(lone), "рядом со вторым участником тварь живёт");
             const sim::ParticipantView onlyA[] = { { ea, posA } };
-            for (int i = 0; i < 5; ++i) sp.update(world, reg, onlyA, day, SEED, 0.5f);
+            for (int i = 0; i < 5; ++i) sp.update(world, nextTick(reg), onlyA, day, SEED, 0.5f);
             // Первому до неё под сотню блоков — дальше круга ухода.
             check(!reg.alive(lone), "а вдали от всех уходит");
         }
@@ -33943,6 +34016,7 @@ int main() {
     testCourierWalksTheRoad();
     testLairHoldsOneBeast();
     testSystemBarsHidden();
+    testSimulationRandomIsKeyed();
     testBlightForestAndCastles();
     testSwampsAndWitches();
     testSpawnSearchFindsGoodGround();

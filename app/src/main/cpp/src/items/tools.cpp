@@ -5,22 +5,13 @@
 #include "tools.h"
 #include "item_def.h"
 #include "../world/block_types.h"
+#include "../sim/keyed_random.h"
 #include <algorithm>
-#include <random>
 #include <vector>
 
 namespace items {
 
 namespace {
-
-std::mt19937& rng() {
-    static std::mt19937 g(0x70015u);
-    return g;
-}
-
-bool chance(f32 p) {
-    return std::uniform_real_distribution<f32>(0.f, 1.f)(rng()) < p;
-}
 
 void add(std::vector<ItemStack>& out, u16 itemId, u32 count) {
     if (itemId == ITEM_NONE || count == 0) return;
@@ -113,8 +104,10 @@ HarvestPlan planHarvest(const Inventory& inv, const combat::EquippedWeapon* hand
     return plan;
 }
 
-void harvestDrops(u16 blockId, u32 felled, std::vector<ItemStack>& out) {
+void harvestDrops(u16 blockId, u32 felled, std::vector<ItemStack>& out, u64 key) {
     const u32 n = std::max(1u, felled);
+    // У каждого случайного выпадения свой бросок того же ключа.
+    auto chance = [key](u32 which, f32 p) { return sim::chanceOf(sim::subKey(key, which), p); };
     switch (blockId) {
         // Щебень — битый камень: из него выбирают острые сколы. Это
         // первое лезвие игры, и достаётся оно голыми руками.
@@ -129,15 +122,15 @@ void harvestDrops(u16 blockId, u32 felled, std::vector<ItemStack>& out) {
         case world::GRASS:
         case world::DRY_GRASS:
             add(out, items().blockToItem(blockId), 1);
-            if (chance(0.08f)) add(out, ITEM_FLINT, 1);
+            if (chance(0, 0.08f)) add(out, ITEM_FLINT, 1);
             return;
 
         // С кроны — листва, ветки и изредка яблоко. Ветки — рукояти
         // всех инструментов, и отламываются они голыми руками.
         case world::LEAVES:
             add(out, ITEM_LEAVES, 1);
-            if (chance(0.5f))  add(out, ITEM_STICK, 1);
-            if (chance(0.05f)) add(out, ITEM_APPLE, 1);
+            if (chance(0, 0.5f))  add(out, ITEM_STICK, 1);
+            if (chance(1, 0.05f)) add(out, ITEM_APPLE, 1);
             return;
 
         // Срубленное дерево валится целиком: древесина по блоку
@@ -147,7 +140,7 @@ void harvestDrops(u16 blockId, u32 felled, std::vector<ItemStack>& out) {
             add(out, ITEM_WOOD, n);
             add(out, ITEM_LEAVES, 1 + n / 2);
             add(out, ITEM_STICK, 1 + n / 3);
-            if (chance(0.3f)) add(out, ITEM_APPLE, 1);
+            if (chance(0, 0.3f)) add(out, ITEM_APPLE, 1);
             return;
 
         default:
