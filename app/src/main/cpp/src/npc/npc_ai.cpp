@@ -14,8 +14,10 @@
 #include "../combat/weapon.h"
 #include "../audio/audio_events.h"
 #include "../core/log.h"
+#include "../sim/keyed_random.h"
+#include "../content/random_streams.h"
+#include "../settlement/settlement.h"
 #include <cmath>
-#include <random>
 #include <algorithm>
 #include <vector>
 
@@ -25,16 +27,12 @@ using namespace ecs;
 
 namespace {
 
-std::mt19937& rng() {
-    static std::mt19937 g(0x11AA22BB);
-    return g;
-}
-
-f32 frand(f32 lo, f32 hi) {
-    return std::uniform_real_distribution<f32>(lo, hi)(rng());
-}
-
 constexpr f32 IDLE_MIN = 2.0f;
+/// Сколько работник проводит на месте и через сколько бросает дорогу,
+/// если так и не дошёл (застрял, путь закрыт).
+constexpr f32 WORK_SECONDS  = 12.f;
+constexpr f32 WORK_GIVE_UP  = 180.f;
+constexpr f32 WORK_ARRIVE   = 1.6f;
 constexpr f32 IDLE_MAX = 5.0f;
 constexpr f32 WANDER_RADIUS = 6.f;
 physics::CreatureBody bodyOf(const NpcDef& def) {
@@ -259,7 +257,10 @@ void npcAttack(ecs::Registry& reg, ecs::Entity npc, ecs::Entity target,
 
     combat::DamageInstance d{};
     d.amount = sw.damage;
-    if (sw.critChance > 0.f && combat::rollCritical(sw.critChance)) {
+    if (sw.critChance > 0.f &&
+        combat::rollCritical(sw.critChance,
+                             sim::entityKey(reg, content::RAND_CRIT, npc,
+                                            reg.stableId(target)))) {
         d.amount *= sw.critMult;
         d.isCritical = true;
     }
@@ -315,6 +316,9 @@ void updateNpcs(world::ChunkManager& world,
     // очередь до них доходит: бой заказывает путь каждые полсекунды,
     // прогулка — раз в две.
     g_npcPathBudget = 2;
+    // Поселения — служба реестра (её кладёт спавнер жителей): приказы
+    // на работу и склад, куда сдают сделанное.
+    settlement::Settlements* settlements = reg.service<settlement::Settlements>();
 
     auto& pool = reg.pool<NpcAI>();
     const usize n = pool.size();
@@ -344,6 +348,7 @@ void updateNpcs(world::ChunkManager& world,
 
         if (ai->jumpCooldown > 0.f)   ai->jumpCooldown -= dt;
         if (ai->alertTimer > 0.f)     ai->alertTimer -= dt;
+        if (ai->workCheck > 0.f)      ai->workCheck -= dt;
 
         // ---- Замах: ровно один тик за кадр ----
         //
@@ -441,6 +446,24 @@ void updateNpcs(world::ChunkManager& world,
             vel->linear.x *= std::exp(-6.f * dt);
             vel->linear.z *= std::exp(-6.f * dt);
 
+            // Работник днём уходит на своё место: приказ даёт поселение
+            // (рабочие часы, жив, ещё не работал в эти сутки).
+            if (settlements && tag->home && ai->workCheck <= 0.f) {
+                ai->workCheck = 2.f;
+                // Вернулся в мир с грузом в руках (ушёл из виду по
+                // дороге) — он дома: груз на склад.
+                settlements->deliver(tag->home, tag->persistKey);
+                glm::vec3 spot;
+                if (settlements->workOrder(tag->home, tag->persistKey, spot)) {
+                    ai->state = NpcAI::Work;
+                    ai->workPhase = NpcAI::ToSite;
+                    ai->workSpot = spot;
+                    ai->stateTime = 0.f;
+                    ai->repathCooldown = 0.f;
+                    break;
+                }
+            }
+
             // Далеко от дома — возвращаемся. Защитник после погони
             // иначе так и остался бы стоять там, где кончился бой.
             {
@@ -455,11 +478,14 @@ void updateNpcs(world::ChunkManager& world,
                 }
             }
 
-            if (ai->stateTime > frand(IDLE_MIN, IDLE_MAX)) {
+            // Порог, угол и радиус — три броска одного ключа: житель,
+            // такт. Порог тянется каждый такт, как и прежде.
+            const u64 key = sim::entityKey(reg, content::RAND_NPC_IDLE, e);
+            if (ai->stateTime > sim::rangeOf(sim::subKey(key, 0), IDLE_MIN, IDLE_MAX)) {
                 ai->state = NpcAI::Wander;
                 ai->stateTime = 0.f;
-                f32 a = frand(0.f, 6.28318f);
-                f32 r = frand(2.f, WANDER_RADIUS);
+                f32 a = sim::rangeOf(sim::subKey(key, 1), 0.f, 6.28318f);
+                f32 r = sim::rangeOf(sim::subKey(key, 2), 2.f, WANDER_RADIUS);
                 ai->wanderTarget = ai->homePos +
                     glm::vec3(std::cos(a) * r, 0, std::sin(a) * r);
             }
@@ -591,6 +617,53 @@ void updateNpcs(world::ChunkManager& world,
                 break;
             }
             const glm::vec3 dir = steerTo(world, *ai, pos, ai->travelTarget, 2.5f);
+            vel->linear.x = dir.x * def.moveSpeed;
+            vel->linear.z = dir.z * def.moveSpeed;
+            break;
+        }
+
+        case NpcAI::Work: {
+            // Задача → цель → путь → действие → возврат. Не дошёл за
+            // отведённое — бросает: сутки за него посчитает полночь.
+            if (!settlements || ai->stateTime > WORK_GIVE_UP) {
+                ai->state = NpcAI::Idle;
+                ai->stateTime = 0.f;
+                ai->path.clear();
+                ai->pathIndex = 0;
+                break;
+            }
+            const glm::vec3 goal = ai->workPhase == NpcAI::Homeward ? ai->homePos : ai->workSpot;
+            glm::vec3 d = goal - pos;
+            d.y = 0.f;
+            const f32 len = glm::length(d);
+            if (ai->workPhase == NpcAI::AtWork) {
+                vel->linear.x *= std::exp(-6.f * dt);
+                vel->linear.z *= std::exp(-6.f * dt);
+                ai->workTimer -= dt;
+                if (ai->workTimer <= 0.f) {
+                    // Сделанное — в руки: домой он несёт настоящие
+                    // предметы, и по дороге их можно отнять.
+                    settlements->pickUp(tag->home, tag->persistKey);
+                    ai->workPhase = NpcAI::Homeward;
+                    ai->repathCooldown = 0.f;
+                }
+                break;
+            }
+            if (len < WORK_ARRIVE) {
+                ai->path.clear();
+                ai->pathIndex = 0;
+                if (ai->workPhase == NpcAI::ToSite) {
+                    ai->workPhase = NpcAI::AtWork;
+                    ai->workTimer = WORK_SECONDS;
+                } else {
+                    // Дома: груз — на склад.
+                    settlements->deliver(tag->home, tag->persistKey);
+                    ai->state = NpcAI::Idle;
+                    ai->stateTime = 0.f;
+                }
+                break;
+            }
+            const glm::vec3 dir = steerTo(world, *ai, pos, goal, 2.0f);
             vel->linear.x = dir.x * def.moveSpeed;
             vel->linear.z = dir.z * def.moveSpeed;
             break;

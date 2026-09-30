@@ -33,8 +33,9 @@ struct LootTable {
 
     /// Бросить лут. Возвращает список стеков.
     /// chanceModifier позволяет бонусы от редкости/удачи игрока.
-    void roll(std::vector<ItemStack>& out,
-              f32 chanceModifier = 1.0f) const;
+    /// key — ключ решения (sim/keyed_random.h): тот же ключ — та же
+    /// добыча до штуки и до износа.
+    void roll(std::vector<ItemStack>& out, f32 chanceModifier, u64 key) const;
 };
 
 /// Реестр лут-таблиц. Привязан к mob id (u16). Таблицы — из файла

@@ -13,8 +13,9 @@
 #include "../world/block_types.h"
 #include "../audio/audio_events.h"
 #include "../core/log.h"
+#include "../sim/keyed_random.h"
+#include "../content/random_streams.h"
 #include <cmath>
-#include <random>
 #include <algorithm>
 #include <utility>
 #include <vector>
@@ -30,16 +31,6 @@ constexpr f32 IDLE_TIME_MAX   = 4.0f;
 constexpr f32 WANDER_RADIUS   = 8.f;
 constexpr f32 REPATH_INTERVAL = 1.2f;
 constexpr f32 FLEE_HEALTH_PCT = 0.30f;
-
-std::mt19937& rng() {
-    static std::mt19937 g(0xDEADBEEF);
-    return g;
-}
-
-f32 frand(f32 lo, f32 hi) {
-    std::uniform_real_distribution<f32> d(lo, hi);
-    return d(rng());
-}
 
 /// Тело твари для движения. Составляется из её определения, чтобы
 /// ширина и высота брались там же, где их назначили.
@@ -192,7 +183,10 @@ void mobAttackPlayer(ecs::Registry& reg, ecs::Entity attacker,
     if (!h || h->current <= 0.f) return;
 
     const auto& d = progression::derivedOf(reg, target);
-    if (d.dodgeChance > 0.f && combat::rollCritical(d.dodgeChance)) {
+    if (d.dodgeChance > 0.f &&
+        combat::rollCritical(d.dodgeChance,
+                             sim::entityKey(reg, content::RAND_DODGE, target,
+                                            reg.stableId(attacker)))) {
         return;
     }
 
@@ -271,7 +265,10 @@ void updateMobs(world::ChunkManager& world,
                 ai->lootDropped = true;
 
                 std::vector<items::ItemStack> drops;
-                items::loot().get(tag->id).roll(drops, 1.0f);
+                // Ключ — убитый и такт смерти: добыча одна и та же, кто
+                // бы ни считал.
+                items::loot().get(tag->id).roll(drops, 1.0f,
+                                                sim::entityKey(reg, content::RAND_LOOT, e));
 
                 if (!drops.empty()) {
                     glm::vec3 dropPos = tf->position + glm::vec3(0.f, 0.6f, 0.f);
@@ -414,11 +411,15 @@ void updateMobs(world::ChunkManager& world,
                 vel->linear.x *= std::exp(-6.f * dt);
                 vel->linear.z *= std::exp(-6.f * dt);
 
-                if (ai->stateTime > frand(IDLE_TIME_MIN, IDLE_TIME_MAX)) {
+                // Порог, угол и радиус — три броска одного ключа:
+                // тварь, такт.
+                const u64 key = sim::entityKey(reg, content::RAND_MOB_IDLE, e);
+                if (ai->stateTime > sim::rangeOf(sim::subKey(key, 0),
+                                                 IDLE_TIME_MIN, IDLE_TIME_MAX)) {
                     agent->state = AIAgent::Patrol;
                     ai->stateTime = 0.f;
-                    f32 a = frand(0.f, 6.28318f);
-                    f32 r = frand(3.f, WANDER_RADIUS);
+                    f32 a = sim::rangeOf(sim::subKey(key, 1), 0.f, 6.28318f);
+                    f32 r = sim::rangeOf(sim::subKey(key, 2), 3.f, WANDER_RADIUS);
                     ai->wanderTarget = ai->homePos +
                         glm::vec3(std::cos(a) * r, 0, std::sin(a) * r);
                     ai->repathCooldown = 0.f;

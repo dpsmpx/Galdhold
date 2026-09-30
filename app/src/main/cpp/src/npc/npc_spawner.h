@@ -7,6 +7,7 @@
 #include "../ecs/registry.h"
 #include "../world/chunk_manager.h"
 #include "../sim/participants.h"
+#include "../settlement/settlement.h"
 #include <vector>
 
 namespace npc {
@@ -25,7 +26,8 @@ struct NpcSpec {
     glm::vec3 pos;
 };
 
-/// Кто живёт в деревне супер-чанка (sx, sz) и где стоит.
+/// Кто живёт в деревне супер-чанка (sx, sz) и где стоит — жители базы
+/// поселения (settlement::baseline), все, живые и нет.
 ///
 /// Вынесено наружу, потому что состав деревни — это факт о мире, а
 /// не внутреннее дело спавнера: «в сторожевой стражи вдвое» иначе
@@ -79,19 +81,22 @@ public:
 
     u32 activeNpcCount() const { return activeCount_; }
 
-    /// ---- Убитые ----
+    /// ---- Поселения ----
     ///
-    /// Убитый житель удалялся через три секунды, а деревня считалась
-    /// заселённой, пока жив хотя бы один её NPC. Отойдя на 260 метров
-    /// и вернувшись, игрок заставал деревню в полном составе — вместе
-    /// с теми, кого убил. Сохранение для этого не требовалось.
-    bool isDead(u64 key) const;
-    void markDead(u64 key);
+    /// Жители вселяются из записей поселения (settlement::Settlements),
+    /// а не из своих правил: состав деревни, кто жив и что на складе —
+    /// там, спавнер только материализует записи рядом с участниками.
+    settlement::Settlements&       settlements()       { return settlements_; }
+    const settlement::Settlements& settlements() const { return settlements_; }
 
-    const std::vector<u64>& deadKeys() const { return deadKeys_; }
-    /// Восстановление из сохранения. Список приводится к порядку:
-    /// поиск по нему двоичный.
-    void setDeadKeys(std::vector<u64> keys);
+    /// Умер ли житель поселения home. Убитый житель удалялся через три
+    /// секунды, а деревня считалась заселённой, пока жив хотя бы один
+    /// её NPC: отойдя и вернувшись, игрок заставал её в полном составе.
+    /// Смерть теперь — запись поселения, и она переживает и уход, и
+    /// сохранение; умереть житель может и сам — от голода.
+    bool isDead(settlement::SettlementId home, u64 key) const {
+        return settlements_.isDead(home, key);
+    }
 
 private:
     static constexpr i32 SUPER_CHUNKS = 8;
@@ -115,8 +120,7 @@ private:
     f32 despawnTimer_ = 0.f;
     u32 activeCount_ = 0;
 
-    /// Ключи убитых, в возрастающем порядке.
-    std::vector<u64> deadKeys_;
+    settlement::Settlements settlements_;
 };
 
 } // namespace npc

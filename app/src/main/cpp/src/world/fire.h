@@ -94,12 +94,20 @@ private:
     FireSpot* find(const glm::ivec3& cell);
     void burnBodies(ChunkManager& world, ecs::Registry& reg, f32 dt);
     void emitFlame(const glm::vec3& at, const glm::vec3& up, f32 size);
+    /// Разброс для вида — языки пламени и дым. Симуляция его не
+    /// касается: что и сколько горит, решает key().
     f32  frand();
+    /// Ключ решения огня в клетке (sim/keyed_random.h): клетка, такт
+    /// последнего update, номер броска. Горение меняет мир, и общий
+    /// генератор давал бы другой пожар при другом порядке поджогов.
+    u64  key(const glm::ivec3& cell, u64 what) const;
 
     std::vector<FireSpot> spots_;
     std::vector<FireGlow> glows_;
     std::vector<FireGlow> pending_;
     u32 rng_ = 0x9E3779B9u;
+    /// Зерно и такт — из реестра, при каждом update.
+    u64 seed_ = 0, tick_ = 0;
 };
 
 /// Общий огонь мира.

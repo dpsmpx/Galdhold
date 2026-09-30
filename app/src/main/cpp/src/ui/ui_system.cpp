@@ -5598,7 +5598,10 @@ void UiSystem::drawTradeScreen(player::Player& player) {
         }
 
         for (const auto& e : tinv->entries) {
-            if (!e.isBuyable || e.stock == 0) continue;
+            // Сколько есть — склад деревни сверх её запаса (trade.h).
+            const u32 stock = e.isBuyable
+                ? trade::available(*reg, (ecs::Entity)tradeCtx.traderEntity, e.itemId) : 0;
+            if (stock == 0) continue;
 
             Rect rr{};
             const bool visible = place(shown, rr);
@@ -5606,7 +5609,6 @@ void UiSystem::drawTradeScreen(player::Player& player) {
             if (!visible) continue;
 
             const u16 itemId = e.itemId;
-            const u16 stock  = e.stock;
             const auto q = trade::quoteBuy(*reg, player.entity(),
                                            (ecs::Entity)tradeCtx.traderEntity,
                                            itemId, 1);

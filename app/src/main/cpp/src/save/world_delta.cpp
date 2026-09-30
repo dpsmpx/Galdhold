@@ -3,12 +3,14 @@
  * @brief Сохранения: бинарный формат, сжатие, дельты мира, слоты.
  */
 #include "world_delta.h"
+#include <algorithm>
 #include <shared_mutex>
 #include <atomic>
 #include <memory>
 #include <mutex>
 #include <utility>
 #include <unordered_map>
+#include <vector>
 #include "../core/log.h"
 #include "../world/block.h"
 
@@ -119,19 +121,42 @@ void WorldDeltaStore::attach(world::VoxelWorld& world) {
     });
 }
 
+std::vector<world::ChunkCoord> WorldDeltaStore::chunks() const {
+    std::vector<world::ChunkCoord> out;
+    {
+        std::lock_guard lk(mtx_);
+        out.reserve(deltas_.size());
+        for (const auto& [coord, delta] : deltas_) out.push_back(coord);
+    }
+    std::sort(out.begin(), out.end(), [](const ChunkCoord& a, const ChunkCoord& b) {
+        return a.x != b.x ? a.x < b.x : a.z < b.z;
+    });
+    return out;
+}
+
 void WorldDeltaStore::write(ByteWriter& w) const {
+    write(w, chunks());
+}
+
+void WorldDeltaStore::write(ByteWriter& w, const std::vector<world::ChunkCoord>& coords) const {
     std::lock_guard lk(mtx_);
-
-    w.varU32((u32)deltas_.size());
-
     // Пустых чанков в хранилище не бывает: правка, вернувшая клетку к
     // исходному, удаляет себя, а с последней правкой уходит и чанк.
-    for (const auto& [coord, delta] : deltas_) {
-        w.writeI32(coord.x);
-        w.writeI32(coord.z);
-        w.varU32((u32)delta.mods.size());
+    u32 present = 0;
+    for (const ChunkCoord& c : coords) present += deltas_.count(c) ? 1u : 0u;
+    w.varU32(present);
 
-        for (const auto& m : delta.mods) {
+    std::vector<BlockMod> mods;
+    for (const ChunkCoord& c : coords) {
+        auto it = deltas_.find(c);
+        if (it == deltas_.end()) continue;
+        w.writeI32(c.x);
+        w.writeI32(c.z);
+        mods = it->second.mods;
+        std::sort(mods.begin(), mods.end(),
+                  [](const BlockMod& a, const BlockMod& b) { return a.index < b.index; });
+        w.varU32((u32)mods.size());
+        for (const auto& m : mods) {
             w.varU32(m.index);
             w.writeU16(m.block);
         }
@@ -139,6 +164,11 @@ void WorldDeltaStore::write(ByteWriter& w) const {
 }
 
 bool WorldDeltaStore::read(ByteReader& r) {
+    clearAll();
+    return readMore(r);
+}
+
+bool WorldDeltaStore::readMore(ByteReader& r) {
     std::unordered_map<world::ChunkCoord, ChunkDelta, world::ChunkCoordHash> parsed;
 
     u32 chunkCount = 0;
@@ -172,7 +202,7 @@ bool WorldDeltaStore::read(ByteReader& r) {
         if (!d.mods.empty()) parsed[d.coord] = std::move(d);
     }
     std::lock_guard lk(mtx_);
-    deltas_.swap(parsed);
+    for (auto& [coord, d] : parsed) deltas_[coord] = std::move(d);
     return true;
 }
 

@@ -73,7 +73,12 @@ struct DamageResistance {
 /// Клипуется в [0, ∞) — не даём отрицательного урона.
 f32 computeFinalDamage(const DamageInstance& dmg, const DamageResistance& res);
 
-/// Единоразовый расчёт крита.
-bool rollCritical(f32 critChance);
+/// Сбылось ли с вероятностью critChance — крит, уклонение.
+///
+/// Решает ключ (sim/keyed_random.h), а не общий генератор: одно и то
+/// же решение в один и тот же такт одинаково при любом порядке
+/// обхода и у любого, кто его считает. Ключ собирает вызывающий:
+/// sim::entityKey(reg, content::RAND_CRIT, атакующий, цель).
+bool rollCritical(f32 critChance, u64 key);
 
 } // namespace combat

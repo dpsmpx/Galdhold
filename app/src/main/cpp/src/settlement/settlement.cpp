@@ -1,0 +1,943 @@
+/**
+ * @file settlement.cpp
+ * @brief Поселение: состояние деревни как данные — жители, склад, время.
+ */
+#include "settlement.h"
+#include "../content/random_streams.h"
+#include "../core/log.h"
+#include "../items/item_def.h"
+#include "../npc/npc_def.h"
+#include "../npc/npc_spawner.h"
+#include "../save/save_format.h"
+#include "../sim/keyed_random.h"
+#include "../world/day_cycle.h"
+#include "../world/terrain.h"
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <vector>
+
+namespace settlement {
+
+u32 Settlement::alive() const {
+    u32 n = 0;
+    for (const Resident& r : residents) n += r.alive ? 1u : 0u;
+    return n;
+}
+
+u32 Settlement::count(Profession p) const {
+    u32 n = 0;
+    for (const Resident& r : residents) n += (r.alive && r.job == p) ? 1u : 0u;
+    return n;
+}
+
+u32 Settlement::stockOf(u16 itemId) const {
+    for (const Stock& s : stock) if (s.itemId == itemId) return s.count;
+    return 0;
+}
+
+const Resident* Settlement::resident(u64 key) const {
+    for (const Resident& r : residents) if (r.key == key) return &r;
+    return nullptr;
+}
+
+u32 Settlement::reserveOf(u16 itemId) const {
+    u32 n = 0;
+    for (const Resident& r : residents) {
+        if (!r.alive) continue;
+        for (const Stock& s : professions().get(r.job).reserve)
+            if (s.itemId == itemId) n += s.count;
+    }
+    return n;
+}
+
+u32 Settlement::capacityOf(u16 itemId) const {
+    for (const Stock& s : capacity) if (s.itemId == itemId) return s.count;
+    return STORE_MIN;
+}
+
+Site* Settlement::siteOf(SiteKind k) {
+    for (Site& s : sites) if (s.kind == k) return &s;
+    return nullptr;
+}
+
+const Site* Settlement::siteOf(SiteKind k) const {
+    for (const Site& s : sites) if (s.kind == k) return &s;
+    return nullptr;
+}
+
+namespace {
+
+/// Профессия жителя по его виду; селянину — по укладу деревни.
+///
+/// Доли селян — это уклад: хлебная кормит хлебом, лесная живёт лесом и
+/// охотой, каменная — рудником. Номер жителя входит в ключ, поэтому
+/// деревня одна и та же при каждом вопросе.
+Profession professionOf(u16 npcType, world::VillageStyle style, u64 worldSeed,
+                        SettlementId id, u32 index)
+{
+    switch (npcType) {
+        case npc::NPC_QUEST_GIVER: return Profession::Elder;
+        case npc::NPC_TRADER:      return Profession::Trader;
+        case npc::NPC_BLACKSMITH:  return Profession::Smith;
+        case npc::NPC_HEALER:      return Profession::Healer;
+        case npc::NPC_GUARD:       return Profession::Guard;
+        default: break;
+    }
+    // Доли в процентах: земледелец, лесоруб, рудокоп, охотник.
+    static constexpr u8 SHARES[(u32)world::VillageStyle::Count][4] = {
+        { 60, 15, 10, 15 },   // хлебная
+        { 20, 20, 50, 10 },   // каменная
+        { 35, 20, 15, 30 },   // сторожевая
+        { 20, 45,  0, 35 },   // лесная
+    };
+    const u8* sh = SHARES[(u32)style < (u32)world::VillageStyle::Count ? (u32)style : 0u];
+    const u32 roll = sim::belowOf(
+        sim::randomKey(worldSeed, content::RAND_SETTLER_JOB, id, 0, index), 100);
+    static constexpr Profession JOBS[4] = {
+        Profession::Farmer, Profession::Woodcutter, Profession::Miner, Profession::Hunter };
+    u32 acc = 0;
+    for (u32 i = 0; i < 4; ++i) {
+        acc += sh[i];
+        if (roll < acc) return JOBS[i];
+    }
+    return Profession::Farmer;
+}
+
+void addStock(std::vector<Stock>& stock, u16 itemId, u32 count) {
+    if (itemId == 0 || count == 0) return;
+    auto it = std::lower_bound(stock.begin(), stock.end(), itemId,
+                               [](const Stock& s, u16 id) { return s.itemId < id; });
+    if (it != stock.end() && it->itemId == itemId) it->count += count;
+    else stock.insert(it, Stock{ itemId, count });
+}
+
+/// Места добычи по укладу: поле, лес, рудник, угодья. Запас и прибавка
+/// за сутки — в единицах, одна единица — одна принесённая штука.
+///
+/// Поле отрастает за сутки целиком: оно ограничивает, сколько
+/// земледельцев в деле, а не сколько они соберут за всё время. Рудник
+/// не восстанавливается вовсе.
+std::vector<Site> sitesOf(const world::TerrainGenerator& terrain, const world::VillageSite& v,
+                          u64 worldSeed, SettlementId id)
+{
+    const world::VillageStyle style = v.style;
+    const u32 h = v.seed;
+    const bool farm  = style == world::VillageStyle::Farmstead;
+    const bool stone = style == world::VillageStyle::Stonemason;
+    const bool wood  = style == world::VillageStyle::Woodland;
+    Site field { SiteKind::Field,  0, farm ? 120u : 80u, 0 };
+    field.regrow = field.max;
+    Site forest{ SiteKind::Forest, 0, (300u + h % 300u) * (wood ? 2u : 1u), wood ? 12u : 6u };
+    Site mine  { SiteKind::Mine,   0, (200u + (h >> 9) % 400u) * (stone ? 2u : 1u), 0 };
+    Site hunt  { SiteKind::Hunt,   0, 40u + (h >> 18) % 40u + (wood ? 40u : 0u), wood ? 6u : 3u };
+    std::vector<Site> out = { field, forest, mine, hunt };
+    // Куда ходят работать: у каждого места своя сторона, по ключу
+    // деревни; поле — за околицей, угодья — дальше всего.
+    static constexpr f32 DIST[(u32)SiteKind::Count] = { 0.f, 18.f, 30.f, 26.f, 40.f };
+    for (Site& s : out) {
+        s.amount = s.max;
+        const f32 a = sim::rangeOf(
+            sim::randomKey(worldSeed, content::RAND_SITE_SPOT, id, 0, (u64)s.kind), 0.f, 6.28318f);
+        const i32 px = v.center.x + (i32)std::lround(std::cos(a) * DIST[(u32)s.kind]);
+        const i32 pz = v.center.z + (i32)std::lround(std::sin(a) * DIST[(u32)s.kind]);
+        s.at = { (f32)px + 0.5f, (f32)terrain.surfaceHeight(px, pz) + 0.5f, (f32)pz + 0.5f };
+    }
+    return out;
+}
+
+/// Сколько человек кормит за сутки работник этой профессии.
+u32 feeds(Profession p) {
+    u32 n = 0;
+    for (const Stock& o : professions().get(p).outputs)
+        if (items::items().isFood(o.itemId)) n += o.count;
+    return n;
+}
+
+} // namespace
+
+void Settlement::put(u16 itemId, u32 count) {
+    addStock(stock, itemId, count);
+}
+
+u32 Settlement::take(u16 itemId, u32 count) {
+    for (auto it = stock.begin(); it != stock.end(); ++it) {
+        if (it->itemId != itemId) continue;
+        const u32 n = std::min(it->count, count);
+        it->count -= n;
+        if (it->count == 0) stock.erase(it);
+        return n;
+    }
+    return 0;
+}
+
+bool baseline(const world::TerrainGenerator& terrain, i32 sx, i32 sz, u64 worldSeed,
+              Settlement& out)
+{
+    const world::VillageSite site = world::villageAt(sx, sz, worldSeed, &terrain);
+    if (!site.exists) return false;
+
+    out = Settlement{};
+    out.id = settlementId(sx, sz);
+    out.sx = sx;
+    out.sz = sz;
+    out.site = site;
+
+    const u32 h  = site.seed;
+    const i32 cx = site.center.x;
+    const i32 cz = site.center.z;
+    const world::VillageStyle style = site.style;
+
+    // Состав и места жителей — правила, по которым деревню заселял
+    // спавнер (npc::generateVillageNpcs): теперь они живут здесь, а
+    // спавнер берёт их отсюда.
+    auto add = [&](u16 type, f32 ox, f32 oz) {
+        const i32 px = cx + (i32)ox;
+        const i32 pz = cz + (i32)oz;
+        const i32 py = terrain.surfaceHeight(px, pz);
+        Resident r;
+        const u32 index = (u32)out.residents.size();
+        r.key     = npc::npcPersistentKey(sx, sz, index);
+        r.npcType = type;
+        r.job     = professionOf(type, style, worldSeed, out.id, index);
+        r.home    = { (f32)px + 0.5f, (f32)py + 0.5f, (f32)pz + 0.5f };
+        out.residents.push_back(r);
+    };
+
+    // Старейшина у колодца — есть везде: без него некому выдавать
+    // задания, а сюжет идёт через него.
+    add(npc::NPC_QUEST_GIVER, 2.f, 2.f);
+
+    // Торговцы. В ремесленной их больше: там есть чем торговать.
+    add(npc::NPC_TRADER, -3.f, 2.f);
+    if (style == world::VillageStyle::Stonemason || ((h >> 20) & 1))
+        add(npc::NPC_TRADER, 3.f, -3.f);
+
+    // Кузнец. В ремесленной — двое: она тем и живёт. В лесной его нет
+    // вовсе — до кузни оттуда ходят к соседям.
+    if (style != world::VillageStyle::Woodland)
+        add(npc::NPC_BLACKSMITH, -5.f, -3.f);
+    if (style == world::VillageStyle::Stonemason)
+        add(npc::NPC_BLACKSMITH, 6.f, -5.f);
+
+    // Лекарь. В сторожевой он нужнее прочего, в лесной его нет.
+    if (style != world::VillageStyle::Woodland)
+        add(npc::NPC_HEALER, 5.f, 5.f);
+
+    // Стража. В сторожевой её вдвое: деревню держат как заставу.
+    i32 guards = 3 + (i32)((h >> 22) & 0x3);
+    if (style == world::VillageStyle::Garrison) guards *= 2;
+    else if (style == world::VillageStyle::Woodland) guards = 1 + (guards / 2);
+    for (i32 i = 0; i < guards; ++i) {
+        const f32 ang = (f32)i / (f32)guards * 6.28318f;
+        const f32 r = 12.f + (f32)((h >> (i * 2)) & 0x7);
+        add(npc::NPC_GUARD, std::cos(ang) * r, std::sin(ang) * r);
+    }
+
+    // Селяне. В хлебной их больше всех: она тем и живёт.
+    i32 villagers = 3 + (i32)((h >> 26) & 0x3);
+    if (style == world::VillageStyle::Farmstead) villagers += 3;
+    for (i32 i = 0; i < villagers; ++i) {
+        const f32 ang = (f32)((h >> (i + 4)) & 0xFF) / 255.f * 6.28318f;
+        // До девяти жителей: сдвиг 8 + 3·8 = 32 для 32-битного h — UB.
+        // «& 31» даёт то же, что процессор делал и так.
+        const f32 r = 6.f + (f32)((h >> ((i * 3 + 8) & 31)) & 0xF);
+        add(npc::NPC_VILLAGER, std::cos(ang) * r, std::sin(ang) * r);
+    }
+
+    // Деревня себя кормит. Доли укладов — про то, чем она живёт, но
+    // при трёх селянах на двадцать ртов доля ничего не гарантирует:
+    // земледельцев не хватает — ими становятся селяне с конца списка.
+    // Кормить нужно и рты, и мастерские, которые перерабатывают еду
+    // (лекарь варит настой из яблок).
+    if (const u32 perFarmer = feeds(Profession::Farmer); perFarmer > 0) {
+        u32 demand = (u32)out.residents.size();
+        for (const Resident& r : out.residents)
+            for (const Stock& in : professions().get(r.job).inputs)
+                if (items::items().isFood(in.itemId)) demand += in.count;
+        const u32 need = (demand + perFarmer - 1) / perFarmer;
+        u32 farmers = out.count(Profession::Farmer);
+        for (auto it = out.residents.rbegin(); it != out.residents.rend() && farmers < need; ++it) {
+            if (it->npcType != npc::NPC_VILLAGER || it->job == Profession::Farmer) continue;
+            it->job = Profession::Farmer;
+            ++farmers;
+        }
+    }
+
+    // Склад — по нормам профессий (content/professions.toml).
+    for (const Resident& r : out.residents)
+        for (const Stock& s : professions().get(r.job).reserve)
+            addStock(out.stock, s.itemId, s.count);
+    // Товар торговцев — по одному на жителя, по весу, ключом жителя.
+    for (u32 i = 0; i < (u32)out.residents.size(); ++i) {
+        const auto& wares = professions().get(out.residents[i].job).wares;
+        u32 total = 0;
+        for (const auto& w : wares) total += w.weight;
+        if (total == 0) continue;
+        u32 roll = sim::belowOf(
+            sim::randomKey(worldSeed, content::RAND_TRADER_WARES, out.id, 0, i), total);
+        for (const auto& w : wares) {
+            if (roll < w.weight) { addStock(out.stock, w.itemId, w.count); break; }
+            roll -= w.weight;
+        }
+    }
+    // Ёмкость — втрое против начального запаса: есть куда работать.
+    for (const Stock& s : out.stock)
+        out.capacity.push_back(Stock{ s.itemId, std::max(STORE_MIN, s.count * 3u) });
+
+    out.worldSeed = worldSeed;
+    out.sites = sitesOf(terrain, site, worldSeed, out.id);
+    return true;
+}
+
+// ============================================================
+// Время
+// ============================================================
+
+u64 dayOf(f64 worldSeconds) {
+    if (!(worldSeconds > 0.0)) return 0;
+    const f64 d = std::floor(worldSeconds / (f64)world::DayCycle::DAY_LENGTH_SEC);
+    // Дальше 2^53 у double нет целых — и столько суток мир не проживёт.
+    return d < 9.0e15 ? (u64)d : 9000000000000000ull;
+}
+
+EventId eventId(u64 worldSeed, SettlementId where, EventType type, u64 day, u64 target) {
+    u64 h = sim::mix64(worldSeed ^ 0x5E771E3E47E1D5ull);
+    h = sim::mix64(h ^ where);
+    h = sim::mix64(h ^ ((u64)type + 1u));
+    h = sim::mix64(h ^ day);
+    h = sim::mix64(h ^ target);
+    return h != 0 ? h : 1;   // ноль — «нет события»
+}
+
+const char* eventName(EventType type) {
+    switch (type) {
+        case EventType::ResidentKilled: return "житель убит";
+        case EventType::HungerBegan:    return "голод";
+        case EventType::HungerEnded:    return "голод кончился";
+        case EventType::Starved:        return "житель умер от голода";
+        case EventType::SiteExhausted:  return "место добычи опустело";
+        case EventType::Count:          break;
+    }
+    return "?";
+}
+
+const Flow* Report::flow(u16 itemId) const {
+    for (const Flow& f : items) if (f.itemId == itemId) return &f;
+    return nullptr;
+}
+
+namespace {
+
+/// Сколько прошлых суток помнит поиск цикла.
+constexpr usize CYCLE_WINDOW = 16;
+
+/// Итог одних суток.
+struct DayLog {
+    std::vector<Flow> items;
+    /// Кто-то в эти сутки отработал заранее или донёс груз: такие
+    /// сутки не повторяют обычные, и в цикл их не взять.
+    bool skippedWork = false;
+    u64 extracted[(u32)SiteKind::Count] = {};
+    u64 regrown[(u32)SiteKind::Count]   = {};
+};
+
+void addFlow(std::vector<Flow>& flows, u16 itemId, u64 produced, u64 consumed) {
+    auto it = std::lower_bound(flows.begin(), flows.end(), itemId,
+                               [](const Flow& f, u16 id) { return f.itemId < id; });
+    if (it == flows.end() || it->itemId != itemId) it = flows.insert(it, Flow{ itemId, 0, 0 });
+    it->produced += produced;
+    it->consumed += consumed;
+}
+
+void merge(Report& r, const DayLog& d, u64 times) {
+    for (const Flow& f : d.items) addFlow(r.items, f.itemId, f.produced * times, f.consumed * times);
+    for (u32 k = 0; k < (u32)SiteKind::Count; ++k) {
+        r.extracted[k] += d.extracted[k] * times;
+        r.regrown[k]   += d.regrown[k] * times;
+    }
+}
+
+/// Взять со склада; строк с нулём не оставлять.
+void takeStock(std::vector<Stock>& stock, u16 itemId, u32 count) {
+    for (auto it = stock.begin(); it != stock.end(); ++it) {
+        if (it->itemId != itemId) continue;
+        it->count -= std::min(it->count, count);
+        if (it->count == 0) stock.erase(it);
+        return;
+    }
+}
+
+/// Всё, от чего зависят следующие сутки. Два равных состояния дальше
+/// живут одинаково: в сутках нет ничего, кроме состояния и номера дня,
+/// а номер дня решает только, кто умрёт от голода, — смерть же меняет
+/// число живых, и такие сутки с прошлыми не совпадут.
+struct State {
+    std::vector<Stock> stock;
+    std::vector<u32>   sites;
+    u32 hungerDays = 0;
+    u32 alive = 0;
+
+    bool operator==(const State& o) const {
+        if (hungerDays != o.hungerDays || alive != o.alive || sites != o.sites ||
+            stock.size() != o.stock.size()) return false;
+        for (usize i = 0; i < stock.size(); ++i)
+            if (stock[i].itemId != o.stock[i].itemId || stock[i].count != o.stock[i].count)
+                return false;
+        return true;
+    }
+};
+
+State stateOf(const Settlement& s) {
+    State st;
+    st.stock = s.stock;
+    for (const Site& site : s.sites) st.sites.push_back(site.amount);
+    st.hungerDays = s.hungerDays;
+    st.alive = s.alive();
+    return st;
+}
+
+/// В журнал; журнал помнит JOURNAL_MAX последних.
+void remember(Settlement& s, const Event& e) {
+    s.journal.push_back(e);
+    if (s.journal.size() > JOURNAL_MAX) s.journal.erase(s.journal.begin());
+}
+
+/// Записать событие в журнал поселения и в итог вызова.
+EventId record(Settlement& s, EventType type, u64 day, u64 source, u64 target, EventId cause,
+               std::vector<Event>& out)
+{
+    Event e;
+    e.id     = eventId(s.worldSeed, s.id, type, day, target);
+    e.type   = type;
+    e.day    = day;
+    e.where  = s.id;
+    e.source = source;
+    e.target = target;
+    e.cause  = cause;
+    remember(s, e);
+    out.push_back(e);
+    return e.id;
+}
+
+/// Рабочий день одного жителя: входы со склада, единицы из места,
+/// выходы на склад, пока по ним есть место. Одна функция и для суток
+/// догона, и для жителя, отработавшего у всех на глазах.
+/// @return сколько штук принесено
+u32 workOnce(Settlement& s, const Resident& r, u64 day, DayLog& log, std::vector<Event>& events,
+             std::vector<Stock>* into = nullptr) {
+    const ProfessionDef& d = professions().get(r.job);
+    if (d.outputs.empty()) return 0;
+
+    bool room = false;
+    for (const Stock& o : d.outputs) room = room || s.stockOf(o.itemId) < s.capacityOf(o.itemId);
+    if (!room) return 0;
+    bool supplied = true;
+    for (const Stock& in : d.inputs) supplied = supplied && s.stockOf(in.itemId) >= in.count;
+    if (!supplied) return 0;
+
+    Site* site = s.siteOf(d.site);
+    if (d.site != SiteKind::None && !site) return 0;
+    u32 avail = site ? site->amount : ~0u;
+    u32 used = 0;
+    for (const Stock& o : d.outputs) {
+        const u32 have = s.stockOf(o.itemId);
+        const u32 cap  = s.capacityOf(o.itemId);
+        const u32 n = std::min({ o.count, have < cap ? cap - have : 0u, avail - used });
+        if (n == 0) continue;
+        addStock(into ? *into : s.stock, o.itemId, n);
+        addFlow(log.items, o.itemId, n, 0);
+        used += n;
+    }
+    if (used == 0) return 0;
+    for (const Stock& in : d.inputs) {
+        takeStock(s.stock, in.itemId, in.count);
+        addFlow(log.items, in.itemId, 0, in.count);
+    }
+    if (site) {
+        site->amount -= used;
+        log.extracted[(u32)site->kind] += used;
+        // Выбранный за день лес — будни, а не новость: новость —
+        // то, что уже не вернётся.
+        if (site->amount == 0 && site->regrow == 0)
+            record(s, EventType::SiteExhausted, day, 0, (u64)site->kind, 0, events);
+    }
+    return used;
+}
+
+/// Одни сутки поселения: груз домой, еда, работа, отрастание мест.
+void liveDay(Settlement& s, u64 day, DayLog& log, std::vector<Event>& events) {
+    // ---- Кто не донёс груз — донёс к полуночи ----
+    //
+    // Житель ушёл из виду с грузом в руках или умер дома: груз — на
+    // склад. Всё, что было в руках, к утру лежит на складе, и сутки
+    // считаются от него.
+    for (Resident& r : s.residents) {
+        if (r.carrying.empty()) continue;
+        for (const Stock& c : r.carrying) addStock(s.stock, c.itemId, c.count);
+        r.carrying.clear();
+        log.skippedWork = true;   // не обычные сутки: в цикл их не взять
+    }
+
+    // ---- Еда: штука в сутки на живого, того, чего больше ----
+    const u32 mouths = s.alive();
+    u32 eaten = 0;
+    while (eaten < mouths) {
+        Stock* best = nullptr;
+        for (Stock& st : s.stock)
+            if (st.count > 0 && items::items().isFood(st.itemId) &&
+                (!best || st.count > best->count)) best = &st;
+        if (!best) break;
+        // Сразу столько, сколько можно взять, пока этот запас не
+        // сравняется со следующим: по штуке на рот вышло бы то же.
+        u32 next = 0;
+        for (const Stock& st : s.stock)
+            if (&st != best && items::items().isFood(st.itemId) && st.count > next) next = st.count;
+        const u32 n = std::min(mouths - eaten, std::max(1u, best->count - next));
+        best->count -= n;
+        eaten += n;
+        addFlow(log.items, best->itemId, 0, n);
+    }
+    s.stock.erase(std::remove_if(s.stock.begin(), s.stock.end(),
+                                 [](const Stock& st) { return st.count == 0; }),
+                  s.stock.end());
+
+    if (eaten < mouths) {
+        // Причина голода — последняя потеря кормильца, если она была.
+        if (s.hungerDays == 0)
+            s.hunger = record(s, EventType::HungerBegan, day, 0, 0, s.lastLoss, events);
+        ++s.hungerDays;
+        if (s.hungerDays % STARVE_DAYS == 0) {
+            // Кто — по ключу поселения и дня: тот же мир — та же смерть.
+            u32 pick = sim::belowOf(
+                sim::randomKey(s.worldSeed, content::RAND_STARVATION, s.id, day), mouths);
+            for (Resident& r : s.residents) {
+                if (!r.alive || pick-- != 0) continue;
+                r.alive = false;
+                const EventId e = record(s, EventType::Starved, day, 0, r.key, s.hunger, events);
+                if (feeds(r.job) > 0) s.lastLoss = e;
+                break;
+            }
+        }
+    } else if (s.hungerDays > 0) {
+        s.hungerDays = 0;
+        record(s, EventType::HungerEnded, day, 0, 0, s.hunger, events);
+        s.hunger = 0;
+    }
+
+    // ---- Работа: по порядку жителей ----
+    //
+    // Кто уже отработал эти сутки у всех на глазах (Settlements::deliver),
+    // второй раз не работает: нормы одни, сутки одни.
+    for (const Resident& r : s.residents) {
+        if (!r.alive) continue;
+        if (r.workedFor == day) { log.skippedWork = true; continue; }
+        workOnce(s, r, day, log, events);
+    }
+
+    // ---- Места отрастают ----
+    for (Site& site : s.sites) {
+        const u32 add = std::min(site.regrow, site.max - std::min(site.amount, site.max));
+        site.amount += add;
+        log.regrown[(u32)site.kind] += add;
+    }
+}
+
+} // namespace
+
+Report advance(Settlement& s, f64 now) {
+    Report rep;
+    const u64 from = dayOf(s.simulatedTo);
+    const u64 to   = dayOf(now);
+    // Время идёт только вперёд: загруженное поселение, посчитанное
+    // дальше, чем сейчас мир, назад не откатывается.
+    if (now > s.simulatedTo) s.simulatedTo = now;
+    if (to <= from) return rep;
+    rep.days = to - from;
+
+    // Прошлые сутки: состояние после них и их итог. Первая запись —
+    // состояние до первых суток.
+    struct Past { State state; DayLog log; bool quiet = true; };
+    std::vector<Past> past;
+    past.push_back({ stateOf(s), {} });
+
+    u64 day = from;
+    while (day < to) {
+        if (rep.livedDays >= MAX_LIVED_DAYS) { rep.truncated = true; break; }
+        ++day;
+        Past today;
+        const usize before = rep.events.size();
+        liveDay(s, day, today.log, rep.events);
+        today.quiet = rep.events.size() == before && !today.log.skippedWork;
+        ++rep.livedDays;
+        merge(rep, today.log, 1);
+        today.state = stateOf(s);
+
+        // Состояние уже было — дальше поселение повторяет цикл из
+        // суток между тем разом и этим. Целые повторы — умножением, но
+        // только тихого цикла: сутки с событием проживаются всегда,
+        // иначе журнал зависел бы от того, как нарезан догон.
+        for (usize j = past.size(); j-- > 0;) {
+            if (!(past[j].state == today.state)) continue;
+            bool quiet = today.quiet;
+            for (usize k = j + 1; k < past.size(); ++k) quiet = quiet && past[k].quiet;
+            const u64 period = past.size() - j;
+            const u64 cycles = quiet ? (to - day) / period : 0;
+            if (cycles > 0) {
+                for (usize k = j + 1; k < past.size(); ++k) merge(rep, past[k].log, cycles);
+                merge(rep, today.log, cycles);
+                day += cycles * period;
+            }
+            break;
+        }
+        past.push_back(std::move(today));
+        if (past.size() > CYCLE_WINDOW + 1) past.erase(past.begin());
+    }
+    if (rep.truncated)
+        LOGW("Поселение (%d, %d): цикла нет за %llu суток, остальные %llu не посчитаны",
+             s.sx, s.sz, (unsigned long long)MAX_LIVED_DAYS,
+             (unsigned long long)(to - day));
+    return rep;
+}
+
+std::vector<Event> causes(const Settlement& s, EventId id) {
+    std::vector<Event> chain;
+    while (id != 0 && chain.size() < JOURNAL_MAX) {
+        const Event* found = nullptr;
+        for (const Event& e : s.journal) if (e.id == id) { found = &e; break; }
+        if (!found) break;
+        chain.push_back(*found);
+        id = found->cause;
+    }
+    return chain;
+}
+
+// ============================================================
+// Settlements
+// ============================================================
+
+namespace {
+
+/// Сохранённое — поверх базы.
+void restore(Settlement& s, const Deviation& d) {
+    for (Resident& r : s.residents)
+        if (std::binary_search(d.dead.begin(), d.dead.end(), r.key)) r.alive = false;
+    s.stock = d.stock;
+    for (usize i = 0; i < s.sites.size() && i < d.sites.size(); ++i)
+        s.sites[i].amount = std::min(d.sites[i], s.sites[i].max);
+    s.hungerDays = d.hungerDays;
+    s.simulatedTo = std::max(s.simulatedTo, d.simulatedTo);
+    s.journal  = d.journal;
+    s.hunger   = d.hunger;
+    s.lastLoss = d.lastLoss;
+    for (const auto& [key, day] : d.worked)
+        for (Resident& r : s.residents) if (r.key == key) r.workedFor = day;
+    for (const auto& [key, goods] : d.carried)
+        for (Resident& r : s.residents) if (r.key == key) r.carrying = goods;
+    s.touched = true;
+}
+
+Deviation deviationOf(const Settlement& s) {
+    Deviation d;
+    for (const Resident& r : s.residents) if (!r.alive) d.dead.push_back(r.key);
+    std::sort(d.dead.begin(), d.dead.end());
+    d.stock = s.stock;
+    for (const Site& site : s.sites) d.sites.push_back(site.amount);
+    d.hungerDays = s.hungerDays;
+    d.simulatedTo = s.simulatedTo;
+    d.journal  = s.journal;
+    d.hunger   = s.hunger;
+    d.lastLoss = s.lastLoss;
+    // Отработанное ещё не закрытых суток: иначе после загрузки полночь
+    // посчитала бы его второй раз.
+    const u64 open = dayOf(s.simulatedTo) + 1;
+    for (const Resident& r : s.residents) {
+        if (r.workedFor >= open) d.worked.push_back({ r.key, r.workedFor });
+        if (!r.carrying.empty()) d.carried.push_back({ r.key, r.carrying });
+    }
+    return d;
+}
+
+} // namespace
+
+Settlement* Settlements::at(const world::TerrainGenerator& terrain, i32 sx, i32 sz,
+                            u64 worldSeed)
+{
+    const SettlementId id = settlementId(sx, sz);
+    auto it = built_.find(id);
+    if (it == built_.end()) {
+        Settlement s;
+        if (!baseline(terrain, sx, sz, worldSeed, s)) return nullptr;
+        if (auto p = pending_.find(id); p != pending_.end()) {
+            restore(s, p->second);
+            pending_.erase(p);
+        }
+        it = built_.emplace(id, std::move(s)).first;
+    }
+
+    Settlement& s = it->second;
+    const Report rep = advance(s, now_);
+    for (const Event& e : rep.events)
+        LOGI("Поселение (%d, %d), сутки %llu: %s", sx, sz, (unsigned long long)e.day,
+             eventName(e.type));
+    return &s;
+}
+
+Settlement* Settlements::find(SettlementId id) {
+    auto it = built_.find(id);
+    return it != built_.end() ? &it->second : nullptr;
+}
+
+bool Settlements::isDead(SettlementId home, u64 residentKey) const {
+    if (auto it = built_.find(home); it != built_.end()) {
+        const Resident* r = it->second.resident(residentKey);
+        return r && !r->alive;
+    }
+    if (auto p = pending_.find(home); p != pending_.end())
+        return std::binary_search(p->second.dead.begin(), p->second.dead.end(), residentKey);
+    return false;
+}
+
+bool Settlements::workOrder(SettlementId home, u64 residentKey, glm::vec3& spot) const {
+    auto it = built_.find(home);
+    if (it == built_.end()) return false;
+    const Settlement& s = it->second;
+    const f64 dayLen = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    const f64 tod = now_ / dayLen - std::floor(now_ / dayLen);
+    if (tod < WORK_FROM || tod >= WORK_TO) return false;
+    const Resident* r = s.resident(residentKey);
+    if (!r || !r->alive || r->workedFor == dayOf(now_) + 1 || !r->carrying.empty()) return false;
+    const ProfessionDef& d = professions().get(r->job);
+    if (d.outputs.empty()) return false;
+    const Site* site = s.siteOf(d.site);
+    spot = site ? site->at : r->home;
+    return true;
+}
+
+bool Settlements::pickUp(SettlementId home, u64 residentKey) {
+    auto it = built_.find(home);
+    if (it == built_.end()) return false;
+    Settlement& s = it->second;
+    Resident* r = nullptr;
+    for (Resident& x : s.residents) if (x.key == residentKey) { r = &x; break; }
+    const u64 day = dayOf(now_) + 1;   // сутки, которые закроет полночь
+    if (!r || !r->alive || r->workedFor == day) return false;
+    if (professions().get(r->job).outputs.empty()) return false;
+    r->workedFor = day;
+    // Сделано посреди суток и несётся в руках: такое поселение из базы
+    // и времени уже не вывести.
+    s.touched = true;
+    DayLog log;
+    std::vector<Event> events;
+    return workOnce(s, *r, day, log, events, &r->carrying) > 0;
+}
+
+bool Settlements::deliver(SettlementId home, u64 residentKey) {
+    auto it = built_.find(home);
+    if (it == built_.end()) return false;
+    Settlement& s = it->second;
+    for (Resident& r : s.residents) {
+        if (r.key != residentKey) continue;
+        if (!r.alive || r.carrying.empty()) return false;
+        for (const Stock& c : r.carrying) s.put(c.itemId, c.count);
+        r.carrying.clear();
+        return true;
+    }
+    return false;
+}
+
+std::vector<Stock> Settlements::dropCarried(SettlementId home, u64 residentKey) {
+    std::vector<Stock> out;
+    auto it = built_.find(home);
+    if (it == built_.end()) return out;
+    for (Resident& r : it->second.residents) {
+        if (r.key != residentKey) continue;
+        out.swap(r.carrying);
+        if (!out.empty()) it->second.touched = true;
+        break;
+    }
+    return out;
+}
+
+bool Settlements::apply(const Event& e) {
+    auto it = built_.find(e.where);
+    if (it == built_.end() || e.id == 0) return false;
+    Settlement& s = it->second;
+    // Одно событие — один раз: второй раз его номер уже в журнале.
+    for (const Event& seen : s.journal) if (seen.id == e.id) return false;
+
+    switch (e.type) {
+        case EventType::ResidentKilled: {
+            Resident* r = nullptr;
+            for (Resident& x : s.residents) if (x.key == e.target) { r = &x; break; }
+            if (!r || !r->alive) return false;
+            r->alive = false;
+            if (feeds(r->job) > 0) s.lastLoss = e.id;
+            break;
+        }
+        // Голод, смерть от голода и опустевшее место — ход жизни
+        // поселения (advance), а не то, что приходит извне.
+        default:
+            return false;
+    }
+    s.touched = true;
+    remember(s, e);
+    LOGI("Поселение (%d, %d), сутки %llu: %s", s.sx, s.sz, (unsigned long long)e.day,
+         eventName(e.type));
+    return true;
+}
+
+bool Settlements::markDead(SettlementId home, u64 residentKey, u64 source) {
+    auto it = built_.find(home);
+    if (it == built_.end()) return false;
+    Event e;
+    e.type   = EventType::ResidentKilled;
+    e.day    = dayOf(now_);
+    e.where  = home;
+    e.source = source;
+    e.target = residentKey;
+    e.id     = eventId(it->second.worldSeed, home, e.type, e.day, residentKey);
+    return apply(e);
+}
+
+usize Settlements::deviationCount() const {
+    usize n = pending_.size();
+    for (const auto& [id, s] : built_) n += s.touched ? 1u : 0u;
+    return n;
+}
+
+void Settlements::clear() {
+    built_.clear();
+    pending_.clear();
+    now_ = 0.0;
+}
+
+namespace {
+/// Предел на чтение: испорченный файл не должен просить памяти на
+/// миллиард жителей.
+constexpr u32 MAX_SETTLEMENTS = 100000;
+constexpr u32 MAX_DEAD        = 4096;
+constexpr u32 MAX_STOCK       = 4096;
+constexpr u32 MAX_SITES       = 64;
+constexpr u32 MAX_JOURNAL     = (u32)JOURNAL_MAX;
+constexpr u32 MAX_WORKED      = 4096;
+} // namespace
+
+std::vector<SettlementId> Settlements::saved() const {
+    std::vector<SettlementId> ids;
+    for (const auto& [id, d] : pending_) ids.push_back(id);
+    for (const auto& [id, s] : built_) if (s.touched) ids.push_back(id);
+    std::sort(ids.begin(), ids.end());
+    return ids;
+}
+
+void Settlements::write(save::ByteWriter& w) const {
+    write(w, saved());
+}
+
+void Settlements::write(save::ByteWriter& w, const std::vector<SettlementId>& ids) const {
+    // Построенные, в которые вмешались, и прочитанные, до которых ещё
+    // не дошли, — одним списком по номеру.
+    std::map<SettlementId, Deviation> out;
+    for (SettlementId id : ids) {
+        if (auto b = built_.find(id); b != built_.end()) {
+            if (b->second.touched) out[id] = deviationOf(b->second);
+        } else if (auto p = pending_.find(id); p != pending_.end()) {
+            out[id] = p->second;
+        }
+    }
+
+    w.varU32((u32)out.size());
+    for (const auto& [id, d] : out) {
+        w.writeU64(id);
+        w.varU32((u32)d.dead.size());
+        for (u64 k : d.dead) w.writeU64(k);
+        w.varU32((u32)d.stock.size());
+        for (const Stock& s : d.stock) { w.writeU16(s.itemId); w.varU32(s.count); }
+        w.varU32((u32)d.sites.size());
+        for (u32 a : d.sites) w.varU32(a);
+        w.varU32(d.hungerDays);
+        w.writeF64(d.simulatedTo);
+        // Поселение у события — то, в чьей записи оно лежит.
+        w.varU32((u32)d.journal.size());
+        for (const Event& e : d.journal) {
+            w.writeU64(e.id);
+            w.writeU8((u8)e.type);
+            w.varU64(e.day);
+            w.writeU64(e.source);
+            w.writeU64(e.target);
+            w.writeU64(e.cause);
+        }
+        w.writeU64(d.hunger);
+        w.writeU64(d.lastLoss);
+        w.varU32((u32)d.worked.size());
+        for (const auto& [key, day] : d.worked) { w.writeU64(key); w.varU64(day); }
+        w.varU32((u32)d.carried.size());
+        for (const auto& [key, goods] : d.carried) {
+            w.writeU64(key);
+            w.varU32((u32)goods.size());
+            for (const Stock& g : goods) { w.writeU16(g.itemId); w.varU32(g.count); }
+        }
+    }
+}
+
+bool Settlements::read(save::ByteReader& r) {
+    built_.clear();
+    pending_.clear();
+    return readMore(r);
+}
+
+bool Settlements::readMore(save::ByteReader& r) {
+    u32 n = 0;
+    if (!r.varU32v(n) || n > MAX_SETTLEMENTS) return false;
+    for (u32 i = 0; i < n; ++i) {
+        u64 id = 0;
+        u32 dead = 0;
+        if (!r.u64v(id) || !r.varU32v(dead) || dead > MAX_DEAD) return false;
+        Deviation d;
+        d.dead.resize(dead);
+        for (u64& k : d.dead) if (!r.u64v(k)) return false;
+        std::sort(d.dead.begin(), d.dead.end());
+        d.dead.erase(std::unique(d.dead.begin(), d.dead.end()), d.dead.end());
+        u32 m = 0;
+        if (!r.varU32v(m) || m > MAX_STOCK) return false;
+        for (u32 k = 0; k < m; ++k) {
+            Stock s;
+            if (!r.u16v(s.itemId) || !r.varU32v(s.count)) return false;
+            addStock(d.stock, s.itemId, s.count);
+        }
+        if (!r.varU32v(m) || m > MAX_SITES) return false;
+        d.sites.resize(m);
+        for (u32& a : d.sites) if (!r.varU32v(a)) return false;
+        if (!r.varU32v(d.hungerDays) || !r.f64v(d.simulatedTo)) return false;
+        if (!r.varU32v(m) || m > MAX_JOURNAL) return false;
+        d.journal.resize(m);
+        for (Event& e : d.journal) {
+            u8 type = 0;
+            if (!r.u64v(e.id) || !r.u8v(type) || type >= (u8)EventType::Count ||
+                !r.varU64v(e.day) || !r.u64v(e.source) || !r.u64v(e.target) || !r.u64v(e.cause))
+                return false;
+            e.type  = (EventType)type;
+            e.where = id;
+        }
+        if (!r.u64v(d.hunger) || !r.u64v(d.lastLoss)) return false;
+        if (!r.varU32v(m) || m > MAX_WORKED) return false;
+        d.worked.resize(m);
+        for (auto& [key, day] : d.worked) if (!r.u64v(key) || !r.varU64v(day)) return false;
+        if (!r.varU32v(m) || m > MAX_WORKED) return false;
+        d.carried.resize(m);
+        for (auto& [key, goods] : d.carried) {
+            u32 k = 0;
+            if (!r.u64v(key) || !r.varU32v(k) || k > MAX_STOCK) return false;
+            for (u32 g = 0; g < k; ++g) {
+                Stock st;
+                if (!r.u16v(st.itemId) || !r.varU32v(st.count)) return false;
+                addStock(goods, st.itemId, st.count);
+            }
+        }
+        pending_[id] = std::move(d);
+    }
+    return true;
+}
+
+} // namespace settlement

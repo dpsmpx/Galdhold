@@ -151,6 +151,33 @@ public:
 
     bool alive(Entity e) const { return reg_.valid(e.toEntt()); }
 
+    // ---- Такт симуляции ----
+
+    /// Зерно мира и номер идущего такта. Из них и устойчивого номера
+    /// сущности складываются ключи случайности (sim/keyed_random.h):
+    /// система, которой нужен бросок, получает реестр и так, и
+    /// протаскивать такт через каждую функцию боя и ИИ незачем.
+    /// Ставит их цикл симуляции в начале такта.
+    struct SimContext {
+        u64 seed = 0;
+        u64 tick = 0;
+    };
+    SimContext&       sim()       { return sim_; }
+    const SimContext& sim() const { return sim_; }
+
+    // ---- Службы ----
+
+    /// Службы мира для систем, которые получают только реестр:
+    /// потребитель движка кладёт сюда указатель на своё (игра — свои
+    /// поселения, чтобы торговля нашла склад торговца), система берёт
+    /// по типу. Реестр службой не владеет: кто кладёт, тот и снимает
+    /// (nullptr), прежде чем служба умрёт.
+    template<typename T> void setService(T* service) { services_[serviceKey<T>()] = service; }
+    template<typename T> T* service() const {
+        const auto it = services_.find(serviceKey<T>());
+        return it != services_.end() ? static_cast<T*>(it->second) : nullptr;
+    }
+
     /// Восстанавливает дескриптор по «голому» индексу.
     /// Текущее поколение берётся у реестра: вызывающий хранил
     /// только индекс. Возвращает невалидный Entity, если сущности нет.
@@ -340,6 +367,14 @@ private:
     /// зовёт), значит и разойтись с хранилищем указатель не может.
     std::unordered_map<u64, EnttEntity>       stableIndex_;
     u64                                       nextStable_ = 1;
+    SimContext                                sim_{};
+
+    /// Ключ службы — адрес своей переменной у каждого типа: без RTTI.
+    template<typename T> static const void* serviceKey() {
+        static const char key = 0;
+        return &key;
+    }
+    std::unordered_map<const void*, void*>    services_;
 };
 
 } // namespace ecs

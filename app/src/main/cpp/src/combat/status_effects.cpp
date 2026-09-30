@@ -14,6 +14,8 @@
 #include "../factions/faction.h"
 #include "../npc/npc_def.h"
 #include "../quests/quest.h"
+#include "../sim/keyed_random.h"
+#include "../content/random_streams.h"
 #include "../audio/audio_events.h"
 #include "../entity/creature_info.h"
 #include "../items/inventory.h"
@@ -170,7 +172,11 @@ f32 applyDamage(ecs::Registry& reg, ecs::Entity target, const DamageInstance& dm
     bool dodged = false;
     if (incoming.sourceEntity != 0) {
         const auto& derived = progression::derivedOf(reg, target);
-        if (derived.dodgeChance > 0.f && rollCritical(derived.dodgeChance)) {
+        // Ключ — цель, такт и кто бьёт: от двух ударов в один такт
+        // уклоняются независимо.
+        const u64 key = sim::entityKey(reg, content::RAND_DODGE, target,
+                                       reg.stableId(reg.fromId(incoming.sourceEntity)));
+        if (derived.dodgeChance > 0.f && rollCritical(derived.dodgeChance, key)) {
             dodged = true;
         }
     }

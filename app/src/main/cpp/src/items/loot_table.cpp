@@ -7,37 +7,26 @@
 #include "../mobs/mob_def.h"
 #include "../core/log.h"
 #include "../data/toml.h"
-#include <random>
+#include "../sim/keyed_random.h"
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace items {
 
-namespace {
-std::mt19937& rng() {
-    static std::mt19937 g(0xFACE);
-    return g;
-}
-
-f32 frand(f32 lo, f32 hi) {
-    return std::uniform_real_distribution<f32>(lo, hi)(rng());
-}
-
-i32 irand(i32 lo, i32 hi) {
-    if (hi <= lo) return lo;
-    return std::uniform_int_distribution<i32>(lo, hi)(rng());
-}
-}
-
-void LootTable::roll(std::vector<ItemStack>& out, f32 chanceModifier) const {
-    for (const auto& e : entries) {
+void LootTable::roll(std::vector<ItemStack>& out, f32 chanceModifier, u64 key) const {
+    // Три броска на запись: выпала ли, сколько, насколько ношена.
+    // Номер броска — от номера записи, а не от счётчика выпавшего:
+    // иначе добыча одной записи зависела бы от того, выпала ли
+    // предыдущая.
+    for (usize i = 0; i < entries.size(); ++i) {
+        const auto& e = entries[i];
         if (e.itemId == 0) continue;
         f32 c = e.chance * chanceModifier;
         if (c > 1.f) c = 1.f;
-        if (frand(0.f, 1.f) > c) continue;
+        if (!sim::chanceOf(sim::subKey(key, i * 3), c)) continue;
 
-        i32 n = irand((i32)e.minCount, (i32)e.maxCount);
+        i32 n = sim::betweenOf(sim::subKey(key, i * 3 + 1), (i32)e.minCount, (i32)e.maxCount);
         if (n <= 0) continue;
 
         ItemStack s;
@@ -47,7 +36,7 @@ void LootTable::roll(std::vector<ItemStack>& out, f32 chanceModifier) const {
         // придётся. Новое оружие даёт наковальня, а не чужая рука.
         if (s.wears()) {
             const u16 maxD = s.def().maxDurability;
-            s.wear = (u16)((f32)maxD * frand(0.3f, 0.7f));
+            s.wear = (u16)((f32)maxD * sim::rangeOf(sim::subKey(key, i * 3 + 2), 0.3f, 0.7f));
         }
         out.push_back(s);
     }

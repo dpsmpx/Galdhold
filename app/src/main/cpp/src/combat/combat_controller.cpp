@@ -10,6 +10,8 @@
 #include "../progression/progression.h"
 #include "../progression/resource_regen.h"
 #include "../core/log.h"
+#include "../sim/keyed_random.h"
+#include "../content/random_streams.h"
 #include <cmath>
 #include <algorithm>
 #include <vector>
@@ -81,7 +83,10 @@ f32 applyHits(ecs::Registry& reg,
         EnchantResult enchThis = enchResult;
         DamageInstance& d = enchThis.primary;
         d.amount *= damageMult;
-        d.isCritical   = rollCritical(critChance);
+        // Крит по каждой цели свой: ключ — атакующий, такт и цель.
+        d.isCritical   = rollCritical(critChance,
+                                      sim::entityKey(reg, content::RAND_CRIT, attacker,
+                                                     reg.stableId(h.entity)));
         d.criticalMult = critMult;
         d.sourceEntity = (u32)attacker;
         d.targetEntity = (u32)h.entity;
@@ -302,7 +307,8 @@ void updateCombat(world::ChunkManager& world,
                 params.damage        = base;
                 params.damage.amount *= damageMult;
                 params.damage.sourceEntity = (u32)entity;
-                params.damage.isCritical   = rollCritical(critChance);
+                params.damage.isCritical   = rollCritical(
+                    critChance, sim::entityKey(reg, content::RAND_CRIT, entity));
                 params.damage.criticalMult = critMult;
 
                 EnchantResult er = applyEnchantment(params.damage, weapon->enchant);

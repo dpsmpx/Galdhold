@@ -65,8 +65,9 @@ HarvestPlan planHarvest(const Inventory& inv, const combat::EquippedWeapon* hand
 ///
 /// `felled` — сколько блоков ствола свалилось разом (дерево, кактус),
 /// у прочих 1. Случайное (кремень из земли, палка с кроны, яблоко)
-/// бросается здесь же.
-void harvestDrops(u16 blockId, u32 felled, std::vector<ItemStack>& out);
+/// бросается здесь же, по ключу `key` (sim/keyed_random.h): добытчик,
+/// такт и место блока.
+void harvestDrops(u16 blockId, u32 felled, std::vector<ItemStack>& out, u64 key);
 
 /// Износить предмет на `amount`. true — он этим сломался (прежде был
 /// цел). Неизнашиваемое не трогается.

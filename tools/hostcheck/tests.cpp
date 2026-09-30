@@ -73,6 +73,7 @@
 #include "render/projectile_renderer.h"
 #include "world/world_spec.h"
 #include "save/save_export.h"
+#include "save/world_catalog.h"
 #include "core/shared_dir.h"
 #include "ui/text_entry.h"
 #include "ui/font_data.h"
@@ -156,6 +157,7 @@
 #include "entity/showcase.h"
 #include "npc/npc_rig.h"
 #include "npc/npc_spawner.h"
+#include "settlement/settlement.h"
 #include "player/player_rig.h"
 #include "player/player.h"
 #include "entity/rig.h"
@@ -891,6 +893,15 @@ void testBossPhases() {
 }
 
 } // namespace
+
+/// Следующий такт симуляции. Спавнер тварей и ИИ решают по ключу, в
+/// котором есть такт (sim/keyed_random.h): проверка, зовущая их подряд
+/// без такта, получала бы одно и то же решение — как мир, в котором
+/// стоит время. В игре такт идёт сам (simTick).
+static ecs::Registry& nextTick(ecs::Registry& r) {
+    ++r.sim().tick;
+    return r;
+}
 
 /// Все .cpp и .h дерева исходников, кроме перечисленных.
 ///
@@ -5631,6 +5642,42 @@ void testScrollFling() {
 // них был вечный ноль. Пятый случай «написано и не вызывается» в
 // этом проекте.
 // ------------------------------------------------------------
+
+// Склад для проверок торговли: деревня первого подходящего супер-чанка
+// в поселениях, которые кладутся службой в реестр (trade::marketOf).
+// Живёт до конца проверок: прилавок ссылается на неё номером.
+namespace {
+settlement::Settlement* testMarket(ecs::Registry& reg) {
+    constexpr u64 SEED = 0x71A6E;
+    static std::vector<std::unique_ptr<settlement::Settlements>> keep;
+    static std::unique_ptr<world::TerrainGenerator> gen;
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+    if (!gen) gen = std::make_unique<world::TerrainGenerator>(SEED);
+    auto* all = reg.service<settlement::Settlements>();
+    if (!all) {
+        keep.push_back(std::make_unique<settlement::Settlements>());
+        all = keep.back().get();
+        reg.setService(all);
+    }
+    for (i32 r = 0; r < 12; ++r)
+        for (i32 a = -r; a <= r; ++a)
+            for (i32 b = -r; b <= r; ++b) {
+                if (std::max(std::abs(a), std::abs(b)) != r) continue;
+                if (settlement::Settlement* t = all->at(*gen, a, b, SEED)) return t;
+            }
+    return nullptr;
+}
+
+/// Сколько штук предмета продаётся со склада: ровно n сверх того, что
+/// деревня держит для себя.
+void offerOnMarket(settlement::Settlement& s, u16 itemId, u32 n) {
+    s.take(itemId, s.stockOf(itemId));
+    s.put(itemId, trade::kept(s, itemId) + n);
+}
+} // namespace
+
 void testQuestAndTradeListsScroll() {
     group("журнал и торговля: списки прокручиваются");
 
@@ -5777,13 +5824,16 @@ void testQuestAndTradeListsScroll() {
         world::ChunkManager wd(0x5150Bull, 1);
 
         const ecs::Entity trader = reg.create();
+        settlement::Settlement* market = testMarket(reg);
+        check(market != nullptr, "склад для прилавка есть");
+        if (!market) return;
+        offerOnMarket(*market, items::ITEM_STONE, 5);
         trade::TradeInventory inv{};
+        inv.home = market->id;
         for (int i = 0; i < 40; ++i) {
             trade::TradeEntry e{};
             e.itemId    = items::ITEM_STONE;
             e.basePrice = 1;
-            e.stock     = 5;
-            e.maxStock  = 5;
             e.isBuyable = true;
             inv.entries.push_back(e);
         }
@@ -16663,7 +16713,7 @@ void testFallsTrapsAndAmbushes() {
                     if (!ok) continue;
                     const u32 before = (u32)areg.pool<mobs::MobTag>().size();
                     for (int i = 0; i < 60; ++i)
-                        sp.update(w2, areg, sim::one({ ecs::Entity{}, p }), day, SEED, 1.f / 60.f);
+                        sp.update(w2, nextTick(areg), sim::one({ ecs::Entity{}, p }), day, SEED, 1.f / 60.f);
                     const u32 after = (u32)areg.pool<mobs::MobTag>().size();
                     if (sp.sprungAmbushCount() > 0) {
                         sprung = (int)(after - before);
@@ -16682,7 +16732,7 @@ void testFallsTrapsAndAmbushes() {
                     (f32)a.center.y,
                     (f32)(a.center.z + b.center.z) * 0.5f };
                 for (int i = 0; i < 300; ++i)
-                    sp.update(w2, areg, sim::one({ ecs::Entity{}, mid }), day, SEED, 1.f / 60.f);
+                    sp.update(w2, nextTick(areg), sim::one({ ecs::Entity{}, mid }), day, SEED, 1.f / 60.f);
                 check(sp.sprungAmbushCount() == was,
                       "и второй раз в том же месте не повторяется");
             }
@@ -17404,8 +17454,7 @@ void testNewWorldEveryLaunch() {
         save::SaveManager mgr;
         mgr.init("build/hostcheck");
         const save::SaveSlot slot = mgr.slots().slot(1, 2);
-        std::remove(slot.dataPath().c_str());
-        std::remove(slot.metaPath().c_str());
+        slot.removeFiles();
 
         world::ChunkManager mine(MINE, 2);
         world::DayCycle day;
@@ -17455,9 +17504,116 @@ void testNewWorldEveryLaunch() {
                   "а в мир, построенный по зерну из метаданных, — открывается");
             check(outSeed == MINE, "и зерно из файла то же");
         }
-        std::remove(slot.dataPath().c_str());
-        std::remove(slot.metaPath().c_str());
+        slot.removeFiles();
     }
+}
+
+// ------------------------------------------------------------
+// Каталог мира игры (этап 3, шаг 3.6; DECISIONS Р10)
+// ------------------------------------------------------------
+//
+// Мир — части: «world», участник, регионы с правками вокселей и
+// поселениями. Автосохранение без изменений не пишет ничего, правка в
+// одном месте переписывает один регион.
+void testWorldCatalogRegions() {
+    group("сохранения: каталог мира — мир, участник, регионы");
+    items::items();
+    world::blocks();
+    npc::npcRegistry();
+
+    save::SaveManager mgr;
+    mgr.init("build/hostcheck");
+    const save::SaveSlot slot = mgr.slots().slot(1, 0);
+    slot.removeFiles();
+
+    constexpr u64 SEED = 0x71A6E;
+    world::ChunkManager wd(SEED, 2);
+    world::DayCycle day;
+    save::WorldDeltaStore deltas;
+    ecs::Registry reg;
+    const ecs::Entity player = reg.create();
+    reg.add(player, ecs::Transform{});
+    reg.add(player, items::Wallet{});
+    npc::NpcSpawner spawner;
+    hazards::TreasureKeeper treasures;
+
+    // Правки в двух регионах: у начала и за тысячу блоков, в минусе.
+    deltas.recordBlock(5, 40, 7, 1);
+    deltas.recordBlock(-1100, 41, 2000, 2);
+    // Поселение, в которое вмешались.
+    settlement::Settlements& st = spawner.settlements();
+    settlement::Settlement* village = nullptr;
+    for (i32 sz = -8; sz <= 8 && !village; ++sz)
+        for (i32 sx = -8; sx <= 8 && !village; ++sx)
+            village = st.at(wd.generator(), sx, sz, SEED);
+    check(village != nullptr, "деревня нашлась");
+    if (!village) return;
+    const u64 victim = village->residents.back().key;
+    st.markDead(village->id, victim);
+
+    auto save = [&] {
+        return mgr.save(slot, wd, reg, player, deltas, SEED, 3, day, spawner, treasures,
+                        "Регионы") == save::SaveStatus::Ok;
+    };
+    auto partFiles = [&] {
+        std::set<std::string> out;
+        for (const auto& f : save::catalogFiles(slot.path()))
+            if (f != save::CATALOG_MANIFEST) out.insert(f);
+        return out;
+    };
+    auto has = [](const std::set<std::string>& files, const char* prefix) {
+        for (const auto& f : files) if (f.rfind(prefix, 0) == 0) return true;
+        return false;
+    };
+
+    check(save(), "мир сохранён каталогом");
+    const std::set<std::string> first = partFiles();
+    const i32 vr = settlement::settlementX(village->id) >> 2;
+    const i32 vz = settlement::settlementZ(village->id) >> 2;
+    char villageRegion[48];
+    std::snprintf(villageRegion, sizeof(villageRegion), "region_%d_%d.", vr, vz);
+    check(has(first, "world.") && has(first, "participant_0.") && has(first, "region_0_0.") &&
+              has(first, "region_-2_1.") && has(first, villageRegion),
+          "части: мир, хозяин, регионы с правками и регион тронутой деревни");
+
+    check(save() && partFiles() == first,
+          "сохранение без изменений не переписывает ни одной части");
+
+    deltas.recordBlock(-1101, 41, 2000, 3);
+    check(save(), "сохранено после правки");
+    const std::set<std::string> second = partFiles();
+    usize changed = 0;
+    std::string which;
+    for (const auto& f : second) if (!first.count(f)) { ++changed; which = f; }
+    check(changed == 1 && which.rfind("region_-2_1.", 0) == 0,
+          "правка в одном месте — переписан один регион");
+
+    // Загрузка собирает мир из всех частей.
+    ecs::Registry reg2;
+    const ecs::Entity p2 = reg2.create();
+    reg2.add(p2, ecs::Transform{});
+    reg2.add(p2, items::Wallet{});
+    world::ChunkManager wd2(SEED, 2);
+    save::WorldDeltaStore d2;
+    npc::NpcSpawner sp2;
+    hazards::TreasureKeeper tr2;
+    world::DayCycle day2;
+    u64 outSeed = 0; u32 outPlay = 0;
+    check(mgr.load(slot, wd2, reg2, p2, d2, &outSeed, &outPlay, &day2, sp2, tr2) ==
+              save::SaveStatus::Ok, "каталог загружен");
+    check(d2.chunkCount() == deltas.chunkCount() && d2.totalMods() == deltas.totalMods(),
+          "правки всех регионов на месте");
+    check(sp2.isDead(village->id, victim), "и убитый житель — в своём регионе");
+
+    // Регион исчез из каталога — мир не собирается.
+    const std::vector<std::string> files = save::catalogFiles(slot.path());
+    for (const auto& f : files)
+        if (f.rfind("region_0_0.", 0) == 0) std::remove((slot.path() + "/" + f).c_str());
+    check(!slot.exists() &&
+              mgr.load(slot, wd2, reg2, p2, d2, &outSeed, &outPlay, &day2, sp2, tr2) !=
+                  save::SaveStatus::Ok,
+          "без региона мир не открывается, а не открывается наполовину");
+    slot.removeFiles();
 }
 
 // ------------------------------------------------------------
@@ -17796,10 +17952,9 @@ void testWorldsMenuCreateAndTransfer() {
         mgr.init("build/hostcheck");
         const save::SaveSlot from = mgr.slots().slot(0, 1);
         const save::SaveSlot to   = mgr.slots().slot(1, 1);
-        std::remove(from.dataPath().c_str());
-        std::remove(from.metaPath().c_str());
-        std::remove(to.dataPath().c_str());
-        std::remove(to.metaPath().c_str());
+        from.removeFiles();
+        to.removeFiles();
+        mgr.slots().slot(2, 1).removeFiles();
 
         constexpr u64 SEED = 0x2B0AD5ull;
         world::ChunkManager wd(SEED, 2);
@@ -17852,11 +18007,11 @@ void testWorldsMenuCreateAndTransfer() {
         check(files.size() == 1, "и виден в списке выгруженных");
 
         // Забираем в ДРУГОЙ слот — тот, где ничего не было.
-        check(!to.dataExists(), "целевой слот пуст");
+        check(!to.occupied(), "целевой слот пуст");
         check(save::importSlot(outPath, to) == save::TransferStatus::Ok,
               "файл загружен обратно");
-        check(to.dataExists() && to.metaExists(),
-              "и в слоте появились оба файла");
+        check(to.exists() && save::catalogFiles(to.path()) == save::catalogFiles(from.path()),
+              "и в слоте — тот же каталог: манифест и все части");
 
         save::SlotMeta back;
         check(mgr.peekMeta(to, back) == save::SaveStatus::Ok, "метаданные читаются");
@@ -17893,7 +18048,7 @@ void testWorldsMenuCreateAndTransfer() {
         check(save::importSlot(junk, mgr.slots().slot(2, 1))
               == save::TransferStatus::BadFile,
               "мусор вместо мира отвергается");
-        check(!mgr.slots().slot(2, 1).dataExists(),
+        check(!mgr.slots().slot(2, 1).occupied(),
               "и слот от этого не испортился");
 
         // И чужой файл, устроенный ПРАВИЛЬНО, но не наш: длины сходятся,
@@ -17906,9 +18061,9 @@ void testWorldsMenuCreateAndTransfer() {
             if (af) {
                 const u8 head[16] = {
                     'N','O','P','E',            // не наша метка
-                    1, 0, 0, 0,                 // версия та же
-                    2, 0, 0, 0,                 // метаданных 2 байта
-                    2, 0, 0, 0,                 // тела 2 байта
+                    2, 0, 0, 0,                 // версия та же
+                    1, 0, 0, 0,                 // один файл
+                    2, 0, 0, 0,                 // имя в 2 байта
                 };
                 std::fwrite(head, 1, sizeof(head), af);
                 std::fwrite("abcd", 1, 4, af);
@@ -17918,16 +18073,14 @@ void testWorldsMenuCreateAndTransfer() {
         check(save::importSlot(alien, mgr.slots().slot(2, 1))
               == save::TransferStatus::BadFile,
               "и правильно устроенный чужой файл — тоже");
-        check(!mgr.slots().slot(2, 1).dataExists(),
+        check(!mgr.slots().slot(2, 1).occupied(),
               "слот по-прежнему пуст");
         std::remove(alien.c_str());
 
         std::remove(junk.c_str());
         std::remove(outPath.c_str());
-        std::remove(from.dataPath().c_str());
-        std::remove(from.metaPath().c_str());
-        std::remove(to.dataPath().c_str());
-        std::remove(to.metaPath().c_str());
+        from.removeFiles();
+        to.removeFiles();
     }
 
     // ---- 7. Общий каталог: туда, где файл увидят другие программы ----
@@ -19571,22 +19724,22 @@ void testBossStaysAndStaysDead() {
         mobs::Spawner sp;
         world::DayCycle day;
         day.reset(0.5f, 0);
-        for (i32 i = 0; i < 12; ++i) sp.update(mgr, reg, sim::one({ ecs::Entity{}, near }), day, SEED, 0.5f);
+        for (i32 i = 0; i < 12; ++i) sp.update(mgr, nextTick(reg), sim::one({ ecs::Entity{}, near }), day, SEED, 0.5f);
         check(bossesIn(reg).size() == 1, "босс в замке поставлен");
 
         // ---- Уход ----
         const glm::vec3 away = near + glm::vec3(200.f, 0.f, 0.f);
-        for (i32 i = 0; i < 20; ++i) sp.update(mgr, reg, sim::one({ ecs::Entity{}, away }), day, SEED, 0.5f);
+        for (i32 i = 0; i < 20; ++i) sp.update(mgr, nextTick(reg), sim::one({ ecs::Entity{}, away }), day, SEED, 0.5f);
         check(bossesIn(reg).size() == 1, "игрок ушёл на двести блоков — босс на месте");
 
         // ---- Смерть ----
         const auto bosses = bossesIn(reg);
         if (!bosses.empty())
             if (auto* ag = reg.get<ecs::AIAgent>(bosses[0])) ag->state = ecs::AIAgent::Dead;
-        sp.update(mgr, reg, sim::one({ ecs::Entity{}, near }), day, SEED, 0.016f);
+        sp.update(mgr, nextTick(reg), sim::one({ ecs::Entity{}, near }), day, SEED, 0.016f);
         check(sp.bossDefeated(key), "смерть босса замечена");
         for (ecs::Entity e : bossesIn(reg)) reg.destroy(e);
-        for (i32 i = 0; i < 12; ++i) sp.update(mgr, reg, sim::one({ ecs::Entity{}, near }), day, SEED, 0.5f);
+        for (i32 i = 0; i < 12; ++i) sp.update(mgr, nextTick(reg), sim::one({ ecs::Entity{}, near }), day, SEED, 0.5f);
         check(bossesIn(reg).empty(), "убитый босс не появляется снова");
 
         // ---- Сохранение и возвращение в игру ----
@@ -19746,7 +19899,7 @@ void testSpawnsStandOnGround() {
         for (i32 round = 0; round < 2; ++round) {
             day.reset(round == 0 ? 0.02f : 0.40f, 0);
             for (i32 i = 0; i < 240; ++i) {
-                sp.update(mgr, reg, sim::one({ ecs::Entity{}, at }), day, seed, 0.5f);
+                sp.update(mgr, nextTick(reg), sim::one({ ecs::Entity{}, at }), day, seed, 0.5f);
                 if (withNpc) ns.update(mgr, reg, sim::one({ ecs::Entity{}, at }), seed, 0.5f);
             }
         }
@@ -19925,7 +20078,7 @@ void testBossesAndDaylightMonsters() {
                 day.reset(0.5f, 0);        // ровно полдень
 
                 for (i32 i = 0; i < 400; ++i)
-                    sp.update(mgr, reg, sim::one({ ecs::Entity{}, at }), day, SEED, 0.5f);
+                    sp.update(mgr, nextTick(reg), sim::one({ ecs::Entity{}, at }), day, SEED, 0.5f);
 
                 i32 hostile = 0, peaceful = 0;
                 std::map<u16, i32> seen;
@@ -20029,7 +20182,7 @@ void testBossesAndDaylightMonsters() {
             day.reset(0.5f, 0);          // полдень: босса это не касается
 
             for (i32 i = 0; i < 12; ++i)
-                sp.update(mgr, reg, sim::one({ ecs::Entity{}, near }), day, SEED, 0.5f);
+                sp.update(mgr, nextTick(reg), sim::one({ ecs::Entity{}, near }), day, SEED, 0.5f);
 
             // Ищем боссов рядом с залом.
             i32 bosses = 0, inside = 0;
@@ -20092,7 +20245,7 @@ void testBossesAndDaylightMonsters() {
                 day.reset(0.02f, 0);     // ночь: обычным тварям нужен мрак
 
                 for (i32 i = 0; i < 200; ++i)
-                    sp.update(mgr, reg, sim::one({ ecs::Entity{}, at }), day, SEED, 0.5f);
+                    sp.update(mgr, nextTick(reg), sim::one({ ecs::Entity{}, at }), day, SEED, 0.5f);
 
                 // Сколько тварей оказалось ВЫШЕ земли, но внутри
                 // ствола, — то есть на этажах дерева.
@@ -20361,11 +20514,8 @@ void testWorldKeepsItsSlot() {
     save::SaveManager mgr;
     mgr.init("build/hostcheck/slots_home");
     for (u32 p = 0; p < save::SaveSlotManager::NUM_PROFILES; ++p)
-        for (u32 q = 0; q < save::SaveSlotManager::NUM_SLOTS; ++q) {
-            const save::SaveSlot sl = mgr.slots().slot(p, q);
-            std::remove(sl.dataPath().c_str());
-            std::remove(sl.metaPath().c_str());
-        }
+        for (u32 q = 0; q < save::SaveSlotManager::NUM_SLOTS; ++q)
+            mgr.slots().slot(p, q).removeFiles();
 
     u32 p = 9, q = 9;
     check(save::firstFreeSlot(mgr.slots(), p, q) && p == 0 && q == 0,
@@ -20389,13 +20539,16 @@ void testWorldKeepsItsSlot() {
     check(save::firstFreeSlot(mgr.slots(), p, q) && p == 0 && q == 2,
           "следующий свободный — за занятыми");
 
-    // Метаданные без сейва — слот всё равно не свободен: там лежит
+    // Каталог без части — слот всё равно не свободен: там лежит
     // чей-то мир, пусть и повреждённый.
     const save::SaveSlot half = mgr.slots().slot(0, 2);
     check(fill(0, 2), "третий занят");
-    std::remove(half.dataPath().c_str());
+    const std::vector<std::string> halfFiles = save::catalogFiles(half.path());
+    check(halfFiles.size() > 1, "в каталоге манифест и части");
+    if (halfFiles.size() > 1) std::remove((half.path() + "/" + halfFiles[1]).c_str());
+    check(!half.exists() && half.occupied(), "без части мир не целый, но слот занят");
     check(save::firstFreeSlot(mgr.slots(), p, q) && p == 1 && q == 0,
-          "слот с одними метаданными не отдаётся новому миру");
+          "слот с повреждённым миром не отдаётся новому миру");
 
     bool allFilled = true;
     for (u32 pp = 0; pp < save::SaveSlotManager::NUM_PROFILES; ++pp)
@@ -20405,11 +20558,8 @@ void testWorldKeepsItsSlot() {
           "все заняты — свободного нет, и создание мира спросит");
 
     for (u32 pp = 0; pp < save::SaveSlotManager::NUM_PROFILES; ++pp)
-        for (u32 qq = 0; qq < save::SaveSlotManager::NUM_SLOTS; ++qq) {
-            const save::SaveSlot sl = mgr.slots().slot(pp, qq);
-            std::remove(sl.dataPath().c_str());
-            std::remove(sl.metaPath().c_str());
-        }
+        for (u32 qq = 0; qq < save::SaveSlotManager::NUM_SLOTS; ++qq)
+            mgr.slots().slot(pp, qq).removeFiles();
 
     // Выход, закрытие окна, потеря фокуса и автосейв идут через
     // saveWorld — в слот мира, а не в слот автосохранения.
@@ -20440,8 +20590,7 @@ void testContinueLastWorldAndFilePicker() {
         save::SaveManager mgr;
         mgr.init("build/hostcheck");
         const save::SaveSlot slot = mgr.slots().slot(2, 0);
-        std::remove(slot.dataPath().c_str());
-        std::remove(slot.metaPath().c_str());
+        slot.removeFiles();
 
         u64 seed = 123;
         check(!save::continueWorld(mgr.slots(), -1, -1, seed),
@@ -20474,12 +20623,13 @@ void testContinueLastWorldAndFilePicker() {
               "теперь продолжать есть что");
         check(seed == MINE, "и зерно взято из его метаданных");
 
-        // Метаданные без сейва — это не мир: открывать нечего.
-        std::remove(slot.dataPath().c_str());
-        check(!save::continueWorld(mgr.slots(), 2, 0, seed),
-              "метаданные без сейва миром не считаются");
+        // Манифест без части — это не мир: открывать нечего.
+        const std::vector<std::string> files = save::catalogFiles(slot.path());
+        if (files.size() > 1) std::remove((slot.path() + "/" + files.back()).c_str());
+        check(files.size() > 1 && !save::continueWorld(mgr.slots(), 2, 0, seed),
+              "манифест без части миром не считается");
 
-        std::remove(slot.metaPath().c_str());
+        slot.removeFiles();
     }
 
     // ---- 2. Слот прошлого мира переживает перезапуск ----
@@ -20974,7 +21124,7 @@ void testLairHoldsOneBeast() {
     ecs::Registry reg;
     mobs::Spawner spawner;
     for (int i = 0; i < 300; ++i)
-        spawner.update(world, reg, sim::one({ ecs::Entity{}, playerPos }), day, SEED, 0.6f);
+        spawner.update(world, nextTick(reg), sim::one({ ecs::Entity{}, playerPos }), day, SEED, 0.6f);
 
     int inside = 0, wrongInside = 0, total = 0;
     {
@@ -23048,12 +23198,13 @@ void testDeadNpcStaysDead() {
     // Та же деревня, что и в проверке домов, и найденная тем же
     // способом — через общую раскладку, а не копию её правил.
     world::VillageSite site;
+    settlement::SettlementId homeId = 0;
     for (i32 r = 0; r < 12 && !site.exists; ++r)
         for (i32 a = -r; a <= r && !site.exists; ++a)
             for (i32 b = -r; b <= r && !site.exists; ++b) {
                 if (std::max(std::abs(a), std::abs(b)) != r) continue;
                 const auto s2 = world::villageAt(a, b, SEED, &mgr.generator());
-                if (s2.exists) site = s2;
+                if (s2.exists) { site = s2; homeId = settlement::settlementId(a, b); }
             }
     if (!site.exists) { check(false, "деревня не нашлась"); return; }
 
@@ -23086,7 +23237,11 @@ void testDeadNpcStaysDead() {
     if (born.empty()) return;
 
     // ---- Убиваем одного ----
+    //
+    // Убийца — отдельная сущность: смерть жителя — событие поселения,
+    // и в нём записано, кто её причина.
     const u64 victim = *born.begin();
+    const ecs::Entity killer = reg.create();
     {
         auto& pool = reg.pool<npc::NpcAI>();
         for (usize i = 0; i < pool.size(); ++i) {
@@ -23095,13 +23250,31 @@ void testDeadNpcStaysDead() {
             if (!tag || tag->persistKey != victim) continue;
             if (auto* hp = reg.get<ecs::Health>(e)) hp->current = 0.f;
             if (auto* ai = pool.get(e)) ai->state = npc::NpcAI::Dead;
+            if (auto* se = reg.get<combat::StatusEffects>(e)) se->lastAttacker = killer.id;
             break;
         }
     }
     pump(home, 1);
-    check(spawner.isDead(victim), "спавнер запомнил убитого");
+    check(spawner.isDead(homeId, victim), "спавнер запомнил убитого");
     check(reg.pool<npc::NpcAI>().size() == born.size(),
           "и оставил тело дожить свою анимацию, а не убрал сразу");
+    // Тело лежит, спавнер видит его каждый кадр — событие одно.
+    pump(home, 30);
+    {
+        const settlement::Settlement* s = spawner.settlements().at(
+            mgr.generator(), settlement::settlementX(homeId), settlement::settlementZ(homeId), SEED);
+        u32 kills = 0;
+        u64 source = 0;
+        if (s)
+            for (const auto& ev : s->journal)
+                if (ev.type == settlement::EventType::ResidentKilled && ev.target == victim) {
+                    ++kills;
+                    source = ev.source;
+                }
+        check(kills == 1, "смерть жителя — одно событие, сколько бы кадров ни лежало тело");
+        check(source != 0 && source == reg.stableId(killer),
+              "и в нём записан убийца — устойчивым номером");
+    }
 
     // Тело убирает npc_ai через три секунды — здесь за него.
     {
@@ -23141,17 +23314,20 @@ void testDeadNpcStaysDead() {
         check(missing == 0, "а все остальные вернулись");
     }
 
-    // ---- Список переживает сохранение ----
+    // ---- Смерть переживает сохранение ----
+    //
+    // Сохраняется не список убитых, а отклонения поселений
+    // (settlement::Settlements): кто умер — одно из них.
+    save::ByteWriter saved;
+    spawner.settlements().write(saved);
     {
-        save::ByteWriter w;
-        save::serializeNpcState(w, spawner);
-        save::ByteReader r(w.data());
+        save::ByteReader r(saved.data());
         npc::NpcSpawner restored;
-        check(save::deserializeNpcState(r, restored),
-              "список убитых записан и прочитан");
-        check(restored.isDead(victim),
+        check(restored.settlements().read(r),
+              "отклонения поселений записаны и прочитаны");
+        check(restored.isDead(homeId, victim),
               "и убитый остался убитым после загрузки");
-        check(!restored.isDead(victim ^ 1ull),
+        check(!restored.isDead(homeId, victim ^ 1ull),
               "а посторонний ключ в список не попал");
     }
 
@@ -23167,13 +23343,1108 @@ void testDeadNpcStaysDead() {
         const std::set<u64> live = liveKeys(reg2);
         check(live.count(victim) == 1, "до загрузки житель на месте");
 
-        sp2.setDeadKeys({ victim });
+        save::ByteReader r(saved.data());
+        check(sp2.settlements().read(r), "загрузка поверх стоящей деревни");
         sp2.update(mgr, reg2, sim::one({ ecs::Entity{}, home }), SEED);
         const std::set<u64> after = liveKeys(reg2);
         check(after.count(victim) == 0, "после загрузки его убрали");
         check(after.size() == live.size() - 1,
               "и убрали ровно его одного");
     }
+
+    // ---- Умершие от голода уходят и с улиц ----
+    //
+    // Смерть бывает не только от руки: деревня без еды теряет жителей,
+    // пока догоняет своё время (settlement::advance), и их сущности не
+    // должны стоять дальше.
+    {
+        settlement::Settlements& st = spawner.settlements();
+        settlement::Settlement* s = st.at(mgr.generator(), settlement::settlementX(homeId),
+                                          settlement::settlementZ(homeId), SEED);
+        check(s != nullptr, "поселение деревни построено");
+        if (!s) return;
+        for (const auto& r : s->residents)
+            if (r.job == settlement::Profession::Farmer || r.job == settlement::Profession::Hunter)
+                st.markDead(homeId, r.key);
+        s->stock.clear();
+        const u32 fed = s->alive();
+        st.setTime(st.time() + 10.0 * (f64)world::DayCycle::DAY_LENGTH_SEC + 1.0);
+        // Два прохода спавна (раз в 0.75 с): после догона — ещё кадры,
+        // в которые убираются умершие.
+        pump(home, 120);
+        usize liveHere = 0;
+        for (u64 k : liveKeys(reg)) liveHere += s->resident(k) ? 1u : 0u;
+        check(s->alive() < fed, "в деревне без еды умирают от голода");
+        check(liveHere == s->alive(), "и на улицах её жителей столько, сколько живых в записях");
+    }
+}
+
+// ------------------------------------------------------------
+// Поселение как данные (этап 3, шаг 3.3)
+// ------------------------------------------------------------
+//
+// Деревня была раскладкой из зерна: нарисовать и заселить можно, но ни
+// числа жителей, ни запасов, ни времени. Теперь она — база из зерна
+// (settlement::baseline) плюс отклонения (settlement::Settlements), а
+// жители-сущности — материализация записей.
+void testSettlementState() {
+    group("поселение: жители, профессии, склад — база и отклонения");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    constexpr u64 SEED = 0x71A6E;
+    world::TerrainGenerator gen(SEED);
+
+    // Поселения всех укладов из округи.
+    std::vector<std::pair<i32, i32>> cells;
+    int perStyle[(u8)world::VillageStyle::Count] = {};
+    for (i32 sz = -14; sz <= 14; ++sz)
+        for (i32 sx = -14; sx <= 14; ++sx)
+            if (world::villageAt(sx, sz, SEED, &gen).exists) cells.push_back({ sx, sz });
+    check(cells.size() > 20, "деревень в округе хватает");
+
+    // ---- 1. База: та же при каждом вопросе, из зерна и рельефа ----
+    bool same = true, keysOk = true, jobsOk = true, stockOk = true, elder = true;
+    bool woodlandMiners = false;
+    u32 perJob[(u32)settlement::Profession::Count] = {};
+    for (const auto& [sx, sz] : cells) {
+        settlement::Settlement a, b;
+        const bool okA = settlement::baseline(gen, sx, sz, SEED, a);
+        // Другой генератор с тем же зерном — как другой сеанс: база не
+        // зависит от того, какие чанки загружены и в каком порядке.
+        world::TerrainGenerator gen2(SEED);
+        const bool okB = settlement::baseline(gen2, sx, sz, SEED, b);
+        if (!okA || !okB || a.residents.size() != b.residents.size() ||
+            a.stock.size() != b.stock.size()) { same = false; continue; }
+        for (usize i = 0; i < a.residents.size(); ++i) {
+            const auto& ra = a.residents[i];
+            const auto& rb = b.residents[i];
+            if (ra.key != rb.key || ra.job != rb.job || ra.npcType != rb.npcType ||
+                ra.home != rb.home) same = false;
+            // Ключ жителя — тот же, что получит сущность.
+            if (ra.key != npc::npcPersistentKey(sx, sz, (u32)i)) keysOk = false;
+            if ((u32)ra.job >= (u32)settlement::Profession::Count) jobsOk = false;
+            ++perJob[(u32)ra.job];
+            if (a.site.style == world::VillageStyle::Woodland &&
+                ra.job == settlement::Profession::Miner) woodlandMiners = true;
+        }
+        for (usize i = 0; i < a.stock.size(); ++i) {
+            if (a.stock[i].itemId != b.stock[i].itemId || a.stock[i].count != b.stock[i].count)
+                same = false;
+            if (a.stock[i].count == 0 || (i > 0 && a.stock[i - 1].itemId >= a.stock[i].itemId))
+                stockOk = false;
+        }
+        if (a.count(settlement::Profession::Elder) != 1) elder = false;
+        ++perStyle[(u8)a.site.style];
+    }
+    check(same, "база поселения одна и та же при каждом вопросе и в другом сеансе");
+    check(keysOk, "ключ жителя — npcPersistentKey(sx, sz, номер), тот же, что у сущности");
+    check(jobsOk && elder, "у каждого жителя профессия, староста в каждой деревне ровно один");
+    check(!woodlandMiners, "в лесной деревне рудокопов нет");
+    bool allJobs = true;
+    for (u32 j = 0; j < (u32)settlement::Profession::Count; ++j) allJobs = allJobs && perJob[j] > 0;
+    check(allJobs, "в округе встречаются все профессии");
+    check(stockOk, "склад — по возрастанию предметов, без пустых строк");
+
+    // ---- 2. Склад — нормы профессий, настоящие предметы ----
+    {
+        const auto& [sx, sz] = cells[0];
+        settlement::Settlement st;
+        settlement::baseline(gen, sx, sz, SEED, st);
+        u32 wantBread = 0;
+        for (const auto& r : st.residents)
+            for (const auto& s : settlement::professions().get(r.job).reserve)
+                if (s.itemId == items::ITEM_BREAD) wantBread += s.count;
+        check(wantBread > 0 && st.stockOf(items::ITEM_BREAD) == wantBread,
+              "хлеба на складе — сумма норм всех жителей");
+        bool real = true;
+        for (const auto& s : st.stock) real = real && s.itemId > 0 && s.itemId < items::ITEM_COUNT;
+        check(real, "на складе только настоящие предметы");
+        check(st.simulatedTo == 0.0, "база посчитана к началу мира");
+    }
+
+    // ---- 3. Спавнер заселяет деревню из записей поселения ----
+    {
+        const auto& [sx, sz] = cells[0];
+        world::ChunkManager mgr(SEED, 1);
+        std::vector<npc::NpcSpec> specs;
+        std::vector<u64> keys;
+        settlement::Settlement st;
+        settlement::baseline(gen, sx, sz, SEED, st);
+        check(npc::generateVillageNpcs(mgr, sx, sz, SEED, specs, keys) &&
+                  specs.size() == st.residents.size() && keys.size() == st.residents.size(),
+              "состав деревни у спавнера — жители базы поселения");
+    }
+
+    // ---- 4. Отклонения: смерть, сохранение, база не трогается ----
+    {
+        const auto& [sx, sz] = cells[1];
+        settlement::Settlements store;
+        settlement::Settlement* s = store.at(gen, sx, sz, SEED);
+        check(s != nullptr && store.at(gen, sx, sz, SEED) == s,
+              "поселение строится один раз и дальше то же");
+        if (!s) return;
+        const u32 before = s->alive();
+        const u64 victim = s->residents.back().key;
+        const settlement::SettlementId sid = s->id;
+        check(store.markDead(sid, victim) && s->alive() == before - 1 && store.isDead(sid, victim),
+              "смерть жителя — отклонение: на одного живого меньше");
+        check(!store.markDead(sid, victim), "дважды умереть нельзя");
+        check(store.deviationCount() == 1, "отклонение одно — у этого поселения");
+
+        save::ByteWriter w;
+        store.write(w);
+        settlement::Settlements loaded;
+        save::ByteReader r(w.data());
+        check(loaded.read(r) && loaded.isDead(sid, victim) && loaded.builtCount() == 0,
+              "отклонения сохраняются, а база — нет");
+        settlement::Settlement* again = loaded.at(gen, sx, sz, SEED);
+        check(again && again->alive() == before - 1 && !again->resident(victim)->alive,
+              "после загрузки база строится заново, и отклонение ложится поверх");
+
+        settlement::Settlement fresh;
+        settlement::baseline(gen, sx, sz, SEED, fresh);
+        check(fresh.alive() == before, "сама база от отклонений не меняется");
+
+        // Поселения без отклонений в файл не попадают.
+        settlement::Settlements quiet;
+        quiet.at(gen, cells[2].first, cells[2].second, SEED);
+        save::ByteWriter q;
+        quiet.write(q);
+        check(q.size() == 1, "поселение без отклонений не пишется вовсе");
+    }
+
+    // ---- 5. Где деревни нет — поселения нет ----
+    {
+        bool none = false;
+        settlement::Settlements store;
+        for (i32 sx = -14; sx <= 14 && !none; ++sx)
+            for (i32 sz = -14; sz <= 14 && !none; ++sz)
+                if (!world::villageAt(sx, sz, SEED, &gen).exists)
+                    none = store.at(gen, sx, sz, SEED) == nullptr;
+        check(none, "без деревни поселения нет");
+    }
+}
+
+// ------------------------------------------------------------
+// Время поселения и догон (этап 3, шаг 3.4)
+// ------------------------------------------------------------
+//
+// Поселение живёт по суткам мира: ест, работает, голодает. Проверки —
+// раздел XXVIII «Больших королевств»: детерминизм, догон одним вызовом
+// равен догону по шагам, предметы не берутся из воздуха и не пропадают,
+// работа — только при входах, месте и работнике, вмешательство игрока
+// переживает догон и сохранение, большой срок не зависает.
+namespace {
+
+bool sameSettlement(const settlement::Settlement& a, const settlement::Settlement& b) {
+    if (a.hungerDays != b.hungerDays || a.residents.size() != b.residents.size() ||
+        a.stock.size() != b.stock.size() || a.sites.size() != b.sites.size()) return false;
+    for (usize i = 0; i < a.residents.size(); ++i)
+        if (a.residents[i].alive != b.residents[i].alive) return false;
+    for (usize i = 0; i < a.stock.size(); ++i)
+        if (a.stock[i].itemId != b.stock[i].itemId || a.stock[i].count != b.stock[i].count)
+            return false;
+    for (usize i = 0; i < a.sites.size(); ++i)
+        if (a.sites[i].amount != b.sites[i].amount) return false;
+    return true;
+}
+
+/// Итог нескольких вызовов advance() — чтобы сравнить с одним.
+struct Totals {
+    std::map<u16, std::pair<u64, u64>> items;
+    u64 extracted[(u32)settlement::SiteKind::Count] = {};
+    u64 regrown[(u32)settlement::SiteKind::Count]   = {};
+
+    void add(const settlement::Report& r) {
+        for (const settlement::Flow& f : r.items) {
+            items[f.itemId].first  += f.produced;
+            items[f.itemId].second += f.consumed;
+        }
+        for (u32 k = 0; k < (u32)settlement::SiteKind::Count; ++k) {
+            extracted[k] += r.extracted[k];
+            regrown[k]   += r.regrown[k];
+        }
+    }
+    bool operator==(const Totals& o) const {
+        for (u32 k = 0; k < (u32)settlement::SiteKind::Count; ++k)
+            if (extracted[k] != o.extracted[k] || regrown[k] != o.regrown[k]) return false;
+        return items == o.items;
+    }
+};
+
+/// Предмет не появляется и не исчезает: конец = начало + принесено −
+/// съедено; место: конец = начало − взято + отросло.
+bool conserved(const settlement::Settlement& before, const settlement::Settlement& after,
+               const Totals& t) {
+    std::set<u16> ids;
+    for (const auto& s : before.stock) ids.insert(s.itemId);
+    for (const auto& s : after.stock) ids.insert(s.itemId);
+    for (const auto& [id, f] : t.items) ids.insert(id);
+    for (u16 id : ids) {
+        i64 want = (i64)before.stockOf(id);
+        if (auto it = t.items.find(id); it != t.items.end())
+            want += (i64)it->second.first - (i64)it->second.second;
+        if (want != (i64)after.stockOf(id)) return false;
+    }
+    for (usize i = 0; i < before.sites.size(); ++i) {
+        const u32 k = (u32)before.sites[i].kind;
+        if ((i64)before.sites[i].amount - (i64)t.extracted[k] + (i64)t.regrown[k] !=
+            (i64)after.sites[i].amount) return false;
+    }
+    return true;
+}
+
+/// Положить на склад ровно n штук — для постановки опыта.
+void setStock(settlement::Settlement& s, u16 itemId, u32 n) {
+    auto it = std::lower_bound(s.stock.begin(), s.stock.end(), itemId,
+                               [](const settlement::Stock& a, u16 id) { return a.itemId < id; });
+    const bool has = it != s.stock.end() && it->itemId == itemId;
+    if (n == 0) { if (has) s.stock.erase(it); return; }
+    if (has) it->count = n;
+    else s.stock.insert(it, settlement::Stock{ itemId, n });
+}
+
+u32 killAll(settlement::Settlement& s, settlement::Profession p) {
+    u32 n = 0;
+    for (auto& r : s.residents)
+        if (r.alive && r.job == p) { r.alive = false; ++n; }
+    return n;
+}
+
+} // namespace
+
+void testSettlementTime() {
+    group("поселение: время, догон, работа и голод");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    using settlement::Profession;
+    constexpr u64 SEED = 0x71A6E;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    world::TerrainGenerator gen(SEED);
+
+    std::vector<std::pair<i32, i32>> cells;
+    bool negative = false;
+    for (i32 sz = -10; sz <= 10; ++sz)
+        for (i32 sx = -10; sx <= 10; ++sx)
+            if (world::villageAt(sx, sz, SEED, &gen).exists) {
+                cells.push_back({ sx, sz });
+                negative = negative || (sx < 0 && sz < 0);
+            }
+    check(cells.size() > 10 && negative, "деревень в округе хватает, есть и в отрицательных координатах");
+
+    auto base = [&](i32 sx, i32 sz) {
+        settlement::Settlement s;
+        settlement::baseline(gen, sx, sz, SEED, s);
+        return s;
+    };
+
+    // ---- 1. Детерминизм, прокорм, цикл ----
+    {
+        bool determ = true, fed = true, whole = true, cons = true, capped = true;
+        u64 maxLived = 0;
+        for (const auto& [sx, sz] : cells) {
+            settlement::Settlement a = base(sx, sz);
+            world::TerrainGenerator gen2(SEED);
+            settlement::Settlement b;
+            settlement::baseline(gen2, sx, sz, SEED, b);
+            const settlement::Settlement a0 = a;
+            const settlement::Report ra = settlement::advance(a, 1000.0 * DAY + 5.0);
+            settlement::advance(b, 1000.0 * DAY + 5.0);
+            determ = determ && sameSettlement(a, b);
+            fed    = fed && a.alive() == a0.alive() && a.hungerDays == 0;
+            whole  = whole && !ra.truncated && ra.days == 1000;
+            maxLived = std::max(maxLived, ra.livedDays);
+            Totals t;
+            t.add(ra);
+            cons = cons && conserved(a0, a, t);
+            for (const auto& st : a.stock)
+                capped = capped && st.count <= std::max(a.capacityOf(st.itemId), a0.stockOf(st.itemId));
+        }
+        std::printf("       поселений %zu, до цикла прожито не больше %llu суток из 1000\n",
+                    cells.size(), (unsigned long long)maxLived);
+        check(determ, "тот же мир и то же время — то же поселение, в любом сеансе");
+        check(fed, "деревня по базе себя кормит: за тысячу суток ни голода, ни смертей");
+        check(whole && maxLived < 1000, "тысяча суток — не тысяча шагов: поселение приходит в цикл");
+        check(cons, "предметы и места: конец = начало + принесено − съедено");
+        check(capped, "работа не переполняет склад сверх ёмкости");
+    }
+
+    // ---- 2. Догон: одним вызовом — то же, что по шагам ----
+    //
+    // И для сытой деревни, и для голодной: у голодной сутки решают, кто
+    // умрёт, и ключ этого решения — поселение и номер суток, а не
+    // номер вызова.
+    {
+        bool same = true, ledger = true;
+        const usize n = std::min<usize>(cells.size(), 8);
+        for (usize i = 0; i < n; ++i) {
+            for (int hungry = 0; hungry < 2; ++hungry) {
+                settlement::Settlement start = base(cells[i].first, cells[i].second);
+                if (hungry) {
+                    killAll(start, Profession::Farmer);
+                    killAll(start, Profession::Hunter);
+                }
+                const f64 T = 137.4 * DAY;
+
+                settlement::Settlement one = start;
+                Totals tOne;
+                tOne.add(settlement::advance(one, T));
+
+                settlement::Settlement daily = start;
+                Totals tDaily;
+                for (int d = 1; d <= 137; ++d) tDaily.add(settlement::advance(daily, d * DAY + 7.0));
+                tDaily.add(settlement::advance(daily, T));
+
+                settlement::Settlement uneven = start;
+                Totals tUneven;
+                for (f64 t = 0.37 * DAY; t < T; t += 0.37 * DAY)
+                    tUneven.add(settlement::advance(uneven, t));
+                tUneven.add(settlement::advance(uneven, T));
+
+                same   = same && sameSettlement(one, daily) && sameSettlement(one, uneven);
+                ledger = ledger && tOne == tDaily && tOne == tUneven;
+                if (hungry) same = same && one.alive() < start.alive();
+            }
+        }
+        check(same, "137 суток одним вызовом, по суткам и по трети суток — одно и то же поселение");
+        check(ledger, "и один и тот же итог: сколько принесено, съедено, взято из мест");
+    }
+
+    // ---- 3. Работа — только при входах, месте и работнике ----
+    {
+        // Деревня с кузнецом и рудокопами.
+        settlement::Settlement s;
+        bool found = false;
+        for (const auto& [sx, sz] : cells) {
+            s = base(sx, sz);
+            if (s.count(Profession::Smith) == 1 && s.count(Profession::Miner) > 0 &&
+                s.count(Profession::Farmer) > 0) { found = true; break; }
+        }
+        check(found, "нашлась деревня с кузнецом, рудокопами и земледельцами");
+        if (found) {
+            const u16 ORE = items::itemByKey("iron_ore");
+            const u16 INGOT = items::itemByKey("iron_ingot");
+
+            // Кузнец без руды не куёт.
+            settlement::Settlement a = s;
+            killAll(a, Profession::Miner);
+            setStock(a, ORE, 0);
+            setStock(a, INGOT, 0);
+            settlement::Report r = settlement::advance(a, DAY + 1.0);
+            check(a.stockOf(INGOT) == 0 && (!r.flow(INGOT) || r.flow(INGOT)->produced == 0),
+                  "кузнец без руды слитков не куёт");
+
+            // С рудой — куёт: две руды в слиток.
+            setStock(a, ORE, 2);
+            r = settlement::advance(a, 2.0 * DAY + 1.0);
+            check(a.stockOf(INGOT) == 1 && a.stockOf(ORE) == 0,
+                  "с рудой — куёт: две руды ушли, слиток пришёл");
+
+            // Склад по слиткам полон — не куёт, руда цела.
+            setStock(a, ORE, 10);
+            setStock(a, INGOT, a.capacityOf(INGOT));
+            r = settlement::advance(a, 3.0 * DAY + 1.0);
+            check(a.stockOf(ORE) == 10, "склад слитков полон — руду не тратит");
+
+            // Рудник пуст — рудокопы стоят; почти пуст — берут остаток,
+            // и это порог.
+            settlement::Settlement m = s;
+            settlement::Site* mine = m.siteOf(settlement::SiteKind::Mine);
+            check(mine && mine->regrow == 0, "рудник не восстанавливается");
+            if (mine) {
+                mine->amount = 3;
+                r = settlement::advance(m, DAY + 1.0);
+                bool exhausted = false;
+                for (const auto& e : r.events)
+                    exhausted = exhausted || (e.type == settlement::EventType::SiteExhausted &&
+                                              e.target == (u64)settlement::SiteKind::Mine);
+                check(m.siteOf(settlement::SiteKind::Mine)->amount == 0 &&
+                          r.extracted[(u32)settlement::SiteKind::Mine] == 3 && exhausted,
+                      "из рудника взяли ровно то, что в нём было, и он опустел — порог");
+                r = settlement::advance(m, 2.0 * DAY + 1.0);
+                check(!r.flow(items::itemByKey("stone")) ||
+                          r.flow(items::itemByKey("stone"))->produced == 0,
+                      "из пустого рудника камня нет");
+            }
+
+            // Мёртвые не работают.
+            settlement::Settlement f = s;
+            killAll(f, Profession::Farmer);
+            r = settlement::advance(f, 5.0 * DAY + 1.0);
+            check(!r.flow(items::ITEM_BREAD) || r.flow(items::ITEM_BREAD)->produced == 0,
+                  "без земледельцев хлеба не прибывает");
+        }
+    }
+
+    // ---- 4. Голод ----
+    {
+        settlement::Settlement s = base(cells[0].first, cells[0].second);
+        killAll(s, Profession::Farmer);
+        killAll(s, Profession::Hunter);
+        s.stock.clear();
+        const u32 people = s.alive();
+        settlement::Settlement twin = s;
+
+        settlement::Report r = settlement::advance(s, settlement::STARVE_DAYS * DAY + 1.0);
+        bool began = false, starved = false;
+        for (const auto& e : r.events) {
+            began   = began   || e.type == settlement::EventType::HungerBegan;
+            starved = starved || e.type == settlement::EventType::Starved;
+        }
+        check(began && starved && s.alive() == people - 1,
+              "без еды три дня — один умер, и это события «голод» и «смерть»");
+
+        r = settlement::advance(s, 30.0 * DAY + 1.0);
+        check(s.alive() == people - std::min<u32>(people, 10),
+              "дальше — по одному на каждые трое суток голода");
+        settlement::advance(twin, 30.0 * DAY + 1.0);
+        check(sameSettlement(s, twin), "и умирают одни и те же: смерть по ключу суток");
+    }
+
+    // ---- 5. Большой срок ----
+    {
+        settlement::Settlement s = base(cells[1].first, cells[1].second);
+        const u32 people = s.alive();
+        const settlement::Report r = settlement::advance(s, 4.0e9 * DAY);
+        check(!r.truncated && r.days == 4000000000ull && r.livedDays < 2000,
+              "четыре миллиарда суток — сотни шагов, без обрыва");
+        check(s.alive() == people, "и деревня за них не вымерла");
+        bool capped = true;
+        for (const auto& st : s.stock) capped = capped && st.count <= s.capacityOf(st.itemId);
+        check(capped, "и склад не переполнился");
+
+        settlement::Settlement t = base(cells[1].first, cells[1].second);
+        const settlement::Report huge = settlement::advance(t, 1.0e300);
+        check(!huge.truncated && huge.livedDays < 2000, "время на краю double — не зависание");
+        settlement::Settlement u = base(cells[1].first, cells[1].second);
+        settlement::advance(u, std::nan(""));
+        settlement::advance(u, -5.0 * DAY);
+        check(u.simulatedTo == 0.0 && sameSettlement(u, base(cells[1].first, cells[1].second)),
+              "NaN и отрицательное время поселение не трогают");
+    }
+
+    // ---- 6. Сохранение и вмешательство ----
+    {
+        const auto [sx, sz] = cells[2];
+        const auto [qx, qz] = cells[3];
+        settlement::Settlements store;
+        store.setTime(10.0 * DAY + 3.0);
+        settlement::Settlement* s = store.at(gen, sx, sz, SEED);
+        settlement::Settlement* quiet = store.at(gen, qx, qz, SEED);
+        check(s && quiet && s->simulatedTo == 10.0 * DAY + 3.0,
+              "поселение доведено до времени мира при вопросе");
+        if (!s || !quiet) return;
+        const u32 people = s->alive();
+        u32 killed = 0;
+        for (const auto& r : s->residents)
+            if (r.alive && (r.job == Profession::Farmer || r.job == Profession::Hunter))
+                killed += store.markDead(s->id, r.key) ? 1u : 0u;
+        s->stock.clear();
+        store.setTime(20.0 * DAY + 3.0);
+        store.at(gen, sx, sz, SEED);
+        store.at(gen, qx, qz, SEED);
+        check(s->alive() < people - killed, "без земледельцев и хлеба — голодная смерть");
+        check(store.deviationCount() == 1,
+              "сохраняется только то, во что вмешались: тихая деревня выводится заново");
+
+        save::ByteWriter w;
+        store.write(w);
+        settlement::Settlements loaded;
+        save::ByteReader rd(w.data());
+        check(loaded.read(rd), "состояние записано и прочитано");
+        loaded.setTime(20.0 * DAY + 3.0);
+        settlement::Settlement* s2 = loaded.at(gen, sx, sz, SEED);
+        settlement::Settlement* q2 = loaded.at(gen, qx, qz, SEED);
+        check(s2 && q2 && sameSettlement(*s, *s2) && sameSettlement(*quiet, *q2),
+              "после загрузки — то же, что до: и тронутая деревня, и тихая");
+
+        // Вмешательство переживает догон: время идёт дальше, убитые
+        // мертвы, голод продолжается.
+        if (s2) {
+            loaded.setTime(60.0 * DAY + 3.0);
+            loaded.at(gen, sx, sz, SEED);
+            bool stillDead = true;
+            for (const auto& r : s2->residents)
+                if (r.job == Profession::Farmer || r.job == Profession::Hunter)
+                    stillDead = stillDead && !r.alive;
+            check(stillDead && s2->alive() < s->alive(), "убитые остаются убитыми и после догона");
+            loaded.setTime(5.0 * DAY);
+            loaded.at(gen, sx, sz, SEED);
+            check(s2->simulatedTo == 60.0 * DAY + 3.0, "время поселения назад не идёт");
+            u64 starvedKey = 0;
+            for (const auto& r : s2->residents)
+                if (!r.alive && r.job != Profession::Farmer && r.job != Profession::Hunter)
+                    starvedKey = r.key;
+            check(starvedKey != 0 && loaded.isDead(s2->id, starvedKey),
+                  "умерший от голода — мёртв и для спавнера");
+        }
+    }
+}
+
+// ------------------------------------------------------------
+// События поселения с причинами (этап 3, шаг 3.5)
+// ------------------------------------------------------------
+//
+// У события — устойчивый номер, сутки, тип, источник, цель и причина;
+// одно событие не применяется дважды; по причинам строится история
+// «почему». Журнал — тот же при любой нарезке догона и после загрузки.
+namespace {
+
+bool sameJournal(const std::vector<settlement::Event>& a, const std::vector<settlement::Event>& b) {
+    if (a.size() != b.size()) return false;
+    for (usize i = 0; i < a.size(); ++i)
+        if (a[i].id != b[i].id || a[i].type != b[i].type || a[i].day != b[i].day ||
+            a[i].where != b[i].where || a[i].source != b[i].source ||
+            a[i].target != b[i].target || a[i].cause != b[i].cause) return false;
+    return true;
+}
+
+} // namespace
+
+void testSettlementEvents() {
+    group("поселение: события с причинами, журнал, повтор");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    using settlement::EventType;
+    using settlement::Profession;
+    constexpr u64 SEED = 0x71A6E;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    world::TerrainGenerator gen(SEED);
+
+    std::vector<std::pair<i32, i32>> cells;
+    for (i32 sz = -8; sz <= 8; ++sz)
+        for (i32 sx = -8; sx <= 8; ++sx)
+            if (world::villageAt(sx, sz, SEED, &gen).exists) cells.push_back({ sx, sz });
+    check(cells.size() >= 4, "деревень в округе хватает");
+    if (cells.size() < 4) return;
+
+    // ---- 1. Номер события — из того, что случилось ----
+    {
+        const settlement::SettlementId a = settlement::settlementId(3, -4);
+        const settlement::SettlementId b = settlement::settlementId(-4, 3);
+        const u64 id = settlement::eventId(SEED, a, EventType::Starved, 10, 77);
+        std::set<u64> ids = {
+            id,
+            settlement::eventId(SEED, b, EventType::Starved, 10, 77),
+            settlement::eventId(SEED, a, EventType::ResidentKilled, 10, 77),
+            settlement::eventId(SEED, a, EventType::Starved, 11, 77),
+            settlement::eventId(SEED, a, EventType::Starved, 10, 78),
+            settlement::eventId(SEED + 1, a, EventType::Starved, 10, 77),
+        };
+        check(id != 0 && id == settlement::eventId(SEED, a, EventType::Starved, 10, 77),
+              "то же событие — тот же номер, и он не ноль");
+        check(ids.size() == 6, "другое поселение, тип, сутки, цель или мир — другой номер");
+    }
+
+    // ---- 2. Одно событие — один раз ----
+    {
+        settlement::Settlements store;
+        store.setTime(5.0 * DAY + 1.0);
+        settlement::Settlement* s = store.at(gen, cells[0].first, cells[0].second, SEED);
+        if (!s) { check(false, "поселение построено"); return; }
+        const settlement::Resident* victim = nullptr;
+        for (const auto& r : s->residents) if (r.alive) { victim = &r; break; }
+        const u32 people = s->alive();
+
+        settlement::Event e;
+        e.type   = EventType::ResidentKilled;
+        e.day    = settlement::dayOf(store.time());
+        e.where  = s->id;
+        e.source = 0x1234;
+        e.target = victim->key;
+        e.id     = settlement::eventId(SEED, e.where, e.type, e.day, e.target);
+        const usize journal0 = s->journal.size();
+        check(store.apply(e), "вмешательство применено");
+        check(!store.apply(e), "то же событие второй раз — отказ");
+        check(!store.markDead(s->id, victim->key, 0x1234), "и то же убийство по новой — отказ");
+        check(s->alive() == people - 1 && s->journal.size() == journal0 + 1,
+              "на одного живого меньше, в журнале одна запись");
+        check(s->touched, "поселение тронуто и уйдёт в сохранение");
+
+        settlement::Event natural = e;
+        natural.type = EventType::Starved;
+        natural.id   = settlement::eventId(SEED, e.where, natural.type, e.day, e.target + 1);
+        check(!store.apply(natural), "голод и смерть от голода извне не применяются");
+
+        settlement::Event elsewhere = e;
+        elsewhere.where = settlement::settlementId(cells[0].first + 100, cells[0].second);
+        check(!store.apply(elsewhere), "в непостроенное поселение — отказ");
+    }
+
+    // ---- 3. История «почему» ----
+    //
+    // Игрок убил земледельцев и охотников — начался голод — житель
+    // умер от голода. Причины ведут от смерти к игроку.
+    const u64 PLAYER = ecs::keyedStableId(1, 42);
+    {
+        settlement::Settlements store;
+        store.setTime(3.0 * DAY + 1.0);
+        settlement::Settlement* s = store.at(gen, cells[1].first, cells[1].second, SEED);
+        if (!s) { check(false, "поселение построено"); return; }
+        u64 lastFeeder = 0;
+        for (const auto& r : s->residents)
+            if (r.alive && (r.job == Profession::Farmer || r.job == Profession::Hunter)) {
+                store.markDead(s->id, r.key, PLAYER);
+                lastFeeder = settlement::eventId(SEED, s->id, EventType::ResidentKilled,
+                                                 settlement::dayOf(store.time()), r.key);
+            }
+        s->stock.clear();
+        store.setTime(12.0 * DAY + 1.0);
+        store.at(gen, cells[1].first, cells[1].second, SEED);
+
+        const settlement::Event* began = nullptr;
+        const settlement::Event* starved = nullptr;
+        for (const auto& ev : s->journal) {
+            if (ev.type == EventType::HungerBegan && !began) began = &ev;
+            if (ev.type == EventType::Starved && !starved) starved = &ev;
+        }
+        check(began && began->cause == lastFeeder && began->day == 4,
+              "голод начался наутро, и причина — последний убитый кормилец");
+        check(starved && starved->cause == began->id && starved->source == 0,
+              "житель умер от голода, причина — голод, виновник — не житель, а поселение");
+        if (starved) {
+            const std::vector<settlement::Event> why = settlement::causes(*s, starved->id);
+            check(why.size() == 3 && why[0].type == EventType::Starved &&
+                      why[1].type == EventType::HungerBegan &&
+                      why[2].type == EventType::ResidentKilled && why[2].source == PLAYER &&
+                      why[2].cause == 0,
+                  "история: смерть от голода ← голод ← убийство, совершённое игроком");
+        }
+    }
+
+    // ---- 4. Журнал не зависит от нарезки догона ----
+    {
+        bool same = true, some = false, ended = false;
+        for (usize i = 0; i < 4; ++i) {
+            settlement::Settlement start;
+            settlement::baseline(gen, cells[i].first, cells[i].second, SEED, start);
+            for (auto& r : start.residents)
+                if (r.job == Profession::Farmer || r.job == Profession::Hunter) r.alive = false;
+            if (i == 3) {
+                // Рудник на излёте — ещё и событие без причины.
+                if (auto* m = start.siteOf(settlement::SiteKind::Mine)) m->amount = 5;
+            }
+            const f64 T = 160.3 * DAY;
+            settlement::Settlement one = start, daily = start, uneven = start;
+            settlement::advance(one, T);
+            for (int d = 1; d <= 160; ++d) settlement::advance(daily, d * DAY + 11.0);
+            settlement::advance(daily, T);
+            for (f64 t = 0.41 * DAY; t < T; t += 0.41 * DAY) settlement::advance(uneven, t);
+            settlement::advance(uneven, T);
+            same = same && sameJournal(one.journal, daily.journal) &&
+                   sameJournal(one.journal, uneven.journal) &&
+                   one.hunger == daily.hunger && one.lastLoss == daily.lastLoss;
+            some = some || !one.journal.empty();
+            for (const auto& ev : one.journal) ended = ended || ev.type == EventType::HungerEnded;
+        }
+        check(some && ended, "голод, смерти и конец голода в журнале есть");
+        check(same, "журнал одним вызовом, по суткам и по долям суток — один и тот же");
+    }
+
+    // ---- 5. Журнал переживает сохранение ----
+    {
+        settlement::Settlements store;
+        store.setTime(2.0 * DAY + 1.0);
+        settlement::Settlement* s = store.at(gen, cells[2].first, cells[2].second, SEED);
+        settlement::Settlement* q = store.at(gen, cells[3].first, cells[3].second, SEED);
+        if (!s || !q) { check(false, "поселения построены"); return; }
+        for (const auto& r : s->residents)
+            if (r.alive && r.job == Profession::Farmer) store.markDead(s->id, r.key, PLAYER);
+        s->stock.clear();
+        store.setTime(30.0 * DAY + 1.0);
+        store.at(gen, cells[2].first, cells[2].second, SEED);
+        store.at(gen, cells[3].first, cells[3].second, SEED);
+
+        save::ByteWriter w;
+        store.write(w);
+        settlement::Settlements loaded;
+        save::ByteReader rd(w.data());
+        check(loaded.read(rd), "записано и прочитано");
+        loaded.setTime(30.0 * DAY + 1.0);
+        settlement::Settlement* s2 = loaded.at(gen, cells[2].first, cells[2].second, SEED);
+        settlement::Settlement* q2 = loaded.at(gen, cells[3].first, cells[3].second, SEED);
+        check(s2 && q2 && sameJournal(s->journal, s2->journal) &&
+                  s->hunger == s2->hunger && s->lastLoss == s2->lastLoss,
+              "журнал тронутого поселения и причины голода — те же после загрузки");
+        check(s2 && q2 && sameJournal(q->journal, q2->journal),
+              "журнал тихого выводится заново тем же");
+        if (s2) {
+            bool killed = false;
+            for (const auto& r : s2->residents)
+                if (!r.alive && r.job == Profession::Farmer) {
+                    killed = true;
+                    check(!loaded.markDead(s2->id, r.key, PLAYER), "убитого после загрузки не убить снова");
+                    break;
+                }
+            check(killed, "убитые земледельцы после загрузки мертвы");
+        }
+    }
+}
+
+// ------------------------------------------------------------
+// Работы жителей у всех на глазах (этап 3, шаг 3.8)
+// ------------------------------------------------------------
+//
+// Работник рядом с участником днём идёт на своё место, работает,
+// возвращается и сдаёт на склад сделанное за сутки — теми же нормами,
+// что догон, а полночь его второй раз не считает.
+void testSettlementWork() {
+    group("поселение: работа у всех на глазах — те же нормы, без двойного счёта");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    using settlement::Profession;
+    constexpr u64 SEED = 0x71A6E;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    world::TerrainGenerator gen(SEED);
+
+    settlement::Settlements store;
+    store.setTime(3.0 * DAY + 0.45 * DAY);     // полдень четвёртых суток
+    settlement::Settlement* s = nullptr;
+    for (i32 sz = -8; sz <= 8 && !s; ++sz)
+        for (i32 sx = -8; sx <= 8 && !s; ++sx)
+            if (settlement::Settlement* t = store.at(gen, sx, sz, SEED);
+                t && t->count(Profession::Farmer) >= 2 && t->count(Profession::Guard) > 0) s = t;
+    check(s != nullptr, "деревня с земледельцами нашлась");
+    if (!s) return;
+
+    const u16 BREAD = items::ITEM_BREAD, MEAT = items::ITEM_MEAT_RAW;
+    // Еды — вдоволь мясом: хлеб не едят, и видно, сколько его испекли.
+    s->take(BREAD, s->stockOf(BREAD));
+    s->put(BREAD, 10);
+    s->take(items::ITEM_APPLE, s->stockOf(items::ITEM_APPLE));
+    s->put(MEAT, 500);
+
+    const settlement::Resident* farmer = nullptr;
+    const settlement::Resident* guard = nullptr;
+    for (const auto& r : s->residents) {
+        if (!farmer && r.job == Profession::Farmer) farmer = &r;
+        if (!guard && r.job == Profession::Guard) guard = &r;
+    }
+    const u32 farmers = s->count(Profession::Farmer);
+
+    glm::vec3 spot{ 0.f };
+    check(store.workOrder(s->id, farmer->key, spot) &&
+              glm::length(spot - s->siteOf(settlement::SiteKind::Field)->at) < 0.01f,
+          "днём земледельцу приказ — на поле своей деревни");
+    check(!store.workOrder(s->id, guard->key, spot) && !store.pickUp(s->id, guard->key),
+          "страже работы на складе нет");
+    {
+        settlement::Settlements night;
+        night.setTime(3.0 * DAY + 0.9 * DAY);
+        settlement::Settlement* n = night.at(gen, s->sx, s->sz, SEED);
+        glm::vec3 x;
+        check(n && !night.workOrder(n->id, farmer->key, x), "ночью на работу не ходят");
+    }
+
+    const settlement::Settlement twin = *s;          // та же деревня без видимой работы
+    check(store.pickUp(s->id, farmer->key) && s->stockOf(BREAD) == 10 &&
+              farmer->carrying.size() == 2 && farmer->carrying[0].count + farmer->carrying[1].count == 8,
+          "на поле испёк — хлеб и яблоки в руках, по нормам профессии, склад ещё прежний");
+    check(store.deliver(s->id, farmer->key) && s->stockOf(BREAD) == 16 && farmer->carrying.empty(),
+          "вернувшись, сдал на склад");
+    check(!store.pickUp(s->id, farmer->key) && !store.deliver(s->id, farmer->key) &&
+              !store.workOrder(s->id, farmer->key, spot),
+          "второй раз за сутки не работает, не сдаёт и не идёт");
+
+    // Сохранение помнит, кто уже отработал: тронутая деревня пишется
+    // целиком, и полночь после загрузки его не посчитает.
+    store.markDead(s->id, guard->key);
+    save::ByteWriter w;
+    store.write(w);
+    settlement::Settlements loaded;
+    save::ByteReader rd(w.data());
+    loaded.setTime(store.time());
+    settlement::Settlement* l = loaded.read(rd) ? loaded.at(gen, s->sx, s->sz, SEED) : nullptr;
+    check(l && !loaded.pickUp(l->id, farmer->key), "после загрузки второй раз не работает");
+
+    // Полночь: у деревни с видимой работой хлеба испечено меньше ровно
+    // на то, что уже сдано, — за сутки выходит одно и то же.
+    settlement::Settlement copy = twin;
+    const settlement::Report a = settlement::advance(*s, 4.0 * DAY + 1.0);
+    const settlement::Report b = settlement::advance(copy, 4.0 * DAY + 1.0);
+    const settlement::Report c = l ? settlement::advance(*l, 4.0 * DAY + 1.0) : settlement::Report{};
+    const u64 pa = a.flow(BREAD) ? a.flow(BREAD)->produced : 0;
+    const u64 pb = b.flow(BREAD) ? b.flow(BREAD)->produced : 0;
+    const u64 pc = c.flow(BREAD) ? c.flow(BREAD)->produced : 0;
+    char m[160];
+    std::snprintf(m, sizeof(m), "земледельцев %u: полночь испекла %llu, без видимой работы — %llu",
+                  farmers, (unsigned long long)pa, (unsigned long long)pb);
+    check(true, m);
+    check(pb == (u64)farmers * 6 && pa + 6 == pb, "сданное днём полночь второй раз не печёт");
+    check(pc == pa, "и после загрузки — тоже");
+    check(s->stockOf(BREAD) == copy.stockOf(BREAD),
+          "к утру склад тот же, что у деревни, где работу не видели");
+    check(store.workOrder(s->id, farmer->key, spot) == false,
+          "в полночь работы нет, а новые сутки начнутся с новым приказом");
+}
+
+// ------------------------------------------------------------
+// Работник на площадке: задача → цель → путь → действие → возврат.
+// ------------------------------------------------------------
+void testNpcGoesToWork() {
+    group("npc: работник ходит на своё место и сдаёт сделанное");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    constexpr u64 SEED = 0x71A6E;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+
+    jobs::gJobs.start(2);
+    world::ChunkManager world(SEED, 2);
+    bool ready = false;
+    for (int i = 0; i < 900 && !ready; ++i) {
+        world.update({ 8.f, 70.f, 8.f });
+        ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(ready, "мир построен");
+    if (!ready) { jobs::gJobs.stop(); return; }
+
+    const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+    for (i32 z = -30; z <= 30; ++z)
+        for (i32 x = -30; x <= 30; ++x) {
+            world.setVoxel(x, F - 1, z, world::STONE);
+            for (i32 y = F; y < F + 6; ++y) world.setVoxel(x, y, z, world::AIR);
+        }
+
+    // Поселение — настоящее, но его поле перенесено на площадку.
+    settlement::Settlements store;
+    store.setTime(2.0 * DAY + 0.4 * DAY);
+    settlement::Settlement* s = nullptr;
+    for (i32 sz = -8; sz <= 8 && !s; ++sz)
+        for (i32 sx = -8; sx <= 8 && !s; ++sx)
+            if (settlement::Settlement* t = store.at(world.generator(), sx, sz, SEED);
+                t && t->count(settlement::Profession::Farmer) > 0) s = t;
+    check(s != nullptr, "деревня с земледельцем нашлась");
+    if (!s) { jobs::gJobs.stop(); return; }
+    const glm::vec3 home{ 0.5f, (f32)F, 0.5f };
+    s->siteOf(settlement::SiteKind::Field)->at = { 16.5f, (f32)F, 4.5f };
+    const settlement::Resident* farmer = nullptr;
+    for (const auto& r : s->residents)
+        if (r.job == settlement::Profession::Farmer) { farmer = &r; break; }
+    const u32 bread0 = s->stockOf(items::ITEM_BREAD);
+
+    ecs::Registry reg;
+    reg.setService(&store);
+    const ecs::Entity e = npc::spawnNpc(world, reg, farmer->npcType, home, farmer->key);
+    check(e.valid(), "земледелец поставлен на площадку");
+    if (!e.valid()) { jobs::gJobs.stop(); return; }
+    if (auto* tag = reg.get<npc::NpcTag>(e)) tag->home = s->id;
+
+    const glm::vec3 nowhere{ 500.f, (f32)F, 500.f };
+    bool wentOut = false, worked = false, back = false;
+    f32 farthest = 0.f;
+    const f32 dt = 1.f / 60.f;
+    for (f32 t = 0.f; t < 120.f && !back; t += dt) {
+        npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
+        const auto* ai = reg.get<npc::NpcAI>(e);
+        const auto* tf = reg.get<ecs::Transform>(e);
+        if (!ai || !tf) break;
+        wentOut = wentOut || ai->state == npc::NpcAI::Work;
+        worked  = worked || (ai->state == npc::NpcAI::Work && ai->workPhase == npc::NpcAI::AtWork);
+        glm::vec3 d = tf->position - home;
+        d.y = 0.f;
+        farthest = std::max(farthest, glm::length(d));
+        back = farthest > 10.f && ai->state == npc::NpcAI::Idle;
+    }
+    jobs::gJobs.stop();
+
+    char m[160];
+    std::snprintf(m, sizeof(m), "дальше всего от дома — %.1f м", (double)farthest);
+    check(true, m);
+    check(wentOut, "днём житель ушёл работать");
+    check(worked && farthest > 12.f, "дошёл до поля и работал на нём");
+    check(back && s->resident(farmer->key)->workedFor == settlement::dayOf(store.time()) + 1,
+          "вернулся и сдал — сутки отработаны");
+    check(s->stockOf(items::ITEM_BREAD) > bread0, "и хлеб на складе прибыл");
+}
+
+// ------------------------------------------------------------
+// Материализация и агрегация (этап 3, шаг 3.9)
+// ------------------------------------------------------------
+//
+// Население ↔ особи и склад ↔ предметы в руках — без дублей и потерь.
+// Груз работника — в записи жителя: донёс — на склад, ушёл из виду или
+// наступила полночь — тоже на склад, убили по дороге — на землю
+// настоящими предметами.
+void testSettlementCargo() {
+    group("поселение: груз в руках — без дублей и потерь");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    using settlement::Profession;
+    constexpr u64 SEED = 0x71A6E;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    world::TerrainGenerator gen(SEED);
+
+    settlement::Settlements store;
+    store.setTime(3.0 * DAY + 0.5 * DAY);
+    settlement::Settlement* s = nullptr;
+    for (i32 sz = -8; sz <= 8 && !s; ++sz)
+        for (i32 sx = -8; sx <= 8 && !s; ++sx)
+            if (settlement::Settlement* t = store.at(gen, sx, sz, SEED);
+                t && t->count(Profession::Farmer) >= 2) s = t;
+    check(s != nullptr, "деревня нашлась");
+    if (!s) return;
+    const u16 BREAD = items::ITEM_BREAD;
+    s->take(BREAD, s->stockOf(BREAD));
+    s->put(BREAD, 10);
+    s->take(items::ITEM_APPLE, s->stockOf(items::ITEM_APPLE));
+    s->put(items::ITEM_MEAT_RAW, 500);
+
+    std::vector<const settlement::Resident*> farmers;
+    for (const auto& r : s->residents) if (r.job == Profession::Farmer) farmers.push_back(&r);
+
+    // ---- Груз уходит из виду и приходит к полуночи ----
+    const settlement::Settlement before = *s;
+    check(store.pickUp(s->id, farmers[0]->key), "первый отработал, хлеб в руках");
+    settlement::Settlement a = *s, b = before;
+    settlement::advance(a, 4.0 * DAY + 1.0);
+    settlement::advance(b, 4.0 * DAY + 1.0);
+    check(farmers[0]->carrying.size() > 0 && a.resident(farmers[0]->key)->carrying.empty() &&
+              a.stockOf(BREAD) == b.stockOf(BREAD),
+          "не донёс до полуночи — к утру груз на складе, и сутки те же");
+
+    // ---- Груз переживает сохранение ----
+    save::ByteWriter w;
+    store.write(w);
+    settlement::Settlements loaded;
+    save::ByteReader rd(w.data());
+    loaded.setTime(store.time());
+    settlement::Settlement* l = loaded.read(rd) ? loaded.at(gen, s->sx, s->sz, SEED) : nullptr;
+    check(l && l->resident(farmers[0]->key)->carrying.size() == farmers[0]->carrying.size() &&
+              loaded.deliver(l->id, farmers[0]->key) && l->stockOf(BREAD) == 16,
+          "груз в руках сохранился и после загрузки сдаётся");
+
+    // ---- Убили по дороге — груз отдаётся на землю, склад его не видит ----
+    check(store.pickUp(s->id, farmers[1]->key), "второй отработал");
+    const std::vector<settlement::Stock> dropped = store.dropCarried(s->id, farmers[1]->key);
+    u32 got = 0;
+    for (const auto& g : dropped) got += g.count;
+    check(got == 8 && farmers[1]->carrying.empty() && !store.deliver(s->id, farmers[1]->key),
+          "груз убитого — на землю, у жителя его больше нет, сдавать нечего");
+    settlement::Settlement c = *s;
+    settlement::advance(c, 4.0 * DAY + 1.0);
+    check(c.stockOf(BREAD) + 6 == a.stockOf(BREAD),
+          "и полночь его не возвращает: хлеб второго — на земле, а не на складе");
+}
+
+// Население ↔ особи: каждый живой житель — ровно одна сущность.
+void testResidentsMaterializeOnce() {
+    group("npc: каждый живой житель — ровно одна сущность, груз убитого — на землю");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    constexpr u64 SEED = 4242;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    world::ChunkManager mgr(SEED, 1);
+    world::VillageSite site;
+    settlement::SettlementId homeId = 0;
+    for (i32 r = 0; r < 12 && !site.exists; ++r)
+        for (i32 a = -r; a <= r && !site.exists; ++a)
+            for (i32 b = -r; b <= r && !site.exists; ++b) {
+                if (std::max(std::abs(a), std::abs(b)) != r) continue;
+                const auto s2 = world::villageAt(a, b, SEED, &mgr.generator());
+                if (s2.exists) { site = s2; homeId = settlement::settlementId(a, b); }
+            }
+    if (!site.exists) { check(false, "деревня не нашлась"); return; }
+    const glm::vec3 home{ (f32)site.center.x,
+                          (f32)mgr.generator().surfaceHeight(site.center.x, site.center.z),
+                          (f32)site.center.z };
+
+    ecs::Registry reg;
+    npc::NpcSpawner spawner;
+    spawner.settlements().setTime(1.0 * DAY + 0.5 * DAY);
+    auto pump = [&](int frames) {
+        for (int i = 0; i < frames; ++i)
+            spawner.update(mgr, reg, sim::one({ ecs::Entity{}, home }), SEED);
+    };
+    auto census = [&](std::map<u64, int>& out) {
+        out.clear();
+        auto& pool = reg.pool<npc::NpcAI>();
+        for (usize i = 0; i < pool.size(); ++i)
+            if (auto* t = reg.get<npc::NpcTag>(pool.entityAt((u32)i)); t && t->persistKey)
+                ++out[t->persistKey];
+    };
+    auto entityOf = [&](u64 key) {
+        auto& pool = reg.pool<npc::NpcAI>();
+        for (usize i = 0; i < pool.size(); ++i) {
+            const ecs::Entity e = pool.entityAt((u32)i);
+            if (auto* t = reg.get<npc::NpcTag>(e); t && t->persistKey == key) return e;
+        }
+        return ecs::Entity{};
+    };
+
+    pump(60);
+    settlement::Settlement* s = spawner.settlements().find(homeId);
+    check(s != nullptr, "поселение построено");
+    if (!s) return;
+    std::map<u64, int> seen;
+    census(seen);
+    bool once = true;
+    for (const auto& [k, n] : seen) once = once && n == 1 && s->resident(k);
+    check(once && seen.size() == s->alive(), "все живые жители в мире, каждый по одному разу");
+
+    // Один ушёл из виду отдельно — вернётся он один, остальных не удвоит.
+    const u64 wanderer = s->residents.back().key;
+    reg.destroy(entityOf(wanderer));
+    bool doubled = false;
+    for (int i = 0; i < 120; ++i) {
+        pump(1);
+        census(seen);
+        for (const auto& [k, n] : seen) doubled = doubled || n > 1;
+    }
+    check(seen.count(wanderer) == 1 && !doubled && seen.size() == s->alive(),
+          "ушедший отдельно вернулся, и никто не раздвоился");
+
+    // Убитый с грузом в руках: груз ложится на землю настоящими предметами.
+    const settlement::Resident* worker = nullptr;
+    for (const auto& r : s->residents)
+        if (r.alive && !settlement::professions().get(r.job).outputs.empty() &&
+            settlement::professions().get(r.job).site != settlement::SiteKind::None) { worker = &r; break; }
+    check(worker != nullptr, "работник в деревне есть");
+    if (!worker) return;
+    const u64 wkey = worker->key;
+    check(spawner.settlements().pickUp(homeId, wkey) && !worker->carrying.empty(),
+          "работник отработал, груз в руках");
+    std::map<u16, u32> cargo;
+    for (const auto& g : worker->carrying) cargo[g.itemId] += g.count;
+    const usize pickups0 = reg.pool<items::ItemPickup>().size();
+    if (const ecs::Entity e = entityOf(wkey); e.valid()) {
+        if (auto* hp = reg.get<ecs::Health>(e)) hp->current = 0.f;
+        if (auto* ai = reg.get<npc::NpcAI>(e)) ai->state = npc::NpcAI::Dead;
+    }
+    pump(1);
+    std::map<u16, u32> onGround;
+    auto& picks = reg.pool<items::ItemPickup>();
+    for (usize i = 0; i < picks.size(); ++i)
+        if (const auto* p = picks.get(picks.entityAt((u32)i))) onGround[p->stack.itemId] += p->stack.count;
+    check(picks.size() > pickups0 && onGround == cargo,
+          "груз убитого лежит на земле — ровно то, что он нёс");
+    check(worker->carrying.empty() && !worker->alive, "у мёртвого в записи груза нет");
+    pump(5);
+    std::map<u16, u32> again;
+    for (usize i = 0; i < picks.size(); ++i)
+        if (const auto* p = picks.get(picks.entityAt((u32)i))) again[p->stack.itemId] += p->stack.count;
+    check(again == cargo, "и не удваивается, пока тело лежит");
 }
 
 // ------------------------------------------------------------
@@ -24710,7 +25981,7 @@ void testSaveFileRoundTrip() {
     save::SaveManager mgr;
     mgr.init("build/hostcheck");
     const save::SaveSlot slot = mgr.slots().slot(0, 0);
-    std::remove(slot.dataPath().c_str());
+    slot.removeFiles();
 
     constexpr u64 SEED = 0xC0FFEEULL;
     world::ChunkManager world(SEED, 2);
@@ -24732,19 +26003,21 @@ void testSaveFileRoundTrip() {
                                          SEED, 777, day, spawner, treasures);
     if (ws != save::SaveStatus::Ok)
         std::printf("    (статус записи: %d, путь: %s)\n",
-                    (int)ws, slot.dataPath().c_str());
+                    (int)ws, slot.path().c_str());
     check(ws == save::SaveStatus::Ok, "сейв записан");
 
-    // Файл на диске обязан начинаться с заголовка полного размера.
-    std::FILE* f = std::fopen(slot.dataPath().c_str(), "rb");
-    check(f != nullptr, "файл сейва появился");
-    if (f) {
-        std::fseek(f, 0, SEEK_END);
-        const long sz = std::ftell(f);
-        std::fclose(f);
-        check(sz > (long)save::SAVE_HEADER_SIZE,
-              "в файле есть заголовок и тело");
+    // Каталог: манифест и части, и каждая часть — файл сохранения
+    // движка: заголовок полного размера и тело.
+    const std::vector<std::string> files = save::catalogFiles(slot.path());
+    check(files.size() >= 3, "каталог появился: манифест, мир и участник");
+    bool whole = files.size() >= 3;
+    for (usize i = 1; i < files.size(); ++i) {
+        std::FILE* f = std::fopen((slot.path() + "/" + files[i]).c_str(), "rb");
+        long sz = 0;
+        if (f) { std::fseek(f, 0, SEEK_END); sz = std::ftell(f); std::fclose(f); }
+        whole = whole && sz > (long)save::SAVE_HEADER_SIZE;
     }
+    check(whole, "в каждой части есть заголовок и тело");
 
     // И прочитан обратно тем же менеджером.
     ecs::Registry reg2;
@@ -24770,7 +26043,7 @@ void testSaveFileRoundTrip() {
         check(std::fabs(t2->position.x - 12.5f) < 0.001f,
               "положение игрока дошло целым");
 
-    std::remove(slot.dataPath().c_str());
+    slot.removeFiles();
 }
 
 // ------------------------------------------------------------
@@ -25605,99 +26878,130 @@ void testInventoryInvariants() {
 
 
 // ------------------------------------------------------------
-// Торговля.
+// Торговля (этап 3, шаг 3.7).
 //
 // Система была собрана целиком — цены с учётом репутации, запас,
 // ежедневное обновление ассортимента, экран интерфейса, обработчики
 // покупки и продажи — и при этом недостижима: компонент
-// TradeInventory не добавлялся ни одной сущности, а выбор в диалоге
-// «покажи товар» просто закрывал диалог. Обе связи теперь есть, и
-// проверки стерегут именно их, а заодно главный инвариант экономики:
-// золото не возникает и не пропадает.
+// TradeInventory не добавлялся ни одной сущности. Связь теперь есть.
+//
+// А запас и кошелёк у прилавка были свои, из воздуха, и раз в сутки
+// запас восстанавливался сам. Теперь прилавок — вид на склад деревни:
+// купленное уходит с её склада, проданное ложится на него, деньги —
+// её монеты. Проверки стерегут главный инвариант экономики: ни
+// предмет, ни золото не возникают и не пропадают (раздел XXVIII,
+// «Торговля: груз реально перемещается между складами»).
 // ------------------------------------------------------------
 void testTrade() {
-    group("trade: покупка и продажа");
+    group("trade: прилавок — вид на склад поселения");
 
     items::items();
-    ecs::Registry reg;
+    world::blocks();
+    npc::npcRegistry();
 
+    constexpr u64 SEED = 0x71A6E;
+    world::TerrainGenerator gen(SEED);
+    settlement::Settlements towns;
+    settlement::Settlement* town = nullptr;
+    for (i32 sz = -8; sz <= 8 && !town; ++sz)
+        for (i32 sx = -8; sx <= 8 && !town; ++sx)
+            if (settlement::Settlement* t = towns.at(gen, sx, sz, SEED);
+                t && t->count(settlement::Profession::Trader) > 0) town = t;
+    check(town != nullptr, "деревня с торговцем нашлась");
+    if (!town) return;
+
+    ecs::Registry reg;
     const ecs::Entity player = reg.create();
     reg.add(player, items::Inventory{});
     reg.add(player, items::Wallet{ 100000 });
 
     const ecs::Entity trader = reg.create();
     trade::TradeInventory shop;
-    trade::generateTraderInventory(shop, 0xC0FFEEull);
-    check(!shop.entries.empty(), "ассортимент торговца не пуст");
-    if (shop.entries.empty()) return;
-
-    const u64 shopGold = shop.gold;
+    trade::setupCounter(shop, settlement::Profession::Trader, town->id);
+    check(!shop.entries.empty(), "прилавок торговца не пуст");
     reg.add(trader, shop);
-    reg.add(trader, items::Wallet{ shopGold });
 
-    auto* tinv = reg.get<trade::TradeInventory>(trader);
     auto* pwal = reg.get<items::Wallet>(player);
-    auto* twal = reg.get<items::Wallet>(trader);
     auto* pinv = reg.get<items::Inventory>(player);
-    check(tinv && pwal && twal && pinv, "компоненты на месте");
-    if (!tinv || !pwal || !twal || !pinv) return;
 
-    auto totalGold = [&]() { return pwal->gold + twal->gold; };
-    const u64 goldAtStart = totalGold();
+    // Без поселений — без склада: сделки нет, а не сделка из воздуха.
+    check(trade::buy(reg, player, trader, items::ITEM_BREAD, 1) == trade::TradeResult::NotAllowed,
+          "склада не видно — торговли нет");
+    reg.setService(&towns);
 
-    // Ищем позицию, которую можно купить и у которой есть запас.
-    trade::TradeEntry* buyable = nullptr;
-    for (auto& e : tinv->entries)
-        if (e.isBuyable && e.stock > 0) { buyable = &e; break; }
-    check(buyable != nullptr, "есть что купить");
-    if (!buyable) return;
+    // Товар — склад деревни сверх того, что она держит для себя.
+    const u16 BREAD = items::ITEM_BREAD;
+    const u32 stock0 = town->stockOf(BREAD);
+    const u32 keep = trade::kept(*town, BREAD);
+    check(keep > 0 && keep < stock0 && trade::available(reg, trader, BREAD) == stock0 - keep,
+          "на продажу — хлеб сверх половины норм запаса жителей");
 
-    const u16 itemId = buyable->itemId;
-    const u16 stockBefore = buyable->stock;
-    const u32 haveBefore  = pinv->countOf(itemId);
+    auto together = [&](u16 id) { return (u64)pinv->countOf(id) + town->stockOf(id); };
+    auto gold     = [&]() { return pwal->gold + town->stockOf(items::ITEM_GOLD_COIN); };
+    const u64 bread0 = together(BREAD), gold0 = gold();
 
-    const auto res = trade::buy(reg, player, trader, itemId, 1);
-    check(res == trade::TradeResult::Ok, "покупка проходит");
-    check(pinv->countOf(itemId) == haveBefore + 1, "предмет попал в инвентарь");
-    check(tinv->entries[0].stock <= stockBefore || buyable->stock == stockBefore - 1,
-          "запас торговца уменьшился");
-    check(totalGold() == goldAtStart, "покупка не создаёт и не уничтожает золото");
+    check(trade::buy(reg, player, trader, BREAD, 2) == trade::TradeResult::Ok &&
+              pinv->countOf(BREAD) == 2 && town->stockOf(BREAD) == stock0 - 2,
+          "купленный хлеб ушёл со склада деревни в сумку");
+    check(together(BREAD) == bread0 && gold() == gold0,
+          "ни хлеб, ни золото не возникли и не пропали");
+    check(town->touched, "поселение тронуто — его склад уйдёт в сохранение");
 
-    // Продажа обратно.
-    trade::TradeEntry* sellable = nullptr;
-    for (auto& e : tinv->entries)
-        if (e.isSellable && e.itemId == itemId) { sellable = &e; break; }
-    if (sellable) {
-        const u64 before = totalGold();
-        const auto sres = trade::sell(reg, player, trader, itemId, 1);
-        check(sres == trade::TradeResult::Ok, "продажа проходит");
-        check(pinv->countOf(itemId) == haveBefore, "предмет ушёл из инвентаря");
-        check(totalGold() == before, "продажа не создаёт и не уничтожает золото");
+    check(trade::sell(reg, player, trader, BREAD, 1) == trade::TradeResult::Ok &&
+              town->stockOf(BREAD) == stock0 - 1 && together(BREAD) == bread0 && gold() == gold0,
+          "проданное легло на склад, монеты склада — в кошелёк");
+
+    // Сверх свободного не продаёт: остальное деревня держит для себя.
+    const u32 rest = trade::available(reg, trader, BREAD);
+    check(trade::buy(reg, player, trader, BREAD, (u16)(rest + 1)) == trade::TradeResult::NotEnoughStock,
+          "сверх того, что на продажу, купить нельзя");
+    check(trade::buy(reg, player, trader, BREAD, (u16)rest) == trade::TradeResult::Ok &&
+              town->stockOf(BREAD) == keep && trade::available(reg, trader, BREAD) == 0,
+          "выкупить можно всё свободное, и склад остаётся при своём запасе");
+
+    // Пополняется только работой: ткань здесь не делает никто.
+    const u16 CLOTH = items::ITEM_CLOTH;
+    const u32 cloth = trade::available(reg, trader, CLOTH);
+    if (cloth > 0) trade::buy(reg, player, trader, CLOTH, (u16)cloth);
+    towns.setTime(5.0 * (f64)world::DayCycle::DAY_LENGTH_SEC + 1.0);
+    towns.at(gen, town->sx, town->sz, SEED);
+    check(cloth > 0 && trade::available(reg, trader, CLOTH) == 0,
+          "раскупленное за пять суток само не вернулось: пополнения из воздуха нет");
+
+    // Продать то, чего нет, нельзя.
+    check(trade::sell(reg, player, trader, BREAD, 9999) != trade::TradeResult::Ok,
+          "продать несуществующее нельзя");
+
+    // Склад полон — не берут; денег нет — не берут, и золото не
+    // начисляется.
+    {
+        const u16 WOOD = items::ITEM_WOOD;
+        pinv->addItem(WOOD, 5);
+        town->take(WOOD, town->stockOf(WOOD));
+        town->put(WOOD, town->capacityOf(WOOD));
+        check(trade::sell(reg, player, trader, WOOD, 5) == trade::TradeResult::NoRoom,
+              "склад по дереву полон — дерево не берут");
+        town->take(WOOD, town->stockOf(WOOD));
+        const u32 coins = town->take(items::ITEM_GOLD_COIN, town->stockOf(items::ITEM_GOLD_COIN));
+        const u64 before = pwal->gold;
+        check(trade::sell(reg, player, trader, WOOD, 5) == trade::TradeResult::NotEnoughGold &&
+                  pwal->gold == before && pinv->countOf(WOOD) == 5,
+              "у деревни нет монет — не купят, и золото игроку не начислено");
+        town->put(items::ITEM_GOLD_COIN, coins);
     }
 
-    // Нельзя купить больше, чем есть в запасе.
+    // Проданное переживает сохранение: оно — склад тронутого поселения.
     {
-        const auto over = trade::buy(reg, player, trader, itemId,
-                                     (u16)(buyable->stock + 50));
-        check(over != trade::TradeResult::Ok, "сверх запаса купить нельзя");
-    }
-
-    // Нельзя продать то, чего нет.
-    {
-        const auto none = trade::sell(reg, player, trader, itemId, 9999);
-        check(none != trade::TradeResult::Ok, "продать несуществующее нельзя");
-    }
-
-    // Торговцу без денег продать нельзя. Раньше проверка стояла под
-    // условием «если у торговца есть кошелёк», а кошелька ему никто
-    // не выдавал — золото бралось бы из ниоткуда.
-    {
-        pinv->addItem(itemId, 5);
-        twal->gold = 0;
-        const u64 playerBefore = pwal->gold;
-        const auto broke = trade::sell(reg, player, trader, itemId, 5);
-        check(broke != trade::TradeResult::Ok, "у торговца без денег не купят");
-        check(pwal->gold == playerBefore, "золото игроку при этом не начислено");
+        const u32 breadNow = town->stockOf(BREAD);
+        save::ByteWriter w;
+        towns.write(w);
+        settlement::Settlements loaded;
+        save::ByteReader r(w.data());
+        loaded.setTime(towns.time());
+        settlement::Settlement* again = loaded.read(r)
+            ? loaded.at(gen, town->sx, town->sz, SEED) : nullptr;
+        check(again && again->stockOf(BREAD) == breadNow,
+              "склад после торговли пережил сохранение");
     }
 }
 
@@ -26875,7 +28179,7 @@ void testHitsHaveWeight() {
     {
         const std::string src =
             readSource("app/src/main/cpp/src/combat/combat_controller.cpp");
-        check(src.find("d.isCritical   = rollCritical(critChance);")
+        check(src.find("d.isCritical   = rollCritical(critChance,")
                   != std::string::npos,
               "крит считается по НАСЧИТАННОМУ шансу, а не по таблице оружия");
         check(src.find("d.criticalMult = critMult;") != std::string::npos,
@@ -29859,26 +31163,27 @@ void testTextIsReadableAndFits() {
 // ------------------------------------------------------------
 namespace {
 
-/// Торговец, который берёт заданное за заданную базовую цену.
+/// Торговец, который берёт заданное за заданную базовую цену. Товар и
+/// деньги — на складе деревни (testMarket): четыре штуки на продажу и
+/// `gold` монет.
 ecs::Entity makeTrader(ecs::Registry& reg, u16 itemId, u32 basePrice,
                        u64 gold = 100000) {
     const ecs::Entity e = reg.create();
+    settlement::Settlement* market = testMarket(reg);
+    if (!market) return e;
+    offerOnMarket(*market, itemId, 4);
+    market->take(items::ITEM_GOLD_COIN, market->stockOf(items::ITEM_GOLD_COIN));
+    market->put(items::ITEM_GOLD_COIN, (u32)gold);
 
     trade::TradeInventory tinv;
+    tinv.home = market->id;
     trade::TradeEntry en;
     en.itemId     = itemId;
     en.basePrice  = basePrice;
-    en.stock      = 4;
-    en.maxStock   = 8;
     en.isBuyable  = true;
     en.isSellable = true;
     tinv.entries.push_back(en);
-    tinv.gold = gold;
     reg.add(e, tinv);
-
-    items::Wallet w;
-    w.gold = gold;
-    reg.add(e, w);
     return e;
 }
 
@@ -31560,11 +32865,11 @@ void testOblivionElixirIsEarned() {
           "без вложенного эликсир не пьётся и остаётся в сумке");
 
     // Торговцы сердца не держат: иначе дорога через подземелье
-    // заменялась бы кошельком.
+    // заменялась бы кошельком. Прилавки и товар — в профессиях.
     bool sold = false;
-    for (u32 seed = 0; seed < 64; ++seed) {
+    for (u32 p = 0; p < (u32)settlement::Profession::Count; ++p) {
         trade::TradeInventory ti;
-        trade::generateTraderInventory(ti, seed);
+        trade::setupCounter(ti, (settlement::Profession)p, 0);
         for (const auto& e : ti.entries)
             sold |= e.itemId == items::ITEM_DEEP_HEART ||
                     e.itemId == items::ITEM_ELIXIR_OBLIVION;
@@ -31976,26 +33281,26 @@ void testHarvestRules() {
     // Выпадение.
     {
         std::vector<items::ItemStack> out;
-        items::harvestDrops(world::GRAVEL, 1, out);
+        items::harvestDrops(world::GRAVEL, 1, out, 0);
         check(out.size() == 1 && out[0].itemId == items::ITEM_FLINT,
               "щебень даёт кремень");
         bool stick = false, apple = false, flintFromDirt = false;
         for (int i = 0; i < 400; ++i) {
             out.clear();
-            items::harvestDrops(world::LEAVES, 1, out);
+            items::harvestDrops(world::LEAVES, 1, out, (u64)i);
             for (const auto& s : out) {
                 stick |= s.itemId == items::ITEM_STICK;
                 apple |= s.itemId == items::ITEM_APPLE;
             }
             out.clear();
-            items::harvestDrops(world::DIRT, 1, out);
+            items::harvestDrops(world::DIRT, 1, out, (u64)i);
             for (const auto& s : out) flintFromDirt |= s.itemId == items::ITEM_FLINT;
         }
         check(stick, "с кроны отламываются палки");
         check(apple, "и изредка падают яблоки");
         check(flintFromDirt, "и в земле изредка находится кремень");
         out.clear();
-        items::harvestDrops(world::TRUNK, 6, out);
+        items::harvestDrops(world::TRUNK, 6, out, 0);
         u32 wood = 0, sticks = 0;
         for (const auto& s : out) {
             if (s.itemId == items::ITEM_WOOD) wood += s.count;
@@ -32003,6 +33308,70 @@ void testHarvestRules() {
         }
         check(wood == 6 && sticks >= 1, "срубленное дерево — полено за блок ствола и сучья");
     }
+}
+
+// ------------------------------------------------------------
+// Случайность симуляции — по ключам (этап 3, шаг 3.2)
+// ------------------------------------------------------------
+//
+// В бою, добыче, ИИ тварей и жителей, спавнере и огне стояли общие
+// изменяемые генераторы: решение зависело от того, кто и в каком
+// порядке тянул число, — второй участник, другая частота кадров,
+// перезапуск. Теперь решает ключ (sim/keyed_random.h).
+void testSimulationRandomIsKeyed() {
+    group("симуляция: случайность по ключам, общих генераторов нет");
+
+    // ---- 1. Общего генератора в симуляции не осталось ----
+    //
+    // Статический генератор — общий на всех, кто его тянет. Новое
+    // зерно мира из энтропии (world_spec.cpp) — не симуляция.
+    std::string sim;
+    for (const char* dir : { "combat", "mobs", "npc", "items", "world", "player",
+                             "progression", "factions", "quests", "trade", "crafting" })
+        collectSources(std::string("app/src/main/cpp/src/") + dir, { "world_spec.cpp" }, sim);
+    check(!sim.empty(), "исходники симуляции прочитаны");
+    for (const char* bad : { "static std::mt19937", "std::random_device", "std::rand(",
+                             "std::default_random_engine" }) {
+        char m[160];
+        std::snprintf(m, sizeof(m), "в симуляции нет «%s»", bad);
+        check(sim.find(bad) == std::string::npos, m);
+    }
+
+    // ---- 2. Тот же ключ — та же добыча, другой — другая ----
+    world::blocks();
+    items::items();
+    bool same = true, differs = false;
+    for (u64 k = 0; k < 64; ++k) {
+        std::vector<items::ItemStack> a, b, c;
+        items::loot().get(mobs::MOB_GOBLIN).roll(a, 1.f, k);
+        items::loot().get(mobs::MOB_GOBLIN).roll(b, 1.f, k);
+        items::loot().get(mobs::MOB_GOBLIN).roll(c, 1.f, k + 1000);
+        if (a.size() != b.size()) same = false;
+        for (usize i = 0; i < a.size() && i < b.size(); ++i)
+            if (a[i].itemId != b[i].itemId || a[i].count != b[i].count || a[i].wear != b[i].wear)
+                same = false;
+        if (a.size() != c.size()) differs = true;
+        for (usize i = 0; i < a.size() && i < c.size(); ++i)
+            if (a[i].itemId != c[i].itemId || a[i].count != c[i].count) differs = true;
+    }
+    check(same, "добыча с тела: тот же ключ — те же предметы, число и износ");
+    check(differs, "и разные ключи дают разную добычу");
+
+    bool harvestSame = true;
+    for (u64 k = 0; k < 64; ++k) {
+        std::vector<items::ItemStack> a, b;
+        items::harvestDrops(world::LEAVES, 1, a, k);
+        items::harvestDrops(world::LEAVES, 1, b, k);
+        harvestSame = harvestSame && a.size() == b.size();
+    }
+    check(harvestSame, "выпадение из блока: тот же ключ — то же");
+
+    // ---- 3. Такт ставит цикл симуляции ----
+    const std::string mn = readSource("app/src/main/cpp/src/main.cpp");
+    const usize t = mn.find("void simTick(u64 tick, f32 dt, bool uiBlockingInput) {");
+    check(t != std::string::npos &&
+              mn.find("registry.sim() = { worldSeed, tick };", t) < mn.find("dayCycle.tick(dt);", t),
+          "зерно и такт попадают в реестр в начале такта, до всех систем");
 }
 
 // ------------------------------------------------------------
@@ -32045,7 +33414,7 @@ void testResourcesReachable() {
                 if (!canHarvest(b)) continue;
                 for (int k = 0; k < 64; ++k) {
                     std::vector<items::ItemStack> out;
-                    items::harvestDrops(b, 3, out);
+                    items::harvestDrops(b, 3, out, (u64)k);
                     for (const auto& s : out)
                         if (!have[s.itemId]) { have[s.itemId] = true; grew = true; }
                 }
@@ -32362,7 +33731,7 @@ void testDurabilityAndRepair() {
         bool worn = false;
         for (int i = 0; i < 400 && !worn; ++i) {
             std::vector<items::ItemStack> out;
-            items::loot().get(mobs::MOB_GOBLIN).roll(out, 20.f);
+            items::loot().get(mobs::MOB_GOBLIN).roll(out, 20.f, (u64)i);
             for (const auto& st : out)
                 if (st.itemId == items::ITEM_IRON_DAGGER)
                     worn = st.wear > 0 && !st.broken();
@@ -33499,10 +34868,10 @@ void testParticipants() {
             world::DayCycle day;
             const ecs::Entity lone = mobs::spawnMob(world, reg, mobs::MOB_WOLF,
                                                     { posB.x - 4.f, (f32)F, posB.z + 4.f });
-            for (int i = 0; i < 5; ++i) sp.update(world, reg, who, day, SEED, 0.5f);
+            for (int i = 0; i < 5; ++i) sp.update(world, nextTick(reg), who, day, SEED, 0.5f);
             check(lone.valid() && reg.alive(lone), "рядом со вторым участником тварь живёт");
             const sim::ParticipantView onlyA[] = { { ea, posA } };
-            for (int i = 0; i < 5; ++i) sp.update(world, reg, onlyA, day, SEED, 0.5f);
+            for (int i = 0; i < 5; ++i) sp.update(world, nextTick(reg), onlyA, day, SEED, 0.5f);
             // Первому до неё под сотню блоков — дальше круга ухода.
             check(!reg.alive(lone), "а вдали от всех уходит");
         }
@@ -33943,6 +35312,14 @@ int main() {
     testCourierWalksTheRoad();
     testLairHoldsOneBeast();
     testSystemBarsHidden();
+    testSimulationRandomIsKeyed();
+    testSettlementState();
+    testSettlementTime();
+    testSettlementEvents();
+    testSettlementWork();
+    testNpcGoesToWork();
+    testSettlementCargo();
+    testResidentsMaterializeOnce();
     testBlightForestAndCastles();
     testSwampsAndWitches();
     testSpawnSearchFindsGoodGround();
@@ -34024,6 +35401,7 @@ int main() {
     testAudioMixer();
     testSaveRoundTrip();
     testSaveFileRoundTrip();
+    testWorldCatalogRegions();
     testWorldDeltaRoundTrip();
     testWorldDeltaOnlyChanges();
     testPlayerSaveRoundTrip();

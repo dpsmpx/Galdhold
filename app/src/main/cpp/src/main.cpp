@@ -791,6 +791,7 @@ struct Engine final : platform::App {
 
         spawner        = std::make_unique<mobs::Spawner>();
         trapSpawner    = std::make_unique<hazards::TrapSpawner>();
+        registry.setService<settlement::Settlements>(nullptr);
         npcSpawner     = std::make_unique<npc::NpcSpawner>();
 
         // ---- Phase 14: audio init ----
@@ -1017,6 +1018,9 @@ struct Engine final : platform::App {
             render->shutdown();
             render.reset();
         }
+        // Поселения спавнера — служба реестра (trade::marketOf): снять
+        // до того, как они умрут.
+        registry.setService<settlement::Settlements>(nullptr);
         npcSpawner.reset();
         spawner.reset();
         trapSpawner.reset();
@@ -1082,6 +1086,7 @@ struct Engine final : platform::App {
         playtime.set(0);
         spawner        = std::make_unique<mobs::Spawner>();
         trapSpawner    = std::make_unique<hazards::TrapSpawner>();
+        registry.setService<settlement::Settlements>(nullptr);
         npcSpawner     = std::make_unique<npc::NpcSpawner>();
 
         // Где появиться — не «в точке (4,4)»: там с равным успехом
@@ -2225,6 +2230,10 @@ struct Engine final : platform::App {
     /// Один такт симуляции. tick — его номер, dt — длина такта, всегда
     /// одна и та же.
     void simTick(u64 tick, f32 dt, bool uiBlockingInput) {
+        // Ключи случайности этого такта (sim/keyed_random.h): зерно
+        // мира и номер такта — из реестра, чей выбор — у каждой
+        // системы свой.
+        registry.sim() = { worldSeed, tick };
         // Где всё было до такта: между этим и тем, что станет после,
         // рисование и смешивает (ecs/interpolation.h).
         ecs::rememberPositions(registry);
@@ -2237,13 +2246,11 @@ struct Engine final : platform::App {
                        dayCycle.worldSeconds(),
                        dayCycle.sunElevation(), dt);
 
-        // ТЗ 4.4: торговец обновляет ассортимент раз в игровой день.
-        if (dayCycle.dayJustChanged()) {
-            auto& shops = registry.pool<trade::TradeInventory>();
-            for (usize i = 0; i < shops.size(); ++i) shops.at((u32)i).restock();
-            LOGI("Новый игровой день: %u, ассортимент торговцев обновлён",
-                 dayCycle.day());
-        }
+        // Ассортимент торговцев сам собой больше не пополняется: прилавок
+        // — вид на склад поселения, а склад пополняют работа жителей и
+        // торговля (trade.h, settlement::advance).
+        if (dayCycle.dayJustChanged())
+            LOGI("Новый игровой день: %u", dayCycle.day());
 
         // Phase 15: spatial hash стареет по тактам (лениво).
         spatialHash.tick();
@@ -2286,6 +2293,9 @@ struct Engine final : platform::App {
             mobs::updateMobs(*world, registry, participants_, dt);
         }
         if (npcSpawner) {
+            // Поселения рядом с участниками живут по часам мира: за
+            // прошедшие сутки едят, работают и голодают (settlement::advance).
+            npcSpawner->settlements().setTime(dayCycle.worldSeconds());
             npcSpawner->update(*world, registry, participants_, worldSeed, dt);
             npc::updateNpcs(*world, registry, participants_, dt);
         }

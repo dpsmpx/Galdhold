@@ -3,6 +3,7 @@
  * @brief Сохранения: бинарный формат, сжатие, дельты мира, слоты.
  */
 #include "save_manager.h"
+#include "world_catalog.h"
 #include "../world/world_spec.h"
 #include "save_player.h"
 #include "save_npc.h"
@@ -13,7 +14,9 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace save {
@@ -22,6 +25,34 @@ void SaveManager::init(const char* baseDir) {
     slotMgr_.init(baseDir);
     initialized_ = true;
 }
+
+namespace {
+
+/// Регион каталога — квадрат REGION_CHUNKS × REGION_CHUNKS чанков.
+constexpr i32 REGION_SHIFT = 5;   // 32 чанка, 1024 блока
+static_assert((1 << REGION_SHIFT) == REGION_CHUNKS, "регион — степень двойки");
+/// Поселение — супер-чанк 8 × 8 чанков (npc::NpcSpawner).
+constexpr i32 SETTLEMENT_SHIFT = 3;
+
+std::string regionName(i32 rx, i32 rz) {
+    char buf[48];
+    std::snprintf(buf, sizeof(buf), "region_%d_%d", rx, rz);
+    return buf;
+}
+
+bool parseRegion(const std::string& name, i32& rx, i32& rz) {
+    char tail = 0;
+    return std::sscanf(name.c_str(), "region_%d_%d%c", &rx, &rz, &tail) == 2 &&
+           regionName(rx, rz) == name;
+}
+
+std::string participantName(sim::ParticipantId id) {
+    return "participant_" + std::to_string(id);
+}
+
+constexpr const char* WORLD_PART = "world";
+
+} // namespace
 
 SaveStatus SaveManager::save(const SaveSlot& slot,
                              world::ChunkManager& world,
@@ -41,46 +72,56 @@ SaveStatus SaveManager::save(const SaveSlot& slot,
     // изменения игрока — из дельт. Ссылка нужна ради seed в шапке.
     (void)world;
 
-    ByteWriter body;
-    body.reserve(256 * 1024);
+    std::vector<CatalogPart> parts;
 
-    // Время суток идёт первым: короткое поле фиксированного размера,
-    // его удобно читать, не разбирая остальное тело.
-    body.writeF32(day.rawTime());
-    body.writeU32(day.day());
+    // ---- Мир целиком: время, тайники, боссы, предметы на земле ----
+    {
+        ByteWriter w;
+        w.writeF32(day.rawTime());
+        w.writeU32(day.day());
+        serializeTreasures(w, treasures);
+        serializeBosses(w, mobSpawner);
+        serializePickups(w, registry);
+        parts.push_back({ WORLD_PART, std::move(w.data()) });
+    }
 
-    serializePlayer(body, registry, playerEntity);
-    deltas.write(body);
-    serializeNpcState(body, npcSpawner);
-    serializeTreasures(body, treasures);
-    serializeBosses(body, mobSpawner);
-    serializePickups(body, registry);
+    // ---- Участники: пока один — хозяин мира ----
+    {
+        ByteWriter w;
+        serializePlayer(w, registry, playerEntity);
+        parts.push_back({ participantName(sim::HOST_PARTICIPANT), std::move(w.data()) });
+    }
 
-    // Файл — движковый (save_file.h): заголовок, сжатие, сумма,
-    // атомарная запись. Здесь — только то, что в нём лежит.
-    SaveFileHeader head;
-    head.version     = SAVE_VERSION;
-    head.profile     = slot.profile();
-    head.slot        = slot.slot();
-    head.seed        = worldSeed;
-    head.timestampMs = (u64)std::time(nullptr) * 1000ULL;
-    head.playtimeSec = playtimeSec;
-    const std::string path = slot.dataPath();
-    u32 checksum = 0;
-    if (const SaveStatus st = writeSaveFile(path, head, body.data(), &checksum);
-        st != SaveStatus::Ok)
-        return st;
+    // ---- Регионы: правки вокселей и поселения, в которые вмешались ----
+    //
+    // Порядок регионов и содержимого — по координатам: одно и то же
+    // состояние даёт одни и те же байты, и неизменный регион каталог
+    // не переписывает.
+    std::map<std::pair<i32, i32>, std::pair<std::vector<world::ChunkCoord>,
+                                            std::vector<settlement::SettlementId>>> regions;
+    for (const world::ChunkCoord& c : deltas.chunks())
+        regions[{ c.x >> REGION_SHIFT, c.z >> REGION_SHIFT }].first.push_back(c);
+    const settlement::Settlements& settlements = npcSpawner.settlements();
+    for (settlement::SettlementId id : settlements.saved()) {
+        const i32 shift = REGION_SHIFT - SETTLEMENT_SHIFT;
+        regions[{ settlement::settlementX(id) >> shift, settlement::settlementZ(id) >> shift }]
+            .second.push_back(id);
+    }
+    for (const auto& [r, content] : regions) {
+        ByteWriter w;
+        deltas.write(w, content.first);
+        settlements.write(w, content.second);
+        parts.push_back({ regionName(r.first, r.second), std::move(w.data()) });
+    }
 
     SlotMeta meta{};
-    meta.exists       = true;
-    meta.version      = SAVE_VERSION;
-    meta.profileId    = slot.profile();
-    meta.slotId       = slot.slot();
-    meta.seed         = worldSeed;
-    meta.timestampMs  = head.timestampMs;
-    meta.playtimeSec  = playtimeSec;
-    meta.slotChecksum = checksum;
-
+    meta.exists      = true;
+    meta.version     = SAVE_VERSION;
+    meta.profileId   = slot.profile();
+    meta.slotId      = slot.slot();
+    meta.seed        = worldSeed;
+    meta.timestampMs = (u64)std::time(nullptr) * 1000ULL;
+    meta.playtimeSec = playtimeSec;
     if (auto* prog = registry.get<progression::Progression>(playerEntity)) {
         meta.playerLevel = prog->level;
     }
@@ -93,11 +134,17 @@ SaveStatus SaveManager::save(const SaveSlot& slot,
         world::defaultWorldName(meta.worldName, sizeof(meta.worldName), worldSeed);
     std::snprintf(meta.playerName, sizeof(meta.playerName), "Adventurer");
 
-    if (!slot.writeMeta(meta)) return SaveStatus::WriteError;
+    // Каталог — движковый (world_catalog.h): неизменные части не
+    // переписываются, манифест держит целостность.
+    CatalogWriteStats stats;
+    if (const SaveStatus st = writeCatalog(slot.path(), meta, parts, &stats);
+        st != SaveStatus::Ok)
+        return st;
 
-    LOGI("Save OK: %s  body=%zu  delta_chunks=%zu  mods=%zu",
-         path.c_str(), body.size(), deltas.chunkCount(), deltas.totalMods());
-
+    LOGI("Save OK: %s  частей %zu: записано %u (%zu байт), прежних %u, убрано файлов %u; "
+         "delta_chunks=%zu mods=%zu",
+         slot.path().c_str(), parts.size(), stats.written, stats.bytes, stats.kept,
+         stats.removed, deltas.chunkCount(), deltas.totalMods());
     return SaveStatus::Ok;
 }
 
@@ -115,64 +162,83 @@ SaveStatus SaveManager::load(const SaveSlot& slot,
 {
     if (!initialized_) return SaveStatus::ReadError;
 
-    const std::string path = slot.dataPath();
-    SaveFileHeader head;
-    std::vector<u8> body;
-    if (const SaveStatus st = readSaveFile(path, SAVE_VERSION, head, body);
+    // Весь каталог — до того, как трогать мир: часть, не сошедшаяся с
+    // манифестом, отменяет загрузку целиком.
+    SlotMeta meta;
+    std::vector<CatalogPart> parts;
+    if (const SaveStatus st = readCatalog(slot.path(), SAVE_VERSION, meta, parts);
         st != SaveStatus::Ok)
         return st;
-    const u64 seed     = head.seed;
-    const u32 playtime = head.playtimeSec;
 
     // ============================================================
     // Phase 15: проверка seed
     // Если seed из сейва не совпадает с seed мира — сейв непригоден.
     // ============================================================
-    if (world.seed() != seed) {
+    if (world.seed() != meta.seed) {
         LOGE("Save: seed mismatch (file=%llX world=%llX)",
-             (unsigned long long)seed,
+             (unsigned long long)meta.seed,
              (unsigned long long)world.seed());
         return SaveStatus::CorruptedData;
     }
 
-    ByteReader br(body);
-
-    // Время суток — в том же порядке, что и при записи.
-    f32 timeOfDay = 0.3f;
-    u32 dayNumber = 0;
-    if (!br.f32v(timeOfDay) || !br.u32v(dayNumber)) {
-        return SaveStatus::CorruptedData;
+    const CatalogPart* worldPart = nullptr;
+    const CatalogPart* hostPart  = nullptr;
+    for (const CatalogPart& p : parts) {
+        if (p.name == WORLD_PART) worldPart = &p;
+        else if (p.name == participantName(sim::HOST_PARTICIPANT)) hostPart = &p;
     }
-    if (outDay) outDay->setRaw(timeOfDay, dayNumber);
-
-    if (!deserializePlayer(br, registry, playerEntity)) {
-        LOGE("Save: player deserialize failed");
+    if (!worldPart || !hostPart) {
+        LOGE("Save: в каталоге нет мира или хозяина");
         return SaveStatus::CorruptedData;
     }
 
-    if (!deltas.read(br)) {
-        LOGE("Save: world delta deserialize failed");
-        return SaveStatus::CorruptedData;
+    {
+        ByteReader br(worldPart->body);
+        // Время суток — в том же порядке, что и при записи.
+        f32 timeOfDay = 0.3f;
+        u32 dayNumber = 0;
+        if (!br.f32v(timeOfDay) || !br.u32v(dayNumber)) return SaveStatus::CorruptedData;
+        if (outDay) outDay->setRaw(timeOfDay, dayNumber);
+        if (!deserializeTreasures(br, treasures)) {
+            LOGE("Save: treasure deserialize failed");
+            return SaveStatus::CorruptedData;
+        }
+        if (!deserializeBosses(br, mobSpawner)) {
+            LOGE("Save: boss deserialize failed");
+            return SaveStatus::CorruptedData;
+        }
+        if (!deserializePickups(br, registry)) {
+            LOGE("Save: pickups deserialize failed");
+            return SaveStatus::CorruptedData;
+        }
+    }
+    {
+        ByteReader br(hostPart->body);
+        if (!deserializePlayer(br, registry, playerEntity)) {
+            LOGE("Save: player deserialize failed");
+            return SaveStatus::CorruptedData;
+        }
     }
 
-    if (!deserializeNpcState(br, npcSpawner)) {
-        LOGE("Save: npc deserialize failed");
-        return SaveStatus::CorruptedData;
-    }
-
-    if (!deserializeTreasures(br, treasures)) {
-        LOGE("Save: treasure deserialize failed");
-        return SaveStatus::CorruptedData;
-    }
-
-    if (!deserializeBosses(br, mobSpawner)) {
-        LOGE("Save: boss deserialize failed");
-        return SaveStatus::CorruptedData;
-    }
-
-    if (!deserializePickups(br, registry)) {
-        LOGE("Save: pickups deserialize failed");
-        return SaveStatus::CorruptedData;
+    // Регионы: правки и поселения — к прочитанному.
+    deltas.clearAll();
+    npcSpawner.settlements().clear();
+    for (const CatalogPart& p : parts) {
+        if (&p == worldPart || &p == hostPart) continue;
+        i32 rx = 0, rz = 0;
+        if (!parseRegion(p.name, rx, rz)) {
+            LOGE("Save: незнакомая часть «%s»", p.name.c_str());
+            return SaveStatus::CorruptedData;
+        }
+        ByteReader br(p.body);
+        if (!deltas.readMore(br)) {
+            LOGE("Save: world delta deserialize failed (%s)", p.name.c_str());
+            return SaveStatus::CorruptedData;
+        }
+        if (!npcSpawner.settlements().readMore(br)) {
+            LOGE("Save: settlements deserialize failed (%s)", p.name.c_str());
+            return SaveStatus::CorruptedData;
+        }
     }
 
     // Правки сохранения — в мир. Изменённые чанки НЕ строятся здесь
@@ -183,12 +249,12 @@ SaveStatus SaveManager::load(const SaveSlot& slot,
     deltas.attach(world);
     world.regenerateLoaded();
 
-    if (outSeed)        *outSeed = seed;
-    if (outPlaytimeSec) *outPlaytimeSec = playtime;
+    if (outSeed)        *outSeed = meta.seed;
+    if (outPlaytimeSec) *outPlaytimeSec = meta.playtimeSec;
 
-    LOGI("Load OK: %s  seed=%llX  playtime=%us  delta_chunks=%zu  mods=%zu",
-         path.c_str(),
-         (unsigned long long)seed, playtime,
+    LOGI("Load OK: %s  seed=%llX  playtime=%us  частей %zu  delta_chunks=%zu  mods=%zu",
+         slot.path().c_str(),
+         (unsigned long long)meta.seed, meta.playtimeSec, parts.size(),
          deltas.chunkCount(), deltas.totalMods());
 
     return SaveStatus::Ok;

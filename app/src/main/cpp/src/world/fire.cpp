@@ -10,6 +10,8 @@
 #include "../combat/status_effects.h"
 #include "../core/math.h"
 #include "../ecs/components.h"
+#include "../sim/keyed_random.h"
+#include "../content/random_streams.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -75,6 +77,11 @@ void FireField::reset() {
     pending_.clear();
 }
 
+u64 FireField::key(const glm::ivec3& cell, u64 what) const {
+    const u64 who = ((u64)(u32)cell.x << 40) ^ ((u64)(u32)cell.y << 20) ^ (u64)(u32)cell.z;
+    return sim::randomKey(seed_, content::RAND_FIRE, who, tick_, what);
+}
+
 f32 FireField::frand() {
     return math::frand01(rng_);
 }
@@ -108,7 +115,7 @@ bool FireField::ignite(ChunkManager& world, const glm::ivec3& base,
     if (!burnable(cellBlock)) return false;
 
     const bool fuel = flammable(baseBlock);
-    const f32 burn = (fuel ? BURN_FUEL : BURN_BARE) * (0.8f + frand() * 0.4f);
+    const f32 burn = (fuel ? BURN_FUEL : BURN_BARE) * sim::rangeOf(key(cell, 0), 0.8f, 1.2f);
 
     if (FireSpot* s = find(cell)) {
         // Подпитать: струя, которую держат на одном месте, не должна
@@ -138,7 +145,7 @@ bool FireField::ignite(ChunkManager& world, const glm::ivec3& base,
     s.cell = cell;
     s.base = base;
     s.life = s.lifeTime = burn;
-    s.spread = SPREAD_EVERY * (0.5f + frand());
+    s.spread = SPREAD_EVERY * sim::rangeOf(key(cell, 1), 0.5f, 1.5f);
     s.hurt = 0.f;
     s.owner = owner;
     s.faction = faction;
@@ -172,6 +179,8 @@ void FireField::emitFlame(const glm::vec3& at, const glm::vec3& up, f32 size) {
 }
 
 void FireField::update(ChunkManager& world, ecs::Registry& reg, f32 rain, f32 dt) {
+    seed_ = reg.sim().seed;
+    tick_ = reg.sim().tick;
     glows_.swap(pending_);
     pending_.clear();
     // Место под все пятна — заранее: перекинувшийся огонь дописывает
@@ -289,12 +298,13 @@ void FireField::update(ChunkManager& world, ecs::Registry& reg, f32 rain, f32 dt
         if (s.fuel && s.gen < MAX_GEN) {
             s.spread -= dt;
             if (s.spread <= 0.f) {
-                s.spread = SPREAD_EVERY * (0.7f + frand() * 0.6f);
-                if (frand() < SPREAD_CHANCE) {
+                // Пять бросков одного ключа: клетка и такт.
+                s.spread = SPREAD_EVERY * sim::rangeOf(key(s.cell, 2), 0.7f, 1.3f);
+                if (sim::chanceOf(key(s.cell, 3), SPREAD_CHANCE)) {
                     // Соседний блок из 26, грань — первая свободная.
-                    const glm::ivec3 d{ (i32)(frand() * 3.f) - 1,
-                                        (i32)(frand() * 3.f) - 1,
-                                        (i32)(frand() * 3.f) - 1 };
+                    const glm::ivec3 d{ (i32)sim::belowOf(key(s.cell, 4), 3) - 1,
+                                        (i32)sim::belowOf(key(s.cell, 5), 3) - 1,
+                                        (i32)sim::belowOf(key(s.cell, 6), 3) - 1 };
                     const glm::ivec3 nb = s.base + d;
                     if (d != glm::ivec3(0) &&
                         flammable(world.getVoxel(nb.x, nb.y, nb.z)))
@@ -303,7 +313,7 @@ void FireField::update(ChunkManager& world, ecs::Registry& reg, f32 rain, f32 dt
                             { 0, 1, 0 }, { 1, 0, 0 }, { -1, 0, 0 },
                             { 0, 0, 1 }, { 0, 0, -1 }, { 0, -1, 0 },
                         };
-                        const u32 first = (u32)(frand() * 6.f) % 6u;
+                        const u32 first = sim::belowOf(key(s.cell, 7), 6);
                         const u32 owner = s.owner, faction = s.faction;
                         const u8 gen = (u8)(s.gen + 1);
                         for (u32 k = 0; k < 6; ++k) {

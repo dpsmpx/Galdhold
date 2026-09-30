@@ -39,8 +39,11 @@
 #include "render/voxel_model.h"
 #include "save/save_file.h"
 #include "save/save_format.h"
+#include "save/save_slot.h"
+#include "save/world_catalog.h"
 #include "save/zlib_util.h"
 #include "sim/command_queue.h"
+#include "sim/keyed_random.h"
 #include "sim/participants.h"
 #include "ui/ui_context.h"
 #include "ui/ui_renderer.h"
@@ -62,6 +65,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <sys/stat.h>
 
 // ------------------------------------------------------------
 // Шум: диапазон, детерминированность, зависимость от seed
@@ -2689,6 +2693,139 @@ void testSaveFile() {
                       "Checksum mismatch") == 0, "у каждого исхода есть имя");
 }
 
+// Службы реестра: система, получившая только реестр, находит по типу
+// то, что положил потребитель движка (игра — поселения для торговли).
+void testRegistryServices() {
+    group("ecs: службы реестра");
+    struct First { int v = 1; };
+    struct Second { int v = 2; };
+    First a;
+    Second b;
+    ecs::Registry reg;
+    check(reg.service<First>() == nullptr, "службы нет — nullptr, а не мусор");
+    reg.setService(&a);
+    reg.setService(&b);
+    check(reg.service<First>() == &a && reg.service<Second>() == &b,
+          "службы разных типов не путаются");
+    reg.setService<First>(nullptr);
+    check(reg.service<First>() == nullptr && reg.service<Second>() == &b,
+          "снятая служба снята, другая на месте");
+}
+
+// ============================================================
+// Каталог мира (DECISIONS Р10): манифест и части
+// ============================================================
+//
+// Слот — каталог: неизменная часть не переписывается, изменённая
+// ложится новым файлом, манифест заменяется последним и держит
+// целостность, чужая или подменённая часть не читается.
+void testWorldCatalog() {
+    group("сохранение: каталог мира — манифест, части, только изменённое");
+    const std::string dir = "build/hostcheck/engine_catalog_test";
+    save::removeCatalog(dir);
+    ::mkdir("build", 0775);
+    ::mkdir("build/hostcheck", 0775);
+
+    save::SlotMeta meta;
+    meta.version = 5;
+    meta.seed = 0xC47A106ull;
+    meta.playtimeSec = 12;
+    std::snprintf(meta.worldName, sizeof(meta.worldName), "%s", "Каталог");
+
+    auto bytes = [](usize n, u8 salt) {
+        std::vector<u8> v(n);
+        for (usize i = 0; i < n; ++i) v[i] = (u8)(i * 31 + salt);
+        return v;
+    };
+    std::vector<save::CatalogPart> parts = {
+        { "world", bytes(300, 1) },
+        { "participant_0", bytes(900, 2) },
+        { "region_0_0", bytes(5000, 3) },
+        { "region_-1_2", bytes(7000, 4) },
+    };
+
+    save::CatalogWriteStats st;
+    check(save::writeCatalog(dir, meta, parts, &st) == save::SaveStatus::Ok &&
+              st.written == 4 && st.kept == 0,
+          "первая запись — все части");
+    check(save::catalogComplete(dir) && save::catalogFiles(dir).size() == 5,
+          "в каталоге манифест и четыре части");
+
+    save::SlotMeta back;
+    std::vector<save::CatalogPart> got;
+    check(save::readCatalog(dir, 5, back, got) == save::SaveStatus::Ok && got.size() == 4 &&
+              got[2].name == "region_0_0" && got[2].body == parts[2].body &&
+              back.seed == meta.seed && std::strcmp(back.worldName, "Каталог") == 0,
+          "прочитано то, что записано, и метаданные при нём");
+    check(save::readCatalog(dir, 6, back, got) == save::SaveStatus::UnsupportedVersion,
+          "чужая версия тел — честный отказ");
+
+    // Меняется один регион — пишется один файл, старый убирается.
+    parts[2].body[100] ^= 0x55;
+    check(save::writeCatalog(dir, meta, parts, &st) == save::SaveStatus::Ok &&
+              st.written == 1 && st.kept == 3 && st.removed == 1,
+          "изменился один регион — записан он один, прежний его файл убран");
+    check(save::readCatalog(dir, 5, back, got) == save::SaveStatus::Ok &&
+              got[2].body == parts[2].body, "и читается новый");
+
+    // Обрыв записи: части нового поколения на диске, манифест прежний.
+    const std::vector<std::string> before = save::catalogFiles(dir);
+    std::vector<save::CatalogPart> torn = parts;
+    torn[0].body = bytes(333, 9);
+    torn[3].body = bytes(10, 9);
+    check(save::writeCatalog(dir, meta, torn, &st, false) == save::SaveStatus::Ok &&
+              st.written == 2, "обрыв: две части записаны, манифест — нет");
+    check(save::readCatalog(dir, 5, back, got) == save::SaveStatus::Ok &&
+              got[0].body == parts[0].body && got[3].body == parts[3].body &&
+              save::catalogFiles(dir) == before,
+          "после обрыва читается прежний мир целиком — не половина нового");
+    check(save::writeCatalog(dir, meta, parts, &st) == save::SaveStatus::Ok && st.removed == 2,
+          "следующая запись убирает брошенные файлы");
+
+    // Часть исчезла — мир не целый; убранная часть — не пишется снова.
+    parts.pop_back();
+    check(save::writeCatalog(dir, meta, parts, &st) == save::SaveStatus::Ok &&
+              st.written == 0 && st.removed == 1 && save::catalogFiles(dir).size() == 4,
+          "регион без правок ушёл из каталога");
+
+    // Подмена: файл части из другого поколения на месте нужного.
+    {
+        const std::vector<std::string> files = save::catalogFiles(dir);
+        const std::string victim = dir + "/" + files[1];
+        std::vector<save::CatalogPart> other = parts;
+        other[0].body = bytes(300, 77);
+        const std::string otherDir = dir + "_other";
+        save::removeCatalog(otherDir);
+        save::writeCatalog(otherDir, meta, other);
+        const std::vector<std::string> ofiles = save::catalogFiles(otherDir);
+        std::rename((otherDir + "/" + ofiles[1]).c_str(), victim.c_str());
+        check(save::readCatalog(dir, 5, back, got) == save::SaveStatus::CorruptedData && got.empty(),
+              "чужая часть на месте своей не читается, хоть сама и цела");
+        save::removeCatalog(otherDir);
+        save::writeCatalog(dir, meta, { { "world", bytes(1, 0) } });
+        check(save::catalogComplete(dir), "каталог переписан заново");
+    }
+
+    // Манифест испорчен — мира нет; имя части не выведет за каталог.
+    {
+        std::FILE* f = std::fopen((dir + "/" + save::CATALOG_MANIFEST).c_str(), "r+b");
+        if (f) { std::fseek(f, 20, SEEK_SET); std::fputc(0x7F, f); std::fclose(f); }
+        check(!save::catalogComplete(dir) && save::catalogPresent(dir) &&
+                  save::readCatalog(dir, 5, back, got) == save::SaveStatus::CorruptedData,
+              "испорченный манифест — не мир, но каталог занят");
+    }
+    check(!save::validPartName("../evil") && !save::validPartName("A") &&
+              !save::validPartName("") && save::validPartName("region_-3_7"),
+          "имя части — только латиница, цифры, «_» и «-»");
+    check(save::writeCatalog(dir, meta, { { "../x", {} } }) == save::SaveStatus::WriteError,
+          "недопустимое имя части не пишется");
+
+    save::removeCatalog(dir);
+    check(!save::catalogPresent(dir) &&
+              save::readCatalog(dir, 5, back, got) == save::SaveStatus::FileNotFound,
+          "удалённый каталог — нет мира");
+}
+
 // Развёртка проходов (render::PassSweep) проверяется по своим данным, а
 // не по тексту: текстовая проверка сверяла маски с числами 0x09, 0x49,
 // 0x08 — и продержала их в неизменности, когда проход травы убрали и
@@ -2786,6 +2923,80 @@ void testPassSweepMasks() {
     check(orderOnly, "обратный порядок только в своём ярусе");
 }
 
+// Случайность симуляции по ключам (sim/keyed_random.h). Решение —
+// функция ключа: то же зерно, поток, чей, такт и номер броска — то же
+// число, и порядок, в котором сущности тянут числа, на него не влияет.
+void testKeyedRandom() {
+    group("sim: случайность по ключам");
+    using namespace sim;
+
+    // ---- 1. Тот же ключ — то же число, любая часть ключа меняет его ----
+    const u64 k = randomKey(7, 1, 42, 100, 3);
+    check(k == randomKey(7, 1, 42, 100, 3), "тот же ключ — то же число");
+    check(k != randomKey(8, 1, 42, 100, 3) && k != randomKey(7, 2, 42, 100, 3) &&
+          k != randomKey(7, 1, 43, 100, 3) && k != randomKey(7, 1, 42, 101, 3) &&
+          k != randomKey(7, 1, 42, 100, 4),
+          "зерно, поток, чей, такт и номер броска — каждый меняет число");
+    check(subKey(k, 0) != subKey(k, 1) && subKey(k, 0) != k, "броски одного решения различны");
+    // Перестановка частей — другой ключ: «чей 1, такт 2» и «чей 2, такт 1»
+    // — разные решения.
+    check(randomKey(7, 1, 1, 2) != randomKey(7, 1, 2, 1), "части ключа не переставляются");
+
+    // ---- 2. Диапазоны ----
+    bool unitOk = true, belowOk = true, betweenOk = true, rangeOk = true;
+    f64 sum = 0.0;
+    u32 hist[7] = {};
+    constexpr u32 N = 20000;
+    for (u32 i = 0; i < N; ++i) {
+        const u64 x = randomKey(1, 9, i, 0);
+        const f32 u = unitOf(x);
+        unitOk = unitOk && u >= 0.f && u < 1.f;
+        sum += u;
+        const u32 b = belowOf(x, 7);
+        belowOk = belowOk && b < 7;
+        if (b < 7) ++hist[b];
+        const i32 w = betweenOf(subKey(x, 1), -2, 2);
+        betweenOk = betweenOk && w >= -2 && w <= 2;
+        const f32 r = rangeOf(subKey(x, 2), 3.f, 8.f);
+        rangeOk = rangeOk && r >= 3.f && r < 8.f;
+    }
+    check(unitOk, "доля — в [0, 1), единицы не бывает");
+    check(belowOk && betweenOk && rangeOk, "целое и число с плавающей точкой не выходят за пределы");
+    const f64 mean = sum / N;
+    char m[160];
+    std::snprintf(m, sizeof(m), "доли ровные: среднее %.4f", mean);
+    check(mean > 0.49 && mean < 0.51, m);
+    u32 lo = N, hi = 0;
+    for (u32 h : hist) { lo = std::min(lo, h); hi = std::max(hi, h); }
+    std::snprintf(m, sizeof(m), "выбор из семи ровный: от %u до %u на корзину", lo, hi);
+    check(lo > N / 7 * 9 / 10 && hi < N / 7 * 11 / 10, m);
+    check(!chanceOf(k, 0.f) && chanceOf(k, 1.f), "вероятность 0 — никогда, 1 — всегда");
+    check(betweenOf(k, 5, 5) == 5 && belowOf(k, 0) == 0, "вырожденные пределы");
+
+    // ---- 3. Сущность в такте: зерно и такт — из реестра ----
+    ecs::Registry reg;
+    const ecs::Entity a = reg.create(), b = reg.create();
+    reg.sim() = { 11, 500 };
+    const u64 ka = entityKey(reg, 3, a), kb = entityKey(reg, 3, b);
+    check(ka == randomKey(11, 3, reg.stableId(a), 500) && ka != kb,
+          "ключ сущности — зерно и такт реестра и её устойчивый номер");
+    // Порядок обхода: вторая сущность, спросившая первой, получает то же.
+    const u64 kb2 = entityKey(reg, 3, b), ka2 = entityKey(reg, 3, a);
+    check(ka2 == ka && kb2 == kb, "порядок, в котором спрашивают, на число не влияет");
+    reg.sim().tick = 501;
+    check(entityKey(reg, 3, a) != ka, "в следующем такте — другое решение");
+    // Устойчивый номер из ключа — одно и то же решение в любом реестре.
+    ecs::Registry other;
+    other.create();                               // сдвинуть счёт
+    const ecs::Entity a2 = other.create();
+    const u64 keyed = ecs::keyedStableId(1, 77);
+    reg.setStableId(a, keyed);
+    other.setStableId(a2, keyed);
+    other.sim() = reg.sim();
+    check(entityKey(reg, 3, a) == entityKey(other, 3, a2),
+          "житель с тем же ключом решает одинаково в любом сеансе");
+}
+
 int main() {
     std::printf("hostcheck: проверки движка\n");
     testNoise();
@@ -2815,10 +3026,13 @@ int main() {
     testHeadlessPlatform();
     testFixedStep();
     testStableIds();
+    testKeyedRandom();
     testCommandQueue();
     testParticipantHelpers();
     testTomlData();
     testDictionary();
     testSaveFile();
+    testWorldCatalog();
+    testRegistryServices();
     return summary();
 }

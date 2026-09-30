@@ -16,6 +16,8 @@
 #include "../progression/skill_tree.h"
 #include "../world/fire.h"
 #include "../world/particles.h"
+#include "../sim/keyed_random.h"
+#include "../content/random_streams.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -187,7 +189,10 @@ u32 castIceNeedles(ecs::Registry& reg, ecs::Entity caster, u16 weaponId,
         p.damage.type         = def.damageType;
         p.damage.sourceName   = def.name;
         p.damage.sourceEntity = (u32)caster;
-        p.damage.isCritical   = rollCritical(critChance);
+        // У каждой иглы веера свой крит: ключ — заклинатель, такт и
+        // номер иглы.
+        p.damage.isCritical   = rollCritical(
+            critChance, sim::entityKey(reg, content::RAND_CRIT, caster, i));
         p.damage.criticalMult = critMult;
         // Холод: игла замедляет, и каждая следующая продлевает.
         p.damage.slowAmount   = 0.25f + 0.05f * (f32)rank;
