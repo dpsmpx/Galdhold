@@ -1,6 +1,6 @@
 /**
  * @file enchant_altar.h
- * @brief Мир: чанки, процедурная генерация, биомы, структуры, цикл суток.
+ * @brief Алтарь зачарования: рецепты, наложение на оружие, алтарь рядом.
  */
 #pragma once
 #include "../core/types.h"
@@ -8,23 +8,20 @@
 #include "../items/item_stack.h"
 #include "../items/inventory.h"
 #include "../combat/enchantment.h"
-#include "../sim/participants.h"
 #include "chunk_manager.h"
 #include <glm/glm.hpp>
 #include <vector>
 
 namespace world {
 
-/// Алтарь зачарования. Размещается в деревнях как часть
-/// структуры (аналог кузнеца). Игрок приносит оружие, ресурсы
-/// и золото, и алтарь накладывает зачарование.
-struct EnchantAltar {
-    f32 interactRadius = 3.0f;
-    u32 colorRGBA      = 0x9040E0FF;
-    f32 sizeX = 0.9f;
-    f32 sizeY = 1.2f;
-    f32 sizeZ = 0.9f;
-};
+/// Алтарь зачарования — блок world::ENCHANT_ALTAR у колодца каждой
+/// деревни (world::stampCraftYard). Рядом с ним игрок приносит оружие,
+/// ресурсы и золото, и алтарь накладывает зачарование.
+///
+/// Есть ли алтарь в radius от pos — тем же обходом блоков, что поиск
+/// станка (crafting::detectNearbyStation): до ближней точки блока, от
+/// шага вниз до роста вверх.
+bool altarNearby(ChunkManager& world, const glm::vec3& pos, f32 radius);
 
 /// Рецепт зачарования. Применяется к экипированному оружию.
 struct EnchantRecipe {
@@ -65,6 +62,8 @@ enum class EnchantResult : u8 {
     NotEnoughGold,
     UnknownRecipe,
     LowerLevel,
+    /// Алтаря рядом нет: зачаровывают только у него.
+    NoAltar,
 };
 
 /// Сообщение о результате зачарования — для строки статуса.
@@ -77,26 +76,5 @@ const char* enchantResultString(EnchantResult r);
 EnchantResult applyEnchantment(ecs::Registry& reg,
                                ecs::Entity playerEntity,
                                u16 recipeId);
-
-/// Спавнер алтарей в деревнях (аналог crafting_station).
-class EnchantAltarSpawner {
-public:
-    void update(ecs::Registry& reg,
-                ChunkManager& world,
-                sim::Participants who,
-                u64 worldSeed,
-                f32 dt = 1.f / 60.f);
-
-    u32 activeCount() const { return activeCount_; }
-
-private:
-    f32 spawnTimer_   = 0.f;
-    f32 despawnTimer_ = 0.f;
-    u32 activeCount_  = 0;
-
-    static constexpr i32 SUPER_BLOCKS = 256;
-    static constexpr f32 SPAWN_DIST   = 180.f;
-    static constexpr f32 DESPAWN_DIST = 240.f;
-};
 
 } // namespace world

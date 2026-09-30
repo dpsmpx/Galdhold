@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # ============================================================
-# Замеры горячих участков кадра на хосте, без устройства.
+# Замеры горячих участков VoxelRPG на хосте, без устройства: рельеф и
+# музыка игры. Замеры движка — polygon/run.sh --bench.
 # Смотри tools/bench/bench.cpp — там же описано, как читать числа.
 #
 #   ./tools/bench/run.sh
-#   ./tools/bench/run.sh меш        — только замеры с этой подстрокой
+#   ./tools/bench/run.sh генерация  — только замеры с этой подстрокой
 # ============================================================
 set -eu
 
@@ -35,8 +36,6 @@ mkdir -p "$OUT"
     -o "$OUT/bench" \
     "$PROJ/tools/bench/bench.cpp" \
     "$SRC"/world/{chunk,block,block_types,terrain,biome,noise,features,hydrology,landform,flora,chunk_manager,voxel_world,debug_scene}.cpp \
-    "$SRC"/render/mesh_builder.cpp \
-    "$SRC"/world/ai/pathfinding.cpp \
     "$SRC"/audio/{audio_engine,sound,sound_registry}.cpp \
     "$SRC"/config/settings.cpp "$SRC"/config/graphics.cpp \
     "$SRC"/core/{crashlog,job_system,shared_dir}.cpp \

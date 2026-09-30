@@ -158,6 +158,12 @@ bool MobRegistry::load(const platform::Assets& assets, data::Errors& err) {
     return ok;
 }
 
+u16 mobByKey(std::string_view key) {
+    for (u16 i = 1; i < MOB_COUNT; ++i)
+        if (key == KEYS[i]) return i;
+    return MOB_NONE;
+}
+
 const char* MobRegistry::name(u16 id) const {
     return config::tr(get(id).name);
 }

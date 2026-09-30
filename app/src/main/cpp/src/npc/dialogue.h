@@ -13,6 +13,9 @@
 #include <vector>
 #include <string>
 
+namespace platform { class Assets; }
+namespace data { class Errors; }
+
 namespace npc {
 
 /// Действие, привязанное к варианту ответа.
@@ -94,20 +97,28 @@ struct ActiveDialogue {
     }
 };
 
-/// Реестр шаблонов диалогов, привязанных к роли NPC.
-/// Строится при старте — статичные тексты.
+/// Шаблон диалога: узлы и тот, с которого разговор начинается.
 struct DialogueTemplate {
     std::vector<DialogueNode> nodes;
     u32 rootNodeId = 0;
 };
 
+/// Реестр шаблонов диалогов, привязанных к роли NPC. Тексты — из
+/// файла content/dialogues.toml (DECISIONS Р8), по ключу диалога.
 class DialogueRegistry {
 public:
     static const DialogueRegistry& instance();
+    /// Шаблон по ключу; нет такого — пустой (узлов нет).
     const DialogueTemplate& get(const char* rootKey) const;
 
+    /// Прочитать content/dialogues.toml. Файл заменяет всё прежнее.
+    static bool load(const platform::Assets& assets, data::Errors& err);
+    /// Задать диалог кодом — для генераторов.
+    static void define(std::string key, DialogueTemplate tmpl);
+
 private:
-    DialogueRegistry();
+    DialogueRegistry() = default;
+    static DialogueRegistry& mutableInstance();
     struct Entry {
         std::string key;
         DialogueTemplate tmpl;

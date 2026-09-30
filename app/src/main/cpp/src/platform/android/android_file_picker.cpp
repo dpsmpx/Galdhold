@@ -112,30 +112,20 @@ bool pickerPending() {
     return gPending;
 }
 
-} // namespace sys
+// ============================================================
+// Ответ из Java
+// ============================================================
 
-// ============================================================
-// Обратный вызов из Java
-// ============================================================
-//
-// Имя собирается по правилам JNI из пакета и класса: любая правка
-// имени класса в Java обязана прийти и сюда, иначе метод не
-// свяжется и игра упадёт при первом же выборе файла.
-extern "C" JNIEXPORT void JNICALL
-Java_com_voxelrpg_game_MainActivity_nativeWorldPicked(JNIEnv* env, jclass,
-                                                      jstring path)
-{
-    std::lock_guard<std::mutex> lk(sys::gPickMutex);
-    sys::gPending = false;
-    sys::gPickedPath.clear();
+void onFilePicked(const char* path) {
+    std::lock_guard<std::mutex> lk(gPickMutex);
+    gPending = false;
+    gPickedPath.clear();
     if (!path) {
         LOGI("выбор файла: отменён");
         return;
     }
-    const char* chars = env->GetStringUTFChars(path, nullptr);
-    if (chars) {
-        sys::gPickedPath = chars;
-        env->ReleaseStringUTFChars(path, chars);
-        LOGI("выбор файла: %s", sys::gPickedPath.c_str());
-    }
+    gPickedPath = path;
+    LOGI("выбор файла: %s", gPickedPath.c_str());
 }
+
+} // namespace sys

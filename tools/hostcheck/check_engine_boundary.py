@@ -19,8 +19,8 @@
 Та же карта делит сборку (этап 1.8): движковые .cpp — ровно список
 цели voxel_engine (app/src/main/cpp/cmake/engine_sources.cmake),
 игровые — ровно список native-lib (app/src/main/cpp/CMakeLists.txt).
-Проверки движка (tools/hostcheck/engine_tests.cpp) включают только
-движок: они собираются без игры.
+Проверки движка (tools/hostcheck/engine_tests.cpp) и полигон движка
+(polygon/src) включают только движок: они собираются без игры.
 
 С ключом --changed ФАЙЛ… печатает, что задевают изменённые файлы:
 engine — движок (или то, что к игре не отнести), иначе game. По
@@ -37,6 +37,7 @@ SRC = os.path.join(CPP, "src")
 ENGINE_CMAKE = os.path.join(CPP, "cmake", "engine_sources.cmake")
 GAME_CMAKE = os.path.join(CPP, "CMakeLists.txt")
 ENGINE_TESTS = os.path.join(PROJ, "tools", "hostcheck", "engine_tests.cpp")
+POLYGON = os.path.join(PROJ, "polygon", "src")
 
 # Движок. Шаблоны относительно src/.
 ENGINE = [
@@ -48,7 +49,8 @@ ENGINE = [
     "render/block_outline.*", "render/box_instance.h", "render/camera.h",
     "render/render_system.*", "render/scene_layer.h",
     "render/chunk_renderer.*",
-    "render/composite.*", "render/cube_mesh.cpp", "render/flora_batch.*",
+    "render/composite.*", "render/creature_models.*", "render/cube_mesh.cpp",
+    "render/flora_batch.*",
     "render/flora_catalog.*",
     "render/flora_pipeline.h", "render/flora_renderer.*",
     "render/frame_budget.*", "render/graphics_ubo.h", "render/instance_ring.h",
@@ -155,6 +157,30 @@ def check_engine_tests():
     return ok
 
 
+def check_polygon():
+    """Полигон (решение Р5) включает только движок и свои файлы."""
+    if not os.path.isdir(POLYGON):
+        print("✗ нет polygon/src")
+        return False
+    ok = True
+    for n in sorted(os.listdir(POLYGON)):
+        if not n.endswith((".h", ".cpp")):
+            continue
+        with open(os.path.join(POLYGON, n), encoding="utf-8") as fh:
+            text = fh.read()
+        for m in INCLUDE.finditer(text):
+            inc = m.group(1)
+            if os.path.isfile(os.path.join(POLYGON, inc)):
+                continue      # свой файл полигона
+            if not os.path.isfile(os.path.join(SRC, inc)):
+                print(f"✗ polygon/src/{n}: не найден {inc}")
+                ok = False
+            elif classify(inc) != "engine":
+                print(f"✗ полигон включает игру: polygon/src/{n} → {inc}")
+                ok = False
+    return ok
+
+
 def changed(paths):
     """engine, если изменение задевает движок или его не отнести к игре."""
     for p in paths:
@@ -209,6 +235,7 @@ def main():
 
     ok = check_build_lists(files) and ok
     ok = check_engine_tests() and ok
+    ok = check_polygon() and ok
 
     counts = {"engine": 0, "game": 0}
     for f in files:

@@ -995,6 +995,43 @@ VoxelModel alchemyTable() {
     return m;
 }
 
+/// Алтарь зачарования: ступенчатый постамент тёсаного камня, на нём
+/// раскрытая книга и над ней друза аметиста.
+VoxelModel altar() {
+    VoxelModel m = make(28, 30, 28, false);
+    B b{ m, 0xE7C4u };
+    const u32 stone = rgb(120, 116, 128), dark = rgb(96, 92, 104);
+    const u32 amethyst = rgb(150, 96, 214), glow = rgb(206, 164, 255);
+    // Ступени: широкое основание, уже — тумба, сверху плита.
+    b.box(1, 0, 1, 26, 3, 26, dark);
+    b.box(3, 4, 3, 24, 5, 24, stone);
+    b.box(7, 6, 7, 20, 15, 20, stone);
+    // Швы кладки на тумбе: через ряд темнее.
+    for (i32 y = 6; y <= 15; y += 3)
+        b.box(7, y, 7, 20, y, 20, shade(stone, 0.86f));
+    b.box(4, 16, 4, 23, 18, 23, dark);
+    b.box(5, 18, 5, 22, 18, 22, stone);
+    // Руны по краю плиты — аметистом.
+    for (i32 i = 6; i <= 21; i += 5) {
+        b.put(i, 17, 4, amethyst);
+        b.put(i, 17, 23, amethyst);
+        b.put(4, 17, i, amethyst);
+        b.put(23, 17, i, amethyst);
+    }
+    // Раскрытая книга: обложка и страницы.
+    b.box(8, 19, 9, 19, 19, 17, rgb(96, 40, 52));
+    b.box(9, 20, 10, 13, 20, 16, rgb(232, 222, 196));
+    b.box(14, 20, 10, 18, 20, 16, rgb(222, 210, 182));
+    // Друза над книгой: светлая сердцевина, тёмные грани.
+    b.box(13, 22, 13, 14, 28, 14, glow);
+    b.box(12, 22, 13, 12, 25, 14, amethyst);
+    b.box(15, 22, 13, 15, 25, 14, amethyst);
+    b.box(13, 22, 12, 14, 26, 12, shade(amethyst, 0.84f));
+    b.box(13, 22, 15, 14, 26, 15, shade(amethyst, 0.84f));
+    b.put(13, 29, 13, glow);
+    return m;
+}
+
 /// Запасной вид: кубик цвета редкости. Предметов с ним нет.
 VoxelModel fallback(u16 itemId) {
     VoxelModel m = make(6, 6, 6, false);
@@ -1013,6 +1050,7 @@ bool buildModel(u16 id, VoxelModel& out) {
             case world::WORKBENCH:     out = workbench();    break;
             case world::ANVIL:         out = anvil();        break;
             case world::ALCHEMY_TABLE: out = alchemyTable(); break;
+            case world::ENCHANT_ALTAR: out = altar();        break;
             default:                   out = miniBlock(def.payload.blockId); break;
         }
         return true;
@@ -1191,6 +1229,7 @@ u16 placedModelItem(u16 blockId) {
         case world::WORKBENCH:     return ITEM_WORKBENCH;
         case world::ANVIL:         return ITEM_ANVIL;
         case world::ALCHEMY_TABLE: return ITEM_ALCHEMY_TABLE;
+        case world::ENCHANT_ALTAR: return ITEM_ENCHANT_ALTAR;
         default:                   return ITEM_NONE;
     }
 }

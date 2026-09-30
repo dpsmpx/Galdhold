@@ -70,9 +70,9 @@ void placeFlora(Chunk& chunk, const FeatureContext& ctx);
 /// землю, — вместе со стволом: дерево не висит над ямой.
 void pruneFlora(Chunk& chunk);
 
-/// Блоки, которые рисуются не гранями, а моделью, — сейчас факел: по
-/// записи на каждый, В НАЧАЛО списка. Записи чанка лежат по классам,
-/// деревья первыми, и факел идёт их классом (floraClass).
+/// Блоки, которые рисуются не гранями, а моделью, — факел, станки и
+/// алтарь: по записи на каждый, В НАЧАЛО списка. Записи чанка лежат по
+/// классам, деревья первыми, и факел идёт их классом (floraClass).
 /// voxel(x, y, z) — блок в локальных координатах чанка.
 template <class VoxelFn>
 void collectBlockModels(VoxelFn&& voxel, std::vector<FloraInstance>& out);
@@ -115,7 +115,7 @@ void collectBlockModels(VoxelFn&& voxel, std::vector<FloraInstance>& out) {
         for (i32 z = 0; z < CHUNK_SIZE; ++z)
             for (i32 x = 0; x < CHUNK_SIZE; ++x) {
                 const u16 b = voxel(x, y, z);
-                const bool station = isStationBlock(b);
+                const bool station = isModelBlock(b);
                 if (b != TORCH && !station) continue;
                 FloraInstance f;
                 f.lx = (u8)x; f.lz = (u8)z; f.y = (i16)y;

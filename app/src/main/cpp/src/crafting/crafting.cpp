@@ -7,7 +7,6 @@
 #include "../ecs/components.h"
 #include "../world/block_types.h"
 #include "../world/chunk_manager.h"
-#include "crafting_station.h"
 #include "../ecs/registry.h"
 #include "../core/log.h"
 #include "../items/tools.h"
@@ -291,23 +290,11 @@ StationType stationOfBlock(u16 blockId) {
     }
 }
 
-StationType detectNearbyStation(ecs::Registry& reg, world::ChunkManager& world,
+StationType detectNearbyStation(world::ChunkManager& world,
                                 const glm::vec3& pos, f32 radius)
 {
-    StationType best = detectNearbyStation(reg, pos, radius);
-    // Расстояние до найденной сущности — заново: функция выше отдаёт
-    // только вид. Сущностей-станков в деревне единицы.
+    StationType best = StationType::None;
     f32 bestD2 = radius * radius;
-    if (best != StationType::None) {
-        auto& pool = reg.pool<CraftingStation>();
-        for (usize i = 0; i < pool.size(); ++i) {
-            const auto* tf = reg.get<ecs::Transform>(pool.entityAt((u32)i));
-            if (!tf) continue;
-            glm::vec3 d = tf->position - pos;
-            d.y = 0.f;
-            bestD2 = std::min(bestD2, glm::dot(d, d));
-        }
-    }
 
     // Блоки: коробка вокруг ступней — радиус по горизонтали, от шага
     // вниз до роста вверх (станок стоит на полу, а игрок — рядом).
@@ -327,31 +314,6 @@ StationType detectNearbyStation(ecs::Registry& reg, world::ChunkManager& world,
                 const f32 d2 = dx * dx + dz * dz;
                 if (d2 < bestD2) { bestD2 = d2; best = t; }
             }
-    return best;
-}
-
-StationType detectNearbyStation(ecs::Registry& reg,
-                                const glm::vec3& pos,
-                                f32 radius)
-{
-    auto& pool = reg.pool<CraftingStation>();
-    f32 bestD2 = radius * radius;
-    StationType best = StationType::None;
-
-    for (usize i = 0; i < pool.size(); ++i) {
-        ecs::Entity e = pool.entityAt((u32)i);
-        auto* st = pool.get(e);
-        auto* tf = reg.get<ecs::Transform>(e);
-        if (!st || !tf) continue;
-
-        glm::vec3 d = tf->position - pos;
-        d.y = 0.f;
-        f32 d2 = glm::dot(d, d);
-        if (d2 < bestD2) {
-            bestD2 = d2;
-            best = st->type;
-        }
-    }
     return best;
 }
 

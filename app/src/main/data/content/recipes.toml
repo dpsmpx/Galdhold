@@ -1,0 +1,436 @@
+# Рецепты VoxelRPG: что из чего делается и где.
+#
+# Каждый [[recipe]] — один рецепт; номер рецепта — его место в файле,
+# с единицы. Предметы называются ключами из items.toml.
+#
+# Поля (обязательные отмечены *):
+#   name*          английское имя, оно же ключ словаря перевода
+#   station        где делают: none (на ходу) | workbench | anvil |
+#                  alchemy (по умолчанию none)
+#   level          уровень игрока, с которого рецепт открыт (по
+#                  умолчанию 1)
+#   craft_master   нужен узел Древа «Мастер ремесла»
+#   inputs*        что уходит: { ключ предмета = сколько, … } — в
+#                  том порядке, в каком их показывает экран
+#   output*        что получается: ключ предмета
+#   count          сколько штук (по умолчанию 1)
+#   tool           чем работают: pickaxe | axe | shovel — инструмент не
+#                  тратится, а изнашивается на единицу за изделие
+#   tool_tier      ступень инструмента не ниже этой: 1 кремень,
+#                  2 камень, 3 железо
+
+# ============ None (крафт на ходу) ============
+#
+# Сюда идёт то, для чего довольно рук, костра и ножа из кремня:
+# первые инструменты, еда, простые вещи. Плавка, оружие и зелья
+# остаются за станками — иначе деревня перестанет быть нужна.
+#
+# Игра начинается с пустыми руками, и дорога от них к железу
+# обязана быть пройдена без единой покупки:
+#   листва → палки; щебень → кремень;
+#   палки + кремень → кремнёвый топорик и кирка;
+#   топорик → дерево; кирка → камень;
+#   камень + палки → каменная кирка → железная руда;
+#   руда → слитки у горна → железо.
+
+# ---- Дерево ----
+# Палки колют из полена топором. С кроны они и так падают, но
+# мастерской нужен ровный запас.
+[[recipe]]
+name = "Sticks"
+inputs = { wood = 1 }
+output = "stick"
+count = 4
+tool = "axe"
+tool_tier = 1
+
+# Доски тешут топором: из полена — две.
+[[recipe]]
+name = "Planks"
+inputs = { wood = 1 }
+output = "plank"
+count = 2
+tool = "axe"
+tool_tier = 1
+
+# ---- Первые инструменты ----
+# Кремень на палке, примотанный лыком из листвы.
+[[recipe]]
+name = "Flint Hatchet"
+inputs = { flint = 1, stick = 2, leaves = 1 }
+output = "flint_hatchet"
+
+[[recipe]]
+name = "Flint Pickaxe"
+inputs = { flint = 2, stick = 2, leaves = 1 }
+output = "flint_pickaxe"
+
+# Лопату вытёсывают из доски.
+[[recipe]]
+name = "Wooden Shovel"
+inputs = { plank = 1, stick = 1 }
+output = "wooden_shovel"
+tool = "axe"
+tool_tier = 1
+
+# Каменные — из того, что добыто кремнёвой киркой.
+[[recipe]]
+name = "Stone Pickaxe"
+inputs = { stone = 3, stick = 2 }
+output = "stone_pickaxe"
+
+[[recipe]]
+name = "Stone Axe"
+inputs = { stone = 3, stick = 2 }
+output = "stone_axe"
+
+[[recipe]]
+name = "Stone Shovel"
+inputs = { stone = 1, stick = 2 }
+output = "stone_shovel"
+
+# ---- Свет ----
+# Лучина: полено колют топором на щепу — четыре факела. Без
+# крафта на ходу факел бесполезен: темнота застаёт в пещере, а не
+# в деревне.
+[[recipe]]
+name = "Torches"
+inputs = { wood = 1 }
+output = "torch"
+count = 4
+tool = "axe"
+tool_tier = 1
+
+# ---- Верстак ----
+# Свой верстак — из досок, и тешут его на месте топором. Кузница и
+# алхимия собираются уже на нём (раздел Workbench ниже).
+[[recipe]]
+name = "Workbench"
+inputs = { plank = 6, stick = 2 }
+output = "workbench"
+tool = "axe"
+tool_tier = 1
+
+# ---- Еда и простые вещи ----
+# Мясо на костре. Полено — дрова.
+[[recipe]]
+name = "Cooked Meat"
+inputs = { meat_raw = 1, wood = 1 }
+output = "meat_cooked"
+
+# Полосы ткани из кожи. Ткань нужна зельям, а выпадает она редко
+# и не оттуда, откуда кожа.
+[[recipe]]
+name = "Cloth Strips"
+inputs = { leather = 1 }
+output = "cloth"
+count = 2
+
+# Батут: кожа на полотно, палки на раму. Кидается под ноги и
+# подбрасывает — им перепрыгивают монстра и разгоняются.
+[[recipe]]
+name = "Trampoline"
+inputs = { leather = 2, stick = 4 }
+output = "trampoline"
+
+# Хлеба из дерева и листвы больше нет: зерна в мире нет, и
+# «лепёшка из полена» была единственным рецептом без смысла.
+# Хлеб продают торговцы.
+
+# ============ Workbench ============
+#
+# Верстак — дерево и сборка: лук, арбалет, другие станки.
+
+# Лук — из цельного полена, тетива — жила из кожи. Первое
+# оружие дальнего боя и первое, за чем идут к верстаку: уровня
+# для него не нужно.
+[[recipe]]
+name = "Hunting Bow"
+station = "workbench"
+inputs = { wood = 2, leather = 2 }
+output = "hunting_bow"
+
+# Арбалет: ложе из досок, дуга и замок — железо.
+[[recipe]]
+name = "Heavy Crossbow"
+station = "workbench"
+level = 5
+inputs = { iron_ingot = 3, plank = 3, leather = 2 }
+output = "heavy_crossbow"
+
+# Другие станки. Наковальня с горном — из камня и руды, без
+# слитков: плавить слитки она и нужна, и мир, где до деревни
+# далеко, больше не застревает на камне.
+[[recipe]]
+name = "Anvil and Forge"
+station = "workbench"
+inputs = { stone = 12, iron_ore = 3, wood = 2 }
+output = "anvil"
+tool = "pickaxe"
+tool_tier = 2
+
+[[recipe]]
+name = "Alchemy Table"
+station = "workbench"
+level = 2
+inputs = { plank = 4, sand = 3, leaves = 2 }
+output = "alchemy_table"
+
+# Кожаная броня: шьют на верстаке, ткань — на подкладку и завязки.
+# Первая защита, до которой доходят без железа: кожа падает со
+# зверя, которого бьют ещё кремнёвым топориком.
+[[recipe]]
+name = "Leather Cap"
+station = "workbench"
+inputs = { leather = 3, cloth = 1 }
+output = "leather_cap"
+
+[[recipe]]
+name = "Leather Tunic"
+station = "workbench"
+level = 2
+inputs = { leather = 6, cloth = 2 }
+output = "leather_tunic"
+
+[[recipe]]
+name = "Leather Pants"
+station = "workbench"
+level = 2
+inputs = { leather = 5, cloth = 1 }
+output = "leather_pants"
+
+[[recipe]]
+name = "Leather Boots"
+station = "workbench"
+inputs = { leather = 3, cloth = 1 }
+output = "leather_boots"
+
+# ============ Anvil ============
+#
+# Кузница: у наковальни стоит горн. Металл плавят и куют в одном
+# месте — плавка на верстаке была столярной работой с огнём.
+
+# Плавка: две руды на слиток, полено — топливо.
+[[recipe]]
+name = "Smelt Iron Ingot"
+station = "anvil"
+inputs = { iron_ore = 2, wood = 1 }
+output = "iron_ingot"
+
+[[recipe]]
+name = "Smelt Gold Ingot"
+station = "anvil"
+level = 3
+inputs = { gold_ore = 2, wood = 1 }
+output = "gold_ingot"
+
+# Инструменты: железо на рабочую часть, палки на рукоять.
+[[recipe]]
+name = "Iron Pickaxe"
+station = "anvil"
+inputs = { iron_ingot = 3, stick = 2 }
+output = "iron_pickaxe"
+
+[[recipe]]
+name = "Iron Shovel"
+station = "anvil"
+inputs = { iron_ingot = 1, stick = 2 }
+output = "iron_shovel"
+
+# Оружие. Металла — сколько в клинке: у меча длинный, у кинжала
+# короткий; у копья наконечник, а остальное — древко.
+[[recipe]]
+name = "Iron Sword"
+station = "anvil"
+level = 2
+inputs = { iron_ingot = 3, stick = 1 }
+output = "iron_sword"
+
+[[recipe]]
+name = "Iron Axe"
+station = "anvil"
+level = 2
+inputs = { iron_ingot = 3, stick = 2 }
+output = "iron_axe"
+
+[[recipe]]
+name = "Iron Spear"
+station = "anvil"
+level = 3
+inputs = { iron_ingot = 2, stick = 3 }
+output = "iron_spear"
+
+[[recipe]]
+name = "Iron Dagger"
+station = "anvil"
+level = 2
+inputs = { iron_ingot = 1, stick = 1 }
+output = "iron_dagger"
+
+# Метательные ножи — четвёркой из слитка.
+[[recipe]]
+name = "Throwing Knives"
+station = "anvil"
+level = 2
+inputs = { iron_ingot = 1, stick = 1 }
+output = "throwing_knife"
+count = 4
+
+# Сюрикены — тоже четвёркой. Железо куют у наковальни, а не на
+# коленке: слиток в поле не согнёшь.
+[[recipe]]
+name = "Shuriken"
+station = "anvil"
+inputs = { iron_ingot = 1 }
+output = "shuriken"
+count = 4
+
+# Железная броня: пластины на кожаной основе — кожа держит их на
+# теле. Уровень выше, чем у меча: доспех стоит полдюжины слитков.
+[[recipe]]
+name = "Iron Helmet"
+station = "anvil"
+level = 3
+inputs = { iron_ingot = 3, leather = 1 }
+output = "iron_helmet"
+
+[[recipe]]
+name = "Iron Chestplate"
+station = "anvil"
+level = 4
+inputs = { iron_ingot = 6, leather = 2 }
+output = "iron_chestplate"
+
+[[recipe]]
+name = "Iron Greaves"
+station = "anvil"
+level = 4
+inputs = { iron_ingot = 5, leather = 1 }
+output = "iron_greaves"
+
+[[recipe]]
+name = "Iron Boots"
+station = "anvil"
+level = 3
+inputs = { iron_ingot = 3, leather = 1 }
+output = "iron_boots"
+
+# Кольцо — из золотых слитков: руду для них отбивает только
+# железная кирка, и выплавить их можно лишь с третьего уровня.
+[[recipe]]
+name = "Gold Ring"
+station = "anvil"
+level = 4
+inputs = { gold_ingot = 2 }
+output = "gold_ring"
+
+# Посохи и браслет — золото и мастерство (Wis_CraftMaster).
+[[recipe]]
+name = "Fire Staff"
+station = "anvil"
+level = 6
+craft_master = true
+inputs = { gold_ingot = 3, wood = 2, iron_ingot = 1 }
+output = "fire_staff"
+
+[[recipe]]
+name = "Frost Wand"
+station = "anvil"
+level = 6
+craft_master = true
+inputs = { gold_ingot = 3, ice = 5, iron_ingot = 1 }
+output = "frost_wand"
+
+[[recipe]]
+name = "Arcane Bracelet"
+station = "anvil"
+level = 8
+craft_master = true
+inputs = { gold_ingot = 5, ice = 4, leather = 3 }
+output = "arcane_bracelet"
+
+# ============ Alchemy ============
+#
+# Зелья — из трав и того, что даёт тварь. Дерево в склянку не
+# идёт: полено в зелье здоровья и маны было единственным
+# «ингредиентом», которому там неоткуда взяться.
+
+# Отвар: листва — травы, яблоко — сладость и сила.
+[[recipe]]
+name = "Health Potion"
+station = "alchemy"
+inputs = { apple = 1, leaves = 2 }
+output = "potion_health_small"
+
+[[recipe]]
+name = "Greater Health Potion"
+station = "alchemy"
+level = 4
+inputs = { potion_health_small = 2, gold_ore = 1 }
+output = "potion_health_large"
+
+# Мана: травы и костяная мука.
+[[recipe]]
+name = "Mana Potion"
+station = "alchemy"
+inputs = { leaves = 3, bone = 1 }
+output = "potion_mana_small"
+
+[[recipe]]
+name = "Greater Mana Potion"
+station = "alchemy"
+level = 4
+inputs = { potion_mana_small = 2, gold_ore = 1 }
+output = "potion_mana_large"
+
+# Выносливость: крепкий мясной отвар с травами.
+[[recipe]]
+name = "Stamina Potion"
+station = "alchemy"
+level = 2
+inputs = { meat_raw = 1, leaves = 2 }
+output = "potion_stamina"
+
+[[recipe]]
+name = "Elixir of Strength"
+station = "alchemy"
+level = 5
+inputs = { iron_ingot = 1, meat_raw = 3, bone = 2 }
+output = "elixir_strength"
+
+[[recipe]]
+name = "Elixir of Agility"
+station = "alchemy"
+level = 5
+inputs = { leather = 2, leaves = 3, bone = 2 }
+output = "elixir_agility"
+
+[[recipe]]
+name = "Elixir of Intellect"
+station = "alchemy"
+level = 5
+inputs = { gold_ingot = 1, leaves = 4, bone = 2 }
+output = "elixir_intellect"
+
+[[recipe]]
+name = "Elixir of Endurance"
+station = "alchemy"
+level = 5
+inputs = { iron_ingot = 1, leather = 2, bone = 3 }
+output = "elixir_endurance"
+
+# Оберег: кость на шнурке, заговорённая на столе алхимика. Не
+# зелье, но делается там же — чары варят, а не куют.
+[[recipe]]
+name = "Bone Amulet"
+station = "alchemy"
+level = 3
+inputs = { bone = 4, cloth = 1, gold_ore = 1 }
+output = "bone_amulet"
+
+# Elixir of Oblivion — сердце хозяина подземелья, золото и зелень.
+[[recipe]]
+name = "Elixir of Oblivion"
+station = "alchemy"
+inputs = { deep_heart = 1, gold_ingot = 2, leaves = 4 }
+output = "elixir_oblivion"

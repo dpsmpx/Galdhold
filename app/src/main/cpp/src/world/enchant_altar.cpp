@@ -1,8 +1,9 @@
 /**
  * @file enchant_altar.cpp
- * @brief Мир: чанки, процедурная генерация, биомы, структуры, цикл суток.
+ * @brief Алтарь зачарования: рецепты, наложение на оружие, алтарь рядом.
  */
 #include "enchant_altar.h"
+#include "block_types.h"
 #include "../config/localization.h"
 #include "../ecs/components.h"
 #include "../items/currency.h"
@@ -126,6 +127,7 @@ const char* enchantResultString(EnchantResult r) {
         case EnchantResult::NotEnoughGold:   return config::tr("Not enough gold");
         case EnchantResult::UnknownRecipe:   return config::tr("Unknown recipe");
         case EnchantResult::LowerLevel:      return config::tr("Weaker than current");
+        case EnchantResult::NoAltar:         return config::tr("No altar nearby");
     }
     return "?";
 }
@@ -185,118 +187,22 @@ EnchantResult applyEnchantment(ecs::Registry& reg,
 }
 
 // ============================================================
-// Спавнер алтарей
+// Алтарь рядом
 // ============================================================
-namespace {
-
-u32 hashXZ(i32 x, i32 z, u64 seed) {
-    u64 h = (u64)(u32)x * 0x9E3779B97F4A7C15ULL;
-    h ^= (u64)(u32)z * 0xC4CEB9FE1A85EC53ULL;
-    h ^= seed;
-    h ^= h >> 33; h *= 0xFF51AFD7ED558CCDULL;
-    h ^= h >> 33;
-    return (u32)h;
-}
-
-bool isVillage(i32 sx, i32 sz, u64 worldSeed) {
-    u32 h = hashXZ(sx, sz, worldSeed ^ 0x517);
-    return (h & 0xFF) < 51;
-}
-
-} // namespace
-
-void EnchantAltarSpawner::update(ecs::Registry& reg,
-                                 ChunkManager& world,
-                                 sim::Participants who,
-                                 u64 worldSeed,
-                                 f32 dt)
-{
-    dt = std::clamp(dt, 0.f, 0.25f);
-    spawnTimer_ += dt;
-    despawnTimer_ += dt;
-
-    // ---- Спавн ----
-    if (spawnTimer_ >= 0.75f) {
-        spawnTimer_ = 0.f;
-
-        // Деревни вокруг всех участников, каждая по разу.
-        for (const glm::ivec2 cell : sim::cellsAround(who, (f32)SUPER_BLOCKS, 2)) {
-            const i32 sx = cell.x;
-            const i32 sz = cell.y;
-
-            if (!isVillage(sx, sz, worldSeed)) continue;
-
-            // Уже спавнили?
-            bool anyExists = false;
-            {
-                auto& pool = reg.pool<EnchantAltar>();
-                for (usize i = 0; i < pool.size(); ++i) {
-                    ecs::Entity e = pool.entityAt((u32)i);
-                    auto* tf = reg.get<Transform>(e);
-                    if (!tf) continue;
-                    i32 nSx = (i32)std::floor(tf->position.x / (f32)SUPER_BLOCKS);
-                    i32 nSz = (i32)std::floor(tf->position.z / (f32)SUPER_BLOCKS);
-                    if (nSx == sx && nSz == sz) {
-                        anyExists = true;
-                        break;
-                    }
-                }
+bool altarNearby(ChunkManager& world, const glm::vec3& pos, f32 radius) {
+    const i32 r = (i32)std::ceil(radius);
+    const i32 px = (i32)std::floor(pos.x), py = (i32)std::floor(pos.y),
+              pz = (i32)std::floor(pos.z);
+    VoxelReader rd(world);
+    for (i32 y = py - 1; y <= py + 2; ++y)
+        for (i32 z = pz - r; z <= pz + r; ++z)
+            for (i32 x = px - r; x <= px + r; ++x) {
+                if (rd.at(x, y, z) != ENCHANT_ALTAR) continue;
+                const f32 dx = std::clamp(pos.x, (f32)x, (f32)x + 1.f) - pos.x;
+                const f32 dz = std::clamp(pos.z, (f32)z, (f32)z + 1.f) - pos.z;
+                if (dx * dx + dz * dz < radius * radius) return true;
             }
-            if (anyExists) continue;
-
-            const u32 h = hashXZ(sx, sz, worldSeed ^ 0x517);
-            const i32 baseX = sx * SUPER_BLOCKS;
-            const i32 baseZ = sz * SUPER_BLOCKS;
-            const i32 ox = (i32)((h >> 8) & 0x3F);
-            const i32 oz = (i32)((h >> 14) & 0x3F);
-            const i32 cx = baseX + ox + 32 + 10;   // смещение от центра
-            const i32 cz = baseZ + oz + 32 - 8;
-            const i32 cy = world.generator().surfaceHeight(cx, cz);
-
-            glm::vec3 pos{ (f32)cx + 0.5f, (f32)cy + 0.2f, (f32)cz + 0.5f };
-
-            if (sim::nearestParticipantDist2(who, pos) > SPAWN_DIST * SPAWN_DIST) continue;
-
-            ecs::Entity e = reg.create();
-
-            Transform tf;
-            tf.position = pos;
-            reg.add(e, tf);
-
-            EnchantAltar alt{};
-            reg.add(e, alt);
-
-            Collider col;
-            col.halfExtents = glm::vec3(alt.sizeX * 0.5f,
-                                        alt.sizeY * 0.5f,
-                                        alt.sizeZ * 0.5f);
-            reg.add(e, col);
-
-            reg.add(e, Kind{ EntityKind::Structure });
-
-            ++activeCount_;
-        }
-    }
-
-    // ---- Деспавн ----
-    if (despawnTimer_ >= 2.0f) {
-        despawnTimer_ = 0.f;
-
-        std::vector<ecs::Entity> toRemove;
-        auto& pool = reg.pool<EnchantAltar>();
-        for (usize i = 0; i < pool.size(); ++i) {
-            ecs::Entity e = pool.entityAt((u32)i);
-            auto* tf = reg.get<Transform>(e);
-            if (!tf) continue;
-            // Уходит то, что далеко от всех участников.
-            if (sim::nearestParticipantDist2(who, tf->position) > DESPAWN_DIST * DESPAWN_DIST)
-                toRemove.push_back(e);
-        }
-        for (auto e : toRemove) {
-            reg.destroy(e);
-            if (activeCount_ > 0) --activeCount_;
-        }
-    }
+    return false;
 }
 
 } // namespace world

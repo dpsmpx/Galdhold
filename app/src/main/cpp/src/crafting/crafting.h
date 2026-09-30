@@ -119,16 +119,10 @@ void gatherRepairs(const CraftContext& ctx, std::vector<RepairOption>& out);
 /// обнулить износ. Не списывает ничего, если вернул не Ok.
 CraftStatus repair(const CraftContext& ctx, i32 slot);
 
-/// Вспомогательное: проверить станцию в радиусе.
-/// Используется в UI, чтобы понять, что рядом есть верстак/наковальня.
-StationType detectNearbyStation(ecs::Registry& reg,
-                                const glm::vec3& pos,
-                                f32 radius);
-
-/// То же — и среди поставленных станков мира (блоки WORKBENCH, ANVIL,
-/// ALCHEMY_TABLE): свой верстак работает так же, как деревенский.
-/// Берётся ближайший из тех и других.
-StationType detectNearbyStation(ecs::Registry& reg, world::ChunkManager& world,
+/// Станок рядом: ближайший блок WORKBENCH, ANVIL или ALCHEMY_TABLE в
+/// радиусе. Станки деревни — те же блоки (их ставит генерация деревни),
+/// поэтому свой верстак работает так же, как деревенский.
+StationType detectNearbyStation(world::ChunkManager& world,
                                 const glm::vec3& pos, f32 radius);
 
 /// Какой станок этот блок (None — не станок).

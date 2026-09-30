@@ -7,7 +7,9 @@
 
 #include "crashlog.h"
 
-#define LOG_TAG "VoxelRPG"
+// Тег системного журнала — имя приложения (crash::init): игра и
+// полигон на одном телефоне пишут в logcat каждый под своим.
+#define LOG_TAG crash::appName()
 
 // Системный журнал платформы: на Android — logcat, на компьютере —
 // поток ошибок. lvl — буква уровня: 'I', 'W', 'E', 'D'.

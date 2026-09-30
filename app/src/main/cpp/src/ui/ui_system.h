@@ -14,6 +14,7 @@
 #include "preview_atlas.h"
 #include "control_icons.h"
 #include "../player/player.h"
+#include "../player/screen_action.h"
 #include "../world/chunk_manager.h"
 #include "../save/save_slot.h"
 #include "../items/inventory.h"
@@ -332,7 +333,6 @@ struct TradeContext {
 };
 
 struct EnchantContext {
-    u32 altarEntity = 0;
     i32 selectedIdx = -1;
 };
 
@@ -381,6 +381,10 @@ public:
     /// Насколько содержимое инвентаря выше отведённой ему области.
     /// Ноль — помещается целиком.
     f32 inventoryScrollMax() const { return invScroll.maxOffset; }
+    /// Где кнопка «Сортировать» нарисована в последнем кадре сумки —
+    /// в строке заголовка или под поясом (на экране — с учётом
+    /// прокрутки). Нулевая ширина — в этом кадре её не видно.
+    Rect inventorySortTarget() const { return invSortTarget_; }
     f32 inventoryScrollOffset() const { return invScroll.offset; }
     f32 questScrollMax() const { return questScroll.maxOffset; }
     f32 questScrollOffset() const { return questScroll.offset; }
@@ -497,7 +501,8 @@ public:
     /// Уйти с экрана, не нажав «Применить», — черновик забыт.
     std::array<i32, 4> attrDraft{};
     /// Вложить черновик. Возвращает, сколько очков вложено.
-    i32 commitAttrDraft(player::Player& player);
+    /// Вложить черновик характеристик — действием; черновик забыт.
+    void commitAttrDraft();
     /// «Применить» в строке заголовка атрибутов.
     Rect attrApplyButton() const {
         return layout_.titleAction(MODE_BUTTON_W_DP);
@@ -505,7 +510,9 @@ public:
 
     /// ---- Enchant ----
     EnchantContext enchantCtx{};
-    u32 nearbyAltar = 0;
+    /// Алтарь рядом (world::altarNearby) — кладётся снаружи раз в кадр,
+    /// как `nearbyStation`.
+    bool nearbyAltar = false;
 
     /// ---- Полоса цели ----
     ///
@@ -575,9 +582,10 @@ public:
     }
     /// «Сортировать» — левее ремесла, в той же строке заголовка, и не
     /// на заголовке: ширина — сколько осталось между ними, не больше
-    /// SORT_BUTTON_W_DP. Не осталось и цели касания — ширина ноль, и
-    /// кнопки нет (на 640x360 при плотном экране строка занята
-    /// заголовком и ремеслом целиком; сумку там разбирают руками).
+    /// SORT_BUTTON_W_DP. Не осталось и цели касания — ширина ноль: на
+    /// 640x360 при плотном экране строка занята заголовком и ремеслом
+    /// целиком, и кнопка встаёт последней строкой прокручиваемого
+    /// столбца, под поясом (inventorySortTarget).
     Rect inventorySortButton() const {
         const Rect c = inventoryCraftButton();
         const Rect t = layout_.menuTitle();
@@ -652,18 +660,13 @@ public:
     std::function<void(u32 profile, u32 slot)> onSaveRequested;
     std::function<void(u32 profile, u32 slot)> onLoadRequested;
     std::function<void(u32 profile, u32 slot)> onDeleteRequested;
-    std::function<void(u32 slotIndex)>         onUseItem;
-    std::function<void(u32 slotIndex)>         onDropItem;
-    std::function<void(u32 slotIndex, i32 dst)>onMoveItem;
-    std::function<void(u16 itemId, u16 count)> onTradeBuy;
-    std::function<void(u16 itemId, u16 count)> onTradeSell;
-    std::function<void(u32 recipeId)>          onCraft;
-    /// Починить вещь: ячейка сумки или crafting::REPAIR_HAND.
-    std::function<void(i32 slot)>              onRepair;
-    std::function<void(u32 recipeId)>          onEnchant;
-    std::function<void(u32 slotIndex)>         onEquipHotbar;
-    /// Касание ячейки пояса прямо в игре, номер ячейки 0..8.
-    std::function<void(u32 hotbarIndex)>       onHotbarTap;
+    /// Действие игрока из экрана: съесть, надеть, переложить, сковать,
+    /// продать, ответить жителю, вложить очки… Экран только говорит,
+    /// что сделать: игра ставит действие командой участника на
+    /// ближайший такт (player/screen_action.h) и возвращает итог в
+    /// showOutcome. Без игры — в проверках и снимках интерфейса —
+    /// действие исполняется сразу, тем же player::perform.
+    std::function<void(const player::ScreenAction&)> onAction;
     std::function<void()>                      onSettingsChanged;
     /// Создать мир. seedText — то, что игрок НАБРАЛ, а не число:
     /// «12345» и «Долина» разбираются одинаково и в одном месте,
@@ -1035,9 +1038,9 @@ public:
                 else closeToPrevious();
                 break;
             case Screen::Dialogue:
-                // Диалог закрывается своим обработчиком, чтобы NPC
-                // вышел из состояния Talk.
-                if (onCloseDialogue) onCloseDialogue();
+                // Диалог закрывается действием, чтобы житель вышел из
+                // состояния Talk.
+                closeDialogue();
                 resetTo(Screen::Hud);
                 break;
             default:
@@ -1057,8 +1060,9 @@ public:
         else if (screen == Screen::PauseMenu) resetTo(Screen::Hud);
     }
 
-    /// Вызывается, когда «Назад» закрывает диалог.
-    std::function<void()> onCloseDialogue;
+    /// Итог действия участника этого устройства (onAction): звук,
+    /// строка состояния, уведомление, закрытый разговор.
+    void showOutcome(player::Player& actor, const player::ScreenOutcome& o);
 
     std::function<void()> onSave;
     std::function<void()> onQuit;
@@ -1085,8 +1089,7 @@ public:
         tradeCtx.selCount = 1;
         openScreen(Screen::Trade);
     }
-    void openEnchant(u32 altarEntity) {
-        enchantCtx.altarEntity = altarEntity;
+    void openEnchant() {
         enchantCtx.selectedIdx = -1;
         openScreen(Screen::Enchant);
     }
@@ -1267,6 +1270,17 @@ private:
     /// Ширина кнопки режима в строке заголовка экрана сохранений.
     static constexpr f32 MODE_BUTTON_W_DP = 160.f;
     static constexpr f32 SORT_BUTTON_W_DP = 96.f;
+    Rect invSortTarget_{};
+
+    // ---- Действия (player/screen_action.h) ----
+    /// Чьи действия и в каком мире — с последнего кадра. Нужны, когда
+    /// игры нет (onAction не назначен) и действие исполняется сразу.
+    player::Player*      actor_ = nullptr;
+    world::ChunkManager* world_ = nullptr;
+    void act(const player::ScreenAction& a);
+    void closeDialogue();
+    /// Сделка с торговцем открытого экрана — по его устойчивому номеру.
+    player::ScreenAction tradeAction(player::ScreenActionKind kind, u16 itemId, u16 count) const;
 
     /// Пауза прокручивается целиком: на узком экране группы встают
     /// стопкой и в высоту не помещаются.

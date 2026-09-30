@@ -5,7 +5,11 @@
 #pragma once
 #include "../core/types.h"
 #include "../items/item_stack.h"
+#include <string>
 #include <vector>
+
+namespace platform { class Assets; }
+namespace data { class Errors; }
 
 namespace crafting {
 
@@ -57,10 +61,17 @@ struct Recipe {
     u8          toolTier = 0;
 };
 
-/// Реестр рецептов. Строится один раз при старте.
+/// Реестр рецептов. Рецепты — из файла content/recipes.toml
+/// (DECISIONS Р8); номер рецепта — его место в файле, с единицы.
 class RecipeRegistry {
 public:
     static const RecipeRegistry& instance();
+
+    /// Прочитать content/recipes.toml. Звать после предметов: рецепт
+    /// называет их ключами. Файл заменяет всё прежнее.
+    static bool load(const platform::Assets& assets, data::Errors& err);
+    /// Добавить рецепт кодом — для генераторов; номер — следующий.
+    static u16 define(Recipe r, std::string name);
 
     const Recipe& get(u16 id) const;
     usize count() const { return recipes_.size(); }
@@ -75,8 +86,14 @@ public:
     std::vector<const Recipe*> findByStation(StationType s) const;
 
 private:
-    RecipeRegistry();
+    RecipeRegistry() = default;
+    static RecipeRegistry& mutableInstance();
+    /// Имена живут здесь, у рецепта — указатель. Перестроить после
+    /// каждого изменения: строки в векторе переезжают.
+    void relinkNames();
+
     std::vector<Recipe> recipes_;
+    std::vector<std::string> names_;
     Recipe dummy_{};
 };
 

@@ -59,8 +59,8 @@ echo "==> Сборка..."
     "$SRC"/world/{chunk,chunk_manager,voxel_world,block,block_types,flora_kinds,terrain,biome,noise,features,hydrology,landform,flora,debug_scene}.cpp \
     "$SRC"/core/{crashlog,shared_dir,job_system}.cpp \
     "$SRC"/save/zlib_util.cpp \
-    "$SRC"/items/{item_def,item_models}.cpp \
-    "$SRC"/config/{localization,content_ru,settings,graphics}.cpp "$SRC"/i18n/dictionary.cpp \
+    "$SRC"/items/{item_def,item_models}.cpp "$SRC"/combat/weapon.cpp "$SRC"/data/toml.cpp \
+    "$SRC"/config/{localization,settings,graphics}.cpp "$SRC"/i18n/dictionary.cpp \
     -lvulkan -lz -ldl -lpthread
 
 echo "==> Снимок..."

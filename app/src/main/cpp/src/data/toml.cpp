@@ -28,6 +28,10 @@ namespace {
 const toml::table* asTable(const void* p) { return static_cast<const toml::table*>(p); }
 
 u32 lineOf(const toml::node& n) { return (u32)n.source().begin.line; }
+/// Место в файле для порядка: строка, затем столбец.
+u64 placeOf(const toml::node& n) {
+    return ((u64)n.source().begin.line << 32) | (u64)n.source().begin.column;
+}
 
 const char* typeName(const toml::node& n) {
     switch (n.type()) {
@@ -106,12 +110,12 @@ const std::string& Document::name() const { return impl_->name; }
 // ============================================================
 
 std::vector<std::string> Table::keys() const {
-    std::vector<std::pair<u32, std::string>> order;
+    std::vector<std::pair<u64, std::string>> order;
     if (const toml::table* t = asTable(node_))
-        for (auto&& [k, v] : *t) order.emplace_back(lineOf(v), std::string(k.str()));
+        for (auto&& [k, v] : *t) order.emplace_back(placeOf(v), std::string(k.str()));
     // Библиотека хранит ключи упорядоченными по имени; порядок файла —
-    // это порядок строк, и сообщения, и обход идут так, как написал
-    // автор.
+    // это порядок строк и столбцов, и сообщения, и обход идут так, как
+    // написал автор.
     std::stable_sort(order.begin(), order.end(),
                      [](const auto& a, const auto& b) { return a.first < b.first; });
     std::vector<std::string> out;
@@ -163,6 +167,53 @@ Table Table::table(std::string_view key, Errors& err) {
     }
     std::string path = path_.empty() ? std::string(key) : path_ + "." + std::string(key);
     return Table(t, file_, std::move(path));
+}
+
+std::vector<Table> Table::tables(std::string_view key, Errors& err) {
+    std::vector<Table> out;
+    const toml::node* n = static_cast<const toml::node*>(field(key));
+    if (!n) return out;
+    const toml::array* a = n->as_array();
+    if (!a) {
+        fail(err, key, std::string("ожидался массив таблиц, а здесь ") + typeName(*n));
+        return out;
+    }
+    const std::string base = path_.empty() ? std::string(key) : path_ + "." + std::string(key);
+    out.reserve(a->size());
+    for (usize i = 0; i < a->size(); ++i) {
+        const toml::node& e = *a->get(i);
+        char num[24];
+        std::snprintf(num, sizeof(num), " %zu", i + 1);
+        const toml::table* t = e.as_table();
+        if (!t) {
+            fail(err, key, std::string("элемент") + num + ": ожидалась таблица, а здесь " +
+                           typeName(e));
+            continue;
+        }
+        out.push_back(Table(t, file_, base + num));
+    }
+    return out;
+}
+
+std::vector<std::string> Table::strings(std::string_view key, Errors& err) {
+    std::vector<std::string> out;
+    const toml::node* n = static_cast<const toml::node*>(field(key));
+    if (!n) return out;
+    const toml::array* a = n->as_array();
+    if (!a) {
+        fail(err, key, std::string("ожидался массив строк, а здесь ") + typeName(*n));
+        return out;
+    }
+    out.reserve(a->size());
+    for (usize i = 0; i < a->size(); ++i) {
+        const toml::node& e = *a->get(i);
+        if (const auto* s = e.as_string()) { out.push_back(s->get()); continue; }
+        char num[24];
+        std::snprintf(num, sizeof(num), " %zu", i + 1);
+        fail(err, key, std::string("элемент") + num + ": ожидалась строка, а здесь " +
+                       typeName(e));
+    }
+    return out;
 }
 
 namespace {

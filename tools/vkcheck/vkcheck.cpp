@@ -129,11 +129,13 @@ int main(int argc, char** argv) {
     // (у инструмента свой список исходников, звука в нём нет).
     world::registerBlockTypes();
     render::registerFloraContent();
-    // Виды мобов и жителей — из файлов контента, как в игре (ролик
-    // рисует их).
+    // Оружие, предметы, виды мобов и жителей — из файлов контента, как
+    // в игре (ролик рисует их; ссылаются они друг на друга по именам).
     {
         const platform::DirAssets gameData({ "app/src/main/data" });
         data::Errors err;
+        combat::WeaponRegistry::load(gameData, err);
+        items::ItemRegistry::load(gameData, err);
         mobs::MobRegistry::load(gameData, err);
         npc::NpcRegistry::load(gameData, err);
         if (!err.ok()) {

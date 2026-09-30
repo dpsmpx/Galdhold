@@ -5,11 +5,32 @@
 #include "block_types.h"
 #include <array>
 #include <initializer_list>
+#include <string_view>
 
 namespace world {
 
 namespace {
 std::array<BlockHarvest, BlockRegistry::MAX_BLOCKS> gHarvest{};
+
+/// Ключи блоков в порядке BlockId, с воздуха.
+constexpr const char* KEYS[BLOCK_COUNT] = {
+    "air", "stone", "dirt", "grass", "sand", "water", "wood", "leaves",
+    "snow", "ice", "lava", "iron_ore", "gold_ore", "bedrock", "plank",
+    "thatch", "glass", "lantern", "cactus", "brick", "torch", "gravel",
+    "dry_grass", "trunk", "cactus_core", "workbench", "anvil", "alchemy_table",
+    "enchant_altar",
+};
+static_assert(sizeof(KEYS) / sizeof(KEYS[0]) == BLOCK_COUNT, "у каждого блока — свой ключ");
+}
+
+u16 blockByKey(std::string_view key) {
+    for (u16 i = 1; i < BLOCK_COUNT; ++i)
+        if (key == KEYS[i]) return i;
+    return AIR;
+}
+
+const char* blockKey(u16 id) {
+    return id < BLOCK_COUNT ? KEYS[id] : "";
 }
 
 const BlockHarvest& harvestOf(u16 id) {
@@ -130,6 +151,8 @@ void registerBlockTypes() {
     reg(WORKBENCH,    "Workbench",     true, true, L::None, false, 0, bcolor(196,152, 98), bcolor(150,108, 62), bcolor(120, 84, 48));
     reg(ANVIL,        "Anvil",         true, true, L::None, false, 0, bcolor(118,122,132), bcolor( 84, 88, 98), bcolor(104, 74, 44));
     reg(ALCHEMY_TABLE,"Alchemy Table", true, true, L::None, false, 0, bcolor(112, 82, 58), bcolor( 86, 60, 42), bcolor( 70, 48, 34));
+    // Алтарь зачарования: тёсаный камень и аметист.
+    reg(ENCHANT_ALTAR,"Enchant Altar", true, true, L::None, false, 0, bcolor(150, 96, 214), bcolor(120,116,128), bcolor( 96, 92,104));
 
     // Щебень — между камнем и землёй и по цвету, и по светлоте:
     // осыпь под скалой обязана читаться переходом, а не пятном.
@@ -150,7 +173,8 @@ void registerBlockTypes() {
     // кубом, а рисует его теперь модель предмета, та же, что на
     // значке (render/flora_models, world::collectBlockModels).
     for (u16 id : { (u16)TRUNK, (u16)CACTUS_CORE, (u16)TORCH,
-                    (u16)WORKBENCH, (u16)ANVIL, (u16)ALCHEMY_TABLE }) {
+                    (u16)WORKBENCH, (u16)ANVIL, (u16)ALCHEMY_TABLE,
+                    (u16)ENCHANT_ALTAR }) {
         BlockDef d = inst.get(id);
         d.isInvisible = 1;
         inst.registerBlock(id, d);
@@ -264,6 +288,8 @@ void registerBlockTypes() {
     harvest(WORKBENCH,     3.0f, Tool::Axe,     1);
     harvest(ALCHEMY_TABLE, 3.0f, Tool::Axe,     1);
     harvest(ANVIL,         5.0f, Tool::Pickaxe, 1);
+    // Алтарь — имущество деревни: не ломается ничем.
+    harvest(ENCHANT_ALTAR, -1.f, Tool::None,    0);
     // Порода: только киркой.
     harvest(STONE,     4.0f, Tool::Pickaxe, 1);
     harvest(BRICK,     5.0f, Tool::Pickaxe, 1);

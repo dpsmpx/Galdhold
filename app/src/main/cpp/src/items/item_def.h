@@ -7,6 +7,11 @@
 #include "../world/block_types.h"
 #include "../combat/weapon.h"
 #include "../combat/enchantment.h"
+#include <string>
+#include <string_view>
+
+namespace platform { class Assets; }
+namespace data { class Errors; }
 
 namespace items {
 
@@ -86,8 +91,8 @@ enum class BuffAttr : u8 {
     Endurance,
 };
 
-/// Одно определение предмета. Неизменяемая структура,
-/// создаётся один раз при старте.
+/// Одно определение предмета. Числа и свойства — из файла
+/// content/items.toml (ItemRegistry::load).
 struct ItemDef {
     const char*  name;
     const char*  description;
@@ -166,7 +171,10 @@ struct ItemDef {
     bool forgetsAttributes = false;
 };
 
-/// Реестр. Singleton, строится при первом обращении.
+/// Предметы, на которые ссылается код. Описание каждого — раздел
+/// content/items.toml с ключом-именем без ITEM_ строчными
+/// (ITEM_IRON_SWORD — [iron_sword]), и файл обязан описать каждый
+/// ровно один раз.
 enum ItemId : u16 {
     ITEM_NONE = 0,
 
@@ -206,6 +214,9 @@ enum ItemId : u16 {
     ITEM_WORKBENCH    = 23,
     ITEM_ANVIL        = 24,
     ITEM_ALCHEMY_TABLE= 25,
+    /// Алтарь зачарования (world::ENCHANT_ALTAR). В руки не даётся —
+    /// алтарь не ломается; предмет нужен его модели в мире.
+    ITEM_ENCHANT_ALTAR= 26,
 
     // --- Инструменты ---
     //
@@ -286,6 +297,15 @@ public:
     static const ItemRegistry& instance();
     const ItemDef& get(u16 id) const;
 
+    /// Описания из content/items.toml (DECISIONS Р8). Звать после
+    /// блоков и оружия: предмет ссылается на них по ключу и имени.
+    /// Файл заменяет всё прежнее; ошибки — в err.
+    static bool load(const platform::Assets& assets, data::Errors& err);
+    /// Задать предмет кодом — для генераторов: содержимое, созданное
+    /// во время игры, идёт тем же путём, что и из файла. Предмет-блок
+    /// становится тем, что даёт свой блок при добыче.
+    static void define(u16 id, const ItemDef& def, std::string name);
+
     /// ---- Быстрые проверки ----
     bool   isBlock(u16 id)    const { return get(id).category == ItemCategory::Block; }
     bool   isWeapon(u16 id)   const { return get(id).category == ItemCategory::Weapon; }
@@ -317,14 +337,24 @@ public:
     u16 itemForWeapon(u16 weaponId) const;
 
 private:
-    ItemRegistry();
-    ItemDef defs_[ITEM_MAX_DEFS];
+    ItemRegistry() = default;
+    static ItemRegistry& mutableInstance();
 
-    /// Таблица block → item (перестраивается при создании).
+    /// Неописанный номер — пустой: name == nullptr.
+    ItemDef defs_[ITEM_MAX_DEFS]{};
+    std::string names_[ITEM_MAX_DEFS];
+
+    /// Таблица block → item: свой блок предмета-блока и also_from.
     u16 blockToItem_[world::BLOCK_COUNT] = {};
 };
 
 inline const ItemRegistry& items() { return ItemRegistry::instance(); }
+
+/// Предмет по ключу файла контента ("iron_sword"); нет такого —
+/// ITEM_NONE.
+u16 itemByKey(std::string_view key);
+/// Ключ предмета; не из ItemId — пустая строка.
+const char* itemKey(u16 id);
 
 /// Во сколько раз инструмент ступени `tier` быстрее голой руки:
 /// рука 1, кремень 2, камень 3, железо 5. Железо ощутимо быстрее

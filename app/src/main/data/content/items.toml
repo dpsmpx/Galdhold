@@ -1,0 +1,701 @@
+# Предметы VoxelRPG: всё, что лежит в сумке, на поясе и на теле.
+#
+# Как предмет выглядит — модель (items/item_models.cpp), как им
+# пользуются — код по полю kind. Здесь — что это за вещь: цена, стопка,
+# износ, что даёт. Имя раздела — ключ предмета; список —
+# items::ItemId в items/item_def.h, и каждый предмет обязан быть описан
+# здесь ровно один раз. На предметы ссылаются по ключу: рецепты,
+# добыча с тварей.
+#
+# Поля (обязательные отмечены *):
+#   name*               английское имя, оно же ключ словаря перевода
+#   kind*               block | weapon | tool | potion | material | food |
+#                       key | currency | throwable | armor
+#   rarity              common | uncommon | rare | epic | legendary
+#                       (по умолчанию common)
+#   stack               сколько в одной ячейке (по умолчанию 1)
+#   value*              базовая цена в золоте
+#   block               kind = block: какой блок ставится (ключ блока —
+#                       world::blockByKey); значок — его же грань
+#   icon                значок в атласе предметов (не у блоков)
+#   also_from           какие ещё блоки при добыче дают этот предмет
+#   weapon              kind = weapon: оружие по имени (weapons.toml)
+#   tool, tier          чем работает — pickaxe | axe | shovel — и
+#                       ступень: 1 кремень, 2 камень, 3 железо
+#   durability          сколько работы выдерживает до поломки; нет —
+#                       не изнашивается
+#   slot                kind = armor: head | chest | legs | feet | ring |
+#                       amulet
+#   physical, magic     защита надетого — доля снимаемого урона
+#   crit, dodge         прибавка к шансу крита и уворота
+#   max_health          прибавка к запасу здоровья
+#   mana_regen          маны в секунду сверх обычного
+#   heal, mana, stamina сколько восстанавливает выпитое или съеденное
+#   buff, buff_amount   эликсир: какой атрибут поднимает — strength |
+#                       agility | intelligence | endurance — и на сколько
+#   duration            сколько секунд держится действие
+#   throw               kind = throwable: что выйдет из брошенного —
+#                       trampoline | shuriken
+#   bound               привязан к навыку: не выбросить и не продать
+#   forgets_attributes  выпитый возвращает вложенные очки атрибутов
+#   craft_level         уровень, с которого предмет можно сделать
+
+# ============ Материалы: блоки ============
+#
+# Ставятся в мир. Станки носят по одному-два, стоят они как собранный
+# инструмент.
+
+[stone]
+name = "Stone"
+kind = "block"
+stack = 64
+value = 1
+block = "stone"
+
+[dirt]
+name = "Dirt"
+kind = "block"
+stack = 64
+value = 1
+block = "dirt"
+
+# Сухая трава выкапывается травой.
+[grass]
+name = "Grass"
+kind = "block"
+stack = 64
+value = 1
+block = "grass"
+also_from = ["dry_grass"]
+
+[sand]
+name = "Sand"
+kind = "block"
+stack = 64
+value = 1
+block = "sand"
+
+# Ствол дерева рубится древесиной.
+[wood]
+name = "Wood"
+kind = "block"
+stack = 64
+value = 2
+block = "wood"
+also_from = ["trunk"]
+
+[leaves]
+name = "Leaves"
+kind = "block"
+stack = 64
+value = 1
+block = "leaves"
+
+[snow]
+name = "Snow"
+kind = "block"
+stack = 64
+value = 1
+block = "snow"
+
+[ice]
+name = "Ice"
+kind = "block"
+stack = 64
+value = 2
+block = "ice"
+
+[iron_ore]
+name = "Iron Ore"
+kind = "block"
+rarity = "uncommon"
+stack = 64
+value = 8
+block = "iron_ore"
+
+[gold_ore]
+name = "Gold Ore"
+kind = "block"
+rarity = "rare"
+stack = 64
+value = 15
+block = "gold_ore"
+
+# Ствол кактуса рубится кактусом.
+[cactus]
+name = "Cactus"
+kind = "block"
+stack = 64
+value = 2
+block = "cactus"
+also_from = ["cactus_core"]
+
+[brick]
+name = "Brick"
+kind = "block"
+stack = 64
+value = 3
+block = "brick"
+
+# Факел. Стопка большая: в пещеру их берут пачками.
+[torch]
+name = "Torch"
+kind = "block"
+stack = 64
+value = 2
+block = "torch"
+
+[plank]
+name = "Plank"
+kind = "block"
+stack = 64
+value = 1
+block = "plank"
+
+[workbench]
+name = "Workbench"
+kind = "block"
+stack = 4
+value = 12
+block = "workbench"
+
+[anvil]
+name = "Anvil"
+kind = "block"
+rarity = "uncommon"
+stack = 4
+value = 40
+block = "anvil"
+
+[alchemy_table]
+name = "Alchemy Table"
+kind = "block"
+rarity = "uncommon"
+stack = 4
+value = 30
+block = "alchemy_table"
+
+# Алтарь зачарования стоит в деревнях и не ломается: предмет есть ради
+# модели, в сумку он не попадает.
+[enchant_altar]
+name = "Enchant Altar"
+kind = "block"
+rarity = "epic"
+stack = 1
+value = 0
+block = "enchant_altar"
+
+# ============ Материалы ============
+
+[iron_ingot]
+name = "Iron Ingot"
+kind = "material"
+rarity = "uncommon"
+stack = 64
+value = 25
+icon = 20
+
+[gold_ingot]
+name = "Gold Ingot"
+kind = "material"
+rarity = "rare"
+stack = 64
+value = 50
+icon = 21
+
+[leather]
+name = "Leather"
+kind = "material"
+stack = 64
+value = 8
+icon = 22
+
+[bone]
+name = "Bone"
+kind = "material"
+stack = 64
+value = 5
+icon = 23
+
+[cloth]
+name = "Cloth"
+kind = "material"
+stack = 64
+value = 4
+icon = 24
+
+# С хозяина подземелья, и больше ниоткуда: торговцы его не держат.
+[deep_heart]
+name = "Heart of the Deep"
+kind = "material"
+rarity = "legendary"
+stack = 64
+value = 400
+icon = 25
+
+[stick]
+name = "Stick"
+kind = "material"
+stack = 64
+value = 1
+icon = 26
+
+# Щебень рассыпается кремнём (см. items::harvestDrops).
+[flint]
+name = "Flint"
+kind = "material"
+stack = 64
+value = 2
+icon = 27
+also_from = ["gravel"]
+
+# ============ Инструменты ============
+#
+# Износ — в добытых блоках. Кремень крошится быстро: его хватает,
+# чтобы добраться до камня, а не чтобы жить им. Железо служит долго,
+# и его чинят, а не делают заново.
+
+[flint_hatchet]
+name = "Flint Hatchet"
+kind = "tool"
+value = 4
+tool = "axe"
+tier = 1
+durability = 60
+
+[flint_pickaxe]
+name = "Flint Pickaxe"
+kind = "tool"
+value = 5
+tool = "pickaxe"
+tier = 1
+durability = 60
+
+[wooden_shovel]
+name = "Wooden Shovel"
+kind = "tool"
+value = 4
+tool = "shovel"
+tier = 1
+durability = 60
+
+[stone_pickaxe]
+name = "Stone Pickaxe"
+kind = "tool"
+value = 10
+tool = "pickaxe"
+tier = 2
+durability = 150
+
+[stone_axe]
+name = "Stone Axe"
+kind = "tool"
+value = 10
+tool = "axe"
+tier = 2
+durability = 150
+
+[stone_shovel]
+name = "Stone Shovel"
+kind = "tool"
+value = 7
+tool = "shovel"
+tier = 2
+durability = 150
+
+[iron_pickaxe]
+name = "Iron Pickaxe"
+kind = "tool"
+value = 55
+tool = "pickaxe"
+tier = 3
+durability = 400
+
+[iron_shovel]
+name = "Iron Shovel"
+kind = "tool"
+value = 30
+tool = "shovel"
+tier = 3
+durability = 400
+
+# ============ Метательное ============
+
+[trampoline]
+name = "Trampoline"
+kind = "throwable"
+rarity = "uncommon"
+stack = 8
+value = 35
+icon = 40
+throw = "trampoline"
+
+# Стопка большая: сюрикен — расходник, и бегать за десятком штук в
+# сумку игрок не должен.
+[shuriken]
+name = "Shuriken"
+kind = "throwable"
+stack = 32
+value = 6
+icon = 41
+throw = "shuriken"
+
+# ============ Оружие ============
+#
+# Износ — сколько попаданий, выстрелов или заклинаний оружие
+# выдерживает до поломки. Промах оружие не тупит.
+
+[iron_sword]
+name = "Iron Sword"
+kind = "weapon"
+value = 30
+weapon = "Iron Sword"
+durability = 300
+
+# Железный топор — оружие, но и топор: рубит лес не хуже рабочего, и
+# отдельного «железного топора для дров» заводить незачем.
+[iron_axe]
+name = "Iron Axe"
+kind = "weapon"
+value = 35
+weapon = "Iron Axe"
+tool = "axe"
+tier = 3
+durability = 400
+
+[iron_spear]
+name = "Iron Spear"
+kind = "weapon"
+rarity = "uncommon"
+value = 40
+weapon = "Iron Spear"
+durability = 280
+
+[iron_dagger]
+name = "Iron Dagger"
+kind = "weapon"
+value = 25
+weapon = "Iron Dagger"
+durability = 250
+
+[hunting_bow]
+name = "Hunting Bow"
+kind = "weapon"
+rarity = "uncommon"
+value = 45
+weapon = "Hunting Bow"
+durability = 220
+
+[heavy_crossbow]
+name = "Heavy Crossbow"
+kind = "weapon"
+rarity = "rare"
+value = 120
+weapon = "Heavy Crossbow"
+durability = 260
+
+[throwing_knife]
+name = "Throwing Knife"
+kind = "weapon"
+value = 10
+weapon = "Throwing Knife"
+durability = 120
+
+[fire_staff]
+name = "Fire Staff"
+kind = "weapon"
+rarity = "rare"
+value = 150
+weapon = "Fire Staff"
+durability = 180
+
+[frost_wand]
+name = "Frost Wand"
+kind = "weapon"
+rarity = "rare"
+value = 150
+weapon = "Frost Wand"
+durability = 180
+
+[arcane_bracelet]
+name = "Arcane Bracelet"
+kind = "weapon"
+rarity = "epic"
+value = 200
+weapon = "Arcane Bracelet"
+durability = 200
+
+# ============ Экипировка ============
+#
+# Износ брони — в пропущенных ударах: каждый удар, прошедший сквозь
+# защиту, тупит всё надетое на единицу. Кожи хватает на первые
+# вылазки, железо служит втрое дольше, и его чинят у наковальни, а не
+# шьют заново.
+#
+# Полный кожаный комплект снимает 17 % урона, железный — 32 % и
+# немного магии; вместе с Древом сумма упирается в тот же потолок
+# 70 %, что и без брони (progression::computeDerived).
+
+[leather_cap]
+name = "Leather Cap"
+kind = "armor"
+value = 20
+durability = 160
+slot = "head"
+physical = 0.03
+
+[leather_tunic]
+name = "Leather Tunic"
+kind = "armor"
+value = 40
+durability = 220
+slot = "chest"
+physical = 0.06
+
+[leather_pants]
+name = "Leather Pants"
+kind = "armor"
+value = 32
+durability = 200
+slot = "legs"
+physical = 0.05
+
+[leather_boots]
+name = "Leather Boots"
+kind = "armor"
+value = 20
+durability = 160
+slot = "feet"
+physical = 0.03
+
+[iron_helmet]
+name = "Iron Helmet"
+kind = "armor"
+rarity = "uncommon"
+value = 70
+durability = 360
+slot = "head"
+physical = 0.06
+magic = 0.01
+
+[iron_chestplate]
+name = "Iron Chestplate"
+kind = "armor"
+rarity = "uncommon"
+value = 150
+durability = 480
+slot = "chest"
+physical = 0.12
+magic = 0.02
+
+[iron_greaves]
+name = "Iron Greaves"
+kind = "armor"
+rarity = "uncommon"
+value = 110
+durability = 420
+slot = "legs"
+physical = 0.09
+magic = 0.01
+
+[iron_boots]
+name = "Iron Boots"
+kind = "armor"
+rarity = "uncommon"
+value = 60
+durability = 360
+slot = "feet"
+physical = 0.05
+
+# Кольцо — удача в бою и немного живучести; амулет из кости — оберег
+# от чар и спокойная мана. Не изнашиваются.
+[gold_ring]
+name = "Gold Ring"
+kind = "armor"
+rarity = "rare"
+value = 140
+slot = "ring"
+crit = 0.05
+max_health = 15.0
+
+[bone_amulet]
+name = "Bone Amulet"
+kind = "armor"
+rarity = "uncommon"
+value = 60
+slot = "amulet"
+magic = 0.06
+mana_regen = 1.0
+
+# ============ Руны заклинаний ============
+#
+# Не оружие в привычном смысле: руну не куют, не покупают и не
+# находят — её кладёт в сумку навык Древа, а бьёт она маной.
+# Надевается как оружие, потому что держат заклинание в той же руке и
+# бьют той же кнопкой.
+
+[rune_ice_needles]
+name = "Ice Needles Rune"
+kind = "weapon"
+rarity = "rare"
+value = 0
+weapon = "Ice Needles"
+bound = true
+
+[rune_flame]
+name = "Flame Rune"
+kind = "weapon"
+rarity = "epic"
+value = 0
+weapon = "Flame"
+bound = true
+
+# ============ Зелья ============
+
+[potion_health_small]
+name = "Health Potion"
+kind = "potion"
+stack = 8
+value = 25
+icon = 30
+heal = 40.0
+
+[potion_health_large]
+name = "Greater Health Potion"
+kind = "potion"
+rarity = "uncommon"
+stack = 8
+value = 80
+icon = 31
+heal = 120.0
+
+[potion_mana_small]
+name = "Mana Potion"
+kind = "potion"
+stack = 8
+value = 25
+icon = 32
+mana = 40.0
+
+[potion_mana_large]
+name = "Greater Mana Potion"
+kind = "potion"
+rarity = "uncommon"
+stack = 8
+value = 80
+icon = 33
+mana = 120.0
+
+[potion_stamina]
+name = "Stamina Potion"
+kind = "potion"
+stack = 8
+value = 20
+icon = 34
+stamina = 100.0
+
+# Эликсиры не восстанавливают ничего, а поднимают атрибут на время.
+[elixir_strength]
+name = "Elixir of Strength"
+kind = "potion"
+rarity = "rare"
+stack = 8
+value = 120
+icon = 35
+buff = "strength"
+buff_amount = 5
+duration = 60.0
+
+[elixir_agility]
+name = "Elixir of Agility"
+kind = "potion"
+rarity = "rare"
+stack = 8
+value = 120
+icon = 36
+buff = "agility"
+buff_amount = 5
+duration = 60.0
+
+[elixir_intellect]
+name = "Elixir of Intellect"
+kind = "potion"
+rarity = "rare"
+stack = 8
+value = 120
+icon = 37
+buff = "intelligence"
+buff_amount = 5
+duration = 60.0
+
+[elixir_endurance]
+name = "Elixir of Endurance"
+kind = "potion"
+rarity = "rare"
+stack = 8
+value = 120
+icon = 38
+buff = "endurance"
+buff_amount = 5
+duration = 60.0
+
+# Эликсир забвения: все вложенные очки атрибутов снова свободны.
+#
+# Перестроить персонажа можно, но не нажатием кнопки: сердце для него
+# падает только с хозяина подземелья, а варится эликсир на
+# алхимическом столе деревни. Дорога — подземелье, бой, дорога назад
+# и золото на стол.
+[elixir_oblivion]
+name = "Elixir of Oblivion"
+kind = "potion"
+rarity = "legendary"
+value = 600
+icon = 39
+forgets_attributes = true
+
+# ============ Еда ============
+
+[bread]
+name = "Bread"
+kind = "food"
+stack = 16
+value = 5
+icon = 40
+heal = 15.0
+stamina = 10.0
+
+[meat_raw]
+name = "Raw Meat"
+kind = "food"
+stack = 16
+value = 4
+icon = 41
+heal = 5.0
+stamina = 5.0
+
+[meat_cooked]
+name = "Cooked Meat"
+kind = "food"
+stack = 16
+value = 10
+icon = 42
+heal = 25.0
+stamina = 20.0
+
+[apple]
+name = "Apple"
+kind = "food"
+stack = 16
+value = 3
+icon = 43
+heal = 8.0
+stamina = 5.0
+
+# ============ Валюта ============
+
+[gold_coin]
+name = "Gold"
+kind = "currency"
+stack = 9999
+value = 1
+icon = 50

@@ -1,0 +1,77 @@
+# Добыча VoxelRPG: что падает с тварей.
+#
+# Имя раздела — ключ вида из mobs.toml; вид без раздела не роняет
+# ничего. Каждая запись бросается отдельно: сначала шанс, потом
+# количество от min до max. Предметы называются ключами из items.toml.
+#
+# Поля записи в drops (обязательные отмечены *):
+#   item*          ключ предмета
+#   min, max       сколько штук, включительно (по умолчанию 1 и 1)
+#   chance         вероятность 0..1 (по умолчанию 1 — всегда)
+#   rarity_bonus   шанс повысить редкость
+#
+# Трофей — не с витрины: оружие и броня падают ношеными, и чинить их
+# придётся (items::LootTable::roll).
+
+[sheep]
+drops = [
+    { item = "leather",  min = 1, max = 2, chance = 0.9 },
+    { item = "meat_raw", min = 1, max = 2, chance = 0.7 },
+]
+
+[cow]
+drops = [
+    { item = "leather",  min = 1, max = 3 },
+    { item = "meat_raw", min = 2, max = 3, chance = 0.9 },
+]
+
+[chicken]
+drops = [
+    { item = "meat_raw", chance = 0.8 },
+    { item = "bone",     chance = 0.4 },
+]
+
+[wolf]
+drops = [
+    { item = "leather",  min = 1, max = 2, chance = 0.8 },
+    { item = "bone",     min = 1, max = 2, chance = 0.6 },
+    { item = "meat_raw", min = 1, max = 2, chance = 0.5 },
+]
+
+[skeleton]
+drops = [
+    { item = "bone",       min = 1, max = 3 },
+    { item = "iron_ore",   chance = 0.3 },
+    { item = "iron_ingot", chance = 0.15, rarity_bonus = 0.2 },
+]
+
+[goblin]
+drops = [
+    { item = "leather",     min = 1, max = 2, chance = 0.7 },
+    { item = "iron_ore",    min = 1, max = 2, chance = 0.4 },
+    { item = "gold_ore",    chance = 0.15 },
+    { item = "iron_dagger", chance = 0.08, rarity_bonus = 0.3 },
+]
+
+[slime]
+drops = [
+    { item = "cloth",  min = 1, max = 2, chance = 0.9 },
+    { item = "leaves", chance = 0.3 },
+]
+
+# Хозяева подземелий.
+#
+# Сердце — всегда: босс один на подземелье и не возвращается, и
+# терять добытое ему на невезении кубика нельзя. Золото — чтобы было
+# чем заплатить за стол алхимика на обратной дороге.
+[boss_warden]
+drops = [
+    { item = "deep_heart" },
+    { item = "gold_ingot", min = 1, max = 2 },
+]
+
+[boss_hollow]
+drops = [
+    { item = "deep_heart" },
+    { item = "gold_ingot", min = 1, max = 2 },
+]

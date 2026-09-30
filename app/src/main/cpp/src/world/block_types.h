@@ -8,6 +8,7 @@
  */
 #pragma once
 #include "block.h"
+#include <string_view>
 
 namespace world {
 
@@ -77,15 +78,33 @@ enum BlockId : u16 {
     WORKBENCH = 25,
     ANVIL     = 26,
     ALCHEMY_TABLE = 27,
+    /// Алтарь зачарования — у колодца каждой деревни, рядом со
+    /// станками. Рисуется моделью, как станок, и не ломается: это
+    /// имущество деревни, унести его нельзя.
+    ENCHANT_ALTAR = 28,
 
     /// Количество заданных ID. Служит верхней границей для таблиц,
     /// индексируемых блоком (атлас текстур, block→item).
     BLOCK_COUNT
 };
 
+/// Блок по ключу — имени из BlockId строчными: "iron_ore",
+/// "cactus_core". Так на блоки ссылаются файлы контента: подпись
+/// блока (BlockDef::name) для этого не годится — она для игрока и
+/// может повторяться (кактус и его ствол). Нет такого — AIR.
+u16 blockByKey(std::string_view key);
+/// Ключ блока; вне списка — пустая строка.
+const char* blockKey(u16 id);
+
 /// Станок ремесла: блок, у которого работает свой набор рецептов.
 inline bool isStationBlock(u16 b) {
     return b == WORKBENCH || b == ANVIL || b == ALCHEMY_TABLE;
+}
+
+/// Блок, который рисуется моделью предмета во весь блок: станки и
+/// алтарь (world::collectBlockModels).
+inline bool isModelBlock(u16 b) {
+    return isStationBlock(b) || b == ENCHANT_ALTAR;
 }
 
 /// Каким инструментом блок берётся.

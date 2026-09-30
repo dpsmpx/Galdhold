@@ -55,18 +55,24 @@ enum class FloraKind : u8 {
     /// модель предмета (items::itemModel), по записи на блок
     /// (world::collectBlockModels).
     Torch,
-    /// Станок ремесла, поставленный игроком (world::WORKBENCH, ANVIL,
-    /// ALCHEMY_TABLE): вариант — какой станок. Тоже модель предмета.
+    /// Станок ремесла (world::WORKBENCH, ANVIL, ALCHEMY_TABLE) или
+    /// алтарь зачарования (ENCHANT_ALTAR): вариант — какой. Тоже модель
+    /// предмета.
     Station,
     Count
 };
 
-/// Блок станка по варианту записи и обратно.
+/// Блок станка или алтаря по варианту записи и обратно.
 inline u16 stationBlockOf(u8 variant) {
-    return variant == 0 ? WORKBENCH : (variant == 1 ? ANVIL : ALCHEMY_TABLE);
+    switch (variant) {
+        case 0:  return WORKBENCH;
+        case 1:  return ANVIL;
+        case 2:  return ALCHEMY_TABLE;
+        default: return ENCHANT_ALTAR;
+    }
 }
 inline u8 stationVariantOf(u16 block) {
-    return block == WORKBENCH ? 0 : (block == ANVIL ? 1 : 2);
+    return block == WORKBENCH ? 0 : block == ANVIL ? 1 : block == ALCHEMY_TABLE ? 2 : 3;
 }
 
 /// Сколько вариантов у каждого вида (модели разные, не только цвет).
@@ -76,7 +82,7 @@ constexpr u8 FLORA_VARIANTS[(u32)FloraKind::Count] = {
     3, 2, 4, 2,            // трава, цветы (4 цвета), тростник
     2, 3, 2, 1, 2,         // камни, коряга, пень, грибы
     1,                     // факел
-    3,                     // станки: верстак, наковальня, алхимия
+    4,                     // станки: верстак, наковальня, алхимия; алтарь
 };
 
 inline FloraClass floraClass(FloraKind k) {

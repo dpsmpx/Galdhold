@@ -486,18 +486,23 @@ void testRenderPassSync() {
         return;
     }
 
-    const usize beg = rp.find("bool createVoxelRenderPass(");
-    check(beg != std::string::npos, "createVoxelRenderPass на месте");
+    // Зависимости одни на все проходы: конвейеры сцены рисуют и в кадр
+    // экрана, и в свою картинку сцены, а совместимость проходов
+    // требует полного совпадения зависимостей.
+    const std::string st = readSource("app/src/main/cpp/src/vk/vk_scene_target.cpp");
+    const usize vrp = rp.find("bool createVoxelRenderPass(");
+    check(vrp != std::string::npos && rp.find("frameDependencies(dep);", vrp) != std::string::npos,
+          "кадр экрана берёт общие зависимости");
+    check(st.find("frameDependencies(dep);") != std::string::npos,
+          "картинка сцены — те же");
+
+    const usize beg = rp.find("void frameDependencies(");
+    check(beg != std::string::npos, "общие зависимости подпрохода на месте");
     if (beg == std::string::npos) return;
-    const std::string body = rp.substr(beg);
+    const std::string d = rp.substr(beg, rp.find("\n}\n", beg) - beg);
 
-    const usize dep = body.find("VkSubpassDependency dep{}");
-    check(dep != std::string::npos, "зависимость подпрохода объявлена");
-    if (dep == std::string::npos) return;
-    const std::string d = body.substr(dep);
-
-    const usize src_ = d.find("dep.srcStageMask");
-    const usize dst_ = d.find("dep.dstStageMask");
+    const usize src_ = d.find("dep[0].srcStageMask");
+    const usize dst_ = d.find("dep[0].dstStageMask");
     check(src_ != std::string::npos && dst_ != std::string::npos && src_ < dst_,
           "обе половины зависимости заданы");
     if (src_ == std::string::npos || dst_ == std::string::npos) return;
@@ -510,9 +515,12 @@ void testRenderPassSync() {
     check(srcHalf.find("VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT") != std::string::npos,
           "то же для цвета");
 
-    const std::string dstHalf = d.substr(dst_);
+    const std::string dstHalf = d.substr(dst_, d.find("dep[1]", dst_) - dst_);
     check(dstHalf.find("VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT") != std::string::npos,
           "тест глубины читает — чтение указано во второй половине");
+    check(d.find("dep[1].dstStageMask") != std::string::npos &&
+          d.find("VK_PIPELINE_STAGE_TRANSFER_BIT", d.find("dep[1].dstStageMask")) != std::string::npos,
+          "на выходе нарисованное ждёт и копирование кадра в память");
 
     // --- Отвергнутая отправка не должна оборачиваться зависанием ---
     //
@@ -1555,7 +1563,9 @@ void testIsoChunksAndFileName() {
                                                   View::North, 1789223417LL);
         char m[300];
         std::snprintf(m, sizeof(m), "имя: %s", n.c_str());
-        check(n.rfind("voxelrpg_map_", 0) == 0, m);
+        // Начало — имя приложения поверх движка (crash::init);
+        // проверки движка его не задают, и снимок подписан «engine».
+        check(n.rfind("engine_map_", 0) == 0, m);
         check(n.find("x-42") != std::string::npos, "координата X со знаком");
         check(n.find("z128") != std::string::npos, "координата Z");
         check(n.find("100b") != std::string::npos, "размер области в блоках");
@@ -2191,9 +2201,9 @@ void testUiGeometry() {
 // ------------------------------------------------------------
 namespace {
 struct CountingApp final : platform::App {
-    u32 frames = 0, shutdowns = 0, quitAfter = 0;
-    void onWindowInit() override {}
-    void onWindowTerm() override {}
+    u32 frames = 0, shutdowns = 0, quitAfter = 0, inits = 0, terms = 0;
+    void onWindowInit() override { ++inits; }
+    void onWindowTerm() override { ++terms; }
     void onWindowResized() override {}
     void onFocus(bool) override {}
     void onLowMemory() override {}
@@ -2219,6 +2229,7 @@ void testHeadlessPlatform() {
         const u32 n = platform::runHeadless(hp, a, 100);
         check(n == 5 && a.frames == 5, "приложение вышло само — кадров столько, сколько оно просило");
         check(a.shutdowns == 1, "shutdown позван ровно один раз");
+        check(a.inits == 0 && a.terms == 0, "без поверхности окна приложение не ждёт");
     }
     {
         CountingApp a;
@@ -2239,6 +2250,23 @@ void testHeadlessPlatform() {
           "ассеты читаются из каталогов по порядку");
     check(!h.assets.read("нет_такого.spv", text) && text.empty(),
           "а чего нет — того нет");
+
+    // ---- Поверхность без экрана: кадры рисуются, как в окне ----
+    platform::HeadlessPlatform drawn({ "app/src/main/cpp/shaders" }, "/tmp", 640, 360);
+    check(drawn.window.drawing() && drawn.window.width() == 640 && drawn.window.height() == 360,
+          "с размером — поверхность без экрана нужного размера");
+    std::vector<const char*> exts;
+    drawn.window.vulkanExtensions(exts);
+    bool headlessExt = false;
+    for (const char* e : exts)
+        if (std::strcmp(e, VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME) == 0) headlessExt = true;
+    check(exts.size() == 2 && headlessExt, "экземпляру нужны VK_KHR_surface и VK_EXT_headless_surface");
+    {
+        CountingApp a;
+        platform::runHeadless(drawn, a, 3);
+        check(a.inits == 1 && a.terms == 1 && a.frames == 3,
+              "окно приходит до первого кадра и уходит после последнего");
+    }
 }
 
 // ============================================================
@@ -2497,6 +2525,51 @@ void testTomlData() {
               "цвет #RRGGBB и #RRGGBBAA");
         x.color("c", err);
         check(err.count() == 1, "не цвет — ошибка");
+    }
+
+    // ---- Массивы: списки записей и строк ----
+    {
+        data::Errors err;
+        data::Document doc;
+        const char* text =
+            "[[recipe]]\n"
+            "name = \"Sticks\"\n"
+            "inputs = { wood = 1, leaves = 2, flint = 3 }\n"
+            "[[recipe]]\n"
+            "name = \"Planks\"\n"
+            "tags = [\"axe\", \"wood\"]\n"
+            "[wolf]\n"
+            "drops = [ { item = \"bone\" }, { item = \"hide\" } ]\n"
+            "bad = [ 1, { item = \"x\" } ]\n"
+            "words = [ \"a\", 2 ]\n";
+        check(doc.parse(text, "a.toml", err), "файл со списками разобран");
+        data::Table root = doc.root();
+        std::vector<data::Table> rs = root.tables("recipe", err);
+        check(rs.size() == 2 && rs[0].string("name", err) == "Sticks" &&
+              rs[1].string("name", err) == "Planks" && err.ok(),
+              "[[recipe]] — записи в порядке файла");
+        data::Table in = rs[0].table("inputs", err);
+        check(in.keys() == std::vector<std::string>({ "wood", "leaves", "flint" }),
+              "строчная таблица — ключи слева направо, а не по алфавиту");
+        check(rs[1].strings("tags", err) == std::vector<std::string>({ "axe", "wood" }) &&
+              rs[0].strings("tags", err).empty() && err.ok(),
+              "массив строк; нет поля — пустой список без ошибки");
+        data::Table wolf = root.table("wolf", err);
+        std::vector<data::Table> drops = wolf.tables("drops", err);
+        check(drops.size() == 2 && drops[1].string("item", err) == "hide" && err.ok(),
+              "массив строчных таблиц");
+        drops[0].number("chance", err);
+        check(err.count() == 1 && err.list()[0].find("[wolf.drops 1] chance") != std::string::npos,
+              "ошибка в элементе называет его номер с единицы");
+        const std::vector<data::Table> bad = wolf.tables("bad", err);
+        check(bad.size() == 1 && err.count() == 2 &&
+              err.list()[1].find("элемент 1") != std::string::npos,
+              "элемент не таблица — ошибка, остальные читаются");
+        wolf.strings("words", err);
+        check(err.count() == 3 && err.list()[2].find("элемент 2") != std::string::npos,
+              "не строка в массиве строк — ошибка");
+        root.tables("wolf", err);
+        check(err.count() == 4, "таблица вместо массива — ошибка");
     }
 
     // ---- Файл — через платформу ----

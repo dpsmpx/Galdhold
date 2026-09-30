@@ -27,6 +27,21 @@ bool createVoxelRenderPass(VkDevice dev, VkFormat color, VkFormat depth,
                            VkImageLayout finalColorLayout, VkRenderPass* out,
                            bool clearColor = true);
 
+/// Сколько ошибок назвал слой проверки за весь запуск (0, если слоя
+/// нет) и имя первой. Автоматический прогон кадра по ним и решает,
+/// чистый ли кадр, — журнал может быть выключен настройкой.
+u32 validationErrorCount();
+const char* firstValidationError();
+
+/// Зависимости подпрохода — одни на все проходы: кадр экрана
+/// (createVoxelRenderPass, createFinalRenderPass) и своя картинка сцены
+/// (createSceneRenderPass). Совместимость проходов рендера требует их
+/// полного совпадения, а конвейеры сцены собираются один раз и рисуют
+/// и туда и туда: разойдись зависимости — и каждый вызов рисования
+/// в картинку сцены нарушает правило (VUID-vkCmdDraw-renderPass-02684,
+/// видно только со слоем проверки).
+void frameDependencies(VkSubpassDependency (&dep)[2]);
+
 /// Проход кадра экрана для сведения сцены и интерфейса: те же вложения,
 /// что у createVoxelRenderPass (конвейеры, собранные под него, годятся
 /// и сюда), но цвет не очищается — сведение закрашивает весь кадр.
@@ -226,8 +241,10 @@ public:
     /// Какой режим показа выбран на самом деле. Устройство может не
     /// уметь того, что мы просим.
     VkPresentModeKHR presentMode() const { return presentMode_; }
-    /// Последняя ошибка vkQueuePresentKHR (VK_SUCCESS, если её не было).
-    VkResult         lastPresentResult() const { return lastPresent_; }
+    /// Ответ последнего vkQueuePresentKHR словами — для сводки кадров.
+    /// Число из журнала (1000001003) читать приходилось по заголовкам
+    /// Vulkan, и ожидаемый ответ выглядел поломкой.
+    const char*      lastPresentName() const;
     /// Сколько раз пересоздавалась цепочка показа. Здоровое число —
     /// единицы за сеанс: по одному на поворот экрана. Если оно растёт
     /// вместе с кадрами, значит ответ показа снова принимают за приказ
@@ -322,6 +339,9 @@ private:
     VkSwapchainKHR           swapchain_ = VK_NULL_HANDLE;
     VkFormat                 swapFormat_ = VK_FORMAT_UNDEFINED;
     VkExtent2D               swapExtent_{};
+    /// Размер окна при создании поверхности: им задаётся цепочка, если
+    /// поверхность размера не знает (без экрана).
+    VkExtent2D               windowExtent_{};
     std::vector<VkImage>     swapImages_;
     std::vector<VkImageView> swapViews_;
 

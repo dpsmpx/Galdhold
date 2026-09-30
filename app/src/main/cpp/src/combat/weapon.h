@@ -4,10 +4,14 @@
  */
 #pragma once
 #include "../core/types.h"
+#include <string>
 #include <string_view>
 #include "../entity/locomotion.h"
 #include "damage.h"
 #include <glm/glm.hpp>
+
+namespace platform { class Assets; }
+namespace data { class Errors; }
 
 namespace combat {
 
@@ -89,14 +93,28 @@ enum WeaponId : u16 {
     WEAPON_MAX_DEFS = 64
 };
 
+/// Оружие. Числа боя каждого — файл content/weapons.toml
+/// (DECISIONS Р8); список — WeaponId: код ссылается на конкретное
+/// оружие, а файл обязан описать каждое ровно один раз.
 class WeaponRegistry {
 public:
     static const WeaponRegistry& instance();
     const WeaponDef& get(u16 id) const;
 
+    /// Описания из content/weapons.toml. Неизвестное оружие, неизвестное
+    /// поле, поле не того типа, забытое оружие — ошибки в `err`.
+    /// Возвращает, всё ли прочтено без ошибок. Читается раньше мобов и
+    /// жителей: они ссылаются на оружие по имени.
+    static bool load(const platform::Assets& assets, data::Errors& err);
+
+    /// Запись оружия — из файла или от генератора.
+    static void define(u16 id, const WeaponDef& def, std::string name);
+
 private:
     WeaponRegistry();
-    WeaponDef defs_[WEAPON_MAX_DEFS];
+    static WeaponRegistry& mutableInstance();
+    WeaponDef   defs_[WEAPON_MAX_DEFS];
+    std::string names_[WEAPON_MAX_DEFS];
 };
 
 inline const WeaponRegistry& weapons() { return WeaponRegistry::instance(); }

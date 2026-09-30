@@ -273,6 +273,97 @@ if [ "$MODE" != game ]; then
             echo "✗ Проверки движка не прошли"
             exit 1
         fi
+
+        # ---- Полигон движка (решение Р5) ----
+        #
+        # Второй потребитель движка: программа из объектов движка и
+        # своих файлов, без единого объекта игры. Здесь — логика
+        # автоматического режима без поверхности: миры, участники,
+        # правки и сохранение, звук, галерея. Кадры — ниже, настоящим
+        # Vulkan, если он есть.
+        echo "==> Полигон движка: сборка без игры и логика..."
+        mkdir -p "$OUT/polygon-obj"
+        POLY_OBJS=()
+        for f in "$PROJ"/polygon/src/*.cpp; do
+            o="$OUT/polygon-obj/$(basename "${f%.cpp}").o"
+            POLY_OBJS+=("$o")
+            if ! "$CXX" "${COMPILE_FLAGS[@]}" -DVOXEL_NO_SDL -Werror -o "$o" "$f" \
+                    2> "$OUT/polygon-build.err"; then
+                echo "✗ полигон не компилируется: $f"
+                head -30 "$OUT/polygon-build.err" | sed 's/^/    /'
+                exit 1
+            fi
+        done
+        if ! "$CXX" -o "$OUT/polygon" "${POLY_OBJS[@]}" "${ENGINE_OBJS[@]}" "$OUT/obj/_stubs.o" \
+                -lz -lpthread -ldl 2> "$OUT/polygon-link.err"; then
+            echo "✗ Полигон не линкуется с одним движком:"
+            grep -E "undefined|error" "$OUT/polygon-link.err" | sed 's/^/    /' | head -30
+            exit 1
+        fi
+        if ! "$OUT/polygon" --auto --no-gpu --assets "$PROJ/polygon/data" \
+                --data "$OUT/polygon-data" > "$OUT/polygon.log" 2>&1; then
+            echo "✗ Полигон без поверхности:"
+            grep -E "FAIL|^полигон:" "$OUT/polygon.log" | head -20 | sed 's/^/    /'
+            echo "    полный лог: $OUT/polygon.log"
+            exit 1
+        fi
+        echo "✓ $(grep -E '^полигон: [0-9]' "$OUT/polygon.log")"
+        # Окно полигона — платформа SDL3, как у VoxelRPG на компьютере.
+        if ! "$CXX" -std=c++20 -fsyntax-only -Werror \
+                -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL -DENTT_NO_ETO \
+                -I "$SRC_DIR" -isystem "$TP/glm" -isystem "$TP/entt/include" \
+                -isystem "$TP/Vulkan-Headers/include" -isystem "$TP/SDL/include" \
+                -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
+                -fno-exceptions -fno-rtti "$PROJ/polygon/src/main.cpp" 2> "$OUT/polygon-sdl.err"; then
+            echo "✗ интерактивный режим полигона (SDL3) не компилируется:"
+            head -20 "$OUT/polygon-sdl.err" | sed 's/^/    /'
+            exit 1
+        fi
+
+        # ---- Полигон: кадры на поверхности без экрана ----
+        #
+        # Сборка — своей CMake (polygon/CMakeLists.txt): только список
+        # движка и polygon/src. Кадры на lavapipe со слоем проверки:
+        # три тестовых мира, три уровня графики, тела и интерфейс.
+        . "$PROJ/tools/glsl-cc.sh"
+        if { [ -f /usr/share/vulkan/icd.d/lvp_icd.json ] || [ -n "${VK_ICD_FILENAMES:-}" ]; } &&
+                command -v cmake >/dev/null 2>&1 && glsl_find; then
+            echo "==> Полигон: кадры настоящим Vulkan со слоем проверки..."
+            mkdir -p "$OUT/shaders"
+            for f in "$CPP_DIR"/shaders/*.vert "$CPP_DIR"/shaders/*.frag \
+                     "$PROJ"/polygon/shaders/*.vert "$PROJ"/polygon/shaders/*.frag; do
+                glsl_compile "$f" "$OUT/shaders/$(basename "$f").spv" >/dev/null 2>> "$OUT/polygon-shaders.err" || {
+                    echo "✗ шейдер не скомпилировался: $f"; tail -5 "$OUT/polygon-shaders.err"; exit 1; }
+            done
+            POLY_BUILD="$PROJ/build/polygon/headless"
+            GEN=""
+            command -v ninja >/dev/null 2>&1 && GEN="-G Ninja"
+            if ! { cmake -S "$PROJ/polygon" -B "$POLY_BUILD" $GEN \
+                       -DPOLYGON_SDL=OFF -DCMAKE_BUILD_TYPE= \
+                       -DCMAKE_CXX_COMPILER="$CXX" -DCMAKE_C_COMPILER="$CC" \
+                       -DCMAKE_CXX_FLAGS="-O1 -g0" >/dev/null &&
+                   cmake --build "$POLY_BUILD" --parallel "$NPROC"; } > "$OUT/polygon-cmake.log" 2>&1; then
+                echo "✗ Полигон не собрался своей сборкой:"
+                grep -E "error|undefined" "$OUT/polygon-cmake.log" | head -20 | sed 's/^/    /'
+                exit 1
+            fi
+            rm -rf "$OUT/polygon-data"
+            if ! VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/lvp_icd.json}" \
+                    "$POLY_BUILD/polygon" --auto --assets "$OUT" --assets "$PROJ/polygon/data" \
+                    --data "$OUT/polygon-data" > "$OUT/polygon-gpu.log" 2>&1; then
+                echo "✗ Полигон с кадрами:"
+                grep -E "FAIL|^полигон:" "$OUT/polygon-gpu.log" | head -20 | sed 's/^/    /'
+                echo "    полный лог: $OUT/polygon-gpu.log"
+                exit 1
+            fi
+            LAYER=""
+            [ -f /usr/share/vulkan/explicit_layer.d/VkLayer_khronos_validation.json ] ||
+                LAYER=" (слоя проверки нет: apt-get install -y vulkan-validationlayers)"
+            echo "✓ $(grep -E '^полигон: [0-9]' "$OUT/polygon-gpu.log")$LAYER"
+        else
+            echo "==> Полигон: кадры пропущены (нужны lavapipe, cmake и компилятор шейдеров;"
+            echo "    apt-get install -y mesa-vulkan-drivers vulkan-validationlayers glslang-tools cmake)"
+        fi
     fi
 fi
 
@@ -816,6 +907,48 @@ if [ -f /usr/share/vulkan/icd.d/lvp_icd.json ] || [ -n "${VK_ICD_FILENAMES:-}" ]
         echo "✗ Кадры крапчатости не нарисовались:"
         tail -5 "$OUT"/vktint_*.log 2>/dev/null | sed 's/^/    /'
         exit 1
+    fi
+
+    # ---- Кадр самой игры со слоем проверки ----
+    #
+    # vkcheck рисует кадр своим путём, и две ошибки кадра игры он не
+    # видел: конвейеры сцены, собранные под проход экрана, рисовали в
+    # несовместимый проход своей картинки сцены, а в вершинные буферы
+    # копировали без права на это. Здесь игра собирается для компьютера
+    # без SDL (tools/desktop, VOXEL_DESKTOP_SDL=OFF) и играет кадры на
+    # поверхности без экрана (VK_EXT_headless_surface): главное меню с
+    # миром — сцена в свою картинку, сведение, существа, интерфейс.
+    # Любая ошибка слоя проверки — провал.
+    if command -v cmake >/dev/null 2>&1; then
+        echo "==> Кадр игры без окна со слоем проверки..."
+        GAME_BUILD="$PROJ/build/game-headless"
+        GEN=""
+        command -v ninja >/dev/null 2>&1 && GEN="-G Ninja"
+        if ! { cmake -S "$PROJ/tools/desktop" -B "$GAME_BUILD" $GEN \
+                   -DVOXEL_DESKTOP_SDL=OFF -DCMAKE_BUILD_TYPE= \
+                   -DCMAKE_CXX_COMPILER="$CXX" -DCMAKE_C_COMPILER="$CC" \
+                   -DCMAKE_CXX_FLAGS="-O1 -g0" >/dev/null &&
+               cmake --build "$GAME_BUILD" --parallel "$NPROC"; } > "$OUT/game-headless-build.log" 2>&1; then
+            echo "✗ Игра для прогона без окна не собралась:"
+            grep -E "error|undefined" "$OUT/game-headless-build.log" | head -20 | sed 's/^/    /'
+            exit 1
+        fi
+        rm -rf "$OUT/game-data"
+        if ! VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/lvp_icd.json}" \
+                "$GAME_BUILD/voxelrpg" --headless 200 --assets "$OUT" \
+                --assets "$PROJ/app/src/main/data" --data "$OUT/game-data" \
+                > "$OUT/game-headless.log" 2>&1; then
+            echo "✗ Кадр игры без окна:"
+            grep -E "^без окна:|\[vk\]" "$OUT/game-headless.log" | head -10 | sed 's/^/    /'
+            echo "    полный лог: $OUT/game-headless.log"
+            exit 1
+        fi
+        LAYER=""
+        [ -f /usr/share/vulkan/explicit_layer.d/VkLayer_khronos_validation.json ] ||
+            LAYER=" (слоя проверки нет: apt-get install -y vulkan-validationlayers)"
+        echo "✓ $(grep -E '^без окна:' "$OUT/game-headless.log")$LAYER"
+    else
+        echo "==> Кадр игры без окна: пропущено (нет cmake)"
     fi
 else
     echo "==> Кадр настоящим Vulkan: пропущено (нет программного драйвера;"

@@ -8,6 +8,7 @@
 #include <android/native_activity.h>
 #include <jni.h>
 
+#include <cstdio>
 #include <string>
 
 namespace sys {
@@ -106,7 +107,9 @@ bool copyToClipboard(ANativeActivity* activity, const char* text) {
         "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;");
     if (!newPlainText || failed(env, "newPlainText")) return false;
 
-    jstring label = env->NewStringUTF("VoxelRPG log");
+    char labelText[64];
+    std::snprintf(labelText, sizeof(labelText), "%s log", crash::appName());
+    jstring label = env->NewStringUTF(labelText);
     if (!label || failed(env, "подпись")) return false;
     // NewStringUTF ждёт модифицированный UTF-8. Наш журнал — ASCII и
     // кириллица, то есть один и два байта; расхождение начинается с

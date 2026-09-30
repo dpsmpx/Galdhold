@@ -103,6 +103,7 @@
 #include "data/toml.h"
 #include "platform/dir_assets.h"
 #include "player/player_command.h"
+#include "player/screen_action.h"
 #include "content/stable_kinds.h"
 #include "config/settings.h"
 #include "render/camera.h"
@@ -1801,7 +1802,8 @@ void testFaceShadingHasSingleSource() {
 /// Случай, ради которого проверка написана. Шейдеры в APK — это
 /// app/src/main/assets/shaders/*.spv, файлы генерируемые и не в git.
 /// Клали их туда три разные руки: build.sh, tools/vkcheck/run.sh и
-/// tools/gpubench/run.sh. Прогон A/B картинки собрал шейдеры из
+/// замер полноэкранного прохода (тогда tools/gpubench/run.sh, теперь
+/// polygon/run.sh --gpubench). Прогон A/B картинки собрал шейдеры из
 /// git stash — то есть СТАРЫЕ, — а следом ./gradlew assemble упаковал
 /// их в APK вместе с новым нативным кодом. Сборка уехала на устройство,
 /// замер послушно повторил прежние числа, и единственным следом в
@@ -1813,28 +1815,37 @@ void testApkCarriesTheShadersItWasBuiltFrom() {
     // это ровно то, чего проверка искать не должна. Мутация
     // «// dependsOn compileShaders» её и пережила, пока сверялся
     // сырой текст.
-    const std::string raw = readSource("app/build.gradle");
-    if (raw.empty()) { check(true, "build.gradle не найден, проверка пропущена"); return; }
-    std::string g;
-    for (const std::string& line : splitLines(raw)) {
-        const std::string t = trimmed(line);
-        if (t.rfind("//", 0) == 0) continue;
-        g += line + "\n";
-    }
+    auto code = [](const char* path) {
+        std::string g;
+        for (const std::string& line : splitLines(readSource(path))) {
+            const std::string t = trimmed(line);
+            if (t.rfind("//", 0) == 0) continue;
+            g += line + "\n";
+        }
+        return g;
+    };
+    // Правило — в общем скрипте; APK игры и APK полигона его применяют.
+    const std::string sh = code("gradle/compile-shaders.gradle");
+    const std::string app = code("app/build.gradle");
+    const std::string poly = code("polygon/android/build.gradle");
+    if (sh.empty() || app.empty()) { check(true, "скрипты сборки не найдены, проверка пропущена"); return; }
     const usize NONE = std::string::npos;
+    const char* APPLY = "apply from: rootProject.file('gradle/compile-shaders.gradle')";
+    check(app.find(APPLY) != NONE && poly.find(APPLY) != NONE,
+          "оба APK — игры и полигона — собирают шейдеры одним скриптом");
 
     // ---- 1. Шейдеры компилирует сама сборка ----
-    check(g.find("tasks.register('compileShaders')") != NONE,
+    check(sh.find("tasks.register('compileShaders')") != NONE,
           "в сборке есть задача компиляции шейдеров");
-    check(g.find("'glslc'") != NONE && g.find("'-O'") != NONE,
+    check(sh.find("'glslc'") != NONE && sh.find("'-O'") != NONE,
           "она зовёт glslc с оптимизацией");
-    check(g.find("src/main/cpp/shaders") != NONE,
+    check(sh.find("app/src/main/cpp/shaders") != NONE,
           "и берёт исходники шейдеров, а не готовые .spv");
 
     // ---- 2. Она отрабатывает ДО упаковки ----
-    check(g.find("merge.*Assets") != NONE || g.find("mergeAssets") != NONE,
+    check(sh.find("merge.*Assets") != NONE || sh.find("mergeAssets") != NONE,
           "задача привязана к слиянию ассетов");
-    check(g.find("dependsOn compileShaders") != NONE,
+    check(sh.find("dependsOn compileShaders") != NONE,
           "и упаковка от неё зависит");
 
     // ---- 3. Ассеты берутся ТОЛЬКО из каталога сборки ----
@@ -1842,20 +1853,22 @@ void testApkCarriesTheShadersItWasBuiltFrom() {
     // Это и есть замок. Пока assets.srcDirs указывает на рабочее дерево,
     // в APK попадает то, что там оставил кто угодно.
     // Второй каталог законен ровно один — исходники файлов контента
-    // (src/main/data): их не собирают и туда не пишет ни один
-    // инструмент (проверка ниже).
-    check(g.find("assets.srcDirs  = [shaderAssetsDir, 'src/main/data']") != NONE ||
-          g.find("assets.srcDirs = [shaderAssetsDir, 'src/main/data']") != NONE,
+    // (у игры src/main/data, у полигона polygon/data): их не собирают и
+    // туда не пишет ни один инструмент (проверка ниже).
+    check(app.find("assets.srcDirs  = [shaderAssetsDir, 'src/main/data']") != NONE ||
+          app.find("assets.srcDirs = [shaderAssetsDir, 'src/main/data']") != NONE,
           "assets.srcDirs — каталог сборки шейдеров и исходники контента, и только они");
-    const usize as = g.find("assets.srcDirs");
+    check(poly.find("assets.srcDirs = [shaderAssetsDir, '../data']") != NONE,
+          "у APK полигона — каталог сборки шейдеров и данные полигона");
+    const usize as = app.find("assets.srcDirs");
     if (as != NONE) {
-        const std::string line = g.substr(as, g.find('\n', as) - as);
+        const std::string line = app.substr(as, app.find('\n', as) - as);
         check(line.find("src/main/assets") == NONE,
               "и НЕ на src/main/assets — туда пишут инструменты");
     }
 
     // ---- 4. Каталог пересобирается начисто ----
-    check(g.find("delete(shaderAssetsDir)") != NONE,
+    check(sh.find("delete(shaderAssetsDir)") != NONE,
           "каталог чистится: чужой .spv не переживает сборку");
 
     // ---- 5. Инструменты в поставку не пишут ----
@@ -1865,7 +1878,7 @@ void testApkCarriesTheShadersItWasBuiltFrom() {
     struct Tool { const char* name; std::string text; };
     const Tool tools[] = {
         { "tools/vkcheck/run.sh",  readSource("tools/vkcheck/run.sh")  },
-        { "tools/gpubench/run.sh", readSource("tools/gpubench/run.sh") },
+        { "polygon/run.sh",        readSource("polygon/run.sh") },
         { "tools/hostcheck/run.sh", readSource("tools/hostcheck/run.sh") },
     };
     bool clean = true;
@@ -1886,14 +1899,16 @@ void testApkCarriesTheShadersItWasBuiltFrom() {
     // компьютера копирует их ИЗ src/main/data к себе, и никак иначе.
     bool dataClean = true;
     for (const char* path : { "tools/desktop/run.sh", "tools/vkcheck/run.sh",
-                              "tools/hostcheck/run.sh", "tools/gpubench/run.sh",
+                              "tools/hostcheck/run.sh", "polygon/run.sh",
                               "build.sh" }) {
         for (const std::string& line : splitLines(readSource(path))) {
             const std::string l = trimmed(line);
             if (l.empty() || l[0] == '#' || l.find("src/main/data") == NONE) continue;
-            // Разрешено: читать (cp ИЗ каталога, -A каталога в aapt2).
+            // Разрешено: читать (cp ИЗ каталога, -A каталога в aapt2,
+            // --assets каталога игре без окна).
             const usize at = l.find("src/main/data");
-            const bool readsOnly = l.rfind("cp ", 0) == 0 || l.find("-A ") != NONE;
+            const bool readsOnly = l.rfind("cp ", 0) == 0 || l.find("-A ") != NONE ||
+                                   l.find("--assets ") != NONE;
             const usize dst = l.rfind(' ');
             if (!readsOnly || (l.rfind("cp ", 0) == 0 && dst != NONE && dst < at)) {
                 std::printf("       %s трогает исходники контента: %s\n", path, l.c_str());
@@ -2092,7 +2107,7 @@ void testWorldSharesOneLightingModel() {
     // времени суток — цвет солнца по высоте, перевод цвета неба в
     // линейное пространство, нормировка оттенка рассеянного света с
     // делением, сила света, — пересчитывалось для КАЖДОГО фрагмента.
-    // Замер (tools/gpubench, полноэкранный проход настоящим
+    // Замер (polygon --gpubench, полноэкранный проход настоящим
     // voxel.frag, 2306x1080): 6.12 -> 5.57 мс, 9% шейдера. На
     // устройстве математика фрагмента ландшафта была 5.99 мс из
     // 11.00 мс кадра.
@@ -2239,10 +2254,10 @@ void testWorldSharesOneLightingModel() {
             }
         check(true, "поля посчитанного света объявлены");
 
-        // Инструмент замера гоняет НАСТОЯЩИЕ шейдеры игры. Устаревшая
+        // Замер полигона (polygon --gpubench) гоняет НАСТОЯЩИЕ шейдеры. Устаревшая
         // структура у него означает, что они читают чужие байты, и
         // мерить он будет мусор — молча, с правдоподобными числами.
-        const std::string gb = readSource("tools/gpubench/gpubench.cpp");
+        const std::string gb = readSource("polygon/src/gpubench.cpp");
         if (!gb.empty()) {
             const usize g = gb.find("struct CameraUbo {");
             check(g != NONE, "у gpubench есть своя копия CameraUbo");
@@ -2253,6 +2268,25 @@ void testWorldSharesOneLightingModel() {
             }
         }
     }
+}
+
+/// Сборка APK идёт с -ffast-math. Без -fno-finite-math-only компилятор
+/// вправе выбросить все проверки на NaN и бесконечность — а на них
+/// стоят спасение игрока с нечисловым положением, прокрутка, снаряды,
+/// настройки из файла и гидросеть. Хост собирает без -ffast-math и
+/// увидеть это может только по флагам.
+void testReleaseKeepsNanChecks() {
+    group("сборка: NaN и бесконечность в release");
+    const std::string cm = readSource("app/src/main/cpp/CMakeLists.txt");
+    if (cm.empty()) { check(true, "CMakeLists не найден, проверка пропущена"); return; }
+    const usize at = cm.find("set(CMAKE_CXX_FLAGS_RELEASE");
+    check(at != std::string::npos, "флаги release на месте");
+    if (at == std::string::npos) return;
+    const std::string line = cm.substr(at, cm.find('\n', at) - at);
+    const usize fm = line.find("-ffast-math");
+    const usize keep = line.find("-fno-finite-math-only");
+    check(keep != std::string::npos && (fm == std::string::npos || keep > fm),
+          "после -ffast-math NaN и бесконечность снова что-то значат");
 }
 
 void testDiagnosticBuildWired() {
@@ -3065,7 +3099,7 @@ void testUnloadAcceptsTighterRadius() {
 //    для каждого пикселя, включая те, которые потом закрывал
 //    ландшафт. Кадр tools/vkcheck: 323777 пикселей геометрии из
 //    504000, то есть закрыто 64%. Шейдер неба при этом в десять раз
-//    дороже ровной заливки той же площади (tools/gpubench на кадре
+//    дороже ровной заливки той же площади (polygon --gpubench на кадре
 //    2306x1080: 8.08 мс против 0.78 мс). Журнал с устройства
 //    подтверждает, что кадр упирается именно во фрагменты, а не в
 //    геометрию: 1884 индекса в диагностической сборке и 154380 в
@@ -3895,9 +3929,9 @@ void testFrameRateLimitSetting() {
         check(all, "все восемь значений частоты доходят целыми");
     }
 
-    // 3. Старый тумблер unlimited_fps из уже лежащих на диске файлов:
-    //    включённый — Unlimited, выключенный — Auto. Такой файл написан
-    //    версией без раздела «Графика», и пресет ему не навязывается.
+    // 3. Старых ключей нет (CLAUDE.md: совместимость не нужна):
+    //    прежний тумблер unlimited_fps ничего не значит, а файл без
+    //    graphics_preset остаётся с пресетом по умолчанию.
     auto loadText = [&](const char* text, config::Settings& s) {
         std::FILE* f = std::fopen(path.c_str(), "wb");
         if (!f) return false;
@@ -3907,23 +3941,13 @@ void testFrameRateLimitSetting() {
     };
     {
         config::Settings s;
-        check(loadText("[Render]\nview_distance=9\nunlimited_fps=1\n", s),
-              "файл прежней версии прочитан");
-        check(s.graphics.frameRate == config::FrameRate::Unlimited,
-              "старое unlimited_fps=1 — это Unlimited");
-        check(s.graphics.preset == config::GraphicsPreset::Custom,
-              "файл без graphics_preset — свой набор, а не Auto");
-        check(s.graphics.viewDistance == 9, "и дальность из него на месте");
         const config::GraphicsSettings def{};
-        check(s.graphics.shadows == def.shadows && s.graphics.renderScale == 100 &&
-              s.graphics.antiAliasing == def.antiAliasing,
-              "картинка прежняя: тени и сглаживание не включились сами");
-    }
-    {
-        config::Settings s;
-        loadText("[Render]\nunlimited_fps=0\n", s);
-        check(s.graphics.frameRate == config::FrameRate::Auto,
-              "старое unlimited_fps=0 — это Auto");
+        check(loadText("[Render]\nview_distance=9\nunlimited_fps=1\n", s),
+              "файл без раздела «Графика» прочитан");
+        check(s.graphics.frameRate == def.frameRate,
+              "unlimited_fps больше ничего не значит");
+        check(s.graphics.preset == def.preset,
+              "файл без graphics_preset — пресет по умолчанию");
     }
 
     // 3a. Пробелы вокруг ключа и значения не значат ничего.
@@ -3937,8 +3961,10 @@ void testFrameRateLimitSetting() {
     //     docs/audits/RENDER_AUDIT.md способ включить диагностическую сцену.
     {
         config::Settings s;
+        // Свой набор: иначе пресет по умолчанию задал бы дальность сам.
         check(loadText("# комментарий\n"
                        "[Graphics]\n"
+                       " graphics_preset = custom \n"
                        "  view_distance  =  9  \n"
                        "\tframe_rate\t=\t45\t\n", s),
               "файл с пробелами прочитан");
@@ -6440,21 +6466,20 @@ void testOneLanguageEverywhere() {
     {
         int dupes = 0, specMismatch = 0;
         std::unordered_map<std::string, int> seen;
-        for (usize i = 0; i < config::CONTENT_RU_COUNT; ++i) {
-            const auto& pr = config::CONTENT_RU[i];
+        const auto& pairs = config::contentTranslations(config::Language::Russian);
+        for (const config::ContentPair& pr : pairs) {
             if (++seen[pr.en] > 1) ++dupes;
             // Порядок подстановок обязан совпадать: переставленные
             // «%d» и «%s» — это printf, читающий строку по адресу
             // числа, то есть падение на первом же задании.
-            if (specsOf(pr.en) != specsOf(pr.tr)) {
+            if (specsOf(pr.en.c_str()) != specsOf(pr.tr.c_str())) {
                 ++specMismatch;
-                std::snprintf(m, sizeof(m), "подстановки разошлись: «%s»", pr.en);
+                std::snprintf(m, sizeof(m), "подстановки разошлись: «%s»", pr.en.c_str());
                 check(false, m);
             }
         }
-        std::snprintf(m, sizeof(m), "в словаре строк %u",
-                      (unsigned)config::CONTENT_RU_COUNT);
-        check(true, m);
+        std::snprintf(m, sizeof(m), "в словаре строк %u", (unsigned)pairs.size());
+        check(pairs.size() > 400, m);
         check(dupes == 0, "одна строка — один перевод, двойников нет");
         check(specMismatch == 0, "и подстановки в паре стоят в том же порядке");
     }
@@ -6617,7 +6642,7 @@ void testOneLanguageEverywhere() {
     // ---- 4. Сюжет и первые цели ----
     {
         int bad = 0;
-        for (u8 ch = 0; ch < quests::STORY_CHAPTERS; ++ch) {
+        for (u8 ch = 0; ch < quests::storyChapterCount(); ++ch) {
             quests::Quest q{};
             q.textSource = quests::QuestTextSource::Story;
             q.storyChapter = ch;
@@ -9116,8 +9141,12 @@ void testDialogueChoiceReachesTheGame() {
     const usize end = src.find("\n}\n", dlg);
     const std::string body = src.substr(dlg, end - dlg);
 
-    check(body.find("applyChoice(") != NONE,
-          "нажатие на вариант применяет выбор");
+    // Выбор уходит действием участника: применяет его такт
+    // (player::perform), а экран только называет вариант.
+    check(body.find("ScreenActionKind::DialogueChoice") != NONE,
+          "нажатие на вариант отдаёт выбор игре");
+    const std::string act = readSource("app/src/main/cpp/src/player/screen_action.cpp");
+    check(act.find("npc::applyChoice(") != NONE, "и игра его применяет");
 
     // Пустая лямбда — ровно то, чем это было. Её возвращение должно
     // ронять проверку, как бы ни выглядел остальной код.
@@ -9126,14 +9155,18 @@ void testDialogueChoiceReachesTheGame() {
           "обработчик варианта не пустой");
 
     // Разговор должен и заканчиваться: applyChoice возвращает false,
-    // когда диалог закрылся сам, и NPC надо вывести из состояния Talk.
-    check(body.find("onCloseDialogue") != NONE,
+    // когда диалог закрылся сам, и NPC надо вывести из состояния Talk,
+    // а экран разговора — закрыть.
+    check(act.find("if (!o.dialogueGoesOn) npc::endDialogue(") != NONE,
           "закончившийся разговор закрывается как положено");
+    check(src.find("if (!o.dialogueGoesOn && screen == Screen::Dialogue) resetTo(Screen::Hud);")
+              != NONE, "и экран разговора уходит вместе с ним");
 
-    // Выбор берётся заново по текущему узлу: applyChoice меняет узел,
-    // и ссылка на прежний список вариантов после этого не годится.
-    check(body.find("findNode(") != NONE,
-          "вариант ищется по текущему узлу в момент нажатия");
+    // Выбор относится к той реплике, что была на экране: с ним уходят
+    // собеседник и узел, и выбор к сменившемуся узлу не применяется.
+    check(body.find("a.dst = (i32)d->currentNodeId;") != NONE &&
+          act.find("(i32)d->currentNodeId != a.dst") != NONE,
+          "вариант относится к узлу, на который отвечали");
 }
 
 // ------------------------------------------------------------
@@ -9435,12 +9468,12 @@ void testPauseMenuIsGroupedAndComplete() {
         rig.sys.nearbyStation = crafting::StationType::None;
 
         // Алтарь — тем же путём, своим экраном.
-        rig.sys.nearbyAltar = 7;
+        rig.sys.nearbyAltar = true;
         rig.tap([&] { return rig.sys.layout().interactPrompt(); });
         check(rig.sys.screen == ui::Screen::Enchant,
               "у алтаря подсказка открывает зачарование");
         rig.sys.onBackPressed();
-        rig.sys.nearbyAltar = 0;
+        rig.sys.nearbyAltar = false;
         check(rig.sys.screen == ui::Screen::Hud, "и закрывается в HUD");
 
         // Блок задания не ложится на кнопки HUD и пояс.
@@ -9651,6 +9684,48 @@ void testConfirmSwallowsTouchesOutsideIt() {
 }
 
 // ------------------------------------------------------------
+// «Сортировать» есть на любом экране.
+//
+// Кнопка стояла только в строке заголовка сумки, и на 640x360 при
+// плотном экране её там не было: строку целиком занимали заголовок и
+// ремесло, а сумку приходилось разбирать руками. Теперь в таком случае
+// она встаёт под поясом, последней строкой прокручиваемого столбца.
+// ------------------------------------------------------------
+void testSortButtonOnEveryScreen() {
+    group("инвентарь: «Сортировать» есть на любом экране");
+    char m[160];
+    struct Sz { i32 w, h, dpi; };
+    const Sz sizes[] = { { 640, 360, 160 }, { 640, 360, 240 }, { 640, 360, 320 },
+                         { 1280, 720, 320 }, { 2400, 1080, 420 } };
+    bool fallbackSeen = false;
+    for (const Sz& sz : sizes) {
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+        world::ChunkManager wd(0x5150Bull, 1);
+        ui::UiSystem sys;
+        sys.setDensityDpi(sz.dpi);
+        sys.setScreenSize(sz.w, sz.h);
+        sys.screen = ui::Screen::Inventory;
+        sys.tickUi(1.f / 60.f);
+        sys.buildFrame(pl, wd, 60.f);
+        const bool inTitle = sys.inventorySortButton().w > 0.f;
+        if (!inTitle) {
+            fallbackSeen = true;
+            sys.scrollInventoryTo(sys.inventoryScrollMax());
+            sys.buildFrame(pl, wd, 60.f);
+        }
+        const ui::Rect r = sys.inventorySortTarget();
+        const f32 minSide = sys.layout().dp(ui::theme::TOUCH_MIN_DP) - 0.5f;
+        std::snprintf(m, sizeof(m), "%dx%d @%d: кнопка %s, %.0fx%.0f", sz.w, sz.h, sz.dpi,
+                      inTitle ? "в строке заголовка" : "под поясом", (double)r.w, (double)r.h);
+        check(r.w >= minSide && r.h >= minSide && r.x >= 0.f && r.y >= 0.f &&
+              r.x + r.w <= (f32)sz.w && r.y + r.h <= (f32)sz.h, m);
+    }
+    check(fallbackSeen, "тесный экран, где строке заголовка кнопку не вместить, есть среди проверенных");
+}
+
+// ------------------------------------------------------------
 // Инвентарь показывает все ячейки, какие есть в данных.
 //
 // Рисовалась сетка 6x4 = 24 из 27, а брони и аксессуаров не было в
@@ -9760,7 +9835,7 @@ void testInventoryTapDoesOneThing() {
 
     check(body.find("selectedInvSlot") != NONE,
           "тап по ячейке выбирает её");
-    check(body.find("onUseItem") == NONE,
+    check(body.find("ScreenActionKind::UseItem") == NONE,
           "и НЕ использует предмет заодно");
     check(body.find("drag.begin(") == NONE,
           "и не начинает перенос заодно");
@@ -9772,8 +9847,8 @@ void testInventoryTapDoesOneThing() {
     const usize dend = src.find("\n}\n", dt);
     const std::string dbody = src.substr(dt, dend - dt);
 
-    check(dbody.find("onUseItem") != NONE, "использовать — отдельной кнопкой");
-    check(dbody.find("onDropItem") != NONE, "выбросить — отдельной кнопкой");
+    check(dbody.find("ScreenActionKind::UseItem") != NONE, "использовать — отдельной кнопкой");
+    check(dbody.find("ScreenActionKind::DropItem") != NONE, "выбросить — отдельной кнопкой");
     // Выброс необратим.
     check(dbody.find("askConfirm(") != NONE,
           "выброс предмета требует подтверждения");
@@ -10487,12 +10562,22 @@ void testAttributeSteppersArePressable() {
     }
 
     // ---- После изменения есть обратная связь ----
+    //
+    // Вложение очков — действие участника (player::ScreenAction), и
+    // итог его экран узнаёт в showOutcome: там и уведомление.
+    const usize out = src.find("void UiSystem::showOutcome(");
+    if (out != NONE) {
+        const usize end = src.find("\n}\n", out);
+        const std::string body = src.substr(out, end - out);
+        const usize spend = body.find("case K::SpendAttributes:");
+        check(spend != NONE &&
+              body.find("notify(", spend) < body.find("break;", spend),
+              "изменение характеристики подтверждается уведомлением");
+    }
     const usize at = src.find("void UiSystem::drawAttributesScreen(");
     if (at != NONE) {
         const usize end = src.find("\n}\n", at);
         const std::string body = src.substr(at, end - at);
-        check(body.find("notify(") != NONE,
-              "изменение характеристики подтверждается уведомлением");
         check(body.find("layout_.attrButton(") != NONE,
               "геометрия кнопок берётся из раскладки");
     }
@@ -10539,7 +10624,7 @@ void testCraftTradeEnchantShareOneLook() {
               "зачарование требует подтверждения: оно тратит предмет и меняет оружие");
         // И не выполняется помимо вопроса.
         const usize ask = body.find("askConfirm(");
-        const usize act = body.find("onEnchant(");
+        const usize act = body.find("ScreenActionKind::Enchant");
         check(ask != NONE && act != NONE && ask < act,
               "вопрос задаётся раньше действия");
         check(body.find("layout_.primaryAction") != NONE,
@@ -12930,7 +13015,9 @@ void testHotbarInGame() {
     sys.setScreenSize(W, H);
     sys.screen = ui::Screen::Hud;
     std::vector<u32> taps;
-    sys.onHotbarTap = [&](u32 i) { taps.push_back(i); };
+    sys.onAction = [&](const player::ScreenAction& a) {
+        if (a.kind == player::ScreenActionKind::TapHotbar) taps.push_back(a.slot);
+    };
     sys.tickUi(1.f / 60.f);
     sys.buildFrame(pl, wd, 60.f);
 
@@ -14721,8 +14808,10 @@ void testEveryUiCallbackIsWired() {
         p = semi + 1;
     }
 
-    check(names.size() >= 10, "коллбэки в заголовке найдены");
-    if (names.size() < 10) std::printf("       найдено %zu\n", names.size());
+    // Действия игрока — одним коллбэком onAction (player/screen_action.h),
+    // остальное — сохранения, миры, настройки.
+    check(names.size() >= 8, "коллбэки в заголовке найдены");
+    if (names.size() < 8) std::printf("       найдено %zu\n", names.size());
 
     usize unwired = 0;
     std::string firstBad;
@@ -15602,27 +15691,28 @@ void testStoryChainRunsInOrder() {
 
     // ---- 3. Дальше идут следующие главы, а не та же ----
     int handed = 1;
-    u8 seen[quests::STORY_CHAPTERS] = { 1, 0, 0, 0, 0 };
-    for (u8 i = 1; i < quests::STORY_CHAPTERS; ++i) {
+    const u8 chapters = quests::storyChapterCount();
+    u8 seen[quests::STORY_CHAPTERS_MAX] = { 1 };
+    for (u8 i = 1; i < chapters; ++i) {
         const ecs::Entity qe = quests::offerStoryChapter(reg, world, player, home);
         if (!qe.valid()) break;   // нужного места рядом нет — честно
         auto* q = reg.get<quests::Quest>(qe);
         if (!q) break;
         check(q->storyChapter == i, "выдаётся следующая глава, а не прежняя");
-        if (q->storyChapter < quests::STORY_CHAPTERS) seen[q->storyChapter] = 1;
+        if (q->storyChapter < chapters) seen[q->storyChapter] = 1;
         quests::completeStoryChapter(reg, player, q->id);
         ++handed;
     }
     {
         char m[140];
         std::snprintf(m, sizeof(m), "глав выдано и сдано %d из %d",
-                      handed, (int)quests::STORY_CHAPTERS);
+                      handed, (int)chapters);
         check(true, m);
     }
     check(handed >= 3, "цепочка идёт дальше первой главы");
 
     // ---- 4. Пройденная цепочка не начинается заново ----
-    if (handed == (int)quests::STORY_CHAPTERS) {
+    if (handed == (int)chapters) {
         check(quests::storyFinished(reg, player), "цепочка пройдена");
         check(!quests::offerStoryChapter(reg, world, player, home).valid(),
               "и по второму разу её не выдают");
@@ -15632,18 +15722,18 @@ void testStoryChainRunsInOrder() {
     {
         const char* prev = quests::storyChapter(0).title;
         int distinct = 1;
-        for (u8 i = 1; i < quests::STORY_CHAPTERS; ++i) {
+        for (u8 i = 1; i < chapters; ++i) {
             const auto& c = quests::storyChapter(i);
             check(c.title[0] != '\0', "у главы есть название");
             check(c.text[0] != '\0', "и текст");
             if (std::strcmp(c.title, prev) != 0) ++distinct;
             prev = c.title;
         }
-        check(distinct == (int)quests::STORY_CHAPTERS,
+        check(distinct == (int)chapters,
               "все главы названы по-разному");
         // Запрос за пределы цепочки не падает, а отдаёт последнюю.
         check(std::strcmp(quests::storyChapter(200).title,
-                          quests::storyChapter(quests::STORY_CHAPTERS - 1).title) == 0,
+                          quests::storyChapter(chapters - 1).title) == 0,
               "за концом цепочки отдают последнюю главу, а не мусор");
     }
 
@@ -15916,7 +16006,7 @@ void testItemVoxelModels() {
             // он размером с блок, а не с ладонь.
             const items::ItemDef& d = items::items().get(id);
             const bool station = d.category == items::ItemCategory::Block &&
-                                 world::isStationBlock(d.payload.blockId);
+                                 world::isModelBlock(d.payload.blockId);
             if (station) {
                 if (longest > 32 || world > 1.f || world < 0.7f) ++tooBig;
             } else if (longest > 16 || world > 0.6f || world < 0.1f) ++tooBig;
@@ -15925,7 +16015,8 @@ void testItemVoxelModels() {
                       firstBad ? ", а нет у: " : "", firstBad ? firstBad : "");
         check(missing == 0, m);
         check(empty == 0, "и ни одна не пуста");
-        check(tooBig == 0, "размером с ладонь: до шестнадцати вокселей, 0.1..0.6 блока; станок — с блок");
+        check(tooBig == 0, "размером с ладонь: до шестнадцати вокселей, 0.1..0.6 блока; "
+                           "станок и алтарь — с блок");
     }
 
     // ---- 2. Меш: только видимые грани, слитые, наружу ----
@@ -20732,12 +20823,16 @@ void testContinueLastWorldAndFilePicker() {
     //
     // Имя функции JNI собирается из пакета и класса. Переименуй
     // класс в Java — и метод не свяжется: игра упадёт при первом же
-    // выборе файла, и только на устройстве.
+    // выборе файла, и только на устройстве. Обёртка — в игре (класс
+    // активности её), движок имён классов Java не знает.
     {
         const std::string java =
             readSource("app/src/main/java/com/voxelrpg/game/MainActivity.java");
-        const std::string cpp =
+        const std::string cpp = readSource("app/src/main/cpp/src/main.cpp");
+        const std::string engine =
             readSource("app/src/main/cpp/src/platform/android/android_file_picker.cpp");
+        check(!engine.empty() && engine.find("Java_") == std::string::npos,
+              "в движке нет обёрток JNI с именем класса приложения");
         const std::string manifest =
             readSource("app/src/main/AndroidManifest.xml");
         check(!java.empty(), "класс активности на месте");
@@ -20771,8 +20866,9 @@ void testContinueLastWorldAndFilePicker() {
         char m[220];
         std::snprintf(m, sizeof(m), "ожидаемое имя JNI: %s", want.c_str());
         check(true, m);
-        check(cpp.find(want) != std::string::npos,
-              "нативная функция названа ровно так, как ждёт Java");
+        check(cpp.find(want) != std::string::npos &&
+              cpp.find("sys::onFilePicked(") != std::string::npos,
+              "нативная функция названа ровно так, как ждёт Java, и отдаёт путь движку");
 
         // И манифест обязан объявлять ЭТОТ класс, иначе система
         // запустит голую NativeActivity, в которой метода нет.
@@ -23603,6 +23699,34 @@ void testVillageHousesAreBuildings() {
             }
         return world::UNKNOWN;
     };
+
+    // ---- 0. Станки и алтарь деревни — блоками у колодца ----
+    //
+    // Их ставили сущностями без модели отдельные системы, да ещё по
+    // своему хэшу места деревни: станка и алтаря не было видно, а
+    // «верстак рядом» подсказывал в пустом месте. Теперь это блоки с
+    // моделью, и стоят они у колодца настоящей деревни.
+    {
+        int bench = 0, anvil = 0, alchemy = 0, altar = 0, floating = 0;
+        for (i32 wx = site.center.x - 6; wx <= site.center.x + 6; ++wx)
+            for (i32 wz = site.center.z - 6; wz <= site.center.z + 6; ++wz)
+                for (i32 y = 1; y < world::CHUNK_SIZE_Y; ++y) {
+                    const u16 b = blockAt(wx, y, wz);
+                    if (!world::isModelBlock(b)) continue;
+                    bench   += b == world::WORKBENCH;
+                    anvil   += b == world::ANVIL;
+                    alchemy += b == world::ALCHEMY_TABLE;
+                    altar   += b == world::ENCHANT_ALTAR;
+                    if (!world::blocks().isSolid(blockAt(wx, y - 1, wz))) ++floating;
+                }
+        char sm[160];
+        std::snprintf(sm, sizeof(sm), "у колодца: верстаков %d, наковален %d, алхимических столов %d, "
+                      "алтарей %d", bench, anvil, alchemy, altar);
+        check(bench >= 1 && anvil == 1 && alchemy == 1 && altar == 1, sm);
+        check(floating == 0, "станки и алтарь стоят на земле, а не висят");
+        check(crafting::stationOfBlock(world::ANVIL) == crafting::StationType::Anvil,
+              "и открывают свои рецепты, как поставленные игроком");
+    }
 
     // ---- 1. Материалы дома ----
     //
@@ -28849,7 +28973,7 @@ void testLogCanBeTurnedOff() {
     ::mkdir("build", 0777);
     ::mkdir("build/hostcheck", 0777);
     ::mkdir(dir.c_str(), 0777);
-    crash::init(dir.c_str(), nullptr);
+    crash::init("VoxelRPG", dir.c_str(), nullptr);
 
     const std::string path = crash::logPath();
     check(!path.empty(), "журнал открыт");
@@ -29143,7 +29267,7 @@ void testCloudsAreNotOneColour() {
     // ---- 6. Цена: хэшей на пиксель ----
     //
     // Ярус — четыре угла решётки и хэш клетки; дальнее поле углы берёт
-    // у нижнего яруса. Замер (tools/gpubench): третий ярус стоил 2.5 мс
+    // у нижнего яруса. Замер (polygon --gpubench): третий ярус стоил 2.5 мс
     // на полном экране lavapipe при почти неразличимой картинке.
     usize corners = 0, cellHashes = 0;
     for (usize i = src.find("latticeCorners(", mainAt); i != NONE; i = src.find("latticeCorners(", i + 1))
@@ -30196,9 +30320,10 @@ void testTradeRefusalIsVisibleAndDead() {
     // Обработчик сделки подключён, как в игре: если бы карточка его
     // позвала, продажа бы случилась.
     int sellCalls = 0;
-    sys.onTradeSell = [&](u16 itemId, u16 count) {
+    sys.onAction = [&](const player::ScreenAction& a) {
+        if (a.kind != player::ScreenActionKind::TradeSell) return;
         ++sellCalls;
-        trade::sell(reg, pl.entity(), trader, itemId, count);
+        trade::sell(reg, pl.entity(), trader, a.item, a.count);
     };
 
     const ui::Rect body = sys.layout().menuBelowTabs();
@@ -30412,10 +30537,13 @@ void testPlayerBuiltStations() {
         here = world::AIR;
         check(!placed.empty() && !world::floraStillStands(placed[0], voxel), "сломали — модели нет");
         bool same = true;
-        for (u8 v = 0; v < 3; ++v)
-            same &= render::buildFloraModel(world::FloraKind::Station, v, 0).cells ==
+        const u8 kinds = world::FLORA_VARIANTS[(u32)world::FloraKind::Station];
+        for (u8 v = 0; v < kinds; ++v)
+            same &= world::stationVariantOf(world::stationBlockOf(v)) == v &&
+                    render::buildFloraModel(world::FloraKind::Station, v, 0).cells ==
                     items::itemModel(items::placedModelItem(world::stationBlockOf(v))).cells;
-        check(same, "в мире — та же модель, что на значке");
+        check(kinds == 4 && same,
+              "в мире — та же модель, что на значке: три станка и алтарь");
         check(world::floraClass(world::FloraKind::Station) == world::FloraClass::Tree &&
               render::floraSway(world::FloraKind::Station) == 0.f,
               "станок виден до тумана и не качается на ветру");
@@ -30429,18 +30557,26 @@ void testPlayerBuiltStations() {
         const bool ok = flatArena(wd, F);
         check(ok, "площадка построена");
         if (ok) {
-            ecs::Registry reg;
             const glm::vec3 at{ 2.5f, (f32)F, 2.5f };
-            check(crafting::detectNearbyStation(reg, wd, at, 3.f) == crafting::StationType::None,
+            check(crafting::detectNearbyStation(wd, at, 3.f) == crafting::StationType::None,
                   "на пустой площадке станка нет");
             wd.setVoxel(5, F, 2, world::WORKBENCH);
-            check(crafting::detectNearbyStation(reg, wd, at, 3.f) == crafting::StationType::Workbench,
+            check(crafting::detectNearbyStation(wd, at, 3.f) == crafting::StationType::Workbench,
                   "свой верстак в трёх шагах — рецепты верстака");
             wd.setVoxel(3, F, 3, world::ALCHEMY_TABLE);
-            check(crafting::detectNearbyStation(reg, wd, at, 3.f) == crafting::StationType::Alchemy,
+            check(crafting::detectNearbyStation(wd, at, 3.f) == crafting::StationType::Alchemy,
                   "из двух станков — ближний");
-            check(crafting::detectNearbyStation(reg, wd, at + glm::vec3(12.f, 0.f, 0.f), 3.f) ==
+            check(crafting::detectNearbyStation(wd, at + glm::vec3(12.f, 0.f, 0.f), 3.f) ==
                   crafting::StationType::None, "отошёл — станка нет");
+
+            // Алтарь зачарования — тем же обходом блоков.
+            check(!world::altarNearby(wd, at, 3.f), "алтаря на площадке нет");
+            wd.setVoxel(1, F, 5, world::ENCHANT_ALTAR);
+            check(world::altarNearby(wd, at, 3.f) &&
+                  crafting::detectNearbyStation(wd, at, 3.f) == crafting::StationType::Alchemy,
+                  "алтарь рядом находится и станком не считается");
+            check(!world::altarNearby(wd, at + glm::vec3(12.f, 0.f, 0.f), 3.f),
+                  "отошёл — алтаря нет");
         }
     }
     jobs::gJobs.stop();
@@ -31882,7 +32018,7 @@ void testPauseShowsWorldStats() {
     ui::formatPlaytime(3u * 3600u + 12u * 60u, b, sizeof(b));
     check(std::string(b) == "3 ч 12 мин", "больше — часами и минутами");
     check(ui::pauseStoryPercent(0) == 0 && ui::pauseStoryPercent(2) == 40 &&
-          ui::pauseStoryPercent(quests::STORY_CHAPTERS) == 100 &&
+          ui::pauseStoryPercent(quests::storyChapterCount()) == 100 &&
           ui::pauseStoryPercent(200) == 100,
           "сюжет — доля завершённых глав, не больше ста");
 
@@ -32023,12 +32159,16 @@ void testHarvestRules() {
           "железный топор-оружие рубит и лес");
     check(harvestSeconds(world::BEDROCK, items::ITEM_IRON_PICKAXE) < 0.f,
           "коренная порода не берётся ничем");
+    check(harvestSeconds(world::ENCHANT_ALTAR, items::ITEM_IRON_PICKAXE) < 0.f &&
+          harvestSeconds(world::ENCHANT_ALTAR, items::ITEM_NONE) < 0.f,
+          "алтарь деревни тоже: его не унести");
 
     // Всякий твёрдый блок мира чем-нибудь да берётся.
     {
         int bad = 0;
         for (u16 b = 1; b < world::BLOCK_COUNT; ++b) {
-            if (b == world::BEDROCK || world::blocks().get(b).isLiquid()) continue;
+            if (b == world::BEDROCK || b == world::ENCHANT_ALTAR ||
+                world::blocks().get(b).isLiquid()) continue;
             bool any = harvestSeconds(b, items::ITEM_NONE) >= 0.f;
             for (u16 id = 1; id < items::ITEM_COUNT && !any; ++id)
                 if (items::items().isTool(id)) any = harvestSeconds(b, id) >= 0.f;
@@ -32039,7 +32179,7 @@ void testHarvestRules() {
                 check(false, m);
             }
         }
-        check(bad == 0, "каждый блок мира, кроме коренной породы, добывается");
+        check(bad == 0, "каждый блок мира, кроме коренной породы и алтаря, добывается");
     }
 
     // Подсказка «чего не хватает» называет простейший подходящий.
@@ -33425,6 +33565,104 @@ void testCommands() {
 }
 
 // ============================================================
+// Действия из экранов — командами участника (DECISIONS Р3)
+// ============================================================
+//
+// Экран только называет действие; исполняет его такт за участника,
+// и исполнение не верит экрану на слово: цель — по устойчивому номеру,
+// очки — сколько есть, ответ — к той реплике, что была на экране.
+void testScreenActionsAreCommands() {
+    group("действия экранов: командой на такт, с проверкой на месте");
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+    world::ChunkManager wd(0xAC7100ull, 1);
+    const player::ActionScene scene{ reg, wd };
+    auto* inv = pl.inventory();
+    check(inv != nullptr, "сумка есть");
+    if (!inv) return;
+    inv->clearAll();
+
+    // ---- Съесть ----
+    inv->at(items::INV_MAIN_OFFSET) = items::ItemStack{ items::ITEM_BREAD, 2, {} };
+    if (auto* h = reg.get<ecs::Health>(pl.entity())) h->current = h->max * 0.5f;
+    player::ScreenAction use;
+    use.kind = player::ScreenActionKind::UseItem;
+    use.slot = items::INV_MAIN_OFFSET;
+    const player::ScreenOutcome eat = player::perform(scene, pl, use);
+    check(eat.itemId == items::ITEM_BREAD &&
+          (items::UseResult)eat.result == items::UseResult::Consumed &&
+          inv->at(items::INV_MAIN_OFFSET).count == 1,
+          "хлеб съеден: итог называет, что было в ячейке");
+
+    // ---- Торговец по устойчивому номеру ----
+    player::ScreenAction buy;
+    buy.kind = player::ScreenActionKind::TradeBuy;
+    buy.item = items::ITEM_BREAD;
+    buy.count = 1;
+    buy.target = ecs::keyedStableId(content::STABLE_NPC, 777);
+    check((trade::TradeResult)player::perform(scene, pl, buy).result ==
+              trade::TradeResult::NotAllowed,
+          "торговец ушёл из памяти — сделки нет, а не сделка с кем попало");
+
+    // ---- Очки характеристик — сколько есть ----
+    if (auto* prog = pl.progression()) {
+        prog->availableAttrPoints = 2;
+        player::ScreenAction spend;
+        spend.kind = player::ScreenActionKind::SpendAttributes;
+        spend.attrs = { 3, 3, 0, 0 };
+        const player::ScreenOutcome o = player::perform(scene, pl, spend);
+        check(o.spent == 2 && prog->availableAttrPoints == 0,
+              "черновик больше свободных очков — вложено сколько было");
+    }
+
+    // ---- Зачарование — только у алтаря ----
+    player::ScreenAction enchant;
+    enchant.kind = player::ScreenActionKind::Enchant;
+    enchant.recipe = 0;
+    check((world::EnchantResult)player::perform(scene, pl, enchant).result ==
+              world::EnchantResult::NoAltar,
+          "экран зачарования открыт, а алтаря рядом нет — зачарования нет");
+
+    // ---- Ответ без разговора — ничего ----
+    player::ScreenAction answer;
+    answer.kind = player::ScreenActionKind::DialogueChoice;
+    answer.slot = 0;
+    answer.dst = 5;
+    const player::ScreenOutcome none = player::perform(scene, pl, answer);
+    check(none.result == 0 && !none.dialogueGoesOn,
+          "ответ, пришедший после конца разговора, не делает ничего");
+
+    // ---- Перенос пальцем ----
+    inv->clearAll();
+    inv->at(0) = items::ItemStack{ items::ITEM_STONE, 10, {} };
+    player::ScreenAction drag;
+    drag.kind = player::ScreenActionKind::DragItem;
+    drag.slot = 0; drag.dst = 3; drag.count = 4;
+    player::perform(scene, pl, drag);
+    check(inv->at(0).count == 6 && inv->at(3).count == 4,
+          "перенос пальцем — действием: четыре камня переехали");
+
+    // ---- Игра гонит их через такт ----
+    const std::string m = readSource("app/src/main/cpp/src/main.cpp");
+    const std::string u = readSource("app/src/main/cpp/src/ui/ui_system.cpp");
+    check(m.find("ui->onAction = [this](const player::ScreenAction& a) {") != std::string::npos &&
+          m.find("pendingActions_.push_back(a);") != std::string::npos,
+          "экран кладёт действие в очередь, а не исполняет");
+    const usize tick = m.find("void simTick(");
+    const usize drain = m.find("screenActions_.drain(tick,");
+    check(tick != std::string::npos && drain != std::string::npos && drain > tick &&
+          m.find("player::perform({ registry, *world }, *player, a)", drain) != std::string::npos,
+          "такт исполняет очередь действий за участника");
+    // Интерфейс сам мира не меняет: ни сортировки, ни переноса, ни
+    // ответа жителю мимо действия.
+    check(u.find("inv->sortMain()") == std::string::npos &&
+          u.find("npc::applyChoice(") == std::string::npos &&
+          u.find("tree->unlock(") == std::string::npos,
+          "экраны не меняют мир в обход действий");
+}
+
+// ============================================================
 // Мир вокруг всех участников (DECISIONS Р3)
 // ============================================================
 void testParticipants() {
@@ -33542,6 +33780,246 @@ void testContentFiles() {
     group("контент: файлы TOML игры и проверка схемы");
     check(g_contentLoaded, "файлы контента прочитаны без ошибок");
 
+    // ---- Оружие: числа боя из файла, имена — для ссылок мобов ----
+    {
+        const auto& sword = combat::weapons().get(combat::WEAPON_IRON_SWORD);
+        check(std::string(sword.name) == "Iron Sword" && sword.baseDamage == 8.f &&
+              sword.reach == 2.4f && sword.guardFraction == 0.7f &&
+              sword.shape == anim::AttackShape::Slash &&
+              sword.style == combat::AttackStyle::Melee,
+              "меч прочитан из content/weapons.toml");
+        const auto& staff = combat::weapons().get(combat::WEAPON_FIRE_STAFF);
+        check(staff.style == combat::AttackStyle::Magic &&
+              staff.damageType == combat::DamageType::Fire &&
+              staff.manaCost == 12.f && staff.projectileSpeed == 22.f &&
+              staff.critMult == 1.8f,
+              "посох огня — магия огнём, мана и скорость снаряда из файла");
+        check(combat::weapons().get(combat::WEAPON_THROWING_KNIFE).thrown,
+              "метательный нож летит сам");
+        bool named = true;
+        for (u16 i = 1; i < combat::WEAPON_COUNT; ++i)
+            if (combat::weaponByName(combat::weapons().get(i).name) != i) named = false;
+        check(named, "у каждого оружия своё имя, и по имени находится оно же");
+    }
+    {
+        // Опечатка в поле и забытое оружие — ошибки загрузки.
+        struct Mem : platform::Assets {
+            std::string text;
+            bool read(const char*, std::vector<u8>& out) const override {
+                out.assign(text.begin(), text.end());
+                return true;
+            }
+        } mem;
+        mem.text = "[iron_sword]\nname = \"Iron Sword\"\nstyle = \"melee\"\n"
+                   "damage = 8.0\nreach = 2.4\ndamgae = 3.0\n";
+        data::Errors err;
+        check(!combat::WeaponRegistry::load(mem, err), "файл с опечаткой не проходит");
+        bool typo = false, missing = false;
+        for (const std::string& e : err.list()) {
+            if (e.find("damgae") != std::string::npos) typo = true;
+            if (e.find("[fire_staff] не описано") != std::string::npos) missing = true;
+        }
+        check(typo && missing, "названы и неизвестное поле, и забытое оружие");
+
+        const platform::DirAssets gameData({ "app/src/main/data" });
+        data::Errors again;
+        check(combat::WeaponRegistry::load(gameData, again), "настоящий файл оружия читается снова");
+    }
+
+    // ---- Предметы: из файла; блоки и оружие — по ключу и имени ----
+    {
+        const auto& R = items::items();
+        const auto& axe = R.get(items::ITEM_IRON_AXE);
+        check(std::string(axe.name) == "Iron Axe" && axe.value == 35 &&
+              axe.maxDurability == 400 && axe.toolKind == world::Tool::Axe &&
+              axe.toolTier == 3 && axe.payload.weaponId == combat::WEAPON_IRON_AXE,
+              "железный топор прочитан из content/items.toml: оружие по имени и топор");
+        const auto& anvil = R.get(items::ITEM_ANVIL);
+        check(anvil.category == items::ItemCategory::Block && anvil.iconIsBlock &&
+              anvil.payload.blockId == world::ANVIL && anvil.maxStack == 4 &&
+              R.blockToItem(world::ANVIL) == items::ITEM_ANVIL,
+              "наковальня — блок по ключу, значок — его грань, добыча даёт её же");
+        check(R.blockToItem(world::GRAVEL) == items::ITEM_FLINT &&
+              R.blockToItem(world::TRUNK) == items::ITEM_WOOD &&
+              R.blockToItem(world::DRY_GRASS) == items::ITEM_GRASS &&
+              R.blockToItem(world::CACTUS_CORE) == items::ITEM_CACTUS,
+              "блоки без своего предмета дают чужой (also_from)");
+        const auto& ring = R.get(items::ITEM_GOLD_RING);
+        check(ring.equipSlot == items::EquipSlot::Ring && ring.equip.crit == 0.05f &&
+              ring.equip.maxHealth == 15.f && ring.maxDurability == 0,
+              "кольцо: место на теле и прибавки из файла, не изнашивается");
+        const auto& elixir = R.get(items::ITEM_ELIXIR_AGILITY);
+        check(elixir.buffAttr == items::BuffAttr::Agility && elixir.buffAmount == 5 &&
+              elixir.effectDuration == 60.f && elixir.maxStack == 8,
+              "эликсир: атрибут, прибавка и время из файла");
+        check(items::itemByKey("iron_sword") == items::ITEM_IRON_SWORD &&
+              std::string(items::itemKey(items::ITEM_RUNE_FLAME)) == "rune_flame" &&
+              items::itemByKey("no_such_item") == items::ITEM_NONE,
+              "предмет находится по ключу, ключ — по предмету");
+        check(world::blockByKey("iron_ore") == world::IRON_ORE &&
+              world::blockByKey("air") == world::AIR &&
+              std::string(world::blockKey(world::CACTUS_CORE)) == "cactus_core",
+              "блок находится по ключу, воздух ключом не ищется");
+    }
+    {
+        // Чужой блок, занятый блок в also_from и забытый предмет — ошибки.
+        struct Mem : platform::Assets {
+            std::string text;
+            bool read(const char*, std::vector<u8>& out) const override {
+                out.assign(text.begin(), text.end());
+                return true;
+            }
+        } mem;
+        mem.text = "[stone]\nname = \"Stone\"\nkind = \"block\"\nvalue = 1\n"
+                   "block = \"marble\"\n"
+                   "[dirt]\nname = \"Dirt\"\nkind = \"block\"\nvalue = 1\nblock = \"dirt\"\n"
+                   "[flint]\nname = \"Flint\"\nkind = \"material\"\nvalue = 2\n"
+                   "also_from = [\"dirt\"]\n";
+        data::Errors err;
+        check(!items::ItemRegistry::load(mem, err), "файл с ошибками предметов не проходит");
+        bool block = false, taken = false, missing = false;
+        for (const std::string& e : err.list()) {
+            if (e.find("marble") != std::string::npos) block = true;
+            if (e.find("уже даёт другой предмет") != std::string::npos) taken = true;
+            if (e.find("[iron_sword] не описан") != std::string::npos) missing = true;
+        }
+        check(block && taken && missing,
+              "названы чужой блок, занятый блок и забытый предмет");
+
+        const platform::DirAssets gameData({ "app/src/main/data" });
+        data::Errors again;
+        check(items::ItemRegistry::load(gameData, again), "настоящий файл предметов читается снова");
+    }
+
+    // ---- Рецепты: номер — место в файле, предметы — по ключу ----
+    {
+        const auto& R = crafting::recipes();
+        const auto& sticks = R.get(1);
+        check(R.count() == 50 && sticks.id == 1 && std::string(sticks.name) == "Sticks" &&
+              sticks.output.itemId == items::ITEM_STICK && sticks.output.count == 4 &&
+              sticks.tool == world::Tool::Axe && sticks.toolTier == 1 &&
+              sticks.inputs.size() == 1 && sticks.inputs[0].itemId == items::ITEM_WOOD,
+              "первый рецепт в файле — палки из полена топором");
+        const crafting::Recipe* hatchet = nullptr;
+        const crafting::Recipe* staff = nullptr;
+        for (const auto& r : R.all()) {
+            if (r.output.itemId == items::ITEM_FLINT_HATCHET) hatchet = &r;
+            if (r.output.itemId == items::ITEM_FIRE_STAFF) staff = &r;
+        }
+        check(hatchet && hatchet->inputs.size() == 3 &&
+              hatchet->inputs[0].itemId == items::ITEM_FLINT &&
+              hatchet->inputs[1].itemId == items::ITEM_STICK && hatchet->inputs[1].count == 2 &&
+              hatchet->inputs[2].itemId == items::ITEM_LEAVES,
+              "ингредиенты — в порядке файла");
+        check(staff && staff->station == crafting::StationType::Anvil &&
+              staff->requiredLevel == 6 && staff->requiresCraftMaster,
+              "посох огня: наковальня, шестой уровень, мастер ремесла");
+    }
+    // ---- Добыча: по ключу вида, предметы — по ключу ----
+    {
+        const auto& wolf = items::loot().get(mobs::MOB_WOLF).entries;
+        check(wolf.size() == 3 && wolf[0].itemId == items::ITEM_LEATHER &&
+              wolf[0].minCount == 1 && wolf[0].maxCount == 2 && wolf[0].chance == 0.8f,
+              "добыча с волка прочитана из content/loot.toml");
+        const auto& boss = items::loot().get(mobs::MOB_BOSS_HOLLOW).entries;
+        check(boss.size() == 2 && boss[0].itemId == items::ITEM_DEEP_HEART &&
+              boss[0].chance == 1.f,
+              "с хозяина подземелья сердце падает всегда");
+        check(items::loot().get(mobs::MOB_WITCH).entries.empty(),
+              "вид без раздела не роняет ничего");
+    }
+    {
+        struct Mem : platform::Assets {
+            std::string text;
+            bool read(const char* path, std::vector<u8>& out) const override {
+                out.assign(text.begin(), text.end());
+                (void)path;
+                return true;
+            }
+        } mem;
+        mem.text = "[[recipe]]\nname = \"X\"\ninputs = { mithril = 1, wood = 0 }\n"
+                   "output = \"stick\"\n";
+        data::Errors err;
+        check(!crafting::RecipeRegistry::load(mem, err), "рецепт с ошибками не проходит");
+        bool item = false, zero = false;
+        for (const std::string& e : err.list()) {
+            if (e.find("mithril") != std::string::npos) item = true;
+            if (e.find("[recipe 1.inputs] wood") != std::string::npos) zero = true;
+        }
+        check(item && zero, "названы чужой предмет и пустое количество — с номером рецепта");
+
+        mem.text = "[dragon]\ndrops = [ { item = \"bone\" } ]\n"
+                   "[wolf]\ndrops = [ { item = \"bone\", chance = 1.5 } ]\n";
+        data::Errors lerr;
+        check(!items::LootRegistry::load(mem, lerr), "добыча с ошибками не проходит");
+        bool mob = false, chance = false;
+        for (const std::string& e : lerr.list()) {
+            if (e.find("dragon") != std::string::npos) mob = true;
+            if (e.find("[wolf.drops 1] chance") != std::string::npos) chance = true;
+        }
+        check(mob && chance, "названы чужой вид и невозможный шанс");
+
+        const platform::DirAssets gameData({ "app/src/main/data" });
+        data::Errors again;
+        check(crafting::RecipeRegistry::load(gameData, again) &&
+              items::LootRegistry::load(gameData, again),
+              "настоящие файлы рецептов и добычи читаются снова");
+    }
+
+    // ---- Диалоги и сюжет ----
+    {
+        bool every = true;
+        for (u16 i = 1; i < npc::NPC_COUNT; ++i)
+            if (npc::dialogues().get(npc::npcRegistry().get(i).dialogueRoot).nodes.empty())
+                every = false;
+        check(every, "у каждого жителя из npcs.toml есть свой диалог в dialogues.toml");
+        const auto& guard = npc::dialogues().get("guard");
+        check(guard.rootNodeId == 1 && guard.nodes.size() == 2 &&
+              guard.nodes[0].choices.size() == 2 &&
+              guard.nodes[0].choices[0].nextNodeId == 2 &&
+              guard.nodes[0].choices[1].action == npc::DialogueAction::EndDialogue,
+              "разговор стражника: переходы и действия из файла");
+        check(npc::dialogues().get("healer").nodes[0].choices[0].action ==
+              npc::DialogueAction::Heal, "целитель лечит выбором из файла");
+
+        check(quests::storyChapterCount() == 5, "в цепочке пять глав из content/story.toml");
+        const auto& lair = quests::storyChapter(4);
+        check(lair.goal == quests::StoryGoal::Lair && lair.type == quests::QuestType::Kill &&
+              lair.rewards.xp == 7500 && lair.rewards.gold == 400 &&
+              lair.rewards.reputationDelta == 28 &&
+              lair.difficulty == quests::QuestDifficulty::Epic,
+              "последняя глава: логово, награда и сложность из файла");
+        check(quests::storyChapter(3).type == quests::QuestType::Treasure &&
+              quests::storyChapter(0).type == quests::QuestType::Explore,
+              "вид задания следует из цели главы");
+        check(std::string(quests::storyChapter(0).text).find("next village and") !=
+              std::string::npos, "перенос строки в тексте главы не рвёт слова");
+    }
+    {
+        struct Mem : platform::Assets {
+            std::string text;
+            bool read(const char*, std::vector<u8>& out) const override {
+                out.assign(text.begin(), text.end());
+                return true;
+            }
+        } mem;
+        mem.text = "[x]\n[[x.node]]\nid = 1\ntext = \"Hi\"\n"
+                   "choices = [ { text = \"Go\", next = 7 } ]\n";
+        data::Errors err;
+        check(!npc::DialogueRegistry::load(mem, err) && err.count() == 1 &&
+              err.list()[0].find("узлу 7") != std::string::npos,
+              "переход к узлу, которого нет, — ошибка");
+        mem.text = "[[chapter]]\ntitle = \"T\"\ntext = \"X\"\ngoal = \"moon\"\n"
+                   "difficulty = \"easy\"\nxp = 1\ngold = 1\nreputation = 1\n";
+        data::Errors serr;
+        check(!quests::loadStory(mem, serr) && !serr.ok(), "глава с чужой целью не проходит");
+
+        const platform::DirAssets gameData({ "app/src/main/data" });
+        data::Errors again;
+        check(npc::DialogueRegistry::load(gameData, again) && quests::loadStory(gameData, again),
+              "настоящие файлы диалогов и сюжета читаются снова");
+    }
+
     // ---- Мобы и жители: всё из файла, и файл проверяется целиком ----
     {
         const auto& wolf = mobs::mobRegistry().get(mobs::MOB_WOLF);
@@ -33621,6 +34099,7 @@ int main() {
     testMinimalScene();
     testDebugSceneIsolated();
     testDiagnosticBuildWired();
+    testReleaseKeepsNanChecks();
     testUnknownNeighborIsNotAir();
     testNeighborArrivalTriggersRemesh();
     testVoxelColorIsPlaceIndependent();
@@ -33693,6 +34172,7 @@ int main() {
     testMainMenuNavigation();
     testConfirmSwallowsTouchesOutsideIt();
     testInventoryShowsEverySlot();
+    testSortButtonOnEveryScreen();
     testInventoryTapDoesOneThing();
     testRussianTextIsActuallyDrawn();
     testSettingsFitAndDoSomething();
@@ -33823,6 +34303,7 @@ int main() {
     testTickAndFrameInGame();
     testStableIds();
     testCommands();
+    testScreenActionsAreCommands();
     testParticipants();
     testContentFiles();
     testPresentationScript();

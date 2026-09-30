@@ -1,0 +1,109 @@
+// ============================================================
+// APK полигона движка (решение Р5, docs/ARCHITECTURE.md §1.7).
+//
+// Второе приложение на телефоне рядом с игрой: свой пакет
+// com.voxelrpg.polygon, своя библиотека libpolygon.so из движка и
+// polygon/src (polygon/CMakeLists.txt, ветка ANDROID), свои данные —
+// палитра из polygon/data. Игры в нём нет ни строчки: движку, чтобы
+// его собрать, не нужен никто, кроме платформы Android.
+//
+//   ./gradlew :polygon:assembleDebug
+//   -> polygon/android/build/outputs/apk/debug/polygon-debug.apk
+//
+// Java нет: активность — голая android.app.NativeActivity.
+// ============================================================
+plugins {
+    id 'com.android.application'
+}
+
+// Шейдеры движка — тем же скриптом, что у APK игры.
+apply from: rootProject.file('gradle/compile-shaders.gradle')
+
+android {
+    namespace 'com.voxelrpg.polygon'
+    compileSdk 34
+    ndkVersion '26.1.10909125'
+
+    defaultConfig {
+        applicationId "com.voxelrpg.polygon"
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName "1.0.0"
+
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+
+        externalNativeBuild {
+            cmake {
+                cppFlags "-std=c++20 -fno-exceptions -fno-rtti"
+                arguments "-DANDROID_STL=c++_shared"
+                abiFilters 'arm64-v8a'
+                targets 'polygon'
+            }
+        }
+    }
+
+    // .so несжатыми и выровненными: манифест объявляет
+    // extractNativeLibs="false", библиотека грузится прямо из APK.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = false
+        }
+    }
+
+    // Подпись — тем же отладочным ключом, что у игры, если он есть;
+    // нет — gradle подставит свой.
+    signingConfigs {
+        debug {
+            def debugStore = rootProject.file("app/debug.keystore")
+            if (debugStore.exists()) {
+                storeFile debugStore
+                storePassword "android"
+                keyAlias "androiddebugkey"
+                keyPassword "android"
+            }
+        }
+    }
+
+    buildTypes {
+        // Оптимизацию нативного кода задаёт polygon/CMakeLists.txt: -O2
+        // и в отладочном APK, иначе замер показывал бы -O0.
+        debug {
+            debuggable true
+            jniDebuggable true
+            if (rootProject.file("app/debug.keystore").exists()) {
+                signingConfig signingConfigs.debug
+            }
+        }
+    }
+
+    sourceSets {
+        main {
+            manifest.srcFile 'AndroidManifest.xml'
+            java.srcDirs   = []
+            res.srcDirs    = []
+            // Шейдеры движка (задача compileShaders) и данные полигона:
+            // палитра блоков — content/palette.toml.
+            assets.srcDirs = [shaderAssetsDir, '../data']
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path "../CMakeLists.txt"
+            version "3.22.1"
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}

@@ -53,10 +53,12 @@ set(VOXEL_ENGINE_SOURCES
     src/world/voxel_world.cpp
     src/world/world_spec.cpp
 
-    # Рендер: кадр, чанки, растения, тени, свет, модели, изометрия
+    # Рендер: кадр, чанки, растения, тени, свет, модели и скелеты в
+    # кадре, изометрия
     src/render/block_outline.cpp
     src/render/chunk_renderer.cpp
     src/render/composite.cpp
+    src/render/creature_models.cpp
     src/render/cube_mesh.cpp
     src/render/flora_batch.cpp
     src/render/flora_catalog.cpp

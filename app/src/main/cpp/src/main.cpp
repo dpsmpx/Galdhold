@@ -42,9 +42,17 @@
 #include "content/content.h"
 #include "platform/app.h"
 #if defined(__ANDROID__)
+#include "platform/android/android_file_picker.h"
 #include "platform/android/android_runner.h"
+#include <jni.h>
 #else
+#include "platform/headless/headless_runner.h"
+#include <cstdlib>
+#include <cstring>
+#include <sys/stat.h>
+#if !defined(VOXEL_NO_SDL)
 #include "platform/sdl/sdl_platform.h"
+#endif
 #endif
 #include "world/enchant_altar.h"
 #include "world/gen_layers.h"
@@ -60,6 +68,7 @@
 
 #include "player/player.h"
 #include "player/player_command.h"
+#include "player/screen_action.h"
 #include "present/presentation.h"
 #include "physics/raycast.h"
 #include "physics/collision.h"
@@ -99,7 +108,6 @@
 #include "items/currency.h"
 
 #include "crafting/crafting.h"
-#include "crafting/crafting_station.h"
 #include "crafting/recipe.h"
 
 #include "trade/trade.h"
@@ -214,6 +222,10 @@ struct Engine final : platform::App {
     /// Команды участников на такты (sim/command_queue.h). Пока
     /// участник один — хозяин мира с вводом этого устройства.
     sim::CommandQueue<player::PlayerCommand> commands_;
+    /// Действия из экранов (player/screen_action.h): экран кладёт их
+    /// сюда в кадре, такт ставит в очередь и исполняет.
+    std::vector<player::ScreenAction>        pendingActions_;
+    sim::CommandQueue<player::ScreenAction>  screenActions_;
     /// Участники глазами систем мира (sim/participants.h): чья
     /// сущность и где. Пока — один хозяин мира, `player`; гости
     /// появятся на этапе кооператива, а мир уже живёт вокруг всех из
@@ -243,8 +255,6 @@ struct Engine final : platform::App {
     /// это то, что в мире УЖЕ случилось.
     hazards::TreasureKeeper                treasures;
     std::unique_ptr<npc::NpcSpawner>       npcSpawner;
-    std::unique_ptr<crafting::StationSpawner>  stationSpawner;
-    std::unique_ptr<world::EnchantAltarSpawner> altarSpawner;
 
     save::SaveManager                      saveMgr;
     save::WorldDeltaStore                  worldDelta;
@@ -689,9 +699,14 @@ struct Engine final : platform::App {
             importFromFolder(p, s);
         };
 
-        ui->onCloseDialogue = [this]() {
-            if (!player) return;
-            npc::endDialogue(registry, (u32)player->entity());
+        // ---- Действия из экранов — командами участника (DECISIONS Р3) ----
+        //
+        // Экран говорит, что сделать: съесть, надеть, сковать, продать,
+        // ответить жителю. Делает такт (simTick) — за того участника, от
+        // чьего имени действие пришло, — а итог уходит в интерфейс этого
+        // участника (UiSystem::showOutcome).
+        ui->onAction = [this](const player::ScreenAction& a) {
+            pendingActions_.push_back(a);
         };
 
         // ---- Изометрический снимок мира ----
@@ -754,188 +769,6 @@ struct Engine final : platform::App {
             s.save(settingsPath);
         };
 
-        // Что было в ячейке — до того, как предмет потрачен.
-        auto itemIn = [this](u32 slotIndex) -> u16 {
-            auto* inv = player ? player->inventory() : nullptr;
-            return (inv && slotIndex < items::INV_TOTAL_SLOTS)
-                 ? inv->at(slotIndex).itemId : (u16)items::ITEM_NONE;
-        };
-        // Выпитый эликсир забвения говорит, сколько очков вернул:
-        // «использовано» после похода в подземелье — слишком мало.
-        auto sayConsumed = [this](u16 itemId) {
-            if (items::items().get(itemId).forgetsAttributes) {
-                const auto* prog = player ? player->progression() : nullptr;
-                char buf[96];
-                std::snprintf(buf, sizeof(buf), cfg::tr("Forgotten. Points free: %d"),
-                              prog ? prog->availableAttrPoints : 0);
-                ui->notify(buf, ui::theme::NotifyPriority::High);
-                return;
-            }
-            ui->notify(cfg::tr("Consumed"), ui::theme::NotifyPriority::Low);
-        };
-
-        ui->onUseItem = [this, itemIn, sayConsumed](u32 slotIndex) {
-            if (!player) return;
-            const u16 itemId = itemIn(slotIndex);
-            auto res = player->useItem(*world, slotIndex);
-            if (res == items::UseResult::Equipped) {
-                audio::events().uiClick();
-                ui->setStatus(cfg::tr("Equipped"));
-            } else if (res == items::UseResult::Unequipped) {
-                audio::events().uiClick();
-                ui->setStatus(cfg::tr("Taken off"));
-                // Вещь уехала из ячейки — сведения о ней тоже.
-                ui->selectedInvSlot = -1;
-            } else if (res == items::UseResult::NoRoom) {
-                audio::events().uiError();
-                ui->notify(cfg::tr("Inventory full"), ui::theme::NotifyPriority::Normal);
-            } else if (res == items::UseResult::NoEffect) {
-                ui->notify(cfg::tr("No effect"), ui::theme::NotifyPriority::Low);
-            } else if (res == items::UseResult::Consumed) {
-                sayConsumed(itemId);
-            } else if (res == items::UseResult::Broken) {
-                audio::events().uiError();
-                ui->notify(cfg::tr("Broken — repair it first"),
-                           ui::theme::NotifyPriority::Normal);
-            }
-        };
-
-        ui->onEquipHotbar = [this](u32 slotIndex) {
-            if (!player) return;
-            u8 i = (u8)(slotIndex - items::INV_HOTBAR_OFFSET);
-            player->setActiveHotbar(i);
-            audio::events().uiClick();
-        };
-
-        // Пояс прямо в игре, без инвентаря: что делает касание
-        // ячейки, решает Player::tapHotbar; здесь только звук и слово.
-        ui->onHotbarTap = [this, itemIn, sayConsumed](u32 i) {
-            if (!player || !world) return;
-            const u16 itemId = itemIn(items::INV_HOTBAR_OFFSET + i);
-            const auto res = player->tapHotbar(*world, (u8)i);
-            if (res == items::UseResult::Equipped) {
-                audio::events().uiClick();
-                ui->setStatus(cfg::tr("Equipped"));
-            } else if (res == items::UseResult::Consumed) {
-                sayConsumed(itemId);
-            } else if (res == items::UseResult::NoEffect) {
-                ui->notify(cfg::tr("No effect"), ui::theme::NotifyPriority::Low);
-            } else if (res == items::UseResult::Broken) {
-                audio::events().uiError();
-                ui->notify(cfg::tr("Broken — repair it first"),
-                           ui::theme::NotifyPriority::Normal);
-            } else {
-                audio::events().uiClick();
-            }
-        };
-
-        // Кнопка «в пояс» звала onMoveItem, а его никто не назначал:
-        // std::function пустой, вызова нет, выделение снималось — и
-        // предмет оставался на месте. Единственный коллбэк интерфейса
-        // из двенадцати, оставшийся без обработчика.
-        ui->onMoveItem = [this](u32 slotIndex, i32 dst) {
-            if (!player || dst < 0) return;
-            auto* inv = player->inventory();
-            if (!inv) return;
-            if (slotIndex >= items::INV_TOTAL_SLOTS ||
-                (u32)dst >= items::INV_TOTAL_SLOTS) return;
-            // В ячейку экипировки — только то, что туда надевается.
-            if (inv->swapSlots(slotIndex, (u32)dst)) audio::events().uiClick();
-            else                                     audio::events().uiError();
-        };
-
-        ui->onDropItem = [this](u32 slotIndex) {
-            if (!player) return;
-            player->dropItem(slotIndex);
-            audio::events().dropItem();
-        };
-
-        ui->onCraft = [this](u32 recipeId) {
-            if (!player || !ui) return;
-            auto* inv = player->inventory();
-            auto* tree = player->skillTree();
-            auto* prog = player->progression();
-            if (!inv) return;
-
-            crafting::CraftContext ctx{};
-            ctx.inventory = inv;
-            ctx.skillTree = tree;
-            ctx.playerLevel = prog ? prog->level : 1;
-            ctx.nearbyStation = ui->nearbyStation;
-            ctx.craftTierBonus = player->derived().craftTierBonus;
-            ctx.hand = registry.get<combat::EquippedWeapon>(player->entity());
-
-            const auto& r = crafting::recipes().get((u16)recipeId);
-            auto st = crafting::craft(ctx, r);
-            if (ctx.hand) player->equipped = *ctx.hand;
-            if (st == crafting::CraftStatus::Ok) {
-                audio::events().craft();
-                ui->notify(cfg::T(cfg::StrKey::Notif_Crafted),
-                               ui::theme::NotifyPriority::High);
-            } else {
-                audio::events().uiError();
-                ui->setStatus(crafting::statusString(st));
-            }
-        };
-
-        // Починка — из того же экрана ремесла и по тем же правилам:
-        // станок рядом, материал в сумке.
-        ui->onRepair = [this](i32 slot) {
-            if (!player || !ui) return;
-            auto* inv = player->inventory();
-            if (!inv) return;
-            crafting::CraftContext ctx{};
-            ctx.inventory = inv;
-            ctx.nearbyStation = ui->nearbyStation;
-            ctx.hand = registry.get<combat::EquippedWeapon>(player->entity());
-            const auto st = crafting::repair(ctx, slot);
-            if (ctx.hand) player->equipped = *ctx.hand;
-            if (st == crafting::CraftStatus::Ok) {
-                audio::events().craft();
-                ui->notify(cfg::tr("Repaired"), ui::theme::NotifyPriority::Normal);
-            } else {
-                audio::events().uiError();
-                ui->setStatus(crafting::statusString(st));
-            }
-        };
-
-        ui->onEnchant = [this](u32 recipeId) {
-            if (!player || !ui) return;
-            auto st = world::applyEnchantment(registry,
-                                              player->entity(),
-                                              (u16)recipeId);
-            if (st == world::EnchantResult::Ok) {
-                audio::events().enchant();
-            }
-            ui->setStatus(world::enchantResultString(st));
-        };
-
-        ui->onTradeBuy = [this](u16 itemId, u16 count) {
-            if (!player || !ui) return;
-            auto st = trade::buy(registry, player->entity(),
-                                 (ecs::Entity)ui->tradeCtx.traderEntity,
-                                 itemId, count);
-            if (st == trade::TradeResult::Ok) {
-                audio::events().pickupCoin();
-            } else {
-                audio::events().uiError();
-            }
-            ui->setStatus(trade::statusString(st));
-        };
-
-        ui->onTradeSell = [this](u16 itemId, u16 count) {
-            if (!player || !ui) return;
-            auto st = trade::sell(registry, player->entity(),
-                                  (ecs::Entity)ui->tradeCtx.traderEntity,
-                                  itemId, count);
-            if (st == trade::TradeResult::Ok) {
-                audio::events().pickupCoin();
-            } else {
-                audio::events().uiError();
-            }
-            ui->setStatus(trade::statusString(st));
-        };
-
         // Интерфейс — поверх кадра движка, последним.
         render->setOverlay([this](vk::Context& c) -> u32 {
             if (!ui || !overlayPlayer_ || !overlayWorld_) return 0u;
@@ -963,8 +796,6 @@ struct Engine final : platform::App {
         spawner        = std::make_unique<mobs::Spawner>();
         trapSpawner    = std::make_unique<hazards::TrapSpawner>();
         npcSpawner     = std::make_unique<npc::NpcSpawner>();
-        stationSpawner = std::make_unique<crafting::StationSpawner>();
-        altarSpawner   = std::make_unique<world::EnchantAltarSpawner>();
 
         // ---- Phase 14: audio init ----
         audio::engine().setOutput(&audioOut_);
@@ -1192,8 +1023,6 @@ struct Engine final : platform::App {
             render->shutdown();
             render.reset();
         }
-        altarSpawner.reset();
-        stationSpawner.reset();
         npcSpawner.reset();
         spawner.reset();
         trapSpawner.reset();
@@ -1260,8 +1089,6 @@ struct Engine final : platform::App {
         spawner        = std::make_unique<mobs::Spawner>();
         trapSpawner    = std::make_unique<hazards::TrapSpawner>();
         npcSpawner     = std::make_unique<npc::NpcSpawner>();
-        stationSpawner = std::make_unique<crafting::StationSpawner>();
-        altarSpawner   = std::make_unique<world::EnchantAltarSpawner>();
 
         // Где появиться — не «в точке (4,4)»: там с равным успехом
         // море, обрыв или чужая стена. Перебор области сто на сто
@@ -2374,6 +2201,8 @@ struct Engine final : platform::App {
             simSettled_ = true;
             simClock_.reset();
             commands_.clear();
+            screenActions_.clear();
+            pendingActions_.clear();
             ecs::rememberPositions(registry);
             prevPlayerPos_ = player->controller.state().position;
         }
@@ -2517,6 +2346,18 @@ struct Engine final : platform::App {
             if (who == sim::HOST_PARTICIPANT) act(c, dt);
         });
 
+        // Действия из экранов — той же очередью команд, в том числе
+        // пока экран открыт: он для того и открыт.
+        for (const player::ScreenAction& a : pendingActions_)
+            screenActions_.push(tick, sim::HOST_PARTICIPANT, a);
+        pendingActions_.clear();
+        screenActions_.drain(tick, [&](sim::ParticipantId who, const player::ScreenAction& a) {
+            if (who != sim::HOST_PARTICIPANT || !player) return;
+            const player::ScreenOutcome o =
+                player::perform({ registry, *world }, *player, a);
+            if (ui) ui->showOutcome(*player, o);
+        });
+
         // ---- Мир вокруг участников (DECISIONS Р3) ----
         //
         // Системы мира не знают, кто из участников сидит за этим
@@ -2553,10 +2394,6 @@ struct Engine final : platform::App {
                                ui::theme::NotifyPriority::High);
             }
         }
-        if (stationSpawner)
-            stationSpawner->update(registry, *world, participants_, worldSeed, dt);
-        if (altarSpawner)
-            altarSpawner->update(registry, *world, participants_, worldSeed, dt);
 
         // Лежащее падает, истлевает и подбирается и тогда, когда у
         // своего игрока открыт экран: мир не стоит ради одного
@@ -2992,26 +2829,12 @@ struct Engine final : platform::App {
                     ui->target = combat::FocusView{};
 
                 ui->nearbyStation = crafting::detectNearbyStation(
-                    registry, *world, player->controller.state().position, 3.0f);
+                    *world, player->controller.state().position, 3.0f);
 
-                ui->nearbyAltar = 0;
-                {
-                    const glm::vec3 pos = player->controller.state().position;
-                    auto& pool = registry.pool<world::EnchantAltar>();
-                    f32 bestD2 = 9.f;
-                    for (usize k = 0; k < pool.size(); ++k) {
-                        ecs::Entity e = pool.entityAt((u32)k);
-                        auto* tf = registry.get<ecs::Transform>(e);
-                        if (!tf) continue;
-                        glm::vec3 d = tf->position - pos;
-                        d.y = 0.f;
-                        f32 d2 = glm::dot(d, d);
-                        if (d2 < bestD2) {
-                            bestD2 = d2;
-                            ui->nearbyAltar = (u32)e;
-                        }
-                    }
-                }
+                // Алтарь — блок деревни, и ищется он, как станок, по
+                // блокам рядом.
+                ui->nearbyAltar = world::altarNearby(
+                    *world, player->controller.state().position, 3.0f);
             }
         }
 
@@ -3560,7 +3383,7 @@ struct Engine final : platform::App {
             const glm::vec3 cam = render ? render->camera().position()
                                              : glm::vec3(0.f);
             const f32 n = msFrames ? (f32)msFrames : 1.f;
-            LOGI("кадры: показано %llu (%.1f/с), показ=%d, цепочка %llu | камера %.1f %.1f %.1f "
+            LOGI("кадры: показано %llu (%.1f/с), показ: %s, цепочка %llu | камера %.1f %.1f %.1f "
                  "| чанки: загружено %zu, нарисовано %u, индексов %u, "
                  "дыр %u (ждут меша %u) "
                  "| мобы %u, NPC %u, предметы %u, снаряды %u "
@@ -3570,7 +3393,7 @@ struct Engine final : platform::App {
                  "(ожидание экрана %.1f, запись команд %.1f, "
                  "отправка и показ %.1f, GPU %s%.1f)",
                  (unsigned long long)presented, (double)fps,
-                 (int)vk.lastPresentResult(),
+                 vk.lastPresentName(),
                  (unsigned long long)vk.swapchainRebuilds(),
                  (double)cam.x, (double)cam.y, (double)cam.z,
                  world ? world->loadedChunks() : (usize)0,
@@ -3675,13 +3498,36 @@ struct Engine final : platform::App {
 
 #if defined(__ANDROID__)
 // ============================================================
+// Ответ системного выбора файла из MainActivity (Java).
+//
+// Имя собирается по правилам JNI из пакета и класса игры: любая правка
+// имени класса в Java обязана прийти и сюда, иначе метод не свяжется и
+// игра упадёт при первом же выборе файла. Потому обёртка и живёт в
+// игре: класс активности — её, а движок принимает только путь
+// (sys::onFilePicked).
+// ============================================================
+extern "C" JNIEXPORT void JNICALL
+Java_com_voxelrpg_game_MainActivity_nativeWorldPicked(JNIEnv* env, jclass, jstring path) {
+    if (!path) {
+        sys::onFilePicked(nullptr);
+        return;
+    }
+    // Строку не отдали (нехватка памяти) — как отмена: ожидание
+    // выбора обязано кончиться в любом случае.
+    const char* chars = env->GetStringUTFChars(path, nullptr);
+    sys::onFilePicked(chars);
+    if (chars) env->ReleaseStringUTFChars(path, chars);
+}
+
+// ============================================================
 // Точка входа. Вызывается из android_native_app_glue (код на C),
 // поэтому имя не должно искажаться C++-манглингом. Цикл событий и
 // кадров — у платформы (platform::runAndroid), игра — Engine.
 // ============================================================
 extern "C" void android_main(android_app* app) {
     // Первым делом — журнал: всё, что случится раньше, увидеть нельзя.
-    crash::init(app->activity ? app->activity->internalDataPath : nullptr,
+    crash::init("VoxelRPG",
+                app->activity ? app->activity->internalDataPath : nullptr,
                 app->activity ? app->activity->externalDataPath : nullptr);
 
     LOGI("================================================");
@@ -3713,19 +3559,67 @@ extern "C" void android_main(android_app* app) {
 #else
 
 // ============================================================
+// Без окна: кадры игры на поверхности без экрана (lavapipe в
+// hostcheck). Главное меню с миром под ним — тот же кадр, что на
+// телефоне: сцена в свою картинку, сведение, существа, интерфейс.
+// Ответ — сколько ошибок назвал слой проверки Vulkan; журнал для
+// этого не нужен, его может выключить настройка.
+// ============================================================
+static int runWithoutWindow(const std::vector<std::string>& assets,
+                            const std::string& data, u32 frames) {
+    ::mkdir(data.c_str(), 0755);   // есть — не беда
+    platform::HeadlessPlatform platform(assets, data, 1280, 720);
+    crash::init("VoxelRPG", data.c_str(), nullptr);
+    LOGI("VoxelRPG без окна: %u кадров, данные: %s", frames, data.c_str());
+    content::registerAll(platform.assets);
+
+    Engine eng(platform.host());
+    const u32 played = platform::runHeadless(platform, eng, frames);
+    const u32 errors = vk::validationErrorCount();
+    std::printf("без окна: кадров %u из %u, ошибок слоя проверки %u%s%s\n",
+                played, frames, errors, errors ? ", первая: " : "",
+                errors ? vk::firstValidationError() : "");
+    if (errors) return 3;
+    return played == frames ? 0 : 4;
+}
+
+// ============================================================
 // Точка входа на компьютере (SDL3): рабочий инструмент — настоящая
 // игра без телефона (решение Р2). Первый довод — каталог ассетов с
 // шейдерами (по умолчанию build/desktop/assets).
+//
+//   voxelrpg [ассеты]                         — окно SDL3
+//   voxelrpg --headless N --assets КАТАЛОГ… --data КАТАЛОГ
+//                                             — N кадров без окна
 // ============================================================
 int main(int argc, char** argv) {
-    const std::string assetsDir = argc > 1 ? argv[1] : "build/desktop/assets";
+    u32 headless = 0;
+    std::vector<std::string> assetDirs;
+    std::string dataDir = "build/headless-data";
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--headless") == 0 && i + 1 < argc)
+            headless = (u32)std::max(1, std::atoi(argv[++i]));
+        else if (std::strcmp(argv[i], "--assets") == 0 && i + 1 < argc)
+            assetDirs.push_back(argv[++i]);
+        else if (std::strcmp(argv[i], "--data") == 0 && i + 1 < argc)
+            dataDir = argv[++i];
+        else
+            assetDirs.push_back(argv[i]);
+    }
+    if (assetDirs.empty()) assetDirs.push_back("build/desktop/assets");
+    if (headless) return runWithoutWindow(assetDirs, dataDir, headless);
 
+#if defined(VOXEL_NO_SDL)
+    std::fprintf(stderr, "собрано без SDL3: только --headless N\n");
+    return 2;
+#else
+    const std::string& assetsDir = assetDirs.front();
     platform::SdlPlatform platform({ assetsDir });
     if (!platform.init("VoxelRPG", 1280, 720, "", "VoxelRPG")) return 1;
 
     // Журнал — в каталог данных, как на телефоне.
     const std::string data = platform.services.dataDir();
-    crash::init(data.c_str(), nullptr);
+    crash::init("VoxelRPG", data.c_str(), nullptr);
     LOGI("================================================");
     LOGI(" VoxelRPG: компьютер (SDL3)");
 #ifdef VOXEL_BUILD_SHA
@@ -3742,6 +3636,7 @@ int main(int argc, char** argv) {
     Engine eng(platform.host());
     platform::runSdl(platform, eng);
     return 0;
+#endif
 }
 
 #endif

@@ -81,13 +81,22 @@ public:
     Table() = default;
 
     bool valid() const { return node_ != nullptr; }
-    /// Ключи в порядке файла.
+    /// Ключи в порядке файла — и в строчной таблице `{ a = 1, b = 2 }`
+    /// тоже: слева направо.
     std::vector<std::string> keys() const;
     bool has(std::string_view key) const;
 
     /// Вложенная таблица. Нет её или она не таблица — ошибка, и
     /// возвращается пустая.
     Table table(std::string_view key, Errors& err);
+
+    /// Массив таблиц — `[[key]]` или `key = [{ … }, { … }]` — в порядке
+    /// файла. Нет поля — пустой список: сколько записей нужно,
+    /// решает схема. Не массив или элемент не таблица — ошибка.
+    /// Элемент в сообщениях — «[recipe 3]», счёт с единицы.
+    std::vector<Table> tables(std::string_view key, Errors& err);
+    /// Массив строк. Нет поля — пустой список; не строка — ошибка.
+    std::vector<std::string> strings(std::string_view key, Errors& err);
 
     // ---- Обязательные поля: нет — ошибка ----
     f32         number (std::string_view key, Errors& err);
