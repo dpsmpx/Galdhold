@@ -118,7 +118,11 @@ void addStock(std::vector<Stock>& stock, u16 itemId, u32 count) {
 /// Поле отрастает за сутки целиком: оно ограничивает, сколько
 /// земледельцев в деле, а не сколько они соберут за всё время. Рудник
 /// не восстанавливается вовсе.
-std::vector<Site> sitesOf(world::VillageStyle style, u32 h) {
+std::vector<Site> sitesOf(const world::TerrainGenerator& terrain, const world::VillageSite& v,
+                          u64 worldSeed, SettlementId id)
+{
+    const world::VillageStyle style = v.style;
+    const u32 h = v.seed;
     const bool farm  = style == world::VillageStyle::Farmstead;
     const bool stone = style == world::VillageStyle::Stonemason;
     const bool wood  = style == world::VillageStyle::Woodland;
@@ -128,7 +132,17 @@ std::vector<Site> sitesOf(world::VillageStyle style, u32 h) {
     Site mine  { SiteKind::Mine,   0, (200u + (h >> 9) % 400u) * (stone ? 2u : 1u), 0 };
     Site hunt  { SiteKind::Hunt,   0, 40u + (h >> 18) % 40u + (wood ? 40u : 0u), wood ? 6u : 3u };
     std::vector<Site> out = { field, forest, mine, hunt };
-    for (Site& s : out) s.amount = s.max;
+    // Куда ходят работать: у каждого места своя сторона, по ключу
+    // деревни; поле — за околицей, угодья — дальше всего.
+    static constexpr f32 DIST[(u32)SiteKind::Count] = { 0.f, 18.f, 30.f, 26.f, 40.f };
+    for (Site& s : out) {
+        s.amount = s.max;
+        const f32 a = sim::rangeOf(
+            sim::randomKey(worldSeed, content::RAND_SITE_SPOT, id, 0, (u64)s.kind), 0.f, 6.28318f);
+        const i32 px = v.center.x + (i32)std::lround(std::cos(a) * DIST[(u32)s.kind]);
+        const i32 pz = v.center.z + (i32)std::lround(std::sin(a) * DIST[(u32)s.kind]);
+        s.at = { (f32)px + 0.5f, (f32)terrain.surfaceHeight(px, pz) + 0.5f, (f32)pz + 0.5f };
+    }
     return out;
 }
 
@@ -272,7 +286,7 @@ bool baseline(const world::TerrainGenerator& terrain, i32 sx, i32 sz, u64 worldS
         out.capacity.push_back(Stock{ s.itemId, std::max(STORE_MIN, s.count * 3u) });
 
     out.worldSeed = worldSeed;
-    out.sites = sitesOf(style, h);
+    out.sites = sitesOf(terrain, site, worldSeed, out.id);
     return true;
 }
 
@@ -321,6 +335,9 @@ constexpr usize CYCLE_WINDOW = 16;
 /// Итог одних суток.
 struct DayLog {
     std::vector<Flow> items;
+    /// Кто-то в эти сутки отработал заранее: такие сутки не повторяют
+    /// обычные, и в цикл их не взять.
+    bool skippedWork = false;
     u64 extracted[(u32)SiteKind::Count] = {};
     u64 regrown[(u32)SiteKind::Count]   = {};
 };
@@ -403,6 +420,50 @@ EventId record(Settlement& s, EventType type, u64 day, u64 source, u64 target, E
     return e.id;
 }
 
+/// Рабочий день одного жителя: входы со склада, единицы из места,
+/// выходы на склад, пока по ним есть место. Одна функция и для суток
+/// догона, и для жителя, отработавшего у всех на глазах.
+/// @return сколько штук принесено
+u32 workOnce(Settlement& s, const Resident& r, u64 day, DayLog& log, std::vector<Event>& events) {
+    const ProfessionDef& d = professions().get(r.job);
+    if (d.outputs.empty()) return 0;
+
+    bool room = false;
+    for (const Stock& o : d.outputs) room = room || s.stockOf(o.itemId) < s.capacityOf(o.itemId);
+    if (!room) return 0;
+    bool supplied = true;
+    for (const Stock& in : d.inputs) supplied = supplied && s.stockOf(in.itemId) >= in.count;
+    if (!supplied) return 0;
+
+    Site* site = s.siteOf(d.site);
+    if (d.site != SiteKind::None && !site) return 0;
+    u32 avail = site ? site->amount : ~0u;
+    u32 used = 0;
+    for (const Stock& o : d.outputs) {
+        const u32 have = s.stockOf(o.itemId);
+        const u32 cap  = s.capacityOf(o.itemId);
+        const u32 n = std::min({ o.count, have < cap ? cap - have : 0u, avail - used });
+        if (n == 0) continue;
+        addStock(s.stock, o.itemId, n);
+        addFlow(log.items, o.itemId, n, 0);
+        used += n;
+    }
+    if (used == 0) return 0;
+    for (const Stock& in : d.inputs) {
+        takeStock(s.stock, in.itemId, in.count);
+        addFlow(log.items, in.itemId, 0, in.count);
+    }
+    if (site) {
+        site->amount -= used;
+        log.extracted[(u32)site->kind] += used;
+        // Выбранный за день лес — будни, а не новость: новость —
+        // то, что уже не вернётся.
+        if (site->amount == 0 && site->regrow == 0)
+            record(s, EventType::SiteExhausted, day, 0, (u64)site->kind, 0, events);
+    }
+    return used;
+}
+
 /// Одни сутки поселения: еда, работа, отрастание мест.
 void liveDay(Settlement& s, u64 day, DayLog& log, std::vector<Event>& events) {
     // ---- Еда: штука в сутки на живого, того, чего больше ----
@@ -452,44 +513,13 @@ void liveDay(Settlement& s, u64 day, DayLog& log, std::vector<Event>& events) {
     }
 
     // ---- Работа: по порядку жителей ----
+    //
+    // Кто уже отработал эти сутки у всех на глазах (Settlements::deliver),
+    // второй раз не работает: нормы одни, сутки одни.
     for (const Resident& r : s.residents) {
         if (!r.alive) continue;
-        const ProfessionDef& d = professions().get(r.job);
-        if (d.outputs.empty()) continue;
-
-        bool room = false;
-        for (const Stock& o : d.outputs) room = room || s.stockOf(o.itemId) < s.capacityOf(o.itemId);
-        if (!room) continue;
-        bool supplied = true;
-        for (const Stock& in : d.inputs) supplied = supplied && s.stockOf(in.itemId) >= in.count;
-        if (!supplied) continue;
-
-        Site* site = s.siteOf(d.site);
-        if (d.site != SiteKind::None && !site) continue;
-        u32 avail = site ? site->amount : ~0u;
-        u32 used = 0;
-        for (const Stock& o : d.outputs) {
-            const u32 have = s.stockOf(o.itemId);
-            const u32 cap  = s.capacityOf(o.itemId);
-            const u32 n = std::min({ o.count, have < cap ? cap - have : 0u, avail - used });
-            if (n == 0) continue;
-            addStock(s.stock, o.itemId, n);
-            addFlow(log.items, o.itemId, n, 0);
-            used += n;
-        }
-        if (used == 0) continue;
-        for (const Stock& in : d.inputs) {
-            takeStock(s.stock, in.itemId, in.count);
-            addFlow(log.items, in.itemId, 0, in.count);
-        }
-        if (site) {
-            site->amount -= used;
-            log.extracted[(u32)site->kind] += used;
-            // Выбранный за день лес — будни, а не новость: новость —
-            // то, что уже не вернётся.
-            if (site->amount == 0 && site->regrow == 0)
-                record(s, EventType::SiteExhausted, day, 0, (u64)site->kind, 0, events);
-        }
+        if (r.workedFor == day) { log.skippedWork = true; continue; }
+        workOnce(s, r, day, log, events);
     }
 
     // ---- Места отрастают ----
@@ -525,7 +555,7 @@ Report advance(Settlement& s, f64 now) {
         Past today;
         const usize before = rep.events.size();
         liveDay(s, day, today.log, rep.events);
-        today.quiet = rep.events.size() == before;
+        today.quiet = rep.events.size() == before && !today.log.skippedWork;
         ++rep.livedDays;
         merge(rep, today.log, 1);
         today.state = stateOf(s);
@@ -587,6 +617,8 @@ void restore(Settlement& s, const Deviation& d) {
     s.journal  = d.journal;
     s.hunger   = d.hunger;
     s.lastLoss = d.lastLoss;
+    for (const auto& [key, day] : d.worked)
+        for (Resident& r : s.residents) if (r.key == key) r.workedFor = day;
     s.touched = true;
 }
 
@@ -601,6 +633,11 @@ Deviation deviationOf(const Settlement& s) {
     d.journal  = s.journal;
     d.hunger   = s.hunger;
     d.lastLoss = s.lastLoss;
+    // Отработанное ещё не закрытых суток: иначе после загрузки полночь
+    // посчитала бы его второй раз.
+    const u64 open = dayOf(s.simulatedTo) + 1;
+    for (const Resident& r : s.residents)
+        if (r.workedFor >= open) d.worked.push_back({ r.key, r.workedFor });
     return d;
 }
 
@@ -642,6 +679,37 @@ bool Settlements::isDead(SettlementId home, u64 residentKey) const {
     if (auto p = pending_.find(home); p != pending_.end())
         return std::binary_search(p->second.dead.begin(), p->second.dead.end(), residentKey);
     return false;
+}
+
+bool Settlements::workOrder(SettlementId home, u64 residentKey, glm::vec3& spot) const {
+    auto it = built_.find(home);
+    if (it == built_.end()) return false;
+    const Settlement& s = it->second;
+    const f64 dayLen = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    const f64 tod = now_ / dayLen - std::floor(now_ / dayLen);
+    if (tod < WORK_FROM || tod >= WORK_TO) return false;
+    const Resident* r = s.resident(residentKey);
+    if (!r || !r->alive || r->workedFor == dayOf(now_) + 1) return false;
+    const ProfessionDef& d = professions().get(r->job);
+    if (d.outputs.empty()) return false;
+    const Site* site = s.siteOf(d.site);
+    spot = site ? site->at : r->home;
+    return true;
+}
+
+bool Settlements::deliver(SettlementId home, u64 residentKey) {
+    auto it = built_.find(home);
+    if (it == built_.end()) return false;
+    Settlement& s = it->second;
+    Resident* r = nullptr;
+    for (Resident& x : s.residents) if (x.key == residentKey) { r = &x; break; }
+    const u64 day = dayOf(now_) + 1;   // сутки, которые закроет полночь
+    if (!r || !r->alive || r->workedFor == day) return false;
+    if (professions().get(r->job).outputs.empty()) return false;
+    r->workedFor = day;
+    DayLog log;
+    std::vector<Event> events;
+    return workOnce(s, *r, day, log, events) > 0;
 }
 
 bool Settlements::apply(const Event& e) {
@@ -705,6 +773,7 @@ constexpr u32 MAX_DEAD        = 4096;
 constexpr u32 MAX_STOCK       = 4096;
 constexpr u32 MAX_SITES       = 64;
 constexpr u32 MAX_JOURNAL     = (u32)JOURNAL_MAX;
+constexpr u32 MAX_WORKED      = 4096;
 } // namespace
 
 std::vector<SettlementId> Settlements::saved() const {
@@ -754,6 +823,8 @@ void Settlements::write(save::ByteWriter& w, const std::vector<SettlementId>& id
         }
         w.writeU64(d.hunger);
         w.writeU64(d.lastLoss);
+        w.varU32((u32)d.worked.size());
+        for (const auto& [key, day] : d.worked) { w.writeU64(key); w.varU64(day); }
     }
 }
 
@@ -797,6 +868,9 @@ bool Settlements::readMore(save::ByteReader& r) {
             e.where = id;
         }
         if (!r.u64v(d.hunger) || !r.u64v(d.lastLoss)) return false;
+        if (!r.varU32v(m) || m > MAX_WORKED) return false;
+        d.worked.resize(m);
+        for (auto& [key, day] : d.worked) if (!r.u64v(key) || !r.varU64v(day)) return false;
         pending_[id] = std::move(d);
     }
     return true;

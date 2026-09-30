@@ -24091,6 +24091,184 @@ void testSettlementEvents() {
 }
 
 // ------------------------------------------------------------
+// Работы жителей у всех на глазах (этап 3, шаг 3.8)
+// ------------------------------------------------------------
+//
+// Работник рядом с участником днём идёт на своё место, работает,
+// возвращается и сдаёт на склад сделанное за сутки — теми же нормами,
+// что догон, а полночь его второй раз не считает.
+void testSettlementWork() {
+    group("поселение: работа у всех на глазах — те же нормы, без двойного счёта");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    using settlement::Profession;
+    constexpr u64 SEED = 0x71A6E;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    world::TerrainGenerator gen(SEED);
+
+    settlement::Settlements store;
+    store.setTime(3.0 * DAY + 0.45 * DAY);     // полдень четвёртых суток
+    settlement::Settlement* s = nullptr;
+    for (i32 sz = -8; sz <= 8 && !s; ++sz)
+        for (i32 sx = -8; sx <= 8 && !s; ++sx)
+            if (settlement::Settlement* t = store.at(gen, sx, sz, SEED);
+                t && t->count(Profession::Farmer) >= 2 && t->count(Profession::Guard) > 0) s = t;
+    check(s != nullptr, "деревня с земледельцами нашлась");
+    if (!s) return;
+
+    const u16 BREAD = items::ITEM_BREAD, MEAT = items::ITEM_MEAT_RAW;
+    // Еды — вдоволь мясом: хлеб не едят, и видно, сколько его испекли.
+    s->take(BREAD, s->stockOf(BREAD));
+    s->put(BREAD, 10);
+    s->put(MEAT, 500);
+
+    const settlement::Resident* farmer = nullptr;
+    const settlement::Resident* guard = nullptr;
+    for (const auto& r : s->residents) {
+        if (!farmer && r.job == Profession::Farmer) farmer = &r;
+        if (!guard && r.job == Profession::Guard) guard = &r;
+    }
+    const u32 farmers = s->count(Profession::Farmer);
+
+    glm::vec3 spot{ 0.f };
+    check(store.workOrder(s->id, farmer->key, spot) &&
+              glm::length(spot - s->siteOf(settlement::SiteKind::Field)->at) < 0.01f,
+          "днём земледельцу приказ — на поле своей деревни");
+    check(!store.workOrder(s->id, guard->key, spot) && !store.deliver(s->id, guard->key),
+          "страже работы на складе нет");
+    {
+        settlement::Settlements night;
+        night.setTime(3.0 * DAY + 0.9 * DAY);
+        settlement::Settlement* n = night.at(gen, s->sx, s->sz, SEED);
+        glm::vec3 x;
+        check(n && !night.workOrder(n->id, farmer->key, x), "ночью на работу не ходят");
+    }
+
+    const settlement::Settlement twin = *s;          // та же деревня без видимой работы
+    check(store.deliver(s->id, farmer->key) && s->stockOf(BREAD) == 16,
+          "вернувшись, земледелец сдал хлеб на склад — шесть, по нормам профессии");
+    check(!store.deliver(s->id, farmer->key) && !store.workOrder(s->id, farmer->key, spot),
+          "второй раз за сутки не сдаёт и не идёт");
+
+    // Сохранение помнит, кто уже отработал: тронутая деревня пишется
+    // целиком, и полночь после загрузки его не посчитает.
+    store.markDead(s->id, guard->key);
+    save::ByteWriter w;
+    store.write(w);
+    settlement::Settlements loaded;
+    save::ByteReader rd(w.data());
+    loaded.setTime(store.time());
+    settlement::Settlement* l = loaded.read(rd) ? loaded.at(gen, s->sx, s->sz, SEED) : nullptr;
+    check(l && !loaded.deliver(l->id, farmer->key), "после загрузки второй раз не сдаёт");
+
+    // Полночь: у деревни с видимой работой хлеба испечено меньше ровно
+    // на то, что уже сдано, — за сутки выходит одно и то же.
+    settlement::Settlement copy = twin;
+    const settlement::Report a = settlement::advance(*s, 4.0 * DAY + 1.0);
+    const settlement::Report b = settlement::advance(copy, 4.0 * DAY + 1.0);
+    const settlement::Report c = l ? settlement::advance(*l, 4.0 * DAY + 1.0) : settlement::Report{};
+    const u64 pa = a.flow(BREAD) ? a.flow(BREAD)->produced : 0;
+    const u64 pb = b.flow(BREAD) ? b.flow(BREAD)->produced : 0;
+    const u64 pc = c.flow(BREAD) ? c.flow(BREAD)->produced : 0;
+    char m[160];
+    std::snprintf(m, sizeof(m), "земледельцев %u: полночь испекла %llu, без видимой работы — %llu",
+                  farmers, (unsigned long long)pa, (unsigned long long)pb);
+    check(true, m);
+    check(pb == (u64)farmers * 6 && pa + 6 == pb, "сданное днём полночь второй раз не печёт");
+    check(pc == pa, "и после загрузки — тоже");
+    check(s->stockOf(BREAD) == copy.stockOf(BREAD),
+          "к утру склад тот же, что у деревни, где работу не видели");
+    check(store.workOrder(s->id, farmer->key, spot) == false,
+          "в полночь работы нет, а новые сутки начнутся с новым приказом");
+}
+
+// ------------------------------------------------------------
+// Работник на площадке: задача → цель → путь → действие → возврат.
+// ------------------------------------------------------------
+void testNpcGoesToWork() {
+    group("npc: работник ходит на своё место и сдаёт сделанное");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    constexpr u64 SEED = 0x71A6E;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+
+    jobs::gJobs.start(2);
+    world::ChunkManager world(SEED, 2);
+    bool ready = false;
+    for (int i = 0; i < 900 && !ready; ++i) {
+        world.update({ 8.f, 70.f, 8.f });
+        ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(ready, "мир построен");
+    if (!ready) { jobs::gJobs.stop(); return; }
+
+    const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+    for (i32 z = -30; z <= 30; ++z)
+        for (i32 x = -30; x <= 30; ++x) {
+            world.setVoxel(x, F - 1, z, world::STONE);
+            for (i32 y = F; y < F + 6; ++y) world.setVoxel(x, y, z, world::AIR);
+        }
+
+    // Поселение — настоящее, но его поле перенесено на площадку.
+    settlement::Settlements store;
+    store.setTime(2.0 * DAY + 0.4 * DAY);
+    settlement::Settlement* s = nullptr;
+    for (i32 sz = -8; sz <= 8 && !s; ++sz)
+        for (i32 sx = -8; sx <= 8 && !s; ++sx)
+            if (settlement::Settlement* t = store.at(world.generator(), sx, sz, SEED);
+                t && t->count(settlement::Profession::Farmer) > 0) s = t;
+    check(s != nullptr, "деревня с земледельцем нашлась");
+    if (!s) { jobs::gJobs.stop(); return; }
+    const glm::vec3 home{ 0.5f, (f32)F, 0.5f };
+    s->siteOf(settlement::SiteKind::Field)->at = { 16.5f, (f32)F, 4.5f };
+    const settlement::Resident* farmer = nullptr;
+    for (const auto& r : s->residents)
+        if (r.job == settlement::Profession::Farmer) { farmer = &r; break; }
+    const u32 bread0 = s->stockOf(items::ITEM_BREAD);
+
+    ecs::Registry reg;
+    reg.setService(&store);
+    const ecs::Entity e = npc::spawnNpc(world, reg, farmer->npcType, home, farmer->key);
+    check(e.valid(), "земледелец поставлен на площадку");
+    if (!e.valid()) { jobs::gJobs.stop(); return; }
+    if (auto* tag = reg.get<npc::NpcTag>(e)) tag->home = s->id;
+
+    const glm::vec3 nowhere{ 500.f, (f32)F, 500.f };
+    bool wentOut = false, worked = false, back = false;
+    f32 farthest = 0.f;
+    const f32 dt = 1.f / 60.f;
+    for (f32 t = 0.f; t < 120.f && !back; t += dt) {
+        npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
+        const auto* ai = reg.get<npc::NpcAI>(e);
+        const auto* tf = reg.get<ecs::Transform>(e);
+        if (!ai || !tf) break;
+        wentOut = wentOut || ai->state == npc::NpcAI::Work;
+        worked  = worked || (ai->state == npc::NpcAI::Work && ai->workPhase == npc::NpcAI::AtWork);
+        glm::vec3 d = tf->position - home;
+        d.y = 0.f;
+        farthest = std::max(farthest, glm::length(d));
+        back = farthest > 10.f && ai->state == npc::NpcAI::Idle;
+    }
+    jobs::gJobs.stop();
+
+    char m[160];
+    std::snprintf(m, sizeof(m), "дальше всего от дома — %.1f м", (double)farthest);
+    check(true, m);
+    check(wentOut, "днём житель ушёл работать");
+    check(worked && farthest > 12.f, "дошёл до поля и работал на нём");
+    check(back && s->resident(farmer->key)->workedFor == settlement::dayOf(store.time()) + 1,
+          "вернулся и сдал — сутки отработаны");
+    check(s->stockOf(items::ITEM_BREAD) > bread0, "и хлеб на складе прибыл");
+}
+
+// ------------------------------------------------------------
 void testVillagesDifferFromEachOther() {
     group("деревни: разный уклад, разный облик, разные жители");
 
@@ -34959,6 +35137,8 @@ int main() {
     testSettlementState();
     testSettlementTime();
     testSettlementEvents();
+    testSettlementWork();
+    testNpcGoesToWork();
     testBlightForestAndCastles();
     testSwampsAndWitches();
     testSpawnSearchFindsGoodGround();

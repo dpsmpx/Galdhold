@@ -141,6 +141,7 @@ struct NpcAI {
         Flee,
         Combat,
         Travel,     ///< посыльный идёт по дороге
+        Work,       ///< работник: на место, дело, домой, сдать на склад
         Dead,
     };
 
@@ -191,6 +192,16 @@ struct NpcAI {
     /// местами с домом и идёт обратно. Одного поля хватает, потому
     /// что вторая точка — это homePos, который и так есть у каждого.
     glm::vec3 travelTarget{0};
+
+    /// Работа (шаг 3.8): куда идёт, в каком он шаге и сколько ещё
+    /// работать. Приказ даёт поселение (settlement::Settlements::
+    /// workOrder), сделанное принимает оно же (deliver).
+    enum WorkPhase : u8 { ToSite = 0, AtWork, Homeward };
+    WorkPhase workPhase = ToSite;
+    glm::vec3 workSpot{0};
+    f32   workTimer = 0.f;
+    /// Когда в последний раз спрашивали приказ.
+    f32   workCheck = 0.f;
 
     /// Только для QuestGiver — текущий предложенный квест
     u32   offeredQuest = 0;
