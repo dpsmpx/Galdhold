@@ -10,8 +10,8 @@
 
 namespace save {
 
-/// Метаданные слота — маленький бинарный файл рядом с сейвом.
-/// Позволяет показать список слотов без чтения полного файла.
+/// Метаданные слота — то, что показывает список слотов. Лежат в
+/// манифесте каталога (world_catalog.h), и список читается без частей.
 struct SlotMeta {
     bool exists       = false;
     u32  version      = 0;
@@ -21,34 +21,33 @@ struct SlotMeta {
     u64  timestampMs  = 0;
     u32  playtimeSec  = 0;
     u32  playerLevel  = 1;
-    u32  slotChecksum = 0;
+    u32  slotChecksum = 0;   ///< контрольная сумма манифеста
 
     char playerName[32] = {};
     char worldName[32]  = {};
 };
 
-/// SaveSlot — пути к файлам слота.
-/// Директория: `internalDataPath/saves/`
-/// Сейв:  `p<профиль>_s<слот>.vxs`
-/// Мета:  `p<профиль>_s<слот>.meta`
+/// SaveSlot — каталог мира слота (DECISIONS Р10, world_catalog.h):
+/// `internalDataPath/saves/p<профиль>_s<слот>/` — манифест и части.
 class SaveSlot {
 public:
     SaveSlot() = default;
     SaveSlot(std::string dir, u32 profile, u32 slot)
         : dir_(std::move(dir)), profile_(profile), slot_(slot) {}
 
-    const std::string& directory() const { return dir_; }
     u32 profile() const { return profile_; }
     u32 slot()    const { return slot_; }
 
-    std::string dataPath() const;
-    std::string metaPath() const;
+    /// Каталог слота.
+    std::string path() const;
+    /// В слоте есть мир: манифест читается, и все его части на месте.
+    bool exists() const;
+    /// В слоте хоть что-то лежит — пусть и повреждённый мир. Такой
+    /// слот новому миру не отдаётся.
+    bool occupied() const;
 
-    bool dataExists() const;
-    bool metaExists() const;
-
-    bool readMeta (SlotMeta& out)   const;
-    bool writeMeta(const SlotMeta& m) const;
+    bool readMeta(SlotMeta& out) const;
+    /// Удалить мир слота целиком.
     void removeFiles() const;
 
 private:
@@ -100,7 +99,8 @@ bool continueWorld(const SaveSlotManager& slots,
 /// Туда сохраняется мир, у которого своего слота ещё нет: новый, с
 /// кнопки «создать», или первый мир первого запуска. Раньше любой мир
 /// писался в слот автосохранения, и новый, в котором поиграли, затирал
-/// там прежний. Свободный — без сейва и без метаданных.
+/// там прежний. Свободный — пустой: даже повреждённый мир в слоте
+/// новому не уступает.
 ///
 /// @return false, если свободных нет.
 bool firstFreeSlot(const SaveSlotManager& slots, u32& outProfile, u32& outSlot);

@@ -67,7 +67,7 @@ ENGINE = [
     "audio/audio_engine.*", "audio/sound.*", "audio/voice.h",
     "config/graphics.*", "config/engine_settings.h",
     "save/zlib_util.*", "save/save_format.h", "save/save_slot.*", "save/save_file.*",
-    "save/world_delta.*", "save/save_export.*",
+    "save/world_delta.*", "save/save_export.*", "save/world_catalog.*",
     "ui/ui_context.*", "ui/ui_renderer.*", "ui/scroll.*", "ui/ui_atlas.*",
     "ui/text_entry.*", "ui/font_data.h", "ui/ui_types.h",
     "ui/preview_atlas.*",

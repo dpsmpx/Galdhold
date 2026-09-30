@@ -73,6 +73,7 @@
 #include "render/projectile_renderer.h"
 #include "world/world_spec.h"
 #include "save/save_export.h"
+#include "save/world_catalog.h"
 #include "core/shared_dir.h"
 #include "ui/text_entry.h"
 #include "ui/font_data.h"
@@ -17414,8 +17415,7 @@ void testNewWorldEveryLaunch() {
         save::SaveManager mgr;
         mgr.init("build/hostcheck");
         const save::SaveSlot slot = mgr.slots().slot(1, 2);
-        std::remove(slot.dataPath().c_str());
-        std::remove(slot.metaPath().c_str());
+        slot.removeFiles();
 
         world::ChunkManager mine(MINE, 2);
         world::DayCycle day;
@@ -17465,9 +17465,116 @@ void testNewWorldEveryLaunch() {
                   "а в мир, построенный по зерну из метаданных, — открывается");
             check(outSeed == MINE, "и зерно из файла то же");
         }
-        std::remove(slot.dataPath().c_str());
-        std::remove(slot.metaPath().c_str());
+        slot.removeFiles();
     }
+}
+
+// ------------------------------------------------------------
+// Каталог мира игры (этап 3, шаг 3.6; DECISIONS Р10)
+// ------------------------------------------------------------
+//
+// Мир — части: «world», участник, регионы с правками вокселей и
+// поселениями. Автосохранение без изменений не пишет ничего, правка в
+// одном месте переписывает один регион.
+void testWorldCatalogRegions() {
+    group("сохранения: каталог мира — мир, участник, регионы");
+    items::items();
+    world::blocks();
+    npc::npcRegistry();
+
+    save::SaveManager mgr;
+    mgr.init("build/hostcheck");
+    const save::SaveSlot slot = mgr.slots().slot(1, 0);
+    slot.removeFiles();
+
+    constexpr u64 SEED = 0x71A6E;
+    world::ChunkManager wd(SEED, 2);
+    world::DayCycle day;
+    save::WorldDeltaStore deltas;
+    ecs::Registry reg;
+    const ecs::Entity player = reg.create();
+    reg.add(player, ecs::Transform{});
+    reg.add(player, items::Wallet{});
+    npc::NpcSpawner spawner;
+    hazards::TreasureKeeper treasures;
+
+    // Правки в двух регионах: у начала и за тысячу блоков, в минусе.
+    deltas.recordBlock(5, 40, 7, 1);
+    deltas.recordBlock(-1100, 41, 2000, 2);
+    // Поселение, в которое вмешались.
+    settlement::Settlements& st = spawner.settlements();
+    settlement::Settlement* village = nullptr;
+    for (i32 sz = -8; sz <= 8 && !village; ++sz)
+        for (i32 sx = -8; sx <= 8 && !village; ++sx)
+            village = st.at(wd.generator(), sx, sz, SEED);
+    check(village != nullptr, "деревня нашлась");
+    if (!village) return;
+    const u64 victim = village->residents.back().key;
+    st.markDead(village->id, victim);
+
+    auto save = [&] {
+        return mgr.save(slot, wd, reg, player, deltas, SEED, 3, day, spawner, treasures,
+                        "Регионы") == save::SaveStatus::Ok;
+    };
+    auto partFiles = [&] {
+        std::set<std::string> out;
+        for (const auto& f : save::catalogFiles(slot.path()))
+            if (f != save::CATALOG_MANIFEST) out.insert(f);
+        return out;
+    };
+    auto has = [](const std::set<std::string>& files, const char* prefix) {
+        for (const auto& f : files) if (f.rfind(prefix, 0) == 0) return true;
+        return false;
+    };
+
+    check(save(), "мир сохранён каталогом");
+    const std::set<std::string> first = partFiles();
+    const i32 vr = settlement::settlementX(village->id) >> 2;
+    const i32 vz = settlement::settlementZ(village->id) >> 2;
+    char villageRegion[48];
+    std::snprintf(villageRegion, sizeof(villageRegion), "region_%d_%d.", vr, vz);
+    check(has(first, "world.") && has(first, "participant_0.") && has(first, "region_0_0.") &&
+              has(first, "region_-2_1.") && has(first, villageRegion),
+          "части: мир, хозяин, регионы с правками и регион тронутой деревни");
+
+    check(save() && partFiles() == first,
+          "сохранение без изменений не переписывает ни одной части");
+
+    deltas.recordBlock(-1101, 41, 2000, 3);
+    check(save(), "сохранено после правки");
+    const std::set<std::string> second = partFiles();
+    usize changed = 0;
+    std::string which;
+    for (const auto& f : second) if (!first.count(f)) { ++changed; which = f; }
+    check(changed == 1 && which.rfind("region_-2_1.", 0) == 0,
+          "правка в одном месте — переписан один регион");
+
+    // Загрузка собирает мир из всех частей.
+    ecs::Registry reg2;
+    const ecs::Entity p2 = reg2.create();
+    reg2.add(p2, ecs::Transform{});
+    reg2.add(p2, items::Wallet{});
+    world::ChunkManager wd2(SEED, 2);
+    save::WorldDeltaStore d2;
+    npc::NpcSpawner sp2;
+    hazards::TreasureKeeper tr2;
+    world::DayCycle day2;
+    u64 outSeed = 0; u32 outPlay = 0;
+    check(mgr.load(slot, wd2, reg2, p2, d2, &outSeed, &outPlay, &day2, sp2, tr2) ==
+              save::SaveStatus::Ok, "каталог загружен");
+    check(d2.chunkCount() == deltas.chunkCount() && d2.totalMods() == deltas.totalMods(),
+          "правки всех регионов на месте");
+    check(sp2.isDead(village->id, victim), "и убитый житель — в своём регионе");
+
+    // Регион исчез из каталога — мир не собирается.
+    const std::vector<std::string> files = save::catalogFiles(slot.path());
+    for (const auto& f : files)
+        if (f.rfind("region_0_0.", 0) == 0) std::remove((slot.path() + "/" + f).c_str());
+    check(!slot.exists() &&
+              mgr.load(slot, wd2, reg2, p2, d2, &outSeed, &outPlay, &day2, sp2, tr2) !=
+                  save::SaveStatus::Ok,
+          "без региона мир не открывается, а не открывается наполовину");
+    slot.removeFiles();
 }
 
 // ------------------------------------------------------------
@@ -17806,10 +17913,9 @@ void testWorldsMenuCreateAndTransfer() {
         mgr.init("build/hostcheck");
         const save::SaveSlot from = mgr.slots().slot(0, 1);
         const save::SaveSlot to   = mgr.slots().slot(1, 1);
-        std::remove(from.dataPath().c_str());
-        std::remove(from.metaPath().c_str());
-        std::remove(to.dataPath().c_str());
-        std::remove(to.metaPath().c_str());
+        from.removeFiles();
+        to.removeFiles();
+        mgr.slots().slot(2, 1).removeFiles();
 
         constexpr u64 SEED = 0x2B0AD5ull;
         world::ChunkManager wd(SEED, 2);
@@ -17862,11 +17968,11 @@ void testWorldsMenuCreateAndTransfer() {
         check(files.size() == 1, "и виден в списке выгруженных");
 
         // Забираем в ДРУГОЙ слот — тот, где ничего не было.
-        check(!to.dataExists(), "целевой слот пуст");
+        check(!to.occupied(), "целевой слот пуст");
         check(save::importSlot(outPath, to) == save::TransferStatus::Ok,
               "файл загружен обратно");
-        check(to.dataExists() && to.metaExists(),
-              "и в слоте появились оба файла");
+        check(to.exists() && save::catalogFiles(to.path()) == save::catalogFiles(from.path()),
+              "и в слоте — тот же каталог: манифест и все части");
 
         save::SlotMeta back;
         check(mgr.peekMeta(to, back) == save::SaveStatus::Ok, "метаданные читаются");
@@ -17903,7 +18009,7 @@ void testWorldsMenuCreateAndTransfer() {
         check(save::importSlot(junk, mgr.slots().slot(2, 1))
               == save::TransferStatus::BadFile,
               "мусор вместо мира отвергается");
-        check(!mgr.slots().slot(2, 1).dataExists(),
+        check(!mgr.slots().slot(2, 1).occupied(),
               "и слот от этого не испортился");
 
         // И чужой файл, устроенный ПРАВИЛЬНО, но не наш: длины сходятся,
@@ -17916,9 +18022,9 @@ void testWorldsMenuCreateAndTransfer() {
             if (af) {
                 const u8 head[16] = {
                     'N','O','P','E',            // не наша метка
-                    1, 0, 0, 0,                 // версия та же
-                    2, 0, 0, 0,                 // метаданных 2 байта
-                    2, 0, 0, 0,                 // тела 2 байта
+                    2, 0, 0, 0,                 // версия та же
+                    1, 0, 0, 0,                 // один файл
+                    2, 0, 0, 0,                 // имя в 2 байта
                 };
                 std::fwrite(head, 1, sizeof(head), af);
                 std::fwrite("abcd", 1, 4, af);
@@ -17928,16 +18034,14 @@ void testWorldsMenuCreateAndTransfer() {
         check(save::importSlot(alien, mgr.slots().slot(2, 1))
               == save::TransferStatus::BadFile,
               "и правильно устроенный чужой файл — тоже");
-        check(!mgr.slots().slot(2, 1).dataExists(),
+        check(!mgr.slots().slot(2, 1).occupied(),
               "слот по-прежнему пуст");
         std::remove(alien.c_str());
 
         std::remove(junk.c_str());
         std::remove(outPath.c_str());
-        std::remove(from.dataPath().c_str());
-        std::remove(from.metaPath().c_str());
-        std::remove(to.dataPath().c_str());
-        std::remove(to.metaPath().c_str());
+        from.removeFiles();
+        to.removeFiles();
     }
 
     // ---- 7. Общий каталог: туда, где файл увидят другие программы ----
@@ -20371,11 +20475,8 @@ void testWorldKeepsItsSlot() {
     save::SaveManager mgr;
     mgr.init("build/hostcheck/slots_home");
     for (u32 p = 0; p < save::SaveSlotManager::NUM_PROFILES; ++p)
-        for (u32 q = 0; q < save::SaveSlotManager::NUM_SLOTS; ++q) {
-            const save::SaveSlot sl = mgr.slots().slot(p, q);
-            std::remove(sl.dataPath().c_str());
-            std::remove(sl.metaPath().c_str());
-        }
+        for (u32 q = 0; q < save::SaveSlotManager::NUM_SLOTS; ++q)
+            mgr.slots().slot(p, q).removeFiles();
 
     u32 p = 9, q = 9;
     check(save::firstFreeSlot(mgr.slots(), p, q) && p == 0 && q == 0,
@@ -20399,13 +20500,16 @@ void testWorldKeepsItsSlot() {
     check(save::firstFreeSlot(mgr.slots(), p, q) && p == 0 && q == 2,
           "следующий свободный — за занятыми");
 
-    // Метаданные без сейва — слот всё равно не свободен: там лежит
+    // Каталог без части — слот всё равно не свободен: там лежит
     // чей-то мир, пусть и повреждённый.
     const save::SaveSlot half = mgr.slots().slot(0, 2);
     check(fill(0, 2), "третий занят");
-    std::remove(half.dataPath().c_str());
+    const std::vector<std::string> halfFiles = save::catalogFiles(half.path());
+    check(halfFiles.size() > 1, "в каталоге манифест и части");
+    if (halfFiles.size() > 1) std::remove((half.path() + "/" + halfFiles[1]).c_str());
+    check(!half.exists() && half.occupied(), "без части мир не целый, но слот занят");
     check(save::firstFreeSlot(mgr.slots(), p, q) && p == 1 && q == 0,
-          "слот с одними метаданными не отдаётся новому миру");
+          "слот с повреждённым миром не отдаётся новому миру");
 
     bool allFilled = true;
     for (u32 pp = 0; pp < save::SaveSlotManager::NUM_PROFILES; ++pp)
@@ -20415,11 +20519,8 @@ void testWorldKeepsItsSlot() {
           "все заняты — свободного нет, и создание мира спросит");
 
     for (u32 pp = 0; pp < save::SaveSlotManager::NUM_PROFILES; ++pp)
-        for (u32 qq = 0; qq < save::SaveSlotManager::NUM_SLOTS; ++qq) {
-            const save::SaveSlot sl = mgr.slots().slot(pp, qq);
-            std::remove(sl.dataPath().c_str());
-            std::remove(sl.metaPath().c_str());
-        }
+        for (u32 qq = 0; qq < save::SaveSlotManager::NUM_SLOTS; ++qq)
+            mgr.slots().slot(pp, qq).removeFiles();
 
     // Выход, закрытие окна, потеря фокуса и автосейв идут через
     // saveWorld — в слот мира, а не в слот автосохранения.
@@ -20450,8 +20551,7 @@ void testContinueLastWorldAndFilePicker() {
         save::SaveManager mgr;
         mgr.init("build/hostcheck");
         const save::SaveSlot slot = mgr.slots().slot(2, 0);
-        std::remove(slot.dataPath().c_str());
-        std::remove(slot.metaPath().c_str());
+        slot.removeFiles();
 
         u64 seed = 123;
         check(!save::continueWorld(mgr.slots(), -1, -1, seed),
@@ -20484,12 +20584,13 @@ void testContinueLastWorldAndFilePicker() {
               "теперь продолжать есть что");
         check(seed == MINE, "и зерно взято из его метаданных");
 
-        // Метаданные без сейва — это не мир: открывать нечего.
-        std::remove(slot.dataPath().c_str());
-        check(!save::continueWorld(mgr.slots(), 2, 0, seed),
-              "метаданные без сейва миром не считаются");
+        // Манифест без части — это не мир: открывать нечего.
+        const std::vector<std::string> files = save::catalogFiles(slot.path());
+        if (files.size() > 1) std::remove((slot.path() + "/" + files.back()).c_str());
+        check(files.size() > 1 && !save::continueWorld(mgr.slots(), 2, 0, seed),
+              "манифест без части миром не считается");
 
-        std::remove(slot.metaPath().c_str());
+        slot.removeFiles();
     }
 
     // ---- 2. Слот прошлого мира переживает перезапуск ----
@@ -23179,11 +23280,11 @@ void testDeadNpcStaysDead() {
     // Сохраняется не список убитых, а отклонения поселений
     // (settlement::Settlements): кто умер — одно из них.
     save::ByteWriter saved;
-    save::serializeSettlements(saved, spawner);
+    spawner.settlements().write(saved);
     {
         save::ByteReader r(saved.data());
         npc::NpcSpawner restored;
-        check(save::deserializeSettlements(r, restored),
+        check(restored.settlements().read(r),
               "отклонения поселений записаны и прочитаны");
         check(restored.isDead(homeId, victim),
               "и убитый остался убитым после загрузки");
@@ -23204,7 +23305,7 @@ void testDeadNpcStaysDead() {
         check(live.count(victim) == 1, "до загрузки житель на месте");
 
         save::ByteReader r(saved.data());
-        check(save::deserializeSettlements(r, sp2), "загрузка поверх стоящей деревни");
+        check(sp2.settlements().read(r), "загрузка поверх стоящей деревни");
         sp2.update(mgr, reg2, sim::one({ ecs::Entity{}, home }), SEED);
         const std::set<u64> after = liveKeys(reg2);
         check(after.count(victim) == 0, "после загрузки его убрали");
@@ -25484,7 +25585,7 @@ void testSaveFileRoundTrip() {
     save::SaveManager mgr;
     mgr.init("build/hostcheck");
     const save::SaveSlot slot = mgr.slots().slot(0, 0);
-    std::remove(slot.dataPath().c_str());
+    slot.removeFiles();
 
     constexpr u64 SEED = 0xC0FFEEULL;
     world::ChunkManager world(SEED, 2);
@@ -25506,19 +25607,21 @@ void testSaveFileRoundTrip() {
                                          SEED, 777, day, spawner, treasures);
     if (ws != save::SaveStatus::Ok)
         std::printf("    (статус записи: %d, путь: %s)\n",
-                    (int)ws, slot.dataPath().c_str());
+                    (int)ws, slot.path().c_str());
     check(ws == save::SaveStatus::Ok, "сейв записан");
 
-    // Файл на диске обязан начинаться с заголовка полного размера.
-    std::FILE* f = std::fopen(slot.dataPath().c_str(), "rb");
-    check(f != nullptr, "файл сейва появился");
-    if (f) {
-        std::fseek(f, 0, SEEK_END);
-        const long sz = std::ftell(f);
-        std::fclose(f);
-        check(sz > (long)save::SAVE_HEADER_SIZE,
-              "в файле есть заголовок и тело");
+    // Каталог: манифест и части, и каждая часть — файл сохранения
+    // движка: заголовок полного размера и тело.
+    const std::vector<std::string> files = save::catalogFiles(slot.path());
+    check(files.size() >= 3, "каталог появился: манифест, мир и участник");
+    bool whole = files.size() >= 3;
+    for (usize i = 1; i < files.size(); ++i) {
+        std::FILE* f = std::fopen((slot.path() + "/" + files[i]).c_str(), "rb");
+        long sz = 0;
+        if (f) { std::fseek(f, 0, SEEK_END); sz = std::ftell(f); std::fclose(f); }
+        whole = whole && sz > (long)save::SAVE_HEADER_SIZE;
     }
+    check(whole, "в каждой части есть заголовок и тело");
 
     // И прочитан обратно тем же менеджером.
     ecs::Registry reg2;
@@ -25544,7 +25647,7 @@ void testSaveFileRoundTrip() {
         check(std::fabs(t2->position.x - 12.5f) < 0.001f,
               "положение игрока дошло целым");
 
-    std::remove(slot.dataPath().c_str());
+    slot.removeFiles();
 }
 
 // ------------------------------------------------------------
@@ -34866,6 +34969,7 @@ int main() {
     testAudioMixer();
     testSaveRoundTrip();
     testSaveFileRoundTrip();
+    testWorldCatalogRegions();
     testWorldDeltaRoundTrip();
     testWorldDeltaOnlyChanges();
     testPlayerSaveRoundTrip();

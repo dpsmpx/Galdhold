@@ -11,13 +11,14 @@
 namespace save {
 
 /// Разумный потолок на чтении. Не ограничение игры, а защита от
-/// битого файла: ключей ровно столько, скольких жителей убили.
-static constexpr u32 MAX_DEAD_KEYS = 200000;
+/// битого файла: ключей ровно столько, сколько тайников вскрыто и
+/// боссов побеждено.
+static constexpr u32 MAX_KEYS = 200000;
 
 namespace {
 
 /// Список ключей: число и сами ключи. Один формат на всё, что в мире
-/// уже случилось: убитые жители, вскрытые тайники, побеждённые боссы.
+/// уже случилось: вскрытые тайники, побеждённые боссы.
 void writeKeys(ByteWriter& w, const std::vector<u64>& keys) {
     w.varU32((u32)keys.size());
     for (u64 k : keys) w.writeU64(k);
@@ -26,7 +27,7 @@ void writeKeys(ByteWriter& w, const std::vector<u64>& keys) {
 bool readKeys(ByteReader& r, std::vector<u64>& keys) {
     u32 count = 0;
     if (!r.varU32v(count)) return false;
-    if (count > MAX_DEAD_KEYS) return false;
+    if (count > MAX_KEYS) return false;
     keys.clear();
     keys.reserve(count);
     for (u32 i = 0; i < count; ++i) {
@@ -38,14 +39,6 @@ bool readKeys(ByteReader& r, std::vector<u64>& keys) {
 }
 
 } // namespace
-
-void serializeSettlements(ByteWriter& w, const npc::NpcSpawner& spawner) {
-    spawner.settlements().write(w);
-}
-
-bool deserializeSettlements(ByteReader& r, npc::NpcSpawner& spawner) {
-    return spawner.settlements().read(r);
-}
 
 void serializeTreasures(ByteWriter& w, const hazards::TreasureKeeper& keeper) {
     writeKeys(w, keeper.openedKeys());

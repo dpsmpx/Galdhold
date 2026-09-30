@@ -74,8 +74,21 @@ public:
     WorldDeltaStore& operator=(const WorldDeltaStore&) = delete;
 
     /// ---- Сериализация ----
+    ///
+    /// Запись одна и та же при одних и тех же правках: чанки — по
+    /// координатам, правки — по клеткам. По ней каталог мира решает,
+    /// переписывать ли регион (world_catalog.h), и порядок обхода
+    /// хеш-таблицы там был бы «изменением» на каждом сохранении.
     void write(ByteWriter& w) const;
+    /// Только эти чанки (из chunks()) — регион каталога.
+    void write(ByteWriter& w, const std::vector<world::ChunkCoord>& coords) const;
+    /// Заменить всё прочитанным.
     bool read(ByteReader& r);
+    /// Добавить прочитанное к тому, что есть, — регион за регионом.
+    bool readMore(ByteReader& r);
+
+    /// Чанки с правками, по координатам.
+    std::vector<world::ChunkCoord> chunks() const;
 
     /// Метрики
     usize totalMods()   const;

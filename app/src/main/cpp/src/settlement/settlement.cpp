@@ -664,12 +664,29 @@ constexpr u32 MAX_SITES       = 64;
 constexpr u32 MAX_JOURNAL     = (u32)JOURNAL_MAX;
 } // namespace
 
+std::vector<SettlementId> Settlements::saved() const {
+    std::vector<SettlementId> ids;
+    for (const auto& [id, d] : pending_) ids.push_back(id);
+    for (const auto& [id, s] : built_) if (s.touched) ids.push_back(id);
+    std::sort(ids.begin(), ids.end());
+    return ids;
+}
+
 void Settlements::write(save::ByteWriter& w) const {
+    write(w, saved());
+}
+
+void Settlements::write(save::ByteWriter& w, const std::vector<SettlementId>& ids) const {
     // Построенные, в которые вмешались, и прочитанные, до которых ещё
     // не дошли, — одним списком по номеру.
-    std::map<SettlementId, Deviation> out = pending_;
-    for (const auto& [id, s] : built_)
-        if (s.touched) out[id] = deviationOf(s);
+    std::map<SettlementId, Deviation> out;
+    for (SettlementId id : ids) {
+        if (auto b = built_.find(id); b != built_.end()) {
+            if (b->second.touched) out[id] = deviationOf(b->second);
+        } else if (auto p = pending_.find(id); p != pending_.end()) {
+            out[id] = p->second;
+        }
+    }
 
     w.varU32((u32)out.size());
     for (const auto& [id, d] : out) {
@@ -700,6 +717,10 @@ void Settlements::write(save::ByteWriter& w) const {
 bool Settlements::read(save::ByteReader& r) {
     built_.clear();
     pending_.clear();
+    return readMore(r);
+}
+
+bool Settlements::readMore(save::ByteReader& r) {
     u32 n = 0;
     if (!r.varU32v(n) || n > MAX_SETTLEMENTS) return false;
     for (u32 i = 0; i < n; ++i) {

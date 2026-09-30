@@ -105,10 +105,11 @@ set(VOXEL_ENGINE_SOURCES
     src/audio/audio_engine.cpp
     src/audio/sound.cpp
 
-    # Сохранения: файл, слоты, изменения мира, экспорт, сжатие
+    # Сохранения: файл, каталог мира, слоты, изменения мира, экспорт, сжатие
     src/save/save_export.cpp
     src/save/save_file.cpp
     src/save/save_slot.cpp
+    src/save/world_catalog.cpp
     src/save/world_delta.cpp
     src/save/zlib_util.cpp
 )
