@@ -1,361 +1,132 @@
 /**
  * @file weapon.cpp
- * @brief Бой: урон, оружие, зачарования, система «Резонанс», статусы.
+ * @brief Оружие: реестр, числа боя — из content/weapons.toml.
  */
 #include "weapon.h"
-#include <string_view>
 #include "../core/log.h"
+#include "../data/toml.h"
+#include <string>
+#include <string_view>
+#include <utility>
 
 namespace combat {
 
 namespace {
-constexpr DamageType PHYS   = DamageType::Physical;
-constexpr DamageType FIRE   = DamageType::Fire;
-constexpr DamageType FROST  = DamageType::Frost;
-constexpr DamageType ARCANE = DamageType::Arcane;
+
+/// Ключи разделов content/weapons.toml по WeaponId.
+constexpr const char* KEYS[WEAPON_COUNT] = {
+    "fists",
+    "iron_sword",
+    "iron_axe",
+    "iron_spear",
+    "iron_dagger",
+    "hunting_bow",
+    "heavy_crossbow",
+    "throwing_knife",
+    "fire_staff",
+    "frost_wand",
+    "arcane_bracelet",
+    "ice_needles",
+    "flame",
+};
+static_assert(sizeof(KEYS) / sizeof(KEYS[0]) == WEAPON_COUNT, "у каждого оружия — свой ключ");
+
+WeaponDef readWeapon(data::Table& t, std::string& name, data::Errors& err) {
+    WeaponDef d{};
+    name = t.string("name", err);
+    d.style = (AttackStyle)t.choice(
+        "style", { "melee", "ranged", "magic", "aoe", "buff", "stream" }, 0, err);
+    if (!t.has("style")) t.fail(err, "style", "обязательное поле не задано");
+    d.damageType = (DamageType)t.choice(
+        "damage_type", { "physical", "fire", "frost", "shock", "poison", "arcane" }, 0, err);
+    d.baseDamage        = t.number("damage", err);
+    d.reach             = t.number("reach", err);
+    d.coneAngle         = t.number("cone", 0.f, err);
+    d.projectileSpeed   = t.number("projectile_speed", 0.f, err);
+    d.projectileGravity = t.number("projectile_gravity", 0.f, err);
+    d.manaCost          = t.number("mana", 0.f, err);
+    d.staminaCost       = t.number("stamina", 0.f, err);
+    d.critChance        = t.number("crit_chance", 0.f, err);
+    d.critMult          = t.number("crit_mult", 1.f, err);
+    d.knockback         = t.number("knockback", 0.f, err);
+    d.windupTime        = t.number("windup", 0.f, err);
+    d.recoveryTime      = t.number("recovery", 0.f, err);
+    d.shape = (anim::AttackShape)t.choice(
+        "shape", { "none", "slash", "chop", "thrust", "stab", "draw", "cast", "bite" }, 0, err);
+    if (!t.has("shape")) t.fail(err, "shape", "обязательное поле не задано");
+    d.guardFraction     = t.number("guard", 0.f, err);
+    d.thrown            = t.boolean("thrown", false, err);
+
+    if (d.baseDamage < 0.f) t.fail(err, "damage", "урон не бывает отрицательным");
+    if (d.reach <= 0.f)     t.fail(err, "reach", "должно быть больше нуля");
+    if (d.guardFraction < 0.f || d.guardFraction > 1.f)
+        t.fail(err, "guard", "доля — от 0 до 1");
+    if (d.critChance < 0.f || d.critChance > 1.f)
+        t.fail(err, "crit_chance", "доля — от 0 до 1");
+    t.finish(err);
+    return d;
 }
+
+} // namespace
 
 WeaponRegistry::WeaponRegistry() {
-    // -------------------- Кулак --------------------
-    //
-    // Пустая рука бьёт по-настоящему. Игра начинается без оружия, и
-    // «нет оружия» не может значить «нечем защититься от первого же
-    // волка»: кулаком дерутся и безоружные жители.
-    //
-    // Слабо и коротко: втрое слабее меча и вдвое ближе копья. Кулаком
-    // отбиваются, пока не сделали лучшего, а не живут им.
-    {
-        WeaponDef d{};
-        d.name              = "Fists";
-        d.style             = AttackStyle::Melee;
-        d.damageType        = PHYS;
-        d.baseDamage        = 3.f;
-        d.reach             = 1.7f;
-        d.coneAngle         = 1.0f;
-        d.projectileSpeed   = 0.f;
-        d.projectileGravity = 0.f;
-        d.manaCost          = 0.f;
-        d.staminaCost       = 2.f;
-        d.critChance        = 0.05f;
-        d.critMult          = 1.5f;
-        d.knockback         = 1.0f;
-        d.windupTime        = 0.12f;
-        d.recoveryTime      = 0.30f;
-        d.shape             = anim::AttackShape::Stab;
-        // Голыми руками тоже закрываются — предплечьем. Немного, но
-        // не ноль: иначе безоружный не мог бы ни блокировать, ни
-        // отбивать.
-        d.guardFraction     = 0.15f;
-        defs_[WEAPON_NONE] = d;
+    // До загрузки файла у всего оружия — имя-заглушка: имя не бывает
+    // пустым указателем, даже если файл не прочитан.
+    for (u16 i = 0; i < WEAPON_MAX_DEFS; ++i) {
+        names_[i] = i == WEAPON_NONE ? "Fists" : "nothing";
+        defs_[i] = WeaponDef{};
+        defs_[i].name = names_[i].c_str();
+        defs_[i].critMult = 1.f;
+        defs_[i].reach = 1.f;
     }
-
-    // -------------------- Iron Sword --------------------
-    {
-        WeaponDef d{};
-        d.name              = "Iron Sword";
-        d.style             = AttackStyle::Melee;
-        d.damageType        = PHYS;
-        d.baseDamage        = 8.f;
-        d.reach             = 2.4f;
-        d.coneAngle         = 1.2f;
-        d.projectileSpeed   = 0.f;
-        d.projectileGravity = 0.f;
-        d.manaCost          = 0.f;
-        d.staminaCost       = 4.f;
-        d.critChance        = 0.10f;
-        d.critMult          = 1.5f;
-        d.knockback         = 1.5f;
-        d.windupTime        = 0.14f;
-        d.recoveryTime      = 0.32f;
-        d.shape             = anim::AttackShape::Slash;
-        // Меч держит удар лучше всех клинков: за него и берут.
-        d.guardFraction     = 0.70f;
-        defs_[WEAPON_IRON_SWORD] = d;
-    }
-
-    // -------------------- Iron Axe --------------------
-    {
-        WeaponDef d{};
-        d.name              = "Iron Axe";
-        d.style             = AttackStyle::Melee;
-        d.damageType        = PHYS;
-        d.baseDamage        = 14.f;
-        d.reach             = 2.2f;
-        d.coneAngle         = 1.4f;
-        d.projectileSpeed   = 0.f;
-        d.projectileGravity = 0.f;
-        d.manaCost          = 0.f;
-        d.staminaCost       = 8.f;
-        d.critChance        = 0.08f;
-        d.critMult          = 1.7f;
-        d.knockback         = 2.8f;
-        d.windupTime        = 0.24f;
-        d.recoveryTime      = 0.55f;
-        d.shape             = anim::AttackShape::Chop;
-        // Топор тяжёл, но его не подставишь плашмя.
-        d.guardFraction     = 0.55f;
-        defs_[WEAPON_IRON_AXE] = d;
-    }
-
-    // -------------------- Iron Spear --------------------
-    {
-        WeaponDef d{};
-        d.name              = "Iron Spear";
-        d.style             = AttackStyle::Melee;
-        d.damageType        = PHYS;
-        d.baseDamage        = 11.f;
-        d.reach             = 3.2f;
-        d.coneAngle         = 0.5f;
-        d.projectileSpeed   = 0.f;
-        d.projectileGravity = 0.f;
-        d.manaCost          = 0.f;
-        d.staminaCost       = 5.f;
-        d.critChance        = 0.09f;
-        d.critMult          = 1.6f;
-        d.knockback         = 2.0f;
-        d.windupTime        = 0.18f;
-        d.recoveryTime      = 0.42f;
-        d.shape             = anim::AttackShape::Thrust;
-        // Древком отбиваются, но держит оно немного.
-        d.guardFraction     = 0.45f;
-        defs_[WEAPON_IRON_SPEAR] = d;
-    }
-
-    // -------------------- Iron Dagger --------------------
-    {
-        WeaponDef d{};
-        d.name              = "Iron Dagger";
-        d.style             = AttackStyle::Melee;
-        d.damageType        = PHYS;
-        d.baseDamage        = 5.f;
-        d.reach             = 1.7f;
-        d.coneAngle         = 1.0f;
-        d.projectileSpeed   = 0.f;
-        d.projectileGravity = 0.f;
-        d.manaCost          = 0.f;
-        d.staminaCost       = 3.f;
-        d.critChance        = 0.25f;
-        d.critMult          = 2.0f;
-        d.knockback         = 0.8f;
-        d.windupTime        = 0.08f;
-        d.recoveryTime      = 0.22f;
-        d.shape             = anim::AttackShape::Stab;
-        // Кинжалом закрыться нечем. Его игра — парирование,
-        // а не блок: окно у всех одно, а вот держать удар он
-        // не умеет.
-        d.guardFraction     = 0.25f;
-        defs_[WEAPON_IRON_DAGGER] = d;
-    }
-
-    // -------------------- Hunting Bow --------------------
-    {
-        WeaponDef d{};
-        d.name              = "Hunting Bow";
-        d.style             = AttackStyle::Ranged;
-        d.damageType        = PHYS;
-        d.baseDamage        = 10.f;
-        d.reach             = 40.f;
-        d.coneAngle         = 0.f;
-        d.projectileSpeed   = 38.f;
-        d.projectileGravity = 9.8f;
-        d.manaCost          = 0.f;
-        d.staminaCost       = 4.f;
-        d.critChance        = 0.15f;
-        d.critMult          = 1.8f;
-        d.knockback         = 1.0f;
-        d.windupTime        = 0.40f;
-        d.recoveryTime      = 0.20f;
-        d.shape             = anim::AttackShape::Draw;
-        d.guardFraction     = 0.20f;
-        defs_[WEAPON_HUNTING_BOW] = d;
-    }
-
-    // -------------------- Heavy Crossbow --------------------
-    {
-        WeaponDef d{};
-        d.name              = "Heavy Crossbow";
-        d.style             = AttackStyle::Ranged;
-        d.damageType        = PHYS;
-        d.baseDamage        = 22.f;
-        d.reach             = 55.f;
-        d.coneAngle         = 0.f;
-        d.projectileSpeed   = 60.f;
-        d.projectileGravity = 4.5f;
-        d.manaCost          = 0.f;
-        d.staminaCost       = 8.f;
-        d.critChance        = 0.20f;
-        d.critMult          = 2.0f;
-        d.knockback         = 2.5f;
-        d.windupTime        = 1.00f;
-        d.recoveryTime      = 0.35f;
-        d.shape             = anim::AttackShape::Draw;
-        // Ложе арбалета — хоть какая-то доска перед лицом.
-        d.guardFraction     = 0.30f;
-        defs_[WEAPON_HEAVY_CROSSBOW] = d;
-    }
-
-    // -------------------- Throwing Knife --------------------
-    {
-        WeaponDef d{};
-        d.name              = "Throwing Knife";
-        d.style             = AttackStyle::Ranged;
-        d.damageType        = PHYS;
-        d.baseDamage        = 6.f;
-        d.reach             = 25.f;
-        d.coneAngle         = 0.f;
-        d.projectileSpeed   = 28.f;
-        d.projectileGravity = 6.0f;
-        d.manaCost          = 0.f;
-        d.staminaCost       = 2.f;
-        d.critChance        = 0.18f;
-        d.critMult          = 1.9f;
-        d.knockback         = 0.6f;
-        d.windupTime        = 0.10f;
-        d.recoveryTime      = 0.15f;
-        d.shape             = anim::AttackShape::Chop;
-        d.guardFraction     = 0.15f;
-        d.thrown = true;
-        defs_[WEAPON_THROWING_KNIFE] = d;
-    }
-
-    // -------------------- Fire Staff --------------------
-    {
-        WeaponDef d{};
-        d.name              = "Fire Staff";
-        d.style             = AttackStyle::Magic;
-        d.damageType        = FIRE;
-        d.baseDamage        = 12.f;
-        d.reach             = 30.f;
-        d.coneAngle         = 0.f;
-        d.projectileSpeed   = 22.f;
-        d.projectileGravity = 0.f;
-        d.manaCost          = 12.f;
-        d.staminaCost       = 0.f;
-        d.critChance        = 0.10f;
-        d.critMult          = 1.8f;
-        d.knockback         = 0.5f;
-        d.windupTime        = 0.35f;
-        d.recoveryTime      = 0.35f;
-        d.shape             = anim::AttackShape::Cast;
-        // Посох длинный: им закрываются, как шестом.
-        d.guardFraction     = 0.35f;
-        defs_[WEAPON_FIRE_STAFF] = d;
-    }
-
-    // -------------------- Frost Wand --------------------
-    {
-        WeaponDef d{};
-        d.name              = "Frost Wand";
-        d.style             = AttackStyle::AoE;
-        d.damageType        = FROST;
-        d.baseDamage        = 7.f;
-        d.reach             = 6.5f;
-        d.coneAngle         = 6.28318f;   // полное круговое AoE
-        d.projectileSpeed   = 0.f;
-        d.projectileGravity = 0.f;
-        d.manaCost          = 18.f;
-        d.staminaCost       = 0.f;
-        d.critChance        = 0.08f;
-        d.critMult          = 1.6f;
-        d.knockback         = 1.0f;
-        d.windupTime        = 0.50f;
-        d.recoveryTime      = 0.60f;
-        d.shape             = anim::AttackShape::Cast;
-        d.guardFraction     = 0.30f;
-        defs_[WEAPON_FROST_WAND] = d;
-    }
-
-    // -------------------- Arcane Bracelet --------------------
-    {
-        WeaponDef d{};
-        d.name              = "Arcane Bracelet";
-        d.style             = AttackStyle::Buff;
-        d.damageType        = ARCANE;
-        d.baseDamage        = 0.f;
-        d.reach             = 4.f;
-        d.coneAngle         = 6.28318f;
-        d.projectileSpeed   = 0.f;
-        d.projectileGravity = 0.f;
-        d.manaCost          = 25.f;
-        d.staminaCost       = 0.f;
-        d.critChance        = 0.0f;
-        d.critMult          = 1.0f;
-        d.knockback         = 0.f;
-        d.windupTime        = 0.60f;
-        d.recoveryTime      = 0.40f;
-        d.shape             = anim::AttackShape::Cast;
-        // Браслет не наносит урона вовсе — и держит лучше
-        // всего в игре. Это и есть его роль: не оружие, а оберег,
-        // и теперь у него она есть.
-        d.guardFraction     = 0.75f;
-        defs_[WEAPON_ARCANE_BRACELET] = d;
-    }
-
-    // -------------------- Ice Needles --------------------
-    //
-    // Иглы не носят с собой и не куют: каждую лепит мана в момент
-    // броска. Поэтому числа здесь — на ОДНУ иглу залпа, а цена — на
-    // весь залп; сколько игл в залпе, решает ранг навыка
-    // (spells.cpp). Бросок частый, игла лёгкая: это оружие темпа,
-    // а не одного тяжёлого удара, как огненный посох.
-    {
-        WeaponDef d{};
-        d.name              = "Ice Needles";
-        d.style             = AttackStyle::Magic;
-        d.damageType        = FROST;
-        d.baseDamage        = 5.f;
-        d.reach             = 40.f;
-        d.coneAngle         = 0.f;
-        d.projectileSpeed   = 38.f;
-        d.projectileGravity = 0.f;
-        d.manaCost          = 7.f;
-        d.staminaCost       = 0.f;
-        d.critChance        = 0.12f;
-        d.critMult          = 1.6f;
-        d.knockback         = 0.2f;
-        d.windupTime        = 0.10f;
-        d.recoveryTime      = 0.30f;
-        d.shape             = anim::AttackShape::Cast;
-        // Голая ладонь: закрываются ею чуть лучше, чем кулаком.
-        d.guardFraction     = 0.20f;
-        defs_[WEAPON_ICE_NEEDLES] = d;
-    }
-
-    // -------------------- Flame --------------------
-    //
-    // Струя огня из ладони. manaCost здесь — ЗА СЕКУНДУ удержания,
-    // baseDamage — урон в секунду по всем, кто в конусе; reach —
-    // длина струи, coneAngle — её раствор. Поджигает и цель, и то,
-    // во что упирается (world/fire.h).
-    {
-        WeaponDef d{};
-        d.name              = "Flame";
-        d.style             = AttackStyle::Stream;
-        d.damageType        = FIRE;
-        d.baseDamage        = 16.f;
-        d.reach             = 5.5f;
-        d.coneAngle         = 0.55f;
-        d.projectileSpeed   = 0.f;
-        d.projectileGravity = 0.f;
-        d.manaCost          = 14.f;
-        d.staminaCost       = 0.f;
-        d.critChance        = 0.f;
-        d.critMult          = 1.f;
-        d.knockback         = 0.f;
-        d.windupTime        = 0.f;
-        d.recoveryTime      = 0.f;
-        d.shape             = anim::AttackShape::Cast;
-        d.guardFraction     = 0.20f;
-        defs_[WEAPON_FLAME] = d;
-    }
-
-    LOGI("WeaponRegistry: зарегистрировано %d оружий", (int)WEAPON_COUNT - 1);
 }
 
-const WeaponRegistry& WeaponRegistry::instance() {
+WeaponRegistry& WeaponRegistry::mutableInstance() {
     static WeaponRegistry r;
     return r;
 }
+
+void WeaponRegistry::define(u16 id, const WeaponDef& def, std::string name) {
+    if (id >= WEAPON_MAX_DEFS) return;
+    WeaponRegistry& r = mutableInstance();
+    r.names_[id] = std::move(name);
+    r.defs_[id] = def;
+    r.defs_[id].name = r.names_[id].c_str();
+}
+
+bool WeaponRegistry::load(const platform::Assets& assets, data::Errors& err) {
+    const usize before = err.count();
+    data::Document doc;
+    if (!doc.load(assets, "content/weapons.toml", err)) return false;
+    data::Table root = doc.root();
+
+    bool described[WEAPON_COUNT] = {};
+    for (const std::string& k : root.keys()) {
+        i32 id = -1;
+        for (u16 i = 0; i < WEAPON_COUNT; ++i)
+            if (k == KEYS[i]) { id = i; break; }
+        data::Table t = root.table(k, err);
+        if (id < 0) {
+            root.fail(err, k, "такого оружия нет в combat::WeaponId");
+            continue;
+        }
+        if (!t.valid()) continue;
+        std::string name;
+        const WeaponDef d = readWeapon(t, name, err);
+        define((u16)id, d, std::move(name));
+        described[id] = true;
+    }
+    for (u16 i = 0; i < WEAPON_COUNT; ++i)
+        if (!described[i])
+            err.add(doc.name() + ": оружие [" + KEYS[i] + "] не описано");
+
+    const bool ok = err.count() == before;
+    LOGI("WeaponRegistry: из %s — %d видов оружия%s", doc.name().c_str(),
+         (int)WEAPON_COUNT, ok ? "" : ", с ошибками");
+    return ok;
+}
+
+const WeaponRegistry& WeaponRegistry::instance() { return mutableInstance(); }
 
 const WeaponDef& WeaponRegistry::get(u16 id) const {
     if (id >= WEAPON_MAX_DEFS) return defs_[WEAPON_NONE];

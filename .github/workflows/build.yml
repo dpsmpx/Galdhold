@@ -199,6 +199,7 @@ jobs:
           need 'AndroidManifest.xml'
           # Файлы контента: без них у мобов и жителей нет ни здоровья,
           # ни размеров, и мир населён пустыми телами.
+          need 'assets/content/weapons.toml'
           need 'assets/content/mobs.toml'
           need 'assets/content/npcs.toml'
 

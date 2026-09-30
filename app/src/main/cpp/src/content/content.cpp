@@ -4,6 +4,7 @@
  */
 #include "content.h"
 #include "../audio/sound_registry.h"
+#include "../combat/weapon.h"
 #include "../data/toml.h"
 #include "../mobs/mob_def.h"
 #include "../npc/npc_def.h"
@@ -18,6 +19,8 @@ bool registerAll(const platform::Assets& assets) {
     audio::registerSoundBank();
 
     data::Errors err;
+    // Оружие — первым: мобы и жители ссылаются на него по имени.
+    combat::WeaponRegistry::load(assets, err);
     mobs::MobRegistry::load(assets, err);
     npc::NpcRegistry::load(assets, err);
     return err.report("содержимое игры");

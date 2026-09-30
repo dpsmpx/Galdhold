@@ -33737,6 +33737,52 @@ void testContentFiles() {
     group("контент: файлы TOML игры и проверка схемы");
     check(g_contentLoaded, "файлы контента прочитаны без ошибок");
 
+    // ---- Оружие: числа боя из файла, имена — для ссылок мобов ----
+    {
+        const auto& sword = combat::weapons().get(combat::WEAPON_IRON_SWORD);
+        check(std::string(sword.name) == "Iron Sword" && sword.baseDamage == 8.f &&
+              sword.reach == 2.4f && sword.guardFraction == 0.7f &&
+              sword.shape == anim::AttackShape::Slash &&
+              sword.style == combat::AttackStyle::Melee,
+              "меч прочитан из content/weapons.toml");
+        const auto& staff = combat::weapons().get(combat::WEAPON_FIRE_STAFF);
+        check(staff.style == combat::AttackStyle::Magic &&
+              staff.damageType == combat::DamageType::Fire &&
+              staff.manaCost == 12.f && staff.projectileSpeed == 22.f &&
+              staff.critMult == 1.8f,
+              "посох огня — магия огнём, мана и скорость снаряда из файла");
+        check(combat::weapons().get(combat::WEAPON_THROWING_KNIFE).thrown,
+              "метательный нож летит сам");
+        bool named = true;
+        for (u16 i = 1; i < combat::WEAPON_COUNT; ++i)
+            if (combat::weaponByName(combat::weapons().get(i).name) != i) named = false;
+        check(named, "у каждого оружия своё имя, и по имени находится оно же");
+    }
+    {
+        // Опечатка в поле и забытое оружие — ошибки загрузки.
+        struct Mem : platform::Assets {
+            std::string text;
+            bool read(const char*, std::vector<u8>& out) const override {
+                out.assign(text.begin(), text.end());
+                return true;
+            }
+        } mem;
+        mem.text = "[iron_sword]\nname = \"Iron Sword\"\nstyle = \"melee\"\n"
+                   "damage = 8.0\nreach = 2.4\ndamgae = 3.0\n";
+        data::Errors err;
+        check(!combat::WeaponRegistry::load(mem, err), "файл с опечаткой не проходит");
+        bool typo = false, missing = false;
+        for (const std::string& e : err.list()) {
+            if (e.find("damgae") != std::string::npos) typo = true;
+            if (e.find("[fire_staff] не описано") != std::string::npos) missing = true;
+        }
+        check(typo && missing, "названы и неизвестное поле, и забытое оружие");
+
+        const platform::DirAssets gameData({ "app/src/main/data" });
+        data::Errors again;
+        check(combat::WeaponRegistry::load(gameData, again), "настоящий файл оружия читается снова");
+    }
+
     // ---- Мобы и жители: всё из файла, и файл проверяется целиком ----
     {
         const auto& wolf = mobs::mobRegistry().get(mobs::MOB_WOLF);
