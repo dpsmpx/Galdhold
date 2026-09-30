@@ -6,6 +6,7 @@
 #include "player_rig.h"
 #include "../combat/projectile.h"
 #include "../ecs/components.h"
+#include "../content/stable_kinds.h"
 #include "../combat/status_effects.h"
 #include "../combat/focus.h"
 #include "../combat/hurt_marks.h"
@@ -29,9 +30,10 @@ namespace player {
 // ============================================================
 // init
 // ============================================================
-void Player::init(ecs::Registry& reg, const glm::vec3& spawnPos) {
+void Player::init(ecs::Registry& reg, const glm::vec3& spawnPos, u32 participant) {
     reg_ = &reg;
     entity_ = reg.create();
+    reg.setStableId(entity_, ecs::keyedStableId(content::STABLE_PARTICIPANT, participant));
 
     ecs::Transform tf;
     tf.position = spawnPos;

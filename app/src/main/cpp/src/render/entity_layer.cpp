@@ -1,0 +1,152 @@
+/**
+ * @file entity_layer.cpp
+ * @brief VoxelRPG в кадре движка: существа, предметы, снаряды, свечение.
+ */
+#include "entity_layer.h"
+#include "../core/log.h"
+#include "../items/item_models.h"
+#include "../player/player.h"
+#include "../world/fire.h"
+#include <glm/glm.hpp>
+#include <vector>
+
+namespace render {
+
+bool EntityLayer::init(vk::Context& ctx, const platform::Assets* assets,
+                       VkDescriptorSetLayout layout) {
+    // Необязательные: не собравшийся рендер просто не рисует, кадр идёт.
+    if (!mob_.init(ctx, assets, layout))  LOGW("MobRenderer не инициализирован");
+    if (!proj_.init(ctx, assets, layout)) LOGW("ProjectileRenderer не инициализирован");
+    if (!npc_.init(ctx, assets, layout))  LOGW("NpcRenderer не инициализирован");
+    if (!item_.init(ctx, assets, layout)) LOGW("ItemRenderer не инициализирован");
+    return true;
+}
+
+void EntityLayer::destroy() {
+    item_.destroy();
+    npc_.destroy();
+    proj_.destroy();
+    mob_.destroy();
+}
+
+void EntityLayer::prepare(vk::Context& ctx, const SceneLayerFrame& f) {
+    // Дальность существ — только рисование: за ней они живут как жили.
+    mob_.setDrawRange(f.range);
+    npc_.setDrawRange(f.range);
+    item_.setDrawRange(f.range);
+
+    mob_.rebuild(*f.registry, f.timeSec, f.alpha);
+    mob_.upload(ctx);
+
+    // Модель игрока идёт в тот же поток экземпляров, что и NPC: один
+    // конвейер и один буфер на всех двуногих.
+    //
+    // Видна она, когда камера не в глазах, — по камере, а не по
+    // режиму игрока: в главном меню камера облетает игрока снаружи,
+    // в каком бы виде он ни играл.
+    npc_.rebuild(*f.registry, f.timeSec, showPlayer_ && !f.cameraInEyes, f.alpha);
+    npc_.upload(ctx);
+
+    proj_.rebuild(*f.registry, f.alpha);
+    proj_.upload(ctx);
+
+    item_.rebuild(*f.registry, f.timeSec, f.alpha);
+    item_.upload(ctx);
+}
+
+u32 EntityLayer::renderOpaque(vk::Context& ctx, VkDescriptorSet ds,
+                              const math::Frustum& frustum) {
+    npc_.render(ctx, ds);
+    mob_.render(ctx, ds, frustum);
+    // Только модели: свечение — в полупрозрачном проходе, после неба и
+    // воды (см. ProjectileRenderer::renderTransparent).
+    proj_.renderOpaque(ctx, ds);
+    item_.render(ctx, ds);
+    // Существа — по вызову на модель части, а не один вызов на всех: у
+    // каждой части свой меш.
+    return npc_.drawCount() + mob_.drawCount() + proj_.modelDrawCount() + item_.drawCount();
+}
+
+u32 EntityLayer::renderTransparent(vk::Context& ctx, VkDescriptorSet ds) {
+    // Свечение: осадки, осколки, вспышки и заклинания.
+    proj_.renderTransparent(ctx, ds);
+    return proj_.glowDrawCount();
+}
+
+u32 EntityLayer::renderShadow(VkCommandBuffer cmd, VkPipeline pipe, VkPipelineLayout layout,
+                              VkDescriptorSet ds, u32 cascade) {
+    // Существа и предметы — теми же экземплярами, что и в проходе сцены:
+    // мобы, жители (с игроком) и вещи на земле. Снаряды малы и быстры —
+    // тень им не нужна. Отбора по каскаду нет: сущностей в кадре
+    // десятки, а не тысячи, как растений, и лишняя пара вызовов дешевле
+    // отдельной сборки.
+    mob_.modelRenderer().renderShadow(cmd, pipe, layout, ds, cascade);
+    npc_.modelRenderer().renderShadow(cmd, pipe, layout, ds, cascade);
+    item_.modelRenderer().renderShadow(cmd, pipe, layout, ds, cascade);
+    return mob_.modelRenderer().instanceCount() + npc_.modelRenderer().instanceCount() +
+           item_.modelRenderer().instanceCount();
+}
+
+void EntityLayer::scenePipelines(std::vector<vk::GraphicsPipeline*>& out) {
+    out.push_back(&mob_.modelRenderer().pipeline());
+    out.push_back(&npc_.modelRenderer().pipeline());
+    out.push_back(&item_.modelRenderer().pipeline());
+    out.push_back(&proj_.glowPipeline());
+    out.push_back(&proj_.modelRenderer().pipeline());
+}
+
+OutlineTarget aimOutline(const world::VoxelWorld& world, const physics::RayHit& hit,
+                         const player::Player* player) {
+    OutlineTarget o{};
+    if (!hit.hit) return o;
+    const glm::ivec3 b = hit.block;
+    i32 y0 = b.y, y1 = b.y;
+    world.fellRange(b.x, b.y, b.z, y0, y1);
+    o.visible = true;
+    o.min  = glm::vec3((f32)b.x, (f32)y0, (f32)b.z);
+    o.size = glm::vec3(1.f, (f32)(y1 - y0 + 1), 1.f);
+    // Поставленный факел обводится по своей модели: рамка во весь блок
+    // вокруг тонкой палки читалась бы пустым кубом.
+    glm::vec3 lo, hi;
+    if (items::placedModelBox(hit.blockType, lo, hi)) {
+        o.min  = glm::vec3((f32)b.x, (f32)b.y, (f32)b.z) + lo;
+        o.size = hi - lo;
+    }
+
+    f32 progress = 0.f, pulse = 0.f, refused = 0.f;
+    bool active = false;
+    if (player) {
+        const player::Mining& m = player->mining;
+        // Набитое показываем только на том блоке, который и бьют.
+        if (m.block == b && m.blockType == hit.blockType) {
+            progress = m.progress;
+            active   = m.active;
+            // Стук гаснет за первую треть промежутка между стуками.
+            if (active)
+                pulse = glm::clamp((m.hitTimer - player::MINE_HIT_PERIOD * 0.66f) /
+                                   (player::MINE_HIT_PERIOD * 0.34f), 0.f, 1.f);
+        }
+        refused = player->mineRefused;
+    }
+    outlineStyle(o, progress, active, refused, pulse);
+    return o;
+}
+
+void gameLights(const player::Player* player, std::vector<PointLight>& out) {
+    out.clear();
+    // Факел в руке: активная ячейка пояса, если в ней светильник.
+    if (player)
+        out.push_back(LightField::heldLight(player->selectedBlock(),
+                                            player->controller.state().position));
+    for (const world::FireGlow& fg : world::fires().glows()) {
+        if (fg.power <= 0.f) continue;
+        PointLight l;
+        l.pos    = fg.pos;
+        l.color  = glm::vec3(1.f, 0.62f, 0.28f);
+        l.radius = fg.radius;
+        l.power  = fg.power;
+        out.push_back(l);
+    }
+}
+
+} // namespace render

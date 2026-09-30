@@ -37,7 +37,7 @@ fi
     -D__ANDROID__ -DVK_USE_PLATFORM_ANDROID_KHR \
     -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL -DENTT_NO_ETO -DHOSTCHECK=1 \
     -I "$SRC" -I "$PROJ/tools/hostcheck/include" \
-    -isystem "$TP/glm" -isystem "$TP/entt/include" -isystem "$TP/Vulkan-Headers/include" \
+    -isystem "$TP/glm" -isystem "$TP/entt/include" -isystem "$TP/tomlplusplus/include" -isystem "$TP/Vulkan-Headers/include" \
     -o "$OUT/soak" \
     "$PROJ/tools/soak/soak.cpp" "$PROJ/build/hostcheck"/obj/*.o \
     -lz -lpthread -ldl

@@ -9,6 +9,7 @@
 #include "../world/ai/pathfinding.h"
 #include "../physics/creature_motion.h"
 #include "../combat/swing.h"
+#include "../sim/participants.h"
 #include <glm/glm.hpp>
 #include <vector>
 
@@ -92,11 +93,12 @@ inline u8 bossPhaseFor(f32 healthFraction, u8 phaseCount) {
     return (u8)(phaseCount - 1);
 }
 
-/// Основной апдейт мобов.
+/// Основной апдейт мобов. `who` — участники: на кого нападать, от
+/// кого бежать и к кому присматриваться, тварь выбирает из всех, а не
+/// из одного игрока.
 void updateMobs(world::ChunkManager& world,
                 ecs::Registry& reg,
-                ecs::Entity playerEntity,
-                const glm::vec3& playerPos,
+                sim::Participants who,
                 f32 dt);
 
 /// Хелперы.

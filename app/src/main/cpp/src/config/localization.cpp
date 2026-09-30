@@ -536,7 +536,7 @@ void Localization::setLanguage(Language l) {
     if (l == Language::Russian) {
         content_.reserve(CONTENT_RU_COUNT * 2);
         for (usize i = 0; i < CONTENT_RU_COUNT; ++i)
-            content_[CONTENT_RU[i].en] = CONTENT_RU[i].tr;
+            content_.add(CONTENT_RU[i].en, CONTENT_RU[i].tr);
     }
 
     LOGI("Localization: язык установлен %s", languageCode(l));
@@ -572,12 +572,7 @@ const char* Localization::format(StrKey k, ...) {
 }
 
 const char* Localization::translate(const char* englishText) const {
-    if (!englishText) return "";
-    // Английский — язык исходника: словаря нет, и искать нечего.
-    if (content_.empty()) return englishText;
-
-    auto it = content_.find(englishText);
-    return (it == content_.end()) ? englishText : it->second;
+    return content_.translate(englishText);
 }
 
 const char* tr(const char* englishText) {
@@ -587,21 +582,13 @@ const char* tr(const char* englishText) {
 const char* trf(const char* englishText, ...) {
     const char* tmpl = tr(englishText);
 
-    // Буфер тот же двойной, что и у format(): вызывающий вправе
-    // держать две готовые строки разом — скажем, название задания
-    // и его описание.
-    static char buf1[256];
-    static char buf2[256];
-    static int  toggle = 0;
-    char* target = (toggle == 0) ? buf1 : buf2;
-    toggle = 1 - toggle;
-
+    // Двойной буфер движка: вызывающий вправе держать две готовые
+    // строки разом — скажем, название задания и его описание.
     va_list args;
     va_start(args, englishText);
-    std::vsnprintf(target, sizeof(buf1), tmpl, args);
+    const char* out = i18n::formatRotating(tmpl, args);
     va_end(args);
-
-    return target;
+    return out;
 }
 
 } // namespace config

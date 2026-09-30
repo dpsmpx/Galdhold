@@ -6,9 +6,11 @@
 #include "../core/types.h"
 #include "../core/log.h"
 #include "entity.h"
+#include "stable_id.h"
 #include <entt/entt.hpp>
 #include <array>
 #include <memory>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -90,13 +92,61 @@ private:
 // ============================================================
 class Registry {
 public:
-    Entity create() { return Entity::fromEntt(reg_.create()); }
+    /// Новая сущность. Устойчивый номер по счёту она получает сразу
+    /// (ecs/stable_id.h): у каждой сущности он есть с рождения, и
+    /// ссылаться на неё устойчиво можно, не спрашивая, завёл ли его
+    /// тот, кто её создал.
+    Entity create() {
+        const Entity e = Entity::fromEntt(reg_.create());
+        bindStable(e, nextStable_++);
+        return e;
+    }
 
     /// Удаляет сущность и все её компоненты.
     /// Повторный вызов со старым дескриптором ничего не делает.
     void destroy(Entity e) {
         const EnttEntity h = e.toEntt();
-        if (reg_.valid(h)) reg_.destroy(h);
+        if (!reg_.valid(h)) return;
+        unbindStable(h);
+        reg_.destroy(h);
+    }
+
+    // ---- Устойчивые номера (ecs/stable_id.h) ----
+
+    /// Устойчивый номер сущности; NO_STABLE_ID — сущности нет.
+    u64 stableId(Entity e) const {
+        const EnttEntity h = e.toEntt();
+        if (!reg_.valid(h)) return NO_STABLE_ID;
+        const StableId* s = reg_.try_get<StableId>(h);
+        return s ? s->value : NO_STABLE_ID;
+    }
+
+    /// Живая сущность с этим номером; невалидный Entity — такой нет.
+    Entity byStableId(u64 id) const {
+        if (id == NO_STABLE_ID) return Entity{};
+        const auto it = stableIndex_.find(id);
+        if (it == stableIndex_.end() || !reg_.valid(it->second)) return Entity{};
+        const StableId* s = reg_.try_get<StableId>(it->second);
+        if (!s || s->value != id) return Entity{};
+        return Entity::fromEntt(it->second);
+    }
+
+    /// Заменить номер по счёту номером из ключа (keyedStableId): так
+    /// генератор даёт сущности, создаваемой заново, прежний номер.
+    /// Если номер уже занят живой сущностью, он переходит к новой, а
+    /// прежняя остаётся без номера — два владельца у номера быть не
+    /// могут.
+    void setStableId(Entity e, u64 id) {
+        const EnttEntity h = e.toEntt();
+        if (!reg_.valid(h) || id == NO_STABLE_ID) return;
+        unbindStable(h);
+        const auto it = stableIndex_.find(id);
+        if (it != stableIndex_.end() && it->second != h && reg_.valid(it->second)) {
+            LOGW("устойчивый номер %016llx уже занят — переходит к новой сущности",
+                 (unsigned long long)id);
+            reg_.remove<StableId>(it->second);
+        }
+        bindStable(e, id);
     }
 
     bool alive(Entity e) const { return reg_.valid(e.toEntt()); }
@@ -135,7 +185,11 @@ public:
         std::vector<EnttEntity> doomed;
         doomed.reserve(storage.free_list());
         for (auto h : storage) if (h != k) doomed.push_back(h);
-        for (auto h : doomed) if (reg_.valid(h)) reg_.destroy(h);
+        for (auto h : doomed) {
+            if (!reg_.valid(h)) continue;
+            unbindStable(h);
+            reg_.destroy(h);
+        }
     }
 
     /// Уничтожает все сущности.
@@ -267,8 +321,25 @@ private:
         return id;
     }
 
+    void bindStable(Entity e, u64 id) {
+        reg_.emplace_or_replace<StableId>(e.toEntt(), StableId{ id });
+        stableIndex_[id] = e.toEntt();
+    }
+    void unbindStable(EnttEntity h) {
+        const StableId* s = reg_.try_get<StableId>(h);
+        if (!s) return;
+        const auto it = stableIndex_.find(s->value);
+        if (it != stableIndex_.end() && it->second == h) stableIndex_.erase(it);
+        reg_.remove<StableId>(h);
+    }
+
     entt::registry                            reg_;
     std::vector<std::unique_ptr<IPoolHolder>> poolCache_;
+    /// Устойчивый номер → сущность. Держит его сам реестр: создать и
+    /// уничтожить сущность мимо него нельзя (raw() для этого никто не
+    /// зовёт), значит и разойтись с хранилищем указатель не может.
+    std::unordered_map<u64, EnttEntity>       stableIndex_;
+    u64                                       nextStable_ = 1;
 };
 
 } // namespace ecs

@@ -6,6 +6,7 @@
 #include "../mobs/mob_def.h"
 #include "../mobs/mob_ai.h"
 #include "../ecs/components.h"
+#include "../ecs/interpolation.h"
 #include "../core/orientation.h"
 #include "../entity/rig.h"
 #include "../entity/mob_rigs.h"
@@ -45,7 +46,7 @@ bool MobRenderer::init(vk::Context& ctx, const platform::Assets* mgr, VkDescript
     return true;
 }
 
-void MobRenderer::rebuild(ecs::Registry& reg, f32 timeSec) {
+void MobRenderer::rebuild(ecs::Registry& reg, f32 timeSec, f32 alpha) {
     models_.begin();
     ModelInstances& out = models_.pending();
 
@@ -58,7 +59,8 @@ void MobRenderer::rebuild(ecs::Registry& reg, f32 timeSec) {
         auto* vel  = reg.get<ecs::Velocity>(e);
         auto* hp   = reg.get<ecs::Health>(e);
         if (!ai || !tf || !tag || !vel || !hp) continue;
-        if (range_.culls(tf->position)) continue;
+        const glm::vec3 at = ecs::drawPosition(reg, e, *tf, alpha);
+        if (range_.culls(at)) continue;
 
         const mobs::MobDef& def = mobs::mobRegistry().get(tag->id);
         if (tag->id == mobs::MOB_NONE) continue;
@@ -106,10 +108,10 @@ void MobRenderer::rebuild(ecs::Registry& reg, f32 timeSec) {
 
         // Вспышка при получении урона: четверть секунды к красному.
         const f32 flash = ai->damageFlash > 0.f ? ai->damageFlash / 0.25f : 0.f;
-        placeCreature(set_, rig, pose, tf->position, yaw, flash, out);
+        placeCreature(set_, rig, pose, at, yaw, flash, out);
         if (const u32 wm = weaponMesh(tag->id); wm != CreatureModels::NONE) {
             const u16 item = items::items().itemForWeapon(def.weaponId);
-            placeHeld(wm, items::itemModel(item), entity::resolveGrip(rig, pose, tf->position, yaw),
+            placeHeld(wm, items::itemModel(item), entity::resolveGrip(rig, pose, at, yaw),
                       flash, out, items::heldUpright(item), heldScale(def.bodyHeight));
         }
     }

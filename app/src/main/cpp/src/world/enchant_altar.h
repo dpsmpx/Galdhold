@@ -8,6 +8,7 @@
 #include "../items/item_stack.h"
 #include "../items/inventory.h"
 #include "../combat/enchantment.h"
+#include "../sim/participants.h"
 #include "chunk_manager.h"
 #include <glm/glm.hpp>
 #include <vector>
@@ -82,7 +83,7 @@ class EnchantAltarSpawner {
 public:
     void update(ecs::Registry& reg,
                 ChunkManager& world,
-                const glm::vec3& playerPos,
+                sim::Participants who,
                 u64 worldSeed,
                 f32 dt = 1.f / 60.f);
 

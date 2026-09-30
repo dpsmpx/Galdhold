@@ -8,6 +8,7 @@
 #include "../items/item_def.h"
 #include "../items/item_models.h"
 #include "../ecs/components.h"
+#include "../ecs/interpolation.h"
 #include "../core/orientation.h"
 #include "../core/log.h"
 #include <cstring>
@@ -177,7 +178,7 @@ void ProjectileRenderer::setParticles(const BoxInstance* data, u32 count) {
     particleCount_ = count;
 }
 
-void ProjectileRenderer::rebuild(ecs::Registry& reg) {
+void ProjectileRenderer::rebuild(ecs::Registry& reg, f32 alpha) {
     cpu_.clear();
     models_.begin();
 
@@ -189,6 +190,7 @@ void ProjectileRenderer::rebuild(ecs::Registry& reg) {
             auto* p  = pool.get(e);
             auto* tf = reg.get<ecs::Transform>(e);
             if (!p || !tf) continue;
+            const glm::vec3 at = ecs::drawPosition(reg, e, *tf, alpha);
 
             // Стрела, болт, летящий предмет — моделью.
             const u32 mesh = projectileMesh(*p);
@@ -196,13 +198,13 @@ void ProjectileRenderer::rebuild(ecs::Registry& reg) {
                 const f32 h = mesh < meshHeight_.size() ? meshHeight_[mesh] : 0.f;
                 glm::vec3 pos;
                 glm::vec4 rot;
-                projectilePose(*p, tf->position, mesh, h, pos, rot);
+                projectilePose(*p, at, mesh, h, pos, rot);
                 models_.add(mesh, pos, rot, 1.f, 0xFFFFFFFFu);
                 continue;
             }
 
             BoxInstance inst{};
-            inst.pos   = tf->position;
+            inst.pos   = at;
             inst.colorGpu = packInstanceColor(p->colorRGBA);
 
             // Светится только заклинание. Сгусток направления не

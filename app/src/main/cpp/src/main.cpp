@@ -2,10 +2,9 @@
 // src/main.cpp — точка входа VoxelRPG. Фазы 1–15.
 // ============================================================
 
+#if defined(__ANDROID__)
 #include <android_native_app_glue.h>
-#include <android/input.h>
-#include <android/keycodes.h>
-#include <android/native_window.h>
+#endif
 
 #include <chrono>
 #include <memory>
@@ -20,6 +19,7 @@
 #include <atomic>
 
 #include "core/clipboard.h"
+#include "core/fixed_step.h"
 #include "core/frame_pacer.h"
 #include "core/log.h"
 #include "core/job_system.h"
@@ -41,12 +41,17 @@
 #include "world/block_types.h"
 #include "content/content.h"
 #include "platform/app.h"
+#if defined(__ANDROID__)
 #include "platform/android/android_runner.h"
+#else
+#include "platform/sdl/sdl_platform.h"
+#endif
 #include "world/enchant_altar.h"
 #include "world/gen_layers.h"
 #include "world/day_cycle.h"
 
 #include "render/render_system.h"
+#include "render/entity_layer.h"
 #include "render/iso_snapshot.h"
 #include "render/iso_png.h"
 #include "ui/preview_atlas.h"
@@ -54,6 +59,7 @@
 #include "render/iso_save.h"
 
 #include "player/player.h"
+#include "player/player_command.h"
 #include "present/presentation.h"
 #include "physics/raycast.h"
 #include "physics/collision.h"
@@ -109,6 +115,9 @@
 
 #include "ecs/registry.h"
 #include "ecs/components.h"
+#include "ecs/interpolation.h"
+#include "sim/command_queue.h"
+#include "sim/participants.h"
 
 // Музыкальный трек места вычисляется сложением: номер биома или
 // уклада прибавляется к номеру первого трека блока. Значит, порядок
@@ -190,12 +199,42 @@ struct Engine final : platform::App {
     vk::Context                            vk;
     /// Программный предел частоты кадров (config::FrameRate).
     core::FramePacer                       pacer;
+    /// Часы такта симуляции (DECISIONS Р7): физика, ИИ, бой и мир
+    /// идут ровными тактами, кадр — как получится.
+    core::FixedStep                        simClock_;
+    /// Доля между прошлым и текущим тактом, на которую рисуются
+    /// существа, предметы и камера (ecs/interpolation.h). Вне игры — 1.
+    f32                                    drawAlpha_ = 1.f;
+    /// Где был игрок до последнего такта: камера идёт за ним между
+    /// тактами так же, как его модель.
+    glm::vec3                              prevPlayerPos_{ 0.f };
+    /// Такты идут и прошлые положения что-то значат. Сбрасывается
+    /// меню, роликом и стендом: пока тактов нет, мир может смениться.
+    bool                                   simSettled_ = false;
+    /// Команды участников на такты (sim/command_queue.h). Пока
+    /// участник один — хозяин мира с вводом этого устройства.
+    sim::CommandQueue<player::PlayerCommand> commands_;
+    /// Участники глазами систем мира (sim/participants.h): чья
+    /// сущность и где. Пока — один хозяин мира, `player`; гости
+    /// появятся на этапе кооператива, а мир уже живёт вокруг всех из
+    /// списка.
+    std::vector<sim::ParticipantView>      participants_;
+    std::vector<glm::vec3>                 participantCenters_;
     /// Окно, в которое рисуем, — его даёт платформа.
     platform::Window&                      window_;
     input::TouchInput                      touch;
     ecs::Registry                          registry;
     std::unique_ptr<world::ChunkManager>   world;
     std::unique_ptr<render::RenderSystem>  render;
+    /// VoxelRPG в кадре движка: существа, предметы, снаряды, свечение
+    /// (render/entity_layer.h). Кадр движка зовёт его в своих местах.
+    render::EntityLayer                    entityLayer_;
+    /// Кого и в каком мире показывает интерфейс поверх кадра: игрока в
+    /// игре и меню, героя в ролике.
+    player::Player*                        overlayPlayer_ = nullptr;
+    world::ChunkManager*                   overlayWorld_ = nullptr;
+    /// Свет, который знает только игра: факел в руке, огонь.
+    std::vector<render::PointLight>        gameLights_;
     std::unique_ptr<player::Player>        player;
     std::unique_ptr<ui::UiSystem>          ui;
     std::unique_ptr<mobs::Spawner>         spawner;
@@ -533,7 +572,7 @@ struct Engine final : platform::App {
 
         crash::step("система рендера");
         render = std::make_unique<render::RenderSystem>();
-        if (!render->init(vk, &assets_)) {
+        if (!render->init(vk, &assets_, cfg::settings(), &entityLayer_)) {
             LOGE("RenderSystem init failed");
             return;
         }
@@ -897,7 +936,12 @@ struct Engine final : platform::App {
             ui->setStatus(trade::statusString(st));
         };
 
-        render->setUiSystem(ui.get());
+        // Интерфейс — поверх кадра движка, последним.
+        render->setOverlay([this](vk::Context& c) -> u32 {
+            if (!ui || !overlayPlayer_ || !overlayWorld_) return 0u;
+            ui->render(c, *overlayPlayer_, *overlayWorld_, fps);
+            return ui->lastDrawCalls();
+        });
 
         touch.setUiRouter([this](i32 id, float px, float py, int phase) -> bool {
             if (!ui) return false;
@@ -1144,7 +1188,7 @@ struct Engine final : platform::App {
         presentation_.reset();
 
         if (render) {
-            render->setUiSystem(nullptr);
+            render->setOverlay(nullptr);
             render->shutdown();
             render.reset();
         }
@@ -2290,6 +2334,8 @@ struct Engine final : platform::App {
 
     void update(f32 dt, f32 timeSec) {
         if (!player || !world || !render) return;
+        // Вне игры тактов нет — рисуется всё там, где стоит.
+        drawAlpha_ = 1.f;
 
         // Отладочная сцена — отдельный, очень короткий путь.
         //
@@ -2302,23 +2348,38 @@ struct Engine final : platform::App {
         // Остаётся ровно то, без чего сцены не будет: подгрузка
         // чанков вокруг неподвижной камеры.
         if (cfg::settingsConst().debugScene) {
+            simSettled_ = false;
             updateDebugScene(timeSec);
             return;
         }
 
         // Презентация: свой мир, своя камера, игры нет.
-        if (updatePresentation(dt)) return;
+        if (updatePresentation(dt)) {
+            simSettled_ = false;
+            return;
+        }
 
         // Главное меню: мир — фон, игры нет (см. updateMainMenu).
         if (ui && ui->atMainMenu) {
+            simSettled_ = false;
             updateMainMenu(dt);
             return;
         }
 
-        playtime.tick(dt);
+        // Вход в игру — из меню, ролика или стенда. Пока тактов не
+        // было, мир мог поменяться целиком (загрузка, новый мир), и
+        // прошлые положения тактов уже ничего не значат: первый кадр
+        // смешивал бы их с новыми. Начинаем отсчёт заново.
+        if (!simSettled_) {
+            simSettled_ = true;
+            simClock_.reset();
+            commands_.clear();
+            ecs::rememberPositions(registry);
+            prevPlayerPos_ = player->controller.state().position;
+        }
+
         // Время в мире — в паузу, к статистике.
         if (ui) ui->worldPlaytimeSec = playtime.seconds();
-        dayCycle.tick(dt);
 
         // Выбранный в системном диалоге файл приходит из потока Java
         // и ждёт, пока его заберут. Забираем здесь: игровой цикл —
@@ -2327,42 +2388,6 @@ struct Engine final : platform::App {
             const std::string picked = services_.takePickedFile();
             if (!picked.empty())
                 applyImport(picked, importInto.profile, importInto.slot);
-        }
-
-        if (world && player) {
-            weather.update(world->generator(),
-                           player->controller.state().position,
-                           dayCycle.worldSeconds(),
-                           dayCycle.sunElevation(), dt);
-
-            // Осадки идут вокруг ГЛАЗ, а не вокруг ног: от третьего
-            // лица камера стоит на пару блоков выше и позади, и
-            // столб дождя вокруг ступней в кадр попадал бы краем.
-            const glm::vec3 eye = render
-                ? render->camera().position()
-                : player->controller.state().position;
-            // Частицы и погода из настроек: сколько капель летает вокруг
-            // глаза. Сама погода — сила дождя, тучи, снег — не меняется.
-            precip.setDensity(render::particleBudget(
-                cfg::settingsConst().graphics.particles).precipDensity);
-            precip.update(*world, eye, weather.precip(), weather.snowMix(),
-                          weather.wind(), dt);
-
-            // Осколки живут в том же кадре и вокруг тех же глаз.
-            world::particles().update(*world, eye, dt);
-
-            // Дождь слышно. Снег — нет: он и в жизни беззвучен, и
-            // шипение под снегопадом читалось бы как дождь.
-            audio::events().setRain(weather.precip() *
-                                    (1.f - weather.snowMix()));
-        }
-
-        // ТЗ 4.4: торговец обновляет ассортимент раз в игровой день.
-        if (dayCycle.dayJustChanged()) {
-            auto& shops = registry.pool<trade::TradeInventory>();
-            for (usize i = 0; i < shops.size(); ++i) shops.at((u32)i).restock();
-            LOGI("Новый игровой день: %u, ассортимент торговцев обновлён",
-                 dayCycle.day());
         }
 
         const auto& s = cfg::settingsConst();
@@ -2406,8 +2431,489 @@ struct Engine final : platform::App {
             }
         }
 
-        // Phase 15: обновляем spatial hash раз в кадр (лениво).
+        if (!uiBlockingInput) {
+            // Обзор. Знаки здесь были плюсовые, и получалось «тяну
+            // мир за собой»: палец вправо — камера влево, палец вниз —
+            // взгляд вверх. Привычно наоборот: куда ведёшь палец, туда
+            // и смотришь. Проверяется прямо: рост yaw уводит объекты
+            // вправо по экрану (значит, камера поворачивается влево),
+            // рост pitch — вниз (камера задирается вверх).
+            const glm::vec2 camDelta = touch.cameraDelta();
+            cameraYawPitch.x -= camDelta.x * 3.0f;
+            // Угол копился без предела: за долгую игру набегали тысячи
+            // радиан, у float оставалось меньше точности на мелкое
+            // движение пальца, а приведение угла в hurtAngle крутило
+            // цикл тем дольше, чем больше угол. Синусам всё равно.
+            cameraYawPitch.x = std::remainder(cameraYawPitch.x, 6.28318531f);
+            cameraYawPitch.y = glm::clamp(
+                cameraYawPitch.y - camDelta.y * 3.0f, -1.5f, 1.5f);
+
+            // Щипок двумя пальцами в середине экрана — дальность
+            // камеры от третьего лица, от метра до десяти. Запоминается
+            // в настройках и пишется на диск вместе с ними при уходе
+            // приложения в фон.
+            if (const f32 zoom = touch.pinchZoom(); zoom != 1.f) {
+                player->zoomCamera(zoom);
+                cfg::settings().cameraDistance = player->thirdPersonDistance;
+            }
+        }
+
+        // ---- Такты симуляции (DECISIONS Р7) ----
+        //
+        // Физика, ИИ, бой и мир идут ровными тактами core::FixedStep:
+        // сколько их набежало за кадр, столько и выполняется — ни
+        // одного на частом экране, два-три на медленном. Всё, что
+        // только показывает (камера, частицы, анимация, звук,
+        // интерфейс), идёт кадром — presentFrame.
+        //
+        // Раньше всё шло одним шагом кадра, и поведение зависело от
+        // частоты кадров: прыжок, падение, сроки ИИ и боя на 30
+        // кадрах выходили не такими, как на 120.
+        const u32 ticks = simClock_.advance(dt);
+        const u64 firstTick = simClock_.ticks() - ticks;
+        for (u32 i = 0; i < ticks; ++i)
+            simTick(firstTick + i, simClock_.step(), uiBlockingInput);
+        statTicks_ += ticks;
+        drawAlpha_ = simClock_.alpha();
+
+        presentFrame(dt, uiBlockingInput);
+    }
+
+    /// Один такт симуляции. tick — его номер, dt — длина такта, всегда
+    /// одна и та же.
+    void simTick(u64 tick, f32 dt, bool uiBlockingInput) {
+        // Где всё было до такта: между этим и тем, что станет после,
+        // рисование и смешивает (ecs/interpolation.h).
+        ecs::rememberPositions(registry);
+        prevPlayerPos_ = player->controller.state().position;
+
+        playtime.tick(dt);
+        dayCycle.tick(dt);
+        weather.update(world->generator(),
+                       player->controller.state().position,
+                       dayCycle.worldSeconds(),
+                       dayCycle.sunElevation(), dt);
+
+        // ТЗ 4.4: торговец обновляет ассортимент раз в игровой день.
+        if (dayCycle.dayJustChanged()) {
+            auto& shops = registry.pool<trade::TradeInventory>();
+            for (usize i = 0; i < shops.size(); ++i) shops.at((u32)i).restock();
+            LOGI("Новый игровой день: %u, ассортимент торговцев обновлён",
+                 dayCycle.day());
+        }
+
+        // Phase 15: spatial hash стареет по тактам (лениво).
         spatialHash.tick();
+
+        // ---- Ввод → команда → участник (DECISIONS Р3) ----
+        //
+        // Такт не читает кнопок: ввод этого устройства становится
+        // командой хозяина мира, и исполняется команда, а не нажатие.
+        // Пока открыт экран поверх игры, команды нет — игрок стоит,
+        // как стоял и раньше.
+        if (!uiBlockingInput)
+            commands_.push(tick, sim::HOST_PARTICIPANT, sampleLocalCommand());
+        commands_.drain(tick, [&](sim::ParticipantId who, const player::PlayerCommand& c) {
+            if (who == sim::HOST_PARTICIPANT) act(c, dt);
+        });
+
+        // ---- Мир вокруг участников (DECISIONS Р3) ----
+        //
+        // Системы мира не знают, кто из участников сидит за этим
+        // устройством: твари, жители, ловушки, станки и алтари живут
+        // вокруг каждого из списка, подбирает ближайший. Сообщения на
+        // экран — только своему игроку.
+        refreshParticipants();
+        const ecs::Entity self = player->entity();
+
+        if (spawner) {
+            spawner->update(*world, registry, participants_, dayCycle, worldSeed, dt);
+            mobs::updateMobs(*world, registry, participants_, dt);
+        }
+        if (npcSpawner) {
+            npcSpawner->update(*world, registry, participants_, worldSeed, dt);
+            npc::updateNpcs(*world, registry, participants_, dt);
+        }
+        // Ловушки: сперва заводим и перезаряжаем, потом смотрим,
+        // не наступил ли кто. В обратном порядке только что
+        // заведённая ловушка срабатывала бы в тот же кадр, ещё до
+        // того, как игрок её увидит.
+        if (trapSpawner) {
+            trapSpawner->update(*world, registry, participants_, worldSeed, dt);
+            for (const sim::ParticipantView& p : participants_) {
+                const f32 hurt = hazards::tickTraps(registry, p.entity, p.position, dt);
+                if (hurt > 0.f && ui && p.entity == self)
+                    ui->notify(cfg::T(cfg::StrKey::Notif_Trap),
+                               ui::theme::NotifyPriority::High);
+
+                // Тайник: докопавшемуся высыпается всё разом.
+                if (treasures.update(*world, registry, p.position, worldSeed) > 0 &&
+                    ui && p.entity == self)
+                    ui->notify(cfg::T(cfg::StrKey::Notif_Treasure),
+                               ui::theme::NotifyPriority::High);
+            }
+        }
+        if (stationSpawner)
+            stationSpawner->update(registry, *world, participants_, worldSeed, dt);
+        if (altarSpawner)
+            altarSpawner->update(registry, *world, participants_, worldSeed, dt);
+
+        // Лежащее падает, истлевает и подбирается и тогда, когда у
+        // своего игрока открыт экран: мир не стоит ради одного
+        // участника. Подобранное показывается тому, кто подобрал.
+        pickedUp_.clear();
+        items::updatePickups(*world, registry, participants_, dt, &pickedUp_);
+        if (ui)
+            for (const auto& pk : pickedUp_)
+                if (pk.by == self) ui->notePickup(pk.itemId, pk.count);
+        items::updateTrampolines(registry, dt);
+
+        combat::updateProjectiles(*world, registry, dt);
+        combat::updateHitFx(registry, dt);
+        combat::tickStatuses(registry, dt);
+        // Огонь — после статусов: погасший в этот кадр не должен
+        // пылать ещё кадр. Дождь гасит открытое пламя, снег — нет.
+        world::fires().update(*world, registry,
+                              weather.precip() * (1.f - weather.snowMix()), dt);
+        progression::tickProgression(registry, dt);
+
+        // Своё у каждого участника: отметки «откуда ударили», сроки
+        // заданий и цели «принеси N таких-то».
+        for (const sim::ParticipantView& p : participants_) {
+            // Отметки гаснут сами: у них своё время жизни, не
+            // привязанное ни к бою, ни к здоровью.
+            if (auto* hm = registry.get<combat::HurtMarks>(p.entity))
+                combat::tickHurtMarks(*hm, dt);
+            quests::tickQuestTime(registry, (u32)p.entity, dt);
+            // Цели «принеси N таких-то» считаются по сумке, а не по
+            // событиям подбора: потратил принесённое — цель снова не
+            // выполнена.
+            quests::syncCarriedProgress(registry, (u32)p.entity);
+        }
+
+        locCheckTimer_ += dt;
+        if (locCheckTimer_ >= 0.5f) {
+            locCheckTimer_ = 0.f;
+            for (const sim::ParticipantView& p : participants_) {
+                const glm::ivec3 ip{ (i32)p.position.x, (i32)p.position.y,
+                                     (i32)p.position.z };
+                quests::notifyLocationReached(registry, (u32)p.entity, ip);
+            }
+
+            // Первая цель. Выдаётся здесь, а не при рождении: цель
+            // ищется В МИРЕ, а мир вокруг игрока к первому кадру ещё
+            // не готов. Проверяется на той же полусекундной доле,
+            // что и «дошёл ли» — чаще незачем, а сама выдача
+            // случается ровно однажды: журнал перестаёт быть пустым.
+            if (!firstStepsDone_) {
+                const glm::vec3 p = player->controller.state().position;
+                const glm::ivec3 ip{ (i32)p.x, (i32)p.y, (i32)p.z };
+                firstStepsDone_ =
+                    quests::offerFirstSteps(registry, *world,
+                                            player->entity(), ip).valid();
+            }
+        }
+
+        // Нажатие достаётся одному такту: на медленном кадре их
+        // несколько, и прыжок не должен выполниться дважды. Кадр без
+        // тактов нажатий не теряет — они ждут следующего.
+        evJump_ = evBreak_ = evPlace_ = evAttack_ = evFinish_ =
+            evInteract_ = evUseItem_ = evDash_ = evBlock_ = false;
+    }
+
+    /// Список участников — по их нынешним положениям.
+    void refreshParticipants() {
+        participants_.clear();
+        participantCenters_.clear();
+        if (!player) return;
+        participants_.push_back({ player->entity(), player->controller.state().position });
+        for (const sim::ParticipantView& p : participants_)
+            participantCenters_.push_back(p.position);
+    }
+
+    /// Команда хозяина мира на этот такт — из ввода этого устройства:
+    /// экранных кнопок, клавиатуры и геймпада (они все приходят через
+    /// input::TouchInput) и направления взгляда.
+    player::PlayerCommand sampleLocalCommand() const {
+        player::PlayerCommand c;
+        c.move  = touch.moveAxis();
+        c.yaw   = cameraYawPitch.x;
+        c.pitch = cameraYawPitch.y;
+        if (touch.isButtonHeld(btnJump_))   c.held |= player::HOLD_JUMP;
+        if (touch.isButtonHeld(btnAttack_)) c.held |= player::HOLD_ATTACK;
+        if (touch.isButtonHeld(btnBlock_))  c.held |= player::HOLD_BLOCK;
+        if (touch.isButtonHeld(btnBreak_))  c.held |= player::HOLD_BREAK;
+        // Бег — двойное нажатие по джойстику, а не кнопка.
+        if (touch.sprintActive())           c.held |= player::HOLD_SPRINT;
+        if (evJump_)     c.pressed |= player::PRESS_JUMP;
+        if (evAttack_)   c.pressed |= player::PRESS_ATTACK;
+        if (evFinish_)   c.pressed |= player::PRESS_FINISHER;
+        if (evInteract_) c.pressed |= player::PRESS_INTERACT;
+        if (evDash_)     c.pressed |= player::PRESS_DASH;
+        if (evBlock_)    c.pressed |= player::PRESS_BLOCK;
+        if (evBreak_)    c.pressed |= player::PRESS_BREAK;
+        if (evPlace_)    c.pressed |= player::PRESS_PLACE;
+        if (evUseItem_)  c.pressed |= player::PRESS_USE_ITEM;
+        return c;
+    }
+
+    /// Исполнить команду игрока на такте: движение и бой, установка,
+    /// предмет из пояса, добыча, подбор.
+    void act(const player::PlayerCommand& c, f32 dt) {
+        // Phase 15: обновляем spatial hash перед боем
+        spatialHash.ensureFresh(registry);
+
+        // Пока чанк под игроком не сгенерирован, мир о нём ничего
+        // не знает: всё вокруг считается камнем, и столкновения
+        // вытолкнут игрока вверх. Ждём — это доли секунды на старте.
+        const glm::vec3 prePos = player->controller.state().position;
+        const bool groundKnown = world->isReadyAt((i32)std::floor(prePos.x),
+                                                  (i32)std::floor(prePos.z));
+        if (!groundKnown) {
+            if (!waitingForGround) {
+                waitingForGround = true;
+                LOGI("Жду генерацию чанка под игроком (%.1f %.1f)",
+                     (double)prePos.x, (double)prePos.z);
+            }
+        } else {
+            if (waitingForGround) {
+                waitingForGround = false;
+                LOGI("Чанк под игроком готов, физика включена");
+            }
+
+            player->updateWithHash(*world, &spatialHash, player::toInput(c), dt,
+                                   c.yaw, c.pitch);
+
+            // Смерть, возвращение и запомненный колодец — игрок
+            // должен узнать о каждом.
+            if (ui) {
+                if (player->justDied) {
+                    // Цена поражения называется вслух и сразу:
+                    // молча отнятое золото читается как поломка,
+                    // а не как правило игры.
+                    const auto gold = (unsigned long long)player->lostGold;
+                    const auto xp   = (unsigned long long)player->lostXp;
+                    if (gold > 0 && xp > 0) {
+                        ui->notify(cfg::trf("Lost %llu gold and %llu XP — the gold "
+                                            "waits where you fell", gold, xp),
+                                   ui::theme::NotifyPriority::High);
+                    } else if (gold > 0) {
+                        ui->notify(cfg::trf("Lost %llu gold — it waits "
+                                            "where you fell", gold),
+                                   ui::theme::NotifyPriority::High);
+                    } else if (xp > 0) {
+                        ui->notify(cfg::trf("You died and lost %llu XP", xp),
+                                   ui::theme::NotifyPriority::High);
+                    } else {
+                        ui->notify(cfg::T(cfg::StrKey::Notif_Died),
+                                   ui::theme::NotifyPriority::High);
+                    }
+                    // Прошлый узелок пропал — об этом тоже вслух:
+                    // иначе игрок пойдёт за ним и не найдёт.
+                    if (player->burnedGold > 0)
+                        ui->notify(cfg::trf("The %llu gold left at your last "
+                                            "death is gone",
+                                            (unsigned long long)player->burnedGold),
+                                   ui::theme::NotifyPriority::Normal);
+                    player->lostGold = player->lostXp = player->burnedGold = 0;
+                }
+                if (player->justRespawned)
+                    ui->notify(cfg::T(cfg::StrKey::Notif_Respawned),
+                               ui::theme::NotifyPriority::High);
+                if (player->newRespawnPoint)
+                    ui->notify(cfg::T(cfg::StrKey::Notif_WellBound),
+                               ui::theme::NotifyPriority::Normal);
+                // Логово: без слова об этом «вокруг одни волки»
+                // читается как поломка спавна.
+                // Удар о землю: без слова игрок не поймёт, за
+                // что у него убавилось здоровья.
+                if (player->lastFallDamage > 0.f)
+                    ui->notify(cfg::T(cfg::StrKey::Notif_Fall),
+                               ui::theme::NotifyPriority::High);
+                // Деревня: чем она живёт, видно по домам, но
+                // сказать об этом словами дешевле и вернее.
+                if (player->justDrowned)
+                    ui->notify(cfg::T(cfg::StrKey::Notif_Drowning),
+                               ui::theme::NotifyPriority::High);
+                // Про парирование рассказываем ровно один раз и
+                // ровно тогда, когда игрок уже что-то принял на
+                // защиту: до первого блока объяснять нечего, а
+                // после него у него в руках половина механики и
+                // не хватает второй.
+                if (player->pendingParryHint) {
+                    player->pendingParryHint = false;
+                    ui->notify(cfg::T(cfg::StrKey::Hint_Parry),
+                               ui::theme::NotifyPriority::High);
+                }
+                // Выученное заклинание: чем его колдовать, иначе
+                // не догадаться — руна молча появилась в поясе.
+                if (player->grantedRune != 0) {
+                    const auto& rdef = items::items().get(player->grantedRune);
+                    ui->notify(cfg::trf("New spell: %s. Equip its rune and attack to cast.",
+                                        cfg::tr(combat::weapons().get(
+                                            rdef.payload.weaponId).name)),
+                               ui::theme::NotifyPriority::High);
+                    player->grantedRune = 0;
+                }
+                if (player->enteredVillage) {
+                    cfg::StrKey k = cfg::StrKey::Notif_VillageFarmstead;
+                    switch (player->villageStyle) {
+                        case world::VillageStyle::Stonemason:
+                            k = cfg::StrKey::Notif_VillageStonemason; break;
+                        case world::VillageStyle::Garrison:
+                            k = cfg::StrKey::Notif_VillageGarrison;   break;
+                        case world::VillageStyle::Woodland:
+                            k = cfg::StrKey::Notif_VillageWoodland;   break;
+                        default: break;
+                    }
+                    ui->notify(cfg::T(k), ui::theme::NotifyPriority::Normal);
+                }
+                if (player->enteredLair) {
+                    cfg::StrKey k = cfg::StrKey::Notif_LairWolves;
+                    switch (player->lairKind) {
+                        case world::LairKind::Skeletons:
+                            k = cfg::StrKey::Notif_LairSkeletons; break;
+                        case world::LairKind::Goblins:
+                            k = cfg::StrKey::Notif_LairGoblins;   break;
+                        case world::LairKind::Slimes:
+                            k = cfg::StrKey::Notif_LairSlimes;    break;
+                        default: break;
+                    }
+                    ui->notify(cfg::T(k), ui::theme::NotifyPriority::High);
+                }
+            }
+
+            // Спасение из-под мира. Провалиться теперь неоткуда — ниже
+            // нулевой отметки мир отвечает камнем, — но сохранения,
+            // сделанные до этой починки, хранят игрока далеко внизу, да
+            // и любая будущая щель в столкновениях не должна означать
+            // падение без возврата.
+            glm::vec3 p = player->controller.state().position;
+            // NaN проходил мимо обеих проверок высоты (сравнения с NaN
+            // ложны), а (i32)floor(NaN) — неопределённое поведение: игрок
+            // навсегда «исчезал», и то же NaN уходило в сохранение.
+            const bool finite = std::isfinite(p.x) && std::isfinite(p.y) &&
+                                std::isfinite(p.z);
+            if (!finite) {
+                p = haveFinitePlayerPos_ ? lastFinitePlayerPos_
+                                         : glm::vec3(0.f, -1.f, 0.f);
+                p.y = -1.f;                // пусть спасёт ветка ниже
+            }
+            if (!finite || p.y < 0.f || p.y > (f32)world::CHUNK_SIZE_Y + 16.f) {
+                const i32 surf = world->generator().surfaceHeight(
+                    (i32)std::floor(p.x), (i32)std::floor(p.z));
+                const glm::vec3 rescued{ p.x, (f32)surf + 1.5f, p.z };
+                LOGW("Игрок вне мира (y=%.1f) — возвращён на поверхность y=%.1f",
+                     (double)p.y, (double)rescued.y);
+                player->controller.setPosition(rescued);
+            } else {
+                lastFinitePlayerPos_ = p;
+                haveFinitePlayerPos_ = true;
+            }
+        }
+
+        if (c.presses(player::PRESS_USE_ITEM)) {
+            if (auto* inv = player->inventory()) {
+                u32 slot = items::INV_HOTBAR_OFFSET + inv->activeHotbar;
+                player->useItem(*world, slot);
+            }
+        }
+
+        if (c.presses(player::PRESS_PLACE)) {
+            u16 blockId = player->selectedBlock();
+            if (blockId != 0) {
+                glm::vec3 before = player->controller.state().position;
+                if (player->tryPlaceBlock(*world, blockId)) {
+                    glm::vec3 d = player->aimDir();
+                    glm::vec3 target = player->controller.state().position +
+                                       glm::vec3(0.f, 1.3f, 0.f) + d * 2.f;
+                    audio::events().blockPlace(blockId, target);
+                }
+                (void)before;
+            }
+        }
+
+        // ---- Добыча ----
+        //
+        // Кнопку держат, а не жмут: блок бьют, пока она зажата, и
+        // сколько бить — решают блок и инструмент (Player::mine).
+        // Нажатие этого такта тоже в счёт: касание и первый опрос
+        // удержания приходятся на разные такты.
+        {
+            const bool pressed = c.presses(player::PRESS_BREAK);
+            const bool held = c.holds(player::HOLD_BREAK) || pressed;
+            const player::MineEvents me = player->mine(*world, pressed, held, dt);
+            const glm::vec3 at = glm::vec3(me.block) + glm::vec3(0.5f);
+            if (me.broke) {
+                audio::events().blockBreak(me.blockType, at);
+                // Щепки цвета самого блока.
+                world::blockBreakBurst(me.block, me.blockType);
+            } else if (me.hit) {
+                audio::events().hitBlock(me.blockType, at);
+                world::blockChipBurst(me.block, me.blockType, me.face);
+            } else if (me.refused) {
+                // Удар пришёлся, но взять нечем. Раньше это была
+                // полная тишина — неотличимая от «палец не попал»;
+                // теперь ещё и слово: чем же его брать.
+                audio::events().hitBlock(me.blockType, at);
+                if (ui) {
+                    if (me.needTool != items::ITEM_NONE)
+                        ui->notify(cfg::trf("Needs %s or better",
+                                            items::items().name(me.needTool)),
+                                   ui::theme::NotifyPriority::Normal);
+                    else
+                        ui->notify(cfg::tr("This can't be mined"),
+                                   ui::theme::NotifyPriority::Low);
+                }
+            }
+            // Ткнул и отпустил — блок не поддался. Добывают
+            // удержанием, и сказать об этом надо один раз.
+            if (me.shortTap && ui && !mineHoldHintShown_) {
+                mineHoldHintShown_ = true;
+                ui->notify(cfg::tr("Hold the button to mine"),
+                           ui::theme::NotifyPriority::Normal);
+            }
+        }
+
+        // Износ: сломалось или вот-вот сломается. Предупреждение —
+        // заранее, пока есть время дойти до наковальни.
+        if (ui && player->brokenItem != items::ITEM_NONE) {
+            ui->notify(cfg::trf("%s broke — repair it", items::items().name(player->brokenItem)),
+                       ui::theme::NotifyPriority::High);
+            audio::events().uiError();
+        }
+        if (ui && player->wornItem != items::ITEM_NONE)
+            ui->notify(cfg::trf("%s is almost broken", items::items().name(player->wornItem)),
+                       ui::theme::NotifyPriority::Normal);
+        player->brokenItem = player->wornItem = items::ITEM_NONE;
+
+    }
+
+    /// Представление игрового кадра: всё, что только показывает.
+    /// Идёт с шагом кадра, после тактов.
+    void presentFrame(f32 dt, bool uiBlockingInput) {
+        {
+            // Осадки идут вокруг ГЛАЗ, а не вокруг ног: от третьего
+            // лица камера стоит на пару блоков выше и позади, и
+            // столб дождя вокруг ступней в кадр попадал бы краем.
+            const glm::vec3 eye = render
+                ? render->camera().position()
+                : player->controller.state().position;
+            // Частицы и погода из настроек: сколько капель летает вокруг
+            // глаза. Сама погода — сила дождя, тучи, снег — не меняется.
+            precip.setDensity(render::particleBudget(
+                cfg::settingsConst().graphics.particles).precipDensity);
+            precip.update(*world, eye, weather.precip(), weather.snowMix(),
+                          weather.wind(), dt);
+
+            // Осколки живут в том же кадре и вокруг тех же глаз.
+            world::particles().update(*world, eye, dt);
+
+            // Дождь слышно. Снег — нет: он и в жизни беззвучен, и
+            // шипение под снегопадом читалось бы как дождь.
+            audio::events().setRain(weather.precip() *
+                                    (1.f - weather.snowMix()));
+        }
 
         // Ориентация сущностей.
         //
@@ -2452,203 +2958,6 @@ struct Engine final : platform::App {
         }
 
         if (!uiBlockingInput) {
-            // Обзор. Знаки здесь были плюсовые, и получалось «тяну
-            // мир за собой»: палец вправо — камера влево, палец вниз —
-            // взгляд вверх. Привычно наоборот: куда ведёшь палец, туда
-            // и смотришь. Проверяется прямо: рост yaw уводит объекты
-            // вправо по экрану (значит, камера поворачивается влево),
-            // рост pitch — вниз (камера задирается вверх).
-            const glm::vec2 camDelta = touch.cameraDelta();
-            cameraYawPitch.x -= camDelta.x * 3.0f;
-            // Угол копился без предела: за долгую игру набегали тысячи
-            // радиан, у float оставалось меньше точности на мелкое
-            // движение пальца, а приведение угла в hurtAngle крутило
-            // цикл тем дольше, чем больше угол. Синусам всё равно.
-            cameraYawPitch.x = std::remainder(cameraYawPitch.x, 6.28318531f);
-            cameraYawPitch.y = glm::clamp(
-                cameraYawPitch.y - camDelta.y * 3.0f, -1.5f, 1.5f);
-
-            // Щипок двумя пальцами в середине экрана — дальность
-            // камеры от третьего лица, от метра до десяти. Запоминается
-            // в настройках и пишется на диск вместе с ними при уходе
-            // приложения в фон.
-            if (const f32 zoom = touch.pinchZoom(); zoom != 1.f) {
-                player->zoomCamera(zoom);
-                cfg::settings().cameraDistance = player->thirdPersonDistance;
-            }
-
-            player::PlayerInput pin;
-            pin.moveAxis      = touch.moveAxis();
-            pin.jumpPressed   = evJump_;
-            pin.jumpHeld      = touch.isButtonHeld(btnJump_);
-            // Бег — двойное нажатие по джойстику, а не кнопка.
-            pin.sprint        = touch.sprintActive();
-            pin.attackPressed = evAttack_;
-            pin.attackHeld    = touch.isButtonHeld(btnAttack_);
-            pin.finisherInput = evFinish_;
-            pin.interactPressed = evInteract_;
-            pin.dashPressed   = evDash_;
-            // Удержание ИЛИ нажатие этого кадра: касание и первый
-            // опрос удержания приходятся на разные кадры, и без «или»
-            // защита вставала бы на кадр позже касания — а окно
-            // парирования всего в двести двадцать миллисекунд.
-            pin.blockHeld     = touch.isButtonHeld(btnBlock_) || evBlock_;
-
-            // Записываем скорость до апдейта (для звука шагов).
-            glm::vec3 prevPos = player->controller.state().position;
-
-            // Phase 15: обновляем spatial hash перед боем
-            spatialHash.ensureFresh(registry);
-
-            // Пока чанк под игроком не сгенерирован, мир о нём ничего
-            // не знает: всё вокруг считается камнем, и столкновения
-            // вытолкнут игрока вверх. Ждём — это доли секунды на старте.
-            const glm::vec3 prePos = player->controller.state().position;
-            const bool groundKnown = world->isReadyAt((i32)std::floor(prePos.x),
-                                                      (i32)std::floor(prePos.z));
-            if (!groundKnown) {
-                if (!waitingForGround) {
-                    waitingForGround = true;
-                    LOGI("Жду генерацию чанка под игроком (%.1f %.1f)",
-                         (double)prePos.x, (double)prePos.z);
-                }
-            } else {
-                if (waitingForGround) {
-                    waitingForGround = false;
-                    LOGI("Чанк под игроком готов, физика включена");
-                }
-
-                player->updateWithHash(*world, &spatialHash, pin, dt,
-                                       cameraYawPitch.x, cameraYawPitch.y);
-
-                // Смерть, возвращение и запомненный колодец — игрок
-                // должен узнать о каждом.
-                if (ui) {
-                    if (player->justDied) {
-                        // Цена поражения называется вслух и сразу:
-                        // молча отнятое золото читается как поломка,
-                        // а не как правило игры.
-                        const auto gold = (unsigned long long)player->lostGold;
-                        const auto xp   = (unsigned long long)player->lostXp;
-                        if (gold > 0 && xp > 0) {
-                            ui->notify(cfg::trf("Lost %llu gold and %llu XP — the gold "
-                                                "waits where you fell", gold, xp),
-                                       ui::theme::NotifyPriority::High);
-                        } else if (gold > 0) {
-                            ui->notify(cfg::trf("Lost %llu gold — it waits "
-                                                "where you fell", gold),
-                                       ui::theme::NotifyPriority::High);
-                        } else if (xp > 0) {
-                            ui->notify(cfg::trf("You died and lost %llu XP", xp),
-                                       ui::theme::NotifyPriority::High);
-                        } else {
-                            ui->notify(cfg::T(cfg::StrKey::Notif_Died),
-                                       ui::theme::NotifyPriority::High);
-                        }
-                        // Прошлый узелок пропал — об этом тоже вслух:
-                        // иначе игрок пойдёт за ним и не найдёт.
-                        if (player->burnedGold > 0)
-                            ui->notify(cfg::trf("The %llu gold left at your last "
-                                                "death is gone",
-                                                (unsigned long long)player->burnedGold),
-                                       ui::theme::NotifyPriority::Normal);
-                        player->lostGold = player->lostXp = player->burnedGold = 0;
-                    }
-                    if (player->justRespawned)
-                        ui->notify(cfg::T(cfg::StrKey::Notif_Respawned),
-                                   ui::theme::NotifyPriority::High);
-                    if (player->newRespawnPoint)
-                        ui->notify(cfg::T(cfg::StrKey::Notif_WellBound),
-                                   ui::theme::NotifyPriority::Normal);
-                    // Логово: без слова об этом «вокруг одни волки»
-                    // читается как поломка спавна.
-                    // Удар о землю: без слова игрок не поймёт, за
-                    // что у него убавилось здоровья.
-                    if (player->lastFallDamage > 0.f)
-                        ui->notify(cfg::T(cfg::StrKey::Notif_Fall),
-                                   ui::theme::NotifyPriority::High);
-                    // Деревня: чем она живёт, видно по домам, но
-                    // сказать об этом словами дешевле и вернее.
-                    if (player->justDrowned)
-                        ui->notify(cfg::T(cfg::StrKey::Notif_Drowning),
-                                   ui::theme::NotifyPriority::High);
-                    // Про парирование рассказываем ровно один раз и
-                    // ровно тогда, когда игрок уже что-то принял на
-                    // защиту: до первого блока объяснять нечего, а
-                    // после него у него в руках половина механики и
-                    // не хватает второй.
-                    if (player->pendingParryHint) {
-                        player->pendingParryHint = false;
-                        ui->notify(cfg::T(cfg::StrKey::Hint_Parry),
-                                   ui::theme::NotifyPriority::High);
-                    }
-                    // Выученное заклинание: чем его колдовать, иначе
-                    // не догадаться — руна молча появилась в поясе.
-                    if (player->grantedRune != 0) {
-                        const auto& rdef = items::items().get(player->grantedRune);
-                        ui->notify(cfg::trf("New spell: %s. Equip its rune and attack to cast.",
-                                            cfg::tr(combat::weapons().get(
-                                                rdef.payload.weaponId).name)),
-                                   ui::theme::NotifyPriority::High);
-                        player->grantedRune = 0;
-                    }
-                    if (player->enteredVillage) {
-                        cfg::StrKey k = cfg::StrKey::Notif_VillageFarmstead;
-                        switch (player->villageStyle) {
-                            case world::VillageStyle::Stonemason:
-                                k = cfg::StrKey::Notif_VillageStonemason; break;
-                            case world::VillageStyle::Garrison:
-                                k = cfg::StrKey::Notif_VillageGarrison;   break;
-                            case world::VillageStyle::Woodland:
-                                k = cfg::StrKey::Notif_VillageWoodland;   break;
-                            default: break;
-                        }
-                        ui->notify(cfg::T(k), ui::theme::NotifyPriority::Normal);
-                    }
-                    if (player->enteredLair) {
-                        cfg::StrKey k = cfg::StrKey::Notif_LairWolves;
-                        switch (player->lairKind) {
-                            case world::LairKind::Skeletons:
-                                k = cfg::StrKey::Notif_LairSkeletons; break;
-                            case world::LairKind::Goblins:
-                                k = cfg::StrKey::Notif_LairGoblins;   break;
-                            case world::LairKind::Slimes:
-                                k = cfg::StrKey::Notif_LairSlimes;    break;
-                            default: break;
-                        }
-                        ui->notify(cfg::T(k), ui::theme::NotifyPriority::High);
-                    }
-                }
-
-                // Спасение из-под мира. Провалиться теперь неоткуда — ниже
-                // нулевой отметки мир отвечает камнем, — но сохранения,
-                // сделанные до этой починки, хранят игрока далеко внизу, да
-                // и любая будущая щель в столкновениях не должна означать
-                // падение без возврата.
-                glm::vec3 p = player->controller.state().position;
-                // NaN проходил мимо обеих проверок высоты (сравнения с NaN
-                // ложны), а (i32)floor(NaN) — неопределённое поведение: игрок
-                // навсегда «исчезал», и то же NaN уходило в сохранение.
-                const bool finite = std::isfinite(p.x) && std::isfinite(p.y) &&
-                                    std::isfinite(p.z);
-                if (!finite) {
-                    p = haveFinitePlayerPos_ ? lastFinitePlayerPos_
-                                             : glm::vec3(0.f, -1.f, 0.f);
-                    p.y = -1.f;                // пусть спасёт ветка ниже
-                }
-                if (!finite || p.y < 0.f || p.y > (f32)world::CHUNK_SIZE_Y + 16.f) {
-                    const i32 surf = world->generator().surfaceHeight(
-                        (i32)std::floor(p.x), (i32)std::floor(p.z));
-                    const glm::vec3 rescued{ p.x, (f32)surf + 1.5f, p.z };
-                    LOGW("Игрок вне мира (y=%.1f) — возвращён на поверхность y=%.1f",
-                         (double)p.y, (double)rescued.y);
-                    player->controller.setPosition(rescued);
-                } else {
-                    lastFinitePlayerPos_ = p;
-                    haveFinitePlayerPos_ = true;
-                }
-            }
-
             // Phase 14: звук шагов
             if (player->controller.state().onGround) {
                 f32 hs = glm::length(glm::vec2(
@@ -2672,92 +2981,6 @@ struct Engine final : platform::App {
             } else {
                 footstepTimer = 0.f;
             }
-            (void)prevPos;
-
-            if (evUseItem_) {
-                if (auto* inv = player->inventory()) {
-                    u32 slot = items::INV_HOTBAR_OFFSET + inv->activeHotbar;
-                    player->useItem(*world, slot);
-                }
-            }
-
-            if (evPlace_) {
-                u16 blockId = player->selectedBlock();
-                if (blockId != 0) {
-                    glm::vec3 before = player->controller.state().position;
-                    if (player->tryPlaceBlock(*world, blockId)) {
-                        glm::vec3 d = player->aimDir();
-                        glm::vec3 target = player->controller.state().position +
-                                           glm::vec3(0.f, 1.3f, 0.f) + d * 2.f;
-                        audio::events().blockPlace(blockId, target);
-                    }
-                    (void)before;
-                }
-            }
-
-            // ---- Добыча ----
-            //
-            // Кнопку держат, а не жмут: блок бьют, пока она зажата, и
-            // сколько бить — решают блок и инструмент (Player::mine).
-            // Нажатие этого кадра тоже в счёт: касание и первый опрос
-            // удержания приходятся на разные кадры.
-            {
-                const bool held = touch.isButtonHeld(btnBreak_) || evBreak_;
-                const player::MineEvents me = player->mine(*world, evBreak_, held, dt);
-                const glm::vec3 at = glm::vec3(me.block) + glm::vec3(0.5f);
-                if (me.broke) {
-                    audio::events().blockBreak(me.blockType, at);
-                    // Щепки цвета самого блока.
-                    world::blockBreakBurst(me.block, me.blockType);
-                } else if (me.hit) {
-                    audio::events().hitBlock(me.blockType, at);
-                    world::blockChipBurst(me.block, me.blockType, me.face);
-                } else if (me.refused) {
-                    // Удар пришёлся, но взять нечем. Раньше это была
-                    // полная тишина — неотличимая от «палец не попал»;
-                    // теперь ещё и слово: чем же его брать.
-                    audio::events().hitBlock(me.blockType, at);
-                    if (ui) {
-                        if (me.needTool != items::ITEM_NONE)
-                            ui->notify(cfg::trf("Needs %s or better",
-                                                items::items().name(me.needTool)),
-                                       ui::theme::NotifyPriority::Normal);
-                        else
-                            ui->notify(cfg::tr("This can't be mined"),
-                                       ui::theme::NotifyPriority::Low);
-                    }
-                }
-                // Ткнул и отпустил — блок не поддался. Добывают
-                // удержанием, и сказать об этом надо один раз.
-                if (me.shortTap && ui && !mineHoldHintShown_) {
-                    mineHoldHintShown_ = true;
-                    ui->notify(cfg::tr("Hold the button to mine"),
-                               ui::theme::NotifyPriority::Normal);
-                }
-            }
-
-            // Износ: сломалось или вот-вот сломается. Предупреждение —
-            // заранее, пока есть время дойти до наковальни.
-            if (ui && player->brokenItem != items::ITEM_NONE) {
-                ui->notify(cfg::trf("%s broke — repair it", items::items().name(player->brokenItem)),
-                           ui::theme::NotifyPriority::High);
-                audio::events().uiError();
-            }
-            if (ui && player->wornItem != items::ITEM_NONE)
-                ui->notify(cfg::trf("%s is almost broken", items::items().name(player->wornItem)),
-                           ui::theme::NotifyPriority::Normal);
-            player->brokenItem = player->wornItem = items::ITEM_NONE;
-
-            world->update(player->controller.state().position);
-
-            // Phase 15: обновление пикапов с raycast-коллизией.
-            pickedUp_.clear();
-            items::updatePickups(*world, registry, player->entity(),
-                                 player->controller.state().position, dt,
-                                 &pickedUp_);
-            if (ui)
-                for (const auto& pk : pickedUp_) ui->notePickup(pk.itemId, pk.count);
-            items::updateTrampolines(registry, dt);
 
             if (ui) {
                 // Кого игрок сейчас бьёт — в интерфейс обычной
@@ -2790,50 +3013,60 @@ struct Engine final : platform::App {
                     }
                 }
             }
+        }
 
-            unloadTimer += dt;
-            if (unloadTimer >= 2.0f) {
-                unloadTimer = 0.f;
-                const glm::vec3 pp = player->controller.state().position;
-                auto toUnload = world->collectUnloadCandidates(pp);
+        // Подгрузка и выгрузка мира — вокруг всех участников и при
+        // открытом экране тоже: мир не стоит ради одного участника.
+        // Это не симуляция — подгрузка только заказывает чанки, и
+        // чем чаще, тем раньше они придут.
+        refreshParticipants();
+        world->update(participantCenters_);
 
-                // Сверх круга — ещё и потолок памяти. Круг считает
-                // чанки, потолок считает мегабайты, и второе система
-                // спрашивает строже: при дальности 12 круг держит под
-                // 450 чанков, это 115 МБ одних вокселей, а на планшете
-                // дальность больше и предела не было вовсе.
-                //
-                // Тем же путём, что и обычная выгрузка: меши этих
-                // чанков лежат в видеопамяти, и забыть их обязан ещё
-                // и рендер.
-                auto overBudget = world->collectOverBudget(pp);
-                if (!overBudget.empty()) {
-                    LOGI("память мира: %zu МБ при потолке %zu МБ — "
-                         "выгружаем %zu дальних чанков",
-                         world->residentBytes() >> 20,
-                         world->memoryBudget()  >> 20,
-                         overBudget.size());
-                    toUnload.insert(toUnload.end(),
-                                    overBudget.begin(), overBudget.end());
-                    std::sort(toUnload.begin(), toUnload.end(),
-                              [](const world::ChunkCoord& a,
-                                 const world::ChunkCoord& b) {
-                                  return a.x != b.x ? a.x < b.x : a.z < b.z;
-                              });
-                    toUnload.erase(std::unique(toUnload.begin(), toUnload.end()),
-                                   toUnload.end());
-                }
+        unloadTimer += dt;
+        if (unloadTimer >= 2.0f) {
+            unloadTimer = 0.f;
+            auto toUnload = world->collectUnloadCandidates(participantCenters_);
 
-                if (!toUnload.empty()) {
-                    for (const auto& c : toUnload) render->forgetChunk(c);
-                    world->removeChunks(toUnload);
-                }
+            // Сверх круга — ещё и потолок памяти. Круг считает
+            // чанки, потолок считает мегабайты, и второе система
+            // спрашивает строже: при дальности 12 круг держит под
+            // 450 чанков, это 115 МБ одних вокселей, а на планшете
+            // дальность больше и предела не было вовсе.
+            //
+            // Тем же путём, что и обычная выгрузка: меши этих
+            // чанков лежат в видеопамяти, и забыть их обязан ещё
+            // и рендер.
+            auto overBudget = world->collectOverBudget(participantCenters_);
+            if (!overBudget.empty()) {
+                LOGI("память мира: %zu МБ при потолке %zu МБ — "
+                     "выгружаем %zu дальних чанков",
+                     world->residentBytes() >> 20,
+                     world->memoryBudget()  >> 20,
+                     overBudget.size());
+                toUnload.insert(toUnload.end(),
+                                overBudget.begin(), overBudget.end());
+                std::sort(toUnload.begin(), toUnload.end(),
+                          [](const world::ChunkCoord& a,
+                             const world::ChunkCoord& b) {
+                              return a.x != b.x ? a.x < b.x : a.z < b.z;
+                          });
+                toUnload.erase(std::unique(toUnload.begin(), toUnload.end()),
+                               toUnload.end());
+            }
+
+            if (!toUnload.empty()) {
+                for (const auto& c : toUnload) render->forgetChunk(c);
+                world->removeChunks(toUnload);
             }
         }
 
         // Камера
         auto& cam = render->camera();
-        cam.setTargetPosition(player->controller.state().position);
+        // Камера идёт за игроком между тактами, как и его модель
+        // (ecs/interpolation.h): иначе на частом экране картинка
+        // стояла бы кадр-другой и прыгала.
+        cam.setTargetPosition(ecs::smoothPosition(
+            prevPlayerPos_, player->controller.state().position, drawAlpha_));
         cam.setFirstPerson(player->cameraMode == player::CameraMode::FirstPerson);
         cam.setFirstPersonEye(player->firstPersonEye);
         cam.setThirdPersonDistance(player->thirdPersonDistance);
@@ -2876,82 +3109,6 @@ struct Engine final : platform::App {
                        world::SCENE_SKY_LIGHT, world::SCENE_TIME_OF_DAY);
         }
         cam.followTarget(*world, player->aimDir());
-
-        // Мир
-        if (spawner && player) {
-            const glm::vec3 ppos = player->controller.state().position;
-            spawner->update(*world, registry, ppos, dayCycle, worldSeed, dt);
-            mobs::updateMobs(*world, registry, player->entity(), ppos, dt);
-        }
-        if (npcSpawner && player) {
-            const glm::vec3 ppos = player->controller.state().position;
-            npcSpawner->update(*world, registry, ppos, worldSeed, dt);
-            npc::updateNpcs(*world, registry, player->entity(), ppos, dt);
-        }
-        // Ловушки: сперва заводим и перезаряжаем, потом смотрим,
-        // не наступил ли кто. В обратном порядке только что
-        // заведённая ловушка срабатывала бы в тот же кадр, ещё до
-        // того, как игрок её увидит.
-        if (trapSpawner && player) {
-            const glm::vec3 ppos = player->controller.state().position;
-            trapSpawner->update(*world, registry, ppos, worldSeed, dt);
-            const f32 hurt = hazards::tickTraps(registry, player->entity(),
-                                                ppos, dt);
-            if (hurt > 0.f && ui)
-                ui->notify(cfg::T(cfg::StrKey::Notif_Trap),
-                           ui::theme::NotifyPriority::High);
-
-            // Тайник: докопавшемуся высыпается всё разом.
-            if (treasures.update(*world, registry, ppos, worldSeed) > 0 && ui)
-                ui->notify(cfg::T(cfg::StrKey::Notif_Treasure),
-                           ui::theme::NotifyPriority::High);
-        }
-        if (stationSpawner && player) {
-            const glm::vec3 ppos = player->controller.state().position;
-            stationSpawner->update(registry, *world, ppos, worldSeed, dt);
-        }
-        if (altarSpawner && player) {
-            const glm::vec3 ppos = player->controller.state().position;
-            altarSpawner->update(registry, *world, ppos, worldSeed, dt);
-        }
-
-        combat::updateProjectiles(*world, registry, dt);
-        combat::updateHitFx(registry, dt);
-        combat::tickStatuses(registry, dt);
-        // Огонь — после статусов: погасший в этот кадр не должен
-        // пылать ещё кадр. Дождь гасит открытое пламя, снег — нет.
-        world::fires().update(*world, registry,
-                              weather.precip() * (1.f - weather.snowMix()), dt);
-        // Отметки «откуда ударили» гаснут сами: у них своё время
-        // жизни, не привязанное ни к бою, ни к здоровью.
-        if (auto* hm = registry.get<combat::HurtMarks>(player->entity()))
-            combat::tickHurtMarks(*hm, dt);
-
-        progression::tickProgression(registry, dt);
-        quests::tickQuestTime(registry, (u32)player->entity(), dt);
-        // Цели «принеси N таких-то» считаются по сумке, а не по
-        // событиям подбора: потратил принесённое — цель снова не
-        // выполнена.
-        quests::syncCarriedProgress(registry, (u32)player->entity());
-
-        locCheckTimer_ += dt;
-        if (locCheckTimer_ >= 0.5f) {
-            locCheckTimer_ = 0.f;
-            auto p = player->controller.state().position;
-            const glm::ivec3 ip{ (i32)p.x, (i32)p.y, (i32)p.z };
-            quests::notifyLocationReached(registry, (u32)player->entity(), ip);
-
-            // Первая цель. Выдаётся здесь, а не при рождении: цель
-            // ищется В МИРЕ, а мир вокруг игрока к первому кадру ещё
-            // не готов. Проверяется на той же полусекундной доле,
-            // что и «дошёл ли» — чаще незачем, а сама выдача
-            // случается ровно однажды: журнал перестаёт быть пустым.
-            if (!firstStepsDone_) {
-                firstStepsDone_ =
-                    quests::offerFirstSteps(registry, *world,
-                                            player->entity(), ip).valid();
-            }
-        }
 
         // Phase 14: audio update
         {
@@ -3045,9 +3202,6 @@ struct Engine final : platform::App {
             ui->setViewYaw(cameraYawPitch.x);
         }
 
-        evJump_ = evBreak_ = evPlace_ = evAttack_ = evFinish_ =
-            evInteract_ = evUseItem_ = evDash_ = evBlock_ = false;
-
         touch.endFrame();
     }
 
@@ -3081,6 +3235,11 @@ struct Engine final : platform::App {
             }
         }
 
+        // Кого показывает интерфейс, решает этот кадр: указатели с
+        // прошлого могли пережить свой мир (ролик закрыт, мир сменён).
+        overlayPlayer_ = nullptr;
+        overlayWorld_  = nullptr;
+
         // Презентация: свой мир, свой реестр, свой герой.
         if (render && presentation_) {
             present::Presentation& P = *presentation_;
@@ -3088,7 +3247,7 @@ struct Engine final : platform::App {
                 render::particleBudget(cfg::settingsConst().graphics.particles);
             render::precipInstances(P.precip(), 0.f, render->camera().position(),
                                     precipInstances, budget);
-            render->setPrecip(precipInstances.data(), (u32)precipInstances.size());
+            entityLayer_.setPrecip(precipInstances.data(), (u32)precipInstances.size());
             render::particleInstances(world::particles(), render->camera().position(),
                                       particleInstances, budget);
             // Время ролика, а не приложения: вода, трава и искры
@@ -3096,9 +3255,13 @@ struct Engine final : platform::App {
             const f32 t = P.time();
             render::pickupGlints(P.registry(), t, render->camera().position(),
                                  particleInstances);
-            render->setParticles(particleInstances.data(), (u32)particleInstances.size());
-            render->prepareFrame(vk, P.world(), P.registry(), t, dt,
-                                 &P.hero(), P.target(), fps);
+            entityLayer_.setParticles(particleInstances.data(), (u32)particleInstances.size());
+            render->setOutline(render::aimOutline(P.world(), P.target(), &P.hero()));
+            render::gameLights(&P.hero(), gameLights_);
+            render->setTransientLights(gameLights_.data(), (u32)gameLights_.size());
+            overlayPlayer_ = &P.hero();
+            overlayWorld_  = &P.world();
+            render->prepareFrame(vk, P.world(), P.registry(), t, dt);
             if (render->takeAutoChange()) cfg::settings().save(settingsPath);
             return;
         }
@@ -3116,19 +3279,23 @@ struct Engine final : platform::App {
                 render::particleBudget(cfg::settingsConst().graphics.particles);
             render::precipInstances(precip, weather.snowMix(),
                                     render->camera().position(), precipInstances, budget);
-            render->setPrecip(precipInstances.data(), (u32)precipInstances.size());
+            entityLayer_.setPrecip(precipInstances.data(), (u32)precipInstances.size());
 
             render::particleInstances(world::particles(),
                                       render->camera().position(),
                                       particleInstances, budget);
             // Искры над тем, что лежит и ждёт, — тем же потоком.
             render::pickupGlints(registry, timeSec, render->camera().position(),
-                                 particleInstances);
-            render->setParticles(particleInstances.data(),
-                                 (u32)particleInstances.size());
+                                 particleInstances, drawAlpha_);
+            entityLayer_.setParticles(particleInstances.data(),
+                                      (u32)particleInstances.size());
 
-        render->prepareFrame(vk, *world, registry, timeSec, dt,
-                                 player.get(), hit, fps);
+            render->setOutline(render::aimOutline(*world, hit, player.get()));
+            render::gameLights(player.get(), gameLights_);
+            render->setTransientLights(gameLights_.data(), (u32)gameLights_.size());
+            overlayPlayer_ = player.get();
+            overlayWorld_  = world.get();
+            render->prepareFrame(vk, *world, registry, timeSec, dt, drawAlpha_);
             // Пресет Auto сменил уровень по замеру — настройки поменялись
             // сами и должны пережить перезапуск.
             if (render->takeAutoChange()) cfg::settings().save(settingsPath);
@@ -3269,6 +3436,9 @@ struct Engine final : platform::App {
     // Ожидание программного предела частоты (config::FrameRate).
     f32 msPace = 0.f;
     u32 msFrames = 0;
+    /// Тактов симуляции за время сводки: их отношение к кадрам
+    /// показывает, во что обходится частота такта на этом устройстве.
+    u32 statTicks_ = 0;
     // Время GPU по проходам и число команд рисования в каждом.
     // Сумма проходов равна времени кадра по построению: проход
     // начинается там, где кончился предыдущий.
@@ -3395,6 +3565,7 @@ struct Engine final : platform::App {
                  "дыр %u (ждут меша %u) "
                  "| мобы %u, NPC %u, предметы %u, снаряды %u "
                  "| интерфейс: вершин %u, нарисовано %u, экран %d "
+                 "| тактов на кадр %.2f "
                  "| мс: логика %.1f, подготовка %.1f, рисование %.1f "
                  "(ожидание экрана %.1f, запись команд %.1f, "
                  "отправка и показ %.1f, GPU %s%.1f)",
@@ -3407,18 +3578,19 @@ struct Engine final : platform::App {
                  render ? render->drawnIndices() : 0u,
                  render ? render->emptyChunks() : 0u,
                  render ? render->waitingChunks() : 0u,
-                 render ? render->mobInstances() : 0u,
-                 render ? render->npcInstances() : 0u,
+                 render ? entityLayer_.mobInstances() : 0u,
+                 render ? entityLayer_.npcInstances() : 0u,
                  // Выпавшие предметы и снаряды в сводке не
                  // печатались вовсе. А это кубы 0.35 блока,
                  // которые рисуются поверх уже готового ландшафта:
                  // по картинке сотня таких кубиков неотличима от
                  // артефакта рендера, по числу — сразу видна.
-                 render ? render->itemInstances() : 0u,
-                 render ? render->projInstances() : 0u,
+                 render ? entityLayer_.itemInstances() : 0u,
+                 render ? entityLayer_.projInstances() : 0u,
                  ui ? ui->lastVertices() : 0u,
                  ui ? ui->lastDrawn() : 0u,
                  ui ? (int)ui->screen : -1,
+                 (double)((f32)statTicks_ / n),
                  (double)(msUpdate / n), (double)(msPrepare / n),
                  (double)(msDraw / n),
                  (double)(msWait / n), (double)(msRecord / n),
@@ -3496,10 +3668,12 @@ struct Engine final : platform::App {
                 msPass[i] = 0.f; drawPass[i] = 0;
             }
             msFrames = 0;
+            statTicks_ = 0;
         }
     }
 };
 
+#if defined(__ANDROID__)
 // ============================================================
 // Точка входа. Вызывается из android_native_app_glue (код на C),
 // поэтому имя не должно искажаться C++-манглингом. Цикл событий и
@@ -3527,9 +3701,47 @@ extern "C" void android_main(android_app* app) {
 
 
     // Содержимое игры — до первого мира: движок знает только воздух.
-    content::registerAll();
-
+    // Файлы контента лежат в APK, их читают через менеджер ассетов.
     platform::AndroidPlatform platform;
+    platform.assets.reset(app->activity ? app->activity->assetManager : nullptr);
+    content::registerAll(platform.assets);
+
     Engine eng(platform.host());
     platform::runAndroid(app, platform, eng);
 }
+
+#else
+
+// ============================================================
+// Точка входа на компьютере (SDL3): рабочий инструмент — настоящая
+// игра без телефона (решение Р2). Первый довод — каталог ассетов с
+// шейдерами (по умолчанию build/desktop/assets).
+// ============================================================
+int main(int argc, char** argv) {
+    const std::string assetsDir = argc > 1 ? argv[1] : "build/desktop/assets";
+
+    platform::SdlPlatform platform({ assetsDir });
+    if (!platform.init("VoxelRPG", 1280, 720, "", "VoxelRPG")) return 1;
+
+    // Журнал — в каталог данных, как на телефоне.
+    const std::string data = platform.services.dataDir();
+    crash::init(data.c_str(), nullptr);
+    LOGI("================================================");
+    LOGI(" VoxelRPG: компьютер (SDL3)");
+#ifdef VOXEL_BUILD_SHA
+    LOGI(" сборка: %s", VOXEL_BUILD_SHA);
+#endif
+    LOGI(" ассеты: %s, данные: %s", assetsDir.c_str(), data.c_str());
+    LOGI("================================================");
+
+    // Содержимое игры — до первого мира: движок знает только воздух.
+    // Файлы контента tools/desktop/run.sh кладёт в тот же каталог
+    // ассетов, что и шейдеры, — как в APK.
+    content::registerAll(platform.assets);
+
+    Engine eng(platform.host());
+    platform::runSdl(platform, eng);
+    return 0;
+}
+
+#endif

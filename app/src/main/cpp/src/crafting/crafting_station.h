@@ -7,6 +7,7 @@
 #include "../ecs/registry.h"
 #include "../world/chunk_manager.h"
 #include "recipe.h"
+#include "../sim/participants.h"
 #include <glm/glm.hpp>
 
 namespace crafting {
@@ -32,7 +33,7 @@ class StationSpawner {
 public:
     void update(ecs::Registry& reg,
                 world::ChunkManager& world,
-                const glm::vec3& playerPos,
+                sim::Participants who,
                 u64 worldSeed,
                 f32 dt = 1.f / 60.f);
 

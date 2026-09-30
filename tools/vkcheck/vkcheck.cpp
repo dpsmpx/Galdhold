@@ -43,6 +43,7 @@
 #include "world/chunk.h"
 #include "world/block_types.h"
 #include "platform/dir_assets.h"
+#include "data/toml.h"
 #include "world/terrain.h"
 #include "world/features.h"
 #include "present/scene.h"
@@ -128,6 +129,18 @@ int main(int argc, char** argv) {
     // (у инструмента свой список исходников, звука в нём нет).
     world::registerBlockTypes();
     render::registerFloraContent();
+    // Виды мобов и жителей — из файлов контента, как в игре (ролик
+    // рисует их).
+    {
+        const platform::DirAssets gameData({ "app/src/main/data" });
+        data::Errors err;
+        mobs::MobRegistry::load(gameData, err);
+        npc::NpcRegistry::load(gameData, err);
+        if (!err.ok()) {
+            err.report("vkcheck");
+            return 1;
+        }
+    }
     int   W = 900, H = 560;
     u64   seed = 12648430;
     float px = 33.6f, pz = -2.7f, height = 5.f, yaw = 1.2f, pitch = -0.10f;

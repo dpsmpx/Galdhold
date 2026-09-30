@@ -85,7 +85,7 @@ void trapPointsNear(const glm::vec3& around, u64 worldSeed,
 }
 
 void TrapSpawner::update(world::ChunkManager& world, ecs::Registry& reg,
-                         const glm::vec3& playerPos, u64 worldSeed, f32 dt)
+                         sim::Participants who, u64 worldSeed, f32 dt)
 {
     // ---- Перезарядка и уборка ----
     {
@@ -100,9 +100,8 @@ void TrapSpawner::update(world::ChunkManager& world, ecs::Registry& reg,
                 t->rearm -= dt;
                 if (t->rearm <= 0.f) t->armed = true;
             }
-            glm::vec3 d = tf->position - playerPos;
-            d.y = 0.f;
-            if (glm::length(d) > DESPAWN_DIST) gone.push_back(e);
+            if (sim::nearestParticipantDist2(who, tf->position) > DESPAWN_DIST * DESPAWN_DIST)
+                gone.push_back(e);
         }
         for (auto e : gone) {
             reg.destroy(e);
@@ -115,13 +114,17 @@ void TrapSpawner::update(world::ChunkManager& world, ecs::Registry& reg,
     if (timer_ < 1.0f) return;
     timer_ = 0.f;
 
-    std::vector<TrapPoint> points;
-    trapPointsNear(playerPos, worldSeed, world.generator(), points);
+    // Точки — вокруг каждого участника; общая точка двоих заводится
+    // один раз: её узнает проверка «уже заведена».
+    std::vector<TrapPoint> points, near;
+    for (const sim::ParticipantView& pv : who) {
+        trapPointsNear(pv.position, worldSeed, world.generator(), near);
+        points.insert(points.end(), near.begin(), near.end());
+    }
 
     for (const auto& p : points) {
-        const f32 ddx = (f32)p.pos.x - playerPos.x;
-        const f32 ddz = (f32)p.pos.z - playerPos.z;
-        if (ddx * ddx + ddz * ddz > SPAWN_DIST * SPAWN_DIST) continue;
+        if (sim::nearestParticipantDist2(who, glm::vec3(p.pos)) > SPAWN_DIST * SPAWN_DIST)
+            continue;
 
         // Уже заведена?
         bool exists = false;

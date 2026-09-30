@@ -4,6 +4,7 @@
  */
 #pragma once
 #include "../core/types.h"
+#include <string_view>
 #include "../entity/locomotion.h"
 #include "damage.h"
 #include <glm/glm.hpp>
@@ -99,5 +100,9 @@ private:
 };
 
 inline const WeaponRegistry& weapons() { return WeaponRegistry::instance(); }
+
+/// Оружие по английскому имени из реестра; WEAPON_NONE — такого нет.
+/// Так на оружие ссылаются файлы контента: по имени, а не по номеру.
+u16 weaponByName(std::string_view name);
 
 } // namespace combat

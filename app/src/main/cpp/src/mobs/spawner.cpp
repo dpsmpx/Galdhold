@@ -243,149 +243,138 @@ ecs::Entity spawnMob(world::ChunkManager& world,
 }
 
 void Spawner::updateGarrison(world::ChunkManager& world, ecs::Registry& reg,
-                             const glm::vec3& playerPos, u64 worldSeed, f32 dt)
+                             sim::Participants who, u64 worldSeed, f32 dt)
 {
     garrisonTimer_ += dt;
     if (garrisonTimer_ < 2.0f) return;
     garrisonTimer_ = 0.f;
 
-    const i32 sx = (i32)std::floor(playerPos.x / (f32)world::SUPER_CHUNK_BLOCKS);
-    const i32 sz = (i32)std::floor(playerPos.z / (f32)world::SUPER_CHUNK_BLOCKS);
-
     auto& blocks = world::blocks();
     world::VoxelReader rd(world);
 
-    for (i32 dz = -1; dz <= 1; ++dz)
-        for (i32 dx = -1; dx <= 1; ++dx) {
-            const i32 cx = sx + dx, cz = sz + dz;
-            const u64 key = ((u64)(u32)cx << 32) | (u32)cz;
-            if (garrisonPlaced_.count(key)) continue;
+    // Супер-чанки вокруг всех участников, каждый по разу.
+    for (const glm::ivec2 cell : sim::cellsAround(who, (f32)world::SUPER_CHUNK_BLOCKS, 1)) {
+        const i32 cx = cell.x, cz = cell.y;
+        const u64 key = ((u64)(u32)cx << 32) | (u32)cz;
+        if (garrisonPlaced_.count(key)) continue;
 
-            // Где стоит постройка и как высоко её внутренность.
-            glm::ivec3 at{0};
-            i32 top = 0;
-            const world::DungeonSite tree =
-                world::treeDungeonAt(cx, cz, worldSeed, &world.generator());
-            if (tree.exists) {
-                at = tree.center;
-                top = tree.center.y;
-            } else {
-                const world::CastleSite castle =
-                    world::castleAt(cx, cz, worldSeed, &world.generator());
-                if (!castle.exists) continue;
-                at = castle.center;
-                top = castle.center.y + 30;
-            }
+        // Где стоит постройка и как высоко её внутренность.
+        glm::ivec3 at{0};
+        i32 top = 0;
+        const world::DungeonSite tree =
+            world::treeDungeonAt(cx, cz, worldSeed, &world.generator());
+        if (tree.exists) {
+            at = tree.center;
+            top = tree.center.y;
+        } else {
+            const world::CastleSite castle =
+                world::castleAt(cx, cz, worldSeed, &world.generator());
+            if (!castle.exists) continue;
+            at = castle.center;
+            top = castle.center.y + 30;
+        }
 
-            const f32 ddx = (f32)at.x - playerPos.x;
-            const f32 ddz = (f32)at.z - playerPos.z;
-            if (ddx * ddx + ddz * ddz > 150.f * 150.f) continue;
-            if (!world.findChunk(at.x >> 5, at.z >> 5)) continue;
+        if (sim::nearestParticipantDist2(who, glm::vec3(at)) > 150.f * 150.f) continue;
+        if (!world.findChunk(at.x >> 5, at.z >> 5)) continue;
 
-            const i32 ground = world.generator().surfaceHeight(at.x, at.z);
+        const i32 ground = world.generator().surfaceHeight(at.x, at.z);
 
-            // Места ищем ПО ВОКСЕЛЯМ, а не по числам постройки:
-            // этажи дерева и залы замка — это и есть «воздух над
-            // твёрдым», и второй раз выписывать их раскладку значило
-            // бы завести копию, которая однажды разойдётся.
-            u32 placed = 0;
-            for (i32 k = 0; k < 40 && placed < GARRISON_PER_SITE; ++k) {
-                const u32 h = world::feat_util::hashXZ(cx * 61 + k, cz * 37 + k,
-                                                       worldSeed ^ 0x9A881u);
-                const i32 ox = (i32)(h % 9u) - 4;
-                const i32 oz = (i32)((h >> 8) % 9u) - 4;
-                const i32 y  = ground + 2 + (i32)((h >> 16) %
-                                                 (u32)std::max(4, top - ground));
+        // Места ищем ПО ВОКСЕЛЯМ, а не по числам постройки:
+        // этажи дерева и залы замка — это и есть «воздух над
+        // твёрдым», и второй раз выписывать их раскладку значило
+        // бы завести копию, которая однажды разойдётся.
+        u32 placed = 0;
+        for (i32 k = 0; k < 40 && placed < GARRISON_PER_SITE; ++k) {
+            const u32 h = world::feat_util::hashXZ(cx * 61 + k, cz * 37 + k,
+                                                   worldSeed ^ 0x9A881u);
+            const i32 ox = (i32)(h % 9u) - 4;
+            const i32 oz = (i32)((h >> 8) % 9u) - 4;
+            const i32 y  = ground + 2 + (i32)((h >> 16) %
+                                             (u32)std::max(4, top - ground));
 
-                const i32 wx = at.x + ox, wz = at.z + oz;
-                if (!blocks.isSolid(rd.at(wx, y - 1, wz))) continue;
-                if (rd.at(wx, y, wz)     != world::AIR) continue;
-                if (rd.at(wx, y + 1, wz) != world::AIR) continue;
+            const i32 wx = at.x + ox, wz = at.z + oz;
+            if (!blocks.isSolid(rd.at(wx, y - 1, wz))) continue;
+            if (rd.at(wx, y, wz)     != world::AIR) continue;
+            if (rd.at(wx, y + 1, wz) != world::AIR) continue;
 
-                // Внутри — значит под крышей: если прямо над головой
-                // открытое небо, это двор, а не зал.
-                bool roofed = false;
-                for (i32 up = y + 2; up < world::CHUNK_SIZE_Y && !roofed; ++up)
-                    if (blocks.isSolid(rd.at(wx, up, wz))) roofed = true;
-                if (!roofed) continue;
+            // Внутри — значит под крышей: если прямо над головой
+            // открытое небо, это двор, а не зал.
+            bool roofed = false;
+            for (i32 up = y + 2; up < world::CHUNK_SIZE_Y && !roofed; ++up)
+                if (blocks.isSolid(rd.at(wx, up, wz))) roofed = true;
+            if (!roofed) continue;
 
-                static const u16 KIND[3] = { MOB_SKELETON, MOB_GOBLIN, MOB_BANDIT };
-                const u16 id = KIND[(h >> 24) % 3u];
-                const glm::vec3 pos{ (f32)wx + 0.5f, (f32)y, (f32)wz + 0.5f };
-                rd.release();   // spawnMob сам читает мир через менеджер
-                if (spawnMob(world, reg, id, pos).valid()) {
-                    ++placed;
-                    ++mobCount_;
-                }
-            }
-
-            if (placed > 0) {
-                garrisonPlaced_.insert(key);
-                LOGI("Гарнизон подземелья (%d, %d): %u тварей", at.x, at.z, placed);
+            static const u16 KIND[3] = { MOB_SKELETON, MOB_GOBLIN, MOB_BANDIT };
+            const u16 id = KIND[(h >> 24) % 3u];
+            const glm::vec3 pos{ (f32)wx + 0.5f, (f32)y, (f32)wz + 0.5f };
+            rd.release();   // spawnMob сам читает мир через менеджер
+            if (spawnMob(world, reg, id, pos).valid()) {
+                ++placed;
+                ++mobCount_;
             }
         }
+
+        if (placed > 0) {
+            garrisonPlaced_.insert(key);
+            LOGI("Гарнизон подземелья (%d, %d): %u тварей", at.x, at.z, placed);
+        }
+    }
 }
 
 void Spawner::updateBosses(world::ChunkManager& world, ecs::Registry& reg,
-                           const glm::vec3& playerPos, u64 worldSeed, f32 dt)
+                           sim::Participants who, u64 worldSeed, f32 dt)
 {
     bossTimer_ += dt;
     if (bossTimer_ < 3.0f) return;
     bossTimer_ = 0.f;
 
-    // Супер-чанк игрока и восемь соседних: подземелье большое,
-    // его центр может лежать в соседней ячейке.
-    const i32 sx = (i32)std::floor(playerPos.x / (f32)world::SUPER_CHUNK_BLOCKS);
-    const i32 sz = (i32)std::floor(playerPos.z / (f32)world::SUPER_CHUNK_BLOCKS);
+    // Супер-чанк каждого участника и восемь соседних: подземелье
+    // большое, его центр может лежать в соседней ячейке.
+    for (const glm::ivec2 cell : sim::cellsAround(who, (f32)world::SUPER_CHUNK_BLOCKS, 1)) {
+        const i32 cx = cell.x, cz = cell.y;
+        const u64 key = siteKey(cx, cz);
+        if (bossAlive_.count(key) || bossDefeated(key)) continue;
 
-    for (i32 dz = -1; dz <= 1; ++dz) {
-        for (i32 dx = -1; dx <= 1; ++dx) {
-            const i32 cx = sx + dx, cz = sz + dz;
-            const u64 key = siteKey(cx, cz);
-            if (bossAlive_.count(key) || bossDefeated(key)) continue;
-
-            // Подземелья трёх видов, и обходятся они одним кодом:
-            // различаются только тем, где стоит зал.
-            //
-            // Замок до сих пор в этот список не входил: донжон в
-            // семьдесят блоков по стороне стоял пустым, и самое
-            // заметное строение в мире было единственным, где никого
-            // не было.
-            world::DungeonSite site = world::dungeonAt(cx, cz, worldSeed);
-            if (!site.exists)
-                site = world::treeDungeonAt(cx, cz, worldSeed, &world.generator());
-            if (!site.exists) {
-                const world::CastleSite castle =
-                    world::castleAt(cx, cz, worldSeed, &world.generator());
-                if (castle.exists) {
-                    site.exists = true;
-                    // На уровне двора: донжон строится от него вверх.
-                    site.center = castle.center;
-                    site.seed = world::feat_util::hashXZ(cx, cz, worldSeed ^ 0xCA57u);
-                }
+        // Подземелья трёх видов, и обходятся они одним кодом:
+        // различаются только тем, где стоит зал.
+        //
+        // Замок до сих пор в этот список не входил: донжон в
+        // семьдесят блоков по стороне стоял пустым, и самое
+        // заметное строение в мире было единственным, где никого
+        // не было.
+        world::DungeonSite site = world::dungeonAt(cx, cz, worldSeed);
+        if (!site.exists)
+            site = world::treeDungeonAt(cx, cz, worldSeed, &world.generator());
+        if (!site.exists) {
+            const world::CastleSite castle =
+                world::castleAt(cx, cz, worldSeed, &world.generator());
+            if (castle.exists) {
+                site.exists = true;
+                // На уровне двора: донжон строится от него вверх.
+                site.center = castle.center;
+                site.seed = world::feat_util::hashXZ(cx, cz, worldSeed ^ 0xCA57u);
             }
-            if (!site.exists) continue;
+        }
+        if (!site.exists) continue;
 
-            // Ждём, пока чанк с залом действительно загрузится:
-            // иначе босс провалится сквозь несуществующий пол.
-            const glm::vec3 pos{ (f32)site.center.x + 0.5f,
-                                 (f32)site.center.y + 1.f,
-                                 (f32)site.center.z + 0.5f };
-            const f32 ddx = pos.x - playerPos.x, ddz = pos.z - playerPos.z;
-            if (ddx * ddx + ddz * ddz > 160.f * 160.f) continue;
-            if (!world.findChunk(site.center.x >> 5, site.center.z >> 5)) continue;
+        // Ждём, пока чанк с залом действительно загрузится:
+        // иначе босс провалится сквозь несуществующий пол.
+        const glm::vec3 pos{ (f32)site.center.x + 0.5f,
+                             (f32)site.center.y + 1.f,
+                             (f32)site.center.z + 0.5f };
+        if (sim::nearestParticipantDist2(who, pos) > 160.f * 160.f) continue;
+        if (!world.findChunk(site.center.x >> 5, site.center.z >> 5)) continue;
 
-            // Пол под залом должен быть твёрдым.
-            if (world.getVoxel(site.center.x, site.center.y - 1, site.center.z)
-                == world::AIR) continue;
+        // Пол под залом должен быть твёрдым.
+        if (world.getVoxel(site.center.x, site.center.y - 1, site.center.z)
+            == world::AIR) continue;
 
-            const u16 bossId = (site.seed & 1) ? MOB_BOSS_WARDEN : MOB_BOSS_HOLLOW;
-            if (const ecs::Entity boss = spawnMob(world, reg, bossId, pos); boss.valid()) {
-                bossAlive_[key] = boss;
-                ++mobCount_;
-                LOGI("Босс %s размещён в подземелье (%d, %d)",
-                     mobRegistry().get(bossId).name, site.center.x, site.center.z);
-            }
+        const u16 bossId = (site.seed & 1) ? MOB_BOSS_WARDEN : MOB_BOSS_HOLLOW;
+        if (const ecs::Entity boss = spawnMob(world, reg, bossId, pos); boss.valid()) {
+            bossAlive_[key] = boss;
+            ++mobCount_;
+            LOGI("Босс %s размещён в подземелье (%d, %d)",
+                 mobRegistry().get(bossId).name, site.center.x, site.center.z);
         }
     }
 }
@@ -489,24 +478,28 @@ void Spawner::watchBosses(ecs::Registry& reg) {
 
 void Spawner::update(world::ChunkManager& world,
                      ecs::Registry& reg,
-                     const glm::vec3& playerPos,
+                     sim::Participants who,
                      const world::DayCycle& day,
                      u64 worldSeed,
                      f32 dt)
 {
     watchBosses(reg);
-    updateBosses(world, reg, playerPos, worldSeed, dt);
-    updateGarrison(world, reg, playerPos, worldSeed, dt);
+    updateBosses(world, reg, who, worldSeed, dt);
+    updateGarrison(world, reg, who, worldSeed, dt);
 
     mobCount_ = (u32)reg.pool<MobTag>().size();
 
-    const i32 pcx = (i32)std::floor(playerPos.x / world::CHUNK_SIZE);
-    const i32 pcz = (i32)std::floor(playerPos.z / world::CHUNK_SIZE);
-
     spawnTimer_ += dt;
-    if (spawnTimer_ >= 0.5f && mobCount_ < MAX_MOBS_TOTAL) {
+    if (spawnTimer_ >= 0.5f && mobCount_ < MAX_MOBS_TOTAL && !who.empty()) {
         spawnTimer_ = 0.f;
         const bool night = day.isNight();
+
+        // Вокруг кого на этот раз: участники по очереди. Предел тварей
+        // общий, и так ни один участник не остаётся в пустом мире,
+        // пока рядом с другим набирается толпа.
+        const glm::vec3 playerPos = who[spawnTurn_++ % who.size()].position;
+        const i32 pcx = (i32)std::floor(playerPos.x / world::CHUNK_SIZE);
+        const i32 pcz = (i32)std::floor(playerPos.z / world::CHUNK_SIZE);
 
         for (int attempt = 0; attempt < 6; ++attempt) {
             const i32 dx = (i32)(urand() % 7) - 3;
@@ -522,10 +515,15 @@ void Spawner::update(world::ChunkManager& world,
             i32 sx = 0, sy = 0, sz = 0;
             if (!findSpawnSpot(world, cx, cz, sx, sy, sz)) continue;
 
+            // Не дальше круга от того, вокруг кого ставим, и не ближе
+            // края ни к одному участнику: у другого на глазах тварь
+            // из воздуха не появляется.
             const f32 ddx = (f32)sx - playerPos.x;
             const f32 ddz = (f32)sz - playerPos.z;
             const f32 dd  = std::sqrt(ddx * ddx + ddz * ddz);
-            if (dd < SPAWN_RADIUS_MIN || dd > SPAWN_RADIUS) continue;
+            if (dd > SPAWN_RADIUS) continue;
+            if (sim::nearestParticipantDist2(who, glm::vec3((f32)sx, 0.f, (f32)sz))
+                < SPAWN_RADIUS_MIN * SPAWN_RADIUS_MIN) continue;
 
             // Освещённость точки: при ярком свете враждебные мобы
             // не появляются даже ночью в закрытом помещении наоборот.
@@ -583,7 +581,8 @@ void Spawner::update(world::ChunkManager& world,
     ambushTimer_ += dt;
     if (ambushTimer_ >= 0.5f) {
         ambushTimer_ = 0.f;
-        updateAmbushes(world, reg, playerPos, worldSeed);
+        for (const sim::ParticipantView& p : who)
+            updateAmbushes(world, reg, p.position, worldSeed);
     }
 
     despawnTimer_ += dt;
@@ -600,18 +599,21 @@ void Spawner::update(world::ChunkManager& world,
             auto* tf = reg.get<ecs::Transform>(e);
             if (!tf) continue;
 
-            glm::vec3 d = tf->position - playerPos;
-            d.y = 0.f;
-            if (glm::length(d) > DESPAWN_RADIUS) {
+            // Уходит тот, кто далеко от всех участников.
+            if (sim::nearestParticipantDist2(who, tf->position) >
+                DESPAWN_RADIUS * DESPAWN_RADIUS) {
                 toRemove.push_back(e);
             }
         }
         for (auto e : toRemove) reg.destroy(e);
 
+        // Счёт по чанкам забывается там, где нет никого: дальше десяти
+        // чанков от всех участников.
         std::erase_if(perChunk_, [&](auto& kv) {
-            const i32 dx = kv.first.x - pcx;
-            const i32 dz = kv.first.z - pcz;
-            return (dx * dx + dz * dz) > 100;
+            const glm::vec3 c{ ((f32)kv.first.x + 0.5f) * (f32)world::CHUNK_SIZE, 0.f,
+                               ((f32)kv.first.z + 0.5f) * (f32)world::CHUNK_SIZE };
+            const f32 far = 10.f * (f32)world::CHUNK_SIZE;
+            return sim::nearestParticipantDist2(who, c) > far * far;
         });
     }
 }

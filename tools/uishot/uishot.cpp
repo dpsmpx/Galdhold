@@ -25,6 +25,7 @@
 #include "world/chunk_manager.h"
 #include "world/block_types.h"
 #include "content/content.h"
+#include "platform/dir_assets.h"
 #include "items/item_def.h"
 #include "mobs/mob_def.h"
 #include "combat/weapon.h"
@@ -246,7 +247,9 @@ struct Opts {
 } // namespace
 
 int main(int argc, char** argv) {
-    content::registerAll();   // содержимое игры — до первого мира
+    // Содержимое игры — до первого мира; файлы контента — из исходников.
+    const platform::DirAssets gameData({ "app/src/main/data" });
+    if (!content::registerAll(gameData)) return 1;
     Opts o;
     for (int i = 1; i < argc; ++i) {
         const std::string k = argv[i];
@@ -452,7 +455,7 @@ int main(int argc, char** argv) {
             (quests::QuestDifficulty)(qi % (int)quests::QuestDifficulty::Count);
         q.progress = 5;
         q.state = quests::QuestState::Active;
-        q.ownerEntity = (u32)pl.entity();
+        q.ownerId = reg.stableId(pl.entity());
         q.rewards.xp = 240;
         q.rewards.gold = 120;
         q.rewards.itemBlockId = world::IRON_ORE;

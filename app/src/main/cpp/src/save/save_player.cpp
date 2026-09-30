@@ -69,9 +69,8 @@ void writeQuest(ByteWriter& w, const quests::Quest& q) {
     w.writeU8((u8)q.state);
     w.writeI32(q.progress);
     w.writeF32(q.timeRemaining);
-    w.writeU32(q.giverEntity);
-    w.writeU64(q.giverPersistKey);
-    w.writeU32(q.ownerEntity);
+    w.writeU64(q.giverId);
+    w.writeU64(q.ownerId);
 
     w.writeU8((u8)q.textSource);
     w.writeU8(q.storyChapter);
@@ -111,9 +110,8 @@ bool readQuest(ByteReader& r, quests::Quest& q) {
     q.state = (quests::QuestState)stateU;
     r.i32v(q.progress);
     r.f32v(q.timeRemaining);
-    if (!r.u32v(q.giverEntity)) return false;
-    if (!r.u64v(q.giverPersistKey)) return false;
-    if (!r.u32v(q.ownerEntity)) return false;
+    if (!r.u64v(q.giverId)) return false;
+    if (!r.u64v(q.ownerId)) return false;
     quests::ensureQuestIdAbove(q.id);
 
     u8 srcU = 0;

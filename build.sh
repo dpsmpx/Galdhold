@@ -234,6 +234,15 @@ if [ ! -f "$PROJ/third_party/entt/include/entt/entt.hpp" ]; then
     ok "EnTT готов"
 fi
 
+# toml++ — разбор файлов контента (решение Р11), заголовочная.
+if [ ! -f "$PROJ/third_party/tomlplusplus/include/toml++/toml.hpp" ]; then
+    log "Клонирую toml++..."
+    rm -rf "$PROJ/third_party/tomlplusplus"
+    git -c advice.detachedHead=false clone --depth=1 --branch v3.4.0 \
+        https://github.com/marzer/tomlplusplus.git "$PROJ/third_party/tomlplusplus"
+    ok "toml++ готов"
+fi
+
 # ---- Компиляция шейдеров ----
 log "Компиляция шейдеров..."
 mkdir -p "$ASSETS_DIR"
@@ -501,6 +510,7 @@ log "Пакет: $APP_ID"
     --version-name "1.0.0" \
     --no-version-vectors \
     -A "$SRC_DIR/assets" \
+    -A "$SRC_DIR/data" \
     --auto-add-overlay \
     "$RES_ZIP"
 

@@ -52,18 +52,29 @@ ecs::Entity spawnPickup(ecs::Registry& reg,
 
 void updatePickups(world::ChunkManager& world,
                    ecs::Registry& reg,
-                   ecs::Entity playerEntity,
-                   const glm::vec3& playerPos,
+                   sim::Participants who,
                    f32 dt,
                    std::vector<PickedUp>* picked)
 {
-    auto* inv = reg.get<Inventory>(playerEntity);
+    // Кто может подбирать: участники с телом и сумкой.
+    //
     // Мёртвый не подбирает. Труп лежит на месте гибели две с
     // половиной секунды — а узелок с половиной золота ложится ему под
     // ноги, и через три десятых секунды труп подбирал его обратно:
     // «оно ждёт там, где вы пали» не ждало ни секунды.
-    if (const auto* ph = reg.get<Health>(playerEntity); ph && ph->current <= 0.f)
-        inv = nullptr;
+    struct Taker {
+        ecs::Entity e;
+        glm::vec3   pos;
+        Inventory*  inv;
+    };
+    std::vector<Taker> takers;
+    takers.reserve(who.size());
+    for (const sim::ParticipantView& pv : who) {
+        auto* inv = reg.get<Inventory>(pv.entity);
+        if (!inv) continue;
+        if (const auto* ph = reg.get<Health>(pv.entity); ph && ph->current <= 0.f) continue;
+        takers.push_back({ pv.entity, pv.position, inv });
+    }
 
     auto& pool = reg.pool<ItemPickup>();
     std::vector<ecs::Entity> toRemove;
@@ -91,14 +102,24 @@ void updatePickups(world::ChunkManager& world,
         // Полная сумка не тянет: иначе предмет висел бы у ног,
         // упираясь в игрока и не попадая в сумку. Пока летит, падать
         // ему незачем: притяжение и есть его движение.
+        //
+        // Тянет к ближайшему из тех, у кого есть место.
         bool pulled = false;
-        if (inv && p->magnet && p->pickDelay <= 0.f) {
-            const glm::vec3 chest = playerPos + glm::vec3(0.f, 0.9f, 0.f);
+        const Taker* magnetTo = nullptr;
+        f32 magnetDist = MAGNET_RADIUS;
+        if (p->magnet && p->pickDelay <= 0.f) {
+            for (const Taker& t : takers) {
+                const f32 d = glm::length(t.pos + glm::vec3(0.f, 0.9f, 0.f) - tf->position);
+                const bool room = p->stack.itemId == ITEM_GOLD_COIN ||
+                                  t.inv->hasSpaceFor(p->stack.itemId, 1);
+                if (room && d < magnetDist) { magnetTo = &t; magnetDist = d; }
+            }
+        }
+        if (magnetTo) {
+            const glm::vec3 chest = magnetTo->pos + glm::vec3(0.f, 0.9f, 0.f);
             const glm::vec3 to = chest - tf->position;
             const f32 dist = glm::length(to);
-            const bool room = p->stack.itemId == ITEM_GOLD_COIN ||
-                              inv->hasSpaceFor(p->stack.itemId, 1);
-            if (room && dist < MAGNET_RADIUS && dist > 1e-3f) {
+            if (dist > 1e-3f) {
                 // Чем ближе, тем быстрее: подлёт кончается рывком, а не
                 // замедлением у самых ног.
                 const f32 speed = 3.f + 10.f * (1.f - dist / MAGNET_RADIUS);
@@ -156,16 +177,24 @@ void updatePickups(world::ChunkManager& world,
         }
 
         // Автоподбор
-        if (!inv) continue;
+        if (takers.empty()) continue;
         if (p->pickDelay > 0.f) {
             p->pickDelay -= dt;
             continue;
         }
 
-        glm::vec3 d = tf->position - playerPos;
-        d.y *= 0.5f;
-        f32 d2 = glm::dot(d, d);
-        if (d2 > p->pickupRadius * p->pickupRadius) continue;
+        // Берёт ближайший, до кого предмет дотягивается.
+        const Taker* taker = nullptr;
+        f32 bestD2 = p->pickupRadius * p->pickupRadius;
+        for (const Taker& t : takers) {
+            glm::vec3 d = tf->position - t.pos;
+            d.y *= 0.5f;
+            const f32 d2 = glm::dot(d, d);
+            if (d2 <= bestD2) { taker = &t; bestD2 = d2; }
+        }
+        if (!taker) continue;
+        const ecs::Entity playerEntity = taker->e;
+        Inventory* inv = taker->inv;
 
         // ---- Монеты идут в КОШЕЛЁК ----
         //
@@ -182,7 +211,8 @@ void updatePickups(world::ChunkManager& world,
                 if (amount == 0) { toRemove.push_back(e); continue; }
                 wal->receive(amount);
                 audio::events().pickupItem();
-                if (picked) picked->push_back({ ITEM_GOLD_COIN, (u32)std::min<u64>(amount, 0xFFFFFFFFu) });
+                if (picked) picked->push_back({ ITEM_GOLD_COIN, (u32)std::min<u64>(amount, 0xFFFFFFFFu),
+                                                playerEntity });
                 toRemove.push_back(e);
             }
             continue;
@@ -205,7 +235,7 @@ void updatePickups(world::ChunkManager& world,
             // Звук подбора: событие было написано, но не проигрывалось
             // нигде — предметы подбирались беззвучно.
             audio::events().pickupItem();
-            if (picked) picked->push_back({ pickedId, (u32)res.added });
+            if (picked) picked->push_back({ pickedId, (u32)res.added, playerEntity });
         }
     }
 

@@ -4,15 +4,23 @@
  */
 #include "content.h"
 #include "../audio/sound_registry.h"
+#include "../data/toml.h"
+#include "../mobs/mob_def.h"
+#include "../npc/npc_def.h"
 #include "../render/flora_models.h"
 #include "../world/block_types.h"
 
 namespace content {
 
-void registerAll() {
+bool registerAll(const platform::Assets& assets) {
     world::registerBlockTypes();
     render::registerFloraContent();
     audio::registerSoundBank();
+
+    data::Errors err;
+    mobs::MobRegistry::load(assets, err);
+    npc::NpcRegistry::load(assets, err);
+    return err.report("содержимое игры");
 }
 
 } // namespace content

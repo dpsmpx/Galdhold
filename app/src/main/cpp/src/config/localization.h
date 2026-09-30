@@ -5,6 +5,7 @@
 #pragma once
 #include "../core/types.h"
 #include "settings.h"
+#include "../i18n/dictionary.h"
 #include <string>
 #include <unordered_map>
 
@@ -192,9 +193,10 @@ private:
 
     std::unordered_map<std::string, const char*> byName_;
 
-    /// Словарь содержимого текущего языка. Пуст на английском —
-    /// тогда tr() возвращает аргумент, не заглядывая сюда.
-    std::unordered_map<std::string, const char*> content_;
+    /// Словарь содержимого текущего языка (механизм — движковый,
+    /// i18n/dictionary.h). Пуст на английском — тогда tr() возвращает
+    /// аргумент, не заглядывая в него.
+    i18n::Dictionary content_;
 
 public:
     /// Перевод строки содержимого. См. свободную функцию tr().

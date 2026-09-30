@@ -143,8 +143,7 @@ struct Prey {
 };
 
 Prey findPrey(ecs::Registry& reg,
-              ecs::Entity playerEntity,
-              const glm::vec3& playerPos,
+              sim::Participants who,
               const glm::vec3& from,
               f32 maxDist)
 {
@@ -158,9 +157,12 @@ Prey findPrey(ecs::Registry& reg,
         best.e = e; best.pos = p; best.dist = std::sqrt(d2);
     };
 
-    if (playerEntity.valid()) {
-        auto* hp = reg.get<ecs::Health>(playerEntity);
-        if (hp && hp->current > 0.f) consider(playerEntity, playerPos);
+    // Участники — все, а не один игрок: у каждого свой шанс стать
+    // добычей, и ближайший им станет.
+    for (const sim::ParticipantView& p : who) {
+        if (!p.entity.valid()) continue;
+        auto* hp = reg.get<ecs::Health>(p.entity);
+        if (hp && hp->current > 0.f) consider(p.entity, p.position);
     }
 
     // Жители. Их в деревне два десятка, а перебор идёт два раза в
@@ -218,8 +220,7 @@ void dealDamage(ecs::Registry& reg, ecs::Entity target, f32 dmg) {
 
 void updateMobs(world::ChunkManager& world,
                 ecs::Registry& reg,
-                ecs::Entity playerEntity,
-                const glm::vec3& playerPos,
+                sim::Participants who,
                 f32 dt)
 {
     // Два поиска пути на кадр: этого хватает, чтобы стая не замирала,
@@ -320,8 +321,13 @@ void updateMobs(world::ChunkManager& world,
         // Цель выбирается раз в полсекунды и живёт между кадрами:
         // иначе волк, бегущий к жителю, каждый кадр переобувался бы
         // на игрока и обратно и топтался бы между ними.
-        glm::vec3 targetPos = playerPos;
-        ecs::Entity targetEntity = playerEntity;
+        // Без выбранной добычи тварь смотрит на ближайшего участника;
+        // нет участников — смотреть не на кого, и цель уходит так
+        // далеко, что ни одна дальность её не достанет.
+        const sim::ParticipantView* nearest = sim::nearestParticipant(who, pos);
+        glm::vec3 targetPos = nearest ? nearest->position
+                                      : pos + glm::vec3(1.0e5f, 0.f, 1.0e5f);
+        ecs::Entity targetEntity = nearest ? nearest->entity : ecs::Entity{};
         if (isHostile) {
             // Сдача. Кто ударил — того и грызём: волк, которого рубит
             // стражник, разворачивался обратно к жителю и подставлял
@@ -345,8 +351,7 @@ void updateMobs(world::ChunkManager& world,
                 }
             }
             if (ai->targetCooldown <= 0.f) {
-                const Prey p = findPrey(reg, playerEntity, playerPos, pos,
-                                        def.aggroRange * 1.6f);
+                const Prey p = findPrey(reg, who, pos, def.aggroRange * 1.6f);
                 ai->target = p.valid() ? p.e : ecs::Entity{};
                 ai->targetCooldown = 0.5f;
             }

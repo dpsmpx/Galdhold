@@ -49,7 +49,7 @@ echo "==> Сборка..."
     -D__ANDROID__ -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL -DHOSTCHECK=1 \
     -DVK_USE_PLATFORM_ANDROID_KHR \
     -I "$SRC" -I "$PROJ/tools/hostcheck/include" -isystem "$TP/glm" \
-    -isystem "$TP/entt/include" -isystem "$TP/Vulkan-Headers/include" \
+    -isystem "$TP/entt/include" -isystem "$TP/tomlplusplus/include" -isystem "$TP/Vulkan-Headers/include" \
     -o "$OUT/isocheck" \
     "$PROJ/tools/isocheck/isocheck.cpp" \
     "$SRC"/vk/{vk_buffer,vk_pipeline,vk_shader,vk_descriptors,vk_renderpass,vk_scene_target}.cpp \
@@ -60,7 +60,7 @@ echo "==> Сборка..."
     "$SRC"/core/{crashlog,shared_dir,job_system}.cpp \
     "$SRC"/save/zlib_util.cpp \
     "$SRC"/items/{item_def,item_models}.cpp \
-    "$SRC"/config/{localization,content_ru,settings,graphics}.cpp \
+    "$SRC"/config/{localization,content_ru,settings,graphics}.cpp "$SRC"/i18n/dictionary.cpp \
     -lvulkan -lz -ldl -lpthread
 
 echo "==> Снимок..."

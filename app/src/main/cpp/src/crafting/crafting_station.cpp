@@ -84,7 +84,7 @@ bool generateVillageStations(world::ChunkManager& world,
 
 void StationSpawner::update(ecs::Registry& reg,
                             world::ChunkManager& world,
-                            const glm::vec3& playerPos,
+                            sim::Participants who,
                             u64 worldSeed,
                             f32 dt)
 {
@@ -96,74 +96,69 @@ void StationSpawner::update(ecs::Registry& reg,
     if (spawnTimer_ >= 0.75f) {
         spawnTimer_ = 0.f;
 
-        const i32 playerSx = (i32)std::floor(playerPos.x / (f32)SUPER_BLOCKS);
-        const i32 playerSz = (i32)std::floor(playerPos.z / (f32)SUPER_BLOCKS);
+        // Деревни вокруг всех участников, каждая по разу.
+        for (const glm::ivec2 cell : sim::cellsAround(who, (f32)SUPER_BLOCKS, 2)) {
+            const i32 sx = cell.x;
+            const i32 sz = cell.y;
 
-        for (i32 dz = -2; dz <= 2; ++dz) {
-            for (i32 dx = -2; dx <= 2; ++dx) {
-                const i32 sx = playerSx + dx;
-                const i32 sz = playerSz + dz;
-
-                // Уже заспавнены?
-                bool anyExists = false;
-                {
-                    auto& pool = reg.pool<CraftingStation>();
-                    for (usize i = 0; i < pool.size(); ++i) {
-                        ecs::Entity e = pool.entityAt((u32)i);
-                        auto* tf = reg.get<Transform>(e);
-                        if (!tf) continue;
-                        i32 nSx = (i32)std::floor(tf->position.x / (f32)SUPER_BLOCKS);
-                        i32 nSz = (i32)std::floor(tf->position.z / (f32)SUPER_BLOCKS);
-                        if (nSx == sx && nSz == sz) {
-                            anyExists = true;
-                            break;
-                        }
+            // Уже заспавнены?
+            bool anyExists = false;
+            {
+                auto& pool = reg.pool<CraftingStation>();
+                for (usize i = 0; i < pool.size(); ++i) {
+                    ecs::Entity e = pool.entityAt((u32)i);
+                    auto* tf = reg.get<Transform>(e);
+                    if (!tf) continue;
+                    i32 nSx = (i32)std::floor(tf->position.x / (f32)SUPER_BLOCKS);
+                    i32 nSz = (i32)std::floor(tf->position.z / (f32)SUPER_BLOCKS);
+                    if (nSx == sx && nSz == sz) {
+                        anyExists = true;
+                        break;
                     }
                 }
-                if (anyExists) continue;
+            }
+            if (anyExists) continue;
 
-                std::vector<StationSpec> specs;
-                if (!generateVillageStations(world, sx, sz, worldSeed, specs)) continue;
+            std::vector<StationSpec> specs;
+            if (!generateVillageStations(world, sx, sz, worldSeed, specs)) continue;
 
-                // Не спавним далёкие
-                f32 firstDX = specs.empty() ? 9999.f : specs[0].pos.x - playerPos.x;
-                f32 firstDZ = specs.empty() ? 9999.f : specs[0].pos.z - playerPos.z;
-                if (firstDX * firstDX + firstDZ * firstDZ > SPAWN_DIST * SPAWN_DIST)
-                    continue;
+            // Не спавним те, до которых далеко всем.
+            if (specs.empty() ||
+                sim::nearestParticipantDist2(who, specs[0].pos) > SPAWN_DIST * SPAWN_DIST)
+                continue;
 
-                for (const auto& spec : specs) {
-                    ecs::Entity e = reg.create();
+            for (const auto& spec : specs) {
+                ecs::Entity e = reg.create();
 
-                    Transform tf;
-                    tf.position = spec.pos;
-                    reg.add(e, tf);
+                Transform tf;
+                tf.position = spec.pos;
+                reg.add(e, tf);
 
-                    CraftingStation st;
-                    st.type = spec.type;
-                    switch (st.type) {
-                        case StationType::Workbench:
-                            st.colorRGBA = 0xB08040FF;
-                            break;
-                        case StationType::Anvil:
-                            st.colorRGBA = 0x404040FF;
-                            break;
-                        case StationType::Alchemy:
-                            st.colorRGBA = 0x9040C0FF;
-                            break;
-                        default: break;
-                    }
-                    reg.add(e, st);
-
-                    Collider col;
-                    col.halfExtents = glm::vec3(st.sizeX * 0.5f,
-                                                st.sizeY * 0.5f,
-                                                st.sizeZ * 0.5f);
-                    reg.add(e, col);
-
-                    reg.add(e, Kind{ EntityKind::Structure });
-
-                    ++activeCount_;
+                CraftingStation st;
+                st.type = spec.type;
+                switch (st.type) {
+                    case StationType::Workbench:
+                        st.colorRGBA = 0xB08040FF;
+                        break;
+                    case StationType::Anvil:
+                        st.colorRGBA = 0x404040FF;
+                        break;
+                    case StationType::Alchemy:
+                        st.colorRGBA = 0x9040C0FF;
+                        break;
+                    default: break;
                 }
+                reg.add(e, st);
+
+                Collider col;
+                col.halfExtents = glm::vec3(st.sizeX * 0.5f,
+                                            st.sizeY * 0.5f,
+                                            st.sizeZ * 0.5f);
+                reg.add(e, col);
+
+                reg.add(e, Kind{ EntityKind::Structure });
+
+                ++activeCount_;
             }
         }
     }
@@ -178,9 +173,9 @@ void StationSpawner::update(ecs::Registry& reg,
             ecs::Entity e = pool.entityAt((u32)i);
             auto* tf = reg.get<Transform>(e);
             if (!tf) continue;
-            glm::vec3 d = tf->position - playerPos;
-            d.y = 0.f;
-            if (glm::length(d) > DESPAWN_DIST) toRemove.push_back(e);
+            // Уходит то, что далеко от всех участников.
+            if (sim::nearestParticipantDist2(who, tf->position) > DESPAWN_DIST * DESPAWN_DIST)
+                toRemove.push_back(e);
         }
         for (auto e : toRemove) {
             reg.destroy(e);

@@ -3,22 +3,23 @@
  * @brief Рендер: меширование чанков, отсечение, инстансинг, камера.
  */
 #include "render_system.h"
-#include "../world/debug_scene.h"
-#include "../world/fire.h"
 #include "voxel_pipeline.h"
 #include "graphics_ubo.h"
 #include "../core/log.h"
-#include "../config/settings.h"
-#include "../items/item_models.h"
 #include <glm/glm.hpp>
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <vector>
 
 namespace render {
 
-bool RenderSystem::init(vk::Context& ctx, const platform::Assets* mgr) {
+bool RenderSystem::init(vk::Context& ctx, const platform::Assets* mgr,
+                        config::EngineSettings& settings, SceneLayer* layer) {
     dev_ = ctx.device();
     assets_ = mgr;
+    settings_ = &settings;
+    layer_ = layer;
     shaders_.init(dev_, mgr);
 
     if (!descriptors_.create(ctx.device(), vk::Context::MAX_FRAMES)) {
@@ -57,20 +58,11 @@ bool RenderSystem::init(vk::Context& ctx, const platform::Assets* mgr) {
     if (!blockOutline_.init(ctx, mgr, descriptors_.layout())) {
         LOGW("BlockOutline не инициализирован");
     }
-    if (!mobRenderer_.init(ctx, mgr, descriptors_.layout())) {
-        LOGW("MobRenderer не инициализирован");
-    }
-    if (!projRenderer_.init(ctx, mgr, descriptors_.layout())) {
-        LOGW("ProjectileRenderer не инициализирован");
-    }
-    if (!npcRenderer_.init(ctx, mgr, descriptors_.layout())) {
-        LOGW("NpcRenderer не инициализирован");
-    }
-    if (!itemRenderer_.init(ctx, mgr, descriptors_.layout())) {
-        LOGW("ItemRenderer не инициализирован");
-    }
     if (!floraRenderer_.init(ctx, mgr, descriptors_.layout())) {
         LOGW("FloraRenderer не инициализирован");
+    }
+    if (layer_ && !layer_->init(ctx, mgr, descriptors_.layout())) {
+        LOGW("Слой сцены не инициализирован");
     }
 
     LOGI("RenderSystem готов (Phase 13)");
@@ -78,58 +70,11 @@ bool RenderSystem::init(vk::Context& ctx, const platform::Assets* mgr) {
 }
 
 void RenderSystem::prepareFrame(vk::Context& ctx,
-                                world::ChunkManager& world,
+                                world::VoxelWorld& world,
                                 ecs::Registry& registry,
-                                f32 timeSec, f32 dt,
-                                player::Player* player,
-                                const physics::RayHit& targetHit,
-                                f32 fps)
+                                f32 timeSec, f32 dt, f32 alpha)
 {
-    // В минимальной сцене время стоит: иначе трава качается по
-    // fogParams.w и два кадра не совпадут никогда.
-    timeSec_       = config::settingsConst().debugScene
-                   ? world::SCENE_TIME_SEC : timeSec;
-    currentPlayer_ = player;
-    currentWorld_  = &world;
-    currentFps_    = fps;
-
-    // ---- Рамка блока под прицелом ----
-    //
-    // Выделяется то, что уйдёт целиком: у ствола — весь столб
-    // (ChunkManager::fellRange, то же правило, по которому он и валится).
-    outline_ = OutlineTarget{};
-    if (targetHit.hit) {
-        const glm::ivec3 b = targetHit.block;
-        i32 y0 = b.y, y1 = b.y;
-        world.fellRange(b.x, b.y, b.z, y0, y1);
-        outline_.visible = true;
-        outline_.min  = glm::vec3((f32)b.x, (f32)y0, (f32)b.z);
-        outline_.size = glm::vec3(1.f, (f32)(y1 - y0 + 1), 1.f);
-        // Поставленный факел обводится по своей модели: рамка во весь
-        // блок вокруг тонкой палки читалась бы пустым кубом.
-        glm::vec3 lo, hi;
-        if (items::placedModelBox(targetHit.blockType, lo, hi)) {
-            outline_.min  = glm::vec3((f32)b.x, (f32)b.y, (f32)b.z) + lo;
-            outline_.size = hi - lo;
-        }
-
-        f32 progress = 0.f, pulse = 0.f, refused = 0.f;
-        bool active = false;
-        if (player) {
-            const player::Mining& m = player->mining;
-            // Набитое показываем только на том блоке, который и бьют.
-            if (m.block == b && m.blockType == targetHit.blockType) {
-                progress = m.progress;
-                active   = m.active;
-                // Стук гаснет за первую треть промежутка между стуками.
-                if (active)
-                    pulse = glm::clamp((m.hitTimer - player::MINE_HIT_PERIOD * 0.66f) /
-                                       (player::MINE_HIT_PERIOD * 0.34f), 0.f, 1.f);
-            }
-            refused = player->mineRefused;
-        }
-        outlineStyle(outline_, progress, active, refused, pulse);
-    }
+    timeSec_ = timeSec;
 
     const auto ready = world.pollMeshesReady(render::ChunkRenderer::MAX_MESH_UPLOADS_PER_FRAME);
     chunkRenderer_.uploadChunks(ctx, world, ready);
@@ -137,40 +82,26 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
     // Настройки графики — до всего, что от них зависит. Кадр, в котором
     // догружается мир, для замера не годится: он дороже обычного.
     applyGraphics(ctx, dt, !ready.empty() || dt > 0.25f);
-    const config::GraphicsSettings& g = config::settingsConst().graphics;
+    const config::GraphicsSettings& g = settings_->graphics;
 
-    // Дальность существ — только рисование: за ней они живут как жили.
-    {
-        DrawRange range;
-        range.eye = camera_.position();
-        range.maxDist = config::entityDrawDistance(g.entityDistance);
-        mobRenderer_.setDrawRange(range);
-        npcRenderer_.setDrawRange(range);
-        itemRenderer_.setDrawRange(range);
-    }
     floraRenderer_.setQuality(floraQuality(g.vegetation, g.objectDetail));
     // Угол обзора — из настроек; в диагностической сцене прибит, иначе
     // кадр не сошёлся бы с tools/vkcheck.
-    camera_.setFov(config::settingsConst().debugScene ? config::FOV_DEFAULT : g.fov);
+    camera_.setFov(settings_->debugScene ? config::FOV_DEFAULT : g.fov);
 
-    mobRenderer_.rebuild(registry, timeSec_);
-    mobRenderer_.upload(ctx);
-
-    // Модель игрока идёт в тот же поток экземпляров, что и NPC: один
-    // конвейер и один буфер на всех двуногих.
-    //
-    // Видна она, когда камера не в глазах, — по камере, а не по
-    // режиму игрока: в главном меню камера облетает игрока снаружи,
-    // в каком бы виде он ни играл.
-    npcRenderer_.rebuild(registry, timeSec_,
-                         player && !camera_.firstPerson());
-    npcRenderer_.upload(ctx);
-
-    projRenderer_.rebuild(registry);
-    projRenderer_.upload(ctx);
-
-    itemRenderer_.rebuild(registry, timeSec_);
-    itemRenderer_.upload(ctx);
+    // Модели слоя — до теней: тень рисуется по этому кадру, а не по
+    // прошлому.
+    if (layer_) {
+        SceneLayerFrame lf;
+        lf.registry = &registry;
+        lf.timeSec  = timeSec_;
+        lf.alpha    = alpha;
+        // Дальность существ — только рисование: за ней они живут как жили.
+        lf.range.eye     = camera_.position();
+        lf.range.maxDist = config::entityDrawDistance(g.entityDistance);
+        lf.cameraInEyes  = camera_.firstPerson();
+        layer_->prepare(ctx, lf);
+    }
 
     const glm::vec3 camPos = camera_.position();
 
@@ -189,7 +120,7 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
     // обычной ступенью даёт цену всей математики фрагмента.
     camera_.setDebugShading(passSweep_.active()
                             ? (i32)passSweep_.shading()
-                            : config::settingsConst().debugShading);
+                            : settings_->debugShading);
     // Порядок непрозрачных чанков задаёт только развёртка, и только
     // ради замера: в игре он всегда от ближнего к дальнему, чтобы
     // работал ранний тест глубины.
@@ -205,8 +136,8 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
     // Собираются здесь, а не в шейдере и не в мире: шейдеру нужен
     // готовый короткий список ближних, а мир о свете не знает вовсе.
     // Блоки-светильники перебираются не каждый кадр — они не
-    // двигаются; факел в руке добавляется каждый кадр, потому что
-    // двигается он постоянно.
+    // двигаются; факел в руке и огонь добавляет потребитель каждый
+    // кадр (setTransientLights), потому что они двигаются.
     // Источники света из настроек: Off — ни перебора блоков, ни цикла в
     // шейдере (lightInfo.x = 0); Low — три ближних; High — все восемь.
     // Солнце к ним не относится и светит всегда.
@@ -216,24 +147,9 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
     } else {
         lights_.beginFrame();
         lights_.scan(world, camPos, dt);
-
-        // Факел в руке: активная ячейка пояса, если в ней светильник.
-        if (player)
-            lights_.addTransient(LightField::heldLight(
-                player->selectedBlock(), player->controller.state().position));
-
-        // Огонь: горящие пятна, горящие существа и струя из ладони.
         // Отбирать ближние здесь незачем — nearest() ниже выберет их
-        // вместе с факелами по одному правилу.
-        for (const world::FireGlow& fg : world::fires().glows()) {
-            if (fg.power <= 0.f) continue;
-            PointLight l;
-            l.pos    = fg.pos;
-            l.color  = glm::vec3(1.f, 0.62f, 0.28f);
-            l.radius = fg.radius;
-            l.power  = fg.power;
-            lights_.addTransient(l);
-        }
+        // вместе со светильниками мира по одному правилу.
+        for (const PointLight& l : transientLights_) lights_.addTransient(l);
 
         PointLight chosen[MAX_GPU_LIGHTS];
         const u32 n = lights_.nearest(camPos, chosen, lightBudget);
@@ -269,7 +185,7 @@ void RenderSystem::render(vk::Context& ctx) {
     // render() вызывается только после успешного beginFrame(), то есть
     // после ожидания на заборе: здесь слот заведомо свободен.
     CameraUbo ubo = camera_.toUbo(timeSec_);
-    const config::GraphicsSettings& g = config::settingsConst().graphics;
+    const config::GraphicsSettings& g = settings_->graphics;
 
     // Каскады теней — под этот кадр. Ночью солнце не светит, и карта не
     // рисуется вовсе: освещение от неё всё равно умножается на ноль.
@@ -340,7 +256,7 @@ void RenderSystem::render(vk::Context& ctx) {
     // спорили бы за одно и то же поле, и замер сравнивал бы не то,
     // что думает.
     const u32 mask = passSweep_.active() ? passSweep_.mask()
-                                         : config::settingsConst().renderPasses;
+                                         : settings_->renderPasses;
     auto on = [mask](Pass p) { return (mask & (1u << (u32)p)) != 0; };
 
     stats_ = FrameStats{};
@@ -365,21 +281,9 @@ void RenderSystem::render(vk::Context& ctx) {
     }
     ctx.markPass(Pass::Terrain);
 
-    if (on(Pass::Entities)) {
-        npcRenderer_.render(ctx, ds);
-        mobRenderer_.render(ctx, ds, fr);
-        // Только модели: свечение — в полупрозрачном проходе, после
-        // неба и воды (см. ProjectileRenderer::renderTransparent).
-        projRenderer_.renderOpaque(ctx, ds);
-        itemRenderer_.render(ctx, ds);
-        // Существа — по вызову на модель части, а не один вызов на
-        // всех: у каждой части свой меш.
-        stats_.drawCalls[(u32)Pass::Entities] =
-            npcRenderer_.drawCount() +
-            mobRenderer_.drawCount() +
-            projRenderer_.modelDrawCount() +
-            itemRenderer_.drawCount();
-    }
+    // Модели слоя — существа, предметы, снаряды: непрозрачные, до неба.
+    if (on(Pass::Entities) && layer_)
+        stats_.drawCalls[(u32)Pass::Entities] = layer_->renderOpaque(ctx, ds, fr);
     ctx.markPass(Pass::Entities);
 
     if (on(Pass::Sky)) {
@@ -396,9 +300,8 @@ void RenderSystem::render(vk::Context& ctx) {
     if (on(Pass::Water)) {
         chunkRenderer_.renderBlended(ctx, voxelBlendPipeline_.handle(),
                                      voxelPipeline_.layout(), ds);
-        projRenderer_.renderTransparent(ctx, ds);
-        stats_.drawCalls[(u32)Pass::Water] = chunkRenderer_.lastBlendedChunks() +
-                                             projRenderer_.glowDrawCount();
+        const u32 glow = layer_ ? layer_->renderTransparent(ctx, ds) : 0u;
+        stats_.drawCalls[(u32)Pass::Water] = chunkRenderer_.lastBlendedChunks() + glow;
     }
     ctx.markPass(Pass::Water);
 
@@ -422,10 +325,8 @@ void RenderSystem::render(vk::Context& ctx) {
                         g.antiAliasing == config::AntiAliasing::Fxaa);
     }
 
-    if (on(Pass::Ui) && ui_ && currentPlayer_ && currentWorld_) {
-        ui_->render(ctx, *currentPlayer_, *currentWorld_, currentFps_);
-        stats_.drawCalls[(u32)Pass::Ui] = ui_->lastDrawCalls();
-    }
+    if (on(Pass::Ui) && overlay_)
+        stats_.drawCalls[(u32)Pass::Ui] = overlay_(ctx);
     ctx.markPass(Pass::Ui);
 }
 
@@ -434,7 +335,7 @@ void RenderSystem::render(vk::Context& ctx) {
 // ============================================================
 
 void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool busy) {
-    config::GraphicsSettings& gs = config::settings().graphics;
+    config::GraphicsSettings& gs = settings_->graphics;
 
     // ---- Пресет Auto: уровень по замеру ----
     //
@@ -502,14 +403,12 @@ void RenderSystem::rebuildScenePipelines(vk::Context& ctx) {
     ctx.waitIdle();
     const VkRenderPass rp = ctx.sceneRenderPass();
     const u32 samples = ctx.sceneSamples();
-    vk::GraphicsPipeline* pipes[] = {
+    std::vector<vk::GraphicsPipeline*> pipes = {
         &voxelPipeline_, &voxelBlendPipeline_,
         &skybox_.pipeline(), &blockOutline_.pipeline(),
         &floraRenderer_.pipeline(),
-        &mobRenderer_.modelRenderer().pipeline(), &npcRenderer_.modelRenderer().pipeline(),
-        &itemRenderer_.modelRenderer().pipeline(),
-        &projRenderer_.glowPipeline(), &projRenderer_.modelRenderer().pipeline(),
     };
+    if (layer_) layer_->scenePipelines(pipes);
     u32 failed = 0;
     for (vk::GraphicsPipeline* p : pipes) {
         // Необязательный рендерер, не собравшийся при запуске, так и
@@ -585,27 +484,15 @@ void RenderSystem::renderShadows(vk::Context& ctx, VkDescriptorSet ds) {
         if (shadowFloraPipe_.valid())
             floraRenderer_.renderShadow(cmd, shadowFloraPipe_.handle(),
                                         shadowFloraPipe_.layout(), ds, i);
-        // Существа и предметы — теми же экземплярами, что и в проходе
-        // сцены: мобы, жители (с игроком) и вещи на земле. Снаряды
-        // малы и быстры — тень им не нужна. Отбора по каскаду нет:
-        // сущностей в кадре десятки, а не тысячи, как растений, и
-        // лишняя пара вызовов дешевле отдельной сборки.
-        if (shadowModelPipe_.valid()) {
-            const VkPipeline mp = shadowModelPipe_.handle();
-            const VkPipelineLayout ml = shadowModelPipe_.layout();
-            mobRenderer_.modelRenderer().renderShadow(cmd, mp, ml, ds, i);
-            npcRenderer_.modelRenderer().renderShadow(cmd, mp, ml, ds, i);
-            itemRenderer_.modelRenderer().renderShadow(cmd, mp, ml, ds, i);
-        }
+        // Модели слоя — теми же экземплярами, что и в проходе сцены
+        // (SceneLayer::renderShadow).
+        if (shadowModelPipe_.valid() && layer_)
+            gfx_.shadowModels = layer_->renderShadow(cmd, shadowModelPipe_.handle(),
+                                                     shadowModelPipe_.layout(), ds, i);
         shadowMap_.end(cmd);
     }
     gfx_.shadowCascades = shadowSetup_.count;
     gfx_.shadowFlora = floraRenderer_.shadowInstanceCount();
-    gfx_.shadowModels = shadowModelPipe_.valid()
-        ? mobRenderer_.modelRenderer().instanceCount() +
-          npcRenderer_.modelRenderer().instanceCount() +
-          itemRenderer_.modelRenderer().instanceCount()
-        : 0;
 }
 
 void RenderSystem::shutdown() {
@@ -615,10 +502,7 @@ void RenderSystem::shutdown() {
     shadowModelPipe_.destroy();
     shadowMap_.destroy();
     floraRenderer_.destroy();
-    itemRenderer_.destroy();
-    npcRenderer_.destroy();
-    projRenderer_.destroy();
-    mobRenderer_.destroy();
+    if (layer_) layer_->destroy();
     blockOutline_.destroy();
     skybox_.destroy();
     chunkRenderer_.shutdown();

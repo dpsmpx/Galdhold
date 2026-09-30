@@ -109,9 +109,13 @@ struct Quest {
     QuestTextSource textSource   = QuestTextSource::Generated;
     u8             storyChapter  = 0;
 
-    u32            giverEntity   = 0;    // runtime NPC entity
-    u64            giverPersistKey = 0; // стабильный ключ NPC между загрузками
-    u32            ownerEntity   = 0;    // runtime player entity
+    /// Кто дал и кто взял — устойчивыми номерами (ecs/stable_id.h).
+    /// Номер сущности здесь хранить нельзя: житель, ушедший из памяти
+    /// и вернувшийся, получает другой, а после загрузки номер
+    /// указывает на кого попало. Ноль у квестодателя — задание без
+    /// него (сюжетное начало, выданное миром).
+    u64            giverId       = 0;
+    u64            ownerId       = 0;
 
     /// Для Defend
     u32            defendTarget  = 0;

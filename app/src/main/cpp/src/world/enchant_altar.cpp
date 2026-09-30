@@ -207,7 +207,7 @@ bool isVillage(i32 sx, i32 sz, u64 worldSeed) {
 
 void EnchantAltarSpawner::update(ecs::Registry& reg,
                                  ChunkManager& world,
-                                 const glm::vec3& playerPos,
+                                 sim::Participants who,
                                  u64 worldSeed,
                                  f32 dt)
 {
@@ -219,68 +219,62 @@ void EnchantAltarSpawner::update(ecs::Registry& reg,
     if (spawnTimer_ >= 0.75f) {
         spawnTimer_ = 0.f;
 
-        const i32 playerSx = (i32)std::floor(playerPos.x / (f32)SUPER_BLOCKS);
-        const i32 playerSz = (i32)std::floor(playerPos.z / (f32)SUPER_BLOCKS);
+        // Деревни вокруг всех участников, каждая по разу.
+        for (const glm::ivec2 cell : sim::cellsAround(who, (f32)SUPER_BLOCKS, 2)) {
+            const i32 sx = cell.x;
+            const i32 sz = cell.y;
 
-        for (i32 dz = -2; dz <= 2; ++dz) {
-            for (i32 dx = -2; dx <= 2; ++dx) {
-                const i32 sx = playerSx + dx;
-                const i32 sz = playerSz + dz;
+            if (!isVillage(sx, sz, worldSeed)) continue;
 
-                if (!isVillage(sx, sz, worldSeed)) continue;
-
-                // Уже спавнили?
-                bool anyExists = false;
-                {
-                    auto& pool = reg.pool<EnchantAltar>();
-                    for (usize i = 0; i < pool.size(); ++i) {
-                        ecs::Entity e = pool.entityAt((u32)i);
-                        auto* tf = reg.get<Transform>(e);
-                        if (!tf) continue;
-                        i32 nSx = (i32)std::floor(tf->position.x / (f32)SUPER_BLOCKS);
-                        i32 nSz = (i32)std::floor(tf->position.z / (f32)SUPER_BLOCKS);
-                        if (nSx == sx && nSz == sz) {
-                            anyExists = true;
-                            break;
-                        }
+            // Уже спавнили?
+            bool anyExists = false;
+            {
+                auto& pool = reg.pool<EnchantAltar>();
+                for (usize i = 0; i < pool.size(); ++i) {
+                    ecs::Entity e = pool.entityAt((u32)i);
+                    auto* tf = reg.get<Transform>(e);
+                    if (!tf) continue;
+                    i32 nSx = (i32)std::floor(tf->position.x / (f32)SUPER_BLOCKS);
+                    i32 nSz = (i32)std::floor(tf->position.z / (f32)SUPER_BLOCKS);
+                    if (nSx == sx && nSz == sz) {
+                        anyExists = true;
+                        break;
                     }
                 }
-                if (anyExists) continue;
-
-                const u32 h = hashXZ(sx, sz, worldSeed ^ 0x517);
-                const i32 baseX = sx * SUPER_BLOCKS;
-                const i32 baseZ = sz * SUPER_BLOCKS;
-                const i32 ox = (i32)((h >> 8) & 0x3F);
-                const i32 oz = (i32)((h >> 14) & 0x3F);
-                const i32 cx = baseX + ox + 32 + 10;   // смещение от центра
-                const i32 cz = baseZ + oz + 32 - 8;
-                const i32 cy = world.generator().surfaceHeight(cx, cz);
-
-                glm::vec3 pos{ (f32)cx + 0.5f, (f32)cy + 0.2f, (f32)cz + 0.5f };
-
-                f32 ddx = pos.x - playerPos.x;
-                f32 ddz = pos.z - playerPos.z;
-                if (ddx * ddx + ddz * ddz > SPAWN_DIST * SPAWN_DIST) continue;
-
-                ecs::Entity e = reg.create();
-
-                Transform tf;
-                tf.position = pos;
-                reg.add(e, tf);
-
-                EnchantAltar alt{};
-                reg.add(e, alt);
-
-                Collider col;
-                col.halfExtents = glm::vec3(alt.sizeX * 0.5f,
-                                            alt.sizeY * 0.5f,
-                                            alt.sizeZ * 0.5f);
-                reg.add(e, col);
-
-                reg.add(e, Kind{ EntityKind::Structure });
-
-                ++activeCount_;
             }
+            if (anyExists) continue;
+
+            const u32 h = hashXZ(sx, sz, worldSeed ^ 0x517);
+            const i32 baseX = sx * SUPER_BLOCKS;
+            const i32 baseZ = sz * SUPER_BLOCKS;
+            const i32 ox = (i32)((h >> 8) & 0x3F);
+            const i32 oz = (i32)((h >> 14) & 0x3F);
+            const i32 cx = baseX + ox + 32 + 10;   // смещение от центра
+            const i32 cz = baseZ + oz + 32 - 8;
+            const i32 cy = world.generator().surfaceHeight(cx, cz);
+
+            glm::vec3 pos{ (f32)cx + 0.5f, (f32)cy + 0.2f, (f32)cz + 0.5f };
+
+            if (sim::nearestParticipantDist2(who, pos) > SPAWN_DIST * SPAWN_DIST) continue;
+
+            ecs::Entity e = reg.create();
+
+            Transform tf;
+            tf.position = pos;
+            reg.add(e, tf);
+
+            EnchantAltar alt{};
+            reg.add(e, alt);
+
+            Collider col;
+            col.halfExtents = glm::vec3(alt.sizeX * 0.5f,
+                                        alt.sizeY * 0.5f,
+                                        alt.sizeZ * 0.5f);
+            reg.add(e, col);
+
+            reg.add(e, Kind{ EntityKind::Structure });
+
+            ++activeCount_;
         }
     }
 
@@ -294,9 +288,9 @@ void EnchantAltarSpawner::update(ecs::Registry& reg,
             ecs::Entity e = pool.entityAt((u32)i);
             auto* tf = reg.get<Transform>(e);
             if (!tf) continue;
-            glm::vec3 d = tf->position - playerPos;
-            d.y = 0.f;
-            if (glm::length(d) > DESPAWN_DIST) toRemove.push_back(e);
+            // Уходит то, что далеко от всех участников.
+            if (sim::nearestParticipantDist2(who, tf->position) > DESPAWN_DIST * DESPAWN_DIST)
+                toRemove.push_back(e);
         }
         for (auto e : toRemove) {
             reg.destroy(e);

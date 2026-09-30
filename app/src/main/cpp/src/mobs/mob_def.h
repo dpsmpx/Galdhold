@@ -6,6 +6,10 @@
 #include "../core/types.h"
 #include "../entity/locomotion.h"
 #include <glm/glm.hpp>
+#include <string>
+
+namespace platform { class Assets; }
+namespace data { class Errors; }
 
 namespace mobs {
 
@@ -27,15 +31,17 @@ enum class MobCategory : u8 {
 // тела для физики.
 
 struct MobDef {
-    const char* name;
-    MobCategory category;
+    /// Английское имя, оно же ключ словаря перевода. Строку держит
+    /// реестр: определения приходят из файла (content/mobs.toml).
+    const char* name = "";
+    MobCategory category = MobCategory::Passive;
 
-    f32 maxHealth;
-    f32 walkSpeed;
-    f32 chaseSpeed;
-    f32 attackDamage;
-    f32 attackRange;
-    f32 aggroRange;
+    f32 maxHealth    = 0.f;
+    f32 walkSpeed    = 0.f;
+    f32 chaseSpeed   = 0.f;
+    f32 attackDamage = 0.f;
+    f32 attackRange  = 0.f;
+    f32 aggroRange   = 0.f;
 
     /// Сколько длится замах, секунды.
     ///
@@ -60,13 +66,13 @@ struct MobDef {
     /// бандит, скелет и страж замахивались пустыми руками.
     u16 weaponId = 0;
 
-    f32 bodyRadius;
-    f32 bodyHeight;
-    f32 eyeHeight;
+    f32 bodyRadius = 0.f;
+    f32 bodyHeight = 0.f;
+    f32 eyeHeight  = 0.f;
 
-    bool canSwim;
-    bool canFly;
-    bool hostile;
+    bool canSwim = false;
+    bool canFly  = false;
+    bool hostile = false;
 
     /// Водится и при свете дня.
     ///
@@ -147,6 +153,12 @@ enum MobId : u16 {
     MOB_COUNT
 };
 
+/// Виды мобов.
+///
+/// Что такое каждый вид — скорости, урон, размеры, — описывает файл
+/// content/mobs.toml (DECISIONS Р8): числа правятся без компиляции.
+/// Список видов остаётся в коде (MobId): спавнер, логова и подземелья
+/// ссылаются на конкретных тварей.
 class MobRegistry {
 public:
     static const MobRegistry& instance();
@@ -158,10 +170,21 @@ public:
     /// словаря содержимого. Для показа читать его напрямую нельзя.
     const char* name(u16 id) const;
 
+    /// Описания видов из content/mobs.toml. Каждый вид из MobId должен
+    /// быть описан ровно один раз; неизвестный вид, неизвестное поле
+    /// и поле не того типа — ошибки в `err`. Возвращает, всё ли прочтено
+    /// без ошибок.
+    static bool load(const platform::Assets& assets, data::Errors& err);
+
+    /// Запись вида — из файла или от генератора, который создаёт
+    /// содержимое во время игры: реестр принимает и то и другое.
+    static void define(u16 id, const MobDef& def, std::string name);
 
 private:
     MobRegistry();
-    MobDef defs_[MOB_COUNT];
+    static MobRegistry& mutableInstance();
+    MobDef      defs_[MOB_COUNT];
+    std::string names_[MOB_COUNT];
 };
 
 inline const MobRegistry& mobRegistry() { return MobRegistry::instance(); }

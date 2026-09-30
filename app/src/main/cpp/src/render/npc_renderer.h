@@ -34,7 +34,8 @@ public:
     /// Фаза шага берётся из ecs::Gait, она идёт путём.
     /// showPlayer — рисовать ли игрока. От первого лица его модель
     /// закрывала бы обзор собственной грудью.
-    void rebuild(ecs::Registry& reg, f32 timeSec, bool showPlayer);
+    /// alpha — доля между тактами симуляции (ecs/interpolation.h).
+    void rebuild(ecs::Registry& reg, f32 timeSec, bool showPlayer, f32 alpha = 1.f);
     void upload(vk::Context& ctx);
     /// set передаётся явно и привязывается своим layout'ом.
     void render(vk::Context& ctx, VkDescriptorSet set);
@@ -57,7 +58,7 @@ public:
     VoxelModelRenderer& modelRenderer() { return models_; }
 private:
     /// Игрок — такой же двуногий; своего конвейера ему не нужно.
-    void appendPlayer(ecs::Registry& reg, f32 timeSec);
+    void appendPlayer(ecs::Registry& reg, f32 timeSec, f32 alpha);
     /// Оружие в руке — у всякого, у кого оно есть.
     void appendHeld(ecs::Registry& reg, ecs::Entity e, const entity::Rig& rig,
                     const entity::Pose& pose, const glm::vec3& root, f32 yaw, f32 flash);

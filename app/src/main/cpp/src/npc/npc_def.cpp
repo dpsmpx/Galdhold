@@ -1,191 +1,131 @@
 /**
  * @file npc_def.cpp
- * @brief NPC: роли, диалоги с ветвлением, поведение жителей.
+ * @brief NPC: реестр видов жителей, описания — из content/npcs.toml.
  */
 #include "npc_def.h"
 #include "../config/localization.h"
 #include "../combat/weapon.h"
+#include "../data/toml.h"
 #include "../core/log.h"
+#include <string>
+#include <utility>
 
 namespace npc {
 
 namespace {
-constexpr u32 rgb(u8 r, u8 g, u8 b) {
-    return ((u32)r << 24) | ((u32)g << 16) | ((u32)b << 8) | 0xFF;
+
+/// Ключи видов в файле контента. Порядок — как в NpcTypeId.
+constexpr const char* KEYS[NPC_COUNT] = {
+    "",              // NPC_NONE
+    "villager",
+    "quest_giver",
+    "trader",
+    "blacksmith",
+    "guard",
+    "healer",
+    "courier",
+};
+static_assert(sizeof(KEYS) / sizeof(KEYS[0]) == NPC_COUNT, "у каждого вида — свой ключ");
+
+NpcDef readNpc(data::Table& t, std::string& name, std::string& dialogue, data::Errors& err) {
+    NpcDef d{};
+    name = t.string("name", err);
+    if (!t.has("role"))    t.fail(err, "role", "обязательное поле не задано");
+    if (!t.has("faction")) t.fail(err, "faction", "обязательное поле не задано");
+    d.role = (NpcRole)t.choice(
+        "role", { "villager", "quest_giver", "trader", "blacksmith", "guard", "healer", "courier" },
+        0, err);
+    d.faction = (factions::FactionId)t.choice(
+        "faction", { "none", "villagers", "traders", "mages", "bandits", "wildlings" }, 0, err);
+
+    d.maxHealth    = t.number("max_health", err);
+    d.moveSpeed    = t.number("move_speed", err);
+    d.attackDamage = t.number("attack_damage", d.attackDamage, err);
+    d.attackRange  = t.number("attack_range", d.attackRange, err);
+    d.aggroRange   = t.number("aggro_range", d.aggroRange, err);
+    d.bodyRadius   = t.number("body_radius", err);
+    d.bodyHeight   = t.number("body_height", err);
+    d.hostile      = t.boolean("hostile", d.hostile, err);
+    d.defender     = t.boolean("defender", d.defender, err);
+
+    if (t.has("weapon")) {
+        const std::string w = t.string("weapon", err);
+        d.weaponId = combat::weaponByName(w);
+        if (d.weaponId == combat::WEAPON_NONE)
+            t.fail(err, "weapon", "«" + w + "» — такого оружия в реестре нет");
+    }
+
+    d.bodyColor   = t.color("body_color", err);
+    d.headColor   = t.color("head_color", err);
+    d.accentColor = t.color("accent_color", err);
+    dialogue      = t.string("dialogue", err);
+
+    if (d.maxHealth <= 0.f)  t.fail(err, "max_health", "должно быть больше нуля");
+    if (d.bodyRadius <= 0.f) t.fail(err, "body_radius", "должно быть больше нуля");
+    if (d.bodyHeight <= 0.f) t.fail(err, "body_height", "должно быть больше нуля");
+
+    t.finish(err);
+    return d;
 }
-}
+
+} // namespace
 
 NpcRegistry::NpcRegistry() {
-    // Здоровье жителей подобрано против урона тварей (mob_def.cpp).
-    // Урон тварей подняли в два с половиной раза — чтобы бой был
-    // опасен игроку, — и здоровье жителей поднято так же: иначе волк
-    // загрызал селянина раньше, чем тот успевал побежать, а стражник
-    // падал от первой же стаи.
-    // ---------------- VILLAGER ----------------
-    {
-        NpcDef d{};
-        d.name = "Villager";
-        d.role = NpcRole::Villager;
-        d.faction = factions::FactionId::Villagers;
-        d.maxHealth = 50.f;
-        d.moveSpeed = 1.8f;
-        d.attackDamage = 0.f;
-        d.attackRange = 0.f;
-        d.aggroRange = 0.f;
-        d.bodyRadius = 0.35f;
-        d.bodyHeight = 1.75f;
-        d.hostile = false;
-        d.bodyColor   = rgb(150, 100, 70);
-        d.headColor   = rgb(200, 160, 120);
-        d.accentColor = rgb(80, 60, 40);
-        d.dialogueRoot = "villager";
-        defs_[NPC_VILLAGER] = d;
+    names_[NPC_NONE] = "nobody";
+    for (u16 i = 0; i < NPC_COUNT; ++i) {
+        defs_[i].name = names_[i].c_str();
+        defs_[i].dialogueRoot = dialogues_[i].c_str();
     }
-
-    // ---------------- QUEST GIVER ----------------
-    {
-        NpcDef d{};
-        d.name = "Elder";
-        d.role = NpcRole::QuestGiver;
-        d.faction = factions::FactionId::Villagers;
-        d.maxHealth = 75.f;
-        d.moveSpeed = 1.4f;
-        d.attackDamage = 0.f;
-        d.attackRange = 0.f;
-        d.aggroRange = 0.f;
-        d.bodyRadius = 0.35f;
-        d.bodyHeight = 1.70f;
-        d.hostile = false;
-        d.bodyColor   = rgb(80, 60, 120);
-        d.headColor   = rgb(200, 170, 140);
-        d.accentColor = rgb(220, 180, 60);
-        d.dialogueRoot = "elder";
-        defs_[NPC_QUEST_GIVER] = d;
-    }
-
-    // ---------------- TRADER ----------------
-    {
-        NpcDef d{};
-        d.name = "Trader";
-        d.role = NpcRole::Trader;
-        d.faction = factions::FactionId::Traders;
-        d.maxHealth = 60.f;
-        d.moveSpeed = 1.6f;
-        d.attackDamage = 0.f;
-        d.attackRange = 0.f;
-        d.aggroRange = 0.f;
-        d.bodyRadius = 0.35f;
-        d.bodyHeight = 1.75f;
-        d.hostile = false;
-        d.bodyColor   = rgb(200, 140, 40);
-        d.headColor   = rgb(220, 180, 140);
-        d.accentColor = rgb(240, 200, 60);
-        d.dialogueRoot = "trader";
-        defs_[NPC_TRADER] = d;
-    }
-
-    // ---------------- BLACKSMITH ----------------
-    {
-        NpcDef d{};
-        d.name = "Blacksmith";
-        d.role = NpcRole::Blacksmith;
-        d.faction = factions::FactionId::Villagers;
-        d.maxHealth = 85.f;
-        d.moveSpeed = 1.5f;
-        d.attackDamage = 6.f;
-        d.attackRange = 1.8f;
-        d.aggroRange = 10.f;
-        d.bodyRadius = 0.40f;
-        d.bodyHeight = 1.85f;
-        d.hostile = false;
-        // Кузнец берётся за топор, когда в деревню лезут: он и так
-        // весь день им машет.
-        d.weaponId = combat::WEAPON_IRON_AXE;
-        d.defender = true;
-        d.bodyColor   = rgb(60, 60, 70);
-        d.headColor   = rgb(200, 170, 130);
-        d.accentColor = rgb(180, 100, 60);
-        d.dialogueRoot = "blacksmith";
-        defs_[NPC_BLACKSMITH] = d;
-    }
-
-    // ---------------- GUARD ----------------
-    {
-        NpcDef d{};
-        d.name = "Guard";
-        d.role = NpcRole::Guard;
-        d.faction = factions::FactionId::Villagers;
-        d.maxHealth = 110.f;
-        d.moveSpeed = 2.5f;
-        d.attackDamage = 7.f;
-        d.attackRange = 2.0f;
-        d.aggroRange = 18.f;
-        d.bodyRadius = 0.40f;
-        d.bodyHeight = 1.85f;
-        d.hostile = false;
-        // Меч. Стража стояла с пустыми руками и била «уроном 7» из
-        // воздуха — ни замаха, ни отбрасывания, ни клинка на виду.
-        d.weaponId = combat::WEAPON_IRON_SWORD;
-        d.defender = true;
-        d.bodyColor   = rgb(70, 90, 130);
-        d.headColor   = rgb(200, 170, 130);
-        d.accentColor = rgb(220, 220, 220);
-        d.dialogueRoot = "guard";
-        defs_[NPC_GUARD] = d;
-    }
-
-    // ---------------- HEALER ----------------
-    {
-        NpcDef d{};
-        d.name = "Healer";
-        d.role = NpcRole::Healer;
-        d.faction = factions::FactionId::Mages;
-        d.maxHealth = 55.f;
-        d.moveSpeed = 1.6f;
-        d.attackDamage = 0.f;
-        d.attackRange = 0.f;
-        d.aggroRange = 0.f;
-        d.bodyRadius = 0.35f;
-        d.bodyHeight = 1.72f;
-        d.hostile = false;
-        d.bodyColor   = rgb(200, 100, 180);
-        d.headColor   = rgb(220, 190, 160);
-        d.accentColor = rgb(120, 200, 240);
-        d.dialogueRoot = "healer";
-        defs_[NPC_HEALER] = d;
-    }
-
-    // ---------------- COURIER ----------------
-    //
-    // Ходит по дороге из деревни в деревню и потому быстрее прочих:
-    // житель, бредущий со скоростью 1.8, преодолевал бы перегон в
-    // двести пятьдесят блоков две с половиной минуты.
-    {
-        NpcDef d{};
-        d.name = "Courier";
-        d.role = NpcRole::Courier;
-        d.faction = factions::FactionId::Traders;
-        d.maxHealth = 60.f;
-        d.moveSpeed = 3.2f;
-        d.attackDamage = 0.f;
-        d.attackRange = 0.f;
-        d.aggroRange = 0.f;
-        d.bodyRadius = 0.35f;
-        d.bodyHeight = 1.74f;
-        d.hostile = false;
-        d.bodyColor   = rgb(120, 90, 60);
-        d.headColor   = rgb(205, 165, 125);
-        d.accentColor = rgb(220, 190, 90);
-        d.dialogueRoot = "villager";
-        defs_[NPC_COURIER] = d;
-    }
-
-    LOGI("NpcRegistry: %u NPC", (unsigned)NPC_COUNT - 1);
 }
 
-const NpcRegistry& NpcRegistry::instance() {
+NpcRegistry& NpcRegistry::mutableInstance() {
     static NpcRegistry r;
     return r;
+}
+
+const NpcRegistry& NpcRegistry::instance() { return mutableInstance(); }
+
+void NpcRegistry::define(u16 id, const NpcDef& def, std::string name, std::string dialogue) {
+    if (id == NPC_NONE || id >= NPC_COUNT) return;
+    NpcRegistry& r = mutableInstance();
+    r.names_[id] = std::move(name);
+    r.dialogues_[id] = std::move(dialogue);
+    r.defs_[id] = def;
+    // Строки живут в реестре: массивы не переезжают, указатели верны.
+    r.defs_[id].name = r.names_[id].c_str();
+    r.defs_[id].dialogueRoot = r.dialogues_[id].c_str();
+}
+
+bool NpcRegistry::load(const platform::Assets& assets, data::Errors& err) {
+    const usize before = err.count();
+    data::Document doc;
+    if (!doc.load(assets, "content/npcs.toml", err)) return false;
+    data::Table root = doc.root();
+
+    bool described[NPC_COUNT] = {};
+    for (const std::string& k : root.keys()) {
+        u16 id = NPC_NONE;
+        for (u16 i = 1; i < NPC_COUNT; ++i)
+            if (k == KEYS[i]) { id = i; break; }
+        data::Table t = root.table(k, err);
+        if (id == NPC_NONE) {
+            root.fail(err, k, "такого вида нет в npc::NpcTypeId");
+            continue;
+        }
+        if (!t.valid()) continue;
+        std::string name, dialogue;
+        const NpcDef d = readNpc(t, name, dialogue, err);
+        define(id, d, std::move(name), std::move(dialogue));
+        described[id] = true;
+    }
+    for (u16 i = 1; i < NPC_COUNT; ++i)
+        if (!described[i])
+            err.add(doc.name() + ": вид [" + KEYS[i] + "] не описан");
+
+    const bool ok = err.count() == before;
+    LOGI("NpcRegistry: из %s — %u видов%s", doc.name().c_str(), (unsigned)NPC_COUNT - 1,
+         ok ? "" : ", с ошибками");
+    return ok;
 }
 
 const char* NpcRegistry::name(u16 id) const {

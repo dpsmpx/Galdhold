@@ -350,8 +350,8 @@ ecs::Entity generateQuest(ecs::Registry& reg,
     Quest q{};
     q.id             = nextQuestId();
     q.tmpl.giverFaction = options.faction;
-    q.giverEntity    = options.giverEntity;
-    q.ownerEntity    = options.ownerEntity;
+    q.giverId        = options.giverId;
+    q.ownerId        = options.ownerId;
     q.state          = QuestState::Available;
 
     q.tmpl.difficulty = pickDifficulty(options.playerLevel, rng.next());
