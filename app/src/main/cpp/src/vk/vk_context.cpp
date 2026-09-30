@@ -324,6 +324,20 @@ void Context::setVsync(bool on) {
          on ? "включено" : "снято");
 }
 
+const char* Context::lastPresentName() const {
+    switch (lastPresent_) {
+        case VK_SUCCESS:               return "ок";
+        // Поворот отдан композитору (createSwapchain): так отвечает
+        // каждый показ, и это ожидаемо.
+        case VK_SUBOPTIMAL_KHR:        return presentMayBeSuboptimal_ ? "ок, поворот у композитора"
+                                                                      : "SUBOPTIMAL";
+        case VK_ERROR_OUT_OF_DATE_KHR: return "цепочка устарела";
+        case VK_ERROR_SURFACE_LOST_KHR: return "поверхность потеряна";
+        case VK_ERROR_DEVICE_LOST:     return "устройство потеряно";
+        default:                       return "ошибка";
+    }
+}
+
 bool Context::createSwapchain() {
     // Ответ обязательно проверяем: при неудаче caps остаётся мусором
     // из стека, и из него получаются и размер цепочки, и число

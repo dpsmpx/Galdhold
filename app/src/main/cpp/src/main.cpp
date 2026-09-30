@@ -3560,7 +3560,7 @@ struct Engine final : platform::App {
             const glm::vec3 cam = render ? render->camera().position()
                                              : glm::vec3(0.f);
             const f32 n = msFrames ? (f32)msFrames : 1.f;
-            LOGI("кадры: показано %llu (%.1f/с), показ=%d, цепочка %llu | камера %.1f %.1f %.1f "
+            LOGI("кадры: показано %llu (%.1f/с), показ: %s, цепочка %llu | камера %.1f %.1f %.1f "
                  "| чанки: загружено %zu, нарисовано %u, индексов %u, "
                  "дыр %u (ждут меша %u) "
                  "| мобы %u, NPC %u, предметы %u, снаряды %u "
@@ -3570,7 +3570,7 @@ struct Engine final : platform::App {
                  "(ожидание экрана %.1f, запись команд %.1f, "
                  "отправка и показ %.1f, GPU %s%.1f)",
                  (unsigned long long)presented, (double)fps,
-                 (int)vk.lastPresentResult(),
+                 vk.lastPresentName(),
                  (unsigned long long)vk.swapchainRebuilds(),
                  (double)cam.x, (double)cam.y, (double)cam.z,
                  world ? world->loadedChunks() : (usize)0,
