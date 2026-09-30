@@ -5,7 +5,14 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# -ffast-math допустим: во всей игре нет зависимостей от NaN/Inf.
+# -ffast-math — но без -ffinite-math-only. Полный -ffast-math разрешает
+# компилятору считать, что NaN и бесконечностей нет, и тогда проверки
+# std::isfinite / std::isnan / x == x, на которых стоят спасение игрока
+# с нечисловым положением, прокрутка, снаряды и настройки из файла,
+# выбрасываются, а бесконечность «пути нет» в гидросети сравнивается
+# как угодно. clang 18 предупреждает об этом (-Wnan-infinity-disabled);
+# hostcheck собирает без -ffast-math и этого не видит — за флагом
+# следит его проверка «сборка: NaN и бесконечность в release».
 #
 # LTO включается и на компиляции, и на линковке разделяемой библиотеки —
 # native-lib собирается как SHARED, поэтому CMAKE_EXE_LINKER_FLAGS к ней
@@ -23,7 +30,7 @@ else()
     message(STATUS "LTO выключена (VOXEL_LTO=OFF)")
 endif()
 
-set(CMAKE_CXX_FLAGS_RELEASE "-O2 -ffast-math -fno-exceptions -fno-rtti ${VOXEL_LTO_FLAG}")
+set(CMAKE_CXX_FLAGS_RELEASE "-O2 -ffast-math -fno-finite-math-only -fno-exceptions -fno-rtti ${VOXEL_LTO_FLAG}")
 set(CMAKE_CXX_FLAGS_DEBUG   "-O0 -g -DDEBUG -fno-exceptions -fno-rtti")
 set(CMAKE_SHARED_LINKER_FLAGS_RELEASE "${VOXEL_LTO_FLAG}")
 

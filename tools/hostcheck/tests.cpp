@@ -2255,6 +2255,25 @@ void testWorldSharesOneLightingModel() {
     }
 }
 
+/// Сборка APK идёт с -ffast-math. Без -fno-finite-math-only компилятор
+/// вправе выбросить все проверки на NaN и бесконечность — а на них
+/// стоят спасение игрока с нечисловым положением, прокрутка, снаряды,
+/// настройки из файла и гидросеть. Хост собирает без -ffast-math и
+/// увидеть это может только по флагам.
+void testReleaseKeepsNanChecks() {
+    group("сборка: NaN и бесконечность в release");
+    const std::string cm = readSource("app/src/main/cpp/CMakeLists.txt");
+    if (cm.empty()) { check(true, "CMakeLists не найден, проверка пропущена"); return; }
+    const usize at = cm.find("set(CMAKE_CXX_FLAGS_RELEASE");
+    check(at != std::string::npos, "флаги release на месте");
+    if (at == std::string::npos) return;
+    const std::string line = cm.substr(at, cm.find('\n', at) - at);
+    const usize fm = line.find("-ffast-math");
+    const usize keep = line.find("-fno-finite-math-only");
+    check(keep != std::string::npos && (fm == std::string::npos || keep > fm),
+          "после -ffast-math NaN и бесконечность снова что-то значат");
+}
+
 void testDiagnosticBuildWired() {
     group("сборка: диагностический APK");
 
@@ -3895,9 +3914,9 @@ void testFrameRateLimitSetting() {
         check(all, "все восемь значений частоты доходят целыми");
     }
 
-    // 3. Старый тумблер unlimited_fps из уже лежащих на диске файлов:
-    //    включённый — Unlimited, выключенный — Auto. Такой файл написан
-    //    версией без раздела «Графика», и пресет ему не навязывается.
+    // 3. Старых ключей нет (CLAUDE.md: совместимость не нужна):
+    //    прежний тумблер unlimited_fps ничего не значит, а файл без
+    //    graphics_preset остаётся с пресетом по умолчанию.
     auto loadText = [&](const char* text, config::Settings& s) {
         std::FILE* f = std::fopen(path.c_str(), "wb");
         if (!f) return false;
@@ -3907,23 +3926,13 @@ void testFrameRateLimitSetting() {
     };
     {
         config::Settings s;
-        check(loadText("[Render]\nview_distance=9\nunlimited_fps=1\n", s),
-              "файл прежней версии прочитан");
-        check(s.graphics.frameRate == config::FrameRate::Unlimited,
-              "старое unlimited_fps=1 — это Unlimited");
-        check(s.graphics.preset == config::GraphicsPreset::Custom,
-              "файл без graphics_preset — свой набор, а не Auto");
-        check(s.graphics.viewDistance == 9, "и дальность из него на месте");
         const config::GraphicsSettings def{};
-        check(s.graphics.shadows == def.shadows && s.graphics.renderScale == 100 &&
-              s.graphics.antiAliasing == def.antiAliasing,
-              "картинка прежняя: тени и сглаживание не включились сами");
-    }
-    {
-        config::Settings s;
-        loadText("[Render]\nunlimited_fps=0\n", s);
-        check(s.graphics.frameRate == config::FrameRate::Auto,
-              "старое unlimited_fps=0 — это Auto");
+        check(loadText("[Render]\nview_distance=9\nunlimited_fps=1\n", s),
+              "файл без раздела «Графика» прочитан");
+        check(s.graphics.frameRate == def.frameRate,
+              "unlimited_fps больше ничего не значит");
+        check(s.graphics.preset == def.preset,
+              "файл без graphics_preset — пресет по умолчанию");
     }
 
     // 3a. Пробелы вокруг ключа и значения не значат ничего.
@@ -3937,8 +3946,10 @@ void testFrameRateLimitSetting() {
     //     docs/audits/RENDER_AUDIT.md способ включить диагностическую сцену.
     {
         config::Settings s;
+        // Свой набор: иначе пресет по умолчанию задал бы дальность сам.
         check(loadText("# комментарий\n"
                        "[Graphics]\n"
+                       " graphics_preset = custom \n"
                        "  view_distance  =  9  \n"
                        "\tframe_rate\t=\t45\t\n", s),
               "файл с пробелами прочитан");
@@ -33621,6 +33632,7 @@ int main() {
     testMinimalScene();
     testDebugSceneIsolated();
     testDiagnosticBuildWired();
+    testReleaseKeepsNanChecks();
     testUnknownNeighborIsNotAir();
     testNeighborArrivalTriggersRemesh();
     testVoxelColorIsPlaceIndependent();

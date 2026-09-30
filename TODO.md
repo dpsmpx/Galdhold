@@ -18,18 +18,6 @@ Git и `docs/CHANGELOG.md`, устройство систем — в `docs/`.
   копирование в вершинный буфер без `VK_BUFFER_USAGE_TRANSFER_DST_BIT`
   (`vk/vk_buffer.cpp`, `BufferUsage::Vertex`). Исправить и добавить в
   hostcheck кадр игры со слоем проверки.
-- **NaN и бесконечность под `-ffast-math`**: release-сборка APK идёт с
-  `-ffast-math` (`app/src/main/cpp/CMakeLists.txt`), и компилятор
-  вправе считать, что NaN и бесконечностей нет. Тогда проверки
-  `std::isnan` / `std::isfinite` могут выпасть: спасение игрока с
-  нечисловым положением (`main.cpp`), отпускание прокрутки без
-  положения (`ui/scroll.h`, `endDrag`), снаряды
-  (`combat/projectile.cpp`), а бесконечность как «пути нет» в
-  `world/hydrology.cpp` сравнивается как угодно. clang 18 с флагами
-  release предупреждает об этом (`-Wnan-infinity-disabled`); hostcheck
-  собирает без `-ffast-math` и этого не видит. Заменить на явные
-  признаки и пределы (как в `core::FixedStep::advance`) или снять
-  `-ffinite-math-only`.
 - **Остальной контент — в TOML**: виды мобов и жителей описаны
   файлами (`content/mobs.toml`, `content/npcs.toml`, механизм —
   `docs/ARCHITECTURE.md` §1.5), а в коде ещё записаны оружие
@@ -85,9 +73,3 @@ Git и `docs/CHANGELOG.md`, устройство систем — в `docs/`.
   в строке заголовка сумки и на 640x360 при плотном экране туда не
   помещается (`UiSystem::inventorySortButton` отдаёт нулевую ширину).
   Найти ей место, где она есть на любом экране.
-- **Старые ключи `settings.cfg`**: `Settings::load`
-  (`config/settings.cpp`) читает прежний тумблер `unlimited_fps` и
-  отдельно разбирает файл без `graphics_preset` — вопреки правилу
-  «совместимость не нужна» (`CLAUDE.md`). Убрать оба пути и проверки,
-  которые их требуют (`tools/hostcheck/tests.cpp`, «Старый тумблер
-  unlimited_fps»).

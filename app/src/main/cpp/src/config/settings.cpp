@@ -299,11 +299,6 @@ bool Settings::load(const std::string& path) {
         return false;
     }
 
-    // Файл без graphics_preset написан версией, у которой раздела
-    // «Графика» не было. Такому игроку пресет не навязывается: набор
-    // становится Custom с прежними значениями (они же значения по
-    // умолчанию), и картинка остаётся той, к которой он привык.
-    bool sawPreset = false, sawAny = false;
     GraphicsSettings& g = graphics;
     auto gfx = [](const char* key, const KV& kv) { return std::strcmp(kv.key, key) == 0; };
 
@@ -311,7 +306,6 @@ bool Settings::load(const std::string& path) {
     while (std::fgets(line, sizeof(line), f)) {
         KV kv{};
         if (!parseLine(line, kv)) continue;
-        sawAny = true;
 
         if (std::strcmp(kv.key, "camera_distance") == 0)
             cameraDistance = readF32(kv.value, cameraDistance);
@@ -383,7 +377,7 @@ bool Settings::load(const std::string& path) {
         else if (std::strcmp(kv.key, "log_to_file") == 0)
             logEnabled = readBool(kv.value, logEnabled);
 
-        else if (gfx("graphics_preset", kv)) sawPreset = fromKey(kv.value, g.preset) || sawPreset;
+        else if (gfx("graphics_preset", kv)) fromKey(kv.value, g.preset);
         else if (gfx("graphics_auto_level", kv)) g.autoLevel = readI32(kv.value, g.autoLevel);
         else if (gfx("fov", kv))             g.fov = readF32(kv.value, g.fov);
         else if (gfx("render_scale", kv))    g.renderScale = readI32(kv.value, g.renderScale);
@@ -403,12 +397,6 @@ bool Settings::load(const std::string& path) {
         else if (gfx("anti_aliasing", kv))   fromKey(kv.value, g.antiAliasing);
         else if (gfx("entity_distance", kv)) fromKey(kv.value, g.entityDistance);
         else if (gfx("object_detail", kv))   fromKey(kv.value, g.objectDetail);
-        // Прежний тумблер частоты кадров. Его место заняла frame_rate;
-        // старый ключ читается, чтобы выбор игрока не пропал молча:
-        // снятое ограничение — Unlimited, включённое — Auto. Если в
-        // файле есть и frame_rate, он записан позже и побеждает.
-        else if (gfx("unlimited_fps", kv))
-            g.frameRate = readBool(kv.value, true) ? FrameRate::Unlimited : FrameRate::Auto;
         else if (std::strcmp(kv.key, "debug_shading") == 0)
             debugShading = readI32(kv.value, debugShading);
         else if (std::strcmp(kv.key, "render_passes") == 0)
@@ -424,7 +412,6 @@ bool Settings::load(const std::string& path) {
     }
 
     std::fclose(f);
-    if (sawAny && !sawPreset) g.preset = GraphicsPreset::Custom;
     clamp();
     // Выбранный пресет задаёт свои поля: значения в файле могли
     // разойтись с ним (правка руками), и прав тот, что выбран в меню.
