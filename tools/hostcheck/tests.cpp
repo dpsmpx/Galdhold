@@ -2279,14 +2279,20 @@ void testReleaseKeepsNanChecks() {
     group("сборка: NaN и бесконечность в release");
     const std::string cm = readSource("app/src/main/cpp/CMakeLists.txt");
     if (cm.empty()) { check(true, "CMakeLists не найден, проверка пропущена"); return; }
-    const usize at = cm.find("set(CMAKE_CXX_FLAGS_RELEASE");
-    check(at != std::string::npos, "флаги release на месте");
-    if (at == std::string::npos) return;
-    const std::string line = cm.substr(at, cm.find('\n', at) - at);
-    const usize fm = line.find("-ffast-math");
-    const usize keep = line.find("-fno-finite-math-only");
-    check(keep != std::string::npos && (fm == std::string::npos || keep > fm),
-          "после -ffast-math NaN и бесконечность снова что-то значат");
+    // Отладочный тип — тот APK, что ставится на телефон (latest-apk):
+    // он тоже с -O2 и -ffast-math, и правило для него то же.
+    for (const char* type : { "set(CMAKE_CXX_FLAGS_RELEASE", "set(CMAKE_CXX_FLAGS_DEBUG" }) {
+        const usize at = cm.find(type);
+        check(at != std::string::npos, type);
+        if (at == std::string::npos) return;
+        const std::string line = cm.substr(at, cm.find('\n', at) - at);
+        const usize fm = line.find("-ffast-math");
+        const usize keep = line.find("-fno-finite-math-only");
+        check(keep != std::string::npos && (fm == std::string::npos || keep > fm),
+              "после -ffast-math NaN и бесконечность снова что-то значат");
+        check(line.find("-O2") != std::string::npos,
+              "код для телефона собирается с -O2: с -O0 замеры мерят компилятор");
+    }
 }
 
 void testDiagnosticBuildWired() {

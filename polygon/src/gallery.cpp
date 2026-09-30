@@ -132,7 +132,7 @@ void Gallery::buildControls(GalleryModel& m) {
     if (!m.touchControls) return;
     const Theme& t = theme_;
     static const char* const LABELS[CONTROL_COUNT] = {
-        "JUMP", "BREAK", "PLACE", "SWAP", "SAVE", "LOAD", "MEASURE", "PANEL",
+        "JUMP", "BREAK", "PLACE", "SWAP", "SAVE", "LOAD", "LOG", "MEASURE", "PANEL",
     };
 
     // Столбец справа: палец правой руки у края экрана.

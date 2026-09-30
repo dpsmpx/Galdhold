@@ -135,6 +135,7 @@ void PolygonApp::onWindowTerm() {
         script_ = nullptr;
         ownScript_.reset();
         toInteractive();
+        copyJournal();
     }
     if (!render_) return;
     vk_.waitIdle();
@@ -293,8 +294,9 @@ bool PolygonApp::onKey(platform::Key k, bool down) {
                 LOGI("полигон: замер прерван");
                 setNotice("measure stopped");
                 script_ = nullptr;
-                toInteractive();
                 ownScript_.reset();
+                toInteractive();
+                copyJournal();
                 return true;
             }
             if (down) quit_ = true;
@@ -326,6 +328,7 @@ void PolygonApp::handleControls() {
     if (on(Control::Save))    saveNow();
     if (on(Control::Load))    loadNow();
     if (on(Control::Widgets)) model_.showWidgets = !model_.showWidgets;
+    if (on(Control::Log))     copyJournal();
     if (on(Control::Measure)) startMeasure();
 }
 
@@ -402,6 +405,9 @@ bool PolygonApp::startMeasure() {
 void PolygonApp::finishScript() {
     const std::string sum = script_ ? script_->summary() : std::string();
     script_ = nullptr;
+    // Свой сценарий (замер) живёт до конца этой функции: здесь же может
+    // начаться следующий, и его разбирать нельзя.
+    const std::unique_ptr<Script> done = std::move(ownScript_);
     if (!sum.empty()) {
         LOGI("полигон: %s", sum.c_str());
         setNotice(sum);
@@ -411,6 +417,10 @@ void PolygonApp::finishScript() {
         return;
     }
     toInteractive();
+    // Итог — сразу в буфер обмена: на телефоне журнал иначе лежит
+    // файлом, до которого надо идти через Termux.
+    copyJournal();
+    if (onScriptDone) onScriptDone(*this);
 }
 
 void PolygonApp::toInteractive() {
@@ -427,10 +437,18 @@ void PolygonApp::toInteractive() {
 }
 
 bool PolygonApp::copyJournal() {
-    const std::string text = sys::clipboardTextFromFile(crash::logPath());
-    if (text.empty()) return false;
-    const bool ok = host_.services.copyToClipboard(text.c_str());
-    LOGI("полигон: журнал в буфер обмена — %s", ok ? "да" : "нет");
+    // Файл в каталоге данных есть всегда; общий — если система дала
+    // его открыть.
+    const char* path = crash::logPath()[0] ? crash::logPath() : crash::sharedLogPath();
+    const std::string text = sys::clipboardTextFromFile(path);
+    const bool ok = !text.empty() && host_.services.copyToClipboard(text.c_str());
+    LOGI("полигон: журнал (%s, %zu байт) в буфер обмена — %s", path, text.size(),
+         ok ? "да" : "нет");
+    const std::string was = notice_;
+    const std::string tail = ok ? "journal copied" : "journal NOT copied";
+    const usize cut = was.find("  |  journal");
+    setNotice((cut == std::string::npos ? was : was.substr(0, cut)) +
+              (was.empty() ? "" : "  |  ") + tail);
     return ok;
 }
 
@@ -498,10 +516,7 @@ void PolygonApp::frame() {
         }
     }
 
-    if (script_ && !script_->after(*this, frameIndex_)) {
-        finishScript();
-        ownScript_.reset();
-    }
+    if (script_ && !script_->after(*this, frameIndex_)) finishScript();
     ++frameIndex_;
 }
 
