@@ -206,7 +206,6 @@ add_library(native-lib SHARED
     # Рендер игры: слой сцены (существа, предметы, снаряды) и модели
     src/render/entity_layer.cpp
     src/render/item_renderer.cpp
-    src/render/creature_models.cpp
     src/render/flora_models.cpp
     src/render/mob_renderer.cpp
     src/render/npc_renderer.cpp

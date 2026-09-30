@@ -50,19 +50,22 @@ jobs:
 
   # Движок отдельно от игры: собирается без неё, линкуется в свою
   # библиотеку с -Wl,--no-undefined и проходит свои проверки
-  # (tools/hostcheck/engine_tests.cpp).
+  # (tools/hostcheck/engine_tests.cpp). Полигон движка (polygon/,
+  # решение Р5) — программа из одного движка: его автоматический режим
+  # идёт здесь же, кадры — на lavapipe со слоем проверки Vulkan.
   engine:
-    name: 'Движок: сборка без игры, проверки движка'
+    name: 'Движок: сборка без игры, проверки движка, полигон'
     needs: changes
     if: needs.changes.outputs.engine == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Установка clang
+      - name: Установка clang, lavapipe и компилятора шейдеров
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq clang zlib1g-dev
+          sudo apt-get install -y -qq clang zlib1g-dev cmake ninja-build \
+              libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers glslang-tools
 
       - name: Кэш зависимостей
         uses: actions/cache@v4
@@ -73,9 +76,12 @@ jobs:
       - name: hostcheck --engine
         run: ./tools/hostcheck/run.sh --engine
 
-      - name: Лог компиляции при провале
+      - name: Лог компиляции и полигона при провале
         if: failure()
-        run: cat build/hostcheck/compile.log || true
+        run: |
+          cat build/hostcheck/compile.log || true
+          tail -80 build/hostcheck/polygon.log || true
+          tail -80 build/hostcheck/polygon-gpu.log || true
 
   hostcheck:
     name: 'Игра: компиляция, линковка, тесты'

@@ -1,0 +1,128 @@
+/**
+ * @file gallery.cpp
+ * @brief Полигон: галерея виджетов со своей темой.
+ */
+#include "gallery.h"
+#include "core/log.h"
+#include "ui/ui_atlas.h"
+#include "vk/vk_context.h"
+#include <algorithm>
+#include <cstdio>
+
+namespace polygon {
+
+bool Gallery::init(vk::Context& ctx, const platform::Assets* assets) {
+    if (!renderer_.init(ctx, assets, ui::buildBaseAtlas())) {
+        LOGE("полигон: рисовальщик интерфейса не встал");
+        return false;
+    }
+    ready_ = true;
+    setScreen(w_, h_);
+    return true;
+}
+
+void Gallery::destroy() {
+    if (ready_) renderer_.destroy();
+    ready_ = false;
+}
+
+void Gallery::setScreen(i32 w, i32 h) {
+    w_ = w > 0 ? w : 1;
+    h_ = h > 0 ? h : 1;
+    ui_.init(&renderer_, w_, h_);
+    // Размеры — от высоты экрана: у полигона нет плотности экрана из
+    // системы, и на компьютере окно бывает любым.
+    ui_.setDpPx(std::max(1.f, (f32)h_ / 480.f));
+    ui_.setTextUnitPx(std::max(1.f, (f32)h_ / 480.f));
+    ui_.setButtonStyle({ 2.f, 10.f, 2.f });
+}
+
+void Gallery::build(GalleryModel& m) {
+    const Theme& t = theme_;
+    ui_.beginFrame();
+
+    const f32 pad = ui_.dp(t.padDp);
+    const f32 row = ui_.dp(t.rowDp);
+    const f32 pw  = std::min((f32)w_ * 0.44f, ui_.dp(300.f));
+    const f32 px  = pad, py = pad;
+    const f32 ph  = (f32)h_ - pad * 2.f;
+    f32 y = py + pad;
+    const f32 x = px + pad, iw = pw - pad * 2.f;
+
+    ui_.rect(px, py, pw, ph, t.panel);
+    ui_.rectOutline(px, py, pw, ph, ui_.dp(2.f), t.accent);
+    ui_.text("WIDGETS", x, y, 3.f, t.accent);
+    y += ui_.lineStep(3.f) + pad;
+
+    // ---- Кнопка: нажатие — тем же путём, что с экрана ----
+    button_ = { x, y, iw, row };
+    GalleryModel* mp = &m;
+    const int bi = ui_.pushInteractiveRect(button_, [this, mp]() {
+        ++mp->taps;
+        if (onClick) onClick();
+    });
+    char label[48];
+    std::snprintf(label, sizeof(label), "TAP  %u", mp->taps);
+    ui_.button(label, button_, bi, t.accentDim, t.text);
+    y += row + pad;
+
+    // ---- Переключатель: дорожка и ручка ----
+    toggle_ = { x, y, row * 1.8f, row * 0.8f };
+    ui_.pushInteractiveRect(toggle_, [this, mp]() {
+        mp->toggle = !mp->toggle;
+        if (onClick) onClick();
+    });
+    ui_.rect(toggle_.x, toggle_.y, toggle_.w, toggle_.h, mp->toggle ? t.good : t.accentDim);
+    const f32 knobR = toggle_.h * 0.42f;
+    const f32 knobX = mp->toggle ? toggle_.x + toggle_.w - toggle_.h * 0.5f
+                                 : toggle_.x + toggle_.h * 0.5f;
+    ui_.circle(knobX, toggle_.y + toggle_.h * 0.5f, knobR, t.text);
+    ui_.text(mp->toggle ? "ON" : "OFF", toggle_.x + toggle_.w + pad,
+             toggle_.y + (toggle_.h - ui_.textHeight(2.f)) * 0.5f, 2.f, t.text);
+    y += toggle_.h + pad;
+
+    // ---- Полоса ----
+    const f32 level = std::clamp(mp->level, 0.f, 1.f);
+    ui_.rect(x, y, iw, row * 0.35f, t.backdrop);
+    ui_.rect(x, y, iw * level, row * 0.35f, t.accent);
+    y += row * 0.35f + pad;
+
+    // ---- Кольца: круг, кольцо, кольцо-индикатор ----
+    const f32 r = row * 0.45f;
+    ui_.circle(x + r, y + r, r, t.red);
+    ui_.ring(x + r * 3.4f, y + r, r * 0.55f, r, t.blue);
+    ui_.ring(x + r * 5.8f, y + r, r * 0.7f, r, t.good, 12);
+    y += r * 2.f + pad;
+
+    // ---- Текст с переносом ----
+    const std::string para =
+        "The polygon is built from the engine alone: worlds, palette, "
+        "bodies, widgets, sound and saves are its own.";
+    y += ui_.textWrapped(para, x, y, iw, 2.f, t.textDim) + pad;
+
+    // ---- Список под обрезкой: строки за краем не видны и не нажимаются ----
+    const f32 listH = std::max(row * 2.f, py + ph - pad - y - row);
+    const ui::Rect list{ x, y, iw, listH };
+    ui_.rect(list.x, list.y, list.w, list.h, t.backdrop);
+    ui_.setClip(list);
+    const f32 step = ui_.lineStep(2.f) + ui_.dp(4.f);
+    for (usize i = mp->scroll, n = 0; i < mp->rows.size(); ++i, ++n)
+        ui_.text(mp->rows[i], list.x + ui_.dp(4.f), list.y + ui_.dp(4.f) + step * (f32)n,
+                 2.f, (i & 1) ? t.text : t.textDim);
+    ui_.clearClip();
+
+    // ---- Строка состояния: снизу по всей ширине ----
+    const f32 sh = ui_.lineStep(2.f) + pad;
+    ui_.rect(0.f, (f32)h_ - sh, (f32)w_, sh, t.backdrop);
+    ui_.text(mp->status, pw + pad * 2.f, (f32)h_ - sh + pad * 0.5f, 2.f, t.text);
+
+    ui_.endFrame();
+}
+
+u32 Gallery::flush(vk::Context& ctx) {
+    if (!ready_) return 0;
+    renderer_.flush(ctx);
+    return renderer_.lastDrawCalls();
+}
+
+} // namespace polygon
