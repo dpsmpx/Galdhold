@@ -3,6 +3,7 @@
  * @brief Полигон: приложение поверх платформы движка.
  */
 #include "app.h"
+#include "build_stamp.h"
 #include "measure.h"
 #include "palette.h"
 #include "savegame.h"
@@ -398,7 +399,7 @@ bool PolygonApp::startMeasure() {
     }
     ownScript_ = std::make_unique<MeasureScript>();
     script_ = ownScript_.get();
-    LOGI("полигон: замер начат");
+    LOGI("полигон: замер начат, сборка %s", buildStamp());
     return true;
 }
 

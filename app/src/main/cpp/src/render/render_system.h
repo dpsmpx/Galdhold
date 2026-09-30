@@ -104,6 +104,9 @@ public:
     /// Развёртка по проходам: выключает их по одному и печатает
     /// таблицу цен. Кормится временем GPU из главного цикла.
     PassSweep& passSweep() { return passSweep_; }
+    /// Номер картинки сцены, на которую смотрит сведение (0 — ни на
+    /// какую). Проверки сверяют его с vk::SceneTarget::generation.
+    u64 compositeSceneGeneration() const { return compositeSceneGen_; }
 
     u32 drawnChunks()   const { return chunkRenderer_.lastDrawnChunks(); }
     u32 consideredChunks() const { return chunkRenderer_.lastConsideredChunks(); }
@@ -183,7 +186,9 @@ private:
     config::ShadowQuality shadowQuality_ = config::ShadowQuality::Off;
     bool                  shadowConfigured_ = false;
     CompositePass         composite_;
-    VkImageView           compositeBound_ = VK_NULL_HANDLE;
+    /// На какую картинку сцены смотрит дескриптор сведения — по её
+    /// номеру (vk::SceneTarget::generation), не по VkImageView.
+    u64                   compositeSceneGen_ = 0;
     DynamicResolution     dynRes_;
     AutoQuality           auto_;
     bool                  autoStarted_ = false;

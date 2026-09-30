@@ -20607,6 +20607,49 @@ void testContinueLastWorldAndFilePicker() {
 }
 
 // ------------------------------------------------------------
+// ------------------------------------------------------------
+// Системные панели не стоят поверх игры
+// ------------------------------------------------------------
+//
+// Тема Fullscreen прячет только строку состояния. На Tecno Spark Go 2
+// с кнопочной навигацией «назад», «домой» и «последние» стояли поверх
+// правого края игры, прямо на её кнопках. Прятать их умеет только
+// Java (окно — из главного потока), поэтому это делает активность
+// движка, и её берут оба APK.
+void testSystemBarsHidden() {
+    group("Android: системные панели спрятаны");
+    const usize NONE = std::string::npos;
+    const std::string ea = readSource(
+        "app/src/main/cpp/src/platform/android/java/voxel/engine/EngineActivity.java");
+    const std::string ma = readSource("app/src/main/java/com/voxelrpg/game/MainActivity.java");
+    const std::string pm = readSource("polygon/android/AndroidManifest.xml");
+    const std::string pg = readSource("polygon/android/build.gradle");
+    const std::string ag = readSource("app/build.gradle");
+    if (ea.empty() || ma.empty() || pm.empty() || pg.empty() || ag.empty()) {
+        check(false, "активность движка, активность игры и сборки обоих APK на месте");
+        return;
+    }
+    check(ea.find("hide(WindowInsets.Type.systemBars())") != NONE &&
+          ea.find("BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE") != NONE,
+          "активность движка прячет панели до свайпа (Android 11+)");
+    check(ea.find("SYSTEM_UI_FLAG_IMMERSIVE_STICKY") != NONE &&
+          ea.find("SYSTEM_UI_FLAG_HIDE_NAVIGATION") != NONE,
+          "и на старых версиях тоже");
+    // Выбор файла, шторка и свайп возвращают панели; без повтора при
+    // возврате фокуса они так и оставались бы.
+    const usize f = ea.find("public void onWindowFocusChanged(boolean hasFocus)");
+    check(f != NONE && ea.find("if (hasFocus) hideSystemBars();", f) != NONE,
+          "панели прячутся снова, когда окно возвращает фокус");
+    check(ma.find("extends EngineActivity") != NONE, "активность игры — от активности движка");
+    check(ag.find("src/main/cpp/src/platform/android/java") != NONE,
+          "Java движка входит в APK игры");
+    check(pm.find("android:name=\"voxel.engine.EngineActivity\"") != NONE &&
+              pm.find("android:hasCode=\"true\"") != NONE,
+          "полигон запускается активностью движка");
+    check(pg.find("app/src/main/cpp/src/platform/android/java") != NONE,
+          "и её Java входит в APK полигона");
+}
+
 void testBlightForestAndCastles() {
     group("Чёрный лес: густая нечистая земля и замок посреди неё");
 
@@ -33899,6 +33942,7 @@ int main() {
     testRoadConnectsVillages();
     testCourierWalksTheRoad();
     testLairHoldsOneBeast();
+    testSystemBarsHidden();
     testBlightForestAndCastles();
     testSwampsAndWitches();
     testSpawnSearchFindsGoodGround();

@@ -2,6 +2,7 @@ package android.app;
 import android.content.Intent;
 import android.content.ContentResolver;
 import android.os.Bundle;
+import android.view.Window;
 import java.io.File;
 public class NativeActivity {
     public static final int RESULT_OK = -1;
@@ -11,4 +12,6 @@ public class NativeActivity {
     public void runOnUiThread(Runnable r) {}
     public ContentResolver getContentResolver() { return null; }
     public File getFilesDir() { return null; }
+    public void onWindowFocusChanged(boolean hasFocus) {}
+    public Window getWindow() { return null; }
 }

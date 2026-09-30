@@ -10,7 +10,8 @@
 //   ./gradlew :polygon:assembleDebug
 //   -> polygon/android/build/outputs/apk/debug/polygon-debug.apk
 //
-// Java нет: активность — голая android.app.NativeActivity.
+// Своей Java нет: активность — движка, voxel.engine.EngineActivity
+// (NativeActivity во весь экран, без системных панелей).
 // ============================================================
 plugins {
     id 'com.android.application'
@@ -82,7 +83,9 @@ android {
     sourceSets {
         main {
             manifest.srcFile 'AndroidManifest.xml'
-            java.srcDirs   = []
+            // Java — только движка: активность во весь экран
+            // (voxel.engine.EngineActivity). Своей у полигона нет.
+            java.srcDirs   = ['../../app/src/main/cpp/src/platform/android/java']
             res.srcDirs    = []
             // Шейдеры движка (задача compileShaders) и данные полигона:
             // палитра блоков — content/palette.toml.

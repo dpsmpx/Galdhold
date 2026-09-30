@@ -601,12 +601,24 @@ struct GpuStep {
     WorldKind            world;
     config::QualityLevel quality;
     u32                  frames;
+    /// Своё разрешение и сглаживание поверх уровня (0 — как у уровня).
+    i32                  scale = 0;
+    config::AntiAliasing aa    = config::AntiAliasing::Off;
 };
 
+// Последние два шага — MSAA 4x на пониженном разрешении, как у
+// тестировщика на Tecno Spark Go 2 (Mali-G57). Картинка сцены при этом
+// пересоздаётся на каждом шаге, и сведение обязано перейти на новую:
+// сверка по номеру картинки, а слой проверки поймал бы выборку из
+// уничтоженной.
 constexpr GpuStep GPU_STEPS[] = {
     { "plaza, среднее качество", WorldKind::Plaza,  config::QualityLevel::Medium, 40 },
     { "course, низкое качество", WorldKind::Course, config::QualityLevel::Low,    40 },
     { "course, высокое качество", WorldKind::Course, config::QualityLevel::High,  40 },
+    { "course, MSAA 4x на 50%",  WorldKind::Course, config::QualityLevel::High,   30,
+      50, config::AntiAliasing::Msaa4 },
+    { "course, MSAA 4x на 70%",  WorldKind::Course, config::QualityLevel::High,   30,
+      70, config::AntiAliasing::Msaa4 },
     { "hills, среднее качество", WorldKind::Hills,  config::QualityLevel::Medium, 60 },
 };
 constexpr u32 GPU_STEP_COUNT = sizeof(GPU_STEPS) / sizeof(GPU_STEPS[0]);
@@ -624,6 +636,12 @@ void AutoScript::before(PolygonApp& app, u32) {
     if (!app.drawing()) return;
     if (!stepStarted_) {
         app.setQuality(s.quality);
+        if (s.scale) {
+            config::GraphicsSettings& g = app.settings().graphics;
+            g.preset       = config::GraphicsPreset::Custom;
+            g.renderScale  = s.scale;
+            g.antiAliasing = s.aa;
+        }
         app.restartWorld(s.world, 7);
         app.sim().waitForGround(30.f);
         const f32 F = (f32)FLOOR_Y;
@@ -655,6 +673,11 @@ bool AutoScript::gpuStep(PolygonApp& app) {
     std::snprintf(msg, sizeof(msg), "%s: интерфейс поверх кадра (%u вызовов)",
                   s.name, app.galleryDrawCalls());
     check(app.galleryDrawCalls() > 0, msg);
+    if (app.vk().sceneOffscreen()) {
+        std::snprintf(msg, sizeof(msg), "%s: сведение читает нынешнюю картинку сцены (%ux%u)",
+                      s.name, app.vk().sceneExtent().width, app.vk().sceneExtent().height);
+        check(r->compositeSceneGeneration() == app.vk().scene().generation(), msg);
+    }
     const u32 errs = vk::validationErrorCount();
     std::snprintf(msg, sizeof(msg), "%s: слой проверки Vulkan молчит%s%s", s.name,
                   errs ? " — первая: " : "", errs ? vk::firstValidationError() : "");

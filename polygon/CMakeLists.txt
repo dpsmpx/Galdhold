@@ -28,6 +28,21 @@ set(WARNINGS -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers
 # ---- Полигон: только свои исходники ----
 file(GLOB POLYGON_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
 
+# ---- Отпечаток сборки в журнале: тот же скрипт, что у игры ----
+#
+# Без него таблицу замера с телефона не привязать к коду. Считается на
+# каждую сборку, а не при настройке CMake (подробности — в
+# cmake/build_sha.cmake).
+set(POLY_SHA_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+file(MAKE_DIRECTORY "${POLY_SHA_DIR}")
+add_custom_target(polygon_build_sha ALL
+    COMMAND ${CMAKE_COMMAND}
+            -DOUT=${POLY_SHA_DIR}/build_sha.h
+            -DSRC=${CMAKE_CURRENT_SOURCE_DIR}
+            -P "${CPP}/cmake/build_sha.cmake"
+    BYPRODUCTS "${POLY_SHA_DIR}/build_sha.h"
+    COMMENT "отпечаток сборки полигона")
+
 if(ANDROID)
     # ============================================================
     # APK полигона
@@ -67,6 +82,8 @@ if(ANDROID)
     list(FILTER POLYGON_SOURCES EXCLUDE REGEX "/(main|gpubench|bench|soak)\\.cpp$")
     add_library(polygon SHARED ${POLYGON_SOURCES})
     target_link_libraries(polygon PRIVATE voxel_engine)
+    target_include_directories(polygon PRIVATE "${POLY_SHA_DIR}")
+    add_dependencies(polygon polygon_build_sha)
     target_compile_options(polygon PRIVATE ${WARNINGS} -fvisibility=hidden)
     # Точку входа NativeActivity система ищет через dlsym, и без -u
     # линковщик не вытянет glue из статической библиотеки: APK
@@ -120,4 +137,6 @@ endif()
 
 add_executable(polygon ${POLYGON_SOURCES})
 target_link_libraries(polygon PRIVATE voxel_engine)
+target_include_directories(polygon PRIVATE "${POLY_SHA_DIR}")
+add_dependencies(polygon polygon_build_sha)
 target_compile_options(polygon PRIVATE ${WARNINGS})
