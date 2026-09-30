@@ -33783,6 +33783,71 @@ void testContentFiles() {
         check(combat::WeaponRegistry::load(gameData, again), "настоящий файл оружия читается снова");
     }
 
+    // ---- Предметы: из файла; блоки и оружие — по ключу и имени ----
+    {
+        const auto& R = items::items();
+        const auto& axe = R.get(items::ITEM_IRON_AXE);
+        check(std::string(axe.name) == "Iron Axe" && axe.value == 35 &&
+              axe.maxDurability == 400 && axe.toolKind == world::Tool::Axe &&
+              axe.toolTier == 3 && axe.payload.weaponId == combat::WEAPON_IRON_AXE,
+              "железный топор прочитан из content/items.toml: оружие по имени и топор");
+        const auto& anvil = R.get(items::ITEM_ANVIL);
+        check(anvil.category == items::ItemCategory::Block && anvil.iconIsBlock &&
+              anvil.payload.blockId == world::ANVIL && anvil.maxStack == 4 &&
+              R.blockToItem(world::ANVIL) == items::ITEM_ANVIL,
+              "наковальня — блок по ключу, значок — его грань, добыча даёт её же");
+        check(R.blockToItem(world::GRAVEL) == items::ITEM_FLINT &&
+              R.blockToItem(world::TRUNK) == items::ITEM_WOOD &&
+              R.blockToItem(world::DRY_GRASS) == items::ITEM_GRASS &&
+              R.blockToItem(world::CACTUS_CORE) == items::ITEM_CACTUS,
+              "блоки без своего предмета дают чужой (also_from)");
+        const auto& ring = R.get(items::ITEM_GOLD_RING);
+        check(ring.equipSlot == items::EquipSlot::Ring && ring.equip.crit == 0.05f &&
+              ring.equip.maxHealth == 15.f && ring.maxDurability == 0,
+              "кольцо: место на теле и прибавки из файла, не изнашивается");
+        const auto& elixir = R.get(items::ITEM_ELIXIR_AGILITY);
+        check(elixir.buffAttr == items::BuffAttr::Agility && elixir.buffAmount == 5 &&
+              elixir.effectDuration == 60.f && elixir.maxStack == 8,
+              "эликсир: атрибут, прибавка и время из файла");
+        check(items::itemByKey("iron_sword") == items::ITEM_IRON_SWORD &&
+              std::string(items::itemKey(items::ITEM_RUNE_FLAME)) == "rune_flame" &&
+              items::itemByKey("no_such_item") == items::ITEM_NONE,
+              "предмет находится по ключу, ключ — по предмету");
+        check(world::blockByKey("iron_ore") == world::IRON_ORE &&
+              world::blockByKey("air") == world::AIR &&
+              std::string(world::blockKey(world::CACTUS_CORE)) == "cactus_core",
+              "блок находится по ключу, воздух ключом не ищется");
+    }
+    {
+        // Чужой блок, занятый блок в also_from и забытый предмет — ошибки.
+        struct Mem : platform::Assets {
+            std::string text;
+            bool read(const char*, std::vector<u8>& out) const override {
+                out.assign(text.begin(), text.end());
+                return true;
+            }
+        } mem;
+        mem.text = "[stone]\nname = \"Stone\"\nkind = \"block\"\nvalue = 1\n"
+                   "block = \"marble\"\n"
+                   "[dirt]\nname = \"Dirt\"\nkind = \"block\"\nvalue = 1\nblock = \"dirt\"\n"
+                   "[flint]\nname = \"Flint\"\nkind = \"material\"\nvalue = 2\n"
+                   "also_from = [\"dirt\"]\n";
+        data::Errors err;
+        check(!items::ItemRegistry::load(mem, err), "файл с ошибками предметов не проходит");
+        bool block = false, taken = false, missing = false;
+        for (const std::string& e : err.list()) {
+            if (e.find("marble") != std::string::npos) block = true;
+            if (e.find("уже даёт другой предмет") != std::string::npos) taken = true;
+            if (e.find("[iron_sword] не описан") != std::string::npos) missing = true;
+        }
+        check(block && taken && missing,
+              "названы чужой блок, занятый блок и забытый предмет");
+
+        const platform::DirAssets gameData({ "app/src/main/data" });
+        data::Errors again;
+        check(items::ItemRegistry::load(gameData, again), "настоящий файл предметов читается снова");
+    }
+
     // ---- Мобы и жители: всё из файла, и файл проверяется целиком ----
     {
         const auto& wolf = mobs::mobRegistry().get(mobs::MOB_WOLF);

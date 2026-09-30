@@ -8,6 +8,7 @@
  */
 #pragma once
 #include "block.h"
+#include <string_view>
 
 namespace world {
 
@@ -82,6 +83,14 @@ enum BlockId : u16 {
     /// индексируемых блоком (атлас текстур, block→item).
     BLOCK_COUNT
 };
+
+/// Блок по ключу — имени из BlockId строчными: "iron_ore",
+/// "cactus_core". Так на блоки ссылаются файлы контента: подпись
+/// блока (BlockDef::name) для этого не годится — она для игрока и
+/// может повторяться (кактус и его ствол). Нет такого — AIR.
+u16 blockByKey(std::string_view key);
+/// Ключ блока; вне списка — пустая строка.
+const char* blockKey(u16 id);
 
 /// Станок ремесла: блок, у которого работает свой набор рецептов.
 inline bool isStationBlock(u16 b) {

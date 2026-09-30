@@ -201,13 +201,16 @@
   (`Table::finish`). toml++ включает одна единица трансляции —
   `data/toml.cpp`.
 - **Схемы — у игры.** Каждый реестр читает свою таблицу: оружие —
-  `content/weapons.toml` (`combat::WeaponRegistry::load`), виды мобов —
+  `content/weapons.toml` (`combat::WeaponRegistry::load`), предметы —
+  `content/items.toml` (`items::ItemRegistry::load`), виды мобов —
   `content/mobs.toml` (`mobs::MobRegistry::load`), виды жителей —
   `content/npcs.toml` (`npc::NpcRegistry::load`). Список видов остаётся
-  в коде (`WeaponId`, `MobId`, `NpcTypeId`): код ссылается на
+  в коде (`WeaponId`, `ItemId`, `MobId`, `NpcTypeId`): код ссылается на
   конкретных, а файл обязан описать каждый вид ровно один раз. На другие реестры файлы
-  ссылаются по именам (оружие — `combat::weaponByName`), а не по
-  номерам.
+  ссылаются по ключам и именам, а не по номерам: блок — ключом
+  (`world::blockByKey`: подпись блока для этого не годится, она
+  повторяется), предмет — ключом (`items::itemByKey`), оружие — именем
+  (`combat::weaponByName`).
 - **Генераторы.** Реестр принимает записи и из файла, и от генератора
   (`define`), так что содержимое, созданное во время игры, идёт тем же
   путём.

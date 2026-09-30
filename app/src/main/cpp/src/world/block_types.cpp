@@ -5,11 +5,31 @@
 #include "block_types.h"
 #include <array>
 #include <initializer_list>
+#include <string_view>
 
 namespace world {
 
 namespace {
 std::array<BlockHarvest, BlockRegistry::MAX_BLOCKS> gHarvest{};
+
+/// Ключи блоков в порядке BlockId, с воздуха.
+constexpr const char* KEYS[BLOCK_COUNT] = {
+    "air", "stone", "dirt", "grass", "sand", "water", "wood", "leaves",
+    "snow", "ice", "lava", "iron_ore", "gold_ore", "bedrock", "plank",
+    "thatch", "glass", "lantern", "cactus", "brick", "torch", "gravel",
+    "dry_grass", "trunk", "cactus_core", "workbench", "anvil", "alchemy_table",
+};
+static_assert(sizeof(KEYS) / sizeof(KEYS[0]) == BLOCK_COUNT, "у каждого блока — свой ключ");
+}
+
+u16 blockByKey(std::string_view key) {
+    for (u16 i = 1; i < BLOCK_COUNT; ++i)
+        if (key == KEYS[i]) return i;
+    return AIR;
+}
+
+const char* blockKey(u16 id) {
+    return id < BLOCK_COUNT ? KEYS[id] : "";
 }
 
 const BlockHarvest& harvestOf(u16 id) {
