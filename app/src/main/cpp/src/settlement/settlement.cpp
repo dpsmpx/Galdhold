@@ -249,6 +249,27 @@ u64 dayOf(f64 worldSeconds) {
     return d < 9.0e15 ? (u64)d : 9000000000000000ull;
 }
 
+EventId eventId(u64 worldSeed, SettlementId where, EventType type, u64 day, u64 target) {
+    u64 h = sim::mix64(worldSeed ^ 0x5E771E3E47E1D5ull);
+    h = sim::mix64(h ^ where);
+    h = sim::mix64(h ^ ((u64)type + 1u));
+    h = sim::mix64(h ^ day);
+    h = sim::mix64(h ^ target);
+    return h != 0 ? h : 1;   // ноль — «нет события»
+}
+
+const char* eventName(EventType type) {
+    switch (type) {
+        case EventType::ResidentKilled: return "житель убит";
+        case EventType::HungerBegan:    return "голод";
+        case EventType::HungerEnded:    return "голод кончился";
+        case EventType::Starved:        return "житель умер от голода";
+        case EventType::SiteExhausted:  return "место добычи опустело";
+        case EventType::Count:          break;
+    }
+    return "?";
+}
+
 const Flow* Report::flow(u16 itemId) const {
     for (const Flow& f : items) if (f.itemId == itemId) return &f;
     return nullptr;
@@ -321,8 +342,31 @@ State stateOf(const Settlement& s) {
     return st;
 }
 
+/// В журнал; журнал помнит JOURNAL_MAX последних.
+void remember(Settlement& s, const Event& e) {
+    s.journal.push_back(e);
+    if (s.journal.size() > JOURNAL_MAX) s.journal.erase(s.journal.begin());
+}
+
+/// Записать событие в журнал поселения и в итог вызова.
+EventId record(Settlement& s, EventType type, u64 day, u64 source, u64 target, EventId cause,
+               std::vector<Event>& out)
+{
+    Event e;
+    e.id     = eventId(s.worldSeed, s.id, type, day, target);
+    e.type   = type;
+    e.day    = day;
+    e.where  = s.id;
+    e.source = source;
+    e.target = target;
+    e.cause  = cause;
+    remember(s, e);
+    out.push_back(e);
+    return e.id;
+}
+
 /// Одни сутки поселения: еда, работа, отрастание мест.
-void liveDay(Settlement& s, u64 day, DayLog& log, std::vector<Crossing>& crossings) {
+void liveDay(Settlement& s, u64 day, DayLog& log, std::vector<Event>& events) {
     // ---- Еда: штука в сутки на живого, того, чего больше ----
     const u32 mouths = s.alive();
     u32 eaten = 0;
@@ -347,7 +391,9 @@ void liveDay(Settlement& s, u64 day, DayLog& log, std::vector<Crossing>& crossin
                   s.stock.end());
 
     if (eaten < mouths) {
-        if (s.hungerDays == 0) crossings.push_back({ day, Threshold::HungerBegan, 0 });
+        // Причина голода — последняя потеря кормильца, если она была.
+        if (s.hungerDays == 0)
+            s.hunger = record(s, EventType::HungerBegan, day, 0, 0, s.lastLoss, events);
         ++s.hungerDays;
         if (s.hungerDays % STARVE_DAYS == 0) {
             // Кто — по ключу поселения и дня: тот же мир — та же смерть.
@@ -356,13 +402,15 @@ void liveDay(Settlement& s, u64 day, DayLog& log, std::vector<Crossing>& crossin
             for (Resident& r : s.residents) {
                 if (!r.alive || pick-- != 0) continue;
                 r.alive = false;
-                crossings.push_back({ day, Threshold::Starved, r.key });
+                const EventId e = record(s, EventType::Starved, day, 0, r.key, s.hunger, events);
+                if (feeds(r.job) > 0) s.lastLoss = e;
                 break;
             }
         }
     } else if (s.hungerDays > 0) {
         s.hungerDays = 0;
-        crossings.push_back({ day, Threshold::HungerEnded, 0 });
+        record(s, EventType::HungerEnded, day, 0, 0, s.hunger, events);
+        s.hunger = 0;
     }
 
     // ---- Работа: по порядку жителей ----
@@ -402,7 +450,7 @@ void liveDay(Settlement& s, u64 day, DayLog& log, std::vector<Crossing>& crossin
             // Выбранный за день лес — будни, а не новость: новость —
             // то, что уже не вернётся.
             if (site->amount == 0 && site->regrow == 0)
-                crossings.push_back({ day, Threshold::SiteExhausted, (u64)site->kind });
+                record(s, EventType::SiteExhausted, day, 0, (u64)site->kind, 0, events);
         }
     }
 
@@ -428,7 +476,7 @@ Report advance(Settlement& s, f64 now) {
 
     // Прошлые сутки: состояние после них и их итог. Первая запись —
     // состояние до первых суток.
-    struct Past { State state; DayLog log; };
+    struct Past { State state; DayLog log; bool quiet = true; };
     std::vector<Past> past;
     past.push_back({ stateOf(s), {} });
 
@@ -437,17 +485,23 @@ Report advance(Settlement& s, f64 now) {
         if (rep.livedDays >= MAX_LIVED_DAYS) { rep.truncated = true; break; }
         ++day;
         Past today;
-        liveDay(s, day, today.log, rep.crossings);
+        const usize before = rep.events.size();
+        liveDay(s, day, today.log, rep.events);
+        today.quiet = rep.events.size() == before;
         ++rep.livedDays;
         merge(rep, today.log, 1);
         today.state = stateOf(s);
 
         // Состояние уже было — дальше поселение повторяет цикл из
-        // суток между тем разом и этим. Целые повторы — умножением.
+        // суток между тем разом и этим. Целые повторы — умножением, но
+        // только тихого цикла: сутки с событием проживаются всегда,
+        // иначе журнал зависел бы от того, как нарезан догон.
         for (usize j = past.size(); j-- > 0;) {
             if (!(past[j].state == today.state)) continue;
+            bool quiet = today.quiet;
+            for (usize k = j + 1; k < past.size(); ++k) quiet = quiet && past[k].quiet;
             const u64 period = past.size() - j;
-            const u64 cycles = (to - day) / period;
+            const u64 cycles = quiet ? (to - day) / period : 0;
             if (cycles > 0) {
                 for (usize k = j + 1; k < past.size(); ++k) merge(rep, past[k].log, cycles);
                 merge(rep, today.log, cycles);
@@ -465,6 +519,18 @@ Report advance(Settlement& s, f64 now) {
     return rep;
 }
 
+std::vector<Event> causes(const Settlement& s, EventId id) {
+    std::vector<Event> chain;
+    while (id != 0 && chain.size() < JOURNAL_MAX) {
+        const Event* found = nullptr;
+        for (const Event& e : s.journal) if (e.id == id) { found = &e; break; }
+        if (!found) break;
+        chain.push_back(*found);
+        id = found->cause;
+    }
+    return chain;
+}
+
 // ============================================================
 // Settlements
 // ============================================================
@@ -472,7 +538,7 @@ Report advance(Settlement& s, f64 now) {
 namespace {
 
 /// Сохранённое — поверх базы.
-void apply(Settlement& s, const Deviation& d) {
+void restore(Settlement& s, const Deviation& d) {
     for (Resident& r : s.residents)
         if (std::binary_search(d.dead.begin(), d.dead.end(), r.key)) r.alive = false;
     s.stock = d.stock;
@@ -480,6 +546,9 @@ void apply(Settlement& s, const Deviation& d) {
         s.sites[i].amount = std::min(d.sites[i], s.sites[i].max);
     s.hungerDays = d.hungerDays;
     s.simulatedTo = std::max(s.simulatedTo, d.simulatedTo);
+    s.journal  = d.journal;
+    s.hunger   = d.hunger;
+    s.lastLoss = d.lastLoss;
     s.touched = true;
 }
 
@@ -491,6 +560,9 @@ Deviation deviationOf(const Settlement& s) {
     for (const Site& site : s.sites) d.sites.push_back(site.amount);
     d.hungerDays = s.hungerDays;
     d.simulatedTo = s.simulatedTo;
+    d.journal  = s.journal;
+    d.hunger   = s.hunger;
+    d.lastLoss = s.lastLoss;
     return d;
 }
 
@@ -505,7 +577,7 @@ Settlement* Settlements::at(const world::TerrainGenerator& terrain, i32 sx, i32 
         Settlement s;
         if (!baseline(terrain, sx, sz, worldSeed, s)) return nullptr;
         if (auto p = pending_.find(id); p != pending_.end()) {
-            apply(s, p->second);
+            restore(s, p->second);
             pending_.erase(p);
         }
         it = built_.emplace(id, std::move(s)).first;
@@ -513,10 +585,9 @@ Settlement* Settlements::at(const world::TerrainGenerator& terrain, i32 sx, i32 
 
     Settlement& s = it->second;
     const Report rep = advance(s, now_);
-    for (const Crossing& c : rep.crossings)
-        if (c.what == Threshold::Starved)
-            LOGI("Поселение (%d, %d), сутки %llu: житель умер от голода",
-                 sx, sz, (unsigned long long)c.day);
+    for (const Event& e : rep.events)
+        LOGI("Поселение (%d, %d), сутки %llu: %s", sx, sz, (unsigned long long)e.day,
+             eventName(e.type));
     return &s;
 }
 
@@ -530,17 +601,45 @@ bool Settlements::isDead(SettlementId home, u64 residentKey) const {
     return false;
 }
 
-bool Settlements::markDead(SettlementId home, u64 residentKey) {
+bool Settlements::apply(const Event& e) {
+    auto it = built_.find(e.where);
+    if (it == built_.end() || e.id == 0) return false;
+    Settlement& s = it->second;
+    // Одно событие — один раз: второй раз его номер уже в журнале.
+    for (const Event& seen : s.journal) if (seen.id == e.id) return false;
+
+    switch (e.type) {
+        case EventType::ResidentKilled: {
+            Resident* r = nullptr;
+            for (Resident& x : s.residents) if (x.key == e.target) { r = &x; break; }
+            if (!r || !r->alive) return false;
+            r->alive = false;
+            if (feeds(r->job) > 0) s.lastLoss = e.id;
+            break;
+        }
+        // Голод, смерть от голода и опустевшее место — ход жизни
+        // поселения (advance), а не то, что приходит извне.
+        default:
+            return false;
+    }
+    s.touched = true;
+    remember(s, e);
+    LOGI("Поселение (%d, %d), сутки %llu: %s", s.sx, s.sz, (unsigned long long)e.day,
+         eventName(e.type));
+    return true;
+}
+
+bool Settlements::markDead(SettlementId home, u64 residentKey, u64 source) {
     auto it = built_.find(home);
     if (it == built_.end()) return false;
-    for (Resident& r : it->second.residents) {
-        if (r.key != residentKey) continue;
-        if (!r.alive) return false;
-        r.alive = false;
-        it->second.touched = true;
-        return true;
-    }
-    return false;
+    Event e;
+    e.type   = EventType::ResidentKilled;
+    e.day    = dayOf(now_);
+    e.where  = home;
+    e.source = source;
+    e.target = residentKey;
+    e.id     = eventId(it->second.worldSeed, home, e.type, e.day, residentKey);
+    return apply(e);
 }
 
 usize Settlements::deviationCount() const {
@@ -562,6 +661,7 @@ constexpr u32 MAX_SETTLEMENTS = 100000;
 constexpr u32 MAX_DEAD        = 4096;
 constexpr u32 MAX_STOCK       = 4096;
 constexpr u32 MAX_SITES       = 64;
+constexpr u32 MAX_JOURNAL     = (u32)JOURNAL_MAX;
 } // namespace
 
 void Settlements::write(save::ByteWriter& w) const {
@@ -582,6 +682,18 @@ void Settlements::write(save::ByteWriter& w) const {
         for (u32 a : d.sites) w.varU32(a);
         w.varU32(d.hungerDays);
         w.writeF64(d.simulatedTo);
+        // Поселение у события — то, в чьей записи оно лежит.
+        w.varU32((u32)d.journal.size());
+        for (const Event& e : d.journal) {
+            w.writeU64(e.id);
+            w.writeU8((u8)e.type);
+            w.varU64(e.day);
+            w.writeU64(e.source);
+            w.writeU64(e.target);
+            w.writeU64(e.cause);
+        }
+        w.writeU64(d.hunger);
+        w.writeU64(d.lastLoss);
     }
 }
 
@@ -610,6 +722,17 @@ bool Settlements::read(save::ByteReader& r) {
         d.sites.resize(m);
         for (u32& a : d.sites) if (!r.varU32v(a)) return false;
         if (!r.varU32v(d.hungerDays) || !r.f64v(d.simulatedTo)) return false;
+        if (!r.varU32v(m) || m > MAX_JOURNAL) return false;
+        d.journal.resize(m);
+        for (Event& e : d.journal) {
+            u8 type = 0;
+            if (!r.u64v(e.id) || !r.u8v(type) || type >= (u8)EventType::Count ||
+                !r.varU64v(e.day) || !r.u64v(e.source) || !r.u64v(e.target) || !r.u64v(e.cause))
+                return false;
+            e.type  = (EventType)type;
+            e.where = id;
+        }
+        if (!r.u64v(d.hunger) || !r.u64v(d.lastLoss)) return false;
         pending_[id] = std::move(d);
     }
     return true;

@@ -23097,7 +23097,11 @@ void testDeadNpcStaysDead() {
     if (born.empty()) return;
 
     // ---- Убиваем одного ----
+    //
+    // Убийца — отдельная сущность: смерть жителя — событие поселения,
+    // и в нём записано, кто её причина.
     const u64 victim = *born.begin();
+    const ecs::Entity killer = reg.create();
     {
         auto& pool = reg.pool<npc::NpcAI>();
         for (usize i = 0; i < pool.size(); ++i) {
@@ -23106,6 +23110,7 @@ void testDeadNpcStaysDead() {
             if (!tag || tag->persistKey != victim) continue;
             if (auto* hp = reg.get<ecs::Health>(e)) hp->current = 0.f;
             if (auto* ai = pool.get(e)) ai->state = npc::NpcAI::Dead;
+            if (auto* se = reg.get<combat::StatusEffects>(e)) se->lastAttacker = killer.id;
             break;
         }
     }
@@ -23113,6 +23118,23 @@ void testDeadNpcStaysDead() {
     check(spawner.isDead(homeId, victim), "спавнер запомнил убитого");
     check(reg.pool<npc::NpcAI>().size() == born.size(),
           "и оставил тело дожить свою анимацию, а не убрал сразу");
+    // Тело лежит, спавнер видит его каждый кадр — событие одно.
+    pump(home, 30);
+    {
+        const settlement::Settlement* s = spawner.settlements().at(
+            mgr.generator(), settlement::settlementX(homeId), settlement::settlementZ(homeId), SEED);
+        u32 kills = 0;
+        u64 source = 0;
+        if (s)
+            for (const auto& ev : s->journal)
+                if (ev.type == settlement::EventType::ResidentKilled && ev.target == victim) {
+                    ++kills;
+                    source = ev.source;
+                }
+        check(kills == 1, "смерть жителя — одно событие, сколько бы кадров ни лежало тело");
+        check(source != 0 && source == reg.stableId(killer),
+              "и в нём записан убийца — устойчивым номером");
+    }
 
     // Тело убирает npc_ai через три секунды — здесь за него.
     {
@@ -23599,9 +23621,9 @@ void testSettlementTime() {
                 mine->amount = 3;
                 r = settlement::advance(m, DAY + 1.0);
                 bool exhausted = false;
-                for (const auto& c : r.crossings)
-                    exhausted = exhausted || (c.what == settlement::Threshold::SiteExhausted &&
-                                              c.subject == (u64)settlement::SiteKind::Mine);
+                for (const auto& e : r.events)
+                    exhausted = exhausted || (e.type == settlement::EventType::SiteExhausted &&
+                                              e.target == (u64)settlement::SiteKind::Mine);
                 check(m.siteOf(settlement::SiteKind::Mine)->amount == 0 &&
                           r.extracted[(u32)settlement::SiteKind::Mine] == 3 && exhausted,
                       "из рудника взяли ровно то, что в нём было, и он опустел — порог");
@@ -23631,12 +23653,12 @@ void testSettlementTime() {
 
         settlement::Report r = settlement::advance(s, settlement::STARVE_DAYS * DAY + 1.0);
         bool began = false, starved = false;
-        for (const auto& c : r.crossings) {
-            began   = began   || c.what == settlement::Threshold::HungerBegan;
-            starved = starved || c.what == settlement::Threshold::Starved;
+        for (const auto& e : r.events) {
+            began   = began   || e.type == settlement::EventType::HungerBegan;
+            starved = starved || e.type == settlement::EventType::Starved;
         }
         check(began && starved && s.alive() == people - 1,
-              "без еды три дня — один умер, и это пороги «голод» и «смерть»");
+              "без еды три дня — один умер, и это события «голод» и «смерть»");
 
         r = settlement::advance(s, 30.0 * DAY + 1.0);
         check(s.alive() == people - std::min<u32>(people, 10),
@@ -23721,6 +23743,209 @@ void testSettlementTime() {
                     starvedKey = r.key;
             check(starvedKey != 0 && loaded.isDead(s2->id, starvedKey),
                   "умерший от голода — мёртв и для спавнера");
+        }
+    }
+}
+
+// ------------------------------------------------------------
+// События поселения с причинами (этап 3, шаг 3.5)
+// ------------------------------------------------------------
+//
+// У события — устойчивый номер, сутки, тип, источник, цель и причина;
+// одно событие не применяется дважды; по причинам строится история
+// «почему». Журнал — тот же при любой нарезке догона и после загрузки.
+namespace {
+
+bool sameJournal(const std::vector<settlement::Event>& a, const std::vector<settlement::Event>& b) {
+    if (a.size() != b.size()) return false;
+    for (usize i = 0; i < a.size(); ++i)
+        if (a[i].id != b[i].id || a[i].type != b[i].type || a[i].day != b[i].day ||
+            a[i].where != b[i].where || a[i].source != b[i].source ||
+            a[i].target != b[i].target || a[i].cause != b[i].cause) return false;
+    return true;
+}
+
+} // namespace
+
+void testSettlementEvents() {
+    group("поселение: события с причинами, журнал, повтор");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    using settlement::EventType;
+    using settlement::Profession;
+    constexpr u64 SEED = 0x71A6E;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    world::TerrainGenerator gen(SEED);
+
+    std::vector<std::pair<i32, i32>> cells;
+    for (i32 sz = -8; sz <= 8; ++sz)
+        for (i32 sx = -8; sx <= 8; ++sx)
+            if (world::villageAt(sx, sz, SEED, &gen).exists) cells.push_back({ sx, sz });
+    check(cells.size() >= 4, "деревень в округе хватает");
+    if (cells.size() < 4) return;
+
+    // ---- 1. Номер события — из того, что случилось ----
+    {
+        const settlement::SettlementId a = settlement::settlementId(3, -4);
+        const settlement::SettlementId b = settlement::settlementId(-4, 3);
+        const u64 id = settlement::eventId(SEED, a, EventType::Starved, 10, 77);
+        std::set<u64> ids = {
+            id,
+            settlement::eventId(SEED, b, EventType::Starved, 10, 77),
+            settlement::eventId(SEED, a, EventType::ResidentKilled, 10, 77),
+            settlement::eventId(SEED, a, EventType::Starved, 11, 77),
+            settlement::eventId(SEED, a, EventType::Starved, 10, 78),
+            settlement::eventId(SEED + 1, a, EventType::Starved, 10, 77),
+        };
+        check(id != 0 && id == settlement::eventId(SEED, a, EventType::Starved, 10, 77),
+              "то же событие — тот же номер, и он не ноль");
+        check(ids.size() == 6, "другое поселение, тип, сутки, цель или мир — другой номер");
+    }
+
+    // ---- 2. Одно событие — один раз ----
+    {
+        settlement::Settlements store;
+        store.setTime(5.0 * DAY + 1.0);
+        settlement::Settlement* s = store.at(gen, cells[0].first, cells[0].second, SEED);
+        if (!s) { check(false, "поселение построено"); return; }
+        const settlement::Resident* victim = nullptr;
+        for (const auto& r : s->residents) if (r.alive) { victim = &r; break; }
+        const u32 people = s->alive();
+
+        settlement::Event e;
+        e.type   = EventType::ResidentKilled;
+        e.day    = settlement::dayOf(store.time());
+        e.where  = s->id;
+        e.source = 0x1234;
+        e.target = victim->key;
+        e.id     = settlement::eventId(SEED, e.where, e.type, e.day, e.target);
+        const usize journal0 = s->journal.size();
+        check(store.apply(e), "вмешательство применено");
+        check(!store.apply(e), "то же событие второй раз — отказ");
+        check(!store.markDead(s->id, victim->key, 0x1234), "и то же убийство по новой — отказ");
+        check(s->alive() == people - 1 && s->journal.size() == journal0 + 1,
+              "на одного живого меньше, в журнале одна запись");
+        check(s->touched, "поселение тронуто и уйдёт в сохранение");
+
+        settlement::Event natural = e;
+        natural.type = EventType::Starved;
+        natural.id   = settlement::eventId(SEED, e.where, natural.type, e.day, e.target + 1);
+        check(!store.apply(natural), "голод и смерть от голода извне не применяются");
+
+        settlement::Event elsewhere = e;
+        elsewhere.where = settlement::settlementId(cells[0].first + 100, cells[0].second);
+        check(!store.apply(elsewhere), "в непостроенное поселение — отказ");
+    }
+
+    // ---- 3. История «почему» ----
+    //
+    // Игрок убил земледельцев и охотников — начался голод — житель
+    // умер от голода. Причины ведут от смерти к игроку.
+    const u64 PLAYER = ecs::keyedStableId(1, 42);
+    {
+        settlement::Settlements store;
+        store.setTime(3.0 * DAY + 1.0);
+        settlement::Settlement* s = store.at(gen, cells[1].first, cells[1].second, SEED);
+        if (!s) { check(false, "поселение построено"); return; }
+        u64 lastFeeder = 0;
+        for (const auto& r : s->residents)
+            if (r.alive && (r.job == Profession::Farmer || r.job == Profession::Hunter)) {
+                store.markDead(s->id, r.key, PLAYER);
+                lastFeeder = settlement::eventId(SEED, s->id, EventType::ResidentKilled,
+                                                 settlement::dayOf(store.time()), r.key);
+            }
+        s->stock.clear();
+        store.setTime(12.0 * DAY + 1.0);
+        store.at(gen, cells[1].first, cells[1].second, SEED);
+
+        const settlement::Event* began = nullptr;
+        const settlement::Event* starved = nullptr;
+        for (const auto& ev : s->journal) {
+            if (ev.type == EventType::HungerBegan && !began) began = &ev;
+            if (ev.type == EventType::Starved && !starved) starved = &ev;
+        }
+        check(began && began->cause == lastFeeder && began->day == 4,
+              "голод начался наутро, и причина — последний убитый кормилец");
+        check(starved && starved->cause == began->id && starved->source == 0,
+              "житель умер от голода, причина — голод, виновник — не житель, а поселение");
+        if (starved) {
+            const std::vector<settlement::Event> why = settlement::causes(*s, starved->id);
+            check(why.size() == 3 && why[0].type == EventType::Starved &&
+                      why[1].type == EventType::HungerBegan &&
+                      why[2].type == EventType::ResidentKilled && why[2].source == PLAYER &&
+                      why[2].cause == 0,
+                  "история: смерть от голода ← голод ← убийство, совершённое игроком");
+        }
+    }
+
+    // ---- 4. Журнал не зависит от нарезки догона ----
+    {
+        bool same = true, some = false, ended = false;
+        for (usize i = 0; i < 4; ++i) {
+            settlement::Settlement start;
+            settlement::baseline(gen, cells[i].first, cells[i].second, SEED, start);
+            for (auto& r : start.residents)
+                if (r.job == Profession::Farmer || r.job == Profession::Hunter) r.alive = false;
+            if (i == 3) {
+                // Рудник на излёте — ещё и событие без причины.
+                if (auto* m = start.siteOf(settlement::SiteKind::Mine)) m->amount = 5;
+            }
+            const f64 T = 160.3 * DAY;
+            settlement::Settlement one = start, daily = start, uneven = start;
+            settlement::advance(one, T);
+            for (int d = 1; d <= 160; ++d) settlement::advance(daily, d * DAY + 11.0);
+            settlement::advance(daily, T);
+            for (f64 t = 0.41 * DAY; t < T; t += 0.41 * DAY) settlement::advance(uneven, t);
+            settlement::advance(uneven, T);
+            same = same && sameJournal(one.journal, daily.journal) &&
+                   sameJournal(one.journal, uneven.journal) &&
+                   one.hunger == daily.hunger && one.lastLoss == daily.lastLoss;
+            some = some || !one.journal.empty();
+            for (const auto& ev : one.journal) ended = ended || ev.type == EventType::HungerEnded;
+        }
+        check(some && ended, "голод, смерти и конец голода в журнале есть");
+        check(same, "журнал одним вызовом, по суткам и по долям суток — один и тот же");
+    }
+
+    // ---- 5. Журнал переживает сохранение ----
+    {
+        settlement::Settlements store;
+        store.setTime(2.0 * DAY + 1.0);
+        settlement::Settlement* s = store.at(gen, cells[2].first, cells[2].second, SEED);
+        settlement::Settlement* q = store.at(gen, cells[3].first, cells[3].second, SEED);
+        if (!s || !q) { check(false, "поселения построены"); return; }
+        for (const auto& r : s->residents)
+            if (r.alive && r.job == Profession::Farmer) store.markDead(s->id, r.key, PLAYER);
+        s->stock.clear();
+        store.setTime(30.0 * DAY + 1.0);
+        store.at(gen, cells[2].first, cells[2].second, SEED);
+        store.at(gen, cells[3].first, cells[3].second, SEED);
+
+        save::ByteWriter w;
+        store.write(w);
+        settlement::Settlements loaded;
+        save::ByteReader rd(w.data());
+        check(loaded.read(rd), "записано и прочитано");
+        loaded.setTime(30.0 * DAY + 1.0);
+        settlement::Settlement* s2 = loaded.at(gen, cells[2].first, cells[2].second, SEED);
+        settlement::Settlement* q2 = loaded.at(gen, cells[3].first, cells[3].second, SEED);
+        check(s2 && q2 && sameJournal(s->journal, s2->journal) &&
+                  s->hunger == s2->hunger && s->lastLoss == s2->lastLoss,
+              "журнал тронутого поселения и причины голода — те же после загрузки");
+        check(s2 && q2 && sameJournal(q->journal, q2->journal),
+              "журнал тихого выводится заново тем же");
+        if (s2) {
+            bool killed = false;
+            for (const auto& r : s2->residents)
+                if (!r.alive && r.job == Profession::Farmer) {
+                    killed = true;
+                    check(!loaded.markDead(s2->id, r.key, PLAYER), "убитого после загрузки не убить снова");
+                    break;
+                }
+            check(killed, "убитые земледельцы после загрузки мертвы");
         }
     }
 }
@@ -34559,6 +34784,7 @@ int main() {
     testSimulationRandomIsKeyed();
     testSettlementState();
     testSettlementTime();
+    testSettlementEvents();
     testBlightForestAndCastles();
     testSwampsAndWitches();
     testSpawnSearchFindsGoodGround();

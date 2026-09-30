@@ -20,6 +20,7 @@
  * участниками, а не отдельный источник правды о деревне.
  */
 #pragma once
+#include "event.h"
 #include "profession.h"
 #include "../core/types.h"
 #include "../world/features.h"
@@ -32,8 +33,6 @@ namespace save { class ByteWriter; class ByteReader; }
 
 namespace settlement {
 
-/// Поселение — по супер-чанку, в котором стоит деревня.
-using SettlementId = u64;
 constexpr SettlementId settlementId(i32 sx, i32 sz) {
     return ((u64)(u32)sx << 32) | (u64)(u32)sz;
 }
@@ -77,6 +76,12 @@ struct Settlement {
     std::vector<Site> sites;
     /// Сколько суток подряд еды не хватило на всех.
     u32 hungerDays = 0;
+    /// Журнал: последние JOURNAL_MAX событий поселения, по порядку.
+    std::vector<Event> journal;
+    /// Причины будущих событий: голод, который идёт сейчас, и последняя
+    /// потеря кормильца — жителя, чья работа даёт еду.
+    EventId hunger   = 0;
+    EventId lastLoss = 0;
     /// Время мира (world::DayCycle::worldSeconds), до которого деревня
     /// посчитана.
     f64 simulatedTo = 0.0;
@@ -99,6 +104,8 @@ struct Settlement {
 constexpr u32 STORE_MIN = 32;
 /// Сколько суток подряд без еды на всех, прежде чем кто-то умрёт.
 constexpr u32 STARVE_DAYS = 3;
+/// Сколько последних событий помнит журнал поселения.
+constexpr usize JOURNAL_MAX = 64;
 
 /// База поселения в супер-чанке (sx, sz): жители с профессиями и
 /// местами, склад по нормам профессий, места добычи, время — начало
@@ -124,20 +131,6 @@ struct Flow {
     u64 consumed = 0;   ///< съедено и ушло в переработку
 };
 
-/// Порог, который поселение перешло: из них вырастут события (шаг 3.5).
-enum class Threshold : u8 {
-    HungerBegan,    ///< еды впервые не хватило на всех
-    HungerEnded,    ///< снова хватает
-    Starved,        ///< житель умер от голода; subject — его ключ
-    SiteExhausted,  ///< место, которое не отрастает, опустело; subject — SiteKind
-};
-
-struct Crossing {
-    u64       day = 0;
-    Threshold what = Threshold::HungerBegan;
-    u64       subject = 0;
-};
-
 /// Что поселение сделало за вызов advance().
 struct Report {
     u64 days = 0;            ///< сколько суток прошло
@@ -149,9 +142,8 @@ struct Report {
     std::vector<Flow> items;                      ///< по возрастанию itemId
     u64 extracted[(u32)SiteKind::Count] = {};     ///< взято из мест
     u64 regrown[(u32)SiteKind::Count]   = {};     ///< отросло
-    /// Пороги прожитых суток. В повторе цикла порогов нет: цикл — это
-    /// устоявшаяся жизнь, а не новость.
-    std::vector<Crossing> crossings;
+    /// События прожитых суток, по порядку; они же легли в журнал.
+    std::vector<Event> events;
 
     const Flow* flow(u16 itemId) const;
 };
@@ -170,8 +162,14 @@ constexpr u64 MAX_LIVED_DAYS = 20000;
 /// Один вызов за N суток даёт то же, что N вызовов по суткам: сутки
 /// проживаются по одним, пока состояние не повторится, а повтор цикла
 /// берётся целиком, умножением его итога. Поэтому и тысяча лет —
-/// сотни шагов, а не миллионы.
+/// сотни шагов, а не миллионы. Повтор берётся, только если в цикле не
+/// было событий: сутки с событием проживаются всегда, и журнал выходит
+/// тем же при любой нарезке догона.
 Report advance(Settlement& s, f64 now);
+
+/// История события: оно само, его причина, причина причины — пока
+/// журнал их помнит.
+std::vector<Event> causes(const Settlement& s, EventId id);
 
 // ============================================================
 // Поселения мира
@@ -185,6 +183,9 @@ struct Deviation {
     std::vector<u32>   sites;     ///< запас мест, в порядке Settlement::sites
     u32                hungerDays = 0;
     f64                simulatedTo = 0.0;
+    std::vector<Event> journal;
+    EventId            hunger   = 0;
+    EventId            lastLoss = 0;
 };
 
 /// Поселения, которые мир уже видел: база + время + вмешательства.
@@ -207,9 +208,16 @@ public:
     /// числе по загруженному и ещё не построенному состоянию.
     bool isDead(SettlementId home, u64 residentKey) const;
 
-    /// Житель умер. home — его поселение. false — такого жителя в
-    /// построенном поселении нет, или он уже мёртв.
-    bool markDead(SettlementId home, u64 residentKey);
+    /// Применить вмешательство извне (EventType::ResidentKilled) к
+    /// построенному поселению: изменить его и записать в журнал. false —
+    /// поселение не построено, событие уже применено (его номер в
+    /// журнале) или применять нечего (житель уже мёртв); тогда ничего
+    /// не меняется.
+    bool apply(const Event& e);
+
+    /// Жителя убили: событие ResidentKilled на текущие сутки. home — его
+    /// поселение, source — устойчивый номер убийцы, если известен.
+    bool markDead(SettlementId home, u64 residentKey, u64 source = 0);
 
     /// Сколько поселений построено сейчас и сколько попадёт в
     /// сохранение.

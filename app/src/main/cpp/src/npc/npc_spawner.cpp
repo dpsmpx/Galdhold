@@ -267,7 +267,13 @@ void NpcSpawner::update(world::ChunkManager& world,
                 if (tag->home)
                     settlements_.at(world.generator(), settlement::settlementX(tag->home),
                                     settlement::settlementZ(tag->home), worldSeed);
-                settlements_.markDead(tag->home, tag->persistKey);
+                // Кто убил — источник события: из него потом строится
+                // история «почему в деревне голод».
+                u64 killer = 0;
+                if (auto* se = reg.get<combat::StatusEffects>(e); se && se->lastAttacker != 0)
+                    if (const Entity k = reg.fromId(se->lastAttacker); k.valid())
+                        killer = reg.stableId(k);
+                settlements_.markDead(tag->home, tag->persistKey, killer);
                 continue;
             }
             if (settlements_.isDead(tag->home, tag->persistKey)) loadedDead.push_back(e);
