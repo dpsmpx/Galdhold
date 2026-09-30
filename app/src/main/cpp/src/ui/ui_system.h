@@ -333,7 +333,6 @@ struct TradeContext {
 };
 
 struct EnchantContext {
-    u32 altarEntity = 0;
     i32 selectedIdx = -1;
 };
 
@@ -511,7 +510,9 @@ public:
 
     /// ---- Enchant ----
     EnchantContext enchantCtx{};
-    u32 nearbyAltar = 0;
+    /// Алтарь рядом (world::altarNearby) — кладётся снаружи раз в кадр,
+    /// как `nearbyStation`.
+    bool nearbyAltar = false;
 
     /// ---- Полоса цели ----
     ///
@@ -1088,8 +1089,7 @@ public:
         tradeCtx.selCount = 1;
         openScreen(Screen::Trade);
     }
-    void openEnchant(u32 altarEntity) {
-        enchantCtx.altarEntity = altarEntity;
+    void openEnchant() {
         enchantCtx.selectedIdx = -1;
         openScreen(Screen::Enchant);
     }

@@ -161,6 +161,7 @@
 "Workbench" = "Верстак"
 "Anvil" = "Наковальня"
 "Alchemy Table" = "Алхимический стол"
+"Enchant Altar" = "Алтарь зачарования"
 "Anvil and Forge" = "Наковальня с горном"
 "Smelt Iron Ingot" = "Выплавить железный слиток"
 "Smelt Gold Ingot" = "Выплавить золотой слиток"
@@ -552,6 +553,7 @@
 "Missing materials" = "Не хватает материалов"
 "Already enchanted this way" = "Такое зачарование уже стоит"
 "Weaker than current" = "Слабее нынешнего"
+"No altar nearby" = "Рядом нет алтаря"
 
 # ---- Торговля: чем кончилась сделка ----
 #

@@ -914,18 +914,21 @@ VillagePlan villagePlanFor(VillageStyle st) {
 /// сущностями без модели — невидимыми, да ещё по своему хэшу места
 /// деревни, разошедшемуся с генератором.
 ///
-/// Верстак, наковальня и алхимический стол — по углам площади у
-/// колодца, за его кольцом; в половине деревень — второй верстак. На
-/// воде и у самой воды станок не ставится.
+/// Верстак, наковальня, алхимический стол и алтарь зачарования — по
+/// углам площади у колодца, за его кольцом; в половине деревень —
+/// второй верстак рядом с первым. Алтарь — тем же путём: блок с
+/// моделью, его находит поиск по блокам (world::altarNearby), и он не
+/// ломается. На воде и у самой воды станок не ставится.
 void stampCraftYard(Chunk& c, const FeatureContext& ctx, i32 cx, i32 cz, u32 seed) {
     struct Spot { i32 dx, dz; u16 block; };
     const Spot spots[] = {
         {  4,  3, WORKBENCH },
         { -4, -3, ANVIL },
         {  3, -4, ALCHEMY_TABLE },
-        { -3,  4, WORKBENCH },
+        { -3,  4, ENCHANT_ALTAR },
+        {  3,  4, WORKBENCH },
     };
-    const i32 n = ((seed >> 24) & 1u) ? 4 : 3;
+    const i32 n = ((seed >> 24) & 1u) ? 5 : 4;
     const i32 bx0 = c.coord.x * CHUNK_SIZE, bz0 = c.coord.z * CHUNK_SIZE;
     for (i32 i = 0; i < n; ++i) {
         const i32 wx = cx + spots[i].dx, wz = cz + spots[i].dz;

@@ -9457,12 +9457,12 @@ void testPauseMenuIsGroupedAndComplete() {
         rig.sys.nearbyStation = crafting::StationType::None;
 
         // Алтарь — тем же путём, своим экраном.
-        rig.sys.nearbyAltar = 7;
+        rig.sys.nearbyAltar = true;
         rig.tap([&] { return rig.sys.layout().interactPrompt(); });
         check(rig.sys.screen == ui::Screen::Enchant,
               "у алтаря подсказка открывает зачарование");
         rig.sys.onBackPressed();
-        rig.sys.nearbyAltar = 0;
+        rig.sys.nearbyAltar = false;
         check(rig.sys.screen == ui::Screen::Hud, "и закрывается в HUD");
 
         // Блок задания не ложится на кнопки HUD и пояс.
@@ -15995,7 +15995,7 @@ void testItemVoxelModels() {
             // он размером с блок, а не с ладонь.
             const items::ItemDef& d = items::items().get(id);
             const bool station = d.category == items::ItemCategory::Block &&
-                                 world::isStationBlock(d.payload.blockId);
+                                 world::isModelBlock(d.payload.blockId);
             if (station) {
                 if (longest > 32 || world > 1.f || world < 0.7f) ++tooBig;
             } else if (longest > 16 || world > 0.6f || world < 0.1f) ++tooBig;
@@ -16004,7 +16004,8 @@ void testItemVoxelModels() {
                       firstBad ? ", а нет у: " : "", firstBad ? firstBad : "");
         check(missing == 0, m);
         check(empty == 0, "и ни одна не пуста");
-        check(tooBig == 0, "размером с ладонь: до шестнадцати вокселей, 0.1..0.6 блока; станок — с блок");
+        check(tooBig == 0, "размером с ладонь: до шестнадцати вокселей, 0.1..0.6 блока; "
+                           "станок и алтарь — с блок");
     }
 
     // ---- 2. Меш: только видимые грани, слитые, наружу ----
@@ -23683,29 +23684,30 @@ void testVillageHousesAreBuildings() {
         return world::UNKNOWN;
     };
 
-    // ---- 0. Станки деревни — блоками у колодца ----
+    // ---- 0. Станки и алтарь деревни — блоками у колодца ----
     //
-    // Их ставила сущностями без модели отдельная система, да ещё по
-    // своему хэшу места деревни: станка не было видно, а «верстак
-    // рядом» подсказывал в пустом месте. Теперь это те же блоки, что
-    // ставит игрок, и стоят они у колодца настоящей деревни.
+    // Их ставили сущностями без модели отдельные системы, да ещё по
+    // своему хэшу места деревни: станка и алтаря не было видно, а
+    // «верстак рядом» подсказывал в пустом месте. Теперь это блоки с
+    // моделью, и стоят они у колодца настоящей деревни.
     {
-        int bench = 0, anvil = 0, alchemy = 0, floating = 0;
+        int bench = 0, anvil = 0, alchemy = 0, altar = 0, floating = 0;
         for (i32 wx = site.center.x - 6; wx <= site.center.x + 6; ++wx)
             for (i32 wz = site.center.z - 6; wz <= site.center.z + 6; ++wz)
                 for (i32 y = 1; y < world::CHUNK_SIZE_Y; ++y) {
                     const u16 b = blockAt(wx, y, wz);
-                    if (!world::isStationBlock(b)) continue;
+                    if (!world::isModelBlock(b)) continue;
                     bench   += b == world::WORKBENCH;
                     anvil   += b == world::ANVIL;
                     alchemy += b == world::ALCHEMY_TABLE;
+                    altar   += b == world::ENCHANT_ALTAR;
                     if (!world::blocks().isSolid(blockAt(wx, y - 1, wz))) ++floating;
                 }
-        char sm[140];
-        std::snprintf(sm, sizeof(sm), "у колодца: верстаков %d, наковален %d, алхимических столов %d",
-                      bench, anvil, alchemy);
-        check(bench >= 1 && anvil == 1 && alchemy == 1, sm);
-        check(floating == 0, "станки стоят на земле, а не висят");
+        char sm[160];
+        std::snprintf(sm, sizeof(sm), "у колодца: верстаков %d, наковален %d, алхимических столов %d, "
+                      "алтарей %d", bench, anvil, alchemy, altar);
+        check(bench >= 1 && anvil == 1 && alchemy == 1 && altar == 1, sm);
+        check(floating == 0, "станки и алтарь стоят на земле, а не висят");
         check(crafting::stationOfBlock(world::ANVIL) == crafting::StationType::Anvil,
               "и открывают свои рецепты, как поставленные игроком");
     }
@@ -30519,10 +30521,13 @@ void testPlayerBuiltStations() {
         here = world::AIR;
         check(!placed.empty() && !world::floraStillStands(placed[0], voxel), "сломали — модели нет");
         bool same = true;
-        for (u8 v = 0; v < 3; ++v)
-            same &= render::buildFloraModel(world::FloraKind::Station, v, 0).cells ==
+        const u8 kinds = world::FLORA_VARIANTS[(u32)world::FloraKind::Station];
+        for (u8 v = 0; v < kinds; ++v)
+            same &= world::stationVariantOf(world::stationBlockOf(v)) == v &&
+                    render::buildFloraModel(world::FloraKind::Station, v, 0).cells ==
                     items::itemModel(items::placedModelItem(world::stationBlockOf(v))).cells;
-        check(same, "в мире — та же модель, что на значке");
+        check(kinds == 4 && same,
+              "в мире — та же модель, что на значке: три станка и алтарь");
         check(world::floraClass(world::FloraKind::Station) == world::FloraClass::Tree &&
               render::floraSway(world::FloraKind::Station) == 0.f,
               "станок виден до тумана и не качается на ветру");
@@ -30547,6 +30552,15 @@ void testPlayerBuiltStations() {
                   "из двух станков — ближний");
             check(crafting::detectNearbyStation(wd, at + glm::vec3(12.f, 0.f, 0.f), 3.f) ==
                   crafting::StationType::None, "отошёл — станка нет");
+
+            // Алтарь зачарования — тем же обходом блоков.
+            check(!world::altarNearby(wd, at, 3.f), "алтаря на площадке нет");
+            wd.setVoxel(1, F, 5, world::ENCHANT_ALTAR);
+            check(world::altarNearby(wd, at, 3.f) &&
+                  crafting::detectNearbyStation(wd, at, 3.f) == crafting::StationType::Alchemy,
+                  "алтарь рядом находится и станком не считается");
+            check(!world::altarNearby(wd, at + glm::vec3(12.f, 0.f, 0.f), 3.f),
+                  "отошёл — алтаря нет");
         }
     }
     jobs::gJobs.stop();
@@ -32129,12 +32143,16 @@ void testHarvestRules() {
           "железный топор-оружие рубит и лес");
     check(harvestSeconds(world::BEDROCK, items::ITEM_IRON_PICKAXE) < 0.f,
           "коренная порода не берётся ничем");
+    check(harvestSeconds(world::ENCHANT_ALTAR, items::ITEM_IRON_PICKAXE) < 0.f &&
+          harvestSeconds(world::ENCHANT_ALTAR, items::ITEM_NONE) < 0.f,
+          "алтарь деревни тоже: его не унести");
 
     // Всякий твёрдый блок мира чем-нибудь да берётся.
     {
         int bad = 0;
         for (u16 b = 1; b < world::BLOCK_COUNT; ++b) {
-            if (b == world::BEDROCK || world::blocks().get(b).isLiquid()) continue;
+            if (b == world::BEDROCK || b == world::ENCHANT_ALTAR ||
+                world::blocks().get(b).isLiquid()) continue;
             bool any = harvestSeconds(b, items::ITEM_NONE) >= 0.f;
             for (u16 id = 1; id < items::ITEM_COUNT && !any; ++id)
                 if (items::items().isTool(id)) any = harvestSeconds(b, id) >= 0.f;
@@ -32145,7 +32163,7 @@ void testHarvestRules() {
                 check(false, m);
             }
         }
-        check(bad == 0, "каждый блок мира, кроме коренной породы, добывается");
+        check(bad == 0, "каждый блок мира, кроме коренной породы и алтаря, добывается");
     }
 
     // Подсказка «чего не хватает» называет простейший подходящий.
@@ -33581,6 +33599,14 @@ void testScreenActionsAreCommands() {
         check(o.spent == 2 && prog->availableAttrPoints == 0,
               "черновик больше свободных очков — вложено сколько было");
     }
+
+    // ---- Зачарование — только у алтаря ----
+    player::ScreenAction enchant;
+    enchant.kind = player::ScreenActionKind::Enchant;
+    enchant.recipe = 0;
+    check((world::EnchantResult)player::perform(scene, pl, enchant).result ==
+              world::EnchantResult::NoAltar,
+          "экран зачарования открыт, а алтаря рядом нет — зачарования нет");
 
     // ---- Ответ без разговора — ничего ----
     player::ScreenAction answer;

@@ -47,6 +47,7 @@ constexpr ItemKey KEYS[] = {
     { ITEM_WORKBENCH, "workbench" },
     { ITEM_ANVIL, "anvil" },
     { ITEM_ALCHEMY_TABLE, "alchemy_table" },
+    { ITEM_ENCHANT_ALTAR, "enchant_altar" },
     { ITEM_IRON_INGOT, "iron_ingot" },
     { ITEM_GOLD_INGOT, "gold_ingot" },
     { ITEM_LEATHER, "leather" },

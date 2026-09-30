@@ -888,14 +888,14 @@ void UiSystem::drawTouchControls() {
 // ============================================================
 //
 // Игра каждый кадр считает, стоит ли игрок у станка или алтаря
-// (main.cpp: detectNearbyStation, EnchantAltar). По этому признаку
+// (main.cpp: detectNearbyStation, altarNearby). По этому признаку
 // даже переключалась музыка. А показать было нечем: подсказки не
 // существовало, openEnchant не вызывался ниоткуда, а ремесло и
 // торговля висели на диалоге, который не проходится. Три готовых
 // экрана были недостижимы из-за отсутствия одной кнопки.
 void UiSystem::drawInteractPrompt() {
     const bool station = nearbyStation != crafting::StationType::None;
-    const bool altar   = nearbyAltar != 0;
+    const bool altar   = nearbyAltar;
     if (!station && !altar) return;
 
     // Станок ближе по смыслу: если рядом и то и другое, предлагаем его.
@@ -905,7 +905,7 @@ void UiSystem::drawInteractPrompt() {
     const Rect r = layout_.interactPrompt();
     const int idx = ui_.pushInteractiveRect(r, [this, station]() {
         if (station) openCrafting(nearbyStation);
-        else if (nearbyAltar) openEnchant(nearbyAltar);
+        else if (nearbyAltar) openEnchant();
     });
     const bool pressed = ui_.isInteractivePressed(idx);
 

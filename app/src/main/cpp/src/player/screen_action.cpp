@@ -150,7 +150,10 @@ ScreenOutcome perform(ActionScene s, Player& actor, const ScreenAction& a) {
     }
 
     case ScreenActionKind::Enchant:
-        o.result = (i32)world::applyEnchantment(s.reg, actor.entity(), (u16)a.recipe);
+        // Как у станка: за такт от нажатия можно отойти от алтаря.
+        o.result = world::altarNearby(s.world, pos, 3.f)
+            ? (i32)world::applyEnchantment(s.reg, actor.entity(), (u16)a.recipe)
+            : (i32)world::EnchantResult::NoAltar;
         break;
 
     case ScreenActionKind::TradeBuy:

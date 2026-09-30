@@ -175,6 +175,16 @@ stack = 4
 value = 30
 block = "alchemy_table"
 
+# Алтарь зачарования стоит в деревнях и не ломается: предмет есть ради
+# модели, в сумку он не попадает.
+[enchant_altar]
+name = "Enchant Altar"
+kind = "block"
+rarity = "epic"
+stack = 1
+value = 0
+block = "enchant_altar"
+
 # ============ Материалы ============
 
 [iron_ingot]

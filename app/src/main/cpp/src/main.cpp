@@ -253,7 +253,6 @@ struct Engine final : platform::App {
     /// это то, что в мире УЖЕ случилось.
     hazards::TreasureKeeper                treasures;
     std::unique_ptr<npc::NpcSpawner>       npcSpawner;
-    std::unique_ptr<world::EnchantAltarSpawner> altarSpawner;
 
     save::SaveManager                      saveMgr;
     save::WorldDeltaStore                  worldDelta;
@@ -795,7 +794,6 @@ struct Engine final : platform::App {
         spawner        = std::make_unique<mobs::Spawner>();
         trapSpawner    = std::make_unique<hazards::TrapSpawner>();
         npcSpawner     = std::make_unique<npc::NpcSpawner>();
-        altarSpawner   = std::make_unique<world::EnchantAltarSpawner>();
 
         // ---- Phase 14: audio init ----
         audio::engine().setOutput(&audioOut_);
@@ -1023,7 +1021,6 @@ struct Engine final : platform::App {
             render->shutdown();
             render.reset();
         }
-        altarSpawner.reset();
         npcSpawner.reset();
         spawner.reset();
         trapSpawner.reset();
@@ -1090,7 +1087,6 @@ struct Engine final : platform::App {
         spawner        = std::make_unique<mobs::Spawner>();
         trapSpawner    = std::make_unique<hazards::TrapSpawner>();
         npcSpawner     = std::make_unique<npc::NpcSpawner>();
-        altarSpawner   = std::make_unique<world::EnchantAltarSpawner>();
 
         // Где появиться — не «в точке (4,4)»: там с равным успехом
         // море, обрыв или чужая стена. Перебор области сто на сто
@@ -2396,8 +2392,6 @@ struct Engine final : platform::App {
                                ui::theme::NotifyPriority::High);
             }
         }
-        if (altarSpawner)
-            altarSpawner->update(registry, *world, participants_, worldSeed, dt);
 
         // Лежащее падает, истлевает и подбирается и тогда, когда у
         // своего игрока открыт экран: мир не стоит ради одного
@@ -2835,24 +2829,10 @@ struct Engine final : platform::App {
                 ui->nearbyStation = crafting::detectNearbyStation(
                     *world, player->controller.state().position, 3.0f);
 
-                ui->nearbyAltar = 0;
-                {
-                    const glm::vec3 pos = player->controller.state().position;
-                    auto& pool = registry.pool<world::EnchantAltar>();
-                    f32 bestD2 = 9.f;
-                    for (usize k = 0; k < pool.size(); ++k) {
-                        ecs::Entity e = pool.entityAt((u32)k);
-                        auto* tf = registry.get<ecs::Transform>(e);
-                        if (!tf) continue;
-                        glm::vec3 d = tf->position - pos;
-                        d.y = 0.f;
-                        f32 d2 = glm::dot(d, d);
-                        if (d2 < bestD2) {
-                            bestD2 = d2;
-                            ui->nearbyAltar = (u32)e;
-                        }
-                    }
-                }
+                // Алтарь — блок деревни, и ищется он, как станок, по
+                // блокам рядом.
+                ui->nearbyAltar = world::altarNearby(
+                    *world, player->controller.state().position, 3.0f);
             }
         }
 

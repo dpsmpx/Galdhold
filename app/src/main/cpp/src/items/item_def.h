@@ -214,6 +214,9 @@ enum ItemId : u16 {
     ITEM_WORKBENCH    = 23,
     ITEM_ANVIL        = 24,
     ITEM_ALCHEMY_TABLE= 25,
+    /// Алтарь зачарования (world::ENCHANT_ALTAR). В руки не даётся —
+    /// алтарь не ломается; предмет нужен его модели в мире.
+    ITEM_ENCHANT_ALTAR= 26,
 
     // --- Инструменты ---
     //
