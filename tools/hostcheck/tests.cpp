@@ -87,7 +87,6 @@
 #include "world/block_types.h"
 #include "content/content.h"
 #include "world/chunk.h"
-#include "world/debug_scene.h"
 #include "world/chunk_manager.h"
 #include "render/mesh_builder.h"
 #include "render/chunk_renderer.h"
@@ -2295,62 +2294,14 @@ void testReleaseKeepsNanChecks() {
     }
 }
 
-void testDiagnosticBuildWired() {
-    group("сборка: диагностический APK");
+void testDebugCameraPinned() {
+    group("камера: прибитая камера полигона и vkcheck");
 
-    // Сам признак проверяется в двух конфигурациях отдельным бинарником
-    // (tools/hostcheck/diag_build_check.cpp): внутри одного его не
-    // проверить, решение принимается на этапе компиляции. Здесь —
-    // обвязка, без которой флаг до компилятора не доедет.
-    const std::string cm = readSource("app/src/main/cpp/CMakeLists.txt");
-    const std::string gr = readSource("app/build.gradle");
-    const std::string wf = readSource(".github/workflows/build.yml");
-    const std::string st = readSource("app/src/main/cpp/src/config/settings.cpp");
-    const std::string mn = readSource("app/src/main/cpp/src/main.cpp");
-    if (cm.empty() || gr.empty() || wf.empty() || st.empty() || mn.empty()) {
-        check(true, "файлы сборки не найдены, проверка пропущена");
-        return;
-    }
-
-    check(cm.find("option(VOXEL_DEBUG_SCENE") != std::string::npos,
-          "CMake знает ключ VOXEL_DEBUG_SCENE");
-    check(cm.find("VOXEL_DEBUG_SCENE=1") != std::string::npos,
-          "и превращает его в определение для компилятора");
-    check(cm.find("option(VOXEL_DEBUG_SCENE \"Собрать диагностический APK с минимальной сценой\" OFF)")
-              != std::string::npos,
-          "по умолчанию ключ выключен: обычные сборки остаются игрой");
-
-    check(gr.find("diagnostic {") != std::string::npos,
-          "в gradle есть тип сборки diagnostic");
-    {
-        const usize d = gr.find("diagnostic {");
-        if (d != std::string::npos)
-            check(gr.substr(d, 900).find("-DVOXEL_DEBUG_SCENE=ON") != std::string::npos,
-                  "тип сборки diagnostic передаёт ключ в CMake");
-    }
-
-    check(wf.find("assembleDiagnostic") != std::string::npos,
-          "GitHub Actions собирает диагностический APK");
-    check(wf.find("VoxelRPG-diagnostic") != std::string::npos,
-          "и выкладывает его отдельным артефактом");
-    check(wf.find("debug_scene=true (build diagnostic mode)") != std::string::npos,
-          "прогон сверяет, что флаг доехал до библиотеки");
-
-    check(st.find("if (DIAGNOSTIC_BUILD) debugScene = true;") != std::string::npos,
-          "настройкой диагностическую сборку не выключить");
-    check(mn.find("debug_scene=true (build diagnostic mode)") != std::string::npos,
-          "диагностический APK объявляет режим в журнале");
-}
-
-void testDebugSceneIsolated() {
-    group("сцена: стенд изолирован");
-
-    // 1. Камера. Прибитую камеру не должен двигать никто: ни
-    //    followTarget, ни ввод, ни покачивание головы.
+    // Прибитую камеру (setDebugCamera) не должен двигать никто: ни
+    // followTarget, ни ввод, ни покачивание головы. Ею ставят кадр
+    // полигон и tools/vkcheck.
     render::Camera cam;
-    cam.setDebugCamera({ world::SCENE_EYE_X, world::SCENE_EYE_Y,
-                         world::SCENE_EYE_Z },
-                       world::SCENE_YAW, world::SCENE_PITCH);
+    cam.setDebugCamera({ 16.5f, 44.f, -18.f }, 0.f, -0.5f);
     const glm::vec3 eye0 = cam.position();
     const f32 yaw0 = cam.yaw(), pitch0 = cam.pitch();
 
@@ -2394,142 +2345,15 @@ void testDebugSceneIsolated() {
                   "followTarget сама отказывается двигать прибитую камеру");
     }
 
-    // 2. Игровые системы. В отладочном кадре не должно выполняться ни
-    //    одной из них — проверяем по исходнику, что развилка стоит
-    //    ДО них и выходит из функции.
-    const std::string m = readSource("app/src/main/cpp/src/main.cpp");
-    if (m.empty()) { check(true, "main.cpp не найден, проверка пропущена"); return; }
-
-    const usize upd = m.find("void update(f32 dt, f32 timeSec)");
-    check(upd != std::string::npos, "update на месте");
-    if (upd == std::string::npos) return;
-
-    const usize gate = m.find("updateDebugScene(timeSec)", upd);
-    check(gate != std::string::npos, "развилка отладочной сцены в update есть");
-    if (gate == std::string::npos) return;
-
-    // Всё, что шевелит мир, обязано идти ПОСЛЕ развилки.
-    static const char* SYSTEMS[] = {
-        "dayCycle.tick", "playtime.tick", "spawner->update",
-        "mobs::updateMobs", "npcSpawner->update", "npc::updateNpcs",
-        "items::updatePickups", "combat::updateProjectiles",
-        "combat::tickStatuses", "quests::tickQuestTime",
-        "player->updateWithHash", "cameraYawPitch.x -=",
-        "autosaveTimer +=",
-    };
-    bool allAfter = true;
-    for (const char* sys : SYSTEMS) {
-        const usize at = m.find(sys, upd);
-        if (at == std::string::npos || at < gate) { allAfter = false; break; }
-    }
-    check(allAfter, "ни одна игровая система не выполняется до развилки");
-
-    // И развилка обязана возвращать управление, а не проваливаться дальше.
-    const std::string tail = m.substr(gate, 120);
-    check(tail.find("return;") != std::string::npos,
-          "после отладочного кадра управление возвращается");
-
-    // 3. Автосейв не затирает настоящее сохранение отладочным миром.
-    // Сохранение при уходе из игры — в leaveWindow: его зовут и
-    // сворачивание (onWindowTerm), и выход (shutdownAll).
-    const usize term = m.find("void leaveWindow()");
-    check(term != std::string::npos, "leaveWindow на месте");
-    if (term != std::string::npos)
-        check(m.substr(term, 600).find("!cfg::settingsConst().debugScene")
-                  != std::string::npos,
-              "при отладочной сцене автосейв на выходе не пишется");
-
-    // 4. Постоянные шаг кадра и время мира.
-    check(m.find("dt = world::SCENE_FIXED_DT") != std::string::npos,
-          "шаг кадра в отладочном режиме постоянный");
-    check(m.find("timeSec = world::SCENE_TIME_SEC") != std::string::npos,
-          "время мира в отладочном режиме постоянное");
-
-    // 5. Доказательство изоляции печатается.
-    check(m.find("debug_scene=true кадр") != std::string::npos,
-          "строка доказательства изоляции печатается");
-
-    // 6. Хост берёт освещение и время из тех же констант, а камеру
-    //    ставит тем же вызовом.
+    // Хост ставит камеру классом движка, а не собирает матрицу вида
+    // рядом с ним.
     const std::string v = readSource("tools/vkcheck/vkcheck.cpp");
     if (!v.empty()) {
-        check(v.find("world::SCENE_SUN_X") != std::string::npos,
-              "хост берёт солнце из констант сцены");
-        check(v.find("cam.toUbo(world::SCENE_TIME_SEC)") != std::string::npos,
-              "хост берёт время из констант сцены");
         check(v.find("cam.setDebugCamera(eye, yaw, pitch)") != std::string::npos,
-              "хост ставит камеру тем же вызовом, что игра");
+              "хост ставит камеру классом движка");
         check(v.find("glm::lookAt(eye, eye + cam.forward()") == std::string::npos,
               "второго владельца камеры на хосте не осталось");
     }
-}
-
-void testMinimalScene() {
-    group("сцена: минимальная детерминированная");
-
-    world::Chunk c;
-    c.coord = { 0, 0, 0 };
-    world::buildMinimalScene(c);
-
-    const i32 G = world::SCENE_GROUND_Y;
-
-    // Ровная земля: трава на G-1, воздух над ней.
-    check(c.at(1, G - 1, 1) == world::GRASS, "ровная земля покрыта травой");
-    check(c.at(1, G, 1) == world::AIR,       "над землёй воздух");
-    check(c.at(1, G - 2, 1) == world::DIRT,  "под травой земля");
-    check(c.at(1, 0, 1) == world::STONE,     "внизу камень");
-
-    // Одиночный поднятый блок.
-    check(c.at(world::SCENE_BLOCK_X, G, world::SCENE_BLOCK_Z) == world::STONE,
-          "поднятый блок на месте");
-    check(c.at(world::SCENE_BLOCK_X, G + 1, world::SCENE_BLOCK_Z) == world::AIR,
-          "над ним воздух");
-
-    // Лесенка: каждая следующая колонка на блок выше.
-    bool stairs = true;
-    for (i32 x = world::SCENE_SLOPE_X0; x <= world::SCENE_SLOPE_X1; ++x) {
-        const i32 top = G + (x - world::SCENE_SLOPE_X0);
-        if (c.at(x, top, 6) != world::GRASS) stairs = false;
-        if (c.at(x, top + 1, 6) != world::AIR) stairs = false;
-    }
-    check(stairs, "лесенка поднимается на блок за шаг");
-
-    // Вода: верх вровень с землёй, дно каменное.
-    check(c.at(world::SCENE_POOL_X0, G - 1, world::SCENE_POOL_Z0) == world::WATER,
-          "вода стоит вровень с землёй");
-    check(c.at(world::SCENE_POOL_X0, G - 3, world::SCENE_POOL_Z0) == world::STONE,
-          "дно водоёма каменное");
-    check(c.at(world::SCENE_POOL_X0, G, world::SCENE_POOL_Z0) == world::AIR,
-          "над водой воздух");
-
-    // Дерево: ствол и крона.
-    check(c.at(world::SCENE_TREE_X, G, world::SCENE_TREE_Z) == world::WOOD,
-          "ствол дерева на месте");
-    check(c.at(world::SCENE_TREE_X, G + 4, world::SCENE_TREE_Z) == world::LEAVES,
-          "крона над стволом");
-
-    // Соседний чанк — только ровная земля: он служит фоном и даёт
-    // центральному честных соседей.
-    world::Chunk n;
-    n.coord = { 1, 0, 0 };
-    world::buildMinimalScene(n);
-    bool flat = true;
-    for (i32 z = 0; z < world::CHUNK_SIZE && flat; ++z)
-        for (i32 x = 0; x < world::CHUNK_SIZE; ++x)
-            if (n.at(x, G, z) != world::AIR || n.at(x, G - 1, z) != world::GRASS) {
-                flat = false; break;
-            }
-    check(flat, "соседние чанки — ровная земля без примет");
-
-    // Сцена не зависит ни от чего внешнего: второй вызов обязан дать
-    // тот же чанк до последнего вокселя.
-    world::Chunk again;
-    again.coord = { 0, 0, 0 };
-    world::buildMinimalScene(again);
-    bool same = true;
-    for (i32 i = 0; i < world::CHUNK_VOL; ++i)
-        if (again.voxels[(usize)i] != c.voxels[(usize)i]) { same = false; break; }
-    check(same, "повторная сборка даёт тот же чанк");
 }
 
 void testDebugShadingWired() {
@@ -3457,18 +3281,17 @@ void testFrameGpuBreakdown() {
 
     // ---- 5в. Автовыход по завершении замера ----
     //
-    // Диагностическая сборка запускается ради одного числа; держать её
-    // открытой после того, как число получено, значит греть телефон и
-    // портить следующий замер. Выход обязан идти ОБЫЧНЫМ путём —
-    // через wantQuit: по дороге журнал копируется в буфер обмена, и
-    // руками остаётся только запустить и подождать.
+    // Держать игру открытой после замера значит греть телефон и
+    // портить следующий. Выход обязан идти ОБЫЧНЫМ путём — через
+    // wantQuit: по дороге журнал копируется в буфер обмена, и руками
+    // остаётся только запустить и подождать.
     if (!cfgh.empty()) {
         const usize e = cfgh.find("bool exitAfterSweep");
         check(e != NONE, "автовыход по завершении замера есть");
         if (e != NONE) {
             const std::string line = cfgh.substr(e, cfgh.find(';', e) - e);
-            check(line.find("DIAGNOSTIC_BUILD") != NONE,
-                  "и включён ровно в диагностической сборке");
+            check(line.find("false") != NONE,
+                  "и по умолчанию выключен: замер движка на телефоне — дело полигона");
         }
     }
     const std::string mainSrc = readSource("app/src/main/cpp/src/main.cpp");
@@ -3529,12 +3352,13 @@ void testFrameGpuBreakdown() {
 // Сводка кадров считает по настоящим часам
 // ------------------------------------------------------------
 //
-// Здесь стояло statTimer += dt, а dt в диагностической сборке прибит
-// к 1/60: debug_scene живёт на постоянном шаге. Числитель и
-// знаменатель росли на один и тот же кадр, и «кадров в секунду»
-// выходило тождественно 60.0 при любой настоящей частоте. В журнале
-// с устройства стояло ровно «60.0/с», пока игра шла за девяносто, —
-// и сводка врала ровно в том числе, ради которого её читают.
+// Здесь стояло statTimer += dt, а dt в диагностической сборке был
+// прибит к 1/60. Числитель и знаменатель росли на один и тот же кадр,
+// и «кадров в секунду» выходило тождественно 60.0 при любой настоящей
+// частоте. В журнале с устройства стояло ровно «60.0/с», пока игра
+// шла за девяносто. Диагностической сборки больше нет, но dt
+// по-прежнему обрезается сверху, и сводка по нему врала бы там, где
+// кадры идут хуже всего.
 void testFrameRateIsMeasuredByWallClock() {
     group("сводка: частота кадров считается по часам");
 
@@ -3570,11 +3394,6 @@ void testFrameRateIsMeasuredByWallClock() {
         check(line.find("tD") == NONE,
               "и её отрезок не дотягивается до конца кадра");
     }
-
-    // Шаг симуляции при этом обязан остаться постоянным: сводка —
-    // это отчётность, она не имеет права трогать сам шаг.
-    check(src.find("if (dbgScene) dt = world::SCENE_FIXED_DT;") != NONE,
-          "постоянный шаг диагностической сцены на месте");
 }
 
 void testFramePassOrder() {
@@ -33986,9 +33805,7 @@ int main() {
     testBossPhases();
 
     testDebugShadingWired();
-    testMinimalScene();
-    testDebugSceneIsolated();
-    testDiagnosticBuildWired();
+    testDebugCameraPinned();
     testReleaseKeepsNanChecks();
     testUnknownNeighborIsNotAir();
     testNeighborArrivalTriggersRemesh();

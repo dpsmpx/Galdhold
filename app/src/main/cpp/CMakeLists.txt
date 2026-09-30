@@ -101,24 +101,6 @@ set(VOXEL_WARNINGS
     -fvisibility=hidden
 )
 
-# Диагностическая сборка: -DVOXEL_DEBUG_SCENE=ON.
-#
-# Включает минимальную детерминированную сцену НА УРОВНЕ СБОРКИ. На
-# свежем устройстве settings.cfg отсутствует, и полагаться на его
-# ручную правку нельзя; а уже существующий файл с debug_scene = false
-# не должен уметь выключить диагностический APK обратно.
-#
-# Определение — для обеих целей: от него зависят значения по
-# умолчанию в config/engine_settings.h, и движок с игрой, собранные
-# с разным флагом, разошлись бы в одной и той же структуре.
-#
-# По умолчанию выключено: обычные сборки остаются обычной игрой.
-option(VOXEL_DEBUG_SCENE "Собрать диагностический APK с минимальной сценой" OFF)
-if(VOXEL_DEBUG_SCENE)
-    add_compile_definitions(VOXEL_DEBUG_SCENE=1)
-    message(STATUS "VoxelRPG: диагностическая сборка, debug_scene=true")
-endif()
-
 add_library(voxel_engine OBJECT
     ${VOXEL_ENGINE_SOURCES}
     ${VOXEL_ENGINE_ANDROID_SOURCES}
@@ -196,7 +178,6 @@ add_library(native-lib SHARED
     src/world/biome.cpp
     src/world/block_types.cpp
     src/world/chunk_manager.cpp
-    src/world/debug_scene.cpp
     src/world/enchant_altar.cpp
     src/world/features.cpp
     src/world/village_deeds.cpp

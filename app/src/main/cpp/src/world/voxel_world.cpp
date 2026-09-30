@@ -189,7 +189,7 @@ void VoxelWorld::jobGenerate(void* data) {
             std::lock_guard cl(mgr->callbackMtx_);
             src = mgr->deltaSource_;
         }
-        if (src && mgr->source_->acceptsDeltas()) src(ctx->coord, *c);
+        if (src) src(ctx->coord, *c);
     }
 
     c->version.fetch_add(1, std::memory_order_release);

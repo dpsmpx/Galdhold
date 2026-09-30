@@ -5,15 +5,6 @@ Git и `docs/CHANGELOG.md`, устройство систем — в `docs/`.
 
 ## Обычный долг
 
-- **Снять диагностическую сборку игры** — APK полигона подтвердил
-  проверки и замер на телефоне 30 сентября
-  (`docs/audits/DEVICE_BUILDS_REVIEW.md`, раздел 3): тип
-  `diagnostic` в `app/build.gradle`, `VOXEL_DEBUG_SCENE` и
-  `config::DIAGNOSTIC_BUILD`, шаги CI и `VoxelRPG-diagnostic.apk` в
-  релизе, значения по умолчанию развёртки и автовыхода от флага,
-  `tools/hostcheck/diag_build_check.cpp` и проверки о ней; минимальная
-  сцена игры (`world/debug_scene.*`, ветки `debugScene`) вместе с
-  `tools/vkcheck --scene minimal`.
 - **`build.sh` собирает APK игры без `classes.dex`**: манифест объявляет
   `.MainActivity` (выбор файла), а ручная упаковка кладёт только
   ресурсы, ассеты и `.so` — APK установится и упадёт при запуске.
