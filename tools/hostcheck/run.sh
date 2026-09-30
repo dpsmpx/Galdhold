@@ -330,7 +330,8 @@ if [ "$MODE" != game ]; then
                 command -v cmake >/dev/null 2>&1 && glsl_find; then
             echo "==> Полигон: кадры настоящим Vulkan со слоем проверки..."
             mkdir -p "$OUT/shaders"
-            for f in "$CPP_DIR"/shaders/*.vert "$CPP_DIR"/shaders/*.frag; do
+            for f in "$CPP_DIR"/shaders/*.vert "$CPP_DIR"/shaders/*.frag \
+                     "$PROJ"/polygon/shaders/*.vert "$PROJ"/polygon/shaders/*.frag; do
                 glsl_compile "$f" "$OUT/shaders/$(basename "$f").spv" >/dev/null 2>> "$OUT/polygon-shaders.err" || {
                     echo "✗ шейдер не скомпилировался: $f"; tail -5 "$OUT/polygon-shaders.err"; exit 1; }
             done

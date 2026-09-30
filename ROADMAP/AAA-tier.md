@@ -289,7 +289,7 @@
 - `hostcheck`;
 - `vkcheck`;
 - `uishot`;
-- `gpubench`;
+- полигон движка (`polygon/run.sh --auto`, `--gpubench`, `--soak`);
 - `soak`;
 - device testing.
 

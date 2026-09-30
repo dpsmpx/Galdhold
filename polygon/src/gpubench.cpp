@@ -1,5 +1,5 @@
 // ============================================================
-// tools/gpubench/gpubench.cpp — сколько стоит полноэкранный проход.
+// polygon/src/gpubench.cpp — сколько стоит полноэкранный проход.
 //
 // Зачем. Журнал с устройства говорит, что кадр рисуется двадцать
 // миллисекунд и что это время НЕ зависит от геометрии: в
@@ -18,9 +18,12 @@
 // отношение между проходами и доля, которую съедает лишняя работа.
 // Именно за этим сюда и ходят.
 //
-//   ./tools/gpubench/run.sh
-//   ./tools/gpubench/run.sh --size 2306 1080 --iters 8
-//   ./tools/gpubench/run.sh --cloud 0.6 --sun -0.3   # небо с тучами, ночь
+// Замер движковый — шейдеры неба и вокселей движка, — поэтому он живёт
+// в полигоне (DECISIONS Р5), а не у игры:
+//
+//   polygon/run.sh --gpubench
+//   polygon/run.sh --gpubench --size 2306 1080 --iters 8
+//   polygon/run.sh --gpubench --cloud 0.6 --sun -0.3   # небо с тучами, ночь
 //
 // Небо меряется по умолчанию при ясной погоде и дневном солнце. Цена
 // шейдера неба от погоды и суток зависит (тучи считаются только при
@@ -48,16 +51,16 @@ using Clock = std::chrono::steady_clock;
     std::printf("gpubench: %s -> %d (строка %d)\n", #x, (int)r_, __LINE__); \
     std::exit(1); } } while (0)
 
-/// Каталог с шейдерами ИГРЫ, собранными для этого запуска. По
-/// умолчанию — каталог сборки инструмента, а не поставка: собирать
+/// Каталог с шейдерами движка, собранными для этого запуска. По
+/// умолчанию — каталог сборки полигона, а не поставка: собирать
 /// шейдеры прямо в app/src/main/assets значит подложить их в APK.
 /// Ровно так и вышло однажды: APK уехал на устройство со старым
 /// voxel.frag, оставленным там предыдущим прогоном инструмента, и
 /// замер на устройстве молча повторил прежние числа.
-std::string g_assets = "build/gpubench/assets/";
+std::string g_assets = "build/polygon/assets/";
 /// Каталог опорных шейдеров самого бенчмарка. Отдельно от ассетов
 /// игры: класть туда своё — значит отправить это в APK.
-std::string g_benchAssets = "build/gpubench/";
+std::string g_benchAssets = "build/polygon/assets/";
 
 std::vector<char> readFile(const std::string& rel, bool bench = false) {
     const std::string path = (bench ? g_benchAssets : g_assets) + rel;
@@ -82,7 +85,8 @@ VkShaderModule loadShader(VkDevice dev, const std::string& rel, bool bench = fal
     return m;
 }
 
-/// Тот же набор, что у игры: одна униформа камеры на set 0, binding 0.
+/// Тот же набор, что у кадра движка: одна униформа камеры на set 0,
+/// binding 0. Копия — и hostcheck сверяет её поля с render/camera.h.
 struct CameraUbo {
     glm::mat4 viewProj;
     glm::mat4 invViewProj;
@@ -121,7 +125,10 @@ u32 findMem(VkPhysicalDevice phys, u32 bits, VkMemoryPropertyFlags want) {
 
 } // namespace
 
-int main(int argc, char** argv) {
+namespace polygon {
+
+/// polygon --gpubench [ключи] — см. начало файла.
+int runGpuBench(int argc, char** argv) {
     u32 W = 2306, H = 1080;      // разрешение телефона из журнала
     int iters = 8;               // проходов на замер
     float cloud = 0.f, rain = 0.f, sunY = 0.6f;
@@ -512,3 +519,5 @@ int main(int argc, char** argv) {
     vkDeviceWaitIdle(dev);
     return 0;
 }
+
+} // namespace polygon

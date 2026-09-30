@@ -1,6 +1,10 @@
 // ============================================================
-// tools/bench/bench.cpp — замеры горячих участков кадра на хосте,
-// без устройства и без Vulkan.
+// tools/bench/bench.cpp — замеры горячих участков VoxelRPG на хосте,
+// без устройства и без Vulkan: генерация рельефа игры и её музыка.
+//
+// Замеры движка — чанк, мешер, сборка вершин, чтение мира, поиск
+// пути, микшер — живут в полигоне движка (polygon/run.sh --bench,
+// DECISIONS Р5): они от рельефа игры не зависят.
 //
 // Смысл: до сих пор решения о производительности принимались по
 // одной сводке с телефона и по рассуждению «здесь наверняка дорого».
@@ -13,18 +17,15 @@
 // они и нужны, чтобы выбрать, что чинить следующим.
 //
 //   ./tools/bench/run.sh            — все замеры
-//   ./tools/bench/run.sh meshing    — только по подстроке в названии
+//   ./tools/bench/run.sh генерация  — только по подстроке в названии
 // ============================================================
-#include "core/job_system.h"
 #include "audio/audio_engine.h"
 #include "audio/sound_registry.h"
+#include "platform/audio_output.h"
 #include "world/block_types.h"
 #include "world/chunk.h"
-#include "world/chunk_manager.h"
 #include "world/features.h"
 #include "world/terrain.h"
-#include "world/ai/pathfinding.h"
-#include "render/mesh_builder.h"
 
 #include <algorithm>
 #include <chrono>
@@ -32,8 +33,6 @@
 #include <cstring>
 #include <memory>
 #include <string>
-#include <thread>
-#include <shared_mutex>
 #include <vector>
 
 namespace {
@@ -117,7 +116,7 @@ int main(int argc, char** argv) {
     world::registerBlockTypes();   // блоки игры — до первого мира
     if (argc > 1) g_filter = argv[1];
 
-    std::printf("bench: горячие участки кадра (хост, %s)\n\n",
+    std::printf("bench: горячие участки VoxelRPG (хост, %s)\n\n",
 #if defined(__OPTIMIZE__)
                 "с оптимизацией"
 #else
@@ -135,18 +134,6 @@ int main(int argc, char** argv) {
     auto scratch = std::make_unique<world::Chunk>();
     scratch->coord = { 7, 0, -3 };
 
-    // Сам объект чанка, до всякой генерации. Чанк — это массив
-    // вокселей 32x128x32 по два байта, то есть четверть мегабайта,
-    // и при создании он обнуляется весь. Потоковая загрузка
-    // создаёт их пачками по две сотни за кадр.
-    std::printf("  (sizeof(Chunk) = %.0f КБ)\n", (double)sizeof(world::Chunk) / 1024.0);
-    bench("создание пустого чанка",
-          [&] {
-              auto c = std::make_shared<world::Chunk>();
-              // Чтобы компилятор не выбросил создание целиком.
-              c->coord.x = (i32)(usize)c.get();
-          });
-
     bench("колонки чанка (32x32)",
           [&] { world::computeChunkColumns(gen, 7, -3, cols); },
           "колонка", 32.0 * 32.0);
@@ -155,157 +142,6 @@ int main(int argc, char** argv) {
     bench("генерация чанка целиком",
           [&] { world::generateChunkVoxels(*scratch, gen, cols.data(), seed); },
           "воксель", (double)world::CHUNK_SIZE * world::CHUNK_SIZE * world::CHUNK_SIZE_Y);
-
-    // Готовый чанк с соседями — на нём считаем меширование.
-    auto makeChunk = [&](i32 cx, i32 cz) {
-        auto c = std::make_shared<world::Chunk>();
-        c->coord = { cx, 0, cz };
-        std::vector<world::TerrainGenerator::Column> cc;
-        world::computeChunkColumns(gen, cx, cz, cc);
-        world::generateChunkVoxels(*c, gen, cc.data(), seed);
-        c->generated.store(true);
-        return c;
-    };
-    auto center = makeChunk(0, 0);
-    auto nx = makeChunk(-1, 0), px = makeChunk(1, 0);
-    auto nz = makeChunk(0, -1), pz = makeChunk(0, 1);
-    world::ChunkNeighbors nb{};
-    nb.nx = nx.get(); nb.px = px.get(); nb.nz = nz.get(); nb.pz = pz.get();
-
-    // ---- Меширование ----
-    std::printf("\nмеширование и вершины\n");
-    std::vector<world::Quad> quads;
-    bench("жадный меш чанка", [&] { world::buildGreedyMesh(*center, nb, quads); });
-
-    world::buildGreedyMesh(*center, nb, quads);
-    std::vector<render::VoxelVertex> verts;
-    std::vector<u32> idx;
-    u32 opaque = 0;
-    bench("сборка вершин из квадов",
-          [&] { render::buildChunkVertices(*center, quads, verts, idx, opaque); },
-          "квад", (double)quads.size());
-    std::printf("    (квадов %zu, вершин %zu, индексов %zu)\n",
-                quads.size(), verts.size(), idx.size());
-
-    // ---- Чтение вокселей ----
-    // Физика, поиск пути и звук шагов ходят сюда тысячами раз за кадр,
-    // и каждый вызов берёт два разделяемых замка.
-    std::printf("\nчтение мира\n");
-    // Чанки строит планировщик задач: без него карта наполнится
-    // пустыми чанками, getVoxel уйдёт по короткому пути «ещё не
-    // сгенерирован», и замер покажет не то, что происходит в игре.
-    jobs::gJobs.start(4);
-    {
-        // Радиус 3 чанка — чтобы вокруг точки замера лежал настоящий
-        // мир, а не пустота. Иначе чтения уходят по короткому пути
-        // «чанка нет», и замер покажет не ту работу, что в игре.
-        world::ChunkManager mgr(seed, 3);
-        // Ждём настоящих данных, а не просто записей в карте.
-        // Потоковая загрузка заводит чанки по бюджету на кадр, так
-        // что кадров нужно много — как и в игре.
-        for (int i = 0; i < 900; ++i) {
-            mgr.update({ 8.f, 70.f, 8.f });
-            const bool centreReady =
-                mgr.getVoxel(8, world::CHUNK_SIZE_Y - 1, 8) == world::AIR &&
-                mgr.getVoxel(8, 0, 8) == world::BEDROCK;
-            if (centreReady && mgr.isReadyAt(-64, -64) && mgr.isReadyAt(64, 64) &&
-                mgr.pendingJobs() == 0)
-                break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-        std::printf("    (чанков в памяти: %zu)\n", mgr.loadedChunks());
-
-        volatile u32 sink = 0;
-        bench("getVoxel: столб до потолка мира",
-              [&] {
-                  u32 s2 = 0;
-                  for (i32 y = 64; y < world::CHUNK_SIZE_Y; ++y) s2 += mgr.getVoxel(8, y, 8);
-                  sink = s2;
-              },
-              "воксель", (double)(world::CHUNK_SIZE_Y - 64));
-
-        bench("getVoxel: куб 16x16x16 (как у физики)",
-              [&] {
-                  u32 s2 = 0;
-                  for (i32 x = 0; x < 16; ++x)
-                      for (i32 y = 60; y < 76; ++y)
-                          for (i32 z = 0; z < 16; ++z) s2 += mgr.getVoxel(x, y, z);
-                  sink = s2;
-              },
-              "воксель", 16.0 * 16.0 * 16.0);
-
-        bench("VoxelReader: столб до потолка мира",
-              [&] {
-                  u32 s2 = 0;
-                  world::VoxelReader rd(mgr);
-                  for (i32 y = 64; y < world::CHUNK_SIZE_Y; ++y) s2 += rd.at(8, y, 8);
-                  sink = s2;
-              },
-              "воксель", (double)(world::CHUNK_SIZE_Y - 64));
-
-        bench("VoxelReader: куб 16x16x16",
-              [&] {
-                  u32 s2 = 0;
-                  world::VoxelReader rd(mgr);
-                  for (i32 x = 0; x < 16; ++x)
-                      for (i32 y = 60; y < 76; ++y)
-                          for (i32 z = 0; z < 16; ++z) s2 += rd.at(x, y, z);
-                  sink = s2;
-              },
-              "воксель", 16.0 * 16.0 * 16.0);
-
-        // Сколько из этого — замки и поиск чанка, а не само чтение.
-        // Тот же столб, но чанк найден один раз и замок взят один раз.
-        auto chunk = mgr.findChunk(0, 0);
-        if (chunk) {
-            bench("прямое чтение столба (замок один раз)",
-                  [&] {
-                      u32 s2 = 0;
-                      std::shared_lock lk(chunk->voxelMutex);
-                      for (i32 y = 64; y < world::CHUNK_SIZE_Y; ++y)
-                          s2 += chunk->voxels[world::chunkIndex(8, y, 8)];
-                      sink = s2;
-                  },
-                  "воксель", (double)(world::CHUNK_SIZE_Y - 64));
-
-            bench("прямое чтение столба (совсем без замка)",
-                  [&] {
-                      u32 s2 = 0;
-                      for (i32 y = 64; y < world::CHUNK_SIZE_Y; ++y)
-                          s2 += chunk->voxels[world::chunkIndex(8, y, 8)];
-                      sink = s2;
-                  },
-                  "воксель", (double)(world::CHUNK_SIZE_Y - 64));
-        }
-        (void)sink;
-
-        // ---- Поиск пути ----
-        // Главный потребитель чтения вокселей: один поиск делает их
-        // тысячами. Именно он раньше съедал по пятнадцать миллисекунд
-        // из шестнадцати, когда в кадр попадало сразу несколько мобов.
-        std::printf("\nпоиск пути\n");
-        const i32 surf = gen.surfaceHeight(8, 8);
-        const glm::ivec3 from{ 8, surf, 8 };
-        world::ai::MoveParams mp;
-        for (int dist : { 8, 24 }) {
-            const i32 s2 = gen.surfaceHeight(8 + dist, 8 + dist);
-            const glm::ivec3 to{ 8 + dist, s2, 8 + dist };
-            char name[96];
-            std::snprintf(name, sizeof(name), "A* на %d блоков", dist);
-            world::ai::PathResult res;
-            if (!wanted(name)) continue;
-            res = world::ai::findPath(mgr, from, to, mp, 2000);
-            report(name, measure([&] {
-                auto r2 = world::ai::findPath(mgr, from, to, mp, 2000);
-                sink = (u32)r2.waypoints.size();
-            }), nullptr, 0.0);
-            std::printf("    (путь найден: %s, точек %zu)\n",
-                        res.ok ? "да" : "нет", res.waypoints.size());
-        }
-    }
-    // Мир разрушен — теперь можно останавливать планировщик. Обратный
-    // порядок повесил бы выход: деструктор мира ждёт фоновых задач.
-    jobs::gJobs.stop();
 
     // ---- Звук ----
     // mixInto крутится на потоке реального времени: буфер надо отдать
@@ -317,7 +153,22 @@ int main(int argc, char** argv) {
         std::printf("    (генерация звуков при запуске: %.0f мс)\n",
                     std::chrono::duration<double, std::milli>(Clock::now() - t0).count());
 
+        // Микшер встаёт только на выводе, который есть: без него init
+        // отказывает, play не берёт голоса, и замер мерил пустой цикл.
+        // Этот вывод никуда не играет — кадры тянет сам замер.
+        struct BenchOutput final : platform::AudioOutput {
+            bool available() const override { return true; }
+            bool open(u32, Fill, Lost, void*) override { return open_ = true; }
+            u32  sampleRate() const override { return 48000; }
+            bool start() override { return true; }
+            void close() override { open_ = false; }
+            bool isOpen() const override { return open_; }
+            bool open_ = false;
+        } out;
+        audio::registerSoundBank();   // банк игры — движку, как на старте игры
         audio::AudioEngine snd;
+        snd.setOutput(&out);
+        snd.init(48000);
         snd.setMasterVolume(1.f);
         snd.setSfxVolume(1.f);
         constexpr u32 AFRAMES = 256;
@@ -343,6 +194,8 @@ int main(int argc, char** argv) {
         bench("mixInto: музыка (слышны все четыре дорожки)",
               [&] { snd.mixInto(abuf.data(), AFRAMES); },
               "кадр", (double)AFRAMES);
+        snd.shutdown();
+        snd.setOutput(nullptr);
     }
 
     std::printf("\n");

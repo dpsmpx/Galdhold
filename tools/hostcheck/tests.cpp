@@ -1802,7 +1802,8 @@ void testFaceShadingHasSingleSource() {
 /// Случай, ради которого проверка написана. Шейдеры в APK — это
 /// app/src/main/assets/shaders/*.spv, файлы генерируемые и не в git.
 /// Клали их туда три разные руки: build.sh, tools/vkcheck/run.sh и
-/// tools/gpubench/run.sh. Прогон A/B картинки собрал шейдеры из
+/// замер полноэкранного прохода (тогда tools/gpubench/run.sh, теперь
+/// polygon/run.sh --gpubench). Прогон A/B картинки собрал шейдеры из
 /// git stash — то есть СТАРЫЕ, — а следом ./gradlew assemble упаковал
 /// их в APK вместе с новым нативным кодом. Сборка уехала на устройство,
 /// замер послушно повторил прежние числа, и единственным следом в
@@ -1866,7 +1867,7 @@ void testApkCarriesTheShadersItWasBuiltFrom() {
     struct Tool { const char* name; std::string text; };
     const Tool tools[] = {
         { "tools/vkcheck/run.sh",  readSource("tools/vkcheck/run.sh")  },
-        { "tools/gpubench/run.sh", readSource("tools/gpubench/run.sh") },
+        { "polygon/run.sh",        readSource("polygon/run.sh") },
         { "tools/hostcheck/run.sh", readSource("tools/hostcheck/run.sh") },
     };
     bool clean = true;
@@ -1887,7 +1888,7 @@ void testApkCarriesTheShadersItWasBuiltFrom() {
     // компьютера копирует их ИЗ src/main/data к себе, и никак иначе.
     bool dataClean = true;
     for (const char* path : { "tools/desktop/run.sh", "tools/vkcheck/run.sh",
-                              "tools/hostcheck/run.sh", "tools/gpubench/run.sh",
+                              "tools/hostcheck/run.sh", "polygon/run.sh",
                               "build.sh" }) {
         for (const std::string& line : splitLines(readSource(path))) {
             const std::string l = trimmed(line);
@@ -2095,7 +2096,7 @@ void testWorldSharesOneLightingModel() {
     // времени суток — цвет солнца по высоте, перевод цвета неба в
     // линейное пространство, нормировка оттенка рассеянного света с
     // делением, сила света, — пересчитывалось для КАЖДОГО фрагмента.
-    // Замер (tools/gpubench, полноэкранный проход настоящим
+    // Замер (polygon --gpubench, полноэкранный проход настоящим
     // voxel.frag, 2306x1080): 6.12 -> 5.57 мс, 9% шейдера. На
     // устройстве математика фрагмента ландшафта была 5.99 мс из
     // 11.00 мс кадра.
@@ -2242,10 +2243,10 @@ void testWorldSharesOneLightingModel() {
             }
         check(true, "поля посчитанного света объявлены");
 
-        // Инструмент замера гоняет НАСТОЯЩИЕ шейдеры игры. Устаревшая
+        // Замер полигона (polygon --gpubench) гоняет НАСТОЯЩИЕ шейдеры. Устаревшая
         // структура у него означает, что они читают чужие байты, и
         // мерить он будет мусор — молча, с правдоподобными числами.
-        const std::string gb = readSource("tools/gpubench/gpubench.cpp");
+        const std::string gb = readSource("polygon/src/gpubench.cpp");
         if (!gb.empty()) {
             const usize g = gb.find("struct CameraUbo {");
             check(g != NONE, "у gpubench есть своя копия CameraUbo");
@@ -3087,7 +3088,7 @@ void testUnloadAcceptsTighterRadius() {
 //    для каждого пикселя, включая те, которые потом закрывал
 //    ландшафт. Кадр tools/vkcheck: 323777 пикселей геометрии из
 //    504000, то есть закрыто 64%. Шейдер неба при этом в десять раз
-//    дороже ровной заливки той же площади (tools/gpubench на кадре
+//    дороже ровной заливки той же площади (polygon --gpubench на кадре
 //    2306x1080: 8.08 мс против 0.78 мс). Журнал с устройства
 //    подтверждает, что кадр упирается именно во фрагменты, а не в
 //    геометрию: 1884 индекса в диагностической сборке и 154380 в
@@ -29248,7 +29249,7 @@ void testCloudsAreNotOneColour() {
     // ---- 6. Цена: хэшей на пиксель ----
     //
     // Ярус — четыре угла решётки и хэш клетки; дальнее поле углы берёт
-    // у нижнего яруса. Замер (tools/gpubench): третий ярус стоил 2.5 мс
+    // у нижнего яруса. Замер (polygon --gpubench): третий ярус стоил 2.5 мс
     // на полном экране lavapipe при почти неразличимой картинке.
     usize corners = 0, cellHashes = 0;
     for (usize i = src.find("latticeCorners(", mainAt); i != NONE; i = src.find("latticeCorners(", i + 1))
