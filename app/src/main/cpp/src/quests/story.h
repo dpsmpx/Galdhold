@@ -7,16 +7,16 @@
 #include "../ecs/registry.h"
 #include "../world/chunk_manager.h"
 #include "quest_def.h"
+#include <string>
+
+namespace platform { class Assets; }
+namespace data { class Errors; }
 
 namespace quests {
 
-/// Сколько глав в цепочке.
-///
-/// Пять: каждая ведёт в своё место мира — к соседней деревне, в
-/// Чёрный лес, к замку, к тайнику под руинами и в логово. Цепочка
-/// короткая намеренно: её задача — провести игрока по тому, что в
-/// мире есть, а не заменить собой игру.
-constexpr u8 STORY_CHAPTERS = 5;
+/// Больше глав цепочка не держит: номер главы — u8 в сохранении, а
+/// длинная цепочка — уже не путь по миру, а замена игры.
+constexpr u8 STORY_CHAPTERS_MAX = 16;
 
 /// Продвижение игрока по цепочке — компонент ECS.
 ///
@@ -28,12 +28,33 @@ struct StoryProgress {
     u32  activeId  = 0;      ///< id выданной главы, 0 — не выдана
 };
 
-/// Название и суть главы. Не зависит от мира — это текст.
-struct StoryChapter {
-    const char* title;
-    const char* text;
-    QuestType   type;
+/// Где цель главы. Ищет её код (генератор), а какая глава куда
+/// ведёт — файл: вид задания следует из цели.
+enum class StoryGoal : u8 {
+    NextVillage,   ///< ближайшая деревня, кроме той, где стоят
+    Blight,        ///< ближайший Чёрный лес
+    Castle,        ///< ближайший замок
+    Treasure,      ///< тайник под руинами
+    Lair,          ///< логово: перебить тех, кто в нём водится
 };
+
+/// Глава: текст, цель и награда. Не зависит от мира — цель в мире
+/// ищется при выдаче.
+struct StoryChapter {
+    const char*     title = "";
+    const char*     text  = "";
+    QuestType       type  = QuestType::Explore;
+    StoryGoal       goal  = StoryGoal::NextVillage;
+    QuestDifficulty difficulty = QuestDifficulty::Easy;
+    QuestRewards    rewards{};
+};
+
+/// Главы из content/story.toml (DECISIONS Р8), в порядке файла.
+/// Файл заменяет всё прежнее.
+bool loadStory(const platform::Assets& assets, data::Errors& err);
+
+/// Сколько глав в цепочке.
+u8 storyChapterCount();
 
 /// Глава по номеру. Номер за пределами цепочки — последняя.
 const StoryChapter& storyChapter(u8 index);

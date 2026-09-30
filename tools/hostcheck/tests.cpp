@@ -6631,7 +6631,7 @@ void testOneLanguageEverywhere() {
     // ---- 4. Сюжет и первые цели ----
     {
         int bad = 0;
-        for (u8 ch = 0; ch < quests::STORY_CHAPTERS; ++ch) {
+        for (u8 ch = 0; ch < quests::storyChapterCount(); ++ch) {
             quests::Quest q{};
             q.textSource = quests::QuestTextSource::Story;
             q.storyChapter = ch;
@@ -15680,27 +15680,28 @@ void testStoryChainRunsInOrder() {
 
     // ---- 3. Дальше идут следующие главы, а не та же ----
     int handed = 1;
-    u8 seen[quests::STORY_CHAPTERS] = { 1, 0, 0, 0, 0 };
-    for (u8 i = 1; i < quests::STORY_CHAPTERS; ++i) {
+    const u8 chapters = quests::storyChapterCount();
+    u8 seen[quests::STORY_CHAPTERS_MAX] = { 1 };
+    for (u8 i = 1; i < chapters; ++i) {
         const ecs::Entity qe = quests::offerStoryChapter(reg, world, player, home);
         if (!qe.valid()) break;   // нужного места рядом нет — честно
         auto* q = reg.get<quests::Quest>(qe);
         if (!q) break;
         check(q->storyChapter == i, "выдаётся следующая глава, а не прежняя");
-        if (q->storyChapter < quests::STORY_CHAPTERS) seen[q->storyChapter] = 1;
+        if (q->storyChapter < chapters) seen[q->storyChapter] = 1;
         quests::completeStoryChapter(reg, player, q->id);
         ++handed;
     }
     {
         char m[140];
         std::snprintf(m, sizeof(m), "глав выдано и сдано %d из %d",
-                      handed, (int)quests::STORY_CHAPTERS);
+                      handed, (int)chapters);
         check(true, m);
     }
     check(handed >= 3, "цепочка идёт дальше первой главы");
 
     // ---- 4. Пройденная цепочка не начинается заново ----
-    if (handed == (int)quests::STORY_CHAPTERS) {
+    if (handed == (int)chapters) {
         check(quests::storyFinished(reg, player), "цепочка пройдена");
         check(!quests::offerStoryChapter(reg, world, player, home).valid(),
               "и по второму разу её не выдают");
@@ -15710,18 +15711,18 @@ void testStoryChainRunsInOrder() {
     {
         const char* prev = quests::storyChapter(0).title;
         int distinct = 1;
-        for (u8 i = 1; i < quests::STORY_CHAPTERS; ++i) {
+        for (u8 i = 1; i < chapters; ++i) {
             const auto& c = quests::storyChapter(i);
             check(c.title[0] != '\0', "у главы есть название");
             check(c.text[0] != '\0', "и текст");
             if (std::strcmp(c.title, prev) != 0) ++distinct;
             prev = c.title;
         }
-        check(distinct == (int)quests::STORY_CHAPTERS,
+        check(distinct == (int)chapters,
               "все главы названы по-разному");
         // Запрос за пределы цепочки не падает, а отдаёт последнюю.
         check(std::strcmp(quests::storyChapter(200).title,
-                          quests::storyChapter(quests::STORY_CHAPTERS - 1).title) == 0,
+                          quests::storyChapter(chapters - 1).title) == 0,
               "за концом цепочки отдают последнюю главу, а не мусор");
     }
 
@@ -31987,7 +31988,7 @@ void testPauseShowsWorldStats() {
     ui::formatPlaytime(3u * 3600u + 12u * 60u, b, sizeof(b));
     check(std::string(b) == "3 ч 12 мин", "больше — часами и минутами");
     check(ui::pauseStoryPercent(0) == 0 && ui::pauseStoryPercent(2) == 40 &&
-          ui::pauseStoryPercent(quests::STORY_CHAPTERS) == 100 &&
+          ui::pauseStoryPercent(quests::storyChapterCount()) == 100 &&
           ui::pauseStoryPercent(200) == 100,
           "сюжет — доля завершённых глав, не больше ста");
 
@@ -33921,6 +33922,60 @@ void testContentFiles() {
         check(crafting::RecipeRegistry::load(gameData, again) &&
               items::LootRegistry::load(gameData, again),
               "настоящие файлы рецептов и добычи читаются снова");
+    }
+
+    // ---- Диалоги и сюжет ----
+    {
+        bool every = true;
+        for (u16 i = 1; i < npc::NPC_COUNT; ++i)
+            if (npc::dialogues().get(npc::npcRegistry().get(i).dialogueRoot).nodes.empty())
+                every = false;
+        check(every, "у каждого жителя из npcs.toml есть свой диалог в dialogues.toml");
+        const auto& guard = npc::dialogues().get("guard");
+        check(guard.rootNodeId == 1 && guard.nodes.size() == 2 &&
+              guard.nodes[0].choices.size() == 2 &&
+              guard.nodes[0].choices[0].nextNodeId == 2 &&
+              guard.nodes[0].choices[1].action == npc::DialogueAction::EndDialogue,
+              "разговор стражника: переходы и действия из файла");
+        check(npc::dialogues().get("healer").nodes[0].choices[0].action ==
+              npc::DialogueAction::Heal, "целитель лечит выбором из файла");
+
+        check(quests::storyChapterCount() == 5, "в цепочке пять глав из content/story.toml");
+        const auto& lair = quests::storyChapter(4);
+        check(lair.goal == quests::StoryGoal::Lair && lair.type == quests::QuestType::Kill &&
+              lair.rewards.xp == 7500 && lair.rewards.gold == 400 &&
+              lair.rewards.reputationDelta == 28 &&
+              lair.difficulty == quests::QuestDifficulty::Epic,
+              "последняя глава: логово, награда и сложность из файла");
+        check(quests::storyChapter(3).type == quests::QuestType::Treasure &&
+              quests::storyChapter(0).type == quests::QuestType::Explore,
+              "вид задания следует из цели главы");
+        check(std::string(quests::storyChapter(0).text).find("next village and") !=
+              std::string::npos, "перенос строки в тексте главы не рвёт слова");
+    }
+    {
+        struct Mem : platform::Assets {
+            std::string text;
+            bool read(const char*, std::vector<u8>& out) const override {
+                out.assign(text.begin(), text.end());
+                return true;
+            }
+        } mem;
+        mem.text = "[x]\n[[x.node]]\nid = 1\ntext = \"Hi\"\n"
+                   "choices = [ { text = \"Go\", next = 7 } ]\n";
+        data::Errors err;
+        check(!npc::DialogueRegistry::load(mem, err) && err.count() == 1 &&
+              err.list()[0].find("узлу 7") != std::string::npos,
+              "переход к узлу, которого нет, — ошибка");
+        mem.text = "[[chapter]]\ntitle = \"T\"\ntext = \"X\"\ngoal = \"moon\"\n"
+                   "difficulty = \"easy\"\nxp = 1\ngold = 1\nreputation = 1\n";
+        data::Errors serr;
+        check(!quests::loadStory(mem, serr) && !serr.ok(), "глава с чужой целью не проходит");
+
+        const platform::DirAssets gameData({ "app/src/main/data" });
+        data::Errors again;
+        check(npc::DialogueRegistry::load(gameData, again) && quests::loadStory(gameData, again),
+              "настоящие файлы диалогов и сюжета читаются снова");
     }
 
     // ---- Мобы и жители: всё из файла, и файл проверяется целиком ----

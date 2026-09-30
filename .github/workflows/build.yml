@@ -205,6 +205,8 @@ jobs:
           need 'assets/content/loot.toml'
           need 'assets/content/mobs.toml'
           need 'assets/content/npcs.toml'
+          need 'assets/content/dialogues.toml'
+          need 'assets/content/story.toml'
 
           # Шейдер в APK обязан быть собран ИЗ ТЕКУЩЕГО исходника.
           #

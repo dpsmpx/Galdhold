@@ -1,0 +1,99 @@
+# Диалоги VoxelRPG: что говорят жители и что им можно ответить.
+#
+# Имя раздела — ключ диалога; жители ссылаются на него полем dialogue
+# в npcs.toml. Разговор начинается с первого узла раздела. Реплики
+# пишутся по-английски, английский текст — ключ словаря перевода.
+#
+# Узел [[<ключ>.node]]:
+#   id*        номер узла внутри диалога, больше нуля и без повторов
+#   text*      реплика жителя
+#   choices    варианты ответа; узел без них заполняет код (задания
+#              старосты — npc::startDialogue)
+#
+# Вариант ответа:
+#   text*      что говорит игрок; %u в тексте заменит код (цена
+#              лечения — npc::HEAL_COST)
+#   action     что делает выбор: none | accept_quest | complete_quest |
+#              open_trade | open_craft | heal | end | reputation_check
+#              (по умолчанию none)
+#   next       к какому узлу перейти; нет — разговор на этом узле
+#              заканчивается
+
+[villager]
+[[villager.node]]
+id = 1
+text = "Good day, traveller. The village is quiet today."
+choices = [
+    { text = "What is this place?", next = 2 },
+    { text = "Goodbye.", action = "end" },
+]
+
+[[villager.node]]
+id = 2
+text = "We are a small settlement. The Elder might have work for you."
+choices = [
+    { text = "I'll speak with the Elder.", action = "end" },
+    { text = "Understood.", action = "end" },
+]
+
+# Староста раздаёт задания: второй узел заполняется при начале
+# разговора тем, что он может предложить.
+[elder]
+[[elder.node]]
+id = 1
+text = "Welcome, adventurer. There is much to do."
+choices = [
+    { text = "What do you need?", next = 2 },
+    { text = "Farewell.", action = "end" },
+]
+
+[[elder.node]]
+id = 2
+text = "Here is what I have for you. Do you accept?"
+
+[trader]
+[[trader.node]]
+id = 1
+text = "Fine wares, friend. Interested?"
+choices = [
+    { text = "Show me your wares.", action = "open_trade" },
+    { text = "Just looking.", action = "end" },
+]
+
+[blacksmith]
+[[blacksmith.node]]
+id = 1
+text = "Steel and fire, that's all I need."
+choices = [
+    { text = "Can you craft for me?", action = "open_craft" },
+    { text = "Later.", action = "end" },
+]
+
+[guard]
+[[guard.node]]
+id = 1
+text = "Halt. State your business."
+choices = [
+    { text = "I mean no harm.", next = 2 },
+    { text = "None of yours.", action = "end" },
+]
+
+[[guard.node]]
+id = 2
+text = "Move along, then. Keep the peace."
+choices = [
+    { text = "Understood.", action = "end" },
+]
+
+# Цена лечения — одна константа на текст и на списание
+# (npc::HEAL_COST): раньше «50 gold» было написано в строке, а
+# списания не было вовсе — целитель лечил бесплатно и сколько угодно
+# раз. Подставляется она при показе, вместе с переводом (sayLine).
+[healer]
+[[healer.node]]
+id = 1
+text = "Wounds of body and mind. I can tend to both."
+choices = [
+    { text = "Heal me (%u gold).", action = "heal" },
+    { text = "Not now.", action = "end" },
+]

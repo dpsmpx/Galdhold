@@ -207,7 +207,10 @@
   рецепта — его место в файле), виды мобов — `content/mobs.toml`
   (`mobs::MobRegistry::load`), добыча с них — `content/loot.toml`
   (`items::LootRegistry::load`), виды жителей — `content/npcs.toml`
-  (`npc::NpcRegistry::load`). Список видов остаётся
+  (`npc::NpcRegistry::load`), их диалоги — `content/dialogues.toml`
+  (`npc::DialogueRegistry::load`), главы сюжета — `content/story.toml`
+  (`quests::loadStory`: число глав — из файла, а куда глава ведёт,
+  ищет генератор по полю `goal`). Список видов остаётся
   в коде (`WeaponId`, `ItemId`, `MobId`, `NpcTypeId`): код ссылается на
   конкретных, а файл обязан описать каждый вид ровно один раз. На другие реестры файлы
   ссылаются по ключам и именам, а не по номерам: блок — ключом

@@ -15,6 +15,7 @@
 #include "../progression/resource_regen.h"
 #include "../items/currency.h"
 #include "../core/log.h"
+#include "../data/toml.h"
 #include <cstdio>
 #include <cstring>
 #include <algorithm>
@@ -32,155 +33,92 @@ constexpr u64 HEAL_COST = 50;
 using namespace factions;
 
 // ============================================================
-// DialogueRegistry — статические шаблоны
+// DialogueRegistry — шаблоны из content/dialogues.toml
 // ============================================================
-DialogueRegistry::DialogueRegistry() {
-    auto makeEntry = [&](const char* key, DialogueTemplate tmpl) {
-        Entry e;
-        e.key  = key;
-        e.tmpl = std::move(tmpl);
-        entries_.push_back(std::move(e));
-    };
+namespace {
 
-    // ---------------- villager ----------------
-    {
-        DialogueTemplate t{};
-        t.rootNodeId = 1;
-
-        DialogueNode n1{};
-        n1.id = 1;
-        n1.text = "Good day, traveller. The village is quiet today.";
-        n1.choices.push_back({ "What is this place?",
-                               DialogueAction::None, 2 });
-        n1.choices.push_back({ "Goodbye.",
-                               DialogueAction::EndDialogue, 0 });
-        t.nodes.push_back(n1);
-
-        DialogueNode n2{};
-        n2.id = 2;
-        n2.text = "We are a small settlement. The Elder might "
-                             "have work for you.";
-        n2.choices.push_back({ "I'll speak with the Elder.",
-                               DialogueAction::EndDialogue, 0 });
-        n2.choices.push_back({ "Understood.",
-                               DialogueAction::EndDialogue, 0 });
-        t.nodes.push_back(n2);
-
-        makeEntry("villager", std::move(t));
+DialogueNode readNode(data::Table& t, data::Errors& err) {
+    DialogueNode n{};
+    n.id   = (u32)t.integer("id", err);
+    n.text = t.string("text", err);
+    if (n.id == 0) t.fail(err, "id", "номер узла — больше нуля");
+    for (data::Table& c : t.tables("choices", err)) {
+        DialogueChoice ch{};
+        ch.text   = c.string("text", err);
+        ch.action = (DialogueAction)c.choice(
+            "action",
+            { "none", "accept_quest", "complete_quest", "open_trade", "open_craft",
+              "heal", "end", "reputation_check" },
+            (u32)DialogueAction::None, err);
+        ch.nextNodeId = (u32)c.integer("next", 0, err);
+        c.finish(err);
+        n.choices.push_back(std::move(ch));
     }
-
-    // ---------------- elder (quest giver) ----------------
-    {
-        DialogueTemplate t{};
-        t.rootNodeId = 1;
-
-        DialogueNode n1{};
-        n1.id = 1;
-        n1.text = "Welcome, adventurer. There is much to do.";
-        // Опции будут добавлены при старте диалога динамически.
-        n1.choices.push_back({ "What do you need?",
-                               DialogueAction::None, 2 });
-        n1.choices.push_back({ "Farewell.",
-                               DialogueAction::EndDialogue, 0 });
-        t.nodes.push_back(n1);
-
-        DialogueNode n2{};
-        n2.id = 2;
-        n2.text = "Here is what I have for you. Do you accept?";
-        // Заполняется в startDialogue
-        t.nodes.push_back(n2);
-
-        makeEntry("elder", std::move(t));
-    }
-
-    // ---------------- trader ----------------
-    {
-        DialogueTemplate t{};
-        t.rootNodeId = 1;
-
-        DialogueNode n1{};
-        n1.id = 1;
-        n1.text = "Fine wares, friend. Interested?";
-        n1.choices.push_back({ "Show me your wares.",
-                               DialogueAction::OpenTrade, 0 });
-        n1.choices.push_back({ "Just looking.",
-                               DialogueAction::EndDialogue, 0 });
-        t.nodes.push_back(n1);
-
-        makeEntry("trader", std::move(t));
-    }
-
-    // ---------------- blacksmith ----------------
-    {
-        DialogueTemplate t{};
-        t.rootNodeId = 1;
-
-        DialogueNode n1{};
-        n1.id = 1;
-        n1.text = "Steel and fire, that's all I need.";
-        n1.choices.push_back({ "Can you craft for me?",
-                               DialogueAction::OpenCraft, 0 });
-        n1.choices.push_back({ "Later.",
-                               DialogueAction::EndDialogue, 0 });
-        t.nodes.push_back(n1);
-
-        makeEntry("blacksmith", std::move(t));
-    }
-
-    // ---------------- guard ----------------
-    {
-        DialogueTemplate t{};
-        t.rootNodeId = 1;
-
-        DialogueNode n1{};
-        n1.id = 1;
-        n1.text = "Halt. State your business.";
-        n1.choices.push_back({ "I mean no harm.",
-                               DialogueAction::None, 2 });
-        n1.choices.push_back({ "None of yours.",
-                               DialogueAction::EndDialogue, 0 });
-        t.nodes.push_back(n1);
-
-        DialogueNode n2{};
-        n2.id = 2;
-        n2.text = "Move along, then. Keep the peace.";
-        n2.choices.push_back({ "Understood.",
-                               DialogueAction::EndDialogue, 0 });
-        t.nodes.push_back(n2);
-
-        makeEntry("guard", std::move(t));
-    }
-
-    // ---------------- healer ----------------
-    {
-        DialogueTemplate t{};
-        t.rootNodeId = 1;
-
-        DialogueNode n1{};
-        n1.id = 1;
-        n1.text = "Wounds of body and mind. I can tend to both.";
-        // Цена берётся из одной константы и подставляется в текст:
-        // раньше «50 gold» было написано в строке, а списания не было
-        // вовсе — целитель лечил бесплатно и сколько угодно раз.
-        //
-        // Подставляется она при показе, вместе с переводом, а не
-        // здесь: в реестре лежит шаблон, он же ключ словаря. См.
-        // sayLine().
-        n1.choices.push_back({ "Heal me (%u gold).",
-                               DialogueAction::Heal, 0 });
-        n1.choices.push_back({ "Not now.",
-                               DialogueAction::EndDialogue, 0 });
-        t.nodes.push_back(n1);
-
-        makeEntry("healer", std::move(t));
-    }
-
-    LOGI("DialogueRegistry: %zu диалогов", entries_.size());
+    t.finish(err);
+    return n;
 }
 
-const DialogueRegistry& DialogueRegistry::instance() {
+} // namespace
+
+DialogueRegistry& DialogueRegistry::mutableInstance() {
     static DialogueRegistry r;
     return r;
+}
+
+const DialogueRegistry& DialogueRegistry::instance() { return mutableInstance(); }
+
+void DialogueRegistry::define(std::string key, DialogueTemplate tmpl) {
+    DialogueRegistry& r = mutableInstance();
+    for (Entry& e : r.entries_)
+        if (e.key == key) { e.tmpl = std::move(tmpl); return; }
+    Entry e;
+    e.key  = std::move(key);
+    e.tmpl = std::move(tmpl);
+    r.entries_.push_back(std::move(e));
+}
+
+bool DialogueRegistry::load(const platform::Assets& assets, data::Errors& err) {
+    const usize before = err.count();
+    data::Document doc;
+    if (!doc.load(assets, "content/dialogues.toml", err)) return false;
+    data::Table root = doc.root();
+
+    mutableInstance().entries_.clear();
+    for (const std::string& k : root.keys()) {
+        data::Table t = root.table(k, err);
+        if (!t.valid()) continue;
+        DialogueTemplate tmpl{};
+        for (data::Table& nt : t.tables("node", err)) {
+            DialogueNode n = readNode(nt, err);
+            for (const DialogueNode& other : tmpl.nodes)
+                if (other.id == n.id && n.id != 0)
+                    nt.fail(err, "id", "узел с этим номером уже есть");
+            tmpl.nodes.push_back(std::move(n));
+        }
+        if (tmpl.nodes.empty()) {
+            t.fail(err, "node", "в диалоге нет ни одного узла");
+            continue;
+        }
+        // Переход — только к узлу этого же диалога: иначе выбор вёл
+        // бы в пустоту, и разговор обрывался бы молча.
+        for (const DialogueNode& n : tmpl.nodes)
+            for (const DialogueChoice& c : n.choices) {
+                if (c.nextNodeId == 0) continue;
+                bool found = false;
+                for (const DialogueNode& m : tmpl.nodes) found |= m.id == c.nextNodeId;
+                if (!found)
+                    t.fail(err, "node", "«" + c.text + "» ведёт к узлу " +
+                                        std::to_string(c.nextNodeId) + ", которого нет");
+            }
+        tmpl.rootNodeId = tmpl.nodes.front().id;
+        t.finish(err);
+        define(k, std::move(tmpl));
+    }
+
+    const bool ok = err.count() == before;
+    LOGI("DialogueRegistry: из %s — %zu диалогов%s", doc.name().c_str(),
+         mutableInstance().entries_.size(), ok ? "" : ", с ошибками");
+    return ok;
 }
 
 const DialogueTemplate& DialogueRegistry::get(const char* rootKey) const {

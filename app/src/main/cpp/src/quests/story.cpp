@@ -8,57 +8,91 @@
 #include "../mobs/spawner.h"
 #include "../ecs/components.h"
 #include "../core/log.h"
+#include "../data/toml.h"
 #include <cstdio>
 #include <cmath>
+#include <string>
 
 namespace quests {
 
 namespace {
 
-const StoryChapter CHAPTERS[STORY_CHAPTERS] = {
-    { "The road to the neighbours",
-      "The elder asks you to follow the stone road to the next "
-      "village and find out why nobody comes from there.",
-      QuestType::Explore },
-    { "A shadow in the west",
-      "They say a forest begins past the road where the birds do "
-      "not sing. Go and see it for yourself.",
-      QuestType::Explore },
-    { "The castle among dead wood",
-      "Deep in the Black Forest stands a castle. Nobody remembers "
-      "who built it, but its gates are there, and they are open.",
-      QuestType::Explore },
-    { "What the ruins hid",
-      "The old ruins remember more than people do. Walled up "
-      "beneath them is the thing worth coming for.",
-      QuestType::Treasure },
-    { "The lair",
-      "One thing is left: a land where a single beast is found. "
-      "Deal with its masters.",
-      QuestType::Kill },
+/// Главы и строки их текста: у главы — указатели сюда.
+struct Story {
+    StoryChapter chapters[STORY_CHAPTERS_MAX];
+    std::string  titles[STORY_CHAPTERS_MAX];
+    std::string  texts[STORY_CHAPTERS_MAX];
+    u8           count = 0;
 };
 
-/// Награда главы. Растёт с номером: последняя глава должна стоить
-/// больше первой, иначе цепочка не читается как путь.
-QuestRewards chapterRewards(u8 chapter) {
-    QuestRewards r{};
-    r.xp   = 300ull * (chapter + 1) * (chapter + 1);
-    r.gold = 80u * (chapter + 1);
-    r.reputationDelta  = 12 + chapter * 4;
-    r.reputationFaction = factions::FactionId::Villagers;
-    return r;
+Story& story() {
+    static Story s;
+    return s;
 }
 
 } // namespace
 
+bool loadStory(const platform::Assets& assets, data::Errors& err) {
+    const usize before = err.count();
+    data::Document doc;
+    if (!doc.load(assets, "content/story.toml", err)) return false;
+    data::Table root = doc.root();
+
+    Story& st = story();
+    st = Story{};
+    for (data::Table& t : root.tables("chapter", err)) {
+        if (st.count >= STORY_CHAPTERS_MAX) {
+            t.fail(err, "", "глав больше, чем держит цепочка");
+            break;
+        }
+        const u8 i = st.count;
+        StoryChapter& c = st.chapters[i];
+        st.titles[i] = t.string("title", err);
+        st.texts[i]  = t.string("text", err);
+        c.title = st.titles[i].c_str();
+        c.text  = st.texts[i].c_str();
+        if (!t.has("goal")) t.fail(err, "goal", "обязательное поле не задано");
+        c.goal = (StoryGoal)t.choice(
+            "goal", { "next_village", "blight", "castle", "treasure", "lair" },
+            (u32)StoryGoal::NextVillage, err);
+        c.type = c.goal == StoryGoal::Treasure ? QuestType::Treasure
+               : c.goal == StoryGoal::Lair     ? QuestType::Kill
+               :                                 QuestType::Explore;
+        if (!t.has("difficulty")) t.fail(err, "difficulty", "обязательное поле не задано");
+        c.difficulty = (QuestDifficulty)t.choice(
+            "difficulty", { "trivial", "easy", "normal", "hard", "epic" },
+            (u32)QuestDifficulty::Easy, err);
+        c.rewards.xp   = (u64)t.integer("xp", err);
+        c.rewards.gold = (u32)t.integer("gold", err);
+        c.rewards.reputationDelta   = (i32)t.integer("reputation", err);
+        c.rewards.reputationFaction = factions::FactionId::Villagers;
+        t.finish(err);
+        ++st.count;
+    }
+    if (st.count == 0) err.add(doc.name() + ": в цепочке нет ни одной главы");
+    root.finish(err);
+
+    const bool ok = err.count() == before;
+    LOGI("Сюжет: из %s — %u глав%s", doc.name().c_str(), (unsigned)st.count,
+         ok ? "" : ", с ошибками");
+    return ok;
+}
+
+u8 storyChapterCount() { return story().count; }
+
 const StoryChapter& storyChapter(u8 index) {
-    if (index >= STORY_CHAPTERS) index = STORY_CHAPTERS - 1;
-    return CHAPTERS[index];
+    const Story& st = story();
+    if (st.count == 0) {
+        static const StoryChapter none{};
+        return none;
+    }
+    if (index >= st.count) index = st.count - 1;
+    return st.chapters[index];
 }
 
 bool storyFinished(ecs::Registry& reg, ecs::Entity player) {
     auto* sp = reg.get<StoryProgress>(player);
-    return sp && sp->chapter >= STORY_CHAPTERS;
+    return sp && sp->chapter >= storyChapterCount();
 }
 
 ecs::Entity offerFirstSteps(ecs::Registry& reg,
@@ -137,11 +171,11 @@ ecs::Entity offerStoryChapter(ecs::Registry& reg,
         sp = reg.get<StoryProgress>(player);
     }
     if (!sp) return {};
-    if (sp->chapter >= STORY_CHAPTERS) return {};   // всё пройдено
+    if (sp->chapter >= storyChapterCount()) return {};   // всё пройдено
     if (sp->activeId != 0) return {};               // глава уже на руках
 
     const u8 ch = sp->chapter;
-    const StoryChapter& def = CHAPTERS[ch];
+    const StoryChapter& def = storyChapter(ch);
     const auto& gen = world.generator();
     const u64 seed = world.seed();
 
@@ -152,9 +186,9 @@ ecs::Entity offerStoryChapter(ecs::Registry& reg,
     q.state        = QuestState::Available;
     q.ownerId      = reg.stableId(player);
     q.tmpl.type    = def.type;
-    q.tmpl.difficulty = (QuestDifficulty)(u8)((ch < 4) ? ch + 1 : 4);
+    q.tmpl.difficulty = def.difficulty;
     q.tmpl.giverFaction = factions::FactionId::Villagers;
-    q.rewards      = chapterRewards(ch);
+    q.rewards      = def.rewards;
 
     const i32 sc0x = (i32)std::floor((f32)around.x / (f32)world::SUPER_CHUNK_BLOCKS);
     const i32 sc0z = (i32)std::floor((f32)around.z / (f32)world::SUPER_CHUNK_BLOCKS);
@@ -162,8 +196,8 @@ ecs::Entity offerStoryChapter(ecs::Registry& reg,
     // Цель ищется В МИРЕ. Не нашлась — главу не выдаём: отправлять
     // игрока туда, где ничего нет, хуже, чем не дать задания.
     bool targeted = false;
-    switch (ch) {
-        case 0: {
+    switch (def.goal) {
+        case StoryGoal::NextVillage: {
             // Ближайшая деревня, кроме той, в которой стоим.
             i64 best = 900LL * 900LL;
             for (i32 dz = -3; dz <= 3; ++dz)
@@ -182,7 +216,7 @@ ecs::Entity offerStoryChapter(ecs::Registry& reg,
             q.tmpl.targetRadius = 12;
             break;
         }
-        case 1: {
+        case StoryGoal::Blight: {
             // Ближайший Чёрный лес. Ищем по сетке пореже: пятно
             // порчи в сотню блоков не проскочишь шагом в тридцать
             // два.
@@ -203,7 +237,7 @@ ecs::Entity offerStoryChapter(ecs::Registry& reg,
             q.tmpl.targetRadius = 16;
             break;
         }
-        case 2: {
+        case StoryGoal::Castle: {
             // Круг поиска шире, чем у прочих глав, и намеренно:
             // замок стоит в одной ячейке из четырёх сотен, и в
             // тесном круге его попросту не окажется — глава тогда
@@ -224,7 +258,7 @@ ecs::Entity offerStoryChapter(ecs::Registry& reg,
             q.tmpl.targetRadius = 20;
             break;
         }
-        case 3: {
+        case StoryGoal::Treasure: {
             const auto t = world::nearestTreasure(around, seed, &gen, 1400);
             if (t.exists) {
                 q.tmpl.targetLocation = t.center;
@@ -233,7 +267,7 @@ ecs::Entity offerStoryChapter(ecs::Registry& reg,
             }
             break;
         }
-        default: {
+        case StoryGoal::Lair: {
             // Логово: бить надо того, кто в нём водится.
             i64 best = 1200LL * 1200LL;
             world::LairKind kind = world::LairKind::None;
@@ -279,7 +313,7 @@ bool completeStoryChapter(ecs::Registry& reg, ecs::Entity player, u32 questId) {
     auto* sp = reg.get<StoryProgress>(player);
     if (!sp || sp->activeId != questId || questId == 0) return false;
     sp->activeId = 0;
-    if (sp->chapter < STORY_CHAPTERS) ++sp->chapter;
+    if (sp->chapter < storyChapterCount()) ++sp->chapter;
     return true;
 }
 

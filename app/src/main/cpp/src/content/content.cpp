@@ -10,9 +10,12 @@
 #include "../items/item_def.h"
 #include "../items/loot_table.h"
 #include "../mobs/mob_def.h"
+#include "../npc/dialogue.h"
 #include "../npc/npc_def.h"
+#include "../quests/story.h"
 #include "../render/flora_models.h"
 #include "../world/block_types.h"
+#include <string>
 
 namespace content {
 
@@ -30,6 +33,17 @@ bool registerAll(const platform::Assets& assets) {
     mobs::MobRegistry::load(assets, err);
     items::LootRegistry::load(assets, err);
     npc::NpcRegistry::load(assets, err);
+    npc::DialogueRegistry::load(assets, err);
+    quests::loadStory(assets, err);
+
+    // Житель ссылается на диалог ключом: опечатка в npcs.toml иначе
+    // молча оставила бы его немым.
+    for (u16 i = 1; i < npc::NPC_COUNT; ++i) {
+        const npc::NpcDef& d = npc::npcRegistry().get(i);
+        if (d.dialogueRoot[0] && npc::dialogues().get(d.dialogueRoot).nodes.empty())
+            err.add(std::string("content/npcs.toml: ") + d.name + ": диалога «" +
+                    d.dialogueRoot + "» нет в content/dialogues.toml");
+    }
     return err.report("содержимое игры");
 }
 

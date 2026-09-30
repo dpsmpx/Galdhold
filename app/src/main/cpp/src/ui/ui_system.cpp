@@ -1355,8 +1355,10 @@ const char* hotbarCaption(const items::Inventory* inv,
 // подсказкой у станка и кнопкой в сумке (ремесло на ходу), миры — в
 // главном меню. Порядок в списке — порядок групп на экране.
 u32 pauseStoryPercent(u8 chaptersDone) {
-    const u32 done = std::min<u32>(chaptersDone, quests::STORY_CHAPTERS);
-    return done * 100u / quests::STORY_CHAPTERS;
+    const u32 total = quests::storyChapterCount();
+    if (total == 0) return 0;
+    const u32 done = std::min<u32>(chaptersDone, total);
+    return done * 100u / total;
 }
 
 void formatPlaytime(u32 seconds, char* out, usize outSize) {
