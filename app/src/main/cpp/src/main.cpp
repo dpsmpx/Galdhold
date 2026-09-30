@@ -66,6 +66,7 @@
 
 #include "player/player.h"
 #include "player/player_command.h"
+#include "player/screen_action.h"
 #include "present/presentation.h"
 #include "physics/raycast.h"
 #include "physics/collision.h"
@@ -219,6 +220,10 @@ struct Engine final : platform::App {
     /// Команды участников на такты (sim/command_queue.h). Пока
     /// участник один — хозяин мира с вводом этого устройства.
     sim::CommandQueue<player::PlayerCommand> commands_;
+    /// Действия из экранов (player/screen_action.h): экран кладёт их
+    /// сюда в кадре, такт ставит в очередь и исполняет.
+    std::vector<player::ScreenAction>        pendingActions_;
+    sim::CommandQueue<player::ScreenAction>  screenActions_;
     /// Участники глазами систем мира (sim/participants.h): чья
     /// сущность и где. Пока — один хозяин мира, `player`; гости
     /// появятся на этапе кооператива, а мир уже живёт вокруг всех из
@@ -693,9 +698,14 @@ struct Engine final : platform::App {
             importFromFolder(p, s);
         };
 
-        ui->onCloseDialogue = [this]() {
-            if (!player) return;
-            npc::endDialogue(registry, (u32)player->entity());
+        // ---- Действия из экранов — командами участника (DECISIONS Р3) ----
+        //
+        // Экран говорит, что сделать: съесть, надеть, сковать, продать,
+        // ответить жителю. Делает такт (simTick) — за того участника, от
+        // чьего имени действие пришло, — а итог уходит в интерфейс этого
+        // участника (UiSystem::showOutcome).
+        ui->onAction = [this](const player::ScreenAction& a) {
+            pendingActions_.push_back(a);
         };
 
         // ---- Изометрический снимок мира ----
@@ -756,188 +766,6 @@ struct Engine final : platform::App {
             audio::engine().setSfxVolume(s.sfxVolume);
 
             s.save(settingsPath);
-        };
-
-        // Что было в ячейке — до того, как предмет потрачен.
-        auto itemIn = [this](u32 slotIndex) -> u16 {
-            auto* inv = player ? player->inventory() : nullptr;
-            return (inv && slotIndex < items::INV_TOTAL_SLOTS)
-                 ? inv->at(slotIndex).itemId : (u16)items::ITEM_NONE;
-        };
-        // Выпитый эликсир забвения говорит, сколько очков вернул:
-        // «использовано» после похода в подземелье — слишком мало.
-        auto sayConsumed = [this](u16 itemId) {
-            if (items::items().get(itemId).forgetsAttributes) {
-                const auto* prog = player ? player->progression() : nullptr;
-                char buf[96];
-                std::snprintf(buf, sizeof(buf), cfg::tr("Forgotten. Points free: %d"),
-                              prog ? prog->availableAttrPoints : 0);
-                ui->notify(buf, ui::theme::NotifyPriority::High);
-                return;
-            }
-            ui->notify(cfg::tr("Consumed"), ui::theme::NotifyPriority::Low);
-        };
-
-        ui->onUseItem = [this, itemIn, sayConsumed](u32 slotIndex) {
-            if (!player) return;
-            const u16 itemId = itemIn(slotIndex);
-            auto res = player->useItem(*world, slotIndex);
-            if (res == items::UseResult::Equipped) {
-                audio::events().uiClick();
-                ui->setStatus(cfg::tr("Equipped"));
-            } else if (res == items::UseResult::Unequipped) {
-                audio::events().uiClick();
-                ui->setStatus(cfg::tr("Taken off"));
-                // Вещь уехала из ячейки — сведения о ней тоже.
-                ui->selectedInvSlot = -1;
-            } else if (res == items::UseResult::NoRoom) {
-                audio::events().uiError();
-                ui->notify(cfg::tr("Inventory full"), ui::theme::NotifyPriority::Normal);
-            } else if (res == items::UseResult::NoEffect) {
-                ui->notify(cfg::tr("No effect"), ui::theme::NotifyPriority::Low);
-            } else if (res == items::UseResult::Consumed) {
-                sayConsumed(itemId);
-            } else if (res == items::UseResult::Broken) {
-                audio::events().uiError();
-                ui->notify(cfg::tr("Broken — repair it first"),
-                           ui::theme::NotifyPriority::Normal);
-            }
-        };
-
-        ui->onEquipHotbar = [this](u32 slotIndex) {
-            if (!player) return;
-            u8 i = (u8)(slotIndex - items::INV_HOTBAR_OFFSET);
-            player->setActiveHotbar(i);
-            audio::events().uiClick();
-        };
-
-        // Пояс прямо в игре, без инвентаря: что делает касание
-        // ячейки, решает Player::tapHotbar; здесь только звук и слово.
-        ui->onHotbarTap = [this, itemIn, sayConsumed](u32 i) {
-            if (!player || !world) return;
-            const u16 itemId = itemIn(items::INV_HOTBAR_OFFSET + i);
-            const auto res = player->tapHotbar(*world, (u8)i);
-            if (res == items::UseResult::Equipped) {
-                audio::events().uiClick();
-                ui->setStatus(cfg::tr("Equipped"));
-            } else if (res == items::UseResult::Consumed) {
-                sayConsumed(itemId);
-            } else if (res == items::UseResult::NoEffect) {
-                ui->notify(cfg::tr("No effect"), ui::theme::NotifyPriority::Low);
-            } else if (res == items::UseResult::Broken) {
-                audio::events().uiError();
-                ui->notify(cfg::tr("Broken — repair it first"),
-                           ui::theme::NotifyPriority::Normal);
-            } else {
-                audio::events().uiClick();
-            }
-        };
-
-        // Кнопка «в пояс» звала onMoveItem, а его никто не назначал:
-        // std::function пустой, вызова нет, выделение снималось — и
-        // предмет оставался на месте. Единственный коллбэк интерфейса
-        // из двенадцати, оставшийся без обработчика.
-        ui->onMoveItem = [this](u32 slotIndex, i32 dst) {
-            if (!player || dst < 0) return;
-            auto* inv = player->inventory();
-            if (!inv) return;
-            if (slotIndex >= items::INV_TOTAL_SLOTS ||
-                (u32)dst >= items::INV_TOTAL_SLOTS) return;
-            // В ячейку экипировки — только то, что туда надевается.
-            if (inv->swapSlots(slotIndex, (u32)dst)) audio::events().uiClick();
-            else                                     audio::events().uiError();
-        };
-
-        ui->onDropItem = [this](u32 slotIndex) {
-            if (!player) return;
-            player->dropItem(slotIndex);
-            audio::events().dropItem();
-        };
-
-        ui->onCraft = [this](u32 recipeId) {
-            if (!player || !ui) return;
-            auto* inv = player->inventory();
-            auto* tree = player->skillTree();
-            auto* prog = player->progression();
-            if (!inv) return;
-
-            crafting::CraftContext ctx{};
-            ctx.inventory = inv;
-            ctx.skillTree = tree;
-            ctx.playerLevel = prog ? prog->level : 1;
-            ctx.nearbyStation = ui->nearbyStation;
-            ctx.craftTierBonus = player->derived().craftTierBonus;
-            ctx.hand = registry.get<combat::EquippedWeapon>(player->entity());
-
-            const auto& r = crafting::recipes().get((u16)recipeId);
-            auto st = crafting::craft(ctx, r);
-            if (ctx.hand) player->equipped = *ctx.hand;
-            if (st == crafting::CraftStatus::Ok) {
-                audio::events().craft();
-                ui->notify(cfg::T(cfg::StrKey::Notif_Crafted),
-                               ui::theme::NotifyPriority::High);
-            } else {
-                audio::events().uiError();
-                ui->setStatus(crafting::statusString(st));
-            }
-        };
-
-        // Починка — из того же экрана ремесла и по тем же правилам:
-        // станок рядом, материал в сумке.
-        ui->onRepair = [this](i32 slot) {
-            if (!player || !ui) return;
-            auto* inv = player->inventory();
-            if (!inv) return;
-            crafting::CraftContext ctx{};
-            ctx.inventory = inv;
-            ctx.nearbyStation = ui->nearbyStation;
-            ctx.hand = registry.get<combat::EquippedWeapon>(player->entity());
-            const auto st = crafting::repair(ctx, slot);
-            if (ctx.hand) player->equipped = *ctx.hand;
-            if (st == crafting::CraftStatus::Ok) {
-                audio::events().craft();
-                ui->notify(cfg::tr("Repaired"), ui::theme::NotifyPriority::Normal);
-            } else {
-                audio::events().uiError();
-                ui->setStatus(crafting::statusString(st));
-            }
-        };
-
-        ui->onEnchant = [this](u32 recipeId) {
-            if (!player || !ui) return;
-            auto st = world::applyEnchantment(registry,
-                                              player->entity(),
-                                              (u16)recipeId);
-            if (st == world::EnchantResult::Ok) {
-                audio::events().enchant();
-            }
-            ui->setStatus(world::enchantResultString(st));
-        };
-
-        ui->onTradeBuy = [this](u16 itemId, u16 count) {
-            if (!player || !ui) return;
-            auto st = trade::buy(registry, player->entity(),
-                                 (ecs::Entity)ui->tradeCtx.traderEntity,
-                                 itemId, count);
-            if (st == trade::TradeResult::Ok) {
-                audio::events().pickupCoin();
-            } else {
-                audio::events().uiError();
-            }
-            ui->setStatus(trade::statusString(st));
-        };
-
-        ui->onTradeSell = [this](u16 itemId, u16 count) {
-            if (!player || !ui) return;
-            auto st = trade::sell(registry, player->entity(),
-                                  (ecs::Entity)ui->tradeCtx.traderEntity,
-                                  itemId, count);
-            if (st == trade::TradeResult::Ok) {
-                audio::events().pickupCoin();
-            } else {
-                audio::events().uiError();
-            }
-            ui->setStatus(trade::statusString(st));
         };
 
         // Интерфейс — поверх кадра движка, последним.
@@ -2375,6 +2203,8 @@ struct Engine final : platform::App {
             simSettled_ = true;
             simClock_.reset();
             commands_.clear();
+            screenActions_.clear();
+            pendingActions_.clear();
             ecs::rememberPositions(registry);
             prevPlayerPos_ = player->controller.state().position;
         }
@@ -2516,6 +2346,18 @@ struct Engine final : platform::App {
             commands_.push(tick, sim::HOST_PARTICIPANT, sampleLocalCommand());
         commands_.drain(tick, [&](sim::ParticipantId who, const player::PlayerCommand& c) {
             if (who == sim::HOST_PARTICIPANT) act(c, dt);
+        });
+
+        // Действия из экранов — той же очередью команд, в том числе
+        // пока экран открыт: он для того и открыт.
+        for (const player::ScreenAction& a : pendingActions_)
+            screenActions_.push(tick, sim::HOST_PARTICIPANT, a);
+        pendingActions_.clear();
+        screenActions_.drain(tick, [&](sim::ParticipantId who, const player::ScreenAction& a) {
+            if (who != sim::HOST_PARTICIPANT || !player) return;
+            const player::ScreenOutcome o =
+                player::perform({ registry, *world }, *player, a);
+            if (ui) ui->showOutcome(*player, o);
         });
 
         // ---- Мир вокруг участников (DECISIONS Р3) ----

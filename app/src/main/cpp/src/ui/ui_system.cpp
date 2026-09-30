@@ -249,11 +249,134 @@ void UiSystem::render(vk::Context& ctx,
     renderer_.flush(ctx);
 }
 
+// ============================================================
+// Действия игрока из экранов (player/screen_action.h)
+// ============================================================
+void UiSystem::act(const player::ScreenAction& a) {
+    if (onAction) { onAction(a); return; }
+    // Игры нет — проверки и снимки интерфейса: исполнить сразу тем же
+    // кодом, каким исполняет такт.
+    if (!actor_ || !world_ || !actor_->registryHandle()) return;
+    const player::ScreenOutcome o =
+        player::perform({ *actor_->registryHandle(), *world_ }, *actor_, a);
+    showOutcome(*actor_, o);
+}
+
+void UiSystem::closeDialogue() {
+    player::ScreenAction a;
+    a.kind = player::ScreenActionKind::CloseDialogue;
+    act(a);
+}
+
+player::ScreenAction UiSystem::tradeAction(player::ScreenActionKind kind,
+                                           u16 itemId, u16 count) const {
+    player::ScreenAction a;
+    a.kind = kind;
+    a.item = itemId;
+    a.count = count;
+    const ecs::Registry* reg = actor_ ? actor_->registryHandle() : nullptr;
+    if (reg) a.target = reg->stableId((ecs::Entity)tradeCtx.traderEntity);
+    return a;
+}
+
+void UiSystem::showOutcome(player::Player& actor, const player::ScreenOutcome& o) {
+    using K = player::ScreenActionKind;
+    // Выпитый эликсир забвения говорит, сколько очков вернул:
+    // «использовано» после похода в подземелье — слишком мало.
+    auto sayConsumed = [&](u16 itemId) {
+        if (items::items().get(itemId).forgetsAttributes) {
+            const auto* prog = actor.progression();
+            char buf[96];
+            std::snprintf(buf, sizeof(buf), cfg::tr("Forgotten. Points free: %d"),
+                          prog ? prog->availableAttrPoints : 0);
+            notify(buf, theme::NotifyPriority::High);
+            return;
+        }
+        notify(cfg::tr("Consumed"), theme::NotifyPriority::Low);
+    };
+    switch (o.kind) {
+    case K::UseItem:
+    case K::TapHotbar: {
+        const auto r = (items::UseResult)o.result;
+        if (r == items::UseResult::Equipped) {
+            audio::events().uiClick();
+            setStatus(cfg::tr("Equipped"));
+        } else if (r == items::UseResult::Unequipped) {
+            audio::events().uiClick();
+            setStatus(cfg::tr("Taken off"));
+            // Вещь уехала из ячейки — сведения о ней тоже.
+            selectedInvSlot = -1;
+        } else if (r == items::UseResult::NoRoom) {
+            audio::events().uiError();
+            notify(cfg::tr("Inventory full"), theme::NotifyPriority::Normal);
+        } else if (r == items::UseResult::NoEffect) {
+            notify(cfg::tr("No effect"), theme::NotifyPriority::Low);
+        } else if (r == items::UseResult::Consumed) {
+            sayConsumed(o.itemId);
+        } else if (r == items::UseResult::Broken) {
+            audio::events().uiError();
+            notify(cfg::tr("Broken — repair it first"), theme::NotifyPriority::Normal);
+        } else if (o.kind == K::TapHotbar) {
+            audio::events().uiClick();
+        }
+        break;
+    }
+    case K::EquipHotbar:
+    case K::SortBag:
+        audio::events().uiClick();
+        break;
+    case K::MoveItem:
+        if (o.result) audio::events().uiClick();
+        else          audio::events().uiError();
+        break;
+    case K::DropItem:
+        audio::events().dropItem();
+        break;
+    case K::Craft:
+    case K::Repair:
+        if ((crafting::CraftStatus)o.result == crafting::CraftStatus::Ok) {
+            audio::events().craft();
+            if (o.kind == K::Craft)
+                notify(T(StrKey::Notif_Crafted), theme::NotifyPriority::High);
+            else
+                notify(cfg::tr("Repaired"), theme::NotifyPriority::Normal);
+        } else {
+            audio::events().uiError();
+            setStatus(crafting::statusString((crafting::CraftStatus)o.result));
+        }
+        break;
+    case K::Enchant:
+        if ((world::EnchantResult)o.result == world::EnchantResult::Ok)
+            audio::events().enchant();
+        setStatus(world::enchantResultString((world::EnchantResult)o.result));
+        break;
+    case K::TradeBuy:
+    case K::TradeSell:
+        if ((trade::TradeResult)o.result == trade::TradeResult::Ok) audio::events().pickupCoin();
+        else                                                         audio::events().uiError();
+        setStatus(trade::statusString((trade::TradeResult)o.result));
+        break;
+    case K::DialogueChoice:
+        // Разговор кончился — экран разговора тоже.
+        if (!o.dialogueGoesOn && screen == Screen::Dialogue) resetTo(Screen::Hud);
+        break;
+    case K::SpendAttributes:
+        if (o.spent > 0) notify(T(StrKey::Menu_Attributes), theme::NotifyPriority::Low);
+        break;
+    case K::DragItem:
+    case K::CloseDialogue:
+    case K::UnlockSkill:
+        break;
+    }
+}
+
 void UiSystem::buildFrame(player::Player& player,
                           world::ChunkManager& world,
                           f32 fps)
 {
     ui_.beginFrame();
+    actor_ = &player;
+    world_ = &world;
 
     // Обновляем кэш ресурсов
     {
@@ -1151,7 +1274,8 @@ void UiSystem::drawHotbar(player::Player& player) {
             const f32 g = layout_.hotbarGap();
             const Rect hit{ r.x - g * 0.5f, r.y - g, r.w + g, r.h + g };
             const int idx = ui_.pushInteractiveRect(hit, [this, i]() {
-                if (onHotbarTap) onHotbarTap(i);
+                player::ScreenAction a; a.kind = player::ScreenActionKind::TapHotbar; a.slot = i;
+                act(a);
             });
             pressed = ui_.isInteractivePressed(idx);
         }
@@ -1521,12 +1645,12 @@ void UiSystem::drawInventory(player::Player& player) {
     // было нечем. Пояс и экипировку не трогает: их раскладывает сам
     // игрок.
     const Rect sort = inventorySortButton();
-    const auto drawSort = [this, inv](const Rect& r) {
-        const int idx = ui_.pushInteractiveRect(r, [this, inv]() {
+    const auto drawSort = [this](const Rect& r) {
+        const int idx = ui_.pushInteractiveRect(r, [this]() {
             drag.clear();
             selectedInvSlot = -1;
-            inv->sortMain();
-            audio::events().uiClick();
+            player::ScreenAction a; a.kind = player::ScreenActionKind::SortBag;
+            act(a);
         });
         const bool pressed = ui_.isInteractivePressed(idx);
         ui_.rect(r.x, r.y, r.w, r.h, pressed ? theme::Accent : theme::PanelRaised);
@@ -1783,39 +1907,10 @@ void UiSystem::drawSlotGrid(player::Player& player,
 // не поднимался ни разу за всю жизнь программы. Вместе с ним без
 // применения стояла половина API инвентаря.
 //
-// Перекладка делается одним движением здесь, при отпускании. Пока
-// палец в пути, в drag лежит только «что несём и откуда»: предмет
-// остаётся в сумке, и выход из экрана посреди переноса ничего не
-// теряет.
-namespace {
-
-/// Переложить count штук из src в dst.
-///
-/// Обычный случай — уместить в цель, сколько влезет, и ровно столько
-/// снять с источника. Если не влезло ничего, а несут стек ЦЕЛИКОМ и
-/// цель занята несовместимым — меняем ячейки местами: это то, чего
-/// игрок и ждёт, перетаскивая предмет на занятое место.
-void moveBetweenSlots(items::Inventory& inv, u32 src, u32 dst, u16 count) {
-    if (src == dst || count == 0) return;
-    if (src >= items::INV_TOTAL_SLOTS || dst >= items::INV_TOTAL_SLOTS) return;
-
-    items::ItemStack from = inv.at(src);
-    if (from.empty()) return;
-    if (count > from.count) count = from.count;
-
-    items::ItemStack moving = from;
-    moving.count = count;
-
-    const items::AddResult res = inv.putStack(dst, moving);
-    if (res.added > 0) {
-        inv.removeFromSlot(src, res.added);
-        return;
-    }
-    if (count == from.count && !inv.at(dst).canStackWith(moving))
-        inv.swapSlots(src, dst);
-}
-
-} // namespace
+// Перекладка — одним действием при отпускании (player::ScreenAction,
+// DragItem): исполняет её такт. Пока палец в пути, в drag лежит только
+// «что несём и откуда»: предмет остаётся в сумке, и выход из экрана
+// посреди переноса ничего не теряет.
 
 // ============================================================
 // Прокрутка пальцем
@@ -1854,9 +1949,11 @@ void UiSystem::updateSlotDrag(items::Inventory& inv) {
     // ---- Отпускание ----
     if (dragPointerWas_ && !ptr) {
         if (drag.active) {
-            if (dragDropSlot_ >= 0)
-                moveBetweenSlots(inv, drag.fromSlot, (u32)dragDropSlot_,
-                                 drag.stack.count);
+            if (dragDropSlot_ >= 0) {
+                player::ScreenAction a; a.kind = player::ScreenActionKind::DragItem;
+                a.slot = drag.fromSlot; a.dst = dragDropSlot_; a.count = drag.stack.count;
+                act(a);
+            }
             // Мимо ячеек — предмет просто остаётся на месте: он из
             // сумки и не уходил.
             drag.end();
@@ -2030,12 +2127,14 @@ void UiSystem::drawItemDetails(player::Player& player) {
                         : items::isEquipSlot(slot) ? StrKey::Inv_TakeOff
                         : StrKey::Inv_Wear;
     acts.push_back({ T(useKey), false, [this, slot]() {
-        if (onUseItem) onUseItem(slot);
+        player::ScreenAction a; a.kind = player::ScreenActionKind::UseItem; a.slot = slot;
+        act(a);
     }});
 
     if (inHotbar) {
         acts.push_back({ T(StrKey::Inv_Equipped), false, [this, slot]() {
-            if (onEquipHotbar) onEquipHotbar(slot);
+            player::ScreenAction a; a.kind = player::ScreenActionKind::EquipHotbar; a.slot = slot;
+            act(a);
         }});
     } else {
         acts.push_back({ T(StrKey::Inv_Hotbar), false, [this, inv, slot]() {
@@ -2046,7 +2145,9 @@ void UiSystem::drawItemDetails(player::Player& player) {
                 dst = items::INV_HOTBAR_OFFSET + i;
                 break;
             }
-            if (onMoveItem) onMoveItem(slot, (i32)dst);
+            player::ScreenAction a; a.kind = player::ScreenActionKind::MoveItem;
+            a.slot = slot; a.dst = (i32)dst;
+            act(a);
             selectedInvSlot = -1;
         }});
     }
@@ -2054,7 +2155,8 @@ void UiSystem::drawItemDetails(player::Player& player) {
     // Выбросить необратимо — поэтому с вопросом и в опасном виде.
     acts.push_back({ T(StrKey::Inv_Drop), true, [this, slot]() {
         askConfirm(T(StrKey::Inv_Drop), T(StrKey::Inv_Drop), [this, slot]() {
-            if (onDropItem) onDropItem(slot);
+            player::ScreenAction a; a.kind = player::ScreenActionKind::DropItem; a.slot = slot;
+            act(a);
             selectedInvSlot = -1;
         });
     }});
@@ -2844,8 +2946,9 @@ void UiSystem::drawSkillTreeScreen(player::Player& player) {
             bool canOpen = tree->canUnlock(def.id);
             u8   rank    = tree->rank(def.id);
 
-            int ni = ui_.pushInteractiveRect(nr, [tree, id = def.id]() {
-                tree->unlock(id);
+            int ni = ui_.pushInteractiveRect(nr, [this, id = def.id]() {
+                player::ScreenAction a; a.kind = player::ScreenActionKind::UnlockSkill; a.recipe = (u32)id;
+                act(a);
             });
             const bool pressed = ui_.isInteractivePressed(ni);
 
@@ -2879,27 +2982,15 @@ void UiSystem::drawSkillTreeScreen(player::Player& player) {
 // ============================================================
 // Attributes
 // ============================================================
-i32 UiSystem::commitAttrDraft(player::Player& player) {
-    auto* prog = player.progression();
-    auto* attr = player.attributes();
-    if (!prog || !attr) { attrDraft = {}; return 0; }
-    i32* rows[4] = { &attr->strength, &attr->agility,
-                     &attr->intelligence, &attr->endurance };
-    i32 spent = 0;
-    for (u32 i = 0; i < 4; ++i) {
-        // Черновик не верится на слово: очков могло стать меньше, пока
-        // экран был открыт, а строка — упереться в потолок.
-        i32 add = std::max(0, attrDraft[i]);
-        add = std::min(add, prog->availableAttrPoints - spent);
-        add = std::min(add, progression::ATTR_MAX - *rows[i]);
-        if (add <= 0) continue;
-        *rows[i] += add;
-        spent += add;
-    }
-    prog->availableAttrPoints -= spent;
-    if (spent > 0) prog->derivedDirty = true;
+void UiSystem::commitAttrDraft() {
+    // Вкладывает такт: черновик уходит действием, а здесь забывается.
+    // Проверяет его исполнение — очков могло стать меньше, пока экран
+    // был открыт (player::perform).
+    player::ScreenAction a;
+    a.kind = player::ScreenActionKind::SpendAttributes;
+    for (u32 i = 0; i < 4; ++i) a.attrs[i] = (i8)std::clamp(attrDraft[i], 0, 127);
     attrDraft = {};
-    return spent;
+    act(a);
 }
 
 void UiSystem::drawAttributesScreen(player::Player& player) {
@@ -2924,10 +3015,7 @@ void UiSystem::drawAttributesScreen(player::Player& player) {
     // ---- Применить ----
     const Rect apply = attrApplyButton();
     drawButton(apply, T(StrKey::Apply), ButtonTone::Primary, drafted > 0,
-               [this, &player]() {
-                   if (commitAttrDraft(player) > 0)
-                       notify(T(StrKey::Menu_Attributes), theme::NotifyPriority::Low);
-               });
+               [this]() { commitAttrDraft(); });
 
     // Свободные очки — то, ради чего сюда заходят. Подпись — «очки»:
     // здесь стояло «УР», и свободное очко, возвращённое кнопкой «−»,
@@ -3196,21 +3284,19 @@ void UiSystem::drawDialogueScreen(player::Player& player,
 
         // Игрока берём указателем, а не ссылкой на ссылку: обработчик
         // переживает кадр, а ссылочная переменная — нет.
-        const int idx = ui_.pushInteractiveRect(cr,
-            [this, pl = &player, wd = &world, i]() {
+        // Выбор — действием: ответ исполняет такт. С ним уходят
+        // собеседник (устойчивым номером) и узел, на который отвечали:
+        // пришедший позже выбор к другой реплике не применится.
+        const int idx = ui_.pushInteractiveRect(cr, [this, pl = &player, i]() {
             auto* d = pl->activeDialogue();
             auto* reg = pl->registryHandle();
             if (!d || !d->active || !reg) return;
-            npc::DialogueNode* n = d->findNode(d->currentNodeId);
-            if (!n || i >= n->choices.size()) return;
-
-            // Копия: applyChoice может сменить узел, а ссылка на
-            // выбор живёт внутри прежнего.
-            const npc::DialogueChoice chosen = n->choices[i];
-            if (!npc::applyChoice(*reg, *wd, *d, chosen)) {
-                if (onCloseDialogue) onCloseDialogue();
-                resetTo(Screen::Hud);
-            }
+            player::ScreenAction a;
+            a.kind = player::ScreenActionKind::DialogueChoice;
+            a.slot = (u32)i;
+            a.dst = (i32)d->currentNodeId;
+            a.target = reg->stableId((ecs::Entity)d->npcEntity);
+            act(a);
         });
         const bool pressed = ui_.isInteractivePressed(idx);
 
@@ -5293,7 +5379,10 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
             if (o.status == crafting::CraftStatus::Ok) {
                 drawButton(act, cfg::tr("Repair"), ButtonTone::Primary, true,
                            [this, slot]() {
-                               if (onRepair) onRepair(slot);
+                               player::ScreenAction a;
+                               a.kind = player::ScreenActionKind::Repair;
+                               a.dst = slot; a.item = (u16)nearbyStation;
+                               this->act(a);
                                selectedRecipeIdx = -1;
                            });
             } else {
@@ -5352,7 +5441,12 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
             // выключенной, с причиной вместо подписи.
             if (ar.status == crafting::CraftStatus::Ok) {
                 drawButton(act, T(StrKey::Craft_Button), ButtonTone::Primary, true,
-                           [this, r]() { if (onCraft) onCraft(r.id); });
+                           [this, r]() {
+                               player::ScreenAction a;
+                               a.kind = player::ScreenActionKind::Craft;
+                               a.recipe = r.id; a.item = (u16)nearbyStation;
+                               this->act(a);
+                           });
             } else {
                 drawButton(act, crafting::statusString(ar.status),
                            ButtonTone::Primary, false, nullptr);
@@ -5519,7 +5613,7 @@ void UiSystem::drawTradeScreen(player::Player& player) {
             const int ri = ui_.pushInteractiveRect(rr, [this, itemId, ok]() {
                 tradeCtx.selectedIdx = (i32)itemId;
                 tradeCtx.selCount = 1;
-                if (ok && onTradeBuy) onTradeBuy(itemId, 1);
+                if (ok) act(tradeAction(player::ScreenActionKind::TradeBuy, itemId, 1));
             });
             drawCard(rr, itemId, stock, q, ui_.isInteractivePressed(ri));
         }
@@ -5560,7 +5654,7 @@ void UiSystem::drawTradeScreen(player::Player& player) {
             const int ri = ui_.pushInteractiveRect(rr, [this, itemId, ok]() {
                 tradeCtx.selectedIdx = (i32)itemId;
                 tradeCtx.selCount = 1;
-                if (ok && onTradeSell) onTradeSell(itemId, 1);
+                if (ok) act(tradeAction(player::ScreenActionKind::TradeSell, itemId, 1));
             });
             drawCard(rr, itemId, have, q, ui_.isInteractivePressed(ri));
         }
@@ -5707,7 +5801,9 @@ void UiSystem::drawEnchantScreen(player::Player& player) {
             drawButton(cr, cfg::tr("ENCHANT"), ButtonTone::Primary, true,
                        [this, i = enchantCtx.selectedIdx, label]() {
                            askConfirm(label, label, [this, i]() {
-                               if (onEnchant) onEnchant((u32)i);
+                               player::ScreenAction a;
+                               a.kind = player::ScreenActionKind::Enchant; a.recipe = (u32)i;
+                               act(a);
                            });
                        });
         } else {

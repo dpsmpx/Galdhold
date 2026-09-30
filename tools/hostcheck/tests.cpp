@@ -103,6 +103,7 @@
 #include "data/toml.h"
 #include "platform/dir_assets.h"
 #include "player/player_command.h"
+#include "player/screen_action.h"
 #include "content/stable_kinds.h"
 #include "config/settings.h"
 #include "render/camera.h"
@@ -9129,8 +9130,12 @@ void testDialogueChoiceReachesTheGame() {
     const usize end = src.find("\n}\n", dlg);
     const std::string body = src.substr(dlg, end - dlg);
 
-    check(body.find("applyChoice(") != NONE,
-          "нажатие на вариант применяет выбор");
+    // Выбор уходит действием участника: применяет его такт
+    // (player::perform), а экран только называет вариант.
+    check(body.find("ScreenActionKind::DialogueChoice") != NONE,
+          "нажатие на вариант отдаёт выбор игре");
+    const std::string act = readSource("app/src/main/cpp/src/player/screen_action.cpp");
+    check(act.find("npc::applyChoice(") != NONE, "и игра его применяет");
 
     // Пустая лямбда — ровно то, чем это было. Её возвращение должно
     // ронять проверку, как бы ни выглядел остальной код.
@@ -9139,14 +9144,18 @@ void testDialogueChoiceReachesTheGame() {
           "обработчик варианта не пустой");
 
     // Разговор должен и заканчиваться: applyChoice возвращает false,
-    // когда диалог закрылся сам, и NPC надо вывести из состояния Talk.
-    check(body.find("onCloseDialogue") != NONE,
+    // когда диалог закрылся сам, и NPC надо вывести из состояния Talk,
+    // а экран разговора — закрыть.
+    check(act.find("if (!o.dialogueGoesOn) npc::endDialogue(") != NONE,
           "закончившийся разговор закрывается как положено");
+    check(src.find("if (!o.dialogueGoesOn && screen == Screen::Dialogue) resetTo(Screen::Hud);")
+              != NONE, "и экран разговора уходит вместе с ним");
 
-    // Выбор берётся заново по текущему узлу: applyChoice меняет узел,
-    // и ссылка на прежний список вариантов после этого не годится.
-    check(body.find("findNode(") != NONE,
-          "вариант ищется по текущему узлу в момент нажатия");
+    // Выбор относится к той реплике, что была на экране: с ним уходят
+    // собеседник и узел, и выбор к сменившемуся узлу не применяется.
+    check(body.find("a.dst = (i32)d->currentNodeId;") != NONE &&
+          act.find("(i32)d->currentNodeId != a.dst") != NONE,
+          "вариант относится к узлу, на который отвечали");
 }
 
 // ------------------------------------------------------------
@@ -9815,7 +9824,7 @@ void testInventoryTapDoesOneThing() {
 
     check(body.find("selectedInvSlot") != NONE,
           "тап по ячейке выбирает её");
-    check(body.find("onUseItem") == NONE,
+    check(body.find("ScreenActionKind::UseItem") == NONE,
           "и НЕ использует предмет заодно");
     check(body.find("drag.begin(") == NONE,
           "и не начинает перенос заодно");
@@ -9827,8 +9836,8 @@ void testInventoryTapDoesOneThing() {
     const usize dend = src.find("\n}\n", dt);
     const std::string dbody = src.substr(dt, dend - dt);
 
-    check(dbody.find("onUseItem") != NONE, "использовать — отдельной кнопкой");
-    check(dbody.find("onDropItem") != NONE, "выбросить — отдельной кнопкой");
+    check(dbody.find("ScreenActionKind::UseItem") != NONE, "использовать — отдельной кнопкой");
+    check(dbody.find("ScreenActionKind::DropItem") != NONE, "выбросить — отдельной кнопкой");
     // Выброс необратим.
     check(dbody.find("askConfirm(") != NONE,
           "выброс предмета требует подтверждения");
@@ -10542,12 +10551,22 @@ void testAttributeSteppersArePressable() {
     }
 
     // ---- После изменения есть обратная связь ----
+    //
+    // Вложение очков — действие участника (player::ScreenAction), и
+    // итог его экран узнаёт в showOutcome: там и уведомление.
+    const usize out = src.find("void UiSystem::showOutcome(");
+    if (out != NONE) {
+        const usize end = src.find("\n}\n", out);
+        const std::string body = src.substr(out, end - out);
+        const usize spend = body.find("case K::SpendAttributes:");
+        check(spend != NONE &&
+              body.find("notify(", spend) < body.find("break;", spend),
+              "изменение характеристики подтверждается уведомлением");
+    }
     const usize at = src.find("void UiSystem::drawAttributesScreen(");
     if (at != NONE) {
         const usize end = src.find("\n}\n", at);
         const std::string body = src.substr(at, end - at);
-        check(body.find("notify(") != NONE,
-              "изменение характеристики подтверждается уведомлением");
         check(body.find("layout_.attrButton(") != NONE,
               "геометрия кнопок берётся из раскладки");
     }
@@ -10594,7 +10613,7 @@ void testCraftTradeEnchantShareOneLook() {
               "зачарование требует подтверждения: оно тратит предмет и меняет оружие");
         // И не выполняется помимо вопроса.
         const usize ask = body.find("askConfirm(");
-        const usize act = body.find("onEnchant(");
+        const usize act = body.find("ScreenActionKind::Enchant");
         check(ask != NONE && act != NONE && ask < act,
               "вопрос задаётся раньше действия");
         check(body.find("layout_.primaryAction") != NONE,
@@ -12985,7 +13004,9 @@ void testHotbarInGame() {
     sys.setScreenSize(W, H);
     sys.screen = ui::Screen::Hud;
     std::vector<u32> taps;
-    sys.onHotbarTap = [&](u32 i) { taps.push_back(i); };
+    sys.onAction = [&](const player::ScreenAction& a) {
+        if (a.kind == player::ScreenActionKind::TapHotbar) taps.push_back(a.slot);
+    };
     sys.tickUi(1.f / 60.f);
     sys.buildFrame(pl, wd, 60.f);
 
@@ -14776,8 +14797,10 @@ void testEveryUiCallbackIsWired() {
         p = semi + 1;
     }
 
-    check(names.size() >= 10, "коллбэки в заголовке найдены");
-    if (names.size() < 10) std::printf("       найдено %zu\n", names.size());
+    // Действия игрока — одним коллбэком onAction (player/screen_action.h),
+    // остальное — сохранения, миры, настройки.
+    check(names.size() >= 8, "коллбэки в заголовке найдены");
+    if (names.size() < 8) std::printf("       найдено %zu\n", names.size());
 
     usize unwired = 0;
     std::string firstBad;
@@ -30278,9 +30301,10 @@ void testTradeRefusalIsVisibleAndDead() {
     // Обработчик сделки подключён, как в игре: если бы карточка его
     // позвала, продажа бы случилась.
     int sellCalls = 0;
-    sys.onTradeSell = [&](u16 itemId, u16 count) {
+    sys.onAction = [&](const player::ScreenAction& a) {
+        if (a.kind != player::ScreenActionKind::TradeSell) return;
         ++sellCalls;
-        trade::sell(reg, pl.entity(), trader, itemId, count);
+        trade::sell(reg, pl.entity(), trader, a.item, a.count);
     };
 
     const ui::Rect body = sys.layout().menuBelowTabs();
@@ -33506,6 +33530,96 @@ void testCommands() {
 }
 
 // ============================================================
+// Действия из экранов — командами участника (DECISIONS Р3)
+// ============================================================
+//
+// Экран только называет действие; исполняет его такт за участника,
+// и исполнение не верит экрану на слово: цель — по устойчивому номеру,
+// очки — сколько есть, ответ — к той реплике, что была на экране.
+void testScreenActionsAreCommands() {
+    group("действия экранов: командой на такт, с проверкой на месте");
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+    world::ChunkManager wd(0xAC7100ull, 1);
+    const player::ActionScene scene{ reg, wd };
+    auto* inv = pl.inventory();
+    check(inv != nullptr, "сумка есть");
+    if (!inv) return;
+    inv->clearAll();
+
+    // ---- Съесть ----
+    inv->at(items::INV_MAIN_OFFSET) = items::ItemStack{ items::ITEM_BREAD, 2, {} };
+    if (auto* h = reg.get<ecs::Health>(pl.entity())) h->current = h->max * 0.5f;
+    player::ScreenAction use;
+    use.kind = player::ScreenActionKind::UseItem;
+    use.slot = items::INV_MAIN_OFFSET;
+    const player::ScreenOutcome eat = player::perform(scene, pl, use);
+    check(eat.itemId == items::ITEM_BREAD &&
+          (items::UseResult)eat.result == items::UseResult::Consumed &&
+          inv->at(items::INV_MAIN_OFFSET).count == 1,
+          "хлеб съеден: итог называет, что было в ячейке");
+
+    // ---- Торговец по устойчивому номеру ----
+    player::ScreenAction buy;
+    buy.kind = player::ScreenActionKind::TradeBuy;
+    buy.item = items::ITEM_BREAD;
+    buy.count = 1;
+    buy.target = ecs::keyedStableId(content::STABLE_NPC, 777);
+    check((trade::TradeResult)player::perform(scene, pl, buy).result ==
+              trade::TradeResult::NotAllowed,
+          "торговец ушёл из памяти — сделки нет, а не сделка с кем попало");
+
+    // ---- Очки характеристик — сколько есть ----
+    if (auto* prog = pl.progression()) {
+        prog->availableAttrPoints = 2;
+        player::ScreenAction spend;
+        spend.kind = player::ScreenActionKind::SpendAttributes;
+        spend.attrs = { 3, 3, 0, 0 };
+        const player::ScreenOutcome o = player::perform(scene, pl, spend);
+        check(o.spent == 2 && prog->availableAttrPoints == 0,
+              "черновик больше свободных очков — вложено сколько было");
+    }
+
+    // ---- Ответ без разговора — ничего ----
+    player::ScreenAction answer;
+    answer.kind = player::ScreenActionKind::DialogueChoice;
+    answer.slot = 0;
+    answer.dst = 5;
+    const player::ScreenOutcome none = player::perform(scene, pl, answer);
+    check(none.result == 0 && !none.dialogueGoesOn,
+          "ответ, пришедший после конца разговора, не делает ничего");
+
+    // ---- Перенос пальцем ----
+    inv->clearAll();
+    inv->at(0) = items::ItemStack{ items::ITEM_STONE, 10, {} };
+    player::ScreenAction drag;
+    drag.kind = player::ScreenActionKind::DragItem;
+    drag.slot = 0; drag.dst = 3; drag.count = 4;
+    player::perform(scene, pl, drag);
+    check(inv->at(0).count == 6 && inv->at(3).count == 4,
+          "перенос пальцем — действием: четыре камня переехали");
+
+    // ---- Игра гонит их через такт ----
+    const std::string m = readSource("app/src/main/cpp/src/main.cpp");
+    const std::string u = readSource("app/src/main/cpp/src/ui/ui_system.cpp");
+    check(m.find("ui->onAction = [this](const player::ScreenAction& a) {") != std::string::npos &&
+          m.find("pendingActions_.push_back(a);") != std::string::npos,
+          "экран кладёт действие в очередь, а не исполняет");
+    const usize tick = m.find("void simTick(");
+    const usize drain = m.find("screenActions_.drain(tick,");
+    check(tick != std::string::npos && drain != std::string::npos && drain > tick &&
+          m.find("player::perform({ registry, *world }, *player, a)", drain) != std::string::npos,
+          "такт исполняет очередь действий за участника");
+    // Интерфейс сам мира не меняет: ни сортировки, ни переноса, ни
+    // ответа жителю мимо действия.
+    check(u.find("inv->sortMain()") == std::string::npos &&
+          u.find("npc::applyChoice(") == std::string::npos &&
+          u.find("tree->unlock(") == std::string::npos,
+          "экраны не меняют мир в обход действий");
+}
+
+// ============================================================
 // Мир вокруг всех участников (DECISIONS Р3)
 // ============================================================
 void testParticipants() {
@@ -33906,6 +34020,7 @@ int main() {
     testTickAndFrameInGame();
     testStableIds();
     testCommands();
+    testScreenActionsAreCommands();
     testParticipants();
     testContentFiles();
     testPresentationScript();

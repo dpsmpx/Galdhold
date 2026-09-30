@@ -216,6 +216,7 @@ add_library(native-lib SHARED
     # Игрок
     src/player/player.cpp
     src/player/player_rig.cpp
+    src/player/screen_action.cpp
 
     # Интерфейс
     src/ui/control_icons.cpp
