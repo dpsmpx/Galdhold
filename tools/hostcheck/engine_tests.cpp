@@ -2525,6 +2525,51 @@ void testTomlData() {
         check(err.count() == 1, "не цвет — ошибка");
     }
 
+    // ---- Массивы: списки записей и строк ----
+    {
+        data::Errors err;
+        data::Document doc;
+        const char* text =
+            "[[recipe]]\n"
+            "name = \"Sticks\"\n"
+            "inputs = { wood = 1, leaves = 2, flint = 3 }\n"
+            "[[recipe]]\n"
+            "name = \"Planks\"\n"
+            "tags = [\"axe\", \"wood\"]\n"
+            "[wolf]\n"
+            "drops = [ { item = \"bone\" }, { item = \"hide\" } ]\n"
+            "bad = [ 1, { item = \"x\" } ]\n"
+            "words = [ \"a\", 2 ]\n";
+        check(doc.parse(text, "a.toml", err), "файл со списками разобран");
+        data::Table root = doc.root();
+        std::vector<data::Table> rs = root.tables("recipe", err);
+        check(rs.size() == 2 && rs[0].string("name", err) == "Sticks" &&
+              rs[1].string("name", err) == "Planks" && err.ok(),
+              "[[recipe]] — записи в порядке файла");
+        data::Table in = rs[0].table("inputs", err);
+        check(in.keys() == std::vector<std::string>({ "wood", "leaves", "flint" }),
+              "строчная таблица — ключи слева направо, а не по алфавиту");
+        check(rs[1].strings("tags", err) == std::vector<std::string>({ "axe", "wood" }) &&
+              rs[0].strings("tags", err).empty() && err.ok(),
+              "массив строк; нет поля — пустой список без ошибки");
+        data::Table wolf = root.table("wolf", err);
+        std::vector<data::Table> drops = wolf.tables("drops", err);
+        check(drops.size() == 2 && drops[1].string("item", err) == "hide" && err.ok(),
+              "массив строчных таблиц");
+        drops[0].number("chance", err);
+        check(err.count() == 1 && err.list()[0].find("[wolf.drops 1] chance") != std::string::npos,
+              "ошибка в элементе называет его номер с единицы");
+        const std::vector<data::Table> bad = wolf.tables("bad", err);
+        check(bad.size() == 1 && err.count() == 2 &&
+              err.list()[1].find("элемент 1") != std::string::npos,
+              "элемент не таблица — ошибка, остальные читаются");
+        wolf.strings("words", err);
+        check(err.count() == 3 && err.list()[2].find("элемент 2") != std::string::npos,
+              "не строка в массиве строк — ошибка");
+        root.tables("wolf", err);
+        check(err.count() == 4, "таблица вместо массива — ошибка");
+    }
+
     // ---- Файл — через платформу ----
     {
         struct Mem : platform::Assets {
