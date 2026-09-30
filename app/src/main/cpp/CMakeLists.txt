@@ -297,7 +297,6 @@ add_library(native-lib SHARED
 
     # Крафт
     src/crafting/crafting.cpp
-    src/crafting/crafting_station.cpp
     src/crafting/recipe.cpp
 
     # Торговля

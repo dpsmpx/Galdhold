@@ -907,6 +907,37 @@ VillagePlan villagePlanFor(VillageStyle st) {
     }
 }
 
+/// Станки деревни — блоками у колодца, как ставит свои игрок: у
+/// блока-станка есть модель (world::collectBlockModels), его находит
+/// тот же поиск станка рядом (crafting::detectNearbyStation), и стоит
+/// он ровно там, где деревня. Прежде станки ставил отдельный спавнер
+/// сущностями без модели — невидимыми, да ещё по своему хэшу места
+/// деревни, разошедшемуся с генератором.
+///
+/// Верстак, наковальня и алхимический стол — по углам площади у
+/// колодца, за его кольцом; в половине деревень — второй верстак. На
+/// воде и у самой воды станок не ставится.
+void stampCraftYard(Chunk& c, const FeatureContext& ctx, i32 cx, i32 cz, u32 seed) {
+    struct Spot { i32 dx, dz; u16 block; };
+    const Spot spots[] = {
+        {  4,  3, WORKBENCH },
+        { -4, -3, ANVIL },
+        {  3, -4, ALCHEMY_TABLE },
+        { -3,  4, WORKBENCH },
+    };
+    const i32 n = ((seed >> 24) & 1u) ? 4 : 3;
+    const i32 bx0 = c.coord.x * CHUNK_SIZE, bz0 = c.coord.z * CHUNK_SIZE;
+    for (i32 i = 0; i < n; ++i) {
+        const i32 wx = cx + spots[i].dx, wz = cz + spots[i].dz;
+        const i32 lx = wx - bx0, lz = wz - bz0;
+        if ((u32)lx >= (u32)CHUNK_SIZE || (u32)lz >= (u32)CHUNK_SIZE) continue;
+        bool wet = false;
+        const i32 top = ctx.groundAt(lx, lz, wx, wz, &wet);
+        if (wet || top < 1 || top >= CHUNK_SIZE_Y) continue;
+        putWorld(c, wx, top, wz, spots[i].block, true);
+    }
+}
+
 void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L) {
     const i32 cx = (L.minBlock.x + L.maxBlock.x) / 2;
     const i32 cz = (L.minBlock.z + L.maxBlock.z) / 2;
@@ -1045,6 +1076,7 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
 
     // ---- Колодец и дома ----
     stampWell(c, cx, cz, wy);
+    stampCraftYard(c, ctx, cx, cz, h);
     for (i32 i = 0; i < plotCount; ++i) {
         if (!dry[i]) continue;
         const Plot& p = plots[i];

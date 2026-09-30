@@ -78,7 +78,7 @@ EnchantResult applyEnchantment(ecs::Registry& reg,
                                ecs::Entity playerEntity,
                                u16 recipeId);
 
-/// Спавнер алтарей в деревнях (аналог crafting_station).
+/// Спавнер алтарей в деревнях.
 class EnchantAltarSpawner {
 public:
     void update(ecs::Registry& reg,

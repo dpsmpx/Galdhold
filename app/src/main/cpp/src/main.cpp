@@ -105,7 +105,6 @@
 #include "items/currency.h"
 
 #include "crafting/crafting.h"
-#include "crafting/crafting_station.h"
 #include "crafting/recipe.h"
 
 #include "trade/trade.h"
@@ -249,7 +248,6 @@ struct Engine final : platform::App {
     /// это то, что в мире УЖЕ случилось.
     hazards::TreasureKeeper                treasures;
     std::unique_ptr<npc::NpcSpawner>       npcSpawner;
-    std::unique_ptr<crafting::StationSpawner>  stationSpawner;
     std::unique_ptr<world::EnchantAltarSpawner> altarSpawner;
 
     save::SaveManager                      saveMgr;
@@ -969,7 +967,6 @@ struct Engine final : platform::App {
         spawner        = std::make_unique<mobs::Spawner>();
         trapSpawner    = std::make_unique<hazards::TrapSpawner>();
         npcSpawner     = std::make_unique<npc::NpcSpawner>();
-        stationSpawner = std::make_unique<crafting::StationSpawner>();
         altarSpawner   = std::make_unique<world::EnchantAltarSpawner>();
 
         // ---- Phase 14: audio init ----
@@ -1199,7 +1196,6 @@ struct Engine final : platform::App {
             render.reset();
         }
         altarSpawner.reset();
-        stationSpawner.reset();
         npcSpawner.reset();
         spawner.reset();
         trapSpawner.reset();
@@ -1266,7 +1262,6 @@ struct Engine final : platform::App {
         spawner        = std::make_unique<mobs::Spawner>();
         trapSpawner    = std::make_unique<hazards::TrapSpawner>();
         npcSpawner     = std::make_unique<npc::NpcSpawner>();
-        stationSpawner = std::make_unique<crafting::StationSpawner>();
         altarSpawner   = std::make_unique<world::EnchantAltarSpawner>();
 
         // Где появиться — не «в точке (4,4)»: там с равным успехом
@@ -2559,8 +2554,6 @@ struct Engine final : platform::App {
                                ui::theme::NotifyPriority::High);
             }
         }
-        if (stationSpawner)
-            stationSpawner->update(registry, *world, participants_, worldSeed, dt);
         if (altarSpawner)
             altarSpawner->update(registry, *world, participants_, worldSeed, dt);
 
@@ -2998,7 +2991,7 @@ struct Engine final : platform::App {
                     ui->target = combat::FocusView{};
 
                 ui->nearbyStation = crafting::detectNearbyStation(
-                    registry, *world, player->controller.state().position, 3.0f);
+                    *world, player->controller.state().position, 3.0f);
 
                 ui->nearbyAltar = 0;
                 {

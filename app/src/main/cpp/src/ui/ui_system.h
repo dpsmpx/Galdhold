@@ -381,6 +381,10 @@ public:
     /// Насколько содержимое инвентаря выше отведённой ему области.
     /// Ноль — помещается целиком.
     f32 inventoryScrollMax() const { return invScroll.maxOffset; }
+    /// Где кнопка «Сортировать» нарисована в последнем кадре сумки —
+    /// в строке заголовка или под поясом (на экране — с учётом
+    /// прокрутки). Нулевая ширина — в этом кадре её не видно.
+    Rect inventorySortTarget() const { return invSortTarget_; }
     f32 inventoryScrollOffset() const { return invScroll.offset; }
     f32 questScrollMax() const { return questScroll.maxOffset; }
     f32 questScrollOffset() const { return questScroll.offset; }
@@ -575,9 +579,10 @@ public:
     }
     /// «Сортировать» — левее ремесла, в той же строке заголовка, и не
     /// на заголовке: ширина — сколько осталось между ними, не больше
-    /// SORT_BUTTON_W_DP. Не осталось и цели касания — ширина ноль, и
-    /// кнопки нет (на 640x360 при плотном экране строка занята
-    /// заголовком и ремеслом целиком; сумку там разбирают руками).
+    /// SORT_BUTTON_W_DP. Не осталось и цели касания — ширина ноль: на
+    /// 640x360 при плотном экране строка занята заголовком и ремеслом
+    /// целиком, и кнопка встаёт последней строкой прокручиваемого
+    /// столбца, под поясом (inventorySortTarget).
     Rect inventorySortButton() const {
         const Rect c = inventoryCraftButton();
         const Rect t = layout_.menuTitle();
@@ -1267,6 +1272,7 @@ private:
     /// Ширина кнопки режима в строке заголовка экрана сохранений.
     static constexpr f32 MODE_BUTTON_W_DP = 160.f;
     static constexpr f32 SORT_BUTTON_W_DP = 96.f;
+    Rect invSortTarget_{};
 
     /// Пауза прокручивается целиком: на узком экране группы встают
     /// стопкой и в высоту не помещаются.

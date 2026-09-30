@@ -1521,26 +1521,28 @@ void UiSystem::drawInventory(player::Player& player) {
     // было нечем. Пояс и экипировку не трогает: их раскладывает сам
     // игрок.
     const Rect sort = inventorySortButton();
-    if (sort.w > 0.f) {
-        const int idx = ui_.pushInteractiveRect(sort, [this, inv]() {
+    const auto drawSort = [this, inv](const Rect& r) {
+        const int idx = ui_.pushInteractiveRect(r, [this, inv]() {
             drag.clear();
             selectedInvSlot = -1;
             inv->sortMain();
             audio::events().uiClick();
         });
         const bool pressed = ui_.isInteractivePressed(idx);
-        ui_.rect(sort.x, sort.y, sort.w, sort.h,
-                 pressed ? theme::Accent : theme::PanelRaised);
-        ui_.rectOutline(sort.x, sort.y, sort.w, sort.h,
-                        layout_.dp(theme::STROKE_DP),
+        ui_.rect(r.x, r.y, r.w, r.h, pressed ? theme::Accent : theme::PanelRaised);
+        ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
                         pressed ? theme::AccentPressed : theme::Stroke);
         const char* lbl = T(StrKey::Inv_Sort);
-        const f32 ls = ui_.fitScale(lbl, sort.w - layout_.dp(theme::SPACE_S_DP) * 2.f,
+        const f32 ls = ui_.fitScale(lbl, r.w - layout_.dp(theme::SPACE_S_DP) * 2.f,
                                     theme::TEXT_BODY);
         const f32 lw = ui_.textWidth(lbl, ls);
-        ui_.text(lbl, sort.x + (sort.w - lw) * 0.5f,
-                 sort.y + (sort.h - ui_.textHeight(ls)) * 0.5f,
+        ui_.text(lbl, r.x + (r.w - lw) * 0.5f, r.y + (r.h - ui_.textHeight(ls)) * 0.5f,
                  ls, pressed ? theme::Ink : theme::TextPrimary);
+    };
+    invSortTarget_ = Rect{};
+    if (sort.w > 0.f) {
+        drawSort(sort);
+        invSortTarget_ = sort;
     }
 
     if (auto* wal = player.wallet()) {
@@ -1626,15 +1628,29 @@ void UiSystem::drawInventory(player::Player& player) {
     drawSlotGrid(player, hb, items::INV_HOTBAR_OFFSET,
                  items::INV_HOTBAR_SLOTS, view);
 
+    // ---- Сортировка под поясом, если строке заголовка не хватило ----
+    //
+    // Кнопка обязана быть на любом экране. Под поясом она едет вместе
+    // со столбцом; нажать её можно, только когда она целиком на виду —
+    // половина кнопки из-под края области ловила бы касания, которых
+    // не видно.
+    const Rect hbb = hb.bounds();
+    f32 contentBottom = hbb.y + hbb.h;
+    if (sort.w <= 0.f) {
+        const f32 th = layout_.dp(theme::TOUCH_MIN_DP);
+        const Rect row{ hbb.x, contentBottom + layout_.dp(theme::SPACE_M_DP), hbb.w, th };
+        contentBottom = row.y + row.h;
+        if (row.y >= view.y - 0.5f && row.y + row.h <= view.y + view.h + 0.5f) {
+            drawSort(row);
+            invSortTarget_ = row;
+        }
+    }
+
     // Сколько всего вышло содержимого — столько и прокручивается.
     // Считается по факту, а не по формуле: сетки сами решают, во
     // сколько рядов лечь, и повторять это решение здесь значило бы
     // держать те же правила в двух местах.
-    {
-        const Rect hbb = hb.bounds();
-        const f32 content = (hbb.y + hbb.h) - left.y;
-        invScroll.setContentHeight(content, view.h);
-    }
+    invScroll.setContentHeight(contentBottom - left.y, view.h);
 
     drawItemDetails(player);
 

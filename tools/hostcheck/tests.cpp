@@ -9664,6 +9664,48 @@ void testConfirmSwallowsTouchesOutsideIt() {
 }
 
 // ------------------------------------------------------------
+// «Сортировать» есть на любом экране.
+//
+// Кнопка стояла только в строке заголовка сумки, и на 640x360 при
+// плотном экране её там не было: строку целиком занимали заголовок и
+// ремесло, а сумку приходилось разбирать руками. Теперь в таком случае
+// она встаёт под поясом, последней строкой прокручиваемого столбца.
+// ------------------------------------------------------------
+void testSortButtonOnEveryScreen() {
+    group("инвентарь: «Сортировать» есть на любом экране");
+    char m[160];
+    struct Sz { i32 w, h, dpi; };
+    const Sz sizes[] = { { 640, 360, 160 }, { 640, 360, 240 }, { 640, 360, 320 },
+                         { 1280, 720, 320 }, { 2400, 1080, 420 } };
+    bool fallbackSeen = false;
+    for (const Sz& sz : sizes) {
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+        world::ChunkManager wd(0x5150Bull, 1);
+        ui::UiSystem sys;
+        sys.setDensityDpi(sz.dpi);
+        sys.setScreenSize(sz.w, sz.h);
+        sys.screen = ui::Screen::Inventory;
+        sys.tickUi(1.f / 60.f);
+        sys.buildFrame(pl, wd, 60.f);
+        const bool inTitle = sys.inventorySortButton().w > 0.f;
+        if (!inTitle) {
+            fallbackSeen = true;
+            sys.scrollInventoryTo(sys.inventoryScrollMax());
+            sys.buildFrame(pl, wd, 60.f);
+        }
+        const ui::Rect r = sys.inventorySortTarget();
+        const f32 minSide = sys.layout().dp(ui::theme::TOUCH_MIN_DP) - 0.5f;
+        std::snprintf(m, sizeof(m), "%dx%d @%d: кнопка %s, %.0fx%.0f", sz.w, sz.h, sz.dpi,
+                      inTitle ? "в строке заголовка" : "под поясом", (double)r.w, (double)r.h);
+        check(r.w >= minSide && r.h >= minSide && r.x >= 0.f && r.y >= 0.f &&
+              r.x + r.w <= (f32)sz.w && r.y + r.h <= (f32)sz.h, m);
+    }
+    check(fallbackSeen, "тесный экран, где строке заголовка кнопку не вместить, есть среди проверенных");
+}
+
+// ------------------------------------------------------------
 // Инвентарь показывает все ячейки, какие есть в данных.
 //
 // Рисовалась сетка 6x4 = 24 из 27, а брони и аксессуаров не было в
@@ -23617,6 +23659,33 @@ void testVillageHousesAreBuildings() {
         return world::UNKNOWN;
     };
 
+    // ---- 0. Станки деревни — блоками у колодца ----
+    //
+    // Их ставила сущностями без модели отдельная система, да ещё по
+    // своему хэшу места деревни: станка не было видно, а «верстак
+    // рядом» подсказывал в пустом месте. Теперь это те же блоки, что
+    // ставит игрок, и стоят они у колодца настоящей деревни.
+    {
+        int bench = 0, anvil = 0, alchemy = 0, floating = 0;
+        for (i32 wx = site.center.x - 6; wx <= site.center.x + 6; ++wx)
+            for (i32 wz = site.center.z - 6; wz <= site.center.z + 6; ++wz)
+                for (i32 y = 1; y < world::CHUNK_SIZE_Y; ++y) {
+                    const u16 b = blockAt(wx, y, wz);
+                    if (!world::isStationBlock(b)) continue;
+                    bench   += b == world::WORKBENCH;
+                    anvil   += b == world::ANVIL;
+                    alchemy += b == world::ALCHEMY_TABLE;
+                    if (!world::blocks().isSolid(blockAt(wx, y - 1, wz))) ++floating;
+                }
+        char sm[140];
+        std::snprintf(sm, sizeof(sm), "у колодца: верстаков %d, наковален %d, алхимических столов %d",
+                      bench, anvil, alchemy);
+        check(bench >= 1 && anvil == 1 && alchemy == 1, sm);
+        check(floating == 0, "станки стоят на земле, а не висят");
+        check(crafting::stationOfBlock(world::ANVIL) == crafting::StationType::Anvil,
+              "и открывают свои рецепты, как поставленные игроком");
+    }
+
     // ---- 1. Материалы дома ----
     //
     // Материалы спрашиваем у мира: укладов четыре, и доска с соломой
@@ -30442,17 +30511,16 @@ void testPlayerBuiltStations() {
         const bool ok = flatArena(wd, F);
         check(ok, "площадка построена");
         if (ok) {
-            ecs::Registry reg;
             const glm::vec3 at{ 2.5f, (f32)F, 2.5f };
-            check(crafting::detectNearbyStation(reg, wd, at, 3.f) == crafting::StationType::None,
+            check(crafting::detectNearbyStation(wd, at, 3.f) == crafting::StationType::None,
                   "на пустой площадке станка нет");
             wd.setVoxel(5, F, 2, world::WORKBENCH);
-            check(crafting::detectNearbyStation(reg, wd, at, 3.f) == crafting::StationType::Workbench,
+            check(crafting::detectNearbyStation(wd, at, 3.f) == crafting::StationType::Workbench,
                   "свой верстак в трёх шагах — рецепты верстака");
             wd.setVoxel(3, F, 3, world::ALCHEMY_TABLE);
-            check(crafting::detectNearbyStation(reg, wd, at, 3.f) == crafting::StationType::Alchemy,
+            check(crafting::detectNearbyStation(wd, at, 3.f) == crafting::StationType::Alchemy,
                   "из двух станков — ближний");
-            check(crafting::detectNearbyStation(reg, wd, at + glm::vec3(12.f, 0.f, 0.f), 3.f) ==
+            check(crafting::detectNearbyStation(wd, at + glm::vec3(12.f, 0.f, 0.f), 3.f) ==
                   crafting::StationType::None, "отошёл — станка нет");
         }
     }
@@ -33707,6 +33775,7 @@ int main() {
     testMainMenuNavigation();
     testConfirmSwallowsTouchesOutsideIt();
     testInventoryShowsEverySlot();
+    testSortButtonOnEveryScreen();
     testInventoryTapDoesOneThing();
     testRussianTextIsActuallyDrawn();
     testSettingsFitAndDoSomething();
