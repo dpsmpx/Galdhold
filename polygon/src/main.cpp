@@ -24,14 +24,26 @@
  *                  [--speed K] [--workers N] [--assets КАТАЛОГ]
  *       длинная сессия движка с двумя участниками (soak.cpp).
  *
- *   polygon [--world plaza|course|hills] [--seed N] [--assets КАТАЛОГ]…
+ *   polygon --measure [--assets КАТАЛОГ]…
+ *       замер кадра движка развёрткой проходов (measure.h): холмы на
+ *       трёх уровнях графики, ночью и под тучами. Таблицы — в журнал
+ *       (stderr); в окне SDL3, а без него — на поверхности без экрана.
+ *
+ *   polygon [--world plaza|course|hills] [--seed N] [--touch] [--assets КАТАЛОГ]…
  *       интерактивный режим, окно SDL3: WASD — идти, стрелки —
  *       смотреть, пробел — прыжок, Shift — бег, Z — убрать блок,
  *       C — поставить, E — другой участник, F — сохранить, Q —
  *       загрузить, P — галерея, Esc — выход; мышь — нажатия галереи.
+ *       --touch — управление касаниями, как на телефоне: стик и
+ *       взгляд мышью, столбец кнопок.
+ *
+ * На телефоне — APK полигона (polygon/android, android_main.cpp):
+ * проверки автоматического режима при запуске, затем интерактивный
+ * режим с касаниями; замер — кнопкой MEASURE.
  */
 #include "app.h"
 #include "bench.h"
+#include "measure.h"
 #include "palette.h"
 #include "scenarios.h"
 #include "core/crashlog.h"
@@ -58,6 +70,8 @@ struct Args {
     bool noGpu = false;
     bool bench = false;
     bool soak  = false;
+    bool measure = false;
+    bool touch = false;
     /// Ключи замера и сессии — им самим (bench.h).
     std::vector<std::string> rest;
     std::vector<std::string> assets;
@@ -72,6 +86,8 @@ bool parse(int argc, char** argv, Args& a) {
         auto next = [&]() -> const char* { return i + 1 < argc ? argv[++i] : nullptr; };
         if (s == "--auto") a.auto_ = true;
         else if (s == "--no-gpu") a.noGpu = true;
+        else if (s == "--measure") a.measure = true;
+        else if (s == "--touch") a.touch = true;
         else if (s == "--bench" && i == 1) a.bench = true;
         else if (s == "--soak" && i == 1)  a.soak = true;
         else if (s == "--assets") { const char* v = next(); if (!v) return false; a.assets.push_back(v); }
@@ -102,11 +118,33 @@ bool loadContent(const platform::Assets& assets) {
     return err.report("полигон");
 }
 
+#if defined(VOXEL_NO_SDL)
+/// Замер на поверхности без экрана: для машины без окна (и для
+/// проверки самого замера на lavapipe). С SDL3 замер идёт в окне.
+int runMeasureHeadless(const Args& a) {
+    ::mkdir(a.data.c_str(), 0755);
+    platform::HeadlessPlatform platform(a.assets, a.data, 1280, 720);
+    crash::init("Polygon", a.data.c_str(), nullptr);
+    if (!loadContent(platform.assets)) return 1;
+
+    polygon::Options o;
+    o.dataDir = a.data;
+    o.viewDistance = 4;
+    polygon::PolygonApp app(platform.host(), o);
+    polygon::MeasureScript script;
+    app.setScript(&script);
+    // Кадров — сколько понадобится: развёртка меряет время, а не кадры.
+    platform::runHeadless(platform, app, 1u << 22);
+    std::printf("\nполигон: %s\n", script.summary().c_str());
+    return script.measured() == polygon::MeasureScript::CASE_COUNT ? 0 : 1;
+}
+#endif
+
 int runAuto(const Args& a) {
     ::mkdir(a.data.c_str(), 0755);
     const i32 w = a.noGpu ? 0 : 960, h = a.noGpu ? 0 : 540;
     platform::HeadlessPlatform platform(a.assets, a.data, w, h);
-    crash::init(a.data.c_str(), nullptr);
+    crash::init("Polygon", a.data.c_str(), nullptr);
     if (!loadContent(platform.assets)) return 1;
 
     polygon::Options o;
@@ -139,6 +177,9 @@ int main(int argc, char** argv) {
     Args a;
     if (!parse(argc, argv, a)) return 2;
     if (a.auto_) return runAuto(a);
+#if defined(VOXEL_NO_SDL)
+    if (a.measure) return runMeasureHeadless(a);
+#endif
     if (a.bench || a.soak) {
         const platform::DirAssets assets(a.assets);
         if (!loadContent(assets)) return 1;
@@ -155,17 +196,24 @@ int main(int argc, char** argv) {
     platform::SdlPlatform platform(a.assets);
     if (!platform.init("Engine polygon", 1280, 720, "", "EnginePolygon")) return 1;
     const std::string data = platform.services.dataDir();
-    crash::init(data.c_str(), nullptr);
+    crash::init("Polygon", data.c_str(), nullptr);
     if (!loadContent(platform.assets)) return 1;
 
     polygon::Options o;
     o.world = a.world;
     o.seed = a.seed;
     o.dataDir = data;
+    o.touchControls = a.touch;
     polygon::PolygonApp app(platform.host(), o);
-    app.startSound(false);
+    polygon::MeasureScript measure;
+    if (a.measure) app.setScript(&measure);
+    else           app.startSound(false);
     app.followCamera(0);
     platform::runSdl(platform, app);
+    if (a.measure) {
+        std::printf("\nполигон: %s\n", measure.summary().c_str());
+        return measure.measured() == polygon::MeasureScript::CASE_COUNT ? 0 : 1;
+    }
     return 0;
 #endif
 }

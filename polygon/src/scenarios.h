@@ -27,6 +27,11 @@ class AutoScript final : public Script {
 public:
     void before(PolygonApp& app, u32 frame) override;
     bool after(PolygonApp& app, u32 frame) override;
+    std::string summary() const override;
+
+    /// Строки проверок — ещё и в журнал. На телефоне у программы нет
+    /// ни терминала, ни stdout: читается только файл журнала.
+    void setJournal(bool on) { journal_ = on; }
 
     const AutoResult& result() const { return result_; }
     /// Сколько кадров нужно прогону (с запасом): для runHeadless.
@@ -37,6 +42,7 @@ private:
     bool gpuStep(PolygonApp& app);
 
     AutoResult result_;
+    bool       journal_ = false;
     bool       logicDone_ = false;
     u32        step_ = 0;       ///< шаг проверок кадра
     u32        stepFrames_ = 0;

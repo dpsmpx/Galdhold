@@ -6,8 +6,10 @@
 #include "shared_dir.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <cstdarg>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -53,6 +55,8 @@ int  gFd       = -1;          ///< внутренний каталог, есть
 int  gSharedFd = -1;          ///< /sdcard/Android/media/<пакет>
 char gPath[512]       = {0};
 char gSharedPath[512] = {0};
+char gApp[48]         = "engine";
+char gFile[64]        = "engine.log";   ///< имя файла журнала: <имя>.log
 char gLastStep[128]   = "(ни одного этапа)";
 
 void openFiles();
@@ -224,7 +228,7 @@ bool tryShared(const char* dir) {
     if (!dir || !*dir) return false;
     if (!makeDirs(dir)) return false;
     char path[512];
-    std::snprintf(path, sizeof(path), "%s/voxelrpg.log", dir);
+    std::snprintf(path, sizeof(path), "%s/%s", dir, gFile);
     const int fd = openLog(path);
     if (fd < 0) return false;
     gSharedFd = fd;
@@ -243,11 +247,19 @@ void openFiles() {
 
 } // namespace
 
-void init(const char* internalDataPath, const char* externalDataPath) {
+void init(const char* appName, const char* internalDataPath, const char* externalDataPath) {
+    if (appName && *appName) {
+        std::snprintf(gApp, sizeof(gApp), "%s", appName);
+        size_t n = 0;
+        for (; gApp[n] && n + 5 < sizeof(gFile); ++n)
+            gFile[n] = (char)std::tolower((unsigned char)gApp[n]);
+        std::snprintf(gFile + n, sizeof(gFile) - n, ".log");
+    }
+
     // Только пути: файлы откроются при первой настоящей записи. При
     // выключенном журнале их не будет вовсе.
     if (internalDataPath && *internalDataPath)
-        std::snprintf(gPath, sizeof(gPath), "%s/voxelrpg.log", internalDataPath);
+        std::snprintf(gPath, sizeof(gPath), "%s/%s", internalDataPath, gFile);
 
     // Журнал во внешнем хранилище — единственный способ прочитать его с
     // телефона: logcat чужого приложения недоступен. Куда именно —
@@ -266,15 +278,15 @@ void init(const char* internalDataPath, const char* externalDataPath) {
     // Будущий путь общего журнала — первый кандидат; настоящий
     // запишет tryShared, когда файл откроется.
     if (gSharedDirCount > 0)
-        std::snprintf(gSharedPath, sizeof(gSharedPath), "%s/voxelrpg.log", gSharedDirs[0]);
+        std::snprintf(gSharedPath, sizeof(gSharedPath), "%s/%s", gSharedDirs[0], gFile);
 
     installHandlers();
 
     char head[640];
     const std::time_t t = std::time(nullptr);
     std::snprintf(head, sizeof(head),
-                  "\n======== VoxelRPG: запуск, unix-время %ld ========\n",
-                  (long)t);
+                  "\n======== %s: запуск, unix-время %ld ========\n",
+                  gApp, (long)t);
     rawStr(head);
 
     // Пути — в сам журнал: если до нас дойдёт только внутренняя копия,
@@ -357,5 +369,6 @@ void step(const char* name) {
 
 const char* logPath()       { return gPath; }
 const char* sharedLogPath() { return gSharedPath; }
+const char* appName() { return gApp; }
 
 } // namespace crash

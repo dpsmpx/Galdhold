@@ -180,8 +180,10 @@ jobs:
       # хватило, чтобы APK уехал на устройство со старым шейдером.
       # glslc при этом по-прежнему нужен: его зовёт gradle.
 
-      - name: gradle assembleDebug
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+      # Два APK одним прогоном gradle: игра и полигон движка
+      # (polygon/android) — у полигона свой пакет, ставятся рядом.
+      - name: gradle assembleDebug (игра и полигон)
+        run: ./gradlew :app:assembleDebug :polygon:assembleDebug --no-daemon --stacktrace
 
       # APK, который собирается, но не запускается, выглядит как успех.
       # Проверяем то, из-за чего приложение падает сразу при старте:
@@ -267,6 +269,59 @@ jobs:
         with:
           name: VoxelRPG-debug
           path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      # APK полигона: то же, из-за чего APK падает при старте, плюс
+      # граница — в библиотеке полигона нет ни игры, ни её имени.
+      - name: Проверка APK полигона
+        run: |
+          set -e
+          APK="$(ls polygon/android/build/outputs/apk/debug/*.apk | head -1)"
+          echo "APK полигона: $APK ($(stat -c%s "$APK") байт)"
+          unzip -l "$APK"
+
+          need() {
+              unzip -l "$APK" | grep -q "$1" \
+                  || { echo "✗ в APK полигона нет $1"; exit 1; }
+          }
+          need 'lib/arm64-v8a/libpolygon.so'
+          need 'lib/arm64-v8a/libc++_shared.so'
+          need 'assets/shaders/voxel.vert.spv'
+          need 'assets/shaders/ui.frag.spv'
+          need 'assets/content/palette.toml'
+          need 'AndroidManifest.xml'
+          if unzip -l "$APK" | grep -q 'libnative-lib.so\|assets/content/items.toml'; then
+              echo "✗ в APK полигона попала игра"
+              exit 1
+          fi
+
+          BAD="$(unzip -v "$APK" | awk '/lib\/arm64-v8a\/.*\.so$/ && $2 != "Stored" {print $NF}')"
+          if [ -n "$BAD" ]; then
+              echo "✗ .so упакованы со сжатием, система их не загрузит:"
+              echo "$BAD"
+              exit 1
+          fi
+
+          rm -rf /tmp/polyso && mkdir -p /tmp/polyso
+          unzip -q -o "$APK" 'lib/arm64-v8a/libpolygon.so' -d /tmp/polyso
+          SO=/tmp/polyso/lib/arm64-v8a/libpolygon.so
+          echo "libpolygon.so: $(stat -c%s "$SO") байт"
+          if ! readelf --dyn-syms -W "$SO" | grep -qw ANativeActivity_onCreate; then
+              echo "✗ в libpolygon.so нет ANativeActivity_onCreate: NativeActivity не найдёт точку входа"
+              exit 1
+          fi
+          if strings -a "$SO" | grep -qi 'voxelrpg'; then
+              echo "✗ в библиотеке полигона есть имя игры — движок ссылается на VoxelRPG:"
+              strings -a "$SO" | grep -i 'voxelrpg' | head -5
+              exit 1
+          fi
+          echo "✓ APK полигона: библиотека движка с точкой входа, шейдеры, палитра, игры нет"
+
+      - name: Выгрузка APK полигона
+        uses: actions/upload-artifact@v4
+        with:
+          name: Polygon-debug
+          path: polygon/android/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
       # Диагностический APK: то же приложение, собранное с
@@ -368,6 +423,11 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
+          name: Polygon-debug
+          path: polygon
+
+      - uses: actions/download-artifact@v4
+        with:
           name: VoxelRPG-symbols
           path: symbols
         continue-on-error: true
@@ -379,7 +439,8 @@ jobs:
           set -e
           mv dist/*.apk VoxelRPG-debug.apk
           mv diag/*.apk VoxelRPG-diagnostic.apk
-          FILES="VoxelRPG-debug.apk VoxelRPG-diagnostic.apk"
+          mv polygon/*.apk Polygon-debug.apk
+          FILES="VoxelRPG-debug.apk VoxelRPG-diagnostic.apk Polygon-debug.apk"
           SO="$(find symbols -name 'libnative-lib.so' 2>/dev/null | head -1)"
           if [ -n "$SO" ]; then
               cp "$SO" libnative-lib-unstripped.so
@@ -405,6 +466,16 @@ jobs:
           Диагностический APK видно по первой же строке журнала:
           'debug_scene=true (build diagnostic mode)'.
 
+          Полигон движка — отдельное приложение из одного движка, ставится
+          рядом с игрой. При запуске гоняет проверки движка на GPU телефона,
+          потом управляется касаниями; кнопка MEASURE — замер проходов
+          (около пяти минут, таблицы в журнале и в буфере обмена):
+
+              curl -L -o Polygon.apk https://github.com/${{ github.repository }}/releases/download/latest-apk/Polygon-debug.apk
+              termux-open Polygon.apk
+
+          Журнал полигона: ~/storage/shared/Android/media/com.voxelrpg.polygon/polygon.log
+
           Рядом лежит неурезанная библиотека для tools/symbolize.sh."
 
           if gh release view latest-apk --repo "${{ github.repository }}" >/dev/null 2>&1; then
@@ -421,3 +492,4 @@ jobs:
           echo "Прямые ссылки:"
           echo "  обычная игра:  https://github.com/${{ github.repository }}/releases/download/latest-apk/VoxelRPG-debug.apk"
           echo "  диагностика:   https://github.com/${{ github.repository }}/releases/download/latest-apk/VoxelRPG-diagnostic.apk"
+          echo "  полигон:       https://github.com/${{ github.repository }}/releases/download/latest-apk/Polygon-debug.apk"

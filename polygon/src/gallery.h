@@ -12,6 +12,10 @@
  *
  * Строится кадр без Vulkan (build): так галерею проверяет и сценарий
  * без поверхности; flush — запись в кадр, когда поверхность есть.
+ *
+ * На телефоне тот же каркас несёт и управление касаниями: столбец
+ * кнопок справа и стик под пальцем слева. Это не HUD игры, а самое
+ * простое, чем можно водить тело полигона без клавиатуры.
  */
 #pragma once
 #include "core/types.h"
@@ -41,6 +45,13 @@ struct Theme {
     f32 rowDp  = 40.f;
 };
 
+/// Кнопки управления касаниями — столбец справа, сверху вниз.
+enum class Control : u8 {
+    Jump, Break, Place, Swap, Save, Load, Measure, Widgets, Count
+};
+constexpr u32 CONTROL_COUNT = (u32)Control::Count;
+inline u32 controlBit(Control c) { return 1u << (u32)c; }
+
 /// Что показывает галерея: состояние виджетов и сведения о прогоне.
 struct GalleryModel {
     u32  taps    = 0;       ///< сколько раз нажата кнопка
@@ -49,6 +60,17 @@ struct GalleryModel {
     u32  scroll  = 0;       ///< первая строка списка
     std::string status;     ///< строка внизу: мир, такты, участники
     std::vector<std::string> rows;   ///< строки списка
+
+    /// Панель виджетов; прячет её кнопка PANEL (на клавиатуре — P).
+    bool showWidgets = true;
+    /// Управление касаниями: столбец кнопок справа, стик слева.
+    bool touchControls = false;
+    /// Нажатые с прошлого кадра кнопки управления (controlBit) —
+    /// забирает приложение.
+    u32  pressed = 0;
+    /// Стик: где палец коснулся и где он сейчас, пиксели окна.
+    bool stickOn = false;
+    f32  stickX = 0.f, stickY = 0.f, knobX = 0.f, knobY = 0.f;
 };
 
 class Gallery {
@@ -58,7 +80,12 @@ public:
     bool init(vk::Context& ctx, const platform::Assets* assets);
     void destroy();
 
+    /// Размер окна — в нём приходят касания и в нём же считается
+    /// раскладка.
     void setScreen(i32 w, i32 h);
+    /// Доворот при выводе (vk::Context::surfaceRotationDegrees): его
+    /// обещали композитору, и интерфейс поворачивается сам, как кадр.
+    void setSurfaceRotation(u32 degrees) { renderer_.setSurfaceRotation(degrees); }
 
     /// Построить кадр интерфейса по модели. Нажатия, пришедшие между
     /// кадрами, уже меняют модель — их зовёт onTap.
@@ -76,6 +103,15 @@ public:
     /// ровно туда.
     ui::Rect buttonRect() const { return button_; }
     ui::Rect toggleRect() const { return toggle_; }
+    /// Кнопка управления касаниями на этом кадре; пустая — столбца нет.
+    ui::Rect controlRect(Control c) const { return controls_[(u32)c]; }
+    /// Радиус стика в пикселях: палец дальше — стик до упора.
+    f32 stickRadius() const { return ui_.dp(56.f); }
+    /// Правый край панели виджетов: касание левее — не стик. 0 —
+    /// панель спрятана.
+    f32 panelRight() const { return panelRight_; }
+    i32 screenW() const { return w_; }
+    i32 screenH() const { return h_; }
 
     const ui::UiRenderer& renderer() const { return renderer_; }
     ui::UiContext&        context()        { return ui_; }
@@ -88,6 +124,10 @@ private:
     i32            w_ = 1280, h_ = 720;
     bool           ready_ = false;
     ui::Rect       button_{}, toggle_{};
+    ui::Rect       controls_[CONTROL_COUNT]{};
+    f32            panelRight_ = 0.f;
+
+    void buildControls(GalleryModel& m);
 };
 
 } // namespace polygon

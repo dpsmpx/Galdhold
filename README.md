@@ -609,6 +609,23 @@ termux-open VoxelRPG.apk
 Этот APK собран gradle с NDK 26. Сборка в Termux нужна, если хочется
 LTO или собственные правки.
 
+Там же — **APK полигона движка**: программа из одного движка, своим
+пакетом рядом с игрой (`docs/ARCHITECTURE.md` §1.7). При запуске она
+прогоняет проверки движка на GPU телефона, потом управляется касаниями
+(стик слева, взгляд пальцем справа, кнопки справа); кнопка MEASURE —
+замер кадра движка развёрткой проходов, около пяти минут, таблицы — в
+журнал и буфер обмена:
+
+```bash
+curl -L -o Polygon.apk https://github.com/dpsmpx/3D_Voxel_OpenWorld_RPG/releases/download/latest-apk/Polygon-debug.apk
+termux-open Polygon.apk
+cat ~/storage/shared/Android/media/com.voxelrpg.polygon/polygon.log
+```
+
+Собрать самому — `./build_gradle.sh polygon`. Чем он отличается от
+диагностического APK игры и почему тот уйдёт —
+`docs/audits/DEVICE_BUILDS_REVIEW.md`.
+
 ---
 
 ## Сборка
@@ -928,7 +945,8 @@ export RELEASE_KEY_PASSWORD=...
 │               └── ui/             immediate-mode интерфейс
 ├── polygon/                        полигон движка: программа из одного движка
 │   ├── src/                        тестовые миры, тела, галерея, звук, сценарии,
-│   │                               замеры движка (bench, soak, gpubench)
+│   │                               замеры движка (bench, soak, gpubench, measure)
+│   ├── android/                    APK полигона: gradle и манифест NativeActivity
 │   ├── shaders/                    опорные шейдеры замера полноэкранного прохода
 │   └── data/                       своя палитра блоков
 ├── tools/
@@ -970,6 +988,7 @@ export RELEASE_KEY_PASSWORD=...
 ./polygon/run.sh --bench          # сколько стоят горячие участки кадра движка
 ./polygon/run.sh --gpubench       # цена полноэкранного прохода шейдером
 ./polygon/run.sh --soak           # длинная сессия движка: память, очереди, сейвы
+./polygon/run.sh --measure        # замер кадра движка развёрткой проходов, как MEASURE на телефоне
 ./tools/bench/run.sh              # сколько стоят генерация рельефа и музыка игры
 ./tools/soak/run.sh               # длинная сессия игры: её рельеф и её сейвы
 ./tools/hostcheck/find_unused.py  # что объявлено и никем не вызвано
@@ -1124,8 +1143,10 @@ hostcheck проверяет, что платформа SDL и точка вхо
 
 1. **hostcheck** — весь прогон выше;
 2. **шейдеры** — отдельной задачей, `glslc` на каждый `.vert`/`.frag`;
-3. **APK** — gradle с NDK 26, проверка содержимого пакета, выгрузка
-   артефакта и обновление релиза `latest-apk`.
+3. **APK** — gradle с NDK 26: игра, её диагностическая сборка и APK
+   полигона; проверка содержимого пакетов (у полигона — ещё и что в его
+   библиотеке нет игры), выгрузка артефактов и обновление релиза
+   `latest-apk`.
 
 ---
 

@@ -4,6 +4,10 @@
 #
 # Используется, когда установлен Android SDK с gradle wrapper.
 # Требования: gradlew в корне проекта.
+#
+#   ./build_gradle.sh [debug|release] [install]  — APK игры
+#   ./build_gradle.sh polygon [install]          — APK полигона движка
+#                                                  (отладочный, код с -O2)
 # ============================================================
 
 set -e
@@ -17,6 +21,7 @@ for arg in "$@"; do
     case "$arg" in
         debug)   MODE="debug" ;;
         release) MODE="release" ;;
+        polygon) MODE="polygon" ;;
         install) INSTALL=1 ;;
     esac
 done
@@ -37,11 +42,15 @@ fi
 
 chmod +x ./gradlew
 
-if [ "$MODE" = "debug" ]; then
-    ./gradlew assembleDebug
+# Задачи — с именем проекта: без него gradle собрал бы оба APK сразу.
+if [ "$MODE" = "polygon" ]; then
+    ./gradlew :polygon:assembleDebug
+    APK=$(find polygon/android/build/outputs/apk/debug -name "*.apk" | head -1)
+elif [ "$MODE" = "debug" ]; then
+    ./gradlew :app:assembleDebug
     APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -1)
 else
-    ./gradlew assembleRelease
+    ./gradlew :app:assembleRelease
     APK=$(find app/build/outputs/apk/release -name "*.apk" | head -1)
 fi
 

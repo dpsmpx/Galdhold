@@ -14,6 +14,15 @@
 #                               движка (polygon/src/bench.cpp)
 #   polygon/run.sh --soak [ключи] — длинная сессия движка с двумя
 #                               участниками (polygon/src/soak.cpp)
+#   polygon/run.sh --measure  — замер кадра движка развёрткой проходов
+#                               (polygon/src/measure.h) на поверхности без
+#                               экрана; тот же, что кнопка MEASURE на
+#                               телефоне
+#   polygon/run.sh --touch    — окно с управлением касаниями, как на
+#                               телефоне (мышью)
+#
+# APK полигона для телефона — gradle: ./build_gradle.sh polygon
+# (или ./gradlew :polygon:assembleDebug); готовый — в релизе latest-apk.
 #
 # Нужны: clang или gcc, cmake, ninja (или make), загрузчик Vulkan и
 # драйвер (для --auto — lavapipe: mesa-vulkan-drivers), glslc или
@@ -31,6 +40,7 @@ MODE=window
 [ "${1:-}" = "--gpubench" ] && { MODE=gpubench; shift; }
 [ "${1:-}" = "--bench" ] && { MODE=bench; shift; }
 [ "${1:-}" = "--soak" ] && { MODE=soak; shift; }
+[ "${1:-}" = "--measure" ] && { MODE=measure; shift; }
 
 for dep in glm entt Vulkan-Headers tomlplusplus; do
     [ -d "$TP/$dep" ] || { echo "polygon: нет $TP/$dep — запустите tools/hostcheck/run.sh, он их скачает"; exit 1; }
@@ -68,13 +78,17 @@ if [ "$MODE" = bench ] || [ "$MODE" = soak ]; then
     exec "$OUT/release/polygon" "--$MODE" --assets "$OUT/assets" "$@"
 fi
 
-if [ "$MODE" = auto ] || [ "$MODE" = gpubench ]; then
+if [ "$MODE" = auto ] || [ "$MODE" = gpubench ] || [ "$MODE" = measure ]; then
     echo "==> Сборка без окна..."
     cmake -S "$PROJ/polygon" -B "$OUT/headless" $GEN -DPOLYGON_SDL=OFF \
           -DCMAKE_BUILD_TYPE= -DCMAKE_CXX_FLAGS="-O1 -g0" >/dev/null
     cmake --build "$OUT/headless" --parallel
     cd "$PROJ"
     export VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/lvp_icd.json}"
+    if [ "$MODE" = measure ]; then
+        echo "==> Замер кадра движка (около шести минут)..."
+        exec "$OUT/headless/polygon" --measure --assets "$OUT/assets" --data "$OUT/data" "$@"
+    fi
     if [ "$MODE" = gpubench ]; then
         echo "==> Замер полноэкранного прохода..."
         exec "$OUT/headless/polygon" --gpubench --assets "$OUT/assets" \

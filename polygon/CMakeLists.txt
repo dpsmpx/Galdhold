@@ -4,6 +4,10 @@
 # сборке нет — если движку понадобится символ VoxelRPG, полигон не
 # слинкуется. Собирается скриптом polygon/run.sh; hostcheck собирает
 # его без SDL и гоняет автоматический режим на lavapipe.
+#
+# Эту же CMake берёт сборка APK полигона (polygon/android/build.gradle):
+# на Android полигон — библиотека libpolygon.so для NativeActivity на
+# платформе Android движка.
 # ============================================================
 cmake_minimum_required(VERSION 3.22)
 project(engine_polygon LANGUAGES C CXX)
@@ -15,7 +19,70 @@ get_filename_component(PROJ "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 set(SRC "${PROJ}/app/src/main/cpp/src")
 set(TP  "${PROJ}/third_party")
 
-# Без SDL3 — только автоматический режим (polygon --auto).
+# ---- Движок: тот же список, что у APK и VoxelRPG на компьютере ----
+set(CPP "${PROJ}/app/src/main/cpp")
+include("${CPP}/cmake/engine_sources.cmake")
+
+set(WARNINGS -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
+
+# ---- Полигон: только свои исходники ----
+file(GLOB POLYGON_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
+
+if(ANDROID)
+    # ============================================================
+    # APK полигона
+    # ============================================================
+    #
+    # Полигон на телефоне меряет, поэтому собирается с оптимизацией и
+    # в отладочном APK: иначе замер показал бы -O0. Флаги — те же, что
+    # у release игры (app/src/main/cpp/CMakeLists.txt), без LTO: сборка
+    # короче, а меряется в основном GPU.
+    set(OPT "-O2 -ffast-math -fno-finite-math-only -fno-exceptions -fno-rtti")
+    set(CMAKE_CXX_FLAGS_DEBUG   "${OPT} -g")
+    set(CMAKE_CXX_FLAGS_RELEASE "${OPT}")
+
+    set(GLUE_DIR "${ANDROID_NDK}/sources/android/native_app_glue")
+    if(NOT EXISTS "${GLUE_DIR}/android_native_app_glue.c")
+        message(FATAL_ERROR "native_app_glue не найден в NDK: ${GLUE_DIR}")
+    endif()
+    add_library(native_app_glue STATIC "${GLUE_DIR}/android_native_app_glue.c")
+    target_include_directories(native_app_glue PUBLIC "${GLUE_DIR}")
+
+    set(ENGINE_SOURCES ${VOXEL_ENGINE_SOURCES} ${VOXEL_ENGINE_ANDROID_SOURCES})
+    list(TRANSFORM ENGINE_SOURCES PREPEND "${CPP}/")
+    add_library(voxel_engine OBJECT ${ENGINE_SOURCES})
+    target_include_directories(voxel_engine PUBLIC "${SRC}")
+    target_include_directories(voxel_engine SYSTEM PUBLIC "${TP}/glm" "${TP}/entt/include")
+    target_include_directories(voxel_engine SYSTEM PRIVATE "${TP}/tomlplusplus/include")
+    target_compile_definitions(voxel_engine PUBLIC
+        GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS GLM_ENABLE_EXPERIMENTAL
+        VK_USE_PLATFORM_ANDROID_KHR ENTT_NO_ETO)
+    target_compile_options(voxel_engine PRIVATE ${WARNINGS} -fvisibility=hidden)
+    # libaaudio не линкуется: движок берёт её через dlopen (она с API
+    # 26, а минимум — 24), как в APK игры.
+    target_link_libraries(voxel_engine PUBLIC native_app_glue android log vulkan z)
+
+    # Замеры и сессия с хоста — не для телефона: у них своя командная
+    # строка (main.cpp), а на Android её нет.
+    list(FILTER POLYGON_SOURCES EXCLUDE REGEX "/(main|gpubench|bench|soak)\\.cpp$")
+    add_library(polygon SHARED ${POLYGON_SOURCES})
+    target_link_libraries(polygon PRIVATE voxel_engine)
+    target_compile_options(polygon PRIVATE ${WARNINGS} -fvisibility=hidden)
+    # Точку входа NativeActivity система ищет через dlsym, и без -u
+    # линковщик не вытянет glue из статической библиотеки: APK
+    # установится и упадёт при запуске без единой строки журнала.
+    target_link_options(polygon PRIVATE -u ANativeActivity_onCreate)
+    return()
+endif()
+
+# ============================================================
+# Компьютер: окно SDL3 или без окна
+# ============================================================
+
+# Точка входа APK — только на Android.
+list(FILTER POLYGON_SOURCES EXCLUDE REGEX "/android_main\\.cpp$")
+
+# Без SDL3 — только автоматический режим (polygon --auto) и замеры.
 option(POLYGON_SDL "Окно SDL3; OFF — только автоматический режим" ON)
 
 if(POLYGON_SDL)
@@ -28,17 +95,12 @@ endif()
 
 find_library(VULKAN_LIB NAMES vulkan libvulkan.so.1 REQUIRED)
 
-# ---- Движок: тот же список, что у APK и VoxelRPG на компьютере ----
-set(CPP "${PROJ}/app/src/main/cpp")
-include("${CPP}/cmake/engine_sources.cmake")
 if(POLYGON_SDL)
     set(ENGINE_SOURCES ${VOXEL_ENGINE_SOURCES} ${VOXEL_ENGINE_SDL_SOURCES})
 else()
     set(ENGINE_SOURCES ${VOXEL_ENGINE_SOURCES})
 endif()
 list(TRANSFORM ENGINE_SOURCES PREPEND "${CPP}/")
-
-set(WARNINGS -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
 
 add_library(voxel_engine OBJECT ${ENGINE_SOURCES})
 target_include_directories(voxel_engine PUBLIC "${SRC}")
@@ -56,8 +118,6 @@ else()
     target_compile_definitions(voxel_engine PUBLIC VOXEL_NO_SDL)
 endif()
 
-# ---- Полигон: только свои исходники ----
-file(GLOB POLYGON_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
 add_executable(polygon ${POLYGON_SOURCES})
 target_link_libraries(polygon PRIVATE voxel_engine)
 target_compile_options(polygon PRIVATE ${WARNINGS})

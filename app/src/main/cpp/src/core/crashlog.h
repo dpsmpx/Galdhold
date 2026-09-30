@@ -22,7 +22,16 @@ namespace crash {
 /// Открывает журнал и ставит обработчики сигналов. Вызывать первой
 /// строкой android_main: всё, что залогировано раньше, пропадёт.
 /// Пути берутся из ANativeActivity; любой может быть nullptr.
-void init(const char* internalDataPath, const char* externalDataPath);
+///
+/// appName — имя приложения поверх движка («VoxelRPG», «Polygon»):
+/// файл журнала — оно же строчными буквами с «.log», им подписан
+/// заголовок запуска, тег системного журнала, журнал в буфере обмена и
+/// приложение для Vulkan. Движок своего имени у приложения не
+/// придумывает: на одном телефоне их может стоять два.
+void init(const char* appName, const char* internalDataPath, const char* externalDataPath);
+
+/// Имя приложения из init(); до него — «engine».
+const char* appName();
 
 /// ---- Выключатель журнала ----
 ///

@@ -408,7 +408,7 @@ if [ "$USE_GRADLE" -eq 1 ]; then
     log "android.jar не найден — попытка использовать gradle..."
     if command -v gradle >/dev/null 2>&1; then
         cd "$PROJ"
-        ./gradlew assembleRelease
+        ./gradlew :app:assembleRelease
         ok "Собрано через gradle"
         exit 0
     else

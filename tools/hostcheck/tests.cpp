@@ -1815,28 +1815,37 @@ void testApkCarriesTheShadersItWasBuiltFrom() {
     // это ровно то, чего проверка искать не должна. Мутация
     // «// dependsOn compileShaders» её и пережила, пока сверялся
     // сырой текст.
-    const std::string raw = readSource("app/build.gradle");
-    if (raw.empty()) { check(true, "build.gradle не найден, проверка пропущена"); return; }
-    std::string g;
-    for (const std::string& line : splitLines(raw)) {
-        const std::string t = trimmed(line);
-        if (t.rfind("//", 0) == 0) continue;
-        g += line + "\n";
-    }
+    auto code = [](const char* path) {
+        std::string g;
+        for (const std::string& line : splitLines(readSource(path))) {
+            const std::string t = trimmed(line);
+            if (t.rfind("//", 0) == 0) continue;
+            g += line + "\n";
+        }
+        return g;
+    };
+    // Правило — в общем скрипте; APK игры и APK полигона его применяют.
+    const std::string sh = code("gradle/compile-shaders.gradle");
+    const std::string app = code("app/build.gradle");
+    const std::string poly = code("polygon/android/build.gradle");
+    if (sh.empty() || app.empty()) { check(true, "скрипты сборки не найдены, проверка пропущена"); return; }
     const usize NONE = std::string::npos;
+    const char* APPLY = "apply from: rootProject.file('gradle/compile-shaders.gradle')";
+    check(app.find(APPLY) != NONE && poly.find(APPLY) != NONE,
+          "оба APK — игры и полигона — собирают шейдеры одним скриптом");
 
     // ---- 1. Шейдеры компилирует сама сборка ----
-    check(g.find("tasks.register('compileShaders')") != NONE,
+    check(sh.find("tasks.register('compileShaders')") != NONE,
           "в сборке есть задача компиляции шейдеров");
-    check(g.find("'glslc'") != NONE && g.find("'-O'") != NONE,
+    check(sh.find("'glslc'") != NONE && sh.find("'-O'") != NONE,
           "она зовёт glslc с оптимизацией");
-    check(g.find("src/main/cpp/shaders") != NONE,
+    check(sh.find("app/src/main/cpp/shaders") != NONE,
           "и берёт исходники шейдеров, а не готовые .spv");
 
     // ---- 2. Она отрабатывает ДО упаковки ----
-    check(g.find("merge.*Assets") != NONE || g.find("mergeAssets") != NONE,
+    check(sh.find("merge.*Assets") != NONE || sh.find("mergeAssets") != NONE,
           "задача привязана к слиянию ассетов");
-    check(g.find("dependsOn compileShaders") != NONE,
+    check(sh.find("dependsOn compileShaders") != NONE,
           "и упаковка от неё зависит");
 
     // ---- 3. Ассеты берутся ТОЛЬКО из каталога сборки ----
@@ -1844,20 +1853,22 @@ void testApkCarriesTheShadersItWasBuiltFrom() {
     // Это и есть замок. Пока assets.srcDirs указывает на рабочее дерево,
     // в APK попадает то, что там оставил кто угодно.
     // Второй каталог законен ровно один — исходники файлов контента
-    // (src/main/data): их не собирают и туда не пишет ни один
-    // инструмент (проверка ниже).
-    check(g.find("assets.srcDirs  = [shaderAssetsDir, 'src/main/data']") != NONE ||
-          g.find("assets.srcDirs = [shaderAssetsDir, 'src/main/data']") != NONE,
+    // (у игры src/main/data, у полигона polygon/data): их не собирают и
+    // туда не пишет ни один инструмент (проверка ниже).
+    check(app.find("assets.srcDirs  = [shaderAssetsDir, 'src/main/data']") != NONE ||
+          app.find("assets.srcDirs = [shaderAssetsDir, 'src/main/data']") != NONE,
           "assets.srcDirs — каталог сборки шейдеров и исходники контента, и только они");
-    const usize as = g.find("assets.srcDirs");
+    check(poly.find("assets.srcDirs = [shaderAssetsDir, '../data']") != NONE,
+          "у APK полигона — каталог сборки шейдеров и данные полигона");
+    const usize as = app.find("assets.srcDirs");
     if (as != NONE) {
-        const std::string line = g.substr(as, g.find('\n', as) - as);
+        const std::string line = app.substr(as, app.find('\n', as) - as);
         check(line.find("src/main/assets") == NONE,
               "и НЕ на src/main/assets — туда пишут инструменты");
     }
 
     // ---- 4. Каталог пересобирается начисто ----
-    check(g.find("delete(shaderAssetsDir)") != NONE,
+    check(sh.find("delete(shaderAssetsDir)") != NONE,
           "каталог чистится: чужой .spv не переживает сборку");
 
     // ---- 5. Инструменты в поставку не пишут ----
@@ -20812,12 +20823,16 @@ void testContinueLastWorldAndFilePicker() {
     //
     // Имя функции JNI собирается из пакета и класса. Переименуй
     // класс в Java — и метод не свяжется: игра упадёт при первом же
-    // выборе файла, и только на устройстве.
+    // выборе файла, и только на устройстве. Обёртка — в игре (класс
+    // активности её), движок имён классов Java не знает.
     {
         const std::string java =
             readSource("app/src/main/java/com/voxelrpg/game/MainActivity.java");
-        const std::string cpp =
+        const std::string cpp = readSource("app/src/main/cpp/src/main.cpp");
+        const std::string engine =
             readSource("app/src/main/cpp/src/platform/android/android_file_picker.cpp");
+        check(!engine.empty() && engine.find("Java_") == std::string::npos,
+              "в движке нет обёрток JNI с именем класса приложения");
         const std::string manifest =
             readSource("app/src/main/AndroidManifest.xml");
         check(!java.empty(), "класс активности на месте");
@@ -20851,8 +20866,9 @@ void testContinueLastWorldAndFilePicker() {
         char m[220];
         std::snprintf(m, sizeof(m), "ожидаемое имя JNI: %s", want.c_str());
         check(true, m);
-        check(cpp.find(want) != std::string::npos,
-              "нативная функция названа ровно так, как ждёт Java");
+        check(cpp.find(want) != std::string::npos &&
+              cpp.find("sys::onFilePicked(") != std::string::npos,
+              "нативная функция названа ровно так, как ждёт Java, и отдаёт путь движку");
 
         // И манифест обязан объявлять ЭТОТ класс, иначе система
         // запустит голую NativeActivity, в которой метода нет.
@@ -28957,7 +28973,7 @@ void testLogCanBeTurnedOff() {
     ::mkdir("build", 0777);
     ::mkdir("build/hostcheck", 0777);
     ::mkdir(dir.c_str(), 0777);
-    crash::init(dir.c_str(), nullptr);
+    crash::init("VoxelRPG", dir.c_str(), nullptr);
 
     const std::string path = crash::logPath();
     check(!path.empty(), "журнал открыт");

@@ -158,9 +158,11 @@ bool Context::createInstance(const platform::Window& window) {
     }
 
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
-    app.pApplicationName   = "VoxelRPG";
+    // Приложение — то, что стоит поверх движка (crash::init): драйверы
+    // и инструменты профилирования показывают это имя.
+    app.pApplicationName   = crash::appName();
     app.applicationVersion = VK_MAKE_VERSION(1,0,0);
-    app.pEngineName        = "VoxelRPG";
+    app.pEngineName        = "voxel engine";
     app.apiVersion         = VK_API_VERSION_1_1;
 
     VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};

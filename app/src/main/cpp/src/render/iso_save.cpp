@@ -7,6 +7,7 @@
 #include "../core/shared_dir.h"
 #include "../core/log.h"
 #include <sys/stat.h>
+#include <cctype>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -59,10 +60,14 @@ std::string isoFileName(i32 centerX, i32 centerZ, i32 sizeBlocks,
                   tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday,
                   tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
 
+    char app[48];
+    std::snprintf(app, sizeof(app), "%s", crash::appName());
+    for (char* c = app; *c; ++c) *c = (char)std::tolower((unsigned char)*c);
+
     char name[256];
     std::snprintf(name, sizeof(name),
-                  "voxelrpg_map_x%d_z%d_%db_%s_%s.png",
-                  centerX, centerZ, sizeBlocks, isoViewSlug(view), stamp);
+                  "%s_map_x%d_z%d_%db_%s_%s.png",
+                  app, centerX, centerZ, sizeBlocks, isoViewSlug(view), stamp);
     return std::string(name);
 }
 

@@ -3,9 +3,11 @@
  * @brief Полигон: приложение поверх платформы движка.
  */
 #include "app.h"
+#include "measure.h"
 #include "palette.h"
 #include "savegame.h"
 #include "audio/audio_engine.h"
+#include "core/clipboard.h"
 #include "core/log.h"
 #include "physics/raycast.h"
 #include "world/day_cycle.h"
@@ -36,6 +38,7 @@ PolygonApp::PolygonApp(platform::Host host, Options o)
         std::snprintf(row, sizeof(row), "row %02u: engine only", i);
         model_.rows.push_back(row);
     }
+    model_.touchControls = opt_.touchControls;
 }
 
 PolygonApp::~PolygonApp() = default;
@@ -44,9 +47,9 @@ void PolygonApp::setQuality(config::QualityLevel q) {
     auto& g = settings_.graphics;
     config::applyQualityLevel(g, q);
     g.preset = (config::GraphicsPreset)((u8)q + (u8)config::GraphicsPreset::Low);
-    // Кадры идут без ожидания экрана: поверхности без экрана ждать
-    // нечего, а окну полигона незачем.
-    g.frameRate = config::FrameRate::Unlimited;
+    // Без ожидания экрана: поверхности без экрана ждать нечего, а окну
+    // на компьютере незачем. Телефон ждёт экран, как игра.
+    g.frameRate = opt_.vsync ? config::FrameRate::Auto : config::FrameRate::Unlimited;
     opt_.quality = q;
 }
 
@@ -55,7 +58,7 @@ void PolygonApp::setQuality(config::QualityLevel q) {
 // ============================================================
 
 void PolygonApp::onWindowInit() {
-    vk_.setVsync(false);
+    vk_.setVsync(opt_.vsync);
     if (!vk_.init(host_.window)) {
         LOGE("полигон: Vulkan не встал");
         quit_ = true;
@@ -73,17 +76,13 @@ void PolygonApp::onWindowInit() {
         return;
     }
     render_->setOverlay([this](vk::Context& c) -> u32 {
-        if (!showGallery_) return 0u;
         galleryCalls_ = gallery_.flush(c);
         return galleryCalls_;
     });
     applyGeometry();
-    world::DayCycle day;
-    day.reset(0.35f);
     auto& cam = render_->camera();
     cam.setFog(90.f, 220.f);
-    cam.setSunDir(day.sunDirection());
-    cam.setSky(day.skyColor(), day.skyLight(), day.timeOfDay());
+    setSky(0.35f, 0.f);
     cam.setWorldSeed(sim_.seed());
     cam.setFirstPerson(false);
     cam.setThirdPersonDistance(6.f);
@@ -95,11 +94,29 @@ void PolygonApp::applyGeometry() {
     if (!render_) return;
     const VkExtent2D fb = vk_.extent();
     if (fb.width == 0 || fb.height == 0) return;
+    // Как у игры (Engine::applySurfaceGeometry): соотношение и размер
+    // кадра — у буфера кадра; касания и раскладка интерфейса — в
+    // размере окна; доворот, обещанный композитору, делаем сами — и в
+    // проекции, и в интерфейсе.
     auto& cam = render_->camera();
     cam.setAspect((f32)fb.width / (f32)fb.height);
     cam.setViewport(fb.width, fb.height);
     cam.setSurfaceRotation(vk_.surfaceRotationDegrees());
-    gallery_.setScreen((i32)fb.width, (i32)fb.height);
+    const i32 ww = host_.window.width(), wh = host_.window.height();
+    gallery_.setScreen(ww > 0 ? ww : (i32)fb.width, wh > 0 ? wh : (i32)fb.height);
+    gallery_.setSurfaceRotation(vk_.surfaceRotationDegrees());
+    LOGI("полигон: окно %dx%d, буфер %ux%u, доворот %u", ww, wh, fb.width, fb.height,
+         vk_.surfaceRotationDegrees());
+}
+
+void PolygonApp::setSky(f32 timeOfDay, f32 cloud) {
+    if (!render_) return;
+    world::DayCycle day;
+    day.reset(timeOfDay);
+    auto& cam = render_->camera();
+    cam.setSunDir(day.sunDirection());
+    cam.setSky(day.skyColor(), day.skyLight(), day.timeOfDay());
+    cam.setWeather(cloud, 0.f, 0.f, 0.f, glm::vec2(0.f));
 }
 
 void PolygonApp::onWindowResized() {
@@ -109,6 +126,16 @@ void PolygonApp::onWindowResized() {
 }
 
 void PolygonApp::onWindowTerm() {
+    // Замер без окна продолжать нечем, а новому рендеру после
+    // возвращения развёртку никто не запускал: обрываем и возвращаем
+    // полигон человеку.
+    if (ownScript_) {
+        LOGI("полигон: замер прерван — окно ушло");
+        setNotice("measure stopped");
+        script_ = nullptr;
+        ownScript_.reset();
+        toInteractive();
+    }
     if (!render_) return;
     vk_.waitIdle();
     render_->setOverlay(nullptr);
@@ -119,21 +146,31 @@ void PolygonApp::onWindowTerm() {
 }
 
 void PolygonApp::shutdown() {
-    onWindowTerm();
-    if (soundUp_) {
-        audio::engine().shutdown();
-        audio::engine().setOutput(nullptr);
-        soundUp_ = false;
+    // Выход — не сворачивание: восстанавливать после замера нечего.
+    if (ownScript_) {
+        script_ = nullptr;
+        ownScript_.reset();
     }
+    onWindowTerm();
+    stopSound();
     sim_.stop();
 }
 
 bool PolygonApp::startSound(bool capture) {
-    if (soundUp_) return true;
+    if (soundUp_ && captureSound_ == capture) return true;
+    stopSound();
     audio::engine().setOutput(capture ? (platform::AudioOutput*)&capture_ : &host_.audio);
     soundUp_ = audio::engine().init(48000);
+    captureSound_ = capture;
     if (!soundUp_) audio::engine().setOutput(nullptr);
     return soundUp_;
+}
+
+void PolygonApp::stopSound() {
+    if (!soundUp_) return;
+    audio::engine().shutdown();
+    audio::engine().setOutput(nullptr);
+    soundUp_ = false;
 }
 
 // ============================================================
@@ -166,17 +203,103 @@ void PolygonApp::followCamera(u32 who) {
 // Ввод (интерактивный режим)
 // ============================================================
 
+void PolygonApp::setTouchControls(bool on) {
+    opt_.touchControls = on;
+    model_.touchControls = on;
+    stickId_ = lookId_ = -1;
+    model_.stickOn = false;
+}
+
 void PolygonApp::onTouch(const platform::TouchEvent& e) {
-    const int phase = e.phase == platform::TouchPhase::Down ? 0
-                    : e.phase == platform::TouchPhase::Up   ? 1 : 2;
-    if (showGallery_) gallery_.touch(e.pointerId, e.x, e.y, phase);
+    using platform::TouchPhase;
+    const int phase = e.phase == TouchPhase::Down ? 0
+                    : e.phase == TouchPhase::Up || e.phase == TouchPhase::Cancel ? 1 : 2;
+    // Кнопки — первыми: палец на кнопке не водит ни стик, ни взгляд.
+    // Жест, отнятый системой, — не нажатие: палец «отпускается» вдали
+    // от всех кнопок.
+    const bool cancel = e.phase == TouchPhase::Cancel;
+    const bool ui = gallery_.touch(e.pointerId, cancel ? -1e6f : e.x, cancel ? -1e6f : e.y, phase);
+    if (!opt_.touchControls) return;
+
+    if (e.phase == TouchPhase::Cancel) {
+        stickId_ = lookId_ = -1;
+        model_.stickOn = false;
+        return;
+    }
+    if (phase == 0) {
+        if (ui) return;
+        // Левая половина экрана (правее панели виджетов, если она
+        // видна) — стик, правая — взгляд.
+        const bool left = e.x < (f32)gallery_.screenW() * 0.5f;
+        if (left && stickId_ < 0 && e.x > gallery_.panelRight()) {
+            stickId_ = e.pointerId;
+            model_.stickOn = true;
+            model_.stickX = model_.knobX = e.x;
+            model_.stickY = model_.knobY = e.y;
+        } else if (!left && lookId_ < 0) {
+            lookId_ = e.pointerId;
+            lookX_ = e.x;
+            lookY_ = e.y;
+        }
+        return;
+    }
+    if (e.pointerId == stickId_) {
+        if (phase == 1) {
+            stickId_ = -1;
+            model_.stickOn = false;
+            return;
+        }
+        // Ручка — под пальцем, но не дальше края стика.
+        const f32 R = gallery_.stickRadius();
+        glm::vec2 d{ e.x - model_.stickX, e.y - model_.stickY };
+        const f32 len = glm::length(d);
+        if (len > R) d *= R / len;
+        model_.knobX = model_.stickX + d.x;
+        model_.knobY = model_.stickY + d.y;
+    } else if (e.pointerId == lookId_) {
+        if (phase == 1) { lookId_ = -1; return; }
+        // Взгляд — ведением пальца: полный оборот за две ширины экрана.
+        const f32 perPx = 6.2832f / std::max(1.f, (f32)gallery_.screenW() * 2.f);
+        lookYaw_  -= (e.x - lookX_) * perPx;
+        lookPitch_ = std::clamp(lookPitch_ - (e.y - lookY_) * perPx, -1.3f, 0.6f);
+        lookX_ = e.x;
+        lookY_ = e.y;
+    }
+}
+
+void PolygonApp::saveNow() {
+    const auto st = saveSim(sim_, savePath());
+    LOGI("полигон: сохранение %s — %s", savePath().c_str(), save::statusString(st));
+    setNotice(st == save::SaveStatus::Ok ? "saved" : "save failed");
+}
+
+void PolygonApp::loadNow() {
+    if (render_) {
+        vk_.waitIdle();
+        for (const world::ChunkCoord& c : sim_.world().loadedCoords()) render_->forgetChunk(c);
+    }
+    const auto st = loadSim(sim_, savePath(), opt_.viewDistance);
+    LOGI("полигон: загрузка %s — %s", savePath().c_str(), save::statusString(st));
+    setNotice(st == save::SaveStatus::Ok ? "loaded" : "load failed");
 }
 
 bool PolygonApp::onKey(platform::Key k, bool down) {
     using platform::Key;
     switch (k) {
-        case Key::Back:      if (down) quit_ = true; return true;
-        case Key::Start:     if (down) showGallery_ = !showGallery_; return true;
+        case Key::Back:
+            // Замер можно оборвать, не закрывая полигон.
+            if (down && ownScript_) {
+                if (render_) render_->passSweep().stop();
+                LOGI("полигон: замер прерван");
+                setNotice("measure stopped");
+                script_ = nullptr;
+                toInteractive();
+                ownScript_.reset();
+                return true;
+            }
+            if (down) quit_ = true;
+            return true;
+        case Key::Start:     if (down) model_.showWidgets = !model_.showWidgets; return true;
         case Key::PadA:      jumpHeld_ = down; return true;
         case Key::PadThumbL: sprintHeld_ = down; return true;
         case Key::PadL1:     if (down) wantBreak_ = true; return true;
@@ -184,40 +307,51 @@ bool PolygonApp::onKey(platform::Key k, bool down) {
         // Другой участник: оба управляются командами, клавиатура ведёт
         // одного, а второй идёт за ним.
         case Key::PadY:      if (down) controlled_ = (controlled_ + 1) % Sim::PARTICIPANTS; return true;
-        case Key::PadX:
-            if (down) {
-                const auto st = saveSim(sim_, savePath());
-                LOGI("полигон: сохранение %s — %s", savePath().c_str(), save::statusString(st));
-            }
-            return true;
-        case Key::PadB:
-            if (down) {
-                if (render_) {
-                    vk_.waitIdle();
-                    for (const world::ChunkCoord& c : sim_.world().loadedCoords())
-                        render_->forgetChunk(c);
-                }
-                const auto st = loadSim(sim_, savePath(), opt_.viewDistance);
-                LOGI("полигон: загрузка %s — %s", savePath().c_str(), save::statusString(st));
-            }
-            return true;
+        case Key::PadX:      if (down) saveNow(); return true;
+        case Key::PadB:      if (down) loadNow(); return true;
         default: return false;
     }
 }
 
-void PolygonApp::interactiveCommands() {
+void PolygonApp::handleControls() {
+    const u32 p = model_.pressed;
+    model_.pressed = 0;
+    if (!p) return;
+    auto on = [&](Control c) { return (p & controlBit(c)) != 0; };
+    // Прыжок и правки — в команду этого же кадра (inputCommand).
+    if (on(Control::Jump))    jumpTap_ = true;
+    if (on(Control::Break))   wantBreak_ = true;
+    if (on(Control::Place))   wantPlace_ = true;
+    if (on(Control::Swap))    controlled_ = (controlled_ + 1) % Sim::PARTICIPANTS;
+    if (on(Control::Save))    saveNow();
+    if (on(Control::Load))    loadNow();
+    if (on(Control::Widgets)) model_.showWidgets = !model_.showWidgets;
+    if (on(Control::Measure)) startMeasure();
+}
+
+BodyCommand PolygonApp::inputCommand() {
     const f32 dt = TICK;
     lookYaw_   -= axes_.rx * 2.4f * dt * 4.f;
     lookPitch_  = std::clamp(lookPitch_ - axes_.ry * 1.6f * dt * 4.f, -1.3f, 0.6f);
 
+    // Стик касаний — как левый стик геймпада: -1..1, Y вниз.
+    glm::vec2 stick{ axes_.lx, axes_.ly };
+    if (model_.stickOn) {
+        const f32 R = gallery_.stickRadius();
+        stick = { (model_.knobX - model_.stickX) / R, (model_.knobY - model_.stickY) / R };
+    }
+
     const glm::vec2 fwd{ std::sin(lookYaw_), std::cos(lookYaw_) };
     const glm::vec2 right{ -std::cos(lookYaw_), std::sin(lookYaw_) };
     BodyCommand c;
-    c.move   = fwd * -axes_.ly + right * axes_.lx;
+    c.move   = fwd * -stick.y + right * stick.x;
+    if (glm::dot(c.move, c.move) > 1.f) c.move = glm::normalize(c.move);
     c.yaw    = std::atan2(c.move.x, c.move.y);
     if (glm::dot(c.move, c.move) < 0.01f) c.yaw = sim_.bodies()[controlled_].yaw;
-    c.jump   = jumpHeld_;
-    c.sprint = sprintHeld_;
+    c.jump   = jumpHeld_ || jumpTap_;
+    // Стик до упора — бег.
+    c.sprint = sprintHeld_ || glm::dot(stick, stick) > 0.9f;
+    jumpTap_ = false;
 
     // Правка — по лучу из камеры.
     if ((wantBreak_ || wantPlace_) && render_) {
@@ -231,7 +365,11 @@ void PolygonApp::interactiveCommands() {
         }
     }
     wantBreak_ = wantPlace_ = false;
-    sim_.push(controlled_, c);
+    return c;
+}
+
+void PolygonApp::interactiveCommands() {
+    sim_.push(controlled_, inputCommand());
 
     // Второй идёт за первым — тоже командой.
     const u32 other = (controlled_ + 1) % Sim::PARTICIPANTS;
@@ -247,6 +385,56 @@ void PolygonApp::interactiveCommands() {
 }
 
 // ============================================================
+// Сценарии
+// ============================================================
+
+bool PolygonApp::startMeasure() {
+    if (script_) {
+        LOGW("полигон: замер не начат — идёт другой сценарий");
+        return false;
+    }
+    ownScript_ = std::make_unique<MeasureScript>();
+    script_ = ownScript_.get();
+    LOGI("полигон: замер начат");
+    return true;
+}
+
+void PolygonApp::finishScript() {
+    const std::string sum = script_ ? script_->summary() : std::string();
+    script_ = nullptr;
+    if (!sum.empty()) {
+        LOGI("полигон: %s", sum.c_str());
+        setNotice(sum);
+    }
+    if (opt_.quitAfterScript) {
+        quit_ = true;
+        return;
+    }
+    toInteractive();
+}
+
+void PolygonApp::toInteractive() {
+    // Сценарий трогал мир, качество, небо, камеру и звук — вернуть
+    // человеку то, с чего полигон начинается.
+    opt_.fixedStep = false;
+    last_ = std::chrono::steady_clock::now();
+    setQuality(config::QualityLevel::Medium);
+    restartWorld(WorldKind::Course, opt_.seed);
+    setSky(0.35f, 0.f);
+    followCamera(controlled_);
+    model_.pressed = 0;
+    if (soundUp_ && captureSound_) startSound(false);
+}
+
+bool PolygonApp::copyJournal() {
+    const std::string text = sys::clipboardTextFromFile(crash::logPath());
+    if (text.empty()) return false;
+    const bool ok = host_.services.copyToClipboard(text.c_str());
+    LOGI("полигон: журнал в буфер обмена — %s", ok ? "да" : "нет");
+    return ok;
+}
+
+// ============================================================
 // Кадр
 // ============================================================
 
@@ -257,7 +445,7 @@ void PolygonApp::buildStatus() {
                   worldName(sim_.kind()), (unsigned long long)sim_.ticks(),
                   (double)a.x, (double)a.y, (double)a.z, (double)b.x, (double)b.y, (double)b.z,
                   sim_.world().loadedChunks());
-    model_.status = buf;
+    model_.status = notice_.empty() ? std::string(buf) : notice_ + "   " + buf;
 }
 
 void PolygonApp::frame() {
@@ -267,9 +455,17 @@ void PolygonApp::frame() {
         dt = std::clamp(std::chrono::duration<f32>(now - last_).count(), 0.f, 0.1f);
         last_ = now;
     }
+    lastDt_ = dt;
 
-    if (script_) script_->before(*this, frameIndex_);
-    else         interactiveCommands();
+    if (script_) {
+        // Нажатое во время сценария не копится: сохранение посреди
+        // проверок испортило бы их.
+        model_.pressed = 0;
+        script_->before(*this, frameIndex_);
+    } else {
+        handleControls();
+        if (!script_) interactiveCommands();
+    }
 
     sim_.advance(dt);
     sim_.stream(dt);
@@ -302,7 +498,10 @@ void PolygonApp::frame() {
         }
     }
 
-    if (script_ && !script_->after(*this, frameIndex_)) quit_ = true;
+    if (script_ && !script_->after(*this, frameIndex_)) {
+        finishScript();
+        ownScript_.reset();
+    }
     ++frameIndex_;
 }
 

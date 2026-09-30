@@ -16,3 +16,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "VoxelRPG"
 include ':app'
+
+// Полигон движка на телефоне: APK из одного движка (polygon/android).
+include ':polygon'
+project(':polygon').projectDir = file('polygon/android')

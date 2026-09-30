@@ -11,6 +11,7 @@
 #include "world/block.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -22,25 +23,38 @@ namespace {
 
 AutoResult* gResult = nullptr;
 const char* gGroup = "";
+bool        gJournal = false;
+
+/// Строка отчёта: в stdout и, на телефоне, в журнал.
+void say(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+void say(const char* fmt, ...) {
+    char line[512];
+    va_list ap;
+    va_start(ap, fmt);
+    std::vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    std::printf("%s\n", line);
+    if (gJournal) LOGI("%s", line);
+}
 
 void group(const char* name) {
     gGroup = name;
-    std::printf("\n  %s\n", name);
+    say("\n  %s", name);
 }
 
 void check(bool cond, const char* what) {
     ++gResult->checks;
     if (cond) {
-        std::printf("    ok   %s\n", what);
+        say("    ok   %s", what);
     } else {
         ++gResult->failed;
-        std::printf("    FAIL %s  [%s]\n", what, gGroup);
+        say("    FAIL %s  [%s]", what, gGroup);
     }
 }
 
 void skip(const char* what) {
     ++gResult->skipped;
-    std::printf("    --   %s (нет поверхности)\n", what);
+    say("    --   %s (нет поверхности)", what);
 }
 
 /// Тела стоят: такты без команд.
@@ -391,17 +405,135 @@ void gallery(PolygonApp& app) {
     g.context().setTextRunSink(nullptr);
 }
 
+// ============================================================
+// Управление касаниями (APK полигона)
+// ============================================================
+
+platform::TouchEvent touch(platform::TouchPhase ph, i32 id, f32 x, f32 y) {
+    platform::TouchEvent e;
+    e.phase = ph;
+    e.pointerId = id;
+    e.x = x;
+    e.y = y;
+    return e;
+}
+
+void tapRect(PolygonApp& app, i32 id, const ui::Rect& r) {
+    using platform::TouchPhase;
+    app.onTouch(touch(TouchPhase::Down, id, r.x + r.w * 0.5f, r.y + r.h * 0.5f));
+    app.onTouch(touch(TouchPhase::Up, id, r.x + r.w * 0.5f, r.y + r.h * 0.5f));
+}
+
+void touchControls(PolygonApp& app) {
+    using platform::TouchPhase;
+    group("полигон: управление касаниями — телефон без клавиатуры");
+    Gallery& g = app.gallery();
+    GalleryModel& m = app.model();
+    app.setTouchControls(true);
+    app.restartWorld(WorldKind::Plaza, 7);
+    app.sim().waitForGround(30.f);
+    g.build(m);
+
+    // Кнопки — столбцом у правого края, друг на друга не наезжают и
+    // не лезут на панель виджетов и строку состояния.
+    const i32 W = 960, H = 540;
+    g.setScreen(W, H);
+    g.build(m);
+    bool apart = true, inside = true;
+    for (u32 i = 0; i < CONTROL_COUNT; ++i) {
+        const ui::Rect a = g.controlRect((Control)i);
+        inside &= a.w > 0.f && a.x > g.panelRight() && a.x + a.w <= (f32)W &&
+                  a.y >= 0.f && a.y + a.h < (f32)H - g.context().lineStep(2.f);
+        for (u32 j = i + 1; j < CONTROL_COUNT; ++j) {
+            const ui::Rect b = g.controlRect((Control)j);
+            apart &= a.y + a.h <= b.y || b.y + b.h <= a.y || a.x + a.w <= b.x || b.x + b.w <= a.x;
+        }
+    }
+    check(inside && apart, "столбец кнопок справа: все на экране, не перекрываются");
+    check(g.context().interactiveCount() == 2 + CONTROL_COUNT,
+          "нажимаемых областей — виджеты и кнопки управления");
+
+    // Стик: палец слева, правее панели, ведём вперёд до упора.
+    const f32 sx = (g.panelRight() + (f32)W * 0.5f) * 0.5f, sy = (f32)H * 0.6f;
+    app.onTouch(touch(TouchPhase::Down, 5, sx, sy));
+    app.onTouch(touch(TouchPhase::Move, 5, sx, sy - 400.f));
+    BodyCommand c = app.inputCommand();
+    const glm::vec2 fwd{ std::sin(app.lookYaw()), std::cos(app.lookYaw()) };
+    check(m.stickOn && glm::dot(c.move, fwd) > 0.95f && c.sprint,
+          "стик вперёд до упора — идти вперёд по взгляду, бегом");
+    app.onTouch(touch(TouchPhase::Up, 5, sx, sy - 400.f));
+    c = app.inputCommand();
+    check(!m.stickOn && glm::dot(c.move, c.move) < 0.01f, "палец отпущен — стоять");
+
+    // Взгляд: палец справа ведём влево — поворот.
+    const f32 yaw0 = app.lookYaw();
+    app.onTouch(touch(TouchPhase::Down, 6, (f32)W * 0.7f, sy));
+    app.onTouch(touch(TouchPhase::Move, 6, (f32)W * 0.7f - 200.f, sy));
+    app.onTouch(touch(TouchPhase::Up, 6, (f32)W * 0.7f - 200.f, sy));
+    check(app.lookYaw() > yaw0 + 0.1f, "палец справа поворачивает взгляд");
+
+    // Стик и кнопка разом: второй палец жмёт прыжок, пока первый ведёт.
+    app.onTouch(touch(TouchPhase::Down, 7, sx, sy));
+    app.onTouch(touch(TouchPhase::Move, 7, sx + 30.f, sy));
+    tapRect(app, 8, g.controlRect(Control::Jump));
+    app.handleControls();
+    c = app.inputCommand();
+    check(c.jump && c.move.x * c.move.x + c.move.y * c.move.y > 0.01f,
+          "кнопка вторым пальцем, пока первый держит стик: прыжок на ходу");
+    app.onTouch(touch(TouchPhase::Up, 7, sx + 30.f, sy));
+    c = app.inputCommand();
+    check(!c.jump, "прыжок — один раз на нажатие");
+
+    // Смена участника, сохранение, панель.
+    const u32 who = app.controlled();
+    tapRect(app, 9, g.controlRect(Control::Swap));
+    app.handleControls();
+    check(app.controlled() != who, "SWAP — ведём другого участника");
+    std::remove(app.savePath().c_str());
+    tapRect(app, 10, g.controlRect(Control::Save));
+    app.handleControls();
+    std::FILE* f = std::fopen(app.savePath().c_str(), "rb");
+    check(f != nullptr, "SAVE — сохранение файлом движка");
+    if (f) std::fclose(f);
+    const bool shown = m.showWidgets;
+    tapRect(app, 11, g.controlRect(Control::Widgets));
+    app.handleControls();
+    g.build(m);
+    check(m.showWidgets != shown && g.panelRight() == 0.f && g.buttonRect().w == 0.f,
+          "PANEL прячет виджеты, кнопки управления остаются");
+    tapRect(app, 12, g.controlRect(Control::Widgets));
+    app.handleControls();
+
+    // Без поверхности замер не начинается сам по себе, но встаёт
+    // сценарием — и не поверх другого.
+    check(app.scripted() && !app.startMeasure(), "замер не встаёт поверх идущего сценария");
+
+    app.setTouchControls(false);
+    g.setScreen(W, H);
+    g.build(m);
+}
+
 } // namespace
 
 void AutoScript::logic(PolygonApp& app) {
     gResult = &result_;
-    std::printf("полигон: автоматический режим (%s)\n",
-                app.drawing() ? "кадры на поверхности без экрана" : "без поверхности");
+    gJournal = journal_;
+    say("полигон: автоматический режим (%s)",
+        app.drawing() ? "кадры на поверхности" : "без поверхности");
     paletteAndWorlds(app);
     participants(app);
     editsAndSave(app);
     sound(app);
     gallery(app);
+    touchControls(app);
+}
+
+std::string AutoScript::summary() const {
+    char buf[160];
+    std::snprintf(buf, sizeof(buf), "checks %u/%u%s, skipped %u",
+                  result_.checks - result_.failed, result_.checks,
+                  result_.failed ? " FAILED" : " ok", result_.skipped);
+    return buf;
 }
 
 // ============================================================

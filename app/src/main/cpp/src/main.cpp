@@ -42,7 +42,9 @@
 #include "content/content.h"
 #include "platform/app.h"
 #if defined(__ANDROID__)
+#include "platform/android/android_file_picker.h"
 #include "platform/android/android_runner.h"
+#include <jni.h>
 #else
 #include "platform/headless/headless_runner.h"
 #include <cstdlib>
@@ -3496,13 +3498,36 @@ struct Engine final : platform::App {
 
 #if defined(__ANDROID__)
 // ============================================================
+// Ответ системного выбора файла из MainActivity (Java).
+//
+// Имя собирается по правилам JNI из пакета и класса игры: любая правка
+// имени класса в Java обязана прийти и сюда, иначе метод не свяжется и
+// игра упадёт при первом же выборе файла. Потому обёртка и живёт в
+// игре: класс активности — её, а движок принимает только путь
+// (sys::onFilePicked).
+// ============================================================
+extern "C" JNIEXPORT void JNICALL
+Java_com_voxelrpg_game_MainActivity_nativeWorldPicked(JNIEnv* env, jclass, jstring path) {
+    if (!path) {
+        sys::onFilePicked(nullptr);
+        return;
+    }
+    // Строку не отдали (нехватка памяти) — как отмена: ожидание
+    // выбора обязано кончиться в любом случае.
+    const char* chars = env->GetStringUTFChars(path, nullptr);
+    sys::onFilePicked(chars);
+    if (chars) env->ReleaseStringUTFChars(path, chars);
+}
+
+// ============================================================
 // Точка входа. Вызывается из android_native_app_glue (код на C),
 // поэтому имя не должно искажаться C++-манглингом. Цикл событий и
 // кадров — у платформы (platform::runAndroid), игра — Engine.
 // ============================================================
 extern "C" void android_main(android_app* app) {
     // Первым делом — журнал: всё, что случится раньше, увидеть нельзя.
-    crash::init(app->activity ? app->activity->internalDataPath : nullptr,
+    crash::init("VoxelRPG",
+                app->activity ? app->activity->internalDataPath : nullptr,
                 app->activity ? app->activity->externalDataPath : nullptr);
 
     LOGI("================================================");
@@ -3544,7 +3569,7 @@ static int runWithoutWindow(const std::vector<std::string>& assets,
                             const std::string& data, u32 frames) {
     ::mkdir(data.c_str(), 0755);   // есть — не беда
     platform::HeadlessPlatform platform(assets, data, 1280, 720);
-    crash::init(data.c_str(), nullptr);
+    crash::init("VoxelRPG", data.c_str(), nullptr);
     LOGI("VoxelRPG без окна: %u кадров, данные: %s", frames, data.c_str());
     content::registerAll(platform.assets);
 
@@ -3594,7 +3619,7 @@ int main(int argc, char** argv) {
 
     // Журнал — в каталог данных, как на телефоне.
     const std::string data = platform.services.dataDir();
-    crash::init(data.c_str(), nullptr);
+    crash::init("VoxelRPG", data.c_str(), nullptr);
     LOGI("================================================");
     LOGI(" VoxelRPG: компьютер (SDL3)");
 #ifdef VOXEL_BUILD_SHA

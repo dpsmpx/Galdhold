@@ -1563,7 +1563,9 @@ void testIsoChunksAndFileName() {
                                                   View::North, 1789223417LL);
         char m[300];
         std::snprintf(m, sizeof(m), "имя: %s", n.c_str());
-        check(n.rfind("voxelrpg_map_", 0) == 0, m);
+        // Начало — имя приложения поверх движка (crash::init);
+        // проверки движка его не задают, и снимок подписан «engine».
+        check(n.rfind("engine_map_", 0) == 0, m);
         check(n.find("x-42") != std::string::npos, "координата X со знаком");
         check(n.find("z128") != std::string::npos, "координата Z");
         check(n.find("100b") != std::string::npos, "размер области в блоках");
