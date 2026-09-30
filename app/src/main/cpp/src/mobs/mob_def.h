@@ -7,6 +7,7 @@
 #include "../entity/locomotion.h"
 #include <glm/glm.hpp>
 #include <string>
+#include <string_view>
 
 namespace platform { class Assets; }
 namespace data { class Errors; }
@@ -188,5 +189,8 @@ private:
 };
 
 inline const MobRegistry& mobRegistry() { return MobRegistry::instance(); }
+
+/// Вид по ключу файла контента ("wolf"); нет такого — MOB_NONE.
+u16 mobByKey(std::string_view key);
 
 } // namespace mobs

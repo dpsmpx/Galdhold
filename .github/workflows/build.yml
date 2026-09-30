@@ -201,6 +201,8 @@ jobs:
           # ни размеров, и мир населён пустыми телами.
           need 'assets/content/weapons.toml'
           need 'assets/content/items.toml'
+          need 'assets/content/recipes.toml'
+          need 'assets/content/loot.toml'
           need 'assets/content/mobs.toml'
           need 'assets/content/npcs.toml'
 

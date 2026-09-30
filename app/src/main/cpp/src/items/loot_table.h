@@ -1,11 +1,14 @@
 /**
  * @file loot_table.h
- * @brief Предметы: определения, инвентарь, лут, подбор, использование.
+ * @brief Предметы: таблицы добычи, описания — из content/loot.toml.
  */
 #pragma once
 #include "../core/types.h"
 #include "item_stack.h"
 #include <vector>
+
+namespace platform { class Assets; }
+namespace data { class Errors; }
 
 namespace items {
 
@@ -34,14 +37,23 @@ struct LootTable {
               f32 chanceModifier = 1.0f) const;
 };
 
-/// Реестр лут-таблиц. Привязан к mob id (u16).
+/// Реестр лут-таблиц. Привязан к mob id (u16). Таблицы — из файла
+/// content/loot.toml (DECISIONS Р8), по ключу вида.
 class LootRegistry {
 public:
     static const LootRegistry& instance();
     const LootTable& get(u16 mobId) const;
 
+    /// Прочитать content/loot.toml. Звать после предметов: записи
+    /// называют их ключами. Файл заменяет всё прежнее; вид без
+    /// раздела не роняет ничего.
+    static bool load(const platform::Assets& assets, data::Errors& err);
+    /// Задать таблицу кодом — для генераторов.
+    static void define(u16 mobId, LootTable table);
+
 private:
-    LootRegistry();
+    LootRegistry() = default;
+    static LootRegistry& mutableInstance();
     LootTable tables_[256];
 };
 

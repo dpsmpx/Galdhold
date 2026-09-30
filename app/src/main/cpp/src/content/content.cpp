@@ -5,8 +5,10 @@
 #include "content.h"
 #include "../audio/sound_registry.h"
 #include "../combat/weapon.h"
+#include "../crafting/recipe.h"
 #include "../data/toml.h"
 #include "../items/item_def.h"
+#include "../items/loot_table.h"
 #include "../mobs/mob_def.h"
 #include "../npc/npc_def.h"
 #include "../render/flora_models.h"
@@ -24,7 +26,9 @@ bool registerAll(const platform::Assets& assets) {
     // имени; предметы — до всего, что ссылается на них по ключу.
     combat::WeaponRegistry::load(assets, err);
     items::ItemRegistry::load(assets, err);
+    crafting::RecipeRegistry::load(assets, err);
     mobs::MobRegistry::load(assets, err);
+    items::LootRegistry::load(assets, err);
     npc::NpcRegistry::load(assets, err);
     return err.report("содержимое игры");
 }

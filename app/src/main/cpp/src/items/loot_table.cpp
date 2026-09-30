@@ -1,12 +1,15 @@
 /**
  * @file loot_table.cpp
- * @brief Предметы: определения, инвентарь, лут, подбор, использование.
+ * @brief Предметы: таблицы добычи, описания — из content/loot.toml.
  */
 #include "loot_table.h"
 #include "item_def.h"
 #include "../mobs/mob_def.h"
 #include "../core/log.h"
+#include "../data/toml.h"
 #include <random>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace items {
@@ -50,87 +53,63 @@ void LootTable::roll(std::vector<ItemStack>& out, f32 chanceModifier) const {
     }
 }
 
-LootRegistry::LootRegistry() {
-    using namespace mobs;
-
-    // ---- Sheep ----
-    {
-        LootTable t;
-        t.entries.push_back({ ITEM_LEATHER, 1, 2, 0.9f, 0.f });
-        t.entries.push_back({ ITEM_MEAT_RAW, 1, 2, 0.7f, 0.f });
-        tables_[MOB_SHEEP] = t;
-    }
-
-    // ---- Cow ----
-    {
-        LootTable t;
-        t.entries.push_back({ ITEM_LEATHER, 1, 3, 1.0f, 0.f });
-        t.entries.push_back({ ITEM_MEAT_RAW, 2, 3, 0.9f, 0.f });
-        tables_[MOB_COW] = t;
-    }
-
-    // ---- Chicken ----
-    {
-        LootTable t;
-        t.entries.push_back({ ITEM_MEAT_RAW, 1, 1, 0.8f, 0.f });
-        t.entries.push_back({ ITEM_BONE,    1, 1, 0.4f, 0.f });
-        tables_[MOB_CHICKEN] = t;
-    }
-
-    // ---- Wolf ----
-    {
-        LootTable t;
-        t.entries.push_back({ ITEM_LEATHER, 1, 2, 0.8f, 0.f });
-        t.entries.push_back({ ITEM_BONE,    1, 2, 0.6f, 0.f });
-        t.entries.push_back({ ITEM_MEAT_RAW, 1, 2, 0.5f, 0.f });
-        tables_[MOB_WOLF] = t;
-    }
-
-    // ---- Skeleton ----
-    {
-        LootTable t;
-        t.entries.push_back({ ITEM_BONE,     1, 3, 1.0f, 0.f });
-        t.entries.push_back({ ITEM_IRON_ORE, 1, 1, 0.3f, 0.f });
-        t.entries.push_back({ ITEM_IRON_INGOT, 1, 1, 0.15f, 0.2f });
-        tables_[MOB_SKELETON] = t;
-    }
-
-    // ---- Goblin ----
-    {
-        LootTable t;
-        t.entries.push_back({ ITEM_LEATHER,    1, 2, 0.7f, 0.f });
-        t.entries.push_back({ ITEM_IRON_ORE,   1, 2, 0.4f, 0.f });
-        t.entries.push_back({ ITEM_GOLD_ORE,   1, 1, 0.15f, 0.f });
-        t.entries.push_back({ ITEM_IRON_DAGGER,1, 1, 0.08f, 0.3f });
-        tables_[MOB_GOBLIN] = t;
-    }
-
-    // ---- Slime ----
-    {
-        LootTable t;
-        t.entries.push_back({ ITEM_CLOTH, 1, 2, 0.9f, 0.f });
-        t.entries.push_back({ ITEM_LEAVES,1, 1, 0.3f, 0.f });
-        tables_[MOB_SLIME] = t;
-    }
-
-    // ---- Хозяева подземелий ----
-    //
-    // Сердце — всегда: босс один на подземелье и не возвращается, и
-    // терять добытое ему на невезении кубика нельзя. Золото — чтобы
-    // было чем заплатить за стол алхимика на обратной дороге.
-    for (u16 boss : { (u16)MOB_BOSS_WARDEN, (u16)MOB_BOSS_HOLLOW }) {
-        LootTable t;
-        t.entries.push_back({ ITEM_DEEP_HEART, 1, 1, 1.0f, 0.f });
-        t.entries.push_back({ ITEM_GOLD_INGOT, 1, 2, 1.0f, 0.f });
-        tables_[boss] = t;
-    }
-
-    LOGI("LootRegistry: %u таблиц", 9);
-}
-
-const LootRegistry& LootRegistry::instance() {
+LootRegistry& LootRegistry::mutableInstance() {
     static LootRegistry r;
     return r;
+}
+
+const LootRegistry& LootRegistry::instance() { return mutableInstance(); }
+
+void LootRegistry::define(u16 mobId, LootTable table) {
+    if (mobId >= 256) return;
+    mutableInstance().tables_[mobId] = std::move(table);
+}
+
+bool LootRegistry::load(const platform::Assets& assets, data::Errors& err) {
+    const usize before = err.count();
+    data::Document doc;
+    if (!doc.load(assets, "content/loot.toml", err)) return false;
+    data::Table root = doc.root();
+
+    LootRegistry& r = mutableInstance();
+    for (LootTable& t : r.tables_) t.entries.clear();
+
+    usize tables = 0;
+    for (const std::string& k : root.keys()) {
+        data::Table t = root.table(k, err);
+        const u16 mob = mobs::mobByKey(k);
+        if (mob == mobs::MOB_NONE) {
+            root.fail(err, k, "такого вида нет в mobs::MobId");
+            continue;
+        }
+        if (!t.valid()) continue;
+        LootTable table;
+        for (data::Table& e : t.tables("drops", err)) {
+            LootEntry le;
+            const std::string item = e.string("item", err);
+            le.itemId      = itemByKey(item);
+            if (le.itemId == ITEM_NONE && !item.empty())
+                e.fail(err, "item", "«" + item + "» — такого предмета нет");
+            le.minCount    = (u16)e.integer("min", 1, err);
+            le.maxCount    = (u16)e.integer("max", 1, err);
+            le.chance      = e.number("chance", 1.f, err);
+            le.rarityBonus = e.number("rarity_bonus", 0.f, err);
+            if (le.minCount < 1 || le.maxCount < le.minCount)
+                e.fail(err, "max", "сколько — от min до max, и хотя бы одна штука");
+            if (le.chance <= 0.f || le.chance > 1.f)
+                e.fail(err, "chance", "вероятность — больше 0 и не больше 1");
+            e.finish(err);
+            table.entries.push_back(le);
+        }
+        t.finish(err);
+        r.tables_[mob] = std::move(table);
+        ++tables;
+    }
+
+    const bool ok = err.count() == before;
+    LOGI("LootRegistry: из %s — %zu таблиц%s", doc.name().c_str(), tables,
+         ok ? "" : ", с ошибками");
+    return ok;
 }
 
 const LootTable& LootRegistry::get(u16 mobId) const {

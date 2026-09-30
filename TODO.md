@@ -5,12 +5,11 @@ Git и `docs/CHANGELOG.md`, устройство систем — в `docs/`.
 
 ## Обычный долг
 
-- **Остальной контент — в TOML**: оружие, предметы, виды мобов и
-  жителей описаны файлами (`content/weapons.toml`, `content/items.toml`,
-  `content/mobs.toml`, `content/npcs.toml`, механизм —
-  `docs/ARCHITECTURE.md` §1.5), а в коде ещё записаны рецепты
-  (`crafting/recipe.cpp`), таблицы добычи (`items/loot_table.cpp`),
-  диалоги, сюжетные главы и перевод (`config/content_ru.cpp`).
+- **Остальной контент — в TOML**: оружие, предметы, рецепты, мобы,
+  добыча и жители описаны файлами (`content/*.toml`, механизм —
+  `docs/ARCHITECTURE.md` §1.5), а в коде ещё записаны диалоги
+  (`npc/dialogue.cpp`), сюжетные главы (`quests/story.cpp`) и перевод
+  (`config/content_ru.cpp`).
   Переносить по реестру за раз тем же путём: файл, `load`, сверка
   значений с прежними, проверка в hostcheck.
 - **Графика на устройствах**: первый замер на телефоне (30 сентября

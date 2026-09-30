@@ -33848,6 +33848,81 @@ void testContentFiles() {
         check(items::ItemRegistry::load(gameData, again), "настоящий файл предметов читается снова");
     }
 
+    // ---- Рецепты: номер — место в файле, предметы — по ключу ----
+    {
+        const auto& R = crafting::recipes();
+        const auto& sticks = R.get(1);
+        check(R.count() == 50 && sticks.id == 1 && std::string(sticks.name) == "Sticks" &&
+              sticks.output.itemId == items::ITEM_STICK && sticks.output.count == 4 &&
+              sticks.tool == world::Tool::Axe && sticks.toolTier == 1 &&
+              sticks.inputs.size() == 1 && sticks.inputs[0].itemId == items::ITEM_WOOD,
+              "первый рецепт в файле — палки из полена топором");
+        const crafting::Recipe* hatchet = nullptr;
+        const crafting::Recipe* staff = nullptr;
+        for (const auto& r : R.all()) {
+            if (r.output.itemId == items::ITEM_FLINT_HATCHET) hatchet = &r;
+            if (r.output.itemId == items::ITEM_FIRE_STAFF) staff = &r;
+        }
+        check(hatchet && hatchet->inputs.size() == 3 &&
+              hatchet->inputs[0].itemId == items::ITEM_FLINT &&
+              hatchet->inputs[1].itemId == items::ITEM_STICK && hatchet->inputs[1].count == 2 &&
+              hatchet->inputs[2].itemId == items::ITEM_LEAVES,
+              "ингредиенты — в порядке файла");
+        check(staff && staff->station == crafting::StationType::Anvil &&
+              staff->requiredLevel == 6 && staff->requiresCraftMaster,
+              "посох огня: наковальня, шестой уровень, мастер ремесла");
+    }
+    // ---- Добыча: по ключу вида, предметы — по ключу ----
+    {
+        const auto& wolf = items::loot().get(mobs::MOB_WOLF).entries;
+        check(wolf.size() == 3 && wolf[0].itemId == items::ITEM_LEATHER &&
+              wolf[0].minCount == 1 && wolf[0].maxCount == 2 && wolf[0].chance == 0.8f,
+              "добыча с волка прочитана из content/loot.toml");
+        const auto& boss = items::loot().get(mobs::MOB_BOSS_HOLLOW).entries;
+        check(boss.size() == 2 && boss[0].itemId == items::ITEM_DEEP_HEART &&
+              boss[0].chance == 1.f,
+              "с хозяина подземелья сердце падает всегда");
+        check(items::loot().get(mobs::MOB_WITCH).entries.empty(),
+              "вид без раздела не роняет ничего");
+    }
+    {
+        struct Mem : platform::Assets {
+            std::string text;
+            bool read(const char* path, std::vector<u8>& out) const override {
+                out.assign(text.begin(), text.end());
+                (void)path;
+                return true;
+            }
+        } mem;
+        mem.text = "[[recipe]]\nname = \"X\"\ninputs = { mithril = 1, wood = 0 }\n"
+                   "output = \"stick\"\n";
+        data::Errors err;
+        check(!crafting::RecipeRegistry::load(mem, err), "рецепт с ошибками не проходит");
+        bool item = false, zero = false;
+        for (const std::string& e : err.list()) {
+            if (e.find("mithril") != std::string::npos) item = true;
+            if (e.find("[recipe 1.inputs] wood") != std::string::npos) zero = true;
+        }
+        check(item && zero, "названы чужой предмет и пустое количество — с номером рецепта");
+
+        mem.text = "[dragon]\ndrops = [ { item = \"bone\" } ]\n"
+                   "[wolf]\ndrops = [ { item = \"bone\", chance = 1.5 } ]\n";
+        data::Errors lerr;
+        check(!items::LootRegistry::load(mem, lerr), "добыча с ошибками не проходит");
+        bool mob = false, chance = false;
+        for (const std::string& e : lerr.list()) {
+            if (e.find("dragon") != std::string::npos) mob = true;
+            if (e.find("[wolf.drops 1] chance") != std::string::npos) chance = true;
+        }
+        check(mob && chance, "названы чужой вид и невозможный шанс");
+
+        const platform::DirAssets gameData({ "app/src/main/data" });
+        data::Errors again;
+        check(crafting::RecipeRegistry::load(gameData, again) &&
+              items::LootRegistry::load(gameData, again),
+              "настоящие файлы рецептов и добычи читаются снова");
+    }
+
     // ---- Мобы и жители: всё из файла, и файл проверяется целиком ----
     {
         const auto& wolf = mobs::mobRegistry().get(mobs::MOB_WOLF);
