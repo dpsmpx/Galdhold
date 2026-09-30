@@ -33,6 +33,11 @@ public:
     /// ни терминала, ни stdout: читается только файл журнала.
     void setJournal(bool on) { journal_ = on; }
 
+    /// Путь телефона после проверок (PolygonApp::onScriptDone при
+    /// --phone): полигон отдан человеку — касания и кнопки на месте,
+    /// экран — окна, итог и журнал отданы, MEASURE запускает замер.
+    void afterOnPhone(PolygonApp& app);
+
     const AutoResult& result() const { return result_; }
     /// Сколько кадров нужно прогону (с запасом): для runHeadless.
     static constexpr u32 MAX_FRAMES = 2000;

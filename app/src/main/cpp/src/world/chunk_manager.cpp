@@ -3,9 +3,7 @@
  * @brief Мир VoxelRPG: воксельный мир движка над рельефом игры.
  */
 #include "chunk_manager.h"
-#include "debug_scene.h"
 #include "flora.h"
-#include "../config/settings.h"
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -26,10 +24,7 @@ void TerrainSource::generate(Chunk& c) const {
     static thread_local std::vector<TerrainGenerator::Column> columns;
     computeChunkColumns(gen_, cx, cz, columns);
 
-    if (config::settingsConst().debugScene)
-        buildMinimalScene(c);
-    else
-        generateChunkVoxels(c, gen_, columns.data(), seed_);
+    generateChunkVoxels(c, gen_, columns.data(), seed_);
 
     // Высоты поверхности — из тех же колонок, что уже посчитаны.
     // Даром: колонки всё равно в руках, а спрашивающему высоту
@@ -39,10 +34,6 @@ void TerrainSource::generate(Chunk& c) const {
         for (i32 z = 0; z < CHUNK_SIZE; ++z)
             c.surfaceY[(usize)x * CHUNK_SIZE + z] =
                 (i16)columns[(usize)x * CHUNK_SIZE + z].surface;
-}
-
-bool TerrainSource::acceptsDeltas() const {
-    return !config::settingsConst().debugScene;
 }
 
 void TerrainSource::models(const Chunk& c, std::vector<FloraInstance>& out) const {

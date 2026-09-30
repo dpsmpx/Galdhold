@@ -16,15 +16,13 @@
 namespace world {
 
 /// Источник мира VoxelRPG: рельеф, биомы, реки, постройки и растения
-/// из зерна — или, если включена настройка, сцена сверки рендеров
-/// (world/debug_scene.h).
+/// из зерна.
 class TerrainSource final : public WorldSource {
 public:
     explicit TerrainSource(u64 seed) : seed_(seed), gen_(seed) {}
 
     u64  seed() const override { return seed_; }
     void generate(Chunk& c) const override;
-    bool acceptsDeltas() const override;
     void models(const Chunk& c, std::vector<FloraInstance>& out) const override;
     i32  surfaceHeight(i32 wx, i32 wz) const override { return gen_.surfaceHeight(wx, wz); }
     u16  boundaryBlock() const override { return BEDROCK; }

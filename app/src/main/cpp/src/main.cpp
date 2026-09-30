@@ -37,7 +37,6 @@
 #include "vk/vk_context.h"
 
 #include "world/chunk_manager.h"
-#include "world/debug_scene.h"
 #include "world/block_types.h"
 #include "content/content.h"
 #include "platform/app.h"
@@ -408,9 +407,6 @@ struct Engine final : platform::App {
     i32 continueSlot = -1;
 
     glm::vec2 cameraYawPitch{ 0.f, -0.35f };
-    /// Счётчики отладочной сцены — только для доказательства изоляции.
-    f32 debugSceneTimer_  = 0.f;
-    u64 debugSceneFrames_ = 0;
     glm::vec3 playerSpawn{ 4.5f, 60.f, 4.5f };
 
     u32 btnJump_    = 0;
@@ -823,11 +819,11 @@ struct Engine final : platform::App {
 
         // Игра начинается с главного меню. Кроме двух случаев: окно
         // пересоздано посреди игры — тогда в неё и возвращаемся; и
-        // замерочные режимы (отладочная сцена, развёртка проходов) —
-        // они меряют кадр игры, и меню поверх него испортило бы замер.
+        // развёртка проходов — она меряет кадр игры, и меню поверх
+        // него испортило бы замер.
         {
             const auto& st = cfg::settingsConst();
-            if (resumeInGame_ || st.debugScene || st.renderPassSweep)
+            if (resumeInGame_ || st.renderPassSweep)
                 ui->enterGame();
             else
                 enterMainMenu();
@@ -895,11 +891,9 @@ struct Engine final : platform::App {
     /// Уход из игры — общее у сворачивания и выхода: мир в свой слот,
     /// превью, настройки, журнал в буфер обмена.
     void leaveWindow() {
-        // Отладочная сцена — не мир игрока: записать её в автосейв
-        // значит затереть настоящее сохранение ровной землёй.
         const bool inGame = initialized && player && world &&
                             !(ui && ui->atMainMenu);
-        if (inGame && !cfg::settingsConst().debugScene) {
+        if (inGame) {
             // Только из игры. В главном меню мир уже сохранён —
             // выходом в меню, — или в нём вовсе не играли: свежий мир
             // первого запуска записывать незачем.
@@ -1159,10 +1153,7 @@ struct Engine final : platform::App {
     /// свободный; свободных нет — в слот автосохранения (создание мира
     /// об этом спрашивает заранее, здесь же это первый мир первого
     /// запуска при полностью занятых слотах).
-    ///
-    /// Отладочная сцена — не мир игрока: её не пишут никуда.
     void saveWorld() {
-        if (cfg::settingsConst().debugScene) return;
         if (!home_.valid) {
             u32 p = save::SaveManager::AUTOSAVE_PROFILE;
             u32 s = save::SaveManager::AUTOSAVE_SLOT;
@@ -1670,10 +1661,8 @@ struct Engine final : platform::App {
     /// Пауза → главное меню: сохранить, снять превью, выйти.
     void exitToMenu() {
         if (!ui || !player || !world) return;
-        if (!cfg::settingsConst().debugScene) {
-            saveWorld();
-            renderWorldPreview();
-        }
+        saveWorld();
+        renderWorldPreview();
         enterMainMenu();
     }
 
@@ -2100,85 +2089,10 @@ struct Engine final : platform::App {
         if (ui) ui->setSurfaceRotation(vk.surfaceRotationDegrees());
     }
 
-    /// Кадр отладочной сцены: камера, подгрузка чанков и больше ничего.
-    void updateDebugScene(f32 timeSec) {
-        (void)timeSec;
-        const glm::vec3 eye{ world::SCENE_EYE_X, world::SCENE_EYE_Y,
-                             world::SCENE_EYE_Z };
-
-        auto& cam = render->camera();
-        cam.setDebugCamera(eye, world::SCENE_YAW, world::SCENE_PITCH);
-        cam.setSunDir({ world::SCENE_SUN_X, world::SCENE_SUN_Y, world::SCENE_SUN_Z });
-        cam.setSky({ world::SCENE_SKY_R, world::SCENE_SKY_G, world::SCENE_SKY_B },
-                   world::SCENE_SKY_LIGHT, world::SCENE_TIME_OF_DAY);
-
-        // Чанки грузятся вокруг камеры, а не вокруг игрока: игрок в
-        // этом режиме не двигается и не существует для сцены.
-        world->update(eye);
-
-        // Игрока держим ровно под камерой и неподвижным: его позицию
-        // читают подсистемы, которые здесь не работают, но пусть она
-        // будет осмысленной, а не той, где его оставил генератор.
-        player->controller.setPosition(eye);
-
-        // Касания принимаются, но никуда не идут: буферы всё равно
-        // надо закрывать покадрово, иначе состояние пальцев копится.
-        evJump_ = evBreak_ = evPlace_ = evAttack_ = evFinish_ =
-            evInteract_ = evUseItem_ = evDash_ = evBlock_ = false;
-        touch.endFrame();
-
-        debugSceneLog();
-    }
-
-    /// Доказательство изоляции. Печатается раз в секунду: если хоть
-    /// одно число поедет между кадрами, стенд негоден и это видно
-    /// сразу, а не после сравнения картинок.
-    void debugSceneLog() {
-        debugSceneTimer_ += world::SCENE_FIXED_DT;
-        if (debugSceneTimer_ < 1.f && debugSceneFrames_ != 0) {
-            ++debugSceneFrames_;
-            return;
-        }
-        debugSceneTimer_ = 0.f;
-        ++debugSceneFrames_;
-
-        const glm::vec3 p = render->camera().position();
-        LOGI("debug_scene=true кадр %llu | камера %.3f %.3f %.3f, "
-             "yaw %.4f pitch %.4f | время мира %.3f, шаг кадра %.4f | "
-             "мобы %zu, NPC %zu, предметы %zu, снаряды %zu | "
-             "чанков загружено %zu, нарисовано %u",
-             (unsigned long long)debugSceneFrames_,
-             (double)p.x, (double)p.y, (double)p.z,
-             (double)render->camera().yaw(), (double)render->camera().pitch(),
-             (double)world::SCENE_TIME_SEC, (double)world::SCENE_FIXED_DT,
-             registry.pool<mobs::MobAI>().size(),
-             registry.pool<npc::NpcAI>().size(),
-             registry.pool<items::ItemPickup>().size(),
-             registry.pool<combat::Projectile>().size(),
-             world->loadedChunks(),
-             render->drawnChunks());
-    }
-
     void update(f32 dt, f32 timeSec) {
         if (!player || !world || !render) return;
         // Вне игры тактов нет — рисуется всё там, где стоит.
         drawAlpha_ = 1.f;
-
-        // Отладочная сцена — отдельный, очень короткий путь.
-        //
-        // Стенд считается пригодным, только если в нём НИЧЕГО не
-        // шевелится само: иначе два кадра нельзя сравнить, а
-        // расхождение нельзя приписать рендеру. Поэтому здесь не
-        // выполняется ни одна игровая система — ни ввод, ни физика
-        // игрока, ни сутки, ни появление мобов и NPC, ни их ИИ, ни
-        // предметы, ни снаряды, ни бой, ни задания, ни автосейв.
-        // Остаётся ровно то, без чего сцены не будет: подгрузка
-        // чанков вокруг неподвижной камеры.
-        if (cfg::settingsConst().debugScene) {
-            simSettled_ = false;
-            updateDebugScene(timeSec);
-            return;
-        }
 
         // Презентация: свой мир, своя камера, игры нет.
         if (updatePresentation(dt)) {
@@ -2912,25 +2826,6 @@ struct Engine final : platform::App {
         // разойтись с текущим миром уже не может.
         cam.setWorldSeed(worldSeed);
 
-        // Минимальная детерминированная сцена: камера, солнце и небо
-        // прибиты к числам из world/debug_scene.h — тем самым, по
-        // которым tools/vkcheck --scene minimal рисует свой кадр.
-        // Подвижная камера, ходящее солнце и качающаяся от времени
-        // не дали бы сравнить два кадра никогда.
-        if (config::settingsConst().debugScene) {
-            cam.setFirstPerson(true);
-            cam.setHeadBob(0.f, 0.f);
-            cam.setFirstPersonEye(0.f);
-            cam.setThirdPersonDistance(0.f);
-            cam.setTargetPosition({ world::SCENE_EYE_X, world::SCENE_EYE_Y,
-                                    world::SCENE_EYE_Z });
-            cam.setYawPitch(world::SCENE_YAW, world::SCENE_PITCH);
-            cam.setSunDir({ world::SCENE_SUN_X, world::SCENE_SUN_Y,
-                            world::SCENE_SUN_Z });
-            cam.setSky({ world::SCENE_SKY_R, world::SCENE_SKY_G,
-                         world::SCENE_SKY_B },
-                       world::SCENE_SKY_LIGHT, world::SCENE_TIME_OF_DAY);
-        }
         cam.followTarget(*world, player->aimDir());
 
         // Phase 14: audio update
@@ -3239,14 +3134,9 @@ struct Engine final : platform::App {
     // ломался цикл дня и ночи и анимация в шейдерах.
     const std::chrono::steady_clock::time_point startTime = std::chrono::steady_clock::now();
     std::chrono::steady_clock::time_point lastTime = startTime;
-    // Окно сводки измеряется НАСТОЯЩИМИ часами, а не накопленным dt.
-    //
-    // dt в диагностической сборке прибит к 1/60 (debug_scene живёт на
-    // постоянном шаге), и «кадров в секунду» из него выходило
-    // тождественно 60.0 при любой настоящей частоте: числитель и
-    // знаменатель росли на один и тот же кадр. В журнале это выглядело
-    // как ровно 60.0/с, тогда как игра шла за девяносто, и сводка
-    // молча врала ровно там, где на неё и смотрят.
+    // Окно сводки измеряется НАСТОЯЩИМИ часами, а не накопленным dt:
+    // dt обрезается сверху (0.1 с), и «кадров в секунду» из него
+    // врало бы ровно там, где кадры идут хуже всего.
     std::chrono::steady_clock::time_point statWall = startTime;
     u64 lastPresented = 0;
     u32 statReports = 0;
@@ -3276,18 +3166,10 @@ struct Engine final : platform::App {
         if (dt > 0.1f) dt = 0.1f;
         if (dt < 0.f)  dt = 0.f;
 
-        // Отладочная сцена живёт на постоянном шаге: настоящий dt
-        // пляшет от загрузки телефона, и всё, что на него смотрит,
-        // делало бы кадр разным от запуска к запуску.
-        const bool dbgScene = cfg::settingsConst().debugScene;
-        if (dbgScene) dt = world::SCENE_FIXED_DT;
-
         // Время отсчитывается от старта приложения: секунды от
         // эпохи (~1.75e9) во float дают шаг дискретизации ~128 с,
         // из-за чего ломался цикл дня и ночи и анимация в шейдерах.
-        f32 timeSec = std::chrono::duration<f32>(now - startTime).count();
-        // И на постоянном времени.
-        if (dbgScene) timeSec = world::SCENE_TIME_SEC;
+        const f32 timeSec = std::chrono::duration<f32>(now - startTime).count();
 
         // Покадровая раскладка по этапам. Без неё «15 кадров в
         // секунду» ничего не говорит: узкое место может быть в
@@ -3350,7 +3232,7 @@ struct Engine final : platform::App {
         if (render && render->passSweep().active() &&
             render->passSweep().tick(dt, vk.lastGpuMs())) {
             render->passSweep().report();
-            // Замер сделан — держать сборку открытой незачем, она
+            // Замер сделан — держать игру открытой незачем, она
             // только греет телефон и портит следующий замер. Выход
             // идёт обычным путём, значит журнал по дороге попадает
             // в буфер обмена.
@@ -3535,11 +3417,6 @@ extern "C" void android_main(android_app* app) {
 #ifdef VOXEL_BUILD_SHA
     LOGI(" сборка: %s", VOXEL_BUILD_SHA);
 #endif
-    // Диагностический APK обязан объявляться сам, до всего остального:
-    // иначе по журналу не отличить его от обычного, и снимок экрана
-    // приписывается не тому режиму.
-    if (cfg::DIAGNOSTIC_BUILD)
-        LOGI(" debug_scene=true (build diagnostic mode)");
     LOGI("================================================");
     if (crash::logPath()[0])       LOGI("журнал: %s", crash::logPath());
     if (crash::sharedLogPath()[0]) LOGI("журнал (читается из Termux): %s",

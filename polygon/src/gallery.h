@@ -47,7 +47,7 @@ struct Theme {
 
 /// Кнопки управления касаниями — столбец справа, сверху вниз.
 enum class Control : u8 {
-    Jump, Break, Place, Swap, Save, Load, Measure, Widgets, Count
+    Jump, Break, Place, Swap, Save, Load, Log, Measure, Widgets, Count
 };
 constexpr u32 CONTROL_COUNT = (u32)Control::Count;
 inline u32 controlBit(Control c) { return 1u << (u32)c; }

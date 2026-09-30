@@ -31,7 +31,14 @@ else()
 endif()
 
 set(CMAKE_CXX_FLAGS_RELEASE "-O2 -ffast-math -fno-finite-math-only -fno-exceptions -fno-rtti ${VOXEL_LTO_FLAG}")
-set(CMAKE_CXX_FLAGS_DEBUG   "-O0 -g -DDEBUG -fno-exceptions -fno-rtti")
+# Отладочный тип — тоже -O2, как у APK полигона. Отладочный APK и есть
+# то, что ставится на телефон: CI выкладывает его в latest-apk, release
+# без своего ключа не собирают. С -O0 все числа процессора с телефона —
+# логика по тактам, запись команд, генерация — мерили компилятор, а не
+# игру. Отладчик по шагам на телефоне не применяется; символы остаются
+# (-g) — по ним tools/symbolize.sh читает отчёт о падении. От release
+# отличается только LTO: ради скорости сборки.
+set(CMAKE_CXX_FLAGS_DEBUG   "-O2 -g -ffast-math -fno-finite-math-only -fno-exceptions -fno-rtti")
 set(CMAKE_SHARED_LINKER_FLAGS_RELEASE "${VOXEL_LTO_FLAG}")
 
 add_compile_definitions(
@@ -93,24 +100,6 @@ set(VOXEL_WARNINGS
     -Wno-missing-field-initializers
     -fvisibility=hidden
 )
-
-# Диагностическая сборка: -DVOXEL_DEBUG_SCENE=ON.
-#
-# Включает минимальную детерминированную сцену НА УРОВНЕ СБОРКИ. На
-# свежем устройстве settings.cfg отсутствует, и полагаться на его
-# ручную правку нельзя; а уже существующий файл с debug_scene = false
-# не должен уметь выключить диагностический APK обратно.
-#
-# Определение — для обеих целей: от него зависят значения по
-# умолчанию в config/engine_settings.h, и движок с игрой, собранные
-# с разным флагом, разошлись бы в одной и той же структуре.
-#
-# По умолчанию выключено: обычные сборки остаются обычной игрой.
-option(VOXEL_DEBUG_SCENE "Собрать диагностический APK с минимальной сценой" OFF)
-if(VOXEL_DEBUG_SCENE)
-    add_compile_definitions(VOXEL_DEBUG_SCENE=1)
-    message(STATUS "VoxelRPG: диагностическая сборка, debug_scene=true")
-endif()
 
 add_library(voxel_engine OBJECT
     ${VOXEL_ENGINE_SOURCES}
@@ -189,7 +178,6 @@ add_library(native-lib SHARED
     src/world/biome.cpp
     src/world/block_types.cpp
     src/world/chunk_manager.cpp
-    src/world/debug_scene.cpp
     src/world/enchant_altar.cpp
     src/world/features.cpp
     src/world/village_deeds.cpp

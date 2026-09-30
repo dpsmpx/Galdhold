@@ -44,12 +44,16 @@ public:
     static const u32  CASE_COUNT;
 
 private:
+    void showProgress(PolygonApp& app) const;
+
     u32  case_ = 0;
     u32  measured_ = 0;
     u32  warm_ = 0;
     bool started_ = false;
     bool sweeping_ = false;
     bool failed_ = false;
+    f32  swept_ = 0.f;     ///< сколько секунд идёт развёртка этого случая
+    f32  shown_ = 0.f;     ///< когда показан ход замера
     std::string why_;
 };
 

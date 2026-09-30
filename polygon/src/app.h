@@ -29,6 +29,7 @@
 #include "render/render_system.h"
 #include "vk/vk_context.h"
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -99,6 +100,11 @@ public:
 
     // ---- для сценариев ----
     void setScript(Script* s) { script_ = s; }
+    /// Сценарий кончился и полигон отдан человеку (телефон): тут хост
+    /// проверяет, что человеку досталось (polygon --auto --phone).
+    std::function<void(PolygonApp&)> onScriptDone;
+    i32  windowWidth() const  { return host_.window.width(); }
+    i32  windowHeight() const { return host_.window.height(); }
     bool scripted() const { return script_ != nullptr; }
     void quit() { quit_ = true; }
     /// Замер (measure.h) — своим сценарием поверх интерактивного
@@ -155,15 +161,19 @@ public:
     /// Время последнего кадра — замеру (развёртке проходов).
     f32  frameDt() const { return lastDt_; }
     /// Журнал целиком — в буфер обмена (на телефоне — чтобы вставить
-    /// отчёт куда угодно, не открывая файлов).
+    /// отчёт куда угодно, не открывая файлов). Итог — и строкой на
+    /// экране.
     bool copyJournal();
+    /// Раскладка по окну и поверхности заново: размер окна —
+    /// интерфейсу, буфер и доворот — камере.
+    void relayout() { applyGeometry(); }
 
     std::string savePath() const { return opt_.dataDir + "/polygon.sav"; }
 
 private:
+    void applyGeometry();
     void buildStatus();
     void interactiveCommands();
-    void applyGeometry();
     void finishScript();
     void toInteractive();
     void saveNow();

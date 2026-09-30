@@ -39,7 +39,6 @@
 #include "items/item_models.h"
 #include "world/flora.h"
 #include "world/day_cycle.h"
-#include "world/debug_scene.h"
 #include "world/chunk.h"
 #include "world/block_types.h"
 #include "platform/dir_assets.h"
@@ -122,6 +121,14 @@ u32 memType(VkPhysicalDevice p, u32 bits, VkMemoryPropertyFlags want) {
     return 0xFFFFFFFFu;
 }
 
+// Освещение кадра без --time. Числа — те, что стояли всегда, чтобы
+// прежние снимки повторялись байт в байт; время кадра — ноль.
+constexpr f32 SUN_X = 0.35f, SUN_Y = 0.78f, SUN_Z = 0.25f;
+constexpr f32 SKY_R = 0.55f, SKY_G = 0.72f, SKY_B = 0.92f;
+constexpr f32 SKY_LIGHT      = 1.0f;
+constexpr f32 TIME_OF_DAY    = 0.3f;
+constexpr f32 FRAME_TIME_SEC = 0.0f;
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -176,9 +183,6 @@ int main(int argc, char** argv) {
     // повторяются байт в байт.
     float timeOfDay = 0.f;
     bool  timeGiven = false;
-    // Минимальная детерминированная сцена вместо генератора: та же
-    // функция строит её и в игре, см. world/debug_scene.
-    bool  minimalScene = false;
     // Витрина существ: весь ряд моделей — мобы, жители, игрок, — те же
     // меши и тот же конвейер, что в игре. --showcase <фаза шага>.
     bool  showcase = false;
@@ -331,11 +335,6 @@ int main(int argc, char** argv) {
             const float f = (float)atof(next());
             const u32 n = present::shotCount();
             presentT = present::shotStart(k % n) + present::shots()[k % n].hold * f;
-        }
-        else if (a == "--scene") {
-            const std::string v = next();
-            if (v == "minimal") minimalScene = true;
-            else { std::printf("vkcheck: неизвестная сцена %s\n", v.c_str()); return 2; }
         }
         else { std::printf("vkcheck: неизвестный ключ %s\n", a.c_str()); return 2; }
     }
@@ -607,21 +606,17 @@ int main(int argc, char** argv) {
         for (i32 cx = pcx - R; cx <= pcx + R; ++cx) {
             auto c = std::make_shared<world::Chunk>();
             c->coord = { cx, 0, cz };
-            if (minimalScene) {
-                world::buildMinimalScene(*c);
-            } else {
-                world::computeChunkColumns(gen, cx, cz, cols);
-                world::generateChunkVoxels(*c, gen, cols.data(), seed);
-                // Высоты поверхности — как их пишет ChunkManager: из тех
-                // же колонок. По ним ролик ставит актёров на землю.
-                for (i32 x = 0; x < world::CHUNK_SIZE; ++x)
-                    for (i32 z = 0; z < world::CHUNK_SIZE; ++z)
-                        c->surfaceY[(usize)x * world::CHUNK_SIZE + z] =
-                            (i16)cols[(usize)x * world::CHUNK_SIZE + z].surface;
-                // Площадки сцены — той же функцией, что источник правок
-                // мира ролика в игре.
-                if (presentMode) present::applyEdits(presentEdits, world::ChunkCoord{ cx, cz }, *c);
-            }
+            world::computeChunkColumns(gen, cx, cz, cols);
+            world::generateChunkVoxels(*c, gen, cols.data(), seed);
+            // Высоты поверхности — как их пишет ChunkManager: из тех
+            // же колонок. По ним ролик ставит актёров на землю.
+            for (i32 x = 0; x < world::CHUNK_SIZE; ++x)
+                for (i32 z = 0; z < world::CHUNK_SIZE; ++z)
+                    c->surfaceY[(usize)x * world::CHUNK_SIZE + z] =
+                        (i16)cols[(usize)x * world::CHUNK_SIZE + z].surface;
+            // Площадки сцены — той же функцией, что источник правок
+            // мира ролика в игре.
+            if (presentMode) present::applyEdits(presentEdits, world::ChunkCoord{ cx, cz }, *c);
             c->generated.store(true);
             chunks.push_back(c);
         }
@@ -744,9 +739,7 @@ int main(int argc, char** argv) {
     // Положение глаз и пиксели на единицу нужны траве раньше, чем
     // настраивается камера: порог по экранному размеру считается при
     // наборе инстансов, как и в игре.
-    const float eyeY = (minimalScene && !camGiven)
-                     ? world::SCENE_EYE_Y
-                     : (float)gen.surfaceHeight((i32)px, (i32)pz) + height;
+    const float eyeY = (float)gen.surfaceHeight((i32)px, (i32)pz) + height;
     const float pxPerUnit = (float)H * 0.5f / std::tan(glm::radians(70.f) * 0.5f);
 
     // ---- камера: тот же класс, что в игре ----
@@ -764,34 +757,21 @@ int main(int argc, char** argv) {
         const float vdBlocks = (float)viewDist * (float)world::CHUNK_SIZE;
         cam.setFog(vdBlocks * 0.55f, vdBlocks * 0.94f);
     }
-    // Освещение — те же константы, что прибивает игра в отладочной
-    // сцене. Вшитые здесь числа уже однажды разошлись бы молча.
-    cam.setSunDir(glm::vec3(world::SCENE_SUN_X, world::SCENE_SUN_Y,
-                            world::SCENE_SUN_Z));
-    cam.setSky(glm::vec3(world::SCENE_SKY_R, world::SCENE_SKY_G,
-                         world::SCENE_SKY_B),
-               world::SCENE_SKY_LIGHT, world::SCENE_TIME_OF_DAY);
-    // Камера ставится ТЕМ ЖЕ вызовом, что в игре.
+    // Освещение без --time — неподвижное: солнце, небо и время кадра
+    // одни и те же от запуска к запуску, и прежние снимки повторяются
+    // байт в байт.
+    cam.setSunDir(glm::vec3(SUN_X, SUN_Y, SUN_Z));
+    cam.setSky(glm::vec3(SKY_R, SKY_G, SKY_B), SKY_LIGHT, TIME_OF_DAY);
+    // Камера — классом движка (setDebugCamera, как у полигона), а
+    // матрицы считает Camera::toUbo.
     //
     // Раньше здесь матрица вида собиралась вручную рядом с классом
     // камеры — второй владелец на хосте, и разойтись с игрой они могли
-    // молча. Теперь и там и там setDebugCamera, а матрицы считает
-    // Camera::toUbo.
-    //
-    // В сцене глаз задан абсолютной высотой из debug_scene.h; в
-    // обычном режиме --height по-прежнему отсчитывается от рельефа.
-    glm::vec3 eye;
-    if (minimalScene && !camGiven) {
-        eye   = { world::SCENE_EYE_X, world::SCENE_EYE_Y, world::SCENE_EYE_Z };
-        yaw   = world::SCENE_YAW;
-        pitch = world::SCENE_PITCH;
-    } else {
-        eye = { px, (float)gen.surfaceHeight((i32)px, (i32)pz) + height, pz };
-    }
+    // молча. --height отсчитывается от рельефа.
+    glm::vec3 eye{ px, eyeY, pz };
 
     // Витрина: ряды моделей на земле перед камерой. Земля ищется в
-    // самих чанках, а не у генератора: в минимальной сцене рельеф
-    // свой.
+    // самих чанках: у ролика на них свои площадки.
     auto groundTop = [&](float x, float z) -> float {
         const i32 wx = (i32)std::floor(x), wz = (i32)std::floor(z);
         const i32 cx = (i32)std::floor((float)wx / (float)world::CHUNK_SIZE);
@@ -844,7 +824,7 @@ int main(int argc, char** argv) {
 
     if (!std::strcmp(look, "sun") || !std::strcmp(look, "moon")) {
         // forward = (cos p · sin y, sin p, cos p · cos y), см. Camera::forward.
-        glm::vec3 d = glm::vec3(cam.toUbo(world::SCENE_TIME_SEC).sunDir);
+        glm::vec3 d = glm::vec3(cam.toUbo(FRAME_TIME_SEC).sunDir);
         if (!std::strcmp(look, "moon")) d = -d;
         yaw   = std::atan2(d.x, d.z);
         pitch = std::asin(glm::clamp(d.y, -1.f, 1.f));
@@ -908,7 +888,7 @@ int main(int argc, char** argv) {
     // Угол обзора и каскады теней — тем же расчётом, что в игре.
     cam.setFov(gfx.fov);
     render::ShadowSetup shadowSetup;
-    if (shadowLayers && cam.toUbo(world::SCENE_TIME_SEC).sunLight.w > 0.01f) {
+    if (shadowLayers && cam.toUbo(FRAME_TIME_SEC).sunLight.w > 0.01f) {
         render::ShadowView sv;
         sv.eye      = cam.position();
         sv.forward  = cam.forward();
@@ -922,7 +902,7 @@ int main(int argc, char** argv) {
                                                     shadowSize);
     }
 
-    render::CameraUbo u = cam.toUbo(world::SCENE_TIME_SEC);
+    render::CameraUbo u = cam.toUbo(FRAME_TIME_SEC);
     render::applyGraphicsUbo(u, gfx, shadowSetup, shadowLayers ? shadowSize : 0u);
     // Небо считает луч по gl_FragCoord: размер — того, во что оно
     // рисуется (при пониженном разрешении — часть картинки сцены).
@@ -942,7 +922,7 @@ int main(int argc, char** argv) {
     render::FloraBatch floraBatch;
     render::FloraBatch floraShadowBatch;
     vk::Buffer floraShadowInst;
-    if (drawFlora && !minimalScene) {
+    if (drawFlora) {
         const std::vector<render::VoxelMesh> fm = render::buildFloraMeshes();
         std::vector<render::VoxelModelVertex> fv;
         std::vector<u32> fi, fq;
@@ -1309,17 +1289,6 @@ int main(int argc, char** argv) {
                     outlineRefused ? ", отказ" : "");
     }
 
-    if (minimalScene) {
-        // Та же строка, что печатает игра: числа обязаны сойтись.
-        std::printf("vkcheck: debug_scene=true | камера %.3f %.3f %.3f, "
-                    "yaw %.4f pitch %.4f | время мира %.3f, шаг кадра %.4f | "
-                    "мобы 0, NPC 0, предметы 0, снаряды 0 | "
-                    "чанков загружено %zu, нарисовано %zu\n",
-                    (double)eye.x, (double)eye.y, (double)eye.z,
-                    (double)yaw, (double)pitch,
-                    (double)world::SCENE_TIME_SEC, (double)world::SCENE_FIXED_DT,
-                    chunks.size(), meshes.size());
-    }
 
     // Знак площади в координатах кадра — на тех же матрицах и тех же
     // треугольниках, что уходят на GPU. По спецификации Vulkan

@@ -14,6 +14,7 @@
 #include "core/job_system.h"
 #include "core/memory.h"
 #include "core/orientation.h"
+#include "config/engine_settings.h"
 #include "config/graphics.h"
 #include "data/toml.h"
 #include "ecs/components.h"
@@ -33,6 +34,7 @@
 #include "render/iso_save.h"
 #include "render/iso_snapshot.h"
 #include "render/lights.h"
+#include "render/pass_sweep.h"
 #include "render/shadow_cascades.h"
 #include "render/voxel_model.h"
 #include "save/save_file.h"
@@ -2687,6 +2689,103 @@ void testSaveFile() {
                       "Checksum mismatch") == 0, "у каждого исхода есть имя");
 }
 
+// Развёртка проходов (render::PassSweep) проверяется по своим данным, а
+// не по тексту: текстовая проверка сверяла маски с числами 0x09, 0x49,
+// 0x08 — и продержала их в неизменности, когда проход травы убрали и
+// биты сдвинулись. Замер на телефоне после этого мерил под именем
+// «только небо» воду, под «интерфейсом» — пустой бит, а небо приписал
+// «существам и воде».
+void testPassSweepMasks() {
+    group("render: маски развёртки проходов");
+    using S    = render::PassSweep;
+    using Pass = S::Pass;
+    const auto& st = S::STEPS;
+    auto bits = [](u32 m) { u32 n = 0; for (; m; m &= m - 1) ++n; return n; };
+
+    check(S::ALL == (1u << vk::Context::GPU_PASSES) - 1u, "«все проходы» — ровно по числу проходов");
+    check(config::EngineSettings{}.renderPasses == S::ALL,
+          "render_passes по умолчанию — те же все проходы");
+    bool inRange = true;
+    for (u32 i = 0; i < S::STEP_COUNT; ++i)
+        if (st[i].mask & ~S::ALL) {
+            std::printf("       ступень «%s»: бит вне проходов (маска 0x%X)\n", st[i].name, st[i].mask);
+            inRange = false;
+        }
+    check(inRange, "ни одна ступень не включает несуществующий проход");
+
+    check(st[0].mask == S::ALL && st[0].shading == 0 && st[0].farFirst == 0,
+          "опорная ступень — первая и рисует всё как в игре");
+    check(st[1].mask == 0, "за ней пустой кадр");
+    check(S{}.mask() == S::ALL, "без развёртки кадр рисует всё");
+
+    // Накопительный ярус: каждая ступень включает прошлую и что-то
+    // добавляет — проход или полную математику фрагмента. Ступень,
+    // которая не добавила ничего, печатает шум под чужим именем.
+    check(S::CUMUL_FIRST == 2 && S::CUMUL_LAST < S::SOLO_FIRST && S::SOLO_FIRST < S::ORDER_FIRST &&
+          S::ORDER_FIRST < S::STEP_COUNT, "ярусы размечены по порядку");
+    check(st[S::CUMUL_LAST].mask == S::ALL, "лестница доходит до всех проходов");
+    check(st[S::CUMUL_FIRST].mask == render::passBit(Pass::Terrain) &&
+          st[S::CUMUL_FIRST].shading == 1 && st[S::CUMUL_FIRST + 1].shading == 0,
+          "лестница начинается с ландшафта: сперва без света, потом целиком");
+    bool ladder = true;
+    for (u32 i = S::CUMUL_FIRST + 1; i <= S::CUMUL_LAST; ++i) {
+        const u32 prev = st[i - 1].mask, cur = st[i].mask;
+        const bool grows = (cur & prev) == prev &&
+                           (cur != prev || st[i].shading < st[i - 1].shading);
+        if (!grows) {
+            std::printf("       ступень «%s» не добавляет к «%s»\n", st[i].name, st[i - 1].name);
+            ladder = false;
+        }
+    }
+    check(ladder, "каждая ступень лестницы включает прошлую и что-то добавляет");
+
+    // Подпись «что добавил» обязана совпадать с добавленным битом.
+    auto added = [&](const char* adds) -> u32 {
+        for (u32 i = S::CUMUL_FIRST + 1; i <= S::CUMUL_LAST; ++i)
+            if (std::strcmp(st[i].adds, adds) == 0) return st[i].mask & ~st[i - 1].mask;
+        return ~0u;
+    };
+    check(added("небо") == render::passBit(Pass::Sky), "ступень «небо» добавляет проход неба");
+    check(added("интерфейс") == render::passBit(Pass::Ui),
+          "ступень «интерфейс» добавляет проход интерфейса");
+    check(added("существа, вода, контур") ==
+              (render::passBit(Pass::Entities) | render::passBit(Pass::Water) |
+               render::passBit(Pass::Overlay)),
+          "последняя ступень добавляет существ, воду и контур — и больше ничего");
+
+    // Выключение по одному: снят ровно один проход.
+    bool offOne = S::CUMUL_LAST + 1 < S::SOLO_FIRST;
+    for (u32 i = S::CUMUL_LAST + 1; i < S::SOLO_FIRST; ++i)
+        offOne = offOne && bits(S::ALL & ~st[i].mask) == 1 && st[i].shading == 0;
+    check(offOne, "ярус выключения по одному снимает ровно один проход");
+    check(st[S::CUMUL_LAST + 1].mask == (S::ALL & ~render::passBit(Pass::Terrain)),
+          "и это ландшафт");
+
+    // В одиночку: ровно один проход. Мутация «SOLO_FIRST на ступень
+    // дальше» делала ярус пустым, и ступень печаталась разностью с
+    // опорным — ровно тем враньём, ради которого ярус заведён.
+    bool solo = true;
+    for (u32 i = S::SOLO_FIRST; i < S::ORDER_FIRST; ++i)
+        solo = solo && bits(st[i].mask) == 1 && st[i].shading == 0 && st[i].farFirst == 0;
+    check(solo, "ярус «в одиночку» рисует ровно один проход");
+    check(st[S::SOLO_FIRST].mask == render::passBit(Pass::Sky) &&
+              std::strcmp(st[S::SOLO_FIRST].name, "только небо") == 0,
+          "«только небо» рисует небо");
+    check(bits(st[S::SOLO_FIRST - 1].mask) != 1, "SOLO_FIRST указывает на первую одиночную ступень");
+
+    // Дальние первыми: пара отличается от своей только порядком.
+    bool paired = true, orderOnly = true;
+    for (u32 i = S::ORDER_FIRST; i < S::STEP_COUNT; ++i) {
+        const u32 ref = S::CUMUL_FIRST + (i - S::ORDER_FIRST);
+        if (ref > S::CUMUL_LAST || st[i].mask != st[ref].mask || st[i].shading != st[ref].shading ||
+            st[i].farFirst != 1 || st[ref].farFirst != 0)
+            paired = false;
+    }
+    for (u32 i = 0; i < S::ORDER_FIRST; ++i) orderOnly = orderOnly && st[i].farFirst == 0;
+    check(paired, "каждая ступень «дальние первыми» отличается от пары только порядком");
+    check(orderOnly, "обратный порядок только в своём ярусе");
+}
+
 int main() {
     std::printf("hostcheck: проверки движка\n");
     testNoise();
@@ -2700,6 +2799,7 @@ int main() {
     testFailedUploadGoesBackToTheQueue();
     testFrameBudgetControllers();
     testShadowCascades();
+    testPassSweepMasks();
     testClipboardLogTrimming();
     testUiTapSurvivesRedraw();
     testFacingTurnsSmoothly();

@@ -153,11 +153,6 @@ void Settings::clamp() {
         lastProfile = -1;
         lastSlot    = -1;
     }
-    // Диагностическую сборку не выключить настройкой: файл с
-    // debug_scene = false мог остаться от обычной сборки, а APK с
-    // флагом обязан запускаться диагностическим всегда.
-    if (DIAGNOSTIC_BUILD) debugScene = true;
-
     u8 langIdx = (u8)language;
     if (langIdx >= (u8)Language::Count) language = Language::English;
 }
@@ -273,7 +268,6 @@ bool Settings::save(const std::string& path) const {
     wb("gpu_pass_timing",    gpuPassTiming);
     wb("render_pass_sweep",  renderPassSweep);
     wb("exit_after_sweep",   exitAfterSweep);
-    wb("debug_scene",        debugScene);
 
     const bool written = std::ferror(f) == 0;
     const bool flushed = std::fflush(f) == 0 && ::fsync(::fileno(f)) == 0;
@@ -407,8 +401,6 @@ bool Settings::load(const std::string& path) {
             renderPassSweep = readBool(kv.value, renderPassSweep);
         else if (std::strcmp(kv.key, "exit_after_sweep") == 0)
             exitAfterSweep = readBool(kv.value, exitAfterSweep);
-        else if (std::strcmp(kv.key, "debug_scene") == 0)
-            debugScene = readBool(kv.value, debugScene);
     }
 
     std::fclose(f);

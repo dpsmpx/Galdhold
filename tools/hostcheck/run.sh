@@ -308,6 +308,20 @@ if [ "$MODE" != game ]; then
             exit 1
         fi
         echo "✓ $(grep -E '^полигон: [0-9]' "$OUT/polygon.log")"
+        # Путь телефона: касания, и после проверок полигон не
+        # закрывается, а отдаётся человеку — проверяется, что ему
+        # досталось (кнопки, раскладка, итог, замер по кнопке). Без
+        # этого прогона телефон и хост расходятся ровно там, где хост
+        # уже вышел.
+        rm -rf "$OUT/polygon-data"
+        if ! "$OUT/polygon" --auto --no-gpu --phone --assets "$PROJ/polygon/data" \
+                --data "$OUT/polygon-data" > "$OUT/polygon-phone.log" 2>&1; then
+            echo "✗ Полигон по пути телефона:"
+            grep -E "FAIL|^полигон:" "$OUT/polygon-phone.log" | head -20 | sed 's/^/    /'
+            echo "    полный лог: $OUT/polygon-phone.log"
+            exit 1
+        fi
+        echo "✓ путь телефона: $(grep -E '^полигон: [0-9]' "$OUT/polygon-phone.log")"
         # Окно полигона — платформа SDL3, как у VoxelRPG на компьютере.
         if ! "$CXX" -std=c++20 -fsyntax-only -Werror \
                 -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL -DENTT_NO_ETO \
@@ -324,7 +338,8 @@ if [ "$MODE" != game ]; then
         #
         # Сборка — своей CMake (polygon/CMakeLists.txt): только список
         # движка и polygon/src. Кадры на lavapipe со слоем проверки:
-        # три тестовых мира, три уровня графики, тела и интерфейс.
+        # три тестовых мира, три уровня графики, тела и интерфейс — по
+        # пути телефона (--phone), раскладка сверяется с окном.
         . "$PROJ/tools/glsl-cc.sh"
         if { [ -f /usr/share/vulkan/icd.d/lvp_icd.json ] || [ -n "${VK_ICD_FILENAMES:-}" ]; } &&
                 command -v cmake >/dev/null 2>&1 && glsl_find; then
@@ -349,7 +364,7 @@ if [ "$MODE" != game ]; then
             fi
             rm -rf "$OUT/polygon-data"
             if ! VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/lvp_icd.json}" \
-                    "$POLY_BUILD/polygon" --auto --assets "$OUT" --assets "$PROJ/polygon/data" \
+                    "$POLY_BUILD/polygon" --auto --phone --assets "$OUT" --assets "$PROJ/polygon/data" \
                     --data "$OUT/polygon-data" > "$OUT/polygon-gpu.log" 2>&1; then
                 echo "✗ Полигон с кадрами:"
                 grep -E "FAIL|^полигон:" "$OUT/polygon-gpu.log" | head -20 | sed 's/^/    /'
@@ -619,33 +634,6 @@ for TOOL in soak uishot; do
     fi
 done
 echo "✓ bench, vkcheck, isocheck, worldmap, soak, uishot собираются"
-
-# ---- две конфигурации сборки ----
-#
-# debug_scene включается флагом времени компиляции, значит проверить
-# обе стороны в одном бинарнике нельзя: нужно собрать дважды.
-echo "==> Конфигурации сборки..."
-for DIAG in 0 1; do
-    DEF=""
-    [ "$DIAG" = "1" ] && DEF="-DVOXEL_DEBUG_SCENE=1"
-    if ! "$CXX" -std=c++20 -O0 -g0 $DEF \
-            -D__ANDROID__ -DHOSTCHECK=1 \
-            -I "$SRC_DIR" -I "$PROJ/tools/hostcheck/include" -isystem "$TP/glm" \
-            -o "$OUT/diagcheck" \
-            "$PROJ/tools/hostcheck/diag_build_check.cpp" \
-            "$SRC_DIR/config/settings.cpp" "$SRC_DIR/config/graphics.cpp" "$SRC_DIR/core/crashlog.cpp" \
-            "$SRC_DIR/core/shared_dir.cpp" \
-            "$OUT/obj/_stubs.o" -lpthread -ldl \
-            > "$OUT/diagcheck.err" 2>&1; then
-        echo "✗ Проверка конфигураций не собралась:"
-        head -20 "$OUT/diagcheck.err" | sed 's/^/    /'
-        exit 1
-    fi
-    if ! "$OUT/diagcheck"; then
-        echo "✗ Конфигурация сборки ведёт себя не так, как объявлено"
-        exit 1
-    fi
-done
 
 # ---- Java: активность с выбором файла ----
 #

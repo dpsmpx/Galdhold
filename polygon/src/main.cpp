@@ -6,11 +6,13 @@
  * собранная только из движка и своих файлов. Если движку понадобится
  * символ VoxelRPG, полигон не соберётся.
  *
- *   polygon --auto [--no-gpu] [--assets КАТАЛОГ]… [--data КАТАЛОГ]
+ *   polygon --auto [--no-gpu] [--phone] [--assets КАТАЛОГ]… [--data КАТАЛОГ]
  *       автоматический режим: сценарии с проверками, кадры — на
  *       поверхности без экрана (lavapipe в CI) со слоем проверки;
- *       --no-gpu — без поверхности, только логика. Код выхода: 0 — всё
- *       прошло, 1 — провал проверки, 3 — ошибки слоя проверки Vulkan.
+ *       --no-gpu — без поверхности, только логика; --phone — путь
+ *       телефона: касания, а после проверок полигон отдаётся человеку,
+ *       и проверяется, что ему досталось. Код выхода: 0 — всё прошло,
+ *       1 — провал проверки, 3 — ошибки слоя проверки Vulkan.
  *
  *   polygon --gpubench [--size W H] [--iters N] [--cloud C] [--rain R]
  *                      [--sun Y] [--sky-only] [--assets КАТАЛОГ]
@@ -72,6 +74,7 @@ struct Args {
     bool soak  = false;
     bool measure = false;
     bool touch = false;
+    bool phone = false;
     /// Ключи замера и сессии — им самим (bench.h).
     std::vector<std::string> rest;
     std::vector<std::string> assets;
@@ -88,6 +91,7 @@ bool parse(int argc, char** argv, Args& a) {
         else if (s == "--no-gpu") a.noGpu = true;
         else if (s == "--measure") a.measure = true;
         else if (s == "--touch") a.touch = true;
+        else if (s == "--phone") a.phone = true;
         else if (s == "--bench" && i == 1) a.bench = true;
         else if (s == "--soak" && i == 1)  a.soak = true;
         else if (s == "--assets") { const char* v = next(); if (!v) return false; a.assets.push_back(v); }
@@ -125,6 +129,7 @@ int runMeasureHeadless(const Args& a) {
     ::mkdir(a.data.c_str(), 0755);
     platform::HeadlessPlatform platform(a.assets, a.data, 1280, 720);
     crash::init("Polygon", a.data.c_str(), nullptr);
+    crash::setEnabled(true);   // таблицы замера — и в файл журнала
     if (!loadContent(platform.assets)) return 1;
 
     polygon::Options o;
@@ -145,19 +150,39 @@ int runAuto(const Args& a) {
     const i32 w = a.noGpu ? 0 : 960, h = a.noGpu ? 0 : 540;
     platform::HeadlessPlatform platform(a.assets, a.data, w, h);
     crash::init("Polygon", a.data.c_str(), nullptr);
+    // Путь телефона — и с журналом, как на телефоне: файл, в который
+    // пишутся проверки и из которого берётся текст для буфера обмена.
+    if (a.phone) crash::setEnabled(true);
     if (!loadContent(platform.assets)) return 1;
 
     polygon::Options o;
     o.fixedStep = true;
     o.dataDir = a.data;
     o.viewDistance = 3;
+    // Путь телефона (android_main.cpp): касания, и после проверок
+    // полигон не закрывается, а отдаётся человеку.
+    o.touchControls = a.phone;
+    o.quitAfterScript = !a.phone;
     polygon::PolygonApp app(platform.host(), o);
     polygon::AutoScript script;
+    script.setJournal(a.phone);
     app.setScript(&script);
+    bool handedOver = false;
+    if (a.phone)
+        app.onScriptDone = [&](polygon::PolygonApp& p) {
+            if (handedOver) return;
+            handedOver = true;
+            script.afterOnPhone(p);
+            p.quit();
+        };
     const u32 frames = platform::runHeadless(platform, app, polygon::AutoScript::MAX_FRAMES);
 
     const polygon::AutoResult& r = script.result();
     const u32 errors = vk::validationErrorCount();
+    if (a.phone && !handedOver) {
+        std::printf("\nполигон: путь телефона не дошёл до передачи человеку\n");
+        return 1;
+    }
     std::printf("\nполигон: %u из %u проверок пройдено, пропущено %u, кадров %u, "
                 "ошибок слоя проверки %u\n",
                 r.checks - r.failed, r.checks, r.skipped, frames, errors);
@@ -197,6 +222,9 @@ int main(int argc, char** argv) {
     if (!platform.init("Engine polygon", 1280, 720, "", "EnginePolygon")) return 1;
     const std::string data = platform.services.dataDir();
     crash::init("Polygon", data.c_str(), nullptr);
+    // Журнал полигона ведётся всегда: кнопка LOG и замер отдают его в
+    // буфер обмена.
+    crash::setEnabled(true);
     if (!loadContent(platform.assets)) return 1;
 
     polygon::Options o;

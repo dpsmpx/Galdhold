@@ -508,9 +508,6 @@ void touchControls(PolygonApp& app) {
     // сценарием — и не поверх другого.
     check(app.scripted() && !app.startMeasure(), "замер не встаёт поверх идущего сценария");
 
-    app.setTouchControls(false);
-    g.setScreen(W, H);
-    g.build(m);
 }
 
 } // namespace
@@ -524,8 +521,65 @@ void AutoScript::logic(PolygonApp& app) {
     participants(app);
     editsAndSave(app);
     sound(app);
+
+    // Проверки каркаса интерфейса ставят свои условия: касания
+    // выключены, экран 960x540. На телефоне после проверок полигон
+    // остаётся человеку — его касания и его экран обязаны вернуться:
+    // иначе у него пропадают стик и кнопки, а раскладка расходится с
+    // экраном.
+    const bool touchWas = app.options().touchControls;
+    const i32 sw = app.gallery().screenW(), sh = app.gallery().screenH();
+    app.setTouchControls(false);
     gallery(app);
     touchControls(app);
+    app.setTouchControls(touchWas);
+    app.gallery().setScreen(sw, sh);
+    app.relayout();
+    check(app.options().touchControls == touchWas && app.gallery().screenW() == sw &&
+          app.gallery().screenH() == sh,
+          "после проверок касания и экран — те же, что до них");
+}
+
+void AutoScript::afterOnPhone(PolygonApp& app) {
+    gResult = &result_;
+    group("полигон: как на телефоне — после проверок полигон отдан человеку");
+    Gallery& g = app.gallery();
+    GalleryModel& m = app.model();
+    g.build(m);
+    char msg[200];
+    check(app.options().touchControls && m.touchControls && !app.scripted(),
+          "касания включены, сценария нет — управляет человек");
+    if (app.drawing()) {
+        std::snprintf(msg, sizeof(msg), "раскладка интерфейса — по окну (%dx%d, окно %dx%d)",
+                      g.screenW(), g.screenH(), app.windowWidth(), app.windowHeight());
+        check(g.screenW() == app.windowWidth() && g.screenH() == app.windowHeight(), msg);
+    } else {
+        skip("раскладка интерфейса — по окну");
+    }
+    bool buttons = true;
+    for (u32 i = 0; i < CONTROL_COUNT; ++i) buttons &= g.controlRect((Control)i).w > 0.f;
+    check(buttons, "все кнопки управления на экране, MEASURE и LOG тоже");
+    std::snprintf(msg, sizeof(msg), "итог проверок и отдача журнала — строкой на экране: «%s»",
+                  app.notice().c_str());
+    check(app.notice().rfind("checks ", 0) == 0 &&
+          app.notice().find("journal") != std::string::npos, msg);
+    check(app.sim().kind() == WorldKind::Course && app.settings().graphics.preset ==
+          config::GraphicsPreset::Medium, "мир и качество — те, с которых начинается полигон");
+    // Журнал — тот, что уходит в буфер обмена: в нём проверки и их итог.
+    std::string journal;
+    if (std::FILE* f = std::fopen(crash::logPath(), "rb")) {
+        char buf[4096];
+        for (usize n; (n = std::fread(buf, 1, sizeof(buf), f)) > 0;) journal.append(buf, n);
+        std::fclose(f);
+    }
+    std::snprintf(msg, sizeof(msg), "журнал в файле: проверки и их итог (%zu байт, %s)",
+                  journal.size(), crash::logPath());
+    check(journal.find("автоматический режим") != std::string::npos &&
+          journal.find("полигон: checks ") != std::string::npos, msg);
+
+    tapRect(app, 30, g.controlRect(Control::Measure));
+    app.handleControls();
+    check(app.scripted(), "MEASURE — замер начинается");
 }
 
 std::string AutoScript::summary() const {

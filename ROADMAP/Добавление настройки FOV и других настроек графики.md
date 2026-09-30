@@ -112,7 +112,7 @@ MSAA должен учитывать текущую Vulkan render-pass/framebuff
 - texture quality — пока нет текстурированного террейна;
 - terrain mesh quality/terrain LOD — текущая полная детализация намеренно используется архитектурой мира, а её стоимость невелика относительно фрагментной части кадра;
 - SSR, volumetric fog, depth of field, motion blur, film grain и прочие тяжёлые post-processing эффекты — не нужны как базовые функции этой мобильной voxel-игры;
-- диагностические `render_passes`, `gpu_pass_timing`, `render_pass_sweep`, `debug_scene`, `debug_shading` оставить диагностическими, не смешивать с пользовательскими Graphics Settings.
+- диагностические `render_passes`, `gpu_pass_timing`, `render_pass_sweep`, `exit_after_sweep`, `debug_shading` оставить диагностическими, не смешивать с пользовательскими Graphics Settings.
 
 ### 8. Динамическое разрешение
 

@@ -85,9 +85,7 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
     const config::GraphicsSettings& g = settings_->graphics;
 
     floraRenderer_.setQuality(floraQuality(g.vegetation, g.objectDetail));
-    // Угол обзора — из настроек; в диагностической сцене прибит, иначе
-    // кадр не сошёлся бы с tools/vkcheck.
-    camera_.setFov(settings_->debugScene ? config::FOV_DEFAULT : g.fov);
+    camera_.setFov(g.fov);
 
     // Модели слоя — до теней: тень рисуется по этому кадру, а не по
     // прошлому.
