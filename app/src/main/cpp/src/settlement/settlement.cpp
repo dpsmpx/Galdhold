@@ -335,8 +335,8 @@ constexpr usize CYCLE_WINDOW = 16;
 /// Итог одних суток.
 struct DayLog {
     std::vector<Flow> items;
-    /// Кто-то в эти сутки отработал заранее: такие сутки не повторяют
-    /// обычные, и в цикл их не взять.
+    /// Кто-то в эти сутки отработал заранее или донёс груз: такие
+    /// сутки не повторяют обычные, и в цикл их не взять.
     bool skippedWork = false;
     u64 extracted[(u32)SiteKind::Count] = {};
     u64 regrown[(u32)SiteKind::Count]   = {};
@@ -424,7 +424,8 @@ EventId record(Settlement& s, EventType type, u64 day, u64 source, u64 target, E
 /// выходы на склад, пока по ним есть место. Одна функция и для суток
 /// догона, и для жителя, отработавшего у всех на глазах.
 /// @return сколько штук принесено
-u32 workOnce(Settlement& s, const Resident& r, u64 day, DayLog& log, std::vector<Event>& events) {
+u32 workOnce(Settlement& s, const Resident& r, u64 day, DayLog& log, std::vector<Event>& events,
+             std::vector<Stock>* into = nullptr) {
     const ProfessionDef& d = professions().get(r.job);
     if (d.outputs.empty()) return 0;
 
@@ -444,7 +445,7 @@ u32 workOnce(Settlement& s, const Resident& r, u64 day, DayLog& log, std::vector
         const u32 cap  = s.capacityOf(o.itemId);
         const u32 n = std::min({ o.count, have < cap ? cap - have : 0u, avail - used });
         if (n == 0) continue;
-        addStock(s.stock, o.itemId, n);
+        addStock(into ? *into : s.stock, o.itemId, n);
         addFlow(log.items, o.itemId, n, 0);
         used += n;
     }
@@ -464,8 +465,20 @@ u32 workOnce(Settlement& s, const Resident& r, u64 day, DayLog& log, std::vector
     return used;
 }
 
-/// Одни сутки поселения: еда, работа, отрастание мест.
+/// Одни сутки поселения: груз домой, еда, работа, отрастание мест.
 void liveDay(Settlement& s, u64 day, DayLog& log, std::vector<Event>& events) {
+    // ---- Кто не донёс груз — донёс к полуночи ----
+    //
+    // Житель ушёл из виду с грузом в руках или умер дома: груз — на
+    // склад. Всё, что было в руках, к утру лежит на складе, и сутки
+    // считаются от него.
+    for (Resident& r : s.residents) {
+        if (r.carrying.empty()) continue;
+        for (const Stock& c : r.carrying) addStock(s.stock, c.itemId, c.count);
+        r.carrying.clear();
+        log.skippedWork = true;   // не обычные сутки: в цикл их не взять
+    }
+
     // ---- Еда: штука в сутки на живого, того, чего больше ----
     const u32 mouths = s.alive();
     u32 eaten = 0;
@@ -619,6 +632,8 @@ void restore(Settlement& s, const Deviation& d) {
     s.lastLoss = d.lastLoss;
     for (const auto& [key, day] : d.worked)
         for (Resident& r : s.residents) if (r.key == key) r.workedFor = day;
+    for (const auto& [key, goods] : d.carried)
+        for (Resident& r : s.residents) if (r.key == key) r.carrying = goods;
     s.touched = true;
 }
 
@@ -636,8 +651,10 @@ Deviation deviationOf(const Settlement& s) {
     // Отработанное ещё не закрытых суток: иначе после загрузки полночь
     // посчитала бы его второй раз.
     const u64 open = dayOf(s.simulatedTo) + 1;
-    for (const Resident& r : s.residents)
+    for (const Resident& r : s.residents) {
         if (r.workedFor >= open) d.worked.push_back({ r.key, r.workedFor });
+        if (!r.carrying.empty()) d.carried.push_back({ r.key, r.carrying });
+    }
     return d;
 }
 
@@ -689,7 +706,7 @@ bool Settlements::workOrder(SettlementId home, u64 residentKey, glm::vec3& spot)
     const f64 tod = now_ / dayLen - std::floor(now_ / dayLen);
     if (tod < WORK_FROM || tod >= WORK_TO) return false;
     const Resident* r = s.resident(residentKey);
-    if (!r || !r->alive || r->workedFor == dayOf(now_) + 1) return false;
+    if (!r || !r->alive || r->workedFor == dayOf(now_) + 1 || !r->carrying.empty()) return false;
     const ProfessionDef& d = professions().get(r->job);
     if (d.outputs.empty()) return false;
     const Site* site = s.siteOf(d.site);
@@ -697,7 +714,7 @@ bool Settlements::workOrder(SettlementId home, u64 residentKey, glm::vec3& spot)
     return true;
 }
 
-bool Settlements::deliver(SettlementId home, u64 residentKey) {
+bool Settlements::pickUp(SettlementId home, u64 residentKey) {
     auto it = built_.find(home);
     if (it == built_.end()) return false;
     Settlement& s = it->second;
@@ -707,9 +724,39 @@ bool Settlements::deliver(SettlementId home, u64 residentKey) {
     if (!r || !r->alive || r->workedFor == day) return false;
     if (professions().get(r->job).outputs.empty()) return false;
     r->workedFor = day;
+    // Сделано посреди суток и несётся в руках: такое поселение из базы
+    // и времени уже не вывести.
+    s.touched = true;
     DayLog log;
     std::vector<Event> events;
-    return workOnce(s, *r, day, log, events) > 0;
+    return workOnce(s, *r, day, log, events, &r->carrying) > 0;
+}
+
+bool Settlements::deliver(SettlementId home, u64 residentKey) {
+    auto it = built_.find(home);
+    if (it == built_.end()) return false;
+    Settlement& s = it->second;
+    for (Resident& r : s.residents) {
+        if (r.key != residentKey) continue;
+        if (!r.alive || r.carrying.empty()) return false;
+        for (const Stock& c : r.carrying) s.put(c.itemId, c.count);
+        r.carrying.clear();
+        return true;
+    }
+    return false;
+}
+
+std::vector<Stock> Settlements::dropCarried(SettlementId home, u64 residentKey) {
+    std::vector<Stock> out;
+    auto it = built_.find(home);
+    if (it == built_.end()) return out;
+    for (Resident& r : it->second.residents) {
+        if (r.key != residentKey) continue;
+        out.swap(r.carrying);
+        if (!out.empty()) it->second.touched = true;
+        break;
+    }
+    return out;
 }
 
 bool Settlements::apply(const Event& e) {
@@ -825,6 +872,12 @@ void Settlements::write(save::ByteWriter& w, const std::vector<SettlementId>& id
         w.writeU64(d.lastLoss);
         w.varU32((u32)d.worked.size());
         for (const auto& [key, day] : d.worked) { w.writeU64(key); w.varU64(day); }
+        w.varU32((u32)d.carried.size());
+        for (const auto& [key, goods] : d.carried) {
+            w.writeU64(key);
+            w.varU32((u32)goods.size());
+            for (const Stock& g : goods) { w.writeU16(g.itemId); w.varU32(g.count); }
+        }
     }
 }
 
@@ -871,6 +924,17 @@ bool Settlements::readMore(save::ByteReader& r) {
         if (!r.varU32v(m) || m > MAX_WORKED) return false;
         d.worked.resize(m);
         for (auto& [key, day] : d.worked) if (!r.u64v(key) || !r.varU64v(day)) return false;
+        if (!r.varU32v(m) || m > MAX_WORKED) return false;
+        d.carried.resize(m);
+        for (auto& [key, goods] : d.carried) {
+            u32 k = 0;
+            if (!r.u64v(key) || !r.varU32v(k) || k > MAX_STOCK) return false;
+            for (u32 g = 0; g < k; ++g) {
+                Stock st;
+                if (!r.u16v(st.itemId) || !r.varU32v(st.count)) return false;
+                addStock(goods, st.itemId, st.count);
+            }
+        }
         pending_[id] = std::move(d);
     }
     return true;

@@ -24123,6 +24123,7 @@ void testSettlementWork() {
     // Еды — вдоволь мясом: хлеб не едят, и видно, сколько его испекли.
     s->take(BREAD, s->stockOf(BREAD));
     s->put(BREAD, 10);
+    s->take(items::ITEM_APPLE, s->stockOf(items::ITEM_APPLE));
     s->put(MEAT, 500);
 
     const settlement::Resident* farmer = nullptr;
@@ -24137,7 +24138,7 @@ void testSettlementWork() {
     check(store.workOrder(s->id, farmer->key, spot) &&
               glm::length(spot - s->siteOf(settlement::SiteKind::Field)->at) < 0.01f,
           "днём земледельцу приказ — на поле своей деревни");
-    check(!store.workOrder(s->id, guard->key, spot) && !store.deliver(s->id, guard->key),
+    check(!store.workOrder(s->id, guard->key, spot) && !store.pickUp(s->id, guard->key),
           "страже работы на складе нет");
     {
         settlement::Settlements night;
@@ -24148,10 +24149,14 @@ void testSettlementWork() {
     }
 
     const settlement::Settlement twin = *s;          // та же деревня без видимой работы
-    check(store.deliver(s->id, farmer->key) && s->stockOf(BREAD) == 16,
-          "вернувшись, земледелец сдал хлеб на склад — шесть, по нормам профессии");
-    check(!store.deliver(s->id, farmer->key) && !store.workOrder(s->id, farmer->key, spot),
-          "второй раз за сутки не сдаёт и не идёт");
+    check(store.pickUp(s->id, farmer->key) && s->stockOf(BREAD) == 10 &&
+              farmer->carrying.size() == 2 && farmer->carrying[0].count + farmer->carrying[1].count == 8,
+          "на поле испёк — хлеб и яблоки в руках, по нормам профессии, склад ещё прежний");
+    check(store.deliver(s->id, farmer->key) && s->stockOf(BREAD) == 16 && farmer->carrying.empty(),
+          "вернувшись, сдал на склад");
+    check(!store.pickUp(s->id, farmer->key) && !store.deliver(s->id, farmer->key) &&
+              !store.workOrder(s->id, farmer->key, spot),
+          "второй раз за сутки не работает, не сдаёт и не идёт");
 
     // Сохранение помнит, кто уже отработал: тронутая деревня пишется
     // целиком, и полночь после загрузки его не посчитает.
@@ -24162,7 +24167,7 @@ void testSettlementWork() {
     save::ByteReader rd(w.data());
     loaded.setTime(store.time());
     settlement::Settlement* l = loaded.read(rd) ? loaded.at(gen, s->sx, s->sz, SEED) : nullptr;
-    check(l && !loaded.deliver(l->id, farmer->key), "после загрузки второй раз не сдаёт");
+    check(l && !loaded.pickUp(l->id, farmer->key), "после загрузки второй раз не работает");
 
     // Полночь: у деревни с видимой работой хлеба испечено меньше ровно
     // на то, что уже сдано, — за сутки выходит одно и то же.
@@ -24266,6 +24271,180 @@ void testNpcGoesToWork() {
     check(back && s->resident(farmer->key)->workedFor == settlement::dayOf(store.time()) + 1,
           "вернулся и сдал — сутки отработаны");
     check(s->stockOf(items::ITEM_BREAD) > bread0, "и хлеб на складе прибыл");
+}
+
+// ------------------------------------------------------------
+// Материализация и агрегация (этап 3, шаг 3.9)
+// ------------------------------------------------------------
+//
+// Население ↔ особи и склад ↔ предметы в руках — без дублей и потерь.
+// Груз работника — в записи жителя: донёс — на склад, ушёл из виду или
+// наступила полночь — тоже на склад, убили по дороге — на землю
+// настоящими предметами.
+void testSettlementCargo() {
+    group("поселение: груз в руках — без дублей и потерь");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    using settlement::Profession;
+    constexpr u64 SEED = 0x71A6E;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    world::TerrainGenerator gen(SEED);
+
+    settlement::Settlements store;
+    store.setTime(3.0 * DAY + 0.5 * DAY);
+    settlement::Settlement* s = nullptr;
+    for (i32 sz = -8; sz <= 8 && !s; ++sz)
+        for (i32 sx = -8; sx <= 8 && !s; ++sx)
+            if (settlement::Settlement* t = store.at(gen, sx, sz, SEED);
+                t && t->count(Profession::Farmer) >= 2) s = t;
+    check(s != nullptr, "деревня нашлась");
+    if (!s) return;
+    const u16 BREAD = items::ITEM_BREAD;
+    s->take(BREAD, s->stockOf(BREAD));
+    s->put(BREAD, 10);
+    s->take(items::ITEM_APPLE, s->stockOf(items::ITEM_APPLE));
+    s->put(items::ITEM_MEAT_RAW, 500);
+
+    std::vector<const settlement::Resident*> farmers;
+    for (const auto& r : s->residents) if (r.job == Profession::Farmer) farmers.push_back(&r);
+
+    // ---- Груз уходит из виду и приходит к полуночи ----
+    const settlement::Settlement before = *s;
+    check(store.pickUp(s->id, farmers[0]->key), "первый отработал, хлеб в руках");
+    settlement::Settlement a = *s, b = before;
+    settlement::advance(a, 4.0 * DAY + 1.0);
+    settlement::advance(b, 4.0 * DAY + 1.0);
+    check(farmers[0]->carrying.size() > 0 && a.resident(farmers[0]->key)->carrying.empty() &&
+              a.stockOf(BREAD) == b.stockOf(BREAD),
+          "не донёс до полуночи — к утру груз на складе, и сутки те же");
+
+    // ---- Груз переживает сохранение ----
+    save::ByteWriter w;
+    store.write(w);
+    settlement::Settlements loaded;
+    save::ByteReader rd(w.data());
+    loaded.setTime(store.time());
+    settlement::Settlement* l = loaded.read(rd) ? loaded.at(gen, s->sx, s->sz, SEED) : nullptr;
+    check(l && l->resident(farmers[0]->key)->carrying.size() == farmers[0]->carrying.size() &&
+              loaded.deliver(l->id, farmers[0]->key) && l->stockOf(BREAD) == 16,
+          "груз в руках сохранился и после загрузки сдаётся");
+
+    // ---- Убили по дороге — груз отдаётся на землю, склад его не видит ----
+    check(store.pickUp(s->id, farmers[1]->key), "второй отработал");
+    const std::vector<settlement::Stock> dropped = store.dropCarried(s->id, farmers[1]->key);
+    u32 got = 0;
+    for (const auto& g : dropped) got += g.count;
+    check(got == 8 && farmers[1]->carrying.empty() && !store.deliver(s->id, farmers[1]->key),
+          "груз убитого — на землю, у жителя его больше нет, сдавать нечего");
+    settlement::Settlement c = *s;
+    settlement::advance(c, 4.0 * DAY + 1.0);
+    check(c.stockOf(BREAD) + 6 == a.stockOf(BREAD),
+          "и полночь его не возвращает: хлеб второго — на земле, а не на складе");
+}
+
+// Население ↔ особи: каждый живой житель — ровно одна сущность.
+void testResidentsMaterializeOnce() {
+    group("npc: каждый живой житель — ровно одна сущность, груз убитого — на землю");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    constexpr u64 SEED = 4242;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    world::ChunkManager mgr(SEED, 1);
+    world::VillageSite site;
+    settlement::SettlementId homeId = 0;
+    for (i32 r = 0; r < 12 && !site.exists; ++r)
+        for (i32 a = -r; a <= r && !site.exists; ++a)
+            for (i32 b = -r; b <= r && !site.exists; ++b) {
+                if (std::max(std::abs(a), std::abs(b)) != r) continue;
+                const auto s2 = world::villageAt(a, b, SEED, &mgr.generator());
+                if (s2.exists) { site = s2; homeId = settlement::settlementId(a, b); }
+            }
+    if (!site.exists) { check(false, "деревня не нашлась"); return; }
+    const glm::vec3 home{ (f32)site.center.x,
+                          (f32)mgr.generator().surfaceHeight(site.center.x, site.center.z),
+                          (f32)site.center.z };
+
+    ecs::Registry reg;
+    npc::NpcSpawner spawner;
+    spawner.settlements().setTime(1.0 * DAY + 0.5 * DAY);
+    auto pump = [&](int frames) {
+        for (int i = 0; i < frames; ++i)
+            spawner.update(mgr, reg, sim::one({ ecs::Entity{}, home }), SEED);
+    };
+    auto census = [&](std::map<u64, int>& out) {
+        out.clear();
+        auto& pool = reg.pool<npc::NpcAI>();
+        for (usize i = 0; i < pool.size(); ++i)
+            if (auto* t = reg.get<npc::NpcTag>(pool.entityAt((u32)i)); t && t->persistKey)
+                ++out[t->persistKey];
+    };
+    auto entityOf = [&](u64 key) {
+        auto& pool = reg.pool<npc::NpcAI>();
+        for (usize i = 0; i < pool.size(); ++i) {
+            const ecs::Entity e = pool.entityAt((u32)i);
+            if (auto* t = reg.get<npc::NpcTag>(e); t && t->persistKey == key) return e;
+        }
+        return ecs::Entity{};
+    };
+
+    pump(60);
+    settlement::Settlement* s = spawner.settlements().find(homeId);
+    check(s != nullptr, "поселение построено");
+    if (!s) return;
+    std::map<u64, int> seen;
+    census(seen);
+    bool once = true;
+    for (const auto& [k, n] : seen) once = once && n == 1 && s->resident(k);
+    check(once && seen.size() == s->alive(), "все живые жители в мире, каждый по одному разу");
+
+    // Один ушёл из виду отдельно — вернётся он один, остальных не удвоит.
+    const u64 wanderer = s->residents.back().key;
+    reg.destroy(entityOf(wanderer));
+    bool doubled = false;
+    for (int i = 0; i < 120; ++i) {
+        pump(1);
+        census(seen);
+        for (const auto& [k, n] : seen) doubled = doubled || n > 1;
+    }
+    check(seen.count(wanderer) == 1 && !doubled && seen.size() == s->alive(),
+          "ушедший отдельно вернулся, и никто не раздвоился");
+
+    // Убитый с грузом в руках: груз ложится на землю настоящими предметами.
+    const settlement::Resident* worker = nullptr;
+    for (const auto& r : s->residents)
+        if (r.alive && !settlement::professions().get(r.job).outputs.empty() &&
+            settlement::professions().get(r.job).site != settlement::SiteKind::None) { worker = &r; break; }
+    check(worker != nullptr, "работник в деревне есть");
+    if (!worker) return;
+    const u64 wkey = worker->key;
+    check(spawner.settlements().pickUp(homeId, wkey) && !worker->carrying.empty(),
+          "работник отработал, груз в руках");
+    std::map<u16, u32> cargo;
+    for (const auto& g : worker->carrying) cargo[g.itemId] += g.count;
+    const usize pickups0 = reg.pool<items::ItemPickup>().size();
+    if (const ecs::Entity e = entityOf(wkey); e.valid()) {
+        if (auto* hp = reg.get<ecs::Health>(e)) hp->current = 0.f;
+        if (auto* ai = reg.get<npc::NpcAI>(e)) ai->state = npc::NpcAI::Dead;
+    }
+    pump(1);
+    std::map<u16, u32> onGround;
+    auto& picks = reg.pool<items::ItemPickup>();
+    for (usize i = 0; i < picks.size(); ++i)
+        if (const auto* p = picks.get(picks.entityAt((u32)i))) onGround[p->stack.itemId] += p->stack.count;
+    check(picks.size() > pickups0 && onGround == cargo,
+          "груз убитого лежит на земле — ровно то, что он нёс");
+    check(worker->carrying.empty() && !worker->alive, "у мёртвого в записи груза нет");
+    pump(5);
+    std::map<u16, u32> again;
+    for (usize i = 0; i < picks.size(); ++i)
+        if (const auto* p = picks.get(picks.entityAt((u32)i))) again[p->stack.itemId] += p->stack.count;
+    check(again == cargo, "и не удваивается, пока тело лежит");
 }
 
 // ------------------------------------------------------------
@@ -35139,6 +35318,8 @@ int main() {
     testSettlementEvents();
     testSettlementWork();
     testNpcGoesToWork();
+    testSettlementCargo();
+    testResidentsMaterializeOnce();
     testBlightForestAndCastles();
     testSwampsAndWitches();
     testSpawnSearchFindsGoodGround();

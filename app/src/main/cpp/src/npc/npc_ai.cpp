@@ -450,6 +450,9 @@ void updateNpcs(world::ChunkManager& world,
             // (рабочие часы, жив, ещё не работал в эти сутки).
             if (settlements && tag->home && ai->workCheck <= 0.f) {
                 ai->workCheck = 2.f;
+                // Вернулся в мир с грузом в руках (ушёл из виду по
+                // дороге) — он дома: груз на склад.
+                settlements->deliver(tag->home, tag->persistKey);
                 glm::vec3 spot;
                 if (settlements->workOrder(tag->home, tag->persistKey, spot)) {
                     ai->state = NpcAI::Work;
@@ -638,6 +641,9 @@ void updateNpcs(world::ChunkManager& world,
                 vel->linear.z *= std::exp(-6.f * dt);
                 ai->workTimer -= dt;
                 if (ai->workTimer <= 0.f) {
+                    // Сделанное — в руки: домой он несёт настоящие
+                    // предметы, и по дороге их можно отнять.
+                    settlements->pickUp(tag->home, tag->persistKey);
                     ai->workPhase = NpcAI::Homeward;
                     ai->repathCooldown = 0.f;
                 }
@@ -650,7 +656,7 @@ void updateNpcs(world::ChunkManager& world,
                     ai->workPhase = NpcAI::AtWork;
                     ai->workTimer = WORK_SECONDS;
                 } else {
-                    // Дома: сделанное — на склад, тем же счётом, что догон.
+                    // Дома: груз — на склад.
                     settlements->deliver(tag->home, tag->persistKey);
                     ai->state = NpcAI::Idle;
                     ai->stateTime = 0.f;

@@ -12,6 +12,8 @@
 #include "../content/stable_kinds.h"
 #include "../combat/components.h"
 #include "../trade/trade.h"
+#include "../items/item_def.h"
+#include "../items/item_pickup.h"
 #include "../world/block_types.h"
 #include "../core/log.h"
 #include <algorithm>
@@ -276,6 +278,17 @@ void NpcSpawner::update(world::ChunkManager& world,
                 if (auto* se = reg.get<combat::StatusEffects>(e); se && se->lastAttacker != 0)
                     if (const Entity k = reg.fromId(se->lastAttacker); k.valid())
                         killer = reg.stableId(k);
+                // Что нёс — на землю, настоящими предметами: сделанное
+                // уже взято из места и со склада, и пропасть ему некуда.
+                if (auto* tf = reg.get<Transform>(e))
+                    for (const settlement::Stock& g : settlements_.dropCarried(tag->home, tag->persistKey))
+                        for (u32 left = g.count; left > 0;) {
+                            items::ItemStack st;
+                            st.itemId = g.itemId;
+                            st.count  = (u16)std::min<u32>(left, std::max<u16>(1, items::items().maxStack(g.itemId)));
+                            left -= st.count;
+                            items::spawnPickup(reg, tf->position + glm::vec3(0.f, 0.6f, 0.f), st);
+                        }
                 settlements_.markDead(tag->home, tag->persistKey, killer);
                 continue;
             }
@@ -289,10 +302,19 @@ void NpcSpawner::update(world::ChunkManager& world,
 
     // ---- Спавн ----
     //
-    // Деревни вокруг всех участников, каждая по разу.
+    // Деревни вокруг всех участников; в мире — каждый живой житель
+    // ровно одной сущностью.
     if (spawnTimer_ >= 0.75f) {
         spawnTimer_ = 0.f;
 
+        // Кто уже в мире — по постоянному ключу, одним проходом.
+        std::unordered_set<u64> present;
+        {
+            auto& tags = reg.pool<NpcTag>();
+            for (usize i = 0; i < tags.size(); ++i)
+                if (const NpcTag* t = tags.get(tags.entityAt((u32)i)); t && t->persistKey)
+                    present.insert(t->persistKey);
+        }
         for (const glm::ivec2 cell : sim::cellsAround(who, (f32)SUPER_BLOCKS, 2)) {
             const i32 sx = cell.x;
             const i32 sz = cell.y;
@@ -305,35 +327,18 @@ void NpcSpawner::update(world::ChunkManager& world,
                 settlements_.at(world.generator(), sx, sz, worldSeed);
             if (!home) continue;
 
-            // Уже есть NPC из этой деревни?
-            // Проверяем по наличию хотя бы одного NpcAI с ключом super-chunk.
-            // Простой способ — используем первый ключ как маркер.
-            bool anyExists = false;
-            {
-                auto& pool = reg.pool<NpcAI>();
-                for (usize i = 0; i < pool.size(); ++i) {
-                    auto* ai = pool.get(pool.entityAt((u32)i));
-                    if (!ai) continue;
-                    // Используем homePos как маркер деревни
-                    // Ищем совпадение по super-chunk
-                    i32 nSx = (i32)std::floor(ai->homePos.x / (f32)SUPER_BLOCKS);
-                    i32 nSz = (i32)std::floor(ai->homePos.z / (f32)SUPER_BLOCKS);
-                    if (nSx == sx && nSz == sz) {
-                        anyExists = true;
-                        break;
-                    }
-                }
-            }
-            if (anyExists) continue;
-
             // Не заселяем деревню, до которой далеко всем.
             if (home->residents.empty() ||
                 sim::nearestParticipantDist2(who, home->residents[0].home) > SPAWN_DIST * SPAWN_DIST)
                 continue;
 
+            // Каждый живой житель — ровно одна сущность. Раньше деревню
+            // заселяли целиком, если в ней не было ни одного жителя, и
+            // тот, кто ушёл из виду отдельно (работник на дальнем месте),
+            // не возвращался, пока не уйдёт вся деревня.
             for (const settlement::Resident& r : home->residents) {
-                // Убитого не воскрешаем.
-                if (!r.alive) continue;
+                // Убитого не воскрешаем, живого не удваиваем.
+                if (!r.alive || present.count(r.key)) continue;
                 const NpcSpec s{ r.npcType, r.home };
                 const u64 key = r.key;
 
@@ -343,6 +348,7 @@ void NpcSpawner::update(world::ChunkManager& world,
                 const ecs::Entity e = spawnNpc(world, reg, s.typeId,
                                                s.pos, key);
                 if (!e.valid()) continue;
+                present.insert(key);
                 if (auto* tag = reg.get<NpcTag>(e)) tag->home = home->id;
 
                 // Торговцу — прилавок. Без него trade::buy и
