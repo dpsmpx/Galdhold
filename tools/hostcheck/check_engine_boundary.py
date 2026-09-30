@@ -157,6 +157,12 @@ def check_engine_tests():
     return ok
 
 
+# Заголовки, которые пишет сборка, а не исходники: отпечаток коммита
+# (app/src/main/cpp/cmake/build_sha.cmake). Ни движку, ни игре они не
+# принадлежат, и в дереве исходников их нет.
+GENERATED = {"build_sha.h"}
+
+
 def check_polygon():
     """Полигон (решение Р5) включает только движок и свои файлы."""
     if not os.path.isdir(POLYGON):
@@ -172,6 +178,8 @@ def check_polygon():
             inc = m.group(1)
             if os.path.isfile(os.path.join(POLYGON, inc)):
                 continue      # свой файл полигона
+            if inc in GENERATED:
+                continue
             if not os.path.isfile(os.path.join(SRC, inc)):
                 print(f"✗ polygon/src/{n}: не найден {inc}")
                 ok = False

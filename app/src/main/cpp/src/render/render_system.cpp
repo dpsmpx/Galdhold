@@ -314,9 +314,9 @@ void RenderSystem::render(vk::Context& ctx) {
     // родном разрешении и без сглаживания сцены.
     if (ctx.sceneOffscreen()) {
         ctx.beginFinalPass();
-        if (compositeBound_ != ctx.scene().colorView()) {
+        if (compositeSceneGen_ != ctx.scene().generation()) {
             composite_.bindScene(ctx.scene().colorView(), ctx.scene().sampler());
-            compositeBound_ = ctx.scene().colorView();
+            compositeSceneGen_ = ctx.scene().generation();
         }
         composite_.draw(ctx.currentCmd(), ctx.extent(), ctx.sceneExtent(),
                         ctx.scene().allocExtent(),
@@ -364,7 +364,7 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool busy) {
     const bool offscreen = config::needsSceneTarget(g) && composite_.valid();
     const u32 samples = config::msaaSamples(g.antiAliasing);
     if (ctx.configureScene(offscreen, samples, (u32)g.renderScale)) rebuildScenePipelines(ctx);
-    if (!ctx.sceneOffscreen()) compositeBound_ = VK_NULL_HANDLE;
+    if (!ctx.sceneOffscreen()) compositeSceneGen_ = 0;
 
     // ---- Динамическое разрешение ----
     //

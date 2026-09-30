@@ -1,15 +1,15 @@
 package com.voxelrpg.game;
 
-import android.app.NativeActivity;
 import android.content.Intent;
 import android.net.Uri;
-import android.os.Bundle;
 import android.util.Log;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+
+import voxel.engine.EngineActivity;
 
 /**
  * Активность игры.
@@ -23,8 +23,10 @@ import java.io.OutputStream;
  * — метод Activity. Перебор файлов по кругу, который стоял вместо
  * него, требовал от игрока класть мир в единственную известную игре
  * папку и жать кнопку, пока не попадётся нужный.
+ *
+ * Весь экран без системных панелей — у движка (voxel.engine.EngineActivity).
  */
-public class MainActivity extends NativeActivity {
+public class MainActivity extends EngineActivity {
 
     private static final String TAG = "VoxelRPG";
     private static final int REQ_PICK_WORLD = 0x5701;
@@ -39,11 +41,6 @@ public class MainActivity extends NativeActivity {
      *             если игрок закрыл диалог, не выбрав ничего.
      */
     private static native void nativeWorldPicked(String path);
-
-    @Override
-    protected void onCreate(Bundle state) {
-        super.onCreate(state);
-    }
 
     /**
      * Открыть системный выбор файла.

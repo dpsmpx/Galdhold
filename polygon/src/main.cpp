@@ -45,6 +45,7 @@
  */
 #include "app.h"
 #include "bench.h"
+#include "build_stamp.h"
 #include "measure.h"
 #include "palette.h"
 #include "scenarios.h"
@@ -130,6 +131,7 @@ int runMeasureHeadless(const Args& a) {
     platform::HeadlessPlatform platform(a.assets, a.data, 1280, 720);
     crash::init("Polygon", a.data.c_str(), nullptr);
     crash::setEnabled(true);   // таблицы замера — и в файл журнала
+    LOGI("полигон: сборка %s", polygon::buildStamp());
     if (!loadContent(platform.assets)) return 1;
 
     polygon::Options o;
@@ -153,6 +155,7 @@ int runAuto(const Args& a) {
     // Путь телефона — и с журналом, как на телефоне: файл, в который
     // пишутся проверки и из которого берётся текст для буфера обмена.
     if (a.phone) crash::setEnabled(true);
+    LOGI("полигон: сборка %s", polygon::buildStamp());
     if (!loadContent(platform.assets)) return 1;
 
     polygon::Options o;
@@ -225,6 +228,7 @@ int main(int argc, char** argv) {
     // Журнал полигона ведётся всегда: кнопка LOG и замер отдают его в
     // буфер обмена.
     crash::setEnabled(true);
+    LOGI("полигон: сборка %s", polygon::buildStamp());
     if (!loadContent(platform.assets)) return 1;
 
     polygon::Options o;

@@ -6,6 +6,7 @@
 #include "vk_context.h"   // frameDependencies
 #include "../core/log.h"
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 
 namespace vk {
@@ -222,12 +223,15 @@ bool SceneTarget::create(VkDevice dev, VkPhysicalDevice phys, VkFormat color, Vk
         destroy();
         return false;
     }
+    static std::atomic<u64> nextGen{ 0 };
+    gen_ = ++nextGen;
     LOGI("SceneTarget: картинка сцены %ux%u (до %u%% от %ux%u), отсчётов %u",
          alloc_.width, alloc_.height, maxScale_, full.width, full.height, samples_);
     return true;
 }
 
 void SceneTarget::destroy() {
+    gen_ = 0;
     if (!dev_) return;
     if (sampler_) vkDestroySampler(dev_, sampler_, nullptr);
     if (fb_) vkDestroyFramebuffer(dev_, fb_, nullptr);

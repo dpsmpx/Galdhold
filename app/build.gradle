@@ -101,6 +101,9 @@ android {
             // Native библиотека собирается CMake, но jniLibs — fallback
             // если мы хотим предсобранные .so класть вручную (см. build.sh).
             jniLibs.srcDirs = ['src/main/jniLibs']
+            // Java игры и Java движка: активность движка во весь экран
+            // (voxel.engine.EngineActivity), от неё — активность игры.
+            java.srcDirs    = ['src/main/java', 'src/main/cpp/src/platform/android/java']
             // Ассеты берутся ТОЛЬКО из каталога сборки, куда их кладёт
             // задача compileShaders (см. ниже). Каталог src/main/assets
             // в APK больше не попадает — и не может его испортить.
@@ -122,8 +125,9 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
-    // Java в проекте ровно один класс — активность с системным
-    // выбором файла. Полный lint на нём только шумит.
+    // Java в проекте два класса — активность движка во весь экран и
+    // активность игры с системным выбором файла. Полный lint на них
+    // только шумит.
     lint {
         abortOnError false
         checkReleaseBuilds false

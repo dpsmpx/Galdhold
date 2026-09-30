@@ -948,7 +948,7 @@ export RELEASE_KEY_PASSWORD=...
 ├── polygon/                        полигон движка: программа из одного движка
 │   ├── src/                        тестовые миры, тела, галерея, звук, сценарии,
 │   │                               замеры движка (bench, soak, gpubench, measure)
-│   ├── android/                    APK полигона: gradle и манифест NativeActivity
+│   ├── android/                    APK полигона: gradle и манифест с активностью движка
 │   ├── shaders/                    опорные шейдеры замера полноэкранного прохода
 │   └── data/                       своя палитра блоков
 ├── tools/

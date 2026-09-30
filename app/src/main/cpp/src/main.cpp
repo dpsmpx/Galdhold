@@ -689,7 +689,7 @@ struct Engine final : platform::App {
             importInto = { p, s };
             if (services_.openFilePicker()) return;
 
-            // Диалога нет (запуск поверх голой NativeActivity) —
+            // Диалога нет (активность без выбора файла) —
             // берём первый файл из общего каталога. Не изящно, зато
             // игра не остаётся вовсе без загрузки миров.
             importFromFolder(p, s);

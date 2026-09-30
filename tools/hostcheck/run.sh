@@ -375,6 +375,14 @@ if [ "$MODE" != game ]; then
             [ -f /usr/share/vulkan/explicit_layer.d/VkLayer_khronos_validation.json ] ||
                 LAYER=" (слоя проверки нет: apt-get install -y vulkan-validationlayers)"
             echo "✓ $(grep -E '^полигон: [0-9]' "$OUT/polygon-gpu.log")$LAYER"
+            # Своя сборка полигона (CMake, как APK) подписывает журнал
+            # коммитом: без него таблицу замера с телефона не привязать
+            # к коду.
+            if ! grep -q "полигон: сборка " "$OUT/polygon-gpu.log" ||
+                    grep -q "полигон: сборка неизвестна" "$OUT/polygon-gpu.log"; then
+                echo "✗ Полигон своей сборкой не пишет в журнал отпечаток коммита"
+                exit 1
+            fi
         else
             echo "==> Полигон: кадры пропущены (нужны lavapipe, cmake и компилятор шейдеров;"
             echo "    apt-get install -y mesa-vulkan-drivers vulkan-validationlayers glslang-tools cmake)"
@@ -635,23 +643,24 @@ for TOOL in soak uishot; do
 done
 echo "✓ bench, vkcheck, isocheck, worldmap, soak, uishot собираются"
 
-# ---- Java: активность с выбором файла ----
+# ---- Java: активность движка и активность игры ----
 #
-# Java в проекте ровно один класс, и до него не доставала ни одна
-# проверка: собирался он только вместе с APK, то есть в CI и через
+# Java в проекте два класса, и до них не доставала ни одна проверка: собирался он только вместе с APK, то есть в CI и через
 # двадцать минут. Опечатка в имени метода стоила бы целого прогона.
 #
 # Полного android.jar здесь нет — есть заглушки с подписями того, чего
 # класс касается (tools/hostcheck/javastub). Этого хватает, чтобы
 # поймать опечатку, лишнюю запятую и несовпадение типов.
 JAVA_SRC="$PROJ/app/src/main/java"
+# Java движка — активность во весь экран, её берут игра и полигон.
+JAVA_ENGINE="$PROJ/app/src/main/cpp/src/platform/android/java"
 if [ -d "$JAVA_SRC" ] && command -v javac >/dev/null 2>&1; then
     echo "==> Java активности..."
     JAVA_OUT="$OUT/javac"
     rm -rf "$JAVA_OUT"; mkdir -p "$JAVA_OUT"
     if ! javac -nowarn -d "$JAVA_OUT" \
-            -sourcepath "$PROJ/tools/hostcheck/javastub:$JAVA_SRC" \
-            $(find "$JAVA_SRC" -name '*.java') > "$OUT/javac.log" 2>&1; then
+            -sourcepath "$PROJ/tools/hostcheck/javastub:$JAVA_SRC:$JAVA_ENGINE" \
+            $(find "$JAVA_SRC" "$JAVA_ENGINE" -name '*.java') > "$OUT/javac.log" 2>&1; then
         echo "✗ Java не собралась:"
         grep -v JAVA_TOOL_OPTIONS "$OUT/javac.log" | head -20 | sed 's/^/    /'
         exit 1

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- APK полигона движка: голая NativeActivity над libpolygon.so.
+<!-- APK полигона движка: активность движка (NativeActivity во весь
+     экран, без системных панелей) над libpolygon.so.
      applicationId и версия — в polygon/android/build.gradle. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
@@ -15,14 +16,14 @@
 
     <application
         android:label="Engine polygon"
-        android:hasCode="false"
+        android:hasCode="true"
         android:allowBackup="false"
         android:isGame="true"
         android:extractNativeLibs="false"
         android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
 
         <activity
-            android:name="android.app.NativeActivity"
+            android:name="voxel.engine.EngineActivity"
             android:label="Engine polygon"
             android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize|density|uiMode"
             android:screenOrientation="sensorLandscape"

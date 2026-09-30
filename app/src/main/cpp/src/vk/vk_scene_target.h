@@ -67,6 +67,18 @@ public:
     /// Размер при масштабе, одним правилом для игры и тестов.
     static VkExtent2D scaled(VkExtent2D full, u32 pct);
 
+    /// Номер этой картинки: растёт с каждым create() во всём
+    /// процессе, 0 — картинки нет.
+    ///
+    /// Кто держит дескриптор на картинку, сверяется по нему, а не по
+    /// VkImageView. Номер уничтоженного объекта Vulkan драйвер вправе
+    /// выдать новому, и на Mali-G57 (Tecno Spark Go 2) так и
+    /// случилось: после смены разрешения новый view получил номер
+    /// старого, сведение решило, что картинка та же, и продолжило
+    /// читать освобождённую память по размерам прежней — на экране
+    /// сцена в углу, рядом обрывки старых кадров и мусор.
+    u64           generation()  const { return gen_; }
+
 private:
     struct Image {
         VkImage        img  = VK_NULL_HANDLE;
@@ -87,6 +99,7 @@ private:
     VkSampler        sampler_ = VK_NULL_HANDLE;
     VkExtent2D       full_{}, alloc_{};
     u32              samples_ = 1, maxScale_ = 100;
+    u64              gen_ = 0;
 };
 
 } // namespace vk

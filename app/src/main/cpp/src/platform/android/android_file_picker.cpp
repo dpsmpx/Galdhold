@@ -81,8 +81,9 @@ bool openWorldPicker(ANativeActivity* activity) {
 
     jmethodID m = env->GetMethodID(cls, "openWorldPicker", "()V");
     if (failed(env, "метод openWorldPicker") || !m) {
-        // Так бывает при запуске поверх голой NativeActivity: игра
-        // работает, а выбора файла в ней нет. Это не падение.
+        // Так бывает при запуске поверх активности без выбора файла
+        // (активность движка у полигона): приложение работает, а
+        // выбора файла в нём нет. Это не падение.
         env->DeleteLocalRef(cls);
         return false;
     }
