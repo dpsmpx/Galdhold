@@ -182,7 +182,6 @@ add_library(native-lib SHARED
 
     # Настройки, строки игры, таймер игры
     src/config/localization.cpp
-    src/config/content_ru.cpp
     src/config/playtime.cpp
     src/config/settings.cpp
 

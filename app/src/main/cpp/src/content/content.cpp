@@ -5,6 +5,7 @@
 #include "content.h"
 #include "../audio/sound_registry.h"
 #include "../combat/weapon.h"
+#include "../config/localization.h"
 #include "../crafting/recipe.h"
 #include "../data/toml.h"
 #include "../items/item_def.h"
@@ -35,6 +36,7 @@ bool registerAll(const platform::Assets& assets) {
     npc::NpcRegistry::load(assets, err);
     npc::DialogueRegistry::load(assets, err);
     quests::loadStory(assets, err);
+    config::loadContentTranslations(assets, err);
 
     // Житель ссылается на диалог ключом: опечатка в npcs.toml иначе
     // молча оставила бы его немым.

@@ -8,6 +8,10 @@
 #include "../i18n/dictionary.h"
 #include <string>
 #include <unordered_map>
+#include <vector>
+
+namespace platform { class Assets; }
+namespace data { class Errors; }
 
 namespace config {
 
@@ -178,6 +182,10 @@ public:
     /// Возвращает результат в internal-буфере (не потокобезопасно).
     const char* format(StrKey k, ...);
 
+    /// Перестроить словарь содержимого текущего языка — после того
+    /// как перечитаны файлы перевода (loadContentTranslations).
+    void rebuildContent();
+
 private:
     Localization();
     void buildEnglish();
@@ -207,13 +215,18 @@ inline Localization& L() { return Localization::instance(); }
 
 /// Пара «английский текст — перевод» из словаря содержимого.
 struct ContentPair {
-    const char* en;
-    const char* tr;
+    std::string en;
+    std::string tr;
 };
 
-/// Словарь содержимого: русский. Объявлен в content_ru.cpp.
-extern const ContentPair CONTENT_RU[];
-extern const usize       CONTENT_RU_COUNT;
+/// Словари содержимого из файлов content/lang/<код языка>.toml
+/// (DECISIONS Р8): ключ — английский текст, значение — перевод. У
+/// английского файла нет — он и есть ключ. Файлы заменяют всё
+/// прежнее, и словарь текущего языка тут же перестраивается.
+bool loadContentTranslations(const platform::Assets& assets, data::Errors& err);
+
+/// Пары словаря языка в порядке файла (для проверок).
+const std::vector<ContentPair>& contentTranslations(Language l);
 
 /// Перевод текста, объявленного ВМЕСТЕ С СОДЕРЖИМЫМ.
 ///

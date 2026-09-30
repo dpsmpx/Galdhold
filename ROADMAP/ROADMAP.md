@@ -149,7 +149,7 @@
 - [+] 1.4 Реализация платформы на SDL3 для Linux: `platform/sdl`, сборка и запуск — `tools/desktop/run.sh`; hostcheck проверяет компиляцию компьютерной ветки.
 - [+] 1.5 Фиксированный такт симуляции и сглаживание при рисовании: `core::FixedStep`, `Engine::simTick` / `presentFrame`, `ecs/interpolation.h` (`docs/ARCHITECTURE.md` §1.3).
 - [+] 1.6 Участники, команды, устойчивые ID сущностей: `sim::Participants` и мир вокруг всех участников (`docs/ARCHITECTURE.md` §1.4), команды `player::PlayerCommand` через `sim::CommandQueue` (§1.3), устойчивые номера `ecs/stable_id.h` (§2.4). Действия из экранов интерфейса — тоже командами (`player::ScreenAction`, §1.3).
-- [+] 1.7 Контент в файлах TOML: разбор и проверка — движок (`data/toml.h`, toml++), схемы — реестры игры; первыми переехали виды мобов и жителей (`content/mobs.toml`, `content/npcs.toml`, `docs/ARCHITECTURE.md` §1.5). Остальной контент переезжает по `TODO.md`.
+- [+] 1.7 Контент в файлах TOML: разбор и проверка — движок (`data/toml.h`, toml++), схемы — реестры игры; контент игры — оружие, предметы, рецепты, добыча, мобы, жители, диалоги, сюжет и перевод — в `app/src/main/data/content/` (`docs/ARCHITECTURE.md` §1.5).
 - [+] 1.8 Движок — отдельная цель сборки (`voxel_engine`, список — `app/src/main/cpp/cmake/engine_sources.cmake`); проверки движка (`tools/hostcheck/run.sh --engine`, `engine_tests.cpp`) и игры (`--game`) раздельно, CI запускает проверки движка по путям файлов (`docs/ARCHITECTURE.md` §1.6). Смешанные файлы разделены: кадр рендера и слой сцены игры, настройки движка, словарь перевода, файл сохранения (§1.1).
 
 ## [ ] Этап 2. Полигон движка

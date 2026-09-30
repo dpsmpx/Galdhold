@@ -4,9 +4,12 @@
  */
 #include "localization.h"
 #include "../core/log.h"
+#include "../data/toml.h"
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <string>
+#include <vector>
 
 namespace config {
 
@@ -532,15 +535,51 @@ void Localization::setLanguage(Language l) {
     // обращении: смена языка — редкое событие, а tr() зовётся
     // десятками раз за кадр, и проверять «а построен ли словарь»
     // на каждом вызове незачем.
-    content_.clear();
-    if (l == Language::Russian) {
-        content_.reserve(CONTENT_RU_COUNT * 2);
-        for (usize i = 0; i < CONTENT_RU_COUNT; ++i)
-            content_.add(CONTENT_RU[i].en, CONTENT_RU[i].tr);
-    }
+    rebuildContent();
 
     LOGI("Localization: язык установлен %s", languageCode(l));
 }
+
+namespace {
+
+std::vector<ContentPair>& pairsOf(Language l) {
+    static std::vector<ContentPair> byLanguage[(usize)Language::Count];
+    return byLanguage[(usize)l < (usize)Language::Count ? (usize)l : 0];
+}
+
+} // namespace
+
+void Localization::rebuildContent() {
+    content_.clear();
+    const std::vector<ContentPair>& pairs = pairsOf(current_);
+    if (current_ == Language::English || pairs.empty()) return;
+    // Словарь хранит указатель на перевод: строки живут в pairsOf и
+    // не меняются до следующей загрузки, а она перестраивает словарь.
+    content_.reserve(pairs.size() * 2);
+    for (const ContentPair& p : pairs) content_.add(p.en.c_str(), p.tr.c_str());
+}
+
+bool loadContentTranslations(const platform::Assets& assets, data::Errors& err) {
+    const usize before = err.count();
+    for (u8 i = 0; i < (u8)Language::Count; ++i) {
+        const Language l = (Language)i;
+        if (l == Language::English) continue;
+        const std::string path = std::string("content/lang/") + languageCode(l) + ".toml";
+        std::vector<ContentPair>& pairs = pairsOf(l);
+        pairs.clear();
+        data::Document doc;
+        if (!doc.load(assets, path.c_str(), err)) continue;
+        data::Table root = doc.root();
+        const std::vector<std::string> keys = root.keys();
+        pairs.reserve(keys.size());
+        for (const std::string& k : keys) pairs.push_back({ k, root.string(k, err) });
+        LOGI("Localization: из %s — %zu строк", doc.name().c_str(), pairs.size());
+    }
+    Localization::instance().rebuildContent();
+    return err.count() == before;
+}
+
+const std::vector<ContentPair>& contentTranslations(Language l) { return pairsOf(l); }
 
 // Таблицы индексируются StrKey напрямую: если забыть строку при
 // добавлении ключа, ошибка вылезет здесь, а не пустой надписью в игре.

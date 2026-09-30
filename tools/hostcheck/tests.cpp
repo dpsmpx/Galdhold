@@ -6454,21 +6454,20 @@ void testOneLanguageEverywhere() {
     {
         int dupes = 0, specMismatch = 0;
         std::unordered_map<std::string, int> seen;
-        for (usize i = 0; i < config::CONTENT_RU_COUNT; ++i) {
-            const auto& pr = config::CONTENT_RU[i];
+        const auto& pairs = config::contentTranslations(config::Language::Russian);
+        for (const config::ContentPair& pr : pairs) {
             if (++seen[pr.en] > 1) ++dupes;
             // Порядок подстановок обязан совпадать: переставленные
             // «%d» и «%s» — это printf, читающий строку по адресу
             // числа, то есть падение на первом же задании.
-            if (specsOf(pr.en) != specsOf(pr.tr)) {
+            if (specsOf(pr.en.c_str()) != specsOf(pr.tr.c_str())) {
                 ++specMismatch;
-                std::snprintf(m, sizeof(m), "подстановки разошлись: «%s»", pr.en);
+                std::snprintf(m, sizeof(m), "подстановки разошлись: «%s»", pr.en.c_str());
                 check(false, m);
             }
         }
-        std::snprintf(m, sizeof(m), "в словаре строк %u",
-                      (unsigned)config::CONTENT_RU_COUNT);
-        check(true, m);
+        std::snprintf(m, sizeof(m), "в словаре строк %u", (unsigned)pairs.size());
+        check(pairs.size() > 400, m);
         check(dupes == 0, "одна строка — один перевод, двойников нет");
         check(specMismatch == 0, "и подстановки в паре стоят в том же порядке");
     }

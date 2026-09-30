@@ -198,7 +198,8 @@ jobs:
           need 'assets/shaders/voxel.frag.spv'
           need 'AndroidManifest.xml'
           # Файлы контента: без них у мобов и жителей нет ни здоровья,
-          # ни размеров, и мир населён пустыми телами.
+          # ни размеров, в сумке нечего носить, а русская игра говорит
+          # по-английски.
           need 'assets/content/weapons.toml'
           need 'assets/content/items.toml'
           need 'assets/content/recipes.toml'
@@ -207,6 +208,7 @@ jobs:
           need 'assets/content/npcs.toml'
           need 'assets/content/dialogues.toml'
           need 'assets/content/story.toml'
+          need 'assets/content/lang/ru.toml'
 
           # Шейдер в APK обязан быть собран ИЗ ТЕКУЩЕГО исходника.
           #
