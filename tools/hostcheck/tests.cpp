@@ -15683,7 +15683,7 @@ void testRoadConnectsVillages() {
 
 // ------------------------------------------------------------
 void testCourierWalksTheRoad() {
-    group("посыльный: выходит на дорогу и идёт из деревни в деревню");
+    group("караван в мире: караванщик на дороге, убит — груз на землю (шаг 4.5)");
 
     world::blocks();
     items::items();
@@ -15721,90 +15721,76 @@ void testCourierWalksTheRoad() {
 
     ecs::Registry reg;
     npc::NpcSpawner spawner;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
 
-    auto findCourier = [&]() -> ecs::Entity {
+    // Караван в пути — запись поселения: от деревни A к деревне B, вышел
+    // в полночь десятых суток, придёт в полночь одиннадцатых; сейчас —
+    // середина пути, рядом с игроком.
+    auto& settlements = spawner.settlements();
+    const i32 ax = (i32)std::floor((f32)A.x / 256.f), az = (i32)std::floor((f32)A.z / 256.f);
+    const i32 bx = (i32)std::floor((f32)B.x / 256.f), bz = (i32)std::floor((f32)B.z / 256.f);
+    settlements.setTime(10.5 * DAY);
+    settlement::Settlement* from = settlements.at(world.generator(), ax, az, SEED);
+    settlement::Settlement* to   = settlements.at(world.generator(), bx, bz, SEED);
+    check(from && to, "поселения на концах дороги построены");
+    if (!from || !to) { jobs::gJobs.stop(); return; }
+    from->outgoing.clear();
+    from->links = { settlement::Link{ to->id, 1 } };
+    settlement::Caravan cv;
+    cv.to = to->id;
+    cv.arrives = 11;
+    cv.cargo = { settlement::Stock{ items::ITEM_BREAD, 12 } };
+    from->outgoing.push_back(cv);
+    const u64 key = settlement::caravanKey(from->id, to->id, 11);
+
+    auto findCaravan = [&]() -> ecs::Entity {
         auto& pool = reg.pool<npc::NpcTag>();
         for (usize i = 0; i < pool.size(); ++i) {
             ecs::Entity e = pool.entityAt((u32)i);
             auto* t = pool.get(e);
-            if (t && t->id == npc::NPC_COURIER) return e;
+            if (t && t->id == npc::NPC_COURIER && t->persistKey == key) return e;
         }
         return ecs::Entity{};
     };
 
-    // Посыльные проверяются раз в четыре секунды — это 240 кадров.
-    ecs::Entity courier{};
-    for (int i = 0; i < 60 * 9 && !courier.valid(); ++i) {
+    ecs::Entity driver{};
+    for (int i = 0; i < 60 * 5 && !driver.valid(); ++i) {
         spawner.update(world, reg, sim::one({ ecs::Entity{}, playerPos }), SEED);
-        courier = findCourier();
+        driver = findCaravan();
     }
-    check(courier.valid(), "посыльный вышел на дорогу");
-    if (!courier.valid()) { jobs::gJobs.stop(); return; }
+    check(driver.valid(), "караван в пути вышел в мир караванщиком");
+    if (!driver.valid()) { jobs::gJobs.stop(); return; }
 
-    auto* ai = reg.get<npc::NpcAI>(courier);
-    auto* tf = reg.get<ecs::Transform>(courier);
-    check(ai && tf, "у посыльного есть и рассудок, и место");
+    auto* ai = reg.get<npc::NpcAI>(driver);
+    auto* tf = reg.get<ecs::Transform>(driver);
+    check(ai && tf && ai->state == npc::NpcAI::Travel, "он в пути");
     if (!ai || !tf) { jobs::gJobs.stop(); return; }
-    check(ai->state == npc::NpcAI::Travel, "и он именно в пути");
-
-    // Он стоит НА дороге, а не рядом с ней.
     {
         const glm::vec2 P{ tf->position.x, tf->position.z };
-        const glm::vec2 a2{ (f32)A.x, (f32)A.z }, b2{ (f32)B.x, (f32)B.z };
-        const glm::vec2 v = b2 - a2;
-        f32 t = glm::dot(P - a2, v) / glm::dot(v, v);
-        t = std::max(0.f, std::min(1.f, t));
-        check(glm::distance(a2 + v * t, P) < 4.f, "и стоит на полотне");
+        const glm::vec2 mid{ (f32)(A.x + B.x) * 0.5f + 0.5f, (f32)(A.z + B.z) * 0.5f + 0.5f };
+        check(glm::distance(P, mid) < 4.f, "там, докуда дошёл по часам мира, — на середине дороги");
+        check(glm::distance(glm::vec2(ai->travelTarget.x, ai->travelTarget.z),
+                            glm::vec2((f32)B.x + 0.5f, (f32)B.z + 0.5f)) < 0.01f,
+              "и идёт к колодцу получателя");
     }
 
-    // ---- Идёт к цели ----
-    const glm::vec3 target = ai->travelTarget;
-    const f32 before = glm::distance(glm::vec2(tf->position.x, tf->position.z),
-                                     glm::vec2(target.x, target.z));
-    for (int i = 0; i < 60 * 3; ++i)
-        npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, playerPos }), day, 1.f / 60.f);
-    const f32 after = glm::distance(glm::vec2(tf->position.x, tf->position.z),
-                                    glm::vec2(target.x, target.z));
+    // ---- Убит — груз на землю, каравана больше нет ----
+    if (auto* hp = reg.get<ecs::Health>(driver)) hp->current = 0.f;
+    spawner.update(world, reg, sim::one({ ecs::Entity{}, playerPos }), SEED);
+    u32 bread = 0;
     {
-        char m[140];
-        std::snprintf(m, sizeof(m), "до цели было %.1f, стало %.1f",
-                      (double)before, (double)after);
-        check(true, m);
+        auto& pool = reg.pool<items::ItemPickup>();
+        for (usize i = 0; i < pool.size(); ++i)
+            if (const auto* pk = pool.get(pool.entityAt((u32)i)); pk && pk->stack.itemId == items::ITEM_BREAD)
+                bread += pk->stack.count;
     }
-    check(after < before - 5.f, "за три секунды он заметно приблизился к цели");
-
-    // ---- Дойдя, разворачивается ----
-    //
-    // Ставим его вплотную к цели: ждать, пока он пройдёт сотню
-    // метров, проверка не должна.
-    const glm::vec3 home = ai->homePos;
-    tf->position = glm::vec3(target.x, tf->position.y, target.z);
-    for (int i = 0; i < 12; ++i)
-        npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, playerPos }), day, 1.f / 60.f);
-    check(glm::distance(glm::vec2(ai->travelTarget.x, ai->travelTarget.z),
-                        glm::vec2(home.x, home.z)) < 0.01f,
-          "дойдя, он повернул к тому концу, откуда вышел");
-    check(glm::distance(glm::vec2(ai->homePos.x, ai->homePos.z),
-                        glm::vec2(target.x, target.z)) < 0.01f,
-          "а прежняя цель стала домом");
-
-    // ---- Их не становится толпа ----
-    for (int i = 0; i < 60 * 30; ++i)
-        spawner.update(world, reg, sim::one({ ecs::Entity{}, playerPos }), SEED);
-    int couriers = 0;
-    {
-        auto& pool = reg.pool<npc::NpcTag>();
-        for (usize i = 0; i < pool.size(); ++i) {
-            auto* t = pool.get(pool.entityAt((u32)i));
-            if (t && t->id == npc::NPC_COURIER) ++couriers;
-        }
-    }
-    {
-        char m[120];
-        std::snprintf(m, sizeof(m), "за полминуты посыльных стало %d", couriers);
-        check(true, m);
-    }
-    check(couriers <= 2, "на дороге их двое, а не толпа");
+    check(bread == 12, "груз каравана лёг на землю — ровно то, что он вёз");
+    check(!settlements.caravanOnRoad(from->id, key) && from->outgoing.empty(),
+          "каравана в записи больше нет");
+    bool lost = false;
+    for (const auto& e : from->journal) lost = lost || e.type == settlement::EventType::CaravanLost;
+    check(lost && from->touched, "у отправителя — событие «караван пропал в пути», регион тронут");
+    check(settlements.robCaravan(from->id, key, 0).empty(), "второй раз его не отнять");
 
     jobs::gJobs.stop();
 }
