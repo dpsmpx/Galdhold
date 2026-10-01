@@ -109,7 +109,10 @@ android {
             // в APK больше не попадает — и не может его испортить.
             // Вторым каталогом — файлы контента (content/*.toml): они
             // исходники, собирать их не из чего, и в APK они идут как есть.
-            assets.srcDirs  = [shaderAssetsDir, 'src/main/data']
+            // Третьим — уведомления сторонних лицензий
+            // (THIRD_PARTY_NOTICES.txt): MIT и Apache 2.0 требуют, чтобы
+            // они шли вместе со сборкой.
+            assets.srcDirs  = [shaderAssetsDir, 'src/main/data', 'src/main/legal']
         }
     }
 

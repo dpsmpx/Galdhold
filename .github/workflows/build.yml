@@ -164,12 +164,18 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq glslc
           mkdir -p third_party
-          git clone --depth=1 -q https://github.com/g-truc/glm.git third_party/glm
+          # GLM — тем же закреплённым коммитом, что tools/hostcheck/run.sh.
+          mkdir -p third_party/glm
+          git -C third_party/glm init -q
+          git -C third_party/glm fetch -q --depth=1 https://github.com/g-truc/glm.git \
+              6f14f4792a0cde5d0cf2c910506724d61cb95834
+          git -C third_party/glm -c advice.detachedHead=false checkout -q FETCH_HEAD
           git clone --depth=1 -q --branch v3.13.2 \
               https://github.com/skypjack/entt.git third_party/entt-src
           mkdir -p third_party/entt/include/entt
           cp third_party/entt-src/single_include/entt/entt.hpp \
              third_party/entt/include/entt/
+          cp third_party/entt-src/LICENSE third_party/entt/LICENSE
           git clone --depth=1 -q --branch v3.4.0 \
               https://github.com/marzer/tomlplusplus.git third_party/tomlplusplus
 
@@ -218,6 +224,9 @@ jobs:
           need 'assets/content/dialogues.toml'
           need 'assets/content/story.toml'
           need 'assets/content/lang/ru.toml'
+          # Уведомления сторонних лицензий: MIT и Apache 2.0 требуют их
+          # вместе со сборкой (docs/audits/PROTECTION_AUDIT.md, §3.4).
+          need 'assets/THIRD_PARTY_NOTICES.txt'
 
           # Шейдер в APK обязан быть собран ИЗ ТЕКУЩЕГО исходника.
           #
@@ -290,6 +299,7 @@ jobs:
           need 'assets/shaders/voxel.vert.spv'
           need 'assets/shaders/ui.frag.spv'
           need 'assets/content/palette.toml'
+          need 'assets/THIRD_PARTY_NOTICES.txt'
           need 'AndroidManifest.xml'
           if unzip -l "$APK" | grep -q 'libnative-lib.so\|assets/content/items.toml'; then
               echo "✗ в APK полигона попала игра"

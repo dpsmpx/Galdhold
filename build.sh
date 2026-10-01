@@ -215,9 +215,14 @@ fi
 # ---- Заголовочные зависимости ----
 mkdir -p "$PROJ/third_party"
 
-if [ ! -d "$PROJ/third_party/glm/glm" ]; then
-    log "Клонирую GLM..."
-    git -c advice.detachedHead=false clone --depth=1 https://github.com/g-truc/glm.git "$PROJ/third_party/glm"
+# GLM — закреплённым коммитом, как в tools/hostcheck/run.sh и CI.
+GLM_COMMIT=6f14f4792a0cde5d0cf2c910506724d61cb95834
+if [ "$(git -C "$PROJ/third_party/glm" rev-parse HEAD 2>/dev/null)" != "$GLM_COMMIT" ]; then
+    log "Получаю GLM $GLM_COMMIT..."
+    rm -rf "$PROJ/third_party/glm" && mkdir -p "$PROJ/third_party/glm"
+    git -C "$PROJ/third_party/glm" init -q
+    git -C "$PROJ/third_party/glm" fetch -q --depth=1 https://github.com/g-truc/glm.git "$GLM_COMMIT"
+    git -C "$PROJ/third_party/glm" -c advice.detachedHead=false checkout -q FETCH_HEAD
     ok "GLM готов"
 fi
 
@@ -230,6 +235,7 @@ if [ ! -f "$PROJ/third_party/entt/include/entt/entt.hpp" ]; then
     mkdir -p "$PROJ/third_party/entt/include/entt"
     cp "$PROJ/third_party/entt-src/single_include/entt/entt.hpp" \
        "$PROJ/third_party/entt/include/entt/"
+    cp "$PROJ/third_party/entt-src/LICENSE" "$PROJ/third_party/entt/LICENSE"
     rm -rf "$PROJ/third_party/entt-src"
     ok "EnTT готов"
 fi
@@ -578,6 +584,7 @@ log "Пакет: $APP_ID"
     --no-version-vectors \
     -A "$SRC_DIR/assets" \
     -A "$SRC_DIR/data" \
+    -A "$SRC_DIR/legal" \
     --auto-add-overlay \
     "$RES_ZIP"
 

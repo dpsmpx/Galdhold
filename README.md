@@ -1445,7 +1445,7 @@ Source-Available License 1.1** — она лежит в корне: официа
 - **Android NDK**: `android_native_app_glue` — Apache 2.0; `libc++` —
   Apache 2.0 с исключениями LLVM
 
-Полные тексты уведомлений — `app/src/main/data/THIRD_PARTY_NOTICES.txt`;
+Полные тексты уведомлений — `app/src/main/legal/THIRD_PARTY_NOTICES.txt`;
 этот файл лежит в каждом APK.
 
 ---
