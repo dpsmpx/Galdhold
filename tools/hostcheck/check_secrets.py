@@ -28,8 +28,9 @@ PATTERNS = [
     ('закрытый ключ', re.compile(r'-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----')),
 ]
 
-# Файлы, которым в репозитории не место, — по имени.
-FORBIDDEN = re.compile(r'(\.keystore|\.jks|\.p12|\.pfx|\.pem|\.key|(^|/)\.env|(^|/)\.git-credentials'
+# Файлы, которым в репозитории не место, — по имени. Сертификаты
+# (.pem, .crt) — открытые: закрытый ключ в них ловит шаблон выше.
+FORBIDDEN = re.compile(r'(\.keystore|\.jks|\.p12|\.pfx|\.key|(^|/)\.env|(^|/)\.git-credentials'
                        r'|(^|/)google-services\.json|(^|/)local\.properties)$')
 
 SKIP_DIRS = ('third_party/', 'build/', '.git/', '.gradle/', 'app/build/', '.cxx/')
