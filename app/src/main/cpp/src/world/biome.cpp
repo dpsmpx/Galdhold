@@ -75,6 +75,14 @@ f32 homeWeight(f32 d) {
     return HOME_WEIGHT * (1.f - t * t * (3.f - 2.f * t));
 }
 
+f32 sliceLandWeight(f32 d) {
+    if (d >= SLICE_LAND_FADE_RADIUS) return 0.f;
+    if (d <= SLICE_LAND_FULL_RADIUS) return HOME_WEIGHT;
+    const f32 t = (d - SLICE_LAND_FULL_RADIUS)
+                / (SLICE_LAND_FADE_RADIUS - SLICE_LAND_FULL_RADIUS);
+    return HOME_WEIGHT * (1.f - t * t * (3.f - 2.f * t));
+}
+
 struct BiomeField::Impl {
     SimplexNoise continent;
     SimplexNoise temperature;
@@ -310,6 +318,11 @@ BiomeField::Sample BiomeField::fieldsExact(i32 x, i32 z) const {
             s.basin      *= (1.f - w);
             s.hills      *= (1.f - 0.6f * w);
         }
+        // Суша среза: только континентальность и только вверх — море
+        // уходит, всё остальное остаётся миру (sliceLandWeight).
+        const f32 land = sliceLandWeight(d);
+        if (land > 0.f && s.continent < 0.30f)
+            s.continent += (0.30f - s.continent) * land;
     }
 
     s.biome = Plains;   // уточняется в classify()

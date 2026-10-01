@@ -80,6 +80,7 @@
 #include "ui/font_data.h"
 #include "world/biome.h"
 #include "world/features.h"
+#include "world/slice.h"
 #include "world/gen_layers.h"
 #include "world/flora.h"
 #include "world/village_deeds.h"
@@ -147,6 +148,8 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <deque>
+#include <tuple>
 #include <dirent.h>
 #include <sys/stat.h>
 #include "ui/hud_layout.h"
@@ -1486,11 +1489,11 @@ void testHomeIsLivable() {
     for (i32 n : homeKinds) if (n == 0) allKinds = false;
     check(allKinds, "все четыре околицы попадаются");
 
+    // Стартовая деревня — часть среза у начала пути (world/slice.h): с
+    // шага 3.11 игра начинается у деревни всегда, а не в половине миров.
     std::snprintf(m, sizeof(m), "деревня у начала пути в %d мирах из %d",
                   villages, WORLDS);
-    check(true, m);
-    check(villages > 0, "иногда игра начинается у деревни");
-    check(villages < WORLDS, "но не всегда");
+    check(villages == WORLDS, m);
 
     // ---- 5. В ближних ячейках сетки нет ничего опасного ----
     //
@@ -1514,6 +1517,317 @@ void testHomeIsLivable() {
     check(dungeons == 0, "подземелий у начала пути нет");
     check(sinks == 0, "провалов тоже");
     check(nearLairs == 0, "и логовищ");
+}
+
+// ------------------------------------------------------------
+// Срез у начала пути (этап 3, шаг 3.11; world/slice.h)
+// ------------------------------------------------------------
+//
+// Вокруг стартовой деревни в КАЖДОМ мире: соседняя деревня с дорогой,
+// сторожевая башня, руина с кладом, логово, подземелье с боссом и
+// входом. Проверяется по раскладке — и по вокселям: на башню можно
+// подняться, в подземелье — спуститься до зала босса. Цепочка заданий
+// ведёт по срезу по порядку.
+namespace slicecheck {
+
+/// Воксели мира без менеджера чанков: чанк строится, когда спросили.
+struct Voxels {
+    const world::TerrainGenerator& gen;
+    u64 seed;
+    std::map<std::pair<i32, i32>, std::unique_ptr<world::Chunk>> chunks;
+    std::vector<world::TerrainGenerator::Column> cols;
+
+    u16 at(i32 x, i32 y, i32 z) {
+        if (y < 0 || y >= world::CHUNK_SIZE_Y) return world::AIR;
+        const i32 cx = (i32)std::floor((f32)x / (f32)world::CHUNK_SIZE);
+        const i32 cz = (i32)std::floor((f32)z / (f32)world::CHUNK_SIZE);
+        auto& c = chunks[{ cx, cz }];
+        if (!c) {
+            c = std::make_unique<world::Chunk>();
+            c->coord = { cx, 0, cz };
+            world::computeChunkColumns(gen, cx, cz, cols);
+            world::generateChunkVoxels(*c, gen, cols.data(), seed);
+        }
+        return c->at(x - cx * world::CHUNK_SIZE, y, z - cz * world::CHUNK_SIZE);
+    }
+    bool solid(i32 x, i32 y, i32 z) { return world::blocks().get(at(x, y, z)).isSolid; }
+    bool open(i32 x, i32 y, i32 z) {
+        const u16 b = at(x, y, z);
+        return !world::blocks().get(b).isSolid && b != world::LAVA;
+    }
+    bool stand(i32 x, i32 y, i32 z) { return solid(x, y - 1, z) && open(x, y, z) && open(x, y + 1, z); }
+};
+
+/// Дойти пешком: шаг вверх на блок (над головой — третий блок), спуск
+/// не глубже трёх. Перебор — в квадрате box вокруг c.
+template <class Goal>
+bool walk(Voxels& v, glm::ivec3 from, const Goal& goal, i32 box, glm::ivec3 c) {
+    std::set<std::tuple<i32, i32, i32>> seen{ { from.x, from.y, from.z } };
+    std::deque<glm::ivec3> q{ from };
+    static const i32 D[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+    while (!q.empty() && seen.size() < 200000) {
+        const glm::ivec3 p = q.front();
+        q.pop_front();
+        if (goal(p)) return true;
+        for (const auto& d : D) {
+            const i32 nx = p.x + d[0], nz = p.z + d[1];
+            if (std::abs(nx - c.x) > box || std::abs(nz - c.z) > box) continue;
+            for (i32 ny = p.y + 1; ny >= p.y - 3; --ny) {
+                if (ny > p.y && !v.open(p.x, p.y + 2, p.z)) continue;
+                if (!v.stand(nx, ny, nz)) {
+                    if (ny <= p.y && !v.open(nx, ny, nz)) break;
+                    continue;
+                }
+                if (seen.insert({ nx, ny, nz }).second) q.push_back({ nx, ny, nz });
+                break;
+            }
+        }
+    }
+    return false;
+}
+
+u16 lairMob(world::LairKind k) {
+    switch (k) {
+        case world::LairKind::Wolves:    return mobs::MOB_WOLF;
+        case world::LairKind::Skeletons: return mobs::MOB_SKELETON;
+        case world::LairKind::Goblins:   return mobs::MOB_GOBLIN;
+        case world::LairKind::Slimes:    return mobs::MOB_SLIME;
+        default:                         return mobs::MOB_NONE;
+    }
+}
+
+i64 dist2(const glm::ivec3& a, const glm::ivec3& b) {
+    const i64 dx = a.x - b.x, dz = a.z - b.z;
+    return dx * dx + dz * dz;
+}
+
+} // namespace slicecheck
+
+void testSliceAroundStartVillage() {
+    group("срез у начала пути: деревня, дорога, башня, руина, логово, подземелье");
+    using namespace slicecheck;
+    using world::SliceRole;
+    world::blocks();
+    mobs::mobRegistry();
+
+    // ---- 1. Раскладка: всё на месте во всех мирах ----
+    //
+    // Зёрна — своим рядом, не тем, по которому раскладку подбирали.
+    constexpr i32 WORLDS = 64;
+    i32 complete = 0, east = 0, roads = 0, sites = 0, apart = 0, close = 0, kinds3 = 0;
+    i32 cellsOk = 0, homeEmpty = 0;
+    std::set<u16> lairKinds;
+    for (i32 k = 0; k < WORLDS; ++k) {
+        const u64 seed = (u64)(k + 3) * 0xD1342543DE82EF95ull + 0x2545F4914F6CDD1Dull;
+        world::TerrainGenerator gen(seed);
+        const world::SlicePlan& p = world::slicePlan(seed);
+        if (p.complete()) ++complete;
+        if (p.east) ++east;
+
+        // Роли — в своих ячейках, околица пуста.
+        const glm::ivec2 a = p.east ? glm::ivec2{ 1, 0 } : glm::ivec2{ 0, 1 };
+        const glm::ivec2 b = p.east ? glm::ivec2{ 0, 1 } : glm::ivec2{ 1, 0 };
+        if (p.at(SliceRole::StartVillage).cell == glm::ivec2{ 0, 0 } &&
+            p.at(SliceRole::NextVillage).cell == a && p.at(SliceRole::Ruin).cell == b &&
+            p.at(SliceRole::Lair).cell == glm::ivec2{ 1, 1 } &&
+            p.at(SliceRole::Dungeon).cell == a * 2 &&
+            world::sliceRoleAt(-1, -1, seed) == SliceRole::Count)
+            ++cellsOk;
+        bool empty = true;
+        for (const glm::ivec2 h : { glm::ivec2{ -1, -1 }, glm::ivec2{ -1, 0 }, glm::ivec2{ 0, -1 } })
+            empty &= !world::villageAt(h.x, h.y, seed, &gen).exists &&
+                     !world::dungeonAt(h.x, h.y, seed).exists &&
+                     !world::lairAt(h.x, h.y, seed, &gen).exists;
+        if (empty) ++homeEmpty;
+
+        // Места — те, что отдают запросы мира: деревни, башня, клад,
+        // логово, подземелье со входом на суше.
+        const auto& sv = p.at(SliceRole::StartVillage);
+        const auto& nv = p.at(SliceRole::NextVillage);
+        const auto& tw = p.at(SliceRole::Watchtower);
+        const auto& ru = p.at(SliceRole::Ruin);
+        const auto& lr = p.at(SliceRole::Lair);
+        const auto& dg = p.at(SliceRole::Dungeon);
+        const auto v0 = world::villageAt(0, 0, seed, &gen);
+        const auto v1 = world::villageAt(nv.cell.x, nv.cell.y, seed, &gen);
+        const auto t  = world::watchtowerAt(tw.cell.x, tw.cell.y, seed, &gen);
+        const auto tr = world::treasureAt(ru.cell.x, ru.cell.y, seed, &gen);
+        const auto l  = world::lairAt(lr.cell.x, lr.cell.y, seed, &gen);
+        const auto d  = world::dungeonAt(dg.cell.x, dg.cell.y, seed);
+        const glm::ivec2 door = d.exists ? world::dungeonEntrance(d.center, d.seed) : glm::ivec2{ 0 };
+        if (v0.exists && v1.exists && t.exists && tr.exists && l.exists && d.exists &&
+            world::dungeonEntranceFits(gen, door.x, door.y))
+            ++sites;
+
+        // Дорога между деревнями: камень по всей линии между ними.
+        if (v0.exists && v1.exists) {
+            bool road = true;
+            for (i32 i = 1; i < 8; ++i) {
+                const i32 x = v0.center.x + (v1.center.x - v0.center.x) * i / 8;
+                const i32 z = v0.center.z + (v1.center.z - v0.center.z) * i / 8;
+                road &= world::buildingNear(x, z, seed, &gen);
+            }
+            if (road) ++roads;
+        }
+
+        // Места не налезают друг на друга: логово не накрывает ни
+        // деревню, ни руину, башня — не на дороге и не в деревне.
+        if (l.exists && sv.exists && nv.exists && ru.exists && tw.exists) {
+            const i64 lrad = (i64)l.radius;
+            bool ok = true;
+            for (const auto* o : { &sv, &nv }) ok &= dist2(l.center, o->center) > (lrad + 48) * (lrad + 48);
+            ok &= dist2(l.center, ru.center) > (lrad + 12) * (lrad + 12);
+            ok &= dist2(tw.center, sv.center) > 60 * 60 && dist2(tw.center, nv.center) > 60 * 60;
+            if (ok) ++apart;
+        }
+        // Компактно: всё в пределах восьмисот блоков от стартовой деревни.
+        bool near = sv.exists;
+        for (const auto& s2 : p.sites) near &= s2.exists && dist2(s2.center, sv.center) < 800LL * 800;
+        if (near) ++close;
+
+        // Враги: в срезе — не меньше трёх враждебных видов: звери
+        // логова, босс подземелья и ночные твари земли среза.
+        std::set<u16> hostile;
+        if (l.exists) { hostile.insert(lairMob(l.kind)); lairKinds.insert(lairMob(l.kind)); }
+        if (d.exists) hostile.insert(mobs::bossForDungeon(d.seed));
+        for (const auto* s2 : { &sv, &nv, &tw, &ru })
+            for (u32 r = 0; r < 64; ++r) {
+                const u16 id = mobs::mobIdForBiome(gen.biomeAt(s2->center.x, s2->center.z), true,
+                                                   r * 1031u);
+                if (id != mobs::MOB_NONE && mobs::mobRegistry().get(id).hostile) hostile.insert(id);
+            }
+        if (hostile.size() >= 3) ++kinds3;
+    }
+    char m[240];
+    std::snprintf(m, sizeof(m), "миров %d: срез целиком %d, на восток %d, роли в своих ячейках %d, "
+                  "околица пуста %d", WORLDS, complete, east, cellsOk, homeEmpty);
+    check(complete == WORLDS, m);
+    check(cellsOk == WORLDS && homeEmpty == WORLDS, "роли — в своих ячейках, околица — пуста");
+    check(east > 0 && east < WORLDS, "дорога ведёт то на восток, то на юг");
+    std::snprintf(m, sizeof(m), "места стоят в мире: %d, дорога между деревнями: %d, "
+                  "не налезают друг на друга: %d, в пределах 800 блоков: %d",
+                  sites, roads, apart, close);
+    check(sites == WORLDS && roads == WORLDS && apart == WORLDS && close == WORLDS, m);
+    std::snprintf(m, sizeof(m), "не меньше трёх враждебных видов в срезе: %d из %d; родов логова %zu",
+                  kinds3, WORLDS, lairKinds.size());
+    check(kinds3 == WORLDS && lairKinds.size() >= 3, m);
+
+    // ---- 2. Одно и то же зерно — один и тот же срез ----
+    {
+        const u64 seed = 0x5117CE;
+        const world::SlicePlan a = world::slicePlan(seed);
+        world::slicePlan(seed + 1);
+        world::slicePlan(seed + 2);   // вытеснить из памяти
+        const world::SlicePlan& b = world::slicePlan(seed);
+        bool same = a.east == b.east;
+        for (u32 r = 0; r < (u32)SliceRole::Count; ++r)
+            same &= a.sites[r].exists == b.sites[r].exists && a.sites[r].center == b.sites[r].center;
+        check(same, "срез — чистая функция зерна: посчитанный заново тот же");
+    }
+
+    // ---- 3. По вокселям: на башню поднимаются, в подземелье спускаются ----
+    i32 towers = 0, dungeons = 0, lanterns = 0;
+    constexpr i32 WALKED = 4;
+    for (i32 k = 0; k < WALKED; ++k) {
+        const u64 seed = (u64)(k + 11) * 0x9E3779B97F4A7C15ull + 7;
+        world::TerrainGenerator gen(seed);
+        const world::SlicePlan& p = world::slicePlan(seed);
+        Voxels v{ gen, seed, {}, {} };
+
+        const glm::ivec3 tc = p.at(SliceRole::Watchtower).center;
+        const i32 top = tc.y + world::WATCHTOWER_HEIGHT - 1;
+        // С крыльца у двери (стена +X) — на площадку.
+        if (walk(v, { tc.x + 7, tc.y - 1, tc.z - 3 },
+                 [&](glm::ivec3 q) {
+                     return q.y == top + 1 && std::abs(q.x - tc.x) <= 3 && std::abs(q.z - tc.z) <= 3;
+                 }, 10, tc))
+            ++towers;
+        if (v.at(tc.x, top + 2, tc.z) == world::LANTERN) ++lanterns;
+
+        const auto d = world::dungeonAt(p.at(SliceRole::Dungeon).cell.x,
+                                        p.at(SliceRole::Dungeon).cell.y, seed);
+        const glm::ivec2 door = world::dungeonEntrance(d.center, d.seed);
+        const i32 g = gen.surfaceHeight(door.x, door.y);
+        const glm::ivec3 mid{ (door.x + d.center.x) / 2, 0, (door.y + d.center.z) / 2 };
+        // С крыльца сторожки — в зал босса.
+        if (walk(v, { door.x + 7, g - 1, door.y - 3 },
+                 [&](glm::ivec3 q) {
+                     return std::abs(q.x - d.center.x) <= 3 && std::abs(q.z - d.center.z) <= 3 &&
+                            q.y <= d.center.y + 1;
+                 }, 90, mid))
+            ++dungeons;
+    }
+    std::snprintf(m, sizeof(m), "пешком по вокселям: на площадку башни %d из %d, с фонарём %d; "
+                  "от сторожки до зала босса %d из %d", towers, WALKED, lanterns, dungeons, WALKED);
+    check(towers == WALKED && lanterns == WALKED && dungeons == WALKED, m);
+
+    // ---- 4. Цепочка ведёт по срезу по порядку ----
+    i32 chains = 0;
+    for (i32 k = 0; k < 3; ++k) {
+        const u64 seed = (u64)(k + 21) * 0x2545F4914F6CDD1Dull + 5;
+        world::ChunkManager world(seed, 1);
+        const auto& gen = world.generator();
+        const world::SlicePlan& p = world::slicePlan(seed);
+        const glm::ivec3 home = p.at(SliceRole::StartVillage).center;
+        ecs::Registry reg;
+        const ecs::Entity player = reg.create();
+        reg.add(player, ecs::Transform{});
+        reg.add(player, quests::QuestLog{});
+
+        bool ok = true;
+        auto next = [&]() -> const quests::Quest* {
+            const ecs::Entity e = quests::offerStoryChapter(reg, world, player, home);
+            const quests::Quest* q = e.valid() ? reg.get<quests::Quest>(e) : nullptr;
+            if (q) quests::completeStoryChapter(reg, player, q->id);
+            return q;
+        };
+        const quests::Quest* q1 = next();
+        ok &= q1 && q1->tmpl.targetLocation == p.at(SliceRole::NextVillage).center;
+        const quests::Quest* q2 = next();
+        const glm::ivec3 tc = p.at(SliceRole::Watchtower).center;
+        ok &= q2 && q2->tmpl.targetLocation ==
+                        glm::ivec3(tc.x, tc.y + world::WATCHTOWER_HEIGHT, tc.z);
+        const quests::Quest* q3 = next();
+        const auto tr = world::treasureAt(p.at(SliceRole::Ruin).cell.x,
+                                          p.at(SliceRole::Ruin).cell.y, seed, &gen);
+        ok &= q3 && q3->tmpl.type == quests::QuestType::Treasure && q3->tmpl.targetLocation == tr.center;
+        const quests::Quest* q4 = next();
+        const auto l = world::lairAt(p.at(SliceRole::Lair).cell.x, p.at(SliceRole::Lair).cell.y,
+                                     seed, &gen);
+        ok &= q4 && q4->tmpl.targetLocation == l.center && q4->tmpl.targetMobId == lairMob(l.kind);
+        const quests::Quest* q5 = next();
+        const auto d = world::dungeonAt(p.at(SliceRole::Dungeon).cell.x,
+                                        p.at(SliceRole::Dungeon).cell.y, seed);
+        ok &= q5 && q5->tmpl.targetLocation == d.center &&
+              q5->tmpl.targetMobId == mobs::bossForDungeon(d.seed) && q5->tmpl.requiredCount == 1 &&
+              mobs::mobRegistry().get(q5->tmpl.targetMobId).isBoss;
+        if (ok) ++chains;
+    }
+    std::snprintf(m, sizeof(m), "главы 1–5 от стартовой деревни: соседи, башня, клад под руиной, "
+                  "логово, босс подземелья — по срезу в %d мирах из 3", chains);
+    check(chains == 3, m);
+
+    // ---- 5. Побеждённого босса глава не заказывает ----
+    {
+        const u64 seed = 0xB055;
+        world::ChunkManager world(seed, 1);
+        const world::SlicePlan& p = world::slicePlan(seed);
+        const glm::ivec2 dc = p.at(SliceRole::Dungeon).cell;
+        mobs::Spawner sp;
+        sp.setDefeatedBosses({ mobs::Spawner::siteKey(dc.x, dc.y) });
+        ecs::Registry reg;
+        reg.setService<mobs::Spawner>(&sp);
+        const ecs::Entity player = reg.create();
+        reg.add(player, ecs::Transform{});
+        reg.add(player, quests::QuestLog{});
+        reg.add(player, quests::StoryProgress{ 4, 0 });
+        const ecs::Entity e = quests::offerStoryChapter(reg, world, player,
+                                                        p.at(SliceRole::StartVillage).center);
+        const quests::Quest* q = e.valid() ? reg.get<quests::Quest>(e) : nullptr;
+        check(!q || q->tmpl.targetLocation != world::dungeonAt(dc.x, dc.y, seed).center,
+              "босс среза побеждён — глава ведёт к другому подземелью или ждёт");
+        reg.setService<mobs::Spawner>(nullptr);
+    }
 }
 
 // ------------------------------------------------------------
@@ -11264,34 +11578,39 @@ void testTorchesLightTheDark() {
     {
         constexpr u64 SEED = 0x11FEu;
         world::ChunkManager world(SEED, 2);
+        // Площадка — в околице (ячейка сетки −1, −1): там не бывает ни
+        // деревни, ни логова. У самого начала координат с шага 3.11
+        // всегда стоит стартовая деревня (world/slice.h), и её фонари
+        // попадали бы в обход.
+        constexpr i32 OX = -128, OZ = -128;
         bool ready = false;
         for (int i = 0; i < 900 && !ready; ++i) {
-            world.update({ 8.f, 70.f, 8.f });
-            ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
+            world.update({ (f32)OX + 8.f, 70.f, (f32)OZ + 8.f });
+            ready = world.isReadyAt(OX + 8, OZ + 8) && world.pendingJobs() == 0;
             if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
         check(ready, "мир построен");
         if (!ready) { jobs::gJobs.stop(); return; }
 
-        const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+        const i32 F = world.generator().surfaceHeight(OX + 8, OZ + 8) + 6;
         for (i32 z = -40; z <= 40; ++z)
             for (i32 x = -40; x <= 40; ++x) {
-                world.setVoxel(x, F - 1, z, world::STONE);
-                for (i32 y = F; y < F + 6; ++y) world.setVoxel(x, y, z, world::AIR);
+                world.setVoxel(OX + x, F - 1, OZ + z, world::STONE);
+                for (i32 y = F; y < F + 6; ++y) world.setVoxel(OX + x, y, OZ + z, world::AIR);
             }
 
-        const glm::vec3 at{ 8.5f, (f32)F, 8.5f };
+        const glm::vec3 at{ (f32)OX + 8.5f, (f32)F, (f32)OZ + 8.5f };
         render::LightField lf;
 
         lf.scan(world, at, 1.f);
         check(lf.blockLightCount() == 0, "на пустой площадке источников нет");
 
         // Три факела рядом и один далеко за радиусом обхода.
-        world.setVoxel(10, F, 8, world::TORCH);
-        world.setVoxel(6,  F, 8, world::TORCH);
-        world.setVoxel(8,  F, 12, world::TORCH);
+        world.setVoxel(OX + 10, F, OZ + 8, world::TORCH);
+        world.setVoxel(OX + 6,  F, OZ + 8, world::TORCH);
+        world.setVoxel(OX + 8,  F, OZ + 12, world::TORCH);
         const i32 farX = 8 + render::LightField::SCAN_RADIUS_XZ + 6;
-        world.setVoxel(farX, F, 8, world::TORCH);
+        world.setVoxel(OX + farX, F, OZ + 8, world::TORCH);
 
         lf.clear();
         lf.scan(world, at, 1.f);
@@ -11315,7 +11634,7 @@ void testTorchesLightTheDark() {
 
             // Больше, чем влезает, не уедет.
             for (i32 k = 0; k < 12; ++k)
-                world.setVoxel(4 + k % 6, F + (k / 6), 6, world::TORCH);
+                world.setVoxel(OX + 4 + k % 6, F + (k / 6), OZ + 6, world::TORCH);
             lf.clear();
             lf.scan(world, at, 1.f);
             const u32 n2 = lf.nearest(at, got, render::MAX_GPU_LIGHTS);
@@ -33613,7 +33932,10 @@ void testPauseShowsWorldStats() {
     check(std::string(b) == "45 мин", "меньше часа — минутами");
     ui::formatPlaytime(3u * 3600u + 12u * 60u, b, sizeof(b));
     check(std::string(b) == "3 ч 12 мин", "больше — часами и минутами");
-    check(ui::pauseStoryPercent(0) == 0 && ui::pauseStoryPercent(2) == 40 &&
+    // Доля — от числа глав в story.toml, а не от зашитого: две главы
+    // из семи — 28 %.
+    check(ui::pauseStoryPercent(0) == 0 &&
+          ui::pauseStoryPercent(2) == 200u / quests::storyChapterCount() &&
           ui::pauseStoryPercent(quests::storyChapterCount()) == 100 &&
           ui::pauseStoryPercent(200) == 100,
           "сюжет — доля завершённых глав, не больше ста");
@@ -33656,7 +33978,13 @@ void testPauseShowsWorldStats() {
     check(onScreen(sink, "Время в мире") && onScreen(sink, "2 ч 5 мин"),
           "время в мире на экране");
     check(onScreen(sink, "Смерти"), "смерти на экране");
-    check(onScreen(sink, "40%"), "сюжет пройден на 40 %");
+    {
+        char pct[16];
+        std::snprintf(pct, sizeof(pct), "%u%%", ui::pauseStoryPercent(2));
+        char what[64];
+        std::snprintf(what, sizeof(what), "сюжет пройден на %s", pct);
+        check(onScreen(sink, pct), what);
+    }
     // Настроек словом больше нет — только значок.
     check(!onScreen(sink, "НАСТРОЙКИ") && !onScreen(sink, "СОХР"),
           "у настроек и сохранений нет подписей — они значками");
@@ -35642,15 +35970,20 @@ void testContentFiles() {
         check(npc::dialogues().get("healer").nodes[0].choices[0].action ==
               npc::DialogueAction::Heal, "целитель лечит выбором из файла");
 
-        check(quests::storyChapterCount() == 5, "в цепочке пять глав из content/story.toml");
-        const auto& lair = quests::storyChapter(4);
-        check(lair.goal == quests::StoryGoal::Lair && lair.type == quests::QuestType::Kill &&
-              lair.rewards.xp == 7500 && lair.rewards.gold == 400 &&
-              lair.rewards.reputationDelta == 28 &&
-              lair.difficulty == quests::QuestDifficulty::Epic,
-              "последняя глава: логово, награда и сложность из файла");
-        check(quests::storyChapter(3).type == quests::QuestType::Treasure &&
-              quests::storyChapter(0).type == quests::QuestType::Explore,
+        check(quests::storyChapterCount() == 7, "в цепочке семь глав из content/story.toml");
+        const auto& castle = quests::storyChapter(6);
+        check(castle.goal == quests::StoryGoal::Castle && castle.type == quests::QuestType::Explore &&
+              castle.rewards.xp == 6000 && castle.rewards.gold == 420 &&
+              castle.rewards.reputationDelta == 28 &&
+              castle.difficulty == quests::QuestDifficulty::Epic,
+              "последняя глава: замок, награда и сложность из файла");
+        check(quests::storyChapter(2).type == quests::QuestType::Treasure &&
+              quests::storyChapter(0).type == quests::QuestType::Explore &&
+              quests::storyChapter(1).goal == quests::StoryGoal::Watchtower &&
+              quests::storyChapter(1).type == quests::QuestType::Explore &&
+              quests::storyChapter(3).type == quests::QuestType::Kill &&
+              quests::storyChapter(4).goal == quests::StoryGoal::Dungeon &&
+              quests::storyChapter(4).type == quests::QuestType::Kill,
               "вид задания следует из цели главы");
         check(std::string(quests::storyChapter(0).text).find("next village and") !=
               std::string::npos, "перенос строки в тексте главы не рвёт слова");
@@ -35764,6 +36097,7 @@ int main() {
     testVoxelColorIsPlaceIndependent();
     testBlockColorJitter();
     testHomeIsLivable();
+    testSliceAroundStartVillage();
     testFaceShadingHasSingleSource();
     testApkCarriesTheShadersItWasBuiltFrom();
     testManualApkCarriesItsClasses();

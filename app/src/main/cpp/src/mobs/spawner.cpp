@@ -368,7 +368,7 @@ void Spawner::updateBosses(world::ChunkManager& world, ecs::Registry& reg,
         if (world.getVoxel(site.center.x, site.center.y - 1, site.center.z)
             == world::AIR) continue;
 
-        const u16 bossId = (site.seed & 1) ? MOB_BOSS_WARDEN : MOB_BOSS_HOLLOW;
+        const u16 bossId = bossForDungeon(site.seed);
         if (const ecs::Entity boss = spawnMob(world, reg, bossId, pos); boss.valid()) {
             bossAlive_[key] = boss;
             ++mobCount_;
