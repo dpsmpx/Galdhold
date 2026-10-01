@@ -24635,9 +24635,11 @@ void testSettlementTime() {
         if (!s || !quiet) return;
         const u32 people = s->alive();
         u32 killed = 0;
+        std::vector<u64> killedKeys;
         for (const auto& r : s->residents)
             if (r.alive && (r.job == Profession::Farmer || r.job == Profession::Hunter))
-                killed += store.markDead(s->id, r.key) ? 1u : 0u;
+                killedKeys.push_back(r.key);
+        for (u64 k : killedKeys) killed += store.markDead(s->id, k) ? 1u : 0u;
         s->stock.clear();
         store.setTime(20.0 * DAY + 3.0);
         store.at(gen, sx, sz, SEED);
@@ -24664,11 +24666,20 @@ void testSettlementTime() {
         if (s2) {
             loaded.setTime(60.0 * DAY + 3.0);
             loaded.at(gen, sx, sz, SEED);
+            // Убитые — по ключам: пришлый земледелец (шаг 4.7) жив, и
+            // это не воскресший убитый.
             bool stillDead = true;
-            for (const auto& r : s2->residents)
-                if (r.job == Profession::Farmer || r.job == Profession::Hunter)
-                    stillDead = stillDead && !r.alive;
-            check(stillDead && s2->alive() < s->alive(), "убитые остаются убитыми и после догона");
+            for (u64 k : killedKeys) {
+                const settlement::Resident* r = s2->resident(k);
+                stillDead = stillDead && r && !r->alive;
+            }
+            // Живых не прибавилось: деревня без еды пустеет — от голода
+            // и уходом к соседям (шаг 4.7), — и к двадцатым суткам бывает
+            // уже пуста.
+            char dm[200];
+            std::snprintf(dm, sizeof(dm), "убитые остаются убитыми и после догона (живых %u → %u, "
+                          "убитых %zu)", s->alive(), s2->alive(), killedKeys.size());
+            check(stillDead && s2->alive() <= s->alive(), dm);
             loaded.setTime(5.0 * DAY);
             loaded.at(gen, sx, sz, SEED);
             check(s2->simulatedTo == 60.0 * DAY + 3.0, "время поселения назад не идёт");
@@ -25041,8 +25052,15 @@ void testSettlementsAreIndependent() {
             const settlement::Settlement* a = hit.find(idOf(i));
             const settlement::Settlement* c = calm.find(idOf(i));
             if (i != victim && settlement::regionOf(idOf(i)) != home) others = others && same(a, c);
+            // Свои жители соседа — без пришлых (шаг 4.7): к соседу могут
+            // прийти от голода, но его собственные люди живы.
+            auto own = [](const settlement::Settlement* x) {
+                u32 n = 0;
+                for (const auto& r : x->residents) n += (r.alive && !r.newcomer) ? 1u : 0u;
+                return n;
+            };
             if (i != victim && settlement::regionOf(idOf(i)) == home)
-                kin = kin && a && c && a->alive() == c->alive();
+                kin = kin && a && c && own(a) == own(c);
             if (!a) continue;
             for (const auto& e : a->journal) {
                 whereOf[e.id] = e.where;
@@ -25050,13 +25068,27 @@ void testSettlementsAreIndependent() {
             }
         }
         // Причина, которую журналы ещё помнят, — из того же поселения.
-        usize linked = 0;
+        // Одно исключение — само правило переселения: у прихода причина —
+        // уход того же жителя из соседнего поселения своего региона.
+        std::map<settlement::EventId, settlement::Event> byId;
+        for (usize i = 0; i < cells.size(); ++i)
+            if (const settlement::Settlement* a = hit.find(idOf(i)))
+                for (const auto& e : a->journal) byId[e.id] = e;
+        usize linked = 0, moves = 0;
         for (usize i = 0; i < cells.size(); ++i)
             if (const settlement::Settlement* a = hit.find(idOf(i)))
                 for (const auto& e : a->journal) {
                     const auto it = whereOf.find(e.cause);
                     if (e.cause == 0 || it == whereOf.end()) continue;
                     ++linked;
+                    if (e.type == settlement::EventType::Arrived) {
+                        const settlement::Event& why = byId[e.cause];
+                        ++moves;
+                        ownCauses = ownCauses && why.type == settlement::EventType::Left &&
+                                    why.target == e.target &&
+                                    settlement::regionOf(why.where) == settlement::regionOf(e.where);
+                        continue;
+                    }
                     ownCauses = ownCauses && it->second == e.where;
                 }
         ownCauses = ownCauses && linked > 0;
@@ -25065,8 +25097,10 @@ void testSettlementsAreIndependent() {
         check(hv && cv && !same(hv, cv) && hv->alive() < cv->alive(),
               "тронутая деревня разошлась: убиты земледельцы, за ними — голод");
         check(others, "поселения других регионов — те же, что в мире без вмешательства");
-        check(kin, "соседи по региону делятся только избытком: их жители живы");
-        check(ownCauses, "событие и его причина — в журнале того же поселения, а не соседа");
+        check(kin, "соседи по региону делятся только избытком и принимают, только если прокормят: "
+                   "их собственные жители живы");
+        check(ownCauses, "событие и его причина — в журнале того же поселения; из соседнего — "
+                         "только уход того, кто пришёл");
         check(hit.saved() == hit.members(settlement::regionOf(idOf(victim))) &&
                   calm.saved().empty(),
               "в сохранение уходит один регион — тронутой деревни");
