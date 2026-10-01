@@ -211,6 +211,16 @@ int main(int argc, char** argv) {
     // рисуется моделью предмета, как в игре (--torch-at x z, можно
     // несколько раз).
     std::vector<glm::ivec2> torchAt;
+    // Факел на стене (--torch-wall x z): за ним, в столбце z + 1,
+    // встаёт каменная стена в три блока шириной и четыре высотой —
+    // лицом к камере витрины, что смотрит в +Z; факел — у неё, на
+    // третьем блоке над землёй, без пола под собой: висит в скобе
+    // (world::torchWall).
+    std::vector<glm::ivec2> torchWallAt;
+    // Брошенный предмет (--drop номер): лежит на земле перед витриной,
+    // как подбираемое в игре (render::ItemRenderer) — моделью предмета,
+    // парит на PICKUP_HOVER.
+    int dropItem = 0;
     // Что держат в руке первые три фигуры витрины (номер предмета):
     // по умолчанию меч; факел держат стоймя.
     int holdItem = 0;
@@ -282,6 +292,8 @@ int main(int argc, char** argv) {
         // Свет от факела видно только глазами, а глаза здесь — кадр.
         else if (a == "--torch")   torch = (float)atof(next());
         else if (a == "--torch-at") { const int x = atoi(next()); torchAt.push_back({ x, atoi(next()) }); }
+        else if (a == "--torch-wall") { const int x = atoi(next()); torchWallAt.push_back({ x, atoi(next()) }); }
+        else if (a == "--drop")    dropItem = atoi(next());
         else if (a == "--hold")    holdItem = atoi(next());
         else if (a == "--flora")   drawFlora = atoi(next()) != 0;
         else if (a == "--look")    look = next();
@@ -624,21 +636,50 @@ int main(int argc, char** argv) {
         for (auto& c : chunks) if (c->coord.x == cx && c->coord.z == cz) return c.get();
         return nullptr;
     };
+    // Блок мира по мировым координатам — для правок до мешера.
+    auto worldCell = [&](i32 x, i32 y, i32 z) -> u16* {
+        if (y < 0 || y >= world::CHUNK_SIZE_Y) return nullptr;
+        const i32 cx = (i32)std::floor((float)x / (float)world::CHUNK_SIZE);
+        const i32 cz = (i32)std::floor((float)z / (float)world::CHUNK_SIZE);
+        for (auto& ch : chunks)
+            if (ch->coord.x == cx && ch->coord.z == cz)
+                return &ch->voxels[world::chunkIndex(x - cx * world::CHUNK_SIZE, y,
+                                                     z - cz * world::CHUNK_SIZE)];
+        return nullptr;
+    };
+    auto groundOf = [&](i32 x, i32 z) -> i32 {
+        for (i32 y = world::CHUNK_SIZE_Y - 2; y > 0; --y) {
+            const u16* v = worldCell(x, y, z);
+            if (v && *v != world::AIR) return y;
+        }
+        return -1;
+    };
     // Факелы — на первый воздух над землёй своего столбца, до мешера.
     for (const glm::ivec2& t : torchAt) {
-        const i32 cx = (i32)std::floor((float)t.x / (float)world::CHUNK_SIZE);
-        const i32 cz = (i32)std::floor((float)t.y / (float)world::CHUNK_SIZE);
-        world::Chunk* c = nullptr;
-        for (auto& ch : chunks) if (ch->coord.x == cx && ch->coord.z == cz) c = ch.get();
-        if (!c) continue;
-        const i32 lx = t.x - cx * world::CHUNK_SIZE, lz = t.y - cz * world::CHUNK_SIZE;
-        for (i32 y = world::CHUNK_SIZE_Y - 2; y > 0; --y) {
-            if (c->voxels[world::chunkIndex(lx, y, lz)] == world::AIR) continue;
-            c->voxels[world::chunkIndex(lx, y + 1, lz)] = world::TORCH;
-            std::printf("vkcheck: факел в (%d %d %d)\n", t.x, y + 1, t.y);
-            break;
-        }
+        const i32 g = groundOf(t.x, t.y);
+        if (g < 0) continue;
+        *worldCell(t.x, g + 1, t.y) = world::TORCH;
+        std::printf("vkcheck: факел в (%d %d %d)\n", t.x, g + 1, t.y);
     }
+    for (const glm::ivec2& t : torchWallAt) {
+        const i32 g = groundOf(t.x, t.y);
+        if (g < 0) continue;
+        for (i32 dx = -1; dx <= 1; ++dx)
+            for (i32 y = g - 1; y <= g + 4; ++y)
+                if (u16* v = worldCell(t.x + dx, y, t.y + 1)) *v = world::STONE;
+        if (u16* v = worldCell(t.x, g + 3, t.y)) *v = world::TORCH;
+        std::printf("vkcheck: факел на стене в (%d %d %d), стена с +Z\n", t.x, g + 3, t.y);
+    }
+    // Соседи чанка — для моделей у края: факел висит и на стене
+    // соседнего чанка (WorldSource::models читает соседей так же).
+    auto neighborsOf = [&](const world::Chunk& c) {
+        world::ChunkNeighbors nb;
+        nb.nx = findChunk(c.coord.x - 1, c.coord.z);
+        nb.px = findChunk(c.coord.x + 1, c.coord.z);
+        nb.nz = findChunk(c.coord.x, c.coord.z - 1);
+        nb.pz = findChunk(c.coord.x, c.coord.z + 1);
+        return nb;
+    };
 
     // ---- презентация: сцена по готовому миру, блоки в момент t ----
     present::Scene presentScene;
@@ -962,9 +1003,9 @@ int main(int argc, char** argv) {
         for (auto& c : chunks) {
             records += c->flora.size();
             standing.clear();
+            const world::ChunkNeighbors nb = neighborsOf(*c);
             auto voxel = [&](i32 x, i32 y, i32 z) -> u16 {
-                return (u32)y < (u32)world::CHUNK_SIZE_Y ? c->voxels[world::chunkIndex(x, y, z)]
-                                                         : world::AIR;
+                return world::sampleVoxel(*c, nb, x, y, z);
             };
             world::collectBlockModels(voxel, standing);   // факелы — как в игре
             for (const auto& f : c->flora)
@@ -984,9 +1025,9 @@ int main(int argc, char** argv) {
             floraShadowBatch.beginShadow(eye, shadowSetup.cascades[shadowSetup.count - 1].splitFar);
             for (auto& c : chunks) {
                 standing.clear();
+                const world::ChunkNeighbors nb = neighborsOf(*c);
                 auto voxel = [&](i32 x, i32 y, i32 z) -> u16 {
-                    return (u32)y < (u32)world::CHUNK_SIZE_Y ? c->voxels[world::chunkIndex(x, y, z)]
-                                                             : world::AIR;
+                    return world::sampleVoxel(*c, nb, x, y, z);
                 };
                 world::collectBlockModels(voxel, standing);
                 for (const auto& f : c->flora)
@@ -1140,6 +1181,19 @@ int main(int argc, char** argv) {
                 render::placeHeld(swordMesh, items::itemModel(sword),
                                   entity::resolveGrip(*slots[i].rig, pose, at, 3.14159265f),
                                   0.f, inst, items::heldUpright(sword));
+        }
+        // Брошенный — перед средней фигурой первого ряда, ближе к камере.
+        if (dropItem > 0 && !items::itemModel((u16)dropItem).cells.empty()) {
+            const render::VoxelModel& m = items::itemModel((u16)dropItem);
+            glm::vec3 at = showAnchor + glm::vec3(0.f, 0.f, -1.4f);
+            at.y = groundTop(at.x, at.z);
+            render::VoxelModelInstance one{};
+            one.pos = at + glm::vec3(0.f, 0.10f, 0.f);   // render::PICKUP_HOVER
+            one.scale = 1.f;
+            one.rot = orient::yawQuat(0.6f);
+            one.tintGpu = render::packInstanceColor(0xFFFFFFFFu);
+            one.flash = 0.f;
+            inst.push_back({ set.addModel(m), one });
         }
         }
         std::vector<render::VoxelModelVertex> cv;

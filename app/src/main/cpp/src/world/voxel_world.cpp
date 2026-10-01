@@ -271,7 +271,7 @@ void VoxelWorld::jobMesh(void* data) {
         // месте цветка отсеиваются здесь, по тем же вокселям, что и меш.
         static thread_local std::vector<FloraInstance> flora;
         flora.clear();
-        mgr->source_->models(*c, flora);
+        mgr->source_->models(*c, nb, flora);
 
         std::lock_guard mlk(c->meshMutex);
 

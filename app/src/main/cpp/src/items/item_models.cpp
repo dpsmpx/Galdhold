@@ -254,6 +254,53 @@ VoxelModel torch() {
     return m;
 }
 
+/// Факел на стене: тот же факел (torch()), воксель в воксель, в
+/// железной скобе.
+///
+/// Сетка — во всю глубину блока, и стена — её грань z = 0: модель
+/// стоит серединой на середине блока, как всякая, и скоба касается
+/// стены ровно гранью блока. Повёрнутая на четверть
+/// (FloraInstance::yaw), она висит на любой из четырёх стен. Факел
+/// поднят на четверть блока — висит, а не стоит у стены на полу, — и
+/// отнесён от неё на четыре вокселя: пламя не лижет камень.
+constexpr i32 WALL_TORCH_LIFT = 8;   ///< низ древка над полом блока, вокселей
+constexpr i32 WALL_TORCH_OFF  = 2;   ///< сдвиг сетки факела от стены, вокселей
+
+VoxelModel wallTorch() {
+    const VoxelModel t = torch();
+    VoxelModel m = make(t.sx, WALL_TORCH_LIFT + t.sy, (i32)std::lround(1.f / VOXEL), false);
+    for (i32 y = 0; y < t.sy; ++y)
+        for (i32 z = 0; z < t.sz; ++z)
+            for (i32 x = 0; x < t.sx; ++x)
+                if (t.solid(x, y, z)) m.set(x, WALL_TORCH_LIFT + y, WALL_TORCH_OFF + z, t.at(x, y, z));
+
+    B b{ m, 0x5C0Bu };
+    const u32 iron  = rgb(74, 76, 84);
+    const u32 dark  = rgb(48, 49, 55);
+    const u32 shine = rgb(122, 124, 134);
+    const i32 y0 = WALL_TORCH_LIFT;
+    // Древко — x 2..3, z 4..5 (сетка факела сдвинута на два от стены).
+    const i32 zs0 = WALL_TORCH_OFF + 2, zs1 = WALL_TORCH_OFF + 3;
+
+    // Плита на стене с двумя заклёпками.
+    b.box(1, y0 - 2, 0, 4, y0 + 6, 0, iron, 0.08f);
+    b.put(1, y0 + 5, 0, shine);
+    b.put(4, y0 - 1, 0, shine);
+    // Хомут вокруг древка — у верхней трети, и рука от него к плите.
+    for (i32 z = zs0 - 1; z <= zs1 + 1; ++z)
+        for (i32 x = 1; x <= 4; ++x) {
+            const bool shaft = x >= 2 && x <= 3 && z >= zs0 && z <= zs1;
+            if (!shaft) b.put(x, y0 + 5, z, (x + z) % 3 == 0 ? dark : iron);
+        }
+    b.box(2, y0 + 5, 1, 3, y0 + 5, zs0 - 1, iron, 0.06f);
+    // Чашка под торцом древка и подкос от неё вниз к плите: скоба
+    // держит факел снизу, а не только обнимает.
+    b.box(2, y0 - 1, zs0, 3, y0 - 1, zs1, dark);
+    b.box(2, y0 - 1, zs0 - 1, 3, y0 - 1, zs0 - 1, iron);
+    b.box(2, y0 - 2, 1, 3, y0 - 2, zs0 - 2, iron);
+    return m;
+}
+
 // ============================================================
 // Оружие: лежит плашмя, длинная ось — X
 // ============================================================
@@ -1234,13 +1281,46 @@ u16 placedModelItem(u16 blockId) {
     }
 }
 
-bool placedModelBox(u16 blockId, glm::vec3& lo, glm::vec3& hi) {
+const render::VoxelModel& wallTorchModel() {
+    static const VoxelModel m = wallTorch();
+    return m;
+}
+
+bool placedModelBox(u16 blockId, i32 wall, glm::vec3& lo, glm::vec3& hi) {
     const u16 item = placedModelItem(blockId);
     if (item == ITEM_NONE) return false;
-    const VoxelModel& m = itemModel(item);
-    const glm::vec3 ext = glm::vec3((f32)m.sx, (f32)m.sy, (f32)m.sz) * m.voxelSize;
-    lo = { 0.5f - ext.x * 0.5f, 0.f,   0.5f - ext.z * 0.5f };
-    hi = { 0.5f + ext.x * 0.5f, ext.y, 0.5f + ext.z * 0.5f };
+    if (blockId != world::TORCH || wall < 0) {
+        const VoxelModel& m = itemModel(item);
+        const glm::vec3 ext = glm::vec3((f32)m.sx, (f32)m.sy, (f32)m.sz) * m.voxelSize;
+        lo = { 0.5f - ext.x * 0.5f, 0.f,   0.5f - ext.z * 0.5f };
+        hi = { 0.5f + ext.x * 0.5f, ext.y, 0.5f + ext.z * 0.5f };
+        return true;
+    }
+    // На стене — коробка самой модели, а не её сетки: сетка во всю
+    // глубину блока, а факел со скобой — у одной стены. Повёрнута так
+    // же, как модель в мире (flora.vert): x' = c·x + s·z, z' = −s·x + c·z.
+    const VoxelModel& m = wallTorchModel();
+    glm::ivec3 a{ m.sx, m.sy, m.sz }, b{ -1 };
+    for (i32 y = 0; y < m.sy; ++y)
+        for (i32 z = 0; z < m.sz; ++z)
+            for (i32 x = 0; x < m.sx; ++x)
+                if (m.solid(x, y, z)) {
+                    a = glm::min(a, glm::ivec3{ x, y, z });
+                    b = glm::max(b, glm::ivec3{ x, y, z });
+                }
+    const f32 vs = m.voxelSize;
+    const glm::vec2 l0{ ((f32)a.x - 0.5f * (f32)m.sx) * vs, ((f32)a.z - 0.5f * (f32)m.sz) * vs };
+    const glm::vec2 l1{ ((f32)(b.x + 1) - 0.5f * (f32)m.sx) * vs, ((f32)(b.z + 1) - 0.5f * (f32)m.sz) * vs };
+    static constexpr i32 CS[4][2] = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } };
+    const f32 c = (f32)CS[wall & 3][0], sn = (f32)CS[wall & 3][1];
+    glm::vec2 r0{ 1e9f }, r1{ -1e9f };
+    for (const glm::vec2 p : { l0, l1, glm::vec2{ l0.x, l1.y }, glm::vec2{ l1.x, l0.y } }) {
+        const glm::vec2 q{ c * p.x + sn * p.y, -sn * p.x + c * p.y };
+        r0 = glm::min(r0, q);
+        r1 = glm::max(r1, q);
+    }
+    lo = { 0.5f + r0.x, (f32)a.y * vs,       0.5f + r0.y };
+    hi = { 0.5f + r1.x, (f32)(b.y + 1) * vs, 0.5f + r1.y };
     return true;
 }
 

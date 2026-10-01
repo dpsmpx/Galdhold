@@ -19,6 +19,7 @@
  * поэтому решение не зависит от того, в каком порядке грузятся чанки.
  */
 #pragma once
+#include "block.h"
 #include "features.h"
 #include "flora_types.h"
 #include "../core/types.h"
@@ -73,7 +74,10 @@ void pruneFlora(Chunk& chunk);
 /// Блоки, которые рисуются не гранями, а моделью, — факел, станки и
 /// алтарь: по записи на каждый, В НАЧАЛО списка. Записи чанка лежат по
 /// классам, деревья первыми, и факел идёт их классом (floraClass).
-/// voxel(x, y, z) — блок в локальных координатах чанка.
+/// voxel(x, y, z) — блок в локальных координатах чанка; спрашивается и
+/// за краем (x, z = −1 и CHUNK_SIZE, y = −1): факел у края висит на
+/// стене соседнего чанка (torchWall). Чего не знают — UNKNOWN, это не
+/// опора.
 template <class VoxelFn>
 void collectBlockModels(VoxelFn&& voxel, std::vector<FloraInstance>& out);
 
@@ -111,6 +115,10 @@ bool floraStillStands(const FloraInstance& f, VoxelFn&& voxel) {
 
 template <class VoxelFn>
 void collectBlockModels(VoxelFn&& voxel, std::vector<FloraInstance>& out) {
+    auto solid = [&](i32 x, i32 y, i32 z) {
+        const u16 b = voxel(x, y, z);
+        return b != UNKNOWN && blocks().get(b).isSolid;
+    };
     for (i32 y = 0; y < CHUNK_SIZE_Y; ++y)
         for (i32 z = 0; z < CHUNK_SIZE; ++z)
             for (i32 x = 0; x < CHUNK_SIZE; ++x) {
@@ -123,6 +131,13 @@ void collectBlockModels(VoxelFn&& voxel, std::vector<FloraInstance>& out) {
                 f.variant = station ? stationVariantOf(b) : 0;
                 f.size = 0;
                 f.offset = 0x88;   // ровно середина блока
+                if (!station) {
+                    const i32 wall = torchWall(solid, x, y, z);
+                    if (wall != TORCH_ON_FLOOR) {
+                        f.variant = TORCH_ON_WALL;
+                        f.yaw = (u8)(wall << 6);
+                    }
+                }
                 out.push_back(f);
             }
 }

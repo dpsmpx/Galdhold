@@ -16614,13 +16614,14 @@ void testModelsAreVoxelsEverywhere() {
 
         std::vector<world::FloraInstance> placed;
         auto voxel = [&](i32 x, i32 y, i32 z) -> u16 {
-            return (u32)y < (u32)world::CHUNK_SIZE_Y ? chunk->voxels[world::chunkIndex(x, y, z)]
-                                                     : world::AIR;
+            return chunk->inBounds(x, y, z) ? chunk->voxels[world::chunkIndex(x, y, z)]
+                                            : world::AIR;
         };
         world::collectBlockModels(voxel, placed);
         check(placed.size() == 1 && placed[0].kind == world::FloraKind::Torch &&
-              placed[0].lx == 7 && placed[0].y == 11 && placed[0].lz == 9,
-              "вместо граней — запись модели на месте факела");
+              placed[0].lx == 7 && placed[0].y == 11 && placed[0].lz == 9 &&
+              placed[0].variant == 0,
+              "вместо граней — запись модели на месте факела, на полу");
         check(!placed.empty() && world::floraStillStands(placed[0], voxel),
               "стоит, пока стоит блок");
         chunk->voxels[world::chunkIndex(7, 11, 9)] = world::AIR;
@@ -16661,15 +16662,163 @@ void testModelsAreVoxelsEverywhere() {
         }
     }
 
+    // ---- 3б. Факел у стены — на стене, в скобе ----
+    //
+    // Блок TORCH ориентации не хранит, и факел, поставленный на боковую
+    // грань стены, стоял посреди пустого блока, в воздухе. Теперь опору дают соседи (world::torchWall): пол — стоит,
+    // нет пола, но есть стена — висит на ней в железной скобе; сам
+    // факел тот же, воксель в воксель.
+    {
+        // Опора по соседям: пол первым, стены — по порядку четвертей.
+        std::set<std::tuple<i32, i32, i32>> solidAt;
+        auto solid = [&](i32 x, i32 y, i32 z) { return solidAt.count({ x, y, z }) > 0; };
+        static const i32 SIDE[4][2] = { { 0, -1 }, { -1, 0 }, { 0, 1 }, { 1, 0 } };
+        bool sides = true;
+        for (i32 q = 0; q < 4; ++q) {
+            solidAt = { { SIDE[q][0], 0, SIDE[q][1] } };
+            sides &= world::torchWall(solid, 0, 0, 0) == q;
+        }
+        check(sides, "стена с −Z, −X, +Z, +X — четверти 0, 1, 2, 3");
+        solidAt = { { 0, -1, 0 }, { 1, 0, 0 } };
+        const bool floor = world::torchWall(solid, 0, 0, 0) == world::TORCH_ON_FLOOR;
+        solidAt = { { 1, 0, 0 }, { 0, 0, 1 } };
+        const bool corner = world::torchWall(solid, 0, 0, 0) == 2;
+        solidAt = { { 0, 1, 0 } };
+        const bool air = world::torchWall(solid, 0, 0, 0) == world::TORCH_ON_FLOOR;
+        check(floor && corner && air,
+              "пол важнее стены, в углу — первая стена по порядку, без опоры — стоит");
+
+        // Стена — в соседнем чанке: запись читает соседа (sampleVoxel),
+        // а пока соседа нет, стоит на месте.
+        auto here = std::make_unique<world::Chunk>();
+        auto east = std::make_unique<world::Chunk>();
+        here->voxels[world::chunkIndex(world::CHUNK_SIZE - 1, 40, 5)] = world::TORCH;
+        east->voxels[world::chunkIndex(0, 40, 5)] = world::STONE;
+        world::ChunkNeighbors nb;
+        auto collect = [&](const world::ChunkNeighbors& n) {
+            std::vector<world::FloraInstance> out;
+            world::collectBlockModels(
+                [&](i32 x, i32 y, i32 z) { return world::sampleVoxel(*here, n, x, y, z); }, out);
+            return out;
+        };
+        const auto alone = collect(nb);
+        nb.px = east.get();
+        const auto hung = collect(nb);
+        check(alone.size() == 1 && alone[0].variant == 0,
+              "соседа ещё нет — его блок не опора, факел стоит");
+        check(hung.size() == 1 && hung[0].variant == world::TORCH_ON_WALL &&
+              world::floraQuarter(hung[0]) == 3 && hung[0].offset == 0x88,
+              "стена в соседнем чанке — висит на ней, повёрнут к +X");
+
+        // Модель: факел тот же, воксель в воксель, и скоба у стены.
+        const render::VoxelModel& torch = items::itemModel(items::ITEM_TORCH);
+        const render::VoxelModel& wall = items::wallTorchModel();
+        const render::VoxelModel w0 =
+            render::buildFloraModel(world::FloraKind::Torch, world::TORCH_ON_WALL, 0);
+        check(w0.cells == wall.cells && w0.voxelSize == render::MODEL_VOXEL,
+              "в мире на стене — эта модель, тем же вокселем");
+        // Где в ней факел: сдвиг, при котором все его воксели на месте.
+        i32 lift = -1, off = -1;
+        for (i32 dy = 0; dy + torch.sy <= wall.sy && lift < 0; ++dy)
+            for (i32 dz = 0; dz + torch.sz <= wall.sz && lift < 0; ++dz) {
+                bool same = wall.sx == torch.sx;
+                for (i32 y = 0; y < torch.sy && same; ++y)
+                    for (i32 z = 0; z < torch.sz && same; ++z)
+                        for (i32 x = 0; x < torch.sx && same; ++x)
+                            if (torch.solid(x, y, z))
+                                same = wall.at(x, y + dy, z + dz) == torch.at(x, y, z);
+                if (same) { lift = dy; off = dz; }
+            }
+        check(lift > 0 && off > 0, "факел на стене — тот же факел, воксель в воксель, поднятый над полом");
+        // Скоба: всё, что не факел, — железо, касается стены (z = 0) и
+        // связано с древком: ни одного висящего в воздухе вокселя.
+        usize bracket = 0, atWall = 0;
+        std::set<std::tuple<i32, i32, i32>> vox;
+        for (i32 y = 0; y < wall.sy; ++y)
+            for (i32 z = 0; z < wall.sz; ++z)
+                for (i32 x = 0; x < wall.sx; ++x) {
+                    if (!wall.solid(x, y, z)) continue;
+                    vox.insert({ x, y, z });
+                    const bool ofTorch = lift >= 0 && y >= lift && z >= off && z < off + torch.sz &&
+                                         torch.solid(x, y - lift, z - off);
+                    if (!ofTorch) ++bracket;
+                    if (z == 0) ++atWall;
+                }
+        std::set<std::tuple<i32, i32, i32>> seen;
+        std::vector<std::tuple<i32, i32, i32>> todo;
+        for (const auto& v : vox) if (std::get<2>(v) == 0) { todo.push_back(v); seen.insert(v); break; }
+        while (!todo.empty()) {
+            const auto [x, y, z] = todo.back();
+            todo.pop_back();
+            for (const auto& d : { std::tuple{ 1, 0, 0 }, std::tuple{ -1, 0, 0 }, std::tuple{ 0, 1, 0 },
+                                   std::tuple{ 0, -1, 0 }, std::tuple{ 0, 0, 1 }, std::tuple{ 0, 0, -1 } }) {
+                const std::tuple<i32, i32, i32> n{ x + std::get<0>(d), y + std::get<1>(d),
+                                                   z + std::get<2>(d) };
+                if (vox.count(n) && seen.insert(n).second) todo.push_back(n);
+            }
+        }
+        std::snprintf(m, sizeof(m), "скоба: %zu вокселей, у стены %zu; от стены до пламени связано "
+                      "%zu из %zu", bracket, atWall, seen.size(), vox.size());
+        check(bracket >= 12 && atWall >= 8 && seen.size() == vox.size(), m);
+        // Сетка — во всю глубину блока и чётной ширины: стоит серединой
+        // на середине, и стена — ровно грань блока.
+        check(wall.sz * wall.voxelSize == 1.f && wall.sx % 2 == 0 &&
+              render::floraHalfWidth(world::FloraKind::Torch, world::TORCH_ON_WALL, 0) <= 0.5f,
+              "сетка во всю глубину блока: скоба касается стены гранью блока");
+
+        // Поворот как в flora.vert (четверть — байт q·64 из 255): плита
+        // скобы — у той стены, что назвал torchWall, на её грани.
+        bool turned = true;
+        for (i32 q = 0; q < 4; ++q) {
+            const f32 yaw = (f32)(q * 64) / 255.f * 6.2831853f;
+            const f32 c = std::cos(yaw), sn = std::sin(yaw);
+            const glm::vec2 plate{ 0.f, -0.5f + 0.5f * wall.voxelSize };
+            const glm::vec2 p{ c * plate.x + sn * plate.y, -sn * plate.x + c * plate.y };
+            turned &= std::fabs(p.x - 0.5f * (f32)SIDE[q][0]) < 0.03f &&
+                      std::fabs(p.y - 0.5f * (f32)SIDE[q][1]) < 0.03f;
+        }
+        check(turned, "повёрнутая моделью, скоба приходит к своей стене");
+
+        // Рамка цели — у той же стены.
+        bool boxes = true;
+        for (i32 q = 0; q < 4; ++q) {
+            glm::vec3 lo, hi;
+            boxes &= items::placedModelBox(world::TORCH, q, lo, hi) && lo.y > 0.f && hi.y < 1.f &&
+                     lo.x >= -1e-4f && lo.z >= -1e-4f && hi.x <= 1.f + 1e-4f && hi.z <= 1.f + 1e-4f;
+            const f32 nearWall = SIDE[q][0] < 0 ? lo.x : SIDE[q][0] > 0 ? 1.f - hi.x
+                               : SIDE[q][1] < 0 ? lo.z : 1.f - hi.z;
+            const f32 far = SIDE[q][0] < 0 ? hi.x : SIDE[q][0] > 0 ? 1.f - lo.x
+                          : SIDE[q][1] < 0 ? hi.z : 1.f - lo.z;
+            boxes &= std::fabs(nearWall) < 1e-4f && far < 0.5f;
+        }
+        check(boxes, "рамка цели висящего факела — у его стены и над полом");
+        const std::string el = readSource("app/src/main/cpp/src/render/entity_layer.cpp");
+        check(el.find("torchWall(") != std::string::npos &&
+              el.find("placedModelBox(hit.blockType, wall") != std::string::npos,
+              "рамка под прицелом спрашивает стену");
+
+        // Сборка кадра: на середине блока, без сдвига, со своей четвертью.
+        render::FloraBatch batch;
+        batch.begin(glm::vec3(8.f, 42.f, 8.f),
+                    render::floraQuality(config::VegetationQuality::High, config::ObjectDetail::High));
+        if (!hung.empty()) batch.addChunk(glm::vec3(0.f), { hung[0] });
+        batch.finish(nullptr);
+        check(batch.instances().size() == 1 &&
+              std::fabs(batch.instances()[0].pos.x - ((f32)world::CHUNK_SIZE - 0.5f)) < 1e-4f &&
+              std::fabs(batch.instances()[0].pos.z - 5.5f) < 1e-4f &&
+              (batch.instances()[0].params & 0xFFu) == 3u << 6,
+              "в кадре — на середине своего блока, четверть поворота — к стене");
+    }
+
     // ---- 4. Рамка цели — по модели, а не вокруг пустого куба ----
     {
         glm::vec3 lo, hi;
-        check(items::placedModelBox(world::TORCH, lo, hi), "у факела своя коробка");
+        check(items::placedModelBox(world::TORCH, world::TORCH_ON_FLOOR, lo, hi), "у факела своя коробка");
         check(lo.y == 0.f && hi.y < 0.7f && hi.x - lo.x < 0.3f &&
               std::fabs((lo.x + hi.x) * 0.5f - 0.5f) < 1e-4f &&
               std::fabs((lo.z + hi.z) * 0.5f - 0.5f) < 1e-4f,
-              "коробка факела — палка посреди блока");
-        check(!items::placedModelBox(world::STONE, lo, hi), "у камня — весь блок");
+              "коробка факела на полу — палка посреди блока");
+        check(!items::placedModelBox(world::STONE, world::TORCH_ON_FLOOR, lo, hi), "у камня — весь блок");
         const std::string src = readSource("app/src/main/cpp/src/render/entity_layer.cpp");
         check(src.find("placedModelBox(hit.blockType") != std::string::npos,
               "рамка под прицелом берёт коробку модели");
@@ -32492,7 +32641,7 @@ void testPlayerBuiltStations() {
         std::set<u32> colors;
         for (u32 c : mdl.cells) if (c & 0xFFu) colors.insert(c);
         glm::vec3 lo, hi;
-        const bool box = items::placedModelBox(st.block, lo, hi);
+        const bool box = items::placedModelBox(st.block, world::TORCH_ON_FLOOR, lo, hi);
         std::snprintf(m, sizeof(m), "%s: ставится блоком, модель из %zu вокселей и %zu оттенков, "
                       "в мире рисуется ею", d.name ? d.name : "?", mdl.solidCount(), colors.size());
         check(d.category == items::ItemCategory::Block && d.payload.blockId == st.block &&

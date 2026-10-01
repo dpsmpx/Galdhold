@@ -646,7 +646,7 @@ bool IsoSnapshot::buildOneMesh(world::VoxelWorld& world, usize index) {
         appendAreaWalls(*self, c, scratchQuads_);
         meshes_[index].origin = glm::vec3((f32)(c.x * world::CHUNK_SIZE), 0.f,
                                           (f32)(c.z * world::CHUNK_SIZE));
-        if (natureOn()) collectFlora(world.source(), *self, meshes_[index]);
+        if (natureOn()) collectFlora(world.source(), *self, nb, meshes_[index]);
         buildChunkVertices(*self, scratchQuads_, scratchVerts_, scratchIdx_,
                            meshes_[index].opaqueIndices,
                            &meshes_[index].blendCenter);
@@ -839,7 +839,7 @@ bool IsoSnapshot::ensureFloraModels() {
 // экземпляра плюс наибольший наклон макушки на ветру (flora.vert:
 // направление 0.036, порыв до 1.25, растёт с квадратом высоты).
 void IsoSnapshot::collectFlora(const world::WorldSource& src, const world::Chunk& chunk,
-                               ChunkMeshGpu& m) {
+                               const world::ChunkNeighbors& nb, ChunkMeshGpu& m) {
     m.flora.clear();
     const world::FloraKinds& kinds = world::floraKinds();
     const f32 x0 = (f32)req_.area.x0, x1 = (f32)req_.area.x1();
@@ -849,7 +849,7 @@ void IsoSnapshot::collectFlora(const world::WorldSource& src, const world::Chunk
     // Факелы — тоже моделью (блок невидим для мешера), как в игре.
     static thread_local std::vector<world::FloraInstance> placed;
     placed.clear();
-    src.models(chunk, placed);
+    src.models(chunk, nb, placed);
     for (const world::FloraInstance& f : placed) {
         const u32 model = kinds.modelIndex(f);
         if (model >= floraExtents_.size()) continue;

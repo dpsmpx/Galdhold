@@ -7,6 +7,8 @@
 #include "../items/item_models.h"
 #include "../player/player.h"
 #include "../world/fire.h"
+#include "../world/flora_types.h"
+#include "../world/voxel_world.h"
 #include <glm/glm.hpp>
 #include <vector>
 
@@ -106,9 +108,16 @@ OutlineTarget aimOutline(const world::VoxelWorld& world, const physics::RayHit& 
     o.min  = glm::vec3((f32)b.x, (f32)y0, (f32)b.z);
     o.size = glm::vec3(1.f, (f32)(y1 - y0 + 1), 1.f);
     // Поставленный факел обводится по своей модели: рамка во весь блок
-    // вокруг тонкой палки читалась бы пустым кубом.
+    // вокруг тонкой палки читалась бы пустым кубом. Висящий на стене —
+    // по модели со скобой, у той стены, на которой висит.
     glm::vec3 lo, hi;
-    if (items::placedModelBox(hit.blockType, lo, hi)) {
+    i32 wall = world::TORCH_ON_FLOOR;
+    if (hit.blockType == world::TORCH) {
+        world::VoxelReader r(world);
+        wall = world::torchWall([&](i32 x, i32 y, i32 z) { return r.isSolid(x, y, z); },
+                                b.x, b.y, b.z);
+    }
+    if (items::placedModelBox(hit.blockType, wall, lo, hi)) {
         o.min  = glm::vec3((f32)b.x, (f32)b.y, (f32)b.z) + lo;
         o.size = hi - lo;
     }
