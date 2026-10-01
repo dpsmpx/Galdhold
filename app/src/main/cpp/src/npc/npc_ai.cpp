@@ -715,10 +715,19 @@ void updateNpcs(world::ChunkManager& world,
         case NpcAI::Travel: {
             // Посыльный идёт к цели и, дойдя, меняет её местами с
             // домом: одного поля хватает на маршрут туда и обратно.
+            // Переселенцу (шаг 4.7) возвращаться некуда — цель у него и
+            // есть дом, колодец соседа: дошёл — ждёт там, пока запись не
+            // поставит его в жители соседа.
             glm::vec3 d = ai->travelTarget - pos;
             d.y = 0.f;
             const f32 len = glm::length(d);
             if (len < 2.5f) {
+                if (ai->travelTarget == ai->homePos) {
+                    vel->linear.x = vel->linear.z = 0.f;
+                    ai->state = NpcAI::Idle;
+                    ai->stateTime = 0.f;
+                    break;
+                }
                 std::swap(ai->travelTarget, ai->homePos);
                 ai->stateTime = 0.f;
                 break;

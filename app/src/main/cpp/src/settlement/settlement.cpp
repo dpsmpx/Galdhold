@@ -1184,25 +1184,44 @@ bool Settlements::caravanOnRoad(SettlementId from, u64 key) const {
     return false;
 }
 
-void Settlements::migrants(std::vector<MigrantView>& out) const {
+namespace {
+
+/// Путник на дороге — где он сейчас: как караван, вышел в полночь суток
+/// ухода и придёт в полночь суток прихода.
+bool migrantView(const std::map<SettlementId, Settlement>& built, SettlementId from,
+                 const Settlement& s, const Migrant& m, f64 now, MigrantView& v) {
+    auto to = built.find(m.to);
+    if (to == built.end()) return false;
     const f64 day = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    u32 days = 1;
+    for (const Link& l : s.links) if (l.to == m.to) days = l.days;
+    const f64 leaves = (f64)(m.arrives - std::min<u64>(m.arrives, days)) * day;
+    v.from = from;
+    v.to = m.to;
+    v.key = m.who.key;
+    v.npcType = m.who.npcType;
+    v.a = glm::vec3(s.site.center) + glm::vec3(0.5f, 0.f, 0.5f);
+    v.b = glm::vec3(to->second.site.center) + glm::vec3(0.5f, 0.f, 0.5f);
+    v.progress = (f32)std::clamp((now - leaves) / ((f64)days * day), 0.0, 1.0);
+    return true;
+}
+
+} // namespace
+
+void Settlements::migrants(std::vector<MigrantView>& out) const {
     for (const auto& [id, s] : built_)
         for (const Migrant& m : s.leaving) {
-            auto to = built_.find(m.to);
-            if (to == built_.end()) continue;
-            u32 days = 1;
-            for (const Link& l : s.links) if (l.to == m.to) days = l.days;
-            const f64 leaves = (f64)(m.arrives - std::min<u64>(m.arrives, days)) * day;
             MigrantView v;
-            v.from = id;
-            v.to = m.to;
-            v.key = m.who.key;
-            v.npcType = m.who.npcType;
-            v.a = glm::vec3(s.site.center) + glm::vec3(0.5f, 0.f, 0.5f);
-            v.b = glm::vec3(to->second.site.center) + glm::vec3(0.5f, 0.f, 0.5f);
-            v.progress = (f32)std::clamp((now_ - leaves) / ((f64)days * day), 0.0, 1.0);
-            out.push_back(v);
+            if (migrantView(built_, id, s, m, now_, v)) out.push_back(v);
         }
+}
+
+bool Settlements::migrant(SettlementId from, u64 key, MigrantView& out) const {
+    auto it = built_.find(from);
+    if (it == built_.end()) return false;
+    for (const Migrant& m : it->second.leaving)
+        if (m.who.key == key) return migrantView(built_, from, it->second, m, now_, out);
+    return false;
 }
 
 bool Settlements::migrantOnRoad(SettlementId from, u64 key) const {

@@ -15796,6 +15796,163 @@ void testCourierWalksTheRoad() {
 }
 
 // ------------------------------------------------------------
+// Переселенец в мире (этап 4, шаг 4.7)
+// ------------------------------------------------------------
+//
+// Житель в пути к соседу — запись поселения, откуда он ушёл; рядом с
+// участником он выходит в мир своим обликом на дороге между колодцами
+// и идёт к колодцу соседа. Убит — до соседа не дойдёт; дошёл — живёт у
+// соседа одной сущностью.
+void testMigrantWalksTheRoad() {
+    group("переселенец в мире: идёт по дороге, убитый не дойдёт, пришедший — у соседа (шаг 4.7)");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    constexpr u64 SEED = 0x2A0D;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    jobs::gJobs.start(2);
+    world::ChunkManager world(SEED, 3);
+    ecs::Registry reg;
+    npc::NpcSpawner spawner;
+    auto& settlements = spawner.settlements();
+    settlements.setTime(10.5 * DAY);
+
+    // Поселение с соседом по дороге своего региона.
+    settlement::Settlement* from = nullptr;
+    for (i32 r = 0; r < 8 && !from; ++r)
+        for (i32 a = -r; a <= r && !from; ++a)
+            for (i32 b = -r; b <= r && !from; ++b) {
+                if (std::max(std::abs(a), std::abs(b)) != r) continue;
+                settlement::Settlement* s = settlements.at(world.generator(), a, b, SEED);
+                if (s && !s->links.empty() && s->residents.size() > 3) from = s;
+            }
+    settlement::Settlement* to = from ? settlements.find(from->links.front().to) : nullptr;
+    check(from && to, "поселение с соседом по дороге региона нашлось");
+    if (!from || !to) { jobs::gJobs.stop(); return; }
+    from->links = { settlement::Link{ to->id, 1 } };
+
+    const glm::ivec3 A = from->site.center, B = to->site.center;
+    const i32 mx = (A.x + B.x) / 2, mz = (A.z + B.z) / 2;
+    const glm::vec3 playerPos{ (f32)mx + 0.5f, (f32)world.generator().surfaceHeight(mx, mz),
+                               (f32)mz + 0.5f };
+    bool ready = false;
+    for (int i = 0; i < 1500 && !ready; ++i) {
+        world.update(playerPos);
+        ready = world.isReadyAt(mx, mz) && world.pendingJobs() == 0;
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    check(ready, "середина дороги построена");
+    if (!ready) { jobs::gJobs.stop(); return; }
+
+    // Житель уходит: в полночь десятых суток вышел, в полночь
+    // одиннадцатых придёт; сейчас — середина пути.
+    auto sendOff = [&](u64 only = 0) -> u64 {
+        for (usize k = from->residents.size(); k-- > 0;) {
+            const settlement::Resident& r = from->residents[k];
+            if (!r.alive || r.job == settlement::Profession::Elder) continue;
+            if (only != 0 && r.key != only) continue;
+            settlement::Migrant mg;
+            mg.who = r;
+            mg.to = to->id;
+            mg.arrives = 11;
+            from->leaving.push_back(mg);
+            from->departed.insert(std::lower_bound(from->departed.begin(), from->departed.end(), r.key),
+                                  r.key);
+            from->residents.erase(from->residents.begin() + (std::ptrdiff_t)k);
+            return mg.who.key;
+        }
+        return 0;
+    };
+    auto withKey = [&](u64 key) {
+        std::vector<ecs::Entity> out;
+        auto& pool = reg.pool<npc::NpcTag>();
+        for (usize i = 0; i < pool.size(); ++i) {
+            const ecs::Entity e = pool.entityAt((u32)i);
+            if (const auto* t = pool.get(e); t && t->persistKey == key) out.push_back(e);
+        }
+        return out;
+    };
+    auto tick = [&](int n) {
+        for (int i = 0; i < n; ++i) spawner.update(world, reg, sim::one({ ecs::Entity{}, playerPos }), SEED);
+    };
+
+    const u64 first = sendOff();
+    u16 type = 0;
+    for (const auto& mg : from->leaving) if (mg.who.key == first) type = mg.who.npcType;
+    std::vector<ecs::Entity> found;
+    for (int i = 0; i < 60 * 6 && found.empty(); ++i) { tick(1); found = withKey(first); }
+    check(first != 0 && found.size() == 1, "житель в пути вышел в мир — одной сущностью");
+    if (found.size() != 1) { jobs::gJobs.stop(); return; }
+    {
+        const ecs::Entity e = found.front();
+        const auto* tag = reg.get<npc::NpcTag>(e);
+        const auto* ai = reg.get<npc::NpcAI>(e);
+        const auto* tf = reg.get<ecs::Transform>(e);
+        const glm::vec2 well{ (f32)B.x + 0.5f, (f32)B.z + 0.5f };
+        check(tag && tag->id == type && tag->home == from->id, "своим обликом, и пока в пути — из своей деревни");
+        check(ai && ai->state == npc::NpcAI::Travel &&
+                  glm::distance(glm::vec2(ai->travelTarget.x, ai->travelTarget.z), well) < 0.01f &&
+                  glm::distance(glm::vec2(ai->homePos.x, ai->homePos.z), well) < 0.01f,
+              "идёт к колодцу соседа, и возвращаться ему некуда");
+        check(tf && glm::distance(glm::vec2(tf->position.x, tf->position.z),
+                                  glm::vec2((f32)(A.x + B.x) * 0.5f + 0.5f, (f32)(A.z + B.z) * 0.5f + 0.5f)) < 4.f,
+              "там, докуда дошёл по часам мира, — на середине дороги");
+
+        // ---- Убит в пути ----
+        if (auto* hp = reg.get<ecs::Health>(e)) hp->current = 0.f;
+        tick(1);
+        bool event = false;
+        for (const auto& ev : from->journal)
+            event = event || (ev.type == settlement::EventType::ResidentKilled && ev.target == first);
+        check(event && !settlements.migrantOnRoad(from->id, first) && from->touched,
+              "убит в пути — событие у его деревни, в пути его больше нет");
+    }
+
+    // ---- Стоял в мире, когда полночь увела его, — поворачивает к дороге ----
+    {
+        tick(60 * 2);
+        u64 standing = 0;
+        for (const auto& res : from->residents) {
+            if (!res.alive || res.job == settlement::Profession::Elder) continue;
+            if (withKey(res.key).size() == 1) { standing = res.key; break; }
+        }
+        check(standing != 0, "жители деревни стоят в мире");
+        if (standing != 0) {
+            sendOff(standing);
+            tick(3);
+            const auto now = withKey(standing);
+            const auto* ai = now.size() == 1 ? reg.get<npc::NpcAI>(now.front()) : nullptr;
+            check(ai && ai->state == npc::NpcAI::Travel &&
+                      glm::distance(glm::vec2(ai->travelTarget.x, ai->travelTarget.z),
+                                    glm::vec2((f32)B.x + 0.5f, (f32)B.z + 0.5f)) < 0.01f,
+                  "житель, стоявший в мире, повернул к соседу — тот же, а не второй");
+        }
+    }
+
+    // ---- Дошёл — живёт у соседа ----
+    const u64 second = sendOff();
+    found.clear();
+    for (int i = 0; i < 60 * 6 && found.empty(); ++i) { tick(1); found = withKey(second); }
+    check(second != 0 && found.size() == 1, "второй путник — на дороге");
+    settlements.setTime(11.3 * DAY);
+    tick(60 * 4);
+    found = withKey(second);
+    const settlement::Resident* r = to->resident(second);
+    bool killedFirst = true;
+    for (const auto& x : to->residents) killedFirst = killedFirst && x.key != first;
+    check(r && r->alive && r->newcomer && !settlements.migrantOnRoad(from->id, second),
+          "в полночь прихода он — в жителях соседа, пришлым");
+    check(killedFirst, "убитый в пути к соседу не пришёл");
+    const auto* tag = found.size() == 1 ? reg.get<npc::NpcTag>(found.front()) : nullptr;
+    check(found.size() == 1 && tag && tag->home == to->id,
+          "и в мире он один — уже житель соседа");
+
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
 // Форма шаблонов заданий.
 //
 // Шаблон — это строка формата, и подставляют в неё через printf.
@@ -25930,6 +26087,337 @@ void testPricesFollowStock() {
                       (unsigned long long)payingBread);
         check(cases > 0 && payingBread > poorBread, m);
         check(ownMoney, "без монет платят только заработанным: монеты = получено − заплачено");
+    }
+}
+
+// ------------------------------------------------------------
+// Переселение (этап 4, шаг 4.7)
+// ------------------------------------------------------------
+//
+// Голод уводит жителя к соседу своего региона, у которого еды хватит и
+// ему; опустевшее место — к соседу, у которого оно есть. Житель в пути
+// лежит у поселения, откуда ушёл, с прежним ключом; придя, встаёт в
+// жители соседа. Уход и приход — события с причинами.
+namespace migrationcheck {
+
+/// Где кто из региона: ключ — сколько раз встречается среди жителей
+/// и путников (у каждого ровно один раз).
+std::map<u64, u32> people(const std::vector<settlement::Settlement>& v) {
+    std::map<u64, u32> out;
+    for (const auto& s : v) {
+        for (const auto& r : s.residents) ++out[r.key];
+        for (const auto& m : s.leaving) ++out[m.who.key];
+    }
+    return out;
+}
+
+/// Живы ли люди поселения `who` (по ключам базы) где бы то ни было:
+/// дома, у соседей или в пути.
+u32 survivors(const std::vector<settlement::Settlement>& v, const std::vector<u64>& who) {
+    u32 n = 0;
+    for (const auto& s : v) {
+        for (const auto& r : s.residents)
+            n += (r.alive && std::find(who.begin(), who.end(), r.key) != who.end()) ? 1u : 0u;
+        for (const auto& m : s.leaving)
+            n += std::find(who.begin(), who.end(), m.who.key) != who.end() ? 1u : 0u;
+    }
+    return n;
+}
+
+bool sameFolk(const settlement::Settlement& a, const settlement::Settlement& b) {
+    if (a.residents.size() != b.residents.size() || a.leaving.size() != b.leaving.size() ||
+        a.departed != b.departed) return false;
+    for (usize i = 0; i < a.residents.size(); ++i)
+        if (a.residents[i].key != b.residents[i].key || a.residents[i].alive != b.residents[i].alive ||
+            a.residents[i].newcomer != b.residents[i].newcomer || a.residents[i].job != b.residents[i].job)
+            return false;
+    for (usize i = 0; i < a.leaving.size(); ++i)
+        if (a.leaving[i].who.key != b.leaving[i].who.key || a.leaving[i].to != b.leaving[i].to ||
+            a.leaving[i].arrives != b.leaving[i].arrives || a.leaving[i].why != b.leaving[i].why)
+            return false;
+    return true;
+}
+
+/// Голод без хлеба, денег и земледельцев — в поселении i.
+void starve(settlement::Settlement& s) {
+    for (auto& r : s.residents)
+        if (r.job == settlement::Profession::Farmer || r.job == settlement::Profession::Hunter)
+            r.alive = false;
+    for (u16 id = 1; id < items::ITEM_COUNT; ++id)
+        if (items::items().isFood(id) || id == items::ITEM_GOLD_COIN) s.take(id, s.stockOf(id));
+}
+
+} // namespace migrationcheck
+
+void testMigration() {
+    group("переселение: голод и безработица уводят жителя к соседу по дороге региона (шаг 4.7)");
+    using namespace caravancheck;
+    using namespace migrationcheck;
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+    char m[240];
+
+    constexpr u64 SEED = 0x71A6E;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    world::TerrainGenerator gen(SEED);
+    struct R { i32 rx, rz; };
+    std::vector<R> regions;
+    for (i32 rz = -3; rz <= 3; ++rz)
+        for (i32 rx = -3; rx <= 3; ++rx)
+            if (regionOf(gen, rx, rz, SEED).size() >= 2) regions.push_back({ rx, rz });
+    check(regions.size() >= 10, "регионов с двумя деревнями и больше хватает");
+
+    // ---- 1. Голод уводит к соседям, и людей не прибавляется и не убывает ----
+    {
+        i32 cases = 0, moved = 0, saved = 0, worse = 0;
+        bool once = true, flow = true, causes = true, arrivedAlive = true;
+        for (const R& r : regions) {
+            const auto base = regionOf(gen, r.rx, r.rz, SEED);
+            for (usize i = 0; i < base.size() && cases < 12; ++i) {
+                if (base[i].links.empty()) continue;
+                ++cases;
+                auto v = base;
+                starve(v[i]);
+                std::vector<u64> own;
+                for (const auto& res : v[i].residents) own.push_back(res.key);
+                settlement::Settlement alone = v[i];
+                const auto before = people(v);
+                u64 out = 0, in = 0;
+                for (i32 d = 1; d <= 40; ++d) {
+                    const auto reps = settlement::advance(ptrs(v), (f64)d * DAY + 1.0);
+                    for (const auto& rp : reps) { out += rp.emigrated; in += rp.immigrated; }
+                    const auto now = people(v);
+                    once = once && now == before;   // те же ключи, по одному разу
+                }
+                settlement::advance(alone, 40.0 * DAY + 1.0);
+                u64 transit = 0;
+                for (const auto& s : v) transit += s.leaving.size();
+                flow = flow && out == in + transit;
+                if (out > 0) ++moved;
+                const u32 a = survivors(v, own), b = alone.alive();
+                if (a > b) ++saved;
+                if (a < b) ++worse;
+
+                // Причины: уход — из-за голода этого же поселения, приход —
+                // из-за ухода того же жителя.
+                std::map<settlement::EventId, settlement::Event> byId;
+                for (const auto& s : v) for (const auto& e : s.journal) byId[e.id] = e;
+                for (const auto& s : v)
+                    for (const auto& e : s.journal) {
+                        if (e.type == settlement::EventType::Left) {
+                            const auto it = byId.find(e.cause);
+                            causes = causes && it != byId.end() &&
+                                     it->second.type == settlement::EventType::HungerBegan &&
+                                     it->second.where == e.where;
+                        }
+                        if (e.type == settlement::EventType::Arrived) {
+                            const auto it = byId.find(e.cause);
+                            causes = causes && it != byId.end() &&
+                                     it->second.type == settlement::EventType::Left &&
+                                     it->second.target == e.target && it->second.where != e.where;
+                            // Пришедший — в жителях пришлым; нет его там —
+                            // значит, позже ушёл и отсюда (голод дошёл и сюда).
+                            const settlement::Resident* who = s.resident(e.target);
+                            bool movedOn = false;
+                            for (const auto& later : s.journal)
+                                movedOn = movedOn || (later.type == settlement::EventType::Left &&
+                                                      later.target == e.target && later.day >= e.day);
+                            arrivedAlive = arrivedAlive && (who ? who->newcomer : movedOn);
+                        }
+                    }
+            }
+        }
+        std::snprintf(m, sizeof(m), "голодных деревень %d: уходили из %d, людей спасли в %d, "
+                      "хуже, чем одной, — %d", cases, moved, saved, worse);
+        check(cases > 0 && moved > 0 && saved > 0 && worse == 0, m);
+        check(once, "каждый житель — ровно в одном месте: дома, у соседа или в пути");
+        check(flow, "ушло = пришло + в пути");
+        check(causes, "уход — из-за голода своего поселения, приход — из-за ухода того же жителя");
+        check(arrivedAlive, "пришедший — в жителях соседа, пришлым, или ушёл оттуда дальше своим уходом");
+    }
+
+    // ---- 2. Без работы — к соседу, у которого место есть ----
+    {
+        bool found = false, left = false, why = false, works = false;
+        for (const R& r : regions) {
+            if (found) break;
+            const auto base = regionOf(gen, r.rx, r.rz, SEED);
+            for (usize i = 0; i < base.size() && !found; ++i) {
+                const settlement::Site* mine = base[i].siteOf(settlement::SiteKind::Mine);
+                if (!mine || base[i].count(settlement::Profession::Miner) == 0) continue;
+                // Сосед по дороге с рудником.
+                bool neighbour = false;
+                for (const auto& l : base[i].links)
+                    for (const auto& o : base)
+                        if (o.id == l.to && o.siteOf(settlement::SiteKind::Mine) &&
+                            o.siteOf(settlement::SiteKind::Mine)->amount > 0) neighbour = true;
+                if (!neighbour) continue;
+                found = true;
+                auto v = base;
+                v[i].siteOf(settlement::SiteKind::Mine)->amount = 1;   // опустеет завтра
+                const u32 miners = v[i].count(settlement::Profession::Miner);
+                for (i32 d = 1; d <= 30; ++d) settlement::advance(ptrs(v), (f64)d * DAY + 1.0);
+                const auto& s = v[i];
+                settlement::EventId exhausted = 0;
+                for (const auto& e : s.journal)
+                    if (e.type == settlement::EventType::SiteExhausted) exhausted = e.id;
+                u32 gone = 0;
+                bool causeOk = exhausted != 0;
+                for (const auto& e : s.journal)
+                    if (e.type == settlement::EventType::Left) {
+                        ++gone;
+                        causeOk = causeOk && e.cause == exhausted;
+                    }
+                left = gone == miners && s.count(settlement::Profession::Miner) == 0;
+                why = causeOk;
+                // Рудокоп у соседа работает: его рудник отдаёт руду.
+                for (const auto& o : v)
+                    for (const auto& res : o.residents)
+                        works = works || (res.newcomer && res.job == settlement::Profession::Miner);
+                std::snprintf(m, sizeof(m), "рудник опустел: ушли рудокопов %u из %u", gone, miners);
+                check(left, m);
+            }
+        }
+        check(found, "деревня с рудником и соседом с рудником нашлась");
+        check(why, "причина ухода — опустевший рудник");
+        check(works, "рудокоп пришёл к соседу с рудником");
+    }
+
+    // ---- 3. Догон: одним вызовом = по суткам = по третям; цикл находится ----
+    {
+        bool same = true, cycle = true;
+        u64 worst = 0;
+        for (usize k = 0; k < regions.size() && k < 6; ++k) {
+            const R& r = regions[k];
+            auto a = regionOf(gen, r.rx, r.rz, SEED);
+            usize i = 0;
+            while (i < a.size() && a[i].links.empty()) ++i;
+            if (i == a.size()) continue;
+            starve(a[i]);
+            auto b = a, c = a, d = a;
+            settlement::advance(ptrs(a), 120.0 * DAY + 2.0);
+            for (i32 t = 1; t <= 120; ++t) settlement::advance(ptrs(b), (f64)t * DAY + 2.0);
+            for (i32 t = 1; t <= 360; ++t) settlement::advance(ptrs(c), (f64)t * DAY / 3.0 + 2.0);
+            for (usize j = 0; j < a.size(); ++j)
+                same = same && sameSettlement(a[j], b[j]) && sameSettlement(a[j], c[j]) &&
+                       sameFolk(a[j], b[j]) && sameFolk(a[j], c[j]);
+            const auto reps = settlement::advance(ptrs(d), 100000.0 * DAY + 2.0);
+            for (const auto& rp : reps) {
+                cycle = cycle && !rp.truncated;
+                worst = std::max(worst, rp.livedDays);
+            }
+        }
+        check(same, "сто двадцать суток с переселением — одним вызовом, по суткам и по третям — одно и то же");
+
+        // Долгий путь в регионе, который уже пришёл в цикл: тихие сутки
+        // повторяются, а путник идёт, — повтор обязан видеть его, иначе
+        // догон одним вызовом умножил бы цикл мимо его прихода.
+        bool steady = false, arrivesOnTime = true;
+        for (usize k = 0; k < regions.size() && !steady; ++k) {
+            const R& r = regions[k];
+            auto v = regionOf(gen, r.rx, r.rz, SEED);
+            if (v[0].links.empty()) continue;
+            settlement::advance(ptrs(v), 2000.0 * DAY + 2.0);
+            usize w = v[0].residents.size();
+            for (usize q = 0; q < v[0].residents.size(); ++q)
+                if (v[0].residents[q].alive && v[0].residents[q].job != settlement::Profession::Elder) w = q;
+            if (w == v[0].residents.size()) continue;
+            steady = true;
+            settlement::Migrant mg;
+            mg.who = v[0].residents[w];
+            mg.to = v[0].links.front().to;
+            mg.arrives = 2010;
+            v[0].residents.erase(v[0].residents.begin() + (std::ptrdiff_t)w);
+            v[0].departed.insert(std::lower_bound(v[0].departed.begin(), v[0].departed.end(), mg.who.key),
+                                 mg.who.key);
+            v[0].leaving.push_back(mg);
+            auto a = v, b = v;
+            settlement::advance(ptrs(a), 2030.0 * DAY + 2.0);
+            for (i32 t = 2001; t <= 2030; ++t) settlement::advance(ptrs(b), (f64)t * DAY + 2.0);
+            for (usize j = 0; j < a.size(); ++j) {
+                same = same && sameSettlement(a[j], b[j]) && sameFolk(a[j], b[j]);
+                for (const auto& e : a[j].journal)
+                    if (e.type == settlement::EventType::Arrived && e.target == mg.who.key)
+                        arrivesOnTime = arrivesOnTime && e.day == 2010;
+            }
+            bool arrived = false;
+            for (const auto& x : a) arrived = arrived || x.resident(mg.who.key) != nullptr;
+            arrivesOnTime = arrivesOnTime && arrived;
+        }
+        check(steady && same && arrivesOnTime,
+              "путник в установившемся регионе приходит в свои сутки — и одним вызовом догона тоже");
+        std::snprintf(m, sizeof(m), "сто тысяч суток с переселением — прожито по одним не больше %llu",
+                      (unsigned long long)worst);
+        check(cycle && worst < 3000, m);
+    }
+
+    // ---- 4. Путник в пути переживает сохранение; убитый в пути не дойдёт ----
+    {
+        bool tested = false, same = true, killed = false;
+        for (const R& r : regions) {
+            const auto v = regionOf(gen, r.rx, r.rz, SEED);
+            usize i = 0;
+            while (i < v.size() && v[i].links.empty()) ++i;
+            if (i == v.size()) continue;
+            settlement::Settlements store;
+            store.setTime(1.0 * DAY + 5.0);
+            settlement::Settlement* s =
+                store.at(gen, settlement::settlementX(v[i].id), settlement::settlementZ(v[i].id), SEED);
+            if (!s) continue;
+            // Вмешательство: убиты земледельцы и охотники, вынесена еда.
+            std::vector<u64> feeders;
+            for (const auto& res : s->residents)
+                if (res.alive && (res.job == settlement::Profession::Farmer ||
+                                  res.job == settlement::Profession::Hunter)) feeders.push_back(res.key);
+            for (u64 k : feeders) store.markDead(s->id, k, 7);
+            for (u16 id = 1; id < items::ITEM_COUNT; ++id)
+                if (items::items().isFood(id) || id == items::ITEM_GOLD_COIN) s->take(id, s->stockOf(id));
+            f64 t = 1.0 * DAY + 5.0;
+            for (i32 d = 2; d <= 40 && s->leaving.empty(); ++d) {
+                t = (f64)d * DAY + 5.0;
+                store.setTime(t);
+                store.at(gen, s->sx, s->sz, SEED);
+            }
+            if (s->leaving.empty()) continue;
+            save::ByteWriter w;
+            store.write(w);
+            settlement::Settlements loaded;
+            save::ByteReader rd(w.data());
+            same = loaded.read(rd);
+            for (auto* st : { &store, &loaded }) {
+                st->setTime(t + 20.0 * DAY);
+                st->at(gen, s->sx, s->sz, SEED);
+            }
+            for (const auto& mm : v) {
+                const auto* a = store.find(mm.id);
+                const auto* b = loaded.find(mm.id);
+                same = same && a && b && sameSettlement(*a, *b) && sameFolk(*a, *b);
+            }
+            // Убитый в пути: в записи его больше нет, событие — у того
+            // поселения, откуда шёл, и до соседа он не дойдёт.
+            settlement::Settlements again;
+            save::ByteReader rd2(w.data());
+            again.read(rd2);
+            again.setTime(t);
+            settlement::Settlement* s2 = again.at(gen, s->sx, s->sz, SEED);
+            if (s2 && !s2->leaving.empty()) {
+                const u64 key = s2->leaving.front().who.key;
+                const settlement::SettlementId to = s2->leaving.front().to;
+                const bool first = again.markDead(s2->id, key, 9);
+                const bool second = again.markDead(s2->id, key, 9);
+                again.setTime(t + 20.0 * DAY);
+                again.at(gen, s->sx, s->sz, SEED);
+                const settlement::Settlement* dst = again.find(to);
+                killed = first && !second && !again.migrantOnRoad(s2->id, key) &&
+                         dst && !dst->resident(key);
+            }
+            tested = true;
+            break;
+        }
+        check(tested && same, "путник в пути — в сохранении: после загрузки регион живёт тем же");
+        check(killed, "убитый в пути не дойдёт, и второй раз его не убить");
     }
 }
 
@@ -37466,6 +37954,7 @@ int main() {
     testForestGroves();
     testRoadConnectsVillages();
     testCourierWalksTheRoad();
+    testMigrantWalksTheRoad();
     testLairHoldsOneBeast();
     testSystemBarsHidden();
     testSimulationRandomIsKeyed();
@@ -37477,6 +37966,7 @@ int main() {
     testRegionRoads();
     testCaravans();
     testPricesFollowStock();
+    testMigration();
     testSettlementWork();
     testNpcGoesToWork();
     testVillagerRoutine();

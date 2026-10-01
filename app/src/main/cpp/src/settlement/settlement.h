@@ -461,6 +461,8 @@ public:
     void migrants(std::vector<MigrantView>& out) const;
     /// В пути ли житель с этим ключом, ушедший из `from`.
     bool migrantOnRoad(SettlementId from, u64 key) const;
+    /// Он же — где сейчас; false — не в пути или соседа нет в памяти.
+    bool migrant(SettlementId from, u64 key, MigrantView& out) const;
     /// Житель ушёл из построенного поселения `home` насовсем: его нет
     /// ни среди жителей, ни в пути — он теперь живёт у соседа.
     bool movedAway(SettlementId home, u64 key) const;
