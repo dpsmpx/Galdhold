@@ -35,3 +35,24 @@ if [ "${#MISSING[@]}" -gt 0 ]; then
 fi
 
 "$PROJ/tools/hostcheck/run.sh" --deps
+
+# ---- Невлитая работа прошлых сессий ----
+#
+# Сессию обрывает лимит, и сделанное живёт только в запушенных ветках
+# (CLAUDE.md, «Не терять работу между сессиями»). Здесь — ветки с
+# коммитами, которых нет в main, свежие первыми: с них продолжают, а не
+# делают заново.
+{
+    git -C "$PROJ" fetch -q origin 2>/dev/null || true
+    echo "session-start: ветки с работой, не влитой в main (свежие первыми):"
+    found=0
+    while read -r ref; do
+        n="$(git -C "$PROJ" rev-list --count "origin/main..$ref" 2>/dev/null || echo 0)"
+        [ "$n" -gt 0 ] || continue
+        found=1
+        echo "  ${ref#origin/}: коммитов $n, последний — $(git -C "$PROJ" log -1 --format='%cr: %s' "$ref")"
+    done < <(git -C "$PROJ" for-each-ref --sort=-committerdate --format='%(refname:short)' \
+                 refs/remotes/origin | grep -v -e '^origin$' -e '^origin/HEAD$' -e '^origin/main$' | head -8)
+    [ "$found" -eq 1 ] || echo "  нет"
+    echo "  Перед работой сверить с ними задачу: git log origin/main..origin/<ветка>."
+} || true
