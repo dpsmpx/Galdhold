@@ -2257,14 +2257,15 @@ void testApkCarriesTheShadersItWasBuiltFrom() {
     //
     // Это и есть замок. Пока assets.srcDirs указывает на рабочее дерево,
     // в APK попадает то, что там оставил кто угодно.
-    // Второй каталог законен ровно один — исходники файлов контента
-    // (у игры src/main/data, у полигона polygon/data): их не собирают и
-    // туда не пишет ни один инструмент (проверка ниже).
-    check(app.find("assets.srcDirs  = [shaderAssetsDir, 'src/main/data']") != NONE ||
-          app.find("assets.srcDirs = [shaderAssetsDir, 'src/main/data']") != NONE,
-          "assets.srcDirs — каталог сборки шейдеров и исходники контента, и только они");
-    check(poly.find("assets.srcDirs = [shaderAssetsDir, '../data']") != NONE,
-          "у APK полигона — каталог сборки шейдеров и данные полигона");
+    // Кроме него законны исходники файлов контента (у игры
+    // src/main/data, у полигона polygon/data) и уведомления сторонних
+    // лицензий (app/src/main/legal, общие для обоих APK): их не собирают
+    // и туда не пишет ни один инструмент (проверка ниже).
+    check(app.find("assets.srcDirs  = [shaderAssetsDir, 'src/main/data', 'src/main/legal']") != NONE ||
+          app.find("assets.srcDirs = [shaderAssetsDir, 'src/main/data', 'src/main/legal']") != NONE,
+          "assets.srcDirs — каталог сборки шейдеров, исходники контента и уведомления лицензий, и только они");
+    check(poly.find("assets.srcDirs = [shaderAssetsDir, '../data', '../../app/src/main/legal']") != NONE,
+          "у APK полигона — каталог сборки шейдеров, данные полигона и уведомления лицензий");
     const usize as = app.find("assets.srcDirs");
     if (as != NONE) {
         const std::string line = app.substr(as, app.find('\n', as) - as);
