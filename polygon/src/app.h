@@ -74,6 +74,13 @@ struct Options {
     /// умолчанию: замер идёт при тех же частотах GPU, что у неё. На
     /// компьютере и без экрана — нет.
     bool      vsync = false;
+    /// Снимки показанного кадра для проверок (vk::Context::
+    /// setFrameCapture): только пока идёт сценарий проверок —
+    /// человеку и замеру достаётся та же цепочка показа, что у игры.
+    bool      frameCapture = false;
+    /// Каталог, куда проверки кладут снимки PNG (polygon --auto
+    /// --shots КАТАЛОГ); пусто — не кладут.
+    std::string shotsDir;
 };
 
 class PolygonApp final : public platform::App {

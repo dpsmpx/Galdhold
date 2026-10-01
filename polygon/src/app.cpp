@@ -60,6 +60,7 @@ void PolygonApp::setQuality(config::QualityLevel q) {
 
 void PolygonApp::onWindowInit() {
     vk_.setVsync(opt_.vsync);
+    vk_.setFrameCapture(opt_.frameCapture);
     if (!vk_.init(host_.window)) {
         LOGE("полигон: Vulkan не встал");
         quit_ = true;
@@ -428,6 +429,9 @@ void PolygonApp::toInteractive() {
     // Сценарий трогал мир, качество, небо, камеру и звук — вернуть
     // человеку то, с чего полигон начинается.
     opt_.fixedStep = false;
+    // Снимки были нужны проверкам; цепочка — снова как у игры.
+    opt_.frameCapture = false;
+    vk_.setFrameCapture(false);
     last_ = std::chrono::steady_clock::now();
     setQuality(config::QualityLevel::Medium);
     restartWorld(WorldKind::Course, opt_.seed);

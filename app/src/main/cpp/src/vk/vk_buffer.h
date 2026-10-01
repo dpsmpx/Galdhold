@@ -13,6 +13,9 @@ enum class BufferUsage {
     Index,
     Uniform,
     Staging,
+    /// Сюда GPU копирует, а процессор читает: снимок кадра
+    /// (Context::requestFrameCapture).
+    Readback,
 };
 
 /// Buffer — владеет VkBuffer + VkDeviceMemory.

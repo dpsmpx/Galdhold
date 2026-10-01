@@ -7,10 +7,12 @@
  * командами на такт, подгрузку мира вокруг обоих, правки мира и их
  * сохранение, микшер звука, каркас интерфейса и — когда есть
  * поверхность — кадр движка на каждом мире и на каждом уровне графики
- * со слоем проверки Vulkan.
+ * со слоем проверки Vulkan, а показанный кадр — ещё и числами
+ * (frame_numbers.h).
  */
 #pragma once
 #include "app.h"
+#include "frame_numbers.h"
 
 namespace polygon {
 
@@ -18,7 +20,7 @@ namespace polygon {
 struct AutoResult {
     u32 checks = 0;
     u32 failed = 0;
-    u32 skipped = 0;   ///< проверок кадра без поверхности
+    u32 skipped = 0;   ///< проверок кадра без поверхности или без снимка кадра
 };
 
 /// Сценарий автоматического режима: ставится в приложение
@@ -40,11 +42,14 @@ public:
 
     const AutoResult& result() const { return result_; }
     /// Сколько кадров нужно прогону (с запасом): для runHeadless.
-    static constexpr u32 MAX_FRAMES = 2000;
+    static constexpr u32 MAX_FRAMES = 4000;
 
 private:
     void logic(PolygonApp& app);
     bool gpuStep(PolygonApp& app);
+    /// Картинка числами: снимок показанного кадра шага — закрашен ли
+    /// весь, нет ли шва у края, та же ли сцена, что опорная.
+    void pictureChecks(PolygonApp& app);
 
     AutoResult result_;
     bool       journal_ = false;
@@ -52,6 +57,12 @@ private:
     u32        step_ = 0;       ///< шаг проверок кадра
     u32        stepFrames_ = 0;
     bool       stepStarted_ = false;
+    /// Этот кадр шага снимается (просьба — до кадра, разбор — после).
+    bool       shootNow_ = false;
+    /// Маска проходов до кадра снимка: он рисуется без интерфейса.
+    u32        savedPasses_ = 0;
+    /// Числа опорного кадра сравнения.
+    FrameNumbers reference_;
 };
 
 } // namespace polygon

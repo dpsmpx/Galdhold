@@ -61,6 +61,8 @@ extern "C" void android_main(android_app* app) {
     o.quitAfterScript = false;
     o.pauseWithoutWindow = true;
     o.vsync = true;
+    // Проверки при запуске разбирают показанный кадр в числа.
+    o.frameCapture = true;
     // Проверки — с шагом ровно в такт, как в CI; интерактивный режим
     // после них идёт по часам (PolygonApp::toInteractive).
     o.fixedStep = true;
