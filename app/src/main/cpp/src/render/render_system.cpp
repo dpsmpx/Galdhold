@@ -378,6 +378,11 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool busy) {
             scale = (u32)dynRes_.update(ctx.lastGpuMs(), frameBudgetMs(g.frameRate), dt);
         else
             scale = (u32)dynRes_.scale();
+    } else {
+        // Выключено — забыть масштаб и сглаженное время: они считались
+        // для прежних настроек, и включённое снова начинало бы не с
+        // выбранного разрешения, а с того, где остановилось.
+        dynRes_ = DynamicResolution{};
     }
     ctx.setSceneScale(scale);
 

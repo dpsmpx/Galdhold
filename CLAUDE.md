@@ -49,6 +49,10 @@
   игры по отдельности — `--engine` и `--game`.
 - `tools/uishot/run.sh --screen <экран> [--items] --w 2400 --h 1080` —
   снимок интерфейса в PNG без Vulkan.
+- В веб-сессии Claude Code пакеты (lavapipe, слой проверки Vulkan,
+  glslang, cmake) и `third_party` ставит хук
+  `.claude/hooks/session-start.sh`; вручную — `tools/hostcheck/run.sh
+  --deps` после установки пакетов из `.github/workflows/build.yml`.
 
 ## Где лежат не-кодовые файлы
 

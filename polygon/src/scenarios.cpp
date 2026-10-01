@@ -3,10 +3,12 @@
  * @brief Полигон: автоматический режим — сценарии и их проверки.
  */
 #include "scenarios.h"
+#include "frame_numbers.h"
 #include "palette.h"
 #include "savegame.h"
 #include "audio/audio_engine.h"
 #include "core/log.h"
+#include "render/pass_sweep.h"
 #include "vk/vk_context.h"
 #include "world/block.h"
 #include <algorithm>
@@ -55,6 +57,11 @@ void check(bool cond, const char* what) {
 void skip(const char* what) {
     ++gResult->skipped;
     say("    --   %s (нет поверхности)", what);
+}
+
+void skipBecause(const char* what, const char* why) {
+    ++gResult->skipped;
+    say("    --   %s (%s)", what, why);
 }
 
 /// Тела стоят: такты без команд.
@@ -591,37 +598,100 @@ std::string AutoScript::summary() const {
 }
 
 // ============================================================
-// Кадр движка: миры и уровни графики
+// Кадр движка: миры и уровни графики, картинка числами
 // ============================================================
 
 namespace {
 
+/// Чем снимок кадра служит проверкам.
+enum class Shot : u8 {
+    Own,        ///< только свои числа: закрашен ли кадр, нет ли шва
+    Reference,  ///< опорный кадр сравнения: тела стоят
+    Compare,    ///< та же сцена с другими настройками — сравнить с опорным
+};
+
 struct GpuStep {
     const char*          name;
+    const char*          key;      ///< имя снимка PNG (--shots)
     WorldKind            world;
     config::QualityLevel quality;
     u32                  frames;
     /// Своё разрешение и сглаживание поверх уровня (0 — как у уровня).
     i32                  scale = 0;
     config::AntiAliasing aa    = config::AntiAliasing::Off;
+    config::DynamicResolution dyn = config::DynamicResolution::Off;
+    Shot                 shot  = Shot::Own;
 };
 
-// Последние два шага — MSAA 4x на пониженном разрешении, как у
-// тестировщика на Tecno Spark Go 2 (Mali-G57). Картинка сцены при этом
-// пересоздаётся на каждом шаге, и сведение обязано перейти на новую:
-// сверка по номеру картинки, а слой проверки поймал бы выборку из
-// уничтоженной.
+// MSAA 4x на пониженном разрешении — как у тестировщика на Tecno Spark
+// Go 2 (Mali-G57). Картинка сцены при этом пересоздаётся на каждом
+// шаге, и сведение обязано перейти на новую: сверка по номеру
+// картинки, а слой проверки поймал бы выборку из уничтоженной.
+//
+// Дальше — одна сцена при разных настройках: тела стоят, мир и камера
+// те же, меняются только разрешение и сглаживание — на ходу, как у
+// игрока в меню. Картинка обязана остаться той же, что опорная. Сцена,
+// сжатая в угол, или край из чужой части картинки сцены — нет.
+// Динамическое разрешение — последним: только оно рисует ЧАСТЬ
+// картинки сцены, и только там сведение берёт долю картинки меньше
+// единицы.
 constexpr GpuStep GPU_STEPS[] = {
-    { "plaza, среднее качество", WorldKind::Plaza,  config::QualityLevel::Medium, 40 },
-    { "course, низкое качество", WorldKind::Course, config::QualityLevel::Low,    40 },
-    { "course, высокое качество", WorldKind::Course, config::QualityLevel::High,  40 },
-    { "course, MSAA 4x на 50%",  WorldKind::Course, config::QualityLevel::High,   30,
+    { "plaza, среднее качество",  "plaza-medium",    WorldKind::Plaza,  config::QualityLevel::Medium, 40 },
+    { "course, низкое качество",  "course-low",      WorldKind::Course, config::QualityLevel::Low,    40 },
+    { "course, высокое качество", "course-high",     WorldKind::Course, config::QualityLevel::High,   40 },
+    { "course, MSAA 4x на 50%",   "course-msaa4-50", WorldKind::Course, config::QualityLevel::High,   30,
       50, config::AntiAliasing::Msaa4 },
-    { "course, MSAA 4x на 70%",  WorldKind::Course, config::QualityLevel::High,   30,
+    { "course, MSAA 4x на 70%",   "course-msaa4-70", WorldKind::Course, config::QualityLevel::High,   30,
       70, config::AntiAliasing::Msaa4 },
-    { "hills, среднее качество", WorldKind::Hills,  config::QualityLevel::Medium, 60 },
+    { "hills, среднее качество",  "hills-medium",    WorldKind::Hills,  config::QualityLevel::Medium, 60 },
+
+    { "опорный кадр: course, 100%, без сглаживания", "same-ref", WorldKind::Course,
+      config::QualityLevel::High, 20, 100, config::AntiAliasing::Off,
+      config::DynamicResolution::Off, Shot::Reference },
+    { "та же сцена с FXAA",           "same-fxaa",     WorldKind::Course, config::QualityLevel::High, 6,
+      100, config::AntiAliasing::Fxaa,  config::DynamicResolution::Off, Shot::Compare },
+    { "та же сцена на 50%",           "same-50",       WorldKind::Course, config::QualityLevel::High, 6,
+      50,  config::AntiAliasing::Off,   config::DynamicResolution::Off, Shot::Compare },
+    { "та же сцена на 50%, MSAA 4x",  "same-50-msaa4", WorldKind::Course, config::QualityLevel::High, 6,
+      50,  config::AntiAliasing::Msaa4, config::DynamicResolution::Off, Shot::Compare },
+    { "та же сцена на 70%, MSAA 4x",  "same-70-msaa4", WorldKind::Course, config::QualityLevel::High, 6,
+      70,  config::AntiAliasing::Msaa4, config::DynamicResolution::Off, Shot::Compare },
+    { "та же сцена на 85%, MSAA 2x",  "same-85-msaa2", WorldKind::Course, config::QualityLevel::High, 6,
+      85,  config::AntiAliasing::Msaa2, config::DynamicResolution::Off, Shot::Compare },
+    { "та же сцена, динамическое разрешение", "same-dynamic", WorldKind::Course,
+      config::QualityLevel::High, 100, 100, config::AntiAliasing::Off,
+      config::DynamicResolution::Performance, Shot::Compare },
 };
 constexpr u32 GPU_STEP_COUNT = sizeof(GPU_STEPS) / sizeof(GPU_STEPS[0]);
+
+/// Заливка картинки цепочки до кадра: цвет, которого в сцене нет.
+constexpr u8 FILL[4] = { 255, 0, 255, 255 };
+
+/// Пределы чисел кадра. Подобраны по кадрам lavapipe и проверены
+/// порчами: сведение, не дотянувшееся до края на несколько точек, и
+/// сцена, сжатая в угол, их не проходят (docs/ARCHITECTURE.md §1.7).
+constexpr f32 SEAM_MAX       = 2.5f;  ///< шов у края против следующих пар полос
+constexpr f32 LUMA_MIN       = 40.f, LUMA_MAX = 230.f;
+constexpr f32 DETAIL_MIN     = 0.01f; ///< доля точек, отличных от соседа
+constexpr f32 SKY_TOP_MIN    = 0.5f;  ///< дневное небо в верхней восьмой
+constexpr f32 SKY_BOTTOM_MAX = 0.25f; ///< и не оно внизу
+constexpr f32 SAME_MEAN_MAX  = 6.f;   ///< средняя разница клеток с опорным, 0..255
+constexpr f32 SAME_CELL_MAX  = 40.f;  ///< худшая клетка
+
+/// Камера шага: над площадкой или над холмами, взгляд вниз.
+void stepCamera(PolygonApp& app, WorldKind w) {
+    const f32 F = (f32)FLOOR_Y;
+    if (w == WorldKind::Hills)
+        app.overviewCamera({ 0.f, 62.f, 40.f }, 3.14159f, -0.45f);
+    else
+        app.overviewCamera({ 0.f, F + 9.f, 16.f }, 3.14159f, -0.45f);
+}
+
+/// Мир дорисован: очередь мира разобрана, чанков в кадре без меша нет.
+bool settled(PolygonApp& app) {
+    return app.sim().world().pendingJobs() == 0 && app.render() &&
+           app.render()->waitingChunks() == 0;
+}
 
 } // namespace
 
@@ -629,7 +699,7 @@ void AutoScript::before(PolygonApp& app, u32) {
     if (!logicDone_) {
         logic(app);
         logicDone_ = true;
-        group("полигон: кадр движка — миры и уровни графики");
+        group("полигон: кадр движка — миры и уровни графики, картинка числами");
     }
     if (step_ >= GPU_STEP_COUNT) return;
     const GpuStep& s = GPU_STEPS[step_];
@@ -641,17 +711,32 @@ void AutoScript::before(PolygonApp& app, u32) {
             g.preset       = config::GraphicsPreset::Custom;
             g.renderScale  = s.scale;
             g.antiAliasing = s.aa;
+            g.dynamicRes   = s.dyn;
         }
-        app.restartWorld(s.world, 7);
-        app.sim().waitForGround(30.f);
-        const f32 F = (f32)FLOOR_Y;
-        if (s.world == WorldKind::Hills)
-            app.overviewCamera({ 0.f, 62.f, 40.f }, 3.14159f, -0.45f);
-        else
-            app.overviewCamera({ 0.f, F + 9.f, 16.f }, 3.14159f, -0.45f);
+        // Сравнение — на той же сцене: мир, камера и тела опорного
+        // кадра остаются, меняются только настройки.
+        if (s.shot != Shot::Compare) {
+            app.restartWorld(s.world, 7);
+            app.sim().waitForGround(30.f);
+            stepCamera(app, s.world);
+        }
         stepStarted_ = true;
         stepFrames_ = 0;
+        shootNow_ = false;
     }
+    // Снимок этого кадра — с заливкой: что от неё останется, кадр не
+    // закрасил. И без интерфейса: он рисуется после сведения в родном
+    // разрешении и закрыл бы края кадра — строка состояния внизу
+    // полупрозрачна, и кайма под ней не осталась бы цветом заливки.
+    // Интерфейс проверен кадром раньше.
+    // Цепочка без снимков — кадр всё равно идёт, а разбор скажет, что
+    // снимать нечем (pictureChecks).
+    if (shootNow_) {
+        app.vk().requestFrameCapture(FILL);
+        savedPasses_ = app.settings().renderPasses;
+        app.settings().renderPasses &= ~render::passBit(vk::Context::GpuPass::Ui);
+    }
+    if (s.shot != Shot::Own) return;
     // Оба участника идут кругом: тела в кадре — в движении.
     for (u32 i = 0; i < Sim::PARTICIPANTS; ++i) {
         const f32 a = (f32)stepFrames_ * 0.05f + (f32)i * 3.14159f;
@@ -662,10 +747,90 @@ void AutoScript::before(PolygonApp& app, u32) {
     }
 }
 
+void AutoScript::pictureChecks(PolygonApp& app) {
+    const GpuStep& s = GPU_STEPS[step_];
+    char msg[400];
+    vk::Context::FrameCapture shot;
+    if (!app.vk().frameCaptureAvailable()) {
+        std::snprintf(msg, sizeof(msg), "%s: картинка числами", s.name);
+        skipBecause(msg, "цепочка показа не отдаёт кадр");
+        return;
+    }
+    if (!app.vk().takeFrameCapture(shot)) {
+        std::snprintf(msg, sizeof(msg), "%s: снимок показанного кадра", s.name);
+        check(false, msg);
+        return;
+    }
+    const FrameNumbers n = frameNumbers(shot);
+    say("    кадр %s", describe(n).c_str());
+    if (!app.options().shotsDir.empty()) {
+        char path[512];
+        std::snprintf(path, sizeof(path), "%s/%02u-%s.png", app.options().shotsDir.c_str(),
+                      step_, s.key);
+        if (!saveShot(shot, path)) say("    снимок не записан: %s", path);
+    }
+
+    using E = FrameNumbers;
+    std::snprintf(msg, sizeof(msg),
+                  "%s: кадр закрашен весь — незакрашенных точек %u, кайма слева %u, справа %u, "
+                  "сверху %u, снизу %u", s.name, n.unpainted, n.unpaintedEdge[E::Left],
+                  n.unpaintedEdge[E::Right], n.unpaintedEdge[E::Top], n.unpaintedEdge[E::Bottom]);
+    check(n.unpainted == 0, msg);
+    const f32 seam = std::max(std::max(n.seam[E::Left], n.seam[E::Right]),
+                              std::max(n.seam[E::Top], n.seam[E::Bottom]));
+    std::snprintf(msg, sizeof(msg), "%s: у краёв нет шва (%.1f %.1f %.1f %.1f, предел %.1f)",
+                  s.name, (double)n.seam[E::Left], (double)n.seam[E::Right],
+                  (double)n.seam[E::Top], (double)n.seam[E::Bottom], (double)SEAM_MAX);
+    check(seam < SEAM_MAX, msg);
+    std::snprintf(msg, sizeof(msg), "%s: кадр что-то показывает — яркость %.0f, подробность %.1f%%",
+                  s.name, (double)n.meanLuma, (double)n.detail * 100.0);
+    check(n.meanLuma > LUMA_MIN && n.meanLuma < LUMA_MAX && n.detail > DETAIL_MIN, msg);
+    std::snprintf(msg, sizeof(msg), "%s: небо сверху (%.0f%%), внизу — не оно (%.0f%%)", s.name,
+                  (double)n.skyTop * 100.0, (double)n.skyBottom * 100.0);
+    check(n.skyTop > SKY_TOP_MIN && n.skyBottom < SKY_BOTTOM_MAX, msg);
+
+    if (s.shot == Shot::Reference) {
+        reference_ = n;
+        return;
+    }
+    if (s.shot != Shot::Compare) return;
+    if (s.dyn != config::DynamicResolution::Off) {
+        const VkExtent2D se = app.vk().sceneExtent(), ae = app.vk().scene().allocExtent();
+        std::snprintf(msg, sizeof(msg), "%s: сцена рисует часть своей картинки (%ux%u из %ux%u)",
+                      s.name, se.width, se.height, ae.width, ae.height);
+        check(app.vk().sceneOffscreen() && se.width < ae.width && se.height < ae.height, msg);
+    }
+    const f32 mean = gridDistance(n, reference_), worst = gridWorstCell(n, reference_);
+    std::snprintf(msg, sizeof(msg),
+                  "%s: картинка та же, что опорная — разница клеток %.1f (предел %.0f), "
+                  "худшая %.1f (предел %.0f)", s.name, (double)mean, (double)SAME_MEAN_MAX,
+                  (double)worst, (double)SAME_CELL_MAX);
+    check(mean < SAME_MEAN_MAX && worst < SAME_CELL_MAX, msg);
+}
+
 bool AutoScript::gpuStep(PolygonApp& app) {
     const GpuStep& s = GPU_STEPS[step_];
-    if (++stepFrames_ < s.frames) return true;
     char msg[256];
+    if (shootNow_) {
+        // Кадр снимка: числа картинки и слой проверки за весь шаг.
+        app.settings().renderPasses = savedPasses_;
+        pictureChecks(app);
+        const u32 errs = vk::validationErrorCount();
+        std::snprintf(msg, sizeof(msg), "%s: слой проверки Vulkan молчит%s%s", s.name,
+                      errs ? " — первая: " : "", errs ? vk::firstValidationError() : "");
+        check(errs == 0, msg);
+        ++step_;
+        stepStarted_ = false;
+        shootNow_ = false;
+        return true;
+    }
+    // Снимок — когда шаг отыграл свои кадры, а сравнению ещё и мир
+    // дорисован: недостроенный чанк — не та же картинка.
+    ++stepFrames_;
+    const bool still = s.shot != Shot::Own;
+    if (stepFrames_ < s.frames) return true;
+    if (still && !settled(app) && stepFrames_ < s.frames + 600) return true;
+
     render::RenderSystem* r = app.render();
     std::snprintf(msg, sizeof(msg), "%s: чанки в кадре (%u), тела в кадре (%u частей)",
                   s.name, r->drawnChunks(), app.layer().instances());
@@ -678,12 +843,7 @@ bool AutoScript::gpuStep(PolygonApp& app) {
                       s.name, app.vk().sceneExtent().width, app.vk().sceneExtent().height);
         check(r->compositeSceneGeneration() == app.vk().scene().generation(), msg);
     }
-    const u32 errs = vk::validationErrorCount();
-    std::snprintf(msg, sizeof(msg), "%s: слой проверки Vulkan молчит%s%s", s.name,
-                  errs ? " — первая: " : "", errs ? vk::firstValidationError() : "");
-    check(errs == 0, msg);
-    ++step_;
-    stepStarted_ = false;
+    shootNow_ = true;
     return true;
 }
 

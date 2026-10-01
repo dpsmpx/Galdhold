@@ -6,9 +6,11 @@
  * собранная только из движка и своих файлов. Если движку понадобится
  * символ VoxelRPG, полигон не соберётся.
  *
- *   polygon --auto [--no-gpu] [--phone] [--assets КАТАЛОГ]… [--data КАТАЛОГ]
+ *   polygon --auto [--no-gpu] [--phone] [--shots КАТАЛОГ] [--assets КАТАЛОГ]… [--data КАТАЛОГ]
  *       автоматический режим: сценарии с проверками, кадры — на
  *       поверхности без экрана (lavapipe в CI) со слоем проверки;
+ *       показанный кадр разбирается в числа (frame_numbers.h), а с
+ *       --shots ещё и ложится в КАТАЛОГ снимками PNG;
  *       --no-gpu — без поверхности, только логика; --phone — путь
  *       телефона: касания, а после проверок полигон отдаётся человеку,
  *       и проверяется, что ему досталось. Код выхода: 0 — всё прошло,
@@ -27,8 +29,10 @@
  *       длинная сессия движка с двумя участниками (soak.cpp).
  *
  *   polygon --measure [--assets КАТАЛОГ]…
- *       замер кадра движка развёрткой проходов (measure.h): холмы на
- *       трёх уровнях графики, ночью и под тучами. Таблицы — в журнал
+ *       замер кадра движка (measure.h): развёртка проходов на холмах на
+ *       трёх уровнях графики, ночью и под тучами; цена сглаживания,
+ *       теней и разрешения поверх Medium; динамическое разрешение;
+ *       частота кадров при каждой её настройке. Таблицы — в журнал
  *       (stderr); в окне SDL3, а без него — на поверхности без экрана.
  *
  *   polygon [--world plaza|course|hills] [--seed N] [--touch] [--assets КАТАЛОГ]…
@@ -80,6 +84,8 @@ struct Args {
     std::vector<std::string> rest;
     std::vector<std::string> assets;
     std::string data = "build/polygon-data";
+    /// Куда класть снимки кадров проверок (--shots).
+    std::string shots;
     polygon::WorldKind world = polygon::WorldKind::Course;
     u64 seed = 1;
 };
@@ -97,6 +103,7 @@ bool parse(int argc, char** argv, Args& a) {
         else if (s == "--soak" && i == 1)  a.soak = true;
         else if (s == "--assets") { const char* v = next(); if (!v) return false; a.assets.push_back(v); }
         else if (s == "--data")   { const char* v = next(); if (!v) return false; a.data = v; }
+        else if (s == "--shots")  { const char* v = next(); if (!v) return false; a.shots = v; }
         else if (s == "--seed")   { const char* v = next(); if (!v) return false; a.seed = std::strtoull(v, nullptr, 10); }
         else if (s == "--world") {
             const char* v = next();
@@ -143,7 +150,7 @@ int runMeasureHeadless(const Args& a) {
     // Кадров — сколько понадобится: развёртка меряет время, а не кадры.
     platform::runHeadless(platform, app, 1u << 22);
     std::printf("\nполигон: %s\n", script.summary().c_str());
-    return script.measured() == polygon::MeasureScript::CASE_COUNT ? 0 : 1;
+    return script.measured() == polygon::MeasureScript::TABLE_COUNT ? 0 : 1;
 }
 #endif
 
@@ -166,6 +173,9 @@ int runAuto(const Args& a) {
     // полигон не закрывается, а отдаётся человеку.
     o.touchControls = a.phone;
     o.quitAfterScript = !a.phone;
+    o.frameCapture = true;
+    o.shotsDir = a.shots;
+    if (!a.shots.empty()) ::mkdir(a.shots.c_str(), 0755);
     polygon::PolygonApp app(platform.host(), o);
     polygon::AutoScript script;
     script.setJournal(a.phone);
@@ -244,7 +254,7 @@ int main(int argc, char** argv) {
     platform::runSdl(platform, app);
     if (a.measure) {
         std::printf("\nполигон: %s\n", measure.summary().c_str());
-        return measure.measured() == polygon::MeasureScript::CASE_COUNT ? 0 : 1;
+        return measure.measured() == polygon::MeasureScript::TABLE_COUNT ? 0 : 1;
     }
     return 0;
 #endif

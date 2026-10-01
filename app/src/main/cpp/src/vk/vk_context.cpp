@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <utility>
 #include <vector>
 
 #define VKCHECK(x) do { VkResult _r = (x); if (_r != VK_SUCCESS) { \
@@ -441,6 +442,25 @@ bool Context::createSwapchain() {
     ci.imageExtent      = swapExtent_;
     ci.imageArrayLayers = 1;
     ci.imageUsage       = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    // Снимок кадра: копирование из картинки и заливка её до кадра.
+    // Только когда просили (setFrameCapture), и только восьмибитные
+    // форматы — их снимок раскладывает в RGBA.
+    captureUsable_ = false;
+    if (captureWanted_) {
+        const VkImageUsageFlags copy = VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                       VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        const bool fmt8 = chosen.format == VK_FORMAT_R8G8B8A8_UNORM ||
+                          chosen.format == VK_FORMAT_R8G8B8A8_SRGB ||
+                          chosen.format == VK_FORMAT_B8G8R8A8_UNORM ||
+                          chosen.format == VK_FORMAT_B8G8R8A8_SRGB;
+        if ((caps.supportedUsageFlags & copy) == copy && fmt8) {
+            ci.imageUsage |= copy;
+            captureUsable_ = true;
+        } else {
+            LOGW("Снимок кадра: цепочка не даёт копирования (возможности 0x%x, формат %d)",
+                 (unsigned)caps.supportedUsageFlags, (int)chosen.format);
+        }
+    }
     ci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     ci.preTransform     = surfaceTransform_;
     ci.compositeAlpha   = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
@@ -464,10 +484,10 @@ bool Context::createSwapchain() {
             default: return "иной";
         }
     };
-    LOGI("Свопчейн: %ux%u, экран повёрнут на %s, просим preTransform %s, показ %s",
+    LOGI("Свопчейн: %ux%u, экран повёрнут на %s, просим preTransform %s, показ %s%s",
          swapExtent_.width, swapExtent_.height,
          transformName(displayTransform), transformName(surfaceTransform_),
-         presentName(ci.presentMode));
+         presentName(ci.presentMode), captureUsable_ ? ", снимки кадра" : "");
 
     VKCHECK(vkCreateSwapchainKHR(device_, &ci, nullptr, &swapchain_));
     vkGetSwapchainImagesKHR(device_, swapchain_, &imgCount, nullptr);
@@ -853,6 +873,9 @@ bool Context::beginFrame() {
         passMarks_ = 0;
     }
 
+    if (captureState_ == CaptureState::Requested && captureFill_ && captureUsable_)
+        recordPrefill();
+
     passOpen_ = false;
     passExtent_ = swapExtent_;
     frameStarted_ = true;
@@ -1021,6 +1044,10 @@ void Context::endFrame() {
         return;
     }
     endPass();
+    // Снимок — после всех проходов, до метки конца: в кадр он не
+    // входит только тогда, когда его не просили.
+    const bool captured = captureState_ == CaptureState::Requested && captureUsable_ &&
+                          recordCapture();
     if (timeQuery_ != VK_NULL_HANDLE) {
         // Метки проходов, до которых кадр не дошёл, всё равно надо
         // записать: запрос, сброшенный и ни разу не записанный,
@@ -1064,6 +1091,8 @@ void Context::endFrame() {
         // Остальное — забор слота и семафор изображения — разбирает
         // discardAcquiredFrame().
         LOGE("vkQueueSubmit: %d — кадр потерян", (int)sub);
+        // Снимок ушёл вместе с кадром — снимем следующий.
+        if (captured) captureState_ = CaptureState::Requested;
         discardAcquiredFrame();
         lastPresent_  = sub;
         needsResize_  = true;
@@ -1128,9 +1157,159 @@ void Context::endFrame() {
     frameStarted_ = false;
 }
 
+// ============================================================
+// Снимок показанного кадра
+// ============================================================
+
+void Context::setFrameCapture(bool on) {
+    if (captureWanted_ == on) return;
+    captureWanted_ = on;
+    if (!on) captureState_ = CaptureState::Idle;
+    // Возможность копирования — свойство цепочки, как и режим показа.
+    if (swapchain_ != VK_NULL_HANDLE) needsResize_ = true;
+    LOGI("Снимок кадра: %s (цепочка будет пересоздана)", on ? "разрешён" : "снят");
+}
+
+bool Context::requestFrameCapture(const u8* prefillRgba) {
+    if (!captureUsable_ || !device_) return false;
+    // Прежний снимок не забрали: копия нового легла бы в тот же буфер,
+    // пока GPU, может быть, ещё пишет туда прежнюю. Дожидаемся её и
+    // отбрасываем.
+    if (captureState_ == CaptureState::Recorded && framePending_[captureSlot_])
+        vkWaitForFences(device_, 1, &inFlight_[captureSlot_], VK_TRUE, UINT64_MAX);
+    captureFill_ = prefillRgba != nullptr;
+    for (u32 i = 0; i < 4; ++i) captureFillRgba_[i] = prefillRgba ? prefillRgba[i] : 0;
+    captureState_ = CaptureState::Requested;
+    return true;
+}
+
+void Context::recordPrefill() {
+    VkCommandBuffer cmd = cmdBuffers_[currentFrame_];
+    VkImageSubresourceRange range{ VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+    // Картинку цепочки кадр ждёт семафором на стадии вывода цвета.
+    // Барьер от той же стадии продолжает это ожидание и на копирование:
+    // заливать, пока показ ещё читает картинку, нельзя.
+    VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    b.srcAccessMask       = 0;
+    b.dstAccessMask       = VK_ACCESS_TRANSFER_WRITE_BIT;
+    b.oldLayout           = VK_IMAGE_LAYOUT_UNDEFINED;
+    b.newLayout           = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.image               = swapImages_[imgIdx_];
+    b.subresourceRange    = range;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                         VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+    VkClearColorValue c{};
+    for (u32 i = 0; i < 4; ++i) c.float32[i] = (f32)captureFillRgba_[i] / 255.f;
+    vkCmdClearColorImage(cmd, swapImages_[imgIdx_], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                         &c, 1, &range);
+    // Дальше — проходы кадра. Их вложение начинается с UNDEFINED, то
+    // есть содержимое по правилам не сохраняется; на lavapipe оно
+    // остаётся, и ровно так непокрытая часть кадра хранит прежнее.
+    b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    b.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    b.oldLayout     = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    b.newLayout     = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                         0, 0, nullptr, 0, nullptr, 1, &b);
+}
+
+bool Context::recordCapture() {
+    const u64 need = (u64)swapExtent_.width * swapExtent_.height * 4;
+    if (need == 0) return false;
+    // Размер destroy() не обнуляет: после нового init буфера нет, а
+    // число осталось прежним.
+    if (captureBuf_.handle() == VK_NULL_HANDLE || captureBuf_.size() != need) {
+        // Размер сменился вместе с цепочкой: прежний буфер мог читать
+        // только кадр до пересоздания, а оно ждало простоя.
+        vkDeviceWaitIdle(device_);
+        captureBuf_.destroy();
+        if (!captureBuf_.create(device_, physical_, need, BufferUsage::Readback, true)) {
+            LOGE("Снимок кадра: буфер %ux%u не создан", swapExtent_.width, swapExtent_.height);
+            captureState_ = CaptureState::Idle;
+            return false;
+        }
+    }
+    VkCommandBuffer cmd = cmdBuffers_[currentFrame_];
+    VkImageSubresourceRange range{ VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+    // Последний проход оставил картинку для показа.
+    VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    b.srcAccessMask       = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    b.dstAccessMask       = VK_ACCESS_TRANSFER_READ_BIT;
+    b.oldLayout           = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    b.newLayout           = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.image               = swapImages_[imgIdx_];
+    b.subresourceRange    = range;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                         VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+
+    VkBufferImageCopy region{};
+    region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    region.imageSubresource.layerCount = 1;
+    region.imageExtent = { swapExtent_.width, swapExtent_.height, 1 };
+    vkCmdCopyImageToBuffer(cmd, swapImages_[imgIdx_], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                           captureBuf_.handle(), 1, &region);
+
+    // Картинку — обратно показу, а записанное — процессору: его
+    // дождётся забор кадра.
+    b.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    b.dstAccessMask = 0;
+    b.oldLayout     = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    b.newLayout     = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    VkBufferMemoryBarrier bb{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
+    bb.srcAccessMask       = VK_ACCESS_TRANSFER_WRITE_BIT;
+    bb.dstAccessMask       = VK_ACCESS_HOST_READ_BIT;
+    bb.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    bb.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    bb.buffer              = captureBuf_.handle();
+    bb.size                = VK_WHOLE_SIZE;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT | VK_PIPELINE_STAGE_HOST_BIT,
+                         0, 0, nullptr, 1, &bb, 1, &b);
+
+    captureState_   = CaptureState::Recorded;
+    captureSlot_    = currentFrame_;
+    capturePresent_ = framesPresented_;
+    captureExtent_  = swapExtent_;
+    return true;
+}
+
+bool Context::takeFrameCapture(FrameCapture& out) {
+    if (captureState_ != CaptureState::Recorded || !device_) return false;
+    // Забор слота подан этим кадром или, если слот уже пошёл на
+    // следующий круг, более поздним: тот в очереди после нашего.
+    // Неподанный — значит beginFrame уже дождался его и сбросил.
+    if (framePending_[captureSlot_])
+        vkWaitForFences(device_, 1, &inFlight_[captureSlot_], VK_TRUE, UINT64_MAX);
+    const u8* src = (const u8*)captureBuf_.map();
+    if (!src) {
+        captureState_ = CaptureState::Idle;
+        return false;
+    }
+    out.width     = captureExtent_.width;
+    out.height    = captureExtent_.height;
+    out.present   = capturePresent_;
+    out.prefilled = captureFill_;
+    for (u32 i = 0; i < 4; ++i) out.fill[i] = captureFillRgba_[i];
+    const usize n = (usize)out.width * out.height * 4;
+    out.rgba.assign(src, src + n);
+    // Цепочка в BGRA — переставляем в RGBA, одно правило для всех.
+    if (swapFormat_ == VK_FORMAT_B8G8R8A8_UNORM || swapFormat_ == VK_FORMAT_B8G8R8A8_SRGB)
+        for (usize i = 0; i < n; i += 4) std::swap(out.rgba[i], out.rgba[i + 2]);
+    captureState_ = CaptureState::Idle;
+    return true;
+}
+
 void Context::shutdown() {
     if (device_) {
         vkDeviceWaitIdle(device_);
+        captureBuf_.destroy();
+        captureState_  = CaptureState::Idle;
+        captureUsable_ = false;
         transferCmd_ = VK_NULL_HANDLE;
         for (auto& slot : transfers_) {
             if (slot.cmd != VK_NULL_HANDLE)

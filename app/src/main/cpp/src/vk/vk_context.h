@@ -4,6 +4,7 @@
  */
 #pragma once
 #include "../core/types.h"
+#include "vk_buffer.h"
 #include "vk_scene_target.h"
 #include "../platform/window.h"
 #include <vulkan/vulkan.h>
@@ -297,6 +298,51 @@ public:
 
     void waitIdle() const { if (device_) vkDeviceWaitIdle(device_); }
 
+    // ---- Снимок показанного кадра ----
+    //
+    // То, что ушло на экран, — точками в памяти процессора. Без этого
+    // «по краю кадра кайма и обрывки старых кадров» проверялось только
+    // глазами на устройстве: слой проверки молчит, когда сведение
+    // просто не дотягивается до края, — это не ошибка API, а картинка.
+    //
+    // Картинкам цепочки нужно копирование (TRANSFER_SRC и
+    // TRANSFER_DST). Его просят только после setFrameCapture(true): на
+    // мобильном GPU лишняя возможность картинки может стоить её
+    // сжатия, и замер шёл бы не на той цепочке, что у игры.
+
+    /// Разрешить снимки. Смена пересоздаёт цепочку тем же путём, что
+    /// поворот экрана: beginFrame вернёт false.
+    void setFrameCapture(bool on);
+    /// Цепочка отдаёт кадры: снимки разрешены, поверхность дала
+    /// копирование, формат — восемь бит на канал.
+    bool frameCaptureAvailable() const { return captureUsable_; }
+
+    struct FrameCapture {
+        u32 width = 0, height = 0;
+        /// По четыре байта на точку — R, G, B, A, — строки сверху вниз.
+        std::vector<u8> rgba;
+        /// Номер показа этого кадра, считая с нуля (framesPresented
+        /// перед ним).
+        u64 present = 0;
+        /// Чем картинка была залита до кадра (requestFrameCapture).
+        bool prefilled = false;
+        u8   fill[4] = {};
+    };
+    /// Снять следующий кадр: копия картинки цепочки после всех
+    /// проходов, перед показом.
+    ///
+    /// prefillRgba — сначала залить картинку этим цветом. Проход
+    /// экрана после картинки сцены цвет не очищает (сведение
+    /// закрашивает весь кадр), поэтому точки, до которых кадр не
+    /// дотянулся, хранят прошлый кадр той же картинки цепочки — а в
+    /// неподвижной сцене он неотличим от нынешнего. Залитые точки
+    /// отличимы всегда: что осталось цвета заливки, кадр не закрасил.
+    /// false — цепочка снимков не умеет.
+    bool requestFrameCapture(const u8* prefillRgba = nullptr);
+    /// Забрать снятый кадр; ждёт, пока GPU его дорисует. false —
+    /// снимка не просили или кадр со снимком ещё не записан.
+    bool takeFrameCapture(FrameCapture& out);
+
 private:
     VkSurfaceTransformFlagBitsKHR surfaceTransform_ =
         VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
@@ -453,6 +499,24 @@ private:
     u32                      transferSlot_    = 0;
     u64                      transferBatchNo_ = 0;
     VkCommandBuffer          transferCmd_     = VK_NULL_HANDLE;
+
+    // ---- Снимок кадра ----
+    /// Заливка картинки цепочки до проходов кадра (beginFrame).
+    void recordPrefill();
+    /// Копия картинки цепочки в captureBuf_ после проходов (endFrame).
+    bool recordCapture();
+    enum class CaptureState : u8 { Idle, Requested, Recorded };
+    bool                     captureWanted_ = false;
+    bool                     captureUsable_ = false;
+    CaptureState             captureState_  = CaptureState::Idle;
+    bool                     captureFill_   = false;
+    u8                       captureFillRgba_[4] = {};
+    /// Слот кадра, в чьём командном буфере записана копия: его забор
+    /// и говорит, что снимок готов.
+    u32                      captureSlot_    = 0;
+    u64                      capturePresent_ = 0;
+    VkExtent2D               captureExtent_{};
+    Buffer                   captureBuf_;
 };
 
 } // namespace vk

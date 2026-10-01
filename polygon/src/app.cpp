@@ -52,6 +52,24 @@ void PolygonApp::setQuality(config::QualityLevel q) {
     // на компьютере незачем. Телефон ждёт экран, как игра.
     g.frameRate = opt_.vsync ? config::FrameRate::Auto : config::FrameRate::Unlimited;
     opt_.quality = q;
+    setFrameRate(g.frameRate);
+}
+
+bool PolygonApp::setFrameRate(config::FrameRate fr) {
+    settings_.graphics.frameRate = fr;
+    vk_.setVsync(config::frameRateVsync(fr));
+    pacer_.setCap(config::frameRateCap(fr));
+    // Окна ещё нет (конструктор) — попросим, когда появится
+    // (onWindowInit). Просим, только когда частота другая: замер
+    // ставит уровень графики на каждом отрезке.
+    if (!render_) return false;
+    const f32 hint = config::frameRateHint(fr);
+    if (hint == askedHint_) return hintTaken_;
+    askedHint_ = hint;
+    hintTaken_ = host_.window.requestFrameRate(hint);
+    if (hint > 0.f) LOGI("полигон: просьба к экрану о %.0f Гц — %s", (double)hint,
+                         hintTaken_ ? "принята" : "не принята");
+    return hintTaken_;
 }
 
 // ============================================================
@@ -59,7 +77,8 @@ void PolygonApp::setQuality(config::QualityLevel q) {
 // ============================================================
 
 void PolygonApp::onWindowInit() {
-    vk_.setVsync(opt_.vsync);
+    vk_.setVsync(config::frameRateVsync(settings_.graphics.frameRate));
+    vk_.setFrameCapture(opt_.frameCapture);
     if (!vk_.init(host_.window)) {
         LOGE("полигон: Vulkan не встал");
         quit_ = true;
@@ -80,6 +99,10 @@ void PolygonApp::onWindowInit() {
         galleryCalls_ = gallery_.flush(c);
         return galleryCalls_;
     });
+    // Окно есть — теперь и просьба к экрану о частоте: новому окну
+    // заново.
+    askedHint_ = -1.f;
+    setFrameRate(settings_.graphics.frameRate);
     applyGeometry();
     auto& cam = render_->camera();
     cam.setFog(90.f, 220.f);
@@ -428,6 +451,9 @@ void PolygonApp::toInteractive() {
     // Сценарий трогал мир, качество, небо, камеру и звук — вернуть
     // человеку то, с чего полигон начинается.
     opt_.fixedStep = false;
+    // Снимки были нужны проверкам; цепочка — снова как у игры.
+    opt_.frameCapture = false;
+    vk_.setFrameCapture(false);
     last_ = std::chrono::steady_clock::now();
     setQuality(config::QualityLevel::Medium);
     restartWorld(WorldKind::Course, opt_.seed);
@@ -519,6 +545,9 @@ void PolygonApp::frame() {
 
     if (script_ && !script_->after(*this, frameIndex_)) finishScript();
     ++frameIndex_;
+    // Программный предел частоты (30, 40, 45…), как в игре: кадр
+    // ждёт своего срока, а не экрана.
+    paceMs_ = pacer_.wait();
 }
 
 } // namespace polygon
