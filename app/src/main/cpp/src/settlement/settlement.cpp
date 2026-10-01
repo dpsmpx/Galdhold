@@ -57,6 +57,33 @@ u32 Settlement::capacityOf(u16 itemId) const {
     return STORE_MIN;
 }
 
+u32 wantedOf(const Settlement& s, u16 itemId) {
+    const u32 r = s.reserveOf(itemId);
+    return r > 0 ? r : std::max(1u, s.capacityOf(itemId) / 3u);
+}
+
+u32 needPermille(u32 stock, u32 wanted) {
+    const u64 w = std::max(1u, wanted), st = stock;
+    if (st <= w) return (u32)(2000 - 1000 * st / w);
+    if (st >= 2 * w) return 500;
+    return (u32)(1000 - 500 * (st - w) / w);
+}
+
+namespace {
+
+/// Цена при известном желаемом — без перебора норм на каждую штуку.
+u32 priceWith(u16 itemId, u32 stock, u32 wanted) {
+    const u64 value = std::max(1u, items::items().value(itemId));
+    const u64 p = (value * needPermille(stock, wanted) + 500) / 1000;
+    return (u32)std::max<u64>(1, p);
+}
+
+} // namespace
+
+u32 priceAt(const Settlement& s, u16 itemId, u32 stock) {
+    return priceWith(itemId, stock, wantedOf(s, itemId));
+}
+
 Site* Settlement::siteOf(SiteKind k) {
     for (Site& s : sites) if (s.kind == k) return &s;
     return nullptr;
@@ -357,6 +384,8 @@ constexpr usize CYCLE_WINDOW = 16;
 /// Итог одних суток.
 struct DayLog {
     std::vector<Flow> items;
+    /// Монеты за караваны этих суток (Report::paid, earned).
+    u64 paid = 0, earned = 0;
     /// Кто-то в эти сутки отработал заранее или донёс груз: такие
     /// сутки не повторяют обычные, и в цикл их не взять.
     bool skippedWork = false;
@@ -383,6 +412,8 @@ void merge(Report& r, const DayLog& d, u64 times) {
         r.extracted[k] += d.extracted[k] * times;
         r.regrown[k]   += d.regrown[k] * times;
     }
+    r.paid   += d.paid * times;
+    r.earned += d.earned * times;
 }
 
 /// Взять со склада; строк с нулём не оставлять.
@@ -638,13 +669,15 @@ void exchangeDay(const std::vector<Settlement*>& group, u64 day, std::vector<Day
             for (const Caravan& c : from.outgoing) busy = busy || c.to == l.to;
             if (busy) continue;
 
-            const Settlement& to = *group[j];
+            Settlement& to = *group[j];
             Caravan c;
             c.to = l.to;
             c.arrives = day + l.days;
             u32 load = 0;
             for (u16 item : reserveItems(to)) {
                 if (load >= CARAVAN_LOAD) break;
+                // Монеты — плата за груз, а не груз.
+                if (item == items::ITEM_GOLD_COIN) continue;
                 // Не хватает соседу — с учётом того, что к нему уже идёт.
                 u32 coming = 0;
                 for (const Settlement* g : group)
@@ -656,10 +689,28 @@ void exchangeDay(const std::vector<Settlement*>& group, u64 day, std::vector<Day
                 if (have >= want) continue;
                 const u32 mine = from.stockOf(item), keep = from.reserveOf(item);
                 if (mine <= keep) continue;
-                const u32 n = std::min({ want - have, mine - keep, CARAVAN_LOAD - load });
+                const u32 most = std::min({ want - have, mine - keep, CARAVAN_LOAD - load });
+                // Сосед платит монетами своего склада, по цене
+                // отправителя за каждую штуку: по запасу, который после
+                // неё у того остаётся. Не хватает монет — везут меньше.
+                const u32 purse = to.stockOf(items::ITEM_GOLD_COIN);
+                const u32 wanted = wantedOf(from, item);
+                u32 n = 0;
+                u64 cost = 0;
+                while (n < most) {
+                    const u32 p = priceWith(item, mine - n - 1, wanted);
+                    if (cost + p > purse) break;
+                    cost += p;
+                    ++n;
+                }
+                if (n == 0) continue;
                 takeStock(from.stock, item, n);
                 addStock(c.cargo, item, n);
                 addFlow(logs[i].items, item, 0, 0, n, 0);
+                takeStock(to.stock, items::ITEM_GOLD_COIN, (u32)cost);
+                addStock(from.stock, items::ITEM_GOLD_COIN, (u32)cost);
+                logs[j].paid   += cost;
+                logs[i].earned += cost;
                 load += n;
             }
             if (!c.cargo.empty()) from.outgoing.push_back(std::move(c));

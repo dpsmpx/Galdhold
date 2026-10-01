@@ -25659,6 +25659,247 @@ void testCaravans() {
 }
 
 // ------------------------------------------------------------
+// Цена от запаса (этап 4, шаг 4.6)
+// ------------------------------------------------------------
+//
+// Цена штуки у поселения — стоимость предмета на нужду в нём: чего
+// мало против того, что деревня хочет держать, то дороже, чего много —
+// дешевле. По ней торгует прилавок и платят друг другу соседи за
+// караваны.
+void testPricesFollowStock() {
+    group("цена: от запаса склада — при нехватке дороже, при избытке дешевле (шаг 4.6)");
+    using namespace caravancheck;
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+    char m[240];
+
+    // ---- 1. Нужда: от двух стоимостей до половины, без скачков вверх ----
+    {
+        bool bounds = true, monotone = true;
+        for (u32 w : { 1u, 3u, 10u, 64u, 500u }) {
+            bounds = bounds && settlement::needPermille(0, w) == 2000 &&
+                     settlement::needPermille(w, w) == 1000 &&
+                     settlement::needPermille(2 * w, w) == 500 &&
+                     settlement::needPermille(10 * w, w) == 500;
+            for (u32 st = 0; st < 3 * w; ++st)
+                monotone = monotone &&
+                           settlement::needPermille(st + 1, w) <= settlement::needPermille(st, w);
+        }
+        check(bounds, "склад пуст — вдвое дороже, запас по нормам — стоимость, вдвое больше — вполовину");
+        check(monotone, "чем больше запас, тем не дороже");
+    }
+
+    ecs::Registry reg;
+    settlement::Settlement* market = testMarket(reg);
+    check(market != nullptr, "деревня есть");
+    if (!market) return;
+    const u16 BREAD = items::ITEM_BREAD;
+
+    // ---- 2. У деревни: хлеб и то, чего она по нормам не держит ----
+    {
+        const u32 want = settlement::wantedOf(*market, BREAD);
+        const u32 value = items::items().value(BREAD);
+        const u32 scarce = settlement::priceAt(*market, BREAD, 0);
+        const u32 normal = settlement::priceAt(*market, BREAD, want);
+        const u32 plenty = settlement::priceAt(*market, BREAD, 3 * want);
+        std::snprintf(m, sizeof(m), "хлеб (стоимость %u, держат %u): склад пуст — %u, по нормам — %u, "
+                      "втрое больше — %u", value, want, scarce, normal, plenty);
+        check(want == market->reserveOf(BREAD) && scarce > normal && normal > plenty &&
+              normal == value, m);
+    }
+    // Самое дорогое, чего деревня по нормам не держит: у него желаемое —
+    // треть ёмкости, десяток штук, и цена шагает с каждой штукой.
+    u16 RICH = 0;
+    for (u16 id = 1; id < items::ITEM_COUNT; ++id)
+        if (items::items().get(id).name && market->reserveOf(id) == 0 &&
+            id != items::ITEM_GOLD_COIN &&
+            (!RICH || items::items().value(id) > items::items().value(RICH))) RICH = id;
+    check(RICH != 0 && items::items().value(RICH) >= 100 &&
+          settlement::wantedOf(*market, RICH) == std::max(1u, market->capacityOf(RICH) / 3),
+          "у предмета без норм желаемое — треть ёмкости склада");
+
+    // ---- 3. Прилавок: купленное дорожает, проданное дешевеет ----
+    player::Player pl;
+    pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+    auto* inv = pl.inventory();
+    auto* wal = pl.wallet();
+    check(inv && wal, "сумка и кошелёк есть");
+    if (!inv || !wal) return;
+    if (!reg.get<factions::Reputation>(pl.entity())) reg.add(pl.entity(), factions::Reputation{});
+    auto* rep = reg.get<factions::Reputation>(pl.entity());
+    const ecs::Entity trader = reg.create();
+    {
+        trade::TradeInventory tinv;
+        tinv.home = market->id;
+        for (u16 id : { BREAD, RICH }) {
+            trade::TradeEntry en;
+            en.itemId = id;
+            en.basePrice = items::items().value(id);
+            tinv.entries.push_back(en);
+        }
+        reg.add(trader, tinv);
+    }
+    // Предмета на складе ровно `n`.
+    auto reset = [&](u32 n, u64 coins, u16 item = items::ITEM_BREAD) {
+        market->take(item, market->stockOf(item));
+        market->put(item, n);
+        market->take(items::ITEM_GOLD_COIN, market->stockOf(items::ITEM_GOLD_COIN));
+        market->put(items::ITEM_GOLD_COIN, (u32)coins);
+        inv->clearAll();
+        wal->gold = 100000;
+    };
+    {
+        // От запаса чуть выше норм — вниз, сквозь нормы, и обратно.
+        rep->values[(u8)factions::FactionId::Villagers] = 0;
+        const u32 want = settlement::wantedOf(*market, BREAD);
+        reset(want + 20, 100000);
+        std::vector<u32> bought, sold;
+        for (i32 k = 0; k < 40; ++k) {
+            bought.push_back(trade::quoteBuy(reg, pl.entity(), trader, BREAD, 1).unitPrice);
+            trade::buy(reg, pl.entity(), trader, BREAD, 1);
+        }
+        for (i32 k = 0; k < 40; ++k) {
+            sold.push_back(trade::quoteSell(reg, pl.entity(), trader, BREAD, 1).unitPrice);
+            trade::sell(reg, pl.entity(), trader, BREAD, 1);
+        }
+        bool up = bought.back() > bought.front(), down = sold.back() < sold.front();
+        for (usize i = 1; i < bought.size(); ++i) up = up && bought[i] >= bought[i - 1];
+        for (usize i = 1; i < sold.size(); ++i) down = down && sold[i] <= sold[i - 1];
+        std::snprintf(m, sizeof(m), "купили 40 хлебов (держат %u): %u → %u за штуку; "
+                      "продали обратно: %u → %u", want, bought.front(), bought.back(),
+                      sold.front(), sold.back());
+        check(up && down && market->stockOf(BREAD) == want + 20, m);
+    }
+
+    // ---- 4. Деньги и предметы сохраняются; купить, чтобы продать дороже, нельзя ----
+    //
+    // На любой ступени репутации: при лучшей множители покупки и продажи
+    // сходятся (0.7 и 0.5 / 0.7), и без запрета круг «купил — продал»
+    // приносил бы деньги.
+    {
+        bool kept = true, noProfit = true, bulk = true;
+        for (u16 item : { BREAD, RICH })
+        for (i32 points : { -5000, -700, -200, 0, 200, 700, 5000 }) {
+            rep->values[(u8)factions::FactionId::Villagers] = points;
+            const u32 want = settlement::wantedOf(*market, item);
+            reset(item == BREAD ? 2 * want : want, 1000000, item);
+            auto coins = [&] { return wal->gold + market->stockOf(items::ITEM_GOLD_COIN); };
+            auto goods = [&] { return (u64)inv->countOf(item) + market->stockOf(item); };
+            const u64 c0 = coins(), l0 = goods(), g0 = wal->gold;
+            // Сделка в пять штук — та же, что пять сделок по одной.
+            const u64 five = trade::quoteBuy(reg, pl.entity(), trader, item, 5).total;
+            u64 single = 0;
+            for (i32 k = 0; k < 5; ++k) {
+                single += trade::quoteBuy(reg, pl.entity(), trader, item, 1).total;
+                kept = kept && trade::buy(reg, pl.entity(), trader, item, 1) == trade::TradeResult::Ok &&
+                       coins() == c0 && goods() == l0;
+            }
+            bulk = bulk && five == single && five > 0;
+            for (i32 k = 0; k < 5; ++k)
+                kept = kept && trade::sell(reg, pl.entity(), trader, item, 1) == trade::TradeResult::Ok &&
+                       coins() == c0 && goods() == l0;
+            // И вперемешку: купил штуку — тут же продал.
+            for (i32 k = 0; k < 5; ++k) {
+                trade::buy(reg, pl.entity(), trader, item, 1);
+                trade::sell(reg, pl.entity(), trader, item, 1);
+            }
+            noProfit = noProfit && wal->gold <= g0;
+        }
+        check(kept, "каждая сделка: монеты игрока и деревни вместе, товар в сумке и на складе вместе — те же");
+        check(noProfit, "купил и тут же продал — не в прибыли ни на какой ступени репутации");
+        check(bulk, "сделка в пять штук стоит столько же, сколько пять по одной");
+    }
+
+    // ---- 5. Цена — функция склада: та же в другом сеансе ----
+    {
+        ecs::Registry other;
+        settlement::Settlement* twin = testMarket(other);
+        bool same = twin && twin->id == market->id;
+        for (u16 id = 1; same && id < items::ITEM_COUNT; ++id) {
+            if (!items::items().get(id).name) continue;
+            for (u32 st : { 0u, 1u, 7u, 40u, 300u })
+                same = same && settlement::priceAt(*market, id, st) == settlement::priceAt(*twin, id, st);
+        }
+        check(same, "то же поселение в другом сеансе — те же цены");
+    }
+    rep->values[(u8)factions::FactionId::Villagers] = 0;
+
+    // ---- 6. Караваны: сосед платит монетами своего склада ----
+    constexpr u64 SEED = 0x71A6E;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    world::TerrainGenerator gen(SEED);
+    struct R { i32 rx, rz; };
+    std::vector<R> regions;
+    for (i32 rz = -3; rz <= 3; ++rz)
+        for (i32 rx = -3; rx <= 3; ++rx)
+            if (regionOf(gen, rx, rz, SEED).size() >= 2) regions.push_back({ rx, rz });
+    {
+        bool balanced = true, noCoinCargo = true;
+        u64 paidAll = 0;
+        for (const R& r : regions) {
+            auto v = regionOf(gen, r.rx, r.rz, SEED);
+            // Ослабить одну деревню, чтобы было кому покупать.
+            for (auto& res : v[0].residents)
+                if (res.job == settlement::Profession::Farmer) res.alive = false;
+            u64 paid = 0, earned = 0;
+            for (i32 d = 1; d <= 120; ++d) {
+                const auto reps = settlement::advance(ptrs(v), (f64)d * DAY + 1.0);
+                for (const auto& rp : reps) { paid += rp.paid; earned += rp.earned; }
+                for (const auto& s : v)
+                    for (const auto& c : s.outgoing)
+                        for (const auto& st : c.cargo)
+                            noCoinCargo = noCoinCargo && st.itemId != items::ITEM_GOLD_COIN;
+            }
+            balanced = balanced && paid == earned;
+            paidAll += paid;
+        }
+        std::snprintf(m, sizeof(m), "сто двадцать суток: за караваны заплачено %llu монет, "
+                      "получено столько же", (unsigned long long)paidAll);
+        check(balanced && paidAll > 0, m);
+        check(noCoinCargo, "монеты — плата, караваном их не возят");
+    }
+    {
+        // Голодная деревня без монет платит только тем, что заработала,
+        // продав соседям своё, и хлеба получает меньше, чем с монетами.
+        i32 cases = 0;
+        u64 poorBread = 0, payingBread = 0;
+        bool ownMoney = true;
+        for (const R& r : regions) {
+            const auto v = regionOf(gen, r.rx, r.rz, SEED);
+            for (usize i = 0; i < v.size() && cases < 12; ++i) {
+                if (v[i].links.empty()) continue;
+                ++cases;
+                for (bool coins : { false, true }) {
+                    auto g = v;
+                    for (auto& res : g[i].residents)
+                        if (res.job == settlement::Profession::Farmer) res.alive = false;
+                    g[i].take(BREAD, g[i].stockOf(BREAD));
+                    if (!coins) g[i].take(items::ITEM_GOLD_COIN, g[i].stockOf(items::ITEM_GOLD_COIN));
+                    u64 got = 0, paid = 0, earned = 0;
+                    for (i32 d = 1; d <= 20; ++d) {
+                        const auto reps = settlement::advance(ptrs(g), (f64)d * DAY + 1.0);
+                        if (const settlement::Flow* f = reps[i].flow(BREAD)) got += f->received;
+                        paid += reps[i].paid;
+                        earned += reps[i].earned;
+                        if (!coins)
+                            ownMoney = ownMoney && paid <= earned &&
+                                       g[i].stockOf(items::ITEM_GOLD_COIN) == earned - paid;
+                    }
+                    (coins ? payingBread : poorBread) += got;
+                }
+            }
+        }
+        std::snprintf(m, sizeof(m), "голодных деревень %d: хлеба от соседей без монет — %llu, "
+                      "с монетами — %llu", cases, (unsigned long long)poorBread,
+                      (unsigned long long)payingBread);
+        check(cases > 0 && payingBread > poorBread, m);
+        check(ownMoney, "без монет платят только заработанным: монеты = получено − заплачено");
+    }
+}
+
+// ------------------------------------------------------------
 // Работы жителей у всех на глазах (этап 3, шаг 3.8)
 // ------------------------------------------------------------
 //
@@ -33115,12 +33356,16 @@ void testTradeTellsTruePrice() {
 
     // Сама цена — продажная, со спредом, а не любая, лишь бы экран и
     // касса сошлись: иначе порча, взявшая цену покупки, прошла бы обе
-    // сверки выше, оставаясь неверной.
+    // сверки выше, оставаясь неверной. Основа — цена склада деревни
+    // (шаг 4.6, settlement::priceAt): продаваемая штука — по запасу до
+    // неё; базовая цена прилавка — только когда склада нет.
     {
         const auto* rep = reg.get<factions::Reputation>(pl.entity());
         const auto tier = rep ? rep->tier(factions::FactionId::Villagers)
                               : factions::ReputationTier::Neutral;
-        const auto want = trade::priceFor(SOLD, BASE, tier, true, true);
+        const settlement::Settlement* market = trade::marketOf(reg, trader);
+        const u32 base = market ? settlement::priceAt(*market, SOLD, market->stockOf(SOLD)) : BASE;
+        const auto want = trade::priceFor(SOLD, base, tier, true, true);
         std::snprintf(m, sizeof(m), "продажная цена %u, покупная %u",
                       (unsigned)want.sellPrice, (unsigned)want.buyPrice);
         check(true, m);
@@ -37197,6 +37442,7 @@ int main() {
     testRegionsLiveTogether();
     testRegionRoads();
     testCaravans();
+    testPricesFollowStock();
     testSettlementWork();
     testNpcGoesToWork();
     testVillagerRoutine();
