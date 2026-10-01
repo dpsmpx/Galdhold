@@ -26,6 +26,7 @@
 #include "../world/features.h"
 #include <glm/glm.hpp>
 #include <map>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -39,6 +40,32 @@ constexpr SettlementId settlementId(i32 sx, i32 sz) {
 }
 constexpr i32 settlementX(SettlementId id) { return (i32)(u32)(id >> 32); }
 constexpr i32 settlementZ(SettlementId id) { return (i32)(u32)id; }
+
+// ---- Регион ----
+//
+// Регион — группа поселений, которые живут вместе (этап 4,
+// docs/audits/REGION_AUDIT.md §3): квадрат REGION_CELLS × REGION_CELLS
+// ячеек сетки построек с серединой в ячейке, кратной REGION_CELLS, —
+// ячейки [5i − 2, 5i + 2] по каждой оси. Поселения региона догоняются
+// одним вызовом (advance по группе) и связаны только внутри него;
+// регионы между собой независимы, как поселения этапа 3. Середина в
+// нуле — не случайность: срез у начала пути (world/slice.h, ячейки от
+// −2 до 2) целиком лежит в регионе (0, 0).
+constexpr i32 REGION_CELLS = 5;
+constexpr i32 REGION_HALF  = REGION_CELLS / 2;
+
+using RegionId = u64;
+/// Регион ячейки по одной оси; отрицательные — с округлением вниз.
+constexpr i32 regionOfCell(i32 c) {
+    const i32 v = c + REGION_HALF;
+    return v >= 0 ? v / REGION_CELLS : -((-v + REGION_CELLS - 1) / REGION_CELLS);
+}
+constexpr RegionId regionId(i32 rx, i32 rz) { return settlementId(rx, rz); }
+constexpr RegionId regionOf(SettlementId id) {
+    return regionId(regionOfCell(settlementX(id)), regionOfCell(settlementZ(id)));
+}
+/// Первая ячейка региона по оси.
+constexpr i32 regionFirstCell(i32 r) { return r * REGION_CELLS - REGION_HALF; }
 
 /// Житель — запись, а не сущность.
 struct Resident {
@@ -190,6 +217,14 @@ constexpr u64 MAX_LIVED_DAYS = 20000;
 /// тем же при любой нарезке догона.
 Report advance(Settlement& s, f64 now);
 
+/// То же для группы поселений, живущих вместе, — региона. Сутки каждого
+/// — по порядку группы, повтор ищется по общему состоянию: цикл
+/// группы берётся умножением, только если ни у кого в нём не было
+/// событий. Поселение, посчитанное дальше остальных (загружено позже),
+/// ждёт их: живёт только сутки после своего simulatedTo, а общий цикл
+/// ищется, когда все в строю. Итог — по поселению, в порядке группы.
+std::vector<Report> advance(const std::vector<Settlement*>& group, f64 now);
+
 /// История события: оно само, его причина, причина причины — пока
 /// журнал их помнит.
 std::vector<Event> causes(const Settlement& s, EventId id);
@@ -219,11 +254,13 @@ struct Deviation {
 class Settlements {
 public:
     /// Поселение супер-чанка, прожитое до текущего времени (setTime);
-    /// nullptr — деревни там нет. База строится при первом вопросе,
-    /// сохранённое состояние ложится поверх.
+    /// nullptr — деревни там нет. При первом вопросе строится весь его
+    /// регион — база каждого поселения, сохранённое ложится поверх, — и
+    /// дальше регион догоняет время целиком: поселения региона живут
+    /// вместе (advance по группе).
     ///
-    /// Живёт только то, о чём спрашивают, — поселения рядом с
-    /// участниками. Дальнее догоняет своё время, когда к нему придут:
+    /// Живёт только то, о чём спрашивают, — регионы рядом с
+    /// участниками. Дальний догоняет своё время, когда к нему придут:
     /// общего такта по всем поселениям мира нет.
     Settlement* at(const world::TerrainGenerator& terrain, i32 sx, i32 sz, u64 worldSeed);
 
@@ -299,14 +336,17 @@ public:
     /// Сколько поселений построено сейчас и сколько попадёт в
     /// сохранение.
     usize builtCount() const { return built_.size(); }
-    usize deviationCount() const;
+    usize deviationCount() const { return saved().size(); }
+    /// Поселения региона, построенные сейчас, по номеру.
+    std::vector<SettlementId> members(RegionId region) const;
 
     /// Всё забыть: новый мир.
     void clear();
 
-    /// Номера поселений, которые уйдут в сохранение: построенные, в
-    /// которые вмешались, и прочитанные, до которых ещё не дошли. По
-    /// возрастанию.
+    /// Номера поселений, которые уйдут в сохранение: все поселения
+    /// региона, в котором хоть в одно вмешались (регион живёт вместе, и
+    /// время у его поселений одно), и прочитанные, до которых ещё не
+    /// дошли. По возрастанию.
     std::vector<SettlementId> saved() const;
     /// Поселения, в которые вмешались, — в сохранение. Порядок — по
     /// номеру поселения, запись от запуска к запуску одинакова.
@@ -321,7 +361,14 @@ public:
     bool readMore(save::ByteReader& r);
 
 private:
+    /// Построить регион: базы всех его деревень, сохранённое — поверх.
+    void buildRegion(const world::TerrainGenerator& terrain, RegionId region, u64 worldSeed);
+    /// Догнать регион до now_.
+    void advanceRegion(RegionId region);
+
     std::map<SettlementId, Settlement> built_;
+    /// Регионы, построенные целиком (в том числе без единой деревни).
+    std::set<RegionId> regions_;
     /// Прочитанное и ещё не наложенное ни на какое построенное.
     std::map<SettlementId, Deviation>  pending_;
     f64 now_ = 0.0;

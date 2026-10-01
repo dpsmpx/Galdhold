@@ -546,46 +546,85 @@ void liveDay(Settlement& s, u64 day, DayLog& log, std::vector<Event>& events) {
 } // namespace
 
 Report advance(Settlement& s, f64 now) {
-    Report rep;
-    const u64 from = dayOf(s.simulatedTo);
-    const u64 to   = dayOf(now);
-    // Время идёт только вперёд: загруженное поселение, посчитанное
-    // дальше, чем сейчас мир, назад не откатывается.
-    if (now > s.simulatedTo) s.simulatedTo = now;
-    if (to <= from) return rep;
-    rep.days = to - from;
+    return settlement::advance(std::vector<Settlement*>{ &s }, now).front();
+}
 
-    // Прошлые сутки: состояние после них и их итог. Первая запись —
-    // состояние до первых суток.
-    struct Past { State state; DayLog log; bool quiet = true; };
+std::vector<Report> advance(const std::vector<Settlement*>& group, f64 now) {
+    const usize n = group.size();
+    std::vector<Report> rep(n);
+    const u64 to = dayOf(now);
+    // С каких суток живёт каждый; группа — с самых ранних, а в строю
+    // все — с самых поздних.
+    std::vector<u64> from(n);
+    u64 lo = ~0ull, hi = 0;
+    for (usize i = 0; i < n; ++i) {
+        Settlement& s = *group[i];
+        from[i] = dayOf(s.simulatedTo);
+        // Время идёт только вперёд: загруженное поселение, посчитанное
+        // дальше, чем сейчас мир, назад не откатывается.
+        if (now > s.simulatedTo) s.simulatedTo = now;
+        if (to > from[i]) rep[i].days = to - from[i];
+        lo = std::min(lo, from[i]);
+        hi = std::max(hi, from[i]);
+    }
+    if (n == 0 || to <= lo) return rep;
+
+    // Прошлые сутки: состояние группы после них и их итог. Первая
+    // запись — состояние до первых суток.
+    struct Past {
+        std::vector<State>  states;
+        std::vector<DayLog> logs;
+        bool quiet = true;
+    };
+    auto statesOf = [&] {
+        std::vector<State> v;
+        v.reserve(n);
+        for (const Settlement* s : group) v.push_back(stateOf(*s));
+        return v;
+    };
     std::vector<Past> past;
-    past.push_back({ stateOf(s), {} });
+    past.push_back({ statesOf(), std::vector<DayLog>(n) });
 
-    u64 day = from;
+    u64 day = lo, lived = 0;
+    bool truncated = false;
     while (day < to) {
-        if (rep.livedDays >= MAX_LIVED_DAYS) { rep.truncated = true; break; }
+        if (lived >= MAX_LIVED_DAYS) { truncated = true; break; }
         ++day;
+        ++lived;
         Past today;
-        const usize before = rep.events.size();
-        liveDay(s, day, today.log, rep.events);
-        today.quiet = rep.events.size() == before && !today.log.skippedWork;
-        ++rep.livedDays;
-        merge(rep, today.log, 1);
-        today.state = stateOf(s);
+        today.logs.resize(n);
+        for (usize i = 0; i < n; ++i) {
+            if (day <= from[i]) continue;   // эти сутки у него уже прожиты
+            const usize before = rep[i].events.size();
+            liveDay(*group[i], day, today.logs[i], rep[i].events);
+            today.quiet = today.quiet && rep[i].events.size() == before &&
+                          !today.logs[i].skippedWork;
+            ++rep[i].livedDays;
+            merge(rep[i], today.logs[i], 1);
+        }
+        today.states = statesOf();
+        // Пока не все в строю, повтора нет: кто-то стоял, а не жил.
+        if (day <= hi) {
+            past.clear();
+            past.push_back(std::move(today));
+            continue;
+        }
 
-        // Состояние уже было — дальше поселение повторяет цикл из
-        // суток между тем разом и этим. Целые повторы — умножением, но
-        // только тихого цикла: сутки с событием проживаются всегда,
-        // иначе журнал зависел бы от того, как нарезан догон.
+        // Состояние уже было — дальше группа повторяет цикл из суток
+        // между тем разом и этим. Целые повторы — умножением, но только
+        // тихого цикла: сутки с событием проживаются всегда, иначе
+        // журнал зависел бы от того, как нарезан догон.
         for (usize j = past.size(); j-- > 0;) {
-            if (!(past[j].state == today.state)) continue;
+            if (!(past[j].states == today.states)) continue;
             bool quiet = today.quiet;
             for (usize k = j + 1; k < past.size(); ++k) quiet = quiet && past[k].quiet;
             const u64 period = past.size() - j;
             const u64 cycles = quiet ? (to - day) / period : 0;
             if (cycles > 0) {
-                for (usize k = j + 1; k < past.size(); ++k) merge(rep, past[k].log, cycles);
-                merge(rep, today.log, cycles);
+                for (usize i = 0; i < n; ++i) {
+                    for (usize k = j + 1; k < past.size(); ++k) merge(rep[i], past[k].logs[i], cycles);
+                    merge(rep[i], today.logs[i], cycles);
+                }
                 day += cycles * period;
             }
             break;
@@ -593,10 +632,12 @@ Report advance(Settlement& s, f64 now) {
         past.push_back(std::move(today));
         if (past.size() > CYCLE_WINDOW + 1) past.erase(past.begin());
     }
-    if (rep.truncated)
-        LOGW("Поселение (%d, %d): цикла нет за %llu суток, остальные %llu не посчитаны",
-             s.sx, s.sz, (unsigned long long)MAX_LIVED_DAYS,
+    if (truncated) {
+        for (Report& r : rep) r.truncated = true;
+        LOGW("Поселения (%d, %d) и ещё %zu: цикла нет за %llu суток, остальные %llu не посчитаны",
+             group[0]->sx, group[0]->sz, n - 1, (unsigned long long)MAX_LIVED_DAYS,
              (unsigned long long)(to - day));
+    }
     return rep;
 }
 
@@ -664,23 +705,53 @@ Settlement* Settlements::at(const world::TerrainGenerator& terrain, i32 sx, i32 
                             u64 worldSeed)
 {
     const SettlementId id = settlementId(sx, sz);
+    const RegionId region = regionOf(id);
+    if (!regions_.count(region)) buildRegion(terrain, region, worldSeed);
     auto it = built_.find(id);
-    if (it == built_.end()) {
-        Settlement s;
-        if (!baseline(terrain, sx, sz, worldSeed, s)) return nullptr;
-        if (auto p = pending_.find(id); p != pending_.end()) {
-            restore(s, p->second);
-            pending_.erase(p);
-        }
-        it = built_.emplace(id, std::move(s)).first;
-    }
+    if (it == built_.end()) return nullptr;
+    advanceRegion(region);
+    return &it->second;
+}
 
-    Settlement& s = it->second;
-    const Report rep = advance(s, now_);
-    for (const Event& e : rep.events)
-        LOGI("Поселение (%d, %d), сутки %llu: %s", sx, sz, (unsigned long long)e.day,
-             eventName(e.type));
-    return &s;
+void Settlements::buildRegion(const world::TerrainGenerator& terrain, RegionId region,
+                              u64 worldSeed)
+{
+    const i32 x0 = regionFirstCell(settlementX(region));
+    const i32 z0 = regionFirstCell(settlementZ(region));
+    for (i32 sz = z0; sz < z0 + REGION_CELLS; ++sz)
+        for (i32 sx = x0; sx < x0 + REGION_CELLS; ++sx) {
+            const SettlementId id = settlementId(sx, sz);
+            if (built_.count(id)) continue;
+            Settlement s;
+            if (!baseline(terrain, sx, sz, worldSeed, s)) continue;
+            if (auto p = pending_.find(id); p != pending_.end()) {
+                restore(s, p->second);
+                pending_.erase(p);
+            }
+            built_.emplace(id, std::move(s));
+        }
+    regions_.insert(region);
+}
+
+std::vector<SettlementId> Settlements::members(RegionId region) const {
+    std::vector<SettlementId> ids;
+    const i32 x0 = regionFirstCell(settlementX(region));
+    const i32 z0 = regionFirstCell(settlementZ(region));
+    for (i32 sz = z0; sz < z0 + REGION_CELLS; ++sz)
+        for (i32 sx = x0; sx < x0 + REGION_CELLS; ++sx)
+            if (built_.count(settlementId(sx, sz))) ids.push_back(settlementId(sx, sz));
+    std::sort(ids.begin(), ids.end());
+    return ids;
+}
+
+void Settlements::advanceRegion(RegionId region) {
+    std::vector<Settlement*> group;
+    for (SettlementId id : members(region)) group.push_back(&built_.at(id));
+    const std::vector<Report> reps = settlement::advance(group, now_);
+    for (usize i = 0; i < group.size(); ++i)
+        for (const Event& e : reps[i].events)
+            LOGI("Поселение (%d, %d), сутки %llu: %s", group[i]->sx, group[i]->sz,
+                 (unsigned long long)e.day, eventName(e.type));
 }
 
 Settlement* Settlements::find(SettlementId id) {
@@ -828,14 +899,9 @@ bool Settlements::markDead(SettlementId home, u64 residentKey, u64 source) {
     return apply(e);
 }
 
-usize Settlements::deviationCount() const {
-    usize n = pending_.size();
-    for (const auto& [id, s] : built_) n += s.touched ? 1u : 0u;
-    return n;
-}
-
 void Settlements::clear() {
     built_.clear();
+    regions_.clear();
     pending_.clear();
     now_ = 0.0;
 }
@@ -852,9 +918,14 @@ constexpr u32 MAX_WORKED      = 4096;
 } // namespace
 
 std::vector<SettlementId> Settlements::saved() const {
+    // Регион живёт вместе, и время у его поселений одно: тронуто одно —
+    // сохраняется весь, иначе после загрузки нетронутые начали бы с
+    // начала мира, а тронутое — с часа сохранения.
+    std::set<RegionId> touched;
+    for (const auto& [id, s] : built_) if (s.touched) touched.insert(regionOf(id));
     std::vector<SettlementId> ids;
     for (const auto& [id, d] : pending_) ids.push_back(id);
-    for (const auto& [id, s] : built_) if (s.touched) ids.push_back(id);
+    for (const auto& [id, s] : built_) if (touched.count(regionOf(id))) ids.push_back(id);
     std::sort(ids.begin(), ids.end());
     return ids;
 }
@@ -869,7 +940,7 @@ void Settlements::write(save::ByteWriter& w, const std::vector<SettlementId>& id
     std::map<SettlementId, Deviation> out;
     for (SettlementId id : ids) {
         if (auto b = built_.find(id); b != built_.end()) {
-            if (b->second.touched) out[id] = deviationOf(b->second);
+            out[id] = deviationOf(b->second);
         } else if (auto p = pending_.find(id); p != pending_.end()) {
             out[id] = p->second;
         }
@@ -911,6 +982,7 @@ void Settlements::write(save::ByteWriter& w, const std::vector<SettlementId>& id
 
 bool Settlements::read(save::ByteReader& r) {
     built_.clear();
+    regions_.clear();
     pending_.clear();
     return readMore(r);
 }
