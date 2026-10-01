@@ -24,6 +24,7 @@
 #include "profession.h"
 #include "../core/types.h"
 #include "../world/features.h"
+#include "../world/region.h"
 #include <glm/glm.hpp>
 #include <map>
 #include <set>
@@ -43,29 +44,18 @@ constexpr i32 settlementZ(SettlementId id) { return (i32)(u32)id; }
 
 // ---- Регион ----
 //
-// Регион — группа поселений, которые живут вместе (этап 4,
-// docs/audits/REGION_AUDIT.md §3): квадрат REGION_CELLS × REGION_CELLS
-// ячеек сетки построек с серединой в ячейке, кратной REGION_CELLS, —
-// ячейки [5i − 2, 5i + 2] по каждой оси. Поселения региона догоняются
-// одним вызовом (advance по группе) и связаны только внутри него;
-// регионы между собой независимы, как поселения этапа 3. Середина в
-// нуле — не случайность: срез у начала пути (world/slice.h, ячейки от
-// −2 до 2) целиком лежит в регионе (0, 0).
-constexpr i32 REGION_CELLS = 5;
-constexpr i32 REGION_HALF  = REGION_CELLS / 2;
+// Поселения региона (world/region.h) догоняются одним вызовом (advance
+// по группе) и связаны только внутри него; регионы между собой
+// независимы, как поселения этапа 3.
+using world::REGION_CELLS;
+using world::regionOfCell;
+using world::regionFirstCell;
 
 using RegionId = u64;
-/// Регион ячейки по одной оси; отрицательные — с округлением вниз.
-constexpr i32 regionOfCell(i32 c) {
-    const i32 v = c + REGION_HALF;
-    return v >= 0 ? v / REGION_CELLS : -((-v + REGION_CELLS - 1) / REGION_CELLS);
-}
 constexpr RegionId regionId(i32 rx, i32 rz) { return settlementId(rx, rz); }
 constexpr RegionId regionOf(SettlementId id) {
     return regionId(regionOfCell(settlementX(id)), regionOfCell(settlementZ(id)));
 }
-/// Первая ячейка региона по оси.
-constexpr i32 regionFirstCell(i32 r) { return r * REGION_CELLS - REGION_HALF; }
 
 /// Житель — запись, а не сущность.
 struct Resident {
