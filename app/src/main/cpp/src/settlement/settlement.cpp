@@ -718,10 +718,10 @@ std::vector<Report> advance(const std::vector<Settlement*>& group, f64 now) {
             today.quiet = today.quiet && rep[i].events.size() == before &&
                           !today.logs[i].skippedWork;
             ++rep[i].livedDays;
-            merge(rep[i], today.logs[i], 1);
         }
         // Обмен — когда все в строю: караван не ждёт того, кто стоит.
         if (day > hi) exchangeDay(group, day, today.logs);
+        for (usize i = 0; i < n; ++i) merge(rep[i], today.logs[i], 1);
         today.states = statesOf(day);
         // Пока не все в строю, повтора нет: кто-то стоял, а не жил.
         if (day <= hi) {
@@ -744,6 +744,8 @@ std::vector<Report> advance(const std::vector<Settlement*>& group, f64 now) {
                 for (usize i = 0; i < n; ++i) {
                     for (usize k = j + 1; k < past.size(); ++k) merge(rep[i], past[k].logs[i], cycles);
                     merge(rep[i], today.logs[i], cycles);
+                    // Караваны в пути — те же, только сутки ушли вперёд.
+                    for (Caravan& c : group[i]->outgoing) c.arrives += cycles * period;
                 }
                 day += cycles * period;
             }

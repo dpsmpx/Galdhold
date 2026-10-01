@@ -25423,6 +25423,256 @@ void testRegionRoads() {
 }
 
 // ------------------------------------------------------------
+// Караваны (этап 4, шаг 4.4)
+// ------------------------------------------------------------
+//
+// Поселения региона делятся по дорогам: то, чего соседу не хватает до
+// норм запаса, едет к нему из того, что у отправителя сверх своих норм,
+// — настоящим грузом со склада, сутками пути, на склад получателя
+// (settlement::advance по группе). Груз в пути — у отправителя.
+namespace caravancheck {
+
+/// Деревни региона — базы, по номеру поселения.
+std::vector<settlement::Settlement> regionOf(const world::TerrainGenerator& gen, i32 rx, i32 rz,
+                                            u64 seed) {
+    std::vector<settlement::Settlement> v;
+    for (i32 sx = settlement::regionFirstCell(rx); sx < settlement::regionFirstCell(rx) + 5; ++sx)
+        for (i32 sz = settlement::regionFirstCell(rz); sz < settlement::regionFirstCell(rz) + 5; ++sz) {
+            settlement::Settlement s;
+            if (settlement::baseline(gen, sx, sz, seed, s)) v.push_back(std::move(s));
+        }
+    std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
+    return v;
+}
+
+std::vector<settlement::Settlement*> ptrs(std::vector<settlement::Settlement>& v) {
+    std::vector<settlement::Settlement*> g;
+    for (auto& s : v) g.push_back(&s);
+    return g;
+}
+
+/// Предметы региона: склады и груз в пути.
+std::map<u16, i64> holdings(const std::vector<settlement::Settlement>& v) {
+    std::map<u16, i64> out;
+    for (const auto& s : v) {
+        for (const auto& st : s.stock) out[st.itemId] += st.count;
+        for (const auto& c : s.outgoing)
+            for (const auto& st : c.cargo) out[st.itemId] += st.count;
+    }
+    return out;
+}
+
+bool sameCaravans(const settlement::Settlement& a, const settlement::Settlement& b) {
+    if (a.outgoing.size() != b.outgoing.size()) return false;
+    for (usize i = 0; i < a.outgoing.size(); ++i) {
+        const auto& x = a.outgoing[i];
+        const auto& y = b.outgoing[i];
+        if (x.to != y.to || x.arrives != y.arrives || x.cargo.size() != y.cargo.size()) return false;
+        for (usize k = 0; k < x.cargo.size(); ++k)
+            if (x.cargo[k].itemId != y.cargo[k].itemId || x.cargo[k].count != y.cargo[k].count)
+                return false;
+    }
+    return true;
+}
+
+} // namespace caravancheck
+
+void testCaravans() {
+    group("караваны: избыток едет туда, где не хватает, — настоящим грузом по дороге региона");
+    using namespace caravancheck;
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    constexpr u64 SEED = 0x71A6E;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    world::TerrainGenerator gen(SEED);
+
+    struct R { i32 rx, rz; };
+    std::vector<R> regions;
+    for (i32 rz = -3; rz <= 3; ++rz)
+        for (i32 rx = -3; rx <= 3; ++rx)
+            if (regionOf(gen, rx, rz, SEED).size() >= 2) regions.push_back({ rx, rz });
+    check(regions.size() >= 10, "регионов с двумя деревнями и больше хватает");
+
+    // ---- 1. Дороги поселения — дороги региона, в обе стороны ----
+    {
+        bool inside = true, mutual = true, days = true;
+        for (const R& r : regions) {
+            const auto v = regionOf(gen, r.rx, r.rz, SEED);
+            const auto& roads = world::regionRoads(r.rx, r.rz, SEED, &gen);
+            for (const auto& s : v)
+                for (const auto& l : s.links) {
+                    const auto it = std::find_if(v.begin(), v.end(),
+                                                 [&](const auto& o) { return o.id == l.to; });
+                    inside = inside && it != v.end() && settlement::regionOf(l.to) == settlement::regionOf(s.id);
+                    if (it == v.end()) continue;
+                    mutual = mutual && std::any_of(it->links.begin(), it->links.end(),
+                                                   [&](const auto& b) { return b.to == s.id; });
+                    for (const auto& road : roads) {
+                        const auto a = settlement::settlementId(road.a.x, road.a.y);
+                        const auto b = settlement::settlementId(road.b.x, road.b.y);
+                        if ((a == s.id && b == l.to) || (b == s.id && a == l.to))
+                            days = days && l.days == 1u + (u32)(road.length() /
+                                                                settlement::CARAVAN_BLOCKS_PER_DAY);
+                    }
+                }
+        }
+        check(inside && mutual, "дорога поселения ведёт к поселению своего региона, и обратно — тоже");
+        check(days, "сутки пути — по длине дороги");
+    }
+
+    // ---- 2. Предметы не возникают и не пропадают ----
+    i32 trading = 0;
+    {
+        bool conserved = true, balanced = true;
+        for (const R& r : regions) {
+            auto v = regionOf(gen, r.rx, r.rz, SEED);
+            const auto before = holdings(v);
+            const auto reps = settlement::advance(ptrs(v), 1000.0 * DAY + 1.0);
+            std::map<u16, i64> flow;
+            i64 sent = 0, received = 0, transit = 0;
+            for (const auto& rep : reps)
+                for (const auto& f : rep.items) {
+                    flow[f.itemId] += (i64)f.produced - (i64)f.consumed;
+                    sent += (i64)f.sent;
+                    received += (i64)f.received;
+                }
+            for (const auto& s : v)
+                for (const auto& c : s.outgoing)
+                    for (const auto& st : c.cargo) transit += st.count;
+            const auto after = holdings(v);
+            std::map<u16, i64> expect = before;
+            for (const auto& [id, n] : flow) expect[id] += n;
+            for (const auto& [id, n] : expect) conserved = conserved && (after.count(id) ? after.at(id) : 0) == n;
+            for (const auto& [id, n] : after) conserved = conserved && (expect.count(id) ? expect.at(id) : 0) == n;
+            balanced = balanced && sent - received == transit;
+            if (sent > 0) ++trading;
+        }
+        char m[200];
+        std::snprintf(m, sizeof(m), "тысяча суток %zu регионов: склады и груз в пути = начало + "
+                      "принесено − съедено; караваны ходят в %d", regions.size(), trading);
+        check(conserved && trading > 0, m);
+        check(balanced, "ушло караванами − пришло = то, что в пути");
+    }
+
+    // ---- 3. Уходит только избыток ----
+    //
+    // По суткам: всё, что поселение отправило за сутки, оставляет ему
+    // не меньше его норм запаса.
+    {
+        bool keeps = true;
+        u64 seen = 0;
+        for (const R& r : regions) {
+            auto v = regionOf(gen, r.rx, r.rz, SEED);
+            for (i32 d = 1; d <= 400; ++d) {
+                const auto reps = settlement::advance(ptrs(v), (f64)d * DAY + 1.0);
+                for (usize i = 0; i < v.size(); ++i)
+                    for (const auto& f : reps[i].items) {
+                        if (f.sent == 0) continue;
+                        ++seen;
+                        keeps = keeps && v[i].stockOf(f.itemId) >= v[i].reserveOf(f.itemId);
+                    }
+            }
+        }
+        char m[160];
+        std::snprintf(m, sizeof(m), "отправитель оставляет себе свои нормы (отправок %llu)",
+                      (unsigned long long)seen);
+        check(keeps && seen > 0, m);
+    }
+
+    // ---- 4. Догон одним вызовом = по суткам = по третям суток ----
+    {
+        bool same = true;
+        for (usize k = 0; k < regions.size() && k < 6; ++k) {
+            const R& r = regions[k];
+            auto a = regionOf(gen, r.rx, r.rz, SEED), b = a, c = a;
+            settlement::advance(ptrs(a), 400.0 * DAY + 2.0);
+            for (i32 d = 1; d <= 400; ++d) settlement::advance(ptrs(b), (f64)d * DAY + 2.0);
+            for (i32 t = 1; t <= 1200; ++t) settlement::advance(ptrs(c), (f64)t * DAY / 3.0 + 2.0);
+            for (usize i = 0; i < a.size(); ++i)
+                same = same && sameSettlement(a[i], b[i]) && sameSettlement(a[i], c[i]) &&
+                       sameCaravans(a[i], b[i]) && sameCaravans(a[i], c[i]);
+        }
+        check(same, "четыреста суток с караванами — одним вызовом, по суткам и по третям — одно и то же");
+    }
+
+    // ---- 5. Соседи кормят в голод ----
+    //
+    // У деревни убиты все земледельцы и вынесен хлеб. Одна — вымирает,
+    // в регионе — соседи везут хлеб, и смертей от голода меньше.
+    {
+        i32 cases = 0, helped = 0, worse = 0;
+        for (const R& r : regions) {
+            auto v = regionOf(gen, r.rx, r.rz, SEED);
+            for (usize i = 0; i < v.size() && cases < 12; ++i) {
+                if (v[i].links.empty()) continue;
+                auto region = v;
+                settlement::Settlement alone = v[i];
+                for (settlement::Settlement* s : { &region[i], &alone }) {
+                    for (auto& res : s->residents)
+                        if (res.job == settlement::Profession::Farmer) res.alive = false;
+                    s->take(items::ITEM_BREAD, s->stockOf(items::ITEM_BREAD));
+                }
+                settlement::advance(ptrs(region), 60.0 * DAY + 1.0);
+                settlement::advance(alone, 60.0 * DAY + 1.0);
+                ++cases;
+                if (region[i].alive() > alone.alive()) ++helped;
+                if (region[i].alive() < alone.alive()) ++worse;
+            }
+        }
+        char m[200];
+        std::snprintf(m, sizeof(m), "без земледельцев и хлеба: соседи спасли жизни в %d случаях из %d, "
+                      "хуже, чем одной, не было ни разу (%d)", helped, cases, worse);
+        check(cases > 0 && helped > 0 && worse == 0, m);
+    }
+
+    // ---- 6. Груз в пути переживает сохранение ----
+    {
+        bool tested = false, same = true;
+        for (const R& r : regions) {
+            const auto v = regionOf(gen, r.rx, r.rz, SEED);
+            settlement::Settlements store;
+            settlement::Settlement* s = nullptr;
+            f64 t = 0.0;
+            for (i32 d = 1; d <= 60 && !s; ++d) {
+                t = (f64)d * DAY + 5.0;
+                store.setTime(t);
+                settlement::Settlement* first =
+                    store.at(gen, settlement::settlementX(v[0].id), settlement::settlementZ(v[0].id), SEED);
+                for (const auto& m : v)
+                    if (const auto* x = store.find(m.id); x && !x->outgoing.empty()) s = first;
+            }
+            if (!s) continue;
+            // Тронуть регион: убит стражник — сохранится весь.
+            for (const auto& res : s->residents)
+                if (res.alive && res.job == settlement::Profession::Guard) {
+                    store.markDead(s->id, res.key, 9);
+                    break;
+                }
+            save::ByteWriter w;
+            store.write(w);
+            settlement::Settlements loaded;
+            save::ByteReader rd(w.data());
+            same = loaded.read(rd);
+            for (auto* st : { &store, &loaded }) {
+                st->setTime(t + 30.0 * DAY);
+                st->at(gen, settlement::settlementX(v[0].id), settlement::settlementZ(v[0].id), SEED);
+            }
+            for (const auto& m : v) {
+                const auto* a = store.find(m.id);
+                const auto* b = loaded.find(m.id);
+                same = same && a && b && sameSettlement(*a, *b) && sameCaravans(*a, *b);
+            }
+            tested = true;
+            break;
+        }
+        check(tested && same, "караван в пути — в сохранении: после загрузки регион живёт тем же");
+    }
+}
+
+// ------------------------------------------------------------
 // Работы жителей у всех на глазах (этап 3, шаг 3.8)
 // ------------------------------------------------------------
 //
@@ -36960,6 +37210,7 @@ int main() {
     testSettlementsAreIndependent();
     testRegionsLiveTogether();
     testRegionRoads();
+    testCaravans();
     testSettlementWork();
     testNpcGoesToWork();
     testVillagerRoutine();
