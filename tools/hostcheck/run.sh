@@ -17,6 +17,9 @@
 #                                         компилируется как её часть)
 #   ./tools/hostcheck/run.sh --syntax   — только компиляция; вместе с
 #                                         --engine — только движка
+#   ./tools/hostcheck/run.sh --deps     — только скачать third_party
+#                                         (хук веб-сессии,
+#                                         .claude/hooks/session-start.sh)
 #
 # Движок и игра проверяются раздельно (решение Р1): CI запускает
 # --game на каждом изменении, а --engine — когда изменение задевает
@@ -34,13 +37,15 @@ TP="$PROJ/third_party"
 OUT="$PROJ/build/hostcheck"
 
 SYNTAX_ONLY=0
+DEPS_ONLY=0
 MODE=all
 for arg in "$@"; do
     case "$arg" in
         --syntax) SYNTAX_ONLY=1 ;;
         --engine) MODE=engine ;;
         --game)   MODE=game ;;
-        *) echo "hostcheck: неизвестный ключ $arg (есть --engine, --game, --syntax)"; exit 2 ;;
+        --deps)   DEPS_ONLY=1 ;;
+        *) echo "hostcheck: неизвестный ключ $arg (есть --engine, --game, --syntax, --deps)"; exit 2 ;;
     esac
 done
 
@@ -59,7 +64,7 @@ fi
 if [ ! -f "$TP/entt/include/entt/entt.hpp" ]; then
     echo "==> Клонирую EnTT..."
     rm -rf "$TP/entt-src"
-    git clone --depth=1 -q --branch v3.13.2 \
+    git -c advice.detachedHead=false clone --depth=1 -q --branch v3.13.2 \
         https://github.com/skypjack/entt.git "$TP/entt-src" || {
         echo "hostcheck: не удалось получить EnTT"; exit 1; }
     mkdir -p "$TP/entt/include/entt"
@@ -71,13 +76,13 @@ fi
 if [ ! -f "$TP/tomlplusplus/include/toml++/toml.hpp" ]; then
     echo "==> Клонирую toml++..."
     rm -rf "$TP/tomlplusplus"
-    git clone --depth=1 -q --branch v3.4.0 \
+    git -c advice.detachedHead=false clone --depth=1 -q --branch v3.4.0 \
         https://github.com/marzer/tomlplusplus.git "$TP/tomlplusplus" || {
         echo "hostcheck: не удалось получить toml++"; exit 1; }
 fi
 if [ ! -d "$TP/Vulkan-Headers/include" ]; then
     echo "==> Клонирую Vulkan-Headers..."
-    git clone --depth=1 -q --branch v1.3.280 \
+    git -c advice.detachedHead=false clone --depth=1 -q --branch v1.3.280 \
         https://github.com/KhronosGroup/Vulkan-Headers.git "$TP/Vulkan-Headers" || {
         echo "hostcheck: не удалось получить Vulkan-Headers"; exit 1; }
 fi
@@ -86,9 +91,13 @@ fi
 if [ ! -f "$TP/SDL/include/SDL3/SDL.h" ]; then
     echo "==> Клонирую SDL3..."
     rm -rf "$TP/SDL"
-    git clone --depth=1 -q --branch release-3.4.16 \
+    git -c advice.detachedHead=false clone --depth=1 -q --branch release-3.4.16 \
         https://github.com/libsdl-org/SDL.git "$TP/SDL" || {
         echo "hostcheck: не удалось получить SDL3"; exit 1; }
+fi
+if [ "$DEPS_ONLY" -eq 1 ]; then
+    echo "✓ Зависимости на месте: $TP"
+    exit 0
 fi
 
 # ---- список исходников: диск против CMake ----
