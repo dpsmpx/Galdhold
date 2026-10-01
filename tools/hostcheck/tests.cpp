@@ -1613,31 +1613,51 @@ void testSliceAroundStartVillage() {
     // ---- 1. Раскладка: всё на месте во всех мирах ----
     //
     // Зёрна — своим рядом, не тем, по которому раскладку подбирали.
+    // Срез не складывается только там, где ему не на чем стоять:
+    // стартовая деревня на островке, и суши в области среза меньше
+    // пятой части (у сложившихся — от 0,21, у несложившихся — до 0,19
+    // по 364 мирам). Такой мир срезу прощается, любой другой — нет.
     constexpr i32 WORLDS = 64;
-    i32 complete = 0, east = 0, roads = 0, sites = 0, apart = 0, close = 0, kinds3 = 0;
+    i32 complete = 0, islands = 0, roads = 0, sites = 0, apart = 0, close = 0, kinds3 = 0;
     i32 cellsOk = 0, homeEmpty = 0;
+    i32 dirs[(u32)world::SliceDir::Count] = {};
     std::set<u16> lairKinds;
     for (i32 k = 0; k < WORLDS; ++k) {
         const u64 seed = (u64)(k + 3) * 0xD1342543DE82EF95ull + 0x2545F4914F6CDD1Dull;
         world::TerrainGenerator gen(seed);
         const world::SlicePlan& p = world::slicePlan(seed);
+        ++dirs[(u32)p.dir];
+        i32 land = 0, probes = 0;
+        for (i32 z = -512; z < 768; z += 32)
+            for (i32 x = -512; x < 768; x += 32, ++probes)
+                land += gen.surfaceHeight(x + 16, z + 16) >= world::TerrainGenerator::SEA_LEVEL + 2;
         if (p.complete()) ++complete;
-        if (p.east) ++east;
+        else if (land * 5 < probes) ++islands;
 
-        // Роли — в своих ячейках, околица пуста.
-        const glm::ivec2 a = p.east ? glm::ivec2{ 1, 0 } : glm::ivec2{ 0, 1 };
-        const glm::ivec2 b = p.east ? glm::ivec2{ 0, 1 } : glm::ivec2{ 1, 0 };
-        if (p.at(SliceRole::StartVillage).cell == glm::ivec2{ 0, 0 } &&
-            p.at(SliceRole::NextVillage).cell == a && p.at(SliceRole::Ruin).cell == b &&
-            p.at(SliceRole::Lair).cell == glm::ivec2{ 1, 1 } &&
-            p.at(SliceRole::Dungeon).cell == a * 2 &&
-            world::sliceRoleAt(-1, -1, seed) == SliceRole::Count)
-            ++cellsOk;
+        // Роли — каждая в своей ячейке: стартовая деревня в (0, 0),
+        // соседняя — шагом дороги дальше, у прочих ячейка своя, не
+        // общая с другой ролью. В околице — только деревни и башня.
+        const glm::ivec2 a = world::sliceDirStep(p.dir);
+        bool inCells = p.at(SliceRole::StartVillage).cell == glm::ivec2{ 0, 0 } &&
+                       p.at(SliceRole::NextVillage).cell == a;
+        for (u32 r = 0; r < (u32)SliceRole::Count; ++r) {
+            const glm::ivec2 c = p.sites[r].cell;
+            inCells &= world::inSliceArea(c.x, c.y) &&
+                       world::sliceRoleAt(c.x, c.y, seed) == (SliceRole)r;
+            const bool home = (c.x == 0 || c.x == -1) && (c.y == 0 || c.y == -1);
+            if (home)
+                inCells &= (SliceRole)r == SliceRole::StartVillage ||
+                           (SliceRole)r == SliceRole::NextVillage ||
+                           (SliceRole)r == SliceRole::Watchtower;
+        }
+        if (inCells) ++cellsOk;
         bool empty = true;
-        for (const glm::ivec2 h : { glm::ivec2{ -1, -1 }, glm::ivec2{ -1, 0 }, glm::ivec2{ 0, -1 } })
-            empty &= !world::villageAt(h.x, h.y, seed, &gen).exists &&
-                     !world::dungeonAt(h.x, h.y, seed).exists &&
-                     !world::lairAt(h.x, h.y, seed, &gen).exists;
+        for (const glm::ivec2 h : { glm::ivec2{ -1, -1 }, glm::ivec2{ -1, 0 }, glm::ivec2{ 0, -1 } }) {
+            empty &= !world::dungeonAt(h.x, h.y, seed).exists &&
+                     !world::lairAt(h.x, h.y, seed, &gen).exists &&
+                     !world::treasureAt(h.x, h.y, seed, &gen).exists;
+            if (world::villageAt(h.x, h.y, seed, &gen).exists) empty &= h == a;
+        }
         if (empty) ++homeEmpty;
 
         // Места — те, что отдают запросы мира: деревни, башня, клад,
@@ -1696,21 +1716,81 @@ void testSliceAroundStartVillage() {
                                                    r * 1031u);
                 if (id != mobs::MOB_NONE && mobs::mobRegistry().get(id).hostile) hostile.insert(id);
             }
-        if (hostile.size() >= 3) ++kinds3;
+        if (hostile.size() >= 3 && p.complete()) ++kinds3;
     }
     char m[240];
-    std::snprintf(m, sizeof(m), "миров %d: срез целиком %d, на восток %d, роли в своих ячейках %d, "
-                  "околица пуста %d", WORLDS, complete, east, cellsOk, homeEmpty);
-    check(complete == WORLDS, m);
-    check(cellsOk == WORLDS && homeEmpty == WORLDS, "роли — в своих ячейках, околица — пуста");
-    check(east > 0 && east < WORLDS, "дорога ведёт то на восток, то на юг");
+    std::snprintf(m, sizeof(m), "миров %d: срез целиком %d, на островке %d; на восток %d, на юг %d, "
+                  "на запад %d, на север %d", WORLDS, complete, islands, dirs[0], dirs[1], dirs[2],
+                  dirs[3]);
+    check(complete + islands == WORLDS && islands <= WORLDS / 16, m);
+    std::snprintf(m, sizeof(m), "роли — в своих ячейках %d, околица без подземелий, логов и кладов %d",
+                  cellsOk, homeEmpty);
+    check(cellsOk == WORLDS && homeEmpty == WORLDS, m);
+    check(dirs[0] > 0 && dirs[1] > 0 && dirs[2] > 0 && dirs[3] > 0,
+          "дорога ведёт во все четыре стороны");
     std::snprintf(m, sizeof(m), "места стоят в мире: %d, дорога между деревнями: %d, "
-                  "не налезают друг на друга: %d, в пределах 800 блоков: %d",
-                  sites, roads, apart, close);
-    check(sites == WORLDS && roads == WORLDS && apart == WORLDS && close == WORLDS, m);
+                  "не налезают друг на друга: %d, в пределах 800 блоков: %d (из %d целых)",
+                  sites, roads, apart, close, complete);
+    check(sites == complete && roads == WORLDS && apart >= complete && close == complete, m);
     std::snprintf(m, sizeof(m), "не меньше трёх враждебных видов в срезе: %d из %d; родов логова %zu",
-                  kinds3, WORLDS, lairKinds.size());
-    check(kinds3 == WORLDS && lairKinds.size() >= 3, m);
+                  kinds3, complete, lairKinds.size());
+    check(kinds3 == complete && lairKinds.size() >= 3, m);
+
+    // ---- 1б. Дорога проходима: по вокселям между колодцами ----
+    //
+    // Дорога идёт от колодца прямо, а дома стоят кольцом: дом, двор,
+    // фонарь или станок на её линии перегораживали путь — камень под
+    // ними не ложится, и «дорога» кончалась стеной. Под линией дороги
+    // нет ничего построенного; мощёно всё, кроме бродов через реку.
+    {
+        constexpr i32 ROADS = 12;
+        i32 clear = 0, pavedAll = 0;
+        for (i32 k = 0; k < ROADS; ++k) {
+            const u64 seed = (u64)(k + 3) * 0xD1342543DE82EF95ull + 0x2545F4914F6CDD1Dull;
+            world::TerrainGenerator gen(seed);
+            const world::SlicePlan& p = world::slicePlan(seed);
+            const glm::ivec2 nc = p.at(SliceRole::NextVillage).cell;
+            const auto v0 = world::villageAt(0, 0, seed, &gen);
+            const auto v1 = world::villageAt(nc.x, nc.y, seed, &gen);
+            if (!v0.exists || !v1.exists) continue;
+            Voxels v{ gen, seed, {}, {} };
+            const glm::ivec3 a = v0.center, b = v1.center;
+            const i32 dx = b.x - a.x, dz = b.z - a.z;
+            const i32 steps = std::max(std::abs(dx), std::abs(dz));
+            i32 built = 0, paved = 0, wet = 0, points = 0;
+            for (i32 i = 0; i <= steps; ++i) {
+                const i32 x = a.x + dx * i / steps, z = a.z + dz * i / steps;
+                // Сам колодец — начало дороги, а не преграда на ней.
+                if (dist2({ x, 0, z }, a) < 16 || dist2({ x, 0, z }, b) < 16) continue;
+                ++points;
+                const i32 s = gen.surfaceHeight(x, z);
+                bool here = false;
+                for (i32 y = s - 8; y <= s + 12 && !here; ++y) {
+                    switch (v.at(x, y, z)) {
+                        case world::WOOD: case world::LEAVES: case world::PLANK:
+                        case world::THATCH: case world::GLASS: case world::LANTERN:
+                        case world::BRICK: case world::TORCH: case world::TRUNK:
+                        case world::WORKBENCH: case world::ANVIL: case world::ALCHEMY_TABLE:
+                        case world::ENCHANT_ALTAR:
+                            here = true;
+                            break;
+                        default:
+                            break;
+                    }
+                }
+                built += here ? 1 : 0;
+                i32 g = s + 12;
+                while (g > 0 && !v.solid(x, g, z) && v.at(x, g, z) != world::WATER) --g;
+                paved += v.at(x, g, z) == world::STONE ? 1 : 0;
+                wet   += v.at(x, g, z) == world::WATER ? 1 : 0;
+            }
+            if (built == 0) ++clear;
+            if (points > 0 && paved + wet == points) ++pavedAll;
+        }
+        std::snprintf(m, sizeof(m), "дорога от колодца до колодца: ничего поперёк в %d из %d, "
+                      "мощена (кроме бродов) в %d", clear, ROADS, pavedAll);
+        check(clear == ROADS && pavedAll == ROADS, m);
+    }
 
     // ---- 2. Одно и то же зерно — один и тот же срез ----
     {
@@ -1719,7 +1799,7 @@ void testSliceAroundStartVillage() {
         world::slicePlan(seed + 1);
         world::slicePlan(seed + 2);   // вытеснить из памяти
         const world::SlicePlan& b = world::slicePlan(seed);
-        bool same = a.east == b.east;
+        bool same = a.dir == b.dir;
         for (u32 r = 0; r < (u32)SliceRole::Count; ++r)
             same &= a.sites[r].exists == b.sites[r].exists && a.sites[r].center == b.sites[r].center;
         check(same, "срез — чистая функция зерна: посчитанный заново тот же");
@@ -17633,10 +17713,16 @@ void testSpawnSearchFindsGoodGround() {
         // Два мира, а не один: редкие причины — провал, логово —
         // в одном отдельно взятом мире могут не встретиться вовсе,
         // и проверка «причина работает» выродилась бы в «повезло».
+        //
+        // Область — полторы тысячи блоков в каждую сторону: ближние
+        // ячейки занимает срез у начала пути (world/slice.h), а в его
+        // ячейках провалов нет. В ±512 их не осталось ни одного, в
+        // ±1024 шагом 32 — один, на одной точке; здесь их семь при
+        // том же числе точек, что у ±1024 шагом 16.
         for (u64 sd : { 0x5EED1ull, 0xC0FFEEull }) {
             world::TerrainGenerator gen(sd);
-            for (i32 z = -512; z <= 512; z += 16)
-                for (i32 x = -512; x <= 512; x += 16) {
+            for (i32 z = -1536; z <= 1536; z += 24)
+                for (i32 x = -1536; x <= 1536; x += 24) {
                     i32 y = 0;
                     counts[(u32)world::spawnPointCheck(gen, sd, x, z, y)] += 1;
                     ++total;

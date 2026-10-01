@@ -969,7 +969,9 @@ VillagePlan villagePlanFor(VillageStyle st) {
 /// второй верстак рядом с первым. Алтарь — тем же путём: блок с
 /// моделью, его находит поиск по блокам (world::altarNearby), и он не
 /// ломается. На воде и у самой воды станок не ставится.
-void stampCraftYard(Chunk& c, const FeatureContext& ctx, i32 cx, i32 cz, u32 seed) {
+template <class OnRoad>
+void stampCraftYard(Chunk& c, const FeatureContext& ctx, i32 cx, i32 cz, u32 seed,
+                    OnRoad&& onRoad) {
     struct Spot { i32 dx, dz; u16 block; };
     const Spot spots[] = {
         {  4,  3, WORKBENCH },
@@ -980,8 +982,22 @@ void stampCraftYard(Chunk& c, const FeatureContext& ctx, i32 cx, i32 cz, u32 see
     };
     const i32 n = ((seed >> 24) & 1u) ? 5 : 4;
     const i32 bx0 = c.coord.x * CHUNK_SIZE, bz0 = c.coord.z * CHUNK_SIZE;
+    // Станок не встаёт поперёк дороги из деревни: такой поворачивается
+    // на четверть вокруг колодца, пока не найдёт свободный угол площади.
+    glm::ivec2 at[5];
     for (i32 i = 0; i < n; ++i) {
-        const i32 wx = cx + spots[i].dx, wz = cz + spots[i].dz;
+        glm::ivec2 d{ spots[i].dx, spots[i].dz };
+        for (i32 turn = 0; turn < 4; ++turn) {
+            const i32 wx = cx + d.x, wz = cz + d.y;
+            bool busy = onRoad((f32)wx, (f32)wz, (f32)wx + 1.f, (f32)wz + 1.f);
+            for (i32 j = 0; j < i && !busy; ++j) busy = at[j] == d;
+            if (!busy) break;
+            d = { -d.y, d.x };
+        }
+        at[i] = d;
+    }
+    for (i32 i = 0; i < n; ++i) {
+        const i32 wx = cx + at[i].x, wz = cz + at[i].y;
         const i32 lx = wx - bx0, lz = wz - bz0;
         if ((u32)lx >= (u32)CHUNK_SIZE || (u32)lz >= (u32)CHUNK_SIZE) continue;
         bool wet = false;
@@ -989,6 +1005,26 @@ void stampCraftYard(Chunk& c, const FeatureContext& ctx, i32 cx, i32 cz, u32 see
         if (wet || top < 1 || top >= CHUNK_SIZE_Y) continue;
         putWorld(c, wx, top, wz, spots[i].block, true);
     }
+}
+
+/// Задевает ли отрезок от a к b прямоугольник [x0, x1] x [z0, z1],
+/// расширенный на m (отсечение Лианга — Барски).
+bool segmentTouchesRect(glm::vec2 a, glm::vec2 b, f32 x0, f32 z0, f32 x1, f32 z1, f32 m) {
+    const f32 d[2] = { b.x - a.x, b.y - a.y };
+    f32 t0 = 0.f, t1 = 1.f;
+    const f32 pk[4] = { -d[0], d[0], -d[1], d[1] };
+    const f32 qk[4] = { a.x - (x0 - m), (x1 + m) - a.x, a.y - (z0 - m), (z1 + m) - a.y };
+    for (u32 k = 0; k < 4; ++k) {
+        if (std::fabs(pk[k]) < 1e-6f) {
+            if (qk[k] < 0.f) return false;
+            continue;
+        }
+        const f32 t = qk[k] / pk[k];
+        if (pk[k] < 0.f) t0 = std::max(t0, t);
+        else             t1 = std::min(t1, t);
+        if (t0 > t1) return false;
+    }
+    return true;
 }
 
 void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L) {
@@ -1068,6 +1104,50 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
             }
     }
 
+    // ---- Улица под дорогой ----
+    //
+    // Дорога к соседней деревне (applyRoads) идёт от колодца прямо к
+    // её колодцу, а дома стоят кольцом. Дом, вставший на этой прямой,
+    // её перегораживал: камень дороги ложится только на землю, и под
+    // домом дорога просто пропадала, а фонарь или верстак на ней
+    // вставали поперёк пути. Участок, который дорога задевает вместе
+    // со двором, остаётся улицей — без дома, двора и фонаря. Соседи —
+    // те же, что спрашивает applyRoads, во все четыре стороны: дорога
+    // к соседу с запада кладётся от него, но идёт через эту деревню.
+    glm::vec2 roadTo[4];
+    u32 roads = 0;
+    {
+        const i32 sx = (i32)std::floor((f32)cx / (f32)structs::SUPER_BLOCKS);
+        const i32 sz = (i32)std::floor((f32)cz / (f32)structs::SUPER_BLOCKS);
+        static const i32 SIDE[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+        for (const auto& d : SIDE) {
+            const VillageSite n = villageAt(sx + d[0], sz + d[1], ctx.seed, ctx.terrain);
+            if (n.exists) roadTo[roads++] = { (f32)n.center.x + 0.5f, (f32)n.center.z + 0.5f };
+        }
+    }
+    const glm::vec2 well{ (f32)cx + 0.5f, (f32)cz + 0.5f };
+    // Запас — полотно дороги (ROAD_HALF) и ещё блок: вплотную к
+    // обочине тоже ничего не стоит.
+    constexpr f32 ROAD_CLEAR = (f32)ROAD_HALF + 1.f;
+    auto onRoad = [&](f32 x0, f32 z0, f32 x1, f32 z1) {
+        for (u32 k = 0; k < roads; ++k)
+            if (segmentTouchesRect(well, roadTo[k], x0, z0, x1, z1, ROAD_CLEAR)) return true;
+        return false;
+    };
+    for (i32 i = 0; i < plotCount; ++i) {
+        if (!dry[i]) continue;
+        const Plot& p = plots[i];
+        // Двор — за домом, до пяти блоков (поленница, стог, грядка,
+        // изгородь, см. утварь ниже).
+        const i32 backX = (p.face == Facing::NegX) ? p.x + p.w + 1
+                        : (p.face == Facing::PosX) ? p.x - 3 : p.x;
+        const i32 backZ = (p.face == Facing::NegZ) ? p.z + p.d + 1
+                        : (p.face == Facing::PosZ) ? p.z - 3 : p.z;
+        const f32 x0 = (f32)std::min(p.x, backX), z0 = (f32)std::min(p.z, backZ);
+        const f32 x1 = (f32)std::max(p.x + p.w, backX + 5), z1 = (f32)std::max(p.z + p.d, backZ + 5);
+        if (onRoad(x0, z0, x1, z1)) dry[i] = false;
+    }
+
     // ---- Дорожки ----
     //
     // Кладутся ПЕРВЫМИ: дома и колодец ставятся поверх и всегда
@@ -1122,14 +1202,15 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
             if (len > 4.f) {
                 const i32 lx = p.doorX + (i32)std::lround(dx / len * 3.f);
                 const i32 lz = p.doorZ + (i32)std::lround(dz / len * 3.f);
-                stampLampPost(c, ctx, lx, lz);
+                if (!onRoad((f32)lx, (f32)lz, (f32)lx + 1.f, (f32)lz + 1.f))
+                    stampLampPost(c, ctx, lx, lz);
             }
         }
     }
 
     // ---- Колодец и дома ----
     stampWell(c, cx, cz, wy);
-    stampCraftYard(c, ctx, cx, cz, h);
+    stampCraftYard(c, ctx, cx, cz, h, onRoad);
     for (i32 i = 0; i < plotCount; ++i) {
         if (!dry[i]) continue;
         const Plot& p = plots[i];
