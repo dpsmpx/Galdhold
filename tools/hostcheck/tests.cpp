@@ -23503,6 +23503,117 @@ void testDeadNpcStaysDead() {
 }
 
 // ------------------------------------------------------------
+// Постоянный ключ жителя: ноль — это «ключа нет».
+//
+// Ключ со значением 0 носят те, кто деревне не принадлежит
+// (посыльный): спавнер по нему никого не узнаёт и стабильного номера
+// такому NPC не даёт. Значит ни один житель получить ноль не должен —
+// иначе его нет в списке уже живущих, и каждый такт спавна он рождается
+// заново. Так и было: формула складывала координаты с номером, и житель
+// 0 деревни в супер-чанке (0,0) — квестодатель у начала мира, где
+// игрок и появляется, — получал ровно ноль. На его месте росла куча
+// одинаковых квестодателей и торговцев.
+void testResidentKeyIsNeverZero() {
+    group("NPC: ключ жителя — не ноль, и жители не плодятся");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    // ---- Ключ ----
+    check(npc::npcPersistentKey(0, 0, 0) != 0,
+          "житель 0 деревни в супер-чанке (0,0) — с ключом, а не с нулём");
+
+    usize zeros = 0;
+    usize keys   = 0;
+    std::set<u64> all;
+    for (i32 sx = -16; sx <= 16; ++sx)
+        for (i32 sz = -16; sz <= 16; ++sz)
+            for (u32 idx = 0; idx < 64; ++idx) {
+                const u64 k = npc::npcPersistentKey(sx, sz, idx);
+                if (k == 0) ++zeros;
+                ++keys;
+                all.insert(k);
+            }
+    std::printf("       ключей %zu, различных %zu, нулевых %zu\n",
+                keys, all.size(), zeros);
+    check(zeros == 0, "и ни один из 33×33 деревень по 64 жителя");
+    check(all.size() == keys, "ключи при этом не повторяются");
+
+    // ---- Жители поселений ----
+    //
+    // Ключи жителям раздаёт settlement::baseline, и спрашивать её
+    // надо её же: правило «ключ = npcPersistentKey» проверяется рядом
+    // (testSettlementBaseline), а здесь — что ноль из него не выходит.
+    constexpr u64 SEED = 4242;
+    world::ChunkManager mgr(SEED, 1);
+    usize villages = 0;
+    usize residents = 0;
+    usize zeroResidents = 0;
+    for (i32 sx = -6; sx <= 6; ++sx)
+        for (i32 sz = -6; sz <= 6; ++sz) {
+            settlement::Settlement s;
+            if (!settlement::baseline(mgr.generator(), sx, sz, SEED, s)) continue;
+            ++villages;
+            std::set<u64> seen;
+            for (const settlement::Resident& r : s.residents) {
+                ++residents;
+                if (r.key == 0) ++zeroResidents;
+                seen.insert(r.key);
+            }
+            if (seen.size() != s.residents.size()) ++zeroResidents;
+        }
+    std::printf("       деревень %zu, жителей %zu\n", villages, residents);
+    check(villages >= 3, "деревни вокруг начала мира нашлись");
+    check(zeroResidents == 0, "у каждого жителя свой ключ, и ни у кого не ноль");
+
+    // ---- Деревня во времени ----
+    //
+    // Спавн идёт раз в 0.75 с и спрашивает, кто уже в мире, по ключу.
+    // Житель без ключа в этом списке не оказывается — и удваивается на
+    // каждом такте. Поэтому состав деревни проверяется не один кадр, а
+    // минуту: сколько вселилось, столько и живёт.
+    world::VillageSite site;
+    for (i32 r = 0; r < 12 && !site.exists; ++r)
+        for (i32 a = -r; a <= r && !site.exists; ++a)
+            for (i32 b = -r; b <= r && !site.exists; ++b) {
+                if (std::max(std::abs(a), std::abs(b)) != r) continue;
+                const auto s2 = world::villageAt(a, b, SEED, &mgr.generator());
+                if (s2.exists) site = s2;
+            }
+    if (!site.exists) { check(false, "деревня не нашлась"); return; }
+
+    const glm::vec3 home{
+        (f32)site.center.x,
+        (f32)mgr.generator().surfaceHeight(site.center.x, site.center.z),
+        (f32)site.center.z };
+
+    ecs::Registry reg;
+    npc::NpcSpawner spawner;
+    auto pump = [&](int frames) {
+        for (int i = 0; i < frames; ++i)
+            spawner.update(mgr, reg, sim::one({ ecs::Entity{}, home }), SEED);
+    };
+    auto distinct = [&] {
+        std::set<u64> out;
+        auto& pool = reg.pool<npc::NpcAI>();
+        for (usize i = 0; i < pool.size(); ++i)
+            if (auto* t = reg.get<npc::NpcTag>(pool.entityAt((u32)i))) out.insert(t->persistKey);
+        return out.size();
+    };
+
+    pump(60);
+    const usize born = reg.pool<npc::NpcAI>().size();
+    check(born >= 5, "жители вселились");
+    pump(60 * 60);                    // минута: 80 тактов спавна
+    const usize after = reg.pool<npc::NpcAI>().size();
+    std::printf("       вселилось %zu, через минуту %zu (различных ключей %zu)\n",
+                born, after, distinct());
+    check(after == born, "через минуту их столько же, а не куча копий");
+    check(distinct() == after, "и у каждого свой ключ");
+}
+
+// ------------------------------------------------------------
 // Поселение как данные (этап 3, шаг 3.3)
 // ------------------------------------------------------------
 //
@@ -35322,6 +35433,7 @@ void testContentFiles() {
     }
 }
 
+
 int main() {
     // Содержимое игры — до первого мира; файлы контента — из исходников.
     {
@@ -35485,6 +35597,7 @@ int main() {
     testWisdomNodesActuallyWork();
     testDesertGrowsCactus();
     testDeadNpcStaysDead();
+    testResidentKeyIsNeverZero();
     testVillageHousesAreBuildings();
     testVillagesDifferFromEachOther();
     testBlockEconomy();
