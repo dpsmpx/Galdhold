@@ -25240,6 +25240,155 @@ void testRegionsLiveTogether() {
 }
 
 // ------------------------------------------------------------
+// Дороги региона (этап 4, шаг 4.3)
+// ------------------------------------------------------------
+//
+// Деревня — в каждой пятой ячейке, и дорог между соседними ячейками
+// выходило 0,83 на регион при трёх деревнях. Теперь деревни региона
+// связаны остовом по расстоянию между колодцами, а прежние дороги — на
+// месте (world::regionRoads). Одно правило — для камня, улицы под
+// дорогой, обхода леса, посыльных и обмена.
+void testRegionRoads() {
+    group("дороги региона: каждая деревня связана, прежние дороги на месте, камень по вокселям");
+
+    world::blocks();
+    using slicecheck::Voxels;
+    using slicecheck::dist2;
+
+    // ---- 1. Связность и прежние дороги ----
+    i32 regions = 0, connected = 0, adjacentKept = 0, adjacent = 0, added = 0, crossOk = 0, cross = 0;
+    bool same = true;
+    for (u64 seed : { 0x71A6Eull, 12648430ull, 0xC0FFEEull }) {
+        world::TerrainGenerator gen(seed), gen2(seed);
+        for (i32 rz = -3; rz <= 3; ++rz)
+            for (i32 rx = -3; rx <= 3; ++rx) {
+                std::vector<glm::ivec2> vs;
+                const i32 x0 = world::regionFirstCell(rx), z0 = world::regionFirstCell(rz);
+                for (i32 sx = x0; sx < x0 + world::REGION_CELLS; ++sx)
+                    for (i32 sz = z0; sz < z0 + world::REGION_CELLS; ++sz)
+                        if (world::villageAt(sx, sz, seed, &gen).exists) vs.push_back({ sx, sz });
+                if (vs.size() < 2) continue;
+                ++regions;
+                const std::vector<world::RoadLink> roads = world::regionRoads(rx, rz, seed, &gen);
+                // Тот же мир в другом сеансе — та же сеть, в том же порядке.
+                const std::vector<world::RoadLink>& again = world::regionRoads(rx, rz, seed, &gen2);
+                same = same && again.size() == roads.size();
+                for (usize i = 0; same && i < roads.size(); ++i)
+                    same = roads[i].a == again[i].a && roads[i].b == again[i].b &&
+                           roads[i].from == again[i].from && roads[i].to == again[i].to;
+
+                std::map<std::pair<i32, i32>, i32> comp;
+                for (usize i = 0; i < vs.size(); ++i) comp[{ vs[i].x, vs[i].y }] = (i32)i;
+                std::vector<i32> parent(vs.size());
+                for (usize i = 0; i < parent.size(); ++i) parent[i] = (i32)i;
+                auto find = [&](i32 x) {
+                    while (parent[x] != x) x = parent[x] = parent[parent[x]];
+                    return x;
+                };
+                bool inside = true;
+                for (const world::RoadLink& r : roads) {
+                    const auto ia = comp.find({ r.a.x, r.a.y }), ib = comp.find({ r.b.x, r.b.y });
+                    inside = inside && r.inRegion && ia != comp.end() && ib != comp.end();
+                    if (ia != comp.end() && ib != comp.end()) parent[find(ia->second)] = find(ib->second);
+                    if (std::abs(r.a.x - r.b.x) + std::abs(r.a.y - r.b.y) != 1) ++added;
+                }
+                bool one = inside;
+                for (usize i = 1; i < vs.size(); ++i) one = one && find((i32)i) == find(0);
+                if (one) ++connected;
+                // Дороги соседних ячеек: внутри региона — в сети,
+                // через границу — у roadsFrom, без обмена.
+                for (usize i = 0; i < vs.size(); ++i)
+                    for (usize j = i + 1; j < vs.size(); ++j) {
+                        const glm::ivec2 d = vs[i] - vs[j];
+                        if (std::abs(d.x) + std::abs(d.y) != 1) continue;
+                        ++adjacent;
+                        for (const world::RoadLink& r : roads)
+                            if ((r.a == vs[i] && r.b == vs[j]) || (r.a == vs[j] && r.b == vs[i])) {
+                                ++adjacentKept;
+                                break;
+                            }
+                    }
+                for (const glm::ivec2 v : vs) {
+                    static const i32 SIDE[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+                    for (const auto& sd : SIDE) {
+                        const glm::ivec2 n{ v.x + sd[0], v.y + sd[1] };
+                        if (world::regionOfCell(n.x) == rx && world::regionOfCell(n.y) == rz) continue;
+                        if (!world::villageAt(n.x, n.y, seed, &gen).exists) continue;
+                        ++cross;
+                        std::vector<world::RoadLink> from;
+                        world::roadsFrom(v.x, v.y, seed, &gen, from);
+                        for (const world::RoadLink& r : from)
+                            if (!r.inRegion && (r.a == n || r.b == n)) { ++crossOk; break; }
+                    }
+                }
+            }
+    }
+    char m[240];
+    std::snprintf(m, sizeof(m), "регионов с двумя деревнями и больше %d: связаны целиком %d; "
+                  "новых дорог %d, дорог соседних ячеек на месте %d из %d", regions, connected,
+                  added, adjacentKept, adjacent);
+    check(regions > 50 && connected == regions && adjacentKept == adjacent && added > regions / 2, m);
+    std::snprintf(m, sizeof(m), "дороги через границу регионов на месте и без обмена: %d из %d",
+                  crossOk, cross);
+    check(crossOk == cross && cross > 0, m);
+    check(same, "та же сеть в другом сеансе — в том же порядке");
+
+    // ---- 2. Новые дороги — камень по вокселям, деревня их не загораживает ----
+    //
+    // Длинная дорога проходит и сквозь чужую постройку — руину, сторожку
+    // подземелья — как и прежние; а вот дом, двор, фонарь и станок
+    // деревни на конце дороги стоять на ней не должны.
+    {
+        constexpr u64 SEED = 0x71A6E;
+        world::TerrainGenerator gen(SEED);
+        i32 roads = 0, villageClear = 0, pavedAll = 0;
+        for (i32 rz = -1; rz <= 1 && roads < 10; ++rz)
+            for (i32 rx = -1; rx <= 1 && roads < 10; ++rx)
+                for (const world::RoadLink& r : world::regionRoads(rx, rz, SEED, &gen)) {
+                    if (std::abs(r.a.x - r.b.x) + std::abs(r.a.y - r.b.y) == 1 || roads >= 10) continue;
+                    ++roads;
+                    Voxels v{ gen, SEED, {}, {} };
+                    const glm::ivec3 a = r.from, b = r.to;
+                    const i32 dx = b.x - a.x, dz = b.z - a.z;
+                    const i32 steps = std::max(std::abs(dx), std::abs(dz));
+                    i32 inVillage = 0, paved = 0, wet = 0, points = 0;
+                    for (i32 i = 0; i <= steps; ++i) {
+                        const i32 x = a.x + dx * i / steps, z = a.z + dz * i / steps;
+                        const i64 da = dist2({ x, 0, z }, a), db = dist2({ x, 0, z }, b);
+                        if (da < 16 || db < 16) continue;
+                        ++points;
+                        const i32 s = gen.surfaceHeight(x, z);
+                        bool here = false;
+                        for (i32 y = s - 8; y <= s + 12 && !here; ++y) {
+                            switch (v.at(x, y, z)) {
+                                case world::WOOD: case world::LEAVES: case world::PLANK:
+                                case world::THATCH: case world::GLASS: case world::LANTERN:
+                                case world::BRICK: case world::TORCH: case world::TRUNK:
+                                case world::WORKBENCH: case world::ANVIL: case world::ALCHEMY_TABLE:
+                                case world::ENCHANT_ALTAR:
+                                    here = true;
+                                    break;
+                                default:
+                                    break;
+                            }
+                        }
+                        // Деревня — в 60 блоках от своего колодца.
+                        if (here && (da < 60 * 60 || db < 60 * 60)) ++inVillage;
+                        i32 g = s + 12;
+                        while (g > 0 && !v.solid(x, g, z) && v.at(x, g, z) != world::WATER) --g;
+                        paved += v.at(x, g, z) == world::STONE ? 1 : 0;
+                        wet   += v.at(x, g, z) == world::WATER ? 1 : 0;
+                    }
+                    if (inVillage == 0) ++villageClear;
+                    if (points > 0 && (paved + wet) * 100 >= points * 90) ++pavedAll;
+                }
+        std::snprintf(m, sizeof(m), "новых дорог по вокселям %d: деревня на конце не загораживает %d, "
+                      "мощено (с бродами) девять десятых и больше — %d", roads, villageClear, pavedAll);
+        check(roads >= 6 && villageClear == roads && pavedAll == roads, m);
+    }
+}
+
+// ------------------------------------------------------------
 // Работы жителей у всех на глазах (этап 3, шаг 3.8)
 // ------------------------------------------------------------
 //
@@ -36776,6 +36925,7 @@ int main() {
     testSettlementEvents();
     testSettlementsAreIndependent();
     testRegionsLiveTogether();
+    testRegionRoads();
     testSettlementWork();
     testNpcGoesToWork();
     testVillagerRoutine();
