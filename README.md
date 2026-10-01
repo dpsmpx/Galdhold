@@ -1292,6 +1292,8 @@ hostcheck проверяет, что платформа SDL и точка вхо
 | [docs/UI_DESIGN_SYSTEM.md](docs/UI_DESIGN_SYSTEM.md) | правила интерфейса |
 | [docs/ANIMATION_SYSTEM.md](docs/ANIMATION_SYSTEM.md), [docs/ENTITY_VISUAL_ARCHITECTURE.md](docs/ENTITY_VISUAL_ARCHITECTURE.md) | оснастка, поза, походка |
 | [docs/CHARACTER_STYLE_GUIDE.md](docs/CHARACTER_STYLE_GUIDE.md), [docs/VILLAGE_STYLE_GUIDE.md](docs/VILLAGE_STYLE_GUIDE.md) | как должны выглядеть существа и деревни |
+| [docs/ORIGINALITY.md](docs/ORIGINALITY.md), [docs/PROVENANCE.md](docs/PROVENANCE.md) | чего в проекте не бывает никогда; происхождение всего, что в игре, и цепочка прав |
+| [docs/evidence/](docs/evidence/) | метки времени на состояние репозитория (`tools/evidence/stamp.sh`) |
 | [TODO.md](TODO.md) | что сейчас не закончено |
 
 ### Аудиты — `docs/audits/`
