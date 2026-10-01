@@ -29,8 +29,10 @@
  *       длинная сессия движка с двумя участниками (soak.cpp).
  *
  *   polygon --measure [--assets КАТАЛОГ]…
- *       замер кадра движка развёрткой проходов (measure.h): холмы на
- *       трёх уровнях графики, ночью и под тучами. Таблицы — в журнал
+ *       замер кадра движка (measure.h): развёртка проходов на холмах на
+ *       трёх уровнях графики, ночью и под тучами; цена сглаживания,
+ *       теней и разрешения поверх Medium; динамическое разрешение;
+ *       частота кадров при каждой её настройке. Таблицы — в журнал
  *       (stderr); в окне SDL3, а без него — на поверхности без экрана.
  *
  *   polygon [--world plaza|course|hills] [--seed N] [--touch] [--assets КАТАЛОГ]…
@@ -148,7 +150,7 @@ int runMeasureHeadless(const Args& a) {
     // Кадров — сколько понадобится: развёртка меряет время, а не кадры.
     platform::runHeadless(platform, app, 1u << 22);
     std::printf("\nполигон: %s\n", script.summary().c_str());
-    return script.measured() == polygon::MeasureScript::CASE_COUNT ? 0 : 1;
+    return script.measured() == polygon::MeasureScript::TABLE_COUNT ? 0 : 1;
 }
 #endif
 
@@ -252,7 +254,7 @@ int main(int argc, char** argv) {
     platform::runSdl(platform, app);
     if (a.measure) {
         std::printf("\nполигон: %s\n", measure.summary().c_str());
-        return measure.measured() == polygon::MeasureScript::CASE_COUNT ? 0 : 1;
+        return measure.measured() == polygon::MeasureScript::TABLE_COUNT ? 0 : 1;
     }
     return 0;
 #endif

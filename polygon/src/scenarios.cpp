@@ -729,13 +729,12 @@ void AutoScript::before(PolygonApp& app, u32) {
     // разрешении и закрыл бы края кадра — строка состояния внизу
     // полупрозрачна, и кайма под ней не осталась бы цветом заливки.
     // Интерфейс проверен кадром раньше.
+    // Цепочка без снимков — кадр всё равно идёт, а разбор скажет, что
+    // снимать нечем (pictureChecks).
     if (shootNow_) {
-        if (app.vk().requestFrameCapture(FILL)) {
-            savedPasses_ = app.settings().renderPasses;
-            app.settings().renderPasses &= ~render::passBit(vk::Context::GpuPass::Ui);
-        } else {
-            shootNow_ = false;
-        }
+        app.vk().requestFrameCapture(FILL);
+        savedPasses_ = app.settings().renderPasses;
+        app.settings().renderPasses &= ~render::passBit(vk::Context::GpuPass::Ui);
     }
     if (s.shot != Shot::Own) return;
     // Оба участника идут кругом: тела в кадре — в движении.

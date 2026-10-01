@@ -25,6 +25,7 @@
 #include "sim.h"
 #include "sound.h"
 #include "config/engine_settings.h"
+#include "core/frame_pacer.h"
 #include "platform/app.h"
 #include "render/render_system.h"
 #include "vk/vk_context.h"
@@ -135,8 +136,16 @@ public:
 
     /// Новый мир для обоих участников; рендер забывает прежние меши.
     void restartWorld(WorldKind k, u64 seed);
-    /// Уровень графики (Low/Medium/High) — пресет движка.
+    /// Уровень графики (Low/Medium/High) — пресет движка. Частота
+    /// кадров — та, с которой полигон начинает (Options::vsync).
     void setQuality(config::QualityLevel q);
+    /// Частота кадров — тремя путями, как у игры (main.cpp,
+    /// applyFrameRate): режим показа, программный предел и просьба к
+    /// экрану о частоте (90 и 120 без неё не бывает). Возвращает,
+    /// приняла ли платформа просьбу; false — и когда просить нечего.
+    bool setFrameRate(config::FrameRate fr);
+    /// Сколько кадр ждал программного предела, мс.
+    f32  paceMs() const { return paceMs_; }
     /// Камера: над площадкой (обзор) или за участником `who`.
     void overviewCamera(const glm::vec3& eye, f32 yaw, f32 pitch);
     void followCamera(u32 who);
@@ -195,6 +204,12 @@ private:
     config::EngineSettings settings_;
     vk::Context            vk_;
     std::unique_ptr<render::RenderSystem> render_;
+    core::FramePacer       pacer_;
+    f32                    paceMs_ = 0.f;
+    /// О какой частоте экран уже попросили (-1 — ни о какой) и
+    /// приняла ли платформа просьбу.
+    f32                    askedHint_ = -1.f;
+    bool                   hintTaken_ = false;
     CaptureOutput          capture_;
     Script*                script_ = nullptr;
     std::unique_ptr<Script> ownScript_;   ///< замер: его заводит само приложение

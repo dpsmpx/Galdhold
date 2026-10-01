@@ -16,10 +16,12 @@
 Два списка. «Мёртвые» — объявления, которых не зовёт никто: ни игра,
 ни проверки, ни инструменты. Их удаляют или подключают, и с --strict
 (так скрипт зовёт run.sh) непустой список роняет сборку. «Только для
-проверок» — то, что зовут одни tools/: заготовки для тестов
-(questTrackerRect, graphicsRowRect) и эталоны, с которыми тесты
-сверяют быстрый путь (TerrainGenerator::oreAt). Этот список читают
-глазами: система, которую игра не зовёт, прячется и здесь.
+проверок» — то, что зовут одни tools/ и полигон движка (polygon/src):
+заготовки для тестов (questTrackerRect, graphicsRowRect), эталоны, с
+которыми тесты сверяют быстрый путь (TerrainGenerator::oreAt), и
+инструменты проверки движка, которые зовёт только полигон (снимок
+показанного кадра). Этот список читают глазами: система, которую игра
+не зовёт, прячется и здесь.
 
 Взятие адреса (&Класс::метод) считается вызовом, строка, начатая
 словом оператора (return, else, case), — не объявлением.
@@ -33,7 +35,9 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SRC = ROOT / "app/src/main/cpp/src"
-TOOLS = ROOT / "tools"
+# Проверки и инструменты: tools/ и полигон — второй потребитель движка
+# (DECISIONS Р5), которому одному нужны инструменты проверки кадра.
+TOOLS = [ROOT / "tools", ROOT / "polygon/src"]
 
 # Объявление функции в заголовке: возвращаемый тип, имя, скобки, ';'
 #
@@ -95,8 +99,8 @@ def main():
     strict = "--strict" in sys.argv[1:]
     files = sorted(SRC.rglob("*.h")) + sorted(SRC.rglob("*.cpp"))
     texts = {p: strip_comments(p.read_text(encoding="utf-8", errors="ignore")) for p in files}
-    tool_files = [p for p in sorted(TOOLS.rglob("*.cpp")) + sorted(TOOLS.rglob("*.h"))
-                  if "include" not in p.parts]
+    tool_files = [p for t in TOOLS for p in sorted(t.rglob("*.cpp")) + sorted(t.rglob("*.h"))
+                  if "include" not in p.relative_to(t).parts]
     tool_texts = {p: strip_comments(p.read_text(encoding="utf-8", errors="ignore"))
                   for p in tool_files}
 

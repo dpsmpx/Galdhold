@@ -14,10 +14,11 @@
 #                               движка (polygon/src/bench.cpp)
 #   polygon/run.sh --soak [ключи] — длинная сессия движка с двумя
 #                               участниками (polygon/src/soak.cpp)
-#   polygon/run.sh --measure  — замер кадра движка развёрткой проходов
-#                               (polygon/src/measure.h) на поверхности без
-#                               экрана; тот же, что кнопка MEASURE на
-#                               телефоне
+#   polygon/run.sh --measure  — замер кадра движка: развёртка проходов,
+#                               цена настроек, динамическое разрешение и
+#                               частота кадров (polygon/src/measure.h) на
+#                               поверхности без экрана; тот же, что кнопка
+#                               MEASURE на телефоне
 #   polygon/run.sh --touch    — окно с управлением касаниями, как на
 #                               телефоне (мышью)
 #
@@ -86,7 +87,7 @@ if [ "$MODE" = auto ] || [ "$MODE" = gpubench ] || [ "$MODE" = measure ]; then
     cd "$PROJ"
     export VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/lvp_icd.json}"
     if [ "$MODE" = measure ]; then
-        echo "==> Замер кадра движка (около шести минут)..."
+        echo "==> Замер кадра движка (около восьми минут)..."
         exec "$OUT/headless/polygon" --measure --assets "$OUT/assets" --data "$OUT/data" "$@"
     fi
     if [ "$MODE" = gpubench ]; then
