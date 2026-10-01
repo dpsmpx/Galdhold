@@ -24,8 +24,10 @@
 #include "profession.h"
 #include "../core/types.h"
 #include "../world/features.h"
+#include "../world/region.h"
 #include <glm/glm.hpp>
 #include <map>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -39,6 +41,21 @@ constexpr SettlementId settlementId(i32 sx, i32 sz) {
 }
 constexpr i32 settlementX(SettlementId id) { return (i32)(u32)(id >> 32); }
 constexpr i32 settlementZ(SettlementId id) { return (i32)(u32)id; }
+
+// ---- Регион ----
+//
+// Поселения региона (world/region.h) догоняются одним вызовом (advance
+// по группе) и связаны только внутри него; регионы между собой
+// независимы, как поселения этапа 3.
+using world::REGION_CELLS;
+using world::regionOfCell;
+using world::regionFirstCell;
+
+using RegionId = u64;
+constexpr RegionId regionId(i32 rx, i32 rz) { return settlementId(rx, rz); }
+constexpr RegionId regionOf(SettlementId id) {
+    return regionId(regionOfCell(settlementX(id)), regionOfCell(settlementZ(id)));
+}
 
 /// Житель — запись, а не сущность.
 struct Resident {
@@ -71,6 +88,45 @@ struct Site {
     glm::vec3 at{ 0.f };   ///< куда ходят работать
 };
 
+/// Дорога к поселению своего региона (world::regionRoads): по ней
+/// ходят караваны. Из базы, не хранится.
+struct Link {
+    SettlementId to = 0;
+    u32 days = 1;   ///< сколько суток идёт караван
+};
+
+/// Караван в пути: груз ушёл со склада отправителя и ещё не лёг на склад
+/// получателя. Лежит у отправителя — и в его отклонении при сохранении.
+struct Caravan {
+    SettlementId to = 0;
+    u64 arrives = 0;             ///< сутки, в полночь которых груз на складе
+    std::vector<Stock> cargo;    ///< по возрастанию itemId, без нулей
+};
+
+/// Караван на дороге сейчас — то, что видно в мире и что можно отнять
+/// (шаг 4.5). Путь — прямая от колодца отправителя к колодцу получателя,
+/// пройденная доля — по часам мира: караван выходит в полночь суток
+/// отправки и приходит в полночь суток прибытия.
+struct CaravanView {
+    SettlementId from = 0, to = 0;
+    u64 key = 0;                 ///< caravanKey: сущность в мире — по нему
+    glm::vec3 a{ 0.f }, b{ 0.f };
+    f32 progress = 0.f;          ///< доля пути, 0..1
+    std::vector<Stock> cargo;
+    glm::vec3 position() const { return a + (b - a) * progress; }
+};
+
+/// Ключ каравана — из отправителя, получателя и суток прибытия: тот же
+/// у сущности в мире (npc::NpcTag::persistKey) в любом сеансе. Старший
+/// бит поднят: с ключом жителя (npcPersistentKey) он не совпадёт.
+u64 caravanKey(SettlementId from, SettlementId to, u64 arrives);
+
+/// Сколько блоков дороги караван проходит за сутки: повозка шагом,
+/// в рабочие часы (WORK_FROM–WORK_TO).
+constexpr f32 CARAVAN_BLOCKS_PER_DAY = 720.f;
+/// Сколько штук везёт один караван.
+constexpr u32 CARAVAN_LOAD = 64;
+
 struct Settlement {
     SettlementId id = 0;
     i32 sx = 0, sz = 0;
@@ -85,6 +141,10 @@ struct Settlement {
     std::vector<Stock> capacity;
     /// Места добычи — по одному на вид, в порядке SiteKind без None.
     std::vector<Site> sites;
+    /// Дороги к поселениям своего региона, по номеру. Из базы.
+    std::vector<Link> links;
+    /// Караваны в пути от этого поселения.
+    std::vector<Caravan> outgoing;
     /// Сколько суток подряд еды не хватило на всех.
     u32 hungerDays = 0;
     /// Журнал: последние JOURNAL_MAX событий поселения, по порядку.
@@ -152,6 +212,8 @@ struct Flow {
     u16 itemId   = 0;
     u64 produced = 0;   ///< принесено работой
     u64 consumed = 0;   ///< съедено и ушло в переработку
+    u64 sent     = 0;   ///< ушло караваном к соседу
+    u64 received = 0;   ///< пришло караваном от соседа
 };
 
 /// Что поселение сделало за вызов advance().
@@ -190,6 +252,22 @@ constexpr u64 MAX_LIVED_DAYS = 20000;
 /// тем же при любой нарезке догона.
 Report advance(Settlement& s, f64 now);
 
+/// То же для группы поселений, живущих вместе, — региона. Сутки каждого
+/// — по порядку группы, повтор ищется по общему состоянию: цикл
+/// группы берётся умножением, только если ни у кого в нём не было
+/// событий. Поселение, посчитанное дальше остальных (загружено позже),
+/// ждёт их: живёт только сутки после своего simulatedTo, а общий цикл
+/// ищется, когда все в строю. Итог — по поселению, в порядке группы.
+///
+/// Когда все в строю, после суток всех поселений — обмен (шаг 4.4):
+/// пришедшие караваны кладут груз на склад получателя, потом каждое
+/// поселение по порядку отправляет соседу по дороге (Link) то, чего тому
+/// не хватает до норм запаса (reserveOf) и что у него самого сверх своих
+/// норм, — не больше CARAVAN_LOAD штук и одним караваном на дорогу за
+/// раз. Караван — движение предметов, как работа, а не событие: сутки с
+/// ним в цикл берутся.
+std::vector<Report> advance(const std::vector<Settlement*>& group, f64 now);
+
 /// История события: оно само, его причина, причина причины — пока
 /// журнал их помнит.
 std::vector<Event> causes(const Settlement& s, EventId id);
@@ -213,17 +291,21 @@ struct Deviation {
     std::vector<std::pair<u64, u64>> worked;
     /// Кто что несёт домой: ключ и груз.
     std::vector<std::pair<u64, std::vector<Stock>>> carried;
+    /// Караваны в пути.
+    std::vector<Caravan> outgoing;
 };
 
 /// Поселения, которые мир уже видел: база + время + вмешательства.
 class Settlements {
 public:
     /// Поселение супер-чанка, прожитое до текущего времени (setTime);
-    /// nullptr — деревни там нет. База строится при первом вопросе,
-    /// сохранённое состояние ложится поверх.
+    /// nullptr — деревни там нет. При первом вопросе строится весь его
+    /// регион — база каждого поселения, сохранённое ложится поверх, — и
+    /// дальше регион догоняет время целиком: поселения региона живут
+    /// вместе (advance по группе).
     ///
-    /// Живёт только то, о чём спрашивают, — поселения рядом с
-    /// участниками. Дальнее догоняет своё время, когда к нему придут:
+    /// Живёт только то, о чём спрашивают, — регионы рядом с
+    /// участниками. Дальний догоняет своё время, когда к нему придут:
     /// общего такта по всем поселениям мира нет.
     Settlement* at(const world::TerrainGenerator& terrain, i32 sx, i32 sz, u64 worldSeed);
 
@@ -290,6 +372,18 @@ public:
     /// спросит про тревогу.
     bool alarmed(SettlementId home, u64 days) const;
 
+    /// ---- Караван в мире (шаг 4.5) ----
+
+    /// Караваны в пути из построенных поселений — где они сейчас.
+    void caravans(std::vector<CaravanView>& out) const;
+    /// В пути ли ещё караван с этим ключом у этого отправителя.
+    bool caravanOnRoad(SettlementId from, u64 key) const;
+    /// Караван отняли в пути: его груз — вызывающему, чтобы лечь на
+    /// землю настоящими предметами; в записи каравана больше нет, у
+    /// отправителя — событие CaravanLost (source — кто). Пусто — такого
+    /// каравана нет: уже пришёл или уже отнят; второй раз не отнять.
+    std::vector<Stock> robCaravan(SettlementId from, u64 key, u64 source);
+
     /// Колодец деревни — середина раскладки, та же точка, что у
     /// `world::VillageSite::center`. Жители сходятся к нему вечером:
     /// это единственное место деревни, которое принадлежит всем.
@@ -299,14 +393,17 @@ public:
     /// Сколько поселений построено сейчас и сколько попадёт в
     /// сохранение.
     usize builtCount() const { return built_.size(); }
-    usize deviationCount() const;
+    usize deviationCount() const { return saved().size(); }
+    /// Поселения региона, построенные сейчас, по номеру.
+    std::vector<SettlementId> members(RegionId region) const;
 
     /// Всё забыть: новый мир.
     void clear();
 
-    /// Номера поселений, которые уйдут в сохранение: построенные, в
-    /// которые вмешались, и прочитанные, до которых ещё не дошли. По
-    /// возрастанию.
+    /// Номера поселений, которые уйдут в сохранение: все поселения
+    /// региона, в котором хоть в одно вмешались (регион живёт вместе, и
+    /// время у его поселений одно), и прочитанные, до которых ещё не
+    /// дошли. По возрастанию.
     std::vector<SettlementId> saved() const;
     /// Поселения, в которые вмешались, — в сохранение. Порядок — по
     /// номеру поселения, запись от запуска к запуску одинакова.
@@ -321,7 +418,14 @@ public:
     bool readMore(save::ByteReader& r);
 
 private:
+    /// Построить регион: базы всех его деревень, сохранённое — поверх.
+    void buildRegion(const world::TerrainGenerator& terrain, RegionId region, u64 worldSeed);
+    /// Догнать регион до now_.
+    void advanceRegion(RegionId region);
+
     std::map<SettlementId, Settlement> built_;
+    /// Регионы, построенные целиком (в том числе без единой деревни).
+    std::set<RegionId> regions_;
     /// Прочитанное и ещё не наложенное ни на какое построенное.
     std::map<SettlementId, Deviation>  pending_;
     f64 now_ = 0.0;

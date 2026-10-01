@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <set>
 #include <vector>
 
 namespace settlement {
@@ -287,6 +288,21 @@ bool baseline(const world::TerrainGenerator& terrain, i32 sx, i32 sz, u64 worldS
 
     out.worldSeed = worldSeed;
     out.sites = sitesOf(terrain, site, worldSeed, out.id);
+
+    // Дороги к поселениям своего региона — та же сеть, что камнем в
+    // мире (world::regionRoads). Через границу региона караваны не ходят.
+    std::vector<world::RoadLink> roads;
+    world::roadsFrom(sx, sz, worldSeed, &terrain, roads);
+    for (const world::RoadLink& r : roads) {
+        if (!r.inRegion) continue;
+        const glm::ivec2 other = r.a == glm::ivec2{ sx, sz } ? r.b : r.a;
+        Link l;
+        l.to = settlementId(other.x, other.y);
+        l.days = 1u + (u32)(r.length() / CARAVAN_BLOCKS_PER_DAY);
+        out.links.push_back(l);
+    }
+    std::sort(out.links.begin(), out.links.end(),
+              [](const Link& a, const Link& b) { return a.to < b.to; });
     return true;
 }
 
@@ -317,9 +333,15 @@ const char* eventName(EventType type) {
         case EventType::HungerEnded:    return "голод кончился";
         case EventType::Starved:        return "житель умер от голода";
         case EventType::SiteExhausted:  return "место добычи опустело";
+        case EventType::CaravanLost:    return "караван пропал в пути";
         case EventType::Count:          break;
     }
     return "?";
+}
+
+u64 caravanKey(SettlementId from, SettlementId to, u64 arrives) {
+    return sim::mix64(sim::mix64(from ^ 0xCA2A7A4ull) ^ to ^ (arrives * 0x9E3779B97F4A7C15ull)) |
+           (1ull << 63);
 }
 
 const Flow* Report::flow(u16 itemId) const {
@@ -342,16 +364,21 @@ struct DayLog {
     u64 regrown[(u32)SiteKind::Count]   = {};
 };
 
-void addFlow(std::vector<Flow>& flows, u16 itemId, u64 produced, u64 consumed) {
+void addFlow(std::vector<Flow>& flows, u16 itemId, u64 produced, u64 consumed,
+             u64 sent = 0, u64 received = 0) {
     auto it = std::lower_bound(flows.begin(), flows.end(), itemId,
                                [](const Flow& f, u16 id) { return f.itemId < id; });
-    if (it == flows.end() || it->itemId != itemId) it = flows.insert(it, Flow{ itemId, 0, 0 });
+    if (it == flows.end() || it->itemId != itemId) it = flows.insert(it, Flow{ itemId });
     it->produced += produced;
     it->consumed += consumed;
+    it->sent     += sent;
+    it->received += received;
 }
 
 void merge(Report& r, const DayLog& d, u64 times) {
-    for (const Flow& f : d.items) addFlow(r.items, f.itemId, f.produced * times, f.consumed * times);
+    for (const Flow& f : d.items)
+        addFlow(r.items, f.itemId, f.produced * times, f.consumed * times, f.sent * times,
+                f.received * times);
     for (u32 k = 0; k < (u32)SiteKind::Count; ++k) {
         r.extracted[k] += d.extracted[k] * times;
         r.regrown[k]   += d.regrown[k] * times;
@@ -372,28 +399,42 @@ void takeStock(std::vector<Stock>& stock, u16 itemId, u32 count) {
 /// живут одинаково: в сутках нет ничего, кроме состояния и номера дня,
 /// а номер дня решает только, кто умрёт от голода, — смерть же меняет
 /// число живых, и такие сутки с прошлыми не совпадут.
+bool sameStock(const std::vector<Stock>& a, const std::vector<Stock>& b) {
+    if (a.size() != b.size()) return false;
+    for (usize i = 0; i < a.size(); ++i)
+        if (a[i].itemId != b[i].itemId || a[i].count != b[i].count) return false;
+    return true;
+}
+
 struct State {
     std::vector<Stock> stock;
     std::vector<u32>   sites;
     u32 hungerDays = 0;
     u32 alive = 0;
+    /// Караваны в пути: куда, сколько суток осталось, что везут.
+    struct Road { SettlementId to; u64 left; std::vector<Stock> cargo; };
+    std::vector<Road> caravans;
 
     bool operator==(const State& o) const {
         if (hungerDays != o.hungerDays || alive != o.alive || sites != o.sites ||
-            stock.size() != o.stock.size()) return false;
-        for (usize i = 0; i < stock.size(); ++i)
-            if (stock[i].itemId != o.stock[i].itemId || stock[i].count != o.stock[i].count)
-                return false;
+            !sameStock(stock, o.stock) || caravans.size() != o.caravans.size()) return false;
+        for (usize i = 0; i < caravans.size(); ++i)
+            if (caravans[i].to != o.caravans[i].to || caravans[i].left != o.caravans[i].left ||
+                !sameStock(caravans[i].cargo, o.caravans[i].cargo)) return false;
         return true;
     }
 };
 
-State stateOf(const Settlement& s) {
+/// Состояние после суток `day`: караваны — сколько им ещё идти, а не
+/// в какие сутки придут, иначе повтор не нашёлся бы никогда.
+State stateOf(const Settlement& s, u64 day) {
     State st;
     st.stock = s.stock;
     for (const Site& site : s.sites) st.sites.push_back(site.amount);
     st.hungerDays = s.hungerDays;
     st.alive = s.alive();
+    for (const Caravan& c : s.outgoing)
+        st.caravans.push_back({ c.to, c.arrives > day ? c.arrives - day : 0, c.cargo });
     return st;
 }
 
@@ -543,49 +584,175 @@ void liveDay(Settlement& s, u64 day, DayLog& log, std::vector<Event>& events) {
     }
 }
 
+/// Предметы, которые поселение держит по нормам запаса, по возрастанию.
+std::vector<u16> reserveItems(const Settlement& s) {
+    std::vector<u16> ids;
+    for (const Resident& r : s.residents) {
+        if (!r.alive) continue;
+        for (const Stock& st : professions().get(r.job).reserve) ids.push_back(st.itemId);
+    }
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+    return ids;
+}
+
+/// Обмен в полночь суток `day` между поселениями группы — региона.
+///
+/// Сперва приходят караваны, чей срок — эти сутки: груз — на склад
+/// получателя. Потом каждое поселение по порядку группы смотрит на
+/// соседей по дороге (по номеру) и, если к соседу ещё не идёт его
+/// караван, собирает тому то, чего не хватает до норм запаса с учётом
+/// уже идущего к нему, — из того, что у самого сверх своих норм. Груз
+/// уходит со склада сразу и идёт Link::days суток.
+void exchangeDay(const std::vector<Settlement*>& group, u64 day, std::vector<DayLog>& logs) {
+    auto indexOf = [&](SettlementId id) -> usize {
+        for (usize i = 0; i < group.size(); ++i) if (group[i]->id == id) return i;
+        return group.size();
+    };
+
+    // ---- Прибытие ----
+    for (usize i = 0; i < group.size(); ++i) {
+        Settlement& from = *group[i];
+        for (auto it = from.outgoing.begin(); it != from.outgoing.end();) {
+            if (it->arrives > day) { ++it; continue; }
+            const usize j = indexOf(it->to);
+            // Получателя нет в группе — груз возвращается домой: он не
+            // пропадает и не возникает.
+            Settlement& into = j < group.size() ? *group[j] : from;
+            DayLog& log = j < group.size() ? logs[j] : logs[i];
+            for (const Stock& c : it->cargo) {
+                addStock(into.stock, c.itemId, c.count);
+                addFlow(log.items, c.itemId, 0, 0, 0, c.count);
+            }
+            it = from.outgoing.erase(it);
+        }
+    }
+
+    // ---- Отправка ----
+    for (usize i = 0; i < group.size(); ++i) {
+        Settlement& from = *group[i];
+        for (const Link& l : from.links) {
+            const usize j = indexOf(l.to);
+            if (j == group.size()) continue;
+            bool busy = false;
+            for (const Caravan& c : from.outgoing) busy = busy || c.to == l.to;
+            if (busy) continue;
+
+            const Settlement& to = *group[j];
+            Caravan c;
+            c.to = l.to;
+            c.arrives = day + l.days;
+            u32 load = 0;
+            for (u16 item : reserveItems(to)) {
+                if (load >= CARAVAN_LOAD) break;
+                // Не хватает соседу — с учётом того, что к нему уже идёт.
+                u32 coming = 0;
+                for (const Settlement* g : group)
+                    for (const Caravan& k : g->outgoing)
+                        if (k.to == l.to)
+                            for (const Stock& st : k.cargo) if (st.itemId == item) coming += st.count;
+                const u32 want = to.reserveOf(item);
+                const u32 have = to.stockOf(item) + coming;
+                if (have >= want) continue;
+                const u32 mine = from.stockOf(item), keep = from.reserveOf(item);
+                if (mine <= keep) continue;
+                const u32 n = std::min({ want - have, mine - keep, CARAVAN_LOAD - load });
+                takeStock(from.stock, item, n);
+                addStock(c.cargo, item, n);
+                addFlow(logs[i].items, item, 0, 0, n, 0);
+                load += n;
+            }
+            if (!c.cargo.empty()) from.outgoing.push_back(std::move(c));
+        }
+    }
+}
+
 } // namespace
 
 Report advance(Settlement& s, f64 now) {
-    Report rep;
-    const u64 from = dayOf(s.simulatedTo);
-    const u64 to   = dayOf(now);
-    // Время идёт только вперёд: загруженное поселение, посчитанное
-    // дальше, чем сейчас мир, назад не откатывается.
-    if (now > s.simulatedTo) s.simulatedTo = now;
-    if (to <= from) return rep;
-    rep.days = to - from;
+    return settlement::advance(std::vector<Settlement*>{ &s }, now).front();
+}
 
-    // Прошлые сутки: состояние после них и их итог. Первая запись —
-    // состояние до первых суток.
-    struct Past { State state; DayLog log; bool quiet = true; };
+std::vector<Report> advance(const std::vector<Settlement*>& group, f64 now) {
+    const usize n = group.size();
+    std::vector<Report> rep(n);
+    const u64 to = dayOf(now);
+    // С каких суток живёт каждый; группа — с самых ранних, а в строю
+    // все — с самых поздних.
+    std::vector<u64> from(n);
+    u64 lo = ~0ull, hi = 0;
+    for (usize i = 0; i < n; ++i) {
+        Settlement& s = *group[i];
+        from[i] = dayOf(s.simulatedTo);
+        // Время идёт только вперёд: загруженное поселение, посчитанное
+        // дальше, чем сейчас мир, назад не откатывается.
+        if (now > s.simulatedTo) s.simulatedTo = now;
+        if (to > from[i]) rep[i].days = to - from[i];
+        lo = std::min(lo, from[i]);
+        hi = std::max(hi, from[i]);
+    }
+    if (n == 0 || to <= lo) return rep;
+
+    // Прошлые сутки: состояние группы после них и их итог. Первая
+    // запись — состояние до первых суток.
+    struct Past {
+        std::vector<State>  states;
+        std::vector<DayLog> logs;
+        bool quiet = true;
+    };
+    auto statesOf = [&](u64 day) {
+        std::vector<State> v;
+        v.reserve(n);
+        for (const Settlement* s : group) v.push_back(stateOf(*s, day));
+        return v;
+    };
     std::vector<Past> past;
-    past.push_back({ stateOf(s), {} });
+    past.push_back({ statesOf(lo), std::vector<DayLog>(n) });
 
-    u64 day = from;
+    u64 day = lo, lived = 0;
+    bool truncated = false;
     while (day < to) {
-        if (rep.livedDays >= MAX_LIVED_DAYS) { rep.truncated = true; break; }
+        if (lived >= MAX_LIVED_DAYS) { truncated = true; break; }
         ++day;
+        ++lived;
         Past today;
-        const usize before = rep.events.size();
-        liveDay(s, day, today.log, rep.events);
-        today.quiet = rep.events.size() == before && !today.log.skippedWork;
-        ++rep.livedDays;
-        merge(rep, today.log, 1);
-        today.state = stateOf(s);
+        today.logs.resize(n);
+        for (usize i = 0; i < n; ++i) {
+            if (day <= from[i]) continue;   // эти сутки у него уже прожиты
+            const usize before = rep[i].events.size();
+            liveDay(*group[i], day, today.logs[i], rep[i].events);
+            today.quiet = today.quiet && rep[i].events.size() == before &&
+                          !today.logs[i].skippedWork;
+            ++rep[i].livedDays;
+        }
+        // Обмен — когда все в строю: караван не ждёт того, кто стоит.
+        if (day > hi) exchangeDay(group, day, today.logs);
+        for (usize i = 0; i < n; ++i) merge(rep[i], today.logs[i], 1);
+        today.states = statesOf(day);
+        // Пока не все в строю, повтора нет: кто-то стоял, а не жил.
+        if (day <= hi) {
+            past.clear();
+            past.push_back(std::move(today));
+            continue;
+        }
 
-        // Состояние уже было — дальше поселение повторяет цикл из
-        // суток между тем разом и этим. Целые повторы — умножением, но
-        // только тихого цикла: сутки с событием проживаются всегда,
-        // иначе журнал зависел бы от того, как нарезан догон.
+        // Состояние уже было — дальше группа повторяет цикл из суток
+        // между тем разом и этим. Целые повторы — умножением, но только
+        // тихого цикла: сутки с событием проживаются всегда, иначе
+        // журнал зависел бы от того, как нарезан догон.
         for (usize j = past.size(); j-- > 0;) {
-            if (!(past[j].state == today.state)) continue;
+            if (!(past[j].states == today.states)) continue;
             bool quiet = today.quiet;
             for (usize k = j + 1; k < past.size(); ++k) quiet = quiet && past[k].quiet;
             const u64 period = past.size() - j;
             const u64 cycles = quiet ? (to - day) / period : 0;
             if (cycles > 0) {
-                for (usize k = j + 1; k < past.size(); ++k) merge(rep, past[k].log, cycles);
-                merge(rep, today.log, cycles);
+                for (usize i = 0; i < n; ++i) {
+                    for (usize k = j + 1; k < past.size(); ++k) merge(rep[i], past[k].logs[i], cycles);
+                    merge(rep[i], today.logs[i], cycles);
+                    // Караваны в пути — те же, только сутки ушли вперёд.
+                    for (Caravan& c : group[i]->outgoing) c.arrives += cycles * period;
+                }
                 day += cycles * period;
             }
             break;
@@ -593,10 +760,12 @@ Report advance(Settlement& s, f64 now) {
         past.push_back(std::move(today));
         if (past.size() > CYCLE_WINDOW + 1) past.erase(past.begin());
     }
-    if (rep.truncated)
-        LOGW("Поселение (%d, %d): цикла нет за %llu суток, остальные %llu не посчитаны",
-             s.sx, s.sz, (unsigned long long)MAX_LIVED_DAYS,
+    if (truncated) {
+        for (Report& r : rep) r.truncated = true;
+        LOGW("Поселения (%d, %d) и ещё %zu: цикла нет за %llu суток, остальные %llu не посчитаны",
+             group[0]->sx, group[0]->sz, n - 1, (unsigned long long)MAX_LIVED_DAYS,
              (unsigned long long)(to - day));
+    }
     return rep;
 }
 
@@ -634,6 +803,7 @@ void restore(Settlement& s, const Deviation& d) {
         for (Resident& r : s.residents) if (r.key == key) r.workedFor = day;
     for (const auto& [key, goods] : d.carried)
         for (Resident& r : s.residents) if (r.key == key) r.carrying = goods;
+    s.outgoing = d.outgoing;
     s.touched = true;
 }
 
@@ -655,6 +825,7 @@ Deviation deviationOf(const Settlement& s) {
         if (r.workedFor >= open) d.worked.push_back({ r.key, r.workedFor });
         if (!r.carrying.empty()) d.carried.push_back({ r.key, r.carrying });
     }
+    d.outgoing = s.outgoing;
     return d;
 }
 
@@ -664,28 +835,104 @@ Settlement* Settlements::at(const world::TerrainGenerator& terrain, i32 sx, i32 
                             u64 worldSeed)
 {
     const SettlementId id = settlementId(sx, sz);
+    const RegionId region = regionOf(id);
+    if (!regions_.count(region)) buildRegion(terrain, region, worldSeed);
     auto it = built_.find(id);
-    if (it == built_.end()) {
-        Settlement s;
-        if (!baseline(terrain, sx, sz, worldSeed, s)) return nullptr;
-        if (auto p = pending_.find(id); p != pending_.end()) {
-            restore(s, p->second);
-            pending_.erase(p);
-        }
-        it = built_.emplace(id, std::move(s)).first;
-    }
+    if (it == built_.end()) return nullptr;
+    advanceRegion(region);
+    return &it->second;
+}
 
-    Settlement& s = it->second;
-    const Report rep = advance(s, now_);
-    for (const Event& e : rep.events)
-        LOGI("Поселение (%d, %d), сутки %llu: %s", sx, sz, (unsigned long long)e.day,
-             eventName(e.type));
-    return &s;
+void Settlements::buildRegion(const world::TerrainGenerator& terrain, RegionId region,
+                              u64 worldSeed)
+{
+    const i32 x0 = regionFirstCell(settlementX(region));
+    const i32 z0 = regionFirstCell(settlementZ(region));
+    for (i32 sz = z0; sz < z0 + REGION_CELLS; ++sz)
+        for (i32 sx = x0; sx < x0 + REGION_CELLS; ++sx) {
+            const SettlementId id = settlementId(sx, sz);
+            if (built_.count(id)) continue;
+            Settlement s;
+            if (!baseline(terrain, sx, sz, worldSeed, s)) continue;
+            if (auto p = pending_.find(id); p != pending_.end()) {
+                restore(s, p->second);
+                pending_.erase(p);
+            }
+            built_.emplace(id, std::move(s));
+        }
+    regions_.insert(region);
+}
+
+std::vector<SettlementId> Settlements::members(RegionId region) const {
+    std::vector<SettlementId> ids;
+    const i32 x0 = regionFirstCell(settlementX(region));
+    const i32 z0 = regionFirstCell(settlementZ(region));
+    for (i32 sz = z0; sz < z0 + REGION_CELLS; ++sz)
+        for (i32 sx = x0; sx < x0 + REGION_CELLS; ++sx)
+            if (built_.count(settlementId(sx, sz))) ids.push_back(settlementId(sx, sz));
+    std::sort(ids.begin(), ids.end());
+    return ids;
+}
+
+void Settlements::advanceRegion(RegionId region) {
+    std::vector<Settlement*> group;
+    for (SettlementId id : members(region)) group.push_back(&built_.at(id));
+    const std::vector<Report> reps = settlement::advance(group, now_);
+    for (usize i = 0; i < group.size(); ++i)
+        for (const Event& e : reps[i].events)
+            LOGI("Поселение (%d, %d), сутки %llu: %s", group[i]->sx, group[i]->sz,
+                 (unsigned long long)e.day, eventName(e.type));
 }
 
 Settlement* Settlements::find(SettlementId id) {
     auto it = built_.find(id);
     return it != built_.end() ? &it->second : nullptr;
+}
+
+void Settlements::caravans(std::vector<CaravanView>& out) const {
+    const f64 day = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    for (const auto& [id, s] : built_)
+        for (const Caravan& c : s.outgoing) {
+            auto to = built_.find(c.to);
+            if (to == built_.end()) continue;
+            u32 days = 1;
+            for (const Link& l : s.links) if (l.to == c.to) days = l.days;
+            const f64 leaves = (f64)(c.arrives - std::min<u64>(c.arrives, days)) * day;
+            CaravanView v;
+            v.from = id;
+            v.to = c.to;
+            v.key = caravanKey(id, c.to, c.arrives);
+            v.a = glm::vec3(s.site.center) + glm::vec3(0.5f, 0.f, 0.5f);
+            v.b = glm::vec3(to->second.site.center) + glm::vec3(0.5f, 0.f, 0.5f);
+            v.progress = (f32)std::clamp((now_ - leaves) / ((f64)days * day), 0.0, 1.0);
+            v.cargo = c.cargo;
+            out.push_back(std::move(v));
+        }
+}
+
+bool Settlements::caravanOnRoad(SettlementId from, u64 key) const {
+    auto it = built_.find(from);
+    if (it == built_.end()) return false;
+    for (const Caravan& c : it->second.outgoing)
+        if (caravanKey(from, c.to, c.arrives) == key) return true;
+    return false;
+}
+
+std::vector<Stock> Settlements::robCaravan(SettlementId from, u64 key, u64 source) {
+    auto it = built_.find(from);
+    if (it == built_.end()) return {};
+    Settlement& s = it->second;
+    for (auto c = s.outgoing.begin(); c != s.outgoing.end(); ++c) {
+        if (caravanKey(from, c->to, c->arrives) != key) continue;
+        std::vector<Event> events;
+        record(s, EventType::CaravanLost, dayOf(now_), source, c->to, 0, events);
+        std::vector<Stock> cargo = std::move(c->cargo);
+        s.outgoing.erase(c);
+        s.touched = true;
+        LOGI("Поселение (%d, %d): караван пропал в пути", s.sx, s.sz);
+        return cargo;
+    }
+    return {};
 }
 
 bool Settlements::isDead(SettlementId home, u64 residentKey) const {
@@ -828,14 +1075,9 @@ bool Settlements::markDead(SettlementId home, u64 residentKey, u64 source) {
     return apply(e);
 }
 
-usize Settlements::deviationCount() const {
-    usize n = pending_.size();
-    for (const auto& [id, s] : built_) n += s.touched ? 1u : 0u;
-    return n;
-}
-
 void Settlements::clear() {
     built_.clear();
+    regions_.clear();
     pending_.clear();
     now_ = 0.0;
 }
@@ -849,12 +1091,18 @@ constexpr u32 MAX_STOCK       = 4096;
 constexpr u32 MAX_SITES       = 64;
 constexpr u32 MAX_JOURNAL     = (u32)JOURNAL_MAX;
 constexpr u32 MAX_WORKED      = 4096;
+constexpr u32 MAX_CARAVANS    = 64;
 } // namespace
 
 std::vector<SettlementId> Settlements::saved() const {
+    // Регион живёт вместе, и время у его поселений одно: тронуто одно —
+    // сохраняется весь, иначе после загрузки нетронутые начали бы с
+    // начала мира, а тронутое — с часа сохранения.
+    std::set<RegionId> touched;
+    for (const auto& [id, s] : built_) if (s.touched) touched.insert(regionOf(id));
     std::vector<SettlementId> ids;
     for (const auto& [id, d] : pending_) ids.push_back(id);
-    for (const auto& [id, s] : built_) if (s.touched) ids.push_back(id);
+    for (const auto& [id, s] : built_) if (touched.count(regionOf(id))) ids.push_back(id);
     std::sort(ids.begin(), ids.end());
     return ids;
 }
@@ -869,7 +1117,7 @@ void Settlements::write(save::ByteWriter& w, const std::vector<SettlementId>& id
     std::map<SettlementId, Deviation> out;
     for (SettlementId id : ids) {
         if (auto b = built_.find(id); b != built_.end()) {
-            if (b->second.touched) out[id] = deviationOf(b->second);
+            out[id] = deviationOf(b->second);
         } else if (auto p = pending_.find(id); p != pending_.end()) {
             out[id] = p->second;
         }
@@ -906,11 +1154,19 @@ void Settlements::write(save::ByteWriter& w, const std::vector<SettlementId>& id
             w.varU32((u32)goods.size());
             for (const Stock& g : goods) { w.writeU16(g.itemId); w.varU32(g.count); }
         }
+        w.varU32((u32)d.outgoing.size());
+        for (const Caravan& c : d.outgoing) {
+            w.writeU64(c.to);
+            w.varU64(c.arrives);
+            w.varU32((u32)c.cargo.size());
+            for (const Stock& g : c.cargo) { w.writeU16(g.itemId); w.varU32(g.count); }
+        }
     }
 }
 
 bool Settlements::read(save::ByteReader& r) {
     built_.clear();
+    regions_.clear();
     pending_.clear();
     return readMore(r);
 }
@@ -961,6 +1217,18 @@ bool Settlements::readMore(save::ByteReader& r) {
                 Stock st;
                 if (!r.u16v(st.itemId) || !r.varU32v(st.count)) return false;
                 addStock(goods, st.itemId, st.count);
+            }
+        }
+        if (!r.varU32v(m) || m > MAX_CARAVANS) return false;
+        d.outgoing.resize(m);
+        for (Caravan& c : d.outgoing) {
+            u32 k = 0;
+            if (!r.u64v(c.to) || !r.varU64v(c.arrives) || !r.varU32v(k) || k > MAX_STOCK)
+                return false;
+            for (u32 g = 0; g < k; ++g) {
+                Stock st;
+                if (!r.u16v(st.itemId) || !r.varU32v(st.count)) return false;
+                addStock(c.cargo, st.itemId, st.count);
             }
         }
         pending_[id] = std::move(d);

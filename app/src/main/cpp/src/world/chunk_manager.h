@@ -23,7 +23,8 @@ public:
 
     u64  seed() const override { return seed_; }
     void generate(Chunk& c) const override;
-    void models(const Chunk& c, std::vector<FloraInstance>& out) const override;
+    void models(const Chunk& c, const ChunkNeighbors& nb,
+                std::vector<FloraInstance>& out) const override;
     i32  surfaceHeight(i32 wx, i32 wz) const override { return gen_.surfaceHeight(wx, wz); }
     u16  boundaryBlock() const override { return BEDROCK; }
     void prefetch(const glm::vec3& focus, i32 viewDistance,

@@ -251,9 +251,9 @@ private:
     /// держать ради них меши в видеопамяти с самого старта незачем.
     bool ensureFloraModels();
     /// Растения чанка: отбор источником мира и габариты. Зовётся под
-    /// замками вокселей.
+    /// замками вокселей чанка и соседей nb.
     void collectFlora(const world::WorldSource& src, const world::Chunk& chunk,
-                      ChunkMeshGpu& m);
+                      const world::ChunkNeighbors& nb, ChunkMeshGpu& m);
     /// Нарисовать растения чанков, попавших в тайл.
     void drawFlora(const math::Frustum& fr);
     bool natureOn() const { return req_.nature && floraReady_; }

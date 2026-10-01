@@ -1269,6 +1269,7 @@ hostcheck проверяет, что платформа SDL и точка вхо
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | устройство систем и связи между ними |
 | [docs/CHANGELOG.md](docs/CHANGELOG.md) | что и почему менялось, по датам |
 | [docs/WORLD_GENERATION.md](docs/WORLD_GENERATION.md) | генерация мира: цепочка причин, масштабы, растения, замеры |
+| [docs/WORLD_SIMULATION.md](docs/WORLD_SIMULATION.md) | симуляция мира: поселения, время, догон, события, сохранение, инварианты |
 | [docs/GRAPHICS_SETTINGS.md](docs/GRAPHICS_SETTINGS.md) | настройки графики: пресеты, цена каждой настройки, что пересоздаётся |
 | [docs/UI_DESIGN_SYSTEM.md](docs/UI_DESIGN_SYSTEM.md) | правила интерфейса |
 | [docs/ANIMATION_SYSTEM.md](docs/ANIMATION_SYSTEM.md), [docs/ENTITY_VISUAL_ARCHITECTURE.md](docs/ENTITY_VISUAL_ARCHITECTURE.md) | оснастка, поза, походка |

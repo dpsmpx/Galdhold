@@ -690,8 +690,10 @@ VoxelModel buildFloraModel(FloraKind k, u8 variant, u32 lod, u8 sizeClass) {
     variant = (u8)(variant % world::FLORA_VARIANTS[(u32)k]);
     lod = std::min(lod, FLORA_LODS - 1);
     // Поставленный факел — ровно модель предмета: что в сумке на
-    // значке, то и на стене пещеры.
-    if (k == FloraKind::Torch) return coarsen(items::itemModel(items::ITEM_TORCH), lod);
+    // значке, то и на полу пещеры. На стене — она же в скобе.
+    if (k == FloraKind::Torch)
+        return coarsen(variant == world::TORCH_ON_WALL ? items::wallTorchModel()
+                                                       : items::itemModel(items::ITEM_TORCH), lod);
     // Станок — тоже модель своего предмета.
     if (k == FloraKind::Station)
         return coarsen(items::itemModel(items::placedModelItem(world::stationBlockOf(variant))), lod);

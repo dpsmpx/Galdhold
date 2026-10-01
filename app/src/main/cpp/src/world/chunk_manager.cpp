@@ -36,10 +36,11 @@ void TerrainSource::generate(Chunk& c) const {
                 (i16)columns[(usize)x * CHUNK_SIZE + z].surface;
 }
 
-void TerrainSource::models(const Chunk& c, std::vector<FloraInstance>& out) const {
-    auto voxel = [&c](i32 x, i32 y, i32 z) -> u16 {
-        return (u32)y < (u32)CHUNK_SIZE_Y ? c.voxels[chunkIndex(x, y, z)] : AIR;
-    };
+void TerrainSource::models(const Chunk& c, const ChunkNeighbors& nb,
+                           std::vector<FloraInstance>& out) const {
+    // Чтение через край — у соседей: факел у края чанка висит на их
+    // стене (world::torchWall).
+    auto voxel = [&](i32 x, i32 y, i32 z) -> u16 { return sampleVoxel(c, nb, x, y, z); };
     // Поставленные факелы — моделью предмета, первыми: они идут
     // классом деревьев, а записи лежат по классам.
     collectBlockModels(voxel, out);

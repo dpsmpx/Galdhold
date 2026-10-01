@@ -53,7 +53,8 @@ enum class FloraKind : u8 {
     /// оранжевый куб, а в сумке и в руке он — палка с паклей и
     /// пламенем из мелких вокселей. Теперь и в мире стоит та же
     /// модель предмета (items::itemModel), по записи на блок
-    /// (world::collectBlockModels).
+    /// (world::collectBlockModels). Вариант 0 — на полу, 1 — на стене,
+    /// в железной скобе (TORCH_ON_WALL, world::torchWall).
     Torch,
     /// Станок ремесла (world::WORKBENCH, ANVIL, ALCHEMY_TABLE) или
     /// алтарь зачарования (ENCHANT_ALTAR): вариант — какой. Тоже модель
@@ -81,7 +82,7 @@ constexpr u8 FLORA_VARIANTS[(u32)FloraKind::Count] = {
     3, 2, 2,               // подлесок
     3, 2, 4, 2,            // трава, цветы (4 цвета), тростник
     2, 3, 2, 1, 2,         // камни, коряга, пень, грибы
-    1,                     // факел
+    2,                     // факел: на полу, на стене
     4,                     // станки: верстак, наковальня, алхимия; алтарь
 };
 
@@ -94,6 +95,35 @@ inline FloraClass floraClass(FloraKind k) {
     if (k <= FloraKind::Fern || k == FloraKind::Rock || k == FloraKind::Log ||
         k == FloraKind::Stump || k == FloraKind::Reeds) return FloraClass::Medium;
     return FloraClass::Small;
+}
+
+// ---- Факел на полу и на стене ----
+
+/// Вариант записи факела, висящего на стене в скобе.
+constexpr u8 TORCH_ON_WALL = 1;
+/// Ответ torchWall: под факелом пол, и он стоит на нём.
+constexpr i32 TORCH_ON_FLOOR = -1;
+
+/// Куда опирается поставленный факел. Блок TORCH ориентации не хранит:
+/// её дают соседи. Твёрдо под ним — стоит на полу; пола нет, а рядом
+/// стена — висит на ней в скобе; нет ни того, ни другого — стоит, как
+/// стоял. Раньше факел, поставленный на боковую грань стены, стоял
+/// посреди пустого блока, в воздухе.
+///
+/// Ответ — TORCH_ON_FLOOR или четверть поворота модели на стене
+/// (FloraInstance::yaw): модель смотрит скобой в −Z, и четверть 0 —
+/// стена с −Z, 1 — с −X, 2 — с +Z, 3 — с +X (поворот flora.vert:
+/// четверть уводит −Z в −X). Из нескольких стен — первая в этом
+/// порядке. solid(x, y, z) — твёрд ли блок; здесь, а не во
+/// flora.h, потому что ответ нужен и рамке цели, которой генератор
+/// растений ни к чему.
+template <class SolidFn>
+i32 torchWall(SolidFn&& solid, i32 x, i32 y, i32 z) {
+    if (solid(x, y - 1, z)) return TORCH_ON_FLOOR;
+    constexpr i32 SIDE[4][2] = { { 0, -1 }, { -1, 0 }, { 0, 1 }, { 1, 0 } };
+    for (i32 q = 0; q < 4; ++q)
+        if (solid(x + SIDE[q][0], y, z + SIDE[q][1])) return q;
+    return TORCH_ON_FLOOR;
 }
 
 /// Есть ли у вида ствол в сетке мира (рубится, держит столкновение).

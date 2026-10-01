@@ -1469,8 +1469,8 @@ void testIsoSnapshotIsTerrainOnlyAndTimeless() {
         // Растения — те же, что в игре, и тем же путём: их отбирает
         // источник мира, как и при мешировании чанка.
         const std::string vw = readSource("app/src/main/cpp/src/world/voxel_world.cpp");
-        check(src.find("src.models(chunk, placed)") != std::string::npos &&
-              vw.find("mgr->source_->models(*c, flora)") != std::string::npos,
+        check(src.find("src.models(chunk, nb, placed)") != std::string::npos &&
+              vw.find("mgr->source_->models(*c, nb, flora)") != std::string::npos,
               "растения отбирает тот же источник мира (WorldSource::models), что и меширование");
         check(src.find("buildFloraMeshes()") != std::string::npos &&
               src.find("floraPipelineDesc(") != std::string::npos,

@@ -1137,7 +1137,7 @@ struct Engine final : platform::App {
         {
             const world::SlicePlan& sl = world::slicePlan(seed);
             LOGI("срез: дорога на %s, найдено мест %u из %u",
-                 sl.east ? "восток" : "юг", sl.found(), (u32)world::SliceRole::Count);
+                 world::sliceDirName(sl.dir), sl.found(), (u32)world::SliceRole::Count);
             for (u32 r = 0; r < (u32)world::SliceRole::Count; ++r) {
                 const world::SliceSite& site = sl.sites[r];
                 if (site.exists)

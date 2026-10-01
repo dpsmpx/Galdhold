@@ -30,6 +30,9 @@ enum class EventType : u8 {
     HungerEnded,          ///< снова хватает
     Starved,              ///< житель умер от голода; target — ключ жителя
     SiteExhausted,        ///< место, которое не отрастает, опустело; target — SiteKind
+    /// Караван пропал в пути: его ограбили или убили караванщика.
+    /// Пишется у отправителя; source — кто, target — поселение, куда шёл.
+    CaravanLost,
     Count
 };
 

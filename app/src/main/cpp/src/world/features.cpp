@@ -636,18 +636,11 @@ bool roadBlocks(i32 wx, i32 wz, u64 seed, const TerrainGenerator* terrain) {
         return dx * dx + dz * dz <= KEEP * KEEP;
     };
 
-    const i32 sc0x = (i32)std::floor((f32)wx / (f32)structs::SUPER_BLOCKS);
-    const i32 sc0z = (i32)std::floor((f32)wz / (f32)structs::SUPER_BLOCKS);
-    for (i32 dz = -2; dz <= 2; ++dz)
-        for (i32 dx = -2; dx <= 2; ++dx) {
-            const i32 sx = sc0x + dx, sz = sc0z + dz;
-            const VillageSite a = villageAt(sx, sz, seed, terrain);
-            if (!a.exists) continue;
-            const VillageSite e = villageAt(sx + 1, sz, seed, terrain);
-            if (e.exists && nearSegment(a.center, e.center)) return true;
-            const VillageSite s2 = villageAt(sx, sz + 1, seed, terrain);
-            if (s2.exists && nearSegment(a.center, s2.center)) return true;
-        }
+    static thread_local std::vector<RoadLink> roads;
+    roads.clear();
+    roadsNear(wx, wz, (i32)KEEP + 1, seed, terrain, roads);
+    for (const RoadLink& r : roads)
+        if (nearSegment(r.from, r.to)) return true;
     return false;
 }
 
@@ -969,7 +962,9 @@ VillagePlan villagePlanFor(VillageStyle st) {
 /// второй верстак рядом с первым. Алтарь — тем же путём: блок с
 /// моделью, его находит поиск по блокам (world::altarNearby), и он не
 /// ломается. На воде и у самой воды станок не ставится.
-void stampCraftYard(Chunk& c, const FeatureContext& ctx, i32 cx, i32 cz, u32 seed) {
+template <class OnRoad>
+void stampCraftYard(Chunk& c, const FeatureContext& ctx, i32 cx, i32 cz, u32 seed,
+                    OnRoad&& onRoad) {
     struct Spot { i32 dx, dz; u16 block; };
     const Spot spots[] = {
         {  4,  3, WORKBENCH },
@@ -980,8 +975,29 @@ void stampCraftYard(Chunk& c, const FeatureContext& ctx, i32 cx, i32 cz, u32 see
     };
     const i32 n = ((seed >> 24) & 1u) ? 5 : 4;
     const i32 bx0 = c.coord.x * CHUNK_SIZE, bz0 = c.coord.z * CHUNK_SIZE;
+    // Станок не встаёт на полотно дороги из деревни: такой переходит на
+    // следующее свободное место вокруг колодца — восемь в пяти блоках от
+    // него и восемь в семи. Четверти поворота мало: места первых
+    // четырёх станков — повороты друг друга, а у деревни на перекрёстке
+    // три-четыре дороги закрывают и ближнее кольцо целиком. Рядом с
+    // дорогой станку стоять можно — нельзя на ней.
+    static const glm::ivec2 RING[16] = {
+        { 4, 3 }, { -4, -3 }, { 3, -4 }, { -3, 4 }, { 3, 4 }, { -3, -4 }, { 4, -3 }, { -4, 3 },
+        { 6, 4 }, { -6, -4 }, { 4, -6 }, { -4, 6 }, { 4, 6 }, { -4, -6 }, { 6, -4 }, { -6, 4 },
+    };
+    glm::ivec2 at[5];
     for (i32 i = 0; i < n; ++i) {
-        const i32 wx = cx + spots[i].dx, wz = cz + spots[i].dz;
+        at[i] = { spots[i].dx, spots[i].dz };
+        for (i32 k = 0; k < 16; ++k) {
+            const glm::ivec2 d = RING[(i + k) % 16];
+            bool busy = onRoad((f32)(cx + d.x), (f32)(cz + d.y), (f32)(cx + d.x) + 1.f,
+                               (f32)(cz + d.y) + 1.f, (f32)ROAD_HALF);
+            for (i32 j = 0; j < i && !busy; ++j) busy = at[j] == d;
+            if (!busy) { at[i] = d; break; }
+        }
+    }
+    for (i32 i = 0; i < n; ++i) {
+        const i32 wx = cx + at[i].x, wz = cz + at[i].y;
         const i32 lx = wx - bx0, lz = wz - bz0;
         if ((u32)lx >= (u32)CHUNK_SIZE || (u32)lz >= (u32)CHUNK_SIZE) continue;
         bool wet = false;
@@ -989,6 +1005,26 @@ void stampCraftYard(Chunk& c, const FeatureContext& ctx, i32 cx, i32 cz, u32 see
         if (wet || top < 1 || top >= CHUNK_SIZE_Y) continue;
         putWorld(c, wx, top, wz, spots[i].block, true);
     }
+}
+
+/// Задевает ли отрезок от a к b прямоугольник [x0, x1] x [z0, z1],
+/// расширенный на m (отсечение Лианга — Барски).
+bool segmentTouchesRect(glm::vec2 a, glm::vec2 b, f32 x0, f32 z0, f32 x1, f32 z1, f32 m) {
+    const f32 d[2] = { b.x - a.x, b.y - a.y };
+    f32 t0 = 0.f, t1 = 1.f;
+    const f32 pk[4] = { -d[0], d[0], -d[1], d[1] };
+    const f32 qk[4] = { a.x - (x0 - m), (x1 + m) - a.x, a.y - (z0 - m), (z1 + m) - a.y };
+    for (u32 k = 0; k < 4; ++k) {
+        if (std::fabs(pk[k]) < 1e-6f) {
+            if (qk[k] < 0.f) return false;
+            continue;
+        }
+        const f32 t = qk[k] / pk[k];
+        if (pk[k] < 0.f) t0 = std::max(t0, t);
+        else             t1 = std::min(t1, t);
+        if (t0 > t1) return false;
+    }
+    return true;
 }
 
 void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L) {
@@ -1068,6 +1104,51 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
             }
     }
 
+    // ---- Улица под дорогой ----
+    //
+    // Дорога к соседней деревне (applyRoads) идёт от колодца прямо к
+    // её колодцу, а дома стоят кольцом. Дом, вставший на этой прямой,
+    // её перегораживал: камень дороги ложится только на землю, и под
+    // домом дорога просто пропадала, а фонарь или верстак на ней
+    // вставали поперёк пути. Участок, который дорога задевает вместе
+    // со двором, остаётся улицей — без дома, двора и фонаря. Дороги —
+    // те же, что кладёт applyRoads (roadsFrom): и те, что начинаются у
+    // соседа, — они всё равно идут через эту деревню.
+    std::vector<glm::vec2> roadTo;
+    {
+        const i32 sx = (i32)std::floor((f32)cx / (f32)structs::SUPER_BLOCKS);
+        const i32 sz = (i32)std::floor((f32)cz / (f32)structs::SUPER_BLOCKS);
+        static thread_local std::vector<RoadLink> mine;
+        mine.clear();
+        roadsFrom(sx, sz, ctx.seed, ctx.terrain, mine);
+        for (const RoadLink& r : mine) {
+            const glm::ivec3 far = r.a == glm::ivec2{ sx, sz } ? r.to : r.from;
+            roadTo.push_back({ (f32)far.x + 0.5f, (f32)far.z + 0.5f });
+        }
+    }
+    const glm::vec2 well{ (f32)cx + 0.5f, (f32)cz + 0.5f };
+    // Запас — полотно дороги (ROAD_HALF) и ещё блок: вплотную к
+    // обочине тоже ничего не стоит.
+    constexpr f32 ROAD_CLEAR = (f32)ROAD_HALF + 1.f;
+    auto onRoad = [&](f32 x0, f32 z0, f32 x1, f32 z1, f32 margin) {
+        for (const glm::vec2& to : roadTo)
+            if (segmentTouchesRect(well, to, x0, z0, x1, z1, margin)) return true;
+        return false;
+    };
+    for (i32 i = 0; i < plotCount; ++i) {
+        if (!dry[i]) continue;
+        const Plot& p = plots[i];
+        // Двор — за домом, до пяти блоков (поленница, стог, грядка,
+        // изгородь, см. утварь ниже).
+        const i32 backX = (p.face == Facing::NegX) ? p.x + p.w + 1
+                        : (p.face == Facing::PosX) ? p.x - 3 : p.x;
+        const i32 backZ = (p.face == Facing::NegZ) ? p.z + p.d + 1
+                        : (p.face == Facing::PosZ) ? p.z - 3 : p.z;
+        const f32 x0 = (f32)std::min(p.x, backX), z0 = (f32)std::min(p.z, backZ);
+        const f32 x1 = (f32)std::max(p.x + p.w, backX + 5), z1 = (f32)std::max(p.z + p.d, backZ + 5);
+        if (onRoad(x0, z0, x1, z1, ROAD_CLEAR)) dry[i] = false;
+    }
+
     // ---- Дорожки ----
     //
     // Кладутся ПЕРВЫМИ: дома и колодец ставятся поверх и всегда
@@ -1122,14 +1203,15 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
             if (len > 4.f) {
                 const i32 lx = p.doorX + (i32)std::lround(dx / len * 3.f);
                 const i32 lz = p.doorZ + (i32)std::lround(dz / len * 3.f);
-                stampLampPost(c, ctx, lx, lz);
+                if (!onRoad((f32)lx, (f32)lz, (f32)lx + 1.f, (f32)lz + 1.f, ROAD_CLEAR))
+                    stampLampPost(c, ctx, lx, lz);
             }
         }
     }
 
     // ---- Колодец и дома ----
     stampWell(c, cx, cz, wy);
-    stampCraftYard(c, ctx, cx, cz, h);
+    stampCraftYard(c, ctx, cx, cz, h, onRoad);
     for (i32 i = 0; i < plotCount; ++i) {
         if (!dry[i]) continue;
         const Plot& p = plots[i];
@@ -2372,6 +2454,152 @@ bool structureCovers(i32 wx, i32 wz, u64 worldSeed,
 }
 
 // ============================================================
+// Сеть дорог: остов региона и дороги соседних ячеек
+// ============================================================
+
+f32 RoadLink::length() const {
+    const f32 dx = (f32)(to.x - from.x), dz = (f32)(to.z - from.z);
+    return std::sqrt(dx * dx + dz * dz);
+}
+
+namespace {
+
+/// Дороги региона — заново, без памяти.
+std::vector<RoadLink> regionRoadsUncached(i32 rx, i32 rz, u64 worldSeed,
+                                          const TerrainGenerator* terrain) {
+    struct V { glm::ivec2 cell; glm::ivec3 c; };
+    std::vector<V> vs;
+    const i32 x0 = regionFirstCell(rx), z0 = regionFirstCell(rz);
+    // По x, затем по z: тот же порядок, в котором ячейка a < b.
+    for (i32 sx = x0; sx < x0 + REGION_CELLS; ++sx)
+        for (i32 sz = z0; sz < z0 + REGION_CELLS; ++sz) {
+            const VillageSite v = villageAt(sx, sz, worldSeed, terrain);
+            if (v.exists) vs.push_back({ { sx, sz }, v.center });
+        }
+
+    // Рёбра по длине; равные — по порядку деревень: тот же мир — та же
+    // сеть, в каком бы порядке ни спрашивали.
+    struct E { i64 d2; u32 i, j; bool adjacent; };
+    std::vector<E> es;
+    for (u32 i = 0; i < vs.size(); ++i)
+        for (u32 j = i + 1; j < vs.size(); ++j) {
+            const i64 dx = vs[i].c.x - vs[j].c.x, dz = vs[i].c.z - vs[j].c.z;
+            const glm::ivec2 d = vs[i].cell - vs[j].cell;
+            es.push_back({ dx * dx + dz * dz, i, j, std::abs(d.x) + std::abs(d.y) == 1 });
+        }
+    std::sort(es.begin(), es.end(), [](const E& a, const E& b) {
+        return a.d2 != b.d2 ? a.d2 < b.d2 : a.i != b.i ? a.i < b.i : a.j < b.j;
+    });
+
+    // Остов (Краскал) — и все дороги соседних ячеек, как были.
+    std::vector<u32> parent(vs.size());
+    for (u32 i = 0; i < parent.size(); ++i) parent[i] = i;
+    auto root = [&](u32 x) {
+        while (parent[x] != x) x = parent[x] = parent[parent[x]];
+        return x;
+    };
+    std::vector<RoadLink> out;
+    for (const E& e : es) {
+        const u32 a = root(e.i), b = root(e.j);
+        const bool joins = a != b;
+        if (joins) parent[a] = b;
+        if (!joins && !e.adjacent) continue;
+        RoadLink r;
+        r.a = vs[e.i].cell;
+        r.b = vs[e.j].cell;
+        r.from = vs[e.i].c;
+        r.to = vs[e.j].c;
+        r.inRegion = true;
+        out.push_back(r);
+    }
+    return out;
+}
+
+/// Дорога через границу регионов: деревни соседних по стороне ячеек.
+bool crossRoad(glm::ivec2 a, glm::ivec2 b, u64 worldSeed, const TerrainGenerator* terrain,
+               RoadLink& out) {
+    if (regionOfCell(a.x) == regionOfCell(b.x) && regionOfCell(a.y) == regionOfCell(b.y))
+        return false;
+    const VillageSite va = villageAt(a.x, a.y, worldSeed, terrain);
+    if (!va.exists) return false;
+    const VillageSite vb = villageAt(b.x, b.y, worldSeed, terrain);
+    if (!vb.exists) return false;
+    out.a = a;
+    out.b = b;
+    out.from = va.center;
+    out.to = vb.center;
+    out.inRegion = false;
+    return true;
+}
+
+} // namespace
+
+const std::vector<RoadLink>& regionRoads(i32 rx, i32 rz, u64 worldSeed,
+                                         const TerrainGenerator* terrain) {
+    // Память на поток, как у villageAt: спрашивают на каждое дерево.
+    // Ссылка живёт до следующего вопроса на этом потоке.
+    struct Memo {
+        u64 worldSeed = 0, terrainSeed = 0;
+        i32 rx = 0, rz = 0;
+        bool withTerrain = false, valid = false;
+        std::vector<RoadLink> roads;
+    };
+    static thread_local Memo memo[64];
+    const u64 tSeed = terrain ? terrain->seed() : 0;
+    Memo& m = memo[hashXZ(rx, rz, 0x40AD5ULL) & 63u];
+    if (m.valid && m.rx == rx && m.rz == rz && m.worldSeed == worldSeed &&
+        m.withTerrain == (terrain != nullptr) && m.terrainSeed == tSeed)
+        return m.roads;
+    m.roads = regionRoadsUncached(rx, rz, worldSeed, terrain);
+    m.worldSeed = worldSeed;
+    m.terrainSeed = tSeed;
+    m.rx = rx;
+    m.rz = rz;
+    m.withTerrain = terrain != nullptr;
+    m.valid = true;
+    return m.roads;
+}
+
+void roadsFrom(i32 sx, i32 sz, u64 worldSeed, const TerrainGenerator* terrain,
+               std::vector<RoadLink>& out) {
+    const glm::ivec2 cell{ sx, sz };
+    for (const RoadLink& r : regionRoads(regionOfCell(sx), regionOfCell(sz), worldSeed, terrain))
+        if (r.a == cell || r.b == cell) out.push_back(r);
+    static const i32 SIDE[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+    for (const auto& d : SIDE) {
+        const glm::ivec2 n{ sx + d[0], sz + d[1] };
+        const bool first = n.x > sx || n.y > sz;   // a — меньшая ячейка
+        RoadLink r;
+        if (crossRoad(first ? cell : n, first ? n : cell, worldSeed, terrain, r)) out.push_back(r);
+    }
+}
+
+void roadsNear(i32 wx, i32 wz, i32 margin, u64 worldSeed, const TerrainGenerator* terrain,
+               std::vector<RoadLink>& out) {
+    const i32 cx0 = (i32)std::floor((f32)(wx - margin) / (f32)SUPER_CHUNK_BLOCKS);
+    const i32 cx1 = (i32)std::floor((f32)(wx + margin) / (f32)SUPER_CHUNK_BLOCKS);
+    const i32 cz0 = (i32)std::floor((f32)(wz - margin) / (f32)SUPER_CHUNK_BLOCKS);
+    const i32 cz1 = (i32)std::floor((f32)(wz + margin) / (f32)SUPER_CHUNK_BLOCKS);
+    // Дороги региона лежат внутри него: колодцы — в его ячейках, а
+    // квадрат выпуклый.
+    for (i32 rz = regionOfCell(cz0); rz <= regionOfCell(cz1); ++rz)
+        for (i32 rx = regionOfCell(cx0); rx <= regionOfCell(cx1); ++rx) {
+            const std::vector<RoadLink>& rr = regionRoads(rx, rz, worldSeed, terrain);
+            out.insert(out.end(), rr.begin(), rr.end());
+        }
+    // Дорога через границу лежит в двух соседних ячейках: хватает ячеек
+    // рядом с точкой и их соседей на восток и юг.
+    for (i32 sz = cz0 - 1; sz <= cz1; ++sz)
+        for (i32 sx = cx0 - 1; sx <= cx1; ++sx) {
+            RoadLink r;
+            if (sx >= cx0 && crossRoad({ sx, sz }, { sx, sz + 1 }, worldSeed, terrain, r))
+                out.push_back(r);
+            if (sz >= cz0 && crossRoad({ sx, sz }, { sx + 1, sz }, worldSeed, terrain, r))
+                out.push_back(r);
+        }
+}
+
+// ============================================================
 // Дороги между деревнями
 // ============================================================
 //
@@ -2418,26 +2646,14 @@ void applyRoads(Chunk& chunk, const FeatureContext& ctx) {
     const i32 bz0 = chunk.coord.z * CHUNK_SIZE - 2;
     const i32 bz1 = bz0 + CHUNK_SIZE + 3;
 
-    const i32 sc0x = (i32)std::floor((f32)chunk.coord.x / (f32)structs::SUPER_CHUNKS);
-    const i32 sc0z = (i32)std::floor((f32)chunk.coord.z / (f32)structs::SUPER_CHUNKS);
-
-    // Два супер-чанка в каждую сторону: отрезок между соседями длиной
-    // до двухсот пятидесяти шести блоков может пересекать этот чанк,
-    // начинаясь и заканчиваясь далеко от него.
-    for (i32 dz = -2; dz <= 2; ++dz)
-        for (i32 dx = -2; dx <= 2; ++dx) {
-            const i32 sx = sc0x + dx, sz = sc0z + dz;
-            const VillageSite a = villageAt(sx, sz, ctx.seed, ctx.terrain);
-            if (!a.exists) continue;
-
-            const VillageSite east  = villageAt(sx + 1, sz, ctx.seed, ctx.terrain);
-            if (east.exists)
-                stampRoad(chunk, ctx, a.center, east.center, bx0, bx1, bz0, bz1);
-
-            const VillageSite south = villageAt(sx, sz + 1, ctx.seed, ctx.terrain);
-            if (south.exists)
-                stampRoad(chunk, ctx, a.center, south.center, bx0, bx1, bz0, bz1);
-        }
+    // Дороги, которые могут задеть чанк: его регион, соседние и дороги
+    // через их границы (roadsNear). Отрезок бывает длиной в тысячу
+    // блоков и пересекает чанк, начинаясь и кончаясь далеко от него.
+    static thread_local std::vector<RoadLink> roads;
+    roads.clear();
+    roadsNear(chunk.coord.x * CHUNK_SIZE + CHUNK_SIZE / 2, chunk.coord.z * CHUNK_SIZE + CHUNK_SIZE / 2,
+              CHUNK_SIZE, ctx.seed, ctx.terrain, roads);
+    for (const RoadLink& r : roads) stampRoad(chunk, ctx, r.from, r.to, bx0, bx1, bz0, bz1);
 }
 
 /// Замок в своём чанке: 32x32 колонки, ни одной лишней.

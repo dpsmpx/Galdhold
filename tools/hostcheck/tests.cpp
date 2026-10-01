@@ -1613,31 +1613,51 @@ void testSliceAroundStartVillage() {
     // ---- 1. Раскладка: всё на месте во всех мирах ----
     //
     // Зёрна — своим рядом, не тем, по которому раскладку подбирали.
+    // Срез не складывается только там, где ему не на чем стоять:
+    // стартовая деревня на островке, и суши в области среза меньше
+    // пятой части (у сложившихся — от 0,21, у несложившихся — до 0,19
+    // по 364 мирам). Такой мир срезу прощается, любой другой — нет.
     constexpr i32 WORLDS = 64;
-    i32 complete = 0, east = 0, roads = 0, sites = 0, apart = 0, close = 0, kinds3 = 0;
+    i32 complete = 0, islands = 0, roads = 0, sites = 0, apart = 0, close = 0, kinds3 = 0;
     i32 cellsOk = 0, homeEmpty = 0;
+    i32 dirs[(u32)world::SliceDir::Count] = {};
     std::set<u16> lairKinds;
     for (i32 k = 0; k < WORLDS; ++k) {
         const u64 seed = (u64)(k + 3) * 0xD1342543DE82EF95ull + 0x2545F4914F6CDD1Dull;
         world::TerrainGenerator gen(seed);
         const world::SlicePlan& p = world::slicePlan(seed);
+        ++dirs[(u32)p.dir];
+        i32 land = 0, probes = 0;
+        for (i32 z = -512; z < 768; z += 32)
+            for (i32 x = -512; x < 768; x += 32, ++probes)
+                land += gen.surfaceHeight(x + 16, z + 16) >= world::TerrainGenerator::SEA_LEVEL + 2;
         if (p.complete()) ++complete;
-        if (p.east) ++east;
+        else if (land * 5 < probes) ++islands;
 
-        // Роли — в своих ячейках, околица пуста.
-        const glm::ivec2 a = p.east ? glm::ivec2{ 1, 0 } : glm::ivec2{ 0, 1 };
-        const glm::ivec2 b = p.east ? glm::ivec2{ 0, 1 } : glm::ivec2{ 1, 0 };
-        if (p.at(SliceRole::StartVillage).cell == glm::ivec2{ 0, 0 } &&
-            p.at(SliceRole::NextVillage).cell == a && p.at(SliceRole::Ruin).cell == b &&
-            p.at(SliceRole::Lair).cell == glm::ivec2{ 1, 1 } &&
-            p.at(SliceRole::Dungeon).cell == a * 2 &&
-            world::sliceRoleAt(-1, -1, seed) == SliceRole::Count)
-            ++cellsOk;
+        // Роли — каждая в своей ячейке: стартовая деревня в (0, 0),
+        // соседняя — шагом дороги дальше, у прочих ячейка своя, не
+        // общая с другой ролью. В околице — только деревни и башня.
+        const glm::ivec2 a = world::sliceDirStep(p.dir);
+        bool inCells = p.at(SliceRole::StartVillage).cell == glm::ivec2{ 0, 0 } &&
+                       p.at(SliceRole::NextVillage).cell == a;
+        for (u32 r = 0; r < (u32)SliceRole::Count; ++r) {
+            const glm::ivec2 c = p.sites[r].cell;
+            inCells &= world::inSliceArea(c.x, c.y) &&
+                       world::sliceRoleAt(c.x, c.y, seed) == (SliceRole)r;
+            const bool home = (c.x == 0 || c.x == -1) && (c.y == 0 || c.y == -1);
+            if (home)
+                inCells &= (SliceRole)r == SliceRole::StartVillage ||
+                           (SliceRole)r == SliceRole::NextVillage ||
+                           (SliceRole)r == SliceRole::Watchtower;
+        }
+        if (inCells) ++cellsOk;
         bool empty = true;
-        for (const glm::ivec2 h : { glm::ivec2{ -1, -1 }, glm::ivec2{ -1, 0 }, glm::ivec2{ 0, -1 } })
-            empty &= !world::villageAt(h.x, h.y, seed, &gen).exists &&
-                     !world::dungeonAt(h.x, h.y, seed).exists &&
-                     !world::lairAt(h.x, h.y, seed, &gen).exists;
+        for (const glm::ivec2 h : { glm::ivec2{ -1, -1 }, glm::ivec2{ -1, 0 }, glm::ivec2{ 0, -1 } }) {
+            empty &= !world::dungeonAt(h.x, h.y, seed).exists &&
+                     !world::lairAt(h.x, h.y, seed, &gen).exists &&
+                     !world::treasureAt(h.x, h.y, seed, &gen).exists;
+            if (world::villageAt(h.x, h.y, seed, &gen).exists) empty &= h == a;
+        }
         if (empty) ++homeEmpty;
 
         // Места — те, что отдают запросы мира: деревни, башня, клад,
@@ -1696,21 +1716,81 @@ void testSliceAroundStartVillage() {
                                                    r * 1031u);
                 if (id != mobs::MOB_NONE && mobs::mobRegistry().get(id).hostile) hostile.insert(id);
             }
-        if (hostile.size() >= 3) ++kinds3;
+        if (hostile.size() >= 3 && p.complete()) ++kinds3;
     }
     char m[240];
-    std::snprintf(m, sizeof(m), "миров %d: срез целиком %d, на восток %d, роли в своих ячейках %d, "
-                  "околица пуста %d", WORLDS, complete, east, cellsOk, homeEmpty);
-    check(complete == WORLDS, m);
-    check(cellsOk == WORLDS && homeEmpty == WORLDS, "роли — в своих ячейках, околица — пуста");
-    check(east > 0 && east < WORLDS, "дорога ведёт то на восток, то на юг");
+    std::snprintf(m, sizeof(m), "миров %d: срез целиком %d, на островке %d; на восток %d, на юг %d, "
+                  "на запад %d, на север %d", WORLDS, complete, islands, dirs[0], dirs[1], dirs[2],
+                  dirs[3]);
+    check(complete + islands == WORLDS && islands <= WORLDS / 16, m);
+    std::snprintf(m, sizeof(m), "роли — в своих ячейках %d, околица без подземелий, логов и кладов %d",
+                  cellsOk, homeEmpty);
+    check(cellsOk == WORLDS && homeEmpty == WORLDS, m);
+    check(dirs[0] > 0 && dirs[1] > 0 && dirs[2] > 0 && dirs[3] > 0,
+          "дорога ведёт во все четыре стороны");
     std::snprintf(m, sizeof(m), "места стоят в мире: %d, дорога между деревнями: %d, "
-                  "не налезают друг на друга: %d, в пределах 800 блоков: %d",
-                  sites, roads, apart, close);
-    check(sites == WORLDS && roads == WORLDS && apart == WORLDS && close == WORLDS, m);
+                  "не налезают друг на друга: %d, в пределах 800 блоков: %d (из %d целых)",
+                  sites, roads, apart, close, complete);
+    check(sites == complete && roads == WORLDS && apart >= complete && close == complete, m);
     std::snprintf(m, sizeof(m), "не меньше трёх враждебных видов в срезе: %d из %d; родов логова %zu",
-                  kinds3, WORLDS, lairKinds.size());
-    check(kinds3 == WORLDS && lairKinds.size() >= 3, m);
+                  kinds3, complete, lairKinds.size());
+    check(kinds3 == complete && lairKinds.size() >= 3, m);
+
+    // ---- 1б. Дорога проходима: по вокселям между колодцами ----
+    //
+    // Дорога идёт от колодца прямо, а дома стоят кольцом: дом, двор,
+    // фонарь или станок на её линии перегораживали путь — камень под
+    // ними не ложится, и «дорога» кончалась стеной. Под линией дороги
+    // нет ничего построенного; мощёно всё, кроме бродов через реку.
+    {
+        constexpr i32 ROADS = 12;
+        i32 clear = 0, pavedAll = 0;
+        for (i32 k = 0; k < ROADS; ++k) {
+            const u64 seed = (u64)(k + 3) * 0xD1342543DE82EF95ull + 0x2545F4914F6CDD1Dull;
+            world::TerrainGenerator gen(seed);
+            const world::SlicePlan& p = world::slicePlan(seed);
+            const glm::ivec2 nc = p.at(SliceRole::NextVillage).cell;
+            const auto v0 = world::villageAt(0, 0, seed, &gen);
+            const auto v1 = world::villageAt(nc.x, nc.y, seed, &gen);
+            if (!v0.exists || !v1.exists) continue;
+            Voxels v{ gen, seed, {}, {} };
+            const glm::ivec3 a = v0.center, b = v1.center;
+            const i32 dx = b.x - a.x, dz = b.z - a.z;
+            const i32 steps = std::max(std::abs(dx), std::abs(dz));
+            i32 built = 0, paved = 0, wet = 0, points = 0;
+            for (i32 i = 0; i <= steps; ++i) {
+                const i32 x = a.x + dx * i / steps, z = a.z + dz * i / steps;
+                // Сам колодец — начало дороги, а не преграда на ней.
+                if (dist2({ x, 0, z }, a) < 16 || dist2({ x, 0, z }, b) < 16) continue;
+                ++points;
+                const i32 s = gen.surfaceHeight(x, z);
+                bool here = false;
+                for (i32 y = s - 8; y <= s + 12 && !here; ++y) {
+                    switch (v.at(x, y, z)) {
+                        case world::WOOD: case world::LEAVES: case world::PLANK:
+                        case world::THATCH: case world::GLASS: case world::LANTERN:
+                        case world::BRICK: case world::TORCH: case world::TRUNK:
+                        case world::WORKBENCH: case world::ANVIL: case world::ALCHEMY_TABLE:
+                        case world::ENCHANT_ALTAR:
+                            here = true;
+                            break;
+                        default:
+                            break;
+                    }
+                }
+                built += here ? 1 : 0;
+                i32 g = s + 12;
+                while (g > 0 && !v.solid(x, g, z) && v.at(x, g, z) != world::WATER) --g;
+                paved += v.at(x, g, z) == world::STONE ? 1 : 0;
+                wet   += v.at(x, g, z) == world::WATER ? 1 : 0;
+            }
+            if (built == 0) ++clear;
+            if (points > 0 && paved + wet == points) ++pavedAll;
+        }
+        std::snprintf(m, sizeof(m), "дорога от колодца до колодца: ничего поперёк в %d из %d, "
+                      "мощена (кроме бродов) в %d", clear, ROADS, pavedAll);
+        check(clear == ROADS && pavedAll == ROADS, m);
+    }
 
     // ---- 2. Одно и то же зерно — один и тот же срез ----
     {
@@ -1719,7 +1799,7 @@ void testSliceAroundStartVillage() {
         world::slicePlan(seed + 1);
         world::slicePlan(seed + 2);   // вытеснить из памяти
         const world::SlicePlan& b = world::slicePlan(seed);
-        bool same = a.east == b.east;
+        bool same = a.dir == b.dir;
         for (u32 r = 0; r < (u32)SliceRole::Count; ++r)
             same &= a.sites[r].exists == b.sites[r].exists && a.sites[r].center == b.sites[r].center;
         check(same, "срез — чистая функция зерна: посчитанный заново тот же");
@@ -15603,7 +15683,7 @@ void testRoadConnectsVillages() {
 
 // ------------------------------------------------------------
 void testCourierWalksTheRoad() {
-    group("посыльный: выходит на дорогу и идёт из деревни в деревню");
+    group("караван в мире: караванщик на дороге, убит — груз на землю (шаг 4.5)");
 
     world::blocks();
     items::items();
@@ -15641,90 +15721,76 @@ void testCourierWalksTheRoad() {
 
     ecs::Registry reg;
     npc::NpcSpawner spawner;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
 
-    auto findCourier = [&]() -> ecs::Entity {
+    // Караван в пути — запись поселения: от деревни A к деревне B, вышел
+    // в полночь десятых суток, придёт в полночь одиннадцатых; сейчас —
+    // середина пути, рядом с игроком.
+    auto& settlements = spawner.settlements();
+    const i32 ax = (i32)std::floor((f32)A.x / 256.f), az = (i32)std::floor((f32)A.z / 256.f);
+    const i32 bx = (i32)std::floor((f32)B.x / 256.f), bz = (i32)std::floor((f32)B.z / 256.f);
+    settlements.setTime(10.5 * DAY);
+    settlement::Settlement* from = settlements.at(world.generator(), ax, az, SEED);
+    settlement::Settlement* to   = settlements.at(world.generator(), bx, bz, SEED);
+    check(from && to, "поселения на концах дороги построены");
+    if (!from || !to) { jobs::gJobs.stop(); return; }
+    from->outgoing.clear();
+    from->links = { settlement::Link{ to->id, 1 } };
+    settlement::Caravan cv;
+    cv.to = to->id;
+    cv.arrives = 11;
+    cv.cargo = { settlement::Stock{ items::ITEM_BREAD, 12 } };
+    from->outgoing.push_back(cv);
+    const u64 key = settlement::caravanKey(from->id, to->id, 11);
+
+    auto findCaravan = [&]() -> ecs::Entity {
         auto& pool = reg.pool<npc::NpcTag>();
         for (usize i = 0; i < pool.size(); ++i) {
             ecs::Entity e = pool.entityAt((u32)i);
             auto* t = pool.get(e);
-            if (t && t->id == npc::NPC_COURIER) return e;
+            if (t && t->id == npc::NPC_COURIER && t->persistKey == key) return e;
         }
         return ecs::Entity{};
     };
 
-    // Посыльные проверяются раз в четыре секунды — это 240 кадров.
-    ecs::Entity courier{};
-    for (int i = 0; i < 60 * 9 && !courier.valid(); ++i) {
+    ecs::Entity driver{};
+    for (int i = 0; i < 60 * 5 && !driver.valid(); ++i) {
         spawner.update(world, reg, sim::one({ ecs::Entity{}, playerPos }), SEED);
-        courier = findCourier();
+        driver = findCaravan();
     }
-    check(courier.valid(), "посыльный вышел на дорогу");
-    if (!courier.valid()) { jobs::gJobs.stop(); return; }
+    check(driver.valid(), "караван в пути вышел в мир караванщиком");
+    if (!driver.valid()) { jobs::gJobs.stop(); return; }
 
-    auto* ai = reg.get<npc::NpcAI>(courier);
-    auto* tf = reg.get<ecs::Transform>(courier);
-    check(ai && tf, "у посыльного есть и рассудок, и место");
+    auto* ai = reg.get<npc::NpcAI>(driver);
+    auto* tf = reg.get<ecs::Transform>(driver);
+    check(ai && tf && ai->state == npc::NpcAI::Travel, "он в пути");
     if (!ai || !tf) { jobs::gJobs.stop(); return; }
-    check(ai->state == npc::NpcAI::Travel, "и он именно в пути");
-
-    // Он стоит НА дороге, а не рядом с ней.
     {
         const glm::vec2 P{ tf->position.x, tf->position.z };
-        const glm::vec2 a2{ (f32)A.x, (f32)A.z }, b2{ (f32)B.x, (f32)B.z };
-        const glm::vec2 v = b2 - a2;
-        f32 t = glm::dot(P - a2, v) / glm::dot(v, v);
-        t = std::max(0.f, std::min(1.f, t));
-        check(glm::distance(a2 + v * t, P) < 4.f, "и стоит на полотне");
+        const glm::vec2 mid{ (f32)(A.x + B.x) * 0.5f + 0.5f, (f32)(A.z + B.z) * 0.5f + 0.5f };
+        check(glm::distance(P, mid) < 4.f, "там, докуда дошёл по часам мира, — на середине дороги");
+        check(glm::distance(glm::vec2(ai->travelTarget.x, ai->travelTarget.z),
+                            glm::vec2((f32)B.x + 0.5f, (f32)B.z + 0.5f)) < 0.01f,
+              "и идёт к колодцу получателя");
     }
 
-    // ---- Идёт к цели ----
-    const glm::vec3 target = ai->travelTarget;
-    const f32 before = glm::distance(glm::vec2(tf->position.x, tf->position.z),
-                                     glm::vec2(target.x, target.z));
-    for (int i = 0; i < 60 * 3; ++i)
-        npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, playerPos }), day, 1.f / 60.f);
-    const f32 after = glm::distance(glm::vec2(tf->position.x, tf->position.z),
-                                    glm::vec2(target.x, target.z));
+    // ---- Убит — груз на землю, каравана больше нет ----
+    if (auto* hp = reg.get<ecs::Health>(driver)) hp->current = 0.f;
+    spawner.update(world, reg, sim::one({ ecs::Entity{}, playerPos }), SEED);
+    u32 bread = 0;
     {
-        char m[140];
-        std::snprintf(m, sizeof(m), "до цели было %.1f, стало %.1f",
-                      (double)before, (double)after);
-        check(true, m);
+        auto& pool = reg.pool<items::ItemPickup>();
+        for (usize i = 0; i < pool.size(); ++i)
+            if (const auto* pk = pool.get(pool.entityAt((u32)i)); pk && pk->stack.itemId == items::ITEM_BREAD)
+                bread += pk->stack.count;
     }
-    check(after < before - 5.f, "за три секунды он заметно приблизился к цели");
-
-    // ---- Дойдя, разворачивается ----
-    //
-    // Ставим его вплотную к цели: ждать, пока он пройдёт сотню
-    // метров, проверка не должна.
-    const glm::vec3 home = ai->homePos;
-    tf->position = glm::vec3(target.x, tf->position.y, target.z);
-    for (int i = 0; i < 12; ++i)
-        npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, playerPos }), day, 1.f / 60.f);
-    check(glm::distance(glm::vec2(ai->travelTarget.x, ai->travelTarget.z),
-                        glm::vec2(home.x, home.z)) < 0.01f,
-          "дойдя, он повернул к тому концу, откуда вышел");
-    check(glm::distance(glm::vec2(ai->homePos.x, ai->homePos.z),
-                        glm::vec2(target.x, target.z)) < 0.01f,
-          "а прежняя цель стала домом");
-
-    // ---- Их не становится толпа ----
-    for (int i = 0; i < 60 * 30; ++i)
-        spawner.update(world, reg, sim::one({ ecs::Entity{}, playerPos }), SEED);
-    int couriers = 0;
-    {
-        auto& pool = reg.pool<npc::NpcTag>();
-        for (usize i = 0; i < pool.size(); ++i) {
-            auto* t = pool.get(pool.entityAt((u32)i));
-            if (t && t->id == npc::NPC_COURIER) ++couriers;
-        }
-    }
-    {
-        char m[120];
-        std::snprintf(m, sizeof(m), "за полминуты посыльных стало %d", couriers);
-        check(true, m);
-    }
-    check(couriers <= 2, "на дороге их двое, а не толпа");
+    check(bread == 12, "груз каравана лёг на землю — ровно то, что он вёз");
+    check(!settlements.caravanOnRoad(from->id, key) && from->outgoing.empty(),
+          "каравана в записи больше нет");
+    bool lost = false;
+    for (const auto& e : from->journal) lost = lost || e.type == settlement::EventType::CaravanLost;
+    check(lost && from->touched, "у отправителя — событие «караван пропал в пути», регион тронут");
+    check(settlements.robCaravan(from->id, key, 0).empty(), "второй раз его не отнять");
 
     jobs::gJobs.stop();
 }
@@ -16534,13 +16600,14 @@ void testModelsAreVoxelsEverywhere() {
 
         std::vector<world::FloraInstance> placed;
         auto voxel = [&](i32 x, i32 y, i32 z) -> u16 {
-            return (u32)y < (u32)world::CHUNK_SIZE_Y ? chunk->voxels[world::chunkIndex(x, y, z)]
-                                                     : world::AIR;
+            return chunk->inBounds(x, y, z) ? chunk->voxels[world::chunkIndex(x, y, z)]
+                                            : world::AIR;
         };
         world::collectBlockModels(voxel, placed);
         check(placed.size() == 1 && placed[0].kind == world::FloraKind::Torch &&
-              placed[0].lx == 7 && placed[0].y == 11 && placed[0].lz == 9,
-              "вместо граней — запись модели на месте факела");
+              placed[0].lx == 7 && placed[0].y == 11 && placed[0].lz == 9 &&
+              placed[0].variant == 0,
+              "вместо граней — запись модели на месте факела, на полу");
         check(!placed.empty() && world::floraStillStands(placed[0], voxel),
               "стоит, пока стоит блок");
         chunk->voxels[world::chunkIndex(7, 11, 9)] = world::AIR;
@@ -16581,15 +16648,163 @@ void testModelsAreVoxelsEverywhere() {
         }
     }
 
+    // ---- 3б. Факел у стены — на стене, в скобе ----
+    //
+    // Блок TORCH ориентации не хранит, и факел, поставленный на боковую
+    // грань стены, стоял посреди пустого блока, в воздухе. Теперь опору дают соседи (world::torchWall): пол — стоит,
+    // нет пола, но есть стена — висит на ней в железной скобе; сам
+    // факел тот же, воксель в воксель.
+    {
+        // Опора по соседям: пол первым, стены — по порядку четвертей.
+        std::set<std::tuple<i32, i32, i32>> solidAt;
+        auto solid = [&](i32 x, i32 y, i32 z) { return solidAt.count({ x, y, z }) > 0; };
+        static const i32 SIDE[4][2] = { { 0, -1 }, { -1, 0 }, { 0, 1 }, { 1, 0 } };
+        bool sides = true;
+        for (i32 q = 0; q < 4; ++q) {
+            solidAt = { { SIDE[q][0], 0, SIDE[q][1] } };
+            sides &= world::torchWall(solid, 0, 0, 0) == q;
+        }
+        check(sides, "стена с −Z, −X, +Z, +X — четверти 0, 1, 2, 3");
+        solidAt = { { 0, -1, 0 }, { 1, 0, 0 } };
+        const bool floor = world::torchWall(solid, 0, 0, 0) == world::TORCH_ON_FLOOR;
+        solidAt = { { 1, 0, 0 }, { 0, 0, 1 } };
+        const bool corner = world::torchWall(solid, 0, 0, 0) == 2;
+        solidAt = { { 0, 1, 0 } };
+        const bool air = world::torchWall(solid, 0, 0, 0) == world::TORCH_ON_FLOOR;
+        check(floor && corner && air,
+              "пол важнее стены, в углу — первая стена по порядку, без опоры — стоит");
+
+        // Стена — в соседнем чанке: запись читает соседа (sampleVoxel),
+        // а пока соседа нет, стоит на месте.
+        auto here = std::make_unique<world::Chunk>();
+        auto east = std::make_unique<world::Chunk>();
+        here->voxels[world::chunkIndex(world::CHUNK_SIZE - 1, 40, 5)] = world::TORCH;
+        east->voxels[world::chunkIndex(0, 40, 5)] = world::STONE;
+        world::ChunkNeighbors nb;
+        auto collect = [&](const world::ChunkNeighbors& n) {
+            std::vector<world::FloraInstance> out;
+            world::collectBlockModels(
+                [&](i32 x, i32 y, i32 z) { return world::sampleVoxel(*here, n, x, y, z); }, out);
+            return out;
+        };
+        const auto alone = collect(nb);
+        nb.px = east.get();
+        const auto hung = collect(nb);
+        check(alone.size() == 1 && alone[0].variant == 0,
+              "соседа ещё нет — его блок не опора, факел стоит");
+        check(hung.size() == 1 && hung[0].variant == world::TORCH_ON_WALL &&
+              world::floraQuarter(hung[0]) == 3 && hung[0].offset == 0x88,
+              "стена в соседнем чанке — висит на ней, повёрнут к +X");
+
+        // Модель: факел тот же, воксель в воксель, и скоба у стены.
+        const render::VoxelModel& torch = items::itemModel(items::ITEM_TORCH);
+        const render::VoxelModel& wall = items::wallTorchModel();
+        const render::VoxelModel w0 =
+            render::buildFloraModel(world::FloraKind::Torch, world::TORCH_ON_WALL, 0);
+        check(w0.cells == wall.cells && w0.voxelSize == render::MODEL_VOXEL,
+              "в мире на стене — эта модель, тем же вокселем");
+        // Где в ней факел: сдвиг, при котором все его воксели на месте.
+        i32 lift = -1, off = -1;
+        for (i32 dy = 0; dy + torch.sy <= wall.sy && lift < 0; ++dy)
+            for (i32 dz = 0; dz + torch.sz <= wall.sz && lift < 0; ++dz) {
+                bool same = wall.sx == torch.sx;
+                for (i32 y = 0; y < torch.sy && same; ++y)
+                    for (i32 z = 0; z < torch.sz && same; ++z)
+                        for (i32 x = 0; x < torch.sx && same; ++x)
+                            if (torch.solid(x, y, z))
+                                same = wall.at(x, y + dy, z + dz) == torch.at(x, y, z);
+                if (same) { lift = dy; off = dz; }
+            }
+        check(lift > 0 && off > 0, "факел на стене — тот же факел, воксель в воксель, поднятый над полом");
+        // Скоба: всё, что не факел, — железо, касается стены (z = 0) и
+        // связано с древком: ни одного висящего в воздухе вокселя.
+        usize bracket = 0, atWall = 0;
+        std::set<std::tuple<i32, i32, i32>> vox;
+        for (i32 y = 0; y < wall.sy; ++y)
+            for (i32 z = 0; z < wall.sz; ++z)
+                for (i32 x = 0; x < wall.sx; ++x) {
+                    if (!wall.solid(x, y, z)) continue;
+                    vox.insert({ x, y, z });
+                    const bool ofTorch = lift >= 0 && y >= lift && z >= off && z < off + torch.sz &&
+                                         torch.solid(x, y - lift, z - off);
+                    if (!ofTorch) ++bracket;
+                    if (z == 0) ++atWall;
+                }
+        std::set<std::tuple<i32, i32, i32>> seen;
+        std::vector<std::tuple<i32, i32, i32>> todo;
+        for (const auto& v : vox) if (std::get<2>(v) == 0) { todo.push_back(v); seen.insert(v); break; }
+        while (!todo.empty()) {
+            const auto [x, y, z] = todo.back();
+            todo.pop_back();
+            for (const auto& d : { std::tuple{ 1, 0, 0 }, std::tuple{ -1, 0, 0 }, std::tuple{ 0, 1, 0 },
+                                   std::tuple{ 0, -1, 0 }, std::tuple{ 0, 0, 1 }, std::tuple{ 0, 0, -1 } }) {
+                const std::tuple<i32, i32, i32> n{ x + std::get<0>(d), y + std::get<1>(d),
+                                                   z + std::get<2>(d) };
+                if (vox.count(n) && seen.insert(n).second) todo.push_back(n);
+            }
+        }
+        std::snprintf(m, sizeof(m), "скоба: %zu вокселей, у стены %zu; от стены до пламени связано "
+                      "%zu из %zu", bracket, atWall, seen.size(), vox.size());
+        check(bracket >= 12 && atWall >= 8 && seen.size() == vox.size(), m);
+        // Сетка — во всю глубину блока и чётной ширины: стоит серединой
+        // на середине, и стена — ровно грань блока.
+        check(wall.sz * wall.voxelSize == 1.f && wall.sx % 2 == 0 &&
+              render::floraHalfWidth(world::FloraKind::Torch, world::TORCH_ON_WALL, 0) <= 0.5f,
+              "сетка во всю глубину блока: скоба касается стены гранью блока");
+
+        // Поворот как в flora.vert (четверть — байт q·64 из 255): плита
+        // скобы — у той стены, что назвал torchWall, на её грани.
+        bool turned = true;
+        for (i32 q = 0; q < 4; ++q) {
+            const f32 yaw = (f32)(q * 64) / 255.f * 6.2831853f;
+            const f32 c = std::cos(yaw), sn = std::sin(yaw);
+            const glm::vec2 plate{ 0.f, -0.5f + 0.5f * wall.voxelSize };
+            const glm::vec2 p{ c * plate.x + sn * plate.y, -sn * plate.x + c * plate.y };
+            turned &= std::fabs(p.x - 0.5f * (f32)SIDE[q][0]) < 0.03f &&
+                      std::fabs(p.y - 0.5f * (f32)SIDE[q][1]) < 0.03f;
+        }
+        check(turned, "повёрнутая моделью, скоба приходит к своей стене");
+
+        // Рамка цели — у той же стены.
+        bool boxes = true;
+        for (i32 q = 0; q < 4; ++q) {
+            glm::vec3 lo, hi;
+            boxes &= items::placedModelBox(world::TORCH, q, lo, hi) && lo.y > 0.f && hi.y < 1.f &&
+                     lo.x >= -1e-4f && lo.z >= -1e-4f && hi.x <= 1.f + 1e-4f && hi.z <= 1.f + 1e-4f;
+            const f32 nearWall = SIDE[q][0] < 0 ? lo.x : SIDE[q][0] > 0 ? 1.f - hi.x
+                               : SIDE[q][1] < 0 ? lo.z : 1.f - hi.z;
+            const f32 far = SIDE[q][0] < 0 ? hi.x : SIDE[q][0] > 0 ? 1.f - lo.x
+                          : SIDE[q][1] < 0 ? hi.z : 1.f - lo.z;
+            boxes &= std::fabs(nearWall) < 1e-4f && far < 0.5f;
+        }
+        check(boxes, "рамка цели висящего факела — у его стены и над полом");
+        const std::string el = readSource("app/src/main/cpp/src/render/entity_layer.cpp");
+        check(el.find("torchWall(") != std::string::npos &&
+              el.find("placedModelBox(hit.blockType, wall") != std::string::npos,
+              "рамка под прицелом спрашивает стену");
+
+        // Сборка кадра: на середине блока, без сдвига, со своей четвертью.
+        render::FloraBatch batch;
+        batch.begin(glm::vec3(8.f, 42.f, 8.f),
+                    render::floraQuality(config::VegetationQuality::High, config::ObjectDetail::High));
+        if (!hung.empty()) batch.addChunk(glm::vec3(0.f), { hung[0] });
+        batch.finish(nullptr);
+        check(batch.instances().size() == 1 &&
+              std::fabs(batch.instances()[0].pos.x - ((f32)world::CHUNK_SIZE - 0.5f)) < 1e-4f &&
+              std::fabs(batch.instances()[0].pos.z - 5.5f) < 1e-4f &&
+              (batch.instances()[0].params & 0xFFu) == 3u << 6,
+              "в кадре — на середине своего блока, четверть поворота — к стене");
+    }
+
     // ---- 4. Рамка цели — по модели, а не вокруг пустого куба ----
     {
         glm::vec3 lo, hi;
-        check(items::placedModelBox(world::TORCH, lo, hi), "у факела своя коробка");
+        check(items::placedModelBox(world::TORCH, world::TORCH_ON_FLOOR, lo, hi), "у факела своя коробка");
         check(lo.y == 0.f && hi.y < 0.7f && hi.x - lo.x < 0.3f &&
               std::fabs((lo.x + hi.x) * 0.5f - 0.5f) < 1e-4f &&
               std::fabs((lo.z + hi.z) * 0.5f - 0.5f) < 1e-4f,
-              "коробка факела — палка посреди блока");
-        check(!items::placedModelBox(world::STONE, lo, hi), "у камня — весь блок");
+              "коробка факела на полу — палка посреди блока");
+        check(!items::placedModelBox(world::STONE, world::TORCH_ON_FLOOR, lo, hi), "у камня — весь блок");
         const std::string src = readSource("app/src/main/cpp/src/render/entity_layer.cpp");
         check(src.find("placedModelBox(hit.blockType") != std::string::npos,
               "рамка под прицелом берёт коробку модели");
@@ -17633,10 +17848,16 @@ void testSpawnSearchFindsGoodGround() {
         // Два мира, а не один: редкие причины — провал, логово —
         // в одном отдельно взятом мире могут не встретиться вовсе,
         // и проверка «причина работает» выродилась бы в «повезло».
+        //
+        // Область — полторы тысячи блоков в каждую сторону: ближние
+        // ячейки занимает срез у начала пути (world/slice.h), а в его
+        // ячейках провалов нет. В ±512 их не осталось ни одного, в
+        // ±1024 шагом 32 — один, на одной точке; здесь их семь при
+        // том же числе точек, что у ±1024 шагом 16.
         for (u64 sd : { 0x5EED1ull, 0xC0FFEEull }) {
             world::TerrainGenerator gen(sd);
-            for (i32 z = -512; z <= 512; z += 16)
-                for (i32 x = -512; x <= 512; x += 16) {
+            for (i32 z = -1536; z <= 1536; z += 24)
+                for (i32 x = -1536; x <= 1536; x += 24) {
                     i32 y = 0;
                     counts[(u32)world::spawnPointCheck(gen, sd, x, z, y)] += 1;
                     ++total;
@@ -24058,7 +24279,8 @@ void testSettlementState() {
         check(store.markDead(sid, victim) && s->alive() == before - 1 && store.isDead(sid, victim),
               "смерть жителя — отклонение: на одного живого меньше");
         check(!store.markDead(sid, victim), "дважды умереть нельзя");
-        check(store.deviationCount() == 1, "отклонение одно — у этого поселения");
+        check(store.deviationCount() == store.members(settlement::regionOf(sid)).size(),
+              "в сохранение — регион тронутого поселения, и только он");
 
         save::ByteWriter w;
         store.write(w);
@@ -24398,7 +24620,12 @@ void testSettlementTime() {
     // ---- 6. Сохранение и вмешательство ----
     {
         const auto [sx, sz] = cells[2];
-        const auto [qx, qz] = cells[3];
+        // Тихая — из другого региона: регион тронутой сохраняется целиком.
+        std::pair<i32, i32> other = cells[3];
+        for (const auto& c : cells)
+            if (settlement::regionOf(settlement::settlementId(c.first, c.second)) !=
+                settlement::regionOf(settlement::settlementId(sx, sz))) { other = c; break; }
+        const auto [qx, qz] = other;
         settlement::Settlements store;
         store.setTime(10.0 * DAY + 3.0);
         settlement::Settlement* s = store.at(gen, sx, sz, SEED);
@@ -24416,8 +24643,10 @@ void testSettlementTime() {
         store.at(gen, sx, sz, SEED);
         store.at(gen, qx, qz, SEED);
         check(s->alive() < people - killed, "без земледельцев и хлеба — голодная смерть");
-        check(store.deviationCount() == 1,
-              "сохраняется только то, во что вмешались: тихая деревня выводится заново");
+        const std::vector<settlement::SettlementId> kept = store.saved();
+        check(kept == store.members(settlement::regionOf(s->id)) &&
+                  std::find(kept.begin(), kept.end(), quiet->id) == kept.end(),
+              "сохраняется регион, в который вмешались: тихий регион выводится заново");
 
         save::ByteWriter w;
         store.write(w);
@@ -24549,12 +24778,22 @@ void testSettlementEvents() {
     // ---- 3. История «почему» ----
     //
     // Игрок убил земледельцев и охотников — начался голод — житель
-    // умер от голода. Причины ведут от смерти к игроку.
+    // умер от голода. Причины ведут от смерти к игроку. Деревня —
+    // одинокая, без дорог в своём регионе: соседи по дороге привезли бы
+    // хлеба (шаг 4.4), и голод кончился бы раньше смерти.
     const u64 PLAYER = ecs::keyedStableId(1, 42);
+    std::pair<i32, i32> lonely = cells[1];
+    for (const auto& c : cells) {
+        settlement::Settlement b;
+        if (settlement::baseline(gen, c.first, c.second, SEED, b) && b.links.empty()) {
+            lonely = c;
+            break;
+        }
+    }
     {
         settlement::Settlements store;
         store.setTime(3.0 * DAY + 1.0);
-        settlement::Settlement* s = store.at(gen, cells[1].first, cells[1].second, SEED);
+        settlement::Settlement* s = store.at(gen, lonely.first, lonely.second, SEED);
         if (!s) { check(false, "поселение построено"); return; }
         u64 lastFeeder = 0;
         for (const auto& r : s->residents)
@@ -24565,7 +24804,8 @@ void testSettlementEvents() {
             }
         s->stock.clear();
         store.setTime(12.0 * DAY + 1.0);
-        store.at(gen, cells[1].first, cells[1].second, SEED);
+        store.at(gen, lonely.first, lonely.second, SEED);
+        check(s->links.empty(), "деревня без дорог к соседям нашлась");
 
         const settlement::Event* began = nullptr;
         const settlement::Event* starved = nullptr;
@@ -24653,6 +24893,768 @@ void testSettlementEvents() {
                 }
             check(killed, "убитые земледельцы после загрузки мертвы");
         }
+    }
+}
+
+// ------------------------------------------------------------
+// Поселения: порядок вопросов и независимость друг от друга
+// ------------------------------------------------------------
+//
+// Раздел XXVIII «Больших королевств», п. 2 и 12 (docs/WORLD_SIMULATION.md
+// §8). Поселение — функция зерна, рельефа, времени и вмешательств в него
+// самого: не того, в каком порядке участники к нему пришли и сколько
+// соседей уже построено, и не того, что случилось с соседями. Общего
+// такта и общего состояния у поселений нет. Государств и правил между
+// поселениями ещё нет (этап 4), и «изменение одного влияет на связанные
+// только через существующие правила» здесь — «не влияет вовсе».
+void testSettlementsAreIndependent() {
+    group("поселения: порядок вопросов и независимость друг от друга (XXVIII, п. 2 и 12)");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    using settlement::Profession;
+    constexpr u64 SEED = 0x71A6E;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    world::TerrainGenerator gen(SEED);
+
+    std::vector<std::pair<i32, i32>> cells;
+    for (i32 sz = -7; sz <= 7; ++sz)
+        for (i32 sx = -7; sx <= 7; ++sx)
+            if (world::villageAt(sx, sz, SEED, &gen).exists) cells.push_back({ sx, sz });
+    check(cells.size() >= 6, "деревень в округе хватает");
+    if (cells.size() < 6) return;
+
+    // Деревня, где без земледельцев начнётся голод: на ней проверяется,
+    // что вмешательство вообще до чего-то доходит.
+    usize victim = cells.size();
+    for (usize i = 0; i < cells.size() && victim == cells.size(); ++i) {
+        settlement::Settlement s;
+        settlement::baseline(gen, cells[i].first, cells[i].second, SEED, s);
+        if (s.count(Profession::Farmer) > 0) victim = i;
+    }
+    check(victim < cells.size(), "деревня с земледельцами нашлась");
+    if (victim == cells.size()) return;
+
+    auto idOf = [&](usize i) { return settlement::settlementId(cells[i].first, cells[i].second); };
+    auto build = [&](settlement::Settlements& st, usize i) {
+        return st.at(gen, cells[i].first, cells[i].second, SEED);
+    };
+    // Вмешательство — одно и то же, в одно и то же время мира: убиты
+    // все земледельцы деревни-жертвы.
+    auto killFarmers = [&](settlement::Settlements& st) {
+        settlement::Settlement* s = build(st, victim);
+        if (!s) return;
+        std::vector<u64> farmers;
+        for (const auto& r : s->residents)
+            if (r.alive && r.job == Profession::Farmer) farmers.push_back(r.key);
+        for (u64 k : farmers) st.markDead(s->id, k, 0x5EEDu);
+    };
+    auto sameJournal = [](const settlement::Settlement& a, const settlement::Settlement& b) {
+        if (a.journal.size() != b.journal.size()) return false;
+        for (usize i = 0; i < a.journal.size(); ++i) {
+            const settlement::Event& x = a.journal[i];
+            const settlement::Event& y = b.journal[i];
+            if (x.id != y.id || x.type != y.type || x.day != y.day || x.where != y.where ||
+                x.source != y.source || x.target != y.target || x.cause != y.cause) return false;
+        }
+        return a.hunger == b.hunger && a.lastLoss == b.lastLoss;
+    };
+    auto same = [&](const settlement::Settlement* a, const settlement::Settlement* b) {
+        return a && b && sameSettlement(*a, *b) && a->simulatedTo == b->simulatedTo &&
+               sameJournal(*a, *b);
+    };
+
+    const f64 T1 = 70.0 * DAY + 0.35 * DAY;    // вмешательство
+    const f64 T  = 211.0 * DAY + 0.4 * DAY;    // к этому часу спрошены все
+
+    // ---- 1. Порядок вопросов не важен ----
+    //
+    // Три сеанса одного мира к одному часу: поселения спрошены по
+    // порядку, задом наперёд и вперемешку — частями, пока идут часы, —
+    // так, как участники обходили бы мир. Разные и число уже
+    // построенных соседей в момент вопроса, и нарезка догона.
+    {
+        settlement::Settlements fwd, back, mixed;
+        for (auto* st : { &fwd, &back, &mixed }) {
+            st->setTime(T1);
+            killFarmers(*st);
+        }
+        fwd.setTime(T);
+        for (usize i = 0; i < cells.size(); ++i) build(fwd, i);
+        back.setTime(T);
+        for (usize i = cells.size(); i-- > 0;) build(back, i);
+        mixed.setTime(T1 + 13.5 * DAY);
+        for (usize i = 1; i < cells.size(); i += 2) build(mixed, i);
+        mixed.setTime(T1 + 77.25 * DAY);
+        for (usize i = 0; i < cells.size(); i += 3) build(mixed, i);
+        build(mixed, victim);
+        mixed.setTime(T);
+        for (usize i = cells.size(); i-- > 0;) build(mixed, i);
+
+        bool order = true, events = false;
+        for (usize i = 0; i < cells.size(); ++i) {
+            const settlement::Settlement* a = fwd.find(idOf(i));
+            order = order && same(a, back.find(idOf(i))) && same(a, mixed.find(idOf(i)));
+            if (i == victim && a)
+                for (const auto& e : a->journal)
+                    events = events || e.type == settlement::EventType::Starved;
+        }
+        char m[200];
+        std::snprintf(m, sizeof(m), "%zu поселений по порядку, задом наперёд и вперемешку по ходу "
+                      "часов — те же жители, склад, места и журнал", cells.size());
+        check(order, m);
+        check(events, "и в журнале жертвы есть смерти от голода: сравнивали не пустые журналы");
+    }
+
+    // ---- 2. Соседи от вмешательства не меняются ----
+    //
+    // Два сеанса одного мира: в первом у деревни убиты все
+    // земледельцы, во втором — нет. Соседи к часу вмешательства уже
+    // построены и живут рядом с участником. Сама деревня разошлась,
+    // остальные к тому же часу те же, и причины событий не ведут из
+    // поселения в поселение. В сохранение уходит её регион.
+    {
+        settlement::Settlements hit, calm;
+        hit.setTime(T1);
+        calm.setTime(T1);
+        for (usize i = 0; i < cells.size(); ++i) {
+            build(hit, i);
+            build(calm, i);
+        }
+        killFarmers(hit);
+        hit.setTime(T);
+        calm.setTime(T);
+        for (usize i = 0; i < cells.size(); ++i) {
+            build(hit, i);
+            build(calm, i);
+        }
+        // Соседи по региону могут поделиться с жертвой хлебом (караваны,
+        // шаг 4.4), но только избытком сверх своих норм: никто из них
+        // не умирает из-за чужой беды. Поселения других регионов — те же
+        // до последней строки.
+        bool others = true, kin = true, ownCauses = true;
+        const settlement::RegionId home = settlement::regionOf(idOf(victim));
+        std::map<settlement::EventId, settlement::SettlementId> whereOf;
+        for (usize i = 0; i < cells.size(); ++i) {
+            const settlement::Settlement* a = hit.find(idOf(i));
+            const settlement::Settlement* c = calm.find(idOf(i));
+            if (i != victim && settlement::regionOf(idOf(i)) != home) others = others && same(a, c);
+            if (i != victim && settlement::regionOf(idOf(i)) == home)
+                kin = kin && a && c && a->alive() == c->alive();
+            if (!a) continue;
+            for (const auto& e : a->journal) {
+                whereOf[e.id] = e.where;
+                ownCauses = ownCauses && e.where == a->id;
+            }
+        }
+        // Причина, которую журналы ещё помнят, — из того же поселения.
+        usize linked = 0;
+        for (usize i = 0; i < cells.size(); ++i)
+            if (const settlement::Settlement* a = hit.find(idOf(i)))
+                for (const auto& e : a->journal) {
+                    const auto it = whereOf.find(e.cause);
+                    if (e.cause == 0 || it == whereOf.end()) continue;
+                    ++linked;
+                    ownCauses = ownCauses && it->second == e.where;
+                }
+        ownCauses = ownCauses && linked > 0;
+        const settlement::Settlement* hv = hit.find(idOf(victim));
+        const settlement::Settlement* cv = calm.find(idOf(victim));
+        check(hv && cv && !same(hv, cv) && hv->alive() < cv->alive(),
+              "тронутая деревня разошлась: убиты земледельцы, за ними — голод");
+        check(others, "поселения других регионов — те же, что в мире без вмешательства");
+        check(kin, "соседи по региону делятся только избытком: их жители живы");
+        check(ownCauses, "событие и его причина — в журнале того же поселения, а не соседа");
+        check(hit.saved() == hit.members(settlement::regionOf(idOf(victim))) &&
+                  calm.saved().empty(),
+              "в сохранение уходит один регион — тронутой деревни");
+    }
+}
+
+// ------------------------------------------------------------
+// Регион — единица догона (этап 4, шаг 4.2)
+// ------------------------------------------------------------
+//
+// Поселения региона живут вместе: строится и догоняется регион
+// целиком, повтор ищется по общему состоянию, в сохранение уходит
+// регион, в который вмешались (docs/audits/REGION_AUDIT.md §3). Обмена
+// между ними ещё нет, поэтому каждое поселение региона обязано
+// остаться тем же, что прожило бы в одиночку.
+void testRegionsLiveTogether() {
+    group("регион: поселения живут вместе — один догон, общий цикл, одно сохранение");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    constexpr u64 SEED = 0x71A6E;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    world::TerrainGenerator gen(SEED);
+    using settlement::regionOfCell;
+
+    // ---- 1. Геометрия: 5×5 ячеек, середина в кратных пяти ----
+    {
+        bool cells = true;
+        for (i32 c = -40; c <= 40; ++c) {
+            const i32 r = regionOfCell(c);
+            const i32 first = settlement::regionFirstCell(r);
+            cells = cells && first <= c && c < first + settlement::REGION_CELLS &&
+                    regionOfCell(first) == r && regionOfCell(first + 4) == r;
+        }
+        bool slice = true;
+        for (i32 c = -2; c <= 2; ++c) slice = slice && regionOfCell(c) == 0;
+        check(cells && regionOfCell(-3) == -1 && regionOfCell(3) == 1,
+              "регион — ячейки [5i − 2, 5i + 2], и в отрицательных координатах тоже");
+        check(slice, "срез у начала пути (ячейки от −2 до 2) — целиком в регионе (0, 0)");
+    }
+
+    // Регионы с деревнями: свой и соседи, в том числе отрицательные.
+    struct Reg { i32 rx, rz; std::vector<std::pair<i32, i32>> cells; };
+    std::vector<Reg> regs, solos;
+    for (i32 rz = -2; rz <= 1; ++rz)
+        for (i32 rx = -2; rx <= 1; ++rx) {
+            Reg r{ rx, rz, {} };
+            for (i32 sz = settlement::regionFirstCell(rz); sz < settlement::regionFirstCell(rz) + 5; ++sz)
+                for (i32 sx = settlement::regionFirstCell(rx); sx < settlement::regionFirstCell(rx) + 5; ++sx)
+                    if (world::villageAt(sx, sz, SEED, &gen).exists) r.cells.push_back({ sx, sz });
+            if (r.cells.size() >= 2) regs.push_back(r);
+            if (r.cells.size() == 1) solos.push_back(r);
+        }
+    check(regs.size() >= 4, "регионов с двумя деревнями и больше хватает");
+    if (regs.size() < 4) return;
+
+    // ---- 2. Спросили одно — построен и догнан весь регион ----
+    //
+    // Поселение одно в своём регионе — то же, что прожило бы одно,
+    // вплоть до журнала: обмена у него нет. Убитые земледельцы в первом
+    // поселении дают события, и повтор группы обязан их не пропустить.
+    {
+        bool whole = true, alone = true, sameTime = true;
+        i32 lonely = 0;
+        std::vector<Reg> all = regs;
+        all.insert(all.end(), solos.begin(), solos.end());
+        const f64 T = 300.0 * DAY + 0.6 * DAY;
+        for (const Reg& r : all) {
+            settlement::Settlements store;
+            store.setTime(40.0 * DAY);
+            settlement::Settlement* first = store.at(gen, r.cells[0].first, r.cells[0].second, SEED);
+            if (!first) { whole = false; continue; }
+            whole = whole && store.builtCount() == r.cells.size() &&
+                    store.members(settlement::regionOf(first->id)).size() == r.cells.size();
+            std::vector<u64> farmers;
+            for (const auto& res : first->residents)
+                if (res.alive && res.job == settlement::Profession::Farmer) farmers.push_back(res.key);
+            for (u64 k : farmers) store.markDead(first->id, k, 7);
+            store.setTime(T);
+            store.at(gen, r.cells.back().first, r.cells.back().second, SEED);
+
+            for (usize i = 0; i < r.cells.size(); ++i) {
+                const settlement::Settlement* got =
+                    store.find(settlement::settlementId(r.cells[i].first, r.cells[i].second));
+                sameTime = sameTime && got && got->simulatedTo == T;
+                if (!got || !got->links.empty()) continue;
+                ++lonely;
+                settlement::Settlement one;
+                settlement::baseline(gen, r.cells[i].first, r.cells[i].second, SEED, one);
+                settlement::advance(one, 40.0 * DAY);
+                if (i == 0)
+                    for (u64 k : farmers)
+                        for (auto& res : one.residents)
+                            if (res.key == k) res.alive = false;
+                settlement::advance(one, T);
+                bool journal = i == 0 || got->journal.size() == one.journal.size();
+                if (i > 0)
+                    for (usize k = 0; k < one.journal.size(); ++k)
+                        journal = journal && got->journal[k].id == one.journal[k].id;
+                alone = alone && sameSettlement(*got, one) && journal;
+            }
+        }
+        check(whole, "спросили одно поселение — построен весь его регион");
+        check(sameTime, "время у поселений региона одно");
+        char m[160];
+        std::snprintf(m, sizeof(m), "поселение, одно в регионе, — то же, что прожило бы одно "
+                      "(таких %d)", lonely);
+        check(alone && lonely > 0, m);
+    }
+
+    // ---- 3. Общий цикл находится: долгий срок — не долгий счёт ----
+    {
+        u64 worst = 0;
+        bool whole = true;
+        for (const Reg& r : regs) {
+            std::vector<settlement::Settlement> v(r.cells.size());
+            std::vector<settlement::Settlement*> g;
+            for (usize i = 0; i < r.cells.size(); ++i) {
+                settlement::baseline(gen, r.cells[i].first, r.cells[i].second, SEED, v[i]);
+                g.push_back(&v[i]);
+            }
+            const auto reps = settlement::advance(g, 100000.0 * DAY + 1.0);
+            for (const auto& rep : reps) {
+                whole = whole && !rep.truncated && rep.days == 100000;
+                worst = std::max(worst, rep.livedDays);
+            }
+        }
+        char m[160];
+        std::snprintf(m, sizeof(m), "сто тысяч суток региона — прожито по одним не больше %llu",
+                      (unsigned long long)worst);
+        check(whole && worst < 1000, m);
+    }
+
+    // ---- 4. Поселение, посчитанное дальше, ждёт остальных ----
+    //
+    // Пока не все в строю, каждый живёт сам, без обмена: прочие догоняют
+    // ушедшего вперёд поодиночке, и дальше регион живёт вместе. Свои
+    // сутки ушедший второй раз не проживает.
+    {
+        const Reg& r = regs[0];
+        std::vector<settlement::Settlement> v(r.cells.size()), w(r.cells.size());
+        std::vector<settlement::Settlement*> g, gw;
+        for (usize i = 0; i < r.cells.size(); ++i) {
+            settlement::baseline(gen, r.cells[i].first, r.cells[i].second, SEED, v[i]);
+            settlement::baseline(gen, r.cells[i].first, r.cells[i].second, SEED, w[i]);
+            g.push_back(&v[i]);
+            gw.push_back(&w[i]);
+        }
+        settlement::advance(v[0], 50.0 * DAY + 2.0);
+        const auto reps = settlement::advance(g, 90.0 * DAY + 2.0);
+        for (auto& x : w) settlement::advance(x, 50.0 * DAY + 2.0);
+        settlement::advance(gw, 90.0 * DAY + 2.0);
+        bool same = reps[0].livedDays <= 40;
+        for (usize i = 0; i < w.size(); ++i)
+            same = same && sameSettlement(v[i], w[i]) && v[i].simulatedTo == w[i].simulatedTo &&
+                   v[i].outgoing.size() == w[i].outgoing.size();
+        check(same, "загруженное дальше прочих не проживает свои сутки дважды");
+    }
+
+    // ---- 5. Сохраняется регион, в который вмешались, — весь ----
+    {
+        const Reg& r = regs[1];
+        settlement::Settlements store;
+        store.setTime(30.0 * DAY);
+        settlement::Settlement* s = store.at(gen, r.cells[0].first, r.cells[0].second, SEED);
+        if (!s) { check(false, "поселение построено"); return; }
+        store.markDead(s->id, s->residents.back().key, 7);
+        const std::vector<settlement::SettlementId> ids = store.saved();
+        check(ids.size() == r.cells.size() && ids == store.members(settlement::regionOf(s->id)),
+              "тронуто одно — в сохранение уходит весь регион");
+        save::ByteWriter wr;
+        store.write(wr);
+        settlement::Settlements loaded;
+        save::ByteReader rd(wr.data());
+        check(loaded.read(rd), "регион записан и прочитан");
+        loaded.setTime(80.0 * DAY);
+        store.setTime(80.0 * DAY);
+        loaded.at(gen, r.cells.back().first, r.cells.back().second, SEED);
+        store.at(gen, r.cells.back().first, r.cells.back().second, SEED);
+        bool same = true;
+        for (const auto& c : r.cells) {
+            const auto id = settlement::settlementId(c.first, c.second);
+            const settlement::Settlement* a = store.find(id);
+            const settlement::Settlement* b = loaded.find(id);
+            same = same && a && b && sameSettlement(*a, *b) && a->simulatedTo == b->simulatedTo;
+        }
+        check(same, "после загрузки регион живёт дальше тем же, что без неё");
+    }
+}
+
+// ------------------------------------------------------------
+// Дороги региона (этап 4, шаг 4.3)
+// ------------------------------------------------------------
+//
+// Деревня — в каждой пятой ячейке, и дорог между соседними ячейками
+// выходило 0,83 на регион при трёх деревнях. Теперь деревни региона
+// связаны остовом по расстоянию между колодцами, а прежние дороги — на
+// месте (world::regionRoads). Одно правило — для камня, улицы под
+// дорогой, обхода леса, посыльных и обмена.
+void testRegionRoads() {
+    group("дороги региона: каждая деревня связана, прежние дороги на месте, камень по вокселям");
+
+    world::blocks();
+    using slicecheck::Voxels;
+    using slicecheck::dist2;
+
+    // ---- 1. Связность и прежние дороги ----
+    i32 regions = 0, connected = 0, adjacentKept = 0, adjacent = 0, added = 0, crossOk = 0, cross = 0;
+    bool same = true;
+    for (u64 seed : { 0x71A6Eull, 12648430ull, 0xC0FFEEull }) {
+        world::TerrainGenerator gen(seed), gen2(seed);
+        for (i32 rz = -3; rz <= 3; ++rz)
+            for (i32 rx = -3; rx <= 3; ++rx) {
+                std::vector<glm::ivec2> vs;
+                const i32 x0 = world::regionFirstCell(rx), z0 = world::regionFirstCell(rz);
+                for (i32 sx = x0; sx < x0 + world::REGION_CELLS; ++sx)
+                    for (i32 sz = z0; sz < z0 + world::REGION_CELLS; ++sz)
+                        if (world::villageAt(sx, sz, seed, &gen).exists) vs.push_back({ sx, sz });
+                if (vs.size() < 2) continue;
+                ++regions;
+                const std::vector<world::RoadLink> roads = world::regionRoads(rx, rz, seed, &gen);
+                // Тот же мир в другом сеансе — та же сеть, в том же порядке.
+                const std::vector<world::RoadLink>& again = world::regionRoads(rx, rz, seed, &gen2);
+                same = same && again.size() == roads.size();
+                for (usize i = 0; same && i < roads.size(); ++i)
+                    same = roads[i].a == again[i].a && roads[i].b == again[i].b &&
+                           roads[i].from == again[i].from && roads[i].to == again[i].to;
+
+                std::map<std::pair<i32, i32>, i32> comp;
+                for (usize i = 0; i < vs.size(); ++i) comp[{ vs[i].x, vs[i].y }] = (i32)i;
+                std::vector<i32> parent(vs.size());
+                for (usize i = 0; i < parent.size(); ++i) parent[i] = (i32)i;
+                auto find = [&](i32 x) {
+                    while (parent[x] != x) x = parent[x] = parent[parent[x]];
+                    return x;
+                };
+                bool inside = true;
+                for (const world::RoadLink& r : roads) {
+                    const auto ia = comp.find({ r.a.x, r.a.y }), ib = comp.find({ r.b.x, r.b.y });
+                    inside = inside && r.inRegion && ia != comp.end() && ib != comp.end();
+                    if (ia != comp.end() && ib != comp.end()) parent[find(ia->second)] = find(ib->second);
+                    if (std::abs(r.a.x - r.b.x) + std::abs(r.a.y - r.b.y) != 1) ++added;
+                }
+                bool one = inside;
+                for (usize i = 1; i < vs.size(); ++i) one = one && find((i32)i) == find(0);
+                if (one) ++connected;
+                // Дороги соседних ячеек: внутри региона — в сети,
+                // через границу — у roadsFrom, без обмена.
+                for (usize i = 0; i < vs.size(); ++i)
+                    for (usize j = i + 1; j < vs.size(); ++j) {
+                        const glm::ivec2 d = vs[i] - vs[j];
+                        if (std::abs(d.x) + std::abs(d.y) != 1) continue;
+                        ++adjacent;
+                        for (const world::RoadLink& r : roads)
+                            if ((r.a == vs[i] && r.b == vs[j]) || (r.a == vs[j] && r.b == vs[i])) {
+                                ++adjacentKept;
+                                break;
+                            }
+                    }
+                for (const glm::ivec2 v : vs) {
+                    static const i32 SIDE[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+                    for (const auto& sd : SIDE) {
+                        const glm::ivec2 n{ v.x + sd[0], v.y + sd[1] };
+                        if (world::regionOfCell(n.x) == rx && world::regionOfCell(n.y) == rz) continue;
+                        if (!world::villageAt(n.x, n.y, seed, &gen).exists) continue;
+                        ++cross;
+                        std::vector<world::RoadLink> from;
+                        world::roadsFrom(v.x, v.y, seed, &gen, from);
+                        for (const world::RoadLink& r : from)
+                            if (!r.inRegion && (r.a == n || r.b == n)) { ++crossOk; break; }
+                    }
+                }
+            }
+    }
+    char m[240];
+    std::snprintf(m, sizeof(m), "регионов с двумя деревнями и больше %d: связаны целиком %d; "
+                  "новых дорог %d, дорог соседних ячеек на месте %d из %d", regions, connected,
+                  added, adjacentKept, adjacent);
+    check(regions > 50 && connected == regions && adjacentKept == adjacent && added > regions / 2, m);
+    std::snprintf(m, sizeof(m), "дороги через границу регионов на месте и без обмена: %d из %d",
+                  crossOk, cross);
+    check(crossOk == cross && cross > 0, m);
+    check(same, "та же сеть в другом сеансе — в том же порядке");
+
+    // ---- 2. Новые дороги — камень по вокселям, деревня их не загораживает ----
+    //
+    // Длинная дорога проходит и сквозь чужую постройку — руину, сторожку
+    // подземелья — как и прежние; а вот дом, двор, фонарь и станок
+    // деревни на конце дороги стоять на ней не должны.
+    {
+        constexpr u64 SEED = 0x71A6E;
+        world::TerrainGenerator gen(SEED);
+        i32 roads = 0, villageClear = 0, pavedAll = 0;
+        for (i32 rz = -1; rz <= 1 && roads < 10; ++rz)
+            for (i32 rx = -1; rx <= 1 && roads < 10; ++rx)
+                for (const world::RoadLink& r : world::regionRoads(rx, rz, SEED, &gen)) {
+                    if (std::abs(r.a.x - r.b.x) + std::abs(r.a.y - r.b.y) == 1 || roads >= 10) continue;
+                    ++roads;
+                    Voxels v{ gen, SEED, {}, {} };
+                    const glm::ivec3 a = r.from, b = r.to;
+                    const i32 dx = b.x - a.x, dz = b.z - a.z;
+                    const i32 steps = std::max(std::abs(dx), std::abs(dz));
+                    i32 inVillage = 0, paved = 0, wet = 0, points = 0;
+                    for (i32 i = 0; i <= steps; ++i) {
+                        const i32 x = a.x + dx * i / steps, z = a.z + dz * i / steps;
+                        const i64 da = dist2({ x, 0, z }, a), db = dist2({ x, 0, z }, b);
+                        if (da < 16 || db < 16) continue;
+                        ++points;
+                        const i32 s = gen.surfaceHeight(x, z);
+                        bool here = false;
+                        for (i32 y = s - 8; y <= s + 12 && !here; ++y) {
+                            switch (v.at(x, y, z)) {
+                                case world::WOOD: case world::LEAVES: case world::PLANK:
+                                case world::THATCH: case world::GLASS: case world::LANTERN:
+                                case world::BRICK: case world::TORCH: case world::TRUNK:
+                                case world::WORKBENCH: case world::ANVIL: case world::ALCHEMY_TABLE:
+                                case world::ENCHANT_ALTAR:
+                                    here = true;
+                                    break;
+                                default:
+                                    break;
+                            }
+                        }
+                        // Деревня — в 60 блоках от своего колодца.
+                        if (here && (da < 60 * 60 || db < 60 * 60)) ++inVillage;
+                        i32 g = s + 12;
+                        while (g > 0 && !v.solid(x, g, z) && v.at(x, g, z) != world::WATER) --g;
+                        paved += v.at(x, g, z) == world::STONE ? 1 : 0;
+                        wet   += v.at(x, g, z) == world::WATER ? 1 : 0;
+                    }
+                    if (inVillage == 0) ++villageClear;
+                    if (points > 0 && (paved + wet) * 100 >= points * 90) ++pavedAll;
+                }
+        std::snprintf(m, sizeof(m), "новых дорог по вокселям %d: деревня на конце не загораживает %d, "
+                      "мощено (с бродами) девять десятых и больше — %d", roads, villageClear, pavedAll);
+        check(roads >= 6 && villageClear == roads && pavedAll == roads, m);
+    }
+}
+
+// ------------------------------------------------------------
+// Караваны (этап 4, шаг 4.4)
+// ------------------------------------------------------------
+//
+// Поселения региона делятся по дорогам: то, чего соседу не хватает до
+// норм запаса, едет к нему из того, что у отправителя сверх своих норм,
+// — настоящим грузом со склада, сутками пути, на склад получателя
+// (settlement::advance по группе). Груз в пути — у отправителя.
+namespace caravancheck {
+
+/// Деревни региона — базы, по номеру поселения.
+std::vector<settlement::Settlement> regionOf(const world::TerrainGenerator& gen, i32 rx, i32 rz,
+                                            u64 seed) {
+    std::vector<settlement::Settlement> v;
+    for (i32 sx = settlement::regionFirstCell(rx); sx < settlement::regionFirstCell(rx) + 5; ++sx)
+        for (i32 sz = settlement::regionFirstCell(rz); sz < settlement::regionFirstCell(rz) + 5; ++sz) {
+            settlement::Settlement s;
+            if (settlement::baseline(gen, sx, sz, seed, s)) v.push_back(std::move(s));
+        }
+    std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
+    return v;
+}
+
+std::vector<settlement::Settlement*> ptrs(std::vector<settlement::Settlement>& v) {
+    std::vector<settlement::Settlement*> g;
+    for (auto& s : v) g.push_back(&s);
+    return g;
+}
+
+/// Предметы региона: склады и груз в пути.
+std::map<u16, i64> holdings(const std::vector<settlement::Settlement>& v) {
+    std::map<u16, i64> out;
+    for (const auto& s : v) {
+        for (const auto& st : s.stock) out[st.itemId] += st.count;
+        for (const auto& c : s.outgoing)
+            for (const auto& st : c.cargo) out[st.itemId] += st.count;
+    }
+    return out;
+}
+
+bool sameCaravans(const settlement::Settlement& a, const settlement::Settlement& b) {
+    if (a.outgoing.size() != b.outgoing.size()) return false;
+    for (usize i = 0; i < a.outgoing.size(); ++i) {
+        const auto& x = a.outgoing[i];
+        const auto& y = b.outgoing[i];
+        if (x.to != y.to || x.arrives != y.arrives || x.cargo.size() != y.cargo.size()) return false;
+        for (usize k = 0; k < x.cargo.size(); ++k)
+            if (x.cargo[k].itemId != y.cargo[k].itemId || x.cargo[k].count != y.cargo[k].count)
+                return false;
+    }
+    return true;
+}
+
+} // namespace caravancheck
+
+void testCaravans() {
+    group("караваны: избыток едет туда, где не хватает, — настоящим грузом по дороге региона");
+    using namespace caravancheck;
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    constexpr u64 SEED = 0x71A6E;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    world::TerrainGenerator gen(SEED);
+
+    struct R { i32 rx, rz; };
+    std::vector<R> regions;
+    for (i32 rz = -3; rz <= 3; ++rz)
+        for (i32 rx = -3; rx <= 3; ++rx)
+            if (regionOf(gen, rx, rz, SEED).size() >= 2) regions.push_back({ rx, rz });
+    check(regions.size() >= 10, "регионов с двумя деревнями и больше хватает");
+
+    // ---- 1. Дороги поселения — дороги региона, в обе стороны ----
+    {
+        bool inside = true, mutual = true, days = true;
+        for (const R& r : regions) {
+            const auto v = regionOf(gen, r.rx, r.rz, SEED);
+            const auto& roads = world::regionRoads(r.rx, r.rz, SEED, &gen);
+            for (const auto& s : v)
+                for (const auto& l : s.links) {
+                    const auto it = std::find_if(v.begin(), v.end(),
+                                                 [&](const auto& o) { return o.id == l.to; });
+                    inside = inside && it != v.end() && settlement::regionOf(l.to) == settlement::regionOf(s.id);
+                    if (it == v.end()) continue;
+                    mutual = mutual && std::any_of(it->links.begin(), it->links.end(),
+                                                   [&](const auto& b) { return b.to == s.id; });
+                    for (const auto& road : roads) {
+                        const auto a = settlement::settlementId(road.a.x, road.a.y);
+                        const auto b = settlement::settlementId(road.b.x, road.b.y);
+                        if ((a == s.id && b == l.to) || (b == s.id && a == l.to))
+                            days = days && l.days == 1u + (u32)(road.length() /
+                                                                settlement::CARAVAN_BLOCKS_PER_DAY);
+                    }
+                }
+        }
+        check(inside && mutual, "дорога поселения ведёт к поселению своего региона, и обратно — тоже");
+        check(days, "сутки пути — по длине дороги");
+    }
+
+    // ---- 2. Предметы не возникают и не пропадают ----
+    i32 trading = 0;
+    {
+        bool conserved = true, balanced = true;
+        for (const R& r : regions) {
+            auto v = regionOf(gen, r.rx, r.rz, SEED);
+            const auto before = holdings(v);
+            const auto reps = settlement::advance(ptrs(v), 1000.0 * DAY + 1.0);
+            std::map<u16, i64> flow;
+            i64 sent = 0, received = 0, transit = 0;
+            for (const auto& rep : reps)
+                for (const auto& f : rep.items) {
+                    flow[f.itemId] += (i64)f.produced - (i64)f.consumed;
+                    sent += (i64)f.sent;
+                    received += (i64)f.received;
+                }
+            for (const auto& s : v)
+                for (const auto& c : s.outgoing)
+                    for (const auto& st : c.cargo) transit += st.count;
+            const auto after = holdings(v);
+            std::map<u16, i64> expect = before;
+            for (const auto& [id, n] : flow) expect[id] += n;
+            for (const auto& [id, n] : expect) conserved = conserved && (after.count(id) ? after.at(id) : 0) == n;
+            for (const auto& [id, n] : after) conserved = conserved && (expect.count(id) ? expect.at(id) : 0) == n;
+            balanced = balanced && sent - received == transit;
+            if (sent > 0) ++trading;
+        }
+        char m[200];
+        std::snprintf(m, sizeof(m), "тысяча суток %zu регионов: склады и груз в пути = начало + "
+                      "принесено − съедено; караваны ходят в %d", regions.size(), trading);
+        check(conserved && trading > 0, m);
+        check(balanced, "ушло караванами − пришло = то, что в пути");
+    }
+
+    // ---- 3. Уходит только избыток ----
+    //
+    // По суткам: всё, что поселение отправило за сутки, оставляет ему
+    // не меньше его норм запаса.
+    {
+        bool keeps = true;
+        u64 seen = 0;
+        for (const R& r : regions) {
+            auto v = regionOf(gen, r.rx, r.rz, SEED);
+            for (i32 d = 1; d <= 400; ++d) {
+                const auto reps = settlement::advance(ptrs(v), (f64)d * DAY + 1.0);
+                for (usize i = 0; i < v.size(); ++i)
+                    for (const auto& f : reps[i].items) {
+                        if (f.sent == 0) continue;
+                        ++seen;
+                        keeps = keeps && v[i].stockOf(f.itemId) >= v[i].reserveOf(f.itemId);
+                    }
+            }
+        }
+        char m[160];
+        std::snprintf(m, sizeof(m), "отправитель оставляет себе свои нормы (отправок %llu)",
+                      (unsigned long long)seen);
+        check(keeps && seen > 0, m);
+    }
+
+    // ---- 4. Догон одним вызовом = по суткам = по третям суток ----
+    {
+        bool same = true;
+        for (usize k = 0; k < regions.size() && k < 6; ++k) {
+            const R& r = regions[k];
+            auto a = regionOf(gen, r.rx, r.rz, SEED), b = a, c = a;
+            settlement::advance(ptrs(a), 400.0 * DAY + 2.0);
+            for (i32 d = 1; d <= 400; ++d) settlement::advance(ptrs(b), (f64)d * DAY + 2.0);
+            for (i32 t = 1; t <= 1200; ++t) settlement::advance(ptrs(c), (f64)t * DAY / 3.0 + 2.0);
+            for (usize i = 0; i < a.size(); ++i)
+                same = same && sameSettlement(a[i], b[i]) && sameSettlement(a[i], c[i]) &&
+                       sameCaravans(a[i], b[i]) && sameCaravans(a[i], c[i]);
+        }
+        check(same, "четыреста суток с караванами — одним вызовом, по суткам и по третям — одно и то же");
+    }
+
+    // ---- 5. Соседи кормят в голод ----
+    //
+    // У деревни убиты все земледельцы и вынесен хлеб. Одна — вымирает,
+    // в регионе — соседи везут хлеб, и смертей от голода меньше.
+    {
+        i32 cases = 0, helped = 0, worse = 0;
+        for (const R& r : regions) {
+            auto v = regionOf(gen, r.rx, r.rz, SEED);
+            for (usize i = 0; i < v.size() && cases < 12; ++i) {
+                if (v[i].links.empty()) continue;
+                auto region = v;
+                settlement::Settlement alone = v[i];
+                for (settlement::Settlement* s : { &region[i], &alone }) {
+                    for (auto& res : s->residents)
+                        if (res.job == settlement::Profession::Farmer) res.alive = false;
+                    s->take(items::ITEM_BREAD, s->stockOf(items::ITEM_BREAD));
+                }
+                settlement::advance(ptrs(region), 60.0 * DAY + 1.0);
+                settlement::advance(alone, 60.0 * DAY + 1.0);
+                ++cases;
+                if (region[i].alive() > alone.alive()) ++helped;
+                if (region[i].alive() < alone.alive()) ++worse;
+            }
+        }
+        char m[200];
+        std::snprintf(m, sizeof(m), "без земледельцев и хлеба: соседи спасли жизни в %d случаях из %d, "
+                      "хуже, чем одной, не было ни разу (%d)", helped, cases, worse);
+        check(cases > 0 && helped > 0 && worse == 0, m);
+    }
+
+    // ---- 6. Груз в пути переживает сохранение ----
+    {
+        bool tested = false, same = true;
+        for (const R& r : regions) {
+            const auto v = regionOf(gen, r.rx, r.rz, SEED);
+            settlement::Settlements store;
+            settlement::Settlement* s = nullptr;
+            f64 t = 0.0;
+            for (i32 d = 1; d <= 60 && !s; ++d) {
+                t = (f64)d * DAY + 5.0;
+                store.setTime(t);
+                settlement::Settlement* first =
+                    store.at(gen, settlement::settlementX(v[0].id), settlement::settlementZ(v[0].id), SEED);
+                for (const auto& m : v)
+                    if (const auto* x = store.find(m.id); x && !x->outgoing.empty()) s = first;
+            }
+            if (!s) continue;
+            // Тронуть регион: убит стражник — сохранится весь.
+            for (const auto& res : s->residents)
+                if (res.alive && res.job == settlement::Profession::Guard) {
+                    store.markDead(s->id, res.key, 9);
+                    break;
+                }
+            save::ByteWriter w;
+            store.write(w);
+            settlement::Settlements loaded;
+            save::ByteReader rd(w.data());
+            same = loaded.read(rd);
+            for (auto* st : { &store, &loaded }) {
+                st->setTime(t + 30.0 * DAY);
+                st->at(gen, settlement::settlementX(v[0].id), settlement::settlementZ(v[0].id), SEED);
+            }
+            for (const auto& m : v) {
+                const auto* a = store.find(m.id);
+                const auto* b = loaded.find(m.id);
+                same = same && a && b && sameSettlement(*a, *b) && sameCaravans(*a, *b);
+            }
+            tested = true;
+            break;
+        }
+        check(tested && same, "караван в пути — в сохранении: после загрузки регион живёт тем же");
     }
 }
 
@@ -32406,7 +33408,7 @@ void testPlayerBuiltStations() {
         std::set<u32> colors;
         for (u32 c : mdl.cells) if (c & 0xFFu) colors.insert(c);
         glm::vec3 lo, hi;
-        const bool box = items::placedModelBox(st.block, lo, hi);
+        const bool box = items::placedModelBox(st.block, world::TORCH_ON_FLOOR, lo, hi);
         std::snprintf(m, sizeof(m), "%s: ставится блоком, модель из %zu вокселей и %zu оттенков, "
                       "в мире рисуется ею", d.name ? d.name : "?", mdl.solidCount(), colors.size());
         check(d.category == items::ItemCategory::Block && d.payload.blockId == st.block &&
@@ -36191,6 +37193,10 @@ int main() {
     testSettlementState();
     testSettlementTime();
     testSettlementEvents();
+    testSettlementsAreIndependent();
+    testRegionsLiveTogether();
+    testRegionRoads();
+    testCaravans();
     testSettlementWork();
     testNpcGoesToWork();
     testVillagerRoutine();

@@ -161,90 +161,24 @@ namespace {
 /// Набор составных частей тот же, что у деревенского жителя: иначе он
 /// не будет ни рисоваться, ни двигаться, ни получать урон. Отличия
 /// ровно два — состояние Travel и цель пути.
-ecs::Entity spawnCourier(world::ChunkManager& world, ecs::Registry& reg,
-                         const glm::vec3& at, const glm::vec3& target)
+/// Караванщик — сущность каравана в пути (шаг 4.5): ключ — ключ
+/// каравана, «дом» — поселение-отправитель. Идёт к колодцу получателя;
+/// груз — в записи каравана, а не на сущности.
+ecs::Entity spawnCaravan(world::ChunkManager& world, ecs::Registry& reg,
+                         const glm::vec3& at, const settlement::CaravanView& c)
 {
-    const ecs::Entity e = spawnNpc(world, reg, NPC_COURIER, at, /*persistKey=*/0);
+    const ecs::Entity e = spawnNpc(world, reg, NPC_COURIER, at, c.key);
     if (!e.valid()) return {};
-
-    // Посыльный не принадлежит деревне: «не появляться снова» к нему
-    // не относится — он и так уходит. Отличается от жителя ровно
-    // двумя вещами: состоянием Travel и целью пути.
+    if (auto* tag = reg.get<NpcTag>(e)) tag->home = c.from;
     if (auto* ai = reg.get<NpcAI>(e)) {
-        ai->travelTarget = target;
+        ai->travelTarget = c.b;
+        ai->homePos      = c.a;
         ai->state        = NpcAI::Travel;
     }
     return e;
 }
 
 } // namespace
-
-void NpcSpawner::updateCouriers(world::ChunkManager& world, ecs::Registry& reg,
-                                const glm::vec3& playerPos, u64 worldSeed)
-{
-    // Сколько их уже ходит. Двое — это «дорога живая», а не толпа.
-    constexpr u32 MAX_COURIERS = 2;
-    u32 alive = 0;
-    {
-        auto& pool = reg.pool<NpcTag>();
-        for (usize i = 0; i < pool.size(); ++i) {
-            auto* t = pool.get(pool.entityAt((u32)i));
-            if (t && t->id == NPC_COURIER) ++alive;
-        }
-    }
-    if (alive >= MAX_COURIERS) return;
-
-    const i32 sc0x = (i32)std::floor(playerPos.x / (f32)SUPER_BLOCKS);
-    const i32 sc0z = (i32)std::floor(playerPos.z / (f32)SUPER_BLOCKS);
-
-    // Те же отрезки, что кладёт applyRoads: от деревни к соседней на
-    // восток и на юг. Правило одно, и списка дорог заводить не нужно.
-    for (i32 dz = -2; dz <= 2; ++dz)
-        for (i32 dx = -2; dx <= 2; ++dx) {
-            const world::VillageSite a = world::villageAt(
-                sc0x + dx, sc0z + dz, worldSeed, &world.generator());
-            if (!a.exists) continue;
-
-            const world::VillageSite ends[2] = {
-                world::villageAt(sc0x + dx + 1, sc0z + dz, worldSeed, &world.generator()),
-                world::villageAt(sc0x + dx, sc0z + dz + 1, worldSeed, &world.generator()),
-            };
-            for (const auto& b : ends) {
-                if (!b.exists) continue;
-
-                // Ближайшая точка отрезка к игроку: посыльного ставим
-                // на дорогу, а не рядом с ней.
-                const glm::vec2 A{ (f32)a.center.x, (f32)a.center.z };
-                const glm::vec2 B{ (f32)b.center.x, (f32)b.center.z };
-                const glm::vec2 P{ playerPos.x, playerPos.z };
-                const glm::vec2 v = B - A;
-                const f32 len2 = glm::dot(v, v);
-                if (len2 < 1.f) continue;
-                f32 t = glm::dot(P - A, v) / len2;
-                t = std::max(0.f, std::min(1.f, t));
-                const glm::vec2 near = A + v * t;
-                if (glm::distance(near, P) > 70.f) continue;
-
-                // Ставим впереди по дороге, а не под ноги: посыльный,
-                // возникший вплотную, выглядит как подброшенный.
-                const glm::vec2 dir = glm::normalize(v);
-                const glm::vec2 spotXZ = near + dir * 34.f;
-
-                const i32 bx = (i32)std::floor(spotXZ.x);
-                const i32 bz = (i32)std::floor(spotXZ.y);
-                if (!world.findChunk(bx >> 5, bz >> 5)) continue;
-                const i32 gy = world.generator().surfaceHeight(bx, bz);
-                if (world.getVoxel(bx, gy - 1, bz) == world::AIR) continue;
-
-                const glm::vec3 spot{ (f32)bx + 0.5f, (f32)gy, (f32)bz + 0.5f };
-                const ecs::Entity e = spawnCourier(world, reg, spot,
-                                                   { (f32)b.center.x + 0.5f,
-                                                     (f32)b.center.y,
-                                                     (f32)b.center.z + 0.5f });
-                if (e.valid()) { ++activeCount_; return; }
-            }
-        }
-}
 
 void NpcSpawner::update(world::ChunkManager& world,
                         ecs::Registry& reg,
@@ -281,6 +215,29 @@ void NpcSpawner::update(world::ChunkManager& world,
             auto* hp = reg.get<Health>(e);
             const bool dying = (ai->state == NpcAI::Dead) ||
                                (hp && hp->current <= 0.f);
+            if (dying && tag->id == NPC_COURIER) {
+                // Караванщика убили — караван пропал: груз на землю
+                // настоящими предметами, в записи его больше нет.
+                u64 killer = 0;
+                if (auto* se = reg.get<combat::StatusEffects>(e); se && se->lastAttacker != 0)
+                    if (const Entity k = reg.fromId(se->lastAttacker); k.valid())
+                        killer = reg.stableId(k);
+                if (auto* tf = reg.get<Transform>(e))
+                    for (const settlement::Stock& g : settlements_.robCaravan(tag->home, tag->persistKey, killer))
+                        for (u32 left = g.count; left > 0;) {
+                            items::ItemStack st;
+                            st.itemId = g.itemId;
+                            st.count  = (u16)std::min<u32>(left, std::max<u16>(1, items::items().maxStack(g.itemId)));
+                            left -= st.count;
+                            items::spawnPickup(reg, tf->position + glm::vec3(0.f, 0.6f, 0.f), st);
+                        }
+                continue;
+            }
+            // Караван пришёл (или отнят): караванщику больше незачем идти.
+            if (tag->id == NPC_COURIER) {
+                if (!settlements_.caravanOnRoad(tag->home, tag->persistKey)) loadedDead.push_back(e);
+                continue;
+            }
             if (dying) {
                 // Поселение могло быть забыто загрузкой, пока житель ещё
                 // стоял: строим заново, иначе смерть некуда записать.
@@ -388,16 +345,39 @@ void NpcSpawner::update(world::ChunkManager& world,
         }
     }
 
-    // ---- Посыльные ----
+    // ---- Караваны на дорогах ----
     //
-    // Раз в четыре секунды, а не каждый кадр: проход перебирает
-    // двадцать пять super-chunk'ов и для каждого спрашивает раскладку
-    // деревни. Дорога не появляется и не исчезает, спешить некуда.
-    courierTimer_ += dt;
-    if (courierTimer_ >= 4.0f) {
-        courierTimer_ = 0.f;
-        for (const sim::ParticipantView& p : who)
-            updateCouriers(world, reg, p.position, worldSeed);
+    // Караван в пути — запись поселения (settlement::Caravan); рядом с
+    // участником он выходит в мир караванщиком на своей дороге, там,
+    // докуда дошёл по часам мира. Раз в четыре секунды: караваны идут
+    // сутками, спешить некуда.
+    caravanTimer_ += dt;
+    if (caravanTimer_ >= 4.0f) {
+        caravanTimer_ = 0.f;
+        std::unordered_set<u64> present;
+        {
+            auto& tags = reg.pool<NpcTag>();
+            for (usize i = 0; i < tags.size(); ++i)
+                if (const NpcTag* t = tags.get(tags.entityAt((u32)i)); t && t->persistKey)
+                    present.insert(t->persistKey);
+        }
+        static thread_local std::vector<settlement::CaravanView> roads;
+        roads.clear();
+        settlements_.caravans(roads);
+        for (const settlement::CaravanView& c : roads) {
+            if (present.count(c.key)) continue;
+            const glm::vec3 p = c.position();
+            if (sim::nearestParticipantDist2(who, p) > SPAWN_DIST * SPAWN_DIST) continue;
+            const i32 bx = (i32)std::floor(p.x), bz = (i32)std::floor(p.z);
+            if (!world.findChunk(bx >> 5, bz >> 5)) continue;
+            // Земля — настоящая, а не расчётная: у реки и в ложбине она
+            // ниже поверхности рельефа.
+            i32 gy = world.generator().surfaceHeight(bx, bz);
+            for (i32 k = 0; k < 16 && gy > 1 && world.getVoxel(bx, gy - 1, bz) == world::AIR; ++k) --gy;
+            if (world.getVoxel(bx, gy - 1, bz) == world::AIR) continue;
+            if (spawnCaravan(world, reg, { (f32)bx + 0.5f, (f32)gy, (f32)bz + 0.5f }, c).valid())
+                ++activeCount_;
+        }
     }
 
     // ---- Деспавн ----
