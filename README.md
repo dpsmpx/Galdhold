@@ -16,8 +16,8 @@
 музыка генерируются процедурно при запуске.
 
 > **Состояние проекта.** Код собирается и линкуется без ошибок и
-> предупреждений, логика покрыта **4299 автоматическими проверками**
-> (`tools/hostcheck/run.sh`: 397 — движка, 3902 — игры). Проверочные кадры рисуются настоящим
+> предупреждений, логика покрыта **4683 автоматическими проверками**
+> (`tools/hostcheck/run.sh`: 465 — движка, 4218 — игры). Проверочные кадры рисуются настоящим
 > Vulkan на хосте, а APK проверен на **двух физических Android-
 > устройствах** — Redmi Note 13 и Poco X7 Pro 5G. На них проверены
 > запуск, Vulkan, генерация мира, растительность, сущности, звук,
@@ -1288,6 +1288,8 @@ hostcheck проверяет, что платформа SDL и точка вхо
 | [docs/audits/UI_UX_AUDIT.md](docs/audits/UI_UX_AUDIT.md) | нарушения правил интерфейса |
 | [docs/audits/CHATGPT_AUDIT.md](docs/audits/CHATGPT_AUDIT.md) | статический аудит ChatGPT: сохранения, мир, квесты, бой |
 | [docs/audits/TECHNOLOGY_AUDIT.md](docs/audits/TECHNOLOGY_AUDIT.md) | аудит технологического стека и его аналогов |
+| [docs/audits/SETTLEMENT_AUDIT.md](docs/audits/SETTLEMENT_AUDIT.md), [docs/audits/REGION_AUDIT.md](docs/audits/REGION_AUDIT.md) | на что легли поселение (этап 3) и регионы (этап 4) |
+| [docs/audits/TESTING_AUDIT.md](docs/audits/TESTING_AUDIT.md) | полнота проверок: что ловится, что нет и что добавить по порядку |
 
 ### Направление — `docs/direction/`
 
