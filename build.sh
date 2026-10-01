@@ -414,7 +414,13 @@ if [ "$USE_GRADLE" -eq 1 ]; then
     log "android.jar не найден — попытка использовать gradle..."
     if command -v gradle >/dev/null 2>&1; then
         cd "$PROJ"
-        ./gradlew :app:assembleRelease
+        # Релиз gradle подписывает только своим ключом (app/build.gradle).
+        if [ -f "$APP_DIR/release.keystore" ]; then
+            ./gradlew :app:assembleRelease
+        else
+            warn "app/release.keystore нет — собираю отладочный APK."
+            ./gradlew :app:assembleDebug
+        fi
         ok "Собрано через gradle"
         exit 0
     else
@@ -642,18 +648,26 @@ log "Подпись APK..."
 RELEASE_KEYSTORE="$APP_DIR/release.keystore"
 if [ "$MODE" = "release" ] && [ -f "$RELEASE_KEYSTORE" ] \
    && [ -n "$APKSIGNER" ]; then
+    # Пароли — только из окружения: умолчаний у своего ключа нет.
+    if [ -z "${RELEASE_KEYSTORE_PASSWORD:-}" ] || [ -z "${RELEASE_KEY_PASSWORD:-}" ]; then
+        err "Есть app/release.keystore, но не заданы RELEASE_KEYSTORE_PASSWORD и RELEASE_KEY_PASSWORD."
+        exit 1
+    fi
     log "Подписываю release-ключом..."
     "$APKSIGNER" sign \
         --ks "$RELEASE_KEYSTORE" \
-        --ks-pass "pass:${RELEASE_KEYSTORE_PASSWORD:-release}" \
+        --ks-pass "pass:${RELEASE_KEYSTORE_PASSWORD}" \
         --ks-key-alias "${RELEASE_KEY_ALIAS:-release}" \
-        --key-pass "pass:${RELEASE_KEY_PASSWORD:-release}" \
+        --key-pass "pass:${RELEASE_KEY_PASSWORD}" \
         --out "$APK_OUT_DIR/${GAME_NAME}.apk" \
         base.apk
     ok "APK подписан release-ключом"
     SKIP_DEBUG_SIGN=1
 else
     SKIP_DEBUG_SIGN=0
+    if [ "$MODE" = "release" ]; then
+        warn "Своего ключа нет — APK будет подписан отладочным: для своего телефона, не для выпуска."
+    fi
 fi
 
 # Создаём debug keystore, если его нет.

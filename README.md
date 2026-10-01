@@ -878,20 +878,26 @@ adb install -r build/apk/VoxelRPG.apk
 
 ### Release-подпись
 
-Для публикации создайте `app/release.keystore`:
+Релиз подписывается **только своим ключом**: без `app/release.keystore`
+и паролей в окружении `./gradlew assembleRelease` останавливается с
+объяснением, а `./build_gradle.sh` без ключа собирает отладочный APK.
+Подписать релиз отладочным ключом молча больше нельзя — такой APK не
+выпустить и не обновить поверх выпущенного.
+
+Создать ключ (один раз, пароль — длинный и нигде не записанный в
+репозитории):
 
 ```bash
 keytool -genkeypair \
     -keystore app/release.keystore \
     -alias release \
-    -keyalg RSA -keysize 2048 \
+    -keyalg RSA -keysize 4096 \
     -validity 10000 \
-    -storepass <YOUR_PASSWORD> \
-    -keypass <YOUR_PASSWORD> \
-    -dname "CN=VoxelRPG, O=Your Org, C=US"
+    -dname "CN=<правообладатель>, C=RU"
 ```
 
-Затем задайте переменные окружения:
+`keytool` сам спросит пароли — так они не остаются в истории оболочки.
+Перед сборкой:
 
 ```bash
 export RELEASE_KEYSTORE_PASSWORD=...
@@ -899,7 +905,11 @@ export RELEASE_KEY_ALIAS=release
 export RELEASE_KEY_PASSWORD=...
 ```
 
-Скрипт `build.sh` автоматически подхватит `release.keystore`.
+Ключ в репозиторий не попадает (`.gitignore`, проверка секретов в
+hostcheck). Потеря ключа — потеря возможности обновлять выпущенное
+приложение вне Google Play: держать две копии офлайн, отдельно от
+пароля. В Google Play — подпись Play (Play App Signing): там этот ключ
+становится ключом загрузки, и его можно сбросить через поддержку.
 
 ---
 

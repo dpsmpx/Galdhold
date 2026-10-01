@@ -56,19 +56,18 @@ android {
             }
         }
         release {
-            // Если файл release.keystore отсутствует, используем debug.
-            // Создайте release.keystore через keytool перед публикацией.
+            // Только свой ключ и пароли из окружения. Без них релиз не
+            // собирается вовсе (проверка в конце файла), а не
+            // подписывается молча отладочным ключом: такой APK нельзя ни
+            // выпустить, ни обновить поверх выпущенного
+            // (docs/audits/PROTECTION_AUDIT.md, шаг 1.5). Для своего
+            // телефона — ./build_gradle.sh debug.
             def releaseStoreFile = file("release.keystore")
             if (releaseStoreFile.exists()) {
                 storeFile releaseStoreFile
-                storePassword System.getenv("RELEASE_KEYSTORE_PASSWORD") ?: "release"
+                storePassword System.getenv("RELEASE_KEYSTORE_PASSWORD")
                 keyAlias System.getenv("RELEASE_KEY_ALIAS") ?: "release"
-                keyPassword System.getenv("RELEASE_KEY_PASSWORD") ?: "release"
-            } else {
-                storeFile file("debug.keystore")
-                storePassword "android"
-                keyAlias "androiddebugkey"
-                keyPassword "android"
+                keyPassword System.getenv("RELEASE_KEY_PASSWORD")
             }
         }
     }
@@ -134,6 +133,26 @@ android {
     lint {
         abortOnError false
         checkReleaseBuilds false
+    }
+}
+
+// Релиз — только своим ключом: задачи сборки и подписи релиза
+// требуют app/release.keystore и пароли в окружении, иначе сборка
+// останавливается с объяснением, чего не хватает.
+gradle.taskGraph.whenReady { graph ->
+    def releaseTasks = graph.allTasks.findAll {
+        it.project == project && it.name ==~ /(assemble|bundle|package|sign)Release.*/
+    }
+    if (!releaseTasks.isEmpty()) {
+        def missing = []
+        if (!file("release.keystore").exists()) missing << "app/release.keystore"
+        if (!System.getenv("RELEASE_KEYSTORE_PASSWORD")) missing << "RELEASE_KEYSTORE_PASSWORD"
+        if (!System.getenv("RELEASE_KEY_PASSWORD")) missing << "RELEASE_KEY_PASSWORD"
+        if (!missing.isEmpty()) {
+            throw new GradleException("Релизная сборка подписывается только своим ключом, а нет: " +
+                missing.join(", ") + ". Для своего телефона — ./build_gradle.sh debug " +
+                "(README, «Release-подпись»).")
+        }
     }
 }
 
