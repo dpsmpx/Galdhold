@@ -333,9 +333,15 @@ const char* eventName(EventType type) {
         case EventType::HungerEnded:    return "голод кончился";
         case EventType::Starved:        return "житель умер от голода";
         case EventType::SiteExhausted:  return "место добычи опустело";
+        case EventType::CaravanLost:    return "караван пропал в пути";
         case EventType::Count:          break;
     }
     return "?";
+}
+
+u64 caravanKey(SettlementId from, SettlementId to, u64 arrives) {
+    return sim::mix64(sim::mix64(from ^ 0xCA2A7A4ull) ^ to ^ (arrives * 0x9E3779B97F4A7C15ull)) |
+           (1ull << 63);
 }
 
 const Flow* Report::flow(u16 itemId) const {
@@ -881,6 +887,52 @@ void Settlements::advanceRegion(RegionId region) {
 Settlement* Settlements::find(SettlementId id) {
     auto it = built_.find(id);
     return it != built_.end() ? &it->second : nullptr;
+}
+
+void Settlements::caravans(std::vector<CaravanView>& out) const {
+    const f64 day = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    for (const auto& [id, s] : built_)
+        for (const Caravan& c : s.outgoing) {
+            auto to = built_.find(c.to);
+            if (to == built_.end()) continue;
+            u32 days = 1;
+            for (const Link& l : s.links) if (l.to == c.to) days = l.days;
+            const f64 leaves = (f64)(c.arrives - std::min<u64>(c.arrives, days)) * day;
+            CaravanView v;
+            v.from = id;
+            v.to = c.to;
+            v.key = caravanKey(id, c.to, c.arrives);
+            v.a = glm::vec3(s.site.center) + glm::vec3(0.5f, 0.f, 0.5f);
+            v.b = glm::vec3(to->second.site.center) + glm::vec3(0.5f, 0.f, 0.5f);
+            v.progress = (f32)std::clamp((now_ - leaves) / ((f64)days * day), 0.0, 1.0);
+            v.cargo = c.cargo;
+            out.push_back(std::move(v));
+        }
+}
+
+bool Settlements::caravanOnRoad(SettlementId from, u64 key) const {
+    auto it = built_.find(from);
+    if (it == built_.end()) return false;
+    for (const Caravan& c : it->second.outgoing)
+        if (caravanKey(from, c.to, c.arrives) == key) return true;
+    return false;
+}
+
+std::vector<Stock> Settlements::robCaravan(SettlementId from, u64 key, u64 source) {
+    auto it = built_.find(from);
+    if (it == built_.end()) return {};
+    Settlement& s = it->second;
+    for (auto c = s.outgoing.begin(); c != s.outgoing.end(); ++c) {
+        if (caravanKey(from, c->to, c->arrives) != key) continue;
+        std::vector<Event> events;
+        record(s, EventType::CaravanLost, dayOf(now_), source, c->to, 0, events);
+        std::vector<Stock> cargo = std::move(c->cargo);
+        s.outgoing.erase(c);
+        s.touched = true;
+        LOGI("Поселение (%d, %d): караван пропал в пути", s.sx, s.sz);
+        return cargo;
+    }
+    return {};
 }
 
 bool Settlements::isDead(SettlementId home, u64 residentKey) const {
