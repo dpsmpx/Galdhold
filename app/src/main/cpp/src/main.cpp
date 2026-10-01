@@ -2297,7 +2297,7 @@ struct Engine final : platform::App {
             // прошедшие сутки едят, работают и голодают (settlement::advance).
             npcSpawner->settlements().setTime(dayCycle.worldSeconds());
             npcSpawner->update(*world, registry, participants_, worldSeed, dt);
-            npc::updateNpcs(*world, registry, participants_, dt);
+            npc::updateNpcs(*world, registry, participants_, dayCycle, dt);
         }
         // Ловушки: сперва заводим и перезаряжаем, потом смотрим,
         // не наступил ли кто. В обратном порядке только что

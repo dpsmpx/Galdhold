@@ -39,6 +39,7 @@
 #include "ecs/components.h"
 #include "npc/dialogue.h"
 #include "npc/npc_ai.h"
+#include "npc/routine.h"
 #include "save/save_player.h"
 #include "save/save_npc.h"
 #include "progression/skill_tree.h"
@@ -11423,6 +11424,10 @@ void testGuardsDefendTheVillage() {
     mobs::mobRegistry();
     npc::npcRegistry();
 
+    // Часы мира: распорядок жителя считается по ним. По умолчанию они
+    // стоят на 0.30 суток — рабочие часы, как было до распорядка.
+    world::DayCycle day;
+
     char m[220];
 
     // ---- 1. Оружие есть у защитников и только у них ----
@@ -11494,7 +11499,7 @@ void testGuardsDefendTheVillage() {
         auto tick = [&](ecs::Registry& reg, f32 seconds) {
             const f32 dt = 1.f / 60.f;
             for (f32 t = 0.f; t < seconds; t += dt) {
-                npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
+                npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, nowhere }), day, dt);
                 mobs::updateMobs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
                 combat::tickStatuses(reg, dt);
             }
@@ -11598,7 +11603,7 @@ void testGuardsDefendTheVillage() {
             {
                 const f32 dt = 1.f / 60.f;
                 for (f32 t = 0.f; t < 2.0f; t += dt) {
-                    npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
+                    npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, nowhere }), day, dt);
                     mobs::updateMobs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
                     combat::tickStatuses(reg, dt);
                     if (reg.get<npc::NpcAI>(guard)->guardTarget == (u32)b) took = true;
@@ -11782,7 +11787,7 @@ void testGuardsDefendTheVillage() {
             {
                 const f32 dt = 1.f / 60.f;
                 for (f32 t = 0.f; t < 4.f && !planned; t += dt) {
-                    npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
+                    npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, nowhere }), day, dt);
                     mobs::updateMobs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
                     auto* ai = reg.get<npc::NpcAI>(guard);
                     if (ai && ai->path.size() > 2) planned = true;
@@ -15285,6 +15290,10 @@ void testCourierWalksTheRoad() {
     items::items();
     npc::npcRegistry();
 
+    // Часы мира: распорядок жителя считается по ним. По умолчанию они
+    // стоят на 0.30 суток — рабочие часы, как было до распорядка.
+    world::DayCycle day;
+
     constexpr u64 SEED = 0x2A0D;
     jobs::gJobs.start(2);
     world::ChunkManager world(SEED, 3);
@@ -15354,7 +15363,7 @@ void testCourierWalksTheRoad() {
     const f32 before = glm::distance(glm::vec2(tf->position.x, tf->position.z),
                                      glm::vec2(target.x, target.z));
     for (int i = 0; i < 60 * 3; ++i)
-        npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, playerPos }), 1.f / 60.f);
+        npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, playerPos }), day, 1.f / 60.f);
     const f32 after = glm::distance(glm::vec2(tf->position.x, tf->position.z),
                                     glm::vec2(target.x, target.z));
     {
@@ -15372,7 +15381,7 @@ void testCourierWalksTheRoad() {
     const glm::vec3 home = ai->homePos;
     tf->position = glm::vec3(target.x, tf->position.y, target.z);
     for (int i = 0; i < 12; ++i)
-        npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, playerPos }), 1.f / 60.f);
+        npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, playerPos }), day, 1.f / 60.f);
     check(glm::distance(glm::vec2(ai->travelTarget.x, ai->travelTarget.z),
                         glm::vec2(home.x, home.z)) < 0.01f,
           "дойдя, он повернул к тому концу, откуда вышел");
@@ -23030,6 +23039,10 @@ void testReputationCanBeLost() {
     items::items();
     npc::npcRegistry();
 
+    // Часы мира: распорядок жителя считается по ним. По умолчанию они
+    // стоят на 0.30 суток — рабочие часы, как было до распорядка.
+    world::DayCycle day;
+
     world::ChunkManager world(0x5EED, 1);
 
     ecs::Registry reg;
@@ -23113,7 +23126,7 @@ void testReputationCanBeLost() {
             gai->stateTime = 0.f;
 
             npc::updateNpcs(world, reg, sim::one({ player,
-                            pl.controller.state().position }), 1.f / 60.f);
+                            pl.controller.state().position }), day, 1.f / 60.f);
 
             check(gai->state == npc::NpcAI::Combat,
                   "стража переходит в бой с ненавистным");
@@ -24479,12 +24492,18 @@ void testNpcGoesToWork() {
     if (!e.valid()) { jobs::gJobs.stop(); return; }
     if (auto* tag = reg.get<npc::NpcTag>(e)) tag->home = s->id;
 
+    // Часы мира — на том же месте, что и время поселения: приказ на
+    // работу даёт поселение по своим часам, а распорядок жителя
+    // считается по мировым, и расходиться им нельзя.
+    world::DayCycle day;
+    day.reset(0.4f, 2);
+
     const glm::vec3 nowhere{ 500.f, (f32)F, 500.f };
     bool wentOut = false, worked = false, back = false;
     f32 farthest = 0.f;
     const f32 dt = 1.f / 60.f;
     for (f32 t = 0.f; t < 120.f && !back; t += dt) {
-        npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
+        npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, nowhere }), day, dt);
         const auto* ai = reg.get<npc::NpcAI>(e);
         const auto* tf = reg.get<ecs::Transform>(e);
         if (!ai || !tf) break;
@@ -24505,6 +24524,288 @@ void testNpcGoesToWork() {
     check(back && s->resident(farmer->key)->workedFor == settlement::dayOf(store.time()) + 1,
           "вернулся и сдал — сутки отработаны");
     check(s->stockOf(items::ITEM_BREAD) > bread0, "и хлеб на складе прибыл");
+}
+
+// ------------------------------------------------------------
+// Распорядок дня и реакции жителей (этап 3, шаг 3.10)
+// ------------------------------------------------------------
+//
+// Деревня должна читаться со стороны: днём работают (3.8), вечером
+// сходятся у колодца, ночью по домам. И отвечать на то, что случилось:
+// убитый сосед запирает деревню по домам, дурная слава игрока заставляет
+// отступать того, кому драться нечем.
+//
+// Площадка плоская, а колодец и дома перенесены на неё: проверяется
+// распорядок, а не умение обойти чужой дом. Деревня — настоящая,
+// со своим складом и журналом.
+void testVillagerRoutine() {
+    group("жители: распорядок дня и реакции");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    // ---- 1. Распорядок — по часам, которые уже есть в игре ----
+    //
+    // Своих границ у распорядка быть не должно: разойдись они с
+    // рабочими часами поселения — и житель уходит с поля, пока догон
+    // считает его работающим.
+    using npc::Daypart;
+    constexpr f32 EPS = 1e-4f;
+    check(npc::daypartOf(0.f) == Daypart::Sleep, "в полночь житель спит");
+    check(npc::daypartOf(world::DayCycle::DAWN - EPS) == Daypart::Sleep &&
+          npc::daypartOf(world::DayCycle::DAWN) == Daypart::Morning,
+          "утро начинается с рассветом — тем же, что у неба");
+    check(npc::daypartOf(settlement::WORK_FROM - EPS) == Daypart::Morning &&
+          npc::daypartOf(settlement::WORK_FROM) == Daypart::Work,
+          "работа — ровно в рабочие часы поселения");
+    check(npc::daypartOf(settlement::WORK_TO - EPS) == Daypart::Work &&
+          npc::daypartOf(settlement::WORK_TO) == Daypart::Evening,
+          "вечер начинается, когда поселение больше не даёт приказов");
+    check(npc::daypartOf(world::DayCycle::DUSK - EPS) == Daypart::Evening &&
+          npc::daypartOf(world::DayCycle::DUSK) == Daypart::Sleep,
+          "и кончается закатом — тем же, что у неба");
+
+    // ---- Площадка ----
+    constexpr u64 SEED = 0x71A6E;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+
+    jobs::gJobs.start(2);
+    world::ChunkManager world(SEED, 2);
+    bool ready = false;
+    for (int i = 0; i < 900 && !ready; ++i) {
+        world.update({ 8.f, 70.f, 8.f });
+        ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(ready, "мир построен");
+    if (!ready) { jobs::gJobs.stop(); return; }
+
+    const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+    for (i32 z = -30; z <= 30; ++z)
+        for (i32 x = -30; x <= 30; ++x) {
+            world.setVoxel(x, F - 1, z, world::STONE);
+            for (i32 y = F; y < F + 6; ++y) world.setVoxel(x, y, z, world::AIR);
+        }
+
+    settlement::Settlements store;
+    store.setTime(2.0 * DAY + 0.72 * DAY);          // вечер вторых суток
+    settlement::Settlement* s = nullptr;
+    for (i32 sz = -8; sz <= 8 && !s; ++sz)
+        for (i32 sx = -8; sx <= 8 && !s; ++sx)
+            if (settlement::Settlement* t = store.at(world.generator(), sx, sz, SEED);
+                t && t->alive() >= 6) s = t;
+    check(s != nullptr, "деревня нашлась");
+    if (!s) { jobs::gJobs.stop(); return; }
+
+    // Колодец и дома — на площадку. Дома в кольце радиусом 14: до
+    // колодца идти, но недолго, как в настоящей деревне.
+    const glm::vec3 well{ 0.5f, (f32)F, 0.5f };
+    s->site.center = { 0, F - 1, 0 };
+    usize placed = 0;
+    for (settlement::Resident& r : s->residents) {
+        if (!r.alive) continue;
+        const f32 a = 6.28318f * (f32)placed / 8.f;
+        r.home = { 0.5f + std::cos(a) * 14.f, (f32)F, 0.5f + std::sin(a) * 14.f };
+        if (++placed == 8) break;
+    }
+
+    ecs::Registry reg;
+    reg.setService(&store);
+
+    struct Body { ecs::Entity e; u64 key; bool defender; glm::vec3 home; };
+    std::vector<Body> bodies;
+    for (const settlement::Resident& r : s->residents) {
+        if (!r.alive || bodies.size() == placed) continue;
+        const ecs::Entity e = npc::spawnNpc(world, reg, r.npcType, r.home, r.key);
+        if (!e.valid()) continue;
+        if (auto* tag = reg.get<npc::NpcTag>(e)) tag->home = s->id;
+        bodies.push_back({ e, r.key, npc::npcRegistry().get(r.npcType).defender, r.home });
+    }
+    check(bodies.size() >= 5, "жители на площадке");
+    if (bodies.size() < 5) { jobs::gJobs.stop(); return; }
+
+    const glm::vec3 nowhere{ 500.f, (f32)F, 500.f };
+    const f32 dt = 1.f / 60.f;
+    world::DayCycle day;
+    auto pump = [&](f32 seconds, const sim::ParticipantView& who) {
+        for (f32 t = 0.f; t < seconds; t += dt) {
+            day.tick(dt);
+            store.setTime(day.worldSeconds());
+            npc::updateNpcs(world, reg, sim::one(who), day, dt);
+        }
+    };
+    auto distTo = [&](const Body& b, const glm::vec3& at) {
+        const auto* tf = reg.get<ecs::Transform>(b.e);
+        if (!tf) return 1e9f;
+        glm::vec3 d = tf->position - at;
+        d.y = 0.f;
+        return glm::length(d);
+    };
+    auto atWell = [&] {
+        usize n = 0;
+        for (const Body& b : bodies)
+            if (!b.defender && distTo(b, well) <= npc::REST_RING_MAX + 1.5f) ++n;
+        return n;
+    };
+    auto atHome = [&] {
+        usize n = 0;
+        for (const Body& b : bodies)
+            if (!b.defender && distTo(b, b.home) <= 2.f) ++n;
+        return n;
+    };
+    auto sleeping = [&] {
+        usize n = 0;
+        for (const Body& b : bodies) {
+            const auto* ai = reg.get<npc::NpcAI>(b.e);
+            if (ai && !b.defender && ai->state == npc::NpcAI::Sleep) ++n;
+        }
+        return n;
+    };
+    const usize civil = [&] {
+        usize n = 0;
+        for (const Body& b : bodies) if (!b.defender) ++n;
+        return n;
+    }();
+
+    // ---- 2. Вечер: сходятся у колодца ----
+    day.reset(0.71f, 2);
+    store.setTime(day.worldSeconds());
+    check(atWell() == 0, "перед вечером у колодца никого");
+    pump(40.f, { ecs::Entity{}, nowhere });
+    const usize gathered = atWell();
+    char m[200];
+    std::snprintf(m, sizeof(m), "мирных жителей %zu, вечером у колодца %zu",
+                  civil, gathered);
+    check(true, m);
+    check(gathered >= 3, "вечером жители сходятся к колодцу");
+
+    // Защитник к колодцу не идёт: деревню сторожат, а не празднуют.
+    {
+        usize guardsAtWell = 0, guards = 0;
+        for (const Body& b : bodies)
+            if (b.defender) { ++guards; if (distTo(b, well) <= npc::REST_RING_MAX + 1.5f) ++guardsAtWell; }
+        check(guards == 0 || guardsAtWell == 0, "стража на сбор не ходит");
+    }
+
+    // ---- 3. Ночь: по домам ----
+    day.reset(world::DayCycle::DUSK + 0.01f, 2);
+    store.setTime(day.worldSeconds());
+    pump(60.f, { ecs::Entity{}, nowhere });
+    std::snprintf(m, sizeof(m), "ночью дома %zu из %zu, спят %zu",
+                  atHome(), civil, sleeping());
+    check(true, m);
+    check(atHome() >= 3 && sleeping() >= 3, "ночью жители возвращаются домой и спят");
+    {
+        // Спящий стоит, а не топчется.
+        f32 fastest = 0.f;
+        for (const Body& b : bodies) {
+            const auto* ai = reg.get<npc::NpcAI>(b.e);
+            const auto* v = reg.get<ecs::Velocity>(b.e);
+            if (!ai || !v || ai->state != npc::NpcAI::Sleep) continue;
+            fastest = std::max(fastest, glm::length(glm::vec2(v->linear.x, v->linear.z)));
+        }
+        check(fastest < 0.5f, "и ночью стоят, а не бродят в темноте");
+    }
+    // Стража ночью не спит.
+    {
+        usize asleep = 0, guards = 0;
+        for (const Body& b : bodies) {
+            if (!b.defender) continue;
+            ++guards;
+            const auto* ai = reg.get<npc::NpcAI>(b.e);
+            if (ai && ai->state == npc::NpcAI::Sleep) ++asleep;
+        }
+        check(guards == 0 || asleep == 0, "а караул не спит");
+    }
+
+    // ---- 4. Убитый сосед: вечером не до сборов ----
+    {
+        // Снова вечер, и снова у колодца: тревога застаёт сбор. Заодно
+        // проверяется, что из ночи в вечер житель выходит: условие
+        // «дома» у сна — то же, по которому он туда ушёл, а не «не утро
+        // и не день».
+        day.reset(0.71f, 2);
+        store.setTime(day.worldSeconds());
+        pump(40.f, { ecs::Entity{}, nowhere });
+        check(atWell() >= 3, "вечер второго дня — жители опять у колодца");
+
+        const ecs::Entity killer = reg.create();
+        const u64 victim = bodies.back().key;
+        check(store.markDead(s->id, victim, reg.stableId(killer)),
+              "смерть жителя записана");
+        check(store.alarmed(s->id, npc::ALARM_DAYS), "деревня настороже");
+
+        // Убили, когда все уже у колодца: сбор кончается, не дожидаясь
+        // темноты, — и больше не начинается.
+        pump(25.f, { ecs::Entity{}, nowhere });
+        std::snprintf(m, sizeof(m), "в тревоге у колодца %zu, дома %zu, спят %zu",
+                      atWell(), atHome(), sleeping());
+        check(true, m);
+        check(atWell() == 0, "после убийства вечерний сбор расходится");
+        check(sleeping() >= 3, "жители уходят по домам");
+
+        for (const Body& b : bodies) {
+            if (auto* ai = reg.get<npc::NpcAI>(b.e)) {
+                ai->state = npc::NpcAI::Idle;
+                ai->stateTime = 0.f;
+                ai->settled = false;
+            }
+            if (auto* tf = reg.get<ecs::Transform>(b.e)) tf->position = b.home;
+        }
+        pump(40.f, { ecs::Entity{}, nowhere });
+        check(atWell() == 0, "и назавтра вечером сборов нет");
+
+        // Через ALARM_DAYS суток тревога отпускает.
+        store.setTime(day.worldSeconds() + (f64)npc::ALARM_DAYS * DAY);
+        check(!store.alarmed(s->id, npc::ALARM_DAYS),
+              "а через двое суток деревня успокаивается");
+        store.setTime(day.worldSeconds());
+    }
+
+    // ---- 5. Дурная слава: житель отступает ----
+    {
+        const ecs::Entity rogue = reg.create();
+        const Body& near = bodies.front();
+        ecs::Transform tf;
+        tf.position = near.home + glm::vec3(1.5f, 0.f, 0.f);
+        reg.add(rogue, tf);
+        reg.add(rogue, ecs::Velocity{});
+        reg.add(rogue, ecs::Health{});
+        factions::Reputation rep;
+        rep.values[(u8)factions::FactionId::Villagers] = -700;   // Hostile
+        reg.add(rogue, rep);
+        check(factions::modifiersFor(rep.tier(factions::FactionId::Villagers)).talksToPlayer
+                  == false,
+              "с таким игроком жители уже не разговаривают");
+
+        // Утро: ни сна, ни работы — чтобы мерить именно отступление.
+        day.reset(world::DayCycle::DAWN + 0.01f, 2);
+        store.setTime(day.worldSeconds());
+        if (auto* ai = reg.get<npc::NpcAI>(near.e)) {
+            ai->state = npc::NpcAI::Idle;
+            ai->stateTime = 0.f;
+            ai->settled = false;
+        }
+        if (auto* tf2 = reg.get<ecs::Transform>(near.e)) tf2->position = near.home;
+        const glm::vec3 rogueAt = tf.position;
+        const f32 before = distTo(near, rogueAt);
+        pump(12.f, { rogue, rogueAt });
+        const f32 after = distTo(near, rogueAt);
+        std::snprintf(m, sizeof(m), "было %.1f м, стало %.1f м", (double)before, (double)after);
+        check(true, m);
+        check(after > before + 2.f, "от ненавистного житель отходит");
+        check(after >= npc::SHUN_DISTANCE - 1.5f && after < npc::SHUN_DISTANCE + 4.f,
+              "отходит ровно на дистанцию и останавливается, а не убегает");
+        // Отошёл и ждёт: домой, к порогу которого тот встал, не
+        // возвращается, пока он там стоит.
+        f32 speed = 0.f;
+        if (const auto* v = reg.get<ecs::Velocity>(near.e))
+            speed = glm::length(glm::vec2(v->linear.x, v->linear.z));
+        check(speed < 0.5f, "и стои́т, а не мечется между домом и ним");
+    }
+
+    jobs::gJobs.stop();
 }
 
 // ------------------------------------------------------------
@@ -27880,6 +28181,10 @@ void testAttacksAnnounceThemselves() {
     mobs::mobRegistry();
     npc::npcRegistry();
 
+    // Часы мира: распорядок жителя считается по ним. По умолчанию они
+    // стоят на 0.30 суток — рабочие часы, как было до распорядка.
+    world::DayCycle day;
+
     char m[220];
 
     // ---- 1. Замах есть у КАЖДОГО, кто бьёт ----
@@ -28163,7 +28468,7 @@ void testAttacksAnnounceThemselves() {
             bool sawWindup = false;
             f32  hurtAt = -1.f, warnedAt = -1.f;
             for (int i = 0; i < 60 * 8 && hurtAt < 0.f; ++i) {
-                npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
+                npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, nowhere }), day, dt);
                 mobs::updateMobs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
                 combat::tickStatuses(reg, dt);
                 if (!sawWindup && gai->swing.winding()) {
@@ -35116,7 +35421,7 @@ void testParticipants() {
     {
         const std::string src = readSource("app/src/main/cpp/src/main.cpp");
         check(src.find("mobs::updateMobs(*world, registry, participants_, dt)") != std::string::npos &&
-              src.find("npc::updateNpcs(*world, registry, participants_, dt)") != std::string::npos &&
+              src.find("npc::updateNpcs(*world, registry, participants_, dayCycle, dt)") != std::string::npos &&
               src.find("items::updatePickups(*world, registry, participants_, dt, &pickedUp_)")
                   != std::string::npos &&
               src.find("world->update(participantCenters_)") != std::string::npos,
@@ -35554,6 +35859,7 @@ int main() {
     testSettlementEvents();
     testSettlementWork();
     testNpcGoesToWork();
+    testVillagerRoutine();
     testSettlementCargo();
     testResidentsMaterializeOnce();
     testBlightForestAndCastles();

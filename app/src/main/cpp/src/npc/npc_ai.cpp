@@ -3,6 +3,7 @@
  * @brief NPC: роли, диалоги с ветвлением, поведение жителей.
  */
 #include "npc_ai.h"
+#include "routine.h"
 #include "../ecs/components.h"
 #include "../combat/components.h"
 #include "../combat/status_effects.h"
@@ -310,6 +311,7 @@ ecs::Entity threatNear(ecs::Registry& reg, const glm::vec3& pos, f32 radius) {
 void updateNpcs(world::ChunkManager& world,
                 ecs::Registry& reg,
                 sim::Participants who,
+                const world::DayCycle& day,
                 f32 dt)
 {
     // Два пути на кадр — как у мобов. Защитникам они нужнее всего, и
@@ -319,6 +321,25 @@ void updateNpcs(world::ChunkManager& world,
     // Поселения — служба реестра (её кладёт спавнер жителей): приказы
     // на работу и склад, куда сдают сделанное.
     settlement::Settlements* settlements = reg.service<settlement::Settlements>();
+
+    // Часть суток — одна на всех: время мира у жителей общее, и
+    // считать его на каждого значило бы считать одно и то же по разу
+    // на жителя.
+    const Daypart part = daypartOf(day.timeOfDay());
+
+    // Тревога — свойство деревни, не жителя: ответ один на всех её
+    // жителей, а стоит он прохода по журналу. Спрашиваем раз на
+    // деревню за кадр.
+    settlement::SettlementId alarmOf = 0;
+    bool alarmAnswer = false;
+    auto alarmed = [&](settlement::SettlementId home) {
+        if (!settlements || !home) return false;
+        if (home != alarmOf) {
+            alarmOf = home;
+            alarmAnswer = settlements->alarmed(home, ALARM_DAYS);
+        }
+        return alarmAnswer;
+    };
 
     auto& pool = reg.pool<NpcAI>();
     const usize n = pool.size();
@@ -427,6 +448,38 @@ void updateNpcs(world::ChunkManager& world,
             }
         }
 
+        // ---- Дурная слава игрока ----
+        //
+        // Деревня, с которой игрок в ссоре, не только зовёт стражу:
+        // тот, кому драться нечем, отступает. Порог — тот же, по
+        // которому с ним перестают разговаривать: кто не станет
+        // говорить, не станет и стоять рядом.
+        //
+        // Близко — это близко к жителю ИЛИ к его дому: встань
+        // ненавистный у чужого порога, и хозяин иначе метался бы между
+        // «отойти» и «вернуться домой».
+        glm::vec3 shunFrom{ 0.f };
+        bool shun = false;
+        if (!def.defender && def.faction != factions::FactionId::None) {
+            f32 best = SHUN_DISTANCE;
+            for (const sim::ParticipantView& p : who) {
+                if (!p.entity.valid()) continue;
+                auto* rep = reg.get<factions::Reputation>(p.entity);
+                if (!rep || factions::modifiersFor(rep->tier(def.faction)).talksToPlayer)
+                    continue;
+                auto* ptf = reg.get<Transform>(p.entity);
+                if (!ptf) continue;
+                glm::vec3 d = pos - ptf->position;
+                glm::vec3 h = ai->homePos - ptf->position;
+                d.y = h.y = 0.f;
+                const f32 gap = std::min(glm::length(d), glm::length(h));
+                if (gap >= best) continue;
+                best = gap;
+                shunFrom = ptf->position;
+                shun = true;
+            }
+        }
+
         // ---- Безоружные разбегаются ----
         //
         // Пекарь и торговец стояли посреди боя как столбы и умирали
@@ -445,6 +498,56 @@ void updateNpcs(world::ChunkManager& world,
         case NpcAI::Idle: {
             vel->linear.x *= std::exp(-6.f * dt);
             vel->linear.z *= std::exp(-6.f * dt);
+
+            // Отступить от того, кого не выносят, и ждать, пока уйдёт.
+            // Отступление впереди распорядка и возвращения домой: иначе
+            // житель шёл бы к колодцу мимо ненавистного или возвращался
+            // в дом, у порога которого тот стоит.
+            if (shun) {
+                glm::vec3 away = pos - shunFrom;
+                away.y = 0.f;
+                const f32 gap = glm::length(away);
+                if (gap > 1e-3f && gap < SHUN_DISTANCE) {
+                    away /= gap;
+                    vel->linear.x = away.x * def.moveSpeed;
+                    vel->linear.z = away.z * def.moveSpeed;
+                }
+                // Отошёл — стои́т: скорость уже погашена выше.
+                break;
+            }
+
+            // ---- Распорядок дня ----
+            //
+            // Ночь — дома, вечер — у колодца, день — работа (ниже,
+            // приказом поселения), утро — у своего дома. Защитник живёт
+            // иначе: караул не спит и к колодцу не ходит, иначе деревню
+            // некому сторожить как раз в темноте.
+            //
+            // В тревоге вечернего сбора нет: соседа убили или он умер
+            // от голода — и деревня сидит по домам, а не стоит на миру.
+            if (settlements && tag->home && !def.defender) {
+                const bool fear = alarmed(tag->home);
+                if (part == Daypart::Sleep ||
+                    (part == Daypart::Evening && fear))
+                {
+                    ai->state = NpcAI::Sleep;
+                    ai->stateTime = 0.f;
+                    ai->settled = false;
+                    ai->path.clear();
+                    ai->pathIndex = 0;
+                    ai->repathCooldown = 0.f;
+                    break;
+                }
+                if (part == Daypart::Evening) {
+                    ai->state = NpcAI::Rest;
+                    ai->stateTime = 0.f;
+                    ai->settled = false;
+                    ai->path.clear();
+                    ai->pathIndex = 0;
+                    ai->repathCooldown = 0.f;
+                    break;
+                }
+            }
 
             // Работник днём уходит на своё место: приказ даёт поселение
             // (рабочие часы, жив, ещё не работал в эти сутки).
@@ -485,7 +588,11 @@ void updateNpcs(world::ChunkManager& world,
                 ai->state = NpcAI::Wander;
                 ai->stateTime = 0.f;
                 f32 a = sim::rangeOf(sim::subKey(key, 1), 0.f, 6.28318f);
-                f32 r = sim::rangeOf(sim::subKey(key, 2), 2.f, WANDER_RADIUS);
+                // Настороже от дома далеко не отходят: тот же бросок,
+                // вдвое короче поводок.
+                const f32 leash = alarmed(tag->home) ? WANDER_RADIUS * 0.5f
+                                                     : WANDER_RADIUS;
+                f32 r = sim::rangeOf(sim::subKey(key, 2), 2.f, leash);
                 ai->wanderTarget = ai->homePos +
                     glm::vec3(std::cos(a) * r, 0, std::sin(a) * r);
             }
@@ -664,6 +771,97 @@ void updateNpcs(world::ChunkManager& world,
                 break;
             }
             const glm::vec3 dir = steerTo(world, *ai, pos, goal, 2.0f);
+            vel->linear.x = dir.x * def.moveSpeed;
+            vel->linear.z = dir.z * def.moveSpeed;
+            break;
+        }
+
+        case NpcAI::Rest: {
+            // Вечер: у колодца, на миру. Колодец — середина деревни, и
+            // место у него у каждого своё: кольцо вокруг, угол и радиус
+            // — от постоянного ключа жителя. Иначе все приходят в одну
+            // точку и стоят друг в друге.
+            // Убили соседа — сбор кончился, не дожидаясь темноты.
+            if (part != Daypart::Evening || !settlements || shun ||
+                alarmed(tag->home))
+            {
+                ai->state = NpcAI::Idle;
+                ai->stateTime = 0.f;
+                ai->path.clear();
+                ai->pathIndex = 0;
+                break;
+            }
+            if (ai->settled) {
+                vel->linear.x *= std::exp(-6.f * dt);
+                vel->linear.z *= std::exp(-6.f * dt);
+                break;
+            }
+            if (ai->restSpot.y == 0.f) {
+                glm::vec3 well;
+                if (!settlements->wellOf(tag->home, well)) {
+                    ai->state = NpcAI::Idle;
+                    ai->stateTime = 0.f;
+                    break;
+                }
+                const u64 k = sim::subKey(tag->persistKey, 11);
+                const f32 a = sim::rangeOf(k, 0.f, 6.28318f);
+                const f32 r = sim::rangeOf(sim::subKey(k, 1), REST_RING_MIN, REST_RING_MAX);
+                ai->restSpot = well + glm::vec3(std::cos(a) * r, 0.f, std::sin(a) * r);
+            }
+            glm::vec3 d = ai->restSpot - pos;
+            d.y = 0.f;
+            // Не дошёл за отведённое — остаётся там, где стоит: вечер
+            // короткий, и топтаться в стене до темноты незачем.
+            if (glm::length(d) < WORK_ARRIVE || ai->stateTime > REST_GIVE_UP) {
+                ai->settled = true;
+                ai->path.clear();
+                ai->pathIndex = 0;
+                vel->linear.x *= std::exp(-6.f * dt);
+                vel->linear.z *= std::exp(-6.f * dt);
+                break;
+            }
+            const glm::vec3 dir = steerTo(world, *ai, pos, ai->restSpot, 2.0f);
+            vel->linear.x = dir.x * def.moveSpeed;
+            vel->linear.z = dir.z * def.moveSpeed;
+            break;
+        }
+
+        case NpcAI::Sleep: {
+            // Ночь: дома. Постели в мире нет — житель стоит у своего
+            // места и не бродит; с улицы это и видно: деревня ночью
+            // пуста, а не гуляет в темноте.
+            // Дома он, пока ночь — или пока вечер в тревоге: то же
+            // условие, по которому сюда и попал (Idle выше). Проверять
+            // «не утро и не день» было бы не тем же самым: часы мира
+            // могут прийти в вечер и из ночи — после загрузки или
+            // когда деревня успокоилась, — и житель оставался спать до
+            // следующего утра.
+            const bool indoors = part == Daypart::Sleep ||
+                                 (part == Daypart::Evening && alarmed(tag->home));
+            if (!indoors || shun) {
+                ai->state = NpcAI::Idle;
+                ai->stateTime = 0.f;
+                ai->settled = false;
+                ai->path.clear();
+                ai->pathIndex = 0;
+                break;
+            }
+            if (ai->settled) {
+                vel->linear.x *= std::exp(-6.f * dt);
+                vel->linear.z *= std::exp(-6.f * dt);
+                break;
+            }
+            glm::vec3 d = ai->homePos - pos;
+            d.y = 0.f;
+            if (glm::length(d) < SLEEP_ARRIVE || ai->stateTime > SLEEP_GIVE_UP) {
+                ai->settled = true;
+                ai->path.clear();
+                ai->pathIndex = 0;
+                vel->linear.x *= std::exp(-6.f * dt);
+                vel->linear.z *= std::exp(-6.f * dt);
+                break;
+            }
+            const glm::vec3 dir = steerTo(world, *ai, pos, ai->homePos, 2.0f);
             vel->linear.x = dir.x * def.moveSpeed;
             vel->linear.z = dir.z * def.moveSpeed;
             break;
