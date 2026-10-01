@@ -178,6 +178,24 @@ ecs::Entity spawnCaravan(world::ChunkManager& world, ecs::Registry& reg,
     return e;
 }
 
+/// Переселенец на дороге (шаг 4.7): житель с прежним ключом и обликом,
+/// «дом» — поселение, откуда ушёл, пока он в пути. Идёт к колодцу
+/// соседа; цель и дом у него одно место — дошёл, ждёт там.
+ecs::Entity spawnMigrant(world::ChunkManager& world, ecs::Registry& reg,
+                         const glm::vec3& at, const settlement::MigrantView& m)
+{
+    if (npcRegistry().get(m.npcType).maxHealth <= 0.f) return {};
+    const ecs::Entity e = spawnNpc(world, reg, m.npcType, at, m.key);
+    if (!e.valid()) return {};
+    if (auto* tag = reg.get<NpcTag>(e)) tag->home = m.from;
+    if (auto* ai = reg.get<NpcAI>(e)) {
+        ai->travelTarget = m.b;
+        ai->homePos      = m.b;
+        ai->state        = NpcAI::Travel;
+    }
+    return e;
+}
+
 } // namespace
 
 void NpcSpawner::update(world::ChunkManager& world,
@@ -264,7 +282,25 @@ void NpcSpawner::update(world::ChunkManager& world,
                 settlements_.markDead(tag->home, tag->persistKey, killer);
                 continue;
             }
-            if (settlements_.isDead(tag->home, tag->persistKey)) loadedDead.push_back(e);
+            // Ушёл к соседу (шаг 4.7). В пути — идёт к его колодцу:
+            // житель, стоявший в мире, когда полночь увела его, просто
+            // поворачивает к дороге. Уже там, в жителях соседа, — уходит
+            // из мира: соседнее поселение вселит его у себя.
+            if (settlements_.migrantOnRoad(tag->home, tag->persistKey)) {
+                settlement::MigrantView m;
+                if (ai->state != NpcAI::Travel &&
+                    settlements_.migrant(tag->home, tag->persistKey, m)) {
+                    ai->travelTarget = m.b;
+                    ai->homePos      = m.b;
+                    ai->state        = NpcAI::Travel;
+                    ai->stateTime    = 0.f;
+                    ai->path.clear();
+                    ai->pathIndex = 0;
+                }
+                continue;
+            }
+            if (settlements_.movedAway(tag->home, tag->persistKey) ||
+                settlements_.isDead(tag->home, tag->persistKey)) loadedDead.push_back(e);
         }
         for (auto e : loadedDead) {
             reg.destroy(e);
@@ -376,6 +412,23 @@ void NpcSpawner::update(world::ChunkManager& world,
             for (i32 k = 0; k < 16 && gy > 1 && world.getVoxel(bx, gy - 1, bz) == world::AIR; ++k) --gy;
             if (world.getVoxel(bx, gy - 1, bz) == world::AIR) continue;
             if (spawnCaravan(world, reg, { (f32)bx + 0.5f, (f32)gy, (f32)bz + 0.5f }, c).valid())
+                ++activeCount_;
+        }
+
+        // Переселенцы в пути (шаг 4.7) — так же, своим обликом.
+        static thread_local std::vector<settlement::MigrantView> walkers;
+        walkers.clear();
+        settlements_.migrants(walkers);
+        for (const settlement::MigrantView& m : walkers) {
+            if (present.count(m.key)) continue;
+            const glm::vec3 p = m.position();
+            if (sim::nearestParticipantDist2(who, p) > SPAWN_DIST * SPAWN_DIST) continue;
+            const i32 bx = (i32)std::floor(p.x), bz = (i32)std::floor(p.z);
+            if (!world.findChunk(bx >> 5, bz >> 5)) continue;
+            i32 gy = world.generator().surfaceHeight(bx, bz);
+            for (i32 k = 0; k < 16 && gy > 1 && world.getVoxel(bx, gy - 1, bz) == world::AIR; ++k) --gy;
+            if (world.getVoxel(bx, gy - 1, bz) == world::AIR) continue;
+            if (spawnMigrant(world, reg, { (f32)bx + 0.5f, (f32)gy, (f32)bz + 0.5f }, m).valid())
                 ++activeCount_;
         }
     }

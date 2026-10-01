@@ -98,6 +98,12 @@ PriceInfo priceFor(u16 itemId, u32 basePrice,
         f32 price = (f32)basePrice * 0.5f * inv;
         if (price < 1.f) price = 1.f;
         p.sellPrice = (u32)price;
+        // При лучшей репутации множители сходятся (0.7 на покупку и
+        // 0.5 / 0.7 на продажу), и прилавок платил бы за круг «купил —
+        // продал». Продать дороже, чем купить, нельзя.
+        f32 buy = (f32)basePrice * mods.priceMult;
+        if (buy < 1.f) buy = 1.f;
+        p.sellPrice = std::min(p.sellPrice, (u32)buy);
     }
 
     return p;
@@ -139,6 +145,28 @@ factions::ReputationTier tierOf(ecs::Registry& reg, ecs::Entity playerEntity) {
     return factions::ReputationTier::Neutral;
 }
 
+/// Цена сделки штука за штукой (Quote): покупаемая — по запасу склада
+/// после неё, продаваемая — по запасу до неё, поверх — репутация. Без
+/// склада — стоимость предмета. `count` ноль — цена одной штуки.
+Quote dealPrice(const settlement::Settlement* market, const TradeEntry& e,
+                factions::ReputationTier tier, bool buying, u32 count) {
+    Quote q;
+    const u32 n = std::max(1u, count);
+    const u32 have = market ? market->stockOf(e.itemId) : 0;
+    for (u32 k = 0; k < n; ++k) {
+        u32 base = e.basePrice;
+        if (market) {
+            const u32 level = buying ? (have > k ? have - k - 1 : 0) : have + k;
+            base = settlement::priceAt(*market, e.itemId, level);
+        }
+        const PriceInfo p = priceFor(e.itemId, base, tier, true, true);
+        const u32 unit = buying ? p.buyPrice : p.sellPrice;
+        if (k == 0) q.unitPrice = unit;
+        if (k < count) q.total += unit;
+    }
+    return q;
+}
+
 } // namespace
 
 Quote quoteBuy(ecs::Registry& reg,
@@ -159,10 +187,9 @@ Quote quoteBuy(ecs::Registry& reg,
 
     // Цена считается ДО отказов: отказ надо показать с ценой, иначе
     // непонятно, чего именно не хватает.
-    const auto price = priceFor(itemId, entry->basePrice,
-                                tierOf(reg, playerEntity),
-                                entry->isBuyable, entry->isSellable);
-    q.unitPrice = price.buyPrice;
+    const Quote price = dealPrice(market, *entry, tierOf(reg, playerEntity), true, count);
+    q.unitPrice = price.unitPrice;
+    q.total     = price.total;
 
     if (count == 0) { q.result = TradeResult::Ok; return q; }
 
@@ -174,7 +201,7 @@ Quote quoteBuy(ecs::Registry& reg,
         q.result = TradeResult::NotEnoughStock;
         return q;
     }
-    if (wal->gold < (u64)q.unitPrice * count) {
+    if (wal->gold < q.total) {
         q.result = TradeResult::NotEnoughGold;
         return q;
     }
@@ -206,10 +233,9 @@ Quote quoteSell(ecs::Registry& reg,
         return q;
     }
 
-    const auto price = priceFor(itemId, entry->basePrice,
-                                tierOf(reg, playerEntity),
-                                entry->isBuyable, entry->isSellable);
-    q.unitPrice = price.sellPrice;
+    const Quote price = dealPrice(market, *entry, tierOf(reg, playerEntity), false, count);
+    q.unitPrice = price.unitPrice;
+    q.total     = price.total;
 
     if (count == 0) { q.result = TradeResult::Ok; return q; }
 
@@ -218,7 +244,7 @@ Quote quoteSell(ecs::Registry& reg,
         return q;
     }
     // Платит деревня своими монетами, и кладёт туда, где есть место.
-    if (market->stockOf(ITEM_GOLD_COIN) < (u64)q.unitPrice * count) {
+    if (market->stockOf(ITEM_GOLD_COIN) < q.total) {
         q.result = TradeResult::NotEnoughGold;
         return q;
     }
@@ -255,7 +281,12 @@ TradeResult buy(ecs::Registry& reg,
     s.count  = count;
     const auto addRes = inv->addStack(s);
     const u16 bought = (u16)addRes.added;
-    const u64 totalCost = (u64)q.unitPrice * bought;
+    // Влезло меньше, чем спрошено (сумка проверена, но на всякий
+    // случай), — платят за то, что взято, теми же ценами по штукам.
+    const u64 totalCost = bought == count
+        ? q.total
+        : dealPrice(market, *reg.get<TradeInventory>(traderEntity)->find(itemId),
+                    tierOf(reg, playerEntity), true, bought).total;
     wal->spend(totalCost);
     market->take(itemId, bought);
     market->put(ITEM_GOLD_COIN, (u32)totalCost);
@@ -286,7 +317,7 @@ TradeResult sell(ecs::Registry& reg,
     settlement::Settlement* market = marketOf(reg, traderEntity);
     if (!inv || !wal || !market) return TradeResult::NoEntry;
 
-    const u64 totalGain = (u64)q.unitPrice * count;
+    const u64 totalGain = q.total;
 
     // ---- Транзакция ----
     u16 removed = inv->removeItem(itemId, count);

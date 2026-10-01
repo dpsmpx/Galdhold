@@ -14,6 +14,7 @@
 #include "../world/terrain.h"
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <map>
 #include <set>
 #include <vector>
@@ -55,6 +56,33 @@ u32 Settlement::reserveOf(u16 itemId) const {
 u32 Settlement::capacityOf(u16 itemId) const {
     for (const Stock& s : capacity) if (s.itemId == itemId) return s.count;
     return STORE_MIN;
+}
+
+u32 wantedOf(const Settlement& s, u16 itemId) {
+    const u32 r = s.reserveOf(itemId);
+    return r > 0 ? r : std::max(1u, s.capacityOf(itemId) / 3u);
+}
+
+u32 needPermille(u32 stock, u32 wanted) {
+    const u64 w = std::max(1u, wanted), st = stock;
+    if (st <= w) return (u32)(2000 - 1000 * st / w);
+    if (st >= 2 * w) return 500;
+    return (u32)(1000 - 500 * (st - w) / w);
+}
+
+namespace {
+
+/// Цена при известном желаемом — без перебора норм на каждую штуку.
+u32 priceWith(u16 itemId, u32 stock, u32 wanted) {
+    const u64 value = std::max(1u, items::items().value(itemId));
+    const u64 p = (value * needPermille(stock, wanted) + 500) / 1000;
+    return (u32)std::max<u64>(1, p);
+}
+
+} // namespace
+
+u32 priceAt(const Settlement& s, u16 itemId, u32 stock) {
+    return priceWith(itemId, stock, wantedOf(s, itemId));
 }
 
 Site* Settlement::siteOf(SiteKind k) {
@@ -334,6 +362,8 @@ const char* eventName(EventType type) {
         case EventType::Starved:        return "житель умер от голода";
         case EventType::SiteExhausted:  return "место добычи опустело";
         case EventType::CaravanLost:    return "караван пропал в пути";
+        case EventType::Left:           return "житель ушёл к соседям";
+        case EventType::Arrived:        return "житель пришёл от соседей";
         case EventType::Count:          break;
     }
     return "?";
@@ -357,6 +387,10 @@ constexpr usize CYCLE_WINDOW = 16;
 /// Итог одних суток.
 struct DayLog {
     std::vector<Flow> items;
+    /// Монеты за караваны этих суток (Report::paid, earned).
+    u64 paid = 0, earned = 0;
+    /// Ушло к соседям и пришло от них (Report::emigrated, immigrated).
+    u64 emigrated = 0, immigrated = 0;
     /// Кто-то в эти сутки отработал заранее или донёс груз: такие
     /// сутки не повторяют обычные, и в цикл их не взять.
     bool skippedWork = false;
@@ -383,6 +417,10 @@ void merge(Report& r, const DayLog& d, u64 times) {
         r.extracted[k] += d.extracted[k] * times;
         r.regrown[k]   += d.regrown[k] * times;
     }
+    r.paid   += d.paid * times;
+    r.earned += d.earned * times;
+    r.emigrated  += d.emigrated * times;
+    r.immigrated += d.immigrated * times;
 }
 
 /// Взять со склада; строк с нулём не оставлять.
@@ -411,16 +449,28 @@ struct State {
     std::vector<u32>   sites;
     u32 hungerDays = 0;
     u32 alive = 0;
+    /// Кто именно жив и в каком порядке: с переселением одно и то же
+    /// число живых бывает разным составом, а работа идёт по порядку
+    /// жителей.
+    u64 people = 0;
     /// Караваны в пути: куда, сколько суток осталось, что везут.
     struct Road { SettlementId to; u64 left; std::vector<Stock> cargo; };
     std::vector<Road> caravans;
+    /// Переселенцы в пути: кто, куда, сколько суток осталось.
+    struct Walk { u64 key; SettlementId to; u64 left; };
+    std::vector<Walk> walking;
 
     bool operator==(const State& o) const {
-        if (hungerDays != o.hungerDays || alive != o.alive || sites != o.sites ||
-            !sameStock(stock, o.stock) || caravans.size() != o.caravans.size()) return false;
+        if (hungerDays != o.hungerDays || alive != o.alive || people != o.people ||
+            sites != o.sites || !sameStock(stock, o.stock) ||
+            caravans.size() != o.caravans.size() || walking.size() != o.walking.size())
+            return false;
         for (usize i = 0; i < caravans.size(); ++i)
             if (caravans[i].to != o.caravans[i].to || caravans[i].left != o.caravans[i].left ||
                 !sameStock(caravans[i].cargo, o.caravans[i].cargo)) return false;
+        for (usize i = 0; i < walking.size(); ++i)
+            if (walking[i].key != o.walking[i].key || walking[i].to != o.walking[i].to ||
+                walking[i].left != o.walking[i].left) return false;
         return true;
     }
 };
@@ -433,8 +483,12 @@ State stateOf(const Settlement& s, u64 day) {
     for (const Site& site : s.sites) st.sites.push_back(site.amount);
     st.hungerDays = s.hungerDays;
     st.alive = s.alive();
+    for (const Resident& r : s.residents)
+        if (r.alive) st.people = sim::mix64(st.people ^ r.key);
     for (const Caravan& c : s.outgoing)
         st.caravans.push_back({ c.to, c.arrives > day ? c.arrives - day : 0, c.cargo });
+    for (const Migrant& m : s.leaving)
+        st.walking.push_back({ m.who.key, m.to, m.arrives > day ? m.arrives - day : 0 });
     return st;
 }
 
@@ -638,13 +692,15 @@ void exchangeDay(const std::vector<Settlement*>& group, u64 day, std::vector<Day
             for (const Caravan& c : from.outgoing) busy = busy || c.to == l.to;
             if (busy) continue;
 
-            const Settlement& to = *group[j];
+            Settlement& to = *group[j];
             Caravan c;
             c.to = l.to;
             c.arrives = day + l.days;
             u32 load = 0;
             for (u16 item : reserveItems(to)) {
                 if (load >= CARAVAN_LOAD) break;
+                // Монеты — плата за груз, а не груз.
+                if (item == items::ITEM_GOLD_COIN) continue;
                 // Не хватает соседу — с учётом того, что к нему уже идёт.
                 u32 coming = 0;
                 for (const Settlement* g : group)
@@ -656,15 +712,199 @@ void exchangeDay(const std::vector<Settlement*>& group, u64 day, std::vector<Day
                 if (have >= want) continue;
                 const u32 mine = from.stockOf(item), keep = from.reserveOf(item);
                 if (mine <= keep) continue;
-                const u32 n = std::min({ want - have, mine - keep, CARAVAN_LOAD - load });
+                const u32 most = std::min({ want - have, mine - keep, CARAVAN_LOAD - load });
+                // Сосед платит монетами своего склада, по цене
+                // отправителя за каждую штуку: по запасу, который после
+                // неё у того остаётся. Не хватает монет — везут меньше.
+                const u32 purse = to.stockOf(items::ITEM_GOLD_COIN);
+                const u32 wanted = wantedOf(from, item);
+                u32 n = 0;
+                u64 cost = 0;
+                while (n < most) {
+                    const u32 p = priceWith(item, mine - n - 1, wanted);
+                    if (cost + p > purse) break;
+                    cost += p;
+                    ++n;
+                }
+                if (n == 0) continue;
                 takeStock(from.stock, item, n);
                 addStock(c.cargo, item, n);
                 addFlow(logs[i].items, item, 0, 0, n, 0);
+                takeStock(to.stock, items::ITEM_GOLD_COIN, (u32)cost);
+                addStock(from.stock, items::ITEM_GOLD_COIN, (u32)cost);
+                logs[j].paid   += cost;
+                logs[i].earned += cost;
                 load += n;
             }
             if (!c.cargo.empty()) from.outgoing.push_back(std::move(c));
         }
     }
+}
+
+/// Сколько еды на складе.
+u64 foodOf(const Settlement& s) {
+    u64 n = 0;
+    for (const Stock& st : s.stock) if (items::items().isFood(st.itemId)) n += st.count;
+    return n;
+}
+
+/// Последнее событие этого типа о цели, пока журнал его помнит.
+EventId lastEvent(const Settlement& s, EventType type, u64 target) {
+    for (usize k = s.journal.size(); k-- > 0;)
+        if (s.journal[k].type == type && s.journal[k].target == target) return s.journal[k].id;
+    return 0;
+}
+
+/// Где встанет пришлый: в доме того, кто умер и чей дом пуст, а нет
+/// такого — у колодца, на своём месте по ключу.
+glm::vec3 homeForNewcomer(const Settlement& t, u64 key) {
+    for (const Resident& d : t.residents) {
+        if (d.alive) continue;
+        bool taken = false;
+        for (const Resident& a : t.residents) taken = taken || (a.alive && a.home == d.home);
+        if (!taken) return d.home;
+    }
+    const u64 h = sim::mix64(key ^ 0x4E3C0E7ull);
+    const f32 ang = (f32)(h & 0xFFFFu) / 65536.f * 6.2831853f;
+    const f32 r = 8.f + (f32)((h >> 16) % 6u);
+    return glm::vec3(t.site.center) + glm::vec3(0.5f + std::cos(ang) * r, 0.f, 0.5f + std::sin(ang) * r);
+}
+
+/// Переселение в полночь суток `day` (шаг 4.7), после обмена.
+///
+/// Сперва приходят те, чей срок — эти сутки: встают в жители соседа
+/// (вернувшийся домой — снова свой, пришлый — newcomer, в доме умершего
+/// или у колодца), событие Arrived с причиной — их уходом. Потом из
+/// каждого поселения по порядку группы уходит не больше одного:
+///   - в голод — к соседу по дороге, у которого еды на складе хватит
+///     всем, идущим к нему и ему самому на MIGRANT_FOOD_DAYS суток, а из
+///     таких — к тому, у кого её на душу больше; кто — решает ключ
+///     поселения и суток, старейшина не уходит; причина — голод;
+///   - без работы — работник, чьё место (поле, лес, рудник, угодья)
+///     опустело насовсем, к соседу, у которого такое место есть;
+///     причина — опустевшее место.
+/// @return было ли событие: такие сутки в повтор не берутся
+bool migrateDay(const std::vector<Settlement*>& group, u64 day, std::vector<DayLog>& logs,
+                std::vector<Report>& rep) {
+    auto indexOf = [&](SettlementId id) -> usize {
+        for (usize i = 0; i < group.size(); ++i) if (group[i]->id == id) return i;
+        return group.size();
+    };
+    bool any = false;
+
+    // ---- Приход ----
+    for (usize i = 0; i < group.size(); ++i) {
+        Settlement& from = *group[i];
+        for (auto it = from.leaving.begin(); it != from.leaving.end();) {
+            if (it->arrives > day) { ++it; continue; }
+            const usize j0 = indexOf(it->to);
+            // Соседа нет в группе — житель возвращается домой.
+            const usize j = j0 < group.size() ? j0 : i;
+            Settlement& into = *group[j];
+            Resident r = std::move(it->who);
+            const EventId why = it->why;
+            it = from.leaving.erase(it);
+            auto back = std::lower_bound(into.departed.begin(), into.departed.end(), r.key);
+            if (back != into.departed.end() && *back == r.key) {
+                into.departed.erase(back);       // свой вернулся: дом прежний
+                r.newcomer = false;
+            } else {
+                r.home = homeForNewcomer(into, r.key);
+                r.newcomer = true;
+            }
+            r.workedFor = 0;
+            r.carrying.clear();
+            const u64 key = r.key;
+            into.residents.push_back(std::move(r));
+            record(into, EventType::Arrived, day, 0, key, why, rep[j].events);
+            ++logs[j].immigrated;
+            any = true;
+        }
+    }
+
+    // ---- Уход ----
+    for (usize i = 0; i < group.size(); ++i) {
+        Settlement& s = *group[i];
+        if (s.links.empty()) continue;
+        usize who = s.residents.size(), dest = group.size();
+        EventId why = 0;
+        if (s.hungerDays > 0) {
+            u64 bestFood = 0, bestMouths = 1;
+            for (const Link& l : s.links) {
+                const usize j = indexOf(l.to);
+                if (j == group.size()) continue;
+                const Settlement& t = *group[j];
+                if (t.hungerDays > 0) continue;
+                u64 mouths = (u64)t.alive() + 1;
+                for (const Settlement* g : group)
+                    for (const Migrant& m : g->leaving) mouths += m.to == t.id ? 1u : 0u;
+                const u64 food = foodOf(t);
+                if (food < mouths * MIGRANT_FOOD_DAYS) continue;
+                // Больше еды на душу — сравнение дробей без деления.
+                if (dest == group.size() || food * bestMouths > bestFood * mouths) {
+                    dest = j;
+                    bestFood = food;
+                    bestMouths = mouths;
+                }
+            }
+            if (dest != group.size()) {
+                u32 movable = 0;
+                for (const Resident& r : s.residents)
+                    movable += (r.alive && r.job != Profession::Elder) ? 1u : 0u;
+                if (movable > 0) {
+                    u32 pick = sim::belowOf(
+                        sim::randomKey(s.worldSeed, content::RAND_MIGRATION, s.id, day), movable);
+                    for (usize k = 0; k < s.residents.size(); ++k) {
+                        const Resident& r = s.residents[k];
+                        if (!r.alive || r.job == Profession::Elder || pick-- != 0) continue;
+                        who = k;
+                        break;
+                    }
+                }
+                why = s.hunger;
+            }
+        } else {
+            for (usize k = 0; k < s.residents.size() && who == s.residents.size(); ++k) {
+                const Resident& r = s.residents[k];
+                if (!r.alive) continue;
+                const SiteKind kind = professions().get(r.job).site;
+                if (kind == SiteKind::None) continue;
+                const Site* here = s.siteOf(kind);
+                if (!here || here->amount > 0 || here->regrow > 0) continue;
+                for (const Link& l : s.links) {
+                    const usize j = indexOf(l.to);
+                    if (j == group.size()) continue;
+                    const Site* there = group[j]->siteOf(kind);
+                    if (!there || (there->amount == 0 && there->regrow == 0)) continue;
+                    dest = j;
+                    who = k;
+                    why = lastEvent(s, EventType::SiteExhausted, (u64)kind);
+                    break;
+                }
+            }
+        }
+        if (dest == group.size() || who == s.residents.size()) continue;
+
+        u32 days = 1;
+        for (const Link& l : s.links) if (l.to == group[dest]->id) days = l.days;
+        Resident r = std::move(s.residents[who]);
+        s.residents.erase(s.residents.begin() + (std::ptrdiff_t)who);
+        if (!r.newcomer) {
+            auto at = std::lower_bound(s.departed.begin(), s.departed.end(), r.key);
+            if (at == s.departed.end() || *at != r.key) s.departed.insert(at, r.key);
+        }
+        const EventId left = record(s, EventType::Left, day, 0, r.key, why, rep[i].events);
+        if (feeds(r.job) > 0) s.lastLoss = left;
+        Migrant m;
+        m.who = std::move(r);
+        m.to = group[dest]->id;
+        m.arrives = day + days;
+        m.why = left;
+        s.leaving.push_back(std::move(m));
+        ++logs[i].emigrated;
+        any = true;
+    }
+    return any;
 }
 
 } // namespace
@@ -725,8 +965,13 @@ std::vector<Report> advance(const std::vector<Settlement*>& group, f64 now) {
                           !today.logs[i].skippedWork;
             ++rep[i].livedDays;
         }
-        // Обмен — когда все в строю: караван не ждёт того, кто стоит.
-        if (day > hi) exchangeDay(group, day, today.logs);
+        // Обмен и переселение — когда все в строю: караван и путник не
+        // ждут того, кто стоит. Уход и приход — события: такие сутки в
+        // повтор не берутся.
+        if (day > hi) {
+            exchangeDay(group, day, today.logs);
+            if (migrateDay(group, day, today.logs, rep)) today.quiet = false;
+        }
         for (usize i = 0; i < n; ++i) merge(rep[i], today.logs[i], 1);
         today.states = statesOf(day);
         // Пока не все в строю, повтора нет: кто-то стоял, а не жил.
@@ -750,8 +995,10 @@ std::vector<Report> advance(const std::vector<Settlement*>& group, f64 now) {
                 for (usize i = 0; i < n; ++i) {
                     for (usize k = j + 1; k < past.size(); ++k) merge(rep[i], past[k].logs[i], cycles);
                     merge(rep[i], today.logs[i], cycles);
-                    // Караваны в пути — те же, только сутки ушли вперёд.
+                    // Караваны и путники в пути — те же, только сутки
+                    // ушли вперёд.
                     for (Caravan& c : group[i]->outgoing) c.arrives += cycles * period;
+                    for (Migrant& m : group[i]->leaving) m.arrives += cycles * period;
                 }
                 day += cycles * period;
             }
@@ -789,6 +1036,16 @@ namespace {
 
 /// Сохранённое — поверх базы.
 void restore(Settlement& s, const Deviation& d) {
+    // Переселение: ушедших из базы нет, пришлые — целиком.
+    s.residents.erase(std::remove_if(s.residents.begin(), s.residents.end(),
+                                     [&](const Resident& r) {
+                                         return std::binary_search(d.departed.begin(),
+                                                                   d.departed.end(), r.key);
+                                     }),
+                      s.residents.end());
+    s.departed = d.departed;
+    for (const Resident& r : d.arrived) s.residents.push_back(r);
+    s.leaving = d.leaving;
     for (Resident& r : s.residents)
         if (std::binary_search(d.dead.begin(), d.dead.end(), r.key)) r.alive = false;
     s.stock = d.stock;
@@ -826,6 +1083,15 @@ Deviation deviationOf(const Settlement& s) {
         if (!r.carrying.empty()) d.carried.push_back({ r.key, r.carrying });
     }
     d.outgoing = s.outgoing;
+    d.departed = s.departed;
+    for (const Resident& r : s.residents)
+        if (r.newcomer) {
+            Resident a = r;
+            a.workedFor = 0;
+            a.carrying.clear();
+            d.arrived.push_back(std::move(a));
+        }
+    d.leaving = s.leaving;
     return d;
 }
 
@@ -916,6 +1182,59 @@ bool Settlements::caravanOnRoad(SettlementId from, u64 key) const {
     for (const Caravan& c : it->second.outgoing)
         if (caravanKey(from, c.to, c.arrives) == key) return true;
     return false;
+}
+
+namespace {
+
+/// Путник на дороге — где он сейчас: как караван, вышел в полночь суток
+/// ухода и придёт в полночь суток прихода.
+bool migrantView(const std::map<SettlementId, Settlement>& built, SettlementId from,
+                 const Settlement& s, const Migrant& m, f64 now, MigrantView& v) {
+    auto to = built.find(m.to);
+    if (to == built.end()) return false;
+    const f64 day = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    u32 days = 1;
+    for (const Link& l : s.links) if (l.to == m.to) days = l.days;
+    const f64 leaves = (f64)(m.arrives - std::min<u64>(m.arrives, days)) * day;
+    v.from = from;
+    v.to = m.to;
+    v.key = m.who.key;
+    v.npcType = m.who.npcType;
+    v.a = glm::vec3(s.site.center) + glm::vec3(0.5f, 0.f, 0.5f);
+    v.b = glm::vec3(to->second.site.center) + glm::vec3(0.5f, 0.f, 0.5f);
+    v.progress = (f32)std::clamp((now - leaves) / ((f64)days * day), 0.0, 1.0);
+    return true;
+}
+
+} // namespace
+
+void Settlements::migrants(std::vector<MigrantView>& out) const {
+    for (const auto& [id, s] : built_)
+        for (const Migrant& m : s.leaving) {
+            MigrantView v;
+            if (migrantView(built_, id, s, m, now_, v)) out.push_back(v);
+        }
+}
+
+bool Settlements::migrant(SettlementId from, u64 key, MigrantView& out) const {
+    auto it = built_.find(from);
+    if (it == built_.end()) return false;
+    for (const Migrant& m : it->second.leaving)
+        if (m.who.key == key) return migrantView(built_, from, it->second, m, now_, out);
+    return false;
+}
+
+bool Settlements::migrantOnRoad(SettlementId from, u64 key) const {
+    auto it = built_.find(from);
+    if (it == built_.end()) return false;
+    for (const Migrant& m : it->second.leaving) if (m.who.key == key) return true;
+    return false;
+}
+
+bool Settlements::movedAway(SettlementId home, u64 key) const {
+    auto it = built_.find(home);
+    if (it == built_.end()) return false;
+    return !it->second.resident(key) && !migrantOnRoad(home, key);
 }
 
 std::vector<Stock> Settlements::robCaravan(SettlementId from, u64 key, u64 source) {
@@ -1045,9 +1364,17 @@ bool Settlements::apply(const Event& e) {
         case EventType::ResidentKilled: {
             Resident* r = nullptr;
             for (Resident& x : s.residents) if (x.key == e.target) { r = &x; break; }
-            if (!r || !r->alive) return false;
-            r->alive = false;
-            if (feeds(r->job) > 0) s.lastLoss = e.id;
+            if (r) {
+                if (!r->alive) return false;
+                r->alive = false;
+                if (feeds(r->job) > 0) s.lastLoss = e.id;
+                break;
+            }
+            // Переселенца убили в пути: до соседа он не дойдёт.
+            auto m = std::find_if(s.leaving.begin(), s.leaving.end(),
+                                  [&](const Migrant& x) { return x.who.key == e.target; });
+            if (m == s.leaving.end()) return false;
+            s.leaving.erase(m);
             break;
         }
         // Голод, смерть от голода и опустевшее место — ход жизни
@@ -1092,6 +1419,7 @@ constexpr u32 MAX_SITES       = 64;
 constexpr u32 MAX_JOURNAL     = (u32)JOURNAL_MAX;
 constexpr u32 MAX_WORKED      = 4096;
 constexpr u32 MAX_CARAVANS    = 64;
+constexpr u32 MAX_MIGRANTS    = 4096;
 } // namespace
 
 std::vector<SettlementId> Settlements::saved() const {
@@ -1106,6 +1434,34 @@ std::vector<SettlementId> Settlements::saved() const {
     std::sort(ids.begin(), ids.end());
     return ids;
 }
+
+namespace {
+
+/// Житель целиком — пришлый и переселенец в пути: в базе поселения
+/// его нет. Груз и отметка работы у них пусты (сняты при переходе).
+void writeResident(save::ByteWriter& w, const Resident& r) {
+    w.writeU64(r.key);
+    w.writeU16(r.npcType);
+    w.writeU8((u8)r.job);
+    w.writeF32(r.home.x);
+    w.writeF32(r.home.y);
+    w.writeF32(r.home.z);
+    w.writeU8((u8)((r.alive ? 1u : 0u) | (r.newcomer ? 2u : 0u)));
+}
+
+bool readResident(save::ByteReader& rd, Resident& r) {
+    u8 job = 0, flags = 0;
+    if (!rd.u64v(r.key) || !rd.u16v(r.npcType) || !rd.u8v(job) ||
+        job >= (u8)Profession::Count || !rd.f32v(r.home.x) || !rd.f32v(r.home.y) ||
+        !rd.f32v(r.home.z) || !rd.u8v(flags))
+        return false;
+    r.job = (Profession)job;
+    r.alive = (flags & 1u) != 0;
+    r.newcomer = (flags & 2u) != 0;
+    return true;
+}
+
+} // namespace
 
 void Settlements::write(save::ByteWriter& w) const {
     write(w, saved());
@@ -1160,6 +1516,18 @@ void Settlements::write(save::ByteWriter& w, const std::vector<SettlementId>& id
             w.varU64(c.arrives);
             w.varU32((u32)c.cargo.size());
             for (const Stock& g : c.cargo) { w.writeU16(g.itemId); w.varU32(g.count); }
+        }
+        // Переселение: кто из базы ушёл, кто пришёл, кто в пути.
+        w.varU32((u32)d.departed.size());
+        for (u64 k : d.departed) w.writeU64(k);
+        w.varU32((u32)d.arrived.size());
+        for (const Resident& r : d.arrived) writeResident(w, r);
+        w.varU32((u32)d.leaving.size());
+        for (const Migrant& m : d.leaving) {
+            writeResident(w, m.who);
+            w.writeU64(m.to);
+            w.varU64(m.arrives);
+            w.writeU64(m.why);
         }
     }
 }
@@ -1231,6 +1599,19 @@ bool Settlements::readMore(save::ByteReader& r) {
                 addStock(c.cargo, st.itemId, st.count);
             }
         }
+        if (!r.varU32v(m) || m > MAX_MIGRANTS) return false;
+        d.departed.resize(m);
+        for (u64& k : d.departed) if (!r.u64v(k)) return false;
+        std::sort(d.departed.begin(), d.departed.end());
+        d.departed.erase(std::unique(d.departed.begin(), d.departed.end()), d.departed.end());
+        if (!r.varU32v(m) || m > MAX_MIGRANTS) return false;
+        d.arrived.resize(m);
+        for (Resident& a : d.arrived) if (!readResident(r, a)) return false;
+        if (!r.varU32v(m) || m > MAX_MIGRANTS) return false;
+        d.leaving.resize(m);
+        for (Migrant& w : d.leaving)
+            if (!readResident(r, w.who) || !r.u64v(w.to) || !r.varU64v(w.arrives) || !r.u64v(w.why))
+                return false;
         pending_[id] = std::move(d);
     }
     return true;
