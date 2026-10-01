@@ -24892,6 +24892,174 @@ void testSettlementEvents() {
 }
 
 // ------------------------------------------------------------
+// Поселения: порядок вопросов и независимость друг от друга
+// ------------------------------------------------------------
+//
+// Раздел XXVIII «Больших королевств», п. 2 и 12 (docs/WORLD_SIMULATION.md
+// §8). Поселение — функция зерна, рельефа, времени и вмешательств в него
+// самого: не того, в каком порядке участники к нему пришли и сколько
+// соседей уже построено, и не того, что случилось с соседями. Общего
+// такта и общего состояния у поселений нет. Государств и правил между
+// поселениями ещё нет (этап 4), и «изменение одного влияет на связанные
+// только через существующие правила» здесь — «не влияет вовсе».
+void testSettlementsAreIndependent() {
+    group("поселения: порядок вопросов и независимость друг от друга (XXVIII, п. 2 и 12)");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    using settlement::Profession;
+    constexpr u64 SEED = 0x71A6E;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    world::TerrainGenerator gen(SEED);
+
+    std::vector<std::pair<i32, i32>> cells;
+    for (i32 sz = -7; sz <= 7; ++sz)
+        for (i32 sx = -7; sx <= 7; ++sx)
+            if (world::villageAt(sx, sz, SEED, &gen).exists) cells.push_back({ sx, sz });
+    check(cells.size() >= 6, "деревень в округе хватает");
+    if (cells.size() < 6) return;
+
+    // Деревня, где без земледельцев начнётся голод: на ней проверяется,
+    // что вмешательство вообще до чего-то доходит.
+    usize victim = cells.size();
+    for (usize i = 0; i < cells.size() && victim == cells.size(); ++i) {
+        settlement::Settlement s;
+        settlement::baseline(gen, cells[i].first, cells[i].second, SEED, s);
+        if (s.count(Profession::Farmer) > 0) victim = i;
+    }
+    check(victim < cells.size(), "деревня с земледельцами нашлась");
+    if (victim == cells.size()) return;
+
+    auto idOf = [&](usize i) { return settlement::settlementId(cells[i].first, cells[i].second); };
+    auto build = [&](settlement::Settlements& st, usize i) {
+        return st.at(gen, cells[i].first, cells[i].second, SEED);
+    };
+    // Вмешательство — одно и то же, в одно и то же время мира: убиты
+    // все земледельцы деревни-жертвы.
+    auto killFarmers = [&](settlement::Settlements& st) {
+        settlement::Settlement* s = build(st, victim);
+        if (!s) return;
+        std::vector<u64> farmers;
+        for (const auto& r : s->residents)
+            if (r.alive && r.job == Profession::Farmer) farmers.push_back(r.key);
+        for (u64 k : farmers) st.markDead(s->id, k, 0x5EEDu);
+    };
+    auto sameJournal = [](const settlement::Settlement& a, const settlement::Settlement& b) {
+        if (a.journal.size() != b.journal.size()) return false;
+        for (usize i = 0; i < a.journal.size(); ++i) {
+            const settlement::Event& x = a.journal[i];
+            const settlement::Event& y = b.journal[i];
+            if (x.id != y.id || x.type != y.type || x.day != y.day || x.where != y.where ||
+                x.source != y.source || x.target != y.target || x.cause != y.cause) return false;
+        }
+        return a.hunger == b.hunger && a.lastLoss == b.lastLoss;
+    };
+    auto same = [&](const settlement::Settlement* a, const settlement::Settlement* b) {
+        return a && b && sameSettlement(*a, *b) && a->simulatedTo == b->simulatedTo &&
+               sameJournal(*a, *b);
+    };
+
+    const f64 T1 = 70.0 * DAY + 0.35 * DAY;    // вмешательство
+    const f64 T  = 211.0 * DAY + 0.4 * DAY;    // к этому часу спрошены все
+
+    // ---- 1. Порядок вопросов не важен ----
+    //
+    // Три сеанса одного мира к одному часу: поселения спрошены по
+    // порядку, задом наперёд и вперемешку — частями, пока идут часы, —
+    // так, как участники обходили бы мир. Разные и число уже
+    // построенных соседей в момент вопроса, и нарезка догона.
+    {
+        settlement::Settlements fwd, back, mixed;
+        for (auto* st : { &fwd, &back, &mixed }) {
+            st->setTime(T1);
+            killFarmers(*st);
+        }
+        fwd.setTime(T);
+        for (usize i = 0; i < cells.size(); ++i) build(fwd, i);
+        back.setTime(T);
+        for (usize i = cells.size(); i-- > 0;) build(back, i);
+        mixed.setTime(T1 + 13.5 * DAY);
+        for (usize i = 1; i < cells.size(); i += 2) build(mixed, i);
+        mixed.setTime(T1 + 77.25 * DAY);
+        for (usize i = 0; i < cells.size(); i += 3) build(mixed, i);
+        build(mixed, victim);
+        mixed.setTime(T);
+        for (usize i = cells.size(); i-- > 0;) build(mixed, i);
+
+        bool order = true, events = false;
+        for (usize i = 0; i < cells.size(); ++i) {
+            const settlement::Settlement* a = fwd.find(idOf(i));
+            order = order && same(a, back.find(idOf(i))) && same(a, mixed.find(idOf(i)));
+            if (i == victim && a)
+                for (const auto& e : a->journal)
+                    events = events || e.type == settlement::EventType::Starved;
+        }
+        char m[200];
+        std::snprintf(m, sizeof(m), "%zu поселений по порядку, задом наперёд и вперемешку по ходу "
+                      "часов — те же жители, склад, места и журнал", cells.size());
+        check(order, m);
+        check(events, "и в журнале жертвы есть смерти от голода: сравнивали не пустые журналы");
+    }
+
+    // ---- 2. Соседи от вмешательства не меняются ----
+    //
+    // Два сеанса одного мира: в первом у деревни убиты все
+    // земледельцы, во втором — нет. Соседи к часу вмешательства уже
+    // построены и живут рядом с участником. Сама деревня разошлась,
+    // остальные к тому же часу те же, и причины событий не ведут из
+    // поселения в поселение. В сохранение уходит одна она.
+    {
+        settlement::Settlements hit, calm;
+        hit.setTime(T1);
+        calm.setTime(T1);
+        for (usize i = 0; i < cells.size(); ++i) {
+            build(hit, i);
+            build(calm, i);
+        }
+        killFarmers(hit);
+        hit.setTime(T);
+        calm.setTime(T);
+        for (usize i = 0; i < cells.size(); ++i) {
+            build(hit, i);
+            build(calm, i);
+        }
+        bool others = true, ownCauses = true;
+        std::map<settlement::EventId, settlement::SettlementId> whereOf;
+        for (usize i = 0; i < cells.size(); ++i) {
+            const settlement::Settlement* a = hit.find(idOf(i));
+            if (i != victim) others = others && same(a, calm.find(idOf(i)));
+            if (!a) continue;
+            for (const auto& e : a->journal) {
+                whereOf[e.id] = e.where;
+                ownCauses = ownCauses && e.where == a->id;
+            }
+        }
+        // Причина, которую журналы ещё помнят, — из того же поселения.
+        usize linked = 0;
+        for (usize i = 0; i < cells.size(); ++i)
+            if (const settlement::Settlement* a = hit.find(idOf(i)))
+                for (const auto& e : a->journal) {
+                    const auto it = whereOf.find(e.cause);
+                    if (e.cause == 0 || it == whereOf.end()) continue;
+                    ++linked;
+                    ownCauses = ownCauses && it->second == e.where;
+                }
+        ownCauses = ownCauses && linked > 0;
+        const settlement::Settlement* hv = hit.find(idOf(victim));
+        const settlement::Settlement* cv = calm.find(idOf(victim));
+        check(hv && cv && !same(hv, cv) && hv->alive() < cv->alive(),
+              "тронутая деревня разошлась: убиты земледельцы, за ними — голод");
+        check(others, "соседи тронутой — те же, что в мире без вмешательства");
+        check(ownCauses, "событие и его причина — в журнале того же поселения, а не соседа");
+        check(hit.saved() == std::vector<settlement::SettlementId>{ idOf(victim) } &&
+                  calm.saved().empty(),
+              "в сохранение уходит одна тронутая деревня");
+    }
+}
+
+// ------------------------------------------------------------
 // Работы жителей у всех на глазах (этап 3, шаг 3.8)
 // ------------------------------------------------------------
 //
@@ -36426,6 +36594,7 @@ int main() {
     testSettlementState();
     testSettlementTime();
     testSettlementEvents();
+    testSettlementsAreIndependent();
     testSettlementWork();
     testNpcGoesToWork();
     testVillagerRoutine();
