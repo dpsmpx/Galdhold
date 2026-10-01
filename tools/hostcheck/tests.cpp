@@ -26419,6 +26419,31 @@ void testMigration() {
         check(tested && same, "путник в пути — в сохранении: после загрузки регион живёт тем же");
         check(killed, "убитый в пути не дойдёт, и второй раз его не убить");
     }
+
+    // ---- 5. Уход и приход — ход жизни поселений: извне не применяются ----
+    {
+        const auto v = regionOf(gen, regions.front().rx, regions.front().rz, SEED);
+        settlement::Settlements store;
+        store.setTime(2.0 * DAY + 5.0);
+        settlement::Settlement* s =
+            store.at(gen, settlement::settlementX(v[0].id), settlement::settlementZ(v[0].id), SEED);
+        bool refused = s != nullptr;
+        if (s) {
+            const u64 key = s->residents.back().key;
+            const usize people = s->residents.size();
+            for (const auto type : { settlement::EventType::Left, settlement::EventType::Arrived }) {
+                settlement::Event e;
+                e.type = type;
+                e.day = 2;
+                e.where = s->id;
+                e.target = key;
+                e.id = settlement::eventId(SEED, s->id, type, 2, key);
+                refused = refused && !store.apply(e);
+            }
+            refused = refused && s->residents.size() == people && s->leaving.empty() && !s->touched;
+        }
+        check(refused, "уход и приход извне не применяются: это ход жизни поселений");
+    }
 }
 
 // ------------------------------------------------------------
