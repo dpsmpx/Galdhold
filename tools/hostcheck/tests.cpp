@@ -24792,12 +24792,22 @@ void testSettlementEvents() {
     // ---- 3. История «почему» ----
     //
     // Игрок убил земледельцев и охотников — начался голод — житель
-    // умер от голода. Причины ведут от смерти к игроку.
+    // умер от голода. Причины ведут от смерти к игроку. Деревня —
+    // одинокая, без дорог в своём регионе: соседи по дороге привезли бы
+    // хлеба (шаг 4.4), и голод кончился бы раньше смерти.
     const u64 PLAYER = ecs::keyedStableId(1, 42);
+    std::pair<i32, i32> lonely = cells[1];
+    for (const auto& c : cells) {
+        settlement::Settlement b;
+        if (settlement::baseline(gen, c.first, c.second, SEED, b) && b.links.empty()) {
+            lonely = c;
+            break;
+        }
+    }
     {
         settlement::Settlements store;
         store.setTime(3.0 * DAY + 1.0);
-        settlement::Settlement* s = store.at(gen, cells[1].first, cells[1].second, SEED);
+        settlement::Settlement* s = store.at(gen, lonely.first, lonely.second, SEED);
         if (!s) { check(false, "поселение построено"); return; }
         u64 lastFeeder = 0;
         for (const auto& r : s->residents)
@@ -24808,7 +24818,8 @@ void testSettlementEvents() {
             }
         s->stock.clear();
         store.setTime(12.0 * DAY + 1.0);
-        store.at(gen, cells[1].first, cells[1].second, SEED);
+        store.at(gen, lonely.first, lonely.second, SEED);
+        check(s->links.empty(), "деревня без дорог к соседям нашлась");
 
         const settlement::Event* began = nullptr;
         const settlement::Event* starved = nullptr;
@@ -25033,11 +25044,19 @@ void testSettlementsAreIndependent() {
             build(hit, i);
             build(calm, i);
         }
-        bool others = true, ownCauses = true;
+        // Соседи по региону могут поделиться с жертвой хлебом (караваны,
+        // шаг 4.4), но только избытком сверх своих норм: никто из них
+        // не умирает из-за чужой беды. Поселения других регионов — те же
+        // до последней строки.
+        bool others = true, kin = true, ownCauses = true;
+        const settlement::RegionId home = settlement::regionOf(idOf(victim));
         std::map<settlement::EventId, settlement::SettlementId> whereOf;
         for (usize i = 0; i < cells.size(); ++i) {
             const settlement::Settlement* a = hit.find(idOf(i));
-            if (i != victim) others = others && same(a, calm.find(idOf(i)));
+            const settlement::Settlement* c = calm.find(idOf(i));
+            if (i != victim && settlement::regionOf(idOf(i)) != home) others = others && same(a, c);
+            if (i != victim && settlement::regionOf(idOf(i)) == home)
+                kin = kin && a && c && a->alive() == c->alive();
             if (!a) continue;
             for (const auto& e : a->journal) {
                 whereOf[e.id] = e.where;
@@ -25059,7 +25078,8 @@ void testSettlementsAreIndependent() {
         const settlement::Settlement* cv = calm.find(idOf(victim));
         check(hv && cv && !same(hv, cv) && hv->alive() < cv->alive(),
               "тронутая деревня разошлась: убиты земледельцы, за ними — голод");
-        check(others, "соседи тронутой — те же, что в мире без вмешательства");
+        check(others, "поселения других регионов — те же, что в мире без вмешательства");
+        check(kin, "соседи по региону делятся только избытком: их жители живы");
         check(ownCauses, "событие и его причина — в журнале того же поселения, а не соседа");
         check(hit.saved() == hit.members(settlement::regionOf(idOf(victim))) &&
                   calm.saved().empty(),
@@ -25106,7 +25126,7 @@ void testRegionsLiveTogether() {
 
     // Регионы с деревнями: свой и соседи, в том числе отрицательные.
     struct Reg { i32 rx, rz; std::vector<std::pair<i32, i32>> cells; };
-    std::vector<Reg> regs;
+    std::vector<Reg> regs, solos;
     for (i32 rz = -2; rz <= 1; ++rz)
         for (i32 rx = -2; rx <= 1; ++rx) {
             Reg r{ rx, rz, {} };
@@ -25114,20 +25134,23 @@ void testRegionsLiveTogether() {
                 for (i32 sx = settlement::regionFirstCell(rx); sx < settlement::regionFirstCell(rx) + 5; ++sx)
                     if (world::villageAt(sx, sz, SEED, &gen).exists) r.cells.push_back({ sx, sz });
             if (r.cells.size() >= 2) regs.push_back(r);
+            if (r.cells.size() == 1) solos.push_back(r);
         }
     check(regs.size() >= 4, "регионов с двумя деревнями и больше хватает");
     if (regs.size() < 4) return;
 
     // ---- 2. Спросили одно — построен и догнан весь регион ----
     //
-    // Пока обмена нет, каждое поселение региона — то же, что прожило бы
-    // одно: сравнение с advance одиночки, вплоть до журнала. Убитые
-    // земледельцы в первом поселении дают события, и повтор группы
-    // обязан их не пропустить.
+    // Поселение одно в своём регионе — то же, что прожило бы одно,
+    // вплоть до журнала: обмена у него нет. Убитые земледельцы в первом
+    // поселении дают события, и повтор группы обязан их не пропустить.
     {
         bool whole = true, alone = true, sameTime = true;
+        i32 lonely = 0;
+        std::vector<Reg> all = regs;
+        all.insert(all.end(), solos.begin(), solos.end());
         const f64 T = 300.0 * DAY + 0.6 * DAY;
-        for (const Reg& r : regs) {
+        for (const Reg& r : all) {
             settlement::Settlements store;
             store.setTime(40.0 * DAY);
             settlement::Settlement* first = store.at(gen, r.cells[0].first, r.cells[0].second, SEED);
@@ -25142,6 +25165,11 @@ void testRegionsLiveTogether() {
             store.at(gen, r.cells.back().first, r.cells.back().second, SEED);
 
             for (usize i = 0; i < r.cells.size(); ++i) {
+                const settlement::Settlement* got =
+                    store.find(settlement::settlementId(r.cells[i].first, r.cells[i].second));
+                sameTime = sameTime && got && got->simulatedTo == T;
+                if (!got || !got->links.empty()) continue;
+                ++lonely;
                 settlement::Settlement one;
                 settlement::baseline(gen, r.cells[i].first, r.cells[i].second, SEED, one);
                 settlement::advance(one, 40.0 * DAY);
@@ -25150,19 +25178,19 @@ void testRegionsLiveTogether() {
                         for (auto& res : one.residents)
                             if (res.key == k) res.alive = false;
                 settlement::advance(one, T);
-                const settlement::Settlement* got =
-                    store.find(settlement::settlementId(r.cells[i].first, r.cells[i].second));
-                sameTime = sameTime && got && got->simulatedTo == T;
-                bool journal = got && (i == 0 || got->journal.size() == one.journal.size());
-                if (got && i > 0)
+                bool journal = i == 0 || got->journal.size() == one.journal.size();
+                if (i > 0)
                     for (usize k = 0; k < one.journal.size(); ++k)
                         journal = journal && got->journal[k].id == one.journal[k].id;
-                alone = alone && got && sameSettlement(*got, one) && journal;
+                alone = alone && sameSettlement(*got, one) && journal;
             }
         }
         check(whole, "спросили одно поселение — построен весь его регион");
         check(sameTime, "время у поселений региона одно");
-        check(alone, "пока обмена нет, поселение региона — то же, что прожило бы одно");
+        char m[160];
+        std::snprintf(m, sizeof(m), "поселение, одно в регионе, — то же, что прожило бы одно "
+                      "(таких %d)", lonely);
+        check(alone && lonely > 0, m);
     }
 
     // ---- 3. Общий цикл находится: долгий срок — не долгий счёт ----
@@ -25189,22 +25217,28 @@ void testRegionsLiveTogether() {
     }
 
     // ---- 4. Поселение, посчитанное дальше, ждёт остальных ----
+    //
+    // Пока не все в строю, каждый живёт сам, без обмена: прочие догоняют
+    // ушедшего вперёд поодиночке, и дальше регион живёт вместе. Свои
+    // сутки ушедший второй раз не проживает.
     {
         const Reg& r = regs[0];
         std::vector<settlement::Settlement> v(r.cells.size()), w(r.cells.size());
-        std::vector<settlement::Settlement*> g;
+        std::vector<settlement::Settlement*> g, gw;
         for (usize i = 0; i < r.cells.size(); ++i) {
             settlement::baseline(gen, r.cells[i].first, r.cells[i].second, SEED, v[i]);
             settlement::baseline(gen, r.cells[i].first, r.cells[i].second, SEED, w[i]);
             g.push_back(&v[i]);
+            gw.push_back(&w[i]);
         }
         settlement::advance(v[0], 50.0 * DAY + 2.0);
-        settlement::advance(g, 90.0 * DAY + 2.0);
-        bool same = true;
-        for (usize i = 0; i < w.size(); ++i) {
-            settlement::advance(w[i], 90.0 * DAY + 2.0);
-            same = same && sameSettlement(v[i], w[i]) && v[i].simulatedTo == w[i].simulatedTo;
-        }
+        const auto reps = settlement::advance(g, 90.0 * DAY + 2.0);
+        for (auto& x : w) settlement::advance(x, 50.0 * DAY + 2.0);
+        settlement::advance(gw, 90.0 * DAY + 2.0);
+        bool same = reps[0].livedDays <= 40;
+        for (usize i = 0; i < w.size(); ++i)
+            same = same && sameSettlement(v[i], w[i]) && v[i].simulatedTo == w[i].simulatedTo &&
+                   v[i].outgoing.size() == w[i].outgoing.size();
         check(same, "загруженное дальше прочих не проживает свои сутки дважды");
     }
 
