@@ -5,6 +5,7 @@
 #include "story.h"
 #include "quest.h"
 #include "../world/features.h"
+#include "../world/slice.h"
 #include "../mobs/spawner.h"
 #include "../ecs/components.h"
 #include "../core/log.h"
@@ -53,10 +54,12 @@ bool loadStory(const platform::Assets& assets, data::Errors& err) {
         c.text  = st.texts[i].c_str();
         if (!t.has("goal")) t.fail(err, "goal", "обязательное поле не задано");
         c.goal = (StoryGoal)t.choice(
-            "goal", { "next_village", "blight", "castle", "treasure", "lair" },
+            "goal", { "next_village", "blight", "castle", "treasure", "lair",
+                      "watchtower", "dungeon" },
             (u32)StoryGoal::NextVillage, err);
         c.type = c.goal == StoryGoal::Treasure ? QuestType::Treasure
                : c.goal == StoryGoal::Lair     ? QuestType::Kill
+               : c.goal == StoryGoal::Dungeon  ? QuestType::Kill
                :                                 QuestType::Explore;
         if (!t.has("difficulty")) t.fail(err, "difficulty", "обязательное поле не задано");
         c.difficulty = (QuestDifficulty)t.choice(
@@ -160,6 +163,31 @@ ecs::Entity offerFirstSteps(ecs::Registry& reg,
     return qe;
 }
 
+namespace {
+
+/// Как далеко от игрока место среза ещё годится в цель главы. Срез
+/// занимает три ячейки сетки вдоль дороги, около восьмисот блоков:
+/// ушедшего дальше глава ведёт к тому, что найдётся вокруг него.
+constexpr i64 SLICE_REACH = 1100;
+
+/// Место среза этой роли, если оно есть и недалеко.
+const world::SliceSite* sliceSite(const world::SlicePlan& plan, world::SliceRole r,
+                                  const glm::ivec3& around, i64 reach = SLICE_REACH) {
+    const world::SliceSite& s = plan.at(r);
+    if (!s.exists) return nullptr;
+    const i64 dx = s.center.x - around.x, dz = s.center.z - around.z;
+    return dx * dx + dz * dz <= reach * reach ? &s : nullptr;
+}
+
+/// Жив ли ещё босс подземелья в ячейке. Помнит это спавнер — служба
+/// реестра; без него (проверки, ролик) босс считается живым.
+bool bossAlive(const ecs::Registry& reg, i32 sx, i32 sz) {
+    const mobs::Spawner* sp = reg.service<mobs::Spawner>();
+    return !sp || !sp->bossDefeated(mobs::Spawner::siteKey(sx, sz));
+}
+
+} // namespace
+
 ecs::Entity offerStoryChapter(ecs::Registry& reg,
                               world::ChunkManager& world,
                               ecs::Entity player,
@@ -195,9 +223,24 @@ ecs::Entity offerStoryChapter(ecs::Registry& reg,
 
     // Цель ищется В МИРЕ. Не нашлась — главу не выдаём: отправлять
     // игрока туда, где ничего нет, хуже, чем не дать задания.
+    const world::SlicePlan& slice = world::slicePlan(seed);
     bool targeted = false;
     switch (def.goal) {
         case StoryGoal::NextVillage: {
+            // Деревня среза по ту сторону дороги — соседняя, а если
+            // игрок стоит у неё, то стартовая.
+            for (const world::SliceRole r : { world::SliceRole::NextVillage,
+                                              world::SliceRole::StartVillage }) {
+                const world::SliceSite* v = sliceSite(slice, r, around);
+                if (!v) continue;
+                const i64 ddx = v->center.x - around.x, ddz = v->center.z - around.z;
+                if (ddx * ddx + ddz * ddz < 80LL * 80LL) continue;
+                q.tmpl.targetLocation = v->center;
+                targeted = true;
+                break;
+            }
+            q.tmpl.targetRadius = 12;
+            if (targeted) break;
             // Ближайшая деревня, кроме той, в которой стоим.
             i64 best = 900LL * 900LL;
             for (i32 dz = -3; dz <= 3; ++dz)
@@ -259,6 +302,16 @@ ecs::Entity offerStoryChapter(ecs::Registry& reg,
             break;
         }
         case StoryGoal::Treasure: {
+            // Клад под руиной среза, иначе — ближайший.
+            if (const world::SliceSite* r = sliceSite(slice, world::SliceRole::Ruin, around)) {
+                const auto t = world::treasureAt(r->cell.x, r->cell.y, seed, &gen);
+                if (t.exists) {
+                    q.tmpl.targetLocation = t.center;
+                    q.tmpl.targetRadius = 3;
+                    targeted = true;
+                    break;
+                }
+            }
             const auto t = world::nearestTreasure(around, seed, &gen, 1400);
             if (t.exists) {
                 q.tmpl.targetLocation = t.center;
@@ -268,10 +321,19 @@ ecs::Entity offerStoryChapter(ecs::Registry& reg,
             break;
         }
         case StoryGoal::Lair: {
-            // Логово: бить надо того, кто в нём водится.
+            // Логово: бить надо того, кто в нём водится. Логово среза,
+            // иначе — ближайшее.
             i64 best = 1200LL * 1200LL;
             world::LairKind kind = world::LairKind::None;
-            for (i32 dz = -5; dz <= 5; ++dz)
+            if (const world::SliceSite* ls = sliceSite(slice, world::SliceRole::Lair, around)) {
+                const auto l = world::lairAt(ls->cell.x, ls->cell.y, seed, &gen);
+                if (l.exists) {
+                    kind = l.kind;
+                    q.tmpl.targetLocation = l.center;
+                    best = -1;   // искать вокруг уже незачем
+                }
+            }
+            for (i32 dz = -5; dz <= 5 && best >= 0; ++dz)
                 for (i32 dx = -5; dx <= 5; ++dx) {
                     const auto l = world::lairAt(sc0x + dx, sc0z + dz,
                                                  seed, &gen);
@@ -294,6 +356,51 @@ ecs::Entity offerStoryChapter(ecs::Registry& reg,
                 q.tmpl.requiredCount = 8;
                 targeted = true;
             }
+            break;
+        }
+        case StoryGoal::Watchtower: {
+            // Башня стоит только в срезе — ищется на любом расстоянии.
+            // Цель — площадка наверху: «дойти» считается в объёме, и
+            // глава закрывается, только когда на башню поднялись.
+            const world::SliceSite* t = sliceSite(slice, world::SliceRole::Watchtower, around,
+                                                  1LL << 30);
+            if (!t) break;
+            const auto w = world::watchtowerAt(t->cell.x, t->cell.y, seed, &gen);
+            if (!w.exists) break;
+            q.tmpl.targetLocation = { w.center.x, w.center.y + world::WATCHTOWER_HEIGHT,
+                                      w.center.z };
+            q.tmpl.targetRadius = 5;
+            targeted = true;
+            break;
+        }
+        case StoryGoal::Dungeon: {
+            // Подземелье среза, если его босс ещё жив; иначе ближайшее
+            // подземелье со входом и живым боссом. Побеждённый босс не
+            // возвращается — глава к нему не закрылась бы никогда.
+            i64 best = 1400LL * 1400LL;
+            glm::ivec2 cell{ 0 };
+            if (const world::SliceSite* d = sliceSite(slice, world::SliceRole::Dungeon, around))
+                if (bossAlive(reg, d->cell.x, d->cell.y)) {
+                    cell = d->cell;
+                    best = -1;
+                    targeted = true;
+                }
+            for (i32 dz = -5; dz <= 5 && best >= 0; ++dz)
+                for (i32 dx = -5; dx <= 5; ++dx) {
+                    const i32 sx = sc0x + dx, sz = sc0z + dz;
+                    const auto d = world::dungeonAt(sx, sz, seed);
+                    if (!d.exists || !bossAlive(reg, sx, sz)) continue;
+                    const glm::ivec2 door = world::dungeonEntrance(d.center, d.seed);
+                    if (!world::dungeonEntranceFits(gen, door.x, door.y)) continue;
+                    const i64 ddx = d.center.x - around.x, ddz = d.center.z - around.z;
+                    const i64 d2 = ddx * ddx + ddz * ddz;
+                    if (d2 < best) { best = d2; cell = { sx, sz }; targeted = true; }
+                }
+            if (!targeted) break;
+            const auto d = world::dungeonAt(cell.x, cell.y, seed);
+            q.tmpl.targetLocation = d.center;
+            q.tmpl.targetMobId = mobs::bossForDungeon(d.seed);
+            q.tmpl.requiredCount = 1;
             break;
         }
     }

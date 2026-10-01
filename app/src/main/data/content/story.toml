@@ -5,15 +5,23 @@
 # есть, а не заменить собой игру. Текст пишется по-английски, он же
 # ключ словаря перевода.
 #
-# Цель главы ищется В МИРЕ, вокруг игрока, кодом (quests::offerStoryChapter);
-# не нашлась — глава не выдаётся: отправлять игрока туда, где ничего
-# нет, хуже, чем не дать задания. Какая цель — поле goal, и от него же
-# вид задания:
-#   next_village   ближайшая деревня, кроме той, где стоят (дойти)
-#   blight         ближайший Чёрный лес (дойти)
-#   castle         ближайший замок (дойти)
+# Первые пять глав проводят по срезу у начала пути (world/slice.h): от
+# стартовой деревни по дороге к соседям, на сторожевую башню, к кладу
+# под руиной, в логово и вниз, к боссу подземелья. Две последние уводят
+# дальше — в Чёрный лес и к замку в нём.
+#
+# Цель главы ищется В МИРЕ кодом (quests::offerStoryChapter): место
+# среза, если оно есть и недалеко, иначе ближайшее вокруг игрока. Не
+# нашлась — глава не выдаётся: отправлять игрока туда, где ничего нет,
+# хуже, чем не дать задания. Какая цель — поле goal, и от него же вид
+# задания:
+#   next_village   деревня по ту сторону дороги (дойти)
+#   watchtower     сторожевая башня среза (подняться на площадку)
 #   treasure       тайник под руинами (докопаться)
 #   lair           логово: перебить тех, кто в нём водится
+#   dungeon        подземелье: победить его босса
+#   blight         ближайший Чёрный лес (дойти)
+#   castle         ближайший замок (дойти)
 #
 # Поля (все обязательны):
 #   title, text    название и суть главы
@@ -36,41 +44,63 @@ gold = 80
 reputation = 12
 
 [[chapter]]
-title = "A shadow in the west"
-text = """They say a forest begins past the road where the birds do \
-          not sing. Go and see it for yourself."""
-goal = "blight"
-difficulty = "normal"
-xp = 1200
-gold = 160
-reputation = 16
-
-[[chapter]]
-title = "The castle among dead wood"
-text = """Deep in the Black Forest stands a castle. Nobody remembers \
-          who built it, but its gates are there, and they are open."""
-goal = "castle"
-difficulty = "hard"
-xp = 2700
-gold = 240
-reputation = 20
+title = "The old watchtower"
+text = """An old watchtower stands by the road. Climb to its top: \
+          from there the whole valley is in view, and so is \
+          everything that hides in it."""
+goal = "watchtower"
+difficulty = "easy"
+xp = 500
+gold = 100
+reputation = 14
 
 [[chapter]]
 title = "What the ruins hid"
 text = """The old ruins remember more than people do. Walled up \
           beneath them is the thing worth coming for."""
 goal = "treasure"
-difficulty = "epic"
-xp = 4800
+difficulty = "normal"
+xp = 900
+gold = 140
+reputation = 16
+
+[[chapter]]
+title = "The lair"
+text = """Beasts have made a lair between the villages, and people \
+          no longer dare to leave the road. Deal with them."""
+goal = "lair"
+difficulty = "normal"
+xp = 1500
+gold = 200
+reputation = 18
+
+[[chapter]]
+title = "The hall beneath"
+text = """Past the neighbours, stairs lead down into an old hall. \
+          Whatever dwells at its bottom has been waiting a long \
+          time. Put an end to it."""
+goal = "dungeon"
+difficulty = "hard"
+xp = 2400
+gold = 260
+reputation = 22
+
+[[chapter]]
+title = "A shadow in the west"
+text = """They say a forest begins past the road where the birds do \
+          not sing. Go and see it for yourself."""
+goal = "blight"
+difficulty = "hard"
+xp = 3600
 gold = 320
 reputation = 24
 
 [[chapter]]
-title = "The lair"
-text = """One thing is left: a land where a single beast is found. \
-          Deal with its masters."""
-goal = "lair"
+title = "The castle among dead wood"
+text = """Deep in the Black Forest stands a castle. Nobody remembers \
+          who built it, but its gates are there, and they are open."""
+goal = "castle"
 difficulty = "epic"
-xp = 7500
-gold = 400
+xp = 6000
+gold = 420
 reputation = 28

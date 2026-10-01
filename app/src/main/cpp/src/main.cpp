@@ -76,6 +76,7 @@
 #include "world/hazards.h"
 #include "world/fire.h"
 #include "world/spawn.h"
+#include "world/slice.h"
 #include "world/weather.h"
 #include "world/precipitation.h"
 #include "world/particles.h"
@@ -790,6 +791,9 @@ struct Engine final : platform::App {
         // (crafting/recipe.cpp).
 
         spawner        = std::make_unique<mobs::Spawner>();
+        // Спавнер помнит побеждённых боссов — сюжет спрашивает его,
+        // жив ли ещё босс подземелья, куда он посылает (quests/story.cpp).
+        registry.setService<mobs::Spawner>(spawner.get());
         trapSpawner    = std::make_unique<hazards::TrapSpawner>();
         registry.setService<settlement::Settlements>(nullptr);
         npcSpawner     = std::make_unique<npc::NpcSpawner>();
@@ -1021,6 +1025,7 @@ struct Engine final : platform::App {
         // Поселения спавнера — служба реестра (trade::marketOf): снять
         // до того, как они умрут.
         registry.setService<settlement::Settlements>(nullptr);
+        registry.setService<mobs::Spawner>(nullptr);
         npcSpawner.reset();
         spawner.reset();
         trapSpawner.reset();
@@ -1085,6 +1090,9 @@ struct Engine final : platform::App {
         dayCycle       = world::DayCycle{};
         playtime.set(0);
         spawner        = std::make_unique<mobs::Spawner>();
+        // Спавнер помнит побеждённых боссов — сюжет спрашивает его,
+        // жив ли ещё босс подземелья, куда он посылает (quests/story.cpp).
+        registry.setService<mobs::Spawner>(spawner.get());
         trapSpawner    = std::make_unique<hazards::TrapSpawner>();
         registry.setService<settlement::Settlements>(nullptr);
         npcSpawner     = std::make_unique<npc::NpcSpawner>();
@@ -1124,6 +1132,21 @@ struct Engine final : platform::App {
              (unsigned long long)seed, (double)playerSpawn.x,
              (double)playerSpawn.y, (double)playerSpawn.z,
              probe.chunksBuilt());
+        // Срез у начала пути — в журнал: где что стоит, по нему
+        // разбирают «глава не выдалась» и «башни не видно».
+        {
+            const world::SlicePlan& sl = world::slicePlan(seed);
+            LOGI("срез: дорога на %s, найдено мест %u из %u",
+                 sl.east ? "восток" : "юг", sl.found(), (u32)world::SliceRole::Count);
+            for (u32 r = 0; r < (u32)world::SliceRole::Count; ++r) {
+                const world::SliceSite& site = sl.sites[r];
+                if (site.exists)
+                    LOGI("  %s — (%d, %d, %d)", world::sliceRoleName((world::SliceRole)r),
+                         site.center.x, site.center.y, site.center.z);
+                else
+                    LOGW("  %s — места не нашлось", world::sliceRoleName((world::SliceRole)r));
+            }
+        }
     }
 
     /// Создать мир с этим названием и зерном и сразу сохранить его в
@@ -2297,7 +2320,7 @@ struct Engine final : platform::App {
             // прошедшие сутки едят, работают и голодают (settlement::advance).
             npcSpawner->settlements().setTime(dayCycle.worldSeconds());
             npcSpawner->update(*world, registry, participants_, worldSeed, dt);
-            npc::updateNpcs(*world, registry, participants_, dt);
+            npc::updateNpcs(*world, registry, participants_, dayCycle, dt);
         }
         // Ловушки: сперва заводим и перезаряжаем, потом смотрим,
         // не наступил ли кто. В обратном порядке только что

@@ -443,6 +443,73 @@ log "aapt2: $AAPT2"
 ZIPALIGN="$(find_sdk_tool zipalign || true)"
 APKSIGNER="$(find_sdk_tool apksigner --version || true)"
 
+# ---- Java -> classes.dex ----
+#
+# Манифест объявляет hasCode="true" и активность `.MainActivity`
+# (системный выбор файла — из нативного кода его не открыть). Значит в
+# APK обязан лежать classes.dex, иначе он установится и упадёт при
+# запуске: ClassNotFoundException ещё до первого кадра.
+#
+# Ручная упаковка этого не делала вовсе — ни javac, ни d8, — и
+# проверка готового APK про classes.dex не спрашивала, так что сборка
+# бодро рапортовала «APK проверен» о заведомо нерабочем файле. Сборка
+# через gradle этим не страдала, и дефект жил только на том пути,
+# которым собирают на телефоне.
+D8="$(find_sdk_tool d8 --version || true)"
+if ! command -v javac >/dev/null 2>&1 || [ -z "$D8" ]; then
+    err "Для APK игры нужны javac и d8 — в манифесте hasCode=\"true\"."
+    command -v javac >/dev/null 2>&1 || err "    javac не найден (pkg install openjdk-17)"
+    [ -z "$D8" ] || true
+    if [ -z "$D8" ]; then
+        err "    d8 не найден в SDK build-tools:"
+        tool_report d8 >&2
+        err "    ./tools/termux-setup.sh --skip-packages --sdk <архив android-sdk>"
+    fi
+    err ""
+    err "Библиотека уже собрана: $JNI_DIR/libnative-lib.so"
+    err "Упаковать можно gradle: ./gradlew :app:assembleRelease"
+    exit 1
+fi
+log "d8: $D8"
+
+JAVA_OUT="$APK_OUT_DIR/javac"
+DEX_OUT="$APK_OUT_DIR/dex"
+rm -rf "$JAVA_OUT" "$DEX_OUT"
+mkdir -p "$JAVA_OUT" "$DEX_OUT"
+
+# Те же два каталога, что у gradle (app/build.gradle, sourceSets):
+# активность игры и активность движка.
+JAVA_SRC_DIRS="$PROJ/app/src/main/java $PROJ/app/src/main/cpp/src/platform/android/java"
+JAVA_FILES="$(find $JAVA_SRC_DIRS -name '*.java' 2>/dev/null)"
+if [ -z "$JAVA_FILES" ]; then
+    err "Исходников Java не найдено в: $JAVA_SRC_DIRS"
+    exit 1
+fi
+
+log "javac ($(printf '%s\n' $JAVA_FILES | wc -l) файлов)..."
+# Уровень языка — как в gradle (compileOptions, VERSION_17). Классы
+# платформы берутся из android.jar, своего bootclasspath у нас нет:
+# -classpath и предупреждение о нём снимается -nowarn.
+if ! javac -nowarn -source 17 -target 17 \
+        -classpath "$ANDROID_JAR" \
+        -d "$JAVA_OUT" $JAVA_FILES > "$APK_OUT_DIR/javac.log" 2>&1; then
+    err "javac не собрал активности:"
+    grep -v JAVA_TOOL_OPTIONS "$APK_OUT_DIR/javac.log" | head -20 | sed 's/^/    /' >&2
+    exit 1
+fi
+
+log "d8..."
+# --min-api обязан совпадать с minSdk (app/build.gradle): d8 иначе
+# соберёт байт-код, который старый загрузчик не примет.
+if ! "$D8" --lib "$ANDROID_JAR" --min-api 24 --output "$DEX_OUT" \
+        $(find "$JAVA_OUT" -name '*.class') > "$APK_OUT_DIR/d8.log" 2>&1; then
+    err "d8 не собрал classes.dex:"
+    grep -v JAVA_TOOL_OPTIONS "$APK_OUT_DIR/d8.log" | head -20 | sed 's/^/    /' >&2
+    exit 1
+fi
+[ -f "$DEX_OUT/classes.dex" ] || { err "d8 отработал, а classes.dex нет"; exit 1; }
+ok "classes.dex собран ($(wc -c < "$DEX_OUT/classes.dex") Б)"
+
 mkdir -p "$APK_OUT_DIR"
 cd "$APK_OUT_DIR"
 rm -f *.apk *.zip *.arsc *.dex resources.ap_ 2>/dev/null || true
@@ -538,8 +605,13 @@ cp "$JNI_DIR"/*.so "$STAGING/lib/$ABI/"
 cd "$STAGING"
 zip -q -0 -r ../base.apk lib
 
+# classes.dex — в корень APK и со сжатием: требование «без сжатия»
+# касается только .so, которые система грузит прямо из архива.
+cp "$DEX_OUT/classes.dex" "$STAGING/classes.dex"
+zip -q ../base.apk classes.dex
+
 cd "$APK_OUT_DIR"
-ok "Native libs добавлены (без сжатия)"
+ok "Native libs (без сжатия) и classes.dex добавлены"
 
 # ---- zipalign ----
 log "zipalign..."
@@ -639,7 +711,12 @@ verify_apk() {                    # путь к apk
         return 0
     }
 
+    # classes.dex — наравне с библиотекой: манифест объявляет
+    # hasCode="true", и без него APK устанавливается, а запускается
+    # исключением загрузчика классов. Прежний список его не
+    # спрашивал, и проверка подтверждала APK, который не стартует.
     local needed="lib/$ABI/libnative-lib.so lib/$ABI/libc++_shared.so \
+                  classes.dex \
                   assets/shaders/voxel.vert.spv assets/shaders/voxel.frag.spv \
                   AndroidManifest.xml"
     local entry
@@ -664,7 +741,7 @@ verify_apk() {                    # путь к apk
         return 1
     fi
 
-    ok "APK проверен: библиотека ${size} Б, шейдеры на месте, .so без сжатия"
+    ok "APK проверен: библиотека ${size} Б, classes.dex и шейдеры на месте, .so без сжатия"
     return 0
 }
 

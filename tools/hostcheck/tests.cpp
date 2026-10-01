@@ -39,6 +39,7 @@
 #include "ecs/components.h"
 #include "npc/dialogue.h"
 #include "npc/npc_ai.h"
+#include "npc/routine.h"
 #include "save/save_player.h"
 #include "save/save_npc.h"
 #include "progression/skill_tree.h"
@@ -79,6 +80,7 @@
 #include "ui/font_data.h"
 #include "world/biome.h"
 #include "world/features.h"
+#include "world/slice.h"
 #include "world/gen_layers.h"
 #include "world/flora.h"
 #include "world/village_deeds.h"
@@ -146,6 +148,8 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <deque>
+#include <tuple>
 #include <dirent.h>
 #include <sys/stat.h>
 #include "ui/hud_layout.h"
@@ -1485,11 +1489,11 @@ void testHomeIsLivable() {
     for (i32 n : homeKinds) if (n == 0) allKinds = false;
     check(allKinds, "все четыре околицы попадаются");
 
+    // Стартовая деревня — часть среза у начала пути (world/slice.h): с
+    // шага 3.11 игра начинается у деревни всегда, а не в половине миров.
     std::snprintf(m, sizeof(m), "деревня у начала пути в %d мирах из %d",
                   villages, WORLDS);
-    check(true, m);
-    check(villages > 0, "иногда игра начинается у деревни");
-    check(villages < WORLDS, "но не всегда");
+    check(villages == WORLDS, m);
 
     // ---- 5. В ближних ячейках сетки нет ничего опасного ----
     //
@@ -1513,6 +1517,317 @@ void testHomeIsLivable() {
     check(dungeons == 0, "подземелий у начала пути нет");
     check(sinks == 0, "провалов тоже");
     check(nearLairs == 0, "и логовищ");
+}
+
+// ------------------------------------------------------------
+// Срез у начала пути (этап 3, шаг 3.11; world/slice.h)
+// ------------------------------------------------------------
+//
+// Вокруг стартовой деревни в КАЖДОМ мире: соседняя деревня с дорогой,
+// сторожевая башня, руина с кладом, логово, подземелье с боссом и
+// входом. Проверяется по раскладке — и по вокселям: на башню можно
+// подняться, в подземелье — спуститься до зала босса. Цепочка заданий
+// ведёт по срезу по порядку.
+namespace slicecheck {
+
+/// Воксели мира без менеджера чанков: чанк строится, когда спросили.
+struct Voxels {
+    const world::TerrainGenerator& gen;
+    u64 seed;
+    std::map<std::pair<i32, i32>, std::unique_ptr<world::Chunk>> chunks;
+    std::vector<world::TerrainGenerator::Column> cols;
+
+    u16 at(i32 x, i32 y, i32 z) {
+        if (y < 0 || y >= world::CHUNK_SIZE_Y) return world::AIR;
+        const i32 cx = (i32)std::floor((f32)x / (f32)world::CHUNK_SIZE);
+        const i32 cz = (i32)std::floor((f32)z / (f32)world::CHUNK_SIZE);
+        auto& c = chunks[{ cx, cz }];
+        if (!c) {
+            c = std::make_unique<world::Chunk>();
+            c->coord = { cx, 0, cz };
+            world::computeChunkColumns(gen, cx, cz, cols);
+            world::generateChunkVoxels(*c, gen, cols.data(), seed);
+        }
+        return c->at(x - cx * world::CHUNK_SIZE, y, z - cz * world::CHUNK_SIZE);
+    }
+    bool solid(i32 x, i32 y, i32 z) { return world::blocks().get(at(x, y, z)).isSolid; }
+    bool open(i32 x, i32 y, i32 z) {
+        const u16 b = at(x, y, z);
+        return !world::blocks().get(b).isSolid && b != world::LAVA;
+    }
+    bool stand(i32 x, i32 y, i32 z) { return solid(x, y - 1, z) && open(x, y, z) && open(x, y + 1, z); }
+};
+
+/// Дойти пешком: шаг вверх на блок (над головой — третий блок), спуск
+/// не глубже трёх. Перебор — в квадрате box вокруг c.
+template <class Goal>
+bool walk(Voxels& v, glm::ivec3 from, const Goal& goal, i32 box, glm::ivec3 c) {
+    std::set<std::tuple<i32, i32, i32>> seen{ { from.x, from.y, from.z } };
+    std::deque<glm::ivec3> q{ from };
+    static const i32 D[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+    while (!q.empty() && seen.size() < 200000) {
+        const glm::ivec3 p = q.front();
+        q.pop_front();
+        if (goal(p)) return true;
+        for (const auto& d : D) {
+            const i32 nx = p.x + d[0], nz = p.z + d[1];
+            if (std::abs(nx - c.x) > box || std::abs(nz - c.z) > box) continue;
+            for (i32 ny = p.y + 1; ny >= p.y - 3; --ny) {
+                if (ny > p.y && !v.open(p.x, p.y + 2, p.z)) continue;
+                if (!v.stand(nx, ny, nz)) {
+                    if (ny <= p.y && !v.open(nx, ny, nz)) break;
+                    continue;
+                }
+                if (seen.insert({ nx, ny, nz }).second) q.push_back({ nx, ny, nz });
+                break;
+            }
+        }
+    }
+    return false;
+}
+
+u16 lairMob(world::LairKind k) {
+    switch (k) {
+        case world::LairKind::Wolves:    return mobs::MOB_WOLF;
+        case world::LairKind::Skeletons: return mobs::MOB_SKELETON;
+        case world::LairKind::Goblins:   return mobs::MOB_GOBLIN;
+        case world::LairKind::Slimes:    return mobs::MOB_SLIME;
+        default:                         return mobs::MOB_NONE;
+    }
+}
+
+i64 dist2(const glm::ivec3& a, const glm::ivec3& b) {
+    const i64 dx = a.x - b.x, dz = a.z - b.z;
+    return dx * dx + dz * dz;
+}
+
+} // namespace slicecheck
+
+void testSliceAroundStartVillage() {
+    group("срез у начала пути: деревня, дорога, башня, руина, логово, подземелье");
+    using namespace slicecheck;
+    using world::SliceRole;
+    world::blocks();
+    mobs::mobRegistry();
+
+    // ---- 1. Раскладка: всё на месте во всех мирах ----
+    //
+    // Зёрна — своим рядом, не тем, по которому раскладку подбирали.
+    constexpr i32 WORLDS = 64;
+    i32 complete = 0, east = 0, roads = 0, sites = 0, apart = 0, close = 0, kinds3 = 0;
+    i32 cellsOk = 0, homeEmpty = 0;
+    std::set<u16> lairKinds;
+    for (i32 k = 0; k < WORLDS; ++k) {
+        const u64 seed = (u64)(k + 3) * 0xD1342543DE82EF95ull + 0x2545F4914F6CDD1Dull;
+        world::TerrainGenerator gen(seed);
+        const world::SlicePlan& p = world::slicePlan(seed);
+        if (p.complete()) ++complete;
+        if (p.east) ++east;
+
+        // Роли — в своих ячейках, околица пуста.
+        const glm::ivec2 a = p.east ? glm::ivec2{ 1, 0 } : glm::ivec2{ 0, 1 };
+        const glm::ivec2 b = p.east ? glm::ivec2{ 0, 1 } : glm::ivec2{ 1, 0 };
+        if (p.at(SliceRole::StartVillage).cell == glm::ivec2{ 0, 0 } &&
+            p.at(SliceRole::NextVillage).cell == a && p.at(SliceRole::Ruin).cell == b &&
+            p.at(SliceRole::Lair).cell == glm::ivec2{ 1, 1 } &&
+            p.at(SliceRole::Dungeon).cell == a * 2 &&
+            world::sliceRoleAt(-1, -1, seed) == SliceRole::Count)
+            ++cellsOk;
+        bool empty = true;
+        for (const glm::ivec2 h : { glm::ivec2{ -1, -1 }, glm::ivec2{ -1, 0 }, glm::ivec2{ 0, -1 } })
+            empty &= !world::villageAt(h.x, h.y, seed, &gen).exists &&
+                     !world::dungeonAt(h.x, h.y, seed).exists &&
+                     !world::lairAt(h.x, h.y, seed, &gen).exists;
+        if (empty) ++homeEmpty;
+
+        // Места — те, что отдают запросы мира: деревни, башня, клад,
+        // логово, подземелье со входом на суше.
+        const auto& sv = p.at(SliceRole::StartVillage);
+        const auto& nv = p.at(SliceRole::NextVillage);
+        const auto& tw = p.at(SliceRole::Watchtower);
+        const auto& ru = p.at(SliceRole::Ruin);
+        const auto& lr = p.at(SliceRole::Lair);
+        const auto& dg = p.at(SliceRole::Dungeon);
+        const auto v0 = world::villageAt(0, 0, seed, &gen);
+        const auto v1 = world::villageAt(nv.cell.x, nv.cell.y, seed, &gen);
+        const auto t  = world::watchtowerAt(tw.cell.x, tw.cell.y, seed, &gen);
+        const auto tr = world::treasureAt(ru.cell.x, ru.cell.y, seed, &gen);
+        const auto l  = world::lairAt(lr.cell.x, lr.cell.y, seed, &gen);
+        const auto d  = world::dungeonAt(dg.cell.x, dg.cell.y, seed);
+        const glm::ivec2 door = d.exists ? world::dungeonEntrance(d.center, d.seed) : glm::ivec2{ 0 };
+        if (v0.exists && v1.exists && t.exists && tr.exists && l.exists && d.exists &&
+            world::dungeonEntranceFits(gen, door.x, door.y))
+            ++sites;
+
+        // Дорога между деревнями: камень по всей линии между ними.
+        if (v0.exists && v1.exists) {
+            bool road = true;
+            for (i32 i = 1; i < 8; ++i) {
+                const i32 x = v0.center.x + (v1.center.x - v0.center.x) * i / 8;
+                const i32 z = v0.center.z + (v1.center.z - v0.center.z) * i / 8;
+                road &= world::buildingNear(x, z, seed, &gen);
+            }
+            if (road) ++roads;
+        }
+
+        // Места не налезают друг на друга: логово не накрывает ни
+        // деревню, ни руину, башня — не на дороге и не в деревне.
+        if (l.exists && sv.exists && nv.exists && ru.exists && tw.exists) {
+            const i64 lrad = (i64)l.radius;
+            bool ok = true;
+            for (const auto* o : { &sv, &nv }) ok &= dist2(l.center, o->center) > (lrad + 48) * (lrad + 48);
+            ok &= dist2(l.center, ru.center) > (lrad + 12) * (lrad + 12);
+            ok &= dist2(tw.center, sv.center) > 60 * 60 && dist2(tw.center, nv.center) > 60 * 60;
+            if (ok) ++apart;
+        }
+        // Компактно: всё в пределах восьмисот блоков от стартовой деревни.
+        bool near = sv.exists;
+        for (const auto& s2 : p.sites) near &= s2.exists && dist2(s2.center, sv.center) < 800LL * 800;
+        if (near) ++close;
+
+        // Враги: в срезе — не меньше трёх враждебных видов: звери
+        // логова, босс подземелья и ночные твари земли среза.
+        std::set<u16> hostile;
+        if (l.exists) { hostile.insert(lairMob(l.kind)); lairKinds.insert(lairMob(l.kind)); }
+        if (d.exists) hostile.insert(mobs::bossForDungeon(d.seed));
+        for (const auto* s2 : { &sv, &nv, &tw, &ru })
+            for (u32 r = 0; r < 64; ++r) {
+                const u16 id = mobs::mobIdForBiome(gen.biomeAt(s2->center.x, s2->center.z), true,
+                                                   r * 1031u);
+                if (id != mobs::MOB_NONE && mobs::mobRegistry().get(id).hostile) hostile.insert(id);
+            }
+        if (hostile.size() >= 3) ++kinds3;
+    }
+    char m[240];
+    std::snprintf(m, sizeof(m), "миров %d: срез целиком %d, на восток %d, роли в своих ячейках %d, "
+                  "околица пуста %d", WORLDS, complete, east, cellsOk, homeEmpty);
+    check(complete == WORLDS, m);
+    check(cellsOk == WORLDS && homeEmpty == WORLDS, "роли — в своих ячейках, околица — пуста");
+    check(east > 0 && east < WORLDS, "дорога ведёт то на восток, то на юг");
+    std::snprintf(m, sizeof(m), "места стоят в мире: %d, дорога между деревнями: %d, "
+                  "не налезают друг на друга: %d, в пределах 800 блоков: %d",
+                  sites, roads, apart, close);
+    check(sites == WORLDS && roads == WORLDS && apart == WORLDS && close == WORLDS, m);
+    std::snprintf(m, sizeof(m), "не меньше трёх враждебных видов в срезе: %d из %d; родов логова %zu",
+                  kinds3, WORLDS, lairKinds.size());
+    check(kinds3 == WORLDS && lairKinds.size() >= 3, m);
+
+    // ---- 2. Одно и то же зерно — один и тот же срез ----
+    {
+        const u64 seed = 0x5117CE;
+        const world::SlicePlan a = world::slicePlan(seed);
+        world::slicePlan(seed + 1);
+        world::slicePlan(seed + 2);   // вытеснить из памяти
+        const world::SlicePlan& b = world::slicePlan(seed);
+        bool same = a.east == b.east;
+        for (u32 r = 0; r < (u32)SliceRole::Count; ++r)
+            same &= a.sites[r].exists == b.sites[r].exists && a.sites[r].center == b.sites[r].center;
+        check(same, "срез — чистая функция зерна: посчитанный заново тот же");
+    }
+
+    // ---- 3. По вокселям: на башню поднимаются, в подземелье спускаются ----
+    i32 towers = 0, dungeons = 0, lanterns = 0;
+    constexpr i32 WALKED = 4;
+    for (i32 k = 0; k < WALKED; ++k) {
+        const u64 seed = (u64)(k + 11) * 0x9E3779B97F4A7C15ull + 7;
+        world::TerrainGenerator gen(seed);
+        const world::SlicePlan& p = world::slicePlan(seed);
+        Voxels v{ gen, seed, {}, {} };
+
+        const glm::ivec3 tc = p.at(SliceRole::Watchtower).center;
+        const i32 top = tc.y + world::WATCHTOWER_HEIGHT - 1;
+        // С крыльца у двери (стена +X) — на площадку.
+        if (walk(v, { tc.x + 7, tc.y - 1, tc.z - 3 },
+                 [&](glm::ivec3 q) {
+                     return q.y == top + 1 && std::abs(q.x - tc.x) <= 3 && std::abs(q.z - tc.z) <= 3;
+                 }, 10, tc))
+            ++towers;
+        if (v.at(tc.x, top + 2, tc.z) == world::LANTERN) ++lanterns;
+
+        const auto d = world::dungeonAt(p.at(SliceRole::Dungeon).cell.x,
+                                        p.at(SliceRole::Dungeon).cell.y, seed);
+        const glm::ivec2 door = world::dungeonEntrance(d.center, d.seed);
+        const i32 g = gen.surfaceHeight(door.x, door.y);
+        const glm::ivec3 mid{ (door.x + d.center.x) / 2, 0, (door.y + d.center.z) / 2 };
+        // С крыльца сторожки — в зал босса.
+        if (walk(v, { door.x + 7, g - 1, door.y - 3 },
+                 [&](glm::ivec3 q) {
+                     return std::abs(q.x - d.center.x) <= 3 && std::abs(q.z - d.center.z) <= 3 &&
+                            q.y <= d.center.y + 1;
+                 }, 90, mid))
+            ++dungeons;
+    }
+    std::snprintf(m, sizeof(m), "пешком по вокселям: на площадку башни %d из %d, с фонарём %d; "
+                  "от сторожки до зала босса %d из %d", towers, WALKED, lanterns, dungeons, WALKED);
+    check(towers == WALKED && lanterns == WALKED && dungeons == WALKED, m);
+
+    // ---- 4. Цепочка ведёт по срезу по порядку ----
+    i32 chains = 0;
+    for (i32 k = 0; k < 3; ++k) {
+        const u64 seed = (u64)(k + 21) * 0x2545F4914F6CDD1Dull + 5;
+        world::ChunkManager world(seed, 1);
+        const auto& gen = world.generator();
+        const world::SlicePlan& p = world::slicePlan(seed);
+        const glm::ivec3 home = p.at(SliceRole::StartVillage).center;
+        ecs::Registry reg;
+        const ecs::Entity player = reg.create();
+        reg.add(player, ecs::Transform{});
+        reg.add(player, quests::QuestLog{});
+
+        bool ok = true;
+        auto next = [&]() -> const quests::Quest* {
+            const ecs::Entity e = quests::offerStoryChapter(reg, world, player, home);
+            const quests::Quest* q = e.valid() ? reg.get<quests::Quest>(e) : nullptr;
+            if (q) quests::completeStoryChapter(reg, player, q->id);
+            return q;
+        };
+        const quests::Quest* q1 = next();
+        ok &= q1 && q1->tmpl.targetLocation == p.at(SliceRole::NextVillage).center;
+        const quests::Quest* q2 = next();
+        const glm::ivec3 tc = p.at(SliceRole::Watchtower).center;
+        ok &= q2 && q2->tmpl.targetLocation ==
+                        glm::ivec3(tc.x, tc.y + world::WATCHTOWER_HEIGHT, tc.z);
+        const quests::Quest* q3 = next();
+        const auto tr = world::treasureAt(p.at(SliceRole::Ruin).cell.x,
+                                          p.at(SliceRole::Ruin).cell.y, seed, &gen);
+        ok &= q3 && q3->tmpl.type == quests::QuestType::Treasure && q3->tmpl.targetLocation == tr.center;
+        const quests::Quest* q4 = next();
+        const auto l = world::lairAt(p.at(SliceRole::Lair).cell.x, p.at(SliceRole::Lair).cell.y,
+                                     seed, &gen);
+        ok &= q4 && q4->tmpl.targetLocation == l.center && q4->tmpl.targetMobId == lairMob(l.kind);
+        const quests::Quest* q5 = next();
+        const auto d = world::dungeonAt(p.at(SliceRole::Dungeon).cell.x,
+                                        p.at(SliceRole::Dungeon).cell.y, seed);
+        ok &= q5 && q5->tmpl.targetLocation == d.center &&
+              q5->tmpl.targetMobId == mobs::bossForDungeon(d.seed) && q5->tmpl.requiredCount == 1 &&
+              mobs::mobRegistry().get(q5->tmpl.targetMobId).isBoss;
+        if (ok) ++chains;
+    }
+    std::snprintf(m, sizeof(m), "главы 1–5 от стартовой деревни: соседи, башня, клад под руиной, "
+                  "логово, босс подземелья — по срезу в %d мирах из 3", chains);
+    check(chains == 3, m);
+
+    // ---- 5. Побеждённого босса глава не заказывает ----
+    {
+        const u64 seed = 0xB055;
+        world::ChunkManager world(seed, 1);
+        const world::SlicePlan& p = world::slicePlan(seed);
+        const glm::ivec2 dc = p.at(SliceRole::Dungeon).cell;
+        mobs::Spawner sp;
+        sp.setDefeatedBosses({ mobs::Spawner::siteKey(dc.x, dc.y) });
+        ecs::Registry reg;
+        reg.setService<mobs::Spawner>(&sp);
+        const ecs::Entity player = reg.create();
+        reg.add(player, ecs::Transform{});
+        reg.add(player, quests::QuestLog{});
+        reg.add(player, quests::StoryProgress{ 4, 0 });
+        const ecs::Entity e = quests::offerStoryChapter(reg, world, player,
+                                                        p.at(SliceRole::StartVillage).center);
+        const quests::Quest* q = e.valid() ? reg.get<quests::Quest>(e) : nullptr;
+        check(!q || q->tmpl.targetLocation != world::dungeonAt(dc.x, dc.y, seed).center,
+              "босс среза побеждён — глава ведёт к другому подземелью или ждёт");
+        reg.setService<mobs::Spawner>(nullptr);
+    }
 }
 
 // ------------------------------------------------------------
@@ -1928,6 +2243,129 @@ void testApkCarriesTheShadersItWasBuiltFrom() {
     }
     check(dataClean, "исходники контента инструменты только читают");
 }
+
+// ------------------------------------------------------------
+// Ручная сборка APK кладёт classes.dex.
+//
+// Манифест игры объявляет hasCode="true" и активность
+// `.MainActivity` — системный выбор файла из нативного кода не
+// открыть. Значит в APK обязан лежать classes.dex, иначе он
+// установится и упадёт при запуске, ещё до первого кадра.
+//
+// Ручная упаковка (build.sh — тот путь, которым собирают на
+// телефоне) не делала этого вовсе: ни javac, ни d8. Хуже того,
+// проверка готового APK про classes.dex не спрашивала — и бодро
+// подтверждала «APK проверен» о файле, который не стартует.
+// Проверка, проходящая на сломанном артефакте, — это и есть дефект.
+// ------------------------------------------------------------
+void testManualApkCarriesItsClasses() {
+    group("сборка: ручной APK несёт classes.dex");
+
+    // Пояснения выкидываются сразу. Первая редакция этой проверки
+    // искала «--min-api» по сырому тексту и находила его в
+    // комментарии строкой выше — то есть мерила пояснение, а не
+    // команду. Соседняя проверка (шейдеры в APK) спотыкалась о то же
+    // самое.
+    auto code = [](const char* path) {
+        std::string g;
+        for (const std::string& line : splitLines(readSource(path))) {
+            const std::string t = trimmed(line);
+            if (t.rfind("#", 0) == 0) continue;
+            g += line + "\n";
+        }
+        return g;
+    };
+    const std::string sh = code("build.sh");
+    const std::string man = readSource("app/src/main/AndroidManifest.xml");
+    const std::string gradle = readSource("app/build.gradle");
+    if (sh.empty() || man.empty()) {
+        check(true, "сборочные файлы не найдены, проверка пропущена");
+        return;
+    }
+    const usize NONE = std::string::npos;
+
+    // ---- 1. Код в APK вообще нужен ----
+    //
+    // Отсюда и растёт всё остальное: если манифест когда-нибудь
+    // снова станет hasCode="false", эта проверка скажет, что её
+    // пора менять, а не промолчит.
+    check(man.find("android:hasCode=\"true\"") != NONE,
+          "манифест игры объявляет, что в APK есть код");
+    check(man.find("android:name=\".MainActivity\"") != NONE,
+          "и активность, которой этот код нужен");
+
+    // ---- 2. build.sh его собирает ----
+    check(sh.find("javac -nowarn") != NONE,
+          "ручная сборка компилирует Java");
+    check(sh.find("find_sdk_tool d8") != NONE,
+          "и находит d8 тем же способом, что остальные инструменты SDK");
+    check(sh.find("$D8") != NONE && sh.find("--output \"$DEX_OUT\"") != NONE,
+          "и зовёт его");
+    check(sh.find("[ -f \"$DEX_OUT/classes.dex\" ]") != NONE,
+          "и убеждается, что classes.dex и правда появился");
+
+    // ---- 3. И кладёт в APK ----
+    check(sh.find("zip -q ../base.apk classes.dex") != NONE,
+          "classes.dex уходит в APK");
+    {
+        // Со сжатием: «без сжатия» — требование к .so, которые
+        // система читает прямо из архива, а не к коду.
+        const usize z = sh.find("zip -q ../base.apk classes.dex");
+        if (z != NONE) {
+            const usize lineStart = sh.rfind('\n', z);
+            const std::string line =
+                sh.substr(lineStart + 1, sh.find('\n', z) - lineStart - 1);
+            check(line.find("-0") == NONE,
+                  "и именно со сжатием, в отличие от библиотек");
+        }
+    }
+
+    // ---- 4. Проверка готового APK его ТРЕБУЕТ ----
+    //
+    // Главный замок. Без этой строки сборка снова сможет
+    // подтвердить APK, который не запускается.
+    {
+        const usize v = sh.find("local needed=");
+        check(v != NONE, "у проверки APK есть список обязательного");
+        if (v != NONE) {
+            const std::string list = sh.substr(v, sh.find(';', v) - v);
+            check(list.find("classes.dex") != NONE,
+                  "и classes.dex в нём — наравне с библиотекой");
+        }
+    }
+
+    // ---- 5. Берутся те же исходники, что у gradle ----
+    //
+    // Два пути сборки обязаны класть в APK одно и то же. Каталогов
+    // два: активность игры и активность движка.
+    check(sh.find("$PROJ/app/src/main/java") != NONE &&
+          sh.find("$PROJ/app/src/main/cpp/src/platform/android/java") != NONE,
+          "ручная сборка берёт оба каталога Java");
+    if (!gradle.empty()) {
+        check(gradle.find("'src/main/java', 'src/main/cpp/src/platform/android/java'")
+                  != NONE,
+              "и это те же два каталога, что перечислены у gradle");
+    }
+
+    // ---- 6. Уровень API совпадает с minSdk ----
+    //
+    // Числа читаются ИЗ ФАЙЛОВ и сверяются друг с другом: d8,
+    // собравший байт-код новее minSdk, даст отказ загрузчика на
+    // старом телефоне — то есть ровно тот же симптом, что чинился.
+    if (!gradle.empty()) {
+        int minSdk = 0, minApi = 0;
+        const usize m = gradle.find("minSdk");
+        if (m != NONE) std::sscanf(gradle.c_str() + m, "minSdk %d", &minSdk);
+        const usize a = sh.find("--min-api");
+        if (a != NONE) std::sscanf(sh.c_str() + a, "--min-api %d", &minApi);
+        char msg[160];
+        std::snprintf(msg, sizeof(msg),
+                      "--min-api у d8 (%d) совпадает с minSdk у gradle (%d)",
+                      minApi, minSdk);
+        check(minSdk > 0 && minApi == minSdk, msg);
+    }
+}
+
 
 
 /// Отпечаток сборки в журнале обязан относиться к ЭТОЙ сборке.
@@ -11140,34 +11578,39 @@ void testTorchesLightTheDark() {
     {
         constexpr u64 SEED = 0x11FEu;
         world::ChunkManager world(SEED, 2);
+        // Площадка — в околице (ячейка сетки −1, −1): там не бывает ни
+        // деревни, ни логова. У самого начала координат с шага 3.11
+        // всегда стоит стартовая деревня (world/slice.h), и её фонари
+        // попадали бы в обход.
+        constexpr i32 OX = -128, OZ = -128;
         bool ready = false;
         for (int i = 0; i < 900 && !ready; ++i) {
-            world.update({ 8.f, 70.f, 8.f });
-            ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
+            world.update({ (f32)OX + 8.f, 70.f, (f32)OZ + 8.f });
+            ready = world.isReadyAt(OX + 8, OZ + 8) && world.pendingJobs() == 0;
             if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
         check(ready, "мир построен");
         if (!ready) { jobs::gJobs.stop(); return; }
 
-        const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+        const i32 F = world.generator().surfaceHeight(OX + 8, OZ + 8) + 6;
         for (i32 z = -40; z <= 40; ++z)
             for (i32 x = -40; x <= 40; ++x) {
-                world.setVoxel(x, F - 1, z, world::STONE);
-                for (i32 y = F; y < F + 6; ++y) world.setVoxel(x, y, z, world::AIR);
+                world.setVoxel(OX + x, F - 1, OZ + z, world::STONE);
+                for (i32 y = F; y < F + 6; ++y) world.setVoxel(OX + x, y, OZ + z, world::AIR);
             }
 
-        const glm::vec3 at{ 8.5f, (f32)F, 8.5f };
+        const glm::vec3 at{ (f32)OX + 8.5f, (f32)F, (f32)OZ + 8.5f };
         render::LightField lf;
 
         lf.scan(world, at, 1.f);
         check(lf.blockLightCount() == 0, "на пустой площадке источников нет");
 
         // Три факела рядом и один далеко за радиусом обхода.
-        world.setVoxel(10, F, 8, world::TORCH);
-        world.setVoxel(6,  F, 8, world::TORCH);
-        world.setVoxel(8,  F, 12, world::TORCH);
+        world.setVoxel(OX + 10, F, OZ + 8, world::TORCH);
+        world.setVoxel(OX + 6,  F, OZ + 8, world::TORCH);
+        world.setVoxel(OX + 8,  F, OZ + 12, world::TORCH);
         const i32 farX = 8 + render::LightField::SCAN_RADIUS_XZ + 6;
-        world.setVoxel(farX, F, 8, world::TORCH);
+        world.setVoxel(OX + farX, F, OZ + 8, world::TORCH);
 
         lf.clear();
         lf.scan(world, at, 1.f);
@@ -11191,7 +11634,7 @@ void testTorchesLightTheDark() {
 
             // Больше, чем влезает, не уедет.
             for (i32 k = 0; k < 12; ++k)
-                world.setVoxel(4 + k % 6, F + (k / 6), 6, world::TORCH);
+                world.setVoxel(OX + 4 + k % 6, F + (k / 6), OZ + 6, world::TORCH);
             lf.clear();
             lf.scan(world, at, 1.f);
             const u32 n2 = lf.nearest(at, got, render::MAX_GPU_LIGHTS);
@@ -11300,6 +11743,10 @@ void testGuardsDefendTheVillage() {
     mobs::mobRegistry();
     npc::npcRegistry();
 
+    // Часы мира: распорядок жителя считается по ним. По умолчанию они
+    // стоят на 0.30 суток — рабочие часы, как было до распорядка.
+    world::DayCycle day;
+
     char m[220];
 
     // ---- 1. Оружие есть у защитников и только у них ----
@@ -11371,7 +11818,7 @@ void testGuardsDefendTheVillage() {
         auto tick = [&](ecs::Registry& reg, f32 seconds) {
             const f32 dt = 1.f / 60.f;
             for (f32 t = 0.f; t < seconds; t += dt) {
-                npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
+                npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, nowhere }), day, dt);
                 mobs::updateMobs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
                 combat::tickStatuses(reg, dt);
             }
@@ -11475,7 +11922,7 @@ void testGuardsDefendTheVillage() {
             {
                 const f32 dt = 1.f / 60.f;
                 for (f32 t = 0.f; t < 2.0f; t += dt) {
-                    npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
+                    npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, nowhere }), day, dt);
                     mobs::updateMobs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
                     combat::tickStatuses(reg, dt);
                     if (reg.get<npc::NpcAI>(guard)->guardTarget == (u32)b) took = true;
@@ -11659,7 +12106,7 @@ void testGuardsDefendTheVillage() {
             {
                 const f32 dt = 1.f / 60.f;
                 for (f32 t = 0.f; t < 4.f && !planned; t += dt) {
-                    npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
+                    npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, nowhere }), day, dt);
                     mobs::updateMobs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
                     auto* ai = reg.get<npc::NpcAI>(guard);
                     if (ai && ai->path.size() > 2) planned = true;
@@ -15162,6 +15609,10 @@ void testCourierWalksTheRoad() {
     items::items();
     npc::npcRegistry();
 
+    // Часы мира: распорядок жителя считается по ним. По умолчанию они
+    // стоят на 0.30 суток — рабочие часы, как было до распорядка.
+    world::DayCycle day;
+
     constexpr u64 SEED = 0x2A0D;
     jobs::gJobs.start(2);
     world::ChunkManager world(SEED, 3);
@@ -15231,7 +15682,7 @@ void testCourierWalksTheRoad() {
     const f32 before = glm::distance(glm::vec2(tf->position.x, tf->position.z),
                                      glm::vec2(target.x, target.z));
     for (int i = 0; i < 60 * 3; ++i)
-        npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, playerPos }), 1.f / 60.f);
+        npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, playerPos }), day, 1.f / 60.f);
     const f32 after = glm::distance(glm::vec2(tf->position.x, tf->position.z),
                                     glm::vec2(target.x, target.z));
     {
@@ -15249,7 +15700,7 @@ void testCourierWalksTheRoad() {
     const glm::vec3 home = ai->homePos;
     tf->position = glm::vec3(target.x, tf->position.y, target.z);
     for (int i = 0; i < 12; ++i)
-        npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, playerPos }), 1.f / 60.f);
+        npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, playerPos }), day, 1.f / 60.f);
     check(glm::distance(glm::vec2(ai->travelTarget.x, ai->travelTarget.z),
                         glm::vec2(home.x, home.z)) < 0.01f,
           "дойдя, он повернул к тому концу, откуда вышел");
@@ -22907,6 +23358,10 @@ void testReputationCanBeLost() {
     items::items();
     npc::npcRegistry();
 
+    // Часы мира: распорядок жителя считается по ним. По умолчанию они
+    // стоят на 0.30 суток — рабочие часы, как было до распорядка.
+    world::DayCycle day;
+
     world::ChunkManager world(0x5EED, 1);
 
     ecs::Registry reg;
@@ -22990,7 +23445,7 @@ void testReputationCanBeLost() {
             gai->stateTime = 0.f;
 
             npc::updateNpcs(world, reg, sim::one({ player,
-                            pl.controller.state().position }), 1.f / 60.f);
+                            pl.controller.state().position }), day, 1.f / 60.f);
 
             check(gai->state == npc::NpcAI::Combat,
                   "стража переходит в бой с ненавистным");
@@ -23377,6 +23832,117 @@ void testDeadNpcStaysDead() {
         check(s->alive() < fed, "в деревне без еды умирают от голода");
         check(liveHere == s->alive(), "и на улицах её жителей столько, сколько живых в записях");
     }
+}
+
+// ------------------------------------------------------------
+// Постоянный ключ жителя: ноль — это «ключа нет».
+//
+// Ключ со значением 0 носят те, кто деревне не принадлежит
+// (посыльный): спавнер по нему никого не узнаёт и стабильного номера
+// такому NPC не даёт. Значит ни один житель получить ноль не должен —
+// иначе его нет в списке уже живущих, и каждый такт спавна он рождается
+// заново. Так и было: формула складывала координаты с номером, и житель
+// 0 деревни в супер-чанке (0,0) — квестодатель у начала мира, где
+// игрок и появляется, — получал ровно ноль. На его месте росла куча
+// одинаковых квестодателей и торговцев.
+void testResidentKeyIsNeverZero() {
+    group("NPC: ключ жителя — не ноль, и жители не плодятся");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    // ---- Ключ ----
+    check(npc::npcPersistentKey(0, 0, 0) != 0,
+          "житель 0 деревни в супер-чанке (0,0) — с ключом, а не с нулём");
+
+    usize zeros = 0;
+    usize keys   = 0;
+    std::set<u64> all;
+    for (i32 sx = -16; sx <= 16; ++sx)
+        for (i32 sz = -16; sz <= 16; ++sz)
+            for (u32 idx = 0; idx < 64; ++idx) {
+                const u64 k = npc::npcPersistentKey(sx, sz, idx);
+                if (k == 0) ++zeros;
+                ++keys;
+                all.insert(k);
+            }
+    std::printf("       ключей %zu, различных %zu, нулевых %zu\n",
+                keys, all.size(), zeros);
+    check(zeros == 0, "и ни один из 33×33 деревень по 64 жителя");
+    check(all.size() == keys, "ключи при этом не повторяются");
+
+    // ---- Жители поселений ----
+    //
+    // Ключи жителям раздаёт settlement::baseline, и спрашивать её
+    // надо её же: правило «ключ = npcPersistentKey» проверяется рядом
+    // (testSettlementBaseline), а здесь — что ноль из него не выходит.
+    constexpr u64 SEED = 4242;
+    world::ChunkManager mgr(SEED, 1);
+    usize villages = 0;
+    usize residents = 0;
+    usize zeroResidents = 0;
+    for (i32 sx = -6; sx <= 6; ++sx)
+        for (i32 sz = -6; sz <= 6; ++sz) {
+            settlement::Settlement s;
+            if (!settlement::baseline(mgr.generator(), sx, sz, SEED, s)) continue;
+            ++villages;
+            std::set<u64> seen;
+            for (const settlement::Resident& r : s.residents) {
+                ++residents;
+                if (r.key == 0) ++zeroResidents;
+                seen.insert(r.key);
+            }
+            if (seen.size() != s.residents.size()) ++zeroResidents;
+        }
+    std::printf("       деревень %zu, жителей %zu\n", villages, residents);
+    check(villages >= 3, "деревни вокруг начала мира нашлись");
+    check(zeroResidents == 0, "у каждого жителя свой ключ, и ни у кого не ноль");
+
+    // ---- Деревня во времени ----
+    //
+    // Спавн идёт раз в 0.75 с и спрашивает, кто уже в мире, по ключу.
+    // Житель без ключа в этом списке не оказывается — и удваивается на
+    // каждом такте. Поэтому состав деревни проверяется не один кадр, а
+    // минуту: сколько вселилось, столько и живёт.
+    world::VillageSite site;
+    for (i32 r = 0; r < 12 && !site.exists; ++r)
+        for (i32 a = -r; a <= r && !site.exists; ++a)
+            for (i32 b = -r; b <= r && !site.exists; ++b) {
+                if (std::max(std::abs(a), std::abs(b)) != r) continue;
+                const auto s2 = world::villageAt(a, b, SEED, &mgr.generator());
+                if (s2.exists) site = s2;
+            }
+    if (!site.exists) { check(false, "деревня не нашлась"); return; }
+
+    const glm::vec3 home{
+        (f32)site.center.x,
+        (f32)mgr.generator().surfaceHeight(site.center.x, site.center.z),
+        (f32)site.center.z };
+
+    ecs::Registry reg;
+    npc::NpcSpawner spawner;
+    auto pump = [&](int frames) {
+        for (int i = 0; i < frames; ++i)
+            spawner.update(mgr, reg, sim::one({ ecs::Entity{}, home }), SEED);
+    };
+    auto distinct = [&] {
+        std::set<u64> out;
+        auto& pool = reg.pool<npc::NpcAI>();
+        for (usize i = 0; i < pool.size(); ++i)
+            if (auto* t = reg.get<npc::NpcTag>(pool.entityAt((u32)i))) out.insert(t->persistKey);
+        return out.size();
+    };
+
+    pump(60);
+    const usize born = reg.pool<npc::NpcAI>().size();
+    check(born >= 5, "жители вселились");
+    pump(60 * 60);                    // минута: 80 тактов спавна
+    const usize after = reg.pool<npc::NpcAI>().size();
+    std::printf("       вселилось %zu, через минуту %zu (различных ключей %zu)\n",
+                born, after, distinct());
+    check(after == born, "через минуту их столько же, а не куча копий");
+    check(distinct() == after, "и у каждого свой ключ");
 }
 
 // ------------------------------------------------------------
@@ -24245,12 +24811,18 @@ void testNpcGoesToWork() {
     if (!e.valid()) { jobs::gJobs.stop(); return; }
     if (auto* tag = reg.get<npc::NpcTag>(e)) tag->home = s->id;
 
+    // Часы мира — на том же месте, что и время поселения: приказ на
+    // работу даёт поселение по своим часам, а распорядок жителя
+    // считается по мировым, и расходиться им нельзя.
+    world::DayCycle day;
+    day.reset(0.4f, 2);
+
     const glm::vec3 nowhere{ 500.f, (f32)F, 500.f };
     bool wentOut = false, worked = false, back = false;
     f32 farthest = 0.f;
     const f32 dt = 1.f / 60.f;
     for (f32 t = 0.f; t < 120.f && !back; t += dt) {
-        npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
+        npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, nowhere }), day, dt);
         const auto* ai = reg.get<npc::NpcAI>(e);
         const auto* tf = reg.get<ecs::Transform>(e);
         if (!ai || !tf) break;
@@ -24271,6 +24843,288 @@ void testNpcGoesToWork() {
     check(back && s->resident(farmer->key)->workedFor == settlement::dayOf(store.time()) + 1,
           "вернулся и сдал — сутки отработаны");
     check(s->stockOf(items::ITEM_BREAD) > bread0, "и хлеб на складе прибыл");
+}
+
+// ------------------------------------------------------------
+// Распорядок дня и реакции жителей (этап 3, шаг 3.10)
+// ------------------------------------------------------------
+//
+// Деревня должна читаться со стороны: днём работают (3.8), вечером
+// сходятся у колодца, ночью по домам. И отвечать на то, что случилось:
+// убитый сосед запирает деревню по домам, дурная слава игрока заставляет
+// отступать того, кому драться нечем.
+//
+// Площадка плоская, а колодец и дома перенесены на неё: проверяется
+// распорядок, а не умение обойти чужой дом. Деревня — настоящая,
+// со своим складом и журналом.
+void testVillagerRoutine() {
+    group("жители: распорядок дня и реакции");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    // ---- 1. Распорядок — по часам, которые уже есть в игре ----
+    //
+    // Своих границ у распорядка быть не должно: разойдись они с
+    // рабочими часами поселения — и житель уходит с поля, пока догон
+    // считает его работающим.
+    using npc::Daypart;
+    constexpr f32 EPS = 1e-4f;
+    check(npc::daypartOf(0.f) == Daypart::Sleep, "в полночь житель спит");
+    check(npc::daypartOf(world::DayCycle::DAWN - EPS) == Daypart::Sleep &&
+          npc::daypartOf(world::DayCycle::DAWN) == Daypart::Morning,
+          "утро начинается с рассветом — тем же, что у неба");
+    check(npc::daypartOf(settlement::WORK_FROM - EPS) == Daypart::Morning &&
+          npc::daypartOf(settlement::WORK_FROM) == Daypart::Work,
+          "работа — ровно в рабочие часы поселения");
+    check(npc::daypartOf(settlement::WORK_TO - EPS) == Daypart::Work &&
+          npc::daypartOf(settlement::WORK_TO) == Daypart::Evening,
+          "вечер начинается, когда поселение больше не даёт приказов");
+    check(npc::daypartOf(world::DayCycle::DUSK - EPS) == Daypart::Evening &&
+          npc::daypartOf(world::DayCycle::DUSK) == Daypart::Sleep,
+          "и кончается закатом — тем же, что у неба");
+
+    // ---- Площадка ----
+    constexpr u64 SEED = 0x71A6E;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+
+    jobs::gJobs.start(2);
+    world::ChunkManager world(SEED, 2);
+    bool ready = false;
+    for (int i = 0; i < 900 && !ready; ++i) {
+        world.update({ 8.f, 70.f, 8.f });
+        ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(ready, "мир построен");
+    if (!ready) { jobs::gJobs.stop(); return; }
+
+    const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+    for (i32 z = -30; z <= 30; ++z)
+        for (i32 x = -30; x <= 30; ++x) {
+            world.setVoxel(x, F - 1, z, world::STONE);
+            for (i32 y = F; y < F + 6; ++y) world.setVoxel(x, y, z, world::AIR);
+        }
+
+    settlement::Settlements store;
+    store.setTime(2.0 * DAY + 0.72 * DAY);          // вечер вторых суток
+    settlement::Settlement* s = nullptr;
+    for (i32 sz = -8; sz <= 8 && !s; ++sz)
+        for (i32 sx = -8; sx <= 8 && !s; ++sx)
+            if (settlement::Settlement* t = store.at(world.generator(), sx, sz, SEED);
+                t && t->alive() >= 6) s = t;
+    check(s != nullptr, "деревня нашлась");
+    if (!s) { jobs::gJobs.stop(); return; }
+
+    // Колодец и дома — на площадку. Дома в кольце радиусом 14: до
+    // колодца идти, но недолго, как в настоящей деревне.
+    const glm::vec3 well{ 0.5f, (f32)F, 0.5f };
+    s->site.center = { 0, F - 1, 0 };
+    usize placed = 0;
+    for (settlement::Resident& r : s->residents) {
+        if (!r.alive) continue;
+        const f32 a = 6.28318f * (f32)placed / 8.f;
+        r.home = { 0.5f + std::cos(a) * 14.f, (f32)F, 0.5f + std::sin(a) * 14.f };
+        if (++placed == 8) break;
+    }
+
+    ecs::Registry reg;
+    reg.setService(&store);
+
+    struct Body { ecs::Entity e; u64 key; bool defender; glm::vec3 home; };
+    std::vector<Body> bodies;
+    for (const settlement::Resident& r : s->residents) {
+        if (!r.alive || bodies.size() == placed) continue;
+        const ecs::Entity e = npc::spawnNpc(world, reg, r.npcType, r.home, r.key);
+        if (!e.valid()) continue;
+        if (auto* tag = reg.get<npc::NpcTag>(e)) tag->home = s->id;
+        bodies.push_back({ e, r.key, npc::npcRegistry().get(r.npcType).defender, r.home });
+    }
+    check(bodies.size() >= 5, "жители на площадке");
+    if (bodies.size() < 5) { jobs::gJobs.stop(); return; }
+
+    const glm::vec3 nowhere{ 500.f, (f32)F, 500.f };
+    const f32 dt = 1.f / 60.f;
+    world::DayCycle day;
+    auto pump = [&](f32 seconds, const sim::ParticipantView& who) {
+        for (f32 t = 0.f; t < seconds; t += dt) {
+            day.tick(dt);
+            store.setTime(day.worldSeconds());
+            npc::updateNpcs(world, reg, sim::one(who), day, dt);
+        }
+    };
+    auto distTo = [&](const Body& b, const glm::vec3& at) {
+        const auto* tf = reg.get<ecs::Transform>(b.e);
+        if (!tf) return 1e9f;
+        glm::vec3 d = tf->position - at;
+        d.y = 0.f;
+        return glm::length(d);
+    };
+    auto atWell = [&] {
+        usize n = 0;
+        for (const Body& b : bodies)
+            if (!b.defender && distTo(b, well) <= npc::REST_RING_MAX + 1.5f) ++n;
+        return n;
+    };
+    auto atHome = [&] {
+        usize n = 0;
+        for (const Body& b : bodies)
+            if (!b.defender && distTo(b, b.home) <= 2.f) ++n;
+        return n;
+    };
+    auto sleeping = [&] {
+        usize n = 0;
+        for (const Body& b : bodies) {
+            const auto* ai = reg.get<npc::NpcAI>(b.e);
+            if (ai && !b.defender && ai->state == npc::NpcAI::Sleep) ++n;
+        }
+        return n;
+    };
+    const usize civil = [&] {
+        usize n = 0;
+        for (const Body& b : bodies) if (!b.defender) ++n;
+        return n;
+    }();
+
+    // ---- 2. Вечер: сходятся у колодца ----
+    day.reset(0.71f, 2);
+    store.setTime(day.worldSeconds());
+    check(atWell() == 0, "перед вечером у колодца никого");
+    pump(40.f, { ecs::Entity{}, nowhere });
+    const usize gathered = atWell();
+    char m[200];
+    std::snprintf(m, sizeof(m), "мирных жителей %zu, вечером у колодца %zu",
+                  civil, gathered);
+    check(true, m);
+    check(gathered >= 3, "вечером жители сходятся к колодцу");
+
+    // Защитник к колодцу не идёт: деревню сторожат, а не празднуют.
+    {
+        usize guardsAtWell = 0, guards = 0;
+        for (const Body& b : bodies)
+            if (b.defender) { ++guards; if (distTo(b, well) <= npc::REST_RING_MAX + 1.5f) ++guardsAtWell; }
+        check(guards == 0 || guardsAtWell == 0, "стража на сбор не ходит");
+    }
+
+    // ---- 3. Ночь: по домам ----
+    day.reset(world::DayCycle::DUSK + 0.01f, 2);
+    store.setTime(day.worldSeconds());
+    pump(60.f, { ecs::Entity{}, nowhere });
+    std::snprintf(m, sizeof(m), "ночью дома %zu из %zu, спят %zu",
+                  atHome(), civil, sleeping());
+    check(true, m);
+    check(atHome() >= 3 && sleeping() >= 3, "ночью жители возвращаются домой и спят");
+    {
+        // Спящий стоит, а не топчется.
+        f32 fastest = 0.f;
+        for (const Body& b : bodies) {
+            const auto* ai = reg.get<npc::NpcAI>(b.e);
+            const auto* v = reg.get<ecs::Velocity>(b.e);
+            if (!ai || !v || ai->state != npc::NpcAI::Sleep) continue;
+            fastest = std::max(fastest, glm::length(glm::vec2(v->linear.x, v->linear.z)));
+        }
+        check(fastest < 0.5f, "и ночью стоят, а не бродят в темноте");
+    }
+    // Стража ночью не спит.
+    {
+        usize asleep = 0, guards = 0;
+        for (const Body& b : bodies) {
+            if (!b.defender) continue;
+            ++guards;
+            const auto* ai = reg.get<npc::NpcAI>(b.e);
+            if (ai && ai->state == npc::NpcAI::Sleep) ++asleep;
+        }
+        check(guards == 0 || asleep == 0, "а караул не спит");
+    }
+
+    // ---- 4. Убитый сосед: вечером не до сборов ----
+    {
+        // Снова вечер, и снова у колодца: тревога застаёт сбор. Заодно
+        // проверяется, что из ночи в вечер житель выходит: условие
+        // «дома» у сна — то же, по которому он туда ушёл, а не «не утро
+        // и не день».
+        day.reset(0.71f, 2);
+        store.setTime(day.worldSeconds());
+        pump(40.f, { ecs::Entity{}, nowhere });
+        check(atWell() >= 3, "вечер второго дня — жители опять у колодца");
+
+        const ecs::Entity killer = reg.create();
+        const u64 victim = bodies.back().key;
+        check(store.markDead(s->id, victim, reg.stableId(killer)),
+              "смерть жителя записана");
+        check(store.alarmed(s->id, npc::ALARM_DAYS), "деревня настороже");
+
+        // Убили, когда все уже у колодца: сбор кончается, не дожидаясь
+        // темноты, — и больше не начинается.
+        pump(25.f, { ecs::Entity{}, nowhere });
+        std::snprintf(m, sizeof(m), "в тревоге у колодца %zu, дома %zu, спят %zu",
+                      atWell(), atHome(), sleeping());
+        check(true, m);
+        check(atWell() == 0, "после убийства вечерний сбор расходится");
+        check(sleeping() >= 3, "жители уходят по домам");
+
+        for (const Body& b : bodies) {
+            if (auto* ai = reg.get<npc::NpcAI>(b.e)) {
+                ai->state = npc::NpcAI::Idle;
+                ai->stateTime = 0.f;
+                ai->settled = false;
+            }
+            if (auto* tf = reg.get<ecs::Transform>(b.e)) tf->position = b.home;
+        }
+        pump(40.f, { ecs::Entity{}, nowhere });
+        check(atWell() == 0, "и назавтра вечером сборов нет");
+
+        // Через ALARM_DAYS суток тревога отпускает.
+        store.setTime(day.worldSeconds() + (f64)npc::ALARM_DAYS * DAY);
+        check(!store.alarmed(s->id, npc::ALARM_DAYS),
+              "а через двое суток деревня успокаивается");
+        store.setTime(day.worldSeconds());
+    }
+
+    // ---- 5. Дурная слава: житель отступает ----
+    {
+        const ecs::Entity rogue = reg.create();
+        const Body& near = bodies.front();
+        ecs::Transform tf;
+        tf.position = near.home + glm::vec3(1.5f, 0.f, 0.f);
+        reg.add(rogue, tf);
+        reg.add(rogue, ecs::Velocity{});
+        reg.add(rogue, ecs::Health{});
+        factions::Reputation rep;
+        rep.values[(u8)factions::FactionId::Villagers] = -700;   // Hostile
+        reg.add(rogue, rep);
+        check(factions::modifiersFor(rep.tier(factions::FactionId::Villagers)).talksToPlayer
+                  == false,
+              "с таким игроком жители уже не разговаривают");
+
+        // Утро: ни сна, ни работы — чтобы мерить именно отступление.
+        day.reset(world::DayCycle::DAWN + 0.01f, 2);
+        store.setTime(day.worldSeconds());
+        if (auto* ai = reg.get<npc::NpcAI>(near.e)) {
+            ai->state = npc::NpcAI::Idle;
+            ai->stateTime = 0.f;
+            ai->settled = false;
+        }
+        if (auto* tf2 = reg.get<ecs::Transform>(near.e)) tf2->position = near.home;
+        const glm::vec3 rogueAt = tf.position;
+        const f32 before = distTo(near, rogueAt);
+        pump(12.f, { rogue, rogueAt });
+        const f32 after = distTo(near, rogueAt);
+        std::snprintf(m, sizeof(m), "было %.1f м, стало %.1f м", (double)before, (double)after);
+        check(true, m);
+        check(after > before + 2.f, "от ненавистного житель отходит");
+        check(after >= npc::SHUN_DISTANCE - 1.5f && after < npc::SHUN_DISTANCE + 4.f,
+              "отходит ровно на дистанцию и останавливается, а не убегает");
+        // Отошёл и ждёт: домой, к порогу которого тот встал, не
+        // возвращается, пока он там стоит.
+        f32 speed = 0.f;
+        if (const auto* v = reg.get<ecs::Velocity>(near.e))
+            speed = glm::length(glm::vec2(v->linear.x, v->linear.z));
+        check(speed < 0.5f, "и стои́т, а не мечется между домом и ним");
+    }
+
+    jobs::gJobs.stop();
 }
 
 // ------------------------------------------------------------
@@ -27646,6 +28500,10 @@ void testAttacksAnnounceThemselves() {
     mobs::mobRegistry();
     npc::npcRegistry();
 
+    // Часы мира: распорядок жителя считается по ним. По умолчанию они
+    // стоят на 0.30 суток — рабочие часы, как было до распорядка.
+    world::DayCycle day;
+
     char m[220];
 
     // ---- 1. Замах есть у КАЖДОГО, кто бьёт ----
@@ -27929,7 +28787,7 @@ void testAttacksAnnounceThemselves() {
             bool sawWindup = false;
             f32  hurtAt = -1.f, warnedAt = -1.f;
             for (int i = 0; i < 60 * 8 && hurtAt < 0.f; ++i) {
-                npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
+                npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, nowhere }), day, dt);
                 mobs::updateMobs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
                 combat::tickStatuses(reg, dt);
                 if (!sawWindup && gai->swing.winding()) {
@@ -33074,7 +33932,10 @@ void testPauseShowsWorldStats() {
     check(std::string(b) == "45 мин", "меньше часа — минутами");
     ui::formatPlaytime(3u * 3600u + 12u * 60u, b, sizeof(b));
     check(std::string(b) == "3 ч 12 мин", "больше — часами и минутами");
-    check(ui::pauseStoryPercent(0) == 0 && ui::pauseStoryPercent(2) == 40 &&
+    // Доля — от числа глав в story.toml, а не от зашитого: две главы
+    // из семи — 28 %.
+    check(ui::pauseStoryPercent(0) == 0 &&
+          ui::pauseStoryPercent(2) == 200u / quests::storyChapterCount() &&
           ui::pauseStoryPercent(quests::storyChapterCount()) == 100 &&
           ui::pauseStoryPercent(200) == 100,
           "сюжет — доля завершённых глав, не больше ста");
@@ -33117,7 +33978,13 @@ void testPauseShowsWorldStats() {
     check(onScreen(sink, "Время в мире") && onScreen(sink, "2 ч 5 мин"),
           "время в мире на экране");
     check(onScreen(sink, "Смерти"), "смерти на экране");
-    check(onScreen(sink, "40%"), "сюжет пройден на 40 %");
+    {
+        char pct[16];
+        std::snprintf(pct, sizeof(pct), "%u%%", ui::pauseStoryPercent(2));
+        char what[64];
+        std::snprintf(what, sizeof(what), "сюжет пройден на %s", pct);
+        check(onScreen(sink, pct), what);
+    }
     // Настроек словом больше нет — только значок.
     check(!onScreen(sink, "НАСТРОЙКИ") && !onScreen(sink, "СОХР"),
           "у настроек и сохранений нет подписей — они значками");
@@ -34882,7 +35749,7 @@ void testParticipants() {
     {
         const std::string src = readSource("app/src/main/cpp/src/main.cpp");
         check(src.find("mobs::updateMobs(*world, registry, participants_, dt)") != std::string::npos &&
-              src.find("npc::updateNpcs(*world, registry, participants_, dt)") != std::string::npos &&
+              src.find("npc::updateNpcs(*world, registry, participants_, dayCycle, dt)") != std::string::npos &&
               src.find("items::updatePickups(*world, registry, participants_, dt, &pickedUp_)")
                   != std::string::npos &&
               src.find("world->update(participantCenters_)") != std::string::npos,
@@ -35103,15 +35970,20 @@ void testContentFiles() {
         check(npc::dialogues().get("healer").nodes[0].choices[0].action ==
               npc::DialogueAction::Heal, "целитель лечит выбором из файла");
 
-        check(quests::storyChapterCount() == 5, "в цепочке пять глав из content/story.toml");
-        const auto& lair = quests::storyChapter(4);
-        check(lair.goal == quests::StoryGoal::Lair && lair.type == quests::QuestType::Kill &&
-              lair.rewards.xp == 7500 && lair.rewards.gold == 400 &&
-              lair.rewards.reputationDelta == 28 &&
-              lair.difficulty == quests::QuestDifficulty::Epic,
-              "последняя глава: логово, награда и сложность из файла");
-        check(quests::storyChapter(3).type == quests::QuestType::Treasure &&
-              quests::storyChapter(0).type == quests::QuestType::Explore,
+        check(quests::storyChapterCount() == 7, "в цепочке семь глав из content/story.toml");
+        const auto& castle = quests::storyChapter(6);
+        check(castle.goal == quests::StoryGoal::Castle && castle.type == quests::QuestType::Explore &&
+              castle.rewards.xp == 6000 && castle.rewards.gold == 420 &&
+              castle.rewards.reputationDelta == 28 &&
+              castle.difficulty == quests::QuestDifficulty::Epic,
+              "последняя глава: замок, награда и сложность из файла");
+        check(quests::storyChapter(2).type == quests::QuestType::Treasure &&
+              quests::storyChapter(0).type == quests::QuestType::Explore &&
+              quests::storyChapter(1).goal == quests::StoryGoal::Watchtower &&
+              quests::storyChapter(1).type == quests::QuestType::Explore &&
+              quests::storyChapter(3).type == quests::QuestType::Kill &&
+              quests::storyChapter(4).goal == quests::StoryGoal::Dungeon &&
+              quests::storyChapter(4).type == quests::QuestType::Kill,
               "вид задания следует из цели главы");
         check(std::string(quests::storyChapter(0).text).find("next village and") !=
               std::string::npos, "перенос строки в тексте главы не рвёт слова");
@@ -35199,6 +36071,7 @@ void testContentFiles() {
     }
 }
 
+
 int main() {
     // Содержимое игры — до первого мира; файлы контента — из исходников.
     {
@@ -35224,8 +36097,10 @@ int main() {
     testVoxelColorIsPlaceIndependent();
     testBlockColorJitter();
     testHomeIsLivable();
+    testSliceAroundStartVillage();
     testFaceShadingHasSingleSource();
     testApkCarriesTheShadersItWasBuiltFrom();
+    testManualApkCarriesItsClasses();
     testBuildStampIsNotStale();
     testSkyPaysForMathNotBranches();
     testWorldSharesOneLightingModel();
@@ -35318,6 +36193,7 @@ int main() {
     testSettlementEvents();
     testSettlementWork();
     testNpcGoesToWork();
+    testVillagerRoutine();
     testSettlementCargo();
     testResidentsMaterializeOnce();
     testBlightForestAndCastles();
@@ -35361,6 +36237,7 @@ int main() {
     testWisdomNodesActuallyWork();
     testDesertGrowsCactus();
     testDeadNpcStaysDead();
+    testResidentKeyIsNeverZero();
     testVillageHousesAreBuildings();
     testVillagesDifferFromEachOther();
     testBlockEconomy();

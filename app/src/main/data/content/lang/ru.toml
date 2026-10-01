@@ -350,9 +350,17 @@
     Старые развалины помнят больше людей. Под ними замуровано то, за \
     чем и стоило идти."""
 "The lair" = "Логово"
-"One thing is left: a land where a single beast is found. Deal with its masters." = """\
-    Осталось последнее: земля, где водится один-единственный зверь. \
-    Разобраться с её хозяевами."""
+"Beasts have made a lair between the villages, and people no longer dare to leave the road. Deal with them." = """\
+    Между деревнями завелось логово, и люди боятся сойти с дороги. \
+    Разобраться с его хозяевами."""
+"The old watchtower" = "Старая сторожевая башня"
+"An old watchtower stands by the road. Climb to its top: from there the whole valley is in view, and so is everything that hides in it." = """\
+    У дороги стоит старая сторожевая башня. Подняться наверх: оттуда \
+    видна вся долина — и всё, что в ней прячется."""
+"The hall beneath" = "Зал внизу"
+"Past the neighbours, stairs lead down into an old hall. Whatever dwells at its bottom has been waiting a long time. Put an end to it." = """\
+    За соседней деревней лестница уводит вниз, в старый зал. Тот, кто \
+    живёт на его дне, ждёт уже давно. Покончить с ним."""
 
 "Need %d." = "Нужно %d."
 "Head for (%d, %d)." = "Идти к (%d, %d)."

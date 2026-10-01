@@ -8,6 +8,7 @@
 #include "../world/chunk_manager.h"
 #include "npc_def.h"
 #include "../sim/participants.h"
+#include "../world/day_cycle.h"
 
 namespace npc {
 
@@ -22,9 +23,15 @@ namespace npc {
 ///
 /// `who` — участники: стража видит врагом любого из них, кто в ссоре
 /// с её фракцией, а житель бежит от ближайшего.
+///
+/// `day` — часы мира: по ним житель решает, работать ему, отдыхать
+/// или спать (`npc::daypartOf`). Без них деревня жила одними
+/// приказами поселения и ночью бродила по улицам, потому что вне
+/// рабочих часов приказа просто нет.
 void updateNpcs(world::ChunkManager& world,
                 ecs::Registry& reg,
                 sim::Participants who,
+                const world::DayCycle& day,
                 f32 dt);
 
 /// Найти ближайшего NPC, доступного для взаимодействия.

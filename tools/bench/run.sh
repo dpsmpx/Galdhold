@@ -35,7 +35,7 @@ mkdir -p "$OUT"
     -isystem "$TP/glm" -isystem "$TP/Vulkan-Headers/include" \
     -o "$OUT/bench" \
     "$PROJ/tools/bench/bench.cpp" \
-    "$SRC"/world/{chunk,block,block_types,terrain,biome,noise,features,hydrology,landform,flora,chunk_manager,voxel_world}.cpp \
+    "$SRC"/world/{chunk,block,block_types,terrain,biome,noise,features,slice,hydrology,landform,flora,chunk_manager,voxel_world}.cpp \
     "$SRC"/audio/{audio_engine,sound,sound_registry}.cpp \
     "$SRC"/config/settings.cpp "$SRC"/config/graphics.cpp \
     "$SRC"/core/{crashlog,job_system,shared_dir}.cpp \

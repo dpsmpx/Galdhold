@@ -698,6 +698,34 @@ bool Settlements::isDead(SettlementId home, u64 residentKey) const {
     return false;
 }
 
+bool Settlements::alarmed(SettlementId home, u64 days) const {
+    if (days == 0) return false;
+    const std::vector<Event>* journal = nullptr;
+    if (auto it = built_.find(home); it != built_.end()) journal = &it->second.journal;
+    else if (auto p = pending_.find(home); p != pending_.end()) journal = &p->second.journal;
+    if (!journal) return false;
+
+    u64 last = 0;
+    for (const Event& e : *journal) {
+        if (e.type != EventType::ResidentKilled && e.type != EventType::Starved) continue;
+        if (e.day > last) last = e.day;
+    }
+    if (last == 0) return false;
+    // Убийство записано нынешними сутками (markDead), смерть от
+    // голода — теми, которые закрыл догон (advance). days == 2 значит
+    // «сегодня и завтра»: убили сегодня — тревога до конца
+    // послезавтрашней полуночи не доживает.
+    return last + days > dayOf(now_);
+}
+
+bool Settlements::wellOf(SettlementId home, glm::vec3& out) const {
+    auto it = built_.find(home);
+    if (it == built_.end()) return false;
+    const glm::ivec3 c = it->second.site.center;
+    out = { (f32)c.x + 0.5f, (f32)c.y + 0.5f, (f32)c.z + 0.5f };
+    return true;
+}
+
 bool Settlements::workOrder(SettlementId home, u64 residentKey, glm::vec3& spot) const {
     auto it = built_.find(home);
     if (it == built_.end()) return false;
