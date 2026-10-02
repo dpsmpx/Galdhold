@@ -1335,13 +1335,14 @@ hostcheck проверяет, что платформа SDL и точка вхо
 | [docs/audits/TECHNOLOGY_AUDIT.md](docs/audits/TECHNOLOGY_AUDIT.md) | аудит технологического стека и его аналогов |
 | [docs/audits/SETTLEMENT_AUDIT.md](docs/audits/SETTLEMENT_AUDIT.md), [docs/audits/REGION_AUDIT.md](docs/audits/REGION_AUDIT.md) | на что легли поселение (этап 3) и регионы (этап 4) |
 | [docs/audits/TESTING_AUDIT.md](docs/audits/TESTING_AUDIT.md) | полнота проверок: что ловится, что нет и что добавить по порядку |
+| [docs/audits/RESOURCES_AND_PROGRESS.md](docs/audits/RESOURCES_AND_PROGRESS.md) | затраты (токены, CI, деньги), сколько осталось и готовность проекта — оценка на 2 октября 2026 |
 | [docs/audits/PROTECTION_AUDIT.md](docs/audits/PROTECTION_AUDIT.md) | защита и лицензирование: состояние, что дают закон и площадки, план по этапам |
 
 ### Направление — `docs/direction/`
 
 | Файл | О чём |
 |------|-------|
-| [docs/direction/DECISIONS.md](docs/direction/DECISIONS.md) | архитектурные решения Р0–Р12, модель проекта, порядок этапов, отложенное и история решений |
+| [docs/direction/DECISIONS.md](docs/direction/DECISIONS.md) | архитектурные решения Р0–Р14, модель проекта, порядок этапов, отложенное и история решений |
 | [docs/direction/TECHNICAL_TASK.md](docs/direction/TECHNICAL_TASK.md) | исходное техзадание — архив: проект его перерос, опорой оно не служит |
 | [docs/direction/AAA_DIRECTION.md](docs/direction/AAA_DIRECTION.md), [docs/direction/AI_ITERATIONS.md](docs/direction/AI_ITERATIONS.md) | куда игре расти и что по этому списку уже сделано |
 | [docs/direction/CUBE_WORLD_COMPARISON.md](docs/direction/CUBE_WORLD_COMPARISON.md) | сравнение с Cube World: визуальный стиль и перемещение |
