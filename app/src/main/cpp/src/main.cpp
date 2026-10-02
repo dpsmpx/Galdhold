@@ -3609,7 +3609,7 @@ struct Engine final : platform::App {
         const dbg::Inputs in{ dbg::metrics().snapshot(), sys, g, t };
         std::array<dbg::Page, dbg::TAB_COUNT> pages{};
         for (u32 i = 0; i < dbg::TAB_COUNT; ++i) pages[i] = dbg::buildPage((dbg::Tab)i, in);
-        ui->setDebugReport(dbg::buildHeader(in), std::move(pages));
+        ui->setDebugReport(dbg::buildHeader(in), dbg::perfScore(in), std::move(pages));
         debugFedSeq_ = dbg::metrics().snapshot().seq;
     }
 
@@ -3647,6 +3647,9 @@ struct Engine final : platform::App {
         g.passTiming = vk.passTiming();
         const dbg::Stat& fps = dbg::metrics().snapshot()[dbg::PresentFps];
         if (fps.seen()) g.presentedFps = fps.last;
+        // Цель оценки — предел частоты игрока; без предела — 60.
+        const u32 cap = cfg::frameRateCap(cfg::settingsConst().graphics.frameRate);
+        g.targetFps = cap > 0 ? (f32)cap : 60.f;
 
         if (render) {
             g.drawnChunks = render->drawnChunks();

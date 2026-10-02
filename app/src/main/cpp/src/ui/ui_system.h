@@ -675,9 +675,11 @@ public:
     bool debugWindowOpen() const { return screen == Screen::Debug; }
     dbg::Tab debugTab() const { return debugTab_; }
     void setDebugTab(dbg::Tab t) { debugTab_ = t; }
-    /// Шапка и страницы вкладок — из одного снимка.
-    void setDebugReport(std::vector<dbg::Row> header,
+    /// Шапка, общая оценка и страницы вкладок — из одного снимка.
+    void setDebugReport(std::vector<dbg::Row> header, dbg::PerfScore score,
                         std::array<dbg::Page, dbg::TAB_COUNT> pages);
+    /// Где окно нарисовало общую оценку в последнем кадре — для проверок.
+    Rect debugScoreRect() const { return debugScoreRect_; }
     /// «Copy logs»: кладёт журнал в буфер обмена — дело платформы,
     /// поэтому колбэк ставит main.cpp. Итог — noteLogsCopied.
     std::function<void()> onCopyLogs;
@@ -1410,6 +1412,8 @@ private:
     // ---- Окно отладки (ui/debug_window.cpp) ----
     dbg::Tab debugTab_ = dbg::Tab::Overview;
     std::vector<dbg::Row> debugHeader_;
+    dbg::PerfScore debugScore_;
+    Rect debugScoreRect_{};
     std::array<dbg::Page, dbg::TAB_COUNT> debugPages_{};
     u64 debugReportSeq_ = 0;
     dbg::LogView debugLog_;

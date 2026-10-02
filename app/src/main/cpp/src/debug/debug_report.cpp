@@ -4,6 +4,7 @@
  */
 #include "debug_report.h"
 #include "game_metrics.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -201,10 +202,153 @@ std::vector<Row> buildHeader(const Inputs& in) {
 }
 
 // ============================================================
+// Общая оценка производительности
+// ============================================================
+
+const char* gradeName(Grade g) {
+    switch (g) {
+        case Grade::Excellent: return "excellent";
+        case Grade::Good:      return "good";
+        case Grade::Normal:    return "normal";
+        case Grade::Bad:       return "bad";
+        default:               return "critical";
+    }
+}
+
+Grade gradeOf(f32 score) {
+    if (score >= 90.f) return Grade::Excellent;
+    if (score >= 75.f) return Grade::Good;
+    if (score >= 55.f) return Grade::Normal;
+    if (score >= 35.f) return Grade::Bad;
+    return Grade::Critical;
+}
+
+Level gradeLevel(Grade g) {
+    if (g == Grade::Critical) return Level::Critical;
+    if (g == Grade::Bad)      return Level::Warning;
+    return Level::Normal;
+}
+
+f32 factorScore(f32 v, f32 good, f32 warn, f32 crit, f32 zero, bool lowIsBad) {
+    // «Меньше — хуже» сводится к «больше — хуже» сменой знака.
+    if (lowIsBad) { v = -v; good = -good; warn = -warn; crit = -crit; zero = -zero; }
+    auto along = [v](f32 x0, f32 x1, f32 y0, f32 y1) {
+        return y0 + (y1 - y0) * (v - x0) / (x1 - x0);
+    };
+    if (!(v > good)) return 100.f;              // и не число — не наказывать
+    if (v <= warn)   return along(good, warn, 100.f, 70.f);
+    if (v <= crit)   return along(warn, crit, 70.f, 35.f);
+    if (v <  zero)   return along(crit, zero, 35.f, 0.f);
+    return 0.f;
+}
+
+namespace {
+
+/// Итог не выше худшего балла плюс столько: один показатель в нуле
+/// держит всю оценку в «критично», сколько бы ни было хорошего рядом.
+constexpr f32 CAP_ABOVE_WORST = 30.f;
+
+} // namespace
+
+PerfScore perfScore(const Inputs& in) {
+    PerfScore out;
+    const Snapshot& s = in.snap;
+    const GameState& g = in.game;
+    // Бюджет кадра — от цели игрока: предел 30 кадров не «плохо», а
+    // выбор. Пороги таблицы thresholds() при цели 60 совпадают с
+    // опорами ниже (бюджет 16,7 мс).
+    const f32 target = g.targetFps > 0.f ? g.targetFps : 60.f;
+    const f32 B = 1000.f / target;
+    auto add = [&](const char* name, f32 weight, f32 score, std::string value) {
+        out.factors.push_back(ScoreFactor{ name, score, weight, std::move(value) });
+    };
+
+    if (g.presentedFps >= 0.f)
+        add("FPS", 3.f, factorScore(g.presentedFps, 0.97f * target, target * 5.f / 6.f,
+                                    0.5f * target, 0.25f * target, true),
+            num(g.presentedFps) + " / " + num(target));
+    const Stat& frame = s[FrameMs];
+    if (frame.fresh()) {
+        add("CPU frame", 1.5f, factorScore(frame.avg, 1.05f * B, 1.2f * B, 2.f * B, 4.f * B),
+            fmtMs(frame.avg));
+        // Рывок — наибольший кадр окна: среднее его прячет.
+        add("Spikes", 2.f, factorScore(frame.max, 1.5f * B, 2.5f * B, 5.f * B, 12.f * B),
+            "max " + fmtMs(frame.max));
+    }
+    if (g.gpuTiming && s[GpuMs].fresh())
+        add("GPU frame", 2.f, factorScore(s[GpuMs].avg, 0.75f * B, B, 2.f * B, 4.f * B),
+            fmtMs(s[GpuMs].avg));
+    if (s[UpdateMs].fresh())
+        add("Logic", 1.5f, factorScore(s[UpdateMs].avg, 0.25f * B, 0.5f * B, B, 2.f * B),
+            fmtMs(s[UpdateMs].avg));
+
+    // Память — по тем же правилам, что memoryPressure: доля порога
+    // Android, без него — доля всей памяти.
+    const platform::MemoryInfo& m = in.sys.mem;
+    f32 mem = -1.f;
+    std::string memValue;
+    if (m.availBytes >= 0 && m.thresholdBytes > 0) {
+        mem = factorScore((f32)((f64)m.availBytes / (f64)m.thresholdBytes),
+                          3.f, 1.5f, 1.f, 0.5f, true);
+        memValue = fmtBytes(m.availBytes) + " free";
+    } else if (m.availBytes >= 0 && m.totalBytes > 0) {
+        const f32 pct = (f32)(100.0 * (f64)m.availBytes / (f64)m.totalBytes);
+        mem = factorScore(pct, 25.f, 10.f, 5.f, 2.f, true);
+        memValue = fmtPct(pct) + " free";
+    }
+    if (m.lowMemory == 1) {
+        mem = mem < 0.f ? 20.f : std::min(mem, 20.f);
+        memValue = "low memory";
+    }
+    if (mem >= 0.f) add("Memory", 1.5f, mem, memValue);
+
+    const Stat& lat = s[ChunkLoadLatencyMs];
+    if (lat.fresh())
+        add("Chunk latency", 1.f, factorScore(lat.avg, 600.f, 1500.f, 4000.f, 10000.f),
+            fmtMs(lat.avg));
+
+    if (out.factors.empty()) return out;
+    f64 sum = 0.0, weights = 0.0;
+    f32 worst = 101.f;
+    for (usize i = 0; i < out.factors.size(); ++i) {
+        const ScoreFactor& f = out.factors[i];
+        sum += (f64)f.weight * f.score;
+        weights += f.weight;
+        if (f.score < worst) { worst = f.score; out.weakest = (i32)i; }
+    }
+    if (worst >= 100.f) out.weakest = -1;
+    const f32 total = std::min((f32)(sum / weights), worst + CAP_ABOVE_WORST);
+    // Целым: на экране число целое, и ступень обязана с ним совпадать.
+    out.score = std::round(std::clamp(total, 0.f, 100.f));
+    out.grade = gradeOf(out.score);
+    return out;
+}
+
+// ============================================================
 // Страницы
 // ============================================================
 
 namespace {
+
+void perfSection(Page& p, const Inputs& in) {
+    const PerfScore ps = perfScore(in);
+    Section sec{ "Performance", {} };
+    if (!ps.known()) {
+        sec.rows.push_back(row("Score", NA));
+        p.sections.push_back(std::move(sec));
+        return;
+    }
+    sec.rows.push_back(row("Score", intStr((i64)ps.score) + " (" + gradeName(ps.grade) + ")",
+                           gradeLevel(ps.grade)));
+    const f32 target = in.game.targetFps > 0.f ? in.game.targetFps : 60.f;
+    sec.rows.push_back(row("Target", num(target) + " fps (" + fmtMs(1000.f / target) + ")"));
+    for (const ScoreFactor& f : ps.factors)
+        sec.rows.push_back(row(f.name, f.value + "  [" + intStr((i64)std::round(f.score)) + "]",
+                               gradeLevel(gradeOf(f.score))));
+    sec.rows.push_back(row("Weakest", ps.weakest >= 0 ? ps.factors[(usize)ps.weakest].name
+                                                      : "none"));
+    p.sections.push_back(std::move(sec));
+}
 
 void frameSection(Page& p, const Inputs& in) {
     const Thresholds& t = thresholds();
@@ -319,6 +463,7 @@ void worldSummary(Page& p, const Inputs& in) {
 
 Page overview(const Inputs& in) {
     Page p;
+    perfSection(p, in);
     frameSection(p, in);
     gpuSection(p, in, false);
     cpuSection(p, in);

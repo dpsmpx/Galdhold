@@ -19,6 +19,7 @@
 #include "../config/settings.h"
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -41,6 +42,17 @@ UiColor levelColor(dbg::Level l) {
     }
 }
 
+/// Цвет ступени общей оценки.
+UiColor gradeColor(dbg::Grade g) {
+    switch (g) {
+        case dbg::Grade::Excellent: return theme::PerfExcellent;
+        case dbg::Grade::Good:      return theme::PerfGood;
+        case dbg::Grade::Normal:    return theme::PerfNormal;
+        case dbg::Grade::Bad:       return theme::PerfBad;
+        default:                    return theme::PerfCritical;
+    }
+}
+
 /// Цвет строки журнала по уровню.
 UiColor logColor(char level) {
     switch (level) {
@@ -60,6 +72,8 @@ constexpr f64 COPIED_SHOW_SEC = 2.0;
 constexpr f32 DBG_TEXT = theme::TEXT_CAPTION;
 /// Журнал — подписью: строки длинные и переносятся, а читают их глазами.
 constexpr f32 LOG_TEXT = theme::TEXT_LABEL;
+/// Общая оценка — на ступень крупнее шапки: её ищут взглядом первой.
+constexpr f32 SCORE_TEXT = theme::TEXT_BODY;
 
 } // namespace
 
@@ -75,9 +89,10 @@ void UiSystem::openDebugWindow() {
 #endif
 }
 
-void UiSystem::setDebugReport(std::vector<dbg::Row> header,
+void UiSystem::setDebugReport(std::vector<dbg::Row> header, dbg::PerfScore score,
                               std::array<dbg::Page, dbg::TAB_COUNT> pages) {
     debugHeader_ = std::move(header);
+    debugScore_ = std::move(score);
     debugPages_ = std::move(pages);
     ++debugReportSeq_;
 }
@@ -103,20 +118,73 @@ void UiSystem::drawDebugScreen() {
     const f32 line = ui_.lineStep(DBG_TEXT);
     const f32 gap  = layout_.dp(theme::SPACE_M_DP);
 
+    // ---- Общая оценка: первой в шапке, на ступень крупнее ----
+    //
+    // Плашка: подпись, балл и ступень цветом ступени, шкала из пяти
+    // делений. Ячейки шапки идут следом в ту же строку; её высота —
+    // по плашке, остальные строки шапки — обычные.
+    f32 x = left;
+    f32 rowH = line;
+    {
+        const f32 inner = layout_.dp(theme::SPACE_XS_DP);
+        const f32 cell  = ui_.textHeight(DBG_TEXT);
+        const f32 cellGap = layout_.dp(2.f);
+        const bool known = debugScore_.known();
+        const UiColor tone = known ? gradeColor(debugScore_.grade) : theme::TextSecondary;
+        const std::string label = "PERF";
+        const std::string value = known ? std::to_string((int)debugScore_.score) : std::string(dbg::NA);
+        std::string grade = known ? dbg::gradeName(debugScore_.grade) : "";
+        for (char& c : grade) c = (char)std::toupper((unsigned char)c);
+        const f32 meterW = known ? cell * (f32)dbg::GRADE_COUNT + cellGap * (f32)(dbg::GRADE_COUNT - 1) : 0.f;
+        const f32 h = ui_.lineStep(SCORE_TEXT) + inner;
+        f32 w = inner + ui_.textWidth(label, DBG_TEXT) + inner + ui_.textWidth(value, SCORE_TEXT) + inner;
+        if (known) w += ui_.textWidth(grade, DBG_TEXT) + inner * 2.f + meterW + inner;
+        const Rect r{ x, y, w, h };
+        debugScoreRect_ = r;
+        ui_.rect(r.x, r.y, r.w, r.h, withAlpha(theme::PanelRaised, 235));
+        ui_.rect(r.x, r.y, layout_.dp(theme::STROKE_DP), r.h, tone);
+        f32 cx = r.x + inner;
+        const f32 cy = r.y + (h - ui_.textHeight(DBG_TEXT)) * 0.5f;
+        ui_.text(label, cx, cy, DBG_TEXT, theme::TextSecondary);
+        cx += ui_.textWidth(label, DBG_TEXT) + inner;
+        ui_.text(value, cx, r.y + (h - ui_.textHeight(SCORE_TEXT)) * 0.5f, SCORE_TEXT, tone);
+        cx += ui_.textWidth(value, SCORE_TEXT) + inner;
+        if (known) {
+            ui_.text(grade, cx, cy, DBG_TEXT, tone);
+            cx += ui_.textWidth(grade, DBG_TEXT) + inner * 2.f;
+            // Делений закрашено по ступени: отлично — все пять,
+            // критично — одно. Цвет — не единственный признак.
+            const u32 filled = dbg::GRADE_COUNT - (u32)debugScore_.grade;
+            for (u32 i = 0; i < dbg::GRADE_COUNT; ++i) {
+                const f32 mx = cx + (cell + cellGap) * (f32)i;
+                if (i < filled) ui_.rect(mx, cy, cell, cell, tone);
+                else ui_.rectOutline(mx, cy, cell, cell, layout_.dp(1.f), theme::Stroke);
+            }
+        }
+        x += w + gap;
+        rowH = std::max(line, h);
+    }
+
     // ---- Шапка: по ячейке «подпись значение», с переносом ----
     {
-        f32 x = left;
+        // Первая строка — рядом с плашкой, по её середине.
+        f32 ty = y + (rowH - line) * 0.5f;
         for (const dbg::Row& r : debugHeader_) {
             const std::string label = r.label + " ";
             const f32 w = ui_.textWidth(label, DBG_TEXT) + ui_.textWidth(r.value, DBG_TEXT);
-            if (x > left && x + w > right) { x = left; y += line; }
-            ui_.text(label, x, y, DBG_TEXT, theme::TextSecondary);
-            ui_.text(r.value, x + ui_.textWidth(label, DBG_TEXT), y, DBG_TEXT, levelColor(r.level));
+            if (x > left && x + w > right) {
+                x = left;
+                y += rowH;
+                rowH = line;
+                ty = y;
+            }
+            ui_.text(label, x, ty, DBG_TEXT, theme::TextSecondary);
+            ui_.text(r.value, x + ui_.textWidth(label, DBG_TEXT), ty, DBG_TEXT, levelColor(r.level));
             x += w + gap;
         }
         if (debugHeader_.empty())
-            ui_.text("VoxelRPG DEBUG  (collecting...)", x, y, DBG_TEXT, theme::TextSecondary);
-        y += line + pad;
+            ui_.text("VoxelRPG DEBUG  (collecting...)", x, ty, DBG_TEXT, theme::TextSecondary);
+        y += rowH + pad;
     }
 
     // ---- Вкладки и закрытие ----

@@ -246,6 +246,9 @@ struct Opts {
     std::string preview;
     /// Вкладка настроек: 0 управление … 4 графика.
     int settingsTab = 0;
+    /// Окно отладки: во сколько раз выдуманный кадр тяжелее обычного
+    /// (--load 1.6) — так снимаются все ступени общей оценки.
+    f32 debugLoad = 1.f;
     /// Презентация: какой кадр ролика и через сколько секунд от его
     /// начала (текст уже проявился). Отрицательная доля загрузки —
     /// ролик идёт; 0..1 — мир ещё строится.
@@ -260,19 +263,20 @@ struct Opts {
 /// Окно отладки для снимка: снимок сборщика, память и состояние игры —
 /// выдуманные, но той же формы, что даёт игра на телефоне; журнал — из
 /// нескольких строк всех уровней.
-static void fillDebugSample(ui::UiSystem& sys, int tab) {
+static void fillDebugSample(ui::UiSystem& sys, int tab, f32 load) {
     dbg::Collector c;
+    const f32 L = std::max(load, 0.1f);
     for (int i = 0; i < 60; ++i) {
         const f64 t = 0.01 + i * 0.016;
-        c.addAt(dbg::FrameMs, 14.f + (i % 7) * 0.6f, t);
-        c.addAt(dbg::UpdateMs, 2.1f + (i % 3) * 0.2f, t);
+        c.addAt(dbg::FrameMs, (14.f + (i % 7) * 0.6f) * L * (i == 31 ? 1.4f : 1.f), t);
+        c.addAt(dbg::UpdateMs, (2.1f + (i % 3) * 0.2f) * L, t);
         c.addAt(dbg::PrepareMs, 1.3f, t);
         c.addAt(dbg::WaitMs, 3.f + (i % 5) * 0.4f, t);
         c.addAt(dbg::RecordMs, 4.6f, t);
         c.addAt(dbg::UiMs, 0.9f, t);
         c.addAt(dbg::SubmitMs, 2.2f + (i % 4) * 0.3f, t);
         c.addAt(dbg::PaceMs, 0.f, t);
-        c.addAt(dbg::GpuMs, 11.6f + (i % 6) * 0.3f, t);
+        c.addAt(dbg::GpuMs, (11.6f + (i % 6) * 0.3f) * L, t);
         c.addAt(dbg::DrawCalls, 212.f, t);
         c.addAt(dbg::TicksPerFrame, 1.f, t);
         c.addAt(dbg::StreamMs, 0.4f, t);
@@ -284,14 +288,14 @@ static void fillDebugSample(ui::UiSystem& sys, int tab) {
     for (int i = 0; i < 6; ++i) {
         c.addAt(dbg::ChunkGenMs, 18.f + i * 2.f, 0.1 + i * 0.1);
         c.addAt(dbg::ChunkMeshMs, 4.f + i, 0.1 + i * 0.1);
-        c.addAt(dbg::ChunkLoadLatencyMs, 420.f + i * 30.f, 0.1 + i * 0.1);
+        c.addAt(dbg::ChunkLoadLatencyMs, (420.f + i * 30.f) * L, 0.1 + i * 0.1);
         c.addAt(dbg::GenTerrainMs, 6.f + i, 0.1 + i * 0.1);
         c.addAt(dbg::GenFloraMs, 3.f, 0.1 + i * 0.1);
     }
     c.addAt(dbg::JobQueue, 14.f, 0.99);
     c.addAt(dbg::JobsPerSec, 63.f, 0.99);
     c.addAt(dbg::JobBusyPct, 41.f, 0.99);
-    c.addAt(dbg::PresentFps, 60.f, 0.99);
+    c.addAt(dbg::PresentFps, std::min(60.f, 60.f / L), 0.99);
     c.addAt(dbg::HydroTileMs, 38.f, 0.5);
     c.tick(1.0);
 
@@ -322,7 +326,8 @@ static void fillDebugSample(ui::UiSystem& sys, int tab) {
     g.device.model = "Xiaomi 23129RAA4G";
     g.device.os = "Android 15 (API 35)";
     g.device.cpuCount = 8;
-    g.presentedFps = 60.f;
+    g.presentedFps = std::min(60.f, 60.f / L);
+    g.targetFps = 60.f;
     g.gpuTiming = true;
     g.drawnChunks = 96; g.consideredChunks = 180; g.culledChunks = 84;
     g.drawnVertices = 412000; g.drawnIndices = 618000;
@@ -353,7 +358,7 @@ static void fillDebugSample(ui::UiSystem& sys, int tab) {
     const dbg::Inputs in{ c.snapshot(), sm, g, 1.0 };
     std::array<dbg::Page, dbg::TAB_COUNT> pages{};
     for (u32 i = 0; i < dbg::TAB_COUNT; ++i) pages[i] = dbg::buildPage((dbg::Tab)i, in);
-    sys.setDebugReport(dbg::buildHeader(in), std::move(pages));
+    sys.setDebugReport(dbg::buildHeader(in), dbg::perfScore(in), std::move(pages));
     sys.setDebugTab((dbg::Tab)std::clamp(tab, 0, (int)dbg::TAB_COUNT - 1));
 
     crash::setEnabled(true);
@@ -435,6 +440,7 @@ int main(int argc, char** argv) {
         else if (k == "--under")  o.under = next();
         else if (k == "--preview") o.preview = next();
         else if (k == "--tab")    o.settingsTab = std::atoi(next());
+        else if (k == "--load")   o.debugLoad = (f32)std::atof(next());
         else if (k == "--shot")   o.presentShot = std::atoi(next());
         else if (k == "--at")     o.presentAt = (f32)std::atof(next());
         else if (k == "--loading") o.presentLoading = (f32)std::atof(next());
@@ -471,8 +477,9 @@ int main(int argc, char** argv) {
     sys.loadLegalNotices(platform::DirAssets({ "app/src/main/legal" }));
 
     // Окно отладки: строки из правдоподобного, но выдуманного снимка —
-    // снимок проверяет раскладку, а не числа. Вкладка — --tab.
-    if (o.screen == ui::Screen::Debug) fillDebugSample(sys, o.settingsTab);
+    // снимок проверяет раскладку, а не числа. Вкладка — --tab, нагрузка
+    // (ступень общей оценки) — --load.
+    if (o.screen == ui::Screen::Debug) fillDebugSample(sys, o.settingsTab, o.debugLoad);
 
     // Главное меню и экраны, открытые из него: игры ещё нет.
     if (o.screen == ui::Screen::MainMenu) sys.atMainMenu = true;

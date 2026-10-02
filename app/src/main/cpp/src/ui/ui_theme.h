@@ -166,6 +166,15 @@ constexpr UiColor AccentPressed = rgba(0xFF, 0xD4, 0x78, 255);
 constexpr UiColor Danger        = rgba(0xC4, 0x44, 0x3C, 255);
 constexpr UiColor Success       = rgba(0x4F, 0xA8, 0x4A, 255);
 
+// -- оценка производительности (окно отладки): пять ступеней --
+// Шкала от зелёного к красному; каждая ступень отличается и тоном, и
+// подписью рядом, так что цвет — не единственный признак.
+constexpr UiColor PerfExcellent = rgba(0x3F, 0xC9, 0x8A, 255);
+constexpr UiColor PerfGood      = rgba(0x9C, 0xCB, 0x4E, 255);
+constexpr UiColor PerfNormal    = rgba(0xE6, 0xD0, 0x4F, 255);
+constexpr UiColor PerfBad       = rgba(0xF0, 0x8A, 0x3C, 255);
+constexpr UiColor PerfCritical  = rgba(0xEE, 0x5A, 0x4F, 255);
+
 // -- ресурсы: заливка и своё тёмное ложе того же тона --
 constexpr UiColor Hp    = rgba(0xD9, 0x48, 0x3F, 255);
 constexpr UiColor HpBed = rgba(0x2A, 0x14, 0x14, 255);

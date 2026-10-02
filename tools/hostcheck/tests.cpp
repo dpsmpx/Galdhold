@@ -4126,6 +4126,116 @@ void testDebugReport() {
         check(crit, "кадр 40 мс за окно — среднее 40.0 и тревога");
     }
 
+    // ---- Общая оценка производительности ----
+    {
+        // Опоры: до «хорошо» — 100, на порогах — 70 и 35, с нуля — 0.
+        check(dbg::factorScore(10.f, 12.f, 16.f, 32.f, 64.f) == 100.f, "лучше опоры «хорошо» — 100");
+        check(std::fabs(dbg::factorScore(16.f, 12.f, 16.f, 32.f, 64.f) - 70.f) < 0.01f,
+              "на пороге предупреждения — 70");
+        check(std::fabs(dbg::factorScore(32.f, 12.f, 16.f, 32.f, 64.f) - 35.f) < 0.01f,
+              "на пороге тревоги — 35");
+        check(dbg::factorScore(80.f, 12.f, 16.f, 32.f, 64.f) == 0.f, "за опорой нуля — 0");
+        check(std::fabs(dbg::factorScore(40.f, 58.f, 50.f, 30.f, 15.f, true) - 52.5f) < 0.01f,
+              "«меньше — хуже»: 40 кадров между 50 и 30 — посередине 70 и 35");
+        check(dbg::factorScore(NAN, 1.f, 2.f, 3.f, 4.f) == 100.f, "не число не наказывает");
+
+        // Ступени — по баллу, и их пять.
+        check(dbg::gradeOf(90.f) == dbg::Grade::Excellent && dbg::gradeOf(89.f) == dbg::Grade::Good &&
+              dbg::gradeOf(75.f) == dbg::Grade::Good && dbg::gradeOf(74.f) == dbg::Grade::Normal &&
+              dbg::gradeOf(55.f) == dbg::Grade::Normal && dbg::gradeOf(54.f) == dbg::Grade::Bad &&
+              dbg::gradeOf(35.f) == dbg::Grade::Bad && dbg::gradeOf(34.f) == dbg::Grade::Critical,
+              "ступени: 90 / 75 / 55 / 35");
+        check(std::string(dbg::gradeName(dbg::Grade::Excellent)) == "excellent" &&
+              std::string(dbg::gradeName(dbg::Grade::Critical)) == "critical", "имена ступеней");
+
+        platform::SystemSampler::Sample sys;
+        dbg::GameState g;
+        // Ничего не измерено — N/A, а не ноль и не «отлично».
+        {
+            dbg::Snapshot empty;
+            const dbg::PerfScore ps = dbg::perfScore(dbg::Inputs{ empty, sys, g, 1.0 });
+            check(!ps.known() && ps.factors.empty(), "без замеров оценка — N/A");
+        }
+        auto scoreFor = [&](f32 frameMs, f32 gpuMs, f32 fps, f32 target) {
+            dbg::Collector c;
+            for (int i = 0; i < 60; ++i) {
+                c.addAt(dbg::FrameMs, frameMs, 0.01 + i * 0.016);
+                c.addAt(dbg::GpuMs, gpuMs, 0.01 + i * 0.016);
+                c.addAt(dbg::UpdateMs, 2.f, 0.01 + i * 0.016);
+            }
+            c.tick(1.0);
+            dbg::GameState gg;
+            gg.gpuTiming = true;
+            gg.presentedFps = fps;
+            gg.targetFps = target;
+            platform::SystemSampler::Sample ss;
+            ss.mem.totalBytes = 8ll << 30;
+            ss.mem.availBytes = 3ll << 30;
+            ss.mem.thresholdBytes = 512ll << 20;
+            return dbg::perfScore(dbg::Inputs{ c.snapshot(), ss, gg, 1.0 });
+        };
+        const dbg::PerfScore smooth = scoreFor(15.f, 11.f, 60.f, 60.f);
+        char m[160];
+        std::snprintf(m, sizeof(m), "ровные 60 кадров при бюджете — «отлично» (%.0f)", (double)smooth.score);
+        check(smooth.known() && smooth.grade == dbg::Grade::Excellent, m);
+        check(smooth.factors.size() == 6, "учтены FPS, кадр, рывки, GPU, логика, память");
+        const dbg::PerfScore heavy = scoreFor(40.f, 38.f, 25.f, 60.f);
+        std::snprintf(m, sizeof(m), "25 кадров и GPU 38 мс — «критично» (%.0f)", (double)heavy.score);
+        check(heavy.grade == dbg::Grade::Critical, m);
+        const dbg::PerfScore mid = scoreFor(19.f, 15.f, 52.f, 60.f);
+        std::snprintf(m, sizeof(m), "52 кадра, кадр 19 мс — между «нормально» и «хорошо» (%.0f)",
+                      (double)mid.score);
+        check(mid.grade == dbg::Grade::Good || mid.grade == dbg::Grade::Normal, m);
+        check(heavy.score < mid.score && mid.score < smooth.score, "тяжелее — ниже, по порядку");
+
+        // Цель — от игрока: 30 кадров при пределе 30 — не беда.
+        const dbg::PerfScore capped = scoreFor(15.f, 11.f, 30.f, 30.f);
+        check(capped.grade == dbg::Grade::Excellent, "30 кадров при пределе 30 — «отлично»");
+        check(scoreFor(15.f, 11.f, 30.f, 60.f).grade <= dbg::Grade::Bad &&
+              scoreFor(15.f, 11.f, 30.f, 60.f).score < capped.score,
+              "те же 30 кадров при цели 60 — заметно хуже");
+
+        // Одна беда не тонет в среднем: память на исходе держит итог
+        // не выше худшего плюс 30.
+        {
+            dbg::Collector c;
+            for (int i = 0; i < 60; ++i) c.addAt(dbg::FrameMs, 15.f, 0.01 + i * 0.016);
+            c.tick(1.0);
+            dbg::GameState gg;
+            gg.presentedFps = 60.f;
+            gg.targetFps = 60.f;
+            platform::SystemSampler::Sample ss;
+            ss.mem.totalBytes = 8ll << 30;
+            ss.mem.availBytes = 200ll << 20;
+            ss.mem.thresholdBytes = 512ll << 20;
+            ss.mem.lowMemory = 1;
+            const dbg::PerfScore ps = dbg::perfScore(dbg::Inputs{ c.snapshot(), ss, gg, 1.0 });
+            std::snprintf(m, sizeof(m), "кадры ровные, но памяти нет — не выше «плохо» (%.0f)",
+                          (double)ps.score);
+            check(ps.known() && ps.grade >= dbg::Grade::Bad, m);
+            check(ps.weakest >= 0 && std::string(ps.factors[(usize)ps.weakest].name) == "Memory",
+                  "и худшим назван показатель памяти");
+        }
+
+        // Обзор открывается оценкой, балл и ступень — в одной строке.
+        {
+            dbg::Collector c;
+            for (int i = 0; i < 60; ++i) c.addAt(dbg::FrameMs, 15.f, 0.01 + i * 0.016);
+            c.tick(1.0);
+            dbg::GameState gg;
+            gg.presentedFps = 60.f;
+            const dbg::Inputs in{ c.snapshot(), sys, gg, 1.0 };
+            const dbg::Page p = dbg::buildPage(dbg::Tab::Overview, in);
+            const dbg::PerfScore ps = dbg::perfScore(in);
+            check(!p.sections.empty() && p.sections[0].title == "Performance" &&
+                  !p.sections[0].rows.empty() && p.sections[0].rows[0].label == "Score",
+                  "обзор начинается с общей оценки");
+            const std::string want = std::to_string((int)ps.score) + " (" + dbg::gradeName(ps.grade) + ")";
+            check(!p.sections.empty() && !p.sections[0].rows.empty() &&
+                  p.sections[0].rows[0].value == want, "балл и ступень — те же, что даёт perfScore");
+        }
+    }
+
     // ---- Журнал: порядок, фильтр, Clear view, автопрокрутка ----
     {
         crash::LogRing ring(16);
@@ -9352,6 +9462,19 @@ void testUiThemeObeysItsOwnRules() {
 
         check(wcagContrast(th::Accent, th::Panel) >= 3.0,
               "акцент различим на панели");
+
+        // Ступени оценки производительности: число читается на
+        // приподнятой панели окна отладки, соседние ступени не
+        // сливаются.
+        const ui::UiColor perf[] = { th::PerfExcellent, th::PerfGood, th::PerfNormal,
+                                     th::PerfBad, th::PerfCritical };
+        bool perfRead = true, perfApart = true;
+        for (int i = 0; i < 5; ++i) {
+            if (wcagContrast(perf[i], th::PanelRaised) < 3.0) perfRead = false;
+            if (i > 0 && perf[i] == perf[i - 1]) perfApart = false;
+        }
+        check(perfRead, "ступени оценки производительности читаются на панели (>= 3.0)");
+        check(perfApart, "и все пять — разного цвета");
     }
 
     // Полоса ресурса должна отличаться от собственного ложа, иначе
@@ -9476,6 +9599,11 @@ void testUiThemeMatchesItsDocument() {
         { "#3D7FD9", th::Mp,            "Mp" },
         { "#5FB84A", th::Sp,            "Sp" },
         { "#A868E0", th::Xp,            "Xp" },
+        { "#3FC98A", th::PerfExcellent, "PerfExcellent" },
+        { "#9CCB4E", th::PerfGood,      "PerfGood" },
+        { "#E6D04F", th::PerfNormal,    "PerfNormal" },
+        { "#F08A3C", th::PerfBad,       "PerfBad" },
+        { "#EE5A4F", th::PerfCritical,  "PerfCritical" },
     };
     int drift = 0;
     for (const auto& p : palette) {
@@ -10329,7 +10457,7 @@ void testDebugWindow() {
         const dbg::Inputs in{ snap, sys, g, 1.0 };
         std::array<dbg::Page, dbg::TAB_COUNT> pages{};
         for (u32 i = 0; i < dbg::TAB_COUNT; ++i) pages[i] = dbg::buildPage((dbg::Tab)i, in);
-        rig.sys.setDebugReport(dbg::buildHeader(in), std::move(pages));
+        rig.sys.setDebugReport(dbg::buildHeader(in), dbg::perfScore(in), std::move(pages));
         rig.sys.setDebugTab(dbg::Tab::Overview);
         std::vector<std::string> drawn;
         rig.sys.setTextSink(&drawn);
@@ -10342,6 +10470,28 @@ void testDebugWindow() {
         check(has("TestPhone") && has("Overview") && has("CPU frame"),
               "видны шапка, вкладки и строки обзора");
         check(has("N/A"), "неизвестное — N/A");
+        check(has("PERF"), "общая оценка — в шапке, и без замеров тоже (N/A)");
+
+        // ---- Общая оценка: число и ступень, на своём месте ----
+        {
+            dbg::PerfScore ps;
+            ps.score = 82.f;
+            ps.grade = dbg::gradeOf(ps.score);
+            std::array<dbg::Page, dbg::TAB_COUNT> pages2{};
+            for (u32 i = 0; i < dbg::TAB_COUNT; ++i) pages2[i] = dbg::buildPage((dbg::Tab)i, in);
+            rig.sys.setDebugReport(dbg::buildHeader(in), ps, std::move(pages2));
+            drawn.clear();
+            rig.sys.setTextSink(&drawn);
+            rig.frame();
+            rig.sys.setTextSink(nullptr);
+            std::snprintf(m, sizeof(m), "%dx%d: балл и ступень оценки видны (82, GOOD)", sz[0], sz[1]);
+            check(has("82") && has("GOOD"), m);
+            const ui::Rect sr = rig.sys.debugScoreRect();
+            const ui::Rect tab0 = rig.sys.debugTabRect(dbg::Tab::Overview);
+            check(sr.w > 0.f && sr.h > 0.f && sr.x >= 0.f && sr.x + sr.w <= (f32)sz[0] + 0.5f,
+                  "плашка оценки помещается по ширине");
+            check(sr.y + sr.h <= tab0.y + 0.5f, "и не заходит на вкладки");
+        }
 
         // ---- Касание по строкам — ничего ----
         const ui::Rect area = rig.sys.debugContentRect();
