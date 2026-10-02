@@ -36180,6 +36180,41 @@ void testSaveKeepsPointsHonest() {
 // ------------------------------------------------------------
 // Раскладка кнопок: сразу поверх игры, «Применить» — и в игру
 // ------------------------------------------------------------
+// ------------------------------------------------------------
+// В редакторе раскладки кнопки видны (сообщил автор 2 октября 2026:
+// редактор открывался пустым — расставлять нечего). Видимость кнопок
+// игра берёт из UiSystem::padButtonsWanted: пауза и главное меню их
+// прячут, а редактор открывается из настроек — то есть именно оттуда.
+// ------------------------------------------------------------
+void testButtonLayoutShowsButtons() {
+    group("раскладка кнопок: в редакторе кнопки видны — и из игры, и из меню");
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings() = config::Settings{};
+    UiRig rig(1600, 900, 400);
+    auto& sys = rig.sys;
+    sys.enterGame();
+    check(sys.screen == ui::Screen::Hud && sys.padButtonsWanted(), "в игре — видны");
+    sys.screen = ui::Screen::Dialogue;
+    check(sys.padButtonsWanted(), "в разговоре — видны");
+    sys.screen = ui::Screen::Inventory;
+    check(!sys.padButtonsWanted(), "под сумкой — спрятаны");
+    sys.screen = ui::Screen::Settings;
+    check(!sys.padButtonsWanted(), "в настройках — спрятаны");
+    sys.openButtonLayout();
+    check(sys.screen == ui::Screen::ButtonLayout && sys.padButtonsWanted(),
+          "в редакторе, открытом из настроек игры, — видны");
+    sys.onBackPressed();
+    check(sys.screen == ui::Screen::Settings && !sys.padButtonsWanted(),
+          "вернулись в настройки — снова спрятаны");
+    sys.enterMainMenu();
+    check(!sys.padButtonsWanted(), "в главном меню — спрятаны");
+    sys.openButtonLayout();
+    check(sys.screen == ui::Screen::ButtonLayout && sys.padButtonsWanted(),
+          "в редакторе, открытом из главного меню, — видны");
+    check(sys.paused(), "а управления в редакторе нет: игра стоит");
+    config::settings() = savedCfg;
+}
+
 void testButtonLayoutEditor() {
     group("раскладка кнопок: редактор поверх игры, черновик до «Применить»");
 
@@ -38563,6 +38598,7 @@ int main() {
     testOblivionElixirIsEarned();
     testSaveKeepsPointsHonest();
     testButtonLayoutEditor();
+    testButtonLayoutShowsButtons();
     testPauseShowsWorldStats();
     testFlyingThingsAreModels();
     testTradeTellsTruePrice();
