@@ -382,6 +382,7 @@ public:
     void setTextRunSink(std::vector<UiContext::TextRun>* sink) { ui_.setTextRunSink(sink); }
     std::vector<Rect> interactiveRects() const { return ui_.interactiveRects(); }
     std::vector<bool> interactiveClipped() const { return ui_.interactiveClipped(); }
+    std::vector<bool> interactiveCovers() const { return ui_.interactiveCovers(); }
     /// Пикселей экрана на пиксель шрифта при ступени — как нарисует
     /// этот кадр.
     f32 glyphPx(f32 scale) const { return ui_.glyphPx(scale); }
@@ -401,6 +402,10 @@ public:
     /// в строке заголовка или под поясом (на экране — с учётом
     /// прокрутки). Нулевая ширина — в этом кадре её не видно.
     Rect inventorySortTarget() const { return invSortTarget_; }
+    /// Карточка выбранного предмета и его ячейка в последнем кадре
+    /// сумки (на экране, с прокруткой). Нулевая ширина — карточки нет.
+    Rect inventoryCardRect() const { return invCard_; }
+    Rect inventorySelectedCell() const { return invSelCell_; }
     f32 inventoryScrollOffset() const { return invScroll.offset; }
     f32 questScrollMax() const { return questScroll.maxOffset; }
     f32 questScrollOffset() const { return questScroll.offset; }
@@ -1247,7 +1252,7 @@ private:
     /// а не листает. Начатую прокрутку это не прерывает.
     void feedScrollDrag(Scroll& sc, const Rect& area, bool blocked = false);
     /// Что за предмет и что с ним можно сделать.
-    void drawItemDetails(player::Player& player);
+    void drawItemDetails(player::Player& player, const Rect& cell, const Rect& view);
     void drawSkillTreeScreen(player::Player& player);
     void drawAttributesScreen(player::Player& player);
     /// Кнопка «+»/«−» одного вида на всю игру.
@@ -1374,6 +1379,10 @@ private:
     static constexpr f32 MODE_BUTTON_W_DP = 160.f;
     static constexpr f32 SORT_BUTTON_W_DP = 96.f;
     Rect invSortTarget_{};
+    Rect invCard_{};
+    Rect invSelCell_{};
+    /// Карточка не уже этого: имя предмета и ряд из трёх кнопок.
+    static constexpr f32 INV_CARD_MIN_W_DP = 240.f;
 
     // ---- Действия (player/screen_action.h) ----
     /// Чьи действия и в каком мире — с последнего кадра. Нужны, когда

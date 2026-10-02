@@ -150,6 +150,14 @@ public:
         for (const Interactive& it : interactives_) out.push_back(it.rect);
         return out;
     }
+    /// Какие из них — крышки (pushCover): их назначение — накрыть то,
+    /// что под ними.
+    std::vector<bool> interactiveCovers() const {
+        std::vector<bool> out;
+        out.reserve(interactives_.size());
+        for (const Interactive& it : interactives_) out.push_back(it.cover);
+        return out;
+    }
     /// Какие из них урезаны окном прокрутки: строка списка у края видна
     /// частью, и её зона законно меньше нормы касания.
     std::vector<bool> interactiveClipped() const {
@@ -176,6 +184,10 @@ public:
 
     // ---- Интерактивные области ----
     int  pushInteractiveRect(Rect r, std::function<void()> onTap);
+    /// Крышка: зона, которая только забирает касания у того, что под
+    /// ней, — всплывающая карточка поверх сетки. Сама ничего не делает.
+    /// Кладётся после того, что накрывает, и до своих кнопок.
+    int  pushCover(Rect r);
     /// Сколько областей положено в этом кадре.
     usize interactiveCount() const { return interactives_.size(); }
     /// Забыть области, положенные после `count`-й: нарисованное
@@ -214,6 +226,7 @@ private:
     struct Interactive {
         Rect rect;
         bool clipped = false;   ///< обрезана окном (setClip)
+        bool cover   = false;   ///< крышка (pushCover)
         std::function<void()> onTap;
         i32 ownerTouch = -1;
         bool pressed = false;

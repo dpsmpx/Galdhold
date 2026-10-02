@@ -715,61 +715,26 @@ void testCompactHudUnderMenus() {
     //
     // Колонка в треть ширины стояла всегда, даже когда в ней была
     // одна надпись «нажми, чтобы использовать». Подсказку эту игрок
-    // читает один раз, а ячейки нужны каждый раз.
+    // читает один раз, а ячейки нужны каждый раз. Выбранный предмет —
+    // карточкой рядом с ячейкой (testItemCardBesideItsCell).
     {
         const std::string src = readUiSystemSource();
         if (!src.empty()) {
             const usize d = src.find("void UiSystem::drawItemDetails(");
-            check(d != std::string::npos, "панель сведений на месте");
+            check(d != std::string::npos, "карточка сведений на месте");
             if (d != std::string::npos) {
-                const std::string head = src.substr(d, 900);
-                const usize ret  = head.find("return;");
-                const usize rect = head.find("ui_.rect(");
-                std::snprintf(m, sizeof(m),
-                              "пустая панель сведений не рисуется вовсе");
-                check(ret != std::string::npos && rect != std::string::npos &&
-                      ret < rect, m);
+                const std::string body = src.substr(d, src.find("\n}\n", d) - d);
+                const usize ret  = body.find("return;");
+                const usize rect = body.find("ui_.rect(");
+                check(ret != std::string::npos && rect != std::string::npos && ret < rect,
+                      "пустая карточка сведений не рисуется вовсе");
             }
         }
         const ui::HudLayout L(1280.f, 720.f,
                               ui::theme::Metrics::fromDensityDpi(320),
                               ui::SafeInsets{});
-        const ui::Rect a = L.menuArea();
-        const ui::Rect bag = L.invLeft();
-        check(std::fabs(bag.w - a.w) < 0.01f,
+        check(std::fabs(L.invLeft().w - L.menuArea().w) < 0.01f,
               "ячейки сумки занимают всю ширину области");
-        const ui::Rect d = L.invDetails();
-        check(std::fabs(d.w - a.w) < 0.01f && d.y > a.y,
-              "а сведения всплывают снизу, во всю ширину");
-
-        // Кнопки действий — внутри панели и в один ряд: столбиком
-        // три кнопки были выше панели и закрывали имя, прочность и
-        // строку защиты.
-        struct Sz { f32 w, h; u32 dpi; };
-        const Sz SIZES[] = { { 2400, 1080, 420 }, { 1280, 720, 320 }, { 640, 360, 160 } };
-        u32 outside = 0, covered = 0;
-        for (const Sz& z : SIZES) {
-            const ui::HudLayout K(z.w, z.h, ui::theme::Metrics::fromDensityDpi(z.dpi),
-                                  ui::SafeInsets{});
-            const ui::Rect p = K.invDetails();
-            // Над кнопками должно остаться место под текст панели: слева
-            // имя и строка редкости, справа три строки подписи
-            // (прочность, защита, чары).
-            const f32 cap  = K.textPx(ui::theme::TEXT_CAPTION);
-            const f32 body = K.textPx(ui::theme::TEXT_BODY);
-            const f32 gapM = K.dp(ui::theme::SPACE_M_DP);
-            const f32 text = K.dp(ui::theme::PANEL_PAD_DP) +
-                             std::max(body + gapM + cap, cap * 3.f + gapM * 2.f);
-            for (u32 i = 0; i < 3; ++i) {
-                const ui::Rect r = K.invAction(i, 3);
-                if (r.x < p.x || r.y < p.y || r.x + r.w > p.x + p.w + 0.5f ||
-                    r.y + r.h > p.y + p.h + 0.5f) ++outside;
-                if (r.y < p.y + text) ++covered;
-                if (i > 0 && K.invAction(i - 1, 3).x + K.invAction(i - 1, 3).w > r.x) ++outside;
-            }
-        }
-        check(outside == 0, "кнопки действий над предметом — в ряд и внутри панели");
-        check(covered == 0, "и над ними остаётся место под имя, редкость и три строки справа");
     }
 }
 
@@ -4289,6 +4254,77 @@ void testMenuScreensAreOpaque() {
 }
 
 // ------------------------------------------------------------
+// Карточка предмета — рядом с ним (docs/audits/UI_UX_AUDIT_V1.md, И6).
+//
+// Сведения о выбранном всплывали панелью во всю ширину внизу сумки и
+// накрывали ряд экипировки, а на 1280x720 ещё и второй ряд сумки.
+// Постановка автора (ROADMAP, «Улучшение визуальной читаемости и
+// удобства интерфейсов»): компактная карточка у самой ячейки, сбоку и
+// не поверх неё; предмет в левой половине — карточка справа, в правой
+// — слева; всё видно без прокрутки; слегка прозрачная.
+// ------------------------------------------------------------
+void testItemCardBesideItsCell() {
+    group("сумка: карточка предмета — сбоку от него и не поверх");
+
+    struct Sz { i32 w, h, dpi; };
+    const Sz SIZES[] = { { 2400, 1080, 420 }, { 1600, 720, 270 },
+                         { 1280, 720, 320 },  { 1920, 1080, 160 } };
+    // Края и середина сумки, броня, пояс.
+    const u32 SLOTS[] = { items::INV_MAIN_OFFSET + 0, items::INV_MAIN_OFFSET + 4,
+                          items::INV_MAIN_OFFSET + 8, items::INV_MAIN_OFFSET + 13,
+                          items::INV_MAIN_OFFSET + 26, items::INV_ARMOR_OFFSET,
+                          items::INV_HOTBAR_OFFSET + 8 };
+    int bad = 0, seen = 0;
+    for (const Sz& sz : SIZES) {
+        for (u32 slot : SLOTS) {
+            UiRig rig(sz.w, sz.h, sz.dpi);
+            auto* inv = rig.pl.inventory();
+            if (!inv) { check(false, "у игрока нет сумки"); return; }
+            items::ItemStack st;
+            st.itemId = (slot == items::INV_ARMOR_OFFSET) ? items::ITEM_IRON_CHESTPLATE
+                                                          : items::ITEM_IRON_INGOT;
+            st.count = 5;
+            inv->at(slot) = st;
+            rig.sys.screen = ui::Screen::Inventory;
+            rig.sys.selectedInvSlot = (i32)slot;
+            rig.frame();
+            const ui::Rect view = rig.sys.layout().invLeft();
+            ui::Rect cell = rig.sys.inventorySelectedCell();
+            // Ячейка под краем — докрутить до неё, как это сделает игрок.
+            if (cell.y < view.y || cell.y + cell.h > view.y + view.h) {
+                rig.sys.scrollInventoryTo(std::max(0.f, rig.sys.inventoryScrollOffset() +
+                                                         (cell.y - view.y)));
+                rig.frame();
+                cell = rig.sys.inventorySelectedCell();
+            }
+            const ui::Rect c = rig.sys.inventoryCardRect();
+            ++seen;
+            const bool shown = c.w > 0.f && c.h > 0.f;
+            const bool inside = c.x >= view.x - 0.5f && c.y >= view.y - 0.5f &&
+                                c.x + c.w <= view.x + view.w + 0.5f &&
+                                c.y + c.h <= view.y + view.h + 0.5f;
+            const f32 ix = std::min(c.x + c.w, cell.x + cell.w) - std::max(c.x, cell.x);
+            const f32 iy = std::min(c.y + c.h, cell.y + cell.h) - std::max(c.y, cell.y);
+            const bool overCell = ix > 0.5f && iy > 0.5f;
+            const bool leftHalf = cell.x + cell.w * 0.5f < view.x + view.w * 0.5f;
+            const bool sideOk = leftHalf ? c.x >= cell.x + cell.w - 0.5f
+                                         : c.x + c.w <= cell.x + 0.5f;
+            if (shown && inside && !overCell && sideOk) continue;
+            ++bad;
+            char m[200];
+            std::snprintf(m, sizeof(m), "%dx%d @%d, ячейка %u: карточка %s%s%s%s",
+                          sz.w, sz.h, sz.dpi, slot, shown ? "" : "не показана ",
+                          inside ? "" : "вне сумки ", overCell ? "поверх ячейки " : "",
+                          sideOk ? "" : "не с той стороны");
+            check(false, m);
+        }
+    }
+    char m[160];
+    std::snprintf(m, sizeof(m), "проверено %d положений: карточка сбоку, в сумке, не поверх", seen);
+    check(bad == 0, m);
+}
+
+// ------------------------------------------------------------
 // Каждая цель касания — не мельче нормы, и цели не перекрываются
 // (docs/audits/UI_UX_AUDIT_V1.md, И8, И7).
 //
@@ -4300,8 +4336,8 @@ void testMenuScreensAreOpaque() {
 //   обрезало у края (видна частью — и нажимается частью);
 // * зоны не пересекаются, кроме вложенности: кнопка целиком внутри
 //   карточки и положена после неё, то есть касание достаётся ей.
-// Сумка с открытой карточкой предмета — в И6, где карточка встаёт
-// рядом с предметом.
+// * крышка — карточка поверх сетки — накрывает то, что под ней: её
+//   назначение (UiContext::pushCover).
 // ------------------------------------------------------------
 void testEveryTouchTargetIsBigEnough() {
     group("касание: каждая цель не мельче 48 dp, цели не перекрываются");
@@ -4313,6 +4349,7 @@ void testEveryTouchTargetIsBigEnough() {
     const Sc SCREENS[] = {
         { ui::Screen::Hud, -1, "HUD" },                 { ui::Screen::PauseMenu, -1, "пауза" },
         { ui::Screen::Inventory, -1, "сумка" },
+        { ui::Screen::Inventory, 100, "сумка с карточкой" },
         { ui::Screen::Settings, 0, "настройки 0" },     { ui::Screen::Settings, 1, "настройки 1" },
         { ui::Screen::Settings, 2, "настройки 2" },     { ui::Screen::Settings, 3, "настройки 3" },
         { ui::Screen::Settings, 4, "настройки 4" },
@@ -4344,18 +4381,20 @@ void testEveryTouchTargetIsBigEnough() {
                     std::snprintf(m.worldName, sizeof(m.worldName), "World %u", p * 3 + s);
                 }
             rig.sys.screen = sc.s;
-            if (sc.tab >= 0) rig.sys.settingsTab = (ui::SettingsTab)sc.tab;
+            if (sc.s == ui::Screen::Inventory && sc.tab == 100) rig.sys.selectedInvSlot = 0;
+            else if (sc.tab >= 0) rig.sys.settingsTab = (ui::SettingsTab)sc.tab;
             rig.frame();
 
             const f32 dp1 = rig.sys.layout().dp(1.f);
             const auto rects = rig.sys.interactiveRects();
             const auto clipped = rig.sys.interactiveClipped();
+            const auto covers = rig.sys.interactiveCovers();
             for (usize i = 0; i < rects.size(); ++i) {
                 const ui::Rect& r = rects[i];
                 if (r.w <= 0.f || r.h <= 0.f) continue;
                 ++zones;
                 const f32 side = std::min(r.w, r.h) / dp1;
-                if (side + 0.5f < ui::theme::TOUCH_MIN_DP && !clipped[i]) {
+                if (side + 0.5f < ui::theme::TOUCH_MIN_DP && !clipped[i] && !covers[i]) {
                     ++small;
                     char m[176];
                     std::snprintf(m, sizeof(m), "%dx%d @%d, %s: зона %.0fx%.0f dp",
@@ -4374,7 +4413,9 @@ void testEveryTouchTargetIsBigEnough() {
                     const bool nested = o.x >= r.x - 0.5f && o.y >= r.y - 0.5f &&
                                         o.x + o.w <= r.x + r.w + 0.5f &&
                                         o.y + o.h <= r.y + r.h + 0.5f;
-                    if (nested) continue;
+                    // Крышка (карточка поверх сетки) кладётся позже
+                    // того, что накрывает, и забирает касания у него.
+                    if (nested || covers[j]) continue;
                     ++crossed;
                     char m[176];
                     std::snprintf(m, sizeof(m), "%dx%d @%d, %s: зоны %u и %u пересекаются",

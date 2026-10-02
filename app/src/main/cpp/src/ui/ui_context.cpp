@@ -324,6 +324,12 @@ std::vector<std::string> UiContext::wrappedLines(const std::string& s, float max
     return wrapLines(s, maxWidth, glyphPx(scale));
 }
 
+int UiContext::pushCover(Rect r) {
+    const int idx = pushInteractiveRect(r, []() {});
+    interactives_[(usize)idx].cover = true;
+    return idx;
+}
+
 int UiContext::pushInteractiveRect(Rect r, std::function<void()> onTap) {
     int idx = (int)interactives_.size();
     // Под обрезкой нажимается только видимая часть: строка списка,
