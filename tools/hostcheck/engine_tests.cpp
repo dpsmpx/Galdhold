@@ -3532,49 +3532,62 @@ void testKeyedRandom() {
           "житель с тем же ключом решает одинаково в любом сеансе");
 }
 
-int main() {
+// Проверки по подстроке имени (как у проверок игры): без аргументов — все.
+static int    g_argc = 0;
+static char** g_argv = nullptr;
+static bool wanted(const char* name) {
+    if (g_argc <= 1) return true;
+    for (int i = 1; i < g_argc; ++i)
+        if (std::strstr(name, g_argv[i])) return true;
+    return false;
+}
+#define RUN(f) do { if (wanted(#f)) f(); } while (0)
+
+int main(int argc, char** argv) {
+    g_argc = argc;
+    g_argv = argv;
     std::printf("hostcheck: проверки движка\n");
-    testNoise();
-    testRegistry();
-    testMemory();
-    testJobSystem();
-    testSaveFormat();
-    testDayCycle();
-    testRenderPassSync();
-    testBufferMapContract();
-    testFailedUploadGoesBackToTheQueue();
-    testFrameBudgetControllers();
-    testShadowCascades();
-    testPassSweepMasks();
-    testClipboardLogTrimming();
-    testDebugMetricsAggregation();
-    testDebugThresholds();
-    testLogRing();
-    testSystemInfo();
-    testUiTapSurvivesRedraw();
-    testFacingTurnsSmoothly();
-    testRigResolveRotatesParts();
-    testPngIsReadableByOthers();
-    testIsoSnapshotIsTerrainOnlyAndTimeless();
-    testIsoChunksAndFileName();
-    testIsoProjectionIsTrulyIsometric();
-    testIsoAreaAndOrientation();
-    testHumanoidRigIsWholeBody();
-    testVulkanGuards();
-    testDeviceChoice();
-    testWorldWaitsRunningTask();
-    testChunkPool();
-    testUiGeometry();
-    testHeadlessPlatform();
-    testFixedStep();
-    testStableIds();
-    testKeyedRandom();
-    testCommandQueue();
-    testParticipantHelpers();
-    testTomlData();
-    testDictionary();
-    testSaveFile();
-    testWorldCatalog();
-    testRegistryServices();
+    RUN(testNoise);
+    RUN(testRegistry);
+    RUN(testMemory);
+    RUN(testJobSystem);
+    RUN(testSaveFormat);
+    RUN(testDayCycle);
+    RUN(testRenderPassSync);
+    RUN(testBufferMapContract);
+    RUN(testFailedUploadGoesBackToTheQueue);
+    RUN(testFrameBudgetControllers);
+    RUN(testShadowCascades);
+    RUN(testPassSweepMasks);
+    RUN(testClipboardLogTrimming);
+    RUN(testDebugMetricsAggregation);
+    RUN(testDebugThresholds);
+    RUN(testLogRing);
+    RUN(testSystemInfo);
+    RUN(testUiTapSurvivesRedraw);
+    RUN(testFacingTurnsSmoothly);
+    RUN(testRigResolveRotatesParts);
+    RUN(testPngIsReadableByOthers);
+    RUN(testIsoSnapshotIsTerrainOnlyAndTimeless);
+    RUN(testIsoChunksAndFileName);
+    RUN(testIsoProjectionIsTrulyIsometric);
+    RUN(testIsoAreaAndOrientation);
+    RUN(testHumanoidRigIsWholeBody);
+    RUN(testVulkanGuards);
+    RUN(testDeviceChoice);
+    RUN(testWorldWaitsRunningTask);
+    RUN(testChunkPool);
+    RUN(testUiGeometry);
+    RUN(testHeadlessPlatform);
+    RUN(testFixedStep);
+    RUN(testStableIds);
+    RUN(testKeyedRandom);
+    RUN(testCommandQueue);
+    RUN(testParticipantHelpers);
+    RUN(testTomlData);
+    RUN(testDictionary);
+    RUN(testSaveFile);
+    RUN(testWorldCatalog);
+    RUN(testRegistryServices);
     return summary();
 }
