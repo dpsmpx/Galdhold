@@ -3494,9 +3494,11 @@ static int runWithoutWindow(const std::vector<std::string>& assets,
 }
 
 // ============================================================
-// Точка входа на компьютере (SDL3): рабочий инструмент — настоящая
-// игра без телефона (решение Р2). Первый довод — каталог ассетов с
-// шейдерами (по умолчанию build/desktop/assets).
+// Точка входа на компьютере (SDL3): Linux — рабочий инструмент,
+// Windows — продукт (решение Р2). Первый довод — каталог ассетов с
+// шейдерами; без него — assets рядом с программой (архив
+// tools/windows/build.sh), а нет его — build/desktop/assets
+// (tools/desktop/run.sh).
 //
 //   voxelrpg [ассеты]                         — окно SDL3
 //   voxelrpg --headless N --assets КАТАЛОГ… --data КАТАЛОГ
@@ -3516,7 +3518,14 @@ int main(int argc, char** argv) {
         else
             assetDirs.push_back(argv[i]);
     }
-    if (assetDirs.empty()) assetDirs.push_back("build/desktop/assets");
+    if (assetDirs.empty()) {
+#if !defined(VOXEL_NO_SDL)
+        const std::string dir = platform::programDir();
+        if (!dir.empty() && sys::isDir((dir + "/assets").c_str()))
+            assetDirs.push_back(dir + "/assets");
+#endif
+        if (assetDirs.empty()) assetDirs.push_back("build/desktop/assets");
+    }
     if (headless) return runWithoutWindow(assetDirs, dataDir, headless);
 
 #if defined(VOXEL_NO_SDL)

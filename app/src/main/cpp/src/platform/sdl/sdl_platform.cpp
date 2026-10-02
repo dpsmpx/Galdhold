@@ -190,7 +190,8 @@ bool SdlPlatform::init(const char* title, i32 width, i32 height,
     if (char* pref = SDL_GetPrefPath(org, app)) {
         std::string dir = pref;
         SDL_free(pref);
-        if (!dir.empty() && dir.back() == '/') dir.pop_back();
+        // На Windows путь кончается на «\», на остальных — на «/».
+        if (!dir.empty() && (dir.back() == '/' || dir.back() == '\\')) dir.pop_back();
         services.setDataDir(dir);
     }
 
@@ -203,6 +204,14 @@ bool SdlPlatform::init(const char* title, i32 width, i32 height,
     window.reset(w);
     services.setWindow(w);
     return true;
+}
+
+std::string programDir() {
+    const char* base = SDL_GetBasePath();   // строка SDL, освобождать не нужно
+    if (!base || !*base) return {};
+    std::string dir = base;
+    if (dir.back() == '/' || dir.back() == '\\') dir.pop_back();
+    return dir;
 }
 
 // ============================================================
