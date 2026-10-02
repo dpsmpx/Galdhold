@@ -42,6 +42,9 @@ mkdir -p "$OUT/assets/shaders"
 # того же каталога ассетов.
 rm -rf "$OUT/assets/content"
 cp -r "$PROJ/app/src/main/data/." "$OUT/assets/"
+# Уведомления сторонних лицензий — в корень ассетов, как в APK
+# (app/build.gradle): их показывает экран «Правовая информация».
+cp "$PROJ/app/src/main/legal/THIRD_PARTY_NOTICES.txt" "$OUT/assets/"
 for f in "$PROJ"/app/src/main/cpp/shaders/*.vert "$PROJ"/app/src/main/cpp/shaders/*.frag; do
     glsl_compile "$f" "$OUT/assets/shaders/$(basename "$f").spv"
 done

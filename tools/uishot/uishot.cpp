@@ -289,6 +289,7 @@ int main(int argc, char** argv) {
             else if (v == "layout")     o.screen = ui::Screen::ButtonLayout;
             else if (v == "presentation") o.screen = ui::Screen::Presentation;
             else if (v == "genlayers")  o.screen = ui::Screen::GenLayers;
+            else if (v == "legal")      o.screen = ui::Screen::Legal;
             else { std::printf("uishot: неизвестный экран «%s»\n", v.c_str()); return 1; }
         }
         else if (k == "--target") o.target = true;
@@ -339,6 +340,9 @@ int main(int argc, char** argv) {
     sys.setScreenSize(o.w, o.h);
     sys.screen = o.screen;
     sys.settingsTab = (ui::SettingsTab)std::clamp(o.settingsTab, 0, (int)ui::SettingsTab::Count - 1);
+    // Уведомления лицензий — с диска, из того каталога, который сборка
+    // кладёт в ассеты APK.
+    sys.loadLegalNotices(platform::DirAssets({ "app/src/main/legal" }));
 
     // Главное меню и экраны, открытые из него: игры ещё нет.
     if (o.screen == ui::Screen::MainMenu) sys.atMainMenu = true;
