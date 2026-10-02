@@ -3,6 +3,7 @@
  * @brief Мир: чанки, процедурная генерация, биомы, структуры, цикл суток.
  */
 #include "features.h"
+#include "../debug/game_metrics.h"
 #include "flora.h"
 #include "slice.h"
 #include <array>
@@ -2848,9 +2849,23 @@ SurfaceSpec naturalSurface(const TerrainGenerator& terrain, i32 wx, i32 wz, u64 
                       surfaceJitter(wx, wz, seed));
 }
 
+/// Секундомер фаз генерации для окна отладки: каждая отметка кладёт
+/// время с прошлой в замер своей фазы. Одно чтение часов на фазу.
+namespace {
+struct PhaseClock {
+    f64 t = dbg::now();
+    void lap(u32 id) {
+        const f64 n = dbg::now();
+        dbg::metrics().add(id, (f32)((n - t) * 1000.0));
+        t = n;
+    }
+};
+} // namespace
+
 void generateChunkVoxels(Chunk& chunk, const TerrainGenerator& terrain,
                          const TerrainGenerator::Column* columns, u64 seed)
 {
+    PhaseClock clk;
     chunk.waterFlow.fill(0);
     chunk.waterFlowY.fill(0);
     chunk.seaLevel = (i16)TerrainGenerator::SEA_LEVEL;
@@ -2905,36 +2920,46 @@ void generateChunkVoxels(Chunk& chunk, const TerrainGenerator& terrain,
             }
         }
     }
+    clk.lap(dbg::GenTerrainMs);
 
     // Порядок важен: пещеры выгрызают толщу, руды садятся в оставшийся
     // камень, жидкости заливают пустоты, структуры и деревья — сверху.
     FeatureContext fctx{ &terrain, seed, columns };
     applyCaves(chunk, fctx);
+    clk.lap(dbg::GenCavesMs);
     applyOres(chunk, fctx);
+    clk.lap(dbg::GenOresMs);
     applyLiquids(chunk, fctx);
+    clk.lap(dbg::GenLiquidsMs);
     // Реки — до построек и деревьев: те садятся уже на землю после
     // рек, а не повисают над вырезанной долиной.
     static thread_local std::array<i16, CHUNK_SIZE * CHUNK_SIZE> ground;
     static thread_local std::array<u8,  CHUNK_SIZE * CHUNK_SIZE> wet;
     static thread_local std::array<u8,  CHUNK_SIZE * CHUNK_SIZE> nearW;
     applyRivers(chunk, fctx, ground.data(), wet.data(), nearW.data());
+    clk.lap(dbg::GenRiversMs);
     fctx.ground = ground.data();
     fctx.wet = wet.data();
     fctx.near = nearW.data();
     applyStructures(chunk, fctx);
+    clk.lap(dbg::GenStructuresMs);
     // Дороги ПОСЛЕ построек: они идут от деревни к деревне, и
     // деревенская мостовая должна остаться сверху, а не под ними.
     applyRoads(chunk, fctx);
+    clk.lap(dbg::GenRoadsMs);
     // Бочаги — до растений, тайников и провалов: те выгрызают землю,
     // и вода, налитая после них, повисла бы над ямой.
     applySwampPools(chunk, fctx);
+    clk.lap(dbg::GenPoolsMs);
     // Растения — на готовую землю: после рек, построек, дорог и
     // бочагов, чтобы обойти всё это, а не прорасти сквозь.
     fctx.padded = padded.data();
     placeFlora(chunk, fctx);
+    clk.lap(dbg::GenFloraMs);
     // Тайник — под землёй, до провалов: провал, попавший на руины,
     // вскроет камеру сверху, и это честно.
     applyTreasures(chunk, fctx);
+    clk.lap(dbg::GenTreasuresMs);
     // Провал — последним: он выгрызает всё, что над ним поставили.
     applySinkholes(chunk, fctx);
     // Что провал оставил без земли — убираем вместе со стволом:
@@ -2955,6 +2980,7 @@ void generateChunkVoxels(Chunk& chunk, const TerrainGenerator& terrain,
                 break;
             }
         }
+    clk.lap(dbg::GenSinkholesMs);
 }
 
 } // namespace world

@@ -86,7 +86,10 @@ struct Settings : EngineSettings {
     f32 uiScale             = 1.0f;    // 0.85 .. 1.30
     f32 uiOpacity           = 1.0f;    // 0.4 .. 1.0
     bool showFps            = true;
-    bool showDebugPos       = false;
+    /// Координаты игрока строкой на HUD: X/Y/Z мира, чанк и блок в
+    /// чанке. Отдельно от окна отладки: короткая строка нужна и без
+    /// полного окна.
+    bool showCoordinates    = false;
 
     /// --- Аудио (используется Phase 14) ---
     f32 masterVolume        = 1.0f;

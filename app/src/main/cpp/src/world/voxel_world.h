@@ -159,6 +159,9 @@ private:
 struct JobHost {
     std::atomic<bool> alive{true};      ///< менеджер ещё существует
     std::atomic<u32>  inFlight{0};      ///< поставленных и не доигранных задач
+    /// Из них генерация и меширование — для окна отладки.
+    std::atomic<u32>  genInFlight{0};
+    std::atomic<u32>  meshInFlight{0};
 };
 
 /// Воксельный мир: чанки вокруг наблюдателя.
@@ -348,6 +351,18 @@ public:
     bool isReadyAt(i32 wx, i32 wz) const;
     usize pendingJobs() const { return host_->inFlight.load(std::memory_order_relaxed); }
 
+    /// Очереди потоковой загрузки — для окна отладки.
+    struct QueueStats {
+        u32 generating = 0;   ///< задач генерации поставлено и не доиграно
+        u32 meshing = 0;      ///< задач меширования поставлено и не доиграно
+        u32 readyMeshes = 0;  ///< готовых мешей ждут выгрузки на GPU
+        u32 generated = 0;    ///< загруженных чанков с готовыми вокселями
+        u32 loaded = 0;       ///< загруженных чанков всего
+    };
+    /// Снимок очередей. Обходит карту чанков под общим замком — звать
+    /// раз в окно сводки, а не каждый кадр.
+    QueueStats queueStats() const;
+
 private:
     /// Один блок, без обрушения ствола. Возвращает прежний блок
     /// (UNKNOWN — блока нет: вне мира или чанка).
@@ -428,7 +443,7 @@ private:
     std::unordered_map<ChunkCoord, std::shared_ptr<Chunk>, ChunkCoordHash> chunks_;
     mutable std::shared_mutex chunksMtx_;
 
-    std::mutex                                readyMtx_;
+    mutable std::mutex                        readyMtx_;
     std::vector<MeshReady>                    meshesReady_;
 
     /// Задачи генерации и меширования вместе: деструктор ждёт их все,

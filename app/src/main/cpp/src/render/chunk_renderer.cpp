@@ -3,6 +3,7 @@
  * @brief Рендер: меширование чанков, отсечение, инстансинг, камера.
  */
 #include "chunk_renderer.h"
+#include "../core/debug_metrics.h"
 #include "../core/log.h"
 #include <algorithm>
 #include <cstring>
@@ -238,6 +239,7 @@ void ChunkRenderer::uploadChunks(vk::Context& ctx, world::VoxelWorld& world,
     collectRetired();
     if (ready.empty()) return;
 
+    const f64 uploadStart = dbg::now();
     VkCommandBuffer cmd = ctx.beginTransferBatch();
     if (cmd == VK_NULL_HANDLE) {
         // Пакет не открылся — не выгружен НИ ОДИН из забранных мешей.
@@ -250,6 +252,7 @@ void ChunkRenderer::uploadChunks(vk::Context& ctx, world::VoxelWorld& world,
     // командных буферов передачи.
     staging_.collect(vk::Context::TRANSFER_SLOTS);
 
+    u32 uploaded = 0;
     for (const auto& rm : ready) {
         if (!rm.chunk) continue;
         world::Chunk& c = *rm.chunk;
@@ -259,14 +262,26 @@ void ChunkRenderer::uploadChunks(vk::Context& ctx, world::VoxelWorld& world,
         auto& gpu = meshes_[key];
         gpu.chunk = rm.chunk;
 
-        switch (uploadMesh(ctx, cmd, gpu, c)) {
-            case Upload::Done:    releaseQuads(c);        break;
-            case Upload::Nothing:                         break;
+        const Upload got = uploadMesh(ctx, cmd, gpu, c);
+        switch (got) {
+            case Upload::Done:    releaseQuads(c); ++uploaded; break;
+            case Upload::Nothing:                            break;
             case Upload::Failed:  world.requeueMesh(rm.chunk); break;
+        }
+        // Задержка загрузки для окна отладки: от заказа чанка до его
+        // первого меша на GPU. Пустой чанк (одни воздух) тоже
+        // загружен — показывать в нём нечего.
+        if (got != Upload::Failed && !c.shownOnce) {
+            c.shownOnce = true;
+            if (c.requestedAt >= 0.0)
+                dbg::metrics().add(dbg::ChunkLoadLatencyMs,
+                                   (f32)((dbg::now() - c.requestedAt) * 1000.0));
         }
     }
 
     ctx.endTransferBatch();
+    dbg::metrics().add(dbg::ChunkUploadMs, (f32)((dbg::now() - uploadStart) * 1000.0));
+    dbg::metrics().add(dbg::ChunksUploaded, (f32)uploaded);
 
     // Пакет отправлен, но не дождан: GPU ещё читает из staging.
     // Буферы вернутся в оборот сами, через несколько пакетов.

@@ -72,6 +72,16 @@ public:
     /// показывает, что опроса нет (проверка его и спрашивает).
     u64 idleWakeups() const { return idleWakeups_.load(std::memory_order_relaxed); }
 
+    /// ---- Для окна отладки ----
+    /// Задач в очередях сейчас (общей и своих), ещё не взятых воркером.
+    u32 queued() const { return queued_.load(std::memory_order_relaxed); }
+    /// Задач, выполненных воркерами с запуска.
+    u64 jobsDone() const { return jobsDone_.load(std::memory_order_relaxed); }
+    /// Сколько наносекунд воркеры провели в задачах с запуска — все
+    /// вместе. Разность за окно, делённая на окно и число воркеров, —
+    /// их занятость.
+    u64 busyNanos() const { return busyNanos_.load(std::memory_order_relaxed); }
+
 public:
     struct Job {
         JobFn fn;
@@ -103,6 +113,8 @@ public:
     /// замком, захватывая замок каждого воркера, больше незачем.
     std::atomic<u32>        queued_{0};
     std::atomic<u64>        idleWakeups_{0};
+    std::atomic<u64>        jobsDone_{0};
+    std::atomic<u64>        busyNanos_{0};
     static thread_local u32 tlsWorkerId_;
     friend struct ParallelRange;
 };
