@@ -1,7 +1,7 @@
 # Ревью проекта VoxelRPG и приведение к техническому заданию
 
 **Ревизия аудита:** `c9a8153` · **Текущая ревизия:** ветка `claude/project-full-review-4757sr`
-**Опора:** `docs/direction/TECHNICAL_TASK.md`
+**Опора:** `docs/archive/direction/TECHNICAL_TASK.md`
 
 ---
 

@@ -33,8 +33,8 @@
 > недоступен, поэтому аппаратная проверка не заменяет отдельные
 > validation-погоны на хосте.
 >
-> Что проверено и чем — [docs/audits/CODE_REVIEW.md](docs/audits/CODE_REVIEW.md).
-> Полный аудит игровых цепочек — [docs/audits/GAMEPLAY_AUDIT.md](docs/audits/GAMEPLAY_AUDIT.md).
+> Что проверено и чем — [docs/audits/TESTING_AUDIT.md](docs/audits/TESTING_AUDIT.md);
+> сквозной аудит документации и проекта — [docs/audits/PROJECT_AUDIT.md](docs/audits/PROJECT_AUDIT.md).
 > Текущие незавершённые хвосты — [TODO.md](TODO.md).
 > Полная история изменений — [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
@@ -503,7 +503,8 @@ Steam Playtest (Р14).
 
 ### Ближайшие и крупные этапы
 
-- **Коммерческая версия 1 и выпуск (этап 5).** Что входит в версию 1,
+- **Коммерческая версия 1 и выпуск (этап 5).** Что входит в версию 1 и
+  когда она готова — [ROADMAP/Версия 1.md](ROADMAP/Версия%201.md);
   фазы от коммерческого каркаса до выпуска, задачи магазина и качества
   среза — [ROADMAP/AAA-ROADMAP.md](ROADMAP/AAA-ROADMAP.md).
 - **Генераторы структур.** Снижение зависимости от заранее
@@ -948,8 +949,9 @@ hostcheck). Потеря ключа — потеря возможности об
 ├── ROADMAP/                        планы разработки: ROADMAP.md и задачи к нему
 ├── docs/                           устройство систем, правила, история изменений
 │   ├── ORIGINALITY.md, PROVENANCE.md  оригинальность; происхождение и цепочка прав
-│   ├── audits/                     аудиты и ревью на момент проведения
-│   ├── direction/                  решения, направление, сравнения, стратегия
+│   ├── audits/                     аудиты и ревью, на которые ещё опираются решения
+│   ├── direction/                  решения, направление, стратегия
+│   ├── archive/                    отработанное: опись — archive/README.md
 │   └── evidence/                   метки времени на состояние веток
 ├── app/
 │   ├── build.gradle
@@ -1313,7 +1315,8 @@ hostcheck проверяет, что платформа SDL и точка вхо
 В корне — только точки входа: этот README, [TODO.md](TODO.md),
 [CLAUDE.md](CLAUDE.md) и лицензия. Остальное разложено по каталогам:
 `docs/` — как устроено сейчас, `docs/audits/` — аудиты на момент
-проведения, `docs/direction/` — куда проект движется, `ROADMAP/` —
+проведения, `docs/direction/` — куда проект движется, `docs/archive/` —
+отработанное, `ROADMAP/` —
 планы разработки.
 
 **Что архитектурно решено — [docs/direction/DECISIONS.md](docs/direction/DECISIONS.md).**
@@ -1340,30 +1343,24 @@ hostcheck проверяет, что платформа SDL и точка вхо
 
 | Файл | О чём |
 |------|-------|
-| [docs/audits/CODE_REVIEW.md](docs/audits/CODE_REVIEW.md) | что проверено и чем |
-| [docs/audits/ENGINEERING_AUDIT.md](docs/audits/ENGINEERING_AUDIT.md) | инженерный аудит: дефекты, исправления, остаточный долг |
-| [docs/audits/GAMEPLAY_AUDIT.md](docs/audits/GAMEPLAY_AUDIT.md) | аудит игровых цепочек, интеграции и ранее найденных неиспользуемых путей |
-| [docs/audits/STABILITY_AUDIT.md](docs/audits/STABILITY_AUDIT.md) | падения, гонки, утечки |
-| [docs/audits/RENDER_AUDIT.md](docs/audits/RENDER_AUDIT.md), [docs/audits/RENDER_ARCH_AUDIT.md](docs/audits/RENDER_ARCH_AUDIT.md) | разбор рендера |
-| [docs/audits/UI_UX_AUDIT.md](docs/audits/UI_UX_AUDIT.md) | нарушения правил интерфейса |
 | [docs/audits/DEVICE_BUILDS_REVIEW.md](docs/audits/DEVICE_BUILDS_REVIEW.md) | сборки для телефона: диагностическая и APK полигона |
-| [docs/audits/CHATGPT_AUDIT.md](docs/audits/CHATGPT_AUDIT.md) | статический аудит ChatGPT: сохранения, мир, квесты, бой |
 | [docs/audits/TECHNOLOGY_AUDIT.md](docs/audits/TECHNOLOGY_AUDIT.md) | аудит технологического стека и его аналогов |
-| [docs/audits/SETTLEMENT_AUDIT.md](docs/audits/SETTLEMENT_AUDIT.md), [docs/audits/REGION_AUDIT.md](docs/audits/REGION_AUDIT.md) | на что легли поселение (этап 3) и регионы (этап 4) |
 | [docs/audits/TESTING_AUDIT.md](docs/audits/TESTING_AUDIT.md) | полнота проверок: что ловится, что нет и что добавить по порядку |
 | [docs/audits/PROJECT_AUDIT.md](docs/audits/PROJECT_AUDIT.md) | сквозной аудит документации и проекта на 2 октября 2026: документы против кода, проверки, CI, решения в коде, путь к Steam |
 | [docs/audits/RESOURCES_AND_PROGRESS.md](docs/audits/RESOURCES_AND_PROGRESS.md) | затраты (токены, CI, деньги), сколько осталось и готовность проекта — оценка на 2 октября 2026 |
 | [docs/audits/PROTECTION_AUDIT.md](docs/audits/PROTECTION_AUDIT.md) | защита и лицензирование: состояние, что дают закон и площадки, план по этапам |
+
+### Архив — `docs/archive/`
+
+| Файл | О чём |
+|------|-------|
+| [docs/archive/README.md](docs/archive/README.md) | опись: что лежит в архиве, почему и куда перенесена суть каждого документа |
 
 ### Направление — `docs/direction/`
 
 | Файл | О чём |
 |------|-------|
 | [docs/direction/DECISIONS.md](docs/direction/DECISIONS.md) | архитектурные решения Р0–Р14, модель проекта, порядок этапов, отложенное и история решений |
-| [docs/direction/TECHNICAL_TASK.md](docs/direction/TECHNICAL_TASK.md) | исходное техзадание — архив: проект его перерос, опорой оно не служит |
-| [docs/direction/AAA_DIRECTION.md](docs/direction/AAA_DIRECTION.md), [docs/direction/AI_ITERATIONS.md](docs/direction/AI_ITERATIONS.md) | куда игре расти и что по этому списку уже сделано |
-| [docs/direction/CUBE_WORLD_COMPARISON.md](docs/direction/CUBE_WORLD_COMPARISON.md) | сравнение с Cube World: визуальный стиль и перемещение |
-| [docs/direction/COMPETITIVENESS_AUDIT.md](docs/direction/COMPETITIVENESS_AUDIT.md) | конкурентоспособность рядом с Minecraft, Valheim, Veloren и другими |
 | [docs/direction/ENGINE_SEPARATION.md](docs/direction/ENGINE_SEPARATION.md) | выделение движка из игры: движок и VoxelRPG как его первый потребитель |
 | [docs/direction/COMMERCIAL_STRATEGY.md](docs/direction/COMMERCIAL_STRATEGY.md) | рынок, бюджет разработки и цена — материал к отложенным решениям о выпуске |
 
