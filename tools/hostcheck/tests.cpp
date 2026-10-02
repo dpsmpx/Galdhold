@@ -9928,6 +9928,25 @@ void testLoadingScreen() {
         check(ls.tipAlpha() < 0.1f, "и сменяется затуханием");
     }
 
+    // Фон окна Android до первого кадра — того же цвета, что экран
+    // загрузки: иначе запуск начинается вспышкой чужого цвета.
+    {
+        const std::string colors = readSource("app/src/main/res/values/colors.xml");
+        const std::string themes = readSource("app/src/main/res/values/themes.xml");
+        const std::string manifest = readSource("app/src/main/AndroidManifest.xml");
+        const ui::UiColor ink = ui::theme::Ink;
+        char hex[16];
+        std::snprintf(hex, sizeof(hex), "#%02X%02X%02X", (ink >> 24) & 0xFF,
+                      (ink >> 16) & 0xFF, (ink >> 8) & 0xFF);
+        check(colors.find(std::string("<color name=\"loading_background\">") + hex) !=
+              std::string::npos, "loading_background в colors.xml — это theme::Ink");
+        check(themes.find("android:windowBackground\">@color/loading_background") !=
+              std::string::npos, "тема красит фон окна им");
+        check(manifest.find("android:theme=\"@style/Theme.VoxelRPG\"") != std::string::npos &&
+              manifest.find("Theme.Material.NoActionBar.Fullscreen") == std::string::npos,
+              "активность — в этой теме, а не в чёрной стандартной");
+    }
+
     group("экран загрузки: на экране, без наложений, советы целиком");
     const config::Settings savedCfg = config::settingsConst();
     config::settings() = config::Settings{};

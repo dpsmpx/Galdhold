@@ -38,7 +38,7 @@
         android:hardwareAccelerated="true"
         android:isGame="true"
         android:extractNativeLibs="false"
-        android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
+        android:theme="@style/Theme.VoxelRPG"
         android:usesCleartextTraffic="false">
 
         <activity
@@ -48,7 +48,7 @@
             android:screenOrientation="sensorLandscape"
             android:exported="true"
             android:launchMode="singleTask"
-            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
+            android:theme="@style/Theme.VoxelRPG">
 
             <meta-data
                 android:name="android.app.lib_name"
