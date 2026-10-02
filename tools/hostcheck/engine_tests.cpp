@@ -28,6 +28,8 @@
 #include "entity/rig.h"
 #include "i18n/dictionary.h"
 #include "platform/assets.h"
+#include "platform/desktop_services.h"
+#include "platform/system_info.h"
 #include "platform/headless/headless_runner.h"
 #include "render/camera.h"
 #include "render/frame_budget.h"
@@ -1158,6 +1160,20 @@ void testLogRing() {
         }
         check(whole, "строки не разрезаны посередине");
         check(ringText({}, 100, 10).empty(), "строк нет — пусто");
+
+        // «Скопировать журнал»: файл важнее кольца — в нём весь запуск.
+        const std::string path = "build/hostcheck/copylogs.log";
+        std::remove(path.c_str());
+        const std::string fromRing = sys::logClipboardText(path.c_str(), v);
+        check(fromRing == full, "файла нет — копируются строки кольца");
+        const std::string body = "I: весь журнал из файла\n";
+        if (std::FILE* f = std::fopen(path.c_str(), "wb")) {
+            std::fwrite(body.data(), 1, body.size(), f);
+            std::fclose(f);
+        }
+        check(sys::logClipboardText(path.c_str(), v) == body, "файл есть — копируется файл");
+        std::remove(path.c_str());
+        check(sys::logClipboardText("", {}).empty(), "нет ни файла, ни строк — копировать нечего");
     }
 
     // Номер потока: свой у каждого, постоянный в потоке.
@@ -1169,6 +1185,87 @@ void testLogRing() {
         t.join();
         check(other != mine, "у другого потока — другой номер");
     }
+}
+
+
+// ------------------------------------------------------------
+// Память и процессор для окна отладки (platform/system_info.h).
+//
+// Разбор /proc проверяется на образцах: ошибка в нём даёт не отказ, а
+// правдоподобное неверное число на экране — «Pss» из строки «SwapPss»
+// или время процессора из чужого поля.
+// ------------------------------------------------------------
+void testSystemInfo() {
+    group("окно отладки: память и процессор устройства");
+    using namespace platform;
+
+    const char* meminfo =
+        "MemTotal:        7864320 kB\n"
+        "MemFree:          401234 kB\n"
+        "MemAvailable:    2936012 kB\n"
+        "Buffers:           12345 kB\n";
+    check(parseKbField(meminfo, "MemTotal") == 7864320, "MemTotal");
+    check(parseKbField(meminfo, "MemAvailable") == 2936012, "MemAvailable — своя строка, не MemFree");
+    check(parseKbField(meminfo, "SwapTotal") == -1, "нет строки — неизвестно, а не ноль");
+    check(parseKbField("", "MemTotal") == -1 && parseKbField(nullptr, "MemTotal") == -1,
+          "пустой текст — неизвестно");
+
+    const char* rollup =
+        "55a0b000-7ffd0000 ---p 00000000 00:00 0    [rollup]\n"
+        "Rss:              190012 kB\n"
+        "Pss:              182345 kB\n"
+        "Pss_Anon:          99999 kB\n"
+        "SwapPss:             512 kB\n";
+    check(parseKbField(rollup, "Pss") == 182345, "Pss — не Pss_Anon и не SwapPss");
+    check(parseKbField("SwapPss: 512 kB\n", "Pss") == -1, "«Pss» внутри «SwapPss» не находится");
+
+    // Имя процесса со скобками и пробелами: поля — от последней «)».
+    const char* stat =
+        "1234 (voxel (rpg) x) S 1 1234 1234 0 -1 4194560 100 0 0 0 "
+        "750 250 0 0 20 0 30 0 12345 1000000 5000\n";
+    check(parseProcStatTicks(stat) == 1000, "utime + stime из /proc/self/stat");
+    check(parseProcStatTicks("1234 voxel S 1") == -1, "без скобок — не разобрано");
+    check(parseProcStatTicks("1 (a) S 1 2") == -1, "обрезанная строка — не разобрано");
+
+    u64 busy = 0, total = 0;
+    check(parseCpuLine("cpu  100 20 30 800 50 0 0 0 0 0\ncpu0 1 2 3 4\n", busy, total) &&
+          total == 1000 && busy == 150, "/proc/stat: занято — всё, кроме простоя и ожидания");
+    check(!parseCpuLine("intr 1 2 3", busy, total), "не та строка — нет");
+
+    // Настоящая система, на которой идут проверки.
+    MemoryInfo m;
+    readOsMemory(m);
+#if defined(__linux__)
+    check(m.totalBytes > 0 && m.availBytes > 0 && m.availBytes <= m.totalBytes,
+          "память устройства прочитана, доступно не больше всего");
+    check(m.rssBytes > 0 && m.rssBytes < m.totalBytes, "резидентная память процесса прочитана");
+    check(std::strcmp(m.availSource, "MemAvailable") == 0, "источник доступного назван");
+#endif
+    check(m.lowMemory == -1 && m.thresholdBytes == -1 && m.javaHeapBytes == -1,
+          "чего ОС не знает (порог Android, куча Java) — неизвестно, а не ноль");
+    const DeviceInfo d = readDeviceInfo();
+    check(d.cpuCount > 0, "ядра посчитаны");
+
+    // Снимок в фоне: главный поток не ждёт, итог приходит позже.
+    DesktopServices services;
+    jobs::gJobs.start(2);
+    {
+        SystemSampler sampler;
+        check(sampler.latest().at < 0.0, "до первого снимка — ничего");
+        sampler.request(services, dbg::now());
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (sampler.latest().at < 0.0 && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        const SystemSampler::Sample s = sampler.latest();
+        check(s.at >= 0.0 && s.sampleMs >= 0.f, "снимок пришёл из фоновой задачи");
+#if defined(__linux__)
+        check(s.mem.totalBytes > 0, "и в нём память устройства");
+#endif
+        check(s.processCpuPct < 0.f, "загрузки процессора по одному снимку нет — нужна разность");
+        sampler.request(services, dbg::now());   // раньше секунды — не ставится
+    }
+    jobs::gJobs.stop();
+    check(true, "сэмплер дождался своей задачи при разрушении");
 }
 
 void testClipboardLogTrimming() {
@@ -3301,6 +3398,7 @@ int main() {
     testDebugMetricsAggregation();
     testDebugThresholds();
     testLogRing();
+    testSystemInfo();
     testUiTapSurvivesRedraw();
     testFacingTurnsSmoothly();
     testRigResolveRotatesParts();

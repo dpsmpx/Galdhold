@@ -50,4 +50,10 @@ std::string clipboardTextFromFile(const char* path) {
     return text;
 }
 
+std::string logClipboardText(const char* logPath, const std::vector<crash::LogEntry>& ring) {
+    std::string text = clipboardTextFromFile(logPath);
+    if (!text.empty()) return text;
+    return crash::ringText(ring, CLIPBOARD_MAX_BYTES, CLIPBOARD_HEAD_BYTES);
+}
+
 } // namespace sys

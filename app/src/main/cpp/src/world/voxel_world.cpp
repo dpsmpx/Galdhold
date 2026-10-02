@@ -4,6 +4,7 @@
  * чтение и запись вокселей.
  */
 #include "voxel_world.h"
+#include "../core/debug_metrics.h"
 #include "../core/log.h"
 #include "../core/memory.h"
 #include <algorithm>
@@ -106,8 +107,10 @@ std::shared_ptr<Chunk> VoxelWorld::getChunk(i32 cx, i32 cz) {
 
         created = std::make_shared<Chunk>();
         created->coord = { cx, 0, cz };
+        created->requestedAt = dbg::now();
         chunks_[key] = created;
     }
+    dbg::metrics().add(dbg::ChunksRequested, 1.f);
     enqueueGenerate(key);
     return created;
 }
@@ -122,6 +125,7 @@ void VoxelWorld::enqueueGenerate(ChunkCoord coord) {
 
     auto* ctx = new JobCtx{ host_, this, std::move(chunk), coord, 0, 0 };
     host_->inFlight.fetch_add(1, std::memory_order_acq_rel);
+    host_->genInFlight.fetch_add(1, std::memory_order_relaxed);
     jobs::gJobs.submit(&VoxelWorld::jobGenerate, ctx);
 }
 
@@ -138,6 +142,7 @@ void VoxelWorld::enqueueMesh(ChunkCoord coord) {
 
     auto* ctx = new JobCtx{ host_, this, std::move(chunk), coord, v, seq };
     host_->inFlight.fetch_add(1, std::memory_order_acq_rel);
+    host_->meshInFlight.fetch_add(1, std::memory_order_relaxed);
     jobs::gJobs.submit(&VoxelWorld::jobMesh, ctx);
 }
 
@@ -160,8 +165,12 @@ void VoxelWorld::jobGenerate(void* data) {
     // уже после того, как менеджера может не быть.
     struct InFlight {
         std::atomic<u32>& n;
-        ~InFlight() { n.fetch_sub(1, std::memory_order_acq_rel); }
-    } guard{ ctx->host->inFlight };
+        std::atomic<u32>& kind;
+        ~InFlight() {
+            kind.fetch_sub(1, std::memory_order_relaxed);
+            n.fetch_sub(1, std::memory_order_acq_rel);
+        }
+    } guard{ ctx->host->inFlight, ctx->host->genInFlight };
 
     // Менеджера может уже не быть: задача пролежала в очереди дольше,
     // чем прожил мир. Трогать mgr до этой проверки нельзя.
@@ -176,7 +185,10 @@ void VoxelWorld::jobGenerate(void* data) {
         // Пишем весь массив вокселей разом: черновые состояния наружу
         // не видны, читатели ждут на shared-замке.
         std::unique_lock lk(c->voxelMutex);
-        mgr->source_->generate(*c);
+        {
+            dbg::Scope gen(dbg::ChunkGenMs);
+            mgr->source_->generate(*c);
+        }
 
         // Правки игрока — поверх рельефа, под тем же замком: чанк не
         // бывает виден без них ни одного кадра.
@@ -194,6 +206,8 @@ void VoxelWorld::jobGenerate(void* data) {
 
     c->version.fetch_add(1, std::memory_order_release);
     c->generated.store(true, std::memory_order_release);
+    if (c->requestedAt >= 0.0)
+        dbg::metrics().add(dbg::ChunkGenLatencyMs, (f32)((dbg::now() - c->requestedAt) * 1000.0));
 
     // Соседи рисуют свои граничные грани по нашим вокселям — перестроим их.
     mgr->enqueueMesh(ctx->coord);
@@ -212,8 +226,12 @@ void VoxelWorld::jobMesh(void* data) {
 
     struct InFlight {
         std::atomic<u32>& n;
-        ~InFlight() { n.fetch_sub(1, std::memory_order_acq_rel); }
-    } guard{ ctx->host->inFlight };
+        std::atomic<u32>& kind;
+        ~InFlight() {
+            kind.fetch_sub(1, std::memory_order_relaxed);
+            n.fetch_sub(1, std::memory_order_acq_rel);
+        }
+    } guard{ ctx->host->inFlight, ctx->host->meshInFlight };
 
     // Как и в jobGenerate: пока не убедились, что менеджер жив, его
     // указателя для нас не существует.
@@ -228,11 +246,15 @@ void VoxelWorld::jobMesh(void* data) {
     // Устаревшая задача: воксели успели измениться ещё раз, и уже
     // поставлена более свежая. Свежая версия победит и так, но лишний
     // проход меширования дорогой — выходим.
-    if (c->version.load(std::memory_order_acquire) != ctx->version) return;
-
+    //
     // То же самое по заказам на меширование: пока задача ждала своей
     // очереди, меш заказали заново. Считать дважды незачем.
-    if (c->meshSeq.load(std::memory_order_acquire) != ctx->meshSeq) return;
+    if (c->version.load(std::memory_order_acquire) != ctx->version ||
+        c->meshSeq.load(std::memory_order_acquire) != ctx->meshSeq) {
+        dbg::metrics().add(dbg::ChunkMeshStale, 1.f);
+        return;
+    }
+    const f64 meshStart = dbg::now();
 
     const NeighborLease lease = mgr->gatherNeighbors(ctx->coord.x, ctx->coord.z);
 
@@ -282,8 +304,11 @@ void VoxelWorld::jobMesh(void* data) {
         // относится к прошлому, и класть его нельзя: снаружи он
         // неотличим от свежего, а более новый запрос оказался бы
         // затёрт задачей, которая старше его.
-        if (c->version.load(std::memory_order_acquire) != ctx->version) return;
-        if (c->meshSeq.load(std::memory_order_acquire) != ctx->meshSeq) return;
+        if (c->version.load(std::memory_order_acquire) != ctx->version ||
+            c->meshSeq.load(std::memory_order_acquire) != ctx->meshSeq) {
+            dbg::metrics().add(dbg::ChunkMeshStale, 1.f);
+            return;
+        }
 
         // Копия в обычный vector: меш переживает арену воркера.
         c->mesh.quads.assign(quads.begin(), quads.end());
@@ -292,6 +317,7 @@ void VoxelWorld::jobMesh(void* data) {
         c->mesh.built    = true;
         c->mesh.ready.store(true, std::memory_order_release);
     }
+    dbg::metrics().add(dbg::ChunkMeshMs, (f32)((dbg::now() - meshStart) * 1000.0));
 
     if (c->removed.load(std::memory_order_acquire)) return;
 
@@ -540,6 +566,7 @@ void VoxelWorld::removeChunks(const std::vector<ChunkCoord>& coords) {
             chunks_.erase(it);
         }
     }
+    if (!doomed.empty()) dbg::metrics().add(dbg::ChunksUnloaded, (f32)doomed.size());
     {
         // Задача меширования могла успеть положить чанк в очередь выгрузки.
         std::lock_guard lk3(readyMtx_);
@@ -710,6 +737,23 @@ bool VoxelWorld::isReadyAt(i32 wx, i32 wz) const {
     auto it = chunks_.find(ChunkCoord{cx, cz});
     if (it == chunks_.end()) return false;
     return it->second->generated.load(std::memory_order_acquire);
+}
+
+VoxelWorld::QueueStats VoxelWorld::queueStats() const {
+    QueueStats q;
+    q.generating = host_->genInFlight.load(std::memory_order_relaxed);
+    q.meshing    = host_->meshInFlight.load(std::memory_order_relaxed);
+    {
+        std::shared_lock lk(chunksMtx_);
+        q.loaded = (u32)chunks_.size();
+        for (const auto& [_, c] : chunks_)
+            if (c->generated.load(std::memory_order_relaxed)) ++q.generated;
+    }
+    {
+        std::lock_guard lk(readyMtx_);
+        q.readyMeshes = (u32)meshesReady_.size();
+    }
+    return q;
 }
 
 usize VoxelWorld::loadedChunks() const {

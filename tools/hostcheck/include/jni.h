@@ -51,6 +51,13 @@ struct _JNIEnv {
     jobject  CallObjectMethod(jobject, jmethodID, ...)             { return nullptr; }
     jobject  CallStaticObjectMethod(jclass, jmethodID, ...)        { return nullptr; }
     void     CallVoidMethod(jobject, jmethodID, ...)               {}
+    /* Снимок памяти для окна отладки: ActivityManager.MemoryInfo и
+     * куча Java. */
+    jobject  NewObject(jclass, jmethodID, ...)                     { return nullptr; }
+    jlong    CallLongMethod(jobject, jmethodID, ...)               { return 0; }
+    jfieldID GetFieldID(jclass, const char*, const char*)          { return nullptr; }
+    jlong    GetLongField(jobject, jfieldID)                       { return 0; }
+    jboolean GetBooleanField(jobject, jfieldID)                    { return 0; }
     jboolean ExceptionCheck()                             { return 0; }
     void     ExceptionClear()                             {}
     void     ExceptionDescribe()                          {}

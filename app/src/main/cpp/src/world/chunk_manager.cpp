@@ -4,6 +4,7 @@
  */
 #include "chunk_manager.h"
 #include "flora.h"
+#include "../debug/game_metrics.h"
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -22,7 +23,10 @@ void TerrainSource::generate(Chunk& c) const {
     // Колонки считаются один раз и переиспользуются фичами: без этого
     // высота и климат пересчитывались по четыре раза на колонку.
     static thread_local std::vector<TerrainGenerator::Column> columns;
-    computeChunkColumns(gen_, cx, cz, columns);
+    {
+        dbg::Scope cols(dbg::GenColumnsMs);
+        computeChunkColumns(gen_, cx, cz, columns);
+    }
 
     generateChunkVoxels(c, gen_, columns.data(), seed_);
 
@@ -88,7 +92,10 @@ void TerrainSource::prefetch(const glm::vec3& focus, i32 viewDistance,
             // Мир дожидается своих задач при разрушении, а источник
             // живёт ровно столько же, сколько мир.
             const hydro::Hydrology* h = &hy;
-            tasks.push_back([h, tx, tz] { (void)h->tile(tx, tz); });
+            tasks.push_back([h, tx, tz] {
+                dbg::Scope tile(dbg::HydroTileMs);
+                (void)h->tile(tx, tz);
+            });
         }
 }
 
