@@ -169,9 +169,11 @@ std::string fmtEvent(const Stat& s, f64 now, const char* unit) {
     if (!s.seen()) return NA;
     std::string out = "last " + num(s.last) + unit;
     if (s.fresh()) out += ", " + num(s.rate) + "/s";
-    const f32 age = s.age(now);
-    out += age < 1.f ? ", now" : ", " + num(age) + " s ago";
-    return out;
+    // Давность — всегда числом: «только что» со снимка экрана не
+    // отличить от «секунду назад».
+    char ago[32];
+    std::snprintf(ago, sizeof(ago), ", %.1f s ago", (double)s.age(now));
+    return out + ago;
 }
 
 // ============================================================

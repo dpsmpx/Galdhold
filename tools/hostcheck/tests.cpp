@@ -3917,9 +3917,10 @@ void testFrameRateIsMeasuredByWallClock() {
     // показом, в журнале с устройства показывал 10.5 мс при 1884
     // индексах и повторял время GPU кадр в кадр: процессор стоял и
     // ждал GPU, а по числу это выглядело как «не успеваем записывать».
-    check(src.find("msSubmit") != NONE,
+    // Отрезки кадра — в общем сборщике замеров (core/debug_metrics.h).
+    check(src.find("dbg::SubmitMs") != NONE,
           "отправка и показ меряются отдельно от записи команд");
-    const usize rec = src.find("msRecord  +=");
+    const usize rec = src.find("dm.add(dbg::RecordMs");
     check(rec != NONE, "запись команд меряется");
     if (rec != NONE) {
         const std::string line = src.substr(rec, src.find(';', rec) - rec);
@@ -4085,7 +4086,7 @@ void testDebugReport() {
         const dbg::Stat old = a.stat(1.0);
         const std::string ev = dbg::fmtEvent(old, 10.0, " ms");
         std::snprintf(m, sizeof(m), "событие прошлого окна помнит последнее: «%s»", ev.c_str());
-        check(ev.find("last 2.40 ms") != std::string::npos && ev.find("0.70 s ago") != std::string::npos, m);
+        check(ev.find("last 2.40 ms") != std::string::npos && ev.find("0.7 s ago") != std::string::npos, m);
     }
 
     // ---- Страницы: пустой снимок — ни одного нуля вместо неизвестного ----
