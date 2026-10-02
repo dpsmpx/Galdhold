@@ -215,6 +215,7 @@ add_library(native-lib SHARED
     src/ui/game_atlas.cpp
     src/ui/ui_system.cpp
     src/ui/settings_graphics.cpp
+    src/ui/debug_window.cpp
     src/ui/loading_screen.cpp
 
     # Мобы

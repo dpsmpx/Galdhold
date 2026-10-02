@@ -21,6 +21,7 @@
 
 #include "core/clipboard.h"
 #include "core/debug_metrics.h"
+#include "core/log_ring.h"
 #include "core/file_io.h"
 #include "core/fixed_step.h"
 #include "core/frame_pacer.h"
@@ -29,6 +30,9 @@
 #include "core/math.h"
 #include "core/orientation.h"
 #include "debug/game_metrics.h"
+#include "debug/debug_report.h"
+#include "ui/hud_resources.h"
+#include "platform/system_info.h"
 #include "entity/locomotion.h"
 
 #include "config/settings.h"
@@ -615,6 +619,7 @@ struct Engine final : platform::App {
         ui->showFps = cfg::settingsConst().showFps;
 
         ui->onQuit = [this]() { wantQuit = true; };
+        ui->onCopyLogs = [this]() { copyLogsToClipboard(); };
         ui->onContinue   = [this]() { enterGameFromMenu(); };
         ui->onExitToMenu = [this]() { exitToMenu(); };
         ui->onSave = [this]() { saveWorld(); };
@@ -3408,6 +3413,13 @@ struct Engine final : platform::App {
             case Key::Start:
                 if (down && ui) ui->togglePause();
                 return true;
+            case Key::Debug:
+                // F3 открывает и закрывает окно отладки.
+                if (down && ui) {
+                    if (ui->debugWindowOpen()) ui->onBackPressed();
+                    else                       ui->openDebugWindow();
+                }
+                return true;
         }
         return false;
     }
@@ -3568,6 +3580,166 @@ struct Engine final : platform::App {
             dm.tick(tNow);
             onMetricsWindow(now);
         }
+
+        // Окно отладки: память — в фоне и только пока окно открыто;
+        // строки — раз в окно сборщика и сразу при открытии.
+        const bool debugOpen = ui && ui->debugWindowOpen();
+        if (debugOpen) {
+            sysSampler_.request(services_, tNow);
+            if (!debugWasOpen_ || dm.snapshot().seq != debugFedSeq_) feedDebugWindow(tNow);
+        }
+        debugWasOpen_ = debugOpen;
+    }
+
+    // ---- Окно отладки ----
+    platform::SystemSampler sysSampler_;
+    platform::DeviceInfo deviceInfo_;
+    bool deviceInfoRead_ = false;
+    bool debugWasOpen_ = false;
+    u64  debugFedSeq_ = 0;
+    std::string gpuName_, gpuApi_;
+
+    /// Строки окна отладки из снимка сборщика, памяти и состояния игры.
+    /// Зовётся раз в секунду и только при открытом окне: обход реестра
+    /// и очередей мира — не каждый кадр.
+    void feedDebugWindow(f64 t) {
+        dbg::GameState g;
+        fillDebugState(g);
+        const platform::SystemSampler::Sample sys = sysSampler_.latest();
+        const dbg::Inputs in{ dbg::metrics().snapshot(), sys, g, t };
+        std::array<dbg::Page, dbg::TAB_COUNT> pages{};
+        for (u32 i = 0; i < dbg::TAB_COUNT; ++i) pages[i] = dbg::buildPage((dbg::Tab)i, in);
+        ui->setDebugReport(dbg::buildHeader(in), std::move(pages));
+        debugFedSeq_ = dbg::metrics().snapshot().seq;
+    }
+
+    void fillDebugState(dbg::GameState& g) {
+#ifdef VOXEL_BUILD_SHA
+        g.build = VOXEL_BUILD_SHA;
+#endif
+#ifdef NDEBUG
+        g.buildType = "release";
+#else
+        g.buildType = "debug";
+#endif
+        if (!deviceInfoRead_) {
+            deviceInfo_ = services_.deviceInfo();
+            deviceInfoRead_ = true;
+        }
+        g.device = deviceInfo_;
+        if (gpuName_.empty() && vk.physicalDevice() != VK_NULL_HANDLE) {
+            VkPhysicalDeviceProperties props{};
+            vkGetPhysicalDeviceProperties(vk.physicalDevice(), &props);
+            gpuName_ = props.deviceName;
+            char api[48];
+            std::snprintf(api, sizeof(api), "Vulkan %u.%u.%u",
+                          VK_API_VERSION_MAJOR(props.apiVersion),
+                          VK_API_VERSION_MINOR(props.apiVersion),
+                          VK_API_VERSION_PATCH(props.apiVersion));
+            gpuApi_ = api;
+        }
+        g.gpu = gpuName_;
+        g.api = gpuApi_;
+        g.present = vk.lastPresentName();
+        g.swapImages = vk.swapchainImageCount();
+        g.workers = jobs::gJobs.workerCount();
+        g.gpuTiming = vk.gpuTimingAvailable();
+        g.passTiming = vk.passTiming();
+        const dbg::Stat& fps = dbg::metrics().snapshot()[dbg::PresentFps];
+        if (fps.seen()) g.presentedFps = fps.last;
+
+        if (render) {
+            g.drawnChunks = render->drawnChunks();
+            g.consideredChunks = render->consideredChunks();
+            g.culledChunks = render->culledChunks();
+            g.emptyChunks = render->emptyChunks();
+            g.waitingChunks = render->waitingChunks();
+            g.drawnVertices = render->drawnVertices();
+            g.drawnIndices = render->drawnIndices();
+            g.mobInstances = entityLayer_.mobInstances();
+            g.npcInstances = entityLayer_.npcInstances();
+            g.itemInstances = entityLayer_.itemInstances();
+            g.projInstances = entityLayer_.projInstances();
+            const auto& gs = render->graphicsState();
+            g.sceneW = gs.sceneExtent.width;  g.sceneH = gs.sceneExtent.height;
+            g.screenW = gs.screenExtent.width; g.screenH = gs.screenExtent.height;
+            g.scalePct = gs.scalePct;
+            g.samples = gs.samples;
+            g.shadowCascades = gs.shadowCascades;
+            g.lights = gs.lights;
+            const auto& gr = cfg::settingsConst().graphics;
+            g.preset = cfg::toKey(gr.preset);
+            if (gr.preset == cfg::GraphicsPreset::Auto)
+                g.preset += gr.autoLevel == 0 ? "/low" : gr.autoLevel == 2 ? "/high" : "/medium";
+            g.viewDistance = gr.viewDistance;
+        }
+        if (ui) g.uiVertices = ui->lastVertices();
+
+        g.inWorld = world && player && !ui->atMainMenu;
+        if (!g.inWorld) return;
+        const glm::vec3 p = player->controller.state().position;
+        g.posX = p.x; g.posY = p.y; g.posZ = p.z;
+        auto chunkOf = [](f32 v) {
+            const i32 b = (i32)std::floor(v);
+            return b >= 0 ? b / world::CHUNK_SIZE : -((-b - 1) / world::CHUNK_SIZE) - 1;
+        };
+        g.chunkX = chunkOf(p.x); g.chunkY = chunkOf(p.y); g.chunkZ = chunkOf(p.z);
+        g.seed = worldSeed;
+        const world::BiomeId b = world->generator().biomeAt((i32)std::floor(p.x), (i32)std::floor(p.z));
+        g.biome = world->generator().field().def(b).name;
+        g.timeOfDay = dayCycle.timeOfDay();
+        g.day = dayCycle.day();
+        g.sky = world::skyName(weather.sky());
+        g.precip = weather.precip();
+        g.tickHz = simClock_.step() > 0.f ? 1.f / simClock_.step() : 0.f;
+        g.worldSeconds = dayCycle.worldSeconds();
+        const world::VoxelWorld::QueueStats q = world->queueStats();
+        g.loadedChunks = q.loaded;
+        g.generatedChunks = q.generated;
+        g.queueGenerating = q.generating;
+        g.queueMeshing = q.meshing;
+        g.readyMeshes = q.readyMeshes;
+        g.worldBytes = (i64)world->residentBytes();
+        g.worldBudget = (i64)world->memoryBudget();
+
+        g.entities = (u32)registry.aliveCount();
+        g.mobs = (u32)registry.pool<mobs::MobTag>().size();
+        g.npcs = (u32)registry.pool<npc::NpcTag>().size();
+        g.items = (u32)registry.pool<items::ItemPickup>().size();
+        g.projectiles = (u32)registry.pool<combat::Projectile>().size();
+
+        const ecs::Entity self = player->entity();
+        if (const auto* pr = registry.get<progression::Progression>(self)) g.level = (i32)pr->level;
+        const ui::HudResources hr = ui::readHudResources(registry, self);
+        g.hp = hr.hpCurrent; g.hpMax = hr.hpMax;
+        g.stamina = hr.spCurrent; g.staminaMax = hr.spMax;
+        g.mana = hr.mpCurrent; g.manaMax = hr.mpMax;
+        g.resonance = player->resonance.value; g.resonanceMax = player->resonance.maxValue;
+        if (player->equipped.weaponId != 0) {
+            char w[32];
+            std::snprintf(w, sizeof(w), "id %u, wear %u",
+                          (unsigned)player->equipped.weaponId, (unsigned)player->equipped.wear);
+            g.weapon = w;
+        } else {
+            g.weapon = "none";
+        }
+        if (ui && ui->target.name && *ui->target.name && ui->target.alpha > 0.f) g.target = ui->target.name;
+        if (const auto* st = registry.get<combat::StatusEffects>(self)) {
+            g.statusEffects = (st->burnTime > 0.f) + (st->slowTime > 0.f) +
+                              (st->stunTime > 0.f) + (st->poisonTime > 0.f);
+        }
+        if (home_.valid) g.saveSlot = (i32)home_.slot;
+    }
+
+    /// «Copy logs» окна отладки: файл журнала целиком (начало и хвост,
+    /// если велик), без файла — кольцо в памяти.
+    void copyLogsToClipboard() {
+        std::vector<crash::LogEntry> lines;
+        crash::recentLog().copySince(0, lines);
+        const std::string text = sys::logClipboardText(crash::logPath(), lines);
+        const bool ok = !text.empty() && services_.copyToClipboard(text.c_str());
+        if (ui) ui->noteLogsCopied(ok);
+        LOGI("окно отладки: журнал в буфер обмена — %s, %zu байт", ok ? "да" : "нет", text.size());
     }
 
     /// Состояния, которые не идут потоком, — раз в окно сборщика:

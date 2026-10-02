@@ -507,9 +507,10 @@ Page memory(const Inputs& in) {
     Section en{ "Engine", {} };
     const GameState& g = in.game;
     en.rows.push_back(row("Loaded chunks", g.inWorld ? intStr(g.loadedChunks) : std::string(NA)));
-    // Чанк хранит сырые u16 на воксель: 32^3 * 2 байта (world/chunk.h).
-    en.rows.push_back(row("Chunk voxels", g.inWorld
-        ? fmtBytes((i64)g.loadedChunks * 32 * 32 * 32 * 2) : std::string(NA)));
+    // Воксели чанков — то, что считает сам мир (VoxelWorld::residentBytes),
+    // и его потолок, по которому выгружаются дальние чанки.
+    en.rows.push_back(row("Chunk voxels", g.inWorld && g.worldBytes >= 0
+        ? fmtBytes(g.worldBytes) + " / " + fmtBytes(g.worldBudget) : std::string(NA)));
     en.rows.push_back(row("Allocations", "N/A (no tracking)"));
     p.sections.push_back(std::move(en));
     return p;

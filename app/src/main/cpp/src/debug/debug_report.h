@@ -21,6 +21,13 @@
  */
 #pragma once
 #include "../core/debug_metrics.h"
+
+/// Инструменты разработчика в сборке: окно отладки и вход в него. По
+/// умолчанию есть; выпуск собирается с VOXEL_DEV_TOOLS=0 (план защиты,
+/// шаг 2.6: без отладочных входов).
+#ifndef VOXEL_DEV_TOOLS
+#define VOXEL_DEV_TOOLS 1
+#endif
 #include "../core/log_ring.h"
 #include "../platform/system_info.h"
 #include <string>
@@ -103,6 +110,8 @@ struct GameState {
     f64  worldSeconds = -1.0; ///< мировое время, с
     u32  loadedChunks = 0, generatedChunks = 0;
     u32  queueGenerating = 0, queueMeshing = 0, readyMeshes = 0;
+    i64  worldBytes = -1;     ///< вокселей загруженных чанков, байты (VoxelWorld::residentBytes)
+    i64  worldBudget = -1;    ///< потолок памяти мира, байты
 
     // ---- Сущности ----
     u32 entities = 0;         ///< живых сущностей в реестре

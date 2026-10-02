@@ -7287,7 +7287,7 @@ void testNoEnglishOnScreen() {
     // Отладочные надписи — не игроку: их читает разработчик, и они
     // по-английски намеренно.
     config::settings().showFps = false;
-    config::settings().showDebugPos = false;
+    config::settings().showCoordinates = false;
     config::L().setLanguage(config::Language::Russian);
 
     constexpr i32 W = 1280, H = 720, DPI = 320;
@@ -13613,8 +13613,8 @@ void testSettingsButtonsWork() {
           "стик под левую руку" },
         { ui::SettingsTab::Ui,     2, &config::Settings::showFps,
           "счётчик кадров" },
-        { ui::SettingsTab::Ui,     3, &config::Settings::showDebugPos,
-          "отладочные координаты" },
+        { ui::SettingsTab::Ui,     3, &config::Settings::showCoordinates,
+          "координаты" },
         { ui::SettingsTab::Game,   1, &config::Settings::autosaveEnabled,
           "автосохранение" },
     };

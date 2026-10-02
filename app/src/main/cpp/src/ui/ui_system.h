@@ -25,6 +25,7 @@
 #include "../config/settings.h"
 #include "../input/touch.h"
 #include "../platform/assets.h"
+#include "../debug/debug_report.h"
 #include <algorithm>
 #include <functional>
 #include <array>
@@ -72,6 +73,9 @@ enum class Screen {
     /// THIRD_PARTY_NOTICES.txt, что лежит в APK. Открывается из
     /// настроек, вкладка «Игра».
     Legal,
+    /// Окно отладки: полноэкранная диагностика поверх идущей игры
+    /// (ui/debug_window.cpp). Только в сборках с VOXEL_DEV_TOOLS.
+    Debug,
 };
 
 /// Файл уведомлений сторонних лицензий в ассетах: сборка кладёт его из
@@ -661,6 +665,26 @@ public:
     f32 settingsScrollMax() const { return settingsScroll.maxOffset; }
     f32 settingsScrollOffset() const { return settingsScroll.offset; }
 
+    // ---- Окно отладки (ui/debug_window.cpp) ----
+    //
+    // Данные приходят готовыми: main.cpp раз в секунду, пока окно
+    // открыто, собирает строки (debug/debug_report.h) и кладёт их сюда.
+
+    /// Открыть окно отладки. В сборке без VOXEL_DEV_TOOLS — ничего.
+    void openDebugWindow();
+    bool debugWindowOpen() const { return screen == Screen::Debug; }
+    dbg::Tab debugTab() const { return debugTab_; }
+    void setDebugTab(dbg::Tab t) { debugTab_ = t; }
+    /// Шапка и страницы вкладок — из одного снимка.
+    void setDebugReport(std::vector<dbg::Row> header,
+                        std::array<dbg::Page, dbg::TAB_COUNT> pages);
+    /// «Copy logs»: кладёт журнал в буфер обмена — дело платформы,
+    /// поэтому колбэк ставит main.cpp. Итог — noteLogsCopied.
+    std::function<void()> onCopyLogs;
+    void noteLogsCopied(bool ok);
+    /// Модель вкладки «Журнал» — для проверок.
+    dbg::LogView& debugLogView() { return debugLog_; }
+
     /// Уведомления сторонних лицензий для экрана «Правовая информация» —
     /// файл LEGAL_NOTICES_FILE из ассетов. init() читает его сам;
     /// проверки и uishot, у которых нет устройства, — через этот вызов.
@@ -819,6 +843,7 @@ public:
             case Screen::IsoSnapshot:
             case Screen::GenLayers:
             case Screen::Legal:
+            case Screen::Debug:
             case Screen::MainMenu:
             case Screen::Presentation:
                 return false;
@@ -1227,6 +1252,9 @@ private:
     void drawIsoSnapshotScreen();
     void drawGenLayersScreen();
     void drawLegalScreen();
+    void drawDebugScreen();
+    void drawDebugPage(const Rect& area);
+    void drawDebugLogs(const Rect& area);
     /// Экранная клавиатура. Область — то, что от экрана осталось.
     void drawKeyboard(Rect area);
     void drawCraftingScreen(player::Player& player);
@@ -1369,6 +1397,23 @@ private:
     Scroll tradeScroll;
     /// Правовая информация: уведомления лицензий — сотни строк.
     Scroll legalScroll;
+
+    // ---- Окно отладки (ui/debug_window.cpp) ----
+    dbg::Tab debugTab_ = dbg::Tab::Overview;
+    std::vector<dbg::Row> debugHeader_;
+    std::array<dbg::Page, dbg::TAB_COUNT> debugPages_{};
+    u64 debugReportSeq_ = 0;
+    dbg::LogView debugLog_;
+    Scroll debugScroll_[dbg::TAB_COUNT];
+    Scroll debugLogScroll_;
+    /// Строки журнала после переноса — пересобираются, когда меняется
+    /// видимый список (LogView::version) или ширина.
+    struct DebugLogLine { std::string text; UiColor color; };
+    std::vector<DebugLogLine> debugLogLines_;
+    u64 debugLogVersion_ = 0;
+    f32 debugLogWrapW_ = -1.f, debugLogWrapGlyph_ = -1.f;
+    f64 debugCopiedAt_ = -1.0;
+    bool debugCopyOk_ = false;
     /// Текст уведомлений (loadLegalNotices) и его строки после
     /// переноса. Переносится не каждый кадр, а когда меняются ширина,
     /// размер букв или язык: файл — почти сорок килобайт.
