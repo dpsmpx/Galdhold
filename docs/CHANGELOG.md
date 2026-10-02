@@ -7,8 +7,8 @@
 - **Сборка в Termux снята** (решение автора). Удалены `build.sh`
   (ручная сборка APK на телефоне), `tools/termux-setup.sh`,
   `tools/termux-doctor.sh` и `tools/ndk-common.sh`; их код сохранён в
-  ветке `termux-support-code` (снимок `main` до удаления) и не
-  поддерживается. APK собирает только gradle — `build_gradle.sh`, CI;
+  ветке `termux-support-code` (снимок `main` до удаления) — архив и
+  резервная копия: не обновляется и не проверяется. APK собирает только gradle — `build_gradle.sh`, CI;
   `third_party` — `tools/hostcheck/run.sh --deps`.
 - **Журнал больше не копируется в `/sdcard/Android/media/<пакет>`**:
   копия была нужна, чтобы читать его из Termux. `crash::init(имя,
