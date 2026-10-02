@@ -4411,6 +4411,78 @@ void testInventoryTapDoesOneThing() {
 }
 
 // ------------------------------------------------------------
+// Деньги не читаются как цифра (docs/audits/UI_UX_AUDIT_V1.md, И3).
+//
+// Знак валюты шёл из словаря: «g», в русской игре — «з». А «З» в
+// шрифте 5x7 — почти та же фигура, что «3»: ноль золота на HUD, в
+// сумке и у алтаря читался как «0 3», тысяча двести — как «1 200 3».
+// Похожесть здесь — форма, а не число разных пикселей, поэтому
+// спрашивается смысл: после суммы — не буква и не цифра, а свой знак
+// монеты, один на все языки, с залитым телом, какого нет ни у одной
+// буквы и цифры.
+// ------------------------------------------------------------
+void testCurrencyMarkIsNotALetter() {
+    group("валюта: знак монеты, а не буква");
+
+    const auto wasLanguage = config::L().language();
+    for (const auto lang : { config::Language::English, config::Language::Russian }) {
+        config::L().setLanguage(lang);
+        char buf[48];
+        items::Wallet{ 0 }.format(buf, sizeof(buf));
+        const std::string s0 = buf;
+        items::Wallet{ 1200 }.format(buf, sizeof(buf));
+        const std::string s1 = buf;
+        const std::string coin = std::string(" ") + items::COIN_MARK;
+        char m[96];
+        std::snprintf(m, sizeof(m), "%s: «%s» и «%s»",
+                      lang == config::Language::Russian ? "RU" : "EN", s0.c_str(), s1.c_str());
+        check(s0 == "0" + coin && s1 == "1 200" + coin, m);
+    }
+    config::L().setLanguage(wasLanguage);
+
+    // Знак — символ, а не буква или цифра: ни латиница, ни кириллица.
+    usize i = 0;
+    const std::string mark = items::COIN_MARK;
+    const u32 cp = ui::utf8Next(mark.data(), mark.size(), i);
+    check(i == mark.size() && cp == ui::COIN_CODEPOINT, "знак — ровно один символ U+00A4");
+    const bool alnum = (cp >= '0' && cp <= '9') || (cp >= 'A' && cp <= 'Z') ||
+                       (cp >= 'a' && cp <= 'z') || (cp >= 0x400 && cp <= 0x4FF);
+    check(!alnum, "и это не буква и не цифра");
+
+    // Шрифт его рисует, и рисует своим знаком.
+    const int g = ui::glyphIndex(cp);
+    check(g >= 0, "в шрифте для него есть клетка");
+    if (g < 0) return;
+    const u8* coinRows = (g < ui::FONT_COUNT) ? ui::FONT[g] : ui::FONT_CYR[g - ui::FONT_COUNT];
+    auto bodyRows = [](const u8* rows) {
+        int full = 0;
+        for (int r = 0; r < ui::FONT_H; ++r) full += rows[r] == 0x1F;
+        return full;
+    };
+    auto isText = [](int idx) {
+        // Цифры, латиница и кириллица — то, с чем знак спутать нельзя.
+        if (idx < ui::FONT_COUNT) {
+            const int c = idx + ui::FONT_FIRST;
+            return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z');
+        }
+        return idx - ui::FONT_COUNT < 33;   // А..Я и Ё
+    };
+    check(bodyRows(coinRows) >= 2, "у монеты залитое тело — две полные строки");
+    int lookalikes = 0;
+    for (int k = 0; k < ui::GLYPH_COUNT; ++k) {
+        if (k == g || !isText(k)) continue;
+        const u8* rows = (k < ui::FONT_COUNT) ? ui::FONT[k] : ui::FONT_CYR[k - ui::FONT_COUNT];
+        // Две полные строки через одну, а между ними не меньше четырёх
+        // точек, — тело монеты. У букв и цифр такого нет.
+        for (int r = 0; r + 2 < ui::FONT_H; ++r) {
+            if (rows[r] == 0x1F && rows[r + 2] == 0x1F &&
+                __builtin_popcount(rows[r + 1]) >= 4) { ++lookalikes; break; }
+        }
+    }
+    check(lookalikes == 0, "ни у одной буквы и цифры нет такого тела");
+}
+
+// ------------------------------------------------------------
 // Русский язык виден.
 //
 // Таблица русских строк была заполнена целиком, переключатель в

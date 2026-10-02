@@ -3,7 +3,6 @@
  * @brief Предметы: определения, инвентарь, лут, подбор, использование.
  */
 #include "currency.h"
-#include "../config/localization.h"
 #include <cstdio>
 
 namespace items {
@@ -25,9 +24,10 @@ void Wallet::format(char* buf, usize bufSize) const {
         }
         buf[out++] = tmp[i];
     }
-    // Значок валюты — из словаря: в русской игре кошелёк писал
-    // «600 g».
-    const char* mark = config::tr("g");
+    // Знак — монета, одна на все языки. Раньше он шёл из словаря:
+    // в русской игре кошелёк писал «600 g», потом «600 з», а «з» в
+    // шрифте 5x7 — почти цифра 3.
+    const char* mark = COIN_MARK;
     if (out + 1 < bufSize) buf[out++] = ' ';
     for (const char* m = mark; *m && out + 1 < bufSize; ++m) buf[out++] = *m;
     buf[out] = '\0';

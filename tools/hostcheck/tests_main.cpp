@@ -103,6 +103,7 @@ void testInventoryShowsEverySlot();
 void testSortButtonOnEveryScreen();
 void testInventoryTapDoesOneThing();
 void testRussianTextIsActuallyDrawn();
+void testCurrencyMarkIsNotALetter();
 void testSettingsFitAndDoSomething();
 void testDialogueReadsAsAConversation();
 void testQuestLogAnswersWhatToDoNow();
@@ -381,6 +382,7 @@ int main(int argc, char** argv) {
     RUN(testSortButtonOnEveryScreen);
     RUN(testInventoryTapDoesOneThing);
     RUN(testRussianTextIsActuallyDrawn);
+    RUN(testCurrencyMarkIsNotALetter);
     RUN(testSettingsFitAndDoSomething);
     RUN(testDialogueReadsAsAConversation);
     RUN(testQuestLogAnswersWhatToDoNow);
