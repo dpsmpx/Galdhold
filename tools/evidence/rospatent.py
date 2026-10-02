@@ -31,6 +31,8 @@ from xml.sax.saxutils import escape
 PROJ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SRC = os.path.join(PROJ, 'app', 'src', 'main', 'cpp')
 
+REFERAT_LIMIT = 900
+
 # Фрагменты: файл и диапазон строк. Начало точки входа, ядро живого
 # мира, генерация рельефа и шейдер — по ним программа узнаётся.
 FRAGMENTS = [
@@ -48,8 +50,10 @@ def git(*args):
 
 def source_size_kb():
     total = 0
-    for sub in ('src', 'shaders'):
-        for root, _, names in os.walk(os.path.join(SRC, sub)):
+    dirs = [os.path.join(SRC, 'src'), os.path.join(SRC, 'shaders'),
+            os.path.join(PROJ, 'app', 'src', 'main', 'java')]
+    for d in dirs:
+        for root, _, names in os.walk(d):
             for n in names:
                 total += os.path.getsize(os.path.join(root, n))
     return total // 1024
@@ -64,12 +68,11 @@ def referat(name, holder, author, commit):
 Название: «{name}»
 Аннотация: компьютерная ролевая игра с открытым трёхмерным воксельным
 миром. Программа порождает из зерна мира рельеф, реки, растительность и
-постройки; моделирует поселения, которые живут без игрока (жители с
-профессиями, склад из предметов, цены от запаса, караваны и переселение
-между поселениями региона, пересчёт за время отсутствия); реализует бой,
-существ, задания, ремесло, торговлю и развитие персонажа; выводит
-изображение собственным движком на Vulkan, звук — процедурным синтезом;
-сохраняет мир каталогом с проверкой целостности.
+постройки; моделирует поселения, которые живут без игрока (профессии,
+склад, цены от запаса, караваны, переселение, пересчёт за время
+отсутствия); реализует бой, существ, задания, ремесло, торговлю и
+развитие персонажа; выводит изображение собственным движком на Vulkan,
+звук — процедурным синтезом; сохраняет мир с проверкой целостности.
 Тип реализующей ЭВМ: смартфоны и планшеты на процессорах ARM64 с
 поддержкой Vulkan 1.1; персональные компьютеры x86-64.
 Язык: C++20, GLSL, Java.
@@ -177,8 +180,13 @@ def main():
     commit = git('rev-parse', a.commit)
     today = datetime.date.today().strftime('%d.%m.%Y')
     os.makedirs(a.out, exist_ok=True)
+    text = referat(a.name, a.holder, a.author, commit)
+    # Поле реферата в форме на Госуслугах принимает не больше 900 знаков.
+    if len(text.strip()) > REFERAT_LIMIT:
+        print(f'✗ реферат — {len(text.strip())} знаков, предел поля — {REFERAT_LIMIT}')
+        return 1
     with open(os.path.join(a.out, 'referat.txt'), 'w', encoding='utf-8') as f:
-        f.write(referat(a.name, a.holder, a.author, commit))
+        f.write(text)
     src = os.path.join(a.out, 'deposit.fodt')
     with open(src, 'w', encoding='utf-8') as f:
         f.write(fodt(a.name, a.holder, a.author, commit, today))
