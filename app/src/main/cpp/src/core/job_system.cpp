@@ -12,7 +12,36 @@
 #include <thread>
 #include <vector>
 
+#if defined(_WIN32)
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  include <windows.h>
+#endif
+
 namespace jobs {
+
+namespace {
+
+/// Воркер уступает поток отрисовки. Воркеров на один меньше, чем
+/// ядер, но кадр делят ещё поток драйвера видеокарты, звук и сама
+/// система; на равных приоритетах планировщик Windows отдаёт ядро по
+/// очереди квантами в десятки миллисекунд, и отрисовка, вставшая в
+/// очередь за мешером, теряет кадр. Ниже обычного воркер работает,
+/// когда отрисовке ядро не нужно. На Android — только по замеру на
+/// телефоне (TODO.md, «Производительность», A4): там большие ядра
+/// наперечёт, и уступчивый воркер может не успевать подгружать мир.
+void lowerWorkerPriority() {
+#if defined(_WIN32)
+    if (!SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL))
+        LOGW("JobSystem: приоритет воркера не снижен (%lu)", GetLastError());
+#endif
+}
+
+} // namespace
 
 thread_local u32 JobSystem::tlsWorkerId_ = 0xFFFFFFFFu;
 JobSystem gJobs;
@@ -135,6 +164,7 @@ bool JobSystem::trySteal(Job& out, u32 myId) {
 
 void JobSystem::workerLoop(u32 workerId) {
     tlsWorkerId_ = workerId;
+    lowerWorkerPriority();
     bool woke = false;
     for (;;) {
         Job j;

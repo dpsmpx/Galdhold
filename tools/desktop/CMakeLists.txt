@@ -66,8 +66,9 @@ if(WIN32)
     add_library(zlib_static STATIC ${ZLIB_SOURCES})
     target_include_directories(zlib_static SYSTEM PUBLIC "${TP}/zlib")
     set(ZLIB_LIB zlib_static)
-    # Потоки C++ MinGW-w64 стоят на winpthreads.
-    set(SYSTEM_LIBS pthread)
+    # Потоки C++ MinGW-w64 стоят на winpthreads; winmm — шаг таймера
+    # для предела кадров на старой Windows (core/frame_pacer.cpp).
+    set(SYSTEM_LIBS pthread winmm)
 else()
     find_library(VULKAN_LIB NAMES vulkan libvulkan.so.1 REQUIRED)
     set(ZLIB_LIB z)

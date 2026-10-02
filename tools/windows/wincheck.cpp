@@ -9,15 +9,28 @@
 // пользователя с кириллицей). Это проверяется настоящим кодом игры —
 // core/file_io, настройки, файл сохранения, журнал, — собранным под
 // Windows и запущенным под Wine (tools/windows/check.sh, CI).
+//
+// Сюда же — предел кадров (свой таймер Windows) и приоритет воркеров.
+// Шага системного таймера в 15,6 мс у Wine нет: прежний sleep_for здесь
+// тоже прошёл бы, — проверяется, что таймер Windows ждёт ровно и не
+// просыпается раньше срока. Рывки на настоящей Windows — приёмка W9.
 // ============================================================
 #include "core/crashlog.h"
 #include "core/file_io.h"
+#include "core/frame_pacer.h"
+#include "core/job_system.h"
 #include "config/settings.h"
 #include "save/save_file.h"
+#include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <string>
 #include <vector>
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
 
 #include "../hostcheck/check.h"
 
@@ -97,6 +110,50 @@ int main() {
         }
         check(std::string(line).find("строка журнала") != std::string::npos,
               "строка дошла до файла");
+    }
+
+    group("предел кадров: таймер Windows");
+    {
+        // 60 кадров, работа кадра — ноль: всё время кадра — ожидание.
+        using clock = std::chrono::steady_clock;
+        core::FramePacer pacer;
+        pacer.setCap(60);
+        pacer.wait();   // первый срок — «сейчас», сетка начинается с него
+        std::vector<double> ms;
+        auto prev = clock::now();
+        for (int i = 0; i < 60; ++i) {
+            pacer.wait();
+            const auto t = clock::now();
+            ms.push_back(std::chrono::duration<double, std::milli>(t - prev).count());
+            prev = t;
+        }
+        double sum = 0.0;
+        for (double v : ms) sum += v;
+        const double mean = sum / (double)ms.size();
+        std::sort(ms.begin(), ms.end());
+        const double p95 = ms[ms.size() * 95 / 100];
+        std::printf("    кадр: среднее %.2f мс, 95%% — %.2f, наибольшее %.2f, наименьшее %.2f\n",
+                    mean, p95, ms.back(), ms.front());
+        check(std::fabs(mean - 1000.0 / 60.0) < 0.5, "в среднем — 16,67 мс на кадр");
+        check(p95 < 1000.0 / 60.0 + 3.0, "95% кадров — не дольше срока на 3 мс");
+        check(ms.front() > 1000.0 / 60.0 - 3.0, "раньше срока на 3 мс никто не проснулся");
+    }
+
+    group("воркеры уступают поток отрисовки");
+    {
+        jobs::JobSystem js;
+        js.start(2);
+        std::atomic<int> prio{THREAD_PRIORITY_ERROR_RETURN};
+        jobs::Counter done;
+        js.submit(&done, [](void* p) {
+            static_cast<std::atomic<int>*>(p)->store(GetThreadPriority(GetCurrentThread()));
+        }, &prio);
+        done.wait();
+        js.stop();
+        check(prio.load() == THREAD_PRIORITY_BELOW_NORMAL,
+              "воркер — ниже обычного (THREAD_PRIORITY_BELOW_NORMAL)");
+        check(GetThreadPriority(GetCurrentThread()) == THREAD_PRIORITY_NORMAL,
+              "поток, который их запустил, — обычный");
     }
 
     return summary();

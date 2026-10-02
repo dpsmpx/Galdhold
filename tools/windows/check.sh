@@ -36,10 +36,10 @@ done
 $CXX -fuse-ld=lld -static -std=c++20 -O1 -femulated-tls -fno-exceptions -fno-rtti \
      -I"$SRC" -isystem "$TP/zlib" -isystem "$TP/glm" \
      "$PROJ/tools/windows/wincheck.cpp" \
-     "$SRC"/core/{file_io,crashlog,shared_dir}.cpp \
+     "$SRC"/core/{file_io,crashlog,shared_dir,frame_pacer,job_system}.cpp \
      "$SRC"/config/{settings,graphics}.cpp \
      "$SRC"/save/{save_file,zlib_util}.cpp \
-     "$OUT"/obj/z_*.o -lpthread -o "$OUT/wincheck.exe"
+     "$OUT"/obj/z_*.o -lpthread -lwinmm -o "$OUT/wincheck.exe"
 
 echo "==> Под Wine..."
 cd "$OUT"
