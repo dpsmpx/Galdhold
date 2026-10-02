@@ -5,6 +5,10 @@
 #include "log_ring.h"
 #include <atomic>
 #include <cstdio>
+#include <mutex>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace crash {
 

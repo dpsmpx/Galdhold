@@ -5,6 +5,7 @@
 #include "debug_metrics.h"
 #include <chrono>
 #include <cmath>
+#include <mutex>
 
 namespace dbg {
 

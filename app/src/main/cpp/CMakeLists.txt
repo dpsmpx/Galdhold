@@ -169,6 +169,9 @@ add_library(native-lib SHARED
     src/main.cpp
     src/content/content.cpp
 
+    # Окно отладки: страницы из снимка замеров (сбор — в движке)
+    src/debug/debug_report.cpp
+
     # Настройки, строки игры, таймер игры
     src/config/localization.cpp
     src/config/playtime.cpp
