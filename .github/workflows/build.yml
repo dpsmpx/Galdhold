@@ -317,6 +317,10 @@ jobs:
           fi
           echo "✓ APK содержит библиотеку с точкой входа, шейдеры и несжатые .so"
 
+          # Растровых картинок в APK нет: их может принести и
+          # зависимость сборки, которой в репозитории нет.
+          python3 tools/hostcheck/check_raster.py --apk "$APK"
+
       - name: Выгрузка APK
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -371,6 +375,7 @@ jobs:
               exit 1
           fi
           echo "✓ APK полигона: библиотека движка с точкой входа, шейдеры, палитра, игры нет"
+          python3 tools/hostcheck/check_raster.py --apk "$APK"
 
       - name: Выгрузка APK полигона
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
