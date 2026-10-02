@@ -18,7 +18,9 @@
 #include "../core/log_ring.h"
 #include "../config/settings.h"
 #include <algorithm>
+#include <array>
 #include <cstdio>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -121,6 +123,7 @@ void UiSystem::drawDebugScreen() {
         const f32 tabW   = tabsW / (f32)dbg::TAB_COUNT;
         for (u32 i = 0; i < dbg::TAB_COUNT; ++i) {
             const Rect r{ left + tabW * (f32)i, y, tabW - layout_.dp(2.f), tabH };
+            debugTabRects_[i] = r;
             const bool active = (u32)debugTab_ == i;
             const int idx = ui_.pushInteractiveRect(r, [this, i]() { debugTab_ = (dbg::Tab)i; });
             const bool pressed = ui_.isInteractivePressed(idx);
@@ -135,11 +138,14 @@ void UiSystem::drawDebugScreen() {
                      pressed ? theme::Ink : theme::TextPrimary);
         }
         const Rect c{ right - closeW, y, closeW, tabH };
+        debugCloseRect_ = c;
         drawButton(c, "X", ButtonTone::Normal, true, [this]() { closeToPrevious(); });
         y += tabH + pad;
     }
 
     const Rect area{ left, y, right - left, layout_.bottom() - pad - y };
+    debugContentRect_ = area;
+    debugButtonRects_.clear();
     if (area.h <= line) return;
     if (debugTab_ == dbg::Tab::Logs) drawDebugLogs(area);
     else                             drawDebugPage(area);
@@ -242,6 +248,7 @@ void UiSystem::drawDebugLogs(const Rect& area) {
         const f32 w = ui_.textWidth(b.label, theme::TEXT_LABEL) + pad * 3.f;
         if (x > area.x && x + w > area.x + area.w) { x = area.x; y += btnH + pad; }
         const Rect r{ x, y, w, btnH };
+        debugButtonRects_.push_back({ b.label, r });
         const int idx = ui_.pushInteractiveRect(r, b.tap);
         const bool pressed = ui_.isInteractivePressed(idx);
         ui_.rect(r.x, r.y, r.w, r.h, pressed ? theme::Accent

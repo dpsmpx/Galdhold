@@ -10292,6 +10292,101 @@ void testLegalScreen() {
 }
 
 // ------------------------------------------------------------
+// Окно отладки: вход, вкладки, касания (ui/debug_window.cpp).
+//
+// Нажимаются только вкладки, закрытие и кнопки журнала; касание по
+// строкам ничего не делает и в игру не уходит — пока окно открыто,
+// ввод игры заблокирован, а мир живёт.
+// ------------------------------------------------------------
+void testDebugWindow() {
+    group("окно отладки: вход из настроек, вкладки, касания, журнал");
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings() = config::Settings{};
+    char m[200];
+
+    for (const auto& sz : { std::array<i32, 3>{ 2400, 1080, 420 },
+                            std::array<i32, 3>{ 1080, 2400, 420 },
+                            std::array<i32, 3>{ 640, 360, 160 } }) {
+        UiRig rig(sz[0], sz[1], sz[2]);
+
+        // ---- Вход: последняя строка вкладки «Интерфейс» ----
+        rig.sys.openScreen(ui::Screen::Settings);
+        rig.tap([&] { return rig.sys.settingsTabRect((u32)ui::SettingsTab::Ui); });
+        rig.frame();
+        rig.sys.scrollSettingsTo(rig.sys.settingsScrollMax());
+        const u32 last = ui::settingsRowCount(ui::SettingsTab::Ui) - 1;
+        rig.tap([&] { return rig.sys.settingsLayout().row(last); });
+        std::snprintf(m, sizeof(m), "%dx%d: из настроек открывается окно отладки", sz[0], sz[1]);
+        check(rig.sys.screen == ui::Screen::Debug, m);
+        check(rig.sys.paused(), "под окном ввод игры заблокирован");
+
+        // ---- Данные: шапка и страница из снимка ----
+        dbg::Snapshot snap;
+        platform::SystemSampler::Sample sys;
+        dbg::GameState g;
+        g.device.model = "TestPhone";
+        const dbg::Inputs in{ snap, sys, g, 1.0 };
+        std::array<dbg::Page, dbg::TAB_COUNT> pages{};
+        for (u32 i = 0; i < dbg::TAB_COUNT; ++i) pages[i] = dbg::buildPage((dbg::Tab)i, in);
+        rig.sys.setDebugReport(dbg::buildHeader(in), std::move(pages));
+        rig.sys.setDebugTab(dbg::Tab::Overview);
+        std::vector<std::string> drawn;
+        rig.sys.setTextSink(&drawn);
+        rig.frame();
+        rig.sys.setTextSink(nullptr);
+        auto has = [&](const char* w) {
+            for (const std::string& s : drawn) if (s.find(w) != std::string::npos) return true;
+            return false;
+        };
+        check(has("TestPhone") && has("Overview") && has("CPU frame"),
+              "видны шапка, вкладки и строки обзора");
+        check(has("N/A"), "неизвестное — N/A");
+
+        // ---- Касание по строкам — ничего ----
+        const ui::Rect area = rig.sys.debugContentRect();
+        check(area.w > 0.f && area.h > 0.f, "область страницы есть");
+        const usize tabsBefore = (usize)rig.sys.debugTab();
+        rig.tap([&] { return area; });
+        check(rig.sys.screen == ui::Screen::Debug && (usize)rig.sys.debugTab() == tabsBefore,
+              "касание по строкам не закрывает окно и не меняет вкладку");
+
+        // ---- Вкладки: каждая — не мельче пальца и нажимается ----
+        bool tabsOk = true, tabsBig = true;
+        for (u32 i = 0; i < dbg::TAB_COUNT; ++i) {
+            rig.tap([&] { return rig.sys.debugTabRect((dbg::Tab)i); });
+            if ((u32)rig.sys.debugTab() != i) tabsOk = false;
+            if (rig.sys.debugTabRect((dbg::Tab)i).h + 0.5f < rig.sys.layout().dp(ui::theme::TOUCH_MIN_DP))
+                tabsBig = false;
+        }
+        std::snprintf(m, sizeof(m), "%dx%d: все шесть вкладок нажимаются", sz[0], sz[1]);
+        check(tabsOk, m);
+        check(tabsBig, "вкладки не мельче пальца");
+
+        // ---- Журнал: Copy logs зовёт платформу ----
+        rig.sys.setDebugTab(dbg::Tab::Logs);
+        int copies = 0;
+        rig.sys.onCopyLogs = [&]() { ++copies; rig.sys.noteLogsCopied(true); };
+        rig.frame();
+        const ui::Rect copyR = rig.sys.debugButtonRect("Copy logs");
+        check(copyR.w > 0.f, "кнопка Copy logs на месте");
+        rig.tap([&] { return rig.sys.debugButtonRect("Copy logs"); });
+        check(copies == 1, "Copy logs кладёт журнал в буфер обмена ровно раз");
+        rig.tap([&] { return rig.sys.debugButtonRect("Error"); });
+        check(rig.sys.debugLogView().filter() == crash::LevelFilter::Error, "фильтр «ошибки» нажимается");
+        rig.sys.onCopyLogs = nullptr;
+
+        // ---- Закрытие и «назад» ----
+        rig.tap([&] { return rig.sys.debugCloseRect(); });
+        check(rig.sys.screen == ui::Screen::Settings, "закрытие — туда, откуда открыли");
+        rig.sys.openDebugWindow();
+        rig.sys.onBackPressed();
+        check(rig.sys.screen == ui::Screen::Settings, "«назад» закрывает окно");
+        check(rig.sys.debugTab() == dbg::Tab::Logs, "вкладка помнится до конца сеанса");
+    }
+    config::settings() = savedCfg;
+}
+
+// ------------------------------------------------------------
 // Главное меню: вход в игру, миры, настройки, выход; стопка «назад».
 // ------------------------------------------------------------
 void testMainMenuNavigation() {
@@ -38410,6 +38505,7 @@ int main() {
     testGraphicsSettingsEffects();
     testFileIo();
     testDebugReport();
+    testDebugWindow();
     testResumeLeavesNoGhosts();
     testWaterSortedByWaterCenter();
     testSettingsTogglesActuallyToggle();

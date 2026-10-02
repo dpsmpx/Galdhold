@@ -684,6 +684,15 @@ public:
     void noteLogsCopied(bool ok);
     /// Модель вкладки «Журнал» — для проверок.
     dbg::LogView& debugLogView() { return debugLog_; }
+    /// Где окно отладки нарисовало вкладку, закрытие, область страницы
+    /// и кнопку журнала в последнем кадре — для проверок касаний.
+    Rect debugTabRect(dbg::Tab t) const { return debugTabRects_[(u32)t]; }
+    Rect debugCloseRect() const { return debugCloseRect_; }
+    Rect debugContentRect() const { return debugContentRect_; }
+    Rect debugButtonRect(const std::string& label) const {
+        for (const auto& b : debugButtonRects_) if (b.first == label) return b.second;
+        return Rect{};
+    }
 
     /// Уведомления сторонних лицензий для экрана «Правовая информация» —
     /// файл LEGAL_NOTICES_FILE из ассетов. init() читает его сам;
@@ -1414,6 +1423,9 @@ private:
     f32 debugLogWrapW_ = -1.f, debugLogWrapGlyph_ = -1.f;
     f64 debugCopiedAt_ = -1.0;
     bool debugCopyOk_ = false;
+    std::array<Rect, dbg::TAB_COUNT> debugTabRects_{};
+    Rect debugCloseRect_{}, debugContentRect_{};
+    std::vector<std::pair<std::string, Rect>> debugButtonRects_;
     /// Текст уведомлений (loadLegalNotices) и его строки после
     /// переноса. Переносится не каждый кадр, а когда меняются ширина,
     /// размер букв или язык: файл — почти сорок килобайт.

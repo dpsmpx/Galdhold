@@ -2494,7 +2494,9 @@ u32 settingsRowCount(SettingsTab tab) {
         // прозрачность стика, размер и прозрачность кнопок, вход в
         // редактор раскладки.
         case SettingsTab::Input:  return 10u;
-        case SettingsTab::Ui:     return 4u;
+        // Масштаб, прозрачность, кадры в секунду, координаты; в сборке
+        // с инструментами разработчика — ещё вход в окно отладки.
+        case SettingsTab::Ui:     return VOXEL_DEV_TOOLS ? 5u : 4u;
         case SettingsTab::Audio:  return 3u;
         // Язык, автосейв, его интервал, журнал; снимок мира, слои
         // генерации и правовая информация — кнопками. Было пять при
