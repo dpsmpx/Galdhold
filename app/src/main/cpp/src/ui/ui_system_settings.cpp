@@ -188,7 +188,7 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &cfg::settings().cameraSensitivity,
                              0.1f, 5.0f, T(StrKey::Settings_CameraSens),
-                             0.05f, [this](float){ notifySettingsChanged(); });
+                             0.05f, [this](float){ notifySettingsChanged(); }, SliderUnit::Percent);
             }
             // Invert X
             if (Rect r; nextRow(r)) {
@@ -217,35 +217,35 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.joystickRadius,
                              80.f, 220.f, T(StrKey::Settings_JoystickRadius),
-                             5.f, [this](float){ notifySettingsChanged(); });
+                             5.f, [this](float){ notifySettingsChanged(); }, SliderUnit::PercentOf, cfg::Settings{}.joystickRadius);
             }
             // Deadzone
             if (Rect r; nextRow(r)) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.joystickDeadzone,
                              0.05f, 0.40f, T(StrKey::Settings_JoystickDeadzone),
-                             0.01f, [this](float){ notifySettingsChanged(); });
+                             0.01f, [this](float){ notifySettingsChanged(); }, SliderUnit::Percent);
             }
             // Прозрачность джойстика
             if (Rect r; nextRow(r)) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.joystickOpacity,
                              0.2f, 1.0f, T(StrKey::Settings_JoystickOpacity),
-                             0.05f, [this](float){ notifySettingsChanged(); });
+                             0.05f, [this](float){ notifySettingsChanged(); }, SliderUnit::Percent);
             }
             // Размер кнопок
             if (Rect r; nextRow(r)) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.buttonScale,
                              0.6f, 1.6f, T(StrKey::Settings_ButtonScale),
-                             0.05f, [this](float){ notifySettingsChanged(); });
+                             0.05f, [this](float){ notifySettingsChanged(); }, SliderUnit::Percent);
             }
             // Прозрачность кнопок
             if (Rect r; nextRow(r)) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.buttonOpacity,
                              0.2f, 1.0f, T(StrKey::Settings_ButtonOpacity),
-                             0.05f, [this](float){ notifySettingsChanged(); });
+                             0.05f, [this](float){ notifySettingsChanged(); }, SliderUnit::Percent);
             }
             // Раскладка кнопок (ТЗ 5.2): нажал — и сразу видишь HUD,
             // по которому раскладываешь. Тумблер «режим перемещения»
@@ -266,13 +266,13 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                 sliderWidget(ui_, r, &s.uiScale, theme::USER_SCALE_MIN,
                              theme::USER_SCALE_MAX,
                              T(StrKey::Settings_UiScale), 0.05f,
-                             [this](float){ notifySettingsChanged(); });
+                             [this](float){ notifySettingsChanged(); }, SliderUnit::Percent);
             }
             if (Rect r; nextRow(r)) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.uiOpacity, 0.4f, 1.0f,
                              T(StrKey::Settings_UiOpacity), 0.05f,
-                             [this](float){ notifySettingsChanged(); });
+                             [this](float){ notifySettingsChanged(); }, SliderUnit::Percent);
             }
             if (Rect r; nextRow(r)) {
                 int idx = ui_.pushInteractiveRect(r, [this]() {
@@ -303,19 +303,19 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.masterVolume, 0.f, 1.f,
                              T(StrKey::Settings_Master), 0.05f,
-                             [this](float){ notifySettingsChanged(); });
+                             [this](float){ notifySettingsChanged(); }, SliderUnit::Percent);
             }
             if (Rect r; nextRow(r)) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.musicVolume, 0.f, 1.f,
                              T(StrKey::Settings_Music), 0.05f,
-                             [this](float){ notifySettingsChanged(); });
+                             [this](float){ notifySettingsChanged(); }, SliderUnit::Percent);
             }
             if (Rect r; nextRow(r)) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.sfxVolume, 0.f, 1.f,
                              T(StrKey::Settings_Sfx), 0.05f,
-                             [this](float){ notifySettingsChanged(); });
+                             [this](float){ notifySettingsChanged(); }, SliderUnit::Percent);
             }
             break;
         }
@@ -349,7 +349,7 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.autosaveInterval, 60.f, 900.f,
                              T(StrKey::Settings_AutosaveInterval), 30.f,
-                             [this](float){ notifySettingsChanged(); });
+                             [this](float){ notifySettingsChanged(); }, SliderUnit::Minutes);
             }
             // Журнал: выключается целиком, вместе с logcat. Отчёт о
             // падении пишется всё равно — см. core/crashlog.h.

@@ -4405,6 +4405,88 @@ void testRussianTermsFromGlossary() {
 }
 
 // ------------------------------------------------------------
+// У чисел в настройках — единицы (docs/audits/UI_UX_AUDIT_V1.md, И21).
+//
+// Ползунки показывали «1.20», «0.15», «140», «300», «6» и «70»: доля
+// это, пиксели, секунды или чанки — не сказано. Теперь у каждого своя
+// единица: проценты, градусы, минуты, метры.
+// ------------------------------------------------------------
+void testSettingsValuesHaveUnits() {
+    group("настройки: у чисел — единицы");
+
+    const auto wasLanguage = config::L().language();
+    config::L().setLanguage(config::Language::Russian);
+    using U = ui::SliderUnit;
+    check(ui::sliderValueText(0.85f, 0.05f, U::Percent, 1.f) == "85%", "доля — в процентах: 85%");
+    check(ui::sliderValueText(85.f, 5.f, U::PercentInt, 1.f) == "85%", "проценты — с «%»");
+    check(ui::sliderValueText(140.f, 5.f, U::PercentOf, 140.f) == "100%",
+          "радиус джойстика по умолчанию — 100%");
+    check(ui::sliderValueText(70.f, 1.f, U::Degrees, 1.f) == "70\xC2\xB0", "угол — в градусах: 70°");
+    check(ui::sliderValueText(300.f, 30.f, U::Minutes, 1.f) == "5 мин", "300 секунд — «5 мин»");
+    check(ui::sliderValueText(330.f, 30.f, U::Minutes, 1.f) == "5 мин 30 с", "330 — «5 мин 30 с»");
+    check(ui::sliderValueText(6.f, 1.f, U::Meters, 32.f) == "192 м", "6 чанков — «192 м»");
+    check(ui::glyphIndex(0x00B0) >= 0, "у шрифта есть градус");
+
+    // На экране: ни одной голой дроби вроде «1.20» ни на одной вкладке,
+    // ни на одном языке.
+    int raw = 0, seen = 0;
+    for (const auto lang : { config::Language::Russian, config::Language::English }) {
+        config::L().setLanguage(lang);
+        for (u32 tab = 0; tab < (u32)ui::SettingsTab::Count; ++tab) {
+            UiRig rig(2400, 1080, 420);
+            rig.sys.screen = ui::Screen::Settings;
+            rig.sys.settingsTab = (ui::SettingsTab)tab;
+            std::vector<std::string> drawn;
+            rig.sys.setTextSink(&drawn);
+            rig.frame();
+            rig.sys.setTextSink(nullptr);
+            for (const std::string& s : drawn) {
+                ++seen;
+                bool digits = false, dot = false, other = false;
+                for (char c : s) {
+                    if (c >= '0' && c <= '9') digits = true;
+                    else if (c == '.') dot = true;
+                    else other = true;
+                }
+                if (!(digits && dot && !other)) continue;
+                ++raw;
+                char m[128];
+                std::snprintf(m, sizeof(m), "вкладка %u: голое число «%s»", tab, s.c_str());
+                check(false, m);
+            }
+        }
+    }
+    config::L().setLanguage(wasLanguage);
+    char m[128];
+    std::snprintf(m, sizeof(m), "строк на вкладках %d: голых дробей — %d", seen, raw);
+    check(raw == 0 && seen > 50, m);
+
+    // И в коде: у каждого ползунка настроек единица названа явно.
+    for (const char* file : { "app/src/main/cpp/src/ui/ui_system_settings.cpp",
+                              "app/src/main/cpp/src/ui/settings_graphics.cpp" }) {
+        const std::string src = readSource(file);
+        if (src.empty()) { check(true, "исходник не найден, проверка пропущена"); continue; }
+        int calls = 0, withUnit = 0;
+        for (usize at = src.find("sliderWidget("); at != std::string::npos;
+             at = src.find("sliderWidget(", at + 1)) {
+            ++calls;
+            // Конец вызова — по парной скобке: внутри бывают лямбды.
+            usize end = at + std::strlen("sliderWidget(");
+            for (int depth = 1; end < src.size() && depth > 0; ++end) {
+                if (src[end] == '(') ++depth;
+                else if (src[end] == ')') --depth;
+            }
+            const std::string call = src.substr(at, end - at);
+            if (call.find("SliderUnit::") != std::string::npos ||
+                call.find("unit, base") != std::string::npos)
+                ++withUnit;
+        }
+        std::snprintf(m, sizeof(m), "%s: ползунков %d, с единицей %d", file, calls, withUnit);
+        check(calls > 0 && calls == withUnit, m);
+    }
+}
+
+// ------------------------------------------------------------
 // Каждая цель касания — не мельче нормы, и цели не перекрываются
 // (docs/audits/UI_UX_AUDIT_V1.md, И8, И7).
 //

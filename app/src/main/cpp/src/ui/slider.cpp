@@ -48,6 +48,42 @@ void labelAndValue(UiContext& ui, Rect r, const std::string& label,
 }
 } // namespace
 
+std::string sliderValueText(float v, float step, SliderUnit unit, float base) {
+    char buf[48];
+    switch (unit) {
+        case SliderUnit::Percent:
+            std::snprintf(buf, sizeof(buf), "%d%%", (int)std::lround(v * 100.f));
+            break;
+        case SliderUnit::PercentInt:
+            std::snprintf(buf, sizeof(buf), "%d%%", (int)std::lround(v));
+            break;
+        case SliderUnit::PercentOf:
+            std::snprintf(buf, sizeof(buf), "%d%%",
+                          (int)std::lround(v / (base > 0.f ? base : 1.f) * 100.f));
+            break;
+        case SliderUnit::Degrees:
+            std::snprintf(buf, sizeof(buf), "%d\xC2\xB0", (int)std::lround(v));
+            break;
+        case SliderUnit::Minutes: {
+            const int s = (int)std::lround(v);
+            if (s % 60 == 0)
+                std::snprintf(buf, sizeof(buf), config::tr("%d min"), s / 60);
+            else
+                std::snprintf(buf, sizeof(buf), config::tr("%d min %d s"), s / 60, s % 60);
+            break;
+        }
+        case SliderUnit::Meters:
+            std::snprintf(buf, sizeof(buf), config::tr("%d m"), (int)std::lround(v * base));
+            break;
+        case SliderUnit::Plain:
+        default:
+            if (step >= 1.f) std::snprintf(buf, sizeof(buf), "%d", (int)(v + 0.5f));
+            else             std::snprintf(buf, sizeof(buf), "%.2f", v);
+            break;
+    }
+    return buf;
+}
+
 bool sliderWidget(UiContext& ui,
                   Rect r,
                   float* value,
@@ -55,7 +91,9 @@ bool sliderWidget(UiContext& ui,
                   float maxV,
                   const std::string& label,
                   float step,
-                  std::function<void(float)> onChanged)
+                  std::function<void(float)> onChanged,
+                  SliderUnit unit,
+                  float base)
 {
     if (!value) return false;
 
@@ -73,9 +111,8 @@ bool sliderWidget(UiContext& ui,
     // крупными буквами «сверху» стало почти всегда — пусть будет
     // всегда. Длиннее и дорожка: она больше не делит строку с
     // подписью.
-    char valBuf[32];
-    if (step >= 1.f) std::snprintf(valBuf, sizeof(valBuf), "%d", (int)(*value + 0.5f));
-    else             std::snprintf(valBuf, sizeof(valBuf), "%.2f", *value);
+    char valBuf[48];
+    std::snprintf(valBuf, sizeof(valBuf), "%s", sliderValueText(*value, step, unit, base).c_str());
     const float valueScale = ui.widgetTextScale();
     const float valW = ui.textWidth(valBuf, valueScale);
 
@@ -158,8 +195,7 @@ bool sliderWidget(UiContext& ui,
     // Значение — справа: в строку с подписью, если та встала над
     // дорожкой, иначе в конце дорожки. Число считалось заново уже
     // ПОСЛЕ перетаскивания — берём то же, что показывает бегунок.
-    if (step >= 1.f) std::snprintf(valBuf, sizeof(valBuf), "%d", (int)(*value + 0.5f));
-    else             std::snprintf(valBuf, sizeof(valBuf), "%.2f", *value);
+    std::snprintf(valBuf, sizeof(valBuf), "%s", sliderValueText(*value, step, unit, base).c_str());
     // Над дорожкой строке — место от верха строки до бегунка.
     const float aboveTrack = trackY - thumbOver - r.y;
     const float lineY = stacked

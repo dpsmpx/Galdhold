@@ -10,6 +10,7 @@
 #include "slider.h"
 #include "../config/settings.h"
 #include "../config/localization.h"
+#include "../world/chunk.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -144,13 +145,13 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
         cycleWidget(ui_, r, idx, T(label), names, count, &cur);
     };
     auto slider = [&](GfxRow row, StrKey label, f32 value, f32 lo, f32 hi, f32 step,
-                      auto&& apply) {
+                      SliderUnit unit, f32 base, auto&& apply) {
         const Rect r = G.rows[(u32)row];
         if (!shown(r)) return;
         sliderRows.push_back(r);
         f32 v = value;
         sliderWidget(ui_, r, &v, lo, hi, T(label), step,
-                     [apply](float nv) { apply(nv); });
+                     [apply](float nv) { apply(nv); }, unit, base);
     };
 
     const char* offLowMedHigh[4] = { T(StrKey::Gfx_Off), T(StrKey::Gfx_Low),
@@ -181,10 +182,10 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
         }
     }
     slider(GfxRow::Fov, StrKey::Gfx_Fov, g.fov, cfg::FOV_MIN, cfg::FOV_MAX, 1.f,
-           [personal](float v) { cfg::settings().graphics.fov = std::round(v); personal(); });
+           SliderUnit::Degrees, 1.f, [personal](float v) { cfg::settings().graphics.fov = std::round(v); personal(); });
     slider(GfxRow::RenderScale, StrKey::Gfx_RenderScale, (f32)g.renderScale,
            (f32)cfg::RENDER_SCALE_MIN, (f32)cfg::RENDER_SCALE_MAX, (f32)cfg::RENDER_SCALE_STEP,
-           [custom](float v) {
+           SliderUnit::PercentInt, 1.f, [custom](float v) {
                auto& gg = cfg::settings().graphics;
                const i32 nv = (i32)std::lround(v);
                if (nv == gg.renderScale) return;
@@ -193,7 +194,8 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
            });
     slider(GfxRow::ViewDistance, StrKey::Settings_ViewDistance, (f32)g.viewDistance,
            (f32)cfg::VIEW_DISTANCE_MIN, (f32)cfg::VIEW_DISTANCE_MAX, 1.f,
-           [custom](float v) {
+           // Чанками игрок не мерит: дальность — в метрах (блок — метр).
+           SliderUnit::Meters, (f32)world::CHUNK_SIZE, [custom](float v) {
                auto& gg = cfg::settings().graphics;
                const i32 nv = (i32)std::lround(v);
                if (nv == gg.viewDistance) return;
@@ -210,7 +212,7 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
     // Яркость — в процентах: «105» понятнее, чем «1.05».
     slider(GfxRow::Brightness, StrKey::Gfx_Brightness, std::round(g.brightness * 100.f),
            cfg::BRIGHTNESS_MIN * 100.f, cfg::BRIGHTNESS_MAX * 100.f, cfg::BRIGHTNESS_STEP * 100.f,
-           [personal](float v) { cfg::settings().graphics.brightness = v / 100.f; personal(); });
+           SliderUnit::PercentInt, 1.f, [personal](float v) { cfg::settings().graphics.brightness = v / 100.f; personal(); });
     {
         const char* names[3] = { T(StrKey::Gfx_Off), T(StrKey::Gfx_Balanced),
                                  T(StrKey::Gfx_Performance) };

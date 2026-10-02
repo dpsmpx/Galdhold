@@ -447,6 +447,9 @@
 "ENCHANT" = "ЗАЧАРОВАТЬ"
 "Select an enchantment" = "Выберите зачарование"
 "TO BELT" = "НА ПОЯС"
+"%d min" = "%d мин"
+"%d min %d s" = "%d мин %d с"
+"%d m" = "%d м"
 "TAKE IN HAND" = "В РУКУ"
 "Lost %llu gold — it waits where you fell" = "Потеряно %llu золота — оно ждёт там, где вы пали"
 "Lost %llu gold and %llu XP — the gold waits where you fell" = """\
