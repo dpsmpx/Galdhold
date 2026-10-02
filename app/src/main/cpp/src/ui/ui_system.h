@@ -499,7 +499,8 @@ public:
     void renderBoot(vk::Context& ctx);
 
     Screen screen = Screen::Hud;
-    bool showFps = true;
+    /// Как в настройках по умолчанию: выключен (config::Settings).
+    bool showFps = false;
 
     /// ---- SaveLoad ----
     SaveLoadMode saveLoadMode = SaveLoadMode::Save;

@@ -2050,10 +2050,13 @@ void testNoEnglishOnScreen() {
     const config::Settings savedCfg = config::settingsConst();
     const auto wasLanguage = config::L().language();
     config::settings() = config::Settings{};
-    // Отладочные надписи — не игроку: их читает разработчик, и они
-    // по-английски намеренно.
-    config::settings().showFps = false;
-    config::settings().showCoordinates = false;
+    // Отладочные надписи (счётчик кадров, координаты) — разработчику и
+    // по-английски намеренно, поэтому игроку по умолчанию их нет.
+    // Проверка идёт на настройках по умолчанию, без своего выключателя:
+    // раньше она гасила счётчик сама и не видела, что каждый игрок
+    // смотрит на «FPS 60» (docs/audits/UI_UX_AUDIT_V1.md, И5).
+    check(!config::settingsConst().showFps && !config::settingsConst().showCoordinates,
+          "счётчик кадров и координаты по умолчанию выключены");
     config::L().setLanguage(config::Language::Russian);
 
     constexpr i32 W = 1280, H = 720, DPI = 320;
@@ -2106,8 +2109,7 @@ void testNoEnglishOnScreen() {
         sys.setScreenSize(W, H);
         sys.screen = sc;
         sys.selectedQuest = 0;
-        // Счётчик кадров — разработчику, не игроку.
-        sys.showFps = false;
+        sys.showFps = config::settingsConst().showFps;   // как в игре
         sys.tickUi(1.f / 60.f);
         sys.setTextSink(&drawn);
         sys.buildFrame(pl, wd, 60.f);
@@ -5732,7 +5734,7 @@ void testSettingsButtonsWork() {
     // ---- 7. Сброс возвращает значения по умолчанию ----
     {
         config::settings().invertX      = true;
-        config::settings().showFps      = false;
+        config::settings().showFps      = !config::Settings{}.showFps;   // не по умолчанию
         config::settings().graphics.viewDistance = 12;
         const int seen = changes;
         const ui::SettingsLayout L = sys.settingsLayout();
