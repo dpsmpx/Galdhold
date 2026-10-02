@@ -210,7 +210,7 @@ public:
     ///
     /// Честный способ — выключить проход целиком (render_passes в
     /// settings.cfg) и посмотреть на ПОЛНОЕ время кадра. Разность и
-    /// есть цена прохода. См. docs/audits/RENDER_AUDIT.md.
+    /// есть цена прохода. См. docs/archive/audits/RENDER_AUDIT.md.
     void markPass(GpuPass p);
 
     /// Включить или выключить метки внутри прохода рендера.

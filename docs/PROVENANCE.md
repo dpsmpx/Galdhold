@@ -88,7 +88,7 @@
 | инструмент | для чего | права на результат | обучение на данных |
 |---|---|---|---|
 | Claude Code (Anthropic), потребительские условия от 08.10.2025 | код, документы, проверки | передаются пользователю, «если они есть» | выключить на каждом аккаунте («Help improve Claude») — автор подтверждает в закрытой записи |
-| ChatGPT (OpenAI) | внешние аудиты и разборы (`docs/audits/CHATGPT_AUDIT.md`, ветка `chatgpt`, тексты в `ROADMAP/`) | по условиям OpenAI на дату использования — сверить | выключить («Improve the model for everyone») |
+| ChatGPT (OpenAI) | внешние аудиты и разборы (`docs/archive/audits/CHATGPT_AUDIT.md`, ветка `chatgpt`, тексты в `ROADMAP/`) | по условиям OpenAI на дату использования — сверить | выключить («Improve the model for everyone») |
 | GitHub Copilot | не используется в проекте (если включался — указать) | — | выключить в github.com/settings/copilot |
 
 ## 5. Содержимое игры

@@ -17,7 +17,7 @@ E clampEnum(E v) {
 }
 
 /// Таблица «значение — ключ в файле». Ключи — строчные слова, а не
-/// номера: файл правят руками (docs/audits/RENDER_AUDIT.md), и
+/// номера: файл правят руками (docs/archive/audits/RENDER_AUDIT.md), и
 /// «shadows=medium» читается, а «shadows=2» — нет.
 template <typename E, usize N>
 const char* keyOf(E v, const char* const (&names)[N]) {

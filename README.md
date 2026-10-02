@@ -33,8 +33,8 @@
 > недоступен, поэтому аппаратная проверка не заменяет отдельные
 > validation-погоны на хосте.
 >
-> Что проверено и чем — [docs/audits/CODE_REVIEW.md](docs/audits/CODE_REVIEW.md).
-> Полный аудит игровых цепочек — [docs/audits/GAMEPLAY_AUDIT.md](docs/audits/GAMEPLAY_AUDIT.md).
+> Что проверено и чем — [docs/archive/audits/CODE_REVIEW.md](docs/archive/audits/CODE_REVIEW.md).
+> Полный аудит игровых цепочек — [docs/archive/audits/GAMEPLAY_AUDIT.md](docs/archive/audits/GAMEPLAY_AUDIT.md).
 > Текущие незавершённые хвосты — [TODO.md](TODO.md).
 > Полная история изменений — [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
@@ -1341,16 +1341,16 @@ hostcheck проверяет, что платформа SDL и точка вхо
 
 | Файл | О чём |
 |------|-------|
-| [docs/audits/CODE_REVIEW.md](docs/audits/CODE_REVIEW.md) | что проверено и чем |
-| [docs/audits/ENGINEERING_AUDIT.md](docs/audits/ENGINEERING_AUDIT.md) | инженерный аудит: дефекты, исправления, остаточный долг |
-| [docs/audits/GAMEPLAY_AUDIT.md](docs/audits/GAMEPLAY_AUDIT.md) | аудит игровых цепочек, интеграции и ранее найденных неиспользуемых путей |
-| [docs/audits/STABILITY_AUDIT.md](docs/audits/STABILITY_AUDIT.md) | падения, гонки, утечки |
-| [docs/audits/RENDER_AUDIT.md](docs/audits/RENDER_AUDIT.md), [docs/audits/RENDER_ARCH_AUDIT.md](docs/audits/RENDER_ARCH_AUDIT.md) | разбор рендера |
-| [docs/audits/UI_UX_AUDIT.md](docs/audits/UI_UX_AUDIT.md) | нарушения правил интерфейса |
+| [docs/archive/audits/CODE_REVIEW.md](docs/archive/audits/CODE_REVIEW.md) | что проверено и чем |
+| [docs/archive/audits/ENGINEERING_AUDIT.md](docs/archive/audits/ENGINEERING_AUDIT.md) | инженерный аудит: дефекты, исправления, остаточный долг |
+| [docs/archive/audits/GAMEPLAY_AUDIT.md](docs/archive/audits/GAMEPLAY_AUDIT.md) | аудит игровых цепочек, интеграции и ранее найденных неиспользуемых путей |
+| [docs/archive/audits/STABILITY_AUDIT.md](docs/archive/audits/STABILITY_AUDIT.md) | падения, гонки, утечки |
+| [docs/archive/audits/RENDER_AUDIT.md](docs/archive/audits/RENDER_AUDIT.md), [docs/archive/audits/RENDER_ARCH_AUDIT.md](docs/archive/audits/RENDER_ARCH_AUDIT.md) | разбор рендера |
+| [docs/archive/audits/UI_UX_AUDIT.md](docs/archive/audits/UI_UX_AUDIT.md) | нарушения правил интерфейса |
 | [docs/audits/DEVICE_BUILDS_REVIEW.md](docs/audits/DEVICE_BUILDS_REVIEW.md) | сборки для телефона: диагностическая и APK полигона |
-| [docs/audits/CHATGPT_AUDIT.md](docs/audits/CHATGPT_AUDIT.md) | статический аудит ChatGPT: сохранения, мир, квесты, бой |
+| [docs/archive/audits/CHATGPT_AUDIT.md](docs/archive/audits/CHATGPT_AUDIT.md) | статический аудит ChatGPT: сохранения, мир, квесты, бой |
 | [docs/audits/TECHNOLOGY_AUDIT.md](docs/audits/TECHNOLOGY_AUDIT.md) | аудит технологического стека и его аналогов |
-| [docs/audits/SETTLEMENT_AUDIT.md](docs/audits/SETTLEMENT_AUDIT.md), [docs/audits/REGION_AUDIT.md](docs/audits/REGION_AUDIT.md) | на что легли поселение (этап 3) и регионы (этап 4) |
+| [docs/archive/audits/SETTLEMENT_AUDIT.md](docs/archive/audits/SETTLEMENT_AUDIT.md), [docs/archive/audits/REGION_AUDIT.md](docs/archive/audits/REGION_AUDIT.md) | на что легли поселение (этап 3) и регионы (этап 4) |
 | [docs/audits/TESTING_AUDIT.md](docs/audits/TESTING_AUDIT.md) | полнота проверок: что ловится, что нет и что добавить по порядку |
 | [docs/audits/PROJECT_AUDIT.md](docs/audits/PROJECT_AUDIT.md) | сквозной аудит документации и проекта на 2 октября 2026: документы против кода, проверки, CI, решения в коде, путь к Steam |
 | [docs/audits/RESOURCES_AND_PROGRESS.md](docs/audits/RESOURCES_AND_PROGRESS.md) | затраты (токены, CI, деньги), сколько осталось и готовность проекта — оценка на 2 октября 2026 |
@@ -1361,10 +1361,10 @@ hostcheck проверяет, что платформа SDL и точка вхо
 | Файл | О чём |
 |------|-------|
 | [docs/direction/DECISIONS.md](docs/direction/DECISIONS.md) | архитектурные решения Р0–Р14, модель проекта, порядок этапов, отложенное и история решений |
-| [docs/direction/TECHNICAL_TASK.md](docs/direction/TECHNICAL_TASK.md) | исходное техзадание — архив: проект его перерос, опорой оно не служит |
-| [docs/direction/AAA_DIRECTION.md](docs/direction/AAA_DIRECTION.md), [docs/direction/AI_ITERATIONS.md](docs/direction/AI_ITERATIONS.md) | куда игре расти и что по этому списку уже сделано |
-| [docs/direction/CUBE_WORLD_COMPARISON.md](docs/direction/CUBE_WORLD_COMPARISON.md) | сравнение с Cube World: визуальный стиль и перемещение |
-| [docs/direction/COMPETITIVENESS_AUDIT.md](docs/direction/COMPETITIVENESS_AUDIT.md) | конкурентоспособность рядом с Minecraft, Valheim, Veloren и другими |
+| [docs/archive/direction/TECHNICAL_TASK.md](docs/archive/direction/TECHNICAL_TASK.md) | исходное техзадание — архив: проект его перерос, опорой оно не служит |
+| [docs/archive/direction/AAA_DIRECTION.md](docs/archive/direction/AAA_DIRECTION.md), [docs/archive/direction/AI_ITERATIONS.md](docs/archive/direction/AI_ITERATIONS.md) | куда игре расти и что по этому списку уже сделано |
+| [docs/archive/direction/CUBE_WORLD_COMPARISON.md](docs/archive/direction/CUBE_WORLD_COMPARISON.md) | сравнение с Cube World: визуальный стиль и перемещение |
+| [docs/archive/direction/COMPETITIVENESS_AUDIT.md](docs/archive/direction/COMPETITIVENESS_AUDIT.md) | конкурентоспособность рядом с Minecraft, Valheim, Veloren и другими |
 | [docs/direction/ENGINE_SEPARATION.md](docs/direction/ENGINE_SEPARATION.md) | выделение движка из игры: движок и VoxelRPG как его первый потребитель |
 | [docs/direction/COMMERCIAL_STRATEGY.md](docs/direction/COMMERCIAL_STRATEGY.md) | рынок, бюджет разработки и цена — материал к отложенным решениям о выпуске |
 

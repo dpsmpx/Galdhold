@@ -4,7 +4,7 @@
 (прислана вместе с задачами 1 октября 2026; её выводы сверены ниже с
 репозиторием на `4ccc5bd`: `tools/hostcheck/run.sh`,
 `.github/workflows/build.yml`, `README.md`, `TODO.md`,
-`docs/audits/ENGINEERING_AUDIT.md`). Работы, которые из аудита
+`docs/archive/audits/ENGINEERING_AUDIT.md`). Работы, которые из аудита
 следуют, — `ROADMAP/ROADMAP.md`, задача «Полнота проверок».
 
 Итог в одной фразе: для логики, сборки и графических инвариантов,
