@@ -1345,10 +1345,12 @@ hostcheck проверяет, что платформа SDL и точка вхо
 | [docs/audits/STABILITY_AUDIT.md](docs/audits/STABILITY_AUDIT.md) | падения, гонки, утечки |
 | [docs/audits/RENDER_AUDIT.md](docs/audits/RENDER_AUDIT.md), [docs/audits/RENDER_ARCH_AUDIT.md](docs/audits/RENDER_ARCH_AUDIT.md) | разбор рендера |
 | [docs/audits/UI_UX_AUDIT.md](docs/audits/UI_UX_AUDIT.md) | нарушения правил интерфейса |
+| [docs/audits/DEVICE_BUILDS_REVIEW.md](docs/audits/DEVICE_BUILDS_REVIEW.md) | сборки для телефона: диагностическая и APK полигона |
 | [docs/audits/CHATGPT_AUDIT.md](docs/audits/CHATGPT_AUDIT.md) | статический аудит ChatGPT: сохранения, мир, квесты, бой |
 | [docs/audits/TECHNOLOGY_AUDIT.md](docs/audits/TECHNOLOGY_AUDIT.md) | аудит технологического стека и его аналогов |
 | [docs/audits/SETTLEMENT_AUDIT.md](docs/audits/SETTLEMENT_AUDIT.md), [docs/audits/REGION_AUDIT.md](docs/audits/REGION_AUDIT.md) | на что легли поселение (этап 3) и регионы (этап 4) |
 | [docs/audits/TESTING_AUDIT.md](docs/audits/TESTING_AUDIT.md) | полнота проверок: что ловится, что нет и что добавить по порядку |
+| [docs/audits/PROJECT_AUDIT.md](docs/audits/PROJECT_AUDIT.md) | сквозной аудит документации и проекта на 2 октября 2026: документы против кода, проверки, CI, решения в коде, путь к Steam |
 | [docs/audits/RESOURCES_AND_PROGRESS.md](docs/audits/RESOURCES_AND_PROGRESS.md) | затраты (токены, CI, деньги), сколько осталось и готовность проекта — оценка на 2 октября 2026 |
 | [docs/audits/PROTECTION_AUDIT.md](docs/audits/PROTECTION_AUDIT.md) | защита и лицензирование: состояние, что дают закон и площадки, план по этапам |
 
