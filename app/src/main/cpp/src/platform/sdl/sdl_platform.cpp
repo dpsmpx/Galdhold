@@ -261,6 +261,7 @@ bool keyboardKey(SDL_Keycode k, Key& out) {
         case SDLK_LCTRL:  out = Key::PadL2;     return true;
         case SDLK_R:      out = Key::PadR2;     return true;
         case SDLK_LSHIFT: out = Key::PadThumbL; return true;
+        case SDLK_F3:     out = Key::Debug;     return true;
         default:          return false;
     }
 }

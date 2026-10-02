@@ -7,7 +7,9 @@
  */
 #pragma once
 #include "types.h"
+#include "log_ring.h"
 #include <string>
+#include <vector>
 
 namespace sys {
 
@@ -22,6 +24,14 @@ namespace sys {
 ///
 /// Пустая строка, если файла нет или он пуст.
 std::string clipboardTextFromFile(const char* path);
+
+/// Текст кнопки «Скопировать журнал» окна отладки.
+///
+/// Сначала — файл журнала: в нём всё, что журнал записал за запуск, а
+/// не только последние строки. Файла нет или он пуст (журнал выключен,
+/// файл не открылся) — строки кольца `ring`, тем же пределом размера.
+/// Пусто — копировать нечего.
+std::string logClipboardText(const char* logPath, const std::vector<crash::LogEntry>& ring);
 
 /// Сколько байт файла кладём в буфер обмена и сколько из них отдаём
 /// началу. Числа с запасом: предел транзакции — около мегабайта на

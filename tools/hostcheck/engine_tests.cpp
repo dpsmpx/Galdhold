@@ -10,6 +10,8 @@
 // ============================================================
 #include "check.h"
 #include "core/clipboard.h"
+#include "core/debug_metrics.h"
+#include "core/log_ring.h"
 #include "core/fixed_step.h"
 #include "core/job_system.h"
 #include "core/memory.h"
@@ -26,6 +28,8 @@
 #include "entity/rig.h"
 #include "i18n/dictionary.h"
 #include "platform/assets.h"
+#include "platform/desktop_services.h"
+#include "platform/system_info.h"
 #include "platform/headless/headless_runner.h"
 #include "render/camera.h"
 #include "render/frame_budget.h"
@@ -915,6 +919,355 @@ void testShadowCascades() {
 // Ограничение не выдумано: транзакция Binder — около мегабайта на весь
 // процесс, и журнал длинной сессии перерастает его легко.
 // ------------------------------------------------------------
+
+// ------------------------------------------------------------
+// Замеры окна отладки (core/debug_metrics.h).
+//
+// Окно показывает сводку за секунду, и цена ошибки в ней — неверный
+// вывод со снимка экрана: «0 мс» вместо «не измерялось», среднее,
+// в которое попала прошлая секунда, или пик, потерянный при слиянии.
+// ------------------------------------------------------------
+void testDebugMetricsAggregation() {
+    group("окно отладки: сводка замеров за секунду");
+    using namespace dbg;
+
+    Collector c;
+    c.reset(0.0);
+    const u32 A = 3, B = 4, NEVER = 5;
+
+    // Окно 0..1 с: три значения A и одно B.
+    c.addAt(A, 10.f, 0.10);
+    c.addAt(A, 30.f, 0.50);
+    c.addAt(A, 20.f, 0.90);
+    c.addAt(B, 2.5f, 0.70);
+    check(!c.due(0.99), "до конца секунды снимок не нужен");
+    check(!c.tick(0.99) && c.snapshot().seq == 0, "и не снимается");
+    check(c.tick(1.0) && c.snapshot().seq == 1, "через секунду — первый снимок");
+
+    const Stat& a = c.snapshot()[A];
+    check(a.count == 3, "три значения за окно");
+    check(std::fabs(a.avg - 20.f) < 1e-4f, "среднее — 20");
+    check(a.min == 10.f && a.max == 30.f, "наименьшее 10, наибольшее 30");
+    check(std::fabs(a.rate - 3.f) < 1e-4f, "три значения в секунду");
+    check(a.last == 20.f && std::fabs(a.lastAt - 0.90) < 1e-9, "последнее — по времени");
+    check(std::fabs(c.snapshot().window - 1.0) < 1e-9, "длина окна — секунда");
+
+    // Несуществующий замер — не ноль, а «нет данных».
+    const Stat& n = c.snapshot()[NEVER];
+    check(!n.seen() && !n.fresh(), "не приходивший замер — не измерялся (N/A)");
+    check(n.age(1.0) < 0.f, "и возраста у него нет");
+    check(!c.snapshot()[CAPACITY + 7].seen(), "номер вне ёмкости — тоже N/A, без падения");
+    c.addAt(CAPACITY + 7, 1.f, 1.1);   // отброшен молча
+
+    // Окно 1..2 с: только A, B молчит.
+    c.addAt(A, 100.f, 1.5);
+    check(c.tick(2.0), "второй снимок");
+    const Stat& a2 = c.snapshot()[A];
+    check(a2.count == 1 && a2.avg == 100.f && a2.min == 100.f && a2.max == 100.f,
+          "новое окно не помнит прошлого: среднее только из своих значений");
+    check(a2.total == 4, "но счёт за всё время идёт");
+    const Stat& b2 = c.snapshot()[B];
+    check(!b2.fresh(), "событие без значений в окне — окно пустое");
+    check(b2.seen() && b2.last == 2.5f, "а последнее значение не заменено нулём");
+    check(std::fabs(b2.age(2.0) - 1.3f) < 1e-4f, "и известно, как давно оно было");
+    check(b2.rate == 0.f && b2.count == 0, "событий в секунду — ноль");
+
+    // Окно совсем без значений.
+    check(c.tick(3.0), "третий снимок — пустое окно");
+    check(!c.snapshot()[A].fresh() && c.snapshot()[A].seen(),
+          "пустое окно: ни среднего, ни потери последнего");
+
+    // Не число в сводку не попадает.
+    c.addAt(A, std::numeric_limits<f32>::quiet_NaN(), 3.1);
+    c.addAt(A, std::numeric_limits<f32>::infinity(), 3.2);
+    c.addAt(A, 7.f, 3.3);
+    c.tick(4.0);
+    check(c.snapshot()[A].count == 1 && c.snapshot()[A].avg == 7.f,
+          "NaN и бесконечность отброшены, среднее не испорчено");
+
+    // Сумма за окно: «выгружено чанков в секунду».
+    c.addAt(B, 12.f, 4.2);
+    c.addAt(B, 8.f, 4.4);
+    c.snapshotNow(4.5);
+    check(std::fabs(c.snapshot()[B].sumRate(c.snapshot().window) - 40.f) < 1e-3f,
+          "сумма за полсекунды окна — 40 в секунду");
+
+    // Слияние окон: сводка журнала за три секунды из трёх секундных.
+    {
+        Accum w1, w2, w3, all;
+        const f32 v1[] = { 5.f, 9.f }, v2[] = { 1.f }, v3[] = { 20.f, 4.f, 6.f };
+        f64 t = 0.0;
+        for (f32 v : v1) { w1.add(v, t); all.add(v, t); t += 0.1; }
+        for (f32 v : v2) { w2.add(v, t); all.add(v, t); t += 0.1; }
+        for (f32 v : v3) { w3.add(v, t); all.add(v, t); t += 0.1; }
+        Accum m;
+        m.merge(w1); m.merge(w2); m.merge(Accum{}); m.merge(w3);
+        const Stat sm = m.stat(3.0), sa = all.stat(3.0);
+        check(sm.count == sa.count && sm.avg == sa.avg && sm.min == sa.min && sm.max == sa.max,
+              "слитые окна дают ту же сводку, что одно общее (пустое окно не мешает)");
+        check(sm.max == 20.f && sm.min == 1.f, "пик и провал при слиянии не теряются");
+        check(sm.last == 6.f, "последнее — из самого позднего окна");
+    }
+
+    // Пишут несколько потоков разом.
+    {
+        Collector mt;
+        mt.reset(0.0);
+        constexpr int THREADS = 4, PER = 20000;
+        std::vector<std::thread> th;
+        for (int t = 0; t < THREADS; ++t)
+            th.emplace_back([&mt, t] {
+                for (int i = 0; i < PER; ++i) mt.addAt(1, (f32)(t + 1), 0.5);
+            });
+        for (auto& x : th) x.join();
+        mt.tick(1.0);
+        const Stat& s = mt.snapshot()[1];
+        check(s.count == (u32)(THREADS * PER), "ни одно значение из четырёх потоков не потеряно");
+        check(std::fabs(s.sum - (f64)PER * (1 + 2 + 3 + 4)) < 1e-6, "и сумма точна");
+        check(s.min == 1.f && s.max == 4.f, "наименьшее и наибольшее — из разных потоков");
+    }
+
+    // Область времени пишет миллисекунды.
+    {
+        Collector sc;
+        sc.reset(now());
+        { Scope s(2, sc); std::this_thread::sleep_for(std::chrono::milliseconds(3)); }
+        sc.snapshotNow(now() + 0.001);
+        const Stat& s = sc.snapshot()[2];
+        check(s.count == 1 && s.avg >= 2.5f && s.avg < 500.f, "Scope мерит в миллисекундах");
+    }
+
+    c.reset(10.0);
+    check(c.snapshot().seq == 0 && !c.snapshot()[A].seen(), "reset забывает всё");
+}
+
+void testDebugThresholds() {
+    group("окно отладки: пороги тревоги");
+    using namespace dbg;
+
+    const Threshold frame{ 33.4f, 50.f, false };   // мс кадра: плохо, когда много
+    check(classify(16.7f, frame) == Level::Normal,  "16.7 мс — норма");
+    check(classify(33.39f, frame) == Level::Normal, "чуть ниже порога — ещё норма");
+    check(classify(33.4f, frame) == Level::Warning, "ровно на пороге — предупреждение");
+    check(classify(49.9f, frame) == Level::Warning, "до тревоги — предупреждение");
+    check(classify(50.f, frame) == Level::Critical, "с 50 мс — тревога");
+
+    const Threshold ram{ 2.f, 1.f, true };          // запас памяти: плохо, когда мало
+    check(classify(3.f, ram) == Level::Normal,  "много свободного — норма");
+    check(classify(2.f, ram) == Level::Warning, "на пороге снизу — предупреждение");
+    check(classify(0.5f, ram) == Level::Critical, "ниже тревоги — тревога");
+
+    check(classify(1e9f, Threshold{}) == Level::Normal, "без порога не красится ничто");
+    check(classify(std::numeric_limits<f32>::quiet_NaN(), frame) == Level::Normal,
+          "неизвестное значение не красится");
+    check(worse(Level::Warning, Level::Critical) == Level::Critical &&
+          worse(Level::Normal, Level::Warning) == Level::Warning, "худший из двух уровней");
+}
+
+// ------------------------------------------------------------
+// Кольцо журнала (core/log_ring.h): вкладка «Журнал» окна отладки.
+// ------------------------------------------------------------
+void testLogRing() {
+    group("окно отладки: последние строки журнала");
+    using namespace crash;
+
+    LogRing r(3);
+    check(r.size() == 0 && r.nextSeq() == 0, "пустое кольцо");
+    const char* lines[] = { "раз", "два", "три", "четыре", "пять" };
+    const char  levels[] = { 'I', 'W', 'E', 'D', 'F' };
+    for (int i = 0; i < 5; ++i)
+        r.push(levels[i], 1.0 + i, (u8)(i % 2), lines[i], std::strlen(lines[i]));
+    check(r.size() == 3 && r.firstSeq() == 2 && r.nextSeq() == 5,
+          "в кольце на три строки — три последние из пяти");
+
+    std::vector<LogEntry> out;
+    u64 next = r.copySince(0, out);
+    check(out.size() == 3 && out[0].text == "три" && out[2].text == "пять",
+          "старше хранимого — с самой старой, по порядку записи");
+    check(out[0].seq == 2 && out[1].seq == 3 && out[2].seq == 4 && next == 5,
+          "номера строк идут подряд");
+    check(out[1].level == 'D' && out[1].thread == 1 && out[1].time == 4.0,
+          "уровень, поток и время сохранены");
+
+    out.clear();
+    r.push('I', 6.0, 0, "шесть", std::strlen("шесть"));
+    next = r.copySince(next, out);
+    check(out.size() == 1 && out[0].text == "шесть" && next == 6,
+          "следующий запрос — только новое");
+    out.clear();
+    check(r.copySince(next, out) == next && out.empty(), "нового нет — ничего");
+
+    out.clear();
+    r.copySince(0, out, 2);
+    check(out.size() == 2 && out[0].seq == 3, "предел строк за раз соблюдается");
+
+    r.clear();
+    out.clear();
+    check(r.size() == 0 && r.nextSeq() == 6, "очистка забывает строки, но не номера");
+    check(r.copySince(0, out) == 6 && out.empty(), "и старое не возвращается");
+    r.push('I', 7.0, 0, "после", 10);
+    out.clear(); r.copySince(0, out);
+    check(out.size() == 1 && out[0].seq == 6, "после очистки кольцо пишется дальше");
+
+    // Фильтры уровней.
+    check(passes('D', LevelFilter::All) && passes('F', LevelFilter::All), "«все» — все");
+    check(passes('D', LevelFilter::Debug) && !passes('I', LevelFilter::Debug), "«отладка» — только D");
+    check(passes('I', LevelFilter::Info) && passes('S', LevelFilter::Info) &&
+          !passes('W', LevelFilter::Info), "«сведения» — I и этапы запуска");
+    check(passes('W', LevelFilter::Warn) && !passes('E', LevelFilter::Warn), "«предупреждения» — W");
+    check(passes('E', LevelFilter::Error) && passes('F', LevelFilter::Error) &&
+          !passes('W', LevelFilter::Error), "«ошибки» — E вместе с падением");
+    check(std::strcmp(levelName('F'), "FATAL") == 0 && std::strcmp(levelName('W'), "WARN") == 0,
+          "подписи уровней");
+
+    // Строка для экрана и буфера обмена.
+    {
+        LogEntry e;
+        e.time = 12.3456; e.level = 'W'; e.thread = 2; e.text = "чанк не готов";
+        std::string s;
+        formatEntry(e, s);
+        check(s == "[   12.346] WARN  T2 чанк не готов", "строка: время, уровень, поток, текст");
+    }
+
+    // Текст для буфера обмена.
+    {
+        std::vector<LogEntry> v;
+        for (int i = 0; i < 100; ++i) {
+            LogEntry e; e.seq = (u64)i; e.time = i; e.level = 'I';
+            e.text = "строка " + std::to_string(i);
+            v.push_back(e);
+        }
+        const std::string full = ringText(v, 1 << 20, 1 << 10);
+        check(full.find("строка 0\n") != std::string::npos &&
+              full.find("строка 99\n") != std::string::npos &&
+              full.find("пропущено") == std::string::npos, "влезает — уходит целиком");
+
+        const std::string cut = ringText(v, 1200, 400);
+        check(cut.size() <= 1200 + 160, "длинное — укладывается в предел");
+        check(cut.find("строка 0\n") != std::string::npos, "начало сохранено");
+        check(cut.find("строка 99\n") != std::string::npos, "хвост сохранён");
+        check(cut.find("пропущено строк") != std::string::npos, "пропуск отмечен");
+        // Резали по строкам: каждая строка цела.
+        bool whole = true;
+        usize at = 0;
+        while (at < cut.size()) {
+            const usize nl = cut.find('\n', at);
+            const std::string ln = cut.substr(at, nl == std::string::npos ? std::string::npos : nl - at);
+            if (!ln.empty() && ln[0] == '[' && ln.find("INFO  T0 строка ") == std::string::npos)
+                whole = false;
+            if (nl == std::string::npos) break;
+            at = nl + 1;
+        }
+        check(whole, "строки не разрезаны посередине");
+        check(ringText({}, 100, 10).empty(), "строк нет — пусто");
+
+        // «Скопировать журнал»: файл важнее кольца — в нём весь запуск.
+        const std::string path = "build/hostcheck/copylogs.log";
+        std::remove(path.c_str());
+        const std::string fromRing = sys::logClipboardText(path.c_str(), v);
+        check(fromRing == full, "файла нет — копируются строки кольца");
+        const std::string body = "I: весь журнал из файла\n";
+        if (std::FILE* f = std::fopen(path.c_str(), "wb")) {
+            std::fwrite(body.data(), 1, body.size(), f);
+            std::fclose(f);
+        }
+        check(sys::logClipboardText(path.c_str(), v) == body, "файл есть — копируется файл");
+        std::remove(path.c_str());
+        check(sys::logClipboardText("", {}).empty(), "нет ни файла, ни строк — копировать нечего");
+    }
+
+    // Номер потока: свой у каждого, постоянный в потоке.
+    {
+        const u8 mine = threadIndex();
+        check(threadIndex() == mine, "номер потока постоянен");
+        u8 other = mine;
+        std::thread t([&other] { other = threadIndex(); });
+        t.join();
+        check(other != mine, "у другого потока — другой номер");
+    }
+}
+
+
+// ------------------------------------------------------------
+// Память и процессор для окна отладки (platform/system_info.h).
+//
+// Разбор /proc проверяется на образцах: ошибка в нём даёт не отказ, а
+// правдоподобное неверное число на экране — «Pss» из строки «SwapPss»
+// или время процессора из чужого поля.
+// ------------------------------------------------------------
+void testSystemInfo() {
+    group("окно отладки: память и процессор устройства");
+    using namespace platform;
+
+    const char* meminfo =
+        "MemTotal:        7864320 kB\n"
+        "MemFree:          401234 kB\n"
+        "MemAvailable:    2936012 kB\n"
+        "Buffers:           12345 kB\n";
+    check(parseKbField(meminfo, "MemTotal") == 7864320, "MemTotal");
+    check(parseKbField(meminfo, "MemAvailable") == 2936012, "MemAvailable — своя строка, не MemFree");
+    check(parseKbField(meminfo, "SwapTotal") == -1, "нет строки — неизвестно, а не ноль");
+    check(parseKbField("", "MemTotal") == -1 && parseKbField(nullptr, "MemTotal") == -1,
+          "пустой текст — неизвестно");
+
+    const char* rollup =
+        "55a0b000-7ffd0000 ---p 00000000 00:00 0    [rollup]\n"
+        "Rss:              190012 kB\n"
+        "Pss:              182345 kB\n"
+        "Pss_Anon:          99999 kB\n"
+        "SwapPss:             512 kB\n";
+    check(parseKbField(rollup, "Pss") == 182345, "Pss — не Pss_Anon и не SwapPss");
+    check(parseKbField("SwapPss: 512 kB\n", "Pss") == -1, "«Pss» внутри «SwapPss» не находится");
+
+    // Имя процесса со скобками и пробелами: поля — от последней «)».
+    const char* stat =
+        "1234 (voxel (rpg) x) S 1 1234 1234 0 -1 4194560 100 0 0 0 "
+        "750 250 0 0 20 0 30 0 12345 1000000 5000\n";
+    check(parseProcStatTicks(stat) == 1000, "utime + stime из /proc/self/stat");
+    check(parseProcStatTicks("1234 voxel S 1") == -1, "без скобок — не разобрано");
+    check(parseProcStatTicks("1 (a) S 1 2") == -1, "обрезанная строка — не разобрано");
+
+    u64 busy = 0, total = 0;
+    check(parseCpuLine("cpu  100 20 30 800 50 0 0 0 0 0\ncpu0 1 2 3 4\n", busy, total) &&
+          total == 1000 && busy == 150, "/proc/stat: занято — всё, кроме простоя и ожидания");
+    check(!parseCpuLine("intr 1 2 3", busy, total), "не та строка — нет");
+
+    // Настоящая система, на которой идут проверки.
+    MemoryInfo m;
+    readOsMemory(m);
+#if defined(__linux__)
+    check(m.totalBytes > 0 && m.availBytes > 0 && m.availBytes <= m.totalBytes,
+          "память устройства прочитана, доступно не больше всего");
+    check(m.rssBytes > 0 && m.rssBytes < m.totalBytes, "резидентная память процесса прочитана");
+    check(std::strcmp(m.availSource, "MemAvailable") == 0, "источник доступного назван");
+#endif
+    check(m.lowMemory == -1 && m.thresholdBytes == -1 && m.javaHeapBytes == -1,
+          "чего ОС не знает (порог Android, куча Java) — неизвестно, а не ноль");
+    const DeviceInfo d = readDeviceInfo();
+    check(d.cpuCount > 0, "ядра посчитаны");
+
+    // Снимок в фоне: главный поток не ждёт, итог приходит позже.
+    DesktopServices services;
+    jobs::gJobs.start(2);
+    {
+        SystemSampler sampler;
+        check(sampler.latest().at < 0.0, "до первого снимка — ничего");
+        sampler.request(services, dbg::now());
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (sampler.latest().at < 0.0 && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        const SystemSampler::Sample s = sampler.latest();
+        check(s.at >= 0.0 && s.sampleMs >= 0.f, "снимок пришёл из фоновой задачи");
+#if defined(__linux__)
+        check(s.mem.totalBytes > 0, "и в нём память устройства");
+#endif
+        check(s.processCpuPct < 0.f, "загрузки процессора по одному снимку нет — нужна разность");
+        sampler.request(services, dbg::now());   // раньше секунды — не ставится
+    }
+    jobs::gJobs.stop();
+    check(true, "сэмплер дождался своей задачи при разрушении");
+}
+
 void testClipboardLogTrimming() {
     group("журнал: подготовка текста для буфера обмена");
 
@@ -3042,6 +3395,10 @@ int main() {
     testShadowCascades();
     testPassSweepMasks();
     testClipboardLogTrimming();
+    testDebugMetricsAggregation();
+    testDebugThresholds();
+    testLogRing();
+    testSystemInfo();
     testUiTapSurvivesRedraw();
     testFacingTurnsSmoothly();
     testRigResolveRotatesParts();

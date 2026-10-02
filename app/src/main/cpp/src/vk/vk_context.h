@@ -123,6 +123,8 @@ public:
     /// ---- Accessors ----
     VkDevice         device()        const { return device_; }
     VkPhysicalDevice physicalDevice()const { return physical_; }
+    /// Картинок в цепочке показа (окно отладки).
+    u32 swapchainImageCount() const { return (u32)swapImages_.size(); }
     VkRenderPass     renderPass()    const { return renderPass_; }
     VkCommandBuffer  currentCmd()    const { return cmdBuffers_[currentFrame_]; }
     VkExtent2D       extent()        const { return swapExtent_; }

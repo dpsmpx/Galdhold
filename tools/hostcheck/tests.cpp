@@ -95,6 +95,7 @@
 #include "render/chunk_renderer.h"
 #include "core/clipboard.h"
 #include "core/file_io.h"
+#include "debug/debug_report.h"
 #include "platform/android/android_file_picker.h"
 #include "platform/android/android_input.h"
 #include "platform/headless/headless_runner.h"
@@ -3916,9 +3917,10 @@ void testFrameRateIsMeasuredByWallClock() {
     // показом, в журнале с устройства показывал 10.5 мс при 1884
     // индексах и повторял время GPU кадр в кадр: процессор стоял и
     // ждал GPU, а по числу это выглядело как «не успеваем записывать».
-    check(src.find("msSubmit") != NONE,
+    // Отрезки кадра — в общем сборщике замеров (core/debug_metrics.h).
+    check(src.find("dbg::SubmitMs") != NONE,
           "отправка и показ меряются отдельно от записи команд");
-    const usize rec = src.find("msRecord  +=");
+    const usize rec = src.find("dm.add(dbg::RecordMs");
     check(rec != NONE, "запись команд меряется");
     if (rec != NONE) {
         const std::string line = src.substr(rec, src.find(';', rec) - rec);
@@ -4026,6 +4028,259 @@ void testFramePassOrder() {
     if (!skyVert.empty())
         check(skyVert.find("uv * 2.0 - 1.0, 1.0, 1.0") != NONE,
               "небо лежит на дальней плоскости (z = 1)");
+}
+
+// ------------------------------------------------------------
+// Окно отладки: страницы из снимка (debug/debug_report).
+//
+// Экран только рисует строки; что в них — решается здесь, и здесь же
+// проверяется: неизвестное — N/A, а не ноль; цвет — по одной таблице
+// порогов; вкладка «Журнал» фильтрует, прячет по «Clear view», не
+// трогая самого журнала, и не тащит пользователя вниз против воли.
+// ------------------------------------------------------------
+void testDebugReport() {
+    group("окно отладки: страницы, пороги, журнал (debug_report)");
+    char m[200];
+
+    // ---- Пороги: переходы normal → warning → critical ----
+    const dbg::Thresholds& t = dbg::thresholds();
+    check(dbg::classify(16.f, t.frameMs) == dbg::Level::Normal, "кадр 16 мс — норма");
+    check(dbg::classify(25.f, t.frameMs) == dbg::Level::Warning, "кадр 25 мс — предупреждение");
+    check(dbg::classify(40.f, t.frameMs) == dbg::Level::Critical, "кадр 40 мс — тревога");
+    check(dbg::classify(60.f, t.fps) == dbg::Level::Normal &&
+          dbg::classify(45.f, t.fps) == dbg::Level::Warning &&
+          dbg::classify(20.f, t.fps) == dbg::Level::Critical,
+          "кадры в секунду: плохо, когда мало");
+    check(dbg::classify(NAN, t.frameMs) == dbg::Level::Normal, "не число не окрашивается");
+
+    // ---- Давление на память ----
+    {
+        platform::MemoryInfo mi;
+        check(dbg::memoryPressure(mi) == dbg::Level::Normal, "память неизвестна — норма, не тревога");
+        mi.totalBytes = 8ll << 30; mi.availBytes = 3ll << 30; mi.thresholdBytes = 512ll << 20;
+        check(dbg::memoryPressure(mi) == dbg::Level::Normal, "3 ГБ из 8 при пороге 512 МБ — норма");
+        mi.availBytes = 700ll << 20;
+        check(dbg::memoryPressure(mi) == dbg::Level::Warning, "меньше полутора порогов — предупреждение");
+        mi.availBytes = 400ll << 20;
+        check(dbg::memoryPressure(mi) == dbg::Level::Critical, "ниже порога системы — тревога");
+        mi.availBytes = 3ll << 30; mi.lowMemory = 1;
+        check(dbg::memoryPressure(mi) == dbg::Level::Critical, "Android сказал lowMemory — тревога");
+        platform::MemoryInfo pc;
+        pc.totalBytes = 16ll << 30; pc.availBytes = 1ll << 30;
+        check(dbg::memoryPressure(pc) == dbg::Level::Warning, "без порога: 1 ГБ из 16 — предупреждение по доле");
+    }
+
+    // ---- Форматирование: неизвестное — N/A ----
+    check(dbg::fmtBytes(-1) == "N/A" && dbg::fmtPct(-1.f) == "N/A" && dbg::fmtMs(-1.f) == "N/A",
+          "отрицательное — N/A");
+    check(dbg::fmtBytes(182ll << 20) == "182 MB", "байты: 182 MB");
+    check(dbg::fmtBytes((7ll << 30) + (512ll << 20)) == "7.50 GB", "байты: 7.50 GB");
+    check(dbg::fmtMs(16.42f) == "16.4 ms", "миллисекунды: 16.4 ms");
+    {
+        dbg::Stat none;
+        check(dbg::fmtStream(none, true) == "N/A", "поток без значений — N/A, не 0");
+        check(dbg::fmtEvent(none, 10.0, " ms") == "N/A", "событие, которого не было, — N/A");
+        dbg::Accum a;
+        a.add(2.4f, 9.3);
+        a.resetWindow();   // событие было в прошлом окне
+        const dbg::Stat old = a.stat(1.0);
+        const std::string ev = dbg::fmtEvent(old, 10.0, " ms");
+        std::snprintf(m, sizeof(m), "событие прошлого окна помнит последнее: «%s»", ev.c_str());
+        check(ev.find("last 2.40 ms") != std::string::npos && ev.find("0.7 s ago") != std::string::npos, m);
+    }
+
+    // ---- Страницы: пустой снимок — ни одного нуля вместо неизвестного ----
+    {
+        dbg::Snapshot snap;
+        platform::SystemSampler::Sample sys;
+        dbg::GameState g;
+        const dbg::Inputs in{ snap, sys, g, 5.0 };
+        const dbg::Page p = dbg::buildPage(dbg::Tab::Overview, in);
+        check(p.sections.size() >= 4, "обзор: кадр, GPU, процессор, память, мир");
+        bool frameNa = false, gpuNa = false, memNa = false, utilNa = false;
+        for (const dbg::Section& s : p.sections)
+            for (const dbg::Row& r : s.rows) {
+                if (r.label == "CPU frame") frameNa = r.value == "N/A";
+                if (r.label == "GPU frame") gpuNa = r.value.rfind("N/A", 0) == 0;
+                if (r.label == "Available") memNa = r.value == "N/A";
+                if (r.label == "GPU utilization") utilNa = r.value == "N/A";
+            }
+        check(frameNa && gpuNa && memNa, "без замеров кадр, GPU и память — N/A");
+        check(utilNa, "загрузка GPU — всегда N/A: достоверно её не узнать");
+        const std::vector<dbg::Row> h = dbg::buildHeader(in);
+        check(h.size() >= 8, "шапка: сборка, устройство, API, FPS, кадр, память");
+        for (dbg::Tab tab : { dbg::Tab::Rendering, dbg::Tab::World, dbg::Tab::Gameplay, dbg::Tab::Memory })
+            check(!dbg::buildPage(tab, in).sections.empty(), dbg::tabName(tab));
+        check(dbg::buildPage(dbg::Tab::Logs, in).sections.empty(), "журнал — своя модель, не страница");
+
+        // С замерами: среднее и окраска по порогу.
+        dbg::Collector c;
+        for (int i = 0; i < 30; ++i) c.addAt(dbg::FrameMs, 40.f, 0.1 + i * 0.01);
+        c.tick(1.0);
+        const dbg::Inputs in2{ c.snapshot(), sys, g, 1.0 };
+        bool crit = false;
+        for (const dbg::Section& s : dbg::buildPage(dbg::Tab::Overview, in2).sections)
+            for (const dbg::Row& r : s.rows)
+                if (r.label == "CPU frame")
+                    crit = r.level == dbg::Level::Critical && r.value.find("40.0") == 0;
+        check(crit, "кадр 40 мс за окно — среднее 40.0 и тревога");
+    }
+
+    // ---- Общая оценка производительности ----
+    {
+        // Опоры: до «хорошо» — 100, на порогах — 70 и 35, с нуля — 0.
+        check(dbg::factorScore(10.f, 12.f, 16.f, 32.f, 64.f) == 100.f, "лучше опоры «хорошо» — 100");
+        check(std::fabs(dbg::factorScore(16.f, 12.f, 16.f, 32.f, 64.f) - 70.f) < 0.01f,
+              "на пороге предупреждения — 70");
+        check(std::fabs(dbg::factorScore(32.f, 12.f, 16.f, 32.f, 64.f) - 35.f) < 0.01f,
+              "на пороге тревоги — 35");
+        check(dbg::factorScore(80.f, 12.f, 16.f, 32.f, 64.f) == 0.f, "за опорой нуля — 0");
+        check(std::fabs(dbg::factorScore(40.f, 58.f, 50.f, 30.f, 15.f, true) - 52.5f) < 0.01f,
+              "«меньше — хуже»: 40 кадров между 50 и 30 — посередине 70 и 35");
+        check(dbg::factorScore(NAN, 1.f, 2.f, 3.f, 4.f) == 100.f, "не число не наказывает");
+
+        // Ступени — по баллу, и их пять.
+        check(dbg::gradeOf(90.f) == dbg::Grade::Excellent && dbg::gradeOf(89.f) == dbg::Grade::Good &&
+              dbg::gradeOf(75.f) == dbg::Grade::Good && dbg::gradeOf(74.f) == dbg::Grade::Normal &&
+              dbg::gradeOf(55.f) == dbg::Grade::Normal && dbg::gradeOf(54.f) == dbg::Grade::Bad &&
+              dbg::gradeOf(35.f) == dbg::Grade::Bad && dbg::gradeOf(34.f) == dbg::Grade::Critical,
+              "ступени: 90 / 75 / 55 / 35");
+        check(std::string(dbg::gradeName(dbg::Grade::Excellent)) == "excellent" &&
+              std::string(dbg::gradeName(dbg::Grade::Critical)) == "critical", "имена ступеней");
+
+        platform::SystemSampler::Sample sys;
+        dbg::GameState g;
+        // Ничего не измерено — N/A, а не ноль и не «отлично».
+        {
+            dbg::Snapshot empty;
+            const dbg::PerfScore ps = dbg::perfScore(dbg::Inputs{ empty, sys, g, 1.0 });
+            check(!ps.known() && ps.factors.empty(), "без замеров оценка — N/A");
+        }
+        auto scoreFor = [&](f32 frameMs, f32 gpuMs, f32 fps, f32 target) {
+            dbg::Collector c;
+            for (int i = 0; i < 60; ++i) {
+                c.addAt(dbg::FrameMs, frameMs, 0.01 + i * 0.016);
+                c.addAt(dbg::GpuMs, gpuMs, 0.01 + i * 0.016);
+                c.addAt(dbg::UpdateMs, 2.f, 0.01 + i * 0.016);
+            }
+            c.tick(1.0);
+            dbg::GameState gg;
+            gg.gpuTiming = true;
+            gg.presentedFps = fps;
+            gg.targetFps = target;
+            platform::SystemSampler::Sample ss;
+            ss.mem.totalBytes = 8ll << 30;
+            ss.mem.availBytes = 3ll << 30;
+            ss.mem.thresholdBytes = 512ll << 20;
+            return dbg::perfScore(dbg::Inputs{ c.snapshot(), ss, gg, 1.0 });
+        };
+        const dbg::PerfScore smooth = scoreFor(15.f, 11.f, 60.f, 60.f);
+        char m[160];
+        std::snprintf(m, sizeof(m), "ровные 60 кадров при бюджете — «отлично» (%.0f)", (double)smooth.score);
+        check(smooth.known() && smooth.grade == dbg::Grade::Excellent, m);
+        check(smooth.factors.size() == 6, "учтены FPS, кадр, рывки, GPU, логика, память");
+        const dbg::PerfScore heavy = scoreFor(40.f, 38.f, 25.f, 60.f);
+        std::snprintf(m, sizeof(m), "25 кадров и GPU 38 мс — «критично» (%.0f)", (double)heavy.score);
+        check(heavy.grade == dbg::Grade::Critical, m);
+        const dbg::PerfScore mid = scoreFor(19.f, 15.f, 52.f, 60.f);
+        std::snprintf(m, sizeof(m), "52 кадра, кадр 19 мс — между «нормально» и «хорошо» (%.0f)",
+                      (double)mid.score);
+        check(mid.grade == dbg::Grade::Good || mid.grade == dbg::Grade::Normal, m);
+        check(heavy.score < mid.score && mid.score < smooth.score, "тяжелее — ниже, по порядку");
+        // Логика и память в порядке, но кадров 25 при цели 60 — итог не
+        // выше балла показанных кадров.
+        {
+            f32 fps = -1.f;
+            for (const dbg::ScoreFactor& f : heavy.factors)
+                if (std::string(f.name) == "FPS") fps = f.score;
+            check(fps >= 0.f && heavy.score <= std::round(fps), "итог не выше балла показанных кадров");
+        }
+
+        // Цель — от игрока: 30 кадров при пределе 30 — не беда.
+        const dbg::PerfScore capped = scoreFor(15.f, 11.f, 30.f, 30.f);
+        check(capped.grade == dbg::Grade::Excellent, "30 кадров при пределе 30 — «отлично»");
+        check(scoreFor(15.f, 11.f, 30.f, 60.f).grade >= dbg::Grade::Bad &&
+              scoreFor(15.f, 11.f, 30.f, 60.f).score < capped.score,
+              "те же 30 кадров при цели 60 — заметно хуже");
+
+        // Одна беда не тонет в среднем: память на исходе держит итог
+        // не выше худшего плюс 30.
+        {
+            dbg::Collector c;
+            for (int i = 0; i < 60; ++i) c.addAt(dbg::FrameMs, 15.f, 0.01 + i * 0.016);
+            c.tick(1.0);
+            dbg::GameState gg;
+            gg.presentedFps = 60.f;
+            gg.targetFps = 60.f;
+            platform::SystemSampler::Sample ss;
+            ss.mem.totalBytes = 8ll << 30;
+            ss.mem.availBytes = 200ll << 20;
+            ss.mem.thresholdBytes = 512ll << 20;
+            ss.mem.lowMemory = 1;
+            const dbg::PerfScore ps = dbg::perfScore(dbg::Inputs{ c.snapshot(), ss, gg, 1.0 });
+            std::snprintf(m, sizeof(m), "кадры ровные, но памяти нет — не выше «плохо» (%.0f)",
+                          (double)ps.score);
+            check(ps.known() && ps.grade >= dbg::Grade::Bad, m);
+            check(ps.weakest >= 0 && std::string(ps.factors[(usize)ps.weakest].name) == "Memory",
+                  "и худшим назван показатель памяти");
+        }
+
+        // Обзор открывается оценкой, балл и ступень — в одной строке.
+        {
+            dbg::Collector c;
+            for (int i = 0; i < 60; ++i) c.addAt(dbg::FrameMs, 15.f, 0.01 + i * 0.016);
+            c.tick(1.0);
+            dbg::GameState gg;
+            gg.presentedFps = 60.f;
+            const dbg::Inputs in{ c.snapshot(), sys, gg, 1.0 };
+            const dbg::Page p = dbg::buildPage(dbg::Tab::Overview, in);
+            const dbg::PerfScore ps = dbg::perfScore(in);
+            check(!p.sections.empty() && p.sections[0].title == "Performance" &&
+                  !p.sections[0].rows.empty() && p.sections[0].rows[0].label == "Score",
+                  "обзор начинается с общей оценки");
+            const std::string want = std::to_string((int)ps.score) + " (" + dbg::gradeName(ps.grade) + ")";
+            check(!p.sections.empty() && !p.sections[0].rows.empty() &&
+                  p.sections[0].rows[0].value == want, "балл и ступень — те же, что даёт perfScore");
+        }
+    }
+
+    // ---- Журнал: порядок, фильтр, Clear view, автопрокрутка ----
+    {
+        crash::LogRing ring(16);
+        ring.push('I', 1.0, 0, "один", 8);
+        ring.push('W', 1.1, 1, "два", 6);
+        ring.push('E', 1.2, 0, "три", 6);
+        dbg::LogView v;
+        check(v.pull(ring), "новые строки забираются");
+        check(v.visible().size() == 3 && v.visible()[0]->text == "один" &&
+              v.visible()[2]->text == "три", "строки по порядку записи");
+        const u64 ver = v.version();
+        check(!v.pull(ring) && v.version() == ver, "без новых строк версия та же — переносы не пересобираются");
+        v.setFilter(crash::LevelFilter::Error);
+        check(v.visible().size() == 1 && v.visible()[0]->level == 'E', "фильтр «ошибки»");
+        v.setFilter(crash::LevelFilter::All);
+        v.clearView();
+        check(v.visible().empty(), "Clear view прячет всё прежнее");
+        check(ring.size() == 3, "но кольцо журнала не тронуто");
+        ring.push('I', 2.0, 0, "четыре", 12);
+        v.pull(ring);
+        check(v.visible().size() == 1 && v.visible()[0]->text == "четыре", "после очистки видны только новые");
+
+        check(v.autoscroll(), "автопрокрутка включена сначала");
+        v.userScrolled(true);
+        check(v.autoscroll(), "у конца прокрутка её не выключает");
+        v.userScrolled(false);
+        check(!v.autoscroll(), "ушёл вверх сам — автопрокрутка выключена");
+        v.userScrolled(true);
+        check(!v.autoscroll(), "вернулся к концу — сама не включается");
+        v.jumpToLatest();
+        check(v.autoscroll(), "Jump to latest включает её");
+
+        // Хвост: больше, чем держит кольцо, — пропуск, а не повтор.
+        for (int i = 0; i < 40; ++i) ring.push('D', 3.0 + i, 0, "x", 1);
+        v.pull(ring);
+        check(v.total() <= 16 + 4, "окно держит не больше, чем кольцо отдало");
+    }
 }
 
 // ------------------------------------------------------------
@@ -7151,7 +7406,7 @@ void testNoEnglishOnScreen() {
     // Отладочные надписи — не игроку: их читает разработчик, и они
     // по-английски намеренно.
     config::settings().showFps = false;
-    config::settings().showDebugPos = false;
+    config::settings().showCoordinates = false;
     config::L().setLanguage(config::Language::Russian);
 
     constexpr i32 W = 1280, H = 720, DPI = 320;
@@ -9215,6 +9470,19 @@ void testUiThemeObeysItsOwnRules() {
 
         check(wcagContrast(th::Accent, th::Panel) >= 3.0,
               "акцент различим на панели");
+
+        // Ступени оценки производительности: число читается на
+        // приподнятой панели окна отладки, соседние ступени не
+        // сливаются.
+        const ui::UiColor perf[] = { th::PerfExcellent, th::PerfGood, th::PerfNormal,
+                                     th::PerfBad, th::PerfCritical };
+        bool perfRead = true, perfApart = true;
+        for (int i = 0; i < 5; ++i) {
+            if (wcagContrast(perf[i], th::PanelRaised) < 3.0) perfRead = false;
+            if (i > 0 && perf[i] == perf[i - 1]) perfApart = false;
+        }
+        check(perfRead, "ступени оценки производительности читаются на панели (>= 3.0)");
+        check(perfApart, "и все пять — разного цвета");
     }
 
     // Полоса ресурса должна отличаться от собственного ложа, иначе
@@ -9339,6 +9607,11 @@ void testUiThemeMatchesItsDocument() {
         { "#3D7FD9", th::Mp,            "Mp" },
         { "#5FB84A", th::Sp,            "Sp" },
         { "#A868E0", th::Xp,            "Xp" },
+        { "#3FC98A", th::PerfExcellent, "PerfExcellent" },
+        { "#9CCB4E", th::PerfGood,      "PerfGood" },
+        { "#E6D04F", th::PerfNormal,    "PerfNormal" },
+        { "#F08A3C", th::PerfBad,       "PerfBad" },
+        { "#EE5A4F", th::PerfCritical,  "PerfCritical" },
     };
     int drift = 0;
     for (const auto& p : palette) {
@@ -10152,6 +10425,123 @@ void testLegalScreen() {
               "нет файла уведомлений — экран так и говорит");
     }
 
+    config::settings() = savedCfg;
+}
+
+// ------------------------------------------------------------
+// Окно отладки: вход, вкладки, касания (ui/debug_window.cpp).
+//
+// Нажимаются только вкладки, закрытие и кнопки журнала; касание по
+// строкам ничего не делает и в игру не уходит — пока окно открыто,
+// ввод игры заблокирован, а мир живёт.
+// ------------------------------------------------------------
+void testDebugWindow() {
+    group("окно отладки: вход из настроек, вкладки, касания, журнал");
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings() = config::Settings{};
+    char m[200];
+
+    for (const auto& sz : { std::array<i32, 3>{ 2400, 1080, 420 },
+                            std::array<i32, 3>{ 1080, 2400, 420 },
+                            std::array<i32, 3>{ 640, 360, 160 } }) {
+        UiRig rig(sz[0], sz[1], sz[2]);
+
+        // ---- Вход: последняя строка вкладки «Интерфейс» ----
+        rig.sys.openScreen(ui::Screen::Settings);
+        rig.tap([&] { return rig.sys.settingsTabRect((u32)ui::SettingsTab::Ui); });
+        rig.frame();
+        rig.sys.scrollSettingsTo(rig.sys.settingsScrollMax());
+        const u32 last = ui::settingsRowCount(ui::SettingsTab::Ui) - 1;
+        rig.tap([&] { return rig.sys.settingsLayout().row(last); });
+        std::snprintf(m, sizeof(m), "%dx%d: из настроек открывается окно отладки", sz[0], sz[1]);
+        check(rig.sys.screen == ui::Screen::Debug, m);
+        check(rig.sys.paused(), "под окном ввод игры заблокирован");
+
+        // ---- Данные: шапка и страница из снимка ----
+        dbg::Snapshot snap;
+        platform::SystemSampler::Sample sys;
+        dbg::GameState g;
+        g.device.model = "TestPhone";
+        const dbg::Inputs in{ snap, sys, g, 1.0 };
+        std::array<dbg::Page, dbg::TAB_COUNT> pages{};
+        for (u32 i = 0; i < dbg::TAB_COUNT; ++i) pages[i] = dbg::buildPage((dbg::Tab)i, in);
+        rig.sys.setDebugReport(dbg::buildHeader(in), dbg::perfScore(in), std::move(pages));
+        rig.sys.setDebugTab(dbg::Tab::Overview);
+        std::vector<std::string> drawn;
+        rig.sys.setTextSink(&drawn);
+        rig.frame();
+        rig.sys.setTextSink(nullptr);
+        auto has = [&](const char* w) {
+            for (const std::string& s : drawn) if (s.find(w) != std::string::npos) return true;
+            return false;
+        };
+        check(has("TestPhone") && has("Overview") && has("CPU frame"),
+              "видны шапка, вкладки и строки обзора");
+        check(has("N/A"), "неизвестное — N/A");
+        check(has("PERF"), "общая оценка — в шапке, и без замеров тоже (N/A)");
+
+        // ---- Общая оценка: число и ступень, на своём месте ----
+        {
+            dbg::PerfScore ps;
+            ps.score = 82.f;
+            ps.grade = dbg::gradeOf(ps.score);
+            std::array<dbg::Page, dbg::TAB_COUNT> pages2{};
+            for (u32 i = 0; i < dbg::TAB_COUNT; ++i) pages2[i] = dbg::buildPage((dbg::Tab)i, in);
+            rig.sys.setDebugReport(dbg::buildHeader(in), ps, std::move(pages2));
+            drawn.clear();
+            rig.sys.setTextSink(&drawn);
+            rig.frame();
+            rig.sys.setTextSink(nullptr);
+            std::snprintf(m, sizeof(m), "%dx%d: балл и ступень оценки видны (82, GOOD)", sz[0], sz[1]);
+            check(has("82") && has("GOOD"), m);
+            const ui::Rect sr = rig.sys.debugScoreRect();
+            const ui::Rect tab0 = rig.sys.debugTabRect(dbg::Tab::Overview);
+            check(sr.w > 0.f && sr.h > 0.f && sr.x >= 0.f && sr.x + sr.w <= (f32)sz[0] + 0.5f,
+                  "плашка оценки помещается по ширине");
+            check(sr.y + sr.h <= tab0.y + 0.5f, "и не заходит на вкладки");
+        }
+
+        // ---- Касание по строкам — ничего ----
+        const ui::Rect area = rig.sys.debugContentRect();
+        check(area.w > 0.f && area.h > 0.f, "область страницы есть");
+        const usize tabsBefore = (usize)rig.sys.debugTab();
+        rig.tap([&] { return area; });
+        check(rig.sys.screen == ui::Screen::Debug && (usize)rig.sys.debugTab() == tabsBefore,
+              "касание по строкам не закрывает окно и не меняет вкладку");
+
+        // ---- Вкладки: каждая — не мельче пальца и нажимается ----
+        bool tabsOk = true, tabsBig = true;
+        for (u32 i = 0; i < dbg::TAB_COUNT; ++i) {
+            rig.tap([&] { return rig.sys.debugTabRect((dbg::Tab)i); });
+            if ((u32)rig.sys.debugTab() != i) tabsOk = false;
+            if (rig.sys.debugTabRect((dbg::Tab)i).h + 0.5f < rig.sys.layout().dp(ui::theme::TOUCH_MIN_DP))
+                tabsBig = false;
+        }
+        std::snprintf(m, sizeof(m), "%dx%d: все шесть вкладок нажимаются", sz[0], sz[1]);
+        check(tabsOk, m);
+        check(tabsBig, "вкладки не мельче пальца");
+
+        // ---- Журнал: Copy logs зовёт платформу ----
+        rig.sys.setDebugTab(dbg::Tab::Logs);
+        int copies = 0;
+        rig.sys.onCopyLogs = [&]() { ++copies; rig.sys.noteLogsCopied(true); };
+        rig.frame();
+        const ui::Rect copyR = rig.sys.debugButtonRect("Copy logs");
+        check(copyR.w > 0.f, "кнопка Copy logs на месте");
+        rig.tap([&] { return rig.sys.debugButtonRect("Copy logs"); });
+        check(copies == 1, "Copy logs кладёт журнал в буфер обмена ровно раз");
+        rig.tap([&] { return rig.sys.debugButtonRect("Error"); });
+        check(rig.sys.debugLogView().filter() == crash::LevelFilter::Error, "фильтр «ошибки» нажимается");
+        rig.sys.onCopyLogs = nullptr;
+
+        // ---- Закрытие и «назад» ----
+        rig.tap([&] { return rig.sys.debugCloseRect(); });
+        check(rig.sys.screen == ui::Screen::Settings, "закрытие — туда, откуда открыли");
+        rig.sys.openDebugWindow();
+        rig.sys.onBackPressed();
+        check(rig.sys.screen == ui::Screen::Settings, "«назад» закрывает окно");
+        check(rig.sys.debugTab() == dbg::Tab::Logs, "вкладка помнится до конца сеанса");
+    }
     config::settings() = savedCfg;
 }
 
@@ -13477,8 +13867,8 @@ void testSettingsButtonsWork() {
           "стик под левую руку" },
         { ui::SettingsTab::Ui,     2, &config::Settings::showFps,
           "счётчик кадров" },
-        { ui::SettingsTab::Ui,     3, &config::Settings::showDebugPos,
-          "отладочные координаты" },
+        { ui::SettingsTab::Ui,     3, &config::Settings::showCoordinates,
+          "координаты" },
         { ui::SettingsTab::Game,   1, &config::Settings::autosaveEnabled,
           "автосохранение" },
     };
@@ -38273,6 +38663,8 @@ int main() {
     testGraphicsSettingsModel();
     testGraphicsSettingsEffects();
     testFileIo();
+    testDebugReport();
+    testDebugWindow();
     testResumeLeavesNoGhosts();
     testWaterSortedByWaterCenter();
     testSettingsTogglesActuallyToggle();

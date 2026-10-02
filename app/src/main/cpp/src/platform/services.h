@@ -1,9 +1,11 @@
 /**
  * @file services.h
- * @brief Платформа: службы системы — каталоги, экран, буфер обмена, выбор файла.
+ * @brief Платформа: службы системы — каталоги, экран, буфер обмена, выбор
+ * файла, память устройства.
  */
 #pragma once
 #include "../core/types.h"
+#include "system_info.h"
 #include <string>
 
 namespace platform {
@@ -40,6 +42,14 @@ public:
     /// видеокарты с Vulkan), — системным окном, поверх всего; ждёт, пока
     /// его закроют. false — показать нечем: тогда остаётся журнал.
     virtual bool showFatalError(const char* title, const char* text) = 0;
+
+    /// Память устройства и процесса — для окна отладки. Зовётся из
+    /// фоновой задачи (SystemSampler), не чаще раза в секунду: на
+    /// Android это вызов системной службы. По умолчанию — средствами ОС
+    /// (/proc, Windows API); Android добавляет ActivityManager.
+    virtual void sampleMemory(MemoryInfo& out) { readOsMemory(out); }
+    /// Модель, ОС и ядра — для шапки окна отладки.
+    virtual DeviceInfo deviceInfo() const { return readDeviceInfo(); }
 };
 
 /// Положить в буфер обмена содержимое файла.

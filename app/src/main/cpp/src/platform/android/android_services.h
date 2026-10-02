@@ -4,6 +4,7 @@
  */
 #pragma once
 #include "../services.h"
+#include <atomic>
 #include <string>
 
 struct ANativeActivity;
@@ -18,6 +19,7 @@ public:
     void reset(ANativeActivity* activity, AConfiguration* config) {
         activity_ = activity;
         config_ = config;
+        memActivity_.store(activity, std::memory_order_release);
     }
 
     std::string dataDir() const override;
@@ -30,10 +32,18 @@ public:
     /// Окна ошибки нет: телефоны без Vulkan 1.1 магазин отсекает по
     /// манифесту (android.hardware.vulkan.version).
     bool showFatalError(const char*, const char*) override { return false; }
+    /// Память средствами ОС плюс ActivityManager.MemoryInfo — availMem,
+    /// totalMem, threshold, lowMemory — и куча Java. Зовётся с воркера
+    /// (platform::SystemSampler): поток присоединяется к виртуальной
+    /// машине на время вызова.
+    void sampleMemory(MemoryInfo& out) override;
 
 private:
     ANativeActivity* activity_ = nullptr;
     AConfiguration*  config_ = nullptr;
+    /// Та же активность для воркера: reset() зовёт главный поток, а
+    /// снимок памяти читает её из фоновой задачи.
+    std::atomic<ANativeActivity*> memActivity_{nullptr};
 };
 
 } // namespace platform

@@ -80,7 +80,7 @@ enum class StrKey : u16 {
     Settings_JoystickOpacity, Settings_ButtonScale, Settings_ButtonOpacity,
     Settings_ButtonLayout, Settings_LayoutHint, Settings_ResetLayout,
     Settings_UiScale, Settings_UiOpacity, Settings_ShowFps,
-    Settings_ShowDebug, Settings_Master, Settings_Music, Settings_Sfx,
+    Settings_ShowCoordinates, Settings_Master, Settings_Music, Settings_Sfx,
     Settings_Language, Settings_Autosave, Settings_AutosaveInterval,
     Settings_Logging,
     Settings_ViewDistance,
@@ -133,6 +133,9 @@ enum class StrKey : u16 {
     // --- Правовая информация ---
     Legal_Title, Legal_Open, Legal_Copyright, Legal_Rights,
     Legal_PrivacyHead, Legal_Privacy, Legal_ThirdParty, Legal_NoNotices,
+
+    // --- Окно отладки (подписи внутри окна — английские, см. debug_report.h) ---
+    Debug_Open,
 
     // --- Уведомления ---
     Notif_LevelUp, Notif_Crafted, Notif_Saved, Notif_Loaded,

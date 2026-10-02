@@ -488,6 +488,11 @@ void UiSystem::buildFrame(player::Player& player,
         case Screen::Legal:
             drawLegalScreen();
             break;
+        case Screen::Debug:
+            // Под окном — игра как есть, без HUD: окно его всё равно
+            // закрывает, а цифры HUD мешали бы читать свои.
+            drawDebugScreen();
+            break;
         case Screen::MainMenu:
             drawMainMenu();
             break;
@@ -734,11 +739,23 @@ void UiSystem::drawHud(player::Player& player,
     drawLevelUpNotification(player);
     drawReputationNotification(player);
 
-    if (cfg::settingsConst().showDebugPos) {
-        char dbg[96];
-        std::snprintf(dbg, sizeof(dbg), "POS %.1f %.1f %.1f",
-                      st.position.x, st.position.y, st.position.z);
-        drawDebugLine(1, dbg, theme::TEXT_LABEL, COL_WHITE);
+    // Координаты — своей настройкой, не частью отладочного блока: X/Y/Z
+    // мира (блоки), чанк и блок внутри чанка — то, что называют, когда
+    // сообщают о месте ошибки.
+    if (cfg::settingsConst().showCoordinates) {
+        const glm::vec3 p = st.position;
+        const glm::ivec3 b{ (i32)std::floor(p.x), (i32)std::floor(p.y), (i32)std::floor(p.z) };
+        // Деление вниз: блок -1 — в чанке -1, а не 0.
+        auto chunkOf = [](i32 v) {
+            return v >= 0 ? v / world::CHUNK_SIZE : -((-v - 1) / world::CHUNK_SIZE) - 1;
+        };
+        const glm::ivec3 c{ chunkOf(b.x), chunkOf(b.y), chunkOf(b.z) };
+        char line[128];
+        std::snprintf(line, sizeof(line), "XYZ %.1f %.1f %.1f  CHUNK %d %d %d  IN %d %d %d",
+                      p.x, p.y, p.z, c.x, c.y, c.z,
+                      b.x - c.x * world::CHUNK_SIZE, b.y - c.y * world::CHUNK_SIZE,
+                      b.z - c.z * world::CHUNK_SIZE);
+        drawDebugLine(1, line, theme::TEXT_LABEL, COL_WHITE);
     }
 }
 
@@ -2477,7 +2494,9 @@ u32 settingsRowCount(SettingsTab tab) {
         // прозрачность стика, размер и прозрачность кнопок, вход в
         // редактор раскладки.
         case SettingsTab::Input:  return 10u;
-        case SettingsTab::Ui:     return 4u;
+        // Масштаб, прозрачность, кадры в секунду, координаты; в сборке
+        // с инструментами разработчика — ещё вход в окно отладки.
+        case SettingsTab::Ui:     return VOXEL_DEV_TOOLS ? 5u : 4u;
         case SettingsTab::Audio:  return 3u;
         // Язык, автосейв, его интервал, журнал; снимок мира, слои
         // генерации и правовая информация — кнопками. Было пять при
@@ -2600,7 +2619,7 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
             StrKey::Settings_JoystickOpacity, StrKey::Settings_ButtonScale,
             StrKey::Settings_ButtonOpacity, StrKey::Settings_ButtonLayout,
             StrKey::Settings_UiScale,      StrKey::Settings_UiOpacity,
-            StrKey::Settings_ShowFps,      StrKey::Settings_ShowDebug,
+            StrKey::Settings_ShowFps,      StrKey::Settings_ShowCoordinates,
             StrKey::Settings_Master,       StrKey::Settings_Music,
             StrKey::Settings_Sfx,          StrKey::Settings_Language,
             StrKey::Settings_Autosave,     StrKey::Settings_AutosaveInterval,
@@ -2739,10 +2758,19 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
             }
             if (Rect r; nextRow(r)) {
                 int idx = ui_.pushInteractiveRect(r, [this]() {
-                    cfg::settings().showDebugPos = !cfg::settings().showDebugPos; notifySettingsChanged();
+                    cfg::settings().showCoordinates = !cfg::settings().showCoordinates;
+                    notifySettingsChanged();
                 });
-                toggleWidget(ui_, r, idx, &s.showDebugPos, T(StrKey::Settings_ShowDebug));
+                toggleWidget(ui_, r, idx, &s.showCoordinates, T(StrKey::Settings_ShowCoordinates));
             }
+#if VOXEL_DEV_TOOLS
+            // Окно отладки — рядом с остальной служебной информацией.
+            // В выпуске его нет (VOXEL_DEV_TOOLS=0, план защиты, 2.6).
+            if (Rect r; nextRow(r)) {
+                drawButton(r, T(StrKey::Debug_Open), ButtonTone::Normal, true,
+                           [this]() { openDebugWindow(); });
+            }
+#endif
             break;
         }
 

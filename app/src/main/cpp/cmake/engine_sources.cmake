@@ -10,18 +10,22 @@
 # ============================================================
 
 set(VOXEL_ENGINE_SOURCES
-    # Ядро: такт, планировщик задач, журнал падений, буфер обмена
+    # Ядро: такт, планировщик задач, журнал падений, замеры окна
+    # отладки, буфер обмена
     src/core/clipboard.cpp
     src/core/crashlog.cpp
+    src/core/debug_metrics.cpp
     src/core/file_io.cpp
     src/core/fixed_step.cpp
     src/core/frame_pacer.cpp
     src/core/job_system.cpp
+    src/core/log_ring.cpp
     src/core/shared_dir.cpp
 
     # Платформа: общее и запуск без окна
     src/platform/dir_assets.cpp
     src/platform/services.cpp
+    src/platform/system_info.cpp
     src/platform/headless/headless_runner.cpp
 
     # Файлы данных (TOML, одна единица трансляции с toml++) и перевод

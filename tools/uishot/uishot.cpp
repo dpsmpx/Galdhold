@@ -37,6 +37,11 @@
 #include "config/settings.h"
 #include "config/localization.h"
 #include "present/script.h"
+#include "core/crashlog.h"
+#include "core/log_ring.h"
+#include "debug/debug_report.h"
+#include "debug/game_metrics.h"
+#include <array>
 
 #include <cstdio>
 #include <cstring>
@@ -241,6 +246,9 @@ struct Opts {
     std::string preview;
     /// Вкладка настроек: 0 управление … 4 графика.
     int settingsTab = 0;
+    /// Окно отладки: во сколько раз выдуманный кадр тяжелее обычного
+    /// (--load 1.6) — так снимаются все ступени общей оценки.
+    f32 debugLoad = 1.f;
     /// Презентация: какой кадр ролика и через сколько секунд от его
     /// начала (текст уже проявился). Отрицательная доля загрузки —
     /// ролик идёт; 0..1 — мир ещё строится.
@@ -251,6 +259,119 @@ struct Opts {
 };
 
 } // namespace
+
+/// Окно отладки для снимка: снимок сборщика, память и состояние игры —
+/// выдуманные, но той же формы, что даёт игра на телефоне; журнал — из
+/// нескольких строк всех уровней.
+static void fillDebugSample(ui::UiSystem& sys, int tab, f32 load) {
+    dbg::Collector c;
+    const f32 L = std::max(load, 0.1f);
+    for (int i = 0; i < 60; ++i) {
+        const f64 t = 0.01 + i * 0.016;
+        c.addAt(dbg::FrameMs, (14.f + (i % 7) * 0.6f) * L * (i == 31 ? 1.4f : 1.f), t);
+        c.addAt(dbg::UpdateMs, (2.1f + (i % 3) * 0.2f) * L, t);
+        c.addAt(dbg::PrepareMs, 1.3f, t);
+        c.addAt(dbg::WaitMs, 3.f + (i % 5) * 0.4f, t);
+        c.addAt(dbg::RecordMs, 4.6f, t);
+        c.addAt(dbg::UiMs, 0.9f, t);
+        c.addAt(dbg::SubmitMs, 2.2f + (i % 4) * 0.3f, t);
+        c.addAt(dbg::PaceMs, 0.f, t);
+        c.addAt(dbg::GpuMs, (11.6f + (i % 6) * 0.3f) * L, t);
+        c.addAt(dbg::DrawCalls, 212.f, t);
+        c.addAt(dbg::TicksPerFrame, 1.f, t);
+        c.addAt(dbg::StreamMs, 0.4f, t);
+        c.addAt(dbg::SimTickMs, 1.2f, t);
+        c.addAt(dbg::SimPlayerMs, 0.3f, t);
+        c.addAt(dbg::SimMobsMs, 0.4f, t);
+        c.addAt(dbg::SimNpcsMs, 0.3f, t);
+    }
+    for (int i = 0; i < 6; ++i) {
+        c.addAt(dbg::ChunkGenMs, 18.f + i * 2.f, 0.1 + i * 0.1);
+        c.addAt(dbg::ChunkMeshMs, 4.f + i, 0.1 + i * 0.1);
+        c.addAt(dbg::ChunkLoadLatencyMs, (420.f + i * 30.f) * L, 0.1 + i * 0.1);
+        c.addAt(dbg::GenTerrainMs, 6.f + i, 0.1 + i * 0.1);
+        c.addAt(dbg::GenFloraMs, 3.f, 0.1 + i * 0.1);
+    }
+    c.addAt(dbg::JobQueue, 14.f, 0.99);
+    c.addAt(dbg::JobsPerSec, 63.f, 0.99);
+    c.addAt(dbg::JobBusyPct, 41.f, 0.99);
+    c.addAt(dbg::PresentFps, std::min(60.f, 60.f / L), 0.99);
+    c.addAt(dbg::HydroTileMs, 38.f, 0.5);
+    c.tick(1.0);
+
+    platform::SystemSampler::Sample sm;
+    sm.at = 1.0;
+    sm.mem.totalBytes = 7ll << 30;
+    sm.mem.availBytes = (2ll << 30) + (800ll << 20);
+    sm.mem.thresholdBytes = 512ll << 20;
+    sm.mem.lowMemory = 0;
+    sm.mem.availSource = "ActivityManager";
+    sm.mem.pssBytes = 182ll << 20;
+    sm.mem.rssBytes = 240ll << 20;
+    sm.mem.peakRssBytes = 260ll << 20;
+    sm.mem.nativeHeapBytes = 96ll << 20;
+    sm.mem.javaHeapBytes = 6ll << 20;
+    sm.processCpuPct = 23.f;
+    sm.processCores = 1.8f;
+    sm.sampleMs = 3.1f;
+
+    dbg::GameState g;
+    g.build = "1a2b3c4";
+    g.buildType = "debug";
+    g.gpu = "Adreno (TM) 710";
+    g.api = "Vulkan 1.3.264";
+    g.present = "FIFO";
+    g.swapImages = 3;
+    g.workers = 3;
+    g.device.model = "Xiaomi 23129RAA4G";
+    g.device.os = "Android 15 (API 35)";
+    g.device.cpuCount = 8;
+    g.presentedFps = std::min(60.f, 60.f / L);
+    g.targetFps = 60.f;
+    g.gpuTiming = true;
+    g.drawnChunks = 96; g.consideredChunks = 180; g.culledChunks = 84;
+    g.drawnVertices = 412000; g.drawnIndices = 618000;
+    g.mobInstances = 6; g.npcInstances = 9; g.itemInstances = 3;
+    g.uiVertices = 5200;
+    g.sceneW = 1960; g.sceneH = 918; g.screenW = 2306; g.screenH = 1080; g.scalePct = 85;
+    g.samples = 1; g.shadowCascades = 2; g.lights = 4;
+    g.preset = "auto/medium";
+    g.viewDistance = 6;
+    g.inWorld = true;
+    g.posX = 112.4f; g.posY = 71.f; g.posZ = -38.6f;
+    g.chunkX = 3; g.chunkY = 2; g.chunkZ = -2;
+    g.seed = 123456789;
+    g.biome = "Forest";
+    g.timeOfDay = 0.42f; g.day = 3;
+    g.sky = "cloudy"; g.precip = 0.f;
+    g.tickHz = 60.f;
+    g.loadedChunks = 312; g.generatedChunks = 300;
+    g.queueGenerating = 8; g.queueMeshing = 4; g.readyMeshes = 1;
+    g.worldBytes = 312ll * 64 * 1024; g.worldBudget = 160ll << 20;
+    g.entities = 214; g.mobs = 11; g.npcs = 14; g.items = 5;
+    g.level = 4; g.hp = 72.f; g.hpMax = 110.f; g.stamina = 40.f; g.staminaMax = 60.f;
+    g.mana = 20.f; g.manaMax = 30.f; g.resonance = 35.f; g.resonanceMax = 100.f;
+    g.weapon = "id 3, wear 12";
+    g.quest = "First steps";
+    g.saveSlot = 0;
+
+    const dbg::Inputs in{ c.snapshot(), sm, g, 1.0 };
+    std::array<dbg::Page, dbg::TAB_COUNT> pages{};
+    for (u32 i = 0; i < dbg::TAB_COUNT; ++i) pages[i] = dbg::buildPage((dbg::Tab)i, in);
+    sys.setDebugReport(dbg::buildHeader(in), dbg::perfScore(in), std::move(pages));
+    sys.setDebugTab((dbg::Tab)std::clamp(tab, 0, (int)dbg::TAB_COUNT - 1));
+
+    crash::setEnabled(true);
+    auto push = [](char lv, f64 t, const char* s) {
+        crash::recentLog().push(lv, t, 0, s, std::strlen(s));
+    };
+    push('S', 0.02, "--- этап: старт планировщика задач");
+    push('I', 0.30, "JobSystem: старт с 3 воркерами");
+    push('I', 1.10, "кадры: показано 60 (60.0/с), показ: FIFO | чанки: загружено 312, нарисовано 96");
+    push('W', 2.40, "память мира: 170 МБ при потолке 160 МБ — выгружаем 12 дальних чанков");
+    push('D', 2.41, "чанк (3,2,-2): меш 5.1 мс");
+    push('E', 3.05, "Load: не найден saves/p0_s1/manifest.vxm");
+}
 
 int main(int argc, char** argv) {
     // Содержимое игры — до первого мира; файлы контента — из исходников.
@@ -296,6 +417,7 @@ int main(int argc, char** argv) {
             else if (v == "presentation") o.screen = ui::Screen::Presentation;
             else if (v == "genlayers")  o.screen = ui::Screen::GenLayers;
             else if (v == "legal")      o.screen = ui::Screen::Legal;
+            else if (v == "debug")      o.screen = ui::Screen::Debug;
             else if (v == "loading")    o.loading = true;
             else { std::printf("uishot: неизвестный экран «%s»\n", v.c_str()); return 1; }
         }
@@ -318,6 +440,7 @@ int main(int argc, char** argv) {
         else if (k == "--under")  o.under = next();
         else if (k == "--preview") o.preview = next();
         else if (k == "--tab")    o.settingsTab = std::atoi(next());
+        else if (k == "--load")   o.debugLoad = (f32)std::atof(next());
         else if (k == "--shot")   o.presentShot = std::atoi(next());
         else if (k == "--at")     o.presentAt = (f32)std::atof(next());
         else if (k == "--loading") o.presentLoading = (f32)std::atof(next());
@@ -352,6 +475,11 @@ int main(int argc, char** argv) {
     // Уведомления лицензий — с диска, из того каталога, который сборка
     // кладёт в ассеты APK.
     sys.loadLegalNotices(platform::DirAssets({ "app/src/main/legal" }));
+
+    // Окно отладки: строки из правдоподобного, но выдуманного снимка —
+    // снимок проверяет раскладку, а не числа. Вкладка — --tab, нагрузка
+    // (ступень общей оценки) — --load.
+    if (o.screen == ui::Screen::Debug) fillDebugSample(sys, o.settingsTab, o.debugLoad);
 
     // Главное меню и экраны, открытые из него: игры ещё нет.
     if (o.screen == ui::Screen::MainMenu) sys.atMainMenu = true;

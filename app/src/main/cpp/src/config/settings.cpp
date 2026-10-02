@@ -219,7 +219,7 @@ bool Settings::save(const std::string& path) const {
     wf("ui_scale",           uiScale);
     wf("ui_opacity",         uiOpacity);
     wb("show_fps",           showFps);
-    wb("show_debug_pos",     showDebugPos);
+    wb("show_coordinates",   showCoordinates);
 
     std::fprintf(f, "\n[Audio]\n");
     wf("master_volume",      masterVolume);
@@ -346,8 +346,8 @@ bool Settings::load(const std::string& path) {
             uiOpacity = readF32(kv.value, uiOpacity);
         else if (std::strcmp(kv.key, "show_fps") == 0)
             showFps = readBool(kv.value, showFps);
-        else if (std::strcmp(kv.key, "show_debug_pos") == 0)
-            showDebugPos = readBool(kv.value, showDebugPos);
+        else if (std::strcmp(kv.key, "show_coordinates") == 0)
+            showCoordinates = readBool(kv.value, showCoordinates);
 
         else if (std::strcmp(kv.key, "master_volume") == 0)
             masterVolume = readF32(kv.value, masterVolume);

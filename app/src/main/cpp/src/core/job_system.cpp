@@ -6,6 +6,7 @@
 #include "log.h"
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -169,7 +170,15 @@ void JobSystem::workerLoop(u32 workerId) {
     for (;;) {
         Job j;
         if (popJob(j, workerId) || trySteal(j, workerId)) {
+            // Счёт и занятость — для окна отладки: два чтения часов на
+            // задачу, а задача здесь — чанк, плитка рек или снимок
+            // памяти, то есть миллисекунды работы.
+            const auto t0 = std::chrono::steady_clock::now();
             runJob(j);
+            const auto t1 = std::chrono::steady_clock::now();
+            busyNanos_.fetch_add((u64)std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count(),
+                                 std::memory_order_relaxed);
+            jobsDone_.fetch_add(1, std::memory_order_relaxed);
             woke = false;
             continue;
         }

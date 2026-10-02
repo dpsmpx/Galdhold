@@ -36,7 +36,7 @@ mkdir -p "$OUT"
     "$SRC"/render/iso_png.cpp \
     "$SRC"/save/zlib_util.cpp \
     "$SRC"/config/settings.cpp "$SRC"/config/graphics.cpp \
-    "$SRC"/core/{crashlog,file_io,job_system,shared_dir}.cpp \
+    "$SRC"/core/{crashlog,debug_metrics,log_ring,file_io,job_system,shared_dir}.cpp \
     "$OUT/stubs.o" \
     -lz -lpthread -ldl
 

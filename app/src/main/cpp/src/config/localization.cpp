@@ -147,7 +147,7 @@ static const char* EN[STR_KEY_COUNT] = {
     /* Settings_UiScale */  "UI Scale",
     /* Settings_UiOpacity */"UI Opacity",
     /* Settings_ShowFps */  "Show FPS",
-    /* Settings_ShowDebug */"Show Debug Info",
+    /* Settings_ShowCoordinates */"Show coordinates",
     /* Settings_Master */   "Master Volume",
     /* Settings_Music */    "Music Volume",
     /* Settings_Sfx */      "SFX Volume",
@@ -223,6 +223,8 @@ static const char* EN[STR_KEY_COUNT] = {
     /* Legal_Privacy */     "The game does not collect or send personal data: it has no network access. Saves, settings, the log and the crash report stay on your device; the log can be turned off in Settings.",
     /* Legal_ThirdParty */  "Third-party components and their licenses",
     /* Legal_NoNotices */   "The notices file is missing from this build.",
+
+    /* Debug_Open */        "Debug window",
 
     /* Notif_LevelUp */     "LEVEL UP!",
     /* Notif_Crafted */     "Crafted!",
@@ -429,7 +431,7 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Settings_UiScale */  "Масштаб UI",
     /* Settings_UiOpacity */"Прозрачность UI",
     /* Settings_ShowFps */  "Показывать FPS",
-    /* Settings_ShowDebug */"Отладочная информация",
+    /* Settings_ShowCoordinates */"Показывать координаты",
     /* Settings_Master */   "Общая громкость",
     /* Settings_Music */    "Музыка",
     /* Settings_Sfx */      "Звуки",
@@ -505,6 +507,8 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Legal_Privacy */     "Игра не собирает и не передаёт персональные данные: доступа к сети у неё нет. Сохранения, настройки, журнал и отчёт о падении остаются на устройстве; журнал можно выключить в настройках.",
     /* Legal_ThirdParty */  "Сторонние компоненты и их лицензии",
     /* Legal_NoNotices */   "В этой сборке нет файла уведомлений.",
+
+    /* Debug_Open */        "Окно отладки",
 
     /* Notif_LevelUp */     "НОВЫЙ УРОВЕНЬ!",
     /* Notif_Crafted */     "Создано!",
