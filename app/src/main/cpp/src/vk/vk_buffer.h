@@ -58,8 +58,6 @@ public:
     bool           hostVisible() const { return hostVisible_; }
 
 private:
-    static u32 findMemoryType(VkPhysicalDevice phys, u32 typeBits, VkMemoryPropertyFlags props);
-
     VkDevice       dev_ = VK_NULL_HANDLE;
     VkBuffer       buf_ = VK_NULL_HANDLE;
     VkDeviceMemory mem_ = VK_NULL_HANDLE;

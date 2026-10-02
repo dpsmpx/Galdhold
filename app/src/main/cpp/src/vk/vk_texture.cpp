@@ -3,19 +3,12 @@
  * @brief Тонкая обёртка над Vulkan: контекст, буферы, текстуры, пайплайны.
  */
 #include "vk_texture.h"
+#include "vk_memory.h"
 #include "../core/log.h"
 #include <cstring>
 #include <algorithm>
 
 namespace vk {
-
-u32 Texture2D::findMemoryType(VkPhysicalDevice phys, u32 bits, VkMemoryPropertyFlags p) {
-    VkPhysicalDeviceMemoryProperties mp;
-    vkGetPhysicalDeviceMemoryProperties(phys, &mp);
-    for (u32 i = 0; i < mp.memoryTypeCount; ++i)
-        if ((bits & (1u << i)) && (mp.memoryTypes[i].propertyFlags & p) == p) return i;
-    return 0xFFFFFFFFu;
-}
 
 u32 Texture2D::mipCount(u32 w, u32 h) {
     u32 n = 1;
@@ -74,7 +67,7 @@ bool Texture2D::create(VkDevice dev, VkPhysicalDevice phys, VkQueue queue, u32 q
     VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     mai.allocationSize  = req.size;
     mai.memoryTypeIndex = findMemoryType(phys, req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (mai.memoryTypeIndex == 0xFFFFFFFFu ||
+    if (mai.memoryTypeIndex == UINT32_MAX ||
         vkAllocateMemory(dev, &mai, nullptr, &mem_) != VK_SUCCESS) {
         LOGE("Texture2D::create: память под изображение %ux%u не выделена", w, h);
         destroy();
@@ -108,7 +101,7 @@ bool Texture2D::create(VkDevice dev, VkPhysicalDevice phys, VkQueue queue, u32 q
         m2.allocationSize = r2.size;
         m2.memoryTypeIndex = findMemoryType(phys, r2.memoryTypeBits,
             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-        if (m2.memoryTypeIndex == 0xFFFFFFFFu ||
+        if (m2.memoryTypeIndex == UINT32_MAX ||
             vkAllocateMemory(dev, &m2, nullptr, &sMem) != VK_SUCCESS) {
             sMem = VK_NULL_HANDLE;
             return fail("память промежуточного буфера не выделена");
@@ -248,97 +241,6 @@ bool Texture2D::create(VkDevice dev, VkPhysicalDevice phys, VkQueue queue, u32 q
     if (vkCreateSampler(dev, &sci, nullptr, &sampler_) != VK_SUCCESS) return false;
 
     LOGI("Texture2D: %ux%u mips=%u fmt=%d", w, h, mipLevels_, (int)fmt);
-    return true;
-}
-
-// ============================================================
-// Phase 15: upload
-// ============================================================
-bool Texture2D::upload(VkDevice dev, VkPhysicalDevice phys,
-                       VkCommandPool pool, VkQueue queue,
-                       const void* pixels, u64 byteSize)
-{
-    if (!image_) return false;
-
-    // Staging buffer
-    VkBuffer sBuf = VK_NULL_HANDLE;
-    VkDeviceMemory sMem = VK_NULL_HANDLE;
-    {
-        VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-        bci.size = byteSize; bci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-        vkCreateBuffer(dev, &bci, nullptr, &sBuf);
-        VkMemoryRequirements r2; vkGetBufferMemoryRequirements(dev, sBuf, &r2);
-        VkMemoryAllocateInfo m2{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-        m2.allocationSize = r2.size;
-        m2.memoryTypeIndex = findMemoryType(phys, r2.memoryTypeBits,
-            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-        vkAllocateMemory(dev, &m2, nullptr, &sMem);
-        vkBindBufferMemory(dev, sBuf, sMem, 0);
-        void* m; vkMapMemory(dev, sMem, 0, byteSize, 0, &m);
-        std::memcpy(m, pixels, byteSize);
-        vkUnmapMemory(dev, sMem);
-    }
-
-    VkCommandBufferAllocateInfo cbai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-    cbai.commandPool = pool; cbai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY; cbai.commandBufferCount = 1;
-    VkCommandBuffer cmd; vkAllocateCommandBuffers(dev, &cbai, &cmd);
-
-    VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    vkBeginCommandBuffer(cmd, &bi);
-
-    // Transition: SHADER_READ_ONLY -> TRANSFER_DST
-    {
-        VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-        b.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-        b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        b.image = image_;
-        b.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-        b.subresourceRange.levelCount = 1;
-        b.subresourceRange.layerCount = 1;
-        b.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
-        b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        vkCmdPipelineBarrier(cmd,
-            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-            0, 0, nullptr, 0, nullptr, 1, &b);
-    }
-
-    VkBufferImageCopy region{};
-    region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    region.imageSubresource.mipLevel = 0;
-    region.imageSubresource.layerCount = 1;
-    region.imageExtent = { width_, height_, 1 };
-    vkCmdCopyBufferToImage(cmd, sBuf, image_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
-
-    // Transition back: TRANSFER_DST -> SHADER_READ_ONLY
-    {
-        VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-        b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-        b.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        b.image = image_;
-        b.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-        b.subresourceRange.levelCount = 1;
-        b.subresourceRange.layerCount = 1;
-        b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-        vkCmdPipelineBarrier(cmd,
-            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-            0, 0, nullptr, 0, nullptr, 1, &b);
-    }
-
-    vkEndCommandBuffer(cmd);
-    VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-    si.commandBufferCount = 1; si.pCommandBuffers = &cmd;
-    vkQueueSubmit(queue, 1, &si, VK_NULL_HANDLE);
-    vkQueueWaitIdle(queue);
-
-    vkFreeCommandBuffers(dev, pool, 1, &cmd);
-    vkDestroyBuffer(dev, sBuf, nullptr);
-    vkFreeMemory(dev, sMem, nullptr);
     return true;
 }
 

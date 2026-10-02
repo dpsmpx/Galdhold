@@ -163,5 +163,4 @@ Git и `docs/CHANGELOG.md`, устройство систем — в `docs/`.
   `VoxelReader` держит замок между вызовами — новый потребитель
   обязан помнить про `release()`; деструктор `VoxelWorld` ждёт задачи
   не дольше 5 с (`world/voxel_world.cpp`) — задача длиннее переживёт
-  мир; четыре одинаковые копии `findMemoryType` (`vk/vk_buffer`,
-  `vk_context`, `vk_staging_pool`, `vk_texture`).
+  мир.

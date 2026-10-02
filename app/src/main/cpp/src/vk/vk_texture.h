@@ -19,11 +19,10 @@ public:
 
     void destroy();
 
-    /// Phase 15: обновление содержимого текстуры через staging buffer
-    /// и vkCmdCopyBufferToImage. Формат — должен совпадать с исходным.
-    bool upload(VkDevice dev, VkPhysicalDevice phys,
-                VkCommandPool pool, VkQueue queue,
-                const void* pixels, u64 byteSize);
+    /// Здесь был ещё метод upload() — замена пикселей готовой
+    /// текстуры. Его никто не вызывал, а память промежуточного буфера
+    /// он выделял, привязывал и отображал без единой проверки; удалён,
+    /// чтобы не вызвал. Новые пиксели — новой текстурой через create().
 
     VkImage     image()      const { return image_; }
     VkImageView view()       const { return view_; }
@@ -38,7 +37,6 @@ public:
     static bool isCompressedFormat(VkFormat fmt);
 
 private:
-    static u32 findMemoryType(VkPhysicalDevice phys, u32 bits, VkMemoryPropertyFlags p);
     static u32 mipCount(u32 w, u32 h);
 
     VkDevice       dev_ = VK_NULL_HANDLE;
