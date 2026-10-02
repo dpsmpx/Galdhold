@@ -169,6 +169,15 @@ enum class StrKey : u16 {
     // чёрным, и игрок не знал почему.
     Start_NoVulkan,
 
+    // --- Экран загрузки (ui/loading_screen.h) ---
+    // Этапы — словами игрока, а не именами подсистем; советы — то, что
+    // в игре правда сейчас: каждый сверен с кодом.
+    Boot_Graphics, Boot_World, Boot_Shaders, Boot_Sounds,
+    Boot_SavedGame, Boot_Surroundings, Boot_Tip,
+    Tip_Parry, Tip_Momentum, Tip_Well, Tip_Gold, Tip_Mining,
+    Tip_FirstTools, Tip_Wear, Tip_Prices, Tip_Caravans, Tip_Routine,
+    Tip_Stamina, Tip_Lairs,
+
     Count
 };
 

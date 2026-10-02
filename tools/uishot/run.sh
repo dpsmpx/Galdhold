@@ -15,7 +15,7 @@ SRCS=(
 # проверяет CI, — снимок не имеет права собираться из другого кода.
 OBJ="$PROJ/build/hostcheck/obj"
 if [ ! -d "$OBJ" ]; then
-  echo "uishot: сначала нужен прогон tools/hostcheck/run.sh --syntax"
+  echo "uishot: сначала нужен полный прогон tools/hostcheck/run.sh (--syntax объектов не оставляет)"
   exit 1
 fi
 

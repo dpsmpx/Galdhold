@@ -72,6 +72,11 @@ public:
     /// Круг и кольцо в пикселях экрана. Экранные кнопки и джойстик
     /// круглые: из прямоугольников они выглядят как лесенка.
     void circle(float cx, float cy, float r, UiColor c, int segments = 24);
+    /// Четырёхугольник по вершинам в пикселях экрана, по кругу (обход —
+    /// любой: отсечения граней у интерфейса нет). Грань изометрического
+    /// куба — параллелограмм, прямоугольником её не нарисовать.
+    void quad(float x0, float y0, float x1, float y1,
+              float x2, float y2, float x3, float y3, UiColor c);
     void ring(float cx, float cy, float rInner, float rOuter, UiColor c,
               int segments = 24);
     float textWidth(const std::string& s, float scale) const;

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      Тема игры. Окно Android рисует свой фон с первой миллисекунды, а
+      первый кадр Vulkan приходит позже — после загрузки библиотеки игры
+      и подъёма устройства. Фон стандартной темы чёрный, и запуск
+      начинался чёрным экраном. Здесь фон — того же цвета, что экран
+      загрузки (ui/loading_screen), и он сменяет фон без вспышки.
+      Заставка Android 12 и новее (значок приложения) берёт фон отсюда
+      же: сплошной цвет фона окна — её фон по умолчанию.
+    -->
+    <style name="Theme.VoxelRPG" parent="@android:style/Theme.Material.NoActionBar.Fullscreen">
+        <item name="android:windowBackground">@color/loading_background</item>
+    </style>
+</resources>

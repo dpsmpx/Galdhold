@@ -9856,6 +9856,200 @@ void testPauseMenuIsGroupedAndComplete() {
 // что до него можно дойти, что он показывает ТОТ файл, целиком и
 // читаемо, и что без файла он не пустой.
 // ------------------------------------------------------------
+// ------------------------------------------------------------
+// Экран загрузки (ui/loading_screen.h)
+//
+// Запуск идёт этапами между его кадрами, и игрок видит на нём, где
+// запуск сейчас. Проверяется то, что видно: полоса не врёт и не идёт
+// назад, растворение укладывается в потолок движения дизайн-системы,
+// ничего не вылезает за экран и не ложится одно на другое, а каждый
+// совет помещается целиком в свои две строки — на любом экране и
+// языке. Обрезанный совет хуже, чем никакого.
+// ------------------------------------------------------------
+void testLoadingScreen() {
+    group("экран загрузки: этапы, полоса, растворение, советы");
+    char m[240];
+    using ui::BootStage;
+    {
+        ui::LoadingScreen ls;
+        ls.start(false, 0);
+        check(ls.active() && ls.cover() == 1.f, "начатый экран закрывает всё");
+        check(!ls.used(BootStage::SavedGame), "нечего продолжать — этапа «Сохранение» нет");
+        check(ls.current() == BootStage::Graphics && ls.progress() == 0.f,
+              "сначала — графика, сделано ноль");
+        ls.finish(BootStage::Graphics);
+        check(ls.current() == BootStage::World, "графика готова — идёт мир");
+        const f32 afterGraphics = ls.progress();
+        check(afterGraphics > 0.f && afterGraphics < 0.2f, "графика — малая доля запуска");
+
+        ls.setProgress(BootStage::World, 0.5f);
+        const f32 half = ls.progress();
+        ls.setProgress(BootStage::World, 0.3f);
+        check(ls.progress() == half, "доля этапа назад не идёт");
+
+        // Полоса догоняет сделанное плавно и не обгоняет его.
+        ls.tick(0.05f);
+        check(ls.shown() > 0.f && ls.shown() < ls.progress(), "полоса догоняет, а не прыгает");
+        for (int i = 0; i < 60; ++i) ls.tick(1.f / 60.f);
+        check(std::fabs(ls.shown() - ls.progress()) < 1e-3f, "и за секунду догоняет");
+
+        for (u32 i = 0; i < ui::BOOT_STAGE_COUNT; ++i) ls.finish((BootStage)i);
+        check(ls.current() == BootStage::Count && ls.progress() == 1.f,
+              "все этапы — сто процентов");
+        check(ls.doneAge(BootStage::World) >= 0.f && ls.doneAge(BootStage::World) <= ls.time(),
+              "готовый этап помнит, когда стал готов");
+
+        ls.beginFade();
+        ls.tick(0.1f);
+        check(ls.active() && ls.cover() > 0.f && ls.cover() < 1.f, "растворяется постепенно");
+        ls.tick(ui::theme::ANIM_MAX_S);
+        check(!ls.active() && ls.cover() == 0.f,
+              "и уходит не дольше потолка движения (ANIM_MAX_S)");
+    }
+    {
+        ui::LoadingScreen with;
+        with.start(true, 0);
+        check(with.used(BootStage::SavedGame), "есть что продолжать — есть и этап «Сохранение»");
+        ui::LoadingScreen without;
+        without.start(false, 0);
+        with.finish(BootStage::Graphics);
+        without.finish(BootStage::Graphics);
+        check(with.progress() < without.progress(),
+              "этап сохранения тоже весит: графика — меньшая доля");
+    }
+    {
+        ui::LoadingScreen ls;
+        ls.start(false, 5);
+        const u32 first = ls.tip();
+        ls.tick(ui::LOADING_TIP_S * 0.5f);
+        check(ls.tip() == first && ls.tipAlpha() == 1.f, "совет держится и виден целиком");
+        ls.tick(ui::LOADING_TIP_S * 0.5f + 0.01f);
+        check(ls.tip() == (first + 1) % ui::LOADING_TIP_COUNT, "через LOADING_TIP_S — следующий");
+        check(ls.tipAlpha() < 0.1f, "и сменяется затуханием");
+    }
+
+    // Фон окна Android до первого кадра — того же цвета, что экран
+    // загрузки: иначе запуск начинается вспышкой чужого цвета.
+    {
+        const std::string colors = readSource("app/src/main/res/values/colors.xml");
+        const std::string themes = readSource("app/src/main/res/values/themes.xml");
+        const std::string manifest = readSource("app/src/main/AndroidManifest.xml");
+        const ui::UiColor ink = ui::theme::Ink;
+        char hex[16];
+        std::snprintf(hex, sizeof(hex), "#%02X%02X%02X", (ink >> 24) & 0xFF,
+                      (ink >> 16) & 0xFF, (ink >> 8) & 0xFF);
+        check(colors.find(std::string("<color name=\"loading_background\">") + hex) !=
+              std::string::npos, "loading_background в colors.xml — это theme::Ink");
+        check(themes.find("android:windowBackground\">@color/loading_background") !=
+              std::string::npos, "тема красит фон окна им");
+        check(manifest.find("android:theme=\"@style/Theme.VoxelRPG\"") != std::string::npos &&
+              manifest.find("Theme.Material.NoActionBar.Fullscreen") == std::string::npos,
+              "активность — в этой теме, а не в чёрной стандартной");
+    }
+
+    group("экран загрузки: на экране, без наложений, советы целиком");
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings() = config::Settings{};
+    const config::Language savedLang = config::settingsConst().language;
+    struct Sz { i32 w, h, dpi; };
+    const Sz sizes[] = { { 2400, 1080, 420 }, { 1600, 720, 320 }, { 1280, 720, 160 },
+                         { 2560, 1440, 160 }, { 1080, 2400, 420 } };
+    int outside = 0, overlaps = 0, outOfColumn = 0, cut = 0, layouts = 0;
+    for (const config::Language lang : { config::Language::English, config::Language::Russian }) {
+        config::L().setLanguage(lang);
+        for (const Sz& sz : sizes) {
+            UiRig rig(sz.w, sz.h, sz.dpi);
+            auto& ls = rig.sys.bootScreen;
+            ls.start(true, 0);              // все шесть этапов — самая длинная строка
+            ls.finish(BootStage::Graphics);
+            ls.finish(BootStage::World);
+            ls.settle();
+            for (u32 t = 0; t < ui::LOADING_TIP_COUNT; ++t) {
+                // Середина показа совета t: виден целиком.
+                while (ls.tip() != t || ls.tipAlpha() < 1.f) ls.tick(0.25f);
+                std::vector<ui::UiContext::TextRun> runs;
+                rig.sys.setTextRunSink(&runs);
+                rig.sys.buildBootFrame();
+                rig.sys.setTextRunSink(nullptr);
+                ++layouts;
+
+                for (const ui::UiVertex& v : rig.sys.frameVertices())
+                    if (v.pos.x < -1.001f || v.pos.x > 1.001f ||
+                        v.pos.y < -1.001f || v.pos.y > 1.001f) ++outside;
+
+                // Строки не ложатся одна на другую и не выходят из
+                // колонки (её ширина — от края с полями, не шире 440 dp).
+                for (usize i = 0; i < runs.size(); ++i) {
+                    const auto& a = runs[i];
+                    if (a.x < 0.f || a.x + a.w > (f32)sz.w + 0.5f) ++outOfColumn;
+                    for (usize j = i + 1; j < runs.size(); ++j) {
+                        const auto& b = runs[j];
+                        if (rectsOverlap({ a.x, a.y, a.w, a.h }, { b.x, b.y, b.w, b.h })) ++overlaps;
+                    }
+                }
+
+                // Совет — последние строки кадра, после заголовка «Совет»;
+                // склеенные через пробел, они дают его текст целиком.
+                const std::string head = config::T(config::StrKey::Boot_Tip);
+                const std::string want = config::T(ui::LoadingScreen::tipText(t));
+                std::string got;
+                bool after = false;
+                for (const auto& r : runs) {
+                    if (after) got += (got.empty() ? "" : " ") + r.s;
+                    if (r.s == head) after = true;
+                }
+                if (got != want && ++cut <= 3) {
+                    std::snprintf(m, sizeof(m), "%dx%d, %s: совет %u обрезан: «%s»",
+                                  sz.w, sz.h, lang == config::Language::Russian ? "ru" : "en",
+                                  t, got.c_str());
+                    check(false, m);
+                }
+            }
+        }
+    }
+    config::L().setLanguage(savedLang);
+    config::settings() = savedCfg;
+    std::snprintf(m, sizeof(m), "кадров проверено: %d (5 экранов, 2 языка, 12 советов)", layouts);
+    check(layouts == 5 * 2 * (int)ui::LOADING_TIP_COUNT, m);
+    check(outside == 0, "ни одна вершина не выходит за экран");
+    check(overlaps == 0, "строки не ложатся одна на другую");
+    check(outOfColumn == 0, "строки не выходят за край экрана");
+    check(cut == 0, "каждый совет — целиком, в своих двух строках");
+
+    // ---- Поверх меню: закрывает и забирает касания ----
+    {
+        UiRig rig(2400, 1080, 420);
+        bool continued = false, quit = false;
+        rig.sys.onContinue = [&]() { continued = true; };
+        rig.sys.onQuit = [&]() { quit = true; };
+        rig.sys.enterMainMenu();
+        rig.sys.bootScreen.start(false, 0);
+        rig.frame();
+        const auto rects = rig.sys.interactiveRects();
+        for (const ui::Rect& r : rects) {
+            const f32 cx = r.x + r.w * 0.5f, cy = r.y + r.h * 0.5f;
+            check(rig.sys.routeTouch(1, cx, cy, 0), "касание под экраном загрузки забирает он");
+            rig.frame();
+            rig.sys.routeTouch(1, cx, cy, 1);
+            rig.frame();
+        }
+        check(!rects.empty() && !continued && !quit,
+              "кнопки меню под экраном загрузки не нажимаются");
+        // Фон экрана загрузки — треугольники от угла до угла экрана.
+        const auto& v = rig.sys.frameVertices();
+        bool fullScreenBg = false;
+        for (usize i = 0; i + 2 < v.size(); i += 3) {
+            f32 x0 = 2.f, x1 = -2.f, y0 = 2.f, y1 = -2.f;
+            for (usize k = i; k < i + 3; ++k) {
+                x0 = std::fmin(x0, v[k].pos.x); x1 = std::fmax(x1, v[k].pos.x);
+                y0 = std::fmin(y0, v[k].pos.y); y1 = std::fmax(y1, v[k].pos.y);
+            }
+            if (x0 <= -0.999f && x1 >= 0.999f && y0 <= -0.999f && y1 >= 0.999f) fullScreenBg = true;
+        }
+        check(fullScreenBg, "фон экрана загрузки — на весь экран");
+    }
+}
+
 void testLegalScreen() {
     group("правовая информация: из настроек, уведомления целиком");
     const config::Settings savedCfg = config::settingsConst();
@@ -38126,6 +38320,7 @@ int main() {
     testNavigationReturnsWhereItCameFrom();
     testPauseMenuIsGroupedAndComplete();
     testLegalScreen();
+    testLoadingScreen();
     testMainMenuNavigation();
     testConfirmSwallowsTouchesOutsideIt();
     testInventoryShowsEverySlot();
