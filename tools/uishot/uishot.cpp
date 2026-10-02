@@ -518,8 +518,11 @@ int main(int argc, char** argv) {
     // Миры: несколько настоящих на вид карточек — с названием,
     // зерном и уровнем, одна пустая, одна текущая. Пустой экран миров
     // не показал бы ни превью, ни того, влезает ли текст рядом с ним.
+    // Экран сохранения — те же слоты: пустым он не показывал, как
+    // подписаны свой мир и чужие.
     Image previewAtlas;
-    if (o.screen == ui::Screen::Worlds || o.screen == ui::Screen::MainMenu) {
+    if (o.screen == ui::Screen::Worlds || o.screen == ui::Screen::MainMenu ||
+        o.screen == ui::Screen::SaveLoad) {
         const char* NAMES[] = { "Северный край", "Остров", "Долина рек",
                                 "Пустоши", "Мир 7F3A21C0" };
         u32 n = 0;
@@ -538,6 +541,8 @@ int main(int argc, char** argv) {
         }
         sys.currentWorldSeed = sys.slotMeta[0][0].seed;
         sys.currentWorldName = sys.slotMeta[0][0].worldName;
+        sys.homeProfile = 0;
+        sys.homeSlot = 0;
 
         std::vector<u8> rgb;
         u32 pw = 0, ph = 0;

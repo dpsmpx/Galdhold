@@ -98,6 +98,7 @@ void testLegalScreen();
 void testLoadingScreen();
 void testMainMenuNavigation();
 void testConfirmSwallowsTouchesOutsideIt();
+void testSaveSlotsNeverReplaceSilently();
 void testInventoryShowsEverySlot();
 void testSortButtonOnEveryScreen();
 void testInventoryTapDoesOneThing();
@@ -375,6 +376,7 @@ int main(int argc, char** argv) {
     RUN(testLoadingScreen);
     RUN(testMainMenuNavigation);
     RUN(testConfirmSwallowsTouchesOutsideIt);
+    RUN(testSaveSlotsNeverReplaceSilently);
     RUN(testInventoryShowsEverySlot);
     RUN(testSortButtonOnEveryScreen);
     RUN(testInventoryTapDoesOneThing);

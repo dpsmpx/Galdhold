@@ -4091,6 +4091,115 @@ void testMainMenuNavigation() {
 }
 
 // ------------------------------------------------------------
+// Сохранение не затирает чужой мир молча (docs/audits/UI_UX_AUDIT_V1.md,
+// И1).
+//
+// Слоты экрана сохранения — те же девять, что у экрана миров. Касание
+// занятого слота в режиме «сохранить» писало в него открытый мир сразу:
+// мир, живший в том слоте, пропадал без вопроса. «Загрузить» другой мир
+// бросало всё, что было после последнего сохранения. А подписаны слоты
+// были «П1 С1» — какой из них свой, не видно.
+//
+// Касание — настоящим пальцем по карточке, а не вызовом обработчика:
+// карточка обязана вести туда же.
+// ------------------------------------------------------------
+void testSaveSlotsNeverReplaceSilently() {
+    group("сохранение: чужой мир не затирается молча");
+
+    UiRig rig(2400, 1080, 420);
+    auto& sys = rig.sys;
+    auto fill = [&](u32 p, u32 s, const char* name, u64 seed) {
+        save::SlotMeta& m = sys.slotMeta[p][s];
+        m = save::SlotMeta{};
+        m.exists = true;
+        m.seed = seed;
+        std::snprintf(m.worldName, sizeof(m.worldName), "%s", name);
+    };
+    fill(0, 0, "Home", 1);
+    fill(0, 1, "Other", 2);          // слот (0, 2) пуст
+    sys.homeProfile = 0;
+    sys.homeSlot = 0;
+
+    // Что попросили у игры: S — записать в слот, L — открыть слот,
+    // H — сохранить открытый мир в его собственный слот.
+    std::vector<std::pair<char, u32>> calls;
+    sys.onSaveRequested = [&](u32 p, u32 s) { calls.push_back({ 'S', p * 3 + s }); };
+    sys.onLoadRequested = [&](u32 p, u32 s) { calls.push_back({ 'L', p * 3 + s }); };
+    sys.onSave          = [&]()             { calls.push_back({ 'H', 0u }); };
+    auto was = [&](std::initializer_list<std::pair<char, u32>> want) {
+        return calls == std::vector<std::pair<char, u32>>(want);
+    };
+
+    sys.resetTo(ui::Screen::Hud);
+    sys.openScreen(ui::Screen::PauseMenu);
+    sys.openScreen(ui::Screen::SaveLoad);
+    auto card = [&](u32 p, u32 s) {
+        return [&sys, p, s]() { return sys.saveCardRect(p, s); };
+    };
+
+    // ---- 1. Сохранить ----
+    sys.saveLoadMode = ui::SaveLoadMode::Save;
+    rig.tap(card(0, 0));
+    check(was({ { 'S', 0u } }) && !sys.confirm.active, "свой слот сохраняется сразу");
+    calls.clear();
+    rig.tap(card(0, 2));
+    check(was({ { 'S', 2u } }) && !sys.confirm.active, "пустой — тоже сразу");
+    calls.clear();
+    rig.tap(card(0, 1));
+    check(calls.empty() && sys.confirm.active, "слот другого мира — только с вопросом");
+    check(sys.confirm.question.find("Other") != std::string::npos,
+          "и вопрос называет мир, который пропадёт");
+    sys.onBackPressed();
+    check(calls.empty() && !sys.confirm.active, "отказ ничего не пишет");
+    rig.tap(card(0, 1));
+    if (auto yes = sys.confirm.onYes) { sys.confirm = ui::UiSystem::Confirm{}; yes(); }
+    check(was({ { 'S', 1u } }), "согласие пишет ровно в этот слот");
+
+    // ---- 2. Загрузить ----
+    calls.clear();
+    sys.saveLoadMode = ui::SaveLoadMode::Load;
+    rig.tap(card(0, 1));
+    check(was({ { 'H', 0u }, { 'L', 1u } }),
+          "другой мир: открытый сперва ложится в свой слот, потом загрузка");
+    calls.clear();
+    rig.tap(card(0, 0));
+    check(calls.empty() && sys.confirm.active, "свой слот — это откат, с вопросом");
+    sys.onBackPressed();
+    calls.clear();
+    rig.tap(card(0, 2));
+    check(calls.empty() && !sys.confirm.active, "пустой слот открывать нечего");
+
+    // ---- 3. Подписи ----
+    std::vector<std::string> seen;
+    sys.setTextSink(&seen);
+    rig.frame();
+    sys.setTextSink(nullptr);
+    bool cryptic = false, current = false, numbered = false;
+    for (const auto& t : seen) {
+        cryptic  |= t.rfind("P1", 0) == 0;
+        current  |= t == config::T(config::StrKey::World_Current);
+        numbered |= t == "Slot 2";
+    }
+    check(!cryptic && current && numbered,
+          "слоты подписаны «текущий мир» и «слот N», а не «P1 S1»");
+
+    // ---- 4. Узкий экран: карточка не уже, чем нужно строкам ----
+    //
+    // На 1280x720 в три столбца время и дата уходили под кнопку
+    // удаления; там столбцов меньше, а ряды прокручиваются.
+    for (const auto& sz : std::initializer_list<std::array<i32, 3>>{
+             { 2400, 1080, 420 }, { 1600, 720, 270 }, { 1280, 720, 320 } }) {
+        UiRig r2(sz[0], sz[1], sz[2]);
+        r2.frame();
+        const ui::Rect c = r2.sys.saveCardRect(0, 0);
+        char m[96];
+        std::snprintf(m, sizeof(m), "%dx%d @%d: карточка %.0f dp", sz[0], sz[1], sz[2],
+                      (double)(c.w / r2.sys.layout().dp(1.f)));
+        check(c.w + 0.5f >= r2.sys.layout().dp(ui::HudLayout::SAVE_CARD_MIN_W_DP), m);
+    }
+}
+
+// ------------------------------------------------------------
 // Подтверждение действительно модально.
 //
 // Попадание ищется среди прямоугольников с конца, поэтому кнопки

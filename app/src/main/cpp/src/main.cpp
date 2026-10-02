@@ -391,6 +391,17 @@ struct Engine final : platform::App {
     /// вручную.
     struct WorldHome { bool valid = false; u32 profile = 0, slot = 0; };
     WorldHome home_;
+    /// Мир переехал в другой слот (или остался без своего). Интерфейс
+    /// должен знать, какой слот — его: экран сохранения не затирает
+    /// чужой мир молча и знает, где откат (docs/audits/UI_UX_AUDIT_V1.md,
+    /// И1).
+    void setHome(WorldHome h) {
+        home_ = h;
+        if (ui) {
+            ui->homeProfile = h.valid ? (i32)h.profile : -1;
+            ui->homeSlot    = h.valid ? (i32)h.slot    : -1;
+        }
+    }
 
     std::string settingsPath;
     /// Службы системы: каталоги, плотность экрана, буфер обмена и
@@ -617,6 +628,7 @@ struct Engine final : platform::App {
         ui->attachTouch(&touch);
         ui->setSurfaceRotation(vk.surfaceRotationDegrees());
         ui->showFps = cfg::settingsConst().showFps;
+        setHome(home_);   // слот мира мог стать известен до интерфейса
 
         ui->onQuit = [this]() { wantQuit = true; };
         ui->onCopyLogs = [this]() { copyLogsToClipboard(); };
@@ -641,7 +653,7 @@ struct Engine final : platform::App {
             }
             // Удалили слот открытого мира — у мира больше нет дома:
             // следующее сохранение найдёт ему свободный.
-            if (home_.valid && home_.profile == p && home_.slot == s) home_ = {};
+            if (home_.valid && home_.profile == p && home_.slot == s) setHome({});
 
             refreshSlots();
             ui->notify(cfg::T(cfg::StrKey::Notif_Deleted),
@@ -1316,7 +1328,7 @@ struct Engine final : platform::App {
         haveFinitePlayerPos_ = false;   // точка из прежнего мира не годится
         // Своего слота у нового мира ещё нет: его даст загрузка, создание
         // или первое сохранение.
-        home_ = {};
+        setHome({});
 
         // Меши старого мира лежат в видеопамяти и к новому рельефу
         // отношения не имеют. Забыть их обязан рендер, и поимённо —
@@ -1419,7 +1431,7 @@ struct Engine final : platform::App {
         else
             world::defaultWorldName(worldName, sizeof(worldName), seed);
 
-        home_ = { true, profile, slot };
+        setHome({ true, profile, slot });
         saveWorld();
 
         if (ui) {
@@ -1440,7 +1452,7 @@ struct Engine final : platform::App {
             u32 p = save::SaveManager::AUTOSAVE_PROFILE;
             u32 s = save::SaveManager::AUTOSAVE_SLOT;
             save::firstFreeSlot(saveMgr.slots(), p, s);
-            home_ = { true, p, s };
+            setHome({ true, p, s });
         }
         doSave(home_.profile, home_.slot);
     }
@@ -1478,7 +1490,7 @@ struct Engine final : platform::App {
         // чужой, и следующее сохранение не должно его затереть.
         if (st == save::TransferStatus::Ok && home_.valid &&
             home_.profile == p && home_.slot == s)
-            home_ = {};
+            setHome({});
         if (!ui) return;
         if (st == save::TransferStatus::Ok) {
             refreshSlots();
@@ -1506,13 +1518,14 @@ struct Engine final : platform::App {
             lastSaveSlot    = slot;
             // Сохранили в слот — мир теперь живёт там: выход и автосейв
             // пойдут туда же.
-            home_ = { true, profile, slot };
+            setHome({ true, profile, slot });
             rememberWorld(profile, slot);
             if (ui) {
+                // Что сохранилось — по имени мира: «P1 S1» латиницей
+                // не говорило ничего (И9).
                 char buf[96];
-                std::snprintf(buf, sizeof(buf), "%s P%u S%u",
-                              cfg::T(cfg::StrKey::Notif_Saved),
-                              profile + 1, slot + 1);
+                std::snprintf(buf, sizeof(buf), "%s: %s",
+                              cfg::T(cfg::StrKey::Notif_Saved), worldName);
                 ui->setStatus(buf);
             }
             refreshSlots();
@@ -1557,7 +1570,7 @@ struct Engine final : platform::App {
             }
             lastSaveProfile = profile;
             lastSaveSlot    = slot;
-            home_ = { true, profile, slot };
+            setHome({ true, profile, slot });
             rememberWorld(profile, slot);
 
             if (auto* tf = registry.get<ecs::Transform>(player->entity())) {
@@ -1578,9 +1591,8 @@ struct Engine final : platform::App {
             player->resyncImpactBaseline();
             if (ui) {
                 char buf[96];
-                std::snprintf(buf, sizeof(buf), "%s P%u S%u",
-                              cfg::T(cfg::StrKey::Notif_Loaded),
-                              profile + 1, slot + 1);
+                std::snprintf(buf, sizeof(buf), "%s: %s",
+                              cfg::T(cfg::StrKey::Notif_Loaded), worldName);
                 ui->setStatus(buf);
                 ui->setDialogueActive(false);
                 // Открытый мир — это вход в игру, откуда бы его ни

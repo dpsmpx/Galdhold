@@ -829,11 +829,15 @@ void UiSystem::drawConfirm() {
     ui_.rectOutline(p.x, p.y, p.w, p.h,
                     layout_.dp(theme::STROKE_SELECTED_DP), theme::Danger);
 
-    if (confirm.question) {
-        const f32 tw = ui_.textWidth(confirm.question, theme::TEXT_TITLE);
-        ui_.text(confirm.question, p.x + (p.w - tw) * 0.5f,
-                 p.y + layout_.dp(theme::PANEL_PAD_DP),
-                 theme::TEXT_TITLE, theme::TextPrimary);
+    if (!confirm.question.empty()) {
+        // Вопрос с именем мира бывает длиннее панели: сперва мельче,
+        // как любая подпись, а не за рамку.
+        const char* q = confirm.question.c_str();
+        const f32 ts = ui_.fitScale(q, p.w - layout_.dp(theme::PANEL_PAD_DP) * 2.f,
+                                    theme::TEXT_TITLE);
+        const f32 tw = ui_.textWidth(q, ts);
+        ui_.text(q, p.x + (p.w - tw) * 0.5f,
+                 p.y + layout_.dp(theme::PANEL_PAD_DP), ts, theme::TextPrimary);
     }
 
     struct Btn { const char* label; bool danger; };

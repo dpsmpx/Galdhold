@@ -505,6 +505,22 @@ public:
     SaveLoadMode saveLoadMode = SaveLoadMode::Save;
     std::array<std::array<save::SlotMeta, 3>, 3> slotMeta{};
     void refreshSlotMeta(save::SaveSlotManager& mgr);
+    /// Слот, в котором живёт открытый мир (`home_` игры); -1 — своего
+    /// слота у мира ещё нет. Ставит игра, когда мир переезжает.
+    i32 homeProfile = -1;
+    i32 homeSlot    = -1;
+    /// Касание слота на экране сохранения. Слоты те же, что у экрана
+    /// миров, поэтому чужой мир не затирается и не подменяет открытый
+    /// молча (docs/audits/UI_UX_AUDIT_V1.md, И1):
+    /// * сохранить — в свой или пустой слот сразу, в слот другого
+    ///   мира — с вопросом, который называет этот мир;
+    /// * загрузить другой мир — сперва открытый сохраняется в свой
+    ///   слот, как при выходе в меню; свой слот («вернуться к
+    ///   сохранению») — с вопросом: несохранённое пропадёт.
+    void saveSlotTapped(u32 profile, u32 slot);
+    /// Карточка слота на экране сохранения, с прокруткой. Одна на
+    /// рисование и касание: столбцов три, на узком экране меньше.
+    Rect saveCardRect(u32 profile, u32 slot) const;
 
     // ---- Crafting ----
     crafting::StationType nearbyStation = crafting::StationType::None;
@@ -751,7 +767,8 @@ public:
     /// перезаписи сохранения.
     struct Confirm {
         bool active = false;
-        const char* question = nullptr;
+        /// Копия: вопрос бывает собран на кадр — «заменить мир «…»?».
+        std::string question;
         const char* yesLabel = nullptr;
         std::function<void()> onYes;
     };
@@ -760,7 +777,7 @@ public:
     void askConfirm(const char* question, const char* yesLabel,
                     std::function<void()> onYes) {
         confirm.active = true;
-        confirm.question = question;
+        confirm.question = question ? question : "";
         confirm.yesLabel = yesLabel;
         confirm.onYes = std::move(onYes);
     }

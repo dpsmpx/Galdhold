@@ -20,6 +20,19 @@ static const char* gMonthNames[12] = {
 // ============================================================
 // Save / Load
 // ============================================================
+namespace {
+/// Сколько столбцов карточек сохранения: три, пока карточка не уже
+/// SAVE_CARD_MIN_W_DP, иначе меньше.
+u32 saveCardCols(const HudLayout& L, const Rect& area) {
+    const u32 most = save::SaveSlotManager::NUM_SLOTS;
+    const f32 gap = L.dp(theme::SPACE_M_DP);
+    const f32 minW = L.dp(HudLayout::SAVE_CARD_MIN_W_DP);
+    u32 cols = most;
+    while (cols > 1 && (area.w - gap * (f32)(cols - 1)) / (f32)cols < minW) --cols;
+    return cols;
+}
+} // namespace
+
 void UiSystem::drawSaveLoadScreen(player::Player& player) {
     (void)player;
     const char* title = (saveLoadMode == SaveLoadMode::Save)
@@ -57,30 +70,27 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
     // достать было нельзя. Теперь ряды прокручиваются, а ряд, не
     // поместившийся целиком, не рисуется и не ловит касаний.
     const Rect area = layout_.menuArea();
-    const auto grid = layout_.cardGrid(area, S, ui::HudLayout::SAVE_CARD_H_DP);
+    const u32 cols = saveCardCols(layout_, area);
+    const auto grid = layout_.cardGrid(area, cols, ui::HudLayout::SAVE_CARD_H_DP);
+    const u32 rows = (P * S + cols - 1) / cols;
     const f32 pad = layout_.dp(theme::SPACE_M_DP);
     const f32 line = ui_.textHeight(theme::TEXT_LABEL)
                    + layout_.dp(theme::SPACE_XS_DP);
 
     // Окно — вся область: карточки на краю режутся, а не пропадают.
-    saveScroll.setContentHeight((f32)P * grid.rowStride() - grid.gap, area.h);
+    saveScroll.setContentHeight((f32)rows * grid.rowStride() - grid.gap, area.h);
     feedScrollDrag(saveScroll, area);
 
     ui_.setClip(area);
     for (u32 p = 0; p < P; ++p) {
         for (u32 s = 0; s < S; ++s) {
             const auto& meta = slotMeta[p][s];
-            Rect cell = grid.at(s, p);
-            cell.y -= saveScroll.offset;
+            const Rect cell = saveCardRect(p, s);
             if (cell.y + cell.h <= area.y) continue;
             if (cell.y >= area.y + area.h) continue;
 
             int idx = ui_.pushInteractiveRect(cell, [this, p, s]() {
-                if (saveLoadMode == SaveLoadMode::Save) {
-                    if (onSaveRequested) onSaveRequested(p, s);
-                } else {
-                    if (onLoadRequested) onLoadRequested(p, s);
-                }
+                saveSlotTapped(p, s);
             });
 
             // Карточка — как любая плашка интерфейса: занятая поднята,
@@ -99,13 +109,26 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
             const f32 tx = cell.x + pad;
             f32 y = cell.y + pad;
 
+            // Заголовок — какой это слот для игрока: «П1 С1» не читалось
+            // (И9). Слот открытого мира назван так же, как на экране
+            // миров, остальные — номером по порядку.
+            const bool home = (i32)p == homeProfile && (i32)s == homeSlot;
             char hdr[48];
-            std::snprintf(hdr, sizeof(hdr), cfg::tr("P%u  S%u"), p + 1, s + 1);
-            ui_.text(hdr, tx, y, theme::TEXT_LABEL, secondary);
+            if (home) std::snprintf(hdr, sizeof(hdr), "%s", T(StrKey::World_Current));
+            else      std::snprintf(hdr, sizeof(hdr), cfg::tr("Slot %u"), p * S + s + 1);
+            ui_.text(hdr, tx, y, theme::TEXT_LABEL,
+                     pressed ? theme::Ink : (home ? theme::Accent : theme::TextSecondary));
             y += line;
 
             if (meta.exists) {
-                ui_.text(meta.worldName, tx, y, theme::TEXT_LABEL, primary);
+                // Строки — левее кнопки удаления: на 1280x720 время
+                // уходило под неё. Не влезает — мельче, как любая
+                // подпись, а не под кнопку.
+                const f32 textW = cell.w - pad * 3.f - layout_.dp(theme::TOUCH_PRIMARY_DP);
+                auto line1 = [&](const char* str, f32 scale, UiColor c) {
+                    ui_.text(str, tx, y, ui_.fitScale(str, textW, scale), c);
+                };
+                line1(meta.worldName, theme::TEXT_LABEL, primary);
                 y += line;
 
                 // Время — часами и минутами, как в паузе: семь тысяч
@@ -114,7 +137,7 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
                 formatPlaytime(meta.playtimeSec, tbuf, sizeof(tbuf));
                 std::snprintf(buf, sizeof(buf), cfg::tr("Lv %u  |  %s"),
                               meta.playerLevel, tbuf);
-                ui_.text(buf, tx, y, theme::TEXT_CAPTION, secondary);
+                line1(buf, theme::TEXT_CAPTION, secondary);
                 y += line;
 
                 time_t ts = (time_t)(meta.timestampMs / 1000ULL);
@@ -127,7 +150,7 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
                                   cfg::tr(gMonthNames[tmv->tm_mon % 12]),
                                   tmv->tm_year + 1900,
                                   tmv->tm_hour, tmv->tm_min);
-                    ui_.text(dateBuf, tx, y, theme::TEXT_CAPTION, secondary);
+                    line1(dateBuf, theme::TEXT_CAPTION, secondary);
                 }
 
                 // Кнопка удаления — цель касания обычного размера, а
@@ -138,7 +161,7 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
                 Rect del{ cell.x + cell.w - delW - pad,
                           cell.y + cell.h - delH - pad, delW, delH };
                 // Удаление — с вопросом: сохранение не вернуть.
-                drawButton(del, cfg::tr("DEL"), ButtonTone::Normal, true, [this, p, s]() {
+                drawButton(del, T(StrKey::Delete), ButtonTone::Normal, true, [this, p, s]() {
                     askConfirm(T(StrKey::World_DeleteAsk), T(StrKey::Delete), [this, p, s]() {
                         if (onDeleteRequested) onDeleteRequested(p, s);
                     });
@@ -150,6 +173,51 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
         }
     }
     ui_.clearClip();
+}
+
+Rect UiSystem::saveCardRect(u32 p, u32 s) const {
+    const Rect area = layout_.menuArea();
+    const u32 cols = saveCardCols(layout_, area);
+    const auto grid = layout_.cardGrid(area, cols, ui::HudLayout::SAVE_CARD_H_DP);
+    const u32 i = p * save::SaveSlotManager::NUM_SLOTS + s;
+    Rect cell = grid.at(i % cols, i / cols);
+    cell.y -= saveScroll.offset;
+    return cell;
+}
+
+void UiSystem::saveSlotTapped(u32 p, u32 s) {
+    const u32 P = save::SaveSlotManager::NUM_PROFILES;
+    const u32 S = save::SaveSlotManager::NUM_SLOTS;
+    if (p >= P || s >= S) return;
+    const save::SlotMeta& meta = slotMeta[p][s];
+    const bool home = (i32)p == homeProfile && (i32)s == homeSlot;
+
+    if (saveLoadMode == SaveLoadMode::Save) {
+        auto save = [this, p, s]() { if (onSaveRequested) onSaveRequested(p, s); };
+        // Свой слот и пустой ничего не теряют. Слот другого мира —
+        // тот же, что на экране миров: запись в него стирает тот мир.
+        if (!meta.exists || home) { save(); return; }
+        char q[128];
+        if (meta.worldName[0])
+            std::snprintf(q, sizeof(q), cfg::tr("Replace the world \"%s\"?"), meta.worldName);
+        else
+            std::snprintf(q, sizeof(q), "%s", cfg::tr("Replace this world?"));
+        askConfirm(q, T(StrKey::World_Replace), save);
+        return;
+    }
+
+    if (!meta.exists) return;   // открывать нечего
+    auto load = [this, p, s]() { if (onLoadRequested) onLoadRequested(p, s); };
+    if (home) {
+        // Тот же мир с диска — это откат: сделанное после сохранения
+        // пропадёт.
+        askConfirm(cfg::tr("Go back to the last save?"), cfg::tr("GO BACK"), load);
+        return;
+    }
+    // Другой мир: открытый сперва ложится в свой слот, как при выходе
+    // в меню, — иначе всё после последнего сохранения терялось молча.
+    if (homeProfile >= 0 && onSave) onSave();
+    load();
 }
 
 namespace {
