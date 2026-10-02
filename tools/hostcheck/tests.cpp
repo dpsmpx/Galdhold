@@ -9796,6 +9796,119 @@ void testPauseMenuIsGroupedAndComplete() {
 }
 
 // ------------------------------------------------------------
+// Правовая информация (план защиты, шаг 2.5).
+//
+// Лицензии MIT и Apache требуют, чтобы уведомление шло вместе с
+// программой. Файл лежит в APK, но в APK его не прочтёт никто, кроме
+// распаковавшего, — поэтому экран. Проверяется не «экран есть», а
+// что до него можно дойти, что он показывает ТОТ файл, целиком и
+// читаемо, и что без файла он не пустой.
+// ------------------------------------------------------------
+void testLegalScreen() {
+    group("правовая информация: из настроек, уведомления целиком");
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings() = config::Settings{};
+    const platform::DirAssets legal({ "app/src/main/legal" });
+    char m[200];
+
+    // ---- 1. Файл из ассетов — с каждым компонентом сборки ----
+    //
+    // Тот же перечень, что сверяет check_notices.py с зависимостями.
+    ui::UiSystem probe;
+    probe.loadLegalNotices(legal);
+    const std::string& notes = probe.legalNotices();
+    check(notes.size() > 1000, "уведомления читаются из ассетов");
+    for (const char* c : { "GLM", "EnTT", "toml++", "Vulkan-Headers",
+                           "android_native_app_glue", "libc++", "SDL3", "zlib" }) {
+        std::snprintf(m, sizeof(m), "в уведомлениях есть %s", c);
+        check(notes.find(c) != std::string::npos, m);
+    }
+
+    // ---- 2. Каждый символ рисуется ----
+    //
+    // Шрифт — ASCII до «_» и кириллица. Обратную кавычку экран
+    // подменяет апострофом, перевод строки — не символ.
+    int missing = 0;
+    for (usize i = 0; i < notes.size(); ) {
+        const u32 cp = ui::utf8Next(notes.data(), notes.size(), i);
+        if (cp == (u32)'\n' || cp == (u32)'\r' || cp == (u32)'`') continue;
+        if (ui::glyphIndex(cp) < 0 && ++missing <= 3) {
+            std::snprintf(m, sizeof(m), "символ U+%04X рисовать нечем", (unsigned)cp);
+            check(false, m);
+        }
+    }
+    check(missing == 0, "каждый символ уведомлений имеет глиф");
+
+    auto drawnHas = [](const std::vector<std::string>& d, const std::string& what) {
+        for (const std::string& s : d)
+            if (s.find(what) != std::string::npos) return true;
+        return false;
+    };
+
+    for (const auto& sz : { std::array<i32, 3>{ 1280, 720, 320 },
+                            std::array<i32, 3>{ 2400, 1080, 420 },
+                            std::array<i32, 3>{ 640, 360, 160 } }) {
+        UiRig rig(sz[0], sz[1], sz[2]);
+        rig.sys.loadLegalNotices(legal);
+
+        // ---- 3. Дойти из настроек и вернуться ----
+        rig.sys.openScreen(ui::Screen::Settings);
+        rig.tap([&] { return rig.sys.settingsTabRect((u32)ui::SettingsTab::Game); });
+        rig.frame();
+        rig.sys.scrollSettingsTo(rig.sys.settingsScrollMax());
+        const u32 last = ui::settingsRowCount(ui::SettingsTab::Game) - 1;
+        rig.tap([&] { return rig.sys.settingsLayout().row(last); });
+        std::snprintf(m, sizeof(m), "%dx%d: последняя строка вкладки «Игра» открывает правовую информацию",
+                      sz[0], sz[1]);
+        check(rig.sys.screen == ui::Screen::Legal, m);
+        rig.sys.onBackPressed();
+        check(rig.sys.screen == ui::Screen::Settings, "назад — в настройки");
+
+        // ---- 4. Сверху — правообладатель, внизу — конец файла ----
+        rig.sys.openScreen(ui::Screen::Legal);
+        std::vector<std::string> drawn;
+        rig.sys.setTextSink(&drawn);
+        rig.frame();
+        rig.sys.setTextSink(nullptr);
+        check(drawnHas(drawn, "dpsmpx"), "сверху — правообладатель");
+        std::snprintf(m, sizeof(m), "%dx%d: уведомления длиннее экрана и листаются (%.0f)",
+                      sz[0], sz[1], (double)rig.sys.legalScrollMax());
+        check(rig.sys.legalScrollMax() > 0.f, m);
+
+        // Последнее слово файла — на экране, когда докрутили до конца:
+        // ни одна строка не теряется за нижним краем.
+        std::string tail = notes;
+        while (!tail.empty() && (tail.back() == '\n' || tail.back() == '\r' || tail.back() == ' '))
+            tail.pop_back();
+        const usize sp = tail.find_last_of(" \n");
+        const std::string lastWord = tail.substr(sp == std::string::npos ? 0 : sp + 1);
+        rig.sys.scrollLegalTo(rig.sys.legalScrollMax());
+        drawn.clear();
+        rig.sys.setTextSink(&drawn);
+        rig.frame();
+        rig.sys.setTextSink(nullptr);
+        std::snprintf(m, sizeof(m), "%dx%d: докрутили до конца — видно последнее слово «%s»",
+                      sz[0], sz[1], lastWord.c_str());
+        check(!lastWord.empty() && drawnHas(drawn, lastWord), m);
+        check(!drawnHas(drawn, "dpsmpx. "), "а правообладатель ушёл вверх");
+    }
+
+    // ---- 5. Без файла — объяснение, а не пустая панель ----
+    {
+        UiRig bare(1280, 720, 320);
+        bare.sys.openScreen(ui::Screen::Legal);
+        std::vector<std::string> drawn;
+        bare.sys.setTextSink(&drawn);
+        bare.frame();
+        bare.sys.setTextSink(nullptr);
+        check(drawnHas(drawn, config::T(config::StrKey::Legal_NoNotices)),
+              "нет файла уведомлений — экран так и говорит");
+    }
+
+    config::settings() = savedCfg;
+}
+
+// ------------------------------------------------------------
 // Главное меню: вход в игру, миры, настройки, выход; стопка «назад».
 // ------------------------------------------------------------
 void testMainMenuNavigation() {
@@ -37958,6 +38071,7 @@ int main() {
     testDialogueChoiceReachesTheGame();
     testNavigationReturnsWhereItCameFrom();
     testPauseMenuIsGroupedAndComplete();
+    testLegalScreen();
     testMainMenuNavigation();
     testConfirmSwallowsTouchesOutsideIt();
     testInventoryShowsEverySlot();
