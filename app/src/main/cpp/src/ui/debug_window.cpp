@@ -19,6 +19,7 @@
 #include "../config/settings.h"
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <functional>
 #include <string>
