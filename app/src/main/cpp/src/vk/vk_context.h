@@ -48,6 +48,14 @@ void frameDependencies(VkSubpassDependency (&dep)[2]);
 /// и сюда), но цвет не очищается — сведение закрашивает весь кадр.
 bool createFinalRenderPass(VkDevice dev, VkFormat color, VkFormat depth, VkRenderPass* out);
 
+/// Вес подходящего устройства при выборе: побеждает больший. Тип решает
+/// всё — дискретная, встроенная, виртуальная, процессор, прочее, — а
+/// наибольший размер картинки только разводит устройства одного типа.
+/// Прежде дискретной прибавлялась 1000, а размер картинки (16384–32768)
+/// прибавлялся ко всем: встроенная с 32768 обходила дискретную с 16384,
+/// и верный выбор держался на совпадении.
+i64 deviceScore(VkPhysicalDeviceType type, u32 maxImageDimension2D);
+
 class Context {
 public:
     bool init(const platform::Window& window);

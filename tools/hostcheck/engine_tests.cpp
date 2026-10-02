@@ -2075,6 +2075,36 @@ void testVulkanGuards() {
 }
 
 // ------------------------------------------------------------
+// Выбор видеокарты
+//
+// На компьютере их бывает две: встроенная в процессор и дискретная.
+// Играть надо на дискретной. Прежний вес — «+1000 дискретной плюс
+// наибольший размер картинки», а размеры у производителей — 16384 и
+// 32768: разница больше тысячи, и встроенная с 32768 обошла бы
+// дискретную с 16384. У обычных пар выбор был верным по совпадению.
+// ------------------------------------------------------------
+void testDeviceChoice() {
+    group("vk: выбор видеокарты");
+    using vk::deviceScore;
+    check(deviceScore(VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU, 16384) >
+          deviceScore(VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU, 32768),
+          "дискретная с 16384 сильнее встроенной с 32768");
+    check(deviceScore(VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU, 4096) >
+          deviceScore(VK_PHYSICAL_DEVICE_TYPE_CPU, 65536),
+          "встроенная сильнее процессора (lavapipe)");
+    check(deviceScore(VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU, 4096) >
+          deviceScore(VK_PHYSICAL_DEVICE_TYPE_CPU, 65536) &&
+          deviceScore(VK_PHYSICAL_DEVICE_TYPE_CPU, 4096) >
+          deviceScore(VK_PHYSICAL_DEVICE_TYPE_OTHER, 65536),
+          "виртуальная, потом процессор, потом прочее");
+    check(deviceScore(VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU, 32768) >
+          deviceScore(VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU, 16384),
+          "между двумя дискретными решает размер картинки");
+    check(deviceScore(VK_PHYSICAL_DEVICE_TYPE_OTHER, 0) >= 0,
+          "любое подходящее устройство лучше, чем никакого (вес не меньше нуля)");
+}
+
+// ------------------------------------------------------------
 // Геометрия интерфейса.
 //
 // Интерфейс строится целиком на процессоре: пиксели экрана он сам
@@ -3022,6 +3052,7 @@ int main() {
     testIsoAreaAndOrientation();
     testHumanoidRigIsWholeBody();
     testVulkanGuards();
+    testDeviceChoice();
     testUiGeometry();
     testHeadlessPlatform();
     testFixedStep();

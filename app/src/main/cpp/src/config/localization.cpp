@@ -259,6 +259,12 @@ static const char* EN[STR_KEY_COUNT] = {
     /* Notif_ExportFailed */  "Export failed",
     /* Notif_Imported */      "World imported",
     /* Notif_ImportFailed */  "Import failed",
+
+    /* Start_NoVulkan */    "The game needs a graphics card with Vulkan 1.1 support, "
+                            "and none was found.\n\n"
+                            "Update the graphics card driver and start the game again. "
+                            "If that does not help, this computer's graphics card "
+                            "cannot run the game.",
 };
 
 } // namespace en
@@ -509,6 +515,12 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Notif_ExportFailed */  "Выгрузить не вышло",
     /* Notif_Imported */      "Мир загружен",
     /* Notif_ImportFailed */  "Загрузить не вышло",
+
+    /* Start_NoVulkan */    "Игре нужна видеокарта с поддержкой Vulkan 1.1, "
+                            "а такой не нашлось.\n\n"
+                            "Обновите драйвер видеокарты и запустите игру снова. "
+                            "Если не поможет — видеокарта этого компьютера "
+                            "игру не поддерживает.",
 };
 
 } // namespace ru

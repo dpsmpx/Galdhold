@@ -25,6 +25,7 @@ public:
     bool openFilePicker() override { return false; }
     std::string takePickedFile() override { return {}; }
     bool filePickerPending() const override { return false; }
+    bool showFatalError(const char*, const char*) override { return false; }
 
 private:
     std::string dataDir_;

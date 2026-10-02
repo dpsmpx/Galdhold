@@ -9,15 +9,28 @@
 // пользователя с кириллицей). Это проверяется настоящим кодом игры —
 // core/file_io, настройки, файл сохранения, журнал, — собранным под
 // Windows и запущенным под Wine (tools/windows/check.sh, CI).
+//
+// Сюда же — предел кадров (свой таймер Windows) и приоритет воркеров.
+// Шага системного таймера в 15,6 мс у Wine нет: прежний sleep_for здесь
+// тоже прошёл бы, — проверяется, что таймер Windows ждёт ровно и не
+// просыпается раньше срока. Рывки на настоящей Windows — приёмка W9.
 // ============================================================
 #include "core/crashlog.h"
 #include "core/file_io.h"
+#include "core/frame_pacer.h"
+#include "core/job_system.h"
 #include "config/settings.h"
 #include "save/save_file.h"
+#include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <string>
 #include <vector>
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
 
 #include "../hostcheck/check.h"
 
@@ -97,6 +110,53 @@ int main() {
         }
         check(std::string(line).find("строка журнала") != std::string::npos,
               "строка дошла до файла");
+    }
+
+    group("предел кадров: таймер Windows");
+    {
+        // 60 кадров, работа кадра — ноль: всё время кадра — ожидание.
+        // Меряется опоздание против сетки сроков, а не длина кадра:
+        // после опоздавшего кадра следующий по сетке и должен быть
+        // короче. Шаг 15,6 мс дал бы опоздание в среднем мс на семь;
+        // нагрузка на машину проверки — редкие большие, но не медиану.
+        using clock = std::chrono::steady_clock;
+        const double period = 1000.0 / 60.0;
+        core::FramePacer pacer;
+        pacer.setCap(60);
+        pacer.wait();   // первый срок — «сейчас», сетка начинается с него
+        const auto t0 = clock::now();
+        std::vector<double> late;
+        for (int i = 1; i <= 60; ++i) {
+            pacer.wait();
+            const double t = std::chrono::duration<double, std::milli>(clock::now() - t0).count();
+            late.push_back(t - i * period);
+        }
+        const double mean = (late.back() + 60 * period) / 60.0;
+        std::vector<double> sorted = late;
+        std::sort(sorted.begin(), sorted.end());
+        const double median = sorted[sorted.size() / 2];
+        std::printf("    опоздание: медиана %.2f мс, наибольшее %.2f, наименьшее %.2f; "
+                    "кадр в среднем %.2f мс\n", median, sorted.back(), sorted.front(), mean);
+        check(sorted.front() > -1.0, "раньше срока никто не проснулся");
+        check(median < 2.0, "медиана опоздания — меньше 2 мс");
+        check(std::fabs(mean - period) < 0.5, "в среднем — 16,67 мс на кадр");
+    }
+
+    group("воркеры уступают поток отрисовки");
+    {
+        jobs::JobSystem js;
+        js.start(2);
+        std::atomic<int> prio{THREAD_PRIORITY_ERROR_RETURN};
+        jobs::Counter done;
+        js.submit(&done, [](void* p) {
+            static_cast<std::atomic<int>*>(p)->store(GetThreadPriority(GetCurrentThread()));
+        }, &prio);
+        done.wait();
+        js.stop();
+        check(prio.load() == THREAD_PRIORITY_BELOW_NORMAL,
+              "воркер — ниже обычного (THREAD_PRIORITY_BELOW_NORMAL)");
+        check(GetThreadPriority(GetCurrentThread()) == THREAD_PRIORITY_NORMAL,
+              "поток, который их запустил, — обычный");
     }
 
     return summary();

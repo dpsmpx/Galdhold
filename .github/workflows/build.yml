@@ -442,16 +442,19 @@ jobs:
           x86_64-w64-mingw32-objdump -p "$EXE" > /tmp/pe.txt
           grep -q 'Subsystem.*(Windows GUI)' /tmp/pe.txt \
               || { echo "✗ программа не оконная — откроется консоль"; exit 1; }
-          # Только системные DLL и загрузчик Vulkan, который ставит
-          # драйвер видеокарты: всё остальное слинковано статически.
+          # Только системные DLL: всё остальное слинковано статически.
+          # vulkan-1.dll ставит драйвер видеокарты, и её импорт —
+          # отложенный: без драйвера программа запускается и говорит, что
+          # нужна видеокарта с Vulkan (запуск без неё проверяет
+          # tools/windows/check.sh).
           EXTRA="$(awk '/DLL Name:/ {print tolower($3)}' /tmp/pe.txt \
-              | grep -vxE 'advapi32.dll|gdi32.dll|imm32.dll|kernel32.dll|msvcrt.dll|ole32.dll|oleaut32.dll|setupapi.dll|shell32.dll|user32.dll|version.dll|winmm.dll|vulkan-1.dll' || true)"
+              | grep -vxE 'advapi32.dll|gdi32.dll|imm32.dll|kernel32.dll|msvcrt.dll|ole32.dll|oleaut32.dll|setupapi.dll|shell32.dll|user32.dll|version.dll|winmm.dll' || true)"
           if [ -n "$EXTRA" ]; then
-              echo "✗ программе нужны DLL, которых у игрока нет:"
+              echo "✗ программа не запустится без DLL, которых у игрока может не быть:"
               echo "$EXTRA"
               exit 1
           fi
-          echo "✓ $(stat -c%s "$EXE") байт, окно без консоли, DLL только системные и vulkan-1.dll"
+          echo "✓ $(stat -c%s "$EXE") байт, окно без консоли, DLL только системные, vulkan-1.dll — отложенно"
 
       - name: Выгрузка сборки Windows
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

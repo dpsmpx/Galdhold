@@ -71,6 +71,7 @@ public:
     bool openFilePicker() override;
     std::string takePickedFile() override;
     bool filePickerPending() const override;
+    bool showFatalError(const char* title, const char* text) override;
 
     /// Для обратного вызова диалога (его поток).
     void picked(const char* path);
@@ -91,9 +92,15 @@ public:
     ~SdlPlatform();
 
     /// Поднять SDL и открыть окно. org и app — имена для каталога
-    /// данных (SDL_GetPrefPath). false — не вышло (причина в журнале).
+    /// данных (SDL_GetPrefPath). false — не вышло (причина в журнале);
+    /// каталог данных к этому времени уже может быть известен.
     bool init(const char* title, i32 width, i32 height,
               const char* org, const char* app);
+
+    /// init не прошёл потому, что в системе нет Vulkan для окна:
+    /// загрузчика (vulkan-1.dll, libvulkan.so.1) не нашлось или он не
+    /// умеет поверхности окна.
+    bool vulkanMissing() const { return vulkanMissing_; }
 
     SdlWindow      window;
     SdlServices    services;
@@ -101,6 +108,10 @@ public:
     SdlAudioOutput audio;
 
     Host host() { return Host{ window, services, assets, audio }; }
+
+private:
+    bool vulkanLoaded_  = false;
+    bool vulkanMissing_ = false;
 };
 
 /// Каталог программы (UTF-8, без разделителя в конце); пусто — SDL не

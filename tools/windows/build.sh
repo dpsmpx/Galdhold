@@ -9,7 +9,7 @@
 # минутами Linux-раннера (Р12). Набор — tools/windows/toolchain.cmake:
 # clang и lld поверх MinGW-w64 из пакетов, одинаковый в CI и в сессии.
 #
-# Нужны: clang, lld, g++-mingw-w64-x86-64-posix, cmake, ninja,
+# Нужны: clang, lld, llvm, g++-mingw-w64-x86-64-posix, cmake, ninja,
 # python3, glslc или glslangValidator, зависимости third_party
 # (tools/hostcheck/run.sh --deps). zlib
 # берётся здесь — по коммиту, как GLM: на Linux она системная, а в
@@ -41,7 +41,7 @@ if [ "$(git -C "$TP/zlib" rev-parse HEAD 2>/dev/null)" != "$ZLIB_COMMIT" ]; then
         echo "windows: не удалось получить zlib"; exit 1; }
 fi
 
-for tool in clang++ ld.lld x86_64-w64-mingw32-dlltool cmake ninja python3; do
+for tool in clang++ ld.lld llvm-dlltool cmake ninja python3; do
     command -v "$tool" >/dev/null || { echo "windows: нет $tool (пакеты — в начале файла)"; exit 1; }
 done
 [ -d /usr/lib/gcc/x86_64-w64-mingw32 ] || {

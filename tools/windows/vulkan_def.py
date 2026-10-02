@@ -3,8 +3,8 @@
 
 Движок зовёт функции Vulkan напрямую, и на Windows их даёт загрузчик
 vulkan-1.dll. Библиотеки импорта к нему у MinGW нет; её делает
-dlltool из .def-файла, а .def — этот сценарий из заголовков
-Vulkan-Headers.
+llvm-dlltool из .def-файла, а .def — этот сценарий из заголовков
+Vulkan-Headers. Импорт — отложенный (tools/desktop/CMakeLists.txt).
 
 В список идут только функции ядра 1.0 и 1.1 (движок просит 1.1) и
 расширений окна (surface, swapchain, win32_surface): их загрузчик

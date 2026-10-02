@@ -213,7 +213,8 @@ bool Context::pickPhysicalDevice() {
     vkEnumeratePhysicalDevices(instance_, &count, devs.data());
 
     VkPhysicalDevice best = VK_NULL_HANDLE;
-    i32 bestScore = -1;
+    i64 bestScore = -1;
+    char bestName[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE] = {};
 
     for (auto d : devs) {
         VkPhysicalDeviceProperties props;
@@ -251,20 +252,32 @@ bool Context::pickPhysicalDevice() {
         for (auto& e : exts) if (!strcmp(e.extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME)) { hasSwapchain = true; break; }
         if (!hasSwapchain) continue;
 
-        i32 score = 0;
-        if (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) score += 1000;
-        score += props.limits.maxImageDimension2D;
-
+        const i64 score = deviceScore(props.deviceType, props.limits.maxImageDimension2D);
         if (score > bestScore) {
             bestScore = score;
             best = d;
             gfxFamily_ = gfxFam;
+            std::snprintf(bestName, sizeof(bestName), "%s", props.deviceName);
         }
     }
 
     if (best == VK_NULL_HANDLE) { LOGE("Нет подходящего GPU"); return false; }
     physical_ = best;
+    LOGI("Vulkan: устройство «%s» (всего устройств: %u)", bestName, count);
     return true;
+}
+
+i64 deviceScore(VkPhysicalDeviceType type, u32 maxImageDimension2D) {
+    i64 rank = 0;
+    switch (type) {
+        case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:   rank = 4; break;
+        case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: rank = 3; break;
+        case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:    rank = 2; break;
+        case VK_PHYSICAL_DEVICE_TYPE_CPU:            rank = 1; break;
+        default:                                     rank = 0; break;
+    }
+    // Размер картинки меньше 2^32: старший тип не перебить никаким.
+    return (rank << 32) + (i64)maxImageDimension2D;
 }
 
 bool Context::createLogicalDevice() {
