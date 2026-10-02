@@ -675,7 +675,11 @@ void UiSystem::drawEnchantScreen(player::Player& player) {
                            });
                        });
         } else {
-            ui_.text(cfg::tr("Select a recipe"), px, py, theme::TEXT_BODY,
+            // Подсказка — в ширину панели: «Выберите зачарование» длиннее
+            // прежнего «рецепта», и на 640x360 уходила за край.
+            const char* hint = cfg::tr("Select an enchantment");
+            ui_.text(hint, px, py,
+                     ui_.fitScale(hint, pane.x + pane.w - px - pad, theme::TEXT_BODY),
                      theme::TextSecondary);
         }
     }

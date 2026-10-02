@@ -102,6 +102,7 @@ void testSaveSlotsNeverReplaceSilently();
 void testMenuScreensAreOpaque();
 void testEveryTouchTargetIsBigEnough();
 void testItemCardBesideItsCell();
+void testRussianTermsFromGlossary();
 void testInventoryShowsEverySlot();
 void testSortButtonOnEveryScreen();
 void testInventoryTapDoesOneThing();
@@ -384,6 +385,7 @@ int main(int argc, char** argv) {
     RUN(testMenuScreensAreOpaque);
     RUN(testEveryTouchTargetIsBigEnough);
     RUN(testItemCardBesideItsCell);
+    RUN(testRussianTermsFromGlossary);
     RUN(testInventoryShowsEverySlot);
     RUN(testSortButtonOnEveryScreen);
     RUN(testInventoryTapDoesOneThing);

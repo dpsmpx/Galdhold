@@ -536,13 +536,15 @@ void UiSystem::drawItemDetails(player::Player& player, const Rect& cell, const R
         act(a);
     }});
 
+    // Подписи — действием: «Экипировано» на кнопке называло состояние,
+    // а «Хотбар» — чужое слово (docs/audits/UI_UX_AUDIT_V1.md, И20).
     if (inHotbar) {
-        acts.push_back({ T(StrKey::Inv_Equipped), false, [this, slot]() {
+        acts.push_back({ cfg::tr("TAKE IN HAND"), false, [this, slot]() {
             player::ScreenAction a; a.kind = player::ScreenActionKind::EquipHotbar; a.slot = slot;
             act(a);
         }});
     } else {
-        acts.push_back({ T(StrKey::Inv_Hotbar), false, [this, inv, slot]() {
+        acts.push_back({ cfg::tr("TO BELT"), false, [this, inv, slot]() {
             // В первую свободную ячейку пояса, иначе в активную.
             u32 dst = items::INV_HOTBAR_OFFSET + inv->activeHotbar;
             for (u32 i = 0; i < items::INV_HOTBAR_SLOTS; ++i) {

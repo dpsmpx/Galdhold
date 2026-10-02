@@ -535,10 +535,12 @@ void UiSystem::drawWorldsScreen() {
             ui_.text(fitText(buf, tw, small), tx, ty, small, theme::TextSecondary);
             ty += ui_.textHeight(small) + lineGap;
 
-            std::snprintf(buf, sizeof(buf), "%s %u   %u:%02u",
-                          T(StrKey::Hud_Level), meta.playerLevel,
-                          meta.playtimeSec / 3600u,
-                          (meta.playtimeSec / 60u) % 60u);
+            // Время — часами и минутами словами, как у сохранений:
+            // «0:30» не говорило, полчаса это или полминуты (И9).
+            char tbuf[32];
+            formatPlaytime(meta.playtimeSec, tbuf, sizeof(tbuf));
+            std::snprintf(buf, sizeof(buf), "%s %u   %s",
+                          T(StrKey::Hud_Level), meta.playerLevel, tbuf);
             ui_.text(fitText(buf, tw, small), tx, ty, small, theme::TextSecondary);
             ty += ui_.textHeight(small) + lineGap;
 

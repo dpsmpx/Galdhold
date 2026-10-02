@@ -4325,6 +4325,78 @@ void testItemCardBesideItsCell() {
 }
 
 // ------------------------------------------------------------
+// Русский интерфейс говорит словами из словаря
+// (docs/UI_DESIGN_SYSTEM.md, «Термины интерфейса»; аудит, И9, И20).
+//
+// В интерфейсе были «крафт» и «хотбар», «журнал квестов», «интервал
+// автосейва», «масштаб UI», полосы «ЗД», «МН», «ВН» и награда «ОП» —
+// а документы проекта говорят «ремесло», «пояс», «задания».
+// Спрашивается то, что написано на экране, по всем экранам.
+// ------------------------------------------------------------
+void testRussianTermsFromGlossary() {
+    group("термины: на русском экране — слова из словаря");
+
+    const auto wasLanguage = config::L().language();
+    config::L().setLanguage(config::Language::Russian);
+
+    // Что запрещено: подстрока в любом регистре, в котором её пишут
+    // таблицы. Двухбуквенные — только целой подписью.
+    const char* FRAGMENTS[] = { "КРАФТ", "Крафт", "крафт", "ХОТБАР", "Хотбар", "хотбар",
+                                "КВЕСТ", "Квест", "квест", "автосейв", "АВТОСЕЙВ",
+                                " UI", "FPS" };
+    const char* WHOLE[] = { "ЗД", "МН", "ВН", "ОП" };
+
+    struct Sc { ui::Screen s; i32 tab; };
+    const Sc SCREENS[] = {
+        { ui::Screen::Hud, -1 },        { ui::Screen::PauseMenu, -1 },
+        { ui::Screen::Inventory, -1 },  { ui::Screen::Inventory, 100 },
+        { ui::Screen::Settings, 0 },    { ui::Screen::Settings, 1 },
+        { ui::Screen::Settings, 2 },    { ui::Screen::Settings, 3 },
+        { ui::Screen::Settings, 4 },    { ui::Screen::SkillTree, -1 },
+        { ui::Screen::Attributes, -1 }, { ui::Screen::QuestLog, -1 },
+        { ui::Screen::Reputation, -1 }, { ui::Screen::SaveLoad, -1 },
+        { ui::Screen::Crafting, -1 },   { ui::Screen::Trade, -1 },
+        { ui::Screen::Enchant, -1 },    { ui::Screen::Worlds, -1 },
+        { ui::Screen::NewWorld, -1 },   { ui::Screen::MainMenu, -1 },
+    };
+    int bad = 0, seen = 0;
+    for (const Sc& sc : SCREENS) {
+        UiRig rig(2400, 1080, 420);
+        if (auto* inv = rig.pl.inventory()) {
+            inv->addItem(items::ITEM_IRON_SWORD, 1);
+            inv->addItem(items::ITEM_IRON_INGOT, 8);
+        }
+        rig.sys.slotMeta[0][0].exists = true;
+        std::snprintf(rig.sys.slotMeta[0][0].worldName, 32, "%s", "Мир");
+        rig.sys.screen = sc.s;
+        if (sc.s == ui::Screen::Inventory && sc.tab == 100) rig.sys.selectedInvSlot = 0;
+        else if (sc.tab >= 0) rig.sys.settingsTab = (ui::SettingsTab)sc.tab;
+        std::vector<std::string> drawn;
+        rig.sys.setTextSink(&drawn);
+        rig.frame();
+        rig.sys.setTextSink(nullptr);
+        for (const std::string& s : drawn) {
+            ++seen;
+            const char* hit = nullptr;
+            for (const char* f : FRAGMENTS) if (s.find(f) != std::string::npos) { hit = f; break; }
+            for (const char* w : WHOLE) if (s == w || s.rfind(std::string(w) + " ", 0) == 0) { hit = w; break; }
+            // У алтаря выбирают зачарование, а не рецепт.
+            if (sc.s == ui::Screen::Enchant && s.find("ецепт") != std::string::npos) hit = "рецепт";
+            if (!hit) continue;
+            ++bad;
+            char m[200];
+            std::snprintf(m, sizeof(m), "экран %d: «%s» — «%s» вне словаря",
+                          (int)sc.s, s.c_str(), hit);
+            check(false, m);
+        }
+    }
+    config::L().setLanguage(wasLanguage);
+    char m[128];
+    std::snprintf(m, sizeof(m), "строк на экранах %d: слов вне словаря — %d", seen, bad);
+    check(bad == 0 && seen > 200, m);
+}
+
+// ------------------------------------------------------------
 // Каждая цель касания — не мельче нормы, и цели не перекрываются
 // (docs/audits/UI_UX_AUDIT_V1.md, И8, И7).
 //

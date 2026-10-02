@@ -351,8 +351,10 @@ void UiSystem::drawXpBar(player::Player& player) {
     // кнопкой «меню» свободно. У левши столбец слева — строка тоже.
     char lv[32];
     std::snprintf(lv, sizeof(lv), cfg::tr("LV %u"), prog->level);
+    // Опыт — с подписью: голые «0 / 150» рядом с уровнем не говорили,
+    // что это (docs/audits/UI_UX_AUDIT_V1.md, И9).
     char xpText[64];
-    std::snprintf(xpText, sizeof(xpText), "%llu / %llu",
+    std::snprintf(xpText, sizeof(xpText), "%s %llu / %llu", T(StrKey::Hud_Xp),
                   (unsigned long long)prog->xpWithinLevel(),
                   (unsigned long long)prog->xpForNextLevel());
     const f32 gap = layout_.dp(theme::SPACE_S_DP);
