@@ -108,7 +108,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: third_party
-          key: third-party-${{ hashFiles('tools/hostcheck/run.sh') }}
+          key: third-party-${{ hashFiles('tools/deps.sh') }}
 
       - name: hostcheck --engine
         run: ./tools/hostcheck/run.sh --engine
@@ -138,7 +138,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: third_party
-          key: third-party-${{ hashFiles('tools/hostcheck/run.sh') }}
+          key: third-party-${{ hashFiles('tools/deps.sh') }}
 
       # Компилирует все исходники (движок — как часть игры), линкует
       # libnative-lib.so с -Wl,--no-undefined и прогоняет тесты логики.
@@ -206,21 +206,8 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq glslc
-          mkdir -p third_party
-          # GLM — тем же закреплённым коммитом, что tools/hostcheck/run.sh.
-          mkdir -p third_party/glm
-          git -C third_party/glm init -q
-          git -C third_party/glm fetch -q --depth=1 https://github.com/g-truc/glm.git \
-              6f14f4792a0cde5d0cf2c910506724d61cb95834
-          git -C third_party/glm -c advice.detachedHead=false checkout -q FETCH_HEAD
-          git clone --depth=1 -q --branch v3.13.2 \
-              https://github.com/skypjack/entt.git third_party/entt-src
-          mkdir -p third_party/entt/include/entt
-          cp third_party/entt-src/single_include/entt/entt.hpp \
-             third_party/entt/include/entt/
-          cp third_party/entt-src/LICENSE third_party/entt/LICENSE
-          git clone --depth=1 -q --branch v3.4.0 \
-              https://github.com/marzer/tomlplusplus.git third_party/tomlplusplus
+          # Коммитами со сверкой — тот же скрипт, что у hostcheck.
+          ./tools/deps.sh glm entt tomlplusplus
 
       # Отдельного шага компиляции шейдеров здесь больше нет: их
       # собирает сама сборка APK (задача compileShaders в
@@ -419,7 +406,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: third_party
-          key: third-party-windows-${{ hashFiles('tools/hostcheck/run.sh', 'tools/windows/build.sh') }}
+          key: third-party-windows-${{ hashFiles('tools/deps.sh') }}
 
       - name: Зависимости
         run: ./tools/hostcheck/run.sh --deps
