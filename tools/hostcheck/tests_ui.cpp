@@ -151,7 +151,7 @@ void testLoadingIsAPanelNotACurtain() {
     }
 
     // И в самом коде отрисовки нет заливки во весь экран.
-    const std::string src = readSource("app/src/main/cpp/src/ui/ui_system.cpp");
+    const std::string src = readUiSystemSource();
     if (src.empty()) {
         check(true, "исходник не найден, проверка пропущена");
         return;
@@ -329,7 +329,7 @@ void testMenusDoNotSitOnHud() {
 
         // Строка уступает полосу цели и плашку подгрузки — это в
         // отрисовке, её и проверяем по исходнику.
-        const std::string src = readSource("app/src/main/cpp/src/ui/ui_system.cpp");
+        const std::string src = readUiSystemSource();
         const usize at = src.find("const bool bandBusy");
         const usize call = src.find("drawQuestTracker(player);", at);
         check(at != std::string::npos && call != std::string::npos &&
@@ -344,7 +344,7 @@ void testMenusDoNotSitOnHud() {
     // по исходнику, а не по картинке: ровно так эта болезнь и
     // возвращается — новый экран пишется копированием соседнего.
     {
-        const std::string src = readSource("app/src/main/cpp/src/ui/ui_system.cpp");
+        const std::string src = readUiSystemSource();
         if (!src.empty()) {
             u32 raw = 0;
             usize at = 0;
@@ -717,7 +717,7 @@ void testCompactHudUnderMenus() {
     // одна надпись «нажми, чтобы использовать». Подсказку эту игрок
     // читает один раз, а ячейки нужны каждый раз.
     {
-        const std::string src = readSource("app/src/main/cpp/src/ui/ui_system.cpp");
+        const std::string src = readUiSystemSource();
         if (!src.empty()) {
             const usize d = src.find("void UiSystem::drawItemDetails(");
             check(d != std::string::npos, "панель сведений на месте");
@@ -2848,7 +2848,7 @@ void testHudAndButtonsDoNotOverlap() {
                           sz.name, (double)d.x, (double)limit);
             check(d.x >= bar.x + bar.w && d.x <= limit, msg);
         }
-        const std::string uis = readSource("app/src/main/cpp/src/ui/ui_system.cpp");
+        const std::string uis = readUiSystemSource();
         check(uis.find("drawDebugLine(0, buf, theme::TEXT_BODY") != std::string::npos,
               "и набран основным кеглем, а не подписью");
         check(ui::theme::TEXT_BODY > ui::theme::TEXT_LABEL,
@@ -3193,7 +3193,7 @@ void testUiThemeMatchesItsDocument() {
 void testInteractPromptUnlocksScreens() {
     group("подсказка взаимодействия отпирает экраны");
 
-    const std::string src = readSource("app/src/main/cpp/src/ui/ui_system.cpp");
+    const std::string src = readUiSystemSource();
     if (src.empty()) { check(true, "исходник не найден, проверка пропущена"); return; }
     const usize NONE = std::string::npos;
 
@@ -4100,7 +4100,7 @@ void testMainMenuNavigation() {
 void testConfirmSwallowsTouchesOutsideIt() {
     group("подтверждение: модальное по-настоящему");
 
-    const std::string src = readSource("app/src/main/cpp/src/ui/ui_system.cpp");
+    const std::string src = readUiSystemSource();
     if (src.empty()) { check(true, "исходник не найден, проверка пропущена"); return; }
     const usize NONE = std::string::npos;
 
@@ -4240,7 +4240,7 @@ void testInventoryShowsEverySlot() {
     check(problems == 0, "на всех экранах видны все 42 ячейки");
 
     // ---- 2. Отрисовка обходит именно полные диапазоны ----
-    const std::string src = readSource("app/src/main/cpp/src/ui/ui_system.cpp");
+    const std::string src = readUiSystemSource();
     if (src.empty()) return;
     const usize NONE = std::string::npos;
     const usize inv = src.find("void UiSystem::drawInventory(");
@@ -4270,7 +4270,7 @@ void testInventoryShowsEverySlot() {
 void testInventoryTapDoesOneThing() {
     group("инвентарь: одно касание — одно действие");
 
-    const std::string src = readSource("app/src/main/cpp/src/ui/ui_system.cpp");
+    const std::string src = readUiSystemSource();
     if (src.empty()) { check(true, "исходник не найден, проверка пропущена"); return; }
     const usize NONE = std::string::npos;
 
@@ -4570,7 +4570,7 @@ void testSettingsFitAndDoSomething() {
     // Проверка идёт по коду: у настройки должен быть читатель ВНЕ
     // экрана настроек. Виджет, который только пишет значение в
     // структуру, — ложный интерфейс.
-    const std::string uis = readSource("app/src/main/cpp/src/ui/ui_system.cpp");
+    const std::string uis = readUiSystemSource();
     const std::string uih = readSource("app/src/main/cpp/src/ui/ui_system.h");
     if (uis.empty()) return;
     const usize NONE = std::string::npos;
@@ -4665,7 +4665,7 @@ void testDialogueReadsAsAConversation() {
           "пустой текст занимает одну строку");
 
     // ---- 4. Имя говорящего и геометрия из раскладки ----
-    const std::string src = readSource("app/src/main/cpp/src/ui/ui_system.cpp");
+    const std::string src = readUiSystemSource();
     if (src.empty()) return;
     const usize NONE = std::string::npos;
     const usize dg = src.find("void UiSystem::drawDialogueScreen(");
@@ -4764,7 +4764,7 @@ void testDialogueReadsAsAConversation() {
 void testQuestLogAnswersWhatToDoNow() {
     group("журнал: что делать сейчас");
 
-    const std::string src = readSource("app/src/main/cpp/src/ui/ui_system.cpp");
+    const std::string src = readUiSystemSource();
     if (src.empty()) { check(true, "исходник не найден, проверка пропущена"); return; }
     const usize NONE = std::string::npos;
 
@@ -4993,7 +4993,7 @@ void testAttributeSteppersArePressable() {
     check(problems == 0, "кнопки характеристик нажимаемы на всех экранах");
 
     // ---- Недоступность показана не только цветом ----
-    const std::string src = readSource("app/src/main/cpp/src/ui/ui_system.cpp");
+    const std::string src = readUiSystemSource();
     if (src.empty()) return;
     const usize NONE = std::string::npos;
     const usize st = src.find("void UiSystem::drawStepper(");
@@ -5042,7 +5042,7 @@ void testAttributeSteppersArePressable() {
 void testCraftTradeEnchantShareOneLook() {
     group("ремесло, торговля, зачарование: общий вид");
 
-    const std::string src = readSource("app/src/main/cpp/src/ui/ui_system.cpp");
+    const std::string src = readUiSystemSource();
     if (src.empty()) { check(true, "исходник не найден, проверка пропущена"); return; }
     const usize NONE = std::string::npos;
 
@@ -5278,15 +5278,13 @@ void testSettingsButtonsWork() {
     // переживает свой кадр. Захват по ссылке здесь — это чтение
     // мёртвого стека при отпускании пальца.
     {
-        const char* files[] = {
-            "app/src/main/cpp/src/ui/ui_system.cpp",
-            "app/src/main/cpp/src/ui/slider.cpp",
-        };
+        std::vector<std::string> files = uiSystemFiles();
+        files.push_back("app/src/main/cpp/src/ui/slider.cpp");
         const std::string call = "pushInteractiveRect(";
         int handlers = 0;
         std::string byRef;
-        for (const char* path : files) {
-            const std::string src = readSource(path);
+        for (const std::string& path : files) {
+            const std::string src = readSource(path.c_str());
             if (src.empty()) { check(false, "исходник интерфейса не прочитался"); continue; }
             usize p = 0;
             while ((p = src.find(call, p)) != std::string::npos) {
@@ -6358,7 +6356,7 @@ void testYouCanSeeWhoYouFight() {
               "tickFocus", "полоса движется каждый кадр" },
             { "app/src/main/cpp/src/main.cpp",
               "focusView", "и доезжает до интерфейса" },
-            { "app/src/main/cpp/src/ui/ui_system.cpp",
+            { "app/src/main/cpp/src/ui/ui_system_hud.cpp",
               "drawTargetBar", "который её рисует" },
         };
         char m[220];
@@ -6756,7 +6754,7 @@ void testHotbarCaptionNamesTheSelectedItem() {
           "пусто и в ячейке, и в руке — подписи нет");
 
     // Рисуется именно она.
-    const std::string src = readSource("app/src/main/cpp/src/ui/ui_system.cpp");
+    const std::string src = readUiSystemSource();
     const usize at = src.find("void UiSystem::drawHotbar(");
     const usize end = src.find("\n}\n", at);
     check(at != NONE && end != NONE &&

@@ -395,7 +395,7 @@ void testFirstStepsGiveAGoal() {
 void testDialogueChoiceReachesTheGame() {
     group("диалог: выбор доходит до игры");
 
-    const std::string src = readSource("app/src/main/cpp/src/ui/ui_system.cpp");
+    const std::string src = readUiSystemSource();
     if (src.empty()) { check(true, "исходник не найден, проверка пропущена"); return; }
     const usize NONE = std::string::npos;
 

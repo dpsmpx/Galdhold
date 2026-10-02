@@ -194,6 +194,33 @@
 #include "check.h"
 
 
+// UiSystem — ядро в ui/ui_system.cpp и экраны в ui_system_<экран>.cpp.
+// Проверки по тексту ищут в нём функции экранов, не зная, в каком они
+// файле: исходник целиком — одной строкой, ядро первым, экраны по
+// имени файла.
+inline std::vector<std::string> uiSystemFiles() {
+    const std::string dir = "app/src/main/cpp/src/ui";
+    std::vector<std::string> out;
+    if (DIR* d = opendir(dir.c_str())) {
+        while (dirent* e = readdir(d)) {
+            const std::string n = e->d_name;
+            if (n.rfind("ui_system_", 0) == 0 && n.size() > 4 &&
+                n.compare(n.size() - 4, 4, ".cpp") == 0)
+                out.push_back(dir + "/" + n);
+        }
+        closedir(d);
+    }
+    std::sort(out.begin(), out.end());
+    out.insert(out.begin(), dir + "/ui_system.cpp");
+    return out;
+}
+
+inline std::string readUiSystemSource() {
+    std::string out;
+    for (const std::string& f : uiSystemFiles()) out += readSource(f.c_str());
+    return out;
+}
+
 namespace {
 
 

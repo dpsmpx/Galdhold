@@ -867,7 +867,7 @@ void testLogCanBeTurnedOff() {
               "настройка применяется сразу после чтения settings.cfg");
         check(m.find("crash::setEnabled(s.logEnabled);") != std::string::npos,
               "и при каждой смене в меню");
-        const std::string u = readSource("app/src/main/cpp/src/ui/ui_system.cpp");
+        const std::string u = readUiSystemSource();
         check(u.find("cfg::settings().logEnabled = !cfg::settings().logEnabled;")
                   != std::string::npos,
               "а в меню есть переключатель, который её меняет");
@@ -1337,7 +1337,7 @@ void testScreenActionsAreCommands() {
 
     // ---- Игра гонит их через такт ----
     const std::string m = readSource("app/src/main/cpp/src/main.cpp");
-    const std::string u = readSource("app/src/main/cpp/src/ui/ui_system.cpp");
+    const std::string u = readUiSystemSource();
     check(m.find("ui->onAction = [this](const player::ScreenAction& a) {") != std::string::npos &&
           m.find("pendingActions_.push_back(a);") != std::string::npos,
           "экран кладёт действие в очередь, а не исполняет");
