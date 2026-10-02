@@ -134,6 +134,10 @@
   черновика проверяет только hostcheck в сессии — его не пропускать.
 - `tools/uishot/run.sh --screen <экран> [--items] --w 2400 --h 1080` —
   снимок интерфейса в PNG без Vulkan.
+- `tools/windows/build.sh` — сборка Windows кросс-компиляцией;
+  `tools/windows/check.sh` — системный слой Windows под Wine. Пакеты —
+  из задания `windows` в `.github/workflows/build.yml`; правка
+  `core/`, `platform/`, `save/` или сборки — повод прогнать оба.
 - В веб-сессии Claude Code пакеты (lavapipe, слой проверки Vulkan,
   glslang, cmake) и `third_party` ставит хук
   `.claude/hooks/session-start.sh`; вручную — `tools/hostcheck/run.sh
