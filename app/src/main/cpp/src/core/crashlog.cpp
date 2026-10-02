@@ -3,6 +3,8 @@
  * @brief Журнал и отчёт о падении в файл, доступный без adb.
  */
 #include "crashlog.h"
+#include "debug_metrics.h"
+#include "log_ring.h"
 #include "shared_dir.h"
 
 #include <algorithm>
@@ -467,6 +469,12 @@ void writeLine(char level, const char* fmt, va_list ap, bool direct) {
     const unsigned out = (unsigned)std::min(len, (int)sizeof(line) - 1);
     if (direct) { flushEarly(); fileWrite(line, out); }
     else        raw(line, out);
+
+    // Та же строка — в кольцо вкладки «Журнал» окна отладки
+    // (core/log_ring.h): тот же путь и то же условие, что у файла,
+    // плюс время от запуска и номер потока, которых файл не пишет.
+    const usize msgLen = std::min((usize)n, sizeof(msg) - 3);
+    recentLog().push(level, dbg::now(), threadIndex(), msg, msgLen);
 }
 
 } // namespace
@@ -492,7 +500,7 @@ void setEnabled(bool on) {
         gDecided = true;
         gEnabled = on;
         if (on) flushEarly();
-        else    gEarlyLen = 0;
+        else  { gEarlyLen = 0; recentLog().clear(); }
         return;
     }
     if (on == gEnabled) return;
@@ -507,6 +515,9 @@ void setEnabled(bool on) {
         writeFatal("--- журнал выключен настройкой; "
                    "отчёт о падении пишется по-прежнему ---");
         gEnabled = false;
+        // Выключено значит выключено: и строки в памяти окна отладки
+        // тоже. Файл остаётся, как и был.
+        recentLog().clear();
     }
 }
 
