@@ -29463,6 +29463,83 @@ void testVoxelReader() {
     check(solidSame, "isSolid согласован с таблицей блоков");
 }
 
+// ------------------------------------------------------------
+// Курсор отпускает замок сам, как только поток лезет в менеджер
+//
+// Курсор держит разделяемый замок вокселей чанка между чтениями.
+// Раньше отпустить его перед обращением к менеджеру был обязан
+// вызывающий (release()), и забытый вызов давал порядок замков
+// «воксели → карта чанков», обратный обычному, а запись блока в чанк
+// под курсором — самоблокировку: уникальный замок записи ждал
+// разделяемого, который держит этот же поток. Теперь захват карты
+// чанков сперва отпускает курсоры своего потока.
+//
+// Самоблокировка проверяется в отдельном потоке со сторожем: если
+// она вернётся, повиснет поток, а не весь прогон.
+// ------------------------------------------------------------
+void testVoxelReaderLetsGo() {
+    group("world::VoxelReader: замок отпускается сам");
+
+    world::blocks();
+    const bool ownJobs = !jobs::gJobs.running();
+    if (ownJobs) jobs::gJobs.start(2);
+    {
+        world::ChunkManager mgr(0x10C4ULL, 1);
+        bool ready = false;
+        for (int i = 0; i < 500 && !ready; ++i) {
+            mgr.update({ 5.f, 70.f, 5.f });
+            ready = mgr.isReadyAt(5, 5);
+            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        check(ready, "чанк под курсором построен");
+
+        using world::VoxelReader;
+        {
+            VoxelReader rd(mgr);
+            (void)rd.at(5, 40, 5);
+            check(VoxelReader::heldOnThread() == 1, "курсор держит замок чанка");
+            (void)mgr.getVoxel(5, 40, 5);
+            check(VoxelReader::heldOnThread() == 0,
+                  "обращение к менеджеру отпустило курсор");
+            check(rd.at(5, 40, 5) == mgr.getVoxel(5, 40, 5),
+                  "и курсор читает дальше, открыв чанк заново");
+
+            VoxelReader other(mgr);
+            (void)rd.at(5, 40, 5);
+            (void)other.at(5, 41, 5);
+            check(VoxelReader::heldOnThread() == 1,
+                  "второй курсор, открывая чанк, отпустил первый");
+        }
+        check(VoxelReader::heldOnThread() == 0, "разрушенные курсоры вышли из списка");
+
+        // Запись в чанк под курсором тем же потоком.
+        const i32 y = world::CHUNK_SIZE_Y - 2;
+        std::atomic<bool> done{false};
+        u16 seen = 0;
+        std::thread writer([&] {
+            VoxelReader rd(mgr);
+            (void)rd.at(5, y, 5);
+            mgr.setVoxel(5, y, 5, world::STONE);
+            seen = rd.at(5, y, 5);
+            done.store(true);
+        });
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (!done.load() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        if (!done.load()) {
+            check(false, "запись в чанк под курсором не повисла");
+            // Поток держит замки мира навсегда: ни разрушить мир, ни
+            // дождаться потока нельзя. Итог — и выход.
+            std::fflush(stdout);
+            std::_Exit(summary());
+        }
+        writer.join();
+        check(true, "запись в чанк под курсором не повисла");
+        check(seen == world::STONE, "курсор видит записанный блок");
+    }
+    if (ownJobs) jobs::gJobs.stop();
+}
+
 
 // ------------------------------------------------------------
 // Форма пути.
@@ -38740,6 +38817,7 @@ int main() {
     testMeshFitsPacking();
     testWorldQueries();
     testVoxelReader();
+    testVoxelReaderLetsGo();
     testPathShape();
     testAudioMixer();
     testSaveRoundTrip();

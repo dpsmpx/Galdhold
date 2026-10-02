@@ -50,34 +50,35 @@ VoxelWorld::~VoxelWorld() {
     // их завершения. Чанки они держат через shared_ptr и переживут
     // очистку карты, но сам VoxelWorld — нет.
     {
-        std::unique_lock lk(chunksMtx_);
+        auto lk = mapUnique();
         for (auto& [_, c] : chunks_) c->removed.store(true, std::memory_order_release);
     }
-    // Ждать можно только пока планировщик жив: после его остановки
-    // очередь никто не разберёт, счётчик не сдвинется, и ожидание
-    // станет вечным. На Android это выглядит как зависшее при выходе
-    // приложение, которое система убивает за неотвечающий поток —
-    // и настоящая причина выхода теряется.
+
+    // Ждём ровно выполняющиеся задачи: каждая держит host_->running
+    // разделяемо от проверки alive до конца работы, и исключительный
+    // захват дождётся их всех. Лежащие в очереди ждать незачем — они
+    // выйдут по снятому флагу, — а при остановленном планировщике и
+    // нельзя: очередь никто не разберёт.
     //
-    // Такой порядок (остановить планировщик, потом разрушить мир)
-    // считается ошибкой вызывающего, поэтому о нём говорим вслух.
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while (host_->inFlight.load(std::memory_order_acquire) > 0) {
-        if (!jobs::gJobs.running()) {
-            // Уже не опасно — задачи выйдут по снятому флагу, — но
-            // всё ещё означает, что мир разрушают после планировщика.
+    // Раньше здесь ждали счётчик задач не дольше пяти секунд и шли
+    // дальше: задача длиннее переживала мир и писала в освобождённую
+    // память. Долгую задачу теперь называем в журнале, но не бросаем.
+    {
+        std::unique_lock run(host_->running, std::defer_lock);
+        if (!run.try_lock_for(std::chrono::seconds(5))) {
+            LOGE("VoxelWorld: фоновая задача идёт дольше 5 с — ждём её, "
+                 "иначе она переживёт мир");
+            run.lock();
+        }
+    }
+
+    // Мир разрушают после планировщика — не опасно, задачи выйдут по
+    // флагу, но порядок ошибочный, и о нём говорим вслух.
+    if (!jobs::gJobs.running()) {
+        const u32 left = host_->inFlight.load(std::memory_order_acquire);
+        if (left > 0)
             LOGW("VoxelWorld разрушается при остановленном планировщике: "
-                 "%u задач не выполнится никогда",
-                 host_->inFlight.load(std::memory_order_acquire));
-            break;
-        }
-        if (std::chrono::steady_clock::now() > deadline) {
-            LOGE("VoxelWorld: фоновые задачи не завершились за 5 с, "
-                 "осталось %u — продолжаем разрушение",
-                 host_->inFlight.load(std::memory_order_acquire));
-            break;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                 "%u задач не выполнится никогда", left);
     }
 }
 
@@ -86,7 +87,7 @@ VoxelWorld::~VoxelWorld() {
 // ============================================================
 
 std::shared_ptr<Chunk> VoxelWorld::findChunk(i32 cx, i32 cz) const {
-    std::shared_lock lk(chunksMtx_);
+    auto lk = mapShared();
     auto it = chunks_.find(ChunkCoord{cx, cz});
     return it != chunks_.end() ? it->second : nullptr;
 }
@@ -94,14 +95,14 @@ std::shared_ptr<Chunk> VoxelWorld::findChunk(i32 cx, i32 cz) const {
 std::shared_ptr<Chunk> VoxelWorld::getChunk(i32 cx, i32 cz) {
     const ChunkCoord key{cx, cz};
     {
-        std::shared_lock lk(chunksMtx_);
+        auto lk = mapShared();
         auto it = chunks_.find(key);
         if (it != chunks_.end()) return it->second;
     }
 
     std::shared_ptr<Chunk> created;
     {
-        std::unique_lock lk(chunksMtx_);
+        auto lk = mapUnique();
         auto it = chunks_.find(key);
         if (it != chunks_.end()) return it->second;   // успели создать параллельно
 
@@ -154,15 +155,10 @@ void VoxelWorld::enqueueMesh(ChunkCoord coord) {
 void VoxelWorld::jobGenerate(void* data) {
     std::unique_ptr<JobCtx> ctx(static_cast<JobCtx*>(data));
 
-    // Счётчик снимаем последним — как и в jobMesh. Раньше он снимался
-    // сразу после генерации вокселей, а дальше задача ещё
-    // обращалась к менеджеру — за постановкой мешей себе и
-    // соседям. Если эта задача была последней, деструктор
-    // менеджера в этот момент переставал ждать и уничтожал его — и
-    // обращения уходили в освобождённую память.
-    //
-    // Счётчик лежит в JobHost, а не в менеджере: снимать его мы будем
-    // уже после того, как менеджера может не быть.
+    // Счётчик задач — для окна отладки и для предупреждения о мире,
+    // разрушенном после планировщика; конца работы деструктор ждёт по
+    // JobHost::running. Счётчик лежит в JobHost, а не в менеджере:
+    // снимать его мы будем уже после того, как менеджера может не быть.
     struct InFlight {
         std::atomic<u32>& n;
         std::atomic<u32>& kind;
@@ -173,7 +169,9 @@ void VoxelWorld::jobGenerate(void* data) {
     } guard{ ctx->host->inFlight, ctx->host->genInFlight };
 
     // Менеджера может уже не быть: задача пролежала в очереди дольше,
-    // чем прожил мир. Трогать mgr до этой проверки нельзя.
+    // чем прожил мир. Трогать mgr до этой проверки нельзя. Замок —
+    // до проверки: с ним деструктор дождётся конца работы.
+    std::shared_lock run(ctx->host->running);
     if (!ctx->host->alive.load(std::memory_order_acquire)) return;
 
     VoxelWorld* mgr = ctx->mgr;
@@ -235,6 +233,7 @@ void VoxelWorld::jobMesh(void* data) {
 
     // Как и в jobGenerate: пока не убедились, что менеджер жив, его
     // указателя для нас не существует.
+    std::shared_lock run(ctx->host->running);
     if (!ctx->host->alive.load(std::memory_order_acquire)) return;
 
     VoxelWorld* mgr = ctx->mgr;
@@ -333,7 +332,7 @@ void VoxelWorld::jobMesh(void* data) {
 
 NeighborLease VoxelWorld::gatherNeighbors(i32 cx, i32 cz) const {
     NeighborLease lease;
-    std::shared_lock lk(chunksMtx_);
+    auto lk = mapShared();
     auto find = [&](i32 x, i32 z) -> std::shared_ptr<Chunk> {
         auto it = chunks_.find(ChunkCoord{x, z});
         if (it == chunks_.end()) return nullptr;
@@ -439,7 +438,7 @@ void VoxelWorld::update(std::span<const glm::vec3> centers) {
             const ChunkCoord c{ (i32)std::floor(at.x / (f32)CHUNK_SIZE) + off.dx,
                                 (i32)std::floor(at.z / (f32)CHUNK_SIZE) + off.dz };
             {
-                std::shared_lock lk(chunksMtx_);
+                auto lk = mapShared();
                 if (chunks_.count(c)) continue;
             }
             if (created >= MAX_NEW_CHUNKS_PER_UPDATE) break;
@@ -470,6 +469,7 @@ void VoxelWorld::jobTask(void* data) {
 
     // Как и у остальных задач: мира могло уже не стать, а с ним и
     // источника, которому задача принадлежит.
+    std::shared_lock run(ctx->host->running);
     if (!ctx->host->alive.load(std::memory_order_acquire)) return;
     ctx->fn();
 }
@@ -477,7 +477,7 @@ void VoxelWorld::jobTask(void* data) {
 void VoxelWorld::regenerateLoaded() {
     std::vector<ChunkCoord> coords;
     {
-        std::shared_lock lk(chunksMtx_);
+        auto lk = mapShared();
         coords.reserve(chunks_.size());
         for (const auto& [key, _] : chunks_) coords.push_back(key);
     }
@@ -519,7 +519,7 @@ std::vector<ChunkCoord> VoxelWorld::collectUnloadCandidates(std::span<const glm:
     // Гистерезис, чтобы чанки не мигали на границе круга.
     const i64 R = radiusChunks >= 0 ? radiusChunks : viewDistance_ + 2;
 
-    std::shared_lock lk(chunksMtx_);
+    auto lk = mapShared();
     for (auto& [coord, chunk] : chunks_)
         if (nearestChunkDist2(coord, centers) > R * R) out.push_back(coord);
     return out;
@@ -536,7 +536,7 @@ std::vector<ChunkCoord> VoxelWorld::collectOverBudget(
     struct Far { ChunkCoord coord; i64 d2; };
     std::vector<Far> far;
     {
-        std::shared_lock lk(chunksMtx_);
+        auto lk = mapShared();
         if (chunks_.size() <= cap) return out;
         far.reserve(chunks_.size());
         for (const auto& [coord, chunk] : chunks_)
@@ -557,7 +557,7 @@ void VoxelWorld::removeChunks(const std::vector<ChunkCoord>& coords) {
     std::vector<std::shared_ptr<Chunk>> doomed;
     doomed.reserve(coords.size());
     {
-        std::unique_lock lk(chunksMtx_);
+        auto lk = mapUnique();
         for (const auto& c : coords) {
             auto it = chunks_.find(c);
             if (it == chunks_.end()) continue;
@@ -653,20 +653,53 @@ u16 VoxelWorld::setOneVoxel(i32 wx, i32 wy, i32 wz, u16 block) {
 // ============================================================
 // Курсор чтения вокселей: см. VoxelReader в заголовке.
 // ============================================================
+namespace {
+/// Курсоры этого потока, держащие замок вокселей: голова списка.
+thread_local VoxelReader* tHeldReaders = nullptr;
+} // namespace
+
+void VoxelReader::release() {
+    if (heldHead_) {
+        if (heldPrev_) heldPrev_->heldNext_ = heldNext_;
+        else           *heldHead_ = heldNext_;
+        if (heldNext_) heldNext_->heldPrev_ = heldPrev_;
+        heldHead_ = nullptr;
+        heldPrev_ = heldNext_ = nullptr;
+    }
+    lk_ = std::shared_lock<std::shared_mutex>{};
+    chunk_.reset();
+    haveChunk_ = false;
+    valid_ = false;
+}
+
+void VoxelReader::releaseThread() {
+    while (tHeldReaders) tHeldReaders->release();
+}
+
+u32 VoxelReader::heldOnThread() {
+    u32 n = 0;
+    for (const VoxelReader* r = tHeldReaders; r; r = r->heldNext_) ++n;
+    return n;
+}
+
 void VoxelReader::reopen(i32 cx, i32 cz) {
     // Старый замок отпускаем первым: держать два чанка разом незачем,
     // а лишний удерживаемый замок откладывал бы правки блоков.
-    lk_ = std::shared_lock<std::shared_mutex>{};
-    chunk_.reset();
+    release();
     cx_ = cx; cz_ = cz;
     valid_ = true;
-    haveChunk_ = false;
 
+    // Поиск берёт замок карты и тем отпускает другие курсоры потока.
     chunk_ = mgr_->findChunk(cx, cz);
     if (!chunk_) return;
     if (!chunk_->generated.load(std::memory_order_acquire)) { chunk_.reset(); return; }
     lk_ = std::shared_lock<std::shared_mutex>(chunk_->voxelMutex);
     haveChunk_ = true;
+
+    heldHead_ = &tHeldReaders;
+    heldNext_ = tHeldReaders;
+    if (heldNext_) heldNext_->heldPrev_ = this;
+    tHeldReaders = this;
 }
 
 u16 VoxelReader::at(i32 wx, i32 wy, i32 wz) {
@@ -712,9 +745,10 @@ u16 VoxelWorld::getVoxel(i32 wx, i32 wy, i32 wz) const {
     // поиском пути и физикой их запрашивают тысячами за кадр. Пока
     // замок наш, чанк из карты никуда не денется и без счётчика.
     //
-    // Порядок замков безопасен: обратного — сперва voxelMutex, потом
-    // chunksMtx_ — в коде нет нигде.
-    std::shared_lock lk(chunksMtx_);
+    // Порядок замков — «карта → воксели». Обратный дал бы курсор,
+    // держащий замок вокселей, но захват карты отпускает курсоры
+    // потока (mapShared).
+    auto lk = mapShared();
     auto it = chunks_.find(ChunkCoord{cx, cz});
     // Чанка ещё нет — что там, неизвестно. Отвечать воздухом нельзя:
     // всё, что опирается на мир, шагнёт в пустоту.
@@ -733,7 +767,7 @@ u16 VoxelWorld::getVoxel(i32 wx, i32 wy, i32 wz) const {
 
 bool VoxelWorld::isReadyAt(i32 wx, i32 wz) const {
     const i32 cx = wx >> 5, cz = wz >> 5;
-    std::shared_lock lk(chunksMtx_);
+    auto lk = mapShared();
     auto it = chunks_.find(ChunkCoord{cx, cz});
     if (it == chunks_.end()) return false;
     return it->second->generated.load(std::memory_order_acquire);
@@ -744,7 +778,7 @@ VoxelWorld::QueueStats VoxelWorld::queueStats() const {
     q.generating = host_->genInFlight.load(std::memory_order_relaxed);
     q.meshing    = host_->meshInFlight.load(std::memory_order_relaxed);
     {
-        std::shared_lock lk(chunksMtx_);
+        auto lk = mapShared();
         q.loaded = (u32)chunks_.size();
         for (const auto& [_, c] : chunks_)
             if (c->generated.load(std::memory_order_relaxed)) ++q.generated;
@@ -757,12 +791,12 @@ VoxelWorld::QueueStats VoxelWorld::queueStats() const {
 }
 
 usize VoxelWorld::loadedChunks() const {
-    std::shared_lock lk(chunksMtx_);
+    auto lk = mapShared();
     return chunks_.size();
 }
 
 std::vector<ChunkCoord> VoxelWorld::loadedCoords() const {
-    std::shared_lock lk(chunksMtx_);
+    auto lk = mapShared();
     std::vector<ChunkCoord> out;
     out.reserve(chunks_.size());
     for (const auto& kv : chunks_) out.push_back(kv.first);

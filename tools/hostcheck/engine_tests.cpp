@@ -56,6 +56,8 @@
 #include "vk/vk_texture.h"
 #include "world/day_cycle.h"
 #include "world/noise.h"
+#include "world/voxel_world.h"
+#include "world/world_source.h"
 
 #include <algorithm>
 #include <atomic>
@@ -64,7 +66,9 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <limits>
+#include <memory>
 #include <set>
 #include <string>
 #include <thread>
@@ -2428,6 +2432,64 @@ void testVulkanGuards() {
 }
 
 // ------------------------------------------------------------
+// Деструктор мира ждёт выполняющуюся задачу, сколько бы она ни шла
+//
+// Раньше он ждал счётчик задач не дольше пяти секунд и шёл дальше:
+// задача длиннее переживала мир и писала в освобождённую память. Здесь
+// задача источника идёт дольше этих пяти секунд, и мир обязан стоять,
+// пока она не кончится. Дольше пяти секунд — нарочно: короче прошёл бы
+// и прежний деструктор.
+// ------------------------------------------------------------
+namespace {
+/// Источник, чья фоновая подготовка идёт, пока её не отпустят.
+class HeldPrefetchSource final : public world::WorldSource {
+public:
+    /// 0 — задача не начата, 1 — идёт, 2 — отпущена, 3 — закончена.
+    explicit HeldPrefetchSource(std::atomic<int>& stage) : stage_(&stage) {}
+    u64 seed() const override { return 1; }
+    void generate(world::Chunk&) const override {}
+    i32 surfaceHeight(i32, i32) const override { return 0; }
+    u16 boundaryBlock() const override { return 1; }
+    void prefetch(const glm::vec3&, i32, std::vector<std::function<void()>>& tasks) override {
+        if (asked_) return;
+        asked_ = true;
+        std::atomic<int>* s = stage_;
+        tasks.push_back([s] {
+            s->store(1);
+            while (s->load() != 2) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            s->store(3);
+        });
+    }
+private:
+    std::atomic<int>* stage_;
+    bool asked_ = false;
+};
+} // namespace
+
+void testWorldWaitsRunningTask() {
+    group("мир: деструктор ждёт выполняющуюся задачу");
+
+    jobs::gJobs.start(2);
+    std::atomic<int> stage{0};
+    auto w = std::make_unique<world::VoxelWorld>(
+        std::make_unique<HeldPrefetchSource>(stage), 1);
+    w->update(glm::vec3(0.f));
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (stage.load() == 0 && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    check(stage.load() == 1, "задача источника пошла");
+
+    std::atomic<bool> destroyed{false};
+    std::thread killer([&] { w.reset(); destroyed.store(true); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(5500));
+    check(!destroyed.load(), "через 5,5 с задача ещё идёт — и мир ещё стоит");
+    stage.store(2);
+    killer.join();
+    check(destroyed.load() && stage.load() == 3, "мир разрушен после конца задачи");
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
 // Выбор видеокарты
 //
 // На компьютере их бывает две: встроенная в процессор и дискретная.
@@ -3410,6 +3472,7 @@ int main() {
     testHumanoidRigIsWholeBody();
     testVulkanGuards();
     testDeviceChoice();
+    testWorldWaitsRunningTask();
     testUiGeometry();
     testHeadlessPlatform();
     testFixedStep();
