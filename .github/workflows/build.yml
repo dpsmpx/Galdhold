@@ -408,11 +408,11 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Установка clang, lld, MinGW-w64 и glslang
+      - name: Установка clang, lld, MinGW-w64, glslang и Wine
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
-              clang lld llvm g++-mingw-w64-x86-64-posix cmake ninja-build glslang-tools
+              clang lld llvm g++-mingw-w64-x86-64-posix cmake ninja-build glslang-tools wine64
 
       # Свой ключ кэша: в third_party здесь ещё и zlib для Windows.
       - name: Кэш зависимостей
@@ -428,6 +428,12 @@ jobs:
       # картинки (её зовёт сам сценарий).
       - name: tools/windows/build.sh
         run: ./tools/windows/build.sh
+
+      # Что ломается только на Windows — файлы: подмена существующего
+      # (сохранение записалось бы один раз) и кириллица в пути. Код игры
+      # под Wine: tools/windows/wincheck.cpp.
+      - name: Системный слой Windows под Wine
+        run: ./tools/windows/check.sh
 
       - name: Программа — Windows GUI и без лишних DLL
         run: |
