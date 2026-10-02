@@ -38,7 +38,7 @@ mkdir -p "$OUT"
     "$SRC"/world/{chunk,block,block_types,terrain,biome,noise,features,slice,hydrology,landform,flora,chunk_manager,voxel_world}.cpp \
     "$SRC"/audio/{audio_engine,sound,sound_registry}.cpp \
     "$SRC"/config/settings.cpp "$SRC"/config/graphics.cpp \
-    "$SRC"/core/{crashlog,job_system,shared_dir}.cpp \
+    "$SRC"/core/{crashlog,file_io,job_system,shared_dir}.cpp \
     "$OUT/stubs.o" \
     -lpthread -ldl
 

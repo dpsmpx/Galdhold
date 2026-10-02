@@ -94,6 +94,7 @@
 #include "render/mesh_builder.h"
 #include "render/chunk_renderer.h"
 #include "core/clipboard.h"
+#include "core/file_io.h"
 #include "platform/android/android_file_picker.h"
 #include "platform/android/android_input.h"
 #include "platform/headless/headless_runner.h"
@@ -4025,6 +4026,57 @@ void testFramePassOrder() {
     if (!skyVert.empty())
         check(skyVert.find("uv * 2.0 - 1.0, 1.0, 1.0") != NONE,
               "небо лежит на дальней плоскости (z = 1)");
+}
+
+// ------------------------------------------------------------
+// Файлы одинаково на всех платформах (core/file_io).
+//
+// Сохранения и настройки пишутся во временный файл, который подменяет
+// прежний. На Windows `rename` на существующий файл отказывает — запись
+// удалась бы ровно один раз; поэтому подмена здесь повторяется. Пути —
+// в UTF-8, с кириллицей: на Windows узкие функции их не понимают.
+// ------------------------------------------------------------
+void testFileIo() {
+    group("sys: файлы и каталоги (file_io)");
+    const std::string base = "build/hostcheck/файлы/вложенный/каталог";
+    check(sys::makeDirs(base.c_str()), "makeDirs создаёт всю цепочку каталогов");
+    check(sys::isDir(base.c_str()) && !sys::isFile(base.c_str()), "и это каталог, а не файл");
+    check(sys::makeDir(base.c_str()), "повторное создание — не ошибка");
+
+    const std::string path = base + "/сохранение.dat";
+    const std::string tmp  = path + ".tmp";
+    sys::removeFile(path.c_str());
+    bool replaced = true;
+    for (int round = 0; round < 3; ++round) {
+        std::FILE* f = sys::openFile(tmp.c_str(), "wb");
+        if (!f) { replaced = false; break; }
+        std::fprintf(f, "запись %d", round);
+        const bool flushed = sys::flushToDisk(f);
+        std::fclose(f);
+        replaced = replaced && flushed && sys::replaceFile(tmp.c_str(), path.c_str());
+    }
+    check(replaced, "подмена файла удаётся и поверх существующего — три раза подряд");
+    check(sys::isFile(path.c_str()) && !sys::isFile(tmp.c_str()),
+          "после подмены есть только сам файл, временного нет");
+    {
+        char buf[32] = {};
+        std::FILE* f = sys::openFile(path.c_str(), "rb");
+        if (f) { std::fread(buf, 1, sizeof(buf) - 1, f); std::fclose(f); }
+        check(std::string(buf) == "запись 2", "в файле — последняя запись");
+    }
+    check(!sys::replaceFile((base + "/нет-такого").c_str(), path.c_str()),
+          "подмена несуществующим файлом — отказ");
+    check(sys::isFile(path.c_str()), "и прежний файл цел");
+
+    std::vector<std::string> names;
+    check(sys::listDir(base.c_str(), names) && names.size() == 1 && names[0] == "сохранение.dat",
+          "listDir видит файл с кириллицей в имени и не видит «.» и «..»");
+    check(!sys::listDir((base + "/нет-такого").c_str(), names) && names.empty(),
+          "несуществующий каталог — false и пустой список");
+    check(!sys::removeDir(base.c_str()), "непустой каталог не удаляется");
+    check(sys::removeFile(path.c_str()) && !sys::isFile(path.c_str()), "файл удалён");
+    check(sys::removeDir(base.c_str()) && !sys::isDir(base.c_str()), "пустой каталог удалён");
+    check(!sys::makeDir(""), "пустой путь — отказ");
 }
 
 // ------------------------------------------------------------
@@ -38025,6 +38077,7 @@ int main() {
     testFrameRateLimitSetting();
     testGraphicsSettingsModel();
     testGraphicsSettingsEffects();
+    testFileIo();
     testResumeLeavesNoGhosts();
     testWaterSortedByWaterCenter();
     testSettingsTogglesActuallyToggle();

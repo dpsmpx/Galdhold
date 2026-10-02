@@ -3,6 +3,7 @@
  * @brief Текст для буфера обмена: журнал целиком или начало с хвостом.
  */
 #include "clipboard.h"
+#include "file_io.h"
 
 #include <cstdio>
 #include <string>
@@ -12,7 +13,7 @@ namespace sys {
 std::string clipboardTextFromFile(const char* path) {
     if (!path || !path[0]) return {};
 
-    std::FILE* f = std::fopen(path, "rb");
+    std::FILE* f = openFile(path, "rb");
     if (!f) return {};
     std::fseek(f, 0, SEEK_END);
     const long size = std::ftell(f);

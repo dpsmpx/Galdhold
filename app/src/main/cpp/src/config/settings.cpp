@@ -3,6 +3,7 @@
  * @brief Настройки, локализация, счётчик игрового времени.
  */
 #include "settings.h"
+#include "../core/file_io.h"
 #include "../core/log.h"
 #include <cstdio>
 #include <cstring>
@@ -10,7 +11,6 @@
 #include <algorithm>
 #include <string>
 #include <vector>
-#include <unistd.h>
 
 namespace config {
 
@@ -172,7 +172,7 @@ bool Settings::save(const std::string& path) const {
     // с фоновыми приложениями) или нехваткой места, оставляла пустой
     // или обрезанный файл — и все настройки молча сбрасывались.
     const std::string tmpPath = path + ".tmp";
-    FILE* f = std::fopen(tmpPath.c_str(), "wb");
+    FILE* f = sys::openFile(tmpPath.c_str(), "wb");
     if (!f) {
         LOGE("Settings: не удалось открыть %s для записи", tmpPath.c_str());
         return false;
@@ -270,11 +270,11 @@ bool Settings::save(const std::string& path) const {
     wb("exit_after_sweep",   exitAfterSweep);
 
     const bool written = std::ferror(f) == 0;
-    const bool flushed = std::fflush(f) == 0 && ::fsync(::fileno(f)) == 0;
+    const bool flushed = sys::flushToDisk(f);
     const bool closed  = std::fclose(f) == 0;
     if (!written || !flushed || !closed ||
-        std::rename(tmpPath.c_str(), path.c_str()) != 0) {
-        std::remove(tmpPath.c_str());
+        !sys::replaceFile(tmpPath.c_str(), path.c_str())) {
+        sys::removeFile(tmpPath.c_str());
         LOGE("Settings: не удалось записать %s", path.c_str());
         return false;
     }
@@ -283,7 +283,7 @@ bool Settings::save(const std::string& path) const {
 }
 
 bool Settings::load(const std::string& path) {
-    FILE* f = std::fopen(path.c_str(), "rb");
+    FILE* f = sys::openFile(path.c_str(), "rb");
     if (!f) {
         LOGI("Settings: файл %s не найден, используются значения по умолчанию",
              path.c_str());

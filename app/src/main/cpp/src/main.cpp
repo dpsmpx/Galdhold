@@ -19,6 +19,7 @@
 #include <atomic>
 
 #include "core/clipboard.h"
+#include "core/file_io.h"
 #include "core/fixed_step.h"
 #include "core/frame_pacer.h"
 #include "core/log.h"
@@ -48,7 +49,6 @@
 #include "platform/headless/headless_runner.h"
 #include <cstdlib>
 #include <cstring>
-#include <sys/stat.h>
 #if !defined(VOXEL_NO_SDL)
 #include "platform/sdl/sdl_platform.h"
 #endif
@@ -3477,7 +3477,7 @@ extern "C" void android_main(android_app* app) {
 // ============================================================
 static int runWithoutWindow(const std::vector<std::string>& assets,
                             const std::string& data, u32 frames) {
-    ::mkdir(data.c_str(), 0755);   // есть — не беда
+    sys::makeDir(data.c_str());   // есть — не беда
     platform::HeadlessPlatform platform(assets, data, 1280, 720);
     crash::init("VoxelRPG", data.c_str(), nullptr);
     LOGI("VoxelRPG без окна: %u кадров, данные: %s", frames, data.c_str());
