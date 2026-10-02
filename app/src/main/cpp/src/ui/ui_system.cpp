@@ -129,6 +129,9 @@ void UiSystem::rebuildLayout() {
 }
 
 bool UiSystem::routeTouch(i32 id, float px, float py, int phase) {
+    // Под экраном загрузки нажимать нечего: кнопки меню там есть, но их
+    // не видно.
+    if (bootScreen.active()) return true;
     // Круглые кнопки рисуются поверх HUD — им и касание, даже если под
     // кнопкой лежит нажимаемый блок HUD. Штатная раскладка их уже не
     // перекрывает (на низком экране строка задания уходит наверх,
@@ -250,6 +253,17 @@ void UiSystem::render(vk::Context& ctx,
                       f32 fps)
 {
     buildFrame(player, world, fps);
+    renderer_.flush(ctx);
+}
+
+void UiSystem::buildBootFrame() {
+    ui_.beginFrame();
+    drawLoadingScreen(ui_, layout_.metrics(), (f32)screenW_, (f32)screenH_, bootScreen);
+    ui_.endFrame();
+}
+
+void UiSystem::renderBoot(vk::Context& ctx) {
+    buildBootFrame();
     renderer_.flush(ctx);
 }
 
@@ -493,6 +507,9 @@ void UiSystem::buildFrame(player::Player& player,
     drawStatusToast();
     // Подтверждение — поверх всего: оно модальное.
     drawConfirm();
+    // Экран загрузки — выше и подтверждения: меню под ним ещё не готово.
+    if (bootScreen.active())
+        drawLoadingScreen(ui_, layout_.metrics(), (f32)screenW_, (f32)screenH_, bootScreen);
 
     ui_.endFrame();
 }

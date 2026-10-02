@@ -223,6 +223,12 @@ struct Opts {
     f32  scroll = 0.f;
     bool target = false;          ///< показать полосу цели
     f32  targetFill = 0.42f;
+    /// Экран загрузки вместо экрана игры: сколько этапов готово
+    /// (--boot N; по умолчанию два — графика и мир, идут шейдеры) и
+    /// есть ли что продолжать (--boot-save).
+    bool loading = false;
+    int  bootDone = 2;
+    bool bootSave = false;
     f32  targetGhost = 0.63f;
     u8   targetPhases = 1;
     const char* targetName = "Stone Warden";
@@ -290,8 +296,11 @@ int main(int argc, char** argv) {
             else if (v == "presentation") o.screen = ui::Screen::Presentation;
             else if (v == "genlayers")  o.screen = ui::Screen::GenLayers;
             else if (v == "legal")      o.screen = ui::Screen::Legal;
+            else if (v == "loading")    o.loading = true;
             else { std::printf("uishot: неизвестный экран «%s»\n", v.c_str()); return 1; }
         }
+        else if (k == "--boot")   o.bootDone = std::atoi(next());
+        else if (k == "--boot-save") o.bootSave = true;
         else if (k == "--target") o.target = true;
         else if (k == "--items")  o.items = true;
         else if (k == "--worn")   o.worn = true;
@@ -611,6 +620,21 @@ int main(int argc, char** argv) {
 
     sys.tickUi(1.f / 60.f);
     sys.buildFrame(pl, wd, 60.f);
+    if (o.loading) {
+        // Экран загрузки — кадром запуска, как в игре до первого кадра
+        // меню: готовые этапы — с галочкой, следующий идёт.
+        auto& ls = sys.bootScreen;
+        ls.start(o.bootSave, 0);
+        ls.tick(1.0f);   // совет — на свету, искра — на полпути
+        for (int i = 0, done = 0; i < (int)ui::BOOT_STAGE_COUNT && done < o.bootDone; ++i) {
+            if (!ls.used((ui::BootStage)i)) continue;
+            ls.finish((ui::BootStage)i);
+            ++done;
+        }
+        ls.tick(1.0f);   // галочки — уже появились
+        ls.settle();
+        sys.buildBootFrame();
+    }
     // Смещение ставится после первого кадра: границы прокрутки
     // список узнаёт, только нарисовавшись.
     if (o.scroll > 0.f && o.screen == ui::Screen::Crafting) {

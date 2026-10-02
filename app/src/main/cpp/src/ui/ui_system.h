@@ -13,6 +13,7 @@
 #include "hud_layout.h"
 #include "preview_atlas.h"
 #include "control_icons.h"
+#include "loading_screen.h"
 #include "../player/player.h"
 #include "../player/screen_action.h"
 #include "../world/chunk_manager.h"
@@ -481,6 +482,17 @@ public:
                 player::Player& player,
                 world::ChunkManager& world,
                 f32 fps);
+
+    // ---- Экран загрузки (ui/loading_screen.h) ----
+    //
+    // Пока он на месте, он закрывает собой всё и забирает касания: под
+    // ним либо кадр без мира (этапы запуска), либо меню, мир которого
+    // ещё догружается.
+    LoadingScreen bootScreen;
+    /// Кадр запуска: один экран загрузки, без игрока и мира — их ещё
+    /// нет. Построить (снимки и проверки) и построить с отправкой.
+    void buildBootFrame();
+    void renderBoot(vk::Context& ctx);
 
     Screen screen = Screen::Hud;
     bool showFps = true;

@@ -532,6 +532,7 @@ struct Engine final : platform::App {
             shutdownAll();
         }
         const platform::Window& w = window_;
+        windowAt_ = std::chrono::steady_clock::now();
 
         LOGI("=== VoxelRPG: инициализация окна (Phase 15) ===");
 
@@ -578,48 +579,25 @@ struct Engine final : platform::App {
         // Кнопки ещё не созданы — настройки ввода применятся в
         // setupButtons(), вместе с их раскладкой.
 
-        crash::step("менеджер чанков");
-
         // Продолжаем прошлый мир, а если продолжать нечего —
         // создаём случайный.
         //
         // Зерно берётся из метаданных слота ЗАРАНЕЕ: иначе мир
         // строился бы дважды — сперва случайный, потом настоящий, —
-        // и первый бросался бы тут же.
+        // и первый бросался бы тут же. Решается до первого кадра:
+        // от него зависит, есть ли на экране загрузки этап
+        // «Сохранение».
         {
             const auto& st = cfg::settingsConst();
             u64 seed = 0;
             const bool continuing = save::continueWorld(
                 saveMgr.slots(), st.lastProfile, st.lastSlot, seed);
-            if (!continuing) seed = world::randomWorldSeed();
-            makeWorld(seed);
+            bootSeed_ = continuing ? seed : world::randomWorldSeed();
             continueSlot = continuing ? (i32)st.lastProfile : -1;
-            LOGI(continuing ? "запуск: продолжаем прошлый мир"
-                            : "запуск: прошлого мира нет, создан случайный");
         }
-
-        crash::step("система рендера");
-        render = std::make_unique<render::RenderSystem>();
-        if (!render->init(vk, &assets_, cfg::settings(), &entityLayer_)) {
-            LOGE("RenderSystem init failed");
-            return;
-        }
-        applySurfaceGeometry();
-        render->camera().setFog(140.f, 380.f);
-        render->camera().setSunDir(dayCycle.sunDirection());
-        render->camera().setSky(dayCycle.skyColor(), dayCycle.skyLight(),
-                                dayCycle.timeOfDay());
 
         crash::step("интерфейс");
         ui = std::make_unique<ui::UiSystem>();
-        // Подсистема снимка. Не встаёт — игра работает дальше: это
-        // возможность, а не условие запуска.
-        isoReady_ = isoSnap.init(vk.device(), vk.physicalDevice(),
-                                 vk.gfxQueue(), vk.gfxFamily(),
-                                 vk.depthFormat(),
-                                 &assets_);
-        if (!isoReady_) LOGW("снимок мира недоступен");
-
         if (!ui->init(vk, &assets_)) {
             LOGE("UI init failed");
             return;
@@ -787,103 +765,329 @@ struct Engine final : platform::App {
             s.save(settingsPath);
         };
 
-        // Интерфейс — поверх кадра движка, последним.
-        render->setOverlay([this](vk::Context& c) -> u32 {
-            if (!ui || !overlayPlayer_ || !overlayWorld_) return 0u;
-            ui->render(c, *overlayPlayer_, *overlayWorld_, fps);
-            return ui->lastDrawCalls();
-        });
-
         touch.setUiRouter([this](i32 id, float px, float py, int phase) -> bool {
             if (!ui) return false;
             return ui->routeTouch(id, px, py, phase);
         });
 
-        player = std::make_unique<player::Player>();
-        player->init(registry, playerSpawn);
-        // Дальность камеры — та, до которой игрок довёл щипком в
-        // прошлый раз: это привычка руки, а не состояние мира.
-        player->thirdPersonDistance =
-            std::clamp(cfg::settingsConst().cameraDistance,
-                       player::Player::CAM_DIST_MIN, player::Player::CAM_DIST_MAX);
 
-        // Сумка пуста: игра начинается с нуля. Всё нужное добывается
-        // в мире — палки с кроны, кремень из щебня, дальше по цепочке
-        // (crafting/recipe.cpp).
+        // ---- Дальше — этапами между кадрами экрана загрузки ----
+        //
+        // Всё, что ниже, строилось здесь же одним вызовом, а первый
+        // кадр рисовался только после него: на телефоне это секунды
+        // чёрного экрана, и игра казалась зависшей. Теперь до первого
+        // кадра — только устройство и интерфейс: без них рисовать
+        // нечем. Остальное — bootStep(), по этапу между кадрами экрана
+        // загрузки (ui/loading_screen.h).
+        startBoot();
+    }
 
-        spawner        = std::make_unique<mobs::Spawner>();
-        // Спавнер помнит побеждённых боссов — сюжет спрашивает его,
-        // жив ли ещё босс подземелья, куда он посылает (quests/story.cpp).
-        registry.setService<mobs::Spawner>(spawner.get());
-        trapSpawner    = std::make_unique<hazards::TrapSpawner>();
-        registry.setService<settlement::Settlements>(nullptr);
-        npcSpawner     = std::make_unique<npc::NpcSpawner>();
+    // ============================================================
+    // Запуск по этапам и экран загрузки
+    // ============================================================
+    //
+    // onWindowInit поднимает устройство и интерфейс и зовёт startBoot;
+    // дальше каждый кадр — экран загрузки (bootFrame) и после него
+    // один этап (bootStep): мир, шейдеры, звуки, сохранение. Потом
+    // кадры уже обычные — меню живёт, — но экран загрузки закрывает
+    // его, пока вокруг не догрузятся ближние чанки (tickBootCover), и
+    // растворяется.
 
-        // ---- Phase 14: audio init ----
-        audio::engine().setOutput(&audioOut_);
-        if (audio::engine().init(48000)) {
-            auto& s = cfg::settingsConst();
-            audio::engine().setMasterVolume(s.masterVolume);
-            audio::engine().setMusicVolume(s.musicVolume);
-            audio::engine().setSfxVolume(s.sfxVolume);
-            audio::events().setEngine(&audio::engine());
-            musicDirector.init(audio::engine());
+    enum class Boot : u8 { Off, World, Shaders, Sounds, SavedGame, Finish };
+    Boot boot_ = Boot::Off;
+    /// Частота звукового потока, которую игра просит у вывода; под неё
+    /// синтезируется банк.
+    static constexpr u32 AUDIO_RATE = 48000;
+    /// Когда появилось окно: от него считается, сколько игрок ждал.
+    std::chrono::steady_clock::time_point windowAt_{};
+    u64  bootSeed_ = 0;
+    std::chrono::steady_clock::time_point bootStart_{};
+    /// Банк звуков синтезируется в фоне с первого кадра: от графики он
+    /// не зависит, а на телефоне это заметная доля запуска.
+    jobs::Counter soundBankDone_;
+    bool soundBankJob_ = false;
+    std::atomic<f32> soundBankMs_{ 0.f };
+    /// Этап «Окрестности»: сколько он идёт и когда спрашивать чанки.
+    f32 surroundSec_ = 0.f;
+    f32 surroundPoll_ = 0.f;
+
+    /// Дольше экран загрузки меню не держит: без ближних чанков оно
+    /// тоже работает, мир дорастёт на глазах.
+    static constexpr f32 BOOT_SURROUND_MAX_S = 8.f;
+
+    static f32 msSince(std::chrono::steady_clock::time_point t) {
+        return std::chrono::duration<f32, std::milli>(
+            std::chrono::steady_clock::now() - t).count();
+    }
+
+    void startBoot() {
+        bootStart_ = std::chrono::steady_clock::now();
+        // Синтез — только если звуку есть куда идти (как в
+        // AudioEngine::init: на Android 7 вывода нет, и секунды синтеза
+        // ушли бы впустую) и если планировщик крутится.
+        soundBankJob_ = audioOut_.available() && jobs::gJobs.running() &&
+                        audio::soundBank().prepare;
+        if (soundBankJob_) {
+            jobs::gJobs.submit(&soundBankDone_, [](void* self) {
+                const auto t0 = std::chrono::steady_clock::now();
+                audio::soundBank().prepare(AUDIO_RATE);
+                static_cast<Engine*>(self)->soundBankMs_.store(msSince(t0));
+            }, this);
+        }
+        ui->bootScreen.start(continueSlot >= 0, (u32)std::time(nullptr));
+        ui->bootScreen.finish(ui::BootStage::Graphics);
+        surroundSec_ = 0.f;
+        surroundPoll_ = 1e9f;
+        boot_ = Boot::World;
+        LOGI("запуск: устройство и интерфейс — %.0f мс от окна, дальше этапами",
+             (double)msSince(windowAt_));
+    }
+
+    /// Кадр запуска: только экран загрузки, мира и меню ещё нет.
+    void bootFrame() {
+        const auto now = std::chrono::steady_clock::now();
+        f32 dt = std::chrono::duration<f32>(now - lastTime).count();
+        lastTime = now;
+        if (dt > 0.1f) dt = 0.1f;
+        if (dt < 0.f)  dt = 0.f;
+        ui->bootScreen.tick(dt);
+
+        if (vk.beginFrame()) {
+            // Проход кадра экрана начинается без очистки — экран
+            // загрузки закрашивает его целиком.
+            vk.beginFinalPass();
+            ui->renderBoot(vk);
+            vk.endFrame();
         } else {
-            LOGW("Audio init failed — играем без звука");
+            vk.onResize();
+            ui->setScreenSize(winW_, winH_);
+            ui->setSurfaceRotation(vk.surfaceRotationDegrees());
+            applySurfaceGeometry();
         }
+        pacer.wait();
 
-        setupButtons();
-        refreshSlots();
+        // Этап — после кадра: на экране уже его имя, пока он идёт.
+        bootStep();
+    }
 
-        // Прошлый мир дочитывается ПОСЛЕ того, как готово всё
-        // остальное: doLoad трогает игрока, спавнеры и интерфейс, и
-        // до этой точки их ещё нет.
-        if (continueSlot >= 0) {
-            const auto& st = cfg::settingsConst();
-            doLoad((u32)st.lastProfile, (u32)st.lastSlot);
+    void bootStep() {
+        const auto t0 = std::chrono::steady_clock::now();
+        auto& ls = ui->bootScreen;
+        auto done = [&](ui::BootStage st, const char* name) {
+            ls.finish(st);
+            LOGI("запуск: %s — %.0f мс", name, (double)msSince(t0));
+        };
+        switch (boot_) {
+        case Boot::Off:
+            return;
+
+        case Boot::World:
+            crash::step("менеджер чанков");
+            makeWorld(bootSeed_);
+            LOGI(continueSlot >= 0 ? "запуск: продолжаем прошлый мир"
+                                   : "запуск: прошлого мира нет, создан случайный");
+            done(ui::BootStage::World, "мир");
+            boot_ = Boot::Shaders;
+            return;
+
+        case Boot::Shaders:
+            crash::step("система рендера");
+            render = std::make_unique<render::RenderSystem>();
+            if (!render->init(vk, &assets_, cfg::settings(), &entityLayer_)) {
+                LOGE("RenderSystem init failed");
+                boot_ = Boot::Off;   // кадров больше нет — как и прежде
+                return;
+            }
+            applySurfaceGeometry();
+            render->camera().setFog(140.f, 380.f);
+            render->camera().setSunDir(dayCycle.sunDirection());
+            render->camera().setSky(dayCycle.skyColor(), dayCycle.skyLight(),
+                                    dayCycle.timeOfDay());
+
+            crash::step("снимок мира");
+            // Подсистема снимка. Не встаёт — игра работает дальше: это
+            // возможность, а не условие запуска.
+            isoReady_ = isoSnap.init(vk.device(), vk.physicalDevice(),
+                                     vk.gfxQueue(), vk.gfxFamily(),
+                                     vk.depthFormat(),
+                                     &assets_);
+            if (!isoReady_) LOGW("снимок мира недоступен");
+
+            // Интерфейс — поверх кадра движка, последним.
+            render->setOverlay([this](vk::Context& c) -> u32 {
+                if (!ui || !overlayPlayer_ || !overlayWorld_) return 0u;
+                ui->render(c, *overlayPlayer_, *overlayWorld_, fps);
+                return ui->lastDrawCalls();
+            });
+
+            player = std::make_unique<player::Player>();
+            player->init(registry, playerSpawn);
+            // Дальность камеры — та, до которой игрок довёл щипком в
+            // прошлый раз: это привычка руки, а не состояние мира.
+            player->thirdPersonDistance =
+                std::clamp(cfg::settingsConst().cameraDistance,
+                           player::Player::CAM_DIST_MIN, player::Player::CAM_DIST_MAX);
+
+            // Сумка пуста: игра начинается с нуля. Всё нужное добывается
+            // в мире — палки с кроны, кремень из щебня, дальше по цепочке
+            // (crafting/recipe.cpp).
+
+            spawner        = std::make_unique<mobs::Spawner>();
+            // Спавнер помнит побеждённых боссов — сюжет спрашивает его,
+            // жив ли ещё босс подземелья, куда он посылает (quests/story.cpp).
+            registry.setService<mobs::Spawner>(spawner.get());
+            trapSpawner    = std::make_unique<hazards::TrapSpawner>();
+            registry.setService<settlement::Settlements>(nullptr);
+            npcSpawner     = std::make_unique<npc::NpcSpawner>();
+
+            done(ui::BootStage::Shaders, "шейдеры, игрок, спавнеры");
+            boot_ = Boot::Sounds;
+            return;
+
+        case Boot::Sounds:
+            // Банк синтезируется в фоне — ждём его, не останавливая
+            // кадров: экран загрузки живёт.
+            if (soundBankJob_ && !soundBankDone_.isZero()) return;
+            if (soundBankJob_)
+                LOGI("запуск: банк звуков в фоне — %.0f мс",
+                     (double)soundBankMs_.load());
+            crash::step("звук");
+            // ---- Phase 14: audio init ----
+            audio::engine().setOutput(&audioOut_);
+            if (audio::engine().init(AUDIO_RATE)) {
+                auto& s = cfg::settingsConst();
+                audio::engine().setMasterVolume(s.masterVolume);
+                audio::engine().setMusicVolume(s.musicVolume);
+                audio::engine().setSfxVolume(s.sfxVolume);
+                audio::events().setEngine(&audio::engine());
+                musicDirector.init(audio::engine());
+            } else {
+                LOGW("Audio init failed — играем без звука");
+            }
+
+            setupButtons();
+            refreshSlots();
+
+            done(ui::BootStage::Sounds, "звуки, кнопки");
+            boot_ = continueSlot >= 0 ? Boot::SavedGame : Boot::Finish;
+            return;
+
+        case Boot::SavedGame:
+            crash::step("прошлый мир");
+            // Прошлый мир дочитывается ПОСЛЕ того, как готово всё
+            // остальное: doLoad трогает игрока, спавнеры и интерфейс, и
+            // до этой точки их ещё нет.
+            if (continueSlot >= 0) {
+                const auto& st = cfg::settingsConst();
+                doLoad((u32)st.lastProfile, (u32)st.lastSlot);
+            }
+
+            done(ui::BootStage::SavedGame, "сохранение");
+            boot_ = Boot::Finish;
+            return;
+
+        case Boot::Finish:
+            // Игра начинается с главного меню. Кроме двух случаев: окно
+            // пересоздано посреди игры — тогда в неё и возвращаемся; и
+            // развёртка проходов — она меряет кадр игры, и меню поверх
+            // него испортило бы замер.
+            {
+                const auto& st = cfg::settingsConst();
+                if (resumeInGame_ || st.renderPassSweep)
+                    ui->enterGame();
+                else
+                    enterMainMenu();
+                resumeInGame_ = false;
+            }
+
+            fpsTime = std::chrono::steady_clock::now();
+
+            crash::step("инициализация завершена");
+            initialized = true;
+            updateRunning();
+            running     = true;
+            LOGI("=== VoxelRPG готов (Phase 15). Spawn y=%.1f ===", playerSpawn.y);
+            // Метки времени GPU внутри прохода рендера стоят двух
+            // миллисекунд на плиточном GPU и всё равно не делят кадр —
+            // см. config::Settings::gpuPassTiming. По умолчанию их нет.
+            vk.setPassTiming(cfg::settingsConst().gpuPassTiming);
+            if (cfg::settingsConst().renderPassSweep && render) {
+                render->passSweep().start();
+                // Полная квалификация не для красоты: `render` здесь ещё
+                // и поле Engine, и без ведущего «::» читателю приходится
+                // вспоминать правило поиска имени перед «::».
+                LOGI("развёртка проходов: включена, %u комбинаций по %.2f с, "
+                     "%u кругов (~%.0f с), выход по завершении: %s",
+                     ::render::PassSweep::STEP_COUNT,
+                     (double)::render::PassSweep::SLICE_SEC,
+                     ::render::PassSweep::ROUNDS,
+                     (double)(::render::PassSweep::STEP_COUNT *
+                              ::render::PassSweep::SLICE_SEC *
+                              (f32)::render::PassSweep::ROUNDS),
+                     cfg::settingsConst().exitAfterSweep ? "да" : "нет");
+            }
+            LOGI("зерно мира: %llu, дальность %d чанков",
+                 (unsigned long long)worldSeed, world->viewDistance());
+            boot_ = Boot::Off;
+            // Развёртка проходов меряет кадр игры: экран загрузки поверх
+            // него испортил бы замер.
+            if (cfg::settingsConst().renderPassSweep) {
+                ls.finish(ui::BootStage::Surroundings);
+                ls.beginFade();
+            }
+            LOGI("запуск: этапы — %.0f мс, дальше окрестности под экраном загрузки",
+                 (double)msSince(bootStart_));
+            return;
         }
+    }
 
-        // Игра начинается с главного меню. Кроме двух случаев: окно
-        // пересоздано посреди игры — тогда в неё и возвращаемся; и
-        // развёртка проходов — она меряет кадр игры, и меню поверх
-        // него испортило бы замер.
-        {
-            const auto& st = cfg::settingsConst();
-            if (resumeInGame_ || st.renderPassSweep)
-                ui->enterGame();
-            else
-                enterMainMenu();
-            resumeInGame_ = false;
+    /// Доля чанков ближнего круга (радиус 4, не дальше прорисовки)
+    /// вокруг p, у которых уже есть данные. Её показывают и индикатор
+    /// подгрузки в игре, и экран загрузки.
+    f32 nearChunksReady(const glm::vec3& p) const {
+        if (!world) return 1.f;
+        const i32 r = std::min(4, world->viewDistance());
+        const i32 pcx = (i32)std::floor(p.x / (f32)world::CHUNK_SIZE);
+        const i32 pcz = (i32)std::floor(p.z / (f32)world::CHUNK_SIZE);
+        u32 total = 0, ready = 0;
+        for (i32 dz = -r; dz <= r; ++dz) {
+            for (i32 dx = -r; dx <= r; ++dx) {
+                if (dx*dx + dz*dz > r*r) continue;
+                ++total;
+                auto c = world->findChunk(pcx + dx, pcz + dz);
+                if (c && c->generated.load(std::memory_order_acquire)) ++ready;
+            }
         }
+        return total ? (f32)ready / (f32)total : 1.f;
+    }
 
-        fpsTime = std::chrono::steady_clock::now();
-
-        crash::step("инициализация завершена");
-        initialized = true;
-        updateRunning();
-        running     = true;
-        LOGI("=== VoxelRPG готов (Phase 15). Spawn y=%.1f ===", playerSpawn.y);
-        // Метки времени GPU внутри прохода рендера стоят двух
-        // миллисекунд на плиточном GPU и всё равно не делят кадр —
-        // см. config::Settings::gpuPassTiming. По умолчанию их нет.
-        vk.setPassTiming(cfg::settingsConst().gpuPassTiming);
-        if (cfg::settingsConst().renderPassSweep && render) {
-            render->passSweep().start();
-            // Полная квалификация не для красоты: `render` здесь ещё
-            // и поле Engine, и без ведущего «::» читателю приходится
-            // вспоминать правило поиска имени перед «::».
-            LOGI("развёртка проходов: включена, %u комбинаций по %.2f с, "
-                 "%u кругов (~%.0f с), выход по завершении: %s",
-                 ::render::PassSweep::STEP_COUNT,
-                 (double)::render::PassSweep::SLICE_SEC,
-                 ::render::PassSweep::ROUNDS,
-                 (double)(::render::PassSweep::STEP_COUNT *
-                          ::render::PassSweep::SLICE_SEC *
-                          (f32)::render::PassSweep::ROUNDS),
-                 cfg::settingsConst().exitAfterSweep ? "да" : "нет");
+    /// Этап «Окрестности»: меню уже живёт под экраном загрузки, мир
+    /// вокруг догружается. Экран уходит, когда ближние чанки готовы
+    /// (или через BOOT_SURROUND_MAX_S) и полоса дошла до конца.
+    void tickBootCover(f32 dt) {
+        if (!ui || !ui->bootScreen.active()) return;
+        auto& ls = ui->bootScreen;
+        ls.tick(dt);
+        if (!ls.finished(ui::BootStage::Surroundings)) {
+            surroundSec_ += dt;
+            surroundPoll_ += dt;
+            // Четыре раза в секунду, как индикатор подгрузки в игре:
+            // поиски чанков мешают тем, кто их сейчас генерирует.
+            if (surroundPoll_ >= 0.25f && world && player) {
+                surroundPoll_ = 0.f;
+                ls.setProgress(ui::BootStage::Surroundings,
+                               nearChunksReady(player->controller.state().position));
+            }
+            const bool ready = ls.progress() >= 0.999f;
+            if (ready || surroundSec_ >= BOOT_SURROUND_MAX_S) {
+                ls.finish(ui::BootStage::Surroundings);
+                LOGI("запуск: окрестности — %.0f мс%s; от окна до меню — %.0f мс",
+                     (double)(surroundSec_ * 1000.f), ready ? "" : " (не дождались)",
+                     (double)msSince(windowAt_));
+            }
+        } else if (!ls.fading() && ls.shown() >= 0.999f) {
+            ls.beginFade();
         }
-        LOGI("зерно мира: %llu, дальность %d чанков",
-             (unsigned long long)worldSeed, world->viewDistance());
     }
 
     /// Отпускает мир, не трогая остальное.
@@ -957,7 +1161,16 @@ struct Engine final : platform::App {
 
     /// APP_CMD_TERM_WINDOW: окно ушло (свернули, выключили экран).
     void onWindowTerm() override {
-        if (!initialized) return;
+        if (!initialized) {
+            // Свернули посреди запуска: этапы держатся за окно, а
+            // доводить их без него незачем. Разбираем, что успели, —
+            // новое окно начнёт запуск заново (банк звуков уже готов).
+            if (boot_ != Boot::Off) {
+                LOGI("окно ушло посреди запуска — запуск начнётся заново");
+                shutdownAll();
+            }
+            return;
+        }
         leaveWindow();
         // Окна больше нет — рисовать нельзя, чем бы ни был фокус.
         initialized = false;
@@ -996,8 +1209,12 @@ struct Engine final : platform::App {
     /// вернуть на прежнее устройство.
     void shutdownAll() {
         if (initialized) leaveWindow();
-        if (!initialized && !suspended_) return;
+        if (!initialized && !suspended_ && boot_ == Boot::Off) return;
         suspended_ = false;
+        boot_ = Boot::Off;
+        // Банк звуков мог ещё синтезироваться в фоне: дождаться, пока
+        // планировщик жив, — разбирать звук под ним нельзя.
+        if (soundBankJob_ && jobs::gJobs.running()) soundBankDone_.wait();
 
         musicDirector.shutdown();
         audio::engine().shutdown();
@@ -2943,21 +3160,7 @@ struct Engine final : platform::App {
         loadProgressTimer_ += dt;
         if (ui && loadProgressTimer_ >= 0.25f) {
             loadProgressTimer_ = 0.f;
-            const i32 r = std::min(4, world->viewDistance());
-            const glm::vec3 p = player->controller.state().position;
-            const i32 pcx = (i32)std::floor(p.x / (f32)world::CHUNK_SIZE);
-            const i32 pcz = (i32)std::floor(p.z / (f32)world::CHUNK_SIZE);
-
-            u32 total = 0, ready = 0;
-            for (i32 dz = -r; dz <= r; ++dz) {
-                for (i32 dx = -r; dx <= r; ++dx) {
-                    if (dx*dx + dz*dz > r*r) continue;
-                    ++total;
-                    auto c = world->findChunk(pcx + dx, pcz + dz);
-                    if (c && c->generated.load(std::memory_order_acquire)) ++ready;
-                }
-            }
-            ui->loadProgress = total ? (f32)ready / (f32)total : 1.f;
+            ui->loadProgress = nearChunksReady(player->controller.state().position);
         }
 
         // Снимок мира двигается по шагу в кадр: подготовка
@@ -3080,7 +3283,7 @@ struct Engine final : platform::App {
 
     /// APP_CMD_WINDOW_RESIZED и APP_CMD_CONFIG_CHANGED.
     void onWindowResized() override {
-        if (!initialized) return;
+        if (!initialized && boot_ == Boot::Off) return;
         const i32 ww = window_.width();
         const i32 wh = window_.height();
         winW_ = ww; winH_ = wh;
@@ -3146,6 +3349,8 @@ struct Engine final : platform::App {
     /// Кнопка «Назад» и кнопки геймпада.
     bool onKey(platform::Key k, bool down) override {
         using platform::Key;
+        // Под экраном загрузки меню не видно — и нажимать в нём нечего.
+        if (ui && ui->bootScreen.active()) return true;
         switch (k) {
             case Key::Back:
                 // Назад закрывает открытый экран, а не приложение.
@@ -3171,7 +3376,11 @@ struct Engine final : platform::App {
         return false;
     }
 
-    bool wantsFrames() const override { return running && initialized; }
+    /// Во время запуска — кадры экрана загрузки, с фокусом или без:
+    /// загрузка не ждёт, пока игрок вернётся к окну.
+    bool wantsFrames() const override {
+        return boot_ != Boot::Off || (running && initialized);
+    }
     bool wantsQuit() const override { return wantQuit; }
 
     /// Выход: из меню игры (wantQuit) или система закрывает активность.
@@ -3214,6 +3423,7 @@ struct Engine final : platform::App {
 
     /// Один кадр: логика, подготовка, рисование, сводка.
     void frame() override {
+        if (boot_ != Boot::Off) { bootFrame(); return; }
         const auto now = std::chrono::steady_clock::now();
         f32 dt = std::chrono::duration<f32>(now - lastTime).count();
         lastTime = now;
@@ -3231,6 +3441,7 @@ struct Engine final : platform::App {
         // оно в каждом случае по-разному.
         const auto tA = std::chrono::steady_clock::now();
         update(dt, timeSec);
+        tickBootCover(dt);
         const auto tB = std::chrono::steady_clock::now();
         prepareFrame(timeSec, dt);
         const auto tC = std::chrono::steady_clock::now();

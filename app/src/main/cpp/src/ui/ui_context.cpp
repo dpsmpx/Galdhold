@@ -212,6 +212,17 @@ void UiContext::circle(float cx, float cy, float r, UiColor c, int segments) {
     }
 }
 
+void UiContext::quad(float x0, float y0, float x1, float y1,
+                     float x2, float y2, float x3, float y3, UiColor c) {
+    if (!r_) return;
+    const glm::vec2 a{ toNdcX(x0, screenW_), toNdcY(y0, screenH_) };
+    const glm::vec2 b{ toNdcX(x1, screenW_), toNdcY(y1, screenH_) };
+    const glm::vec2 d{ toNdcX(x2, screenW_), toNdcY(y2, screenH_) };
+    const glm::vec2 e{ toNdcX(x3, screenW_), toNdcY(y3, screenH_) };
+    r_->pushTri(a, b, d, c);
+    r_->pushTri(a, d, e, c);
+}
+
 void UiContext::ring(float cx, float cy, float rInner, float rOuter,
                      UiColor c, int segments)
 {

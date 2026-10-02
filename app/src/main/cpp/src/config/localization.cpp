@@ -265,6 +265,32 @@ static const char* EN[STR_KEY_COUNT] = {
                             "Update the graphics card driver and start the game again. "
                             "If that does not help, this computer's graphics card "
                             "cannot run the game.",
+
+    /* Boot_Graphics */     "Graphics",
+    /* Boot_World */        "World",
+    /* Boot_Shaders */      "Shaders",
+    /* Boot_Sounds */       "Sounds",
+    /* Boot_SavedGame */    "Saved game",
+    /* Boot_Surroundings */ "Surroundings",
+    /* Boot_Tip */          "Tip",
+    /* Tip_Parry */         "Raise your guard at the last moment before a hit to parry it.",
+    /* Tip_Momentum */      "Hits without a pause build power; a full meter gives "
+                            "a strike at everyone around you.",
+    /* Tip_Well */          "Walk up to a village well: after death you will return to it.",
+    /* Tip_Gold */          "Your gold stays where you fall. Die again before you "
+                            "pick it up, and it is gone.",
+    /* Tip_Mining */        "Hold to mine. Hard blocks will not give way to bare "
+                            "hands — make a tool.",
+    /* Tip_FirstTools */    "Sticks break off tree crowns, flint comes from gravel: "
+                            "the first tools start with them.",
+    /* Tip_Wear */          "Tools and armour wear out. Repair them before they break.",
+    /* Tip_Prices */        "Villages trade from their own stores: what is scarce costs more.",
+    /* Tip_Caravans */      "Caravans carry real goods from village to village along the roads.",
+    /* Tip_Routine */       "Villagers keep a routine: work by day, the well in the "
+                            "evening, home at night.",
+    /* Tip_Stamina */       "Sprinting and dashing use stamina — keep some for a dodge.",
+    /* Tip_Lairs */         "A lair belongs to one kind of beast: near a wolf den, "
+                            "expect only wolves.",
 };
 
 } // namespace en
@@ -521,6 +547,32 @@ static const char* RU[STR_KEY_COUNT] = {
                             "Обновите драйвер видеокарты и запустите игру снова. "
                             "Если не поможет — видеокарта этого компьютера "
                             "игру не поддерживает.",
+
+    /* Boot_Graphics */     "Графика",
+    /* Boot_World */        "Мир",
+    /* Boot_Shaders */      "Шейдеры",
+    /* Boot_Sounds */       "Звуки",
+    /* Boot_SavedGame */    "Сохранение",
+    /* Boot_Surroundings */ "Окрестности",
+    /* Boot_Tip */          "Совет",
+    /* Tip_Parry */         "Поднимите защиту в последний миг перед ударом — и отобьёте его.",
+    /* Tip_Momentum */      "Удары без передышки копят силу; полная шкала даёт "
+                            "удар по всем вокруг.",
+    /* Tip_Well */          "Подойдите к колодцу деревни — после смерти вы вернётесь к нему.",
+    /* Tip_Gold */          "Золото остаётся там, где вы пали. Погибнете снова, "
+                            "не забрав его, — пропадёт.",
+    /* Tip_Mining */        "Добывают удержанием. Твёрдые блоки голыми руками "
+                            "не взять — нужен инструмент.",
+    /* Tip_FirstTools */    "Ветки ломаются с крон деревьев, кремень — из щебня: "
+                            "с них начинаются первые инструменты.",
+    /* Tip_Wear */          "Инструменты и броня изнашиваются — чините их, пока не сломались.",
+    /* Tip_Prices */        "Деревни торгуют своими запасами: чего мало, то и дороже.",
+    /* Tip_Caravans */      "Караваны везут настоящий груз от деревни к деревне по дорогам.",
+    /* Tip_Routine */       "У жителей свой распорядок: днём работа, вечером колодец, "
+                            "ночью дом.",
+    /* Tip_Stamina */       "Бег и рывок тратят выносливость — оставьте немного на увёртку.",
+    /* Tip_Lairs */         "Логово принадлежит одной породе зверей: у волчьего — "
+                            "только волки.",
 };
 
 } // namespace ru
