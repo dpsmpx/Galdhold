@@ -4187,11 +4187,19 @@ void testDebugReport() {
                       (double)mid.score);
         check(mid.grade == dbg::Grade::Good || mid.grade == dbg::Grade::Normal, m);
         check(heavy.score < mid.score && mid.score < smooth.score, "тяжелее — ниже, по порядку");
+        // Логика и память в порядке, но кадров 25 при цели 60 — итог не
+        // выше балла показанных кадров.
+        {
+            f32 fps = -1.f;
+            for (const dbg::ScoreFactor& f : heavy.factors)
+                if (std::string(f.name) == "FPS") fps = f.score;
+            check(fps >= 0.f && heavy.score <= std::round(fps), "итог не выше балла показанных кадров");
+        }
 
         // Цель — от игрока: 30 кадров при пределе 30 — не беда.
         const dbg::PerfScore capped = scoreFor(15.f, 11.f, 30.f, 30.f);
         check(capped.grade == dbg::Grade::Excellent, "30 кадров при пределе 30 — «отлично»");
-        check(scoreFor(15.f, 11.f, 30.f, 60.f).grade <= dbg::Grade::Bad &&
+        check(scoreFor(15.f, 11.f, 30.f, 60.f).grade >= dbg::Grade::Bad &&
               scoreFor(15.f, 11.f, 30.f, 60.f).score < capped.score,
               "те же 30 кадров при цели 60 — заметно хуже");
 

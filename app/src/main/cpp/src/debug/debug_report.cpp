@@ -263,10 +263,12 @@ PerfScore perfScore(const Inputs& in) {
         out.factors.push_back(ScoreFactor{ name, score, weight, std::move(value) });
     };
 
-    if (g.presentedFps >= 0.f)
-        add("FPS", 3.f, factorScore(g.presentedFps, 0.97f * target, target * 5.f / 6.f,
-                                    0.5f * target, 0.25f * target, true),
-            num(g.presentedFps) + " / " + num(target));
+    f32 fpsScore = 100.f;
+    if (g.presentedFps >= 0.f) {
+        fpsScore = factorScore(g.presentedFps, 0.97f * target, target * 5.f / 6.f,
+                               0.5f * target, 0.25f * target, true);
+        add("FPS", 3.f, fpsScore, num(g.presentedFps) + " / " + num(target));
+    }
     const Stat& frame = s[FrameMs];
     if (frame.fresh()) {
         add("CPU frame", 1.5f, factorScore(frame.avg, 1.05f * B, 1.2f * B, 2.f * B, 4.f * B),
@@ -317,7 +319,11 @@ PerfScore perfScore(const Inputs& in) {
         if (f.score < worst) { worst = f.score; out.weakest = (i32)i; }
     }
     if (worst >= 100.f) out.weakest = -1;
-    const f32 total = std::min((f32)(sum / weights), worst + CAP_ABOVE_WORST);
+    // Показанные кадры — то, что в итоге видит игрок: хорошие логика и
+    // память не делают 25 кадров при цели 60 «плохими» вместо
+    // «критичных». Прочие показатели объясняют, почему так, и
+    // предупреждают о запасе.
+    const f32 total = std::min({ (f32)(sum / weights), worst + CAP_ABOVE_WORST, fpsScore });
     // Целым: на экране число целое, и ступень обязана с ним совпадать.
     out.score = std::round(std::clamp(total, 0.f, 100.f));
     out.grade = gradeOf(out.score);
