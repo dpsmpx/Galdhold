@@ -1,0 +1,1942 @@
+// ============================================================
+// tools/hostcheck/tests_save.cpp — проверки VoxelRPG,
+// сохранения: файлы, слоты, каталог миров, дельты.
+//
+// Общее — tests_common.h, порядок запуска — tests_main.cpp.
+// ============================================================
+#include "tests_common.h"
+
+// ------------------------------------------------------------
+// Файлы одинаково на всех платформах (core/file_io).
+//
+// Сохранения и настройки пишутся во временный файл, который подменяет
+// прежний. На Windows `rename` на существующий файл отказывает — запись
+// удалась бы ровно один раз; поэтому подмена здесь повторяется. Пути —
+// в UTF-8, с кириллицей: на Windows узкие функции их не понимают.
+// ------------------------------------------------------------
+void testFileIo() {
+    group("sys: файлы и каталоги (file_io)");
+    const std::string base = "build/hostcheck/файлы/вложенный/каталог";
+    check(sys::makeDirs(base.c_str()), "makeDirs создаёт всю цепочку каталогов");
+    check(sys::isDir(base.c_str()) && !sys::isFile(base.c_str()), "и это каталог, а не файл");
+    check(sys::makeDir(base.c_str()), "повторное создание — не ошибка");
+
+    const std::string path = base + "/сохранение.dat";
+    const std::string tmp  = path + ".tmp";
+    sys::removeFile(path.c_str());
+    bool replaced = true;
+    for (int round = 0; round < 3; ++round) {
+        std::FILE* f = sys::openFile(tmp.c_str(), "wb");
+        if (!f) { replaced = false; break; }
+        std::fprintf(f, "запись %d", round);
+        const bool flushed = sys::flushToDisk(f);
+        std::fclose(f);
+        replaced = replaced && flushed && sys::replaceFile(tmp.c_str(), path.c_str());
+    }
+    check(replaced, "подмена файла удаётся и поверх существующего — три раза подряд");
+    check(sys::isFile(path.c_str()) && !sys::isFile(tmp.c_str()),
+          "после подмены есть только сам файл, временного нет");
+    {
+        char buf[32] = {};
+        std::FILE* f = sys::openFile(path.c_str(), "rb");
+        if (f) { std::fread(buf, 1, sizeof(buf) - 1, f); std::fclose(f); }
+        check(std::string(buf) == "запись 2", "в файле — последняя запись");
+    }
+    check(!sys::replaceFile((base + "/нет-такого").c_str(), path.c_str()),
+          "подмена несуществующим файлом — отказ");
+    check(sys::isFile(path.c_str()), "и прежний файл цел");
+
+    std::vector<std::string> names;
+    check(sys::listDir(base.c_str(), names) && names.size() == 1 && names[0] == "сохранение.dat",
+          "listDir видит файл с кириллицей в имени и не видит «.» и «..»");
+    check(!sys::listDir((base + "/нет-такого").c_str(), names) && names.empty(),
+          "несуществующий каталог — false и пустой список");
+    check(!sys::removeDir(base.c_str()), "непустой каталог не удаляется");
+    check(sys::removeFile(path.c_str()) && !sys::isFile(path.c_str()), "файл удалён");
+    check(sys::removeDir(base.c_str()) && !sys::isDir(base.c_str()), "пустой каталог удалён");
+    check(!sys::makeDir(""), "пустой путь — отказ");
+}
+
+// ------------------------------------------------------------
+// Инженерный аудит: возврат в приложение и владение ресурсами.
+//
+// Окно на Android пропадает при каждом сворачивании, и движок
+// перестраивает мир, игрока и кнопки заново — а реестр и сенсорный
+// ввод живут дольше окна. Всё, что они держали от прошлого сеанса,
+// обязано уйти: иначе рядом с новым игроком стоял бы прежний, а
+// кнопки «прыжок» и «удар» лежали бы на экране в двух экземплярах,
+// и зажатие ловила бы не та.
+// ------------------------------------------------------------
+void testResumeLeavesNoGhosts() {
+    group("аудит: возврат в приложение не оставляет призраков");
+
+    // 1. Реестр пустеет целиком — вместе с сущностями без Transform.
+    {
+        ecs::Registry reg;
+        const ecs::Entity a = reg.create();
+        reg.add(a, ecs::Transform{ glm::vec3(1.f, 2.f, 3.f) });
+        const ecs::Entity b = reg.create();          // без компонентов
+        reg.add(reg.create(), ecs::Transform{});
+        check(reg.aliveCount() == 3, "три сущности до очистки");
+        reg.clear();
+        check(reg.aliveCount() == 0, "clear() уничтожает все сущности");
+        check(!reg.alive(a) && !reg.alive(b), "прежние дескрипторы недействительны");
+        u32 left = 0;
+        reg.view<ecs::Transform>().each([&](ecs::Entity, ecs::Transform&) { ++left; });
+        check(left == 0, "и в обходе по Transform никого не осталось");
+        const ecs::Entity c = reg.create();
+        check(reg.alive(c) && reg.aliveCount() == 1, "после очистки реестр снова работает");
+    }
+
+    // 2. Кнопки: вторая раскладка не ложится поверх первой, а зажатая
+    //    в прошлом сеансе кнопка отпускается, а не залипает.
+    {
+        input::TouchInput t;
+        t.setViewport(2400, 1080);
+        u32 released = 0;
+        const u32 jump = t.addButton(glm::vec2(0.8f, -0.6f), 60.f, nullptr,
+                                     [&](u32) { ++released; });
+        t.addButton(glm::vec2(0.5f, -0.6f), 60.f);
+        check(t.buttonCount() == 2, "две кнопки заведены");
+
+        // Палец на кнопке прыжка: центр кнопки в пикселях.
+        const glm::vec2 c = t.buttonCenterPx(jump);
+        touchRaw(t, AMOTION_EVENT_ACTION_DOWN, 0, 7, c.x, c.y, 0.f);
+        check(t.isButtonHeld(jump), "кнопка прыжка зажата");
+
+        t.clearButtons();
+        check(t.buttonCount() == 0, "clearButtons() убирает все кнопки");
+        check(released == 1, "зажатая кнопка отпущена, а не брошена зажатой");
+
+        const u32 again = t.addButton(glm::vec2(0.8f, -0.6f), 60.f);
+        check(t.buttonCount() == 1, "новая раскладка — единственная");
+        check(!t.isButtonHeld(again), "новая кнопка не наследует чужое нажатие");
+        touchRaw(t, AMOTION_EVENT_ACTION_UP, 0, 7, c.x, c.y, 0.1f);
+        touchRaw(t, AMOTION_EVENT_ACTION_DOWN, 0, 8, c.x, c.y, 0.2f);
+        check(t.isButtonHeld(again), "и ловит касание сама");
+    }
+
+    // 3. Настройки пишутся целиком или никак: через временный файл,
+    //    который не остаётся лежать рядом.
+    {
+        const std::string path = "build/hostcheck/settings_atomic.cfg";
+        std::remove(path.c_str());
+        config::Settings s;
+        s.masterVolume = 0.25f;
+        check(s.save(path), "настройки записаны");
+        struct stat st{};
+        check(::stat((path + ".tmp").c_str(), &st) != 0, "временный файл не остался");
+        config::Settings back;
+        check(back.load(path) && std::fabs(back.masterVolume - 0.25f) < 1e-3f,
+              "записанное читается обратно");
+
+        // Писать некуда — отказ, и старый файл цел.
+        config::Settings bad;
+        check(!bad.save("build/hostcheck/нет/такой/папки/settings.cfg"),
+              "запись в несуществующую папку — отказ, а не молчание");
+        config::Settings still;
+        check(still.load(path) && std::fabs(still.masterVolume - 0.25f) < 1e-3f,
+              "прежний файл не тронут неудачной записью");
+    }
+
+    // 4. Поле биомов владеет своим шумом: копия означала бы двойное
+    //    освобождение, поэтому её нет вовсе.
+    static_assert(!std::is_copy_constructible_v<world::BiomeField>,
+                  "BiomeField владеет Impl и не копируется");
+    {
+        const world::BiomeField* first = new world::BiomeField(0xA0D17u);
+        const auto a = first->fields(123, -456);
+        delete first;                                  // раньше Impl терялся
+        const world::BiomeField second(0xA0D17u);
+        const auto b = second.fields(123, -456);
+        check(a.temperature == b.temperature && a.humidity == b.humidity,
+              "поле биомов пересоздаётся с тем же результатом");
+    }
+}
+
+// ------------------------------------------------------------
+// След переживает сохранение.
+//
+// Отдельной таблицы «сколько сдано в деревне» нет намеренно: память
+// о работе игрока — сам изменённый блок. Значит, и сохраняется она
+// тем же, чем сохраняются все изменённые блоки, — дельтой мира.
+// Проверка на это и смотрит: без неё «мир помнит» держалось бы на
+// одном рассуждении.
+// ------------------------------------------------------------
+void testVillageDeedSurvivesSave() {
+    group("деревня: след переживает сохранение");
+
+    world::blocks();
+    jobs::gJobs.start(2);
+
+    constexpr u64 SEED = 0xDEED17ull;
+    world::ChunkManager wd(SEED, 2);
+
+    world::VillageSite site{};
+    for (i32 sz = -3; sz <= 3 && !site.exists; ++sz)
+        for (i32 sx = -3; sx <= 3 && !site.exists; ++sx) {
+            const auto v = world::villageAt(sx, sz, SEED, &wd.generator());
+            if (v.exists) site = v;
+        }
+    check(site.exists, "деревня в мире нашлась");
+    if (!site.exists) { jobs::gJobs.stop(); return; }
+
+    if (!loadAroundWell(wd, site)) { jobs::gJobs.stop(); return; }
+
+    // Дельта наполняется через обратный вызов мира — тем же путём,
+    // каким это происходит в игре.
+    save::WorldDeltaStore deltas;
+    deltas.attach(wd);
+
+    check(world::lightVillageDeed(wd, site), "факел зажёгся");
+    check(world::villageDeeds(wd, site) == 1, "и виден в мире");
+
+    save::ByteWriter w;
+    deltas.write(w);
+
+    save::WorldDeltaStore loaded;
+    save::ByteReader r(w.data());
+    check(loaded.read(r), "дельта прочитана обратно");
+
+    // Новый мир с тем же зерном: факела в нём нет, пока не
+    // применена дельта.
+    world::ChunkManager wd2(SEED, 2);
+    if (!loadAroundWell(wd2, site)) { jobs::gJobs.stop(); return; }
+    check(world::villageDeeds(wd2, site) == 0,
+          "в заново порождённом мире следа нет");
+
+    // Как при загрузке: хранилище подключается к миру, и уже
+    // построенные чанки строятся заново — с правками.
+    loaded.attach(wd2);
+    wd2.regenerateLoaded();
+    if (!loadAroundWell(wd2, site)) { jobs::gJobs.stop(); return; }
+    check(world::villageDeeds(wd2, site) == 1,
+          "а после загрузки дельты — есть");
+
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Оставленное золото переживает выход из игры.
+//
+// Признак «ждёт» — это и есть цена смерти: без него узелок
+// истлевает за пять минут вместе с ней. Сохранение спрашивается
+// напрямую, потому что прочитанный обратно предмет — единственное,
+// что игрок увидит, вернувшись в игру.
+// ------------------------------------------------------------
+void testLostGoldSurvivesSave() {
+    group("сохранение: оставленное золото не истлевает и после загрузки");
+
+    items::items();
+
+    ecs::Registry reg;
+
+    items::ItemStack coins{};
+    coins.itemId = items::ITEM_GOLD_COIN;
+    coins.count  = 250;
+    const ecs::Entity bundle = items::spawnPickup(
+        reg, glm::vec3(12.f, 64.f, -3.f), coins);
+    if (auto* p = reg.get<items::ItemPickup>(bundle)) p->waits = true;
+
+    // Рядом — обычный выпавший предмет: он истлевать обязан, и
+    // проверка должна это различать.
+    items::ItemStack scrap{};
+    scrap.itemId = items::ITEM_WOOD;
+    scrap.count  = 4;
+    items::spawnPickup(reg, glm::vec3(2.f, 64.f, 2.f), scrap);
+
+    save::ByteWriter w;
+    save::serializePickups(w, reg);
+
+    ecs::Registry reg2;
+    save::ByteReader r(w.data());
+    check(save::deserializePickups(r, reg2), "предметы прочитаны обратно");
+
+    u32 total = 0, waiting = 0;
+    u16 waitingId = 0;
+    u16 waitingCount = 0;
+    {
+        auto& pool = reg2.pool<items::ItemPickup>();
+        for (usize i = 0; i < pool.size(); ++i) {
+            const auto* p = pool.get(pool.entityAt((u32)i));
+            if (!p) continue;
+            ++total;
+            if (p->waits) {
+                ++waiting;
+                waitingId    = p->stack.itemId;
+                waitingCount = p->stack.count;
+            }
+        }
+    }
+
+    char m[160];
+    std::snprintf(m, sizeof(m), "предметов после загрузки %u, ждущих %u",
+                  total, waiting);
+    check(true, m);
+    check(total == 2, "оба предмета на месте");
+    check(waiting == 1, "ждёт ровно один");
+    check(waitingId == items::ITEM_GOLD_COIN, "и это монеты");
+    check(waitingCount == 250, "все до одной");
+
+    // Самое главное: после загрузки узелок по-прежнему не стареет.
+    world::blocks();
+    jobs::gJobs.start(2);
+    world::ChunkManager wd(0x5A7Eull, 1);
+    const glm::vec3 far{ 900.f, 80.f, 900.f };
+    for (int i = 0; i < 400; ++i)
+        items::updatePickups(wd, reg2, sim::one({ ecs::Entity{}, far }), 1.f);
+
+    u32 left = 0;
+    {
+        auto& pool = reg2.pool<items::ItemPickup>();
+        for (usize i = 0; i < pool.size(); ++i)
+            if (pool.get(pool.entityAt((u32)i))) ++left;
+    }
+    check(left == 1, "обычный предмет истлел, оставленное золото ждёт");
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+void testSaveKeepsQuestsWithoutText() {
+    group("сохранение: задания без текста, глава остаётся главой");
+
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+
+    const auto wasLanguage = config::L().language();
+
+    ecs::Registry reg;
+    const ecs::Entity player = reg.create();
+    reg.add(player, ecs::Transform{});
+
+    quests::QuestLog log;
+
+    quests::Quest chapter{};
+    chapter.id = 7001;
+    chapter.state = quests::QuestState::Active;
+    chapter.textSource = quests::QuestTextSource::Story;
+    chapter.storyChapter = 2;
+    chapter.tmpl.type = quests::QuestType::Explore;
+    chapter.tmpl.targetLocation = { 300, 70, -120 };
+    const ecs::Entity ce = reg.create();
+    reg.add(ce, chapter);
+    log.activeQuests.push_back(ce);
+
+    quests::Quest done{};
+    done.id = 7002;
+    done.state = quests::QuestState::TurnedIn;
+    done.tmpl.type = quests::QuestType::Kill;
+    done.tmpl.difficulty = quests::QuestDifficulty::Hard;
+    done.tmpl.targetMobId = mobs::MOB_GOBLIN;
+    done.tmpl.requiredCount = 14;
+    log.addHistory(done);
+    reg.add(player, log);
+
+    // Пишем по-английски.
+    config::L().setLanguage(config::Language::English);
+    save::ByteWriter w;
+    save::serializePlayer(w, reg, player);
+
+    // Читаем по-русски.
+    config::L().setLanguage(config::Language::Russian);
+    ecs::Registry reg2;
+    const ecs::Entity p2 = reg2.create();
+    save::ByteReader r(w.data());
+    check(save::deserializePlayer(r, reg2, p2), "сейв прочитан");
+
+    auto* log2 = reg2.get<quests::QuestLog>(p2);
+    check(log2 != nullptr, "журнал восстановлен");
+    if (!log2) { config::L().setLanguage(wasLanguage); return; }
+
+    check(log2->activeQuests.size() == 1, "активное задание одно");
+    check(log2->history.size() == 1, "и одна запись в истории");
+
+    if (!log2->activeQuests.empty()) {
+        auto* q = reg2.get<quests::Quest>(log2->activeQuests[0]);
+        check(q != nullptr, "задание на месте");
+        if (q) {
+            check(q->isStory(), "и это по-прежнему глава сюжета");
+            check(q->storyChapter == 2, "та самая, третья");
+            check(!hasLatin(quests::questTitle(*q).c_str()),
+                  "название главы — на языке, выбранном СЕЙЧАС");
+        }
+    }
+    if (!log2->history.empty()) {
+        check(!hasLatin(quests::questTitle(log2->history[0]).c_str()),
+              "и история тоже переведена");
+        check(log2->history[0].tmpl.targetMobId == mobs::MOB_GOBLIN,
+              "история помнит цель, а не слепок названия");
+    }
+
+    config::L().setLanguage(wasLanguage);
+}
+
+// ------------------------------------------------------------
+void testNewWorldEveryLaunch() {
+    group("новый мир при каждом запуске: зерно, смена мира, сейвы");
+
+    items::items();
+    world::blocks();
+
+    // ---- 1. Зерно и вправду случайное ----
+    //
+    // Постоянная 0xC0FFEE означала, что все игроки всех запусков
+    // просыпались на одном и том же берегу.
+    {
+        u64 seen[32] = {};
+        i32 dup = 0;
+        for (i32 i = 0; i < 32; ++i) {
+            seen[i] = world::randomWorldSeed();
+            for (i32 j = 0; j < i; ++j) if (seen[j] == seen[i]) ++dup;
+        }
+        check(dup == 0, "тридцать два зерна подряд — и все разные");
+
+        // Зёрна, идущие подряд, обязаны РАЗОЙТИСЬ, а не отличаться
+        // на единицу: у соседних зёрен рельеф похож, и «случайный
+        // мир» получился бы тем же миром со сдвинутым берегом.
+        i32 close = 0;
+        for (i32 i = 1; i < 32; ++i) {
+            const u64 a = seen[i - 1], b = seen[i];
+            if ((a > b ? a - b : b - a) < 0x100000ull) ++close;
+        }
+        check(close == 0, "и соседние зёрна не жмутся друг к другу");
+
+        // Биты обязаны быть заполнены оба конца: зерно из одних
+        // младших битов — это зерно из часов, а не из случайности.
+        u64 orAll = 0, andAll = ~0ull;
+        for (u64 s : seen) { orAll |= s; andAll &= s; }
+        check(orAll >> 60 != 0, "старшие биты зерна не пустуют");
+        check(andAll == 0, "и ни один бит не залип единицей");
+    }
+
+    // ---- 2. Смена мира уносит из него всех, кроме игрока ----
+    //
+    // Мобы, жители и лут принадлежат ТОМУ миру. Игрок переходит в
+    // новый со всем, что у него в карманах.
+    {
+        ecs::Registry reg;
+        const ecs::Entity player = reg.create();
+        reg.add(player, ecs::Transform{});
+        items::Wallet wal; wal.gold = 1234;
+        reg.add(player, wal);
+
+        // Сущность без Transform — такие есть, и удаление «по пулу
+        // Transform» оставило бы её жить.
+        const ecs::Entity bodiless = reg.create();
+        reg.add(bodiless, items::Wallet{});
+
+        for (i32 i = 0; i < 20; ++i) {
+            const ecs::Entity mob = reg.create();
+            reg.add(mob, ecs::Transform{});
+            reg.add(mob, ecs::EnemyTag{});
+        }
+        check(reg.aliveCount() == 22, "в старом мире 22 сущности");
+        check(reg.alive(bodiless), "и одна из них без Transform");
+
+        reg.destroyAllExcept(player);
+
+        check(reg.aliveCount() == 1, "после смены мира осталась одна");
+        check(reg.alive(player), "и это игрок");
+        check(!reg.alive(bodiless), "бестелесная сущность тоже ушла");
+        auto* w = reg.get<items::Wallet>(player);
+        check(w != nullptr && w->gold == 1234,
+              "кошелёк игрока перешёл в новый мир целым");
+
+        // Реестр обязан остаться рабочим: новый мир будет создавать
+        // в нём своих.
+        const ecs::Entity fresh = reg.create();
+        reg.add(fresh, ecs::Transform{});
+        check(reg.alive(fresh) && reg.aliveCount() == 2,
+              "и в новом мире заводятся новые сущности");
+    }
+
+    // ---- 3. Загруженные чанки перечислимы поимённо ----
+    //
+    // Их меши лежат в видеопамяти, и при смене мира рендер обязан
+    // забыть каждый: иначе по тем же координатам покажется прежняя
+    // земля.
+    {
+        if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+        world::ChunkManager mgr(0x7E5Du, 1);
+        const glm::vec3 here{ 8.f, 40.f, 8.f };
+        for (i32 i = 0; i < 400; ++i) {
+            mgr.update(here);
+            if (mgr.isReadyAt(8, 8) && mgr.pendingJobs() == 0) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        const auto coords = mgr.loadedCoords();
+        check(!coords.empty(), "загруженные чанки перечислены");
+        check(coords.size() == mgr.loadedChunks(),
+              "и перечислены ВСЕ, а не часть");
+        i32 missing = 0;
+        for (const auto& c : coords) if (!mgr.findChunk(c.x, c.z)) ++missing;
+        check(missing == 0, "каждый названный чанк и правда есть");
+        jobs::gJobs.stop();
+    }
+
+    // ---- 4. Сейв помнит своё зерно и в чужой мир не открывается ----
+    //
+    // На этом держится смена мира при загрузке: перед чтением сейва
+    // мир перестраивается под зерно из его метаданных. Пока зерно
+    // было константой, проверка совпадения не срабатывала никогда;
+    // со случайным зерном при запуске не открылся бы ни один сейв.
+    {
+        constexpr u64 MINE  = 0x11115EEDull;
+        constexpr u64 OTHER = 0x22225EEDull;
+
+        save::SaveManager mgr;
+        mgr.init("build/hostcheck");
+        const save::SaveSlot slot = mgr.slots().slot(1, 2);
+        slot.removeFiles();
+
+        world::ChunkManager mine(MINE, 2);
+        world::DayCycle day;
+        save::WorldDeltaStore deltas;
+        ecs::Registry reg;
+        const ecs::Entity player = reg.create();
+        reg.add(player, ecs::Transform{});
+        reg.add(player, items::Wallet{});
+        npc::NpcSpawner spawner;
+        hazards::TreasureKeeper treasures;
+
+        check(mgr.save(slot, mine, reg, player, deltas, MINE, 5, day,
+                       spawner, treasures) == save::SaveStatus::Ok,
+              "сейв записан");
+
+        // Метаданные читаются БЕЗ мира — именно так загрузка и
+        // узнаёт, какой мир ей понадобится.
+        save::SlotMeta meta;
+        check(mgr.peekMeta(slot, meta) == save::SaveStatus::Ok,
+              "метаданные слота прочитаны");
+        check(meta.seed == MINE, "и зерно в них — то самое");
+
+        ecs::Registry reg2;
+        const ecs::Entity p2 = reg2.create();
+        reg2.add(p2, ecs::Transform{});
+        reg2.add(p2, items::Wallet{});
+        save::WorldDeltaStore d2;
+        npc::NpcSpawner sp2;
+        hazards::TreasureKeeper tr2;
+        world::DayCycle day2;
+        u64 outSeed = 0; u32 outPlay = 0;
+
+        {
+            world::ChunkManager stranger(OTHER, 2);
+            const save::SaveStatus st =
+                mgr.load(slot, stranger, reg2, p2, d2, &outSeed, &outPlay,
+                         &day2, sp2, tr2);
+            check(st != save::SaveStatus::Ok,
+                  "в чужой мир сейв не открывается");
+        }
+        {
+            world::ChunkManager same(meta.seed, 2);
+            const save::SaveStatus st =
+                mgr.load(slot, same, reg2, p2, d2, &outSeed, &outPlay,
+                         &day2, sp2, tr2);
+            check(st == save::SaveStatus::Ok,
+                  "а в мир, построенный по зерну из метаданных, — открывается");
+            check(outSeed == MINE, "и зерно из файла то же");
+        }
+        slot.removeFiles();
+    }
+}
+
+// ------------------------------------------------------------
+// Каталог мира игры (этап 3, шаг 3.6; DECISIONS Р10)
+// ------------------------------------------------------------
+//
+// Мир — части: «world», участник, регионы с правками вокселей и
+// поселениями. Автосохранение без изменений не пишет ничего, правка в
+// одном месте переписывает один регион.
+void testWorldCatalogRegions() {
+    group("сохранения: каталог мира — мир, участник, регионы");
+    items::items();
+    world::blocks();
+    npc::npcRegistry();
+
+    save::SaveManager mgr;
+    mgr.init("build/hostcheck");
+    const save::SaveSlot slot = mgr.slots().slot(1, 0);
+    slot.removeFiles();
+
+    constexpr u64 SEED = 0x71A6E;
+    world::ChunkManager wd(SEED, 2);
+    world::DayCycle day;
+    save::WorldDeltaStore deltas;
+    ecs::Registry reg;
+    const ecs::Entity player = reg.create();
+    reg.add(player, ecs::Transform{});
+    reg.add(player, items::Wallet{});
+    npc::NpcSpawner spawner;
+    hazards::TreasureKeeper treasures;
+
+    // Правки в двух регионах: у начала и за тысячу блоков, в минусе.
+    deltas.recordBlock(5, 40, 7, 1);
+    deltas.recordBlock(-1100, 41, 2000, 2);
+    // Поселение, в которое вмешались.
+    settlement::Settlements& st = spawner.settlements();
+    settlement::Settlement* village = nullptr;
+    for (i32 sz = -8; sz <= 8 && !village; ++sz)
+        for (i32 sx = -8; sx <= 8 && !village; ++sx)
+            village = st.at(wd.generator(), sx, sz, SEED);
+    check(village != nullptr, "деревня нашлась");
+    if (!village) return;
+    const u64 victim = village->residents.back().key;
+    st.markDead(village->id, victim);
+
+    auto save = [&] {
+        return mgr.save(slot, wd, reg, player, deltas, SEED, 3, day, spawner, treasures,
+                        "Регионы") == save::SaveStatus::Ok;
+    };
+    auto partFiles = [&] {
+        std::set<std::string> out;
+        for (const auto& f : save::catalogFiles(slot.path()))
+            if (f != save::CATALOG_MANIFEST) out.insert(f);
+        return out;
+    };
+    auto has = [](const std::set<std::string>& files, const char* prefix) {
+        for (const auto& f : files) if (f.rfind(prefix, 0) == 0) return true;
+        return false;
+    };
+
+    check(save(), "мир сохранён каталогом");
+    const std::set<std::string> first = partFiles();
+    const i32 vr = settlement::settlementX(village->id) >> 2;
+    const i32 vz = settlement::settlementZ(village->id) >> 2;
+    char villageRegion[48];
+    std::snprintf(villageRegion, sizeof(villageRegion), "region_%d_%d.", vr, vz);
+    check(has(first, "world.") && has(first, "participant_0.") && has(first, "region_0_0.") &&
+              has(first, "region_-2_1.") && has(first, villageRegion),
+          "части: мир, хозяин, регионы с правками и регион тронутой деревни");
+
+    check(save() && partFiles() == first,
+          "сохранение без изменений не переписывает ни одной части");
+
+    deltas.recordBlock(-1101, 41, 2000, 3);
+    check(save(), "сохранено после правки");
+    const std::set<std::string> second = partFiles();
+    usize changed = 0;
+    std::string which;
+    for (const auto& f : second) if (!first.count(f)) { ++changed; which = f; }
+    check(changed == 1 && which.rfind("region_-2_1.", 0) == 0,
+          "правка в одном месте — переписан один регион");
+
+    // Загрузка собирает мир из всех частей.
+    ecs::Registry reg2;
+    const ecs::Entity p2 = reg2.create();
+    reg2.add(p2, ecs::Transform{});
+    reg2.add(p2, items::Wallet{});
+    world::ChunkManager wd2(SEED, 2);
+    save::WorldDeltaStore d2;
+    npc::NpcSpawner sp2;
+    hazards::TreasureKeeper tr2;
+    world::DayCycle day2;
+    u64 outSeed = 0; u32 outPlay = 0;
+    check(mgr.load(slot, wd2, reg2, p2, d2, &outSeed, &outPlay, &day2, sp2, tr2) ==
+              save::SaveStatus::Ok, "каталог загружен");
+    check(d2.chunkCount() == deltas.chunkCount() && d2.totalMods() == deltas.totalMods(),
+          "правки всех регионов на месте");
+    check(sp2.isDead(village->id, victim), "и убитый житель — в своём регионе");
+
+    // Регион исчез из каталога — мир не собирается.
+    const std::vector<std::string> files = save::catalogFiles(slot.path());
+    for (const auto& f : files)
+        if (f.rfind("region_0_0.", 0) == 0) std::remove((slot.path() + "/" + f).c_str());
+    check(!slot.exists() &&
+              mgr.load(slot, wd2, reg2, p2, d2, &outSeed, &outPlay, &day2, sp2, tr2) !=
+                  save::SaveStatus::Ok,
+          "без региона мир не открывается, а не открывается наполовину");
+    slot.removeFiles();
+}
+
+// ------------------------------------------------------------
+void testWorldsMenuCreateAndTransfer() {
+    group("миры: создание с клавиатуры, список, выгрузка и загрузка");
+
+    items::items();
+    world::blocks();
+
+    // ---- 1. Поле ввода: буфер не портится ----
+    //
+    // Кириллица в UTF-8 двухбайтовая, и забой «на байт» оставлял бы
+    // за собой половину буквы, а переполнение обрезало бы строку
+    // посреди символа. И то и другое превращает имя в мусор.
+    {
+        ui::TextEntry te;
+        check(te.empty(), "поле начинается пустым");
+        check(!te.backspace(), "забой на пустом поле ничего не делает");
+
+        check(te.insert((u32)'A'), "латинская буква набирается");
+        check(te.insert(0x414u),   "кириллическая тоже");   // Д
+        check(te.insert((u32)' '), "и пробел");
+        check(std::strcmp(te.text(), "AД ") == 0, "строка ровно та, что набрали");
+        check(te.glyphs() == 3, "символов три, а не четыре байта");
+        check(te.bytes() == 4,  "а байтов четыре: Д двухбайтовая");
+
+        te.backspace();
+        te.backspace();
+        check(std::strcmp(te.text(), "A") == 0,
+              "забой снимает символ целиком, а не байт");
+        check(te.bytes() == 1, "и хвоста от него не остаётся");
+
+        // Символ, которого нет в шрифте, не берём: имя, показанное
+        // рядом пустых клеток, хуже безымянного.
+        check(!te.insert(0x4E2Du), "иероглиф не принимается");
+        check(!te.insert(0x1F600u), "и картинка тоже");
+        check(std::strcmp(te.text(), "A") == 0, "поле от этого не изменилось");
+
+        // Переполнение: буква, влезшая наполовину, портит строку с
+        // середины, поэтому не влезает она целиком.
+        ui::TextEntry full;
+        for (u32 i = 0; i < ui::TextEntry::CAP + 10; ++i) full.insert(0x414u);
+        check(full.bytes() <= ui::TextEntry::CAP, "буфер не переполнился");
+        check(full.bytes() % 2 == 0, "и обрезан по границе символа");
+        i32 lead = 0;
+        for (u32 i = 0; i < full.bytes(); ++i)
+            if (((u8)full.text()[i] & 0xC0) != 0x80) ++lead;
+        check((u32)lead == full.glyphs(), "каждый символ цел");
+
+        ui::TextEntry st;
+        st.setText("МИР ОДИН");
+        check(std::strcmp(st.text(), "МИР ОДИН") == 0, "setText кладёт как есть");
+        st.setText("");
+        check(st.empty(), "и пустую строку тоже");
+    }
+
+    // ---- 2. Раскладка: каждая клавиша рисуется ----
+    //
+    // Клавиша, которой нет в шрифте, — пустая клетка: нажать её
+    // можно, а понять, что нажал, нельзя.
+    {
+        i32 keys = 0, unprintable = 0, dupes = 0;
+        for (u8 pi = 0; pi < (u8)ui::KeyPage::Count; ++pi) {
+            const auto page = (ui::KeyPage)pi;
+            std::vector<u32> seen;
+            for (u32 r = 0; r < ui::keyRowCount(page); ++r)
+                for (u32 c = 0; c < ui::keysInRow(page, r); ++c) {
+                    const u32 cp = ui::keyAt(page, r, c);
+                    ++keys;
+                    if (ui::glyphIndex(cp) < 0) ++unprintable;
+                    for (u32 s : seen) if (s == cp) ++dupes;
+                    seen.push_back(cp);
+                }
+        }
+        char m[120];
+        std::snprintf(m, sizeof(m), "клавиш на трёх страницах: %d", keys);
+        check(keys > 60, m);
+        check(unprintable == 0, "и каждая из них рисуется шрифтом");
+        check(dupes == 0, "и ни одна не повторяется на своей странице");
+
+        // Страницы переключаются по кругу и возвращаются к началу.
+        ui::KeyPage p = ui::KeyPage::Latin;
+        for (u8 i = 0; i < (u8)ui::KeyPage::Count; ++i) p = ui::nextKeyPage(p);
+        check(p == ui::KeyPage::Latin, "круг страниц замыкается");
+    }
+
+    // ---- 3. Зерно по набранному ----
+    //
+    // Игрок, вводящий 12345, ждёт тот самый мир, который ему назвали,
+    // а не хэш от строки «12345».
+    {
+        check(world::seedFromText("12345") == 12345ull, "число — это число");
+        check(world::seedFromText("  770  ") == 770ull, "пробелы по краям не мешают");
+        check(world::seedFromText("0") == 0ull, "ноль читается нулём");
+        check(world::seedFromText("") == 0ull, "пустая строка — ноль");
+
+        const u64 a = world::seedFromText("ДОЛИНА");
+        const u64 b = world::seedFromText("ДОЛИНЫ");
+        check(a != 0ull, "слово даёт зерно, а не отказ");
+        check(a != b, "разные слова — разные зёрна");
+        check(world::seedFromText("ДОЛИНА") == a, "и одно и то же слово — то же");
+        check(world::seedFromText("12 34") != 1234ull,
+              "число с дыркой посередине числом не считается");
+
+        char name[world::WORLD_NAME_CAP];
+        world::defaultWorldName(name, sizeof(name), 0xABCD1234ull);
+        check(name[0] != '\0', "имя по умолчанию не пустое");
+        check(std::strlen(name) < sizeof(save::SlotMeta::worldName),
+              "и влезает в метаданные слота целиком");
+        char other[world::WORLD_NAME_CAP];
+        world::defaultWorldName(other, sizeof(other), 0x1111ull);
+        check(std::strcmp(name, other) != 0, "у разных миров имена разные");
+    }
+
+    // ---- 4. Экран создания: клавиатура вправду набирает ----
+    //
+    // Раскладка берётся у той же функции, по которой экран ловит
+    // касания: копия её правил проверяла бы копию, а расходятся они
+    // молча — палец попадает мимо клавиши, и ввода нет.
+    {
+        constexpr i32 W = 1920, H = 1080, DPI = 420;
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, { 0.f, 40.f, 0.f });
+        world::ChunkManager wd(0xD2A6, 1);
+
+        ui::UiSystem sys;
+        sys.setDensityDpi(DPI);
+        sys.setScreenSize(W, H);
+        sys.openNewWorld();
+        check(sys.screen == ui::Screen::NewWorld, "экран создания открылся");
+        check(sys.newWorldName.empty() && sys.newWorldSeed.empty(),
+              "и оба поля пусты");
+
+        auto frame = [&]() {
+            sys.tickUi(1.f / 60.f);
+            sys.buildFrame(pl, wd, 60.f);
+        };
+        auto tap = [&](ui::Rect r) {
+            const f32 cx = r.x + r.w * 0.5f, cy = r.y + r.h * 0.5f;
+            frame();
+            sys.routeTouch(1, cx, cy, 0);
+            frame();
+            sys.routeTouch(1, cx, cy, 1);
+            frame();
+        };
+
+        const ui::NewWorldLayout NW = sys.newWorldLayout();
+        check(NW.keyboard.h > 0.f && NW.keyboard.w > 0.f,
+              "клавиатуре досталось место на экране");
+
+        sys.keyPage = ui::KeyPage::Latin;
+        const ui::KeyboardLayout KB = ui::keyboardLayout(
+            sys.keyPage, NW.keyboard,
+            sys.layout().dp(ui::theme::SPACE_XS_DP),
+            sys.layout().dp(ui::theme::TOUCH_MIN_DP));
+
+        // Клавиатура ОБЯЗАНА помещаться в отведённое ей место.
+        // Пока поля стояли столбиком, ей оставалось меньше высоты
+        // одной клавиши: она вылезала за экран и накрывала «создать»,
+        // и нажать его было нельзя вовсе.
+        {
+            const ui::Rect last = KB.backspaceRect();
+            char m[160];
+            std::snprintf(m, sizeof(m),
+                          "клавиатура занимает %.0f из %.0f точек по высоте",
+                          (double)(last.y + last.h - NW.keyboard.y),
+                          (double)NW.keyboard.h);
+            check(true, m);
+            check(last.y + last.h <= NW.keyboard.y + NW.keyboard.h + 1.f,
+                  "и не вылезает за отведённую область");
+            check(last.h >= sys.layout().dp(ui::theme::TOUCH_MIN_DP) - 0.5f,
+                  "а клавиши не мельче цели касания");
+            check(KB.keyRect(0, 0).w >= 24.f, "и не уже, чем можно попасть");
+        }
+
+        // Ни одна клавиша не накрывает «создать» и поля.
+        {
+            i32 overlap = 0;
+            const ui::Rect guarded[4] = { NW.name, NW.seed, NW.random, NW.create };
+            for (u32 r = 0; r < ui::keyRowCount(sys.keyPage); ++r)
+                for (u32 c = 0; c < ui::keysInRow(sys.keyPage, r); ++c) {
+                    const ui::Rect k = KB.keyRect(r, c);
+                    for (const ui::Rect& g : guarded)
+                        if (k.x < g.x + g.w && g.x < k.x + k.w &&
+                            k.y < g.y + g.h && g.y < k.y + k.h) ++overlap;
+                }
+            check(overlap == 0, "и не накрывает ни поля, ни кнопку «создать»");
+        }
+
+        // Набираем первые три клавиши верхнего ряда.
+        std::string expect;
+        for (u32 c = 0; c < 3; ++c) {
+            const u32 cp = ui::keyAt(sys.keyPage, 0, c);
+            expect.push_back((char)cp);
+            tap(KB.keyRect(0, c));
+        }
+        check(sys.newWorldName.text() == expect,
+              "нажатия по клавишам набрали имя");
+
+        tap(KB.backspaceRect());
+        expect.pop_back();
+        check(sys.newWorldName.text() == expect, "забой стёр последний символ");
+
+        tap(KB.spaceRect());
+        check(sys.newWorldName.bytes() == expect.size() + 1,
+              "пробел набирается тоже");
+
+        // Переключение поля: то же нажатие теперь уходит в зерно.
+        const u32 nameBytes = sys.newWorldName.bytes();
+        tap(NW.seed);
+        check(sys.newWorldField == ui::WorldField::Seed,
+              "тап по полю зерна переводит набор в него");
+        tap(KB.keyRect(0, 0));
+        check(sys.newWorldName.bytes() == nameBytes, "имя больше не меняется");
+        check(!sys.newWorldSeed.empty(), "а зерно набирается");
+
+        // «Случайно» заполняет поле зерна числом.
+        tap(NW.random);
+        check(!sys.newWorldSeed.empty(), "кнопка «случайно» заполнила поле");
+        bool allDigits = true;
+        for (const char* p = sys.newWorldSeed.text(); *p; ++p)
+            if (*p < '0' || *p > '9') allDigits = false;
+        check(allDigits, "и заполнила его числом, а не словом");
+
+        // Смена страницы клавиатуры.
+        tap(KB.pageRect());
+        check(sys.keyPage != ui::KeyPage::Latin, "страница клавиатуры сменилась");
+
+        // «Создать» зовёт обработчик и отдаёт ему НАБРАННОЕ.
+        std::string gotName, gotSeed;
+        i32 calls = 0;
+        sys.onCreateWorld = [&](const char* n, const char* s) {
+            gotName = n ? n : ""; gotSeed = s ? s : ""; ++calls;
+        };
+        const std::string wantName = sys.newWorldName.text();
+        const std::string wantSeed = sys.newWorldSeed.text();
+        tap(NW.create);
+        check(calls == 1, "кнопка «создать» позвала обработчик");
+        check(gotName == wantName, "и передала набранное имя");
+        check(gotSeed == wantSeed, "и набранное зерно");
+    }
+
+    // ---- 4б. И помещается не только на одном экране ----
+    //
+    // Телефон держат и стоя, и лёжа, и плотность у всех разная. Ряд
+    // из одиннадцати клавиш — самое тесное, что есть в игре, и если
+    // он где-то не помещается, то не помещается молча.
+    {
+        struct Screen { i32 w, h, dpi; const char* what; };
+        const Screen screens[] = {
+            { 1080, 1920, 420, "телефон стоя" },
+            { 1920, 1080, 420, "телефон лёжа" },
+            { 1440, 3200, 560, "плотный экран стоя" },
+            {  720, 1280, 320, "мелкий экран стоя" },
+            { 2560, 1600, 280, "планшет лёжа" },
+        };
+        for (const Screen& sc : screens) {
+            ui::UiSystem sys;
+            sys.setDensityDpi(sc.dpi);
+            sys.setScreenSize(sc.w, sc.h);
+            sys.openNewWorld();
+
+            const ui::NewWorldLayout NW = sys.newWorldLayout();
+            const f32 minTouch = sys.layout().dp(ui::theme::TOUCH_MIN_DP);
+
+            bool fits = true, wide = true, tall = true, clear = true;
+            for (u8 pi = 0; pi < (u8)ui::KeyPage::Count; ++pi) {
+                const auto page = (ui::KeyPage)pi;
+                const ui::KeyboardLayout KB = ui::keyboardLayout(
+                    page, NW.keyboard, sys.layout().dp(ui::theme::SPACE_XS_DP),
+                    minTouch);
+                const ui::Rect last = KB.backspaceRect();
+                if (last.y + last.h > NW.keyboard.y + NW.keyboard.h + 1.f) fits = false;
+                if (last.h < minTouch - 0.5f) tall = false;
+                for (u32 r = 0; r < ui::keyRowCount(page); ++r) {
+                    for (u32 c = 0; c < ui::keysInRow(page, r); ++c) {
+                        const ui::Rect k = KB.keyRect(r, c);
+                        // Двадцать четыре точки — примерно полпальца:
+                        // уже этого промахиваются даже по букве.
+                        if (k.w < 24.f) wide = false;
+                        const ui::Rect g[4] = { NW.name, NW.seed, NW.random,
+                                                NW.create };
+                        for (const ui::Rect& q : g)
+                            if (k.x < q.x + q.w && q.x < k.x + k.w &&
+                                k.y < q.y + q.h && q.y < k.y + k.h) clear = false;
+                    }
+                }
+            }
+            char m[160];
+            std::snprintf(m, sizeof(m), "%s: клавиатура помещается", sc.what);
+            check(fits, m);
+            std::snprintf(m, sizeof(m), "%s: клавиши не мельче пальца", sc.what);
+            check(tall && wide, m);
+            std::snprintf(m, sizeof(m), "%s: поля и «создать» не накрыты", sc.what);
+            check(clear, m);
+        }
+    }
+
+    // ---- 5. Миры — в главном меню, а не в паузе ----
+    {
+        bool inPause = false;
+        for (const auto& e : ui::menuEntries())
+            if (e.target == ui::Screen::Worlds) inPause = true;
+        check(!inPause, "в паузе раздела миров нет");
+
+        world::blocks();
+        items::items();
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+        world::ChunkManager wd(0x3A11Dull, 1);
+
+        ui::UiSystem sys;
+        sys.setDensityDpi(420);
+        sys.setScreenSize(1920, 1080);
+        sys.enterMainMenu();
+        auto frame = [&]() { sys.tickUi(1.f / 60.f); sys.buildFrame(pl, wd, 60.f); };
+        frame();
+        const ui::Rect b = sys.mainMenuLayout().buttons[1];
+        const f32 cx = b.x + b.w * 0.5f, cy = b.y + b.h * 0.5f;
+        sys.routeTouch(1, cx, cy, 0);
+        frame();
+        sys.routeTouch(1, cx, cy, 1);
+        frame();
+        check(sys.screen == ui::Screen::Worlds, "главное меню ведёт в миры");
+        check(sys.paused(), "пока список открыт, игра стоит");
+        sys.onBackPressed();
+        check(sys.screen == ui::Screen::MainMenu,
+              "«назад» из миров — в главное меню, а не в игру");
+    }
+
+    // ---- 6. Выгрузка и загрузка: мир уезжает файлом и возвращается ----
+    {
+        save::SaveManager mgr;
+        mgr.init("build/hostcheck");
+        const save::SaveSlot from = mgr.slots().slot(0, 1);
+        const save::SaveSlot to   = mgr.slots().slot(1, 1);
+        from.removeFiles();
+        to.removeFiles();
+        mgr.slots().slot(2, 1).removeFiles();
+
+        constexpr u64 SEED = 0x2B0AD5ull;
+        world::ChunkManager wd(SEED, 2);
+        world::DayCycle day;
+        save::WorldDeltaStore deltas;
+        ecs::Registry reg;
+        const ecs::Entity player = reg.create();
+        ecs::Transform tf; tf.position = { 3.5f, 42.f, -9.25f };
+        reg.add(player, tf);
+        items::Wallet wal; wal.gold = 999;
+        reg.add(player, wal);
+        npc::NpcSpawner spawner;
+        hazards::TreasureKeeper treasures;
+
+        check(mgr.save(from, wd, reg, player, deltas, SEED, 61, day,
+                       spawner, treasures, "Долина Ветров")
+              == save::SaveStatus::Ok, "мир сохранён под своим именем");
+
+        save::SlotMeta meta;
+        check(mgr.peekMeta(from, meta) == save::SaveStatus::Ok &&
+              std::strcmp(meta.worldName, "Долина Ветров") == 0,
+              "имя, которое дал игрок, попало в метаданные");
+
+        // Имя файла — латиница: кириллица и пробелы на чужих файловых
+        // системах кончаются по-разному, а настоящее имя едет внутри.
+        const std::string fname = save::exportFileName(meta);
+        check(!fname.empty(), "имя файла не пустое");
+        bool safe = true;
+        for (char c : fname) {
+            const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                            (c >= '0' && c <= '9') || c == '-' || c == '_' ||
+                            c == '.';
+            if (!ok) safe = false;
+        }
+        check(safe, "и состоит только из безопасных символов");
+        check(fname.find(save::EXPORT_EXT) != std::string::npos,
+              "и оканчивается расширением мира");
+
+        const std::string dir = "build/hostcheck/exporttest";
+        std::remove((dir + "/" + fname).c_str());
+        ::mkdir("build/hostcheck", 0775);
+        ::mkdir(dir.c_str(), 0775);
+
+        std::string outPath;
+        check(save::exportSlot(from, dir, outPath) == save::TransferStatus::Ok,
+              "мир выгружен одним файлом");
+        check(!outPath.empty(), "и путь к нему назван");
+
+        const auto files = save::listExports(dir);
+        check(files.size() == 1, "и виден в списке выгруженных");
+
+        // Забираем в ДРУГОЙ слот — тот, где ничего не было.
+        check(!to.occupied(), "целевой слот пуст");
+        check(save::importSlot(outPath, to) == save::TransferStatus::Ok,
+              "файл загружен обратно");
+        check(to.exists() && save::catalogFiles(to.path()) == save::catalogFiles(from.path()),
+              "и в слоте — тот же каталог: манифест и все части");
+
+        save::SlotMeta back;
+        check(mgr.peekMeta(to, back) == save::SaveStatus::Ok, "метаданные читаются");
+        check(back.seed == SEED, "зерно то же");
+        check(std::strcmp(back.worldName, "Долина Ветров") == 0,
+              "и имя мира пережило дорогу");
+
+        // И мир из файла действительно открывается.
+        ecs::Registry reg2;
+        const ecs::Entity p2 = reg2.create();
+        reg2.add(p2, ecs::Transform{});
+        reg2.add(p2, items::Wallet{});
+        world::ChunkManager wd2(SEED, 2);
+        save::WorldDeltaStore d2;
+        npc::NpcSpawner sp2;
+        hazards::TreasureKeeper tr2;
+        world::DayCycle day2;
+        u64 outSeed = 0; u32 outPlay = 0;
+        check(mgr.load(to, wd2, reg2, p2, d2, &outSeed, &outPlay, &day2,
+                       sp2, tr2) == save::SaveStatus::Ok,
+              "загруженный из файла мир открывается");
+        check(outPlay == 61, "и помнит, сколько в нём играли");
+        auto* t2 = reg2.get<ecs::Transform>(p2);
+        check(t2 && std::fabs(t2->position.y - 42.f) < 0.01f,
+              "и где стоял игрок");
+
+        // Чужой файл не принимается молча: слот бы испортился.
+        const std::string junk = dir + "/junk" + save::EXPORT_EXT;
+        {
+            std::FILE* jf = std::fopen(junk.c_str(), "wb");
+            check(jf != nullptr, "мусорный файл создан");
+            if (jf) { std::fputs("this is not a world at all", jf); std::fclose(jf); }
+        }
+        check(save::importSlot(junk, mgr.slots().slot(2, 1))
+              == save::TransferStatus::BadFile,
+              "мусор вместо мира отвергается");
+        check(!mgr.slots().slot(2, 1).occupied(),
+              "и слот от этого не испортился");
+
+        // И чужой файл, устроенный ПРАВИЛЬНО, но не наш: длины сходятся,
+        // версия та же, а метка в начале чужая. Без метки такой файл
+        // разобрался бы как свой и лёг бы в слот мусором.
+        const std::string alien = dir + "/alien" + save::EXPORT_EXT;
+        {
+            std::FILE* af = std::fopen(alien.c_str(), "wb");
+            check(af != nullptr, "чужой файл создан");
+            if (af) {
+                const u8 head[16] = {
+                    'N','O','P','E',            // не наша метка
+                    2, 0, 0, 0,                 // версия та же
+                    1, 0, 0, 0,                 // один файл
+                    2, 0, 0, 0,                 // имя в 2 байта
+                };
+                std::fwrite(head, 1, sizeof(head), af);
+                std::fwrite("abcd", 1, 4, af);
+                std::fclose(af);
+            }
+        }
+        check(save::importSlot(alien, mgr.slots().slot(2, 1))
+              == save::TransferStatus::BadFile,
+              "и правильно устроенный чужой файл — тоже");
+        check(!mgr.slots().slot(2, 1).occupied(),
+              "слот по-прежнему пуст");
+        std::remove(alien.c_str());
+
+        std::remove(junk.c_str());
+        std::remove(outPath.c_str());
+        from.removeFiles();
+        to.removeFiles();
+    }
+
+    // ---- 7. Общий каталог: туда, где файл увидят другие программы ----
+    //
+    // Android/data с одиннадцатой версии закрыт для чужих приложений,
+    // а Android/media — нет. Выгрузка в закрытый каталог бессмысленна.
+    {
+        char pkg[64];
+        sys::packageFromPath("/data/data/com.example.game/files", pkg, sizeof(pkg));
+        check(std::strcmp(pkg, "com.example.game") == 0,
+              "имя пакета читается из внутреннего пути");
+        sys::packageFromPath("/data/user/0/com.other.app/files", pkg, sizeof(pkg));
+        check(std::strcmp(pkg, "com.other.app") == 0, "и из пути с номером пользователя");
+        sys::packageFromPath("/storage/emulated/0/Android/data/com.x.y/files",
+                             pkg, sizeof(pkg));
+        check(std::strcmp(pkg, "com.x.y") == 0, "и из внешнего");
+        sys::packageFromPath("/tmp/nothing", pkg, sizeof(pkg));
+        check(pkg[0] == '\0', "а из постороннего пути — ничего");
+
+        char dirs[8][sys::SHARED_PATH_CAP];
+        const u32 n = sys::sharedDirCandidates(
+            "/data/data/com.example.game/files",
+            "/storage/emulated/0/Android/data/com.example.game/files",
+            dirs, 8);
+        check(n > 0, "каталоги для выгрузки подобраны");
+        bool media = false, dataDir = false, dupe = false;
+        for (u32 i = 0; i < n; ++i) {
+            if (std::strstr(dirs[i], "/Android/media/com.example.game")) media = true;
+            if (std::strstr(dirs[i], "/Android/data/")) dataDir = true;
+            for (u32 j = i + 1; j < n; ++j)
+                if (std::strcmp(dirs[i], dirs[j]) == 0) dupe = true;
+        }
+        check(media, "и среди них есть Android/media — он открыт для других");
+        check(!dupe, "и ни один не назван дважды");
+        char m[160];
+        std::snprintf(m, sizeof(m), "каталогов подобрано: %u, первый: %s",
+                      n, dirs[0]);
+        check(true, m);
+        check(std::strstr(dirs[0], "/Android/media/") != nullptr,
+              "первым пробуется именно открытый каталог");
+        (void)dataDir;
+
+        // Без единого пути подбирать нечего — и это не падение.
+        check(sys::sharedDirCandidates(nullptr, nullptr, dirs, 8) == 0,
+              "без путей каталогов не находится");
+    }
+}
+
+// ------------------------------------------------------------
+// Мир живёт в своём слоте.
+//
+// Выход в меню, закрытие окна и автосейв писали любой мир в слот
+// автосохранения: новый мир, в котором поиграли, затирал там прежний.
+// Теперь у мира есть свой слот — тот, из которого его открыли, или
+// первый свободный.
+// ------------------------------------------------------------
+void testWorldKeepsItsSlot() {
+    group("сохранения: мир пишется в свой слот, новый — в первый свободный");
+    items::items();
+    world::blocks();
+
+    // Свой каталог: init() создаёт в нём saves, но сам его — нет.
+    ::mkdir("build", 0777);
+    ::mkdir("build/hostcheck", 0777);
+    ::mkdir("build/hostcheck/slots_home", 0777);
+    save::SaveManager mgr;
+    mgr.init("build/hostcheck/slots_home");
+    for (u32 p = 0; p < save::SaveSlotManager::NUM_PROFILES; ++p)
+        for (u32 q = 0; q < save::SaveSlotManager::NUM_SLOTS; ++q)
+            mgr.slots().slot(p, q).removeFiles();
+
+    u32 p = 9, q = 9;
+    check(save::firstFreeSlot(mgr.slots(), p, q) && p == 0 && q == 0,
+          "в пустом каталоге первый свободный — П1 С1");
+
+    constexpr u64 SEED = 0x5107A11ull;
+    world::ChunkManager wd(SEED, 2);
+    world::DayCycle day;
+    save::WorldDeltaStore deltas;
+    ecs::Registry reg;
+    const ecs::Entity player = reg.create();
+    reg.add(player, ecs::Transform{});
+    reg.add(player, items::Wallet{});
+    npc::NpcSpawner spawner;
+    hazards::TreasureKeeper treasures;
+    auto fill = [&](u32 pp, u32 qq) {
+        return mgr.save(mgr.slots().slot(pp, qq), wd, reg, player, deltas, SEED, 1, day,
+                        spawner, treasures, "Занято") == save::SaveStatus::Ok;
+    };
+    check(fill(0, 0) && fill(0, 1), "два слота заняты");
+    check(save::firstFreeSlot(mgr.slots(), p, q) && p == 0 && q == 2,
+          "следующий свободный — за занятыми");
+
+    // Каталог без части — слот всё равно не свободен: там лежит
+    // чей-то мир, пусть и повреждённый.
+    const save::SaveSlot half = mgr.slots().slot(0, 2);
+    check(fill(0, 2), "третий занят");
+    const std::vector<std::string> halfFiles = save::catalogFiles(half.path());
+    check(halfFiles.size() > 1, "в каталоге манифест и части");
+    if (halfFiles.size() > 1) std::remove((half.path() + "/" + halfFiles[1]).c_str());
+    check(!half.exists() && half.occupied(), "без части мир не целый, но слот занят");
+    check(save::firstFreeSlot(mgr.slots(), p, q) && p == 1 && q == 0,
+          "слот с повреждённым миром не отдаётся новому миру");
+
+    bool allFilled = true;
+    for (u32 pp = 0; pp < save::SaveSlotManager::NUM_PROFILES; ++pp)
+        for (u32 qq = 0; qq < save::SaveSlotManager::NUM_SLOTS; ++qq)
+            if (!(pp == 0 && qq == 2)) allFilled &= fill(pp, qq);
+    check(allFilled && !save::firstFreeSlot(mgr.slots(), p, q),
+          "все заняты — свободного нет, и создание мира спросит");
+
+    for (u32 pp = 0; pp < save::SaveSlotManager::NUM_PROFILES; ++pp)
+        for (u32 qq = 0; qq < save::SaveSlotManager::NUM_SLOTS; ++qq)
+            mgr.slots().slot(pp, qq).removeFiles();
+
+    // Выход, закрытие окна, потеря фокуса и автосейв идут через
+    // saveWorld — в слот мира, а не в слот автосохранения.
+    const std::string m = readSource("app/src/main/cpp/src/main.cpp");
+    check(!m.empty(), "main.cpp прочитан");
+    const usize bad = m.find("doSave(save::SaveManager::AUTOSAVE_PROFILE");
+    check(bad == std::string::npos, "ни одно сохранение не пишет мимо слота мира в автосохранение");
+    for (const char* at : { "void exitToMenu()", "void leaveWindow()",
+                            "void onFocus(bool gained) override {",
+                            "autosaveTimer = 0.f;" }) {
+        const usize from = m.find(at);
+        char msg[160];
+        std::snprintf(msg, sizeof(msg), "«%s» сохраняет мир в его слот", at);
+        check(from != std::string::npos &&
+              m.substr(from, 900).find("saveWorld()") != std::string::npos, msg);
+    }
+}
+
+// ------------------------------------------------------------
+void testContinueLastWorldAndFilePicker() {
+    group("запуск: прошлый мир продолжается, файл выбирается системой");
+
+    items::items();
+    world::blocks();
+
+    // ---- 1. Решение «продолжать или начинать заново» ----
+    {
+        save::SaveManager mgr;
+        mgr.init("build/hostcheck");
+        const save::SaveSlot slot = mgr.slots().slot(2, 0);
+        slot.removeFiles();
+
+        u64 seed = 123;
+        check(!save::continueWorld(mgr.slots(), -1, -1, seed),
+              "без прошлого мира продолжать нечего");
+        check(seed == 0, "и зерно при этом не выдумывается");
+
+        check(!save::continueWorld(mgr.slots(), 0, 5, seed),
+              "слот за границами — не мир");
+        check(!save::continueWorld(mgr.slots(), 9, 0, seed),
+              "профиль за границами — тоже");
+        check(!save::continueWorld(mgr.slots(), 2, 0, seed),
+              "и пустой слот не продолжают");
+
+        // Кладём настоящий мир.
+        constexpr u64 MINE = 0x600DBEEFull;
+        world::ChunkManager wd(MINE, 2);
+        world::DayCycle day;
+        save::WorldDeltaStore deltas;
+        ecs::Registry reg;
+        const ecs::Entity player = reg.create();
+        reg.add(player, ecs::Transform{});
+        reg.add(player, items::Wallet{});
+        npc::NpcSpawner spawner;
+        hazards::TreasureKeeper treasures;
+        check(mgr.save(slot, wd, reg, player, deltas, MINE, 42, day,
+                       spawner, treasures, "Прошлый") == save::SaveStatus::Ok,
+              "прошлый мир сохранён");
+
+        check(save::continueWorld(mgr.slots(), 2, 0, seed),
+              "теперь продолжать есть что");
+        check(seed == MINE, "и зерно взято из его метаданных");
+
+        // Манифест без части — это не мир: открывать нечего.
+        const std::vector<std::string> files = save::catalogFiles(slot.path());
+        if (files.size() > 1) std::remove((slot.path() + "/" + files.back()).c_str());
+        check(files.size() > 1 && !save::continueWorld(mgr.slots(), 2, 0, seed),
+              "манифест без части миром не считается");
+
+        slot.removeFiles();
+    }
+
+    // ---- 2. Слот прошлого мира переживает перезапуск ----
+    //
+    // Он живёт в настройках: приложение на Android закрывают, не
+    // выходя из него, и «в памяти до выхода» означало бы «никогда».
+    {
+        const std::string path = "build/hostcheck/continue_test.cfg";
+        std::remove(path.c_str());
+
+        config::Settings a{};
+        a.lastProfile = 1;
+        a.lastSlot    = 2;
+        check(a.save(path), "настройки записаны");
+
+        config::Settings b{};
+        check(b.load(path), "и прочитаны обратно");
+        check(b.lastProfile == 1 && b.lastSlot == 2,
+              "слот прошлого мира пережил запись и чтение");
+
+        // Половина пары — это не слот: профиль без слота означал бы
+        // загрузку из слота минус один.
+        config::Settings c{};
+        c.lastProfile = 1;
+        c.lastSlot    = -1;
+        c.clamp();
+        check(c.lastProfile == -1 && c.lastSlot == -1,
+              "полупустая пара обнуляется целиком");
+
+        config::Settings d{};
+        d.lastProfile = 7;
+        d.lastSlot    = 0;
+        d.clamp();
+        check(d.lastProfile == -1, "и профиль за границами — тоже");
+
+        std::remove(path.c_str());
+    }
+
+    // ---- 3. Выбор файла: ответ забирается ОДИН раз ----
+    {
+        // Настоящего диалога на хосте нет, и позвать его нечем:
+        // активности не существует. Проверяем то, что от него не
+        // зависит, — правила забора ответа.
+        check(!sys::openWorldPicker(nullptr), "без активности диалог не открыть");
+        check(sys::takePickedFile().empty(), "и забирать нечего");
+        check(!sys::pickerPending(), "и ничего не ждём");
+    }
+
+    // ---- 4. Java и нативная сторона связаны по имени ----
+    //
+    // Имя функции JNI собирается из пакета и класса. Переименуй
+    // класс в Java — и метод не свяжется: игра упадёт при первом же
+    // выборе файла, и только на устройстве. Обёртка — в игре (класс
+    // активности её), движок имён классов Java не знает.
+    {
+        const std::string java =
+            readSource("app/src/main/java/com/voxelrpg/game/MainActivity.java");
+        const std::string cpp = readSource("app/src/main/cpp/src/main.cpp");
+        const std::string engine =
+            readSource("app/src/main/cpp/src/platform/android/android_file_picker.cpp");
+        check(!engine.empty() && engine.find("Java_") == std::string::npos,
+              "в движке нет обёрток JNI с именем класса приложения");
+        const std::string manifest =
+            readSource("app/src/main/AndroidManifest.xml");
+        check(!java.empty(), "класс активности на месте");
+        check(!cpp.empty(), "нативная сторона на месте");
+        check(!manifest.empty(), "манифест прочитан");
+        if (java.empty() || cpp.empty() || manifest.empty()) return;
+
+        // package com.voxelrpg.game;  ->  com_voxelrpg_game
+        const usize pk = java.find("package ");
+        check(pk != std::string::npos, "пакет объявлен");
+        if (pk == std::string::npos) return;
+        std::string pkg = java.substr(pk + 8, java.find(';', pk) - pk - 8);
+        std::string flat;
+        for (char ch : pkg) flat += (ch == '.') ? '_' : ch;
+
+        // class MainActivity
+        const usize cl = java.find("public class ");
+        check(cl != std::string::npos, "класс объявлен");
+        if (cl == std::string::npos) return;
+        const usize clEnd = java.find_first_of(" \n", cl + 13);
+        const std::string cls = java.substr(cl + 13, clEnd - cl - 13);
+
+        // native void имя(
+        const usize nv = java.find("native void ");
+        check(nv != std::string::npos, "нативный метод объявлен");
+        if (nv == std::string::npos) return;
+        const std::string method =
+            java.substr(nv + 12, java.find('(', nv) - nv - 12);
+
+        const std::string want = "Java_" + flat + "_" + cls + "_" + method;
+        char m[220];
+        std::snprintf(m, sizeof(m), "ожидаемое имя JNI: %s", want.c_str());
+        check(true, m);
+        check(cpp.find(want) != std::string::npos &&
+              cpp.find("sys::onFilePicked(") != std::string::npos,
+              "нативная функция названа ровно так, как ждёт Java, и отдаёт путь движку");
+
+        // И манифест обязан объявлять ЭТОТ класс, иначе система
+        // запустит голую NativeActivity, в которой метода нет.
+        check(manifest.find("android:hasCode=\"true\"") != std::string::npos,
+              "манифест разрешает Java-код");
+        check(manifest.find("\"." + cls + "\"") != std::string::npos,
+              "и объявляет нашу активность, а не голую NativeActivity");
+
+        // Библиотека должна остаться названной: её грузит
+        // NativeActivity по этому имени.
+        check(manifest.find("android.app.lib_name") != std::string::npos,
+              "и по-прежнему называет нативную библиотеку");
+    }
+
+    // ---- 5. Перебор по кругу остался только запасным путём ----
+    {
+        const std::string src = readSource("app/src/main/cpp/src/main.cpp");
+        check(!src.empty(), "main.cpp прочитан");
+        if (src.empty()) return;
+        const usize picker = src.find("services_.openFilePicker()");
+        const usize folder = src.find("importFromFolder");
+        check(picker != std::string::npos, "системный выбор файла вызывается");
+        check(folder != std::string::npos, "запасной путь на месте");
+        check(picker < folder,
+              "и системный диалог пробуется ПЕРВЫМ, а перебор — только после");
+    }
+}
+
+// ------------------------------------------------------------
+// Сейв записан и прочитан обратно ФАЙЛОМ.
+//
+// Проверки выше гоняли тело сейва через ByteWriter/ByteReader и
+// ничего не знали про заголовок файла. А сломан был именно он:
+// писатель складывал поля и писал 48 байт, загрузчик верил
+// комментарию «44 байта фиксированные» и читал 44. Контрольная сумма
+// лежит в последних четырёх байтах — до загрузчика она не доезжала и
+// оставалась нулём, а тело он начинал читать на четыре байта раньше
+// начала. Любая загрузка кончалась «CRC mismatch (expected=0)», и ни
+// одна проверка этого не видела, потому что ни одна не открывала
+// файл.
+// ------------------------------------------------------------
+void testSaveFileRoundTrip() {
+    group("save: файл записан и прочитан обратно");
+
+    check(save::SAVE_HEADER_SIZE == 48,
+          "размер заголовка посчитан из полей, а не записан числом");
+
+    items::items();
+    world::blocks();
+
+    // init() создаёт подкаталог saves внутри переданного; сам
+    // переданный каталог обязан существовать — во время проверки это
+    // рабочий каталог сборки.
+    save::SaveManager mgr;
+    mgr.init("build/hostcheck");
+    const save::SaveSlot slot = mgr.slots().slot(0, 0);
+    slot.removeFiles();
+
+    constexpr u64 SEED = 0xC0FFEEULL;
+    world::ChunkManager world(SEED, 2);
+    world::DayCycle day;
+    save::WorldDeltaStore deltas;
+
+    ecs::Registry reg;
+    const ecs::Entity player = reg.create();
+    ecs::Transform tf;
+    tf.position = { 12.5f, 40.f, -7.25f };
+    reg.add(player, tf);
+    items::Wallet wal;
+    wal.gold = 4321;
+    reg.add(player, wal);
+
+    npc::NpcSpawner spawner;
+    hazards::TreasureKeeper treasures;
+    const save::SaveStatus ws = mgr.save(slot, world, reg, player, deltas,
+                                         SEED, 777, day, spawner, treasures);
+    if (ws != save::SaveStatus::Ok)
+        std::printf("    (статус записи: %d, путь: %s)\n",
+                    (int)ws, slot.path().c_str());
+    check(ws == save::SaveStatus::Ok, "сейв записан");
+
+    // Каталог: манифест и части, и каждая часть — файл сохранения
+    // движка: заголовок полного размера и тело.
+    const std::vector<std::string> files = save::catalogFiles(slot.path());
+    check(files.size() >= 3, "каталог появился: манифест, мир и участник");
+    bool whole = files.size() >= 3;
+    for (usize i = 1; i < files.size(); ++i) {
+        std::FILE* f = std::fopen((slot.path() + "/" + files[i]).c_str(), "rb");
+        long sz = 0;
+        if (f) { std::fseek(f, 0, SEEK_END); sz = std::ftell(f); std::fclose(f); }
+        whole = whole && sz > (long)save::SAVE_HEADER_SIZE;
+    }
+    check(whole, "в каждой части есть заголовок и тело");
+
+    // И прочитан обратно тем же менеджером.
+    ecs::Registry reg2;
+    const ecs::Entity player2 = reg2.create();
+    reg2.add(player2, ecs::Transform{});
+    reg2.add(player2, items::Wallet{});
+    world::ChunkManager world2(SEED, 2);
+    save::WorldDeltaStore deltas2;
+    u64 outSeed = 0; u32 outPlay = 0;
+    world::DayCycle day2;
+
+    npc::NpcSpawner spawner2;
+    hazards::TreasureKeeper treasures2;
+    const save::SaveStatus rs = mgr.load(slot, world2, reg2, player2, deltas2,
+                                         &outSeed, &outPlay, &day2, spawner2,
+                                         treasures2);
+    check(rs == save::SaveStatus::Ok, "сейв прочитан обратно");
+    check(outSeed == SEED, "зерно мира дошло целым");
+    check(outPlay == 777, "наигранное время дошло целым");
+    if (auto* w2 = reg2.get<items::Wallet>(player2))
+        check(w2->gold == 4321, "кошелёк дошёл целым");
+    if (auto* t2 = reg2.get<ecs::Transform>(player2))
+        check(std::fabs(t2->position.x - 12.5f) < 0.001f,
+              "положение игрока дошло целым");
+
+    slot.removeFiles();
+}
+
+
+
+// ------------------------------------------------------------
+// Сохранение и загрузка состояния игрока.
+//
+// До сих пор проверялся только байтовый поток — что u32 читается тем
+// же u32. А теряются данные не там: когда в структуру добавили поле,
+// а в запись или в чтение его внести забыли, либо когда порядок
+// записи и чтения разошёлся. Такой дефект тихо стирает прогресс
+// игрока, и заметен он только через сутки игры.
+//
+// Проверяем свойство: что записали — то и прочли, включая края
+// (полный инвентарь, максимальные значения, зачарования).
+// ------------------------------------------------------------
+void testSaveRoundTrip() {
+    group("save: состояние игрока туда-обратно");
+
+    items::items();   // таблица предметов нужна для maxStack
+
+    ecs::Registry reg;
+    const ecs::Entity player = reg.create();
+
+    items::Inventory inv;
+    inv.activeHotbar = 3;
+    // Заполняем ВСЕ слоты: так ловится и потеря последнего, и сдвиг
+    // на единицу, и обрыв на границе категорий.
+    for (u32 i = 0; i < items::INV_TOTAL_SLOTS; ++i) {
+        inv.slots[i].itemId = (u16)(1 + i);
+        inv.slots[i].count  = (u16)(1 + (i % 7));
+        inv.slots[i].enchant.id    = (combat::EnchantmentId)(i % 4);
+        inv.slots[i].enchant.level = (u8)(1 + (i % 3));
+    }
+    reg.add(player, inv);
+
+    items::Wallet wal;
+    wal.gold = 0xFFFFFFFFFFULL;      // заведомо больше 32 бит
+    reg.add(player, wal);
+
+    combat::EquippedWeapon eq;
+    eq.weaponId = 4321;
+    eq.enchant.id = (combat::EnchantmentId)2;
+    eq.enchant.level = 3;
+    reg.add(player, eq);
+
+    save::ByteWriter w;
+    save::serializeInventory(w, reg, player);
+
+    // Читаем в чистый реестр — как при загрузке сохранения.
+    ecs::Registry reg2;
+    const ecs::Entity player2 = reg2.create();
+    reg2.add(player2, items::Inventory{});
+    reg2.add(player2, items::Wallet{});
+    reg2.add(player2, combat::EquippedWeapon{});
+
+    save::ByteReader r(w.data());
+    check(save::deserializeInventory(r, reg2, player2), "инвентарь читается");
+    check(r.ok(), "чтение инвентаря без ошибок");
+    check(r.remaining() == 0, "прочитано ровно столько, сколько записано");
+
+    auto* inv2 = reg2.get<items::Inventory>(player2);
+    check(inv2 != nullptr, "инвентарь на месте");
+    if (inv2) {
+        check(inv2->activeHotbar == 3, "выбранный слот пояса сохранился");
+        bool allSame = true;
+        for (u32 i = 0; i < items::INV_TOTAL_SLOTS; ++i) {
+            const auto& a = inv.slots[i];
+            const auto& b = inv2->slots[i];
+            if (a.itemId != b.itemId || a.count != b.count ||
+                a.enchant.id != b.enchant.id || a.enchant.level != b.enchant.level)
+                allSame = false;
+        }
+        check(allSame, "все 42 слота совпадают до последнего поля");
+    }
+
+    auto* wal2 = reg2.get<items::Wallet>(player2);
+    check(wal2 && wal2->gold == 0xFFFFFFFFFFULL, "золото не теряет старшие биты");
+
+    auto* eq2 = reg2.get<combat::EquippedWeapon>(player2);
+    check(eq2 && eq2->weaponId == 4321 &&
+          eq2->enchant.id == (combat::EnchantmentId)2 &&
+          eq2->enchant.level == 3, "оружие с зачарованием сохранилось");
+
+    // Обрезанный сейв не должен ни падать, ни делать вид, что всё цело.
+    {
+        ecs::Registry reg3;
+        const ecs::Entity p3 = reg3.create();
+        reg3.add(p3, items::Inventory{});
+        save::ByteReader cut(w.data().data(), w.data().size() / 3);
+        const bool ok = save::deserializeInventory(cut, reg3, p3);
+        check(!ok || !cut.ok(), "обрезанный сейв распознаётся как повреждённый");
+    }
+}
+
+// ------------------------------------------------------------
+// Изменения мира игроком: то, что отличает его мир от сгенерированного.
+// Потерять их — значит стереть всё, что он построил.
+// ------------------------------------------------------------
+void testWorldDeltaRoundTrip() {
+    group("save: правки мира туда-обратно");
+
+    save::WorldDeltaStore store;
+    // Несколько чанков, включая отрицательные координаты, и правки
+    // на границах чанка.
+    const i32 coords[][3] = {
+        { 0, 64, 0 }, { 31, 70, 31 }, { 32, 12, 32 },
+        { -1, 5, -1 }, { -32, 100, -33 }, { 1000, 1, -1000 },
+    };
+    u16 id = 3;
+    for (const auto& c : coords) store.recordBlock(c[0], c[1], c[2], id++);
+
+    const usize modsBefore = store.totalMods();
+    const usize chunksBefore = store.chunkCount();
+    check(modsBefore == 6, "записаны все правки");
+
+    save::ByteWriter w;
+    store.write(w);
+
+    save::WorldDeltaStore loaded;
+    save::ByteReader r(w.data());
+    check(loaded.read(r), "правки мира читаются");
+    check(r.ok() && r.remaining() == 0, "прочитано ровно столько, сколько записано");
+    check(loaded.totalMods() == modsBefore, "число правок совпадает");
+    check(loaded.chunkCount() == chunksBefore, "число затронутых чанков совпадает");
+
+    // Повторная правка той же клетки должна заменять, а не копиться:
+    // иначе сейв растёт без предела у игрока, который что-то строит.
+    save::WorldDeltaStore rep;
+    for (int i = 0; i < 50; ++i) rep.recordBlock(5, 5, 5, (u16)(i + 1));
+    check(rep.totalMods() == 1, "повторная правка клетки не копится");
+
+    // Мусор вместо сейва не должен ни падать, ни притворяться успехом.
+    {
+        const u8 junk[] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+        save::WorldDeltaStore bad;
+        save::ByteReader br(junk, sizeof(junk));
+        const bool ok = bad.read(br);
+        check(!ok || !br.ok(), "мусор вместо правок распознаётся");
+    }
+
+    // Правка, вернувшая клетку к сгенерированному, — уже не правка.
+    save::WorldDeltaStore back;
+    back.recordBlock(7, 60, 7, world::AIR, world::STONE);
+    back.recordBlock(7, 60, 7, world::DIRT, world::AIR);
+    check(back.totalMods() == 1, "первая правка помнит исходный блок");
+    back.recordBlock(7, 60, 7, world::STONE, world::DIRT);
+    check(back.totalMods() == 0 && back.chunkCount() == 0,
+          "клетка вернулась к исходной — в сейве её больше нет");
+    back.recordBlock(7, 60, 7, world::STONE, world::STONE);
+    check(back.totalMods() == 0, "тот же блок поверх себя — не правка");
+}
+
+// ------------------------------------------------------------
+// В сейве только то, что изменил игрок.
+//
+// Посещённый, но не тронутый чанк целиком выводится из зерна, и
+// сохранять его незачем. Правка живёт в хранилище, а не в
+// загруженном чанке: чанк можно выгрузить и построить заново — она
+// вернётся вместе с ним. А загрузка сейва не строит ради правок
+// дальние чанки: они получат их, когда до них дойдёт игрок.
+// ------------------------------------------------------------
+void testWorldDeltaOnlyChanges() {
+    group("save: в сейве только правки игрока");
+
+    world::blocks();
+    jobs::gJobs.start(2);
+
+    auto waitReady = [](world::ChunkManager& w, const glm::vec3& at) {
+        for (int i = 0; i < 900; ++i) {
+            w.update(at);
+            if (w.isReadyAt((i32)at.x, (i32)at.z) && w.pendingJobs() == 0) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        check(false, "чанк так и не построился");
+        return false;
+    };
+
+    constexpr u64 SEED = 0xD17A5ull;
+    const glm::vec3 home{ 8.5f, 80.f, 8.5f };
+    world::ChunkManager wd(SEED, 2);
+    save::WorldDeltaStore deltas;
+    deltas.attach(wd);
+    if (!waitReady(wd, home)) { jobs::gJobs.stop(); return; }
+
+    check(deltas.totalMods() == 0 && deltas.chunkCount() == 0,
+          "обход мира ничего не пишет в сейв");
+
+    // Верхний непустой блок колонки.
+    const i32 x = 8, z = 8;
+    i32 y = world::CHUNK_SIZE_Y - 1;
+    while (y > 0 && wd.getVoxel(x, y, z) == world::AIR) --y;
+    const u16 orig = wd.getVoxel(x, y, z);
+    const u16 other = orig == world::STONE ? world::DIRT : world::STONE;
+
+    wd.setVoxel(x, y, z, orig);
+    check(deltas.totalMods() == 0, "поставить на место тот же блок — не правка");
+    wd.setVoxel(x, y, z, other);
+    wd.setVoxel(x, y, z, world::AIR);
+    check(deltas.totalMods() == 1, "повторные правки клетки — одна запись");
+    wd.setVoxel(x, y, z, orig);
+    check(deltas.totalMods() == 0 && deltas.chunkCount() == 0,
+          "вернул блок — и правки нет");
+
+    wd.setVoxel(x, y, z, other);
+    wd.removeChunks({ world::ChunkCoord{ 0, 0 } });
+    check(wd.findChunk(0, 0) == nullptr, "чанк с правкой выгружен");
+    if (!waitReady(wd, home)) { jobs::gJobs.stop(); return; }
+    check(wd.getVoxel(x, y, z) == other, "правка вернулась вместе с чанком");
+    check(deltas.totalMods() == 1, "и не раздвоилась");
+
+    // Сейв со «старой» правкой, совпавшей с генерацией, и с правкой
+    // в чанке за тысячи блоков.
+    const i32 y2 = y - 3;
+    deltas.recordBlock(x + 1, y2, z, wd.getVoxel(x + 1, y2, z));
+    deltas.recordBlock(5000, 10, 5000, world::STONE);
+    check(deltas.totalMods() == 3, "в сейве три правки");
+
+    save::ByteWriter w;
+    deltas.write(w);
+    save::WorldDeltaStore loaded;
+    save::ByteReader r(w.data());
+    check(loaded.read(r), "правки прочитаны");
+
+    world::ChunkManager wd2(SEED, 2);
+    loaded.attach(wd2);
+    if (!waitReady(wd2, home)) { jobs::gJobs.stop(); return; }
+    check(wd2.getVoxel(x, y, z) == other, "после загрузки правка на месте");
+    check(wd2.findChunk(5000 >> 5, 5000 >> 5) == nullptr,
+          "дальний чанк ради правки не строится");
+    check(loaded.totalMods() == 2,
+          "правка, совпавшая с генерацией, отброшена при постройке чанка");
+
+    // Хранилище умерло раньше мира: мир живёт дальше без него.
+    {
+        save::WorldDeltaStore brief;
+        brief.attach(wd2);
+    }
+    wd2.setVoxel(x, y, z, orig);
+    wd2.removeChunks({ world::ChunkCoord{ 0, 0 } });
+    if (!waitReady(wd2, home)) { jobs::gJobs.stop(); return; }
+    check(wd2.getVoxel(x, y, z) == orig,
+          "мир без хранилища строит чанки чистыми и не падает");
+
+    jobs::gJobs.stop();
+}
+
+
+// ------------------------------------------------------------
+// Сохранение игрока: прогресс, навыки, квесты, репутация.
+//
+// Отдельно — инвариант формата: сколько записей объявлено, столько и
+// должно быть записано. Оба места, где число бралось из размера
+// списка, а цикл под ним умел пропускать записи, разъезжали поток:
+// читатель верит числу и уходит вычитывать чужие данные. Это не
+// «часть сейва потерялась», это сейв, испорченный целиком начиная с
+// середины.
+// ------------------------------------------------------------
+void testPlayerSaveRoundTrip() {
+    group("save: прогресс игрока туда-обратно");
+
+    items::items();
+    ecs::Registry reg;
+    const ecs::Entity player = reg.create();
+
+    reg.add(player, ecs::Transform{ glm::vec3(12.5f, 70.25f, -33.75f) });
+    reg.add(player, ecs::Health{ 42.f, 155.f, 1.5f, 0.f });
+    reg.add(player, ecs::Mana{ 7.f, 99.f, 2.5f });
+    reg.add(player, ecs::Stamina{ 33.f, 120.f, 9.f });
+    // Девятый уровень даёт шестнадцать очков: двенадцать вложены,
+    // четыре свободны. Числа согласованы — иначе загрузка поправила
+    // бы свободные очки по уровню и вложенному.
+    reg.add(player, ecs::Attributes{ 5, 3, 2, 2 });
+
+    progression::Progression prog;
+    prog.xp = 123456;
+    prog.level = 9;
+    prog.availableAttrPoints = 4;
+    reg.add(player, prog);
+
+    progression::SkillTree tree;
+    tree.unspentPoints = 3;
+    tree.totalPointsEarned = 11;
+    for (u16 i = 0; i < progression::SKILL_NODE_COUNT; ++i)
+        tree.ranks[i] = (u8)(i % 3);
+    reg.add(player, tree);
+
+    factions::Reputation rep;
+    for (u8 i = 0; i < (u8)factions::FactionId::Count; ++i)
+        rep.values[i] = 100 - (i32)i * 37;
+    reg.add(player, rep);
+
+    combat::EquippedWeapon eq;
+    eq.weaponId = 77;
+    eq.enchant.id = (combat::EnchantmentId)1;
+    eq.enchant.level = 2;
+    reg.add(player, eq);
+
+    reg.add(player, combat::Combatant{});
+    reg.add(player, combat::ResonanceState{});
+
+    // Журнал квестов: один живой квест и одна запись истории.
+    quests::QuestLog qlog;
+    const ecs::Entity questEnt = reg.create();
+    quests::Quest q{};
+    q.id = 555;
+    q.progress = 3;
+    q.timeRemaining = 61.5f;
+    q.rewards.xp = 900;
+    q.rewards.gold = 250;
+    q.textSource = quests::QuestTextSource::Story;
+    q.storyChapter = 2;
+    reg.add(questEnt, q);
+    qlog.activeQuests.push_back(questEnt);
+    quests::Quest done{};
+    done.id = 111;
+    done.state = quests::QuestState::TurnedIn;
+    done.tmpl.type = quests::QuestType::Collect;
+    done.tmpl.targetBlockId = world::WOOD;
+    done.tmpl.requiredCount = 4;
+    qlog.addHistory(done);
+    reg.add(player, qlog);
+
+    save::ByteWriter w;
+    save::serializePlayer(w, reg, player);
+
+    ecs::Registry reg2;
+    const ecs::Entity p2 = reg2.create();
+    save::ByteReader r(w.data());
+    check(save::deserializePlayer(r, reg2, p2), "сохранение игрока читается");
+    check(r.ok(), "чтение без ошибок");
+    check(r.remaining() == 0, "прочитано ровно столько, сколько записано");
+
+    auto* h2 = reg2.get<ecs::Health>(p2);
+    check(h2 && h2->current == 42.f && h2->max == 155.f, "здоровье сохранилось");
+
+    auto* a2 = reg2.get<ecs::Attributes>(p2);
+    check(a2 && a2->strength == 5 && a2->agility == 3 &&
+          a2->intelligence == 2 && a2->endurance == 2, "атрибуты сохранились");
+
+    auto* pr2 = reg2.get<progression::Progression>(p2);
+    check(pr2 && pr2->xp == 123456 && pr2->level == 9 &&
+          pr2->availableAttrPoints == 4, "уровень и опыт сохранились");
+
+    auto* t2 = reg2.get<progression::SkillTree>(p2);
+    bool ranksSame = t2 != nullptr;
+    if (t2) {
+        if (t2->unspentPoints != 3 || t2->totalPointsEarned != 11) ranksSame = false;
+        for (u16 i = 0; i < progression::SKILL_NODE_COUNT; ++i)
+            if (t2->ranks[i] != (u8)(i % 3)) ranksSame = false;
+    }
+    check(ranksSame, "вложенные очки навыков сохранились до последнего узла");
+
+    auto* rp2 = reg2.get<factions::Reputation>(p2);
+    bool repSame = rp2 != nullptr;
+    if (rp2)
+        for (u8 i = 0; i < (u8)factions::FactionId::Count; ++i)
+            if (rp2->values[i] != 100 - (i32)i * 37) repSame = false;
+    check(repSame, "репутация по всем фракциям сохранилась");
+
+    auto* ql2 = reg2.get<quests::QuestLog>(p2);
+    check(ql2 && ql2->activeQuests.size() == 1, "активный квест сохранился");
+    check(ql2 && ql2->history.size() == 1, "история квестов сохранилась");
+    if (ql2 && !ql2->activeQuests.empty()) {
+        auto* q2 = reg2.get<quests::Quest>(ql2->activeQuests[0]);
+        check(q2 && q2->id == 555 && q2->progress == 3,
+              "прогресс квеста сохранился");
+    }
+
+    // --- Инвариант формата ---
+    // В журнале остался дескриптор квеста, у которого компонента уже
+    // нет: так бывает после сдачи квеста. Запись о нём пропускается —
+    // и если число записей взято из размера списка, поток разъедется.
+    {
+        auto* ql = reg.get<quests::QuestLog>(player);
+        check(ql != nullptr, "журнал квестов на месте");
+        if (ql) {
+            ql->activeQuests.push_back(reg.create());   // сущность без Quest
+            ql->activeQuests.push_back(reg.create());
+
+            save::ByteWriter w2;
+            save::serializePlayer(w2, reg, player);
+
+            ecs::Registry reg3;
+            const ecs::Entity p3 = reg3.create();
+            save::ByteReader r2(w2.data());
+            const bool okRead = save::deserializePlayer(r2, reg3, p3);
+            check(okRead && r2.ok(),
+                  "пропущенная запись квеста не ломает чтение");
+            check(r2.remaining() == 0,
+                  "поток не разъезжается: прочитано ровно записанное");
+
+            auto* rep3 = reg3.get<factions::Reputation>(p3);
+            bool repOk = rep3 != nullptr;
+            if (rep3)
+                for (u8 i = 0; i < (u8)factions::FactionId::Count; ++i)
+                    if (rep3->values[i] != 100 - (i32)i * 37) repOk = false;
+            check(repOk, "репутация после пропущенного квеста не испорчена");
+        }
+    }
+}
+
+void testSaveKeepsPointsHonest() {
+    group("атрибуты: свободные очки выводятся из уровня при загрузке");
+
+    items::items();
+    ecs::Registry reg;
+    const ecs::Entity player = reg.create();
+    reg.add(player, ecs::Attributes{ 2, 1, 0, 1 });   // вложено четыре
+    progression::Progression prog;
+    prog.level = 5;                                   // всего восемь
+    prog.availableAttrPoints = 40;                    // испорчено
+    reg.add(player, prog);
+
+    save::ByteWriter w;
+    save::serializePlayer(w, reg, player);
+    ecs::Registry reg2;
+    const ecs::Entity p2 = reg2.create();
+    save::ByteReader r(w.data());
+    check(save::deserializePlayer(r, reg2, p2), "прочитано");
+    const auto* pr = reg2.get<progression::Progression>(p2);
+    check(pr && pr->availableAttrPoints == 4,
+          "свободных ровно столько, сколько уровень дал сверх вложенного");
+}

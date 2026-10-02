@@ -1,0 +1,437 @@
+/**
+ * @file ui_system_settings.cpp
+ * @brief Интерфейс, UiSystem: настройки: вкладки и строки.
+ */
+#include "ui_system_internal.h"
+#include <algorithm>
+#include <vector>
+
+namespace ui {
+
+Rect UiSystem::settingsTabRect(u32 index) const {
+    return layout_.menuTab(index, (u32)SettingsTab::Count);
+}
+
+u32 settingsRowCount(SettingsTab tab) {
+    switch (tab) {
+        // Чувствительность, две инверсии, левша, радиус, мёртвая зона,
+        // прозрачность стика, размер и прозрачность кнопок, вход в
+        // редактор раскладки.
+        case SettingsTab::Input:  return 10u;
+        // Масштаб, прозрачность, кадры в секунду, координаты; в сборке
+        // с инструментами разработчика — ещё вход в окно отладки.
+        case SettingsTab::Ui:     return VOXEL_DEV_TOOLS ? 5u : 4u;
+        case SettingsTab::Audio:  return 3u;
+        // Язык, автосейв, его интервал, журнал; снимок мира, слои
+        // генерации и правовая информация — кнопками. Было пять при
+        // шести строках: последняя не входила в высоту прокрутки и в
+        // перебор строк проверкой настроек.
+        case SettingsTab::Game:   return 7u;
+        case SettingsTab::Render: return (u32)GfxRow::Count;
+        default:                  return 0u;
+    }
+}
+
+SettingsLayout UiSystem::settingsLayout() const {
+    SettingsLayout L;
+    // Под вкладками — панель строк; кнопка сброса — в строке
+    // заголовка, слева от закрытия. Она стояла в пикселях от низа
+    // экрана (высота − 90) и садилась на нижнюю рамку панели, а
+    // внизу под ней отнимала у строк целый ряд высоты — на 1280x720
+    // в колонку помещалось две строки, и колонок выходило шесть,
+    // по сто восемьдесят точек: подписи ложились на ползунки.
+    //
+    // Ширина — не меньше подписи: на 640x360 «RESET TO DEFAULTS» в
+    // 220 точках ужималась до пикселя шрифта, семи пикселей высотой.
+    // Больше половины строки заголовка titleAction всё равно не даст.
+    const f32 resetNeedDp =
+        (ui_.textWidth(T(StrKey::Settings_ResetAll), theme::TEXT_BODY)
+         + layout_.dp(theme::SPACE_M_DP) * 2.f) / layout_.dp(1.f);
+    L.resetAll = layout_.titleAction(std::max(RESET_W_DP, resetNeedDp));
+    L.panel  = layout_.menuBelowTabs();
+    L.rowH   = layout_.dp(theme::TOUCH_REGULAR_DP);
+    L.rowGap = layout_.dp(theme::SPACE_S_DP);
+    L.pad    = layout_.dp(theme::PANEL_PAD_DP);
+    L.colGap = layout_.dp(theme::SPACE_L_DP);
+
+    // Вкладка «Управление» содержит двенадцать строк: в один столбец
+    // это 938 точек, а дно панели на экране 1280x720 — 680. Последние
+    // четыре настройки были недостижимы, прокрутки у настроек нет.
+    // Колонок столько, сколько нужно, чтобы всё поместилось.
+    const f32 availH = L.panel.h - L.pad * 2.f;
+    const f32 innerW = L.panel.w - L.pad * 2.f;
+    const u32 fitRows = std::max(1u, (u32)((availH + L.rowGap) / (L.rowH + L.rowGap)));
+
+    // Ширина колонки зависит от их числа, а оно — от вкладки; берём
+    // худший случай, чтобы колонки не прыгали между вкладками.
+    //
+    // Колонок столько, чтобы всё встало без прокрутки, — но не уже
+    // SETTINGS_COL_MIN_DP. Не хватило ширины — колонки длиннее
+    // панели, и они листаются.
+    const u32 maxRows   = settingsRowCount(SettingsTab::Input);
+    const f32 minColW   = layout_.dp(SETTINGS_COL_MIN_DP);
+    const u32 widthCols = std::max(1u, (u32)((innerW + L.colGap) / (minColW + L.colGap)));
+    const u32 needCols  = (maxRows + fitRows - 1) / fitRows;
+    const u32 colCount  = std::max(1u, std::min(needCols, widthCols));
+    L.perCol = (maxRows + colCount - 1) / colCount;
+    L.colW = (innerW - L.colGap * (f32)(colCount - 1)) / (f32)colCount;
+    L.view = { L.panel.x + L.pad, L.panel.y + L.pad, innerW, availH };
+    L.scroll = settingsScroll.offset;
+
+    return L;
+}
+
+void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
+    drawMenuBackdrop(T(StrKey::Settings_Title));
+
+    drawCloseButton([this]() { closeToPrevious(); });
+
+    // Табы
+    const char* tabNames[(u32)SettingsTab::Count] = {
+        T(StrKey::Settings_Input),
+        T(StrKey::Settings_Ui),
+        T(StrKey::Settings_Audio),
+        T(StrKey::Settings_Game),
+        T(StrKey::Settings_Render),
+    };
+
+    for (u32 i = 0; i < (u32)SettingsTab::Count; ++i) {
+        const Rect r = settingsTabRect(i);
+        const bool active = ((u32)settingsTab == i);
+        const int idx = ui_.pushInteractiveRect(r, [this, i]() {
+            settingsTab = (SettingsTab)i;
+        });
+        const bool pressed = ui_.isInteractivePressed(idx);
+        ui_.rect(r.x, r.y, r.w, r.h,
+                 pressed ? theme::Accent
+                         : (active ? theme::PanelRaised : theme::Panel));
+        ui_.rectOutline(r.x, r.y, r.w, r.h,
+                        layout_.dp(active ? theme::STROKE_SELECTED_DP
+                                          : theme::STROKE_DP),
+                        active ? theme::Accent : theme::Stroke);
+        // Подпись вкладки — основным текстом: мелкие подписи
+        // настроек и были главной жалобой на читаемость. Узкая
+        // вкладка ужимает её, а не выпускает за рамку.
+        const f32 ts = ui_.fitScale(tabNames[i], r.w - layout_.dp(theme::SPACE_S_DP) * 2.f,
+                                    theme::TEXT_BODY);
+        const f32 tw = ui_.textWidth(tabNames[i], ts);
+        ui_.text(tabNames[i], r.x + (r.w - tw) * 0.5f,
+                 r.y + (r.h - ui_.textHeight(ts)) * 0.5f,
+                 ts, pressed ? theme::Ink : theme::TextPrimary);
+    }
+
+    auto& s = cfg::settings();
+
+    const SettingsLayout L = settingsLayout();
+    const Rect panel = L.panel;
+
+    ui_.rect(panel.x, panel.y, panel.w, panel.h, theme::Panel);
+    ui_.rectOutline(panel.x, panel.y, panel.w, panel.h,
+                    layout_.dp(theme::STROKE_DP), theme::Stroke);
+
+    // Одна ступень на все подписи настроек — самая крупная, при
+    // которой каждая встаёт в колонку. Каждая строка ужималась сама
+    // по себе, и в одной колонке соседствовали подписи двух размеров:
+    // «ЧУВСТВИТЕЛЬНОСТЬ КАМЕРЫ» мелко, «РАДИУС ДЖОЙСТИКА» крупно.
+    // Считается по подписям всех вкладок: при переключении вкладки
+    // размер не прыгает.
+    {
+        static constexpr StrKey LABELS[] = {
+            StrKey::Settings_CameraSens,   StrKey::Settings_InvertX,
+            StrKey::Settings_InvertY,      StrKey::Settings_JoystickLeft,
+            StrKey::Settings_JoystickRadius, StrKey::Settings_JoystickDeadzone,
+            StrKey::Settings_JoystickOpacity, StrKey::Settings_ButtonScale,
+            StrKey::Settings_ButtonOpacity, StrKey::Settings_ButtonLayout,
+            StrKey::Settings_UiScale,      StrKey::Settings_UiOpacity,
+            StrKey::Settings_ShowFps,      StrKey::Settings_ShowCoordinates,
+            StrKey::Settings_Master,       StrKey::Settings_Music,
+            StrKey::Settings_Sfx,          StrKey::Settings_Language,
+            StrKey::Settings_Autosave,     StrKey::Settings_AutosaveInterval,
+            StrKey::Settings_Logging,      StrKey::Settings_ViewDistance,
+            StrKey::Gfx_Preset,            StrKey::Gfx_Fov,
+            StrKey::Gfx_RenderScale,       StrKey::Gfx_FrameRate,
+            StrKey::Gfx_Brightness,        StrKey::Gfx_DynamicRes,
+            StrKey::Gfx_Vegetation,        StrKey::Gfx_VegetationAnim,
+            StrKey::Gfx_Water,             StrKey::Gfx_Sky,
+            StrKey::Gfx_Particles,         StrKey::Gfx_Ao,
+            StrKey::Gfx_Lights,            StrKey::Gfx_Shadows,
+            StrKey::Gfx_AntiAliasing,      StrKey::Gfx_EntityDistance,
+            StrKey::Gfx_ObjectDetail,
+        };
+        const f32 labelW = L.colW - layout_.dp(theme::SPACE_M_DP) * 2.f;
+        f32 ls = theme::TEXT_BODY;
+        for (StrKey k : LABELS) ls = std::min(ls, ui_.fitScale(T(k), labelW, ls));
+        ui_.setWidgetTextScale(ls);
+    }
+
+    // Не поместившееся по высоте листается пальцем — кроме касаний
+    // ползунков: там палец тянет бегунок, а не список.
+    settingsScroll.setContentHeight(
+        settingsTab == SettingsTab::Render ? graphicsTabLayout().contentH
+                                           : L.contentHeight(settingsRowCount(settingsTab)),
+        L.view.h);
+    std::vector<Rect> sliderRows;
+
+    // Строка видна — рисуется; нет — пропускается, но место за ней
+    // сохраняется: номер строки растёт в любом случае.
+    u32 rowIdx = 0;
+    auto nextRow = [&L, &rowIdx](Rect& out) -> bool {
+        out = L.row(rowIdx++);
+        return L.shown(out);
+    };
+
+    ui_.setClip(L.view);
+    switch (settingsTab) {
+        case SettingsTab::Input: {
+            // Sensitivity
+            if (Rect r; nextRow(r)) {
+                sliderRows.push_back(r);
+                sliderWidget(ui_, r, &cfg::settings().cameraSensitivity,
+                             0.1f, 5.0f, T(StrKey::Settings_CameraSens),
+                             0.05f, [this](float){ notifySettingsChanged(); });
+            }
+            // Invert X
+            if (Rect r; nextRow(r)) {
+                const int idx = ui_.pushInteractiveRect(r, [this]() {
+                    cfg::settings().invertX = !cfg::settings().invertX; notifySettingsChanged();
+                });
+                toggleWidget(ui_, r, idx, &s.invertX, T(StrKey::Settings_InvertX));
+            }
+            // Invert Y
+            if (Rect r; nextRow(r)) {
+                const int idx = ui_.pushInteractiveRect(r, [this]() {
+                    cfg::settings().invertY = !cfg::settings().invertY; notifySettingsChanged();
+                });
+                toggleWidget(ui_, r, idx, &s.invertY, T(StrKey::Settings_InvertY));
+            }
+            // Joystick left
+            if (Rect r; nextRow(r)) {
+                int idx = ui_.pushInteractiveRect(r, [this]() {
+                    cfg::settings().joystickLeftHanded = !cfg::settings().joystickLeftHanded; notifySettingsChanged();
+                });
+                toggleWidget(ui_, r, idx, &s.joystickLeftHanded,
+                             T(StrKey::Settings_JoystickLeft));
+            }
+            // Joystick radius
+            if (Rect r; nextRow(r)) {
+                sliderRows.push_back(r);
+                sliderWidget(ui_, r, &s.joystickRadius,
+                             80.f, 220.f, T(StrKey::Settings_JoystickRadius),
+                             5.f, [this](float){ notifySettingsChanged(); });
+            }
+            // Deadzone
+            if (Rect r; nextRow(r)) {
+                sliderRows.push_back(r);
+                sliderWidget(ui_, r, &s.joystickDeadzone,
+                             0.05f, 0.40f, T(StrKey::Settings_JoystickDeadzone),
+                             0.01f, [this](float){ notifySettingsChanged(); });
+            }
+            // Прозрачность джойстика
+            if (Rect r; nextRow(r)) {
+                sliderRows.push_back(r);
+                sliderWidget(ui_, r, &s.joystickOpacity,
+                             0.2f, 1.0f, T(StrKey::Settings_JoystickOpacity),
+                             0.05f, [this](float){ notifySettingsChanged(); });
+            }
+            // Размер кнопок
+            if (Rect r; nextRow(r)) {
+                sliderRows.push_back(r);
+                sliderWidget(ui_, r, &s.buttonScale,
+                             0.6f, 1.6f, T(StrKey::Settings_ButtonScale),
+                             0.05f, [this](float){ notifySettingsChanged(); });
+            }
+            // Прозрачность кнопок
+            if (Rect r; nextRow(r)) {
+                sliderRows.push_back(r);
+                sliderWidget(ui_, r, &s.buttonOpacity,
+                             0.2f, 1.0f, T(StrKey::Settings_ButtonOpacity),
+                             0.05f, [this](float){ notifySettingsChanged(); });
+            }
+            // Раскладка кнопок (ТЗ 5.2): нажал — и сразу видишь HUD,
+            // по которому раскладываешь. Тумблер «режим перемещения»
+            // заставлял выходить из настроек, чтобы увидеть, что вышло.
+            if (Rect r; nextRow(r)) {
+                drawButton(r, T(StrKey::Settings_ButtonLayout), ButtonTone::Normal,
+                           true, [this]() { openButtonLayout(); });
+            }
+            break;
+        }
+
+        case SettingsTab::Ui: {
+            if (Rect r; nextRow(r)) {
+                // Пределы — те же, что у Metrics: ползунок шёл от 0.75
+                // до 1.5, а масштаб молча упирался в 0.85 и 1.30, и
+                // крайние четверти ползунка не делали ничего.
+                sliderRows.push_back(r);
+                sliderWidget(ui_, r, &s.uiScale, theme::USER_SCALE_MIN,
+                             theme::USER_SCALE_MAX,
+                             T(StrKey::Settings_UiScale), 0.05f,
+                             [this](float){ notifySettingsChanged(); });
+            }
+            if (Rect r; nextRow(r)) {
+                sliderRows.push_back(r);
+                sliderWidget(ui_, r, &s.uiOpacity, 0.4f, 1.0f,
+                             T(StrKey::Settings_UiOpacity), 0.05f,
+                             [this](float){ notifySettingsChanged(); });
+            }
+            if (Rect r; nextRow(r)) {
+                int idx = ui_.pushInteractiveRect(r, [this]() {
+                    cfg::settings().showFps = !cfg::settings().showFps; notifySettingsChanged();
+                });
+                toggleWidget(ui_, r, idx, &s.showFps, T(StrKey::Settings_ShowFps));
+            }
+            if (Rect r; nextRow(r)) {
+                int idx = ui_.pushInteractiveRect(r, [this]() {
+                    cfg::settings().showCoordinates = !cfg::settings().showCoordinates;
+                    notifySettingsChanged();
+                });
+                toggleWidget(ui_, r, idx, &s.showCoordinates, T(StrKey::Settings_ShowCoordinates));
+            }
+#if VOXEL_DEV_TOOLS
+            // Окно отладки — рядом с остальной служебной информацией.
+            // В выпуске его нет (VOXEL_DEV_TOOLS=0, план защиты, 2.6).
+            if (Rect r; nextRow(r)) {
+                drawButton(r, T(StrKey::Debug_Open), ButtonTone::Normal, true,
+                           [this]() { openDebugWindow(); });
+            }
+#endif
+            break;
+        }
+
+        case SettingsTab::Audio: {
+            if (Rect r; nextRow(r)) {
+                sliderRows.push_back(r);
+                sliderWidget(ui_, r, &s.masterVolume, 0.f, 1.f,
+                             T(StrKey::Settings_Master), 0.05f,
+                             [this](float){ notifySettingsChanged(); });
+            }
+            if (Rect r; nextRow(r)) {
+                sliderRows.push_back(r);
+                sliderWidget(ui_, r, &s.musicVolume, 0.f, 1.f,
+                             T(StrKey::Settings_Music), 0.05f,
+                             [this](float){ notifySettingsChanged(); });
+            }
+            if (Rect r; nextRow(r)) {
+                sliderRows.push_back(r);
+                sliderWidget(ui_, r, &s.sfxVolume, 0.f, 1.f,
+                             T(StrKey::Settings_Sfx), 0.05f,
+                             [this](float){ notifySettingsChanged(); });
+            }
+            break;
+        }
+
+        case SettingsTab::Game: {
+            // Language cycle
+            if (Rect r; nextRow(r)) {
+                const char* opts[(u32)cfg::Language::Count] = {
+                    cfg::languageName(cfg::Language::English),
+                    cfg::languageName(cfg::Language::Russian),
+                };
+                u32 cur = (u32)s.language;
+                int idx = ui_.pushInteractiveRect(r, [this]() {
+                    u32 n = (u32)cfg::settings().language + 1;
+                    if (n >= (u32)cfg::Language::Count) n = 0;
+                    cfg::settings().language = (cfg::Language)n;
+                    cfg::L().setLanguage(cfg::settings().language);
+                    notifySettingsChanged();
+                });
+                cycleWidget(ui_, r, idx, T(StrKey::Settings_Language), opts,
+                            (u32)cfg::Language::Count, &cur);
+            }
+            if (Rect r; nextRow(r)) {
+                int idx = ui_.pushInteractiveRect(r, [this]() {
+                    cfg::settings().autosaveEnabled = !cfg::settings().autosaveEnabled; notifySettingsChanged();
+                });
+                toggleWidget(ui_, r, idx, &s.autosaveEnabled,
+                             T(StrKey::Settings_Autosave));
+            }
+            if (Rect r; nextRow(r)) {
+                sliderRows.push_back(r);
+                sliderWidget(ui_, r, &s.autosaveInterval, 60.f, 900.f,
+                             T(StrKey::Settings_AutosaveInterval), 30.f,
+                             [this](float){ notifySettingsChanged(); });
+            }
+            // Журнал: выключается целиком, вместе с logcat. Отчёт о
+            // падении пишется всё равно — см. core/crashlog.h.
+            if (Rect r; nextRow(r)) {
+                int idx = ui_.pushInteractiveRect(r, [this]() {
+                    cfg::settings().logEnabled = !cfg::settings().logEnabled;
+                    notifySettingsChanged();
+                });
+                toggleWidget(ui_, r, idx, &s.logEnabled,
+                             T(StrKey::Settings_Logging));
+            }
+            // Изометрический снимок мира — не настройка, а действие,
+            // поэтому кнопка, а не переключатель.
+            if (Rect r; nextRow(r)) {
+                drawButton(r, T(StrKey::Iso_Open), ButtonTone::Normal, true, [this]() {
+                    openScreen(Screen::IsoSnapshot);
+                    if (onIsoParamsChanged) onIsoParamsChanged();
+                });
+            }
+            // Слои генерации — рядом со снимком: тоже взгляд на мир
+            // сверху, только по звеньям генератора, а не рендером.
+            if (Rect r; nextRow(r)) {
+                drawButton(r, T(StrKey::GenL_Open), ButtonTone::Normal, true, [this]() {
+                    openScreen(Screen::GenLayers);
+                });
+            }
+            // Правовая информация — справка, а не настройка: чья
+            // программа, что с данными игрока, чьи библиотеки внутри.
+            // Здесь, а не в главном меню: настройки открываются и из
+            // меню, и из паузы, и меню не теряет места под игру.
+            if (Rect r; nextRow(r)) {
+                drawButton(r, T(StrKey::Legal_Open), ButtonTone::Normal, true, [this]() {
+                    openScreen(Screen::Legal);
+                });
+            }
+            break;
+        }
+
+        case SettingsTab::Render:
+            // Своя раскладка: группы с заголовками, см. settings_graphics.cpp.
+            drawGraphicsTab(sliderRows);
+            break;
+
+        default: break;
+    }
+    ui_.clearClip();
+
+    // «Сбросить всё» — обычной кнопкой и с вопросом. Красная плашка
+    // была единственной такой кнопкой в игре и кричала громче
+    // заголовка; об опасности говорит подтверждение, как у удаления
+    // сохранения и выхода.
+    drawButton(L.resetAll, T(StrKey::Settings_ResetAll), ButtonTone::Normal, true,
+               [this]() {
+        askConfirm(T(StrKey::Settings_ResetAll), T(StrKey::Reset), [this]() {
+            cfg::Settings def{};
+            // Пресет по умолчанию — Auto, и он начинает со своего
+            // уровня, а не с полей по умолчанию.
+            cfg::applyPreset(def.graphics);
+            cfg::settings() = def;
+            cfg::L().setLanguage(cfg::settings().language);
+            // Через общий путь: он пересобирает раскладку. Сброс звал
+            // игру напрямую, и сброшенный масштаб интерфейса вступал
+            // в силу только со следующим ползунком — посреди его
+            // перетаскивания.
+            notifySettingsChanged();
+        });
+    });
+    ui_.setWidgetTextScale(theme::TEXT_BODY);
+
+    bool onSlider = false;
+    if (ui_.hasActivePointer())
+        for (const Rect& r : sliderRows)
+            if (r.contains(ui_.pointerX(), ui_.pointerY())) onSlider = true;
+    feedScrollDrag(settingsScroll, L.view, onSlider);
+    // Полоса прокрутки: видно, что вниз есть ещё.
+    if (settingsScroll.maxOffset > 0.f) {
+        const f32 bw = layout_.dp(theme::SPACE_XS_DP);
+        const f32 content = L.view.h + settingsScroll.maxOffset;
+        const f32 bh = std::max(layout_.dp(theme::SPACE_L_DP), L.view.h * L.view.h / content);
+        const f32 by = L.view.y + (L.view.h - bh) * (settingsScroll.offset / settingsScroll.maxOffset);
+        ui_.rect(panel.x + panel.w - bw * 2.f, by, bw, bh, theme::Stroke);
+    }
+}
+
+} // namespace ui

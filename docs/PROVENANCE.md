@@ -118,12 +118,12 @@
 | компонент | версия | лицензия | в сборке |
 |---|---|---|---|
 | GLM | 1.1.0, коммит `6f14f479` | MIT | вкомпилирован |
-| EnTT | v3.13.2 | MIT | вкомпилирован |
-| toml++ | v3.4.0 | MIT | вкомпилирован |
-| Vulkan-Headers | v1.3.280 | Apache-2.0 или MIT | объявления |
+| EnTT | v3.13.2, коммит `78213075` | MIT | вкомпилирован |
+| toml++ | v3.4.0, коммит `30172438` | MIT | вкомпилирован |
+| Vulkan-Headers | v1.3.280, коммит `577baa05` | Apache-2.0 или MIT | объявления |
 | android_native_app_glue | NDK 26.1.10909125 | Apache-2.0 | вкомпилирован |
 | LLVM libc++ | NDK 26.1.10909125 | Apache-2.0 с исключениями LLVM | `libc++_shared.so` в APK |
-| SDL3 | release-3.4.16 | zlib | сборки для компьютера; в Windows — статически |
+| SDL3 | release-3.4.16, коммит `fa2c02bb` | zlib | сборки для компьютера; в Windows — статически |
 | zlib | Android и Linux — системная; Windows — 1.3.1, коммит `51b7f2ab` | zlib | Android и Linux — не распространяется; Windows — вкомпилирована |
 | рантайм MinGW-w64 | 11.0.1, пакеты Ubuntu 24.04 | ZPL-2.1 и другие (текст — в уведомлениях) | только Windows, статически |
 | winpthreads | 11.0.1, пакеты Ubuntu 24.04 | MIT и BSD-3-Clause | только Windows, статически |

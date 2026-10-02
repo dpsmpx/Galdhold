@@ -56,6 +56,8 @@
 #include "vk/vk_texture.h"
 #include "world/day_cycle.h"
 #include "world/noise.h"
+#include "world/voxel_world.h"
+#include "world/world_source.h"
 
 #include <algorithm>
 #include <atomic>
@@ -64,7 +66,9 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <limits>
+#include <memory>
 #include <set>
 #include <string>
 #include <thread>
@@ -2428,6 +2432,154 @@ void testVulkanGuards() {
 }
 
 // ------------------------------------------------------------
+// Деструктор мира ждёт выполняющуюся задачу, сколько бы она ни шла
+//
+// Раньше он ждал счётчик задач не дольше пяти секунд и шёл дальше:
+// задача длиннее переживала мир и писала в освобождённую память. Здесь
+// задача источника идёт дольше этих пяти секунд, и мир обязан стоять,
+// пока она не кончится. Дольше пяти секунд — нарочно: короче прошёл бы
+// и прежний деструктор.
+// ------------------------------------------------------------
+namespace {
+/// Источник, чья фоновая подготовка идёт, пока её не отпустят.
+class HeldPrefetchSource final : public world::WorldSource {
+public:
+    /// 0 — задача не начата, 1 — идёт, 2 — отпущена, 3 — закончена.
+    explicit HeldPrefetchSource(std::atomic<int>& stage) : stage_(&stage) {}
+    u64 seed() const override { return 1; }
+    void generate(world::Chunk&) const override {}
+    i32 surfaceHeight(i32, i32) const override { return 0; }
+    u16 boundaryBlock() const override { return 1; }
+    void prefetch(const glm::vec3&, i32, std::vector<std::function<void()>>& tasks) override {
+        if (asked_) return;
+        asked_ = true;
+        std::atomic<int>* s = stage_;
+        tasks.push_back([s] {
+            s->store(1);
+            while (s->load() != 2) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            s->store(3);
+        });
+    }
+private:
+    std::atomic<int>* stage_;
+    bool asked_ = false;
+};
+} // namespace
+
+void testWorldWaitsRunningTask() {
+    group("мир: деструктор ждёт выполняющуюся задачу");
+
+    jobs::gJobs.start(2);
+    std::atomic<int> stage{0};
+    auto w = std::make_unique<world::VoxelWorld>(
+        std::make_unique<HeldPrefetchSource>(stage), 1);
+    w->update(glm::vec3(0.f));
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (stage.load() == 0 && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    check(stage.load() == 1, "задача источника пошла");
+
+    std::atomic<bool> destroyed{false};
+    std::thread killer([&] { w.reset(); destroyed.store(true); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(5500));
+    check(!destroyed.load(), "через 5,5 с задача ещё идёт — и мир ещё стоит");
+    stage.store(2);
+    killer.join();
+    check(destroyed.load() && stage.load() == 3, "мир разрушен после конца задачи");
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Запас освобождённых чанков
+//
+// Новый чанк дорог первым касанием страниц, и мир при движении
+// заводит и отпускает их по восьми за кадр (A5). Отпущенный чанк
+// возвращается в запас сам и выдаётся следующим — той же памятью, но
+// чистым: прежний чанк не должен просочиться ни одним полем.
+// ------------------------------------------------------------
+void testChunkPool() {
+    group("мир: запас освобождённых чанков");
+
+    auto pool = std::make_shared<world::ChunkPool>();
+    const world::Chunk* first = nullptr;
+    {
+        auto c = world::ChunkPool::take(pool);
+        first = c.get();
+        c->coord = { 3, 0, -4 };
+        c->voxels[123] = 7;
+        c->surfaceY[5] = 40;
+        c->waterFlow[6] = 2;
+        c->seaLevel = 12;
+        c->flora.emplace_back();
+        c->generated.store(true);
+        c->removed.store(true);
+        c->queuedForUpload.store(true);
+        c->version.store(9);
+        c->meshSeq.store(4);
+        c->requestedAt = 5.0;
+        c->shownOnce = true;
+        check(pool->size() == 0, "взятый чанк в запасе не числится");
+    }
+    check(pool->size() == 1, "отпущенный чанк вернулся в запас");
+    {
+        auto c = world::ChunkPool::take(pool);
+        check(c.get() == first, "следующий чанк — из запаса, та же память");
+        const bool clean =
+            c->coord == glm::ivec3(0) && c->voxels[123] == 0 && c->surfaceY[5] == 0 &&
+            c->waterFlow[6] == 0 && c->seaLevel == world::Chunk::NO_SEA && c->flora.empty() &&
+            !c->generated.load() && !c->removed.load() && !c->queuedForUpload.load() &&
+            c->version.load() == 0 && c->meshSeq.load() == 0 && c->requestedAt < 0.0 &&
+            !c->shownOnce;
+        check(clean, "и чистый, как новый: ни одно поле прежнего не осталось");
+    }
+
+    {
+        std::vector<std::shared_ptr<world::Chunk>> many;
+        for (usize i = 0; i < world::ChunkPool::CAPACITY + 8; ++i)
+            many.push_back(world::ChunkPool::take(pool));
+        many.clear();
+        check(pool->size() == world::ChunkPool::CAPACITY,
+              "запас не больше CAPACITY — лишние отданы системе");
+    }
+    {
+        auto c = world::ChunkPool::take(pool);
+        pool.reset();
+        c.reset();
+        check(true, "чанк, переживший владельца запаса, отпускается без падения");
+    }
+
+    // Мир берёт новые чанки из запаса, а выгруженные возвращаются туда.
+    jobs::gJobs.start(2);
+    {
+        std::atomic<int> stage{ 2 };
+        world::VoxelWorld w(std::make_unique<HeldPrefetchSource>(stage), 2);
+        auto settle = [&] {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (w.pendingJobs() > 0 && std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        };
+        std::vector<world::ChunkCoord> coords;
+        for (i32 x = 0; x < 6; ++x) {
+            w.getChunk(x, 0);
+            coords.push_back({ x, 0 });
+        }
+        settle();
+        check(w.pooledChunks() == 0, "до выгрузки запас пуст");
+        w.removeChunks(coords);
+        settle();
+        (void)w.pollMeshesReady();
+        // Задача отпускает чанк чуть позже, чем снимает счётчик.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (w.pooledChunks() < coords.size() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        check(w.pooledChunks() == coords.size(), "выгруженные чанки вернулись в запас");
+        w.getChunk(100, 100);
+        check(w.pooledChunks() == coords.size() - 1, "новый чанк мира взят из запаса");
+    }
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
 // Выбор видеокарты
 //
 // На компьютере их бывает две: встроенная в процессор и дискретная.
@@ -3380,47 +3532,62 @@ void testKeyedRandom() {
           "житель с тем же ключом решает одинаково в любом сеансе");
 }
 
-int main() {
+// Проверки по подстроке имени (как у проверок игры): без аргументов — все.
+static int    g_argc = 0;
+static char** g_argv = nullptr;
+static bool wanted(const char* name) {
+    if (g_argc <= 1) return true;
+    for (int i = 1; i < g_argc; ++i)
+        if (std::strstr(name, g_argv[i])) return true;
+    return false;
+}
+#define RUN(f) do { if (wanted(#f)) f(); } while (0)
+
+int main(int argc, char** argv) {
+    g_argc = argc;
+    g_argv = argv;
     std::printf("hostcheck: проверки движка\n");
-    testNoise();
-    testRegistry();
-    testMemory();
-    testJobSystem();
-    testSaveFormat();
-    testDayCycle();
-    testRenderPassSync();
-    testBufferMapContract();
-    testFailedUploadGoesBackToTheQueue();
-    testFrameBudgetControllers();
-    testShadowCascades();
-    testPassSweepMasks();
-    testClipboardLogTrimming();
-    testDebugMetricsAggregation();
-    testDebugThresholds();
-    testLogRing();
-    testSystemInfo();
-    testUiTapSurvivesRedraw();
-    testFacingTurnsSmoothly();
-    testRigResolveRotatesParts();
-    testPngIsReadableByOthers();
-    testIsoSnapshotIsTerrainOnlyAndTimeless();
-    testIsoChunksAndFileName();
-    testIsoProjectionIsTrulyIsometric();
-    testIsoAreaAndOrientation();
-    testHumanoidRigIsWholeBody();
-    testVulkanGuards();
-    testDeviceChoice();
-    testUiGeometry();
-    testHeadlessPlatform();
-    testFixedStep();
-    testStableIds();
-    testKeyedRandom();
-    testCommandQueue();
-    testParticipantHelpers();
-    testTomlData();
-    testDictionary();
-    testSaveFile();
-    testWorldCatalog();
-    testRegistryServices();
+    RUN(testNoise);
+    RUN(testRegistry);
+    RUN(testMemory);
+    RUN(testJobSystem);
+    RUN(testSaveFormat);
+    RUN(testDayCycle);
+    RUN(testRenderPassSync);
+    RUN(testBufferMapContract);
+    RUN(testFailedUploadGoesBackToTheQueue);
+    RUN(testFrameBudgetControllers);
+    RUN(testShadowCascades);
+    RUN(testPassSweepMasks);
+    RUN(testClipboardLogTrimming);
+    RUN(testDebugMetricsAggregation);
+    RUN(testDebugThresholds);
+    RUN(testLogRing);
+    RUN(testSystemInfo);
+    RUN(testUiTapSurvivesRedraw);
+    RUN(testFacingTurnsSmoothly);
+    RUN(testRigResolveRotatesParts);
+    RUN(testPngIsReadableByOthers);
+    RUN(testIsoSnapshotIsTerrainOnlyAndTimeless);
+    RUN(testIsoChunksAndFileName);
+    RUN(testIsoProjectionIsTrulyIsometric);
+    RUN(testIsoAreaAndOrientation);
+    RUN(testHumanoidRigIsWholeBody);
+    RUN(testVulkanGuards);
+    RUN(testDeviceChoice);
+    RUN(testWorldWaitsRunningTask);
+    RUN(testChunkPool);
+    RUN(testUiGeometry);
+    RUN(testHeadlessPlatform);
+    RUN(testFixedStep);
+    RUN(testStableIds);
+    RUN(testKeyedRandom);
+    RUN(testCommandQueue);
+    RUN(testParticipantHelpers);
+    RUN(testTomlData);
+    RUN(testDictionary);
+    RUN(testSaveFile);
+    RUN(testWorldCatalog);
+    RUN(testRegistryServices);
     return summary();
 }

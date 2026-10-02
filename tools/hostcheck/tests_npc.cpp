@@ -1,0 +1,2397 @@
+// ============================================================
+// tools/hostcheck/tests_npc.cpp — проверки VoxelRPG,
+// жители и звери: походка, ИИ, рождение, поиск пути.
+//
+// Общее — tests_common.h, порядок запуска — tests_main.cpp.
+// ============================================================
+#include "tests_common.h"
+
+// ------------------------------------------------------------
+// Твари опасны с первых минут.
+//
+// Раньше волк кусал на четыре раз в полторы секунды, а здоровье
+// игрока отрастало и посреди драки: стоящего столбом новичка первый
+// же зверь убивал больше минуты, и бой не стоил ничего.
+// ------------------------------------------------------------
+void testMobsThreatenNewPlayer() {
+    group("бой: твари опасны игроку первого уровня");
+
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(0.f, 80.f, 0.f));
+    progression::tickProgression(reg, 0.01f);
+    const auto& d = progression::derivedOf(reg, pl.entity());
+
+    auto secondsToKill = [&](u16 id) {
+        const mobs::MobDef& def = mobs::mobRegistry().get(id);
+        const f32 beat = mobs::MOB_ATTACK_COOLDOWN + def.windupTime;
+        // Яд не складывается, а продлевается: за такт он успевает
+        // отработать не дольше самого такта.
+        const f32 hit  = def.attackDamage * (1.f - d.damageResistPhysical)
+                       + def.poisonDps * std::min(def.poisonTime, beat);
+        return d.maxHealth / (hit / beat);
+    };
+
+    char m[200];
+    u32 hostile = 0;
+    for (u16 id = mobs::MOB_NONE + 1; id < mobs::MOB_COUNT; ++id) {
+        const mobs::MobDef& def = mobs::mobRegistry().get(id);
+        if (!def.hostile || def.isBoss || def.attackDamage <= 0.f) continue;
+        ++hostile;
+        const f32 t = secondsToKill(id);
+        std::snprintf(m, sizeof(m), "%s убивает стоящего новичка за %.0f с",
+                      def.name, (double)t);
+        check(t >= 8.f && t <= 40.f, m);
+    }
+    check(hostile >= 5, "враждебных тварей хватает");
+
+    const f32 wolf = secondsToKill(mobs::MOB_WOLF);
+    std::snprintf(m, sizeof(m), "стая из трёх волков — за %.0f с", (double)(wolf / 3.f));
+    check(wolf / 3.f < 12.f, m);
+    for (u16 id : { (u16)mobs::MOB_BOSS_WARDEN, (u16)mobs::MOB_BOSS_HOLLOW }) {
+        const f32 t = secondsToKill(id);
+        std::snprintf(m, sizeof(m), "босс %s — за %.0f с",
+                      mobs::mobRegistry().get(id).name, (double)t);
+        check(t < 12.f, m);
+    }
+}
+
+// ------------------------------------------------------------
+// Ориентация сущностей: ни одно направление не даёт бокового хода.
+//
+// Соглашение задаёт yaw = atan2(vel.x, vel.z): ноль в +Z, угол растёт
+// к +X. Шейдер mob.vert ему следовал, а mob_renderer.cpp и
+// npc_renderer.cpp применяли поворот ПРОТИВОПОЛОЖНОЙ ручности.
+// Совпадение получалось только при движении вдоль Z; при любой
+// составляющей по X положения частей зеркалились, а геометрия частей
+// нет — тело собиралось наизнанку. Это и был «идёт боком».
+//
+// Проверок на направления не было вовсе, поэтому ошибка дожила до
+// экрана.
+// ------------------------------------------------------------
+void testEntityFacingHasNoSidewaysMotion() {
+    group("ориентация: боком никто не ходит");
+
+    constexpr f32 PI = 3.14159265359f;
+
+    // ---- 1. yaw смотрит туда, куда движется ----
+    struct Dir { f32 x, z; const char* name; };
+    const Dir dirs[] = {
+        {  0.f,  1.f, "+Z север"    },
+        {  1.f,  0.f, "+X восток"   },
+        {  0.f, -1.f, "-Z юг"       },
+        { -1.f,  0.f, "-X запад"    },
+        {  1.f,  1.f, "северо-восток" },
+        { -1.f,  1.f, "северо-запад"  },
+        {  1.f, -1.f, "юго-восток"    },
+        { -1.f, -1.f, "юго-запад"     },
+    };
+
+    int bad = 0;
+    for (const auto& d : dirs) {
+        const f32 len = std::sqrt(d.x * d.x + d.z * d.z);
+        const glm::vec3 want{ d.x / len, 0.f, d.z / len };
+        const f32 yaw = orient::yawFromDirection(d.x, d.z);
+        const glm::vec3 fwd = orient::forward(yaw);
+
+        // Направление взгляда должно совпасть с направлением движения.
+        const f32 dot = fwd.x * want.x + fwd.z * want.z;
+        if (dot < 0.999f) {
+            ++bad;
+            char m[160];
+            std::snprintf(m, sizeof(m), "%s: взгляд не совпал с движением (dot %.3f)",
+                          d.name, dot);
+            check(false, m);
+        }
+
+        // Боковая составляющая взгляда относительно движения — ноль.
+        // Именно она и означает «идёт боком».
+        const glm::vec3 rt = orient::right(yaw);
+        const f32 side = rt.x * want.x + rt.z * want.z;
+        if (std::fabs(side) > 0.001f) {
+            ++bad;
+            char m[160];
+            std::snprintf(m, sizeof(m), "%s: боковая составляющая %.3f", d.name, side);
+            check(false, m);
+        }
+    }
+    check(bad == 0, "во всех восьми направлениях модель смотрит вперёд");
+
+    // ---- 2. Процессорный поворот совпадает с шейдерным ----
+    //
+    // Ровно та ошибка, которая была: две формулы разной ручности.
+    // Сверяем orient::rotateY с формулой из mob.vert ЧИСЛЕННО.
+    {
+        int mism = 0;
+        for (int i = 0; i < 16; ++i) {
+            const f32 yaw = -PI + (f32)i * (2.f * PI / 16.f);
+            const f32 c = std::cos(yaw), s = std::sin(yaw);
+            for (const glm::vec3 v : { glm::vec3(1,0,0), glm::vec3(0,0,1),
+                                       glm::vec3(0.3f,0.5f,-0.7f) }) {
+                // Дословно из mob.vert.
+                const glm::vec3 shader{ v.x * c + v.z * s, v.y, -v.x * s + v.z * c };
+                const glm::vec3 cpu = orient::rotateY(v, yaw);
+                if (std::fabs(shader.x - cpu.x) > 1e-5f ||
+                    std::fabs(shader.y - cpu.y) > 1e-5f ||
+                    std::fabs(shader.z - cpu.z) > 1e-5f) ++mism;
+            }
+        }
+        check(mism == 0, "поворот на процессоре совпадает с шейдерным");
+    }
+
+    // Локальное +Z обязано уходить в направление взгляда: это и есть
+    // определение «модель смотрит вперёд».
+    {
+        int bad2 = 0;
+        for (int i = 0; i < 16; ++i) {
+            const f32 yaw = -PI + (f32)i * (2.f * PI / 16.f);
+            const glm::vec3 nose = orient::rotateY(glm::vec3(0, 0, 1), yaw);
+            const glm::vec3 fwd  = orient::forward(yaw);
+            if (std::fabs(nose.x - fwd.x) > 1e-5f ||
+                std::fabs(nose.z - fwd.z) > 1e-5f) ++bad2;
+        }
+        check(bad2 == 0, "локальное +Z уходит ровно в направление взгляда");
+    }
+
+    // ---- 3. Шейдер не разошёлся с соглашением ----
+    //
+    // Поворот в шейдере теперь кватернионный: одним углом повёрнутую
+    // в суставе конечность выразить нельзя. Значит и сверять надо
+    // кватернион — но ровно так же, как раньше сверяли матрицу:
+    // дословной транскрипцией шейдерной формулы и численным
+    // сравнением. Раньше здесь искалась строка `local.x * c + ...`,
+    // и после перехода на кватернион такая проверка ловила бы не
+    // расхождение соглашений, а лишь то, что текст шейдера изменился.
+    {
+        // Дословно из voxmodel.vert:
+        //   return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+        auto shaderQrot = [](const glm::vec4& q, const glm::vec3& v) {
+            const glm::vec3 x{ q.x, q.y, q.z };
+            return v + 2.f * glm::cross(x, glm::cross(x, v) + q.w * v);
+        };
+
+        int mism = 0, mismYaw = 0;
+        for (int i = 0; i < 16; ++i) {
+            const f32 yaw = -PI + (f32)i * (2.f * PI / 16.f);
+            const glm::vec4 q = orient::yawQuat(yaw);
+            for (const glm::vec3 v : { glm::vec3(1,0,0), glm::vec3(0,0,1),
+                                       glm::vec3(0.3f,0.5f,-0.7f) }) {
+                const glm::vec3 sh  = shaderQrot(q, v);
+                const glm::vec3 cpu = orient::qrot(q, v);
+                if (glm::length(sh - cpu) > 1e-5f) ++mism;
+                // И главное: кватернион вокруг +Y обязан давать ровно
+                // тот же поворот, что единственная законная матрица.
+                if (glm::length(sh - orient::rotateY(v, yaw)) > 1e-5f) ++mismYaw;
+            }
+        }
+        check(mism == 0, "orient::qrot повторяет формулу шейдера");
+        check(mismYaw == 0, "кватернион вокруг +Y совпадает с rotateY");
+
+        // Текст шейдера всё же читаем — но на форму поворота, а не на
+        // конкретные символы: подмена qrot матрицей другой ручности
+        // численную проверку выше обошла бы стороной.
+        for (const char* n : { "app/src/main/cpp/shaders/projectile.vert",
+                               "app/src/main/cpp/shaders/voxmodel.vert" }) {
+            const std::string vs = readSource(n);
+            if (vs.empty()) continue;
+            const bool ok =
+                vs.find("qrot(vec4 q, vec3 v)") != std::string::npos &&
+                vs.find("v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v)")
+                    != std::string::npos &&
+                vs.find("in vec4 iRot") != std::string::npos;
+            check(ok, "шейдер поворачивает тем же кватернионом");
+        }
+    }
+
+    // ---- 3б. Кватернион по направлению ----
+    //
+    // Нужен там, где движение не горизонтально: стрела с гравитацией
+    // падает, и одного yaw ей мало.
+    {
+        int bad3 = 0;
+        const glm::vec3 dirs[] = {
+            { 0, 0, 1 }, { 1, 0, 0 }, { 0, 0, -1 }, { -1, 0, 0 },
+            { 0, 1, 0 }, { 0, -1, 0 }, { 0.3f, -0.8f, 0.5f },
+            { -2.f, 1.f, -3.f },
+        };
+        for (const glm::vec3& d : dirs) {
+            const glm::vec3 nose =
+                orient::qrot(orient::dirQuat(d), glm::vec3(0, 0, 1));
+            if (glm::length(nose - glm::normalize(d)) > 1e-4f) ++bad3;
+        }
+        check(bad3 == 0, "dirQuat уводит модельное +Z ровно в направление");
+
+        // Кватернион обязан быть единичным: ненормированный растянет
+        // коробку вместе с поворотом.
+        int notUnit = 0;
+        for (const glm::vec3& d : dirs)
+            if (std::fabs(glm::length(orient::dirQuat(d)) - 1.f) > 1e-4f)
+                ++notUnit;
+        check(notUnit == 0, "и остаётся единичным");
+
+        const glm::vec4 z = orient::dirQuat(glm::vec3(0.f));
+        check(std::fabs(z.w - 1.f) < 1e-6f,
+              "нулевое направление не поворачивает ни на что");
+
+        // Горизонтальное направление обязано совпасть с yaw: иначе у
+        // стрелы и у существа «вперёд» разные.
+        int mismYaw2 = 0;
+        for (int i = 0; i < 16; ++i) {
+            const f32 yaw = -PI + (f32)i * (2.f * PI / 16.f);
+            const glm::vec3 f = orient::forward(yaw);
+            const glm::vec3 a = orient::qrot(orient::dirQuat(f), glm::vec3(0,0,1));
+            const glm::vec3 b = orient::qrot(orient::yawQuat(yaw), glm::vec3(0,0,1));
+            if (glm::length(a - b) > 1e-4f) ++mismYaw2;
+        }
+        check(mismYaw2 == 0, "по горизонтали dirQuat и yawQuat согласны");
+    }
+
+    // ---- 4. Рендеры не считают поворот сами ----
+    //
+    // Именно самодельный расчёт в рендере и разошёлся с шейдером.
+    // Поэтому требование не «вызывай rotateY», а строже: своей
+    // тригонометрии в рендере быть не должно вовсе, поворот приходит
+    // из общего места — orient:: или entity::resolve.
+    for (const char* f : { "app/src/main/cpp/src/render/mob_renderer.cpp",
+                           "app/src/main/cpp/src/render/npc_renderer.cpp" }) {
+        const std::string src = readSource(f);
+        if (src.empty()) continue;
+        check(src.find("off.x * c - off.z * s") == std::string::npos,
+              "в рендере не осталось поворота противоположной ручности");
+        check(src.find("std::cos(") == std::string::npos &&
+              src.find("std::sin(") == std::string::npos,
+              "рендер не считает синусов и косинусов сам");
+        check(src.find("orient::") != std::string::npos ||
+              src.find("entity::resolve(") != std::string::npos,
+              "рендер поворачивает общей функцией");
+        check(src.find("ecs::Facing") != std::string::npos,
+              "и берёт угол из состояния сущности, а не считает его");
+    }
+}
+
+// ------------------------------------------------------------
+// Оснастка: иерархия, опора, вращение вместо сдвига.
+//
+// Прежняя «оснастка» была плоским списком коробок со смещением от
+// начала сущности: ни родителя, ни своей системы координат. Собрать
+// «торс → бедро → голень» было не на чем, и анимация СДВИГАЛА
+// коробку вперёд-назад вместо поворота в суставе — нога ехала
+// параллельно себе, отсюда «плывущая» походка.
+//
+// Причина лежала глубже: формат инстанса нёс один угол на коробку и
+// повёрнутую конечность выразить не мог.
+// ------------------------------------------------------------
+void testRigHierarchyIsSound() {
+    group("оснастка: иерархия и опора");
+
+    int problems = 0;
+    for (u16 id = 1; id < mobs::MOB_COUNT; ++id) {
+        const entity::Rig& rig = mobs::rigFor(id);
+        const mobs::MobDef& d = mobs::mobRegistry().get(id);
+        const char* name = d.name;
+        if (rig.count == 0) continue;
+
+        // ---- 1. Родитель стоит РАНЬШЕ ребёнка ----
+        //
+        // Иначе сборка в один проход прочитает недосчитанного
+        // родителя, и часть уедет неизвестно куда.
+        for (u8 i = 0; i < rig.count; ++i) {
+            const i8 par = rig.parts[i].parent;
+            if (par < 0) continue;
+            if (par < (i8)i) continue;
+            ++problems;
+            char m[160];
+            std::snprintf(m, sizeof(m), "%s: часть %u ссылается на родителя %d впереди себя",
+                          name ? name : "?", i, (int)par);
+            check(false, m);
+        }
+
+        // ---- 2. Корень один и он невидим ----
+        int roots = 0;
+        for (u8 i = 0; i < rig.count; ++i)
+            if (rig.parts[i].parent < 0) ++roots;
+        if (roots != 1) {
+            ++problems;
+            char m[160];
+            std::snprintf(m, sizeof(m), "%s: корней %d, а должен быть один", 
+                          name ? name : "?", roots);
+            check(false, m);
+        }
+
+        // ---- 3. У каждой ноги есть голень ----
+        //
+        // Нога одной коробкой гнуться не может: колено нужно, чтобы
+        // ступня описывала дугу, а не ехала прямой.
+        const entity::PartRole ups[] = {
+            entity::PartRole::UpperLegFL, entity::PartRole::UpperLegFR,
+            entity::PartRole::UpperLegBL, entity::PartRole::UpperLegBR };
+        const entity::PartRole los[] = {
+            entity::PartRole::LowerLegFL, entity::PartRole::LowerLegFR,
+            entity::PartRole::LowerLegBL, entity::PartRole::LowerLegBR };
+        for (int k = 0; k < 4; ++k) {
+            bool hasUp = false, hasLo = false;
+            for (u8 i = 0; i < rig.count; ++i) {
+                if (rig.parts[i].role == ups[k]) hasUp = true;
+                if (rig.parts[i].role == los[k]) hasLo = true;
+            }
+            if (hasUp == hasLo) continue;
+            ++problems;
+            char m[160];
+            std::snprintf(m, sizeof(m), "%s: у ноги %d есть бедро без голени или наоборот",
+                          name ? name : "?", k);
+            check(false, m);
+        }
+
+        // ---- 3б. Модель того же размера, что и коллайдер ----
+        //
+        // Иначе визуал и физика расходятся: по существу промахиваются
+        // там, где оно выглядит задетым, и наоборот. Раньше расходились
+        // сильно — у Каменного стража модель была 4.35 при коллайдере
+        // 3.40, почти на метр выше того, во что попадают.
+        //
+        // Сверяем по МАКУШКЕ, то есть с ушами и рогами: силуэт — это
+        // то, что видно, а не то, что осталось после вычитания примет.
+        {
+            const f32 top = entity::highestPoint(rig, rig.rest, 0.f);
+            if (std::fabs(top - d.bodyHeight) > 0.02f * d.bodyHeight + 0.01f) {
+                ++problems;
+                char m[176];
+                std::snprintf(m, sizeof(m),
+                              "%s: модель ростом %.2f при коллайдере %.2f",
+                              name ? name : "?", top, d.bodyHeight);
+                check(false, m);
+            }
+        }
+
+        // ---- 4. Опора: существо стоит на земле ----
+        //
+        // Ни парящих, ни утопленных. Начало сущности — точка опоры,
+        // значит низ модели в покое должен быть у нуля.
+        const f32 lo = entity::lowestPoint(rig, rig.rest, 0.f);
+        if (std::fabs(lo) > 0.35f) {
+            ++problems;
+            char m[176];
+            std::snprintf(m, sizeof(m), "%s: низ модели на %.2f от точки опоры",
+                          name ? name : "?", lo);
+            check(false, m);
+        }
+    }
+    check(problems == 0, "оснастка всех видов состоятельна");
+}
+
+void testGuardsDefendTheVillage() {
+    group("деревня: защитники сражаются");
+
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+    npc::npcRegistry();
+
+    // Часы мира: распорядок жителя считается по ним. По умолчанию они
+    // стоят на 0.30 суток — рабочие часы, как было до распорядка.
+    world::DayCycle day;
+
+    char m[220];
+
+    // ---- 1. Оружие есть у защитников и только у них ----
+    {
+        struct Case { u16 id; bool armed; const char* what; };
+        const Case cases[] = {
+            { npc::NPC_GUARD,       true,  "стражник" },
+            { npc::NPC_BLACKSMITH,  true,  "кузнец" },
+            { npc::NPC_VILLAGER,    false, "селянин" },
+            { npc::NPC_TRADER,      false, "торговец" },
+            { npc::NPC_QUEST_GIVER, false, "староста" },
+        };
+        for (const Case& c : cases) {
+            const npc::NpcDef& d = npc::npcRegistry().get(c.id);
+            const bool armed = d.weaponId != combat::WEAPON_NONE;
+            std::snprintf(m, sizeof(m), "%s %s оружие", c.what,
+                          armed ? "носит" : "не носит");
+            check(armed == c.armed, m);
+            std::snprintf(m, sizeof(m), "%s %s деревню", c.what,
+                          d.defender ? "защищает" : "не защищает");
+            check(d.defender == c.armed, m);
+        }
+    }
+
+    // ---- 2. Оружие видно на модели ----
+    //
+    // «Дали оружие» должно быть видно с порога, а не только в таблице
+    // урона.
+    {
+        // Оружие больше не вшито в скелет коробкой: в руке рисуется
+        // модель самого предмета (см. «существа: в кадр уходят
+        // воксельные модели»). Здесь — что держать есть чем, и держит
+        // РУКА, а не торс: иначе при замахе рука уходит, а меч висит.
+        const entity::Rig& guard = npc::rigFor(npc::NPC_GUARD, 0x1234u);
+        const bool arm = guard.hand >= 0 && guard.hand < (i8)guard.count &&
+                         guard.parts[guard.hand].role == entity::PartRole::LowerArmR;
+        check(arm, "стражник держит оружие предплечьем правой руки");
+        check(items::items().itemForWeapon(
+                  npc::npcRegistry().get(npc::NPC_GUARD).weaponId) != items::ITEM_NONE,
+              "и у его оружия есть предмет, модель которого видна в руке");
+    }
+
+    // ---- 3. Настоящий бой на площадке ----
+    jobs::gJobs.start(2);
+    {
+        constexpr u64 SEED = 0xDEFEA7u;
+        world::ChunkManager world(SEED, 2);
+        bool ready = false;
+        for (int i = 0; i < 900 && !ready; ++i) {
+            world.update({ 8.f, 70.f, 8.f });
+            ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
+            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        check(ready, "мир построен");
+        if (!ready) { jobs::gJobs.stop(); return; }
+
+        const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+        auto clearArena = [&]() {
+            for (i32 z = -40; z <= 40; ++z)
+                for (i32 x = -40; x <= 40; ++x) {
+                    world.setVoxel(x, F - 1, z, world::STONE);
+                    for (i32 y = F; y < F + 6; ++y)
+                        world.setVoxel(x, y, z, world::AIR);
+                }
+        };
+        clearArena();
+
+        const glm::vec3 nowhere{ 500.f, (f32)F, 500.f };   // игрока рядом нет
+        auto tick = [&](ecs::Registry& reg, f32 seconds) {
+            const f32 dt = 1.f / 60.f;
+            for (f32 t = 0.f; t < seconds; t += dt) {
+                npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, nowhere }), day, dt);
+                mobs::updateMobs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
+                combat::tickStatuses(reg, dt);
+            }
+        };
+
+        // ---- Стражник против волка ----
+        {
+            ecs::Registry reg;
+            const ecs::Entity guard = npc::spawnNpc(
+                world, reg, npc::NPC_GUARD, { 8.5f, (f32)F, 8.5f }, 1);
+            const ecs::Entity wolf = mobs::spawnMob(
+                world, reg, mobs::MOB_WOLF, { 18.5f, (f32)F, 8.5f });
+            check(guard.valid() && wolf.valid(), "стражник и волк на месте");
+            if (!guard.valid() || !wolf.valid()) { jobs::gJobs.stop(); return; }
+
+            auto* gHp = reg.get<ecs::Health>(guard);
+            const f32 guardFull = gHp->current;
+
+            tick(reg, 12.f);
+
+            const bool wolfDead = !reg.has<ecs::Health>(wolf) ||
+                                  reg.get<ecs::Health>(wolf)->current <= 0.f;
+            std::snprintf(m, sizeof(m), "волк получил своё: %s",
+                          wolfDead ? "убит" : "жив");
+            check(wolfDead, m);
+            check(guardFull > 0.f, "стражник при этом остался жив");
+        }
+
+        // ---- Бой идёт в ОБЕ стороны ----
+        //
+        // Одного волка стражник с мечом рубит, не подпуская: тот
+        // умирает раньше, чем достанет. Стая — другое дело, и вот на
+        // ней и видно, что тварь бьёт в ответ. Раньше не билась
+        // никакая: цель у мобов была ровно одна — игрок.
+        {
+            ecs::Registry reg;
+            const ecs::Entity guard = npc::spawnNpc(
+                world, reg, npc::NPC_GUARD, { 8.5f, (f32)F, 8.5f }, 11);
+            check(guard.valid(), "стражник против стаи");
+            int pack = 0;
+            for (int k = 0; k < 4; ++k) {
+                const f32 a = (f32)k * 1.5708f;
+                const glm::vec3 at{ 8.5f + std::cos(a) * 4.f, (f32)F,
+                                    8.5f + std::sin(a) * 4.f };
+                if (mobs::spawnMob(world, reg, mobs::MOB_WOLF, at).valid()) ++pack;
+            }
+            std::snprintf(m, sizeof(m), "стая из %d волков", pack);
+            check(pack >= 3, m);
+
+            const f32 guardFull = reg.get<ecs::Health>(guard)->current;
+            tick(reg, 10.f);
+
+            const f32 gLeft = reg.has<ecs::Health>(guard)
+                            ? reg.get<ecs::Health>(guard)->current : 0.f;
+            std::snprintf(m, sizeof(m), "стае стражник не достался даром: %.0f из %.0f",
+                          (double)gLeft, (double)guardFull);
+            check(gLeft < guardFull, m);
+
+            int alive = 0;
+            auto& mobPool = reg.pool<mobs::MobAI>();
+            for (usize k = 0; k < mobPool.size(); ++k) {
+                auto* h = reg.get<ecs::Health>(mobPool.entityAt((u32)k));
+                if (h && h->current > 0.f) ++alive;
+            }
+            std::snprintf(m, sizeof(m), "и стае тоже: живых волков %d из %d",
+                          alive, pack);
+            check(alive < pack, m);
+        }
+
+        // ---- Цель кончилась — берётся следующая, не отходя ----
+        //
+        // Врага искали ТОЛЬКО в Idle и Wander. Войдя в бой, защитник
+        // переставал смотреть по сторонам: ни второго волка, ни того,
+        // что первый уже мёртв, он не видел и стоял над трупом.
+        {
+            ecs::Registry reg;
+            const ecs::Entity guard = npc::spawnNpc(
+                world, reg, npc::NPC_GUARD, { 8.5f, (f32)F, 8.5f }, 12);
+            const ecs::Entity a = mobs::spawnMob(
+                world, reg, mobs::MOB_WOLF, { 11.5f, (f32)F, 8.5f });
+            const ecs::Entity b = mobs::spawnMob(
+                world, reg, mobs::MOB_WOLF, { 8.5f, (f32)F, 12.5f });
+            check(guard.valid() && a.valid() && b.valid(),
+                  "защитник и два волка на месте");
+
+            // Ставим бой с первым насильно, чтобы не гадать, кого он
+            // выберет сам.
+            auto* gAi = reg.get<npc::NpcAI>(guard);
+            gAi->guardTarget = (u32)a;
+            gAi->state = npc::NpcAI::Combat;
+            gAi->alertTimer = 6.f;
+            gAi->scanCooldown = 0.f;
+
+            // Первый падает замертво.
+            reg.get<ecs::Health>(a)->current = 0.f;
+            if (auto* ag = reg.get<ecs::AIAgent>(a)) ag->state = ecs::AIAgent::Dead;
+
+            // Смотрим по ходу: меч стражника сносит волка с одного
+            // удара, и к концу секунды целей уже не остаётся вовсе.
+            bool took = false;
+            {
+                const f32 dt = 1.f / 60.f;
+                for (f32 t = 0.f; t < 2.0f; t += dt) {
+                    npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, nowhere }), day, dt);
+                    mobs::updateMobs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
+                    combat::tickStatuses(reg, dt);
+                    if (reg.get<npc::NpcAI>(guard)->guardTarget == (u32)b) took = true;
+                }
+            }
+            check(took, "после смерти первого защитник взялся за второго");
+            const bool bDead = !reg.has<ecs::Health>(b) ||
+                               reg.get<ecs::Health>(b)->current <= 0.f;
+            check(bDead, "и добил его, не отходя от места");
+        }
+
+        // ---- Тварь идёт на жителя, а не только на игрока ----
+        {
+            ecs::Registry reg;
+            const ecs::Entity villager = npc::spawnNpc(
+                world, reg, npc::NPC_VILLAGER, { 8.5f, (f32)F, 8.5f }, 2);
+            const ecs::Entity wolf = mobs::spawnMob(
+                world, reg, mobs::MOB_WOLF, { 20.5f, (f32)F, 8.5f });
+            check(villager.valid() && wolf.valid(), "селянин и волк на месте");
+
+            const f32 startDist = 12.f;
+            tick(reg, 6.f);
+
+            auto* wtf = reg.get<ecs::Transform>(wolf);
+            auto* vtf = reg.get<ecs::Transform>(villager);
+            if (wtf && vtf) {
+                const f32 d = glm::length(glm::vec2{ wtf->position.x - vtf->position.x,
+                                                     wtf->position.z - vtf->position.z });
+                std::snprintf(m, sizeof(m), "волк подошёл к жителю: %.1f вместо %.1f",
+                              (double)d, (double)startDist);
+                check(d < startDist - 3.f, m);
+            } else {
+                check(false, "волк и житель остались в мире");
+            }
+
+            // Безоружный не стоит столбом: он убегает.
+            if (auto* ai = reg.get<npc::NpcAI>(villager)) {
+                std::snprintf(m, sizeof(m), "селянин не стоит на месте (состояние %u)",
+                              (unsigned)ai->state);
+                check(ai->state == npc::NpcAI::Flee, m);
+            }
+        }
+
+        // ---- Стражник не уходит за околицу ----
+        {
+            ecs::Registry reg;
+            const ecs::Entity guard = npc::spawnNpc(
+                world, reg, npc::NPC_GUARD, { 0.5f, (f32)F, 0.5f }, 3);
+            // Волк далеко за пределами круга обороны.
+            const ecs::Entity wolf = mobs::spawnMob(
+                world, reg, mobs::MOB_WOLF, { 0.5f, (f32)F, 39.5f });
+            check(guard.valid() && wolf.valid(), "стражник и дальний волк на месте");
+
+            tick(reg, 8.f);
+
+            auto* gtf = reg.get<ecs::Transform>(guard);
+            if (gtf) {
+                const f32 fromHome = glm::length(
+                    glm::vec2{ gtf->position.x - 0.5f, gtf->position.z - 0.5f });
+                std::snprintf(m, sizeof(m), "стражник отошёл от поста на %.1f блока",
+                              (double)fromHome);
+                check(fromHome < 30.f, m);
+            } else {
+                check(false, "стражник остался в мире");
+            }
+        }
+
+        // ---- Сквозь стену врага не видно ----
+        {
+            ecs::Registry reg;
+            const ecs::Entity guard = npc::spawnNpc(
+                world, reg, npc::NPC_GUARD, { 8.5f, (f32)F, 8.5f }, 4);
+            check(guard.valid(), "стражник у стены");
+            // Глухая стена между ними.
+            for (i32 y = F; y < F + 4; ++y)
+                for (i32 z = -10; z <= 26; ++z) world.setVoxel(13, y, z, world::STONE);
+            const ecs::Entity wolf = mobs::spawnMob(
+                world, reg, mobs::MOB_WOLF, { 17.5f, (f32)F, 8.5f });
+            check(wolf.valid(), "и волк за стеной");
+
+            // Полсекунды: ровно один осмотр, до того как волк
+            // вздумает обойти стену.
+            tick(reg, 0.6f);
+            if (auto* ai = reg.get<npc::NpcAI>(guard)) {
+                std::snprintf(m, sizeof(m),
+                              "сквозь стену стражник никого не увидел (состояние %u)",
+                              (unsigned)ai->state);
+                check(ai->state != npc::NpcAI::Combat, m);
+            }
+
+            // Убираем стену — и он его замечает.
+            for (i32 y = F; y < F + 4; ++y)
+                for (i32 z = -10; z <= 26; ++z) world.setVoxel(13, y, z, world::AIR);
+            tick(reg, 1.2f);
+            if (auto* ai = reg.get<npc::NpcAI>(guard)) {
+                std::snprintf(m, sizeof(m),
+                              "без стены — видит и идёт в бой (состояние %u)",
+                              (unsigned)ai->state);
+                check(ai->state == npc::NpcAI::Combat, m);
+            }
+            clearArena();
+        }
+
+        // ---- Стена обходится, а не проламывается лбом ----
+        //
+        // Бежали по прямой и утыкались в угол первого же дома: пока
+        // за стеной грызли жителя, защитник топтался у камня. Теперь
+        // и тварь, и защитник ходят по найденному пути.
+        {
+            ecs::Registry reg;
+
+            // Неподвижная приманка: сущность с здоровьем, которую
+            // тварь считает добычей. Живой защитник для этой проверки
+            // не годится — он сам бежит навстречу, и обходить стену
+            // оказывается незачем.
+            const ecs::Entity bait = reg.create();
+            reg.add(bait, ecs::Transform{ { 8.5f, (f32)F, 8.5f }, {}, {} });
+            reg.add(bait, ecs::Health{ 500.f, 500.f, 0.f, 0.f });
+            reg.add(bait, ecs::NPCTag{});
+
+            const ecs::Entity wolf = mobs::spawnMob(
+                world, reg, mobs::MOB_WOLF, { 20.5f, (f32)F, 8.5f });
+            check(wolf.valid(), "волк на площадке");
+
+            // Сначала волк ДОЛЖЕН увидеть добычу: сквозь стену её не
+            // видно, и без этого он честно не знал бы, куда идти.
+            // Потом между ними вырастает длинная стена.
+            {
+                const f32 dt = 1.f / 60.f;
+                for (f32 t = 0.f; t < 0.4f; t += dt)
+                    mobs::updateMobs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
+            }
+            {
+                auto* w = reg.get<ecs::Transform>(wolf);
+                check(w && w->position.x > 15.f,
+                      "и к моменту постройки он ещё по ту сторону");
+            }
+            for (i32 y = F; y < F + 4; ++y)
+                for (i32 z = -20; z <= 15; ++z) world.setVoxel(13, y, z, world::STONE);
+
+            // Признак обхода — не «подошёл поближе», а «оказался по
+            // ЭТУ сторону стены там, где стена есть». Пройти напрямую
+            // туда нельзя: камень от z = -20 до z = 15.
+            f32 bestZ = 8.5f, nearest = 99.f;
+            bool crossed = false;
+            {
+                const f32 dt = 1.f / 60.f;
+                for (f32 t = 0.f; t < 60.f; t += dt) {
+                    mobs::updateMobs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
+                    if (auto* w = reg.get<ecs::Transform>(wolf)) {
+                        bestZ = std::max(bestZ, w->position.z);
+                        nearest = std::min(nearest, glm::length(glm::vec2{
+                            w->position.x - 8.5f, w->position.z - 8.5f }));
+                        if (w->position.x < 12.5f && w->position.z < 14.f)
+                            crossed = true;
+                    }
+                }
+            }
+            std::snprintf(m, sizeof(m),
+                          "волк обошёл стену: дошёл до z=%.1f (стена до 15), "
+                          "оказался за ней=%d, подобрался на %.1f",
+                          (double)bestZ, crossed ? 1 : 0, (double)nearest);
+            check(bestZ > 15.f && crossed, m);
+            clearArena();
+        }
+
+        // ---- Защитник не упирается в стену, а ищет дорогу ----
+        {
+            ecs::Registry reg;
+            const ecs::Entity guard = npc::spawnNpc(
+                world, reg, npc::NPC_GUARD, { 8.5f, (f32)F, 8.5f }, 6);
+            const ecs::Entity wolf = mobs::spawnMob(
+                world, reg, mobs::MOB_WOLF, { 17.5f, (f32)F, 8.5f });
+            check(guard.valid() && wolf.valid(), "защитник и волк на площадке");
+
+            tick(reg, 0.5f);                 // увидел
+            for (i32 y = F; y < F + 4; ++y)
+                for (i32 z = -20; z <= 15; ++z) world.setVoxel(13, y, z, world::STONE);
+
+            bool planned = false;
+            {
+                const f32 dt = 1.f / 60.f;
+                for (f32 t = 0.f; t < 4.f && !planned; t += dt) {
+                    npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, nowhere }), day, dt);
+                    mobs::updateMobs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
+                    auto* ai = reg.get<npc::NpcAI>(guard);
+                    if (ai && ai->path.size() > 2) planned = true;
+                }
+            }
+            check(planned, "защитник проложил путь в обход, а не пошёл в камень");
+            clearArena();
+        }
+    }
+    jobs::gJobs.stop();
+}
+
+void testCreaturesWalkClimbAndDrop() {
+    group("существа: ходьба, ступени, обрывы");
+
+    world::blocks();
+
+    jobs::gJobs.start(2);
+    {
+        constexpr u64 SEED = 0x5A1Fu;
+        world::ChunkManager world(SEED, 2);
+        bool ready = false;
+        for (int i = 0; i < 900 && !ready; ++i) {
+            world.update({ 8.f, 70.f, 8.f });
+            ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
+            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        check(ready, "мир построен");
+        if (!ready) { jobs::gJobs.stop(); return; }
+
+        // ---- Площадка: ровный каменный пол, воздух над ним ----
+        const i32 F = world.generator().surfaceHeight(8, 8) + 6;   // пол
+        for (i32 z = -8; z <= 24; ++z)
+            for (i32 x = -8; x <= 24; ++x) {
+                world.setVoxel(x, F - 1, z, world::STONE);
+                for (i32 y = F; y < F + 8; ++y) world.setVoxel(x, y, z, world::AIR);
+            }
+
+        physics::CreatureBody body;
+        body.halfWidth = 0.35f;
+        body.height    = 1.75f;
+
+        // Один прогон: ведём существо в заданную сторону N секунд.
+        struct Run { glm::vec3 pos; glm::vec3 vel; physics::CreatureMotion m; };
+        auto walk = [&](Run& r, glm::vec2 dir, f32 speed, f32 seconds) {
+            const f32 dt = 1.f / 60.f;
+            for (f32 t = 0.f; t < seconds; t += dt) {
+                r.vel.x = dir.x * speed;
+                r.vel.z = dir.y * speed;
+                physics::stepCreature(world, r.m, r.pos, r.vel, body, dt,
+                                      glm::dot(dir, dir) > 1e-6f);
+            }
+        };
+
+        char m[200];
+
+        // ---- 1. Ровный пол: идёт и не проваливается ----
+        {
+            Run r{ { 4.5f, (f32)F, 4.5f }, {0,0,0}, {} };
+            walk(r, { 1.f, 0.f }, 3.f, 2.0f);
+            std::snprintf(m, sizeof(m), "по ровному прошло %.1f блока",
+                          (double)(r.pos.x - 4.5f));
+            check(r.pos.x > 4.5f + 3.f, m);
+            std::snprintf(m, sizeof(m), "и осталось на полу: y=%.3f при полу %d",
+                          (double)r.pos.y, (int)F);
+            check(std::fabs(r.pos.y - (f32)F) < 0.05f, m);
+            check(r.m.onGround, "опора под ногами есть");
+        }
+
+        // ---- 2. Ступень в блок: забирается ----
+        //
+        // «Запрыгнуть на блок» — это базовая способность, а не умение
+        // отдельных видов.
+        {
+            // Уступ, а не одинокий блок: за одиноким существо честно
+            // спрыгивает обратно, и «поднялось» ничего не значило бы.
+            for (i32 z = -8; z <= 24; ++z)
+                for (i32 x = 10; x <= 24; ++x) world.setVoxel(x, F, z, world::STONE);
+            Run r{ { 4.5f, (f32)F, 4.5f }, {0,0,0}, {} };
+            walk(r, { 1.f, 0.f }, 3.f, 4.0f);
+            std::snprintf(m, sizeof(m), "поднялось на ступень: x=%.1f y=%.2f",
+                          (double)r.pos.x, (double)r.pos.y);
+            check(r.pos.x > 11.f && r.pos.y > (f32)F + 0.9f, m);
+            check(r.m.onGround, "и стоит на верхнем уровне, а не висит");
+            for (i32 z = -8; z <= 24; ++z)
+                for (i32 x = 10; x <= 24; ++x) world.setVoxel(x, F, z, world::AIR);
+        }
+
+        // ---- 3. Стена в два блока: НЕ забирается ----
+        //
+        // Иначе «ступень» превращается в способность ходить по
+        // отвесным стенам, и никакая ограда ничего не значит.
+        {
+            for (i32 z = -8; z <= 24; ++z) {
+                world.setVoxel(10, F, z, world::STONE);
+                world.setVoxel(10, F + 1, z, world::STONE);
+            }
+            Run r{ { 4.5f, (f32)F, 4.5f }, {0,0,0}, {} };
+            walk(r, { 1.f, 0.f }, 3.f, 4.0f);
+            std::snprintf(m, sizeof(m), "перед стеной в два блока встало на x=%.2f",
+                          (double)r.pos.x);
+            check(r.pos.x < 10.f && r.pos.y < (f32)F + 0.5f, m);
+            std::snprintf(m, sizeof(m), "и поняло, что застряло (%.2f с)",
+                          (double)r.m.stuckTime);
+            check(r.m.stuckTime > 0.5f, m);
+            for (i32 z = -8; z <= 24; ++z) {
+                world.setVoxel(10, F, z, world::AIR);
+                world.setVoxel(10, F + 1, z, world::AIR);
+            }
+        }
+
+        // ---- 4. Обрыв в блок: спускается, а не летит ----
+        {
+            for (i32 z = -8; z <= 24; ++z)
+                for (i32 x = 12; x <= 24; ++x) world.setVoxel(x, F - 1, z, world::AIR);
+            for (i32 z = -8; z <= 24; ++z)
+                for (i32 x = 12; x <= 24; ++x) world.setVoxel(x, F - 2, z, world::STONE);
+
+            Run r{ { 9.5f, (f32)F, 4.5f }, {0,0,0}, {} };
+            f32 lowest = 1e9f;
+            const f32 dt = 1.f / 60.f;
+            for (f32 t = 0.f; t < 3.0f; t += dt) {
+                r.vel.x = 3.f;
+                physics::stepCreature(world, r.m, r.pos, r.vel, body, dt, true);
+                lowest = std::min(lowest, r.pos.y);
+            }
+            std::snprintf(m, sizeof(m), "спустилось на нижний уровень: y=%.2f при %d",
+                          (double)r.pos.y, (int)F - 1);
+            check(std::fabs(r.pos.y - (f32)(F - 1)) < 0.06f, m);
+            std::snprintf(m, sizeof(m), "и не провалилось ниже пола (%.2f)",
+                          (double)lowest);
+            check(lowest > (f32)(F - 1) - 0.1f, m);
+            check(r.pos.x > 13.f, "и продолжило идти после спуска");
+
+            for (i32 z = -8; z <= 24; ++z)
+                for (i32 x = 12; x <= 24; ++x) {
+                    world.setVoxel(x, F - 1, z, world::STONE);
+                    world.setVoxel(x, F - 2, z, world::AIR);
+                }
+        }
+
+        // ---- 5. Падение с высоты: встаёт ровно на пол ----
+        //
+        // Прежняя опора считалась по блоку под центром ступней, и
+        // существо замирало в воздухе на пол-блока над землёй.
+        {
+            Run r{ { 4.5f, (f32)F + 5.f, 4.5f }, {0,0,0}, {} };
+            walk(r, { 0.f, 0.f }, 0.f, 3.0f);
+            std::snprintf(m, sizeof(m), "приземлилось на y=%.3f при полу %d",
+                          (double)r.pos.y, (int)F);
+            check(std::fabs(r.pos.y - (f32)F) < 0.03f, m);
+            check(r.m.onGround, "и стоит на земле, а не висит");
+        }
+
+        // ---- 5б. Опора — это то, НА ЧЁМ стоят ----
+        //
+        // Прежняя проверка читала один блок под центром ступней и
+        // объявляла существо стоящим, пока оно падало сквозь его
+        // верхнюю половину: скорость обнулялась, и тварь зависала в
+        // воздухе над землёй.
+        {
+            check(physics::grounded(world, { 4.5f, (f32)F, 4.5f }, body),
+                  "стоящее на полу — на опоре");
+            check(!physics::grounded(world, { 4.5f, (f32)F + 0.7f, 4.5f }, body),
+                  "а летящее в полуметре над полом — нет");
+        }
+
+        // ---- 6. Ширина тела: в щель уже себя не пролезает ----
+        //
+        // Ширина принималась параметром и не использовалась: тварь
+        // входила в стену по плечи и стояла в ней.
+        {
+            for (i32 y = F; y < F + 3; ++y)
+                for (i32 z = -8; z <= 24; ++z) {
+                    if (z == 4) continue;                  // щель в один блок
+                    world.setVoxel(10, y, z, world::STONE);
+                }
+            physics::CreatureBody fat = body;
+            fat.halfWidth = 0.9f;                          // шире прохода
+            Run r{ { 4.5f, (f32)F, 4.5f }, {0,0,0}, {} };
+            const f32 dt = 1.f / 60.f;
+            for (f32 t = 0.f; t < 3.0f; t += dt) {
+                r.vel.x = 3.f;
+                physics::stepCreature(world, r.m, r.pos, r.vel, fat, dt, true);
+            }
+            std::snprintf(m, sizeof(m), "широкое тело встало перед щелью: x=%.2f",
+                          (double)r.pos.x);
+            check(r.pos.x < 10.f, m);
+
+            // А узкое — проходит.
+            Run r2{ { 4.5f, (f32)F, 4.5f }, {0,0,0}, {} };
+            for (f32 t = 0.f; t < 3.0f; t += dt) {
+                r2.vel.x = 3.f;
+                physics::stepCreature(world, r2.m, r2.pos, r2.vel, body, dt, true);
+            }
+            std::snprintf(m, sizeof(m), "узкое прошло сквозь щель: x=%.2f",
+                          (double)r2.pos.x);
+            check(r2.pos.x > 11.f, m);
+
+            for (i32 y = F; y < F + 3; ++y)
+                for (i32 z = -8; z <= 24; ++z) world.setVoxel(10, y, z, world::AIR);
+        }
+
+        // ---- 7. Потолок: прыжок не пробивает перекрытие ----
+        {
+            for (i32 z = -8; z <= 24; ++z)
+                for (i32 x = -8; x <= 24; ++x) world.setVoxel(x, F + 2, z, world::STONE);
+            Run r{ { 4.5f, (f32)F, 4.5f }, {0,0,0}, {} };
+            walk(r, { 0.f, 0.f }, 0.f, 0.5f);              // встать на пол
+            check(physics::tryJump(r.m, r.vel, body), "прыжок со земли получается");
+            f32 highest = r.pos.y;
+            const f32 dt = 1.f / 60.f;
+            for (f32 t = 0.f; t < 2.0f; t += dt) {
+                physics::stepCreature(world, r.m, r.pos, r.vel, body, dt, false);
+                highest = std::max(highest, r.pos.y);
+            }
+            std::snprintf(m, sizeof(m), "выше потолка не поднялось: %.2f при потолке %d",
+                          (double)highest, (int)F + 2);
+            check(highest + body.height <= (f32)(F + 2) + 0.05f, m);
+            check(std::fabs(r.pos.y - (f32)F) < 0.05f, "и вернулось на пол");
+            for (i32 z = -8; z <= 24; ++z)
+                for (i32 x = -8; x <= 24; ++x) world.setVoxel(x, F + 2, z, world::AIR);
+        }
+
+        // ---- 8. В воздухе не прыгают ----
+        {
+            Run r{ { 4.5f, (f32)F + 4.f, 4.5f }, {0,0,0}, {} };
+            check(!physics::tryJump(r.m, r.vel, body),
+                  "с воздуха прыгнуть нельзя");
+        }
+
+        // ---- 9. Родились в камне — выбираются ----
+        {
+            for (i32 y = F; y < F + 3; ++y)
+                for (i32 z = 2; z <= 6; ++z)
+                    for (i32 x = 2; x <= 6; ++x) world.setVoxel(x, y, z, world::STONE);
+            // Над завалом — воздух, куда выбираться.
+            Run r{ { 4.5f, (f32)F, 4.5f }, {0,0,0}, {} };
+            walk(r, { 0.f, 0.f }, 0.f, 4.0f);
+            std::snprintf(m, sizeof(m), "выбралось из камня на y=%.2f (завал до %d)",
+                          (double)r.pos.y, (int)F + 3);
+            check(r.pos.y >= (f32)(F + 3) - 0.1f, m);
+            check(physics::fits(world, r.pos, body), "и стоит в свободном месте");
+            for (i32 y = F; y < F + 3; ++y)
+                for (i32 z = 2; z <= 6; ++z)
+                    for (i32 x = 2; x <= 6; ++x) world.setVoxel(x, y, z, world::AIR);
+        }
+
+        // ---- 10. Рождение: место обязано вмещать тело ----
+        {
+            // Коридор в два блока: человеку впору, трёхметровому
+            // боссу — нет.
+            for (i32 y = F + 2; y < F + 6; ++y)
+                for (i32 z = -8; z <= 24; ++z)
+                    for (i32 x = -8; x <= 24; ++x) world.setVoxel(x, y, z, world::STONE);
+
+            glm::vec3 spot{ 4.5f, (f32)F, 4.5f };
+            check(physics::settle(world, spot, body),
+                  "человеку в коридоре место находится");
+
+            physics::CreatureBody boss;
+            boss.halfWidth = 1.3f;
+            boss.height    = 3.4f;
+            glm::vec3 bossSpot{ 4.5f, (f32)F, 4.5f };
+            check(!physics::settle(world, bossSpot, boss),
+                  "а трёхметровому в двухблочном коридоре — нет");
+
+            for (i32 y = F + 2; y < F + 6; ++y)
+                for (i32 z = -8; z <= 24; ++z)
+                    for (i32 x = -8; x <= 24; ++x) world.setVoxel(x, y, z, world::AIR);
+        }
+
+        // ---- 11. Точку внутри блока поднимает на поверхность ----
+        {
+            for (i32 z = 2; z <= 6; ++z)
+                for (i32 x = 2; x <= 6; ++x) world.setVoxel(x, F, z, world::STONE);
+            glm::vec3 spot{ 4.5f, (f32)F, 4.5f };   // ступни внутри камня
+            check(!physics::fits(world, spot, body), "точка и правда внутри блока");
+            check(physics::settle(world, spot, body), "место нашлось");
+            std::snprintf(m, sizeof(m), "и оно над завалом: y=%.2f при верхе %d",
+                          (double)spot.y, (int)F + 1);
+            check(std::fabs(spot.y - (f32)(F + 1)) < 0.01f, m);
+            check(physics::fits(world, spot, body), "тело туда помещается");
+            for (i32 z = 2; z <= 6; ++z)
+                for (i32 x = 2; x <= 6; ++x) world.setVoxel(x, F, z, world::AIR);
+        }
+
+        // ---- 12. Полблока над землёй — это земля, а не небо ----
+        //
+        // Спавнеры дают то `y`, то `y + 0.5`. Перебор целыми шагами от
+        // дробной высоты не попадал на опору ни разу.
+        {
+            glm::vec3 spot{ 4.5f, (f32)F + 0.5f, 4.5f };
+            check(physics::settle(world, spot, body),
+                  "точке на полблока выше земли место находится");
+            check(std::fabs(spot.y - (f32)F) < 0.01f, "и это сама земля");
+        }
+    }
+    jobs::gJobs.stop();
+}
+
+namespace {
+
+// ------------------------------------------------------------
+
+
+/// Мир из настоящего рельефа, с подгрузкой на ходу.
+struct LiveWorld {
+    std::unique_ptr<world::ChunkManager> mgr;
+
+    bool build(u64 seed) {
+        world::blocks();
+        if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+        mgr = std::make_unique<world::ChunkManager>(seed, 3);
+        for (int i = 0; i < 3000; ++i) {
+            mgr->update({ 0.f, 70.f, 0.f });
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            auto c = mgr->findChunk(0, 0);
+            if (c && c->generated.load(std::memory_order_acquire)) return true;
+        }
+        return false;
+    }
+
+    f32 surfaceY(f32 x, f32 z) {
+        world::VoxelReader rd(*mgr);
+        auto& reg = world::blocks();
+        for (i32 y = world::CHUNK_SIZE_Y - 2; y >= 0; --y)
+            if (reg.isSolid(rd.at((i32)std::floor(x), y, (i32)std::floor(z))))
+                return (f32)(y + 1);
+        return 64.f;
+    }
+};
+
+} // namespace
+
+void testWalkingNeverTeleports() {
+    group("управление: ходьба никуда не телепортирует");
+
+    world::blocks();
+
+    // ---- 1. Ровное поле, ступни ровно на границе блока ----
+    //
+    // Простейший случай из всех возможных, и именно его прежний код
+    // не проходил: вокруг ни одного блока выше пола, а шаг вперёд
+    // отбрасывал игрока назад — препятствием выбирался пол под ногами.
+    {
+        Arena flat;
+        if (!flat.build(0, 9999)) {
+            check(false, "полигон не построился");
+        } else {
+            physics::PlayerBox box;
+            const f32 standY = (f32)(Arena::FLOOR + 1);   // ровно на границе
+            glm::vec3 pos{ 5.70f, standY, 8.5f };
+            glm::vec3 delta{ 0.1f, 0.f, 0.f };
+
+            check(!physics::overlapsSolid(*flat.mgr, box.min(pos), box.max(pos)),
+                  "на ровном поле игрок не внутри геометрии");
+
+            const f32 before = pos.x;
+            physics::resolveMovement(*flat.mgr, pos, delta, box);
+
+            char m[160];
+            std::snprintf(m, sizeof(m),
+                          "шаг вперёд на ровном поле сдвинул на %+.4f (ждали +0.1)",
+                          (double)(pos.x - before));
+            check(pos.x > before + 0.09f, m);
+        }
+    }
+
+    // ---- 2а. Блок ПОЗАДИ не смеет останавливать движение ----
+    //
+    // Самый чистый вид ошибки. Игрок стоит вплотную к стене, гранью в
+    // грань, и идёт ОТ неё. Прежний перебор находил эту стену (она
+    // задевается рамкой) и приставлял игрока к её ДАЛЬНЕЙ грани —
+    // то есть швырял вперёд через полтора блока, хотя тот всего лишь
+    // отходил.
+    {
+        Arena wall;
+        if (!wall.build(3, 8)) {
+            check(false, "полигон со стеной не построился");
+        } else {
+            physics::PlayerBox box;
+            const f32 standY = (f32)(Arena::FLOOR + 1) + 1e-3f;
+            // Ровно вплотную к грани стены: 8.0 - halfWidth.
+            glm::vec3 pos{ 8.f - box.halfWidth, standY, 8.5f };
+
+            check(!physics::overlapsSolid(*wall.mgr, box.min(pos), box.max(pos)),
+                  "вплотную к стене — но не внутри неё");
+
+            const f32 before = pos.x;
+            glm::vec3 delta{ -0.2f, 0.f, 0.f };     // отходим ОТ стены
+            physics::resolveMovement(*wall.mgr, pos, delta, box);
+
+            char m[180];
+            std::snprintf(m, sizeof(m),
+                          "отход от стены сдвинул на %+.4f (ждали -0.2)",
+                          (double)(pos.x - before));
+            check(pos.x < before - 0.19f && pos.x > before - 0.21f, m);
+
+            // И то же самое КРОШЕЧНЫМ шагом.
+            //
+            // Перебор вокселей идёт по коробке в НОВОМ положении.
+            // Уйдя от стены на заметное расстояние, игрок её уже не
+            // задевает, и ошибка не всплывает. А вот когда скорость
+            // почти погашена — игрок прижат к стене и еле движется —
+            // стена остаётся в рамке перебора, и без отсечения по
+            // ходу движения её выбирает препятствием: игрока
+            // приставляет к ДАЛЬНЕЙ грани, то есть швыряет сквозь
+            // стену вперёд на полтора блока.
+            glm::vec3 pos2{ 8.f - box.halfWidth, standY, 8.5f };
+            const f32 before2 = pos2.x;
+            glm::vec3 tiny{ -5e-5f, 0.f, 0.f };
+            physics::resolveMovement(*wall.mgr, pos2, tiny, box);
+            std::snprintf(m, sizeof(m),
+                          "и крошечный отход тоже: %.4f -> %.4f",
+                          (double)before2, (double)pos2.x);
+            check(pos2.x <= before2 + 1e-3f && pos2.x > before2 - 0.05f, m);
+        }
+    }
+
+    // ---- 2б. Инвариант: упор укорачивает шаг, но не разворачивает ----
+    //
+    // Перебором по сетке положений и направлений вокруг стены. Шаг
+    // сетки выбран так, чтобы среди положений БЫЛИ приставленные к
+    // грани блока вплотную: ошибка живёт именно там, а сетка покрупнее
+    // проходит мимо неё и ничего не замечает.
+    {
+        Arena wall;
+        if (!wall.build(3, 8)) {
+            check(false, "полигон со стеной не построился");
+        } else {
+            physics::PlayerBox box;
+            const f32 standY = (f32)(Arena::FLOOR + 1) + 1e-3f;
+            int reversed = 0, overshot = 0, total = 0, flush = 0;
+            f32 worst = 0.f;
+
+            for (int ix = 0; ix <= 80; ++ix) {
+                for (int iz = 0; iz < 6; ++iz) {
+                    const f32 px = 5.0f + (f32)ix * 0.05f;   // 5.00 .. 9.00
+                    const f32 pz = 8.0f + (f32)iz * 0.05f;
+                    // Положения вплотную к грани: 7.70 (левая грань
+                    // стены) и 8.30 (правая). Их и считаем отдельно —
+                    // если их в сетке нет, проверка ни о чём.
+                    if (std::fabs(px - (8.f - box.halfWidth)) < 1e-3f ||
+                        std::fabs(px - (8.f + box.halfWidth)) < 1e-3f) ++flush;
+
+                    for (int d = 0; d < 4; ++d) {
+                      // Два размера шага: обычный и почти нулевой.
+                      // Прижатый к стене игрок, у которого погашена
+                      // скорость, двигается вторым — и ошибка видна
+                      // только на нём.
+                      for (int sz2 = 0; sz2 < 2; ++sz2) {
+                        for (int dy = 0; dy < 3; ++dy) {
+                            glm::vec3 pos{ px, standY + (f32)dy * 0.5f, pz };
+                            if (physics::overlapsSolid(*wall.mgr, box.min(pos),
+                                                       box.max(pos)))
+                                continue;
+                            const glm::vec3 start = pos;
+                            glm::vec3 delta{ 0.f, 0.f, 0.f };
+                            const f32 step = sz2 ? 5e-5f : 0.2f;
+                            if (d == 0) delta.x =  step;
+                            if (d == 1) delta.x = -step;
+                            if (d == 2) delta.z =  step;
+                            if (d == 3) delta.z = -step;
+                            const glm::vec3 want = delta;
+
+                            physics::resolveMovement(*wall.mgr, pos, delta, box);
+                            ++total;
+
+                            for (int ax = 0; ax < 3; ax += 2) {
+                                const f32 moved = pos[ax] - start[ax];
+                                const f32 asked = want[ax];
+                                if (asked == 0.f) {
+                                    if (std::fabs(moved) > 1e-3f) {
+                                        ++reversed;
+                                        worst = std::max(worst, std::fabs(moved));
+                                    }
+                                    continue;
+                                }
+                                if (moved * asked < -1e-3f) {
+                                    ++reversed;
+                                    worst = std::max(worst, std::fabs(moved));
+                                }
+                                if (std::fabs(moved) > std::fabs(asked) + 1e-3f) {
+                                    ++overshot;
+                                    worst = std::max(worst, std::fabs(moved));
+                                }
+                            }
+                        }
+                      }
+                    }
+                }
+            }
+            char m[220];
+            std::snprintf(m, sizeof(m), "проверено положений: %d", total);
+            check(total > 1000, m);
+            std::snprintf(m, sizeof(m),
+                          "среди них есть приставленные вплотную к грани: %d", flush);
+            check(flush > 0, m);
+            std::snprintf(m, sizeof(m),
+                          "упор ни разу не отбросил назад (случаев %d, худший %.3f блока)",
+                          reversed, (double)worst);
+            check(reversed == 0, m);
+            std::snprintf(m, sizeof(m),
+                          "упор ни разу не протащил дальше просимого (случаев %d)",
+                          overshot);
+            check(overshot == 0, m);
+        }
+    }
+
+    // ---- 3. Настоящий рельеф, разные частоты кадров, бег ----
+    //
+    // Тот самый случай, на котором это и видно в игре. Ровный полигон
+    // его не ловит: там нет ни склонов, ни уступов, ни дробных высот.
+    {
+        LiveWorld w;
+        if (!w.build(20260916ULL)) {
+            check(false, "мир не построился");
+        } else {
+            const f32 dts[3]  = { 1.f / 60.f, 1.f / 30.f, 1.f / 20.f };
+            const char* nm[3] = { "60", "30", "20" };
+
+            for (int k = 0; k < 3; ++k) {
+                const f32 dt = dts[k];
+                physics::CharacterController cc;
+                const f32 sx = 0.5f, sz = 0.5f;
+                cc.setPosition({ sx, w.surfaceY(sx, sz) + 0.1f, sz });
+
+                physics::MoveInput idle{};
+                for (int i = 0; i < 30; ++i) cc.update(*w.mgr, idle, dt);
+
+                physics::MoveInput go{};
+                go.wishDir = { 0.707f, 0.707f };
+                go.sprint  = true;
+
+                // Чего движок вправе двигать за кадр: бег плюс запас
+                // на разгон и на подъём на ступень.
+                const f32 horizLimit = cc.sprintSpeed * dt * 1.6f + 0.02f;
+                const f32 vertLimit  = cc.stepClimbSpeed * dt * 1.6f + 0.02f;
+
+                int jumpH = 0, jumpV = 0, inside = 0;
+                f32 worstH = 0.f, worstV = 0.f;
+                glm::vec3 prev = cc.state().position;
+                const int frames = (int)(12.f / dt);
+                for (int i = 0; i < frames; ++i) {
+                    w.mgr->update(cc.state().position);
+                    cc.update(*w.mgr, go, dt);
+                    const glm::vec3 p = cc.state().position;
+                    const glm::vec3 d = p - prev;
+                    const f32 h = std::sqrt(d.x * d.x + d.z * d.z);
+                    if (h > horizLimit) { ++jumpH; worstH = std::max(worstH, h); }
+                    // Вниз игрок падает свободно — это не телепорт.
+                    if (d.y > vertLimit) { ++jumpV; worstV = std::max(worstV, d.y); }
+                    // И ни в одном кадре он не внутри геометрии.
+                    // Это и есть то состояние, из которого его потом
+                    // выталкивало наверх: пока оно не возникает,
+                    // выталкивать нечего.
+                    if (physics::overlapsSolid(*w.mgr, cc.box.min(p), cc.box.max(p)))
+                        ++inside;
+                    prev = p;
+                }
+                char m[200];
+                std::snprintf(m, sizeof(m),
+                              "%s к/с: рывков вбок нет (было %d, худший %.3f при пределе %.3f)",
+                              nm[k], jumpH, (double)worstH, (double)horizLimit);
+                check(jumpH == 0, m);
+                std::snprintf(m, sizeof(m),
+                              "%s к/с: рывков вверх нет (было %d, худший %.3f при пределе %.3f)",
+                              nm[k], jumpV, (double)worstV, (double)vertLimit);
+                check(jumpV == 0, m);
+                std::snprintf(m, sizeof(m),
+                              "%s к/с: ни одного кадра внутри геометрии (было %d из %d)",
+                              nm[k], inside, frames);
+                check(inside == 0, m);
+            }
+        }
+    }
+
+    // ---- 3б. Быстрое падение не проваливается сквозь пол ----
+    //
+    // За кадр падающий игрок проходит больше блока: на 20 кадрах в
+    // секунду и скорости падения 30 блоков в секунду это полтора
+    // блока, а перед самой землёй и больше. В перебор при этом
+    // попадает НЕСКОЛЬКО перекрытий сразу, и выбрать нужно САМОЕ
+    // ВЕРХНЕЕ из тех, что игрок пересёк. Возьмёшь нижнее — игрок
+    // провалится сквозь пол в подвал, и это опять «телепортация».
+    {
+        Arena flat;
+        if (!flat.build(0, 9999)) {
+            check(false, "полигон не построился");
+        } else {
+            // Пол сплошной до FLOOR включительно: перекрытий под ним
+            // сколько угодно, все твёрдые.
+            physics::PlayerBox box;
+            const f32 topY = (f32)(Arena::FLOOR + 1);
+
+            int fellThrough = 0, landed = 0;
+            f32 lowest = topY;
+            for (int k = 0; k < 40; ++k) {
+                // Падаем с разной высоты и с разным шагом кадра, чтобы
+                // перекрытие оказывалось в разных местах шага.
+                const f32 h  = 3.f + (f32)k * 0.37f;
+                glm::vec3 pos{ 4.5f + (f32)(k % 7) * 0.1f, topY + h, 4.5f };
+                glm::vec3 delta{ 0.f, -(h + 2.f), 0.f };   // проскок за один кадр
+                physics::CollisionFlags f =
+                    physics::resolveMovement(*flat.mgr, pos, delta, box);
+                if (f.onGround) ++landed;
+                if (pos.y < topY - 1e-3f) { ++fellThrough; }
+                lowest = std::min(lowest, pos.y);
+            }
+            char m[200];
+            std::snprintf(m, sizeof(m), "приземлений из 40 падений: %d", landed);
+            check(landed == 40, m);
+            std::snprintf(m, sizeof(m),
+                          "сквозь пол не провалился ни разу (случаев %d, ниже всего %.3f при полу %.1f)",
+                          fellThrough, (double)lowest, (double)topY);
+            check(fellThrough == 0, m);
+        }
+    }
+
+    // ---- 4. «Притянуть к земле» не подбрасывает ----
+    //
+    // snapDown ставит игрока на верх найденного под ним блока. Если
+    // ступни уже внутри блока, этот верх ВЫШЕ игрока, и функция с
+    // именем «вниз» кидала его вверх почти на блок. Замер на рельефе:
+    // 29.08 -> 30.00 за один кадр.
+    {
+        Arena flat;
+        if (!flat.build(0, 9999)) {
+            check(false, "полигон не построился");
+        } else {
+            const f32 standY = (f32)(Arena::FLOOR + 1);
+            physics::CharacterController cc;
+            // Ступни ВНУТРИ верхнего блока пола: ровно то положение,
+            // в которое игрока загонял спасательный подъём.
+            cc.setPosition({ 4.5f, standY - 0.9f, 4.5f });
+            const f32 y0 = cc.state().position.y;
+
+            physics::MoveInput idle{};
+            cc.update(*flat.mgr, idle, 1.f / 30.f);
+            const f32 y1 = cc.state().position.y;
+
+            char m[180];
+            std::snprintf(m, sizeof(m),
+                          "из блока игрока не подбрасывает: %.3f -> %.3f за кадр",
+                          (double)y0, (double)y1);
+            // Спасательный подъём вправе вытолкнуть его на 2.5 блока в
+            // секунду — это 0.083 за кадр, но никак не целый блок.
+            check(y1 - y0 < 0.2f, m);
+        }
+    }
+}
+
+// ------------------------------------------------------------
+// Существа рождаются на земле и в домах — не на кровле и не на
+// дереве.
+//
+// Место искали по «воздуху над твёрдым», а первым сверху в колонке
+// оказывались кровля дома и верх невидимого ствола под кроной. Точка
+// в стене дома или у ствола тоже выходила наверх: подъём «из толщи»
+// шёл ровно до кровли.
+// ------------------------------------------------------------
+
+/// Опора под ступнями существа: блок под серединой и то, есть ли
+/// над головой перекрытие.
+struct SpawnFoot { u16 below = world::AIR; world::Footing kind{}; bool covered = false; };
+static SpawnFoot spawnFootAt(world::ChunkManager& w, const glm::vec3& p, f32 height) {
+    SpawnFoot f;
+    const i32 x = (i32)std::floor(p.x), z = (i32)std::floor(p.z);
+    const i32 y = (i32)std::floor(p.y + 1e-3f);
+    f.below = w.getVoxel(x, y - 1, z);
+    f.kind  = world::footingOf(f.below);
+    for (i32 up = y + (i32)std::ceil(height); up < world::CHUNK_SIZE_Y && !f.covered; ++up)
+        f.covered = world::blocks().isSolid(w.getVoxel(x, up, z));
+    return f;
+}
+
+void testSpawnsStandOnGround() {
+    group("спавн: на земле и в домах, не на кровле и не на дереве");
+
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+    npc::npcRegistry();
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+    char m[220];
+
+    // ---- 0. Разметка опор ----
+    check(world::footingOf(world::GRASS) == world::Footing::Ground &&
+          world::footingOf(world::STONE) == world::Footing::Ground,
+          "трава и камень — земля");
+    check(world::footingOf(world::THATCH) == world::Footing::Built &&
+          world::footingOf(world::PLANK) == world::Footing::Built,
+          "солома и доска — постройка");
+    check(world::footingOf(world::TRUNK) == world::Footing::Never &&
+          world::footingOf(world::LEAVES) == world::Footing::Never &&
+          world::footingOf(world::CACTUS_CORE) == world::Footing::Never,
+          "ствол, листва и кактус опорой не бывают");
+
+    // ---- 1. Рукотворная площадка: ствол, куст, дом, настил ----
+    {
+        constexpr u64 SEED = 0x5A1Fu;
+        world::ChunkManager world(SEED, 2);
+        bool ready = false;
+        for (int i = 0; i < 900 && !ready; ++i) {
+            world.update({ 8.f, 70.f, 8.f });
+            ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
+            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        check(ready, "мир построен");
+        if (ready) {
+            // Каменный пол и чистое небо над ним до самого верха мира.
+            const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+            for (i32 z = -8; z <= 24; ++z)
+                for (i32 x = -8; x <= 24; ++x) {
+                    world.setVoxel(x, F - 1, z, world::STONE);
+                    for (i32 y = F; y < world::CHUNK_SIZE_Y; ++y)
+                        world.setVoxel(x, y, z, world::AIR);
+                }
+            physics::CreatureBody body;
+            body.halfWidth = 0.35f;
+            body.height    = 1.75f;
+
+            // Ствол в пять блоков: точка прямо в нём.
+            for (i32 y = F; y < F + 5; ++y) world.setVoxel(4, y, 4, world::TRUNK);
+            glm::vec3 spot{ 4.5f, (f32)F, 4.5f };
+            const bool okTrunk = physics::settle(world, spot, body);
+            std::snprintf(m, sizeof(m), "точка в стволе: (%.1f, %.1f, %.1f) при поле %d",
+                          (double)spot.x, (double)spot.y, (double)spot.z, (int)F);
+            check(okTrunk && std::fabs(spot.y - (f32)F) < 0.01f, m);
+            check(!((i32)std::floor(spot.x) == 4 && (i32)std::floor(spot.z) == 4),
+                  "и существо отошло от ствола, а не залезло на него");
+
+            // Куст из листвы: точка над ним.
+            world.setVoxel(10, F, 10, world::LEAVES);
+            spot = { 10.5f, (f32)F + 1.f, 10.5f };
+            const bool okBush = physics::settle(world, spot, body);
+            check(okBush && std::fabs(spot.y - (f32)F) < 0.01f,
+                  "на листве не стоят — рядом на земле");
+
+            // Дом: пол из доски, стены в три блока, соломенная кровля.
+            const i32 X0 = 14, X1 = 20, Z0 = 2, Z1 = 8;
+            for (i32 z = Z0; z <= Z1; ++z)
+                for (i32 x = X0; x <= X1; ++x) {
+                    world.setVoxel(x, F - 1, z, world::PLANK);
+                    const bool wall = x == X0 || x == X1 || z == Z0 || z == Z1;
+                    for (i32 y = F; y < F + 3; ++y)
+                        if (wall) world.setVoxel(x, y, z, world::PLANK);
+                    world.setVoxel(x, F + 3, z, world::THATCH);
+                }
+            spot = { (f32)X0 + 0.5f, (f32)F, 5.5f };            // в стене
+            const bool okWall = physics::settle(world, spot, body);
+            std::snprintf(m, sizeof(m), "точка в стене дома — y %.1f (кровля %d)",
+                          (double)spot.y, (int)F + 4);
+            check(okWall && spot.y < (f32)F + 1.f, m);
+            spot = { 17.5f, (f32)F + 4.f, 5.5f };               // на кровле
+            const bool onRoof = physics::settle(world, spot, body);
+            check(!onRoof || spot.y < (f32)F + 3.f,
+                  "на кровле под открытым небом не рождаются");
+            spot = { 17.5f, (f32)F, 5.5f };                     // в доме
+            check(physics::settle(world, spot, body) &&
+                  std::fabs(spot.y - (f32)F) < 0.01f && spot.x > X0 && spot.x < X1,
+                  "а на полу в доме — можно: над головой крыша");
+
+            // Открытый настил: доска под небом — это не пол.
+            for (i32 z = 14; z <= 20; ++z)
+                for (i32 x = 0; x <= 6; ++x) world.setVoxel(x, F, z, world::PLANK);
+            spot = { 3.5f, (f32)F + 1.f, 17.5f };
+            const bool onDeck = physics::settle(world, spot, body);
+            check(!onDeck, "на открытом настиле из доски не рождаются");
+        }
+    }
+
+    // ---- 2. Настоящий мир: деревня и лес ----
+    //
+    // Тварей и жителей ставят их собственные спавнеры, как в игре;
+    // проверяется, на чём каждый стоит.
+    auto audit = [&](const char* what, world::ChunkManager& mgr, u64 seed,
+                     const glm::vec3& at, bool withNpc) {
+        ecs::Registry reg;
+        mobs::Spawner sp;
+        npc::NpcSpawner ns;
+        world::DayCycle day;
+        i32 mobs = 0, npcs = 0, never = 0, roof = 0, mobIndoors = 0, onTree = 0;
+        for (i32 round = 0; round < 2; ++round) {
+            day.reset(round == 0 ? 0.02f : 0.40f, 0);
+            for (i32 i = 0; i < 240; ++i) {
+                sp.update(mgr, nextTick(reg), sim::one({ ecs::Entity{}, at }), day, seed, 0.5f);
+                if (withNpc) ns.update(mgr, reg, sim::one({ ecs::Entity{}, at }), seed, 0.5f);
+            }
+        }
+        auto judge = [&](const glm::vec3& p, f32 h, bool isMob) {
+            const SpawnFoot f = spawnFootAt(mgr, p, h);
+            if (f.kind == world::Footing::Never) {
+                ++never;
+                if (f.below == world::TRUNK || f.below == world::LEAVES) ++onTree;
+            }
+            if (f.kind == world::Footing::Built && !f.covered) ++roof;
+            if (isMob && f.kind == world::Footing::Built) ++mobIndoors;
+        };
+        auto& mp = reg.pool<mobs::MobTag>();
+        for (usize i = 0; i < mp.size(); ++i) {
+            const ecs::Entity e = mp.entityAt((u32)i);
+            const auto* tag = mp.get(e);
+            const auto* tf  = reg.get<ecs::Transform>(e);
+            if (!tag || !tf) continue;
+            ++mobs;
+            judge(tf->position, mobs::mobRegistry().get(tag->id).bodyHeight, true);
+        }
+        auto& np = reg.pool<npc::NpcTag>();
+        for (usize i = 0; i < np.size(); ++i) {
+            const ecs::Entity e = np.entityAt((u32)i);
+            const auto* tf = reg.get<ecs::Transform>(e);
+            if (!tf) continue;
+            ++npcs;
+            judge(tf->position, 1.8f, false);
+        }
+        std::snprintf(m, sizeof(m),
+                      "%s: тварей %d, жителей %d; без опоры %d (на дереве %d), "
+                      "на кровле %d, тварей в постройках %d",
+                      what, mobs, npcs, never, onTree, roof, mobIndoors);
+        check(true, m);
+        check(mobs > 0, "твари появились");
+        if (withNpc) check(npcs > 0, "жители появились");
+        check(never == 0, "никто не стоит на стволе, листве или в пустоте");
+        check(roof == 0, "никто не стоит на кровле или стене под небом");
+        check(mobIndoors == 0, "твари мира не рождаются в чужих домах");
+    };
+
+    {
+        constexpr u64 SEED = 0xDEED16ull;
+        world::ChunkManager wd(SEED, 2);
+        world::VillageSite site{};
+        for (i32 sz = -3; sz <= 3 && !site.exists; ++sz)
+            for (i32 sx = -3; sx <= 3 && !site.exists; ++sx) {
+                const auto v = world::villageAt(sx, sz, SEED, &wd.generator());
+                if (v.exists) site = v;
+            }
+        check(site.exists, "деревня нашлась");
+        if (site.exists && loadAroundWell(wd, site))
+            audit("деревня", wd, SEED,
+                  { (f32)site.center.x + 0.5f, (f32)site.center.y + 1.f,
+                    (f32)site.center.z + 0.5f }, true);
+    }
+    {
+        // Густой лес: там стволы на каждом шагу.
+        constexpr u64 SEED = 0xF0F0u;
+        world::ChunkManager wd(SEED, 2);
+        glm::ivec2 forest{ 0, 0 };
+        bool found = false;
+        for (i32 r = 0; r < 40 && !found; ++r)
+            for (i32 a = -r; a <= r && !found; ++a)
+                for (i32 b = -r; b <= r && !found; ++b) {
+                    if (std::max(std::abs(a), std::abs(b)) != r) continue;
+                    if (wd.generator().biomeAt(a * 64, b * 64) == world::Forest) {
+                        forest = { a * 64, b * 64 };
+                        found = true;
+                    }
+                }
+        check(found, "лес нашёлся");
+        if (found) {
+            const glm::vec3 at{ (f32)forest.x + 0.5f,
+                                (f32)wd.generator().surfaceHeight(forest.x, forest.y) + 1.f,
+                                (f32)forest.y + 0.5f };
+            bool ready = false;
+            for (i32 i = 0; i < 900 && !ready; ++i) {
+                wd.update(at);
+                ready = wd.isReadyAt(forest.x, forest.y) && wd.pendingJobs() == 0;
+                if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            check(ready, "лес построен");
+            if (ready) audit("лес", wd, SEED, at, false);
+        }
+    }
+}
+
+// ------------------------------------------------------------
+// Переходы: покой, шаг, бег, прыжок, падение, приземление.
+//
+// Анимация знала ровно два положения — покой и шаг — и смешивала их
+// по скорости. Прыжка, падения и приземления не было вовсе, поэтому
+// существо падало с обрыва, перебирая ногами по воздуху.
+// ------------------------------------------------------------
+void testLocomotionStatesAndTransitions() {
+    group("переходы: шаг, бег, полёт, посадка");
+
+    using State = ecs::Locomotion::State;
+    const f32 dt = 1.f / 60.f;
+
+    // ---- Состояние выбирается скоростью и опорой ----
+    {
+        ecs::Locomotion lo{};
+        anim::advanceLocomotion(lo, 0.f, 0.f, true, dt);
+        check(lo.state == State::Idle, "стоит — покой");
+
+        anim::advanceLocomotion(lo, 0.3f, 0.f, true, dt);
+        check(lo.state == State::Walk, "медленно — шаг");
+
+        anim::advanceLocomotion(lo, 0.95f, 0.f, true, dt);
+        check(lo.state == State::Run, "быстро — бег");
+
+        anim::advanceLocomotion(lo, 0.5f, 4.f, false, dt);
+        check(lo.state == State::Jump, "оторвался вверх — прыжок");
+
+        anim::advanceLocomotion(lo, 0.5f, -6.f, false, dt);
+        check(lo.state == State::Fall, "летит вниз — падение");
+
+        anim::advanceLocomotion(lo, 0.5f, 0.f, true, dt);
+        check(lo.state == State::Land, "коснулся земли — приземление");
+    }
+
+    // ---- Опора не угадывается по вертикальной скорости ----
+    //
+    // В верхней точке прыжка она нулевая. Существо, которое в этот
+    // миг считает себя стоящим, на мгновение встаёт в позу покоя
+    // прямо в воздухе.
+    {
+        ecs::Locomotion lo{};
+        anim::advanceLocomotion(lo, 0.f, 0.f, false, dt);
+        check(lo.state == State::Fall || lo.state == State::Jump,
+              "в высшей точке прыжка существо всё ещё в воздухе");
+    }
+
+    // ---- Переход не мгновенный ----
+    {
+        ecs::Locomotion lo{};
+        anim::advanceLocomotion(lo, 0.f, -5.f, false, dt);
+        const f32 afterOne = lo.air;
+        check(afterOne > 0.f && afterOne < 1.f,
+              "воздушная поза нарастает, а не включается кадром");
+
+        for (int i = 0; i < 60; ++i)
+            anim::advanceLocomotion(lo, 0.f, -5.f, false, dt);
+        check(lo.air > 0.99f, "и за время перехода доходит до полной");
+
+        // Вернулись на землю — гаснет так же плавно.
+        anim::advanceLocomotion(lo, 0.f, 0.f, true, dt);
+        const f32 first = lo.air;
+        check(first < 1.f && first > 0.f, "и гаснет не мгновенно");
+    }
+
+    // ---- Приземление проходит само ----
+    {
+        ecs::Locomotion lo{};
+        for (int i = 0; i < 10; ++i)
+            anim::advanceLocomotion(lo, 0.f, -8.f, false, dt);
+        anim::advanceLocomotion(lo, 0.f, 0.f, true, dt);
+        check(lo.state == State::Land, "сел");
+        check(lo.land > 0.5f, "и присед глубок в момент касания");
+
+        f32 prev = lo.land;
+        bool monotone = true, easing = true;
+        for (int i = 0; i < 40; ++i) {
+            anim::advanceLocomotion(lo, 0.f, 0.f, true, dt);
+            if (lo.land > prev + 1e-5f) monotone = false;
+            // Мало «не растёт»: присед обязан РАСПРЯМЛЯТЬСЯ каждый
+            // кадр. Ступенька — тот же рывок, только отложенный: она
+            // проходит проверку на монотонность и всё равно щёлкает.
+            if (prev > 0.02f && lo.land > prev - 1e-6f) easing = false;
+            prev = lo.land;
+        }
+        check(monotone, "присед обратно не проваливается");
+        check(easing, "и распрямляется плавно, а не ступенькой");
+        check(lo.land < 0.01f, "и проходит сам");
+        check(lo.state == State::Idle, "после чего существо снова стоит");
+    }
+
+    // ---- Позы действительно разные ----
+    {
+        const entity::Rig& rig = player::rig();
+
+        auto poseOf = [&](const anim::AnimState& st) {
+            entity::Pose p;
+            anim::poseFor(rig, p, st);
+            return p;
+        };
+        auto differ = [&](const entity::Pose& a, const entity::Pose& b) {
+            f32 worst = 0.f;
+            for (u8 i = 0; i < rig.count; ++i)
+                for (int k = 0; k < 3; ++k)
+                    worst = std::max(worst, std::fabs(a.euler[i][k] - b.euler[i][k]));
+            return worst;
+        };
+
+        anim::AnimState walk;  walk.phase = 1.2f; walk.speedNorm = 0.35f;
+        anim::AnimState run;   run.phase  = 1.2f; run.speedNorm  = 1.0f;
+        anim::AnimState fall;  fall.phase = 1.2f; fall.speedNorm = 0.35f;
+        fall.air = 1.f; fall.rise = -1.f;
+        anim::AnimState jump = fall; jump.rise = 1.f;
+        anim::AnimState land;  land.phase = 1.2f; land.speedNorm = 0.f;
+        land.land = 1.f;
+
+        check(differ(poseOf(walk), poseOf(run)) > 0.05f,
+              "бег отличается от шага не только частотой");
+        check(differ(poseOf(walk), poseOf(fall)) > 0.2f,
+              "в падении поза своя, а не продолжение шага");
+        check(differ(poseOf(jump), poseOf(fall)) > 0.2f,
+              "взлетая ноги поджаты, падая — вытянуты");
+        check(differ(poseOf(land), poseOf(walk)) > 0.2f,
+              "приземление — отдельная поза");
+
+        // Наклон корпуса на бегу — это то, чем бег и отличается.
+        {
+            f32 torsoWalk = 0.f, torsoRun = 0.f;
+            const entity::Pose w = poseOf(walk), r = poseOf(run);
+            for (u8 i = 0; i < rig.count; ++i)
+                if (rig.parts[i].role == entity::PartRole::Torso) {
+                    torsoWalk = w.euler[i].x; torsoRun = r.euler[i].x;
+                }
+            check(torsoRun > torsoWalk + 0.05f, "на бегу корпус наклонён вперёд");
+        }
+    }
+}
+
+// ------------------------------------------------------------
+// Селяне отличаются друг от друга.
+//
+// Раньше все жители деревни были побайтово одинаковы: оснастка
+// строилась одна на вид, и шесть селян отличались только
+// координатами. Деревня выглядела складом одинаковых кукол.
+// ------------------------------------------------------------
+void testNpcsVaryBetweenIndividuals() {
+    group("NPC: облик особи, а не вида");
+
+    auto measure = [](const entity::Rig& r) {
+        entity::ResolvedPart p[entity::MAX_PARTS];
+        const u8 n = entity::resolve(r, r.rest, glm::vec3(0.f), 0.f,
+                                     p, entity::MAX_PARTS);
+        f32 top = 0.f, wide = 0.f;
+        u32 shirt = 0, skin = 0;
+        u8 w = 0;
+        for (u8 i = 0; i < r.count && w < n; ++i) {
+            if (!r.parts[i].visible) continue;
+            top  = std::max(top, p[w].center.y + p[w].size.y * 0.5f);
+            wide = std::max(wide, p[w].size.x);
+            if (r.parts[i].role == entity::PartRole::Torso) shirt = p[w].color;
+            if (r.parts[i].role == entity::PartRole::Head)  skin  = p[w].color;
+            ++w;
+        }
+        struct R { f32 top, wide; u32 shirt, skin; };
+        return R{ top, wide, shirt, skin };
+    };
+
+    // ---- Облики действительно разные ----
+    {
+        std::set<u32> shirts, skins;
+        std::set<int> heights;
+        for (u32 v = 0; v < npc::NPC_VARIANTS; ++v) {
+            // Семя подбираем так, чтобы попасть в каждый облик.
+            u32 seed = 0;
+            for (u32 t = 0; t < 100000u; ++t)
+                if (npc::variantOf(t) == (u8)v) { seed = t; break; }
+            const auto m = measure(npc::rigFor(npc::NPC_VILLAGER, seed));
+            shirts.insert(m.shirt);
+            skins.insert(m.skin);
+            heights.insert((int)std::lround(m.top / render::MODEL_VOXEL));
+        }
+        // Рост — целое число вокселей модели: ±8% от 1.75 — это девять
+        // ступеней решётки, и шестнадцать обликов делят их между собой.
+        char m2[120];
+        std::snprintf(m2, sizeof(m2), "обликов разного роста %zu из %u",
+                      heights.size(), (unsigned)npc::NPC_VARIANTS);
+        check(heights.size() >= 6, m2);
+        check(shirts.size() >= 8, "и своего оттенка рубахи");
+        check(skins.size() >= 4, "оттенков кожи несколько");
+    }
+
+    // ---- Но все они остаются селянами ----
+    //
+    // Вариация меняет ОСОБЬ, а не вид: если рост гуляет вдвое, а
+    // рубаха перекрашивается в произвольный цвет, роль перестаёт
+    // читаться и деревня превращается в балаган.
+    {
+        const auto& def = npc::npcRegistry().get(npc::NPC_VILLAGER);
+        int tooTall = 0, tooOff = 0;
+        for (u32 seed = 0; seed < 400u; ++seed) {
+            const auto m = measure(npc::rigFor(npc::NPC_VILLAGER, seed));
+            if (std::fabs(m.top - def.bodyHeight) > def.bodyHeight * 0.10f)
+                ++tooTall;
+
+            // Оттенок рубахи гуляет по яркости, но не по тону.
+            const auto ch = [](u32 c, int sh) { return (f32)((c >> sh) & 0xFF); };
+            const f32 r0 = ch(def.bodyColor, 24), g0 = ch(def.bodyColor, 16);
+            const f32 r1 = ch(m.shirt, 24),       g1 = ch(m.shirt, 16);
+            if (r0 > 1.f && g0 > 1.f && r1 > 1.f && g1 > 1.f) {
+                const f32 ratio = (r1 / g1) / (r0 / g0);
+                if (ratio < 0.9f || ratio > 1.1f) ++tooOff;
+            }
+        }
+        check(tooTall == 0, "рост всех обликов держится в пределах десятой");
+        check(tooOff == 0, "и тон рубахи остаётся тоном своей роли");
+    }
+
+    // ---- Облик устойчив ----
+    //
+    // Он берётся из постоянного ключа NPC. Если бы одно и то же семя
+    // давало разный облик, селянин менялся бы в лице при каждой
+    // перезагрузке чанка.
+    {
+        const auto a = measure(npc::rigFor(npc::NPC_VILLAGER, 12345u));
+        const auto b = measure(npc::rigFor(npc::NPC_VILLAGER, 12345u));
+        check(a.top == b.top && a.shirt == b.shirt && a.skin == b.skin,
+              "одно семя — один и тот же облик");
+    }
+
+    // ---- Шаг соразмерен ногам особи ----
+    //
+    // Низкий селянин с длинным шагом скользил бы ногами точно так же,
+    // как раньше скользили все.
+    {
+        f32 minS = 1e9f, maxS = 0.f;
+        int mismatched = 0;
+        for (u32 seed = 0; seed < 200u; ++seed) {
+            const entity::Rig& r = npc::rigFor(npc::NPC_VILLAGER, seed);
+            minS = std::min(minS, r.strideLength);
+            maxS = std::max(maxS, r.strideLength);
+            const auto m = measure(r);
+            // Выше — значит и шаг длиннее: связь обязана быть.
+            if (r.strideLength <= 0.f || m.top <= 0.f) ++mismatched;
+        }
+        check(mismatched == 0, "у каждого облика шаг положителен");
+        check(maxS > minS * 1.02f, "и у разных обликов он разный");
+    }
+}
+
+// ------------------------------------------------------------
+// Звери отличаются друг от друга, а не только цветом коробки.
+//
+// Плоское описание вида давало девять зашитых слотов: тело, голова,
+// четыре ноги, хвост, две руки. Ни уха, ни морды, ни рога выразить в
+// нём было нельзя — поэтому овца и волк были двумя коробками на
+// четырёх ногах, отличавшимися оттенком серого.
+// ------------------------------------------------------------
+void testBeastsHaveCharacter() {
+    group("звери: приметы вида, а не оттенок серого");
+
+    auto hasRole = [](const entity::Rig& r, entity::PartRole role) {
+        for (u8 i = 0; i < r.count; ++i)
+            if (r.parts[i].role == role) return true;
+        return false;
+    };
+    auto countRole = [](const entity::Rig& r, entity::PartRole role) {
+        int n = 0;
+        for (u8 i = 0; i < r.count; ++i)
+            if (r.parts[i].role == role) ++n;
+        return n;
+    };
+
+    const entity::Rig& sheep   = mobs::rigFor(mobs::MOB_SHEEP);
+    const entity::Rig& cow     = mobs::rigFor(mobs::MOB_COW);
+    const entity::Rig& wolf    = mobs::rigFor(mobs::MOB_WOLF);
+    const entity::Rig& chicken = mobs::rigFor(mobs::MOB_CHICKEN);
+
+    // ---- Приметы на месте ----
+    check(countRole(sheep, entity::PartRole::Ear) == 2, "у овцы два уха");
+    check(countRole(wolf,  entity::PartRole::Ear) == 2, "у волка два уха");
+    check(countRole(cow,   entity::PartRole::Horn) == 2, "у коровы два рога");
+    check(hasRole(sheep, entity::PartRole::Snout), "у овцы есть морда");
+    check(hasRole(wolf,  entity::PartRole::Snout), "у волка есть морда");
+    check(hasRole(chicken, entity::PartRole::Snout), "у курицы есть клюв");
+    check(hasRole(wolf, entity::PartRole::Tail), "у волка есть хвост");
+
+    check(!hasRole(sheep, entity::PartRole::Horn), "а у овцы рогов нет");
+    check(!hasRole(chicken, entity::PartRole::Ear), "и у курицы ушей нет");
+
+    // ---- Уши висят или торчат — и это разные звери ----
+    //
+    // Направление уха задано позой ПОКОЯ, а не отдельной коробкой:
+    // иначе оно не качалось бы вместе с головой на бегу.
+    {
+        f32 sheepEar = 0.f, wolfEar = 0.f;
+        for (u8 i = 0; i < sheep.count; ++i)
+            if (sheep.parts[i].role == entity::PartRole::Ear)
+                sheepEar = sheep.rest.euler[i].x;
+        for (u8 i = 0; i < wolf.count; ++i)
+            if (wolf.parts[i].role == entity::PartRole::Ear)
+                wolfEar = wolf.rest.euler[i].x;
+        check(sheepEar < -0.3f, "у овцы уши висят");
+        check(wolfEar > 0.1f, "а у волка торчат");
+    }
+
+    // ---- Курица — птица: одна пара ног ----
+    {
+        int legs = countRole(chicken, entity::PartRole::UpperLegFR)
+                 + countRole(chicken, entity::PartRole::UpperLegFL)
+                 + countRole(chicken, entity::PartRole::UpperLegBR)
+                 + countRole(chicken, entity::PartRole::UpperLegBL);
+        check(legs == 2, "у курицы две ноги");
+        int wolfLegs = countRole(wolf, entity::PartRole::UpperLegFR)
+                     + countRole(wolf, entity::PartRole::UpperLegFL)
+                     + countRole(wolf, entity::PartRole::UpperLegBR)
+                     + countRole(wolf, entity::PartRole::UpperLegBL);
+        check(wolfLegs == 4, "а у волка четыре");
+    }
+
+    // ---- Силуэты разные ----
+    //
+    // Волк длинный и низкий, овца короткая и плотная. Если отношение
+    // длины к высоте у них совпадёт, порода перестанет читаться.
+    {
+        auto extent = [](const entity::Rig& r, int axis) {
+            entity::ResolvedPart p[entity::MAX_PARTS];
+            const u8 n = entity::resolve(r, r.rest, glm::vec3(0.f), 0.f,
+                                         p, entity::MAX_PARTS);
+            f32 lo = 0.f, hi = 0.f;
+            for (u8 i = 0; i < n; ++i) {
+                const f32 c = p[i].center[axis], h = p[i].size[axis] * 0.5f;
+                if (i == 0) { lo = c - h; hi = c + h; }
+                else { lo = std::min(lo, c - h); hi = std::max(hi, c + h); }
+            }
+            return hi - lo;
+        };
+        const f32 wolfRatio  = extent(wolf, 2)  / std::max(0.01f, extent(wolf, 1));
+        const f32 sheepRatio = extent(sheep, 2) / std::max(0.01f, extent(sheep, 1));
+        check(wolfRatio > sheepRatio * 1.15f,
+              "волк длиннее относительно роста, чем овца");
+    }
+
+    // ---- Примета качается СВОИМ суставом ----
+    //
+    // Ухо — ребёнок головы, и на бегу оно поедет вместе с ней, даже
+    // если собственного движения у него нет вовсе. Поэтому сравнивать
+    // надо не с покоем, а с той же позой, где обнулён угол самого
+    // уха: разница и есть вклад его сустава.
+    {
+        anim::AnimState run;
+        run.phase = 1.1f; run.speedNorm = 1.f;
+        entity::Pose moving;
+        anim::poseFor(wolf, moving, run);
+
+        int earOwn = 0, tailOwn = 0;
+        for (u8 i = 0; i < wolf.count; ++i) {
+            const entity::PartRole r = wolf.parts[i].role;
+            const bool ear  = (r == entity::PartRole::Ear);
+            const bool tail = (r == entity::PartRole::Tail);
+            if (!ear && !tail) continue;
+
+            entity::Pose frozen = moving;
+            frozen.euler[i] = wolf.rest.euler[i];   // сустав не двигается
+
+            entity::ResolvedPart a[entity::MAX_PARTS], b[entity::MAX_PARTS];
+            const u8 n = entity::resolve(wolf, moving, glm::vec3(0.f), 0.f,
+                                         a, entity::MAX_PARTS);
+            entity::resolve(wolf, frozen, glm::vec3(0.f), 0.f,
+                            b, entity::MAX_PARTS);
+            u8 w = 0;
+            for (u8 j = 0; j < i; ++j) if (wolf.parts[j].visible) ++w;
+            if (w >= n) continue;
+
+            if (glm::length(a[w].center - b[w].center) > 1e-3f) {
+                if (ear) ++earOwn; else ++tailOwn;
+            }
+        }
+        check(earOwn > 0, "на бегу ухо мотает собственным суставом");
+        check(tailOwn > 0, "и хвост качается своим");
+    }
+
+    // ---- Поза покоя переживает анимацию ----
+    //
+    // Висячее ухо задано наклоном сустава в позе покоя. Если анимация
+    // кладётся ВМЕСТО неё, а не поверх, овца на первом же шаге
+    // вскидывает уши торчком — и перестаёт быть овцой.
+    //
+    // Смотрим, куда ухо показывает: местное +Y, повёрнутое суставом.
+    // Его составляющая по Z отрицательна у висячего уха и
+    // положительна у торчащего.
+    {
+        auto earTilt = [](const entity::Rig& r, const entity::Pose& pose) {
+            entity::ResolvedPart p[entity::MAX_PARTS];
+            const u8 n = entity::resolve(r, pose, glm::vec3(0.f), 0.f,
+                                         p, entity::MAX_PARTS);
+            u8 w = 0;
+            for (u8 i = 0; i < r.count && w < n; ++i) {
+                if (!r.parts[i].visible) continue;
+                if (r.parts[i].role == entity::PartRole::Ear)
+                    return (p[w].rot * glm::vec3(0.f, 1.f, 0.f)).z;
+                ++w;
+            }
+            return 0.f;
+        };
+
+        check(earTilt(sheep, sheep.rest) < -0.5f, "стоя у овцы ухо свисает назад");
+        check(earTilt(wolf,  wolf.rest)  >  0.1f, "а у волка смотрит вперёд");
+
+        int sheepUp = 0;
+        for (int k = 0; k < 16; ++k) {
+            anim::AnimState st;
+            st.phase = (f32)k * 0.4f; st.speedNorm = 1.f;
+            entity::Pose pose;
+            anim::poseFor(sheep, pose, st);
+            if (earTilt(sheep, pose) > -0.3f) ++sheepUp;
+        }
+        check(sheepUp == 0, "и на бегу овца ушей торчком не вскидывает");
+    }
+
+    // ---- Стоя зверь хвостом в такт шагу не машет ----
+    {
+        entity::Pose standing;
+        anim::walkPose(wolf, standing, 2.2f, 0.f);
+        f32 worst = 0.f;
+        for (u8 i = 0; i < wolf.count; ++i)
+            for (int k = 0; k < 3; ++k)
+                worst = std::max(worst, std::fabs(standing.euler[i][k]));
+        check(worst < 1e-4f, "на нулевой скорости ходьба не даёт ничего");
+    }
+}
+
+// ------------------------------------------------------------
+// Фаза шага идёт путём, а не временем.
+//
+// Раньше её двигали строчки `walkPhase += dt * 9.f`, разные на каждое
+// состояние ИИ: в покое 2, в ходьбе 6, в погоне 9. Скорость и длина
+// шага при этом не связаны ничем, поэтому ноги скользят по земле — и
+// «правильного» множителя не существует: он верен ровно для одной
+// скорости.
+// ------------------------------------------------------------
+void testGaitPhaseFollowsDistance() {
+    group("походка: фаза идёт путём, а не временем");
+
+    // ---- 1. Один шаг на длину шага, какой бы ни была скорость ----
+    //
+    // Это и есть определение «нога не скользит»: за путь в stride
+    // модель обязана проделать ровно один цикл.
+    {
+        constexpr f32 TAU = 6.28318530718f;
+        int bad = 0;
+        for (const f32 speed : { 0.5f, 2.f, 4.5f, 7.5f, 12.f }) {
+            ecs::Gait g{};
+            g.stride = 1.6f;
+            // Шаг по времени подбираем так, чтобы за 240 кадров
+            // пройти РОВНО одну длину шага: округление числа кадров
+            // само по себе дало бы расхождение и проверяло бы его, а
+            // не формулу.
+            const int steps = 240;
+            const f32 dt = g.stride / (speed * (f32)steps);
+            for (int i = 0; i < steps; ++i)
+                anim::advanceGait(g, glm::vec3(0.f, 0.f, speed), dt);
+
+            // Фаза приведена к [0, TAU), поэтому полный цикл читается
+            // как возврат к началу.
+            const f32 off = std::min(g.phase, TAU - g.phase);
+            if (off > 0.05f) ++bad;
+        }
+        check(bad == 0, "за длину шага — ровно один цикл, на любой скорости");
+    }
+
+    // ---- 2. Вдвое быстрее — вдвое чаще, а не шире ----
+    {
+        ecs::Gait slow{}, fast{};
+        slow.stride = fast.stride = 1.6f;
+        const f32 dt = 1.f / 60.f;
+        for (int i = 0; i < 60; ++i) {
+            anim::advanceGait(slow, glm::vec3(0, 0, 2.f), dt);
+            anim::advanceGait(fast, glm::vec3(0, 0, 4.f), dt);
+        }
+        // Фаза свёрнута, поэтому сравниваем накопленный путь напрямую:
+        // два метра против четырёх за ту же секунду.
+        ecs::Gait s2{}, f2{};
+        s2.stride = f2.stride = 1000.f;   // достаточно, чтобы не свернулась
+        for (int i = 0; i < 60; ++i) {
+            anim::advanceGait(s2, glm::vec3(0, 0, 2.f), dt);
+            anim::advanceGait(f2, glm::vec3(0, 0, 4.f), dt);
+        }
+        check(std::fabs(f2.phase - 2.f * s2.phase) < 1e-3f,
+              "вдвое быстрее — вдвое больше циклов");
+    }
+
+    // ---- 3. Длинная нога — редкий шаг ----
+    {
+        ecs::Gait shortLeg{}, longLeg{};
+        shortLeg.stride = 1000.f;
+        longLeg.stride  = 2000.f;
+        const f32 dt = 1.f / 60.f;
+        for (int i = 0; i < 60; ++i) {
+            anim::advanceGait(shortLeg, glm::vec3(0, 0, 3.f), dt);
+            anim::advanceGait(longLeg,  glm::vec3(0, 0, 3.f), dt);
+        }
+        check(longLeg.phase < shortLeg.phase - 1e-4f,
+              "при том же пути длинноногий делает меньше шагов");
+    }
+
+    // ---- 4. На месте фаза замирает, а не сбрасывается ----
+    {
+        ecs::Gait g{};
+        g.stride = 1.6f;
+        for (int i = 0; i < 30; ++i)
+            anim::advanceGait(g, glm::vec3(0, 0, 3.f), 1.f / 60.f);
+        const f32 walked = g.phase;
+        check(walked > 0.1f, "на ходу фаза растёт");
+
+        for (int i = 0; i < 120; ++i)
+            anim::advanceGait(g, glm::vec3(0.f), 1.f / 60.f);
+        check(std::fabs(g.phase - walked) < 1e-6f,
+              "встал — фаза замерла там, где была, а не обнулилась");
+
+        // Дрожание скорости тоже не должно двигать ноги.
+        for (int i = 0; i < 120; ++i)
+            anim::advanceGait(g, glm::vec3((i % 2 ? 0.01f : -0.01f), 0.f, 0.f),
+                              1.f / 60.f);
+        check(std::fabs(g.phase - walked) < 1e-6f,
+              "и от дрожания скорости не дёргается");
+    }
+
+    // ---- 5. Падение с высоты не считается шагом ----
+    {
+        ecs::Gait g{};
+        g.stride = 1.6f;
+        for (int i = 0; i < 120; ++i)
+            anim::advanceGait(g, glm::vec3(0.f, -20.f, 0.f), 1.f / 60.f);
+        check(g.phase == 0.f, "вертикальная скорость шагов не делает");
+    }
+
+    // ---- 6. Фаза не растёт неограниченно ----
+    //
+    // За час игры она иначе доходит до величин, на которых синус
+    // теряет точность, и походка начинает дёргаться.
+    {
+        ecs::Gait g{};
+        g.stride = 1.6f;
+        for (int i = 0; i < 20000; ++i)
+            anim::advanceGait(g, glm::vec3(0, 0, 8.f), 1.f / 60.f);
+        check(g.phase >= 0.f && g.phase < 6.2832f,
+              "фаза остаётся в пределах одного оборота");
+    }
+
+    // ---- 7. Длина шага берётся из оснастки ----
+    {
+        int bad = 0;
+        f32 minStride = 1e9f, maxStride = 0.f;
+        for (u16 id = 1; id < mobs::MOB_COUNT; ++id) {
+            const entity::Rig& rg = mobs::rigFor(id);
+            if (rg.count == 0) continue;
+            if (!(rg.strideLength > 0.05f)) ++bad;
+            minStride = std::min(minStride, rg.strideLength);
+            maxStride = std::max(maxStride, rg.strideLength);
+        }
+        check(bad == 0, "у каждого вида длина шага положительна");
+        // У курицы и у коровы ноги разной длины — значит и шаг разный.
+        check(maxStride > minStride * 1.5f,
+              "коротконогим и длинноногим шаг задан разный");
+    }
+}
+
+// ------------------------------------------------------------
+// Походка соответствует анатомии.
+// ------------------------------------------------------------
+void testGaitMatchesAnatomy() {
+    group("походка: диагональные пары и сгиб колена");
+
+    // Четвероногое шагает ДИАГОНАЛЬНЫМИ парами: правая передняя с
+    // левой задней. Иначе получается иноходь и существо
+    // переваливается боком.
+    check(anim::limbPhaseSign(entity::PartRole::UpperLegFR) ==
+          anim::limbPhaseSign(entity::PartRole::UpperLegBL),
+          "правая передняя идёт с левой задней");
+    check(anim::limbPhaseSign(entity::PartRole::UpperLegFL) ==
+          anim::limbPhaseSign(entity::PartRole::UpperLegBR),
+          "левая передняя — с правой задней");
+    check(anim::limbPhaseSign(entity::PartRole::UpperLegFR) !=
+          anim::limbPhaseSign(entity::PartRole::UpperLegFL),
+          "а передние между собой — врозь");
+
+    // Голень и бедро одной ноги идут в одной фазе.
+    check(anim::limbPhaseSign(entity::PartRole::UpperLegFR) ==
+          anim::limbPhaseSign(entity::PartRole::LowerLegFR),
+          "голень следует за своим бедром");
+
+    const entity::Rig& rig = mobs::rigFor(1);
+    if (rig.count == 0) return;
+
+    // На нулевой скорости конечности неподвижны: иначе существо
+    // «идёт» стоя на месте.
+    {
+        entity::Pose p;
+        anim::walkPose(rig, p, 1.3f, 0.f);
+        f32 maxAngle = 0.f;
+        for (u8 i = 0; i < rig.count; ++i)
+            for (int k = 0; k < 3; ++k)
+                maxAngle = std::max(maxAngle, std::fabs(p.euler[i][k]));
+        check(maxAngle < 1e-4f, "при нулевой скорости конечности неподвижны");
+    }
+
+    // Амплитуда растёт со скоростью.
+    {
+        entity::Pose slow, fast;
+        anim::walkPose(rig, slow, 1.3f, 0.3f);
+        anim::walkPose(rig, fast, 1.3f, 1.0f);
+        f32 sMax = 0.f, fMax = 0.f;
+        for (u8 i = 0; i < rig.count; ++i) {
+            sMax = std::max(sMax, std::fabs(slow.euler[i].x));
+            fMax = std::max(fMax, std::fabs(fast.euler[i].x));
+        }
+        check(fMax > sMax + 0.05f, "шире шаг на большей скорости");
+    }
+
+    // Колено гнётся только в одну сторону, и сторона эта — своя у
+    // передних ног и у задних.
+    //
+    // Проверяем ГЕОМЕТРИЮ, а не знак угла. Прежняя проверка требовала
+    // «угол по X не положительный» — и пропускала ровно ту ошибку, от
+    // которой сторожила: с отрицательным углом голень уезжает в +Z,
+    // то есть колено выгибается ВПЕРЁД. Сторожить надо положение
+    // голени относительно колена.
+    {
+        int wrongWay = 0, moved = 0;
+        for (int k = 0; k < 24; ++k) {
+            entity::Pose full;
+            anim::walkPose(rig, full, (f32)k * 0.26f, 1.f);
+
+            for (u8 i = 0; i < rig.count; ++i) {
+                const entity::PartRole r = rig.parts[i].role;
+                if (!anim::isLowerLimb(r)) continue;
+
+                // Берём ОДИН сустав: иначе к смещению голени
+                // примешивается качание бедра, и сторона сгиба
+                // перестаёт читаться.
+                entity::Pose only;
+                only.euler[i] = full.euler[i];
+
+                entity::Pose rest;
+                entity::ResolvedPart bent[entity::MAX_PARTS];
+                entity::ResolvedPart straight[entity::MAX_PARTS];
+                const u8 n = entity::resolve(rig, only, glm::vec3(0.f), 0.f,
+                                             bent, entity::MAX_PARTS);
+                entity::resolve(rig, rest, glm::vec3(0.f), 0.f,
+                                straight, entity::MAX_PARTS);
+                u8 w = 0;
+                for (u8 j = 0; j < i; ++j)
+                    if (rig.parts[j].visible) ++w;
+                if (w >= n) continue;
+
+                // Сравниваем с той же голенью в РАСПРЯМЛЁННОЙ ноге.
+                // Просто z коробки не годится: он в основном говорит,
+                // передняя это нога или задняя, а не куда согнулось
+                // колено.
+                const f32 dz = bent[w].center.z - straight[w].center.z;
+                if (std::fabs(dz) > 1e-4f) ++moved;
+
+                // Сторона сгиба названа ЗДЕСЬ, а не взята из
+                // kneeBendSign: иначе проверка сверяет функцию с самой
+                // собой и молча принимает любой её знак.
+                //   передняя нога складывается назад, в -Z;
+                //   задняя  — вперёд, в +Z.
+                const bool rear = (r == entity::PartRole::LowerLegBL ||
+                                   r == entity::PartRole::LowerLegBR);
+                const f32 want = rear ? 1.f : -1.f;
+                if (dz * want < -1e-4f) ++wrongWay;
+            }
+        }
+        check(moved > 0, "колено вообще сгибается");
+        check(wrongWay == 0, "и складывается в свою сторону: "
+                             "передние назад, задние вперёд");
+    }
+}
+
+
+// ------------------------------------------------------------
+// Форма пути.
+//
+// A* хранил в узле собственный индекс, а записывал его как индекс
+// родителя «предпоследнего добавленного» узла. Путь из-за этого
+// собирался из чужой ветки поиска: восемь блоков превращались в
+// четыре тысячи точек, моб шёл зигзагом, а сглаживание потом
+// перебирало эти тысячи точек попарно с проверкой видимости.
+//
+// Ни один тест этого не ловил, потому что путь «находился». Ловит
+// свойство: соседние точки пути обязаны быть соседними клетками.
+// ------------------------------------------------------------
+void testPathShape() {
+    group("world::ai::findPath");
+
+    world::blocks();
+    jobs::gJobs.start(2);
+    {
+        world::ChunkManager mgr(31337, 2);
+        // Ждём настоящий рельеф: без него весь мир — сплошной камень,
+        // и путей не существует ни у правильного A*, ни у сломанного.
+        bool ready = false;
+        for (int i = 0; i < 500 && !ready; ++i) {
+            mgr.update({ 8.f, 70.f, 8.f });
+            ready = mgr.getVoxel(8, world::CHUNK_SIZE_Y - 1, 8) == world::AIR &&
+                    mgr.getVoxel(8, 0, 8) == world::BEDROCK;
+            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        check(ready, "мир для поиска пути сгенерирован");
+
+        if (ready) {
+            // Концы пути ищутся, а не назначаются.
+            //
+            // Раньше стояли две прибитые колонки, (8,8) и (20,20), и
+            // проверка держалась на том, что в этом мире по обеим
+            // можно ходить. Достаточно вырасти дереву на одной из них
+            // — и «путь не найден» означает не поломку поиска, а
+            // ствол в точке назначения.
+            auto standable = [&](i32 x, i32 y, i32 z) {
+                return world::blocks().isSolid(mgr.getVoxel(x, y - 1, z)) &&
+                       !world::blocks().isSolid(mgr.getVoxel(x, y, z)) &&
+                       !world::blocks().isSolid(mgr.getVoxel(x, y + 1, z));
+            };
+            auto freeCell = [&](i32 x, i32 z, i32& outY) {
+                const i32 s = mgr.generator().surfaceHeight(x, z);
+                for (i32 dy = 0; dy <= 2; ++dy)
+                    if (standable(x, s + dy, z)) { outY = s + dy; return true; }
+                return false;
+            };
+
+            i32 sx = 0, sz = 0, sy = 0, gx = 0, gz = 0, gy = 0;
+            bool haveStart = false, haveGoal = false;
+            for (i32 d = 0; d <= 12 && !haveStart; ++d)
+                if (freeCell(8 + d, 8, sy)) { sx = 8 + d; sz = 8; haveStart = true; }
+            for (i32 d = 0; d <= 12 && !haveGoal; ++d)
+                if (freeCell(20, 20 + d, gy)) { gx = 20; gz = 20 + d; haveGoal = true; }
+            check(haveStart && haveGoal, "нашлись две проходимые клетки");
+            if (!haveStart || !haveGoal) { jobs::gJobs.stop(); return; }
+
+            world::ai::MoveParams mp;
+            auto r = world::ai::findPath(mgr, { sx, sy, sz }, { gx, gy, gz }, mp, 2000);
+
+            check(r.ok, "путь до точки в десятке блоков найден");
+            if (r.ok && !r.waypoints.empty()) {
+                check(r.waypoints.front() == glm::ivec3(sx, sy, sz),
+                      "путь начинается в стартовой клетке");
+                check(r.waypoints.back() == glm::ivec3(gx, gy, gz),
+                      "путь заканчивается в целевой клетке");
+
+                // Главное свойство: соседние точки — соседние клетки.
+                bool adjacent = true;
+                for (usize i = 1; i < r.waypoints.size(); ++i) {
+                    const glm::ivec3 d = r.waypoints[i] - r.waypoints[i - 1];
+                    const i32 stepXZ = std::abs(d.x) + std::abs(d.z);
+                    if (stepXZ != 1) adjacent = false;          // ровно один шаг по горизонтали
+                    if (d.y > 1 || d.y < -3) adjacent = false;  // прыжок на 1, падение до 3
+                }
+                check(adjacent, "соседние точки пути — соседние клетки");
+
+                // Длина пути соразмерна расстоянию. Сломанная сборка
+                // давала тысячи точек на дюжину блоков.
+                check(r.waypoints.size() < 200,
+                      "путь не разрастается в тысячи точек");
+            }
+        }
+    }
+    jobs::gJobs.stop();
+}

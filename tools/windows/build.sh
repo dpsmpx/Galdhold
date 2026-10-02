@@ -26,20 +26,9 @@ TP="$PROJ/third_party"
 OUT="$PROJ/build/windows"
 PKG="$OUT/VoxelRPG"
 
-# zlib 1.3.1 — коммит тега v1.3.1. Тег можно переписать, коммит — нет.
-ZLIB_COMMIT=51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf
-
-for dep in glm entt Vulkan-Headers tomlplusplus SDL; do
-    [ -d "$TP/$dep" ] || { echo "windows: нет $TP/$dep — запустите tools/hostcheck/run.sh --deps"; exit 1; }
-done
-if [ "$(git -C "$TP/zlib" rev-parse HEAD 2>/dev/null)" != "$ZLIB_COMMIT" ]; then
-    echo "==> Получаю zlib $ZLIB_COMMIT..."
-    rm -rf "$TP/zlib" && mkdir -p "$TP/zlib"
-    { git -C "$TP/zlib" init -q &&
-      git -C "$TP/zlib" fetch -q --depth=1 https://github.com/madler/zlib.git "$ZLIB_COMMIT" &&
-      git -C "$TP/zlib" -c advice.detachedHead=false checkout -q FETCH_HEAD; } || {
-        echo "windows: не удалось получить zlib"; exit 1; }
-fi
+# Зависимости — коммитами со сверкой (tools/deps.sh); zlib — только
+# здесь: на Android и Linux она системная.
+"$PROJ/tools/deps.sh" glm entt tomlplusplus Vulkan-Headers SDL zlib
 
 for tool in clang++ ld.lld llvm-dlltool cmake ninja python3; do
     command -v "$tool" >/dev/null || { echo "windows: нет $tool (пакеты — в начале файла)"; exit 1; }

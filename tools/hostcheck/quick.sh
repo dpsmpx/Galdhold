@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# ============================================================
+# quick.sh — целевая проверка (CLAUDE.md, «Когда полный hostcheck»):
+# пересобрать только изменённое и прогнать только нужные проверки.
+#
+#   ./tools/hostcheck/quick.sh Settlement VoxelReader
+#        — проверки игры, в чьём имени есть любая из подстрок
+#   ./tools/hostcheck/quick.sh --engine ChunkPool
+#        — то же для проверок движка
+#   ./tools/hostcheck/quick.sh --build
+#        — только сборка, без прогона
+#   ./tools/hostcheck/quick.sh            — все проверки игры
+#
+# Объекты — свои (build/quick) и с зависимостями от заголовков:
+# пересобирается только то, чьи исходник или заголовки новее объекта.
+# Первый запуск — как компиляция hostcheck. Флаги те же, что у
+# hostcheck. Полный hostcheck это не заменяет: статических проверок,
+# полигона, шейдеров и кадров Vulkan здесь нет.
+# ============================================================
+set -u
+
+PROJ="$(cd "$(dirname "$0")/../.." && pwd)"
+SRC_DIR="$PROJ/app/src/main/cpp/src"
+TP="$PROJ/third_party"
+OUT="$PROJ/build/quick"
+CXX="${CXX:-clang++}"
+NPROC="$(nproc 2>/dev/null || echo 4)"
+
+ENGINE=0
+BUILD_ONLY=0
+FILTER=()
+for arg in "$@"; do
+    case "$arg" in
+        --engine) ENGINE=1 ;;
+        --build)  BUILD_ONLY=1 ;;
+        --*) echo "quick: неизвестный ключ $arg (есть --engine, --build)"; exit 2 ;;
+        *) FILTER+=("$arg") ;;
+    esac
+done
+
+"$PROJ/tools/deps.sh" glm entt tomlplusplus Vulkan-Headers || exit 1
+
+FLAGS=(-std=c++20 -O1 -g0
+       -D__ANDROID__ -DVK_USE_PLATFORM_ANDROID_KHR
+       -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL -DENTT_NO_ETO -DHOSTCHECK=1
+       -I "$SRC_DIR" -I "$PROJ/tools/hostcheck/include"
+       -isystem "$TP/glm" -isystem "$TP/entt/include"
+       -isystem "$TP/tomlplusplus/include" -isystem "$TP/Vulkan-Headers/include")
+# Исходники игры и движка — с теми же предупреждениями, что у hostcheck.
+SRC_FLAGS=(-fPIC -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers
+           -fno-exceptions -fno-rtti)
+
+mkdir -p "$OUT/obj" "$OUT/tests-obj"
+
+# Нужна ли пересборка: нет объекта, нет списка зависимостей или
+# что-то из списка новее объекта.
+stale() {
+    local obj="$1" dep="${1%.o}.d" f
+    [ -f "$obj" ] && [ -f "$dep" ] || return 0
+    for f in $(sed -e 's/\\$//' -e 's/^[^:]*://' "$dep"); do
+        [ "$f" -nt "$obj" ] && return 0
+    done
+    return 1
+}
+
+# compile <объект> <исходник> <флаги...>
+compile() {
+    local obj="$1" src="$2"; shift 2
+    if "$CXX" "${FLAGS[@]}" "$@" -MMD -MF "${obj%.o}.d" -c -o "$obj" "$src" \
+            2> "${obj%.o}.err"; then
+        [ -s "${obj%.o}.err" ] && cat "${obj%.o}.err"
+        return 0
+    fi
+    cat "${obj%.o}.err"
+    rm -f "$obj"
+    echo "$src" >> "$OUT/failed.txt"
+}
+
+rm -f "$OUT/failed.txt"
+JOBS=()
+cd "$SRC_DIR"
+while IFS= read -r f; do
+    obj="$OUT/obj/$(echo "${f%.cpp}" | tr '/' '_').o"
+    stale "$obj" && JOBS+=("$obj|$SRC_DIR/$f|src")
+done < <(find . -name '*.cpp' ! -path './platform/sdl/*' | sed 's|^\./||' | sort)
+cd "$PROJ"
+for f in tools/hostcheck/tests_*.cpp; do
+    obj="$OUT/tests-obj/$(basename "${f%.cpp}").o"
+    stale "$obj" && JOBS+=("$obj|$PROJ/$f|test")
+done
+obj="$OUT/tests-obj/engine_tests.o"
+stale "$obj" && JOBS+=("$obj|$PROJ/tools/hostcheck/engine_tests.cpp|etest")
+
+echo "==> quick: пересобрать ${#JOBS[@]} файлов (-j$NPROC)"
+running=0
+for j in "${JOBS[@]}"; do
+    IFS='|' read -r obj src kind <<< "$j"
+    case "$kind" in
+        # Проверки движка — как у hostcheck: без исключений и RTTI.
+        src|etest) compile "$obj" "$src" "${SRC_FLAGS[@]}" & ;;
+        *)         compile "$obj" "$src" & ;;
+    esac
+    running=$((running+1))
+    if [ "$running" -ge "$NPROC" ]; then wait -n 2>/dev/null || wait; running=$((running-1)); fi
+done
+wait
+if [ -s "$OUT/failed.txt" ]; then
+    echo "✗ не скомпилировалось: $(sort -u "$OUT/failed.txt" | tr '\n' ' ')"
+    exit 1
+fi
+
+# Заглушки символов Vulkan и Android — те же, что у hostcheck.
+if [ ! -f "$OUT/stubs.o" ] || [ "$PROJ/tools/hostcheck/stubs.c" -nt "$OUT/stubs.o" ]; then
+    "${CC:-clang}" -c -fPIC -O0 -o "$OUT/stubs.o" "$PROJ/tools/hostcheck/stubs.c" \
+        -I "$PROJ/tools/hostcheck/include" -isystem "$TP/Vulkan-Headers/include" \
+        -DVK_USE_PLATFORM_ANDROID_KHR || exit 1
+fi
+
+if [ "$ENGINE" -eq 1 ]; then
+    BIN="$OUT/engine_tests"
+    TEST_OBJS=("$OUT/tests-obj/engine_tests.o")
+else
+    BIN="$OUT/tests"
+    TEST_OBJS=()
+    for f in "$OUT"/tests-obj/tests_*.o; do TEST_OBJS+=("$f"); done
+fi
+"$CXX" -o "$BIN" "${TEST_OBJS[@]}" "$OUT"/obj/*.o "$OUT/stubs.o" -lz -lpthread -ldl || {
+    echo "✗ не слинковалось"; exit 1; }
+echo "✓ собрано: $BIN"
+[ "$BUILD_ONLY" -eq 1 ] && exit 0
+
+cd "$PROJ" && "$BIN" "${FILTER[@]}"

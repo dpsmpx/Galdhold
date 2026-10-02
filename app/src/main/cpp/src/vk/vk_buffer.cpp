@@ -3,31 +3,13 @@
  * @brief Тонкая обёртка над Vulkan: контекст, буферы, текстуры, пайплайны.
  */
 #include "vk_buffer.h"
+#include "vk_memory.h"
 #include "vk_context.h"
 #include "../core/log.h"
 #include <cstring>
 #include <vector>
 
 namespace vk {
-
-u32 Buffer::findMemoryType(VkPhysicalDevice phys, u32 typeBits, VkMemoryPropertyFlags props) {
-    // Нулевой дескриптор драйвер не проверяет: он разыменовывает его и
-    // роняет процесс внутри libvulkan, где от нашего кода не остаётся
-    // ни имени функции, ни строки. Отвергаем сами.
-    if (phys == VK_NULL_HANDLE) {
-        LOGE("findMemoryType: физическое устройство не задано");
-        return 0xFFFFFFFFu;
-    }
-
-    VkPhysicalDeviceMemoryProperties mp;
-    vkGetPhysicalDeviceMemoryProperties(phys, &mp);
-    for (u32 i = 0; i < mp.memoryTypeCount; ++i) {
-        if ((typeBits & (1u << i)) &&
-            (mp.memoryTypes[i].propertyFlags & props) == props)
-            return i;
-    }
-    return 0xFFFFFFFFu;
-}
 
 bool Buffer::create(VkDevice dev, VkPhysicalDevice phys,
                     u64 size, BufferUsage usage, bool hostVisible)
@@ -81,7 +63,7 @@ bool Buffer::create(VkDevice dev, VkPhysicalDevice phys,
     VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     mai.allocationSize  = req.size;
     mai.memoryTypeIndex = findMemoryType(phys, req.memoryTypeBits, flags);
-    if (mai.memoryTypeIndex == 0xFFFFFFFFu) {
+    if (mai.memoryTypeIndex == UINT32_MAX) {
         LOGE("Подходящий memory type не найден");
         vkDestroyBuffer(dev, buf_, nullptr);
         buf_ = VK_NULL_HANDLE;

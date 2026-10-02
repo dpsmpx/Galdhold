@@ -1,0 +1,599 @@
+/**
+ * @file ui_system_inventory.cpp
+ * @brief Интерфейс, UiSystem: инвентарь: сетка ячеек, перетаскивание, подробности предмета.
+ */
+#include "ui_system_internal.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <functional>
+#include <vector>
+
+namespace ui {
+
+// ============================================================
+// Inventory
+// ============================================================
+void UiSystem::drawInventory(player::Player& player) {
+    drawMenuBackdrop(T(StrKey::Inv_Title));
+
+    auto* inv = player.inventory();
+    if (!inv) return;
+
+    const Rect title = layout_.menuTitle();
+
+    // Своей кнопки закрытия у сумки не было: выходили из неё через
+    // столбец навигации HUD, который рисовался и под меню. Столбец
+    // под меню больше не рисуется — он ложился на ячейки, — и выход
+    // стал кнопкой, как у всех экранов.
+    drawCloseButton([this]() { closeToPrevious(); });
+
+    // Ремесло на ходу — отсюда, из сумки: рецепты без станка делаются
+    // из того, что в ней лежит. Жило плиткой в паузе, а у станка и
+    // алтаря вход свой — подсказка «использовать», — поэтому здесь
+    // открывается именно ремесло без станка, а не «что рядом».
+    const Rect craft = inventoryCraftButton();
+    {
+        const int idx = ui_.pushInteractiveRect(craft, [this]() {
+            drag.clear();
+            openCrafting(crafting::StationType::None);
+        });
+        const bool pressed = ui_.isInteractivePressed(idx);
+        ui_.rect(craft.x, craft.y, craft.w, craft.h,
+                 pressed ? theme::Accent : theme::PanelRaised);
+        ui_.rectOutline(craft.x, craft.y, craft.w, craft.h,
+                        layout_.dp(theme::STROKE_DP),
+                        pressed ? theme::AccentPressed : theme::Stroke);
+        const char* lbl = T(StrKey::Menu_Crafting);
+        const f32 ls = ui_.fitScale(lbl, craft.w - layout_.dp(theme::SPACE_S_DP) * 2.f,
+                                    theme::TEXT_BODY);
+        const f32 lw = ui_.textWidth(lbl, ls);
+        ui_.text(lbl, craft.x + (craft.w - lw) * 0.5f,
+                 craft.y + (craft.h - ui_.textHeight(ls)) * 0.5f,
+                 ls, pressed ? theme::Ink : theme::TextPrimary);
+    }
+
+    // Сортировка сумки: по виду, редкости и номеру, одинаковое — в
+    // стопки (Inventory::sortMain). Написана была давно, строка
+    // «Сортировать» лежала в словаре — а кнопки не было, и звать её
+    // было нечем. Пояс и экипировку не трогает: их раскладывает сам
+    // игрок.
+    const Rect sort = inventorySortButton();
+    const auto drawSort = [this](const Rect& r) {
+        const int idx = ui_.pushInteractiveRect(r, [this]() {
+            drag.clear();
+            selectedInvSlot = -1;
+            player::ScreenAction a; a.kind = player::ScreenActionKind::SortBag;
+            act(a);
+        });
+        const bool pressed = ui_.isInteractivePressed(idx);
+        ui_.rect(r.x, r.y, r.w, r.h, pressed ? theme::Accent : theme::PanelRaised);
+        ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
+                        pressed ? theme::AccentPressed : theme::Stroke);
+        const char* lbl = T(StrKey::Inv_Sort);
+        const f32 ls = ui_.fitScale(lbl, r.w - layout_.dp(theme::SPACE_S_DP) * 2.f,
+                                    theme::TEXT_BODY);
+        const f32 lw = ui_.textWidth(lbl, ls);
+        ui_.text(lbl, r.x + (r.w - lw) * 0.5f, r.y + (r.h - ui_.textHeight(ls)) * 0.5f,
+                 ls, pressed ? theme::Ink : theme::TextPrimary);
+    };
+    invSortTarget_ = Rect{};
+    if (sort.w > 0.f) {
+        drawSort(sort);
+        invSortTarget_ = sort;
+    }
+
+    if (auto* wal = player.wallet()) {
+        char gold[32];
+        wal->format(gold, sizeof(gold));
+        // Золото — левее кнопки сортировки, в той же строке, но не
+        // поверх заголовка: на узком экране между ними остаётся
+        // немного, и золото ужимается до этого места, а совсем не
+        // влезшее не рисуется — оно видно и на HUD.
+        const Rect mt = layout_.menuTitle();
+        const f32 gap = layout_.dp(theme::SPACE_M_DP);
+        const char* ttl = T(StrKey::Inv_Title);
+        const f32 titleEnd = mt.x + ui_.textWidth(ttl, ui_.fitScale(ttl, mt.w, theme::TEXT_TITLE));
+        const f32 room = sort.x - gap - (titleEnd + gap);
+        const f32 gs = ui_.fitScale(gold, room, theme::TEXT_BODY);
+        const f32 tw = ui_.textWidth(gold, gs);
+        if (tw <= room)
+            ui_.text(gold, sort.x - gap - tw,
+                     title.y + (title.h - ui_.textHeight(gs)) * 0.5f,
+                     gs, theme::Accent);
+    }
+
+    // Содержимое едет целиком: сумка, экипировка и пояс — один
+    // столбец, и прокручивается он как один.
+    //
+    // 27 + 6 + 9 ячеек требуют около 320 точек, а на 640x360 под
+    // содержимое остаётся 232 даже со сжатым столбцом HUD. Это не
+    // лечится раскладкой — пробовал: отнятая у сумки высота делала
+    // недоступными все двадцать семь ячеек вместо тринадцати.
+    const Rect view = layout_.invLeft();
+    const Rect left{ view.x, view.y - invScroll.offset, view.w, view.h };
+
+    // ---- Сумка: ВСЕ 27 ячеек ----
+    //
+    // Рисовалось 6x4 = 24 из 27. Три ячейки не были видны вовсе, а
+    // sortMain() вправе положить предмет в любую — в том числе в
+    // невидимую, откуда его не достать. Брони и аксессуаров не было
+    // в интерфейсе тоже: игрок видел 33 ячейки из 42.
+    const HudLayout::CellGrid main = layout_.cellGrid(left, items::INV_MAIN_SLOTS);
+    drawSlotGrid(player, main, items::INV_MAIN_OFFSET,
+                 items::INV_MAIN_SLOTS, view);
+
+    // ---- Экипировка: броня и аксессуары ----
+    //
+    // Между сетками — место под подпись: её высота от плотности
+    // зависит, и зазор в 16 dp, в который она раньше помещалась,
+    // крупные буквы уже не вмещают — подпись легла бы на ячейки.
+    const f32 stripGap = ui_.textHeight(theme::TEXT_LABEL)
+                       + layout_.dp(theme::SPACE_S_DP) * 2.f;
+    const Rect mb = main.bounds();
+    const Rect eqArea{ left.x, mb.y + mb.h + stripGap,
+                       left.w, layout_.dp(theme::TOUCH_REGULAR_DP) };
+    // Подпись едет вместе со своей сеткой и пропадает вместе с ней:
+    // надпись «EQUIPPED» над пустым местом сообщала бы о ячейках,
+    // которых на экране нет.
+    const auto stripLabel = [&](StrKey key, const Rect& area) {
+        const f32 th = ui_.textHeight(theme::TEXT_LABEL);
+        const f32 ty = area.y - layout_.dp(theme::SPACE_S_DP) - th;
+        if (ty + th <= view.y || ty >= view.y + view.h) return;
+        ui_.setClip(view);
+        ui_.text(T(key), area.x, ty, theme::TEXT_LABEL, theme::TextSecondary);
+        ui_.clearClip();
+    };
+    stripLabel(StrKey::Inv_Equipped, eqArea);
+
+    const u32 eqCount = items::INV_ARMOR_SLOTS + items::INV_ACC_SLOTS;
+    const HudLayout::CellGrid eq = layout_.cellGrid(eqArea, eqCount);
+    drawSlotGrid(player, eq, items::INV_ARMOR_OFFSET, eqCount, view);
+
+    // ---- Пояс: здесь видны все девять ----
+    //
+    // Он есть и на HUD, но убрать его отсюда нельзя: перенос
+    // предмета пальцем работает по сеткам ЭТОГО экрана, и без сетки
+    // пояса положить в пояс стало бы нечем. Проверка на это есть, и
+    // она поймала попытку.
+    const Rect eb = eq.bounds();
+    const Rect hbArea{ left.x, eb.y + eb.h + stripGap,
+                       left.w, layout_.dp(theme::TOUCH_REGULAR_DP) };
+    stripLabel(StrKey::Inv_Hotbar, hbArea);
+
+    const HudLayout::CellGrid hb =
+        layout_.cellGrid(hbArea, items::INV_HOTBAR_SLOTS);
+    drawSlotGrid(player, hb, items::INV_HOTBAR_OFFSET,
+                 items::INV_HOTBAR_SLOTS, view);
+
+    // ---- Сортировка под поясом, если строке заголовка не хватило ----
+    //
+    // Кнопка обязана быть на любом экране. Под поясом она едет вместе
+    // со столбцом; нажать её можно, только когда она целиком на виду —
+    // половина кнопки из-под края области ловила бы касания, которых
+    // не видно.
+    const Rect hbb = hb.bounds();
+    f32 contentBottom = hbb.y + hbb.h;
+    if (sort.w <= 0.f) {
+        const f32 th = layout_.dp(theme::TOUCH_MIN_DP);
+        const Rect row{ hbb.x, contentBottom + layout_.dp(theme::SPACE_M_DP), hbb.w, th };
+        contentBottom = row.y + row.h;
+        if (row.y >= view.y - 0.5f && row.y + row.h <= view.y + view.h + 0.5f) {
+            drawSort(row);
+            invSortTarget_ = row;
+        }
+    }
+
+    // Сколько всего вышло содержимого — столько и прокручивается.
+    // Считается по факту, а не по формуле: сетки сами решают, во
+    // сколько рядов лечь, и повторять это решение здесь значило бы
+    // держать те же правила в двух местах.
+    invScroll.setContentHeight(contentBottom - left.y, view.h);
+
+    drawItemDetails(player);
+
+    // Сетки прошли — значит цель переноса уже найдена, если палец
+    // отпустили над ячейкой. Разбираем здесь, а не внутри сетки:
+    // сеток три, а перенос один.
+    updateSlotDrag(*inv);
+
+    // Листать и нести — один и тот же жест, и развести их надо
+    // однозначно. Палец, опущенный на ЗАНЯТУЮ ячейку, несёт предмет:
+    // перенос возможен только оттуда. Всё остальное — пустая ячейка,
+    // зазор, поле, подпись — листает.
+    const bool carrying = drag.active ||
+        (dragPressSlot_ >= 0 && !inv->at((u32)dragPressSlot_).empty());
+    feedScrollDrag(invScroll, view, carrying);
+}
+
+// ============================================================
+// Сетка ячеек инвентаря
+// ============================================================
+//
+// Один вид ячейки на всю игру: сумка, экипировка и пояс рисуются
+// этим же кодом. Тап ВЫБИРАЕТ — и только: раньше он одновременно
+// использовал предмет и начинал его перенос.
+void UiSystem::drawSlotGrid(player::Player& player,
+                            const HudLayout::CellGrid& g,
+                            u32 firstSlot, u32 count, Rect clip)
+{
+    auto* inv = player.inventory();
+    if (!inv) return;
+
+    // Ряд на краю области виден частью.
+    //
+    // Сперва отсекались лишь ячейки, ушедшие за край полностью, и
+    // частично уехавший ряд рисовался весь — вылезал на заголовок
+    // экрана, и нажать его можно было там, где его не видно. Потом,
+    // пока графической обрезки не было, ряд либо был виден весь, либо
+    // не виден вовсе и при прокрутке пропадал шагом. Теперь всё
+    // обрезано по области (UiContext::setClip), а касание ловится
+    // только видимой частью ячейки.
+    const bool clipped = clip.h > 0.f;
+    auto hidden = [&](const Rect& r) {
+        return clipped && (r.y + r.h <= clip.y || r.y >= clip.y + clip.h);
+    };
+    auto visiblePart = [&](const Rect& r) {
+        if (!clipped) return r;
+        const f32 y0 = std::max(r.y, clip.y);
+        const f32 y1 = std::min(r.y + r.h, clip.y + clip.h);
+        return Rect{ r.x, y0, r.w, y1 - y0 };
+    };
+    if (clipped) ui_.setClip(clip);
+
+    for (u32 i = 0; i < count; ++i) {
+        const Rect r = g.at(i);
+        if (hidden(r)) continue;
+        const Rect hit = visiblePart(r);
+        const u32 slot = firstSlot + i;
+
+        const int idx = ui_.pushInteractiveRect(r, [this, slot]() {
+            // Отпускание, завершающее перенос, — не тап: выбирать им
+            // ячейку нельзя. Обработчик срабатывает раньше, чем
+            // updateSlotDrag разберёт отпускание, поэтому drag.active
+            // здесь ещё поднят.
+            if (drag.active) return;
+            selectedInvSlot = (selectedInvSlot == (i32)slot) ? -1 : (i32)slot;
+        });
+        const bool pressed  = ui_.isInteractivePressed(idx);
+        const bool selected = (selectedInvSlot == (i32)slot);
+
+        // Палец лёг на непустую ячейку — запоминаем её как возможное
+        // начало переноса. Само решение принимается позже: по сдвигу
+        // или по времени.
+        if (!drag.active && dragPressSlot_ < 0 && ui_.hasActivePointer() &&
+            hit.contains(ui_.pointerX(), ui_.pointerY()) &&
+            !inv->at(slot).empty())
+        {
+            dragPressSlot_ = (i32)slot;
+            dragPressPos_  = { ui_.pointerX(), ui_.pointerY() };
+            dragPressTime_ = 0.f;
+        }
+
+        // Цель переноса. Активного тача в кадре отпускания уже нет,
+        // но pointerX/Y хранят координаты именно события UP — то есть
+        // точное место, где палец оторвали.
+        if (drag.active && dragPointerWas_ && !ui_.hasActivePointer() &&
+            hit.contains(ui_.pointerX(), ui_.pointerY()))
+        {
+            dragDropSlot_ = (i32)slot;
+        }
+
+        ui_.rect(r.x, r.y, r.w, r.h,
+                 pressed ? theme::PanelRaised : theme::Panel);
+
+        // Выбранное отличается не только цветом: рамка толще.
+        ui_.rectOutline(r.x, r.y, r.w, r.h,
+                        layout_.dp(selected ? theme::STROKE_SELECTED_DP
+                                            : theme::STROKE_DP),
+                        selected ? theme::Accent : theme::Stroke);
+
+        // Во время переноса ячейка-источник показывает ОСТАТОК.
+        // Предмет из неё не вынут — иначе выход из экрана посреди
+        // переноса терял бы его, — поэтому остаток считается здесь.
+        items::ItemStack st = inv->at(slot);
+        if (drag.active && (i32)slot == (i32)drag.fromSlot) {
+            if (st.count > drag.stack.count) st.count -= drag.stack.count;
+            else                             st.clear();
+        }
+        if (!st.empty()) {
+            const f32 pad = layout_.dp(theme::SPACE_XS_DP);
+            drawItemIcon(st, r.x + pad, r.y + pad, r.w - pad * 2.f, selected);
+        }
+
+        // Активная ячейка пояса помечена уголком — признак помимо цвета.
+        if (slot >= items::INV_HOTBAR_OFFSET &&
+            slot <  items::INV_HOTBAR_OFFSET + items::INV_HOTBAR_SLOTS &&
+            (slot - items::INV_HOTBAR_OFFSET) == (u32)inv->activeHotbar) {
+            const f32 m = layout_.dp(theme::SPACE_S_DP);
+            ui_.rect(r.x, r.y, m, m, theme::Accent);
+        }
+    }
+    if (clipped) ui_.clearClip();
+}
+
+// ============================================================
+// Перенос предмета пальцем
+// ============================================================
+//
+// Модуль ui::DragDrop был написан целиком — захват, порог, деление
+// стека долгим тапом, отмена — и его begin() не звал никто: drag.active
+// не поднимался ни разу за всю жизнь программы. Вместе с ним без
+// применения стояла половина API инвентаря.
+//
+// Перекладка — одним действием при отпускании (player::ScreenAction,
+// DragItem): исполняет её такт. Пока палец в пути, в drag лежит только
+// «что несём и откуда»: предмет остаётся в сумке, и выход из экрана
+// посреди переноса ничего не теряет.
+
+// ============================================================
+// Прокрутка пальцем
+// ============================================================
+//
+// `Scroll` умеет перетаскивание с самого своего появления, и не звал
+// его никто: списки листались одними кнопками «вверх» и «вниз».
+// Написанный и неподключённый жест — ровно та болезнь, которую в
+// этом проекте уже лечили у квестовых уведомлений и у эликсиров.
+void UiSystem::feedScrollDrag(Scroll& sc, const Rect& area, bool blocked) {
+    const bool ptr = ui_.hasActivePointer();
+
+    // Отпускание несёт своё положение: по нему досчитывается след
+    // пальца, и бросок получает ту скорость, с которой палец ушёл.
+    if (!ptr) { sc.endDrag(sc.touchId, ui_.pointerY()); return; }
+
+    const i32 id = ui_.activePointerId();
+    const f32 y  = ui_.pointerY();
+
+    if (sc.dragging) {
+        sc.updateDrag(id, y);
+        // Палец поехал — это прокрутка, а не нажатие: строка, с
+        // которой начали листать, при отпускании не срабатывает.
+        if (std::fabs(y - sc.dragStartY) > layout_.dp(theme::SPACE_S_DP)) ui_.cancelPress();
+        return;
+    }
+    if (blocked) return;
+    if (sc.maxOffset <= 0.f) return;          // листать нечего
+    if (!area.contains(ui_.pointerX(), y)) return;
+    sc.beginDrag(id, y);
+}
+
+void UiSystem::updateSlotDrag(items::Inventory& inv) {
+    const bool ptr = ui_.hasActivePointer();
+
+    // ---- Отпускание ----
+    if (dragPointerWas_ && !ptr) {
+        if (drag.active) {
+            if (dragDropSlot_ >= 0) {
+                player::ScreenAction a; a.kind = player::ScreenActionKind::DragItem;
+                a.slot = drag.fromSlot; a.dst = dragDropSlot_; a.count = drag.stack.count;
+                act(a);
+            }
+            // Мимо ячеек — предмет просто остаётся на месте: он из
+            // сумки и не уходил.
+            drag.end();
+        }
+        dragPressSlot_ = -1;
+        dragPressTime_ = 0.f;
+        dragDropSlot_  = -1;
+        dragPointerWas_ = false;
+        return;
+    }
+    dragPointerWas_ = ptr;
+
+    if (!ptr) { dragPressSlot_ = -1; dragPressTime_ = 0.f; return; }
+    if (drag.active || dragPressSlot_ < 0) return;
+
+    const items::ItemStack& src = inv.at((u32)dragPressSlot_);
+    if (src.empty()) { dragPressSlot_ = -1; return; }
+
+    dragPressTime_ += uiDt_;
+
+    const glm::vec2 now{ ui_.pointerX(), ui_.pointerY() };
+    const glm::vec2 d = now - dragPressPos_;
+    const bool moved = glm::dot(d, d) >=
+                       DragDrop::DRAG_THRESHOLD * DragDrop::DRAG_THRESHOLD;
+    const bool longTap = dragPressTime_ >= DragDrop::LONG_TAP_TIME;
+    if (!moved && !longTap) return;
+
+    // Сдвинулся — несём стек целиком. Простоял на месте — половину:
+    // делить стек больше нечем, отдельной кнопки для этого нет.
+    items::ItemStack carried = src;
+    const bool split = (!moved && longTap && src.count >= 2);
+    if (split) carried.count = (u16)(src.count / 2);
+
+    drag.begin(ui_.activePointerId(), (u32)dragPressSlot_, now, carried);
+    drag.isSplit = split;
+    // Выделение снимаем: сведения справа относятся к ячейке, из
+    // которой предмет вот-вот уедет.
+    selectedInvSlot = -1;
+}
+
+// ============================================================
+// Settings
+// ============================================================
+// ============================================================
+// Сведения о выбранном предмете
+// ============================================================
+//
+// Их не было нигде: игрок не мог узнать, что это, сколько у него и
+// можно ли этим воспользоваться. При этом тап по ячейке сразу
+// использовал предмет — то есть узнать можно было только выпив.
+//
+// Не стена текста: название, редкость, количество и ровно те
+// действия, которые к предмету применимы.
+void UiSystem::drawItemDetails(player::Player& player) {
+    auto* inv = player.inventory();
+
+    // Ничего не выбрано — панели НЕТ вовсе.
+    //
+    // Она стояла всегда, занимая треть экрана под одной надписью
+    // «нажми, чтобы использовать». Подсказку эту игрок прочтёт один
+    // раз в жизни, а ячейки, которых из-за неё не помещалось,
+    // нужны ему каждый раз.
+    if (!inv || selectedInvSlot < 0 ||
+        selectedInvSlot >= (i32)items::INV_TOTAL_SLOTS ||
+        inv->at((u32)selectedInvSlot).empty()) {
+        return;
+    }
+
+    const Rect d = layout_.invDetails();
+    ui_.rect(d.x, d.y, d.w, d.h, theme::Panel);
+    ui_.rectOutline(d.x, d.y, d.w, d.h, layout_.dp(theme::STROKE_DP),
+                    theme::Stroke);
+
+    const f32 pad = layout_.dp(theme::PANEL_PAD_DP);
+
+    const u32 slot = (u32)selectedInvSlot;
+    auto& st = inv->at(slot);
+    const auto& def = items::items().get(st.itemId);
+
+    f32 y = d.y + pad;
+
+    // Сам предмет — крупно, в углу панели.
+    {
+        const f32 big = layout_.dp(theme::SPACE_XXL_DP) * 1.5f;
+        itemIcon(ui_, st.itemId, d.x + d.w - pad - big, d.y + pad, big, COL_WHITE);
+    }
+
+    // Две колонки над рядом кнопок. Слева — что это: имя, редкость и
+    // число; справа — в каком оно виде и что даёт: прочность, защита,
+    // чары. Столбцом в одну колонку пять строк не помещались в панель
+    // над кнопками, и нижние — как раз защита и прочность — уходили
+    // под них.
+    const f32 capH = ui_.textHeight(theme::TEXT_CAPTION);
+    const f32 rowGap = layout_.dp(theme::SPACE_M_DP);
+
+    // Название цветом редкости — и рядом словом, потому что одним
+    // цветом ценность передавать нельзя.
+    if (def.name) {
+        ui_.text(items::items().name(st.itemId), d.x + pad, y, theme::TEXT_BODY,
+                 items::rarityColor(def.rarity));
+        y += layout_.dp(theme::SPACE_M_DP) + ui_.textHeight(theme::TEXT_BODY);
+    }
+    {
+        // Редкость и число — одной строкой.
+        char info[96];
+        const char* rn = items::rarityName(def.rarity);
+        std::snprintf(info, sizeof(info), "%s   x%u", rn ? rn : "", (unsigned)st.count);
+        ui_.text(info, d.x + pad, y, theme::TEXT_CAPTION, theme::TextSecondary);
+    }
+
+    f32 ry = d.y + pad;
+    const f32 rx = d.x + d.w * 0.5f;
+
+    // Прочность — числом: полоса на значке говорит «сколько примерно»,
+    // а здесь решают, хватит ли кирки до конца пещеры.
+    if (st.wears()) {
+        char dur[64];
+        if (st.broken())
+            std::snprintf(dur, sizeof(dur), "%s", cfg::tr("Broken — repair it first"));
+        else
+            std::snprintf(dur, sizeof(dur), cfg::tr("Durability %u / %u"),
+                          (unsigned)st.durability(), (unsigned)def.maxDurability);
+        ui_.text(dur, rx, ry, theme::TEXT_CAPTION,
+                 st.broken() ? theme::Danger : theme::TextSecondary);
+        ry += rowGap + capH;
+    }
+
+    // Что даёт надетое — числами: выбирая между кожей и железом,
+    // сравнивают проценты, а не цвет рамки.
+    if (def.category == items::ItemCategory::Armor) {
+        const items::EquipBonus& e = def.equip;
+        char line[160];
+        usize n = 0;
+        auto add = [&](const char* fmt, f32 v) {
+            if (v <= 0.f || n >= sizeof(line)) return;
+            if (n > 0) n += (usize)std::snprintf(line + n, sizeof(line) - n, ", ");
+            if (n < sizeof(line))
+                n += (usize)std::snprintf(line + n, sizeof(line) - n, fmt, v);
+        };
+        line[0] = '\0';
+        add(cfg::tr("Armor %.0f%%"),        e.physical * 100.f);
+        add(cfg::tr("Magic %.0f%%"),        e.magic * 100.f);
+        add(cfg::tr("Crit +%.0f%%"),        e.crit * 100.f);
+        add(cfg::tr("Dodge +%.0f%%"),       e.dodge * 100.f);
+        add(cfg::tr("Health +%.0f"),        e.maxHealth);
+        add(cfg::tr("Mana +%.1f/s"),        e.manaRegen);
+        if (n > 0) {
+            ui_.text(line, rx, ry, theme::TEXT_CAPTION, theme::TextPrimary);
+            ry += rowGap + capH;
+        }
+    }
+
+    if (st.enchant.id != combat::EnchantmentId::None) {
+        if (const char* en = combat::enchantmentName(st.enchant.id))
+            ui_.text(en, rx, ry, theme::TEXT_CAPTION, theme::Xp);
+    }
+
+    // ---- Действия ----
+    //
+    // Каждое — отдельной кнопкой. Одно касание делает ровно одно.
+    const bool inHotbar = slot >= items::INV_HOTBAR_OFFSET &&
+                          slot <  items::INV_HOTBAR_OFFSET + items::INV_HOTBAR_SLOTS;
+
+    struct Action { const char* label; bool danger; std::function<void()> run; };
+    std::vector<Action> acts;
+
+    // Броню «надевают» и «снимают»: «использовать» о шлеме не
+    // говорит, что он окажется на голове.
+    const bool armor = def.category == items::ItemCategory::Armor;
+    const StrKey useKey = !armor ? StrKey::Inv_Use
+                        : items::isEquipSlot(slot) ? StrKey::Inv_TakeOff
+                        : StrKey::Inv_Wear;
+    acts.push_back({ T(useKey), false, [this, slot]() {
+        player::ScreenAction a; a.kind = player::ScreenActionKind::UseItem; a.slot = slot;
+        act(a);
+    }});
+
+    if (inHotbar) {
+        acts.push_back({ T(StrKey::Inv_Equipped), false, [this, slot]() {
+            player::ScreenAction a; a.kind = player::ScreenActionKind::EquipHotbar; a.slot = slot;
+            act(a);
+        }});
+    } else {
+        acts.push_back({ T(StrKey::Inv_Hotbar), false, [this, inv, slot]() {
+            // В первую свободную ячейку пояса, иначе в активную.
+            u32 dst = items::INV_HOTBAR_OFFSET + inv->activeHotbar;
+            for (u32 i = 0; i < items::INV_HOTBAR_SLOTS; ++i) {
+                if (!inv->at(items::INV_HOTBAR_OFFSET + i).empty()) continue;
+                dst = items::INV_HOTBAR_OFFSET + i;
+                break;
+            }
+            player::ScreenAction a; a.kind = player::ScreenActionKind::MoveItem;
+            a.slot = slot; a.dst = (i32)dst;
+            act(a);
+            selectedInvSlot = -1;
+        }});
+    }
+
+    // Выбросить необратимо — поэтому с вопросом и в опасном виде.
+    acts.push_back({ T(StrKey::Inv_Drop), true, [this, slot]() {
+        askConfirm(T(StrKey::Inv_Drop), T(StrKey::Inv_Drop), [this, slot]() {
+            player::ScreenAction a; a.kind = player::ScreenActionKind::DropItem; a.slot = slot;
+            act(a);
+            selectedInvSlot = -1;
+        });
+    }});
+
+    for (u32 i = 0; i < (u32)acts.size(); ++i) {
+        const Rect r = layout_.invAction(i, (u32)acts.size());
+        const int idx = ui_.pushInteractiveRect(r, acts[i].run);
+        const bool pressed = ui_.isInteractivePressed(idx);
+        const UiColor accent = acts[i].danger ? theme::Danger : theme::Stroke;
+
+        ui_.rect(r.x, r.y, r.w, r.h,
+                 pressed ? accent : theme::PanelRaised);
+        ui_.rectOutline(r.x, r.y, r.w, r.h,
+                        layout_.dp(acts[i].danger ? theme::STROKE_SELECTED_DP
+                                                  : theme::STROKE_DP),
+                        accent);
+        const f32 tw = ui_.textWidth(acts[i].label, theme::TEXT_BODY);
+        ui_.text(acts[i].label, r.x + (r.w - tw) * 0.5f,
+                 r.y + (r.h - ui_.textHeight(theme::TEXT_BODY)) * 0.5f,
+                 theme::TEXT_BODY,
+                 pressed ? theme::TextPrimary
+                         : (acts[i].danger ? theme::Danger : theme::TextPrimary));
+    }
+}
+
+} // namespace ui

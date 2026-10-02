@@ -127,8 +127,8 @@ Clang 18 `--target=x86_64-w64-mingw32` с MinGW-w64 13, только
 - **Флаги — как у APK:** `-O2 -ffast-math -fno-finite-math-only
   -fno-exceptions -fno-rtti` и LTO; сейчас `tools/desktop` собирает
   RelWithDebInfo без них.
-- **Зависимости:** SDL3 под Windows — тот же тег; zlib — исходниками,
-  по коммиту (`TODO.md`, «Версии зависимостей»); Vulkan — библиотека
+- **Зависимости:** SDL3 под Windows — тот же коммит; zlib — исходниками,
+  по коммиту (обе — `tools/deps.sh`); Vulkan — библиотека
   импорта из своего списка функций или загрузка через
   `SDL_Vulkan_GetVkGetInstanceProcAddr`. zlib тогда распространяется:
   поправить `THIRD_PARTY_NOTICES.txt` (сейчас — «system library … не

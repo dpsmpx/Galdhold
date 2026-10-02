@@ -55,54 +55,9 @@ CC="${CC:-clang}"
 command -v "$CXX" >/dev/null 2>&1 || { echo "hostcheck: не найден $CXX"; exit 1; }
 
 # ---- зависимости ----
-mkdir -p "$TP"
-# GLM — закреплённым коммитом: у GLM нет метки на этой версии (1.1.0),
-# а вершина ветки может уйти. Тот же коммит — в CI.
-GLM_COMMIT=6f14f4792a0cde5d0cf2c910506724d61cb95834
-if [ "$(git -C "$TP/glm" rev-parse HEAD 2>/dev/null)" != "$GLM_COMMIT" ]; then
-    echo "==> Получаю glm $GLM_COMMIT..."
-    rm -rf "$TP/glm" && mkdir -p "$TP/glm"
-    { git -C "$TP/glm" init -q &&
-      git -C "$TP/glm" fetch -q --depth=1 https://github.com/g-truc/glm.git "$GLM_COMMIT" &&
-      git -C "$TP/glm" -c advice.detachedHead=false checkout -q FETCH_HEAD; } || {
-        echo "hostcheck: не удалось получить glm"; exit 1; }
-fi
-if [ ! -f "$TP/entt/include/entt/entt.hpp" ]; then
-    echo "==> Клонирую EnTT..."
-    rm -rf "$TP/entt-src"
-    git -c advice.detachedHead=false clone --depth=1 -q --branch v3.13.2 \
-        https://github.com/skypjack/entt.git "$TP/entt-src" || {
-        echo "hostcheck: не удалось получить EnTT"; exit 1; }
-    mkdir -p "$TP/entt/include/entt"
-    cp "$TP/entt-src/single_include/entt/entt.hpp" "$TP/entt/include/entt/"
-    # Лицензия MIT требует уведомления — файл лицензии не теряется.
-    cp "$TP/entt-src/LICENSE" "$TP/entt/LICENSE"
-    rm -rf "$TP/entt-src"
-fi
-# toml++ — разбор файлов контента (решение Р11). Заголовочная, MIT;
-# собирается в одной единице трансляции (src/data/toml.cpp).
-if [ ! -f "$TP/tomlplusplus/include/toml++/toml.hpp" ]; then
-    echo "==> Клонирую toml++..."
-    rm -rf "$TP/tomlplusplus"
-    git -c advice.detachedHead=false clone --depth=1 -q --branch v3.4.0 \
-        https://github.com/marzer/tomlplusplus.git "$TP/tomlplusplus" || {
-        echo "hostcheck: не удалось получить toml++"; exit 1; }
-fi
-if [ ! -d "$TP/Vulkan-Headers/include" ]; then
-    echo "==> Клонирую Vulkan-Headers..."
-    git -c advice.detachedHead=false clone --depth=1 -q --branch v1.3.280 \
-        https://github.com/KhronosGroup/Vulkan-Headers.git "$TP/Vulkan-Headers" || {
-        echo "hostcheck: не удалось получить Vulkan-Headers"; exit 1; }
-fi
-# SDL3 — для платформы компьютера (tools/desktop). Та же версия, что
-# в tools/desktop/run.sh.
-if [ ! -f "$TP/SDL/include/SDL3/SDL.h" ]; then
-    echo "==> Клонирую SDL3..."
-    rm -rf "$TP/SDL"
-    git -c advice.detachedHead=false clone --depth=1 -q --branch release-3.4.16 \
-        https://github.com/libsdl-org/SDL.git "$TP/SDL" || {
-        echo "hostcheck: не удалось получить SDL3"; exit 1; }
-fi
+# Коммитами, со сверкой уже скачанного при каждом запуске: tools/deps.sh.
+"$PROJ/tools/deps.sh" glm entt tomlplusplus Vulkan-Headers SDL || {
+    echo "hostcheck: зависимости не получены"; exit 1; }
 if [ "$DEPS_ONLY" -eq 1 ]; then
     echo "✓ Зависимости на месте: $TP"
     exit 0
@@ -583,16 +538,31 @@ fi
 # Конфликта точек входа нет: игра начинается с android_main, а main
 # есть только в самих тестах.
 echo "==> Тесты..."
-if ! "$CXX" -std=c++20 -O1 -g0 \
-        -D__ANDROID__ -DVK_USE_PLATFORM_ANDROID_KHR \
-        -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL -DENTT_NO_ETO -DHOSTCHECK=1 \
-        -I "$SRC_DIR" -I "$PROJ/tools/hostcheck/include" \
-        -isystem "$TP/glm" -isystem "$TP/entt/include" -isystem "$TP/tomlplusplus/include" -isystem "$TP/Vulkan-Headers/include" \
-        -o "$OUT/tests" "$PROJ/tools/hostcheck/tests.cpp" "$OUT"/obj/*.o \
-        -lz -lpthread -ldl \
-        2> "$OUT/tests-build.err"; then
+# Проверки — по системам (tests_<система>.cpp), порядок запуска —
+# tests_main.cpp, общее — tests_common.h. Части собираются
+# параллельно, как исходники выше, и линкуются вместе.
+TEST_OBJ="$OUT/tests-obj"
+rm -rf "$TEST_OBJ" && mkdir -p "$TEST_OBJ"
+running=0
+for f in "$PROJ"/tools/hostcheck/tests_*.cpp; do
+    (
+        n="$(basename "${f%.cpp}")"
+        "$CXX" -std=c++20 -O1 -g0 -c \
+            -D__ANDROID__ -DVK_USE_PLATFORM_ANDROID_KHR \
+            -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL -DENTT_NO_ETO -DHOSTCHECK=1 \
+            -I "$SRC_DIR" -I "$PROJ/tools/hostcheck/include" \
+            -isystem "$TP/glm" -isystem "$TP/entt/include" -isystem "$TP/tomlplusplus/include" -isystem "$TP/Vulkan-Headers/include" \
+            -o "$TEST_OBJ/$n.o" "$f" 2> "$TEST_OBJ/$n.err" || echo "$n" >> "$TEST_OBJ/failed.txt"
+    ) &
+    running=$((running+1))
+    if [ "$running" -ge "$NPROC" ]; then wait -n 2>/dev/null || wait; running=$((running-1)); fi
+done
+wait
+if [ -s "$TEST_OBJ/failed.txt" ] ||
+   ! "$CXX" -o "$OUT/tests" "$TEST_OBJ"/*.o "$OUT"/obj/*.o -lz -lpthread -ldl \
+        2> "$TEST_OBJ/link.err"; then
     echo "✗ Тесты не собрались:"
-    head -30 "$OUT/tests-build.err" | sed 's/^/    /'
+    cat "$TEST_OBJ"/*.err | head -30 | sed 's/^/    /'
     exit 1
 fi
 

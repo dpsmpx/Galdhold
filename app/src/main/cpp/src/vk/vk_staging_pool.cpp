@@ -3,20 +3,12 @@
  * @brief Тонкая обёртка над Vulkan: контекст, буферы, текстуры, пайплайны.
  */
 #include "vk_staging_pool.h"
+#include "vk_memory.h"
 #include "../core/log.h"
 #include <algorithm>
 #include <memory>
 
 namespace vk {
-
-u32 StagingPool::findMemoryType(VkPhysicalDevice phys, u32 bits, VkMemoryPropertyFlags p) {
-    VkPhysicalDeviceMemoryProperties mp;
-    vkGetPhysicalDeviceMemoryProperties(phys, &mp);
-    for (u32 i = 0; i < mp.memoryTypeCount; ++i)
-        if ((bits & (1u << i)) && (mp.memoryTypes[i].propertyFlags & p) == p)
-            return i;
-    return 0xFFFFFFFFu;
-}
 
 bool StagingPool::init(VkDevice dev, VkPhysicalDevice phys) {
     dev_ = dev; phys_ = phys;
@@ -62,7 +54,7 @@ bool StagingPool::resize(StagingBuffer* s, u64 newCap) {
     mai.allocationSize  = req.size;
     mai.memoryTypeIndex = findMemoryType(phys_, req.memoryTypeBits,
         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    if (mai.memoryTypeIndex == 0xFFFFFFFFu) return false;
+    if (mai.memoryTypeIndex == UINT32_MAX) return false;
     if (vkAllocateMemory(dev_, &mai, nullptr, &s->memory) != VK_SUCCESS) return false;
     vkBindBufferMemory(dev_, s->buffer, s->memory, 0);
     if (vkMapMemory(dev_, s->memory, 0, newCap, 0, (void**)&s->mapped) != VK_SUCCESS) return false;

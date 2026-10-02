@@ -20,19 +20,12 @@ set -e
 PROJ="$(cd "$(dirname "$0")/../.." && pwd)"
 TP="$PROJ/third_party"
 OUT="$PROJ/build/desktop"
-SDL_TAG="release-3.4.16"
 
 ONLY_BUILD=0
 [ "${1:-}" = "--build" ] && ONLY_BUILD=1
 
-if [ ! -d "$TP/SDL" ]; then
-    echo "==> SDL3 ($SDL_TAG)..."
-    git clone -q --depth 1 --branch "$SDL_TAG" \
-        https://github.com/libsdl-org/SDL.git "$TP/SDL"
-fi
-for dep in glm entt Vulkan-Headers tomlplusplus; do
-    [ -d "$TP/$dep" ] || { echo "desktop: нет $TP/$dep — запустите tools/hostcheck/run.sh, он их скачает"; exit 1; }
-done
+# Зависимости — коммитами со сверкой (tools/deps.sh).
+"$PROJ/tools/deps.sh" glm entt tomlplusplus Vulkan-Headers SDL
 
 echo "==> Шейдеры..."
 . "$PROJ/tools/glsl-cc.sh"

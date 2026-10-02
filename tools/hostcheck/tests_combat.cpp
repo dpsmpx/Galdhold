@@ -1,0 +1,2697 @@
+// ============================================================
+// tools/hostcheck/tests_combat.cpp — проверки VoxelRPG,
+// бой: атаки, оружие, удары, защита, боссы, заклинания.
+//
+// Общее — tests_common.h, порядок запуска — tests_main.cpp.
+// ============================================================
+#include "tests_common.h"
+
+// ------------------------------------------------------------
+// Фазы боя с боссом
+// ------------------------------------------------------------
+void testBossPhases() {
+    group("mobs::bossPhaseFor");
+
+    check(mobs::bossPhaseFor(1.0f, 3) == 0, "полное здоровье — первая фаза");
+    check(mobs::bossPhaseFor(0.9f, 3) == 0, "выше 2/3 — всё ещё первая");
+    check(mobs::bossPhaseFor(0.5f, 3) == 1, "между 1/3 и 2/3 — вторая");
+    check(mobs::bossPhaseFor(0.2f, 3) == 2, "ниже 1/3 — последняя");
+    check(mobs::bossPhaseFor(0.0f, 3) == 2, "ноль здоровья — последняя фаза");
+    check(mobs::bossPhaseFor(0.5f, 1) == 0, "у обычного моба фаза всегда нулевая");
+    check(mobs::bossPhaseFor(0.6f, 2) == 0, "две фазы: выше половины — первая");
+    check(mobs::bossPhaseFor(0.4f, 2) == 1, "две фазы: ниже половины — вторая");
+
+    // Фаза не может уменьшаться при падении здоровья.
+    u8 prev = 0;
+    bool monotonic = true;
+    for (int i = 100; i >= 0; --i) {
+        const u8 p = mobs::bossPhaseFor((f32)i / 100.f, 3);
+        if (p < prev) monotonic = false;
+        prev = p;
+    }
+    check(monotonic, "фаза только растёт по мере потери здоровья");
+
+    const auto& warden = mobs::mobRegistry().get(mobs::MOB_BOSS_WARDEN);
+    check(warden.isBoss && warden.phaseCount == 3, "Каменный Страж — босс с тремя фазами");
+    check(warden.slamRadius > 0.f, "у Стража есть удар по площади");
+
+    // Босса ставит только updateBosses. Раньше это проверялось по полю
+    // spawnWeight == 0 — но вес спавна не читал никто, а отсекал
+    // боссов от обычного спавна отдельный `if (def.isBoss) continue;`.
+    // Проверка сверяла поле, к которому спавнер не обращается.
+    {
+        const std::string src =
+            readSource("app/src/main/cpp/src/mobs/spawner.cpp");
+        check(!src.empty() && src.find("if (def.isBoss) continue;")
+                              != std::string::npos,
+              "обычный спавн пропускает боссов");
+    }
+
+    const auto& hollow = mobs::mobRegistry().get(mobs::MOB_BOSS_HOLLOW);
+    check(hollow.isBoss && hollow.phaseCount == 2, "Полый Владыка — босс с двумя фазами");
+    check(hollow.enrageMult > 1.f, "на последней фазе босс усиливается");
+}
+
+// ------------------------------------------------------------
+// Босс не уходит вслед за игроком и не воскресает.
+//
+// Деспавн дальше 64 блоков снимал и босса, хотя комментарий рядом
+// обещал обратное; а отметка «здесь босс уже стоит» не давала
+// поставить его снова до перезапуска. Отметка при этом не
+// сохранялась и обнулялась при каждом возвращении в игру: убитый босс
+// появлялся заново.
+// ------------------------------------------------------------
+void testBossStaysAndStaysDead() {
+    group("боссы: не пропадают при уходе и не воскресают");
+
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+    {
+        constexpr u64 SEED = 0x30551u;
+        world::ChunkManager mgr(SEED, 2);
+        world::CastleSite castle;
+        i32 sx = 0, sz = 0;
+        for (i32 r = 0; r < 24 && !castle.exists; ++r)
+            for (i32 a = -r; a <= r && !castle.exists; ++a)
+                for (i32 b = -r; b <= r && !castle.exists; ++b) {
+                    if (std::max(std::abs(a), std::abs(b)) != r) continue;
+                    castle = world::castleAt(a, b, SEED, &mgr.generator());
+                    sx = a; sz = b;
+                }
+        check(castle.exists, "замок для проверки нашёлся");
+        if (!castle.exists) { jobs::gJobs.stop(); return; }
+        const u64 key = mobs::Spawner::siteKey(sx, sz);
+
+        const glm::vec3 near{ (f32)castle.center.x + 0.5f, (f32)castle.center.y + 2.f,
+                              (f32)castle.center.z + 0.5f };
+        bool ready = false;
+        for (i32 i = 0; i < 900 && !ready; ++i) {
+            mgr.update(near);
+            ready = mgr.isReadyAt(castle.center.x, castle.center.z) && mgr.pendingJobs() == 0;
+            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        check(ready, "мир вокруг замка построен");
+        if (!ready) { jobs::gJobs.stop(); return; }
+
+        auto bossesIn = [&](ecs::Registry& reg) {
+            std::vector<ecs::Entity> out;
+            auto& pool = reg.pool<mobs::MobTag>();
+            for (usize i = 0; i < pool.size(); ++i) {
+                const ecs::Entity e = pool.entityAt((u32)i);
+                if (auto* t = pool.get(e); t && mobs::mobRegistry().get(t->id).isBoss)
+                    out.push_back(e);
+            }
+            return out;
+        };
+
+        ecs::Registry reg;
+        mobs::Spawner sp;
+        world::DayCycle day;
+        day.reset(0.5f, 0);
+        for (i32 i = 0; i < 12; ++i) sp.update(mgr, nextTick(reg), sim::one({ ecs::Entity{}, near }), day, SEED, 0.5f);
+        check(bossesIn(reg).size() == 1, "босс в замке поставлен");
+
+        // ---- Уход ----
+        const glm::vec3 away = near + glm::vec3(200.f, 0.f, 0.f);
+        for (i32 i = 0; i < 20; ++i) sp.update(mgr, nextTick(reg), sim::one({ ecs::Entity{}, away }), day, SEED, 0.5f);
+        check(bossesIn(reg).size() == 1, "игрок ушёл на двести блоков — босс на месте");
+
+        // ---- Смерть ----
+        const auto bosses = bossesIn(reg);
+        if (!bosses.empty())
+            if (auto* ag = reg.get<ecs::AIAgent>(bosses[0])) ag->state = ecs::AIAgent::Dead;
+        sp.update(mgr, nextTick(reg), sim::one({ ecs::Entity{}, near }), day, SEED, 0.016f);
+        check(sp.bossDefeated(key), "смерть босса замечена");
+        for (ecs::Entity e : bossesIn(reg)) reg.destroy(e);
+        for (i32 i = 0; i < 12; ++i) sp.update(mgr, nextTick(reg), sim::one({ ecs::Entity{}, near }), day, SEED, 0.5f);
+        check(bossesIn(reg).empty(), "убитый босс не появляется снова");
+
+        // ---- Сохранение и возвращение в игру ----
+        //
+        // Возврат окна — это новый реестр и новый спавнер, а побеждённые
+        // приходят из сейва.
+        save::ByteWriter w;
+        save::serializeBosses(w, &sp);
+        mobs::Spawner sp2;
+        save::ByteReader rd(w.data());
+        check(save::deserializeBosses(rd, &sp2), "список побеждённых прочитан");
+        check(sp2.bossDefeated(key), "и в нём этот замок");
+        ecs::Registry reg2;
+        for (i32 i = 0; i < 12; ++i) sp2.update(mgr, reg2, sim::one({ ecs::Entity{}, near }), day, SEED, 0.5f);
+        check(bossesIn(reg2).empty(), "после загрузки убитый босс не воскресает");
+
+        // Без спавнера пишется пустой список, и файл читается.
+        save::ByteWriter w0;
+        save::serializeBosses(w0, nullptr);
+        save::ByteReader r0(w0.data());
+        check(save::deserializeBosses(r0, nullptr), "без спавнера список пуст, но цел");
+    }
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+void testBossesAndDaylightMonsters() {
+    group("боссы в залах, твари при солнце");
+
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+
+    // ---- 1. Днём мир не пустеет ----
+    //
+    // Враждебные твари ставились только в темноте, и до заката
+    // вокруг паслись одни овцы. Ночь от дня отличаться обязана — но
+    // не тем, что днём опасности нет вовсе.
+    {
+        i32 dayHostile = 0, nightHostile = 0, dayTotal = 0;
+        std::map<u16, i32> byId;
+        for (u32 k = 0; k < 4000; ++k) {
+            const world::BiomeId b[] = {
+                world::Plains, world::Forest, world::Taiga,
+                world::Savanna, world::Desert, world::Mountains,
+            };
+            const world::BiomeId biome = b[k % 6];
+            const u32 rng = k * 2654435761u + 12345u;
+
+            const u16 dayId = mobs::mobIdForBiome(biome, false, rng);
+            if (dayId != mobs::MOB_NONE) {
+                ++dayTotal;
+                const auto& def = mobs::mobRegistry().get(dayId);
+                if (def.hostile) { ++dayHostile; byId[dayId]++; }
+            }
+            const u16 nightId = mobs::mobIdForBiome(biome, true, rng);
+            if (nightId != mobs::MOB_NONE &&
+                mobs::mobRegistry().get(nightId).hostile) ++nightHostile;
+        }
+        char m[200];
+        std::snprintf(m, sizeof(m),
+                      "днём тварей %d из %d выпавших, ночью %d",
+                      dayHostile, dayTotal, nightHostile);
+        check(true, m);
+        check(dayHostile > 0, "днём враждебные твари в таблице есть");
+        check(dayHostile * 3 < nightHostile * 2 || dayHostile < nightHostile,
+              "но ночью их всё равно больше");
+
+        // И все они действительно ходят при свете: тварь без этого
+        // признака спавнер днём отсеет, и таблица соврёт.
+        i32 nocturnal = 0;
+        for (const auto& kv : byId)
+            if (!mobs::mobRegistry().get(kv.first).dayActive) ++nocturnal;
+        check(nocturnal == 0,
+              "и каждая из дневных помечена как дневная");
+
+        std::snprintf(m, sizeof(m), "дневных видов в таблице: %zu", byId.size());
+        check(true, m);
+        check(byId.size() >= 3, "и видов их не один");
+    }
+
+    // ---- 1б. И спавнер вправду ставит их при солнце ----
+    //
+    // Таблица может сколько угодно возвращать кабана в полдень:
+    // решает всё равно спавнер, а он до сих пор отсекал всё
+    // враждебное при свете.
+    {
+        if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+        constexpr u64 SEED = 0xDA7Eu;
+        world::ChunkManager mgr(SEED, 2);
+
+        // Ровное место: тварей ставят вокруг игрока, и стоять он
+        // должен на земле, а не в скале.
+        const world::SpawnSearch flat =
+            world::findSpawn(mgr.generator(), SEED, 0, 0);
+        check(flat.found, "место для замера нашлось");
+        if (flat.found) {
+            const glm::vec3 at{ (f32)flat.point.x + 0.5f, (f32)flat.point.y,
+                                (f32)flat.point.z + 0.5f };
+            bool ready = false;
+            for (i32 i = 0; i < 900 && !ready; ++i) {
+                mgr.update(at);
+                ready = mgr.isReadyAt(flat.point.x, flat.point.z) &&
+                        mgr.pendingJobs() == 0;
+                if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            check(ready, "мир построен");
+
+            if (ready) {
+                ecs::Registry reg;
+                mobs::Spawner sp;
+                world::DayCycle day;
+                day.reset(0.5f, 0);        // ровно полдень
+
+                for (i32 i = 0; i < 400; ++i)
+                    sp.update(mgr, nextTick(reg), sim::one({ ecs::Entity{}, at }), day, SEED, 0.5f);
+
+                i32 hostile = 0, peaceful = 0;
+                std::map<u16, i32> seen;
+                auto& pool = reg.pool<mobs::MobTag>();
+                for (usize i = 0; i < pool.size(); ++i) {
+                    auto* tag = pool.get(pool.entityAt((u32)i));
+                    if (!tag) continue;
+                    const auto& def = mobs::mobRegistry().get(tag->id);
+                    if (def.isBoss) continue;
+                    seen[tag->id]++;
+                    if (def.hostile) ++hostile; else ++peaceful;
+                }
+                char m[200];
+                std::snprintf(m, sizeof(m),
+                              "в полдень поставлено: враждебных %d, мирных %d, "
+                              "видов %zu", hostile, peaceful, seen.size());
+                check(true, m);
+                check(hostile > 0, "днём спавнер ставит враждебных тварей");
+                check(peaceful > 0, "и мирных при этом не забывает");
+            }
+        }
+        jobs::gJobs.stop();
+    }
+
+    // ---- 2. Новые твари собраны целиком ----
+    //
+    // Моб без оснастки — это невидимка: он ходит, бьёт и умирает, а
+    // на экране его нет.
+    {
+        for (u16 id : { (u16)mobs::MOB_BOAR, (u16)mobs::MOB_BANDIT }) {
+            const auto& def = mobs::mobRegistry().get(id);
+            char m[140];
+            std::snprintf(m, sizeof(m), "%s: здоровье %.0f, урон %.0f, опыт %llu",
+                          def.name, (double)def.maxHealth,
+                          (double)def.attackDamage,
+                          (unsigned long long)def.xpReward);
+            check(true, m);
+            check(def.maxHealth > 0.f && def.attackDamage > 0.f,
+                  "новая тварь дерётся и её можно убить");
+            check(def.dayActive, "и водится при свете");
+
+            const entity::Rig& rig = mobs::rigFor(id);
+            check(rig.count > 1, "и у неё есть тело, а не пустая оснастка");
+        }
+    }
+
+    // ---- 3. Босс стоит в зале, а не в чистом поле ----
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+    {
+        constexpr u64 SEED = 0x30551u;
+        world::ChunkManager mgr(SEED, 2);
+
+        // Ищем замок: до сих пор он был единственным строением, где
+        // не стояло никого.
+        world::CastleSite castle;
+        for (i32 r = 0; r < 24 && !castle.exists; ++r)
+            for (i32 a = -r; a <= r && !castle.exists; ++a)
+                for (i32 b = -r; b <= r && !castle.exists; ++b) {
+                    if (std::max(std::abs(a), std::abs(b)) != r) continue;
+                    castle = world::castleAt(a, b, SEED, &mgr.generator());
+                }
+        check(castle.exists, "замок в мире нашёлся");
+
+        // И дерево-подземелье.
+        world::DungeonSite tree;
+        for (i32 r = 0; r < 24 && !tree.exists; ++r)
+            for (i32 a = -r; a <= r && !tree.exists; ++a)
+                for (i32 b = -r; b <= r && !tree.exists; ++b) {
+                    if (std::max(std::abs(a), std::abs(b)) != r) continue;
+                    tree = world::treeDungeonAt(a, b, SEED, &mgr.generator());
+                }
+        check(tree.exists, "исполинское дерево с залом нашлось");
+
+        // Босс ставится там, где игрок оказался рядом. Проверяем оба
+        // места одним спавнером.
+        struct Place { const char* what; glm::ivec3 at; bool have; };
+        const Place places[] = {
+            { "замок", castle.center, castle.exists },
+            { "дерево", tree.center,  tree.exists   },
+        };
+
+        for (const Place& p : places) {
+            if (!p.have) continue;
+
+            const glm::vec3 near{ (f32)p.at.x + 0.5f, (f32)p.at.y + 2.f,
+                                  (f32)p.at.z + 0.5f };
+            bool ready = false;
+            for (i32 i = 0; i < 900 && !ready; ++i) {
+                mgr.update(near);
+                ready = mgr.isReadyAt(p.at.x, p.at.z) && mgr.pendingJobs() == 0;
+                if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            char m[160];
+            std::snprintf(m, sizeof(m), "%s: мир вокруг построен", p.what);
+            check(ready, m);
+            if (!ready) continue;
+
+            ecs::Registry reg;
+            mobs::Spawner sp;
+            world::DayCycle day;
+            day.reset(0.5f, 0);          // полдень: босса это не касается
+
+            for (i32 i = 0; i < 12; ++i)
+                sp.update(mgr, nextTick(reg), sim::one({ ecs::Entity{}, near }), day, SEED, 0.5f);
+
+            // Ищем боссов рядом с залом.
+            i32 bosses = 0, inside = 0;
+            auto& pool = reg.pool<mobs::MobTag>();
+            for (usize i = 0; i < pool.size(); ++i) {
+                const ecs::Entity e = pool.entityAt((u32)i);
+                auto* tag = pool.get(e);
+                auto* tf  = reg.get<ecs::Transform>(e);
+                if (!tag || !tf) continue;
+                if (!mobs::mobRegistry().get(tag->id).isBoss) continue;
+                ++bosses;
+                const f32 dx = tf->position.x - (f32)p.at.x;
+                const f32 dz = tf->position.z - (f32)p.at.z;
+                if (dx * dx + dz * dz < 40.f * 40.f) ++inside;
+            }
+            std::snprintf(m, sizeof(m), "%s: боссов рядом %d, из них в зале %d",
+                          p.what, bosses, inside);
+            check(true, m);
+            check(bosses > 0, "босс в этом месте появился");
+            check(inside == bosses, "и стоит он в зале, а не в поле");
+        }
+    }
+
+    // ---- 4. Твари ставятся и ВНУТРИ построек ----
+    //
+    // Точка спавна бралась первой сверху по колонке, то есть всегда
+    // на крыше: внутри исполинского дерева не появлялось никого, и
+    // подземелье в нём было пустым колодцем с боссом наверху. Этажи
+    // населяет гарнизон (updateGarrison); обычный спавн мира берёт
+    // только землю — см. testSpawnsStandOnGround.
+    {
+        constexpr u64 SEED = 0x1B51Du;
+        world::ChunkManager mgr(SEED, 2);
+        world::DungeonSite tree;
+        for (i32 r = 0; r < 24 && !tree.exists; ++r)
+            for (i32 a = -r; a <= r && !tree.exists; ++a)
+                for (i32 b = -r; b <= r && !tree.exists; ++b) {
+                    if (std::max(std::abs(a), std::abs(b)) != r) continue;
+                    tree = world::treeDungeonAt(a, b, SEED, &mgr.generator());
+                }
+        check(tree.exists, "дерево с подземельем нашлось");
+        if (tree.exists) {
+            const i32 ground = mgr.generator().surfaceHeight(tree.center.x,
+                                                             tree.center.z);
+            const glm::vec3 at{ (f32)tree.center.x + 0.5f, (f32)ground + 2.f,
+                                (f32)tree.center.z + 0.5f };
+            bool ready = false;
+            for (i32 i = 0; i < 900 && !ready; ++i) {
+                mgr.update(at);
+                ready = mgr.isReadyAt(tree.center.x, tree.center.z) &&
+                        mgr.pendingJobs() == 0;
+                if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            check(ready, "мир вокруг дерева построен");
+
+            if (ready) {
+                ecs::Registry reg;
+                mobs::Spawner sp;
+                world::DayCycle day;
+                day.reset(0.02f, 0);     // ночь: обычным тварям нужен мрак
+
+                for (i32 i = 0; i < 200; ++i)
+                    sp.update(mgr, nextTick(reg), sim::one({ ecs::Entity{}, at }), day, SEED, 0.5f);
+
+                // Сколько тварей оказалось ВЫШЕ земли, но внутри
+                // ствола, — то есть на этажах дерева.
+                i32 onFloors = 0, total = 0;
+                auto& pool = reg.pool<mobs::MobTag>();
+                for (usize i = 0; i < pool.size(); ++i) {
+                    const ecs::Entity e = pool.entityAt((u32)i);
+                    auto* tag = pool.get(e);
+                    auto* tf  = reg.get<ecs::Transform>(e);
+                    if (!tag || !tf) continue;
+                    if (mobs::mobRegistry().get(tag->id).isBoss) continue;
+                    ++total;
+                    const f32 dx = tf->position.x - (f32)tree.center.x;
+                    const f32 dz = tf->position.z - (f32)tree.center.z;
+                    if (dx * dx + dz * dz < 10.f * 10.f &&
+                        tf->position.y > (f32)ground + 3.f) ++onFloors;
+                }
+                char m[160];
+                std::snprintf(m, sizeof(m),
+                              "тварей вокруг %d, из них на этажах дерева %d",
+                              total, onFloors);
+                check(true, m);
+                check(total > 0, "твари вокруг дерева водятся");
+                check(onFloors > 0, "и внутрь ствола они тоже попадают");
+            }
+        }
+    }
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+void testLairHoldsOneBeast() {
+    group("логово: область, где водится один-единственный зверь");
+
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+
+    constexpr u64 SEED = 0x1A17;
+    jobs::gJobs.start(2);
+    world::ChunkManager world(SEED, 3);
+    const auto& gen = world.generator();
+
+    // ---- 1. Логова есть, и они редки ----
+    //
+    // Проверять одно найденное мало: и «логово в каждой ячейке», и
+    // «логово нигде» прошли бы такую проверку одинаково.
+    world::LairSite found;
+    int lairs = 0, cells = 0, onStructures = 0;
+    for (i32 sz = -12; sz <= 12; ++sz)
+        for (i32 sx = -12; sx <= 12; ++sx) {
+            ++cells;
+            const world::LairSite l = world::lairAt(sx, sz, SEED, &gen);
+            if (!l.exists) continue;
+            ++lairs;
+            // Логово НЕ ложится на структуру: стая волков на
+            // деревенской площади означала бы, что деревня перестала
+            // быть местом, куда возвращаются.
+            if (world::villageAt(sx, sz, SEED, &gen).exists ||
+                world::dungeonAt(sx, sz, SEED).exists ||
+                world::treeDungeonAt(sx, sz, SEED, &gen).exists)
+                ++onStructures;
+            if (!found.exists) found = l;
+        }
+    {
+        char m[140];
+        std::snprintf(m, sizeof(m), "ячеек %d, логов %d, поверх структур %d",
+                      cells, lairs, onStructures);
+        check(true, m);
+    }
+    check(lairs > 10, "логова в мире есть");
+    check(lairs * 3 < cells, "но не в каждой ячейке");
+    check(onStructures == 0, "и ни одно не легло поверх структуры");
+    check(found.exists, "логово для разбора найдено");
+    if (!found.exists) { jobs::gJobs.stop(); return; }
+    check(found.kind != world::LairKind::None, "у него есть род");
+    check(found.radius >= 40.f, "и радиус, который не проскочишь на бегу");
+    check(found.center.y >= world::TerrainGenerator::SEA_LEVEL + 2,
+          "логово стоит на суше, а не в море");
+
+    // ---- 2. Границы области ----
+    check(world::lairCovering(found.center.x, found.center.z, SEED, &gen).kind
+              == found.kind,
+          "в середине логова спрашивающему отвечают тем же родом");
+    {
+        // Точно за границей — либо пусто, либо СОСЕДНЕЕ логово, но не
+        // это же самое: иначе радиус ни на что не влияет.
+        const world::LairSite out = world::lairCovering(
+            found.center.x + (i32)found.radius + 8,
+            found.center.z, SEED, &gen);
+        check(!out.exists || out.center != found.center,
+              "сразу за радиусом это логово уже не отвечает");
+    }
+
+    // ---- 3. В логове водится только его зверь, и водится днём ----
+    const glm::vec3 playerPos{ (f32)found.center.x + 0.5f,
+                               (f32)found.center.y,
+                               (f32)found.center.z + 0.5f };
+    bool ready = false;
+    for (int i = 0; i < 1500 && !ready; ++i) {
+        world.update(playerPos);
+        ready = world.isReadyAt(found.center.x, found.center.z) &&
+                world.pendingJobs() == 0;
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    check(ready, "земля логова построена");
+    if (!ready) { jobs::gJobs.stop(); return; }
+
+    world::DayCycle day;
+    day.reset(0.5f);          // полдень: светлее не бывает
+    check(!day.isNight(), "на дворе день");
+
+    ecs::Registry reg;
+    mobs::Spawner spawner;
+    for (int i = 0; i < 300; ++i)
+        spawner.update(world, nextTick(reg), sim::one({ ecs::Entity{}, playerPos }), day, SEED, 0.6f);
+
+    int inside = 0, wrongInside = 0, total = 0;
+    {
+        auto& pool = reg.pool<mobs::MobTag>();
+        for (usize i = 0; i < pool.size(); ++i) {
+            const ecs::Entity e = pool.entityAt((u32)i);
+            auto* t  = pool.get(e);
+            auto* tf = reg.get<ecs::Transform>(e);
+            if (!t || !tf) continue;
+            ++total;
+            const world::LairSite l = world::lairCovering(
+                (i32)std::floor(tf->position.x),
+                (i32)std::floor(tf->position.z), SEED, &gen);
+            if (!l.exists || l.center != found.center) continue;
+            ++inside;
+            const u16 expect =
+                l.kind == world::LairKind::Wolves    ? mobs::MOB_WOLF
+              : l.kind == world::LairKind::Skeletons ? mobs::MOB_SKELETON
+              : l.kind == world::LairKind::Goblins   ? mobs::MOB_GOBLIN
+                                                     : mobs::MOB_SLIME;
+            if (t->id != expect) ++wrongInside;
+        }
+    }
+    {
+        char m[160];
+        std::snprintf(m, sizeof(m),
+                      "за полторы сотни секунд полудня мобов %d, "
+                      "в логове %d, чужих среди них %d",
+                      total, inside, wrongInside);
+        check(true, m);
+    }
+    check(inside > 5, "днём в логове появляются звери, а не пустота");
+    check(wrongInside == 0, "и все они одного рода — рода логова");
+
+    // ---- 4. Игрок узнаёт, куда попал ----
+    ecs::Registry preg;
+    player::Player pl;
+    // Начинаем ЗА логовом: событие — это вход, а не нахождение
+    // внутри.
+    const glm::vec3 outside{ (f32)found.center.x + found.radius + 100.f,
+                             (f32)found.center.y,
+                             (f32)found.center.z + found.radius + 100.f };
+    pl.init(preg, outside);
+    for (int i = 0; i < 90; ++i)
+        pl.update(world, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+    check(pl.lairKind == world::LairKind::None ||
+          pl.lairKind != found.kind,
+          "снаружи логова про него не сообщают");
+
+    pl.controller.setPosition(playerPos + glm::vec3(0.f, 2.f, 0.f));
+    bool told = false;
+    for (int i = 0; i < 90 && !told; ++i) {
+        pl.update(world, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+        if (pl.enteredLair) told = true;
+    }
+    check(told, "войдя в логово, игрок о нём узнаёт");
+    check(pl.lairKind == found.kind, "и узнаёт именно про этот род");
+
+    bool again = false;
+    for (int i = 0; i < 180; ++i) {
+        pl.update(world, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+        if (pl.enteredLair) again = true;
+    }
+    check(!again, "а стоя в нём, слышит об этом один раз, а не всякий миг");
+
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+void testShurikenFliesAndHits() {
+    group("сюрикен: летит настильно и бьёт");
+
+    world::blocks();
+    items::items();
+
+    check(items::items().get(items::ITEM_SHURIKEN).category ==
+          items::ItemCategory::Throwable, "сюрикен — метательный предмет");
+    check(items::items().get(items::ITEM_SHURIKEN).maxStack >= 16,
+          "и носится большой стопкой");
+
+    // Мир настоящий: снаряд на каждом шаге проверяет вокселя, и в
+    // несгенерированных чанках он гибнет о «неизвестно» на первом же
+    // метре. Игрока с целью ставим высоко над рельефом — там воздух.
+    jobs::gJobs.start(2);
+    world::ChunkManager world(0x5417, 2);
+    bool ready = false;
+    for (int i = 0; i < 600 && !ready; ++i) {
+        world.update({ 8.f, 70.f, 8.f });
+        ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(ready, "мир построен");
+    if (!ready) { jobs::gJobs.stop(); return; }
+    const f32 air = (f32)world.generator().surfaceHeight(8, 8) + 20.f;
+
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(8.5f, air, 8.5f));
+    const ecs::Entity me = pl.entity();
+
+    auto* inv = pl.inventory();
+    check(inv != nullptr, "инвентарь есть");
+    if (!inv) { jobs::gJobs.stop(); return; }
+    auto& slot = inv->activeSlot();
+    slot.itemId = items::ITEM_SHURIKEN;
+    slot.count  = 5;
+
+    // ---- Бросок ----
+    const items::UseResult r = pl.useItem(
+        world, items::INV_HOTBAR_OFFSET + inv->activeHotbar);
+    check(r == items::UseResult::Consumed, "сюрикен брошен");
+    check(inv->activeSlot().count == 4, "и списан из стопки");
+    check(reg.pool<combat::Projectile>().size() == 1,
+          "в мире появился ровно один снаряд");
+
+    {
+        auto& pool = reg.pool<combat::Projectile>();
+        auto* p = pool.get(pool.entityAt(0));
+        check(p != nullptr, "снаряд настоящий");
+        if (p) {
+            check(!p->affectedByGravity, "летит настильно");
+            check(p->ownerEntity == (u32)me, "и помнит, кто бросил");
+            check(std::fabs(p->damage.amount - items::SHURIKEN_DAMAGE) < 0.01f,
+                  "урон — свой собственный, не от оружия в руках");
+        }
+    }
+
+    // ---- Долетает и бьёт ----
+    //
+    // Цель ставим по курсу: прицел по умолчанию смотрит на север.
+    const ecs::Entity target = reg.create();
+    {
+        ecs::Transform tf;
+        tf.position = pl.eyePosition() + glm::vec3(0.f, -0.9f, -6.f);
+        reg.add(target, tf);
+        reg.add(target, ecs::Health{ 100.f, 100.f, 0.f, 0.f });
+        reg.add(target, ecs::Collider{ glm::vec3(0.5f, 0.9f, 0.5f) });
+        // Враждебность снаряд определяет по МЕТКЕ, а не по полю
+        // Combatant::faction: Faction::of смотрит PlayerTag/EnemyTag
+        // /NPCTag и Kind, и цель без метки для него никто.
+        reg.add(target, ecs::EnemyTag{});
+        reg.add(target, combat::Combatant{});
+        reg.add(target, combat::StatusEffects{});
+    }
+
+    for (int i = 0; i < 60; ++i) combat::updateProjectiles(world, reg, 1.f / 60.f);
+
+    auto* hp = reg.get<ecs::Health>(target);
+    check(hp != nullptr, "цель на месте");
+    if (hp) {
+        std::printf("       здоровья у цели осталось %.1f\n", (double)hp->current);
+        check(hp->current < 100.f, "сюрикен долетел и ударил");
+    }
+    check(reg.pool<combat::Projectile>().size() == 0,
+          "и на этом снаряд кончился");
+
+    // ---- В того, кто бросил, не попадает ----
+    {
+        auto* mine = reg.get<ecs::Health>(me);
+        check(mine != nullptr, "здоровье игрока есть");
+        if (mine) {
+            const f32 before = mine->current;
+            pl.useItem(world, items::INV_HOTBAR_OFFSET + inv->activeHotbar);
+            for (int i = 0; i < 60; ++i)
+                combat::updateProjectiles(world, reg, 1.f / 60.f);
+            check(mine->current >= before, "бросивший себя не ранит");
+        }
+    }
+    jobs::gJobs.stop();
+}
+
+namespace {
+
+// ------------------------------------------------------------
+// Заклинания Древа: руны, ледяные иглы, струя огня.
+//
+// Иглы не крафтятся и не носятся с собой: навык кладёт в сумку
+// руну, руна держится в руке как оружие, а каждая игла лепится из
+// маны в момент броска. Огонь — струя, пока держат кнопку; она
+// жжёт и поджигает то, во что упирается.
+// ------------------------------------------------------------
+
+
+/// Готовый к колдовству игрок высоко над рельефом и мир под ним.
+bool spellWorldReady(world::ChunkManager& w) {
+    for (int i = 0; i < 600; ++i) {
+        w.update({ 8.f, 70.f, 8.f });
+        if (w.isReadyAt(8, 8) && w.pendingJobs() == 0) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return false;
+}
+
+ecs::Entity spellTarget(ecs::Registry& reg, const glm::vec3& feet, bool villager = false) {
+    const ecs::Entity t = reg.create();
+    ecs::Transform tf;
+    tf.position = feet;
+    reg.add(t, tf);
+    reg.add(t, ecs::Health{ 400.f, 400.f, 0.f, 0.f });
+    reg.add(t, ecs::Collider{ glm::vec3(0.4f, 0.9f, 0.4f) });
+    if (villager) reg.add(t, ecs::NPCTag{});
+    else          reg.add(t, ecs::EnemyTag{});
+    reg.add(t, combat::Combatant{});
+    reg.add(t, combat::StatusEffects{});
+    return t;
+}
+
+u32 countProjectiles(ecs::Registry& reg) {
+    return (u32)reg.pool<combat::Projectile>().size();
+}
+
+} // namespace
+
+void testTreeSpells() {
+    group("заклинания Древа: иглы из маны и струя огня");
+
+    world::blocks();
+    items::items();
+    using progression::SkillNodeId;
+    char m[200];
+
+    // ---- 1. Узлы и руны ----
+    {
+        const auto& ice = progression::skillTree().get(SkillNodeId::Wis_IceNeedles);
+        const auto& fire = progression::skillTree().get(SkillNodeId::Wis_Flame);
+        check(ice.branch == progression::SkillBranch::Wisdom &&
+              fire.branch == progression::SkillBranch::Wisdom,
+              "оба заклинания — в ветке Мудрости");
+        check(ice.parent == SkillNodeId::Wis_ArcaneMind,
+              "иглы открываются сразу за запасом маны");
+        check(fire.parent == SkillNodeId::Wis_ManaFlow,
+              "огонь — за потоком маны: струя пьёт ману непрерывно");
+
+        for (u16 rune : { (u16)items::ITEM_RUNE_ICE_NEEDLES, (u16)items::ITEM_RUNE_FLAME }) {
+            const auto& d = items::items().get(rune);
+            check(d.category == items::ItemCategory::Weapon && d.bound && d.value == 0,
+                  "руна надевается как оружие, привязана к навыку и ничего не стоит");
+            check(combat::isTreeSpell(d.payload.weaponId), "и держит заклинание Древа");
+        }
+        check(combat::weapons().get(combat::WEAPON_FLAME).style == combat::AttackStyle::Stream,
+              "огонь — струя, а не снаряд");
+    }
+
+    jobs::gJobs.start(2);
+    world::ChunkManager world(0x5BE11, 2);
+    if (!spellWorldReady(world)) {
+        check(false, "мир построен");
+        jobs::gJobs.stop();
+        return;
+    }
+    const f32 air = (f32)world.generator().surfaceHeight(8, 8) + 20.f;
+
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(8.5f, air, 8.5f));
+    const ecs::Entity me = pl.entity();
+    auto* tree = reg.get<progression::SkillTree>(me);
+    auto* inv  = pl.inventory();
+    auto* eq   = reg.get<combat::EquippedWeapon>(me);
+    auto* mana = reg.get<ecs::Mana>(me);
+    check(tree && inv && eq && mana, "у игрока есть Древо, сумка, рука и мана");
+    if (!tree || !inv || !eq || !mana) { jobs::gJobs.stop(); return; }
+
+    // ---- 2. Руна приходит и уходит вместе с навыком ----
+    {
+        check(combat::syncSpellRunes(reg, me) == 0 &&
+              inv->countOf(items::ITEM_RUNE_ICE_NEEDLES) == 0,
+              "невыученное заклинание руны не даёт");
+        tree->ranks[(u16)SkillNodeId::Wis_IceNeedles] = 1;
+        check(combat::syncSpellRunes(reg, me) == items::ITEM_RUNE_ICE_NEEDLES,
+              "выучил иглы — руна выдана");
+        const i32 slot = inv->findItem(items::ITEM_RUNE_ICE_NEEDLES);
+        check(slot >= (i32)items::INV_HOTBAR_OFFSET &&
+              slot < (i32)(items::INV_HOTBAR_OFFSET + items::INV_HOTBAR_SLOTS),
+              "и лежит в поясе, откуда её надевают");
+        check(combat::syncSpellRunes(reg, me) == 0 &&
+              inv->countOf(items::ITEM_RUNE_ICE_NEEDLES) == 1,
+              "повторная сверка второй руны не даёт");
+        check(!pl.dropItem((u32)slot), "руну не выбросить: она знание, а не вещь");
+
+        check(pl.useItem(world, (u32)slot) == items::UseResult::Equipped &&
+              eq->weaponId == combat::WEAPON_ICE_NEEDLES,
+              "руна надевается как оружие");
+        check(combat::syncSpellRunes(reg, me) == 0 &&
+              inv->countOf(items::ITEM_RUNE_ICE_NEEDLES) == 0,
+              "руна в руке — новой в сумку не кладётся");
+
+        tree->ranks[(u16)SkillNodeId::Wis_IceNeedles] = 0;
+        combat::syncSpellRunes(reg, me);
+        check(eq->weaponId == combat::WEAPON_NONE,
+              "навык сброшен — заклинание уходит и из рук");
+    }
+
+    // ---- 3. Ледяные иглы: веер из маны ----
+    const glm::vec3 north{ 0.f, 0.f, -1.f };
+    const glm::vec3 origin = pl.controller.state().position + glm::vec3(0.f, 1.3f, 0.f);
+    auto attack = [&](bool pressed, bool held, f32 dt, int frames) {
+        combat::CombatAction act;
+        for (int i = 0; i < frames; ++i) {
+            combat::CombatInput in;
+            in.attackPressed = pressed && i == 0;
+            in.attackHeld = held;
+            combat::updateCombat(world, reg, nullptr, me, origin, north, in, dt, act);
+        }
+        return act;
+    };
+    {
+        tree->ranks[(u16)SkillNodeId::Wis_IceNeedles] = 3;
+        eq->weaponId = combat::WEAPON_ICE_NEEDLES;
+        mana->current = mana->max;
+        const f32 before = mana->current;
+
+        attack(true, false, 1.f / 60.f, 12);
+        const u32 n = countProjectiles(reg);
+        std::snprintf(m, sizeof(m), "залп третьего ранга — %u игл", n);
+        check(n == combat::iceNeedleCount(3) && n == 5, m);
+        check(before - mana->current > 1.f, "и за него заплачено маной");
+
+        f32 widest = 0.f;
+        bool allNeedles = true, allCold = true;
+        auto& pool = reg.pool<combat::Projectile>();
+        for (usize i = 0; i < pool.size(); ++i) {
+            const auto* p = pool.get(pool.entityAt((u32)i));
+            if (!p) continue;
+            allNeedles &= p->needle && p->shardColor != 0 && p->isSpell;
+            allCold &= p->damage.type == combat::DamageType::Frost &&
+                       p->damage.slowAmount > 0.f && p->damage.slowDuration > 0.f;
+            const f32 c = glm::dot(glm::normalize(p->velocity), north);
+            widest = std::max(widest, std::acos(std::min(1.f, c)));
+        }
+        check(allNeedles, "каждая — игла, бьющаяся вдребезги");
+        check(allCold, "и холодная: морозит и замедляет");
+        check(widest > 0.05f && widest < 0.25f, "летят веером, но в сторону прицела");
+
+        // Цель по курсу: игла долетает, ранит и замедляет.
+        const ecs::Entity t = spellTarget(reg, origin + glm::vec3(0.f, -0.9f, -8.f));
+        for (int i = 0; i < 60; ++i) combat::updateProjectiles(world, reg, 1.f / 60.f);
+        const auto* th = reg.get<ecs::Health>(t);
+        const auto* ts = reg.get<combat::StatusEffects>(t);
+        check(th && th->current < th->max, "иглы долетели и ранили");
+        check(ts && ts->slowTime > 0.f, "и цель замедлена холодом");
+        reg.destroy(t);
+
+        // Без маны игла не лепится.
+        for (int i = 0; i < 60; ++i) combat::updateProjectiles(world, reg, 1.f / 60.f);
+        // Кнопку держат: иначе проверка прошла бы и при сломанной
+        // цене — первое нажатие тонет в откате прошлого залпа.
+        mana->current = 0.f;
+        attack(true, true, 1.f / 60.f, 40);
+        check(countProjectiles(reg) == 0, "без маны игл нет: ледышек про запас не бывает");
+
+        // Невыученное не колдуется, даже если руна ещё в руке.
+        mana->current = mana->max;
+        tree->ranks[(u16)SkillNodeId::Wis_IceNeedles] = 0;
+        attack(true, true, 1.f / 60.f, 40);
+        check(countProjectiles(reg) == 0, "навык сброшен — руна в руке молчит");
+    }
+
+    // ---- 4. Струя огня ----
+    {
+        tree->ranks[(u16)SkillNodeId::Wis_Flame] = 1;
+        eq->weaponId = combat::WEAPON_FLAME;
+        mana->current = mana->max;
+        mana->regen = 0.f;
+        world::fires().reset();
+
+        const ecs::Entity t = spellTarget(reg, origin + glm::vec3(0.f, -0.9f, -3.f));
+        const f32 m0 = mana->current;
+        attack(true, true, 1.f / 60.f, 60);
+        auto* ws = reg.get<combat::WeaponState>(me);
+        const auto* th = reg.get<ecs::Health>(t);
+        const auto* ts = reg.get<combat::StatusEffects>(t);
+        const f32 spent = m0 - mana->current;
+        std::snprintf(m, sizeof(m), "секунда струи стоит %.1f маны", (double)spent);
+        check(spent > 8.f && spent < 20.f, m);
+        check(ws && ws->streaming, "пока держат — струя идёт");
+        check(th && th->current < th->max, "всё в конусе горит");
+        check(ts && ts->burnTime > 0.f && ts->burnDps >= 4.f,
+              "и продолжает гореть после — жарко, а не десятой долей тика");
+        check(countProjectiles(reg) == 0, "снарядов струя не пускает");
+
+        const f32 m1 = mana->current;
+        attack(false, false, 1.f / 60.f, 30);
+        check(ws && !ws->streaming && mana->current == m1,
+              "отпустил — струя гаснет и мана больше не уходит");
+
+        mana->current = 0.5f;
+        attack(true, true, 1.f / 60.f, 30);
+        check(ws && !ws->streaming, "кончилась мана — кончился огонь");
+
+        // Горящий пылает: частицы огня на теле.
+        world::particles().reset();
+        world::fires().update(world, reg, 0.f, 0.2f);
+        check(world::particles().liveCount() > 0, "горящая цель пылает");
+        reg.destroy(t);
+    }
+
+    // ---- 5. Огонь на поверхности ----
+    {
+        world::fires().reset();
+        const i32 gx = 8, gz = 8;
+        const i32 gy = world.generator().surfaceHeight(gx, gz);
+        // Верхний твёрдый блок колонки: на нём и разведём.
+        i32 top = gy + 8;
+        while (top > 0 && !world::blocks().get(world.getVoxel(gx, top, gz)).isSolid) --top;
+        const glm::ivec3 base{ gx, top, gz }, cell{ gx, top + 1, gz };
+        const u16 cellBlock = world.getVoxel(cell.x, cell.y, cell.z);
+        const bool dry = !world::blocks().get(cellBlock).isLiquid();
+
+        // Струя, направленная под ноги, поджигает землю сама.
+        {
+            const glm::vec3 low{ (f32)gx + 0.5f, (f32)top + 1.f + 1.3f, (f32)gz + 0.5f };
+            const glm::vec3 down = glm::normalize(glm::vec3(0.f, -0.8f, -0.6f));
+            mana->current = mana->max;
+            combat::CombatAction act;
+            for (int i = 0; i < 30; ++i) {
+                combat::CombatInput in;
+                in.attackHeld = true;
+                combat::updateCombat(world, reg, nullptr, me, low, down, in,
+                                     1.f / 60.f, act);
+            }
+            check(world::fires().liveCount() > 0, "струя в землю — земля горит");
+            world::fires().reset();
+        }
+
+        check(!world::fires().ignite(world, base, base + glm::ivec3(0, 2, 0),
+                                     (u32)me, combat::Faction::Player),
+              "гореть можно только на грани блока");
+        check(!world::fires().ignite(world, base + glm::ivec3(0, -1, 0), base,
+                                     (u32)me, combat::Faction::Player),
+              "и не внутри твёрдого");
+        if (dry) {
+            check(world::fires().ignite(world, base, cell, (u32)me, combat::Faction::Player),
+                  "грань под открытым небом загорается");
+            check(world::fires().liveCount() == 1, "одно пятно");
+            world::fires().ignite(world, base, cell, (u32)me, combat::Faction::Player);
+            check(world::fires().liveCount() == 1, "повторный поджог его подпитывает, не множит");
+
+            // Кто стоит в огне — горит. Житель — нет: убийство деревни
+            // из-за перекинувшегося огня игрок бы себе не выбрал.
+            const glm::vec3 feet{ (f32)cell.x + 0.5f, (f32)cell.y, (f32)cell.z + 0.5f };
+            const ecs::Entity foe = spellTarget(reg, feet);
+            const ecs::Entity folk = spellTarget(reg, feet, true);
+            for (int i = 0; i < 20; ++i) world::fires().update(world, reg, 0.f, 1.f / 30.f);
+            const auto* fh = reg.get<ecs::Health>(foe);
+            const auto* vh = reg.get<ecs::Health>(folk);
+            check(fh && fh->current < fh->max, "враг, стоящий в пламени, обожжён");
+            check(vh && vh->current == vh->max, "житель — нет");
+            check(!world::fires().glows().empty(), "огонь светит");
+            reg.destroy(foe);
+            reg.destroy(folk);
+
+            // Дождь гасит открытое пламя вчетверо быстрее.
+            if (world::fires().spots()[0].open) {
+                for (int i = 0; i < 90; ++i) world::fires().update(world, reg, 1.f, 1.f / 30.f);
+                check(world::fires().liveCount() == 0, "ливень гасит огонь под открытым небом");
+            }
+        }
+
+        // Места под пятна ограничены: сорок первое вытесняет самое
+        // догоревшее, а не растит список.
+        world::fires().reset();
+        u32 lit = 0;
+        for (i32 dx = -8; dx <= 8 && lit < world::FireField::MAX + 8; ++dx)
+            for (i32 dz = -8; dz <= 8 && lit < world::FireField::MAX + 8; ++dz) {
+                const i32 x = gx + dx, z = gz + dz;
+                i32 y = gy + 8;
+                while (y > 0 && !world::blocks().get(world.getVoxel(x, y, z)).isSolid) --y;
+                if (world::fires().ignite(world, { x, y, z }, { x, y + 1, z },
+                                          (u32)me, combat::Faction::Player)) ++lit;
+            }
+        std::snprintf(m, sizeof(m), "поджогов %u, горит %u", lit, world::fires().liveCount());
+        check(lit > world::FireField::MAX && world::fires().liveCount() == world::FireField::MAX, m);
+    }
+
+    // ---- 6. Горящий гаснет в воде ----
+    {
+        const glm::vec3 feet = origin + glm::vec3(3.f, -0.9f, 0.f);
+        const ecs::Entity t = spellTarget(reg, feet);
+        auto* se = reg.get<combat::StatusEffects>(t);
+        se->burnTime = 5.f;
+        se->burnDps = 4.f;
+        const glm::ivec3 mid{ (i32)std::floor(feet.x), (i32)std::floor(feet.y + 0.9f),
+                              (i32)std::floor(feet.z) };
+        world.setVoxel(mid.x, mid.y, mid.z, world::WATER);
+        world::fires().update(world, reg, 0.f, 1.f / 30.f);
+        check(se->burnTime == 0.f, "нырнувший гаснет");
+        world.setVoxel(mid.x, mid.y, mid.z, world::AIR);
+        reg.destroy(t);
+    }
+
+    world::fires().reset();
+    world::particles().reset();
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Удар начинается раньше, чем попадает.
+//
+// Так выглядел удар твари до этой ревизии, дословно: откат истёк —
+// урон применён — звук — поза, всё в одном кадре. Между «тварь
+// решила ударить» и «игрок потерял здоровье» не проходило ни
+// секунды. У жителей было то же самое, и там вдобавок не было позы
+// удара вовсе: стражник рубил волка, не шевельнув рукой.
+//
+// Отсюда следовало главное: уклоняться было не от чего. Рывок,
+// выносливость, отбрасывание, кадры неуязвимости и станы написаны и
+// работают — пользоваться ими незачем, если удар нельзя увидеть
+// заранее, потому что заранее его не существует.
+// ------------------------------------------------------------
+void testAttacksAnnounceThemselves() {
+    group("бой: удар объявляется заранее");
+
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+    npc::npcRegistry();
+
+    // Часы мира: распорядок жителя считается по ним. По умолчанию они
+    // стоят на 0.30 суток — рабочие часы, как было до распорядка.
+    world::DayCycle day;
+
+    char m[220];
+
+    // ---- 1. Замах есть у КАЖДОГО, кто бьёт ----
+    //
+    // Ноль здесь означал бы «бьёт мгновенно» — ровно то, что чинится.
+    // Проверяется по всему реестру, а не по списку: дыру создаёт как
+    // раз тварь, которую забыли внести в список.
+    {
+        u32 instant = 0;
+        const char* firstBad = nullptr;
+        for (u16 id = mobs::MOB_NONE + 1; id < mobs::MOB_COUNT; ++id) {
+            const mobs::MobDef& d = mobs::mobRegistry().get(id);
+            if (d.attackDamage <= 0.f && d.slamDamage <= 0.f) continue;
+            if (d.windupTime > 0.05f) continue;
+            ++instant;
+            if (!firstBad) firstBad = d.name;
+        }
+        std::snprintf(m, sizeof(m),
+                      "ни одна тварь не бьёт мгновенно%s%s",
+                      firstBad ? ", а бьёт: " : "",
+                      firstBad ? firstBad : "");
+        check(instant == 0, m);
+
+        // Замахи РАЗНЫЕ: по длительности видно, с кем имеешь дело.
+        const f32 wolf   = mobs::mobRegistry().get(mobs::MOB_WOLF).windupTime;
+        const f32 warden = mobs::mobRegistry().get(mobs::MOB_BOSS_WARDEN).windupTime;
+        const f32 goblin = mobs::mobRegistry().get(mobs::MOB_GOBLIN).windupTime;
+        check(goblin < wolf && wolf < warden,
+              "мелкое бьёт быстрее тяжёлого: гоблин < волк < Страж");
+        check(mobs::mobRegistry().get(mobs::MOB_BOSS_WARDEN).slamWindupMult > 1.f,
+              "удар по площади объявляется дольше обычного");
+    }
+
+    // ---- 2. Замах отводит руку НАЗАД, удар проносит вперёд ----
+    //
+    // Знак и есть вся разница между «предупреждением» и «сообщением
+    // об уже случившемся».
+    {
+        combat::SwingState sw;
+        check(sw.pose() == 0.f && !sw.winding(), "в покое замаха нет");
+
+        sw.begin(0.40f);
+        check(sw.winding(), "замах начался");
+        sw.tick(0.10f);
+        const f32 early = sw.pose();
+        sw.tick(0.20f);
+        const f32 late = sw.pose();
+        check(early < 0.f && late < 0.f, "во время замаха рука отведена НАЗАД");
+        check(late < early, "и отводится дальше по мере приближения удара");
+        // Замедление: к середине замаха рука отведена уже на три
+        // четверти и остаток срока почти стои́т. Это ожидание в
+        // отведённом положении и есть телеграф — по равномерному
+        // отводу момент удара не прочитать.
+        combat::SwingState ease;
+        ease.begin(1.0f);
+        ease.tick(0.50f);
+        const f32 atHalf = -ease.pose();
+        ease.tick(0.25f);
+        const f32 atThreeQuarters = -ease.pose();
+        std::snprintf(m, sizeof(m),
+                      "к середине замаха рука отведена на %.0f%%, "
+                      "а не на половину", (double)atHalf * 100.0);
+        check(atHalf > 0.65f, m);
+        check(atThreeQuarters - atHalf < atHalf,
+              "и дальше почти стои́т: рука ЖДЁТ, а не ползёт равномерно");
+
+        check(!sw.tick(0.09f), "до конца замаха попадания нет");
+        check(sw.tick(0.05f),  "попадание приходит по истечении замаха");
+        check(sw.pose() > 0.f, "после попадания рука идёт СКВОЗЬ цель");
+        check(!sw.winding(),   "и замах закончен");
+
+        // Ровно один раз: удар не должен приходить каждый кадр.
+        check(!sw.tick(0.05f), "второй раз тот же замах не попадает");
+
+        // Проводка гаснет сама.
+        for (int i = 0; i < 120; ++i) sw.tick(1.f / 60.f);
+        check(sw.pose() == 0.f && !sw.busy(), "рука возвращается в покой");
+
+        // Оборванный замах не попадает НИКОГДА.
+        combat::SwingState cut;
+        cut.begin(0.20f);
+        cut.tick(0.15f);
+        cut.cancel();
+        bool everStruck = false;
+        for (int i = 0; i < 120; ++i) everStruck |= cut.tick(1.f / 60.f);
+        check(!everStruck, "оборванный замах не доходит до цели");
+    }
+
+    // ---- 3. Настоящий бой: отойти за время замаха ----
+    jobs::gJobs.start(2);
+    {
+        constexpr u64 SEED = 0x5717Au;
+        world::ChunkManager world(SEED, 2);
+        bool ready = false;
+        for (int i = 0; i < 900 && !ready; ++i) {
+            world.update({ 8.f, 70.f, 8.f });
+            ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
+            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        check(ready, "мир построен");
+        if (!ready) { jobs::gJobs.stop(); return; }
+
+        const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+        for (i32 z = -40; z <= 40; ++z)
+            for (i32 x = -40; x <= 40; ++x) {
+                world.setVoxel(x, F - 1, z, world::STONE);
+                for (i32 y = F; y < F + 6; ++y)
+                    world.setVoxel(x, y, z, world::AIR);
+            }
+
+        // Чучело: всё, что нужно, чтобы быть добычей и получать урон.
+        auto makeDummy = [&](ecs::Registry& reg, const glm::vec3& at) {
+            const ecs::Entity e = reg.create();
+            ecs::Transform tf; tf.position = at;        reg.add(e, tf);
+            ecs::Velocity  v{};                          reg.add(e, v);
+            ecs::Health    h; h.max = 1000.f; h.current = 1000.f; reg.add(e, h);
+            reg.add(e, ecs::PlayerTag{});
+            reg.add(e, combat::StatusEffects{});
+            reg.add(e, combat::Combatant{});
+            return e;
+        };
+
+        const glm::vec3 dummyAt { 8.5f, (f32)F, 8.5f };
+        const mobs::MobDef& wolfDef = mobs::mobRegistry().get(mobs::MOB_WOLF);
+
+        // ---- 3a. Стоящему достаётся ----
+        f32 hitAfter = -1.f;
+        {
+            ecs::Registry reg;
+            const ecs::Entity dummy = makeDummy(reg, dummyAt);
+            const ecs::Entity wolf  = mobs::spawnMob(
+                world, reg, mobs::MOB_WOLF,
+                dummyAt + glm::vec3(1.0f, 0.f, 0.f));
+            check(wolf.valid(), "волк на месте");
+            if (!wolf.valid()) { jobs::gJobs.stop(); return; }
+
+            auto* dh = reg.get<ecs::Health>(dummy);
+            const f32 dt = 1.f / 60.f;
+            for (int i = 0; i < 60 * 6 && hitAfter < 0.f; ++i) {
+                auto* dtf = reg.get<ecs::Transform>(dummy);
+                mobs::updateMobs(world, reg, sim::one({ dummy, dtf->position }), dt);
+                combat::tickStatuses(reg, dt);
+                if (dh->current < 1000.f) hitAfter = (f32)i * dt;
+            }
+            check(hitAfter > 0.f, "волк добирается до неподвижной цели");
+        }
+
+        // ---- 3b. Замах слышно и видно ДО урона ----
+        //
+        // Главная проверка. Между началом замаха (тварь встала,
+        // рука отведена) и попаданием обязан пройти ровно замах, а не
+        // ноль кадров.
+        {
+            ecs::Registry reg;
+            const ecs::Entity dummy = makeDummy(reg, dummyAt);
+            const ecs::Entity wolf  = mobs::spawnMob(
+                world, reg, mobs::MOB_WOLF,
+                dummyAt + glm::vec3(1.0f, 0.f, 0.f));
+            if (!wolf.valid()) { jobs::gJobs.stop(); return; }
+
+            auto* dh  = reg.get<ecs::Health>(dummy);
+            auto* wai = reg.get<mobs::MobAI>(wolf);
+            const f32 dt = 1.f / 60.f;
+
+            f32 warnedAt = -1.f, hurtAt = -1.f;
+            for (int i = 0; i < 60 * 6 && hurtAt < 0.f; ++i) {
+                auto* dtf = reg.get<ecs::Transform>(dummy);
+                mobs::updateMobs(world, reg, sim::one({ dummy, dtf->position }), dt);
+                combat::tickStatuses(reg, dt);
+                if (warnedAt < 0.f && wai->swing.winding()) warnedAt = (f32)i * dt;
+                if (dh->current < 1000.f) hurtAt = (f32)i * dt;
+            }
+            check(warnedAt >= 0.f, "волк сперва замахивается");
+            const f32 warning = hurtAt - warnedAt;
+            std::snprintf(m, sizeof(m),
+                          "на реакцию даётся %.0f мс (замах волка %.0f мс)",
+                          (double)warning * 1000.0,
+                          (double)wolfDef.windupTime * 1000.0);
+            check(warning > wolfDef.windupTime * 0.8f, m);
+        }
+
+        // ---- 3c. Кто отошёл за время замаха — цел ----
+        //
+        // То, ради чего всё и делалось: рывок и шаг назад впервые
+        // что-то значат.
+        {
+            ecs::Registry reg;
+            const ecs::Entity dummy = makeDummy(reg, dummyAt);
+            const ecs::Entity wolf  = mobs::spawnMob(
+                world, reg, mobs::MOB_WOLF,
+                dummyAt + glm::vec3(1.0f, 0.f, 0.f));
+            if (!wolf.valid()) { jobs::gJobs.stop(); return; }
+
+            auto* dh  = reg.get<ecs::Health>(dummy);
+            auto* dtf = reg.get<ecs::Transform>(dummy);
+            auto* wai = reg.get<mobs::MobAI>(wolf);
+            const f32 dt = 1.f / 60.f;
+
+            bool dodgedOnce = false;
+            for (int i = 0; i < 60 * 8; ++i) {
+                // Увидел замах — отскочил. Ровно то, что делает игрок.
+                if (wai->swing.winding() && !dodgedOnce) {
+                    dtf->position = dummyAt + glm::vec3(0.f, 0.f, 14.f);
+                    dodgedOnce = true;
+                }
+                mobs::updateMobs(world, reg, sim::one({ dummy, dtf->position }), dt);
+                combat::tickStatuses(reg, dt);
+                if (dodgedOnce) break;
+            }
+            check(dodgedOnce, "замах удалось заметить");
+
+            // Досчитываем замах до конца, оставаясь далеко.
+            f32 tookDamage = 0.f;
+            for (int i = 0; i < 60; ++i) {
+                mobs::updateMobs(world, reg, sim::one({ dummy, dtf->position }), dt);
+                combat::tickStatuses(reg, dt);
+                tookDamage = 1000.f - dh->current;
+                if (!wai->swing.busy()) break;
+            }
+            check(tookDamage <= 0.f,
+                  "отскочивший за время замаха урона не получает");
+            // И новый замах на пустое место не начинается: промах
+            // обязан означать «цель ушла», а не «тварь машет в
+            // воздух от нечего делать».
+            check(!wai->swing.winding(),
+                  "и на цель в четырнадцати метрах волк не замахивается");
+        }
+
+        // ---- 3d. Оглушение обрывает занесённый удар ----
+        {
+            ecs::Registry reg;
+            const ecs::Entity dummy = makeDummy(reg, dummyAt);
+            const ecs::Entity wolf  = mobs::spawnMob(
+                world, reg, mobs::MOB_WOLF,
+                dummyAt + glm::vec3(1.0f, 0.f, 0.f));
+            if (!wolf.valid()) { jobs::gJobs.stop(); return; }
+
+            auto* dh  = reg.get<ecs::Health>(dummy);
+            auto* dtf = reg.get<ecs::Transform>(dummy);
+            auto* wai = reg.get<mobs::MobAI>(wolf);
+            auto* wse = reg.get<combat::StatusEffects>(wolf);
+            const f32 dt = 1.f / 60.f;
+
+            bool stunnedIt = false;
+            for (int i = 0; i < 60 * 8 && !stunnedIt; ++i) {
+                mobs::updateMobs(world, reg, sim::one({ dummy, dtf->position }), dt);
+                combat::tickStatuses(reg, dt);
+                if (wai->swing.winding() && wse) {
+                    wse->stunTime = 0.8f;
+                    stunnedIt = true;
+                }
+            }
+            check(stunnedIt, "волка удалось оглушить в замахе");
+            const f32 before = dh->current;
+            for (int i = 0; i < 40; ++i) {
+                mobs::updateMobs(world, reg, sim::one({ dummy, dtf->position }), dt);
+                combat::tickStatuses(reg, dt);
+            }
+            check(dh->current >= before,
+                  "оглушённый в замахе не доводит удар");
+        }
+
+        // ---- 4. Житель бьёт по тому же правилу ----
+        //
+        // Одно правило на всех, кто бьёт, а не два похожих.
+        {
+            ecs::Registry reg;
+            const ecs::Entity guard = npc::spawnNpc(
+                world, reg, npc::NPC_GUARD, { 8.5f, (f32)F, 8.5f }, 1);
+            const ecs::Entity wolf = mobs::spawnMob(
+                world, reg, mobs::MOB_WOLF, { 11.0f, (f32)F, 8.5f });
+            check(guard.valid() && wolf.valid(), "стражник и волк на месте");
+            if (!guard.valid() || !wolf.valid()) { jobs::gJobs.stop(); return; }
+
+            auto* gai = reg.get<npc::NpcAI>(guard);
+            auto* whp = reg.get<ecs::Health>(wolf);
+            const f32 full = whp->current;
+            const glm::vec3 nowhere { 500.f, (f32)F, 500.f };
+            const f32 dt = 1.f / 60.f;
+
+            bool sawWindup = false;
+            f32  hurtAt = -1.f, warnedAt = -1.f;
+            for (int i = 0; i < 60 * 8 && hurtAt < 0.f; ++i) {
+                npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, nowhere }), day, dt);
+                mobs::updateMobs(world, reg, sim::one({ ecs::Entity{}, nowhere }), dt);
+                combat::tickStatuses(reg, dt);
+                if (!sawWindup && gai->swing.winding()) {
+                    sawWindup = true;
+                    warnedAt = (f32)i * dt;
+                }
+                if (whp->current < full) hurtAt = (f32)i * dt;
+            }
+            check(sawWindup, "стражник замахивается, а не бьёт мгновенно");
+            check(hurtAt < 0.f || hurtAt > warnedAt,
+                  "и урон приходит ПОСЛЕ замаха, а не вместе с ним");
+        }
+    }
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Десять оружий — десять движений.
+//
+// anim::poseFor на любую атаку делала ровно одно: обе руки одинаково
+// вперёд. Кинжал, двуручный топор, копьё, лук и посох были одним
+// движением, отличавшимся только длительностью. По ТЗ у игры десять
+// классов оружия; фактически был один, у которого десять таблиц
+// чисел.
+// ------------------------------------------------------------
+void testWeaponsSwingDifferently() {
+    group("бой: у каждого оружия своя дуга");
+
+    combat::weapons();
+    char m[220];
+
+    const entity::Rig& rig = player::rig();
+
+    // Кисть бьющей руки в заданной точке дуги.
+    auto handAt = [&](anim::AttackShape shape, f32 a) {
+        anim::AnimState st;
+        st.attack = a;
+        st.attackShape = shape;
+        entity::Pose pose;
+        anim::poseFor(rig, pose, st);
+        entity::ResolvedPart p[entity::MAX_PARTS];
+        const u8 n = entity::resolve(rig, pose, glm::vec3(0.f), 0.f,
+                                     p, entity::MAX_PARTS);
+        glm::vec3 hand{0.f};
+        u8 w = 0;
+        for (u8 i = 0; i < rig.count && w < n; ++i) {
+            if (!rig.parts[i].visible) continue;
+            if (rig.parts[i].role == entity::PartRole::LowerArmR) hand = p[w].center;
+            ++w;
+        }
+        return hand;
+    };
+
+    // ---- 1. Каждое оружие несёт форму ----
+    {
+        u32 shapeless = 0;
+        const char* firstBad = nullptr;
+        for (u16 id = combat::WEAPON_NONE + 1; id < combat::WEAPON_COUNT; ++id) {
+            const combat::WeaponDef& d = combat::weapons().get(id);
+            if (d.shape != anim::AttackShape::None) continue;
+            ++shapeless;
+            if (!firstBad) firstBad = d.name;
+        }
+        std::snprintf(m, sizeof(m), "у каждого оружия есть своя дуга%s%s",
+                      firstBad ? ", а нет у: " : "", firstBad ? firstBad : "");
+        check(shapeless == 0, m);
+        check(combat::weapons().get(combat::WEAPON_NONE).shape
+                  != anim::AttackShape::None,
+              "и у пустой руки тоже: безоружный бьёт кулаком");
+    }
+
+    // ---- 2. Меч, топор и копьё — три РАЗНЫХ движения ----
+    //
+    // Не «разные числа в таблице», а разное положение руки: именно
+    // его видит игрок, и именно по нему отличает оружие, не читая
+    // подписи.
+    {
+        const anim::AttackShape kinds[] = {
+            anim::AttackShape::Slash, anim::AttackShape::Chop,
+            anim::AttackShape::Thrust, anim::AttackShape::Stab,
+            anim::AttackShape::Draw,  anim::AttackShape::Cast,
+        };
+        constexpr u32 N = sizeof(kinds) / sizeof(kinds[0]);
+        u32 tooAlike = 0;
+        f32 closest = 1e9f;
+        for (u32 i = 0; i < N; ++i)
+            for (u32 j = i + 1; j < N; ++j) {
+                // Сравниваем ВСЮ дугу, а не одну точку: два движения
+                // могут сойтись в замахе и разойтись в ударе.
+                f32 apart = 0.f;
+                for (int k = -1; k <= 1; k += 2) {
+                    const f32 a = (f32)k;
+                    apart = std::max(apart,
+                        glm::length(handAt(kinds[i], a) - handAt(kinds[j], a)));
+                }
+                closest = std::min(closest, apart);
+                if (apart < 0.12f) ++tooAlike;
+            }
+        std::snprintf(m, sizeof(m),
+                      "ни одна пара дуг не совпадает (ближайшие — %.0f см)",
+                      (double)closest * 100.0);
+        check(tooAlike == 0, m);
+    }
+
+    // ---- 3. Дуга идёт НАЗАД, потом ВПЕРЁД ----
+    //
+    // Модель смотрит в +Z. Замах уводит кисть назад, удар проносит
+    // вперёд; обратный порядок — это и был прежний код, где удар
+    // проигрывался задом наперёд.
+    {
+        struct Case { anim::AttackShape s; const char* name; };
+        const Case cases[] = {
+            { anim::AttackShape::Slash,  "меч"    },
+            { anim::AttackShape::Chop,   "топор"  },
+            { anim::AttackShape::Thrust, "копьё"  },
+            { anim::AttackShape::Stab,   "кинжал" },
+        };
+        for (const Case& c : cases) {
+            const f32 back  = handAt(c.s, -1.f).z;
+            const f32 rest  = handAt(c.s,  0.f).z;
+            const f32 front = handAt(c.s, +1.f).z;
+            std::snprintf(m, sizeof(m),
+                          "%s: замах уводит кисть назад, удар — вперёд",
+                          c.name);
+            check(back < rest && front > rest, m);
+        }
+        // Копьё достаёт дальше всех — на то оно и копьё.
+        check(handAt(anim::AttackShape::Thrust, 1.f).z >
+              handAt(anim::AttackShape::Stab,   1.f).z,
+              "копьём выпад длиннее, чем кинжалом");
+        // Топор приходит сверху: в замахе кисть выше всего.
+        check(handAt(anim::AttackShape::Chop, -1.f).y >
+              handAt(anim::AttackShape::Slash, -1.f).y,
+              "топор заносится выше меча");
+    }
+
+    // ---- 4. Покой остаётся покоем ----
+    {
+        anim::AnimState idle;
+        entity::Pose a, b;
+        anim::poseFor(rig, a, idle);
+        idle.attackShape = anim::AttackShape::Chop;   // формы мало, нужен замах
+        anim::poseFor(rig, b, idle);
+        f32 diff = 0.f;
+        for (u8 i = 0; i < rig.count; ++i)
+            diff = std::max(diff, glm::length(a.euler[i] - b.euler[i]));
+        check(diff < 1e-5f, "без удара форма оружия позу не трогает");
+    }
+
+    // ---- 5. Замах игрока отводит руку, а не выносит вперёд ----
+    //
+    // Проверяется машина состояний оружия: swingAnim знаковый, и на
+    // фазе замаха он ОТРИЦАТЕЛЕН.
+    {
+        const std::string src =
+            readSource("app/src/main/cpp/src/combat/combat_controller.cpp");
+        check(!src.empty(), "исходник боя прочитан");
+        check(src.find("wstate->swingAnim = -(1.f - left * left);")
+                  != std::string::npos,
+              "на замахе рука отводится назад (знак минус)");
+        const std::string ren =
+            readSource("app/src/main/cpp/src/render/npc_renderer.cpp");
+        check(ren.find("glm::clamp(ws->swingAnim, -1.f, 1.f)")
+                  != std::string::npos,
+              "рендер не срезает половину дуги обрезкой в [0,1]");
+    }
+}
+
+// ------------------------------------------------------------
+// Попадание чувствуется, и бонусы за крит доходят до ближнего боя.
+//
+// Толчка камеры в проекте не было вовсе: попадание, крит, добивание,
+// удар по игроку и падение с обрыва не двигали кадр ни на пиксель.
+//
+// А ещё applyHits считал крит по «голому» def.critChance: бонусы
+// Древа и ступени Резонанса в ближнем бою не участвовали, и там же
+// затиралось зачарование Sharpness. Игрок вкладывал очки и ресурсы в
+// то, что не работает.
+// ------------------------------------------------------------
+void testHitsHaveWeight() {
+    group("бой: попадание имеет вес");
+
+    combat::weapons();
+
+    // ---- 1. Отдача камеры ----
+    {
+        render::Camera cam;
+        check(cam.shakeTrauma() == 0.f, "в покое камеру не трясёт");
+        check(glm::length(cam.shakeOffset()) == 0.f, "и не смещает");
+
+        cam.addShake(1.f);
+        check(cam.shakeTrauma() > 0.99f, "удар копит отдачу");
+        const f32 strong = glm::length(cam.shakeOffset());
+        check(strong > 0.f, "и смещает глаз");
+        check(strong < 0.5f, "но не настолько, чтобы мешать целиться");
+
+        // От КВАДРАТА: слабый удар почти не виден, сильный бьёт
+        // заметно. Линейная зависимость сделала бы укус овцы таким же
+        // событием, как удар Стража.
+        render::Camera half;
+        half.addShake(0.5f);
+        half.tickShake(0.001f);
+        const f32 weak = glm::length(half.shakeOffset());
+        check(weak * 3.f < strong,
+              "вдвое слабее удар — заметно слабее четверти отдачи");
+
+        // Гаснет сама, и за разумное время.
+        for (int i = 0; i < 60; ++i) cam.tickShake(1.f / 60.f);
+        check(cam.shakeTrauma() == 0.f, "за секунду отдача гаснет полностью");
+        check(glm::length(cam.shakeOffset()) == 0.f, "и смещение вместе с ней");
+
+        // Больше единицы не копится: сотня ударов подряд не должна
+        // выбрасывать камеру из головы.
+        render::Camera many;
+        for (int i = 0; i < 100; ++i) many.addShake(0.5f);
+        check(many.shakeTrauma() <= 1.f, "отдача ограничена сверху");
+
+        // Прицел НЕ трясётся: иначе бой станет менее читаемым ровно
+        // там, где должен стать более читаемым.
+        render::Camera aim;
+        aim.setYawPitch(0.7f, 0.2f);
+        const glm::vec3 before = aim.forward();
+        aim.addShake(1.f);
+        aim.tickShake(0.016f);
+        check(glm::length(aim.forward() - before) < 1e-6f,
+              "тряска не уводит прицел");
+    }
+
+    // ---- 2. Отдача копится от УРОНА, а не от числа источников ----
+    {
+        const std::string src =
+            readSource("app/src/main/cpp/src/player/player.cpp");
+        check(!src.empty(), "исходник игрока прочитан");
+        check(src.find("void Player::noticeImpacts") != std::string::npos,
+              "боль игрока замечается в одном месте");
+        check(src.find("taken / maxHp") != std::string::npos,
+              "и меряется долей полосы, а не перечнем источников");
+        const std::string mn = readSource("app/src/main/cpp/src/main.cpp");
+        check(mn.find("cam.addShake(player->takeCameraShake());")
+                  != std::string::npos,
+              "накопленное доходит до камеры");
+        check(mn.find("player->resyncImpactBaseline();") != std::string::npos,
+              "а здоровье из сейва за урон не считается");
+    }
+
+    // ---- 3. Крит и Sharpness доходят до ближнего боя ----
+    {
+        const std::string src =
+            readSource("app/src/main/cpp/src/combat/combat_controller.cpp");
+        check(src.find("d.isCritical   = rollCritical(critChance,")
+                  != std::string::npos,
+              "крит считается по НАСЧИТАННОМУ шансу, а не по таблице оружия");
+        check(src.find("d.criticalMult = critMult;") != std::string::npos,
+              "и множитель крита — тоже");
+        check(src.find("enchThis.primary = d;") == std::string::npos,
+              "основа удара больше не затирается незачарованной");
+        check(src.find("DamageInstance& d = enchThis.primary;")
+                  != std::string::npos,
+              "урон считается ОТ зачарованной основы");
+    }
+
+    // ---- 4. Sharpness и правда прибавляет ----
+    {
+        combat::DamageInstance base{};
+        base.amount = 10.f;
+        combat::Enchantment sharp{ combat::EnchantmentId::Sharpness, 3 };
+        const combat::EnchantResult r = combat::applyEnchantment(base, sharp);
+        check(r.primary.amount > base.amount * 1.2f,
+              "Sharpness III заметно усиливает основной урон");
+    }
+}
+
+// ------------------------------------------------------------
+// След от удара.
+//
+// До этой итерации самое частое действие игры кончалось ничем.
+// Обычное попадание давало звук и толчок камеры, слом блока — ОДИН
+// ЛИШЬ звук, смерть твари — позу и лут, приземление — ничего вовсе.
+// В точке, куда пришёлся удар, мир не отвечал.
+//
+// Проверяется здесь именно это: что осколки летят оттуда, куда
+// ударили, что цвет им даёт НАСТОЯЩИЙ блок и НАСТОЯЩАЯ оснастка, что
+// пул не растёт без края и что все четыре повода подключены к общему
+// расчёту, а не к одному месту в игроке.
+// ------------------------------------------------------------
+void testHitsLeaveAMark() {
+    group("след от удара: осколки попадания, слома и приземления");
+
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+
+    using world::Burst;
+    using world::Particle;
+    using world::Particles;
+
+    auto unitDot = [](const glm::vec3& a, const glm::vec3& b) {
+        const f32 la = glm::length(a), lb = glm::length(b);
+        if (la < 1e-6f || lb < 1e-6f) return 0.f;
+        return glm::dot(a, b) / (la * lb);
+    };
+    auto red   = [](u32 c) { return (i32)((c >> 24) & 0xFFu); };
+    auto green = [](u32 c) { return (i32)((c >> 16) & 0xFFu); };
+    auto blue  = [](u32 c) { return (i32)((c >>  8) & 0xFFu); };
+
+    // ---- 1. Разлёт слушается направления удара ----
+    {
+        Burst b{};
+        b.origin = { 10.f, 70.f, 10.f };
+        b.dir    = { 0.f, 0.f, 1.f };
+        b.count  = 32;
+        b.speed  = 5.f;
+        b.size   = 0.1f;
+        b.life   = 0.5f;
+        b.color  = 0xFF4020FFu;
+
+        Particles narrow;
+        b.spread = 0.f;
+        narrow.emit(b);
+
+        i32 along = 0, total = 0;
+        for (const Particle& q : narrow.items()) {
+            if (!q.alive) continue;
+            ++total;
+            if (unitDot(q.vel, b.dir) > 0.999f) ++along;
+        }
+        check(total == (i32)b.count,
+              "в горсти ровно столько осколков, сколько заказано");
+        check(along == total,
+              "при нулевом разбросе все летят строго вдоль удара");
+
+        Particles wide;
+        b.spread = 1.f;
+        wide.emit(b);
+        i32 back = 0, wideTotal = 0;
+        for (const Particle& q : wide.items()) {
+            if (!q.alive) continue;
+            ++wideTotal;
+            if (unitDot(q.vel, b.dir) < 0.f) ++back;
+        }
+        char m[160];
+        std::snprintf(m, sizeof(m), "при полном разбросе назад летит %d из %d",
+                      back, wideTotal);
+        check(back * 5 > wideTotal, m);
+    }
+
+    // ---- 2. Пул не растёт без края ----
+    {
+        Particles p;
+        Burst b{};
+        b.origin = { 0.f, 70.f, 0.f };
+        b.count = 24; b.speed = 4.f; b.size = 0.1f; b.life = 5.f;
+        b.color = 0xFFFFFFFFu;
+        for (i32 i = 0; i < 200; ++i) p.emit(b);
+
+        char m[170];
+        std::snprintf(m, sizeof(m),
+                      "после 200 горстей (%u осколков) в пуле %u при потолке %u",
+                      200u * 24u, (u32)p.items().size(), Particles::MAX);
+        check(p.items().size() == Particles::MAX, m);
+        check(p.liveCount() <= Particles::MAX, "и живых не больше потолка");
+        check(p.liveCount() > 0, "и они при этом есть");
+    }
+
+    // ---- 3. Цвет берёт настоящий блок ----
+    {
+        const world::BlockDef& stone = world::blocks().get(world::STONE);
+        const world::BlockDef& grass = world::blocks().get(world::GRASS);
+
+        world::particles().reset();
+        world::blockBreakBurst({ 4, 68, 7 }, world::STONE);
+
+        i32 n = 0, offColor = 0;
+        f32 sumR = 0.f, sumG = 0.f, sumB = 0.f;
+        for (const Particle& q : world::particles().items()) {
+            if (!q.alive) continue;
+            ++n;
+            sumR += (f32)red(q.color);
+            sumG += (f32)green(q.color);
+            sumB += (f32)blue(q.color);
+            // Каждый осколок — оттенок верха или бока ТОГО ЖЕ блока.
+            const i32 dTop = std::abs(red(q.color) - red(stone.colorTop));
+            const i32 dSide = std::abs(red(q.color) - red(stone.colorSide));
+            if (std::min(dTop, dSide) > 48) ++offColor;
+        }
+        check(n > 0, "слом блока рождает щепки");
+        check(offColor == 0, "и все они — оттенки этого самого блока");
+
+        const f32 stoneR = sumR / std::max(1, n);
+        const f32 stoneG = sumG / std::max(1, n);
+        const f32 stoneB = sumB / std::max(1, n);
+
+        world::particles().reset();
+        world::blockBreakBurst({ 4, 68, 7 }, world::GRASS);
+        f32 gR = 0.f, gG = 0.f, gB = 0.f; i32 gn = 0;
+        for (const Particle& q : world::particles().items()) {
+            if (!q.alive) continue;
+            ++gn;
+            gR += (f32)red(q.color); gG += (f32)green(q.color); gB += (f32)blue(q.color);
+        }
+        gR /= std::max(1, gn); gG /= std::max(1, gn); gB /= std::max(1, gn);
+
+        char m[220];
+        std::snprintf(m, sizeof(m),
+                      "щепки камня в среднем (%.0f %.0f %.0f), травы — (%.0f %.0f %.0f)",
+                      (double)stoneR, (double)stoneG, (double)stoneB,
+                      (double)gR, (double)gG, (double)gB);
+        // Если бы цвет был константой в коде частиц, эти два числа
+        // совпали бы. Разница и есть доказательство, что он взят из
+        // реестра блоков.
+        check(std::fabs(stoneG - gG) > 12.f || std::fabs(stoneR - gR) > 12.f ||
+              std::fabs(stoneB - gB) > 12.f, m);
+        (void)grass;
+    }
+
+    // ---- 4. Приземление: пыль поднимает только падение ----
+    {
+        world::particles().reset();
+        world::landingBurst({ 8.f, 64.f, 8.f }, world::GRASS, 3.f);
+        check(world::particles().liveCount() == 0,
+              "шаг со ступеньки пыли не поднимает");
+
+        world::landingBurst({ 8.f, 64.f, 8.f }, world::GRASS, 12.f);
+        const u32 soft = world::particles().liveCount();
+        world::particles().reset();
+        world::landingBurst({ 8.f, 64.f, 8.f }, world::GRASS, 30.f);
+        const u32 hard = world::particles().liveCount();
+
+        char m[170];
+        std::snprintf(m, sizeof(m),
+                      "падение с высоты поднимает %u пылинок, лёгкое — %u",
+                      hard, soft);
+        check(soft > 0 && hard > soft, m);
+
+        // Приземление в воздухе (ноги над пустотой) пыли не даёт:
+        // поднимать её неоткуда.
+        world::particles().reset();
+        world::landingBurst({ 8.f, 64.f, 8.f }, world::AIR, 30.f);
+        check(world::particles().liveCount() == 0,
+              "а из воздуха пыль не поднимается");
+    }
+
+    // ---- 5. Крит виден глазами, а не только числом ----
+    {
+        world::particles().reset();
+        world::woundBurst({ 3.f, 70.f, 3.f }, { 1.f, 0.f, 0.f },
+                          0x805030FFu, 0.3f, /*critical=*/false);
+        const u32 plain = world::particles().liveCount();
+
+        world::particles().reset();
+        world::woundBurst({ 3.f, 70.f, 3.f }, { 1.f, 0.f, 0.f },
+                          0x805030FFu, 0.3f, /*critical=*/true);
+        const u32 crit = world::particles().liveCount();
+
+        i32 golden = 0;
+        for (const Particle& q : world::particles().items()) {
+            if (!q.alive) continue;
+            if (red(q.color) > 180 && green(q.color) > 120 && blue(q.color) < 130)
+                ++golden;
+        }
+        char m[190];
+        std::snprintf(m, sizeof(m),
+                      "крит даёт %u осколков против %u и %d золотых искр",
+                      crit, plain, golden);
+        check(crit > plain && golden > 0, m);
+
+        // Сила удара читается по густоте горсти.
+        world::particles().reset();
+        world::woundBurst({ 3.f, 70.f, 3.f }, { 1.f, 0.f, 0.f },
+                          0x805030FFu, 0.05f, false);
+        const u32 weak = world::particles().liveCount();
+        world::particles().reset();
+        world::woundBurst({ 3.f, 70.f, 3.f }, { 1.f, 0.f, 0.f },
+                          0x805030FFu, 1.0f, false);
+        const u32 strong = world::particles().liveCount();
+        std::snprintf(m, sizeof(m),
+                      "искр от слабого удара %u, от сильного %u", weak, strong);
+        check(strong > weak * 2, m);
+    }
+
+    // ---- 6. Цвет существа берётся у его оснастки ----
+    {
+        entity::Rig rig{};
+        rig.count = 3;
+        rig.parts[0].role = entity::PartRole::Root;
+        rig.parts[0].visible = false;
+        rig.parts[1].role = entity::PartRole::Head;
+        rig.parts[1].size = { 2.f, 2.f, 2.f };
+        rig.parts[1].color = 0x112233FFu;
+        rig.parts[2].role = entity::PartRole::Torso;
+        rig.parts[2].size = { 0.2f, 0.2f, 0.2f };
+        rig.parts[2].color = 0xAABBCCFFu;
+        check(entity::bodyColor(rig) == 0xAABBCCFFu,
+              "цвет существа — цвет торса, даже если голова крупнее");
+
+        // Без торса — самая крупная видимая часть: у слизня и у птицы
+        // торса в оснастке может не быть вовсе.
+        rig.parts[2].role = entity::PartRole::Tail;
+        check(entity::bodyColor(rig) == 0x112233FFu,
+              "а без торса — цвет самой крупной видимой части");
+
+        entity::Rig empty{};
+        check(entity::bodyColor(empty) != 0,
+              "пустая оснастка даёт нейтральный цвет, а не чёрную дыру");
+
+        // У разных тварей разный цвет — иначе «горсть цвета твари»
+        // ничего игроку не говорит.
+        u32 seen[mobs::MOB_COUNT] = {};
+        i32 distinct = 0;
+        for (u16 id = 1; id < mobs::MOB_COUNT; ++id) {
+            const u32 c = entity::bodyColor(mobs::rigFor(id));
+            bool dup = false;
+            for (i32 i = 0; i < distinct; ++i) if (seen[i] == c) { dup = true; break; }
+            if (!dup) seen[distinct++] = c;
+        }
+        char m[170];
+        std::snprintf(m, sizeof(m), "у %d видов %d различных цветов тела",
+                      (i32)mobs::MOB_COUNT - 1, distinct);
+        check(distinct > (i32)(mobs::MOB_COUNT - 1) / 2, m);
+    }
+
+    // ---- 7. Осколки родятся из НАСТОЯЩЕГО расчёта урона ----
+    {
+        ecs::Registry reg;
+        const ecs::Entity attacker = reg.create();
+        reg.add(attacker, ecs::Transform{ glm::vec3(0.f, 64.f, 0.f) });
+        reg.add(attacker, progression::Progression{});
+
+        auto spawnMob = [&](f32 hp) {
+            const ecs::Entity m = reg.create();
+            reg.add(m, ecs::Health{ hp, hp, 0.f, 0.f });
+            reg.add(m, ecs::AIAgent{});
+            reg.add(m, mobs::MobTag{ (u16)mobs::MOB_WOLF });
+            reg.add(m, combat::StatusEffects{});
+            reg.add(m, ecs::Transform{ glm::vec3(3.f, 64.f, 0.f) });
+            return m;
+        };
+
+        world::particles().reset();
+        const ecs::Entity m = spawnMob(100.f);
+        combat::DamageInstance light;
+        light.amount = 55.f;          // больше половины здоровья: горсть густая
+        light.sourceEntity = (u32)attacker;
+        combat::applyDamage(reg, m, light);
+        const u32 afterHit = world::particles().liveCount();
+        check(afterHit > 0, "обычное попадание оставляет след в точке удара");
+
+        // Летят ПРОЧЬ от бьющего: бьющий стоит в нуле, цель — в +X.
+        i32 away = 0, toward = 0;
+        for (const Particle& q : world::particles().items()) {
+            if (!q.alive) continue;
+            if (q.vel.x > 0.f) ++away; else ++toward;
+        }
+        char m2[170];
+        std::snprintf(m2, sizeof(m2), "прочь от бьющего летит %d осколков из %d",
+                      away, away + toward);
+        check(away + toward >= 6 && away > toward, m2);
+
+        // Смерть — своя, более густая горсть.
+        world::particles().reset();
+        const ecs::Entity victim = spawnMob(10.f);
+        combat::DamageInstance lethal;
+        lethal.amount = 999.f;
+        lethal.sourceEntity = (u32)attacker;
+        combat::applyDamage(reg, victim, lethal);
+        const u32 afterDeath = world::particles().liveCount();
+        std::snprintf(m2, sizeof(m2),
+                      "смерть твари рассыпает %u осколков против %u от удара",
+                      afterDeath, afterHit);
+        check(afterDeath > afterHit, m2);
+
+        // ---- Умереть можно один раз ----
+        //
+        // Труп лежит полторы секунды и всё это время остаётся целью
+        // для поиска попаданий: у него есть и тело, и здоровье.
+        // Кадры неуязвимости от смертельного удара надо СНЯТЬ, иначе
+        // второй удар не дойдёт до расчёта вовсе и проверка окажется
+        // пустой — ровно на этом её и поймала мутация.
+        if (auto* vh = reg.get<ecs::Health>(victim)) vh->invulnTime = 0.f;
+
+        auto* prog = reg.get<progression::Progression>(attacker);
+        const u64 xpAfterKill = prog ? prog->xp : 0;
+        check(xpAfterKill > 0, "за убийство начислен опыт");
+
+        const u32 before = world::particles().liveCount();
+        combat::DamageInstance again;
+        again.amount = 999.f;
+        again.sourceEntity = (u32)attacker;
+        combat::applyDamage(reg, victim, again);
+
+        char m3[190];
+        std::snprintf(m3, sizeof(m3),
+                      "добивание трупа прибавило %u осколков (горсть смерти — %u)",
+                      world::particles().liveCount() - before, 22u);
+        check(world::particles().liveCount() <= before + 14, m3);
+        std::snprintf(m3, sizeof(m3),
+                      "и опыта за него не прибавилось: было %llu, стало %llu",
+                      (unsigned long long)xpAfterKill,
+                      (unsigned long long)(prog ? prog->xp : 0));
+        check(prog && prog->xp == xpAfterKill, m3);
+    }
+
+    // ---- 8. Осколок падает, ложится на землю и не тонет ----
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+    {
+        constexpr u64 SEED = 0xBEE5Fu;
+        world::ChunkManager mgr(SEED, 2);
+        bool ready = false;
+        for (i32 i = 0; i < 900 && !ready; ++i) {
+            mgr.update({ 8.f, 70.f, 8.f });
+            ready = mgr.isReadyAt(8, 8) && mgr.pendingJobs() == 0;
+            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        check(ready, "мир построен");
+        if (!ready) { jobs::gJobs.stop(); return; }
+
+        const i32 ground = mgr.generator().surfaceHeight(8, 8);
+        const glm::vec3 eye{ 8.5f, (f32)ground + 1.6f, 8.5f };
+
+        Particles p;
+        Burst b{};
+        b.origin = { 8.5f, (f32)ground + 3.f, 8.5f };
+        b.dir = { 0.f, 1.f, 0.f };
+        b.count = 40; b.speed = 1.f; b.spread = 0.3f;
+        b.size = 0.12f; b.life = 6.f; b.gravity = 20.f;
+        b.color = 0x808080FFu;
+        p.emit(b);
+
+        f32 startY = 0.f; i32 n0 = 0;
+        for (const Particle& q : p.items()) if (q.alive) { startY += q.pos.y; ++n0; }
+        startY /= std::max(1, n0);
+
+        i32 sunk = 0, rested = 0;
+        for (i32 i = 0; i < 180; ++i) {
+            p.update(mgr, eye, 1.f / 60.f);
+            for (const Particle& q : p.items()) {
+                if (!q.alive || !q.probed) continue;
+                if (q.pos.y < q.restY - 0.001f) ++sunk;
+            }
+        }
+        for (const Particle& q : p.items()) if (q.alive && q.resting) ++rested;
+
+        f32 endY = 0.f; i32 n1 = 0;
+        for (const Particle& q : p.items()) if (q.alive) { endY += q.pos.y; ++n1; }
+        if (n1 > 0) endY /= (f32)n1;
+
+        char m[210];
+        std::snprintf(m, sizeof(m),
+                      "за три секунды ни один осколок не ушёл под землю "
+                      "(нарушений %d), поверхность на y=%d", sunk, ground);
+        check(sunk == 0, m);
+
+        // Догоревшие в список для рендера не попадают: к этому
+        // моменту часть горсти уже погасла.
+        {
+            std::vector<render::BoxInstance> inst;
+            render::particleInstances(p, eye, inst);
+            std::snprintf(m, sizeof(m),
+                          "в список рендера попали только живые: %u из %u в пуле",
+                          (u32)inst.size(), (u32)p.items().size());
+            check(inst.size() == p.liveCount() &&
+                  inst.size() < p.items().size(), m);
+        }
+        check(n1 == 0 || endY < startY, "и все они опустились");
+
+        // Осколок за спиной не занимает пул: то, чего не видно, не
+        // обратная связь.
+        Particles farAway;
+        b.origin = { 8.5f + Particles::CULL_RADIUS + 20.f, (f32)ground + 3.f, 8.5f };
+        b.life = 6.f;
+        farAway.emit(b);
+        check(farAway.liveCount() > 0, "далёкая горсть сперва рождается");
+        farAway.update(mgr, eye, 1.f / 60.f);
+        check(farAway.liveCount() == 0, "и тут же гаснет: её всё равно не видно");
+
+        // Осколок, упавший в воду, ложится на гладь, а не на дно.
+        // Свечение рисуется после воды: утонувший осколок был бы виден
+        // сквозь неё без всякого оттенка, как в воздухе.
+        {
+            const i32 surf = ground + 1;
+            for (i32 dx = -3; dx <= 3; ++dx)
+                for (i32 dz = -3; dz <= 3; ++dz)
+                    mgr.setVoxel(8 + dx, surf, 8 + dz, world::WATER);
+            Particles wet;
+            Burst wb = b;
+            wb.origin = { 8.5f, (f32)surf + 3.f, 8.5f };
+            wb.spread = 0.1f;
+            wet.emit(wb);
+            i32 underWater = 0, onTop = 0;
+            for (i32 i = 0; i < 120; ++i) {
+                wet.update(mgr, eye, 1.f / 60.f);
+                for (const Particle& q : wet.items()) {
+                    if (!q.alive || !q.probed) continue;
+                    if (q.pos.y < (f32)(surf + 1) - 0.001f) ++underWater;
+                    else if (q.resting) ++onTop;
+                }
+            }
+            std::snprintf(m, sizeof(m),
+                          "в воде осколки ложатся на гладь: под водой %d, на глади %d",
+                          underWater, onTop);
+            check(underWater == 0 && onTop > 0, m);
+            for (i32 dx = -3; dx <= 3; ++dx)
+                for (i32 dz = -3; dz <= 3; ++dz)
+                    mgr.setVoxel(8 + dx, surf, 8 + dz, world::AIR);
+        }
+
+        // ---- Цена кадра ----
+        //
+        // Полный пул, каждый кадр: если бы осколки стоили дорого,
+        // направление выбиралось бы зря.
+        {
+            Particles full;
+            Burst fb{};
+            fb.origin = { 8.5f, (f32)ground + 2.f, 8.5f };
+            fb.count = 32; fb.speed = 4.f; fb.spread = 1.f;
+            fb.size = 0.12f; fb.life = 60.f; fb.gravity = 0.f;
+            fb.color = 0x808080FFu;
+            for (i32 i = 0; i < 40; ++i) full.emit(fb);
+            full.update(mgr, eye, 1.f / 60.f);   // прогрев: пробы опоры
+
+            const auto t0 = std::chrono::steady_clock::now();
+            constexpr i32 FRAMES = 600;
+            for (i32 i = 0; i < FRAMES; ++i) full.update(mgr, eye, 1.f / 60.f);
+            const auto t1 = std::chrono::steady_clock::now();
+            const f64 us = std::chrono::duration<f64, std::micro>(t1 - t0).count()
+                         / (f64)FRAMES;
+            std::snprintf(m, sizeof(m),
+                          "полный пул (%u осколков) стоит %.1f мкс на кадр",
+                          full.liveCount(), us);
+            check(us < 500.0, m);
+        }
+    }
+
+    // ---- 9. Осколки становятся инстансами куба ----
+    {
+        Particles p;
+        Burst b{};
+        b.origin = { 1.f, 70.f, 2.f };
+        b.count = 20; b.speed = 3.f; b.spread = 1.f;
+        b.size = 0.12f; b.life = 1.f; b.gravity = 0.f;
+        b.color = 0x40C080FFu;
+        p.emit(b);
+
+        // Глаз далеко: гашение у камеры проверяется отдельно, ниже.
+        const glm::vec3 far{ 1.f, 90.f, 2.f };
+        std::vector<render::BoxInstance> inst;
+        render::particleInstances(p, far, inst);
+        check(inst.size() == p.liveCount(),
+              "инстансов ровно столько, сколько живых осколков");
+        check(!inst.empty(), "и они есть");
+
+        if (!inst.empty()) {
+            // Куб, а не вытянутый штрих: осколок — это маленький
+            // блок, и все три его ребра равны.
+            check(std::fabs(inst[0].size.x - inst[0].size.z) < 1e-4f &&
+                  std::fabs(inst[0].size.x - inst[0].size.y) < 1e-4f,
+                  "осколок — куб, а не штрих");
+
+            // И повёрнут: гранями по осям мира стоял бы блок, а не
+            // обломок.
+            i32 axisAligned = 0;
+            for (const render::BoxInstance& q : inst) {
+                const glm::vec3 fwd = orient::qrot(q.rot, glm::vec3(0, 0, 1));
+                if (std::fabs(fwd.z) > 0.999f) ++axisAligned;
+            }
+            char m[170];
+            std::snprintf(m, sizeof(m), "осколков, стоящих по осям мира: %d из %d",
+                          axisAligned, (i32)inst.size());
+            check(axisAligned * 4 < (i32)inst.size(), m);
+        }
+
+        // ---- Цвет доезжает до экрана таким, каким был у блока ----
+        //
+        // Конвейер снарядов писался под светящееся и осветляет цвет
+        // инстанса. Осколку это ни к чему: он обязан быть цвета того
+        // блока, от которого откололся. Число в шейдере и число в
+        // коде обязаны совпадать, иначе щепки камня выйдут белёсыми.
+        {
+            const std::string frag =
+                readSource("app/src/main/cpp/shaders/projectile.frag");
+            char want[64];
+            std::snprintf(want, sizeof(want), "vColor.rgb * %.1f",
+                          (double)render::PROJECTILE_FRAG_GAIN);
+            char m[210];
+            std::snprintf(m, sizeof(m),
+                          "шейдер снарядов осветляет ровно во столько, во сколько "
+                          "гасит код (%s)", want);
+            check(!frag.empty() && frag.find(want) != std::string::npos, m);
+
+            // И на выходе получается цвет исходного блока, а не его
+            // осветлённая копия.
+            world::particles().reset();
+            world::blockBreakBurst({ 2, 70, 2 }, world::STONE);
+            std::vector<render::BoxInstance> chips;
+            render::particleInstances(world::particles(), glm::vec3(0.f, 90.f, 0.f), chips);
+            const world::BlockDef& st = world::blocks().get(world::STONE);
+            const i32 wantR = (i32)((st.colorTop >> 24) & 0xFFu);
+            i32 sum = 0, n = 0;
+            for (const render::BoxInstance& q : chips) {
+                // Обратно из порядка видеокарты: R — младший байт.
+                const i32 r = (i32)(q.colorGpu & 0xFFu);
+                sum += (i32)((f32)r * render::PROJECTILE_FRAG_GAIN);
+                ++n;
+            }
+            const i32 got = n ? sum / n : 0;
+            std::snprintf(m, sizeof(m),
+                          "на экране щепка камня даст красную составляющую %d "
+                          "при %d у самого камня", got, wantR);
+            check(n > 0 && std::abs(got - wantR) < 26, m);
+        }
+    }
+
+    // ---- 10. Все четыре повода подключены ----
+    //
+    // Проверка по исходникам, а не по поведению: она ловит ровно то,
+    // что поведенческой не поймать, — тихо отвалившийся вызов в
+    // месте, которое эти тесты не исполняют (main.cpp, player.cpp).
+    {
+        struct Wiring { const char* file; const char* call; const char* why; };
+        const Wiring wiring[] = {
+            { "app/src/main/cpp/src/combat/status_effects.cpp",
+              "woundBurst", "обычное попадание" },
+            { "app/src/main/cpp/src/combat/status_effects.cpp",
+              "deathBurst", "смерть существа" },
+            { "app/src/main/cpp/src/main.cpp",
+              "blockBreakBurst", "слом блока" },
+            { "app/src/main/cpp/src/player/player.cpp",
+              "landingBurst", "приземление" },
+            { "app/src/main/cpp/src/main.cpp",
+              "particles().update", "обновление осколков в кадре" },
+            { "app/src/main/cpp/src/main.cpp",
+              "setParticles", "передача осколков в рендер" },
+        };
+        char m[220];
+        for (const Wiring& w : wiring) {
+            const std::string src = readSource(w.file);
+            if (src.empty()) {
+                std::snprintf(m, sizeof(m), "исходник %s не найден", w.file);
+                check(false, m);
+                continue;
+            }
+            std::snprintf(m, sizeof(m), "%s оставляет след (%s)", w.why, w.call);
+            check(src.find(w.call) != std::string::npos, m);
+        }
+
+        // И ни одной собственной таблицы цветов: цвет обязан
+        // приходить из реестра блоков и из оснастки.
+        const std::string psrc =
+            readSource("app/src/main/cpp/src/world/particles.cpp");
+        check(!psrc.empty() &&
+              psrc.find("blocks().get") != std::string::npos,
+              "цвет щепок берётся из реестра блоков, а не из своей таблицы");
+    }
+}
+
+// ------------------------------------------------------------
+// Защита: блок, парирование, пробитие.
+//
+// До этой ревизии решение в бою было ровно одно — отойти. Замах
+// (предыдущая итерация) дал окно, в которое видно приближающийся
+// удар; теперь в это окно можно вложить второе решение.
+//
+// Три исхода, и все три обязаны отличаться по последствиям, иначе
+// «защита» окажется одной кнопкой «меньше урона»:
+//
+//   отбил   — урона нет вовсе, бьющий оглушён и потерял замах;
+//   принял  — урон урезан, выносливость потрачена;
+//   пробили — урон прошёл целиком, защитник оглушён.
+// ------------------------------------------------------------
+void testGuardBlocksParriesAndBreaks() {
+    group("бой: защита, парирование и пробитие");
+
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+    combat::weapons();
+
+    char m[220];
+
+    // ---- 1. Парировать можно только по УВИДЕННОМУ замаху ----
+    //
+    // Главный договор всей механики. Будь окно парирования шире
+    // самого короткого замаха в игре, выгодно было бы жать защиту
+    // вслепую — и парирование перестало бы быть ответом на удар.
+    {
+        f32 shortest = 1e9f;
+        const char* who = nullptr;
+        for (u16 id = mobs::MOB_NONE + 1; id < mobs::MOB_COUNT; ++id) {
+            const mobs::MobDef& d = mobs::mobRegistry().get(id);
+            if (d.attackDamage <= 0.f && d.slamDamage <= 0.f) continue;
+            if (d.windupTime < shortest) { shortest = d.windupTime; who = d.name; }
+        }
+        std::snprintf(m, sizeof(m),
+                      "окно парирования %.0f мс короче самого быстрого "
+                      "замаха в игре (%s, %.0f мс)",
+                      (double)combat::PARRY_WINDOW * 1000.0,
+                      who ? who : "?", (double)shortest * 1000.0);
+        check(combat::PARRY_WINDOW < shortest, m);
+    }
+
+    // ---- 1a. Дробь по кнопке не парирует ----
+    //
+    // Самая дешёвая поломка всей механики: если окно открывается на
+    // КАЖДЫЙ подъём, игрок дробит кнопку — и всё подряд парируется,
+    // а выбор «блок или парирование» исчезает.
+    {
+        combat::GuardState g;
+        const f32 dt = 1.f / 60.f;
+        const glm::vec3 fwd { 0.f, 0.f, 1.f };
+
+        // Первый честный подъём: защита до этого лежала внизу.
+        g.tick(dt, true, fwd);
+        check(g.parryReady(), "первый подъём парирует");
+
+        // Дробим: три кадра вниз, один вверх — и так десять раз.
+        int armedTimes = 0;
+        for (int k = 0; k < 10; ++k) {
+            for (int i = 0; i < 3; ++i) g.tick(dt, false, fwd);
+            g.tick(dt, true, fwd);
+            if (g.parryReady()) ++armedTimes;
+        }
+        char mm[160];
+        std::snprintf(mm, sizeof(mm),
+                      "дробью окно не открыть: из десяти нажатий "
+                      "парировало %d", armedTimes);
+        check(armedTimes == 0, mm);
+
+        // А честное «отпустил и поднял на следующий замах» — открывает.
+        for (int i = 0; i < 40; ++i) g.tick(dt, false, fwd);   // 0.67 с внизу
+        g.tick(dt, true, fwd);
+        check(g.parryReady(), "поднятая заново после паузы — парирует снова");
+        check(combat::PARRY_REARM_TIME < 0.6f,
+              "и порог короче самой частой серии ударов в игре");
+    }
+
+    // ---- 2. Оружие держит удар по-разному ----
+    {
+        auto frac = [](u16 id) { return combat::weapons().get(id).guardFraction; };
+        check(frac(combat::WEAPON_IRON_SWORD) > frac(combat::WEAPON_IRON_DAGGER),
+              "мечом закрываются лучше, чем кинжалом");
+        check(frac(combat::WEAPON_ARCANE_BRACELET) > frac(combat::WEAPON_IRON_SWORD),
+              "тайный браслет — оберег: держит лучше любого клинка");
+        check(frac(combat::WEAPON_NONE) > 0.f,
+              "и голыми руками что-то держат");
+        u32 unset = 0;
+        for (u16 id = combat::WEAPON_NONE + 1; id < combat::WEAPON_COUNT; ++id)
+            if (frac(id) <= 0.f) ++unset;
+        check(unset == 0, "доля защиты задана каждому оружию");
+    }
+
+    // ---- 3. Три исхода на стенде ----
+    //
+    // Чучело с мечом и полной выносливостью, один и тот же удар в
+    // двадцать урона — разница только в том, когда поднята защита и
+    // сколько осталось сил.
+    {
+        auto dummy = [](ecs::Registry& reg, u16 weapon, f32 stamina) {
+            const ecs::Entity e = reg.create();
+            ecs::Transform tf; tf.position = { 0.f, 0.f, 0.f }; reg.add(e, tf);
+            ecs::Health h; h.max = 200.f; h.current = 200.f;    reg.add(e, h);
+            ecs::Stamina sp; sp.max = 100.f; sp.current = stamina; reg.add(e, sp);
+            combat::EquippedWeapon eq; eq.weaponId = weapon;    reg.add(e, eq);
+            reg.add(e, combat::StatusEffects{});
+            reg.add(e, combat::ResonanceState{});
+            reg.add(e, combat::GuardState{});
+            return e;
+        };
+        // Нападающий стоит ПЕРЕД чучелом: защита смотрит в +Z.
+        auto attacker = [](ecs::Registry& reg, const glm::vec3& at) {
+            const ecs::Entity e = reg.create();
+            ecs::Transform tf; tf.position = at; reg.add(e, tf);
+            ecs::Health h; h.max = 100.f; h.current = 100.f; reg.add(e, h);
+            reg.add(e, combat::StatusEffects{});
+            return e;
+        };
+        auto swing = [](ecs::Registry& reg, ecs::Entity from, ecs::Entity to) {
+            combat::DamageInstance d{};
+            d.amount = 20.f;
+            d.type   = combat::DamageType::Physical;
+            d.sourceEntity = (u32)from;
+            d.targetEntity = (u32)to;
+            return combat::applyDamage(reg, to, d);
+        };
+        const glm::vec3 FRONT { 0.f, 0.f, 2.f };
+        const glm::vec3 BEHIND{ 0.f, 0.f, -2.f };
+
+        // --- без защиты ---
+        f32 bare = 0.f;
+        {
+            ecs::Registry reg;
+            const auto d = dummy(reg, combat::WEAPON_IRON_SWORD, 100.f);
+            const auto a = attacker(reg, FRONT);
+            bare = swing(reg, a, d);
+            check(bare > 19.f, "без защиты удар проходит целиком");
+        }
+
+        // --- принял на защиту ---
+        {
+            ecs::Registry reg;
+            const auto d = dummy(reg, combat::WEAPON_IRON_SWORD, 100.f);
+            const auto a = attacker(reg, FRONT);
+            auto* g = reg.get<combat::GuardState>(d);
+            // Защита поднята ДАВНО: окно парирования прошло.
+            g->tick(0.016f, true, { 0.f, 0.f, 1.f });
+            for (int i = 0; i < 40; ++i) g->tick(0.016f, true, { 0.f, 0.f, 1.f });
+            check(!g->parryReady(), "давняя защита уже не парирует");
+
+            const f32 stamBefore = reg.get<ecs::Stamina>(d)->current;
+            const f32 got = swing(reg, a, d);
+            std::snprintf(m, sizeof(m),
+                          "блок урезает урон: %.0f вместо %.0f",
+                          (double)got, (double)bare);
+            check(got > 0.f && got < bare * 0.45f, m);
+            check(g->pending == combat::GuardResult::Blocked ||
+                  reg.get<combat::GuardState>(d)->flash > 0.f,
+                  "исход записан как блок");
+            const f32 spent = stamBefore - reg.get<ecs::Stamina>(d)->current;
+            std::snprintf(m, sizeof(m), "и стои́т выносливости: %.0f", (double)spent);
+            check(spent > 1.f, m);
+            check(reg.get<ecs::Health>(d)->current < 200.f,
+                  "часть удара всё же доходит");
+        }
+
+        // --- отбил ---
+        {
+            ecs::Registry reg;
+            const auto d = dummy(reg, combat::WEAPON_IRON_SWORD, 100.f);
+            const auto a = attacker(reg, FRONT);
+            auto* g = reg.get<combat::GuardState>(d);
+            g->tick(0.016f, true, { 0.f, 0.f, 1.f });   // только что подняли
+            check(g->parryReady(), "свежая защита готова отбивать");
+
+            const f32 stamBefore = reg.get<ecs::Stamina>(d)->current;
+            const f32 got = swing(reg, a, d);
+            check(got <= 0.f, "отбитый удар не наносит урона вовсе");
+            check(reg.get<ecs::Health>(d)->current >= 200.f,
+                  "здоровье не тронуто");
+            check(reg.get<ecs::Stamina>(d)->current >= stamBefore,
+                  "и выносливость тоже: точность бесплатна");
+            check(reg.get<combat::StatusEffects>(a)->stunned(),
+                  "а бьющий оглушён — это и есть награда");
+            check(reg.get<combat::ResonanceState>(d)->value > 0.f,
+                  "за точность дают резонанс");
+        }
+
+        // --- пробили ---
+        {
+            ecs::Registry reg;
+            const auto d = dummy(reg, combat::WEAPON_IRON_SWORD, 2.f);  // сил нет
+            const auto a = attacker(reg, FRONT);
+            auto* g = reg.get<combat::GuardState>(d);
+            for (int i = 0; i < 40; ++i) g->tick(0.016f, true, { 0.f, 0.f, 1.f });
+
+            const f32 got = swing(reg, a, d);
+            std::snprintf(m, sizeof(m),
+                          "без выносливости защиту пробивают: %.0f урона",
+                          (double)got);
+            check(got > bare * 0.9f, m);
+            check(!g->up, "защита при этом падает");
+            check(reg.get<combat::StatusEffects>(d)->stunned(),
+                  "а защитник оглушён");
+        }
+
+        // --- со спины защиты нет ---
+        {
+            ecs::Registry reg;
+            const auto d = dummy(reg, combat::WEAPON_IRON_SWORD, 100.f);
+            const auto a = attacker(reg, BEHIND);
+            auto* g = reg.get<combat::GuardState>(d);
+            g->tick(0.016f, true, { 0.f, 0.f, 1.f });   // смотрим вперёд
+            const f32 got = swing(reg, a, d);
+            std::snprintf(m, sizeof(m),
+                          "удар со спины защита не ловит: %.0f урона", (double)got);
+            check(got > bare * 0.9f, m);
+            check(!reg.get<combat::StatusEffects>(a)->stunned(),
+                  "и отбить его нельзя тоже");
+        }
+
+        // --- падение и утопление не блокируются ---
+        {
+            ecs::Registry reg;
+            const auto d = dummy(reg, combat::WEAPON_IRON_SWORD, 100.f);
+            auto* g = reg.get<combat::GuardState>(d);
+            g->tick(0.016f, true, { 0.f, 0.f, 1.f });
+
+            combat::DamageInstance fall{};
+            fall.amount = 20.f;
+            fall.sourceName = "fall";      // источника-сущности нет
+            fall.targetEntity = (u32)d;
+            const f32 got = combat::applyDamage(reg, d, fall);
+            std::snprintf(m, sizeof(m),
+                          "под падение с обрыва щит не подставишь: %.0f урона",
+                          (double)got);
+            check(got > bare * 0.9f, m);
+        }
+
+        // --- кинжалом держат хуже, чем мечом ---
+        {
+            auto blocked = [&](u16 weapon) {
+                ecs::Registry reg;
+                const auto d = dummy(reg, weapon, 100.f);
+                const auto a = attacker(reg, FRONT);
+                auto* g = reg.get<combat::GuardState>(d);
+                for (int i = 0; i < 40; ++i) g->tick(0.016f, true, { 0.f, 0.f, 1.f });
+                return swing(reg, a, d);
+            };
+            const f32 sword  = blocked(combat::WEAPON_IRON_SWORD);
+            const f32 dagger = blocked(combat::WEAPON_IRON_DAGGER);
+            std::snprintf(m, sizeof(m),
+                          "кинжалом пропускают больше, чем мечом: %.0f против %.0f",
+                          (double)dagger, (double)sword);
+            check(dagger > sword + 1.f, m);
+        }
+    }
+
+    // ---- 4. Настоящий бой: отбить замах волка ----
+    //
+    // Не стенд, а та же тварь, тот же замах и та же защита, что в
+    // игре. Проверяется главное: защиту успевают поднять ПО замаху,
+    // и отбитый волк теряет удар.
+    jobs::gJobs.start(2);
+    {
+        constexpr u64 SEED = 0xB10Cu;
+        world::ChunkManager world(SEED, 2);
+        bool ready = false;
+        for (int i = 0; i < 900 && !ready; ++i) {
+            world.update({ 8.f, 70.f, 8.f });
+            ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
+            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        check(ready, "мир построен");
+        if (!ready) { jobs::gJobs.stop(); return; }
+
+        const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+        for (i32 z = -40; z <= 40; ++z)
+            for (i32 x = -40; x <= 40; ++x) {
+                world.setVoxel(x, F - 1, z, world::STONE);
+                for (i32 y = F; y < F + 6; ++y) world.setVoxel(x, y, z, world::AIR);
+            }
+
+        const glm::vec3 at { 8.5f, (f32)F, 8.5f };
+        auto makeDefender = [&](ecs::Registry& reg) {
+            const ecs::Entity e = reg.create();
+            ecs::Transform tf; tf.position = at;                 reg.add(e, tf);
+            ecs::Velocity v{};                                   reg.add(e, v);
+            ecs::Health h; h.max = 500.f; h.current = 500.f;     reg.add(e, h);
+            ecs::Stamina sp; sp.max = 400.f; sp.current = 400.f; reg.add(e, sp);
+            combat::EquippedWeapon eq;
+            eq.weaponId = combat::WEAPON_IRON_SWORD;             reg.add(e, eq);
+            reg.add(e, ecs::PlayerTag{});
+            reg.add(e, combat::StatusEffects{});
+            reg.add(e, combat::ResonanceState{});
+            reg.add(e, combat::GuardState{});
+            reg.add(e, combat::Combatant{});
+            return e;
+        };
+
+        // --- Защита, поднятая В ПОСЛЕДНИЙ МИГ замаха, отбивает ---
+        //
+        // Именно в последний, а не по первому признаку замаха: у
+        // волка замах 300 мс, окно парирования 220, и поднявший
+        // защиту сразу — просто закроется (следующая проверка). Эта
+        // разница и есть вся цена парирования.
+        {
+            ecs::Registry reg;
+            const ecs::Entity def = makeDefender(reg);
+            const ecs::Entity wolf = mobs::spawnMob(
+                world, reg, mobs::MOB_WOLF, at + glm::vec3(1.0f, 0.f, 0.f));
+            check(wolf.valid(), "волк на месте");
+            if (!wolf.valid()) { jobs::gJobs.stop(); return; }
+
+            auto* dh  = reg.get<ecs::Health>(def);
+            auto* dtf = reg.get<ecs::Transform>(def);
+            auto* g   = reg.get<combat::GuardState>(def);
+            auto* wai = reg.get<mobs::MobAI>(wolf);
+            auto* wse = reg.get<combat::StatusEffects>(wolf);
+            const f32 dt = 1.f / 60.f;
+
+            bool parried = false;
+            for (int i = 0; i < 60 * 10 && !parried; ++i) {
+                // Ждём и жмём в последний момент.
+                const bool raise = wai->swing.winding() &&
+                                   wai->swing.windupLeft < 0.12f;
+                // Смотрим на волка.
+                glm::vec3 toWolf = reg.get<ecs::Transform>(wolf)->position
+                                 - dtf->position;
+                toWolf.y = 0.f;
+                g->tick(dt, raise, toWolf);
+
+                mobs::updateMobs(world, reg, sim::one({ def, dtf->position }), dt);
+                combat::tickStatuses(reg, dt);
+
+                if (g->pending == combat::GuardResult::Parried) parried = true;
+                else g->takeResult();
+            }
+            check(parried, "поднятая в последний миг защита отбивает замах волка");
+            check(dh->current >= 500.f, "и здоровье при этом цело");
+            check(wse->stunned(), "волк после парирования оглушён");
+            check(!wai->swing.winding(),
+                  "и замаха у него больше нет: оглушение обрывает удар");
+        }
+
+        // --- Защита, поднятая заранее, только принимает удар ---
+        {
+            ecs::Registry reg;
+            const ecs::Entity def = makeDefender(reg);
+            const ecs::Entity wolf = mobs::spawnMob(
+                world, reg, mobs::MOB_WOLF, at + glm::vec3(1.0f, 0.f, 0.f));
+            if (!wolf.valid()) { jobs::gJobs.stop(); return; }
+
+            auto* dh  = reg.get<ecs::Health>(def);
+            auto* dsp = reg.get<ecs::Stamina>(def);
+            auto* dtf = reg.get<ecs::Transform>(def);
+            auto* g   = reg.get<combat::GuardState>(def);
+            const f32 dt = 1.f / 60.f;
+
+            bool blocked = false;
+            for (int i = 0; i < 60 * 10 && !blocked; ++i) {
+                glm::vec3 toWolf = reg.get<ecs::Transform>(wolf)->position
+                                 - dtf->position;
+                toWolf.y = 0.f;
+                g->tick(dt, true, toWolf);   // держим всё время
+                mobs::updateMobs(world, reg, sim::one({ def, dtf->position }), dt);
+                combat::tickStatuses(reg, dt);
+                if (g->pending == combat::GuardResult::Blocked) blocked = true;
+                else g->takeResult();
+            }
+            check(blocked, "а зажатая заранее — только ПРИНИМАЕТ удар");
+            check(dh->current < 500.f, "часть урона доходит");
+            check(dsp->current < 400.f, "и выносливость тратится");
+        }
+    }
+    jobs::gJobs.stop();
+
+    // ---- 4a. Новый слот кнопки добавлен В КОНЕЦ ----
+    //
+    // Раскладка пишется в settings.cfg строками
+    // `button_<N>_offset`, где N — значение config::ButtonSlot.
+    // Вставка нового слота в середину сдвинула бы все сохранённые
+    // сдвиги на один, и у игрока, который двигал кнопки, разъехался
+    // бы весь экран. Проверяется не порядок вообще, а то, что
+    // прежние слоты сохранили свои НОМЕРА.
+    {
+        check((u32)config::Btn_Attack   == 0, "ATK остался нулевым слотом");
+        check((u32)config::Btn_Finisher == 1, "FIN — первым");
+        check((u32)config::Btn_Jump     == 2, "JMP — вторым");
+        check((u32)config::Btn_Dash     == 8, "DSH — восьмым");
+        check((u32)config::Btn_Block    == (u32)config::Btn_SlotCount - 1,
+              "а новый BLK встал последним");
+        // Порядок PAD_BUTTONS обязан совпадать с ButtonSlot: по
+        // индексу берутся и место, и подпись.
+        check(ui::PAD_BUTTON_COUNT == (u32)config::Btn_SlotCount,
+              "мест на экране столько же, сколько слотов");
+        check(std::string(ui::PAD_BUTTONS[config::Btn_Block].label) == "BLK",
+              "и по индексу BLK лежит именно BLK");
+        check(std::string(ui::PAD_BUTTONS[config::Btn_Attack].label) == "ATK",
+              "а по индексу ATK — по-прежнему ATK");
+    }
+
+    // ---- 5. Защита видна на модели и глушит замах ----
+    {
+        const entity::Rig& rig = player::rig();
+        auto hands = [&](f32 guard, f32 attack) {
+            anim::AnimState st;
+            st.guard = guard;
+            st.attack = attack;
+            st.attackShape = anim::AttackShape::Slash;
+            entity::Pose pose;
+            anim::poseFor(rig, pose, st);
+            entity::ResolvedPart p[entity::MAX_PARTS];
+            const u8 n = entity::resolve(rig, pose, glm::vec3(0.f), 0.f,
+                                         p, entity::MAX_PARTS);
+            glm::vec3 r{0}, l{0};
+            u8 w = 0;
+            for (u8 i = 0; i < rig.count && w < n; ++i) {
+                if (!rig.parts[i].visible) continue;
+                if (rig.parts[i].role == entity::PartRole::LowerArmR) r = p[w].center;
+                if (rig.parts[i].role == entity::PartRole::LowerArmL) l = p[w].center;
+                ++w;
+            }
+            return std::pair<glm::vec3, glm::vec3>{ r, l };
+        };
+
+        const auto rest = hands(0.f, 0.f);
+        const auto up   = hands(1.f, 0.f);
+        check(up.first.y  > rest.first.y  + 0.2f &&
+              up.second.y > rest.second.y + 0.2f,
+              "в защите ОБЕ руки подняты");
+        check(up.first.z > 0.15f && up.second.z > 0.15f,
+              "и вынесены перед собой");
+        // Руки сходятся к середине груди, а не разводятся.
+        check(std::fabs(up.first.x)  < std::fabs(rest.first.x) &&
+              std::fabs(up.second.x) < std::fabs(rest.second.x),
+              "и сведены к середине");
+
+        // Замахнуться со щитом перед лицом нельзя.
+        const auto swingOnly  = hands(0.f, -1.f);
+        const auto swingGuard = hands(1.f, -1.f);
+        check(glm::length(swingGuard.first - up.first) < 1e-4f,
+              "полная защита вытесняет замах целиком");
+        check(glm::length(swingOnly.first - up.first) > 0.2f,
+              "а без защиты замах свой");
+    }
+
+    // ---- 6. Загрузка не оставляет игрока оглушённым ----
+    //
+    // Сейв не пишет ни оглушения, ни занесённой руки, ни поднятой
+    // защиты — но читает он в ТУ ЖЕ живую сущность, и «не записано»
+    // само по себе не значит «сброшено». Пока оглушить игрока было
+    // нечем, это не замечалось; пробитая защита — первый источник.
+    {
+        items::items();
+        ecs::Registry reg;
+        const ecs::Entity p = reg.create();
+        reg.add(p, ecs::Transform{ glm::vec3(1.f, 2.f, 3.f) });
+        reg.add(p, ecs::Health{ 50.f, 100.f, 1.f, 0.f });
+        reg.add(p, items::Inventory{});
+        reg.add(p, items::Wallet{});
+
+        // Игрока оглушили, рука занесена, защита поднята.
+        combat::StatusEffects se; se.stunTime = 5.f; se.poisonTime = 9.f;
+        reg.add(p, se);
+        combat::WeaponState ws; ws.phase = combat::WeaponState::Windup;
+        ws.swingAnim = -0.8f;
+        reg.add(p, ws);
+        combat::GuardState g; g.up = true; g.pose = 1.f; g.raisedFor = 3.f;
+        reg.add(p, g);
+
+        save::ByteWriter w;
+        save::serializePlayer(w, reg, p);
+        save::ByteReader r(w.data());
+        check(save::deserializePlayer(r, reg, p), "игрок прочитан обратно");
+
+        check(!reg.get<combat::StatusEffects>(p)->stunned(),
+              "после загрузки игрок не оглушён");
+        check(reg.get<combat::StatusEffects>(p)->poisonTime <= 0.f,
+              "и не отравлен прошлой жизнью");
+        check(reg.get<combat::WeaponState>(p)->phase == combat::WeaponState::Idle,
+              "занесённая рука опущена");
+        check(!reg.get<combat::GuardState>(p)->up,
+              "поднятая защита опущена");
+    }
+
+    // ---- 7. Оглушённый игрок не ходит ----
+    //
+    // Пробитие обязано иметь последствия. Стан на игроке до сих пор
+    // не делал НИЧЕГО, кроме запрета атаковать: накладывать его было
+    // некому, и это не замечалось.
+    {
+        const std::string src =
+            readSource("app/src/main/cpp/src/player/player.cpp");
+        check(!src.empty(), "исходник игрока прочитан");
+        check(src.find("if (stunned) wish = glm::vec3(0.f);")
+                  != std::string::npos,
+              "оглушённый игрок стои́т на месте");
+        // Оглушение спрашивается у компонента, а не у копии,
+        // снимаемой в конце кадра: оглушают-то между кадрами.
+        check(src.find("const bool stunned = seNow && seNow->stunned();")
+                  != std::string::npos,
+              "и узнаёт об оглушении в том же кадре, а не в следующем");
+        check(src.find("combat::GUARD_SPEED_MULT") != std::string::npos,
+              "а держащий защиту — идёт медленнее");
+    }
+}

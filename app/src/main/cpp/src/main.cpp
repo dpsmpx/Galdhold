@@ -1985,7 +1985,7 @@ struct Engine final : platform::App {
                 applyImport(picked, importInto.profile, importInto.slot);
         }
 
-        syncPadButtons(true);
+        syncPadButtons(!ui->padButtonsWanted());
         touch.setJoystickKeepOut(0.f, 0.f, 0.f, 0.f);
 
         menuDay_.tick(dt);
@@ -2436,7 +2436,7 @@ struct Engine final : platform::App {
         } else {
             touch.setJoystickKeepOut(0.f, 0.f, 0.f, 0.f);
         }
-        syncPadButtons(uiBlockingInput);
+        syncPadButtons(ui && !ui->padButtonsWanted());
 
         auto* dlg = player->activeDialogue();
         bool dialogueActive = dlg && dlg->active;

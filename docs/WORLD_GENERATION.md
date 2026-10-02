@@ -225,7 +225,7 @@
 
 ## 9. Проверки
 
-В `tools/hostcheck/tests.cpp`:
+В `tools/hostcheck/tests_world.cpp`:
 
 - иерархия рельефа, крутизна вдали от начала, резкость хребтов;
 - реки: непрерывность через швы плиток (`tools/rivercheck`), доля

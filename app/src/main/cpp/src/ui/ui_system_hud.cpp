@@ -1,0 +1,938 @@
+/**
+ * @file ui_system_hud.cpp
+ * @brief Интерфейс, UiSystem: HUD: полосы, прицел, подбор, сенсорные кнопки, хотбар, метки.
+ */
+#include "ui_system_internal.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <functional>
+#include <string>
+#include <utility>
+
+namespace ui {
+
+void UiSystem::drawHud(player::Player& player,
+                       world::ChunkManager& /*world*/,
+                       f32 fps)
+{
+    const auto& st = player.controller.state();
+
+    auto drawMenuButton = [&](Rect r, ControlIcon icon,
+                              std::function<void()> onClick)
+    {
+        int idx = ui_.pushInteractiveRect(r, std::move(onClick));
+        bool pressed = ui_.isInteractivePressed(idx);
+        ui_.rect(r.x, r.y, r.w, r.h,
+                 hudTint(pressed ? theme::Accent : theme::Panel));
+        ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
+                        hudTint(pressed ? theme::AccentPressed : theme::Stroke));
+        // Значок, а не слово: те же пиксельные значки, что на круглых
+        // кнопках, и так же в целом масштабе.
+        float uv[4];
+        controlIconUv(icon, uv);
+        const u32 k = pixelArtScale(std::min(r.w, r.h) * NAV_ICON_FRACTION,
+                                    CONTROL_ICON_PX);
+        const f32 is = (f32)(k * CONTROL_ICON_PX);
+        ui_.atlasQuad(uv, std::round(r.x + (r.w - is) * 0.5f),
+                      std::round(r.y + (r.h - is) * 0.5f), is, is,
+                      pressed ? rgba(40, 44, 54, 255) : hudTint(COL_WHITE));
+    };
+
+    // Кнопок было семь. При нормальном размере касания столбец из
+    // семи занял бы 78 % высоты экрана: раскладка была несовместима
+    // с размером пальца. Осталось две — пауза и инвентарь, самый
+    // частый экран. Всё прочее живёт в паузе, куда ведёт первая.
+    //
+    // Только на чистом HUD. Под меню они рисовались и ловили касания
+    // — а содержимое меню уходит под столбец навигации и ложится на
+    // них: правая ячейка сумки накрывала кнопку «сумка», и касание
+    // решало, чья она, по порядку в списке. У меню своя кнопка
+    // закрытия, навигация под ним не нужна.
+    //
+    // Подписаны они значками (ui/control_icons.h): словом «МЕНЮ» и
+    // «СУМКА» они выбивались из круглых кнопок, у которых подписи
+    // тоже стали значками.
+    if (!layout_.hudCompact()) {
+        drawMenuButton(layout_.navButton(0), ControlIcon::Menu,
+                       [this]() { openScreen(Screen::PauseMenu); });
+        drawMenuButton(layout_.navButton(1), ControlIcon::Bag,
+                       [this]() { openInventory(); });
+    }
+
+    drawXpBar(player);
+    drawTargetBar();
+    drawHudResources(player);
+    drawResonanceBar(player);
+    drawStatusIcons(player);
+    // Где меню заняло место пояса (пауза), пояса нет: тусклые ячейки
+    // под кнопками меню читались как часть меню.
+    if (!layout_.menuOverHotbar()) drawHotbar(player);
+
+    // Счётчик кадров и координаты — по месту из раскладки, а не по
+    // постоянным 180 и 204 точкам от верха: полосы ресурсов считаются
+    // от плотности экрана и кончаются кто где, а эти два числа не
+    // считались ни от чего и лежали прямо на полосе выносливости.
+    // В редакторе раскладки служебной строки нет: она не часть HUD,
+    // который раскладывают, а панель редактора встаёт как раз там.
+    if (showFps && screen != Screen::ButtonLayout) {
+        char buf[64];
+        std::snprintf(buf, sizeof(buf), "FPS %d", (int)fps);
+        drawDebugLine(0, buf, theme::TEXT_BODY, COL_YELLOW);
+    }
+
+    // Прицел — только на чистом HUD: под меню целиться не во что.
+    if (screen == Screen::Hud) drawCrosshair(player);
+
+    drawHurtMarks(player);
+    drawLostGoldMark(player);
+
+    // Строка задания — только на чистом HUD: под меню её место
+    // отдано самому меню, а цель задания там и так открыта в журнале.
+    //
+    // На низком экране строка стоит наверху, в полосе цели и плашки
+    // подгрузки (HudLayout::questOnTop), и уступает её обеим: в драке
+    // нужна полоса цели, при подгрузке — плашка.
+    const bool bandBusy = layout_.questOnTop() &&
+                          (loading() || ((target.dead || target.fill > 0.f) && target.alpha > 0.f));
+    if (!layout_.hudCompact() && !bandBusy) drawQuestTracker(player);
+    // Подсказка «Использовать: наковальня» — тоже только на чистом HUD.
+    // Под открытым ремеслом она звала открыть то, что уже открыто, и
+    // просвечивала сквозь полупрозрачные строки недоступных рецептов.
+    if (screen == Screen::Hud) drawInteractPrompt();
+
+    drawLevelUpNotification(player);
+    drawReputationNotification(player);
+
+    // Координаты — своей настройкой, не частью отладочного блока: X/Y/Z
+    // мира (блоки), чанк и блок внутри чанка — то, что называют, когда
+    // сообщают о месте ошибки.
+    if (cfg::settingsConst().showCoordinates) {
+        const glm::vec3 p = st.position;
+        const glm::ivec3 b{ (i32)std::floor(p.x), (i32)std::floor(p.y), (i32)std::floor(p.z) };
+        // Деление вниз: блок -1 — в чанке -1, а не 0.
+        auto chunkOf = [](i32 v) {
+            return v >= 0 ? v / world::CHUNK_SIZE : -((-v - 1) / world::CHUNK_SIZE) - 1;
+        };
+        const glm::ivec3 c{ chunkOf(b.x), chunkOf(b.y), chunkOf(b.z) };
+        char line[128];
+        std::snprintf(line, sizeof(line), "XYZ %.1f %.1f %.1f  CHUNK %d %d %d  IN %d %d %d",
+                      p.x, p.y, p.z, c.x, c.y, c.z,
+                      b.x - c.x * world::CHUNK_SIZE, b.y - c.y * world::CHUNK_SIZE,
+                      b.z - c.z * world::CHUNK_SIZE);
+        drawDebugLine(1, line, theme::TEXT_LABEL, COL_WHITE);
+    }
+}
+
+// ============================================================
+// Прицел и удар по блоку
+// ============================================================
+//
+// Прицел был только от первого лица, а обводка блока от третьего
+// ставилась по лучу из глаз — не туда, куда смотрит экран. Теперь луч
+// один и тот же (Player::aimOrigin), и прицел есть в обоих видах:
+// от третьего лица он тоньше и прозрачнее — под ним фигура героя.
+//
+// Под прицелом — удар по блоку: полоса набитого и значок того, чем
+// бьют. Держать кнопку, не видя, сколько осталось, — стоять и ждать.
+void UiSystem::drawCrosshair(player::Player& player) {
+    const f32 cx = std::round(screenW_ * 0.5f);
+    const f32 cy = std::round(screenH_ * 0.5f);
+    const bool fp = player.cameraMode == player::CameraMode::FirstPerson;
+    const f32 arm = std::round(layout_.dp(fp ? 8.f : 6.f));
+    const f32 th  = std::max(2.f, std::round(layout_.dp(fp ? 1.5f : 1.25f)));
+    const u8  a   = fp ? 235 : 170;
+    // Тёмная подложка на пиксель шире: белый крест пропадал на снегу
+    // и на облачном небе.
+    const UiColor under = withAlpha(theme::Ink, (u8)(a / 2));
+    ui_.rect(cx - arm - 1.f, cy - th * 0.5f - 1.f, arm * 2.f + 2.f, th + 2.f, under);
+    ui_.rect(cx - th * 0.5f - 1.f, cy - arm - 1.f, th + 2.f, arm * 2.f + 2.f, under);
+    ui_.rect(cx - arm, cy - th * 0.5f, arm * 2.f, th, withAlpha(COL_WHITE, a));
+    ui_.rect(cx - th * 0.5f, cy - arm, th, arm * 2.f, withAlpha(COL_WHITE, a));
+
+    const player::Mining& m = player.mining;
+    if (m.progress <= 0.f || m.blockType == 0) return;
+
+    // Отпущенный блок помнит набитое (MINE_FORGET) — полоса при этом
+    // тускнеет, чтобы было видно: удар прерван, но не потерян.
+    const f32 k = m.active ? 1.f : 0.55f;
+    const f32 bw = std::round(layout_.dp(52.f));
+    const f32 bh = std::max(3.f, std::round(layout_.dp(5.f)));
+    const f32 bx = cx - bw * 0.5f;
+    const f32 by = cy + arm + layout_.dp(theme::SPACE_M_DP);
+    ui_.rect(bx - 1.f, by - 1.f, bw + 2.f, bh + 2.f, withAlpha(theme::Ink, (u8)(200 * k)));
+    ui_.rect(bx, by, bw * std::min(1.f, m.progress), bh,
+             withAlpha(theme::Accent, (u8)(255 * k)));
+
+    // Чем бьют: значок справа от полосы. Рукой — ничего: пустой значок
+    // читался бы как «инструмент не найден».
+    if (m.toolItem != items::ITEM_NONE) {
+        const f32 is = layout_.dp(22.f);
+        itemIcon(ui_, m.toolItem, bx + bw + layout_.dp(theme::SPACE_S_DP),
+                     by + bh * 0.5f - is * 0.5f, is, withAlpha(COL_WHITE, (u8)(255 * k)));
+    }
+}
+
+// Подобранное: над поясом строкой — значок и «+3 Камень» на каждый
+// вид, свежее слева. Не влезает — сперва мельчает шрифт, потом
+// пропадают имена: число и значок понятны и без них.
+void UiSystem::drawPickupFeed() {
+    const u32 shown = (u32)std::min<usize>(pickups_.size(), PICKUP_LINES_MAX);
+    if (shown == 0) return;
+    const Rect row = layout_.pickupRow();
+    const f32 pad = layout_.dp(theme::SPACE_XS_DP);
+    const f32 gap = layout_.dp(theme::SPACE_S_DP);
+    const f32 is  = row.h - pad * 2.f;
+
+    char text[PICKUP_LINES_MAX][96];
+    auto measure = [&](bool names, f32 scale) {
+        f32 w = 0.f;
+        for (u32 i = 0; i < shown; ++i) {
+            const PickupLine& l = pickups_[i];
+            if (names)
+                std::snprintf(text[i], sizeof(text[i]), "+%u %s", (unsigned)l.count,
+                              items::items().name(l.itemId));
+            else
+                std::snprintf(text[i], sizeof(text[i]), "+%u", (unsigned)l.count);
+            w += is + pad * 3.f + ui_.textWidth(text[i], scale) + (i ? gap : 0.f);
+        }
+        return w;
+    };
+    const f32 maxW = row.w;
+    f32 scale = theme::TEXT_LABEL;
+    bool names = true;
+    f32 total = measure(names, scale);
+    if (total > maxW) { scale = theme::TEXT_CAPTION; total = measure(names, scale); }
+    if (total > maxW) { names = false;               total = measure(names, scale); }
+
+    f32 x = row.x + (row.w - total) * 0.5f;
+    for (u32 i = 0; i < shown; ++i) {
+        const PickupLine& l = pickups_[i];
+        f32 k = 1.f;
+        if (l.age < theme::ANIM_TOAST_IN_S)            k = l.age / theme::ANIM_TOAST_IN_S;
+        else if (l.timeLeft < theme::ANIM_TOAST_OUT_S) k = l.timeLeft / theme::ANIM_TOAST_OUT_S;
+        k = std::clamp(k, 0.f, 1.f);
+        const u8 a = (u8)(255.f * k);
+        const f32 tw = ui_.textWidth(text[i], scale);
+        const f32 cw = is + pad * 3.f + tw;
+        // Вход — снизу вверх, из пояса: предмет «ложится» туда.
+        const f32 rise = (1.f - k) * layout_.dp(8.f);
+        // Подложка — прозрачностью HUD из настроек, как у всех плашек.
+        ui_.rect(x, row.y + rise, cw, row.h, hudTint(withAlpha(theme::Panel, (u8)(a * 0.88f))));
+        itemIcon(ui_, l.itemId, x + pad, row.y + rise + pad, is, withAlpha(COL_WHITE, a));
+        ui_.text(text[i], x + is + pad * 2.f,
+                 row.y + rise + (row.h - ui_.textHeight(scale)) * 0.5f,
+                 scale, withAlpha(theme::TextPrimary, a));
+        x += cw + gap;
+    }
+}
+
+// ============================================================
+// Экранное управление
+// ============================================================
+void UiSystem::drawTouchControls() {
+    if (!touch_) return;
+
+    const auto& s = cfg::settingsConst();
+    const u8 alpha = (u8)std::clamp(s.buttonOpacity * 255.f, 0.f, 255.f);
+
+    // --- кнопки ---
+    for (const auto& b : touch_->buttons()) {
+        if (!b.visible) continue;
+        const glm::vec2 c = touch_->buttonCenterPx(b.id);
+        const float     r = touch_->buttonRadiusPx(b.id);
+        if (r <= 0.f) continue;
+
+        // Подложка — ступенчатый диск из атласа (ui/control_icons.h)
+        // ровно в зону касания; значок — посередине, в целое число
+        // пикселей экрана на пиксель рисунка: дробный шаг размазал бы
+        // ступени значка, а подложке с её крупными ступенями он не
+        // заметен.
+        float uv[4];
+        padDiscUv(b.pressed, uv);
+        const float d = std::round(r * 2.f);
+        const float x0 = std::round(c.x - d * 0.5f), y0 = std::round(c.y - d * 0.5f);
+        ui_.atlasQuad(uv, x0, y0, d, d, rgba(255, 255, 255, alpha));
+
+        if (b.icon >= 0 && b.icon < (i16)CONTROL_ICON_COUNT) {
+            const u32 k = pixelArtScale(d * PAD_ICON_FRACTION, CONTROL_ICON_PX);
+            const float is = (float)(k * CONTROL_ICON_PX);
+            controlIconUv((ControlIcon)b.icon, uv);
+            // Нажатая кнопка светлая — значок на ней тёмный.
+            ui_.atlasQuad(uv, std::round(c.x - is * 0.5f), std::round(c.y - is * 0.5f),
+                          is, is, b.pressed ? rgba(40, 44, 54, alpha)
+                                            : rgba(255, 255, 255, alpha));
+        } else if (b.label) {
+            const float tw = ui_.textWidth(b.label, theme::TEXT_LABEL);
+            const float th = ui_.textHeight(theme::TEXT_LABEL);
+            ui_.text(b.label, c.x - tw * 0.5f, c.y - th * 0.5f, theme::TEXT_LABEL,
+                     b.pressed ? COL_BLACK : rgba(235, 235, 245, alpha));
+        }
+    }
+
+    // --- джойстик ---
+    // Он появляется под пальцем, поэтому рисуется только пока активен.
+    const auto& j = touch_->joystick();
+    if (j.active) {
+        const u8 ja = (u8)std::clamp(j.opacity * 255.f, 0.f, 255.f);
+        ui_.ring(j.center.x, j.center.y, j.radius - 4.f, j.radius,
+                 rgba(220, 220, 230, ja));
+        ui_.circle(j.center.x, j.center.y, j.radius * 0.12f,
+                   rgba(220, 220, 230, (u8)(ja * 0.5f)));
+
+        // Ручку держим внутри круга: палец уходит дальше, чем радиус.
+        glm::vec2 d = j.current - j.center;
+        const float len = glm::length(d);
+        if (len > j.radius) d *= j.radius / len;
+        ui_.circle(j.center.x + d.x, j.center.y + d.y,
+                   j.radius * 0.34f, rgba(245, 245, 250, ja));
+    }
+}
+
+// ============================================================
+// Подсказка взаимодействия
+// ============================================================
+//
+// Игра каждый кадр считает, стоит ли игрок у станка или алтаря
+// (main.cpp: detectNearbyStation, altarNearby). По этому признаку
+// даже переключалась музыка. А показать было нечем: подсказки не
+// существовало, openEnchant не вызывался ниоткуда, а ремесло и
+// торговля висели на диалоге, который не проходится. Три готовых
+// экрана были недостижимы из-за отсутствия одной кнопки.
+void UiSystem::drawInteractPrompt() {
+    const bool station = nearbyStation != crafting::StationType::None;
+    const bool altar   = nearbyAltar;
+    if (!station && !altar) return;
+
+    // Станок ближе по смыслу: если рядом и то и другое, предлагаем его.
+    const char* what = station ? crafting::stationName(nearbyStation)
+                               : T(StrKey::Ench_Altar);
+
+    const Rect r = layout_.interactPrompt();
+    const int idx = ui_.pushInteractiveRect(r, [this, station]() {
+        if (station) openCrafting(nearbyStation);
+        else if (nearbyAltar) openEnchant();
+    });
+    const bool pressed = ui_.isInteractivePressed(idx);
+
+    ui_.rect(r.x, r.y, r.w, r.h,
+             pressed ? theme::Accent : theme::Panel);
+    ui_.rectOutline(r.x, r.y, r.w, r.h,
+                    layout_.dp(theme::STROKE_SELECTED_DP),
+                    pressed ? theme::AccentPressed : theme::Accent);
+
+    const UiColor fg = pressed ? theme::Ink : theme::TextPrimary;
+    const f32 lw = ui_.textWidth(T(StrKey::Hud_Use), theme::TEXT_LABEL);
+    ui_.text(T(StrKey::Hud_Use), r.x + (r.w - lw) * 0.5f,
+             r.y + layout_.dp(theme::SPACE_S_DP),
+             theme::TEXT_LABEL, pressed ? theme::Ink : theme::Accent);
+
+    const f32 nw = ui_.textWidth(what, theme::TEXT_BODY);
+    ui_.text(what, r.x + (r.w - nw) * 0.5f,
+             r.y + r.h - layout_.dp(theme::SPACE_S_DP)
+                 - ui_.textHeight(theme::TEXT_BODY),
+             theme::TEXT_BODY, fg);
+}
+
+void UiSystem::drawXpBar(player::Player& player) {
+    auto* prog = player.progression();
+    if (!prog) return;
+
+    const Rect r = layout_.xpBar();
+    ui_.rect(r.x, r.y - layout_.dp(2.f), r.w, r.h + layout_.dp(4.f),
+             hudTint(theme::Ink));
+    ui_.rect(r.x, r.y, r.w, r.h, hudTint(theme::XpBed));
+    ui_.rect(r.x, r.y, r.w * prog->levelProgress(), r.h, hudTint(theme::Xp));
+
+    // Уровень и опыт — одной строкой под полосой, со стороны столбца
+    // навигации, перед ним. Раньше уровень стоял в левом конце, над
+    // полосами ресурсов, и места ему там было 12 dp: крупные буквы
+    // легли на рамку полос. Со стороны столбца между полосой опыта и
+    // кнопкой «меню» свободно. У левши столбец слева — строка тоже.
+    char lv[32];
+    std::snprintf(lv, sizeof(lv), cfg::tr("LV %u"), prog->level);
+    char xpText[64];
+    std::snprintf(xpText, sizeof(xpText), "%llu / %llu",
+                  (unsigned long long)prog->xpWithinLevel(),
+                  (unsigned long long)prog->xpForNextLevel());
+    const f32 gap = layout_.dp(theme::SPACE_S_DP);
+    const f32 sc  = theme::TEXT_LABEL;
+    const f32 lw  = ui_.textWidth(lv, sc);
+    const f32 xw  = ui_.textWidth(xpText, sc);
+    const f32 y   = r.y + r.h + layout_.dp(theme::SPACE_XS_DP);
+    // Под меню строки нет: там справа сверху кнопка закрытия, а
+    // слева — сжатый столбец HUD, и строке негде встать ни там, ни
+    // там. Уровень и опыт видны на самом экране игры.
+    if (layout_.hudCompact()) return;
+    const bool atLeft = layout_.mirrored();
+    f32 x;
+    if (atLeft) {
+        const Rect nav = layout_.navButton(0);
+        x = std::max(r.x + gap, nav.x + nav.w + gap);
+    } else {
+        const f32 right = std::min(r.x + r.w - gap, layout_.navButton(0).x - gap);
+        x = right - lw - gap - xw;
+    }
+    ui_.text(lv, x, y, sc, theme::TextPrimary);
+    ui_.text(xpText, x + lw + gap, y, sc, theme::TextSecondary);
+}
+
+void UiSystem::drawTargetBar() {
+    if (!target.dead && target.fill <= 0.f) return;
+    if (target.alpha <= 0.f) return;
+
+    const Rect r = layout_.targetBar();
+    const f32 a = target.alpha < 0.f ? 0.f : (target.alpha > 1.f ? 1.f : target.alpha);
+
+    // Затухание полосы — поверх настройки прозрачности HUD, а не
+    // вместо неё: уходящая полоса обязана уходить и у того, кто
+    // выкрутил прозрачность.
+    auto tint = [&](UiColor c) {
+        const UiColor h = hudTint(c);
+        return withAlpha(h, (u8)((f32)(h & 0xFFu) * a + 0.5f));
+    };
+
+    ui_.rect(r.x - layout_.dp(2.f), r.y - layout_.dp(2.f),
+             r.w + layout_.dp(4.f), r.h + layout_.dp(4.f), tint(theme::Ink));
+    ui_.rect(r.x, r.y, r.w, r.h, tint(theme::HpBed));
+
+    // След последнего урона — ПОД основной заливкой и шире её. Он и
+    // отвечает на вопрос «сколько снял этот удар»: разница между
+    // двумя краями и есть размер удара.
+    if (target.ghost > target.fill)
+        ui_.rect(r.x, r.y, r.w * target.ghost, r.h, tint(theme::Accent));
+
+    ui_.rect(r.x, r.y, r.w * target.fill, r.h,
+             tint(target.fill < 0.3f ? theme::Danger : theme::Hp));
+
+    // Деления фаз — на настоящих порогах, тех же, по которым босс
+    // меняет поведение. Считать их «на глаз равными долями» нельзя:
+    // разойдясь с bossPhaseFor, они начнут врать ровно в тот момент,
+    // когда игрок на них и смотрит.
+    for (u8 i = 1; i < target.phases; ++i) {
+        const f32 at = (f32)(target.phases - i) / (f32)target.phases;
+        ui_.rect(r.x + r.w * at - layout_.dp(1.f), r.y,
+                 layout_.dp(2.f), r.h, tint(theme::Ink));
+    }
+
+    ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
+                    tint(theme::Stroke));
+
+    // Имя — внутри полосы, но ПРИЖАТО К ЛЕВОМУ КРАЮ, а не по центру.
+    //
+    // По центру оно и стояло, пока на HUD не посмотрели. Середина
+    // полосы — самое содержательное её место: там граница заливки и
+    // следа, то есть ровно размер последнего удара, и там же стоят
+    // деления фаз босса. Подложка под именем накрывала и то и
+    // другое.
+    //
+    // Слева она не накрывает ничего: левый край полосы полон, пока
+    // цель жива, и имя ложится на ровную заливку.
+    if (target.name && target.name[0]) {
+        const f32 th = ui_.textHeight(theme::TEXT_LABEL);
+        const f32 pad = layout_.dp(theme::SPACE_XS_DP);
+        const f32 tx = r.x + pad * 2.f;
+        const f32 ty = r.y + (r.h - th) * 0.5f;
+
+        // Тень, а не подложка. Подложка — это непрозрачный
+        // прямоугольник, и при низком здоровье цели она снова
+        // накрыла бы границу заливки и следа: имя-то не короче, а
+        // заливка ужалась. Тень в один пиксель читается так же, но
+        // не закрывает собой ничего.
+        const f32 off = layout_.dp(1.f);
+        ui_.text(target.name, tx + off, ty + off, theme::TEXT_LABEL,
+                 tint(withAlpha(theme::Ink, 220)));
+        ui_.text(target.name, tx, ty, theme::TEXT_LABEL,
+                 tint(theme::TextPrimary));
+    }
+}
+
+void UiSystem::drawHudResources(player::Player& player) {
+    struct Bar { f32 pct; UiColor fill; UiColor bed; StrKey label; };
+    const Bar bars[3] = {
+        { cachedHpPct, cachedHpPct < 0.3f ? theme::Danger : theme::Hp,
+          theme::HpBed, StrKey::Hud_Health },
+        { cachedMpPct, theme::Mp, theme::MpBed, StrKey::Hud_Mana },
+        { cachedSpPct, theme::Sp, theme::SpBed, StrKey::Hud_Stamina },
+    };
+
+    const bool compact = layout_.hudCompact();
+    // Подписи — только у полных полос: под меню и на низком экране
+    // полосы тонкие (HudLayout::barsThin).
+    const bool thin = layout_.barsThin();
+
+    for (u32 i = 0; i < 3; ++i) {
+        const Rect r = layout_.resourceBar(i);
+        const f32 o = layout_.dp(2.f);
+        ui_.rect(r.x - o, r.y - o, r.w + o * 2.f, r.h + o * 2.f,
+                 hudTint(theme::Ink));
+        ui_.rect(r.x, r.y, r.w, r.h, hudTint(bars[i].bed));
+        ui_.rect(r.x, r.y, r.w * bars[i].pct, r.h, hudTint(bars[i].fill));
+        // Утомление: отрезанный хвост полоски выносливости. Без него
+        // полоска просто переставала бы наполняться доверху, и игрок
+        // читал бы это как поломку, а не как «ты вымотан».
+        if (i == 2 && cachedSpCeil < 0.999f) {
+            const f32 cx = r.x + r.w * cachedSpCeil;
+            ui_.rect(cx, r.y, r.x + r.w - cx, r.h, hudTint(theme::Ink));
+        }
+        // Подпись — только в полном столбце: в полоску высотой в
+        // восемь точек она не поместится, а цвет и длина говорят то
+        // же самое. Читать «HP» игрок, открывший инвентарь, не
+        // нанимался.
+        // Ступень — самая крупная, что встаёт в высоту полосы с
+        // пикселем воздуха сверху и снизу.
+        if (!thin) {
+            const char* bl = T(bars[i].label);
+            const f32 bs = ui_.fitScale(bl, r.w, theme::TEXT_LABEL,
+                                        r.h - layout_.dp(2.f));
+            ui_.text(bl, r.x + layout_.dp(theme::SPACE_XS_DP),
+                     r.y + (r.h - ui_.textHeight(bs)) * 0.5f,
+                     bs, theme::TextPrimary);
+        }
+    }
+
+    // ---- Воздух ----
+    //
+    // Показывается только под водой: полной полоске на экране делать
+    // нечего, а пустеющая — единственное, что скажет игроку, зачем
+    // всплывать.
+    if (cachedAirPct < 0.999f && !compact) {
+        const Rect r = layout_.airBar();
+        const f32 o = layout_.dp(2.f);
+        ui_.rect(r.x - o, r.y - o, r.w + o * 2.f, r.h + o * 2.f,
+                 hudTint(theme::Ink));
+        ui_.rect(r.x, r.y, r.w, r.h, hudTint(theme::MpBed));
+        ui_.rect(r.x, r.y, r.w * cachedAirPct, r.h,
+                 hudTint(cachedAirPct < 0.25f ? theme::Danger : theme::Mp));
+        const f32 as = ui_.fitScale(T(StrKey::Hud_Air), r.w, theme::TEXT_LABEL,
+                                    r.h - layout_.dp(2.f));
+        ui_.text(T(StrKey::Hud_Air), r.x + layout_.dp(theme::SPACE_XS_DP),
+                 r.y + (r.h - ui_.textHeight(as)) * 0.5f,
+                 as, theme::TextPrimary);
+    }
+
+    // Золото под меню не печатается: инвентарь и торговля показывают
+    // его сами, и две одинаковые цифры в разных углах — лишний
+    // вопрос «почему их две».
+    if (auto* wal = compact ? nullptr : player.wallet()) {
+        char goldBuf[32];
+        wal->format(goldBuf, sizeof(goldBuf));
+        const Rect g = layout_.goldLine();
+        ui_.text(goldBuf, g.x,
+                 g.y + (g.h - ui_.textHeight(theme::TEXT_LABEL)) * 0.5f,
+                 theme::TEXT_LABEL, theme::Accent);
+    }
+}
+
+void UiSystem::drawResonanceBar(player::Player& player) {
+    const auto& res = player.resonance;
+    const Rect r = layout_.resonanceBar();
+    const float bw = r.w;
+    const float bh = r.h;
+    const float bx = r.x;
+    const float by = r.y;
+    const float pad = layout_.dp(2.f);
+
+    ui_.rect(bx - pad, by - pad, bw + pad * 2.f, bh + pad * 2.f,
+             hudTint(COL_BLACK));
+    ui_.rect(bx, by, bw, bh, hudTint(rgba(40,20,60,255)));
+
+    UiColor fillColor = rgba(140, 90, 220, 255);
+    if (res.stack >= combat::RESONANCE_MAX_STACKS)
+        fillColor = rgba(255, 200, 60, 255);
+    else if (res.stack >= 3)
+        fillColor = rgba(200, 100, 240, 255);
+
+    ui_.rect(bx, by, bw * res.fill(), bh, hudTint(fillColor));
+
+    // Деления — на АБСОЛЮТНЫХ отметках ступеней, а не на равных долях
+    // полосы. У игрока с «Resonance Master» потолок выше, ступени
+    // остаются там же, и хвост за пятым делением — это запас: он
+    // утекает первым и держит ступень дольше.
+    const f32 perStack = combat::RESONANCE_MAX /
+                         (f32)combat::RESONANCE_MAX_STACKS;
+    const f32 span = std::max(1.f, res.maxValue);
+    for (i32 i = 1; i <= combat::RESONANCE_MAX_STACKS; ++i) {
+        const f32 at = perStack * (f32)i / span;
+        if (at >= 0.999f) continue;
+        ui_.rect(bx + bw * at - layout_.dp(1.f), by, layout_.dp(2.f), bh,
+                 hudTint(COL_BLACK));
+    }
+    // Подпись — как и у остальных полос, только в полном столбце: в
+    // полоску высотой в восемь точек она не помещается и лезет
+    // наружу, а делений Резонанса и так достаточно, чтобы прочитать
+    // его одним взглядом.
+    if (!layout_.hudCompact()) {
+        const f32 rs = ui_.fitScale(T(StrKey::Hud_Resonance), bw, theme::TEXT_LABEL,
+                                    bh - layout_.dp(2.f));
+        ui_.text(T(StrKey::Hud_Resonance), bx + layout_.dp(theme::SPACE_XS_DP),
+                 by + (bh - ui_.textHeight(rs)) * 0.5f, rs, hudTint(COL_WHITE));
+    }
+
+    if (res.finisherReady) {
+        const char* txt = T(StrKey::Hud_FinisherReady);
+        const float tw = ui_.textWidth(txt, theme::TEXT_LABEL);
+        ui_.text(txt, bx + bw - tw, by - layout_.dp(theme::SPACE_L_DP),
+                 theme::TEXT_LABEL, hudTint(rgba(255, 220, 60, 255)));
+    }
+}
+
+void UiSystem::drawStatusIcons(player::Player& player) {
+    const auto& se = player.statuses;
+    u32 slot = 0;
+
+    auto icon = [&](UiColor c, const char* label) {
+        if (slot >= HudLayout::STATUS_ICONS) return;
+        const Rect r = layout_.statusIcon(slot++);
+        ui_.rect(r.x, r.y, r.w, r.h, hudTint(c));
+        ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
+                        hudTint(COL_BLACK));
+        // Четыре буквы в квадрате 24 dp: подпись ужимается под него,
+        // иначе «FROST» с крупным шрифтом вылезает за рамку.
+        const f32 fs = ui_.fitScale(label, r.w - layout_.dp(2.f) * 2.f,
+                                    theme::TEXT_CAPTION);
+        const float tw = ui_.textWidth(label, fs);
+        const float th = ui_.textHeight(fs);
+        ui_.text(label, r.x + (r.w - tw) * 0.5f, r.y + (r.h - th) * 0.5f,
+                 fs, hudTint(COL_WHITE));
+    };
+
+    if (se.burnTime > 0.f)   icon(rgba(220, 100, 40, 220), cfg::tr("FIRE"));
+    // Подписи — не длиннее четырёх букв на обоих языках: на 640x360
+    // квадрат значка — 24 пикселя, и пять букв даже пикселем шрифта
+    // (29 пикселей) в него не входят. «FROST», «ОГОНЬ», «МОРОЗ» и
+    // «ОГЛУШ» вылезали за рамку.
+    if (se.slowTime > 0.f)   icon(rgba(80, 160, 240, 220), cfg::tr("COLD"));
+    if (se.stunTime > 0.f)   icon(rgba(240, 220, 80, 220), cfg::tr("STUN"));
+    if (se.poisonTime > 0.f) icon(rgba(120, 220, 80, 220), cfg::tr("POIS"));
+}
+
+// Всплывающие события — той же плашкой, что всё в интерфейсе:
+// панель темы, рамка акцента, текст ступенями темы и в dp. Фиолетовая
+// плашка уровня и коричневая репутации были единственными такими в
+// игре, а размеры в пикселях на плотном экране делали их мелкими.
+void UiSystem::drawEventBanner(const char* head, const char* line, f32 yFrac,
+                               f32 alpha01, bool accent) {
+    const u8 a = (u8)(255.f * std::clamp(alpha01, 0.f, 1.f));
+    const f32 pad = layout_.dp(theme::PANEL_PAD_DP);
+    const f32 hs = head ? theme::TEXT_TITLE : 0.f;
+    const f32 hw = head ? ui_.textWidth(head, hs) : 0.f;
+    const f32 lw = line ? ui_.textWidth(line, theme::TEXT_BODY) : 0.f;
+    const f32 gap = layout_.dp(theme::SPACE_S_DP);
+    const f32 cw = std::min((f32)screenW_ - pad * 2.f, std::max(hw, lw) + pad * 2.f);
+    const f32 ch = pad * 2.f + (head ? ui_.textHeight(hs) : 0.f) +
+                   (head && line ? gap : 0.f) +
+                   (line ? ui_.textHeight(theme::TEXT_BODY) : 0.f);
+    const f32 cx = ((f32)screenW_ - cw) * 0.5f;
+    const f32 cy = (f32)screenH_ * yFrac;
+
+    ui_.rect(cx, cy, cw, ch, withAlpha(theme::Panel, (u8)((f32)theme::ALPHA_PANEL * a / 255.f)));
+    ui_.rectOutline(cx, cy, cw, ch, layout_.dp(theme::STROKE_DP),
+                    withAlpha(accent ? theme::Accent : theme::Stroke, a));
+    f32 y = cy + pad;
+    if (head) {
+        ui_.text(head, cx + (cw - hw) * 0.5f, y, hs, withAlpha(theme::Accent, a));
+        y += ui_.textHeight(hs) + gap;
+    }
+    if (line)
+        ui_.text(line, cx + (cw - lw) * 0.5f, y, theme::TEXT_BODY,
+                 withAlpha(theme::TextPrimary, a));
+}
+
+void UiSystem::drawLevelUpNotification(player::Player& player) {
+    if (!player.pendingLevelUpNotification) return;
+    const float t = player.levelUpFlashTimer / 2.0f;
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), cfg::tr("Level %u"), player.lastLevelGained);
+    drawEventBanner(T(StrKey::Notif_LevelUp), buf, 0.30f, t * 2.f, true);
+}
+
+void UiSystem::drawReputationNotification(player::Player& player) {
+    if (!player.reputationFlashActive) return;
+    const float t = player.reputationFlashTimer / 2.0f;
+    char buf[128];
+    std::snprintf(buf, sizeof(buf), "%s: %s",
+                  factions::factionName(player.lastRepFaction),
+                  factions::tierName(player.lastRepTier));
+    drawEventBanner(nullptr, buf, 0.45f, t * 2.f, false);
+}
+
+void UiSystem::drawHotbar(player::Player& player) {
+    // Ячеек В ДАННЫХ девять — это формат сохранения. На экране их
+    // столько, сколько помещается при размере касания не ниже 48 dp:
+    // на телефоне пять, на планшете все девять. Остальные достаются
+    // из инвентаря.
+    const u32 shown = layout_.hotbarVisibleSlots();
+
+    auto* inv = player.inventory();
+    const u8 active = inv ? inv->activeHotbar : 0;
+
+    for (u32 i = 0; i < shown; ++i) {
+        const Rect r = layout_.hotbarSlot(i);
+        const bool isActive = (i == (u32)active);
+
+        // Ячейка — кнопка, но только поверх чистого HUD: под меню пояс
+        // лишь виден. Касание ловится вместе с половиной зазора с
+        // каждой стороны и полоской над ячейкой: палец шире ячейки, и
+        // промах в зазор не должен проваливаться в джойстик.
+        bool pressed = false;
+        if (screen == Screen::Hud) {
+            const f32 g = layout_.hotbarGap();
+            const Rect hit{ r.x - g * 0.5f, r.y - g, r.w + g, r.h + g };
+            const int idx = ui_.pushInteractiveRect(hit, [this, i]() {
+                player::ScreenAction a; a.kind = player::ScreenActionKind::TapHotbar; a.slot = i;
+                act(a);
+            });
+            pressed = ui_.isInteractivePressed(idx);
+        }
+
+        ui_.rect(r.x, r.y, r.w, r.h,
+                 hudTint(pressed ? theme::AccentPressed
+                                 : (isActive ? theme::PanelRaised : theme::Panel)));
+        // Выбранная ячейка отличается не только цветом: рамка толще.
+        ui_.rectOutline(r.x, r.y, r.w, r.h,
+                        layout_.dp(isActive ? theme::STROKE_SELECTED_DP
+                                            : theme::STROKE_DP),
+                        hudTint(isActive ? theme::Accent : theme::Stroke));
+
+        if (inv) {
+            auto& st = inv->at(items::INV_HOTBAR_OFFSET + i);
+            if (!st.empty()) {
+                const f32 pad = layout_.dp(theme::SPACE_XS_DP);
+                drawItemIcon(st, r.x + pad, r.y + pad, r.w - pad * 2.f, false);
+            }
+        }
+
+        char num[4];
+        std::snprintf(num, sizeof(num), "%u", (unsigned)(i + 1));
+        ui_.text(num, r.x + layout_.dp(theme::SPACE_XS_DP),
+                 r.y + layout_.dp(theme::SPACE_XS_DP),
+                 theme::TEXT_CAPTION, theme::TextSecondary);
+    }
+
+    // Пока идёт подбор — над поясом подобранное, подпись подождёт.
+    if (!pickups_.empty() && !layout_.hudCompact()) {
+        drawPickupFeed();
+        return;
+    }
+    const Rect hb = layout_.hotbar();
+    if (const char* caption = hotbarCaption(inv, player.equipped)) {
+        const f32 tw = ui_.textWidth(caption, theme::TEXT_LABEL);
+        ui_.text(caption, hb.x + hb.w * 0.5f - tw * 0.5f,
+                 hb.y - layout_.dp(theme::SPACE_L_DP),
+                 theme::TEXT_LABEL, theme::TextPrimary);
+    }
+}
+
+// Подпись над поясом — имя предмета в выбранной ячейке: её значок
+// подсвечен, и имя обязано быть его.
+//
+// Прежде здесь стояло имя оружия в руке. Взяв кирку или хлеб, игрок
+// читал над ними «Iron Sword», а после смены оружия подсвеченная
+// ячейка показывала прежний клинок под именем нового: взятое оружие
+// уходит в руку, прежнее ложится на его место.
+const char* hotbarCaption(const items::Inventory* inv,
+                          const combat::EquippedWeapon& hand) {
+    if (inv) {
+        const auto& st = inv->activeSlot();
+        if (!st.empty() && items::items().get(st.itemId).name)
+            return items::items().name(st.itemId);
+    }
+    // Пустая рука подписи не заслуживает: «Кулаки» над пустым поясом
+    // висели бы всё начало игры и не говорили бы ничего.
+    if (hand.weaponId == combat::WEAPON_NONE) return nullptr;
+    const auto& wdef = combat::weapons().get(hand.weaponId);
+    return wdef.name ? cfg::tr(wdef.name) : nullptr;
+}
+
+// ============================================================
+// Текущая цель на HUD
+// ============================================================
+//
+// Чтобы узнать, что делать, приходилось открывать журнал — а журнал
+// показывал только ЧИСЛО активных заданий. Строка на HUD отвечает на
+// этот вопрос, не прерывая игру.
+// ============================================================
+// Откуда бьют
+// ============================================================
+//
+// Полоса цели отвечает на вопрос «кого бью я». На «кто бьёт меня»
+// не отвечало ничто: обзор на телефоне узкий, и удар со спины игрок
+// читал только по убывающей полоске здоровья — то есть узнавал о
+// нём последним и не знал, куда повернуться.
+//
+// Дуга по краю свободного центра, а не стрелка и не мигание всего
+// экрана: направление читается мгновенно, место занято ровно то,
+// которое игра и так держит пустым, а сила удара видна по толщине и
+// яркости — слабый укус и удар в половину здоровья обязаны
+// различаться.
+/// Куда идти за оставленным на месте гибели.
+///
+/// В воксельном мире ночью место гибели не найти: примет нет, а
+/// узелок размером с блок. Поэтому — указатель на краю круга, тем
+/// же углом, каким считается направление удара.
+///
+/// Отдельного поля «где я умер» нет: узелок и есть эта память.
+/// Ищется он по признаку «ждёт» — истлевающие выпавшие предметы
+/// таким не помечены, и указатель на них не наводится.
+void UiSystem::drawLostGoldMark(player::Player& player) {
+    auto* reg = player.registryHandle();
+    if (!reg) return;
+    const auto* tf = reg->get<ecs::Transform>(player.entity());
+    if (!tf) return;
+
+    // Ждущий узелок один: новая смерть сжигает прежний (DeathCost).
+    // Ищется всё же ближайший — так указателю не важно, сколько их.
+    const glm::vec3* best = nullptr;
+    f32 bestD2 = 0.f;
+    auto& pool = reg->pool<items::ItemPickup>();
+    for (usize i = 0; i < pool.size(); ++i) {
+        const ecs::Entity e = pool.entityAt((u32)i);
+        const auto* pk = pool.get(e);
+        if (!pk || !pk->waits) continue;
+        const auto* ptf = reg->get<ecs::Transform>(e);
+        if (!ptf) continue;
+        const glm::vec3 d = ptf->position - tf->position;
+        const f32 d2 = glm::dot(d, d);
+        if (!best || d2 < bestD2) { best = &ptf->position; bestD2 = d2; }
+    }
+    if (!best) return;
+
+    // Пришёл — указатель не нужен: узелок виден глазами и вот-вот
+    // подберётся сам.
+    if (bestD2 < 4.f) return;
+
+    const f32 cx = (f32)screenW_ * 0.5f;
+    const f32 cy = (f32)screenH_ * 0.5f;
+    const f32 radius = layout_.hurtRingRadius();
+    const f32 size   = layout_.hurtRingThickness();
+
+    const f32 a = combat::hurtAngle(tf->position, viewYaw_, *best);
+    const f32 px = cx + std::sin(a) * radius;
+    const f32 py = cy - std::cos(a) * radius;
+
+    ui_.rect(px - size * 0.5f, py - size * 0.5f, size, size,
+             rgba(255, 220, 100, 210));
+}
+
+void UiSystem::drawHurtMarks(player::Player& player) {
+    auto* reg = player.registryHandle();
+    if (!reg) return;
+    const auto* hm = reg->get<combat::HurtMarks>(player.entity());
+    const auto* tf = reg->get<ecs::Transform>(player.entity());
+    if (!hm || !tf) return;
+
+    const f32 cx = (f32)screenW_ * 0.5f;
+    const f32 cy = (f32)screenH_ * 0.5f;
+    const f32 radius = layout_.hurtRingRadius();
+    const f32 thick  = layout_.hurtRingThickness();
+
+    for (const combat::HurtMark& m : hm->marks) {
+        if (m.life <= 0.f) continue;
+
+        const f32 fade = m.life / combat::HurtMarks::LIFETIME;
+        const f32 a = combat::hurtAngle(tf->position, viewYaw_, m.from);
+
+        // Дуга набирается короткими отрезками: своего примитива для
+        // дуги у этого интерфейса нет, а заводить его ради одного
+        // места — лишняя сущность.
+        // Сегментов столько, чтобы квадраты перекрывались: при
+        // семи между ними оставались просветы, и дуга читалась как
+        // пунктир. Дуга должна быть дугой.
+        constexpr u32 SEGMENTS = 13;
+        const f32 half = ui::HudLayout::HURT_ARC_HALF;
+        const f32 step = (half * 2.f) / (f32)SEGMENTS;
+        const f32 grow = thick * (0.6f + 0.8f * m.weight);
+
+        for (u32 i = 0; i < SEGMENTS; ++i) {
+            const f32 ang = a - half + step * ((f32)i + 0.5f);
+            // Экранные координаты: угол ноль — вверх (прямо перед
+            // игроком), вправо — положительный.
+            const f32 px = cx + std::sin(ang) * radius;
+            const f32 py = cy - std::cos(ang) * radius;
+            // К краям дуга сходит на нет — так она читается как
+            // направление, а не как отрезок стены.
+            const f32 w = grow * (0.45f + 0.55f * std::cos(
+                              (ang - a) / half * 1.5707963f));
+            const u8 alpha = (u8)(255.f * fade *
+                                  (0.45f + 0.55f * m.weight));
+            ui_.rect(px - w * 0.5f, py - w * 0.5f, w, w,
+                     withAlpha(theme::Danger, alpha));
+        }
+    }
+}
+
+void UiSystem::drawQuestTracker(player::Player& player) {
+    // Блок текущего задания — он же вход в журнал: касание открывает
+    // журнал. Отдельной большой кнопки у журнала нет: цель задания и
+    // так на экране, и ткнуть в неё — самый короткий путь к деталям.
+    const Rect r = questTrackerRect();
+    const f32 pad = layout_.dp(theme::SPACE_S_DP);
+
+    const quests::Quest* q = nullptr;
+    auto* log = player.questLog();
+    auto* reg = player.registryHandle();
+    if (log && reg) {
+        for (auto e : log->activeQuests) {
+            if (auto* c = reg->get<quests::Quest>(e)) { q = c; break; }
+        }
+    }
+    const std::string title = q ? quests::questTitle(*q) : std::string();
+
+    // Заданий нет — остаётся короткая подпись «журнал»: журнал хранит
+    // и сданные задания, и без неё он был бы недостижим до первого
+    // нового. Ширина — по подписи, а не по столбцу: пустое место не
+    // должно ловить касания, предназначенные джойстику.
+    Rect hit = r;
+    if (title.empty()) {
+        const char* lbl = T(StrKey::Menu_Quests);
+        hit.w = std::min(r.w, std::max(ui_.textWidth(lbl, theme::TEXT_LABEL) + pad * 2.f,
+                                       layout_.dp(theme::TOUCH_REGULAR_DP) * 1.5f));
+    }
+
+    const int idx = ui_.pushInteractiveRect(hit, [this]() {
+        openScreen(Screen::QuestLog);
+    });
+    const bool pressed = ui_.isInteractivePressed(idx);
+
+    // Подложка — чтобы блок читался нажимаемым, но тише полос: это
+    // подсказка, а не кнопка меню.
+    ui_.rect(hit.x, hit.y, hit.w, hit.h,
+             hudTint(withAlpha(pressed ? theme::Accent : theme::Panel,
+                               pressed ? theme::ALPHA_HUD : QUEST_BLOCK_ALPHA)));
+    ui_.rect(hit.x, hit.y, layout_.dp(theme::STROKE_SELECTED_DP), hit.h,
+             hudTint(theme::Accent));
+
+    const f32 tx = hit.x + pad;
+    if (title.empty()) {
+        const f32 es = ui_.fitScale(T(StrKey::Menu_Quests), hit.w - pad * 2.f,
+                                    theme::TEXT_LABEL, hit.h - pad * 2.f);
+        ui_.text(T(StrKey::Menu_Quests), tx,
+                 hit.y + (hit.h - ui_.textHeight(es)) * 0.5f, es,
+                 hudTint(pressed ? theme::Ink : theme::TextSecondary));
+        return;
+    }
+
+    // Две строки — название и счёт — самой крупной ступенью до
+    // подписи, что встаёт в блок: блок в 40 dp высотой носил две
+    // строки по 5 dp, а читать его приходится на ходу. Длинное
+    // название ужимается, а не вылезает из блока, и в крайнем случае
+    // сокращается.
+    const f32 lineGap = layout_.dp(theme::SPACE_XS_DP);
+    const f32 textW = hit.x + hit.w - pad - tx;
+    const f32 lineMaxH = (hit.h - lineGap - pad) * 0.5f;
+    const f32 ts = ui_.fitScale(title, textW, theme::TEXT_LABEL, lineMaxH);
+    const f32 lineH = ui_.textHeight(ts);
+    const f32 ty = hit.y + (hit.h - lineH * 2.f - lineGap) * 0.5f;
+    ui_.text(fitText(title, textW, ts), tx, ty, ts,
+             hudTint(pressed ? theme::Ink
+                             : (q->isComplete() ? theme::Success : theme::TextPrimary)));
+
+    char prog[48];
+    std::snprintf(prog, sizeof(prog), "%d / %d",
+                  (int)q->progress, (int)q->tmpl.requiredCount);
+    ui_.text(prog, tx, ty + lineH + lineGap, ts,
+             hudTint(pressed ? theme::Ink : theme::TextSecondary));
+}
+
+} // namespace ui

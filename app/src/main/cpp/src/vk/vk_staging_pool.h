@@ -49,7 +49,6 @@ public:
     u64 totalBytes() const;
 
 private:
-    static u32 findMemoryType(VkPhysicalDevice phys, u32 bits, VkMemoryPropertyFlags p);
     bool resize(StagingBuffer* s, u64 newCap);
 
     VkDevice         dev_  = VK_NULL_HANDLE;

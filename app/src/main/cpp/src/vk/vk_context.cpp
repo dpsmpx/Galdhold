@@ -3,6 +3,7 @@
  * @brief Тонкая обёртка над Vulkan: контекст, буферы, текстуры, пайплайны.
  */
 #include "vk_context.h"
+#include "vk_memory.h"
 #include "../core/log.h"
 #include <algorithm>
 #include <array>
@@ -33,20 +34,6 @@ VkFormat findDepthFormat(VkPhysicalDevice dev) {
             return f;
     }
     return VK_FORMAT_UNDEFINED;
-}
-
-u32 findMemoryType(VkPhysicalDevice dev, u32 typeBits, VkMemoryPropertyFlags props) {
-    VkPhysicalDeviceMemoryProperties mp;
-    vkGetPhysicalDeviceMemoryProperties(dev, &mp);
-    for (u32 i = 0; i < mp.memoryTypeCount; ++i) {
-        if ((typeBits & (1u << i)) &&
-            (mp.memoryTypes[i].propertyFlags & props) == props)
-            return i;
-    }
-    // Не нулевой тип «на авось»: он мог оказаться неподходящим, и
-    // ошибка всплыла бы в драйвере, а не здесь. Недопустимый номер
-    // отвергается выделением памяти, и VKCHECK скажет где.
-    return UINT32_MAX;
 }
 
 /// Есть ли слой среди тех, что предлагает загрузчик.

@@ -1,0 +1,5975 @@
+// ============================================================
+// tools/hostcheck/tests_world.cpp — проверки VoxelRPG,
+// мир: рельеф, чанки, потоковая загрузка, флора, погода, постройки.
+//
+// Общее — tests_common.h, порядок запуска — tests_main.cpp.
+// ============================================================
+#include "tests_common.h"
+
+// ------------------------------------------------------------
+// Генерация ландшафта поверх шума
+// ------------------------------------------------------------
+void testTerrain() {
+    group("world::TerrainGenerator");
+
+    world::TerrainGenerator gen(0xC0FFEE);
+
+    bool inRange = true, varies = false;
+    const i32 first = gen.surfaceHeight(0, 0);
+    for (i32 x = -200; x <= 200; x += 7) {
+        for (i32 z = -200; z <= 200; z += 11) {
+            const i32 h = gen.surfaceHeight(x, z);
+            if (h < 1 || h > 127) inRange = false;
+            if (h != first) varies = true;
+        }
+    }
+    check(inRange, "высота поверхности в пределах мира");
+    check(varies, "рельеф не плоский");
+
+    check(gen.surfaceHeight(42, -17) == gen.surfaceHeight(42, -17),
+          "высота детерминирована");
+
+    world::TerrainGenerator same(0xC0FFEE);
+    check(same.surfaceHeight(42, -17) == gen.surfaceHeight(42, -17),
+          "тот же seed — тот же мир");
+
+    std::set<int> biomes;
+    for (i32 x = -800; x <= 800; x += 37)
+        for (i32 z = -800; z <= 800; z += 41)
+            biomes.insert((int)gen.biomeAt(x, z));
+    check(biomes.size() >= 3, "встречается несколько биомов");
+
+    bool caveFound = false;
+    for (i32 y = 4; y < 40 && !caveFound; ++y)
+        for (i32 x = 0; x < 120 && !caveFound; ++x)
+            if (gen.isCave(x, y, x / 3)) caveFound = true;
+    check(caveFound, "пещеры генерируются");
+
+    // Руда: генерация чанка обходит жилы (applyOres), а точечный
+    // запрос oreAt — воксели; ответ обязан совпадать до вокселя, и
+    // oreAt здесь эталон. Прежде это правило жило только в
+    // комментарии, а сам oreAt не звал никто.
+    {
+        u32 ore = 0, mismatch = 0;
+        for (i32 c = 0; c < 6; ++c) {
+            auto ch = std::make_unique<world::Chunk>();
+            ch->coord = { c * 7 - 20, 0, c * 5 - 13 };
+            ch->voxels.fill(world::STONE);
+            world::FeatureContext ctx{ &gen, 0xC0FFEEull };
+            world::applyOres(*ch, ctx);
+            const i32 bx = ch->coord.x * world::CHUNK_SIZE, bz = ch->coord.z * world::CHUNK_SIZE;
+            for (i32 x = 0; x < world::CHUNK_SIZE; ++x)
+                for (i32 z = 0; z < world::CHUNK_SIZE; ++z) {
+                    // Выше поверхности-3 руда не кладётся, ниже 2 — тоже.
+                    const i32 limit = gen.column(bx + x, bz + z).surface - 3;
+                    for (i32 y = 2; y < limit && y < world::CHUNK_SIZE_Y; ++y) {
+                        const u16 got = ch->voxels[world::chunkIndex(x, y, z)];
+                        if (got != world::STONE) ++ore;
+                        if (got != gen.oreAt(bx + x, y, bz + z)) ++mismatch;
+                    }
+                }
+        }
+        char m[160];
+        std::snprintf(m, sizeof(m), "руда чанка совпадает с точечным запросом до вокселя "
+                      "(руды %u, расхождений %u)", ore, mismatch);
+        check(ore > 0 && mismatch == 0, m);
+    }
+}
+
+// ------------------------------------------------------------
+// Рельеф по масштабам (landform.h): регион → формы → мелочь.
+//
+// Проверяется не «похоже ли на горы», а свойства, которые ломаются
+// тихо: детерминизм между экземплярами генератора, совпадение
+// точечного запроса с генерацией чанка (крупные поля берутся по
+// решётке, и две дороги к ним обязаны сходиться до бита), отсутствие
+// швов по границам чанков, разнообразие форм и отсутствие искажений
+// вдали от начала мира.
+// ------------------------------------------------------------
+void testLandformHierarchy() {
+    group("рельеф: масштабы, детерминизм, швы, разнообразие");
+    world::blocks();
+
+    // ---- 1. Детерминизм и здравость на всём мире ----
+    {
+        world::TerrainGenerator a(0x1A7DF0ull), b(0x1A7DF0ull);
+        u64 st = 0x9E3779B97F4A7C15ull;
+        auto rnd = [&]() { st ^= st << 13; st ^= st >> 7; st ^= st << 17; return st; };
+        bool same = true, finite = true, inRange = true, routeOk = true;
+        for (i32 k = 0; k < 3000; ++k) {
+            const i32 x = (i32)(rnd() % 400001ull) - 200000;
+            const i32 z = (i32)(rnd() % 400001ull) - 200000;
+            const auto ca = a.column(x, z), cb = b.column(x, z);
+            if (ca.surface != cb.surface || ca.heightF != cb.heightF ||
+                ca.heightRoute != cb.heightRoute || ca.landform != cb.landform ||
+                ca.climate.biome != cb.climate.biome) same = false;
+            if (!std::isfinite(ca.heightF) || !std::isfinite(ca.heightRoute) ||
+                !std::isfinite(ca.ridge)) finite = false;
+            if (ca.surface < 1 || ca.surface > 124) inRange = false;
+            if (ca.surface > world::TerrainGenerator::SEA_LEVEL &&
+                ca.heightRoute <= (f32)world::TerrainGenerator::SEA_LEVEL) routeOk = false;
+        }
+        check(same, "два генератора одного зерна совпадают до бита на всём мире");
+        check(finite, "ни NaN, ни бесконечностей в высотах");
+        check(inRange, "высота в пределах мира");
+        check(routeOk, "суша для стока всегда выше моря");
+    }
+
+    // ---- 2. Точечный запрос = генерация чанка (решётка крупных полей) ----
+    {
+        world::TerrainGenerator gen(0x5EA11ull);
+        const i32 pts[5][2] = { { 0, 0 }, { -1, -1 }, { 37, -210 }, { -4100, 3333 }, { 51234, -76543 } };
+        bool same = true;
+        std::vector<world::TerrainGenerator::Column> cols;
+        for (const auto& p : pts) {
+            world::computeChunkColumns(gen, p[0], p[1], cols);
+            for (i32 x = 0; x < world::CHUNK_SIZE; ++x)
+                for (i32 z = 0; z < world::CHUNK_SIZE; ++z) {
+                    const auto c = gen.column(p[0] * 32 + x, p[1] * 32 + z);
+                    const auto& d = cols[(usize)x * world::CHUNK_SIZE + z];
+                    if (c.heightF != d.heightF || c.surface != d.surface ||
+                        c.climate.biome != d.climate.biome) same = false;
+                }
+        }
+        check(same, "колонка точечным запросом совпадает с колонкой чанка до бита");
+    }
+
+    // ---- 3. Швы: граница чанка ничем не отличается от середины ----
+    //
+    // Точно, а не статистикой: у каждой колонки есть ответ, не
+    // зависящий от чанка, — naturalSurface() по мировым координатам.
+    // Чанк считает крутизну по кайме соседей; одностороннее окно на
+    // краю дало бы на границе свой материал. Сравниваются все колонки
+    // без рек (реки проверяет rivercheck) — и на границе, и в
+    // середине: построек и дорог на границе не больше, чем внутри.
+    {
+        const u64 SEEDM = 0x5EA11ull;
+        world::TerrainGenerator gen(SEEDM);
+        auto ch = std::make_unique<world::Chunk>();
+        std::vector<world::TerrainGenerator::Column> cols;
+        i64 nEdge = 0, badEdge = 0, nIn = 0, badIn = 0;
+        const i32 starts[6][2] = { { 10, 20 }, { -300, 150 }, { 900, -700 },
+                                   { 40, -90 }, { -1200, -400 }, { 2500, 1800 } };
+        for (const auto& st : starts)
+            for (i32 i = 0; i < 6; ++i) {
+                ch->coord = { st[0] + i, 0, st[1] };
+                world::computeChunkColumns(gen, ch->coord.x, ch->coord.z, cols);
+                world::generateChunkVoxels(*ch, gen, cols.data(), SEEDM);
+                for (i32 x = 0; x < 32; ++x)
+                    for (i32 z = 0; z < 32; ++z) {
+                        const auto& c = cols[(usize)x * 32 + z];
+                        const i32 wx = ch->coord.x * 32 + x, wz = ch->coord.z * 32 + z;
+                        if (c.surface <= world::TerrainGenerator::SEA_LEVEL + 1) continue;
+                        if (gen.hydrology().column(wx, wz, c.surface).kind !=
+                            world::hydro::ColumnWater::None) continue;
+                        const u16 top = ch->voxels[world::chunkIndex(x, c.surface - 1, z)];
+                        const bool edge = x == 0 || x == 31 || z == 0 || z == 31;
+                        const bool bad = top != world::naturalSurface(gen, wx, wz, SEEDM).top;
+                        (edge ? nEdge : nIn)++;
+                        if (bad) (edge ? badEdge : badIn)++;
+                    }
+            }
+        const f64 re = (f64)badEdge / (f64)std::max<i64>(1, nEdge);
+        const f64 ri = (f64)badIn / (f64)std::max<i64>(1, nIn);
+        char m[200];
+        std::snprintf(m, sizeof(m), "материал не тот, что по мировым координатам: на границе %.2f%% из %lld, внутри %.2f%% из %lld",
+                      100.0 * re, (long long)nEdge, 100.0 * ri, (long long)nIn);
+        check(true, m);
+        check(re <= ri + 0.005,
+              "на границе чанка материал поверхности тот же, что дала бы любая другая сборка");
+        check(ri < 0.03, "и внутри он почти всюду природный: дороги и постройки — редкость");
+    }
+
+    // ---- 4. Разнообразие форм и областей ----
+    {
+        world::TerrainGenerator gen(0xF0A3ull);
+        u32 forms[(u32)world::Landform::Count] = {};
+        u32 n = 0;
+        for (i32 x = -24000; x <= 24000; x += 97)
+            for (i32 z = -24000; z <= 24000; z += 101) {
+                ++forms[(u32)gen.column(x, z).landform];
+                ++n;
+            }
+        std::string list;
+        u32 missing = 0;
+        for (u32 f = 0; f < (u32)world::Landform::Count; ++f) {
+            char b[48];
+            std::snprintf(b, sizeof(b), " %s %.1f%%", world::landformName((world::Landform)f),
+                          100.0 * forms[f] / n);
+            list += b;
+            if (forms[f] * 1000 < n * 2) ++missing;   // меньше 0.2 %
+        }
+        check(true, ("формы:" + list).c_str());
+        check(missing == 0, "есть все формы рельефа: от низин до высокогорья");
+        const f64 mount = (f64)(forms[(u32)world::Landform::Mountains] +
+                                forms[(u32)world::Landform::Peaks]) / n;
+        check(mount > 0.02 && mount < 0.25, "горная страна есть, но мир не из одних гор");
+
+        // Области разные: перепад высот в окне 256 блоков у одних
+        // областей мал (равнина), у других велик (горы, холмы).
+        std::vector<i32> relief;
+        for (i32 wx = -16000; wx < 16000; wx += 1024)
+            for (i32 wz = -16000; wz < 16000; wz += 1024) {
+                i32 lo = 999, hi = -999;
+                for (i32 x = 0; x < 256; x += 8)
+                    for (i32 z = 0; z < 256; z += 8) {
+                        const i32 h = gen.surfaceHeight(wx + x, wz + z);
+                        if (h <= world::TerrainGenerator::SEA_LEVEL) continue;
+                        lo = std::min(lo, h); hi = std::max(hi, h);
+                    }
+                if (hi > lo) relief.push_back(hi - lo);
+            }
+        std::sort(relief.begin(), relief.end());
+        const i32 p10 = relief[relief.size() / 10], p90 = relief[relief.size() * 9 / 10];
+        char m[120];
+        std::snprintf(m, sizeof(m), "перепад в окне 256 по суше: p10 %d, p90 %d", p10, p90);
+        check(true, m);
+        check(p90 >= p10 * 3, "области разного характера: ровные и изрезанные");
+    }
+
+    // ---- 5. Вдали от начала мира узор не искажён ----
+    //
+    // Направление хребтов меняется от области к области. Поворот
+    // мировых координат на меняющийся угол сжимал бы узор тем
+    // сильнее, чем дальше от начала; здесь — сравнение крутизны гор у
+    // начала и в сотне тысяч блоков от него.
+    {
+        world::TerrainGenerator gen(0x77AA1ull);
+        auto steep = [&](i32 cx, i32 cz) {
+            std::vector<f32> g;
+            for (i32 x = cx - 12000; x <= cx + 12000; x += 53)
+                for (i32 z = cz - 12000; z <= cz + 12000; z += 59) {
+                    const auto c = gen.column(x, z);
+                    if (c.landform != world::Landform::Mountains &&
+                        c.landform != world::Landform::Peaks) continue;
+                    const f32 dx = gen.column(x + 2, z).heightF - gen.column(x - 2, z).heightF;
+                    const f32 dz = gen.column(x, z + 2).heightF - gen.column(x, z - 2).heightF;
+                    g.push_back(std::sqrt(dx * dx + dz * dz) * 0.25f);
+                }
+            std::sort(g.begin(), g.end());
+            return g.empty() ? 0.f : g[g.size() * 9 / 10];
+        };
+        const f32 near = steep(0, 0), far = steep(150000, -120000);
+        char m[120];
+        std::snprintf(m, sizeof(m), "крутизна гор (p90): у начала %.2f, вдали %.2f", near, far);
+        check(true, m);
+        check(near > 0.3f && far > 0.3f, "горы крутые и там и там");
+        check(far < near * 1.6f && far > near / 1.6f, "вдали узор не сжат и не растянут");
+    }
+}
+
+// ------------------------------------------------------------
+// Стык четырёх чанков вокруг начала координат
+// ------------------------------------------------------------
+//
+// Отрицательные координаты — классическое место ошибки: маска и сдвиг
+// ведут себя там не так, как деление, и чанк (-1,-1) легко получает
+// не тех соседей. Снаружи это выглядит как шов на ровном поле ровно
+// по нулевой линии — либо щель, либо двойная стенка внутри земли.
+//
+// Проверяем то, что видно: на стыке двух сплошных чанков внутренних
+// граней нет вовсе, а верхняя поверхность всех четырёх покрыта ровно
+// один раз — без дыр и без наложений.
+void testChunkSeamAcrossOrigin() {
+    group("меш: стык чанков через начало координат");
+
+    world::blocks();
+
+    // Четыре чанка вокруг нуля, все с одинаковым плоским рельефом.
+    struct Cell { i32 cx, cz; std::unique_ptr<world::Chunk> c; };
+    Cell cells[4] = {
+        { -1, -1, std::make_unique<world::Chunk>() },
+        { -1,  0, std::make_unique<world::Chunk>() },
+        {  0, -1, std::make_unique<world::Chunk>() },
+        {  0,  0, std::make_unique<world::Chunk>() },
+    };
+    for (auto& cell : cells) {
+        cell.c->coord = { cell.cx, 0, cell.cz };
+        fillFlat(*cell.c, 20, world::STONE);
+    }
+    auto find = [&](i32 cx, i32 cz) -> const world::Chunk* {
+        for (const auto& cell : cells)
+            if (cell.cx == cx && cell.cz == cz) return cell.c.get();
+        return nullptr;
+    };
+
+    // Собираем все четыре меша, каждый — со своими настоящими соседями.
+    std::vector<world::Quad> quads;
+    f64 topArea = 0.0;
+    usize innerFaces = 0;
+    i32 badX = 0, badZ = 0; u8 badFace = 0;
+    for (const auto& cell : cells) {
+        world::ChunkNeighbors nb;
+        nb.nx = find(cell.cx - 1, cell.cz);
+        nb.px = find(cell.cx + 1, cell.cz);
+        nb.nz = find(cell.cx, cell.cz - 1);
+        nb.pz = find(cell.cx, cell.cz + 1);
+        world::buildGreedyMesh(*cell.c, nb, quads);
+
+        for (const auto& q : quads) {
+            const f32 w = glm::length(q.du), h = glm::length(q.dv);
+            if (q.v0.face == 2) topArea += (f64)(w * h);
+
+            // Грань, смотрящая в существующего соседа, который в этом
+            // месте сплошной, — это стенка внутри земли. Её быть не
+            // должно ни на одной из четырёх границ.
+            const bool atNegX = (q.v0.face == 1 && q.v0.pos.x == 0.f);
+            const bool atPosX = (q.v0.face == 0 && q.v0.pos.x == (f32)world::CHUNK_SIZE);
+            const bool atNegZ = (q.v0.face == 5 && q.v0.pos.z == 0.f);
+            const bool atPosZ = (q.v0.face == 4 && q.v0.pos.z == (f32)world::CHUNK_SIZE);
+            const bool haveNb = (atNegX && nb.nx) || (atPosX && nb.px)
+                             || (atNegZ && nb.nz) || (atPosZ && nb.pz);
+            // Выше рельефа стенка законна: там у соседа воздух.
+            const f32 y0 = q.v0.pos.y;
+            if (haveNb && y0 < 20.f) {
+                if (!innerFaces) { badX = cell.cx; badZ = cell.cz; badFace = q.v0.face; }
+                ++innerFaces;
+            }
+        }
+    }
+    if (innerFaces)
+        std::printf("       первая: чанк %d,%d грань %u; всего %zu\n",
+                    badX, badZ, (unsigned)badFace, innerFaces);
+    check(innerFaces == 0, "на стыке сплошных чанков внутренних граней нет");
+
+    const f64 want = 4.0 * (f64)world::CHUNK_SIZE * (f64)world::CHUNK_SIZE;
+    check(topArea == want, "верх четырёх чанков покрыт ровно один раз");
+
+    // Тот же стык, но у одного соседа его нет. Тогда грань на границе
+    // строить НЕЛЬЗЯ: иначе по краю ещё не загруженного чанка встаёт
+    // стена во всю толщу земли, и игрок смотрит в чёрный клин.
+    {
+        world::ChunkNeighbors lone;
+        lone.px = find(0, -1);      // сосед только с одной стороны
+        world::buildGreedyMesh(*cells[0].c, lone, quads);
+        usize wall = 0;
+        for (const auto& q : quads)
+            if (q.v0.face == 1 && q.v0.pos.x == 0.f && q.v0.pos.y < 20.f) ++wall;
+        check(wall == 0, "по неизвестному соседу стена не строится");
+    }
+
+    // Свет на стыке считается по СОСЕДУ, а не по краю своего чанка.
+    //
+    // Открытость неба берётся из карты верхних непрозрачных клеток, и
+    // у этой карты есть рамка в одну клетку шириной — ровно затем,
+    // чтобы угол грани на самой границе чанка видел, что стоит по ту
+    // сторону. Без рамки стена соседа для нас не существует, её тень
+    // не ложится, и по краю каждого чанка идёт светлая кайма в один
+    // блок — сетка из швов по всему миру.
+    //
+    // Проверяется сравнением: одна и та же геометрия, собранная
+    // внутри чанка и через границу, обязана дать один и тот же свет.
+    {
+        constexpr i32 N   = world::CHUNK_SIZE;
+        constexpr i32 GND = 20;
+        constexpr i32 TOP = 40;
+
+        // Наименьшая открытость неба среди верхних граней, накрывающих
+        // колонку: именно её и съедает тень стены.
+        auto skyAtColumn = [](const std::vector<world::Quad>& qs,
+                              i32 wantX, i32 wantZ) -> int {
+            int lowest = 8;
+            for (const auto& q : qs) {
+                if (q.v0.face != 2) continue;
+                const i32 x0 = (i32)q.v0.pos.x, z0 = (i32)q.v0.pos.z;
+                const i32 wx = (i32)(q.du.x + q.dv.x);
+                const i32 wz = (i32)(q.du.z + q.dv.z);
+                if (wantX < x0 || wantX >= x0 + (wx ? wx : 1)) continue;
+                if (wantZ < z0 || wantZ >= z0 + (wz ? wz : 1)) continue;
+                for (u8 v : q.sky) if ((int)(v & 7) < lowest) lowest = (int)(v & 7);
+            }
+            return lowest;
+        };
+
+        // Внутри одного чанка: стена на x = 0, смотрим колонку x = 1.
+        auto inner = std::make_unique<world::Chunk>();
+        inner->coord = { 0, 0, 0 };
+        fillFlat(*inner, GND, world::STONE);
+        for (i32 z = 0; z < N; ++z)
+            for (i32 y = GND; y < TOP; ++y)
+                inner->setUnlocked(0, y, z, world::STONE);
+        world::ChunkNeighbors none;
+        world::buildGreedyMesh(*inner, none, quads);
+        const int innerSky = skyAtColumn(quads, 1, N / 2);
+
+        // Через границу: стена — последняя колонка соседа слева,
+        // смотрим колонку x = 0 своего чанка. Геометрия та же.
+        auto west = std::make_unique<world::Chunk>();
+        west->coord = { -1, 0, 0 };
+        fillFlat(*west, GND, world::STONE);
+        for (i32 z = 0; z < N; ++z)
+            for (i32 y = GND; y < TOP; ++y)
+                west->setUnlocked(N - 1, y, z, world::STONE);
+        auto east = std::make_unique<world::Chunk>();
+        east->coord = { 0, 0, 0 };
+        fillFlat(*east, GND, world::STONE);
+        world::ChunkNeighbors seamNb;
+        seamNb.nx = west.get();
+        world::buildGreedyMesh(*east, seamNb, quads);
+        const int seamSky = skyAtColumn(quads, 0, N / 2);
+
+        char msg[160];
+        std::snprintf(msg, sizeof(msg),
+                      "стена внутри чанка и правда затеняет землю (небо %d из 7)",
+                      innerSky);
+        check(innerSky < 7, msg);
+        std::snprintf(msg, sizeof(msg),
+                      "стена соседа затеняет так же, как своя (%d против %d)",
+                      seamSky, innerSky);
+        check(seamSky == innerSky, msg);
+    }
+}
+
+
+// ------------------------------------------------------------
+// Синхронизация прохода рендера.
+//
+// Буфер глубины в движке ОДИН на всю цепочку показа, а кадров в
+// работе два. Значит порядок доступа к нему держится исключительно
+// на зависимости подпрохода от VK_SUBPASS_EXTERNAL — а она была
+// неполной сразу трижды: не ждала позднюю стадию тестов глубины
+// (именно на ней глубина дописывается), не делала прошлые записи
+// доступными (нулевой srcAccessMask) и не упоминала чтений, хотя
+// тест глубины читает. На экране это выглядело как «видно сквозь
+// блоки»: глубина одного кадра проверялась против остатков другого.
+// ------------------------------------------------------------
+void testUnknownNeighborIsNotAir() {
+    group("мешер: незагруженный сосед — не воздух");
+
+    world::blocks();
+
+    // Столбик у самой границы чанка: его грань на стыке решается по
+    // соседнему чанку.
+    auto make = [] {
+        auto c = std::make_unique<world::Chunk>();
+        c->coord = { 0, 0, 0 };
+        for (i32 y = 0; y < 34; ++y)
+            for (i32 z = 0; z < world::CHUNK_SIZE; ++z)
+                for (i32 x = 0; x < world::CHUNK_SIZE; ++x)
+                    c->setUnlocked(x, y, z, world::STONE);
+        return c;
+    };
+
+    // Сколько граней смотрит в сторону отсутствующего соседа (+X).
+    auto facesTowardPlusX = [](const std::vector<world::Quad>& qs) {
+        usize n = 0;
+        for (const auto& q : qs)
+            if (q.v0.face == 0 && q.v0.pos.x >= (f32)world::CHUNK_SIZE) ++n;
+        return n;
+    };
+
+    std::vector<world::Quad> quads;
+
+    // 1. Соседа нет — состояние неизвестно, грань строить нельзя.
+    {
+        auto c = make();
+        world::ChunkNeighbors nb;   // все указатели пустые
+        world::buildGreedyMesh(*c, nb, quads);
+        check(facesTowardPlusX(quads) == 0,
+              "без соседа наружная грань на стыке не строится");
+        check(!quads.empty(), "остальной чанк при этом мешируется");
+    }
+
+    // 2. Сосед есть и там воздух — грань открыта.
+    auto air = std::make_unique<world::Chunk>();
+    air->coord = { 1, 0, 0 };
+    {
+        auto c = make();
+        world::ChunkNeighbors nb;
+        nb.px = air.get();
+        world::buildGreedyMesh(*c, nb, quads);
+        check(facesTowardPlusX(quads) > 0,
+              "сосед есть и пуст — грань на стыке появляется");
+    }
+
+    // 3. Сосед есть и он сплошной — грань закрыта.
+    auto solid = std::make_unique<world::Chunk>();
+    solid->coord = { 1, 0, 0 };
+    for (i32 y = 0; y < 34; ++y)
+        for (i32 z = 0; z < world::CHUNK_SIZE; ++z)
+            for (i32 x = 0; x < world::CHUNK_SIZE; ++x)
+                solid->setUnlocked(x, y, z, world::STONE);
+    {
+        auto c = make();
+        world::ChunkNeighbors nb;
+        nb.px = solid.get();
+        world::buildGreedyMesh(*c, nb, quads);
+        check(facesTowardPlusX(quads) == 0,
+              "сосед есть и сплошной — грань на стыке закрыта");
+    }
+
+    // Сам источник: отсутствующий сосед обязан отдаваться отдельным
+    // значением, а не воздухом.
+    {
+        auto c = make();
+        world::ChunkNeighbors nb;
+        check(world::sampleVoxel(*c, nb, world::CHUNK_SIZE, 10, 0) == world::UNKNOWN,
+              "за границей без соседа читается UNKNOWN, а не AIR");
+        nb.px = air.get();
+        check(world::sampleVoxel(*c, nb, world::CHUNK_SIZE, 10, 0) == world::AIR,
+              "с пустым соседом читается настоящий AIR");
+        check(world::UNKNOWN != world::AIR, "UNKNOWN и AIR — разные значения");
+    }
+
+    // То же на огрублённом уровне: там объём строится отдельно, и
+    // неизвестность обязана дожить до мешера.
+    {
+        auto c = make();
+        world::ChunkNeighbors nb;
+        world::buildGreedyMesh(*c, nb, quads);
+        check(facesTowardPlusX(quads) == 0,
+              "стык без соседа пуст");
+    }
+}
+
+void testNeighborArrivalTriggersRemesh() {
+    group("мир: появление соседа перестраивает границу");
+
+    // Механизм: задача генерации ставит в очередь меширование не
+    // только своего чанка, но и четырёх соседей. Без этого чанк,
+    // смешированный без соседа, навсегда остался бы с дырой на стыке —
+    // ровно то, ради чего UNKNOWN и вводился.
+    const std::string cm = readSource("app/src/main/cpp/src/world/voxel_world.cpp");
+    if (cm.empty()) { check(true, "исходник не найден, проверка пропущена"); return; }
+
+    const usize gen = cm.find("c->generated.store(true");
+    check(gen != std::string::npos, "чанк помечается сгенерированным");
+    if (gen == std::string::npos) return;
+
+    const std::string after = cm.substr(gen, 2200);
+    check(after.find("enqueueMesh(ctx->coord)") != std::string::npos,
+          "свой чанк ставится на меширование");
+    usize n = 0;
+    for (const char* d : { "coord.x - 1", "coord.x + 1", "coord.z - 1", "coord.z + 1" })
+        if (after.find(d) != std::string::npos) ++n;
+    check(n == 4, "и все четыре соседа — тоже");
+
+    // Поведение: тот же чанк, смешированный без соседа и с соседом,
+    // обязан дать разное число граней на стыке.
+    world::blocks();
+    auto c = std::make_unique<world::Chunk>();
+    c->coord = { 0, 0, 0 };
+    for (i32 y = 0; y < 34; ++y)
+        for (i32 z = 0; z < world::CHUNK_SIZE; ++z)
+            for (i32 x = 0; x < world::CHUNK_SIZE; ++x)
+                c->setUnlocked(x, y, z, world::STONE);
+
+    std::vector<world::Quad> quads;
+    world::ChunkNeighbors none;
+    world::buildGreedyMesh(*c, none, quads);
+    const usize without = quads.size();
+
+    auto air = std::make_unique<world::Chunk>();
+    air->coord = { 1, 0, 0 };
+    world::ChunkNeighbors with;
+    with.px = air.get();
+    world::buildGreedyMesh(*c, with, quads);
+    check(quads.size() > without,
+          "после появления соседа граница добирает грани");
+}
+
+// ------------------------------------------------------------
+// Начало пути: где игрок появляется впервые
+// ------------------------------------------------------------
+//
+// Это была настоящая поломка, и видно её было только глазами.
+//
+// Зерно мира перемешивало таблицу перестановок шума, но НЕ смещало
+// точку выборки. У симплекс-шума в узле решётки вклад этого узла
+// равен нулю по построению, а решётка у всех миров стояла началом в
+// нуле — значит sample3D(0,0,0) == 0 при любом зерне. Все шесть
+// климатических полей читались в начале координат нулём, а «хребет»
+// ставится по узкой полосе ВОКРУГ НУЛЯ шума и получал ровно единицу.
+//
+// Замер до правки: восемь зёрен из восьми давали в точке (0,0)
+// uplift 1.000, высоту 78 и биом Mountains. Игрок появлялся на
+// гребне максимального хребта в КАЖДОМ мире.
+//
+// Смещение решётки это чинит, но начало пути после него достаётся
+// жребию: по тремстам зёрнам вышло 34 % океана, 8 % гор, 5 % Чёрного
+// леса, 1.7 % вулкана. Поэтому климат у начала координат ещё и
+// подтягивается к пригодному для жизни — см. HOME_WEIGHT в biome.h.
+void testHomeIsLivable() {
+    group("начало пути: игрок просыпается там, где живётся");
+
+    // ---- 1. Шум больше не прибит к началу координат ----
+    {
+        bool allZero = true, allSame = true;
+        f32 first = 0.f;
+        for (u64 k = 0; k < 16; ++k) {
+            const world::SimplexNoise n(k * 2654435761ull + 17ull);
+            const f32 v = n.sample3D(0.f, 0.f, 0.f);
+            if (std::fabs(v) > 1e-6f) allZero = false;
+            if (k == 0) first = v;
+            else if (std::fabs(v - first) > 1e-6f) allSame = false;
+        }
+        check(!allZero, "шум в начале координат не ноль");
+        check(!allSame, "и у разных зёрен он разный");
+    }
+
+    // ---- 2. Подтяжка околицы сходит на нет, а не обрывается ----
+    {
+        check(world::homeWeight(0.f) == world::HOME_WEIGHT,
+              "в самом начале подтяжка полная");
+        check(world::homeWeight(world::HOME_FULL_RADIUS) == world::HOME_WEIGHT,
+              "и держится до конца ближнего круга");
+        check(world::homeWeight(world::HOME_FADE_RADIUS) == 0.f,
+              "за дальним кругом её нет вовсе");
+        check(world::homeWeight(world::HOME_FADE_RADIUS + 1000.f) == 0.f,
+              "и дальше тоже");
+        // Монотонно и без ступеньки: иначе околица видна кольцом.
+        f32 prev = world::HOME_WEIGHT + 1.f;
+        bool monotone = true, smooth = true;
+        for (f32 d = 0.f; d <= world::HOME_FADE_RADIUS + 64.f; d += 4.f) {
+            const f32 w = world::homeWeight(d);
+            if (w > prev + 1e-6f) monotone = false;
+            if (prev <= world::HOME_WEIGHT && prev - w > 0.02f) smooth = false;
+            prev = w;
+        }
+        check(monotone, "подтяжка только убывает");
+        check(smooth, "и убывает плавно, без ступеньки");
+    }
+
+    // ---- 3. Место появления пригодно для жизни. Во ВСЕХ мирах ----
+    //
+    // Проверяется не «часто», а «всегда»: безопасность начала — это
+    // свойство генерации, и держаться оно обязано на построении, а
+    // не на вероятности.
+    constexpr i32 WORLDS = 48;
+    i32 homeKinds[(u32)world::HomeKind::Count] = {};
+    i32 villages = 0, notFound = 0, badBiome = 0, tooHigh = 0, lairs = 0;
+    i32 minSurf = 1000, maxSurf = -1000;
+
+    for (i32 k = 0; k < WORLDS; ++k) {
+        const u64 seed = (u64)(k + 1) * 6364136223846793005ull + 1442695040888963407ull;
+        world::TerrainGenerator gen(seed);
+
+        const world::SpawnSearch r = world::findSpawn(gen, seed, 0, 0);
+        if (!r.found) { ++notFound; continue; }
+
+        const auto col = gen.column(r.point.x, r.point.z);
+        const world::BiomeId b = col.climate.biome;
+        if (b != world::Plains && b != world::Forest &&
+            b != world::Savanna && b != world::Taiga) {
+            ++badBiome;
+            std::printf("       зерно %llu: появление в биоме %d\n",
+                        (unsigned long long)seed, (int)b);
+        }
+        if (col.surface > 70) ++tooHigh;
+        minSurf = std::min(minSurf, col.surface);
+        maxSurf = std::max(maxSurf, col.surface);
+
+        // Логово рядом с точкой появления — это стая волков в поле.
+        if (world::lairCovering(r.point.x, r.point.z, seed, &gen).exists) ++lairs;
+
+        // Какая околица досталась миру и стоит ли рядом деревня.
+        world::BiomeField bf(seed);
+        homeKinds[(u32)bf.home()]++;
+        if (world::villageAt(0, 0, seed, &gen).exists) ++villages;
+    }
+
+    char m[220];
+    std::snprintf(m, sizeof(m),
+                  "миров %d: не нашлось места %d, опасный биом %d, "
+                  "выше 70 блоков %d, логово рядом %d; высота %d..%d",
+                  WORLDS, notFound, badBiome, tooHigh, lairs, minSurf, maxSurf);
+    check(true, m);
+
+    check(notFound == 0, "место находится в каждом мире");
+    check(badBiome == 0, "и всегда в пригодном для жизни биоме");
+    check(tooHigh == 0, "и никогда на вершине");
+    check(lairs == 0, "и никогда в логове");
+    check(minSurf > world::TerrainGenerator::SEA_LEVEL + 1,
+          "и всегда над водой");
+
+    // ---- 4. Но не одинаково: миры отличаются друг от друга ----
+    //
+    // Безопасно — не значит «одно и то же поле в каждом мире».
+    // Околиц четыре, и встречаться обязаны все.
+    std::snprintf(m, sizeof(m), "околицы: поле %d, лес %d, редколесье %d, сосняк %d",
+                  homeKinds[0], homeKinds[1], homeKinds[2], homeKinds[3]);
+    check(true, m);
+    bool allKinds = true;
+    for (i32 n : homeKinds) if (n == 0) allKinds = false;
+    check(allKinds, "все четыре околицы попадаются");
+
+    // Стартовая деревня — часть среза у начала пути (world/slice.h): с
+    // шага 3.11 игра начинается у деревни всегда, а не в половине миров.
+    std::snprintf(m, sizeof(m), "деревня у начала пути в %d мирах из %d",
+                  villages, WORLDS);
+    check(villages == WORLDS, m);
+
+    // ---- 5. В ближних ячейках сетки нет ничего опасного ----
+    //
+    // Подземелье, руина, алтарь и дерево-подземелье — места, куда
+    // ходят, а не места, где просыпаются.
+    i32 dungeons = 0, sinks = 0, nearLairs = 0;
+    for (i32 k = 0; k < WORLDS; ++k) {
+        const u64 seed = (u64)(k + 1) * 1099511628211ull + 14695981039346656037ull;
+        world::TerrainGenerator gen(seed);
+        for (i32 sx = -1; sx <= 0; ++sx)
+            for (i32 sz = -1; sz <= 0; ++sz) {
+                if (world::dungeonAt(sx, sz, seed).exists) ++dungeons;
+                if (world::sinkholeAt(sx, sz, seed, &gen).exists) ++sinks;
+                if (world::lairAt(sx, sz, seed, &gen).exists) ++nearLairs;
+            }
+    }
+    std::snprintf(m, sizeof(m),
+                  "в ближних ячейках %d миров: подземелий %d, провалов %d, логовищ %d",
+                  WORLDS, dungeons, sinks, nearLairs);
+    check(true, m);
+    check(dungeons == 0, "подземелий у начала пути нет");
+    check(sinks == 0, "провалов тоже");
+    check(nearLairs == 0, "и логовищ");
+}
+
+// ------------------------------------------------------------
+// Срез у начала пути (этап 3, шаг 3.11; world/slice.h)
+// ------------------------------------------------------------
+//
+// Вокруг стартовой деревни в КАЖДОМ мире: соседняя деревня с дорогой,
+// сторожевая башня, руина с кладом, логово, подземелье с боссом и
+// входом. Проверяется по раскладке — и по вокселям: на башню можно
+// подняться, в подземелье — спуститься до зала босса. Цепочка заданий
+// ведёт по срезу по порядку.
+namespace slicecheck {
+
+/// Воксели мира без менеджера чанков: чанк строится, когда спросили.
+struct Voxels {
+    const world::TerrainGenerator& gen;
+    u64 seed;
+    std::map<std::pair<i32, i32>, std::unique_ptr<world::Chunk>> chunks;
+    std::vector<world::TerrainGenerator::Column> cols;
+
+    u16 at(i32 x, i32 y, i32 z) {
+        if (y < 0 || y >= world::CHUNK_SIZE_Y) return world::AIR;
+        const i32 cx = (i32)std::floor((f32)x / (f32)world::CHUNK_SIZE);
+        const i32 cz = (i32)std::floor((f32)z / (f32)world::CHUNK_SIZE);
+        auto& c = chunks[{ cx, cz }];
+        if (!c) {
+            c = std::make_unique<world::Chunk>();
+            c->coord = { cx, 0, cz };
+            world::computeChunkColumns(gen, cx, cz, cols);
+            world::generateChunkVoxels(*c, gen, cols.data(), seed);
+        }
+        return c->at(x - cx * world::CHUNK_SIZE, y, z - cz * world::CHUNK_SIZE);
+    }
+    bool solid(i32 x, i32 y, i32 z) { return world::blocks().get(at(x, y, z)).isSolid; }
+    bool open(i32 x, i32 y, i32 z) {
+        const u16 b = at(x, y, z);
+        return !world::blocks().get(b).isSolid && b != world::LAVA;
+    }
+    bool stand(i32 x, i32 y, i32 z) { return solid(x, y - 1, z) && open(x, y, z) && open(x, y + 1, z); }
+};
+
+/// Дойти пешком: шаг вверх на блок (над головой — третий блок), спуск
+/// не глубже трёх. Перебор — в квадрате box вокруг c.
+template <class Goal>
+bool walk(Voxels& v, glm::ivec3 from, const Goal& goal, i32 box, glm::ivec3 c) {
+    std::set<std::tuple<i32, i32, i32>> seen{ { from.x, from.y, from.z } };
+    std::deque<glm::ivec3> q{ from };
+    static const i32 D[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+    while (!q.empty() && seen.size() < 200000) {
+        const glm::ivec3 p = q.front();
+        q.pop_front();
+        if (goal(p)) return true;
+        for (const auto& d : D) {
+            const i32 nx = p.x + d[0], nz = p.z + d[1];
+            if (std::abs(nx - c.x) > box || std::abs(nz - c.z) > box) continue;
+            for (i32 ny = p.y + 1; ny >= p.y - 3; --ny) {
+                if (ny > p.y && !v.open(p.x, p.y + 2, p.z)) continue;
+                if (!v.stand(nx, ny, nz)) {
+                    if (ny <= p.y && !v.open(nx, ny, nz)) break;
+                    continue;
+                }
+                if (seen.insert({ nx, ny, nz }).second) q.push_back({ nx, ny, nz });
+                break;
+            }
+        }
+    }
+    return false;
+}
+
+u16 lairMob(world::LairKind k) {
+    switch (k) {
+        case world::LairKind::Wolves:    return mobs::MOB_WOLF;
+        case world::LairKind::Skeletons: return mobs::MOB_SKELETON;
+        case world::LairKind::Goblins:   return mobs::MOB_GOBLIN;
+        case world::LairKind::Slimes:    return mobs::MOB_SLIME;
+        default:                         return mobs::MOB_NONE;
+    }
+}
+
+i64 dist2(const glm::ivec3& a, const glm::ivec3& b) {
+    const i64 dx = a.x - b.x, dz = a.z - b.z;
+    return dx * dx + dz * dz;
+}
+
+} // namespace slicecheck
+
+void testSliceAroundStartVillage() {
+    group("срез у начала пути: деревня, дорога, башня, руина, логово, подземелье");
+    using namespace slicecheck;
+    using world::SliceRole;
+    world::blocks();
+    mobs::mobRegistry();
+
+    // ---- 1. Раскладка: всё на месте во всех мирах ----
+    //
+    // Зёрна — своим рядом, не тем, по которому раскладку подбирали.
+    // Срез не складывается только там, где ему не на чем стоять:
+    // стартовая деревня на островке, и суши в области среза меньше
+    // пятой части (у сложившихся — от 0,21, у несложившихся — до 0,19
+    // по 364 мирам). Такой мир срезу прощается, любой другой — нет.
+    constexpr i32 WORLDS = 64;
+    i32 complete = 0, islands = 0, roads = 0, sites = 0, apart = 0, close = 0, kinds3 = 0;
+    i32 cellsOk = 0, homeEmpty = 0;
+    i32 dirs[(u32)world::SliceDir::Count] = {};
+    std::set<u16> lairKinds;
+    for (i32 k = 0; k < WORLDS; ++k) {
+        const u64 seed = (u64)(k + 3) * 0xD1342543DE82EF95ull + 0x2545F4914F6CDD1Dull;
+        world::TerrainGenerator gen(seed);
+        const world::SlicePlan& p = world::slicePlan(seed);
+        ++dirs[(u32)p.dir];
+        i32 land = 0, probes = 0;
+        for (i32 z = -512; z < 768; z += 32)
+            for (i32 x = -512; x < 768; x += 32, ++probes)
+                land += gen.surfaceHeight(x + 16, z + 16) >= world::TerrainGenerator::SEA_LEVEL + 2;
+        if (p.complete()) ++complete;
+        else if (land * 5 < probes) ++islands;
+
+        // Роли — каждая в своей ячейке: стартовая деревня в (0, 0),
+        // соседняя — шагом дороги дальше, у прочих ячейка своя, не
+        // общая с другой ролью. В околице — только деревни и башня.
+        const glm::ivec2 a = world::sliceDirStep(p.dir);
+        bool inCells = p.at(SliceRole::StartVillage).cell == glm::ivec2{ 0, 0 } &&
+                       p.at(SliceRole::NextVillage).cell == a;
+        for (u32 r = 0; r < (u32)SliceRole::Count; ++r) {
+            const glm::ivec2 c = p.sites[r].cell;
+            inCells &= world::inSliceArea(c.x, c.y) &&
+                       world::sliceRoleAt(c.x, c.y, seed) == (SliceRole)r;
+            const bool home = (c.x == 0 || c.x == -1) && (c.y == 0 || c.y == -1);
+            if (home)
+                inCells &= (SliceRole)r == SliceRole::StartVillage ||
+                           (SliceRole)r == SliceRole::NextVillage ||
+                           (SliceRole)r == SliceRole::Watchtower;
+        }
+        if (inCells) ++cellsOk;
+        bool empty = true;
+        for (const glm::ivec2 h : { glm::ivec2{ -1, -1 }, glm::ivec2{ -1, 0 }, glm::ivec2{ 0, -1 } }) {
+            empty &= !world::dungeonAt(h.x, h.y, seed).exists &&
+                     !world::lairAt(h.x, h.y, seed, &gen).exists &&
+                     !world::treasureAt(h.x, h.y, seed, &gen).exists;
+            if (world::villageAt(h.x, h.y, seed, &gen).exists) empty &= h == a;
+        }
+        if (empty) ++homeEmpty;
+
+        // Места — те, что отдают запросы мира: деревни, башня, клад,
+        // логово, подземелье со входом на суше.
+        const auto& sv = p.at(SliceRole::StartVillage);
+        const auto& nv = p.at(SliceRole::NextVillage);
+        const auto& tw = p.at(SliceRole::Watchtower);
+        const auto& ru = p.at(SliceRole::Ruin);
+        const auto& lr = p.at(SliceRole::Lair);
+        const auto& dg = p.at(SliceRole::Dungeon);
+        const auto v0 = world::villageAt(0, 0, seed, &gen);
+        const auto v1 = world::villageAt(nv.cell.x, nv.cell.y, seed, &gen);
+        const auto t  = world::watchtowerAt(tw.cell.x, tw.cell.y, seed, &gen);
+        const auto tr = world::treasureAt(ru.cell.x, ru.cell.y, seed, &gen);
+        const auto l  = world::lairAt(lr.cell.x, lr.cell.y, seed, &gen);
+        const auto d  = world::dungeonAt(dg.cell.x, dg.cell.y, seed);
+        const glm::ivec2 door = d.exists ? world::dungeonEntrance(d.center, d.seed) : glm::ivec2{ 0 };
+        if (v0.exists && v1.exists && t.exists && tr.exists && l.exists && d.exists &&
+            world::dungeonEntranceFits(gen, door.x, door.y))
+            ++sites;
+
+        // Дорога между деревнями: камень по всей линии между ними.
+        if (v0.exists && v1.exists) {
+            bool road = true;
+            for (i32 i = 1; i < 8; ++i) {
+                const i32 x = v0.center.x + (v1.center.x - v0.center.x) * i / 8;
+                const i32 z = v0.center.z + (v1.center.z - v0.center.z) * i / 8;
+                road &= world::buildingNear(x, z, seed, &gen);
+            }
+            if (road) ++roads;
+        }
+
+        // Места не налезают друг на друга: логово не накрывает ни
+        // деревню, ни руину, башня — не на дороге и не в деревне.
+        if (l.exists && sv.exists && nv.exists && ru.exists && tw.exists) {
+            const i64 lrad = (i64)l.radius;
+            bool ok = true;
+            for (const auto* o : { &sv, &nv }) ok &= dist2(l.center, o->center) > (lrad + 48) * (lrad + 48);
+            ok &= dist2(l.center, ru.center) > (lrad + 12) * (lrad + 12);
+            ok &= dist2(tw.center, sv.center) > 60 * 60 && dist2(tw.center, nv.center) > 60 * 60;
+            if (ok) ++apart;
+        }
+        // Компактно: всё в пределах восьмисот блоков от стартовой деревни.
+        bool near = sv.exists;
+        for (const auto& s2 : p.sites) near &= s2.exists && dist2(s2.center, sv.center) < 800LL * 800;
+        if (near) ++close;
+
+        // Враги: в срезе — не меньше трёх враждебных видов: звери
+        // логова, босс подземелья и ночные твари земли среза.
+        std::set<u16> hostile;
+        if (l.exists) { hostile.insert(lairMob(l.kind)); lairKinds.insert(lairMob(l.kind)); }
+        if (d.exists) hostile.insert(mobs::bossForDungeon(d.seed));
+        for (const auto* s2 : { &sv, &nv, &tw, &ru })
+            for (u32 r = 0; r < 64; ++r) {
+                const u16 id = mobs::mobIdForBiome(gen.biomeAt(s2->center.x, s2->center.z), true,
+                                                   r * 1031u);
+                if (id != mobs::MOB_NONE && mobs::mobRegistry().get(id).hostile) hostile.insert(id);
+            }
+        if (hostile.size() >= 3 && p.complete()) ++kinds3;
+    }
+    char m[240];
+    std::snprintf(m, sizeof(m), "миров %d: срез целиком %d, на островке %d; на восток %d, на юг %d, "
+                  "на запад %d, на север %d", WORLDS, complete, islands, dirs[0], dirs[1], dirs[2],
+                  dirs[3]);
+    check(complete + islands == WORLDS && islands <= WORLDS / 16, m);
+    std::snprintf(m, sizeof(m), "роли — в своих ячейках %d, околица без подземелий, логов и кладов %d",
+                  cellsOk, homeEmpty);
+    check(cellsOk == WORLDS && homeEmpty == WORLDS, m);
+    check(dirs[0] > 0 && dirs[1] > 0 && dirs[2] > 0 && dirs[3] > 0,
+          "дорога ведёт во все четыре стороны");
+    std::snprintf(m, sizeof(m), "места стоят в мире: %d, дорога между деревнями: %d, "
+                  "не налезают друг на друга: %d, в пределах 800 блоков: %d (из %d целых)",
+                  sites, roads, apart, close, complete);
+    check(sites == complete && roads == WORLDS && apart >= complete && close == complete, m);
+    std::snprintf(m, sizeof(m), "не меньше трёх враждебных видов в срезе: %d из %d; родов логова %zu",
+                  kinds3, complete, lairKinds.size());
+    check(kinds3 == complete && lairKinds.size() >= 3, m);
+
+    // ---- 1б. Дорога проходима: по вокселям между колодцами ----
+    //
+    // Дорога идёт от колодца прямо, а дома стоят кольцом: дом, двор,
+    // фонарь или станок на её линии перегораживали путь — камень под
+    // ними не ложится, и «дорога» кончалась стеной. Под линией дороги
+    // нет ничего построенного; мощёно всё, кроме бродов через реку.
+    {
+        constexpr i32 ROADS = 12;
+        i32 clear = 0, pavedAll = 0;
+        for (i32 k = 0; k < ROADS; ++k) {
+            const u64 seed = (u64)(k + 3) * 0xD1342543DE82EF95ull + 0x2545F4914F6CDD1Dull;
+            world::TerrainGenerator gen(seed);
+            const world::SlicePlan& p = world::slicePlan(seed);
+            const glm::ivec2 nc = p.at(SliceRole::NextVillage).cell;
+            const auto v0 = world::villageAt(0, 0, seed, &gen);
+            const auto v1 = world::villageAt(nc.x, nc.y, seed, &gen);
+            if (!v0.exists || !v1.exists) continue;
+            Voxels v{ gen, seed, {}, {} };
+            const glm::ivec3 a = v0.center, b = v1.center;
+            const i32 dx = b.x - a.x, dz = b.z - a.z;
+            const i32 steps = std::max(std::abs(dx), std::abs(dz));
+            i32 built = 0, paved = 0, wet = 0, points = 0;
+            for (i32 i = 0; i <= steps; ++i) {
+                const i32 x = a.x + dx * i / steps, z = a.z + dz * i / steps;
+                // Сам колодец — начало дороги, а не преграда на ней.
+                if (dist2({ x, 0, z }, a) < 16 || dist2({ x, 0, z }, b) < 16) continue;
+                ++points;
+                const i32 s = gen.surfaceHeight(x, z);
+                bool here = false;
+                for (i32 y = s - 8; y <= s + 12 && !here; ++y) {
+                    switch (v.at(x, y, z)) {
+                        case world::WOOD: case world::LEAVES: case world::PLANK:
+                        case world::THATCH: case world::GLASS: case world::LANTERN:
+                        case world::BRICK: case world::TORCH: case world::TRUNK:
+                        case world::WORKBENCH: case world::ANVIL: case world::ALCHEMY_TABLE:
+                        case world::ENCHANT_ALTAR:
+                            here = true;
+                            break;
+                        default:
+                            break;
+                    }
+                }
+                built += here ? 1 : 0;
+                i32 g = s + 12;
+                while (g > 0 && !v.solid(x, g, z) && v.at(x, g, z) != world::WATER) --g;
+                paved += v.at(x, g, z) == world::STONE ? 1 : 0;
+                wet   += v.at(x, g, z) == world::WATER ? 1 : 0;
+            }
+            if (built == 0) ++clear;
+            if (points > 0 && paved + wet == points) ++pavedAll;
+        }
+        std::snprintf(m, sizeof(m), "дорога от колодца до колодца: ничего поперёк в %d из %d, "
+                      "мощена (кроме бродов) в %d", clear, ROADS, pavedAll);
+        check(clear == ROADS && pavedAll == ROADS, m);
+    }
+
+    // ---- 2. Одно и то же зерно — один и тот же срез ----
+    {
+        const u64 seed = 0x5117CE;
+        const world::SlicePlan a = world::slicePlan(seed);
+        world::slicePlan(seed + 1);
+        world::slicePlan(seed + 2);   // вытеснить из памяти
+        const world::SlicePlan& b = world::slicePlan(seed);
+        bool same = a.dir == b.dir;
+        for (u32 r = 0; r < (u32)SliceRole::Count; ++r)
+            same &= a.sites[r].exists == b.sites[r].exists && a.sites[r].center == b.sites[r].center;
+        check(same, "срез — чистая функция зерна: посчитанный заново тот же");
+    }
+
+    // ---- 3. По вокселям: на башню поднимаются, в подземелье спускаются ----
+    i32 towers = 0, dungeons = 0, lanterns = 0;
+    constexpr i32 WALKED = 4;
+    for (i32 k = 0; k < WALKED; ++k) {
+        const u64 seed = (u64)(k + 11) * 0x9E3779B97F4A7C15ull + 7;
+        world::TerrainGenerator gen(seed);
+        const world::SlicePlan& p = world::slicePlan(seed);
+        Voxels v{ gen, seed, {}, {} };
+
+        const glm::ivec3 tc = p.at(SliceRole::Watchtower).center;
+        const i32 top = tc.y + world::WATCHTOWER_HEIGHT - 1;
+        // С крыльца у двери (стена +X) — на площадку.
+        if (walk(v, { tc.x + 7, tc.y - 1, tc.z - 3 },
+                 [&](glm::ivec3 q) {
+                     return q.y == top + 1 && std::abs(q.x - tc.x) <= 3 && std::abs(q.z - tc.z) <= 3;
+                 }, 10, tc))
+            ++towers;
+        if (v.at(tc.x, top + 2, tc.z) == world::LANTERN) ++lanterns;
+
+        const auto d = world::dungeonAt(p.at(SliceRole::Dungeon).cell.x,
+                                        p.at(SliceRole::Dungeon).cell.y, seed);
+        const glm::ivec2 door = world::dungeonEntrance(d.center, d.seed);
+        const i32 g = gen.surfaceHeight(door.x, door.y);
+        const glm::ivec3 mid{ (door.x + d.center.x) / 2, 0, (door.y + d.center.z) / 2 };
+        // С крыльца сторожки — в зал босса.
+        if (walk(v, { door.x + 7, g - 1, door.y - 3 },
+                 [&](glm::ivec3 q) {
+                     return std::abs(q.x - d.center.x) <= 3 && std::abs(q.z - d.center.z) <= 3 &&
+                            q.y <= d.center.y + 1;
+                 }, 90, mid))
+            ++dungeons;
+    }
+    std::snprintf(m, sizeof(m), "пешком по вокселям: на площадку башни %d из %d, с фонарём %d; "
+                  "от сторожки до зала босса %d из %d", towers, WALKED, lanterns, dungeons, WALKED);
+    check(towers == WALKED && lanterns == WALKED && dungeons == WALKED, m);
+
+    // ---- 4. Цепочка ведёт по срезу по порядку ----
+    i32 chains = 0;
+    for (i32 k = 0; k < 3; ++k) {
+        const u64 seed = (u64)(k + 21) * 0x2545F4914F6CDD1Dull + 5;
+        world::ChunkManager world(seed, 1);
+        const auto& gen = world.generator();
+        const world::SlicePlan& p = world::slicePlan(seed);
+        const glm::ivec3 home = p.at(SliceRole::StartVillage).center;
+        ecs::Registry reg;
+        const ecs::Entity player = reg.create();
+        reg.add(player, ecs::Transform{});
+        reg.add(player, quests::QuestLog{});
+
+        bool ok = true;
+        auto next = [&]() -> const quests::Quest* {
+            const ecs::Entity e = quests::offerStoryChapter(reg, world, player, home);
+            const quests::Quest* q = e.valid() ? reg.get<quests::Quest>(e) : nullptr;
+            if (q) quests::completeStoryChapter(reg, player, q->id);
+            return q;
+        };
+        const quests::Quest* q1 = next();
+        ok &= q1 && q1->tmpl.targetLocation == p.at(SliceRole::NextVillage).center;
+        const quests::Quest* q2 = next();
+        const glm::ivec3 tc = p.at(SliceRole::Watchtower).center;
+        ok &= q2 && q2->tmpl.targetLocation ==
+                        glm::ivec3(tc.x, tc.y + world::WATCHTOWER_HEIGHT, tc.z);
+        const quests::Quest* q3 = next();
+        const auto tr = world::treasureAt(p.at(SliceRole::Ruin).cell.x,
+                                          p.at(SliceRole::Ruin).cell.y, seed, &gen);
+        ok &= q3 && q3->tmpl.type == quests::QuestType::Treasure && q3->tmpl.targetLocation == tr.center;
+        const quests::Quest* q4 = next();
+        const auto l = world::lairAt(p.at(SliceRole::Lair).cell.x, p.at(SliceRole::Lair).cell.y,
+                                     seed, &gen);
+        ok &= q4 && q4->tmpl.targetLocation == l.center && q4->tmpl.targetMobId == lairMob(l.kind);
+        const quests::Quest* q5 = next();
+        const auto d = world::dungeonAt(p.at(SliceRole::Dungeon).cell.x,
+                                        p.at(SliceRole::Dungeon).cell.y, seed);
+        ok &= q5 && q5->tmpl.targetLocation == d.center &&
+              q5->tmpl.targetMobId == mobs::bossForDungeon(d.seed) && q5->tmpl.requiredCount == 1 &&
+              mobs::mobRegistry().get(q5->tmpl.targetMobId).isBoss;
+        if (ok) ++chains;
+    }
+    std::snprintf(m, sizeof(m), "главы 1–5 от стартовой деревни: соседи, башня, клад под руиной, "
+                  "логово, босс подземелья — по срезу в %d мирах из 3", chains);
+    check(chains == 3, m);
+
+    // ---- 5. Побеждённого босса глава не заказывает ----
+    {
+        const u64 seed = 0xB055;
+        world::ChunkManager world(seed, 1);
+        const world::SlicePlan& p = world::slicePlan(seed);
+        const glm::ivec2 dc = p.at(SliceRole::Dungeon).cell;
+        mobs::Spawner sp;
+        sp.setDefeatedBosses({ mobs::Spawner::siteKey(dc.x, dc.y) });
+        ecs::Registry reg;
+        reg.setService<mobs::Spawner>(&sp);
+        const ecs::Entity player = reg.create();
+        reg.add(player, ecs::Transform{});
+        reg.add(player, quests::QuestLog{});
+        reg.add(player, quests::StoryProgress{ 4, 0 });
+        const ecs::Entity e = quests::offerStoryChapter(reg, world, player,
+                                                        p.at(SliceRole::StartVillage).center);
+        const quests::Quest* q = e.valid() ? reg.get<quests::Quest>(e) : nullptr;
+        check(!q || q->tmpl.targetLocation != world::dungeonAt(dc.x, dc.y, seed).center,
+              "босс среза побеждён — глава ведёт к другому подземелью или ждёт");
+        reg.setService<mobs::Spawner>(nullptr);
+    }
+}
+
+// ------------------------------------------------------------
+// Потоковая загрузка: бюджет на кадр и порядок от ближнего
+//
+// Чанк — это четверть мегабайта вокселей, и дорого в нём не
+// выделение памяти (четыре микросекунды), а первое касание страниц:
+// их обнуляет ядро. Замер: двести созданных и УДЕРЖАННЫХ чанков —
+// шестнадцать с половиной миллисекунд; двести созданных и тут же
+// отпущенных — одна, потому что аллокатор отдаёт тот же блок.
+//
+// update() заводил весь недостающий круг разом, и на старте и после
+// любого рывка это был ровно такой провал: долгая сессия
+// (tools/soak) показывала пик world.update в 19-21 мс на каждом
+// перемещении, и ни на чём другом.
+//
+// Проверяется не время — оно на разных машинах разное, — а два
+// свойства, из которых оно следует: за кадр заводится не больше
+// бюджета, и заводится всегда ближнее.
+// ------------------------------------------------------------
+void testChunkStreamingIsBudgeted() {
+    group("мир: потоковая загрузка по бюджету, от ближнего к дальнему");
+
+    world::blocks();
+    const i32 VD = 8;
+    world::ChunkManager mgr(0xA1B2C3D4ULL, VD);
+
+    // Один кадр на пустом мире.
+    mgr.update({ 4.f, 70.f, 4.f });
+    const usize afterOne = mgr.loadedChunks();
+
+    check(afterOne > 0, "за первый кадр что-то заводится");
+    check(afterOne <= 16,
+          "за кадр заводится горстка чанков, а не весь круг");
+    // Круг радиусом 8 — это больше двух сотен чанков. Если бы бюджета
+    // не было, первый же кадр завёл бы их все.
+    check(afterOne < 100, "весь круг за один кадр не заводится");
+
+    check(mgr.findChunk(0, 0) != nullptr,
+          "чанк под игроком заведён в первом же кадре");
+
+    // Главное свойство: всё заведённое ближе всего незаведённого.
+    // Именно оно означает «мир нарастает вокруг игрока», и именно оно
+    // ломается, если обход вернуть к растровому.
+    {
+        i32 worstCreated = -1, bestMissing = 1 << 30;
+        for (i32 dz = -VD; dz <= VD; ++dz)
+            for (i32 dx = -VD; dx <= VD; ++dx) {
+                const i32 d2 = dx * dx + dz * dz;
+                if (d2 > VD * VD) continue;
+                const bool have = mgr.findChunk(dx, dz) != nullptr;
+                if (have) { if (d2 > worstCreated) worstCreated = d2; }
+                else      { if (d2 < bestMissing)  bestMissing  = d2; }
+            }
+        check(worstCreated >= 0, "хоть один чанк заведён");
+        check(worstCreated <= bestMissing,
+              "самый дальний заведённый не дальше самого ближнего незаведённого");
+    }
+
+    // За много кадров круг наполняется целиком — бюджет откладывает
+    // работу, а не отменяет её.
+    for (int i = 0; i < 400; ++i) mgr.update({ 4.f, 70.f, 4.f });
+    {
+        usize inCircle = 0, have = 0;
+        for (i32 dz = -VD; dz <= VD; ++dz)
+            for (i32 dx = -VD; dx <= VD; ++dx) {
+                if (dx * dx + dz * dz > VD * VD) continue;
+                ++inCircle;
+                if (mgr.findChunk(dx, dz)) ++have;
+            }
+        check(have == inCircle, "за несколько кадров круг наполняется весь");
+        check(inCircle > 150, "круг и правда большой (иначе проверка ни о чём)");
+    }
+
+    // Установившийся режим: заводить нечего, и update() ничего не
+    // создаёт. Иначе бюджет превратился бы в вечную подкачку.
+    const usize settled = mgr.loadedChunks();
+    mgr.update({ 4.f, 70.f, 4.f });
+    check(mgr.loadedChunks() == settled,
+          "на месте update() ничего не заводит заново");
+}
+
+// ------------------------------------------------------------
+// Высота поверхности берётся из чанка, а не считается заново
+//
+// TerrainGenerator::surfaceHeight — это полный расчёт колонки: все
+// шумовые поля биома плюс три октавы рельефа. Замер: полмикросекунды
+// на колонку. Миникарта звала его шестнадцать тысяч раз за проход
+// (7.8 мс из 7.85 мс всего прохода), трава — шестьсот раз за
+// пересборку. Оба раза — для местности, уже лежащей в памяти.
+//
+// Теперь генерация складывает высоты в Chunk::surfaceY, а
+// VoxelReader::surfaceAt отдаёт их. Ценность этого держится целиком
+// на одном: отданное число обязано СОВПАДАТЬ с тем, что вернул бы
+// генератор. Иначе трава разъедется с рельефом.
+// ------------------------------------------------------------
+void testSurfaceHeightCacheMatchesGenerator() {
+    group("мир: высота поверхности из чанка равна высоте от генератора");
+
+    world::blocks();
+    jobs::gJobs.start(2);
+    {
+        world::ChunkManager mgr(0x5A17ULL, 2);
+
+        bool ready = false;
+        for (int i = 0; i < 500 && !ready; ++i) {
+            mgr.update({ 8.f, 70.f, 8.f });
+            ready = mgr.isReadyAt(8, 8) && mgr.isReadyAt(40, 40);
+            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        check(ready, "чанки сгенерированы");
+
+        if (ready) {
+            world::VoxelReader rd(mgr);
+            // Весь чанк (0,0) и кусок соседнего: переход через границу
+            // чанка — там, где индексация проще всего перепутать.
+            usize checked = 0, mismatch = 0;
+            i32 firstBadX = 0, firstBadZ = 0, gotBad = 0, wantBad = 0;
+            for (i32 wz = 0; wz < world::CHUNK_SIZE + 8; ++wz)
+                for (i32 wx = 0; wx < world::CHUNK_SIZE + 8; ++wx) {
+                    const i32 got  = rd.surfaceAt(wx, wz);
+                    const i32 want = mgr.generator().surfaceHeight(wx, wz);
+                    ++checked;
+                    if (got != want) {
+                        if (!mismatch) {
+                            firstBadX = wx; firstBadZ = wz;
+                            gotBad = got; wantBad = want;
+                        }
+                        ++mismatch;
+                    }
+                }
+            if (mismatch)
+                std::printf("    (первое расхождение: %d,%d — из чанка %d, "
+                            "от генератора %d; всего %zu из %zu)\n",
+                            firstBadX, firstBadZ, gotBad, wantBad,
+                            mismatch, checked);
+            check(checked > 1500, "проверено достаточно колонок");
+            check(mismatch == 0, "высота из чанка совпадает с высотой генератора");
+
+            // Отрицательные координаты: маска и сдвиг там ведут себя
+            // иначе, чем деление, и это классическое место ошибки.
+            usize negMismatch = 0;
+            for (i32 wz = -40; wz < -8; ++wz)
+                for (i32 wx = -40; wx < -8; ++wx)
+                    if (rd.surfaceAt(wx, wz) != mgr.generator().surfaceHeight(wx, wz))
+                        ++negMismatch;
+            check(negMismatch == 0,
+                  "и на отрицательных координатах тоже");
+
+            // Незагруженный чанк: запасной путь обязан дать то же
+            // самое, просто медленнее.
+            const i32 farX = 100000, farZ = -70000;
+            check(mgr.findChunk(farX >> 5, farZ >> 5) == nullptr,
+                  "дальний чанк и правда не загружен");
+            check(rd.surfaceAt(farX, farZ) ==
+                      mgr.generator().surfaceHeight(farX, farZ),
+                  "для незагруженного чанка считает генератор");
+        }
+    }
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Задача, пережившая свой мир
+//
+// ChunkManager раздаёт фоновым задачам сырой указатель на себя, а
+// деструктор дожидается этих задач. Дождаться он умеет только пока
+// планировщик крутится — и ровно два пути ведут мимо:
+//
+//   * планировщик остановили раньше мира: очередь никто не разберёт,
+//     счётчик не сдвинется, деструктор пишет в журнал и идёт дальше;
+//   * задачи не уложились в пять секунд: то же самое.
+//
+// На обоих в очереди оставались задачи с указателем на освобождённую
+// память, и первый же запуск планировщика их выполнял. В приложении
+// это не стреляло только потому, что порядок вызовов выверен вручную
+// (releaseWorld строго до jobs::gJobs.stop()) — то есть держалось на
+// комментарии, а не на устройстве кода. В проверках воспроизводилось
+// падением в десяти прогонах из десяти.
+//
+// Утверждение здесь — «процесс дожил до конца». Это честно: у
+// обращения к освобождённой памяти нет другого наблюдаемого следа.
+// Чтобы оно не было пустым, память между смертью мира и запуском
+// планировщика намеренно занимается и портится: тогда обращение по
+// старому указателю почти наверняка попадёт в чужое и упадёт.
+// ------------------------------------------------------------
+void testJobsOutlivingTheirWorldAreSafe() {
+    group("мир: задачи, пережившие свой мир, ничего не трогают");
+
+    world::blocks();
+    // Планировщик остановлен: это и есть тот самый порядок.
+    check(!jobs::gJobs.running(), "планировщик остановлен");
+
+    std::vector<std::shared_ptr<world::Chunk>> kept;
+    usize queued = 0;
+
+    for (int round = 0; round < 3; ++round) {
+        {
+            world::ChunkManager mgr(0xFEEDULL + (u64)round, 4);
+            // Много кадров — много заведённых чанков и, значит, много
+            // задач генерации, которым никогда не суждено выполниться
+            // при жизни этого мира.
+            for (int i = 0; i < 60; ++i) mgr.update({ 0.f, 70.f, 0.f });
+            queued += mgr.pendingJobs();
+            // Держим чанк живым за пределами мира: если задача мёртвого
+            // мира всё-таки отработает, она его сгенерирует.
+            if (auto c = mgr.findChunk(0, 0)) kept.push_back(c);
+        }   // мир разрушен, задачи остались в очереди
+
+        // Занимаем и портим освободившуюся память, чтобы обращение по
+        // старому указателю попало в чужое, а не в случайно уцелевшее.
+        {
+            std::vector<std::vector<u8>> rubble;
+            for (int i = 0; i < 64; ++i) rubble.emplace_back(64 * 1024, (u8)0xA5);
+            volatile u8 sink = 0;
+            for (const auto& r : rubble) sink = (u8)(sink ^ r[0]);
+            (void)sink;
+        }
+    }
+
+    check(queued > 0, "задачи и правда остались неразобранными");
+    check(!kept.empty(), "чанки мёртвых миров удержаны");
+
+    // А теперь запускаем планировщик: очередь разбирается.
+    jobs::gJobs.start(3);
+    for (int i = 0; i < 100 && jobs::gJobs.running(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    jobs::gJobs.stop();
+
+    check(true, "очередь разобрана, процесс жив");
+
+    usize generated = 0;
+    for (const auto& c : kept)
+        if (c->generated.load(std::memory_order_acquire)) ++generated;
+    check(generated == 0,
+          "задача мёртвого мира не сгенерировала его чанк");
+}
+
+// ------------------------------------------------------------
+// Очередь готовых мешей не теряет чанков
+//
+// Пока уровней детализации было четыре, рендер сам заказывал меш,
+// которого у него нет: каждый кадр отбор смотрел, какой уровень нужен
+// чанку, какой лежит в видеопамяти, и разницу заказывал заново. Это
+// заодно было и страховкой. Если меш забрали из очереди, но выгрузить
+// не смогли — не открылся пакет передачи, кончился staging-пул на
+// пике загрузки мира, не создался буфер, — потеря исправлялась сама
+// на следующем кадре, и никто про неё не знал.
+//
+// Уровней больше нет, и заказывать «недостающий уровень» рендеру
+// нечего: о чанке он узнаёт ТОЛЬКО из очереди готовых мешей, и ровно
+// один раз. Значит, забрать меш и не выгрузить — теперь навсегда: на
+// его месте останется дыра в ландшафте до следующей правки блока по
+// соседству, то есть, скорее всего, до конца сессии.
+//
+// Проверяется путь возврата: неудавшуюся выгрузку можно отдать
+// обратно в очередь, и она приедет снова.
+// ------------------------------------------------------------
+void testMeshQueueLosesNothing() {
+    group("мир: очередь мешей не теряет чанков");
+
+    world::blocks();
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+    world::ChunkManager mgr(0x9E3779B9ULL, 2);
+
+    // Забираем всё, что успевает построиться. Меширование идёт в
+    // фоне, поэтому пустая очередь означает не «всё приехало», а
+    // «ещё считают»: между пустыми выборками ждём.
+    //
+    // Пока не приехало ничего, ждём дольше: первый чанк у точки
+    // появления сперва ждёт плитку гидросети — водосборы на две
+    // тысячи блоков вокруг, — и первые десятки миллисекунд очередь
+    // законно пуста.
+    std::vector<world::MeshReady> first;
+    int idle = 0;
+    for (int spin = 0; spin < 4000 && idle < (first.empty() ? 3000 : 50); ++spin) {
+        mgr.update({ 0.f, 70.f, 0.f });
+        auto batch = mgr.pollMeshesReady();
+        if (batch.empty()) {
+            ++idle;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            continue;
+        }
+        idle = 0;
+        for (auto& m : batch) first.push_back(std::move(m));
+    }
+    check(!first.empty(), "меши доезжают до очереди");
+    check(mgr.pollMeshesReady().empty(), "очередь исчерпана");
+    if (first.empty()) return;
+
+    // Один и тот же чанк мог приехать несколько раз: соседи
+    // достраиваются и заказывают перестройку. Считаем чанки, а не
+    // записи.
+    std::vector<std::shared_ptr<world::Chunk>> uniq;
+    for (auto& m : first) {
+        bool seen = false;
+        for (auto& u : uniq) if (u == m.chunk) { seen = true; break; }
+        if (!seen) uniq.push_back(m.chunk);
+    }
+
+    usize withQuads = 0;
+    for (auto& c : uniq) {
+        std::lock_guard lk(c->meshMutex);
+        if (c->mesh.built) ++withQuads;
+    }
+    check(withQuads > 0, "у забранных мешей есть квады");
+
+    // Главное: меш, который не удалось выгрузить, возвращается в
+    // очередь. Иначе на его месте останется дыра до конца сессии.
+    for (auto& c : uniq) mgr.requeueMesh(c);
+    auto again = mgr.pollMeshesReady();
+    check(again.size() == withQuads,
+          "возвращённые меши приезжают снова, все до одного");
+    if (again.empty()) return;
+
+    // Дважды вернуть один и тот же меш — это одна запись в очереди, а
+    // не две: иначе рендер выгрузит его вторично и потратит на это
+    // целый слот кадрового бюджета.
+    for (auto& m : again) mgr.requeueMesh(m.chunk);
+    for (auto& m : again) mgr.requeueMesh(m.chunk);
+    auto third = mgr.pollMeshesReady();
+    check(third.size() == again.size(), "повторный возврат не двоит очередь");
+    if (third.empty()) return;
+
+    // Чанк без квадов возвращать нечего: если бы возврат этого не
+    // проверял, рендер получал бы его каждый кадр, не мог бы выгрузить
+    // (выгружать нечего) и возвращал бы обратно — бесконечный круг на
+    // ровном месте.
+    auto probe = third.front().chunk;
+    {
+        std::lock_guard lk(probe->meshMutex);
+        probe->mesh.built = false;
+    }
+    mgr.requeueMesh(probe);
+    auto afterEmpty = mgr.pollMeshesReady();
+    usize probeSeen = 0;
+    for (auto& m : afterEmpty) if (m.chunk == probe) ++probeSeen;
+    check(probeSeen == 0, "чанк без квадов в очередь не возвращается");
+
+    // Выгруженный чанк — тем более: его буферы рендер уже отпустил, а
+    // сам чанк вот-вот исчезнет.
+    auto gone = third.back().chunk;
+    {
+        std::lock_guard lk(gone->meshMutex);
+        gone->mesh.built = true;
+    }
+    mgr.removeChunks({ world::ChunkCoord{ gone->coord.x, gone->coord.z } });
+    mgr.requeueMesh(gone);
+    auto afterRemoved = mgr.pollMeshesReady();
+    usize goneSeen = 0;
+    for (auto& m : afterRemoved) if (m.chunk == gone) ++goneSeen;
+    check(goneSeen == 0, "выгруженный чанк в очередь не возвращается");
+
+    // И пустой указатель не роняет процесс: очередь чистят и из
+    // обработчика нехватки памяти, где чанк мог уже уйти.
+    mgr.requeueMesh(nullptr);
+    check(true, "пустой чанк возврат переживает");
+}
+
+// ------------------------------------------------------------
+// Нехватка памяти: миру есть что отдать
+//
+// Чанк — четверть мегабайта вокселей; в круге дальности их полторы
+// сотни, то есть под сорок мегабайт, и это ещё без мешей в
+// видеопамяти. APP_CMD_LOW_MEMORY при этом не делал НИЧЕГО, кроме
+// записи в журнал: система просила память, мир не отдавал ничего, и
+// выбор сводился к тому, что система убивала процесс целиком.
+//
+// Проверяется механизм, на который опирается обработчик: выгрузка
+// умеет работать по заданному радиусу, а не только по обычному кругу.
+
+// ------------------------------------------------------------
+// Мир не выходит за потолок памяти
+//
+// Сколько мегабайт занимает загруженный мир, раньше не спрашивал
+// никто: объём определялся ТОЛЬКО дальностью прорисовки. При
+// дальности 12 круг держит около 450 чанков — 115 МБ одних вокселей;
+// на планшете дальность больше, и предела не было вовсе. Система
+// узнаёт об этом раньше игры и сообщает единственным доступным ей
+// способом — APP_CMD_LOW_MEMORY, а следом снятием процесса.
+//
+// Теперь потолок есть, и мир держится под ним сам.
+// ------------------------------------------------------------
+void testWorldStaysWithinMemoryBudget() {
+    group("мир: потолок памяти соблюдается");
+
+    world::blocks();
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+
+    // Размер чанка считается от типа, а не записан числом.
+    const usize per = world::ChunkManager::CHUNK_BYTES;
+    char m[220];
+    std::snprintf(m, sizeof(m), "резидентный размер чанка: %zu КБ", per >> 10);
+    check(per > 200u * 1024u && per < 400u * 1024u, m);
+
+    std::snprintf(m, sizeof(m), "потолок по умолчанию: %zu МБ",
+                  world::ChunkManager::DEFAULT_MEMORY_BUDGET >> 20);
+    check(world::ChunkManager::DEFAULT_MEMORY_BUDGET == 512ull * 1024 * 1024, m);
+
+    {
+        world::ChunkManager mgr(0xB0DEULL, 8);
+        check(mgr.memoryBudget() == world::ChunkManager::DEFAULT_MEMORY_BUDGET,
+              "менеджер берёт потолок по умолчанию");
+        std::snprintf(m, sizeof(m), "в 512 МБ помещается чанков: %zu",
+                      mgr.chunkCapacity());
+        check(mgr.chunkCapacity() > 1500, m);
+    }
+
+    // Тесный потолок: круг заведомо больше того, что в него влезает.
+    {
+        const i32 VD = 6;
+        world::ChunkManager mgr(0xB0DEULL, VD);
+        const usize cap = 40;
+        mgr.setMemoryBudget(cap * per);
+        check(mgr.chunkCapacity() == cap, "потолок пересчитан в число чанков");
+
+        const glm::vec3 pos{ 0.f, 70.f, 0.f };
+        usize peak = 0;
+        for (int i = 0; i < 400; ++i) {
+            mgr.update(pos);
+            auto over = mgr.collectOverBudget(pos);
+            if (!over.empty()) mgr.removeChunks(over);
+            peak = std::max(peak, mgr.loadedChunks());
+        }
+
+        std::snprintf(m, sizeof(m),
+                      "круг без потолка держал бы больше: загружено %zu при вместимости %zu",
+                      mgr.loadedChunks(), cap);
+        check(mgr.loadedChunks() <= cap, m);
+        std::snprintf(m, sizeof(m), "за весь прогон не превысили потолок (пик %zu)", peak);
+        check(peak <= cap, m);
+        std::snprintf(m, sizeof(m), "занято %zu КБ при потолке %zu КБ",
+                      mgr.residentBytes() >> 10, mgr.memoryBudget() >> 10);
+        check(mgr.residentBytes() <= mgr.memoryBudget(), m);
+
+        // Выгоняются ДАЛЬНИЕ, а не случайные: под игроком мир обязан
+        // остаться, иначе он провалится сквозь него.
+        auto under = mgr.findChunk(0, 0);
+        check(under != nullptr, "чанк под игроком не выгружен");
+
+        // И то, что осталось, ближе того, что выгнали.
+        i32 worstKept = 0;
+        {
+            for (i32 dz = -VD - 2; dz <= VD + 2; ++dz)
+                for (i32 dx = -VD - 2; dx <= VD + 2; ++dx)
+                    if (mgr.findChunk(dx, dz))
+                        worstKept = std::max(worstKept, dx * dx + dz * dz);
+        }
+        // Всё оставшееся лежит в круге радиуса, который вмещает `cap`
+        // клеток: площадь круга радиуса r — pi*r^2.
+        const i32 limit = (i32)((f32)cap / 3.14159f) + 3;
+        std::snprintf(m, sizeof(m),
+                      "оставлены ближние: дальний из оставшихся на %d (предел %d)",
+                      worstKept, limit);
+        check(worstKept <= limit, m);
+    }
+
+    // Потолок выше круга ничего не выгоняет: он потолок, а не квота.
+    {
+        world::ChunkManager mgr(0xB0DEULL, 4);
+        for (int i = 0; i < 400; ++i) mgr.update({ 0.f, 70.f, 0.f });
+        const usize before = mgr.loadedChunks();
+        check(before > 20, "круг наполнен");
+        check(mgr.collectOverBudget({ 0.f, 70.f, 0.f }).empty(),
+              "при просторном потолке выгонять нечего");
+        check(mgr.loadedChunks() == before, "и ничего не выгнано");
+    }
+}
+
+// ------------------------------------------------------------
+void testUnloadAcceptsTighterRadius() {
+    group("мир: выгрузку можно попросить о радиусе потеснее");
+
+    world::blocks();
+    const i32 VD = 6;
+    world::ChunkManager mgr(0xDEADBEEFULL, VD);
+    for (int i = 0; i < 400; ++i) mgr.update({ 0.f, 70.f, 0.f });
+
+    const usize full = mgr.loadedChunks();
+    check(full > 80, "круг наполнен");
+
+    // Обычный круг с гистерезисом ничего не выбрасывает: всё в нём.
+    check(mgr.collectUnloadCandidates({ 0.f, 70.f, 0.f }).empty(),
+          "по обычному радиусу выгружать нечего");
+
+    // А по тесному — выбрасывает всё, что дальше него.
+    constexpr i32 KEEP = 3;
+    auto doomed = mgr.collectUnloadCandidates({ 0.f, 70.f, 0.f }, KEEP);
+    check(!doomed.empty(), "по тесному радиусу есть что выгрузить");
+    mgr.removeChunks(doomed);
+
+    const usize left = mgr.loadedChunks();
+    check(left < full, "чанков стало меньше");
+    check(left + doomed.size() == full, "выгружено ровно столько, сколько названо");
+
+    // Ближний круг цел: игрок не должен провалиться сквозь мир из-за
+    // того, что системе не хватило памяти.
+    usize nearMissing = 0, tooFarLeft = 0;
+    for (i32 dz = -KEEP; dz <= KEEP; ++dz)
+        for (i32 dx = -KEEP; dx <= KEEP; ++dx)
+            if (dx * dx + dz * dz <= KEEP * KEEP && !mgr.findChunk(dx, dz))
+                ++nearMissing;
+    for (i32 dz = -VD - 2; dz <= VD + 2; ++dz)
+        for (i32 dx = -VD - 2; dx <= VD + 2; ++dx)
+            if (dx * dx + dz * dz > KEEP * KEEP && mgr.findChunk(dx, dz))
+                ++tooFarLeft;
+    check(nearMissing == 0, "ближний круг вокруг игрока остался целым");
+    check(tooFarLeft == 0, "всё, что дальше тесного радиуса, выгружено");
+
+    // И потоковая загрузка возвращает мир обратно.
+    for (int i = 0; i < 400; ++i) mgr.update({ 0.f, 70.f, 0.f });
+    check(mgr.loadedChunks() == full, "круг восстанавливается сам");
+}
+
+// ------------------------------------------------------------
+// Лес из мелких растений: рощи, подлесок, стволы.
+//
+// Деревья больше не блоки: в чанке лежат короткие записи о растениях
+// (world/flora_types.h), а в сетке мира — только невидимые стволы, на
+// которых держатся столкновения и рубка. Проверяется то, что видит
+// игрок: лес густой, под ним подлесок и трава, каждый ствол стоит на
+// земле и целиком, и ни одно дерево не растёт вплотную к другому —
+// даже через границу чанков.
+// ------------------------------------------------------------
+void testForestGroves() {
+    group("лес: рощи, подлесок и стволы — из мелких растений");
+
+    world::blocks();
+    constexpr u64 SEED = 0xF04E57;
+    world::TerrainGenerator gen(SEED);
+
+    // Чанк глубоко в лесу: и он, и восемь соседей — лес.
+    i32 fcx = 0, fcz = 0;
+    bool found = false;
+    for (i32 r = 0; r < 80 && !found; ++r)
+        for (i32 a = -r; a <= r && !found; ++a)
+            for (i32 b = -r; b <= r && !found; ++b) {
+                if (std::max(std::abs(a), std::abs(b)) != r) continue;
+                bool all = true;
+                for (i32 k = -1; k <= 1 && all; ++k)
+                    for (i32 l = -1; l <= 1 && all; ++l)
+                        all = gen.biomeAt((a + k) * 32 + 16, (b + l) * 32 + 16) == world::Forest;
+                if (!all) continue;
+                fcx = a; fcz = b; found = true;
+            }
+    check(found, "лесной чанк нашёлся");
+    if (!found) return;
+
+    std::map<std::pair<i32, i32>, std::unique_ptr<world::Chunk>> chunks;
+    std::vector<world::TerrainGenerator::Column> cols;
+    for (i32 dz = -1; dz <= 1; ++dz)
+        for (i32 dx = -1; dx <= 1; ++dx) {
+            auto ch = std::make_unique<world::Chunk>();
+            ch->coord = { fcx + dx, 0, fcz + dz };
+            world::computeChunkColumns(gen, fcx + dx, fcz + dz, cols);
+            world::generateChunkVoxels(*ch, gen, cols.data(), SEED);
+            chunks.emplace(std::make_pair(fcx + dx, fcz + dz), std::move(ch));
+        }
+    const world::Chunk& mid = *chunks[{ fcx, fcz }];
+
+    // ---- Состав ----
+    usize trees = 0, under = 0, grass = 0;
+    for (const auto& f : mid.flora) {
+        if (world::floraIsTree(f.kind)) ++trees;
+        else if (f.kind == world::FloraKind::Bush || f.kind == world::FloraKind::Fern) ++under;
+        else if (f.kind == world::FloraKind::Grass || f.kind == world::FloraKind::TallGrass ||
+                 f.kind == world::FloraKind::Flowers) ++grass;
+    }
+    std::printf("       чанк (%d,%d): записей %zu — деревьев %zu, подлеска %zu, травы %zu\n",
+                fcx, fcz, mid.flora.size(), trees, under, grass);
+    // Густоту меряем площадкой три на три: один чанк вправе прийтись
+    // на прогалину — рощи и поляны для того и заведены.
+    usize treesAround = 0;
+    for (const auto& [key, ch] : chunks)
+        for (const auto& f : ch->flora) treesAround += world::floraIsTree(f.kind) ? 1u : 0u;
+    check(treesAround >= 9 * 10, "лес густой: в среднем больше десяти деревьев на чанк");
+    check(under > 0, "под деревьями подлесок");
+    check(grass > 0, "и трава на прогалинах");
+
+    // ---- Стволы: целиком, на земле, ровно по записи ----
+    int bad = 0;
+    usize trunkSum = 0, trunkVoxels = 0;
+    for (const auto& f : mid.flora) {
+        if (!world::floraIsTree(f.kind)) continue;
+        trunkSum += f.trunk;
+        const u16 core = f.kind == world::FloraKind::Cactus ? world::CACTUS_CORE : world::TRUNK;
+        for (i32 k = 0; k < f.trunk; ++k)
+            if (mid.at(f.lx, f.y + k, f.lz) != core) ++bad;
+        if (mid.at(f.lx, f.y + f.trunk, f.lz) == core) ++bad;   // ствол выше записи
+        if (!world::floraGroundOk(f.kind, mid.at(f.lx, f.y - 1, f.lz))) ++bad;
+    }
+    for (i32 y = 0; y < world::CHUNK_SIZE_Y; ++y)
+        for (i32 z = 0; z < world::CHUNK_SIZE; ++z)
+            for (i32 x = 0; x < world::CHUNK_SIZE; ++x) {
+                const u16 b = mid.at(x, y, z);
+                if (b == world::TRUNK || b == world::CACTUS_CORE) ++trunkVoxels;
+            }
+    check(bad == 0, "каждый ствол стоит на земле и целиком");
+    check(trunkVoxels == trunkSum, "и в сетке мира нет ничьих стволов");
+
+    // ---- Стволы не вплотную — и через шов ----
+    std::vector<glm::ivec2> pos;
+    for (const auto& [key, ch] : chunks)
+        for (const auto& f : ch->flora)
+            if (world::floraIsTree(f.kind))
+                pos.push_back({ key.first * 32 + f.lx, key.second * 32 + f.lz });
+    int tooClose = 0;
+    for (usize i = 0; i < pos.size(); ++i)
+        for (usize j = i + 1; j < pos.size(); ++j)
+            if (std::max(std::abs(pos[i].x - pos[j].x), std::abs(pos[i].y - pos[j].y)) < 2) ++tooClose;
+    {
+        char m[120];
+        std::snprintf(m, sizeof(m), "деревьев на площадке 3x3 чанка: %zu", pos.size());
+        check(true, m);
+    }
+    check(tooClose == 0, "стволы не стоят вплотную — и через границу чанков тоже");
+
+    // ---- Рощи и поляны ----
+    //
+    // Лес не ровный газон из деревьев: медленное поле рощ даёт и чащи,
+    // и прогалины. Меряем его по длинной прямой через весь лес.
+    usize dense = 0, open = 0, total = 0;
+    for (i32 t = 0; t < 4000; t += 8) {
+        const f32 g = world::floraGrove(gen, fcx * 32 + t, fcz * 32 + t / 3);
+        ++total;
+        if (g > 0.7f) ++dense;
+        if (g < 0.3f) ++open;
+    }
+    {
+        char m[120];
+        std::snprintf(m, sizeof(m), "чащ %.0f%%, прогалин %.0f%%",
+                      100.0 * (f64)dense / (f64)total, 100.0 * (f64)open / (f64)total);
+        check(true, m);
+    }
+    check(dense * 10 > total && open * 10 > total, "лес рощами: есть и чащи, и прогалины");
+
+    // ---- Деревья разного роста ----
+    //
+    // Рост — ступенью размера (world::FLORA_SIZE_SCALE), под которую
+    // модель собрана тем же вокселем: растянутое дерево вышло бы из
+    // сетки. Ступеней три, и встречаются все.
+    std::set<u8> sizes;
+    for (const auto& [key, ch] : chunks)
+        for (const auto& f : ch->flora)
+            if (world::floraIsTree(f.kind)) sizes.insert(f.size);
+    check(sizes.size() == world::FLORA_SIZES, "деревья разного роста: все ступени размера");
+}
+
+/// Проверка одного отрезка дороги в мире с данным зерном.
+///
+/// Считает, сколько точек середины пути вымощено и сколько заросло,
+/// и складывает в переданные счётчики. Одного зерна мало: дорога,
+/// прошедшая через равнину, не скажет ничего про дорогу через лес, а
+/// расчищает полотно как раз лес.
+void measureRoad(u64 SEED, int& sampledOut, int& pavedOut, int& woodedOut,
+                 int& midOut, int& wideOut)
+{
+    world::ChunkManager mgr(SEED, 1);
+    const RoadPair pair = findRoadPair(mgr.generator(), SEED);
+    if (!pair.found) return;
+
+    // Генерируем только те чанки, по которым идёт отрезок, с запасом
+    // в один чанк поперёк: класть дорогу целиком незачем, проверяем
+    // середину пути.
+    const glm::ivec3 A = pair.a.center, B = pair.b.center;
+    std::map<std::pair<i32, i32>, std::unique_ptr<world::Chunk>> gencache;
+    std::vector<world::TerrainGenerator::Column> cols;
+    auto chunkAt = [&](i32 cx, i32 cz) -> world::Chunk* {
+        auto key = std::make_pair(cx, cz);
+        auto it = gencache.find(key);
+        if (it != gencache.end()) return it->second.get();
+        auto ch = std::make_unique<world::Chunk>();
+        ch->coord = { cx, 0, cz };
+        world::computeChunkColumns(mgr.generator(), cx, cz, cols);
+        world::generateChunkVoxels(*ch, mgr.generator(), cols.data(), SEED);
+        world::Chunk* raw = ch.get();
+        gencache.emplace(key, std::move(ch));
+        return raw;
+    };
+    auto blockAt = [&](i32 wx, i32 wy, i32 wz) -> u16 {
+        const i32 cx = (i32)std::floor((f32)wx / world::CHUNK_SIZE);
+        const i32 cz = (i32)std::floor((f32)wz / world::CHUNK_SIZE);
+        world::Chunk* c = chunkAt(cx, cz);
+        const i32 lx = wx - cx * world::CHUNK_SIZE;
+        const i32 lz = wz - cz * world::CHUNK_SIZE;
+        if (!c->inBounds(lx, wy, lz)) return world::AIR;
+        return c->at(lx, wy, lz);
+    };
+    // Блок полотна — тот, на который putOnGround кладёт камень:
+    // surfaceHeight − 1. Искать «первый сверху» нельзя, над дорогой
+    // свисают кроны.
+    auto surfaceBlock = [&](i32 wx, i32 wz) -> u16 {
+        const i32 y = mgr.generator().surfaceHeight(wx, wz) - 1;
+        if (y < 1) return world::AIR;
+        return blockAt(wx, y, wz);
+    };
+
+    // ---- 1. Дорога идёт ----
+    //
+    // Смотрим середину пути: у самой деревни камень лежит и без
+    // дороги — там своя мостовая.
+    const i32 dxs = B.x - A.x, dzs = B.z - A.z;
+    const i32 steps = std::max(std::abs(dxs), std::abs(dzs));
+    if (steps < 100) return;
+
+    int sampled = 0, paved = 0, wooded = 0;
+    for (i32 i = steps * 15 / 100; i <= steps * 85 / 100; ++i) {
+        const i32 x = A.x + dxs * i / steps;
+        const i32 z = A.z + dzs * i / steps;
+        ++sampled;
+        // Высоту полотна спрашиваем у рельефа, а не ищем сверху:
+        // «первый блок сверху» над дорогой — это крона соседнего
+        // дуба, и по ней о дороге судить нельзя.
+        const i32 roadY = mgr.generator().surfaceHeight(x, z) - 1;
+        if (roadY < 1) continue;
+        if (blockAt(x, roadY, z) == world::STONE) ++paved;
+        // Дерево на полотне дорогу не украшает, а обрывает: по стволу
+        // не пройти. Смотрим ровно то, во что упрётся идущий, — три
+        // блока над камнем.
+        for (i32 y = roadY + 1; y <= roadY + 3; ++y) {
+            const u16 b = blockAt(x, y, z);
+            if (b == world::WOOD || b == world::LEAVES || b == world::CACTUS) {
+                ++wooded;
+                break;
+            }
+        }
+    }
+    sampledOut += sampled;
+    pavedOut   += paved;
+    woodedOut  += wooded;
+
+    // ---- 2. Полотно шириной в три блока ----
+    //
+    // Ширина — это не украшение: посыльный идёт по прямой между
+    // колодцами, а не по клетке, и на дорожке в один блок он бы с неё
+    // сходил.
+    const bool alongX = std::abs(dxs) >= std::abs(dzs);
+    for (i32 i = steps * 4 / 10; i <= steps * 6 / 10; ++i) {
+        const i32 x = A.x + dxs * i / steps;
+        const i32 z = A.z + dzs * i / steps;
+        if (surfaceBlock(x, z) != world::STONE) continue;
+        ++midOut;
+        int w = 0;
+        for (i32 k = -1; k <= 1; ++k)
+            if (surfaceBlock(alongX ? x : x + k, alongX ? z + k : z)
+                == world::STONE) ++w;
+        if (w == 3) ++wideOut;
+    }
+}
+
+void testRoadConnectsVillages() {
+    group("дороги: камень от деревни до деревни, и лес на неё не лезет");
+
+    world::blocks();
+
+    // Три зерна, а не одно: дорога через равнину о расчистке полотна
+    // не скажет ничего — зарастает она в лесу.
+    const u64 seeds[3] = { 0x2A0D, 0xF04E57, 4242 };
+    int sampled = 0, paved = 0, wooded = 0, midpoints = 0, wide = 0;
+    for (u64 sd : seeds)
+        measureRoad(sd, sampled, paved, wooded, midpoints, wide);
+
+    {
+        char m[180];
+        std::snprintf(m, sizeof(m),
+                      "три мира: точек %d, мощёных %d, заросших %d, "
+                      "замеров ширины %d из них полных %d",
+                      sampled, paved, wooded, midpoints, wide);
+        check(true, m);
+    }
+    check(sampled > 300, "есть что мерить");
+    check(paved * 10 >= sampled * 7,
+          "дорога вымощена почти на всём протяжении");
+    check(wooded == 0, "и ни одно дерево не выросло на ней");
+    check(midpoints > 30, "мощёных точек хватает для замера ширины");
+    check(wide * 10 >= midpoints * 8, "полотно шириной в три блока");
+
+    // ---- Дорога не строится дважды ----
+    //
+    // Отрезки кладутся только на восток и на юг. Обратного отрезка
+    // (с запада или с севера) быть не должно — иначе на перекрёстках
+    // дорог оказалось бы вдвое больше нужного.
+    {
+        constexpr u64 SEED = 0x2A0D;
+        world::ChunkManager mgr(SEED, 1);
+        const RoadPair pair = findRoadPair(mgr.generator(), SEED);
+        check(pair.found, "деревни-соседки нашлись");
+        if (!pair.found) return;
+        check(pair.a.center.y > 0 && pair.b.center.y > 0,
+              "у обеих известна высота колодца");
+        const i32 sxA = (i32)std::floor((f32)pair.a.center.x / 256.f);
+        const i32 szA = (i32)std::floor((f32)pair.a.center.z / 256.f);
+        int outgoing = 0;
+        if (world::villageAt(sxA + 1, szA, SEED, &mgr.generator()).exists) ++outgoing;
+        if (world::villageAt(sxA, szA + 1, SEED, &mgr.generator()).exists) ++outgoing;
+        check(outgoing >= 1, "из деревни выходит хотя бы одна дорога вперёд");
+    }
+}
+
+// ------------------------------------------------------------
+void testFallsTrapsAndAmbushes() {
+    group("опасности: обрыв, ловушка и засада");
+
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+
+    jobs::gJobs.start(2);
+    {
+        constexpr u64 SEED = 0xDEAD11;
+        world::ChunkManager world(SEED, 2);
+        bool ready = false;
+        for (int i = 0; i < 900 && !ready; ++i) {
+            world.update({ 8.f, 70.f, 8.f });
+            ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
+            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        check(ready, "мир построен");
+        if (!ready) { jobs::gJobs.stop(); return; }
+
+        // ---- 1. Падать больно, но не с крыльца ----
+        //
+        // Урона от падения не было вовсе: с любой высоты игрок
+        // приземлялся целым, и пропасть работала лифтом вниз.
+        const i32 surf = world.generator().surfaceHeight(8, 8) + 4;
+        for (i32 z = -6; z <= 10; ++z)
+            for (i32 x = -6; x <= 10; ++x) {
+                world.setVoxel(x, surf - 1, z, world::STONE);
+                for (i32 y = surf; y < surf + 60; ++y)
+                    world.setVoxel(x, y, z, world::AIR);
+            }
+
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(4.5f, (f32)surf, 4.5f));
+        auto* hp = reg.get<ecs::Health>(pl.entity());
+        check(hp != nullptr, "здоровье есть");
+        if (!hp) { jobs::gJobs.stop(); return; }
+
+        auto drop = [&](f32 blocks) {
+            hp->current = hp->max;
+            hp->invulnTime = 0.f;
+            pl.controller.setPosition({ 4.5f, (f32)surf + blocks, 4.5f });
+            f32 taken = 0.f;
+            for (int i = 0; i < 60 * 8; ++i) {
+                pl.update(world, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+                if (pl.lastFallDamage > 0.f) taken = pl.lastFallDamage;
+                if (pl.controller.state().onGround && i > 4) break;
+            }
+            return taken;
+        };
+
+        const f32 small = drop(3.f);
+        const f32 big   = drop(14.f);
+        {
+            char m[140];
+            std::snprintf(m, sizeof(m),
+                          "с трёх блоков снято %.0f, с четырнадцати — %.0f",
+                          (double)small, (double)big);
+            check(true, m);
+        }
+        check(small < 0.01f, "с трёх блоков спрыгивают безнаказанно");
+        check(big > 30.f, "а с четырнадцати — это уже обрыв");
+        check(big < hp->max, "но не смерть на месте с одной высоты");
+
+        // Вода ловит: прыжок в воду с обрыва — это спасение, а не
+        // тот же удар о землю.
+        //
+        // Глубокая вода и мелкая — разные случаи, и проверять надо
+        // оба. Вода гасит нырок по глубине: в глубокой игрок
+        // останавливается, не дойдя до дна, а в мелкой бьётся о дно
+        // с тем, что вода не успела погасить. Раньше скорость в воде
+        // резалась разом, и лужа по колено ловила падение с любой
+        // высоты.
+        {
+            for (i32 z = -6; z <= 10; ++z)
+                for (i32 x = -6; x <= 10; ++x)
+                    for (i32 y = surf; y < surf + 4; ++y)
+                        world.setVoxel(x, y, z, world::WATER);
+            check(drop(14.f) < 0.01f, "падение в глубокую воду не ранит");
+
+            for (i32 z = -6; z <= 10; ++z)
+                for (i32 x = -6; x <= 10; ++x)
+                    for (i32 y = surf; y < surf + 4; ++y)
+                        world.setVoxel(x, y, z, y == surf ? world::WATER
+                                                          : world::AIR);
+            const f32 puddle = drop(14.f);
+            {
+                char m[140];
+                std::snprintf(m, sizeof(m),
+                              "в лужу по колено с четырнадцати — %.0f (о камень %.0f)",
+                              (double)puddle, (double)big);
+                check(true, m);
+            }
+            check(puddle > 5.f && puddle < big * 0.6f,
+                  "лужа по колено смягчает удар о дно, но не отменяет");
+
+            // И главное: нырнувший ВЫХОДИТ НА БЕРЕГ, то есть
+            // приземляется. Без сброса высоты в воде ему засчитали
+            // бы падение, случившееся минуту назад.
+            // Берег: ровная плита подальше на восток, чтобы
+            // выплывший вышел на неё, а не на первый же природный
+            // уступ — уступ мерил бы себя, а не прежнее падение.
+            //
+            // Уровень берега — вровень с водой, а не на дне озера:
+            // иначе выход из воды сам по себе был бы шагом вниз на
+            // пять блоков, и мерили бы мы его.
+            for (i32 z = -6; z <= 10; ++z)
+                for (i32 x = 3; x <= 48; ++x) {
+                    for (i32 y = surf - 1; y <= surf + 3; ++y)
+                        world.setVoxel(x, y, z, world::STONE);
+                    for (i32 y = surf + 4; y < surf + 24; ++y)
+                        world.setVoxel(x, y, z, world::AIR);
+                }
+            for (i32 z = -6; z <= 10; ++z)
+                for (i32 x = -6; x <= 2; ++x)
+                    for (i32 y = surf; y < surf + 5; ++y)
+                        world.setVoxel(x, y, z, world::WATER);
+            hp->current = hp->max;
+            hp->invulnTime = 0.f;
+            pl.controller.setPosition({ 0.5f, (f32)surf + 20.f, 4.5f });
+            f32 ashore = 0.f;
+            {
+                player::PlayerInput swimOut;
+                // При нулевом рыскании «вправо» — это -X, поэтому к
+                // берегу на востоке гребут влево. Ось джойстика, а
+                // не сторона света.
+                swimOut.moveAxis = { -1.f, 0.f };
+                bool wasWet = false;
+                for (int i = 0; i < 60 * 12; ++i) {
+                    // Сперва просто падаем, потом гребём к берегу.
+                    pl.update(world, i < 120 ? player::PlayerInput{} : swimOut,
+                              1.f / 60.f, 0.f, 0.f);
+                    if (pl.lastFallDamage > 0.f) ashore = pl.lastFallDamage;
+                    const auto& st = pl.controller.state();
+                    if (st.inWater) wasWet = true;
+                    // Как только выбрался на сушу — довольно: дальше
+                    // начинается настоящий рельеф с настоящими
+                    // уступами, и мерить он будет уже их.
+                    if (wasWet && !st.inWater && st.onGround) break;
+                }
+                check(wasWet, "в воду он и правда попал");
+            }
+            {
+                char m[140];
+                std::snprintf(m, sizeof(m),
+                              "выйдя на берег после ныряния, получил %.0f (x=%.1f)",
+                              (double)ashore,
+                              (double)pl.controller.state().position.x);
+                check(true, m);
+            }
+            check(ashore < 0.01f,
+                  "вышедшему из воды не засчитывают прежнее падение");
+
+            for (i32 z = -6; z <= 10; ++z)
+                for (i32 x = -6; x <= 10; ++x)
+                    for (i32 y = surf; y < surf + 5; ++y)
+                        world.setVoxel(x, y, z, world::AIR);
+        }
+
+        // ---- 2. Ловушка бьёт того, кто наступил ----
+        {
+            ecs::Registry treg;
+            player::Player tp;
+            tp.init(treg, glm::vec3(100.5f, 64.f, 100.5f));
+            auto* thp = treg.get<ecs::Health>(tp.entity());
+            check(thp != nullptr, "здоровье у наступившего есть");
+            if (thp) {
+                const ecs::Entity t = treg.create();
+                ecs::Transform tf;
+                tf.position = { 100.5f, 64.f, 100.5f };
+                treg.add(t, tf);
+                treg.add(t, hazards::Trap{});
+                treg.add(t, hazards::TrapTag{ 7 });
+
+                const f32 before = thp->current;
+                const f32 hit = hazards::tickTraps(treg, tp.entity(),
+                                                   tf.position, 1.f / 60.f);
+                check(hit > 0.f, "ловушка сработала");
+                check(thp->current < before, "и сняла здоровье");
+
+                // Второй раз подряд — нет: она разряжена.
+                thp->invulnTime = 0.f;
+                const f32 again = hazards::tickTraps(treg, tp.entity(),
+                                                     tf.position, 1.f / 60.f);
+                check(again < 0.01f, "разряженная ловушка не бьёт");
+
+                // Мимо не бьёт даже взведённая.
+                if (auto* tr = treg.get<hazards::Trap>(t)) tr->armed = true;
+                thp->invulnTime = 0.f;
+                const f32 miss = hazards::tickTraps(
+                    treg, tp.entity(), tf.position + glm::vec3(6.f, 0.f, 0.f),
+                    1.f / 60.f);
+                check(miss < 0.01f, "а того, кто прошёл стороной, не задевает");
+            }
+        }
+
+        // ---- 3. Ловушки стоят там, где строят, а не где попало ----
+        {
+            std::vector<hazards::TrapPoint> pts;
+            // Ищем подземелье и смотрим, что у него есть ловушки.
+            world::DungeonSite d;
+            for (i32 sz = -6; sz <= 6 && !d.exists; ++sz)
+                for (i32 sx = -6; sx <= 6 && !d.exists; ++sx)
+                    d = world::dungeonAt(sx, sz, SEED);
+            check(d.exists, "подземелье для разбора найдено");
+            if (d.exists) {
+                hazards::trapPointsNear(
+                    { (f32)d.center.x, (f32)d.center.y, (f32)d.center.z },
+                    SEED, world.generator(), pts);
+                int mine = 0;
+                for (const auto& p : pts) {
+                    const i32 dd = std::abs(p.pos.x - d.center.x) +
+                                   std::abs(p.pos.z - d.center.z);
+                    if (dd < 40) ++mine;
+                }
+                char m[120];
+                std::snprintf(m, sizeof(m), "у подземелья ловушек %d из %d рядом",
+                              mine, (int)pts.size());
+                check(true, m);
+                check(mine >= 3, "в подземелье есть ловушки");
+            }
+
+            // А в чистом поле — ни одной.
+            hazards::trapPointsNear({ 4000.f, 64.f, 4000.f }, SEED,
+                                    world.generator(), pts);
+            bool bare = true;
+            for (i32 sz = 14; sz <= 16 && bare; ++sz)
+                for (i32 sx = 14; sx <= 16 && bare; ++sx)
+                    if (world::dungeonAt(sx, sz, SEED).exists ||
+                        world::castleAt(sx, sz, SEED, &world.generator()).exists)
+                        bare = false;
+            if (bare) check(pts.empty(), "в чистом поле ловушек нет");
+            else check(true, "рядом с той точкой есть постройка — проверка пропущена");
+        }
+
+        // ---- 4. Засада выходит разом ----
+        {
+            // Ищем пару соседних деревень — там же, где applyRoads
+            // кладёт дорогу.
+            world::VillageSite a, b;
+            for (i32 sz = -10; sz <= 10 && !b.exists; ++sz)
+                for (i32 sx = -10; sx <= 10 && !b.exists; ++sx) {
+                    const auto v = world::villageAt(sx, sz, SEED, &world.generator());
+                    if (!v.exists) continue;
+                    const auto e = world::villageAt(sx + 1, sz, SEED, &world.generator());
+                    if (e.exists) { a = v; b = e; }
+                }
+            check(b.exists, "дорога между деревнями найдена");
+            if (b.exists) {
+                // Засада стоит где-то на трети-двух третях пути.
+                // Идём по дороге и смотрим, нарвёмся ли.
+                world::ChunkManager w2(SEED, 3);
+                ecs::Registry areg;
+                mobs::Spawner sp;
+                world::DayCycle day;
+                day.reset(0.5f);
+
+                int sprung = 0;
+                for (int k = 30; k <= 70 && sprung == 0; k += 2) {
+                    const f32 t = (f32)k / 100.f;
+                    const glm::vec3 p{
+                        (f32)a.center.x + ((f32)b.center.x - (f32)a.center.x) * t,
+                        (f32)a.center.y,
+                        (f32)a.center.z + ((f32)b.center.z - (f32)a.center.z) * t };
+                    bool ok = false;
+                    for (int i = 0; i < 700 && !ok; ++i) {
+                        w2.update(p);
+                        ok = w2.isReadyAt((i32)p.x, (i32)p.z) && w2.pendingJobs() == 0;
+                        if (!ok) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    }
+                    if (!ok) continue;
+                    const u32 before = (u32)areg.pool<mobs::MobTag>().size();
+                    for (int i = 0; i < 60; ++i)
+                        sp.update(w2, nextTick(areg), sim::one({ ecs::Entity{}, p }), day, SEED, 1.f / 60.f);
+                    const u32 after = (u32)areg.pool<mobs::MobTag>().size();
+                    if (sp.sprungAmbushCount() > 0) {
+                        sprung = (int)(after - before);
+                        char m[140];
+                        std::snprintf(m, sizeof(m),
+                                      "на дороге нарвались: вышло разом %d", sprung);
+                        check(true, m);
+                    }
+                }
+                check(sprung >= 2, "засада выходит группой, а не по одному");
+
+                // Второй раз то же место не стреляет.
+                const u32 was = sp.sprungAmbushCount();
+                const glm::vec3 mid{
+                    (f32)(a.center.x + b.center.x) * 0.5f,
+                    (f32)a.center.y,
+                    (f32)(a.center.z + b.center.z) * 0.5f };
+                for (int i = 0; i < 300; ++i)
+                    sp.update(w2, nextTick(areg), sim::one({ ecs::Entity{}, mid }), day, SEED, 1.f / 60.f);
+                check(sp.sprungAmbushCount() == was,
+                      "и второй раз в том же месте не повторяется");
+            }
+        }
+
+        // ---- 5. Провал: дыра до самого низа ----
+        {
+            world::SinkholeSite s;
+            for (i32 sz = -10; sz <= 10 && !s.exists; ++sz)
+                for (i32 sx = -10; sx <= 10 && !s.exists; ++sx)
+                    s = world::sinkholeAt(sx, sz, SEED, &world.generator());
+            check(s.exists, "провал в мире найден");
+            if (s.exists) {
+                check(s.radius >= 5, "устье шириной с обрыв, а не с колодец");
+                const i32 cxc = (i32)std::floor((f32)s.center.x / world::CHUNK_SIZE);
+                const i32 czc = (i32)std::floor((f32)s.center.z / world::CHUNK_SIZE);
+                world::Chunk ch;
+                ch.coord = { cxc, 0, czc };
+                std::vector<world::TerrainGenerator::Column> cols;
+                world::computeChunkColumns(world.generator(), cxc, czc, cols);
+                world::generateChunkVoxels(ch, world.generator(), cols.data(), SEED);
+                const i32 lx = s.center.x - cxc * world::CHUNK_SIZE;
+                const i32 lz = s.center.z - czc * world::CHUNK_SIZE;
+                check(ch.inBounds(lx, s.center.y, lz), "середина провала в чанке");
+                if (ch.inBounds(lx, s.center.y, lz)) {
+                    int air = 0;
+                    for (i32 y = s.bottom; y <= s.center.y; ++y)
+                        if (ch.at(lx, y, lz) == world::AIR) ++air;
+                    const i32 depth = s.center.y - s.bottom + 1;
+                    char m[140];
+                    std::snprintf(m, sizeof(m), "в устье пусто на %d из %d блоков",
+                                  air, depth);
+                    check(true, m);
+                    check(air * 10 >= depth * 9, "провал пуст до самого дна");
+                    check(depth > (i32)player::FALL_SAFE_BLOCKS * 3,
+                          "и глубок настолько, что падение в него ранит");
+                    check(ch.at(lx, s.bottom - 1, lz) == world::STONE,
+                          "а дно каменное — сквозь него не проваливаются");
+                }
+            }
+        }
+    }
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+void testSwampsAndWitches() {
+    group("болота и ведьмы: стоячая вода, отрава и самолечение");
+
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+
+    constexpr u64 SEED = 0x5A4A9;
+
+    // ---- 1. На болоте стоит вода ----
+    //
+    // Болото было болотом только по имени: та же трава, тот же
+    // рельеф, разве что суше на два блока.
+    {
+        world::ChunkManager mgr(SEED, 1);
+        const auto& gen = mgr.generator();
+
+        // Ищется СЕРЕДИНА болота, а не первая его колонка.
+        //
+        // Раньше брали первую попавшуюся: она почти всегда на кромке,
+        // и чанк вокруг неё наполовину не болото. Проверка держалась
+        // на том, что у прежнего шума кромка в этом месте приходилась
+        // удачно, — то есть на совпадении, а не на свойстве мира.
+        i32 swx = 0, swz = 0;
+        bool found = false;
+        auto swampAt = [&](i32 x, i32 z) {
+            return gen.biomeAt(x, z) == world::Swamp;
+        };
+        for (i32 z = -3000; z <= 3000 && !found; z += 32)
+            for (i32 x = -3000; x <= 3000 && !found; x += 32) {
+                if (!swampAt(x, z)) continue;
+                if (!swampAt(x - 32, z) || !swampAt(x + 32, z) ||
+                    !swampAt(x, z - 32) || !swampAt(x, z + 32)) continue;
+                swx = x; swz = z; found = true;
+            }
+        check(found, "болото в мире нашлось");
+        if (!found) return;
+
+        auto waterIn = [&](i32 wx, i32 wz, int& water, int& surface) {
+            const i32 cx = (i32)std::floor((f32)wx / world::CHUNK_SIZE);
+            const i32 cz = (i32)std::floor((f32)wz / world::CHUNK_SIZE);
+            world::Chunk ch;
+            ch.coord = { cx, 0, cz };
+            std::vector<world::TerrainGenerator::Column> cols;
+            world::computeChunkColumns(gen, cx, cz, cols);
+            world::generateChunkVoxels(ch, gen, cols.data(), SEED);
+            water = surface = 0;
+            for (i32 lz = 0; lz < world::CHUNK_SIZE; ++lz)
+                for (i32 lx = 0; lx < world::CHUNK_SIZE; ++lx) {
+                    ++surface;
+                    const i32 top = gen.surfaceHeight(cx * world::CHUNK_SIZE + lx,
+                                                      cz * world::CHUNK_SIZE + lz);
+                    if (top < 1 || top >= world::CHUNK_SIZE_Y) continue;
+                    if (ch.at(lx, top - 1, lz) == world::WATER) ++water;
+                }
+        };
+
+        int water = 0, surface = 0;
+        waterIn(swx, swz, water, surface);
+        {
+            char m[140];
+            std::snprintf(m, sizeof(m),
+                          "в чанке болота колонок с водой %d из %d",
+                          water, surface);
+            check(true, m);
+        }
+        check(water > 50, "на болоте стоит вода");
+        check(water < surface, "но болото не сплошное озеро — по нему ходят");
+
+        // А на равнине её нет: бочаги — свойство болота, а не всего
+        // мира.
+        // И равнина тоже берётся серединой: у кромки равнины с
+        // болотом воды столько же, сколько на болоте.
+        i32 plx = 0, plz = 0;
+        bool plain = false;
+        auto plainAt = [&](i32 x, i32 z) {
+            return gen.biomeAt(x, z) == world::Plains;
+        };
+        for (i32 z = -3000; z <= 3000 && !plain; z += 32)
+            for (i32 x = -3000; x <= 3000 && !plain; x += 32) {
+                if (!plainAt(x, z)) continue;
+                if (!plainAt(x - 32, z) || !plainAt(x + 32, z) ||
+                    !plainAt(x, z - 32) || !plainAt(x, z + 32)) continue;
+                plx = x; plz = z; plain = true;
+            }
+        if (plain) {
+            int pw = 0, ps = 0;
+            waterIn(plx, plz, pw, ps);
+            char m[140];
+            std::snprintf(m, sizeof(m), "в чанке равнины колонок с водой %d из %d",
+                          pw, ps);
+            check(true, m);
+            check(pw * 4 < water, "на равнине воды заметно меньше, чем на болоте");
+        }
+    }
+
+    // ---- 2. Ведьма водится на болоте ----
+    {
+        int witches = 0, others = 0;
+        for (u32 rng = 0; rng < 600; ++rng) {
+            const u16 id = mobs::mobIdForBiome(world::Swamp, true,
+                                               rng * 2654435761u);
+            if (id == mobs::MOB_WITCH) ++witches; else ++others;
+        }
+        char m[120];
+        std::snprintf(m, sizeof(m), "на болоте из 600 бросков ведьм %d", witches);
+        check(true, m);
+        check(witches > 50, "ведьмы на болоте водятся");
+        check(others > 0, "но не одни они");
+
+        // И только там: ведьма — примета болота.
+        int elsewhere = 0;
+        const world::BiomeId dry[4] = { world::Plains, world::Forest,
+                                        world::Desert, world::Taiga };
+        for (world::BiomeId b : dry)
+            for (u32 rng = 0; rng < 300; ++rng)
+                if (mobs::mobIdForBiome(b, true, rng * 2654435761u)
+                    == mobs::MOB_WITCH) ++elsewhere;
+        check(elsewhere == 0, "и нигде больше");
+    }
+
+    // ---- 3. Удар ведьмы травит ----
+    {
+        const auto& def = mobs::mobRegistry().get(mobs::MOB_WITCH);
+        check(def.name != nullptr, "у ведьмы есть имя");
+        check(def.hostile, "и она враждебна");
+        check(def.poisonTime > 0.f && def.poisonDps > 0.f,
+              "её удар травит");
+        check(def.healPeriod > 0.f && def.healAmount > 0.f,
+              "и она залечивается");
+
+        // Отрава доходит до цели через общий расчёт урона.
+        ecs::Registry reg;
+        const ecs::Entity victim = reg.create();
+        reg.add(victim, ecs::Health{ 100.f, 100.f, 0.f, 0.f });
+        reg.add(victim, combat::StatusEffects{});
+
+        combat::DamageInstance dmg{};
+        dmg.amount     = def.attackDamage;
+        dmg.type       = combat::DamageType::Poison;
+        dmg.poisonDps  = def.poisonDps;
+        dmg.poisonTime = def.poisonTime;
+        dmg.targetEntity = (u32)victim;
+        combat::applyDamage(reg, victim, dmg);
+
+        auto* se = reg.get<combat::StatusEffects>(victim);
+        auto* hp = reg.get<ecs::Health>(victim);
+        check(se && se->poisonTime > 0.f, "цель отравлена");
+        if (!se || !hp) return;
+
+        const f32 afterHit = hp->current;
+        check(afterHit < 100.f, "и удар сам по себе ранит");
+
+        // Отрава идёт ПОСЛЕ удара: в этом её смысл — отбежать
+        // недостаточно.
+        for (int i = 0; i < 60 * 3; ++i)
+            combat::tickStatuses(reg, 1.f / 60.f);
+        {
+            char m[140];
+            std::snprintf(m, sizeof(m),
+                          "после удара %.1f, через три секунды отравы %.1f",
+                          (double)afterHit, (double)hp->current);
+            check(true, m);
+        }
+        check(hp->current < afterHit - 3.f,
+              "отрава продолжает травить после удара");
+    }
+
+    // ---- 4. Ведьма залечивается, и только когда ей плохо ----
+    {
+        jobs::gJobs.start(2);
+        world::ChunkManager world(SEED, 1);
+        ecs::Registry reg;
+
+        const auto& def = mobs::mobRegistry().get(mobs::MOB_WITCH);
+        const ecs::Entity w = reg.create();
+        ecs::Transform tf;
+        tf.position = { 4.5f, 64.f, 4.5f };
+        reg.add(w, tf);
+        reg.add(w, ecs::Velocity{});
+        reg.add(w, ecs::Health{ def.maxHealth, def.maxHealth, 0.f, 0.f });
+        reg.add(w, ecs::Kind{ ecs::EntityKind::Mob });
+        reg.add(w, ecs::EnemyTag{});
+        reg.add(w, mobs::MobTag{ mobs::MOB_WITCH });
+        reg.add(w, mobs::MobAI{});
+        reg.add(w, ecs::AIAgent{});
+        reg.add(w, combat::StatusEffects{});
+
+        auto* hp = reg.get<ecs::Health>(w);
+        check(hp != nullptr, "у ведьмы есть здоровье");
+        if (!hp) { jobs::gJobs.stop(); return; }
+
+        // Поцарапанной она не лечится: лечение начинается, только
+        // когда ей и правда плохо. Иначе полоска стояла бы полной
+        // весь бой, и убить её было бы нельзя вовсе.
+        //
+        // Берём ПОЧТИ полное здоровье, а не полное: у полной лечение
+        // упёрлось бы в потолок и по итогу ничего не изменило — такая
+        // проверка прошла бы и без всякого условия.
+        hp->current = def.maxHealth * 0.9f;
+        const f32 scratched = hp->current;
+        for (int i = 0; i < 60 * 20; ++i)
+            mobs::updateMobs(world, reg, sim::one({ ecs::Entity{}, { 200.f, 64.f, 200.f } }),
+                             1.f / 60.f);
+        {
+            char m[140];
+            std::snprintf(m, sizeof(m),
+                          "поцарапанная ведьма за двадцать секунд: %.1f -> %.1f",
+                          (double)scratched, (double)hp->current);
+            check(true, m);
+        }
+        check(std::fabs(hp->current - scratched) < 0.01f,
+              "поцарапанная ведьма не лечится");
+
+        // А израненная — лечится.
+        hp->current = def.maxHealth * 0.3f;
+        const f32 hurt = hp->current;
+        for (int i = 0; i < 60 * 20; ++i)
+            mobs::updateMobs(world, reg, sim::one({ ecs::Entity{}, { 200.f, 64.f, 200.f } }),
+                             1.f / 60.f);
+        {
+            char m[140];
+            std::snprintf(m, sizeof(m),
+                          "израненная ведьма за двадцать секунд: %.1f -> %.1f из %.1f",
+                          (double)hurt, (double)hp->current, (double)hp->max);
+            check(true, m);
+        }
+        check(hp->current > hurt + def.healAmount * 0.9f,
+              "израненная ведьма залечивается");
+        check(hp->current <= hp->max + 0.01f, "но не сверх своего запаса");
+
+        // Обычный моб не лечится: способность у неё, а не у всех.
+        const ecs::Entity g = reg.create();
+        ecs::Transform gtf;
+        gtf.position = { 9.5f, 64.f, 9.5f };
+        reg.add(g, gtf);
+        reg.add(g, ecs::Velocity{});
+        reg.add(g, ecs::Health{ 20.f, 40.f, 0.f, 0.f });
+        reg.add(g, ecs::Kind{ ecs::EntityKind::Mob });
+        reg.add(g, ecs::EnemyTag{});
+        reg.add(g, mobs::MobTag{ mobs::MOB_GOBLIN });
+        reg.add(g, mobs::MobAI{});
+        reg.add(g, ecs::AIAgent{});
+        reg.add(g, combat::StatusEffects{});
+        auto* ghp = reg.get<ecs::Health>(g);
+        const f32 gWas = ghp ? ghp->current : 0.f;
+        for (int i = 0; i < 60 * 20; ++i)
+            mobs::updateMobs(world, reg, sim::one({ ecs::Entity{}, { 200.f, 64.f, 200.f } }),
+                             1.f / 60.f);
+        if (ghp) check(ghp->current <= gWas + 0.01f,
+                       "а гоблин так не умеет");
+
+        jobs::gJobs.stop();
+    }
+}
+
+// ------------------------------------------------------------
+void testSpawnSearchFindsGoodGround() {
+    group("точка появления: перебор области и проверка каждой точки");
+
+    world::blocks();
+
+    // ---- 1. В обычных мирах точка находится, и она пригодна ----
+    //
+    // Прежде игрок ставился в (4,4) без единой проверки: в половине
+    // миров это море, в четверти — склон горы.
+    {
+        const u64 seeds[6] = { 0x5A4E0u, 1u, 0xC0FFEEu, 0x1234567u, 99u, 0xDEADBEEFu };
+        i32 ok = 0;
+        for (u64 sd : seeds) {
+            world::TerrainGenerator gen(sd);
+            const world::SpawnSearch s = world::findSpawn(gen, sd, 0, 0);
+            char m[160];
+            if (!s.found) {
+                std::snprintf(m, sizeof(m),
+                              "сид %llu: не нашлось за %d точек",
+                              (unsigned long long)sd, s.tried);
+                check(false, m);
+                continue;
+            }
+            ++ok;
+
+            // Точка обязана лежать в заявленной области.
+            check(std::abs(s.point.x) <= world::SPAWN_HALF_EXTENT &&
+                  std::abs(s.point.z) <= world::SPAWN_HALF_EXTENT,
+                  "найденная точка внутри области 100x100");
+
+            // И обязана быть годной по тем же правилам, по которым
+            // её выбрали: иначе перебор нашёл что-то своё.
+            i32 y = 0;
+            const world::SpawnReject why =
+                world::spawnPointCheck(gen, sd, s.point.x, s.point.z, y);
+            std::snprintf(m, sizeof(m), "сид %llu: точка (%d,%d,%d) годна (%s)",
+                          (unsigned long long)sd, s.point.x, s.point.y, s.point.z,
+                          world::spawnRejectName(why));
+            check(why == world::SpawnReject::Ok, m);
+            check(y == s.point.y, "и высота та же, что вернул перебор");
+
+            // Суша, а не море, и не под потолком мира.
+            check(s.point.y > world::TerrainGenerator::SEA_LEVEL + 1,
+                  "ноги выше уровня моря");
+
+            // Ровно: игрок не появляется в стене.
+            for (i32 i = 0; i < 4; ++i) {
+                static const i32 dx[4] = { 4, -4, 0, 0 };
+                static const i32 dz[4] = { 0, 0, 4, -4 };
+                const i32 h = gen.surfaceHeight(s.point.x + dx[i], s.point.z + dz[i]);
+                check(std::abs(h - s.point.y) <= 4, "вокруг не обрыв");
+            }
+
+            const world::BiomeId b = gen.biomeAt(s.point.x, s.point.z);
+            check(b != world::Ocean && b != world::Volcanic && b != world::Blight,
+                  "биом пригоден для жизни");
+        }
+        check(ok == 6, "точка нашлась во всех шести мирах");
+    }
+
+    // ---- 2. Перебор идёт кольцами: ближняя точка раньше дальней ----
+    //
+    // Порядок обхода — не мелочь: строчный обход находит точку в углу
+    // области и уводит игрока за пятьдесят блоков от того места, куда
+    // целились.
+    {
+        const u64 sd = 0xC0FFEEu;
+        world::TerrainGenerator gen(sd);
+        const world::SpawnSearch s = world::findSpawn(gen, sd, 0, 0);
+        check(s.found, "точка нашлась");
+        if (s.found) {
+            // Всё, что ближе к центру по кольцевой метрике, обязано
+            // быть отвергнутым — иначе перебор прошёл мимо.
+            const i32 ring = std::max(std::abs(s.point.x), std::abs(s.point.z))
+                             / world::SPAWN_STEP;
+            i32 closerGood = 0;
+            for (i32 j = -ring; j <= ring; ++j)
+                for (i32 i = -ring; i <= ring; ++i) {
+                    if (std::max(std::abs(i), std::abs(j)) >= ring) continue;
+                    i32 y = 0;
+                    if (world::spawnPointCheck(gen, sd, i * world::SPAWN_STEP,
+                                               j * world::SPAWN_STEP, y)
+                        == world::SpawnReject::Ok) ++closerGood;
+                }
+            char m[140];
+            std::snprintf(m, sizeof(m),
+                          "внутри кольца %d годных точек не осталось (%d)",
+                          ring, closerGood);
+            check(closerGood == 0, m);
+        }
+    }
+
+    // ---- 3. Отказы объяснены, а не просто посчитаны ----
+    //
+    // Разбивка по причинам — единственный способ понять, отчего в
+    // мире не нашлось места: «нигде» без причины это тупик.
+    {
+        const u64 sd = 0x51A3Fu;
+        world::TerrainGenerator gen(sd);
+        // Середина океана: там перебор обязан пройти всю область и
+        // отвергнуть каждую точку как воду.
+        i32 ox = 0, oz = 0;
+        bool sea = false;
+        world::SpawnSearch s;
+        for (i32 z = -4000; z <= 4000 && !sea; z += 128)
+            for (i32 x = -4000; x <= 4000 && !sea; x += 128) {
+                // Дешёвое сито: где и в середине суша, перебирать
+                // нечего. Океан признаётся океаном только самим
+                // перебором — «на глаз, через каждые тридцать два
+                // блока» оставляет между пробами островок.
+                if (gen.surfaceHeight(x, z) > world::TerrainGenerator::SEA_LEVEL)
+                    continue;
+                const world::SpawnSearch t = world::findSpawn(gen, sd, x, z);
+                if (t.found) continue;
+                ox = x; oz = z; s = t; sea = true;
+            }
+        check(sea, "нашлась открытая вода шире области перебора");
+        if (sea) {
+            check(!s.found, "посреди океана точка не находится");
+            check(s.tried > 600, "и перебраны все точки области, а не первая");
+            check(s.rejected[(u32)world::SpawnReject::UnderWater] > 0,
+                  "причина названа: вода");
+            check(s.rejected[(u32)world::SpawnReject::Ok] == 0,
+                  "и ни одна точка не засчитана годной");
+
+            // Запасной вариант всё равно обязан дать место: игрок
+            // должен куда-то встать даже в мире из одной воды.
+            const glm::vec3 p = world::spawnPositionOrFallback(gen, sd, ox, oz);
+            check(p.y >= (f32)world::TerrainGenerator::SEA_LEVEL,
+                  "запасная точка на уровне моря, а не на дне");
+            check(std::abs(p.x - ((f32)ox + 0.5f)) < 0.01f &&
+                  std::abs(p.z - ((f32)oz + 0.5f)) < 0.01f,
+                  "и ровно в середине области");
+        }
+    }
+
+    // ---- 4. Проверка и вправду отсеивает плохие точки ----
+    //
+    // Без этого перебор мог бы возвращать первую попавшуюся: раз
+    // отказов не бывает, то и проверки как будто нет.
+    {
+        i32 counts[(u32)world::SpawnReject::Count] = {};
+        i32 total = 0;
+        // Два мира, а не один: редкие причины — провал, логово —
+        // в одном отдельно взятом мире могут не встретиться вовсе,
+        // и проверка «причина работает» выродилась бы в «повезло».
+        //
+        // Область — полторы тысячи блоков в каждую сторону: ближние
+        // ячейки занимает срез у начала пути (world/slice.h), а в его
+        // ячейках провалов нет. В ±512 их не осталось ни одного, в
+        // ±1024 шагом 32 — один, на одной точке; здесь их семь при
+        // том же числе точек, что у ±1024 шагом 16.
+        for (u64 sd : { 0x5EED1ull, 0xC0FFEEull }) {
+            world::TerrainGenerator gen(sd);
+            for (i32 z = -1536; z <= 1536; z += 24)
+                for (i32 x = -1536; x <= 1536; x += 24) {
+                    i32 y = 0;
+                    counts[(u32)world::spawnPointCheck(gen, sd, x, z, y)] += 1;
+                    ++total;
+                }
+        }
+        check(counts[(u32)world::SpawnReject::Ok] > 0, "годные точки есть");
+        check(counts[(u32)world::SpawnReject::Ok] < total,
+              "но годна не каждая — проверка что-то да отсеивает");
+
+        char m[260];
+        std::snprintf(m, sizeof(m),
+                      "из %d точек: годных %d, вода %d, круто %d, биом %d, "
+                      "пещера %d, постройка %d, провал %d, логово %d",
+                      total,
+                      counts[(u32)world::SpawnReject::Ok],
+                      counts[(u32)world::SpawnReject::UnderWater],
+                      counts[(u32)world::SpawnReject::Steep],
+                      counts[(u32)world::SpawnReject::BadBiome],
+                      counts[(u32)world::SpawnReject::Cave],
+                      counts[(u32)world::SpawnReject::Structure],
+                      counts[(u32)world::SpawnReject::Sinkhole],
+                      counts[(u32)world::SpawnReject::Lair]);
+        check(true, m);
+
+        // Каждая причина обязана СРАБАТЫВАТЬ. Причина, которая не
+        // встречается никогда, — это ветка, которой нет: её удалят
+        // при первой же уборке, и никто не заметит разницы.
+        check(counts[(u32)world::SpawnReject::UnderWater] > 0, "вода отсеивается");
+        check(counts[(u32)world::SpawnReject::Steep] > 0, "обрывы отсеиваются");
+        check(counts[(u32)world::SpawnReject::BadBiome] > 0, "дурные биомы отсеиваются");
+        check(counts[(u32)world::SpawnReject::Cave] > 0, "пустота под ногами отсеивается");
+        check(counts[(u32)world::SpawnReject::Structure] > 0, "постройки отсеиваются");
+        check(counts[(u32)world::SpawnReject::Sinkhole] > 0, "провалы отсеиваются");
+        check(counts[(u32)world::SpawnReject::Lair] > 0, "логова отсеиваются");
+    }
+
+    // ---- 4б. Про потолок мира спрашивать незачем ----
+    //
+    // Проверки «не под самым потолком» здесь нет намеренно: генератор
+    // не строит гор выше сотни, а мир высотой в сто двадцать восемь.
+    // Ветка, которая не срабатывает ни разу, — это не страховка, а
+    // непроверенный код. Если рельеф когда-нибудь подрастёт, упадёт
+    // эта проверка — и тогда страховку придётся писать по-настоящему.
+    {
+        i32 highest = 0;
+        for (u64 sd : { 1ull, 0xC0FFEEull, 42ull }) {
+            world::TerrainGenerator gen(sd);
+            for (i32 z = -2000; z <= 2000; z += 64)
+                for (i32 x = -2000; x <= 2000; x += 64)
+                    highest = std::max(highest, gen.surfaceHeight(x, z));
+        }
+        char m[140];
+        std::snprintf(m, sizeof(m),
+                      "самая высокая гора — %d, потолок мира — %d",
+                      highest, (i32)world::CHUNK_SIZE_Y);
+        check(true, m);
+        check(highest + 2 < world::CHUNK_SIZE_Y,
+              "голова игрока помещается на любой вершине");
+    }
+
+    // ---- 5. Точка не висит в воздухе и не утоплена в земле ----
+    //
+    // Самое обидное: точка «годная», а игрок появляется по пояс в
+    // камне или падает с высоты. Проверяем по настоящим вокселям
+    // чанка, а не по высоте из генератора.
+    {
+        // Шесть миров, а не один: дерево на месте появления —
+        // случайность, и на одном мире её можно не застать.
+        i32 clean = 0, blockedSeen = 0, built = 0;
+        for (u64 sd : { 0xC0FFEEull, 1ull, 42ull, 7ull, 0x5EED1ull, 99ull }) {
+            world::TerrainGenerator gen(sd);
+            world::SpawnVoxelProbe probe(gen, sd);
+            const glm::vec3 p = world::spawnPositionOrFallback(
+                gen, sd, 0, 0,
+                [&probe](i32 wx, i32 wy, i32 wz) {
+                    return probe.standable(wx, wy, wz);
+                });
+            built += (i32)probe.chunksBuilt();
+
+            const i32 bx = (i32)std::floor(p.x), bz = (i32)std::floor(p.z);
+            const i32 by = (i32)std::floor(p.y);
+
+            world::Chunk ch;
+            ch.coord = { bx >> 5, 0, bz >> 5 };
+            std::vector<world::TerrainGenerator::Column> cols;
+            world::computeChunkColumns(gen, ch.coord.x, ch.coord.z, cols);
+            world::generateChunkVoxels(ch, gen, cols.data(), sd);
+
+            const i32 lx = bx & 31, lz = bz & 31;
+            const bool floor  = world::blocks().get(ch.at(lx, by - 1, lz)).isSolid;
+            const bool feet   = !world::blocks().get(ch.at(lx, by,     lz)).isSolid;
+            const bool head   = !world::blocks().get(ch.at(lx, by + 1, lz)).isSolid;
+            if (floor && feet && head) ++clean;
+            else {
+                char m[160];
+                std::snprintf(m, sizeof(m),
+                              "сид %llu: пол %d, ноги %s, голова %s",
+                              (unsigned long long)sd, (int)floor,
+                              world::blocks().get(ch.at(lx, by, lz)).name,
+                              world::blocks().get(ch.at(lx, by + 1, lz)).name);
+                check(false, m);
+            }
+
+            // Сколько точек отвергла именно проверка вокселями.
+            world::SpawnVoxelProbe p2(gen, sd);
+            const world::SpawnSearch s2 = world::findSpawn(
+                gen, sd, 0, 0, world::SPAWN_HALF_EXTENT,
+                [&p2](i32 wx, i32 wy, i32 wz) { return p2.standable(wx, wy, wz); });
+            blockedSeen += s2.rejected[(u32)world::SpawnReject::Blocked];
+        }
+        char m[180];
+        std::snprintf(m, sizeof(m),
+                      "чистых мест %d из 6; точек отвергнуто по вокселям %d; "
+                      "чанков построено %d",
+                      clean, blockedSeen, built);
+        check(true, m);
+        check(clean == 6, "во всех шести мирах на месте появления пусто");
+
+        // Проверка обязана СРАБАТЫВАТЬ: если она не отвергает точку
+        // в стволе, то её как будто и нет. Деревья теперь занимают по
+        // одному столбцу, и перебор натыкается на них редко, — поэтому
+        // ставим пробу прямо в ствол.
+        {
+            constexpr u64 SD = 0xF04E57ull;
+            world::TerrainGenerator g(SD);
+            world::SpawnVoxelProbe pr(g, SD);
+            std::vector<world::TerrainGenerator::Column> cc;
+            bool tried = false, rejected = false;
+            for (i32 cx = 0; cx < 40 && !tried; ++cx) {
+                world::Chunk ch;
+                ch.coord = { cx, 0, 3 };
+                world::computeChunkColumns(g, cx, 3, cc);
+                world::generateChunkVoxels(ch, g, cc.data(), SD);
+                for (const auto& f : ch.flora) {
+                    if (!world::floraIsTree(f.kind)) continue;
+                    tried = true;
+                    rejected = !pr.standable(cx * 32 + f.lx, f.y, 3 * 32 + f.lz);
+                    break;
+                }
+            }
+            check(tried, "дерево для пробы нашлось");
+            check(rejected, "и точку в стволе дерева она отсеивает");
+        }
+        (void)blockedSeen;
+
+        // И стоить она обязана недорого: чанк весит четверть
+        // мегабайта, и строить их десятками ради одного места было бы
+        // хуже, чем появиться в кроне.
+        check(built <= 24, "а чанков на это уходят единицы");
+    }
+}
+
+// ------------------------------------------------------------
+void testWeatherCyclonesAndSeasons() {
+    group("погода: циклоны, тучи, осадки, радуга");
+
+    world::blocks();
+    constexpr u64 SEED = 0xC0FFEEull;
+    world::TerrainGenerator gen(SEED);
+    world::WeatherField field(SEED);
+
+    // ---- 1. Погода выводится, а не хранится ----
+    //
+    // Один и тот же вопрос обязан давать один и тот же ответ: иначе
+    // погоду пришлось бы сохранять вместе с миром, восстанавливать
+    // при загрузке и догонять после паузы.
+    {
+        const f64 t = 1200.0 * 3.7;
+        const auto a = field.at(gen, 120, -340, t);
+        const auto b = field.at(gen, 120, -340, t);
+        check(a.cloud == b.cloud && a.precip == b.precip &&
+              a.pressure == b.pressure && a.sky == b.sky,
+              "два одинаковых вопроса — один ответ");
+
+        world::WeatherField same(SEED);
+        const auto c = same.at(gen, 120, -340, t);
+        check(c.cloud == a.cloud && c.precip == a.precip,
+              "и у другого поля с тем же зерном — тот же");
+
+        world::WeatherField other(SEED ^ 0x9999ull);
+        i32 differ = 0;
+        for (i32 k = 0; k < 40; ++k) {
+            const f64 tk = 1200.0 * (f64)k * 0.5;
+            if (std::fabs(other.at(gen, 120, -340, tk).cloud -
+                          field.at(gen, 120, -340, tk).cloud) > 0.02f) ++differ;
+        }
+        check(differ > 25, "а в другом мире погода своя");
+    }
+
+    // ---- 2. Циклоны рождаются, крепнут, слабеют и уходят ----
+    //
+    // Без этого «циклон» — просто множитель дождя: он включается и
+    // выключается, и назвать его циклоном не за что.
+    {
+        i32 seen = 0, moved = 0, tooOld = 0;
+        f32 maxStrength = 0.f, minRadius = 1e9f, maxRadius = 0.f;
+        for (f64 t = 0; t < 1200.0 * 30; t += 300.0) {
+            world::Cyclone c[world::CYCLONE_MAX_NEAR];
+            const u32 n = field.cyclonesNear(t, 0, 0, c, world::CYCLONE_MAX_NEAR);
+            for (u32 i = 0; i < n; ++i) {
+                ++seen;
+                maxStrength = std::max(maxStrength, c[i].strength);
+                minRadius = std::min(minRadius, c[i].radius);
+                maxRadius = std::max(maxRadius, c[i].radius);
+                if (c[i].age < 0.f || c[i].age > 1.f) ++tooOld;
+                const f32 sp = std::sqrt(c[i].drift.x * c[i].drift.x +
+                                         c[i].drift.y * c[i].drift.y);
+                if (sp > 0.01f) ++moved;
+            }
+        }
+        char m[160];
+        std::snprintf(m, sizeof(m), "циклонов над одной точкой за 30 дней: %d", seen);
+        check(seen > 30, m);
+        check(tooOld == 0, "и ни один не живёт дольше отмеренного");
+        check(moved == seen, "и каждый куда-то едет, а не висит");
+        check(maxStrength > 0.7f, "самые глубокие доходят до полной силы");
+
+        // Циклон обязан РОЖДАТЬСЯ и УХОДИТЬ, а не появляться сразу в
+        // полной силе: иначе дождь включается рубильником, и за
+        // минуту небо переворачивается.
+        {
+            f32 atBirth = 1.f, atPeak = 0.f, atDeath = 1.f;
+            i32 looked = 0;
+            for (f64 t = 0; t < 1200.0 * 60; t += 60.0) {
+                world::Cyclone cc[world::CYCLONE_MAX_NEAR];
+                const u32 k = field.cyclonesNear(t, 0, 0, cc, world::CYCLONE_MAX_NEAR);
+                for (u32 i = 0; i < k; ++i) {
+                    ++looked;
+                    if (cc[i].age < 0.06f) atBirth = std::min(atBirth, cc[i].strength);
+                    if (cc[i].age > 0.40f && cc[i].age < 0.60f)
+                        atPeak = std::max(atPeak, cc[i].strength);
+                    if (cc[i].age > 0.96f) atDeath = std::min(atDeath, cc[i].strength);
+                }
+            }
+            char e[160];
+            std::snprintf(e, sizeof(e),
+                          "сила циклона: при рождении %.2f, в разгар %.2f, "
+                          "на излёте %.2f (%d замеров)",
+                          (double)atBirth, (double)atPeak, (double)atDeath, looked);
+            check(true, e);
+            check(atBirth < 0.25f, "рождается слабым");
+            check(atPeak  > 0.70f, "в разгар доходит до полной силы");
+            check(atDeath < 0.25f, "и уходит, слабея, а не обрывается");
+        }
+        std::snprintf(m, sizeof(m), "радиус от %.0f до %.0f блоков",
+                      (double)minRadius, (double)maxRadius);
+        check(true, m);
+        check(minRadius > 1000.f && maxRadius < 6000.f,
+              "и размер у них соразмерен миру");
+
+        // Один и тот же циклон обязан ДВИГАТЬСЯ: сравниваем ближайший
+        // к нам через час.
+        auto nearest = [&](f64 t) {
+            world::Cyclone c[world::CYCLONE_MAX_NEAR];
+            const u32 n = field.cyclonesNear(t, 0, 0, c, world::CYCLONE_MAX_NEAR);
+            f32 best = 1e9f; glm::vec2 at{0.f}; bool any = false;
+            for (u32 i = 0; i < n; ++i) {
+                const f32 d = glm::length(c[i].center);
+                if (d < best) { best = d; at = c[i].center; any = true; }
+            }
+            return std::make_pair(any, at);
+        };
+        i32 shifts = 0, looks = 0;
+        for (f64 t = 0; t < 1200.0 * 20; t += 1200.0) {
+            const auto a = nearest(t), b = nearest(t + 600.0);
+            if (!a.first || !b.first) continue;
+            ++looks;
+            if (glm::length(a.second - b.second) > 50.f) ++shifts;
+        }
+        check(looks > 5 && shifts > looks / 2,
+              "за десять минут циклоны заметно смещаются");
+    }
+
+    // ---- 3. Погода — местная ----
+    //
+    // Погода, одинаковая на всей карте, — это не погода, а переменная.
+    // С холма должно быть видно, что за рекой ещё светит солнце.
+    {
+        i32 differ = 0, same = 0;
+        for (f64 t = 0; t < 1200.0 * 10; t += 600.0) {
+            const auto a = field.at(gen, 0, 0, t);
+            const auto b = field.at(gen, 30000, 0, t);
+            if (std::fabs(a.cloud - b.cloud) > 0.15f) ++differ;
+            const auto c = field.at(gen, 40, 0, t);
+            if (std::fabs(a.cloud - c.cloud) < 0.02f) ++same;
+        }
+        check(differ > 5, "в тридцати тысячах блоков погода другая");
+        check(same > 15, "а в сорока — та же самая");
+    }
+
+    // ---- 4. Меняется медленно ----
+    //
+    // «В своё время, но не слишком часто»: погода, мигающая раз в
+    // минуту, — это мигание, а не погода.
+    {
+        f32 worstMinute = 0.f, worstHour = 0.f;
+        for (f64 t = 0; t < 1200.0 * 20; t += 60.0) {
+            const f32 a = field.at(gen, 0, 0, t).cloud;
+            worstMinute = std::max(worstMinute,
+                                   std::fabs(field.at(gen, 0, 0, t + 60.0).cloud - a));
+            worstHour = std::max(worstHour,
+                                 std::fabs(field.at(gen, 0, 0, t + 3600.0).cloud - a));
+        }
+        char m[160];
+        std::snprintf(m, sizeof(m),
+                      "за минуту облачность меняется не больше чем на %.2f, "
+                      "за час — на %.2f",
+                      (double)worstMinute, (double)worstHour);
+        check(true, m);
+        // Пятая часть шкалы за минуту — и это ХУДШАЯ минута за
+        // двадцать дней: от ясного неба до пасмурного при таком
+        // темпе всё равно пять минут.
+        check(worstMinute < 0.20f, "за минуту небо не переворачивается");
+        check(worstHour > 0.35f, "но за час погода всё же меняется");
+    }
+
+    // ---- 5. Все состояния бывают, и в разумных долях ----
+    {
+        long hist[(u32)world::Sky::Count] = {};
+        long n = 0, heavy = 0;
+        for (i32 px = -200000; px <= 200000; px += 40000)
+            for (i32 pz = -80000; pz <= 80000; pz += 40000)
+                for (f64 t = 0; t < 1200.0 * 12; t += 60.0) {
+                    const auto s = field.at(gen, px, pz, t);
+                    hist[(u32)s.sky]++; ++n;
+                    if (s.precip > 0.5f) ++heavy;
+                }
+        char m[240];
+        std::snprintf(m, sizeof(m),
+                      "из %ld: ясно %.0f%%, перем %.0f%%, облачно %.0f%%, "
+                      "пасмурно %.0f%%, дождь %.0f%%, снег %.1f%%, шторм %.1f%%",
+                      n,
+                      100.0 * (double)hist[0] / (double)n,
+                      100.0 * (double)hist[1] / (double)n,
+                      100.0 * (double)hist[2] / (double)n,
+                      100.0 * (double)hist[3] / (double)n,
+                      100.0 * (double)hist[4] / (double)n,
+                      100.0 * (double)hist[5] / (double)n,
+                      100.0 * (double)hist[6] / (double)n);
+        check(true, m);
+        for (u32 i = 0; i < (u32)world::Sky::Count; ++i) {
+            char w[96];
+            std::snprintf(w, sizeof(w), "состояние «%s» в мире бывает",
+                          world::skyName((world::Sky)i));
+            check(hist[i] > 0, w);
+        }
+        // Ясная погода обязана быть самой частой: игра про то, чтобы
+        // ходить по миру, а не пережидать дождь.
+        for (u32 i = 1; i < (u32)world::Sky::Count; ++i)
+            if (hist[i] >= hist[0]) {
+                check(false, "ясная погода — самая частая");
+                break;
+            }
+        check(hist[0] * 100 > n * 25, "и занимает не меньше четверти времени");
+        check(heavy * 100 < n * 15, "а сильный дождь — редкость");
+    }
+
+    // ---- 6. Снег идёт там, где холодно, и только там ----
+    {
+        i32 snowyCold = 0, coldPlaces = 0;
+        i32 warmPlaces = 0, snowyWarm = 0;
+        i32 snowy = 0, total = 0;
+        f64 tempSnowy = 0.0, tempDry = 0.0;
+
+        // Сетка, а не линия: вдоль одной прямой жаркие биомы могут и
+        // не попасться вовсе.
+        //
+        // Шаг НЕ круглый, и это важнее, чем кажется. Шум обращается в
+        // ноль в узлах своей решётки, и обход с шагом, кратным её
+        // периоду, попадает в узлы каждый раз: климат выходит ровно
+        // нулевым на всей карте, пустынь и тундр «не находится», а
+        // виновата при этом выборка, а не мир. На шаге 5000 эта
+        // проверка показывала мир без единой пустыни; на 2111 —
+        // пустыни 1.2%, тундры 4.9%.
+        for (i32 px = -400000; px <= 400000; px += 2111)
+        for (i32 pz = -200000; pz <= 200000; pz += 2111) {
+            const bool sn = world::WeatherField::snowsAt(gen, px, pz);
+            const auto col = gen.column(px, pz);
+            const world::BiomeId b = col.climate.biome;
+            ++total;
+            if (sn) { ++snowy; tempSnowy += col.climate.temperature; }
+            else tempDry += col.climate.temperature;
+
+            if (b == world::Tundra || b == world::Taiga) {
+                ++coldPlaces; if (sn) ++snowyCold;
+            }
+            if (b == world::Desert || b == world::Savanna || b == world::Volcanic) {
+                ++warmPlaces; if (sn) ++snowyWarm;
+            }
+        }
+        char m[200];
+        std::snprintf(m, sizeof(m),
+                      "из %d мест снежных %d (%.1f%%); холодных биомов %d, "
+                      "снежных среди них %d; жарких %d, снежных среди них %d",
+                      total, snowy, 100.0 * snowy / total,
+                      coldPlaces, snowyCold, warmPlaces, snowyWarm);
+        check(true, m);
+
+        check(coldPlaces * 100 > total * 5, "холодных биомов в мире хватает");
+        check(snowyCold * 4 > coldPlaces * 3, "в тундре и тайге идёт снег");
+        check(snowyWarm == 0, "а в пустыне, саванне и на вулкане — никогда");
+
+        // Снег — не везде и не нигде: и то и другое означало бы, что
+        // правило ни на что не смотрит.
+        check(snowy * 100 > total * 3,  "снежные места в мире есть");
+        check(snowy * 100 < total * 65, "но не весь мир");
+
+        // И снежные места ДЕЙСТВИТЕЛЬНО холоднее остальных — по тому
+        // самому числу, по которому биом решает, тундра он или тайга.
+        const f64 avgSnowy = tempSnowy / (f64)std::max(1, snowy);
+        const f64 avgDry   = tempDry / (f64)std::max(1, total - snowy);
+        std::snprintf(m, sizeof(m),
+                      "средняя температура: где снег %.2f, где нет %.2f",
+                      avgSnowy, avgDry);
+        check(true, m);
+        check(avgSnowy < avgDry - 0.2, "где идёт снег — там и холоднее");
+    }
+
+    // ---- 7. Радуга: после дождя, на низком солнце ----
+    {
+        i32 moments = 0, badSun = 0, inSnow = 0, inDownpour = 0;
+        i32 brightUnderClouds = 0;
+        f32 best = 0.f;
+        for (i32 px = -100000; px <= 100000; px += 20000)
+            for (f64 t = 0; t < 1200.0 * 10; t += 30.0) {
+                const f64 tod = std::fmod(t / 1200.0, 1.0);
+                const f32 elev = (f32)(-std::cos(tod * 6.283185307));
+                const f32 rb = field.rainbowAt(gen, px, 0, t, elev);
+                if (rb <= 0.05f) continue;
+                ++moments;
+                best = std::max(best, rb);
+                if (elev <= 0.f || elev > 0.55f) ++badSun;
+                const auto s = field.at(gen, px, 0, t);
+                if (s.snow) ++inSnow;
+                if (s.precip > 0.6f) ++inDownpour;
+                // Дождь кончился, солнце низко — и всё равно сплошная
+                // туча: радуги в такой момент быть не должно, и
+                // проверять это нужно, потому что сами по себе эти
+                // моменты частые — две трети всех подходящих.
+                if (rb > 0.40f && s.cloud > 0.80f) ++brightUnderClouds;
+            }
+        char m[160];
+        std::snprintf(m, sizeof(m), "радуга встретилась %d раз, ярчайшая %.2f",
+                      moments, (double)best);
+        check(true, m);
+        check(moments > 0, "радуга в мире бывает");
+        check(badSun == 0, "и только когда солнце низко");
+        check(inSnow == 0, "и никогда по снегу");
+        check(inDownpour == 0, "и никогда в ливень");
+        check(brightUnderClouds == 0,
+              "и яркой — только когда небо расчистилось");
+
+        // Ночью её нет вовсе — ни при каком дожде.
+        i32 atNight = 0;
+        for (f64 t = 0; t < 1200.0 * 10; t += 30.0) {
+            const f64 tod = std::fmod(t / 1200.0, 1.0);
+            if (tod > 0.1 && tod < 0.9) continue;      // только глухая ночь
+            const f32 elev = (f32)(-std::cos(tod * 6.283185307));
+            if (field.rainbowAt(gen, 0, 0, t, elev) > 0.01f) ++atNight;
+        }
+        check(atNight == 0, "и ночью её не бывает");
+    }
+
+    // ---- 8. Сглаживание: шаг в сторону не переключает снег ----
+    {
+        world::Weather w;
+        w.init(SEED);
+        const glm::vec3 pos{ 0.f, 40.f, 0.f };
+        w.snap(gen, pos, 1200.0 * 4);
+        const f32 c0 = w.cloud();
+
+        // Мгновенный скачок поля не даёт скачка на экране.
+        w.update(gen, glm::vec3{ 300000.f, 40.f, 0.f }, 1200.0 * 4 + 0.02, 0.3f, 0.02f);
+        check(std::fabs(w.cloud() - c0) < 0.05f,
+              "за один кадр облачность не прыгает");
+
+        // А за полминуты — догоняет.
+        for (i32 i = 0; i < 1500; ++i)
+            w.update(gen, glm::vec3{ 300000.f, 40.f, 0.f },
+                     1200.0 * 4 + 0.02 * (f64)i, 0.3f, 0.02f);
+        const f32 target = field.at(gen, 300000, 0, 1200.0 * 4 + 30.0).cloud;
+        char m[140];
+        std::snprintf(m, sizeof(m), "за полминуты догнала: %.2f против %.2f",
+                      (double)w.cloud(), (double)target);
+        check(true, m);
+        check(std::fabs(w.cloud() - target) < 0.2f, "но догоняет за полминуты");
+
+        // Тучи гасят свет — по этому пасмурность и узнают.
+        //
+        // Спрашиваем то, что ДОЕЗЖАЕТ до шейдера, а не отдельную
+        // функцию рядом. Здесь стояла проверка Weather::lightScale()
+        // — числа, которое считалось правильно и не читалось никем:
+        // свет под тучами гасит render::Camera, у себя и по-своему.
+        // Проверка держала мёртвый код живым, а настоящий путь не
+        // трогала вовсе.
+        {
+            render::Camera cam;
+            cam.setSunDir(glm::vec3(0.2f, 0.9f, 0.3f));
+            cam.setSky(glm::vec3(0.45f, 0.65f, 0.95f), 1.f, 0.5f);
+
+            cam.setWeather(0.f, 0.f, 0.f, 0.f, glm::vec2(0.f));
+            const f32 clear = cam.toUbo(0.f).sunLight.w;
+            cam.setWeather(1.f, 0.6f, 0.f, 0.f, glm::vec2(0.f));
+            const f32 overcast = cam.toUbo(0.f).sunLight.w;
+
+            std::snprintf(m, sizeof(m), "солнце: ясно %.2f, пасмурно %.2f",
+                          (double)clear, (double)overcast);
+            check(true, m);
+            check(overcast < clear * 0.5f, "тучи гасят солнце больше чем вдвое");
+            check(overcast > 0.f, "но не до ночи: тень слабеет, свет остаётся");
+        }
+    }
+
+    // ---- 9. Ветер в циклоне закручен ----
+    //
+    // По этому циклон и узнают с земли: ветер не просто дует от
+    // середины, он идёт ВОКРУГ неё, и пока середина проходит мимо,
+    // он поворачивает.
+    //
+    // Смотрим только туда, где циклон ОДИН. Там, где их несколько,
+    // ветры складываются, и «вокруг чьей середины» — вопрос без
+    // ответа.
+    {
+        f64 sumTangent = 0.0, sumRadial = 0.0;
+        i32 n = 0;
+        f64 innerWind = 0.0, outerWind = 0.0;
+        i32 weighed = 0;
+        for (f64 t = 0; t < 1200.0 * 60 && n < 400; t += 600.0) {
+            world::Cyclone c[world::CYCLONE_MAX_NEAR];
+            const u32 k = field.cyclonesNear(t, 0, 0, c, world::CYCLONE_MAX_NEAR);
+            for (u32 i = 0; i < k; ++i) {
+                if (c[i].strength < 0.6f) continue;
+
+                // Заодно: у середины ветер сильнее, чем за краем.
+                // Мерим по самому циклону, не требуя одиночества, —
+                // иначе на редких совпадениях мерить оказалось бы
+                // нечего вовсе.
+                innerWind += glm::length(field.at(gen,
+                    (i32)c[i].center.x + 100, (i32)c[i].center.y, t).wind);
+                outerWind += glm::length(field.at(gen,
+                    (i32)(c[i].center.x + c[i].radius * 4.f),
+                    (i32)c[i].center.y, t).wind);
+                ++weighed;
+
+                for (i32 a = 0; a < 8; ++a) {
+                    const f32 ang = (f32)a * 0.7853981f;
+                    const i32 x = (i32)(c[i].center.x + std::cos(ang) * c[i].radius * 0.5f);
+                    const i32 z = (i32)(c[i].center.y + std::sin(ang) * c[i].radius * 0.5f);
+
+                    world::Cyclone here[world::CYCLONE_MAX_NEAR];
+                    if (field.cyclonesNear(t, x, z, here, world::CYCLONE_MAX_NEAR) != 1)
+                        continue;
+
+                    const glm::vec2 w = field.at(gen, x, z, t).wind;
+                    if (glm::length(w) < 0.01f) continue;
+                    const glm::vec2 rad = glm::normalize(
+                        glm::vec2{ (f32)x - c[i].center.x, (f32)z - c[i].center.y });
+                    const glm::vec2 tan{ -rad.y, rad.x };
+                    const glm::vec2 wn = glm::normalize(w);
+                    sumRadial  += std::fabs(glm::dot(rad, wn));
+                    sumTangent += std::fabs(glm::dot(tan, wn));
+                    ++n;
+
+                }
+            }
+        }
+        char m[180];
+        std::snprintf(m, sizeof(m),
+                      "в одиночном циклоне ветер поперёк радиуса на %.2f, "
+                      "вдоль — на %.2f (%d замеров)",
+                      n ? sumTangent / n : 0.0, n ? sumRadial / n : 0.0, n);
+        check(true, m);
+        check(n > 50, "одиночных циклонов для замера хватило");
+        check(n > 0 && sumTangent / n > 0.70,
+              "ветер идёт ВОКРУГ середины");
+        check(n > 0 && sumRadial / n < 0.60,
+              "а не от неё и не к ней");
+        char w[160];
+        std::snprintf(w, sizeof(w),
+                      "ветер у середины %.1f, за краем %.1f (%d циклонов)",
+                      weighed ? innerWind / weighed : 0.0,
+                      weighed ? outerWind / weighed : 0.0, weighed);
+        check(true, w);
+        check(weighed > 10 && innerWind > outerWind * 2.0,
+              "и у середины он вдвое сильнее, чем вдали от неё");
+    }
+}
+
+// ------------------------------------------------------------
+void testRainAndSnowParticles() {
+    group("осадки: капли падают, снег кружит, под крышей сухо");
+
+    world::blocks();
+    items::items();
+
+    // ---- 1. Сколько частиц при какой погоде ----
+    {
+        check(world::Precipitation::targetCount(0.f, 0.f) == 0,
+              "в ясную погоду частиц нет вовсе");
+        const u32 light = world::Precipitation::targetCount(0.25f, 0.f);
+        const u32 heavy = world::Precipitation::targetCount(1.0f, 0.f);
+        check(light > 0 && light < heavy, "морось реже ливня");
+        check(heavy <= world::Precipitation::MAX_DROPS, "и потолок не пробит");
+
+        // Снежинка крупная и падает медленно: при том же числе её в
+        // воздухе видно куда больше, поэтому их берётся меньше.
+        const u32 snow = world::Precipitation::targetCount(1.0f, 1.0f);
+        check(snow > 0 && snow < heavy, "снега в воздухе меньше, чем дождя");
+    }
+
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+    {
+        constexpr u64 SEED = 0x5A17Fu;
+        world::ChunkManager mgr(SEED, 2);
+        bool ready = false;
+        for (i32 i = 0; i < 900 && !ready; ++i) {
+            mgr.update({ 8.f, 70.f, 8.f });
+            ready = mgr.isReadyAt(8, 8) && mgr.pendingJobs() == 0;
+            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        check(ready, "мир построен");
+        if (!ready) { jobs::gJobs.stop(); return; }
+
+        // Земля — по вокселям, а не по высоте генератора: река
+        // врезает долину, и там генератор отвечает выше настоящей
+        // земли. Глаз, поставленный на ту высоту, висел бы над склоном.
+        i32 ground = mgr.generator().surfaceHeight(8, 8);
+        while (ground > 1 && !world::blocks().isSolid(mgr.getVoxel(8, ground - 1, 8)))
+            --ground;
+        const glm::vec3 eye{ 8.5f, (f32)ground + 1.6f, 8.5f };
+
+        // ---- 2. Дождь идёт: частицы появляются и падают ----
+        {
+            world::Precipitation p;
+            for (i32 i = 0; i < 40; ++i)
+                p.update(mgr, eye, 1.f, 0.f, glm::vec2{ 0.f }, 1.f / 60.f);
+
+            const u32 want = world::Precipitation::targetCount(1.f, 0.f);
+            char m[140];
+            std::snprintf(m, sizeof(m), "живых капель %u при цели %u",
+                          p.liveCount(), want);
+            check(true, m);
+            check(p.liveCount() * 10 > want * 7,
+                  "за сорок кадров небо наполнилось каплями");
+
+            // Все живые — в круге вокруг игрока и выше земли.
+            i32 outside = 0, underground = 0;
+            for (const auto& d : p.drops()) {
+                if (!d.alive) continue;
+                const f32 dx = d.pos.x - eye.x, dz = d.pos.z - eye.z;
+                if (dx * dx + dz * dz >
+                    (world::Precipitation::RADIUS * 1.6f) *
+                    (world::Precipitation::RADIUS * 1.6f)) ++outside;
+                if (d.pos.y < d.killY - 0.001f) ++underground;
+            }
+            check(outside == 0, "и все они рядом с игроком");
+            check(underground == 0, "и ни одна не ушла под землю");
+
+            // Падают ВНИЗ.
+            //
+            // Каждая капля в отдельности, а не средняя высота: средняя
+            // зависит от рельефа. В речной долине капли чаще гибнут о
+            // склоны и рождаются заново выше, и среднее за кадр может
+            // подрасти, хотя падает каждая. Смотрим только на те, что
+            // за кадр погибнуть не могут: до земли и до нижней границы
+            // им дальше блока.
+            std::vector<std::pair<usize, f32>> falling;
+            for (usize i = 0; i < p.drops().size(); ++i) {
+                const auto& d = p.drops()[i];
+                if (!d.alive) continue;
+                if (d.pos.y - d.killY > 1.f &&
+                    d.pos.y - (eye.y - world::Precipitation::FALL_DEPTH) > 1.f)
+                    falling.push_back({ i, d.pos.y });
+            }
+            p.update(mgr, eye, 1.f, 0.f, glm::vec2{ 0.f }, 1.f / 60.f);
+            i32 down = 0;
+            for (const auto& [i, y] : falling)
+                if (p.drops()[i].alive && p.drops()[i].pos.y < y) ++down;
+            check(!falling.empty() && down == (i32)falling.size(),
+                  "и за кадр опускаются");
+        }
+
+        // ---- 3. Снег падает медленнее дождя ----
+        {
+            world::Precipitation rain, snow;
+            for (i32 i = 0; i < 30; ++i) {
+                rain.update(mgr, eye, 1.f, 0.f, glm::vec2{ 0.f }, 1.f / 60.f);
+                snow.update(mgr, eye, 1.f, 1.f, glm::vec2{ 0.f }, 1.f / 60.f);
+            }
+            f32 rv = 0.f, sv = 0.f; i32 rn = 0, sn = 0;
+            for (const auto& d : rain.drops()) if (d.alive) { rv += -d.vel.y; ++rn; }
+            for (const auto& d : snow.drops()) if (d.alive) { sv += -d.vel.y; ++sn; }
+            char m[140];
+            std::snprintf(m, sizeof(m), "капля падает со скоростью %.1f, снежинка — %.1f",
+                          rn ? (double)(rv / rn) : 0.0, sn ? (double)(sv / sn) : 0.0);
+            check(true, m);
+            check(rn > 0 && sn > 0 && rv / rn > (sv / sn) * 4.f,
+                  "снег падает в разы медленнее дождя");
+        }
+
+        // ---- 4. Ветер сносит ----
+        {
+            world::Precipitation calm, windy;
+            const glm::vec2 wind{ 20.f, 0.f };
+            for (i32 i = 0; i < 30; ++i) {
+                calm.update(mgr, eye, 1.f, 1.f, glm::vec2{ 0.f }, 1.f / 60.f);
+                windy.update(mgr, eye, 1.f, 1.f, wind, 1.f / 60.f);
+            }
+            f32 cx = 0.f, wx = 0.f; i32 cn = 0, wn = 0;
+            for (const auto& d : calm.drops())  if (d.alive) { cx += d.pos.x - eye.x; ++cn; }
+            for (const auto& d : windy.drops()) if (d.alive) { wx += d.pos.x - eye.x; ++wn; }
+            check(cn > 0 && wn > 0 && wx / wn > cx / cn + 0.5f,
+                  "по ветру снег сносит в сторону");
+        }
+
+        // ---- 5. Под крышей сухо ----
+        //
+        // Это единственное, ради чего вообще считается высота, на
+        // которой капля кончается. Дождь, идущий сквозь крышу, —
+        // первое, что замечают в доме.
+        {
+            const i32 roofY = ground + 6;
+            for (i32 dx = -6; dx <= 6; ++dx)
+                for (i32 dz = -6; dz <= 6; ++dz)
+                    mgr.setVoxel(8 + dx, roofY, 8 + dz, world::STONE);
+
+            world::Precipitation p;
+            const glm::vec3 inside{ 8.5f, (f32)ground + 1.6f, 8.5f };
+            for (i32 i = 0; i < 90; ++i)
+                p.update(mgr, inside, 1.f, 0.f, glm::vec2{ 0.f }, 1.f / 60.f);
+
+            i32 under = 0, above = 0;
+            for (const auto& d : p.drops()) {
+                if (!d.alive) continue;
+                const f32 dx = d.pos.x - inside.x, dz = d.pos.z - inside.z;
+                const bool overHouse = std::fabs(dx) <= 6.f && std::fabs(dz) <= 6.f;
+                if (!overHouse) continue;
+                if (d.pos.y < (f32)roofY) ++under; else ++above;
+            }
+            char m[140];
+            std::snprintf(m, sizeof(m),
+                          "над крышей капель %d, под крышей %d", above, under);
+            check(true, m);
+            check(above > 0, "над крышей дождь идёт");
+            check(under == 0, "а под крышей — ни капли");
+
+            // Крышу убираем: дальше она мешает.
+            for (i32 dx = -6; dx <= 6; ++dx)
+                for (i32 dz = -6; dz <= 6; ++dz)
+                    mgr.setVoxel(8 + dx, roofY, 8 + dz, world::AIR);
+        }
+
+        // ---- 6. Под каменным сводом осадков нет ----
+        //
+        // Своду даётся запас шире, чем радиус, в котором рождаются
+        // капли: иначе «под землёй» означало бы лишь «над игроком
+        // камень», а соседняя колонка в трёх шагах могла быть
+        // открыта небу — и дождь шёл бы честно, просто не там.
+        {
+            const i32 ceil = ground + 4;
+            const i32 span = (i32)world::Precipitation::RADIUS + 6;
+            for (i32 dx = -span; dx <= span; ++dx)
+                for (i32 dz = -span; dz <= span; ++dz)
+                    mgr.setVoxel(8 + dx, ceil, 8 + dz, world::STONE);
+
+            world::Precipitation p;
+            const glm::vec3 under{ 8.5f, (f32)ground + 1.6f, 8.5f };
+            for (i32 i = 0; i < 60; ++i)
+                p.update(mgr, under, 1.f, 0.f, glm::vec2{ 0.f }, 1.f / 60.f);
+            // Считаем только то, что НИЖЕ свода. Выше него небо
+            // открыто, и дождь там идёт по праву — он стучит по
+            // своду сверху, а не капает под ним.
+            i32 below = 0, above = 0;
+            for (const auto& d : p.drops()) {
+                if (!d.alive) continue;
+                if (d.pos.y < (f32)ceil) ++below; else ++above;
+            }
+            char m[140];
+            std::snprintf(m, sizeof(m),
+                          "над сводом капель %d, под сводом %d", above, below);
+            check(true, m);
+            check(above > 0, "по своду дождь стучит");
+            check(below == 0, "а под ним не капает ни разу");
+
+            for (i32 dx = -span; dx <= span; ++dx)
+                for (i32 dz = -span; dz <= span; ++dz)
+                    mgr.setVoxel(8 + dx, ceil, 8 + dz, world::AIR);
+        }
+
+        // ---- 6b. На воду капля ложится, а не идёт до дна ----
+        //
+        // Вода не твёрдая, и капли пролетали её насквозь. Пока
+        // полупрозрачное рисовалось до воды, вода их хотя бы
+        // тонировала; теперь свечение идёт после воды, и дождь под
+        // гладью был бы виден как над сушей.
+        {
+            const i32 surf = ground + 2;
+            const i32 span = (i32)world::Precipitation::RADIUS + 6;
+            for (i32 dx = -span; dx <= span; ++dx)
+                for (i32 dz = -span; dz <= span; ++dz)
+                    mgr.setVoxel(8 + dx, surf, 8 + dz, world::WATER);
+
+            world::Precipitation p;
+            const glm::vec3 above{ 8.5f, (f32)surf + 2.6f, 8.5f };
+            for (i32 i = 0; i < 60; ++i)
+                p.update(mgr, above, 1.f, 0.f, glm::vec2{ 0.f }, 1.f / 60.f);
+            i32 under = 0, over = 0;
+            for (const auto& d : p.drops()) {
+                if (!d.alive) continue;
+                if (d.pos.y < (f32)(surf + 1) - 0.001f) ++under; else ++over;
+            }
+            check(over > 0, "над водой дождь идёт");
+            check(under == 0, "и кончается на глади, а не на дне");
+
+            for (i32 dx = -span; dx <= span; ++dx)
+                for (i32 dz = -span; dz <= span; ++dz)
+                    mgr.setVoxel(8 + dx, surf, 8 + dz, world::AIR);
+        }
+
+        // ---- 7. Ясная погода гасит всё разом ----
+        {
+            world::Precipitation p;
+            for (i32 i = 0; i < 40; ++i)
+                p.update(mgr, eye, 1.f, 0.f, glm::vec2{ 0.f }, 1.f / 60.f);
+            check(p.liveCount() > 0, "дождь шёл");
+            p.update(mgr, eye, 0.f, 0.f, glm::vec2{ 0.f }, 1.f / 60.f);
+            check(p.liveCount() == 0, "и кончился весь сразу");
+        }
+
+        // ---- 8. Инстансы: капля летит вдоль своего падения ----
+        {
+            world::Precipitation p;
+            for (i32 i = 0; i < 40; ++i)
+                p.update(mgr, eye, 1.f, 0.f, glm::vec2{ 0.f }, 1.f / 60.f);
+
+            // Глаз для инстансов — далеко вверху: у самого глаза капли
+            // гаснут, а здесь проверяется, что вдали не пропала ни одна.
+            const glm::vec3 far = eye + glm::vec3(0.f, 500.f, 0.f);
+            std::vector<render::BoxInstance> inst;
+            render::precipInstances(p, 0.f, far, inst);
+            check(inst.size() == p.liveCount(),
+                  "инстансов ровно столько, сколько живых капель");
+            check(!inst.empty(), "и они есть");
+            if (!inst.empty()) {
+                // Капля вытянута: иначе дождь идёт кубиками.
+                check(inst[0].size.z > inst[0].size.x * 5.f,
+                      "капля вытянута вдоль полёта");
+
+                // И повёрнута ВДОЛЬ скорости: местная ось Z обязана
+                // смотреть туда же, куда капля летит.
+                // Тот же поворот, что делает вершинный шейдер.
+                const glm::vec3 fwd = orient::qrot(inst[0].rot, glm::vec3(0, 0, 1));
+                check(fwd.y < -0.9f, "и смотрит вниз, куда и падает");
+            }
+
+            std::vector<render::BoxInstance> snowInst;
+            world::Precipitation s;
+            for (i32 i = 0; i < 40; ++i)
+                s.update(mgr, eye, 1.f, 1.f, glm::vec2{ 0.f }, 1.f / 60.f);
+            render::precipInstances(s, 1.f, far, snowInst);
+            check(!snowInst.empty(), "снежинки тоже становятся инстансами");
+            if (!snowInst.empty() && !inst.empty()) {
+                check(snowInst[0].size.x > inst[0].size.x * 2.f,
+                      "снежинка крупнее капли");
+                check(snowInst[0].size.z < snowInst[0].size.x * 2.f,
+                      "и не вытянута: она не летит, а кружит");
+            }
+
+            // ---- 9. У самого глаза капля не рисуется, чуть дальше — гаснет ----
+            //
+            // Вытянутая полупрозрачная капля в ладони от камеры
+            // закрывала полэкрана мутной полосой.
+            const world::Drop* d0 = nullptr;
+            for (const auto& d : p.drops())
+                if (d.alive) { d0 = &d; break; }
+            check(d0 != nullptr, "есть живая капля для проверки у глаза");
+            if (d0) {
+                const auto countNear = [&](const glm::vec3& at, f32 r) {
+                    u32 n = 0;
+                    for (const auto& d : p.drops())
+                        if (d.alive && glm::length(d.pos - at) <= r) ++n;
+                    return n;
+                };
+                std::vector<render::BoxInstance> nearInst;
+                render::precipInstances(p, 0.f, d0->pos, nearInst);
+                check(nearInst.size() ==
+                          p.liveCount() - countNear(d0->pos, render::PRECIP_NEAR_HIDE),
+                      "капля у самого глаза не рисуется, остальные — да");
+
+                // Глаз на середине полосы угасания: альфа около половины.
+                const f32 mid = 0.5f * (render::PRECIP_NEAR_HIDE +
+                                        render::PRECIP_NEAR_FULL);
+                const glm::vec3 at = d0->pos + glm::vec3(mid, 0.f, 0.f);
+                render::precipInstances(p, 0.f, at, nearInst);
+                u32 fullA = 0;
+                for (const auto& i : inst) fullA = std::max(fullA, i.colorGpu >> 24);
+                bool found = false;
+                u32 midA = 0;
+                for (const auto& i : nearInst)
+                    if (glm::length(i.pos - d0->pos) < 1e-4f) {
+                        found = true; midA = i.colorGpu >> 24;
+                    }
+                char m[120];
+                std::snprintf(m, sizeof(m),
+                              "на середине угасания альфа %u из %u", midA, fullA);
+                check(found && fullA > 0 && midA * 10 > fullA * 3 &&
+                          midA * 10 < fullA * 7, m);
+            }
+        }
+    }
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+void testMountainsAndVolcanoes() {
+    group("горы и вулканы: хребты, снеговая линия, жерло");
+
+    world::blocks();
+    constexpr u64 SEED = 0xC0FFEEull;
+    world::TerrainGenerator gen(SEED);
+
+    // ---- 1. Горы и вулканы вообще есть ----
+    //
+    // Их не было. Гора требовала СОВПАДЕНИЯ трёх хвостов сразу —
+    // высокого пика, низкой эрозии и высокого континента, — а три
+    // колокола в своих хвостах не сходятся: на семидесяти тысячах
+    // колонок не нашлось ни одной выше восьмидесяти двух.
+    {
+        long hist[world::BIOME_COUNT] = {};
+        long n = 0;
+        // Шаг не круглый: на кратном периоду решётки шума весь
+        // климат выходит нулевым (см. проверку погоды).
+        for (i32 x = -400000; x <= 400000; x += 2111)
+            for (i32 z = -200000; z <= 200000; z += 2111) {
+                hist[(u32)gen.biomeAt(x, z)]++;
+                ++n;
+            }
+        char m[220];
+        std::snprintf(m, sizeof(m),
+                      "из %ld колонок: горы %.1f%%, вулканы %.2f%%, "
+                      "океан %.0f%%, равнины %.0f%%, лес %.0f%%",
+                      n,
+                      100.0 * hist[world::Mountains] / n,
+                      100.0 * hist[world::Volcanic] / n,
+                      100.0 * hist[world::Ocean] / n,
+                      100.0 * hist[world::Plains] / n,
+                      100.0 * hist[world::Forest] / n);
+        check(true, m);
+
+        check(hist[world::Mountains] * 100 > n * 2,  "горы в мире есть");
+        check(hist[world::Mountains] * 100 < n * 20, "но мир не из одних гор");
+        check(hist[world::Volcanic] * 1000 > n,      "вулканы тоже есть");
+        check(hist[world::Volcanic] * 100 < n * 4,   "и они редки");
+
+        // Ни один биом не пропал: пустыня и тундра были на грани и
+        // раньше, и поднять горы за их счёт было бы плохой сделкой.
+        for (u32 i = 0; i < world::BIOME_COUNT; ++i) {
+            char w[120];
+            std::snprintf(w, sizeof(w), "биом %s в мире встречается",
+                          gen.field().def((world::BiomeId)i).name);
+            check(hist[i] > 0, w);
+        }
+    }
+
+    // ---- 2. Горы высокие ----
+    {
+        i32 highest = 0, aboveSnow = 0, mountains = 0;
+        for (i32 x = -60000; x <= 60000; x += 97)
+            for (i32 z = -30000; z <= 30000; z += 97) {
+                const auto c = gen.column(x, z);
+                if (c.climate.biome != world::Mountains) continue;
+                ++mountains;
+                highest = std::max(highest, c.surface);
+                if (c.surface > world::TerrainGenerator::SNOW_LINE) ++aboveSnow;
+            }
+        char m[180];
+        std::snprintf(m, sizeof(m),
+                      "горных колонок %d, самая высокая %d, выше снеговой "
+                      "линии %d", mountains, highest, aboveSnow);
+        check(true, m);
+        check(highest > 100, "вершины поднимаются выше сотни");
+        check(aboveSnow * 100 > mountains, "и снеговой линии достигает не одна");
+    }
+
+    // ---- 3. Вершины разной высоты, а не столовые горы ----
+    //
+    // Жёсткое обрезание по потолку мира срезало бы все вершины в
+    // одну ровную площадку: гора, упёршаяся в потолок, — это уже не
+    // гора, а плато.
+    {
+        i32 atCeiling = 0, peaks = 0;
+        std::map<i32, i32> tops;
+        for (i32 x = -60000; x <= 60000; x += 89)
+            for (i32 z = -30000; z <= 30000; z += 89) {
+                const i32 h = gen.surfaceHeight(x, z);
+                if (h < 95) continue;
+                ++peaks;
+                tops[h]++;
+                if (h >= world::CHUNK_SIZE_Y - 4) ++atCeiling;
+            }
+        char m[160];
+        std::snprintf(m, sizeof(m),
+                      "вершин выше 95: %d, разных высот среди них %zu, "
+                      "упёршихся в потолок %d",
+                      peaks, tops.size(), atCeiling);
+        check(true, m);
+        check(peaks > 20, "высокие вершины есть");
+        check(tops.size() > 8, "и они разной высоты");
+        check(atCeiling == 0, "и ни одна не срезана потолком мира");
+    }
+
+    // ---- 4. Хребет, а не купол ----
+    //
+    // Горы должны идти ЦЕПЬЮ: вдоль хребта высоко, поперёк — обрыв.
+    // Круглый холм посреди равнины читается как курган.
+    {
+        i32 found = 0, ridgeLike = 0;
+        for (i32 x = -60000; x <= 60000 && found < 40; x += 311)
+            for (i32 z = -30000; z <= 30000 && found < 40; z += 311) {
+                const auto c = gen.column(x, z);
+                if (c.climate.biome != world::Mountains) continue;
+                if (c.surface < 80) continue;
+                ++found;
+
+                // Ищем направление, вдоль которого высоко держится
+                // дольше всего, и поперечное ему.
+                i32 best = 0, worst = 9999;
+                for (i32 a = 0; a < 4; ++a) {
+                    static const i32 dx[4] = { 1, 1, 0, -1 };
+                    static const i32 dz[4] = { 0, 1, 1,  1 };
+                    i32 run = 0;
+                    for (i32 k = 1; k <= 12; ++k) {
+                        const i32 h = gen.surfaceHeight(x + dx[a] * k * 20,
+                                                        z + dz[a] * k * 20);
+                        if (h < c.surface - 25) break;
+                        ++run;
+                    }
+                    best  = std::max(best, run);
+                    worst = std::min(worst, run);
+                }
+                if (best >= worst + 3) ++ridgeLike;
+            }
+        char m[160];
+        std::snprintf(m, sizeof(m),
+                      "высоких точек осмотрено %d, вытянутых в хребет %d",
+                      found, ridgeLike);
+        check(true, m);
+        check(found > 10, "высокие горы нашлись");
+        check(ridgeLike * 2 > found, "и большинство из них — хребты, а не купола");
+    }
+
+    // ---- 5. Снег на вершинах, лава в жерле ----
+    //
+    // По настоящим вокселям: высота и биом — это ещё не картинка.
+    {
+        // Ищем САМЫЙ ВЫСОКИЙ вулкан с жерлом, а не первый попавшийся.
+        //
+        // Утверждение проверки — «вулкан это гора, а не лужа», и оно
+        // про вулканы вообще. Первый попавшийся может оказаться
+        // низким краем поля поднятия, и тогда проверка меряет не то
+        // свойство, о котором говорит: раньше она держалась на том,
+        // что первым в обходе попадался высокий.
+        i32 vx = 0, vz = 0; bool haveV = false; i32 bestTop = -1;
+        for (i32 x = -200000; x <= 200000; x += 211)
+            for (i32 z = -100000; z <= 100000; z += 211) {
+                const auto c = gen.column(x, z);
+                if (c.climate.biome != world::Volcanic || c.lavaTop <= 0) continue;
+                if (c.lavaTop <= bestTop) continue;
+                bestTop = c.lavaTop; vx = x; vz = z; haveV = true;
+            }
+        check(haveV, "вулкан с жерлом нашёлся");
+        if (haveV) {
+            world::Chunk ch;
+            ch.coord = { vx >> 5, 0, vz >> 5 };
+            std::vector<world::TerrainGenerator::Column> cols;
+            world::computeChunkColumns(gen, ch.coord.x, ch.coord.z, cols);
+            world::generateChunkVoxels(ch, gen, cols.data(), SEED);
+
+            const auto c = gen.column(vx, vz);
+            const i32 lx = vx & 31, lz = vz & 31;
+            i32 lava = 0;
+            for (i32 y = c.surface; y <= c.lavaTop; ++y)
+                if (ch.at(lx, y, lz) == world::LAVA) ++lava;
+            char m[160];
+            std::snprintf(m, sizeof(m),
+                          "жерло на высоте %d..%d, лавы в колонке %d блоков",
+                          c.surface, c.lavaTop, lava);
+            check(true, m);
+            check(lava > 0, "в жерле стоит лава");
+            // Меряется уровень ЛАВЫ, а не дно жерла: дно срезано на
+            // глубину кратера, и по нему высота вулкана не видна.
+            check(c.lavaTop > 60, "и стоит она высоко, а не в низине");
+        }
+
+        // Ищем заснеженную вершину.
+        i32 sx = 0, sz = 0; bool haveS = false;
+        for (i32 x = -200000; x <= 200000 && !haveS; x += 211)
+            for (i32 z = -100000; z <= 100000 && !haveS; z += 211) {
+                const auto c = gen.column(x, z);
+                if (c.climate.biome == world::Mountains &&
+                    c.surface > world::TerrainGenerator::SNOW_LINE + 2) {
+                    sx = x; sz = z; haveS = true;
+                }
+            }
+        check(haveS, "заснеженная вершина нашлась");
+        if (haveS) {
+            world::Chunk ch;
+            ch.coord = { sx >> 5, 0, sz >> 5 };
+            std::vector<world::TerrainGenerator::Column> cols;
+            world::computeChunkColumns(gen, ch.coord.x, ch.coord.z, cols);
+            world::generateChunkVoxels(ch, gen, cols.data(), SEED);
+
+            const auto c = gen.column(sx, sz);
+            const i32 lx = sx & 31, lz = sz & 31;
+            const u16 top = ch.at(lx, c.surface - 1, lz);
+            char m[160];
+            std::snprintf(m, sizeof(m), "на вершине %d лежит %s",
+                          c.surface, world::blocks().get(top).name);
+            check(true, m);
+            check(top == world::SNOW, "вершина под снегом, а не голый камень");
+
+            // А у подножия снега быть не должно — иначе это не
+            // снеговая линия, а покраска всей горы.
+            i32 lowStone = 0, checked = 0;
+            for (i32 d = -14; d <= 14; ++d) {
+                const auto n = gen.column(sx + d, sz);
+                if (n.climate.biome != world::Mountains) continue;
+                if (n.surface > world::TerrainGenerator::SNOW_LINE) continue;
+                ++checked;
+                const i32 nx = (sx + d) & 31;
+                if (ch.coord.x != ((sx + d) >> 5)) continue;
+                if (ch.at(nx, n.surface - 1, lz) != world::SNOW) ++lowStone;
+            }
+            if (checked > 0)
+                check(lowStone > 0, "а ниже линии — камень, а не снег");
+            else
+                check(true, "подножия в этом чанке не оказалось");
+        }
+    }
+}
+
+// ------------------------------------------------------------
+// Модели растений: мелкие воксели, ствол на оси, крона у дерева.
+//
+// Растение строится формами в блоках и пересчитывается в сетку для
+// каждой ступени детальности. Проверки держат то, ради чего это
+// затевалось: воксель растения в разы мельче блока, трава ниже
+// колена, дерево выше человека, но не башня; ствол стоит на оси — на
+// нём держится невидимый блок ствола; дальняя ступень дешевле
+// ближней и той же высоты — иначе лес у горизонта мигал бы при смене
+// ступени.
+// ------------------------------------------------------------
+void testFloraModels() {
+    group("растения: модели из мелких вокселей, мельче блока");
+
+    world::blocks();
+    using world::FloraKind;
+
+    const auto t0 = std::chrono::steady_clock::now();
+    const std::vector<render::VoxelMesh> meshes = render::buildFloraMeshes();
+    const f64 ms = std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    {
+        char m[120];
+        std::snprintf(m, sizeof(m), "моделей %u, мешей %zu, собраны за %.1f мс",
+                      render::floraModelCount(), meshes.size(), ms);
+        check(true, m);
+    }
+    check(meshes.size() == render::floraModelCount() * render::FLORA_LODS,
+          "мешей по числу моделей и ступеней");
+    check(ms < 500.0, "все модели собираются быстро — это делается при старте");
+
+    int empty = 0, coarse = 0, badHeight = 0, offAxis = 0, heavy = 0, lodJump = 0;
+    usize quadsByLod[render::FLORA_LODS] = {};
+    for (u32 k = 0; k < (u32)FloraKind::Count; ++k)
+        for (u8 v = 0; v < world::FLORA_VARIANTS[k]; ++v) {
+            const FloraKind kind = (FloraKind)k;
+            const bool tree = world::floraIsTree(kind);
+            const u32 idx = render::floraModelIndex(kind, v);
+            const render::VoxelModel m0 = render::buildFloraModel(kind, v, 0);
+            if (meshes[idx * render::FLORA_LODS].indices.empty()) ++empty;
+            if (m0.voxelSize > 0.25f + 1e-6f) ++coarse;
+            const f32 h = (f32)m0.sy * m0.voxelSize;
+            if (tree && kind != FloraKind::Cactus && (h < 3.f || h > 8.5f)) ++badHeight;
+            if ((kind == FloraKind::Grass || kind == FloraKind::Flowers ||
+                 kind == FloraKind::Pebbles || kind == FloraKind::Mushroom) && h > 1.f) ++badHeight;
+            if (meshes[idx * render::FLORA_LODS].quadCount() > 700) ++heavy;
+            if (tree && meshes[idx * render::FLORA_LODS + render::FLORA_LODS - 1].quadCount() > 80) ++heavy;
+            for (u32 l = 0; l < render::FLORA_LODS; ++l)
+                quadsByLod[l] += meshes[idx * render::FLORA_LODS + l].quadCount();
+            if (!tree) continue;
+            for (u32 l = 0; l < render::FLORA_LODS; ++l) {
+                const render::VoxelModel m = render::buildFloraModel(kind, v, l);
+                // Сетка чётная, ось — стык четырёх средних столбцов: ствол
+                // стоит на всех четырёх, посередине блока.
+                const i32 cx = m.sx / 2, cz = m.sz / 2;
+                if (m.sx % 2 != 0 || !m.solid(cx - 1, 0, cz - 1) || !m.solid(cx, 0, cz - 1) ||
+                    !m.solid(cx - 1, 0, cz) || !m.solid(cx, 0, cz)) ++offAxis;
+                const f32 hl = (f32)m.sy * m.voxelSize;
+                if (std::abs(hl - h) > 2.f * m.voxelSize + 0.3f) ++lodJump;
+            }
+        }
+    {
+        char m[200];
+        std::snprintf(m, sizeof(m), "квадов на все модели по ступеням: %zu, %zu, %zu, %zu",
+                      quadsByLod[0], quadsByLod[1], quadsByLod[2], quadsByLod[3]);
+        check(true, m);
+    }
+    check(empty == 0, "у каждого вида и варианта модель есть");
+    check(coarse == 0, "воксель растения — четверть блока и мельче");
+    check(badHeight == 0, "дерево выше человека, но не башня; трава и цветы ниже блока");
+    check(offAxis == 0, "ствол дерева стоит на оси модели на каждой ступени");
+    check(lodJump == 0, "ступени одной высоты — лес не прыгает при смене ступени");
+    check(heavy == 0, "модель не дороже бюджета: вблизи до 700 квадов, у горизонта до 80");
+    bool falling = true;
+    for (u32 l = 1; l < render::FLORA_LODS; ++l) falling = falling && quadsByLod[l] < quadsByLod[l - 1];
+    check(falling, "каждая следующая ступень дешевле предыдущей");
+
+    // ---- Крона у живого дерева — наверху и шире ствола ----
+    int noCrown = 0;
+    for (FloraKind kind : { FloraKind::Oak, FloraKind::Birch, FloraKind::Pine, FloraKind::Acacia,
+                            FloraKind::Palm })
+        for (u8 v = 0; v < world::FLORA_VARIANTS[(u32)kind]; ++v) {
+            const render::VoxelModel m = render::buildFloraModel(kind, v, 0);
+            i32 widestY = 0, widest = 0;
+            for (i32 y = 0; y < m.sy; ++y) {
+                i32 lo = m.sx, hi = -1;
+                for (i32 z = 0; z < m.sz; ++z)
+                    for (i32 x = 0; x < m.sx; ++x)
+                        if (m.solid(x, y, z)) { lo = std::min(lo, x); hi = std::max(hi, x); }
+                if (hi - lo + 1 > widest) { widest = hi - lo + 1; widestY = y; }
+            }
+            // Ель шире всего у земли — лапы нижнего яруса; её крона
+            // начинается над человеком, а не у корней.
+            const bool pine = kind == FloraKind::Pine;
+            const f32 at = (f32)widestY * m.voxelSize;
+            // Берёза узкая — крона под два блока; остальные шире.
+            if ((f32)widest * m.voxelSize < 1.75f || (!pine && at < 1.8f) || (pine && at < 0.9f)) {
+                ++noCrown;
+                std::printf("       вид %u, вариант %u: крона %.2f блока на высоте %.2f\n",
+                            (u32)kind, (u32)v, (f64)((f32)widest * m.voxelSize), (f64)at);
+            }
+        }
+    check(noCrown == 0, "у живого дерева крона шире ствола в разы и выше головы");
+
+    // ---- Сухое дерево — с ветвями, а не столб ----
+    int bare = 0;
+    for (u8 v = 0; v < world::FLORA_VARIANTS[(u32)FloraKind::DeadTree]; ++v) {
+        const render::VoxelModel m = render::buildFloraModel(FloraKind::DeadTree, v, 0);
+        const i32 c = m.sx / 2;
+        i32 reach = 0;
+        for (i32 y = (i32)(1.4f / m.voxelSize); y < m.sy; ++y)
+            for (i32 z = 0; z < m.sz; ++z)
+                for (i32 x = 0; x < m.sx; ++x)
+                    if (m.solid(x, y, z)) reach = std::max(reach, std::max(std::abs(x - c), std::abs(z - c)));
+        if ((f32)reach * m.voxelSize < 0.6f) ++bare;
+    }
+    check(bare == 0, "сухое дерево с ветвями, а не столб");
+
+    // ---- Варианты различаются ----
+    int twins = 0;
+    for (u32 k = 0; k < (u32)FloraKind::Count; ++k)
+        if (world::FLORA_VARIANTS[k] > 1 &&
+            render::buildFloraModel((FloraKind)k, 0, 0).cells ==
+            render::buildFloraModel((FloraKind)k, 1, 0).cells) ++twins;
+    check(twins == 0, "варианты вида — разные модели, а не копии");
+}
+
+// ------------------------------------------------------------
+// Растения: детерминизм и отсутствие шва по границе чанка.
+//
+// Решение о растении зависит только от мировых координат: клетки
+// размещения мировые, крутизна считается по кайме соседей, вода — по
+// гидрологии, а не по соседнему чанку в памяти. Значит, тот же чанк
+// даёт те же растения байт в байт, в каком бы порядке ни строился
+// мир, и колонка на краю чанка ничем не отличается от колонки в
+// середине. Второе меряется статистикой: по сотне чанков записей в
+// крайних столбцах столько же, сколько во внутренних той же фазы
+// сетки (клетки деревьев — четыре блока, и фаза у столбцов разная).
+// ------------------------------------------------------------
+void testFloraDeterministicAndSeamless() {
+    group("растения: одинаковы при любом порядке и без шва по границе чанка");
+
+    world::blocks();
+    constexpr u64 SEED = 0x5EA35ull;
+    world::TerrainGenerator gen(SEED);
+    std::vector<world::TerrainGenerator::Column> cols;
+    auto build = [&](const world::TerrainGenerator& g, i32 cx, i32 cz) {
+        auto ch = std::make_unique<world::Chunk>();
+        ch->coord = { cx, 0, cz };
+        world::computeChunkColumns(g, cx, cz, cols);
+        world::generateChunkVoxels(*ch, g, cols.data(), SEED);
+        return ch;
+    };
+    auto same = [](const world::Chunk& a, const world::Chunk& b) {
+        return a.flora.size() == b.flora.size() &&
+               (a.flora.empty() ||
+                std::memcmp(a.flora.data(), b.flora.data(),
+                            a.flora.size() * sizeof(world::FloraInstance)) == 0) &&
+               a.voxels == b.voxels;
+    };
+
+    const auto a = build(gen, 3, -2);
+    build(gen, 40, 17);
+    build(gen, -9, 5);
+    const auto b = build(gen, 3, -2);
+    world::TerrainGenerator gen2(SEED);
+    const auto c = build(gen2, 3, -2);
+    check(!a->flora.empty(), "в пробном чанке есть растения");
+    check(same(*a, *b), "тот же чанк — те же растения и стволы, байт в байт");
+    check(same(*a, *c), "и в другом экземпляре генератора — тоже");
+
+    // ---- Шов ----
+    std::array<u64, world::CHUNK_SIZE> byX{}, byZ{};
+    usize chunksSeen = 0;
+    for (i32 cz = -6; cz < 6; ++cz)
+        for (i32 cx = -6; cx < 6; ++cx) {
+            const auto ch = build(gen, cx, cz);
+            ++chunksSeen;
+            for (const auto& f : ch->flora) { ++byX[f.lx]; ++byZ[f.lz]; }
+        }
+    auto ratio = [](const std::array<u64, world::CHUNK_SIZE>& h, i32 edge) {
+        const i32 phase = edge & 3;
+        f64 sum = 0.0;
+        i32 n = 0;
+        for (i32 x = 4; x < world::CHUNK_SIZE - 4; ++x)
+            if ((x & 3) == phase) { sum += (f64)h[(usize)x]; ++n; }
+        const f64 mean = n ? sum / n : 0.0;
+        return mean > 0.0 ? (f64)h[(usize)edge] / mean : 0.0;
+    };
+    const f64 r[4] = { ratio(byX, 0), ratio(byX, world::CHUNK_SIZE - 1),
+                       ratio(byZ, 0), ratio(byZ, world::CHUNK_SIZE - 1) };
+    {
+        char m[200];
+        std::snprintf(m, sizeof(m), "чанков %zu; край к середине: x0 %.2f, x31 %.2f, z0 %.2f, z31 %.2f",
+                      chunksSeen, r[0], r[1], r[2], r[3]);
+        check(true, m);
+    }
+    bool ok = true;
+    for (f64 v : r) ok = ok && v > 0.75 && v < 1.33;
+    check(ok, "у границы чанка растений столько же, сколько в середине");
+}
+
+// ------------------------------------------------------------
+// Растения по всему миру: не висят, не тонут, не растут в стенах.
+//
+// Сотня с лишним чанков трёх миров, разбросанных на десятки тысяч
+// блоков: каждая запись сверяется с вокселями — так же, как это
+// делает меширование перед показом. Заодно считается, сколько
+// записей лежит в чанке: десять байт на растение, и память под них
+// обязана оставаться сотнями байт на чанк, а не мегабайтами.
+// ------------------------------------------------------------
+void testFloraSaneAcrossTheWorld() {
+    group("растения: не висят, не тонут и не растут в постройках — по всему миру");
+
+    world::blocks();
+    usize chunks = 0, records = 0, maxPer = 0;
+    int floating = 0, badGround = 0, inBuilding = 0, unsorted = 0;
+    std::array<usize, (usize)world::FloraKind::Count> kinds{};
+    std::vector<world::TerrainGenerator::Column> cols;
+    for (u64 seed : { 1ull, 777ull, 4242ull }) {
+        world::TerrainGenerator gen(seed);
+        for (i32 i = 0; i < 40; ++i) {
+            const i32 cx = -620 + (i % 8) * 157 + (i32)(seed % 13);
+            const i32 cz = -500 + (i / 8) * 211 - (i32)(seed % 7);
+            world::Chunk ch;
+            ch.coord = { cx, 0, cz };
+            world::computeChunkColumns(gen, cx, cz, cols);
+            world::generateChunkVoxels(ch, gen, cols.data(), seed);
+            ++chunks;
+            records += ch.flora.size();
+            maxPer = std::max(maxPer, ch.flora.size());
+            auto voxel = [&](i32 x, i32 y, i32 z) -> u16 {
+                return (u32)y < (u32)world::CHUNK_SIZE_Y ? ch.at(x, y, z) : world::AIR;
+            };
+            u8 prevClass = 0;
+            for (const auto& f : ch.flora) {
+                ++kinds[(usize)f.kind];
+                if (!world::floraStillStands(f, voxel)) ++floating;
+                if (!world::floraGroundOk(f.kind, voxel(f.lx, f.y - 1, f.lz))) ++badGround;
+                if (world::floraIsTree(f.kind) &&
+                    world::buildingNear(cx * 32 + f.lx, cz * 32 + f.lz, seed, &gen)) ++inBuilding;
+                const u8 cls = (u8)world::floraClass(f.kind);
+                if (cls < prevClass) ++unsorted;
+                prevClass = cls;
+            }
+        }
+    }
+    usize kindsSeen = 0;
+    for (usize n : kinds) kindsSeen += n ? 1u : 0u;
+    {
+        char m[220];
+        std::snprintf(m, sizeof(m), "чанков %zu, записей %zu (в среднем %.0f, до %zu на чанк, "
+                      "%.1f КБ на чанк), видов встретилось %zu из %u",
+                      chunks, records, (f64)records / (f64)chunks, maxPer,
+                      (f64)records * sizeof(world::FloraInstance) / 1024.0 / (f64)chunks,
+                      kindsSeen, (u32)world::FloraKind::Count);
+        check(true, m);
+    }
+    check(floating == 0, "ни одно растение не висит и не стоит внутри блока или воды");
+    check(badGround == 0, "каждое стоит на своей земле: кактус на песке, трава на траве");
+    check(inBuilding == 0, "в постройках и на дорогах деревья не растут");
+    check(unsorted == 0, "записи в чанке лежат по классам: мелочь дальних чанков отбрасывается разом");
+    check(maxPer < 1200, "записей в чанке — сотни, а не тысячи");
+    // Факел — не растение: его не сажает генерация, его ставят.
+    check(kindsSeen + 2 >= (usize)world::FloraKind::Torch, "в мире встречается почти всё разнообразие видов");
+}
+
+// ------------------------------------------------------------
+// Растения в сетке мира.
+//
+// Трава, кусты, камни и деревья стоят в сетке земли, а не где
+// придётся. Раньше мелочь сдвигалась внутри блока на любую долю,
+// поворачивалась на любой угол и тянулась в 0.5..1.3 раза, а сетка
+// модели нечётной ширины держала все грани на полвокселя мимо сетки
+// земли. Проверяется главное свойство — каждая грань каждого
+// поставленного растения лежит на сетке мира шагом в воксель
+// растения, — и то, из чего оно следует.
+// ------------------------------------------------------------
+void testFloraOnTheGrid() {
+    group("растения в сетке: грани на сетке мира, мелочь в своём блоке");
+
+    world::blocks();
+    using world::FloraKind;
+    char m[220];
+
+    // ---- 1. Модели: чётная сетка, один воксель на вид ----
+    const std::vector<render::VoxelMesh> meshes = render::buildFloraMeshes();
+    u32 odd = 0, voxel = 0, spans = 0;
+    for (u32 k = 0; k < (u32)FloraKind::Count; ++k) {
+        const FloraKind kind = (FloraKind)k;
+        f32 widest = 0.f;
+        for (u8 v = 0; v < world::FLORA_VARIANTS[k]; ++v)
+            for (u8 sz = 0; sz < world::floraSizeCount(kind); ++sz) {
+                const render::VoxelModel md = render::buildFloraModel(kind, v, 0, sz);
+                if (md.sx % 2 != 0 || md.sz % 2 != 0) ++odd;
+                if (std::fabs(md.voxelSize - render::floraVoxelSize(kind)) > 1e-6f) ++voxel;
+                widest = std::max(widest, render::floraHalfWidth(kind, v, sz));
+            }
+        // Шире блока — ровно те виды, что так и помечены: их ставят
+        // только на ровное.
+        if (!world::floraIsTree(kind) &&
+            (widest > 0.5f + 1e-4f) != world::floraSpansNeighbours(kind)) {
+            ++spans;
+            std::snprintf(m, sizeof(m), "вид %u: полуширина %.3f, а помечен %s", k,
+                          (double)widest, world::floraSpansNeighbours(kind) ? "широким" : "узким");
+            check(false, m);
+        }
+    }
+    check(odd == 0, "сетка каждой модели чётной ширины: ось — стык вокселей");
+    check(voxel == 0, "у всех ступеней размера и вариантов вида один воксель");
+    check(spans == 0, "что шире блока, то и помечено широким");
+
+    // ---- 2. Мир: каждая грань на сетке, мелочь в своём блоке ----
+    usize records = 0, facesChecked = 0;
+    u32 offGrid = 0, outOfBlock = 0, skew = 0, sizes = 0, wideOnSlope = 0;
+    std::vector<world::TerrainGenerator::Column> cols;
+    for (u64 seed : { 1ull, 777ull }) {
+        world::TerrainGenerator gen(seed);
+        for (i32 i = 0; i < 16; ++i) {
+            const i32 cx = -300 + (i % 4) * 173 + (i32)(seed % 11);
+            const i32 cz = -250 + (i / 4) * 191;
+            world::Chunk ch;
+            ch.coord = { cx, 0, cz };
+            world::computeChunkColumns(gen, cx, cz, cols);
+            world::generateChunkVoxels(ch, gen, cols.data(), seed);
+            const glm::vec3 origin((f32)(cx * world::CHUNK_SIZE), 0.f, (f32)(cz * world::CHUNK_SIZE));
+            for (const world::FloraInstance& f : ch.flora) {
+                ++records;
+                if ((f.yaw & 0x3Fu) != 0u) ++skew;
+                if (world::floraIsTree(f.kind) ? f.size >= world::FLORA_SIZES : f.size != 0) ++sizes;
+                const f32 vs = render::floraVoxelSize(f.kind);
+                const glm::vec3 b = render::FloraBatch::basePosition(origin, f);
+                const f32 bx = origin.x + (f32)f.lx, bz = origin.z + (f32)f.lz;
+                // Мелочь уже блока — целиком в своём блоке.
+                const f32 hw = render::floraHalfWidth(f.kind, f.variant, f.size);
+                if (hw <= 0.5f + 1e-4f &&
+                    (b.x - hw < bx - 1e-4f || b.x + hw > bx + 1.f + 1e-4f ||
+                     b.z - hw < bz - 1e-4f || b.z + hw > bz + 1.f + 1e-4f)) ++outOfBlock;
+                // Широкая — только на ровном: соседи на той же высоте.
+                if (world::floraSpansNeighbours(f.kind) && !world::floraIsTree(f.kind) &&
+                    f.lx > 0 && f.lz > 0 && f.lx + 1 < world::CHUNK_SIZE && f.lz + 1 < world::CHUNK_SIZE) {
+                    static const i32 DX[4] = { 1, -1, 0, 0 }, DZ[4] = { 0, 0, 1, -1 };
+                    for (i32 d = 0; d < 4; ++d) {
+                        const i32 nx = f.lx + DX[d], nz = f.lz + DZ[d];
+                        const bool floor = world::blocks().get(ch.at(nx, f.y - 1, nz)).isSolid;
+                        const bool open  = ch.at(nx, f.y, nz) == world::AIR;
+                        if (!floor || !open) { ++wideOnSlope; break; }
+                    }
+                }
+                // Грани первой ступени — на сетке мира шагом в воксель.
+                const render::VoxelMesh& mesh =
+                    meshes[render::floraModelIndex(f) * render::FLORA_LODS];
+                const u32 q = world::floraQuarter(f);
+                bool bad = false;
+                for (const render::VoxelModelVertex& vtx : mesh.vertices) {
+                    glm::vec3 p = vtx.pos;
+                    for (u32 t = 0; t < q; ++t) p = glm::vec3(p.z, p.y, -p.x);
+                    p += b;
+                    for (f32 c : { p.x, p.y, p.z }) {
+                        const f32 cell = c / vs;
+                        if (std::fabs(cell - std::round(cell)) > 1e-3f) bad = true;
+                    }
+                    ++facesChecked;
+                }
+                if (bad) ++offGrid;
+            }
+        }
+    }
+    std::snprintf(m, sizeof(m), "растений %zu, вершин проверено %zu", records, facesChecked);
+    check(records > 500, m);
+    std::snprintf(m, sizeof(m), "растений с гранями мимо сетки: %u", offGrid);
+    check(offGrid == 0, m);
+    std::snprintf(m, sizeof(m), "мелочи, вылезшей из своего блока: %u", outOfBlock);
+    check(outOfBlock == 0, m);
+    std::snprintf(m, sizeof(m), "повёрнутых не на четверть оборота: %u", skew);
+    check(skew == 0, m);
+    check(sizes == 0, "ступень размера — только у деревьев, и в пределах");
+    std::snprintf(m, sizeof(m), "широких растений не на ровном: %u", wideOnSlope);
+    check(wideOnSlope == 0, m);
+
+    // ---- 3. Шейдер: размер экземпляра ровно единица ----
+    //
+    // Байт размера — доля FLORA_MAX_SCALE; единица должна
+    // представляться им точно, иначе воксели чуть разъедутся.
+    {
+        world::FloraInstance f;
+        f.kind = FloraKind::Grass; f.lx = 3; f.lz = 3; f.y = 64;
+        render::FloraBatch batch;
+        batch.begin({ 3.f, 70.f, 3.f });
+        batch.addChunk({ 0.f, 0.f, 0.f }, { f });
+        batch.finish(nullptr);
+        const bool one = batch.instances().size() == 1 &&
+            std::fabs((f32)((batch.instances()[0].params >> 8) & 0xFFu) / 255.f *
+                      render::FLORA_MAX_SCALE - 1.f) < 1e-6f;
+        check(one, "вблизи экземпляр не растянут: размер ровно 1");
+    }
+}
+
+void testBlightForestAndCastles() {
+    group("Чёрный лес: густая нечистая земля и замок посреди неё");
+
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+
+    constexpr u64 SEED = 0xB1167;
+    world::ChunkManager mgr(SEED, 1);
+    const auto& gen = mgr.generator();
+
+    // ---- 1. Такая земля в мире есть, и её немного ----
+    i32 bx = 0, bz = 0;
+    int blight = 0, probes = 0;
+    for (i32 z = -2000; z <= 2000; z += 64)
+        for (i32 x = -2000; x <= 2000; x += 64) {
+            ++probes;
+            if (gen.biomeAt(x, z) != world::Blight) continue;
+            ++blight;
+            if (bx == 0 && bz == 0) { bx = x; bz = z; }
+        }
+    {
+        char m[140];
+        std::snprintf(m, sizeof(m), "замеров %d, из них Чёрный лес %d",
+                      probes, blight);
+        check(true, m);
+    }
+    check(blight > 20, "Чёрный лес в мире есть");
+    check(blight * 4 < probes, "но занимает он меньшей части суши");
+    check(bx != 0 || bz != 0, "точка Чёрного леса найдена");
+
+    // ---- 2. Лес там гуще обычного, и он мёртвый ----
+    {
+        const world::BiomeDef& bl = gen.field().def(world::Blight);
+        const world::FloraProfile& fb = world::floraProfile(world::Blight);
+        // Обычный лес считается по влажности; сырее всего — 0.52.
+        check(fb.cover > 0.52f, "в Чёрном лесу деревьев больше, чем в обычном");
+        check(fb.tree == world::FloraKind::DeadTree && fb.tree2 == world::FloraKind::DeadTree,
+              "и деревья в нём сухие");
+        check(bl.surfaceBlock != world::GRASS,
+              "трава там не растёт");
+    }
+
+    // Считаем настоящие стволы в чанке Чёрного леса: таблица — это
+    // намерение, а проверять надо мир.
+    {
+        auto treesIn = [&](i32 wx, i32 wz) {
+            const i32 cx = (i32)std::floor((f32)wx / world::CHUNK_SIZE);
+            const i32 cz = (i32)std::floor((f32)wz / world::CHUNK_SIZE);
+            world::Chunk ch;
+            ch.coord = { cx, 0, cz };
+            std::vector<world::TerrainGenerator::Column> cols;
+            world::computeChunkColumns(gen, cx, cz, cols);
+            world::generateChunkVoxels(ch, gen, cols.data(), SEED);
+            int n = 0;
+            for (const auto& f : ch.flora)
+                if (f.kind == world::FloraKind::DeadTree) ++n;
+            return n;
+        };
+        const int inBlight = treesIn(bx, bz);
+        char m[140];
+        std::snprintf(m, sizeof(m), "сухих деревьев в чанке Чёрного леса: %d", inBlight);
+        check(true, m);
+        // Клеток 4x4 в чанке — 64; при доле 0.62 и рощах — три-четыре
+        // десятка. Пустой или редкий чанк означал бы, что плотность из
+        // таблицы до расстановки не дошла.
+        check(inBlight > 20, "Чёрный лес и правда густой");
+    }
+
+    // ---- 3. Там водятся только чудовища ----
+    {
+        int peaceful = 0, hostile = 0;
+        for (u32 rng = 0; rng < 400; ++rng) {
+            const u16 id = mobs::mobIdForBiome(world::Blight, false,
+                                               rng * 2654435761u);
+            if (id == mobs::MOB_NONE) continue;
+            if (mobs::mobRegistry().get(id).hostile) ++hostile; else ++peaceful;
+        }
+        char m[120];
+        std::snprintf(m, sizeof(m), "днём в Чёрном лесу: враждебных %d, мирных %d",
+                      hostile, peaceful);
+        check(true, m);
+        check(hostile > 0, "чудовища там водятся");
+        check(peaceful == 0, "а мирной скотины нет вовсе — даже днём");
+    }
+
+    // ---- 4. Замок стоит, и стоит он в Чёрном лесу ----
+    world::CastleSite castle;
+    i32 csx = 0, csz = 0;
+    int castles = 0, cells = 0, outsideBlight = 0;
+    for (i32 sz = -20; sz <= 20; ++sz)
+        for (i32 sx = -20; sx <= 20; ++sx) {
+            ++cells;
+            const world::CastleSite c = world::castleAt(sx, sz, SEED, &gen);
+            if (!c.exists) continue;
+            ++castles;
+            if (gen.biomeAt(c.center.x, c.center.z) != world::Blight)
+                ++outsideBlight;
+            if (!castle.exists) { castle = c; csx = sx; csz = sz; }
+        }
+    {
+        char m[150];
+        std::snprintf(m, sizeof(m),
+                      "ячеек %d, замков %d, из них вне Чёрного леса %d",
+                      cells, castles, outsideBlight);
+        check(true, m);
+    }
+    check(castles > 0, "замки в мире есть");
+    check(outsideBlight == 0, "и ни один не стоит вне Чёрного леса");
+    check(castles * 20 < cells, "замок — редкость, а не забор вдоль дороги");
+    check(castle.exists, "замок для разбора найден");
+    if (!castle.exists) return;
+    check(!world::villageAt(csx, csz, SEED, &gen).exists,
+          "и не делит ячейку с деревней");
+
+    // ---- 5. Замок построен, а не насыпан ----
+    std::map<std::pair<i32, i32>, std::unique_ptr<world::Chunk>> cache;
+    std::vector<world::TerrainGenerator::Column> cols;
+    auto blockAt = [&](i32 wx, i32 wy, i32 wz) -> u16 {
+        const i32 cx = (i32)std::floor((f32)wx / world::CHUNK_SIZE);
+        const i32 cz = (i32)std::floor((f32)wz / world::CHUNK_SIZE);
+        auto key = std::make_pair(cx, cz);
+        auto it = cache.find(key);
+        if (it == cache.end()) {
+            auto ch = std::make_unique<world::Chunk>();
+            ch->coord = { cx, 0, cz };
+            world::computeChunkColumns(gen, cx, cz, cols);
+            world::generateChunkVoxels(*ch, gen, cols.data(), SEED);
+            it = cache.emplace(key, std::move(ch)).first;
+        }
+        const i32 lx = wx - cx * world::CHUNK_SIZE;
+        const i32 lz = wz - cz * world::CHUNK_SIZE;
+        if (!it->second->inBounds(lx, wy, lz)) return world::AIR;
+        return it->second->at(lx, wy, lz);
+    };
+
+    const i32 CX = castle.center.x, CZ = castle.center.z, BY = castle.center.y;
+    const i32 H = world::CASTLE_HALF;
+
+    // Стена: по всему кольцу камень на высоте пояса. Проверяем
+    // четыре стороны, кроме самих ворот.
+    {
+        // Угол кольца занимает башня, а не стена: там перемычку
+        // держит её оболочка, и мерить в углу надо не стену.
+        const i32 T = world::CASTLE_HALF - 4;
+        auto inTower = [&](i32 wx, i32 wz) {
+            return std::abs(std::abs(wx - CX) - T) <= 5 &&
+                   std::abs(std::abs(wz - CZ) - T) <= 5;
+        };
+        int wall = 0, holes = 0;
+        for (i32 d = -H + 2; d <= H - 2; ++d) {
+            const i32 probe[4][2] = {
+                { CX + d, CZ - H }, { CX + d, CZ + H },
+                { CX - H, CZ + d }, { CX + H, CZ + d },
+            };
+            for (int i = 0; i < 4; ++i) {
+                // Ворота в южной стене — там дыра по замыслу.
+                if (i == 1 && std::abs(probe[i][0] - CX) <= 2) continue;
+                if (inTower(probe[i][0], probe[i][1])) continue;
+                if (blockAt(probe[i][0], BY + 3, probe[i][1]) == world::STONE) ++wall;
+                else ++holes;
+            }
+        }
+        char m[140];
+        std::snprintf(m, sizeof(m), "кольцо стены: камня %d, дыр %d", wall, holes);
+        check(true, m);
+        check(wall > 150, "стена стоит по всему кольцу");
+        check(holes == 0, "и без единой дыры");
+    }
+
+    // Ворота: сквозной проход в стене, а не глухая кладка.
+    {
+        bool open = true;
+        for (i32 y = BY; y < BY + 4; ++y)
+            if (blockAt(CX, y, CZ + H) != world::AIR ||
+                blockAt(CX, y, CZ + H - 1) != world::AIR) open = false;
+        check(open, "ворота прорезаны насквозь");
+    }
+
+    // Башни: выше стены, и стоят по углам.
+    {
+        int tall = 0;
+        const i32 T = world::CASTLE_HALF - 4;
+        const i32 corner[4][2] = { { CX - T, CZ - T }, { CX + T, CZ - T },
+                                   { CX - T, CZ + T }, { CX + T, CZ + T } };
+        for (const auto& c : corner) {
+            // Стена кончается на BY+10; башня обязана быть выше.
+            for (i32 dx = -5; dx <= 5; ++dx)
+                for (i32 dz = -5; dz <= 5; ++dz)
+                    if (blockAt(c[0] + dx, BY + 14, c[1] + dz) == world::STONE) {
+                        ++tall; dx = 6; break;
+                    }
+        }
+        check(tall == 4, "все четыре башни выше стены");
+    }
+
+    // Донжон: стены, перекрытия и дверь.
+    {
+        // Стену донжона меряем не одной точкой: через одну колонку в
+        // ней прорезаны бойницы, и попасть проверкой ровно в бойницу
+        // значило бы проверять случай, а не постройку.
+        int high = 0, gaps = 0;
+        for (i32 d = -8; d <= 8; ++d) {
+            if (blockAt(CX + d, BY + 20, CZ - 9) == world::STONE) ++high;
+            else ++gaps;
+        }
+        char km[120];
+        std::snprintf(km, sizeof(km), "стена донжона на высоте 20: камня %d, проёмов %d",
+                      high, gaps);
+        check(true, km);
+        check(high > gaps, "донжон поднимается выше башен");
+        check(gaps > 0, "и в нём прорезаны бойницы");
+        int floors = 0;
+        for (i32 y = BY + 1; y < BY + 22; ++y)
+            if (blockAt(CX, y, CZ) == world::PLANK) ++floors;
+        check(floors >= 2, "внутри донжона есть перекрытия");
+        bool door = true;
+        for (i32 y = BY; y < BY + 3; ++y)
+            if (blockAt(CX, y, CZ + 9) != world::AIR) door = false;
+        check(door, "и дверь, через которую входят");
+    }
+
+    // Двор ровный и пустой: башня, стена и донжон — постройки, а всё
+    // между ними должно быть проходимо.
+    {
+        int blocked = 0, open = 0;
+        for (i32 dx = -20; dx <= 20; ++dx)
+            for (i32 dz = 12; dz <= 20; ++dz) {
+                if (std::abs(dx) <= 9 && std::abs(dz) <= 9) continue;
+                if (blockAt(CX + dx, BY + 1, CZ + dz) == world::AIR) ++open;
+                else ++blocked;
+            }
+        char m[120];
+        std::snprintf(m, sizeof(m), "двор: свободно %d, занято %d", open, blocked);
+        check(true, m);
+        check(open > blocked * 4, "двор проходим, а не зарос");
+    }
+}
+
+// ------------------------------------------------------------
+void testTreeDungeonIsClimbable() {
+    group("дерево-подземелье: по нему можно подняться");
+
+    world::blocks();
+    constexpr u64 SEED = 0x7E4D;
+    world::ChunkManager mgr(SEED, 1);
+    const auto& gen = mgr.generator();
+
+    // Ищем дерево-подземелье там же, где его ищет спавнер боссов.
+    world::DungeonSite site;
+    for (i32 r = 0; r < 24 && !site.exists; ++r)
+        for (i32 a = -r; a <= r && !site.exists; ++a)
+            for (i32 b = -r; b <= r && !site.exists; ++b) {
+                if (std::max(std::abs(a), std::abs(b)) != r) continue;
+                site = world::treeDungeonAt(a, b, SEED, &gen);
+            }
+    check(site.exists, "дерево-подземелье нашлось");
+    if (!site.exists) return;
+
+    const i32 cx = site.center.x, cz = site.center.z;
+    const i32 ground = gen.surfaceHeight(cx, cz);
+
+    // ---- Строим все задетые чанки ----
+    std::map<std::pair<i32, i32>, std::unique_ptr<world::Chunk>> chunks;
+    std::vector<world::TerrainGenerator::Column> cols;
+    const i32 c0x = (cx - 14) >> 5, c1x = (cx + 14) >> 5;
+    const i32 c0z = (cz - 14) >> 5, c1z = (cz + 14) >> 5;
+    for (i32 ccz = c0z; ccz <= c1z; ++ccz)
+        for (i32 ccx = c0x; ccx <= c1x; ++ccx) {
+            auto ch = std::make_unique<world::Chunk>();
+            ch->coord = { ccx, 0, ccz };
+            world::computeChunkColumns(gen, ccx, ccz, cols);
+            world::generateChunkVoxels(*ch, gen, cols.data(), SEED);
+            chunks.emplace(std::make_pair(ccx, ccz), std::move(ch));
+        }
+
+    auto at = [&](i32 wx, i32 wy, i32 wz) -> u16 {
+        if (wy < 0 || wy >= world::CHUNK_SIZE_Y) return world::AIR;
+        const i32 ccx = wx >> 5, ccz = wz >> 5;
+        auto it = chunks.find({ ccx, ccz });
+        if (it == chunks.end()) return world::UNKNOWN;
+        return it->second->voxels[world::chunkIndex(wx - ccx * 32, wy,
+                                                   wz - ccz * 32)];
+    };
+
+    // ---- Ствол есть, и он полый ----
+    check(at(cx + 6, ground + 10, cz) == world::WOOD, "стена ствола на месте");
+    check(at(cx, ground + 6, cz) == world::AIR ||
+          at(cx, ground + 6, cz) == world::LANTERN, "внутри пусто");
+
+    // ---- Вход ----
+    bool entrance = true;
+    for (i32 wx = cx + 1; wx <= cx + 7; ++wx)
+        for (i32 y = ground + 1; y <= ground + 2; ++y)
+            if (at(wx, y, cz) != world::AIR) entrance = false;
+    check(entrance, "вход прорезан насквозь через стену");
+
+    // ---- Подъём ----
+    //
+    // Клетка «на ней стоят»: блок твёрдый, два над ним пустые.
+    auto standable = [&](i32 dy) {
+        std::vector<std::pair<i32, i32>> out;
+        for (i32 dz = -6; dz <= 6; ++dz)
+            for (i32 dx = -6; dx <= 6; ++dx) {
+                const u16 b  = at(cx + dx, ground + dy,     cz + dz);
+                const u16 a1 = at(cx + dx, ground + dy + 1, cz + dz);
+                const u16 a2 = at(cx + dx, ground + dy + 2, cz + dz);
+                if (!world::blocks().isSolid(b)) continue;
+                if (a1 != world::AIR || a2 != world::AIR) continue;
+                out.push_back({ dx, dz });
+            }
+        return out;
+    };
+
+    const i32 topDy = site.center.y - 1 - ground;   // пол верхнего зала
+    check(topDy > 30, "зал наверху, а не у земли");
+
+    i32 broken = -1;
+    for (i32 dy = 1; dy + 1 < topDy && broken < 0; ++dy) {
+        const auto here = standable(dy);
+        const auto next = standable(dy + 1);
+        bool linked = false;
+        for (const auto& a : here) {
+            for (const auto& b : next) {
+                const i32 m = std::abs(a.first - b.first) +
+                              std::abs(a.second - b.second);
+                if (m <= 1) { linked = true; break; }
+            }
+            if (linked) break;
+        }
+        if (!linked) broken = dy;
+    }
+    if (broken >= 0)
+        std::printf("       подъём рвётся на высоте %d над землёй\n", broken);
+    check(broken < 0, "подъём непрерывен от земли до верхнего зала");
+
+    // ---- Верхний зал ----
+    check(at(cx, site.center.y, cz) == world::AIR ||
+          at(cx, site.center.y, cz) == world::LANTERN,
+          "в зале есть куда встать");
+    check(world::blocks().isSolid(at(cx, site.center.y - 1, cz)),
+          "и под ногами пол, а не пустота");
+    check(at(cx, site.center.y + 3, cz) == world::AIR,
+          "и потолок не на голове");
+}
+
+// ------------------------------------------------------------
+void testDesertGrowsCactus() {
+    group("мир: кактус сделан из кактуса");
+
+    world::blocks();
+    items::items();
+
+    check(world::blocks().get(world::CACTUS).isSolid,
+          "блок кактуса есть в реестре и он твёрдый");
+    check(items::items().blockToItem(world::CACTUS) == items::ITEM_CACTUS,
+          "и у него есть предмет: сломанный кактус не пропадает");
+
+    // Чанк строится целиком и на месте, той же функцией, что и в игре:
+    // планировщик задач для этого не нужен, а результат детерминирован
+    // по (seed, координате чанка).
+    //
+    // Кактус теперь — модель из мелких вокселей, а в сетке мира от
+    // него стоит невидимый столб CACTUS_CORE: на нём столкновение и
+    // добыча. Кактусы в пустыне редки (доля клеток 0.035, рощами), и
+    // полтора десятка пустынных чанков ничего не докажут — поэтому
+    // обход идёт по сотням.
+    constexpr u64 SEED = 0xCAC705ULL;
+    world::ChunkManager mgr(SEED, 1);
+    const auto& gen = mgr.generator();
+
+    constexpr usize WANT_CHUNKS = 80;
+    usize desertChunks = 0, withCactus = 0, cactusVoxels = 0, cactusModels = 0;
+    std::vector<world::TerrainGenerator::Column> cols;
+
+    for (i32 cz = -64; cz <= 64 && desertChunks < WANT_CHUNKS; ++cz) {
+        for (i32 cx = -64; cx <= 64 && desertChunks < WANT_CHUNKS; ++cx) {
+            const i32 midX = cx * world::CHUNK_SIZE + world::CHUNK_SIZE / 2;
+            const i32 midZ = cz * world::CHUNK_SIZE + world::CHUNK_SIZE / 2;
+            if (gen.biomeAt(midX, midZ) != world::Desert) continue;
+            ++desertChunks;
+
+            auto chunk = std::make_unique<world::Chunk>();
+            chunk->coord = { cx, 0, cz };
+            world::computeChunkColumns(gen, cx, cz, cols);
+            world::generateChunkVoxels(*chunk, gen, cols.data(), SEED);
+
+            usize here = 0;
+            for (const auto& f : chunk->flora) {
+                if (f.kind != world::FloraKind::Cactus) continue;
+                ++here;
+                ++cactusModels;
+                for (i32 k = 0; k < f.trunk; ++k)
+                    if (chunk->at(f.lx, f.y + k, f.lz) == world::CACTUS_CORE) ++cactusVoxels;
+            }
+            if (here) ++withCactus;
+        }
+    }
+
+    std::printf("       пустынных чанков %zu, с кактусом %zu, кактусов %zu, блоков стебля %zu\n",
+                desertChunks, withCactus, cactusModels, cactusVoxels);
+    check(desertChunks == WANT_CHUNKS, "пустынные чанки нашлись");
+    check(cactusModels > 0, "в пустыне вырос кактус");
+    // Стебель — кактус, а не дерево: столб CACTUS_CORE, из которого
+    // выходит кактус, а не древесина.
+    check(cactusVoxels >= cactusModels, "и стебель у него из кактуса");
+    check(items::items().blockToItem(world::CACTUS_CORE) == items::ITEM_CACTUS,
+          "срубленный, он даёт кактус");
+    check(withCactus >= 2, "и не в одном-единственном чанке на весь обход");
+}
+
+// ------------------------------------------------------------
+// Дороги региона (этап 4, шаг 4.3)
+// ------------------------------------------------------------
+//
+// Деревня — в каждой пятой ячейке, и дорог между соседними ячейками
+// выходило 0,83 на регион при трёх деревнях. Теперь деревни региона
+// связаны остовом по расстоянию между колодцами, а прежние дороги — на
+// месте (world::regionRoads). Одно правило — для камня, улицы под
+// дорогой, обхода леса, посыльных и обмена.
+void testRegionRoads() {
+    group("дороги региона: каждая деревня связана, прежние дороги на месте, камень по вокселям");
+
+    world::blocks();
+    using slicecheck::Voxels;
+    using slicecheck::dist2;
+
+    // ---- 1. Связность и прежние дороги ----
+    i32 regions = 0, connected = 0, adjacentKept = 0, adjacent = 0, added = 0, crossOk = 0, cross = 0;
+    bool same = true;
+    for (u64 seed : { 0x71A6Eull, 12648430ull, 0xC0FFEEull }) {
+        world::TerrainGenerator gen(seed), gen2(seed);
+        for (i32 rz = -3; rz <= 3; ++rz)
+            for (i32 rx = -3; rx <= 3; ++rx) {
+                std::vector<glm::ivec2> vs;
+                const i32 x0 = world::regionFirstCell(rx), z0 = world::regionFirstCell(rz);
+                for (i32 sx = x0; sx < x0 + world::REGION_CELLS; ++sx)
+                    for (i32 sz = z0; sz < z0 + world::REGION_CELLS; ++sz)
+                        if (world::villageAt(sx, sz, seed, &gen).exists) vs.push_back({ sx, sz });
+                if (vs.size() < 2) continue;
+                ++regions;
+                const std::vector<world::RoadLink> roads = world::regionRoads(rx, rz, seed, &gen);
+                // Тот же мир в другом сеансе — та же сеть, в том же порядке.
+                const std::vector<world::RoadLink>& again = world::regionRoads(rx, rz, seed, &gen2);
+                same = same && again.size() == roads.size();
+                for (usize i = 0; same && i < roads.size(); ++i)
+                    same = roads[i].a == again[i].a && roads[i].b == again[i].b &&
+                           roads[i].from == again[i].from && roads[i].to == again[i].to;
+
+                std::map<std::pair<i32, i32>, i32> comp;
+                for (usize i = 0; i < vs.size(); ++i) comp[{ vs[i].x, vs[i].y }] = (i32)i;
+                std::vector<i32> parent(vs.size());
+                for (usize i = 0; i < parent.size(); ++i) parent[i] = (i32)i;
+                auto find = [&](i32 x) {
+                    while (parent[x] != x) x = parent[x] = parent[parent[x]];
+                    return x;
+                };
+                bool inside = true;
+                for (const world::RoadLink& r : roads) {
+                    const auto ia = comp.find({ r.a.x, r.a.y }), ib = comp.find({ r.b.x, r.b.y });
+                    inside = inside && r.inRegion && ia != comp.end() && ib != comp.end();
+                    if (ia != comp.end() && ib != comp.end()) parent[find(ia->second)] = find(ib->second);
+                    if (std::abs(r.a.x - r.b.x) + std::abs(r.a.y - r.b.y) != 1) ++added;
+                }
+                bool one = inside;
+                for (usize i = 1; i < vs.size(); ++i) one = one && find((i32)i) == find(0);
+                if (one) ++connected;
+                // Дороги соседних ячеек: внутри региона — в сети,
+                // через границу — у roadsFrom, без обмена.
+                for (usize i = 0; i < vs.size(); ++i)
+                    for (usize j = i + 1; j < vs.size(); ++j) {
+                        const glm::ivec2 d = vs[i] - vs[j];
+                        if (std::abs(d.x) + std::abs(d.y) != 1) continue;
+                        ++adjacent;
+                        for (const world::RoadLink& r : roads)
+                            if ((r.a == vs[i] && r.b == vs[j]) || (r.a == vs[j] && r.b == vs[i])) {
+                                ++adjacentKept;
+                                break;
+                            }
+                    }
+                for (const glm::ivec2 v : vs) {
+                    static const i32 SIDE[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+                    for (const auto& sd : SIDE) {
+                        const glm::ivec2 n{ v.x + sd[0], v.y + sd[1] };
+                        if (world::regionOfCell(n.x) == rx && world::regionOfCell(n.y) == rz) continue;
+                        if (!world::villageAt(n.x, n.y, seed, &gen).exists) continue;
+                        ++cross;
+                        std::vector<world::RoadLink> from;
+                        world::roadsFrom(v.x, v.y, seed, &gen, from);
+                        for (const world::RoadLink& r : from)
+                            if (!r.inRegion && (r.a == n || r.b == n)) { ++crossOk; break; }
+                    }
+                }
+            }
+    }
+    char m[240];
+    std::snprintf(m, sizeof(m), "регионов с двумя деревнями и больше %d: связаны целиком %d; "
+                  "новых дорог %d, дорог соседних ячеек на месте %d из %d", regions, connected,
+                  added, adjacentKept, adjacent);
+    check(regions > 50 && connected == regions && adjacentKept == adjacent && added > regions / 2, m);
+    std::snprintf(m, sizeof(m), "дороги через границу регионов на месте и без обмена: %d из %d",
+                  crossOk, cross);
+    check(crossOk == cross && cross > 0, m);
+    check(same, "та же сеть в другом сеансе — в том же порядке");
+
+    // ---- 2. Новые дороги — камень по вокселям, деревня их не загораживает ----
+    //
+    // Длинная дорога проходит и сквозь чужую постройку — руину, сторожку
+    // подземелья — как и прежние; а вот дом, двор, фонарь и станок
+    // деревни на конце дороги стоять на ней не должны.
+    {
+        constexpr u64 SEED = 0x71A6E;
+        world::TerrainGenerator gen(SEED);
+        i32 roads = 0, villageClear = 0, pavedAll = 0;
+        for (i32 rz = -1; rz <= 1 && roads < 10; ++rz)
+            for (i32 rx = -1; rx <= 1 && roads < 10; ++rx)
+                for (const world::RoadLink& r : world::regionRoads(rx, rz, SEED, &gen)) {
+                    if (std::abs(r.a.x - r.b.x) + std::abs(r.a.y - r.b.y) == 1 || roads >= 10) continue;
+                    ++roads;
+                    Voxels v{ gen, SEED, {}, {} };
+                    const glm::ivec3 a = r.from, b = r.to;
+                    const i32 dx = b.x - a.x, dz = b.z - a.z;
+                    const i32 steps = std::max(std::abs(dx), std::abs(dz));
+                    i32 inVillage = 0, paved = 0, wet = 0, points = 0;
+                    for (i32 i = 0; i <= steps; ++i) {
+                        const i32 x = a.x + dx * i / steps, z = a.z + dz * i / steps;
+                        const i64 da = dist2({ x, 0, z }, a), db = dist2({ x, 0, z }, b);
+                        if (da < 16 || db < 16) continue;
+                        ++points;
+                        const i32 s = gen.surfaceHeight(x, z);
+                        bool here = false;
+                        for (i32 y = s - 8; y <= s + 12 && !here; ++y) {
+                            switch (v.at(x, y, z)) {
+                                case world::WOOD: case world::LEAVES: case world::PLANK:
+                                case world::THATCH: case world::GLASS: case world::LANTERN:
+                                case world::BRICK: case world::TORCH: case world::TRUNK:
+                                case world::WORKBENCH: case world::ANVIL: case world::ALCHEMY_TABLE:
+                                case world::ENCHANT_ALTAR:
+                                    here = true;
+                                    break;
+                                default:
+                                    break;
+                            }
+                        }
+                        // Деревня — в 60 блоках от своего колодца.
+                        if (here && (da < 60 * 60 || db < 60 * 60)) ++inVillage;
+                        i32 g = s + 12;
+                        while (g > 0 && !v.solid(x, g, z) && v.at(x, g, z) != world::WATER) --g;
+                        paved += v.at(x, g, z) == world::STONE ? 1 : 0;
+                        wet   += v.at(x, g, z) == world::WATER ? 1 : 0;
+                    }
+                    if (inVillage == 0) ++villageClear;
+                    if (points > 0 && (paved + wet) * 100 >= points * 90) ++pavedAll;
+                }
+        std::snprintf(m, sizeof(m), "новых дорог по вокселям %d: деревня на конце не загораживает %d, "
+                      "мощено (с бродами) девять десятых и больше — %d", roads, villageClear, pavedAll);
+        check(roads >= 6 && villageClear == roads && pavedAll == roads, m);
+    }
+}
+
+// ------------------------------------------------------------
+void testVillagesDifferFromEachOther() {
+    group("деревни: разный уклад, разный облик, разные жители");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    constexpr u64 SEED = 0x71A6E;
+    world::ChunkManager mgr(SEED, 1);
+    const auto& gen = mgr.generator();
+
+    // ---- 1. Укладов правда несколько, и они встречаются все ----
+    //
+    // Деревни были одинаковы до блока. Проверять «у этой деревни
+    // уклад X» бесполезно: так прошла бы и та версия, где уклад один
+    // и тот же у всех.
+    int seen[(u8)world::VillageStyle::Count] = {};
+    int villages = 0;
+    world::VillageSite samples[(u8)world::VillageStyle::Count];
+    for (i32 sz = -14; sz <= 14; ++sz)
+        for (i32 sx = -14; sx <= 14; ++sx) {
+            const auto v = world::villageAt(sx, sz, SEED, &gen);
+            if (!v.exists) continue;
+            ++villages;
+            const u8 st = (u8)v.style;
+            if (st < (u8)world::VillageStyle::Count) {
+                if (seen[st] == 0) samples[st] = v;
+                ++seen[st];
+            }
+        }
+    {
+        char m[180];
+        std::snprintf(m, sizeof(m),
+                      "деревень %d: хлебных %d, каменных %d, сторожевых %d, лесных %d",
+                      villages, seen[0], seen[1], seen[2], seen[3]);
+        check(true, m);
+    }
+    check(villages > 20, "деревень в округе хватает");
+    int kinds = 0;
+    for (u8 i = 0; i < (u8)world::VillageStyle::Count; ++i)
+        if (seen[i] > 0) ++kinds;
+    check(kinds == (int)world::VillageStyle::Count,
+          "встречаются все уклады, а не один на весь мир");
+    // И ни один не съедает всё: перекос в девять десятых означал бы,
+    // что уклад считается почти всегда одинаково.
+    for (u8 i = 0; i < (u8)world::VillageStyle::Count; ++i)
+        check(seen[i] * 10 < villages * 9, "и ни один не вытеснил прочие");
+
+    // ---- 2. Уклад — один и тот же при каждом запросе ----
+    //
+    // Генератор чанка и спавнер жителей спрашивают его порознь. Если
+    // ответ хоть раз разойдётся, жители встанут в деревне чужого
+    // уклада — а увидеть это можно только так.
+    {
+        const auto again = world::villageAt(
+            (i32)std::floor((f32)samples[0].center.x / 256.f),
+            (i32)std::floor((f32)samples[0].center.z / 256.f), SEED, &gen);
+        check(again.exists && again.style == samples[0].style,
+              "повторный запрос отдаёт тот же уклад");
+        check(world::villageStyleOf(samples[0].seed) == samples[0].style,
+              "и считается он из зерна деревни, а не из чего-то ещё");
+    }
+
+    // ---- 3. Материалы у укладов разные ----
+    {
+        int distinctWalls = 0;
+        u16 walls[(u8)world::VillageStyle::Count];
+        for (u8 i = 0; i < (u8)world::VillageStyle::Count; ++i) {
+            const auto kit = world::villageMaterialsOf((world::VillageStyle)i);
+            walls[i] = kit.wall;
+            // Стена не должна совпадать с породой: каменную деревню
+            // иначе не отличить от скалы, в которую она упирается.
+            check(kit.wall != world::STONE && kit.wall != world::DIRT,
+                  "стена деревни сложена не из породы");
+            check(kit.roof != world::AIR, "и кровля из чего-то есть");
+        }
+        for (u8 i = 0; i < (u8)world::VillageStyle::Count; ++i) {
+            bool uniq = true;
+            for (u8 j = 0; j < i; ++j) if (walls[j] == walls[i]) uniq = false;
+            if (uniq) ++distinctWalls;
+        }
+        check(distinctWalls >= 2, "стены у укладов не из одного материала");
+    }
+
+    // ---- 4. Облик деревни и правда разный ----
+    //
+    // Считаем блоки стен двух деревень разного уклада: у каменной в
+    // стенах кладка, у хлебной доска, и перепутать их нельзя.
+    auto countIn = [&](const world::VillageSite& v, u16 block) {
+        constexpr i32 VR = 44;
+        const i32 c0x = (i32)std::floor((f32)(v.center.x - VR) / world::CHUNK_SIZE);
+        const i32 c1x = (i32)std::floor((f32)(v.center.x + VR) / world::CHUNK_SIZE);
+        const i32 c0z = (i32)std::floor((f32)(v.center.z - VR) / world::CHUNK_SIZE);
+        const i32 c1z = (i32)std::floor((f32)(v.center.z + VR) / world::CHUNK_SIZE);
+        std::vector<world::TerrainGenerator::Column> cols;
+        int n = 0;
+        for (i32 cx = c0x; cx <= c1x; ++cx)
+            for (i32 cz = c0z; cz <= c1z; ++cz) {
+                world::Chunk ch;
+                ch.coord = { cx, 0, cz };
+                world::computeChunkColumns(gen, cx, cz, cols);
+                world::generateChunkVoxels(ch, gen, cols.data(), SEED);
+                for (i32 y = 0; y < world::CHUNK_SIZE_Y; ++y)
+                    for (i32 z = 0; z < world::CHUNK_SIZE; ++z)
+                        for (i32 x = 0; x < world::CHUNK_SIZE; ++x)
+                            if (ch.at(x, y, z) == block) ++n;
+            }
+        return n;
+    };
+
+    {
+        const auto& farm  = samples[(u8)world::VillageStyle::Farmstead];
+        const auto& stone = samples[(u8)world::VillageStyle::Stonemason];
+        const int brickInStone = countIn(stone, world::BRICK);
+        const int brickInFarm  = countIn(farm,  world::BRICK);
+        char m[160];
+        std::snprintf(m, sizeof(m), "кладки: в каменной %d, в хлебной %d",
+                      brickInStone, brickInFarm);
+        check(true, m);
+        check(brickInStone > 100, "каменная деревня и правда сложена из кладки");
+        check(brickInFarm == 0, "а в хлебной кладки нет вовсе");
+    }
+
+    // ---- 5. Жители разные ----
+    {
+        auto roster = [&](const world::VillageSite& v, int& guards,
+                          int& smiths, int& healers, int& total) {
+            guards = smiths = healers = total = 0;
+            const i32 sx = (i32)std::floor((f32)v.center.x / 256.f);
+            const i32 sz = (i32)std::floor((f32)v.center.z / 256.f);
+            std::vector<npc::NpcSpec> specs;
+            std::vector<u64> keys;
+            if (!npc::generateVillageNpcs(mgr, sx, sz, SEED, specs, keys)) return;
+            total = (int)specs.size();
+            for (const auto& s : specs) {
+                const auto role = npc::npcRegistry().get(s.typeId).role;
+                if (role == npc::NpcRole::Guard)      ++guards;
+                if (role == npc::NpcRole::Blacksmith) ++smiths;
+                if (role == npc::NpcRole::Healer)     ++healers;
+            }
+        };
+
+        int g1, s1, h1, t1, g2, s2, h2, t2;
+        roster(samples[(u8)world::VillageStyle::Garrison], g1, s1, h1, t1);
+        roster(samples[(u8)world::VillageStyle::Woodland], g2, s2, h2, t2);
+        char m[190];
+        std::snprintf(m, sizeof(m),
+                      "сторожевая: всего %d, стражи %d, кузнецов %d, лекарей %d; "
+                      "лесная: всего %d, стражи %d, кузнецов %d, лекарей %d",
+                      t1, g1, s1, h1, t2, g2, s2, h2);
+        check(true, m);
+        check(t1 > 0 && t2 > 0, "жители расставлены в обеих");
+        check(g1 > g2, "в сторожевой стражи больше, чем в лесной");
+        check(h2 == 0, "в лесном хуторе лекаря нет");
+        check(s2 == 0, "и кузни тоже");
+
+        int g3, s3, h3, t3;
+        roster(samples[(u8)world::VillageStyle::Stonemason], g3, s3, h3, t3);
+        check(s3 >= 2, "в каменной деревне две кузни");
+    }
+
+    // ---- 6. Уклад у деревни есть имя ----
+    {
+        const char* prev = world::villageStyleName(world::VillageStyle::Farmstead);
+        int named = 1;
+        for (u8 i = 1; i < (u8)world::VillageStyle::Count; ++i) {
+            const char* n = world::villageStyleName((world::VillageStyle)i);
+            check(n != nullptr && n[0] != '\0', "у уклада есть имя");
+            if (std::strcmp(n, prev) != 0) ++named;
+            prev = n;
+        }
+        check(named == (int)world::VillageStyle::Count,
+              "и все имена разные");
+    }
+}
+
+// ------------------------------------------------------------
+void testVillageHousesAreBuildings() {
+    group("деревня: дом построен, а не насыпан");
+
+    world::blocks();
+    constexpr u64 SEED = 4242;
+    world::ChunkManager mgr(SEED, 1);
+
+    // Находим настоящую деревню — ту же, что найдёт спавнер NPC.
+    world::VillageSite site;
+    i32 sx = 0, sz = 0;
+    for (i32 r = 0; r < 12 && !site.exists; ++r)
+        for (i32 a = -r; a <= r && !site.exists; ++a)
+            for (i32 b = -r; b <= r && !site.exists; ++b) {
+                if (std::max(std::abs(a), std::abs(b)) != r) continue;
+                const auto s2 = world::villageAt(a, b, SEED, &mgr.generator());
+                if (s2.exists) { site = s2; sx = a; sz = b; }
+            }
+    if (!site.exists) { check(false, "деревня не нашлась ни в одном супер-чанке"); return; }
+    check(true, "деревня найдена по общей раскладке");
+    // И ВСЕ деревни на суше, а не только найденная.
+    //
+    // Размещение структур смотрит только на хэш и про рельеф не знает
+    // ничего, поэтому деревни исправно вырастали в океане: дома по
+    // колено в воде, дорожки на дне, жители посреди моря. Проверять
+    // одну найденную мало — она-то как раз сухая.
+    {
+        int villages = 0, drowned = 0;
+        // Диапазон широкий намеренно: деревня на пятачке суши
+        // посреди залива — случай редкий, и на двух десятках
+        // супер-чанков он просто не встречается.
+        for (i32 a = -25; a <= 25; ++a)
+            for (i32 b = -25; b <= 25; ++b) {
+                const auto v = world::villageAt(a, b, SEED, &mgr.generator());
+                if (!v.exists) continue;
+                ++villages;
+                const i32 minLand = world::TerrainGenerator::SEA_LEVEL + 2;
+                if (mgr.generator().surfaceHeight(v.center.x, v.center.z) < minLand) {
+                    ++drowned;
+                    continue;
+                }
+                // Мало сухого колодца: дома стоят на кольце радиусом
+                // до 36, и деревня на пятачке суши посреди залива —
+                // это всё та же деревня в море.
+                int wet = 0;
+                const i32 probe[8][2] = {
+                    { 36, 0 }, { -36, 0 }, { 0, 36 }, { 0, -36 },
+                    { 26, 26 }, { 26, -26 }, { -26, 26 }, { -26, -26 },
+                };
+                for (const auto& q : probe)
+                    if (mgr.generator().surfaceHeight(v.center.x + q[0],
+                                                      v.center.z + q[1]) < minLand)
+                        ++wet;
+                if (wet > 2) ++drowned;
+            }
+        char vm[140];
+        std::snprintf(vm, sizeof(vm), "деревень в округе %d, из них в воде %d",
+                      villages, drowned);
+        check(villages > 5, vm);
+        check(drowned == 0, "ни одна деревня не стоит в море");
+    }
+    (void)sx; (void)sz;
+
+    // Радиус осмотра. Дома стоят на кольце радиусом до 35, плюс
+    // половина размера дома и блок свеса кровли: окна в ±40 не
+    // хватало, и до проверки дверей доходил один дом из десяти.
+    constexpr i32 VR = 56;
+
+    // Генерируем чанки вокруг колодца с запасом на целые чанки.
+    const i32 c0x = (i32)std::floor((f32)(site.center.x - VR) / world::CHUNK_SIZE) - 1;
+    const i32 c1x = (i32)std::floor((f32)(site.center.x + VR) / world::CHUNK_SIZE) + 1;
+    const i32 c0z = (i32)std::floor((f32)(site.center.z - VR) / world::CHUNK_SIZE) - 1;
+    const i32 c1z = (i32)std::floor((f32)(site.center.z + VR) / world::CHUNK_SIZE) + 1;
+
+    struct Col { i32 cx, cz; std::unique_ptr<world::Chunk> ch; };
+    std::vector<Col> world_;
+    std::vector<world::TerrainGenerator::Column> cols;
+    for (i32 cx = c0x; cx <= c1x; ++cx)
+        for (i32 cz = c0z; cz <= c1z; ++cz) {
+            auto ch = std::make_unique<world::Chunk>();
+            ch->coord = { cx, 0, cz };
+            world::computeChunkColumns(mgr.generator(), cx, cz, cols);
+            world::generateChunkVoxels(*ch, mgr.generator(), cols.data(), SEED);
+            world_.push_back({ cx, cz, std::move(ch) });
+        }
+
+    auto blockAt = [&](i32 wx, i32 wy, i32 wz) -> u16 {
+        const i32 cx = (i32)std::floor((f32)wx / world::CHUNK_SIZE);
+        const i32 cz = (i32)std::floor((f32)wz / world::CHUNK_SIZE);
+        for (const auto& e : world_)
+            if (e.cx == cx && e.cz == cz) {
+                const i32 lx = wx - cx * world::CHUNK_SIZE;
+                const i32 lz = wz - cz * world::CHUNK_SIZE;
+                if (!e.ch->inBounds(lx, wy, lz)) return world::AIR;
+                return e.ch->at(lx, wy, lz);
+            }
+        return world::UNKNOWN;
+    };
+
+    // ---- 0. Станки и алтарь деревни — блоками у колодца ----
+    //
+    // Их ставили сущностями без модели отдельные системы, да ещё по
+    // своему хэшу места деревни: станка и алтаря не было видно, а
+    // «верстак рядом» подсказывал в пустом месте. Теперь это блоки с
+    // моделью, и стоят они у колодца настоящей деревни.
+    {
+        int bench = 0, anvil = 0, alchemy = 0, altar = 0, floating = 0;
+        for (i32 wx = site.center.x - 6; wx <= site.center.x + 6; ++wx)
+            for (i32 wz = site.center.z - 6; wz <= site.center.z + 6; ++wz)
+                for (i32 y = 1; y < world::CHUNK_SIZE_Y; ++y) {
+                    const u16 b = blockAt(wx, y, wz);
+                    if (!world::isModelBlock(b)) continue;
+                    bench   += b == world::WORKBENCH;
+                    anvil   += b == world::ANVIL;
+                    alchemy += b == world::ALCHEMY_TABLE;
+                    altar   += b == world::ENCHANT_ALTAR;
+                    if (!world::blocks().isSolid(blockAt(wx, y - 1, wz))) ++floating;
+                }
+        char sm[160];
+        std::snprintf(sm, sizeof(sm), "у колодца: верстаков %d, наковален %d, алхимических столов %d, "
+                      "алтарей %d", bench, anvil, alchemy, altar);
+        check(bench >= 1 && anvil == 1 && alchemy == 1 && altar == 1, sm);
+        check(floating == 0, "станки и алтарь стоят на земле, а не висят");
+        check(crafting::stationOfBlock(world::ANVIL) == crafting::StationType::Anvil,
+              "и открывают свои рецепты, как поставленные игроком");
+    }
+
+    // ---- 1. Материалы дома ----
+    //
+    // Материалы спрашиваем у мира: укладов четыре, и доска с соломой
+    // — только один из них. Зашить их в проверку значило бы
+    // проверять одну деревню из четырёх, а про остальные врать.
+    const world::VillageMaterials kit = world::villageMaterialsOf(site.style);
+    {
+        char sm[120];
+        std::snprintf(sm, sizeof(sm), "уклад деревни: %s",
+                      world::villageStyleName(site.style));
+        check(true, sm);
+    }
+    int thatch = 0, plank = 0, glass = 0, lantern = 0, lavaInVillage = 0;
+    i32 yLo = 200, yHi = 0;
+    for (i32 wx = site.center.x - VR; wx <= site.center.x + VR; ++wx)
+        for (i32 wz = site.center.z - VR; wz <= site.center.z + VR; ++wz)
+            for (i32 y = 0; y < world::CHUNK_SIZE_Y; ++y) {
+                const u16 b = blockAt(wx, y, wz);
+                if (b == kit.roof)  { ++thatch;  yLo = std::min(yLo, y); yHi = std::max(yHi, y); }
+                else if (b == kit.wall)   ++plank;
+                else if (b == world::GLASS)   ++glass;
+                else if (b == world::LANTERN) ++lantern;
+                else if (b == world::LAVA) {
+                    // Природная лава рядом с деревней — дело мира.
+                    // Лава В ДОМЕ — та, у которой рядом стена из
+                    // доски: именно она и лежала вместо очага.
+                    bool indoors = false;
+                    for (i32 ox = -3; ox <= 3 && !indoors; ++ox)
+                        for (i32 oz = -3; oz <= 3 && !indoors; ++oz)
+                            if (blockAt(wx + ox, y, wz + oz) == kit.wall)
+                                indoors = true;
+                    if (indoors) ++lavaInVillage;
+                }
+            }
+
+    {
+        char dm[200];
+        std::snprintf(dm, sizeof(dm),
+                      "деревня разобрана: стен %d, кровли %d, стекла %d, фонарей %d",
+                      plank, thatch, glass, lantern);
+        check(true, dm);
+    }
+    check(plank   > 0, "у дома есть стены из материала уклада");
+    check(thatch  > 0, "и кровля из него же");
+    check(glass   > 0, "в домах есть окна");
+    check(lantern > 0, "и фонарь вместо лужи лавы");
+    check(lavaInVillage == 0, "лавы в домах нет");
+
+    // ---- 2. Кровля двускатная, а не плоская ----
+    //
+    // Считать солому по уровням НЕЛЬЗЯ: дома стоят на разной высоте,
+    // и уровни разных домов складываются в кашу. Первая версия этой
+    // проверки так и делала — и пережила мутацию «крыша снова
+    // плоская».
+    //
+    // Смотрим на ОДИН дом: собираем связные пятна соломы и в каждом
+    // сравниваем высоту конька с высотой свеса. У ската разница есть,
+    // у плиты все столбцы одной высоты.
+    {
+        check(yHi > yLo + 1, "кровля занимает несколько уровней по высоте");
+
+        const i32 x0 = site.center.x - VR, x1 = site.center.x + VR;
+        const i32 z0 = site.center.z - VR, z1 = site.center.z + VR;
+        const i32 w = x1 - x0 + 1, d = z1 - z0 + 1;
+
+        // Верх соломы в каждом столбце; -1 — соломы нет.
+        std::vector<i32> top((usize)w * d, -1);
+        for (i32 x = x0; x <= x1; ++x)
+            for (i32 z = z0; z <= z1; ++z)
+                for (i32 y = yHi; y >= yLo; --y)
+                    if (blockAt(x, y, z) == kit.roof) {
+                        top[(usize)(x - x0) * d + (z - z0)] = y;
+                        break;
+                    }
+
+        std::vector<bool> seen((usize)w * d, false);
+        int roofs = 0, pitched = 0;
+        for (i32 ix = 0; ix < w; ++ix)
+            for (i32 iz = 0; iz < d; ++iz) {
+                const usize s0 = (usize)ix * d + iz;
+                if (seen[s0] || top[s0] < 0) continue;
+
+                // Волна по связному пятну соломы — это один дом.
+                std::vector<usize> stack{ s0 };
+                seen[s0] = true;
+                i32 lo = top[s0], hi = top[s0], cells = 0;
+                while (!stack.empty()) {
+                    const usize cur = stack.back(); stack.pop_back();
+                    ++cells;
+                    lo = std::min(lo, top[cur]);
+                    hi = std::max(hi, top[cur]);
+                    const i32 cxi = (i32)(cur / (usize)d), czi = (i32)(cur % (usize)d);
+                    const i32 dx[4] = { 1, -1, 0, 0 }, dz[4] = { 0, 0, 1, -1 };
+                    for (int k = 0; k < 4; ++k) {
+                        const i32 nx = cxi + dx[k], nz = czi + dz[k];
+                        if (nx < 0 || nz < 0 || nx >= w || nz >= d) continue;
+                        const usize ns = (usize)nx * d + nz;
+                        if (seen[ns] || top[ns] < 0) continue;
+                        seen[ns] = true;
+                        stack.push_back(ns);
+                    }
+                }
+                if (cells < 12) continue;      // не крыша, а обрывок
+                ++roofs;
+                if (hi - lo >= 2) ++pitched;
+            }
+
+        check(roofs > 0, "крыши нашлись");
+        check(pitched == roofs,
+              "у каждой крыши есть конёк и свес — это скат, а не плита");
+    }
+
+    // Двери, найденные при разборе стен, — их же потом проходят
+    // дорожками.
+    std::vector<glm::ivec3> doorCells;
+
+    // ---- 3. В дом можно войти ----
+    //
+    // Ищем проёмы: воздух в стене из доски на уровне земли. Дверь
+    // высотой в два блока — иначе в неё не пройти.
+    {
+        int doors = 0;
+        for (i32 wx = site.center.x - VR; wx <= site.center.x + VR; ++wx)
+            for (i32 wz = site.center.z - VR; wz <= site.center.z + VR; ++wz)
+                for (i32 y = 1; y < world::CHUNK_SIZE_Y - 3; ++y) {
+                    if (blockAt(wx, y, wz) != world::AIR) continue;
+                    if (blockAt(wx, y + 1, wz) != world::AIR) continue;
+                    if (blockAt(wx, y - 1, wz) != world::STONE) continue;
+                    // По бокам — доска: значит это проём в стене.
+                    auto wall = [&](i32 bx, i32 by, i32 bz) {
+                        const u16 b = blockAt(bx, by, bz);
+                        // Косяком бывает и угловая стойка из бревна.
+                        return b == kit.wall || b == kit.post;
+                    };
+                    const bool jambX = wall(wx-1, y, wz) && wall(wx+1, y, wz);
+                    const bool jambZ = wall(wx, y, wz-1) && wall(wx, y, wz+1);
+                    if (!jambX && !jambZ) continue;
+                    // Дверь принадлежит ДОМУ, а над домом кровля.
+                    // Просвет между столбами изгороди на каменной
+                    // дорожке выглядел ровно так же.
+                    bool roofed = false;
+                    for (i32 yy = y + 1; yy < world::CHUNK_SIZE_Y; ++yy)
+                        if (blockAt(wx, yy, wz) == kit.roof) { roofed = true; break; }
+                    if (roofed) ++doors;
+                }
+        char dm2[120];
+        std::snprintf(dm2, sizeof(dm2), "дверных проёмов в два блока: %d", doors);
+        check(doors > 0, dm2);
+
+        // И смотрят они НА ДЕРЕВНЮ. Раньше дверь всегда была в стене
+        // -Z, и у половины домов вход выходил в поле.
+        //
+        // Где у проёма «внутрь», подсказывает фонарь: он висит под
+        // коньком, то есть в середине дома. Фундамент для этого не
+        // годится — он выходит на блок за стену со ВСЕХ сторон.
+        // Наружу — туда, где кончается дом.
+        //
+        // Раньше внутреннюю сторону подсказывал ближайший фонарь, и
+        // уличный фонарь у дорожки сбивал определение. Дом кончается
+        // там, где кончается кровля: в двух шагах от проёма наружу
+        // её уже нет, а внутрь — есть.
+        auto underRoof = [&](i32 bx, i32 by, i32 bz) {
+            for (i32 y = by + 1; y < world::CHUNK_SIZE_Y; ++y)
+                if (blockAt(bx, y, bz) == kit.roof) return true;
+            return false;
+        };
+
+        int facingWell = 0, facingAway = 0, dropped = 0, zeroDot = 0;
+        doorCells.clear();
+        for (i32 wx = site.center.x - VR; wx <= site.center.x + VR; ++wx)
+            for (i32 wz = site.center.z - VR; wz <= site.center.z + VR; ++wz)
+                for (i32 y = 1; y < world::CHUNK_SIZE_Y - 3; ++y) {
+                    if (blockAt(wx, y, wz) != world::AIR) continue;
+                    if (blockAt(wx, y + 1, wz) != world::AIR) continue;
+                    if (blockAt(wx, y - 1, wz) != world::STONE) continue;
+
+                    auto wall2 = [&](i32 bx, i32 by, i32 bz) {
+                        const u16 b = blockAt(bx, by, bz);
+                        return b == kit.wall || b == kit.post;
+                    };
+                    const bool jambX = wall2(wx-1, y, wz) && wall2(wx+1, y, wz);
+                    const bool jambZ = wall2(wx, y, wz-1) && wall2(wx, y, wz+1);
+                    if (!jambX && !jambZ) continue;
+                    if (!underRoof(wx, y, wz)) continue;   // не изгородь
+
+                    // Ось поперёк стены и та её сторона, где дома нет.
+                    i32 nx = 0, nz = 0;
+                    if (jambX) {
+                        const bool outPos = !underRoof(wx, y, wz + 2);
+                        const bool outNeg = !underRoof(wx, y, wz - 2);
+                        if (outPos == outNeg) { ++dropped; continue; }
+                        nz = outPos ? 1 : -1;
+                    } else {
+                        const bool outPos = !underRoof(wx + 2, y, wz);
+                        const bool outNeg = !underRoof(wx - 2, y, wz);
+                        if (outPos == outNeg) { ++dropped; continue; }
+                        nx = outPos ? 1 : -1;
+                    }
+
+                    const i32 dot = nx * (site.center.x - wx)
+                                  + nz * (site.center.z - wz);
+                    doorCells.push_back({ wx, y, wz });
+                    if (dot > 0) ++facingWell; else if (dot < 0) ++facingAway;
+                    else ++zeroDot;
+                }
+        char dm[160];
+        std::snprintf(dm, sizeof(dm),
+                      "двери к колодцу %d, от него %d, неясных %d, поперёк %d",
+                      facingWell, facingAway, dropped, zeroDot);
+        check(facingWell > 0, dm);
+        std::snprintf(dm, sizeof(dm),
+                      "и таких — подавляющее большинство (к %d против %d)",
+                      facingWell, facingAway);
+        check(facingAway * 3 <= facingWell, dm);
+    }
+
+    // ---- 4. Дом не заливает соломой изнутри ----
+    //
+    // Скат кладётся слоями, и если не вычищать пространство под ним,
+    // чердак оказывается сплошным. Фонарь под коньком — свидетель:
+    // он обязан стоять в воздухе, а не в толще соломы.
+    {
+        int buried = 0, checked = 0;
+        for (i32 wx = site.center.x - VR; wx <= site.center.x + VR; ++wx)
+            for (i32 wz = site.center.z - VR; wz <= site.center.z + VR; ++wz)
+                for (i32 y = 1; y < world::CHUNK_SIZE_Y - 1; ++y) {
+                    if (blockAt(wx, y, wz) != world::LANTERN) continue;
+                    // Уличный фонарь стоит на столбе, и под ним дерево —
+                    // это не завал. Домовой отличается кровлей над ним.
+                    bool roofed = false;
+                    for (i32 yy = y + 1; yy < world::CHUNK_SIZE_Y; ++yy)
+                        if (blockAt(wx, yy, wz) == kit.roof) { roofed = true; break; }
+                    if (!roofed) continue;
+                    ++checked;
+                    // Под фонарём — внутренность дома, она обязана быть
+                    // проходимой.
+                    if (blockAt(wx, y - 1, wz) != world::AIR) ++buried;
+                }
+        check(checked > 0, "фонари нашлись");
+        check(buried == 0, "под фонарём — жилое пространство, а не завал");
+    }
+
+    // ---- 4б. Кровля не дырявая ----
+    //
+    // Скаты обязаны сойтись. Пока каждый уровень просто сдвигался
+    // внутрь на блок, при ширине в пять они останавливались, не
+    // встретившись, и вдоль всего конька оставалась щель: дом стоял с
+    // открытым верхом. Проверка это и нашла.
+    //
+    // Смотрим сверху: над каждым фонарём в доме обязана быть кровля.
+    // Фонарь висит под коньком, то есть ровно там, где щель и была.
+    {
+        int roofed = 0, open_ = 0;
+        for (i32 wx = site.center.x - VR; wx <= site.center.x + VR; ++wx)
+            for (i32 wz = site.center.z - VR; wz <= site.center.z + VR; ++wz)
+                for (i32 y = 1; y < world::CHUNK_SIZE_Y - 1; ++y) {
+                    if (blockAt(wx, y, wz) != world::LANTERN) continue;
+                    // Уличный фонарь стоит на столбе из дерева.
+                    if (blockAt(wx, y - 1, wz) == kit.post) continue;
+                    bool cover = false;
+                    for (i32 yy = y + 1; yy < world::CHUNK_SIZE_Y; ++yy)
+                        if (blockAt(wx, yy, wz) == kit.roof) { cover = true; break; }
+                    if (cover) ++roofed; else ++open_;
+                }
+        check(roofed > 0, "дома под кровлей");
+        check(open_ == 0, "и ни одного с щелью по коньку");
+    }
+
+    // ---- 4в. Деревня обжита ----
+    //
+    // Шесть домов и колодец на пустой траве — это не деревня, а
+    // макет. Обжитой её делают вещи, которые ставят вокруг себя
+    // живущие люди: дорожка, поленница, стог, грядка, изгородь,
+    // фонарь у дороги.
+    {
+        int streetLamps = 0, hay = 0, garden = 0;
+        for (i32 wx = site.center.x - VR; wx <= site.center.x + VR; ++wx)
+            for (i32 wz = site.center.z - VR; wz <= site.center.z + VR; ++wz)
+                for (i32 y = 1; y < world::CHUNK_SIZE_Y - 1; ++y) {
+                    const u16 b = blockAt(wx, y, wz);
+                    if (b == world::LANTERN && blockAt(wx, y - 1, wz) == world::WOOD)
+                        ++streetLamps;
+                    // Стог — солома под открытым небом, а не кровля.
+                    if (b == world::THATCH) {
+                        bool sky = true;
+                        for (i32 yy = y + 1; yy < world::CHUNK_SIZE_Y; ++yy)
+                            if (blockAt(wx, yy, wz) != world::AIR) { sky = false; break; }
+                        if (sky && blockAt(wx, y - 1, wz) == world::THATCH) ++hay;
+                    }
+                    // Всходы на вскопанной земле.
+                    if (b == world::LEAVES && blockAt(wx, y - 1, wz) == world::DIRT)
+                        ++garden;
+                }
+        // Дорожка проверяется СВЯЗНОСТЬЮ, а не количеством камня на
+        // поверхности: камень выходит наружу и сам по себе — на
+        // склонах и осыпях, — и первая версия проверки пережила
+        // мутацию «дорожек нет», насчитав восемьдесят пять природных
+        // блоков.
+        //
+        // Идём от каждой двери по прямой к колодцу и смотрим, мощёная
+        // ли под ногами земля.
+        auto topSolid = [&](i32 bx, i32 bz) -> u16 {
+            for (i32 y = world::CHUNK_SIZE_Y - 1; y >= 1; --y) {
+                const u16 b = blockAt(bx, y, bz);
+                if (b != world::AIR && b != world::UNKNOWN && b != world::WATER)
+                    return b;
+            }
+            return world::AIR;
+        };
+
+        int paved = 0, walked = 0;
+        for (const auto& dpos : doorCells) {
+            const i32 dx = site.center.x - dpos.x, dz = site.center.z - dpos.z;
+            const i32 steps = std::max(std::abs(dx), std::abs(dz));
+            if (steps < 6) continue;
+            // Первые и последние пару шагов пропускаем: у порога
+            // лежит фундамент, у колодца — его оголовок.
+            for (i32 t = 3; t <= steps - 3; ++t) {
+                const i32 x = dpos.x + dx * t / steps;
+                const i32 z = dpos.z + dz * t / steps;
+                // Шаг ПОД КРОВЛЕЙ — не дорожка, а чужой дом: в
+                // тесной деревне прямая от двери к колодцу проходит
+                // под свесом соседа, и сверху там кровля, а не
+                // мостовая. Мерить её как «не мощено» значило бы
+                // мерить плотность застройки.
+                bool covered = false;
+                for (i32 y = 0; y < world::CHUNK_SIZE_Y && !covered; ++y)
+                    if (blockAt(x, y, z) == kit.roof) covered = true;
+                if (covered) continue;
+                ++walked;
+                if (topSolid(x, z) == world::STONE) ++paved;
+            }
+        }
+        char pm[180];
+        std::snprintf(pm, sizeof(pm),
+                      "дорожки: мощёных шагов %d из %d, фонарей %d, стогов %d, всходов %d",
+                      paved, walked, streetLamps, hay, garden);
+        check(true, pm);
+        check(walked > 0, "от дверей до колодца есть что мерить");
+        // Половина, а не семь десятых. Прямая от двери к колодцу —
+        // это не сама дорожка, а лишь её направление: по дороге
+        // попадаются чужие дворы, грядки и стога, и в тесных укладах
+        // их заметно больше. Проверка утверждает, что мостовая есть и
+        // она преобладает, а не что линейка не встретила ни грядки.
+        check(paved * 2 >= walked,
+              "и путь под ногами мощёный, а не трава");
+        check(streetLamps > 0, "у дороги стоят фонари");
+        check(hay + garden > 0, "во дворах есть утварь: стога и грядки");
+    }
+
+    // ---- 5. Жители появляются В деревне ----
+    //
+    // Спавнер раскладку деревни СПРАШИВАЕТ у генератора, а не
+    // повторяет его правила у себя. Пока повторял, расхождение было
+    // бы молчаливым: сдвинутый порог — и жители стоят в чистом поле.
+    {
+        ecs::Registry reg;
+        npc::NpcSpawner sp;
+        const glm::vec3 at{ (f32)site.center.x, 64.f, (f32)site.center.z };
+        // Спавнер копит свой таймер по 1/60 за вызов и просыпается
+        // раз в 0.75 с. Один вызов не делает ничего.
+        for (int i = 0; i < 60; ++i) sp.update(mgr, reg, sim::one({ ecs::Entity{}, at }), SEED);
+
+        auto& pool = reg.pool<npc::NpcTag>();
+        int far = 0, total = 0;
+        for (usize i = 0; i < pool.size(); ++i) {
+            const ecs::Entity e = pool.entityAt((u32)i);
+            const auto* tf = reg.get<ecs::Transform>(e);
+            if (!tf) continue;
+            ++total;
+            const f32 dx = tf->position.x - (f32)site.center.x;
+            const f32 dz = tf->position.z - (f32)site.center.z;
+            if (std::sqrt(dx * dx + dz * dz) > 48.f) ++far;
+        }
+        check(total > 0, "жители появились");
+        check(far == 0, "и все — внутри той деревни, которую построил генератор");
+    }
+}
+
+// ------------------------------------------------------------
+// Мир отвечает на запрос вокселя честно
+//
+// Чанк попадает в карту сразу, а генерируется в фоне, и до конца
+// генерации его воксели — нули. Если выдавать их за воздух, всё, что
+// опирается на мир, шагает в пустоту: игрок проваливался сквозь землю
+// на старте и падал бесконечно, потому что ниже нулевой отметки тоже
+// был «воздух».
+// ------------------------------------------------------------
+void testWorldQueries() {
+    group("world::ChunkManager::getVoxel");
+
+    world::ChunkManager mgr(12345, 2);
+
+    check(mgr.getVoxel(0, -1, 0) != world::AIR,
+          "ниже мира не воздух — провалиться некуда");
+    check(mgr.getVoxel(0, -500, 0) != world::AIR,
+          "глубоко под миром тоже не воздух");
+    check(mgr.getVoxel(1'000'000, 32, 1'000'000) != world::AIR,
+          "незагруженный чанк не выдаётся за воздух");
+    check(mgr.getVoxel(0, world::CHUNK_SIZE_Y, 0) == world::AIR,
+          "выше мира воздух");
+    check(mgr.getVoxel(0, world::CHUNK_SIZE_Y + 100, 0) == world::AIR,
+          "высоко над миром тоже воздух");
+
+    auto& reg = world::blocks();
+    check(reg.isSolid(mgr.getVoxel(0, -1, 0)),
+          "то, что ниже мира, твёрдое — на нём можно стоять");
+    check(reg.isSolid(mgr.getVoxel(1'000'000, 32, 1'000'000)),
+          "незагруженный чанк считается твёрдым");
+}
+
+
+// ------------------------------------------------------------
+// Курсор чтения вокселей обязан отвечать ровно то же, что
+// ChunkManager::getVoxel. Он ускоряет чтение вдесятеро, и вся его
+// ценность держится на том, что правила краёв мира, незагруженных
+// чанков и перехода через границу чанка у него те же самые.
+// ------------------------------------------------------------
+void testVoxelReader() {
+    group("world::VoxelReader");
+
+    world::blocks();
+    world::ChunkManager mgr(777, 2);
+
+    // Набор точек, задевающий все особые случаи: над миром, под миром,
+    // далеко за пределами загруженного, и проход через границы чанков
+    // по обеим осям, включая отрицательные координаты.
+    const i32 pts[][3] = {
+        { 0, 0, 0 }, { 0, -1, 0 }, { 0, -500, 0 },
+        { 0, world::CHUNK_SIZE_Y, 0 }, { 0, world::CHUNK_SIZE_Y + 50, 0 },
+        { 31, 40, 31 }, { 32, 40, 32 }, { 33, 40, 33 },
+        { -1, 40, -1 }, { -32, 40, -32 }, { -33, 40, -33 },
+        { 1'000'000, 32, 1'000'000 }, { -1'000'000, 32, -1'000'000 },
+    };
+
+    bool same = true;
+    {
+        world::VoxelReader rd(mgr);
+        for (const auto& p : pts)
+            if (rd.at(p[0], p[1], p[2]) != mgr.getVoxel(p[0], p[1], p[2])) same = false;
+    }
+    check(same, "ответ совпадает с getVoxel в особых точках");
+
+    // Длинный проход по нескольким чанкам подряд: именно здесь курсор
+    // переоткрывает чанк, и именно здесь легче всего разойтись.
+    bool sameRun = true;
+    {
+        world::VoxelReader rd(mgr);
+        for (i32 x = -70; x <= 70; x += 7)
+            for (i32 z = -70; z <= 70; z += 7)
+                for (i32 y = 0; y < world::CHUNK_SIZE_Y; y += 17)
+                    if (rd.at(x, y, z) != mgr.getVoxel(x, y, z)) sameRun = false;
+    }
+    check(sameRun, "ответ совпадает при переходах через границы чанков");
+
+    // Два курсора подряд по одним и тем же точкам дают одно и то же:
+    // состояние курсора не должно влиять на ответ.
+    bool stable = true;
+    {
+        world::VoxelReader a(mgr), b(mgr);
+        for (i32 y = 0; y < world::CHUNK_SIZE_Y; y += 5) {
+            (void)b.at(999, y, 999);          // уводим второй курсор в другой чанк
+            if (a.at(4, y, 4) != b.at(4, y, 4)) stable = false;
+        }
+    }
+    check(stable, "ответ не зависит от истории обращений курсора");
+
+    // isSolid — та же таблица блоков, что у мира.
+    bool solidSame = true;
+    {
+        world::VoxelReader rd(mgr);
+        auto& reg = world::blocks();
+        for (i32 y = -2; y < world::CHUNK_SIZE_Y + 2; y += 11)
+            if (rd.isSolid(5, y, 5) != reg.isSolid(mgr.getVoxel(5, y, 5))) solidSame = false;
+    }
+    check(solidSame, "isSolid согласован с таблицей блоков");
+}
+
+// ------------------------------------------------------------
+// Курсор отпускает замок сам, как только поток лезет в менеджер
+//
+// Курсор держит разделяемый замок вокселей чанка между чтениями.
+// Раньше отпустить его перед обращением к менеджеру был обязан
+// вызывающий (release()), и забытый вызов давал порядок замков
+// «воксели → карта чанков», обратный обычному, а запись блока в чанк
+// под курсором — самоблокировку: уникальный замок записи ждал
+// разделяемого, который держит этот же поток. Теперь захват карты
+// чанков сперва отпускает курсоры своего потока.
+//
+// Самоблокировка проверяется в отдельном потоке со сторожем: если
+// она вернётся, повиснет поток, а не весь прогон.
+// ------------------------------------------------------------
+void testVoxelReaderLetsGo() {
+    group("world::VoxelReader: замок отпускается сам");
+
+    world::blocks();
+    const bool ownJobs = !jobs::gJobs.running();
+    if (ownJobs) jobs::gJobs.start(2);
+    {
+        world::ChunkManager mgr(0x10C4ULL, 1);
+        bool ready = false;
+        for (int i = 0; i < 500 && !ready; ++i) {
+            mgr.update({ 5.f, 70.f, 5.f });
+            ready = mgr.isReadyAt(5, 5);
+            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        check(ready, "чанк под курсором построен");
+
+        using world::VoxelReader;
+        {
+            VoxelReader rd(mgr);
+            (void)rd.at(5, 40, 5);
+            check(VoxelReader::heldOnThread() == 1, "курсор держит замок чанка");
+            (void)mgr.getVoxel(5, 40, 5);
+            check(VoxelReader::heldOnThread() == 0,
+                  "обращение к менеджеру отпустило курсор");
+            check(rd.at(5, 40, 5) == mgr.getVoxel(5, 40, 5),
+                  "и курсор читает дальше, открыв чанк заново");
+
+            VoxelReader other(mgr);
+            (void)rd.at(5, 40, 5);
+            (void)other.at(5, 41, 5);
+            check(VoxelReader::heldOnThread() == 1,
+                  "второй курсор, открывая чанк, отпустил первый");
+        }
+        check(VoxelReader::heldOnThread() == 0, "разрушенные курсоры вышли из списка");
+
+        // Запись в чанк под курсором тем же потоком.
+        const i32 y = world::CHUNK_SIZE_Y - 2;
+        std::atomic<bool> done{false};
+        u16 seen = 0;
+        std::thread writer([&] {
+            VoxelReader rd(mgr);
+            (void)rd.at(5, y, 5);
+            mgr.setVoxel(5, y, 5, world::STONE);
+            seen = rd.at(5, y, 5);
+            done.store(true);
+        });
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (!done.load() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        if (!done.load()) {
+            check(false, "запись в чанк под курсором не повисла");
+            // Поток держит замки мира навсегда: ни разрушить мир, ни
+            // дождаться потока нельзя. Итог — и выход.
+            std::fflush(stdout);
+            std::_Exit(summary());
+        }
+        writer.join();
+        check(true, "запись в чанк под курсором не повисла");
+        check(seen == world::STONE, "курсор видит записанный блок");
+    }
+    if (ownJobs) jobs::gJobs.stop();
+}
+
+
+/// Гидросеть: граф стока, накопление, сшивка плиток и воксели русла.
+///
+/// Проверяются свойства, а не картинка: вода не поднимается вниз по
+/// течению, сток после слияния не меньше суммы притоков, ребро,
+/// ушедшее в соседнюю плитку, продолжается там из той же точки на
+/// той же высоте, и вода в чанке не выливается на сушу.
+void testRivers() {
+    group("реки: водосборы, накопление стока, сшивка плиток, русла в чанке");
+    namespace hy = world::hydro;
+
+    constexpr u64 SEED = 0xC0FFEEull;
+    world::TerrainGenerator gen(SEED);
+    const auto& hydro = gen.hydrology();
+
+    // Плитки 2x2 вокруг начала координат: у них общий угол, и через
+    // него проходят все четыре шва.
+    std::map<std::pair<i32, i32>, std::shared_ptr<const hy::Tile>> tiles;
+    for (i32 tz = -1; tz <= 0; ++tz)
+        for (i32 tx = -1; tx <= 0; ++tx)
+            tiles[{ tx, tz }] = hydro.tile(tx, tz);
+
+    auto tileOfNode = [](i32 n) { return hy::tileOfNode(n); };
+
+    i32 paths = 0, mouths = 0, crossSeam = 0, seamBroken = 0;
+    i32 levelRises = 0, flowDrops = 0, confluences = 0, narrowAfter = 0;
+    i32 lakeNodes = 0, deltaArms = 0, braided = 0, waterfalls = 0;
+    u8 maxOrder = 0;
+    f32 maxFlow = 0.f;
+
+    for (const auto& [key, T] : tiles) {
+        // Сколько речного стока приходит в каждый узел ядра.
+        std::map<std::pair<i32, i32>, std::pair<f32, i32>> inflow;
+        for (const auto& p : T->paths) {
+            if (p.kind == hy::PATH_DELTA) { ++deltaArms; continue; }
+            ++paths;
+            maxOrder = std::max(maxOrder, p.order);
+            maxFlow = std::max(maxFlow, p.flow);
+            if (p.mouth) ++mouths;
+
+            for (u32 s = 1; s < p.count; ++s) {
+                const auto& a = T->samples[p.first + s - 1];
+                const auto& b = T->samples[p.first + s];
+                if (b.waterY > a.waterY) ++levelRises;
+                if (b.flags & hy::SF_PLUNGE) ++waterfalls;
+                if (b.braid > 0.5f) ++braided;
+            }
+            if (!p.mouth) {
+                auto& in = inflow[{ p.toI, p.toJ }];
+                in.first += p.flow;
+                in.second += 1;
+            }
+
+            // Продолжение ребра: путь из узла-приёмника, в своей
+            // плитке или в соседней.
+            if (p.mouth) continue;
+            const auto owner = tiles.find({ tileOfNode(p.toI), tileOfNode(p.toJ) });
+            if (owner == tiles.end()) continue;
+            const hy::Tile& U = *owner->second;
+            if (&U != T.get()) ++crossSeam;
+            const hy::Path* next = nullptr;
+            for (const auto& q : U.paths)
+                if (q.kind == hy::PATH_RIVER && q.fromI == p.toI && q.fromJ == p.toJ) {
+                    next = &q;
+                    break;
+                }
+            if (!next) { ++seamBroken; continue; }
+            if (next->flow + 1e-3f < p.flow) ++flowDrops;
+            const auto& end = T->samples[p.first + p.count - 1];
+            const auto& start = U.samples[next->first];
+            if (std::fabs(end.x - start.x) > 0.01f || std::fabs(end.z - start.z) > 0.01f ||
+                end.waterY != start.waterY)
+                ++seamBroken;
+        }
+
+        for (const auto& [node, in] : inflow) {
+            if (in.second < 2) continue;
+            for (const auto& q : T->paths) {
+                if (q.kind != hy::PATH_RIVER || q.fromI != node.first ||
+                    q.fromJ != node.second) continue;
+                ++confluences;
+                if (q.flow + 1e-3f < in.first) ++flowDrops;
+                // После слияния русло не уже самого широкого притока.
+                const f32 hwOut = hy::halfWidthForFlow(q.flow);
+                f32 hwIn = 0.f;
+                for (const auto& p : T->paths)
+                    if (p.kind == hy::PATH_RIVER && !p.mouth &&
+                        p.toI == node.first && p.toJ == node.second)
+                        hwIn = std::max(hwIn, hy::halfWidthForFlow(p.flow));
+                if (hwOut + 1e-4f < hwIn) ++narrowAfter;
+            }
+        }
+        for (u8 f : T->nodeFlags) if (f & hy::NF_LAKE) ++lakeNodes;
+    }
+
+    {
+        char m[240];
+        std::snprintf(m, sizeof(m),
+                      "рёбер %d, устьев %d, через швы %d, слияний %d, узлов озёр %d, "
+                      "рукавов дельт %d, порядок до %u, наибольший сток %.0f",
+                      paths, mouths, crossSeam, confluences, lakeNodes, deltaArms,
+                      (unsigned)maxOrder, maxFlow);
+        check(true, m);
+    }
+    check(paths > 200, "у мира есть речная сеть, а не пара рек");
+    check(mouths > 5, "реки доходят до моря");
+    check(maxOrder >= 3, "притоки ветвятся: есть реки третьего порядка и выше");
+    check(maxFlow > 20.f * hy::RIVER_FLOW, "сток копится: большие реки на порядок полноводнее ручьёв");
+    check(levelRises == 0, "уровень воды нигде не поднимается вниз по течению");
+    check(crossSeam > 0, "проверка видела рёбра, переходящие в соседнюю плитку");
+    check(seamBroken == 0, "ребро продолжается в соседней плитке из той же точки на той же высоте");
+    check(confluences > 20, "реки сливаются");
+    check(flowDrops == 0, "после слияния сток не меньше суммы притоков");
+    check(narrowAfter == 0, "после слияния русло не уже притока");
+    check(lakeNodes > 0, "во впадинах на реках стоят озёра");
+
+    // ---- детерминированность и кэш ----
+    {
+        world::TerrainGenerator again(SEED);
+        const auto a = hydro.tile(0, 0);
+        const auto b = again.hydrology().tile(0, 0);
+        bool same = a->samples.size() == b->samples.size() &&
+                    a->paths.size() == b->paths.size();
+        for (usize i = 0; same && i < a->samples.size(); ++i)
+            same = a->samples[i].x == b->samples[i].x &&
+                   a->samples[i].z == b->samples[i].z &&
+                   a->samples[i].waterY == b->samples[i].waterY &&
+                   a->samples[i].flow == b->samples[i].flow;
+        check(same, "та же плитка в другом генераторе того же мира совпадает до бита");
+        const u32 built = hydro.tilesBuilt();
+        (void)hydro.tile(0, 0);
+        check(hydro.tilesBuilt() == built, "повторный запрос плитки берёт её из кэша");
+    }
+
+    // ---- русло в чанке ----
+    //
+    // Берём чанки, через которые идут речные рёбра, и проверяем
+    // воксели: вода есть, течение запечено, на сушу не выливается.
+    i32 riverChunks = 0, waterTops = 0, baked = 0, moving = 0, leaks = 0;
+    i32 pointMismatch = 0;
+    {
+        const auto T = tiles[{ 0, 0 }];
+        // Чанки — вразброс по всей сети, а не первые десять рёбер
+        // списка: те лежат рядом, на одной реке, и доля стоячей воды
+        // по ним — жребий одного озера, а не свойство сети.
+        std::vector<std::pair<i32, i32>> all;
+        for (const auto& p : T->paths) {
+            if (p.kind != hy::PATH_RIVER || p.flow < 60.f || p.mouth) continue;
+            const auto& mid = T->samples[p.first + p.count / 2];
+            all.push_back({ (i32)std::floor(mid.x / 32.f), (i32)std::floor(mid.z / 32.f) });
+        }
+        std::set<std::pair<i32, i32>> wanted;
+        const usize stride = std::max<usize>(1, all.size() / 40);
+        for (usize i = 0; i < all.size() && wanted.size() < 40; i += stride)
+            wanted.insert(all[i]);
+        auto chunk = std::make_unique<world::Chunk>();
+        std::vector<world::TerrainGenerator::Column> cols;
+        for (const auto& [cx, cz] : wanted) {
+            chunk->coord = { cx, 0, cz };
+            world::computeChunkColumns(gen, cx, cz, cols);
+            world::generateChunkVoxels(*chunk, gen, cols.data(), SEED);
+            ++riverChunks;
+            for (i32 x = 0; x < world::CHUNK_SIZE; ++x)
+                for (i32 z = 0; z < world::CHUNK_SIZE; ++z) {
+                    const usize k = (usize)x * world::CHUNK_SIZE + z;
+                    // Верх воды: крона над рекой — не земля и не вода.
+                    i32 top = -1;
+                    for (i32 y = world::CHUNK_SIZE_Y - 2; y > 0; --y) {
+                        const u16 id = chunk->voxels[world::chunkIndex(x, y, z)];
+                        if (id == world::AIR || id == world::LEAVES || id == world::WOOD)
+                            continue;
+                        if (id == world::WATER) top = y;
+                        break;
+                    }
+                    const i32 wx = cx * 32 + x, wz = cz * 32 + z;
+                    const auto r = hydro.column(wx, wz, cols[k].surface);
+                    // Постройки ставятся после рек и вправе закрыть
+                    // воду своим полом — это не расхождение. Расхождение —
+                    // пустота или нетронутый грунт там, где запрос
+                    // обещал воду, или вода выше обещанного.
+                    if (r.waterTop >= 0 && !r.frozen &&
+                        cols[k].surface > world::TerrainGenerator::SEA_LEVEL &&
+                        cols[k].lavaTop <= 0) {
+                        const u16 at = chunk->voxels[world::chunkIndex(x, r.waterTop, z)];
+                        const u16 above = chunk->voxels[world::chunkIndex(x, r.waterTop + 1, z)];
+                        if (at == world::AIR || at == world::DIRT || at == world::GRASS ||
+                            at == world::SAND || above == world::WATER)
+                            ++pointMismatch;
+                    }
+                    if (top < 0 || top <= world::TerrainGenerator::SEA_LEVEL) continue;
+                    ++waterTops;
+                    if (chunk->waterFlowY[k] == top + 1) {
+                        ++baked;
+                        if ((chunk->waterFlow[k] >> 3) & 7) ++moving;
+                    }
+                    // Вода выливается на сушу: рядом на той же высоте
+                    // пусто, а под пустотой — твёрдая земля.
+                    const i32 dx[4] = { 1, -1, 0, 0 }, dz[4] = { 0, 0, 1, -1 };
+                    for (i32 d = 0; d < 4; ++d) {
+                        const i32 nx = x + dx[d], nz = z + dz[d];
+                        if ((u32)nx >= 32u || (u32)nz >= 32u) continue;
+                        if (chunk->voxels[world::chunkIndex(nx, top, nz)] != world::AIR) continue;
+                        const u16 below = chunk->voxels[world::chunkIndex(nx, top - 1, nz)];
+                        if (below != world::AIR && below != world::WATER) ++leaks;
+                    }
+                }
+        }
+    }
+    {
+        char m[200];
+        std::snprintf(m, sizeof(m), "речных чанков %d, водных колонок %d, запечено %d, "
+                      "с течением %d, утечек %d", riverChunks, waterTops, baked, moving, leaks);
+        check(true, m);
+    }
+    check(riverChunks > 0 && waterTops > 100, "в речных чанках есть вода");
+    check(baked == waterTops, "течение каждой водной колонки запечено генерацией");
+    check(moving > waterTops / 2, "речная вода течёт, а не стоит");
+    check(leaks == 0, "вода русла нигде не выливается на сушу");
+    check(pointMismatch == 0, "точечный запрос гидрологии совпадает с генерацией чанка");
+}
+
+// ------------------------------------------------------------
+// Слои генерации мира — в игре, а не только на хосте.
+//
+// Карта по звеньям генератора была одной утилитой tools/worldmap, и
+// на устройстве её не было вовсе. Раскраска теперь общая
+// (world/gen_layers.h), worldmap зовёт её же, а в игре есть экран.
+// ------------------------------------------------------------
+void testGenLayers() {
+    group("слои генерации: общая раскраска, экран в игре");
+    world::blocks();
+    char m[200];
+
+    // ---- 1. Имена и словарь ----
+    u32 badName = 0;
+    for (u32 l = 0; l < world::GEN_LAYER_COUNT; ++l) {
+        const auto layer = (world::GenLayer)l;
+        world::GenLayer back{};
+        const char* title = world::genLayerTitle(layer);
+        if (!world::genLayerById(world::genLayerId(layer), back) || back != layer ||
+            std::strcmp(config::tr(title), title) == 0) ++badName;
+    }
+    std::snprintf(m, sizeof(m), "у всех %u слоёв имя для командной строки и русское название",
+                  world::GEN_LAYER_COUNT);
+    check(badName == 0, m);
+    world::GenLayer none{};
+    check(!world::genLayerById("nonsense", none), "неизвестный слой не находится");
+
+    // ---- 2. Карта: считается, красится, детерминирована ----
+    world::TerrainGenerator gen(0x6E1A7E5ull);
+    world::GenLayerGrid g;
+    const bool built = world::buildGenLayerGrid(gen, 0, 0, 48, 16, g);
+    check(built && g.cells.size() == 48u * 48u && g.worldX(24) == 0 && g.worldZ(0) == -384,
+          "сетка 48×48 с шагом 16 вокруг центра");
+    u32 flat = 0;
+    const char* flatName = nullptr;
+    for (u32 l = 0; l < world::GEN_LAYER_COUNT; ++l) {
+        std::vector<u8> rgb;
+        world::renderGenLayer(gen, g, (world::GenLayer)l, rgb);
+        std::set<u32> colors;
+        for (usize i = 0; i + 2 < rgb.size(); i += 3)
+            colors.insert((u32)rgb[i] << 16 | (u32)rgb[i + 1] << 8 | rgb[i + 2]);
+        if (rgb.size() != 48u * 48u * 3u || colors.size() < 3) {
+            ++flat;
+            if (!flatName) flatName = world::genLayerId((world::GenLayer)l);
+        }
+    }
+    std::snprintf(m, sizeof(m), "каждый слой — картинка, а не заливка%s%s",
+                  flatName ? ": однотонный " : "", flatName ? flatName : "");
+    check(flat == 0, m);
+    {
+        world::TerrainGenerator gen2(0x6E1A7E5ull);
+        world::GenLayerGrid g2;
+        world::buildGenLayerGrid(gen2, 0, 0, 48, 16, g2);
+        std::vector<u8> a, b;
+        world::renderGenLayer(gen, g, world::GenLayer::Basins, a);
+        world::renderGenLayer(gen2, g2, world::GenLayer::Basins, b);
+        check(a == b, "тот же сид — та же карта (водосборы берутся из гидросети)");
+    }
+    {
+        std::atomic<bool> cancel{ true };
+        std::atomic<i32> rows{ 0 };
+        world::GenLayerGrid g3;
+        check(!world::buildGenLayerGrid(gen, 0, 0, 64, 8, g3, &cancel, &rows) && rows.load() == 0,
+              "отменённый расчёт бросается сразу");
+    }
+
+    // ---- 3. worldmap зовёт ту же раскраску, своей копии у него нет ----
+    {
+        const std::string wm = readSource("tools/worldmap/worldmap.cpp");
+        check(!wm.empty() && wm.find("renderGenLayer(") != std::string::npos &&
+              wm.find("void layerPixel(") == std::string::npos,
+              "tools/worldmap рисует слои общей раскраской");
+    }
+
+    // ---- 4. Экран: из настроек, слой, масштаб, «вокруг меня» ----
+    {
+        UiRig rig(2400, 1080, 420);
+        rig.sys.enterGame();
+        rig.sys.openScreen(ui::Screen::Settings);
+        rig.sys.openScreen(ui::Screen::GenLayers);
+        rig.frame();
+        const auto L = rig.sys.genLayersLayout();
+        const ui::Rect area = rig.sys.layout().menuArea();
+        auto inside = [&](const ui::Rect& r) {
+            return r.w > 0.f && r.h > 0.f && r.x >= area.x - 0.5f && r.y >= area.y - 0.5f &&
+                   r.x + r.w <= area.x + area.w + 0.5f && r.y + r.h <= area.y + area.h + 0.5f;
+        };
+        bool ok = inside(L.map) && std::fabs(L.map.w - L.map.h) < 0.5f && inside(L.prev) &&
+                  inside(L.next) && inside(L.around);
+        for (const auto& r : L.scales) ok = ok && inside(r) && !rectsOverlap(r, L.map);
+        check(ok && !rectsOverlap(L.map, L.prev) && !rectsOverlap(L.map, L.around),
+              "карта — квадрат, кнопки рядом с ней и в пределах экрана");
+
+        rig.tap([&] { return rig.sys.genLayersLayout().next; });
+        check(rig.sys.genView.layer == 1, "«>» — следующий слой");
+        rig.tap([&] { return rig.sys.genLayersLayout().prev; });
+        rig.tap([&] { return rig.sys.genLayersLayout().prev; });
+        check(rig.sys.genView.layer == world::GEN_LAYER_COUNT - 1,
+              "«<» с первого — на последний");
+        rig.tap([&] { return rig.sys.genLayersLayout().scales[3]; });
+        check(rig.sys.genView.scaleIdx == 3, "масштаб выбирается кнопкой");
+        const u32 before = rig.sys.genView.recenter;
+        rig.tap([&] { return rig.sys.genLayersLayout().around; });
+        check(rig.sys.genView.recenter == before + 1, "«вокруг меня» просит пересчёт");
+        rig.sys.onBackPressed();
+        check(rig.sys.screen == ui::Screen::Settings, "и экран закрывается в настройки");
+
+        // На бюджетном экране — тоже целиком.
+        UiRig small(1280, 720, 320);
+        small.sys.enterGame();
+        small.sys.openScreen(ui::Screen::Settings);
+        small.sys.openScreen(ui::Screen::GenLayers);
+        small.frame();
+        const auto S = small.sys.genLayersLayout();
+        const ui::Rect sa = small.sys.layout().menuArea();
+        check(S.around.y + S.around.h <= sa.y + sa.h + 0.5f &&
+              S.around.h + 0.5f >= small.sys.layout().dp(ui::theme::TOUCH_MIN_DP),
+              "1280x720: все ряды помещаются, кнопки не мельче пальца");
+    }
+
+    // ---- 5. Игра считает карту в фоне и кладёт её в гнездо ----
+    {
+        const std::string mainSrc = readSource("app/src/main/cpp/src/main.cpp");
+        const usize t = mainSrc.find("void tickGenLayers()");
+        check(t != std::string::npos &&
+              mainSrc.find("jobs::gJobs.submit(&runGenLayerJob", t) != std::string::npos &&
+              mainSrc.find("setGenLayerImage(genLayerTex.view()", t) != std::string::npos,
+              "игра считает карту задачей в фоне и показывает её на экране");
+    }
+}
