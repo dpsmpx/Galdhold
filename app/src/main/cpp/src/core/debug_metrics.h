@@ -126,7 +126,10 @@ enum Metric : u32 {
     GpuPass0,          ///< проходы GPU, vk::Context::GpuPass по порядку
     GpuPassLast = GpuPass0 + 5,
     DrawCalls,         ///< команд рисования за кадр, все проходы
+    DrawPass0,         ///< команд рисования за кадр по проходам, в порядке GpuPass
+    DrawPassLast = DrawPass0 + 5,
     TicksPerFrame,     ///< тактов симуляции за кадр
+    PresentFps,        ///< показано кадров в секунду за окно (по цепочке показа)
 
     // ---- Планировщик задач (снимается раз в окно) ----
     JobQueue,          ///< задач в очередях в момент снимка

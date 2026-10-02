@@ -6,6 +6,7 @@
 #include <android_native_app_glue.h>
 #endif
 
+#include <array>
 #include <chrono>
 #include <memory>
 #include <vector>
@@ -19,6 +20,7 @@
 #include <atomic>
 
 #include "core/clipboard.h"
+#include "core/debug_metrics.h"
 #include "core/file_io.h"
 #include "core/fixed_step.h"
 #include "core/frame_pacer.h"
@@ -26,6 +28,7 @@
 #include "core/job_system.h"
 #include "core/math.h"
 #include "core/orientation.h"
+#include "debug/game_metrics.h"
 #include "entity/locomotion.h"
 
 #include "config/settings.h"
@@ -921,6 +924,7 @@ struct Engine final : platform::App {
             // Интерфейс — поверх кадра движка, последним.
             render->setOverlay([this](vk::Context& c) -> u32 {
                 if (!ui || !overlayPlayer_ || !overlayWorld_) return 0u;
+                dbg::Scope uiScope(dbg::UiMs);
                 ui->render(c, *overlayPlayer_, *overlayWorld_, fps);
                 return ui->lastDrawCalls();
             });
@@ -1483,6 +1487,7 @@ struct Engine final : platform::App {
 
     void doSave(u32 profile, u32 slot) {
         if (!player || !world || !npcSpawner) return;
+        dbg::Scope saveScope(dbg::SaveMs);
         auto sl = saveMgr.slots().slot(profile, slot);
 
         auto st = saveMgr.save(sl, *world, registry,
@@ -2488,7 +2493,7 @@ struct Engine final : platform::App {
         const u64 firstTick = simClock_.ticks() - ticks;
         for (u32 i = 0; i < ticks; ++i)
             simTick(firstTick + i, simClock_.step(), uiBlockingInput);
-        statTicks_ += ticks;
+        dbg::metrics().add(dbg::TicksPerFrame, (f32)ticks);
         drawAlpha_ = simClock_.alpha();
 
         presentFrame(dt, uiBlockingInput);
@@ -2497,6 +2502,8 @@ struct Engine final : platform::App {
     /// Один такт симуляции. tick — его номер, dt — длина такта, всегда
     /// одна и та же.
     void simTick(u64 tick, f32 dt, bool uiBlockingInput) {
+        // Время такта и его систем — в окно отладки (debug/game_metrics.h).
+        dbg::Scope tickScope(dbg::SimTickMs);
         // Ключи случайности этого такта (sim/keyed_random.h): зерно
         // мира и номер такта — из реестра, чей выбор — у каждой
         // системы свой.
@@ -2505,6 +2512,15 @@ struct Engine final : platform::App {
         // рисование и смешивает (ecs/interpolation.h).
         ecs::rememberPositions(registry);
         prevPlayerPos_ = player->controller.state().position;
+
+        dbg::Collector& dm = dbg::metrics();
+        f64 sysT0 = dbg::now();
+        // Время системы такта: от прошлой отметки до этой.
+        auto lap = [&](u32 id) {
+            const f64 t = dbg::now();
+            dm.addAt(id, (f32)((t - sysT0) * 1000.0), t);
+            sysT0 = t;
+        };
 
         playtime.tick(dt);
         dayCycle.tick(dt);
@@ -2521,6 +2537,7 @@ struct Engine final : platform::App {
 
         // Phase 15: spatial hash стареет по тактам (лениво).
         spatialHash.tick();
+        lap(dbg::SimWorldMs);
 
         // ---- Ввод → команда → участник (DECISIONS Р3) ----
         //
@@ -2545,6 +2562,7 @@ struct Engine final : platform::App {
                 player::perform({ registry, *world }, *player, a);
             if (ui) ui->showOutcome(*player, o);
         });
+        lap(dbg::SimPlayerMs);
 
         // ---- Мир вокруг участников (DECISIONS Р3) ----
         //
@@ -2555,10 +2573,12 @@ struct Engine final : platform::App {
         refreshParticipants();
         const ecs::Entity self = player->entity();
 
+        sysT0 = dbg::now();   // список участников — копейки, ни к чему не относим
         if (spawner) {
             spawner->update(*world, registry, participants_, dayCycle, worldSeed, dt);
             mobs::updateMobs(*world, registry, participants_, dt);
         }
+        lap(dbg::SimMobsMs);
         if (npcSpawner) {
             // Поселения рядом с участниками живут по часам мира: за
             // прошедшие сутки едят, работают и голодают (settlement::advance).
@@ -2566,6 +2586,7 @@ struct Engine final : platform::App {
             npcSpawner->update(*world, registry, participants_, worldSeed, dt);
             npc::updateNpcs(*world, registry, participants_, dayCycle, dt);
         }
+        lap(dbg::SimNpcsMs);
         // Ловушки: сперва заводим и перезаряжаем, потом смотрим,
         // не наступил ли кто. В обратном порядке только что
         // заведённая ловушка срабатывала бы в тот же кадр, ещё до
@@ -2586,6 +2607,8 @@ struct Engine final : platform::App {
             }
         }
 
+        lap(dbg::SimHazardsMs);
+
         // Лежащее падает, истлевает и подбирается и тогда, когда у
         // своего игрока открыт экран: мир не стоит ради одного
         // участника. Подобранное показывается тому, кто подобрал.
@@ -2595,6 +2618,7 @@ struct Engine final : platform::App {
             for (const auto& pk : pickedUp_)
                 if (pk.by == self) ui->notePickup(pk.itemId, pk.count);
         items::updateTrampolines(registry, dt);
+        lap(dbg::SimItemsMs);
 
         combat::updateProjectiles(*world, registry, dt);
         combat::updateHitFx(registry, dt);
@@ -2603,6 +2627,7 @@ struct Engine final : platform::App {
         // пылать ещё кадр. Дождь гасит открытое пламя, снег — нет.
         world::fires().update(*world, registry,
                               weather.precip() * (1.f - weather.snowMix()), dt);
+        lap(dbg::SimCombatMs);
         progression::tickProgression(registry, dt);
 
         // Своё у каждого участника: отметки «откуда ударили», сроки
@@ -2641,6 +2666,8 @@ struct Engine final : platform::App {
                                             player->entity(), ip).valid();
             }
         }
+
+        lap(dbg::SimProgressMs);
 
         // Нажатие достаётся одному такту: на медленном кадре их
         // несколько, и прыжок не должен выполниться дважды. Кадр без
@@ -3034,6 +3061,8 @@ struct Engine final : platform::App {
         // Это не симуляция — подгрузка только заказывает чанки, и
         // чем чаще, тем раньше они придут.
         refreshParticipants();
+        // Поток мира — заказ и выгрузка чанков — в окно отладки.
+        const f64 streamT0 = dbg::now();
         world->update(participantCenters_);
 
         unloadTimer += dt;
@@ -3073,6 +3102,7 @@ struct Engine final : platform::App {
                 world->removeChunks(toUnload);
             }
         }
+        dbg::metrics().add(dbg::StreamMs, (f32)((dbg::now() - streamT0) * 1000.0));
 
         // Камера
         auto& cam = render->camera();
@@ -3409,23 +3439,21 @@ struct Engine final : platform::App {
     std::chrono::steady_clock::time_point statWall = startTime;
     u64 lastPresented = 0;
     u32 statReports = 0;
-    f32 msUpdate = 0.f, msPrepare = 0.f, msDraw = 0.f;
+    // Замеры кадра — в общем сборщике (core/debug_metrics.h): его
+    // секундные окна видит окно отладки, а сводка журнала — это те же
+    // окна, слитые за 1–3 секунды (Accum::merge). Своих накопителей у
+    // сводки больше нет: два счёта одного и того же расходились бы.
+    //
     // «Рисование» само по себе не отвечает ни на один вопрос: внутри
-    // него и ожидание экрана, и запись команд. Держим их врозь, а
+    // него и ожидание экрана, и запись команд. Поэтому они врозь, а
     // рядом — время, которое GPU ДЕЙСТВИТЕЛЬНО рисовал, по его
-    // собственным меткам.
-    f32 msWait = 0.f, msRecord = 0.f, msSubmit = 0.f, msGpu = 0.f;
-    // Ожидание программного предела частоты (config::FrameRate).
-    f32 msPace = 0.f;
-    u32 msFrames = 0;
-    /// Тактов симуляции за время сводки: их отношение к кадрам
-    /// показывает, во что обходится частота такта на этом устройстве.
-    u32 statTicks_ = 0;
-    // Время GPU по проходам и число команд рисования в каждом.
-    // Сумма проходов равна времени кадра по построению: проход
-    // начинается там, где кончился предыдущий.
-    f32 msPass[vk::Context::GPU_PASSES] = {};
-    u32 drawPass[vk::Context::GPU_PASSES] = {};
+    // собственным меткам; по проходам — сумма равна времени кадра по
+    // построению: проход начинается там, где кончился предыдущий.
+    std::array<dbg::Accum, dbg::CAPACITY> statAcc_{};
+    u32 statWindows_ = 0;
+    // Планировщик и показ — состояния, снимаются раз в окно сборщика.
+    f64 jobSampleAt_ = -1.0;
+    u64 jobDoneAt_ = 0, jobBusyAt_ = 0, presentedAt_ = 0;
 
     /// Один кадр: логика, подготовка, рисование, сводка.
     void frame() override {
@@ -3480,7 +3508,7 @@ struct Engine final : platform::App {
         const auto tD = std::chrono::steady_clock::now();
         // Программный предел частоты: ждём до срока следующего
         // кадра. Отдельно от ожидания экрана — это разные причины.
-        msPace += pacer.wait();
+        const f32 paceMs = pacer.wait();
         // tC1..tC2 — ожидание экрана, tC2..tD — запись команд.
         // Раньше и то и другое лежало в одном числе «рисование», а
         // это разные беды: первое означает, что мы упёрлись в
@@ -3490,13 +3518,18 @@ struct Engine final : platform::App {
         auto ms = [](auto a, auto b) {
             return std::chrono::duration<f32, std::milli>(b - a).count();
         };
-        msUpdate  += ms(tA, tB);
-        msPrepare += ms(tB, tC);
-        msDraw    += ms(tC, tD);
-        msWait    += ms(tC1, tC2);
-        msRecord  += ms(tC2, tC3);
-        msSubmit  += ms(tC3, tD);
-        msGpu     += vk.lastGpuMs();
+        dbg::Collector& dm = dbg::metrics();
+        dm.add(dbg::FrameMs,   ms(tA, tD));
+        dm.add(dbg::UpdateMs,  ms(tA, tB));
+        dm.add(dbg::PrepareMs, ms(tB, tC));
+        dm.add(dbg::WaitMs,    ms(tC1, tC2));
+        dm.add(dbg::RecordMs,  ms(tC2, tC3));
+        dm.add(dbg::SubmitMs,  ms(tC3, tD));
+        dm.add(dbg::PaceMs,    paceMs);
+        // Нет меток времени у GPU или их ещё не читали — замера нет
+        // (N/A), а не ноль.
+        if (vk.gpuTimingAvailable() && vk.lastGpuMs() > 0.f)
+            dm.add(dbg::GpuMs, vk.lastGpuMs());
         // Развёртка ест ПОЛНОЕ время кадра: метка вокруг
         // командного буфера тайлеру не мешает, в отличие от
         // меток внутри прохода.
@@ -3512,22 +3545,78 @@ struct Engine final : platform::App {
                 wantQuit = true;
             }
         }
-        for (u32 i = 0; i < vk::Context::GPU_PASSES; ++i) {
-            msPass[i]   += vk.passMs((vk::Context::GpuPass)i);
-            drawPass[i] += render
-                         ? render->stats().drawCalls[i] : 0u;
+        static_assert(vk::Context::GPU_PASSES == dbg::GpuPassLast - dbg::GpuPass0 + 1 &&
+                      vk::Context::GPU_PASSES == dbg::DrawPassLast - dbg::DrawPass0 + 1,
+                      "проходы сборщика — те же, что у vk::Context");
+        // Проходы GPU — только когда метки по проходам включены
+        // (gpu_pass_timing): без них нуль был бы не замером, а его
+        // отсутствием.
+        if (vk.passTiming() && vk.gpuTimingAvailable())
+            for (u32 i = 0; i < vk::Context::GPU_PASSES; ++i)
+                dm.add(dbg::GpuPass0 + i, vk.passMs((vk::Context::GpuPass)i));
+        if (render) {
+            for (u32 i = 0; i < vk::Context::GPU_PASSES; ++i)
+                dm.add(dbg::DrawPass0 + i, (f32)render->stats().drawCalls[i]);
+            dm.add(dbg::DrawCalls, (f32)render->stats().total());
         }
-        ++msFrames;
 
-        // Сводка раз в три секунды. Без неё «чёрный экран» не
-        // отличить от «кадры идут, но в них нечего показать»:
-        // по числу показанных кадров, положению камеры и числу
-        // нарисованных чанков видно, какая именно это беда.
-        // Первые отчёты — каждую секунду: приложение могут свернуть
-        // через пару секунд, и редкая сводка ничего не успеет сказать.
-        const f32 statSec =
-            std::chrono::duration<f32>(now - statWall).count();
-        if (statSec >= (statReports < 10 ? 1.f : 3.f)) {
+        // Окно сборщика: раз в секунду — состояния (очередь задач,
+        // показанные кадры), снимок для окна отладки и сводка журнала.
+        const f64 tNow = dbg::now();
+        if (dm.due(tNow)) {
+            sampleWindowStates(tNow);
+            dm.tick(tNow);
+            onMetricsWindow(now);
+        }
+    }
+
+    /// Состояния, которые не идут потоком, — раз в окно сборщика:
+    /// очередь и пропускная способность планировщика, показанные кадры.
+    void sampleWindowStates(f64 t) {
+        dbg::Collector& dm = dbg::metrics();
+        const u64 done = jobs::gJobs.jobsDone();
+        const u64 busy = jobs::gJobs.busyNanos();
+        const u64 presented = vk.framesPresented();
+        dm.addAt(dbg::JobQueue, (f32)jobs::gJobs.queued(), t);
+        if (jobSampleAt_ >= 0.0 && t > jobSampleAt_) {
+            const f64 span = t - jobSampleAt_;
+            dm.addAt(dbg::JobsPerSec, (f32)((f64)(done - jobDoneAt_) / span), t);
+            const u32 workers = jobs::gJobs.workerCount();
+            if (workers > 0)
+                dm.addAt(dbg::JobBusyPct,
+                         (f32)(100.0 * (f64)(busy - jobBusyAt_) / (span * 1e9 * (f64)workers)), t);
+            dm.addAt(dbg::PresentFps, (f32)((f64)(presented - presentedAt_) / span), t);
+        }
+        jobSampleAt_ = t;
+        jobDoneAt_ = done;
+        jobBusyAt_ = busy;
+        presentedAt_ = presented;
+    }
+
+    /// Окно сборщика закрыто: слить его в сводку журнала и, если
+    /// пора, напечатать её.
+    void onMetricsWindow(std::chrono::steady_clock::time_point now) {
+        static constexpr u32 LOGGED[] = {
+            dbg::UpdateMs, dbg::PrepareMs, dbg::WaitMs, dbg::RecordMs, dbg::SubmitMs,
+            dbg::PaceMs, dbg::GpuMs, dbg::TicksPerFrame,
+            dbg::GpuPass0, dbg::GpuPass0 + 1, dbg::GpuPass0 + 2, dbg::GpuPass0 + 3,
+            dbg::GpuPass0 + 4, dbg::GpuPass0 + 5,
+            dbg::DrawPass0, dbg::DrawPass0 + 1, dbg::DrawPass0 + 2, dbg::DrawPass0 + 3,
+            dbg::DrawPass0 + 4, dbg::DrawPass0 + 5,
+        };
+        for (u32 id : LOGGED) statAcc_[id].merge(dbg::metrics().lastWindow(id));
+        ++statWindows_;
+
+        // Сводка раз в три окна. Без неё «чёрный экран» не отличить от
+        // «кадры идут, но в них нечего показать»: по числу показанных
+        // кадров, положению камеры и числу нарисованных чанков видно,
+        // какая именно это беда. Первые отчёты — каждое окно:
+        // приложение могут свернуть через пару секунд, и редкая
+        // сводка ничего не успеет сказать.
+        if (statWindows_ < (statReports < 10 ? 1u : 3u)) return;
+        auto avg = [&](u32 id) { return (double)statAcc_[id].stat(1.0).avg; };
+        const f32 statSec = std::chrono::duration<f32>(now - statWall).count();
+        {
             ++statReports;
             const u64 presented = vk.framesPresented();
             const f32 fps = (f32)(presented - lastPresented) / statSec;
@@ -3535,7 +3624,6 @@ struct Engine final : platform::App {
             statWall = now;
             const glm::vec3 cam = render ? render->camera().position()
                                              : glm::vec3(0.f);
-            const f32 n = msFrames ? (f32)msFrames : 1.f;
             LOGI("кадры: показано %llu (%.1f/с), показ: %s, цепочка %llu | камера %.1f %.1f %.1f "
                  "| чанки: загружено %zu, нарисовано %u, индексов %u, "
                  "дыр %u (ждут меша %u) "
@@ -3566,13 +3654,15 @@ struct Engine final : platform::App {
                  ui ? ui->lastVertices() : 0u,
                  ui ? ui->lastDrawn() : 0u,
                  ui ? (int)ui->screen : -1,
-                 (double)((f32)statTicks_ / n),
-                 (double)(msUpdate / n), (double)(msPrepare / n),
-                 (double)(msDraw / n),
-                 (double)(msWait / n), (double)(msRecord / n),
-                 (double)(msSubmit / n),
+                 avg(dbg::TicksPerFrame),
+                 avg(dbg::UpdateMs), avg(dbg::PrepareMs),
+                 // Рисование — ожидание экрана, запись и показ: средние
+                 // за одни и те же кадры складываются.
+                 avg(dbg::WaitMs) + avg(dbg::RecordMs) + avg(dbg::SubmitMs),
+                 avg(dbg::WaitMs), avg(dbg::RecordMs),
+                 avg(dbg::SubmitMs),
                  vk.gpuTimingAvailable() ? "" : "нет:",
-                 (double)(msGpu / n));
+                 avg(dbg::GpuMs));
             // Раскладка кадра по проходам. Отдельной строкой, а не
             // в общей: в одну она не влезает, а читают её тогда,
             // когда общая уже сказала «GPU занят» и остался вопрос
@@ -3596,8 +3686,8 @@ struct Engine final : platform::App {
                     off += std::snprintf(buf + off, sizeof(buf) - (usize)off,
                         "%s %.2f/%u  ",
                         vk::Context::passName((vk::Context::GpuPass)i),
-                        (double)(msPass[i] / n),
-                        (unsigned)((f32)drawPass[i] / n + 0.5f));
+                        avg(dbg::GpuPass0 + i),
+                        (unsigned)(avg(dbg::DrawPass0 + i) + 0.5));
                 }
                 LOGI("%s| чанки: рассмотрено %u, отсечено %u, "
                      "нарисовано %u, вершин %u, маска проходов 0x%02X",
@@ -3634,17 +3724,12 @@ struct Engine final : platform::App {
                      cfg::toKey(g.vegetation), cfg::toKey(g.water), cfg::toKey(g.sky),
                      cfg::toKey(g.particles), cfg::toKey(g.ao),
                      cfg::toKey(g.entityDistance), cfg::toKey(g.objectDetail),
-                     cfg::toKey(g.frameRate), (double)(msPace / n),
+                     cfg::toKey(g.frameRate), avg(dbg::PaceMs),
                      g.viewDistance, gs.pipelineRebuilds);
             }
 
-            msUpdate = msPrepare = msDraw = 0.f;
-            msWait = msRecord = msSubmit = msGpu = msPace = 0.f;
-            for (u32 i = 0; i < vk::Context::GPU_PASSES; ++i) {
-                msPass[i] = 0.f; drawPass[i] = 0;
-            }
-            msFrames = 0;
-            statTicks_ = 0;
+            for (u32 id : LOGGED) statAcc_[id] = dbg::Accum{};
+            statWindows_ = 0;
         }
     }
 };
