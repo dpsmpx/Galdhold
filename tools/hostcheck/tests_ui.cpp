@@ -4202,6 +4202,93 @@ void testSaveSlotsNeverReplaceSilently() {
 }
 
 // ------------------------------------------------------------
+// Экраны меню не просвечивают (docs/audits/UI_UX_AUDIT_V1.md, И4).
+//
+// Пауза, сумка, навыки, атрибуты, торговля, ремесло, зачарование,
+// журнал, репутация и сохранение клали строки прямо на затемнение 0.72:
+// сквозь подписи шёл движущийся мир, а выключенное (×0.45) просвечивало
+// ещё сильнее. Дизайн-система велит панели поверх мира 0.94.
+//
+// Мир за интерфейсом — то, что видно сквозь все сплошные заливки в
+// точке: произведение (1 − альфа) по каждой, что её накрывает. Буквы и
+// значки только добавляют непрозрачности, их можно не считать.
+// ------------------------------------------------------------
+void testMenuScreensAreOpaque() {
+    group("экраны меню: под содержимым не виден мир");
+
+    struct Sz { i32 w, h, dpi; };
+    const Sz SIZES[] = { { 2400, 1080, 420 }, { 1280, 720, 320 }, { 1920, 1080, 160 } };
+    struct Sc { ui::Screen s; const char* name; };
+    const Sc SCREENS[] = {
+        { ui::Screen::PauseMenu, "пауза" },      { ui::Screen::Inventory, "сумка" },
+        { ui::Screen::SkillTree, "навыки" },     { ui::Screen::Attributes, "атрибуты" },
+        { ui::Screen::QuestLog, "журнал" },      { ui::Screen::Reputation, "репутация" },
+        { ui::Screen::SaveLoad, "сохранение" },  { ui::Screen::Crafting, "ремесло" },
+        { ui::Screen::Trade, "торговля" },       { ui::Screen::Enchant, "зачарование" },
+        { ui::Screen::Settings, "настройки" },   { ui::Screen::Worlds, "миры" },
+        { ui::Screen::Legal, "правовая информация" },
+    };
+    const f32 allowed = 1.f - (f32)ui::theme::ALPHA_PANEL / 255.f;   // сквозь одну панель
+
+    int bad = 0, measured = 0;
+    for (const Sz& sz : SIZES) {
+        for (const Sc& sc : SCREENS) {
+            UiRig rig(sz.w, sz.h, sz.dpi);
+            rig.sys.screen = sc.s;
+            rig.frame();
+            const ui::Rect a = rig.sys.layout().menuArea();
+            const auto& v = rig.sys.frameVertices();
+
+            struct Tri { glm::vec2 p[3]; f32 alpha; };
+            std::vector<Tri> solid;
+            for (usize i = 0; i + 2 < v.size(); i += 3) {
+                if (v[i].uv.x >= 0.f) continue;          // текстура: буква, значок
+                Tri tr;
+                for (int k = 0; k < 3; ++k)
+                    tr.p[k] = { (v[i + k].pos.x * 0.5f + 0.5f) * (f32)sz.w,
+                                (v[i + k].pos.y * 0.5f + 0.5f) * (f32)sz.h };
+                tr.alpha = (f32)v[i].a / 255.f;
+                solid.push_back(tr);
+            }
+            auto inside = [](const Tri& tr, glm::vec2 q) {
+                auto side = [](glm::vec2 a, glm::vec2 b, glm::vec2 c) {
+                    return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+                };
+                const f32 d0 = side(tr.p[0], tr.p[1], q);
+                const f32 d1 = side(tr.p[1], tr.p[2], q);
+                const f32 d2 = side(tr.p[2], tr.p[0], q);
+                return (d0 >= 0.f && d1 >= 0.f && d2 >= 0.f) ||
+                       (d0 <= 0.f && d1 <= 0.f && d2 <= 0.f);
+            };
+
+            f32 worst = 0.f;
+            constexpr int NX = 24, NY = 12;
+            for (int iy = 0; iy < NY; ++iy) {
+                for (int ix = 0; ix < NX; ++ix) {
+                    const glm::vec2 q{ a.x + a.w * ((f32)ix + 0.5f) / (f32)NX,
+                                       a.y + a.h * ((f32)iy + 0.5f) / (f32)NY };
+                    f32 through = 1.f;
+                    for (const Tri& tr : solid)
+                        if (inside(tr, q)) through *= 1.f - tr.alpha;
+                    worst = std::max(worst, through);
+                }
+            }
+            ++measured;
+            if (worst <= allowed + 1e-3f) continue;
+            ++bad;
+            char m[160];
+            std::snprintf(m, sizeof(m), "%dx%d @%d, %s: мир виден на %.0f%%",
+                          sz.w, sz.h, sz.dpi, sc.name, (double)(worst * 100.f));
+            check(false, m);
+        }
+    }
+    char m[128];
+    std::snprintf(m, sizeof(m), "экранов проверено %d: сквозь содержимое — не больше, чем сквозь панель",
+                  measured);
+    check(bad == 0, m);
+}
+
+// ------------------------------------------------------------
 // Подтверждение действительно модально.
 //
 // Попадание ищется среди прямоугольников с конца, поэтому кнопки

@@ -626,6 +626,18 @@ public:
         return { x, y, (right() - pad) - x, floorY - y };
     }
 
+    /// Подложка экрана меню: область содержимого с полями. Панель
+    /// поверх мира — под строками и подписями, чтобы сквозь них не
+    /// шёл мир (docs/audits/UI_UX_AUDIT_V1.md, И4).
+    Rect menuSheet() const {
+        const Rect a = menuArea();
+        const f32 m = dp(theme::SPACE_S_DP);
+        const f32 x0 = std::max(left(), a.x - m), y0 = std::max(top(), a.y - m);
+        const f32 x1 = std::min(right(), a.x + a.w + m);
+        const f32 y1 = std::min(bottom(), a.y + a.h + m);
+        return { x0, y0, std::max(0.f, x1 - x0), std::max(0.f, y1 - y0) };
+    }
+
     /// Заголовок меню — над областью содержимого.
     Rect menuTitle() const {
         const f32 pad = dp(theme::SPACE_XL_DP);

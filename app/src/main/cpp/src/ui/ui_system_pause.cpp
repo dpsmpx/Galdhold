@@ -136,6 +136,16 @@ PauseLayout UiSystem::pauseLayout() const {
 void UiSystem::drawMenuBackdrop(const char* title) {
     ui_.rect(0, 0, (f32)screenW_, (f32)screenH_,
              withAlpha(theme::Ink, theme::ALPHA_SCRIM));
+    // Подложка под содержимым — панель поверх мира. Без неё пауза,
+    // сумка, навыки, атрибуты, торговля, ремесло, зачарование, журнал,
+    // репутация и сохранение клали строки прямо на затемнение 0.72, и
+    // сквозь подписи шёл движущийся мир; выключенное (×0.45) просвечивало
+    // ещё сильнее. Дизайн-система: панель поверх мира — 0.94, «текст
+    // поверх движущегося мира иначе не читается» (§4, §7;
+    // docs/audits/UI_UX_AUDIT_V1.md, И4).
+    const Rect sh = layout_.menuSheet();
+    ui_.rect(sh.x, sh.y, sh.w, sh.h, withAlpha(theme::Panel, theme::ALPHA_PANEL));
+    ui_.rectOutline(sh.x, sh.y, sh.w, sh.h, layout_.dp(theme::STROKE_DP), theme::Stroke);
     if (!title || !title[0]) return;
     const Rect t = layout_.menuTitle();
     const f32 ts = ui_.fitScale(title, t.w, theme::TEXT_TITLE);
