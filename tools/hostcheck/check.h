@@ -1,26 +1,24 @@
 // ============================================================
 // tools/hostcheck/check.h — каркас проверок: группы, счёт, итог.
 //
-// Общий у проверок движка (engine_tests.cpp) и игры (tests.cpp).
-// Каждая программа — одна единица трансляции, поэтому состояние
-// живёт прямо здесь.
+// Общий у проверок движка (engine_tests.cpp) и игры (tests_*.cpp).
+// Проверки игры — несколько единиц трансляции, а счёт у программы
+// один: состояние — inline-переменные, одно на программу.
 // ============================================================
 #pragma once
 #include <cstdio>
 #include <string>
 
-namespace {
+inline int g_failed = 0;
+inline int g_total  = 0;
+inline const char* g_group = "";
 
-int g_failed = 0;
-int g_total  = 0;
-const char* g_group = "";
-
-void group(const char* name) {
+inline void group(const char* name) {
     g_group = name;
     std::printf("\n  %s\n", name);
 }
 
-void check(bool cond, const char* what) {
+inline void check(bool cond, const char* what) {
     ++g_total;
     if (cond) {
         std::printf("    ok   %s\n", what);
@@ -31,7 +29,7 @@ void check(bool cond, const char* what) {
 }
 
 /// Итог прогона. Возвращает код выхода: 0, только если прошло всё.
-int summary() {
+inline int summary() {
     std::printf("\n  итог: %d из %d проверок пройдено\n", g_total - g_failed, g_total);
     if (g_failed) {
         std::printf("  ПРОВАЛЕНО: %d\n", g_failed);
@@ -41,15 +39,13 @@ int summary() {
     return 0;
 }
 
-} // namespace
-
 // ------------------------------------------------------------
 // Часть договоров о работе с Vulkan проверяется по исходному
 // тексту: настоящего VkDevice на хосте нет, а заглушки не выделяют
 // памяти и ничего не синхронизируют. Читаем файл целиком; пустая
 // строка означает «запустили не из корня проекта».
 // ------------------------------------------------------------
-static std::string readSource(const char* path) {
+inline std::string readSource(const char* path) {
     std::FILE* f = std::fopen(path, "rb");
     if (!f) return {};
     std::string out;

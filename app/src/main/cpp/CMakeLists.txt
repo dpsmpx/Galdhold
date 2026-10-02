@@ -213,6 +213,16 @@ add_library(native-lib SHARED
     src/ui/slider.cpp
     src/ui/game_atlas.cpp
     src/ui/ui_system.cpp
+    src/ui/ui_system_button_layout.cpp
+    src/ui/ui_system_craft.cpp
+    src/ui/ui_system_hud.cpp
+    src/ui/ui_system_inventory.cpp
+    src/ui/ui_system_menu.cpp
+    src/ui/ui_system_pause.cpp
+    src/ui/ui_system_presentation.cpp
+    src/ui/ui_system_progression.cpp
+    src/ui/ui_system_settings.cpp
+    src/ui/ui_system_talk.cpp
     src/ui/settings_graphics.cpp
     src/ui/debug_window.cpp
     src/ui/loading_screen.cpp

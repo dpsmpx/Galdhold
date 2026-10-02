@@ -538,16 +538,31 @@ fi
 # Конфликта точек входа нет: игра начинается с android_main, а main
 # есть только в самих тестах.
 echo "==> Тесты..."
-if ! "$CXX" -std=c++20 -O1 -g0 \
-        -D__ANDROID__ -DVK_USE_PLATFORM_ANDROID_KHR \
-        -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL -DENTT_NO_ETO -DHOSTCHECK=1 \
-        -I "$SRC_DIR" -I "$PROJ/tools/hostcheck/include" \
-        -isystem "$TP/glm" -isystem "$TP/entt/include" -isystem "$TP/tomlplusplus/include" -isystem "$TP/Vulkan-Headers/include" \
-        -o "$OUT/tests" "$PROJ/tools/hostcheck/tests.cpp" "$OUT"/obj/*.o \
-        -lz -lpthread -ldl \
-        2> "$OUT/tests-build.err"; then
+# Проверки — по системам (tests_<система>.cpp), порядок запуска —
+# tests_main.cpp, общее — tests_common.h. Части собираются
+# параллельно, как исходники выше, и линкуются вместе.
+TEST_OBJ="$OUT/tests-obj"
+rm -rf "$TEST_OBJ" && mkdir -p "$TEST_OBJ"
+running=0
+for f in "$PROJ"/tools/hostcheck/tests_*.cpp; do
+    (
+        n="$(basename "${f%.cpp}")"
+        "$CXX" -std=c++20 -O1 -g0 -c \
+            -D__ANDROID__ -DVK_USE_PLATFORM_ANDROID_KHR \
+            -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL -DENTT_NO_ETO -DHOSTCHECK=1 \
+            -I "$SRC_DIR" -I "$PROJ/tools/hostcheck/include" \
+            -isystem "$TP/glm" -isystem "$TP/entt/include" -isystem "$TP/tomlplusplus/include" -isystem "$TP/Vulkan-Headers/include" \
+            -o "$TEST_OBJ/$n.o" "$f" 2> "$TEST_OBJ/$n.err" || echo "$n" >> "$TEST_OBJ/failed.txt"
+    ) &
+    running=$((running+1))
+    if [ "$running" -ge "$NPROC" ]; then wait -n 2>/dev/null || wait; running=$((running-1)); fi
+done
+wait
+if [ -s "$TEST_OBJ/failed.txt" ] ||
+   ! "$CXX" -o "$OUT/tests" "$TEST_OBJ"/*.o "$OUT"/obj/*.o -lz -lpthread -ldl \
+        2> "$TEST_OBJ/link.err"; then
     echo "✗ Тесты не собрались:"
-    head -30 "$OUT/tests-build.err" | sed 's/^/    /'
+    cat "$TEST_OBJ"/*.err | head -30 | sed 's/^/    /'
     exit 1
 fi
 
