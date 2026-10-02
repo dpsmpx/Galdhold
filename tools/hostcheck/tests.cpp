@@ -2307,16 +2307,14 @@ void testApkCarriesTheShadersItWasBuiltFrom() {
     // компьютера копирует их ИЗ src/main/data к себе, и никак иначе.
     bool dataClean = true;
     for (const char* path : { "tools/desktop/run.sh", "tools/vkcheck/run.sh",
-                              "tools/hostcheck/run.sh", "polygon/run.sh",
-                              "build.sh" }) {
+                              "tools/hostcheck/run.sh", "polygon/run.sh" }) {
         for (const std::string& line : splitLines(readSource(path))) {
             const std::string l = trimmed(line);
             if (l.empty() || l[0] == '#' || l.find("src/main/data") == NONE) continue;
-            // Разрешено: читать (cp ИЗ каталога, -A каталога в aapt2,
-            // --assets каталога игре без окна).
+            // Разрешено: читать (cp ИЗ каталога, --assets каталога
+            // игре без окна).
             const usize at = l.find("src/main/data");
-            const bool readsOnly = l.rfind("cp ", 0) == 0 || l.find("-A ") != NONE ||
-                                   l.find("--assets ") != NONE;
+            const bool readsOnly = l.rfind("cp ", 0) == 0 || l.find("--assets ") != NONE;
             const usize dst = l.rfind(' ');
             if (!readsOnly || (l.rfind("cp ", 0) == 0 && dst != NONE && dst < at)) {
                 std::printf("       %s трогает исходники контента: %s\n", path, l.c_str());
@@ -2326,130 +2324,6 @@ void testApkCarriesTheShadersItWasBuiltFrom() {
     }
     check(dataClean, "исходники контента инструменты только читают");
 }
-
-// ------------------------------------------------------------
-// Ручная сборка APK кладёт classes.dex.
-//
-// Манифест игры объявляет hasCode="true" и активность
-// `.MainActivity` — системный выбор файла из нативного кода не
-// открыть. Значит в APK обязан лежать classes.dex, иначе он
-// установится и упадёт при запуске, ещё до первого кадра.
-//
-// Ручная упаковка (build.sh — тот путь, которым собирают на
-// телефоне) не делала этого вовсе: ни javac, ни d8. Хуже того,
-// проверка готового APK про classes.dex не спрашивала — и бодро
-// подтверждала «APK проверен» о файле, который не стартует.
-// Проверка, проходящая на сломанном артефакте, — это и есть дефект.
-// ------------------------------------------------------------
-void testManualApkCarriesItsClasses() {
-    group("сборка: ручной APK несёт classes.dex");
-
-    // Пояснения выкидываются сразу. Первая редакция этой проверки
-    // искала «--min-api» по сырому тексту и находила его в
-    // комментарии строкой выше — то есть мерила пояснение, а не
-    // команду. Соседняя проверка (шейдеры в APK) спотыкалась о то же
-    // самое.
-    auto code = [](const char* path) {
-        std::string g;
-        for (const std::string& line : splitLines(readSource(path))) {
-            const std::string t = trimmed(line);
-            if (t.rfind("#", 0) == 0) continue;
-            g += line + "\n";
-        }
-        return g;
-    };
-    const std::string sh = code("build.sh");
-    const std::string man = readSource("app/src/main/AndroidManifest.xml");
-    const std::string gradle = readSource("app/build.gradle");
-    if (sh.empty() || man.empty()) {
-        check(true, "сборочные файлы не найдены, проверка пропущена");
-        return;
-    }
-    const usize NONE = std::string::npos;
-
-    // ---- 1. Код в APK вообще нужен ----
-    //
-    // Отсюда и растёт всё остальное: если манифест когда-нибудь
-    // снова станет hasCode="false", эта проверка скажет, что её
-    // пора менять, а не промолчит.
-    check(man.find("android:hasCode=\"true\"") != NONE,
-          "манифест игры объявляет, что в APK есть код");
-    check(man.find("android:name=\".MainActivity\"") != NONE,
-          "и активность, которой этот код нужен");
-
-    // ---- 2. build.sh его собирает ----
-    check(sh.find("javac -nowarn") != NONE,
-          "ручная сборка компилирует Java");
-    check(sh.find("find_sdk_tool d8") != NONE,
-          "и находит d8 тем же способом, что остальные инструменты SDK");
-    check(sh.find("$D8") != NONE && sh.find("--output \"$DEX_OUT\"") != NONE,
-          "и зовёт его");
-    check(sh.find("[ -f \"$DEX_OUT/classes.dex\" ]") != NONE,
-          "и убеждается, что classes.dex и правда появился");
-
-    // ---- 3. И кладёт в APK ----
-    check(sh.find("zip -q ../base.apk classes.dex") != NONE,
-          "classes.dex уходит в APK");
-    {
-        // Со сжатием: «без сжатия» — требование к .so, которые
-        // система читает прямо из архива, а не к коду.
-        const usize z = sh.find("zip -q ../base.apk classes.dex");
-        if (z != NONE) {
-            const usize lineStart = sh.rfind('\n', z);
-            const std::string line =
-                sh.substr(lineStart + 1, sh.find('\n', z) - lineStart - 1);
-            check(line.find("-0") == NONE,
-                  "и именно со сжатием, в отличие от библиотек");
-        }
-    }
-
-    // ---- 4. Проверка готового APK его ТРЕБУЕТ ----
-    //
-    // Главный замок. Без этой строки сборка снова сможет
-    // подтвердить APK, который не запускается.
-    {
-        const usize v = sh.find("local needed=");
-        check(v != NONE, "у проверки APK есть список обязательного");
-        if (v != NONE) {
-            const std::string list = sh.substr(v, sh.find(';', v) - v);
-            check(list.find("classes.dex") != NONE,
-                  "и classes.dex в нём — наравне с библиотекой");
-        }
-    }
-
-    // ---- 5. Берутся те же исходники, что у gradle ----
-    //
-    // Два пути сборки обязаны класть в APK одно и то же. Каталогов
-    // два: активность игры и активность движка.
-    check(sh.find("$PROJ/app/src/main/java") != NONE &&
-          sh.find("$PROJ/app/src/main/cpp/src/platform/android/java") != NONE,
-          "ручная сборка берёт оба каталога Java");
-    if (!gradle.empty()) {
-        check(gradle.find("'src/main/java', 'src/main/cpp/src/platform/android/java'")
-                  != NONE,
-              "и это те же два каталога, что перечислены у gradle");
-    }
-
-    // ---- 6. Уровень API совпадает с minSdk ----
-    //
-    // Числа читаются ИЗ ФАЙЛОВ и сверяются друг с другом: d8,
-    // собравший байт-код новее minSdk, даст отказ загрузчика на
-    // старом телефоне — то есть ровно тот же симптом, что чинился.
-    if (!gradle.empty()) {
-        int minSdk = 0, minApi = 0;
-        const usize m = gradle.find("minSdk");
-        if (m != NONE) std::sscanf(gradle.c_str() + m, "minSdk %d", &minSdk);
-        const usize a = sh.find("--min-api");
-        if (a != NONE) std::sscanf(sh.c_str() + a, "--min-api %d", &minApi);
-        char msg[160];
-        std::snprintf(msg, sizeof(msg),
-                      "--min-api у d8 (%d) совпадает с minSdk у gradle (%d)",
-                      minApi, minSdk);
-        check(minSdk > 0 && minApi == minSdk, msg);
-    }
-}
-
-
 
 /// Отпечаток сборки в журнале обязан относиться к ЭТОЙ сборке.
 ///
@@ -33428,7 +33302,7 @@ void testLogCanBeTurnedOff() {
     ::mkdir("build", 0777);
     ::mkdir("build/hostcheck", 0777);
     ::mkdir(dir.c_str(), 0777);
-    crash::init("VoxelRPG", dir.c_str(), nullptr);
+    crash::init("VoxelRPG", dir.c_str());
 
     const std::string path = crash::logPath();
     check(!path.empty(), "журнал открыт");
@@ -38645,7 +38519,6 @@ int main() {
     testSliceAroundStartVillage();
     testFaceShadingHasSingleSource();
     testApkCarriesTheShadersItWasBuiltFrom();
-    testManualApkCarriesItsClasses();
     testBuildStampIsNotStale();
     testSkyPaysForMathNotBranches();
     testWorldSharesOneLightingModel();

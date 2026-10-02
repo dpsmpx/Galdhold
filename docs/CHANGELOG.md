@@ -2,6 +2,30 @@
 
 ## [Не выпущено] — ревизия и доведение до ТЗ
 
+### Отказ от поддержки Termux
+
+- **Сборка в Termux снята** (решение автора). Удалены `build.sh`
+  (ручная сборка APK на телефоне), `tools/termux-setup.sh`,
+  `tools/termux-doctor.sh` и `tools/ndk-common.sh`; их код сохранён в
+  ветке `termux-support-code` (снимок `main` до удаления) — архив и
+  резервная копия: не обновляется и не проверяется. APK собирает только gradle — `build_gradle.sh`, CI;
+  `third_party` — `tools/hostcheck/run.sh --deps`.
+- **Журнал больше не копируется в `/sdcard/Android/media/<пакет>`**:
+  копия была нужна, чтобы читать его из Termux. `crash::init(имя,
+  каталог данных)` без внешнего пути, `crash::sharedLogPath()` убран.
+  Наружу журнал уходит через буфер обмена, как и раньше; по кабелю —
+  `adb shell run-as`. Общий каталог остаётся у снимков карты и
+  выгрузки мира.
+- `tools/symbolize.sh` и `build_gradle.sh` — обычный bash без путей
+  Termux; symbolize сам находит неурезанную библиотеку в выходе gradle
+  или берёт `VOXEL_SO` (из `latest-apk`).
+- `check_android_api.py` берёт минимальный API из `minSdk` игры и
+  полигона, а не из `API=` в `build.sh`. Проверка ручной упаковки APK
+  (`classes.dex` у `build.sh`) снята вместе с ним.
+- Релиз `latest-apk` остаётся; из его заметок и README убраны
+  `termux-open` и пути `~/storage`, подсказки `pkg install` — из
+  сообщений о glslc.
+
 ### Окно отладки
 
 - **Окно** (`ui/debug_window.cpp`, Screen::Debug): поверх идущей игры —

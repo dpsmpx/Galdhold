@@ -97,8 +97,9 @@ android {
 
     sourceSets {
         main {
-            // Native библиотека собирается CMake, но jniLibs — fallback
-            // если мы хотим предсобранные .so класть вручную (см. build.sh).
+            // Нативную библиотеку собирает CMake; в jniLibs кладут
+            // вручную то, что идёт в APK готовым, — например, слой
+            // проверки Vulkan (vk/vk_context.cpp, createInstance).
             jniLibs.srcDirs = ['src/main/jniLibs']
             // Java игры и Java движка: активность движка во весь экран
             // (voxel.engine.EngineActivity), от неё — активность игры.

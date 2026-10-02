@@ -16,11 +16,9 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 #
 # LTO включается и на компиляции, и на линковке разделяемой библиотеки —
 # native-lib собирается как SHARED, поэтому CMAKE_EXE_LINKER_FLAGS к ней
-# не применяется. Выключается переключателем: при сборке на самом
-# телефоне линковка с LTO держит в памяти сразу весь модуль, и на
-# устройстве с малым объёмом ОЗУ процесс убивает ядро — сборка
-# обрывается без внятного сообщения. build.sh снимает LTO сам, если
-# свободной памяти мало.
+# не применяется. Выключается переключателем: линковка с LTO держит в
+# памяти сразу весь модуль, и на машине с малым объёмом ОЗУ процесс
+# убивает ядро — сборка обрывается без внятного сообщения.
 option(VOXEL_LTO "Межмодульная оптимизация при сборке release" ON)
 
 if(VOXEL_LTO)
@@ -108,15 +106,16 @@ add_library(voxel_engine OBJECT
 
 target_include_directories(voxel_engine PUBLIC src)
 
-# Заголовочные зависимости: GLM, EnTT и toml++. Все клонируются build.sh
-# в third_party/ и в репозиторий не коммитятся.
+# Заголовочные зависимости: GLM, EnTT и toml++. Все скачивает
+# tools/hostcheck/run.sh --deps в third_party/ (CI — своим шагом), в
+# репозиторий они не коммитятся.
 set(TP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../third_party")
 
 if(EXISTS "${TP_DIR}/glm/glm")
     target_include_directories(voxel_engine SYSTEM PUBLIC "${TP_DIR}/glm")
 else()
     message(FATAL_ERROR
-        "GLM не найден в third_party/glm. Запустите build.sh — он её клонирует.")
+        "GLM не найден в third_party/glm. Запустите tools/hostcheck/run.sh --deps — он её скачает.")
 endif()
 
 # EnTT — ECS из ТЗ 3.2. Собирается без исключений и RTTI.
@@ -124,7 +123,7 @@ if(EXISTS "${TP_DIR}/entt/include/entt/entt.hpp")
     target_include_directories(voxel_engine SYSTEM PUBLIC "${TP_DIR}/entt/include")
 else()
     message(FATAL_ERROR
-        "EnTT не найден в third_party/entt. Запустите build.sh — он её клонирует.")
+        "EnTT не найден в third_party/entt. Запустите tools/hostcheck/run.sh --deps — он её скачает.")
 endif()
 
 # toml++ — разбор файлов контента (решение Р11). Заголовочная; её
@@ -134,7 +133,7 @@ if(EXISTS "${TP_DIR}/tomlplusplus/include/toml++/toml.hpp")
     target_include_directories(voxel_engine SYSTEM PRIVATE "${TP_DIR}/tomlplusplus/include")
 else()
     message(FATAL_ERROR
-        "toml++ не найден в third_party/tomlplusplus. Запустите build.sh — он её клонирует.")
+        "toml++ не найден в third_party/tomlplusplus. Запустите tools/hostcheck/run.sh --deps — он её скачает.")
 endif()
 
 target_compile_options(voxel_engine PRIVATE ${VOXEL_WARNINGS})

@@ -136,7 +136,7 @@ bool loadContent(const platform::Assets& assets) {
 int runMeasureHeadless(const Args& a) {
     ::mkdir(a.data.c_str(), 0755);
     platform::HeadlessPlatform platform(a.assets, a.data, 1280, 720);
-    crash::init("Polygon", a.data.c_str(), nullptr);
+    crash::init("Polygon", a.data.c_str());
     crash::setEnabled(true);   // таблицы замера — и в файл журнала
     LOGI("полигон: сборка %s", polygon::buildStamp());
     if (!loadContent(platform.assets)) return 1;
@@ -158,7 +158,7 @@ int runAuto(const Args& a) {
     ::mkdir(a.data.c_str(), 0755);
     const i32 w = a.noGpu ? 0 : 960, h = a.noGpu ? 0 : 540;
     platform::HeadlessPlatform platform(a.assets, a.data, w, h);
-    crash::init("Polygon", a.data.c_str(), nullptr);
+    crash::init("Polygon", a.data.c_str());
     // Путь телефона — и с журналом, как на телефоне: файл, в который
     // пишутся проверки и из которого берётся текст для буфера обмена.
     if (a.phone) crash::setEnabled(true);
@@ -234,7 +234,7 @@ int main(int argc, char** argv) {
     platform::SdlPlatform platform(a.assets);
     if (!platform.init("Engine polygon", 1280, 720, "", "EnginePolygon")) return 1;
     const std::string data = platform.services.dataDir();
-    crash::init("Polygon", data.c_str(), nullptr);
+    crash::init("Polygon", data.c_str());
     // Журнал полигона ведётся всегда: кнопка LOG и замер отдают его в
     // буфер обмена.
     crash::setEnabled(true);

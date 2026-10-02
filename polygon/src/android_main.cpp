@@ -21,8 +21,8 @@
  *
  * Этот путь на хосте повторяет polygon --auto --phone (hostcheck).
  *
- * Журнал: /sdcard/Android/media/com.voxelrpg.polygon/polygon.log —
- * читается из Termux (termux-setup-storage).
+ * Журнал: polygon.log в каталоге данных приложения; наружу — кнопкой
+ * LOG и после сценария, через буфер обмена.
  */
 #if defined(__ANDROID__)
 #include "app.h"
@@ -38,13 +38,11 @@
 
 extern "C" void android_main(android_app* app) {
     ANativeActivity* act = app->activity;
-    crash::init("Polygon", act ? act->internalDataPath : nullptr,
-                act ? act->externalDataPath : nullptr);
+    crash::init("Polygon", act ? act->internalDataPath : nullptr);
     // У полигона нет настройки «вести журнал»: он для того и стоит на
     // телефоне, чтобы его журнал читали.
     crash::setEnabled(true);
     LOGI("полигон движка: android_main, сборка %s", polygon::buildStamp());
-    if (crash::sharedLogPath()[0]) LOGI("журнал (читается из Termux): %s", crash::sharedLogPath());
 
     platform::AndroidPlatform platform;
     platform.assets.reset(act ? act->assetManager : nullptr);

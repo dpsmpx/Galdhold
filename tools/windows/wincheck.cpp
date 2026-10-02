@@ -98,7 +98,7 @@ int main() {
 
     group("журнал: файл в каталоге с кириллицей");
     {
-        crash::init("WinCheck", base.c_str(), nullptr);
+        crash::init("WinCheck", base.c_str());
         crash::setEnabled(true);
         crash::write('I', "строка журнала");
         const std::string log = base + "/wincheck.log";
