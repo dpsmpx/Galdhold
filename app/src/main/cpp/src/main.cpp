@@ -1146,10 +1146,11 @@ struct Engine final : platform::App {
 
         // Журнал — в буфер обмена.
         //
-        // Файл остаётся на месте, как и был; это не замена, а
-        // избавление от похода в Termux ради чтения. Делаем здесь, а
-        // не позже: на этом шаге приложение ещё на переднем плане, а
-        // часть прошивок молча отказывает фоновым в записи в буфер.
+        // Файл остаётся на месте, как и был: буфер обмена — способ
+        // достать его из каталога данных, куда другим программам хода
+        // нет. Делаем здесь, а не позже: на этом шаге приложение ещё
+        // на переднем плане, а часть прошивок молча отказывает фоновым
+        // в записи в буфер.
         //
         // Сюда приходят все пути: сворачивание (onWindowTerm), закрытие
         // приложения системой и выход из меню игры (shutdownAll).
@@ -3680,8 +3681,7 @@ Java_com_voxelrpg_game_MainActivity_nativeWorldPicked(JNIEnv* env, jclass, jstri
 extern "C" void android_main(android_app* app) {
     // Первым делом — журнал: всё, что случится раньше, увидеть нельзя.
     crash::init("VoxelRPG",
-                app->activity ? app->activity->internalDataPath : nullptr,
-                app->activity ? app->activity->externalDataPath : nullptr);
+                app->activity ? app->activity->internalDataPath : nullptr);
 
     LOGI("================================================");
     LOGI(" VoxelRPG: android_main (Phase 1-15)");
@@ -3689,9 +3689,7 @@ extern "C" void android_main(android_app* app) {
     LOGI(" сборка: %s", VOXEL_BUILD_SHA);
 #endif
     LOGI("================================================");
-    if (crash::logPath()[0])       LOGI("журнал: %s", crash::logPath());
-    if (crash::sharedLogPath()[0]) LOGI("журнал (читается из Termux): %s",
-                                        crash::sharedLogPath());
+    if (crash::logPath()[0]) LOGI("журнал: %s", crash::logPath());
 
 
     // Содержимое игры — до первого мира: движок знает только воздух.
@@ -3717,7 +3715,7 @@ static int runWithoutWindow(const std::vector<std::string>& assets,
                             const std::string& data, u32 frames) {
     sys::makeDir(data.c_str());   // есть — не беда
     platform::HeadlessPlatform platform(assets, data, 1280, 720);
-    crash::init("VoxelRPG", data.c_str(), nullptr);
+    crash::init("VoxelRPG", data.c_str());
     LOGI("VoxelRPG без окна: %u кадров, данные: %s", frames, data.c_str());
     content::registerAll(platform.assets);
 
@@ -3777,7 +3775,7 @@ int main(int argc, char** argv) {
         // Vulkan для окна нет — окна игры не будет. Каталог данных
         // уже известен: туда журнал, оттуда — язык игрока.
         const std::string data = platform.services.dataDir();
-        crash::init("VoxelRPG", data.c_str(), nullptr);
+        crash::init("VoxelRPG", data.c_str());
         LOGE("Vulkan: недоступен — игра не запустится");
         cfg::settings().load(data + "/settings.cfg");
         crash::setEnabled(cfg::settingsConst().logEnabled);
@@ -3788,7 +3786,7 @@ int main(int argc, char** argv) {
 
     // Журнал — в каталог данных, как на телефоне.
     const std::string data = platform.services.dataDir();
-    crash::init("VoxelRPG", data.c_str(), nullptr);
+    crash::init("VoxelRPG", data.c_str());
     LOGI("================================================");
     LOGI(" VoxelRPG: компьютер (SDL3)");
 #ifdef VOXEL_BUILD_SHA

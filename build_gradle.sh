@@ -1,9 +1,9 @@
-#!/data/data/com.termux/files/usr/bin/bash
+#!/usr/bin/env bash
 # ============================================================
-# VoxelRPG: сборка APK через gradle (альтернативный путь).
+# VoxelRPG: сборка APK через gradle.
 #
-# Используется, когда установлен Android SDK с gradle wrapper.
-# Требования: gradlew в корне проекта.
+# Нужны Android SDK с NDK, glslc и gradle (или gradlew в корне
+# проекта); зависимости third_party — tools/hostcheck/run.sh --deps.
 #
 #   ./build_gradle.sh [debug|release] [install]  — APK игры
 #   ./build_gradle.sh polygon [install]          — APK полигона движка
@@ -31,9 +31,7 @@ if [ ! -f "./gradlew" ]; then
     echo "==> gradlew не найден — копирую из системного gradle..."
 
     if ! command -v gradle >/dev/null 2>&1; then
-        echo "✗ gradle не найден"
-        echo "  Установи: pkg install gradle"
-        echo "  Или используй ./build.sh для ручной сборки APK."
+        echo "✗ gradle не найден: поставьте gradle 8 или положите gradlew в корень проекта"
         exit 1
     fi
 

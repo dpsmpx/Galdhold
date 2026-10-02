@@ -13,7 +13,7 @@
 namespace vk {
 
 /// Один SPIR-V модуль. Шейдеры компилируются glslc на этапе
-/// сборки (см. build.sh) и попадают в ассеты платформы
+/// сборки (gradle/compile-shaders.gradle) и попадают в ассеты платформы
 /// `shaders/<имя>.spv` (platform::Assets).
 class Shader {
 public:

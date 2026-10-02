@@ -78,8 +78,9 @@ std::atomic<u32> gValidationErrors{0};
 char             gFirstValidationError[128] = "";
 
 /// Сообщение слоя проверки уходит в тот же журнал, что и всё
-/// остальное. Это важнее, чем кажется: logcat чужого приложения на
-/// телефоне без отладчика недоступен, а файл читается из Termux.
+/// остальное. Это важнее, чем кажется: logcat приложения на телефоне
+/// без отладчика другим программам недоступен, а файл журнала уходит
+/// наружу через буфер обмена.
 VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(
         VkDebugUtilsMessageSeverityFlagBitsEXT severity,
         VkDebugUtilsMessageTypeFlagsEXT /*types*/,

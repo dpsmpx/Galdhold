@@ -54,8 +54,8 @@ def compileShaders = tasks.register('compileShaders') {
             } catch (IOException e) {
                 throw new GradleException(
                     'glslc не найден — без него APK собрать нельзя.\n' +
-                    '    Termux: pkg install shaderc\n' +
-                    '    Debian: apt-get install glslc', e)
+                    '    Debian, Ubuntu: apt-get install glslc\n' +
+                    '    Android SDK: glslc лежит в ndk/<версия>/shader-tools', e)
             }
             def log = proc.inputStream.text
             if (proc.waitFor() != 0)

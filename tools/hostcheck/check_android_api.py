@@ -7,7 +7,7 @@
 видно:
 
   * ALooper_pollAll — помечен недоступным начиная с NDK r27;
-  * AAudio_* — появился в API 26, а минимум по ТЗ 24: приложение на
+  * AAudio_* — появился в API 26, а минимум проекта 24: приложение на
     Android 7 не запускалось бы вовсе.
 
 Скрипт разбирает исходники (без комментариев и строк, чтобы не
@@ -21,7 +21,10 @@ import sys
 
 PROJ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SRC = os.path.join(PROJ, 'app', 'src', 'main', 'cpp', 'src')
-BUILD_SH = os.path.join(PROJ, 'build.sh')
+# Минимальный API — minSdk сборки: у игры и у полигона он свой, а
+# код движка идёт в оба APK, поэтому сверяемся с меньшим.
+GRADLE_FILES = [os.path.join(PROJ, 'app', 'build.gradle'),
+                os.path.join(PROJ, 'polygon', 'android', 'build.gradle')]
 
 OBSOLETE = 'obsolete'
 
@@ -124,9 +127,14 @@ def strip_noise(text):
 
 
 def min_api():
-    with open(BUILD_SH, encoding='utf-8') as f:
-        m = re.search(r'^API=(\d+)', f.read(), re.M)
-    return int(m.group(1)) if m else 0
+    levels = []
+    for path in GRADLE_FILES:
+        with open(path, encoding='utf-8') as f:
+            m = re.search(r'^\s*minSdk\s+(\d+)', f.read(), re.M)
+        if not m:
+            return 0
+        levels.append(int(m.group(1)))
+    return min(levels)
 
 
 # Библиотеки, которых не должно быть в target_link_libraries: они
@@ -153,7 +161,7 @@ def check_linked_libs(target):
 def main():
     target = min_api()
     if target == 0:
-        print('  ✗ не удалось прочитать API= из build.sh')
+        print('  ✗ не удалось прочитать minSdk из build.gradle игры и полигона')
         return 1
 
     problems, unknown, checked = check_linked_libs(target), set(), 0

@@ -6,7 +6,7 @@
 #     glsl_compile in.frag out.spv [-DMODE=1 ...]
 #
 # Компиляторов два и на разных машинах стои́т разный: glslc приходит
-# с shaderc (Termux, Android SDK), glslangValidator — с glslang-tools
+# с shaderc (Android NDK, пакет glslc), glslangValidator — с glslang-tools
 # (Debian, Ubuntu, CI). Проверка, которая знает только про один, на
 # другой машине молча пропускает шейдеры — а молчащую проверку
 # считают пройденной. Ошибку в GLSL при этом не видит ни компилятор
@@ -32,7 +32,6 @@ glsl_find() {
 
 glsl_hint() {
     echo "ни glslc, ни glslangValidator не найдены"
-    echo "  Termux:       pkg install shaderc"
     echo "  Debian/Ubuntu: apt-get install -y glslang-tools"
 }
 
@@ -40,7 +39,7 @@ glsl_hint() {
 # есть: -D работает одинаково у обоих.
 #
 # Уровень оптимизации не задаётся намеренно. Проверяется, что GLSL
-# КОМПИЛИРУЕТСЯ; настоящие .spv для APK собирает build.sh своим
+# КОМПИЛИРУЕТСЯ; настоящие .spv для APK собирает gradle своим
 # компилятором и со своими флагами, и подбирать их здесь значило бы
 # заводить вторую правду о сборке.
 glsl_compile() {                  # вход, выход, [флаги...]

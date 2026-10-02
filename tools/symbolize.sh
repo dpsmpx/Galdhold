@@ -1,43 +1,54 @@
-#!/data/data/com.termux/files/usr/bin/bash
+#!/usr/bin/env bash
 # ============================================================
 # Превращает адреса из отчёта о падении в строки исходников.
 #
-#   ./tools/symbolize.sh ~/storage/shared/Android/media/com.voxelrpg.game/voxelrpg.log
+#   ./tools/symbolize.sh журнал.txt
 #
-# Без аргумента читает журнал со стандартного ввода.
+# Журнал — текст из буфера обмена (игра кладёт его туда при выходе),
+# сохранённый в файл. Без аргумента читается стандартный ввод.
 #
-# Работает по несжатой libnative-lib.so из каталога сборки: именно она
-# попала в APK, поэтому смещения совпадают. Если библиотеку пересобрали
-# после падения — расшифровка будет врать, и скрипт об этом скажет.
+# Нужна неурезанная libnative-lib.so той же сборки, что упала: по ней
+# считаются смещения. Её ищет в выходе gradle (app/build/intermediates/
+# cxx) или берёт из VOXEL_SO — например, libnative-lib-unstripped.so.gz
+# из релиза latest-apk, распакованную. Библиотека другой сборки даст
+# неверные строки: коммит сборки записан в начале журнала.
 # ============================================================
 set -u
 
 PROJ="$(cd "$(dirname "$0")/.." && pwd)"
-. "$PROJ/tools/ndk-common.sh"
 
-SO="${VOXEL_SO:-$PROJ/build/cmake/libnative-lib.so}"
+SO="${VOXEL_SO:-}"
+if [ -z "$SO" ]; then
+    # Самая свежая из собранных gradle (debug и release лежат рядом).
+    SO="$(find "$PROJ/app/build/intermediates/cxx" -path '*arm64-v8a*' \
+              -name libnative-lib.so -printf '%T@ %p\n' 2>/dev/null |
+          sort -rn | head -1 | cut -d' ' -f2-)"
+fi
 LOG="${1:-}"
 
 C_G='\033[0;32m'; C_Y='\033[1;33m'; C_R='\033[0;31m'; C_0='\033[0m'
 err() { printf "${C_R}✗${C_0}  %s\n" "$*" >&2; }
 
-if [ ! -f "$SO" ]; then
-    err "Не найдена $SO"
+if [ -z "$SO" ] || [ ! -f "$SO" ]; then
+    err "Не найдена неурезанная libnative-lib.so${SO:+: $SO}"
     err "Укажите свою: VOXEL_SO=/путь/к/libnative-lib.so $0 <журнал>"
     exit 1
 fi
 
-# addr2line из NDK: обычный из Termux не знает про формат отладочной
-# информации, который пишет clang из NDK.
+# llvm-addr2line из NDK первым: он знает формат отладочной информации,
+# который пишет clang из NDK; addr2line из binutils старых версий — нет.
 A2L=""
-if NDK_TC="$(ndk_toolchain "${ANDROID_NDK_HOME:-$HOME/android/android-ndk}")"; then
-    for cand in "$NDK_TC/bin/llvm-addr2line" "$NDK_TC/bin/llvm-symbolizer"; do
+NDK="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
+if [ -n "$NDK" ]; then
+    for cand in "$NDK"/toolchains/llvm/prebuilt/*/bin/llvm-addr2line \
+                "$NDK"/toolchains/llvm/prebuilt/*/bin/llvm-symbolizer; do
         [ -x "$cand" ] && { A2L="$cand"; break; }
     done
 fi
 [ -n "$A2L" ] || A2L="$(command -v llvm-addr2line || command -v addr2line || true)"
 if [ -z "$A2L" ]; then
-    err "Не найден addr2line. В Termux: pkg install binutils"
+    err "Не найден addr2line. Debian, Ubuntu: apt-get install llvm"
+    err "или укажите NDK: ANDROID_NDK_HOME=/путь/к/ndk $0 <журнал>"
     exit 1
 fi
 

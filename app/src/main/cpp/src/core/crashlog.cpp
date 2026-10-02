@@ -1,13 +1,11 @@
 /**
  * @file crashlog.cpp
- * @brief Журнал и отчёт о падении в файл, доступный без adb.
+ * @brief Журнал и отчёт о падении в файл.
  */
 #include "crashlog.h"
-#include "shared_dir.h"
 
 #include <algorithm>
 #include <cctype>
-#include <cerrno>
 #include <csignal>
 #include <cstdarg>
 #include <cstddef>
@@ -57,19 +55,15 @@ bool gDecided = false;
 char gEarly[32 * 1024];
 unsigned gEarlyLen = 0;
 
-/// Пути и каталоги, запомненные при init. Файлы открываются только
-/// тогда, когда в них действительно есть что писать.
-char gSharedDirs[8][512];
-unsigned gSharedDirCount = 0;
+/// Путь запоминается при init, а файл открывается только тогда,
+/// когда в него действительно есть что писать.
 bool gOpened = false;
 
 constexpr int  MAX_FRAMES  = 32;
 constexpr long MAX_LOG_SIZE = 512 * 1024;   ///< дальше файл начинается заново
 
-int  gFd       = -1;          ///< внутренний каталог, есть всегда
-int  gSharedFd = -1;          ///< /sdcard/Android/media/<пакет>
+int  gFd       = -1;          ///< каталог данных приложения
 char gPath[512]       = {0};
-char gSharedPath[512] = {0};
 char gApp[48]         = "engine";
 char gFile[64]        = "engine.log";   ///< имя файла журнала: <имя>.log
 char gLastStep[128]   = "(ни одного этапа)";
@@ -90,13 +84,12 @@ void writeFd(int fd, const char* data, unsigned len) { ssize_t r = ::write(fd, d
 void syncFd(int fd) { ::fsync(fd); }
 #endif
 
-/// Пишет как есть в оба файла. Только write(): FILE* буферизует, и при
+/// Пишет как есть в файл. Только write(): FILE* буферизует, и при
 /// падении последние — самые нужные — строки не доходят до диска.
-/// Открывает файлы при первой записи.
+/// Открывает файл при первой записи.
 void fileWrite(const char* data, unsigned len) {
     if (!gOpened) openFiles();
-    if (gFd >= 0)       writeFd(gFd, data, len);
-    if (gSharedFd >= 0) writeFd(gSharedFd, data, len);
+    if (gFd >= 0) writeFd(gFd, data, len);
 }
 
 /// Накопленное до решения — в файл. Зовётся и из обработчика
@@ -128,23 +121,6 @@ void fileStr(const char* s) { fileWrite(s, (unsigned)std::strlen(s)); }
 
 #if defined(_WIN32)
 
-/// Создаёт каталог вместе с родителями. Свой, а не sys::makeDirs: тот
-/// просит память, а этот зовётся и из обработчика исключения.
-bool makeDirs(const char* path) {
-    wchar_t tmp[512];
-    if (!widePath(path, tmp, 512)) return false;
-    for (wchar_t* p = tmp + 1; *p; ++p) {
-        if ((*p != L'/' && *p != L'\\') || p[-1] == L':') continue;
-        const wchar_t keep = *p;
-        *p = L'\0';
-        CreateDirectoryW(tmp, nullptr);
-        *p = keep;
-    }
-    if (CreateDirectoryW(tmp, nullptr)) return true;
-    const DWORD a = GetFileAttributesW(tmp);
-    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
-}
-
 int openLog(const char* path) {
     wchar_t w[512];
     if (!widePath(path, w, 512)) return -1;
@@ -156,19 +132,6 @@ int openLog(const char* path) {
 }
 
 #else
-
-/// Создаёт каталог вместе с родителями. mkdir -p, но без вызова оболочки.
-bool makeDirs(const char* path) {
-    char tmp[512];
-    std::snprintf(tmp, sizeof(tmp), "%s", path);
-    for (char* p = tmp + 1; *p; ++p) {
-        if (*p != '/') continue;
-        *p = '\0';
-        ::mkdir(tmp, 0775);
-        *p = '/';
-    }
-    return ::mkdir(tmp, 0775) == 0 || errno == EEXIST;
-}
 
 int openLog(const char* path) {
     // Файл не должен расти без предела: журнал ведётся каждую сессию.
@@ -234,8 +197,7 @@ void writeReport(const char* cause) {
     fileStr("стек вызовов:\n");
     writeBacktrace();
     fileStr("=========================================\n");
-    if (gFd >= 0)       syncFd(gFd);
-    if (gSharedFd >= 0) syncFd(gSharedFd);
+    if (gFd >= 0) syncFd(gFd);
 }
 
 LONG WINAPI exceptionFilter(EXCEPTION_POINTERS* ep) {
@@ -333,8 +295,7 @@ void handler(int sig, siginfo_t* info, void* ctx) {
     fileStr("стек вызовов:\n");
     writeBacktrace();
     fileStr("=========================================\n");
-    if (gFd >= 0)       syncFd(gFd);
-    if (gSharedFd >= 0) syncFd(gSharedFd);
+    if (gFd >= 0) syncFd(gFd);
 
     // Отдаём сигнал системе: пусть Android запишет свой tombstone и
     // покажет привычный диалог, а не молча завершит процесс.
@@ -374,31 +335,17 @@ void installHandlers() {
 
 namespace {
 
-/// Пробует открыть журнал в каталоге; при успехе запоминает путь.
-bool tryShared(const char* dir) {
-    if (!dir || !*dir) return false;
-    if (!makeDirs(dir)) return false;
-    char path[512];
-    std::snprintf(path, sizeof(path), "%s/%s", dir, gFile);
-    const int fd = openLog(path);
-    if (fd < 0) return false;
-    gSharedFd = fd;
-    std::snprintf(gSharedPath, sizeof(gSharedPath), "%s", path);
-    return true;
-}
-
 void openFiles() {
     gOpened = true;
     if (gPath[0]) {
         gFd = openLog(gPath);
         if (gFd < 0) gPath[0] = '\0';
     }
-    for (unsigned i = 0; i < gSharedDirCount && gSharedFd < 0; ++i) tryShared(gSharedDirs[i]);
 }
 
 } // namespace
 
-void init(const char* appName, const char* internalDataPath, const char* externalDataPath) {
+void init(const char* appName, const char* internalDataPath) {
     if (appName && *appName) {
         std::snprintf(gApp, sizeof(gApp), "%s", appName);
         size_t n = 0;
@@ -407,29 +354,10 @@ void init(const char* appName, const char* internalDataPath, const char* externa
         std::snprintf(gFile + n, sizeof(gFile) - n, ".log");
     }
 
-    // Только пути: файлы откроются при первой настоящей записи. При
-    // выключенном журнале их не будет вовсе.
+    // Только путь: файл откроется при первой настоящей записи. При
+    // выключенном журнале его не будет вовсе.
     if (internalDataPath && *internalDataPath)
         std::snprintf(gPath, sizeof(gPath), "%s/%s", internalDataPath, gFile);
-
-    // Журнал во внешнем хранилище — единственный способ прочитать его с
-    // телефона: logcat чужого приложения недоступен. Куда именно —
-    // решает sys::sharedDirCandidates: тот же список, по которому
-    // уходят наружу выгруженные миры, и одно правило на обоих.
-    char pkg[256];
-    sys::packageFromPath(externalDataPath, pkg, sizeof(pkg));
-    if (!pkg[0]) sys::packageFromPath(internalDataPath, pkg, sizeof(pkg));
-
-    char dirs[8][sys::SHARED_PATH_CAP];
-    const u32 count = sys::sharedDirCandidates(internalDataPath,
-                                               externalDataPath, dirs, 8);
-    gSharedDirCount = 0;
-    for (u32 i = 0; i < count && i < 8; ++i)
-        std::snprintf(gSharedDirs[gSharedDirCount++], sizeof(gSharedDirs[0]), "%s", dirs[i]);
-    // Будущий путь общего журнала — первый кандидат; настоящий
-    // запишет tryShared, когда файл откроется.
-    if (gSharedDirCount > 0)
-        std::snprintf(gSharedPath, sizeof(gSharedPath), "%s/%s", gSharedDirs[0], gFile);
 
     installHandlers();
 
@@ -440,14 +368,7 @@ void init(const char* appName, const char* internalDataPath, const char* externa
                   gApp, (long long)t);
     rawStr(head);
 
-    // Пути — в сам журнал: если до нас дойдёт только внутренняя копия,
-    // будет видно, куда ещё пытались писать.
-    write('I', "внутренний журнал: %s", gPath[0] ? gPath : "(нет)");
-    write('I', "общий журнал: %s", gSharedDirCount ? gSharedDirs[0] : "(нет)");
-    write('I', "internalDataPath=%s externalDataPath=%s пакет=%s",
-          internalDataPath ? internalDataPath : "(null)",
-          externalDataPath ? externalDataPath : "(null)",
-          pkg[0] ? pkg : "(не определён)");
+    write('I', "журнал: %s", gPath[0] ? gPath : "(нет)");
 }
 
 namespace {
@@ -456,7 +377,7 @@ namespace {
 /// проверке выше по стеку, и дублировать ради неё разбор va_list
 /// незачем.
 void writeLine(char level, const char* fmt, va_list ap, bool direct) {
-    if (!gPath[0] && gSharedDirCount == 0) return;   // init не звали
+    if (!gPath[0]) return;   // init не звали
     char msg[1024];
     const int n = std::vsnprintf(msg, sizeof(msg) - 2, fmt, ap);
     if (n < 0) return;
@@ -518,8 +439,7 @@ void step(const char* name) {
     write('S', "--- этап: %s", name);
 }
 
-const char* logPath()       { return gPath; }
-const char* sharedLogPath() { return gSharedPath; }
+const char* logPath() { return gPath; }
 const char* appName() { return gApp; }
 
 } // namespace crash

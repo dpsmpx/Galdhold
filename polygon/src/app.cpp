@@ -442,7 +442,7 @@ void PolygonApp::finishScript() {
     }
     toInteractive();
     // Итог — сразу в буфер обмена: на телефоне журнал иначе лежит
-    // файлом, до которого надо идти через Termux.
+    // файлом в каталоге данных, куда другим программам хода нет.
     copyJournal();
     if (onScriptDone) onScriptDone(*this);
 }
@@ -464,9 +464,7 @@ void PolygonApp::toInteractive() {
 }
 
 bool PolygonApp::copyJournal() {
-    // Файл в каталоге данных есть всегда; общий — если система дала
-    // его открыть.
-    const char* path = crash::logPath()[0] ? crash::logPath() : crash::sharedLogPath();
+    const char* path = crash::logPath();
     const std::string text = sys::clipboardTextFromFile(path);
     const bool ok = !text.empty() && host_.services.copyToClipboard(text.c_str());
     LOGI("полигон: журнал (%s, %zu байт) в буфер обмена — %s", path, text.size(),
