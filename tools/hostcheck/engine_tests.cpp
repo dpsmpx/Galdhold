@@ -2490,6 +2490,96 @@ void testWorldWaitsRunningTask() {
 }
 
 // ------------------------------------------------------------
+// Запас освобождённых чанков
+//
+// Новый чанк дорог первым касанием страниц, и мир при движении
+// заводит и отпускает их по восьми за кадр (A5). Отпущенный чанк
+// возвращается в запас сам и выдаётся следующим — той же памятью, но
+// чистым: прежний чанк не должен просочиться ни одним полем.
+// ------------------------------------------------------------
+void testChunkPool() {
+    group("мир: запас освобождённых чанков");
+
+    auto pool = std::make_shared<world::ChunkPool>();
+    const world::Chunk* first = nullptr;
+    {
+        auto c = world::ChunkPool::take(pool);
+        first = c.get();
+        c->coord = { 3, 0, -4 };
+        c->voxels[123] = 7;
+        c->surfaceY[5] = 40;
+        c->waterFlow[6] = 2;
+        c->seaLevel = 12;
+        c->flora.emplace_back();
+        c->generated.store(true);
+        c->removed.store(true);
+        c->queuedForUpload.store(true);
+        c->version.store(9);
+        c->meshSeq.store(4);
+        c->requestedAt = 5.0;
+        c->shownOnce = true;
+        check(pool->size() == 0, "взятый чанк в запасе не числится");
+    }
+    check(pool->size() == 1, "отпущенный чанк вернулся в запас");
+    {
+        auto c = world::ChunkPool::take(pool);
+        check(c.get() == first, "следующий чанк — из запаса, та же память");
+        const bool clean =
+            c->coord == glm::ivec3(0) && c->voxels[123] == 0 && c->surfaceY[5] == 0 &&
+            c->waterFlow[6] == 0 && c->seaLevel == world::Chunk::NO_SEA && c->flora.empty() &&
+            !c->generated.load() && !c->removed.load() && !c->queuedForUpload.load() &&
+            c->version.load() == 0 && c->meshSeq.load() == 0 && c->requestedAt < 0.0 &&
+            !c->shownOnce;
+        check(clean, "и чистый, как новый: ни одно поле прежнего не осталось");
+    }
+
+    {
+        std::vector<std::shared_ptr<world::Chunk>> many;
+        for (usize i = 0; i < world::ChunkPool::CAPACITY + 8; ++i)
+            many.push_back(world::ChunkPool::take(pool));
+        many.clear();
+        check(pool->size() == world::ChunkPool::CAPACITY,
+              "запас не больше CAPACITY — лишние отданы системе");
+    }
+    {
+        auto c = world::ChunkPool::take(pool);
+        pool.reset();
+        c.reset();
+        check(true, "чанк, переживший владельца запаса, отпускается без падения");
+    }
+
+    // Мир берёт новые чанки из запаса, а выгруженные возвращаются туда.
+    jobs::gJobs.start(2);
+    {
+        std::atomic<int> stage{ 2 };
+        world::VoxelWorld w(std::make_unique<HeldPrefetchSource>(stage), 2);
+        auto settle = [&] {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (w.pendingJobs() > 0 && std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        };
+        std::vector<world::ChunkCoord> coords;
+        for (i32 x = 0; x < 6; ++x) {
+            w.getChunk(x, 0);
+            coords.push_back({ x, 0 });
+        }
+        settle();
+        check(w.pooledChunks() == 0, "до выгрузки запас пуст");
+        w.removeChunks(coords);
+        settle();
+        (void)w.pollMeshesReady();
+        // Задача отпускает чанк чуть позже, чем снимает счётчик.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (w.pooledChunks() < coords.size() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        check(w.pooledChunks() == coords.size(), "выгруженные чанки вернулись в запас");
+        w.getChunk(100, 100);
+        check(w.pooledChunks() == coords.size() - 1, "новый чанк мира взят из запаса");
+    }
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
 // Выбор видеокарты
 //
 // На компьютере их бывает две: встроенная в процессор и дискретная.
@@ -3473,6 +3563,7 @@ int main() {
     testVulkanGuards();
     testDeviceChoice();
     testWorldWaitsRunningTask();
+    testChunkPool();
     testUiGeometry();
     testHeadlessPlatform();
     testFixedStep();

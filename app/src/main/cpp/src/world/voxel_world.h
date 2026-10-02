@@ -5,6 +5,7 @@
  */
 #pragma once
 #include "chunk.h"
+#include "chunk_pool.h"
 #include "world_source.h"
 #include "../core/job_system.h"
 #include <unordered_map>
@@ -323,8 +324,12 @@ public:
     void  setMemoryBudget(usize bytes) { memoryBudget_ = bytes; }
     usize memoryBudget() const         { return memoryBudget_; }
 
-    /// Сколько памяти занимают загруженные чанки прямо сейчас.
+    /// Сколько памяти занимают загруженные чанки прямо сейчас. Запас
+    /// освобождённых (ChunkPool, не больше CAPACITY) — сверх этого.
     usize residentBytes() const { return loadedChunks() * CHUNK_BYTES; }
+
+    /// Сколько освобождённых чанков ждут в запасе.
+    usize pooledChunks() const { return chunkPool_->size(); }
 
     /// Сколько чанков влезает в бюджет.
     usize chunkCapacity() const {
@@ -462,6 +467,8 @@ private:
     std::atomic<bool> cameraKnown_{false};
 
     std::unordered_map<ChunkCoord, std::shared_ptr<Chunk>, ChunkCoordHash> chunks_;
+    /// Новые чанки — отсюда, отпущенные возвращаются сюда сами.
+    std::shared_ptr<ChunkPool> chunkPool_ = std::make_shared<ChunkPool>();
     /// Только через mapShared()/mapUnique(): они сперва отпускают
     /// курсоры чтения потока (см. VoxelReader).
     mutable std::shared_mutex chunksMtx_;

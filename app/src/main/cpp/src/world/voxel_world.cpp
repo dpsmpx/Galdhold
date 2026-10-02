@@ -106,7 +106,7 @@ std::shared_ptr<Chunk> VoxelWorld::getChunk(i32 cx, i32 cz) {
         auto it = chunks_.find(key);
         if (it != chunks_.end()) return it->second;   // успели создать параллельно
 
-        created = std::make_shared<Chunk>();
+        created = ChunkPool::take(chunkPool_);
         created->coord = { cx, 0, cz };
         created->requestedAt = dbg::now();
         chunks_[key] = created;
