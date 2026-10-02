@@ -5,14 +5,14 @@
 жителями, погода, смена суток и настоящий свет от факелов.
 
 ![Build](https://github.com/dpsmpx/3D_Voxel_OpenWorld_RPG/actions/workflows/build.yml/badge.svg)
-![Lines](https://img.shields.io/badge/lines-129k-blue)
-![Checks](https://img.shields.io/badge/checks-4143-green)
+![Lines](https://img.shields.io/badge/lines-153k-blue)
+![Checks](https://img.shields.io/badge/checks-4712-green)
 ![Android](https://img.shields.io/badge/Android-7.0%2B-orange)
 ![Vulkan](https://img.shields.io/badge/Vulkan-1.1-red)
 
 **Технологии:** C++20, Vulkan 1.1, AAudio, EnTT, Android NDK 26.
-Около 130 тысяч строк собственного кода вместе с инструментами и
-тестами. Сторонних ассетов нет — вся графика, звук и
+Около 153 тысяч строк собственного кода вместе с инструментами и
+тестами (140 тысяч — C++). Сторонних ассетов нет — вся графика, звук и
 музыка генерируются процедурно при запуске.
 
 > **Состояние проекта.** Код собирается и линкуется без ошибок и

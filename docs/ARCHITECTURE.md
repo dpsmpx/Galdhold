@@ -2479,10 +2479,15 @@ Free → Claimed → Active → Freeing → Free
 
 ### Добавить нового моба
 
-1. `MobId` в `mob_def.h`.
-2. Запись в `MobRegistry::MobRegistry()`.
-3. Лут-таблица в `LootRegistry`.
-4. Спавн-правило в `Spawner::pickMobId`.
+1. `MobId` в `mobs/mob_def.h`.
+2. Раздел с ключом вида в `data/content/mobs.toml` — скорости, урон,
+   тело; описать вид нужно ровно один раз, иначе загрузка откажет.
+3. Добыча — раздел с тем же ключом в `data/content/loot.toml` (без
+   раздела вид ничего не роняет).
+4. Где появляется — `mobIdForBiome` или `Spawner::lairMobId` в
+   `mobs/spawner.cpp`; как выглядит — оснастка в
+   `entity/mob_rigs.cpp`.
+5. Русское имя — `data/content/lang/ru.toml`.
 
 ### Добавить новый блок
 
@@ -2493,9 +2498,10 @@ Free → Claimed → Active → Freeing → Free
    блоков нет — цвет и есть материал. Реестр и свойства — движковые
    (`world/block.h`): движок знает только воздух, остальное
    регистрирует игра на старте.
-3. `blockItem(...)` в `item_def.cpp`, если блок должен подбираться
-   после разрушения: выдачей занимается `blockToItem`, и без записи
-   в таблице блок пропадёт впустую.
+3. Предмет с `kind = "block"` и полем `block` в
+   `data/content/items.toml`, если блок должен подбираться после
+   разрушения: выдачей занимается `ItemRegistry::blockToItem`, и без
+   такого предмета блок пропадёт впустую.
 
 ID лежат в дельтах мира внутри сохранений: меняешь их — поднимай
 версию формата (`SAVE_VERSION`). Старые сохранения при этом не
@@ -2503,12 +2509,13 @@ ID лежат в дельтах мира внутри сохранений: ме
 
 ### Добавить новый рецепт крафта
 
-Одна строка в `RecipeRegistry::RecipeRegistry()`.
+Один `[[recipe]]` в `data/content/recipes.toml`: номер рецепта — его
+место в файле, предметы — ключи из `items.toml`.
 
 ### Добавить новый звук
 
 1. `SoundId` в `audio_types.h`.
-2. Функция генерации в `sound_registry.cpp::init`.
+2. Функция генерации в `SoundRegistry::init` (`sound_registry.cpp`).
 3. Вызов из `audio_events.cpp`.
 
 ### Добавить новую UI-кнопку
@@ -2523,7 +2530,7 @@ ID лежат в дельтах мира внутри сохранений: ме
 
 - FPS — в HUD + в logcat раз в секунду.
 - Draw calls — счётчик в `RenderSystem`.
-- Job queue depth — `world->pendingGeneration()`.
+- Задачи генерации в работе — `VoxelWorld::pendingJobs()`.
 
 ### Горячие пути
 
