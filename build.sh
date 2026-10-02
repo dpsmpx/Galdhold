@@ -762,6 +762,14 @@ verify_apk() {                    # путь к apk
         return 1
     fi
 
+    # Растровых картинок в APK нет (tools/hostcheck/check_raster.py):
+    # их может принести и зависимость сборки.
+    if command -v python3 >/dev/null 2>&1; then
+        python3 "$PROJ/tools/hostcheck/check_raster.py" --apk "$apk" || return 1
+    else
+        warn "python3 не найден — картинки в APK не проверены"
+    fi
+
     ok "APK проверен: библиотека ${size} Б, classes.dex и шейдеры на месте, .so без сжатия"
     return 0
 }

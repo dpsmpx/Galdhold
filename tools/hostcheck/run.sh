@@ -142,7 +142,7 @@ if ! python3 "$PROJ/tools/hostcheck/check_engine_boundary.py"; then
     exit 1
 fi
 
-# ---- защита: уведомления сторонних лицензий и секреты ----
+# ---- защита: уведомления сторонних лицензий, секреты, картинки ----
 # Репозиторий закрыт (DECISIONS.md, Р12): поиска секретов GitHub в нём
 # нет, а уведомления MIT и Apache 2.0 обязаны идти с каждой сборкой.
 # Дёшево — в любом режиме.
@@ -152,6 +152,13 @@ if ! python3 "$PROJ/tools/hostcheck/check_notices.py"; then
 fi
 echo "==> Секреты в репозитории..."
 if ! python3 "$PROJ/tools/hostcheck/check_secrets.py"; then
+    exit 1
+fi
+# Графика — воксели, палитра и шейдеры: растровых картинок (текстур,
+# спрайтов, иконок) в репозитории нет и не будет. Содержимое APK тот
+# же скрипт проверяет в CI (--apk).
+echo "==> Растровые изображения..."
+if ! python3 "$PROJ/tools/hostcheck/check_raster.py"; then
     exit 1
 fi
 
