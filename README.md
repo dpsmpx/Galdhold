@@ -1198,6 +1198,27 @@ Ctrl — рывок, R — защита, P — пауза, Esc — назад. �
 hostcheck проверяет, что платформа SDL и точка входа для компьютера
 компилируются без Android; полная сборка и запуск — этим скриптом.
 
+### Сборка для Windows
+
+Windows — продукт к выпуску (Р2, AAA-ROADMAP К5). Собирается на Linux
+кросс-компиляцией — clang и lld поверх MinGW-w64 из пакетов Ubuntu
+(решение автора 2 октября 2026; минуты Windows-раннера в закрытом
+репозитории идут вдвое, Р12). Исходники и `tools/desktop/CMakeLists.txt`
+те же, что у сборки для Linux.
+
+```bash
+tools/windows/build.sh   # build/windows/VoxelRPG/ и архив VoxelRPG-windows.zip
+tools/windows/check.sh   # системный слой Windows под Wine
+```
+
+Нужны clang, lld, `g++-mingw-w64-x86-64-posix`, cmake, ninja и
+glslangValidator; для проверки — `wine64`. zlib сценарий берёт сам —
+по коммиту. Итог — программа с ассетами и уведомлениями лицензий:
+окно без консоли, C++ и потоки слинкованы статически, нужны только
+системные DLL и `vulkan-1.dll` драйвера видеокарты. Данные — в
+`%APPDATA%\VoxelRPG`. Символы отладки — `build/windows/symbols`, в
+архив не идут. В CI — задание «Сборка Windows», архив — артефактом.
+
 ### Непрерывная интеграция
 
 `.github/workflows/build.yml` — на запросе на слияние (кроме черновика)

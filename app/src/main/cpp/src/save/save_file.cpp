@@ -5,11 +5,11 @@
 #include "save_file.h"
 #include "save_format.h"
 #include "zlib_util.h"
+#include "../core/file_io.h"
 #include "../core/log.h"
 #include <cstdio>
 #include <string>
 #include <vector>
-#include <unistd.h>
 
 namespace save {
 
@@ -56,7 +56,7 @@ SaveStatus writeSaveFile(const std::string& path, const SaveFileHeader& h,
     }
 
     const std::string tmpPath = path + ".tmp";
-    FILE* f = std::fopen(tmpPath.c_str(), "wb");
+    FILE* f = sys::openFile(tmpPath.c_str(), "wb");
     if (!f) {
         LOGE("Save: не удалось открыть %s", tmpPath.c_str());
         return SaveStatus::WriteError;
@@ -64,10 +64,10 @@ SaveStatus writeSaveFile(const std::string& path, const SaveFileHeader& h,
     bool ok = true;
     ok = ok && std::fwrite(header.data().data(), 1, header.size(), f) == header.size();
     ok = ok && std::fwrite(compressed.data(), 1, compressed.size(), f) == compressed.size();
-    if (std::fflush(f) != 0 || ::fsync(::fileno(f)) != 0) ok = false;
+    if (!sys::flushToDisk(f)) ok = false;
     std::fclose(f);
-    if (!ok || std::rename(tmpPath.c_str(), path.c_str()) != 0) {
-        std::remove(tmpPath.c_str());
+    if (!ok || !sys::replaceFile(tmpPath.c_str(), path.c_str())) {
+        sys::removeFile(tmpPath.c_str());
         return SaveStatus::WriteError;
     }
     if (outChecksum) *outChecksum = checksum;
@@ -78,7 +78,7 @@ SaveStatus readSaveFile(const std::string& path, u32 expectedVersion,
                         SaveFileHeader& h, std::vector<u8>& body)
 {
     body.clear();
-    FILE* f = std::fopen(path.c_str(), "rb");
+    FILE* f = sys::openFile(path.c_str(), "rb");
     if (!f) {
         LOGE("Load: не найден %s", path.c_str());
         return SaveStatus::FileNotFound;

@@ -5,17 +5,13 @@
 #include "world_catalog.h"
 #include "save_format.h"
 #include "zlib_util.h"
+#include "../core/file_io.h"
 #include "../core/log.h"
 #include <cstdio>
 #include <cstring>
 #include <string>
 #include <utility>
 #include <vector>
-#include <dirent.h>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <sys/types.h>
-#include <unistd.h>
 
 namespace save {
 
@@ -58,26 +54,12 @@ std::string partFile(const std::string& name, u64 gen) {
     return name + buf;
 }
 
-bool fileExists(const std::string& path) {
-    struct stat st;
-    return ::stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode);
-}
-
-bool makeDir(const std::string& path) {
-    if (::mkdir(path.c_str(), 0755) == 0) return true;
-    struct stat st;
-    return ::stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
-}
+bool fileExists(const std::string& path) { return sys::isFile(path.c_str()); }
 
 /// Переименования в каталоге переживают сбой питания только после
-/// fsync самого каталога. Не вышло — не беда: хуже, чем без него, не
+/// сброса самого каталога. Не вышло — не беда: хуже, чем без него, не
 /// станет.
-void syncDir(const std::string& dir) {
-    const int fd = ::open(dir.c_str(), O_RDONLY);
-    if (fd < 0) return;
-    ::fsync(fd);
-    ::close(fd);
-}
+void syncDir(const std::string& dir) { sys::syncDir(dir.c_str()); }
 
 void writeMeta(ByteWriter& w, const SlotMeta& m) {
     w.writeU32(m.version);
@@ -125,7 +107,7 @@ std::vector<u8> encodeManifest(const Manifest& m) {
 bool readManifest(const std::string& dir, Manifest& m, bool* exists = nullptr) {
     if (exists) *exists = false;
     const std::string path = dir + "/" + CATALOG_MANIFEST;
-    FILE* f = std::fopen(path.c_str(), "rb");
+    FILE* f = sys::openFile(path.c_str(), "rb");
     if (!f) return false;
     if (exists) *exists = true;
     std::fseek(f, 0, SEEK_END);
@@ -178,7 +160,7 @@ SaveStatus writeCatalog(const std::string& dir, const SlotMeta& meta,
                         CatalogWriteStats* stats, bool commit)
 {
     CatalogWriteStats st;
-    if (!makeDir(dir)) {
+    if (!sys::makeDir(dir.c_str())) {
         LOGE("Каталог %s не создан", dir.c_str());
         return SaveStatus::WriteError;
     }
@@ -239,23 +221,23 @@ SaveStatus writeCatalog(const std::string& dir, const SlotMeta& meta,
     const std::vector<u8> bytes = encodeManifest(m);
     const std::string path = dir + "/" + CATALOG_MANIFEST;
     const std::string tmp  = path + ".tmp";
-    FILE* f = std::fopen(tmp.c_str(), "wb");
+    FILE* f = sys::openFile(tmp.c_str(), "wb");
     if (!f) return SaveStatus::WriteError;
     bool ok = std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
-    ok = ok && std::fflush(f) == 0 && ::fsync(::fileno(f)) == 0;
+    ok = ok && sys::flushToDisk(f);
     std::fclose(f);
-    if (!ok || std::rename(tmp.c_str(), path.c_str()) != 0) {
-        std::remove(tmp.c_str());
+    if (!ok || !sys::replaceFile(tmp.c_str(), path.c_str())) {
+        sys::removeFile(tmp.c_str());
         return SaveStatus::WriteError;
     }
     syncDir(dir);
 
     // Уборка: файлы частей, на которые новый манифест не ссылается, и
     // брошенные временные. Чужие файлы в каталоге не трогаем.
-    if (DIR* d = ::opendir(dir.c_str())) {
+    std::vector<std::string> names;
+    if (sys::listDir(dir.c_str(), names)) {
         std::vector<std::string> drop;
-        while (const dirent* de = ::readdir(d)) {
-            const std::string n = de->d_name;
+        for (const std::string& n : names) {
             const auto ends = [&](const char* suf) {
                 const usize k = std::strlen(suf);
                 return n.size() >= k && n.compare(n.size() - k, k, suf) == 0;
@@ -265,9 +247,8 @@ SaveStatus writeCatalog(const std::string& dir, const SlotMeta& meta,
             for (const Entry& e : m.entries) if (partFile(e.name, e.gen) == n) { live = true; break; }
             if (!live) drop.push_back(n);
         }
-        ::closedir(d);
         for (const std::string& n : drop)
-            if (std::remove((dir + "/" + n).c_str()) == 0) ++st.removed;
+            if (sys::removeFile((dir + "/" + n).c_str())) ++st.removed;
     }
     if (stats) *stats = st;
     return SaveStatus::Ok;
@@ -320,15 +301,8 @@ bool catalogComplete(const std::string& dir) {
 }
 
 bool catalogPresent(const std::string& dir) {
-    DIR* d = ::opendir(dir.c_str());
-    if (!d) return false;
-    bool any = false;
-    while (const dirent* de = ::readdir(d)) {
-        const std::string n = de->d_name;
-        if (n != "." && n != "..") { any = true; break; }
-    }
-    ::closedir(d);
-    return any;
+    std::vector<std::string> names;
+    return sys::listDir(dir.c_str(), names) && !names.empty();
 }
 
 std::vector<std::string> catalogFiles(const std::string& dir) {
@@ -341,16 +315,10 @@ std::vector<std::string> catalogFiles(const std::string& dir) {
 }
 
 void removeCatalog(const std::string& dir) {
-    if (DIR* d = ::opendir(dir.c_str())) {
-        std::vector<std::string> names;
-        while (const dirent* de = ::readdir(d)) {
-            const std::string n = de->d_name;
-            if (n != "." && n != "..") names.push_back(n);
-        }
-        ::closedir(d);
-        for (const std::string& n : names) std::remove((dir + "/" + n).c_str());
-    }
-    ::rmdir(dir.c_str());
+    std::vector<std::string> names;
+    if (sys::listDir(dir.c_str(), names))
+        for (const std::string& n : names) sys::removeFile((dir + "/" + n).c_str());
+    sys::removeDir(dir.c_str());
 }
 
 } // namespace save

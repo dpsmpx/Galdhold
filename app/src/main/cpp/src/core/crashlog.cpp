@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <csignal>
 #include <cstdarg>
 #include <cstddef>
 #include <cstdint>
@@ -16,12 +17,26 @@
 #include <cstdlib>
 #include <ctime>
 
-#include <dlfcn.h>
-#include <fcntl.h>
-#include <signal.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#include <unwind.h>
+#if defined(_WIN32)
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  include <windows.h>
+#  include <fcntl.h>
+#  include <io.h>
+#  include <signal.h>
+#  include <sys/stat.h>
+#else
+#  include <dlfcn.h>
+#  include <fcntl.h>
+#  include <signal.h>
+#  include <sys/stat.h>
+#  include <unistd.h>
+#  include <unwind.h>
+#endif
 
 namespace crash {
 
@@ -61,13 +76,27 @@ char gLastStep[128]   = "(ни одного этапа)";
 
 void openFiles();
 
+#if defined(_WIN32)
+// Windows: те же дескрипторы CRT, что и open/write на POSIX, но путь —
+// UTF-16 (каталог данных пользователя бывает с кириллицей), а перевод —
+// в своём буфере: из обработчика исключения память не просят.
+bool widePath(const char* path, wchar_t* out, int cap) {
+    return MultiByteToWideChar(CP_UTF8, 0, path, -1, out, cap) > 0;
+}
+void writeFd(int fd, const char* data, unsigned len) { (void)::_write(fd, data, len); }
+void syncFd(int fd) { ::_commit(fd); }
+#else
+void writeFd(int fd, const char* data, unsigned len) { ssize_t r = ::write(fd, data, len); (void)r; }
+void syncFd(int fd) { ::fsync(fd); }
+#endif
+
 /// Пишет как есть в оба файла. Только write(): FILE* буферизует, и при
 /// падении последние — самые нужные — строки не доходят до диска.
 /// Открывает файлы при первой записи.
 void fileWrite(const char* data, unsigned len) {
     if (!gOpened) openFiles();
-    if (gFd >= 0)       { ssize_t r = ::write(gFd, data, len); (void)r; }
-    if (gSharedFd >= 0) { ssize_t r = ::write(gSharedFd, data, len); (void)r; }
+    if (gFd >= 0)       writeFd(gFd, data, len);
+    if (gSharedFd >= 0) writeFd(gSharedFd, data, len);
 }
 
 /// Накопленное до решения — в файл. Зовётся и из обработчика
@@ -97,6 +126,37 @@ void rawStr(const char* s) { raw(s, (unsigned)std::strlen(s)); }
 /// Мимо накопителя, сразу в файл: отчёт о падении и посмертные строки.
 void fileStr(const char* s) { fileWrite(s, (unsigned)std::strlen(s)); }
 
+#if defined(_WIN32)
+
+/// Создаёт каталог вместе с родителями. Свой, а не sys::makeDirs: тот
+/// просит память, а этот зовётся и из обработчика исключения.
+bool makeDirs(const char* path) {
+    wchar_t tmp[512];
+    if (!widePath(path, tmp, 512)) return false;
+    for (wchar_t* p = tmp + 1; *p; ++p) {
+        if ((*p != L'/' && *p != L'\\') || p[-1] == L':') continue;
+        const wchar_t keep = *p;
+        *p = L'\0';
+        CreateDirectoryW(tmp, nullptr);
+        *p = keep;
+    }
+    if (CreateDirectoryW(tmp, nullptr)) return true;
+    const DWORD a = GetFileAttributesW(tmp);
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+int openLog(const char* path) {
+    wchar_t w[512];
+    if (!widePath(path, w, 512)) return -1;
+    // Файл не должен расти без предела: журнал ведётся каждую сессию.
+    struct _stat64 st;
+    int flags = _O_WRONLY | _O_CREAT | _O_APPEND | _O_BINARY;
+    if (::_wstat64(w, &st) == 0 && st.st_size > MAX_LOG_SIZE) flags |= _O_TRUNC;
+    return ::_wopen(w, flags, _S_IREAD | _S_IWRITE);
+}
+
+#else
+
 /// Создаёт каталог вместе с родителями. mkdir -p, но без вызова оболочки.
 bool makeDirs(const char* path) {
     char tmp[512];
@@ -117,6 +177,95 @@ int openLog(const char* path) {
     if (::stat(path, &st) == 0 && st.st_size > MAX_LOG_SIZE) flags |= O_TRUNC;
     return ::open(path, flags, 0664);
 }
+
+#endif
+
+#if defined(_WIN32)
+
+/// Стек: CaptureStackBackTrace из фильтра исключений идёт через
+/// диспетчер исключений системы к упавшей функции. Адрес — модулем и
+/// смещением от его начала: так его читает llvm-symbolizer по символам
+/// сборки (как tools/symbolize.sh у APK).
+void writeBacktrace() {
+    void* frames[MAX_FRAMES];
+    const int count = (int)CaptureStackBackTrace(0, MAX_FRAMES, frames, nullptr);
+    char line[512];
+    for (int i = 0; i < count; ++i) {
+        HMODULE mod = nullptr;
+        char object[MAX_PATH] = "";
+        uintptr_t offset = (uintptr_t)frames[i];
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                               GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               (LPCSTR)frames[i], &mod) && mod) {
+            GetModuleFileNameA(mod, object, MAX_PATH);
+            offset = (uintptr_t)frames[i] - (uintptr_t)mod;
+        }
+        // Только имя файла: полный путь несёт имя пользователя.
+        const char* name = object;
+        for (const char* c = object; *c; ++c)
+            if (*c == '\\' || *c == '/') name = c + 1;
+        std::snprintf(line, sizeof(line), "  #%02d  pc %012llx  %s\n",
+                      i, (unsigned long long)offset, name);
+        fileStr(line);
+    }
+}
+
+const char* exceptionName(DWORD code) {
+    switch (code) {
+        case EXCEPTION_ACCESS_VIOLATION:     return "ACCESS_VIOLATION (обращение по недопустимому адресу)";
+        case EXCEPTION_STACK_OVERFLOW:       return "STACK_OVERFLOW (переполнение стека)";
+        case EXCEPTION_ILLEGAL_INSTRUCTION:  return "ILLEGAL_INSTRUCTION (__builtin_trap — не прошёл ASSERT)";
+        case EXCEPTION_INT_DIVIDE_BY_ZERO:   return "INT_DIVIDE_BY_ZERO (деление на ноль)";
+        case EXCEPTION_DATATYPE_MISALIGNMENT:return "DATATYPE_MISALIGNMENT (невыровненный адрес)";
+        case EXCEPTION_IN_PAGE_ERROR:        return "IN_PAGE_ERROR (страница не прочиталась)";
+        case EXCEPTION_BREAKPOINT:           return "BREAKPOINT";
+        default:                             return "исключение";
+    }
+}
+
+/// Общая часть отчёта: заголовок, причина, этап, стек.
+void writeReport(const char* cause) {
+    char line[512];
+    flushEarly();
+    fileStr("\n================ ПАДЕНИЕ ================\n");
+    fileStr(cause);
+    std::snprintf(line, sizeof(line), "последний этап запуска: %s\n", gLastStep);
+    fileStr(line);
+    fileStr("стек вызовов:\n");
+    writeBacktrace();
+    fileStr("=========================================\n");
+    if (gFd >= 0)       syncFd(gFd);
+    if (gSharedFd >= 0) syncFd(gSharedFd);
+}
+
+LONG WINAPI exceptionFilter(EXCEPTION_POINTERS* ep) {
+    char cause[256];
+    const EXCEPTION_RECORD* r = ep ? ep->ExceptionRecord : nullptr;
+    std::snprintf(cause, sizeof(cause), "исключение: 0x%08lx — %s\nадрес: %p\n",
+                  r ? (unsigned long)r->ExceptionCode : 0ul,
+                  exceptionName(r ? r->ExceptionCode : 0),
+                  r ? r->ExceptionAddress : nullptr);
+    writeReport(cause);
+    // Дальше — система: отчёт Windows и привычное окно о падении.
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+/// abort() в Windows — сигнал SIGABRT, а не исключение.
+void abortHandler(int) {
+    writeReport("сигнал: SIGABRT (abort)\n");
+    std::signal(SIGABRT, SIG_DFL);
+    std::abort();
+}
+
+void installHandlers() {
+    // Запас стека на переполнение: без него фильтру негде работать.
+    ULONG guarantee = 64 * 1024;
+    SetThreadStackGuarantee(&guarantee);
+    SetUnhandledExceptionFilter(exceptionFilter);
+    std::signal(SIGABRT, abortHandler);
+}
+
+#else
 
 /// Обход стека. _Unwind_Backtrace есть и в NDK, и на хосте, и работает
 /// без дополнительных библиотек — лишь бы были -funwind-tables.
@@ -184,8 +333,8 @@ void handler(int sig, siginfo_t* info, void* ctx) {
     fileStr("стек вызовов:\n");
     writeBacktrace();
     fileStr("=========================================\n");
-    if (gFd >= 0)       ::fsync(gFd);
-    if (gSharedFd >= 0) ::fsync(gSharedFd);
+    if (gFd >= 0)       syncFd(gFd);
+    if (gSharedFd >= 0) syncFd(gSharedFd);
 
     // Отдаём сигнал системе: пусть Android запишет свой tombstone и
     // покажет привычный диалог, а не молча завершит процесс.
@@ -218,6 +367,8 @@ void installHandlers() {
     const int signals[] = {SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT, SIGTRAP};
     for (int sig : signals) ::sigaction(sig, &sa, &gOld[sig]);
 }
+
+#endif
 
 } // namespace
 
@@ -285,8 +436,8 @@ void init(const char* appName, const char* internalDataPath, const char* externa
     char head[640];
     const std::time_t t = std::time(nullptr);
     std::snprintf(head, sizeof(head),
-                  "\n======== %s: запуск, unix-время %ld ========\n",
-                  gApp, (long)t);
+                  "\n======== %s: запуск, unix-время %lld ========\n",
+                  gApp, (long long)t);
     rawStr(head);
 
     // Пути — в сам журнал: если до нас дойдёт только внутренняя копия,

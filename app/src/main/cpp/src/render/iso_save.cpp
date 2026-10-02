@@ -4,35 +4,16 @@
  */
 #include "iso_save.h"
 #include "iso_png.h"
+#include "../core/file_io.h"
 #include "../core/shared_dir.h"
 #include "../core/log.h"
-#include <sys/stat.h>
 #include <cctype>
-#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
 #include <string>
 
 namespace render {
-
-namespace {
-
-/// mkdir -p без вызова оболочки. Такой же, как в журнале аварий:
-/// каталога снимков на свежем телефоне ещё нет.
-bool makeDirs(const char* path) {
-    char tmp[sys::SHARED_PATH_CAP];
-    std::snprintf(tmp, sizeof(tmp), "%s", path);
-    for (char* p = tmp + 1; *p; ++p) {
-        if (*p != '/') continue;
-        *p = '\0';
-        ::mkdir(tmp, 0775);
-        *p = '/';
-    }
-    return ::mkdir(tmp, 0775) == 0 || errno == EEXIST;
-}
-
-} // namespace
 
 const char* isoViewSlug(iso::View v) {
     switch (v) {
@@ -80,15 +61,16 @@ std::string isoSaveDir(const char* internalDataPath,
     for (u32 i = 0; i < n; ++i) {
         char full[sys::SHARED_PATH_CAP];
         std::snprintf(full, sizeof(full), "%s/maps", dirs[i]);
-        if (!makeDirs(full)) continue;
+        // Каталога снимков на свежем телефоне ещё нет.
+        if (!sys::makeDirs(full)) continue;
         // Каталог создан — но записать в него мы можем и не мочь.
         // Проверяем делом, а не правами: на Android права каталога
         // рассказывают не всю правду.
         char probe[sys::SHARED_PATH_CAP + 16];
         std::snprintf(probe, sizeof(probe), "%s/.probe", full);
-        if (std::FILE* f = std::fopen(probe, "wb")) {
+        if (std::FILE* f = sys::openFile(probe, "wb")) {
             std::fclose(f);
-            std::remove(probe);
+            sys::removeFile(probe);
             return std::string(full);
         }
     }

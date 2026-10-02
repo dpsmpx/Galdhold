@@ -395,6 +395,81 @@ jobs:
           retention-days: 3
           if-no-files-found: warn
 
+  # Сборка Windows — кросс-компиляцией на Linux-раннере (решение автора
+  # 2 октября 2026, ROADMAP/Полноценная нативная поддержка Windows…,
+  # раздел 5): минуты Windows-раннера в закрытом репозитории идут
+  # вдвое (Р12). Тот же набор, что в облачной сессии: clang и lld
+  # поверх MinGW-w64 из пакетов Ubuntu (tools/windows/toolchain.cmake).
+  windows:
+    name: Сборка Windows
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Установка clang, lld, MinGW-w64, glslang и Wine
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+              clang lld llvm g++-mingw-w64-x86-64-posix cmake ninja-build glslang-tools wine64
+
+      # Свой ключ кэша: в third_party здесь ещё и zlib для Windows.
+      - name: Кэш зависимостей
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: third_party
+          key: third-party-windows-${{ hashFiles('tools/hostcheck/run.sh', 'tools/windows/build.sh') }}
+
+      - name: Зависимости
+        run: ./tools/hostcheck/run.sh --deps
+
+      # Программа, ассеты, уведомления — и проверка архива на растровые
+      # картинки (её зовёт сам сценарий).
+      - name: tools/windows/build.sh
+        run: ./tools/windows/build.sh
+
+      # Что ломается только на Windows — файлы: подмена существующего
+      # (сохранение записалось бы один раз) и кириллица в пути. Код игры
+      # под Wine: tools/windows/wincheck.cpp.
+      - name: Системный слой Windows под Wine
+        run: ./tools/windows/check.sh
+
+      - name: Программа — Windows GUI и без лишних DLL
+        run: |
+          set -e
+          EXE=build/windows/VoxelRPG/VoxelRPG.exe
+          x86_64-w64-mingw32-objdump -p "$EXE" > /tmp/pe.txt
+          grep -q 'Subsystem.*(Windows GUI)' /tmp/pe.txt \
+              || { echo "✗ программа не оконная — откроется консоль"; exit 1; }
+          # Только системные DLL и загрузчик Vulkan, который ставит
+          # драйвер видеокарты: всё остальное слинковано статически.
+          EXTRA="$(awk '/DLL Name:/ {print tolower($3)}' /tmp/pe.txt \
+              | grep -vxE 'advapi32.dll|gdi32.dll|imm32.dll|kernel32.dll|msvcrt.dll|ole32.dll|oleaut32.dll|setupapi.dll|shell32.dll|user32.dll|version.dll|winmm.dll|vulkan-1.dll' || true)"
+          if [ -n "$EXTRA" ]; then
+              echo "✗ программе нужны DLL, которых у игрока нет:"
+              echo "$EXTRA"
+              exit 1
+          fi
+          echo "✓ $(stat -c%s "$EXE") байт, окно без консоли, DLL только системные и vulkan-1.dll"
+
+      - name: Выгрузка сборки Windows
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: VoxelRPG-windows
+          path: build/windows/VoxelRPG-windows.zip
+          retention-days: 3
+          if-no-files-found: error
+
+      # По символам читаются адреса из отчёта о падении.
+      - name: Выгрузка символов Windows
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: VoxelRPG-windows-symbols
+          path: build/windows/symbols/VoxelRPG.debug
+          retention-days: 3
+          if-no-files-found: warn
+
   # Артефакты прогона живут 3 дня и скачиваются из веб-интерфейса —
   # с телефона это неудобно. Поэтому тот же APK кладётся в релиз
   # latest-apk: у него постоянное имя, и в Termux его берёт

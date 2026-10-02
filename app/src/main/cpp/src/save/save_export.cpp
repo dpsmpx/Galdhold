@@ -5,6 +5,7 @@
 #include "save_export.h"
 #include "save_format.h"
 #include "world_catalog.h"
+#include "../core/file_io.h"
 #include "../core/shared_dir.h"
 #include "../core/log.h"
 #include <cstdio>
@@ -12,8 +13,6 @@
 #include <algorithm>
 #include <string>
 #include <vector>
-#include <sys/stat.h>
-#include <dirent.h>
 
 namespace save {
 
@@ -45,7 +44,7 @@ bool validCatalogFile(const std::string& n) {
 }
 
 bool readWhole(const std::string& path, std::vector<u8>& out) {
-    FILE* f = std::fopen(path.c_str(), "rb");
+    FILE* f = sys::openFile(path.c_str(), "rb");
     if (!f) return false;
     std::fseek(f, 0, SEEK_END);
     const long sz = std::ftell(f);
@@ -58,19 +57,15 @@ bool readWhole(const std::string& path, std::vector<u8>& out) {
 }
 
 bool writeWhole(const std::string& path, const u8* data, usize size) {
-    FILE* f = std::fopen(path.c_str(), "wb");
+    FILE* f = sys::openFile(path.c_str(), "wb");
     if (!f) return false;
     const usize put = size ? std::fwrite(data, 1, size, f) : 0;
     std::fclose(f);
-    if (put != size) { std::remove(path.c_str()); return false; }
+    if (put != size) { sys::removeFile(path.c_str()); return false; }
     return true;
 }
 
-bool makeDir(const std::string& path) {
-    if (::mkdir(path.c_str(), 0775) == 0) return true;
-    struct stat st;
-    return ::stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
-}
+bool makeDir(const std::string& path) { return sys::makeDir(path.c_str()); }
 
 void putU32(std::vector<u8>& v, u32 x) {
     v.push_back((u8)(x & 0xFF));
@@ -238,16 +233,15 @@ TransferStatus importSlot(const std::string& file, const SaveSlot& slot) {
 std::vector<std::string> listExports(const std::string& dir) {
     std::vector<std::string> out;
     if (dir.empty()) return out;
-    DIR* d = ::opendir(dir.c_str());
-    if (!d) return out;
+    std::vector<std::string> names;
+    if (!sys::listDir(dir.c_str(), names)) return out;
     const usize extLen = std::strlen(EXPORT_EXT);
-    while (struct dirent* e = ::readdir(d)) {
-        const usize n = std::strlen(e->d_name);
+    for (const std::string& name : names) {
+        const usize n = name.size();
         if (n <= extLen) continue;
-        if (std::strcmp(e->d_name + (n - extLen), EXPORT_EXT) != 0) continue;
-        out.push_back(dir + "/" + e->d_name);
+        if (std::strcmp(name.c_str() + (n - extLen), EXPORT_EXT) != 0) continue;
+        out.push_back(dir + "/" + name);
     }
-    ::closedir(d);
     std::sort(out.begin(), out.end());
     return out;
 }

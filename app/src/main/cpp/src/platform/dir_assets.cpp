@@ -3,6 +3,7 @@
  * @brief Платформа: ассеты из каталогов на диске.
  */
 #include "dir_assets.h"
+#include "../core/file_io.h"
 #include <cstdio>
 #include <string>
 #include <utility>
@@ -17,7 +18,7 @@ DirAssets::DirAssets(std::vector<std::string> roots) : roots_(std::move(roots)) 
 
 bool DirAssets::read(const char* path, std::vector<u8>& out) const {
     for (const std::string& root : roots_) {
-        std::FILE* f = std::fopen((root + path).c_str(), "rb");
+        std::FILE* f = sys::openFile((root + path).c_str(), "rb");
         if (!f) continue;
         std::fseek(f, 0, SEEK_END);
         const long n = std::ftell(f);

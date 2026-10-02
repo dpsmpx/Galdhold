@@ -4,6 +4,7 @@
  */
 #include "iso_png.h"
 #include "../save/zlib_util.h"
+#include "../core/file_io.h"
 #include "../core/log.h"
 #include <cstdio>
 #include <cstring>
@@ -128,7 +129,7 @@ bool writePngFile(const char* path, const u8* rgb, u32 w, u32 h) {
     if (png.empty()) return false;
 
     const std::string tmp = std::string(path) + ".tmp";
-    std::FILE* f = std::fopen(tmp.c_str(), "wb");
+    std::FILE* f = sys::openFile(tmp.c_str(), "wb");
     if (!f) {
         LOGW("PNG: не открыть %s", tmp.c_str());
         return false;
@@ -139,12 +140,12 @@ bool writePngFile(const char* path, const u8* rgb, u32 w, u32 h) {
     const bool ok = (wrote == png.size());
     if (std::fclose(f) != 0 || !ok) {
         LOGE("PNG: записано %zu из %zu байт в %s", wrote, png.size(), path);
-        std::remove(tmp.c_str());
+        sys::removeFile(tmp.c_str());
         return false;
     }
-    if (std::rename(tmp.c_str(), path) != 0) {
+    if (!sys::replaceFile(tmp.c_str(), path)) {
         LOGE("PNG: не переименовать %s", tmp.c_str());
-        std::remove(tmp.c_str());
+        sys::removeFile(tmp.c_str());
         return false;
     }
     return true;
@@ -253,7 +254,7 @@ bool decodePng(const std::vector<u8>& png, std::vector<u8>& rgb,
 
 bool readPngFile(const char* path, std::vector<u8>& rgb, u32& w, u32& h) {
     if (!path || !*path) return false;
-    std::FILE* f = std::fopen(path, "rb");
+    std::FILE* f = sys::openFile(path, "rb");
     if (!f) return false;
     std::fseek(f, 0, SEEK_END);
     const long sz = std::ftell(f);

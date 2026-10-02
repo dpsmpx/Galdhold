@@ -89,6 +89,7 @@ echo "==> Сборка..."
     "$SRC"/world/{chunk,block,block_types,flora_kinds,terrain,biome,noise,features,slice,hydrology,landform,flora}.cpp \
     "$SRC"/core/crashlog.cpp \
     "$SRC"/core/shared_dir.cpp \
+    "$SRC"/core/file_io.cpp \
     -lvulkan -ldl -lpthread
 touch "$STAMP"
 else

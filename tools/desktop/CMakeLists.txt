@@ -1,7 +1,9 @@
 # ============================================================
-# VoxelRPG на компьютере (SDL3, Linux) — рабочий инструмент
-# (решение Р2 в docs/direction/DECISIONS.md): настоящая игра без
-# телефона. Собирается скриптом tools/desktop/run.sh.
+# VoxelRPG на компьютере (SDL3): Linux — рабочий инструмент
+# (решение Р2 в docs/direction/DECISIONS.md), собирается скриптом
+# tools/desktop/run.sh; Windows — продукт к выпуску (Р2, К5),
+# кросс-сборкой на Linux: tools/windows/build.sh с
+# tools/windows/toolchain.cmake.
 #
 # Исходники — те же, что у APK, кроме платформы Android: игра и
 # движок одни, отличается только platform/.
@@ -11,6 +13,15 @@ project(voxelrpg_desktop LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# Выпуск — с флагами APK (app/src/main/cpp/CMakeLists.txt): -O2 и
+# -ffast-math без -ffinite-math-only, иначе проверки на NaN и
+# бесконечность выбрасываются. Символы — всегда: по ним читается
+# отчёт о падении. Формат — DWARF и на Windows: CodeView (PDB) при
+# эмулируемых локальных для потока переменных (ниже) ссылается на
+# символы, которых нет, и не линкуется; tools/windows/build.sh уносит
+# символы в отдельный файл.
+set(CMAKE_CXX_FLAGS_RELEASE "-O2 -g -ffast-math -fno-finite-math-only")
 
 get_filename_component(PROJ "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 set(SRC "${PROJ}/app/src/main/cpp/src")
@@ -30,8 +41,38 @@ if(VOXEL_DESKTOP_SDL)
     add_subdirectory("${TP}/SDL" "${CMAKE_BINARY_DIR}/SDL" EXCLUDE_FROM_ALL)
 endif()
 
-# ---- Vulkan: загрузчик системы ----
-find_library(VULKAN_LIB NAMES vulkan libvulkan.so.1 REQUIRED)
+# ---- Vulkan и zlib ----
+if(WIN32)
+    # vulkan-1.dll ставит драйвер видеокарты. Библиотеки импорта к нему
+    # у MinGW нет: её делает dlltool из списка функций ядра 1.0–1.1 и
+    # окна (tools/windows/vulkan_def.py) — функция за его пределами не
+    # слинкуется, и это видно при сборке, а не у игрока.
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(VK_DEF     "${CMAKE_BINARY_DIR}/vulkan-1.def")
+    set(VULKAN_LIB "${CMAKE_BINARY_DIR}/libvulkan-1.a")
+    add_custom_command(OUTPUT "${VULKAN_LIB}"
+        COMMAND "${Python3_EXECUTABLE}" "${PROJ}/tools/windows/vulkan_def.py"
+                "${TP}/Vulkan-Headers/include" "${VK_DEF}"
+        COMMAND "${VOXEL_DLLTOOL}" -m i386:x86-64 -d "${VK_DEF}" -l "${VULKAN_LIB}"
+        DEPENDS "${PROJ}/tools/windows/vulkan_def.py"
+        COMMENT "библиотека импорта vulkan-1.dll")
+    add_custom_target(vulkan_implib DEPENDS "${VULKAN_LIB}")
+
+    # zlib — исходниками (third_party/zlib, коммит — в
+    # tools/windows/build.sh): системной в Windows нет.
+    set(ZLIB_SOURCES adler32 compress crc32 deflate inffast inflate inftrees trees uncompr zutil)
+    list(TRANSFORM ZLIB_SOURCES PREPEND "${TP}/zlib/")
+    list(TRANSFORM ZLIB_SOURCES APPEND ".c")
+    add_library(zlib_static STATIC ${ZLIB_SOURCES})
+    target_include_directories(zlib_static SYSTEM PUBLIC "${TP}/zlib")
+    set(ZLIB_LIB zlib_static)
+    # Потоки C++ MinGW-w64 стоят на winpthreads.
+    set(SYSTEM_LIBS pthread)
+else()
+    find_library(VULKAN_LIB NAMES vulkan libvulkan.so.1 REQUIRED)
+    set(ZLIB_LIB z)
+    set(SYSTEM_LIBS pthread dl)
+endif()
 
 # ---- Движок: своя цель (решение Р1) ----
 # Список исходников — общий с APK (app/src/main/cpp/cmake/
@@ -57,8 +98,17 @@ target_compile_definitions(voxel_engine PUBLIC
     GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_ENABLE_EXPERIMENTAL ENTT_NO_ETO)
 # Как на устройстве: без исключений и RTTI.
 target_compile_options(voxel_engine PUBLIC -fno-exceptions -fno-rtti)
+if(WIN32)
+    # libstdc++ MinGW-w64 собрана GCC, а у него локальные для потока
+    # переменные — эмулируемые (__emutls_v.*); clang по умолчанию — нет,
+    # и std::call_once не линкуется. Тот же способ, что у библиотеки.
+    target_compile_options(voxel_engine PUBLIC -femulated-tls)
+endif()
 target_compile_options(voxel_engine PRIVATE ${WARNINGS})
-target_link_libraries(voxel_engine PUBLIC "${VULKAN_LIB}" z pthread dl)
+target_link_libraries(voxel_engine PUBLIC "${VULKAN_LIB}" ${ZLIB_LIB} ${SYSTEM_LIBS})
+if(WIN32)
+    add_dependencies(voxel_engine vulkan_implib)
+endif()
 if(VOXEL_DESKTOP_SDL)
     target_link_libraries(voxel_engine PUBLIC SDL3::SDL3-static)
 else()
@@ -74,3 +124,14 @@ list(REMOVE_ITEM GAME_SOURCES ${NOT_GAME})
 add_executable(voxelrpg ${GAME_SOURCES})
 target_link_libraries(voxelrpg PRIVATE voxel_engine)
 target_compile_options(voxelrpg PRIVATE ${WARNINGS})
+
+if(WIN32)
+    # Одна программа без сопутствующих DLL: C++, libgcc и потоки —
+    # статически. Окно без консоли; консоль для отладки —
+    # -DVOXEL_WINDOWS_CONSOLE=ON (туда идёт поток ошибок журнала).
+    option(VOXEL_WINDOWS_CONSOLE "Консольное окно рядом с игрой" OFF)
+    target_link_options(voxelrpg PRIVATE -static)
+    if(NOT VOXEL_WINDOWS_CONSOLE)
+        target_link_options(voxelrpg PRIVATE -mwindows)
+    endif()
+endif()

@@ -4,15 +4,12 @@
  */
 #include "save_slot.h"
 #include "world_catalog.h"
+#include "../core/file_io.h"
 #include "../core/log.h"
 #include <cstdio>
 #include <cstring>
-#include <sys/stat.h>
-#include <sys/types.h>
 #include <string>
 #include <vector>
-#include <unistd.h>
-#include <dirent.h>
 
 namespace save {
 
@@ -48,7 +45,7 @@ void SaveSlotManager::init(const char* baseDir) {
     savesDir_ = baseDir ? baseDir : "/tmp";
     savesDir_ += "/saves";
 
-    ::mkdir(savesDir_.c_str(), 0755);
+    sys::makeDir(savesDir_.c_str());
 
     initialized_ = true;
     LOGI("SaveSlotManager: saves dir = %s", savesDir_.c_str());
@@ -112,11 +109,11 @@ std::string worldPreviewPath(const std::string& savesDir, u64 seed) {
 }
 
 u32 prunePreviews(const std::string& savesDir, const std::vector<u64>& keepSeeds) {
-    DIR* d = ::opendir(savesDir.c_str());
-    if (!d) return 0;
+    std::vector<std::string> names;
+    if (!sys::listDir(savesDir.c_str(), names)) return 0;
     std::vector<std::string> drop;
-    while (const dirent* e = ::readdir(d)) {
-        const char* n = e->d_name;
+    for (const std::string& name : names) {
+        const char* n = name.c_str();
         unsigned long long seed = 0;
         char tail[8] = {};
         // Ровно наш образец: world_ + 16 hex + .png. Чужие файлы в
@@ -128,8 +125,7 @@ u32 prunePreviews(const std::string& savesDir, const std::vector<u64>& keepSeeds
         for (u64 k : keepSeeds) if (k == (u64)seed) { keep = true; break; }
         if (!keep) drop.emplace_back(savesDir + "/" + n);
     }
-    ::closedir(d);
-    for (const auto& path : drop) std::remove(path.c_str());
+    for (const auto& path : drop) sys::removeFile(path.c_str());
     return (u32)drop.size();
 }
 

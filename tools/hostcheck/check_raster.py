@@ -12,8 +12,9 @@ APK нет ни одной картинки, иконка приложения �
 не проходит. Без ключей проверяет файлы репозитория: отслеживаемые
 Git и новые, ещё не добавленные (кроме игнорируемых — третьих
 сторонних библиотек и каталогов сборки). С ключом --apk — содержимое
-собранных APK: туда картинку может положить и зависимость сборки,
-которой в репозитории нет.
+собранных APK, с ключом --zip — архива сборки Windows
+(tools/windows/build.sh): туда картинку может положить и зависимость
+сборки, которой в репозитории нет.
 
 Исключение — только записью в ALLOWED с причиной: правку видно в
 истории, и решение о ней принимается осознанно.
@@ -132,7 +133,7 @@ def check_repo():
     return errors, [], checked, 'файлов репозитория'
 
 
-def check_apks(apks):
+def check_archives(apks, kind):
     errors, broken, checked = [], [], 0
     for apk in apks:
         try:
@@ -147,23 +148,24 @@ def check_apks(apks):
                     if why and info.filename not in ALLOWED:
                         errors.append(f'{os.path.basename(apk)}: {info.filename}: {why}')
         except (OSError, zipfile.BadZipFile) as e:
-            broken.append(f'{apk}: не открывается как APK ({e})')
-    return errors, broken, checked, 'записей в APK'
+            broken.append(f'{apk}: не открывается как {kind} ({e})')
+    return errors, broken, checked, f'записей в {kind}'
 
 
 def main(argv):
-    if argv and argv[0] == '--apk':
+    if argv and argv[0] in ('--apk', '--zip'):
+        kind = 'APK' if argv[0] == '--apk' else 'архиве'
         if len(argv) < 2:
-            print('check_raster: после --apk нужен путь к APK')
+            print(f'check_raster: после {argv[0]} нужен путь к файлу')
             return 2
-        errors, broken, checked, what = check_apks(argv[1:])
+        errors, broken, checked, what = check_archives(argv[1:], kind)
     elif argv:
-        print(f'check_raster: неизвестный ключ {argv[0]} (есть --apk ФАЙЛ…)')
+        print(f'check_raster: неизвестный ключ {argv[0]} (есть --apk ФАЙЛ… и --zip ФАЙЛ…)')
         return 2
     else:
         errors, broken, checked, what = check_repo()
     if broken:
-        print('✗ Проверить APK нельзя:')
+        print('✗ Проверить сборку нельзя:')
         for b in broken:
             print('    ' + b)
         return 1
