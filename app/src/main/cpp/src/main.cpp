@@ -825,9 +825,14 @@ struct Engine final : platform::App {
         // Синтез — только если звуку есть куда идти (как в
         // AudioEngine::init: на Android 7 вывода нет, и секунды синтеза
         // ушли бы впустую) и если планировщик крутится.
-        soundBankJob_ = audioOut_.available() && jobs::gJobs.running() &&
-                        audio::soundBank().prepare;
-        if (soundBankJob_) {
+        //
+        // Прежний запуск оборвался посреди синтеза — второй не
+        // посылаем: два синтеза разом писали бы в один реестр звуков.
+        // Ждём тот же.
+        const bool pending = !soundBankDone_.isZero();
+        soundBankJob_ = pending || (audioOut_.available() && jobs::gJobs.running() &&
+                                    audio::soundBank().prepare);
+        if (soundBankJob_ && !pending) {
             jobs::gJobs.submit(&soundBankDone_, [](void* self) {
                 const auto t0 = std::chrono::steady_clock::now();
                 audio::soundBank().prepare(AUDIO_RATE);
@@ -1211,10 +1216,11 @@ struct Engine final : platform::App {
         if (initialized) leaveWindow();
         if (!initialized && !suspended_ && boot_ == Boot::Off) return;
         suspended_ = false;
+        // Банк звуков может ещё синтезироваться в фоне — его не ждём:
+        // на телефоне это секунды на главном потоке. Задача трогает
+        // только реестр звуков; новый запуск дождётся её же
+        // (startBoot), а выход — остановка планировщика.
         boot_ = Boot::Off;
-        // Банк звуков мог ещё синтезироваться в фоне: дождаться, пока
-        // планировщик жив, — разбирать звук под ним нельзя.
-        if (soundBankJob_ && jobs::gJobs.running()) soundBankDone_.wait();
 
         musicDirector.shutdown();
         audio::engine().shutdown();
