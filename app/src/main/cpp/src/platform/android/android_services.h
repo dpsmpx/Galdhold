@@ -27,6 +27,9 @@ public:
     bool openFilePicker() override;
     std::string takePickedFile() override;
     bool filePickerPending() const override;
+    /// Окна ошибки нет: телефоны без Vulkan 1.1 магазин отсекает по
+    /// манифесту (android.hardware.vulkan.version).
+    bool showFatalError(const char*, const char*) override { return false; }
 
 private:
     ANativeActivity* activity_ = nullptr;

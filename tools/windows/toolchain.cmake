@@ -18,7 +18,7 @@ set(CMAKE_CXX_COMPILER clang++)
 set(CMAKE_C_COMPILER_TARGET   x86_64-w64-mingw32)
 set(CMAKE_CXX_COMPILER_TARGET x86_64-w64-mingw32)
 set(CMAKE_RC_COMPILER x86_64-w64-mingw32-windres)
-set(VOXEL_DLLTOOL     x86_64-w64-mingw32-dlltool)
+set(VOXEL_DLLTOOL     llvm-dlltool)
 set(CMAKE_EXE_LINKER_FLAGS_INIT "-fuse-ld=lld")
 
 set(CMAKE_FIND_ROOT_PATH /usr/x86_64-w64-mingw32)

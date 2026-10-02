@@ -166,6 +166,16 @@ bool SdlServices::filePickerPending() const {
     return pending_;
 }
 
+bool SdlServices::showFatalError(const char* title, const char* text) {
+    // Окна может не быть вовсе (оно и не открылось) — тогда без
+    // родителя. SDL показывает такое окно и до SDL_Init.
+    if (!SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title, text, window_)) {
+        LOGW("окно ошибки не показано: %s", SDL_GetError());
+        return false;
+    }
+    return true;
+}
+
 // ============================================================
 // Платформа
 // ============================================================
@@ -174,6 +184,8 @@ SdlPlatform::~SdlPlatform() {
     audio.close();
     if (window.native()) SDL_DestroyWindow(window.native());
     window.reset(nullptr);
+    services.setWindow(nullptr);
+    if (vulkanLoaded_) SDL_Vulkan_UnloadLibrary();
     SDL_Quit();
 }
 
@@ -194,6 +206,20 @@ bool SdlPlatform::init(const char* title, i32 width, i32 height,
         if (!dir.empty() && (dir.back() == '/' || dir.back() == '\\')) dir.pop_back();
         services.setDataDir(dir);
     }
+
+    // Vulkan — до окна, отдельным вопросом: окно с Vulkan без него тоже
+    // не откроется, но причину тогда не отличить от любой другой. SDL
+    // грузит загрузчик и спрашивает, умеет ли он окна (VK_KHR_surface).
+    // На Windows vulkan-1.dll ставит драйвер видеокарты, а программа
+    // берёт её отложенно (tools/desktop/CMakeLists.txt): без драйвера она
+    // запускается и доходит досюда, а не падает до main с системным
+    // окном «не найден vulkan-1.dll».
+    if (!SDL_Vulkan_LoadLibrary(nullptr)) {
+        LOGE("Vulkan: недоступен: %s", SDL_GetError());
+        vulkanMissing_ = true;
+        return false;
+    }
+    vulkanLoaded_ = true;
 
     SDL_Window* w = SDL_CreateWindow(title, width, height,
         SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);

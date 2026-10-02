@@ -35,6 +35,11 @@ public:
     virtual std::string takePickedFile() = 0;
     /// Ждём ли сейчас ответа от диалога.
     virtual bool filePickerPending() const = 0;
+
+    /// Сказать игроку об ошибке, после которой приложению не жить (нет
+    /// видеокарты с Vulkan), — системным окном, поверх всего; ждёт, пока
+    /// его закроют. false — показать нечем: тогда остаётся журнал.
+    virtual bool showFatalError(const char* title, const char* text) = 0;
 };
 
 /// Положить в буфер обмена содержимое файла.

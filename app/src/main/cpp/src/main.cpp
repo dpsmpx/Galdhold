@@ -153,6 +153,17 @@ static_assert((u32)world::VillageStyle::Farmstead == 0u &&
 using namespace ecs;
 namespace cfg = config;
 
+/// Без видеокарты с Vulkan 1.1 игре нечем рисовать. Прежде окно так и
+/// оставалось чёрным, а без драйвера на Windows программа не
+/// запускалась вовсе — с системным окном про vulkan-1.dll и советом
+/// переустановить её. Теперь — словами, на языке игрока. true —
+/// сказали; показать нечем (Android) — остаётся журнал.
+static bool tellNoVulkan(platform::Services& services) {
+    const char* text = cfg::T(cfg::StrKey::Start_NoVulkan);
+    LOGE("игроку: %s", text);
+    return services.showFatalError("VoxelRPG", text);
+}
+
 
 /// Разрешение снимка: предпросмотр и итог.
 ///
@@ -542,7 +553,17 @@ struct Engine final : platform::App {
         // свойство. Иначе первая цепочка родится с ограничением по
         // экрану, а снялось бы оно только после первой смены тумблера.
         vk.setVsync(cfg::frameRateVsync(cfg::settingsConst().graphics.frameRate));
-        if (!vk.init(w)) { LOGE("Vulkan init failed"); return; }
+        if (!vk.init(w)) {
+            LOGE("Vulkan init failed");
+            // Сказали игроку — выходим; на Android окна ошибки нет, и
+            // всё остаётся как было: туда без Vulkan 1.1 не пускает
+            // магазин.
+            if (tellNoVulkan(services_)) {
+                vk.shutdown();
+                wantQuit = true;
+            }
+            return;
+        }
         applyFrameRate();
 
         const i32 ww = w.width();
@@ -3534,7 +3555,19 @@ int main(int argc, char** argv) {
 #else
     const std::string& assetsDir = assetDirs.front();
     platform::SdlPlatform platform({ assetsDir });
-    if (!platform.init("VoxelRPG", 1280, 720, "", "VoxelRPG")) return 1;
+    if (!platform.init("VoxelRPG", 1280, 720, "", "VoxelRPG")) {
+        if (!platform.vulkanMissing()) return 1;
+        // Vulkan для окна нет — окна игры не будет. Каталог данных
+        // уже известен: туда журнал, оттуда — язык игрока.
+        const std::string data = platform.services.dataDir();
+        crash::init("VoxelRPG", data.c_str(), nullptr);
+        LOGE("Vulkan: недоступен — игра не запустится");
+        cfg::settings().load(data + "/settings.cfg");
+        crash::setEnabled(cfg::settingsConst().logEnabled);
+        cfg::L().setLanguage(cfg::settingsConst().language);
+        tellNoVulkan(platform.services);
+        return 1;
+    }
 
     // Журнал — в каталог данных, как на телефоне.
     const std::string data = platform.services.dataDir();

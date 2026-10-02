@@ -115,28 +115,31 @@ int main() {
     group("предел кадров: таймер Windows");
     {
         // 60 кадров, работа кадра — ноль: всё время кадра — ожидание.
+        // Меряется опоздание против сетки сроков, а не длина кадра:
+        // после опоздавшего кадра следующий по сетке и должен быть
+        // короче. Шаг 15,6 мс дал бы опоздание в среднем мс на семь;
+        // нагрузка на машину проверки — редкие большие, но не медиану.
         using clock = std::chrono::steady_clock;
+        const double period = 1000.0 / 60.0;
         core::FramePacer pacer;
         pacer.setCap(60);
         pacer.wait();   // первый срок — «сейчас», сетка начинается с него
-        std::vector<double> ms;
-        auto prev = clock::now();
-        for (int i = 0; i < 60; ++i) {
+        const auto t0 = clock::now();
+        std::vector<double> late;
+        for (int i = 1; i <= 60; ++i) {
             pacer.wait();
-            const auto t = clock::now();
-            ms.push_back(std::chrono::duration<double, std::milli>(t - prev).count());
-            prev = t;
+            const double t = std::chrono::duration<double, std::milli>(clock::now() - t0).count();
+            late.push_back(t - i * period);
         }
-        double sum = 0.0;
-        for (double v : ms) sum += v;
-        const double mean = sum / (double)ms.size();
-        std::sort(ms.begin(), ms.end());
-        const double p95 = ms[ms.size() * 95 / 100];
-        std::printf("    кадр: среднее %.2f мс, 95%% — %.2f, наибольшее %.2f, наименьшее %.2f\n",
-                    mean, p95, ms.back(), ms.front());
-        check(std::fabs(mean - 1000.0 / 60.0) < 0.5, "в среднем — 16,67 мс на кадр");
-        check(p95 < 1000.0 / 60.0 + 3.0, "95% кадров — не дольше срока на 3 мс");
-        check(ms.front() > 1000.0 / 60.0 - 3.0, "раньше срока на 3 мс никто не проснулся");
+        const double mean = (late.back() + 60 * period) / 60.0;
+        std::vector<double> sorted = late;
+        std::sort(sorted.begin(), sorted.end());
+        const double median = sorted[sorted.size() / 2];
+        std::printf("    опоздание: медиана %.2f мс, наибольшее %.2f, наименьшее %.2f; "
+                    "кадр в среднем %.2f мс\n", median, sorted.back(), sorted.front(), mean);
+        check(sorted.front() > -1.0, "раньше срока никто не проснулся");
+        check(median < 2.0, "медиана опоздания — меньше 2 мс");
+        check(std::fabs(mean - period) < 0.5, "в среднем — 16,67 мс на кадр");
     }
 
     group("воркеры уступают поток отрисовки");

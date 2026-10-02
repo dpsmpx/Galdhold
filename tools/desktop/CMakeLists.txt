@@ -44,9 +44,16 @@ endif()
 # ---- Vulkan и zlib ----
 if(WIN32)
     # vulkan-1.dll ставит драйвер видеокарты. Библиотеки импорта к нему
-    # у MinGW нет: её делает dlltool из списка функций ядра 1.0–1.1 и
-    # окна (tools/windows/vulkan_def.py) — функция за его пределами не
-    # слинкуется, и это видно при сборке, а не у игрока.
+    # у MinGW нет: её делает llvm-dlltool из списка функций ядра 1.0–1.1
+    # и окна (tools/windows/vulkan_def.py) — функция за его пределами не
+    # слинкуется, и это видно при сборке, а не у игрока. Импорт —
+    # отложенный (ниже, --delayload): без драйвера программа всё равно
+    # запускается и говорит игроку, что нужна видеокарта с Vulkan
+    # (SdlPlatform::init), вместо системного окна «не найден
+    # vulkan-1.dll» до первой строки игры. Отложенный импорт lld строит
+    # только из короткой библиотеки llvm-dlltool; у dlltool GNU таблица
+    # адресов попадает в память только для чтения, и первый же вызов
+    # падает.
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     set(VK_DEF     "${CMAKE_BINARY_DIR}/vulkan-1.def")
     set(VULKAN_LIB "${CMAKE_BINARY_DIR}/libvulkan-1.a")
@@ -109,6 +116,7 @@ target_compile_options(voxel_engine PRIVATE ${WARNINGS})
 target_link_libraries(voxel_engine PUBLIC "${VULKAN_LIB}" ${ZLIB_LIB} ${SYSTEM_LIBS})
 if(WIN32)
     add_dependencies(voxel_engine vulkan_implib)
+    target_link_options(voxel_engine PUBLIC -Wl,--delayload=vulkan-1.dll)
 endif()
 if(VOXEL_DESKTOP_SDL)
     target_link_libraries(voxel_engine PUBLIC SDL3::SDL3-static)

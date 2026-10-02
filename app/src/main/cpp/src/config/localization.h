@@ -164,6 +164,11 @@ enum class StrKey : u16 {
     Notif_Exported, Notif_ExportFailed,
     Notif_Imported, Notif_ImportFailed,
 
+    // --- Запуск ---
+    // Без видеокарты с Vulkan 1.1 игре нечем рисовать: окно оставалось
+    // чёрным, и игрок не знал почему.
+    Start_NoVulkan,
+
     Count
 };
 
