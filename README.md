@@ -625,21 +625,20 @@ dedicated server. Сетевого кода сейчас нет: на этапе
 
 Каждый успешный прогон CI выкладывает отладочный APK в релиз
 `latest-apk`. Репозиторий закрыт (Р12), поэтому прямые ссылки без входа
-не открываются: скачивать — GitHub CLI под своим аккаунтом (один раз —
-`pkg install gh` и `gh auth login`) или со страницы релиза в браузере,
-войдя в GitHub:
+не открываются: скачивать — со страницы релиза в браузере, войдя в
+GitHub, или GitHub CLI под своим аккаунтом (один раз — `gh auth login`):
 
 ```bash
 gh release download latest-apk -R dpsmpx/3D_Voxel_OpenWorld_RPG \
     -p VoxelRPG-debug.apk --clobber
-termux-open VoxelRPG-debug.apk
+adb install -r VoxelRPG-debug.apk     # или открыть файл на телефоне
 ```
 
 Рядом лежит `libnative-lib-unstripped.so.gz` — по ней `tools/symbolize.sh`
 расшифровывает адреса из отчёта о падении.
 
 Этот APK собран gradle с NDK 26, код — с `-O2` (отладочный тип
-оптимизирован так же, как release, без LTO). Сборка в Termux нужна,
+оптимизирован так же, как release, без LTO). Своя сборка (ниже) нужна,
 если хочется LTO или собственные правки.
 
 Там же — **APK полигона движка**: программа из одного движка, своим
@@ -655,8 +654,7 @@ termux-open VoxelRPG-debug.apk
 ```bash
 gh release download latest-apk -R dpsmpx/3D_Voxel_OpenWorld_RPG \
     -p Polygon-debug.apk --clobber
-termux-open Polygon-debug.apk
-cat ~/storage/shared/Android/media/com.voxelrpg.polygon/polygon.log
+adb install -r Polygon-debug.apk
 ```
 
 Собрать самому — `./build_gradle.sh polygon`. Почему замер движка на
@@ -667,142 +665,64 @@ cat ~/storage/shared/Android/media/com.voxelrpg.polygon/polygon.log
 
 ## Сборка
 
-### Подготовка окружения (один раз)
+APK собирает gradle — на компьютере с Linux, macOS или Windows. Сборки
+на самом телефоне (в Termux) больше нет: её код сохранён в ветке
+`termux-support-code` и не поддерживается.
+
+### Что нужно (один раз)
+
+- JDK 17;
+- Android SDK: платформа 34, NDK `26.1.10909125` и CMake 3.22.1 (их
+  называет `app/build.gradle`; ставятся `sdkmanager` или из Android
+  Studio);
+- `glslc` — компилятор шейдеров, его зовёт сборка APK
+  (Debian, Ubuntu: `apt-get install glslc`; есть и в NDK,
+  `shader-tools/<хост>/glslc`);
+- заголовочные зависимости в `third_party/` (GLM, EnTT, toml++):
 
 ```bash
 git clone https://github.com/dpsmpx/3D_Voxel_OpenWorld_RPG.git
 cd 3D_Voxel_OpenWorld_RPG
-./tools/termux-setup.sh
-source ~/.voxelrpg-env
+./tools/hostcheck/run.sh --deps
 ```
 
-`chmod +x` не нужен: биты исполнения хранятся в репозитории. Если
-выполнить его всё равно, git пометит файлы изменёнными, и `build.sh`
-честно сообщит про незакоммиченные правки.
+`chmod +x` не нужен: биты исполнения хранятся в репозитории.
 
-Скрипт ставит пакеты, скачивает Android NDK и прописывает переменные
-окружения. Занимает несколько минут: NDK весит сотни мегабайт.
-
-> **Почему не просто `pkg install`.**
-> Пакета `termux-ndk` в Termux **не существует** — это название проекта
-> на GitHub, а не пакета. Официальный NDK от Google собран под x86_64 и
-> на телефоне не запустится; нужна сборка под `linux-aarch64`, которую
-> публикует [lzhiyong/termux-ndk](https://github.com/lzhiyong/termux-ndk).
-> Имя пакета Java тоже менялось: `openjdk-17` в свежих установках Termux
-> уже не ставится, сейчас это `openjdk-21`. Поэтому имена не зашиты —
-> `termux-setup.sh` проверяет, что доступно, и ставит подходящее.
-
-Проверить, чего не хватает, и получить конкретную команду для каждого
-пункта:
+### Сборка и установка
 
 ```bash
-./tools/termux-doctor.sh
+./build_gradle.sh debug              # отладочный APK игры
+./build_gradle.sh debug install      # то же и adb install
+./build_gradle.sh polygon            # APK полигона движка
+./build_gradle.sh                    # release (без своего ключа — debug)
 ```
 
-#### Если NDK не скачался автоматически
-
-Скрипт берёт ссылку на архив из релизов GitHub. С мобильного IP GitHub
-нередко отвечает «rate limit exceeded», а у части операторов API вообще
-недоступен. Тогда архив нужно скачать браузером и отдать скрипту:
-
-1. Открыть [github.com/lzhiyong/termux-ndk/releases](https://github.com/lzhiyong/termux-ndk/releases)
-2. Скачать `android-ndk-*-aarch64.zip` (около гигабайта)
-3. Выполнить:
-
-```bash
-termux-setup-storage                       # один раз, доступ к папке загрузок
-./tools/termux-setup.sh --ndk ~/storage/downloads/android-ndk-r27-aarch64.zip
-```
-
-Принимается архив (`.zip`, `.tar.xz`, `.tar.gz`, `.7z`), прямая ссылка
-(`--ndk https://...`) или уже распакованный каталог
-(`--ndk ~/android-ndk-r27`). Пакеты при этом переустанавливать не нужно:
-`--skip-packages` пропускает первый шаг.
-
-После распаковки скрипт проверяет, что NDK рабочий: `clang` не просто
-лежит на месте, а **запускается**, есть `android.toolchain.cmake` и
-`native_app_glue`. Если что-то не так, `ANDROID_NDK_HOME` в
-`~/.voxelrpg-env` **не пишется** — переменная, указывающая в никуда,
-даёт невнятную ошибку CMake вместо понятного «NDK не найден».
-
-Каталог NDK при этом намеренно **не добавляется в `PATH`**: кросс-компилятор
-оттуда подменил бы `clang` самого Termux, и всё, что должно собираться для
-текущей машины (утилита атласа текстур), перестало бы работать. CMake
-получает компилятор явно, через `android.toolchain.cmake`.
-
-#### «unexpected e_type: 2» при конфигурации CMake
-
-```
-error: ".../prebuilt/linux-x86_64/bin/clang-21" has unexpected e_type: 2
-```
-
-Так системный загрузчик Android отказывается запускать файл, собранный
-не под эту архитектуру. Причина одна из двух, обе лечатся одной командой:
-
-```bash
-./tools/termux-setup.sh --fix-ndk
-```
-
-1. **Рядом с рабочим toolchain лежит `prebuilt/linux-x86_64`** из
-   официального NDK. На телефоне он бесполезен, но занимает около
-   гигабайта и сбивает с толку сборку. Команда его удаляет.
-2. **В `android.toolchain.cmake` хост-тег зашит как `linux-x86_64`** —
-   про хост aarch64 официальный файл не знает, поэтому CMake ищет
-   компилятор не там, где он лежит. Команда добавляет симлинк
-   `prebuilt/linux-x86_64 -> prebuilt/linux-aarch64`, и зашитый тег
-   попадает на настоящий toolchain.
-
-Что именно не так, покажет `./tools/termux-doctor.sh`: он не просто ищет
-файл `clang`, а запускает его и печатает архитектуру.
-
-#### «unexpected e_type» при упаковке APK
-
-```
-error: "/data/data/com.termux/files/usr/bin/aapt2" has unexpected e_type: 2
-```
-
-Та же причина, что и у NDK: `aapt2` из пакета собран под другую
-архитектуру. Рабочая сборка под aarch64 лежит в `build-tools/`
-установленного SDK, и `build.sh` теперь ищет инструменты там прежде
-`PATH`, проверяя их запуском. Если рабочего `aapt2` нет нигде:
-
-```bash
-./tools/termux-setup.sh --skip-packages --sdk <архив android-sdk>
-```
-
-Архив под aarch64 — на той же странице
-[lzhiyong/termux-ndk](https://github.com/lzhiyong/termux-ndk/releases).
-Библиотека `libnative-lib.so` к этому моменту уже собрана, так что APK
-можно упаковать и на любой другой машине с рабочим Android SDK.
+То же напрямую: `./gradlew :app:assembleDebug`, `./gradlew
+:polygon:assembleDebug`. APK — в `app/build/outputs/apk/<тип>/`;
+очистка — `./gradlew clean`.
 
 #### Если игра вылетает при запуске
 
-Logcat чужого приложения с телефона не прочитать: система отдаёт
-приложению только его собственные логи, а Termux — это другое
-приложение. Поэтому игра ведёт журнал сама и пишет его в два места:
+Logcat приложения с телефона другим программам не прочитать, поэтому
+игра ведёт журнал сама — файлом `voxelrpg.log` в своём каталоге
+данных. Наружу он уходит через буфер обмена: при сворачивании и выходе
+игра кладёт туда весь журнал, и его можно вставить куда угодно. С
+компьютера по USB — `adb logcat -s VoxelRPG` или сам файл (у
+отладочного APK):
 
 ```bash
-termux-setup-storage        # один раз, иначе ~/storage не существует
-cat ~/storage/shared/Android/media/com.voxelrpg.game/voxelrpg.log
+adb shell run-as com.voxelrpg.game cat files/voxelrpg.log > voxelrpg.log
 ```
 
-Если этого файла нет, игра ещё ни разу не запускалась — журнал
-создаётся при старте приложения, а не при сборке. Установить и
-запустить:
-
-```bash
-termux-open build/apk/VoxelRPG.apk
-```
-
-Запасной путь на случай, если `Android/media` недоступен:
-`~/storage/shared/Android/data/com.voxelrpg.game/files/voxelrpg.log`.
+Если файла нет, игра ещё ни разу не запускалась — журнал создаётся при
+старте приложения, а не при сборке.
 
 Журнал можно выключить целиком — «Настройки → Игра → Вести журнал».
 Тогда не пишется ни файл, ни logcat. **Отчёт о падении при этом
 пишется по-прежнему**: сигнал, адрес, стек вызовов и последний
 пройденный этап. Выключить журнал — значит отказаться от рутинных
-записей, а не от посмертной записки; если игра вылетает, файл по
-адресу выше всё равно объяснит, где именно.
+записей, а не от посмертной записки; если игра вылетает, файл всё
+равно объяснит, где именно.
 
 В журнале есть отметки этапов запуска — последняя показывает, где всё
 оборвалось:
@@ -817,14 +737,16 @@ S: --- этап: система рендера
   #00  pc 00000000a1b2  /data/app/.../libnative-lib.so
 ```
 
-Адреса превращаются в строки исходников:
+Адреса превращаются в строки исходников — журнал сохранить в файл и:
 
 ```bash
-./tools/symbolize.sh ~/storage/shared/Android/media/com.voxelrpg.game/voxelrpg.log
+./tools/symbolize.sh voxelrpg.log
 ```
 
-Расшифровка верна только для той сборки, которая упала: если
-`libnative-lib.so` пересобрана, смещения уже не совпадают.
+Скрипт берёт неурезанную `libnative-lib.so` из выхода gradle или из
+`VOXEL_SO` (для APK из `latest-apk` — распакованный
+`libnative-lib-unstripped.so.gz`). Расшифровка верна только для той
+сборки, которая упала: коммит сборки записан в начале журнала.
 
 Если файла нет вовсе — значит, до `android_main` дело не дошло, и
 причина в самом APK (не загрузилась библиотека, не найдена точка
@@ -834,75 +756,16 @@ S: --- этап: система рендера
 
 #### Звук и Android 7
 
-AAudio появился в Android 8.0 (API 26), а минимальная версия по ТЗ —
+AAudio появился в Android 8.0 (API 26), а минимальная версия проекта —
 API 24. Библиотека не линкуется напрямую: запись `DT_NEEDED` на неё
 сделала бы `.so` незагружаемым, и на Android 7 приложение не
 запустилось бы вовсе. Символы берутся через `dlopen`, на 7.0 и 7.1 игра
 идёт без звука, на 8.0 и новее — со звуком.
 
 За этим следит `tools/hostcheck/check_android_api.py`: он сверяет все
-вызовы NDK с `API=` из `build.sh`. Хост-проверка компилирует код с
+вызовы NDK с `minSdk` игры и полигона. Хост-проверка компилирует код с
 заглушками, поэтому атрибутов доступности из настоящих заголовков NDK
 в ней нет, и без такой сверки подобное всплывает только на устройстве.
-
-#### android.jar и упаковка APK
-
-`aapt2`, `apksigner` и `zipalign` ставятся из `pkg`, а вот `android.jar`
-в Termux не поставляется — без него `build.sh` соберёт `.so`, но APK не
-упакует и предложит gradle. Взять его можно из сборки SDK под aarch64:
-
-```bash
-./tools/termux-setup.sh --skip-packages --sdk ~/storage/downloads/android-sdk-....zip
-```
-
-Годится любая платформа не ниже compileSdk: путь и версия нигде не зашиты,
-скрипты ищут `platforms/android-*/android.jar`.
-
-Если что-то пойдёт не так, ставьте вручную и смотрите фактические имена
-пакетов через `pkg search`:
-
-```bash
-pkg install clang cmake ninja git make zip unzip curl wget zlib shaderc
-pkg install openjdk-21          # если не найден: pkg search openjdk
-pkg install tur-repo            # часть инструментов живёт в TUR
-pkg install aapt2 apksigner
-```
-
-### Быстрая сборка
-
-```bash
-./build.sh
-```
-
-APK появится в `build/apk/VoxelRPG.apk`.
-
-### Debug-сборка
-
-```bash
-./build.sh debug
-```
-
-### Установка на устройство
-
-```bash
-./build.sh install
-# или вручную:
-adb install -r build/apk/VoxelRPG.apk
-```
-
-### Сборка через gradle
-
-```bash
-./build_gradle.sh
-# или:
-./gradlew assembleRelease
-```
-
-### Очистка
-
-```bash
-./build.sh clean
-```
 
 ### Release-подпись
 
@@ -945,8 +808,7 @@ hostcheck). Потеря ключа — потеря возможности об
 
 ```
 3D_Voxel_OpenWorld_RPG/
-├── build.sh                        сборка APK в Termux
-├── build_gradle.sh                 сборка через gradle
+├── build_gradle.sh                 сборка APK через gradle
 ├── README.md
 ├── CLAUDE.md                       правила работы над проектом
 ├── TODO.md                         что сейчас не закончено
@@ -966,8 +828,7 @@ hostcheck). Потеря ключа — потеря возможности об
 │       ├── data/content/           контент в TOML: предметы, рецепты, мобы, жители, перевод
 │       ├── legal/                  THIRD_PARTY_NOTICES.txt — в каждом APK
 │       ├── res/
-│       ├── assets/shaders/         *.spv, собирает build.sh (в Git не хранится)
-│       ├── jniLibs/arm64-v8a/      библиотека, собирает build.sh (в Git не хранится)
+│       ├── jniLibs/arm64-v8a/      готовые .so вручную, например слой проверки Vulkan (в Git не хранится)
 │       └── cpp/
 │           ├── CMakeLists.txt
 │           ├── shaders/            *.vert, *.frag
@@ -1021,9 +882,7 @@ hostcheck). Потеря ключа — потеря возможности об
 │   ├── desktop/                    сборка и запуск на Linux (SDL3)
 │   ├── evidence/                   метки времени, комплект для Роспатента
 │   ├── backup/                     резервная копия вне GitHub
-│   ├── symbolize.sh                адреса из отчёта о падении → строки
-│   ├── termux-setup.sh             окружение сборки в Termux
-│   └── termux-doctor.sh            чего не хватает и какой командой чинить
+│   └── symbolize.sh                адреса из отчёта о падении → строки
 └── third_party/                    ставит tools/hostcheck/run.sh --deps
     ├── glm/
     ├── entt/
@@ -1070,7 +929,7 @@ hostcheck). Потеря ключа — потеря возможности об
 | Шаг | Что ловит |
 |-----|-----------|
 | Граница движка | движковый файл, включающий игру; списки сборки, разошедшиеся с картой движка |
-| Уведомления, секреты, картинки | зависимость без уведомления её лицензии; ключ или токен в файле; растровую картинку — текстуру, спрайт, иконку — по расширению и по сигнатуре (`check_raster.py`; содержимое APK он же проверяет в CI и `build.sh`) |
+| Уведомления, секреты, картинки | зависимость без уведомления её лицензии; ключ или токен в файле; растровую картинку — текстуру, спрайт, иконку — по расширению и по сигнатуре (`check_raster.py`; содержимое APK он же проверяет в CI) |
 | Движок без игры | движок, который не собирается и не линкуется сам (`--no-undefined`), и его проверки (`engine_tests.cpp`) |
 | Полигон движка | программу из одного движка (`polygon/`): она линкуется без игры, её сценарии проходят, кадры на трёх мирах и трёх уровнях графики — без ошибок слоя проверки (`docs/ARCHITECTURE.md` §1.7) |
 | Компиляция всех исходников | ошибки и **любое** предупреждение: они считаются ошибкой |
@@ -1429,12 +1288,14 @@ Android 8.0, и символы берутся через `dlopen`, чтобы з
 
 ### Журнал игры
 
-Logcat чужого приложения с телефона не прочитать, поэтому игра ведёт
-журнал сама:
+Logcat приложения с телефона другим программам не прочитать, поэтому
+игра ведёт журнал сама — файлом в своём каталоге данных, а при
+сворачивании и выходе кладёт его в буфер обмена (подробнее — «Если игра
+вылетает при запуске» выше). У отладочного APK файл достаётся и по
+кабелю:
 
 ```bash
-termux-setup-storage        # один раз
-cat ~/storage/shared/Android/media/com.voxelrpg.game/voxelrpg.log
+adb shell run-as com.voxelrpg.game cat files/voxelrpg.log > voxelrpg.log
 ```
 
 В журнале есть отметки этапов запуска — последняя показывает, где всё
@@ -1442,7 +1303,7 @@ cat ~/storage/shared/Android/media/com.voxelrpg.game/voxelrpg.log
 исходников:
 
 ```bash
-./tools/symbolize.sh ~/storage/shared/Android/media/com.voxelrpg.game/voxelrpg.log
+./tools/symbolize.sh voxelrpg.log
 ```
 
 Расшифровка верна только для той сборки, которая упала.
