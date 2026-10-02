@@ -381,6 +381,7 @@ public:
     /// проверки «текст не вылезает из своей кнопки». В игре не зовётся.
     void setTextRunSink(std::vector<UiContext::TextRun>* sink) { ui_.setTextRunSink(sink); }
     std::vector<Rect> interactiveRects() const { return ui_.interactiveRects(); }
+    std::vector<bool> interactiveClipped() const { return ui_.interactiveClipped(); }
     /// Пикселей экрана на пиксель шрифта при ступени — как нарисует
     /// этот кадр.
     f32 glyphPx(f32 scale) const { return ui_.glyphPx(scale); }

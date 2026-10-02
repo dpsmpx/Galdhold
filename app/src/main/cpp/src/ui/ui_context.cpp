@@ -330,16 +330,19 @@ int UiContext::pushInteractiveRect(Rect r, std::function<void()> onTap) {
     // уехавшая под заголовок, не перехватывает касание у заголовка.
     // Целиком невидимая остаётся в списке пустой — номер области
     // вызывающему всё равно нужен.
+    bool clipped = false;
     if (clipOn_) {
         const float x0 = std::max(r.x, clipRect_.x);
         const float y0 = std::max(r.y, clipRect_.y);
         const float x1 = std::min(r.x + r.w, clipRect_.x + clipRect_.w);
         const float y1 = std::min(r.y + r.h, clipRect_.y + clipRect_.h);
+        clipped = x0 > r.x || y0 > r.y || x1 < r.x + r.w || y1 < r.y + r.h;
         r = (x0 < x1 && y0 < y1) ? Rect{ x0, y0, x1 - x0, y1 - y0 }
                                  : Rect{ r.x, r.y, 0.f, 0.f };
     }
     Interactive it;
     it.rect = r;
+    it.clipped = clipped;
     it.onTap = std::move(onTap);
     // Нажатие началось на прошлом кадре, а список с тех пор собран
     // заново. Восстанавливаем подсветку по геометрии: прямоугольник

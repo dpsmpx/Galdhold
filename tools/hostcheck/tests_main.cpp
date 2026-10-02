@@ -100,6 +100,7 @@ void testMainMenuNavigation();
 void testConfirmSwallowsTouchesOutsideIt();
 void testSaveSlotsNeverReplaceSilently();
 void testMenuScreensAreOpaque();
+void testEveryTouchTargetIsBigEnough();
 void testInventoryShowsEverySlot();
 void testSortButtonOnEveryScreen();
 void testInventoryTapDoesOneThing();
@@ -380,6 +381,7 @@ int main(int argc, char** argv) {
     RUN(testConfirmSwallowsTouchesOutsideIt);
     RUN(testSaveSlotsNeverReplaceSilently);
     RUN(testMenuScreensAreOpaque);
+    RUN(testEveryTouchTargetIsBigEnough);
     RUN(testInventoryShowsEverySlot);
     RUN(testSortButtonOnEveryScreen);
     RUN(testInventoryTapDoesOneThing);

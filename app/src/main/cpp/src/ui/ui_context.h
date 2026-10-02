@@ -150,6 +150,14 @@ public:
         for (const Interactive& it : interactives_) out.push_back(it.rect);
         return out;
     }
+    /// Какие из них урезаны окном прокрутки: строка списка у края видна
+    /// частью, и её зона законно меньше нормы касания.
+    std::vector<bool> interactiveClipped() const {
+        std::vector<bool> out;
+        out.reserve(interactives_.size());
+        for (const Interactive& it : interactives_) out.push_back(it.clipped);
+        return out;
+    }
 
     /// Как рисуется button(): толщина рамки и поля по бокам — в dp,
     /// подпись — ступенью шрифта. Числа задаёт игра (её оформление);
@@ -205,6 +213,7 @@ private:
 
     struct Interactive {
         Rect rect;
+        bool clipped = false;   ///< обрезана окном (setClip)
         std::function<void()> onTap;
         i32 ownerTouch = -1;
         bool pressed = false;

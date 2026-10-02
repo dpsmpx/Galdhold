@@ -230,7 +230,9 @@ struct BtnStyle {
 
 const BtnStyle BTN_NORMAL { theme::PanelRaised, theme::Accent, theme::Stroke };
 const BtnStyle BTN_PRIMARY{ theme::Accent, theme::AccentPressed, theme::Accent };
-const BtnStyle BTN_DANGER { theme::Danger, theme::AccentPressed, theme::Danger };
+/// Опасное — рамкой и подписью Danger на панели, а не заливкой: по
+/// дизайн-системе (§7, §9) красная заливка — это нажатие, а не вид.
+const BtnStyle BTN_DANGER { theme::Panel, theme::Danger, theme::Danger };
 /// Тихая: выход из главного меню. Нужен, но не главный.
 const BtnStyle BTN_QUIET  { theme::Panel, theme::Accent, theme::Stroke };
 
@@ -415,9 +417,12 @@ void UiSystem::drawWorldsScreen() {
         const f32 fs = ui_.fitScale(label, r.w - layout_.dp(theme::SPACE_S_DP) * 2.f,
                                     size, r.h - layout_.dp(theme::SPACE_XS_DP) * 2.f);
         const f32 tw = ui_.textWidth(label, fs);
+        const bool danger = &st == &BTN_DANGER;
+        const UiColor fg = pressed ? (danger ? theme::TextPrimary : theme::Ink)
+                         : (&st == &BTN_PRIMARY ? theme::Ink
+                         : (danger ? theme::Danger : theme::TextPrimary));
         ui_.text(label, r.x + (r.w - tw) * 0.5f,
-                 r.y + (r.h - ui_.textHeight(fs)) * 0.5f, fs,
-                 pressed || &st == &BTN_PRIMARY ? theme::Ink : theme::TextPrimary);
+                 r.y + (r.h - ui_.textHeight(fs)) * 0.5f, fs, fg);
     };
 
     // ---- Новый мир — в строке заголовка ----
@@ -438,7 +443,7 @@ void UiSystem::drawWorldsScreen() {
     f32 small = theme::TEXT_LABEL;
     {
         const Rect c0 = layout_.menuCell(0, 0, COLS, P);
-        const f32 room = c0.h - pad * 3.f - layout_.dp(theme::TOUCH_MIN_DP) * 0.7f;
+        const f32 room = c0.h - pad * 3.f - layout_.dp(theme::TOUCH_MIN_DP);
         const f32 need = ui_.textHeight(theme::TEXT_LABEL)
                        + (ui_.textHeight(small) + lineGap) * 3.f;
         if (need > room) small = theme::TEXT_CAPTION;
@@ -493,10 +498,19 @@ void UiSystem::drawWorldsScreen() {
             // ---- Текст и кнопки: справа от превью ----
             const f32 tx = meta.exists ? box.x + box.w + pad : cell.x + pad;
             const f32 tw = cell.x + cell.w - pad - tx;
-            const f32 btnH = layout_.dp(theme::TOUCH_MIN_DP) * 0.7f;
+            // Кнопки — во всю цель касания: урезанные до 0.7 (34 dp)
+            // были мельче нормы (docs/audits/UI_UX_AUDIT_V1.md, И7).
+            const f32 btnH = layout_.dp(theme::TOUCH_MIN_DP);
             const f32 btnW = (tw - pad) * 0.5f;
             const Rect bLeft { tx, cell.y + cell.h - pad - btnH, btnW, btnH };
             const Rect bRight{ tx + btnW + pad, bLeft.y, btnW, btnH };
+            // Подписи пары — одной ступенью: «Выгрузить» ужималась
+            // сама по себе и выходила мельче соседней «Удалить».
+            const f32 btnText = std::min(
+                ui_.fitScale(T(StrKey::World_Export), btnW - pad * 2.f, theme::TEXT_BODY,
+                             btnH - lineGap * 2.f),
+                ui_.fitScale(T(StrKey::Delete), btnW - pad * 2.f, theme::TEXT_BODY,
+                             btnH - lineGap * 2.f));
 
             f32 ty = cell.y + pad;
             if (!meta.exists) {
@@ -504,7 +518,7 @@ void UiSystem::drawWorldsScreen() {
                          theme::TextDisabled);
                 // В пустой мир можно ПРИНЕСТИ файл — это единственное,
                 // что с пустой ячейкой вообще можно сделать.
-                textButton(bRight, T(StrKey::World_Import), BTN_NORMAL, theme::TEXT_BODY,
+                textButton(bRight, T(StrKey::World_Import), BTN_NORMAL, btnText,
                            [this, p, s]() {
                                if (onImportRequested) onImportRequested(p, s);
                            });
@@ -531,13 +545,13 @@ void UiSystem::drawWorldsScreen() {
             if (current && ty + ui_.textHeight(small) <= bLeft.y)
                 ui_.text(T(StrKey::World_Current), tx, ty, small, theme::Accent);
 
-            textButton(bLeft, T(StrKey::World_Export), BTN_NORMAL, theme::TEXT_BODY,
+            textButton(bLeft, T(StrKey::World_Export), BTN_NORMAL, btnText,
                        [this, p, s]() {
                            if (onExportRequested) onExportRequested(p, s);
                        });
             // Удаление спрашивает: мир, которого не вернуть, не
             // удаляют одним касанием по тесной кнопке.
-            textButton(bRight, T(StrKey::Delete), BTN_DANGER, theme::TEXT_BODY,
+            textButton(bRight, T(StrKey::Delete), BTN_DANGER, btnText,
                        [this, p, s]() {
                            askConfirm(T(StrKey::World_DeleteAsk),
                                       T(StrKey::Delete), [this, p, s]() {

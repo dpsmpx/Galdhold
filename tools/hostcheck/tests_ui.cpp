@@ -4289,6 +4289,108 @@ void testMenuScreensAreOpaque() {
 }
 
 // ------------------------------------------------------------
+// Каждая цель касания — не мельче нормы, и цели не перекрываются
+// (docs/audits/UI_UX_AUDIT_V1.md, И8, И7).
+//
+// Размер касания проверялся поштучно: кнопки HUD, пояс, кнопки боя,
+// отдельные списки. Экран миров в этот перечень не попал — и его
+// кнопки «Выгрузить» и «Удалить» были 34 dp при норме 48. Здесь —
+// все зоны всех экранов на четырёх экранах устройств:
+// * зона не мельче 48 dp, кроме строки списка, которую окно прокрутки
+//   обрезало у края (видна частью — и нажимается частью);
+// * зоны не пересекаются, кроме вложенности: кнопка целиком внутри
+//   карточки и положена после неё, то есть касание достаётся ей.
+// Сумка с открытой карточкой предмета — в И6, где карточка встаёт
+// рядом с предметом.
+// ------------------------------------------------------------
+void testEveryTouchTargetIsBigEnough() {
+    group("касание: каждая цель не мельче 48 dp, цели не перекрываются");
+
+    struct Sz { i32 w, h, dpi; };
+    const Sz SIZES[] = { { 2400, 1080, 420 }, { 1600, 720, 270 },
+                         { 1280, 720, 320 },  { 1920, 1080, 160 } };
+    struct Sc { ui::Screen s; i32 tab; const char* name; };
+    const Sc SCREENS[] = {
+        { ui::Screen::Hud, -1, "HUD" },                 { ui::Screen::PauseMenu, -1, "пауза" },
+        { ui::Screen::Inventory, -1, "сумка" },
+        { ui::Screen::Settings, 0, "настройки 0" },     { ui::Screen::Settings, 1, "настройки 1" },
+        { ui::Screen::Settings, 2, "настройки 2" },     { ui::Screen::Settings, 3, "настройки 3" },
+        { ui::Screen::Settings, 4, "настройки 4" },
+        { ui::Screen::SkillTree, -1, "навыки" },        { ui::Screen::Attributes, -1, "атрибуты" },
+        { ui::Screen::QuestLog, -1, "журнал" },         { ui::Screen::Reputation, -1, "репутация" },
+        { ui::Screen::SaveLoad, -1, "сохранение" },     { ui::Screen::Crafting, -1, "ремесло" },
+        { ui::Screen::Trade, -1, "торговля" },          { ui::Screen::Enchant, -1, "зачарование" },
+        { ui::Screen::Worlds, -1, "миры" },             { ui::Screen::NewWorld, -1, "новый мир" },
+        { ui::Screen::IsoSnapshot, -1, "снимок мира" }, { ui::Screen::GenLayers, -1, "слои" },
+        { ui::Screen::Legal, -1, "правовая информация" }, { ui::Screen::MainMenu, -1, "главное меню" },
+    };
+
+    int small = 0, crossed = 0, zones = 0;
+    for (const Sz& sz : SIZES) {
+        for (const Sc& sc : SCREENS) {
+            UiRig rig(sz.w, sz.h, sz.dpi);
+            if (auto* inv = rig.pl.inventory()) {
+                inv->addItem(items::ITEM_IRON_SWORD, 1);
+                inv->addItem(items::ITEM_IRON_INGOT, 8);
+            }
+            // Миры и сохранения — с занятыми слотами: кнопки у карточки
+            // есть только у занятой.
+            for (u32 p = 0; p < 3; ++p)
+                for (u32 s = 0; s < 3; ++s) {
+                    if ((p * 3 + s) % 4 == 3) continue;
+                    save::SlotMeta& m = rig.sys.slotMeta[p][s];
+                    m.exists = true;
+                    m.seed = 100 + p * 3 + s;
+                    std::snprintf(m.worldName, sizeof(m.worldName), "World %u", p * 3 + s);
+                }
+            rig.sys.screen = sc.s;
+            if (sc.tab >= 0) rig.sys.settingsTab = (ui::SettingsTab)sc.tab;
+            rig.frame();
+
+            const f32 dp1 = rig.sys.layout().dp(1.f);
+            const auto rects = rig.sys.interactiveRects();
+            const auto clipped = rig.sys.interactiveClipped();
+            for (usize i = 0; i < rects.size(); ++i) {
+                const ui::Rect& r = rects[i];
+                if (r.w <= 0.f || r.h <= 0.f) continue;
+                ++zones;
+                const f32 side = std::min(r.w, r.h) / dp1;
+                if (side + 0.5f < ui::theme::TOUCH_MIN_DP && !clipped[i]) {
+                    ++small;
+                    char m[176];
+                    std::snprintf(m, sizeof(m), "%dx%d @%d, %s: зона %.0fx%.0f dp",
+                                  sz.w, sz.h, sz.dpi, sc.name,
+                                  (double)(r.w / dp1), (double)(r.h / dp1));
+                    check(false, m);
+                }
+                for (usize j = i + 1; j < rects.size(); ++j) {
+                    const ui::Rect& o = rects[j];
+                    if (o.w <= 0.f || o.h <= 0.f) continue;
+                    const f32 ix = std::min(r.x + r.w, o.x + o.w) - std::max(r.x, o.x);
+                    const f32 iy = std::min(r.y + r.h, o.y + o.h) - std::max(r.y, o.y);
+                    if (ix <= 0.5f || iy <= 0.5f) continue;
+                    // Вложенность: позже положенная — целиком внутри
+                    // прежней, касание достаётся ей.
+                    const bool nested = o.x >= r.x - 0.5f && o.y >= r.y - 0.5f &&
+                                        o.x + o.w <= r.x + r.w + 0.5f &&
+                                        o.y + o.h <= r.y + r.h + 0.5f;
+                    if (nested) continue;
+                    ++crossed;
+                    char m[176];
+                    std::snprintf(m, sizeof(m), "%dx%d @%d, %s: зоны %u и %u пересекаются",
+                                  sz.w, sz.h, sz.dpi, sc.name, (unsigned)i, (unsigned)j);
+                    check(false, m);
+                }
+            }
+        }
+    }
+    char m[128];
+    std::snprintf(m, sizeof(m), "зон проверено %d: мельче нормы — %d, пересечений — %d",
+                  zones, small, crossed);
+    check(small == 0 && crossed == 0 && zones > 500, m);
+}
+
+// ------------------------------------------------------------
 // Подтверждение действительно модально.
 //
 // Попадание ищется среди прямоугольников с конца, поэтому кнопки
