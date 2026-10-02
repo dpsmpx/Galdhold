@@ -137,7 +137,7 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
                 formatPlaytime(meta.playtimeSec, tbuf, sizeof(tbuf));
                 std::snprintf(buf, sizeof(buf), cfg::tr("Lv %u  |  %s"),
                               meta.playerLevel, tbuf);
-                line1(buf, theme::TEXT_CAPTION, secondary);
+                line1(buf, theme::TEXT_LABEL, secondary);
                 y += line;
 
                 time_t ts = (time_t)(meta.timestampMs / 1000ULL);
@@ -150,7 +150,7 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
                                   cfg::tr(gMonthNames[tmv->tm_mon % 12]),
                                   tmv->tm_year + 1900,
                                   tmv->tm_hour, tmv->tm_min);
-                    line1(dateBuf, theme::TEXT_CAPTION, secondary);
+                    line1(dateBuf, theme::TEXT_LABEL, secondary);
                 }
 
                 // Кнопка удаления — цель касания обычного размера, а
@@ -183,6 +183,31 @@ Rect UiSystem::saveCardRect(u32 p, u32 s) const {
     Rect cell = grid.at(i % cols, i / cols);
     cell.y -= saveScroll.offset;
     return cell;
+}
+
+namespace {
+u32 worldCardCols(const HudLayout& L, const Rect& area) {
+    const f32 gap = L.dp(theme::SPACE_M_DP);
+    const f32 minW = L.dp(HudLayout::WORLD_CARD_MIN_W_DP);
+    u32 cols = 3;
+    while (cols > 1 && (area.w - gap * (f32)(cols - 1)) / (f32)cols < minW) --cols;
+    return cols;
+}
+} // namespace
+
+Rect UiSystem::worldCardRect(u32 p, u32 s) const {
+    const Rect area = layout_.menuArea();
+    const u32 cols = worldCardCols(layout_, area);
+    // Рост и зазоры — как в сетке три на три: карточке нужны превью,
+    // три строки и кнопки; что не влезло — прокруткой.
+    const Rect c0 = layout_.menuCell(0, 0, 3, 3);
+    const Rect c1 = layout_.menuCell(1, 1, 3, 3);
+    const f32 gapX = c1.x - (c0.x + c0.w), gapY = c1.y - (c0.y + c0.h);
+    const f32 w = (area.w - gapX * (f32)(cols - 1)) / (f32)cols;
+    const u32 i = p * save::SaveSlotManager::NUM_SLOTS + s;
+    return { area.x + (f32)(i % cols) * (w + gapX),
+             area.y + (f32)(i / cols) * (c0.h + gapY) - worldsScroll.offset,
+             w, c0.h };
 }
 
 void UiSystem::saveSlotTapped(u32 p, u32 s) {
@@ -261,7 +286,9 @@ MainMenuLayout UiSystem::mainMenuLayout() const {
     const f32 titleH = ui_.textHeight(MAIN_MENU_TITLE_SCALE);
     L.title = { x, layout_.top() + pad, btnW, titleH };
 
-    const f32 capH = ui_.textHeight(theme::TEXT_CAPTION)
+    // Под «Продолжить» — имя мира: что именно продолжится, читать
+    // обязательно — ступенью Label (И10).
+    const f32 capH = ui_.textHeight(theme::TEXT_LABEL)
                    + layout_.dp(theme::SPACE_S_DP);
     const f32 top = L.title.y + titleH + pad;
     const f32 avail = layout_.bottom() - pad - top;
@@ -395,9 +422,9 @@ void UiSystem::drawMainMenu() {
     // Что продолжится — названием мира.
     if (!currentWorldName.empty()) {
         const Rect c = L.caption;
-        const f32 tw = ui_.textWidth(currentWorldName, theme::TEXT_CAPTION);
-        ui_.text(currentWorldName, c.x + (c.w - tw) * 0.5f, c.y,
-                 theme::TEXT_CAPTION, theme::TextSecondary);
+        const f32 cs = ui_.fitScale(currentWorldName, c.w, theme::TEXT_LABEL);
+        const f32 tw = ui_.textWidth(currentWorldName, cs);
+        ui_.text(currentWorldName, c.x + (c.w - tw) * 0.5f, c.y, cs, theme::TextSecondary);
     }
 }
 
@@ -449,9 +476,18 @@ void UiSystem::drawWorldsScreen() {
         if (need > room) small = theme::TEXT_CAPTION;
     }
 
+    // Прокрутка — когда столбцов меньше трёх (узкий экран).
+    const Rect area = layout_.menuArea();
+    {
+        const Rect last = worldCardRect(P - 1, S - 1);
+        worldsScroll.setContentHeight(last.y + worldsScroll.offset + last.h - area.y, area.h);
+        feedScrollDrag(worldsScroll, area);
+    }
+    ui_.setClip(area);
     for (u32 p = 0; p < P; ++p) {
         for (u32 s = 0; s < S; ++s) {
-            const Rect cell = layout_.menuCell(s, p, COLS, P);
+            const Rect cell = worldCardRect(p, s);
+            if (cell.y + cell.h <= area.y || cell.y >= area.y + area.h) continue;
             const auto& meta = slotMeta[p][s];
             const PreviewCell& pv = worldPreview[p][s];
 
@@ -563,6 +599,7 @@ void UiSystem::drawWorldsScreen() {
                        });
         }
     }
+    ui_.clearClip();
 }
 
 NewWorldLayout UiSystem::newWorldLayout() const {
@@ -1097,7 +1134,9 @@ void UiSystem::drawNewWorldScreen() {
 
     const NewWorldLayout NW = newWorldLayout();
     const f32 pad = layout_.dp(theme::SPACE_M_DP);
-    const f32 small = theme::TEXT_CAPTION;
+    // Подписи полей — Label: «название» и «зерно» читать обязательно
+    // (И10).
+    const f32 small = theme::TEXT_LABEL;
 
     auto textButton = [&](Rect r, const char* label, const BtnStyle& st,
                           f32 size, std::function<void()> onClick)

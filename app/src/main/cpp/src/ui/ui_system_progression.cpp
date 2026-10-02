@@ -225,10 +225,16 @@ void UiSystem::drawAttributesScreen(player::Player& player) {
         const f32 tx = r.x + layout_.dp(theme::SPACE_L_DP);
         ui_.text(rows[i].label, tx, r.y + layout_.dp(theme::SPACE_M_DP),
                  theme::TEXT_BODY, theme::TextPrimary);
-        ui_.text(rows[i].desc, tx,
-                 r.y + r.h - layout_.dp(theme::SPACE_M_DP)
-                     - ui_.textHeight(theme::TEXT_CAPTION),
-                 theme::TEXT_CAPTION, theme::TextSecondary);
+        // Что даёт характеристика — то, ради чего её вкладывают: не
+        // мельче Label (§9; И10), в ширину до числа.
+        {
+            const f32 descW = layout_.attrButton(i, false).x - layout_.dp(theme::SPACE_XXL_DP) * 2.f - tx;
+            ui_.text(rows[i].desc, tx,
+                     r.y + r.h - layout_.dp(theme::SPACE_M_DP)
+                         - ui_.textHeight(theme::TEXT_LABEL),
+                     ui_.fitScale(rows[i].desc, descW, theme::TEXT_LABEL),
+                     theme::TextSecondary);
+        }
 
         // Число — вложенное вместе с черновиком. Черновик виден
         // акцентом и прибавкой «+N»: это ещё не вложено.
@@ -253,10 +259,10 @@ void UiSystem::drawAttributesScreen(player::Player& player) {
         else if (bonus > 0)
             std::snprintf(add, sizeof(add), "%+d", bonus);
         if (add[0]) {
-            const f32 aw = ui_.textWidth(add, theme::TEXT_CAPTION);
+            const f32 aw = ui_.textWidth(add, theme::TEXT_LABEL);
             ui_.text(add, vx - layout_.dp(theme::SPACE_S_DP) - aw,
-                     r.y + (r.h - ui_.textHeight(theme::TEXT_CAPTION)) * 0.5f,
-                     theme::TEXT_CAPTION, theme::Accent);
+                     r.y + (r.h - ui_.textHeight(theme::TEXT_LABEL)) * 0.5f,
+                     theme::TEXT_LABEL, theme::Accent);
         }
 
         // ---- убавить: только из черновика ----

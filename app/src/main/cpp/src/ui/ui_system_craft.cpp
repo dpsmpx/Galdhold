@@ -113,12 +113,16 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
         f32 ty = rr.y + layout_.dp(theme::SPACE_XS_DP);
         ui_.text(name, tx, ty, theme::TEXT_LABEL, main);
         ty += ui_.textHeight(theme::TEXT_LABEL) + layout_.dp(theme::SPACE_XS_DP);
-        ui_.text(costLine, tx, ty, theme::TEXT_CAPTION, sub);
-        ty += ui_.textHeight(theme::TEXT_CAPTION)
+        // Состав и причина отказа — то, что игрок обязан прочесть:
+        // не мельче Label (§9; docs/audits/UI_UX_AUDIT_V1.md, И10).
+        const f32 textW = rr.x + rr.w - tx - layout_.dp(theme::SPACE_S_DP);
+        ui_.text(costLine, tx, ty, ui_.fitScale(costLine, textW, theme::TEXT_LABEL), sub);
+        ty += ui_.textHeight(theme::TEXT_LABEL)
             + layout_.dp(theme::SPACE_XS_DP);
         if (!canNow) {
-            ui_.text(crafting::statusString(status), tx, ty,
-                     theme::TEXT_CAPTION, pressed ? theme::Ink : theme::Danger);
+            const char* why = crafting::statusString(status);
+            ui_.text(why, tx, ty, ui_.fitScale(why, textW, theme::TEXT_LABEL),
+                     pressed ? theme::Ink : theme::Danger);
         }
     };
 
@@ -209,6 +213,15 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
 
         const f32 px = pane.x + pad;
         f32 py = pane.y + pad;
+        // Строки сведений — Label в ширину панели, с переносом по
+        // словам: игрок обязан их прочесть (§9), а «Инструмент: … или
+        // лучше» на 1280x720 уходила за рамку, сжатая же до пикселя
+        // шрифта — не читалась (docs/audits/UI_UX_AUDIT_V1.md, И10).
+        const f32 lineW = pane.x + pane.w - pad - px;
+        auto paneLine = [&](const char* s, UiColor c) {
+            py += ui_.textWrapped(s, px, py, lineW, theme::TEXT_LABEL, c)
+                + layout_.dp(theme::SPACE_S_DP);
+        };
 
         if (selectedRecipeIdx >= 0 && selectedRecipeIdx < nRep) {
             // ---- Починка ----
@@ -219,21 +232,15 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
             char dur[96];
             std::snprintf(dur, sizeof(dur), cfg::tr("Durability %u / %u"),
                           (unsigned)(maxD - std::min(o.wear, maxD)), (unsigned)maxD);
-            ui_.text(dur, px, py, theme::TEXT_CAPTION,
-                     o.wear >= maxD ? theme::Danger : theme::TextSecondary);
-            py += ui_.textHeight(theme::TEXT_CAPTION) + layout_.dp(theme::SPACE_S_DP);
-            if (o.slot == crafting::REPAIR_HAND) {
-                ui_.text(cfg::tr("In hand"), px, py, theme::TEXT_CAPTION, theme::TextSecondary);
-                py += ui_.textHeight(theme::TEXT_CAPTION) + layout_.dp(theme::SPACE_S_DP);
-            }
+            paneLine(dur, o.wear >= maxD ? theme::Danger : theme::TextSecondary);
+            if (o.slot == crafting::REPAIR_HAND)
+                paneLine(cfg::tr("In hand"), theme::TextSecondary);
             if (o.station != crafting::StationType::None) {
                 char where[96];
                 std::snprintf(where, sizeof(where), cfg::tr("At: %s"),
                               crafting::stationName(o.station));
-                ui_.text(where, px, py, theme::TEXT_CAPTION,
-                         o.status == crafting::CraftStatus::MissingStation
-                             ? theme::Danger : theme::TextSecondary);
-                py += ui_.textHeight(theme::TEXT_CAPTION) + layout_.dp(theme::SPACE_S_DP);
+                paneLine(where, o.status == crafting::CraftStatus::MissingStation
+                                    ? theme::Danger : theme::TextSecondary);
             }
             py += layout_.dp(theme::SPACE_S_DP);
             ui_.text(T(StrKey::Craft_Ingredients), px, py, theme::TEXT_LABEL,
@@ -271,18 +278,15 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
             char lvlBuf[64];
             std::snprintf(lvlBuf, sizeof(lvlBuf), cfg::tr("Level %u"),
                           (unsigned)r.requiredLevel);
-            ui_.text(lvlBuf, px, py, theme::TEXT_CAPTION, theme::TextSecondary);
-            py += ui_.textHeight(theme::TEXT_CAPTION) + layout_.dp(theme::SPACE_S_DP);
+            paneLine(lvlBuf, theme::TextSecondary);
 
             // Чем работают: инструмент не тратится, но без него никак.
             if (r.tool != world::Tool::None) {
                 char toolBuf[128];
                 std::snprintf(toolBuf, sizeof(toolBuf), cfg::tr("Tool: %s or better"),
                               items::items().name(items::simplestTool(r.tool, r.toolTier)));
-                ui_.text(toolBuf, px, py, theme::TEXT_CAPTION,
-                         ar.status == crafting::CraftStatus::MissingTool
-                             ? theme::Danger : theme::TextSecondary);
-                py += ui_.textHeight(theme::TEXT_CAPTION) + layout_.dp(theme::SPACE_S_DP);
+                paneLine(toolBuf, ar.status == crafting::CraftStatus::MissingTool
+                                      ? theme::Danger : theme::TextSecondary);
             }
             // Что умеет инструмент — прямо в рецепте: делая кирку,
             // хочется знать, возьмёт ли она руду.
@@ -291,8 +295,7 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
                 char dur[64];
                 std::snprintf(dur, sizeof(dur), cfg::tr("Durability: %u"),
                               (unsigned)od.maxDurability);
-                ui_.text(dur, px, py, theme::TEXT_CAPTION, theme::TextSecondary);
-                py += ui_.textHeight(theme::TEXT_CAPTION) + layout_.dp(theme::SPACE_S_DP);
+                paneLine(dur, theme::TextSecondary);
             }
             py += layout_.dp(theme::SPACE_S_DP);
 
@@ -425,12 +428,12 @@ void UiSystem::drawTradeScreen(player::Player& player) {
         // Вторая строка: цена, если сделка возможна, иначе причина
         // отказа. Цена без сделки — обещание, которого не будет.
         const f32 line2 = rr.y + rr.h - pad
-                        - ui_.textHeight(theme::TEXT_CAPTION);
+                        - ui_.textHeight(theme::TEXT_LABEL);
         const std::string line = ok
             ? std::string(cfg::trf("%u gold", (unsigned)q.unitPrice))
             : std::string(trade::statusString(q.result));
-        ui_.text(fitText(line, textW, theme::TEXT_CAPTION),
-                 rr.x + pad, line2, theme::TEXT_CAPTION,
+        ui_.text(fitText(line, textW, theme::TEXT_LABEL),
+                 rr.x + pad, line2, theme::TEXT_LABEL,
                  ok ? (pressed ? theme::Ink : theme::Accent)
                     : theme::TextDisabled);
     };
@@ -630,8 +633,11 @@ void UiSystem::drawEnchantScreen(player::Player& player) {
 
         char cost[64];
         std::snprintf(cost, sizeof(cost), cfg::tr("%u gold"), r.goldCost);
-        ui_.text(cost, tx, ty, theme::TEXT_CAPTION, pressed ? theme::Ink : theme::Accent);
-        ty += ui_.textHeight(theme::TEXT_CAPTION)
+        // Цена и состав — не мельче Label (И10), в ширину строки.
+        const f32 rowTextW = rr.x + rr.w - tx - layout_.dp(theme::SPACE_S_DP);
+        ui_.text(cost, tx, ty, ui_.fitScale(cost, rowTextW, theme::TEXT_LABEL),
+                 pressed ? theme::Ink : theme::Accent);
+        ty += ui_.textHeight(theme::TEXT_LABEL)
             + layout_.dp(theme::SPACE_XS_DP);
 
         char mats[192] = {};
@@ -642,7 +648,7 @@ void UiSystem::drawEnchantScreen(player::Player& player) {
                           items::items().name(m.itemId), (unsigned)m.count);
             std::strncat(mats, piece, sizeof(mats) - std::strlen(mats) - 1);
         }
-        ui_.text(mats, tx, ty, theme::TEXT_CAPTION, sub);
+        ui_.text(mats, tx, ty, ui_.fitScale(mats, rowTextW, theme::TEXT_LABEL), sub);
     }
     ui_.clearClip();
 

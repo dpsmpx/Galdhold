@@ -528,6 +528,9 @@ public:
     /// Карточка слота на экране сохранения, с прокруткой. Одна на
     /// рисование и касание: столбцов три, на узком экране меньше.
     Rect saveCardRect(u32 profile, u32 slot) const;
+    /// Карточка мира на экране миров, с прокруткой: три столбца, на
+    /// узком экране меньше; рост — как при трёх рядах.
+    Rect worldCardRect(u32 profile, u32 slot) const;
 
     // ---- Crafting ----
     crafting::StationType nearbyStation = crafting::StationType::None;
@@ -1438,6 +1441,7 @@ private:
     /// Карточки сохранений. Девять штук в полный рост на
     /// бюджетный экран не помещаются.
     Scroll saveScroll;
+    Scroll worldsScroll;
     /// Список рецептов алтаря. Он длиннее экрана: шестнадцать
     /// ступеней, а помещается пять-шесть.
     Scroll enchantScroll;

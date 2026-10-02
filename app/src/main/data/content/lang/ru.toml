@@ -426,7 +426,7 @@
 "ENDURANCE" = "СТОЙКОСТЬ"
 "WISDOM" = "МУДРОСТЬ"
 "+MELEE DAMAGE, +CRIT DAMAGE" = "+УРОН В БЛИЖНЕМ БОЮ, +УРОН ОТ КРИТА"
-"+ATTACK SPEED, +CRIT, +MOVE" = "+СКОРОСТЬ УДАРА, +КРИТ, +СКОРОСТЬ ДВИЖЕНИЯ"
+"+ATTACK SPEED, +CRIT, +MOVE" = "+СКОРОСТЬ УДАРА И ДВИЖЕНИЯ, +КРИТ"
 "+MANA, +SPELL POWER" = "+МАНА, +СИЛА ЗАКЛИНАНИЙ"
 "+HEALTH, +RESIST, +STAMINA" = "+ЗДОРОВЬЕ, +СОПРОТИВЛЕНИЕ, +ВЫНОСЛИВОСТЬ"
 "Skill Points: %d" = "Очки навыков: %d"

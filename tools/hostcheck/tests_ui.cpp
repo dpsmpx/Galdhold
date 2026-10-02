@@ -4163,6 +4163,14 @@ void testSaveSlotsNeverReplaceSilently() {
         std::snprintf(m, sizeof(m), "%dx%d @%d: карточка %.0f dp", sz[0], sz[1], sz[2],
                       (double)(c.w / r2.sys.layout().dp(1.f)));
         check(c.w + 0.5f >= r2.sys.layout().dp(ui::HudLayout::SAVE_CARD_MIN_W_DP), m);
+        // Карточка мира — то же правило: в три столбца на 1280x720
+        // подписи её кнопок ужимались до пикселя шрифта (И10).
+        r2.sys.screen = ui::Screen::Worlds;
+        r2.frame();
+        const ui::Rect wcard = r2.sys.worldCardRect(0, 0);
+        std::snprintf(m, sizeof(m), "%dx%d @%d: карточка мира %.0f dp", sz[0], sz[1], sz[2],
+                      (double)(wcard.w / r2.sys.layout().dp(1.f)));
+        check(wcard.w + 0.5f >= r2.sys.layout().dp(ui::HudLayout::WORLD_CARD_MIN_W_DP), m);
     }
 }
 
