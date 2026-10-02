@@ -13,6 +13,10 @@ enum class BufferUsage {
     Index,
     Uniform,
     Staging,
+    /// Обратное чтение: сюда КОПИРУЮТ (кадр с экрана), а читает
+    /// процессор. Противоположность Staging по направлению, и потому
+    /// другой флаг: копировать в буфер без TRANSFER_DST нельзя.
+    Readback,
 };
 
 /// Buffer — владеет VkBuffer + VkDeviceMemory.

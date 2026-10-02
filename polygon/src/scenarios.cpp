@@ -625,13 +625,238 @@ constexpr u32 GPU_STEP_COUNT = sizeof(GPU_STEPS) / sizeof(GPU_STEPS[0]);
 
 } // namespace
 
+// ============================================================
+// Картинка на экране — числами
+// ============================================================
+//
+// То, что до сих пор проверялось глазом на телефоне: сцена во весь
+// экран, без каймы по краю и без обрывков прошлого кадра. Снимок
+// показанного кадра (vk::Context::requestFrameShot) отвечает на это
+// числами, и числа ложатся в журнал: человеку остаётся отдать журнал.
+//
+// Мир один на все шаги и неподвижен — площадка без воды, растений и
+// команд телам, небо выставлено раз. Поэтому разница между кадрами —
+// это разрешение и сглаживание, и ничто другое. Разрешение со
+// сглаживанием меняются НА ХОДУ, без пересоздания мира: именно так их
+// меняет меню игры, и именно на этом ломалась картинка на Mali-G57.
+
+namespace {
+
+struct ShotStep {
+    const char*          name;
+    i32                  scale;    ///< разрешение сцены, %
+    config::AntiAliasing aa;
+};
+
+// Опорный шаг — первый: родное разрешение без сглаживания. Дальше —
+// MSAA 4x от 95 до 50 процентов (на чём у тестировщика шла кайма),
+// MSAA 2x, FXAA и возвращение к родному: вернуться должно так же
+// чисто, как уйти.
+constexpr ShotStep SHOT_STEPS[] = {
+    { "100% без сглаживания (опора)", 100, config::AntiAliasing::Off  },
+    { "95% + MSAA 4x",                 95, config::AntiAliasing::Msaa4 },
+    { "85% + MSAA 4x",                 85, config::AntiAliasing::Msaa4 },
+    { "70% + MSAA 4x",                 70, config::AntiAliasing::Msaa4 },
+    { "50% + MSAA 4x",                 50, config::AntiAliasing::Msaa4 },
+    { "50% + MSAA 2x",                 50, config::AntiAliasing::Msaa2 },
+    { "70% + FXAA",                    70, config::AntiAliasing::Fxaa  },
+    { "100% + FXAA",                  100, config::AntiAliasing::Fxaa  },
+    { "назад на 100% без сглаживания", 100, config::AntiAliasing::Off  },
+};
+constexpr u32 SHOT_STEP_COUNT = sizeof(SHOT_STEPS) / sizeof(SHOT_STEPS[0]);
+
+/// Сколько кадров даётся шагу до снимка: пересоздание картинки сцены,
+/// пересборка конвейеров и пара кадров на устоявшуюся картинку.
+constexpr u32 SHOT_SETTLE = 12;
+
+/// Цвет, которым очищается проход экрана, когда очистка есть. Пустая
+/// точка — это он.
+constexpr u8 CLEAR_R = 0, CLEAR_G = 0, CLEAR_B = 0;
+
+/// Два снимка шага: день от камеры A и вечер от камеры B. Сцена та же,
+/// свет и взгляд другие — значит всё, что рисуется заново, обязано
+/// поменяться, а что осталось от прошлого кадра — нет.
+///
+/// Меняется и свет, и взгляд, потому что у каждого есть слепое место:
+/// угол площадки под светильником от смены неба почти не меняется
+/// (0.7% яркости — светит ему лампа, а не солнце), а ровное небо почти
+/// не меняется от доворота камеры. Вместе они не оставляют на кадре
+/// места, которое могло бы не измениться.
+constexpr f32 SKY_DAY     = 0.35f;
+constexpr f32 SKY_EVENING = 0.72f;
+constexpr f32 SHOT_YAW    = 3.14159f;
+constexpr f32 SHOT_YAW_B  = SHOT_YAW + 0.12f;
+constexpr f32 SHOT_PITCH  = -0.45f;
+
+
+
+/// Докуда плитки двух кадров одной сцены могут разойтись. Смена
+/// разрешения и сглаживания даёт по всем плиткам небольшое ровное
+/// расхождение; обрывок прошлого кадра или мусор в полосе — большое в
+/// своих. Порог между этими двумя случаями.
+constexpr f32 TILE_LIMIT = 0.12f;
+
+} // namespace
+
+void AutoScript::shotBefore(PolygonApp& app) {
+    if (shot_ >= SHOT_STEP_COUNT || !app.drawing()) return;
+    const ShotStep& s = SHOT_STEPS[shot_];
+    if (!shotStarted_) {
+        if (shot_ == 0) {
+            group("полигон: картинка на экране — числами");
+            // Площадка: ни воды, ни растений — кадр стои́т, и разница
+            // между шагами не может прийти от содержимого.
+            app.setQuality(config::QualityLevel::Medium);
+            app.restartWorld(WorldKind::Plaza, 7);
+            app.sim().waitForGround(30.f);
+            app.overviewCamera({ 0.f, (f32)FLOOR_Y + 9.f, 16.f }, SHOT_YAW, SHOT_PITCH);
+            app.setSky(SKY_DAY, 0.f);
+        }
+        config::GraphicsSettings& g = app.settings().graphics;
+        g.preset       = config::GraphicsPreset::Custom;
+        g.renderScale  = s.scale;
+        g.antiAliasing = s.aa;
+        // Динамическое разрешение здесь не к месту: оно меняло бы
+        // масштаб само, и шаг мерил бы не то, что в нём написано.
+        g.dynamicRes   = config::DynamicResolution::Off;
+        app.overviewCamera({ 0.f, (f32)FLOOR_Y + 9.f, 16.f }, SHOT_YAW, SHOT_PITCH);
+        app.setSky(SKY_DAY, 0.f);
+        shotStarted_ = true;
+        shotFrames_  = 0;
+        shotAsked_   = false;
+        shotTake_    = 0;
+    }
+}
+
+bool AutoScript::shotAfter(PolygonApp& app) {
+    const ShotStep& s = SHOT_STEPS[shot_];
+    // Первый снимок — после того, как картинка сцены пересоздана и кадр
+    // устоялся. Второй — сразу за сменой света и взгляда, а не через
+    // несколько кадров: полоса, не перерисованная сейчас, через три
+    // кадра успеет обновиться по кругу картинок цепочки показа и станет
+    // неотличима от правильной.
+    const u32 settle = shotTake_ == 0 ? SHOT_SETTLE : 1;
+    if (++shotFrames_ < settle) return true;
+
+    // Кадр снимается в два приёма: просьба — после одного кадра,
+    // снимок — после следующего, когда копия записана и кадр ушёл.
+    if (!shotAsked_) {
+        app.vk().requestFrameShot();
+        shotAsked_ = true;
+        return true;
+    }
+
+    auto nextStep = [&] {
+        ++shot_;
+        shotStarted_ = false;
+        return shot_ < SHOT_STEP_COUNT;
+    };
+
+    char msg[320];
+    vk::Context::FrameShot frame;
+    if (!app.vk().fetchFrameShot(frame)) {
+        std::snprintf(msg, sizeof(msg), "%s: снимок кадра получен", s.name);
+        check(false, msg);
+        return nextStep();
+    }
+    const ShotStats st = statsOf(frame, CLEAR_R, CLEAR_G, CLEAR_B);
+    say("       %s, %s: %s", s.name,
+        shotTake_ == 0 ? "день, камера A" : "вечер, камера B", describe(st).c_str());
+
+    if (shotTake_ == 0) {
+        std::snprintf(msg, sizeof(msg), "%s: кадр не пустой (не цветом очистки %.1f%% точек)",
+                      s.name, (double)(st.coverage * 100.f));
+        check(st.coverage > 0.5f, msg);
+
+        // Кайма от пониженного разрешения, если проход экрана её
+        // очистил, — это точки цвета очистки по самому краю.
+        std::snprintf(msg, sizeof(msg), "%s: каймы по краю нет (пустых точек %u)",
+                      s.name, st.edgeHoles);
+        check(st.edgeHoles == 0, msg);
+
+        if (shot_ == 0) {
+            reference_ = st;
+        } else {
+            // Сцена закрывает экран так же, как на родном разрешении.
+            const f32 drift = std::fabs(st.coverage - reference_.coverage);
+            std::snprintf(msg, sizeof(msg),
+                          "%s: закрывает экран как опорный кадр (разница покрытия %.2f%%)",
+                          s.name, (double)(drift * 100.f));
+            check(drift < 0.01f, msg);
+
+            u32 which = 0;
+            const f32 worst = worstTile(reference_, st, &which);
+            std::snprintf(msg, sizeof(msg),
+                          "%s: кадр тот же, что на родном разрешении — "
+                          "наибольшее расхождение плитки %.3f (плитка %u,%u)",
+                          s.name, (double)worst, which % ShotStats::TILES,
+                          which / ShotStats::TILES);
+            check(worst < TILE_LIMIT, msg);
+        }
+
+        // Сведение обязано читать нынешнюю картинку сцены: на смене
+        // разрешения и сглаживания она пересоздаётся.
+        if (app.vk().sceneOffscreen()) {
+            std::snprintf(msg, sizeof(msg),
+                          "%s: сведение читает нынешнюю картинку сцены (%ux%u)",
+                          s.name, app.vk().sceneExtent().width, app.vk().sceneExtent().height);
+            check(app.render()->compositeSceneGeneration() == app.vk().scene().generation(), msg);
+        }
+
+        // Второй снимок — та же сцена при другом свете и другом взгляде.
+        day_ = st;
+        app.overviewCamera({ 0.f, (f32)FLOOR_Y + 9.f, 16.f }, SHOT_YAW_B, SHOT_PITCH);
+        app.setSky(SKY_EVENING, 0.f);
+        shotTake_  = 1;
+        shotFrames_ = 0;
+        shotAsked_  = false;
+        return true;
+    }
+
+    // ---- Кадр рисуется заново ВЕСЬ ----
+    //
+    // Проход экрана кадр не очищает: что сведение не закрыло, остаётся
+    // от прошлого кадра. На неподвижной сцене такой остаток выглядит
+    // правильным, поэтому небо сменилось: перерисованное поменялось,
+    // остаток прошлого кадра — нет.
+    u32 which = 0;
+    const u32 stale = staleTiles(day_, st, &which);
+    char where[48] = "";
+    if (stale)
+        std::snprintf(where, sizeof(where), ", первая %u,%u",
+                      which % ShotStats::TILES, which / ShotStats::TILES);
+    std::snprintf(msg, sizeof(msg),
+                  "%s: со сменой света и взгляда перерисован весь кадр — плиток от "
+                  "прошлого кадра %u из %u%s",
+                  s.name, stale, ShotStats::TILES * ShotStats::TILES, where);
+    check(stale == 0, msg);
+
+    // Края — по отдельности: полоса в две точки шириной в плитке
+    // высотой в шестьдесят растворяется, а именно она и остаётся от
+    // прошлого кадра, когда сведение не дотянулось до края.
+    u32 whichSide = 0;
+    const u32 sides = staleSides(day_, st, &whichSide);
+    std::snprintf(msg, sizeof(msg),
+                  "%s: и все четыре края вместе с ним (сторон от прошлого кадра %u%s%s)",
+                  s.name, sides, sides ? ", первая — " : "",
+                  sides ? ShotStats::sideName(whichSide) : "");
+    check(sides == 0, msg);
+
+    app.overviewCamera({ 0.f, (f32)FLOOR_Y + 9.f, 16.f }, SHOT_YAW, SHOT_PITCH);
+    app.setSky(SKY_DAY, 0.f);
+    return nextStep();
+}
+
 void AutoScript::before(PolygonApp& app, u32) {
     if (!logicDone_) {
         logic(app);
         logicDone_ = true;
         group("полигон: кадр движка — миры и уровни графики");
     }
-    if (step_ >= GPU_STEP_COUNT) return;
+    if (step_ >= GPU_STEP_COUNT) {
+        if (!shotsDone_) shotBefore(app);
+        return;
+    }
     const GpuStep& s = GPU_STEPS[step_];
     if (!app.drawing()) return;
     if (!stepStarted_) {
@@ -691,10 +916,31 @@ bool AutoScript::after(PolygonApp& app, u32) {
     if (step_ < GPU_STEP_COUNT) {
         if (!app.drawing()) {
             for (; step_ < GPU_STEP_COUNT; ++step_) skip(GPU_STEPS[step_].name);
+            for (; shot_ < SHOT_STEP_COUNT; ++shot_) skip(SHOT_STEPS[shot_].name);
+            shotsDone_ = true;
             return false;
         }
         gpuStep(app);
-        return step_ < GPU_STEP_COUNT;
+        return true;
+    }
+    if (!shotsDone_) {
+        // Снимок умеет не всякая цепочка показа: без TRANSFER_SRC у её
+        // картинок кадр не прочитать, и проверки пропускаются — но об
+        // этом сказано, а не промолчано.
+        if (!app.vk().frameShotSupported()) {
+            group("полигон: картинка на экране — числами");
+            for (; shot_ < SHOT_STEP_COUNT; ++shot_) {
+                ++result_.skipped;
+                say("    --   %s (цепочка показа не отдаёт кадр)", SHOT_STEPS[shot_].name);
+            }
+            shotsDone_ = true;
+            return false;
+        }
+        if (shotAfter(app)) return true;
+        shotsDone_ = true;
+        // Экран возвращается к тому, с чем полигон живёт дальше.
+        app.setQuality(app.options().quality);
+        return false;
     }
     return false;
 }

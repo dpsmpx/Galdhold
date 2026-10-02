@@ -441,6 +441,12 @@ bool Context::createSwapchain() {
     ci.imageExtent      = swapExtent_;
     ci.imageArrayLayers = 1;
     ci.imageUsage       = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    // Чтение показанного кадра (снимок для проверок, requestFrameShot)
+    // — только если поверхность его позволяет. Просить больше, чем
+    // позволено, нельзя: цепочка не создастся вовсе, и телефон
+    // останется без картинки из-за проверки, которая ему не нужна.
+    shotUsage_ = (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
+    if (shotUsage_) ci.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     ci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     ci.preTransform     = surfaceTransform_;
     ci.compositeAlpha   = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
@@ -653,6 +659,11 @@ void Context::destroySwapchainSync() {
 
 void Context::destroySwapchain() {
     vkDeviceWaitIdle(device_);
+    // Снимок привязан к размеру цепочки: с нею и уходит.
+    shot_.destroy();
+    shotExtent_ = {0, 0};
+    shotWanted_ = false;
+    shotCopied_ = false;
     for (auto fb : framebuffers_) vkDestroyFramebuffer(device_, fb, nullptr);
     framebuffers_.clear();
     vkDestroyImageView(device_, depthView_, nullptr); depthView_ = VK_NULL_HANDLE;
@@ -1039,6 +1050,14 @@ void Context::endFrame() {
                             timeQuery_, currentFrame_ * STAMPS_PER_FRAME + 1);
         timeQueryPending_[currentFrame_] = true;
     }
+    // Снимок кадра — ПОСЛЕ метки конца кадра: копия в память не должна
+    // попасть в измеренное время, иначе замер врёт на её стоимость.
+    if (shotWanted_ && imgIdx_ < swapImages_.size()) {
+        copyFrameShot(cmdBuffers_[currentFrame_], swapImages_[imgIdx_]);
+        shotWanted_ = false;
+        shotCopied_ = true;
+        shotFrame_  = currentFrame_;
+    }
     vkEndCommandBuffer(cmdBuffers_[currentFrame_]);
 
     VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
@@ -1126,6 +1145,88 @@ void Context::endFrame() {
 
     currentFrame_ = (currentFrame_ + 1) % MAX_FRAMES;
     frameStarted_ = false;
+}
+
+// ============================================================
+// Снимок показанного кадра
+// ============================================================
+
+void Context::requestFrameShot() {
+    if (!shotUsage_) {
+        LOGW("снимок кадра: цепочка показа не умеет отдавать картинку");
+        return;
+    }
+    shotWanted_ = true;
+}
+
+void Context::copyFrameShot(VkCommandBuffer cmd, VkImage img) {
+    const VkDeviceSize need = (VkDeviceSize)swapExtent_.width * swapExtent_.height * 4;
+    if (shotExtent_.width != swapExtent_.width || shotExtent_.height != swapExtent_.height ||
+        shot_.size() < need)
+    {
+        shot_.destroy();
+        if (!shot_.create(device_, physical_, need, BufferUsage::Readback, /*hostVisible=*/true)) {
+            LOGE("снимок кадра: буфер на %llu байт не создался", (unsigned long long)need);
+            shotExtent_ = {0, 0};
+            return;
+        }
+        shotExtent_ = swapExtent_;
+    }
+
+    // Картинка цепочки после прохода лежит в PRESENT_SRC: на время
+    // копии — в TRANSFER_SRC и обратно, иначе показывать будет нечего.
+    VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    b.image = img;
+    b.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+    b.oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    b.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    b.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                         VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+
+    VkBufferImageCopy r{};
+    r.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+    r.imageExtent = { swapExtent_.width, swapExtent_.height, 1 };
+    vkCmdCopyImageToBuffer(cmd, img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                           shot_.handle(), 1, &r);
+
+    b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    b.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    b.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    b.dstAccessMask = 0;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+}
+
+bool Context::fetchFrameShot(FrameShot& out) {
+    out = FrameShot{};
+    if (!shotCopied_ || !shot_.handle() || !shotExtent_.width) return false;
+    shotCopied_ = false;
+
+    // Ждём именно тот кадр, в который записана копия.
+    if (inFlight_[shotFrame_] != VK_NULL_HANDLE)
+        vkWaitForFences(device_, 1, &inFlight_[shotFrame_], VK_TRUE, UINT64_MAX);
+
+    const u8* src = (const u8*)shot_.map();
+    if (!src) return false;
+
+    out.width  = shotExtent_.width;
+    out.height = shotExtent_.height;
+    out.rgba.resize((usize)out.width * out.height * 4);
+    // Цепочка показа чаще всего BGRA: порядок каналов приводим к RGBA
+    // здесь, чтобы читающий снимок не знал про формат поверхности.
+    const bool bgr = swapFormat_ == VK_FORMAT_B8G8R8A8_UNORM ||
+                     swapFormat_ == VK_FORMAT_B8G8R8A8_SRGB;
+    for (usize i = 0; i < (usize)out.width * out.height; ++i) {
+        const u8* s = src + i * 4;
+        u8* d = out.rgba.data() + i * 4;
+        d[0] = bgr ? s[2] : s[0];
+        d[1] = s[1];
+        d[2] = bgr ? s[0] : s[2];
+        d[3] = s[3];
+    }
+    return true;
 }
 
 void Context::shutdown() {

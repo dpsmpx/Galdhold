@@ -4,6 +4,7 @@
  */
 #pragma once
 #include "../core/types.h"
+#include "vk_buffer.h"
 #include "vk_scene_target.h"
 #include "../platform/window.h"
 #include <vulkan/vulkan.h>
@@ -297,6 +298,36 @@ public:
 
     void waitIdle() const { if (device_) vkDeviceWaitIdle(device_); }
 
+    // ---- Снимок показанного кадра ----
+    //
+    // На телефоне о картинке нельзя спросить никого, кроме глаза
+    // человека: слоя проверки там нет, а журнал говорит про вызовы, не
+    // про пиксели. Кайма по краю, обрывок старого кадра, сцена не на
+    // весь экран — всё это видно глазами и никак иначе. Снимок
+    // переводит это в числа: показанный кадр копируется в память, и
+    // проверка считает по нему покрытие, край и расхождение с опорным
+    // кадром (polygon/src/shots.h).
+    //
+    // Только для проверок и замеров: копия кадра стоит пропускной
+    // способности, и в игре её никто не просит.
+
+    /// Снимок: ширина, высота и пиксели RGBA8 слева сверху.
+    struct FrameShot {
+        u32 width = 0, height = 0;
+        std::vector<u8> rgba;
+        bool valid() const { return width && height && rgba.size() == (usize)width * height * 4; }
+    };
+
+    /// Умеет ли цепочка показа отдавать кадр: нужен TRANSFER_SRC у её
+    /// картинок, а его даёт не всякая поверхность.
+    bool frameShotSupported() const { return shotUsage_; }
+    /// Скопировать СЛЕДУЮЩИЙ показанный кадр. Снимок забирается
+    /// fetchFrameShot после того, как кадр нарисован.
+    void requestFrameShot();
+    /// Отдать снимок, дождавшись кадра. false — снимка нет: его не
+    /// просили, цепочка не умеет или кадр потерялся.
+    bool fetchFrameShot(FrameShot& out);
+
 private:
     VkSurfaceTransformFlagBitsKHR surfaceTransform_ =
         VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
@@ -410,6 +441,15 @@ private:
     f32                      timestampPeriod_ = 0.f;   ///< нс на такт; 0 — меток нет
     bool                     timeQueryPending_[MAX_FRAMES] = {};
     f32                      lastGpuMs_ = 0.f;
+
+    // ---- Снимок кадра ----
+    Buffer      shot_;
+    VkExtent2D  shotExtent_{0, 0};
+    bool        shotUsage_ = false;    ///< цепочка создана с TRANSFER_SRC
+    bool        shotWanted_ = false;   ///< просили на следующий кадр
+    bool        shotCopied_ = false;   ///< копия записана в кадр слота
+    u32         shotFrame_ = 0;        ///< слот кадра, в котором копия
+    void copyFrameShot(VkCommandBuffer cmd, VkImage img);
     /// Меток на кадр: начало, конец и по одной на проход.
     static constexpr u32     STAMPS_PER_FRAME = 2 + GPU_PASSES;
     /// Сколько меток проходов уже записано в текущий командный буфер.

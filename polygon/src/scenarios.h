@@ -11,6 +11,7 @@
  */
 #pragma once
 #include "app.h"
+#include "shots.h"
 
 namespace polygon {
 
@@ -45,6 +46,10 @@ public:
 private:
     void logic(PolygonApp& app);
     bool gpuStep(PolygonApp& app);
+    /// Шаги «картинка числами»: снимок показанного кадра и счёт по нему.
+    /// Идут после шагов кадра, на одном и том же неподвижном мире.
+    void shotBefore(PolygonApp& app);
+    bool shotAfter(PolygonApp& app);
 
     AutoResult result_;
     bool       journal_ = false;
@@ -52,6 +57,19 @@ private:
     u32        step_ = 0;       ///< шаг проверок кадра
     u32        stepFrames_ = 0;
     bool       stepStarted_ = false;
+
+    u32        shot_ = 0;        ///< шаг снимков
+    u32        shotFrames_ = 0;
+    bool       shotStarted_ = false;
+    bool       shotAsked_ = false;
+    bool       shotsDone_ = false;
+    /// Шаг снимает кадр дважды: при дневном небе и при вечернем. Второй
+    /// отвечает, что кадр рисуется заново весь, а не местами.
+    u32        shotTake_ = 0;
+    ShotStats  day_;
+    /// Опорный кадр: первый шаг — родное разрешение без сглаживания.
+    /// С ним сравниваются плитки остальных.
+    ShotStats  reference_;
 };
 
 } // namespace polygon

@@ -14,12 +14,19 @@
 (в каждом отдельном файле всё выглядит правильно).
 
 Два списка. «Мёртвые» — объявления, которых не зовёт никто: ни игра,
-ни проверки, ни инструменты. Их удаляют или подключают, и с --strict
-(так скрипт зовёт run.sh) непустой список роняет сборку. «Только для
-проверок» — то, что зовут одни tools/: заготовки для тестов
-(questTrackerRect, graphicsRowRect) и эталоны, с которыми тесты
-сверяют быстрый путь (TerrainGenerator::oreAt). Этот список читают
+ни проверки, ни инструменты, ни полигон. Их удаляют или подключают, и
+с --strict (так скрипт зовёт run.sh) непустой список роняет сборку.
+«Не из игры» — то, что зовут одни tools/ и polygon/: заготовки для
+тестов (questTrackerRect, graphicsRowRect), эталоны, с которыми тесты
+сверяют быстрый путь (TerrainGenerator::oreAt), и то, что движок даёт
+второму потребителю — полигону (DECISIONS, Р5). Этот список читают
 глазами: система, которую игра не зовёт, прячется и здесь.
+
+Полигон считается звонящим, а не «никем», потому что он — второй
+потребитель движка, а не инструмент сборки: движок обязан годиться и
+ему. Пока его здесь не было, движковый снимок кадра
+(vk::Context::requestFrameShot), которым полигон меряет картинку на
+устройстве, читался как мёртвый код.
 
 Взятие адреса (&Класс::метод) считается вызовом, строка, начатая
 словом оператора (return, else, case), — не объявлением.
@@ -34,6 +41,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SRC = ROOT / "app/src/main/cpp/src"
 TOOLS = ROOT / "tools"
+POLYGON = ROOT / "polygon/src"
 
 # Объявление функции в заголовке: возвращаемый тип, имя, скобки, ';'
 #
@@ -97,6 +105,7 @@ def main():
     texts = {p: strip_comments(p.read_text(encoding="utf-8", errors="ignore")) for p in files}
     tool_files = [p for p in sorted(TOOLS.rglob("*.cpp")) + sorted(TOOLS.rglob("*.h"))
                   if "include" not in p.parts]
+    tool_files += sorted(POLYGON.rglob("*.cpp")) + sorted(POLYGON.rglob("*.h"))
     tool_texts = {p: strip_comments(p.read_text(encoding="utf-8", errors="ignore"))
                   for p in tool_files}
 
@@ -125,7 +134,7 @@ def main():
     print(f"мёртвых (не зовёт никто): {len(dead)}")
     for name, hdr in dead:
         print(f"  {name:<32} {hdr}")
-    print(f"\nтолько для проверок и инструментов: {len(tools_only)}")
+    print(f"\nне из игры — проверки, инструменты, полигон: {len(tools_only)}")
     for name, hdr in tools_only:
         print(f"  {name:<32} {hdr}")
     print(

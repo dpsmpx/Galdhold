@@ -52,6 +52,7 @@ bool Buffer::create(VkDevice dev, VkPhysicalDevice phys,
         case BufferUsage::Index:   vkUsage = VK_BUFFER_USAGE_INDEX_BUFFER_BIT; break;
         case BufferUsage::Uniform: vkUsage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT; break;
         case BufferUsage::Staging: vkUsage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT; break;
+        case BufferUsage::Readback: vkUsage = VK_BUFFER_USAGE_TRANSFER_DST_BIT; break;
     }
     // Буфер в памяти GPU процессор не видит: наполнить его можно только
     // копированием из промежуточного, а копировать в буфер без этого
