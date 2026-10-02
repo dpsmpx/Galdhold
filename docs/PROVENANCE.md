@@ -123,8 +123,11 @@
 | Vulkan-Headers | v1.3.280 | Apache-2.0 или MIT | объявления |
 | android_native_app_glue | NDK 26.1.10909125 | Apache-2.0 | вкомпилирован |
 | LLVM libc++ | NDK 26.1.10909125 | Apache-2.0 с исключениями LLVM | `libc++_shared.so` в APK |
-| SDL3 | release-3.4.16 | zlib | только сборка для компьютера |
-| zlib | системная | zlib | не распространяется |
+| SDL3 | release-3.4.16 | zlib | сборки для компьютера; в Windows — статически |
+| zlib | Android и Linux — системная; Windows — 1.3.1, коммит `51b7f2ab` | zlib | Android и Linux — не распространяется; Windows — вкомпилирована |
+| рантайм MinGW-w64 | 11.0.1, пакеты Ubuntu 24.04 | ZPL-2.1 и другие (текст — в уведомлениях) | только Windows, статически |
+| winpthreads | 11.0.1, пакеты Ubuntu 24.04 | MIT и BSD-3-Clause | только Windows, статически |
+| libstdc++ и libgcc | GCC 13, пакеты Ubuntu 24.04 | GPL-3.0 с исключением для библиотек времени выполнения GCC | только Windows, статически; исключение снимает требования к программе |
 
 ## 7. Проверка исходников на чужие лицензии
 

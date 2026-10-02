@@ -9871,7 +9871,8 @@ void testLegalScreen() {
     const std::string& notes = probe.legalNotices();
     check(notes.size() > 1000, "уведомления читаются из ассетов");
     for (const char* c : { "GLM", "EnTT", "toml++", "Vulkan-Headers",
-                           "android_native_app_glue", "libc++", "SDL3", "zlib" }) {
+                           "android_native_app_glue", "libc++", "SDL3", "zlib",
+                           "MinGW-w64 runtime", "winpthreads" }) {
         std::snprintf(m, sizeof(m), "в уведомлениях есть %s", c);
         check(notes.find(c) != std::string::npos, m);
     }

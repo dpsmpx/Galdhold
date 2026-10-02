@@ -9,8 +9,8 @@ app/src/main/legal/THIRD_PARTY_NOTICES.txt и попадают в каждый A
   * новая зависимость в third_party/ без уведомления — каталог, которого
     нет в таблице ниже, роняет проверку: добавить его текст в файл
     уведомлений и строку в таблицу;
-  * компонент NDK в сборке (android_native_app_glue, libc++_shared) без
-    уведомления;
+  * компонент NDK или набора сборки Windows (android_native_app_glue,
+    libc++_shared, рантайм MinGW-w64, winpthreads) без уведомления;
   * текст лицензии в файле уведомлений разошёлся с тем, что лежит у
     самой зависимости (новая версия поменяла строку об авторских
     правах).
@@ -33,6 +33,9 @@ THIRD_PARTY = {
                        [('Vulkan-Headers/LICENSES/MIT.txt', None),
                         ('Vulkan-Headers/LICENSES/Apache-2.0.txt', None)]),
     'SDL': ('SDL3 — https://www.libsdl.org', [('SDL/LICENSE.txt', None)]),
+    # Сборка Windows (tools/windows/build.sh): на Android и Linux zlib
+    # системная, а в Windows входит в программу.
+    'zlib': ('zlib — https://zlib.net', [('zlib/LICENSE', None)]),
 }
 # Временные каталоги получения зависимостей.
 IGNORED = {'entt-src'}
@@ -43,6 +46,12 @@ NDK = [
      'android_native_app_glue — Android NDK'),
     (os.path.join('app', 'build.gradle'), 'c++_shared', 'LLVM libc++ — https://libcxx.llvm.org'),
     (os.path.join('polygon', 'android', 'build.gradle'), 'c++_shared', 'LLVM libc++ — https://libcxx.llvm.org'),
+    # Набор сборки Windows: рантайм MinGW-w64 и winpthreads входят в
+    # программу статически.
+    (os.path.join('tools', 'windows', 'toolchain.cmake'), 'x86_64-w64-mingw32',
+     'MinGW-w64 runtime — https://www.mingw-w64.org'),
+    (os.path.join('tools', 'windows', 'toolchain.cmake'), 'x86_64-w64-mingw32',
+     'winpthreads — https://www.mingw-w64.org'),
 ]
 
 
