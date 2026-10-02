@@ -49,6 +49,12 @@ if [ "$MODE" = "polygon" ]; then
 elif [ "$MODE" = "debug" ]; then
     ./gradlew :app:assembleDebug
     APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -1)
+elif [ ! -f app/release.keystore ]; then
+    # Релиз подписывается только своим ключом (app/build.gradle); без
+    # него — отладочная сборка, а не релиз с чужой подписью.
+    echo "==> app/release.keystore нет — собираю отладочный APK (для своего телефона)."
+    ./gradlew :app:assembleDebug
+    APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -1)
 else
     ./gradlew :app:assembleRelease
     APK=$(find app/build/outputs/apk/release -name "*.apk" | head -1)

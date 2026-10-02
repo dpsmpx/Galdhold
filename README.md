@@ -596,11 +596,15 @@ dedicated server. Сетевого кода сейчас нет: на этапе
 ## Готовый APK без сборки
 
 Каждый успешный прогон CI выкладывает отладочный APK в релиз
-`latest-apk` — у него постоянный прямой адрес:
+`latest-apk`. Репозиторий закрыт (Р12), поэтому прямые ссылки без входа
+не открываются: скачивать — GitHub CLI под своим аккаунтом (один раз —
+`pkg install gh` и `gh auth login`) или со страницы релиза в браузере,
+войдя в GitHub:
 
 ```bash
-curl -L -o VoxelRPG.apk https://github.com/dpsmpx/3D_Voxel_OpenWorld_RPG/releases/download/latest-apk/VoxelRPG-debug.apk
-termux-open VoxelRPG.apk
+gh release download latest-apk -R dpsmpx/3D_Voxel_OpenWorld_RPG \
+    -p VoxelRPG-debug.apk --clobber
+termux-open VoxelRPG-debug.apk
 ```
 
 Рядом лежит `libnative-lib-unstripped.so.gz` — по ней `tools/symbolize.sh`
@@ -621,8 +625,9 @@ termux-open VoxelRPG.apk
 буфере после каждой таблицы:
 
 ```bash
-curl -L -o Polygon.apk https://github.com/dpsmpx/3D_Voxel_OpenWorld_RPG/releases/download/latest-apk/Polygon-debug.apk
-termux-open Polygon.apk
+gh release download latest-apk -R dpsmpx/3D_Voxel_OpenWorld_RPG \
+    -p Polygon-debug.apk --clobber
+termux-open Polygon-debug.apk
 cat ~/storage/shared/Android/media/com.voxelrpg.polygon/polygon.log
 ```
 
@@ -873,20 +878,26 @@ adb install -r build/apk/VoxelRPG.apk
 
 ### Release-подпись
 
-Для публикации создайте `app/release.keystore`:
+Релиз подписывается **только своим ключом**: без `app/release.keystore`
+и паролей в окружении `./gradlew assembleRelease` останавливается с
+объяснением, а `./build_gradle.sh` без ключа собирает отладочный APK.
+Подписать релиз отладочным ключом молча больше нельзя — такой APK не
+выпустить и не обновить поверх выпущенного.
+
+Создать ключ (один раз, пароль — длинный и нигде не записанный в
+репозитории):
 
 ```bash
 keytool -genkeypair \
     -keystore app/release.keystore \
     -alias release \
-    -keyalg RSA -keysize 2048 \
+    -keyalg RSA -keysize 4096 \
     -validity 10000 \
-    -storepass <YOUR_PASSWORD> \
-    -keypass <YOUR_PASSWORD> \
-    -dname "CN=VoxelRPG, O=Your Org, C=US"
+    -dname "CN=<правообладатель>, C=RU"
 ```
 
-Затем задайте переменные окружения:
+`keytool` сам спросит пароли — так они не остаются в истории оболочки.
+Перед сборкой:
 
 ```bash
 export RELEASE_KEYSTORE_PASSWORD=...
@@ -894,7 +905,11 @@ export RELEASE_KEY_ALIAS=release
 export RELEASE_KEY_PASSWORD=...
 ```
 
-Скрипт `build.sh` автоматически подхватит `release.keystore`.
+Ключ в репозиторий не попадает (`.gitignore`, проверка секретов в
+hostcheck). Потеря ключа — потеря возможности обновлять выпущенное
+приложение вне Google Play: держать две копии офлайн, отдельно от
+пароля. В Google Play — подпись Play (Play App Signing): там этот ключ
+становится ключом загрузки, и его можно сбросить через поддержку.
 
 ---
 
@@ -1143,7 +1158,10 @@ hostcheck проверяет, что платформа SDL и точка вхо
 
 ### Непрерывная интеграция
 
-`.github/workflows/build.yml` на каждый коммит:
+`.github/workflows/build.yml` — на запросе на слияние (кроме черновика)
+и в `main`; правка только документов прогона не запускает, новый пуш
+отменяет идущий прогон того же запроса. Так CI укладывается в минуты
+закрытого репозитория (Р12); в черновике проверяет hostcheck в сессии.
 
 1. **hostcheck** — весь прогон выше;
 2. **шейдеры** — отдельной задачей, `glslc` на каждый `.vert`/`.frag`;
@@ -1274,6 +1292,8 @@ hostcheck проверяет, что платформа SDL и точка вхо
 | [docs/UI_DESIGN_SYSTEM.md](docs/UI_DESIGN_SYSTEM.md) | правила интерфейса |
 | [docs/ANIMATION_SYSTEM.md](docs/ANIMATION_SYSTEM.md), [docs/ENTITY_VISUAL_ARCHITECTURE.md](docs/ENTITY_VISUAL_ARCHITECTURE.md) | оснастка, поза, походка |
 | [docs/CHARACTER_STYLE_GUIDE.md](docs/CHARACTER_STYLE_GUIDE.md), [docs/VILLAGE_STYLE_GUIDE.md](docs/VILLAGE_STYLE_GUIDE.md) | как должны выглядеть существа и деревни |
+| [docs/ORIGINALITY.md](docs/ORIGINALITY.md), [docs/PROVENANCE.md](docs/PROVENANCE.md) | чего в проекте не бывает никогда; происхождение всего, что в игре, и цепочка прав |
+| [docs/evidence/](docs/evidence/) | метки времени на состояние репозитория (`tools/evidence/stamp.sh`) |
 | [TODO.md](TODO.md) | что сейчас не закончено |
 
 ### Аудиты — `docs/audits/`
@@ -1290,12 +1310,13 @@ hostcheck проверяет, что платформа SDL и точка вхо
 | [docs/audits/TECHNOLOGY_AUDIT.md](docs/audits/TECHNOLOGY_AUDIT.md) | аудит технологического стека и его аналогов |
 | [docs/audits/SETTLEMENT_AUDIT.md](docs/audits/SETTLEMENT_AUDIT.md), [docs/audits/REGION_AUDIT.md](docs/audits/REGION_AUDIT.md) | на что легли поселение (этап 3) и регионы (этап 4) |
 | [docs/audits/TESTING_AUDIT.md](docs/audits/TESTING_AUDIT.md) | полнота проверок: что ловится, что нет и что добавить по порядку |
+| [docs/audits/PROTECTION_AUDIT.md](docs/audits/PROTECTION_AUDIT.md) | защита и лицензирование: состояние, что дают закон и площадки, план по этапам |
 
 ### Направление — `docs/direction/`
 
 | Файл | О чём |
 |------|-------|
-| [docs/direction/DECISIONS.md](docs/direction/DECISIONS.md) | архитектурные решения Р0–Р11, модель проекта, порядок этапов, отложенное и история решений |
+| [docs/direction/DECISIONS.md](docs/direction/DECISIONS.md) | архитектурные решения Р0–Р12, модель проекта, порядок этапов, отложенное и история решений |
 | [docs/direction/TECHNICAL_TASK.md](docs/direction/TECHNICAL_TASK.md) | исходное техзадание — архив: проект его перерос, опорой оно не служит |
 | [docs/direction/AAA_DIRECTION.md](docs/direction/AAA_DIRECTION.md), [docs/direction/AI_ITERATIONS.md](docs/direction/AI_ITERATIONS.md) | куда игре расти и что по этому списку уже сделано |
 | [docs/direction/CUBE_WORLD_COMPARISON.md](docs/direction/CUBE_WORLD_COMPARISON.md) | сравнение с Cube World: визуальный стиль и перемещение |
@@ -1408,45 +1429,22 @@ FPS=60 LV=15 gold=1234 inv=12 mobs=8 npc=24 voices=4 cells=42 time=1m 23s
 
 ## Лицензия
 
-VoxelRPG — **проприетарное** программное обеспечение с открытым для
-ознакомления исходным кодом (source-available). Это **не open source**:
-код открыт, чтобы его читали и изучали, а не чтобы его забирали.
+VoxelRPG — **проприетарное** программное обеспечение. Это **не open
+source**. **С 1 октября 2026 репозиторий закрыт**
+([`docs/direction/DECISIONS.md`](docs/direction/DECISIONS.md), Р12):
+исходный код, история, сборки и релизы доступны только правообладателю,
+посторонним — только по письменному разрешению. Все права защищены.
 
-Действует **VoxelRPG Proprietary Source-Available License 1.1**.
-Официальный текст — русский, [LICENSE_ru](LICENSE_ru); английский,
-[LICENSE](LICENSE), — перевод, и при расхождениях приоритет у русского.
-Лицензия принимается действием: скачав, склонировав, собрав или изменив
-код, вы соглашаетесь с её условиями. Ниже — краткий пересказ; решает
-полный текст.
-
-**Можно:**
-
-- читать и изучать код, скачивать и собирать его на своих устройствах;
-- физическому лицу — менять код для себя, в личных некоммерческих
-  целях, не передавая изменения никому ни кодом, ни сборкой, ни
-  патчем (снимки экрана и видео без монетизации — можно, с пометкой
-  «неофициальная модификация»);
-- цитировать фрагменты кода до 50 строк (до 150 строк на публикацию)
-  с указанием источника;
-- предлагать изменения через issue и pull request — форк допускается
-  только для этого;
-- устанавливать и использовать официальные сборки, в том числе в
-  коммерческих целях.
-
-**Нельзя** без письменного разрешения автора:
-
-- публиковать и распространять код, его части в любом объёме,
-  изменённые версии, патчи и любые сборки, кроме официальных;
-- делать форки для самостоятельной разработки или распространения;
-- использовать код и его переработки в других продуктах, в
-  коммерческих целях и для конкурирующих проектов;
-- использовать код для обучения нейросетей и создания моделей ИИ;
-- выдавать неофициальные версии за официальные и использовать
-  название VoxelRPG как свою марку.
-
-Каждая версия кода действует на условиях той лицензии, которая лежит в
-ней самой. Отдельные права, в том числе коммерческие, даются только по
-письменному соглашению с автором.
+Версии, которые до закрытия были опубликованы с файлами лицензии,
+остаются у получивших их на условиях **VoxelRPG Proprietary
+Source-Available License 1.1** — она лежит в корне: официальный текст
+— русский, [LICENSE_ru](LICENSE_ru); английский, [LICENSE](LICENSE), —
+перевод, при расхождениях приоритет у русского. Она разрешает изучать
+полученную копию и менять её только для себя и запрещает
+распространение, форки для самостоятельной разработки, коммерческое
+использование, производные и конкурирующие продукты и обучение ИИ;
+решает полный текст. Отдельные права, в том числе коммерческие, — только
+по письменному соглашению с автором.
 
 ### Использованные библиотеки
 
@@ -1458,13 +1456,19 @@ VoxelRPG — **проприетарное** программное обеспе�
 - **toml++** — MIT, https://github.com/marzer/tomlplusplus
 - **SDL3** — zlib License, https://github.com/libsdl-org/SDL (сборка для компьютера)
 - **zlib** — zlib License, https://zlib.net
-- **Vulkan-Headers** — Apache 2.0
-- **Android NDK** — Apache 2.0
+- **Vulkan-Headers** — Apache 2.0 или MIT
+- **Android NDK**: `android_native_app_glue` — Apache 2.0; `libc++` —
+  Apache 2.0 с исключениями LLVM
+
+Полные тексты уведомлений — `app/src/main/legal/THIRD_PARTY_NOTICES.txt`;
+этот файл лежит в каждом APK.
 
 ---
 
 ## Контакты и вклад
 
-Проект разрабатывается индивидуально. Предложения, сообщения об ошибках и обсуждения возможных улучшений приветствуются через "Issues" (https://github.com/dpsmpx/3D_Voxel_OpenWorld_RPG/issues).
-
-Предлагать изменения можно через pull request, однако принятие и включение любых предложений в официальный проект остаётся на усмотрение автора. Предоставление pull request не означает передачу авторских прав на предложенные изменения; условия, на которых они предоставляются, — в разделе 9 [LICENSE_ru](LICENSE_ru).
+Проект разрабатывается одним автором в закрытом репозитории. Внешние
+вклады кодом не принимаются: чужой код — только по подписанному
+соглашению о вкладе. Обращения к правообладателю, в том числе о
+письменных разрешениях, — по контактам из профиля автора на GitHub
+(лицензия, п. 24.5).

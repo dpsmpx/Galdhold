@@ -56,9 +56,15 @@ command -v "$CXX" >/dev/null 2>&1 || { echo "hostcheck: не найден $CXX";
 
 # ---- зависимости ----
 mkdir -p "$TP"
-if [ ! -d "$TP/glm/glm" ]; then
-    echo "==> Клонирую glm..."
-    git clone --depth=1 -q https://github.com/g-truc/glm.git "$TP/glm" || {
+# GLM — закреплённым коммитом: у GLM нет метки на этой версии (1.1.0),
+# а вершина ветки может уйти. Тот же коммит — в CI и build.sh.
+GLM_COMMIT=6f14f4792a0cde5d0cf2c910506724d61cb95834
+if [ "$(git -C "$TP/glm" rev-parse HEAD 2>/dev/null)" != "$GLM_COMMIT" ]; then
+    echo "==> Получаю glm $GLM_COMMIT..."
+    rm -rf "$TP/glm" && mkdir -p "$TP/glm"
+    { git -C "$TP/glm" init -q &&
+      git -C "$TP/glm" fetch -q --depth=1 https://github.com/g-truc/glm.git "$GLM_COMMIT" &&
+      git -C "$TP/glm" -c advice.detachedHead=false checkout -q FETCH_HEAD; } || {
         echo "hostcheck: не удалось получить glm"; exit 1; }
 fi
 if [ ! -f "$TP/entt/include/entt/entt.hpp" ]; then
@@ -69,6 +75,8 @@ if [ ! -f "$TP/entt/include/entt/entt.hpp" ]; then
         echo "hostcheck: не удалось получить EnTT"; exit 1; }
     mkdir -p "$TP/entt/include/entt"
     cp "$TP/entt-src/single_include/entt/entt.hpp" "$TP/entt/include/entt/"
+    # Лицензия MIT требует уведомления — файл лицензии не теряется.
+    cp "$TP/entt-src/LICENSE" "$TP/entt/LICENSE"
     rm -rf "$TP/entt-src"
 fi
 # toml++ — разбор файлов контента (решение Р11). Заголовочная, MIT;
@@ -131,6 +139,19 @@ mapfile -t GAME_LIST < <(comm -23 <(printf '%s\n' "${DISK[@]}") <(printf '%s\n' 
 # карте. Дёшево, поэтому — до компиляции и в любом режиме.
 echo "==> Граница движка..."
 if ! python3 "$PROJ/tools/hostcheck/check_engine_boundary.py"; then
+    exit 1
+fi
+
+# ---- защита: уведомления сторонних лицензий и секреты ----
+# Репозиторий закрыт (DECISIONS.md, Р12): поиска секретов GitHub в нём
+# нет, а уведомления MIT и Apache 2.0 обязаны идти с каждой сборкой.
+# Дёшево — в любом режиме.
+echo "==> Уведомления сторонних лицензий..."
+if ! python3 "$PROJ/tools/hostcheck/check_notices.py"; then
+    exit 1
+fi
+echo "==> Секреты в репозитории..."
+if ! python3 "$PROJ/tools/hostcheck/check_secrets.py"; then
     exit 1
 fi
 

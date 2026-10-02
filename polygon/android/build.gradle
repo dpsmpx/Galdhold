@@ -88,8 +88,10 @@ android {
             java.srcDirs   = ['../../app/src/main/cpp/src/platform/android/java']
             res.srcDirs    = []
             // Шейдеры движка (задача compileShaders) и данные полигона:
-            // палитра блоков — content/palette.toml.
-            assets.srcDirs = [shaderAssetsDir, '../data']
+            // палитра блоков — content/palette.toml. Уведомления
+            // сторонних лицензий — тот же файл, что в APK игры: у
+            // движка те же сторонние компоненты.
+            assets.srcDirs = [shaderAssetsDir, '../data', '../../app/src/main/legal']
         }
     }
 

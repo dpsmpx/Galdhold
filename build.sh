@@ -215,9 +215,14 @@ fi
 # ---- Заголовочные зависимости ----
 mkdir -p "$PROJ/third_party"
 
-if [ ! -d "$PROJ/third_party/glm/glm" ]; then
-    log "Клонирую GLM..."
-    git -c advice.detachedHead=false clone --depth=1 https://github.com/g-truc/glm.git "$PROJ/third_party/glm"
+# GLM — закреплённым коммитом, как в tools/hostcheck/run.sh и CI.
+GLM_COMMIT=6f14f4792a0cde5d0cf2c910506724d61cb95834
+if [ "$(git -C "$PROJ/third_party/glm" rev-parse HEAD 2>/dev/null)" != "$GLM_COMMIT" ]; then
+    log "Получаю GLM $GLM_COMMIT..."
+    rm -rf "$PROJ/third_party/glm" && mkdir -p "$PROJ/third_party/glm"
+    git -C "$PROJ/third_party/glm" init -q
+    git -C "$PROJ/third_party/glm" fetch -q --depth=1 https://github.com/g-truc/glm.git "$GLM_COMMIT"
+    git -C "$PROJ/third_party/glm" -c advice.detachedHead=false checkout -q FETCH_HEAD
     ok "GLM готов"
 fi
 
@@ -230,6 +235,7 @@ if [ ! -f "$PROJ/third_party/entt/include/entt/entt.hpp" ]; then
     mkdir -p "$PROJ/third_party/entt/include/entt"
     cp "$PROJ/third_party/entt-src/single_include/entt/entt.hpp" \
        "$PROJ/third_party/entt/include/entt/"
+    cp "$PROJ/third_party/entt-src/LICENSE" "$PROJ/third_party/entt/LICENSE"
     rm -rf "$PROJ/third_party/entt-src"
     ok "EnTT готов"
 fi
@@ -408,7 +414,13 @@ if [ "$USE_GRADLE" -eq 1 ]; then
     log "android.jar не найден — попытка использовать gradle..."
     if command -v gradle >/dev/null 2>&1; then
         cd "$PROJ"
-        ./gradlew :app:assembleRelease
+        # Релиз gradle подписывает только своим ключом (app/build.gradle).
+        if [ -f "$APP_DIR/release.keystore" ]; then
+            ./gradlew :app:assembleRelease
+        else
+            warn "app/release.keystore нет — собираю отладочный APK."
+            ./gradlew :app:assembleDebug
+        fi
         ok "Собрано через gradle"
         exit 0
     else
@@ -578,6 +590,7 @@ log "Пакет: $APP_ID"
     --no-version-vectors \
     -A "$SRC_DIR/assets" \
     -A "$SRC_DIR/data" \
+    -A "$SRC_DIR/legal" \
     --auto-add-overlay \
     "$RES_ZIP"
 
@@ -635,18 +648,26 @@ log "Подпись APK..."
 RELEASE_KEYSTORE="$APP_DIR/release.keystore"
 if [ "$MODE" = "release" ] && [ -f "$RELEASE_KEYSTORE" ] \
    && [ -n "$APKSIGNER" ]; then
+    # Пароли — только из окружения: умолчаний у своего ключа нет.
+    if [ -z "${RELEASE_KEYSTORE_PASSWORD:-}" ] || [ -z "${RELEASE_KEY_PASSWORD:-}" ]; then
+        err "Есть app/release.keystore, но не заданы RELEASE_KEYSTORE_PASSWORD и RELEASE_KEY_PASSWORD."
+        exit 1
+    fi
     log "Подписываю release-ключом..."
     "$APKSIGNER" sign \
         --ks "$RELEASE_KEYSTORE" \
-        --ks-pass "pass:${RELEASE_KEYSTORE_PASSWORD:-release}" \
+        --ks-pass "pass:${RELEASE_KEYSTORE_PASSWORD}" \
         --ks-key-alias "${RELEASE_KEY_ALIAS:-release}" \
-        --key-pass "pass:${RELEASE_KEY_PASSWORD:-release}" \
+        --key-pass "pass:${RELEASE_KEY_PASSWORD}" \
         --out "$APK_OUT_DIR/${GAME_NAME}.apk" \
         base.apk
     ok "APK подписан release-ключом"
     SKIP_DEBUG_SIGN=1
 else
     SKIP_DEBUG_SIGN=0
+    if [ "$MODE" = "release" ]; then
+        warn "Своего ключа нет — APK будет подписан отладочным: для своего телефона, не для выпуска."
+    fi
 fi
 
 # Создаём debug keystore, если его нет.

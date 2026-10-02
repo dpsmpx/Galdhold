@@ -2,11 +2,45 @@ name: Сборка и проверки
 
 # Нативный код проверяется на каждом коммите. Раньше CI не было
 # вовсе — из-за этого в репозиторий попал код, который не собирался.
+#
+# Репозиторий закрыт (docs/direction/DECISIONS.md, Р12): у закрытого
+# репозитория — 2 000 минут Actions в месяц на GitHub Free и 3 000 на
+# Pro, а полный прогон стоит около 20 минут (с движком — около 30).
+# Поэтому:
+#   * прогон — на запросе на слияние и в main; раньше каждый пуш в
+#     ветку с запросом шёл дважды (push и pull_request);
+#   * черновик запроса CI не гоняет — hostcheck в сессии обязателен и
+#     так (CLAUDE.md); прогон — когда запрос переведён из черновика, на
+#     каждый пуш после этого и вручную (workflow_dispatch);
+#   * правка только документов CI не запускает;
+#   * новый пуш отменяет прогон того же запроса, который ещё идёт.
 on:
   push:
-    branches: ['**']
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - 'ROADMAP/**'
+      - '*.md'
+      - 'LICENSE'
+      - 'LICENSE_ru'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore:
+      - 'docs/**'
+      - 'ROADMAP/**'
+      - '*.md'
+      - 'LICENSE'
+      - 'LICENSE_ru'
   workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+# Права токена по умолчанию — только чтение; писать в релиз может одна
+# задача release (ниже).
+permissions:
+  contents: read
 
 jobs:
   # Проверки делятся по путям файлов (docs/direction/DECISIONS.md, Р1):
@@ -15,11 +49,13 @@ jobs:
   # движка: tools/hostcheck/check_engine_boundary.py --changed.
   changes:
     name: Что задето
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       engine: ${{ steps.what.outputs.engine }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
@@ -58,8 +94,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.engine == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Установка clang, lavapipe и компилятора шейдеров
         run: |
@@ -68,7 +105,7 @@ jobs:
               libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers glslang-tools
 
       - name: Кэш зависимостей
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: third_party
           key: third-party-${{ hashFiles('tools/hostcheck/run.sh') }}
@@ -86,9 +123,11 @@ jobs:
 
   hostcheck:
     name: 'Игра: компиляция, линковка, тесты'
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Установка clang
         run: |
@@ -96,7 +135,7 @@ jobs:
           sudo apt-get install -y -qq clang zlib1g-dev
 
       - name: Кэш зависимостей
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: third_party
           key: third-party-${{ hashFiles('tools/hostcheck/run.sh') }}
@@ -112,9 +151,11 @@ jobs:
 
   shaders:
     name: Компиляция шейдеров
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Установка glslc
         run: |
@@ -136,11 +177,13 @@ jobs:
 
   apk:
     name: Сборка APK
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: '17'
@@ -152,7 +195,7 @@ jobs:
       # find package 'tools'» и роняет сборку APK на любой ветке, к
       # содержимому репозитория это отношения не имеет. Что нужно —
       # ставим сами строкой ниже; остальное уже есть в образе runner-а.
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           packages: ''
 
@@ -164,12 +207,18 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq glslc
           mkdir -p third_party
-          git clone --depth=1 -q https://github.com/g-truc/glm.git third_party/glm
+          # GLM — тем же закреплённым коммитом, что tools/hostcheck/run.sh.
+          mkdir -p third_party/glm
+          git -C third_party/glm init -q
+          git -C third_party/glm fetch -q --depth=1 https://github.com/g-truc/glm.git \
+              6f14f4792a0cde5d0cf2c910506724d61cb95834
+          git -C third_party/glm -c advice.detachedHead=false checkout -q FETCH_HEAD
           git clone --depth=1 -q --branch v3.13.2 \
               https://github.com/skypjack/entt.git third_party/entt-src
           mkdir -p third_party/entt/include/entt
           cp third_party/entt-src/single_include/entt/entt.hpp \
              third_party/entt/include/entt/
+          cp third_party/entt-src/LICENSE third_party/entt/LICENSE
           git clone --depth=1 -q --branch v3.4.0 \
               https://github.com/marzer/tomlplusplus.git third_party/tomlplusplus
 
@@ -218,6 +267,9 @@ jobs:
           need 'assets/content/dialogues.toml'
           need 'assets/content/story.toml'
           need 'assets/content/lang/ru.toml'
+          # Уведомления сторонних лицензий: MIT и Apache 2.0 требуют их
+          # вместе со сборкой (docs/audits/PROTECTION_AUDIT.md, §3.4).
+          need 'assets/THIRD_PARTY_NOTICES.txt'
 
           # Шейдер в APK обязан быть собран ИЗ ТЕКУЩЕГО исходника.
           #
@@ -266,10 +318,11 @@ jobs:
           echo "✓ APK содержит библиотеку с точкой входа, шейдеры и несжатые .so"
 
       - name: Выгрузка APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: VoxelRPG-debug
           path: app/build/outputs/apk/debug/*.apk
+          retention-days: 3
           if-no-files-found: error
 
       # APK полигона: то же, из-за чего APK падает при старте, плюс
@@ -290,6 +343,7 @@ jobs:
           need 'assets/shaders/voxel.vert.spv'
           need 'assets/shaders/ui.frag.spv'
           need 'assets/content/palette.toml'
+          need 'assets/THIRD_PARTY_NOTICES.txt'
           need 'AndroidManifest.xml'
           if unzip -l "$APK" | grep -q 'libnative-lib.so\|assets/content/items.toml'; then
               echo "✗ в APK полигона попала игра"
@@ -319,29 +373,33 @@ jobs:
           echo "✓ APK полигона: библиотека движка с точкой входа, шейдеры, палитра, игры нет"
 
       - name: Выгрузка APK полигона
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Polygon-debug
           path: polygon/android/build/outputs/apk/debug/*.apk
+          retention-days: 3
           if-no-files-found: error
 
       # Несжатая библиотека нужна, чтобы расшифровать адреса из отчёта
       # о падении: tools/symbolize.sh работает именно по ней.
       - name: Выгрузка неурезанной библиотеки
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: VoxelRPG-symbols
           path: app/build/intermediates/cxx/**/libnative-lib.so
+          retention-days: 3
           if-no-files-found: warn
 
-  # Артефакты прогона скачиваются только из веб-интерфейса и только
-  # авторизованным пользователем — с телефона это неудобно. Поэтому тот
-  # же APK кладётся в релиз latest-apk: у него постоянный прямой адрес,
-  # который берётся curl'ом прямо в Termux.
+  # Артефакты прогона живут 3 дня и скачиваются из веб-интерфейса —
+  # с телефона это неудобно. Поэтому тот же APK кладётся в релиз
+  # latest-apk: у него постоянное имя, и в Termux его берёт
+  # `gh release download` под аккаунтом автора (репозиторий закрыт,
+  # Р12: без входа ссылки не открываются).
   release:
     name: Ссылка на готовый APK
     needs: apk
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     # Релиз latest-apk один на весь репозиторий, а прогонов на коммит
     # два: события push и pull_request запускают процесс независимо.
     # Оба доходили сюда и заливали одни и те же файлы в один релиз —
@@ -357,17 +415,17 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: VoxelRPG-debug
           path: dist
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: Polygon-debug
           path: polygon
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: VoxelRPG-symbols
           path: symbols
@@ -395,8 +453,8 @@ jobs:
 
           Обычная игра:
 
-              curl -L -o VoxelRPG.apk https://github.com/${{ github.repository }}/releases/download/latest-apk/VoxelRPG-debug.apk
-              termux-open VoxelRPG.apk
+              gh release download latest-apk -R ${{ github.repository }} -p VoxelRPG-debug.apk --clobber
+              termux-open VoxelRPG-debug.apk
 
           Полигон движка — отдельное приложение из одного движка, ставится
           рядом с игрой. При запуске гоняет проверки движка на GPU телефона
@@ -405,8 +463,8 @@ jobs:
           (около шести минут, оставшееся время на экране, журнал в буфере
           после каждой таблицы):
 
-              curl -L -o Polygon.apk https://github.com/${{ github.repository }}/releases/download/latest-apk/Polygon-debug.apk
-              termux-open Polygon.apk
+              gh release download latest-apk -R ${{ github.repository }} -p Polygon-debug.apk --clobber
+              termux-open Polygon-debug.apk
 
           Журнал полигона: ~/storage/shared/Android/media/com.voxelrpg.polygon/polygon.log
 
@@ -423,6 +481,6 @@ jobs:
                   --prerelease
           fi
 
-          echo "Прямые ссылки:"
+          echo "Ссылки (репозиторий закрыт — нужен вход в GitHub):"
           echo "  обычная игра:  https://github.com/${{ github.repository }}/releases/download/latest-apk/VoxelRPG-debug.apk"
           echo "  полигон:       https://github.com/${{ github.repository }}/releases/download/latest-apk/Polygon-debug.apk"
