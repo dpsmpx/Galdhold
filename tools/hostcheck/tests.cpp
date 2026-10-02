@@ -25890,6 +25890,163 @@ void testSettlementsAreIndependent() {
 }
 
 // ------------------------------------------------------------
+// Поселения, к которым далеко всем, забываются
+//
+// Построенное поселение оставалось в памяти до конца сеанса: их было
+// столько, сколько деревень участники видели за сеанс. Теперь регион,
+// к которому далеко всем, забывается: нетронутый — целиком (база и
+// время дадут его заново), тронутый — в отложенное, как после
+// загрузки. Проверяется, что долгий обход мира не растит число
+// построенных сверх окрестности, а ушедшее и вернувшееся поселение —
+// то же, что у того, кто никуда не уходил.
+// ------------------------------------------------------------
+void testSettlementsForgetFar() {
+    group("поселения: дальние забываются, вернувшиеся — те же");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    using settlement::Profession;
+    constexpr u64 SEED = 0x71A6E;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    world::TerrainGenerator gen(SEED);
+
+    // Деревни региона (0, 0) — ячейки от −2 до 2.
+    std::vector<std::pair<i32, i32>> home;
+    for (i32 sz = -2; sz <= 2; ++sz)
+        for (i32 sx = -2; sx <= 2; ++sx)
+            if (world::villageAt(sx, sz, SEED, &gen).exists) home.push_back({ sx, sz });
+    check(home.size() >= 2, "в начальном регионе есть деревни");
+    if (home.size() < 2) return;
+
+    usize victim = home.size();
+    for (usize i = 0; i < home.size() && victim == home.size(); ++i) {
+        settlement::Settlement s;
+        settlement::baseline(gen, home[i].first, home[i].second, SEED, s);
+        if (s.count(Profession::Farmer) > 0) victim = i;
+    }
+    check(victim < home.size(), "деревня с земледельцами нашлась");
+    if (victim == home.size()) return;
+
+    auto build = [&](settlement::Settlements& st, i32 sx, i32 sz) {
+        return st.at(gen, sx, sz, SEED);
+    };
+    auto killFarmers = [&](settlement::Settlements& st) {
+        settlement::Settlement* s = build(st, home[victim].first, home[victim].second);
+        if (!s) return;
+        std::vector<u64> farmers;
+        for (const auto& r : s->residents)
+            if (r.alive && r.job == Profession::Farmer) farmers.push_back(r.key);
+        for (u64 k : farmers) st.markDead(s->id, k, 0x5EEDu);
+    };
+    auto same = [](const settlement::Settlement* a, const settlement::Settlement* b) {
+        if (!a || !b || !sameSettlement(*a, *b) || a->simulatedTo != b->simulatedTo ||
+            a->journal.size() != b->journal.size() || a->hunger != b->hunger ||
+            a->lastLoss != b->lastLoss) return false;
+        for (usize i = 0; i < a->journal.size(); ++i)
+            if (a->journal[i].id != b->journal[i].id) return false;
+        return true;
+    };
+    auto around = [](i32 cx, i32 cz, i32 ring) {
+        std::vector<glm::ivec2> v;
+        for (i32 dz = -ring; dz <= ring; ++dz)
+            for (i32 dx = -ring; dx <= ring; ++dx) v.push_back({ cx + dx, cz + dz });
+        return v;
+    };
+
+    const f64 T1 = 70.0 * DAY + 0.35 * DAY;    // вмешательство
+    const f64 T  = 260.0 * DAY + 0.4 * DAY;    // возвращение
+
+    // Один никуда не уходит, другой уходит далеко и возвращается.
+    settlement::Settlements stay, roam;
+    for (auto* st : { &stay, &roam }) {
+        st->setTime(T1);
+        killFarmers(*st);
+        for (const auto& [sx, sz] : home) build(*st, sx, sz);
+    }
+    const usize builtHome = roam.builtCount();
+
+    // Ушёл далеко на восток: начальный регион тронут — уходит в
+    // отложенное целиком.
+    const usize forgotten = roam.forgetExcept(around(40, 0, 3));
+    check(forgotten == builtHome && roam.builtCount() == 0,
+          "ушли — начальный регион забыт целиком");
+    check(roam.deviationCount() == builtHome,
+          "тронутый регион отложен целиком, как в сохранении");
+    const settlement::SettlementId victimId =
+        settlement::settlementId(home[victim].first, home[victim].second);
+    u64 killed = 0;
+    if (const settlement::Settlement* v = stay.find(victimId))
+        for (const auto& r : v->residents)
+            if (!r.alive) { killed = r.key; break; }
+    check(killed != 0 && roam.isDead(victimId, killed),
+          "отложенное помнит убитых и без постройки");
+
+    // Долгий обход: шестьдесят ячеек на восток, по суткам на ячейку.
+    // Спрашиваются ячейки на два кольца вокруг, забываются регионы
+    // дальше трёх.
+    usize maxBuilt = 0, visited = 0;
+    bool onlyNear = true;
+    std::set<settlement::SettlementId> seen;
+    f64 now = T1 + 5.0 * DAY;
+    for (i32 cx = 40; cx <= 100; ++cx, now += DAY) {
+        roam.setTime(now);
+        for (const glm::ivec2 c : around(cx, 0, 2))
+            if (const settlement::Settlement* s = build(roam, c.x, c.y)) seen.insert(s->id);
+        roam.forgetExcept(around(cx, 0, 3));
+        maxBuilt = std::max(maxBuilt, roam.builtCount());
+
+        // Построено ровно то, что в регионах вокруг.
+        std::set<settlement::RegionId> near;
+        for (const glm::ivec2 c : around(cx, 0, 3))
+            near.insert(settlement::regionOf(settlement::settlementId(c.x, c.y)));
+        usize inNear = 0;
+        for (settlement::RegionId r : near) inNear += roam.members(r).size();
+        onlyNear = onlyNear && inNear == roam.builtCount();
+    }
+    visited = seen.size();
+    char m[200];
+    std::snprintf(m, sizeof(m), "обход: построено не больше %zu разом из %zu виденных",
+                  maxBuilt, visited);
+    check(visited > 2 * maxBuilt, m);
+    check(onlyNear, "построены только регионы рядом с участником");
+
+    // Нетронутое забытое — то же, что построенное впервые: место на
+    // обходе, к которому вернулись позже.
+    {
+        settlement::Settlements fresh;
+        fresh.setTime(T);
+        roam.setTime(T);
+        roam.forgetExcept(around(60, 0, 3));
+        bool untouched = true;
+        usize n = 0;
+        for (const glm::ivec2 c : around(60, 0, 2)) {
+            const settlement::Settlement* a = build(fresh, c.x, c.y);
+            const settlement::Settlement* b = build(roam, c.x, c.y);
+            if (!a && !b) continue;
+            untouched = untouched && same(a, b);
+            ++n;
+        }
+        check(n > 0 && untouched, "забытое нетронутое при возвращении — то же, что построенное впервые");
+    }
+
+    // Вернулся домой: тронутое — то же, что у того, кто не уходил.
+    stay.setTime(T);
+    roam.setTime(T);
+    roam.forgetExcept(around(0, 0, 3));
+    bool back = true;
+    for (const auto& [sx, sz] : home) {
+        const settlement::Settlement* a = build(stay, sx, sz);
+        const settlement::Settlement* b = build(roam, sx, sz);
+        back = back && same(a, b);
+    }
+    check(back, "вернувшиеся тронутые поселения — те же жители, склад, места и журнал");
+    check(roam.deviationCount() == stay.deviationCount(),
+          "в сохранение уходит то же, что у не уходившего");
+}
+
+// ------------------------------------------------------------
 // Регион — единица догона (этап 4, шаг 4.2)
 // ------------------------------------------------------------
 //
@@ -38729,6 +38886,7 @@ int main() {
     testSettlementTime();
     testSettlementEvents();
     testSettlementsAreIndependent();
+    testSettlementsForgetFar();
     testRegionsLiveTogether();
     testRegionRoads();
     testCaravans();

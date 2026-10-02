@@ -323,7 +323,7 @@ void NpcSpawner::update(world::ChunkManager& world,
                 if (const NpcTag* t = tags.get(tags.entityAt((u32)i)); t && t->persistKey)
                     present.insert(t->persistKey);
         }
-        for (const glm::ivec2 cell : sim::cellsAround(who, (f32)SUPER_BLOCKS, 2)) {
+        for (const glm::ivec2 cell : sim::cellsAround(who, (f32)SUPER_BLOCKS, ASK_RING)) {
             const i32 sx = cell.x;
             const i32 sz = cell.y;
 
@@ -379,6 +379,13 @@ void NpcSpawner::update(world::ChunkManager& world,
                 ++activeCount_;
             }
         }
+
+        // Регионы, к которым далеко всем, — из памяти. Кольцо на ячейку
+        // шире того, в котором поселения спрашивают: участник на
+        // границе не строит и не забывает регион через раз. Без
+        // участников не забываем ничего — спрашивать некому.
+        if (!who.empty())
+            settlements_.forgetExcept(sim::cellsAround(who, (f32)SUPER_BLOCKS, FORGET_RING));
     }
 
     // ---- Караваны на дорогах ----

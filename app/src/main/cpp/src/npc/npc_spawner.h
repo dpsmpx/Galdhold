@@ -106,6 +106,14 @@ private:
     static constexpr i32 SUPER_CHUNKS = 8;
     static constexpr i32 SUPER_BLOCKS = SUPER_CHUNKS * 32;   // 256
 
+    /// Поселения спрашиваются в ячейках на ASK_RING вокруг участников,
+    /// забываются — когда ни одна ячейка их региона не ближе
+    /// FORGET_RING. Забытый регион тогда дальше FORGET_RING ячеек
+    /// (768 блоков) от каждого, а житель уходит из мира дальше
+    /// DESPAWN_DIST: жителей забытого поселения в мире нет.
+    static constexpr i32 ASK_RING    = 2;
+    static constexpr i32 FORGET_RING = ASK_RING + 1;
+
     static constexpr f32 SPAWN_DIST   = 200.f;
     static constexpr f32 DESPAWN_DIST = 260.f;
 

@@ -1402,6 +1402,28 @@ bool Settlements::markDead(SettlementId home, u64 residentKey, u64 source) {
     return apply(e);
 }
 
+usize Settlements::forgetExcept(const std::vector<glm::ivec2>& keep) {
+    std::set<RegionId> near;
+    for (const glm::ivec2 c : keep) near.insert(regionOf(settlementId(c.x, c.y)));
+
+    usize forgotten = 0;
+    for (auto r = regions_.begin(); r != regions_.end();) {
+        if (near.count(*r)) { ++r; continue; }
+        // Регион живёт вместе, и время у его поселений одно: тронуто
+        // одно — откладывается весь, как и в сохранении (saved()).
+        const std::vector<SettlementId> ids = members(*r);
+        bool touched = false;
+        for (SettlementId id : ids) touched = touched || built_.at(id).touched;
+        for (SettlementId id : ids) {
+            if (touched) pending_[id] = deviationOf(built_.at(id));
+            built_.erase(id);
+            ++forgotten;
+        }
+        r = regions_.erase(r);
+    }
+    return forgotten;
+}
+
 void Settlements::clear() {
     built_.clear();
     regions_.clear();
