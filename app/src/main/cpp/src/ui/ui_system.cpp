@@ -34,6 +34,7 @@
 #include "../audio/audio_events.h"
 #include "../ecs/components.h"
 #include "../core/log.h"
+#include "../platform/assets.h"
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
@@ -68,6 +69,7 @@ bool UiSystem::init(vk::Context& ctx, const platform::Assets* mgr) {
     }
     ui_.init(&renderer_, screenW_, screenH_);
     ui_.setButtonStyle({ theme::STROKE_DP, theme::SPACE_M_DP, theme::TEXT_BODY });
+    if (mgr) loadLegalNotices(*mgr);
     LOGI("UiSystem готов (Phase 13)");
     return true;
 }
@@ -226,6 +228,7 @@ void UiSystem::tickUi(f32 dt) {
     questScroll.tick(dt);
     settingsScroll.tick(dt);
     tradeScroll.tick(dt);
+    legalScroll.tick(dt);
     invScroll.tick(dt);
 
     uiDt_ = dt;
@@ -466,6 +469,9 @@ void UiSystem::buildFrame(player::Player& player,
             break;
         case Screen::GenLayers:
             drawGenLayersScreen();
+            break;
+        case Screen::Legal:
+            drawLegalScreen();
             break;
         case Screen::MainMenu:
             drawMainMenu();
@@ -2455,8 +2461,11 @@ u32 settingsRowCount(SettingsTab tab) {
         case SettingsTab::Input:  return 10u;
         case SettingsTab::Ui:     return 4u;
         case SettingsTab::Audio:  return 3u;
-        // Язык, автосейв, его интервал, журнал.
-        case SettingsTab::Game:   return 5u;
+        // Язык, автосейв, его интервал, журнал; снимок мира, слои
+        // генерации и правовая информация — кнопками. Было пять при
+        // шести строках: последняя не входила в высоту прокрутки и в
+        // перебор строк проверкой настроек.
+        case SettingsTab::Game:   return 7u;
         case SettingsTab::Render: return (u32)GfxRow::Count;
         default:                  return 0u;
     }
@@ -2795,6 +2804,15 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
             if (Rect r; nextRow(r)) {
                 drawButton(r, T(StrKey::GenL_Open), ButtonTone::Normal, true, [this]() {
                     openScreen(Screen::GenLayers);
+                });
+            }
+            // Правовая информация — справка, а не настройка: чья
+            // программа, что с данными игрока, чьи библиотеки внутри.
+            // Здесь, а не в главном меню: настройки открываются и из
+            // меню, и из паузы, и меню не теряет места под игру.
+            if (Rect r; nextRow(r)) {
+                drawButton(r, T(StrKey::Legal_Open), ButtonTone::Normal, true, [this]() {
+                    openScreen(Screen::Legal);
                 });
             }
             break;
@@ -4645,6 +4663,92 @@ UiSystem::GenLayersLayout UiSystem::genLayersLayout() const {
     y += rowH + gap;
     L.around = { x, y, w, rowH };
     return L;
+}
+
+// ============================================================
+// Правовая информация
+// ============================================================
+//
+// Чья это программа, что игра делает с данными игрока и чьи
+// библиотеки в ней. Лицензии MIT и Apache требуют, чтобы уведомление
+// шло вместе с программой: файл лежит в APK, а экран показывает его
+// игроку тем же текстом, без пересказа. Данных игра не отправляет: у
+// пакета нет разрешения на сеть (AndroidManifest.xml).
+
+void UiSystem::loadLegalNotices(const platform::Assets& assets) {
+    std::vector<u8> bytes;
+    legalNotices_.clear();
+    if (assets.read(LEGAL_NOTICES_FILE, bytes))
+        legalNotices_.assign(bytes.begin(), bytes.end());
+    legalWrapW_ = -1.f;   // перенести заново
+}
+
+void UiSystem::drawLegalScreen() {
+    drawMenuBackdrop(T(StrKey::Legal_Title));
+    drawCloseButton([this]() { closeToPrevious(); });
+
+    const Rect panel = layout_.menuArea();
+    ui_.rect(panel.x, panel.y, panel.w, panel.h, theme::Panel);
+    ui_.rectOutline(panel.x, panel.y, panel.w, panel.h,
+                    layout_.dp(theme::STROKE_DP), theme::Stroke);
+    const f32 pad = layout_.dp(theme::PANEL_PAD_DP);
+    const Rect view{ panel.x + pad, panel.y + pad,
+                     panel.w - pad * 2.f, panel.h - pad * 2.f };
+
+    // Перенос — когда меняются ширина, размер букв или язык, а не
+    // каждый кадр: уведомления — сотни строк.
+    const f32 glyph = ui_.glyphPx(theme::TEXT_LABEL);
+    const u32 lang  = (u32)config::L().language();
+    if (view.w != legalWrapW_ || glyph != legalWrapGlyph_ || lang != legalWrapLang_) {
+        legalLines_.clear();
+        auto add = [&](const std::string& s, f32 scale, UiColor c) {
+            for (std::string& l : ui_.wrappedLines(s, view.w, scale))
+                legalLines_.push_back({ std::move(l), scale, c });
+        };
+        auto gap = [&]() { legalLines_.push_back({ std::string(), theme::TEXT_LABEL, theme::TextSecondary }); };
+
+        add(T(StrKey::Legal_Copyright), theme::TEXT_BODY, theme::TextPrimary);
+        add(T(StrKey::Legal_Rights), theme::TEXT_LABEL, theme::TextSecondary);
+        gap();
+        add(T(StrKey::Legal_PrivacyHead), theme::TEXT_BODY, theme::Accent);
+        add(T(StrKey::Legal_Privacy), theme::TEXT_LABEL, theme::TextPrimary);
+        gap();
+        add(T(StrKey::Legal_ThirdParty), theme::TEXT_BODY, theme::Accent);
+        if (legalNotices_.empty()) {
+            add(T(StrKey::Legal_NoNotices), theme::TEXT_LABEL, theme::Danger);
+        } else {
+            // Обратной кавычки в шрифте нет (в нём ASCII до «_»,
+            // строчные — заглавными): в тексте лицензий она ставится
+            // вокруг имён, и апостроф читается так же. Возврат каретки
+            // — не символ, его нечем и незачем рисовать.
+            std::string text;
+            text.reserve(legalNotices_.size());
+            for (char ch : legalNotices_) {
+                if (ch == '\r') continue;
+                text += (ch == '`') ? '\'' : ch;
+            }
+            add(text, theme::TEXT_LABEL, theme::TextSecondary);
+        }
+        legalWrapW_ = view.w;
+        legalWrapGlyph_ = glyph;
+        legalWrapLang_ = lang;
+    }
+
+    f32 contentH = 0.f;
+    for (const LegalLine& l : legalLines_) contentH += ui_.lineStep(l.scale);
+    legalScroll.setContentHeight(contentH, view.h);
+    feedScrollDrag(legalScroll, view);
+
+    // Рисуются только видимые строки: остальные лишь сдвигают место.
+    ui_.setClip(view);
+    f32 y = view.y - legalScroll.offset;
+    for (const LegalLine& l : legalLines_) {
+        const f32 step = ui_.lineStep(l.scale);
+        if (!l.text.empty() && y + step > view.y && y < view.y + view.h)
+            ui_.text(l.text, view.x, y, l.scale, l.color);
+        y += step;
+    }
+    ui_.clearClip();
 }
 
 void UiSystem::drawGenLayersScreen() {

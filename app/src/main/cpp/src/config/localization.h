@@ -130,6 +130,10 @@ enum class StrKey : u16 {
     // --- Слои генерации мира ---
     GenL_Title, GenL_Open, GenL_Around, GenL_Scale, GenL_Busy,
 
+    // --- Правовая информация ---
+    Legal_Title, Legal_Open, Legal_Copyright, Legal_Rights,
+    Legal_PrivacyHead, Legal_Privacy, Legal_ThirdParty, Legal_NoNotices,
+
     // --- Уведомления ---
     Notif_LevelUp, Notif_Crafted, Notif_Saved, Notif_Loaded,
     Notif_Deleted, Notif_RepGained, Notif_Loading,

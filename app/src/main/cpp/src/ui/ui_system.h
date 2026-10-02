@@ -66,7 +66,17 @@ enum class Screen {
     /// Слои генерации мира: карта вокруг игрока по звеньям цепочки
     /// (world/gen_layers.h) — то, что на хосте рисует tools/worldmap.
     GenLayers,
+    /// Правовая информация: чья программа, что игра делает с данными
+    /// игрока и уведомления сторонних лицензий — тот же файл
+    /// THIRD_PARTY_NOTICES.txt, что лежит в APK. Открывается из
+    /// настроек, вкладка «Игра».
+    Legal,
 };
+
+/// Файл уведомлений сторонних лицензий в ассетах: сборка кладёт его из
+/// app/src/main/legal в корень ассетов APK (app/build.gradle), а
+/// tools/desktop/run.sh — в каталог ассетов компьютерной сборки.
+constexpr const char* LEGAL_NOTICES_FILE = "THIRD_PARTY_NOTICES.txt";
 
 /// Разделы меню паузы.
 ///
@@ -638,6 +648,17 @@ public:
     static constexpr f32 SETTINGS_COL_MIN_DP = 180.f;
     f32 settingsScrollMax() const { return settingsScroll.maxOffset; }
     f32 settingsScrollOffset() const { return settingsScroll.offset; }
+
+    /// Уведомления сторонних лицензий для экрана «Правовая информация» —
+    /// файл LEGAL_NOTICES_FILE из ассетов. init() читает его сам;
+    /// проверки и uishot, у которых нет устройства, — через этот вызов.
+    void loadLegalNotices(const platform::Assets& assets);
+    const std::string& legalNotices() const { return legalNotices_; }
+    f32 legalScrollMax() const { return legalScroll.maxOffset; }
+    void scrollLegalTo(f32 o) {
+        legalScroll.offset = o; legalScroll.velocity = 0.f;
+        legalScroll.clampOffset();
+    }
     void scrollSettingsTo(f32 o) {
         settingsScroll.offset = o; settingsScroll.velocity = 0.f;
         settingsScroll.clampOffset();
@@ -785,6 +806,7 @@ public:
             case Screen::NewWorld:
             case Screen::IsoSnapshot:
             case Screen::GenLayers:
+            case Screen::Legal:
             case Screen::MainMenu:
             case Screen::Presentation:
                 return false;
@@ -1192,6 +1214,7 @@ private:
     void drawNewWorldScreen();
     void drawIsoSnapshotScreen();
     void drawGenLayersScreen();
+    void drawLegalScreen();
     /// Экранная клавиатура. Область — то, что от экрана осталось.
     void drawKeyboard(Rect area);
     void drawCraftingScreen(player::Player& player);
@@ -1332,6 +1355,17 @@ private:
     Scroll questScroll;
     Scroll settingsScroll;
     Scroll tradeScroll;
+    /// Правовая информация: уведомления лицензий — сотни строк.
+    Scroll legalScroll;
+    /// Текст уведомлений (loadLegalNotices) и его строки после
+    /// переноса. Переносится не каждый кадр, а когда меняются ширина,
+    /// размер букв или язык: файл — почти сорок килобайт.
+    std::string legalNotices_;
+    struct LegalLine { std::string text; f32 scale; UiColor color; };
+    std::vector<LegalLine> legalLines_;
+    f32 legalWrapW_ = -1.f;
+    f32 legalWrapGlyph_ = 0.f;
+    u32 legalWrapLang_ = ~0u;
     /// Сумка, экипировка и пояс не помещаются на узкий экран все
     /// сразу: 27 + 6 + 9 ячеек требуют около 320 точек при 232
     /// доступных. Раскладкой это не решается — только прокруткой.

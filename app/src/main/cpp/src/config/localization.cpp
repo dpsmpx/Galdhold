@@ -215,6 +215,15 @@ static const char* EN[STR_KEY_COUNT] = {
     /* GenL_Scale */        "Blocks per pixel",
     /* GenL_Busy */         "Computing",
 
+    /* Legal_Title */       "LEGAL INFORMATION",
+    /* Legal_Open */        "Legal information",
+    /* Legal_Copyright */   "VoxelRPG. Copyright (c) 2026 dpsmpx. All rights reserved.",
+    /* Legal_Rights */      "Proprietary software. Rights not expressly granted are reserved by the copyright holder.",
+    /* Legal_PrivacyHead */ "Your data",
+    /* Legal_Privacy */     "The game does not collect or send personal data: it has no network access. Saves, settings, the log and the crash report stay on your device; the log can be turned off in Settings.",
+    /* Legal_ThirdParty */  "Third-party components and their licenses",
+    /* Legal_NoNotices */   "The notices file is missing from this build.",
+
     /* Notif_LevelUp */     "LEVEL UP!",
     /* Notif_Crafted */     "Crafted!",
     /* Notif_Saved */       "Saved",
@@ -455,6 +464,15 @@ static const char* RU[STR_KEY_COUNT] = {
     /* GenL_Around */       "Вокруг меня",
     /* GenL_Scale */        "Блоков на пиксель",
     /* GenL_Busy */         "Считается",
+
+    /* Legal_Title */       "ПРАВОВАЯ ИНФОРМАЦИЯ",
+    /* Legal_Open */        "Правовая информация",
+    /* Legal_Copyright */   "VoxelRPG. Copyright (c) 2026 dpsmpx. Все права защищены.",
+    /* Legal_Rights */      "Проприетарная программа. Права, прямо не предоставленные, сохраняются за правообладателем.",
+    /* Legal_PrivacyHead */ "Ваши данные",
+    /* Legal_Privacy */     "Игра не собирает и не передаёт персональные данные: доступа к сети у неё нет. Сохранения, настройки, журнал и отчёт о падении остаются на устройстве; журнал можно выключить в настройках.",
+    /* Legal_ThirdParty */  "Сторонние компоненты и их лицензии",
+    /* Legal_NoNotices */   "В этой сборке нет файла уведомлений.",
 
     /* Notif_LevelUp */     "НОВЫЙ УРОВЕНЬ!",
     /* Notif_Crafted */     "Создано!",
