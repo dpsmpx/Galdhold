@@ -1335,6 +1335,7 @@ hostcheck проверяет, что платформа SDL и точка вхо
 | [docs/audits/TECHNOLOGY_AUDIT.md](docs/audits/TECHNOLOGY_AUDIT.md) | аудит технологического стека и его аналогов |
 | [docs/audits/SETTLEMENT_AUDIT.md](docs/audits/SETTLEMENT_AUDIT.md), [docs/audits/REGION_AUDIT.md](docs/audits/REGION_AUDIT.md) | на что легли поселение (этап 3) и регионы (этап 4) |
 | [docs/audits/TESTING_AUDIT.md](docs/audits/TESTING_AUDIT.md) | полнота проверок: что ловится, что нет и что добавить по порядку |
+| [docs/audits/RESOURCES_AND_PROGRESS.md](docs/audits/RESOURCES_AND_PROGRESS.md) | затраты (токены, CI, деньги), сколько осталось и готовность проекта — оценка на 2 октября 2026 |
 | [docs/audits/PROTECTION_AUDIT.md](docs/audits/PROTECTION_AUDIT.md) | защита и лицензирование: состояние, что дают закон и площадки, план по этапам |
 
 ### Направление — `docs/direction/`
