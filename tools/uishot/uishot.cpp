@@ -40,6 +40,7 @@
 #include "core/crashlog.h"
 #include "core/log_ring.h"
 #include "debug/debug_report.h"
+#include "debug/game_metrics.h"
 #include <array>
 
 #include <cstdio>

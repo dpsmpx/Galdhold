@@ -55,7 +55,10 @@ UiColor logColor(char level) {
 constexpr f64 COPIED_SHOW_SEC = 2.0;
 
 /// Ступень текста окна: служебная, самая мелкая читаемая (§14).
+/// Страница берёт крупнее, если входит целиком (drawDebugPage).
 constexpr f32 DBG_TEXT = theme::TEXT_CAPTION;
+/// Журнал — подписью: строки длинные и переносятся, а читают их глазами.
+constexpr f32 LOG_TEXT = theme::TEXT_LABEL;
 
 } // namespace
 
@@ -121,6 +124,13 @@ void UiSystem::drawDebugScreen() {
         const f32 closeW = tabH;
         const f32 tabsW  = right - left - closeW - pad;
         const f32 tabW   = tabsW / (f32)dbg::TAB_COUNT;
+        // Один размер подписи на все вкладки — по самой длинной: каждая
+        // ужималась сама, и в портрете соседние были разного размера.
+        f32 tabScale = theme::TEXT_LABEL;
+        for (u32 i = 0; i < dbg::TAB_COUNT; ++i)
+            tabScale = std::min(tabScale, ui_.fitScale(dbg::tabName((dbg::Tab)i),
+                                                       tabW - layout_.dp(2.f) - pad * 2.f,
+                                                       theme::TEXT_LABEL));
         for (u32 i = 0; i < dbg::TAB_COUNT; ++i) {
             const Rect r{ left + tabW * (f32)i, y, tabW - layout_.dp(2.f), tabH };
             debugTabRects_[i] = r;
@@ -132,7 +142,7 @@ void UiSystem::drawDebugScreen() {
             ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
                             active ? theme::Accent : theme::Stroke);
             const char* name = dbg::tabName((dbg::Tab)i);
-            const f32 ts = ui_.fitScale(name, r.w - pad * 2.f, theme::TEXT_LABEL);
+            const f32 ts = tabScale;
             ui_.text(name, r.x + (r.w - ui_.textWidth(name, ts)) * 0.5f,
                      r.y + (r.h - ui_.textHeight(ts)) * 0.5f, ts,
                      pressed ? theme::Ink : theme::TextPrimary);
@@ -157,59 +167,76 @@ void UiSystem::drawDebugScreen() {
 
 void UiSystem::drawDebugPage(const Rect& area) {
     const dbg::Page& page = debugPages_[(u32)debugTab_];
-    const f32 line = ui_.lineStep(DBG_TEXT);
-    const f32 gap  = layout_.dp(theme::SPACE_M_DP);
+    const f32 gap = layout_.dp(theme::SPACE_M_DP);
     if (page.sections.empty()) {
         ui_.text("collecting...", area.x, area.y, DBG_TEXT, theme::TextSecondary);
         return;
     }
 
-    // Колонок — сколько влезет при ширине не меньше самой длинной
-    // строки («подпись  значение»): на телефоне в ландшафте — три-
-    // четыре, в портрете — одна-две.
-    f32 widest = 0.f;
-    for (const dbg::Section& s : page.sections) {
-        widest = std::max(widest, ui_.textWidth(s.title, DBG_TEXT));
-        for (const dbg::Row& r : s.rows)
-            widest = std::max(widest, ui_.textWidth(r.label, DBG_TEXT) +
-                                      ui_.textWidth(r.value, DBG_TEXT) + gap);
+    // Раскладка при ступени шрифта: колонок — сколько влезет при ширине
+    // не меньше самой длинной строки («подпись  значение»), блок — в
+    // самую короткую колонку (снимок экрана тем полнее, чем ровнее
+    // колонки, §15). Заголовок блока — строка с четвертью: под ним
+    // черта, и она не должна задевать первую строку.
+    struct Layout {
+        f32 scale = DBG_TEXT, line = 0.f, colW = 0.f, contentH = 0.f;
+        u32 cols = 1;
+        std::vector<u32> col;
+        std::vector<f32> y;
+    };
+    auto layoutFor = [&](f32 scale) {
+        Layout L;
+        L.scale = scale;
+        L.line = ui_.lineStep(scale);
+        f32 widest = 0.f;
+        for (const dbg::Section& s : page.sections) {
+            widest = std::max(widest, ui_.textWidth(s.title, scale));
+            for (const dbg::Row& r : s.rows)
+                widest = std::max(widest, ui_.textWidth(r.label, scale) +
+                                          ui_.textWidth(r.value, scale) + gap);
+        }
+        L.cols = (u32)std::clamp(std::floor((area.w + gap) / (widest + gap)), 1.f, 4.f);
+        L.colW = (area.w - gap * (f32)(L.cols - 1)) / (f32)L.cols;
+        std::vector<f32> colY(L.cols, 0.f);
+        for (const dbg::Section& s : page.sections) {
+            const u32 c = (u32)(std::min_element(colY.begin(), colY.end()) - colY.begin());
+            L.col.push_back(c);
+            L.y.push_back(colY[c]);
+            colY[c] += L.line * ((f32)s.rows.size() + 1.25f) + L.line * 0.5f;
+        }
+        L.contentH = *std::max_element(colY.begin(), colY.end());
+        return L;
+    };
+    // Крупнейшая ступень, при которой страница входит целиком: обзор
+    // обязан помещаться на один снимок экрана без прокрутки (§15), а
+    // мелкий шрифт там, где места вдоволь, только мешает читать.
+    Layout L = layoutFor(DBG_TEXT);
+    for (f32 scale : { theme::TEXT_BODY, theme::TEXT_LABEL }) {
+        Layout big = layoutFor(scale);
+        if (big.contentH <= area.h && big.colW >= ui_.textWidth("M", scale) * 18.f) { L = std::move(big); break; }
     }
-    const u32 cols = (u32)std::clamp((area.w + gap) / (widest + gap * 2.f), 1.f, 4.f);
-    const f32 colW = (area.w - gap * (f32)(cols - 1)) / (f32)cols;
-
-    // Блок — в самую короткую колонку: снимок экрана тем полнее, чем
-    // ровнее колонки (§15).
-    struct Placed { u32 col; f32 y; };
-    std::vector<f32> colY(cols, 0.f);
-    std::vector<Placed> where;
-    where.reserve(page.sections.size());
-    for (const dbg::Section& s : page.sections) {
-        const u32 c = (u32)(std::min_element(colY.begin(), colY.end()) - colY.begin());
-        where.push_back({ c, colY[c] });
-        colY[c] += line * (f32)(s.rows.size() + 1) + line * 0.5f;
-    }
-    const f32 contentH = *std::max_element(colY.begin(), colY.end());
+    const f32 line = L.line;
 
     Scroll& sc = debugScroll_[(u32)debugTab_];
-    sc.setContentHeight(contentH, area.h);
+    sc.setContentHeight(L.contentH, area.h);
     feedScrollDrag(sc, area);
 
     ui_.setClip(area);
     for (usize i = 0; i < page.sections.size(); ++i) {
         const dbg::Section& s = page.sections[i];
-        const f32 x = area.x + (colW + gap) * (f32)where[i].col;
-        f32 yy = area.y + where[i].y - sc.offset;
-        ui_.text(s.title, x, yy, DBG_TEXT, theme::Accent);
-        ui_.rect(x, yy + ui_.textHeight(DBG_TEXT) + layout_.dp(1.f), colW,
+        const f32 x = area.x + (L.colW + gap) * (f32)L.col[i];
+        f32 yy = area.y + L.y[i] - sc.offset;
+        ui_.text(s.title, x, yy, L.scale, theme::Accent);
+        ui_.rect(x, yy + ui_.textHeight(L.scale) + (line - ui_.textHeight(L.scale)) * 0.5f, L.colW,
                  std::max(1.f, layout_.dp(1.f)), withAlpha(theme::Stroke, 200));
-        yy += line;
+        yy += line * 1.25f;
         for (const dbg::Row& r : s.rows) {
             if (yy + line > area.y && yy < area.y + area.h) {
-                ui_.text(r.label, x, yy, DBG_TEXT, theme::TextSecondary);
+                ui_.text(r.label, x, yy, L.scale, theme::TextSecondary);
                 // Значение — по правому краю колонки: числа читаются
                 // столбиком.
-                const f32 vw = ui_.textWidth(r.value, DBG_TEXT);
-                ui_.text(r.value, x + colW - vw, yy, DBG_TEXT, levelColor(r.level));
+                const f32 vw = ui_.textWidth(r.value, L.scale);
+                ui_.text(r.value, x + L.colW - vw, yy, L.scale, levelColor(r.level));
             }
             yy += line;
         }
@@ -223,7 +250,7 @@ void UiSystem::drawDebugPage(const Rect& area) {
 
 void UiSystem::drawDebugLogs(const Rect& area) {
     const f32 pad  = layout_.dp(theme::SPACE_S_DP);
-    const f32 line = ui_.lineStep(DBG_TEXT);
+    const f32 line = ui_.lineStep(LOG_TEXT);
     const f32 btnH = layout_.dp(theme::TOUCH_MIN_DP);
 
     debugLog_.pull(crash::recentLog());
@@ -295,14 +322,14 @@ void UiSystem::drawDebugLogs(const Rect& area) {
     }
 
     // ---- Строки: перенос — когда меняется список или ширина ----
-    const f32 glyph = ui_.glyphPx(DBG_TEXT);
+    const f32 glyph = ui_.glyphPx(LOG_TEXT);
     if (debugLogVersion_ != debugLog_.version() || view.w != debugLogWrapW_ || glyph != debugLogWrapGlyph_) {
         debugLogLines_.clear();
         std::string text;
         for (const crash::LogEntry* e : debugLog_.visible()) {
             text.clear();
             crash::formatEntry(*e, text);
-            for (std::string& l : ui_.wrappedLines(text, view.w, DBG_TEXT))
+            for (std::string& l : ui_.wrappedLines(text, view.w, LOG_TEXT))
                 debugLogLines_.push_back({ std::move(l), logColor(e->level) });
         }
         debugLogVersion_ = debugLog_.version();
@@ -325,7 +352,7 @@ void UiSystem::drawDebugLogs(const Rect& area) {
     const usize first = (usize)std::max(0.f, debugLogScroll_.offset / line);
     f32 yy = view.y - debugLogScroll_.offset + line * (f32)first;
     for (usize i = first; i < debugLogLines_.size() && yy < view.y + view.h; ++i, yy += line)
-        ui_.text(debugLogLines_[i].text, view.x, yy, DBG_TEXT, debugLogLines_[i].color);
+        ui_.text(debugLogLines_[i].text, view.x, yy, LOG_TEXT, debugLogLines_[i].color);
     ui_.clearClip();
 }
 
