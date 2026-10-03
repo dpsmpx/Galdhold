@@ -153,6 +153,12 @@ echo "==> Готовность в README..."
 if ! python3 "$PROJ/tools/hostcheck/check_progress.py"; then
     exit 1
 fi
+# --affected выбирает проверки по их телам: проверка, которую он не
+# разобрал, не выбирается никогда — значит, и молча не идёт.
+echo "==> Выбор проверок по изменениям..."
+if ! python3 "$PROJ/tools/hostcheck/affected.py" --self-check; then
+    exit 1
+fi
 
 # ---- компиляция ----
 rm -rf "$OUT"; mkdir -p "$OUT/obj"

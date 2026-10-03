@@ -71,6 +71,14 @@ def step_of(lines, at):
     return None
 
 
+def choice(lines):
+    """Что выбрал affected.py — полный прогон или по изменениям."""
+    for l in lines:
+        if l.startswith("Выбор: "):
+            print(f"  {l}")
+            return
+
+
 def green(name, lines, spent, rel):
     steps = [l for l in lines if STEP.match(l)]
     skipped = [l[4:].strip() for l in steps if "пропущен" in l]
@@ -86,6 +94,7 @@ def green(name, lines, spent, rel):
     if total:
         parts.append(f"проверок {passed} из {total}")
     print(f"✓ {name}: зелёный за {duration(spent)}" + (" — " + ", ".join(parts) if parts else ""))
+    choice(lines)
     for s in skipped:
         print(f"  пропущено: {s}")
     print(f"  журнал: {rel}")
@@ -94,6 +103,7 @@ def green(name, lines, spent, rel):
 def red(name, lines, spent, rel, code):
     tail = int(os.environ.get("BRIEF_TAIL", "40"))
     print(f"✗ {name}: красный за {duration(spent)}, код {code}")
+    choice(lines)
     at = first_failure(lines)
     if at is not None:
         step = step_of(lines, at)
