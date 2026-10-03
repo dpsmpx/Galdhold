@@ -207,8 +207,11 @@ void UiSystem::drawSkillCard(progression::SkillTree& tree, const Rect& cell, con
     skillCard_ = d;
 
     // Крышка — до кнопки: касание по карточке не уходит в узлы под ней.
+    // Непрозрачна, в отличие от карточки предмета: под ней — подписи
+    // соседних узлов, и сквозь 0.88 они ложились бы в её собственный
+    // текст.
     ui_.pushCover(d);
-    ui_.rect(d.x, d.y, d.w, d.h, withAlpha(theme::Panel, theme::ALPHA_CARD));
+    ui_.rect(d.x, d.y, d.w, d.h, theme::Panel);
     ui_.rectOutline(d.x, d.y, d.w, d.h, layout_.dp(theme::STROKE_DP), theme::Stroke);
 
     f32 y = d.y + pad;

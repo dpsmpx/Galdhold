@@ -32,6 +32,7 @@
 #include "combat/hurt_marks.h"
 #include "quests/quest.h"
 #include "quests/quest_def.h"
+#include "progression/skill_tree.h"
 #include "npc/dialogue.h"
 #include "ecs/registry.h"
 #include "config/settings.h"
@@ -665,6 +666,17 @@ int main(int argc, char** argv) {
     // На экране ремесла выбрана первая строка: подробности справа
     // пустыми не снимешь.
     if (o.screen == ui::Screen::Crafting) sys.selectedRecipeIdx = 0;
+    // На экране навыков выбран первый узел ветви силы и есть очко:
+    // карточку с описанием и «Изучить» без выбора не снимешь.
+    if (o.screen == ui::Screen::SkillTree) {
+        if (auto* tree = pl.skillTree()) {
+            tree->unspentPoints = 1;
+            tree->totalPointsEarned = 1;
+        }
+        u16 n = 0;
+        const auto* nodes = progression::skillTree().nodesInBranch(progression::SkillBranch::Strength, n);
+        if (n > 0) sys.selectedSkill = (i32)nodes[0].id;
+    }
     if (o.mining > 0.f) {
         pl.cameraMode = player::CameraMode::FirstPerson;
         pl.mining.active    = true;
