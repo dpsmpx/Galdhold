@@ -20,6 +20,13 @@
 #   ./tools/hostcheck/run.sh --deps     — только скачать third_party
 #                                         (хук веб-сессии,
 #                                         .claude/hooks/session-start.sh)
+#   ./tools/hostcheck/run.sh --affected — только то, что задели изменения
+#                                         (affected.py); неизвестное и
+#                                         случаи из «Когда полный
+#                                         hostcheck» — полный прогон
+#   ./tools/hostcheck/run.sh --brief    — с любым ключом: журнал — в
+#                                         build/logs, на экран — итог
+#                                         (brief.py)
 #
 # Движок и игра проверяются раздельно (решение Р1): CI запускает
 # --game на каждом изменении, а --engine — когда изменение задевает
@@ -36,6 +43,30 @@ SRC_DIR="$CPP_DIR/src"
 TP="$PROJ/third_party"
 OUT="$PROJ/build/hostcheck"
 
+# ---- краткий вывод и проверка по изменениям ----
+# Разбираются до остального: --brief перезапускает этот же скрипт без
+# себя под brief.py, --affected отдаёт выбор проверок affected.py (а тот
+# для полного прогона снова зовёт этот скрипт).
+BRIEF=0
+AFFECTED=0
+ARGS=()
+for arg in "$@"; do
+    case "$arg" in
+        --brief)    BRIEF=1 ;;
+        --affected) AFFECTED=1 ;;
+        *) ARGS+=("$arg") ;;
+    esac
+done
+if [ "$BRIEF" -eq 1 ]; then
+    if [ "$AFFECTED" -eq 1 ]; then
+        exec python3 "$PROJ/tools/hostcheck/brief.py" affected "$0" --affected "${ARGS[@]}"
+    fi
+    exec python3 "$PROJ/tools/hostcheck/brief.py" hostcheck "$0" "${ARGS[@]}"
+fi
+if [ "$AFFECTED" -eq 1 ]; then
+    exec python3 "$PROJ/tools/hostcheck/affected.py" "${ARGS[@]}"
+fi
+
 SYNTAX_ONLY=0
 DEPS_ONLY=0
 MODE=all
@@ -45,7 +76,7 @@ for arg in "$@"; do
         --engine) MODE=engine ;;
         --game)   MODE=game ;;
         --deps)   DEPS_ONLY=1 ;;
-        *) echo "hostcheck: неизвестный ключ $arg (есть --engine, --game, --syntax, --deps)"; exit 2 ;;
+        *) echo "hostcheck: неизвестный ключ $arg (есть --engine, --game, --syntax, --deps, --affected, --brief)"; exit 2 ;;
     esac
 done
 

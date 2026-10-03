@@ -10,6 +10,8 @@
 #   ./tools/hostcheck/quick.sh --build
 #        — только сборка, без прогона
 #   ./tools/hostcheck/quick.sh            — все проверки игры
+#   ./tools/hostcheck/quick.sh --brief …  — с любым из ключей выше:
+#        журнал — в build/logs, на экран — итог (brief.py)
 #
 # Объекты — свои (build/quick) и с зависимостями от заголовков:
 # пересобирается только то, чьи исходник или заголовки новее объекта.
@@ -28,15 +30,21 @@ NPROC="$(nproc 2>/dev/null || echo 4)"
 
 ENGINE=0
 BUILD_ONLY=0
+BRIEF=0
+ARGS=()
 FILTER=()
 for arg in "$@"; do
     case "$arg" in
         --engine) ENGINE=1 ;;
         --build)  BUILD_ONLY=1 ;;
-        --*) echo "quick: неизвестный ключ $arg (есть --engine, --build)"; exit 2 ;;
+        --brief)  BRIEF=1; continue ;;
+        --*) echo "quick: неизвестный ключ $arg (есть --engine, --build, --brief)"; exit 2 ;;
         *) FILTER+=("$arg") ;;
     esac
+    ARGS+=("$arg")
 done
+# Тот же запуск без --brief — под brief.py.
+[ "$BRIEF" -eq 1 ] && exec python3 "$PROJ/tools/hostcheck/brief.py" quick "$0" "${ARGS[@]}"
 
 "$PROJ/tools/deps.sh" glm entt tomlplusplus Vulkan-Headers || exit 1
 
