@@ -695,7 +695,7 @@ public:
     /// Прокручиваемый список кадра: его окно и, если содержимое
     /// скрыто и полоса нарисована, — её дорожка.
     struct ScrollMark {
-        const Scroll* scroll = nullptr;
+        Scroll* scroll = nullptr;
         Rect view{};
         Rect track{};
     };
@@ -779,6 +779,23 @@ public:
     TextEntry& activeField() {
         return newWorldField == WorldField::Name ? newWorldName : newWorldSeed;
     }
+
+    // ---- Клавиатура компьютера в полях ввода (К5, W3) ----
+    /// Набирают ли сейчас текст: тогда буквы — в поле, а не в игру.
+    bool textEntryActive() const { return screen == Screen::NewWorld; }
+    /// Набранный текст (UTF-8) — в поле, которое набирают; то, что
+    /// не рисуется или не влезает, поле само отбрасывает.
+    void typeText(const char* utf8);
+    /// Служебные клавиши поля: Backspace — стереть, Tab — к другому
+    /// полю, Enter — «Создать». true — клавиша взята.
+    bool typeKey(platform::KeyCode k);
+
+    // ---- Наведение мыши (К5, W3) ----
+    void setHover(f32 x, f32 y) { ui_.setHover(x, y); hoverX_ = x; hoverY_ = y; hoverOn_ = true; }
+    void clearHover()           { ui_.clearHover(); hoverOn_ = false; }
+    /// Колесо мыши в меню: листает список под курсором (отмеченный в
+    /// прошлом кадре, feedScrollDrag). false — под курсором списка нет.
+    bool wheelScroll(f32 dy);
 
     /// Подготовить экран создания: пустое имя и пустое зерно.
     void openNewWorld() {
@@ -1302,6 +1319,8 @@ private:
     /// Полосы прокрутки у отмеченных в этом кадре списков, где скрыто
     /// содержимое (docs/audits/UI_UX_AUDIT_V1.md, И18, И26).
     void drawScrollbars();
+    /// Обводка того, что под свободным курсором мыши (К5, W3).
+    void drawHoverMark();
     /// Что за предмет и что с ним можно сделать.
     void drawItemDetails(player::Player& player, const Rect& cell, const Rect& view);
     /// Карточка у ячейки — сумка и навыки: сбоку и не поверх ячейки
@@ -1558,6 +1577,8 @@ private:
     std::vector<Notice> notices_;
     std::vector<PickupLine> pickups_;
     std::vector<ScrollMark> scrollMarks_;
+    f32  hoverX_ = 0.f, hoverY_ = 0.f;
+    bool hoverOn_ = false;
     /// Появление экрана: какой экран был в прошлом кадре, сколько
     /// открыт и где в кадре начались затемнение и содержимое меню.
     Screen motionScreen_ = Screen::Hud;

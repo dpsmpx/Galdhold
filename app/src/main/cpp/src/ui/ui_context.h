@@ -217,6 +217,19 @@ public:
         if (count < interactives_.size()) interactives_.resize(count);
     }
     bool isInteractivePressed(int idx) const;
+
+    /// ---- Наведение (мышь, К5: W3) ----
+    /// Где свободный курсор; clearHover — курсора нет (палец, захват).
+    void setHover(float x, float y) { hoverOn_ = true; hoverX_ = x; hoverY_ = y; }
+    void clearHover() { hoverOn_ = false; hoverHit_ = false; }
+    /// Зона под курсором в прошлом кадре — верхняя, тем же правилом, что
+    /// касание; крышка накрывает то, что под ней. false — ничего (или
+    /// идёт нажатие: под пальцем подсвечивать нечего).
+    bool hoveredRect(Rect& out, bool& cover) const {
+        if (!hoverOn_ || !hoverHit_ || capture_.active) return false;
+        out = hoverRect_; cover = hoverCover_;
+        return true;
+    }
     /// Отменить начатое нажатие: палец не отпустят как «тап». Зовёт
     /// прокрутка, когда палец поехал: иначе список, который листали,
     /// начав с тумблера, переключал этот тумблер при отпускании.
@@ -241,6 +254,10 @@ public:
 
 private:
     static bool sameRect(const Rect& a, const Rect& b);
+
+    bool  hoverOn_ = false, hoverHit_ = false, hoverCover_ = false;
+    float hoverX_ = 0.f, hoverY_ = 0.f;
+    Rect  hoverRect_{0.f, 0.f, 0.f, 0.f};
 
     struct Interactive {
         Rect rect;

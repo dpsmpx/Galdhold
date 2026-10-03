@@ -476,6 +476,7 @@ void UiSystem::buildFrame(player::Player& player,
     drawStatusToast();
     // Подтверждение — поверх всего: оно модальное.
     drawConfirm();
+    drawHoverMark();
     // Экран загрузки — выше и подтверждения: меню под ним ещё не готово.
     if (bootScreen.active())
         drawLoadingScreen(ui_, layout_.metrics(), (f32)screenW_, (f32)screenH_, bootScreen);
@@ -854,8 +855,8 @@ void UiSystem::drawConfirm() {
 
     ui_.rect(0, 0, (f32)screenW_, (f32)screenH_,
              withAlpha(theme::Ink, theme::ALPHA_SCRIM));
-    ui_.pushInteractiveRect({ 0.f, 0.f, (f32)screenW_, (f32)screenH_ },
-                            [](){});   // глушитель, намеренно пустой
+    // Глушитель — крышкой: касания под окном не доходят до экрана за ним.
+    ui_.pushCover({ 0.f, 0.f, (f32)screenW_, (f32)screenH_ });
 
     const Rect p = layout_.confirmPanel();
     ui_.cutRect(p.x, p.y, p.w, p.h, layout_.dp(theme::CHAMFER_PANEL_DP), theme::Panel);

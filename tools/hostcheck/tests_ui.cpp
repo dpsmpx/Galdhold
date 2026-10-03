@@ -4564,6 +4564,92 @@ void testDesktopKeysAndPadButtons() {
 }
 
 // ------------------------------------------------------------
+// Клавиатура в полях ввода и мышь в меню (К5, W3): текст набирают
+// клавиатурой, под курсором — рамка, колесо листает список.
+// ------------------------------------------------------------
+void testDesktopTypingHoverWheel() {
+    group("клавиатура в полях, наведение и колесо в меню");
+
+    // ---- Набор текста ----
+    {
+        UiRig rig(1920, 1080, 160);
+        rig.sys.typeText("Нет поля");
+        check(!rig.sys.textEntryActive(), "вне экрана нового мира полей нет");
+        rig.sys.openNewWorld();
+        rig.frame();
+        check(rig.sys.textEntryActive(), "на экране нового мира — набирают");
+        rig.sys.typeText("Мир");
+        rig.sys.typeText(" 7");
+        check(std::strcmp(rig.sys.newWorldName.text(), "Мир 7") == 0,
+              "буквы любой раскладки — в имя мира");
+        check(rig.sys.typeKey(platform::KeyCode::Backspace) &&
+              std::strcmp(rig.sys.newWorldName.text(), "Мир ") == 0, "Backspace стирает символ");
+        rig.sys.typeKey(platform::KeyCode::Tab);
+        rig.sys.typeText("42");
+        check(std::strcmp(rig.sys.newWorldSeed.text(), "42") == 0, "Tab — к полю зерна");
+        std::string gotName, gotSeed;
+        rig.sys.onCreateWorld = [&](const char* n, const char* s) { gotName = n; gotSeed = s; };
+        check(rig.sys.typeKey(platform::KeyCode::Enter) && gotName == "Мир " && gotSeed == "42",
+              "Enter — «Создать» с набранным");
+        check(!rig.sys.typeKey(platform::KeyCode::Escape), "Esc поле не берёт — это «назад»");
+    }
+
+    // ---- Наведение ----
+    {
+        UiRig rig(1920, 1080, 160);
+        rig.sys.screen = ui::Screen::PauseMenu;
+        rig.frame();
+        const ui::Rect r = rig.sys.pauseLayout().entries[0];
+        const ui::UiColor H = ui::theme::TextSecondary;
+        auto marked = [&](const ui::Rect& box) {
+            const auto& v = rig.sys.frameVertices();
+            for (usize i = 0; i + 2 < v.size(); i += 3) {
+                if (v[i].uv.x >= 0.f || v[i].r != ((H >> 24) & 0xFF) ||
+                    v[i].g != ((H >> 16) & 0xFF) || v[i].b != ((H >> 8) & 0xFF)) continue;
+                const f32 x = (v[i].pos.x * 0.5f + 0.5f) * 1920.f;
+                const f32 y = (v[i].pos.y * 0.5f + 0.5f) * 1080.f;
+                if (box.contains(x, y)) return true;
+            }
+            return false;
+        };
+        check(!marked(r), "без курсора рамки наведения нет");
+        rig.sys.setHover(r.x + r.w * 0.5f, r.y + r.h * 0.5f);
+        rig.frame();
+        rig.frame();
+        check(marked(r), "под курсором — рамка");
+        rig.sys.askConfirm("?", "OK", []() {});
+        rig.frame();
+        rig.frame();
+        check(!marked(r), "под окном подтверждения кнопку не подсвечивают");
+        rig.sys.confirm.active = false;
+        rig.sys.clearHover();
+        rig.frame();
+        rig.frame();
+        check(!marked(r), "курсор ушёл (палец, захват) — рамки нет");
+    }
+
+    // ---- Колесо листает список под курсором ----
+    {
+        UiRig rig(1280, 720, 320);
+        rig.sys.screen = ui::Screen::SkillTree;
+        rig.frame();
+        ui::Scroll* sc = nullptr;
+        ui::Rect view{};
+        for (const auto& m : rig.sys.scrollMarks())
+            if (m.scroll && m.scroll->maxOffset > 0.5f) { sc = m.scroll; view = m.view; }
+        check(sc != nullptr, "у навыков на тесном экране есть что листать");
+        if (sc) {
+            check(!rig.sys.wheelScroll(-1.f), "без курсора колесо список не трогает");
+            rig.sys.setHover(view.x + view.w * 0.5f, view.y + view.h * 0.5f);
+            check(rig.sys.wheelScroll(-1.f) && sc->offset > 0.f, "к себе — вниз по списку");
+            const f32 o = sc->offset;
+            rig.sys.wheelScroll(1.f);
+            check(sc->offset < o, "от себя — обратно вверх");
+        }
+    }
+}
+
+// ------------------------------------------------------------
 // Недоступное — не только цветом, но и штриховкой
 // (docs/audits/UI_UX_AUDIT_V1.md, И14; дизайн-система, §9).
 // ------------------------------------------------------------
@@ -5252,7 +5338,8 @@ void testConfirmSwallowsTouchesOutsideIt() {
     const usize end = src.find("\n}\n", cf);
     const std::string body = src.substr(cf, end - cf);
 
-    const usize swallow = body.find("(f32)screenW_, (f32)screenH_ },");
+    // Глушитель — крышкой во весь экран (UiContext::pushCover).
+    const usize swallow = body.find("pushCover({ 0.f, 0.f, (f32)screenW_, (f32)screenH_ })");
     check(swallow != NONE, "во весь экран положен глушитель касаний");
     check(body.find("confirmButton(") != NONE,
           "кнопки окна берутся из раскладки");

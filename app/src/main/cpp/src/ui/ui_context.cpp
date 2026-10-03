@@ -39,6 +39,17 @@ void UiContext::beginFrame() {
 }
 
 void UiContext::endFrame() {
+    // Наведение — по зонам законченного кадра: верхняя под курсором.
+    hoverHit_ = false;
+    if (hoverOn_)
+        for (int i = (int)interactives_.size() - 1; i >= 0; --i) {
+            const auto& it = interactives_[(usize)i];
+            if (!it.rect.contains(hoverX_, hoverY_)) continue;
+            hoverHit_ = true;
+            hoverRect_ = it.rect;
+            hoverCover_ = it.cover;
+            break;
+        }
     if (r_) r_->endFrame();
 }
 

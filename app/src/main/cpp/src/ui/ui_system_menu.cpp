@@ -3,6 +3,7 @@
  * @brief Интерфейс, UiSystem: главное меню, сохранения, миры, правовая информация, слои и снимки мира.
  */
 #include "ui_system_internal.h"
+#include <cstring>
 #include <algorithm>
 #include <cstdio>
 #include <functional>
@@ -1242,6 +1243,40 @@ void UiSystem::drawNewWorldScreen() {
 
     // ---- Клавиатура: всё, что осталось между полями и кнопкой ----
     drawKeyboard(NW.keyboard);
+}
+
+// ------------------------------------------------------------
+// Клавиатура компьютера в полях ввода (К5, W3).
+//
+// Текст набирался только экранной клавиатурой игры: событий набора
+// платформа не принимала. Теперь набранное приходит текстом (App::onText)
+// — буквы любой раскладки, — а служебные клавиши — клавишами.
+// ------------------------------------------------------------
+void UiSystem::typeText(const char* utf8) {
+    if (!utf8 || !textEntryActive()) return;
+    const usize len = std::strlen(utf8);
+    for (usize i = 0; i < len; ) {
+        const u32 cp = utf8Next(utf8, len, i);
+        if (cp >= 0x20) activeField().insert(cp);
+    }
+}
+
+bool UiSystem::typeKey(platform::KeyCode k) {
+    if (!textEntryActive()) return false;
+    switch (k) {
+        case platform::KeyCode::Backspace:
+            activeField().backspace();
+            return true;
+        case platform::KeyCode::Tab:
+            newWorldField = newWorldField == WorldField::Name ? WorldField::Seed
+                                                              : WorldField::Name;
+            return true;
+        case platform::KeyCode::Enter:
+            if (onCreateWorld) onCreateWorld(newWorldName.text(), newWorldSeed.text());
+            return true;
+        default:
+            return false;
+    }
 }
 
 } // namespace ui

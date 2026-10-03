@@ -426,6 +426,37 @@ void UiSystem::drawScrollbars() {
     }
 }
 
+// Под свободным курсором мыши — светлая рамка внутри своей: видно, что
+// нажмётся (К5, W3). Одна на все кнопки, строки, ячейки и вкладки —
+// по зоне касания, верхней под курсором (UiContext::hoveredRect).
+// Крышки и большие области (фон под окном, поле закрытия) — не
+// элементы: их не обводят.
+bool UiSystem::wheelScroll(f32 dy) {
+    if (!hoverOn_) return false;
+    for (auto& m : scrollMarks_) {
+        if (!m.scroll || !m.view.contains(hoverX_, hoverY_)) continue;
+        if (m.scroll->maxOffset < 0.5f) return false;
+        // Щелчок колеса — строка касания: от себя — вверх по списку.
+        m.scroll->offset -= dy * layout_.dp(theme::TOUCH_MIN_DP);
+        m.scroll->velocity = 0.f;
+        m.scroll->clampOffset();
+        return true;
+    }
+    return false;
+}
+
+void UiSystem::drawHoverMark() {
+    Rect r{};
+    bool cover = false;
+    if (!ui_.hoveredRect(r, cover) || cover) return;
+    if (r.w * r.h > (f32)screenW_ * (f32)screenH_ * 0.25f) return;
+    const f32 t = layout_.dp(theme::STROKE_DP);
+    if (r.w <= t * 4.f || r.h <= t * 4.f) return;
+    const f32 cut = std::max(0.f, layout_.dp(theme::CHAMFER_CELL_DP) - t * 0.4142f);
+    ui_.cutRectOutline(r.x + t, r.y + t, r.w - t * 2.f, r.h - t * 2.f, cut, t,
+                       theme::TextSecondary);
+}
+
 void UiSystem::updateSlotDrag(items::Inventory& inv) {
     const bool ptr = ui_.hasActivePointer();
 

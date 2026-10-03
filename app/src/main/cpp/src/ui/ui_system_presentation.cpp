@@ -207,7 +207,7 @@ void UiSystem::drawPresentation() {
         ui_.pushInteractiveRect({ 0.f, midY, W, midH }, [this]() { presentationPicker = false; });
         ui_.rect(0.f, midY, W, midH, withAlpha(theme::Ink, 150));
         const Rect pn = L.stagePanel;
-        ui_.pushInteractiveRect(pn, []() {});   // касание по самой панели не закрывает её
+        ui_.pushCover(pn);   // касание по самой панели не закрывает её
         ui_.cutRect(pn.x, pn.y, pn.w, pn.h, layout_.dp(theme::CHAMFER_PANEL_DP), withAlpha(theme::Panel, 235));
         ui_.cutRectOutline(pn.x, pn.y, pn.w, pn.h, layout_.dp(theme::CHAMFER_PANEL_DP), layout_.dp(theme::STROKE_DP), theme::Stroke);
         for (u32 i = 0; i < L.stageCount; ++i) {

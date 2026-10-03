@@ -3432,15 +3432,23 @@ struct Engine final : platform::App {
             touchLast_ = true;
             syncPadButtons(padBlocked_);
         }
+        // У пальца наведения нет.
+        if (!e.mouse && ui) ui->clearHover();
         touch.onTouch(e);
     }
 
     // ---- Мышь (компьютер, К5, W3) ----
-    void onMouseMove(f32, f32, f32 dx, f32 dy) override {
+    void onMouseMove(f32 x, f32 y, f32 dx, f32 dy) override {
         mouseLast_ = true;
         noteNonTouchInput();
-        // В захвате мышь — взгляд; в меню она — указатель.
-        if (window_.mouseCaptured()) touch.injectMouseLook({ dx, dy });
+        // В захвате мышь — взгляд; в меню она — указатель, и то, что
+        // под ним, подсвечивается.
+        if (window_.mouseCaptured()) {
+            touch.injectMouseLook({ dx, dy });
+            if (ui) ui->clearHover();
+        } else if (ui) {
+            ui->setHover(x, y);
+        }
     }
 
     bool onMouseButton(platform::MouseButton b, bool down, f32, f32) override {
@@ -3482,8 +3490,11 @@ struct Engine final : platform::App {
     void onMouseWheel(f32 dy) override {
         mouseLast_ = true;
         noteNonTouchInput();
+        if (!ui) return;
+        // В меню колесо листает список под курсором.
+        if (ui->wheelScroll(dy)) return;
         // Колесо в игре — по поясу, тем же действием, что касание ячейки.
-        if (!ui || !player || ui->atMainMenu || ui->screen != ui::Screen::Hud) return;
+        if (!player || ui->atMainMenu || ui->screen != ui::Screen::Hud) return;
         const i32 steps = wheel_.take(dy);
         if (steps == 0) return;
         const auto* inv = player->inventory();
@@ -3502,6 +3513,13 @@ struct Engine final : platform::App {
     bool onKeyboard(platform::KeyCode k, bool down) override {
         noteNonTouchInput();
         if (ui && ui->bootScreen.active()) return true;
+        // Набирают текст — буквы идут в поле (onText), а не в игру;
+        // Esc — по-прежнему «назад».
+        if (ui && ui->textEntryActive()) {
+            if (k == platform::KeyCode::Escape) return false;
+            if (down) ui->typeKey(k);
+            return true;
+        }
         const controls::KeyAction a = controls::keyAction(k);
         switch (a.kind) {
             case controls::KeyAction::None:      return false;
@@ -3510,6 +3528,10 @@ struct Engine final : platform::App {
             case controls::KeyAction::Quests:    if (down) toggleScreen(ui::Screen::QuestLog); break;
         }
         return true;
+    }
+
+    void onText(const char* utf8) override {
+        if (ui && ui->textEntryActive()) ui->typeText(utf8);
     }
 
     /// Клавиша 1–9 — то же, что касание ячейки пояса.
@@ -3565,6 +3587,9 @@ struct Engine final : platform::App {
         const bool want = hasFocus && controls::wantsMouseCapture(in);
         if (!want && (mouseLeftBtn_ || mouseRightHeld_)) releaseMouseButtons();
         window_.setMouseCaptured(want);
+        // Ввод текста — только пока есть поле: иначе система открывала
+        // бы свой способ ввода на каждую клавишу игры.
+        window_.setTextInput(ui && ui->textEntryActive());
     }
 
     /// Стики геймпада (ТЗ 5.2, опционально).
