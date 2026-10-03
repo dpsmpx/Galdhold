@@ -109,6 +109,7 @@ void testCombatButtonsStayClear();
 void testEveryScrollableListShowsBar();
 void testPauseIsCentered();
 void testRoughEdgesSmoothed();
+void testPlatesHaveCutCorners();
 void testInventoryShowsEverySlot();
 void testSortButtonOnEveryScreen();
 void testInventoryTapDoesOneThing();
@@ -398,6 +399,7 @@ int main(int argc, char** argv) {
     RUN(testEveryScrollableListShowsBar);
     RUN(testPauseIsCentered);
     RUN(testRoughEdgesSmoothed);
+    RUN(testPlatesHaveCutCorners);
     RUN(testInventoryShowsEverySlot);
     RUN(testSortButtonOnEveryScreen);
     RUN(testInventoryTapDoesOneThing);

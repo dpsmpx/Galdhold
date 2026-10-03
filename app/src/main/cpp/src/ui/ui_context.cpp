@@ -110,6 +110,45 @@ void UiContext::rectOutline(float x, float y, float w, float h, float th, UiColo
     rect(x + w - th, y, th, h, c);
 }
 
+void UiContext::cutRect(float x, float y, float w, float h, float cut, UiColor c) {
+    cut = std::min(cut, std::min(w, h) * 0.5f);
+    if (cut <= 0.5f) { rect(x, y, w, h, c); return; }
+    // Средняя полоса во всю высоту, две боковые — между срезами.
+    rect(x + cut, y, w - cut * 2.f, h, c);
+    rect(x, y + cut, cut, h - cut * 2.f, c);
+    rect(x + w - cut, y + cut, cut, h - cut * 2.f, c);
+    if (!r_) return;
+    auto tri = [&](float ax, float ay, float bx, float by, float cx, float cy) {
+        r_->pushTri({ toNdcX(ax, screenW_), toNdcY(ay, screenH_) },
+                    { toNdcX(bx, screenW_), toNdcY(by, screenH_) },
+                    { toNdcX(cx, screenW_), toNdcY(cy, screenH_) }, c);
+    };
+    const float x1 = x + w, y1 = y + h;
+    tri(x, y + cut,  x + cut, y,       x + cut, y + cut);
+    tri(x1 - cut, y, x1, y + cut,      x1 - cut, y + cut);
+    tri(x1, y1 - cut, x1 - cut, y1,    x1 - cut, y1 - cut);
+    tri(x + cut, y1, x, y1 - cut,      x + cut, y1 - cut);
+}
+
+void UiContext::cutRectOutline(float x, float y, float w, float h, float cut,
+                               float t, UiColor c) {
+    cut = std::min(cut, std::min(w, h) * 0.5f);
+    if (cut <= 0.5f) { rectOutline(x, y, w, h, t, c); return; }
+    // Прямые стороны — между срезами.
+    rect(x + cut, y, w - cut * 2.f, t, c);
+    rect(x + cut, y + h - t, w - cut * 2.f, t, c);
+    rect(x, y + cut, t, h - cut * 2.f, c);
+    rect(x + w - t, y + cut, t, h - cut * 2.f, c);
+    // Косые — полосой между срезом и его копией, сдвинутой внутрь на t:
+    // внутренний край встречает внутренние края прямых сторон.
+    const float d = t * (1.41421356f - 1.f);
+    const float x1 = x + w, y1 = y + h;
+    quad(x, y + cut,       x + cut, y,           x + cut + d, y + t,      x + t, y + cut + d, c);
+    quad(x1 - cut, y,      x1, y + cut,          x1 - t, y + cut + d,     x1 - cut - d, y + t, c);
+    quad(x1, y1 - cut,     x1 - cut, y1,         x1 - cut - d, y1 - t,    x1 - t, y1 - cut - d, c);
+    quad(x + cut, y1,      x, y1 - cut,          x + t, y1 - cut - d,     x + cut + d, y1 - t, c);
+}
+
 float UiContext::glyphPx(float scale) const {
     const float g = std::floor(scale * textUnitPx_ + 0.5f);
     return g < 1.f ? 1.f : g;

@@ -40,9 +40,9 @@ void UiSystem::drawInventory(player::Player& player) {
             openCrafting(crafting::StationType::None);
         });
         const bool pressed = ui_.isInteractivePressed(idx);
-        ui_.rect(craft.x, craft.y, craft.w, craft.h,
+        ui_.cutRect(craft.x, craft.y, craft.w, craft.h, layout_.dp(theme::CHAMFER_PANEL_DP),
                  pressed ? theme::Accent : theme::PanelRaised);
-        ui_.rectOutline(craft.x, craft.y, craft.w, craft.h,
+        ui_.cutRectOutline(craft.x, craft.y, craft.w, craft.h, layout_.dp(theme::CHAMFER_PANEL_DP),
                         layout_.dp(theme::STROKE_DP),
                         pressed ? theme::AccentPressed : theme::Stroke);
         const char* lbl = T(StrKey::Menu_Crafting);
@@ -68,8 +68,8 @@ void UiSystem::drawInventory(player::Player& player) {
             act(a);
         });
         const bool pressed = ui_.isInteractivePressed(idx);
-        ui_.rect(r.x, r.y, r.w, r.h, pressed ? theme::Accent : theme::PanelRaised);
-        ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
+        ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), pressed ? theme::Accent : theme::PanelRaised);
+        ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), layout_.dp(theme::STROKE_DP),
                         pressed ? theme::AccentPressed : theme::Stroke);
         const char* lbl = T(StrKey::Inv_Sort);
         const f32 ls = ui_.fitScale(lbl, r.w - layout_.dp(theme::SPACE_S_DP) * 2.f,
@@ -296,11 +296,11 @@ void UiSystem::drawSlotGrid(player::Player& player,
             dragDropSlot_ = (i32)slot;
         }
 
-        ui_.rect(r.x, r.y, r.w, r.h,
+        ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                  pressed ? theme::PanelRaised : theme::Panel);
 
         // Выбранное отличается не только цветом: рамка толще.
-        ui_.rectOutline(r.x, r.y, r.w, r.h,
+        ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                         layout_.dp(selected ? theme::STROKE_SELECTED_DP
                                             : theme::STROKE_DP),
                         selected ? theme::Accent : theme::Stroke);
@@ -671,8 +671,8 @@ void UiSystem::drawItemDetails(player::Player& player, const Rect& cell, const R
     // Крышка — до кнопок: касание по карточке не проваливается в
     // ячейки под ней, а кнопки, положенные после, забирают своё.
     ui_.pushCover(d);
-    ui_.rect(d.x, d.y, d.w, d.h, withAlpha(theme::Panel, theme::ALPHA_CARD));
-    ui_.rectOutline(d.x, d.y, d.w, d.h, layout_.dp(theme::STROKE_DP), theme::Stroke);
+    ui_.cutRect(d.x, d.y, d.w, d.h, layout_.dp(theme::CHAMFER_PANEL_DP), withAlpha(theme::Panel, theme::ALPHA_CARD));
+    ui_.cutRectOutline(d.x, d.y, d.w, d.h, layout_.dp(theme::CHAMFER_PANEL_DP), layout_.dp(theme::STROKE_DP), theme::Stroke);
 
     const f32 innerW = d.w - pad * 2.f;
     f32 y = d.y + pad;
@@ -693,9 +693,9 @@ void UiSystem::drawItemDetails(player::Player& player, const Rect& cell, const R
         const bool pressed = ui_.isInteractivePressed(idx);
         const UiColor accent = acts[i].danger ? theme::Danger : theme::Stroke;
 
-        ui_.rect(r.x, r.y, r.w, r.h,
+        ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                  pressed ? accent : theme::PanelRaised);
-        ui_.rectOutline(r.x, r.y, r.w, r.h,
+        ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                         layout_.dp(acts[i].danger ? theme::STROKE_SELECTED_DP
                                                   : theme::STROKE_DP),
                         accent);

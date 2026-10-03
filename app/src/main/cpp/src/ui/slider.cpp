@@ -230,9 +230,9 @@ void toggleWidget(UiContext& ui,
     // включённого дорожка акцентом и бегунок справа, у выключенного
     // дорожка тёмная и бегунок слева, — и значение словом рядом.
     const UiColor bg = pressed ? theme::Accent : theme::PanelRaised;
-    ui.rect(r.x, r.y, r.w, r.h, bg);
+    ui.cutRect(r.x, r.y, r.w, r.h, ui.dp(theme::CHAMFER_CELL_DP), bg);
     const float stroke = std::max(1.f, std::round(ui.dp(theme::STROKE_DP)));
-    ui.rectOutline(r.x, r.y, r.w, r.h, stroke,
+    ui.cutRectOutline(r.x, r.y, r.w, r.h, ui.dp(theme::CHAMFER_CELL_DP), stroke,
                    pressed ? theme::AccentPressed : theme::Stroke);
 
     const float pad = ui.dp(theme::SPACE_M_DP);
@@ -273,8 +273,8 @@ void cycleWidget(UiContext& ui,
 
     const bool pressed = ui.isInteractivePressed(interactiveIdx);
 
-    ui.rect(r.x, r.y, r.w, r.h, pressed ? theme::Accent : theme::PanelRaised);
-    ui.rectOutline(r.x, r.y, r.w, r.h,
+    ui.cutRect(r.x, r.y, r.w, r.h, ui.dp(theme::CHAMFER_CELL_DP), pressed ? theme::Accent : theme::PanelRaised);
+    ui.cutRectOutline(r.x, r.y, r.w, r.h, ui.dp(theme::CHAMFER_CELL_DP),
                    std::max(1.f, std::round(ui.dp(theme::STROKE_DP))),
                    pressed ? theme::AccentPressed : theme::Stroke);
 

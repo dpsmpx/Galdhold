@@ -160,8 +160,8 @@ void UiSystem::drawMenuBackdrop(const char* title) {
     // поверх движущегося мира иначе не читается» (§4, §7;
     // docs/audits/UI_UX_AUDIT_V1.md, И4).
     const Rect sh = layout_.menuSheet();
-    ui_.rect(sh.x, sh.y, sh.w, sh.h, withAlpha(theme::Panel, theme::ALPHA_PANEL));
-    ui_.rectOutline(sh.x, sh.y, sh.w, sh.h, layout_.dp(theme::STROKE_DP), theme::Stroke);
+    ui_.cutRect(sh.x, sh.y, sh.w, sh.h, layout_.dp(theme::CHAMFER_PANEL_DP), withAlpha(theme::Panel, theme::ALPHA_PANEL));
+    ui_.cutRectOutline(sh.x, sh.y, sh.w, sh.h, layout_.dp(theme::CHAMFER_PANEL_DP), layout_.dp(theme::STROKE_DP), theme::Stroke);
     if (!title || !title[0]) return;
     const Rect t = layout_.menuTitle();
     const f32 ts = ui_.fitScale(title, t.w, theme::TEXT_TITLE);
@@ -252,8 +252,8 @@ void UiSystem::drawPauseMenu(player::Player& player) {
         label(r, T(StrKey::Menu_GroupStats));
     const Rect panel = shift(L.statsPanel);
     if (!visible(panel)) { ui_.clearClip(); return; }
-    ui_.rect(panel.x, panel.y, panel.w, panel.h, theme::Panel);
-    ui_.rectOutline(panel.x, panel.y, panel.w, panel.h,
+    ui_.cutRect(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP), theme::Panel);
+    ui_.cutRectOutline(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP),
                     layout_.dp(theme::STROKE_DP), theme::Stroke);
 
     auto* reg = player.registryHandle();

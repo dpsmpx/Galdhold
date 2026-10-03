@@ -498,8 +498,8 @@ void UiSystem::drawItemIcon(items::ItemStack& stack, float x, float y,
     // сумку пёстрее любого другого экрана, а читается редкость и по
     // рамке. Обычному предмету — обычная рамка.
     const bool common = def.rarity == items::ItemRarity::Common;
-    ui_.rect(x, y, size, size, selected ? theme::Accent : theme::PanelRaised);
-    ui_.rectOutline(x, y, size, size,
+    ui_.cutRect(x, y, size, size, layout_.dp(theme::CHAMFER_CELL_DP), selected ? theme::Accent : theme::PanelRaised);
+    ui_.cutRectOutline(x, y, size, size, layout_.dp(theme::CHAMFER_CELL_DP),
                     layout_.dp(common ? theme::STROKE_DP : theme::STROKE_SELECTED_DP),
                     common ? theme::Stroke : rgba(rr, gg, bb, 255));
 
@@ -544,7 +544,7 @@ void UiSystem::drawItemIcon(items::ItemStack& stack, float x, float y,
                           : (frac > 0.2f ? theme::Accent : theme::Danger);
         if (frac > 0.f) ui_.rect(x + in, by, bw * frac, bh, col);
         if (broken)
-            ui_.rectOutline(x, y, size, size,
+            ui_.cutRectOutline(x, y, size, size, layout_.dp(theme::CHAMFER_CELL_DP),
                             layout_.dp(theme::STROKE_SELECTED_DP), theme::Danger);
     }
 }
@@ -572,8 +572,8 @@ void UiSystem::drawLoadingOverlay() {
     const Rect r = layout_.loadingPanel();
     const f32 pad = layout_.dp(theme::SPACE_S_DP);
 
-    ui_.rect(r.x, r.y, r.w, r.h, hudTint(theme::Panel));
-    ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
+    ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), hudTint(theme::Panel));
+    ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), layout_.dp(theme::STROKE_DP),
                     hudTint(theme::Stroke));
 
     const char* label = loadLabel ? loadLabel : T(StrKey::Notif_Loading);
@@ -626,8 +626,8 @@ bool UiSystem::drawButton(const Rect& r, const char* label, ButtonTone tone,
                        : (pressed ? theme::Accent : theme::PanelRaised);
     const UiColor edge = !enabled ? withAlpha(theme::Stroke, theme::ALPHA_DISABLED)
                        : (pressed || primary) ? theme::Accent : theme::Stroke;
-    ui_.rect(r.x, r.y, r.w, r.h, fill);
-    ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP), edge);
+    ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), fill);
+    ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), layout_.dp(theme::STROKE_DP), edge);
     if (label && label[0]) {
         const f32 ls = ui_.fitScale(label, r.w - layout_.dp(theme::SPACE_S_DP) * 2.f,
                                     theme::TEXT_BODY);
@@ -670,8 +670,8 @@ void UiSystem::drawStepper(const Rect& r, const char* label,
                        : (pressed ? theme::Accent : theme::PanelRaised);
     const UiColor edge = !enabled ? withAlpha(theme::Stroke, theme::ALPHA_DISABLED)
                        : (pressed ? theme::AccentPressed : theme::Stroke);
-    ui_.rect(r.x, r.y, r.w, r.h, fill);
-    ui_.rectOutline(r.x, r.y, r.w, r.h,
+    ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), fill);
+    ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                     layout_.dp(enabled ? theme::STROKE_SELECTED_DP
                                        : theme::STROKE_DP), edge);
 
@@ -733,10 +733,10 @@ void UiSystem::drawKeyboard(Rect area) {
     {
         const int idx = ui_.pushInteractiveRect(r, std::move(onClick));
         const bool pressed = ui_.isInteractivePressed(idx);
-        ui_.rect(r.x, r.y, r.w, r.h,
+        ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                  pressed ? theme::Accent
                          : (service ? theme::Panel : theme::PanelRaised));
-        ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
+        ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), layout_.dp(theme::STROKE_DP),
                         theme::Stroke);
         const f32 tw = ui_.textWidth(label, theme::TEXT_LABEL);
         ui_.text(label, r.x + (r.w - tw) * 0.5f,
@@ -789,8 +789,8 @@ void UiSystem::drawCloseButton(std::function<void()> onClose) {
         });
     const bool pressed = ui_.isInteractivePressed(idx);
 
-    ui_.rect(r.x, r.y, r.w, r.h, pressed ? theme::Danger : theme::PanelRaised);
-    ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
+    ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), pressed ? theme::Danger : theme::PanelRaised);
+    ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), layout_.dp(theme::STROKE_DP),
                     pressed ? theme::Danger : theme::Stroke);
 
     // Крест — ступенью заголовка и основным цветом: мелкий серый «X»
@@ -828,8 +828,8 @@ void UiSystem::drawConfirm() {
                             [](){});   // глушитель, намеренно пустой
 
     const Rect p = layout_.confirmPanel();
-    ui_.rect(p.x, p.y, p.w, p.h, theme::Panel);
-    ui_.rectOutline(p.x, p.y, p.w, p.h,
+    ui_.cutRect(p.x, p.y, p.w, p.h, layout_.dp(theme::CHAMFER_PANEL_DP), theme::Panel);
+    ui_.cutRectOutline(p.x, p.y, p.w, p.h, layout_.dp(theme::CHAMFER_PANEL_DP),
                     layout_.dp(theme::STROKE_SELECTED_DP), theme::Danger);
 
     if (!confirm.question.empty()) {
@@ -860,9 +860,9 @@ void UiSystem::drawConfirm() {
         const bool pressed = ui_.isInteractivePressed(idx);
 
         const UiColor accent = btns[i].danger ? theme::Danger : theme::Stroke;
-        ui_.rect(r.x, r.y, r.w, r.h,
+        ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                  pressed ? accent : theme::PanelRaised);
-        ui_.rectOutline(r.x, r.y, r.w, r.h,
+        ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                         layout_.dp(btns[i].danger ? theme::STROKE_SELECTED_DP
                                                   : theme::STROKE_DP),
                         accent);
@@ -903,9 +903,9 @@ void UiSystem::drawStatusToast() {
         const f32 slide = (1.f - k) * layout_.dp(12.f);
         const u8  a     = (u8)(255.f * k);
 
-        ui_.rect(r.x, r.y + slide, r.w, r.h,
+        ui_.cutRect(r.x, r.y + slide, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                  withAlpha(theme::Panel, (u8)(a * 0.94f)));
-        ui_.rectOutline(r.x, r.y + slide, r.w, r.h,
+        ui_.cutRectOutline(r.x, r.y + slide, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                         layout_.dp(high ? theme::STROKE_SELECTED_DP
                                         : theme::STROKE_DP),
                         withAlpha(high ? theme::Accent : theme::Stroke, a));

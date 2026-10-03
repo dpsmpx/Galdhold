@@ -42,6 +42,13 @@ public:
     /// ---- Примитивы ----
     void rect(float x, float y, float w, float h, UiColor c);
     void rectOutline(float x, float y, float w, float h, float thickness, UiColor c);
+    /// Прямоугольник со срезанными под 45° углами (дизайн-система, §1):
+    /// три прямоугольника и четыре треугольника. cut — катет среза в
+    /// пикселях; ноль — обычный прямоугольник.
+    void cutRect(float x, float y, float w, float h, float cut, UiColor c);
+    /// Его рамка: четыре прямые и четыре косые полосы толщиной t.
+    void cutRectOutline(float x, float y, float w, float h, float cut,
+                        float t, UiColor c);
     /// Прямоугольник с картинкой снаружи (см. UiRenderer::setImage).
     /// Без установленной картинки рисует заливку цветом c.
     /// u0..v1 — какая часть картинки: по умолчанию вся.

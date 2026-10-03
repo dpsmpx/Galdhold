@@ -127,8 +127,8 @@ void UiSystem::drawSkillTreeScreen(player::Player& player) {
             const UiColor bg = pressed ? theme::Accent
                              : (canOpen || maxed) ? theme::PanelRaised
                              : withAlpha(theme::Panel, theme::ALPHA_DISABLED);
-            ui_.rect(nr.x, nr.y, nr.w, nr.h, bg);
-            ui_.rectOutline(nr.x, nr.y, nr.w, nr.h,
+            ui_.cutRect(nr.x, nr.y, nr.w, nr.h, layout_.dp(theme::CHAMFER_CELL_DP), bg);
+            ui_.cutRectOutline(nr.x, nr.y, nr.w, nr.h, layout_.dp(theme::CHAMFER_CELL_DP),
                             layout_.dp(selected ? theme::STROKE_SELECTED_DP : theme::STROKE_DP),
                             pressed ? theme::AccentPressed
                                     : (selected ? theme::Accent : theme::Stroke));
@@ -211,8 +211,8 @@ void UiSystem::drawSkillCard(progression::SkillTree& tree, const Rect& cell, con
     // соседних узлов, и сквозь 0.88 они ложились бы в её собственный
     // текст.
     ui_.pushCover(d);
-    ui_.rect(d.x, d.y, d.w, d.h, theme::Panel);
-    ui_.rectOutline(d.x, d.y, d.w, d.h, layout_.dp(theme::STROKE_DP), theme::Stroke);
+    ui_.cutRect(d.x, d.y, d.w, d.h, layout_.dp(theme::CHAMFER_PANEL_DP), theme::Panel);
+    ui_.cutRectOutline(d.x, d.y, d.w, d.h, layout_.dp(theme::CHAMFER_PANEL_DP), layout_.dp(theme::STROKE_DP), theme::Stroke);
 
     f32 y = d.y + pad;
     const char* name = cfg::tr(def.name);
@@ -312,8 +312,8 @@ void UiSystem::drawAttributesScreen(player::Player& player) {
 
     for (u32 i = 0; i < 4; ++i) {
         const Rect r = layout_.attrRow(i);
-        ui_.rect(r.x, r.y, r.w, r.h, theme::PanelRaised);
-        ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
+        ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), theme::PanelRaised);
+        ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), layout_.dp(theme::STROKE_DP),
                         theme::Stroke);
         // Цветная полоса слева — опознавательный знак характеристики.
         ui_.rect(r.x, r.y, layout_.dp(6.f), r.h, rows[i].color);

@@ -110,8 +110,8 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
         const UiColor bg = pressed ? theme::Accent
                          : canNow ? theme::PanelRaised
                          : withAlpha(theme::Panel, theme::ALPHA_DISABLED);
-        ui_.rect(rr.x, rr.y, rr.w, rr.h, bg);
-        ui_.rectOutline(rr.x, rr.y, rr.w, rr.h,
+        ui_.cutRect(rr.x, rr.y, rr.w, rr.h, layout_.dp(theme::CHAMFER_CELL_DP), bg);
+        ui_.cutRectOutline(rr.x, rr.y, rr.w, rr.h, layout_.dp(theme::CHAMFER_CELL_DP),
                         layout_.dp(isSel ? theme::STROKE_SELECTED_DP : theme::STROKE_DP),
                         isSel ? theme::Accent : theme::Stroke);
         const UiColor main = pressed ? theme::Ink
@@ -245,8 +245,8 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
 
     // Правая панель — подробности выбранного.
     {
-        ui_.rect(pane.x, pane.y, pane.w, pane.h, theme::Panel);
-        ui_.rectOutline(pane.x, pane.y, pane.w, pane.h,
+        ui_.cutRect(pane.x, pane.y, pane.w, pane.h, layout_.dp(theme::CHAMFER_PANEL_DP), theme::Panel);
+        ui_.cutRectOutline(pane.x, pane.y, pane.w, pane.h, layout_.dp(theme::CHAMFER_PANEL_DP),
                         layout_.dp(theme::STROKE_DP), theme::Stroke);
 
         const f32 px = pane.x + pad;
@@ -399,10 +399,10 @@ void UiSystem::drawTradeScreen(player::Player& player) {
                 r, [this, t]() { tradeCtx.tab = (int)t; });
             const bool pressed  = ui_.isInteractivePressed(id);
             const bool selected = ((u32)tradeCtx.tab == t);
-            ui_.rect(r.x, r.y, r.w, r.h,
+            ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                      pressed ? theme::Accent
                              : (selected ? theme::PanelRaised : theme::Panel));
-            ui_.rectOutline(r.x, r.y, r.w, r.h,
+            ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                             layout_.dp(selected ? theme::STROKE_SELECTED_DP
                                                 : theme::STROKE_DP),
                             selected ? theme::Accent : theme::Stroke);
@@ -448,10 +448,10 @@ void UiSystem::drawTradeScreen(player::Player& player) {
                         const trade::Quote& q, bool pressed) {
         const bool ok = (q.result == trade::TradeResult::Ok);
 
-        ui_.rect(rr.x, rr.y, rr.w, rr.h,
+        ui_.cutRect(rr.x, rr.y, rr.w, rr.h, layout_.dp(theme::CHAMFER_CELL_DP),
                  !ok ? theme::Panel
                      : (pressed ? theme::Accent : theme::PanelRaised));
-        ui_.rectOutline(rr.x, rr.y, rr.w, rr.h,
+        ui_.cutRectOutline(rr.x, rr.y, rr.w, rr.h, layout_.dp(theme::CHAMFER_CELL_DP),
                         layout_.dp(theme::STROKE_DP), theme::Stroke);
 
         // Значок в полвысоты, а не во всю: во всю он отнимал у имени
@@ -665,8 +665,8 @@ void UiSystem::drawEnchantScreen(player::Player& player) {
         const bool pressed = ui_.isInteractivePressed(idx);
 
         // Как строка ремесла: плашка темы, выбранная — рамкой акцента.
-        ui_.rect(rr.x, rr.y, rr.w, rr.h, pressed ? theme::Accent : theme::PanelRaised);
-        ui_.rectOutline(rr.x, rr.y, rr.w, rr.h,
+        ui_.cutRect(rr.x, rr.y, rr.w, rr.h, layout_.dp(theme::CHAMFER_CELL_DP), pressed ? theme::Accent : theme::PanelRaised);
+        ui_.cutRectOutline(rr.x, rr.y, rr.w, rr.h, layout_.dp(theme::CHAMFER_CELL_DP),
                         layout_.dp(isSel ? theme::STROKE_SELECTED_DP : theme::STROKE_DP),
                         isSel ? theme::Accent : theme::Stroke);
         const UiColor main = pressed ? theme::Ink : theme::TextPrimary;
@@ -701,8 +701,8 @@ void UiSystem::drawEnchantScreen(player::Player& player) {
 
     // Правая панель — что выбрано и кнопка «зачаровать».
     {
-        ui_.rect(pane.x, pane.y, pane.w, pane.h, theme::Panel);
-        ui_.rectOutline(pane.x, pane.y, pane.w, pane.h,
+        ui_.cutRect(pane.x, pane.y, pane.w, pane.h, layout_.dp(theme::CHAMFER_PANEL_DP), theme::Panel);
+        ui_.cutRectOutline(pane.x, pane.y, pane.w, pane.h, layout_.dp(theme::CHAMFER_PANEL_DP),
                         layout_.dp(theme::STROKE_DP), theme::Stroke);
 
         const f32 px = pane.x + pad;

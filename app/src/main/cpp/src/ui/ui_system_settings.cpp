@@ -102,7 +102,7 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
             settingsTab = (SettingsTab)i;
         });
         const bool pressed = ui_.isInteractivePressed(idx);
-        ui_.rect(r.x, r.y, r.w, r.h,
+        ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                  pressed ? theme::Accent
                          : (active ? theme::PanelRaised : theme::Panel));
         // Активная — подчёркиванием `Accent` 3 dp, как велит
@@ -110,10 +110,12 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
         // показан включённый переключатель, и на вкладке «Управление»
         // выбранная вкладка и «Джойстик слева: вкл» выглядели одинаково
         // (docs/audits/UI_UX_AUDIT_V1.md, И25).
-        ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP), theme::Stroke);
+        ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), layout_.dp(theme::STROKE_DP), theme::Stroke);
         if (active && !pressed) {
+            // По нижней прямой стороне — между срезами углов.
             const f32 u = layout_.dp(theme::STROKE_SELECTED_DP);
-            ui_.rect(r.x, r.y + r.h - u, r.w, u, theme::Accent);
+            const f32 cut = layout_.dp(theme::CHAMFER_CELL_DP);
+            ui_.rect(r.x + cut, r.y + r.h - u, r.w - cut * 2.f, u, theme::Accent);
         }
         // Подпись вкладки — основным текстом: мелкие подписи
         // настроек и были главной жалобой на читаемость. Узкая
@@ -131,8 +133,8 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
     const SettingsLayout L = settingsLayout();
     const Rect panel = L.panel;
 
-    ui_.rect(panel.x, panel.y, panel.w, panel.h, theme::Panel);
-    ui_.rectOutline(panel.x, panel.y, panel.w, panel.h,
+    ui_.cutRect(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP), theme::Panel);
+    ui_.cutRectOutline(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP),
                     layout_.dp(theme::STROKE_DP), theme::Stroke);
 
     // Одна ступень на все подписи настроек — самая крупная, при

@@ -295,9 +295,9 @@ void UiSystem::drawButtonLayoutEditor() {
     if (dragging) { drawTouchControls(); return; }
 
     const ButtonLayoutUi L = buttonLayoutUi();
-    ui_.rect(L.panel.x, L.panel.y, L.panel.w, L.panel.h,
+    ui_.cutRect(L.panel.x, L.panel.y, L.panel.w, L.panel.h, layout_.dp(theme::CHAMFER_PANEL_DP),
              withAlpha(theme::Panel, theme::ALPHA_PANEL));
-    ui_.rectOutline(L.panel.x, L.panel.y, L.panel.w, L.panel.h,
+    ui_.cutRectOutline(L.panel.x, L.panel.y, L.panel.w, L.panel.h, layout_.dp(theme::CHAMFER_PANEL_DP),
                     layout_.dp(theme::STROKE_DP), theme::Stroke);
 
     auto same = [](const ButtonLayoutDraft& a, const ButtonLayoutDraft& b) {

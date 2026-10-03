@@ -99,8 +99,8 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
             bool pressed = ui_.isInteractivePressed(idx);
             const UiColor bg = pressed ? theme::Accent
                              : (meta.exists ? theme::PanelRaised : theme::Panel);
-            ui_.rect(cell.x, cell.y, cell.w, cell.h, bg);
-            ui_.rectOutline(cell.x, cell.y, cell.w, cell.h,
+            ui_.cutRect(cell.x, cell.y, cell.w, cell.h, layout_.dp(theme::CHAMFER_CELL_DP), bg);
+            ui_.cutRectOutline(cell.x, cell.y, cell.w, cell.h, layout_.dp(theme::CHAMFER_CELL_DP),
                             layout_.dp(theme::STROKE_DP),
                             pressed ? theme::AccentPressed : theme::Stroke);
             const UiColor primary   = pressed ? theme::Ink : theme::TextPrimary;
@@ -411,8 +411,8 @@ void UiSystem::drawMainMenu() {
         const BtnStyle& st = *items[i].style;
         const int idx = ui_.pushInteractiveRect(r, items[i].act);
         const bool pressed = ui_.isInteractivePressed(idx);
-        ui_.rect(r.x, r.y, r.w, r.h, pressed ? st.fillPressed : st.fill);
-        ui_.rectOutline(r.x, r.y, r.w, r.h,
+        ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), pressed ? st.fillPressed : st.fill);
+        ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                         layout_.dp(i == 0 ? theme::STROKE_SELECTED_DP
                                           : theme::STROKE_DP),
                         st.stroke);
@@ -448,8 +448,8 @@ void UiSystem::drawWorldsScreen() {
     {
         const int idx = ui_.pushInteractiveRect(r, std::move(onClick));
         const bool pressed = ui_.isInteractivePressed(idx);
-        ui_.rect(r.x, r.y, r.w, r.h, pressed ? st.fillPressed : st.fill);
-        ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
+        ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), pressed ? st.fillPressed : st.fill);
+        ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), layout_.dp(theme::STROKE_DP),
                         st.stroke);
         // Подпись — не крупнее, чем встаёт в кнопку с полями.
         const f32 fs = ui_.fitScale(label, r.w - layout_.dp(theme::SPACE_S_DP) * 2.f,
@@ -512,10 +512,10 @@ void UiSystem::drawWorldsScreen() {
             });
             const bool pressed = ui_.isInteractivePressed(idx) && exists;
 
-            ui_.rect(cell.x, cell.y, cell.w, cell.h,
+            ui_.cutRect(cell.x, cell.y, cell.w, cell.h, layout_.dp(theme::CHAMFER_CELL_DP),
                      pressed ? theme::Accent
                              : (meta.exists ? theme::PanelRaised : theme::Panel));
-            ui_.rectOutline(cell.x, cell.y, cell.w, cell.h,
+            ui_.cutRectOutline(cell.x, cell.y, cell.w, cell.h, layout_.dp(theme::CHAMFER_CELL_DP),
                             layout_.dp(current ? theme::STROKE_SELECTED_DP
                                                : theme::STROKE_DP),
                             current ? theme::Accent : theme::Stroke);
@@ -527,7 +527,7 @@ void UiSystem::drawWorldsScreen() {
             Rect box{ cell.x + pad, cell.y + pad, 0.f, cell.h - pad * 2.f };
             if (meta.exists) {
                 box.w = std::min(box.h * WORLD_PREVIEW_ASPECT, cell.w * 0.48f);
-                ui_.rect(box.x, box.y, box.w, box.h,
+                ui_.cutRect(box.x, box.y, box.w, box.h, layout_.dp(theme::CHAMFER_CELL_DP),
                          rgba(PreviewAtlas::BG_R, PreviewAtlas::BG_G,
                               PreviewAtlas::BG_B, 255));
                 if (pv.has && ui_.hasImage(ImageSlot::WorldPreviews)) {
@@ -538,7 +538,7 @@ void UiSystem::drawWorldsScreen() {
                                   box.y + (box.h - ih) * 0.5f, iw, ih,
                                   COL_WHITE, pv.u0, pv.v0, pv.u1, pv.v1);
                 }
-                ui_.rectOutline(box.x, box.y, box.w, box.h,
+                ui_.cutRectOutline(box.x, box.y, box.w, box.h, layout_.dp(theme::CHAMFER_CELL_DP),
                                 layout_.dp(theme::STROKE_DP), theme::Stroke);
             }
 
@@ -731,8 +731,8 @@ void UiSystem::drawLegalScreen() {
     drawCloseButton([this]() { closeToPrevious(); });
 
     const Rect panel = layout_.menuArea();
-    ui_.rect(panel.x, panel.y, panel.w, panel.h, theme::Panel);
-    ui_.rectOutline(panel.x, panel.y, panel.w, panel.h,
+    ui_.cutRect(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP), theme::Panel);
+    ui_.cutRectOutline(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP),
                     layout_.dp(theme::STROKE_DP), theme::Stroke);
     const f32 pad = layout_.dp(theme::PANEL_PAD_DP);
     const Rect view{ panel.x + pad, panel.y + pad,
@@ -800,8 +800,8 @@ void UiSystem::drawGenLayersScreen() {
 
     const GenLayersLayout L = genLayersLayout();
     const Rect panel = layout_.menuArea();
-    ui_.rect(panel.x, panel.y, panel.w, panel.h, theme::Panel);
-    ui_.rectOutline(panel.x, panel.y, panel.w, panel.h,
+    ui_.cutRect(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP), theme::Panel);
+    ui_.cutRectOutline(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP),
                     layout_.dp(theme::STROKE_DP), theme::Stroke);
 
     GenLayerView& v = genView;
@@ -911,8 +911,8 @@ void UiSystem::drawIsoSnapshotScreen() {
     });
 
     const Rect panel = layout_.menuArea();
-    ui_.rect(panel.x, panel.y, panel.w, panel.h, theme::Panel);
-    ui_.rectOutline(panel.x, panel.y, panel.w, panel.h,
+    ui_.cutRect(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP), theme::Panel);
+    ui_.cutRectOutline(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP),
                     layout_.dp(theme::STROKE_DP), theme::Stroke);
 
     const f32 pad  = layout_.dp(theme::PANEL_PAD_DP);
@@ -925,9 +925,9 @@ void UiSystem::drawIsoSnapshotScreen() {
         const int idx = enabled
             ? ui_.pushInteractiveRect(r, std::move(onClick)) : -1;
         const bool pressed = enabled && ui_.isInteractivePressed(idx);
-        ui_.rect(r.x, r.y, r.w, r.h,
+        ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                  enabled ? (pressed ? st.fillPressed : st.fill) : theme::Panel);
-        ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
+        ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), layout_.dp(theme::STROKE_DP),
                         enabled ? st.stroke : theme::Stroke);
         const f32 tw = ui_.textWidth(label, size);
         ui_.text(label, r.x + (r.w - tw) * 0.5f,
@@ -987,8 +987,8 @@ void UiSystem::drawIsoSnapshotScreen() {
 
         char buf[64];
         std::snprintf(buf, sizeof(buf), "%d x %d", iso.size, iso.size);
-        ui_.rect(value.x, value.y, value.w, value.h, theme::PanelRaised);
-        ui_.rectOutline(value.x, value.y, value.w, value.h,
+        ui_.cutRect(value.x, value.y, value.w, value.h, layout_.dp(theme::CHAMFER_CELL_DP), theme::PanelRaised);
+        ui_.cutRectOutline(value.x, value.y, value.w, value.h, layout_.dp(theme::CHAMFER_CELL_DP),
                         layout_.dp(theme::STROKE_DP), theme::Stroke);
         const f32 tw = ui_.textWidth(buf, theme::TEXT_BODY);
         ui_.text(buf, value.x + (value.w - tw) * 0.5f,
@@ -1026,10 +1026,10 @@ void UiSystem::drawIsoSnapshotScreen() {
                 if (onIsoParamsChanged) onIsoParamsChanged();
             });
             const bool pressed = !busy && ui_.isInteractivePressed(idx);
-            ui_.rect(r.x, r.y, r.w, r.h,
+            ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                      active ? theme::Accent
                             : (pressed ? theme::PanelRaised : theme::Panel));
-            ui_.rectOutline(r.x, r.y, r.w, r.h,
+            ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                             layout_.dp(active ? theme::STROKE_SELECTED_DP
                                               : theme::STROKE_DP),
                             active ? theme::AccentPressed : theme::Stroke);
@@ -1094,8 +1094,8 @@ void UiSystem::drawIsoSnapshotScreen() {
     {
         const f32 previewH = panel.h - pad * 2.f - rowH - gap;
         const Rect pv{ rightX, panel.y + pad, rightW, previewH };
-        ui_.rect(pv.x, pv.y, pv.w, pv.h, theme::Ink);
-        ui_.rectOutline(pv.x, pv.y, pv.w, pv.h,
+        ui_.cutRect(pv.x, pv.y, pv.w, pv.h, layout_.dp(theme::CHAMFER_CELL_DP), theme::Ink);
+        ui_.cutRectOutline(pv.x, pv.y, pv.w, pv.h, layout_.dp(theme::CHAMFER_CELL_DP),
                         layout_.dp(theme::STROKE_DP), theme::Stroke);
 
         if (ui_.hasImage(ImageSlot::IsoPreview) && iso.outW > 0 && iso.outH > 0) {
@@ -1154,8 +1154,8 @@ void UiSystem::drawNewWorldScreen() {
     {
         const int idx = ui_.pushInteractiveRect(r, std::move(onClick));
         const bool pressed = ui_.isInteractivePressed(idx);
-        ui_.rect(r.x, r.y, r.w, r.h, pressed ? st.fillPressed : st.fill);
-        ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
+        ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), pressed ? st.fillPressed : st.fill);
+        ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), layout_.dp(theme::STROKE_DP),
                         st.stroke);
         const f32 tw = ui_.textWidth(label, size);
         ui_.text(label, r.x + (r.w - tw) * 0.5f,
@@ -1172,8 +1172,8 @@ void UiSystem::drawNewWorldScreen() {
             newWorldField = which;
         });
         (void)idx;
-        ui_.rect(r.x, r.y, r.w, r.h, theme::Panel);
-        ui_.rectOutline(r.x, r.y, r.w, r.h,
+        ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), theme::Panel);
+        ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                         layout_.dp(focused ? theme::STROKE_SELECTED_DP
                                            : theme::STROKE_DP),
                         focused ? theme::Accent : theme::Stroke);

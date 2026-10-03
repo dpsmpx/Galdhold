@@ -23,9 +23,9 @@ void UiSystem::drawHud(player::Player& player,
     {
         int idx = ui_.pushInteractiveRect(r, std::move(onClick));
         bool pressed = ui_.isInteractivePressed(idx);
-        ui_.rect(r.x, r.y, r.w, r.h,
+        ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                  hudTint(pressed ? theme::Accent : theme::Panel));
-        ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
+        ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), layout_.dp(theme::STROKE_DP),
                         hudTint(pressed ? theme::AccentPressed : theme::Stroke));
         // Значок, а не слово: те же пиксельные значки, что на круглых
         // кнопках, и так же в целом масштабе.
@@ -324,9 +324,9 @@ void UiSystem::drawInteractPrompt() {
     });
     const bool pressed = ui_.isInteractivePressed(idx);
 
-    ui_.rect(r.x, r.y, r.w, r.h,
+    ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
              pressed ? theme::Accent : theme::Panel);
-    ui_.rectOutline(r.x, r.y, r.w, r.h,
+    ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                     layout_.dp(theme::STROKE_SELECTED_DP),
                     pressed ? theme::AccentPressed : theme::Accent);
 
@@ -595,8 +595,8 @@ void UiSystem::drawStatusIcons(player::Player& player) {
     auto icon = [&](UiColor c, const char* label) {
         if (slot >= HudLayout::STATUS_ICONS) return;
         const Rect r = layout_.statusIcon(slot++);
-        ui_.rect(r.x, r.y, r.w, r.h, hudTint(c));
-        ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
+        ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), hudTint(c));
+        ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), layout_.dp(theme::STROKE_DP),
                         hudTint(COL_BLACK));
         // Четыре буквы в квадрате 24 dp: подпись ужимается под него,
         // иначе «FROST» с крупным шрифтом вылезает за рамку.
@@ -637,8 +637,8 @@ void UiSystem::drawEventBanner(const char* head, const char* line, f32 yFrac,
     const f32 cx = ((f32)screenW_ - cw) * 0.5f;
     const f32 cy = (f32)screenH_ * yFrac;
 
-    ui_.rect(cx, cy, cw, ch, withAlpha(theme::Panel, (u8)((f32)theme::ALPHA_PANEL * a / 255.f)));
-    ui_.rectOutline(cx, cy, cw, ch, layout_.dp(theme::STROKE_DP),
+    ui_.cutRect(cx, cy, cw, ch, layout_.dp(theme::CHAMFER_PANEL_DP), withAlpha(theme::Panel, (u8)((f32)theme::ALPHA_PANEL * a / 255.f)));
+    ui_.cutRectOutline(cx, cy, cw, ch, layout_.dp(theme::CHAMFER_PANEL_DP), layout_.dp(theme::STROKE_DP),
                     withAlpha(accent ? theme::Accent : theme::Stroke, a));
     f32 y = cy + pad;
     if (head) {
@@ -697,11 +697,11 @@ void UiSystem::drawHotbar(player::Player& player) {
             pressed = ui_.isInteractivePressed(idx);
         }
 
-        ui_.rect(r.x, r.y, r.w, r.h,
+        ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                  hudTint(pressed ? theme::AccentPressed
                                  : (isActive ? theme::PanelRaised : theme::Panel)));
         // Выбранная ячейка отличается не только цветом: рамка толще.
-        ui_.rectOutline(r.x, r.y, r.w, r.h,
+        ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                         layout_.dp(isActive ? theme::STROKE_SELECTED_DP
                                             : theme::STROKE_DP),
                         hudTint(isActive ? theme::Accent : theme::Stroke));

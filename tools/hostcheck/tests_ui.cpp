@@ -725,7 +725,8 @@ void testCompactHudUnderMenus() {
             if (d != std::string::npos) {
                 const std::string body = src.substr(d, src.find("\n}\n", d) - d);
                 const usize ret  = body.find("return;");
-                const usize rect = body.find("ui_.rect(");
+                // Первое рисование — заливкой, прямой или срезанной.
+                const usize rect = std::min(body.find("ui_.rect("), body.find("ui_.cutRect("));
                 check(ret != std::string::npos && rect != std::string::npos && ret < rect,
                       "пустая карточка сведений не рисуется вовсе");
             }
@@ -4487,6 +4488,57 @@ void testSettingsValuesHaveUnits() {
 }
 
 // ------------------------------------------------------------
+// Панели и кнопки — со срезанным углом (docs/audits/UI_UX_AUDIT_V1.md,
+// И14; дизайн-система, §1).
+//
+// Срез — главное отличие облика — был объявлен в теме и не рисовался
+// нигде: все панели и кнопки были прямоугольными.
+// ------------------------------------------------------------
+void testPlatesHaveCutCorners() {
+    group("форма: панели и кнопки — со срезом угла");
+
+    UiRig rig(2400, 1080, 420);
+    const f32 dp1 = rig.sys.layout().dp(1.f);
+    // Есть ли сплошной треугольник — срез левого верхнего угла r с
+    // катетом cut: его рамка — квадрат cut x cut в углу.
+    auto cutAt = [&](const ui::Rect& r, f32 cutDp) {
+        const f32 cut = cutDp * dp1;
+        const auto& v = rig.sys.frameVertices();
+        for (usize i = 0; i + 2 < v.size(); i += 3) {
+            if (v[i].uv.x >= 0.f) continue;
+            f32 x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+            for (usize k = 0; k < 3; ++k) {
+                const f32 x = (v[i + k].pos.x * 0.5f + 0.5f) * 2400.f;
+                const f32 y = (v[i + k].pos.y * 0.5f + 0.5f) * 1080.f;
+                x0 = std::min(x0, x); y0 = std::min(y0, y);
+                x1 = std::max(x1, x); y1 = std::max(y1, y);
+            }
+            if (std::fabs(x0 - r.x) < 1.f && std::fabs(y0 - r.y) < 1.f &&
+                std::fabs(x1 - x0 - cut) < 1.f && std::fabs(y1 - y0 - cut) < 1.f)
+                return true;
+        }
+        return false;
+    };
+
+    rig.sys.screen = ui::Screen::PauseMenu;
+    rig.frame();
+    const ui::PauseLayout P = rig.sys.pauseLayout();
+    bool buttons = cutAt(P.resume, ui::theme::CHAMFER_CELL_DP) &&
+                   cutAt(P.settings, ui::theme::CHAMFER_CELL_DP);
+    for (const ui::Rect& r : P.entries) buttons &= cutAt(r, ui::theme::CHAMFER_CELL_DP);
+    check(buttons, "кнопки паузы — срез 4 dp");
+    check(cutAt(rig.sys.layout().menuSheet(), ui::theme::CHAMFER_PANEL_DP),
+          "лист экрана меню — срез 6 dp");
+
+    rig.sys.screen = ui::Screen::Settings;
+    rig.frame();
+    bool tabs = true;
+    for (u32 i = 0; i < (u32)ui::SettingsTab::Count; ++i)
+        tabs &= cutAt(rig.sys.settingsTabRect(i), ui::theme::CHAMFER_CELL_DP);
+    check(tabs, "вкладки настроек — срез 4 dp");
+}
+
+// ------------------------------------------------------------
 // Шероховатости (docs/audits/UI_UX_AUDIT_V1.md, И22–И25).
 //
 // Клавиатура писала «<-» и «___», слои — «<» и «>»; у материала было
@@ -4587,12 +4639,14 @@ void testRoughEdgesSmoothed() {
         std::vector<Box> accent;
         const auto& v = rig.sys.frameVertices();
         const ui::UiColor A = ui::theme::Accent;
-        for (usize i = 0; i + 5 < v.size(); i += 6) {
+        // По треугольникам: у прямоугольника оба несут его рамку
+        // целиком, а срезанные плашки кладут и одиночные треугольники.
+        for (usize i = 0; i + 2 < v.size(); i += 3) {
             if (v[i].uv.x >= 0.f) continue;
             if (v[i].r != ((A >> 24) & 0xFF) || v[i].g != ((A >> 16) & 0xFF) ||
                 v[i].b != ((A >> 8) & 0xFF)) continue;
             Box b{ 1e9f, 1e9f, -1e9f, -1e9f };
-            for (usize k = 0; k < 6; ++k) {
+            for (usize k = 0; k < 3; ++k) {
                 const f32 x = (v[i + k].pos.x * 0.5f + 0.5f) * W;
                 const f32 y = (v[i + k].pos.y * 0.5f + 0.5f) * H;
                 b.x0 = std::min(b.x0, x); b.y0 = std::min(b.y0, y);
@@ -4602,11 +4656,14 @@ void testRoughEdgesSmoothed() {
         }
         const ui::Rect tab = rig.sys.settingsTabRect((u32)ui::SettingsTab::Input);
         bool underline = false, topEdge = false, knob = false;
+        const f32 cut = ui::theme::CHAMFER_CELL_DP * dp1;
         for (const Box& b : accent) {
             const f32 w = b.x1 - b.x0, h = b.y1 - b.y0;
-            if (std::fabs(w - tab.w) < 1.f && std::fabs(b.y1 - (tab.y + tab.h)) < 1.f &&
+            if (w > tab.w - cut * 2.f - 1.f && w < tab.w + 1.f &&
+                std::fabs(b.y1 - (tab.y + tab.h)) < 1.f &&
                 std::fabs(h - ui::theme::STROKE_SELECTED_DP * dp1) < 1.f) underline = true;
-            if (std::fabs(w - tab.w) < 1.f && std::fabs(b.y0 - tab.y) < 1.f) topEdge = true;
+            if (w > tab.w - cut * 2.f - 1.f && w < tab.w + 1.f && std::fabs(b.y0 - tab.y) < 1.f)
+                topEdge = true;
             if (std::fabs(w - ui::TOGGLE_SWITCH_W_DP * dp1) < 1.5f &&
                 std::fabs(h - ui::TOGGLE_SWITCH_H_DP * dp1) < 1.5f) knob = true;
         }
