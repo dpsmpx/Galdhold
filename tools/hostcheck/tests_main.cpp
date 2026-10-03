@@ -107,6 +107,7 @@ void testSettingsValuesHaveUnits();
 void testSkillTapSelectsNotSpends();
 void testCombatButtonsStayClear();
 void testEveryScrollableListShowsBar();
+void testPauseIsCentered();
 void testInventoryShowsEverySlot();
 void testSortButtonOnEveryScreen();
 void testInventoryTapDoesOneThing();
@@ -394,6 +395,7 @@ int main(int argc, char** argv) {
     RUN(testSkillTapSelectsNotSpends);
     RUN(testCombatButtonsStayClear);
     RUN(testEveryScrollableListShowsBar);
+    RUN(testPauseIsCentered);
     RUN(testInventoryShowsEverySlot);
     RUN(testSortButtonOnEveryScreen);
     RUN(testInventoryTapDoesOneThing);

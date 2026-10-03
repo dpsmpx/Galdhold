@@ -4487,6 +4487,59 @@ void testSettingsValuesHaveUnits() {
 }
 
 // ------------------------------------------------------------
+// Пауза — одним блоком по центру (docs/audits/UI_UX_AUDIT_V1.md, И16).
+//
+// Разделы стояли узким столбцом у левого края, статистика — у правого,
+// между ними пустела полоса в половину экрана, на мониторе — в четыре
+// пятых.
+// ------------------------------------------------------------
+void testPauseIsCentered() {
+    group("пауза: разделы и статистика — рядом и по центру");
+
+    struct Sz { i32 w, h, dpi; };
+    const Sz SIZES[] = { { 2400, 1080, 420 }, { 2306, 1080, 440 }, { 1600, 720, 270 },
+                         { 1280, 720, 320 },  { 2000, 1200, 240 }, { 1920, 1080, 160 },
+                         { 1366, 768, 160 },  { 2560, 1440, 240 } };
+    std::string offCenter, apart, low;
+    for (const Sz& sz : SIZES) {
+        UiRig rig(sz.w, sz.h, sz.dpi);
+        rig.sys.screen = ui::Screen::PauseMenu;
+        rig.frame();
+        const ui::PauseLayout L = rig.sys.pauseLayout();
+        const f32 dp1 = rig.sys.layout().dp(1.f);
+        f32 lo = 1e9f, hi = -1e9f, top = 1e9f, bot = -1e9f;
+        auto take = [&](const ui::Rect& r) {
+            if (r.w <= 0.f) return;
+            lo = std::min(lo, r.x); hi = std::max(hi, r.x + r.w);
+            top = std::min(top, r.y); bot = std::max(bot, r.y + r.h);
+        };
+        for (const ui::Rect& r : L.entries) take(r);
+        take(L.statsPanel);
+        char tag[48];
+        std::snprintf(tag, sizeof(tag), " %dx%d@%d", sz.w, sz.h, sz.dpi);
+        const f32 left = lo - L.area.x, right = L.area.x + L.area.w - hi;
+        if (std::fabs(left - right) > dp1) offCenter += tag;
+        if (L.columns) {
+            // Между столбцами — один зазор, а не пустая середина.
+            f32 secRight = -1e9f;
+            for (const ui::Rect& r : L.entries) secRight = std::max(secRight, r.x + r.w);
+            if (L.statsPanel.x - secRight > rig.sys.layout().dp(ui::theme::SPACE_XXL_DP) + dp1)
+                apart += tag;
+        }
+        // Влезает в высоту — и по высоте посередине.
+        const f32 above = top - L.area.y, below = L.area.y + L.area.h - bot;
+        if (bot - top < L.area.h && above + rig.sys.layout().dp(ui::theme::SPACE_XL_DP) < below)
+            low += tag;
+    }
+    std::string m = "блок по середине ширины:" + (offCenter.empty() ? " везде" : offCenter);
+    check(offCenter.empty(), m.c_str());
+    m = "столбцы рядом, через один зазор:" + (apart.empty() ? " везде" : apart);
+    check(apart.empty(), m.c_str());
+    m = "влезает в высоту — не прижат к верху:" + (low.empty() ? " везде" : low);
+    check(low.empty(), m.c_str());
+}
+
+// ------------------------------------------------------------
 // У списка со скрытым содержимым — полоса прокрутки
 // (docs/audits/UI_UX_AUDIT_V1.md, И18, И26).
 //
