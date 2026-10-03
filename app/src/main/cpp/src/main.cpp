@@ -3546,6 +3546,12 @@ struct Engine final : platform::App {
     // игрока (controls::Bindings): действия, движение и взгляд.
     bool onKeyboard(platform::KeyCode k, bool down) override {
         noteNonTouchInput();
+        // Экран «Клавиши и кнопки» ждёт клавишу — она его, вся, даже F11
+        // и Esc: закреплённую он отклонит с подписью, Esc — отмена.
+        if (ui && ui->bindCaptureActive()) {
+            if (down) ui->captureKey(k);
+            return true;
+        }
         // F11 — окно или полный экран, откуда угодно, и запоминается.
         if (k == platform::KeyCode::F11) {
             if (down && services_.desktop()) {
@@ -3705,6 +3711,11 @@ struct Engine final : platform::App {
         if (k != Key::Back) noteNonTouchInput();
         // Под экраном загрузки меню не видно — и нажимать в нём нечего.
         if (ui && ui->bootScreen.active()) return true;
+        // Экран «Клавиши и кнопки» ждёт кнопку: «Назад» — отмена.
+        if (ui && ui->bindCaptureActive()) {
+            if (down) ui->capturePad(k);
+            return true;
+        }
         switch (k) {
             case Key::Back:
                 // Назад закрывает открытый экран, а не приложение.

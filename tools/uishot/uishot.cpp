@@ -428,6 +428,7 @@ int main(int argc, char** argv) {
             else if (v == "presentation") o.screen = ui::Screen::Presentation;
             else if (v == "genlayers")  o.screen = ui::Screen::GenLayers;
             else if (v == "legal")      o.screen = ui::Screen::Legal;
+            else if (v == "binds")      o.screen = ui::Screen::InputBinds;
             else if (v == "debug")      o.screen = ui::Screen::Debug;
             else if (v == "loading")    o.loading = true;
             else { std::printf("uishot: неизвестный экран «%s»\n", v.c_str()); return 1; }

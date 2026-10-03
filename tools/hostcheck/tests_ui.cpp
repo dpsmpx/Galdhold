@@ -2069,6 +2069,7 @@ void testNoEnglishOnScreen() {
         ui::Screen::Trade,      ui::Screen::Enchant,
         ui::Screen::Worlds,     ui::Screen::NewWorld,
         ui::Screen::IsoSnapshot, ui::Screen::GenLayers,
+        ui::Screen::InputBinds,
     };
 
     char m[220];
@@ -4219,6 +4220,7 @@ void testMenuScreensAreOpaque() {
         { ui::Screen::Trade, "торговля" },       { ui::Screen::Enchant, "зачарование" },
         { ui::Screen::Settings, "настройки" },   { ui::Screen::Worlds, "миры" },
         { ui::Screen::Legal, "правовая информация" },
+        { ui::Screen::InputBinds, "клавиши и кнопки" },
     };
     const f32 allowed = 1.f - (f32)ui::theme::ALPHA_PANEL / 255.f;   // сквозь одну панель
 
@@ -4632,6 +4634,170 @@ void testMonitorScale() {
 }
 
 // ------------------------------------------------------------
+// Экран «Клавиши и кнопки» (К5, W4).
+// ------------------------------------------------------------
+void testInputBindsScreen() {
+    group("клавиши и кнопки: экран переназначения");
+    using K = platform::KeyCode;
+    using P = platform::Key;
+    using Ac = controls::Action;
+    config::settings() = config::Settings{};
+    auto bindsNow = []() { return controls::Bindings::from(config::settingsConst()); };
+    auto rowOf = [](const ui::UiSystem& sys, Ac a) -> u32 {
+        const auto rows = sys.bindRows();
+        for (u32 i = 0; i < (u32)rows.size(); ++i) if (rows[i] == a) return i;
+        return ~0u;
+    };
+    // Строку — в окно: список длиннее экрана и листается.
+    auto reveal = [](UiRig& rig, u32 r) {
+        const ui::BindsLayout L = rig.sys.bindsLayout();
+        rig.sys.bindsScroll.offset = std::min(rig.sys.bindsScroll.maxOffset,
+                                              (f32)r * (L.rowH + L.rowGap));
+        rig.frame();
+    };
+
+    // ---- Вход — из вкладки «Управление» ----
+    {
+        UiRig rig(1920, 1080, 160, true);
+        rig.sys.screen = ui::Screen::Settings;
+        rig.sys.settingsTab = ui::SettingsTab::Input;
+        // Последняя строка вкладки.
+        const u32 row = ui::settingsRowCount(ui::SettingsTab::Input) - 1;
+        rig.frame();
+        const ui::SettingsLayout L = rig.sys.settingsLayout();
+        const ui::Rect r = L.row(row);
+        if (!L.fullyShown(r)) rig.sys.scrollSettingsTo(L.scroll + (r.y + r.h) - (L.view.y + L.view.h));
+        rig.tap([&]() { return rig.sys.settingsLayout().row(row); });
+        check(rig.sys.screen == ui::Screen::InputBinds, "строка «Клавиши и кнопки» открывает экран");
+        rig.frame();
+        rig.sys.onBackPressed();
+        check(rig.sys.screen == ui::Screen::Settings, "«назад» возвращает в настройки");
+    }
+
+    // ---- Строки — по устройству (решение автора) ----
+    {
+        UiRig pc(1920, 1080, 160, true), phone(2400, 1080, 420);
+        u32 bindable = 0;
+        for (u32 i = 0; i < controls::ACTION_COUNT; ++i) bindable += controls::padBindable((Ac)i) ? 1u : 0u;
+        check(pc.sys.bindRows().size() == controls::ACTION_COUNT && pc.sys.bindsLayout().keys,
+              "на компьютере — все действия, клавиша и кнопка геймпада");
+        check(phone.sys.bindRows().size() == bindable && !phone.sys.bindsLayout().keys,
+              "на телефоне — только с кнопкой геймпада, колонки клавиш нет");
+    }
+
+    UiRig rig(1920, 1080, 160, true);
+    rig.sys.screen = ui::Screen::InputBinds;
+    rig.frame();
+
+    // ---- Клавиша: касание ячейки — и следующая клавиша встаёт ----
+    {
+        const u32 r = rowOf(rig.sys, Ac::Jump);
+        reveal(rig, r);
+        rig.tap([&]() { return rig.sys.bindsLayout().keyCell(r); });
+        const bool waiting = rig.sys.bindCaptureActive() && !rig.sys.bindCaptureWantsPad()
+                          && rig.sys.bindCaptureAction() == Ac::Jump;
+        rig.sys.captureKey(K::G);
+        rig.frame();
+        check(waiting && !rig.sys.bindCaptureActive() && bindsNow().key[(u32)Ac::Jump] == K::G,
+              "касание ячейки «Прыжок» и G — прыжок на G");
+        bool stored = false;
+        for (const auto& kv : config::settingsConst().inputBinds)
+            if (kv.first == "bind_key_jump" && kv.second == "G") stored = true;
+        check(stored, "и записан в настройки");
+    }
+    {
+        // Занятая клавиша — обменом.
+        const K oldAttack = bindsNow().key[(u32)Ac::Attack];
+        rig.sys.startBindCapture(Ac::Attack, false);
+        rig.sys.captureKey(K::W);
+        const auto b = bindsNow();
+        check(b.key[(u32)Ac::Attack] == K::W && b.key[(u32)Ac::MoveForward] == oldAttack,
+              "W у «вперёд» — обмен: вперёд получает прежнюю клавишу удара");
+    }
+    {
+        // Закреплённая — отказ с подписью, Esc — отмена.
+        rig.sys.startBindCapture(Ac::Dash, false);
+        rig.sys.captureKey(K::F3);
+        std::vector<std::string> seen;
+        rig.sys.setTextSink(&seen);
+        rig.frame();
+        rig.sys.setTextSink(nullptr);
+        bool told = false;
+        for (const auto& t : seen) if (t == config::T(config::StrKey::Binds_Reserved)) told = true;
+        check(rig.sys.bindCaptureActive() && told && bindsNow().key[(u32)Ac::Dash] == K::LCtrl,
+              "F3 закреплена: экран говорит об этом и ждёт дальше");
+        rig.sys.captureKey(K::Escape);
+        check(!rig.sys.bindCaptureActive() && bindsNow().key[(u32)Ac::Dash] == K::LCtrl
+              && rig.sys.screen == ui::Screen::InputBinds,
+              "Esc — отмена ожидания, экран остаётся, клавиша прежняя");
+        rig.sys.startBindCapture(Ac::Dash, false);
+        rig.sys.onBackPressed();
+        check(!rig.sys.bindCaptureActive() && rig.sys.screen == ui::Screen::InputBinds,
+              "«назад» тоже отменяет ожидание, а не закрывает экран");
+    }
+
+    // ---- Кнопка геймпада ----
+    {
+        const u32 r = rowOf(rig.sys, Ac::Block);
+        reveal(rig, r);
+        rig.tap([&]() { return rig.sys.bindsLayout().padCell(r); });
+        const bool waiting = rig.sys.bindCaptureActive() && rig.sys.bindCaptureWantsPad();
+        const P oldBlock = bindsNow().pad[(u32)Ac::Block];
+        rig.sys.capturePad(P::Start);
+        const bool refused = rig.sys.bindCaptureActive();
+        rig.sys.capturePad(P::PadY);
+        const auto b = bindsNow();
+        check(waiting && refused && b.pad[(u32)Ac::Block] == P::PadY
+              && b.pad[(u32)Ac::Interact] == oldBlock,
+              "защита на Y, Start закреплён; взаимодействие — на прежнюю кнопку защиты");
+    }
+
+    // ---- «По умолчанию» — с вопросом ----
+    {
+        rig.tap([&]() { return rig.sys.bindsLayout().resetBtn; });
+        const bool asked = rig.sys.confirm.active;
+        rig.tap([&]() { return rig.sys.layout().confirmButton(1); });
+        bool any = false;
+        for (const auto& kv : config::settingsConst().inputBinds)
+            if (kv.first.rfind("bind_", 0) == 0) any = true;
+        check(asked && !any, "«По умолчанию» спрашивает и возвращает всё на места");
+    }
+
+    // ---- Подписи: как на клавишах, остальное по-русски ----
+    {
+        const auto was = config::L().language();
+        config::L().setLanguage(config::Language::Russian);
+        check(ui::keyLabel(K::LShift) == "Левый Shift" && ui::keyLabel(K::Space) == "Пробел"
+              && ui::keyLabel(K::Up) == "↑" && ui::keyLabel(K::Num1) == "1"
+              && ui::keyLabel(K::F5) == "F5" && ui::keyLabel(K::W) == "W",
+              "подписи: «Левый Shift», «Пробел», ↑, 1, F5, W");
+        check(std::string(ui::padLabel(P::PadThumbL)) == "L3" && std::string(ui::padLabel(P::PadR2)) == "R2",
+              "кнопки геймпада — своими словами: L3, R2");
+        // Английских слов на экране нет — кроме надписей самих клавиш
+        // (решение автора 3 октября 2026).
+        config::settings() = config::Settings{};
+        config::settings().language = config::Language::Russian;
+        UiRig ru(1920, 1080, 160, true);
+        ru.sys.screen = ui::Screen::InputBinds;
+        std::vector<std::string> seen;
+        ru.sys.setTextSink(&seen);
+        ru.frame();
+        ru.sys.setTextSink(nullptr);
+        static const char* LEGENDS[] = { "Shift", "Ctrl", "Alt", "Tab", "Enter", "Esc", "Del" };
+        std::string english;
+        for (std::string t : seen) {
+            for (const char* l : LEGENDS)
+                for (usize at; (at = t.find(l)) != std::string::npos; ) t.replace(at, std::strlen(l), "_");
+            if (hasLatin(t.c_str())) english += " «" + t + "»";
+        }
+        check(english.empty(), ("на русском экране латиница — только надписи клавиш:"
+                                + (english.empty() ? std::string(" да") : english)).c_str());
+        config::L().setLanguage(was);
+    }
+    config::settings() = config::Settings{};
+}
+
+// ------------------------------------------------------------
 // Кнопки HUD объясняют себя (docs/audits/UI_UX_AUDIT_V1.md, И19).
 // ------------------------------------------------------------
 void testHudButtonHints() {
@@ -4979,6 +5145,7 @@ void testMenuWidthLimit() {
         { ui::Screen::Trade, -1, "торговля" },          { ui::Screen::Enchant, -1, "зачарование" },
         { ui::Screen::Worlds, -1, "миры" },             { ui::Screen::NewWorld, -1, "новый мир" },
         { ui::Screen::Legal, -1, "правовая информация" },
+        { ui::Screen::InputBinds, -1, "клавиши и кнопки" },
     };
     struct Wide { i32 w, h, dpi; };
     const Wide WIDE[] = { { 3840, 1080, 160 }, { 5120, 1440, 160 } };
@@ -5580,6 +5747,7 @@ void testEveryScrollableListShowsBar() {
         { ui::Screen::Crafting, -1, "ремесло" },       { ui::Screen::Trade, -1, "торговля" },
         { ui::Screen::Enchant, -1, "зачарование" },    { ui::Screen::Worlds, -1, "миры" },
         { ui::Screen::Legal, -1, "правовая информация" },
+        { ui::Screen::InputBinds, -1, "клавиши и кнопки" },
     };
 
     std::string missing, misplaced;
@@ -5845,6 +6013,7 @@ void testEveryTouchTargetIsBigEnough() {
         { ui::Screen::Worlds, -1, "миры" },             { ui::Screen::NewWorld, -1, "новый мир" },
         { ui::Screen::IsoSnapshot, -1, "снимок мира" }, { ui::Screen::GenLayers, -1, "слои" },
         { ui::Screen::Legal, -1, "правовая информация" }, { ui::Screen::MainMenu, -1, "главное меню" },
+        { ui::Screen::InputBinds, -1, "клавиши и кнопки" },
     };
 
     int small = 0, crossed = 0, zones = 0;
@@ -9265,7 +9434,8 @@ void testButtonLayoutEditor() {
     frame();
     {
         ui::SettingsLayout L = sys.settingsLayout();
-        const u32 last = ui::settingsRowCount(ui::SettingsTab::Input) - 1;
+        // Предпоследняя строка вкладки: за ней — «Клавиши и кнопки» (W4).
+        const u32 last = ui::settingsRowCount(ui::SettingsTab::Input) - 2;
         ui::Rect r = L.row(last);
         if (!L.fullyShown(r)) {
             sys.scrollSettingsTo(L.scroll + (r.y + r.h) - (L.view.y + L.view.h));

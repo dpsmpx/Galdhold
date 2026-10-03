@@ -119,6 +119,7 @@ void testMonitorScale();
 void testMenuWidthLimit();
 void testHotbarShape();
 void testHudButtonHints();
+void testInputBindsScreen();
 void testWindowSettings();
 void testInputBindings();
 void testInventoryShowsEverySlot();
@@ -420,6 +421,7 @@ int main(int argc, char** argv) {
     RUN(testMenuWidthLimit);
     RUN(testHotbarShape);
     RUN(testHudButtonHints);
+    RUN(testInputBindsScreen);
     RUN(testWindowSettings);
     RUN(testInputBindings);
     RUN(testInventoryShowsEverySlot);

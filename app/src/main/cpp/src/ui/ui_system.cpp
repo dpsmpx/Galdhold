@@ -193,6 +193,8 @@ void UiSystem::tickUi(f32 dt) {
     settingsScroll.tick(dt);
     tradeScroll.tick(dt);
     legalScroll.tick(dt);
+    bindsScroll.tick(dt);
+    if (bindCapture_.deniedT > 0.f) bindCapture_.deniedT -= dt;
     invScroll.tick(dt);
 
     uiDt_ = dt;
@@ -451,6 +453,9 @@ void UiSystem::buildFrame(player::Player& player,
             break;
         case Screen::Legal:
             drawLegalScreen();
+            break;
+        case Screen::InputBinds:
+            drawInputBindsScreen();
             break;
         case Screen::Debug:
             // Под окном — игра как есть, без HUD: окно его всё равно

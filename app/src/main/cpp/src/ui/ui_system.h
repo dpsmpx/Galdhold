@@ -24,6 +24,7 @@
 #include "../config/localization.h"
 #include "../config/settings.h"
 #include "../input/touch.h"
+#include "../controls/bindings.h"
 #include "../platform/assets.h"
 #include "../debug/debug_report.h"
 #include <algorithm>
@@ -76,6 +77,9 @@ enum class Screen {
     /// Окно отладки: полноэкранная диагностика поверх идущей игры
     /// (ui/debug_window.cpp). Только в сборках с VOXEL_DEV_TOOLS.
     Debug,
+    /// Клавиши и кнопки: переназначение (К5, W4). Открывается из
+    /// настроек, вкладка «Управление».
+    InputBinds,
 };
 
 /// Файл уведомлений сторонних лицензий в ассетах: сборка кладёт его из
@@ -252,6 +256,39 @@ struct PresentationView {
 /// мира: проверке нужна ровно та геометрия, по которой экран ловит
 /// касания. Копия правил проверяла бы копию, а расходятся они молча —
 /// палец попадает мимо тумблера, и настройка не переключается.
+/// Экран «Клавиши и кнопки» (К5, W4): строка на действие — имя,
+/// клавиша, кнопка геймпада. Геометрия — отдельно от рисования, как у
+/// настроек: проверке нужна та же, по которой ловится касание.
+struct BindsLayout {
+    Rect resetBtn{0.f, 0.f, 0.f, 0.f};   ///< «По умолчанию» в строке заголовка
+    Rect panel{0.f, 0.f, 0.f, 0.f};
+    Rect head{0.f, 0.f, 0.f, 0.f};       ///< подписи колонок
+    Rect view{0.f, 0.f, 0.f, 0.f};       ///< окно прокрутки строк
+    Rect status{0.f, 0.f, 0.f, 0.f};     ///< «Нажмите клавишу», «Esc — отмена»
+    f32  rowH = 0.f, rowGap = 0.f, scroll = 0.f;
+    /// Колонки: имя, клавиша (на телефоне её нет), кнопка геймпада.
+    f32  nameX = 0.f, nameW = 0.f, keyX = 0.f, keyW = 0.f, padX = 0.f, padW = 0.f;
+    bool keys = true;
+    Rect row(u32 i) const {
+        return { view.x, view.y + (f32)i * (rowH + rowGap) - scroll, view.w, rowH };
+    }
+    Rect keyCell(u32 i) const { const Rect r = row(i); return { keyX, r.y, keyW, r.h }; }
+    Rect padCell(u32 i) const { const Rect r = row(i); return { padX, r.y, padW, r.h }; }
+    bool shown(const Rect& r) const {
+        return r.y < view.y + view.h && r.y + r.h > view.y;
+    }
+    f32 contentHeight(u32 rows) const {
+        return rows ? (f32)rows * (rowH + rowGap) - rowGap : 0.f;
+    }
+};
+
+/// Подпись клавиши для игрока: буква и цифра — как на клавише,
+/// стрелки — значками, остальное — словарём (StrKey::Key_*).
+std::string keyLabel(platform::KeyCode k);
+/// Подпись кнопки геймпада: A, B, X, Y, L1, R1, L2, R2, L3. Своими
+/// словами, без знаков производителей.
+const char* padLabel(platform::Key k);
+
 struct SettingsLayout {
     Rect panel{0.f, 0.f, 0.f, 0.f};
     f32  rowH   = 0.f;
@@ -526,6 +563,27 @@ public:
     /// раскладкой игрока), навигации — по HudLayout. false — её нет
     /// на экране (спрятана: играют не пальцем, или под меню).
     bool hudButtonBox(u32 i, Rect& out) const;
+
+    // ---- Клавиши и кнопки (К5, W4) ----
+    /// Ждёт ли экран клавишу (или кнопку геймпада) для действия.
+    bool bindCaptureActive() const {
+        return bindCapture_.active && screen == Screen::InputBinds;
+    }
+    bool bindCaptureWantsPad() const { return bindCapture_.pad; }
+    controls::Action bindCaptureAction() const { return bindCapture_.action; }
+    /// Начать ждать: следующая клавиша (кнопка) встанет на действие.
+    void startBindCapture(controls::Action a, bool pad);
+    /// Клавиша, пока экран ждёт: Esc — отмена, закреплённая — отказ с
+    /// подписью. true — клавишу взял экран, игре она не идёт.
+    bool captureKey(platform::KeyCode k);
+    /// То же для кнопки геймпада: «Назад» — отмена, Start — отказ.
+    bool capturePad(platform::Key k);
+    /// Строки экрана — действия, которые на этом устройстве можно
+    /// переназначить: на компьютере все, на телефоне — с кнопкой
+    /// геймпада (клавиатуры там почти не бывает).
+    std::vector<controls::Action> bindRows() const;
+    BindsLayout bindsLayout() const;
+    Scroll bindsScroll;
 
     bool routeTouch(i32 id, float px, float py, int phase);
 
@@ -1000,6 +1058,7 @@ public:
             case Screen::GenLayers:
             case Screen::Legal:
             case Screen::Debug:
+            case Screen::InputBinds:
             case Screen::MainMenu:
             case Screen::Presentation:
                 return false;
@@ -1233,6 +1292,8 @@ public:
     void onBackPressed() {
         // Открытое подтверждение «Назад» отменяет — и только его.
         if (confirm.active) { confirm = Confirm{}; return; }
+        // Ждали клавишу — «назад» отменяет ожидание, а не экран.
+        if (bindCaptureActive()) { bindCapture_ = BindCapture{}; return; }
 
         switch (screen) {
             case Screen::Hud:
@@ -1429,6 +1490,19 @@ private:
     void drawIsoSnapshotScreen();
     void drawGenLayersScreen();
     void drawLegalScreen();
+    void drawInputBindsScreen();
+    struct BindCapture {
+        bool active = false;
+        bool pad = false;
+        controls::Action action = controls::Action::Count;
+        /// Сколько ещё показывать «эта занята игрой».
+        f32 deniedT = 0.f;
+    };
+    BindCapture bindCapture_;
+    static constexpr f32 BINDS_RESET_W_DP = 160.f;
+    /// Ячейка клавиши не уже этого: «Левый Shift» и «Нажмите клавишу».
+    static constexpr f32 BINDS_CELL_MIN_DP = 120.f;
+    static constexpr f32 BINDS_DENIED_S = 2.f;
     void drawDebugScreen();
     void drawDebugPage(const Rect& area);
     void drawDebugLogs(const Rect& area);
