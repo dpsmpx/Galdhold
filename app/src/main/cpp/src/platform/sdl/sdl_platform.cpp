@@ -53,6 +53,41 @@ void SdlWindow::setTextInput(bool on) {
     textInput_ = on;
 }
 
+bool SdlWindow::setFullscreen(bool on) {
+    if (!window_) return false;
+    if (on == fullscreen()) return true;
+    // Без режима экрана SDL3 делает «полный экран на рабочем столе»:
+    // окно без рамки во весь монитор, разрешение не меняется, и
+    // Alt+Tab не перестраивает экран.
+    if (!SDL_SetWindowFullscreenMode(window_, nullptr) ||
+        !SDL_SetWindowFullscreen(window_, on)) {
+        LOGW("SDL: полный экран: %s", SDL_GetError());
+        return false;
+    }
+    return true;
+}
+
+bool SdlWindow::fullscreen() const {
+    return window_ && (SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN) != 0;
+}
+
+bool SdlWindow::windowedSize(i32& w, i32& h) const {
+    if (!window_ || fullscreen()) return false;
+    int ww = 0, hh = 0;
+    if (!SDL_GetWindowSize(window_, &ww, &hh) || ww <= 0 || hh <= 0) return false;
+    w = ww; h = hh;
+    return true;
+}
+
+void SdlWindow::setWindowedSize(i32 w, i32 h) {
+    if (!window_ || w <= 0 || h <= 0) return;
+    if (!SDL_SetWindowSize(window_, w, h)) {
+        LOGW("SDL: размер окна: %s", SDL_GetError());
+        return;
+    }
+    SDL_SetWindowPosition(window_, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+}
+
 bool SdlWindow::createSurface(VkInstance instance, VkSurfaceKHR* out) const {
     if (!window_) return false;
     if (!SDL_Vulkan_CreateSurface(window_, instance, nullptr, out)) {

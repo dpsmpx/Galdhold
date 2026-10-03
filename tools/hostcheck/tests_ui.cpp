@@ -4617,6 +4617,62 @@ void testMonitorScale() {
 }
 
 // ------------------------------------------------------------
+// Окно и полный экран на компьютере (К5, W5).
+// ------------------------------------------------------------
+void testWindowSettings() {
+    group("окно: полный экран в настройках, размер переживает settings.cfg");
+    config::settings() = config::Settings{};
+    check(ui::settingsRowCount(ui::SettingsTab::Ui, true) ==
+          ui::settingsRowCount(ui::SettingsTab::Ui, false) + 1,
+          "на компьютере во вкладке «Интерфейс» — ещё строка");
+
+    // Строка есть и переключает настройку; на телефоне её нет.
+    auto tabSeen = [](bool desktop) {
+        UiRig rig(1920, 1080, 160, desktop);
+        rig.sys.screen = ui::Screen::Settings;
+        rig.sys.settingsTab = ui::SettingsTab::Ui;
+        std::vector<std::string> seen;
+        rig.sys.setTextSink(&seen);
+        rig.frame();
+        rig.sys.setTextSink(nullptr);
+        for (const auto& s : seen)
+            if (s == config::T(config::StrKey::Settings_Fullscreen)) return true;
+        return false;
+    };
+    check(tabSeen(true) && !tabSeen(false), "«Полный экран» — только на компьютере");
+    {
+        UiRig rig(1920, 1080, 160, true);
+        rig.sys.screen = ui::Screen::Settings;
+        rig.sys.settingsTab = ui::SettingsTab::Ui;
+        int changed = 0;
+        rig.sys.onSettingsChanged = [&changed]() { ++changed; };
+        const u32 row = 4;   // масштаб, видимость, кадры, координаты — и он
+        rig.tap([&]() { return rig.sys.settingsLayout().row(row); });
+        check(config::settingsConst().fullscreen && changed == 1,
+              "касание строки включает полный экран и сообщает игре");
+    }
+
+    {
+        const std::string path = "build/hostcheck/window_settings.cfg";
+        config::Settings a;
+        a.fullscreen = true;
+        a.windowW = 1600;
+        a.windowH = 900;
+        a.save(path);
+        config::Settings b;
+        b.load(path);
+        check(b.fullscreen && b.windowW == 1600 && b.windowH == 900,
+              "полный экран и размер окна переживают settings.cfg");
+        config::Settings c;
+        c.windowW = 10;
+        c.windowH = 99999;
+        c.clamp();
+        check(c.windowW == 640 && c.windowH == 16384, "размер окна из файла — в разумных пределах");
+    }
+    config::settings() = config::Settings{};
+}
+
+// ------------------------------------------------------------
 // Клавиатура в полях ввода и мышь в меню (К5, W3): текст набирают
 // клавиатурой, под курсором — рамка, колесо листает список.
 // ------------------------------------------------------------

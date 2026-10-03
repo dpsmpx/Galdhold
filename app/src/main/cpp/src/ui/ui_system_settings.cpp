@@ -12,15 +12,16 @@ Rect UiSystem::settingsTabRect(u32 index) const {
     return layout_.menuTab(index, (u32)SettingsTab::Count);
 }
 
-u32 settingsRowCount(SettingsTab tab) {
+u32 settingsRowCount(SettingsTab tab, bool desktop) {
     switch (tab) {
         // Чувствительность, две инверсии, левша, радиус, мёртвая зона,
         // прозрачность стика, размер и прозрачность кнопок, вход в
         // редактор раскладки.
         case SettingsTab::Input:  return 10u;
-        // Масштаб, прозрачность, кадры в секунду, координаты; в сборке
-        // с инструментами разработчика — ещё вход в окно отладки.
-        case SettingsTab::Ui:     return VOXEL_DEV_TOOLS ? 5u : 4u;
+        // Масштаб, прозрачность, кадры в секунду, координаты; на
+        // компьютере — полный экран (К5, W5); в сборке с инструментами
+        // разработчика — ещё вход в окно отладки.
+        case SettingsTab::Ui:     return (VOXEL_DEV_TOOLS ? 5u : 4u) + (desktop ? 1u : 0u);
         case SettingsTab::Audio:  return 3u;
         // Язык, автосейв, его интервал, журнал; снимок мира, слои
         // генерации и правовая информация — кнопками. Было пять при
@@ -176,7 +177,7 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
     // ползунков: там палец тянет бегунок, а не список.
     settingsScroll.setContentHeight(
         settingsTab == SettingsTab::Render ? graphicsTabLayout().contentH
-                                           : L.contentHeight(settingsRowCount(settingsTab)),
+                                           : L.contentHeight(settingsRowCount(settingsTab, desktop_)),
         L.view.h);
     std::vector<Rect> sliderRows;
 
@@ -294,6 +295,16 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                     notifySettingsChanged();
                 });
                 toggleWidget(ui_, r, idx, &s.showCoordinates, T(StrKey::Settings_ShowCoordinates));
+            }
+            // Окно или полный экран — только там, где есть окна.
+            if (desktop_) {
+                if (Rect r; nextRow(r)) {
+                    int idx = ui_.pushInteractiveRect(r, [this]() {
+                        cfg::settings().fullscreen = !cfg::settings().fullscreen;
+                        notifySettingsChanged();
+                    });
+                    toggleWidget(ui_, r, idx, &s.fullscreen, T(StrKey::Settings_Fullscreen));
+                }
             }
 #if VOXEL_DEV_TOOLS
             // Окно отладки — рядом с остальной служебной информацией.

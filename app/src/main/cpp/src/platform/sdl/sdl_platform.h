@@ -32,6 +32,10 @@ public:
     bool mouseCaptured() const override { return captured_; }
     void setTextInput(bool on) override;
     bool textInput() const { return textInput_; }
+    bool setFullscreen(bool on) override;
+    bool fullscreen() const override;
+    bool windowedSize(i32& w, i32& h) const override;
+    void setWindowedSize(i32 w, i32 h) override;
 
 private:
     SDL_Window* window_ = nullptr;

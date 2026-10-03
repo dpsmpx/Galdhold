@@ -297,7 +297,8 @@ struct SettingsLayout {
 };
 
 /// Сколько строк рисует вкладка.
-u32 settingsRowCount(SettingsTab tab);
+/// Строк на вкладке; desktop — на компьютере есть ещё «Полный экран».
+u32 settingsRowCount(SettingsTab tab, bool desktop = false);
 
 /// Строки вкладки «Графика» по порядку (ui/settings_graphics.cpp).
 enum class GfxRow : u8 {

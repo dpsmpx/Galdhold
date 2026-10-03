@@ -577,6 +577,11 @@ struct Engine final : platform::App {
         crash::step("чтение настроек");
         cfg::settings().load(settingsPath);
         cfg::L().setLanguage(cfg::settingsConst().language);
+        // Окно — каким его оставили: размер и полный экран (К5, W5).
+        if (services_.desktop()) {
+            window_.setWindowedSize(cfg::settingsConst().windowW, cfg::settingsConst().windowH);
+            window_.setFullscreen(cfg::settingsConst().fullscreen);
+        }
         // Выключатель журнала применяется ПЕРВЫМ после чтения: всё,
         // что случится дальше, уже подчиняется настройке. Раньше
         // этой строки журнал ведётся всегда — иначе незачем было бы
@@ -782,6 +787,8 @@ struct Engine final : platform::App {
             crash::setEnabled(s.logEnabled);
 
             applyInputSettings();
+            // Окно или полный экран (компьютер, К5: W5).
+            if (services_.desktop()) window_.setFullscreen(s.fullscreen);
 
             if (ui) ui->showFps = s.showFps;
             if (world) world->setViewDistance(s.graphics.viewDistance);
@@ -3372,6 +3379,15 @@ struct Engine final : platform::App {
 
     /// APP_CMD_WINDOW_RESIZED и APP_CMD_CONFIG_CHANGED.
     void onWindowResized() override {
+        // Размер окна запоминается — с ним игра откроется в следующий раз
+        // (компьютер, К5: W5). Во весь экран — нет: это размер монитора.
+        if (services_.desktop()) {
+            i32 w = 0, h = 0;
+            if (window_.windowedSize(w, h)) {
+                cfg::settings().windowW = w;
+                cfg::settings().windowH = h;
+            }
+        }
         if (!initialized && boot_ == Boot::Off) return;
         const i32 ww = window_.width();
         const i32 wh = window_.height();
@@ -3514,6 +3530,16 @@ struct Engine final : platform::App {
     // геймпад (onKey, onPadAxes), как раньше. Переназначение — шаг W4.
     bool onKeyboard(platform::KeyCode k, bool down) override {
         noteNonTouchInput();
+        // F11 — окно или полный экран, откуда угодно, и запоминается.
+        if (k == platform::KeyCode::F11) {
+            if (down && services_.desktop()) {
+                auto& s = cfg::settings();
+                s.fullscreen = !s.fullscreen;
+                window_.setFullscreen(s.fullscreen);
+                if (!settingsPath.empty()) s.save(settingsPath);
+            }
+            return true;
+        }
         if (ui && ui->bootScreen.active()) return true;
         // Набирают текст — буквы идут в поле (onText), а не в игру;
         // Esc — по-прежнему «назад».
