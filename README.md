@@ -21,8 +21,8 @@ AAudio, на компьютере — SDL3. Около 167 тысяч строк
 <!-- готовность: начало — пишет tools/hostcheck/check_progress.py --write -->
 | Готовность | Оценка на 3 октября 2026 | Счёт пунктов ROADMAP |
 |---|---|---|
-| **Первый релиз в Steam** | `█████████░░░░░░░░░░░` 43 % | `███████░░░░░░░░░░░░░` 37 % — 89 из 243 |
-| **Все задачи** | `██████░░░░░░░░░░░░░░` 31 % | `███████░░░░░░░░░░░░░` 34 % — 89 из 259 |
+| **Первый релиз в Steam** | `█████████░░░░░░░░░░░` 43 % | `███████░░░░░░░░░░░░░` 37 % — 90 из 243 |
+| **Все задачи** | `██████░░░░░░░░░░░░░░` 31 % | `███████░░░░░░░░░░░░░` 35 % — 90 из 259 |
 <!-- готовность: конец -->
 
 **Оценка** — взвешенная готовность продукта: к релизу — по чек-листу
@@ -1299,6 +1299,7 @@ Windows», архив — артефактом.
 | [docs/DEBUG_WINDOW.md](docs/DEBUG_WINDOW.md) | окно отладки: вкладки, откуда каждый показатель и что он стоит |
 | [docs/ANIMATION_SYSTEM.md](docs/ANIMATION_SYSTEM.md), [docs/ENTITY_VISUAL_ARCHITECTURE.md](docs/ENTITY_VISUAL_ARCHITECTURE.md) | оснастка, поза, походка |
 | [docs/CHARACTER_STYLE_GUIDE.md](docs/CHARACTER_STYLE_GUIDE.md), [docs/VILLAGE_STYLE_GUIDE.md](docs/VILLAGE_STYLE_GUIDE.md) | как должны выглядеть существа и деревни |
+| [docs/PROCESS.md](docs/PROCESS.md) | пояснения к правилам `CLAUDE.md`: зачем каждое, откуда оно, подробности проверок |
 | [docs/ORIGINALITY.md](docs/ORIGINALITY.md), [docs/PROVENANCE.md](docs/PROVENANCE.md) | чего в проекте не бывает никогда; происхождение всего, что в игре, и цепочка прав |
 | [docs/evidence/](docs/evidence/) | метки времени на состояние репозитория (`tools/evidence/stamp.sh`) |
 | [TODO.md](TODO.md) | что сейчас не закончено |
