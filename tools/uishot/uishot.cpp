@@ -42,6 +42,10 @@
 #include "core/log_ring.h"
 #include "debug/debug_report.h"
 #include "debug/game_metrics.h"
+#include "ecs/components.h"
+#include "npc/npc_def.h"
+#include "settlement/settlement.h"
+#include "trade/trade.h"
 #include <array>
 
 #include <cstdio>
@@ -458,13 +462,18 @@ int main(int argc, char** argv) {
     ecs::Registry reg;
     player::Player pl;
     pl.init(reg, { 0.f, 40.f, 0.f });
-    world::ChunkManager wd(0x5150Bull, 1);
+    constexpr u64 WORLD_SEED = 0x5150Bull;
+    world::ChunkManager wd(WORLD_SEED, 1);
 
     // Через настоящую настройку, а не через флаг мимо неё: снимок
     // обязан показывать то, что увидит игрок, переключивший тумблер.
     // `--mirror` — раскладка левши, то есть тумблер «Джойстик слева»
     // ВЫКЛЮЧЕН; по умолчанию он включён.
+    // Язык — тот, что задан `--lang`: сброс настроек его не трогает,
+    // иначе вкладка «Интерфейс» показывала «English» на русском снимке.
+    const config::Language lang = config::settings().language;
     config::settings() = config::Settings{};
+    config::settings().language = lang;
     // Как на первом запуске: Auto со своим уровнем.
     config::applyPreset(config::settings().graphics);
     config::settings().joystickLeftHanded = !o.mirror;
@@ -696,26 +705,57 @@ int main(int argc, char** argv) {
         sys.tickUi(0.4f);
     }
 
-    // Разговор: реплика подлиннее и четыре ответа — столько бывает у
-    // старосты с заданием, и именно тогда панель тесна.
-    if (o.screen == ui::Screen::Dialogue) {
-        if (auto* dlg = pl.activeDialogue()) {
-            npc::DialogueNode n;
-            n.id = 1;
-            n.text = config::tr("Welcome, traveler. The wolves have been "
-                                "restless lately, and the palisade needs wood. "
-                                "Will you help our village?");
-            for (const char* t : { "I'll help.", "Show me your goods.",
-                                   "Tell me about this place.", "Goodbye." }) {
-                npc::DialogueChoice c;
-                c.text = config::tr(t);
-                c.action = npc::DialogueAction::EndDialogue;
-                n.choices.push_back(c);
+    // Разговор и прилавок — с настоящим жителем деревни, как в игре:
+    // реплики — из файлов диалогов (npc::startDialogue), товар — склад
+    // поселения (trade::setupCounter, как у NpcSpawner). Прежде разговор
+    // был английской заглушкой без собеседника, а прилавок пустым — эти
+    // экраны снимок показывал хуже, чем их видит игрок (аудит UI/UX, И27).
+    settlement::Settlements towns;
+    if (o.screen == ui::Screen::Dialogue || o.screen == ui::Screen::Trade) {
+        reg.setService(&towns);
+        settlement::Settlement* town = nullptr;
+        for (i32 r = 0; r < 12 && !town; ++r)
+            for (i32 a = -r; a <= r && !town; ++a)
+                for (i32 b = -r; b <= r && !town; ++b)
+                    if (std::max(std::abs(a), std::abs(b)) == r)
+                        town = towns.at(wd.generator(), a, b, WORLD_SEED);
+        // Собеседник: староста с заданиями для разговора, торговец —
+        // для прилавка.
+        const bool talk = o.screen == ui::Screen::Dialogue;
+        const settlement::Resident* who = nullptr;
+        if (town)
+            for (const settlement::Resident& r : town->residents) {
+                if (!r.alive) continue;
+                if (talk ? r.npcType == npc::NPC_QUEST_GIVER
+                         : r.job == settlement::Profession::Trader) { who = &r; break; }
             }
-            dlg->nodes = { n };
-            dlg->currentNodeId = 1;
-            dlg->active = true;
-            dlg->playerEntity = (u32)pl.entity();
+        if (!who) {
+            std::fprintf(stderr, "uishot: в деревне нет %s\n", talk ? "старосты" : "торговца");
+            return 1;
+        }
+        const ecs::Entity e = reg.create();
+        npc::NpcTag tag;
+        tag.id = who->npcType;
+        tag.persistKey = who->key;
+        tag.home = town->id;
+        reg.add(e, tag);
+        ecs::Transform tf;
+        tf.position = pl.controller.state().position + glm::vec3(1.5f, 0.f, 0.f);
+        reg.add(e, tf);
+        if (talk) {
+            const npc::NpcDef& def = npc::npcRegistry().get(who->npcType);
+            if (!npc::startDialogue(reg, wd, (u32)pl.entity(), (u32)e, def.dialogueRoot)) {
+                std::fprintf(stderr, "uishot: разговор со старостой не начался\n");
+                return 1;
+            }
+        } else {
+            trade::TradeInventory shop;
+            trade::setupCounter(shop, who->job, town->id);
+            reg.add(e, std::move(shop));
+            // Сотня монет, как у нового игрока: часть товара по карману,
+            // часть нет — на снимке видны и цены, и отказ.
+            if (auto* w = pl.wallet()) w->gold = 100;
+            sys.openTrade((u32)e);
         }
     }
 
