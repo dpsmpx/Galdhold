@@ -68,21 +68,47 @@ SettingsLayout UiSystem::settingsLayout() const {
     // Колонок столько, чтобы всё встало без прокрутки, — но не уже
     // SETTINGS_COL_MIN_DP. Не хватило ширины — колонки длиннее
     // панели, и они листаются.
+    //
+    // И не шире SETTINGS_COL_MAX_DP: где места много (планшет,
+    // монитор), колонок больше, а не строки длиннее — подпись и её
+    // значение стоят рядом, а не по краям экрана.
     const u32 maxRows   = settingsRowCount(SettingsTab::Input);
     const f32 minColW   = layout_.dp(SETTINGS_COL_MIN_DP);
+    const f32 maxColW   = layout_.dp(SETTINGS_COL_MAX_DP);
     const u32 widthCols = std::max(1u, (u32)((innerW + L.colGap) / (minColW + L.colGap)));
     const u32 needCols  = (maxRows + fitRows - 1) / fitRows;
-    const u32 colCount  = std::max(1u, std::min(needCols, widthCols));
+    const u32 wideCols  = (u32)std::ceil((innerW + L.colGap) / (maxColW + L.colGap));
+    const u32 colCount  = std::max(1u, std::min(std::max(needCols, wideCols), widthCols));
     L.perCol = (maxRows + colCount - 1) / colCount;
     L.colW = (innerW - L.colGap * (f32)(colCount - 1)) / (f32)colCount;
     L.view = { L.panel.x + L.pad, L.panel.y + L.pad, innerW, availH };
     L.scroll = settingsScroll.offset;
 
+    // Высота — по самой высокой вкладке, если все влезают: на
+    // планшете и мониторе строки занимали верхнюю треть панели, а
+    // под ними до низа экрана стоял пустой лист. Одна высота на все
+    // вкладки — окно не прыгает, когда их листают.
+    {
+        SettingsLayout probe = L;
+        probe.scroll = 0.f;
+        const f32 need = std::max(L.contentHeight(maxRows), graphicsTabLayoutFor(probe).contentH);
+        if (need < availH) {
+            L.panel.h = need + L.pad * 2.f;
+            L.view.h  = need;
+        }
+    }
+
     return L;
 }
 
 void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
-    drawMenuBackdrop(T(StrKey::Settings_Title));
+    // Подложка — по вкладкам и панели: панель бывает ниже области.
+    {
+        const Rect a = layout_.menuArea();
+        const SettingsLayout S = settingsLayout();
+        const Rect fit{ a.x, a.y, a.w, S.panel.y + S.panel.h - a.y };
+        drawMenuBackdrop(T(StrKey::Settings_Title), &fit);
+    }
 
     drawCloseButton([this]() { closeToPrevious(); });
 

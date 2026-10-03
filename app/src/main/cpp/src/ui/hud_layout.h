@@ -750,17 +750,18 @@ public:
     /// Подложка по содержимому — у экрана, где его мало (пауза,
     /// атрибуты, репутация). Лист во всю область вокруг четырёх строк
     /// читался пустым полем, а на планшете и мониторе — пустым на
-    /// три четверти. Поля — отступ панели со всех сторон: у краёв
-    /// области подложка выходит за неё на столько же, но не за экран.
+    /// три четверти. Поля — отступ панели; край содержимого, что
+    /// стоит на краю области, получает край полной подложки — у
+    /// окна во всю ширину бока те же, что у прочих экранов.
     Rect menuSheetAround(const Rect& content) const {
-        const Rect a = menuArea();
+        const Rect a = menuArea(), full = menuSheet();
         const f32 m = dp(theme::PANEL_PAD_DP);
-        const f32 bx0 = std::max(left(), a.x - m), by0 = std::max(top(), a.y - m);
-        const f32 bx1 = std::min(right(), a.x + a.w + m);
-        const f32 by1 = std::min(bottom(), a.y + a.h + m);
-        const f32 x0 = std::max(bx0, content.x - m), y0 = std::max(by0, content.y - m);
-        const f32 x1 = std::min(bx1, content.x + content.w + m);
-        const f32 y1 = std::min(by1, content.y + content.h + m);
+        const f32 x0 = content.x <= a.x + 0.5f ? full.x : std::max(full.x, content.x - m);
+        const f32 y0 = content.y <= a.y + 0.5f ? full.y : std::max(full.y, content.y - m);
+        const f32 x1 = content.x + content.w >= a.x + a.w - 0.5f
+            ? full.x + full.w : std::min(full.x + full.w, content.x + content.w + m);
+        const f32 y1 = content.y + content.h >= a.y + a.h - 0.5f
+            ? full.y + full.h : std::min(full.y + full.h, content.y + content.h + m);
         return { x0, y0, std::max(0.f, x1 - x0), std::max(0.f, y1 - y0) };
     }
 

@@ -369,6 +369,10 @@ struct GraphicsTabLayout {
     Rect view{0.f, 0.f, 0.f, 0.f};
 };
 
+/// Раскладка вкладки «Графика» по раскладке настроек: её же зовёт
+/// `UiSystem::settingsLayout`, чтобы знать высоту самой высокой вкладки.
+GraphicsTabLayout graphicsTabLayoutFor(const SettingsLayout& L);
+
 /// Раскладка панели редактора кнопок: одна строка сверху по центру,
 /// на узком экране — две.
 struct ButtonLayoutUi {
@@ -836,6 +840,9 @@ public:
     static constexpr f32 RESET_W_DP = 220.f;
     /// Колонка настроек не уже этого: подпись, дорожка и число.
     static constexpr f32 SETTINGS_COL_MIN_DP = 180.f;
+    /// И не шире: на планшете в одну колонку строка тянулась на
+    /// 1300 dp — «Язык» у левого края, «Русский» у правого.
+    static constexpr f32 SETTINGS_COL_MAX_DP = 440.f;
     f32 settingsScrollMax() const { return settingsScroll.maxOffset; }
     f32 settingsScrollOffset() const { return settingsScroll.offset; }
 

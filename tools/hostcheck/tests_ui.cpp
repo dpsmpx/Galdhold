@@ -4391,6 +4391,37 @@ void testCompactMenuWindows() {
         std::snprintf(m, sizeof(m), "%dx%d%s: видно фракций %u из 5", sz.w, sz.h,
                       sz.pc ? " ПК" : "", seen);
         check(seen == 5, m);
+
+        // Настройки: колонка не шире потолка — где места много,
+        // колонок больше, а не строки длиннее.
+        UiRig set(sz.w, sz.h, sz.dpi, sz.pc);
+        set.sys.screen = ui::Screen::Settings;
+        set.frame();
+        const ui::SettingsLayout L = set.sys.settingsLayout();
+        std::snprintf(m, sizeof(m), "%dx%d%s: колонка настроек %.0f dp", sz.w, sz.h,
+                      sz.pc ? " ПК" : "", (double)(L.colW / set.sys.layout().dp(1.f)));
+        check(L.colW <= set.sys.layout().dp(ui::UiSystem::SETTINGS_COL_MAX_DP) + 0.5f, m);
+    }
+
+    // На планшете все вкладки влезают — и окно настроек по самой
+    // высокой из них, а не до низа экрана; одно на все вкладки.
+    {
+        UiRig rig(2000, 1200, 240);
+        rig.sys.screen = ui::Screen::Settings;
+        f32 h0 = -1.f;
+        bool same = true, noScroll = true;
+        for (u32 t = 0; t < (u32)ui::SettingsTab::Count; ++t) {
+            rig.sys.settingsTab = (ui::SettingsTab)t;
+            rig.frame();
+            const ui::Rect s = rig.sys.menuSheetRect();
+            if (h0 < 0.f) h0 = s.h;
+            same = same && std::fabs(s.h - h0) < 0.5f;
+            noScroll = noScroll && rig.sys.settingsScrollMax() <= 0.5f;
+        }
+        const ui::Rect full = rig.sys.layout().menuSheet();
+        std::snprintf(m, sizeof(m), "планшет: окно настроек %.0f из %.0f по высоте, одно на все вкладки",
+                      (double)h0, (double)full.h);
+        check(same && noScroll && h0 < full.h * 0.85f, m);
     }
 }
 

@@ -42,7 +42,10 @@ u32 groupRows(const GfxGroup& g) { return (u32)g.last - (u32)g.first + 1u; }
 u32 graphicsGroupCount() { return GROUP_COUNT; }
 
 GraphicsTabLayout UiSystem::graphicsTabLayout() const {
-    const SettingsLayout L = settingsLayout();
+    return graphicsTabLayoutFor(settingsLayout());
+}
+
+GraphicsTabLayout graphicsTabLayoutFor(const SettingsLayout& L) {
     GraphicsTabLayout G;
     G.headerH = std::round(L.rowH * 0.55f);
     const f32 innerW = L.panel.w - L.pad * 2.f;
