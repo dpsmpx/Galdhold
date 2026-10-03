@@ -3819,6 +3819,17 @@ void testLegalScreen() {
         rig.frame();
         rig.sys.setTextSink(nullptr);
         check(drawnHas(drawn, "dpsmpx"), "сверху — правообладатель");
+        {
+            // Текст не шире 760 dp и по середине: строка лицензии во
+            // всю ширину монитора — больше ста знаков.
+            const ui::Rect s = rig.sys.menuSheetRect(), a = rig.sys.layout().menuArea();
+            const f32 d1 = rig.sys.layout().dp(1.f);
+            const f32 cap = d1 * (ui::UiSystem::LEGAL_MAX_W_DP + ui::theme::PANEL_PAD_DP * 4.f);
+            std::snprintf(m, sizeof(m), "%dx%d: лист правовой информации %.0f dp, по середине",
+                          sz[0], sz[1], (double)(s.w / d1));
+            check(s.w <= cap + 1.f &&
+                  std::fabs(s.x + s.w * 0.5f - (a.x + a.w * 0.5f)) <= d1 * 2.f, m);
+        }
         std::snprintf(m, sizeof(m), "%dx%d: уведомления длиннее экрана и листаются (%.0f)",
                       sz[0], sz[1], (double)rig.sys.legalScrollMax());
         check(rig.sys.legalScrollMax() > 0.f, m);

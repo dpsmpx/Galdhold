@@ -764,10 +764,19 @@ void UiSystem::loadLegalNotices(const platform::Assets& assets) {
 }
 
 void UiSystem::drawLegalScreen() {
-    drawMenuBackdrop(T(StrKey::Legal_Title));
+    // Текст — не шире LEGAL_MAX_W_DP и по середине: строка лицензии во
+    // всю ширину монитора — больше ста знаков, и глаз терял начало
+    // следующей. Подложка — по панели.
+    Rect panel = layout_.menuArea();
+    {
+        const f32 w = std::min(panel.w, layout_.dp(LEGAL_MAX_W_DP)
+                                        + layout_.dp(theme::PANEL_PAD_DP) * 2.f);
+        panel.x += (panel.w - w) * 0.5f;
+        panel.w = w;
+    }
+    drawMenuBackdrop(T(StrKey::Legal_Title), &panel);
     drawCloseButton([this]() { closeToPrevious(); });
 
-    const Rect panel = layout_.menuArea();
     ui_.cutRect(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP), theme::Panel);
     ui_.cutRectOutline(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP),
                     layout_.dp(theme::STROKE_DP), theme::Stroke);
