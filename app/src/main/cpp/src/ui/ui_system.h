@@ -373,6 +373,10 @@ public:
     /// выходила 20..36 dp при норме 48: кнопка меню — 3.2 мм при
     /// подушечке пальца 8..10 мм.
     void setDensityDpi(i32 dpi);
+    /// Монитор (platform::Services::desktop): интерфейс крупнее, чем
+    /// по одной плотности (theme::FIT_DESKTOP_SHORT_SIDE_DP).
+    void setDesktop(bool on) { desktop_ = on; rebuildLayout(); }
+    bool desktop() const { return desktop_; }
 
     /// Единственный источник геометрии: и отрисовка, и касание.
     const HudLayout& layout() const { return layout_; }
@@ -1454,6 +1458,7 @@ private:
     i32        screenW_ = 1080;
     i32        screenH_ = 1920;
     i32        densityDpi_ = 0;      ///< 0 — система не сообщила
+    bool       desktop_ = false;     ///< монитор: setDesktop
     void       rebuildLayout();
     VkDevice   dev_ = VK_NULL_HANDLE;
 

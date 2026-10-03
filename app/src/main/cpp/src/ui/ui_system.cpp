@@ -57,8 +57,9 @@ void UiSystem::setDensityDpi(i32 dpi) {
 /// обязаны видеть одни и те же числа. Раньше каждая сторона считала
 /// свои, и на 1280x720 они расходились на 191 точку.
 void UiSystem::rebuildLayout() {
-    const auto m = theme::Metrics::fromDensityDpi(
+    auto m = theme::Metrics::fromDensityDpi(
         densityDpi_, cfg::settingsConst().uiScale);
+    m.desktop = desktop_;
     // Безопасная зона пока нулевая: система сама держит окно вне
     // выреза, пока манифест не просит SHORT_EDGES. Место для неё
     // заведено, чтобы правка была в одном месте, а не в четырнадцати.

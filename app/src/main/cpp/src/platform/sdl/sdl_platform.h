@@ -73,6 +73,7 @@ public:
     std::string dataDir() const override { return dataDir_; }
     std::string sharedDir() const override { return {}; }
     i32  densityDpi() const override;
+    bool desktop() const override { return true; }
     bool copyToClipboard(const char* text) override;
     bool openFilePicker() override;
     std::string takePickedFile() override;

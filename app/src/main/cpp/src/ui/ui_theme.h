@@ -55,6 +55,19 @@ constexpr f32 UI_BASE_SCALE = 0.80f;
 constexpr f32 FIT_SHORT_SIDE_DP = 360.f;
 constexpr f32 FIT_MIN           = 0.75f;
 
+/// Сколько dp раскладки по короткой стороне на мониторе — столько же,
+/// сколько на телефоне в руке (2400x1080 при 420 dpi — около 514).
+///
+/// dp — физическая мера, и на мониторе при масштабе Windows 100 %
+/// (160 dpi) интерфейс выходил того же размера в миллиметрах, что на
+/// телефоне, — но монитор вдвое дальше от глаз. По короткой стороне
+/// 1080 пикселей помещалось 1350 dp: интерфейс в 2,5 раза мельче, чем
+/// на телефоне, подписи — буквы в 7 пикселей, штрих в один
+/// (docs/audits/UI_UX_AUDIT_V1.md, И2; К5, W5). На мониторе интерфейс
+/// увеличивается, пока по короткой стороне не останется столько. На
+/// планшете — нет: его держат в руках, и размер по плотности там верен.
+constexpr f32 FIT_DESKTOP_SHORT_SIDE_DP = 540.f;
+
 /// Перевод dp в пиксели экрана.
 ///
 /// Множителей ровно три, и каждый назван: плотность экрана, настройка
@@ -65,6 +78,9 @@ struct Metrics {
     f32 pxPerDp   = DENSITY_FALLBACK;
     f32 userScale = 1.f;
     f32 fit       = UI_BASE_SCALE;
+    /// Монитор (platform::Services::desktop): fittedTo увеличивает
+    /// интерфейс до FIT_DESKTOP_SHORT_SIDE_DP по короткой стороне.
+    bool desktop  = false;
 
     constexpr f32 dp(f32 v) const { return v * pxPerDp * userScale * fit; }
 
@@ -81,6 +97,11 @@ struct Metrics {
 
     /// Те же мерки, ужатые под экран w×h пикселей: по короткой стороне
     /// должно помещаться FIT_SHORT_SIDE_DP.
+    ///
+    /// На мониторе (desktop) — ещё и увеличенные, пока по короткой
+    /// стороне не останется FIT_DESKTOP_SHORT_SIDE_DP. Масштаб игрока
+    /// (userScale) в эту подгонку не входит и действует поверх: ползунок
+    /// «Масштаб интерфейса» работает и на мониторе.
     constexpr Metrics fittedTo(f32 w, f32 h) const {
         Metrics m = *this;
         const f32 shortPx = w < h ? w : h;
@@ -91,6 +112,10 @@ struct Metrics {
             f32 k = units / FIT_SHORT_SIDE_DP;
             if (k < FIT_MIN) k = FIT_MIN;
             m.fit = fit * k;
+        } else if (desktop) {
+            const f32 unscaled = shortPx / (pxPerDp * fit);
+            if (unscaled > FIT_DESKTOP_SHORT_SIDE_DP)
+                m.fit = fit * (unscaled / FIT_DESKTOP_SHORT_SIDE_DP);
         }
         return m;
     }

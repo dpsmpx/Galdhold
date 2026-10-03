@@ -640,6 +640,8 @@ struct Engine final : platform::App {
         // пикселей, и цель касания выходила 20..36 dp при норме 48:
         // кнопка меню HUD была 3.2 мм при подушечке пальца 8..10 мм.
         ui->setDensityDpi(services_.densityDpi());
+        // Монитор — интерфейс крупнее, чем по плотности (К5, W5).
+        ui->setDesktop(services_.desktop());
         ui->setScreenSize(ww, wh);
         ui->attachTouch(&touch);
         ui->setSurfaceRotation(vk.surfaceRotationDegrees());

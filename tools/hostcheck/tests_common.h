@@ -472,11 +472,13 @@ struct UiRig {
     world::ChunkManager wd{ 0x9A05Eull, 1 };
     ui::UiSystem sys;
 
-    UiRig(i32 w, i32 h, i32 dpi) {
+    /// desktop — монитор (platform::Services::desktop, К5: W5).
+    UiRig(i32 w, i32 h, i32 dpi, bool desktop = false) {
         world::blocks();
         items::items();
         pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
         sys.setDensityDpi(dpi);
+        sys.setDesktop(desktop);
         sys.setScreenSize(w, h);
         sys.openMotion = false;   // проверки смотрят на экран в покое
     }

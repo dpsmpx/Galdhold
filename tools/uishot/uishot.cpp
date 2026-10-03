@@ -204,6 +204,7 @@ struct Opts {
     /// Масштаб интерфейса игрока (настройка uiScale, 0.85..1.30).
     f32 uiScale = 1.f;
     bool mirror = false;
+    bool desktop = false;   ///< --pc: монитор (Services::desktop)
     /// Какой экран снимать. HUD — по умолчанию; журнал заданий —
     /// потому что он обещает игроку награду, и обещание надо
     /// прочитать глазами, а не поверить коду на слово.
@@ -387,6 +388,7 @@ int main(int argc, char** argv) {
         else if (k == "--dpi")    o.dpi = std::atoi(next());
         else if (k == "--ui-scale") o.uiScale = (f32)std::atof(next());
         else if (k == "--mirror") o.mirror = true;
+        else if (k == "--pc")     o.desktop = true;
         else if (k == "--quests") o.questCount = std::atoi(next());
         else if (k == "--lang") {
             const std::string v = next();
@@ -470,6 +472,7 @@ int main(int argc, char** argv) {
 
     ui::UiSystem sys;
     sys.setDensityDpi(o.dpi);
+    sys.setDesktop(o.desktop);
     sys.setScreenSize(o.w, o.h);
     sys.screen = o.screen;
     sys.settingsTab = (ui::SettingsTab)std::clamp(o.settingsTab, 0, (int)ui::SettingsTab::Count - 1);

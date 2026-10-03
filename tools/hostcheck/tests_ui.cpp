@@ -4192,8 +4192,9 @@ void testSaveSlotsNeverReplaceSilently() {
 void testMenuScreensAreOpaque() {
     group("экраны меню: под содержимым не виден мир");
 
-    struct Sz { i32 w, h, dpi; };
-    const Sz SIZES[] = { { 2400, 1080, 420 }, { 1280, 720, 320 }, { 1920, 1080, 160 } };
+    struct Sz { i32 w, h, dpi; bool pc = false; };
+    const Sz SIZES[] = { { 2400, 1080, 420 }, { 1280, 720, 320 }, { 1920, 1080, 160 },
+                         { 1920, 1080, 160, true }, { 3840, 2160, 240, true } };
     struct Sc { ui::Screen s; const char* name; };
     const Sc SCREENS[] = {
         { ui::Screen::PauseMenu, "пауза" },      { ui::Screen::Inventory, "сумка" },
@@ -4209,7 +4210,7 @@ void testMenuScreensAreOpaque() {
     int bad = 0, measured = 0;
     for (const Sz& sz : SIZES) {
         for (const Sc& sc : SCREENS) {
-            UiRig rig(sz.w, sz.h, sz.dpi);
+            UiRig rig(sz.w, sz.h, sz.dpi, sz.pc);
             rig.sys.screen = sc.s;
             rig.frame();
             const ui::Rect a = rig.sys.layout().menuArea();
@@ -4561,6 +4562,58 @@ void testDesktopKeysAndPadButtons() {
           "мышью, клавиатурой, геймпадом — спрятаны");
     check(controls::padButtonsShown(false, false, true), "в редакторе раскладки — видны всегда");
     check(!controls::padButtonsShown(true, true, false), "под меню — спрятаны");
+}
+
+// ------------------------------------------------------------
+// Интерфейс на мониторе (К5, W5; docs/audits/UI_UX_AUDIT_V1.md, И2).
+//
+// При масштабе Windows 100 % (160 dpi) dp давал 0,8 пикселя: по
+// короткой стороне 1080 пикселей помещалось 1350 dp, интерфейс был в
+// 2,5 раза мельче, чем на телефоне, а Body — один пиксель экрана на
+// пиксель шрифта.
+// ------------------------------------------------------------
+void testMonitorScale() {
+    group("монитор: интерфейс по короткой стороне — как на телефоне");
+    struct Sz { i32 w, h, dpi; };
+    const Sz MONITORS[] = { { 1920, 1080, 160 }, { 1366, 768, 160 },
+                            { 2560, 1440, 240 }, { 3840, 2160, 240 }, { 3440, 1440, 160 } };
+    std::string small, shortSide;
+    for (const Sz& s : MONITORS) {
+        UiRig rig(s.w, s.h, s.dpi, true);
+        const f32 dp1 = rig.sys.layout().dp(1.f);
+        const f32 unit = rig.sys.layout().dp(ui::theme::TEXT_DP_PER_UNIT);
+        const f32 body = std::floor(ui::theme::TEXT_BODY * unit + 0.5f);
+        char tag[48];
+        std::snprintf(tag, sizeof(tag), " %dx%d@%d", s.w, s.h, s.dpi);
+        if (body < 2.f) small += tag;
+        const f32 sd = (f32)std::min(s.w, s.h) / dp1;
+        if (sd < 500.f || sd > 560.f) shortSide += tag;
+    }
+    std::string m = "Body — не меньше 2 пикселей на пиксель шрифта:" + (small.empty() ? " везде" : small);
+    check(small.empty(), m.c_str());
+    m = "по короткой стороне — около 540 dp:" + (shortSide.empty() ? " везде" : shortSide);
+    check(shortSide.empty(), m.c_str());
+
+    // Телефон и планшет не меняются: их держат в руках, мера по плотности.
+    {
+        UiRig phone(2400, 1080, 420), tablet(2000, 1200, 240);
+        UiRig phonePc(2400, 1080, 420, true);
+        check(std::fabs(phone.sys.layout().dp(1.f) - phonePc.sys.layout().dp(1.f)) < 1e-4f,
+              "телефон, у которого по короткой стороне меньше, — не увеличивается");
+        check(std::fabs(tablet.sys.layout().dp(1.f) - 1.2f) < 1e-3f,
+              "планшет без признака монитора — по плотности, как был");
+    }
+
+    // Ползунок «Масштаб интерфейса» действует и на мониторе.
+    {
+        UiRig a(1920, 1080, 160, true);
+        const f32 base = a.sys.layout().dp(1.f);
+        config::settings().uiScale = 1.2f;
+        UiRig b(1920, 1080, 160, true);
+        const f32 bigger = b.sys.layout().dp(1.f);
+        config::settings() = config::Settings{};
+        check(std::fabs(bigger / base - 1.2f) < 1e-3f, "масштаб игрока — поверх подгонки");
+    }
 }
 
 // ------------------------------------------------------------
@@ -4974,9 +5027,10 @@ void testPauseIsCentered() {
 void testEveryScrollableListShowsBar() {
     group("прокрутка: у списка со скрытым — полоса, и она ничего не закрывает");
 
-    struct Sz { i32 w, h, dpi; };
+    struct Sz { i32 w, h, dpi; bool pc = false; };
     const Sz SIZES[] = { { 2400, 1080, 420 }, { 1600, 720, 270 },
-                         { 1280, 720, 320 },  { 1920, 1080, 160 } };
+                         { 1280, 720, 320 },  { 1920, 1080, 160 },
+                         { 1920, 1080, 160, true }, { 2560, 1440, 240, true } };
     struct Sc { ui::Screen s; i32 tab; const char* name; };
     const Sc SCREENS[] = {
         { ui::Screen::PauseMenu, -1, "пауза" },        { ui::Screen::Inventory, -1, "сумка" },
@@ -4994,7 +5048,7 @@ void testEveryScrollableListShowsBar() {
     bool questsHidden = false, skillsHidden = false;
     for (const Sz& sz : SIZES) {
         for (const Sc& sc : SCREENS) {
-            UiRig rig(sz.w, sz.h, sz.dpi);
+            UiRig rig(sz.w, sz.h, sz.dpi, sz.pc);
             if (auto* inv = rig.pl.inventory())
                 for (u16 id = 1; id < items::ITEM_COUNT; ++id)
                     if (items::items().get(id).name) inv->addItem(id, 1);
@@ -5229,9 +5283,12 @@ void testSkillTapSelectsNotSpends() {
 void testEveryTouchTargetIsBigEnough() {
     group("касание: каждая цель не мельче 48 dp, цели не перекрываются");
 
-    struct Sz { i32 w, h, dpi; };
+    struct Sz { i32 w, h, dpi; bool pc = false; };
     const Sz SIZES[] = { { 2400, 1080, 420 }, { 1600, 720, 270 },
-                         { 1280, 720, 320 },  { 1920, 1080, 160 } };
+                         { 1280, 720, 320 },  { 1920, 1080, 160 },
+                         // Мониторы с признаком компьютера (К5, W5).
+                         { 1920, 1080, 160, true }, { 2560, 1440, 240, true },
+                         { 3840, 2160, 240, true } };
     struct Sc { ui::Screen s; i32 tab; const char* name; };
     const Sc SCREENS[] = {
         { ui::Screen::Hud, -1, "HUD" },                 { ui::Screen::PauseMenu, -1, "пауза" },
@@ -5252,7 +5309,7 @@ void testEveryTouchTargetIsBigEnough() {
     int small = 0, crossed = 0, zones = 0;
     for (const Sz& sz : SIZES) {
         for (const Sc& sc : SCREENS) {
-            UiRig rig(sz.w, sz.h, sz.dpi);
+            UiRig rig(sz.w, sz.h, sz.dpi, sz.pc);
             if (auto* inv = rig.pl.inventory()) {
                 inv->addItem(items::ITEM_IRON_SWORD, 1);
                 inv->addItem(items::ITEM_IRON_INGOT, 8);
