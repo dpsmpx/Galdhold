@@ -10,12 +10,30 @@
 #include <android_native_app_glue.h>
 #include <android/input.h>
 #include <android/native_activity.h>
+#include <jni.h>
+#include <atomic>
 #include <chrono>
+#include <mutex>
 #include <thread>
 
 namespace platform {
 
 namespace {
+
+/// «Назад» с Android 13: система зовёт обратный вызов активности
+/// (EngineActivity.nativeBack) в потоке интерфейса Java, а не шлёт
+/// AKEYCODE_BACK в очередь ввода; с targetSdk 36 — только так. Нажатия
+/// копятся здесь и уходят в игру клавишей Key::Back из её потока.
+std::atomic<i32> gBackPresses{0};
+/// Цикл потока игры — разбудить его, если он спит в ожидании событий.
+/// Под замком: поток игры обнуляет его, прежде чем цикл исчезнет.
+std::mutex gLooperMutex;
+ALooper*   gLooper = nullptr;
+
+void setLooper(ALooper* looper) {
+    std::lock_guard<std::mutex> lk(gLooperMutex);
+    gLooper = looper;
+}
 
 /// Что раннеру нужно в обратных вызовах glue: приложение и платформа.
 struct Ctx {
@@ -114,6 +132,7 @@ void runAndroid(android_app* app, AndroidPlatform& platform, App& a) {
     app->userData     = &ctx;
     app->onAppCmd     = onCmd;
     app->onInputEvent = onInput;
+    setLooper(app->looper);
 
     while (true) {
         // ALooper_pollAll помечен недоступным начиная с NDK r27: он мог
@@ -139,6 +158,7 @@ void runAndroid(android_app* app, AndroidPlatform& platform, App& a) {
             if (res < 0 && res != ALOOPER_POLL_CALLBACK) break;
             if (source) source->process(app, source);
             if (app->destroyRequested) {
+                setLooper(nullptr);
                 a.shutdown();
                 app->userData = nullptr;
                 jobs::gJobs.stop();
@@ -146,7 +166,15 @@ void runAndroid(android_app* app, AndroidPlatform& platform, App& a) {
             }
         }
 
+        // «Назад» из обратного вызова — тем же путём, что AKEYCODE_BACK.
+        for (i32 n = gBackPresses.exchange(0); n > 0; --n) {
+            if (!a.acceptsInput()) continue;
+            a.onKey(Key::Back, true);
+            a.onKey(Key::Back, false);
+        }
+
         if (a.wantsQuit()) {
+            setLooper(nullptr);
             a.shutdown();
             app->userData = nullptr;
             jobs::gJobs.stop();
@@ -160,3 +188,14 @@ void runAndroid(android_app* app, AndroidPlatform& platform, App& a) {
 }
 
 } // namespace platform
+
+/// «Назад» от активности движка (EngineActivity.nativeBack): Android 13+
+/// с обратным вызовом вместо клавиши. Поток интерфейса Java — копим и
+/// будим поток игры.
+extern "C" JNIEXPORT void JNICALL
+Java_voxel_engine_EngineActivity_nativeBack(JNIEnv*, jclass) {
+    using namespace platform;
+    gBackPresses.fetch_add(1);
+    std::lock_guard<std::mutex> lk(gLooperMutex);
+    if (gLooper) ALooper_wake(gLooper);
+}

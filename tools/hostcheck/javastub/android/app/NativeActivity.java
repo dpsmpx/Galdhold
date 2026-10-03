@@ -7,6 +7,8 @@ import java.io.File;
 public class NativeActivity {
     public static final int RESULT_OK = -1;
     protected void onCreate(Bundle b) {}
+    protected void onDestroy() {}
+    public android.window.OnBackInvokedDispatcher getOnBackInvokedDispatcher() { return null; }
     protected void onActivityResult(int a, int b, Intent c) {}
     public void startActivityForResult(Intent i, int r) {}
     public void runOnUiThread(Runnable r) {}

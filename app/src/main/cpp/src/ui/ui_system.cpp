@@ -54,15 +54,23 @@ void UiSystem::setDensityDpi(i32 dpi) {
     rebuildLayout();
 }
 
+void UiSystem::setSafeInsets(const SafeInsets& si) {
+    if (si.left == safe_.left && si.top == safe_.top &&
+        si.right == safe_.right && si.bottom == safe_.bottom) return;
+    safe_ = si;
+    rebuildLayout();
+}
+
 /// Раскладка пересобирается только здесь: и отрисовка, и касание
 /// обязаны видеть одни и те же числа. Раньше каждая сторона считала
 /// свои, и на 1280x720 они расходились на 191 точку.
 void UiSystem::rebuildLayout() {
     auto m = theme::Metrics::fromDensityDpi(
         densityDpi_, cfg::settingsConst().uiScale);
-    // Безопасная зона пока нулевая: система сама держит окно вне
-    // выреза, пока манифест не просит SHORT_EDGES. Место для неё
-    // заведено, чтобы правка была в одном месте, а не в четырнадцати.
+    // Безопасная зона — вырез камеры (setSafeInsets). До targetSdk 35
+    // система сама держала окно вне выреза, и зона была нулевой; с API
+    // 35 окно всегда заходит под вырез (Android 15, режим ALWAYS), и
+    // HUD отступает от него здесь — в одном месте, а не в четырнадцати.
     // Зеркало — из настройки, а не «всегда нет».
     //
     // HudLayout умеет отражать весь экран, у этого есть своя ветка в
@@ -78,7 +86,7 @@ void UiSystem::rebuildLayout() {
     // навигации справа. Зеркало — когда он выключен. Раньше сюда шло
     // само значение, и по умолчанию экран был отражён: столбец и
     // кнопки уезжали налево, туда же, где джойстик.
-    layout_ = HudLayout((f32)screenW_, (f32)screenH_, m, SafeInsets{},
+    layout_ = HudLayout((f32)screenW_, (f32)screenH_, m, safe_,
                         !cfg::settingsConst().joystickLeftHanded);
     layout_.setPadOnHud(padOnHud_);
     // Буквы — по той же мерке, что раскладка: плотность, масштаб

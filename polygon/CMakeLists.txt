@@ -89,6 +89,11 @@ if(ANDROID)
     # линковщик не вытянет glue из статической библиотеки: APK
     # установится и упадёт при запуске без единой строки журнала.
     target_link_options(polygon PRIVATE -u ANativeActivity_onCreate)
+    # Страницы памяти 16 КБ (Google Play — для targetSdk 35 и выше):
+    # сегменты LOAD выровнены на 16384. NDK r28+ делает это сам; флаги
+    # здесь — чтобы смена NDK на старый не вернула 4 КБ молча.
+    # Проверка — tools/hostcheck/check_android_api.py.
+    target_link_options(polygon PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,-z,common-page-size=16384")
     return()
 endif()
 

@@ -9,13 +9,13 @@ apply from: rootProject.file('gradle/compile-shaders.gradle')
 
 android {
     namespace 'com.voxelrpg.game'
-    compileSdk 34
-    ndkVersion '26.1.10909125'
+    compileSdk 36
+    ndkVersion '30.0.16248370'
 
     defaultConfig {
         applicationId "com.voxelrpg.game"
         minSdk 24
-        targetSdk 34
+        targetSdk 36
         versionCode 1
         versionName "1.0.0"
 

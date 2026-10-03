@@ -8,4 +8,9 @@ public class View {
     public static final int SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN = 0x400;
     public static final int SYSTEM_UI_FLAG_IMMERSIVE_STICKY = 0x1000;
     public void setSystemUiVisibility(int visibility) {}
+    public interface OnApplyWindowInsetsListener {
+        WindowInsets onApplyWindowInsets(View v, WindowInsets insets);
+    }
+    public void setOnApplyWindowInsetsListener(OnApplyWindowInsetsListener l) {}
+    public WindowInsets onApplyWindowInsets(WindowInsets insets) { return insets; }
 }

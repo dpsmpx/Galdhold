@@ -590,7 +590,9 @@ Linux) и без окна. Это не значит, что игра выход�
 | GameActivity, Oboe, Vulkan 1.3 | только по конкретной причине (`docs/audits/TECHNOLOGY_AUDIT.md`) |
 
 Не решение, а обязательная задача: targetSdk 36 перед публикацией в
-Google Play (`docs/audits/TECHNOLOGY_AUDIT.md`, раздел 40).
+Google Play (`docs/audits/TECHNOLOGY_AUDIT.md`, раздел 40) — сделано
+3 октября 2026 вместе со страницами памяти 16 КБ (NDK r30, AGP 8.13);
+требования сторожит `tools/hostcheck/check_android_api.py`.
 
 ---
 

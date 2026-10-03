@@ -249,6 +249,10 @@ struct Opts {
     u8   targetPhases = 1;
     const char* targetName = "Stone Warden";
     u32  background = 0x5A6A78u;  ///< «серый день»: не белое и не чёрное
+    /// Вырез камеры (--cutout L,T,R,B, пиксели): безопасная область
+    /// интерфейса, как её шлёт Android (EngineActivity.nativeSafeInsets).
+    /// На снимке полосы выреза затемнены — видно, что под ними нет HUD.
+    i32  cutout[4] = { 0, 0, 0, 0 };
     std::string out = "build/uishot/hud.png";
     /// Картинка во весь экран под интерфейсом: кадр мира из
     /// tools/vkcheck — главное меню без него не на что смотреть.
@@ -466,6 +470,8 @@ int main(int argc, char** argv) {
         else if (k == "--phases") o.targetPhases = (u8)std::atoi(next());
         else if (k == "--name")   o.targetName = next();
         else if (k == "--bg")     o.background = (u32)std::strtoul(next(), nullptr, 16);
+        else if (k == "--cutout") std::sscanf(next(), "%d,%d,%d,%d",
+                                              &o.cutout[0], &o.cutout[1], &o.cutout[2], &o.cutout[3]);
         else if (k == "--out")    o.out = next();
         else if (k == "--under")  o.under = next();
         else if (k == "--preview") o.preview = next();
@@ -512,6 +518,7 @@ int main(int argc, char** argv) {
     sys.setDesktop(o.desktop);
     sys.setPadOnHud(!o.mouse);
     sys.setScreenSize(o.w, o.h);
+    sys.setSafeInsets({ (f32)o.cutout[0], (f32)o.cutout[1], (f32)o.cutout[2], (f32)o.cutout[3] });
     sys.screen = o.screen;
     sys.settingsTab = (ui::SettingsTab)std::clamp(o.settingsTab, 0, (int)ui::SettingsTab::Count - 1);
     // Уведомления лицензий — с диска, из того каталога, который сборка
@@ -930,7 +937,16 @@ int main(int argc, char** argv) {
         triangle(c, smp, sc, v[i], v[i + 1], v[i + 2]);
     }
 
-    const std::vector<u8> rgb = c.rgb();
+    std::vector<u8> rgb = c.rgb();
+    // Полосы выреза — темнее: что в них попало, то под камерой.
+    for (i32 y = 0; y < o.h; ++y)
+        for (i32 x = 0; x < o.w; ++x) {
+            const bool cut = x < o.cutout[0] || y < o.cutout[1] ||
+                             x >= o.w - o.cutout[2] || y >= o.h - o.cutout[3];
+            if (!cut) continue;
+            u8* px = &rgb[((usize)y * (usize)o.w + (usize)x) * 3];
+            for (int k = 0; k < 3; ++k) px[k] = (u8)(px[k] / 4);
+        }
     if (!render::writePngFile(o.out.c_str(), rgb.data(), (u32)o.w, (u32)o.h)) {
         std::printf("uishot: не записался %s\n", o.out.c_str());
         return 1;

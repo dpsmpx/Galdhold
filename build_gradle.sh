@@ -31,11 +31,11 @@ if [ ! -f "./gradlew" ]; then
     echo "==> gradlew не найден — копирую из системного gradle..."
 
     if ! command -v gradle >/dev/null 2>&1; then
-        echo "✗ gradle не найден: поставьте gradle 8 или положите gradlew в корень проекта"
+        echo "✗ gradle не найден: поставьте gradle 8.14 или положите gradlew в корень проекта"
         exit 1
     fi
 
-    gradle wrapper --gradle-version 8.4
+    gradle wrapper --gradle-version 8.14.3
 fi
 
 chmod +x ./gradlew

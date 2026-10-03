@@ -431,6 +431,10 @@ public:
     /// выходила 20..36 dp при норме 48: кнопка меню — 3.2 мм при
     /// подушечке пальца 8..10 мм.
     void setDensityDpi(i32 dpi);
+    /// Безопасная область окна в пикселях (platform::Window::safeArea):
+    /// вырез камеры. Зовётся каждый кадр — вырез переезжает и без смены
+    /// размера; раскладка пересобирается, только когда он сменился.
+    void setSafeInsets(const SafeInsets& si);
     /// Монитор (platform::Services::desktop): наведение мышью и прочее,
     /// что есть только на компьютере. Масштаб интерфейса от этого не
     /// зависит — он один на всех устройствах (Р16, theme::Metrics::fittedTo).
@@ -1711,6 +1715,7 @@ private:
     i32        screenW_ = 1080;
     i32        screenH_ = 1920;
     i32        densityDpi_ = 0;      ///< 0 — система не сообщила
+    SafeInsets safe_{};              ///< вырез камеры: setSafeInsets
     bool       desktop_ = false;     ///< монитор: setDesktop
     bool       padOnHud_ = true;     ///< круглые кнопки на HUD: setPadOnHud
 
