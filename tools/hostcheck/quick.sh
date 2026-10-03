@@ -14,6 +14,10 @@
 #          игры, без прогона (link_tools.sh)
 #   ./tools/hostcheck/quick.sh --strict …
 #        — предупреждения в исходниках — ошибка, как у hostcheck
+#   ./tools/hostcheck/quick.sh --sanitize …
+#        — то же под AddressSanitizer и UndefinedBehaviorSanitizer
+#          (sanitize.sh): свои объекты в build/quick-san, любая
+#          найденная ошибка — провал
 #   ./tools/hostcheck/quick.sh            — все проверки игры
 #   ./tools/hostcheck/quick.sh --brief …  — с любым из ключей выше:
 #        журнал — в build/logs, на экран — итог (brief.py)
@@ -37,6 +41,7 @@ ENGINE=0
 BUILD_ONLY=0
 TOOLS=0
 STRICT=0
+SANITIZE=0
 BRIEF=0
 ARGS=()
 FILTER=()
@@ -46,14 +51,20 @@ for arg in "$@"; do
         --build)  BUILD_ONLY=1 ;;
         --tools)  TOOLS=1; BUILD_ONLY=1 ;;
         --strict) STRICT=1 ;;
+        --sanitize) SANITIZE=1 ;;
         --brief)  BRIEF=1; continue ;;
-        --*) echo "quick: неизвестный ключ $arg (есть --engine, --build, --tools, --strict, --brief)"; exit 2 ;;
+        --*) echo "quick: неизвестный ключ $arg (есть --engine, --build, --tools, --strict, --sanitize, --brief)"; exit 2 ;;
         *) FILTER+=("$arg") ;;
     esac
     ARGS+=("$arg")
 done
 # Тот же запуск без --brief — под brief.py.
 [ "$BRIEF" -eq 1 ] && exec python3 "$PROJ/tools/hostcheck/brief.py" quick "$PROJ/tools/hostcheck/quick.sh" "${ARGS[@]}"
+
+# Инструменты линкуются без рантайма санитайзеров (link_tools.sh).
+if [ "$SANITIZE" -eq 1 ] && [ "$TOOLS" -eq 1 ]; then
+    echo "quick: --tools не сочетается с --sanitize"; exit 2
+fi
 
 "$PROJ/tools/deps.sh" glm entt tomlplusplus Vulkan-Headers || exit 1
 
@@ -66,8 +77,24 @@ FLAGS=(-std=c++20 -O1 -g0
 # Исходники игры и движка — с теми же предупреждениями, что у hostcheck.
 SRC_FLAGS=(-fPIC -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers
            -fno-exceptions -fno-rtti)
+# Под санитайзерами — свои объекты: с обычными их не смешать.
+LINK_FLAGS=()
+if [ "$SANITIZE" -eq 1 ]; then
+    . "$PROJ/tools/hostcheck/sanitize.sh"
+    OUT="$PROJ/build/quick-san"
+    FLAGS+=("${SAN_FLAGS[@]}")
+    LINK_FLAGS=("${SAN_FLAGS[@]}")
+fi
 
+# Объекты собраны с другими флагами (сменился sanitize.sh или эти
+# списки) — они не годятся, а по датам исходников этого не видно.
+FLAGS_SIG="$(printf '%s\n' "${FLAGS[@]}" "${SRC_FLAGS[@]}" | sed "s|$PROJ|.|g" | cksum)"
+if [ -f "$OUT/flags.sig" ] && [ "$(cat "$OUT/flags.sig")" != "$FLAGS_SIG" ]; then
+    echo "quick: флаги сборки сменились — объекты собираются заново"
+    rm -rf "$OUT/obj" "$OUT/tests-obj"
+fi
 mkdir -p "$OUT/obj" "$OUT/tests-obj"
+printf '%s' "$FLAGS_SIG" > "$OUT/flags.sig"
 
 # Нужна ли пересборка: нет объекта, нет списка зависимостей или
 # что-то из списка новее объекта.
@@ -153,7 +180,7 @@ else
     TEST_OBJS=()
     for f in "$OUT"/tests-obj/tests_*.o; do TEST_OBJS+=("$f"); done
 fi
-"$CXX" -o "$BIN" "${TEST_OBJS[@]}" "$OUT"/obj/*.o -lz -lpthread -ldl || {
+"$CXX" "${LINK_FLAGS[@]}" -o "$BIN" "${TEST_OBJS[@]}" "$OUT"/obj/*.o -lz -lpthread -ldl || {
     echo "✗ не слинковалось"; exit 1; }
 echo "✓ собрано: $BIN"
 if [ "$TOOLS" -eq 1 ]; then

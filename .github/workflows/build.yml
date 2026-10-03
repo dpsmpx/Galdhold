@@ -81,7 +81,7 @@ jobs:
       - name: Установка clang, lavapipe и компилятора шейдеров
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq clang zlib1g-dev cmake ninja-build \
+          sudo apt-get install -y -qq clang libclang-rt-dev zlib1g-dev cmake ninja-build \
               libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers glslang-tools
 
       - name: Кэш зависимостей

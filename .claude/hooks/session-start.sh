@@ -19,8 +19,10 @@ if [ "${CLAUDE_CODE_REMOTE:-}" != "true" ]; then
 fi
 
 PROJ="${CLAUDE_PROJECT_DIR:-$(cd "$(dirname "$0")/../.." && pwd)}"
-PKGS=(clang cmake ninja-build zlib1g-dev libvulkan-dev mesa-vulkan-drivers
-      vulkan-validationlayers glslang-tools)
+# libclang-rt-dev — рантайм санитайзеров clang: без него hostcheck не
+# слинкует проверки под ASan и UBSan (tools/hostcheck/sanitize.sh).
+PKGS=(clang libclang-rt-dev cmake ninja-build zlib1g-dev libvulkan-dev
+      mesa-vulkan-drivers vulkan-validationlayers glslang-tools)
 
 MISSING=()
 for p in "${PKGS[@]}"; do
