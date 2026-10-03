@@ -38,7 +38,17 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
     (void)player;
     const char* title = (saveLoadMode == SaveLoadMode::Save)
         ? cfg::tr("SAVE GAME") : cfg::tr("LOAD GAME");
-    drawMenuBackdrop(title);
+    // Девять карточек влезают — подложка по ним: на планшете три ряда
+    // занимали верх листа, а под ними до пояса стоял пустой.
+    {
+        const Rect a = layout_.menuArea();
+        const u32 c = saveCardCols(layout_, a);
+        const auto g = layout_.cardGrid(a, c, saveCardHeightDp());
+        const u32 n = save::SaveSlotManager::NUM_PROFILES * save::SaveSlotManager::NUM_SLOTS;
+        const f32 h = (f32)((n + c - 1) / c) * g.rowStride() - g.gap;
+        const Rect fit{ a.x, a.y, a.w, h };
+        drawMenuBackdrop(title, h < a.h - 0.5f ? &fit : nullptr);
+    }
 
     drawCloseButton([this]() { closeToPrevious(); });
 

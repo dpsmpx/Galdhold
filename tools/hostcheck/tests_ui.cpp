@@ -4450,6 +4450,23 @@ void testCompactMenuWindows() {
         check(same && noScroll && h0 < full.h * 0.85f, m);
     }
 
+    // Сохранение и «Клавиши и кнопки» на планшете: всё влезает — лист
+    // по содержимому, а не до пояса.
+    {
+        UiRig rig(2000, 1200, 240);
+        rig.sys.screen = ui::Screen::SaveLoad;
+        rig.frame();
+        const ui::Rect s = rig.sys.menuSheetRect(), full = rig.sys.layout().menuSheet();
+        rig.sys.screen = ui::Screen::InputBinds;
+        rig.frame();
+        const ui::BindsLayout B = rig.sys.bindsLayout();
+        const ui::Rect a = rig.sys.layout().menuArea();
+        std::snprintf(m, sizeof(m), "планшет: сохранение %.0f из %.0f по высоте, клавиши %.0f из %.0f",
+                      (double)s.h, (double)full.h, (double)B.panel.h, (double)a.h);
+        check(s.h < full.h * 0.6f && B.panel.h < a.h * 0.8f &&
+              B.status.y >= B.view.y + B.view.h && B.status.y + B.status.h <= B.panel.y + B.panel.h, m);
+    }
+
     // Окно вопроса — по ширине вопроса: короткий не стоит в окне на
     // 930 dp, длинный не мельчает сильнее прежнего.
     {

@@ -578,6 +578,17 @@ BindsLayout UiSystem::bindsLayout() const {
     L.rowH   = layout_.dp(theme::TOUCH_REGULAR_DP);
     L.rowGap = layout_.dp(theme::SPACE_S_DP);
     L.scroll = bindsScroll.offset;
+    // Все строки влезают — панель по ним, строка состояния сразу под
+    // ними: на планшете девять строк геймпада стояли наверху листа во
+    // всю высоту.
+    {
+        const f32 need = L.contentHeight((u32)bindRows().size());
+        if (need < L.view.h - 0.5f) {
+            L.view.h   = need;
+            L.status.y = L.view.y + L.view.h + layout_.dp(theme::SPACE_S_DP);
+            L.panel.h  = L.status.y + L.status.h + pad - L.panel.y;
+        }
+    }
     // Колонки: имя — что осталось; клавиша и кнопка — по доле, но не
     // уже цели касания с подписью «Левый Shift» и не шире потолка.
     const f32 cellW = narrowed ? layout_.dp(BINDS_CELL_MAX_DP)
