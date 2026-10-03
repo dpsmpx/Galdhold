@@ -15,8 +15,21 @@ namespace ui {
 // ============================================================
 // Inventory
 // ============================================================
+HudLayout::InvLayout UiSystem::inventoryLayout() const {
+    // Сортировке не хватило строки заголовка — она последней строкой
+    // под поясом, и содержимое на неё длиннее.
+    const f32 tail = inventorySortButton().w > 0.f
+        ? 0.f : layout_.dp(theme::SPACE_M_DP) + layout_.dp(theme::TOUCH_MIN_DP);
+    return layout_.invLayout(items::INV_MAIN_SLOTS,
+                             items::INV_ARMOR_SLOTS + items::INV_ACC_SLOTS,
+                             items::INV_HOTBAR_SLOTS, tail);
+}
+
 void UiSystem::drawInventory(player::Player& player) {
-    drawMenuBackdrop(T(StrKey::Inv_Title));
+    // Окно — по содержимому, если оно влезает целиком: рамка как у
+    // паузы и атрибутов. Листается — подложка во всю область.
+    const HudLayout::InvLayout IL = inventoryLayout();
+    drawMenuBackdrop(T(StrKey::Inv_Title), IL.fits ? &IL.block : nullptr);
 
     auto* inv = player.inventory();
     if (!inv) return;
@@ -111,8 +124,9 @@ void UiSystem::drawInventory(player::Player& player) {
     // содержимое остаётся 232 даже со сжатым столбцом HUD. Это не
     // лечится раскладкой — пробовал: отнятая у сумки высота делала
     // недоступными все двадцать семь ячеек вместо тринадцати.
-    const Rect view = layout_.invLeft();
-    const Rect left{ view.x, view.y - invScroll.offset, view.w, view.h };
+    const Rect view = IL.view;
+    const f32 off = invScroll.offset;
+    const auto scrolled = [off](HudLayout::CellGrid g) { g.area.y -= off; return g; };
 
     // ---- Сумка: ВСЕ 27 ячеек ----
     //
@@ -120,20 +134,10 @@ void UiSystem::drawInventory(player::Player& player) {
     // sortMain() вправе положить предмет в любую — в том числе в
     // невидимую, откуда его не достать. Брони и аксессуаров не было
     // в интерфейсе тоже: игрок видел 33 ячейки из 42.
-    const HudLayout::CellGrid main = layout_.cellGrid(left, items::INV_MAIN_SLOTS);
+    const HudLayout::CellGrid main = scrolled(IL.bag);
     drawSlotGrid(player, main, items::INV_MAIN_OFFSET,
                  items::INV_MAIN_SLOTS, view);
 
-    // ---- Экипировка: броня и аксессуары ----
-    //
-    // Между сетками — место под подпись: её высота от плотности
-    // зависит, и зазор в 16 dp, в который она раньше помещалась,
-    // крупные буквы уже не вмещают — подпись легла бы на ячейки.
-    const f32 stripGap = ui_.textHeight(theme::TEXT_LABEL)
-                       + layout_.dp(theme::SPACE_S_DP) * 2.f;
-    const Rect mb = main.bounds();
-    const Rect eqArea{ left.x, mb.y + mb.h + stripGap,
-                       left.w, layout_.dp(theme::TOUCH_REGULAR_DP) };
     // Подпись едет вместе со своей сеткой и пропадает вместе с ней:
     // надпись «EQUIPPED» над пустым местом сообщала бы о ячейках,
     // которых на экране нет.
@@ -145,10 +149,11 @@ void UiSystem::drawInventory(player::Player& player) {
         ui_.text(T(key), area.x, ty, theme::TEXT_LABEL, theme::TextSecondary);
         ui_.clearClip();
     };
-    stripLabel(StrKey::Inv_Equipped, eqArea);
 
+    // ---- Экипировка: броня и аксессуары ----
     const u32 eqCount = items::INV_ARMOR_SLOTS + items::INV_ACC_SLOTS;
-    const HudLayout::CellGrid eq = layout_.cellGrid(eqArea, eqCount);
+    const HudLayout::CellGrid eq = scrolled(IL.equip);
+    stripLabel(StrKey::Inv_Equipped, eq.area);
     drawSlotGrid(player, eq, items::INV_ARMOR_OFFSET, eqCount, view);
 
     // ---- Пояс: здесь видны все девять ----
@@ -157,13 +162,8 @@ void UiSystem::drawInventory(player::Player& player) {
     // предмета пальцем работает по сеткам ЭТОГО экрана, и без сетки
     // пояса положить в пояс стало бы нечем. Проверка на это есть, и
     // она поймала попытку.
-    const Rect eb = eq.bounds();
-    const Rect hbArea{ left.x, eb.y + eb.h + stripGap,
-                       left.w, layout_.dp(theme::TOUCH_REGULAR_DP) };
-    stripLabel(StrKey::Inv_Hotbar, hbArea);
-
-    const HudLayout::CellGrid hb =
-        layout_.cellGrid(hbArea, items::INV_HOTBAR_SLOTS);
+    const HudLayout::CellGrid hb = scrolled(IL.belt);
+    stripLabel(StrKey::Inv_Hotbar, hb.area);
     drawSlotGrid(player, hb, items::INV_HOTBAR_OFFSET,
                  items::INV_HOTBAR_SLOTS, view);
 
@@ -174,11 +174,11 @@ void UiSystem::drawInventory(player::Player& player) {
     // половина кнопки из-под края области ловила бы касания, которых
     // не видно.
     const Rect hbb = hb.bounds();
-    f32 contentBottom = hbb.y + hbb.h;
     if (sort.w <= 0.f) {
         const f32 th = layout_.dp(theme::TOUCH_MIN_DP);
-        const Rect row{ hbb.x, contentBottom + layout_.dp(theme::SPACE_M_DP), hbb.w, th };
-        contentBottom = row.y + row.h;
+        const Rect row = IL.packed()
+            ? Rect{ view.x, hbb.y + hbb.h + layout_.dp(theme::SPACE_M_DP), view.w, th }
+            : Rect{ hbb.x, hbb.y + hbb.h + layout_.dp(theme::SPACE_M_DP), hbb.w, th };
         if (row.y >= view.y - 0.5f && row.y + row.h <= view.y + view.h + 0.5f) {
             drawSort(row);
             invSortTarget_ = row;
@@ -186,10 +186,10 @@ void UiSystem::drawInventory(player::Player& player) {
     }
 
     // Сколько всего вышло содержимого — столько и прокручивается.
-    // Считается по факту, а не по формуле: сетки сами решают, во
-    // сколько рядов лечь, и повторять это решение здесь значило бы
-    // держать те же правила в двух местах.
-    invScroll.setContentHeight(contentBottom - left.y, view.h);
+    // Считает раскладка — та же, по которой лежат сетки: сетки сами
+    // решают, во сколько рядов лечь, и повторять это решение здесь
+    // значило бы держать те же правила в двух местах.
+    invScroll.setContentHeight(IL.contentH, view.h);
 
     // Ячейка выбранного — на экране, с прокруткой: карточка встаёт
     // рядом с ней.
@@ -201,7 +201,19 @@ void UiSystem::drawInventory(player::Player& player) {
     pick(main, items::INV_MAIN_OFFSET, items::INV_MAIN_SLOTS);
     pick(eq, items::INV_ARMOR_OFFSET, eqCount);
     pick(hb, items::INV_HOTBAR_OFFSET, items::INV_HOTBAR_SLOTS);
-    drawItemDetails(player, selCell, view);
+    // Карточка — в подложке. У окна по содержимому — в его блоке и в
+    // поле подложки вокруг, не до самой рамки; у столбца во всю ширину
+    // — в блоке (подложка обжата по низу содержимого); у листаемого —
+    // в окне прокрутки.
+    Rect cardArea = view;
+    if (IL.fits) {
+        cardArea = IL.block;
+        if (IL.packed()) {
+            const f32 m = layout_.dp(theme::PANEL_PAD_DP) - layout_.dp(theme::SPACE_S_DP);
+            cardArea = { IL.block.x - m, IL.block.y - m, IL.block.w + m * 2.f, IL.block.h + m * 2.f };
+        }
+    }
+    drawItemDetails(player, selCell, cardArea);
 
     // Сетки прошли — значит цель переноса уже найдена, если палец
     // отпустили над ячейкой. Разбираем здесь, а не внутри сетки:
@@ -688,13 +700,22 @@ void UiSystem::drawItemDetails(player::Player& player, const Rect& cell, const R
     f32 labelW = 0.f;
     for (const Action& a : acts) labelW = std::max(labelW, ui_.textWidth(a.label, theme::TEXT_BODY));
     const f32 rowW = (labelW + btnPad * 2.f) * (f32)nActs + gap * (f32)(nActs - 1);
-    const f32 wantW = std::max({ textW, rowW, layout_.dp(INV_CARD_MIN_W_DP) - pad * 2.f })
-                    + pad * 2.f;
+    const f32 minW = layout_.dp(INV_CARD_MIN_W_DP) - pad * 2.f;
+    const f32 wantW = std::max({ textW, rowW, minW }) + pad * 2.f;
 
-    const SideCard side = sideCardWidth(cell, view, wantW);
+    // Кнопки — в ряд по низу карточки. Не хватает места сбоку от
+    // ячейки — столбиком: карточка уже и выше, но не выходит за
+    // подложку и не мельчит подписи. У компактного окна сумки так
+    // бывает у средних ячеек (HudLayout::invLayout, Square).
+    SideCard side = sideCardWidth(cell, view, wantW);
+    const bool stacked = side.w + 0.5f < wantW && nActs > 1;
+    if (stacked)
+        side = sideCardWidth(cell, view,
+                             std::max({ textW, labelW + btnPad * 2.f, minW }) + pad * 2.f);
+    const f32 btnsH = stacked ? btnH * (f32)nActs + gap * (f32)(nActs - 1) : btnH;
     f32 textH = 0.f;
     for (const Line& l : lines) textH += ui_.textHeight(l.scale) + gap;
-    const Rect d = sideCardRect(cell, view, side, pad * 2.f + textH + btnH);
+    const Rect d = sideCardRect(cell, view, side, pad * 2.f + textH + btnsH);
     invCard_ = d;
 
     // ---- Рисование ----
@@ -708,18 +729,24 @@ void UiSystem::drawItemDetails(player::Player& player, const Rect& cell, const R
     const f32 innerW = d.w - pad * 2.f;
     f32 y = d.y + pad;
     for (const Line& l : lines) {
-        const f32 s = ui_.fitScale(l.s, innerW, l.scale);
+        const f32 s = ui_.fitScale(l.s, innerW + 0.5f, l.scale);
         ui_.text(l.s, d.x + pad, y, s, l.color);
         y += ui_.textHeight(l.scale) + gap;
     }
 
-    // Кнопки — в ряд по низу карточки, подписи одной ступенью.
-    const f32 bw = (innerW - gap * (f32)(nActs - 1)) / (f32)nActs;
+    // Кнопки — в ряд по низу карточки или столбиком, подписи одной
+    // ступенью.
+    const f32 bw = stacked ? innerW : (innerW - gap * (f32)(nActs - 1)) / (f32)nActs;
+    // Полпикселя запаса: ширина кнопки посчитана ровно по самой
+    // длинной подписи, и на округлении та падала на ступень мельче —
+    // на планшете вдвое (проверка компактного окна сумки).
     f32 ls = theme::TEXT_BODY;
     for (const Action& a : acts)
-        ls = std::min(ls, ui_.fitScale(a.label, bw - btnPad * 2.f, theme::TEXT_BODY));
+        ls = std::min(ls, ui_.fitScale(a.label, bw - btnPad * 2.f + 0.5f, theme::TEXT_BODY));
     for (u32 i = 0; i < nActs; ++i) {
-        const Rect r{ d.x + pad + (f32)i * (bw + gap), d.y + d.h - pad - btnH, bw, btnH };
+        const Rect r = stacked
+            ? Rect{ d.x + pad, d.y + d.h - pad - btnsH + (f32)i * (btnH + gap), bw, btnH }
+            : Rect{ d.x + pad + (f32)i * (bw + gap), d.y + d.h - pad - btnH, bw, btnH };
         const int idx = ui_.pushInteractiveRect(r, acts[i].run);
         const bool pressed = ui_.isInteractivePressed(idx);
         const UiColor accent = acts[i].danger ? theme::Danger : theme::Stroke;

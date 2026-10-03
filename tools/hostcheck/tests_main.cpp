@@ -104,6 +104,7 @@ void testCompactMenuWindows();
 void testMenuFocusNavigation();
 void testEveryTouchTargetIsBigEnough();
 void testItemCardBesideItsCell();
+void testInventoryIsCompactWindow();
 void testRussianTermsFromGlossary();
 void testSettingsValuesHaveUnits();
 void testSkillTapSelectsNotSpends();
@@ -409,6 +410,7 @@ int main(int argc, char** argv) {
     RUN(testMenuFocusNavigation);
     RUN(testEveryTouchTargetIsBigEnough);
     RUN(testItemCardBesideItsCell);
+    RUN(testInventoryIsCompactWindow);
     RUN(testRussianTermsFromGlossary);
     RUN(testSettingsValuesHaveUnits);
     RUN(testSkillTapSelectsNotSpends);
