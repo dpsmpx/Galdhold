@@ -20,10 +20,9 @@ u32 settingsRowCount(SettingsTab tab, bool desktop) {
         // прозрачность стика, размер и прозрачность кнопок, вход в
         // редактор раскладки и в «Клавиши и кнопки» (К5, W4).
         case SettingsTab::Input:  return 11u;
-        // Масштаб, прозрачность, кадры в секунду, координаты; на
-        // компьютере — полный экран (К5, W5); в сборке с инструментами
-        // разработчика — ещё вход в окно отладки.
-        case SettingsTab::Ui:     return (VOXEL_DEV_TOOLS ? 5u : 4u) + (desktop ? 1u : 0u);
+        // Масштаб, прозрачность, кадры в секунду, координаты, вход в
+        // окно отладки; на компьютере — ещё полный экран (К5, W5).
+        case SettingsTab::Ui:     return 5u + (desktop ? 1u : 0u);
         case SettingsTab::Audio:  return 3u;
         // Язык, автосейв, его интервал, журнал; снимок мира и слои
         // генерации — кнопками. Правовая информация — в главном меню.
@@ -92,7 +91,8 @@ SettingsLayout UiSystem::settingsLayout() const {
     {
         SettingsLayout probe = L;
         probe.scroll = 0.f;
-        const f32 need = std::max(L.contentHeight(maxRows), graphicsTabLayoutFor(probe).contentH);
+        const GraphicsTabLayout G = graphicsTabLayoutFor(probe);
+        const f32 need = std::max(L.contentHeight(maxRows), G.contentH + G.fixedH);
         if (need < availH) {
             L.panel.h = need + L.pad * 2.f;
             L.view.h  = need;
@@ -184,7 +184,8 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
             StrKey::Settings_Sfx,          StrKey::Settings_Language,
             StrKey::Settings_Autosave,     StrKey::Settings_AutosaveInterval,
             StrKey::Settings_Logging,      StrKey::Settings_ViewDistance,
-            StrKey::Gfx_Preset,            StrKey::Gfx_Fov,
+            StrKey::Gfx_Preset,            StrKey::Gfx_AutoTune,
+            StrKey::Gfx_Fov,
             StrKey::Gfx_RenderScale,       StrKey::Gfx_FrameRate,
             StrKey::Gfx_Brightness,        StrKey::Gfx_DynamicRes,
             StrKey::Gfx_Vegetation,        StrKey::Gfx_VegetationAnim,
@@ -202,10 +203,14 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
 
     // Не поместившееся по высоте листается пальцем — кроме касаний
     // ползунков: там палец тянет бегунок, а не список.
+    // У «Графики» над строками — неподвижная плашка оценки: листается
+    // только то, что под ней.
+    const bool gfx = settingsTab == SettingsTab::Render;
+    const GraphicsTabLayout GL = gfx ? graphicsTabLayout() : GraphicsTabLayout{};
+    const Rect view = gfx ? GL.view : L.view;
     settingsScroll.setContentHeight(
-        settingsTab == SettingsTab::Render ? graphicsTabLayout().contentH
-                                           : L.contentHeight(settingsRowCount(settingsTab, desktop_)),
-        L.view.h);
+        gfx ? GL.contentH : L.contentHeight(settingsRowCount(settingsTab, desktop_)), view.h);
+    if (gfx) drawGraphicsScore(GL.score);
     std::vector<Rect> sliderRows;
 
     // Строка видна — рисуется; нет — пропускается, но место за ней
@@ -216,7 +221,7 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
         return L.shown(out);
     };
 
-    ui_.setClip(L.view);
+    ui_.setClip(view);
     switch (settingsTab) {
         case SettingsTab::Input: {
             // Sensitivity
@@ -341,14 +346,13 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                     toggleWidget(ui_, r, idx, &s.fullscreen, T(StrKey::Settings_Fullscreen));
                 }
             }
-#if VOXEL_DEV_TOOLS
             // Окно отладки — рядом с остальной служебной информацией.
-            // В выпуске его нет (VOXEL_DEV_TOOLS=0, план защиты, 2.6).
+            // Есть в любой сборке, выпуск тоже: это функция игры
+            // (решение автора 3 октября 2026).
             if (Rect r; nextRow(r)) {
                 drawButton(r, T(StrKey::Debug_Open), ButtonTone::Normal, true,
                            [this]() { openDebugWindow(); });
             }
-#endif
             break;
         }
 
@@ -465,6 +469,10 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
             cfg::applyPreset(def.graphics);
             // Объяснённые кнопки — пройденное, а не настройка (И19).
             def.hudHintsSeen = cfg::settingsConst().hudHintsSeen;
+            // Итог мини-замера — знание об устройстве, а не выбор
+            // игрока: сброс его не трогает.
+            def.graphics.viewDistanceLimit = cfg::settingsConst().graphics.viewDistanceLimit;
+            def.graphics.worldMemoryMb     = cfg::settingsConst().graphics.worldMemoryMb;
             cfg::settings() = def;
             cfg::L().setLanguage(cfg::settings().language);
             // Через общий путь: он пересобирает раскладку. Сброс звал
@@ -481,7 +489,7 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
         for (const Rect& r : sliderRows)
             if (r.contains(ui_.pointerX(), ui_.pointerY())) onSlider = true;
     // Полосу прокрутки рисует drawScrollbars — как у всех списков.
-    feedScrollDrag(settingsScroll, L.view, onSlider);
+    feedScrollDrag(settingsScroll, view, onSlider);
 }
 
 

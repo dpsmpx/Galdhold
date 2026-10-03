@@ -156,6 +156,17 @@ void UiSystem::notify(const std::string& text, theme::NotifyPriority p) {
     if (notices_.size() > CAP) notices_.resize(CAP);
 }
 
+void UiSystem::noteAutoTune(i32 delta, f64 now) {
+    if (delta == 0) return;
+    const usize dir = delta > 0 ? 0u : 1u;
+    if (now - tuneNoticeAt_[dir] < AUTOTUNE_NOTICE_GAP_S) return;
+    tuneNoticeAt_[dir] = now;
+    // Рядовое и короткое: игре оно не мешает, а объясняет, почему
+    // картинка сменилась сама.
+    notify(cfg::T(delta > 0 ? StrKey::Notif_GraphicsLowered : StrKey::Notif_GraphicsRaised),
+           theme::NotifyPriority::Low);
+}
+
 void UiSystem::notePickup(u16 itemId, u32 count) {
     if (itemId == items::ITEM_NONE || count == 0) return;
     // Тот же предмет, пока строка на экране, — в ту же строку: срубленное

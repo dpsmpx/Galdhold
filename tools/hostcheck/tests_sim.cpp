@@ -608,7 +608,7 @@ void testFrameRateLimitSetting() {
     // 3b. Заголовок раздела и комментарий — не пары «ключ-значение».
     {
         config::Settings s;
-        // Свой набор: иначе пресет Auto поставил бы свою дальность, и
+        // Свой набор: иначе пресет поставил бы свою дальность, и
         // проверка сравнивала бы не то.
         s.graphics.preset = config::GraphicsPreset::Custom;
         s.graphics.viewDistance = 8;

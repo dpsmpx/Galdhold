@@ -10,17 +10,19 @@
  */
 #pragma once
 #include "../core/types.h"
+#include <vector>
 
 namespace config {
 
-/// Пресет. Low/Medium/High — готовые наборы (graphicsPresetTable).
-/// Auto — один из них, выбранный замером (render/auto_quality.h), и
-/// выбор этот может меняться, пока игра меряет. Custom — ручной
-/// набор: игрок поменял параметр, который входит в пресет.
-enum class GraphicsPreset : u8 { Auto = 0, Low, Medium, High, Custom, Count };
+/// Пресет. Low/Medium/High — готовые наборы (LEVELS в graphics.cpp).
+/// Custom — ручной набор: игрок поменял параметр, который входит в
+/// пресет. Пресета Auto нет: замер не выбирает пресет, а снижает
+/// выбранный — это автонастройка (GraphicsSettings::autoTune; решение
+/// автора 3 октября 2026).
+enum class GraphicsPreset : u8 { Low = 0, Medium, High, Custom, Count };
 
-/// Уровень, который Auto выбрал бы или выбрал. Совпадает с порядком
-/// Low/Medium/High в GraphicsPreset.
+/// Уровень пресета. Совпадает с порядком Low/Medium/High в
+/// GraphicsPreset.
 enum class QualityLevel : u8 { Low = 0, Medium, High, Count };
 
 enum class FrameRate : u8 {
@@ -45,7 +47,13 @@ enum class ObjectDetail      : u8 { Low = 0, High, Count };
 /// Пределы числовых параметров.
 constexpr f32 FOV_MIN = 50.f, FOV_MAX = 100.f, FOV_DEFAULT = 70.f;
 constexpr i32 RENDER_SCALE_MIN = 50, RENDER_SCALE_MAX = 100, RENDER_SCALE_STEP = 5;
-constexpr i32 VIEW_DISTANCE_MIN = 4, VIEW_DISTANCE_MAX = 12;
+/// Дальность прорисовки, чанков. Ползунок — до предела этого
+/// устройства (GraphicsSettings::viewDistanceMax): его ставит
+/// мини-замер первого запуска, от VIEW_DISTANCE_SAFE до
+/// VIEW_DISTANCE_MAX (решение автора 2 октября 2026, ROADMAP
+/// «Настройки графики»). SAFE — прежний потолок ползунка, которого
+/// держались все устройства до замера.
+constexpr i32 VIEW_DISTANCE_MIN = 4, VIEW_DISTANCE_SAFE = 12, VIEW_DISTANCE_MAX = 32;
 /// Яркость — кривая полутонов на выходе c + k·c·(1 − c), k = 2·(b − 1):
 /// 1 — как есть. Небольшой
 /// диапазон намеренно: чёрное остаётся чёрным, белое белым, цвета
@@ -53,20 +61,26 @@ constexpr i32 VIEW_DISTANCE_MIN = 4, VIEW_DISTANCE_MAX = 12;
 constexpr f32 BRIGHTNESS_MIN = 0.80f, BRIGHTNESS_MAX = 1.20f, BRIGHTNESS_STEP = 0.05f;
 
 struct GraphicsSettings {
-    GraphicsPreset preset = GraphicsPreset::Auto;
+    /// По умолчанию — High: с автонастройкой игра стремится к нему и
+    /// снижает ровно столько, сколько не тянет устройство.
+    GraphicsPreset preset = GraphicsPreset::High;
 
     // ---- личные: пресет их не трогает ----
     f32               fov            = FOV_DEFAULT;       ///< по вертикали, градусы
     FrameRate         frameRate      = FrameRate::Auto;
     f32               brightness     = 1.f;
     DynamicResolution dynamicRes     = DynamicResolution::Off;
+    /// Автонастройка: держать выбранную частоту кадров, снижая
+    /// выбранную графику по лестнице tuneLadder — сперва то, что глаз
+    /// почти не видит. Выбор игрока при этом не меняется: снижение
+    /// действует поверх него и уходит, когда кадр снова в бюджете.
+    /// Обязательна в игре, для игрока — переключатель, по умолчанию
+    /// включён (решение автора 3 октября 2026).
+    bool              autoTune       = true;
 
     // ---- входят в пресет ----
     //
-    // Значения по умолчанию — то, как игра рисовала до появления этого
-    // раздела. Старый settings.cfg без ключа graphics_preset читается
-    // как Custom с этими значениями, и картинка у такого игрока не
-    // меняется.
+    // Значения по умолчанию — уровень High (matchesLevel).
     i32               renderScale    = 100;               ///< % от экрана, шаг 5
     i32               viewDistance   = 7;                 ///< чанков
     VegetationQuality vegetation     = VegetationQuality::High;
@@ -76,27 +90,72 @@ struct GraphicsSettings {
     ParticleQuality   particles      = ParticleQuality::High;
     AoQuality         ao             = AoQuality::High;
     LightQuality      lights         = LightQuality::High;
-    ShadowQuality     shadows        = ShadowQuality::Off;
-    AntiAliasing      antiAliasing   = AntiAliasing::Off;
+    ShadowQuality     shadows        = ShadowQuality::Medium;
+    AntiAliasing      antiAliasing   = AntiAliasing::Msaa2;
     EntityDistance    entityDistance = EntityDistance::Long;
     ObjectDetail      objectDetail   = ObjectDetail::High;
 
-    /// Уровень, на котором Auto остановился в прошлый раз; -1 — ещё
-    /// не мерил. Следующий запуск начинает с него, а не заново.
-    i32               autoLevel      = -1;
+    /// Сколько ступеней лестницы автонастройка сейчас держит снятыми;
+    /// 0 — выбранная графика как есть. Помнится между запусками:
+    /// следующий начинает с неё, а не заново. Игрок поменял параметр
+    /// пресета — снова с нуля.
+    i32               tuneDepth      = 0;
+
+    // ---- мини-замер первого запуска: не настройка, а память игры ----
+    //
+    // Пишется один раз, когда замера ещё не было, и дальше только
+    // читается: предел ползунка не прыгает от запуска к запуску.
+    /// Предел ползунка дальности на этом устройстве, чанков; 0 — замера
+    /// ещё не было (тогда предел — VIEW_DISTANCE_SAFE).
+    i32               viewDistanceLimit = 0;
+    /// Потолок памяти мира под этот предел, МБ (VoxelWorld::
+    /// setMemoryBudget); 0 — по умолчанию мира.
+    i32               worldMemoryMb  = 0;
+
+    /// Предел ползунка дальности сейчас.
+    i32 viewDistanceMax() const;
 
     void clamp();
     bool isValid() const;
-
-    /// Уровень, чьи значения сейчас действуют при Auto. Пока замера
-    /// не было — Medium: с него и шаг вверх, и шаг вниз короткие.
-    QualityLevel autoResolved() const;
 };
+
+// ---- автонастройка: лестница снижения ----
+//
+// Ступень снижает один параметр пресета до потолка. Порядок —
+// от того, что глаз почти не видит, к заметному: сглаживание и тени
+// сперва, разрешение сцены — малыми шагами вперемешку с остальным,
+// дальность прорисовки и существ — в конце. Порядок записан по замеру
+// полигона (цена уровней и прохода ландшафта, docs/GRAPHICS_SETTINGS.md)
+// и уточняется замером цены каждой настройки на устройствах.
+
+enum class TuneKnob : u8 {
+    AntiAliasing, Shadows, Particles, RenderScale, Vegetation, Sky, Water,
+    EntityDistance, ObjectDetail, Ao, Lights, VegetationAnim, ViewDistance, Count
+};
+
+struct TuneStep {
+    TuneKnob knob;
+    i32      cap;    ///< значение не выше этого (перечисление — номером)
+};
+
+/// Лестница для выбранных настроек: только ступени, которые что-то
+/// снижают. Пустая — снижать нечего.
+std::vector<TuneStep> tuneLadder(const GraphicsSettings& chosen);
+/// Выбранные настройки, сниженные на первые depth ступеней лестницы.
+/// Личные параметры не трогаются.
+GraphicsSettings tuned(const GraphicsSettings& chosen, u32 depth);
+/// То же по готовой лестнице этих настроек — без её постройки (кадр
+/// рендера).
+GraphicsSettings tuned(const GraphicsSettings& chosen, const std::vector<TuneStep>& ladder,
+                       u32 depth);
+/// Совпадают ли параметры пресета (то, что снижает автонастройка).
+bool sameQuality(const GraphicsSettings& a, const GraphicsSettings& b);
+/// Имя параметра для журнала.
+const char* tuneKnobName(TuneKnob k);
 
 /// Значения пресета — те поля GraphicsSettings, что в него входят.
 void applyQualityLevel(GraphicsSettings& g, QualityLevel level);
-/// Применить выбранный пресет (Auto — на уровне autoResolved()).
-/// Custom не трогает ничего.
+/// Применить выбранный пресет. Custom не трогает ничего.
 void applyPreset(GraphicsSettings& g);
 /// Совпадают ли поля пресета с уровнем level.
 bool matchesLevel(const GraphicsSettings& g, QualityLevel level);

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <vector>
 
 namespace config {
 
@@ -33,7 +34,7 @@ bool parse(const char* s, E& out, const char* const (&names)[N]) {
     return false;
 }
 
-const char* const PRESET_KEYS[]  = { "auto", "low", "medium", "high", "custom" };
+const char* const PRESET_KEYS[]  = { "low", "medium", "high", "custom" };
 const char* const FPS_KEYS[]     = { "auto", "30", "40", "45", "60", "90", "120", "unlimited" };
 const char* const DYNRES_KEYS[]  = { "off", "balanced", "performance" };
 const char* const Q4_KEYS[]      = { "off", "low", "medium", "high" };
@@ -112,8 +113,16 @@ void GraphicsSettings::clamp() {
     renderScale = (renderScale + RENDER_SCALE_STEP / 2) / RENDER_SCALE_STEP * RENDER_SCALE_STEP;
     renderScale = std::clamp(renderScale, RENDER_SCALE_MIN, RENDER_SCALE_MAX);
 
-    viewDistance = std::clamp(viewDistance, VIEW_DISTANCE_MIN, VIEW_DISTANCE_MAX);
-    autoLevel    = std::clamp(autoLevel, -1, (i32)QualityLevel::Count - 1);
+    if (viewDistanceLimit != 0)
+        viewDistanceLimit = std::clamp(viewDistanceLimit, VIEW_DISTANCE_SAFE, VIEW_DISTANCE_MAX);
+    worldMemoryMb = std::max(worldMemoryMb, 0);
+    viewDistance = std::clamp(viewDistance, VIEW_DISTANCE_MIN, viewDistanceMax());
+    tuneDepth    = std::max(tuneDepth, 0);
+}
+
+i32 GraphicsSettings::viewDistanceMax() const {
+    return viewDistanceLimit > 0 ? std::clamp(viewDistanceLimit, VIEW_DISTANCE_SAFE, VIEW_DISTANCE_MAX)
+                                 : VIEW_DISTANCE_SAFE;
 }
 
 bool GraphicsSettings::isValid() const {
@@ -134,13 +143,12 @@ bool GraphicsSettings::isValid() const {
     if (!(brightness >= BRIGHTNESS_MIN && brightness <= BRIGHTNESS_MAX)) return false;
     if (renderScale < RENDER_SCALE_MIN || renderScale > RENDER_SCALE_MAX) return false;
     if (renderScale % RENDER_SCALE_STEP != 0) return false;
-    if (viewDistance < VIEW_DISTANCE_MIN || viewDistance > VIEW_DISTANCE_MAX) return false;
-    if (autoLevel < -1 || autoLevel >= (i32)QualityLevel::Count) return false;
+    if (viewDistance < VIEW_DISTANCE_MIN || viewDistance > viewDistanceMax()) return false;
+    if (viewDistanceLimit != 0 &&
+        (viewDistanceLimit < VIEW_DISTANCE_SAFE || viewDistanceLimit > VIEW_DISTANCE_MAX)) return false;
+    if (worldMemoryMb < 0) return false;
+    if (tuneDepth < 0) return false;
     return true;
-}
-
-QualityLevel GraphicsSettings::autoResolved() const {
-    return autoLevel < 0 ? QualityLevel::Medium : (QualityLevel)autoLevel;
 }
 
 void applyQualityLevel(GraphicsSettings& g, QualityLevel level) {
@@ -165,7 +173,6 @@ void applyPreset(GraphicsSettings& g) {
         case GraphicsPreset::Low:    applyQualityLevel(g, QualityLevel::Low);    break;
         case GraphicsPreset::Medium: applyQualityLevel(g, QualityLevel::Medium); break;
         case GraphicsPreset::High:   applyQualityLevel(g, QualityLevel::High);   break;
-        case GraphicsPreset::Auto:   applyQualityLevel(g, g.autoResolved());     break;
         default: break;
     }
 }
@@ -181,6 +188,127 @@ bool matchesLevel(const GraphicsSettings& g, QualityLevel level) {
 }
 
 void markCustom(GraphicsSettings& g) { g.preset = GraphicsPreset::Custom; }
+
+// ============================================================
+// Автонастройка
+// ============================================================
+
+namespace {
+
+/// Лестница целиком, для High со всем на максимуме. Для выбранных
+/// настроек из неё выпадают ступени, которым нечего снижать.
+constexpr TuneStep LADDER[] = {
+    { TuneKnob::AntiAliasing,   (i32)AntiAliasing::Msaa2 },
+    { TuneKnob::Shadows,        (i32)ShadowQuality::Medium },
+    { TuneKnob::Particles,      (i32)ParticleQuality::Medium },
+    { TuneKnob::RenderScale,    90 },
+    { TuneKnob::Vegetation,     (i32)VegetationQuality::Medium },
+    { TuneKnob::Sky,            (i32)SkyQuality::Medium },
+    { TuneKnob::AntiAliasing,   (i32)AntiAliasing::Fxaa },
+    { TuneKnob::Water,          (i32)WaterQuality::Medium },
+    { TuneKnob::Shadows,        (i32)ShadowQuality::Low },
+    { TuneKnob::RenderScale,    80 },
+    { TuneKnob::EntityDistance, (i32)EntityDistance::Normal },
+    { TuneKnob::ObjectDetail,   (i32)ObjectDetail::Low },
+    { TuneKnob::Ao,             (i32)AoQuality::Low },
+    { TuneKnob::Lights,         (i32)LightQuality::Low },
+    { TuneKnob::Particles,      (i32)ParticleQuality::Low },
+    { TuneKnob::ViewDistance,   10 },
+    { TuneKnob::Shadows,        (i32)ShadowQuality::Off },
+    { TuneKnob::RenderScale,    70 },
+    { TuneKnob::Vegetation,     (i32)VegetationQuality::Low },
+    { TuneKnob::VegetationAnim, 0 },
+    { TuneKnob::ViewDistance,   8 },
+    { TuneKnob::Sky,            (i32)SkyQuality::Low },
+    { TuneKnob::Water,          (i32)WaterQuality::Low },
+    { TuneKnob::RenderScale,    60 },
+    { TuneKnob::AntiAliasing,   (i32)AntiAliasing::Off },
+    { TuneKnob::ViewDistance,   6 },
+    { TuneKnob::EntityDistance, (i32)EntityDistance::Short },
+    { TuneKnob::RenderScale,    RENDER_SCALE_MIN },
+    { TuneKnob::ViewDistance,   VIEW_DISTANCE_MIN },
+};
+
+i32 knobValue(const GraphicsSettings& g, TuneKnob k) {
+    switch (k) {
+        case TuneKnob::AntiAliasing:   return (i32)g.antiAliasing;
+        case TuneKnob::Shadows:        return (i32)g.shadows;
+        case TuneKnob::Particles:      return (i32)g.particles;
+        case TuneKnob::RenderScale:    return g.renderScale;
+        case TuneKnob::Vegetation:     return (i32)g.vegetation;
+        case TuneKnob::Sky:            return (i32)g.sky;
+        case TuneKnob::Water:          return (i32)g.water;
+        case TuneKnob::EntityDistance: return (i32)g.entityDistance;
+        case TuneKnob::ObjectDetail:   return (i32)g.objectDetail;
+        case TuneKnob::Ao:             return (i32)g.ao;
+        case TuneKnob::Lights:         return (i32)g.lights;
+        case TuneKnob::VegetationAnim: return g.vegetationAnim ? 1 : 0;
+        case TuneKnob::ViewDistance:   return g.viewDistance;
+        default:                       return 0;
+    }
+}
+
+void setKnob(GraphicsSettings& g, TuneKnob k, i32 v) {
+    switch (k) {
+        case TuneKnob::AntiAliasing:   g.antiAliasing   = (AntiAliasing)v;      break;
+        case TuneKnob::Shadows:        g.shadows        = (ShadowQuality)v;     break;
+        case TuneKnob::Particles:      g.particles      = (ParticleQuality)v;   break;
+        case TuneKnob::RenderScale:    g.renderScale    = v;                    break;
+        case TuneKnob::Vegetation:     g.vegetation     = (VegetationQuality)v; break;
+        case TuneKnob::Sky:            g.sky            = (SkyQuality)v;        break;
+        case TuneKnob::Water:          g.water          = (WaterQuality)v;      break;
+        case TuneKnob::EntityDistance: g.entityDistance = (EntityDistance)v;    break;
+        case TuneKnob::ObjectDetail:   g.objectDetail   = (ObjectDetail)v;      break;
+        case TuneKnob::Ao:             g.ao             = (AoQuality)v;         break;
+        case TuneKnob::Lights:         g.lights         = (LightQuality)v;      break;
+        case TuneKnob::VegetationAnim: g.vegetationAnim = v != 0;               break;
+        case TuneKnob::ViewDistance:   g.viewDistance   = v;                    break;
+        default: break;
+    }
+}
+
+} // namespace
+
+std::vector<TuneStep> tuneLadder(const GraphicsSettings& chosen) {
+    std::vector<TuneStep> out;
+    GraphicsSettings w = chosen;
+    for (const TuneStep& s : LADDER) {
+        if (knobValue(w, s.knob) <= s.cap) continue;
+        out.push_back(s);
+        setKnob(w, s.knob, s.cap);
+    }
+    return out;
+}
+
+GraphicsSettings tuned(const GraphicsSettings& chosen, const std::vector<TuneStep>& ladder,
+                       u32 depth) {
+    GraphicsSettings g = chosen;
+    for (u32 i = 0; i < depth && i < (u32)ladder.size(); ++i)
+        setKnob(g, ladder[i].knob, std::min(knobValue(g, ladder[i].knob), ladder[i].cap));
+    return g;
+}
+
+GraphicsSettings tuned(const GraphicsSettings& chosen, u32 depth) {
+    if (depth == 0) return chosen;
+    return tuned(chosen, tuneLadder(chosen), depth);
+}
+
+bool sameQuality(const GraphicsSettings& a, const GraphicsSettings& b) {
+    for (u32 k = 0; k < (u32)TuneKnob::Count; ++k)
+        if (knobValue(a, (TuneKnob)k) != knobValue(b, (TuneKnob)k)) return false;
+    return true;
+}
+
+const char* tuneKnobName(TuneKnob k) {
+    static const char* const NAMES[] = {
+        "anti_aliasing", "shadows", "particles", "render_scale", "vegetation", "sky",
+        "water", "entity_distance", "object_detail", "ambient_occlusion", "dynamic_lights",
+        "vegetation_animation", "view_distance",
+    };
+    static_assert(sizeof(NAMES) / sizeof(NAMES[0]) == (usize)TuneKnob::Count,
+                  "имя у каждого параметра лестницы");
+    return (usize)k < (usize)TuneKnob::Count ? NAMES[(usize)k] : "?";
+}
 
 u32 frameRateCap(FrameRate f) {
     switch (f) {

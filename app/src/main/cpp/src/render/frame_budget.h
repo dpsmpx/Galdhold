@@ -1,6 +1,6 @@
 /**
  * @file frame_budget.h
- * @brief Рендер: решения по замеру кадра — пресет Auto и динамическое разрешение.
+ * @brief Рендер: решения по замеру кадра — автонастройка и динамическое разрешение.
  *
  * Обе вещи отвечают на один вопрос — успевает ли GPU в бюджет кадра —
  * и обе обязаны отвечать на него спокойно: по окну замеров, а не по
@@ -23,41 +23,51 @@ namespace render {
 /// задан, и 60 кадров, если нет (Auto, Unlimited).
 f32 frameBudgetMs(config::FrameRate f);
 
-/// Пресет Auto: какой уровень качества держать.
+/// Автонастройка: на сколько ступеней лестницы (config::tuneLadder)
+/// снизить выбранную графику, чтобы кадр укладывался в бюджет.
 ///
-/// Меряет время GPU по окнам в несколько секунд. Медиана окна выше
-/// DOWN_FRAC бюджета — уровень вниз; ниже UP_FRAC — вверх, но только
-/// если с этого уровня ещё не спускались в этой сессии: иначе игра
-/// качалась бы между двумя уровнями вечно. После каждой смены —
-/// пауза на прогрев: новые конвейеры и цели кадра первые кадры
-/// стоят дороже обычного.
+/// Меряет время кадра окнами. Медиана окна выше DOWN_FRAC бюджета —
+/// вниз: на ступень, а когда кадр тяжелее бюджета намного — сразу на
+/// две-три, чтобы слабое устройство не ждало минуту, пока лестница
+/// пройдена по одной ступени. Ниже UP_FRAC — запас; держится UP_HOLD_SEC
+/// — ступень назад, к выбранному. Назад — только туда, откуда в этой
+/// сессии ещё не спускались: иначе игра качалась бы между двумя
+/// ступенями вечно. После каждой смены — прогрев: новые конвейеры и
+/// цели кадра первые кадры стоят дороже обычного.
 ///
 /// Кадры, помеченные busy (догрузка мира, меню, смена настроек), в
 /// замер не идут: мерить надо игру, а не загрузку.
-class AutoQuality {
+class AutoTune {
 public:
-    static constexpr f32 WARMUP_SEC = 5.f;    ///< после старта и после смены
-    static constexpr f32 WINDOW_SEC = 4.f;    ///< окно замера
-    static constexpr f32 DOWN_FRAC  = 0.92f;  ///< медиана выше — вниз
-    static constexpr f32 UP_FRAC    = 0.55f;  ///< ниже — можно вверх
-    static constexpr u32 MAX_CHANGES = 4;     ///< за сессию
+    static constexpr f32 WARMUP_SEC  = 3.f;    ///< после старта и после смены
+    static constexpr f32 WINDOW_SEC  = 2.f;    ///< окно замера
+    static constexpr f32 UP_HOLD_SEC = 8.f;    ///< столько запас держится до шага назад
+    static constexpr f32 DOWN_FRAC   = 0.95f;  ///< медиана выше — вниз
+    static constexpr f32 UP_FRAC     = 0.60f;  ///< ниже — запас
+    static constexpr f32 TWO_STEPS   = 1.25f;  ///< медиана выше бюджета во столько — две ступени
+    static constexpr f32 THREE_STEPS = 1.6f;   ///< во столько — три
 
-    void reset(config::QualityLevel start);
-    /// Один кадр. gpuMs — время GPU по меткам; canGoUp = false, когда
-    /// меток нет и замер — это интервал кадра (он упирается в экран и
-    /// о запасе ничего не говорит). true — уровень только что сменился.
-    bool addFrame(f32 gpuMs, f32 budgetMs, f32 dt, bool busy, bool canGoUp = true);
+    /// Начать с глубины depth из maxDepth возможных.
+    void reset(u32 depth, u32 maxDepth);
+    /// Один кадр. ms — время GPU по меткам; без них — интервал кадра,
+    /// и тогда canGoUp = false: интервал упирается в экран и о запасе
+    /// ничего не говорит. true — глубина только что сменилась.
+    bool addFrame(f32 ms, f32 budgetMs, f32 dt, bool busy, bool canGoUp = true);
 
-    config::QualityLevel level() const { return level_; }
+    u32 depth() const { return depth_; }
+    u32 maxDepth() const { return maxDepth_; }
     u32 changes() const { return changes_; }
     /// Медиана последнего закрытого окна, мс; 0 — окон ещё не было.
     f32 lastMedianMs() const { return lastMedian_; }
 
 private:
-    config::QualityLevel level_ = config::QualityLevel::Medium;
-    bool  cameDown_[(u32)config::QualityLevel::Count] = {};
+    u32   depth_ = 0;
+    u32   maxDepth_ = 0;
+    /// С какой глубины в этой сессии уже спускались: туда назад нельзя.
+    std::vector<bool> leftDown_;
     f32   warm_ = 0.f;
     f32   window_ = 0.f;
+    f32   headroom_ = 0.f;
     u32   changes_ = 0;
     f32   lastMedian_ = 0.f;
     std::vector<f32> samples_;

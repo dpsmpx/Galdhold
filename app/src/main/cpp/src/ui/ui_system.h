@@ -75,7 +75,7 @@ enum class Screen {
     /// настроек, вкладка «Игра».
     Legal,
     /// Окно отладки: полноэкранная диагностика поверх идущей игры
-    /// (ui/debug_window.cpp). Только в сборках с VOXEL_DEV_TOOLS.
+    /// (ui/debug_window.cpp). Есть в любой сборке.
     Debug,
     /// Клавиши и кнопки: переназначение (К5, W4). Открывается из
     /// настроек, вкладка «Управление».
@@ -346,7 +346,7 @@ u32 settingsRowCount(SettingsTab tab, bool desktop = false);
 /// Строки вкладки «Графика» по порядку (ui/settings_graphics.cpp).
 enum class GfxRow : u8 {
     // Основное
-    Preset = 0, Fov, RenderScale, ViewDistance, FrameRate, Brightness, DynamicRes,
+    Preset = 0, AutoTune, Fov, RenderScale, ViewDistance, FrameRate, Brightness, DynamicRes,
     // Мир
     Vegetation, VegetationAnim, Water, Sky, Particles,
     // Свет и тени
@@ -366,12 +366,22 @@ struct GraphicsTabLayout {
     Rect rows[(u32)GfxRow::Count];
     f32  headerH  = 0.f;
     f32  contentH = 0.f;   ///< самая высокая колонка
+    /// Плашка общей оценки производительности — над строками, не
+    /// листается: её видно, пока игрок крутит любую настройку.
+    Rect score{0.f, 0.f, 0.f, 0.f};
+    /// Сколько высоты панели занимает плашка с отступом под ней.
+    f32  fixedH = 0.f;
+    /// Где строки видны: панель без полей и без плашки.
     Rect view{0.f, 0.f, 0.f, 0.f};
 };
 
 /// Раскладка вкладки «Графика» по раскладке настроек: её же зовёт
 /// `UiSystem::settingsLayout`, чтобы знать высоту самой высокой вкладки.
 GraphicsTabLayout graphicsTabLayoutFor(const SettingsLayout& L);
+
+/// Цвет ступени общей оценки производительности — один для окна
+/// отладки и плашки вкладки «Графика» (docs/DEBUG_WINDOW.md, раздел 4).
+UiColor perfGradeColor(dbg::Grade g);
 
 /// Раскладка панели редактора кнопок: одна строка сверху по центру,
 /// на узком экране — две.
@@ -906,12 +916,20 @@ public:
     f32 settingsScrollMax() const { return settingsScroll.maxOffset; }
     f32 settingsScrollOffset() const { return settingsScroll.offset; }
 
+    /// Общая оценка производительности для плашки вкладки «Графика» —
+    /// та же, что в окне отладки (dbg::perfScore). Нужна, пока вкладка
+    /// открыта: тогда main.cpp раз в секунду кладёт её сюда.
+    bool perfScoreWanted() const {
+        return screen == Screen::Settings && settingsTab == SettingsTab::Render;
+    }
+    void setPerfScore(dbg::PerfScore score) { perfScore_ = std::move(score); }
+
     // ---- Окно отладки (ui/debug_window.cpp) ----
     //
     // Данные приходят готовыми: main.cpp раз в секунду, пока окно
     // открыто, собирает строки (debug/debug_report.h) и кладёт их сюда.
 
-    /// Открыть окно отладки. В сборке без VOXEL_DEV_TOOLS — ничего.
+    /// Открыть окно отладки — в любой сборке, выпуск тоже.
     void openDebugWindow();
     bool debugWindowOpen() const { return screen == Screen::Debug; }
     dbg::Tab debugTab() const { return debugTab_; }
@@ -1044,6 +1062,15 @@ public:
                 theme::NotifyPriority p = theme::NotifyPriority::Normal);
 
     const std::vector<Notice>& notices() const { return notices_; }
+
+    /// Автонастройка сама сменила графику: коротко сказать игроку, что
+    /// картинка стала проще (delta > 0) или вернулась ближе к выбранной
+    /// (delta < 0) — не сама по себе. Одно направление — не чаще раза в
+    /// AUTOTUNE_NOTICE_GAP_S: при спуске по лестнице решения идут каждые
+    /// несколько секунд, и экран засыпало бы одним и тем же. now —
+    /// секунды (dbg::now).
+    void noteAutoTune(i32 delta, f64 now);
+    static constexpr f64 AUTOTUNE_NOTICE_GAP_S = 20.0;
 
     // ============================================================
     // Подобранное
@@ -1607,6 +1634,11 @@ private:
     void drawEnchantScreen(player::Player& player);
     void drawSettingsScreen(player::Player& player);
     void drawGraphicsTab(std::vector<Rect>& sliderRows);
+    /// Плашка общей оценки над строками вкладки «Графика».
+    void drawGraphicsScore(const Rect& r);
+    /// Шкала ступени общей оценки: пять делений, закрашено по ступени
+    /// (отлично — все, критично — одно). Возвращает ширину.
+    f32 drawPerfMeter(f32 x, f32 y, f32 cell, dbg::Grade g, UiColor tone);
     /// Редактор раскладки: рамки кнопок, панель и подсказка.
     void drawButtonLayoutEditor();
     /// Всплывающее событие по центру: заголовок (может не быть) и
@@ -1771,6 +1803,10 @@ private:
     std::vector<dbg::Row> debugHeader_;
     dbg::PerfScore debugScore_;
     Rect debugScoreRect_{};
+    /// Оценка для плашки вкладки «Графика» (setPerfScore).
+    dbg::PerfScore perfScore_;
+    /// Когда последний раз сказали «упрощена» и «улучшена» (noteAutoTune).
+    f64 tuneNoticeAt_[2] = { -1e9, -1e9 };
     std::array<dbg::Page, dbg::TAB_COUNT> debugPages_{};
     u64 debugReportSeq_ = 0;
     dbg::LogView debugLog_;

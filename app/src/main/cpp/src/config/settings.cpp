@@ -253,7 +253,10 @@ bool Settings::save(const std::string& path) const {
     std::fprintf(f, "\n[Graphics]\n");
     const GraphicsSettings& g = graphics;
     w("graphics_preset",      toKey(g.preset));
-    wi("graphics_auto_level", g.autoLevel);
+    wb("auto_tune",           g.autoTune);
+    // Сколько ступеней автонастройка держала снятыми — следующий запуск
+    // начинает с этого, а не заново.
+    wi("graphics_tune_depth", g.tuneDepth);
     wf("fov",                 g.fov);
     wi("render_scale",        g.renderScale);
     wi("view_distance",       g.viewDistance);
@@ -271,6 +274,10 @@ bool Settings::save(const std::string& path) const {
     w("anti_aliasing",        toKey(g.antiAliasing));
     w("entity_distance",      toKey(g.entityDistance));
     w("object_detail",        toKey(g.objectDetail));
+    // Итог мини-замера первого запуска: предел ползунка дальности и
+    // потолок памяти мира. Ноль — замера ещё не было.
+    wi("view_distance_limit", g.viewDistanceLimit);
+    wi("world_memory_mb",     g.worldMemoryMb);
 
     std::fprintf(f, "\n[Render]\n");
     wi("debug_shading",      debugShading);
@@ -297,8 +304,7 @@ bool Settings::load(const std::string& path) {
     if (!f) {
         LOGI("Settings: файл %s не найден, используются значения по умолчанию",
              path.c_str());
-        // Первый запуск: пресет Auto начинает со своего уровня, а не с
-        // прежних значений по умолчанию.
+        // Первый запуск: поля — ровно выбранного пресета.
         applyPreset(graphics);
         return false;
     }
@@ -396,7 +402,8 @@ bool Settings::load(const std::string& path) {
             logEnabled = readBool(kv.value, logEnabled);
 
         else if (gfx("graphics_preset", kv)) fromKey(kv.value, g.preset);
-        else if (gfx("graphics_auto_level", kv)) g.autoLevel = readI32(kv.value, g.autoLevel);
+        else if (gfx("auto_tune", kv))       g.autoTune = readBool(kv.value, g.autoTune);
+        else if (gfx("graphics_tune_depth", kv)) g.tuneDepth = readI32(kv.value, g.tuneDepth);
         else if (gfx("fov", kv))             g.fov = readF32(kv.value, g.fov);
         else if (gfx("render_scale", kv))    g.renderScale = readI32(kv.value, g.renderScale);
         else if (gfx("view_distance", kv))   g.viewDistance = readI32(kv.value, g.viewDistance);
@@ -415,6 +422,9 @@ bool Settings::load(const std::string& path) {
         else if (gfx("anti_aliasing", kv))   fromKey(kv.value, g.antiAliasing);
         else if (gfx("entity_distance", kv)) fromKey(kv.value, g.entityDistance);
         else if (gfx("object_detail", kv))   fromKey(kv.value, g.objectDetail);
+        else if (gfx("view_distance_limit", kv))
+            g.viewDistanceLimit = readI32(kv.value, g.viewDistanceLimit);
+        else if (gfx("world_memory_mb", kv)) g.worldMemoryMb = readI32(kv.value, g.worldMemoryMb);
         else if (std::strcmp(kv.key, "debug_shading") == 0)
             debugShading = readI32(kv.value, debugShading);
         else if (std::strcmp(kv.key, "render_passes") == 0)

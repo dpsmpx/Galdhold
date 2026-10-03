@@ -752,55 +752,116 @@ void testFailedUploadGoesBackToTheQueue() {
 }
 
 // ------------------------------------------------------------
-// Бюджет кадра: пресет Auto и динамическое разрешение
+// Бюджет кадра: автонастройка и динамическое разрешение
 // ------------------------------------------------------------
 void testFrameBudgetControllers() {
-    group("графика: Auto и динамическое разрешение решают спокойно");
-    using config::QualityLevel;
+    group("графика: автонастройка и динамическое разрешение решают спокойно");
     const f32 budget = render::frameBudgetMs(config::FrameRate::Auto);
     check(std::fabs(budget - 1000.f / 60.f) < 1e-3f, "бюджет Auto — 60 кадров");
     check(std::fabs(render::frameBudgetMs(config::FrameRate::Fps30) - 1000.f / 30.f) < 1e-3f,
           "бюджет 30 — 33 мс");
 
-    // ---- AutoQuality ----
+    // ---- AutoTune ----
     {
-        render::AutoQuality a;
-        a.reset(QualityLevel::High);
+        using render::AutoTune;
         const f32 dt = 1.f / 30.f;
+        char m[160];
+        AutoTune a;
+        a.reset(0, 20);
         // Прогрев: сколько бы ни было медленно, решений нет.
         bool early = false;
-        for (f32 tt = 0.f; tt < render::AutoQuality::WARMUP_SEC * 0.9f; tt += dt)
-            if (a.addFrame(30.f, budget, dt, false)) early = true;
-        check(!early && a.level() == QualityLevel::High, "в прогреве решений нет");
-        // Медленно — вниз, но не с первого кадра, а по окну.
+        for (f32 tt = 0.f; tt < AutoTune::WARMUP_SEC * 0.9f; tt += dt)
+            if (a.addFrame(17.f, budget, dt, false)) early = true;
+        check(!early && a.depth() == 0, "в прогреве решений нет");
+        // Чуть не успевает — вниз на одну ступень, но по окну.
         bool changed = false;
         f32 t = 0.f;
-        while (!changed && t < 20.f) { changed = a.addFrame(30.f, budget, dt, false); t += dt; }
-        check(changed && a.level() == QualityLevel::Medium, "не успевает — уровень вниз");
-        char m[140];
-        std::snprintf(m, sizeof(m), "решение пришло через %.1f с после прогрева, не раньше окна", (double)t);
-        check(t >= render::AutoQuality::WINDOW_SEC * 0.9f, m);
-        // Теперь быстро: вверх на High нельзя — оттуда уже спускались.
-        for (f32 tt = 0.f; tt < 30.f; tt += dt) a.addFrame(4.f, budget, dt, false);
-        check(a.level() == QualityLevel::Medium, "на уровень, с которого спустились, не возвращается");
+        while (!changed && t < 20.f) { changed = a.addFrame(17.f, budget, dt, false); t += dt; }
+        std::snprintf(m, sizeof(m), "чуть не успевает — ступень вниз, через %.1f с (окно %.0f с)",
+                      (double)t, (double)AutoTune::WINDOW_SEC);
+        check(changed && a.depth() == 1 && t >= AutoTune::WINDOW_SEC * 0.9f, m);
+        // Запас — назад к выбранному нельзя: с нуля уже спускались.
+        for (f32 tt = 0.f; tt < 40.f; tt += dt) a.addFrame(4.f, budget, dt, false);
+        check(a.depth() == 1, "туда, откуда спустились в этой сессии, не возвращается");
 
-        render::AutoQuality b;
-        b.reset(QualityLevel::Low);
-        for (f32 tt = 0.f; tt < 30.f; tt += dt) b.addFrame(4.f, budget, dt, false);
-        check(b.level() == QualityLevel::High, "с запасом — поднимается до High");
-        render::AutoQuality c;
-        c.reset(QualityLevel::Medium);
-        for (f32 tt = 0.f; tt < 30.f; tt += dt) c.addFrame(40.f, budget, dt, true);
-        check(c.level() == QualityLevel::Medium, "кадры загрузки (busy) в замер не идут");
-        render::AutoQuality d;
-        d.reset(QualityLevel::Low);
-        for (f32 tt = 0.f; tt < 30.f; tt += dt) d.addFrame(4.f, budget, dt, false, false);
-        check(d.level() == QualityLevel::Low, "без меток GPU вверх не шагает");
-        render::AutoQuality e;
-        e.reset(QualityLevel::Medium);
-        for (f32 tt = 0.f; tt < 60.f; tt += dt) e.addFrame(10.f, budget, dt, false);
-        check(e.level() == QualityLevel::Medium && e.changes() == 0,
-              "в зазоре между порогами — ни одной смены");
+        // Сильно не успевает — сразу на несколько ступеней.
+        AutoTune b;
+        b.reset(0, 20);
+        changed = false;
+        for (f32 tt = 0.f; tt < 20.f && !changed; tt += dt) changed = b.addFrame(40.f, budget, dt, false);
+        std::snprintf(m, sizeof(m), "кадр в 2,4 раза тяжелее бюджета — сразу %u ступени", b.depth());
+        check(changed && b.depth() == 3, m);
+        for (f32 tt = 0.f; tt < 200.f; tt += dt) b.addFrame(40.f, budget, dt, false);
+        check(b.depth() == 20, "и так до низа лестницы, не дальше");
+
+        // Запас держится долго — ступень назад, к выбранному.
+        AutoTune c;
+        c.reset(5, 20);
+        f32 up = -1.f;
+        t = 0.f;
+        for (; t < 60.f; t += dt)
+            if (c.addFrame(4.f, budget, dt, false)) { up = t; break; }
+        std::snprintf(m, sizeof(m), "запас — ступень назад через %.1f с (держать %.0f с)",
+                      (double)up, (double)AutoTune::UP_HOLD_SEC);
+        check(c.depth() == 4 && up >= AutoTune::UP_HOLD_SEC, m);
+        for (f32 tt = 0.f; tt < 200.f; tt += dt) c.addFrame(4.f, budget, dt, false);
+        check(c.depth() == 0, "с запасом — до выбранного целиком");
+
+        AutoTune d;
+        d.reset(5, 20);
+        for (f32 tt = 0.f; tt < 60.f; tt += dt) d.addFrame(4.f, budget, dt, false, false);
+        check(d.depth() == 5, "без меток GPU назад не шагает");
+        AutoTune e;
+        e.reset(3, 20);
+        for (f32 tt = 0.f; tt < 60.f; tt += dt) e.addFrame(40.f, budget, dt, true);
+        check(e.depth() == 3, "кадры загрузки (busy) в замер не идут");
+        AutoTune f;
+        f.reset(3, 20);
+        for (f32 tt = 0.f; tt < 60.f; tt += dt) f.addFrame(12.f, budget, dt, false);
+        check(f.depth() == 3 && f.changes() == 0, "в зазоре между порогами — ни одной смены");
+        AutoTune z;
+        z.reset(7, 0);
+        check(z.depth() == 0, "снижать нечего — глубина ноль");
+        for (f32 tt = 0.f; tt < 20.f; tt += dt) z.addFrame(40.f, budget, dt, false);
+        check(z.depth() == 0, "и не растёт");
+    }
+
+    // ---- Лестница автонастройки ----
+    {
+        using namespace config;
+        GraphicsSettings hi;
+        applyQualityLevel(hi, QualityLevel::High);
+        hi.antiAliasing = AntiAliasing::Msaa4; hi.shadows = ShadowQuality::High; hi.viewDistance = 16;
+        const std::vector<TuneStep> ladder = tuneLadder(hi);
+        GraphicsSettings low;
+        applyQualityLevel(low, QualityLevel::Low);
+        check(ladder.size() > tuneLadder(low).size(), "у High лестница длиннее, чем у Low");
+        check(!ladder.empty() && ladder[0].knob == TuneKnob::AntiAliasing,
+              "первая ступень — сглаживание: его глаз замечает меньше всего");
+        // Каждая ступень что-то снижает, и ни одна ничего не поднимает.
+        bool down = true, someLower = true;
+        GraphicsSettings prev = hi;
+        for (u32 d = 1; d <= ladder.size(); ++d) {
+            const GraphicsSettings g = tuned(hi, d);
+            if (sameQuality(g, prev)) someLower = false;
+            if (g.renderScale > prev.renderScale || g.viewDistance > prev.viewDistance ||
+                (u8)g.shadows > (u8)prev.shadows || (u8)g.antiAliasing > (u8)prev.antiAliasing ||
+                (u8)g.vegetation > (u8)prev.vegetation || (u8)g.sky > (u8)prev.sky)
+                down = false;
+            prev = g;
+        }
+        check(someLower, "каждая ступень что-то снижает");
+        check(down, "ни одна ступень ничего не поднимает");
+        const GraphicsSettings bottom = tuned(hi, (u32)ladder.size());
+        check(bottom.renderScale == RENDER_SCALE_MIN && bottom.viewDistance == VIEW_DISTANCE_MIN &&
+              bottom.shadows == ShadowQuality::Off,
+              "низ лестницы — самое лёгкое, что есть");
+        check(bottom.fov == hi.fov && bottom.frameRate == hi.frameRate &&
+              bottom.brightness == hi.brightness && bottom.preset == hi.preset,
+              "личные параметры и пресет лестница не трогает");
+        check(sameQuality(tuned(hi, 0), hi) && sameQuality(tuned(hi, ladder, 4), tuned(hi, 4)),
+              "глубина 0 — выбранное как есть; готовая лестница даёт то же");
+        check(tuned(hi, 1000).renderScale == bottom.renderScale, "глубже лестницы — её низ");
     }
 
     // ---- DynamicResolution ----
@@ -2467,6 +2528,148 @@ private:
 };
 } // namespace
 
+// ------------------------------------------------------------
+// Дальность до 32 чанков: подгрузка не сверх потолка памяти.
+//
+// При дальности 32 круг — три с лишним тысячи чанков, а потолок мира
+// по умолчанию вмещает около двух. Раньше подгрузка заводила чанки до
+// края дальности, раз в две секунды потолок выгружал самые дальние, и
+// подгрузка тут же заводила их снова — дальнее кольцо гонялось по
+// кругу. Теперь радиус подгрузки — не больше круга, который вместе с
+// гистерезисом влезает в потолок, а заводить сверх потолка подгрузка
+// не станет и при нескольких участниках. Предел ползунка и потолок
+// под него выводит из мини-замера первого запуска rangeVerdict.
+// ------------------------------------------------------------
+namespace {
+class EmptySource final : public world::WorldSource {
+public:
+    u64 seed() const override { return 7; }
+    void generate(world::Chunk&) const override {}
+    i32 surfaceHeight(i32, i32) const override { return 0; }
+    u16 boundaryBlock() const override { return 1; }
+};
+} // namespace
+
+void testViewRangeWithinMemory() {
+    group("мир: дальность до 32 — подгрузка не сверх потолка памяти");
+    using world::VoxelWorld;
+    char m[200];
+
+    // ---- Круг: то же правило, что обход подгрузки ----
+    bool same = true;
+    for (i32 r = 0; r <= 40; ++r) {
+        usize n = 0;
+        for (i32 dz = -r; dz <= r; ++dz)
+            for (i32 dx = -r; dx <= r; ++dx)
+                if (dx * dx + dz * dz <= r * r) ++n;
+        if (VoxelWorld::circleChunks(r) != n) same = false;
+    }
+    check(same && VoxelWorld::circleChunks(1) == 5 && VoxelWorld::circleChunks(2) == 13,
+          "число чанков круга совпадает с перебором до радиуса 40");
+    std::snprintf(m, sizeof(m), "круг 32 — %zu чанков, с гистерезисом %zu",
+                  VoxelWorld::circleChunks(32), VoxelWorld::circleChunks(34));
+    check(VoxelWorld::circleChunks(32) > 3000, m);
+
+    // ---- Радиус по вместимости: вместе с гистерезисом влезает ----
+    bool fits = true;
+    for (usize cap : { 100u, 500u, 2000u, 4000u, 20000u }) {
+        const i32 r = VoxelWorld::radiusForCapacity(cap);
+        if (VoxelWorld::circleChunks(r + VoxelWorld::UNLOAD_MARGIN) > cap ||
+            VoxelWorld::circleChunks(r + 1 + VoxelWorld::UNLOAD_MARGIN) <= cap) fits = false;
+    }
+    check(fits, "радиус — наибольший, чей круг с гистерезисом влезает во вместимость");
+
+    // ---- Радиус подгрузки: дальность, но не шире потолка ----
+    {
+        VoxelWorld w(std::make_unique<EmptySource>(), 32);
+        const i32 r = w.streamRadius();
+        std::snprintf(m, sizeof(m), "дальность 32 при потолке 512 МБ — подгрузка до %d", r);
+        check(r < 32 && r == VoxelWorld::radiusForCapacity(w.chunkCapacity()), m);
+        w.setMemoryBudget(VoxelWorld::circleChunks(34) * VoxelWorld::CHUNK_BYTES);
+        check(w.streamRadius() == 32, "потолок под круг 34 держит дальность 32 целиком");
+        w.setViewDistance(9);
+        check(w.streamRadius() == 9, "меньшую дальность потолок не трогает");
+        check(!w.cappedLastUpdate(), "пока не грузили — в потолок не упирались");
+    }
+
+    // ---- Сверх потолка не заводится и при нескольких участниках ----
+    const bool ownJobs = !jobs::gJobs.running();
+    if (ownJobs) jobs::gJobs.start(2);
+    {
+        VoxelWorld w(std::make_unique<EmptySource>(), 8);
+        const usize cap = 50;
+        w.setMemoryBudget(cap * VoxelWorld::CHUNK_BYTES);
+        const glm::vec3 centers[] = { { 0.f, 0.f, 0.f }, { 640.f, 0.f, 0.f },
+                                      { 0.f, 0.f, 640.f }, { 640.f, 0.f, 640.f } };
+        usize peak = 0;
+        for (int i = 0; i < 60; ++i) {
+            w.update(std::span<const glm::vec3>(centers, 4));
+            peak = std::max(peak, w.loadedChunks());
+        }
+        std::snprintf(m, sizeof(m), "четыре участника, вместимость %zu: пик %zu", cap, peak);
+        check(peak <= cap && peak >= cap - 4, m);
+        check(w.cappedLastUpdate(), "и мир говорит, что упёрся в потолок — пора выгружать");
+        check(w.collectOverBudget(std::span<const glm::vec3>(centers, 4)).empty(),
+              "выгружать по потолку нечего — его не превышали");
+        // Выгрузка — по тому же радиусу подгрузки с гистерезисом.
+        const auto far = w.collectUnloadCandidates(centers[0]);
+        bool beyond = !far.empty();
+        const i64 R = w.streamRadius() + VoxelWorld::UNLOAD_MARGIN;
+        for (const auto& c : far)
+            if ((i64)c.x * c.x + (i64)c.z * c.z <= R * R) beyond = false;
+        check(beyond, "выгрузка меряет от радиуса подгрузки, а не от дальности");
+    }
+    if (ownJobs) jobs::gJobs.stop();
+
+    // ---- Предел по замеру ----
+    {
+        const world::RangeVerdict none = world::rangeVerdict(world::RangeProbe{}, 12, 32);
+        check(none.limit == 12 && none.byMemory == 0 && none.byLoad == 0,
+              "замер ничего не узнал — прежние 12");
+        check(none.worldBudget == VoxelWorld::DEFAULT_MEMORY_BUDGET,
+              "и потолок мира прежний");
+
+        world::RangeProbe big;
+        big.chunkMs = 6.0; big.workers = 7; big.meshBytes = 150.0 * 1024.0;
+        big.availBytes = 8ll << 30; big.totalBytes = 16ll << 30;
+        const world::RangeVerdict vb = world::rangeVerdict(big, 12, 32);
+        std::snprintf(m, sizeof(m), "сильный компьютер — 32 (память %d, подгрузка %d)",
+                      vb.byMemory, vb.byLoad);
+        check(vb.limit == 32, m);
+        check(VoxelWorld::radiusForCapacity(vb.worldBudget / VoxelWorld::CHUNK_BYTES) >= 32,
+              "потолок мира держит круг предела");
+
+        world::RangeProbe phone = big;
+        phone.availBytes = 1ll << 30; phone.totalBytes = 3ll << 30;
+        const world::RangeVerdict vp = world::rangeVerdict(phone, 12, 32);
+        std::snprintf(m, sizeof(m), "1 ГБ доступно из 3 — предел %d по памяти", vp.limit);
+        check(vp.limit < 32 && vp.limit >= 12 && vp.limit == vp.byMemory, m);
+        const f64 perChunk = (f64)VoxelWorld::CHUNK_BYTES + phone.meshBytes;
+        const f64 allow = std::min(0.5 * (f64)phone.availBytes, 0.3 * (f64)phone.totalBytes);
+        check((f64)VoxelWorld::circleChunks(vp.limit + VoxelWorld::UNLOAD_MARGIN) * perChunk <= allow &&
+              (f64)VoxelWorld::circleChunks(vp.limit + 1 + VoxelWorld::UNLOAD_MARGIN) * perChunk > allow,
+              "воксели и меши круга с гистерезисом — в доле памяти, шаг дальше — уже нет");
+
+        world::RangeProbe slow = big;
+        slow.chunkMs = 100.0; slow.workers = 2;
+        const world::RangeVerdict vs = world::rangeVerdict(slow, 12, 32);
+        std::snprintf(m, sizeof(m), "медленная подгрузка — предел %d (по подгрузке %d)",
+                      vs.limit, vs.byLoad);
+        check(vs.limit < 32 && vs.limit == std::max(12, vs.byLoad) &&
+              (f64)VoxelWorld::circleChunks(vs.byLoad) * slow.chunkMs <=
+                  world::RANGE_FILL_SEC * 1000.0 * slow.workers, m);
+
+        world::RangeProbe more = phone;
+        more.availBytes = 2ll << 30;
+        check(world::rangeVerdict(more, 12, 32).limit >= vp.limit,
+              "больше памяти — предел не меньше");
+        world::RangeProbe noMesh = phone;
+        noMesh.meshBytes = -1.0;
+        check(world::rangeVerdict(noMesh, 12, 32).byMemory <= vp.byMemory,
+              "меш не измерен — считается не меньше вокселей, предел не выше");
+    }
+}
+
 void testWorldWaitsRunningTask() {
     group("мир: деструктор ждёт выполняющуюся задачу");
 
@@ -3615,5 +3818,6 @@ int main(int argc, char** argv) {
     RUN(testWorldCatalog);
     RUN(testRegistryServices);
     RUN(testKeyCodeNames);
+    RUN(testViewRangeWithinMemory);
     return summary();
 }

@@ -431,27 +431,36 @@ void VoxelWorld::update(std::span<const glm::vec3> centers) {
     // Точек несколько — обход по кольцам общий: сперва ближнее кольцо
     // у всех, потом следующее, и никто не ждёт, пока вокруг другого
     // достроится весь круг.
+    //
+    // И не сверх потолка памяти: круг одного участника в него влезает
+    // (streamRadius), а несколько кругов вместе могут и не влезть —
+    // тогда дальние края ждут, пока ближнее не освободит место, а не
+    // заводятся, чтобы через две секунды уйти по потолку.
+    const usize cap = chunkCapacity();
     u32 created = 0;
+    bool full = false;
     for (const auto& off : streamOrder_) {
-        if (created >= MAX_NEW_CHUNKS_PER_UPDATE) break;   // остальные — в следующем кадре
+        if (created >= MAX_NEW_CHUNKS_PER_UPDATE || full) break;   // остальные — в следующем кадре
         for (const glm::vec3& at : centers) {
             const ChunkCoord c{ (i32)std::floor(at.x / (f32)CHUNK_SIZE) + off.dx,
                                 (i32)std::floor(at.z / (f32)CHUNK_SIZE) + off.dz };
             {
                 auto lk = mapShared();
                 if (chunks_.count(c)) continue;
+                full = chunks_.size() >= cap;
             }
-            if (created >= MAX_NEW_CHUNKS_PER_UPDATE) break;
+            if (created >= MAX_NEW_CHUNKS_PER_UPDATE || full) break;
             getChunk(c.x, c.z);
             ++created;
         }
     }
+    capped_ = full;
 
     // Фоновая подготовка источника: у VoxelRPG — плитки гидросети,
     // заказанные заранее, пока до их чанков ещё сотни блоков.
     static thread_local std::vector<std::function<void()>> tasks;
     tasks.clear();
-    for (const glm::vec3& at : centers) source_->prefetch(at, viewDistance_, tasks);
+    for (const glm::vec3& at : centers) source_->prefetch(at, streamRadius(), tasks);
     for (auto& fn : tasks) {
         auto* ctx = new TaskJob{ host_, std::move(fn) };
         host_->inFlight.fetch_add(1, std::memory_order_acq_rel);
@@ -484,11 +493,70 @@ void VoxelWorld::regenerateLoaded() {
     for (const ChunkCoord& c : coords) enqueueGenerate(c);
 }
 
+usize VoxelWorld::circleChunks(i32 r) {
+    if (r < 0) return 0;
+    usize n = 0;
+    for (i32 dz = -r; dz <= r; ++dz) {
+        // Строка круга на высоте dz: |dx| <= floor(sqrt(r² − dz²)).
+        i32 w = (i32)std::sqrt((f64)(r * r - dz * dz));
+        while ((w + 1) * (w + 1) + dz * dz <= r * r) ++w;
+        while (w > 0 && w * w + dz * dz > r * r) --w;
+        n += (usize)(2 * w + 1);
+    }
+    return n;
+}
+
+i32 VoxelWorld::radiusForCapacity(usize capacity) {
+    i32 r = 1;
+    while (r < 1024 && circleChunks(r + 1 + UNLOAD_MARGIN) <= capacity) ++r;
+    return r;
+}
+
+RangeVerdict rangeVerdict(const RangeProbe& p, i32 floor, i32 ceil) {
+    RangeVerdict v;
+    // ---- Память: воксели и меш каждого чанка круга с гистерезисом ----
+    f64 allowance = -1.0;
+    if (p.availBytes > 0) allowance = (f64)p.availBytes * RANGE_SHARE_AVAIL;
+    if (p.totalBytes > 0) {
+        const f64 t = (f64)p.totalBytes * RANGE_SHARE_TOTAL;
+        allowance = allowance < 0.0 ? t : std::min(allowance, t);
+    }
+    if (allowance > 0.0) {
+        // Меш не измерен — считаем его равным вокселям: на
+        // поверхности мира он того же порядка.
+        const f64 perChunk = (f64)VoxelWorld::CHUNK_BYTES +
+                             (p.meshBytes >= 0.0 ? p.meshBytes : (f64)VoxelWorld::CHUNK_BYTES);
+        i32 r = 0;
+        while (r < ceil &&
+               (f64)VoxelWorld::circleChunks(r + 1 + VoxelWorld::UNLOAD_MARGIN) * perChunk <= allowance)
+            ++r;
+        v.byMemory = std::max(r, 1);
+    }
+    // ---- Подгрузка: весь круг за RANGE_FILL_SEC всеми потоками ----
+    if (p.chunkMs > 0.0) {
+        const f64 budgetMs = RANGE_FILL_SEC * 1000.0 * (f64)std::max(1u, p.workers);
+        i32 r = 0;
+        while (r < ceil && (f64)VoxelWorld::circleChunks(r + 1) * p.chunkMs <= budgetMs) ++r;
+        v.byLoad = std::max(r, 1);
+    }
+    i32 lim = ceil;
+    if (v.byMemory > 0) lim = std::min(lim, v.byMemory);
+    if (v.byLoad > 0)   lim = std::min(lim, v.byLoad);
+    if (v.byMemory == 0 && v.byLoad == 0) lim = floor;
+    v.limit = std::clamp(lim, floor, ceil);
+    // Потолок мира — ровно под круг предела с гистерезисом, но не
+    // ниже прежнего: и до замера мир жил под ним.
+    v.worldBudget = std::max(VoxelWorld::DEFAULT_MEMORY_BUDGET,
+                             VoxelWorld::circleChunks(v.limit + VoxelWorld::UNLOAD_MARGIN) *
+                                 VoxelWorld::CHUNK_BYTES);
+    return v;
+}
+
 void VoxelWorld::rebuildStreamOrder() {
-    if (streamOrderFor_ == viewDistance_) return;
-    streamOrderFor_ = viewDistance_;
+    const i32 vd = streamRadius();
+    if (streamOrderFor_ == vd) return;
+    streamOrderFor_ = vd;
     streamOrder_.clear();
-    const i32 vd = viewDistance_;
     streamOrder_.reserve((usize)(2 * vd + 1) * (usize)(2 * vd + 1));
     for (i32 dz = -vd; dz <= vd; ++dz)
         for (i32 dx = -vd; dx <= vd; ++dx) {
@@ -517,7 +585,7 @@ std::vector<ChunkCoord> VoxelWorld::collectUnloadCandidates(std::span<const glm:
                                                              i32 radiusChunks) {
     std::vector<ChunkCoord> out;
     // Гистерезис, чтобы чанки не мигали на границе круга.
-    const i64 R = radiusChunks >= 0 ? radiusChunks : viewDistance_ + 2;
+    const i64 R = radiusChunks >= 0 ? radiusChunks : streamRadius() + UNLOAD_MARGIN;
 
     auto lk = mapShared();
     for (auto& [coord, chunk] : chunks_)

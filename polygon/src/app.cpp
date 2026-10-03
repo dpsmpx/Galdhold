@@ -48,6 +48,10 @@ void PolygonApp::setQuality(config::QualityLevel q) {
     auto& g = settings_.graphics;
     config::applyQualityLevel(g, q);
     g.preset = (config::GraphicsPreset)((u8)q + (u8)config::GraphicsPreset::Low);
+    // Полигон меряет цену настроек: автонастройка снижала бы как раз то,
+    // что меряется, и замер говорил бы не о том уровне.
+    g.autoTune = false;
+    g.tuneDepth = 0;
     // Без ожидания экрана: поверхности без экрана ждать нечего, а окну
     // на компьютере незачем. Телефон ждёт экран, как игра.
     g.frameRate = opt_.vsync ? config::FrameRate::Auto : config::FrameRate::Unlimited;

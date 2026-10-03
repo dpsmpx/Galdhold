@@ -19,6 +19,7 @@ bool RenderSystem::init(vk::Context& ctx, const platform::Assets* mgr,
     dev_ = ctx.device();
     assets_ = mgr;
     settings_ = &settings;
+    effective_ = settings.graphics;
     layer_ = layer;
     shaders_.init(dev_, mgr);
 
@@ -82,7 +83,7 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
     // Настройки графики — до всего, что от них зависит. Кадр, в котором
     // догружается мир, для замера не годится: он дороже обычного.
     applyGraphics(ctx, dt, !ready.empty() || dt > 0.25f);
-    const config::GraphicsSettings& g = settings_->graphics;
+    const config::GraphicsSettings& g = effective_;
 
     floraRenderer_.setQuality(floraQuality(g.vegetation, g.objectDetail));
     camera_.setFov(g.fov);
@@ -104,12 +105,14 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
     const glm::vec3 camPos = camera_.position();
 
     // Применяем настройки viewDistance к миру
-    const i32 vd = g.viewDistance;
-    world.setViewDistance(vd);
+    world.setViewDistance(g.viewDistance);
 
     // Туман привязан к дальности прорисовки, а не к постоянным числам.
     // Иначе он кончается там, где мир ещё есть (или наоборот), и край
-    // загруженных чанков виден обрывом на фоне чистого неба.
+    // загруженных чанков виден обрывом на фоне чистого неба. Дальность
+    // — та, до которой мир подгружает на деле: потолок памяти может
+    // держать её ближе настройки (VoxelWorld::streamRadius).
+    const i32 vd = world.streamRadius();
     const f32 vdBlocks = (f32)vd * (f32)world::CHUNK_SIZE;
     camera_.setFog(vdBlocks * 0.55f, vdBlocks * 0.94f);
     // Отладочный вид террейна из settings.cfg: debug_shading = 1..6.
@@ -183,7 +186,7 @@ void RenderSystem::render(vk::Context& ctx) {
     // render() вызывается только после успешного beginFrame(), то есть
     // после ожидания на заборе: здесь слот заведомо свободен.
     CameraUbo ubo = camera_.toUbo(timeSec_);
-    const config::GraphicsSettings& g = settings_->graphics;
+    const config::GraphicsSettings& g = effective_;
 
     // Каскады теней — под этот кадр. Ночью солнце не светит, и карта не
     // рисуется вовсе: освещение от неё всё равно умножается на ноль.
@@ -335,30 +338,49 @@ void RenderSystem::render(vk::Context& ctx) {
 void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool busy) {
     config::GraphicsSettings& gs = settings_->graphics;
 
-    // ---- Пресет Auto: уровень по замеру ----
+    // ---- Автонастройка: снижение выбранного по замеру ----
     //
-    // Меряется время GPU по меткам (без них — ничего: интервал кадра
-    // упирается в экран и о запасе не говорит). Сменил уровень — поля
-    // пресета переписаны, и main сохранит настройки.
-    if (gs.preset == config::GraphicsPreset::Auto) {
-        if (!autoStarted_) {
-            auto_.reset(gs.autoResolved());
-            autoStarted_ = true;
-        }
+    // Выбор игрока не трогается: кадр рисуется действующими
+    // настройками — выбранными без первых tuneDepth ступеней лестницы.
+    // Игрок поменял параметр пресета — лестница строится заново, и
+    // снижение начинается с нуля: это новый выбор. Меряется время GPU
+    // по меткам; без них — интервал кадра, и тогда только вниз.
+    if (!tuneStarted_ || !config::sameQuality(gs, tunedFrom_)) {
+        if (tuneStarted_) gs.tuneDepth = 0;
+        ladder_ = config::tuneLadder(gs);
+        gs.tuneDepth = std::clamp(gs.tuneDepth, 0, (i32)ladder_.size());
+        tune_.reset((u32)gs.tuneDepth, (u32)ladder_.size());
+        tunedFrom_ = gs;
+        tuneStarted_ = true;
+    }
+    // Развёртка проходов меряет кадр при неизменных настройках:
+    // автонастройка на это время молчит.
+    if (gs.autoTune && !passSweep_.active()) {
         const f32 budget = frameBudgetMs(gs.frameRate);
         const bool timed = ctx.gpuTimingAvailable() && ctx.lastGpuMs() > 0.f;
-        if (timed && auto_.addFrame(ctx.lastGpuMs(), budget, dt, busy)) {
-            gs.autoLevel = (i32)auto_.level();
-            config::applyPreset(gs);
-            autoChanged_ = true;
-            ++gfx_.autoChanges;
-            LOGI("Графика: Auto — уровень %d (медиана GPU %.1f мс при бюджете %.1f мс)",
-                 gs.autoLevel, (double)auto_.lastMedianMs(), (double)budget);
+        const f32 ms = timed ? ctx.lastGpuMs() : dt * 1000.f;
+        if (tune_.addFrame(ms, budget, dt, busy, timed)) {
+            const i32 was = gs.tuneDepth;
+            gs.tuneDepth = (i32)tune_.depth();
+            tuneChanged_ = true;
+            tuneNotice_ += gs.tuneDepth - was;
+            ++gfx_.tuneChanges;
+            const config::TuneStep& st = ladder_[(usize)std::max(was, gs.tuneDepth) - 1];
+            LOGI("Графика: автонастройка — ступень %d из %zu (%s %s, медиана %s %.1f мс при бюджете %.1f мс)",
+                 gs.tuneDepth, ladder_.size(), gs.tuneDepth > was ? "снижен" : "возвращён",
+                 config::tuneKnobName(st.knob), timed ? "GPU" : "кадра",
+                 (double)tune_.lastMedianMs(), (double)budget);
         }
-    } else {
-        autoStarted_ = false;
+    } else if (gs.tuneDepth != 0) {
+        // Выключил — выбранная графика как есть.
+        gs.tuneDepth = 0;
+        tune_.reset(0, (u32)ladder_.size());
+        tuneChanged_ = true;
     }
-    const config::GraphicsSettings& g = gs;
+    effective_ = config::tuned(gs, ladder_, gs.autoTune ? (u32)gs.tuneDepth : 0u);
+    gfx_.tuneDepth = (u32)(gs.autoTune ? gs.tuneDepth : 0);
+    gfx_.tuneSteps = (u32)ladder_.size();
+    const config::GraphicsSettings& g = effective_;
 
     // ---- Цель сцены и MSAA ----
     const bool offscreen = config::needsSceneTarget(g) && composite_.valid();

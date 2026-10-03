@@ -3882,11 +3882,122 @@ void testLegalScreen() {
 // строкам ничего не делает и в игру не уходит — пока окно открыто,
 // ввод игры заблокирован, а мир живёт.
 // ------------------------------------------------------------
+// ------------------------------------------------------------
+// Вкладка «Графика»: общая оценка производительности — неподвижной
+// плашкой над строками (поручение автора 2 октября 2026, ROADMAP
+// «Настройки графики»). Та же оценка, что в окне отладки, но для
+// игрока: подписи словарём, ступень словом и шкалой.
+//
+// Плашка стоит над окном строк и не листается: игрок крутит любую
+// настройку, а оценка всё время на виду. Строка, уехавшая под неё,
+// касаний не ловит.
+// ------------------------------------------------------------
+void testGraphicsScorePlaque() {
+    group("графика: плашка общей оценки над строками");
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings() = config::Settings{};
+    config::settings().language = config::Language::Russian;
+    config::L().setLanguage(config::Language::Russian);
+    char m[220];
+
+    for (const auto& sz : { std::array<i32, 3>{ 2400, 1080, 420 },
+                            std::array<i32, 3>{ 2560, 1440, 160 },
+                            std::array<i32, 3>{ 1280, 720, 320 },
+                            std::array<i32, 3>{ 640, 360, 160 } }) {
+        UiRig rig(sz[0], sz[1], sz[2]);
+        rig.sys.openScreen(ui::Screen::Settings);
+        rig.sys.settingsTab = ui::SettingsTab::Input;
+        rig.frame();
+        check(!rig.sys.perfScoreWanted(), "на других вкладках оценка не нужна");
+        rig.tap([&] { return rig.sys.settingsTabRect((u32)ui::SettingsTab::Render); });
+        check(rig.sys.perfScoreWanted(), "на вкладке «Графика» — нужна");
+
+        // ---- Без замера: «идёт замер», а не ноль ----
+        std::vector<std::string> drawn;
+        auto has = [&](const char* w) {
+            for (const std::string& s : drawn) if (s.find(w) != std::string::npos) return true;
+            return false;
+        };
+        rig.sys.setPerfScore(dbg::PerfScore{});
+        rig.sys.setTextSink(&drawn);
+        rig.frame();
+        rig.sys.setTextSink(nullptr);
+        std::snprintf(m, sizeof(m), "%dx%d: без замера — подпись и «идёт замер»", sz[0], sz[1]);
+        check(has(config::T(config::StrKey::Gfx_PerfScore)) &&
+              has(config::T(config::StrKey::Gfx_PerfMeasuring)), m);
+
+        // ---- Балл и ступень словом ----
+        dbg::PerfScore ps;
+        ps.score = 62.f;
+        ps.grade = dbg::gradeOf(ps.score);
+        rig.sys.setPerfScore(ps);
+        drawn.clear();
+        rig.sys.setTextSink(&drawn);
+        rig.frame();
+        rig.sys.setTextSink(nullptr);
+        std::snprintf(m, sizeof(m), "%dx%d: балл 62 и ступень «%s»", sz[0], sz[1],
+                      config::T(config::StrKey::Gfx_PerfNormal));
+        check(has("62") && has(config::T(config::StrKey::Gfx_PerfNormal)), m);
+
+        // ---- Место: в панели, над окном строк, во всю его ширину ----
+        const ui::SettingsLayout L = rig.sys.settingsLayout();
+        const ui::GraphicsTabLayout G = rig.sys.graphicsTabLayout();
+        const ui::Rect p = G.score;
+        std::snprintf(m, sizeof(m), "%dx%d: плашка в панели (%.0f,%.0f %.0fx%.0f)",
+                      sz[0], sz[1], (double)p.x, (double)p.y, (double)p.w, (double)p.h);
+        check(p.w > 0.f && p.h > 0.f && p.x >= L.panel.x && p.x + p.w <= L.panel.x + L.panel.w + 0.5f &&
+              p.y >= L.panel.y && p.y + p.h <= L.panel.y + L.panel.h + 0.5f, m);
+        check(p.y + p.h <= G.view.y + 0.5f, "строки видны ниже плашки, а не под ней");
+        check(G.view.h > 0.f && G.view.y + G.view.h <= L.panel.y + L.panel.h + 0.5f,
+              "окно строк — в панели");
+
+        // ---- Не листается: плашка на месте при любой прокрутке ----
+        rig.sys.scrollSettingsTo(rig.sys.settingsScrollMax());
+        rig.frame();
+        const ui::Rect p2 = rig.sys.graphicsTabLayout().score;
+        check(p2.x == p.x && p2.y == p.y && p2.w == p.w && p2.h == p.h,
+              "прокрутка строк плашку не двигает");
+
+        // ---- Касание плашки строкам не достаётся ----
+        //
+        // Строку «Пресет» уводим ровно под плашку: раньше её касание
+        // поймала бы строка, хотя на экране её не видно.
+        if (rig.sys.settingsScrollMax() > 0.f) {
+            const ui::Rect r0 = rig.sys.graphicsRowRect((u32)ui::GfxRow::Preset);
+            rig.sys.scrollSettingsTo(rig.sys.settingsScrollOffset() + (r0.y - p.y));
+            rig.frame();
+        }
+        const config::GraphicsPreset before = config::settingsConst().graphics.preset;
+        rig.tap([&] { return rig.sys.graphicsTabLayout().score; });
+        check(config::settingsConst().graphics.preset == before &&
+              rig.sys.screen == ui::Screen::Settings,
+              "касание плашки ничего не переключает");
+        rig.sys.scrollSettingsTo(0.f);
+    }
+
+    config::settings() = savedCfg;
+    config::L().setLanguage(savedCfg.language);
+}
+
 void testDebugWindow() {
     group("окно отладки: вход из настроек, вкладки, касания, журнал");
     const config::Settings savedCfg = config::settingsConst();
     config::settings() = config::Settings{};
     char m[200];
+
+    // Окно — функция игры, в любой сборке (решение автора 3 октября
+    // 2026): ни флага сборки, ни условной компиляции вокруг входа.
+    {
+        const std::string src = readUiSystemSource() +
+            readSource("app/src/main/cpp/src/ui/debug_window.cpp") +
+            readSource("app/src/main/cpp/src/debug/debug_report.h") +
+            readSource("app/src/main/cpp/src/main.cpp");
+        check(src.find("VOXEL_DEV_TOOLS") == std::string::npos,
+              "вход в окно отладки не зависит от флага сборки — он есть и в выпуске");
+        check(ui::settingsRowCount(ui::SettingsTab::Ui) == 5 &&
+              ui::settingsRowCount(ui::SettingsTab::Ui, true) == 6,
+              "строка входа — во вкладке «Интерфейс» на телефоне и на компьютере");
+    }
 
     for (const auto& sz : { std::array<i32, 3>{ 2400, 1080, 420 },
                             std::array<i32, 3>{ 1080, 2400, 420 },
@@ -7598,6 +7709,48 @@ void testQuestLogAnswersWhatToDoNow() {
 }
 
 // ------------------------------------------------------------
+// Автонастройка сменила графику сама — короткое уведомление игроку
+// (поручение автора 3 октября 2026). По направлению: «упрощена» или
+// «улучшена»; рядовое и короткое; одно направление — не чаще раза в
+// AUTOTUNE_NOTICE_GAP_S, иначе спуск по лестнице засыпал бы экран.
+// ------------------------------------------------------------
+void testAutoTuneNotice() {
+    group("автонастройка: короткое уведомление о смене графики");
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings().language = config::Language::Russian;
+    config::L().setLanguage(config::Language::Russian);
+    const std::string lowered = config::T(config::StrKey::Notif_GraphicsLowered);
+    const std::string raised  = config::T(config::StrKey::Notif_GraphicsRaised);
+    check(lowered == "Автонастройка: графика упрощена" &&
+          raised == "Автонастройка: графика улучшена", "тексты — короткие, по направлению");
+
+    ui::UiSystem sys;
+    auto count = [&](const std::string& t) {
+        usize n = 0;
+        for (const auto& x : sys.notices()) if (x.text == t) ++n;
+        return n;
+    };
+    sys.noteAutoTune(0, 100.0);
+    check(sys.notices().empty(), "решения не было — молчит");
+    sys.noteAutoTune(2, 100.0);
+    check(count(lowered) == 1 && sys.notices().front().priority == ui::theme::NotifyPriority::Low,
+          "снизила — «упрощена», рядовым коротким");
+    // Гаснет — и через пять секунд снова снижение: молчит, рано.
+    for (int i = 0; i < 300; ++i) sys.tickUi(1.f / 60.f);
+    check(sys.notices().empty(), "уведомление гаснет само");
+    sys.noteAutoTune(1, 105.0);
+    check(sys.notices().empty(), "то же направление раньше 20 с — молчит");
+    sys.noteAutoTune(-1, 106.0);
+    check(count(raised) == 1, "другое направление — своё уведомление");
+    for (int i = 0; i < 300; ++i) sys.tickUi(1.f / 60.f);
+    sys.noteAutoTune(3, 100.0 + ui::UiSystem::AUTOTUNE_NOTICE_GAP_S + 0.1);
+    check(count(lowered) == 1, "через 20 с — снова можно");
+
+    config::settings() = savedCfg;
+    config::L().setLanguage(savedCfg.language);
+}
+
+// ------------------------------------------------------------
 // Уведомления: очередь, приоритет, без спама.
 //
 // Слот был ОДИН: новое сообщение затирало предыдущее. «Предмет
@@ -8155,9 +8308,12 @@ void testSettingsButtonsWork() {
         return sys.settingsTab == ui::SettingsTab::Render ? sys.graphicsRowRect(i)
                                                           : sys.settingsLayout().row(i);
     };
+    // Окно строк «Графики» — под неподвижной плашкой оценки, ниже
+    // окна остальных вкладок.
     auto row = [&](u32 i) {
         frame();
         ui::SettingsLayout L = sys.settingsLayout();
+        if (sys.settingsTab == ui::SettingsTab::Render) L.view = sys.graphicsTabLayout().view;
         const ui::Rect r = rowRect(i);
         if (!L.fullyShown(r)) {
             if (r.y < L.view.y) sys.scrollSettingsTo(L.scroll - (L.view.y - r.y));
@@ -8288,9 +8444,10 @@ void testSettingsButtonsWork() {
         check(g.preset == config::GraphicsPreset::Custom,
               "ручная правка параметра пресета делает набор своим");
 
-        // Пресет — по кругу Auto, Low, Medium, High, и каждый ставит
+        // Пресет — по кругу Low, Medium, High (пресета Auto нет:
+        // замер снижает выбранный — это автонастройка), и каждый ставит
         // свои значения.
-        g.preset = config::GraphicsPreset::Auto;
+        g.preset = config::GraphicsPreset::High;
         tap(row((u32)ui::GfxRow::Preset));
         check(g.preset == config::GraphicsPreset::Low &&
               config::matchesLevel(g, config::QualityLevel::Low),
@@ -8301,7 +8458,18 @@ void testSettingsButtonsWork() {
               config::matchesLevel(g, config::QualityLevel::High),
               "за ним Medium и High");
         tap(row((u32)ui::GfxRow::Preset));
-        check(g.preset == config::GraphicsPreset::Auto, "и снова Auto");
+        check(g.preset == config::GraphicsPreset::Low, "и снова Low");
+
+        // Автонастройка — переключатель, личный: набор своим не делает.
+        g.preset = config::GraphicsPreset::High;
+        config::applyPreset(g);
+        g.autoTune = true;
+        const int seenTune = changes;
+        tap(row((u32)ui::GfxRow::AutoTune));
+        check(!g.autoTune && changes > seenTune, "автонастройка выключается нажатием, игра узнаёт");
+        check(g.preset == config::GraphicsPreset::High, "и пресет не сбивает");
+        tap(row((u32)ui::GfxRow::AutoTune));
+        check(g.autoTune, "и включается снова");
 
         // Личное — FOV, частота, яркость — набор своим не делает.
         g.preset = config::GraphicsPreset::High;

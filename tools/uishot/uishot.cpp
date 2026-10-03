@@ -266,6 +266,12 @@ struct Opts {
     /// Окно отладки: во сколько раз выдуманный кадр тяжелее обычного
     /// (--load 1.6) — так снимаются все ступени общей оценки.
     f32 debugLoad = 1.f;
+    /// Вкладка «Графика»: сколько ступеней автонастройка держит
+    /// снятыми (--tune 3) — плашка оценки показывает это.
+    int tuneDepth = 0;
+    /// HUD: уведомление автонастройки (--tune-notice 1 — «упрощена»,
+    /// -1 — «улучшена»).
+    int tuneNotice = 0;
     /// Презентация: какой кадр ролика и через сколько секунд от его
     /// начала (текст уже проявился). Отрицательная доля загрузки —
     /// ролик идёт; 0..1 — мир ещё строится.
@@ -376,6 +382,8 @@ static void fillDebugSample(ui::UiSystem& sys, int tab, f32 load) {
     std::array<dbg::Page, dbg::TAB_COUNT> pages{};
     for (u32 i = 0; i < dbg::TAB_COUNT; ++i) pages[i] = dbg::buildPage((dbg::Tab)i, in);
     sys.setDebugReport(dbg::buildHeader(in), dbg::perfScore(in), std::move(pages));
+    // Та же оценка — плашке вкладки «Графика».
+    sys.setPerfScore(dbg::perfScore(in));
     sys.setDebugTab((dbg::Tab)std::clamp(tab, 0, (int)dbg::TAB_COUNT - 1));
 
     crash::setEnabled(true);
@@ -463,6 +471,8 @@ int main(int argc, char** argv) {
         else if (k == "--preview") o.preview = next();
         else if (k == "--tab")    o.settingsTab = std::atoi(next());
         else if (k == "--load")   o.debugLoad = (f32)std::atof(next());
+        else if (k == "--tune")   o.tuneDepth = std::atoi(next());
+        else if (k == "--tune-notice") o.tuneNotice = std::atoi(next());
         else if (k == "--nav")    o.nav = next();
         else if (k == "--keyboard") o.keyboard = std::atoi(next()) != 0;
         else if (k == "--shot")   o.presentShot = std::atoi(next());
@@ -495,6 +505,7 @@ int main(int argc, char** argv) {
     config::applyPreset(config::settings().graphics);
     config::settings().joystickLeftHanded = !o.mirror;
     config::settings().uiScale = o.uiScale;
+    config::settings().graphics.tuneDepth = std::max(0, o.tuneDepth);
 
     ui::UiSystem sys;
     sys.setDensityDpi(o.dpi);
@@ -511,6 +522,15 @@ int main(int argc, char** argv) {
     // снимок проверяет раскладку, а не числа. Вкладка — --tab, нагрузка
     // (ступень общей оценки) — --load.
     if (o.screen == ui::Screen::Debug) fillDebugSample(sys, o.settingsTab, o.debugLoad);
+    if (o.tuneNotice != 0) {
+        sys.noteAutoTune(o.tuneNotice, 0.0);
+        // Уведомление проявляется; снимок — в покое, а не на первом кадре.
+        for (int i = 0; i < 18; ++i) sys.tickUi(1.f / 60.f);
+    }
+    // Вкладка «Графика»: плашка общей оценки — из того же снимка,
+    // ступень — по --load.
+    if (o.screen == ui::Screen::Settings && sys.settingsTab == ui::SettingsTab::Render)
+        fillDebugSample(sys, 0, o.debugLoad);
 
     // Главное меню и экраны, открытые из него: игры ещё нет.
     if (o.screen == ui::Screen::MainMenu) sys.atMainMenu = true;

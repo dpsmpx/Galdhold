@@ -1,6 +1,6 @@
 /**
  * @file frame_budget.cpp
- * @brief Рендер: решения по замеру кадра — пресет Auto и динамическое разрешение.
+ * @brief Рендер: решения по замеру кадра — автонастройка и динамическое разрешение.
  */
 #include "frame_budget.h"
 #include <algorithm>
@@ -15,25 +15,26 @@ f32 frameBudgetMs(config::FrameRate f) {
     return 1000.f / (f32)(cap ? cap : 60u);
 }
 
-// ---------------- AutoQuality ----------------
+// ---------------- AutoTune ----------------
 
-void AutoQuality::reset(config::QualityLevel start) {
-    level_ = start;
-    for (bool& b : cameDown_) b = false;
+void AutoTune::reset(u32 depth, u32 maxDepth) {
+    maxDepth_ = maxDepth;
+    depth_ = std::min(depth, maxDepth);
+    leftDown_.assign((usize)maxDepth + 1, false);
     warm_ = 0.f;
     window_ = 0.f;
+    headroom_ = 0.f;
     changes_ = 0;
     lastMedian_ = 0.f;
     samples_.clear();
 }
 
-bool AutoQuality::addFrame(f32 gpuMs, f32 budgetMs, f32 dt, bool busy, bool canGoUp) {
-    if (busy || !(gpuMs > 0.f) || !(budgetMs > 0.f) || !(dt > 0.f)) return false;
-    if (changes_ >= MAX_CHANGES) return false;
+bool AutoTune::addFrame(f32 ms, f32 budgetMs, f32 dt, bool busy, bool canGoUp) {
+    if (busy || !(ms > 0.f) || !(budgetMs > 0.f) || !(dt > 0.f)) return false;
 
     if (warm_ < WARMUP_SEC) { warm_ += dt; return false; }
 
-    samples_.push_back(gpuMs);
+    samples_.push_back(ms);
     window_ += dt;
     if (window_ < WINDOW_SEC) return false;
 
@@ -43,16 +44,24 @@ bool AutoQuality::addFrame(f32 gpuMs, f32 budgetMs, f32 dt, bool busy, bool canG
     std::nth_element(samples_.begin(), samples_.begin() + (std::ptrdiff_t)mid, samples_.end());
     lastMedian_ = samples_[mid];
     samples_.clear();
+    const f32 closed = window_;
     window_ = 0.f;
 
-    const u32 lvl = (u32)level_;
-    if (lastMedian_ > budgetMs * DOWN_FRAC && lvl > 0) {
-        cameDown_[lvl] = true;
-        level_ = (config::QualityLevel)(lvl - 1);
-    } else if (canGoUp && lastMedian_ < budgetMs * UP_FRAC &&
-               lvl + 1 < (u32)config::QualityLevel::Count && !cameDown_[lvl + 1]) {
-        level_ = (config::QualityLevel)(lvl + 1);
+    if (lastMedian_ > budgetMs * DOWN_FRAC) {
+        headroom_ = 0.f;
+        if (depth_ >= maxDepth_) return false;
+        const f32 over = lastMedian_ / budgetMs;
+        const u32 steps = over > THREE_STEPS ? 3u : over > TWO_STEPS ? 2u : 1u;
+        leftDown_[depth_] = true;
+        depth_ = std::min(maxDepth_, depth_ + steps);
+    } else if (canGoUp && lastMedian_ < budgetMs * UP_FRAC && depth_ > 0 &&
+               !leftDown_[depth_ - 1]) {
+        headroom_ += closed;
+        if (headroom_ < UP_HOLD_SEC) return false;
+        headroom_ = 0.f;
+        --depth_;
     } else {
+        headroom_ = 0.f;
         return false;
     }
     ++changes_;

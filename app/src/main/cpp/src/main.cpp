@@ -65,6 +65,7 @@
 #include "world/day_cycle.h"
 
 #include "render/render_system.h"
+#include "render/mesh_builder.h"
 #include "render/entity_layer.h"
 #include "render/iso_snapshot.h"
 #include "render/iso_png.h"
@@ -853,7 +854,7 @@ struct Engine final : platform::App {
     // его, пока вокруг не догрузятся ближние чанки (tickBootCover), и
     // растворяется.
 
-    enum class Boot : u8 { Off, World, Shaders, Sounds, SavedGame, Finish };
+    enum class Boot : u8 { Off, World, Probe, Shaders, Sounds, SavedGame, Finish };
     Boot boot_ = Boot::Off;
     /// Частота звукового потока, которую игра просит у вывода; под неё
     /// синтезируется банк.
@@ -951,7 +952,26 @@ struct Engine final : platform::App {
             makeWorld(bootSeed_);
             LOGI(continueSlot >= 0 ? "запуск: продолжаем прошлый мир"
                                    : "запуск: прошлого мира нет, создан случайный");
+            // Первый запуск — мини-замер дальности, тем же этапом «Мир»:
+            // игроку это та же подготовка мира.
+            if (cfg::settingsConst().graphics.viewDistanceLimit <= 0) {
+                probe_ = std::make_unique<RangeProbeRun>();
+                boot_ = Boot::Probe;
+                return;
+            }
             done(ui::BootStage::World, "мир");
+            boot_ = Boot::Shaders;
+            return;
+
+        case Boot::Probe:
+            crash::step("замер дальности");
+            if (!probeStep()) {
+                ls.setProgress(ui::BootStage::World, probe_->progress());
+                return;
+            }
+            probeFinish();
+            probe_.reset();
+            done(ui::BootStage::World, "мир и замер дальности");
             boot_ = Boot::Shaders;
             return;
 
@@ -1105,6 +1125,122 @@ struct Engine final : platform::App {
                  (double)msSince(bootStart_));
             return;
         }
+    }
+
+    // ---- Мини-замер дальности первого запуска ----
+    //
+    // Дальность прорисовки до 32 чанков по силам не всякому устройству
+    // (решение автора 2 октября 2026, ROADMAP «Настройки графики»).
+    // Один раз, при первом запуске, игра мерит сама: строит сетку 4 x 4
+    // чанков у точки появления — генерация каждого и меш внутренних
+    // 2 x 2 со всеми соседями, по одному чанку на кадр экрана загрузки,
+    // — и спрашивает память устройства. Предел ползунка и потолок
+    // памяти мира под него выводит world::rangeVerdict; итог ложится в
+    // settings.cfg и больше не пересчитывается.
+    struct RangeProbeRun {
+        static constexpr i32 SIDE = 4;
+        std::vector<std::unique_ptr<world::Chunk>> chunks;
+        std::vector<f64> genMs, meshMs;
+        f64 meshBytes = 0.0;
+        u32 meshed = 0;
+        i32 step = 0;
+        // Списки меша — свои, уходят вместе с замером.
+        std::vector<world::Quad> quads;
+        std::vector<render::VoxelVertex> verts;
+        std::vector<u32> indices;
+        world::ChunkCoord origin{};
+
+        static constexpr i32 STEPS = SIDE * SIDE + (SIDE - 2) * (SIDE - 2);
+        f32 progress() const { return (f32)step / (f32)STEPS; }
+        world::Chunk* at(i32 x, i32 z) const {
+            if (x < 0 || z < 0 || x >= SIDE || z >= SIDE) return nullptr;
+            return chunks[(usize)(z * SIDE + x)].get();
+        }
+    };
+    std::unique_ptr<RangeProbeRun> probe_;
+
+    /// Настройки графики, которыми рисуется кадр: выбранные со
+    /// снижением автонастройки. До рендера — выбранные.
+    const cfg::GraphicsSettings& effectiveGraphics() const {
+        return render ? render->effectiveGraphics() : cfg::settingsConst().graphics;
+    }
+
+    /// Шаг замера: один чанк. true — замер кончился.
+    bool probeStep() {
+        RangeProbeRun& p = *probe_;
+        constexpr i32 SIDE = RangeProbeRun::SIDE;
+        if (p.step == 0) {
+            p.origin = { (i32)std::floor(playerSpawn.x / (f32)world::CHUNK_SIZE) - 1,
+                         (i32)std::floor(playerSpawn.z / (f32)world::CHUNK_SIZE) - 1 };
+            p.chunks.resize((usize)(SIDE * SIDE));
+        }
+        if (p.step < SIDE * SIDE) {
+            // Генерация — та же, что у задачи мира, но в свой чанк вне
+            // мира: мир не трогается.
+            const i32 x = p.step % SIDE, z = p.step / SIDE;
+            auto c = std::make_unique<world::Chunk>();
+            c->coord = { p.origin.x + x, 0, p.origin.z + z };
+            const f64 t0 = dbg::now();
+            world->source().generate(*c);
+            p.genMs.push_back((dbg::now() - t0) * 1000.0);
+            p.chunks[(usize)p.step] = std::move(c);
+        } else {
+            // Меш — у внутренних, со всеми четырьмя соседями: так он
+            // такой же, как в мире. Вершины — те, что уйдут в видеопамять.
+            const i32 k = p.step - SIDE * SIDE;
+            const i32 x = 1 + k % (SIDE - 2), z = 1 + k / (SIDE - 2);
+            world::ChunkNeighbors nb;
+            nb.nx = p.at(x - 1, z); nb.px = p.at(x + 1, z);
+            nb.nz = p.at(x, z - 1); nb.pz = p.at(x, z + 1);
+            p.quads.clear();
+            const f64 t0 = dbg::now();
+            world::buildGreedyMesh(*p.at(x, z), nb, p.quads);
+            u32 opaque = 0;
+            render::buildChunkVertices(*p.at(x, z), p.quads, p.verts, p.indices, opaque);
+            p.meshMs.push_back((dbg::now() - t0) * 1000.0);
+            p.meshBytes += (f64)(p.verts.size() * sizeof(render::VoxelVertex) +
+                                 p.indices.size() * sizeof(u32));
+            ++p.meshed;
+        }
+        ++p.step;
+        return p.step >= RangeProbeRun::STEPS;
+    }
+
+    /// Итог замера: предел ползунка и потолок мира — в настройки.
+    void probeFinish() {
+        RangeProbeRun& p = *probe_;
+        auto median = [](std::vector<f64> v) {
+            if (v.empty()) return -1.0;
+            std::nth_element(v.begin(), v.begin() + (long)(v.size() / 2), v.end());
+            return v[v.size() / 2];
+        };
+        // Медиана, а не среднее: первый чанк строит ещё и плитку
+        // гидросети, и один такой выброс не про скорость подгрузки.
+        const f64 gen = median(p.genMs), mesh = median(p.meshMs);
+        world::RangeProbe rp;
+        rp.chunkMs   = gen + world::RANGE_MESH_PASSES * mesh;
+        rp.workers   = jobs::gJobs.workerCount();
+        rp.meshBytes = p.meshed ? p.meshBytes / (f64)p.meshed : -1.0;
+        platform::MemoryInfo mem;
+        services_.sampleMemory(mem);
+        rp.availBytes = mem.availBytes;
+        rp.totalBytes = mem.totalBytes;
+        const world::RangeVerdict v =
+            world::rangeVerdict(rp, cfg::VIEW_DISTANCE_SAFE, cfg::VIEW_DISTANCE_MAX);
+
+        auto& st = cfg::settings();
+        st.graphics.viewDistanceLimit = v.limit;
+        // Вверх до мегабайта: потолок обязан вместить круг предела.
+        st.graphics.worldMemoryMb = (i32)((v.worldBudget + (1ull << 20) - 1) >> 20);
+        st.clamp();
+        st.save(settingsPath);
+        if (world) world->setMemoryBudget((usize)st.graphics.worldMemoryMb << 20);
+        LOGI("замер дальности: чанк %.1f мс (генерация %.1f, меш %.1f), потоков %u, "
+             "меш %.0f КБ; память %lld из %lld МБ — по памяти %d, по подгрузке %d, "
+             "предел %d чанков, потолок мира %d МБ",
+             rp.chunkMs, gen, mesh, rp.workers, rp.meshBytes / 1024.0,
+             (long long)(mem.availBytes >> 20), (long long)(mem.totalBytes >> 20),
+             v.byMemory, v.byLoad, v.limit, st.graphics.worldMemoryMb);
     }
 
     /// Доля чанков ближнего круга (радиус 4, не дальше прорисовки)
@@ -1384,6 +1520,10 @@ struct Engine final : platform::App {
         worldSeed = seed;
         world = std::make_unique<world::ChunkManager>(
             seed, cfg::settingsConst().graphics.viewDistance);
+        // Потолок памяти мира — по мини-замеру первого запуска: ровно
+        // под предел ползунка дальности этого устройства.
+        if (const i32 mb = cfg::settingsConst().graphics.worldMemoryMb; mb > 0)
+            world->setMemoryBudget((usize)mb << 20);
         // Правки игрока — и записываются, и накладываются на каждый
         // строящийся чанк: ушедший из памяти и построенный заново чанк
         // обязан вернуться с ними, а не таким, каким его сделал мир.
@@ -2152,7 +2292,7 @@ struct Engine final : platform::App {
                        menuDay_.sunElevation(), dt);
         const glm::vec3 eye = render->camera().position();
         precip.setDensity(render::particleBudget(
-            cfg::settingsConst().graphics.particles).precipDensity);
+            effectiveGraphics().particles).precipDensity);
         precip.update(*world, eye, weather.precip(), weather.snowMix(),
                       weather.wind(), dt);
         world::particles().update(*world, eye, dt);
@@ -2228,7 +2368,7 @@ struct Engine final : platform::App {
         touch.setJoystickKeepOut(0.f, 0.f, 0.f, 0.f);
 
         P.precip().setDensity(render::particleBudget(
-            cfg::settingsConst().graphics.particles).precipDensity);
+            effectiveGraphics().particles).precipDensity);
         P.update(dt);
         if (P.takeLightsChanged()) render->invalidateLights();
 
@@ -3122,7 +3262,7 @@ struct Engine final : platform::App {
             // Частицы и погода из настроек: сколько капель летает вокруг
             // глаза. Сама погода — сила дождя, тучи, снег — не меняется.
             precip.setDensity(render::particleBudget(
-                cfg::settingsConst().graphics.particles).precipDensity);
+                effectiveGraphics().particles).precipDensity);
             precip.update(*world, eye, weather.precip(), weather.snowMix(),
                           weather.wind(), dt);
 
@@ -3231,7 +3371,9 @@ struct Engine final : platform::App {
         world->update(participantCenters_);
 
         unloadTimer += dt;
-        if (unloadTimer >= 2.0f) {
+        // Подгрузка упёрлась в потолок памяти — выгрузка раньше
+        // обычных двух секунд: недостающие чанки ждут места.
+        if (unloadTimer >= 2.0f || (world->cappedLastUpdate() && unloadTimer >= 0.25f)) {
             unloadTimer = 0.f;
             auto toUnload = world->collectUnloadCandidates(participantCenters_);
 
@@ -3420,7 +3562,7 @@ struct Engine final : platform::App {
         if (render && presentation_) {
             present::Presentation& P = *presentation_;
             const render::ParticleBudget budget =
-                render::particleBudget(cfg::settingsConst().graphics.particles);
+                render::particleBudget(effectiveGraphics().particles);
             render::precipInstances(P.precip(), 0.f, render->camera().position(),
                                     precipInstances, budget);
             entityLayer_.setPrecip(precipInstances.data(), (u32)precipInstances.size());
@@ -3438,7 +3580,9 @@ struct Engine final : platform::App {
             overlayPlayer_ = &P.hero();
             overlayWorld_  = &P.world();
             render->prepareFrame(vk, P.world(), P.registry(), t, dt);
-            if (render->takeAutoChange()) cfg::settings().save(settingsPath);
+            if (render->takeTuneChange()) cfg::settings().save(settingsPath);
+            // Ролику уведомления поверх кадра не нужны.
+            (void)render->takeTuneNotice();
             return;
         }
 
@@ -3452,7 +3596,7 @@ struct Engine final : platform::App {
             const physics::RayHit hit = aiming ? player->targetBlock(*world)
                                                : physics::RayHit{};
             const render::ParticleBudget budget =
-                render::particleBudget(cfg::settingsConst().graphics.particles);
+                render::particleBudget(effectiveGraphics().particles);
             render::precipInstances(precip, weather.snowMix(),
                                     render->camera().position(), precipInstances, budget);
             entityLayer_.setPrecip(precipInstances.data(), (u32)precipInstances.size());
@@ -3472,9 +3616,12 @@ struct Engine final : platform::App {
             overlayPlayer_ = player.get();
             overlayWorld_  = world.get();
             render->prepareFrame(vk, *world, registry, timeSec, dt, drawAlpha_);
-            // Пресет Auto сменил уровень по замеру — настройки поменялись
-            // сами и должны пережить перезапуск.
-            if (render->takeAutoChange()) cfg::settings().save(settingsPath);
+            // Автонастройка сменила глубину по замеру — настройки
+            // поменялись сами и должны пережить перезапуск; игроку —
+            // короткое уведомление, почему картинка сменилась сама.
+            if (render->takeTuneChange()) cfg::settings().save(settingsPath);
+            if (const i32 d = render->takeTuneNotice(); d != 0 && ui)
+                ui->noteAutoTune(d, dbg::now());
         }
         // Кнопка HUD объяснила себя — второй раз подсказки не будет и
         // после перезапуска (И19).
@@ -4014,6 +4161,21 @@ struct Engine final : platform::App {
             if (!debugWasOpen_ || dm.snapshot().seq != debugFedSeq_) feedDebugWindow(tNow);
         }
         debugWasOpen_ = debugOpen;
+
+        // Плашка вкладки «Графика»: та же оценка, тем же путём — память
+        // в фоне, балл раз в окно сборщика и сразу при открытии.
+        const bool scoreOpen = ui && ui->perfScoreWanted();
+        if (scoreOpen) {
+            sysSampler_.request(services_, tNow);
+            if (!scoreWasOpen_ || dm.snapshot().seq != scoreFedSeq_) {
+                dbg::GameState g;
+                fillDebugState(g);
+                const platform::SystemSampler::Sample sys = sysSampler_.latest();
+                ui->setPerfScore(dbg::perfScore(dbg::Inputs{ dm.snapshot(), sys, g, tNow }));
+                scoreFedSeq_ = dm.snapshot().seq;
+            }
+        }
+        scoreWasOpen_ = scoreOpen;
     }
 
     // ---- Окно отладки ----
@@ -4022,6 +4184,8 @@ struct Engine final : platform::App {
     bool deviceInfoRead_ = false;
     bool debugWasOpen_ = false;
     u64  debugFedSeq_ = 0;
+    bool scoreWasOpen_ = false;
+    u64  scoreFedSeq_ = 0;
     std::string gpuName_, gpuApi_;
 
     /// Строки окна отладки из снимка сборщика, памяти и состояния игры.
@@ -4097,9 +4261,10 @@ struct Engine final : platform::App {
             g.lights = gs.lights;
             const auto& gr = cfg::settingsConst().graphics;
             g.preset = cfg::toKey(gr.preset);
-            if (gr.preset == cfg::GraphicsPreset::Auto)
-                g.preset += gr.autoLevel == 0 ? "/low" : gr.autoLevel == 2 ? "/high" : "/medium";
-            g.viewDistance = gr.viewDistance;
+            // Автонастройка — сколько ступеней из скольких снято.
+            if (gr.autoTune)
+                g.preset += "/tune " + std::to_string(gs.tuneDepth) + "/" + std::to_string(gs.tuneSteps);
+            g.viewDistance = render->effectiveGraphics().viewDistance;
         }
         if (ui) g.uiVertices = ui->lastVertices();
 
@@ -4303,7 +4468,9 @@ struct Engine final : platform::App {
             // сопоставить с настройками: «20 мс» при MSAA 4x и
             // трёх каскадах теней и при Low — разные истории.
             if (render) {
-                const auto& g  = cfg::settingsConst().graphics;
+                // Действующие настройки — с автонастройкой: ими и
+                // нарисован кадр.
+                const auto& g  = render->effectiveGraphics();
                 const auto& gs = render->graphicsState();
                 LOGI("графика: пресет %s%s | угол %.0f° | сцена %ux%u (%u%%) на экране %ux%u, "
                      "%s%s | сглаживание %s, отсчётов %u | тени %s: каскадов %u, карта %u, "
@@ -4311,8 +4478,8 @@ struct Engine final : platform::App {
                      "частицы %s, углы %s, существа %s, детали %s | кадры %s, "
                      "ожидание предела %.1f мс | дальность %d | пересборок конвейеров %u",
                      cfg::toKey(g.preset),
-                     g.preset == cfg::GraphicsPreset::Auto
-                         ? (g.autoLevel == 0 ? "/low" : g.autoLevel == 2 ? "/high" : "/medium") : "",
+                     g.autoTune ? (", автонастройка " + std::to_string(gs.tuneDepth) + "/" +
+                                   std::to_string(gs.tuneSteps)).c_str() : "",
                      (double)g.fov,
                      gs.sceneExtent.width, gs.sceneExtent.height, gs.scalePct,
                      gs.screenExtent.width, gs.screenExtent.height,

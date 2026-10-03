@@ -13,6 +13,7 @@
 #include "../world/chunk.h"
 #include <algorithm>
 #include <cmath>
+#include <string>
 #include <vector>
 
 namespace ui {
@@ -50,6 +51,18 @@ GraphicsTabLayout graphicsTabLayoutFor(const SettingsLayout& L) {
     G.headerH = std::round(L.rowH * 0.55f);
     const f32 innerW = L.panel.w - L.pad * 2.f;
     const u32 cols = std::max(1u, (u32)((innerW + L.colGap + 0.5f) / (L.colW + L.colGap)));
+    // Плашка оценки — над группами и шириной с их колонки, строки
+    // листаются под ней (поручение автора 2 октября 2026, ROADMAP
+    // «Настройки графики»). На мониторе колонок меньше, чем места, и
+    // плашка во всю панель висела бы пустой полосой.
+    {
+        const u32 used = std::min(cols, GROUP_COUNT);
+        const f32 w = std::min(L.view.w, (f32)used * L.colW + (f32)(used - 1) * L.colGap);
+        const f32 scoreH = std::round(L.rowH * 0.75f);
+        G.score  = { L.view.x, L.view.y, w, scoreH };
+        G.fixedH = scoreH + L.rowGap;
+        G.view   = { L.view.x, L.view.y + G.fixedH, L.view.w, std::max(0.f, L.view.h - G.fixedH) };
+    }
 
     auto groupH = [&](u32 g) {
         return G.headerH + L.rowGap + (f32)groupRows(GROUPS[g]) * (L.rowH + L.rowGap);
@@ -88,7 +101,7 @@ GraphicsTabLayout graphicsTabLayoutFor(const SettingsLayout& L) {
     search(search, 0, 0);
 
     f32 colY[GROUP_COUNT] = {};
-    const f32 top = L.panel.y + L.pad - L.scroll;
+    const f32 top = G.view.y - L.scroll;
     for (u32 g = 0; g < GROUP_COUNT; ++g) {
         const u32 c = bestSplit[g];
         const f32 x = L.panel.x + L.pad + (f32)c * (L.colW + L.colGap);
@@ -102,7 +115,6 @@ GraphicsTabLayout graphicsTabLayoutFor(const SettingsLayout& L) {
         colY[c] = y - top;
         G.contentH = std::max(G.contentH, colY[c] - L.rowGap);
     }
-    G.view = L.view;
     return G;
 }
 
@@ -114,8 +126,11 @@ Rect UiSystem::graphicsRowRect(u32 row) const {
 void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
     auto& g = cfg::settings().graphics;
     const GraphicsTabLayout G = graphicsTabLayout();
-    const SettingsLayout L = settingsLayout();
-    auto shown = [&L](const Rect& r) { return L.shown(r); };
+    // Видна ли строка — по окну под плашкой: строка, уехавшая под
+    // плашку, не ловит касаний, предназначенных плашке.
+    auto shown = [&G](const Rect& r) {
+        return r.y < G.view.y + G.view.h && r.y + r.h > G.view.y;
+    };
 
     // Заголовки групп — мелким вторичным текстом: они делят список, а
     // не спорят с ним за внимание.
@@ -171,10 +186,9 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
     // ---- Основное ----
     {
         // Custom в круг не входит: его не выбирают, в него попадают,
-        // поменяв параметр руками. Показывается он пятым значением.
-        const char* names[5] = { T(StrKey::Gfx_Auto), T(StrKey::Gfx_Low),
-                                 T(StrKey::Gfx_Medium), T(StrKey::Gfx_High),
-                                 T(StrKey::Gfx_Custom) };
+        // поменяв параметр руками. Показывается он четвёртым значением.
+        const char* names[4] = { T(StrKey::Gfx_Low), T(StrKey::Gfx_Medium),
+                                 T(StrKey::Gfx_High), T(StrKey::Gfx_Custom) };
         const Rect r = G.rows[(u32)GfxRow::Preset];
         if (shown(r)) {
             const u32 cur = (u32)g.preset;
@@ -194,7 +208,19 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
                 cfg::applyPreset(gg);
                 notifySettingsChanged();
             });
-            cycleWidget(ui_, r, idx, T(StrKey::Gfx_Preset), names, 5, &cur);
+            cycleWidget(ui_, r, idx, T(StrKey::Gfx_Preset), names, 4, &cur);
+        }
+    }
+    // Автонастройка — личная: пресет её не трогает, Custom не делает.
+    {
+        const Rect r = G.rows[(u32)GfxRow::AutoTune];
+        if (shown(r)) {
+            const int idx = ui_.pushInteractiveRect(r, [personal]() {
+                auto& gg = cfg::settings().graphics;
+                gg.autoTune = !gg.autoTune;
+                personal();
+            });
+            toggleWidget(ui_, r, idx, &g.autoTune, T(StrKey::Gfx_AutoTune));
         }
     }
     slider(GfxRow::Fov, StrKey::Gfx_Fov, g.fov, cfg::FOV_MIN, cfg::FOV_MAX, 1.f,
@@ -208,8 +234,10 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
                gg.renderScale = nv;
                custom();
            });
+    // Предел — по мини-замеру первого запуска: сколько держат память
+    // и подгрузка этого устройства (GraphicsSettings::viewDistanceMax).
     slider(GfxRow::ViewDistance, StrKey::Settings_ViewDistance, (f32)g.viewDistance,
-           (f32)cfg::VIEW_DISTANCE_MIN, (f32)cfg::VIEW_DISTANCE_MAX, 1.f,
+           (f32)cfg::VIEW_DISTANCE_MIN, (f32)g.viewDistanceMax(), 1.f,
            // Чанками игрок не мерит: дальность — в метрах (блок — метр).
            SliderUnit::Meters, (f32)world::CHUNK_SIZE, [custom](float v) {
                auto& gg = cfg::settings().graphics;
@@ -281,6 +309,72 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
         const char* names[2] = { T(StrKey::Gfx_Low), T(StrKey::Gfx_High) };
         cycle(GfxRow::ObjectDetail, StrKey::Gfx_ObjectDetail, names, 2, (u32)g.objectDetail,
               [custom](u32 v) { cfg::settings().graphics.objectDetail = (cfg::ObjectDetail)v; custom(); });
+    }
+}
+
+void UiSystem::drawGraphicsScore(const Rect& r) {
+    // Та же оценка, что в окне отладки, но для игрока: подписи
+    // словарём, ступень словом, цветом и шкалой из пяти делений.
+    // Неподвижна: игрок крутит настройку и видит, что стало с кадром.
+    const dbg::PerfScore& ps = perfScore_;
+    const bool known = ps.known();
+    const UiColor tone = known ? perfGradeColor(ps.grade) : theme::TextSecondary;
+    ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), theme::PanelRaised);
+    ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
+                       layout_.dp(theme::STROKE_DP), theme::Stroke);
+    // Полоса цвета ступени слева — как у плашки окна отладки.
+    ui_.rect(r.x, r.y, layout_.dp(theme::STROKE_SELECTED_DP), r.h, tone);
+
+    const f32 inner = layout_.dp(theme::SPACE_M_DP);
+    const f32 gap   = layout_.dp(theme::SPACE_S_DP);
+    static constexpr StrKey GRADES[dbg::GRADE_COUNT] = {
+        StrKey::Gfx_PerfExcellent, StrKey::Gfx_PerfGood, StrKey::Gfx_PerfNormal,
+        StrKey::Gfx_PerfBad, StrKey::Gfx_PerfCritical,
+    };
+    const char* label = T(StrKey::Gfx_PerfScore);
+    const std::string value = known ? std::to_string((int)ps.score) : std::string("--");
+    const char* grade = known ? T(GRADES[(u32)ps.grade]) : T(StrKey::Gfx_PerfMeasuring);
+
+    // Подпись — ступенью подписей настроек, балл — на ступень крупнее,
+    // как в окне отладки. Не влезло в ширину — ужимаются обе вместе.
+    const f32 cell = std::round(r.h * 0.32f);
+    const f32 meterW = known ? cell * (f32)dbg::GRADE_COUNT + layout_.dp(2.f) * (f32)(dbg::GRADE_COUNT - 1)
+                             : 0.f;
+    f32 ls = ui_.widgetTextScale();
+    f32 vs = std::max(ls, theme::TEXT_BODY);
+    auto need = [&](f32 l, f32 v) {
+        return inner + ui_.textWidth(label, l) + gap + ui_.textWidth(value, v) + gap +
+               ui_.textWidth(grade, l) + (known ? gap + meterW : 0.f) + inner;
+    };
+    const f32 w = need(ls, vs);
+    if (w > r.w) {
+        const f32 k = r.w / w;
+        ls *= k;
+        vs *= k;
+    }
+    // Слева направо: подпись, балл, ступень словом, шкала. Балл стоит
+    // сразу за подписью — на одном месте, какая бы ни была ступень.
+    f32 x = r.x + inner;
+    const f32 ly = r.y + (r.h - ui_.textHeight(ls)) * 0.5f;
+    ui_.text(label, x, ly, ls, theme::TextSecondary);
+    x += ui_.textWidth(label, ls) + gap;
+    ui_.text(value, x, r.y + (r.h - ui_.textHeight(vs)) * 0.5f, vs, tone);
+    x += ui_.textWidth(value, vs) + gap;
+    ui_.text(grade, x, ly, ls, tone);
+    x += ui_.textWidth(grade, ls) + gap;
+    if (known) {
+        drawPerfMeter(x, r.y + (r.h - cell) * 0.5f, cell, ps.grade, tone);
+        x += meterW + gap * 2.f;
+    }
+    // Сколько ступеней автонастройка держит снятыми: игрок видит, что
+    // картинка сейчас проще выбранной, и почему.
+    const auto& gs = cfg::settingsConst().graphics;
+    if (gs.autoTune && gs.tuneDepth > 0) {
+        const std::string t = std::string(T(StrKey::Gfx_AutoTune)) + ": -" +
+                              std::to_string(gs.tuneDepth);
+        const f32 ts = std::min(ls, ui_.fitScale(t.c_str(), r.x + r.w - inner - x, ls));
+        if (ui_.textWidth(t, ts) <= r.x + r.w - inner - x)
+            ui_.text(t, x, r.y + (r.h - ui_.textHeight(ts)) * 0.5f, ts, theme::Accent);
     }
 }
 
