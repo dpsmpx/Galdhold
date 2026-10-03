@@ -431,8 +431,9 @@ public:
     /// выходила 20..36 dp при норме 48: кнопка меню — 3.2 мм при
     /// подушечке пальца 8..10 мм.
     void setDensityDpi(i32 dpi);
-    /// Монитор (platform::Services::desktop): интерфейс крупнее, чем
-    /// по одной плотности (theme::FIT_DESKTOP_SHORT_SIDE_DP).
+    /// Монитор (platform::Services::desktop): наведение мышью и прочее,
+    /// что есть только на компьютере. Масштаб интерфейса от этого не
+    /// зависит — он один на всех устройствах (Р16, theme::Metrics::fittedTo).
     void setDesktop(bool on) { desktop_ = on; rebuildLayout(); }
     bool desktop() const { return desktop_; }
     /// Видны ли на HUD круглые кнопки — играют пальцем (К5, W3).

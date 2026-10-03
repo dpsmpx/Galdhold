@@ -5396,46 +5396,68 @@ void testDesktopKeysAndPadButtons() {
 }
 
 // ------------------------------------------------------------
-// Интерфейс на мониторе (К5, W5; docs/audits/UI_UX_AUDIT_V1.md, И2).
+// Один масштаб на любом устройстве (Р16, решение автора 3 октября
+// 2026; прежде — К5, W5, И2).
 //
-// При масштабе Windows 100 % (160 dpi) dp давал 0,8 пикселя: по
-// короткой стороне 1080 пикселей помещалось 1350 dp, интерфейс был в
-// 2,5 раза мельче, чем на телефоне, а Body — один пиксель экрана на
-// пиксель шрифта.
+// Точка интерфейса шла от плотности экрана, на мониторе — с подгонкой
+// до 540 по короткой стороне: телефону доставалось 450–514 точек,
+// монитору 540, планшету около 1140, и окна перестраивались по месту.
+// Теперь холст 960 x 540 вписан в экран на любом устройстве, а точка
+// не мельче нижней границы по плотности.
 // ------------------------------------------------------------
 void testMonitorScale() {
-    group("монитор: интерфейс по короткой стороне — как на телефоне");
-    struct Sz { i32 w, h, dpi; };
-    const Sz MONITORS[] = { { 1920, 1080, 160 }, { 1366, 768, 160 },
-                            { 2560, 1440, 240 }, { 3840, 2160, 240 }, { 3440, 1440, 160 } };
-    std::string small, shortSide;
-    for (const Sz& s : MONITORS) {
-        UiRig rig(s.w, s.h, s.dpi, true);
+    group("масштаб: холст 960 x 540 вписан в любой экран (Р16)");
+    struct Sz { i32 w, h, dpi; bool desktop; };
+    const Sz SCREENS[] = {
+        { 1920, 1080, 160, true },  { 1366, 768, 160, true },   { 2560, 1440, 240, true },
+        { 3840, 2160, 240, true },  { 3440, 1440, 160, true },  { 2400, 1080, 420, false },
+        { 2306, 1080, 440, false }, { 1280, 720, 320, false },  { 2560, 1600, 280, false },
+        { 2000, 1200, 240, false }, { 1024, 768, 160, false },
+    };
+    std::string small, notFit;
+    for (const Sz& s : SCREENS) {
+        UiRig rig(s.w, s.h, s.dpi, s.desktop);
         const f32 dp1 = rig.sys.layout().dp(1.f);
         const f32 unit = rig.sys.layout().dp(ui::theme::TEXT_DP_PER_UNIT);
         const f32 body = std::floor(ui::theme::TEXT_BODY * unit + 0.5f);
         char tag[48];
         std::snprintf(tag, sizeof(tag), " %dx%d@%d", s.w, s.h, s.dpi);
-        if (body < 2.f) small += tag;
-        const f32 sd = (f32)std::min(s.w, s.h) / dp1;
-        if (sd < 500.f || sd > 560.f) shortSide += tag;
+        if (s.desktop && body < 2.f) small += tag;
+        // Холст влезает, и по одной из сторон — вплотную.
+        const f32 cw = (f32)s.w / dp1, ch = (f32)s.h / dp1;
+        const bool fits = cw >= ui::theme::CANVAS_W_DP - 0.5f && ch >= ui::theme::CANVAS_H_DP - 0.5f;
+        const bool tight = std::fabs(cw - ui::theme::CANVAS_W_DP) < 0.5f ||
+                           std::fabs(ch - ui::theme::CANVAS_H_DP) < 0.5f;
+        if (!fits || !tight) notFit += tag;
     }
-    std::string m = "Body — не меньше 2 пикселей на пиксель шрифта:" + (small.empty() ? " везде" : small);
+    std::string m = "на мониторе Body — не меньше 2 пикселей на пиксель шрифта:" +
+                    (small.empty() ? " везде" : small);
     check(small.empty(), m.c_str());
-    m = "по короткой стороне — около 540 dp:" + (shortSide.empty() ? " везде" : shortSide);
-    check(shortSide.empty(), m.c_str());
+    m = "холст 960 x 540 вписан вплотную по одной из сторон:" + (notFit.empty() ? " везде" : notFit);
+    check(notFit.empty(), m.c_str());
 
-    // Телефон и планшет не меняются: их держат в руках, мера по плотности.
+    // Монитор, телефон и планшет одной пропорции — один масштаб в
+    // точках: признак монитора и плотность его не меняют.
     {
-        UiRig phone(2400, 1080, 420), tablet(2000, 1200, 240);
-        UiRig phonePc(2400, 1080, 420, true);
-        check(std::fabs(phone.sys.layout().dp(1.f) - phonePc.sys.layout().dp(1.f)) < 1e-4f,
-              "телефон, у которого по короткой стороне меньше, — не увеличивается");
-        check(std::fabs(tablet.sys.layout().dp(1.f) - 1.2f) < 1e-3f,
-              "планшет без признака монитора — по плотности, как был");
+        UiRig phone(1920, 1080, 420), monitor(1920, 1080, 160, true), tablet(1920, 1080, 280);
+        check(std::fabs(phone.sys.layout().dp(1.f) - monitor.sys.layout().dp(1.f)) < 1e-4f &&
+              std::fabs(tablet.sys.layout().dp(1.f) - monitor.sys.layout().dp(1.f)) < 1e-4f,
+              "1920x1080 — одна точка на телефоне, мониторе и планшете");
     }
 
-    // Ползунок «Масштаб интерфейса» действует и на мониторе.
+    // Нижняя граница: маленький плотный экран холст не вмещает, но
+    // точка не мельче FIT_MIN от обычной по плотности.
+    {
+        UiRig tiny(1600, 720, 560);
+        const f32 floor = 560.f / 160.f * ui::theme::UI_BASE_SCALE * ui::theme::FIT_MIN;
+        char t[160];
+        std::snprintf(t, sizeof(t), "1600x720 при 560 dpi: точка %.2f, граница %.2f — холст не ужимает ниже",
+                      (double)tiny.sys.layout().dp(1.f), (double)floor);
+        check(std::fabs(tiny.sys.layout().dp(1.f) - floor) < 1e-3f &&
+              720.f / tiny.sys.layout().dp(1.f) < ui::theme::CANVAS_H_DP, t);
+    }
+
+    // Ползунок «Масштаб интерфейса» действует поверх.
     {
         UiRig a(1920, 1080, 160, true);
         const f32 base = a.sys.layout().dp(1.f);
@@ -8188,11 +8210,11 @@ void testUiCompactAndClosable() {
         check(std::fabs(base.dp(48.f) - 48.f * 420.f / 160.f * ui::theme::UI_BASE_SCALE) < 0.01f &&
               ui::theme::UI_BASE_SCALE < 1.f, m);
 
-        // Телефон пользователя: по короткой стороне места хватает, и
-        // подгонка ничего не добавляет.
+        // Телефон пользователя: холст 960 x 540 вписан по высоте (Р16).
         const ui::HudLayout phone(2306.f, 1080.f, base, ui::SafeInsets{});
-        check(std::fabs(phone.metrics().fit - ui::theme::UI_BASE_SCALE) < 1e-4f,
-              "на телефоне 2306x1080 интерфейс только ужат, не подогнан");
+        std::snprintf(m, sizeof(m), "телефон 2306x1080: холст по высоте — %.0f точек (540)",
+                      (double)(1080.f / phone.dp(1.f)));
+        check(std::fabs(1080.f / phone.dp(1.f) - ui::theme::CANVAS_H_DP) < 0.5f, m);
 
         // Маленький и очень плотный экран: 720 точек при 560 dpi —
         // всего 257 dp высоты. Подгонка ужимает ещё, но не ниже предела.

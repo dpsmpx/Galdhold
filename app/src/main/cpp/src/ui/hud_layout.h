@@ -485,8 +485,16 @@ public:
     // стоит от края на своём отступе, и значки, отмеренные от края
     // отдельно, на плотном экране наезжали прямо на него.
     static constexpr u32 STATUS_ICONS = 4;   ///< огонь, холод, оглушение, яд
+    /// Подпись значка — до четырёх букв («FIRE», «COLD»).
+    static constexpr u32 STATUS_LABEL_CHARS = 4;
     Rect statusIcon(u32 i) const {
-        const f32 s = dp(STATUS_ICON_DP), g = dp(theme::SPACE_XS_DP);
+        // Не уже подписи при самом мелком шрифте: на маленьком экране у
+        // нижней границы масштаба (Р16) пиксель шрифта не мельчает
+        // дальше одного пикселя экрана, а значок в 24 точки — мельчает,
+        // и «FIRE» вылезал за рамку.
+        const f32 label = (f32)STATUS_LABEL_CHARS * 6.f * glyphPx(theme::TEXT_CAPTION)
+                        + dp(2.f) * 2.f;
+        const f32 s = std::max(dp(STATUS_ICON_DP), label), g = dp(theme::SPACE_XS_DP);
         const Rect xb = xpBar();
         const f32 navLeft = right() - dp(theme::SPACE_L_DP)
                           - dp(theme::TOUCH_REGULAR_DP);
@@ -1348,9 +1356,12 @@ public:
     /// Высота строки текста ступени `scale` в пикселях — как её
     /// считает UiContext::textHeight: буквы идут по TEXT_DP_PER_UNIT
     /// точек на единицу ступени, с округлением пикселя шрифта.
-    f32 textPx(f32 scale) const {
+    f32 textPx(f32 scale) const { return 7.f * glyphPx(scale); }
+    /// Пиксель шрифта ступени `scale` — как UiContext::glyphPx: не
+    /// меньше одного пикселя экрана.
+    f32 glyphPx(f32 scale) const {
         const f32 g = std::floor(scale * dp(theme::TEXT_DP_PER_UNIT) + 0.5f);
-        return 7.f * (g < 1.f ? 1.f : g);
+        return g < 1.f ? 1.f : g;
     }
 
     /// Форма сумки.

@@ -60,7 +60,6 @@ void UiSystem::setDensityDpi(i32 dpi) {
 void UiSystem::rebuildLayout() {
     auto m = theme::Metrics::fromDensityDpi(
         densityDpi_, cfg::settingsConst().uiScale);
-    m.desktop = desktop_;
     // Безопасная зона пока нулевая: система сама держит окно вне
     // выреза, пока манифест не просит SHORT_EDGES. Место для неё
     // заведено, чтобы правка была в одном месте, а не в четырнадцати.
