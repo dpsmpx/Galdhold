@@ -223,8 +223,10 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
                gg.renderScale = nv;
                custom();
            });
+    // Предел — по мини-замеру первого запуска: сколько держат память
+    // и подгрузка этого устройства (GraphicsSettings::viewDistanceMax).
     slider(GfxRow::ViewDistance, StrKey::Settings_ViewDistance, (f32)g.viewDistance,
-           (f32)cfg::VIEW_DISTANCE_MIN, (f32)cfg::VIEW_DISTANCE_MAX, 1.f,
+           (f32)cfg::VIEW_DISTANCE_MIN, (f32)g.viewDistanceMax(), 1.f,
            // Чанками игрок не мерит: дальность — в метрах (блок — метр).
            SliderUnit::Meters, (f32)world::CHUNK_SIZE, [custom](float v) {
                auto& gg = cfg::settings().graphics;

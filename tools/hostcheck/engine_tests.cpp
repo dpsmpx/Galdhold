@@ -2467,6 +2467,148 @@ private:
 };
 } // namespace
 
+// ------------------------------------------------------------
+// Дальность до 32 чанков: подгрузка не сверх потолка памяти.
+//
+// При дальности 32 круг — три с лишним тысячи чанков, а потолок мира
+// по умолчанию вмещает около двух. Раньше подгрузка заводила чанки до
+// края дальности, раз в две секунды потолок выгружал самые дальние, и
+// подгрузка тут же заводила их снова — дальнее кольцо гонялось по
+// кругу. Теперь радиус подгрузки — не больше круга, который вместе с
+// гистерезисом влезает в потолок, а заводить сверх потолка подгрузка
+// не станет и при нескольких участниках. Предел ползунка и потолок
+// под него выводит из мини-замера первого запуска rangeVerdict.
+// ------------------------------------------------------------
+namespace {
+class EmptySource final : public world::WorldSource {
+public:
+    u64 seed() const override { return 7; }
+    void generate(world::Chunk&) const override {}
+    i32 surfaceHeight(i32, i32) const override { return 0; }
+    u16 boundaryBlock() const override { return 1; }
+};
+} // namespace
+
+void testViewRangeWithinMemory() {
+    group("мир: дальность до 32 — подгрузка не сверх потолка памяти");
+    using world::VoxelWorld;
+    char m[200];
+
+    // ---- Круг: то же правило, что обход подгрузки ----
+    bool same = true;
+    for (i32 r = 0; r <= 40; ++r) {
+        usize n = 0;
+        for (i32 dz = -r; dz <= r; ++dz)
+            for (i32 dx = -r; dx <= r; ++dx)
+                if (dx * dx + dz * dz <= r * r) ++n;
+        if (VoxelWorld::circleChunks(r) != n) same = false;
+    }
+    check(same && VoxelWorld::circleChunks(1) == 5 && VoxelWorld::circleChunks(2) == 13,
+          "число чанков круга совпадает с перебором до радиуса 40");
+    std::snprintf(m, sizeof(m), "круг 32 — %zu чанков, с гистерезисом %zu",
+                  VoxelWorld::circleChunks(32), VoxelWorld::circleChunks(34));
+    check(VoxelWorld::circleChunks(32) > 3000, m);
+
+    // ---- Радиус по вместимости: вместе с гистерезисом влезает ----
+    bool fits = true;
+    for (usize cap : { 100u, 500u, 2000u, 4000u, 20000u }) {
+        const i32 r = VoxelWorld::radiusForCapacity(cap);
+        if (VoxelWorld::circleChunks(r + VoxelWorld::UNLOAD_MARGIN) > cap ||
+            VoxelWorld::circleChunks(r + 1 + VoxelWorld::UNLOAD_MARGIN) <= cap) fits = false;
+    }
+    check(fits, "радиус — наибольший, чей круг с гистерезисом влезает во вместимость");
+
+    // ---- Радиус подгрузки: дальность, но не шире потолка ----
+    {
+        VoxelWorld w(std::make_unique<EmptySource>(), 32);
+        const i32 r = w.streamRadius();
+        std::snprintf(m, sizeof(m), "дальность 32 при потолке 512 МБ — подгрузка до %d", r);
+        check(r < 32 && r == VoxelWorld::radiusForCapacity(w.chunkCapacity()), m);
+        w.setMemoryBudget(VoxelWorld::circleChunks(34) * VoxelWorld::CHUNK_BYTES);
+        check(w.streamRadius() == 32, "потолок под круг 34 держит дальность 32 целиком");
+        w.setViewDistance(9);
+        check(w.streamRadius() == 9, "меньшую дальность потолок не трогает");
+        check(!w.cappedLastUpdate(), "пока не грузили — в потолок не упирались");
+    }
+
+    // ---- Сверх потолка не заводится и при нескольких участниках ----
+    const bool ownJobs = !jobs::gJobs.running();
+    if (ownJobs) jobs::gJobs.start(2);
+    {
+        VoxelWorld w(std::make_unique<EmptySource>(), 8);
+        const usize cap = 50;
+        w.setMemoryBudget(cap * VoxelWorld::CHUNK_BYTES);
+        const glm::vec3 centers[] = { { 0.f, 0.f, 0.f }, { 640.f, 0.f, 0.f },
+                                      { 0.f, 0.f, 640.f }, { 640.f, 0.f, 640.f } };
+        usize peak = 0;
+        for (int i = 0; i < 60; ++i) {
+            w.update(std::span<const glm::vec3>(centers, 4));
+            peak = std::max(peak, w.loadedChunks());
+        }
+        std::snprintf(m, sizeof(m), "четыре участника, вместимость %zu: пик %zu", cap, peak);
+        check(peak <= cap && peak >= cap - 4, m);
+        check(w.cappedLastUpdate(), "и мир говорит, что упёрся в потолок — пора выгружать");
+        check(w.collectOverBudget(std::span<const glm::vec3>(centers, 4)).empty(),
+              "выгружать по потолку нечего — его не превышали");
+        // Выгрузка — по тому же радиусу подгрузки с гистерезисом.
+        const auto far = w.collectUnloadCandidates(centers[0]);
+        bool beyond = !far.empty();
+        const i64 R = w.streamRadius() + VoxelWorld::UNLOAD_MARGIN;
+        for (const auto& c : far)
+            if ((i64)c.x * c.x + (i64)c.z * c.z <= R * R) beyond = false;
+        check(beyond, "выгрузка меряет от радиуса подгрузки, а не от дальности");
+    }
+    if (ownJobs) jobs::gJobs.stop();
+
+    // ---- Предел по замеру ----
+    {
+        const world::RangeVerdict none = world::rangeVerdict(world::RangeProbe{}, 12, 32);
+        check(none.limit == 12 && none.byMemory == 0 && none.byLoad == 0,
+              "замер ничего не узнал — прежние 12");
+        check(none.worldBudget == VoxelWorld::DEFAULT_MEMORY_BUDGET,
+              "и потолок мира прежний");
+
+        world::RangeProbe big;
+        big.chunkMs = 6.0; big.workers = 7; big.meshBytes = 150.0 * 1024.0;
+        big.availBytes = 8ll << 30; big.totalBytes = 16ll << 30;
+        const world::RangeVerdict vb = world::rangeVerdict(big, 12, 32);
+        std::snprintf(m, sizeof(m), "сильный компьютер — 32 (память %d, подгрузка %d)",
+                      vb.byMemory, vb.byLoad);
+        check(vb.limit == 32, m);
+        check(VoxelWorld::radiusForCapacity(vb.worldBudget / VoxelWorld::CHUNK_BYTES) >= 32,
+              "потолок мира держит круг предела");
+
+        world::RangeProbe phone = big;
+        phone.availBytes = 1ll << 30; phone.totalBytes = 3ll << 30;
+        const world::RangeVerdict vp = world::rangeVerdict(phone, 12, 32);
+        std::snprintf(m, sizeof(m), "1 ГБ доступно из 3 — предел %d по памяти", vp.limit);
+        check(vp.limit < 32 && vp.limit >= 12 && vp.limit == vp.byMemory, m);
+        const f64 perChunk = (f64)VoxelWorld::CHUNK_BYTES + phone.meshBytes;
+        const f64 allow = std::min(0.5 * (f64)phone.availBytes, 0.3 * (f64)phone.totalBytes);
+        check((f64)VoxelWorld::circleChunks(vp.limit + VoxelWorld::UNLOAD_MARGIN) * perChunk <= allow &&
+              (f64)VoxelWorld::circleChunks(vp.limit + 1 + VoxelWorld::UNLOAD_MARGIN) * perChunk > allow,
+              "воксели и меши круга с гистерезисом — в доле памяти, шаг дальше — уже нет");
+
+        world::RangeProbe slow = big;
+        slow.chunkMs = 100.0; slow.workers = 2;
+        const world::RangeVerdict vs = world::rangeVerdict(slow, 12, 32);
+        std::snprintf(m, sizeof(m), "медленная подгрузка — предел %d (по подгрузке %d)",
+                      vs.limit, vs.byLoad);
+        check(vs.limit < 32 && vs.limit == std::max(12, vs.byLoad) &&
+              (f64)VoxelWorld::circleChunks(vs.byLoad) * slow.chunkMs <=
+                  world::RANGE_FILL_SEC * 1000.0 * slow.workers, m);
+
+        world::RangeProbe more = phone;
+        more.availBytes = 2ll << 30;
+        check(world::rangeVerdict(more, 12, 32).limit >= vp.limit,
+              "больше памяти — предел не меньше");
+        world::RangeProbe noMesh = phone;
+        noMesh.meshBytes = -1.0;
+        check(world::rangeVerdict(noMesh, 12, 32).byMemory <= vp.byMemory,
+              "меш не измерен — считается не меньше вокселей, предел не выше");
+    }
+}
+
 void testWorldWaitsRunningTask() {
     group("мир: деструктор ждёт выполняющуюся задачу");
 
@@ -3615,5 +3757,6 @@ int main(int argc, char** argv) {
     RUN(testWorldCatalog);
     RUN(testRegistryServices);
     RUN(testKeyCodeNames);
+    RUN(testViewRangeWithinMemory);
     return summary();
 }

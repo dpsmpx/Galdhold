@@ -112,8 +112,16 @@ void GraphicsSettings::clamp() {
     renderScale = (renderScale + RENDER_SCALE_STEP / 2) / RENDER_SCALE_STEP * RENDER_SCALE_STEP;
     renderScale = std::clamp(renderScale, RENDER_SCALE_MIN, RENDER_SCALE_MAX);
 
-    viewDistance = std::clamp(viewDistance, VIEW_DISTANCE_MIN, VIEW_DISTANCE_MAX);
+    if (viewDistanceLimit != 0)
+        viewDistanceLimit = std::clamp(viewDistanceLimit, VIEW_DISTANCE_SAFE, VIEW_DISTANCE_MAX);
+    worldMemoryMb = std::max(worldMemoryMb, 0);
+    viewDistance = std::clamp(viewDistance, VIEW_DISTANCE_MIN, viewDistanceMax());
     autoLevel    = std::clamp(autoLevel, -1, (i32)QualityLevel::Count - 1);
+}
+
+i32 GraphicsSettings::viewDistanceMax() const {
+    return viewDistanceLimit > 0 ? std::clamp(viewDistanceLimit, VIEW_DISTANCE_SAFE, VIEW_DISTANCE_MAX)
+                                 : VIEW_DISTANCE_SAFE;
 }
 
 bool GraphicsSettings::isValid() const {
@@ -134,7 +142,10 @@ bool GraphicsSettings::isValid() const {
     if (!(brightness >= BRIGHTNESS_MIN && brightness <= BRIGHTNESS_MAX)) return false;
     if (renderScale < RENDER_SCALE_MIN || renderScale > RENDER_SCALE_MAX) return false;
     if (renderScale % RENDER_SCALE_STEP != 0) return false;
-    if (viewDistance < VIEW_DISTANCE_MIN || viewDistance > VIEW_DISTANCE_MAX) return false;
+    if (viewDistance < VIEW_DISTANCE_MIN || viewDistance > viewDistanceMax()) return false;
+    if (viewDistanceLimit != 0 &&
+        (viewDistanceLimit < VIEW_DISTANCE_SAFE || viewDistanceLimit > VIEW_DISTANCE_MAX)) return false;
+    if (worldMemoryMb < 0) return false;
     if (autoLevel < -1 || autoLevel >= (i32)QualityLevel::Count) return false;
     return true;
 }

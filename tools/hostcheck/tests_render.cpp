@@ -1726,9 +1726,9 @@ void testGraphicsSettingsModel() {
         check(!g.isValid(), "значения за пределами ловятся проверкой");
         g.clamp();
         check(g.fov == FOV_MIN && g.renderScale == RENDER_SCALE_MIN &&
-              g.brightness == BRIGHTNESS_MAX && g.viewDistance == VIEW_DISTANCE_MAX &&
+              g.brightness == BRIGHTNESS_MAX && g.viewDistance == VIEW_DISTANCE_SAFE &&
               g.autoLevel == 2,
-              "числа прижаты к пределам");
+              "числа прижаты к пределам; дальность без замера — до прежних 12");
         check(g.shadows == ShadowQuality::High && g.antiAliasing == AntiAliasing::Msaa4,
               "перечисления — к последнему допустимому");
         check(g.isValid(), "после прижатия всё допустимо");
@@ -1736,6 +1736,29 @@ void testGraphicsSettingsModel() {
         check(g.renderScale == 75, "разрешение — по сетке в 5%");
         g.fov = std::nanf(""); g.brightness = std::nanf(""); g.clamp();
         check(g.fov == FOV_DEFAULT && g.brightness == 1.f, "мусор вместо числа — к умолчанию");
+    }
+
+    // ---- 2а. Предел дальности — по мини-замеру первого запуска ----
+    {
+        GraphicsSettings g;
+        check(g.viewDistanceLimit == 0 && g.viewDistanceMax() == VIEW_DISTANCE_SAFE,
+              "без замера ползунок — до VIEW_DISTANCE_SAFE");
+        g.viewDistanceLimit = 20; g.viewDistance = 99; g.clamp();
+        check(g.viewDistanceMax() == 20 && g.viewDistance == 20,
+              "замер дал 20 — ползунок и дальность до 20");
+        g.viewDistanceLimit = 40; g.clamp();
+        check(g.viewDistanceLimit == VIEW_DISTANCE_MAX && g.viewDistanceMax() == 32,
+              "выше 32 — не бывает");
+        g.viewDistance = 32;
+        check(g.isValid(), "32 при пределе 32 допустимо");
+        g.viewDistanceLimit = 5; g.clamp();
+        check(g.viewDistanceLimit == VIEW_DISTANCE_SAFE && g.viewDistance == VIEW_DISTANCE_SAFE,
+              "ниже прежних 12 замер не опускает");
+        g.worldMemoryMb = -3; g.clamp();
+        check(g.worldMemoryMb == 0, "потолок мира не отрицательный");
+        GraphicsSettings h;
+        h.viewDistanceLimit = 0; h.viewDistance = 16;
+        check(!h.isValid(), "без замера 16 недопустимо");
     }
 
     // ---- 3. Пресеты ставят свои значения и честно дешевеют сверху вниз ----
@@ -1795,6 +1818,7 @@ void testGraphicsSettingsModel() {
         g.lights = LightQuality::Off; g.shadows = ShadowQuality::High;
         g.antiAliasing = AntiAliasing::Msaa4; g.entityDistance = EntityDistance::Short;
         g.objectDetail = ObjectDetail::Low; g.autoLevel = 1;
+        g.viewDistanceLimit = 27; g.worldMemoryMb = 700;
         check(s.save(path), "настройки графики записаны");
         Settings back;
         check(back.load(path), "и прочитаны");
@@ -1807,8 +1831,9 @@ void testGraphicsSettingsModel() {
               b.particles == g.particles && b.ao == g.ao && b.lights == g.lights &&
               b.shadows == g.shadows && b.antiAliasing == g.antiAliasing &&
               b.entityDistance == g.entityDistance && b.objectDetail == g.objectDetail &&
-              b.autoLevel == g.autoLevel,
-              "все параметры графики пережили запись и чтение");
+              b.autoLevel == g.autoLevel && b.viewDistanceLimit == g.viewDistanceLimit &&
+              b.worldMemoryMb == g.worldMemoryMb,
+              "все параметры графики и итог замера пережили запись и чтение");
     }
     {
         // Пресет в файле прав: поля, разошедшиеся с ним (правка руками),

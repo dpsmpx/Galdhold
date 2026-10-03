@@ -271,6 +271,10 @@ bool Settings::save(const std::string& path) const {
     w("anti_aliasing",        toKey(g.antiAliasing));
     w("entity_distance",      toKey(g.entityDistance));
     w("object_detail",        toKey(g.objectDetail));
+    // Итог мини-замера первого запуска: предел ползунка дальности и
+    // потолок памяти мира. Ноль — замера ещё не было.
+    wi("view_distance_limit", g.viewDistanceLimit);
+    wi("world_memory_mb",     g.worldMemoryMb);
 
     std::fprintf(f, "\n[Render]\n");
     wi("debug_shading",      debugShading);
@@ -415,6 +419,9 @@ bool Settings::load(const std::string& path) {
         else if (gfx("anti_aliasing", kv))   fromKey(kv.value, g.antiAliasing);
         else if (gfx("entity_distance", kv)) fromKey(kv.value, g.entityDistance);
         else if (gfx("object_detail", kv))   fromKey(kv.value, g.objectDetail);
+        else if (gfx("view_distance_limit", kv))
+            g.viewDistanceLimit = readI32(kv.value, g.viewDistanceLimit);
+        else if (gfx("world_memory_mb", kv)) g.worldMemoryMb = readI32(kv.value, g.worldMemoryMb);
         else if (std::strcmp(kv.key, "debug_shading") == 0)
             debugShading = readI32(kv.value, debugShading);
         else if (std::strcmp(kv.key, "render_passes") == 0)

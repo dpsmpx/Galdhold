@@ -45,7 +45,13 @@ enum class ObjectDetail      : u8 { Low = 0, High, Count };
 /// Пределы числовых параметров.
 constexpr f32 FOV_MIN = 50.f, FOV_MAX = 100.f, FOV_DEFAULT = 70.f;
 constexpr i32 RENDER_SCALE_MIN = 50, RENDER_SCALE_MAX = 100, RENDER_SCALE_STEP = 5;
-constexpr i32 VIEW_DISTANCE_MIN = 4, VIEW_DISTANCE_MAX = 12;
+/// Дальность прорисовки, чанков. Ползунок — до предела этого
+/// устройства (GraphicsSettings::viewDistanceMax): его ставит
+/// мини-замер первого запуска, от VIEW_DISTANCE_SAFE до
+/// VIEW_DISTANCE_MAX (решение автора 2 октября 2026, ROADMAP
+/// «Настройки графики»). SAFE — прежний потолок ползунка, которого
+/// держались все устройства до замера.
+constexpr i32 VIEW_DISTANCE_MIN = 4, VIEW_DISTANCE_SAFE = 12, VIEW_DISTANCE_MAX = 32;
 /// Яркость — кривая полутонов на выходе c + k·c·(1 − c), k = 2·(b − 1):
 /// 1 — как есть. Небольшой
 /// диапазон намеренно: чёрное остаётся чёрным, белое белым, цвета
@@ -84,6 +90,20 @@ struct GraphicsSettings {
     /// Уровень, на котором Auto остановился в прошлый раз; -1 — ещё
     /// не мерил. Следующий запуск начинает с него, а не заново.
     i32               autoLevel      = -1;
+
+    // ---- мини-замер первого запуска: не настройка, а память игры ----
+    //
+    // Пишется один раз, когда замера ещё не было, и дальше только
+    // читается: предел ползунка не прыгает от запуска к запуску.
+    /// Предел ползунка дальности на этом устройстве, чанков; 0 — замера
+    /// ещё не было (тогда предел — VIEW_DISTANCE_SAFE).
+    i32               viewDistanceLimit = 0;
+    /// Потолок памяти мира под этот предел, МБ (VoxelWorld::
+    /// setMemoryBudget); 0 — по умолчанию мира.
+    i32               worldMemoryMb  = 0;
+
+    /// Предел ползунка дальности сейчас.
+    i32 viewDistanceMax() const;
 
     void clamp();
     bool isValid() const;

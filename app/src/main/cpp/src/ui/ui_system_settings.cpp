@@ -470,6 +470,10 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
             cfg::applyPreset(def.graphics);
             // Объяснённые кнопки — пройденное, а не настройка (И19).
             def.hudHintsSeen = cfg::settingsConst().hudHintsSeen;
+            // Итог мини-замера — знание об устройстве, а не выбор
+            // игрока: сброс его не трогает.
+            def.graphics.viewDistanceLimit = cfg::settingsConst().graphics.viewDistanceLimit;
+            def.graphics.worldMemoryMb     = cfg::settingsConst().graphics.worldMemoryMb;
             cfg::settings() = def;
             cfg::L().setLanguage(cfg::settings().language);
             // Через общий путь: он пересобирает раскладку. Сброс звал

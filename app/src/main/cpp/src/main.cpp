@@ -65,6 +65,7 @@
 #include "world/day_cycle.h"
 
 #include "render/render_system.h"
+#include "render/mesh_builder.h"
 #include "render/entity_layer.h"
 #include "render/iso_snapshot.h"
 #include "render/iso_png.h"
@@ -853,7 +854,7 @@ struct Engine final : platform::App {
     // его, пока вокруг не догрузятся ближние чанки (tickBootCover), и
     // растворяется.
 
-    enum class Boot : u8 { Off, World, Shaders, Sounds, SavedGame, Finish };
+    enum class Boot : u8 { Off, World, Probe, Shaders, Sounds, SavedGame, Finish };
     Boot boot_ = Boot::Off;
     /// Частота звукового потока, которую игра просит у вывода; под неё
     /// синтезируется банк.
@@ -951,7 +952,26 @@ struct Engine final : platform::App {
             makeWorld(bootSeed_);
             LOGI(continueSlot >= 0 ? "запуск: продолжаем прошлый мир"
                                    : "запуск: прошлого мира нет, создан случайный");
+            // Первый запуск — мини-замер дальности, тем же этапом «Мир»:
+            // игроку это та же подготовка мира.
+            if (cfg::settingsConst().graphics.viewDistanceLimit <= 0) {
+                probe_ = std::make_unique<RangeProbeRun>();
+                boot_ = Boot::Probe;
+                return;
+            }
             done(ui::BootStage::World, "мир");
+            boot_ = Boot::Shaders;
+            return;
+
+        case Boot::Probe:
+            crash::step("замер дальности");
+            if (!probeStep()) {
+                ls.setProgress(ui::BootStage::World, probe_->progress());
+                return;
+            }
+            probeFinish();
+            probe_.reset();
+            done(ui::BootStage::World, "мир и замер дальности");
             boot_ = Boot::Shaders;
             return;
 
@@ -1105,6 +1125,116 @@ struct Engine final : platform::App {
                  (double)msSince(bootStart_));
             return;
         }
+    }
+
+    // ---- Мини-замер дальности первого запуска ----
+    //
+    // Дальность прорисовки до 32 чанков по силам не всякому устройству
+    // (решение автора 2 октября 2026, ROADMAP «Настройки графики»).
+    // Один раз, при первом запуске, игра мерит сама: строит сетку 4 x 4
+    // чанков у точки появления — генерация каждого и меш внутренних
+    // 2 x 2 со всеми соседями, по одному чанку на кадр экрана загрузки,
+    // — и спрашивает память устройства. Предел ползунка и потолок
+    // памяти мира под него выводит world::rangeVerdict; итог ложится в
+    // settings.cfg и больше не пересчитывается.
+    struct RangeProbeRun {
+        static constexpr i32 SIDE = 4;
+        std::vector<std::unique_ptr<world::Chunk>> chunks;
+        std::vector<f64> genMs, meshMs;
+        f64 meshBytes = 0.0;
+        u32 meshed = 0;
+        i32 step = 0;
+        // Списки меша — свои, уходят вместе с замером.
+        std::vector<world::Quad> quads;
+        std::vector<render::VoxelVertex> verts;
+        std::vector<u32> indices;
+        world::ChunkCoord origin{};
+
+        static constexpr i32 STEPS = SIDE * SIDE + (SIDE - 2) * (SIDE - 2);
+        f32 progress() const { return (f32)step / (f32)STEPS; }
+        world::Chunk* at(i32 x, i32 z) const {
+            if (x < 0 || z < 0 || x >= SIDE || z >= SIDE) return nullptr;
+            return chunks[(usize)(z * SIDE + x)].get();
+        }
+    };
+    std::unique_ptr<RangeProbeRun> probe_;
+
+    /// Шаг замера: один чанк. true — замер кончился.
+    bool probeStep() {
+        RangeProbeRun& p = *probe_;
+        constexpr i32 SIDE = RangeProbeRun::SIDE;
+        if (p.step == 0) {
+            p.origin = { (i32)std::floor(playerSpawn.x / (f32)world::CHUNK_SIZE) - 1,
+                         (i32)std::floor(playerSpawn.z / (f32)world::CHUNK_SIZE) - 1 };
+            p.chunks.resize((usize)(SIDE * SIDE));
+        }
+        if (p.step < SIDE * SIDE) {
+            // Генерация — та же, что у задачи мира, но в свой чанк вне
+            // мира: мир не трогается.
+            const i32 x = p.step % SIDE, z = p.step / SIDE;
+            auto c = std::make_unique<world::Chunk>();
+            c->coord = { p.origin.x + x, 0, p.origin.z + z };
+            const f64 t0 = dbg::now();
+            world->source().generate(*c);
+            p.genMs.push_back((dbg::now() - t0) * 1000.0);
+            p.chunks[(usize)p.step] = std::move(c);
+        } else {
+            // Меш — у внутренних, со всеми четырьмя соседями: так он
+            // такой же, как в мире. Вершины — те, что уйдут в видеопамять.
+            const i32 k = p.step - SIDE * SIDE;
+            const i32 x = 1 + k % (SIDE - 2), z = 1 + k / (SIDE - 2);
+            world::ChunkNeighbors nb;
+            nb.nx = p.at(x - 1, z); nb.px = p.at(x + 1, z);
+            nb.nz = p.at(x, z - 1); nb.pz = p.at(x, z + 1);
+            p.quads.clear();
+            const f64 t0 = dbg::now();
+            world::buildGreedyMesh(*p.at(x, z), nb, p.quads);
+            u32 opaque = 0;
+            render::buildChunkVertices(*p.at(x, z), p.quads, p.verts, p.indices, opaque);
+            p.meshMs.push_back((dbg::now() - t0) * 1000.0);
+            p.meshBytes += (f64)(p.verts.size() * sizeof(render::VoxelVertex) +
+                                 p.indices.size() * sizeof(u32));
+            ++p.meshed;
+        }
+        ++p.step;
+        return p.step >= RangeProbeRun::STEPS;
+    }
+
+    /// Итог замера: предел ползунка и потолок мира — в настройки.
+    void probeFinish() {
+        RangeProbeRun& p = *probe_;
+        auto median = [](std::vector<f64> v) {
+            if (v.empty()) return -1.0;
+            std::nth_element(v.begin(), v.begin() + (long)(v.size() / 2), v.end());
+            return v[v.size() / 2];
+        };
+        // Медиана, а не среднее: первый чанк строит ещё и плитку
+        // гидросети, и один такой выброс не про скорость подгрузки.
+        const f64 gen = median(p.genMs), mesh = median(p.meshMs);
+        world::RangeProbe rp;
+        rp.chunkMs   = gen + world::RANGE_MESH_PASSES * mesh;
+        rp.workers   = jobs::gJobs.workerCount();
+        rp.meshBytes = p.meshed ? p.meshBytes / (f64)p.meshed : -1.0;
+        platform::MemoryInfo mem;
+        services_.sampleMemory(mem);
+        rp.availBytes = mem.availBytes;
+        rp.totalBytes = mem.totalBytes;
+        const world::RangeVerdict v =
+            world::rangeVerdict(rp, cfg::VIEW_DISTANCE_SAFE, cfg::VIEW_DISTANCE_MAX);
+
+        auto& st = cfg::settings();
+        st.graphics.viewDistanceLimit = v.limit;
+        // Вверх до мегабайта: потолок обязан вместить круг предела.
+        st.graphics.worldMemoryMb = (i32)((v.worldBudget + (1ull << 20) - 1) >> 20);
+        st.clamp();
+        st.save(settingsPath);
+        if (world) world->setMemoryBudget((usize)st.graphics.worldMemoryMb << 20);
+        LOGI("замер дальности: чанк %.1f мс (генерация %.1f, меш %.1f), потоков %u, "
+             "меш %.0f КБ; память %lld из %lld МБ — по памяти %d, по подгрузке %d, "
+             "предел %d чанков, потолок мира %d МБ",
+             rp.chunkMs, gen, mesh, rp.workers, rp.meshBytes / 1024.0,
+             (long long)(mem.availBytes >> 20), (long long)(mem.totalBytes >> 20),
+             v.byMemory, v.byLoad, v.limit, st.graphics.worldMemoryMb);
     }
 
     /// Доля чанков ближнего круга (радиус 4, не дальше прорисовки)
@@ -1384,6 +1514,10 @@ struct Engine final : platform::App {
         worldSeed = seed;
         world = std::make_unique<world::ChunkManager>(
             seed, cfg::settingsConst().graphics.viewDistance);
+        // Потолок памяти мира — по мини-замеру первого запуска: ровно
+        // под предел ползунка дальности этого устройства.
+        if (const i32 mb = cfg::settingsConst().graphics.worldMemoryMb; mb > 0)
+            world->setMemoryBudget((usize)mb << 20);
         // Правки игрока — и записываются, и накладываются на каждый
         // строящийся чанк: ушедший из памяти и построенный заново чанк
         // обязан вернуться с ними, а не таким, каким его сделал мир.
@@ -3231,7 +3365,9 @@ struct Engine final : platform::App {
         world->update(participantCenters_);
 
         unloadTimer += dt;
-        if (unloadTimer >= 2.0f) {
+        // Подгрузка упёрлась в потолок памяти — выгрузка раньше
+        // обычных двух секунд: недостающие чанки ждут места.
+        if (unloadTimer >= 2.0f || (world->cappedLastUpdate() && unloadTimer >= 0.25f)) {
             unloadTimer = 0.f;
             auto toUnload = world->collectUnloadCandidates(participantCenters_);
 

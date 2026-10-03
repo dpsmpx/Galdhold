@@ -923,7 +923,6 @@ public:
         return screen == Screen::Settings && settingsTab == SettingsTab::Render;
     }
     void setPerfScore(dbg::PerfScore score) { perfScore_ = std::move(score); }
-    const dbg::PerfScore& perfScore() const { return perfScore_; }
 
     // ---- Окно отладки (ui/debug_window.cpp) ----
     //

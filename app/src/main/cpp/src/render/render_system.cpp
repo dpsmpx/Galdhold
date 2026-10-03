@@ -104,12 +104,14 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
     const glm::vec3 camPos = camera_.position();
 
     // Применяем настройки viewDistance к миру
-    const i32 vd = g.viewDistance;
-    world.setViewDistance(vd);
+    world.setViewDistance(g.viewDistance);
 
     // Туман привязан к дальности прорисовки, а не к постоянным числам.
     // Иначе он кончается там, где мир ещё есть (или наоборот), и край
-    // загруженных чанков виден обрывом на фоне чистого неба.
+    // загруженных чанков виден обрывом на фоне чистого неба. Дальность
+    // — та, до которой мир подгружает на деле: потолок памяти может
+    // держать её ближе настройки (VoxelWorld::streamRadius).
+    const i32 vd = world.streamRadius();
     const f32 vdBlocks = (f32)vd * (f32)world::CHUNK_SIZE;
     camera_.setFog(vdBlocks * 0.55f, vdBlocks * 0.94f);
     // Отладочный вид террейна из settings.cfg: debug_shading = 1..6.
