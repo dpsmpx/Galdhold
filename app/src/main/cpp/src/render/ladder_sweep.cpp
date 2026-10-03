@@ -15,6 +15,13 @@ namespace render {
 
 namespace {
 
+f32 median(std::vector<f32> v) {
+    if (v.empty()) return 0.f;
+    const usize mid = v.size() / 2;
+    std::nth_element(v.begin(), v.begin() + (std::ptrdiff_t)mid, v.end());
+    return v[mid];
+}
+
 /// Что ставит ступень: «тени low», «разрешение 80%».
 std::string stepText(const config::TuneStep& s) {
     using namespace config;
@@ -55,6 +62,7 @@ void LadderSweep::start(u32 steps) {
     quiet_       = 0;
     sliceT_      = 0.f;
     ms_.assign(steps + 1u, {});
+    for (auto& r : roundMs_) r.assign(steps + 1u, {});
 }
 
 bool LadderSweep::tick(f32 dt, f32 ms, bool timed, bool busy) {
@@ -71,6 +79,7 @@ bool LadderSweep::tick(f32 dt, f32 ms, bool timed, bool busy) {
     if (quiet_ > 0) --quiet_;
     if (sliceFrames_ > WARMUP_FRAMES && settled && ms > 0.f) {
         ms_[depth_].push_back(ms);
+        roundMs_[round_][depth_].push_back(ms);
         ++sliceGood_;
         if (!timed) timed_ = false;
     }
@@ -95,11 +104,11 @@ bool LadderSweep::tick(f32 dt, f32 ms, bool timed, bool busy) {
 }
 
 f32 LadderSweep::medianMs(u32 d) const {
-    if (d >= ms_.size() || ms_[d].empty()) return 0.f;
-    std::vector<f32> v = ms_[d];
-    const usize mid = v.size() / 2;
-    std::nth_element(v.begin(), v.begin() + (std::ptrdiff_t)mid, v.end());
-    return v[mid];
+    return d < ms_.size() ? median(ms_[d]) : 0.f;
+}
+
+f32 LadderSweep::roundMedianMs(u32 d, u32 r) const {
+    return r < ROUNDS && d < roundMs_[r].size() ? median(roundMs_[r][d]) : 0.f;
 }
 
 u32 LadderSweep::samples(u32 d) const {
@@ -109,9 +118,14 @@ u32 LadderSweep::samples(u32 d) const {
 std::vector<u32> LadderSweep::costlier() const {
     std::vector<u32> out;
     for (u32 d = 1; d < (u32)ms_.size(); ++d) {
-        const f32 prev = medianMs(d - 1), cur = medianMs(d);
-        if (prev <= 0.f || cur <= 0.f) continue;
-        if (cur > prev * (1.f + NOISE_FRAC) + NOISE_MS) out.push_back(d);
+        u32 compared = 0, worse = 0;
+        for (u32 r = 0; r < ROUNDS; ++r) {
+            const f32 prev = roundMedianMs(d - 1, r), cur = roundMedianMs(d, r);
+            if (prev <= 0.f || cur <= 0.f) continue;
+            ++compared;
+            if (cur > prev * (1.f + NOISE_FRAC) + NOISE_MS) ++worse;
+        }
+        if (compared > 0 && worse == compared) out.push_back(d);
     }
     return out;
 }
@@ -126,18 +140,28 @@ std::vector<u32> LadderSweep::unmeasured() const {
 void LadderSweep::report(const std::vector<config::TuneStep>& ladder) const {
     LOGI("развёртка лестницы: время кадра %s на каждой глубине, медиана; ступеней: %u, "
          "кругов змейкой: %u", timed_ ? "по меткам GPU" : "(интервал кадра)", steps_, ROUNDS);
+    // Медианы по кругам: по ним решается «дороже» (costlier).
+    auto rounds = [&](u32 d) {
+        std::string out;
+        char buf[16];
+        for (u32 r = 0; r < ROUNDS; ++r) {
+            std::snprintf(buf, sizeof buf, "%s%.1f", r ? "/" : "", (double)roundMedianMs(d, r));
+            out += buf;
+        }
+        return out;
+    };
     const f32 base = medianMs(0);
-    LOGI("  %2u  %-24s %7.2f мс   (кадров %u)", 0u, "выбранная графика",
-         (double)base, samples(0));
+    LOGI("  %2u  %-24s %7.2f мс   (кадров %u, круги %s)", 0u, "выбранная графика",
+         (double)base, samples(0), rounds(0).c_str());
     for (u32 d = 1; d <= steps_ && d <= (u32)ladder.size(); ++d) {
         const f32 cur = medianMs(d), prev = medianMs(d - 1);
-        LOGI("  %2u  %-24s %7.2f мс   %+6.2f к предыдущей, %3.0f%% выбранной (кадров %u)",
+        LOGI("  %2u  %-24s %7.2f мс   %+6.2f к предыдущей, %3.0f%% выбранной (кадров %u, круги %s)",
              d, stepText(ladder[d - 1]).c_str(), (double)cur, (double)(cur - prev),
-             base > 0.f ? (double)(cur / base * 100.f) : 0.0, samples(d));
+             base > 0.f ? (double)(cur / base * 100.f) : 0.0, samples(d), rounds(d).c_str());
     }
     if (passed()) {
-        LOGI("развёртка лестницы: каждая ступень не дороже предыдущей (шум до %.0f%% + %.2f мс)",
-             (double)(NOISE_FRAC * 100.f), (double)NOISE_MS);
+        LOGI("развёртка лестницы: каждая ступень не дороже предыдущей (шум до %.0f%% + %.2f мс"
+             " в каждом круге)", (double)(NOISE_FRAC * 100.f), (double)NOISE_MS);
         return;
     }
     auto names = [&](const std::vector<u32>& ds) {
