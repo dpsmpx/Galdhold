@@ -1253,6 +1253,7 @@ Windows», архив — артефактом.
 | [docs/direction/DECISIONS.md](docs/direction/DECISIONS.md) | архитектурные решения Р0–Р14, модель проекта, порядок этапов, отложенное и история решений |
 | [docs/direction/ENGINE_SEPARATION.md](docs/direction/ENGINE_SEPARATION.md) | выделение движка из игры: движок и VoxelRPG как его первый потребитель |
 | [docs/direction/COMMERCIAL_STRATEGY.md](docs/direction/COMMERCIAL_STRATEGY.md) | рынок, бюджет разработки и цена — материал к отложенным решениям о выпуске |
+| [docs/direction/PROJECT_COSTS.md](docs/direction/PROJECT_COSTS.md) | деньги, потраченные на проект: подписки, пошлины — по датам, с итогом |
 
 ### Планы — `ROADMAP/`
 
