@@ -439,6 +439,37 @@ public:
     /// проверки «текст не вылезает из своей кнопки». В игре не зовётся.
     void setTextRunSink(std::vector<UiContext::TextRun>* sink) { ui_.setTextRunSink(sink); }
     std::vector<Rect> interactiveRects() const { return ui_.interactiveRects(); }
+    // ---- Меню клавиатурой и геймпадом (К5, W6) ----
+    //
+    // Фокус ходит по тем же зонам, что ловят касание (UiContext):
+    // отдельной разметки у экранов нет, и новый экран проходится с
+    // геймпада сам. Стрелки и крестовина — к соседу, у ползунка и
+    // выбора из списка влево-вправо — шаг значения; Enter, Пробел и A —
+    // нажать; Esc и B — назад (onBackPressed); Tab и L1/R1 — вкладки.
+    using NavDir = UiContext::NavDir;
+    /// Меню ждёт навигации: открыт экран или главное меню, а не игра.
+    bool menuNavActive() const;
+    /// Сторона. Первое нажатие только показывает фокус — на главном
+    /// месте экрана. false — сдвинуться некуда.
+    bool navigate(NavDir d);
+    /// Нажать то, что под фокусом.
+    bool activateFocus();
+    /// Соседняя вкладка (настройки, торговля); false — вкладок нет.
+    bool cycleTab(int dir);
+    /// Касание или мышь: фокус прячется до следующей клавиши.
+    void pointerInput() { ui_.setFocusVisible(false); }
+    bool focusVisible() const { return ui_.focusVisible() && ui_.hasFocus(); }
+    Rect focusRect() const { return ui_.focusRect(); }
+    /// Для проверок: куда шагнёт фокус из зоны `from` этого кадра в
+    /// сторону d, без прокрутки; false — некуда. Фокус не трогается.
+    bool focusStep(Rect from, NavDir d, Rect& to);
+    /// Какие зоны кадра фокус может взять (UiContext::focusable).
+    std::vector<bool> interactiveFocusable() const {
+        std::vector<bool> out;
+        for (usize i = 0; i < ui_.interactiveCount(); ++i) out.push_back(ui_.focusable(i));
+        return out;
+    }
+
     /// Окно вопроса и его кнопки — по ширине открытого вопроса.
     f32  confirmNeedW() const;
     Rect confirmPanelRect() const { return layout_.confirmPanel(confirmNeedW()); }
@@ -1763,6 +1794,18 @@ private:
     void applyOpenMotion();
     /// Подложка экрана меню, нарисованная в этом кадре (пусто — без неё).
     Rect menuSheet_{};
+    /// Фокус: для какого экрана он выставлен; сменился экран (или
+    /// открылся вопрос) — фокус заново, с главного места.
+    Screen focusScreen_ = Screen::Hud;
+    bool   focusMainMenu_ = false, focusConfirm_ = false;
+    /// Сдвиг, отложенный до кадра после прокрутки: за краем списка
+    /// соседа ещё нет, он появится, когда список подвинется.
+    i32    pendingNav_ = -1;
+    void   pickDefaultFocus();
+    void   updateFocus();
+    void   scrollFocusIntoView();
+    bool   scrollUnderFocus(NavDir d);
+    void   drawFocusRing();
     Rect pickupFeedRect_{};
     u32  pickupFeedShown_ = 0;
 

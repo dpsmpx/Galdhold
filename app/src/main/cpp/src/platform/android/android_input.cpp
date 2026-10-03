@@ -60,6 +60,10 @@ bool androidKey(i32 keyCode, Key& out) {
         case AKEYCODE_BUTTON_L2:     out = Key::PadL2;     return true;
         case AKEYCODE_BUTTON_R2:     out = Key::PadR2;     return true;
         case AKEYCODE_BUTTON_THUMBL: out = Key::PadThumbL; return true;
+        case AKEYCODE_DPAD_UP:       out = Key::PadUp;     return true;
+        case AKEYCODE_DPAD_DOWN:     out = Key::PadDown;   return true;
+        case AKEYCODE_DPAD_LEFT:     out = Key::PadLeft;   return true;
+        case AKEYCODE_DPAD_RIGHT:    out = Key::PadRight;  return true;
         default:                     return false;
     }
 }

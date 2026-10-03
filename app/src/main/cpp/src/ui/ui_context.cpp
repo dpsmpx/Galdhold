@@ -39,6 +39,7 @@ void UiContext::beginFrame() {
 }
 
 void UiContext::endFrame() {
+    resolveFocus();
     // Наведение — по зонам законченного кадра: верхняя под курсором.
     hoverHit_ = false;
     if (hoverOn_)
@@ -417,6 +418,7 @@ int UiContext::pushCover(Rect r) {
 
 int UiContext::pushInteractiveRect(Rect r, std::function<void()> onTap) {
     int idx = (int)interactives_.size();
+    const Rect full = r;
     // Под обрезкой нажимается только видимая часть: строка списка,
     // уехавшая под заголовок, не перехватывает касание у заголовка.
     // Целиком невидимая остаётся в списке пустой — номер области
@@ -432,6 +434,7 @@ int UiContext::pushInteractiveRect(Rect r, std::function<void()> onTap) {
                                  : Rect{ r.x, r.y, 0.f, 0.f };
     }
     Interactive it;
+    it.full = full;
     it.rect = r;
     it.clipped = clipped;
     it.onTap = std::move(onTap);
@@ -486,6 +489,112 @@ void UiContext::cancelPress() {
     for (auto& it : interactives_)
         if (sameRect(it.rect, capture_.rect)) { it.pressed = false; it.ownerTouch = -1; }
     capture_ = Capture{};
+}
+
+// ============================================================
+// Фокус (К5, W6)
+// ============================================================
+
+bool UiContext::focusable(usize i) const {
+    if (i >= interactives_.size()) return false;
+    const Interactive& it = interactives_[i];
+    if (it.cover || it.rect.w <= 0.5f || it.rect.h <= 0.5f) return false;
+    // Накрыта крышкой, положенной позже, — под окном вопроса или
+    // карточкой предмета: туда фокусу нельзя, как и пальцу.
+    const float cx = it.rect.x + it.rect.w * 0.5f, cy = it.rect.y + it.rect.h * 0.5f;
+    for (usize k = i + 1; k < interactives_.size(); ++k)
+        if (interactives_[k].cover && interactives_[k].rect.contains(cx, cy)) return false;
+    return true;
+}
+
+int UiContext::focusIdx() const {
+    if (!focusOn_) return -1;
+    for (int i = (int)interactives_.size() - 1; i >= 0; --i)
+        if (sameRect(interactives_[(usize)i].rect, focusRect_) && focusable((usize)i)) return i;
+    return -1;
+}
+
+void UiContext::resolveFocus() {
+    if (!focusOn_) return;
+    if (focusIdx() >= 0) return;
+    // Кнопки на прежнем месте нет — ближайшая к нему.
+    const float fx = focusRect_.x + focusRect_.w * 0.5f, fy = focusRect_.y + focusRect_.h * 0.5f;
+    int best = -1;
+    float bestD = 0.f;
+    for (usize i = 0; i < interactives_.size(); ++i) {
+        if (!focusable(i)) continue;
+        const Rect& r = interactives_[i].rect;
+        const float dx = r.x + r.w * 0.5f - fx, dy = r.y + r.h * 0.5f - fy;
+        const float d = dx * dx + dy * dy;
+        if (best < 0 || d < bestD) { best = (int)i; bestD = d; }
+    }
+    if (best < 0) { focusOn_ = false; return; }
+    focusRect_ = interactives_[(usize)best].rect;
+}
+
+bool UiContext::moveFocus(NavDir d) {
+    const int cur = focusIdx();
+    if (cur < 0) return false;
+    const Rect f = interactives_[(usize)cur].rect;
+    const float fcx = f.x + f.w * 0.5f, fcy = f.y + f.h * 0.5f;
+    const bool horiz = d == NavDir::Left || d == NavDir::Right;
+    int best = -1;
+    float bestScore = 0.f;
+    for (usize i = 0; i < interactives_.size(); ++i) {
+        if ((int)i == cur || !focusable(i)) continue;
+        const Rect& r = interactives_[i].rect;
+        const float cx = r.x + r.w * 0.5f, cy = r.y + r.h * 0.5f;
+        // Только то, что лежит в эту сторону: центр дальше нашего, а
+        // ближний край — не позади нашего центра.
+        float along = 0.f;
+        switch (d) {
+            case NavDir::Right: if (cx <= fcx + 0.5f || r.x + r.w <= fcx) continue; along = r.x - (f.x + f.w); break;
+            case NavDir::Left:  if (cx >= fcx - 0.5f || r.x >= fcx)       continue; along = f.x - (r.x + r.w); break;
+            case NavDir::Down:  if (cy <= fcy + 0.5f || r.y + r.h <= fcy) continue; along = r.y - (f.y + f.h); break;
+            case NavDir::Up:    if (cy >= fcy - 0.5f || r.y >= fcy)       continue; along = f.y - (r.y + r.h); break;
+        }
+        along = std::max(0.f, along);
+        // Поперёк — насколько разъехались: перекрываются по поперечной
+        // оси — ноль, иначе зазор. Он весит вдвое: соседняя строка в
+        // том же столбце ближе, чем строка наискосок через экран.
+        const float a0 = horiz ? f.y : f.x, a1 = horiz ? f.y + f.h : f.x + f.w;
+        const float b0 = horiz ? r.y : r.x, b1 = horiz ? r.y + r.h : r.x + r.w;
+        const float across = std::max(0.f, std::max(b0 - a1, a0 - b1));
+        const float centre = std::fabs(horiz ? cy - fcy : cx - fcx);
+        const float score = along + across * 2.f + centre * 0.1f;
+        if (best < 0 || score < bestScore) { best = (int)i; bestScore = score; }
+    }
+    if (best < 0) return false;
+    focusRect_ = interactives_[(usize)best].rect;
+    return true;
+}
+
+bool UiContext::activateFocus() {
+    const int cur = focusIdx();
+    if (cur < 0) return false;
+    auto onTap = interactives_[(usize)cur].onTap;
+    if (!onTap) return false;
+    onTap();
+    return true;
+}
+
+void UiContext::setAdjust(int idx, std::function<void(int)> adjust) {
+    if (idx >= 0 && idx < (int)interactives_.size())
+        interactives_[(usize)idx].adjust = std::move(adjust);
+}
+
+bool UiContext::adjustFocus(int dir) {
+    const int cur = focusIdx();
+    if (cur < 0 || !interactives_[(usize)cur].adjust) return false;
+    interactives_[(usize)cur].adjust(dir);
+    return true;
+}
+
+bool UiContext::focusClipped(Rect& full) const {
+    const int cur = focusIdx();
+    if (cur < 0 || !interactives_[(usize)cur].clipped) return false;
+    full = interactives_[(usize)cur].full;
+    return true;
 }
 
 bool UiContext::handleTouch(i32 id, float px, float py, int phase) {

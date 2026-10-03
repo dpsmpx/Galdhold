@@ -4342,6 +4342,186 @@ void testMenuScreensAreOpaque() {
 }
 
 // ------------------------------------------------------------
+// Меню клавиатурой и геймпадом (К5, W6).
+//
+// Фокус ходит по тем же зонам, что ловят касание. Главное — что с
+// геймпада достижима каждая кнопка каждого экрана: отдельной разметки
+// у экранов нет, и новая кнопка не должна оказаться в стороне, куда
+// стрелкой не дойти.
+// ------------------------------------------------------------
+void testMenuFocusNavigation() {
+    group("меню клавиатурой и геймпадом: фокус по зонам касания (К5, W6)");
+    using ND = ui::UiSystem::NavDir;
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings() = config::Settings{};
+    char m[240];
+    auto same = [](const ui::Rect& a, const ui::Rect& b) {
+        return std::fabs(a.x - b.x) < 0.5f && std::fabs(a.y - b.y) < 0.5f &&
+               std::fabs(a.w - b.w) < 0.5f && std::fabs(a.h - b.h) < 0.5f;
+    };
+
+    // ---- 1. Главное меню: первое нажатие показывает фокус ----
+    {
+        UiRig rig(2400, 1080, 420);
+        rig.sys.enterMainMenu();
+        rig.frame();
+        check(!rig.sys.focusVisible(), "пока играют пальцем, фокуса не видно");
+        check(rig.sys.navigate(ND::Down) && rig.sys.focusVisible(), "первая стрелка показывает фокус");
+        rig.frame();
+        check(same(rig.sys.focusRect(), rig.sys.mainMenuLayout().buttons[0]),
+              "и стоит он на «Продолжить», а не сдвинут");
+        rig.sys.navigate(ND::Down);
+        rig.frame();
+        check(same(rig.sys.focusRect(), rig.sys.mainMenuLayout().buttons[1]), "вниз — «Миры»");
+        rig.sys.activateFocus();
+        rig.frame();
+        check(rig.sys.screen == ui::Screen::Worlds, "Enter или A — то же, что касание: открыты миры");
+        check(rig.sys.focusVisible(), "на новом экране фокус сразу виден — на его главном месте");
+        rig.sys.pointerInput();
+        rig.frame();
+        check(!rig.sys.focusVisible(), "палец или мышь фокус прячут");
+    }
+
+    // ---- 2. Настройки: вкладки, шаг ползунка ----
+    {
+        UiRig rig(2400, 1080, 420);
+        rig.sys.openScreen(ui::Screen::Settings);
+        rig.frame();
+        check(rig.sys.cycleTab(1) && rig.sys.settingsTab == ui::SettingsTab::Ui &&
+              rig.sys.cycleTab(-1) && rig.sys.cycleTab(-1) &&
+              rig.sys.settingsTab == ui::SettingsTab::Render,
+              "L1/R1 и Tab — соседняя вкладка, по кругу");
+        rig.sys.settingsTab = ui::SettingsTab::Input;
+        rig.frame();
+        // Ползунок чувствительности — первая строка вкладки.
+        rig.sys.navigate(ND::Down);
+        rig.frame();
+        const ui::Rect row0 = rig.sys.settingsLayout().row(0);
+        for (int i = 0; i < 4 && !same(rig.sys.focusRect(), row0); ++i) {
+            rig.sys.navigate(ND::Down);
+            rig.frame();
+        }
+        const f32 before = config::settingsConst().cameraSensitivity;
+        rig.sys.navigate(ND::Right);
+        rig.frame();
+        std::snprintf(m, sizeof(m), "у ползунка вправо — шаг значения, а не сосед (%.2f -> %.2f; фокус %.0f,%.0f %.0fx%.0f, строка %.0f,%.0f %.0fx%.0f)",
+                      (double)before, (double)config::settingsConst().cameraSensitivity,
+                      (double)rig.sys.focusRect().x, (double)rig.sys.focusRect().y,
+                      (double)rig.sys.focusRect().w, (double)rig.sys.focusRect().h,
+                      (double)row0.x, (double)row0.y, (double)row0.w, (double)row0.h);
+        check(same(rig.sys.focusRect(), row0) && config::settingsConst().cameraSensitivity > before, m);
+    }
+
+    // ---- 3. Вопрос: фокус на «Отмене», вправо — «Да» ----
+    {
+        UiRig rig(2400, 1080, 420);
+        rig.sys.openScreen(ui::Screen::Settings);
+        rig.frame();
+        bool yes = false;
+        rig.sys.askConfirm("?", "OK", [&yes]() { yes = true; });
+        rig.frame();
+        rig.sys.navigate(ND::Down);
+        rig.frame();
+        check(same(rig.sys.focusRect(), rig.sys.confirmButtonRect(0)),
+              "у вопроса фокус сначала на «Отмене» — безопасном");
+        rig.sys.navigate(ND::Right);
+        rig.frame();
+        rig.sys.activateFocus();
+        check(yes && !rig.sys.confirm.active, "вправо и A — согласие");
+    }
+
+    // ---- 4. Каждая кнопка каждого экрана достижима стрелками ----
+    struct Sz { i32 w, h, dpi; bool pc; };
+    const Sz SIZES[] = { { 2000, 1200, 240, false }, { 1920, 1080, 96, true }, { 2400, 1080, 420, false } };
+    struct Sc { ui::Screen s; i32 tab; const char* name; };
+    const Sc SCREENS[] = {
+        { ui::Screen::MainMenu, -1, "главное меню" }, { ui::Screen::PauseMenu, -1, "пауза" },
+        { ui::Screen::Inventory, -1, "сумка" },       { ui::Screen::SkillTree, -1, "навыки" },
+        { ui::Screen::Attributes, -1, "атрибуты" },   { ui::Screen::QuestLog, -1, "журнал" },
+        { ui::Screen::Reputation, -1, "репутация" },  { ui::Screen::SaveLoad, -1, "сохранение" },
+        { ui::Screen::Crafting, -1, "ремесло" },      { ui::Screen::Trade, -1, "торговля" },
+        { ui::Screen::Enchant, -1, "зачарование" },   { ui::Screen::Worlds, -1, "миры" },
+        { ui::Screen::NewWorld, -1, "новый мир" },    { ui::Screen::IsoSnapshot, -1, "снимок" },
+        { ui::Screen::GenLayers, -1, "слои" },        { ui::Screen::Legal, -1, "правовая" },
+        { ui::Screen::InputBinds, -1, "клавиши" },
+        { ui::Screen::Settings, 0, "настройки: управление" }, { ui::Screen::Settings, 1, "настройки: интерфейс" },
+        { ui::Screen::Settings, 2, "настройки: аудио" },      { ui::Screen::Settings, 3, "настройки: игра" },
+        { ui::Screen::Settings, 4, "настройки: графика" },
+    };
+    std::string lost;
+    u32 screens = 0, zonesAll = 0;
+    for (const Sz& sz : SIZES) {
+        for (const Sc& sc : SCREENS) {
+            UiRig rig(sz.w, sz.h, sz.dpi, sz.pc);
+            for (u32 p = 0; p < 3; ++p)
+                for (u32 s = 0; s < 3; ++s) {
+                    if ((p * 3 + s) % 4 == 3) continue;
+                    save::SlotMeta& sm = rig.sys.slotMeta[p][s];
+                    sm.exists = true;
+                    sm.seed = 100 + p * 3 + s;
+                    std::snprintf(sm.worldName, sizeof(sm.worldName), "World %u", p * 3 + s);
+                }
+            if (sc.s == ui::Screen::MainMenu) rig.sys.enterMainMenu();
+            else rig.sys.screen = sc.s;
+            if (sc.tab >= 0) rig.sys.settingsTab = (ui::SettingsTab)sc.tab;
+            rig.frame();
+            rig.sys.navigate(ND::Down);
+            rig.frame();
+            const auto rects = rig.sys.interactiveRects();
+            const auto foc = rig.sys.interactiveFocusable();
+            std::vector<ui::Rect> all;
+            for (usize i = 0; i < rects.size(); ++i) if (foc[i]) all.push_back(rects[i]);
+            if (all.empty() || !rig.sys.focusVisible()) {
+                lost += std::string(" ") + sc.name + "(нет фокуса)";
+                continue;
+            }
+            std::vector<ui::Rect> seen{ rig.sys.focusRect() };
+            for (usize q = 0; q < seen.size(); ++q)
+                for (ND d : { ND::Up, ND::Down, ND::Left, ND::Right }) {
+                    ui::Rect to;
+                    if (!rig.sys.focusStep(seen[q], d, to)) continue;
+                    bool known = false;
+                    for (const ui::Rect& r : seen) known = known || same(r, to);
+                    if (!known) seen.push_back(to);
+                }
+            u32 missed = 0;
+            for (const ui::Rect& r : all) {
+                bool hit = false;
+                for (const ui::Rect& s : seen) hit = hit || same(r, s);
+                if (!hit) ++missed;
+            }
+            ++screens;
+            zonesAll += (u32)all.size();
+            if (missed) {
+                char b[96];
+                std::snprintf(b, sizeof(b), " %dx%d %s: %u из %zu", sz.w, sz.h, sc.name, missed, all.size());
+                lost += b;
+            }
+        }
+    }
+    std::snprintf(m, sizeof(m), "экранов %u, зон %u: до каждой доходит фокус стрелками", screens, zonesAll);
+    check(lost.empty(), (std::string(m) + (lost.empty() ? "" : ":" + lost)).c_str());
+
+    // ---- 5. Повтор, пока держат сторону; стик ----
+    {
+        controls::MenuNavRepeat r;
+        int steps = 0;
+        steps += r.update(1, 0.f) == 1;           // нажали — шаг сразу
+        for (int i = 0; i < 20; ++i) steps += r.update(1, 0.016f) == 1;   // 0,32 с — ещё нет
+        const int early = steps;
+        for (int i = 0; i < 40; ++i) steps += r.update(1, 0.016f) == 1;   // ещё 0,64 с
+        check(early == 1 && steps >= 5 && steps <= 7,
+              "держат — шаг сразу, второй через 0,4 с, дальше каждые 0,12 с");
+        check(r.update(controls::NAV_NONE, 0.016f) == controls::NAV_NONE && r.update(1, 0.016f) == 1,
+              "отпустили и нажали снова — снова шаг сразу");
+        check(controls::stickNavDir(0.3f, 0.2f) == controls::NAV_NONE &&
+              controls::stickNavDir(0.f, -0.9f) == 0 && controls::stickNavDir(0.9f, 0.2f) == 3,
+              "стик: у центра — ничего, наклон — по преобладающей оси");
+    }
+    config::settings() = savedCfg;
+}
+
+// ------------------------------------------------------------
 // Окно по содержимому (поручение автора, 3 октября 2026: ужать окна,
 // где поле много больше содержимого).
 //

@@ -372,6 +372,10 @@ bool gamepadKey(Uint8 button, Key& out) {
         case SDL_GAMEPAD_BUTTON_LEFT_STICK:     out = Key::PadThumbL; return true;
         case SDL_GAMEPAD_BUTTON_START:          out = Key::Start;     return true;
         case SDL_GAMEPAD_BUTTON_BACK:           out = Key::Back;      return true;
+        case SDL_GAMEPAD_BUTTON_DPAD_UP:        out = Key::PadUp;     return true;
+        case SDL_GAMEPAD_BUTTON_DPAD_DOWN:      out = Key::PadDown;   return true;
+        case SDL_GAMEPAD_BUTTON_DPAD_LEFT:      out = Key::PadLeft;   return true;
+        case SDL_GAMEPAD_BUTTON_DPAD_RIGHT:     out = Key::PadRight;  return true;
         default:                                return false;
     }
 }

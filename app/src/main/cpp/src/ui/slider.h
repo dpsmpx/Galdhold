@@ -29,6 +29,10 @@ enum class SliderUnit : u8 {
 /// Строка значения — та же, что пишет ползунок; для проверок.
 std::string sliderValueText(float value, float step, SliderUnit unit, float base);
 
+/// Ползунок. `onChanged` получает новое значение и обязан сохранить
+/// его сам: шаг с клавиатуры и геймпада (К5, W6) приходит между
+/// кадрами, когда `value` может указывать на переменную ушедшего кадра,
+/// и пишет только через `onChanged`.
 bool sliderWidget(UiContext& ui,
                   Rect r,
                   float* value,

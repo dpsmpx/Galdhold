@@ -51,4 +51,26 @@ u32 cycleHotbar(u32 active, i32 steps, u32 count);
 /// играют пальцем — кроме редактора их раскладки, где их расставляют.
 bool padButtonsShown(bool blocked, bool touchLast, bool layoutEditor);
 
+/// Сторона по меню: стрелки, крестовина, стик (К5, W6). Номера — как
+/// у ui::UiContext::NavDir: вверх, вниз, влево, вправо; NAV_NONE — ни одна.
+constexpr i32 NAV_NONE = -1;
+
+/// Сторона левого стика в меню: наклон дальше порога, по преобладающей
+/// оси; ближе — никакой (стик у центра дрожит).
+i32 stickNavDir(f32 x, f32 y);
+constexpr f32 STICK_NAV_THRESHOLD = 0.6f;
+
+/// Повтор шага, пока сторону держат: первый — сразу, второй — через
+/// FIRST_S, дальше — каждые NEXT_S. Платформа повторов не присылает
+/// (SDL отбрасывает повтор клавиши, крестовина и стик — состояние).
+struct MenuNavRepeat {
+    static constexpr f32 FIRST_S = 0.40f;
+    static constexpr f32 NEXT_S  = 0.12f;
+    i32 dir = NAV_NONE;
+    f32 t = 0.f;
+    /// held — сторона, которую держат сейчас; dt — сколько прошло.
+    /// Возвращает сторону шага или NAV_NONE.
+    i32 update(i32 held, f32 dt);
+};
+
 } // namespace controls

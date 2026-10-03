@@ -224,7 +224,7 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &cfg::settings().cameraSensitivity,
                              0.1f, 5.0f, T(StrKey::Settings_CameraSens),
-                             0.05f, [this](float){ notifySettingsChanged(); }, SliderUnit::Percent);
+                             0.05f, [this](float v){ cfg::settings().cameraSensitivity = v; notifySettingsChanged(); }, SliderUnit::Percent);
             }
             // Invert X
             if (Rect r; nextRow(r)) {
@@ -253,35 +253,35 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.joystickRadius,
                              80.f, 220.f, T(StrKey::Settings_JoystickRadius),
-                             5.f, [this](float){ notifySettingsChanged(); }, SliderUnit::PercentOf, cfg::Settings{}.joystickRadius);
+                             5.f, [this](float v){ cfg::settings().joystickRadius = v; notifySettingsChanged(); }, SliderUnit::PercentOf, cfg::Settings{}.joystickRadius);
             }
             // Deadzone
             if (Rect r; nextRow(r)) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.joystickDeadzone,
                              0.05f, 0.40f, T(StrKey::Settings_JoystickDeadzone),
-                             0.01f, [this](float){ notifySettingsChanged(); }, SliderUnit::Percent);
+                             0.01f, [this](float v){ cfg::settings().joystickDeadzone = v; notifySettingsChanged(); }, SliderUnit::Percent);
             }
             // Прозрачность джойстика
             if (Rect r; nextRow(r)) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.joystickOpacity,
                              0.2f, 1.0f, T(StrKey::Settings_JoystickOpacity),
-                             0.05f, [this](float){ notifySettingsChanged(); }, SliderUnit::Percent);
+                             0.05f, [this](float v){ cfg::settings().joystickOpacity = v; notifySettingsChanged(); }, SliderUnit::Percent);
             }
             // Размер кнопок
             if (Rect r; nextRow(r)) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.buttonScale,
                              0.6f, 1.6f, T(StrKey::Settings_ButtonScale),
-                             0.05f, [this](float){ notifySettingsChanged(); }, SliderUnit::Percent);
+                             0.05f, [this](float v){ cfg::settings().buttonScale = v; notifySettingsChanged(); }, SliderUnit::Percent);
             }
             // Прозрачность кнопок
             if (Rect r; nextRow(r)) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.buttonOpacity,
                              0.2f, 1.0f, T(StrKey::Settings_ButtonOpacity),
-                             0.05f, [this](float){ notifySettingsChanged(); }, SliderUnit::Percent);
+                             0.05f, [this](float v){ cfg::settings().buttonOpacity = v; notifySettingsChanged(); }, SliderUnit::Percent);
             }
             // Раскладка кнопок (ТЗ 5.2): нажал — и сразу видишь HUD,
             // по которому раскладываешь. Тумблер «режим перемещения»
@@ -310,13 +310,13 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                 sliderWidget(ui_, r, &s.uiScale, theme::USER_SCALE_MIN,
                              theme::USER_SCALE_MAX,
                              T(StrKey::Settings_UiScale), 0.05f,
-                             [this](float){ notifySettingsChanged(); }, SliderUnit::Percent);
+                             [this](float v){ cfg::settings().uiScale = v; notifySettingsChanged(); }, SliderUnit::Percent);
             }
             if (Rect r; nextRow(r)) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.uiOpacity, 0.4f, 1.0f,
                              T(StrKey::Settings_UiOpacity), 0.05f,
-                             [this](float){ notifySettingsChanged(); }, SliderUnit::Percent);
+                             [this](float v){ cfg::settings().uiOpacity = v; notifySettingsChanged(); }, SliderUnit::Percent);
             }
             if (Rect r; nextRow(r)) {
                 int idx = ui_.pushInteractiveRect(r, [this]() {
@@ -357,19 +357,19 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.masterVolume, 0.f, 1.f,
                              T(StrKey::Settings_Master), 0.05f,
-                             [this](float){ notifySettingsChanged(); }, SliderUnit::Percent);
+                             [this](float v){ cfg::settings().masterVolume = v; notifySettingsChanged(); }, SliderUnit::Percent);
             }
             if (Rect r; nextRow(r)) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.musicVolume, 0.f, 1.f,
                              T(StrKey::Settings_Music), 0.05f,
-                             [this](float){ notifySettingsChanged(); }, SliderUnit::Percent);
+                             [this](float v){ cfg::settings().musicVolume = v; notifySettingsChanged(); }, SliderUnit::Percent);
             }
             if (Rect r; nextRow(r)) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.sfxVolume, 0.f, 1.f,
                              T(StrKey::Settings_Sfx), 0.05f,
-                             [this](float){ notifySettingsChanged(); }, SliderUnit::Percent);
+                             [this](float v){ cfg::settings().sfxVolume = v; notifySettingsChanged(); }, SliderUnit::Percent);
             }
             break;
         }
@@ -389,6 +389,14 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                     cfg::L().setLanguage(cfg::settings().language);
                     notifySettingsChanged();
                 });
+                // Языков два: шаг в любую сторону — другой (К5, W6).
+                ui_.setAdjust(idx, [this](int dir) {
+                    constexpr u32 N = (u32)cfg::Language::Count;
+                    const u32 n = ((u32)cfg::settings().language + N + (dir < 0 ? N - 1u : 1u)) % N;
+                    cfg::settings().language = (cfg::Language)n;
+                    cfg::L().setLanguage(cfg::settings().language);
+                    notifySettingsChanged();
+                });
                 cycleWidget(ui_, r, idx, T(StrKey::Settings_Language), opts,
                             (u32)cfg::Language::Count, &cur);
             }
@@ -403,7 +411,7 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.autosaveInterval, 60.f, 900.f,
                              T(StrKey::Settings_AutosaveInterval), 30.f,
-                             [this](float){ notifySettingsChanged(); }, SliderUnit::Minutes);
+                             [this](float v){ cfg::settings().autosaveInterval = v; notifySettingsChanged(); }, SliderUnit::Minutes);
             }
             // Журнал: выключается целиком, вместе с logcat. Отчёт о
             // падении пишется всё равно — см. core/crashlog.h.

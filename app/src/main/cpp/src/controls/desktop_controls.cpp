@@ -30,6 +30,27 @@ bool padButtonsShown(bool blocked, bool touchLast, bool layoutEditor) {
     return !blocked && (touchLast || layoutEditor);
 }
 
+i32 stickNavDir(f32 x, f32 y) {
+    const f32 ax = x < 0.f ? -x : x, ay = y < 0.f ? -y : y;
+    if (ax < STICK_NAV_THRESHOLD && ay < STICK_NAV_THRESHOLD) return NAV_NONE;
+    if (ay >= ax) return y < 0.f ? 0 : 1;   // экранный Y вниз
+    return x < 0.f ? 2 : 3;
+}
+
+i32 MenuNavRepeat::update(i32 held, f32 dt) {
+    if (held != dir) {
+        dir = held;
+        t = FIRST_S;
+        return held;   // новая сторона (или отпустили) — шаг сразу
+    }
+    if (dir == NAV_NONE) return NAV_NONE;
+    t -= dt;
+    if (t > 0.f) return NAV_NONE;
+    t += NEXT_S;
+    if (t <= 0.f) t = NEXT_S;   // долгий кадр — один шаг, а не очередь
+    return dir;
+}
+
 u32 cycleHotbar(u32 active, i32 steps, u32 count) {
     if (count == 0) return 0;
     const i32 c = (i32)count;

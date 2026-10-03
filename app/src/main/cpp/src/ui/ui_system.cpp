@@ -485,6 +485,9 @@ void UiSystem::buildFrame(player::Player& player,
     drawStatusToast();
     // Подтверждение — поверх всего: оно модальное.
     drawConfirm();
+    // Фокус — по всем зонам кадра, вопрос тоже; рамка — поверх них.
+    updateFocus();
+    drawFocusRing();
     drawHoverMark();
     // Экран загрузки — выше и подтверждения: меню под ним ещё не готово.
     if (bootScreen.active())
@@ -857,6 +860,160 @@ void UiSystem::drawCloseButton(std::function<void()> onClose) {
 void UiSystem::askQuit() {
     askConfirm(T(StrKey::Menu_Quit), T(StrKey::Menu_Quit),
                [this]() { if (onQuit) onQuit(); });
+}
+
+// ============================================================
+// Меню клавиатурой и геймпадом (К5, W6)
+// ============================================================
+
+bool UiSystem::menuNavActive() const {
+    if (bootScreen.active()) return false;
+    return confirm.active || atMainMenu || screen != Screen::Hud;
+}
+
+void UiSystem::pickDefaultFocus() {
+    // Главное место экрана: у вопроса — «Отмена» (безопасное), у
+    // главного меню — «Продолжить», у прочих — первое нажимаемое в
+    // области содержимого, по строкам сверху и слева направо. Строка
+    // заголовка (закрыть, сброс) — последней: в неё уходят нарочно.
+    if (confirm.active) { ui_.setFocus(confirmButtonRect(0)); return; }
+    if (screen == Screen::MainMenu) { ui_.setFocus(mainMenuLayout().buttons[0]); return; }
+    const auto rects = ui_.interactiveRects();
+    const Rect area = layout_.menuArea();
+    int best = -1, any = -1;
+    auto before = [&](const Rect& a, const Rect& b) {
+        const f32 tol = layout_.dp(theme::SPACE_S_DP);
+        return a.y < b.y - tol || (std::fabs(a.y - b.y) <= tol && a.x < b.x);
+    };
+    for (usize i = 0; i < rects.size(); ++i) {
+        if (!ui_.focusable(i)) continue;
+        const Rect& r = rects[i];
+        if (any < 0 || before(r, rects[(usize)any])) any = (int)i;
+        const f32 cy = r.y + r.h * 0.5f;
+        if (cy < area.y) continue;
+        if (best < 0 || before(r, rects[(usize)best])) best = (int)i;
+    }
+    if (best < 0) best = any;
+    if (best >= 0) ui_.setFocus(rects[(usize)best]);
+}
+
+void UiSystem::updateFocus() {
+    if (screen != focusScreen_ || atMainMenu != focusMainMenu_ || confirm.active != focusConfirm_) {
+        focusScreen_ = screen;
+        focusMainMenu_ = atMainMenu;
+        focusConfirm_ = confirm.active;
+        ui_.clearFocus();
+        pendingNav_ = -1;
+    }
+    if (!menuNavActive()) { ui_.clearFocus(); return; }
+    ui_.resolveFocus();
+    if (ui_.focusVisible() && !ui_.hasFocus()) pickDefaultFocus();
+    if (pendingNav_ >= 0) {
+        const auto d = (NavDir)pendingNav_;
+        pendingNav_ = -1;
+        ui_.moveFocus(d);
+    }
+    if (ui_.focusVisible()) scrollFocusIntoView();
+}
+
+void UiSystem::scrollFocusIntoView() {
+    Rect full;
+    if (!ui_.focusClipped(full)) return;
+    const f32 cx = full.x + full.w * 0.5f;
+    for (const ScrollMark& m : scrollMarks_) {
+        if (!m.scroll || cx < m.view.x || cx > m.view.x + m.view.w) continue;
+        if (full.y + full.h < m.view.y || full.y > m.view.y + m.view.h) continue;
+        f32 d = 0.f;
+        if (full.y < m.view.y) d = full.y - m.view.y;
+        else if (full.y + full.h > m.view.y + m.view.h) d = full.y + full.h - (m.view.y + m.view.h);
+        if (d == 0.f) return;
+        const f32 before = m.scroll->offset;
+        m.scroll->offset = std::clamp(before + d, 0.f, std::max(0.f, m.scroll->maxOffset));
+        m.scroll->velocity = 0.f;
+        const f32 moved = m.scroll->offset - before;
+        // Зона уедет вместе со списком — фокус ждёт её на новом месте.
+        ui_.setFocus({ full.x, full.y - moved, full.w, full.h });
+        return;
+    }
+}
+
+bool UiSystem::scrollUnderFocus(NavDir d) {
+    if (d != NavDir::Up && d != NavDir::Down) return false;
+    const Rect f = ui_.focusRect();
+    const f32 cx = f.x + f.w * 0.5f, cy = f.y + f.h * 0.5f;
+    for (const ScrollMark& m : scrollMarks_) {
+        if (!m.scroll || !m.view.contains(cx, cy)) continue;
+        const f32 step = (f.h + layout_.dp(theme::SPACE_S_DP)) * (d == NavDir::Down ? 1.f : -1.f);
+        const f32 before = m.scroll->offset;
+        m.scroll->offset = std::clamp(before + step, 0.f, std::max(0.f, m.scroll->maxOffset));
+        m.scroll->velocity = 0.f;
+        const f32 moved = m.scroll->offset - before;
+        if (moved == 0.f) return false;
+        ui_.setFocus({ f.x, f.y - moved, f.w, f.h });
+        pendingNav_ = (i32)d;
+        return true;
+    }
+    return false;
+}
+
+bool UiSystem::navigate(NavDir d) {
+    if (!menuNavActive()) return false;
+    if (!ui_.focusVisible() || !ui_.hasFocus()) {
+        ui_.setFocusVisible(true);
+        if (!ui_.hasFocus()) pickDefaultFocus();
+        return ui_.hasFocus();
+    }
+    if ((d == NavDir::Left || d == NavDir::Right) && ui_.adjustFocus(d == NavDir::Left ? -1 : 1))
+        return true;
+    if (ui_.moveFocus(d)) return true;
+    return scrollUnderFocus(d);
+}
+
+bool UiSystem::activateFocus() {
+    if (!menuNavActive()) return false;
+    if (!ui_.focusVisible() || !ui_.hasFocus()) {
+        ui_.setFocusVisible(true);
+        if (!ui_.hasFocus()) pickDefaultFocus();
+        return ui_.hasFocus();
+    }
+    return ui_.activateFocus();
+}
+
+bool UiSystem::focusStep(Rect from, NavDir d, Rect& to) {
+    const bool had = ui_.hasFocus();
+    const Rect was = ui_.focusRect();
+    ui_.setFocus(from);
+    const bool ok = ui_.moveFocus(d);
+    to = ui_.focusRect();
+    if (had) ui_.setFocus(was); else ui_.clearFocus();
+    return ok;
+}
+
+bool UiSystem::cycleTab(int dir) {
+    if (confirm.active) return false;
+    const int step = dir < 0 ? -1 : 1;
+    if (screen == Screen::Settings) {
+        const int n = (int)SettingsTab::Count;
+        settingsTab = (SettingsTab)(((int)settingsTab + n + step) % n);
+        settingsScroll.offset = 0.f;
+        return true;
+    }
+    if (screen == Screen::Trade) {
+        tradeCtx.tab = (tradeCtx.tab + 2 + step) % 2;
+        return true;
+    }
+    return false;
+}
+
+void UiSystem::drawFocusRing() {
+    if (!ui_.focusVisible() || !ui_.hasFocus() || !menuNavActive()) return;
+    const Rect r = ui_.focusRect();
+    // Светлая рамка снаружи зоны: акцентом уже отмечены выбранная
+    // вкладка, ячейка и главная кнопка — фокус от них отличается.
+    const f32 o = layout_.dp(theme::SPACE_XS_DP);
+    ui_.cutRectOutline(r.x - o, r.y - o, r.w + o * 2.f, r.h + o * 2.f,
+                       layout_.dp(theme::CHAMFER_CELL_DP), layout_.dp(theme::STROKE_SELECTED_DP),
+                       theme::TextPrimary);
 }
 
 f32 UiSystem::confirmNeedW() const {

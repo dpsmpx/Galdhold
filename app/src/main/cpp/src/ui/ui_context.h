@@ -238,6 +238,42 @@ public:
     /// ---- Маршрутизация тача ----
     bool handleTouch(i32 id, float px, float py, int phase);
 
+    // ---- Фокус: клавиатура и геймпад (К5, W6) ----
+    //
+    // Зон, по которым ходит фокус, отдельно никто не заводит: это те же
+    // нажимаемые области кадра. Фокус помнит прямоугольник, а не номер:
+    // список собирается заново каждый кадр, и номера плывут, а место
+    // кнопки — нет. Уехала кнопка (прокрутка) — фокус берёт ближайшую
+    // к прежнему месту.
+    enum class NavDir : u8 { Up, Down, Left, Right };
+    /// Фокус виден, пока последним вводом были клавиши или кнопки;
+    /// касание и мышь его прячут, но место помнится.
+    void setFocusVisible(bool on) { focusVisible_ = on; }
+    bool focusVisible() const { return focusVisible_; }
+    bool hasFocus() const { return focusOn_; }
+    Rect focusRect() const { return focusRect_; }
+    void setFocus(Rect r) { focusOn_ = true; focusRect_ = r; }
+    void clearFocus() { focusOn_ = false; }
+    /// Сверить фокус с зонами этого кадра: та же зона или ближайшая к
+    /// прежнему месту; зон нет — фокуса нет. Зовётся в endFrame.
+    void resolveFocus();
+    /// Ближайшая зона в сторону d от фокуса. false — в ту сторону зон
+    /// нет (или фокуса нет).
+    bool moveFocus(NavDir d);
+    /// Нажать зону под фокусом — тем же обработчиком, что касание.
+    bool activateFocus();
+    /// Шаг влево-вправо: ползунок и выбор из списка меняют значение, а
+    /// не отдают фокус соседу. Задаёт виджет для своей зоны.
+    void setAdjust(int idx, std::function<void(int)> adjust);
+    /// Сделать шаг у зоны под фокусом; false — у неё шага нет.
+    bool adjustFocus(int dir);
+    /// Зона под фокусом обрезана окном прокрутки — видна не целиком.
+    /// full — её прямоугольник до обрезки.
+    bool focusClipped(Rect& full) const;
+    /// Можно ли встать на зону i этого кадра: видна, не крышка и не
+    /// накрыта крышкой, положенной после неё.
+    bool focusable(usize i) const;
+
     /// ---- Доступ к активному тачу (Phase 13) ----
     /// Позволяет слайдерам и drag-and-drop читать текущую позицию.
     bool  hasActivePointer() const { return pointerActive_; }
@@ -255,15 +291,22 @@ public:
 private:
     static bool sameRect(const Rect& a, const Rect& b);
 
+    bool  focusOn_ = false, focusVisible_ = false;
+    Rect  focusRect_{0.f, 0.f, 0.f, 0.f};
+    /// Зона под фокусом в этом кадре; -1 — нет.
+    int   focusIdx() const;
+
     bool  hoverOn_ = false, hoverHit_ = false, hoverCover_ = false;
     float hoverX_ = 0.f, hoverY_ = 0.f;
     Rect  hoverRect_{0.f, 0.f, 0.f, 0.f};
 
     struct Interactive {
         Rect rect;
+        Rect full;              ///< до обрезки окном
         bool clipped = false;   ///< обрезана окном (setClip)
         bool cover   = false;   ///< крышка (pushCover)
         std::function<void()> onTap;
+        std::function<void(int)> adjust;   ///< шаг влево-вправо (фокус)
         i32 ownerTouch = -1;
         bool pressed = false;
     };
