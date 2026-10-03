@@ -44,10 +44,9 @@ bool sliderWidget(UiContext& ui,
                   SliderUnit unit = SliderUnit::Plain,
                   float base = 1.f);
 
-/// Признак включённости переключателя — маленький тумблер справа,
-/// dp: дорожка и бегунок в ней.
-constexpr float TOGGLE_SWITCH_W_DP = 32.f;
-constexpr float TOGGLE_SWITCH_H_DP = 16.f;
+/// Включённый переключатель «горит»: заливка акцентом поверх
+/// приподнятой панели с такой непрозрачностью (из 255).
+constexpr u8 TOGGLE_ON_ALPHA = 84;
 
 /// Переключатель и выбор из списка ТОЛЬКО РИСУЮТ.
 ///

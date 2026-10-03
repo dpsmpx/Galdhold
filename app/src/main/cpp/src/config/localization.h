@@ -22,7 +22,7 @@ enum class StrKey : u16 {
 
     // --- Общие ---
     Ok, Cancel, Yes, No, Back, Close, Save, Load, Delete, Reset, Apply,
-    On, Off, Volume, Sensitivity, Language_, Enabled, Disabled,
+    Volume, Sensitivity, Language_, Enabled, Disabled,
 
     // --- Меню ---
     Menu_NewGame, Menu_Continue, Menu_Settings, Menu_Quit,

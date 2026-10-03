@@ -6015,7 +6015,7 @@ void testPlatesHaveCutCorners() {
 // включённый переключатель были одной толстой рамкой акцента.
 // ------------------------------------------------------------
 void testRoughEdgesSmoothed() {
-    group("шероховатости: значки, «нужно / есть», станок, вкладка и тумблер");
+    group("шероховатости: значки, «нужно / есть», станок, вкладка и переключатель");
     crafting::recipes();
     config::L().setLanguage(config::Language::Russian);
 
@@ -6094,13 +6094,18 @@ void testRoughEdgesSmoothed() {
         }
     }
 
-    // ---- И25: вкладка — подчёркиванием, переключатель — тумблером ----
+    // ---- И25: вкладка — подчёркиванием, переключатель — кнопкой
+    // с двумя состояниями (решение автора 3 октября 2026) ----
     {
         UiRig rig(2400, 1080, 420);
         rig.sys.screen = ui::Screen::Settings;
         rig.sys.settingsTab = ui::SettingsTab::Input;
         config::settings() = config::Settings{};
+        std::vector<ui::UiContext::TextRun> runs;
+        rig.sys.setTextRunSink(&runs);
         rig.frame();
+        rig.sys.setTextRunSink(nullptr);
+        const auto rects = rig.sys.interactiveRects();
         const f32 dp1 = rig.sys.layout().dp(1.f);
         const f32 W = 2400.f, H = 1080.f;
         struct Box { f32 x0, y0, x1, y1; };
@@ -6123,7 +6128,7 @@ void testRoughEdgesSmoothed() {
             accent.push_back(b);
         }
         const ui::Rect tab = rig.sys.settingsTabRect((u32)ui::SettingsTab::Input);
-        bool underline = false, topEdge = false, knob = false;
+        bool underline = false, topEdge = false;
         const f32 cut = ui::theme::CHAMFER_CELL_DP * dp1;
         for (const Box& b : accent) {
             const f32 w = b.x1 - b.x0, h = b.y1 - b.y0;
@@ -6132,12 +6137,59 @@ void testRoughEdgesSmoothed() {
                 std::fabs(h - ui::theme::STROKE_SELECTED_DP * dp1) < 1.f) underline = true;
             if (w > tab.w - cut * 2.f - 1.f && w < tab.w + 1.f && std::fabs(b.y0 - tab.y) < 1.f)
                 topEdge = true;
-            if (std::fabs(w - ui::TOGGLE_SWITCH_W_DP * dp1) < 1.5f &&
-                std::fabs(h - ui::TOGGLE_SWITCH_H_DP * dp1) < 1.5f) knob = true;
         }
         check(underline && !topEdge, "выбранная вкладка — подчёркиванием, без рамки акцента");
-        check(config::settingsConst().joystickLeftHanded && knob,
-              "включённый переключатель — своим тумблером");
+
+        // Строка переключателя — нажимаемая область, в которой лежит
+        // его подпись. Акцент внутри неё — заливка и рамка включённого.
+        auto rowOf = [&](const std::string& label, ui::Rect& row, const ui::UiContext::TextRun*& run) {
+            run = nullptr;
+            for (const auto& t : runs) if (t.s == label) { run = &t; break; }
+            if (!run) return false;
+            const f32 cx = run->x + run->w * 0.5f, cy = run->y + run->h * 0.5f;
+            for (const ui::Rect& q : rects)
+                if (cx > q.x && cx < q.x + q.w && cy > q.y && cy < q.y + q.h) { row = q; return true; }
+            return false;
+        };
+        auto accentIn = [&](const ui::Rect& q) {
+            Box u{ 1e9f, 1e9f, -1e9f, -1e9f };
+            for (const Box& b : accent) {
+                if (b.x0 < q.x - 1.f || b.x1 > q.x + q.w + 1.f ||
+                    b.y0 < q.y - 1.f || b.y1 > q.y + q.h + 1.f) continue;
+                u.x0 = std::min(u.x0, b.x0); u.y0 = std::min(u.y0, b.y0);
+                u.x1 = std::max(u.x1, b.x1); u.y1 = std::max(u.y1, b.y1);
+            }
+            return u;
+        };
+        ui::Rect onRow{}, offRow{};
+        const ui::UiContext::TextRun* onRun = nullptr;
+        const ui::UiContext::TextRun* offRun = nullptr;
+        const bool foundOn = rowOf(config::T(config::StrKey::Settings_JoystickLeft), onRow, onRun);
+        const bool foundOff = rowOf(config::T(config::StrKey::Settings_InvertX), offRow, offRun);
+        check(foundOn && foundOff, "строки переключателей найдены по подписям");
+        if (foundOn && foundOff) {
+            check(config::settingsConst().joystickLeftHanded && !config::settingsConst().invertX,
+                  "по умолчанию левый джойстик включён, инверсия X выключена");
+            const Box on = accentIn(onRow);
+            check(on.x0 < onRow.x + 1.5f && on.x1 > onRow.x + onRow.w - 1.5f &&
+                  on.y0 < onRow.y + 1.5f && on.y1 > onRow.y + onRow.h - 1.5f,
+                  "включённый переключатель — вся кнопка в акценте");
+            const Box off = accentIn(offRow);
+            check(off.x1 < off.x0, "у выключенного акцента нет");
+            for (const auto* run : { onRun, offRun }) {
+                const ui::Rect& row = run == onRun ? onRow : offRow;
+                check(std::fabs(run->x + run->w * 0.5f - (row.x + row.w * 0.5f)) < 2.f,
+                      "подпись переключателя — по центру, как у кнопки");
+            }
+            // Ни слова состояния, ни второй строки в кнопке.
+            int inOn = 0;
+            for (const auto& t : runs) {
+                const f32 cx = t.x + t.w * 0.5f, cy = t.y + t.h * 0.5f;
+                if (cx > onRow.x && cx < onRow.x + onRow.w && cy > onRow.y && cy < onRow.y + onRow.h)
+                    ++inOn;
+            }
+            check(inOn == 1, "в кнопке переключателя — одна подпись, без «Вкл/Выкл»");
+        }
     }
     config::L().setLanguage(config::Language::English);
 }

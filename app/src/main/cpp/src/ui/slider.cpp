@@ -233,44 +233,37 @@ void toggleWidget(UiContext& ui,
     if (!value) return;
 
     const bool pressed = ui.isInteractivePressed(interactiveIdx);
+    const bool on = *value;
 
-    // Как любая кнопка игры: плашка и рамка темы, нажатая — акцентом.
-    // Зелёный и серый тумблеры были единственными такими плашками в
-    // интерфейсе. Включённое показывала толстая рамка акцента — тем
-    // же признаком, что выбранную вкладку, и рядом их было не
-    // различить (docs/audits/UI_UX_AUDIT_V1.md, И25). Теперь у
-    // переключателя свой признак: маленький тумблер справа — у
-    // включённого дорожка акцентом и бегунок справа, у выключенного
-    // дорожка тёмная и бегунок слева, — и значение словом рядом.
-    const UiColor bg = pressed ? theme::Accent : theme::PanelRaised;
-    ui.cutRect(r.x, r.y, r.w, r.h, ui.dp(theme::CHAMFER_CELL_DP), bg);
+    // Кнопка с двумя состояниями (решение автора 3 октября 2026):
+    // подпись по центру, как у любой кнопки игры, а состояние — в
+    // оформлении самой кнопки, без тумблера сбоку и слова «Вкл/Выкл».
+    // Включённая «горит»: заливка акцентом поверх приподнятой панели,
+    // рамка акцента, светлая подпись. Выключенная — тёмная панель,
+    // спокойная рамка, приглушённая подпись. Признак не только в
+    // оттенке: включённая заметно светлее и заливкой, и подписью
+    // (docs/UI_DESIGN_SYSTEM.md, §9). Толстая рамка акцента остаётся
+    // признаком выбранного (вкладка, ячейка), а не включённого (И25):
+    // у переключателя рамка обычной толщины.
+    const float cut = ui.dp(theme::CHAMFER_CELL_DP);
     const float stroke = std::max(1.f, std::round(ui.dp(theme::STROKE_DP)));
-    ui.cutRectOutline(r.x, r.y, r.w, r.h, ui.dp(theme::CHAMFER_CELL_DP), stroke,
-                   pressed ? theme::AccentPressed : theme::Stroke);
+    if (pressed) {
+        ui.cutRect(r.x, r.y, r.w, r.h, cut, theme::Accent);
+    } else if (on) {
+        ui.cutRect(r.x, r.y, r.w, r.h, cut, theme::PanelRaised);
+        ui.cutRect(r.x, r.y, r.w, r.h, cut, withAlpha(theme::Accent, TOGGLE_ON_ALPHA));
+    } else {
+        ui.cutRect(r.x, r.y, r.w, r.h, cut, theme::Panel);
+    }
+    ui.cutRectOutline(r.x, r.y, r.w, r.h, cut, stroke,
+                      pressed ? theme::AccentPressed : (on ? theme::Accent : theme::Stroke));
 
+    if (label.empty()) return;
     const float pad = ui.dp(theme::SPACE_M_DP);
-    const float sw = std::round(ui.dp(TOGGLE_SWITCH_W_DP));
-    const float sh = std::round(ui.dp(TOGGLE_SWITCH_H_DP));
-    const float sx = r.x + r.w - pad - sw;
-    const float sy = std::round(r.y + (r.h - sh) * 0.5f);
-    ui.rect(sx, sy, sw, sh, *value ? theme::Accent : theme::Ink);
-    ui.rectOutline(sx, sy, sw, sh, stroke, pressed ? theme::Ink
-                                           : (*value ? theme::Accent : theme::Stroke));
-    const float in = std::max(stroke, std::round(ui.dp(3.f)));
-    const float k = sh - in * 2.f;
-    ui.rect(*value ? sx + sw - in - k : sx + in, sy + in, k, k,
-            *value ? theme::Ink : theme::TextSecondary);
-
-    // Ключи On и Off в таблице строк были с самого начала и не
-    // звались ни разу: тумблеры настроек писали «ON» и «OFF»
-    // литералом, и русский экран настроек был наполовину
-    // английским.
-    const char* stateStr = config::T(*value ? config::StrKey::On
-                                            : config::StrKey::Off);
-    Rect text = r;
-    text.w = std::max(0.f, sx - r.x);
-    labelAndValue(ui, text, label, stateStr,
-                  pressed ? theme::Ink : (*value ? theme::Accent : theme::TextSecondary));
+    const float scale = ui.fitScale(label, r.w - pad * 2.f, ui.widgetTextScale());
+    ui.text(label, r.x + (r.w - ui.textWidth(label, scale)) * 0.5f,
+            r.y + (r.h - ui.textHeight(scale)) * 0.5f, scale,
+            pressed ? theme::Ink : (on ? theme::TextPrimary : theme::TextSecondary));
 }
 
 void cycleWidget(UiContext& ui,
