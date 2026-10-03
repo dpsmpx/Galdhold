@@ -366,12 +366,15 @@ void UiSystem::drawGraphicsScore(const Rect& r) {
         drawPerfMeter(x, r.y + (r.h - cell) * 0.5f, cell, ps.grade, tone);
         x += meterW + gap * 2.f;
     }
-    // Сколько ступеней автонастройка держит снятыми: игрок видит, что
-    // картинка сейчас проще выбранной, и почему.
+    // Сколько ступеней автонастройка или страж 30 кадров (Р15) держат
+    // снятыми: игрок видит, что картинка сейчас проще выбранной, и
+    // почему. Кадр рисуется по большей из двух глубин — её и видно.
     const auto& gs = cfg::settingsConst().graphics;
-    if (gs.autoTune && gs.tuneDepth > 0) {
-        const std::string t = std::string(T(StrKey::Gfx_AutoTune)) + ": -" +
-                              std::to_string(gs.tuneDepth);
+    const u32 tune = gs.autoTune ? (u32)std::max(gs.tuneDepth, 0) : 0u;
+    const bool byFloor = frameFloorDepth_ > tune;
+    if (tune > 0 || byFloor) {
+        const std::string t = std::string(T(byFloor ? StrKey::Gfx_FrameFloor : StrKey::Gfx_AutoTune)) +
+                              ": -" + std::to_string(byFloor ? frameFloorDepth_ : tune);
         const f32 ts = std::min(ls, ui_.fitScale(t.c_str(), r.x + r.w - inner - x, ls));
         if (ui_.textWidth(t, ts) <= r.x + r.w - inner - x)
             ui_.text(t, x, r.y + (r.h - ui_.textHeight(ts)) * 0.5f, ts, theme::Accent);

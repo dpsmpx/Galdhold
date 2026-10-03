@@ -3975,8 +3975,109 @@ void testGraphicsScorePlaque() {
         rig.sys.scrollSettingsTo(0.f);
     }
 
+    // ---- Снижение — словом на плашке: автонастройка или страж 30 ----
+    //
+    // Кадр рисуется по большей из двух глубин, и плашка называет ту,
+    // что сейчас решает: при выключенной автонастройке картинку
+    // упрощает только страж 30 кадров (Р15).
+    {
+        UiRig rig(2400, 1080, 420);
+        rig.sys.openScreen(ui::Screen::Settings);
+        rig.frame();
+        rig.tap([&] { return rig.sys.settingsTabRect((u32)ui::SettingsTab::Render); });
+        dbg::PerfScore ps;
+        ps.score = 40.f;
+        ps.grade = dbg::gradeOf(ps.score);
+        rig.sys.setPerfScore(ps);
+        std::vector<std::string> drawn;
+        auto shown = [&](config::StrKey key, u32 depth) {
+            drawn.clear();
+            rig.sys.setTextSink(&drawn);
+            rig.frame();
+            rig.sys.setTextSink(nullptr);
+            const std::string want = std::string(config::T(key)) + ": -" + std::to_string(depth);
+            for (const std::string& t : drawn) if (t == want) return true;
+            return false;
+        };
+        auto& g = config::settings().graphics;
+        g.autoTune = false; g.tuneDepth = 0;
+        rig.sys.setFrameFloorDepth(2);
+        check(shown(config::StrKey::Gfx_FrameFloor, 2),
+              "автонастройка выключена — плашка: «Порог 30 кадров: -2»");
+        g.autoTune = true; g.tuneDepth = 3;
+        rig.sys.setFrameFloorDepth(1);
+        check(shown(config::StrKey::Gfx_AutoTune, 3), "автонастройка глубже стража — её и видно");
+        rig.sys.setFrameFloorDepth(5);
+        check(shown(config::StrKey::Gfx_FrameFloor, 5), "страж глубже — видно его");
+        rig.sys.setFrameFloorDepth(0);
+        g = config::GraphicsSettings{};
+    }
+
     config::settings() = savedCfg;
     config::L().setLanguage(savedCfg.language);
+}
+
+// ------------------------------------------------------------
+// Не меньше 30 кадров на любом устройстве (Р15, решение автора
+// 3 октября 2026).
+//
+// Логика стража — в проверках движка (testFrameBudgetControllers):
+// здесь — что он подключён так, как решено. Порог работает и при
+// выключенной автонастройке, кадр рисуется по большей из двух
+// глубин, выбор игрока в файле не переписывается, полигон стража
+// выключает, игрок узнаёт об упрощении.
+// ------------------------------------------------------------
+void testFrameFloorWiring() {
+    group("графика: страж 30 кадров — при любом положении автонастройки");
+    const std::string rs = readSource("app/src/main/cpp/src/render/render_system.cpp");
+    const usize NONE = std::string::npos;
+    check(!rs.empty(), "исходник рендера на месте");
+    if (rs.empty()) return;
+    const usize guard = rs.find("if (floorOn_ && !passSweep_.active())");
+    const usize call = rs.find("floor_.addFrame(dt * 1000.f, FLOOR_BUDGET_MS");
+    check(guard != NONE && call != NONE && guard < call,
+          "страж меряет интервал кадра против 33 мс и спрашивает только «включён ли»");
+    if (guard != NONE) {
+        const usize lineStart = rs.rfind('\n', guard);
+        const std::string line = rs.substr(lineStart, guard - lineStart + 40);
+        check(line.find("autoTune") == NONE, "условие стража не зависит от автонастройки");
+    }
+    check(rs.find("config::tuned(gs, ladder_, std::max(tuneDepth, floorDepth_))") != NONE,
+          "кадр — по большей из глубин автонастройки и стража");
+    check(rs.find("gs.tuneDepth = (i32)floor") == NONE && rs.find("gs.floor") == NONE,
+          "глубина стража в настройки игрока не пишется");
+    check(rs.find("tune_.addFrame(ms, budget, dt, busy, timed, !timed)") != NONE,
+          "автонастройка без меток GPU меряет интервал по правилу интервала");
+
+    const std::string poly = readSource("polygon/src/app.cpp");
+    check(poly.find("setFrameFloor(false)") != NONE,
+          "полигон меряет цену настроек — страж у него выключен");
+
+    const std::string mainSrc = readSource("app/src/main/cpp/src/main.cpp");
+    check(mainSrc.find("takeFloorNotice()") != NONE && mainSrc.find("noteFrameFloor(") != NONE &&
+          mainSrc.find("setFrameFloorDepth(") != NONE,
+          "игра говорит игроку об упрощении и показывает глубину на плашке");
+
+    // Уведомление — короткое и не чаще раза в 20 с.
+    const auto wasLanguage = config::L().language();
+    config::L().setLanguage(config::Language::Russian);
+    const std::string text = config::T(config::StrKey::Notif_GraphicsFloor);
+    check(text == "Меньше 30 кадров: графика упрощена", "текст — короткий и по делу");
+    ui::UiSystem sys;
+    auto count = [&]() {
+        usize n = 0;
+        for (const auto& x : sys.notices()) if (x.text == text) ++n;
+        return n;
+    };
+    sys.noteFrameFloor(100.0);
+    check(count() == 1 && sys.notices().front().priority == ui::theme::NotifyPriority::Low,
+          "страж упростил кадр — рядовое уведомление");
+    for (int i = 0; i < 300; ++i) sys.tickUi(1.f / 60.f);
+    sys.noteFrameFloor(110.0);
+    check(count() == 0, "раньше 20 с — молчит");
+    sys.noteFrameFloor(100.0 + ui::UiSystem::AUTOTUNE_NOTICE_GAP_S + 0.1);
+    check(count() == 1, "через 20 с — снова можно");
+    config::L().setLanguage(wasLanguage);
 }
 
 void testDebugWindow() {

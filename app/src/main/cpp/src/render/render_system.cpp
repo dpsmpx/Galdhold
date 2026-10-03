@@ -344,12 +344,16 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool busy) {
     // настройками — выбранными без первых tuneDepth ступеней лестницы.
     // Игрок поменял параметр пресета — лестница строится заново, и
     // снижение начинается с нуля: это новый выбор. Меряется время GPU
-    // по меткам; без них — интервал кадра, и тогда только вниз.
+    // по меткам; без них — интервал кадра, и тогда только вниз и только
+    // заметно сверх бюджета: при синхронизации с экраном и пределе
+    // частоты интервал равен бюджету, и это не нехватка.
     if (!tuneStarted_ || !config::sameQuality(gs, tunedFrom_)) {
         if (tuneStarted_) gs.tuneDepth = 0;
         ladder_ = config::tuneLadder(gs);
         gs.tuneDepth = std::clamp(gs.tuneDepth, 0, (i32)ladder_.size());
         tune_.reset((u32)gs.tuneDepth, (u32)ladder_.size());
+        floor_.reset(0, (u32)ladder_.size());
+        floorDepth_ = 0;
         tunedFrom_ = gs;
         tuneStarted_ = true;
     }
@@ -359,7 +363,7 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool busy) {
         const f32 budget = frameBudgetMs(gs.frameRate);
         const bool timed = ctx.gpuTimingAvailable() && ctx.lastGpuMs() > 0.f;
         const f32 ms = timed ? ctx.lastGpuMs() : dt * 1000.f;
-        if (tune_.addFrame(ms, budget, dt, busy, timed)) {
+        if (tune_.addFrame(ms, budget, dt, busy, timed, !timed)) {
             const i32 was = gs.tuneDepth;
             gs.tuneDepth = (i32)tune_.depth();
             tuneChanged_ = true;
@@ -377,8 +381,42 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool busy) {
         tune_.reset(0, (u32)ladder_.size());
         tuneChanged_ = true;
     }
-    effective_ = config::tuned(gs, ladder_, gs.autoTune ? (u32)gs.tuneDepth : 0u);
-    gfx_.tuneDepth = (u32)(gs.autoTune ? gs.tuneDepth : 0);
+    // ---- Не меньше 30 кадров (Р15) ----
+    //
+    // Страховка снизу при любом положении автонастройки: медиана
+    // показанных кадров за окно реже 30 в секунду — ступень вниз по
+    // той же лестнице. Меряется интервал показанного кадра, а не время
+    // GPU: порог — о том, что видит игрок, и кадр, упёршийся в
+    // процессор, ниже 30 тоже опускаться не должен. Предел 30,
+    // выбранный игроком, — не нехватка: интервал при нём равен
+    // бюджету, а вниз — только заметно сверх него
+    // (AutoTune::INTERVAL_DOWN_FRAC). Назад, к выбранному, — только
+    // если предел частоты даёт интервалу показать запас. Кадр рисуется
+    // по большей из глубин автонастройки и стража; глубина стража в
+    // настройки не пишется: выбор игрока в файле тот же.
+    const u32 tuneDepth = gs.autoTune ? (u32)gs.tuneDepth : 0u;
+    if (floorOn_ && !passSweep_.active()) {
+        const u32 was = floorDepth_;
+        if (floor_.addFrame(dt * 1000.f, FLOOR_BUDGET_MS, dt, busy,
+                            floorIntervalShowsHeadroom(gs.frameRate), true)) {
+            floorDepth_ = floor_.depth();
+            ++gfx_.floorChanges;
+            // Игроку говорят, только когда страж и правда упростил
+            // кадр сверх автонастройки.
+            const i32 lowered = (i32)std::max(floorDepth_, tuneDepth) -
+                                (i32)std::max(was, tuneDepth);
+            if (lowered > 0) floorNotice_ += lowered;
+            LOGI("Графика: меньше %.0f кадров — страж %s до ступени %u из %zu (медиана кадра %.1f мс)",
+                 (double)FLOOR_FPS, floorDepth_ > was ? "снизил" : "вернул", floorDepth_,
+                 ladder_.size(), (double)floor_.lastMedianMs());
+        }
+    } else if (floorDepth_ != 0) {
+        floorDepth_ = 0;
+        floor_.reset(0, (u32)ladder_.size());
+    }
+    effective_ = config::tuned(gs, ladder_, std::max(tuneDepth, floorDepth_));
+    gfx_.tuneDepth = tuneDepth;
+    gfx_.floorDepth = floorDepth_;
     gfx_.tuneSteps = (u32)ladder_.size();
     const config::GraphicsSettings& g = effective_;
 

@@ -167,6 +167,12 @@ void UiSystem::noteAutoTune(i32 delta, f64 now) {
            theme::NotifyPriority::Low);
 }
 
+void UiSystem::noteFrameFloor(f64 now) {
+    if (now - floorNoticeAt_ < AUTOTUNE_NOTICE_GAP_S) return;
+    floorNoticeAt_ = now;
+    notify(cfg::T(StrKey::Notif_GraphicsFloor), theme::NotifyPriority::Low);
+}
+
 void UiSystem::notePickup(u16 itemId, u32 count) {
     if (itemId == items::ITEM_NONE || count == 0) return;
     // Тот же предмет, пока строка на экране, — в ту же строку: срубленное

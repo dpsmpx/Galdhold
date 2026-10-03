@@ -824,6 +824,90 @@ void testFrameBudgetControllers() {
         check(z.depth() == 0, "снижать нечего — глубина ноль");
         for (f32 tt = 0.f; tt < 20.f; tt += dt) z.addFrame(40.f, budget, dt, false);
         check(z.depth() == 0, "и не растёт");
+
+        // ---- По интервалу показанных кадров ----
+        //
+        // Интервал упирается в экран и предел частоты: при них он равен
+        // бюджету, и это не нехватка. Без меток GPU автонастройка
+        // читала синхронизацию с экраном как нехватку и сползала до
+        // низа лестницы.
+        AutoTune v;
+        v.reset(0, 20);
+        for (f32 tt = 0.f; tt < 60.f; tt += 1.f / 60.f)
+            v.addFrame(budget + ((u32)(tt * 60.f) % 3 == 0 ? 0.4f : -0.2f), budget,
+                       1.f / 60.f, false, false, true);
+        check(v.depth() == 0, "по интервалу: кадр ровно в синхронизацию с экраном — не нехватка");
+        AutoTune w;
+        w.reset(0, 20);
+        changed = false;
+        for (f32 tt = 0.f; tt < 20.f && !changed; tt += dt)
+            changed = w.addFrame(budget * 1.2f, budget, dt, false, false, true);
+        check(changed && w.depth() == 1, "по интервалу: заметно реже цели — ступень вниз");
+    }
+
+    // ---- Страж 30 кадров (Р15) ----
+    //
+    // Та же лестница и тот же AutoTune, но цель — 30 кадров, а замер —
+    // интервал показанного кадра. Порог работает и при выключенной
+    // автонастройке (решение автора 3 октября 2026).
+    {
+        using render::AutoTune;
+        const f32 floorMs = render::FLOOR_BUDGET_MS;
+        check(std::fabs(floorMs - 1000.f / 30.f) < 1e-3f, "бюджет стража — 33 мс");
+        char m[160];
+        // Предел 30, выбранный игроком: интервал ровно 33 мс с дрожью —
+        // минута без единой смены.
+        AutoTune cap;
+        cap.reset(0, 20);
+        const f32 step = 1.f / 30.f;
+        for (u32 i = 0; i < 1800; ++i)
+            cap.addFrame(floorMs + (i % 4 == 0 ? 0.9f : -0.3f), floorMs, step, false,
+                         render::floorIntervalShowsHeadroom(config::FrameRate::Fps30), true);
+        check(cap.depth() == 0 && cap.changes() == 0,
+              "предел 30, выбранный игроком, — не нехватка: минута без смен");
+        // 25 кадров — вниз, по окну, и дальше, пока кадров меньше 30.
+        AutoTune slow;
+        slow.reset(0, 20);
+        f32 t = 0.f;
+        bool changed = false;
+        while (!changed && t < 30.f) {
+            changed = slow.addFrame(40.f, floorMs, 0.04f, false, true, true);
+            t += 0.04f;
+        }
+        std::snprintf(m, sizeof(m), "25 кадров — ступень вниз через %.1f с", (double)t);
+        check(changed && slow.depth() == 1 && t >= AutoTune::WARMUP_SEC + AutoTune::WINDOW_SEC * 0.9f, m);
+        for (f32 tt = 0.f; tt < 60.f; tt += 0.04f) slow.addFrame(40.f, floorMs, 0.04f, false, true, true);
+        check(slow.depth() > 1, "кадров всё ещё меньше 30 — ниже по лестнице");
+        // Кадры загрузки в замер не идут.
+        AutoTune busy;
+        busy.reset(0, 20);
+        for (f32 tt = 0.f; tt < 60.f; tt += 0.1f) busy.addFrame(100.f, floorMs, 0.1f, true, true, true);
+        check(busy.depth() == 0, "загрузка (busy) стража не трогает");
+        // Запас по интервалу виден, только если предел частоты пускает
+        // кадр короче 20 мс.
+        using config::FrameRate;
+        check(!render::floorIntervalShowsHeadroom(FrameRate::Fps30) &&
+              !render::floorIntervalShowsHeadroom(FrameRate::Fps40) &&
+              !render::floorIntervalShowsHeadroom(FrameRate::Fps45),
+              "предел 30, 40, 45 — интервал о запасе не говорит: только вниз");
+        check(render::floorIntervalShowsHeadroom(FrameRate::Fps60) &&
+              render::floorIntervalShowsHeadroom(FrameRate::Auto) &&
+              render::floorIntervalShowsHeadroom(FrameRate::Unlimited),
+              "60 кадров, экран и без предела — запас виден");
+        // Запас держится — назад к выбранному, но не туда, откуда
+        // в этой сессии спускались.
+        AutoTune back;
+        back.reset(0, 20);
+        // Медленная часть кончается ровно на смене: окно после неё
+        // свежее и замешивать медленные кадры с быстрыми не будет.
+        bool fell = false;
+        for (f32 tt = 0.f; tt < 20.f && !fell; tt += 0.06f)
+            fell = back.addFrame(60.f, floorMs, 0.06f, false, true, true);
+        const u32 deep = back.depth();
+        for (f32 tt = 0.f; tt < 120.f; tt += 1.f / 60.f)
+            back.addFrame(1000.f / 60.f, floorMs, 1.f / 60.f, false, true, true);
+        std::snprintf(m, sizeof(m), "запас — назад с %u до %u, но не до выбранного", deep, back.depth());
+        check(deep >= 2 && back.depth() < deep && back.depth() >= 1, m);
     }
 
     // ---- Лестница автонастройки ----

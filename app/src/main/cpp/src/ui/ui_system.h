@@ -1071,6 +1071,13 @@ public:
     /// секунды (dbg::now).
     void noteAutoTune(i32 delta, f64 now);
     static constexpr f64 AUTOTUNE_NOTICE_GAP_S = 20.0;
+    /// Страж 30 кадров (Р15) упростил кадр: сказать игроку, почему
+    /// картинка стала проще, хотя автонастройка, может быть, и
+    /// выключена. Не чаще раза в AUTOTUNE_NOTICE_GAP_S.
+    void noteFrameFloor(f64 now);
+    /// Сколько ступеней держит снятыми страж 30 кадров — для плашки
+    /// вкладки «Графика»; задаёт main из RenderSystem каждый кадр.
+    void setFrameFloorDepth(u32 depth) { frameFloorDepth_ = depth; }
 
     // ============================================================
     // Подобранное
@@ -1807,6 +1814,9 @@ private:
     dbg::PerfScore perfScore_;
     /// Когда последний раз сказали «упрощена» и «улучшена» (noteAutoTune).
     f64 tuneNoticeAt_[2] = { -1e9, -1e9 };
+    /// Когда последний раз сказали «меньше 30 кадров» (noteFrameFloor).
+    f64 floorNoticeAt_ = -1e9;
+    u32 frameFloorDepth_ = 0;
     std::array<dbg::Page, dbg::TAB_COUNT> debugPages_{};
     u64 debugReportSeq_ = 0;
     dbg::LogView debugLog_;
