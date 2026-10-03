@@ -103,7 +103,7 @@ PATH_STRING = re.compile(r"/|\.(cpp|h|md|toml|txt|py|sh|json|glsl|vert|frag|cfg)
 # Документы: им хватает статических проверок.
 DOCS = re.compile(r"(^|/)[^/]+\.md$|^LICENSE(_ru)?$|^app/src/main/legal/")
 CONTENT = re.compile(r"^app/src/main/data/")
-STATIC_SCRIPT = re.compile(r"^tools/hostcheck/(check_[a-z_]+|find_unused)\.py$")
+STATIC_SCRIPT = re.compile(r"^tools/hostcheck/(check_[a-z_]+|find_unused|lookup)\.py$")
 TEST_FILE = re.compile(r"^tools/hostcheck/(tests_[a-z_]+\.cpp|engine_tests\.cpp)$")
 GAME_TESTS_ALL = {"tools/hostcheck/tests_main.cpp", "tools/hostcheck/tests_common.h"}
 ALL_TESTS = {"tools/hostcheck/check.h"}
@@ -124,6 +124,7 @@ STATIC = [
     ("Растровые изображения", ["check_raster.py"]),
     ("Готовность в README", ["check_progress.py"]),
     ("Выбор проверок по изменениям", ["affected.py", "--self-check"]),
+    ("Поиск по коду", ["lookup.py", "--self-check"]),
     ("Вершинные форматы", ["check_shaders.py"]),
     ("Недостающие #include", ["check_includes.py"]),
     ("Дескрипторы конвейеров", ["check_bindings.py"]),
@@ -352,6 +353,7 @@ class Tests:
         self.home = {}      # проверка -> файл, где определена
         self.ns = {}        # проверка -> пространства имён в теле с помощниками
         self.paths = {}     # проверка -> строки-пути в теле с помощниками
+        self.words = {}     # проверка -> имена в теле с помощниками (lookup.py)
         # Что готовит main() программы проверок (content::registerAll):
         # правка этого задевает все её проверки.
         self.main_ns = {prog: set() for prog, _ in self.PROGRAMS}
@@ -371,18 +373,20 @@ class Tests:
                     set(re.findall(r"\b([A-Za-z_]\w*)\s*::", code)),
                     {x for x in re.findall(r'"([^"\n]+)"', raw) if PATH_STRING.search(x)},
                     set(re.findall(r"\b([A-Za-z_]\w*)\s*\(", code)) & set(pool) - {fname},
+                    set(re.findall(r"\b[A-Za-z_]\w*", code)),
                 )
 
             def closure(root):
-                ns, paths, seen, todo = set(), set(), {root}, [root]
+                ns, paths, words, seen, todo = set(), set(), set(), {root}, [root]
                 while todo:
-                    n_, p_, calls = info[todo.pop()]
+                    n_, p_, calls, w_ = info[todo.pop()]
                     ns |= n_
                     paths |= p_
+                    words |= w_
                     for c in calls - seen:
                         seen.add(c)
                         todo.append(c)
-                return ns, paths
+                return ns, paths, words
 
             if "main" in own and f == dict(self.PROGRAMS)[prog]:
                 self.main_ns[prog] = closure("main")[0] - {"std"}
@@ -391,7 +395,7 @@ class Tests:
                 if key not in self.binary:
                     continue
                 self.home[key] = "tools/hostcheck/" + f
-                self.ns[key], self.paths[key] = closure(t)
+                self.ns[key], self.paths[key], self.words[key] = closure(t)
 
     def touching(self, spaces, path):
         """Проверки, которые касаются пространств имён или пути."""
@@ -619,7 +623,7 @@ def self_check():
             problems.append(f"{prog}:{name}: в {home} нет определения в начале строки")
     # Список статических проверок — тот же, что зовёт run.sh.
     run_sh = read(os.path.join(hc, "run.sh"))
-    called = re.findall(r"tools/hostcheck/((?:check_[a-z_]+|find_unused|affected)\.py)", run_sh)
+    called = re.findall(r"tools/hostcheck/((?:check_[a-z_]+|find_unused|affected|lookup)\.py)", run_sh)
     mine = [args[0] for _, args in STATIC]
     if sorted(set(called)) != sorted(set(mine)):
         problems.append("статические проверки расходятся с run.sh: в run.sh "
