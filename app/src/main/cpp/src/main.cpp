@@ -1075,11 +1075,11 @@ struct Engine final : platform::App {
         case Boot::Finish:
             // Игра начинается с главного меню. Кроме двух случаев: окно
             // пересоздано посреди игры — тогда в неё и возвращаемся; и
-            // развёртка проходов — она меряет кадр игры, и меню поверх
-            // него испортило бы замер.
+            // развёртки проходов и лестницы — они меряют кадр игры, и
+            // меню поверх него испортило бы замер.
             {
                 const auto& st = cfg::settingsConst();
-                if (resumeInGame_ || st.renderPassSweep)
+                if (resumeInGame_ || st.renderPassSweep || st.graphicsLadderSweep)
                     ui->enterGame();
                 else
                     enterMainMenu();
@@ -1112,12 +1112,17 @@ struct Engine final : platform::App {
                               (f32)::render::PassSweep::ROUNDS),
                      cfg::settingsConst().exitAfterSweep ? "да" : "нет");
             }
+            if (cfg::settingsConst().graphicsLadderSweep && render) {
+                render->startLadderSweep();
+                LOGI("развёртка лестницы графики: включена, выход по завершении: %s",
+                     cfg::settingsConst().exitAfterSweep ? "да" : "нет");
+            }
             LOGI("зерно мира: %llu, дальность %d чанков",
                  (unsigned long long)worldSeed, world->viewDistance());
             boot_ = Boot::Off;
-            // Развёртка проходов меряет кадр игры: экран загрузки поверх
-            // него испортил бы замер.
-            if (cfg::settingsConst().renderPassSweep) {
+            // Развёртки меряют кадр игры: экран загрузки поверх него
+            // испортил бы замер.
+            if (cfg::settingsConst().renderPassSweep || cfg::settingsConst().graphicsLadderSweep) {
                 ls.finish(ui::BootStage::Surroundings);
                 ls.beginFade();
             }
@@ -4133,6 +4138,12 @@ struct Engine final : platform::App {
                 wantQuit = true;
             }
         }
+        // Развёртка лестницы тикает в рендере (ей нужна догрузка мира) —
+        // здесь только выход, когда таблица готова.
+        if (render && render->takeLadderSweepDone() && cfg::settingsConst().exitAfterSweep) {
+            LOGI("развёртка лестницы закончена — выходим");
+            wantQuit = true;
+        }
         static_assert(vk::Context::GPU_PASSES == dbg::GpuPassLast - dbg::GpuPass0 + 1 &&
                       vk::Context::GPU_PASSES == dbg::DrawPassLast - dbg::DrawPass0 + 1,
                       "проходы сборщика — те же, что у vk::Context");
@@ -4585,7 +4596,11 @@ static int runWithoutWindow(const std::vector<std::string>& assets,
                 played, frames, errors, errors ? ", первая: " : "",
                 errors ? vk::firstValidationError() : "");
     if (errors) return 3;
-    return played == frames ? 0 : 4;
+    // Развёртка с выходом по завершении кончает прогон раньше срока — и
+    // это штатный конец. Итог развёртки — в журнале.
+    const auto& st = cfg::settingsConst();
+    const bool sweepExit = st.exitAfterSweep && (st.renderPassSweep || st.graphicsLadderSweep);
+    return played == frames || (sweepExit && played > 0) ? 0 : 4;
 }
 
 // ============================================================

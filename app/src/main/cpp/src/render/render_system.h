@@ -14,6 +14,7 @@
 #include "../world/voxel_world.h"
 #include "camera.h"
 #include "lights.h"
+#include "ladder_sweep.h"
 #include "pass_sweep.h"
 #include "chunk_renderer.h"
 #include "skybox.h"
@@ -106,6 +107,15 @@ public:
     /// Развёртка по проходам: выключает их по одному и печатает
     /// таблицу цен. Кормится временем GPU из главного цикла.
     PassSweep& passSweep() { return passSweep_; }
+    /// Развёртка лестницы графики: кадр на каждой ступени лестницы
+    /// выбранной графики и итог — нет ли ступени, после которой кадр
+    /// дороже. Начинается со следующего кадра (лестница строится по
+    /// настройкам этого кадра); автонастройка и страж на это время
+    /// молчат.
+    void startLadderSweep() { ladderSweepPending_ = true; }
+    const LadderSweep& ladderSweep() const { return ladderSweep_; }
+    /// Развёртка лестницы закончилась в этом кадре — таблица в журнале.
+    bool takeLadderSweepDone() { const bool d = ladderSweepDone_; ladderSweepDone_ = false; return d; }
     /// Номер картинки сцены, на которую смотрит сведение (0 — ни на
     /// какую). Проверки сверяют его с vk::SceneTarget::generation.
     u64 compositeSceneGeneration() const { return compositeSceneGen_; }
@@ -196,7 +206,7 @@ private:
     // ---- Графика ----
     /// Настройки в кадр: цель сцены, пересборка конвейеров при смене
     /// MSAA, карта теней, динамическое разрешение, автонастройка.
-    void applyGraphics(vk::Context& ctx, f32 dt, bool busy);
+    void applyGraphics(vk::Context& ctx, f32 dt, bool uploading);
     void rebuildScenePipelines(vk::Context& ctx);
     bool configureShadows(vk::Context& ctx, config::ShadowQuality q);
     void renderShadows(vk::Context& ctx, VkDescriptorSet ds);
@@ -239,6 +249,9 @@ private:
     OutlineTarget         outline_{};
     FrameStats            stats_{};
     PassSweep             passSweep_{};
+    LadderSweep           ladderSweep_{};
+    bool                  ladderSweepPending_ = false;
+    bool                  ladderSweepDone_ = false;
 
     VkDevice              dev_ = VK_NULL_HANDLE;
 };

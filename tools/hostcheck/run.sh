@@ -959,6 +959,39 @@ if [ -f /usr/share/vulkan/icd.d/lvp_icd.json ] || [ -n "${VK_ICD_FILENAMES:-}" ]
         [ -f /usr/share/vulkan/explicit_layer.d/VkLayer_khronos_validation.json ] ||
             LAYER=" (слоя проверки нет: apt-get install -y vulkan-validationlayers)"
         echo "✓ $(grep -E '^без окна:' "$OUT/game-headless.log")$LAYER"
+
+        # ---- Лестница графики на lavapipe ----
+        #
+        # Автонастройка и страж 30 кадров (DECISIONS.md, Р15) снимают
+        # ступени лестницы по порядку, и каждая обязана делать кадр не
+        # дороже: ступень, после которой кадр дороже, страж снимет — и
+        # кадров станет меньше. Развёртка (render::LadderSweep) рисует
+        # кадр игры на каждой глубине от High по умолчанию и пишет
+        # таблицу; на телефоне та же таблица — цена ступеней на
+        # настоящем GPU (TODO.md). Около 40 секунд.
+        echo "==> Лестница графики на lavapipe..."
+        LADDER_DATA="$OUT/game-ladder"
+        rm -rf "$LADDER_DATA"; mkdir -p "$LADDER_DATA"
+        printf '[Game]\nlog_to_file=1\n\n[Render]\ngraphics_ladder_sweep=1\nexit_after_sweep=1\n' \
+            > "$LADDER_DATA/settings.cfg"
+        if ! VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/lvp_icd.json}" \
+                "$GAME_BUILD/voxelrpg" --headless 20000 --assets "$OUT" \
+                --assets "$PROJ/app/src/main/data" --data "$LADDER_DATA" \
+                > "$OUT/game-ladder.log" 2>&1; then
+            echo "✗ Лестница графики: прогон игры без окна не дошёл до конца"
+            grep -E "^без окна:|\[vk\]|развёртка лестницы" "$OUT/game-ladder.log" | head -10 | sed 's/^/    /'
+            echo "    полный лог: $OUT/game-ladder.log"
+            exit 1
+        fi
+        if ! grep -q "развёртка лестницы: каждая ступень не дороже предыдущей" "$OUT/game-ladder.log"; then
+            echo "✗ Лестница графики: есть ступень, после которой кадр дороже"
+            grep -E "развёртка лестницы|^\[.\] +[0-9]+  " "$OUT/game-ladder.log" | sed 's/^/    /'
+            exit 1
+        fi
+        LADDER_STEPS=$(grep -oE "развёртка лестницы: [0-9]+ ступеней" "$OUT/game-ladder.log" | grep -oE "[0-9]+")
+        LADDER_TOP=$(grep -oE "выбранная графика +[0-9.]+" "$OUT/game-ladder.log" | grep -oE "[0-9.]+$")
+        LADDER_LOW=$(grep -oE "^\[I\] +[0-9]+  .* [0-9.]+ мс +[-+]" "$OUT/game-ladder.log" | tail -1 | grep -oE "[0-9.]+ мс" | grep -oE "[0-9.]+")
+        echo "✓ Лестница графики: ${LADDER_STEPS} ступеней, кадр от ${LADDER_TOP} до ${LADDER_LOW} мс, ни одна ступень не дороже предыдущей"
     else
         echo "==> Кадр игры без окна: пропущено (нет cmake)"
     fi
