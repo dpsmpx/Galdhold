@@ -48,6 +48,18 @@
 #include <thread>
 #include <vector>
 
+// Собран ли soak с AddressSanitizer (tools/hostcheck/sanitize.sh).
+#if defined(__SANITIZE_ADDRESS__)
+#  define SOAK_ASAN 1
+#elif defined(__has_feature)
+#  if __has_feature(address_sanitizer)
+#    define SOAK_ASAN 1
+#  endif
+#endif
+#ifndef SOAK_ASAN
+#  define SOAK_ASAN 0
+#endif
+
 namespace {
 
 using Clock = std::chrono::steady_clock;
@@ -452,7 +464,15 @@ int main(int argc, char** argv) {
         std::printf("    (RSS: загрузка %.1f МБ -> полка %.1f МБ -> конец %.1f МБ; "
                     "рост после полки %+.1f МБ)\n",
                     rss.first / 1024.0, plateauMb, endMb, growMb);
+#if SOAK_ASAN
+        // Под AddressSanitizer (hostcheck, «Тесты под ASan и UBSan») рост —
+        // карантин освобождённой памяти, а не утечка: утечки там ищет
+        // LeakSanitizer, и он строже этого порога.
+        std::printf("    (рост памяти не судится: AddressSanitizer держит освобождённое в "
+                    "карантине; утечки ищет LeakSanitizer)\n");
+#else
         verdict(growMb < 16.0, "после выхода на полку резидентная память не растёт");
+#endif
         verdict(pendingAfterDrain == 0, "очередь задач разбирается досуха");
         {
             const usize resident = world.residentBytes();
