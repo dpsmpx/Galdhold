@@ -1702,32 +1702,29 @@ void testGraphicsSettingsModel() {
     group("графика: пределы, пресеты, файл настроек");
     using namespace config;
 
-    // ---- 1. По умолчанию — Auto и прежняя картинка в полях ----
+    // ---- 1. По умолчанию — High с автонастройкой ----
     {
         const GraphicsSettings g{};
-        check(g.preset == GraphicsPreset::Auto, "пресет по умолчанию — Auto");
+        check(g.preset == GraphicsPreset::High && matchesLevel(g, QualityLevel::High),
+              "пресет по умолчанию — High, поля — ровно его");
+        check(g.autoTune && g.tuneDepth == 0,
+              "автонастройка по умолчанию включена и ничего не снимала");
         check(g.isValid(), "значения по умолчанию допустимы");
         check(g.fov == 70.f && g.renderScale == 100 && g.viewDistance == 7,
-              "угол 70°, полное разрешение, дальность 7 — как было");
-        check(g.shadows == ShadowQuality::Off && g.antiAliasing == AntiAliasing::Off &&
-              g.vegetation == VegetationQuality::High && g.ao == AoQuality::High &&
-              g.lights == LightQuality::High,
-              "поля по умолчанию — то, как игра рисовала до раздела «Графика»");
-        check(g.autoResolved() == QualityLevel::Medium,
-              "Auto без замера начинает со среднего уровня");
+              "угол 70°, полное разрешение, дальность 7");
     }
 
     // ---- 2. Пределы ----
     {
         GraphicsSettings g;
         g.fov = 10.f; g.renderScale = 42; g.brightness = 3.f; g.viewDistance = 99;
-        g.autoLevel = 9;
+        g.tuneDepth = -4;
         g.shadows = (ShadowQuality)77; g.antiAliasing = (AntiAliasing)200;
         check(!g.isValid(), "значения за пределами ловятся проверкой");
         g.clamp();
         check(g.fov == FOV_MIN && g.renderScale == RENDER_SCALE_MIN &&
               g.brightness == BRIGHTNESS_MAX && g.viewDistance == VIEW_DISTANCE_SAFE &&
-              g.autoLevel == 2,
+              g.tuneDepth == 0,
               "числа прижаты к пределам; дальность без замера — до прежних 12");
         check(g.shadows == ShadowQuality::High && g.antiAliasing == AntiAliasing::Msaa4,
               "перечисления — к последнему допустимому");
@@ -1795,8 +1792,9 @@ void testGraphicsSettingsModel() {
               g.dynamicRes == DynamicResolution::Performance,
               "угол, частота, яркость и динамическое разрешение пресет не трогает");
 
-        g.preset = GraphicsPreset::Auto; g.autoLevel = 2; applyPreset(g);
-        check(matchesLevel(g, QualityLevel::High), "Auto ставит уровень, на котором остановился");
+        g.preset = GraphicsPreset::High; g.autoTune = false; applyPreset(g);
+        check(matchesLevel(g, QualityLevel::High) && !g.autoTune,
+              "автонастройка — личная: пресет её не трогает");
         g.shadows = ShadowQuality::High; markCustom(g);
         check(g.preset == GraphicsPreset::Custom && g.shadows == ShadowQuality::High,
               "ручная правка — свой набор, значения остаются");
@@ -1817,7 +1815,7 @@ void testGraphicsSettingsModel() {
         g.particles = ParticleQuality::Off; g.ao = AoQuality::Low;
         g.lights = LightQuality::Off; g.shadows = ShadowQuality::High;
         g.antiAliasing = AntiAliasing::Msaa4; g.entityDistance = EntityDistance::Short;
-        g.objectDetail = ObjectDetail::Low; g.autoLevel = 1;
+        g.objectDetail = ObjectDetail::Low; g.autoTune = false; g.tuneDepth = 3;
         g.viewDistanceLimit = 27; g.worldMemoryMb = 700;
         check(s.save(path), "настройки графики записаны");
         Settings back;
@@ -1831,7 +1829,8 @@ void testGraphicsSettingsModel() {
               b.particles == g.particles && b.ao == g.ao && b.lights == g.lights &&
               b.shadows == g.shadows && b.antiAliasing == g.antiAliasing &&
               b.entityDistance == g.entityDistance && b.objectDetail == g.objectDetail &&
-              b.autoLevel == g.autoLevel && b.viewDistanceLimit == g.viewDistanceLimit &&
+              b.autoTune == g.autoTune && b.tuneDepth == g.tuneDepth &&
+              b.viewDistanceLimit == g.viewDistanceLimit &&
               b.worldMemoryMb == g.worldMemoryMb,
               "все параметры графики и итог замера пережили запись и чтение");
     }
@@ -1864,13 +1863,13 @@ void testGraphicsSettingsModel() {
               "неизвестное значение пропускается, соседнее читается");
     }
     {
-        // Первый запуск: файла нет — Auto со своим уровнем.
+        // Первый запуск: файла нет — High с автонастройкой.
         std::remove(path.c_str());
         Settings s;
         check(!s.load(path), "файла нет");
-        check(s.graphics.preset == GraphicsPreset::Auto &&
-              matchesLevel(s.graphics, QualityLevel::Medium),
-              "первый запуск — Auto на среднем уровне");
+        check(s.graphics.preset == GraphicsPreset::High && s.graphics.autoTune &&
+              matchesLevel(s.graphics, QualityLevel::High),
+              "первый запуск — High, автонастройка включена");
     }
     std::remove(path.c_str());
 
@@ -1884,7 +1883,7 @@ void testGraphicsSettingsModel() {
                 if (!fromKey(toKey((E)i), back) || back != (E)i) ok = false;
             }
         };
-        roundTrip(GraphicsPreset::Count, GraphicsPreset::Auto);
+        roundTrip(GraphicsPreset::Count, GraphicsPreset::Low);
         roundTrip(FrameRate::Count, FrameRate::Auto);
         roundTrip(DynamicResolution::Count, DynamicResolution::Off);
         roundTrip(VegetationQuality::Count, VegetationQuality::Off);
@@ -1908,6 +1907,7 @@ void testGraphicsSettingsModel() {
               msaaSamples(AntiAliasing::Msaa2) == 2 && msaaSamples(AntiAliasing::Msaa4) == 4,
               "MSAA: 1, 1, 2, 4 отсчёта");
         GraphicsSettings g;
+        g.antiAliasing = AntiAliasing::Off;
         check(!needsSceneTarget(g), "полное разрешение без сглаживания — сразу в кадр экрана");
         g.renderScale = 95;
         check(needsSceneTarget(g), "внутреннее разрешение — через промежуточный кадр");

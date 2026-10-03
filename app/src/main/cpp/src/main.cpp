@@ -1159,6 +1159,12 @@ struct Engine final : platform::App {
     };
     std::unique_ptr<RangeProbeRun> probe_;
 
+    /// Настройки графики, которыми рисуется кадр: выбранные со
+    /// снижением автонастройки. До рендера — выбранные.
+    const cfg::GraphicsSettings& effectiveGraphics() const {
+        return render ? render->effectiveGraphics() : cfg::settingsConst().graphics;
+    }
+
     /// Шаг замера: один чанк. true — замер кончился.
     bool probeStep() {
         RangeProbeRun& p = *probe_;
@@ -2286,7 +2292,7 @@ struct Engine final : platform::App {
                        menuDay_.sunElevation(), dt);
         const glm::vec3 eye = render->camera().position();
         precip.setDensity(render::particleBudget(
-            cfg::settingsConst().graphics.particles).precipDensity);
+            effectiveGraphics().particles).precipDensity);
         precip.update(*world, eye, weather.precip(), weather.snowMix(),
                       weather.wind(), dt);
         world::particles().update(*world, eye, dt);
@@ -2362,7 +2368,7 @@ struct Engine final : platform::App {
         touch.setJoystickKeepOut(0.f, 0.f, 0.f, 0.f);
 
         P.precip().setDensity(render::particleBudget(
-            cfg::settingsConst().graphics.particles).precipDensity);
+            effectiveGraphics().particles).precipDensity);
         P.update(dt);
         if (P.takeLightsChanged()) render->invalidateLights();
 
@@ -3256,7 +3262,7 @@ struct Engine final : platform::App {
             // Частицы и погода из настроек: сколько капель летает вокруг
             // глаза. Сама погода — сила дождя, тучи, снег — не меняется.
             precip.setDensity(render::particleBudget(
-                cfg::settingsConst().graphics.particles).precipDensity);
+                effectiveGraphics().particles).precipDensity);
             precip.update(*world, eye, weather.precip(), weather.snowMix(),
                           weather.wind(), dt);
 
@@ -3556,7 +3562,7 @@ struct Engine final : platform::App {
         if (render && presentation_) {
             present::Presentation& P = *presentation_;
             const render::ParticleBudget budget =
-                render::particleBudget(cfg::settingsConst().graphics.particles);
+                render::particleBudget(effectiveGraphics().particles);
             render::precipInstances(P.precip(), 0.f, render->camera().position(),
                                     precipInstances, budget);
             entityLayer_.setPrecip(precipInstances.data(), (u32)precipInstances.size());
@@ -3574,7 +3580,7 @@ struct Engine final : platform::App {
             overlayPlayer_ = &P.hero();
             overlayWorld_  = &P.world();
             render->prepareFrame(vk, P.world(), P.registry(), t, dt);
-            if (render->takeAutoChange()) cfg::settings().save(settingsPath);
+            if (render->takeTuneChange()) cfg::settings().save(settingsPath);
             return;
         }
 
@@ -3588,7 +3594,7 @@ struct Engine final : platform::App {
             const physics::RayHit hit = aiming ? player->targetBlock(*world)
                                                : physics::RayHit{};
             const render::ParticleBudget budget =
-                render::particleBudget(cfg::settingsConst().graphics.particles);
+                render::particleBudget(effectiveGraphics().particles);
             render::precipInstances(precip, weather.snowMix(),
                                     render->camera().position(), precipInstances, budget);
             entityLayer_.setPrecip(precipInstances.data(), (u32)precipInstances.size());
@@ -3610,7 +3616,7 @@ struct Engine final : platform::App {
             render->prepareFrame(vk, *world, registry, timeSec, dt, drawAlpha_);
             // Пресет Auto сменил уровень по замеру — настройки поменялись
             // сами и должны пережить перезапуск.
-            if (render->takeAutoChange()) cfg::settings().save(settingsPath);
+            if (render->takeTuneChange()) cfg::settings().save(settingsPath);
         }
         // Кнопка HUD объяснила себя — второй раз подсказки не будет и
         // после перезапуска (И19).
@@ -4250,9 +4256,10 @@ struct Engine final : platform::App {
             g.lights = gs.lights;
             const auto& gr = cfg::settingsConst().graphics;
             g.preset = cfg::toKey(gr.preset);
-            if (gr.preset == cfg::GraphicsPreset::Auto)
-                g.preset += gr.autoLevel == 0 ? "/low" : gr.autoLevel == 2 ? "/high" : "/medium";
-            g.viewDistance = gr.viewDistance;
+            // Автонастройка — сколько ступеней из скольких снято.
+            if (gr.autoTune)
+                g.preset += "/tune " + std::to_string(gs.tuneDepth) + "/" + std::to_string(gs.tuneSteps);
+            g.viewDistance = render->effectiveGraphics().viewDistance;
         }
         if (ui) g.uiVertices = ui->lastVertices();
 
@@ -4456,7 +4463,9 @@ struct Engine final : platform::App {
             // сопоставить с настройками: «20 мс» при MSAA 4x и
             // трёх каскадах теней и при Low — разные истории.
             if (render) {
-                const auto& g  = cfg::settingsConst().graphics;
+                // Действующие настройки — с автонастройкой: ими и
+                // нарисован кадр.
+                const auto& g  = render->effectiveGraphics();
                 const auto& gs = render->graphicsState();
                 LOGI("графика: пресет %s%s | угол %.0f° | сцена %ux%u (%u%%) на экране %ux%u, "
                      "%s%s | сглаживание %s, отсчётов %u | тени %s: каскадов %u, карта %u, "
@@ -4464,8 +4473,8 @@ struct Engine final : platform::App {
                      "частицы %s, углы %s, существа %s, детали %s | кадры %s, "
                      "ожидание предела %.1f мс | дальность %d | пересборок конвейеров %u",
                      cfg::toKey(g.preset),
-                     g.preset == cfg::GraphicsPreset::Auto
-                         ? (g.autoLevel == 0 ? "/low" : g.autoLevel == 2 ? "/high" : "/medium") : "",
+                     g.autoTune ? (", автонастройка " + std::to_string(gs.tuneDepth) + "/" +
+                                   std::to_string(gs.tuneSteps)).c_str() : "",
                      (double)g.fov,
                      gs.sceneExtent.width, gs.sceneExtent.height, gs.scalePct,
                      gs.screenExtent.width, gs.screenExtent.height,

@@ -8402,9 +8402,10 @@ void testSettingsButtonsWork() {
         check(g.preset == config::GraphicsPreset::Custom,
               "ручная правка параметра пресета делает набор своим");
 
-        // Пресет — по кругу Auto, Low, Medium, High, и каждый ставит
+        // Пресет — по кругу Low, Medium, High (пресета Auto нет:
+        // замер снижает выбранный — это автонастройка), и каждый ставит
         // свои значения.
-        g.preset = config::GraphicsPreset::Auto;
+        g.preset = config::GraphicsPreset::High;
         tap(row((u32)ui::GfxRow::Preset));
         check(g.preset == config::GraphicsPreset::Low &&
               config::matchesLevel(g, config::QualityLevel::Low),
@@ -8415,7 +8416,18 @@ void testSettingsButtonsWork() {
               config::matchesLevel(g, config::QualityLevel::High),
               "за ним Medium и High");
         tap(row((u32)ui::GfxRow::Preset));
-        check(g.preset == config::GraphicsPreset::Auto, "и снова Auto");
+        check(g.preset == config::GraphicsPreset::Low, "и снова Low");
+
+        // Автонастройка — переключатель, личный: набор своим не делает.
+        g.preset = config::GraphicsPreset::High;
+        config::applyPreset(g);
+        g.autoTune = true;
+        const int seenTune = changes;
+        tap(row((u32)ui::GfxRow::AutoTune));
+        check(!g.autoTune && changes > seenTune, "автонастройка выключается нажатием, игра узнаёт");
+        check(g.preset == config::GraphicsPreset::High, "и пресет не сбивает");
+        tap(row((u32)ui::GfxRow::AutoTune));
+        check(g.autoTune, "и включается снова");
 
         // Личное — FOV, частота, яркость — набор своим не делает.
         g.preset = config::GraphicsPreset::High;

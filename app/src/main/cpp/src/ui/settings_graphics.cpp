@@ -186,10 +186,9 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
     // ---- Основное ----
     {
         // Custom в круг не входит: его не выбирают, в него попадают,
-        // поменяв параметр руками. Показывается он пятым значением.
-        const char* names[5] = { T(StrKey::Gfx_Auto), T(StrKey::Gfx_Low),
-                                 T(StrKey::Gfx_Medium), T(StrKey::Gfx_High),
-                                 T(StrKey::Gfx_Custom) };
+        // поменяв параметр руками. Показывается он четвёртым значением.
+        const char* names[4] = { T(StrKey::Gfx_Low), T(StrKey::Gfx_Medium),
+                                 T(StrKey::Gfx_High), T(StrKey::Gfx_Custom) };
         const Rect r = G.rows[(u32)GfxRow::Preset];
         if (shown(r)) {
             const u32 cur = (u32)g.preset;
@@ -209,7 +208,19 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
                 cfg::applyPreset(gg);
                 notifySettingsChanged();
             });
-            cycleWidget(ui_, r, idx, T(StrKey::Gfx_Preset), names, 5, &cur);
+            cycleWidget(ui_, r, idx, T(StrKey::Gfx_Preset), names, 4, &cur);
+        }
+    }
+    // Автонастройка — личная: пресет её не трогает, Custom не делает.
+    {
+        const Rect r = G.rows[(u32)GfxRow::AutoTune];
+        if (shown(r)) {
+            const int idx = ui_.pushInteractiveRect(r, [personal]() {
+                auto& gg = cfg::settings().graphics;
+                gg.autoTune = !gg.autoTune;
+                personal();
+            });
+            toggleWidget(ui_, r, idx, &g.autoTune, T(StrKey::Gfx_AutoTune));
         }
     }
     slider(GfxRow::Fov, StrKey::Gfx_Fov, g.fov, cfg::FOV_MIN, cfg::FOV_MAX, 1.f,
@@ -351,7 +362,20 @@ void UiSystem::drawGraphicsScore(const Rect& r) {
     x += ui_.textWidth(value, vs) + gap;
     ui_.text(grade, x, ly, ls, tone);
     x += ui_.textWidth(grade, ls) + gap;
-    if (known) drawPerfMeter(x, r.y + (r.h - cell) * 0.5f, cell, ps.grade, tone);
+    if (known) {
+        drawPerfMeter(x, r.y + (r.h - cell) * 0.5f, cell, ps.grade, tone);
+        x += meterW + gap * 2.f;
+    }
+    // Сколько ступеней автонастройка держит снятыми: игрок видит, что
+    // картинка сейчас проще выбранной, и почему.
+    const auto& gs = cfg::settingsConst().graphics;
+    if (gs.autoTune && gs.tuneDepth > 0) {
+        const std::string t = std::string(T(StrKey::Gfx_AutoTune)) + ": -" +
+                              std::to_string(gs.tuneDepth);
+        const f32 ts = std::min(ls, ui_.fitScale(t.c_str(), r.x + r.w - inner - x, ls));
+        if (ui_.textWidth(t, ts) <= r.x + r.w - inner - x)
+            ui_.text(t, x, r.y + (r.h - ui_.textHeight(ts)) * 0.5f, ts, theme::Accent);
+    }
 }
 
 } // namespace ui

@@ -266,6 +266,9 @@ struct Opts {
     /// Окно отладки: во сколько раз выдуманный кадр тяжелее обычного
     /// (--load 1.6) — так снимаются все ступени общей оценки.
     f32 debugLoad = 1.f;
+    /// Вкладка «Графика»: сколько ступеней автонастройка держит
+    /// снятыми (--tune 3) — плашка оценки показывает это.
+    int tuneDepth = 0;
     /// Презентация: какой кадр ролика и через сколько секунд от его
     /// начала (текст уже проявился). Отрицательная доля загрузки —
     /// ролик идёт; 0..1 — мир ещё строится.
@@ -465,6 +468,7 @@ int main(int argc, char** argv) {
         else if (k == "--preview") o.preview = next();
         else if (k == "--tab")    o.settingsTab = std::atoi(next());
         else if (k == "--load")   o.debugLoad = (f32)std::atof(next());
+        else if (k == "--tune")   o.tuneDepth = std::atoi(next());
         else if (k == "--nav")    o.nav = next();
         else if (k == "--keyboard") o.keyboard = std::atoi(next()) != 0;
         else if (k == "--shot")   o.presentShot = std::atoi(next());
@@ -497,6 +501,7 @@ int main(int argc, char** argv) {
     config::applyPreset(config::settings().graphics);
     config::settings().joystickLeftHanded = !o.mirror;
     config::settings().uiScale = o.uiScale;
+    config::settings().graphics.tuneDepth = std::max(0, o.tuneDepth);
 
     ui::UiSystem sys;
     sys.setDensityDpi(o.dpi);

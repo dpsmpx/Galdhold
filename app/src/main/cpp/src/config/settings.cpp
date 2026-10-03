@@ -253,7 +253,10 @@ bool Settings::save(const std::string& path) const {
     std::fprintf(f, "\n[Graphics]\n");
     const GraphicsSettings& g = graphics;
     w("graphics_preset",      toKey(g.preset));
-    wi("graphics_auto_level", g.autoLevel);
+    wb("auto_tune",           g.autoTune);
+    // Сколько ступеней автонастройка держала снятыми — следующий запуск
+    // начинает с этого, а не заново.
+    wi("graphics_tune_depth", g.tuneDepth);
     wf("fov",                 g.fov);
     wi("render_scale",        g.renderScale);
     wi("view_distance",       g.viewDistance);
@@ -301,8 +304,7 @@ bool Settings::load(const std::string& path) {
     if (!f) {
         LOGI("Settings: файл %s не найден, используются значения по умолчанию",
              path.c_str());
-        // Первый запуск: пресет Auto начинает со своего уровня, а не с
-        // прежних значений по умолчанию.
+        // Первый запуск: поля — ровно выбранного пресета.
         applyPreset(graphics);
         return false;
     }
@@ -400,7 +402,8 @@ bool Settings::load(const std::string& path) {
             logEnabled = readBool(kv.value, logEnabled);
 
         else if (gfx("graphics_preset", kv)) fromKey(kv.value, g.preset);
-        else if (gfx("graphics_auto_level", kv)) g.autoLevel = readI32(kv.value, g.autoLevel);
+        else if (gfx("auto_tune", kv))       g.autoTune = readBool(kv.value, g.autoTune);
+        else if (gfx("graphics_tune_depth", kv)) g.tuneDepth = readI32(kv.value, g.tuneDepth);
         else if (gfx("fov", kv))             g.fov = readF32(kv.value, g.fov);
         else if (gfx("render_scale", kv))    g.renderScale = readI32(kv.value, g.renderScale);
         else if (gfx("view_distance", kv))   g.viewDistance = readI32(kv.value, g.viewDistance);

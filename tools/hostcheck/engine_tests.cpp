@@ -752,55 +752,116 @@ void testFailedUploadGoesBackToTheQueue() {
 }
 
 // ------------------------------------------------------------
-// Бюджет кадра: пресет Auto и динамическое разрешение
+// Бюджет кадра: автонастройка и динамическое разрешение
 // ------------------------------------------------------------
 void testFrameBudgetControllers() {
-    group("графика: Auto и динамическое разрешение решают спокойно");
-    using config::QualityLevel;
+    group("графика: автонастройка и динамическое разрешение решают спокойно");
     const f32 budget = render::frameBudgetMs(config::FrameRate::Auto);
     check(std::fabs(budget - 1000.f / 60.f) < 1e-3f, "бюджет Auto — 60 кадров");
     check(std::fabs(render::frameBudgetMs(config::FrameRate::Fps30) - 1000.f / 30.f) < 1e-3f,
           "бюджет 30 — 33 мс");
 
-    // ---- AutoQuality ----
+    // ---- AutoTune ----
     {
-        render::AutoQuality a;
-        a.reset(QualityLevel::High);
+        using render::AutoTune;
         const f32 dt = 1.f / 30.f;
+        char m[160];
+        AutoTune a;
+        a.reset(0, 20);
         // Прогрев: сколько бы ни было медленно, решений нет.
         bool early = false;
-        for (f32 tt = 0.f; tt < render::AutoQuality::WARMUP_SEC * 0.9f; tt += dt)
-            if (a.addFrame(30.f, budget, dt, false)) early = true;
-        check(!early && a.level() == QualityLevel::High, "в прогреве решений нет");
-        // Медленно — вниз, но не с первого кадра, а по окну.
+        for (f32 tt = 0.f; tt < AutoTune::WARMUP_SEC * 0.9f; tt += dt)
+            if (a.addFrame(17.f, budget, dt, false)) early = true;
+        check(!early && a.depth() == 0, "в прогреве решений нет");
+        // Чуть не успевает — вниз на одну ступень, но по окну.
         bool changed = false;
         f32 t = 0.f;
-        while (!changed && t < 20.f) { changed = a.addFrame(30.f, budget, dt, false); t += dt; }
-        check(changed && a.level() == QualityLevel::Medium, "не успевает — уровень вниз");
-        char m[140];
-        std::snprintf(m, sizeof(m), "решение пришло через %.1f с после прогрева, не раньше окна", (double)t);
-        check(t >= render::AutoQuality::WINDOW_SEC * 0.9f, m);
-        // Теперь быстро: вверх на High нельзя — оттуда уже спускались.
-        for (f32 tt = 0.f; tt < 30.f; tt += dt) a.addFrame(4.f, budget, dt, false);
-        check(a.level() == QualityLevel::Medium, "на уровень, с которого спустились, не возвращается");
+        while (!changed && t < 20.f) { changed = a.addFrame(17.f, budget, dt, false); t += dt; }
+        std::snprintf(m, sizeof(m), "чуть не успевает — ступень вниз, через %.1f с (окно %.0f с)",
+                      (double)t, (double)AutoTune::WINDOW_SEC);
+        check(changed && a.depth() == 1 && t >= AutoTune::WINDOW_SEC * 0.9f, m);
+        // Запас — назад к выбранному нельзя: с нуля уже спускались.
+        for (f32 tt = 0.f; tt < 40.f; tt += dt) a.addFrame(4.f, budget, dt, false);
+        check(a.depth() == 1, "туда, откуда спустились в этой сессии, не возвращается");
 
-        render::AutoQuality b;
-        b.reset(QualityLevel::Low);
-        for (f32 tt = 0.f; tt < 30.f; tt += dt) b.addFrame(4.f, budget, dt, false);
-        check(b.level() == QualityLevel::High, "с запасом — поднимается до High");
-        render::AutoQuality c;
-        c.reset(QualityLevel::Medium);
-        for (f32 tt = 0.f; tt < 30.f; tt += dt) c.addFrame(40.f, budget, dt, true);
-        check(c.level() == QualityLevel::Medium, "кадры загрузки (busy) в замер не идут");
-        render::AutoQuality d;
-        d.reset(QualityLevel::Low);
-        for (f32 tt = 0.f; tt < 30.f; tt += dt) d.addFrame(4.f, budget, dt, false, false);
-        check(d.level() == QualityLevel::Low, "без меток GPU вверх не шагает");
-        render::AutoQuality e;
-        e.reset(QualityLevel::Medium);
-        for (f32 tt = 0.f; tt < 60.f; tt += dt) e.addFrame(10.f, budget, dt, false);
-        check(e.level() == QualityLevel::Medium && e.changes() == 0,
-              "в зазоре между порогами — ни одной смены");
+        // Сильно не успевает — сразу на несколько ступеней.
+        AutoTune b;
+        b.reset(0, 20);
+        changed = false;
+        for (f32 tt = 0.f; tt < 20.f && !changed; tt += dt) changed = b.addFrame(40.f, budget, dt, false);
+        std::snprintf(m, sizeof(m), "кадр в 2,4 раза тяжелее бюджета — сразу %u ступени", b.depth());
+        check(changed && b.depth() == 3, m);
+        for (f32 tt = 0.f; tt < 200.f; tt += dt) b.addFrame(40.f, budget, dt, false);
+        check(b.depth() == 20, "и так до низа лестницы, не дальше");
+
+        // Запас держится долго — ступень назад, к выбранному.
+        AutoTune c;
+        c.reset(5, 20);
+        f32 up = -1.f;
+        t = 0.f;
+        for (; t < 60.f; t += dt)
+            if (c.addFrame(4.f, budget, dt, false)) { up = t; break; }
+        std::snprintf(m, sizeof(m), "запас — ступень назад через %.1f с (держать %.0f с)",
+                      (double)up, (double)AutoTune::UP_HOLD_SEC);
+        check(c.depth() == 4 && up >= AutoTune::UP_HOLD_SEC, m);
+        for (f32 tt = 0.f; tt < 200.f; tt += dt) c.addFrame(4.f, budget, dt, false);
+        check(c.depth() == 0, "с запасом — до выбранного целиком");
+
+        AutoTune d;
+        d.reset(5, 20);
+        for (f32 tt = 0.f; tt < 60.f; tt += dt) d.addFrame(4.f, budget, dt, false, false);
+        check(d.depth() == 5, "без меток GPU назад не шагает");
+        AutoTune e;
+        e.reset(3, 20);
+        for (f32 tt = 0.f; tt < 60.f; tt += dt) e.addFrame(40.f, budget, dt, true);
+        check(e.depth() == 3, "кадры загрузки (busy) в замер не идут");
+        AutoTune f;
+        f.reset(3, 20);
+        for (f32 tt = 0.f; tt < 60.f; tt += dt) f.addFrame(12.f, budget, dt, false);
+        check(f.depth() == 3 && f.changes() == 0, "в зазоре между порогами — ни одной смены");
+        AutoTune z;
+        z.reset(7, 0);
+        check(z.depth() == 0, "снижать нечего — глубина ноль");
+        for (f32 tt = 0.f; tt < 20.f; tt += dt) z.addFrame(40.f, budget, dt, false);
+        check(z.depth() == 0, "и не растёт");
+    }
+
+    // ---- Лестница автонастройки ----
+    {
+        using namespace config;
+        GraphicsSettings hi;
+        applyQualityLevel(hi, QualityLevel::High);
+        hi.antiAliasing = AntiAliasing::Msaa4; hi.shadows = ShadowQuality::High; hi.viewDistance = 16;
+        const std::vector<TuneStep> ladder = tuneLadder(hi);
+        GraphicsSettings low;
+        applyQualityLevel(low, QualityLevel::Low);
+        check(ladder.size() > tuneLadder(low).size(), "у High лестница длиннее, чем у Low");
+        check(!ladder.empty() && ladder[0].knob == TuneKnob::AntiAliasing,
+              "первая ступень — сглаживание: его глаз замечает меньше всего");
+        // Каждая ступень что-то снижает, и ни одна ничего не поднимает.
+        bool down = true, someLower = true;
+        GraphicsSettings prev = hi;
+        for (u32 d = 1; d <= ladder.size(); ++d) {
+            const GraphicsSettings g = tuned(hi, d);
+            if (sameQuality(g, prev)) someLower = false;
+            if (g.renderScale > prev.renderScale || g.viewDistance > prev.viewDistance ||
+                (u8)g.shadows > (u8)prev.shadows || (u8)g.antiAliasing > (u8)prev.antiAliasing ||
+                (u8)g.vegetation > (u8)prev.vegetation || (u8)g.sky > (u8)prev.sky)
+                down = false;
+            prev = g;
+        }
+        check(someLower, "каждая ступень что-то снижает");
+        check(down, "ни одна ступень ничего не поднимает");
+        const GraphicsSettings bottom = tuned(hi, (u32)ladder.size());
+        check(bottom.renderScale == RENDER_SCALE_MIN && bottom.viewDistance == VIEW_DISTANCE_MIN &&
+              bottom.shadows == ShadowQuality::Off,
+              "низ лестницы — самое лёгкое, что есть");
+        check(bottom.fov == hi.fov && bottom.frameRate == hi.frameRate &&
+              bottom.brightness == hi.brightness && bottom.preset == hi.preset,
+              "личные параметры и пресет лестница не трогает");
+        check(sameQuality(tuned(hi, 0), hi) && sameQuality(tuned(hi, ladder, 4), tuned(hi, 4)),
+              "глубина 0 — выбранное как есть; готовая лестница даёт то же");
+        check(tuned(hi, 1000).renderScale == bottom.renderScale, "глубже лестницы — её низ");
     }
 
     // ---- DynamicResolution ----

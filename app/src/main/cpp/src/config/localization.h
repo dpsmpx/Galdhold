@@ -121,6 +121,7 @@ enum class StrKey : u16 {
     Gfx_Short,
     Gfx_Normal,
     Gfx_Long,
+    Gfx_AutoTune,
     Gfx_PerfScore,
     Gfx_PerfMeasuring,
     Gfx_PerfExcellent,

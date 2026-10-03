@@ -39,8 +39,10 @@ namespace render {
 class RenderSystem {
 public:
     /// `settings` — настройки графики и отладки кадра; рендер их читает,
-    /// а пресет Auto меняет уровень прямо в них (takeAutoChange скажет,
-    /// что их пора сохранить). `layer` — слой потребителя, может не быть.
+    /// а автонастройка пишет в них глубину снижения (takeTuneChange
+    /// скажет, что их пора сохранить). Рисует рендер не выбранными, а
+    /// действующими настройками — выбранными со снижением
+    /// (effectiveGraphics). `layer` — слой потребителя, может не быть.
     bool init(vk::Context& ctx, const platform::Assets* mgr,
               config::EngineSettings& settings, SceneLayer* layer = nullptr);
     void shutdown();
@@ -137,13 +139,20 @@ public:
         u32        lights = 0;          ///< источников в шейдере
         bool       fxaa = false;
         u32        pipelineRebuilds = 0;///< пересборок конвейеров сцены
-        u32        autoChanges = 0;     ///< смен уровня пресетом Auto
+        u32        tuneChanges = 0;     ///< смен глубины автонастройкой
+        u32        tuneDepth = 0;       ///< ступеней снято сейчас
+        u32        tuneSteps = 0;       ///< ступеней в лестнице выбранных настроек
     };
     const GraphicsState& graphicsState() const { return gfx_; }
 
-    /// Пресет Auto сменил уровень в этом кадре: настройки поменялись
-    /// сами, и их надо сохранить (это делает main — он знает путь).
-    bool takeAutoChange() { const bool c = autoChanged_; autoChanged_ = false; return c; }
+    /// Автонастройка сменила глубину в этом кадре: настройки
+    /// поменялись сами, и их надо сохранить (это делает main — он знает
+    /// путь).
+    bool takeTuneChange() { const bool c = tuneChanged_; tuneChanged_ = false; return c; }
+    /// Действующие настройки графики: выбранные игроком со снижением
+    /// автонастройки. Ими рисуется кадр; их же читает всё, что зависит
+    /// от качества (частицы, дальность существ).
+    const config::GraphicsSettings& effectiveGraphics() const { return effective_; }
     u32 floraQuads() const { return floraRenderer_.quadCount(); }
 
 private:
@@ -170,7 +179,7 @@ private:
 
     // ---- Графика ----
     /// Настройки в кадр: цель сцены, пересборка конвейеров при смене
-    /// MSAA, карта теней, динамическое разрешение, пресет Auto.
+    /// MSAA, карта теней, динамическое разрешение, автонастройка.
     void applyGraphics(vk::Context& ctx, f32 dt, bool busy);
     void rebuildScenePipelines(vk::Context& ctx);
     bool configureShadows(vk::Context& ctx, config::ShadowQuality q);
@@ -190,9 +199,14 @@ private:
     /// номеру (vk::SceneTarget::generation), не по VkImageView.
     u64                   compositeSceneGen_ = 0;
     DynamicResolution     dynRes_;
-    AutoQuality           auto_;
-    bool                  autoStarted_ = false;
-    bool                  autoChanged_ = false;
+    AutoTune              tune_;
+    /// Выбранные настройки, под которые построена лестница: игрок
+    /// поменял параметр пресета — лестница строится заново с нуля.
+    config::GraphicsSettings tunedFrom_{};
+    std::vector<config::TuneStep> ladder_;
+    config::GraphicsSettings effective_{};
+    bool                  tuneStarted_ = false;
+    bool                  tuneChanged_ = false;
     GraphicsState         gfx_{};
     const platform::Assets*        assets_ = nullptr;
 
