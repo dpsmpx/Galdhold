@@ -118,14 +118,21 @@ u32 LadderSweep::samples(u32 d) const {
 std::vector<u32> LadderSweep::costlier() const {
     std::vector<u32> out;
     for (u32 d = 1; d < (u32)ms_.size(); ++d) {
+        auto costlierThan = [](f32 cur, f32 prev) {
+            return prev > 0.f && cur > 0.f && cur > prev * (1.f + NOISE_FRAC) + NOISE_MS;
+        };
         u32 compared = 0, worse = 0;
         for (u32 r = 0; r < ROUNDS; ++r) {
             const f32 prev = roundMedianMs(d - 1, r), cur = roundMedianMs(d, r);
             if (prev <= 0.f || cur <= 0.f) continue;
             ++compared;
-            if (cur > prev * (1.f + NOISE_FRAC) + NOISE_MS) ++worse;
+            if (costlierThan(cur, prev)) ++worse;
         }
-        if (compared > 0 && worse == compared) out.push_back(d);
+        // Ни в одном круге обе не померены (отрезки закрылись по
+        // SLICE_MAX_SEC в догрузку мира) — сравнить общие медианы, а не
+        // молча счесть «не дороже».
+        if (compared > 0 ? worse == compared : costlierThan(medianMs(d), medianMs(d - 1)))
+            out.push_back(d);
     }
     return out;
 }

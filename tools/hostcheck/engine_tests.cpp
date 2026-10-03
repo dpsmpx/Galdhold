@@ -3731,6 +3731,18 @@ void testLadderSweep() {
                   spike.roundMedianMs(1, 0) == 19.f && spike.roundMedianMs(1, 1) == 30.f &&
                   spike.costlier().empty() && spike.passed(),
               "ступень дороже только в одном круге — всплеск, а не провал");
+        // Глубины померены в разных кругах (в другом — догрузка мира до
+        // SLICE_MAX_SEC): сравнивать нечего по кругам — общие медианы.
+        S apart;
+        apart.start(1);
+        for (u32 f = 0; f < 100000 && apart.active(); ++f) {
+            const u32 d = apart.depth(), r = apart.round();
+            const bool busy = (d == 0 && r == 0) || (d == 1 && r == 1);
+            apart.tick(dt, d == 1 ? 30.f : 20.f, true, busy);
+        }
+        check(apart.roundMedianMs(0, 0) == 0.f && apart.roundMedianMs(1, 1) == 0.f &&
+                  apart.unmeasured().empty() && apart.costlier() == std::vector<u32>({ 1 }),
+              "глубины без общего круга сравниваются по общим медианам");
     }
 
     // Кадры догрузки мира — мимо замера, и следом за ними — на время

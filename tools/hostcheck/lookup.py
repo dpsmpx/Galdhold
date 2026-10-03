@@ -55,6 +55,8 @@ KEYWORDS = {"if", "for", "while", "switch", "return", "sizeof", "alignof", "decl
 TYPE_HEAD = re.compile(r"^\s*(?:template\s*<[^{};]*>\s*)?(?:typedef\s+)?"
                        r"(struct|class|enum\s+class|enum\s+struct|enum|union)\b"
                        r"(?:\s+(?:\[\[.*?\]\]|alignas\s*\([^)]*\)))*\s*([A-Za-z_]\w*)?")
+# Спецификаторы доступа перед заголовком: «private: struct Slot {».
+ACCESS = re.compile(r"^\s*(?:(?:public|private|protected)\s*:(?!:)\s*)+")
 TYPE_WORD = re.compile(r"\b(?:struct|class|union|enum(?:\s+class|\s+struct)?)\s*$")
 # Конец списка инициализации конструктора: «) : член(…)» — имя функции
 # до двоеточия.
@@ -108,9 +110,9 @@ def name_in_head(code, seg, sig_end, name):
 class Parsed:
     """Разбор файла: тела функций, типы и пространства имён — участками."""
 
-    def __init__(self, path):
+    def __init__(self, path, text=None):
         self.path = path
-        self.text = affected.read(os.path.join(PROJ, path))
+        self.text = affected.read(os.path.join(PROJ, path)) if text is None else text
         self.code = affected.blank(self.text)
         self.funcs = []    # (начало «{», конец «}», полное имя, простое имя, позиция имени)
         self.types = []    # (начало «{», конец «}», полное имя)
@@ -136,7 +138,7 @@ class Parsed:
                     stack.append(("ns", i, (m.group(1) if m else "") or None))
                     seg = i + 1
                     continue
-                t = TYPE_HEAD.match(head)
+                t = TYPE_HEAD.match(ACCESS.sub("", head))
                 if t and not SIG_END.search(head):
                     stack.append(("type", i, t.group(2)))
                     seg = i + 1
@@ -326,6 +328,10 @@ def tests_for(tests, names):
 def show_symbol(query, show_all, commits):
     name = query.split("::")[-1]
     prefix = query[:-len(name)].rstrip(":")
+    if not re.match(r"~?[A-Za-z_]\w*$", name):
+        print(f"lookup: «{query}» — не имя C++ (нужно имя или ns::Класс::имя)")
+        return 2
+    name = name.lstrip("~")
     idx = Index()
     defs, decls, calls, loose = idx.find(name)
     if prefix:
@@ -366,6 +372,8 @@ def show_symbol(query, show_all, commits):
 
 
 def show_file(path, show_all, commits):
+    if os.path.isabs(path):
+        path = os.path.relpath(os.path.realpath(path), PROJ)
     path = path[2:] if path.startswith("./") else path
     full = os.path.join(PROJ, path)
     if not os.path.isfile(full):
@@ -398,6 +406,22 @@ def show_file(path, show_all, commits):
 
 # ----------------------------------------------------- самопроверка
 
+SAMPLE = """
+namespace n {
+class A {
+public:
+    void f() { g(); }
+private:
+    struct Slot { int x = 0; void h() {} };
+    enum class Phase { One, Two };
+    A(int v) : x_(v), y_{v} {}
+    void k() const;
+    int x_, y_;
+};
+void A::k() const { f(); }
+}
+"""
+
 def self_check():
     """Каждая проверка из RUN — определение в своём файле и вызов из main;
     файл проверок — функции разобраны; заголовок — его включают."""
@@ -427,12 +451,23 @@ def self_check():
     header = "core/types.h"
     if not inc.users.get(header):
         problems.append(f"{header}: не найдено, кто включает")
+    # Разбор на образце: вложенные типы после спецификатора доступа,
+    # список инициализации с «член{…}», метод вне класса.
+    sample = Parsed("образец.h", SAMPLE)
+    types = {t[2] for t in sample.types}
+    funcs = {f[2] for f in sample.funcs}
+    for want in ("n::A", "n::A::Slot", "n::A::Phase"):
+        if want not in types:
+            problems.append(f"образец: не найден тип {want}")
+    for want in ("n::A::f", "n::A::Slot::h", "n::A::A", "n::A::k"):
+        if want not in funcs:
+            problems.append(f"образец: не найдена функция {want}")
     if problems:
         for p in problems:
             print(f"✗ Поиск по коду: {p}")
         return 1
     print(f"✓ Поиск по коду: тела проверок разобраны в файлах {len(homes)},"
-          f" путь поиска проверен на {len(affected.Tests.PROGRAMS)} проверках")
+          f" путь поиска проверен на {len(affected.Tests.PROGRAMS)} проверках, образец разобран")
     return 0
 
 

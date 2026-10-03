@@ -47,10 +47,11 @@
 после начала main (scope_check.task_changes).
 
 Класс задачи (docs/PROCESS.md, «Классы задач») — по тем же
-изменениям, первой строкой выбора: рискованная — есть причина полного
-прогона; системная — задет движок, подсистем (каталогов исходников и
-контента, без таблиц строк) три и больше или изменены решения и
-правила; иначе обычная.
+изменениям, первой строкой выбора: рискованная — рискованная правка из
+«Когда полный hostcheck» (RISKY); системная — задет движок, подсистем
+(каталогов исходников и контента, без таблиц строк) три и больше,
+изменены решения и правила или полный прогон по осторожности (полигон,
+неузнанный файл); иначе обычная.
 
 Статические проверки (~5 с) идут всегда. Порядок — как у run.sh, и
 первый сбой останавливает прогон.
@@ -115,6 +116,15 @@ STRINGS = re.compile(r"^app/src/main/data/content/lang/")
 # Подсистем столько и больше — задача системная (docs/PROCESS.md,
 # «Классы задач»).
 SYSTEM_AREAS = 3
+# Причины полного прогона, которые CLAUDE.md («Когда полный hostcheck»)
+# называет рискованными правками: сборка и CI (с самим hostcheck и
+# составом исходников), общие заголовки, ядро, сохранения, состояние
+# мира, Vulkan и шейдеры, платформа. Остальные (полигон, неузнанный
+# файл) — полный прогон по осторожности, а задача — системная: правила
+# «проверяющий после рискованной» они не включают.
+RISKY = {"сборка и CI", "состав сборки", "общий заголовок", "ядро", "сохранение и загрузка",
+         "состояние мира", "Vulkan и рендер", "шейдеры", "платформенный слой"}
+DOCS_ONLY = "одни документы"
 
 # Статические проверки — те же и в том же порядке, что в run.sh.
 STATIC = [
@@ -417,6 +427,7 @@ class Plan:
         self.build_engine = False
         self.engine_full = False   # задет движок: run.sh --engine
         self.areas = set()        # задетые подсистемы — для класса задачи
+        self.code = False         # задето не только документами
         self.rules = []           # изменённые решения и правила
 
     def take(self, picked):
@@ -459,6 +470,7 @@ def choose(paths, inc, tests):
                 continue
             if "/" in rel:
                 plan.areas.add(rel.split("/")[0])
+            plan.code = True
             spaces = namespaces(text) or {rel.split("/")[0]}
             for user in users:
                 spaces |= namespaces(read(os.path.join(SRC, user)))
@@ -484,21 +496,26 @@ def choose(paths, inc, tests):
             plan.notes.append((path, "документы: статические проверки" +
                                (f" и проверки с путём к нему, {len(game)}" if game else "")))
         elif CONTENT.search(path):
+            plan.code = True
             if not STRINGS.search(path):
                 plan.areas.add("контент")
             plan.all_game = plan.build_game = True
             plan.notes.append((path, "контент: все проверки игры"))
         elif STATIC_SCRIPT.search(path):
+            plan.code = True
             game = plan.take(tests.touching(set(), path))
             plan.notes.append((path, "статическая проверка: она сама" +
                                (f" и проверки с путём к ней, {len(game)}" if game else "")))
         elif path in GAME_TESTS_ALL:
+            plan.code = True
             plan.all_game = plan.build_game = True
             plan.notes.append((path, "общее для проверок игры: все проверки игры"))
         elif path in ALL_TESTS:
+            plan.code = True
             plan.all_game = plan.all_engine = plan.build_game = plan.build_engine = True
             plan.notes.append((path, "общее для всех проверок: все проверки игры и движка"))
         elif TEST_FILE.search(path):
+            plan.code = True
             own = {name for (prog, name), home in tests.home.items() if home == path}
             if path.endswith("engine_tests.cpp"):
                 plan.all_engine = plan.build_engine = True
@@ -516,9 +533,12 @@ def task_class(plan):
     """Класс задачи по её изменениям (docs/PROCESS.md, «Классы задач»):
     (класс, причина). Нижняя граница: задача, которая по постановке
     заденет больше, — того класса, что выше."""
-    if plan.full:
-        return "рискованная", "; ".join(sorted({why.split(":")[0] for _, why in plan.full}))
+    kinds = {why.split(":")[0] for _, why in plan.full}
+    if kinds & RISKY:
+        return "рискованная", "; ".join(sorted(kinds & RISKY))
     why = []
+    if kinds:
+        why.append("полный прогон по осторожности: " + "; ".join(sorted(kinds)))
     if plan.engine_full:
         why.append("движок")
     if len(plan.areas) >= SYSTEM_AREAS:
@@ -529,7 +549,7 @@ def task_class(plan):
         return "системная", "; ".join(why)
     if plan.areas:
         return "обычная", "задето: " + ", ".join(sorted(plan.areas))
-    return "обычная", "без исходников и контента"
+    return "обычная", DOCS_ONLY if not plan.code else "без подсистем: строки, проверки, инструменты"
 
 
 CLASS_DUTY = {
@@ -539,6 +559,12 @@ CLASS_DUTY = {
 }
 
 
+def class_duty(cls, why):
+    if why == DOCS_ONLY:
+        return "целевая проверка; задача с одними документами в счёт пяти не идёт"
+    return CLASS_DUTY[cls]
+
+
 def show(plan, base_name, count):
     print(f"Изменения от {base_name}: файлов {count}")
     for path, why in plan.full:
@@ -546,7 +572,7 @@ def show(plan, base_name, count):
     for path, why in plan.notes:
         print(f"  {path} — {why}")
     cls, why = task_class(plan)
-    print(f"Класс задачи: {cls} ({why}) — {CLASS_DUTY[cls]}")
+    print(f"Класс задачи: {cls} ({why}) — {class_duty(cls, why)}")
     if plan.full:
         reasons = sorted({why.split(":")[0] for _, why in plan.full})
         print(f"Выбор: полный прогон ({'; '.join(reasons)})")
@@ -621,14 +647,16 @@ def self_check():
     for (prog, name), home in tests.home.items():
         if not re.search(r"^[\w:<>\s*&]*\b" + name + r"\s*\(", read(os.path.join(PROJ, home)), re.M):
             problems.append(f"{prog}:{name}: в {home} нет определения в начале строки")
-    # Список статических проверок — тот же, что зовёт run.sh.
+    # Список статических проверок — тот же, что зовёт run.sh, в том же
+    # порядке и с теми же ключами.
     run_sh = read(os.path.join(hc, "run.sh"))
-    called = re.findall(r"tools/hostcheck/((?:check_[a-z_]+|find_unused|affected|lookup)\.py)", run_sh)
-    mine = [args[0] for _, args in STATIC]
-    if sorted(set(called)) != sorted(set(mine)):
-        problems.append("статические проверки расходятся с run.sh: в run.sh "
-                        + ", ".join(sorted(set(called) - set(mine)) or ["—"]) + "; только здесь "
-                        + ", ".join(sorted(set(mine) - set(called)) or ["—"]))
+    called = [[f, *a.split()] for f, a in re.findall(
+        r'^if ! python3 "\$PROJ/tools/hostcheck/([a-z_]+\.py)"((?: --[\w-]+)*); then', run_sh, re.M)]
+    mine = [args for _, args in STATIC]
+    if called != mine:
+        problems.append("статические проверки расходятся с run.sh: там "
+                        + ", ".join(" ".join(c) for c in called) + "; здесь "
+                        + ", ".join(" ".join(m) for m in mine))
     if "content" not in tests.main_ns["game"]:
         problems.append("main() проверок игры: не найдено, что он готовит (content)")
     # (файл, нужен ли полный прогон)
@@ -676,11 +704,18 @@ def self_check():
         (["CLAUDE.md"], "системная"),
         (["docs/PROCESS.md"], "обычная"),
         ([SRC_PREFIX + "ui/ui_context.h"], "рискованная"),
+        (["tools/hostcheck/run.sh"], "рискованная"),
+        # Полный прогон по осторожности, но не рискованная правка из
+        # CLAUDE.md: проверяющего после неё правило не требует.
+        (["polygon/src/app.cpp"], "системная"),
+        (["неизвестно/файл.txt"], "системная"),
     ]
     for files, want in classes:
         got = task_class(choose([(f, "M") for f in files], inc, tests))[0]
         if got != want:
             problems.append(f"класс задачи для {', '.join(files)}: ждали «{want}», вышло «{got}»")
+    if task_class(choose([("docs/PROCESS.md", "M")], inc, tests))[1] != DOCS_ONLY:
+        problems.append("docs/PROCESS.md: задача с одними документами не опознана")
     if problems:
         for p in problems:
             print(f"✗ Выбор проверок: {p}")
