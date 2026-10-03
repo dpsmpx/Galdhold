@@ -361,6 +361,7 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool busy) {
             const i32 was = gs.tuneDepth;
             gs.tuneDepth = (i32)tune_.depth();
             tuneChanged_ = true;
+            tuneNotice_ += gs.tuneDepth - was;
             ++gfx_.tuneChanges;
             const config::TuneStep& st = ladder_[(usize)std::max(was, gs.tuneDepth) - 1];
             LOGI("Графика: автонастройка — ступень %d из %zu (%s %s, медиана %s %.1f мс при бюджете %.1f мс)",

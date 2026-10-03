@@ -269,6 +269,9 @@ struct Opts {
     /// Вкладка «Графика»: сколько ступеней автонастройка держит
     /// снятыми (--tune 3) — плашка оценки показывает это.
     int tuneDepth = 0;
+    /// HUD: уведомление автонастройки (--tune-notice 1 — «упрощена»,
+    /// -1 — «улучшена»).
+    int tuneNotice = 0;
     /// Презентация: какой кадр ролика и через сколько секунд от его
     /// начала (текст уже проявился). Отрицательная доля загрузки —
     /// ролик идёт; 0..1 — мир ещё строится.
@@ -469,6 +472,7 @@ int main(int argc, char** argv) {
         else if (k == "--tab")    o.settingsTab = std::atoi(next());
         else if (k == "--load")   o.debugLoad = (f32)std::atof(next());
         else if (k == "--tune")   o.tuneDepth = std::atoi(next());
+        else if (k == "--tune-notice") o.tuneNotice = std::atoi(next());
         else if (k == "--nav")    o.nav = next();
         else if (k == "--keyboard") o.keyboard = std::atoi(next()) != 0;
         else if (k == "--shot")   o.presentShot = std::atoi(next());
@@ -518,6 +522,11 @@ int main(int argc, char** argv) {
     // снимок проверяет раскладку, а не числа. Вкладка — --tab, нагрузка
     // (ступень общей оценки) — --load.
     if (o.screen == ui::Screen::Debug) fillDebugSample(sys, o.settingsTab, o.debugLoad);
+    if (o.tuneNotice != 0) {
+        sys.noteAutoTune(o.tuneNotice, 0.0);
+        // Уведомление проявляется; снимок — в покое, а не на первом кадре.
+        for (int i = 0; i < 18; ++i) sys.tickUi(1.f / 60.f);
+    }
     // Вкладка «Графика»: плашка общей оценки — из того же снимка,
     // ступень — по --load.
     if (o.screen == ui::Screen::Settings && sys.settingsTab == ui::SettingsTab::Render)

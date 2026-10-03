@@ -7709,6 +7709,48 @@ void testQuestLogAnswersWhatToDoNow() {
 }
 
 // ------------------------------------------------------------
+// Автонастройка сменила графику сама — короткое уведомление игроку
+// (поручение автора 3 октября 2026). По направлению: «упрощена» или
+// «улучшена»; рядовое и короткое; одно направление — не чаще раза в
+// AUTOTUNE_NOTICE_GAP_S, иначе спуск по лестнице засыпал бы экран.
+// ------------------------------------------------------------
+void testAutoTuneNotice() {
+    group("автонастройка: короткое уведомление о смене графики");
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings().language = config::Language::Russian;
+    config::L().setLanguage(config::Language::Russian);
+    const std::string lowered = config::T(config::StrKey::Notif_GraphicsLowered);
+    const std::string raised  = config::T(config::StrKey::Notif_GraphicsRaised);
+    check(lowered == "Автонастройка: графика упрощена" &&
+          raised == "Автонастройка: графика улучшена", "тексты — короткие, по направлению");
+
+    ui::UiSystem sys;
+    auto count = [&](const std::string& t) {
+        usize n = 0;
+        for (const auto& x : sys.notices()) if (x.text == t) ++n;
+        return n;
+    };
+    sys.noteAutoTune(0, 100.0);
+    check(sys.notices().empty(), "решения не было — молчит");
+    sys.noteAutoTune(2, 100.0);
+    check(count(lowered) == 1 && sys.notices().front().priority == ui::theme::NotifyPriority::Low,
+          "снизила — «упрощена», рядовым коротким");
+    // Гаснет — и через пять секунд снова снижение: молчит, рано.
+    for (int i = 0; i < 300; ++i) sys.tickUi(1.f / 60.f);
+    check(sys.notices().empty(), "уведомление гаснет само");
+    sys.noteAutoTune(1, 105.0);
+    check(sys.notices().empty(), "то же направление раньше 20 с — молчит");
+    sys.noteAutoTune(-1, 106.0);
+    check(count(raised) == 1, "другое направление — своё уведомление");
+    for (int i = 0; i < 300; ++i) sys.tickUi(1.f / 60.f);
+    sys.noteAutoTune(3, 100.0 + ui::UiSystem::AUTOTUNE_NOTICE_GAP_S + 0.1);
+    check(count(lowered) == 1, "через 20 с — снова можно");
+
+    config::settings() = savedCfg;
+    config::L().setLanguage(savedCfg.language);
+}
+
+// ------------------------------------------------------------
 // Уведомления: очередь, приоритет, без спама.
 //
 // Слот был ОДИН: новое сообщение затирало предыдущее. «Предмет

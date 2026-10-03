@@ -149,6 +149,11 @@ public:
     /// поменялись сами, и их надо сохранить (это делает main — он знает
     /// путь).
     bool takeTuneChange() { const bool c = tuneChanged_; tuneChanged_ = false; return c; }
+    /// Решение самой автонастройки за этот кадр: сколько ступеней
+    /// снято (> 0) или возвращено (< 0); 0 — не было. Выключение
+    /// автонастройки игроком сюда не попадает: это его действие, о нём
+    /// говорить незачем.
+    i32 takeTuneNotice() { const i32 d = tuneNotice_; tuneNotice_ = 0; return d; }
     /// Действующие настройки графики: выбранные игроком со снижением
     /// автонастройки. Ими рисуется кадр; их же читает всё, что зависит
     /// от качества (частицы, дальность существ).
@@ -207,6 +212,7 @@ private:
     config::GraphicsSettings effective_{};
     bool                  tuneStarted_ = false;
     bool                  tuneChanged_ = false;
+    i32                   tuneNotice_ = 0;
     GraphicsState         gfx_{};
     const platform::Assets*        assets_ = nullptr;
 

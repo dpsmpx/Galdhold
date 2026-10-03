@@ -3581,6 +3581,8 @@ struct Engine final : platform::App {
             overlayWorld_  = &P.world();
             render->prepareFrame(vk, P.world(), P.registry(), t, dt);
             if (render->takeTuneChange()) cfg::settings().save(settingsPath);
+            // Ролику уведомления поверх кадра не нужны.
+            (void)render->takeTuneNotice();
             return;
         }
 
@@ -3614,9 +3616,12 @@ struct Engine final : platform::App {
             overlayPlayer_ = player.get();
             overlayWorld_  = world.get();
             render->prepareFrame(vk, *world, registry, timeSec, dt, drawAlpha_);
-            // Пресет Auto сменил уровень по замеру — настройки поменялись
-            // сами и должны пережить перезапуск.
+            // Автонастройка сменила глубину по замеру — настройки
+            // поменялись сами и должны пережить перезапуск; игроку —
+            // короткое уведомление, почему картинка сменилась сама.
             if (render->takeTuneChange()) cfg::settings().save(settingsPath);
+            if (const i32 d = render->takeTuneNotice(); d != 0 && ui)
+                ui->noteAutoTune(d, dbg::now());
         }
         // Кнопка HUD объяснила себя — второй раз подсказки не будет и
         // после перезапуска (И19).

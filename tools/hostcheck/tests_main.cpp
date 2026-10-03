@@ -48,6 +48,7 @@ void testFileIo();
 void testDebugReport();
 void testDebugWindow();
 void testGraphicsScorePlaque();
+void testAutoTuneNotice();
 void testResumeLeavesNoGhosts();
 void testWaterSortedByWaterCenter();
 void testSettingsTogglesActuallyToggle();
@@ -355,6 +356,7 @@ int main(int argc, char** argv) {
     RUN(testDebugReport);
     RUN(testDebugWindow);
     RUN(testGraphicsScorePlaque);
+    RUN(testAutoTuneNotice);
     RUN(testResumeLeavesNoGhosts);
     RUN(testWaterSortedByWaterCenter);
     RUN(testSettingsTogglesActuallyToggle);

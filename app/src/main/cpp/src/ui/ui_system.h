@@ -1063,6 +1063,15 @@ public:
 
     const std::vector<Notice>& notices() const { return notices_; }
 
+    /// Автонастройка сама сменила графику: коротко сказать игроку, что
+    /// картинка стала проще (delta > 0) или вернулась ближе к выбранной
+    /// (delta < 0) — не сама по себе. Одно направление — не чаще раза в
+    /// AUTOTUNE_NOTICE_GAP_S: при спуске по лестнице решения идут каждые
+    /// несколько секунд, и экран засыпало бы одним и тем же. now —
+    /// секунды (dbg::now).
+    void noteAutoTune(i32 delta, f64 now);
+    static constexpr f64 AUTOTUNE_NOTICE_GAP_S = 20.0;
+
     // ============================================================
     // Подобранное
     // ============================================================
@@ -1796,6 +1805,8 @@ private:
     Rect debugScoreRect_{};
     /// Оценка для плашки вкладки «Графика» (setPerfScore).
     dbg::PerfScore perfScore_;
+    /// Когда последний раз сказали «упрощена» и «улучшена» (noteAutoTune).
+    f64 tuneNoticeAt_[2] = { -1e9, -1e9 };
     std::array<dbg::Page, dbg::TAB_COUNT> debugPages_{};
     u64 debugReportSeq_ = 0;
     dbg::LogView debugLog_;

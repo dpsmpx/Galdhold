@@ -122,6 +122,8 @@ enum class StrKey : u16 {
     Gfx_Normal,
     Gfx_Long,
     Gfx_AutoTune,
+    Notif_GraphicsLowered,
+    Notif_GraphicsRaised,
     Gfx_PerfScore,
     Gfx_PerfMeasuring,
     Gfx_PerfExcellent,
