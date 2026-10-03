@@ -257,6 +257,9 @@ struct Opts {
     /// Меню с геймпада (--nav pad) или клавишами (--nav keys): фокус на
     /// главном месте и полоса подсказок внизу (К5, W6). Пусто — касание.
     std::string nav;
+    /// Новый мир: экранная клавиатура на экране (--keyboard 0 — спрятана,
+    /// как игра открывает экран).
+    bool keyboard = true;
     /// Окно отладки: во сколько раз выдуманный кадр тяжелее обычного
     /// (--load 1.6) — так снимаются все ступени общей оценки.
     f32 debugLoad = 1.f;
@@ -457,6 +460,7 @@ int main(int argc, char** argv) {
         else if (k == "--tab")    o.settingsTab = std::atoi(next());
         else if (k == "--load")   o.debugLoad = (f32)std::atof(next());
         else if (k == "--nav")    o.nav = next();
+        else if (k == "--keyboard") o.keyboard = std::atoi(next()) != 0;
         else if (k == "--shot")   o.presentShot = std::atoi(next());
         else if (k == "--at")     o.presentAt = (f32)std::atof(next());
         else if (k == "--loading") o.presentLoading = (f32)std::atof(next());
@@ -843,6 +847,10 @@ int main(int argc, char** argv) {
         ls.tick(1.0f);   // галочки — уже появились
         ls.settle();
         sys.buildBootFrame();
+    }
+    if (o.screen == ui::Screen::NewWorld) {
+        sys.newWorldKeyboard = o.keyboard;
+        sys.buildFrame(pl, wd, 60.f);
     }
     // Фокус ищет зоны прошлого кадра — шаг после первого кадра.
     if (!o.nav.empty()) {

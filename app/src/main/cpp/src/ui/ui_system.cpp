@@ -978,6 +978,7 @@ bool UiSystem::activateFocus() {
         if (!ui_.hasFocus()) pickDefaultFocus();
         return ui_.hasFocus();
     }
+    pressSource_ = navSource_ == NavSource::Pad ? PressSource::Pad : PressSource::Keys;
     return ui_.activateFocus();
 }
 
@@ -1050,8 +1051,9 @@ void UiSystem::drawNavHints() {
     navHintsRect_ = {};
     if (!ui_.focusVisible() || !ui_.hasFocus() || !menuNavActive()) return;
     // Окну отладки подсказки ни к чему (инструмент разработчика, строки
-    // до самого низа), полю ввода — тоже: там пишут.
-    if (screen == Screen::Debug || textEntryActive()) return;
+    // до самого низа), открытой экранной клавиатуре — тоже: её клавиши
+    // занимают низ, а «назад» её и так прячет.
+    if (screen == Screen::Debug || (textEntryActive() && newWorldKeyboard)) return;
 
     const bool pad = navSource_ == NavSource::Pad;
     std::vector<NavHint> hints;

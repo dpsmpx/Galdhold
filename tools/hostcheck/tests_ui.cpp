@@ -4449,6 +4449,23 @@ void testMenuFocusNavigation() {
         check(yes && !rig.sys.confirm.active, "вправо и A — согласие");
     }
 
+    // ---- 3б. Новый мир: пока клавиатура спрятана — подсказки есть ----
+    {
+        UiRig rig(1920, 1080, 96, true);
+        rig.sys.openNewWorld();
+        rig.frame();
+        rig.sys.noteNavSource(ui::UiSystem::NavSource::Pad);
+        rig.sys.navigate(ND::Down);
+        rig.frame();
+        check(!rig.sys.newWorldKeyboard && rig.sys.navHintsRect().w > 0.f,
+              "новый мир: клавиатура спрятана, внизу — подсказки «выбрать» и «назад»");
+        rig.sys.activateFocus();
+        rig.frame();
+        rig.frame();
+        check(rig.sys.newWorldKeyboard && rig.sys.navHintsRect().w == 0.f,
+              "A на поле открыла клавиатуру — подсказки уступили ей низ");
+    }
+
     // ---- 4. Каждая кнопка каждого экрана достижима стрелками ----
     struct Sz { i32 w, h, dpi; bool pc; };
     const Sz SIZES[] = { { 2000, 1200, 240, false }, { 1920, 1080, 96, true }, { 2400, 1080, 420, false } };
@@ -4491,7 +4508,8 @@ void testMenuFocusNavigation() {
             // Подсказки кнопок не ложатся ни на одну зону касания.
             {
                 const ui::Rect h = rig.sys.navHintsRect();
-                // Новый мир — поле ввода: там пишут, подсказок нет нарочно.
+                // Новый мир здесь — с открытой клавиатурой (экран ставится
+                // напрямую): её клавиши занимают низ, подсказок нет нарочно.
                 const bool typing = sc.s == ui::Screen::NewWorld;
                 if (typing != (h.w <= 0.f)) {
                     char b[96];

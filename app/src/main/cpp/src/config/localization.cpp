@@ -302,6 +302,9 @@ static const char* EN[STR_KEY_COUNT] = {
     /* Hint_Select */       "Select",
     /* Hint_Tabs */         "Tabs",
     /* Hint_Adjust */       "Change",
+    /* World_TapToType */   "Tap a field to type",
+    /* World_TypeOnKeys */  "Type on the keyboard",
+    /* World_SelectToType */ "Select a field to type",
 
     /* Hud_Use */           "USE",
     /* Ench_Altar */        "Enchant Altar",
@@ -639,6 +642,9 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Hint_Select */       "Выбрать",
     /* Hint_Tabs */         "Вкладки",
     /* Hint_Adjust */       "Изменить",
+    /* World_TapToType */   "Нажмите на поле, чтобы набрать",
+    /* World_TypeOnKeys */  "Печатайте на клавиатуре",
+    /* World_SelectToType */ "Выберите поле, чтобы набрать",
 
     /* Hud_Use */           "ИСПОЛЬЗОВАТЬ",
     /* Ench_Altar */        "Алтарь зачарования",

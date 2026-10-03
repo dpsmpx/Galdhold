@@ -2110,9 +2110,10 @@ struct Engine final : platform::App {
     }
 
     /// Каждый кадр: держат сторону (или наклонили левый стик) — шаг с
-    /// повтором; не в меню или пишут текст — повтор сброшен.
+    /// повтором; не в меню — повтор сброшен. На экране ввода — тоже
+    /// шаг: геймпадом ходят по полям и клавишам экранной клавиатуры.
     void menuNavTick(f32 dt) {
-        if (!ui || !ui->menuNavActive() || ui->textEntryActive()) {
+        if (!ui || !ui->menuNavActive()) {
             navRepeat_ = {};
             navKey_ = controls::NAV_NONE;
             return;
@@ -3559,8 +3560,9 @@ struct Engine final : platform::App {
         }
         // У пальца наведения нет.
         if (!e.mouse && ui) ui->clearHover();
-        // Палец или мышь — фокус клавиш прячется (К5, W6).
-        if (ui) ui->pointerInput();
+        // Палец или мышь — фокус клавиш прячется (К5, W6); палец
+        // по полю ввода открывает экранную клавиатуру, мышь — нет.
+        if (ui) ui->pointerInput(e.mouse);
         touch.onTouch(e);
     }
 
@@ -3575,7 +3577,7 @@ struct Engine final : platform::App {
             if (ui) ui->clearHover();
         } else if (ui) {
             ui->setHover(x, y);
-            ui->pointerInput();
+            ui->pointerInput(true);
         }
     }
 

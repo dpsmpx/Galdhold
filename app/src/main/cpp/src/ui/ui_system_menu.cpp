@@ -1226,6 +1226,10 @@ void UiSystem::drawNewWorldScreen() {
         const bool focused = (newWorldField == which);
         const int idx = ui_.pushInteractiveRect(r, [this, which]() {
             newWorldField = which;
+            // Клавиатура — пальцу и геймпаду; мышью и клавиатурой
+            // компьютера печатают клавишами (решение автора 3 октября).
+            if (pressSource_ == PressSource::Touch || pressSource_ == PressSource::Pad)
+                newWorldKeyboard = true;
         });
         (void)idx;
         ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), theme::Panel);
@@ -1297,7 +1301,19 @@ void UiSystem::drawNewWorldScreen() {
                });
 
     // ---- Клавиатура: всё, что осталось между полями и кнопкой ----
-    drawKeyboard(NW.keyboard);
+    // Спрятана — на её месте одна строка о том, как набрать.
+    if (newWorldKeyboard) {
+        drawKeyboard(NW.keyboard);
+    } else {
+        // Подсказка — тем, чем сейчас ходят: геймпадом — выбрать поле,
+        // на компьютере — печатать, пальцем — нажать на поле.
+        const bool pad = ui_.focusVisible() && navSource_ == NavSource::Pad;
+        const char* how = T(pad ? StrKey::World_SelectToType
+                            : desktop_ ? StrKey::World_TypeOnKeys : StrKey::World_TapToType);
+        const f32 hs = ui_.fitScale(how, NW.keyboard.w, theme::TEXT_LABEL);
+        ui_.text(how, NW.keyboard.x + (NW.keyboard.w - ui_.textWidth(how, hs)) * 0.5f,
+                 NW.keyboard.y + layout_.dp(theme::SPACE_XL_DP), hs, theme::TextSecondary);
+    }
 }
 
 // ------------------------------------------------------------
