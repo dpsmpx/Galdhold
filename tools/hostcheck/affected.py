@@ -588,6 +588,9 @@ def self_check():
         ("неизвестно/файл.txt", True),
         ("docs/PROCESS.md", False),
         (SRC_PREFIX + "audio/music.cpp", False),
+        # Настройки (settings.cfg) — не «сохранение и загрузка» из «Когда
+        # полный hostcheck»: выборочно (решение автора 3 октября 2026).
+        (SRC_PREFIX + "config/settings.cpp", False),
         (SRC_PREFIX + "ui/ui_renderer.cpp", True),
         (SRC_PREFIX + "ui/ui_context.h", True),
     ]
