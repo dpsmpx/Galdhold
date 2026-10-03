@@ -353,7 +353,9 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool busy) {
         tunedFrom_ = gs;
         tuneStarted_ = true;
     }
-    if (gs.autoTune) {
+    // Развёртка проходов меряет кадр при неизменных настройках:
+    // автонастройка на это время молчит.
+    if (gs.autoTune && !passSweep_.active()) {
         const f32 budget = frameBudgetMs(gs.frameRate);
         const bool timed = ctx.gpuTimingAvailable() && ctx.lastGpuMs() > 0.f;
         const f32 ms = timed ? ctx.lastGpuMs() : dt * 1000.f;
