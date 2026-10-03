@@ -938,9 +938,20 @@ void testFrameBudgetControllers() {
         check(someLower, "каждая ступень что-то снижает");
         check(down, "ни одна ступень ничего не поднимает");
         const GraphicsSettings bottom = tuned(hi, (u32)ladder.size());
-        check(bottom.renderScale == RENDER_SCALE_MIN && bottom.viewDistance == VIEW_DISTANCE_MIN &&
-              bottom.shadows == ShadowQuality::Off,
-              "низ лестницы — самое лёгкое, что есть");
+        check(bottom.renderScale == TUNE_MIN_RENDER_SCALE &&
+              bottom.viewDistance == TUNE_MIN_VIEW_DISTANCE &&
+              bottom.entityDistance == TUNE_MIN_ENTITY_DISTANCE &&
+              bottom.shadows == ShadowQuality::Off && bottom.antiAliasing == AntiAliasing::Off,
+              "низ лестницы — самое лёгкое, что разрешено: существа Normal, 60%, дальность 6 (Р15)");
+        // Выбранное ниже пределов — выбор игрока: лестница его не поднимает.
+        GraphicsSettings lowest = hi;
+        lowest.renderScale = RENDER_SCALE_MIN; lowest.viewDistance = VIEW_DISTANCE_MIN;
+        lowest.entityDistance = EntityDistance::Short;
+        const GraphicsSettings lowestBottom = tuned(lowest, 1000);
+        check(lowestBottom.renderScale == RENDER_SCALE_MIN &&
+              lowestBottom.viewDistance == VIEW_DISTANCE_MIN &&
+              lowestBottom.entityDistance == EntityDistance::Short,
+              "выбранное ниже пределов лестница не поднимает");
         check(bottom.fov == hi.fov && bottom.frameRate == hi.frameRate &&
               bottom.brightness == hi.brightness && bottom.preset == hi.preset,
               "личные параметры и пресет лестница не трогает");

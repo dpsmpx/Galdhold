@@ -133,6 +133,16 @@ enum class TuneKnob : u8 {
     EntityDistance, ObjectDetail, Ao, Lights, VegetationAnim, ViewDistance, Count
 };
 
+/// Что лестница не опускает никогда (решение автора 3 октября 2026,
+/// DECISIONS.md, Р15): ниже — уже не «графика проще», а игра хуже —
+/// врага не видно издали, картинка мылится, мир кончается у порога.
+/// Личные параметры (угол обзора, яркость, частота кадров, динамическое
+/// разрешение) лестница не трогает вовсе. Выбранное игроком ниже этих
+/// пределов она не поднимает: это его выбор.
+constexpr i32            TUNE_MIN_RENDER_SCALE    = 60;
+constexpr i32            TUNE_MIN_VIEW_DISTANCE   = 6;
+constexpr EntityDistance TUNE_MIN_ENTITY_DISTANCE = EntityDistance::Normal;
+
 struct TuneStep {
     TuneKnob knob;
     i32      cap;    ///< значение не выше этого (перечисление — номером)
