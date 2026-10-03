@@ -139,7 +139,7 @@ ButtonLayoutUi UiSystem::buttonLayoutUi() const {
         return std::max(h * 1.5f, ui_.textWidth(t, theme::TEXT_BODY) +
                                   layout_.dp(theme::SPACE_XL_DP) * 2.f);
     };
-    const f32 wReset0 = textW(T(StrKey::Reset));
+    const f32 wReset0 = textW(T(StrKey::Layout_UndoChanges));
     const f32 wDef0   = textW(T(StrKey::Settings_ResetLayout));
     const f32 wApply0 = textW(T(StrKey::Apply));
     // Между «−» и «+» — размер выбранной, а пока не выбрана ни одна —
@@ -305,7 +305,7 @@ void UiSystem::drawButtonLayoutEditor() {
     };
     const ButtonLayoutDraft factory;
 
-    drawButton(L.reset, T(StrKey::Reset), ButtonTone::Normal,
+    drawButton(L.reset, T(StrKey::Layout_UndoChanges), ButtonTone::Normal,
                !same(layoutEdit, layoutOrig), [this]() { layoutRevert(); });
     drawButton(L.defaults, T(StrKey::Settings_ResetLayout), ButtonTone::Normal,
                !same(layoutEdit, factory), [this]() { layoutDefaults(); });
