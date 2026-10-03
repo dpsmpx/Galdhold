@@ -7,4 +7,5 @@ public class Intent {
     public Intent addCategory(String c) { return this; }
     public Intent setType(String t) { return this; }
     public Uri getData() { return null; }
+    public ComponentName getComponent() { return null; }
 }

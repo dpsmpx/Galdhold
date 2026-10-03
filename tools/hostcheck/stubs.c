@@ -146,6 +146,7 @@ STUB(AKeyEvent_getKeyCode)
 STUB(ALooper_prepare)
 STUB(ALooper_pollAll)
 STUB(ALooper_pollOnce)
+STUB(ALooper_wake)
 STUB(ALooper_addFd)
 
 /* ---- AAudio ---- */

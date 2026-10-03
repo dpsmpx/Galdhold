@@ -6,9 +6,25 @@
 #include "../../core/log.h"
 #include <android/native_window.h>
 #include <dlfcn.h>
+#include <jni.h>
+#include <atomic>
 #include <vector>
 
 namespace platform {
+
+namespace {
+
+/// Безопасная область: пишет поток интерфейса Java, читает поток игры.
+/// Четыре числа приходят вместе, но читаются по одному; смесь старых и
+/// новых живёт один кадр — следующий перестроит раскладку по новым.
+std::atomic<i32> gSafeLeft{0}, gSafeTop{0}, gSafeRight{0}, gSafeBottom{0};
+
+} // namespace
+
+SafeArea AndroidWindow::safeArea() const {
+    return { gSafeLeft.load(std::memory_order_relaxed), gSafeTop.load(std::memory_order_relaxed),
+             gSafeRight.load(std::memory_order_relaxed), gSafeBottom.load(std::memory_order_relaxed) };
+}
 
 i32 AndroidWindow::width() const {
     return window_ ? ANativeWindow_getWidth(window_) : 0;
@@ -50,3 +66,16 @@ bool AndroidWindow::requestFrameRate(f32 fps) const {
 }
 
 } // namespace platform
+
+/// Вырез камеры от активности движка (EngineActivity.nativeSafeInsets):
+/// безопасные отступы в пикселях окна. С API 35 окно игры всегда заходит
+/// под вырез, и без них кнопки у края оказывались под камерой.
+extern "C" JNIEXPORT void JNICALL
+Java_voxel_engine_EngineActivity_nativeSafeInsets(JNIEnv*, jclass,
+                                                  jint left, jint top, jint right, jint bottom) {
+    using namespace platform;
+    gSafeLeft.store(left, std::memory_order_relaxed);
+    gSafeTop.store(top, std::memory_order_relaxed);
+    gSafeRight.store(right, std::memory_order_relaxed);
+    gSafeBottom.store(bottom, std::memory_order_relaxed);
+}

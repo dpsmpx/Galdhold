@@ -9,6 +9,15 @@
 
 namespace platform {
 
+/// Безопасная область окна: отступы от краёв в пикселях, под которыми
+/// система прячет часть экрана — вырез камеры (на Android — безопасные
+/// отступы DisplayCutout). Мир рисуется и под ними, интерфейс держится
+/// внутри. Без выреза (компьютер, телефон без выреза) — нули.
+struct SafeArea {
+    i32 left = 0, top = 0, right = 0, bottom = 0;
+    bool operator==(const SafeArea&) const = default;
+};
+
 /// Окно, в которое рисует движок. Его даёт платформа: на Android —
 /// ANativeWindow, на компьютере — окно SDL. Vulkan-контекст знает о нём
 /// только то, что здесь: размер, нужные расширения и как создать
@@ -50,6 +59,11 @@ public:
     virtual bool windowedSize(i32& w, i32& h) const { (void)w; (void)h; return false; }
     /// Задать размер окна в точках и поставить его посередине экрана.
     virtual void setWindowedSize(i32 w, i32 h) { (void)w; (void)h; }
+
+    /// Безопасная область (SafeArea). Меняется и без смены размера:
+    /// поворот на 180° переносит вырез на другую сторону экрана, —
+    /// поэтому её читают каждый кадр, а не только при смене размера.
+    virtual SafeArea safeArea() const { return {}; }
 };
 
 } // namespace platform

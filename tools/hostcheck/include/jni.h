@@ -15,6 +15,8 @@
 typedef int32_t jint;
 typedef int64_t jlong;
 typedef unsigned char jboolean;
+#define JNI_FALSE 0
+#define JNI_TRUE  1
 typedef void* jobject;
 typedef jobject jclass;
 typedef jobject jstring;

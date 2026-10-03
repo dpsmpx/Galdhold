@@ -29,6 +29,13 @@
          сам и выдаёт доступ к выбранному документу. -->
     <uses-permission android:name="android.permission.VIBRATE" />
 
+    <!-- targetSdk 36 (Android 16):
+         appCategory="game" — игра остаётся в своей ориентации и пропорциях
+         и на больших экранах: с API 36 для остальных приложений
+         screenOrientation там не действует;
+         enableOnBackInvokedCallback — «Назад» обратным вызовом с Android 13
+         (EngineActivity.handleBack): KEYCODE_BACK с API 36 не приходит.
+         isGame — то же, что appCategory, для Android 7. -->
     <application
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
@@ -37,6 +44,8 @@
         android:allowBackup="true"
         android:hardwareAccelerated="true"
         android:isGame="true"
+        android:appCategory="game"
+        android:enableOnBackInvokedCallback="true"
         android:extractNativeLibs="false"
         android:theme="@style/Theme.VoxelRPG"
         android:usesCleartextTraffic="false">

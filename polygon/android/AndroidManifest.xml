@@ -14,11 +14,20 @@
         android:name="android.hardware.touchscreen"
         android:required="true" />
 
+    <!-- targetSdk 36 (Android 16):
+         appCategory="game" — игра остаётся в своей ориентации и пропорциях
+         и на больших экранах: с API 36 для остальных приложений
+         screenOrientation там не действует;
+         enableOnBackInvokedCallback — «Назад» обратным вызовом с Android 13
+         (EngineActivity.handleBack): KEYCODE_BACK с API 36 не приходит.
+         isGame — то же, что appCategory, для Android 7. -->
     <application
         android:label="Engine polygon"
         android:hasCode="true"
         android:allowBackup="false"
         android:isGame="true"
+        android:appCategory="game"
+        android:enableOnBackInvokedCallback="true"
         android:extractNativeLibs="false"
         android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
 

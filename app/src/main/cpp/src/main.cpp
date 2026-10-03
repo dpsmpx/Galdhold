@@ -4052,6 +4052,12 @@ struct Engine final : platform::App {
 
     /// Один кадр: логика, подготовка, рисование, сводка.
     void frame() override {
+        // Вырез камеры — каждый кадр: поворот на 180° переносит его на
+        // другую сторону без смены размера окна.
+        if (ui) {
+            const platform::SafeArea sa = window_.safeArea();
+            ui->setSafeInsets({ (f32)sa.left, (f32)sa.top, (f32)sa.right, (f32)sa.bottom });
+        }
         if (boot_ != Boot::Off) { bootFrame(); return; }
         updateMouseCapture();
         injectSticks();

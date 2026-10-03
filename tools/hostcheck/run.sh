@@ -245,6 +245,27 @@ compile_files() {
     fi
 }
 
+# ---- санитайзеры: помощники шагов «… под ASan и UBSan» ----
+# Сборка и прогон — quick.sh --sanitize (свои объекты в build/quick-san,
+# флаги — sanitize.sh). Нет рантайма — провал, а не пропуск: проверка,
+# которая молча не шла, хуже, чем никакой.
+sanitizerReady() {
+    . "$PROJ/tools/hostcheck/sanitize.sh"
+    printf 'int main() { return 0; }\n' > "$OUT/san-probe.cpp"
+    if ! "$CXX" "${SAN_FLAGS[@]}" -o "$OUT/san-probe" "$OUT/san-probe.cpp" 2> "$OUT/san-probe.err"; then
+        echo "✗ Нет рантайма санитайзеров clang (apt-get install libclang-rt-dev):"
+        head -3 "$OUT/san-probe.err" | sed 's/^/    /'
+        return 1
+    fi
+}
+# Первая находка санитайзера или проваленная проверка — и хвост журнала.
+sanitizerFail() {
+    grep -m1 -E "runtime error|ERROR: [A-Za-z]+Sanitizer|SUMMARY: |    FAIL |ПЛОХО|✗" "$1" | sed 's/^/    /'
+    tail -25 "$1" | sed 's/^/    /'
+    echo "    журнал: $1"
+    exit 1
+}
+
 # Заглушки символов Vulkan и Android — и движку, и игре.
 if [ "$SYNTAX_ONLY" -eq 0 ]; then
     "$CC" -c -fPIC -O0 -o "$OUT/obj/_stubs.o" "$PROJ/tools/hostcheck/stubs.c" \
@@ -314,6 +335,15 @@ if [ "$MODE" != game ]; then
             echo "✗ Проверки движка не прошли"
             exit 1
         fi
+
+        # Те же проверки под AddressSanitizer и UndefinedBehaviorSanitizer.
+        # Первый прогон в сессии собирает объекты (build/quick-san), дальше
+        # — только изменённое; найденное — провал (sanitize.sh).
+        echo "==> Проверки движка под ASan и UBSan..."
+        sanitizerReady || exit 1
+        "$PROJ/tools/hostcheck/quick.sh" --sanitize --engine > "$OUT/san-engine.log" 2>&1 ||
+            { echo "✗ Проверки движка под санитайзерами:"; sanitizerFail "$OUT/san-engine.log"; }
+        echo "✓ Под ASan и UBSan: $(grep -E 'итог:' "$OUT/san-engine.log" | tail -1 | sed 's/^ *итог: //')"
 
         # ---- Полигон движка (решение Р5) ----
         #
@@ -619,6 +649,37 @@ if ! "$OUT/tests"; then
     echo "✗ Тесты не прошли"
     exit 1
 fi
+
+# ---- те же проверки и короткий soak под ASan и UBSan ----
+# Ошибка памяти на хосте часто «работает», а падает на телефоне — в
+# единственном прогоне на устройствах перед выпуском (CLAUDE.md). Здесь
+# её ловит санитайзер в том коммите, который её внёс.
+echo "==> Тесты под ASan и UBSan..."
+sanitizerReady || exit 1
+"$PROJ/tools/hostcheck/quick.sh" --sanitize > "$OUT/san-game.log" 2>&1 ||
+    { echo "✗ Тесты под санитайзерами:"; sanitizerFail "$OUT/san-game.log"; }
+echo "✓ Под ASan и UBSan: $(grep -E 'итог:' "$OUT/san-game.log" | tail -1 | sed 's/^ *итог: //')"
+
+# Soak — минута настоящей сессии: потоковая подгрузка на планировщике
+# задач, правки блоков, выгрузка чанков, сохранение и загрузка. Тесты
+# так долго и так многопоточно мир не гоняют. Рост памяти под ASan не
+# судится (soak.cpp, SOAK_ASAN): утечки ищет LeakSanitizer.
+echo "==> Короткий soak под ASan и UBSan..."
+if ! "$CXX" -std=c++20 -O1 "${SAN_FLAGS[@]}" \
+        -D__ANDROID__ -DVK_USE_PLATFORM_ANDROID_KHR \
+        -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL -DENTT_NO_ETO -DHOSTCHECK=1 \
+        -I "$SRC_DIR" -I "$PROJ/tools/hostcheck/include" \
+        -isystem "$TP/glm" -isystem "$TP/entt/include" -isystem "$TP/tomlplusplus/include" -isystem "$TP/Vulkan-Headers/include" \
+        -o "$PROJ/build/quick-san/soak" "$PROJ/tools/soak/soak.cpp" "$PROJ"/build/quick-san/obj/*.o \
+        -lz -lpthread -ldl 2> "$OUT/san-soak-build.err"; then
+    echo "✗ soak не собрался под санитайзерами:"
+    head -20 "$OUT/san-soak-build.err" | sed 's/^/    /'
+    exit 1
+fi
+mkdir -p "$PROJ/build/soak"   # каталог сохранений soak (tools/soak/run.sh)
+(cd "$PROJ" && build/quick-san/soak --minutes 1 --quiet) > "$OUT/san-soak.log" 2>&1 ||
+    { echo "✗ soak под санитайзерами:"; sanitizerFail "$OUT/san-soak.log"; }
+echo "✓ soak под ASan и UBSan: минута сессии, замечаний нет"
 
 # ---- процедурные реки ----
 # Компилируем отдельный гидрологический smoke-test поверх тех же

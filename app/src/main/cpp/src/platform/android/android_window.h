@@ -24,6 +24,9 @@ public:
     bool createSurface(VkInstance instance, VkSurfaceKHR* out) const override;
     /// ANativeWindow_setFrameRate — Android 11+; на старых — false.
     bool requestFrameRate(f32 fps) const override;
+    /// Вырез камеры: его присылает Java (EngineActivity, слушатель
+    /// отступов окна) — с API 35 окно всегда заходит под вырез.
+    SafeArea safeArea() const override;
 
 private:
     ANativeWindow* window_ = nullptr;

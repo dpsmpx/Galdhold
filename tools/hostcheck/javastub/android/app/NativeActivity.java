@@ -6,7 +6,13 @@ import android.view.Window;
 import java.io.File;
 public class NativeActivity {
     public static final int RESULT_OK = -1;
+    public static final String META_DATA_LIB_NAME = "android.app.lib_name";
     protected void onCreate(Bundle b) {}
+    public android.content.pm.PackageManager getPackageManager() { return null; }
+    public Intent getIntent() { return null; }
+    public boolean moveTaskToBack(boolean nonRoot) { return false; }
+    protected void onDestroy() {}
+    public android.window.OnBackInvokedDispatcher getOnBackInvokedDispatcher() { return null; }
     protected void onActivityResult(int a, int b, Intent c) {}
     public void startActivityForResult(Intent i, int r) {}
     public void runOnUiThread(Runnable r) {}

@@ -48,6 +48,21 @@
 #include <thread>
 #include <vector>
 
+// Собран ли soak с AddressSanitizer (tools/hostcheck/sanitize.sh).
+#if defined(__SANITIZE_ADDRESS__)
+#  define SOAK_ASAN 1
+#elif defined(__has_feature)
+#  if __has_feature(address_sanitizer)
+#    define SOAK_ASAN 1
+#  endif
+#endif
+#ifndef SOAK_ASAN
+#  define SOAK_ASAN 0
+#endif
+#if SOAK_ASAN
+#  include <sanitizer/allocator_interface.h>
+#endif
+
 namespace {
 
 using Clock = std::chrono::steady_clock;
@@ -203,6 +218,10 @@ int main(int argc, char** argv) {
         reg.add(player, items::Wallet{});
 
         Track rss, pending, loaded, readyBacklog;
+        // Под AddressSanitizer RSS растёт от его карантина, а выделенное
+        // программой (__sanitizer_get_current_allocated_bytes — живые
+        // блоки, без карантина) — нет: рост судится по нему.
+        Track alloc;
         // Кадр меряем не средним. Среднее прячет ровно то, что видно
         // глазом: редкий кадр в тридцать миллисекунд читается как
         // рывок, а в среднем по сессии его не существует.
@@ -328,6 +347,9 @@ int main(int argc, char** argv) {
             // Замеры раз в секунду игрового времени.
             if (f % 60 == 0) {
                 rss.add((double)rssKb());
+#if SOAK_ASAN
+                alloc.add((double)__sanitizer_get_current_allocated_bytes() / 1024.0);
+#endif
                 pending.add((double)world.pendingJobs());
                 loaded.add((double)world.loadedChunks());
             }
@@ -452,7 +474,23 @@ int main(int argc, char** argv) {
         std::printf("    (RSS: загрузка %.1f МБ -> полка %.1f МБ -> конец %.1f МБ; "
                     "рост после полки %+.1f МБ)\n",
                     rss.first / 1024.0, plateauMb, endMb, growMb);
+#if SOAK_ASAN
+        // Под AddressSanitizer (hostcheck, «Короткий soak под ASan и UBSan»)
+        // RSS растёт от карантина освобождённой памяти — рост судится по
+        // выделенному программой, тем же порогом. LeakSanitizer его не
+        // заменяет: он видит только недостижимое при выходе, а не рост
+        // достижимого — кэшей и очередей.
+        {
+            const double aPlateau = alloc.at(0.25) / 1024.0;
+            const double aEnd     = alloc.last / 1024.0;
+            std::printf("    (выделено программой: полка %.1f МБ -> конец %.1f МБ; "
+                        "рост %+.1f МБ; RSS под ASan не судится — карантин)\n",
+                        aPlateau, aEnd, aEnd - aPlateau);
+            verdict(aEnd - aPlateau < 16.0, "после выхода на полку выделенная память не растёт");
+        }
+#else
         verdict(growMb < 16.0, "после выхода на полку резидентная память не растёт");
+#endif
         verdict(pendingAfterDrain == 0, "очередь задач разбирается досуха");
         {
             const usize resident = world.residentBytes();

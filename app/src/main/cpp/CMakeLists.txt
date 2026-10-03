@@ -340,4 +340,9 @@ if(TARGET native_app_glue)
     #
     # -u объявляет символ нужным, и объект вытягивается из архива.
     target_link_options(native-lib PRIVATE -u ANativeActivity_onCreate)
+    # Страницы памяти 16 КБ (Google Play — для targetSdk 35 и выше):
+    # сегменты LOAD выровнены на 16384. NDK r28+ делает это сам; флаги
+    # здесь — чтобы смена NDK на старый не вернула 4 КБ молча.
+    # Проверка — tools/hostcheck/check_android_api.py.
+    target_link_options(native-lib PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,-z,common-page-size=16384")
 endif()

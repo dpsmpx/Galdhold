@@ -593,6 +593,8 @@ def show(plan, base_name, count):
         print("  проверки движка: все")
     elif plan.build_engine:
         print("  движок: сборка")
+    if plan.all_game or plan.game or plan.engine_full or plan.all_engine:
+        print("  те же проверки — ещё и под ASan и UBSan (quick.sh --sanitize, sanitize.sh)")
 
 
 # -------------------------------------------------------------- запуск
@@ -620,10 +622,16 @@ def run(plan):
              [os.path.join(hc, "run.sh"), "--engine"])
     elif plan.build_engine:
         step("Движок: сборка и проверки", [*quick, "--engine"] if plan.all_engine else [*quick, "--engine", "--build"])
+        if plan.all_engine:
+            # run.sh --engine гоняет их под санитайзерами сам.
+            step("Движок: проверки под ASan и UBSan", [*quick, "--sanitize", "--engine"])
     if plan.all_game:
         step("Игра: сборка и все проверки", quick)
+        step("Игра: все проверки под ASan и UBSan", [*quick, "--sanitize"])
     elif plan.game:
-        step(f"Игра: сборка и проверки по изменениям ({len(plan.game)})", [*quick, *sorted(plan.game)])
+        names = sorted(plan.game)
+        step(f"Игра: сборка и проверки по изменениям ({len(names)})", [*quick, *names])
+        step(f"Игра: те же проверки под ASan и UBSan ({len(names)})", [*quick, "--sanitize", *names])
     elif plan.build_game:
         step("Игра: сборка", [*quick, "--build"])
     if plan.build_game:
