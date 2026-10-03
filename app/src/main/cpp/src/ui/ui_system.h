@@ -378,6 +378,9 @@ public:
     /// по одной плотности (theme::FIT_DESKTOP_SHORT_SIDE_DP).
     void setDesktop(bool on) { desktop_ = on; rebuildLayout(); }
     bool desktop() const { return desktop_; }
+    /// Видны ли на HUD круглые кнопки — играют пальцем (К5, W3).
+    /// Пояс обходит их, только пока они видны (И15).
+    void setPadOnHud(bool on) { padOnHud_ = on; layout_.setPadOnHud(on); }
 
     /// Единственный источник геометрии: и отрисовка, и касание.
     const HudLayout& layout() const { return layout_; }
@@ -1460,6 +1463,7 @@ private:
     i32        screenH_ = 1920;
     i32        densityDpi_ = 0;      ///< 0 — система не сообщила
     bool       desktop_ = false;     ///< монитор: setDesktop
+    bool       padOnHud_ = true;     ///< круглые кнопки на HUD: setPadOnHud
     void       rebuildLayout();
     VkDevice   dev_ = VK_NULL_HANDLE;
 

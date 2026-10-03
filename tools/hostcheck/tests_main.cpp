@@ -117,6 +117,7 @@ void testDesktopKeysAndPadButtons();
 void testDesktopTypingHoverWheel();
 void testMonitorScale();
 void testMenuWidthLimit();
+void testHotbarShape();
 void testWindowSettings();
 void testInputBindings();
 void testInventoryShowsEverySlot();
@@ -416,6 +417,7 @@ int main(int argc, char** argv) {
     RUN(testDesktopTypingHoverWheel);
     RUN(testMonitorScale);
     RUN(testMenuWidthLimit);
+    RUN(testHotbarShape);
     RUN(testWindowSettings);
     RUN(testInputBindings);
     RUN(testInventoryShowsEverySlot);

@@ -209,6 +209,7 @@ struct Opts {
     f32 uiScale = 1.f;
     bool mirror = false;
     bool desktop = false;   ///< --pc: монитор (Services::desktop)
+    bool mouse = false;     ///< --mouse: играют не пальцем — круглых кнопок нет
     /// Какой экран снимать. HUD — по умолчанию; журнал заданий —
     /// потому что он обещает игроку награду, и обещание надо
     /// прочитать глазами, а не поверить коду на слово.
@@ -393,6 +394,7 @@ int main(int argc, char** argv) {
         else if (k == "--ui-scale") o.uiScale = (f32)std::atof(next());
         else if (k == "--mirror") o.mirror = true;
         else if (k == "--pc")     o.desktop = true;
+        else if (k == "--mouse")  o.mouse = true;
         else if (k == "--quests") o.questCount = std::atoi(next());
         else if (k == "--lang") {
             const std::string v = next();
@@ -482,6 +484,7 @@ int main(int argc, char** argv) {
     ui::UiSystem sys;
     sys.setDensityDpi(o.dpi);
     sys.setDesktop(o.desktop);
+    sys.setPadOnHud(!o.mouse);
     sys.setScreenSize(o.w, o.h);
     sys.screen = o.screen;
     sys.settingsTab = (ui::SettingsTab)std::clamp(o.settingsTab, 0, (int)ui::SettingsTab::Count - 1);
@@ -789,7 +792,7 @@ int main(int argc, char** argv) {
     // общей раскладки и со своими значками. Без них снимок HUD
     // показывал бы экран без управления.
     input::TouchInput touch;
-    if (o.screen == ui::Screen::Hud || o.screen == ui::Screen::ButtonLayout) {
+    if ((o.screen == ui::Screen::Hud && !o.mouse) || o.screen == ui::Screen::ButtonLayout) {
         touch.setViewport(o.w, o.h);
         touch.setJoystickLeftHanded(!o.mirror);
         for (u32 slot = 0; slot < input::DEFAULT_BUTTON_COUNT; ++slot) {

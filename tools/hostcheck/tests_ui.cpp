@@ -4632,6 +4632,128 @@ void testMonitorScale() {
 }
 
 // ------------------------------------------------------------
+// Пояс — своей формы (docs/audits/UI_UX_AUDIT_V1.md, И15).
+// ------------------------------------------------------------
+void testHotbarShape() {
+    group("пояс: дуга, выбранная поднята и подчёркнута, номер над ячейкой");
+    // pad — играют пальцем: круглые кнопки на HUD. raised — ждём
+    // поднятый пояс; на бюджетном 1280x720 над правыми ячейками висит
+    // «JMP», и пояс там плоский.
+    struct Sz { i32 w, h, dpi; bool pc, pad, raised; };
+    // До новой формы на всех этих экранах было видно девять ячеек:
+    // зазор, дуга и подъём не должны их убавить.
+    const Sz SIZES[] = { { 2400, 1080, 420, false, true, true },
+                         { 1600, 720, 270, false, true, true },
+                         { 1280, 720, 320, false, true, false },
+                         { 1920, 1080, 160, false, true, true },
+                         { 2000, 1200, 240, false, true, true },
+                         { 1920, 1080, 160, true, false, true },
+                         { 1920, 1080, 160, true, true, false },
+                         { 2560, 1440, 240, true, false, true },
+                         { 3840, 1080, 160, true, false, true },
+                         { 3840, 1080, 160, true, true, true } };
+    std::string fewer, mode, arc, lift, mark, gaps, hit, inside, flat, pads, nums;
+    for (const Sz& s : SIZES) {
+        UiRig rig(s.w, s.h, s.dpi, s.pc);
+        rig.sys.setPadOnHud(s.pad);
+        auto* inv = rig.pl.inventory();
+        if (inv) inv->activeHotbar = 6;
+        std::vector<std::string> seen;
+        rig.sys.setTextSink(&seen);
+        rig.frame();
+        rig.sys.setTextSink(nullptr);
+        const ui::HudLayout& L = rig.sys.layout();
+        const f32 dp1 = L.dp(1.f);
+        const u32 n = L.hotbarVisibleSlots();
+        const ui::Rect hb = L.hotbar();
+        char tag[40];
+        std::snprintf(tag, sizeof(tag), " %dx%d%s", s.w, s.h, s.pad ? "" : "(мышь)");
+        if (n < ui::HudLayout::HOTBAR_SLOTS) fewer += tag;
+        if (L.hotbarRaised() != s.raised) mode += tag;
+
+        // Номера над ячейками — в поднятом поясе, и только в нём.
+        u32 digits = 0;
+        for (u32 d = 1; d <= n; ++d)
+            for (const auto& t : seen)
+                if (t == std::to_string(d)) { ++digits; break; }
+        if (L.hotbarRaised() ? digits != n : digits == n) nums += tag;
+
+        // Круглые кнопки, пока они видны, не лежат ни на одной ячейке.
+        for (u32 b = 0; s.pad && b < ui::PAD_BUTTON_COUNT; ++b) {
+            const auto c = L.padButton(b);
+            for (u32 i = 0; i < n; ++i) {
+                const ui::Rect r = L.hotbarSlot(i, true);
+                const f32 nx = std::clamp(c.cx, r.x, r.x + r.w), ny = std::clamp(c.cy, r.y, r.y + r.h);
+                if ((nx - c.cx) * (nx - c.cx) + (ny - c.cy) * (ny - c.cy) < c.r * c.r) {
+                    pads += tag;
+                    break;
+                }
+            }
+        }
+
+        const ui::Rect a = L.hotbarSlot(0), z = L.hotbarSlot(n - 1), m = L.hotbarSlot(n / 2);
+        if (!L.hotbarRaised()) {
+            // Плоский: ряд ровный, выбранная на месте, полоска — внутри
+            // по нижней стороне.
+            const ui::Rect r = L.hotbarSlot(6, true), k = L.hotbarActiveMark(6);
+            if (std::fabs(a.y - m.y) > 0.5f || std::fabs(r.y - L.hotbarSlot(6).y) > 0.5f
+                || !(k.y + k.h <= r.y + r.h + 0.5f && k.y >= r.y + r.h - dp1 * 4.f))
+                flat += tag;
+        } else if (!(a.y > m.y + dp1 * 2.f) || std::fabs(a.y - z.y) > 0.5f) {
+            // Дуга: крайние ниже середины и на одной высоте друг с другом.
+            arc += tag;
+        }
+
+        for (u32 i = 0; i < n; ++i) {
+            const ui::Rect b = L.hotbarSlot(i), r = L.hotbarSlot(i, true);
+            if (L.hotbarRaised()) {
+                // Выбранная: выше своего места, крупнее, по той же оси.
+                if (!(r.y + r.h < b.y + b.h - dp1 * 4.f) || !(r.w > b.w + dp1 * 2.f)
+                    || std::fabs((r.x + r.w * 0.5f) - (b.x + b.w * 0.5f)) > 0.5f)
+                    lift += tag;
+                // Полоска акцента — под поднятой ячейкой, над её местом.
+                const ui::Rect k = L.hotbarActiveMark(i);
+                if (!(k.y >= r.y + r.h && k.y + k.h <= b.y + b.h && k.w > b.w * 0.5f
+                      && k.h >= dp1 * ui::theme::STROKE_SELECTED_DP - 0.5f))
+                    mark += tag;
+            }
+            // Зазор между соседями — заметный, не щель.
+            if (i + 1 < n && L.hotbarSlot(i + 1).x - (b.x + b.w) < dp1 * 8.f) gaps += tag;
+            // Касание ловится и на месте ячейки, и на поднятой; цели
+            // не мельче нормы и не налезают на соседние.
+            const ui::Rect h = L.hotbarHit(i);
+            auto holds = [&](const ui::Rect& q) {
+                return q.x >= h.x - 0.5f && q.x + q.w <= h.x + h.w + 0.5f &&
+                       q.y >= h.y - 0.5f && q.y + q.h <= h.y + h.h + 0.5f;
+            };
+            if (!holds(b) || !holds(r) || std::min(h.w, h.h) < dp1 * ui::theme::TOUCH_MIN_DP
+                || (i + 1 < n && h.x + h.w > L.hotbarHit(i + 1).x + 0.5f))
+                hit += tag;
+            // Всё, и номер над поднятой ячейкой, — в полосе пояса.
+            const f32 numTop = L.hotbarRaised()
+                ? r.y - dp1 * ui::theme::SPACE_XS_DP - L.textPx(ui::theme::TEXT_CAPTION) : r.y;
+            if (numTop < hb.y - 0.5f || r.x < hb.x - 0.5f || r.x + r.w > hb.x + hb.w + 0.5f
+                || b.y + b.h > hb.y + hb.h + 0.5f || hb.y + hb.h > L.bottom() + 0.5f)
+                inside += tag;
+        }
+    }
+    auto line = [](const char* what, const std::string& bad) {
+        return std::string(what) + (bad.empty() ? ": везде" : ": нет на" + bad);
+    };
+    check(fewer.empty(), line("видно все девять ячеек, как до новой формы", fewer).c_str());
+    check(mode.empty(), line("поднятый пояс — где над ним нет кнопок, плоский — где есть", mode).c_str());
+    check(pads.empty(), line("круглые кнопки не ложатся на ячейки, и на поднятую тоже", pads).c_str());
+    check(nums.empty(), line("номера над ячейками — только у поднятого пояса", nums).c_str());
+    check(arc.empty(), line("крайние ячейки ниже средних, дуга симметрична", arc).c_str());
+    check(lift.empty(), line("выбранная поднята и крупнее", lift).c_str());
+    check(mark.empty(), line("под ней — полоска акцента", mark).c_str());
+    check(flat.empty(), line("плоский пояс — ровный ряд, полоска по нижней стороне", flat).c_str());
+    check(gaps.empty(), line("ячейки — с зазором не меньше 8 dp", gaps).c_str());
+    check(hit.empty(), line("касание — и на месте, и на поднятой, не мельче 48 dp", hit).c_str());
+    check(inside.empty(), line("ячейки и номера — в полосе пояса", inside).c_str());
+}
+
+// ------------------------------------------------------------
 // Предел ширины меню на сверхшироком экране (И2; К5, W5).
 // ------------------------------------------------------------
 void testMenuWidthLimit() {

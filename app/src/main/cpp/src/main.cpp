@@ -2013,8 +2013,11 @@ struct Engine final : platform::App {
     /// геймпадом они не нужны и лишь закрывают мир — прячутся до первого
     /// касания. Кроме редактора их раскладки: там расставляют именно их.
     void syncPadButtons(bool blocked) {
-        const bool show = controls::padButtonsShown(
-            blocked, touchLast_, ui && ui->screen == ui::Screen::ButtonLayout);
+        const bool editor = ui && ui->screen == ui::Screen::ButtonLayout;
+        const bool show = controls::padButtonsShown(blocked, touchLast_, editor);
+        // Пояс обходит кнопки, которые будут на HUD, — и под меню тоже:
+        // иначе он менял бы форму, стоит открыть сумку (И15).
+        if (ui) ui->setPadOnHud(controls::padButtonsShown(false, touchLast_, editor));
         if (padButtonsVisible_ != show) {
             padButtonsVisible_ = show;
             for (u32 i = 0; i < cfg::Settings::BUTTON_SLOTS; ++i)

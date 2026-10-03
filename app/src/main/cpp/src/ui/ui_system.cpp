@@ -80,6 +80,7 @@ void UiSystem::rebuildLayout() {
     // кнопки уезжали налево, туда же, где джойстик.
     layout_ = HudLayout((f32)screenW_, (f32)screenH_, m, SafeInsets{},
                         !cfg::settingsConst().joystickLeftHanded);
+    layout_.setPadOnHud(padOnHud_);
     // Буквы — по той же мерке, что раскладка: плотность, масштаб
     // интерфейса игрока и ужатие под маленький экран.
     ui_.setTextUnitPx(layout_.dp(theme::TEXT_DP_PER_UNIT));

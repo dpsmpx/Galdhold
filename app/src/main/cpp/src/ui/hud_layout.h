@@ -290,8 +290,60 @@ public:
     // В ДАННЫХ их по-прежнему девять: число лежит в формате
     // сохранения и меняться не должно. Видимость и ёмкость — разные
     // вещи, и доступ к остальным ячейкам даёт инвентарь.
+    //
+    // Форма — своя (docs/audits/UI_UX_AUDIT_V1.md, И15, решение
+    // автора): ряд пронумерованных квадратов вплотную с толстой рамкой
+    // выбранного узнаваемо повторял чужую игру. Теперь ячейки идут с
+    // зазором пологой дугой — крайние ниже средних; выбранная поднята
+    // и крупнее, под ней полоска акцента, а не рамка; номер — мелкой
+    // подписью над ячейкой, а не в её углу.
+    //
+    // Над поясом для этого нужно около 40 dp. На узком экране, где
+    // играют пальцем (800 dp, бюджетный 1280x720), их нет: «JMP»
+    // висит в шести точках над правыми ячейками. Там пояс плоский —
+    // ячейки с тем же зазором, выбранная подчёркнута по нижней
+    // стороне, как вкладка, номеров нет: пальцем клавиш 1–9 не
+    // нажать. Девять ячеек остаются (hotbarRaised).
     f32 hotbarSlotSize() const { return dp(theme::TOUCH_REGULAR_DP); }
     f32 hotbarGap()      const { return dp(HOTBAR_GAP_DP); }
+    /// Низ ячеек; в дуге — крайних, самых низких.
+    f32 hotbarRowBottom() const { return bottom() - dp(theme::SPACE_M_DP); }
+    /// Сколько поднятому поясу нужно над ячейкой без подъёма: дуга,
+    /// подъём и рост выбранной, подпись номера над ней.
+    f32 hotbarRaisedHeadroom() const {
+        return dp(HOTBAR_ARC_DP + HOTBAR_LIFT_DP + HOTBAR_GROW_DP * 2.f
+                  + theme::SPACE_XS_DP)
+             + textPx(theme::TEXT_CAPTION);
+    }
+    f32 hotbarHeadroom() const { return hotbarRaised() ? hotbarRaisedHeadroom() : 0.f; }
+
+    /// Поднятый пояс помещается: над ячейками нет круглых кнопок —
+    /// их не видно (играют не пальцем) или они стоят в стороне.
+    bool hotbarRaised() const {
+        if (!padOnHud_) return true;
+        const f32 s = hotbarSlotSize(), g = hotbarGap();
+        const f32 gr = dp(HOTBAR_GROW_DP);
+        const f32 total = (f32)hotbarVisibleSlots() * (s + g) - g;
+        const f32 x0 = (w_ - total) * 0.5f - gr, x1 = x0 + total + gr * 2.f;
+        const f32 bot = hotbarRowBottom(), top = bot - s - hotbarRaisedHeadroom();
+        // Круг — кругом, а не описанным квадратом: на рабочем телефоне
+        // «DSH» проходит мимо угла полосы с запасом, а квадрат его
+        // задевал бы.
+        const f32 gap = dp(theme::TOUCH_GAP_DP);
+        for (u32 i = 0; i < PAD_BUTTON_COUNT; ++i) {
+            const PadCircle c = padButton(i);
+            const f32 nx = std::clamp(c.cx, x0, x1), ny = std::clamp(c.cy, top, bot);
+            const f32 d = c.r + gap;
+            if ((nx - c.cx) * (nx - c.cx) + (ny - c.cy) * (ny - c.cy) < d * d) return false;
+        }
+        return true;
+    }
+
+    /// Видны ли на HUD круглые кнопки: играют пальцем. Мышью,
+    /// клавиатурой и геймпадом они спрятаны (controls::padButtonsShown),
+    /// и пояс их не обходит.
+    void setPadOnHud(bool v) { padOnHud_ = v; }
+    bool padOnHud() const { return padOnHud_; }
 
     /// Сколько ячеек помещается между зонами управления.
     ///
@@ -307,8 +359,8 @@ public:
         // якорю: при зеркальной раскладке «правая» кнопка стоит
         // слева, и якорь сказал бы неправду.
         const f32 mid = w_ * 0.5f;
-        const f32 rowTop = bottom() - dp(theme::SPACE_M_DP) - s;
-        const f32 rowBot = rowTop + s;
+        const f32 rowBot = hotbarRowBottom();
+        const f32 rowTop = rowBot - s;
 
         f32 rlim = w_, llim = 0.f;
         auto consider = [&](f32 cx, f32 cL, f32 cR, f32 top, f32 bot) {
@@ -318,7 +370,7 @@ public:
             else          { if (cR > llim) llim = cR; }
         };
 
-        for (u32 i = 0; i < PAD_BUTTON_COUNT; ++i) {
+        for (u32 i = 0; padOnHud_ && i < PAD_BUTTON_COUNT; ++i) {
             const PadCircle c = padButton(i);
             consider(c.cx, c.cx - c.r, c.cx + c.r, c.cy - c.r, c.cy + c.r);
         }
@@ -337,11 +389,16 @@ public:
         return k;
     }
 
+    /// Всё, что занимает пояс: ячейки с дугой, поднятая выбранная,
+    /// номера над ними. Над этой полосой стоит то, что пояс обходит
+    /// (подпись, подобранное, подсказка действия, низ меню).
     Rect hotbar() const {
         const f32 s = hotbarSlotSize(), g = hotbarGap();
+        const f32 gr = hotbarRaised() ? dp(HOTBAR_GROW_DP) : 0.f;
         const f32 total = (f32)hotbarVisibleSlots() * (s + g) - g;
-        return { (w_ - total) * 0.5f, bottom() - dp(theme::SPACE_M_DP) - s,
-                 total, s };
+        const f32 bot = hotbarRowBottom();
+        const f32 top = bot - s - hotbarHeadroom();
+        return { (w_ - total) * 0.5f - gr, top, total + gr * 2.f, bot - top };
     }
 
     /// Строка подобранного: над поясом, на месте его подписи.
@@ -358,10 +415,41 @@ public:
     }
     static constexpr f32 PICKUP_ROW_H_DP = 26.f;
 
-    Rect hotbarSlot(u32 i) const {
-        const Rect hb = hotbar();
-        const f32 s = hotbarSlotSize();
-        return { hb.x + (f32)i * (s + hotbarGap()), hb.y, s, s };
+    /// Ячейка i пояса; `active` — выбранная: поднята и крупнее
+    /// (в плоском поясе — на своём месте).
+    Rect hotbarSlot(u32 i, bool active = false) const {
+        const f32 s = hotbarSlotSize(), g = hotbarGap();
+        const u32 n = hotbarVisibleSlots();
+        const f32 total = (f32)n * (s + g) - g;
+        const f32 x = (w_ - total) * 0.5f + (f32)i * (s + g);
+        if (!hotbarRaised()) return { x, hotbarRowBottom() - s, s, s };
+        // Дуга — парабола: середина выше краёв на HOTBAR_ARC_DP.
+        const f32 half = (f32)(n - 1) * 0.5f;
+        const f32 t = half > 0.f ? ((f32)i - half) / half : 0.f;
+        const f32 y = hotbarRowBottom() - s - dp(HOTBAR_ARC_DP) * (1.f - t * t);
+        if (!active) return { x, y, s, s };
+        const f32 gr = dp(HOTBAR_GROW_DP);
+        return { x - gr, y - dp(HOTBAR_LIFT_DP) - gr * 2.f, s + gr * 2.f, s + gr * 2.f };
+    }
+    /// Полоска акцента под выбранной ячейкой — посередине просвета,
+    /// который оставил подъём; в плоском поясе — по нижней стороне
+    /// внутри, как у вкладки. По прямой стороне, между срезами углов.
+    Rect hotbarActiveMark(u32 i) const {
+        const Rect base = hotbarSlot(i), r = hotbarSlot(i, true);
+        const f32 u = dp(theme::STROKE_SELECTED_DP);
+        const f32 cut = dp(theme::CHAMFER_CELL_DP);
+        const f32 y = hotbarRaised()
+            ? r.y + r.h + ((base.y + base.h) - (r.y + r.h) - u) * 0.5f
+            : r.y + r.h - u;
+        return { r.x + cut, y, r.w - cut * 2.f, u };
+    }
+    /// Где ячейка ловит касание: со своей половиной зазора с каждой
+    /// стороны и во всю высоту пояса — палец шире ячейки, и промах в
+    /// зазор или в номер не должен проваливаться в джойстик.
+    Rect hotbarHit(u32 i) const {
+        const Rect hb = hotbar(), r = hotbarSlot(i);
+        const f32 g = hotbarGap();
+        return { r.x - g * 0.5f, hb.y, r.w + g, hb.h };
     }
 
     // ---- полоса Резонанса: четвёртой в столбце ресурсов ----
@@ -1310,7 +1398,12 @@ public:
     static constexpr f32 PAD_CLEAR_DP    =  6.f;
     static constexpr f32 DEBUG_LINE_H_DP = 15.f;
     static constexpr f32 DEBUG_W_DP      = 200.f;
-    static constexpr f32 HOTBAR_GAP_DP =  6.f;
+    static constexpr f32 HOTBAR_GAP_DP =  10.f;
+    /// Дуга пояса: насколько середина выше краёв.
+    static constexpr f32 HOTBAR_ARC_DP  =  6.f;
+    /// Подъём выбранной ячейки над своим местом и рост с каждой стороны.
+    static constexpr f32 HOTBAR_LIFT_DP =  8.f;
+    static constexpr f32 HOTBAR_GROW_DP =  3.f;
     /// Значок состояния: квадрат с четырёхбуквенной подписью.
     static constexpr f32 STATUS_ICON_DP =  24.f;
     static constexpr f32 PROMPT_W_DP  = 260.f;
@@ -1331,6 +1424,7 @@ private:
     bool           hudBehind_ = false;
     bool           hudCompact_ = false;
     bool           menuOverHotbar_ = false;
+    bool           padOnHud_ = true;
 };
 
 } // namespace ui

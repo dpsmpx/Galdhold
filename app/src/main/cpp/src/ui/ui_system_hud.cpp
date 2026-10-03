@@ -678,33 +678,38 @@ void UiSystem::drawHotbar(player::Player& player) {
     auto* inv = player.inventory();
     const u8 active = inv ? inv->activeHotbar : 0;
 
-    for (u32 i = 0; i < shown; ++i) {
-        const Rect r = layout_.hotbarSlot(i);
+    // Форма пояса — своя (И15): дуга, выбранная поднята и крупнее,
+    // под ней полоска акцента, номер — над ячейкой; на узком экране
+    // под пальцем — плоский ряд (HudLayout::hotbarRaised).
+    // Выбранная рисуется последней: подросшая, она не уходит под
+    // соседей.
+    auto drawSlot = [&](u32 i) {
         const bool isActive = (i == (u32)active);
+        const Rect r = layout_.hotbarSlot(i, isActive);
 
         // Ячейка — кнопка, но только поверх чистого HUD: под меню пояс
-        // лишь виден. Касание ловится вместе с половиной зазора с
-        // каждой стороны и полоской над ячейкой: палец шире ячейки, и
-        // промах в зазор не должен проваливаться в джойстик.
+        // лишь виден.
         bool pressed = false;
         if (screen == Screen::Hud) {
-            const f32 g = layout_.hotbarGap();
-            const Rect hit{ r.x - g * 0.5f, r.y - g, r.w + g, r.h + g };
-            const int idx = ui_.pushInteractiveRect(hit, [this, i]() {
+            const int idx = ui_.pushInteractiveRect(layout_.hotbarHit(i), [this, i]() {
                 player::ScreenAction a; a.kind = player::ScreenActionKind::TapHotbar; a.slot = i;
                 act(a);
             });
             pressed = ui_.isInteractivePressed(idx);
         }
 
-        ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
+        const f32 cut = layout_.dp(theme::CHAMFER_CELL_DP);
+        ui_.cutRect(r.x, r.y, r.w, r.h, cut,
                  hudTint(pressed ? theme::AccentPressed
                                  : (isActive ? theme::PanelRaised : theme::Panel)));
-        // Выбранная ячейка отличается не только цветом: рамка толще.
-        ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
-                        layout_.dp(isActive ? theme::STROKE_SELECTED_DP
-                                            : theme::STROKE_DP),
-                        hudTint(isActive ? theme::Accent : theme::Stroke));
+        // Выбранная отличается не только цветом: поднята, крупнее и
+        // подчёркнута — признак формой, а не толщиной рамки.
+        ui_.cutRectOutline(r.x, r.y, r.w, r.h, cut, layout_.dp(theme::STROKE_DP),
+                           hudTint(theme::Stroke));
+        if (isActive) {
+            const Rect m = layout_.hotbarActiveMark(i);
+            ui_.rect(m.x, m.y, m.w, m.h, hudTint(theme::Accent));
+        }
 
         if (inv) {
             auto& st = inv->at(items::INV_HOTBAR_OFFSET + i);
@@ -714,12 +719,20 @@ void UiSystem::drawHotbar(player::Player& player) {
             }
         }
 
+        // Номер — над ячейкой; в плоском поясе его нет: там играют
+        // пальцем, и клавиш 1–9 под рукой нет.
+        if (!layout_.hotbarRaised()) return;
         char num[4];
         std::snprintf(num, sizeof(num), "%u", (unsigned)(i + 1));
-        ui_.text(num, r.x + layout_.dp(theme::SPACE_XS_DP),
-                 r.y + layout_.dp(theme::SPACE_XS_DP),
-                 theme::TEXT_CAPTION, theme::TextSecondary);
-    }
+        const f32 nh = ui_.textHeight(theme::TEXT_CAPTION);
+        const f32 nw = ui_.textWidth(num, theme::TEXT_CAPTION);
+        ui_.text(num, r.x + (r.w - nw) * 0.5f,
+                 r.y - layout_.dp(theme::SPACE_XS_DP) - nh,
+                 theme::TEXT_CAPTION, isActive ? theme::Accent : theme::TextSecondary);
+    };
+    for (u32 i = 0; i < shown; ++i)
+        if (i != (u32)active) drawSlot(i);
+    if ((u32)active < shown) drawSlot(active);
 
     // Пока идёт подбор — над поясом подобранное, подпись подождёт.
     pickupFeedRect_ = Rect{};
