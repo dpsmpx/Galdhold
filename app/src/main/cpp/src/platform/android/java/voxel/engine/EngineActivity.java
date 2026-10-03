@@ -1,6 +1,8 @@
 package voxel.engine;
 
 import android.app.NativeActivity;
+import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.DisplayCutout;
@@ -21,8 +23,11 @@ import android.window.OnBackInvokedDispatcher;
  */
 public class EngineActivity extends NativeActivity {
 
-    /** «Назад» с Android 13 — обратным вызовом (android_runner.cpp). */
-    private static native void nativeBack();
+    /**
+     * «Назад» с Android 13 — обратным вызовом (android_runner.cpp).
+     * false — игра сейчас ввод не принимает (загрузка): нажатие её.
+     */
+    private static native boolean nativeBack();
     /** Безопасные отступы от выреза камеры, пиксели окна (android_window.cpp). */
     private static native void nativeSafeInsets(int left, int top, int right, int bottom);
 
@@ -30,6 +35,7 @@ public class EngineActivity extends NativeActivity {
 
     @Override
     protected void onCreate(Bundle state) {
+        loadNativeLibrary();
         super.onCreate(state);
         useWholeScreen();
         hideSystemBars();
@@ -42,6 +48,32 @@ public class EngineActivity extends NativeActivity {
         if (Build.VERSION.SDK_INT >= 33 && backCallback != null)
             getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
         super.onDestroy();
+    }
+
+    /**
+     * Библиотека игры — ещё и через System.loadLibrary, до super.onCreate.
+     *
+     * NativeActivity открывает её своим загрузчиком в обход
+     * System.loadLibrary, а ART ищет функции Java_* (nativeSafeInsets,
+     * nativeBack, выбор файла у игры) только в библиотеках, загруженных
+     * через него: без этой строки первый же вызов из Java —
+     * UnsatisfiedLinkError и падение при запуске. Имя — то же, что берёт
+     * NativeActivity (meta-data android.app.lib_name); библиотека одна и
+     * открывается один раз.
+     */
+    private void loadNativeLibrary() {
+        String lib = "main";
+        try {
+            ActivityInfo ai = getPackageManager().getActivityInfo(
+                    getIntent().getComponent(), PackageManager.GET_META_DATA);
+            if (ai.metaData != null) {
+                String name = ai.metaData.getString(META_DATA_LIB_NAME);
+                if (name != null) lib = name;
+            }
+        } catch (PackageManager.NameNotFoundException e) {
+            throw new RuntimeException("активность движка не нашла себя", e);
+        }
+        System.loadLibrary(lib);
     }
 
     /**
@@ -96,7 +128,11 @@ public class EngineActivity extends NativeActivity {
         if (Build.VERSION.SDK_INT < 33) return;
         backCallback = new OnBackInvokedCallback() {
             @Override
-            public void onBackInvoked() { nativeBack(); }
+            public void onBackInvoked() {
+                // Игра ввод не принимает (идёт загрузка) — как система
+                // поступает с «Назад» сама: задача уходит в фон.
+                if (!nativeBack()) moveTaskToBack(true);
+            }
         };
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);

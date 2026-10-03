@@ -25,6 +25,9 @@ namespace {
 /// AKEYCODE_BACK в очередь ввода; с targetSdk 36 — только так. Нажатия
 /// копятся здесь и уходят в игру клавишей Key::Back из её потока.
 std::atomic<i32> gBackPresses{0};
+/// Принимает ли игра ввод — поток игры обновляет каждый проход цикла;
+/// нет (загрузка) — «Назад» отдаётся системе (EngineActivity).
+std::atomic<bool> gAcceptsBack{false};
 /// Цикл потока игры — разбудить его, если он спит в ожидании событий.
 /// Под замком: поток игры обнуляет его, прежде чем цикл исчезнет.
 std::mutex gLooperMutex;
@@ -158,6 +161,7 @@ void runAndroid(android_app* app, AndroidPlatform& platform, App& a) {
             if (res < 0 && res != ALOOPER_POLL_CALLBACK) break;
             if (source) source->process(app, source);
             if (app->destroyRequested) {
+                gAcceptsBack.store(false);
                 setLooper(nullptr);
                 a.shutdown();
                 app->userData = nullptr;
@@ -167,6 +171,7 @@ void runAndroid(android_app* app, AndroidPlatform& platform, App& a) {
         }
 
         // «Назад» из обратного вызова — тем же путём, что AKEYCODE_BACK.
+        gAcceptsBack.store(a.acceptsInput());
         for (i32 n = gBackPresses.exchange(0); n > 0; --n) {
             if (!a.acceptsInput()) continue;
             a.onKey(Key::Back, true);
@@ -174,6 +179,7 @@ void runAndroid(android_app* app, AndroidPlatform& platform, App& a) {
         }
 
         if (a.wantsQuit()) {
+            gAcceptsBack.store(false);
             setLooper(nullptr);
             a.shutdown();
             app->userData = nullptr;
@@ -191,11 +197,14 @@ void runAndroid(android_app* app, AndroidPlatform& platform, App& a) {
 
 /// «Назад» от активности движка (EngineActivity.nativeBack): Android 13+
 /// с обратным вызовом вместо клавиши. Поток интерфейса Java — копим и
-/// будим поток игры.
-extern "C" JNIEXPORT void JNICALL
+/// будим поток игры. false — игра ввод не принимает: нажатие отдаётся
+/// системе (раньше необработанный KEYCODE_BACK уходил ей сам).
+extern "C" JNIEXPORT jboolean JNICALL
 Java_voxel_engine_EngineActivity_nativeBack(JNIEnv*, jclass) {
     using namespace platform;
+    if (!gAcceptsBack.load()) return JNI_FALSE;
     gBackPresses.fetch_add(1);
     std::lock_guard<std::mutex> lk(gLooperMutex);
     if (gLooper) ALooper_wake(gLooper);
+    return JNI_TRUE;
 }
