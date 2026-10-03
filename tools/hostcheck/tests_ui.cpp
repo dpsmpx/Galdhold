@@ -4487,6 +4487,89 @@ void testSettingsValuesHaveUnits() {
 }
 
 // ------------------------------------------------------------
+// Подсказка редактора раскладки и подобранное — мимо кнопок боя
+// (docs/audits/UI_UX_AUDIT_V1.md, И12, И13).
+//
+// На тесном телефоне панель редактора спускается к кнопкам защиты и
+// удара, и подсказка под ней уходила под них; строка «+6 Дерево» над
+// поясом — под кнопку прыжка. Между «−» и «+» было пусто.
+// ------------------------------------------------------------
+void testCombatButtonsStayClear() {
+    group("кнопки боя: подсказка редактора и подобранное — мимо них");
+
+    struct Dev { i32 w, h, dpi; };
+    const Dev devs[] = { { 2400, 1080, 420 }, { 2306, 1080, 440 }, { 1600, 720, 270 },
+                         { 1280, 720, 320 }, { 2000, 1200, 240 }, { 1920, 1080, 160 },
+                         { 1366, 768, 160 }, { 2560, 1440, 240 } };
+    auto attach = [](UiRig& rig, input::TouchInput& t, i32 w, i32 h) {
+        t.setViewport(w, h);
+        t.setJoystickLeftHanded(config::settingsConst().joystickLeftHanded);
+        for (u32 slot = 0; slot < input::DEFAULT_BUTTON_COUNT; ++slot)
+            t.addButton(input::buttonCenterNdc(rig.sys.layout(), slot),
+                        input::buttonRadiusPx(rig.sys.layout(), slot));
+        rig.sys.attachTouch(&t);
+    };
+    auto has = [](const std::vector<std::string>& seen, const char* s) {
+        for (const auto& x : seen) if (x == s) return true;
+        return false;
+    };
+
+    std::string hintBad, feedBad, feedGone, words;
+    for (int lefty = 0; lefty < 2; ++lefty) {
+        for (const auto& d : devs) {
+            char tag[48];
+            std::snprintf(tag, sizeof(tag), " %dx%d@%d%s", d.w, d.h, d.dpi, lefty ? " левша" : "");
+            config::settings() = config::Settings{};
+            if (lefty) config::settings().joystickLeftHanded = false;
+
+            // ---- Редактор раскладки ----
+            {
+                UiRig rig(d.w, d.h, d.dpi);
+                input::TouchInput t;
+                attach(rig, t, d.w, d.h);
+                rig.sys.screen = ui::Screen::Settings;
+                rig.sys.openButtonLayout();
+                std::vector<std::string> seen;
+                rig.sys.setTextSink(&seen);
+                rig.frame();
+                rig.sys.setTextSink(nullptr);
+                const ui::ButtonLayoutUi L = rig.sys.buttonLayoutUi();
+                if (rig.sys.overTouchButtons(L.hint)) hintBad += tag;
+                if (!has(seen, config::T(config::StrKey::Settings_LayoutSize)) ||
+                    !has(seen, config::T(config::StrKey::Settings_LayoutHint)))
+                    words += tag;
+            }
+
+            // ---- Подобранное над поясом ----
+            {
+                UiRig rig(d.w, d.h, d.dpi);
+                input::TouchInput t;
+                attach(rig, t, d.w, d.h);
+                rig.sys.screen = ui::Screen::Hud;
+                rig.sys.notePickup(items::ITEM_WOOD, 6);
+                rig.sys.notePickup(items::ITEM_LEAVES, 4);
+                rig.sys.notePickup(items::ITEM_STICK, 2);
+                rig.sys.notePickup(items::ITEM_FLINT, 1);
+                rig.frame();
+                const ui::Rect r = rig.sys.pickupFeedRect();
+                if (rig.sys.pickupFeedShown() == 0) feedGone += tag;
+                else if (rig.sys.overTouchButtons(r)) feedBad += tag;
+            }
+        }
+    }
+    config::settings() = config::Settings{};
+
+    std::string m = "подсказка редактора не под кнопками:" + (hintBad.empty() ? " везде" : hintBad);
+    check(hintBad.empty(), m.c_str());
+    m = "в редакторе — «Размер» между «−» и «+» и подсказка:" + (words.empty() ? " везде" : words);
+    check(words.empty(), m.c_str());
+    m = "подобранное видно:" + (feedGone.empty() ? " везде" : feedGone);
+    check(feedGone.empty(), m.c_str());
+    m = "подобранное не под кнопками:" + (feedBad.empty() ? " везде" : feedBad);
+    check(feedBad.empty(), m.c_str());
+}
+
+// ------------------------------------------------------------
 // Навык выбирают, читают — и только потом изучают
 // (docs/audits/UI_UX_AUDIT_V1.md, И11).
 //

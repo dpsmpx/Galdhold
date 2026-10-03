@@ -105,6 +105,7 @@ void testItemCardBesideItsCell();
 void testRussianTermsFromGlossary();
 void testSettingsValuesHaveUnits();
 void testSkillTapSelectsNotSpends();
+void testCombatButtonsStayClear();
 void testInventoryShowsEverySlot();
 void testSortButtonOnEveryScreen();
 void testInventoryTapDoesOneThing();
@@ -390,6 +391,7 @@ int main(int argc, char** argv) {
     RUN(testRussianTermsFromGlossary);
     RUN(testSettingsValuesHaveUnits);
     RUN(testSkillTapSelectsNotSpends);
+    RUN(testCombatButtonsStayClear);
     RUN(testInventoryShowsEverySlot);
     RUN(testSortButtonOnEveryScreen);
     RUN(testInventoryTapDoesOneThing);

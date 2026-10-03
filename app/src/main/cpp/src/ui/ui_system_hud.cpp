@@ -175,13 +175,18 @@ void UiSystem::drawCrosshair(player::Player& player) {
 
 // Подобранное: над поясом строкой — значок и «+3 Камень» на каждый
 // вид, свежее слева. Не влезает — сперва мельчает шрифт, потом
-// пропадают имена: число и значок понятны и без них.
+// пропадают имена: число и значок понятны и без них, — потом уходят
+// старые виды.
+//
+// Ряд — между экранными кнопками, что стоят на его высоте: на тесном
+// телефоне «+6 Дерево» уходило под кнопку прыжка
+// (docs/audits/UI_UX_AUDIT_V1.md, И13).
 void UiSystem::drawPickupFeed() {
-    const u32 shown = (u32)std::min<usize>(pickups_.size(), PICKUP_LINES_MAX);
+    u32 shown = (u32)std::min<usize>(pickups_.size(), PICKUP_LINES_MAX);
     if (shown == 0) return;
-    const Rect row = layout_.pickupRow();
     const f32 pad = layout_.dp(theme::SPACE_XS_DP);
     const f32 gap = layout_.dp(theme::SPACE_S_DP);
+    const Rect row = clearOfTouchButtons(layout_.pickupRow(), gap);
     const f32 is  = row.h - pad * 2.f;
 
     char text[PICKUP_LINES_MAX][96];
@@ -204,8 +209,12 @@ void UiSystem::drawPickupFeed() {
     f32 total = measure(names, scale);
     if (total > maxW) { scale = theme::TEXT_CAPTION; total = measure(names, scale); }
     if (total > maxW) { names = false;               total = measure(names, scale); }
+    while (total > maxW && shown > 1) { --shown; total = measure(names, scale); }
+    if (total > maxW) return;
 
     f32 x = row.x + (row.w - total) * 0.5f;
+    pickupFeedRect_ = { x, row.y, total, row.h };
+    pickupFeedShown_ = shown;
     for (u32 i = 0; i < shown; ++i) {
         const PickupLine& l = pickups_[i];
         f32 k = 1.f;
@@ -713,6 +722,8 @@ void UiSystem::drawHotbar(player::Player& player) {
     }
 
     // Пока идёт подбор — над поясом подобранное, подпись подождёт.
+    pickupFeedRect_ = Rect{};
+    pickupFeedShown_ = 0;
     if (!pickups_.empty() && !layout_.hudCompact()) {
         drawPickupFeed();
         return;

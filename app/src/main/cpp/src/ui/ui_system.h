@@ -335,9 +335,12 @@ struct ButtonLayoutUi {
     Rect value{0.f, 0.f, 0.f, 0.f};      ///< её размер, в процентах
     Rect plus{0.f, 0.f, 0.f, 0.f};       ///< больше
     Rect apply{0.f, 0.f, 0.f, 0.f};      ///< «Применить» — и в игру
-    Rect hint{0.f, 0.f, 0.f, 0.f};       ///< подсказка под панелью
+    Rect hint{0.f, 0.f, 0.f, 0.f};       ///< подсказка: под панелью или в ней
     bool twoRows = false;
     bool hintAbove = false;              ///< панель над поясом — подсказка над ней
+    /// Подсказка — в самой панели, слева от размера: под панелью она
+    /// легла бы на экранные кнопки (docs/audits/UI_UX_AUDIT_V1.md, И12).
+    bool hintInside = false;
 };
 
 struct TradeContext {
@@ -686,6 +689,13 @@ public:
     SettingsLayout settingsLayout() const;
     /// Раскладка редактора кнопок — та, по которой он рисует.
     ButtonLayoutUi buttonLayoutUi() const;
+    /// Задевает ли прямоугольник видимую экранную кнопку (её круг
+    /// касания, расширенный на gap).
+    bool overTouchButtons(const Rect& r, f32 gap = 0.f) const;
+    /// Полоса band, ужатая с боков до экранных кнопок на её высоте:
+    /// кнопка правее середины полосы обрезает её справа, левее —
+    /// слева, с зазором gap. Без экранного управления — band как есть.
+    Rect clearOfTouchButtons(const Rect& band, f32 gap) const;
     /// Прямоугольник вкладки настроек.
     Rect settingsTabRect(u32 index) const;
     /// Раскладка вкладки «Графика» и место одной её строки (GfxRow).
@@ -839,6 +849,10 @@ public:
     static constexpr u32 PICKUP_LINES_MAX = 4;
     void notePickup(u16 itemId, u32 count);
     const std::vector<PickupLine>& pickupFeed() const { return pickups_; }
+    /// Где лента подобранного легла в последнем кадре (пусто — не
+    /// рисовалась) и сколько строк в неё вошло.
+    Rect pickupFeedRect() const { return pickupFeedRect_; }
+    u32  pickupFeedShown() const { return pickupFeedShown_; }
 
     /// ---- Утилиты ----
     /// Прежнее имя: рядовое уведомление.
@@ -1514,6 +1528,8 @@ private:
     /// не наоборот.
     std::vector<Notice> notices_;
     std::vector<PickupLine> pickups_;
+    Rect pickupFeedRect_{};
+    u32  pickupFeedShown_ = 0;
 
     /// Кэш для HUD (чтобы не дёргать ECS каждый кадр)
     f32 cachedHpPct = 1.f;

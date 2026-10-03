@@ -79,6 +79,7 @@ enum class StrKey : u16 {
     Settings_JoystickRadius, Settings_JoystickDeadzone,
     Settings_JoystickOpacity, Settings_ButtonScale, Settings_ButtonOpacity,
     Settings_ButtonLayout, Settings_LayoutHint, Settings_ResetLayout,
+    Settings_LayoutSize,
     Settings_UiScale, Settings_UiOpacity, Settings_ShowFps,
     Settings_ShowCoordinates, Settings_Master, Settings_Music, Settings_Sfx,
     Settings_Language, Settings_Autosave, Settings_AutosaveInterval,
