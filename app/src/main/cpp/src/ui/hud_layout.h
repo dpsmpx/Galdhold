@@ -97,7 +97,7 @@ public:
     HudLayout(f32 screenW, f32 screenH, theme::Metrics m, SafeInsets si,
               bool mirrored = false)
         : w_(screenW), h_(screenH), m_(m.fittedTo(screenW, screenH)),
-          si_(si),
+          si_(mirrored ? SafeInsets{ si.right, si.top, si.left, si.bottom } : si),
           mirror_(mirrored) {}
 
     /// Раскладка для левши: зеркалится ВЕСЬ экран, а не одни кнопки.
@@ -154,10 +154,11 @@ public:
         const f32 wdt = dp(LOADING_W_DP);
         const f32 hgt = dp(LOADING_H_DP);
         const Rect xb = xpBar();
-        // По центру рабочей области; зеркалить не нужно — центр
-        // симметричен, и flip оставил бы плашку на месте.
-        return { left() + (right() - left() - wdt) * 0.5f,
-                 xb.y + xb.h + dp(theme::SPACE_M_DP), wdt, hgt };
+        // По центру рабочей области — через flip, как всё остальное:
+        // у левши отступы выреза переставлены (конструктор), и середина
+        // между ними без отражения съехала бы к вырезу.
+        return flip({ left() + (right() - left() - wdt) * 0.5f,
+                      xb.y + xb.h + dp(theme::SPACE_M_DP), wdt, hgt });
     }
 
     // ---- полоса цели: сверху по центру, под плашкой подгрузки ----
@@ -191,9 +192,10 @@ public:
     Rect targetBar() const {
         const f32 wdt = dp(TARGET_W_DP);
         const Rect xb = xpBar();
-        // Зеркалить не нужно: середина симметрична.
-        return { left() + (right() - left() - wdt) * 0.5f,
-                 xb.y + xb.h + dp(theme::SPACE_M_DP), wdt, dp(TARGET_H_DP) };
+        // Через flip: середина между отступами выреза, а они у левши
+        // переставлены (см. loadingPanel).
+        return flip({ left() + (right() - left() - wdt) * 0.5f,
+                      xb.y + xb.h + dp(theme::SPACE_M_DP), wdt, dp(TARGET_H_DP) });
     }
 
     // ---- полосы ресурсов: слева под опытом ----
@@ -413,7 +415,8 @@ public:
     Rect pickupRow() const {
         const Rect hb = hotbar();
         const f32 h = dp(PICKUP_ROW_H_DP);
-        return { left(), hb.y - dp(theme::SPACE_XS_DP) - h, right() - left(), h };
+        // Через flip: от отступа до отступа, а они у левши переставлены.
+        return flip({ left(), hb.y - dp(theme::SPACE_XS_DP) - h, right() - left(), h });
     }
     static constexpr f32 PICKUP_ROW_H_DP = 26.f;
 
@@ -669,7 +672,9 @@ public:
         const f32 sw = right() - left(), sh = bottom() - top();
         const f32 cw = std::min(dp(theme::CANVAS_W_DP), sw);
         const f32 ch = std::min(dp(theme::CANVAS_H_DP), sh);
-        return { left() + std::floor((sw - cw) * 0.5f), top() + std::floor((sh - ch) * 0.5f), cw, ch };
+        // Через flip: середина между отступами выреза, у левши они
+        // переставлены (конструктор).
+        return flip({ left() + std::floor((sw - cw) * 0.5f), top() + std::floor((sh - ch) * 0.5f), cw, ch });
     }
 
     /// Тот же HUD на опорном холсте: та же точка и те же признаки,
@@ -1070,8 +1075,8 @@ public:
         // На низком экране — в полосе цели, по середине (questOnTop).
         if (questOnTop()) {
             const f32 wdt = dp(TRACKER_W_DP);
-            return { left() + (right() - left() - wdt) * 0.5f, targetBar().y,
-                     wdt, dp(TRACKER_H_DP) };
+            return flip({ left() + (right() - left() - wdt) * 0.5f, targetBar().y,
+                          wdt, dp(TRACKER_H_DP) });
         }
         const Rect air = airBar();
         return { air.x, air.y + air.h + dp(theme::SPACE_M_DP),
