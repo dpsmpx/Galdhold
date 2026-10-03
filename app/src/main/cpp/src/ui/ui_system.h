@@ -701,6 +701,15 @@ public:
     };
     /// Списки, отмеченные в последнем кадре (feedScrollDrag).
     const std::vector<ScrollMark>& scrollMarks() const { return scrollMarks_; }
+
+    /// Появление экрана меню: 120 мс затухания и масштаба 0.96 -> 1.0
+    /// (дизайн-система, §10; docs/audits/UI_UX_AUDIT_V1.md, И14).
+    /// Касания с первого кадра ловятся на итоговых местах: ввод
+    /// анимации не ждёт. Выключено — экран сразу в покое (проверки и
+    /// снимки смотрят на покой).
+    bool openMotion = true;
+    /// Сколько секунд открыт текущий экран.
+    f32 screenAge() const { return motionAge_; }
     /// Задевает ли прямоугольник видимую экранную кнопку (её круг
     /// касания, расширенный на gap).
     bool overTouchButtons(const Rect& r, f32 gap = 0.f) const;
@@ -1547,6 +1556,14 @@ private:
     std::vector<Notice> notices_;
     std::vector<PickupLine> pickups_;
     std::vector<ScrollMark> scrollMarks_;
+    /// Появление экрана: какой экран был в прошлом кадре, сколько
+    /// открыт и где в кадре начались затемнение и содержимое меню.
+    Screen motionScreen_ = Screen::Hud;
+    f32    motionAge_ = 1.f;
+    static constexpr usize MOTION_NONE = (usize)-1;
+    usize  motionScrimFrom_ = MOTION_NONE;
+    usize  motionFrom_ = MOTION_NONE;
+    void applyOpenMotion();
     Rect pickupFeedRect_{};
     u32  pickupFeedShown_ = 0;
 

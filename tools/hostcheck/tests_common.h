@@ -478,6 +478,7 @@ struct UiRig {
         pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
         sys.setDensityDpi(dpi);
         sys.setScreenSize(w, h);
+        sys.openMotion = false;   // проверки смотрят на экран в покое
     }
     void frame() { sys.tickUi(1.f / 60.f); sys.buildFrame(pl, wd, 60.f); }
     /// Касание в середину прямоугольника — настоящий путь пальца:

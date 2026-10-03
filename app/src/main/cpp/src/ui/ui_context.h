@@ -39,6 +39,13 @@ public:
     void setClip(Rect r);
     void clearClip();
 
+    /// Сколько вершин положено в этом кадре; затухание и масштаб
+    /// положенных (UiRenderer::fadeScale).
+    usize vertexCount() const { return r_ ? r_->vertexCount() : 0; }
+    void fadeScale(usize from, usize to, float scale, float alpha) {
+        if (r_) r_->fadeScale(from, to, scale, alpha);
+    }
+
     /// ---- Примитивы ----
     void rect(float x, float y, float w, float h, UiColor c);
     void rectOutline(float x, float y, float w, float h, float thickness, UiColor c);

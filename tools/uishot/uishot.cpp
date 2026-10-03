@@ -763,6 +763,8 @@ int main(int argc, char** argv) {
         }
     }
 
+    // Снимок — экран в покое, без появления (applyOpenMotion).
+    sys.openMotion = false;
     sys.tickUi(1.f / 60.f);
     sys.buildFrame(pl, wd, 60.f);
     if (o.loading) {

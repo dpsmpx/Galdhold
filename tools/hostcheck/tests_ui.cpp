@@ -1202,6 +1202,7 @@ void testQuestAndTradeListsScroll() {
         if (!log) { config::settings() = savedCfg; return; }
 
         ui::UiSystem sys;
+        sys.openMotion = false;   // мерится экран в покое
         sys.setDensityDpi(DPI);
         sys.setScreenSize(W, H);
         sys.screen = ui::Screen::QuestLog;
@@ -4485,6 +4486,43 @@ void testSettingsValuesHaveUnits() {
         std::snprintf(m, sizeof(m), "%s: ползунков %d, с единицей %d", file, calls, withUnit);
         check(calls > 0 && calls == withUnit, m);
     }
+}
+
+// ------------------------------------------------------------
+// Экран меню появляется, а не возникает (docs/audits/UI_UX_AUDIT_V1.md,
+// И14; дизайн-система, §10): 120 мс затухания и масштаба 0.96 -> 1.0.
+// Ввод анимации не ждёт, новых вызовов отрисовки она не добавляет.
+// ------------------------------------------------------------
+void testScreenOpensWithMotion() {
+    group("появление экрана: затухание и масштаб, касания — сразу");
+
+    UiRig rig(2400, 1080, 420);
+    rig.sys.openMotion = true;
+    rig.frame();
+    rig.frame();
+    rig.sys.screen = ui::Screen::PauseMenu;
+    rig.frame();
+    const std::vector<ui::UiVertex> open = rig.sys.frameVertices();
+    const std::vector<ui::Rect> openZones = rig.sys.interactiveRects();
+    for (int i = 0; i < 12; ++i) rig.frame();     // 0.2 с — дольше 120 мс
+    const std::vector<ui::UiVertex> rest = rig.sys.frameVertices();
+    const std::vector<ui::Rect> restZones = rig.sys.interactiveRects();
+
+    check(open.size() == rest.size() && !open.empty(), "появление не добавляет вершин");
+    if (open.size() != rest.size() || open.empty()) return;
+    check(open.front().a == rest.front().a && open.front().pos == rest.front().pos,
+          "HUD под меню не затухает и не сжимается");
+    const ui::UiVertex& a = open.back();
+    const ui::UiVertex& b = rest.back();
+    check(a.a == 0 && b.a > 0, "в первом кадре содержимое прозрачно, потом проявляется");
+    check(glm::length(a.pos - b.pos * ui::theme::PANEL_IN_SCALE_FROM) < 1e-4f,
+          "и стоит в 0.96 к середине экрана");
+    bool sameZones = openZones.size() == restZones.size();
+    for (usize i = 0; sameZones && i < openZones.size(); ++i)
+        sameZones = std::fabs(openZones[i].x - restZones[i].x) < 0.5f &&
+                    std::fabs(openZones[i].y - restZones[i].y) < 0.5f;
+    check(sameZones, "касания с первого кадра — на итоговых местах");
+    check(rig.sys.screenAge() > ui::theme::ANIM_PANEL_IN_S, "через 120 мс экран в покое");
 }
 
 // ------------------------------------------------------------

@@ -13,6 +13,7 @@
 #include "ui_atlas.h"
 #include "../platform/assets.h"
 #include <glm/glm.hpp>
+#include <algorithm>
 #include <array>
 #include <vector>
 
@@ -125,6 +126,20 @@ public:
     /// строится на процессоре, так что по этому потоку его можно
     /// проверить без устройства — этим занимается tools/hostcheck.
     const std::vector<UiVertex>& pendingVertices() const { return verts_; }
+    usize vertexCount() const { return verts_.size(); }
+    /// Затухание и масштаб уже положенных вершин [from, to): положения
+    /// — к середине экрана в scale раз, прозрачность — умножением на
+    /// alpha. Новых вершин не кладёт: анимация меняет числа в уже
+    /// существующих вызовах (дизайн-система, §10). Поворот вывода с
+    /// равномерным масштабом вокруг середины перестановочен.
+    void fadeScale(usize from, usize to, float scale, float alpha) {
+        to = std::min(to, verts_.size());
+        const float k = std::clamp(alpha, 0.f, 1.f);
+        for (usize i = from; i < to; ++i) {
+            verts_[i].pos *= scale;
+            verts_[i].a = (u8)((float)verts_[i].a * k + 0.5f);
+        }
+    }
 
     float whiteU() const { return whiteU_; }
     float whiteV() const { return whiteV_; }

@@ -150,8 +150,13 @@ PauseLayout UiSystem::pauseLayout() const {
 // игру за спиной, но не HUD — а заголовок отмеряется от раскладки,
 // которая про столбец HUD знает и обходит его.
 void UiSystem::drawMenuBackdrop(const char* title) {
+    // Отсюда — экран меню: затемнение и всё, что ляжет за ним, проявится
+    // при открытии (applyOpenMotion). HUD под меню — до этой отметки.
+    const bool first = motionScrimFrom_ == MOTION_NONE;
+    if (first) motionScrimFrom_ = ui_.vertexCount();
     ui_.rect(0, 0, (f32)screenW_, (f32)screenH_,
              withAlpha(theme::Ink, theme::ALPHA_SCRIM));
+    if (first) motionFrom_ = ui_.vertexCount();
     // Подложка под содержимым — панель поверх мира. Без неё пауза,
     // сумка, навыки, атрибуты, торговля, ремесло, зачарование, журнал,
     // репутация и сохранение клали строки прямо на затемнение 0.72, и

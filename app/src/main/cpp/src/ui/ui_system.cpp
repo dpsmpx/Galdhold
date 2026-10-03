@@ -172,6 +172,7 @@ void UiSystem::notePickup(u16 itemId, u32 count) {
 }
 
 void UiSystem::tickUi(f32 dt) {
+    motionAge_ += dt;
     for (auto& n : notices_) { n.timeLeft -= dt; n.age += dt; }
     notices_.erase(std::remove_if(notices_.begin(), notices_.end(),
                                   [](const Notice& n) { return n.timeLeft <= 0.f; }),
@@ -353,6 +354,8 @@ void UiSystem::buildFrame(player::Player& player,
     actor_ = &player;
     world_ = &world;
     scrollMarks_.clear();
+    if (screen != motionScreen_) { motionScreen_ = screen; motionAge_ = 0.f; }
+    motionScrimFrom_ = motionFrom_ = MOTION_NONE;
 
     // Обновляем кэш ресурсов
     {
@@ -468,6 +471,7 @@ void UiSystem::buildFrame(player::Player& player,
 
     // Полосы прокрутки — поверх списков, но под тем, что выше экрана.
     drawScrollbars();
+    applyOpenMotion();
     drawDragOverlay();
     drawStatusToast();
     // Подтверждение — поверх всего: оно модальное.
@@ -477,6 +481,22 @@ void UiSystem::buildFrame(player::Player& player,
         drawLoadingScreen(ui_, layout_.metrics(), (f32)screenW_, (f32)screenH_, bootScreen);
 
     ui_.endFrame();
+}
+
+// Появление экрана меню (дизайн-система, §10): затемнение только
+// проявляется, содержимое — проявляется и подрастает от 0.96 к
+// середине экрана. Меняются числа в уже положенных вершинах, новых
+// вызовов нет; касания — на итоговых местах с первого кадра.
+void UiSystem::applyOpenMotion() {
+    if (!openMotion || motionScrimFrom_ == MOTION_NONE) return;
+    if (motionAge_ >= theme::ANIM_PANEL_IN_S) return;
+    const f32 t = std::clamp(motionAge_ / theme::ANIM_PANEL_IN_S, 0.f, 1.f);
+    const f32 k = 1.f - (1.f - t) * (1.f - t);          // к концу — мягче
+    const f32 s = theme::PANEL_IN_SCALE_FROM + (1.f - theme::PANEL_IN_SCALE_FROM) * k;
+    const usize end = ui_.vertexCount();
+    const usize from = motionFrom_ == MOTION_NONE ? end : motionFrom_;
+    ui_.fadeScale(motionScrimFrom_, from, 1.f, k);
+    ui_.fadeScale(from, end, s, k);
 }
 
 // ============================================================
