@@ -4,6 +4,7 @@
  */
 #include "bindings.h"
 #include "../config/settings.h"
+#include <cstddef>
 #include <cstring>
 #include <string>
 
