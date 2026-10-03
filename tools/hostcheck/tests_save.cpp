@@ -838,6 +838,23 @@ void testWorldsMenuCreateAndTransfer() {
             check(overlap == 0, "и не накрывает ни поля, ни кнопку «создать»");
         }
 
+        // Клавиатура спрятана, пока поле не нажали (решение автора
+        // 3 октября 2026): по её месту нажатие ничего не набирает.
+        check(!sys.newWorldKeyboard, "экран открылся со спрятанной клавиатурой");
+        tap(KB.keyRect(0, 0));
+        check(sys.newWorldName.empty(), "и нажатие по месту клавиши ничего не набрало");
+        // Мышью поле выбирается, а клавиатура не открывается: на
+        // компьютере печатают клавишами.
+        sys.pointerInput(true);
+        tap(NW.seed);
+        check(sys.newWorldField == ui::WorldField::Seed && !sys.newWorldKeyboard,
+              "щелчок мышью по полю выбирает его, клавиатура не появляется");
+        // Пальцем — появляется.
+        sys.pointerInput(false);
+        tap(NW.name);
+        check(sys.newWorldField == ui::WorldField::Name && sys.newWorldKeyboard,
+              "касание поля открывает экранную клавиатуру");
+
         // Набираем первые три клавиши верхнего ряда.
         std::string expect;
         for (u32 c = 0; c < 3; ++c) {
@@ -889,6 +906,27 @@ void testWorldsMenuCreateAndTransfer() {
         check(calls == 1, "кнопка «создать» позвала обработчик");
         check(gotName == wantName, "и передала набранное имя");
         check(gotSeed == wantSeed, "и набранное зерно");
+
+        // «Назад» сначала прячет клавиатуру, потом закрывает экран.
+        sys.onBackPressed();
+        check(sys.screen == ui::Screen::NewWorld && !sys.newWorldKeyboard,
+              "«назад» прячет клавиатуру, экран остаётся");
+        sys.onBackPressed();
+        check(sys.screen != ui::Screen::NewWorld, "второе «назад» закрывает экран");
+
+        // С геймпада: A на поле открывает клавиатуру, Enter — нет.
+        sys.openNewWorld();
+        frame();
+        sys.noteNavSource(ui::UiSystem::NavSource::Keys);
+        sys.navigate(ui::UiSystem::NavDir::Down);
+        frame();
+        sys.activateFocus();
+        frame();
+        check(!sys.newWorldKeyboard, "Enter на поле клавиатуру не открывает");
+        sys.noteNavSource(ui::UiSystem::NavSource::Pad);
+        sys.activateFocus();
+        frame();
+        check(sys.newWorldKeyboard, "кнопка A на поле — открывает");
     }
 
     // ---- 4б. И помещается не только на одном экране ----

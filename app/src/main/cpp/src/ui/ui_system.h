@@ -456,8 +456,20 @@ public:
     bool activateFocus();
     /// Соседняя вкладка (настройки, торговля); false — вкладок нет.
     bool cycleTab(int dir);
+    /// Есть ли у экрана вкладки, которые листает cycleTab.
+    bool hasTabs() const;
     /// Касание или мышь: фокус прячется до следующей клавиши.
-    void pointerInput() { ui_.setFocusVisible(false); }
+    void pointerInput(bool mouse = false) {
+        ui_.setFocusVisible(false);
+        pressSource_ = mouse ? PressSource::Mouse : PressSource::Touch;
+    }
+    /// Чем ходят по меню: от этого подписи в полосе подсказок —
+    /// кнопки геймпада или клавиши. Ставит main.cpp при каждом шаге.
+    enum class NavSource : u8 { Keys, Pad };
+    void noteNavSource(NavSource s) { navSource_ = s; }
+    NavSource navSource() const { return navSource_; }
+    /// Полоса подсказок кнопок в последнем кадре; пустая — не рисовалась.
+    Rect navHintsRect() const { return navHintsRect_; }
     bool focusVisible() const { return ui_.focusVisible() && ui_.hasFocus(); }
     Rect focusRect() const { return ui_.focusRect(); }
     /// Для проверок: куда шагнёт фокус из зоны `from` этого кадра в
@@ -771,6 +783,13 @@ public:
     /// имя и то, что игрок набрал в поле зерна.
     WorldField newWorldField = WorldField::Name;
     KeyPage    keyPage       = KeyPage::Cyrillic;
+    /// Экранная клавиатура на экране. Игра открывает экран со
+    /// спрятанной (openNewWorld) — решение автора 3 октября 2026:
+    /// появляется она по нажатию на поле касанием или кнопкой A, а
+    /// мышь и клавиатура компьютера её не открывают — там печатают
+    /// клавишами. «Назад» сначала прячет её. Проверки, ставящие экран
+    /// напрямую, видят её — им нужны её клавиши.
+    bool       newWorldKeyboard = true;
     TextEntry  newWorldName;
     TextEntry  newWorldSeed;
 
@@ -957,6 +976,7 @@ public:
         newWorldName.clear();
         newWorldSeed.clear();
         newWorldField = WorldField::Name;
+        newWorldKeyboard = false;
         openScreen(Screen::NewWorld);
     }
 
@@ -1371,6 +1391,11 @@ public:
                 // Открытый выбор этапа закрывается первым — ролик
                 // остаётся на экране.
                 if (presentationPicker) presentationPicker = false;
+                else closeToPrevious();
+                break;
+            case Screen::NewWorld:
+                // Открытая клавиатура прячется первой — экран остаётся.
+                if (newWorldKeyboard) newWorldKeyboard = false;
                 else closeToPrevious();
                 break;
             case Screen::Dialogue:
@@ -1806,6 +1831,15 @@ private:
     void   scrollFocusIntoView();
     bool   scrollUnderFocus(NavDir d);
     void   drawFocusRing();
+    /// Полоса подсказок внизу: что нажать, чтобы выбрать, вернуться,
+    /// листать вкладки и менять значение (К5, W6).
+    void   drawNavHints();
+    NavSource navSource_ = NavSource::Pad;
+    /// Чем нажали последнюю зону: от этого зависит, открыть ли
+    /// экранную клавиатуру по нажатию на поле.
+    enum class PressSource : u8 { Touch, Mouse, Keys, Pad };
+    PressSource pressSource_ = PressSource::Touch;
+    Rect   navHintsRect_{};
     Rect pickupFeedRect_{};
     u32  pickupFeedShown_ = 0;
 

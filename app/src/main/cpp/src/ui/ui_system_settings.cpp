@@ -534,6 +534,7 @@ const char* padLabel(platform::Key k) {
         case P::PadL2: return "L2";
         case P::PadR2: return "R2";
         case P::PadThumbL: return "L3";
+        case P::PadThumbR: return "R3";
         default: return "—";
     }
 }
