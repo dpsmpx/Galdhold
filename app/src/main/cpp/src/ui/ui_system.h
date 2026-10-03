@@ -75,7 +75,7 @@ enum class Screen {
     /// настроек, вкладка «Игра».
     Legal,
     /// Окно отладки: полноэкранная диагностика поверх идущей игры
-    /// (ui/debug_window.cpp). Только в сборках с VOXEL_DEV_TOOLS.
+    /// (ui/debug_window.cpp). Есть в любой сборке.
     Debug,
     /// Клавиши и кнопки: переназначение (К5, W4). Открывается из
     /// настроек, вкладка «Управление».
@@ -929,7 +929,7 @@ public:
     // Данные приходят готовыми: main.cpp раз в секунду, пока окно
     // открыто, собирает строки (debug/debug_report.h) и кладёт их сюда.
 
-    /// Открыть окно отладки. В сборке без VOXEL_DEV_TOOLS — ничего.
+    /// Открыть окно отладки — в любой сборке, выпуск тоже.
     void openDebugWindow();
     bool debugWindowOpen() const { return screen == Screen::Debug; }
     dbg::Tab debugTab() const { return debugTab_; }

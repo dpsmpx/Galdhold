@@ -94,11 +94,9 @@ f32 UiSystem::drawPerfMeter(f32 x, f32 y, f32 cell, dbg::Grade g, UiColor tone) 
 // ============================================================
 
 void UiSystem::openDebugWindow() {
-#if VOXEL_DEV_TOOLS
     // Повторное открытие — на той же вкладке, что была (§20): вкладка
     // помнится до конца сеанса, а не между запусками.
     openScreen(Screen::Debug);
-#endif
 }
 
 void UiSystem::setDebugReport(std::vector<dbg::Row> header, dbg::PerfScore score,

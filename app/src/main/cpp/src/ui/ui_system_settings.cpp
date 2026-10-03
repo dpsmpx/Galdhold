@@ -20,10 +20,9 @@ u32 settingsRowCount(SettingsTab tab, bool desktop) {
         // прозрачность стика, размер и прозрачность кнопок, вход в
         // редактор раскладки и в «Клавиши и кнопки» (К5, W4).
         case SettingsTab::Input:  return 11u;
-        // Масштаб, прозрачность, кадры в секунду, координаты; на
-        // компьютере — полный экран (К5, W5); в сборке с инструментами
-        // разработчика — ещё вход в окно отладки.
-        case SettingsTab::Ui:     return (VOXEL_DEV_TOOLS ? 5u : 4u) + (desktop ? 1u : 0u);
+        // Масштаб, прозрачность, кадры в секунду, координаты, вход в
+        // окно отладки; на компьютере — ещё полный экран (К5, W5).
+        case SettingsTab::Ui:     return 5u + (desktop ? 1u : 0u);
         case SettingsTab::Audio:  return 3u;
         // Язык, автосейв, его интервал, журнал; снимок мира и слои
         // генерации — кнопками. Правовая информация — в главном меню.
@@ -346,14 +345,13 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                     toggleWidget(ui_, r, idx, &s.fullscreen, T(StrKey::Settings_Fullscreen));
                 }
             }
-#if VOXEL_DEV_TOOLS
             // Окно отладки — рядом с остальной служебной информацией.
-            // В выпуске его нет (VOXEL_DEV_TOOLS=0, план защиты, 2.6).
+            // Есть в любой сборке, выпуск тоже: это функция игры
+            // (решение автора 3 октября 2026).
             if (Rect r; nextRow(r)) {
                 drawButton(r, T(StrKey::Debug_Open), ButtonTone::Normal, true,
                            [this]() { openDebugWindow(); });
             }
-#endif
             break;
         }
 

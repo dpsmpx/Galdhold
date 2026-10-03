@@ -3985,6 +3985,20 @@ void testDebugWindow() {
     config::settings() = config::Settings{};
     char m[200];
 
+    // Окно — функция игры, в любой сборке (решение автора 3 октября
+    // 2026): ни флага сборки, ни условной компиляции вокруг входа.
+    {
+        const std::string src = readUiSystemSource() +
+            readSource("app/src/main/cpp/src/ui/debug_window.cpp") +
+            readSource("app/src/main/cpp/src/debug/debug_report.h") +
+            readSource("app/src/main/cpp/src/main.cpp");
+        check(src.find("VOXEL_DEV_TOOLS") == std::string::npos,
+              "вход в окно отладки не зависит от флага сборки — он есть и в выпуске");
+        check(ui::settingsRowCount(ui::SettingsTab::Ui) == 5 &&
+              ui::settingsRowCount(ui::SettingsTab::Ui, true) == 6,
+              "строка входа — во вкладке «Интерфейс» на телефоне и на компьютере");
+    }
+
     for (const auto& sz : { std::array<i32, 3>{ 2400, 1080, 420 },
                             std::array<i32, 3>{ 1080, 2400, 420 },
                             std::array<i32, 3>{ 640, 360, 160 } }) {
