@@ -2026,6 +2026,9 @@ void testNoEnglishOnScreen() {
     // смотрит на «FPS 60» (docs/audits/UI_UX_AUDIT_V1.md, И5).
     check(!config::settingsConst().showFps && !config::settingsConst().showCoordinates,
           "счётчик кадров и координаты по умолчанию выключены");
+    // Язык — и в словаре, и в настройках: строка «Язык» показывает
+    // значение из настроек, и прежде проверка видела там английский.
+    config::settings().language = config::Language::Russian;
     config::L().setLanguage(config::Language::Russian);
 
     constexpr i32 W = 1280, H = 720, DPI = 320;
@@ -2071,12 +2074,23 @@ void testNoEnglishOnScreen() {
     char m[220];
     int english = 0, strings = 0;
 
+    // Настройки — каждой вкладкой: прежде проверка видела только
+    // первую, и «Russian» на вкладке «Игра» прошёл мимо неё.
+    struct View { ui::Screen sc; i32 tab; };
+    std::vector<View> views;
     for (ui::Screen sc : SCREENS) {
+        if (sc != ui::Screen::Settings) { views.push_back({ sc, 0 }); continue; }
+        for (i32 t = 0; t < (i32)ui::SettingsTab::Count; ++t) views.push_back({ sc, t });
+    }
+
+    for (const View& v : views) {
+        const ui::Screen sc = v.sc;
         std::vector<std::string> drawn;
         ui::UiSystem sys;
         sys.setDensityDpi(DPI);
         sys.setScreenSize(W, H);
         sys.screen = sc;
+        sys.settingsTab = (ui::SettingsTab)v.tab;
         sys.selectedQuest = 0;
         sys.showFps = config::settingsConst().showFps;   // как в игре
         sys.tickUi(1.f / 60.f);
@@ -2088,13 +2102,13 @@ void testNoEnglishOnScreen() {
             ++strings;
             if (!hasLatin(s.c_str())) continue;
             ++english;
-            std::snprintf(m, sizeof(m), "экран %d: «%s»", (int)sc, s.c_str());
+            std::snprintf(m, sizeof(m), "экран %d, вкладка %d: «%s»", (int)sc, v.tab, s.c_str());
             check(false, m);
         }
     }
 
-    std::snprintf(m, sizeof(m), "экранов %d, надписей %d",
-                  (int)(sizeof(SCREENS) / sizeof(SCREENS[0])), strings);
+    std::snprintf(m, sizeof(m), "экранов и вкладок %d, надписей %d",
+                  (int)views.size(), strings);
     check(true, m);
     // Пустой список означал бы, что проверка не смотрит никуда.
     check(strings > 100, "экраны и правда рисуют текст");

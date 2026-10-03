@@ -114,7 +114,7 @@ const char* languageCode(Language l) {
 const char* languageName(Language l) {
     switch (l) {
         case Language::English: return "English";
-        case Language::Russian: return "Russian";
+        case Language::Russian: return "Русский";
         default:                return "?";
     }
 }
