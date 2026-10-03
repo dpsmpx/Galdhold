@@ -2064,6 +2064,8 @@ struct Engine final : platform::App {
 
     bool menuKeyboard(platform::KeyCode k, bool down) {
         using K = platform::KeyCode;
+        // Подсказки внизу — клавишами, раз ходят клавишами.
+        if (down) ui->noteNavSource(ui::UiSystem::NavSource::Keys);
         switch (k) {
             case K::Up:    navPress(0, down); return true;
             case K::Down:  navPress(1, down); return true;
@@ -2084,6 +2086,7 @@ struct Engine final : platform::App {
 
     bool menuPad(platform::Key k, bool down) {
         using P = platform::Key;
+        if (down) ui->noteNavSource(ui::UiSystem::NavSource::Pad);
         switch (k) {
             case P::PadUp:    navPress(0, down); return true;
             case P::PadDown:  navPress(1, down); return true;
@@ -2107,15 +2110,19 @@ struct Engine final : platform::App {
     }
 
     /// Каждый кадр: держат сторону (или наклонили левый стик) — шаг с
-    /// повтором; не в меню или пишут текст — повтор сброшен.
+    /// повтором; не в меню — повтор сброшен. На экране ввода — тоже
+    /// шаг: геймпадом ходят по полям и клавишам экранной клавиатуры.
     void menuNavTick(f32 dt) {
-        if (!ui || !ui->menuNavActive() || ui->textEntryActive()) {
+        if (!ui || !ui->menuNavActive()) {
             navRepeat_ = {};
             navKey_ = controls::NAV_NONE;
             return;
         }
         i32 held = navKey_;
-        if (held == controls::NAV_NONE) held = controls::stickNavDir(padMove_.x, -padMove_.y);
+        if (held == controls::NAV_NONE) {
+            held = controls::stickNavDir(padMove_.x, -padMove_.y);
+            if (held != controls::NAV_NONE) ui->noteNavSource(ui::UiSystem::NavSource::Pad);
+        }
         const i32 d = navRepeat_.update(held, dt);
         if (d != controls::NAV_NONE) ui->navigate((ui::UiSystem::NavDir)d);
     }
@@ -3553,8 +3560,9 @@ struct Engine final : platform::App {
         }
         // У пальца наведения нет.
         if (!e.mouse && ui) ui->clearHover();
-        // Палец или мышь — фокус клавиш прячется (К5, W6).
-        if (ui) ui->pointerInput();
+        // Палец или мышь — фокус клавиш прячется (К5, W6); палец
+        // по полю ввода открывает экранную клавиатуру, мышь — нет.
+        if (ui) ui->pointerInput(e.mouse);
         touch.onTouch(e);
     }
 
@@ -3569,7 +3577,7 @@ struct Engine final : platform::App {
             if (ui) ui->clearHover();
         } else if (ui) {
             ui->setHover(x, y);
-            ui->pointerInput();
+            ui->pointerInput(true);
         }
     }
 

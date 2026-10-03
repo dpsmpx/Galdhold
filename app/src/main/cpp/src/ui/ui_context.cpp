@@ -590,6 +590,11 @@ bool UiContext::adjustFocus(int dir) {
     return true;
 }
 
+bool UiContext::focusAdjustable() const {
+    const int cur = focusIdx();
+    return cur >= 0 && (bool)interactives_[(usize)cur].adjust;
+}
+
 bool UiContext::focusClipped(Rect& full) const {
     const int cur = focusIdx();
     if (cur < 0 || !interactives_[(usize)cur].clipped) return false;

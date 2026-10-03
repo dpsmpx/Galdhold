@@ -12,6 +12,7 @@
 #include <functional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace ui {
 
@@ -488,6 +489,7 @@ void UiSystem::buildFrame(player::Player& player,
     // Фокус — по всем зонам кадра, вопрос тоже; рамка — поверх них.
     updateFocus();
     drawFocusRing();
+    drawNavHints();
     drawHoverMark();
     // Экран загрузки — выше и подтверждения: меню под ним ещё не готово.
     if (bootScreen.active())
@@ -976,6 +978,7 @@ bool UiSystem::activateFocus() {
         if (!ui_.hasFocus()) pickDefaultFocus();
         return ui_.hasFocus();
     }
+    pressSource_ = navSource_ == NavSource::Pad ? PressSource::Pad : PressSource::Keys;
     return ui_.activateFocus();
 }
 
@@ -989,8 +992,12 @@ bool UiSystem::focusStep(Rect from, NavDir d, Rect& to) {
     return ok;
 }
 
+bool UiSystem::hasTabs() const {
+    return !confirm.active && (screen == Screen::Settings || screen == Screen::Trade);
+}
+
 bool UiSystem::cycleTab(int dir) {
-    if (confirm.active) return false;
+    if (!hasTabs()) return false;
     const int step = dir < 0 ? -1 : 1;
     if (screen == Screen::Settings) {
         const int n = (int)SettingsTab::Count;
@@ -1014,6 +1021,154 @@ void UiSystem::drawFocusRing() {
     ui_.cutRectOutline(r.x - o, r.y - o, r.w + o * 2.f, r.h + o * 2.f,
                        layout_.dp(theme::CHAMFER_CELL_DP), layout_.dp(theme::STROKE_SELECTED_DP),
                        theme::TextPrimary);
+}
+
+// ---- Подсказки кнопок (К5, W6) ----
+//
+// Значки — свои, векторные. Кнопка лица — по МЕСТУ в ромбе из
+// четырёх (нижняя — выбрать, правая — назад), а не буквой или
+// фигурой производителя: место у кнопки одно на любом геймпаде, а
+// буквы и значки у каждого производителя свои — и чужие (CLAUDE.md,
+// «Оригинальность»). Плечевые — плашками L1 и R1, клавиши — плашкой с
+// надписью самой клавиши.
+namespace {
+
+enum class HintGlyph : u8 { FaceSouth, FaceEast, Shoulders, DpadSides, Key };
+
+struct NavHint {
+    HintGlyph glyph;
+    std::string key;     ///< надпись клавиши (HintGlyph::Key)
+    std::string label;   ///< что сделает
+};
+
+bool overlaps(const Rect& a, const Rect& b) {
+    return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+}
+
+} // namespace
+
+void UiSystem::drawNavHints() {
+    navHintsRect_ = {};
+    if (!ui_.focusVisible() || !ui_.hasFocus() || !menuNavActive()) return;
+    // Окну отладки подсказки ни к чему (инструмент разработчика, строки
+    // до самого низа), открытой экранной клавиатуре — тоже: её клавиши
+    // занимают низ, а «назад» её и так прячет.
+    if (screen == Screen::Debug || (textEntryActive() && newWorldKeyboard)) return;
+
+    const bool pad = navSource_ == NavSource::Pad;
+    std::vector<NavHint> hints;
+    hints.push_back({ pad ? HintGlyph::FaceSouth : HintGlyph::Key, "Enter", T(StrKey::Hint_Select) });
+    hints.push_back({ pad ? HintGlyph::FaceEast : HintGlyph::Key, "Esc", T(StrKey::Back) });
+    if (hasTabs())
+        hints.push_back({ pad ? HintGlyph::Shoulders : HintGlyph::Key, T(StrKey::Key_Tab), T(StrKey::Hint_Tabs) });
+    if (ui_.focusAdjustable())
+        hints.push_back({ pad ? HintGlyph::DpadSides : HintGlyph::Key, "← →", T(StrKey::Hint_Adjust) });
+
+    // Подписи — не мельче Label: их читают, а не угадывают (аудит UI/UX, И10).
+    const f32 scale = theme::TEXT_LABEL;
+    const f32 th = ui_.textHeight(scale);
+    const f32 box = std::round(th * 1.4f);
+    const f32 gapS = layout_.dp(theme::SPACE_XS_DP), gapL = layout_.dp(theme::SPACE_M_DP);
+    const f32 padX = layout_.dp(theme::SPACE_S_DP), padY = layout_.dp(2.f);
+    const f32 line = layout_.dp(1.f);
+    auto plateW = [&](const std::string& t) { return ui_.textWidth(t, scale) + gapS * 2.f; };
+    auto glyphW = [&](const NavHint& h) {
+        switch (h.glyph) {
+            case HintGlyph::Shoulders: return plateW("L1") + gapS + plateW("R1");
+            case HintGlyph::Key:       return std::max(box, plateW(h.key));
+            default:                   return box;
+        }
+    };
+    f32 w = padX * 2.f;
+    for (usize i = 0; i < hints.size(); ++i)
+        w += glyphW(hints[i]) + gapS + ui_.textWidth(hints[i].label, scale)
+           + (i + 1 < hints.size() ? gapL : 0.f);
+    const f32 h = box + padY * 2.f;
+
+    // Место — первое, где полоса не ложится ни на одну зону касания
+    // (и на рамку фокуса вокруг неё): под листом меню по середине, в
+    // правом нижнем углу, в правом верхнем. Нигде нельзя — подсказок
+    // нет: закрыть кнопку хуже, чем не подсказать.
+    // У главного меню листа нет — полоса под его столбцом, у кнопок.
+    const Rect sheet = layout_.menuSheet();
+    const f32 cx = (layout_.left() + layout_.right()) * 0.5f;
+    const bool mainMenu = screen == Screen::MainMenu && !confirm.active;
+    const Rect column = mainMenu ? mainMenuLayout().panel : Rect{ cx, 0.f, 0.f, 0.f };
+    const Rect cand[] = {
+        mainMenu ? Rect{ column.x + (column.w - w) * 0.5f, layout_.bottom() - h, w, h }
+                 : Rect{ cx - w * 0.5f, std::min(sheet.y + sheet.h + padY, layout_.bottom() - h), w, h },
+        { layout_.right() - w, layout_.bottom() - h, w, h },
+        { layout_.right() - w, layout_.top(), w, h },
+    };
+    // Рамка фокуса выходит за свою зону — запас только ей: вокруг
+    // прочих зон рамки нет.
+    const f32 ring = layout_.dp(theme::SPACE_XS_DP) + layout_.dp(theme::STROKE_SELECTED_DP);
+    const Rect f = ui_.focusRect();
+    const Rect focusRing{ f.x - ring, f.y - ring, f.w + ring * 2.f, f.h + ring * 2.f };
+    const std::vector<Rect> zones = ui_.interactiveRects();
+    const Rect* at = nullptr;
+    for (const Rect& c : cand) {
+        if (c.x < layout_.left() - 0.5f || c.x + c.w > layout_.right() + 0.5f) continue;
+        bool free = !overlaps(c, focusRing);
+        for (usize i = 0; free && i < zones.size(); ++i) free = !overlaps(c, zones[i]);
+        if (free) { at = &c; break; }
+    }
+    if (!at) return;
+    const Rect r = *at;
+    navHintsRect_ = r;
+    ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
+                withAlpha(theme::Panel, theme::ALPHA_PANEL));
+
+    const UiColor on = theme::TextPrimary, off = theme::TextSecondary;
+    auto plate = [&](const std::string& t, f32 x, f32 y) {
+        const f32 pw = plateW(t);
+        ui_.cutRectOutline(x, y, pw, box, layout_.dp(theme::CHAMFER_CELL_DP), line, off);
+        ui_.text(t, x + gapS, y + (box - th) * 0.5f, scale, on);
+        return pw;
+    };
+    f32 x = r.x + padX;
+    const f32 y = r.y + padY;
+    for (const NavHint& hn : hints) {
+        const f32 gw = glyphW(hn);
+        switch (hn.glyph) {
+            case HintGlyph::FaceSouth:
+            case HintGlyph::FaceEast: {
+                // Ромб из четырёх кнопок; нажимать — закрашенная.
+                // Кнопки не касаются друг друга даже углами: слитые, они
+                // читались крестовиной.
+                const f32 d = std::round(box * 0.26f);
+                const f32 c0x = x + box * 0.5f, c0y = y + box * 0.5f, rr = box * 0.5f - d * 0.5f;
+                const f32 px[4] = { c0x, c0x + rr, c0x, c0x - rr };      // верх, право, низ, лево
+                const f32 py[4] = { c0y - rr, c0y, c0y + rr, c0y };
+                const int lit = hn.glyph == HintGlyph::FaceSouth ? 2 : 1;
+                for (int i = 0; i < 4; ++i) {
+                    const f32 bx = std::round(px[i] - d * 0.5f), by = std::round(py[i] - d * 0.5f);
+                    if (i == lit) ui_.rect(bx, by, d, d, on);
+                    else          ui_.rectOutline(bx, by, d, d, line, off);
+                }
+                break;
+            }
+            case HintGlyph::Shoulders: {
+                const f32 lw = plate("L1", x, y);
+                plate("R1", x + lw + gapS, y);
+                break;
+            }
+            case HintGlyph::DpadSides: {
+                // Крестовина: стороны влево и вправо закрашены.
+                const f32 t = std::round(box * 0.32f);
+                const f32 mx = x + (box - t) * 0.5f, my = y + (box - t) * 0.5f;
+                ui_.rectOutline(mx, y, t, box, line, off);
+                ui_.rect(x, my, box, t, on);
+                break;
+            }
+            case HintGlyph::Key:
+                plate(hn.key, x + (gw - plateW(hn.key)) * 0.5f, y);
+                break;
+        }
+        x += gw + gapS;
+        ui_.text(hn.label, x, y + (box - th) * 0.5f, scale, off);
+        x += ui_.textWidth(hn.label, scale) + gapL;
+    }
 }
 
 f32 UiSystem::confirmNeedW() const {

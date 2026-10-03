@@ -267,6 +267,8 @@ public:
     void setAdjust(int idx, std::function<void(int)> adjust);
     /// Сделать шаг у зоны под фокусом; false — у неё шага нет.
     bool adjustFocus(int dir);
+    /// Есть ли у зоны под фокусом шаг влево-вправо (подсказка «Изменить»).
+    bool focusAdjustable() const;
     /// Зона под фокусом обрезана окном прокрутки — видна не целиком.
     /// full — её прямоугольник до обрезки.
     bool focusClipped(Rect& full) const;
