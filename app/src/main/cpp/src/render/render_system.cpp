@@ -355,7 +355,9 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
         // Развёртка мерила прежнюю лестницу: её таблица уже ни о чём.
         if (tuneStarted_ && ladderSweep_.active()) {
             ladderSweep_.stop();
-            LOGW("развёртка лестницы прервана: графику сменили");
+            ladderSweepDone_ = true;
+            settings_->graphicsLadderSweep = false;
+            LOGE("развёртка лестницы: ПРОВАЛ — прервана, графику сменили; таблицы нет");
         }
         if (tuneStarted_) gs.tuneDepth = 0;
         ladder_ = config::tuneLadder(gs);
@@ -369,8 +371,8 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
     if (ladderSweepPending_) {
         ladderSweepPending_ = false;
         ladderSweep_.start((u32)ladder_.size());
-        LOGI("развёртка лестницы: %zu ступеней, %u круга змейкой, отрезок не короче %.2f с "
-             "и %u кадров", ladder_.size(), LadderSweep::ROUNDS, (double)LadderSweep::SLICE_SEC,
+        LOGI("развёртка лестницы: ступеней в лестнице: %zu, кругов змейкой: %u, отрезок не короче "
+             "%.2f с и %u кадров", ladder_.size(), LadderSweep::ROUNDS, (double)LadderSweep::SLICE_SEC,
              LadderSweep::SLICE_FRAMES);
     }
     // Развёртки меряют кадр при заданных ими настройках: автонастройка и
@@ -392,8 +394,9 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
                  config::tuneKnobName(st.knob), timed ? "GPU" : "кадра",
                  (double)tune_.lastMedianMs(), (double)budget);
         }
-    } else if (gs.tuneDepth != 0) {
-        // Выключил — выбранная графика как есть.
+    } else if (gs.tuneDepth != 0 && !ladderSweep_.active()) {
+        // Выключил — выбранная графика как есть. Развёртка лестницы
+        // глубину игрока не трогает: она ставит свою поверх и уходит.
         gs.tuneDepth = 0;
         tune_.reset(0, (u32)ladder_.size());
         tuneChanged_ = true;
@@ -439,6 +442,11 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
         if (ladderSweep_.tick(dt, timed ? ctx.lastGpuMs() : dt * 1000.f, timed, uploading)) {
             ladderSweep_.report(ladder_);
             ladderSweepDone_ = true;
+            // Один ключ — один замер: иначе развёртка шла бы на каждом
+            // запуске, и всё это время страж 30 кадров молчал бы.
+            // Сохраняет main — тем же путём, что глубину автонастройки.
+            settings_->graphicsLadderSweep = false;
+            tuneChanged_ = true;
         }
         depth = ladderSweep_.active() ? ladderSweep_.depth() : 0u;
     }
@@ -459,7 +467,9 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
     // Решает по времени GPU; масштаб не выше выбранного разрешения и не
     // ниже предела режима. Без него — ровно выбранное разрешение.
     u32 scale = (u32)g.renderScale;
-    if (g.dynamicRes != config::DynamicResolution::Off && ctx.sceneOffscreen()) {
+    // Развёртки меряют заданное разрешение: динамическое на это время
+    // молчит, иначе спрятало бы ступени разрешения.
+    if (g.dynamicRes != config::DynamicResolution::Off && ctx.sceneOffscreen() && !sweeping) {
         dynRes_.configure(config::dynamicResMin(g), g.renderScale,
                           DynamicResolution::targetFrac(g.dynamicRes));
         if (ctx.gpuTimingAvailable() && !busy)

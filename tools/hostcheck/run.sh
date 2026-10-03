@@ -968,30 +968,55 @@ if [ -f /usr/share/vulkan/icd.d/lvp_icd.json ] || [ -n "${VK_ICD_FILENAMES:-}" ]
         # кадров станет меньше. Развёртка (render::LadderSweep) рисует
         # кадр игры на каждой глубине от High по умолчанию и пишет
         # таблицу; на телефоне та же таблица — цена ступеней на
-        # настоящем GPU (TODO.md). Около 40 секунд.
+        # настоящем GPU (TODO.md). Около 40 секунд; при спорном итоге —
+        # повторный прогон, ещё столько же.
         echo "==> Лестница графики на lavapipe..."
-        LADDER_DATA="$OUT/game-ladder"
-        rm -rf "$LADDER_DATA"; mkdir -p "$LADDER_DATA"
-        printf '[Game]\nlog_to_file=1\n\n[Render]\ngraphics_ladder_sweep=1\nexit_after_sweep=1\n' \
-            > "$LADDER_DATA/settings.cfg"
-        if ! VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/lvp_icd.json}" \
+        # $1 — номер прогона: свой каталог данных и свой журнал.
+        ladderRun() {
+            local data="$OUT/game-ladder$1"
+            rm -rf "$data"; mkdir -p "$data"
+            printf '[Game]\nlog_to_file=1\n\n[Render]\ngraphics_ladder_sweep=1\nexit_after_sweep=1\n' \
+                > "$data/settings.cfg"
+            VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/lvp_icd.json}" \
                 "$GAME_BUILD/voxelrpg" --headless 20000 --assets "$OUT" \
-                --assets "$PROJ/app/src/main/data" --data "$LADDER_DATA" \
-                > "$OUT/game-ladder.log" 2>&1; then
-            echo "✗ Лестница графики: прогон игры без окна не дошёл до конца"
-            grep -E "^без окна:|\[vk\]|развёртка лестницы" "$OUT/game-ladder.log" | head -10 | sed 's/^/    /'
-            echo "    полный лог: $OUT/game-ladder.log"
+                --assets "$PROJ/app/src/main/data" --data "$data" \
+                > "$OUT/game-ladder$1.log" 2>&1
+        }
+        ladderPassed() { grep -q "развёртка лестницы: каждая ступень не дороже предыдущей" "$OUT/game-ladder$1.log"; }
+        # Глубины из строк ПРОВАЛ: «… дороже предыдущей: 19 (water low)».
+        ladderBad() { grep -E "развёртка лестницы: ПРОВАЛ" "$OUT/game-ladder$1.log" | grep -oE "[0-9]+ \(" | grep -oE "[0-9]+" | sort -u; }
+        ladderFail() {
+            echo "✗ Лестница графики: $1"
+            grep -hE "развёртка лестницы|^\[.\] +[0-9]+  |^без окна:" "$OUT"/game-ladder[12].log | sed 's/^/    /'
+            exit 1
+        }
+        ladderRun 1 || ladderFail "прогон игры без окна не дошёл до конца (журнал: $OUT/game-ladder1.log)"
+        LADDER_LOG="$OUT/game-ladder1.log"
+        if ! ladderPassed 1; then
+            # Время на lavapipe шумит вместе с нагрузкой машины, а дорогая
+            # ступень — свойство лестницы: она повторяется. Провал — только
+            # ступень, названная и повторным прогоном.
+            echo "  первый прогон назвал глубины: $(ladderBad 1 | tr '\n' ' ')— меряю ещё раз"
+            ladderRun 2 || ladderFail "повторный прогон игры без окна не дошёл до конца"
+            LADDER_LOG="$OUT/game-ladder2.log"
+            if ! ladderPassed 2; then
+                BOTH=$(comm -12 <(ladderBad 1) <(ladderBad 2) | tr '\n' ' ')
+                if [ -n "$BOTH" ]; then
+                    ladderFail "оба прогона назвали глубины: $BOTH— ступень дороже предыдущей или без замера"
+                fi
+            fi
+            echo "  в повторе не подтвердилось — шум замера"
+        fi
+        LADDER_STEPS=$(grep -oE "развёртка лестницы: ступеней в лестнице: [0-9]+" "$LADDER_LOG" | grep -oE "[0-9]+$")
+        LADDER_TOP=$(grep -oE "выбранная графика +[0-9.]+" "$LADDER_LOG" | grep -oE "[0-9.]+$")
+        LADDER_LOW=$(grep -oE "^\[I\] +[0-9]+  .* [0-9.]+ мс +[-+]" "$LADDER_LOG" | tail -1 | grep -oE "[0-9.]+ мс" | grep -oE "[0-9.]+")
+        # Пустая лестница проходит «не дороже» ни о чём: у High по
+        # умолчанию ступени есть всегда.
+        if [ "${LADDER_STEPS:-0}" -lt 1 ]; then
+            echo "✗ Лестница графики: у High по умолчанию нет ни одной ступени"
             exit 1
         fi
-        if ! grep -q "развёртка лестницы: каждая ступень не дороже предыдущей" "$OUT/game-ladder.log"; then
-            echo "✗ Лестница графики: есть ступень, после которой кадр дороже"
-            grep -E "развёртка лестницы|^\[.\] +[0-9]+  " "$OUT/game-ladder.log" | sed 's/^/    /'
-            exit 1
-        fi
-        LADDER_STEPS=$(grep -oE "развёртка лестницы: [0-9]+ ступеней" "$OUT/game-ladder.log" | grep -oE "[0-9]+")
-        LADDER_TOP=$(grep -oE "выбранная графика +[0-9.]+" "$OUT/game-ladder.log" | grep -oE "[0-9.]+$")
-        LADDER_LOW=$(grep -oE "^\[I\] +[0-9]+  .* [0-9.]+ мс +[-+]" "$OUT/game-ladder.log" | tail -1 | grep -oE "[0-9.]+ мс" | grep -oE "[0-9.]+")
-        echo "✓ Лестница графики: ${LADDER_STEPS} ступеней, кадр от ${LADDER_TOP} до ${LADDER_LOW} мс, ни одна ступень не дороже предыдущей"
+        echo "✓ Лестница графики: ступеней в лестнице ${LADDER_STEPS}, кадр от ${LADDER_TOP} до ${LADDER_LOW} мс, ни одна не дороже предыдущей"
     else
         echo "==> Кадр игры без окна: пропущено (нет cmake)"
     fi

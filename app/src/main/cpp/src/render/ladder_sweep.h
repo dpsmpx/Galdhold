@@ -6,6 +6,7 @@
 #pragma once
 #include "../config/graphics.h"
 #include "../core/types.h"
+#include "../vk/vk_context.h"
 #include <vector>
 
 namespace render {
@@ -29,7 +30,8 @@ namespace render {
 /// размазывается по всем поровну. Круги идут змейкой, 0 → N и N → 0:
 /// дальность прорисовки меняется только между соседними ступенями, и
 /// мир не догружает целое кольцо чанков на каждом круге. Кадры, в
-/// которых мир догружается, в замер не идут.
+/// которых в рендер приходят новые меши, и следом за ними — на время
+/// отставания замера — в счёт не идут.
 class LadderSweep {
 public:
     /// Отрезок на глубину: не короче SLICE_SEC и не меньше SLICE_FRAMES
@@ -37,9 +39,15 @@ public:
     /// время дало бы ему два-три кадра на отрезок.
     static constexpr f32 SLICE_SEC     = 0.60f;
     static constexpr u32 SLICE_FRAMES  = 5;
-    /// Разгон после смены глубины: в очереди ещё доигрывают кадры с
-    /// прежней графикой, а время GPU читается с отставанием на кадр-два.
-    static constexpr u32 WARMUP_FRAMES = 3;
+    /// Отставание замера: настройки кадра ставятся до beginFrame, а время
+    /// GPU приходит, когда освободился его слот, — через MAX_FRAMES
+    /// кадров в полёте и ещё один. Замер этого кадра — о кадре на столько
+    /// раньше.
+    static constexpr u32 LAG_FRAMES = vk::Context::MAX_FRAMES + 1u;
+    /// Разгон после смены глубины и после догрузки мира: отставание и
+    /// кадр запаса — первый кадр с новыми настройками ещё собирает
+    /// конвейеры.
+    static constexpr u32 WARMUP_FRAMES = LAG_FRAMES + 1u;
     /// Отрезок не дольше: мир, который не перестаёт догружаться, не
     /// держит замер вечно — глубина остаётся с тем, что набрала.
     static constexpr f32 SLICE_MAX_SEC = 8.f;
@@ -72,6 +80,11 @@ public:
     u32 samples(u32 d) const;
     /// Глубины d ≥ 1, на которых кадр дороже, чем на d − 1, сверх шума.
     std::vector<u32> costlier() const;
+    /// Глубины, на которых годных кадров меньше отрезка: замера нет, и
+    /// «не дороже» о них ничего не говорит.
+    std::vector<u32> unmeasured() const;
+    /// Итог: ни одна ступень не дороже предыдущей и каждая померена.
+    bool passed() const { return costlier().empty() && unmeasured().empty(); }
     /// Таблица и итог — в журнал.
     void report(const std::vector<config::TuneStep>& ladder) const;
 
@@ -84,6 +97,7 @@ private:
     u32  round_    = 0;
     u32  sliceFrames_ = 0;
     u32  sliceGood_   = 0;
+    u32  quiet_       = 0;   ///< кадров до замера после догрузки мира
     f32  sliceT_      = 0.f;
     std::vector<std::vector<f32>> ms_;
 };

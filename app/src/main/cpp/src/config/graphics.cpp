@@ -229,7 +229,6 @@ constexpr TuneStep LADDER[] = {
     // кадров, — это минимальные требования, а не повод портить игру.
 };
 
-
 i32 knobValue(const GraphicsSettings& g, TuneKnob k) {
     switch (k) {
         case TuneKnob::AntiAliasing:   return (i32)g.antiAliasing;

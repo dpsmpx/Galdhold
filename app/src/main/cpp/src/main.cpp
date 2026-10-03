@@ -1113,9 +1113,14 @@ struct Engine final : platform::App {
                      cfg::settingsConst().exitAfterSweep ? "да" : "нет");
             }
             if (cfg::settingsConst().graphicsLadderSweep && render) {
-                render->startLadderSweep();
-                LOGI("развёртка лестницы графики: включена, выход по завершении: %s",
-                     cfg::settingsConst().exitAfterSweep ? "да" : "нет");
+                // Две развёртки сразу портили бы замер друг другу.
+                if (cfg::settingsConst().renderPassSweep) {
+                    LOGW("развёртка лестницы не начата: идёт развёртка проходов");
+                } else {
+                    render->startLadderSweep();
+                    LOGI("развёртка лестницы графики: включена, выход по завершении: %s",
+                         cfg::settingsConst().exitAfterSweep ? "да" : "нет");
+                }
             }
             LOGI("зерно мира: %llu, дальность %d чанков",
                  (unsigned long long)worldSeed, world->viewDistance());
@@ -4597,10 +4602,11 @@ static int runWithoutWindow(const std::vector<std::string>& assets,
                 errors ? vk::firstValidationError() : "");
     if (errors) return 3;
     // Развёртка с выходом по завершении кончает прогон раньше срока — и
-    // это штатный конец. Итог развёртки — в журнале.
-    const auto& st = cfg::settingsConst();
-    const bool sweepExit = st.exitAfterSweep && (st.renderPassSweep || st.graphicsLadderSweep);
-    return played == frames || (sweepExit && played > 0) ? 0 : 4;
+    // это штатный конец; без развёртки exit_after_sweep раньше срока не
+    // выводит. Ключ развёртки лестницы к этому месту уже снят, поэтому
+    // смотрим только на выход. Итог развёртки — в журнале.
+    const bool sweepExit = cfg::settingsConst().exitAfterSweep;
+    return (played == frames || (sweepExit && played > 0)) ? 0 : 4;
 }
 
 // ============================================================

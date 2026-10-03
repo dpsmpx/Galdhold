@@ -3696,7 +3696,7 @@ void testLadderSweep() {
         if (s.samples(d) != S::ROUNDS * S::SLICE_FRAMES || s.medianMs(d) != falling(d))
             counted = false;
     check(counted, "каждая глубина меряется в каждом круге своими кадрами");
-    check(s.costlier().empty(), "лестница, где каждая ступень дешевле, проходит");
+    check(s.costlier().empty() && s.passed(), "лестница, где каждая ступень дешевле, проходит");
 
     // Разгон не идёт в замер: первые кадры после смены глубины — с
     // прежней графикой.
@@ -3720,19 +3720,30 @@ void testLadderSweep() {
         check(n.costlier().empty(), "разброс в пределах шума — не провал");
     }
 
-    // Кадры догрузки мира — мимо замера, а мир, который не перестаёт
-    // догружаться, не держит развёртку вечно.
+    // Кадры догрузки мира — мимо замера, и следом за ними — на время
+    // отставания: время GPU приходит на LAG_FRAMES кадров позже.
     {
+        S l;
+        l.start(1);
+        for (u32 f = 0; f < S::WARMUP_FRAMES; ++f) l.tick(dt, 999.f, true, false);
+        l.tick(dt, 777.f, true, true);                                   // догрузка
+        for (u32 f = 1; f < S::WARMUP_FRAMES; ++f) l.tick(dt, 555.f, true, false);
+        for (u32 f = 0; f < S::SLICE_FRAMES; ++f) l.tick(dt, 10.f, true, false);
+        check(l.samples(0) == S::SLICE_FRAMES && l.medianMs(0) == 10.f,
+              "догрузка и отставание её замера — мимо счёта");
+        check(S::WARMUP_FRAMES > S::LAG_FRAMES && S::LAG_FRAMES > vk::Context::MAX_FRAMES,
+              "разгон длиннее отставания замера, а оно — кадров в полёте");
         S g;
-        run(g, 2, [](u32 d) { return 20.f - 2.f * (f32)d; }, [](u32 f) { return f % 2u == 0u; },
+        run(g, 2, [](u32 d) { return 20.f - 2.f * (f32)d; }, [](u32 f) { return f % 40u < 3u; },
             nullptr);
-        bool clean = g.finished();
+        bool clean = g.finished() && g.passed();
         for (u32 d = 0; d <= 2; ++d) if (g.medianMs(d) != 20.f - 2.f * (f32)d) clean = false;
-        check(clean, "кадры догрузки мира в замер не идут");
+        check(clean, "мир то догружается, то нет — каждая глубина всё равно померена");
         S stuck;
         run(stuck, 1, falling, [](u32) { return true; }, nullptr);
-        check(stuck.finished() && stuck.samples(0) == 0 && stuck.costlier().empty(),
-              "вечная догрузка не держит развёртку: отрезок кончается по времени");
+        check(stuck.finished() && stuck.samples(0) == 0 && !stuck.unmeasured().empty() &&
+                  !stuck.passed(),
+              "вечная догрузка не держит развёртку, но и не проходит: замера нет");
     }
 }
 

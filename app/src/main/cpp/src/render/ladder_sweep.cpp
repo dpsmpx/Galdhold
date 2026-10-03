@@ -52,6 +52,7 @@ void LadderSweep::start(u32 steps) {
     round_    = 0;
     sliceFrames_ = 0;
     sliceGood_   = 0;
+    quiet_       = 0;
     sliceT_      = 0.f;
     ms_.assign(steps + 1u, {});
 }
@@ -63,8 +64,12 @@ bool LadderSweep::tick(f32 dt, f32 ms, bool timed, bool busy) {
     ++sliceFrames_;
     // Разгон выбрасываем; кадры догрузки мира — тоже: они дороже
     // обычного, и цена догрузки досталась бы ступени, на которой мир
-    // как раз дорос до своей дальности.
-    if (sliceFrames_ > WARMUP_FRAMES && !busy && ms > 0.f) {
+    // как раз дорос до своей дальности. Их замер приходит позже на
+    // отставание — столько кадров после догрузки тоже не в счёт.
+    if (busy) quiet_ = WARMUP_FRAMES;
+    const bool settled = quiet_ == 0;
+    if (quiet_ > 0) --quiet_;
+    if (sliceFrames_ > WARMUP_FRAMES && settled && ms > 0.f) {
         ms_[depth_].push_back(ms);
         ++sliceGood_;
         if (!timed) timed_ = false;
@@ -111,10 +116,16 @@ std::vector<u32> LadderSweep::costlier() const {
     return out;
 }
 
+std::vector<u32> LadderSweep::unmeasured() const {
+    std::vector<u32> out;
+    for (u32 d = 0; d < (u32)ms_.size(); ++d)
+        if (ms_[d].size() < SLICE_FRAMES) out.push_back(d);
+    return out;
+}
+
 void LadderSweep::report(const std::vector<config::TuneStep>& ladder) const {
-    LOGI("развёртка лестницы: время кадра %s на каждой глубине, %u ступеней, "
-         "%u круга змейкой, медиана", timed_ ? "по меткам GPU" : "(интервал кадра)",
-         steps_, ROUNDS);
+    LOGI("развёртка лестницы: время кадра %s на каждой глубине, медиана; ступеней: %u, "
+         "кругов змейкой: %u", timed_ ? "по меткам GPU" : "(интервал кадра)", steps_, ROUNDS);
     const f32 base = medianMs(0);
     LOGI("  %2u  %-24s %7.2f мс   (кадров %u)", 0u, "выбранная графика",
          (double)base, samples(0));
@@ -124,18 +135,26 @@ void LadderSweep::report(const std::vector<config::TuneStep>& ladder) const {
              d, stepText(ladder[d - 1]).c_str(), (double)cur, (double)(cur - prev),
              base > 0.f ? (double)(cur / base * 100.f) : 0.0, samples(d));
     }
-    const std::vector<u32> bad = costlier();
-    if (bad.empty()) {
+    if (passed()) {
         LOGI("развёртка лестницы: каждая ступень не дороже предыдущей (шум до %.0f%% + %.2f мс)",
              (double)(NOISE_FRAC * 100.f), (double)NOISE_MS);
         return;
     }
-    std::string list;
-    for (u32 d : bad) {
-        if (!list.empty()) list += ", ";
-        list += std::to_string(d) + " (" + stepText(ladder[d - 1]) + ")";
-    }
-    LOGE("развёртка лестницы: ПРОВАЛ — дороже предыдущей: %s", list.c_str());
+    auto names = [&](const std::vector<u32>& ds) {
+        std::string list;
+        for (u32 d : ds) {
+            if (!list.empty()) list += ", ";
+            list += std::to_string(d) + " (" +
+                    (d == 0 || d > (u32)ladder.size() ? std::string("выбранная графика")
+                                                      : stepText(ladder[d - 1])) + ")";
+        }
+        return list;
+    };
+    if (const std::vector<u32> gaps = unmeasured(); !gaps.empty())
+        LOGE("развёртка лестницы: ПРОВАЛ — нет замера (меньше %u годных кадров): %s",
+             SLICE_FRAMES, names(gaps).c_str());
+    if (const std::vector<u32> bad = costlier(); !bad.empty())
+        LOGE("развёртка лестницы: ПРОВАЛ — дороже предыдущей: %s", names(bad).c_str());
 }
 
 } // namespace render
