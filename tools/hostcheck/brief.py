@@ -28,10 +28,10 @@ LOGS = os.path.join(PROJ, "build", "logs")
 
 # Признаки сбоя: ошибки компилятора и линкера, проваленные проверки
 # логики (check.h: «FAIL …», «ПРОВАЛЕНО»), строки «✗» шагов hostcheck,
-# итог развёрток («ПРОВАЛ») и падения процесса.
+# итог развёрток («ПРОВАЛ»), падения процесса и Python.
 FAILURE = re.compile(
     r"error:|ошибка:|undefined reference|^\s*FAIL\b|^✗|ПРОВАЛ"
-    r"|Assertion|Segmentation fault|Aborted|core dumped")
+    r"|Assertion|Segmentation fault|Aborted|core dumped|^Traceback ")
 STEP = re.compile(r"^==> ")
 TOTAL = re.compile(r"итог: (\d+) из (\d+) проверок")
 
@@ -54,14 +54,15 @@ def duration(sec):
 
 
 def first_failure(lines):
-    """Номер строки первого сбоя — в последнем шаге, иначе где угодно."""
+    """Номер строки первого сбоя — только в последнем шаге: прогон
+    остановился на нём, а «FAIL» и «✗» раньше бывают и в зелёных шагах
+    (самопроверки, ожидаемые отказы). Не нашлось — None: тогда смотреть
+    хвост журнала."""
     last_step = max((i for i, l in enumerate(lines) if STEP.match(l)), default=0)
-    for start in (last_step, 0):
-        for i in range(start, len(lines)):
-            if FAILURE.search(lines[i]):
-                return i
-    nonempty = [i for i, l in enumerate(lines) if l.strip()]
-    return nonempty[-1] if nonempty else None
+    for i in range(last_step, len(lines)):
+        if FAILURE.search(lines[i]):
+            return i
+    return None
 
 
 def step_of(lines, at):
@@ -112,6 +113,11 @@ def red(name, lines, spent, rel, code):
         print("  первый сбой:")
         for l in lines[at:at + 3]:
             print(f"    {l}")
+    else:
+        step = step_of(lines, len(lines) - 1) if lines else None
+        if step:
+            print(f"  шаг: {step}")
+        print("  сбой в последнем шаге не опознан — см. хвост журнала")
     print(f"  хвост журнала (строк: {min(tail, len(lines))}):")
     for l in lines[-tail:]:
         print(f"    {l}")

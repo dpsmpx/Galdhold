@@ -25,14 +25,26 @@
   всё, что не узнано;
 - документы — статические проверки;
 - контент TOML, общие файлы проверок — все проверки игры;
-- исходник подсистемы — сборка (quick.sh пересобирает всё, что от
-  файла зависит) и проверки, которые касаются подсистемы: в их теле
-  (и в теле вызванных ими помощников) есть её пространство имён или
-  путь к файлу. Подсистема — пространства имён самого файла и тех, кто
-  включает его заголовок: поведение меняется и у вызывающих;
+- исходник с вызовами Vulkan вне vk/ и render/ (интерфейс) — полный
+  прогон, как сам рендер;
+- исходник подсистемы — сборка (quick.sh --strict: предупреждения —
+  ошибка, как в hostcheck; пересобирает всё, что от файла зависит, и
+  инструменты) и проверки, которые касаются подсистемы: в их теле (и в
+  теле вызванных ими помощников) есть её пространство имён или путь к
+  файлу. Подсистема — пространства имён самого файла и всех, кто
+  зависит от его заголовка, прямо или через другие заголовки:
+  поведение меняется и у вызывающих. Пространство имён, которое
+  готовит main() программы проверок (content), — все её проверки;
+- любой другой файл (документ, контент, правовые тексты) — ещё и
+  проверки, в чьём теле есть путь к нему или к его каталогу: путь
+  сравнивается по началу сегмента, ("/" + файл).find("/" + строка);
 - файл проверок — проверки, которые в нём определены;
-- задет движок (карта check_engine_boundary.py) — все проверки движка
-  (они идут секунды).
+- задет движок (карта check_engine_boundary.py) — run.sh --engine:
+  движок без игры, его проверки и полигон (~2 мин).
+
+Проверка — пара (программа, имя): одно имя бывает и в игре, и в движке.
+Изменения задачи — от начала задачи, но без того, что принёс влитый
+после начала main (scope_check.task_changes).
 
 Статические проверки (~5 с) идут всегда. Порядок — как у run.sh, и
 первый сбой останавливает прогон.
@@ -74,6 +86,13 @@ FULL = [
     (r"^app/src/main/(java/|res/|AndroidManifest\.xml$)", "платформенный слой: Android"),
     (r"^polygon/", "полигон движка"),
 ]
+
+# Вызовы и типы Vulkan в тексте без комментариев и строк: такой файл
+# вне vk/ и render/ (интерфейс рисует сам) — тот же риск, что рендер.
+VULKAN = re.compile(r"\bvk[A-Z]\w*\s*\(|\bVk[A-Z]\w+\b|\bvk::\w+")
+# Строка в теле проверки — путь, если в ней есть «/» или она кончается
+# расширением файла.
+PATH_STRING = re.compile(r"/|\.(cpp|h|md|toml|txt|py|sh|json|glsl|vert|frag|cfg)$")
 
 # Документы: им хватает статических проверок.
 DOCS = re.compile(r"(^|/)[^/]+\.md$|^LICENSE(_ru)?$|^app/src/main/legal/")
@@ -126,14 +145,37 @@ def base_commit(ref):
 
 
 def changes(base):
-    """[(путь, статус)] — от base до рабочего дерева и новые файлы."""
+    """[(путь, статус)] — от base до рабочего дерева и новые файлы, без
+    того, что принёс влитый после base main (scope_check.task_changes)."""
+    keep = scope_check.task_changes(base)
     out = {}
     for line in (git("diff", "--name-status", "--no-renames", base) or "").splitlines():
         status, _, path = line.partition("\t")
-        out[path] = status[:1]
+        if path in keep:
+            out[path] = status[:1]
     for path in (git("ls-files", "--others", "--exclude-standard") or "").splitlines():
         out[path] = "A"
     return sorted(out.items())
+
+
+def file_status(path):
+    """A, D или M для файла из --files: новый (Git его не знает), удалённый
+    или изменённый."""
+    if not os.path.exists(os.path.join(PROJ, path)):
+        return "D"
+    known = git("ls-files", "--error-unmatch", "--", path)
+    return "M" if known else "A"
+
+
+def path_hit(path, strings):
+    """Есть ли среди строк путь к файлу или к его каталогу — по началу
+    сегмента: ("/" + путь).find("/" + строка)."""
+    full = "/" + path
+    for s in strings:
+        s = s[2:] if s.startswith("./") else s
+        if s and ("/" + s) in full:
+            return True
+    return False
 
 
 # --------------------------------------------------- граф включений
@@ -168,15 +210,20 @@ class Includes:
                     self.users[r].add(f)
         self.sources = [f for f in self.files if f.endswith(".cpp")]
 
-    def dependents(self, header):
-        """Исходники .cpp, которые зависят от заголовка прямо или через другие."""
+    def dependents_all(self, header):
+        """Все файлы — заголовки и исходники, — которые зависят от
+        заголовка прямо или через другие."""
         seen, todo = set(), [header]
         while todo:
             for u in self.users.get(todo.pop(), ()):
                 if u not in seen:
                     seen.add(u)
                     todo.append(u)
-        return {f for f in seen if f.endswith(".cpp")}
+        return seen
+
+    def dependents(self, header):
+        """Исходники .cpp, которые зависят от заголовка прямо или через другие."""
+        return {f for f in self.dependents_all(header) if f.endswith(".cpp")}
 
 
 def namespaces(text):
@@ -229,7 +276,16 @@ def blank(text):
     return "".join(out)
 
 
-SIGNATURE = re.compile(r"([A-Za-z_]\w*)\s*\([^{};]*\)\s*(const\s*)?(noexcept\s*)?(->\s*[\w:<>&*\s]+)?$")
+SIGNATURE = re.compile(r"([A-Za-z_]\w*)\s*\([^{};()]*(?:\([^{};()]*\)[^{};()]*)*\)\s*(const\s*)?(noexcept\s*)?(->\s*[\w:<>&*\s]+)?$")
+ATTRIBUTES = re.compile(r"\[\[.*?\]\]|__attribute__\s*\(\(.*?\)\)", re.S)
+
+
+def signature_name(head):
+    """Имя функции из заголовка перед «{»: слово перед последней
+    скобочной группой; [[…]] и __attribute__((…)) — не имена."""
+    head = ATTRIBUTES.sub(" ", head).strip()
+    m = SIGNATURE.search(head)
+    return m.group(1) if m else None
 
 
 def functions(text):
@@ -248,8 +304,7 @@ def functions(text):
                     seg = i + 1
                     continue
                 kind = re.match(r"\s*(?:template\s*<[^>]*>\s*)?(struct|class|enum|union)\b", head)
-                m = None if kind else SIGNATURE.search(head.strip())
-                name, start = (m.group(1) if m else None), i
+                name, start = (None if kind else signature_name(head)), i
             stack.append("blk")
         elif c == "}" and stack:
             kind = stack.pop()
@@ -265,23 +320,34 @@ def functions(text):
 
 
 class Tests:
-    """Проверки логики: что каждая задевает — с помощниками, которых зовёт."""
+    """Проверки логики: что каждая задевает — с помощниками, которых зовёт.
+
+    Проверка — пара (программа, имя): «game» или «engine», одно имя
+    бывает в обеих (testStableIds)."""
+
+    PROGRAMS = (("game", "tests_main.cpp"), ("engine", "engine_tests.cpp"))
 
     def __init__(self):
         hc = os.path.join(PROJ, "tools", "hostcheck")
-        game_runs = re.findall(r"^\s*RUN\((\w+)\)", read(os.path.join(hc, "tests_main.cpp")), re.M)
-        engine_runs = re.findall(r"^\s*RUN\((\w+)\)", read(os.path.join(hc, "engine_tests.cpp")), re.M)
-        self.binary = {t: "game" for t in game_runs}
-        self.binary.update({t: "engine" for t in engine_runs})
+        self.binary = {}    # (программа, имя) -> программа
+        self.runs = 0       # строк RUN в обеих программах
+        for prog, f in self.PROGRAMS:
+            names = re.findall(r"^\s*RUN\((\w+)\)", read(os.path.join(hc, f)), re.M)
+            self.runs += len(names)
+            self.binary.update({(prog, t): prog for t in names})
         self.home = {}      # проверка -> файл, где определена
         self.ns = {}        # проверка -> пространства имён в теле с помощниками
         self.paths = {}     # проверка -> строки-пути в теле с помощниками
+        # Что готовит main() программы проверок (content::registerAll):
+        # правка этого задевает все её проверки.
+        self.main_ns = {prog: set() for prog, _ in self.PROGRAMS}
 
         common = functions(read(os.path.join(hc, "tests_common.h")))
         files = sorted(f for f in os.listdir(hc) if re.match(r"tests_\w+\.cpp$|engine_tests\.cpp$", f))
         for f in files:
+            prog = "engine" if f == "engine_tests.cpp" else "game"
             own = functions(read(os.path.join(hc, f)))
-            pool = dict(common) if f != "engine_tests.cpp" else {}
+            pool = dict(common) if prog == "game" else {}
             pool.update(own)
             info = {}
             for fname, bodies in pool.items():
@@ -289,13 +355,12 @@ class Tests:
                 raw = " ".join(b[1] for b in bodies)
                 info[fname] = (
                     set(re.findall(r"\b([A-Za-z_]\w*)\s*::", code)),
-                    {s for s in re.findall(r'"([^"\n]+)"', raw) if "/" in s or s.endswith((".cpp", ".h"))},
+                    {x for x in re.findall(r'"([^"\n]+)"', raw) if PATH_STRING.search(x)},
                     set(re.findall(r"\b([A-Za-z_]\w*)\s*\(", code)) & set(pool) - {fname},
                 )
-            for t in own:
-                if t not in self.binary:
-                    continue
-                ns, paths, seen, todo = set(), set(), {t}, [t]
+
+            def closure(root):
+                ns, paths, seen, todo = set(), set(), {root}, [root]
                 while todo:
                     n_, p_, calls = info[todo.pop()]
                     ns |= n_
@@ -303,17 +368,21 @@ class Tests:
                     for c in calls - seen:
                         seen.add(c)
                         todo.append(c)
-                self.home[t] = "tools/hostcheck/" + f
-                self.ns[t], self.paths[t] = ns, paths
+                return ns, paths
+
+            if "main" in own and f == dict(self.PROGRAMS)[prog]:
+                self.main_ns[prog] = closure("main")[0] - {"std"}
+            for t in own:
+                key = (prog, t)
+                if key not in self.binary:
+                    continue
+                self.home[key] = "tools/hostcheck/" + f
+                self.ns[key], self.paths[key] = closure(t)
 
     def touching(self, spaces, path):
-        rel = path[len(SRC_PREFIX):] if path.startswith(SRC_PREFIX) else path
-        out = set()
-        for t, ns in self.ns.items():
-            if ns & spaces or any(p.endswith(rel) or rel.endswith(p) for p in self.paths[t]
-                                  if "/" in p):
-                out.add(t)
-        return out
+        """Проверки, которые касаются пространств имён или пути."""
+        return {t for t, ns in self.ns.items()
+                if ns & spaces or path_hit(path, self.paths[t])}
 
 
 # --------------------------------------------------------------- выбор
@@ -328,6 +397,18 @@ class Plan:
         self.all_engine = False
         self.build_game = False
         self.build_engine = False
+        self.engine_full = False   # задет движок: run.sh --engine
+
+    def take(self, picked):
+        """Выбранные проверки: игры — по именам; задета хоть одна проверка
+        движка — все его проверки (они идут секунды)."""
+        game = {name for prog, name in picked if prog == "game"}
+        self.game |= game
+        if game:
+            self.build_game = True
+        if any(prog == "engine" for prog, _ in picked):
+            self.all_engine = self.build_engine = True
+        return game
 
 
 def choose(paths, inc, tests):
@@ -346,31 +427,45 @@ def choose(paths, inc, tests):
             if not rel.endswith((".cpp", ".h")):
                 plan.full.append((path, "неизвестно: файл в исходниках, но не .cpp и не .h"))
                 continue
+            text = read(os.path.join(SRC, rel))
+            if VULKAN.search(blank(text)):
+                plan.full.append((path, "Vulkan и рендер: вызовы Vulkan вне vk/ и render/"))
+                continue
             header = rel if rel.endswith(".h") else rel[:-4] + ".h"
-            deps = inc.dependents(header) if header in inc.users else set()
+            users = inc.dependents_all(header) if header in inc.users else set()
+            deps = {f for f in users if f.endswith(".cpp")}
             if rel.endswith(".h") and len(deps) >= shared_min:
                 plan.full.append((path, f"общий заголовок: от него зависят {len(deps)} из {len(inc.sources)} исходников"))
                 continue
-            spaces = namespaces(read(os.path.join(SRC, rel))) or {rel.split("/")[0]}
-            for user in inc.users.get(header, ()):
+            spaces = namespaces(text) or {rel.split("/")[0]}
+            for user in users:
                 spaces |= namespaces(read(os.path.join(SRC, user)))
             spaces -= {"std", "detail"}
-            picked = tests.touching(spaces, path)
-            game = {t for t in picked if tests.binary[t] == "game"}
-            plan.game |= game
+            game = plan.take(tests.touching(spaces, path))
             plan.build_game = True
             note = f"подсистема {', '.join(sorted(spaces))}: проверок игры {len(game)}"
+            for prog, what in (("game", "игры"), ("engine", "движка")):
+                if spaces & tests.main_ns[prog]:
+                    if prog == "game":
+                        plan.all_game = True
+                    else:
+                        plan.all_engine = plan.build_engine = True
+                    note += f", main() проверок {what} готовит {', '.join(sorted(spaces & tests.main_ns[prog]))} — все"
             if boundary.classify(rel) == "engine":
-                plan.all_engine = plan.build_engine = True
-                note += ", движок — все его проверки"
+                plan.all_engine = plan.build_engine = plan.engine_full = True
+                note += ", движок — run.sh --engine"
             plan.notes.append((path, note))
         elif DOCS.search(path):
-            plan.notes.append((path, "документы: статические проверки"))
+            game = plan.take(tests.touching(set(), path))
+            plan.notes.append((path, "документы: статические проверки" +
+                               (f" и проверки с путём к нему, {len(game)}" if game else "")))
         elif CONTENT.search(path):
             plan.all_game = plan.build_game = True
             plan.notes.append((path, "контент: все проверки игры"))
         elif STATIC_SCRIPT.search(path):
-            plan.notes.append((path, "статическая проверка: она сама"))
+            game = plan.take(tests.touching(set(), path))
+            plan.notes.append((path, "статическая проверка: она сама" +
+                               (f" и проверки с путём к ней, {len(game)}" if game else "")))
         elif path in GAME_TESTS_ALL:
             plan.all_game = plan.build_game = True
             plan.notes.append((path, "общее для проверок игры: все проверки игры"))
@@ -378,7 +473,7 @@ def choose(paths, inc, tests):
             plan.all_game = plan.all_engine = plan.build_game = plan.build_engine = True
             plan.notes.append((path, "общее для всех проверок: все проверки игры и движка"))
         elif TEST_FILE.search(path):
-            own = {t for t, home in tests.home.items() if home == path}
+            own = {name for (prog, name), home in tests.home.items() if home == path}
             if path.endswith("engine_tests.cpp"):
                 plan.all_engine = plan.build_engine = True
                 plan.notes.append((path, "проверки движка: все"))
@@ -403,16 +498,20 @@ def show(plan, base_name, count):
         return
     print("Выбор: проверки по изменениям")
     print("  статические проверки: все")
-    if plan.build_game or plan.build_engine:
-        parts = [p for p, on in (("игра", plan.build_game), ("движок", plan.build_engine)) if on]
-        print(f"  сборка: {', '.join(parts)} (quick.sh, только изменённое и зависимое)")
+    if plan.build_game:
+        print("  сборка: игра и инструменты (quick.sh --strict: только изменённое и"
+              " зависимое, предупреждения — ошибка)")
     if plan.all_game:
         print("  проверки игры: все")
     elif plan.game:
         names = sorted(plan.game)
         print(f"  проверки игры: {len(names)} — {', '.join(names)}")
-    if plan.all_engine:
+    if plan.engine_full:
+        print("  движок: run.sh --engine — без игры, все его проверки, полигон")
+    elif plan.all_engine:
         print("  проверки движка: все")
+    elif plan.build_engine:
+        print("  движок: сборка")
 
 
 # -------------------------------------------------------------- запуск
@@ -432,15 +531,22 @@ def run(plan):
         os.execv(os.path.join(hc, "run.sh"), [os.path.join(hc, "run.sh")])
     for title, args in STATIC:
         step(title, [sys.executable, os.path.join(hc, args[0]), *args[1:]])
-    quick = os.path.join(hc, "quick.sh")
-    if plan.build_engine:
-        step("Движок: сборка и проверки", [quick, "--engine"] if plan.all_engine else [quick, "--engine", "--build"])
+    quick = [os.path.join(hc, "quick.sh"), "--strict"]
+    if plan.engine_full:
+        # Движок задет — как run.sh для движка: сборка без игры, его
+        # проверки и полигон.
+        step("Движок: без игры, проверки и полигон (run.sh --engine)",
+             [os.path.join(hc, "run.sh"), "--engine"])
+    elif plan.build_engine:
+        step("Движок: сборка и проверки", [*quick, "--engine"] if plan.all_engine else [*quick, "--engine", "--build"])
     if plan.all_game:
-        step("Игра: сборка и все проверки", [quick])
+        step("Игра: сборка и все проверки", quick)
     elif plan.game:
-        step(f"Игра: сборка и проверки по изменениям ({len(plan.game)})", [quick, *sorted(plan.game)])
+        step(f"Игра: сборка и проверки по изменениям ({len(plan.game)})", [*quick, *sorted(plan.game)])
     elif plan.build_game:
-        step("Игра: сборка", [quick, "--build"])
+        step("Игра: сборка", [*quick, "--build"])
+    if plan.build_game:
+        step("Инструменты: сборка", [*quick, "--tools"])
     print("✓ Проверки по изменениям пройдены (полного прогона они не заменяют"
           " перед вливанием, CLAUDE.md, «Когда полный hostcheck»)")
 
@@ -448,9 +554,28 @@ def run(plan):
 def self_check():
     tests, inc = Tests(), Includes()
     problems = []
-    lost = sorted(t for t in tests.binary if t not in tests.home)
+    lost = sorted(f"{p}:{t}" for p, t in tests.binary if (p, t) not in tests.home)
     if lost:
         problems.append("не найдено тело проверок из RUN: " + ", ".join(lost))
+    if len(tests.binary) != tests.runs:
+        problems.append(f"строк RUN {tests.runs}, а разных проверок {len(tests.binary)}:"
+                        " имя повторено в одной программе")
+    # Каждая проверка из RUN — определение в начале строки файла проверок:
+    # разбор функций не потерял и не выдумал ни одной.
+    hc = os.path.join(PROJ, "tools", "hostcheck")
+    for (prog, name), home in tests.home.items():
+        if not re.search(r"^[\w:<>\s*&]*\b" + name + r"\s*\(", read(os.path.join(PROJ, home)), re.M):
+            problems.append(f"{prog}:{name}: в {home} нет определения в начале строки")
+    # Список статических проверок — тот же, что зовёт run.sh.
+    run_sh = read(os.path.join(hc, "run.sh"))
+    called = re.findall(r"tools/hostcheck/((?:check_[a-z_]+|find_unused|affected)\.py)", run_sh)
+    mine = [args[0] for _, args in STATIC]
+    if sorted(set(called)) != sorted(set(mine)):
+        problems.append("статические проверки расходятся с run.sh: в run.sh "
+                        + ", ".join(sorted(set(called) - set(mine)) or ["—"]) + "; только здесь "
+                        + ", ".join(sorted(set(mine) - set(called)) or ["—"]))
+    if "content" not in tests.main_ns["game"]:
+        problems.append("main() проверок игры: не найдено, что он готовит (content)")
     # (файл, нужен ли полный прогон)
     samples = [
         (SRC_PREFIX + "core/types.h", True),
@@ -463,6 +588,8 @@ def self_check():
         ("неизвестно/файл.txt", True),
         ("docs/PROCESS.md", False),
         (SRC_PREFIX + "audio/music.cpp", False),
+        (SRC_PREFIX + "ui/ui_renderer.cpp", True),
+        (SRC_PREFIX + "ui/ui_context.h", True),
     ]
     for path, full in samples:
         plan = choose([(path, "M")], inc, tests)
@@ -471,12 +598,21 @@ def self_check():
     plan = choose([(SRC_PREFIX + "audio/music.cpp", "M")], inc, tests)
     if not plan.game:
         problems.append("audio/music.cpp: не выбрано ни одной проверки игры")
+    # Путь к документу и к каталогу — по началу сегмента.
+    for path, want in (("docs/UI_DESIGN_SYSTEM.md", "testUiThemeMatchesItsDocument"),
+                       ("app/src/main/legal/THIRD_PARTY_NOTICES.txt", "testLegalScreen")):
+        plan = choose([(path, "M")], inc, tests)
+        if want not in plan.game:
+            problems.append(f"{path}: не выбрана {want}")
+    plan = choose([(SRC_PREFIX + "content/content.cpp", "M")], inc, tests)
+    if not plan.all_game and not plan.full:
+        problems.append("content/: main() проверок игры его готовит — нужны все проверки игры")
     if problems:
         for p in problems:
             print(f"✗ Выбор проверок: {p}")
         return 1
-    print(f"✓ Выбор проверок: разобрано проверок {len(tests.home)} из {len(tests.binary)},"
-          f" правил проверено {len(samples)}")
+    print(f"✓ Выбор проверок: разобрано проверок {len(tests.home)} из {len(tests.binary)}"
+          f" (строк RUN {tests.runs}), правил проверено {len(samples)}")
     return 0
 
 
@@ -498,7 +634,8 @@ def main():
             return 2
 
     if files is not None:
-        paths, base_name = [(f, "M" if os.path.exists(os.path.join(PROJ, f)) else "D") for f in files], "списка"
+        files = [f[2:] if f.startswith("./") else f for f in files]
+        paths, base_name = [(f, file_status(f)) for f in files], "списка"
     else:
         sha, base_name = base_commit(ref)
         if not sha:

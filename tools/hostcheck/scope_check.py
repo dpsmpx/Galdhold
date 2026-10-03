@@ -10,12 +10,20 @@
     python3 tools/hostcheck/scope_check.py --since SHA <путь>…
         — то же без записи: начало и пути — из аргументов
 
-Путь — файл, каталог (с «/» на конце) или шаблон (`*`, `?`, `[…]`).
+Путь — файл, каталог (с «/» на конце) или шаблон: `*` и `?` — внутри
+одного сегмента пути, `**` — через каталоги, `[…]` — набор; `./` в
+начале не нужен. Раздел ROADMAP — путь с якорем:
+`ROADMAP/ROADMAP.md#task-…` разрешает правки только внутри раздела
+задачи (от её заголовка до следующего заголовка того же уровня или
+выше).
+
 Изменённое — коммиты от начала задачи, правки рабочего дерева и новые
-файлы. Без записи всегда разрешены `TODO.md`, `ROADMAP/ROADMAP.md`
-(отметка шага) и блок готовности в `README.md` (check_progress.py
---write): их меняет почти каждая задача (CLAUDE.md, «Работа над
-задачей»).
+файлы, кроме того, что принёс влитый в ветку после начала main
+(task_changes: пересечение с изменениями от общего предка с main).
+Без записи всегда разрешены `TODO.md`, отметка шага в
+`ROADMAP/ROADMAP.md` (только смена флажка `[ ]` на `[+]` и обратно) и
+блок готовности в `README.md` (check_progress.py --write): их меняет
+почти каждая задача (CLAUDE.md, «Работа над задачей»).
 
 Это первая фаза шага 3 «Процесса работы ИИ-агента» (ROADMAP): проверка
 только находит и ничего не запрещает. Посторонний файл — убрать,
@@ -26,17 +34,25 @@
 Код возврата: 0 — всё в границах, 1 — есть посторонние, 2 — границы не
 заданы или ошибка.
 """
-import fnmatch
 import os
 import re
 import subprocess
 import sys
 
-PROJ = os.path.realpath(os.path.join(os.path.dirname(__file__), "..", ".."))
+HERE = os.path.dirname(os.path.realpath(__file__))
+PROJ = os.path.realpath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, HERE)
+import check_progress  # noqa: E402
+
 SCOPE = os.path.join(PROJ, "build", "task-scope.txt")
-ALWAYS = ["TODO.md", "ROADMAP/ROADMAP.md"]
+ALWAYS = ["TODO.md"]
+ROADMAP = "ROADMAP/ROADMAP.md"
 README = "README.md"
-BLOCK = re.compile(r"<!-- готовность: начало.*?<!-- готовность: конец -->", re.S)
+# Блок готовности — тот же, что пишет check_progress.py: одно место для
+# его границ.
+BLOCK = re.compile(re.escape(check_progress.BEGIN) + ".*?" + re.escape(check_progress.END), re.S)
+FLAG = re.compile(r"\[[ +]\]")
+HEADING = re.compile(r"^(#{1,6})\s")
 
 
 def git(*args):
@@ -45,18 +61,138 @@ def git(*args):
     return r.stdout if r.returncode == 0 else None
 
 
+def _diff_names(base):
+    out = set((git("diff", "--name-only", "--no-renames", base) or "").splitlines())
+    out |= set((git("ls-files", "--others", "--exclude-standard") or "").splitlines())
+    return out
+
+
+def main_base():
+    for ref in ("origin/main", "main"):
+        sha = git("merge-base", "HEAD", ref)
+        if sha:
+            return sha.strip()
+    return None
+
+
+def is_ancestor(a, b):
+    return subprocess.run(["git", "-C", PROJ, "merge-base", "--is-ancestor", a, b],
+                          capture_output=True).returncode == 0
+
+
+def task_changes(since):
+    """Файлы, изменённые с начала задачи, — без того, что принёс влитый в
+    ветку после начала main: если общий предок с main ушёл за начало
+    задачи, берётся пересечение с изменениями от него."""
+    files = _diff_names(since)
+    base = main_base()
+    sha = (git("rev-parse", "--verify", since + "^{commit}") or "").strip()
+    if base and sha and base != sha and is_ancestor(sha, base):
+        files &= _diff_names(base)
+    return files
+
+
 def changed(since):
-    out = set()
-    for line in (git("diff", "--name-only", "--no-renames", since) or "").splitlines():
-        out.add(line)
-    for line in (git("ls-files", "--others", "--exclude-standard") or "").splitlines():
-        out.add(line)
-    return sorted(out)
+    return sorted(task_changes(since))
+
+
+def _glob(pattern):
+    """Шаблон пути в выражение: `*` и `?` — внутри сегмента, `**` —
+    через каталоги, `[…]` — набор."""
+    out, i = "", 0
+    while i < len(pattern):
+        c = pattern[i]
+        if pattern.startswith("**", i):
+            out += ".*"
+            i += 2
+            continue
+        if c == "*":
+            out += "[^/]*"
+        elif c == "?":
+            out += "[^/]"
+        elif c == "[":
+            j = pattern.find("]", i + 1)
+            if j < 0:
+                out += re.escape(c)
+            else:
+                out += "[" + pattern[i + 1:j].replace("\\", "\\\\") + "]"
+                i = j
+        else:
+            out += re.escape(c)
+        i += 1
+    return re.compile(out + r"\Z")
+
+
+def _clean(p):
+    return p[2:] if p.startswith("./") else p
 
 
 def allowed(path, patterns):
-    return any(path == p or path.startswith(p.rstrip("/") + "/") or fnmatch.fnmatchcase(path, p)
-               for p in patterns)
+    path = _clean(path)
+    for p in patterns:
+        p = _clean(p)
+        if "#" in p:
+            continue   # раздел файла — проверяется по строкам (section_ok)
+        if path == p or path.startswith(p.rstrip("/") + "/") or _glob(p).match(path):
+            return True
+    return False
+
+
+def sections(text, anchors):
+    """Диапазоны строк (с 1) разделов ROADMAP с этими якорями: от
+    заголовка до следующего заголовка того же уровня или выше."""
+    lines = text.splitlines()
+    out = []
+    for a in anchors:
+        for i, line in enumerate(lines):
+            m = HEADING.match(line)
+            if m and f'<a id="{a}"></a>' in line:
+                level, end = len(m.group(1)), len(lines)
+                for j in range(i + 1, len(lines)):
+                    n = HEADING.match(lines[j])
+                    if n and len(n.group(1)) <= level:
+                        end = j
+                        break
+                out.append((i + 1, end))
+                break
+    return out
+
+
+def hunks(since, path):
+    """[(строки удалённые, строки добавленные, начало в новом файле)]."""
+    out, cur = [], None
+    for line in (git("diff", "-U0", "--no-renames", since, "--", path) or "").splitlines():
+        m = re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", line)
+        if m:
+            cur = ([], [], int(m.group(1)))
+            out.append(cur)
+        elif cur is not None and line.startswith("-") and not line.startswith("---"):
+            cur[0].append(line[1:])
+        elif cur is not None and line.startswith("+") and not line.startswith("+++"):
+            cur[1].append(line[1:])
+    return out
+
+
+def roadmap_ok(since, patterns):
+    """ROADMAP изменён только сменой флажков шагов и внутри разрешённых
+    разделов (путь с якорем)."""
+    anchors = [p.split("#", 1)[1] for p in map(_clean, patterns)
+               if p.startswith(ROADMAP + "#")]
+    try:
+        with open(os.path.join(PROJ, ROADMAP), encoding="utf-8") as fh:
+            new = fh.read()
+    except OSError:
+        return False
+    ranges = sections(new, anchors)
+    for old, add, at in hunks(since, ROADMAP):
+        lines = range(at, at + max(len(add), 1))
+        if ranges and all(any(a <= n <= b for a, b in ranges) for n in lines):
+            continue
+        if len(old) == len(add) and old and all(
+                FLAG.sub("[]", o) == FLAG.sub("[]", n) for o, n in zip(old, add)):
+            continue
+        return False
+    return True
 
 
 def readme_block_only(since):
@@ -114,6 +250,8 @@ def check(since, task, patterns):
             continue
         if f == README and readme_block_only(since):
             continue
+        if f == ROADMAP and roadmap_ok(since, patterns):
+            continue
         stray.append(f)
     name = f"«{task}» " if task else ""
     if not stray:
@@ -122,7 +260,8 @@ def check(since, task, patterns):
     print(f"✗ Границы задачи {name}от {since[:7]}: посторонних файлов {len(stray)} из {len(files)}")
     for f in stray:
         print(f"    {f}")
-    print("  Разрешено: " + ", ".join(patterns + ALWAYS + ["README.md (блок готовности)"]))
+    print("  Разрешено: " + ", ".join(patterns + ALWAYS + ["README.md (блок готовности)",
+                                                       "ROADMAP/ROADMAP.md (флажки шагов)"]))
     print("  Каждый посторонний — убрать, объяснить в PR или спросить автора;"
           " что было лишним, а что нужным — в PR («сделано / осталось»).")
     return 1
