@@ -445,6 +445,29 @@ void UiSystem::updateSlotDrag(items::Inventory& inv) {
 //
 // Не стена текста: название, редкость и число, что даёт предмет, и
 // ровно те действия, которые к нему применимы.
+UiSystem::SideCard UiSystem::sideCardWidth(const Rect& cell, const Rect& area, f32 wantW) const {
+    const f32 gap = layout_.dp(theme::SPACE_S_DP);
+    const f32 roomRight = (area.x + area.w) - (cell.x + cell.w) - gap;
+    const f32 roomLeft  = (cell.x - area.x) - gap;
+    // Сторона — по половине области, в которой ячейка. Не встаёт с той
+    // стороны — с другой, если там просторнее.
+    bool right = (cell.x + cell.w * 0.5f) < (area.x + area.w * 0.5f);
+    if (right && roomRight < wantW && roomLeft > roomRight) right = false;
+    if (!right && roomLeft < wantW && roomRight > roomLeft) right = true;
+    return { right, std::max(0.f, std::min(wantW, right ? roomRight : roomLeft)) };
+}
+
+Rect UiSystem::sideCardRect(const Rect& cell, const Rect& area, const SideCard& s, f32 h) const {
+    const f32 gap = layout_.dp(theme::SPACE_S_DP);
+    Rect d;
+    d.w = s.w;
+    d.h = std::min(h, area.h);
+    d.x = s.right ? cell.x + cell.w + gap : cell.x - gap - s.w;
+    // По высоте — от верха ячейки, но целиком в области.
+    d.y = std::max(area.y, std::min(cell.y, area.y + area.h - d.h));
+    return d;
+}
+
 void UiSystem::drawItemDetails(player::Player& player, const Rect& cell, const Rect& view) {
     auto* inv = player.inventory();
     invCard_ = Rect{};
@@ -585,25 +608,10 @@ void UiSystem::drawItemDetails(player::Player& player, const Rect& cell, const R
     const f32 wantW = std::max({ textW, rowW, layout_.dp(INV_CARD_MIN_W_DP) - pad * 2.f })
                     + pad * 2.f;
 
-    // Сторона: по половине сумки, в которой ячейка. Не встаёт с той
-    // стороны — с другой, если там просторнее.
-    const f32 roomRight = (view.x + view.w) - (cell.x + cell.w) - gap;
-    const f32 roomLeft  = (cell.x - view.x) - gap;
-    bool right = (cell.x + cell.w * 0.5f) < (view.x + view.w * 0.5f);
-    if (right && roomRight < wantW && roomLeft > roomRight) right = false;
-    if (!right && roomLeft < wantW && roomRight > roomLeft) right = true;
-    const f32 cardW = std::max(0.f, std::min(wantW, right ? roomRight : roomLeft));
-
+    const SideCard side = sideCardWidth(cell, view, wantW);
     f32 textH = 0.f;
     for (const Line& l : lines) textH += ui_.textHeight(l.scale) + gap;
-    const f32 cardH = pad * 2.f + textH + btnH;
-
-    Rect d;
-    d.w = cardW;
-    d.h = std::min(cardH, view.h);
-    d.x = right ? cell.x + cell.w + gap : cell.x - gap - cardW;
-    // По высоте — от верха ячейки, но целиком в области сумки.
-    d.y = std::max(view.y, std::min(cell.y, view.y + view.h - d.h));
+    const Rect d = sideCardRect(cell, view, side, pad * 2.f + textH + btnH);
     invCard_ = d;
 
     // ---- Рисование ----

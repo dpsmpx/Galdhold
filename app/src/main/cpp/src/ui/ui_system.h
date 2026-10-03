@@ -405,6 +405,13 @@ public:
     /// Карточка выбранного предмета и его ячейка в последнем кадре
     /// сумки (на экране, с прокруткой). Нулевая ширина — карточки нет.
     Rect inventoryCardRect() const { return invCard_; }
+    /// Навыки: выбранный узел (номер SkillNodeId, -1 — нет), его
+    /// карточка и кнопка «Изучить» в последнем кадре; ячейка узла по
+    /// ветви и месту в ней — с прокруткой.
+    i32 selectedSkill = -1;
+    Rect skillCardRect() const { return skillCard_; }
+    Rect skillLearnRect() const { return skillLearn_; }
+    Rect skillNodeRect(u32 branch, u32 index) const;
     Rect inventorySelectedCell() const { return invSelCell_; }
     f32 inventoryScrollOffset() const { return invScroll.offset; }
     f32 questScrollMax() const { return questScroll.maxOffset; }
@@ -1256,6 +1263,17 @@ private:
     void feedScrollDrag(Scroll& sc, const Rect& area, bool blocked = false);
     /// Что за предмет и что с ним можно сделать.
     void drawItemDetails(player::Player& player, const Rect& cell, const Rect& view);
+    /// Карточка у ячейки — сумка и навыки: сбоку и не поверх ячейки
+    /// (ячейка в левой половине области — карточка справа, в правой —
+    /// слева; где тесно — с просторной стороны), по высоте от верха
+    /// ячейки и целиком в области. Сперва сторона и ширина, потом —
+    /// по известной высоте — прямоугольник.
+    struct SideCard { bool right = true; f32 w = 0.f; };
+    SideCard sideCardWidth(const Rect& cell, const Rect& area, f32 wantW) const;
+    Rect sideCardRect(const Rect& cell, const Rect& area, const SideCard& s, f32 h) const;
+    void drawSkillCard(progression::SkillTree& tree, const Rect& cell, const Rect& area);
+    /// Ширина карточки навыка: описание в три-четыре строки.
+    static constexpr f32 SKILL_CARD_W_DP = 300.f;
     void drawSkillTreeScreen(player::Player& player);
     void drawAttributesScreen(player::Player& player);
     /// Кнопка «+»/«−» одного вида на всю игру.
@@ -1383,6 +1401,8 @@ private:
     static constexpr f32 SORT_BUTTON_W_DP = 96.f;
     Rect invSortTarget_{};
     Rect invCard_{};
+    Rect skillCard_{};
+    Rect skillLearn_{};
     Rect invSelCell_{};
     /// Карточка не уже этого: имя предмета и ряд из трёх кнопок.
     static constexpr f32 INV_CARD_MIN_W_DP = 240.f;

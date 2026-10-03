@@ -104,6 +104,7 @@ void testEveryTouchTargetIsBigEnough();
 void testItemCardBesideItsCell();
 void testRussianTermsFromGlossary();
 void testSettingsValuesHaveUnits();
+void testSkillTapSelectsNotSpends();
 void testInventoryShowsEverySlot();
 void testSortButtonOnEveryScreen();
 void testInventoryTapDoesOneThing();
@@ -388,6 +389,7 @@ int main(int argc, char** argv) {
     RUN(testItemCardBesideItsCell);
     RUN(testRussianTermsFromGlossary);
     RUN(testSettingsValuesHaveUnits);
+    RUN(testSkillTapSelectsNotSpends);
     RUN(testInventoryShowsEverySlot);
     RUN(testSortButtonOnEveryScreen);
     RUN(testInventoryTapDoesOneThing);

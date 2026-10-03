@@ -4487,6 +4487,83 @@ void testSettingsValuesHaveUnits() {
 }
 
 // ------------------------------------------------------------
+// Навык выбирают, читают — и только потом изучают
+// (docs/audits/UI_UX_AUDIT_V1.md, И11).
+//
+// Узел был именем и «[0/3]», а касание сразу тратило очко: что даёт
+// навык и чего он требует, узнавали после покупки. Описания в данных
+// были всегда — экран их не показывал.
+// ------------------------------------------------------------
+void testSkillTapSelectsNotSpends() {
+    group("навыки: касание выбирает, изучают кнопкой в карточке");
+
+    using progression::SkillBranch;
+    UiRig rig(2400, 1080, 420);
+    auto* tree = rig.pl.skillTree();
+    if (!tree) { check(false, "у игрока нет древа"); return; }
+    tree->unspentPoints = 1;
+    tree->totalPointsEarned = 1;
+    rig.sys.screen = ui::Screen::SkillTree;
+
+    u16 n = 0;
+    const auto* nodes = progression::skillTree().nodesInBranch(SkillBranch::Strength, n);
+    check(n >= 2, "в ветви силы не меньше двух узлов");
+    if (n < 2) return;
+    const auto first = nodes[0].id;
+
+    // ---- 1. Касание выбирает ----
+    std::vector<std::string> seen;
+    rig.tap([&]() { return rig.sys.skillNodeRect(0, 0); });
+    rig.sys.setTextSink(&seen);
+    rig.frame();
+    rig.sys.setTextSink(nullptr);
+    check(tree->rank(first) == 0 && tree->unspentPoints == 1, "касание узла не тратит очко");
+    check(rig.sys.selectedSkill == (i32)first, "а выбирает его");
+    const ui::Rect card = rig.sys.skillCardRect(), cell = rig.sys.skillNodeRect(0, 0);
+    const f32 ix = std::min(card.x + card.w, cell.x + cell.w) - std::max(card.x, cell.x);
+    const f32 iy = std::min(card.y + card.h, cell.y + cell.h) - std::max(card.y, cell.y);
+    check(card.w > 0.f && !(ix > 0.5f && iy > 0.5f), "карточка — рядом с узлом, не поверх");
+    const std::string desc = config::tr(nodes[0].description);
+    bool hasDesc = false;
+    for (const auto& s : seen) hasDesc |= s == desc;
+    check(hasDesc, "в карточке — описание навыка");
+
+    // ---- 2. Кнопка изучает ----
+    rig.tap([&]() { return rig.sys.skillLearnRect(); });
+    check(tree->rank(first) == 1 && tree->unspentPoints == 0, "«Изучить» тратит ровно одно очко");
+
+    // ---- 3. Без родителя — нельзя, и сказано почему ----
+    u16 k = 1;
+    while (k < n && nodes[k].parent == progression::SkillNodeId::None) ++k;
+    if (k < n) {
+        tree->ranks[(u16)nodes[k].parent] = 0;
+        tree->unspentPoints = 1;
+        seen.clear();
+        rig.tap([&]() { return rig.sys.skillNodeRect(0, k); });
+        rig.sys.setTextSink(&seen);
+        rig.frame();
+        rig.sys.setTextSink(nullptr);
+        char need[96];
+        std::snprintf(need, sizeof(need), config::tr("First: %s"),
+                      config::tr(progression::skillTree().get(nodes[k].parent).name));
+        bool said = false;
+        for (const auto& s : seen) said |= s == need;
+        check(said, "без родителя карточка говорит, что изучить сначала");
+        rig.tap([&]() { return rig.sys.skillLearnRect(); });
+        check(tree->rank(nodes[k].id) == 0 && tree->unspentPoints == 1,
+              "и кнопка ничего не тратит");
+    }
+
+    // ---- 4. Описание есть у каждого навыка ----
+    int blank = 0;
+    for (u16 i = 1; i < progression::SKILL_NODE_COUNT; ++i) {  // 0 — None
+        const auto& d = progression::skillTree().get((progression::SkillNodeId)i);
+        if (!d.description || !d.description[0]) ++blank;
+    }
+    check(blank == 0, "у каждого навыка есть описание");
+}
+
+// ------------------------------------------------------------
 // Каждая цель касания — не мельче нормы, и цели не перекрываются
 // (docs/audits/UI_UX_AUDIT_V1.md, И8, И7).
 //
