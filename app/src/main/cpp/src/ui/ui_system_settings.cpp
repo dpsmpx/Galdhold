@@ -423,15 +423,8 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
     if (ui_.hasActivePointer())
         for (const Rect& r : sliderRows)
             if (r.contains(ui_.pointerX(), ui_.pointerY())) onSlider = true;
+    // Полосу прокрутки рисует drawScrollbars — как у всех списков.
     feedScrollDrag(settingsScroll, L.view, onSlider);
-    // Полоса прокрутки: видно, что вниз есть ещё.
-    if (settingsScroll.maxOffset > 0.f) {
-        const f32 bw = layout_.dp(theme::SPACE_XS_DP);
-        const f32 content = L.view.h + settingsScroll.maxOffset;
-        const f32 bh = std::max(layout_.dp(theme::SPACE_L_DP), L.view.h * L.view.h / content);
-        const f32 by = L.view.y + (L.view.h - bh) * (settingsScroll.offset / settingsScroll.maxOffset);
-        ui_.rect(panel.x + panel.w - bw * 2.f, by, bw, bh, theme::Stroke);
-    }
 }
 
 } // namespace ui

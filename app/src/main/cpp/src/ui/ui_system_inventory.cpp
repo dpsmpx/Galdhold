@@ -352,6 +352,12 @@ void UiSystem::drawSlotGrid(player::Player& player,
 // Написанный и неподключённый жест — ровно та болезнь, которую в
 // этом проекте уже лечили у квестовых уведомлений и у эликсиров.
 void UiSystem::feedScrollDrag(Scroll& sc, const Rect& area, bool blocked) {
+    {
+        bool known = false;
+        for (auto& m : scrollMarks_)
+            if (m.scroll == &sc) { m.view = area; known = true; }
+        if (!known) scrollMarks_.push_back({ &sc, area, Rect{} });
+    }
     const bool ptr = ui_.hasActivePointer();
 
     // Отпускание несёт своё положение: по нему досчитывается след
@@ -372,6 +378,52 @@ void UiSystem::feedScrollDrag(Scroll& sc, const Rect& area, bool blocked) {
     if (sc.maxOffset <= 0.f) return;          // листать нечего
     if (!area.contains(ui_.pointerX(), y)) return;
     sc.beginDrag(id, y);
+}
+
+// Полоса прокрутки — одна на все списки.
+//
+// Была только у настроек. В журнале было видно пять заданий из восьми,
+// и список обрывался ровно по границе строки: о скрытых ничего не
+// говорило; у навыков, ремесла, миров — тоже
+// (docs/audits/UI_UX_AUDIT_V1.md, И18, И26). Теперь любой список,
+// который листается пальцем (feedScrollDrag), получает полосу:
+// дорожка `Stroke` во всю высоту окна, бегунок `TextSecondary` — доля
+// видимого и место в списке. Стоит сразу справа за окном, в поле
+// панели или в зазоре до соседней, — строки и числа у правого края
+// она не закрывает; если там кнопка или край экрана — внутри окна у
+// правого края. Карточку, лёгшую поверх (крышка pushCover), полоса не
+// пересекает.
+void UiSystem::drawScrollbars() {
+    if (scrollMarks_.empty()) return;
+    const std::vector<Rect> zones = ui_.interactiveRects();
+    const std::vector<bool> covers = ui_.interactiveCovers();
+    const f32 bw   = layout_.dp(theme::SPACE_XS_DP);
+    const f32 off  = layout_.dp(2.f);
+    const f32 minH = layout_.dp(theme::SPACE_L_DP);
+    auto hits = [&](const Rect& r, bool coversOnly) {
+        for (usize k = 0; k < zones.size() && k < covers.size(); ++k) {
+            if (coversOnly && !covers[k]) continue;
+            const Rect& z = zones[k];
+            if (z.x < r.x + r.w && r.x < z.x + z.w && z.y < r.y + r.h && r.y < z.y + z.h)
+                return true;
+        }
+        return false;
+    };
+    for (auto& m : scrollMarks_) {
+        const Scroll& sc = *m.scroll;
+        const Rect& v = m.view;
+        if (sc.maxOffset < 0.5f || v.w <= bw * 2.f || v.h <= minH) continue;
+        Rect track{ v.x + v.w + off, v.y, bw, v.h };
+        if (track.x + track.w > (f32)screenW_ - off || hits(track, false))
+            track.x = v.x + v.w - bw;
+        if (hits(track, true)) continue;
+        const f32 content = v.h + sc.maxOffset;
+        const f32 th = std::max(minH, v.h * v.h / content);
+        const f32 t  = std::clamp(sc.offset / sc.maxOffset, 0.f, 1.f);
+        ui_.rect(track.x, track.y, track.w, track.h, theme::Stroke);
+        ui_.rect(track.x, track.y + (track.h - th) * t, track.w, th, theme::TextSecondary);
+        m.track = track;
+    }
 }
 
 void UiSystem::updateSlotDrag(items::Inventory& inv) {

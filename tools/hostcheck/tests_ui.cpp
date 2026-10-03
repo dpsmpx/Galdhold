@@ -4487,6 +4487,96 @@ void testSettingsValuesHaveUnits() {
 }
 
 // ------------------------------------------------------------
+// У списка со скрытым содержимым — полоса прокрутки
+// (docs/audits/UI_UX_AUDIT_V1.md, И18, И26).
+//
+// Полоса была только у настроек. В журнале было видно пять заданий
+// из восьми, и список обрывался ровно по границе строки — о трёх
+// скрытых ничего не говорило; навыки на тесном телефоне — четыре ряда
+// из восьми. Теперь полосу получает каждый список, который листается
+// пальцем, — проверяются все экраны со списками.
+// ------------------------------------------------------------
+void testEveryScrollableListShowsBar() {
+    group("прокрутка: у списка со скрытым — полоса, и она ничего не закрывает");
+
+    struct Sz { i32 w, h, dpi; };
+    const Sz SIZES[] = { { 2400, 1080, 420 }, { 1600, 720, 270 },
+                         { 1280, 720, 320 },  { 1920, 1080, 160 } };
+    struct Sc { ui::Screen s; i32 tab; const char* name; };
+    const Sc SCREENS[] = {
+        { ui::Screen::PauseMenu, -1, "пауза" },        { ui::Screen::Inventory, -1, "сумка" },
+        { ui::Screen::Settings, 0, "настройки 0" },    { ui::Screen::Settings, 1, "настройки 1" },
+        { ui::Screen::Settings, 2, "настройки 2" },    { ui::Screen::Settings, 3, "настройки 3" },
+        { ui::Screen::Settings, 4, "настройки 4" },    { ui::Screen::SkillTree, -1, "навыки" },
+        { ui::Screen::QuestLog, -1, "журнал" },        { ui::Screen::SaveLoad, -1, "сохранение" },
+        { ui::Screen::Crafting, -1, "ремесло" },       { ui::Screen::Trade, -1, "торговля" },
+        { ui::Screen::Enchant, -1, "зачарование" },    { ui::Screen::Worlds, -1, "миры" },
+        { ui::Screen::Legal, -1, "правовая информация" },
+    };
+
+    std::string missing, misplaced;
+    int hiddenLists = 0;
+    bool questsHidden = false, skillsHidden = false;
+    for (const Sz& sz : SIZES) {
+        for (const Sc& sc : SCREENS) {
+            UiRig rig(sz.w, sz.h, sz.dpi);
+            if (auto* inv = rig.pl.inventory())
+                for (u16 id = 1; id < items::ITEM_COUNT; ++id)
+                    if (items::items().get(id).name) inv->addItem(id, 1);
+            if (auto* log = rig.pl.questLog())
+                for (int k = 0; k < 8; ++k) {
+                    quests::Quest q{};
+                    q.id = quests::nextQuestId();
+                    q.tmpl.type = quests::QuestType::Kill;
+                    q.tmpl.difficulty = quests::QuestDifficulty::Normal;
+                    q.tmpl.targetMobId = mobs::MOB_WOLF;
+                    q.tmpl.requiredCount = 6;
+                    q.state = quests::QuestState::Active;
+                    q.ownerId = rig.reg.stableId(rig.pl.entity());
+                    const ecs::Entity qe = rig.reg.create();
+                    rig.reg.add(qe, q);
+                    log->addActive(qe);
+                }
+            for (u32 p = 0; p < 3; ++p)
+                for (u32 s = 0; s < 3; ++s) {
+                    save::SlotMeta& m = rig.sys.slotMeta[p][s];
+                    m.exists = true;
+                    m.seed = 100 + p * 3 + s;
+                    std::snprintf(m.worldName, sizeof(m.worldName), "World %u", p * 3 + s);
+                }
+            rig.sys.screen = sc.s;
+            if (sc.tab >= 0) rig.sys.settingsTab = (ui::SettingsTab)sc.tab;
+            rig.frame();
+            rig.frame();   // границы прокрутки — из прошлого кадра у части списков
+
+            const auto zones = rig.sys.interactiveRects();
+            for (const auto& m : rig.sys.scrollMarks()) {
+                if (!m.scroll || m.scroll->maxOffset < 0.5f) continue;
+                ++hiddenLists;
+                if (sc.s == ui::Screen::QuestLog && sz.w == 1280) questsHidden = true;
+                if (sc.s == ui::Screen::SkillTree && sz.w == 1280) skillsHidden = true;
+                char tag[96];
+                std::snprintf(tag, sizeof(tag), " %dx%d@%d %s;", sz.w, sz.h, sz.dpi, sc.name);
+                const ui::Rect& b = m.track;
+                if (b.w <= 0.f || b.h <= 0.f) { missing += tag; continue; }
+                bool bad = b.x < 0.f || b.x + b.w > (f32)sz.w ||
+                           b.y < m.view.y - 0.5f || b.y + b.h > m.view.y + m.view.h + 0.5f;
+                for (const ui::Rect& z : zones)
+                    bad |= rectsOverlap(b, z);
+                if (bad) misplaced += tag;
+            }
+        }
+    }
+    check(questsHidden && skillsHidden,
+          "на тесном телефоне журнал из восьми заданий и навыки прячут часть списка");
+    std::string m = "у каждого из " + std::to_string(hiddenLists) +
+                    " списков со скрытым — полоса:" + (missing.empty() ? " да" : missing);
+    check(missing.empty(), m.c_str());
+    m = "полоса в своём окне по высоте и не на кнопках:" + (misplaced.empty() ? " да" : misplaced);
+    check(misplaced.empty(), m.c_str());
+}
+
+// ------------------------------------------------------------
 // Подсказка редактора раскладки и подобранное — мимо кнопок боя
 // (docs/audits/UI_UX_AUDIT_V1.md, И12, И13).
 //

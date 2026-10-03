@@ -352,6 +352,7 @@ void UiSystem::buildFrame(player::Player& player,
     ui_.beginFrame();
     actor_ = &player;
     world_ = &world;
+    scrollMarks_.clear();
 
     // Обновляем кэш ресурсов
     {
@@ -465,6 +466,8 @@ void UiSystem::buildFrame(player::Player& player,
         }
     }
 
+    // Полосы прокрутки — поверх списков, но под тем, что выше экрана.
+    drawScrollbars();
     drawDragOverlay();
     drawStatusToast();
     // Подтверждение — поверх всего: оно модальное.

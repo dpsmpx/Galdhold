@@ -689,6 +689,15 @@ public:
     SettingsLayout settingsLayout() const;
     /// Раскладка редактора кнопок — та, по которой он рисует.
     ButtonLayoutUi buttonLayoutUi() const;
+    /// Прокручиваемый список кадра: его окно и, если содержимое
+    /// скрыто и полоса нарисована, — её дорожка.
+    struct ScrollMark {
+        const Scroll* scroll = nullptr;
+        Rect view{};
+        Rect track{};
+    };
+    /// Списки, отмеченные в последнем кадре (feedScrollDrag).
+    const std::vector<ScrollMark>& scrollMarks() const { return scrollMarks_; }
     /// Задевает ли прямоугольник видимую экранную кнопку (её круг
     /// касания, расширенный на gap).
     bool overTouchButtons(const Rect& r, f32 gap = 0.f) const;
@@ -1274,7 +1283,13 @@ private:
     /// `blocked` — не начинать прокрутку с этого касания: в
     /// инвентаре палец, опущенный на занятую ячейку, несёт предмет,
     /// а не листает. Начатую прокрутку это не прерывает.
+    ///
+    /// Заодно отмечает список для полосы прокрутки: её рисует
+    /// drawScrollbars после всего экрана, одним видом для всех.
     void feedScrollDrag(Scroll& sc, const Rect& area, bool blocked = false);
+    /// Полосы прокрутки у отмеченных в этом кадре списков, где скрыто
+    /// содержимое (docs/audits/UI_UX_AUDIT_V1.md, И18, И26).
+    void drawScrollbars();
     /// Что за предмет и что с ним можно сделать.
     void drawItemDetails(player::Player& player, const Rect& cell, const Rect& view);
     /// Карточка у ячейки — сумка и навыки: сбоку и не поверх ячейки
@@ -1528,6 +1543,7 @@ private:
     /// не наоборот.
     std::vector<Notice> notices_;
     std::vector<PickupLine> pickups_;
+    std::vector<ScrollMark> scrollMarks_;
     Rect pickupFeedRect_{};
     u32  pickupFeedShown_ = 0;
 
