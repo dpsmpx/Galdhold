@@ -71,7 +71,7 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
     // поместившийся целиком, не рисуется и не ловит касаний.
     const Rect area = layout_.menuArea();
     const u32 cols = saveCardCols(layout_, area);
-    const auto grid = layout_.cardGrid(area, cols, ui::HudLayout::SAVE_CARD_H_DP);
+    const auto grid = layout_.cardGrid(area, cols, saveCardHeightDp());
     const u32 rows = (P * S + cols - 1) / cols;
     const f32 pad = layout_.dp(theme::SPACE_M_DP);
     const f32 line = ui_.textHeight(theme::TEXT_LABEL)
@@ -175,10 +175,21 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
     ui_.clearClip();
 }
 
+// Высота карточки сохранения — от её четырёх строк: заголовок слота,
+// имя мира, уровень и время, дата. С заголовком слота (И1, И9) строк
+// стало четыре, а высота осталась прежней — дата ложилась на нижнюю
+// рамку (docs/audits/UI_UX_AUDIT_V1.md, И22).
+f32 UiSystem::saveCardHeightDp() const {
+    const f32 pad  = layout_.dp(theme::SPACE_M_DP);
+    const f32 line = ui_.textHeight(theme::TEXT_LABEL) + layout_.dp(theme::SPACE_XS_DP);
+    const f32 px = pad * 2.f + line * 4.f - layout_.dp(theme::SPACE_XS_DP);
+    return std::max(ui::HudLayout::SAVE_CARD_H_DP, px / layout_.dp(1.f));
+}
+
 Rect UiSystem::saveCardRect(u32 p, u32 s) const {
     const Rect area = layout_.menuArea();
     const u32 cols = saveCardCols(layout_, area);
-    const auto grid = layout_.cardGrid(area, cols, ui::HudLayout::SAVE_CARD_H_DP);
+    const auto grid = layout_.cardGrid(area, cols, saveCardHeightDp());
     const u32 i = p * save::SaveSlotManager::NUM_SLOTS + s;
     Rect cell = grid.at(i % cols, i / cols);
     cell.y -= saveScroll.offset;
@@ -838,10 +849,10 @@ void UiSystem::drawGenLayersScreen() {
     }
 
     // ---- Слой: назад, имя, вперёд ----
-    drawButton(L.prev, "<", ButtonTone::Normal, true, [this]() {
+    drawButton(L.prev, "\xE2\x86\x90", ButtonTone::Normal, true, [this]() {
         genView.layer = (genView.layer + count - 1) % count;
     });
-    drawButton(L.next, ">", ButtonTone::Normal, true, [this]() {
+    drawButton(L.next, "\xE2\x86\x92", ButtonTone::Normal, true, [this]() {
         genView.layer = (genView.layer + 1) % count;
     });
     {
@@ -1171,20 +1182,26 @@ void UiSystem::drawNewWorldScreen() {
                  small, theme::TextSecondary);
 
         const f32 ty = r.y + r.h - pad - ui_.textHeight(theme::TEXT_BODY);
+        const f32 caretW = layout_.dp(theme::STROKE_SELECTED_DP);
+        const f32 caretGap = layout_.dp(theme::SPACE_XS_DP);
         if (te.empty()) {
             // Подсказка серым: пустое поле без неё не объясняет, что
-            // будет, если ничего не набирать.
-            ui_.text(hint, r.x + pad, ty, theme::TEXT_BODY, theme::TextDisabled);
+            // будет, если ничего не набирать. У набираемого поля она —
+            // правее курсора: курсор стоял поверх её первой буквы
+            // (docs/audits/UI_UX_AUDIT_V1.md, И22).
+            const f32 hx = r.x + pad + (focused ? caretW + caretGap : 0.f);
+            ui_.text(hint, hx, ty, ui_.fitScale(hint, r.x + r.w - pad - hx, theme::TEXT_BODY),
+                     theme::TextDisabled);
         } else {
             ui_.text(te.text(), r.x + pad, ty, theme::TEXT_BODY,
                      theme::TextPrimary);
         }
-        // Курсор виден только у того поля, которое набирают.
+        // Курсор виден только у того поля, которое набирают: после
+        // набранного, а в пустом — в самом начале.
         if (focused) {
-            const f32 tw = te.empty() ? 0.f : ui_.textWidth(te.text(), theme::TEXT_BODY);
-            ui_.rect(r.x + pad + tw + layout_.dp(theme::SPACE_XS_DP), ty,
-                     layout_.dp(theme::STROKE_SELECTED_DP),
-                     ui_.textHeight(theme::TEXT_BODY), theme::Accent);
+            const f32 cx = te.empty() ? r.x + pad
+                         : r.x + pad + ui_.textWidth(te.text(), theme::TEXT_BODY) + caretGap;
+            ui_.rect(cx, ty, caretW, ui_.textHeight(theme::TEXT_BODY), theme::Accent);
         }
     };
 

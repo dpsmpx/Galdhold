@@ -105,10 +105,16 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
         ui_.rect(r.x, r.y, r.w, r.h,
                  pressed ? theme::Accent
                          : (active ? theme::PanelRaised : theme::Panel));
-        ui_.rectOutline(r.x, r.y, r.w, r.h,
-                        layout_.dp(active ? theme::STROKE_SELECTED_DP
-                                          : theme::STROKE_DP),
-                        active ? theme::Accent : theme::Stroke);
+        // Активная — подчёркиванием `Accent` 3 dp, как велит
+        // дизайн-система (§7), а не толстой рамкой акцента: ею же
+        // показан включённый переключатель, и на вкладке «Управление»
+        // выбранная вкладка и «Джойстик слева: вкл» выглядели одинаково
+        // (docs/audits/UI_UX_AUDIT_V1.md, И25).
+        ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP), theme::Stroke);
+        if (active && !pressed) {
+            const f32 u = layout_.dp(theme::STROKE_SELECTED_DP);
+            ui_.rect(r.x, r.y + r.h - u, r.w, u, theme::Accent);
+        }
         // Подпись вкладки — основным текстом: мелкие подписи
         // настроек и были главной жалобой на читаемость. Узкая
         // вкладка ужимает её, а не выпускает за рамку.
@@ -117,7 +123,7 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
         const f32 tw = ui_.textWidth(tabNames[i], ts);
         ui_.text(tabNames[i], r.x + (r.w - tw) * 0.5f,
                  r.y + (r.h - ui_.textHeight(ts)) * 0.5f,
-                 ts, pressed ? theme::Ink : theme::TextPrimary);
+                 ts, pressed ? theme::Ink : (active ? theme::TextPrimary : theme::TextSecondary));
     }
 
     auto& s = cfg::settings();

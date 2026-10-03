@@ -40,6 +40,11 @@ bool sliderWidget(UiContext& ui,
                   SliderUnit unit = SliderUnit::Plain,
                   float base = 1.f);
 
+/// Признак включённости переключателя — маленький тумблер справа,
+/// dp: дорожка и бегунок в ней.
+constexpr float TOGGLE_SWITCH_W_DP = 32.f;
+constexpr float TOGGLE_SWITCH_H_DP = 16.f;
+
 /// Переключатель и выбор из списка ТОЛЬКО РИСУЮТ.
 ///
 /// Интерактивную область заводит место вызова: оно одно знает, что

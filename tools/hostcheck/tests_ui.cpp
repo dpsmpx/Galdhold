@@ -4487,6 +4487,137 @@ void testSettingsValuesHaveUnits() {
 }
 
 // ------------------------------------------------------------
+// Шероховатости (docs/audits/UI_UX_AUDIT_V1.md, И22–И25).
+//
+// Клавиатура писала «<-» и «___», слои — «<» и «>»; у материала было
+// «Дерево 12 / 1» — где «есть», где «нужно», не сказано; у станка
+// экран ремесла был тем же, что на ходу; выбранная вкладка и
+// включённый переключатель были одной толстой рамкой акцента.
+// ------------------------------------------------------------
+void testRoughEdgesSmoothed() {
+    group("шероховатости: значки, «нужно / есть», станок, вкладка и тумблер");
+    crafting::recipes();
+    config::L().setLanguage(config::Language::Russian);
+
+    auto seenOn = [](UiRig& rig) {
+        std::vector<std::string> seen;
+        rig.sys.setTextSink(&seen);
+        rig.frame();
+        rig.sys.setTextSink(nullptr);
+        return seen;
+    };
+    auto has = [](const std::vector<std::string>& seen, const std::string& s) {
+        for (const auto& x : seen) if (x == s) return true;
+        return false;
+    };
+
+    // ---- И22: значки, а не ASCII ----
+    {
+        UiRig rig(2400, 1080, 420);
+        rig.sys.screen = ui::Screen::NewWorld;
+        const auto kb = seenOn(rig);
+        rig.sys.screen = ui::Screen::GenLayers;
+        const auto gl = seenOn(rig);
+        check(!has(kb, "<-") && !has(kb, "___") && has(kb, "\xE2\x86\x90") &&
+              has(kb, "\xE2\x90\xA3"), "клавиатура: «стереть» и пробел — значками");
+        check(!has(gl, "<") && !has(gl, ">") && has(gl, "\xE2\x86\x90") &&
+              has(gl, "\xE2\x86\x92"), "слои листаются стрелками, а не «<» и «>»");
+    }
+
+    // ---- И23, И24: ремесло ----
+    {
+        // Первый рецепт станка — по порядку реестра: на ходу список идёт
+        // в нём же.
+        const auto& all = crafting::recipes().all();
+        i32 firstStation = -1;
+        crafting::StationType st = crafting::StationType::None;
+        for (usize i = 0; i < all.size(); ++i)
+            if (all[i].station != crafting::StationType::None) {
+                firstStation = (i32)i; st = all[i].station; break;
+            }
+        check(firstStation > 0, "в реестре есть и ручные рецепты, и рецепты станков");
+
+        UiRig rig(2400, 1080, 420);
+        if (auto* inv = rig.pl.inventory()) inv->addItem(items::ITEM_WOOD, 12);
+        rig.sys.screen = ui::Screen::Crafting;
+        rig.sys.selectedRecipeIdx = 0;
+        const auto hand = seenOn(rig);
+        bool needHave = false, oldForm = false;
+        for (const auto& s : hand) {
+            needHave |= s.find("нужно") != std::string::npos && s.find("есть") != std::string::npos;
+            unsigned a = 0, b = 0;
+            char tail[8];
+            const auto bar = s.rfind(" / ");
+            if (bar != std::string::npos &&
+                std::sscanf(s.c_str() + (bar > 3 ? bar - 3 : 0), "%u / %u%7s", &a, &b, tail) >= 2)
+                oldForm = true;
+        }
+        check(needHave && !oldForm, "материал — «нужно N, есть M», а не «12 / 1»");
+
+        char want[96];
+        std::snprintf(want, sizeof(want), config::tr("Station: %s"), crafting::stationName(st));
+        bool stationLine = false;
+        for (const auto& s : hand) stationLine |= s.rfind(config::tr("Station: %s"), 0) == 0 ||
+                                                  s.find("Станок:") == 0;
+        check(!stationLine, "у ручного рецепта строки станка нет");
+
+        if (firstStation > 0) {
+            rig.sys.selectedRecipeIdx = firstStation;
+            const auto away = seenOn(rig);
+            check(has(away, want), "у рецепта станка — какой станок нужен");
+
+            rig.sys.nearbyStation = st;
+            rig.sys.selectedRecipeIdx = 0;
+            const auto at = seenOn(rig);
+            check(has(at, want), "у станка его рецепт — первым");
+            check(has(at, crafting::stationName(st)), "и строка рецепта помечена станком");
+        }
+    }
+
+    // ---- И25: вкладка — подчёркиванием, переключатель — тумблером ----
+    {
+        UiRig rig(2400, 1080, 420);
+        rig.sys.screen = ui::Screen::Settings;
+        rig.sys.settingsTab = ui::SettingsTab::Input;
+        config::settings() = config::Settings{};
+        rig.frame();
+        const f32 dp1 = rig.sys.layout().dp(1.f);
+        const f32 W = 2400.f, H = 1080.f;
+        struct Box { f32 x0, y0, x1, y1; };
+        std::vector<Box> accent;
+        const auto& v = rig.sys.frameVertices();
+        const ui::UiColor A = ui::theme::Accent;
+        for (usize i = 0; i + 5 < v.size(); i += 6) {
+            if (v[i].uv.x >= 0.f) continue;
+            if (v[i].r != ((A >> 24) & 0xFF) || v[i].g != ((A >> 16) & 0xFF) ||
+                v[i].b != ((A >> 8) & 0xFF)) continue;
+            Box b{ 1e9f, 1e9f, -1e9f, -1e9f };
+            for (usize k = 0; k < 6; ++k) {
+                const f32 x = (v[i + k].pos.x * 0.5f + 0.5f) * W;
+                const f32 y = (v[i + k].pos.y * 0.5f + 0.5f) * H;
+                b.x0 = std::min(b.x0, x); b.y0 = std::min(b.y0, y);
+                b.x1 = std::max(b.x1, x); b.y1 = std::max(b.y1, y);
+            }
+            accent.push_back(b);
+        }
+        const ui::Rect tab = rig.sys.settingsTabRect((u32)ui::SettingsTab::Input);
+        bool underline = false, topEdge = false, knob = false;
+        for (const Box& b : accent) {
+            const f32 w = b.x1 - b.x0, h = b.y1 - b.y0;
+            if (std::fabs(w - tab.w) < 1.f && std::fabs(b.y1 - (tab.y + tab.h)) < 1.f &&
+                std::fabs(h - ui::theme::STROKE_SELECTED_DP * dp1) < 1.f) underline = true;
+            if (std::fabs(w - tab.w) < 1.f && std::fabs(b.y0 - tab.y) < 1.f) topEdge = true;
+            if (std::fabs(w - ui::TOGGLE_SWITCH_W_DP * dp1) < 1.5f &&
+                std::fabs(h - ui::TOGGLE_SWITCH_H_DP * dp1) < 1.5f) knob = true;
+        }
+        check(underline && !topEdge, "выбранная вкладка — подчёркиванием, без рамки акцента");
+        check(config::settingsConst().joystickLeftHanded && knob,
+              "включённый переключатель — своим тумблером");
+    }
+    config::L().setLanguage(config::Language::English);
+}
+
+// ------------------------------------------------------------
 // Пауза — одним блоком по центру (docs/audits/UI_UX_AUDIT_V1.md, И16).
 //
 // Разделы стояли узким столбцом у левого края, статистика — у правого,
@@ -5290,6 +5421,29 @@ void testRussianTextIsActuallyDrawn() {
         }
     }
     check(missing == 0, "каждый символ русской таблицы имеет глиф");
+
+    // ---- 7. И словарь содержимого рисуется ----
+    //
+    // Ёлочки стояли в словаре (`lang/ru.toml`), а таблица выше его не
+    // видит: «Нужен навык «Мастер ремесла»» рисовалось с пустыми
+    // клетками вместо кавычек (docs/audits/UI_UX_AUDIT_V1.md, И22).
+    int dictMissing = 0;
+    for (const config::ContentPair& pr : config::contentTranslations(config::Language::Russian)) {
+        const std::string& v = pr.tr;
+        for (usize i = 0; i < v.size(); ) {
+            const u32 cp = ui::utf8Next(v.data(), v.size(), i);
+            if (cp == (u32)'\n' || ui::glyphIndex(cp) >= 0) continue;
+            if (++dictMissing <= 5) {
+                char msg[256];
+                std::snprintf(msg, sizeof(msg), "словарь: «%s» — символ U+%04X рисовать нечем",
+                              pr.tr.c_str(), (unsigned)cp);
+                check(false, msg);
+            }
+        }
+    }
+    check(dictMissing == 0, "каждый символ словаря содержимого имеет глиф");
+    check(ui::glyphIndex(0x00AB) >= 0 && ui::glyphIndex(0x00BB) >= 0 &&
+          ui::glyphIndex(0x00AB) != ui::glyphIndex('<'), "ёлочки — свои знаки, не «<»");
     config::L().setLanguage(config::Language::English);
 }
 

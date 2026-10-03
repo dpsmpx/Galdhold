@@ -762,9 +762,9 @@ void UiSystem::drawKeyboard(Rect area) {
 
     keyCap(L.pageRect(), keyPageName(nextKeyPage(keyPage)), true,
            [this]() { keyPage = nextKeyPage(keyPage); });
-    keyCap(L.spaceRect(), "___", true,
+    keyCap(L.spaceRect(), "\xE2\x90\xA3", true,
            [this]() { activeField().insert((u32)' '); });
-    keyCap(L.backspaceRect(), "<-", true,
+    keyCap(L.backspaceRect(), "\xE2\x86\x90", true,
            [this]() { activeField().backspace(); });
 }
 

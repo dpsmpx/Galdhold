@@ -43,6 +43,14 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
 
     std::vector<crafting::AvailableRecipe> available;
     crafting::gatherAvailable(ctx, available);
+    // У станка его рецепты — первыми: подошёл к наковальне — видишь,
+    // что на ней делают, а не тот же список, что на ходу
+    // (docs/audits/UI_UX_AUDIT_V1.md, И24). Порядок внутри — прежний.
+    if (nearbyStation != crafting::StationType::None)
+        std::stable_partition(available.begin(), available.end(),
+                              [this](const crafting::AvailableRecipe& a) {
+                                  return a.recipe->station == nearbyStation;
+                              });
 
     // Починка — в том же списке, первыми строками: поношенное видно
     // сразу, как открыл ремесло, и отдельной вкладки искать не надо.
@@ -81,8 +89,14 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
 
     // Строка списка: значок, название, строка стоимости и причина,
     // если сейчас нельзя.
+    //
+    // `station` — станок рецепта: его имя меткой справа в строке
+    // названия, акцентом — если игрок у этого станка. Без метки рецепты
+    // станков не отличались от ручных, и что даёт подход к станку,
+    // видно не было (И24).
     auto drawRow = [&](const Rect& rr, i32 idx, u16 icon, const char* name,
-                       const char* costLine, crafting::CraftStatus status) {
+                       const char* costLine, crafting::CraftStatus status,
+                       crafting::StationType station = crafting::StationType::None) {
         const bool canNow = (status == crafting::CraftStatus::Ok);
         const bool isSel  = (selectedRecipeIdx == idx);
 
@@ -111,16 +125,34 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
                      rr.y + layout_.dp(theme::SPACE_XS_DP), iconS, COL_WHITE);
         const f32 tx = rr.x + iconS + layout_.dp(theme::SPACE_M_DP);
         f32 ty = rr.y + layout_.dp(theme::SPACE_XS_DP);
-        ui_.text(name, tx, ty, theme::TEXT_LABEL, main);
-        ty += ui_.textHeight(theme::TEXT_LABEL) + layout_.dp(theme::SPACE_XS_DP);
         // Состав и причина отказа — то, что игрок обязан прочесть:
         // не мельче Label (§9; docs/audits/UI_UX_AUDIT_V1.md, И10).
         const f32 textW = rr.x + rr.w - tx - layout_.dp(theme::SPACE_S_DP);
+        f32 nameW = textW;
+        if (station != crafting::StationType::None) {
+            const char* tag = crafting::stationName(station);
+            const f32 tw = ui_.textWidth(tag, theme::TEXT_LABEL);
+            const bool here = station == nearbyStation;
+            ui_.text(tag, rr.x + rr.w - layout_.dp(theme::SPACE_S_DP) - tw, ty,
+                     theme::TEXT_LABEL, pressed ? theme::Ink
+                                       : here ? theme::Accent : theme::TextSecondary);
+            nameW = std::max(0.f, textW - tw - layout_.dp(theme::SPACE_M_DP));
+        }
+        ui_.text(name, tx, ty, ui_.fitScale(name, nameW, theme::TEXT_LABEL), main);
+        ty += ui_.textHeight(theme::TEXT_LABEL) + layout_.dp(theme::SPACE_XS_DP);
         ui_.text(costLine, tx, ty, ui_.fitScale(costLine, textW, theme::TEXT_LABEL), sub);
         ty += ui_.textHeight(theme::TEXT_LABEL)
             + layout_.dp(theme::SPACE_XS_DP);
         if (!canNow) {
+            // «Нужен станок» — с его именем: какой, иначе не узнать.
+            char whyBuf[96];
             const char* why = crafting::statusString(status);
+            if (status == crafting::CraftStatus::MissingStation &&
+                station != crafting::StationType::None) {
+                std::snprintf(whyBuf, sizeof(whyBuf), cfg::tr("Requires station: %s"),
+                              crafting::stationName(station));
+                why = whyBuf;
+            }
             ui_.text(why, tx, ty, ui_.fitScale(why, textW, theme::TEXT_LABEL),
                      pressed ? theme::Ink : theme::Danger);
         }
@@ -171,11 +203,15 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
                           items::items().name(r.output.itemId), (unsigned)r.output.count);
         else
             std::snprintf(outName, sizeof(outName), "%s", items::items().name(r.output.itemId));
-        drawRow(rr, idx, r.output.itemId, outName, costLine, ar.status);
+        drawRow(rr, idx, r.output.itemId, outName, costLine, ar.status, r.station);
     }
     ui_.clearClip();
 
-    // Строка материала в правой панели: значок, имя, «есть / нужно».
+    // Строка материала в правой панели: значок, имя, «нужно N, есть M».
+    //
+    // Было «Дерево 12 / 1»: какое число — сколько есть, а какое —
+    // сколько нужно, приходилось угадывать (docs/audits/UI_UX_AUDIT_V1.md,
+    // И23). Теперь оба названы словами; не влезает — переносится.
     const Rect act = layout_.primaryAction();
     auto materialLine = [&](f32 px, f32& py, u16 itemId, u32 need) {
         // Ниже кнопки действия материалы не пишем: она стоит на своём
@@ -183,16 +219,18 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
         // неё.
         if (py + ui_.textHeight(theme::TEXT_LABEL) > act.y) return;
         const u32 have = inv->countOf(itemId);
-        char line[128];
-        std::snprintf(line, sizeof(line), "%s  %u / %u",
-                      items::items().name(itemId), (unsigned)have, (unsigned)need);
+        char line[160];
+        std::snprintf(line, sizeof(line), cfg::tr("%s: need %u, have %u"),
+                      items::items().name(itemId), (unsigned)need, (unsigned)have);
         const f32 smallS = ui_.textHeight(theme::TEXT_LABEL) * 1.4f;
         itemIcon(ui_, itemId, px + layout_.dp(theme::SPACE_S_DP),
                      py - (smallS - ui_.textHeight(theme::TEXT_LABEL)) * 0.5f,
                      smallS, COL_WHITE);
-        ui_.text(line, px + layout_.dp(theme::SPACE_S_DP) * 2.f + smallS, py,
-                 theme::TEXT_LABEL, have >= need ? theme::TextPrimary : theme::Danger);
-        py += ui_.textHeight(theme::TEXT_LABEL) + layout_.dp(theme::SPACE_S_DP);
+        const f32 tx = px + layout_.dp(theme::SPACE_S_DP) * 2.f + smallS;
+        const f32 h = ui_.textWrapped(line, tx, py, pane.x + pane.w - pad - tx,
+                                      theme::TEXT_LABEL,
+                                      have >= need ? theme::TextPrimary : theme::Danger);
+        py += h + layout_.dp(theme::SPACE_S_DP);
     };
     // Заголовок панели: значок в две высоты строки и название рядом.
     auto paneTitle = [&](f32 px, f32& py, u16 itemId, const char* name) {
@@ -279,6 +317,15 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
             std::snprintf(lvlBuf, sizeof(lvlBuf), cfg::tr("Level %u"),
                           (unsigned)r.requiredLevel);
             paneLine(lvlBuf, theme::TextSecondary);
+
+            // Где делают — если не руками.
+            if (r.station != crafting::StationType::None) {
+                char stBuf[96];
+                std::snprintf(stBuf, sizeof(stBuf), cfg::tr("Station: %s"),
+                              crafting::stationName(r.station));
+                paneLine(stBuf, ar.status == crafting::CraftStatus::MissingStation
+                                    ? theme::Danger : theme::TextSecondary);
+            }
 
             // Чем работают: инструмент не тратится, но без него никак.
             if (r.tool != world::Tool::None) {

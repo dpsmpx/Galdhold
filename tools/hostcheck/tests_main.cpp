@@ -108,6 +108,7 @@ void testSkillTapSelectsNotSpends();
 void testCombatButtonsStayClear();
 void testEveryScrollableListShowsBar();
 void testPauseIsCentered();
+void testRoughEdgesSmoothed();
 void testInventoryShowsEverySlot();
 void testSortButtonOnEveryScreen();
 void testInventoryTapDoesOneThing();
@@ -396,6 +397,7 @@ int main(int argc, char** argv) {
     RUN(testCombatButtonsStayClear);
     RUN(testEveryScrollableListShowsBar);
     RUN(testPauseIsCentered);
+    RUN(testRoughEdgesSmoothed);
     RUN(testInventoryShowsEverySlot);
     RUN(testSortButtonOnEveryScreen);
     RUN(testInventoryTapDoesOneThing);

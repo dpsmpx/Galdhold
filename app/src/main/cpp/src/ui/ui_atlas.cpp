@@ -33,12 +33,17 @@ void UiAtlasData::glyphUv(int codepoint, float out[4]) const {
     out[0] = u0; out[1] = v0; out[2] = u1; out[3] = v1;
 }
 
+// Шрифт — сеткой 16 x 8 клеток 6x8 в полосе FONT_REGION_H; клетка
+// (16, 0) за сеткой — белый пиксель.
+static_assert(GLYPH_COUNT <= 16 * (FONT_REGION_H / 8), "шрифт не помещается в свою полосу атласа");
+
 UiAtlasData buildBaseAtlas() {
     UiAtlasData a;
     a.pixels.assign(a.width * a.height * 4, 0);
 
-    // 64 латинских плюс 33 кириллических — 97 клеток в сетке по 16.
-    // Атлас 128x64 даёт 128 клеток, так что расширять его не пришлось.
+    // 64 латинских плюс 42 кириллических и знаковых — 106 клеток в
+    // сетке по 16. Атлас 128x64 даёт 128 клеток, так что расширять
+    // его не пришлось.
     for (int ci = 0; ci < GLYPH_COUNT; ++ci) {
         int col = ci % 16;
         int row = ci / 16;
