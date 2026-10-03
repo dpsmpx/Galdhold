@@ -641,6 +641,45 @@ VoxelModel stick() {
     return m;
 }
 
+/// Листья: горсть сорванных листьев, а не блок кроны. Блок листвы —
+/// часть дерева, в руки он не идёт (решение автора, 3 октября 2026);
+/// значок — россыпь: пять листьев внахлёст, с жилкой посередине и
+/// черешком, один уже желтеет.
+VoxelModel leafPile() {
+    VoxelModel m = make(16, 3, 14, true);
+    B b{ m, 0x1EAFu };
+    struct Leaf { f32 cx, cz, angle, len, wid; i32 y; u32 color; };
+    const Leaf leaves[] = {
+        {  4.2f,  4.0f, -0.5f, 3.4f, 1.7f, 0, rgb(170, 168, 62) },   // желтеющий
+        { 11.6f,  3.8f,  1.2f, 3.6f, 1.8f, 0, rgb( 84, 143, 60) },
+        {  6.4f,  7.4f,  0.4f, 5.0f, 2.3f, 1, rgb( 96, 156, 64) },
+        { 11.0f,  9.0f, -1.0f, 4.4f, 2.1f, 2, rgb(116, 172, 72) },
+        {  4.8f, 10.8f,  2.4f, 3.8f, 1.9f, 2, rgb( 72, 126, 52) },
+    };
+    for (const Leaf& l : leaves) {
+        const f32 ca = std::cos(l.angle), sa = std::sin(l.angle);
+        for (i32 z = 0; z < m.sz; ++z)
+            for (i32 x = 0; x < m.sx; ++x) {
+                const f32 px = (f32)x + 0.5f - l.cx, pz = (f32)z + 0.5f - l.cz;
+                const f32 u = px * ca + pz * sa;      // вдоль листа
+                const f32 v = -px * sa + pz * ca;     // поперёк
+                const f32 t = u / l.len;
+                const f32 half = l.wid * (1.f - t * t);
+                // Лист — линза с острым кончиком, тёмная кромка отделяет
+                // его от соседа внахлёст; за основанием — черешок.
+                if (std::fabs(t) <= 1.f && std::fabs(v) <= half) {
+                    u32 c = l.color;
+                    if (std::fabs(v) < 0.5f && t < 0.85f) c = shade(l.color, 1.18f);   // жилка
+                    else if (std::fabs(v) > half - 0.75f)  c = shade(l.color, 0.70f);   // кромка
+                    b.put(x, l.y, z, c, 0.06f);
+                } else if (u < -l.len && u > -l.len - 1.8f && std::fabs(v) < 0.5f) {
+                    b.put(x, l.y, z, rgb(110, 92, 48), 0.05f);
+                }
+            }
+    }
+    return m;
+}
+
 /// Кремень: тёмный скол с острой светлой кромкой.
 VoxelModel flint() {
     VoxelModel m = make(8, 4, 7, false);
@@ -1114,6 +1153,7 @@ bool buildModel(u16 id, VoxelModel& out) {
         case ITEM_CLOTH:             out = cloth();            return true;
         case ITEM_DEEP_HEART:        out = deepHeart();        return true;
         case ITEM_STICK:             out = stick();            return true;
+        case ITEM_LEAVES:            out = leafPile();         return true;
         case ITEM_FLINT:             out = flint();            return true;
 
         case ITEM_FLINT_HATCHET:     out = hatchet(FLINT_HEAD, rgb(86, 122, 58), 10); return true;

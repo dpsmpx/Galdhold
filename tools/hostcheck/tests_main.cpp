@@ -210,6 +210,7 @@ void testBlockEconomy();
 void testStartFromNothing();
 void testHarvestRules();
 void testResourcesReachable();
+void testLeavesAreMaterial();
 void testMiningTakesTime();
 void testDurabilityAndRepair();
 void testPickupReadability();
@@ -512,6 +513,7 @@ int main(int argc, char** argv) {
     RUN(testStartFromNothing);
     RUN(testHarvestRules);
     RUN(testResourcesReachable);
+    RUN(testLeavesAreMaterial);
     RUN(testMiningTakesTime);
     RUN(testDurabilityAndRepair);
     RUN(testPickupReadability);

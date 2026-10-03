@@ -3490,6 +3490,53 @@ void testHarvestRules() {
 }
 
 // ------------------------------------------------------------
+// Листья — материал, а не блок (решение автора, 3 октября 2026).
+//
+// Крона — часть дерева: в руки она не идёт и обратно не ставится.
+// С неё падают листья и палки; значок листьев — россыпь, а не кубик
+// кроны в миниатюре.
+// ------------------------------------------------------------
+void testLeavesAreMaterial() {
+    group("листья: материал из кроны, а не блок игрока");
+    world::blocks();
+    items::items();
+
+    const items::ItemDef& d = items::items().get(items::ITEM_LEAVES);
+    check(d.name && d.category == items::ItemCategory::Material,
+          "листья — материал, поставить их нельзя");
+    check(items::items().blockToItem(world::LEAVES) == items::ITEM_NONE,
+          "блок листвы предметом не становится");
+    bool placesLeaves = false;
+    for (u16 id = 1; id < items::ITEM_COUNT; ++id) {
+        const items::ItemDef& o = items::items().get(id);
+        if (o.name && o.category == items::ItemCategory::Block && o.payload.blockId == world::LEAVES)
+            placesLeaves = true;
+    }
+    check(!placesLeaves, "ни один предмет не ставит листву");
+
+    // С кроны — всегда листья, часто палки и никогда блок листвы.
+    bool always = true, sticks = false, block = false;
+    for (u64 k = 0; k < 200; ++k) {
+        std::vector<items::ItemStack> out;
+        items::harvestDrops(world::LEAVES, 1, out, k);
+        bool leaves = false;
+        for (const auto& s : out) {
+            leaves |= s.itemId == items::ITEM_LEAVES;
+            sticks |= s.itemId == items::ITEM_STICK;
+            const items::ItemDef& o = items::items().get(s.itemId);
+            block |= o.category == items::ItemCategory::Block && o.payload.blockId == world::LEAVES;
+        }
+        always = always && leaves;
+    }
+    check(always && sticks && !block, "с кроны — листья и палки, блока нет");
+
+    // Значок — россыпь плашмя, а не блок в миниатюре (10 × 10 × 10).
+    const render::VoxelModel& md = items::itemModel(items::ITEM_LEAVES);
+    check(items::hasOwnModel(items::ITEM_LEAVES) && md.sy <= 3 && md.sx > md.sy * 3,
+          "значок листьев — плоская россыпь, а не кубик кроны");
+}
+
+// ------------------------------------------------------------
 // Всё нужное достижимо: от пустых рук до железа и золота.
 //
 // Перебор до неподвижной точки: что можно добыть тем, что уже есть,
