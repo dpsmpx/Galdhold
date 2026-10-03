@@ -670,20 +670,38 @@ public:
         return { left() + std::floor((sw - cw) * 0.5f), top() + std::floor((sh - ch) * 0.5f), cw, ch };
     }
 
-    /// Столбец HUD — в мерках холста: на том же месте от края холста,
-    /// что сам столбец от края рабочей области. Меню обходит его так же,
-    /// как на экране 16:9, где холст и есть экран, — на телефоне 20:9
-    /// и планшете 16:10 окно меню то же, а сам столбец остаётся у края.
-    Rect menuColumn() const {
-        const Rect c = hudLeftColumn(), k = canvas();
-        const bool atLeft = c.x <= left() + dp(theme::SPACE_L_DP) + 1.f;
-        const f32 x = atLeft ? k.x + (c.x - left()) : k.x + k.w - (right() - c.x);
-        return { x, k.y + (c.y - top()), c.w, c.h };
+    /// Тот же HUD на опорном холсте: та же точка и те же признаки,
+    /// размер — холст 960 x 540, без вырезов. По нему меню считает то,
+    /// что обходит, — столбец ресурсов и пояс: на настоящем экране они
+    /// зависят от его пропорции (на 20:9 пояс поднят, на 16:10 у
+    /// столбца больше места), а окно меню от неё зависеть не должно.
+    HudLayout canvasHud() const {
+        HudLayout r = *this;
+        r.w_ = dp(theme::CANVAS_W_DP);
+        r.h_ = dp(theme::CANVAS_H_DP);
+        r.si_ = SafeInsets{};
+        return r;
     }
-    /// Верх пояса — в мерках холста, по тому же правилу.
+
+    /// Столбец HUD — в мерках холста: на том месте холста, где он стоял
+    /// бы на экране ровно в холст. Меню обходит его так на любом
+    /// экране, а сам столбец остаётся у края экрана.
+    Rect menuColumn() const {
+        const HudLayout ref = canvasHud();
+        const Rect c = ref.hudLeftColumn(), k = canvas();
+        const bool atLeft = c.x <= ref.left() + dp(theme::SPACE_L_DP) + 1.f;
+        const f32 x = atLeft ? k.x + c.x : k.x + k.w - (ref.right() - c.x);
+        return { x, k.y + c.y, c.w, c.h };
+    }
+    /// Верх пояса — в мерках холста, по тому же правилу, и всегда как у
+    /// поднятого: плоский он или поднятый, решают круглые кнопки у краёв
+    /// экрана (на 20:9 он поднят, на 16:9 — нет), а окно меню одно и не
+    /// ложится на пояс ни в каком из видов.
     f32 menuHotbarTop() const {
+        const HudLayout ref = canvasHud();
         const Rect k = canvas();
-        return k.y + k.h - (bottom() - hotbar().y);
+        const f32 top = ref.hotbarRowBottom() - ref.hotbarSlotSize() - ref.hotbarRaisedHeadroom();
+        return k.y + k.h - (ref.bottom() - top);
     }
 
     /// С какой стороны и насколько меню отступает от столбца HUD.
@@ -1385,9 +1403,8 @@ public:
 
     /// Форма сумки.
     enum class InvShape : u8 {
-        Column,   ///< во всю ширину: сумка, под ней экипировка, под ней пояс
+        Column,   ///< исключение: холст уже окна (крупный масштаб) — столбец во всю ширину
         Square,   ///< окно: сумка рядами по поясу, справа экипировка, под сумкой пояс
-        Wide,     ///< окно: сумка рядами по 16, под ней экипировка и пояс одним рядом
     };
 
     /// Где лежат сетки сумки.
@@ -1401,38 +1418,36 @@ public:
         bool packed() const { return shape != InvShape::Column; }
     };
 
-    /// Сумка — окном по содержимому, а не во весь экран.
+    /// Сумка — окном по содержимому, одной формой на любом экране (Р16).
     ///
-    /// Число ячеек постоянное, а окно было во весь экран: на мониторе
-    /// и планшете сумка ложилась рядами вдоль верха, а ниже пустело
-    /// полэкрана под рамкой (решение автора, 3 октября 2026). Теперь
-    /// ячейки — обычного размера, а уложены плотно, и окно — по ним,
-    /// посередине области, как у паузы (подложка — `menuSheetAround`).
-    /// Первая форма, что влезает целиком:
+    /// Число ячеек постоянное, и окно — по ним: сумка рядами по ширине
+    /// пояса (9 x 3), справа экипировка столбцами той же высоты (2 x 3),
+    /// под сумкой пояс; ячейки обычного размера, окно посередине области,
+    /// подложка — по нему (`menuSheetAround`). Холст на любом экране один
+    /// (canvas), и форма одна: прежние «рядами по 16 на телефоне» и
+    /// «столбцом на узком экране» сняты решением автора 3 октября 2026.
     ///
-    /// - Square — сумка рядами по ширине пояса (9 x 3), справа от неё
-    ///   экипировка столбцами той же высоты (2 x 3), под сумкой пояс:
-    ///   монитор, планшет;
-    /// - Wide — сумка рядами по 16, под ней одним рядом экипировка,
-    ///   пустая ячейка и пояс: телефон, где Square не влезает в высоту;
-    /// - Column — прежний столбец во всю ширину: экипировка и пояс
-    ///   под сумкой отдельными рядами. Не влезает в высоту —
-    ///   листается (`UiSystem::invScroll`), а не отнимает место у
-    ///   ячеек: отнять пробовал, сумка тогда теряла все двадцать семь.
+    /// Исключения (Р16) — когда холст не влез при нижней границе
+    /// масштаба или при крупном масштабе игрока: окно выше области —
+    /// листается (`UiSystem::invScroll`), а не отнимает места у ячеек;
+    /// уже области — прежний столбец во всю ширину, тоже с прокруткой.
     ///
     /// Карточка предмета встаёт у ячейки в пределах окна
-    /// (UiSystem::drawItemDetails): у Wide места сбоку хватает кнопкам
-    /// в ряд, у Square карточка у средних ячеек ставит их столбиком.
-    /// `tailH` — высота того, что идёт под поясом (кнопка сортировки,
-    /// если ей не хватило строки заголовка).
+    /// (UiSystem::drawItemDetails); у средних ячеек ей мало места сбоку
+    /// для кнопок в ряд, и она ставит их столбиком. `tailH` — высота
+    /// того, что идёт под поясом (кнопка сортировки, если ей не хватило
+    /// строки заголовка).
     InvLayout invLayout(u32 bagN, u32 equipN, u32 beltN, f32 tailH = 0.f) const {
         const Rect a = menuArea();
         const f32 cell = dp(theme::TOUCH_REGULAR_DP);
         const f32 gap = dp(theme::SPACE_S_DP);
-        // Между сетками — место под подпись: её высота от плотности
-        // зависит, и зазор в 16 dp, в который она раньше помещалась,
-        // крупные буквы уже не вмещают — подпись легла бы на ячейки.
-        const f32 stripGap = textPx(theme::TEXT_LABEL) + gap * 2.f;
+        // Между сетками — место под подпись. Высота подписи — в точках,
+        // без округления до пикселя шрифта: иначе окно сумки на разной
+        // плотности выходило бы на 3–4 точки разным (Р16). Округлённая
+        // строка бывает выше на полпикселя шрифта на строку пикселей —
+        // её поднимает в зазор SPACE_S над подписью, на ячейки она не
+        // ложится.
+        const f32 stripGap = dp(7.f * theme::TEXT_LABEL * theme::TEXT_DP_PER_UNIT) + gap * 2.f;
         const auto span = [&](u32 n) { return (f32)n * (cell + gap) - gap; };
         // Полпикселя запаса: область ровно в N ячеек не должна терять
         // столбец или ряд на округлении.
@@ -1440,47 +1455,28 @@ public:
         const auto grid = [&](f32 x, f32 y, u32 cols, u32 rows, u32 n) {
             return cellGrid({ x, y, span(cols) + slack, span(rows) + slack }, n);
         };
-        // Окно посередине области.
-        const auto centred = [&](InvLayout& L, f32 w, f32 h) {
-            L.fits = w <= a.w + slack && h <= a.h + slack;
-            const f32 x = a.x + std::floor((a.w - w) * 0.5f);
-            const f32 y = a.y + std::floor((a.h - h) * 0.5f);
-            L.view = L.block = { x, y, w, h };
-            L.contentH = h;
-            return L.fits;
-        };
 
         // ---- Square ----
         {
-            InvLayout L;
-            L.shape = InvShape::Square;
             const u32 cols = beltN ? beltN : 1;
             const u32 rows = (bagN + cols - 1) / cols;
             const u32 eqCols = rows ? (equipN + rows - 1) / rows : equipN;
             const f32 side = dp(theme::SPACE_XL_DP);
             const f32 w = span(cols) + side + span(eqCols);
             const f32 h = stripGap + span(rows) + stripGap + cell + tailH;
-            if (centred(L, w, h)) {
-                const f32 x = L.block.x, y = L.block.y + stripGap;
+            if (w <= a.w + slack) {
+                InvLayout L;
+                L.shape = InvShape::Square;
+                L.fits = h <= a.h + slack;
+                const f32 x = a.x + std::floor((a.w - w) * 0.5f);
+                const f32 y0 = L.fits ? a.y + std::floor((a.h - h) * 0.5f) : a.y;
+                L.view = L.fits ? Rect{ x, y0, w, h } : Rect{ x, a.y, w, a.h };
+                L.block = { x, y0, w, std::min(h, L.view.h) };
+                L.contentH = h;
+                const f32 y = y0 + stripGap;
                 L.bag = grid(x, y, cols, rows, bagN);
                 L.equip = grid(x + span(cols) + side, y, eqCols, rows, equipN);
                 L.belt = grid(x, y + span(rows) + stripGap, cols, 1, beltN);
-                return L;
-            }
-        }
-        // ---- Wide ----
-        {
-            InvLayout L;
-            L.shape = InvShape::Wide;
-            const u32 cols = equipN + 1 + beltN;
-            const u32 rows = (bagN + cols - 1) / cols;
-            const f32 h = span(rows) + stripGap + cell + tailH;
-            if (centred(L, span(cols), h)) {
-                const f32 x = L.block.x, y = L.block.y;
-                const f32 rowY = y + span(rows) + stripGap;
-                L.bag = grid(x, y, cols, rows, bagN);
-                L.equip = grid(x, rowY, equipN, 1, equipN);
-                L.belt = grid(x + (f32)(equipN + 1) * (cell + gap), rowY, beltN, 1, beltN);
                 return L;
             }
         }
