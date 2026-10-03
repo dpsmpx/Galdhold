@@ -360,6 +360,7 @@ void UiSystem::buildFrame(player::Player& player,
     scrollMarks_.clear();
     if (screen != motionScreen_) { motionScreen_ = screen; motionAge_ = 0.f; }
     motionScrimFrom_ = motionFrom_ = MOTION_NONE;
+    menuSheet_ = Rect{};
 
     // Обновляем кэш ресурсов
     {

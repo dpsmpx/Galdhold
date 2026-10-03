@@ -184,6 +184,9 @@ struct PauseLayout {
     bool columns = true;
     /// Высота всего содержимого — для прокрутки.
     f32 contentH = 0.f;
+    /// Разделы и статистика целиком; пусто — не влезли и листаются.
+    /// По нему подложка обжимает паузу (drawMenuBackdrop).
+    Rect block{0.f, 0.f, 0.f, 0.f};
 };
 
 /// Раскладка главного меню: левая панель с названием и кнопками,
@@ -432,6 +435,9 @@ public:
     /// проверки «текст не вылезает из своей кнопки». В игре не зовётся.
     void setTextRunSink(std::vector<UiContext::TextRun>* sink) { ui_.setTextRunSink(sink); }
     std::vector<Rect> interactiveRects() const { return ui_.interactiveRects(); }
+    /// Подложка экрана меню в последнем кадре: во всю область или по
+    /// содержимому (drawMenuBackdrop).
+    Rect menuSheetRect() const { return menuSheet_; }
     std::vector<bool> interactiveClipped() const { return ui_.interactiveClipped(); }
     std::vector<bool> interactiveCovers() const { return ui_.interactiveCovers(); }
     /// Пикселей экрана на пиксель шрифта при ступени — как нарисует
@@ -1395,7 +1401,10 @@ private:
     /// раскладки: `rect(0, 0, screenW_, screenH_, rgba(10, 5, 30,
     /// 235))` и заголовок по доле ширины. Отсюда и разнобой фонов, и
     /// заголовки, лежащие на полосах HUD.
-    void drawMenuBackdrop(const char* title);
+    ///
+    /// `fit` — содержимое экрана, когда его мало: подложка обжимает
+    /// его (`HudLayout::menuSheetAround`), а не ложится во всю область.
+    void drawMenuBackdrop(const char* title, const Rect* fit = nullptr);
 
     void drawPauseMenu(player::Player& player);
     void drawInventory(player::Player& player);
@@ -1649,6 +1658,10 @@ private:
     /// Ряд фракции на экране репутации: название, отношение и
     /// полоса.
     static constexpr f32 REP_ROW_H_DP = 64.f;
+    /// Ряд фракции не шире: имя слева и полоса справа — рядом.
+    static constexpr f32 REP_ROW_MAX_W_DP = 560.f;
+    /// Уже ряд не бывает: имя фракции, отношение и полоса в строку.
+    static constexpr f32 REP_ROW_MIN_W_DP = 280.f;
 
     /// Ширина подписи «очки навыков» в строке заголовка.
     static constexpr f32 POINTS_LABEL_W_DP = 200.f;
@@ -1725,6 +1738,8 @@ private:
     usize  motionScrimFrom_ = MOTION_NONE;
     usize  motionFrom_ = MOTION_NONE;
     void applyOpenMotion();
+    /// Подложка экрана меню, нарисованная в этом кадре (пусто — без неё).
+    Rect menuSheet_{};
     Rect pickupFeedRect_{};
     u32  pickupFeedShown_ = 0;
 

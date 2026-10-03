@@ -747,6 +747,23 @@ public:
         return { x0, y0, std::max(0.f, x1 - x0), std::max(0.f, y1 - y0) };
     }
 
+    /// Подложка по содержимому — у экрана, где его мало (пауза,
+    /// атрибуты, репутация). Лист во всю область вокруг четырёх строк
+    /// читался пустым полем, а на планшете и мониторе — пустым на
+    /// три четверти. Поля — отступ панели со всех сторон: у краёв
+    /// области подложка выходит за неё на столько же, но не за экран.
+    Rect menuSheetAround(const Rect& content) const {
+        const Rect a = menuArea();
+        const f32 m = dp(theme::PANEL_PAD_DP);
+        const f32 bx0 = std::max(left(), a.x - m), by0 = std::max(top(), a.y - m);
+        const f32 bx1 = std::min(right(), a.x + a.w + m);
+        const f32 by1 = std::min(bottom(), a.y + a.h + m);
+        const f32 x0 = std::max(bx0, content.x - m), y0 = std::max(by0, content.y - m);
+        const f32 x1 = std::min(bx1, content.x + content.w + m);
+        const f32 y1 = std::min(by1, content.y + content.h + m);
+        return { x0, y0, std::max(0.f, x1 - x0), std::max(0.f, y1 - y0) };
+    }
+
     /// Заголовок меню — над областью содержимого.
     Rect menuTitle() const {
         const f32 pad = dp(theme::SPACE_XL_DP);

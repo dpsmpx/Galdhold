@@ -4257,7 +4257,28 @@ void testMenuScreensAreOpaque() {
             UiRig rig(sz.w, sz.h, sz.dpi, sz.pc);
             rig.sys.screen = sc.s;
             rig.frame();
-            const ui::Rect a = rig.sys.layout().menuArea();
+            // Подложка бывает и по содержимому (пауза, атрибуты,
+            // репутация): мерить — её, а всё нажимаемое под заголовком
+            // обязано лежать на ней.
+            const ui::Rect a = rig.sys.menuSheetRect();
+            {
+                const ui::Rect area = rig.sys.layout().menuArea();
+                const auto rects = rig.sys.interactiveRects();
+                const auto clipped = rig.sys.interactiveClipped();
+                for (usize i = 0; i < rects.size(); ++i) {
+                    const ui::Rect& r = rects[i];
+                    if (r.w <= 0.f || r.h <= 0.f || clipped[i] || r.y + r.h <= area.y) continue;
+                    if (r.x < a.x - 0.5f || r.y < a.y - 0.5f ||
+                        r.x + r.w > a.x + a.w + 0.5f || r.y + r.h > a.y + a.h + 0.5f) {
+                        ++bad;
+                        char m[160];
+                        std::snprintf(m, sizeof(m), "%dx%d @%d, %s: кнопка вне подложки",
+                                      sz.w, sz.h, sz.dpi, sc.name);
+                        check(false, m);
+                        break;
+                    }
+                }
+            }
             const auto& v = rig.sys.frameVertices();
 
             struct Tri { glm::vec2 p[3]; f32 alpha; };
@@ -4307,6 +4328,70 @@ void testMenuScreensAreOpaque() {
     std::snprintf(m, sizeof(m), "экранов проверено %d: сквозь содержимое — не больше, чем сквозь панель",
                   measured);
     check(bad == 0, m);
+}
+
+// ------------------------------------------------------------
+// Окно по содержимому (поручение автора, 3 октября 2026: ужать окна,
+// где поле много больше содержимого).
+//
+// Пауза, атрибуты и репутация — несколько строк. Лист во всю область
+// вокруг них на планшете пустовал на три четверти; теперь подложка
+// обжимает содержимое. Репутация вдобавок встаёт в два столбца, когда
+// пять фракций не влезают в высоту: на телефоне было видно три.
+// ------------------------------------------------------------
+void testCompactMenuWindows() {
+    group("окна по содержимому: пауза, атрибуты, репутация");
+    struct Sz { i32 w, h, dpi; bool pc = false; };
+    const Sz SIZES[] = { { 2400, 1080, 420 }, { 2000, 1200, 240 }, { 1920, 1080, 96, true },
+                         { 1280, 720, 320 } };
+    const ui::Screen SCREENS[] = { ui::Screen::PauseMenu, ui::Screen::Attributes,
+                                   ui::Screen::Reputation };
+    const char* NAMES[] = { "пауза", "атрибуты", "репутация" };
+    char m[200];
+    for (const Sz& sz : SIZES) {
+        for (u32 k = 0; k < 3; ++k) {
+            UiRig rig(sz.w, sz.h, sz.dpi, sz.pc);
+            rig.sys.screen = SCREENS[k];
+            rig.frame();
+            const ui::Rect s = rig.sys.menuSheetRect();
+            const ui::Rect full = rig.sys.layout().menuSheet();
+            const bool fits = SCREENS[k] != ui::Screen::PauseMenu
+                           || rig.sys.pauseLayout().block.w > 0.f;
+            // Влезло — окно меньше полного листа хотя бы по одной
+            // стороне; на планшете — заметно меньше по обеим.
+            const bool tablet = sz.w == 2000;
+            const bool smaller = tablet
+                ? (s.w < full.w * 0.75f && s.h < full.h * 0.75f)
+                : (s.w < full.w - 1.f || s.h < full.h - 1.f);
+            std::snprintf(m, sizeof(m), "%dx%d%s, %s: окно %.0fx%.0f из %.0fx%.0f",
+                          sz.w, sz.h, sz.pc ? " ПК" : "", NAMES[k],
+                          (double)s.w, (double)s.h, (double)full.w, (double)full.h);
+            check(!fits || smaller, m);
+            // И стоит по середине области — окна не жмутся к краю.
+            const ui::Rect a = rig.sys.layout().menuArea();
+            const f32 off = std::fabs((s.x + s.w * 0.5f) - (a.x + a.w * 0.5f));
+            std::snprintf(m, sizeof(m), "%dx%d%s, %s: окно по середине (сдвиг %.0f)",
+                          sz.w, sz.h, sz.pc ? " ПК" : "", NAMES[k], (double)off);
+            check(off <= rig.sys.layout().dp(1.f) * 2.f, m);
+        }
+        // Пять фракций видно всегда, а не три.
+        UiRig rig(sz.w, sz.h, sz.dpi, sz.pc);
+        rig.sys.screen = ui::Screen::Reputation;
+        std::vector<std::string> drawn;
+        rig.sys.setTextSink(&drawn);
+        rig.frame();
+        rig.sys.setTextSink(nullptr);
+        u32 seen = 0;
+        for (factions::FactionId f : { factions::FactionId::Villagers, factions::FactionId::Traders,
+                                       factions::FactionId::Mages, factions::FactionId::Bandits,
+                                       factions::FactionId::Wildlings }) {
+            for (const std::string& t : drawn)
+                if (t == factions::factionName(f)) { ++seen; break; }
+        }
+        std::snprintf(m, sizeof(m), "%dx%d%s: видно фракций %u из 5", sz.w, sz.h,
+                      sz.pc ? " ПК" : "", seen);
+        check(seen == 5, m);
+    }
 }
 
 // ------------------------------------------------------------
@@ -5563,7 +5648,7 @@ void testPlatesHaveCutCorners() {
                    cutAt(P.settings, ui::theme::CHAMFER_CELL_DP);
     for (const ui::Rect& r : P.entries) buttons &= cutAt(r, ui::theme::CHAMFER_CELL_DP);
     check(buttons, "кнопки паузы — срез 4 dp");
-    check(cutAt(rig.sys.layout().menuSheet(), ui::theme::CHAMFER_PANEL_DP),
+    check(cutAt(rig.sys.menuSheetRect(), ui::theme::CHAMFER_PANEL_DP),
           "лист экрана меню — срез 6 dp");
 
     rig.sys.screen = ui::Screen::Settings;

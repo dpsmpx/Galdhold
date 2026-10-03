@@ -100,6 +100,7 @@ void testMainMenuNavigation();
 void testConfirmSwallowsTouchesOutsideIt();
 void testSaveSlotsNeverReplaceSilently();
 void testMenuScreensAreOpaque();
+void testCompactMenuWindows();
 void testEveryTouchTargetIsBigEnough();
 void testItemCardBesideItsCell();
 void testRussianTermsFromGlossary();
@@ -403,6 +404,7 @@ int main(int argc, char** argv) {
     RUN(testConfirmSwallowsTouchesOutsideIt);
     RUN(testSaveSlotsNeverReplaceSilently);
     RUN(testMenuScreensAreOpaque);
+    RUN(testCompactMenuWindows);
     RUN(testEveryTouchTargetIsBigEnough);
     RUN(testItemCardBesideItsCell);
     RUN(testRussianTermsFromGlossary);

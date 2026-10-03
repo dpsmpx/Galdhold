@@ -324,24 +324,52 @@ void UiSystem::drawQuestDetails(player::Player& player) {
 // Reputation
 // ============================================================
 void UiSystem::drawReputationScreen(player::Player& player) {
-    drawMenuBackdrop(T(StrKey::Rep_Title));
-
-    auto* rep = player.reputation();
-    if (!rep) return;
-
-    drawCloseButton([this]() { closeToPrevious(); });
-
-    // Ряды фракций — в области меню, а не от постоянных 80 и 150
-    // точек: пять рядов по 56 dp плюс отступы не помещались в
-    // высоту 720 и уезжали на пояс и за край.
-    const Rect area = layout_.menuArea();
-    const auto grid = layout_.cardGrid(area, 1, REP_ROW_H_DP);
-
     using factions::FactionId;
     FactionId facs[] = {
         FactionId::Villagers, FactionId::Traders, FactionId::Mages,
         FactionId::Bandits,   FactionId::Wildlings,
     };
+
+    // Ряды фракций — в области меню, а не от постоянных 80 и 150
+    // точек: пять рядов по 56 dp плюс отступы не помещались в
+    // высоту 720 и уезжали на пояс и за край.
+    //
+    // И не шире REP_ROW_MAX_W_DP, по центру: во всю ширину имя
+    // фракции стояло у левого края, полоса — у правого, а между ними
+    // пустело полэкрана. Не влезают в высоту — встают в два столбца:
+    // на телефоне видно было три фракции из пяти, на мониторе —
+    // четыре, и прокрутки не было. Окно — по рядам.
+    constexpr u32 FACS = (u32)(sizeof(facs) / sizeof(facs[0]));
+    const Rect full = layout_.menuArea();
+    const u32 fit1 = layout_.cardGrid(full, 1, REP_ROW_H_DP).rowsVisible();
+    const f32 colGap = layout_.dp(theme::SPACE_M_DP);
+    const bool two = fit1 < FACS && full.w >= layout_.dp(REP_ROW_MIN_W_DP) * 2.f + colGap;
+    const u32 cols = two ? 2u : 1u;
+    const f32 areaW = std::min(full.w, layout_.dp(REP_ROW_MAX_W_DP) * (f32)cols
+                                       + colGap * (f32)(cols - 1));
+    const Rect area{ full.x + (full.w - areaW) * 0.5f, full.y, areaW, full.h };
+    const auto grid = layout_.cardGrid(area, cols, REP_ROW_H_DP);
+    const u32 perCol = (FACS + cols - 1) / cols;
+    auto cell = [&](u32 k) { return grid.at(k / perCol, k % perCol); };
+    u32 shown = 0;
+    for (u32 k = 0; k < FACS; ++k) {
+        const Rect r = cell(k);
+        if (r.y + r.h > area.y + area.h + 0.5f) continue;
+        ++shown;
+    }
+    if (shown > 0) {
+        const u32 rows = std::min(perCol, grid.rowsVisible());
+        const Rect first = grid.at(0, 0), last = grid.at(cols - 1, rows - 1);
+        const Rect fit{ first.x, first.y, last.x + last.w - first.x, last.y + last.h - first.y };
+        drawMenuBackdrop(T(StrKey::Rep_Title), &fit);
+    } else {
+        drawMenuBackdrop(T(StrKey::Rep_Title));
+    }
+
+    auto* rep = player.reputation();
+    if (!rep) return;
+
+    drawCloseButton([this]() { closeToPrevious(); });
 
     auto colorFor = [](factions::ReputationTier t) -> UiColor {
         using factions::ReputationTier;
@@ -364,11 +392,11 @@ void UiSystem::drawReputationScreen(player::Player& player) {
 
     u32 i = 0;
     for (factions::FactionId f : facs) {
-        const Rect r = grid.at(0, i++);
-        // Ряд, не поместившийся целиком, не рисуется: фракций пять,
-        // и на самом тесном экране видно не все. Лучше четыре
+        const Rect r = cell(i++);
+        // Ряд, не поместившийся целиком, не рисуется: на самом
+        // тесном экране и в два столбца видно не все. Лучше четыре
         // целых, чем пятая половиной поверх пояса.
-        if (r.y + r.h > area.y + area.h + 0.5f) break;
+        if (r.y + r.h > area.y + area.h + 0.5f) continue;
 
         i32 v = rep->get(f);
         auto tier = rep->tier(f);
@@ -392,9 +420,13 @@ void UiSystem::drawReputationScreen(player::Player& player) {
         if (norm < 0.f) norm = 0.f;
         if (norm > 1.f) norm = 1.f;
 
-        const f32 barW = r.w * 0.40f;
+        // Полоса — справа, но не на имени: в узком ряду «Торговая
+        // гильдия» упиралась в неё.
+        const f32 textR = tx + std::max(ui_.textWidth(factions::factionName(f), theme::TEXT_BODY),
+                                        ui_.textWidth(valueBuf, theme::TEXT_LABEL)) + pad;
+        const f32 barX = std::max(r.x + r.w - pad - r.w * 0.40f, textR);
+        const f32 barW = std::max(0.f, r.x + r.w - pad - barX);
         const f32 barH = layout_.dp(theme::SPACE_L_DP);
-        const f32 barX = r.x + r.w - pad - barW;
         const f32 barY = r.y + (r.h - barH) * 0.5f;
 
         ui_.rect(barX - stroke, barY - stroke,

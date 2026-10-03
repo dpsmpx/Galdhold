@@ -255,7 +255,18 @@ void UiSystem::commitAttrDraft() {
 }
 
 void UiSystem::drawAttributesScreen(player::Player& player) {
-    drawMenuBackdrop(T(StrKey::Menu_Attributes));
+    // Окно — по четырём строкам, а не во всю область: строки не шире
+    // ATTR_ROW_MAX_W_DP, и лист вокруг них пустовал на две трети.
+    {
+        Rect fit = layout_.attrRow(0);
+        for (u32 i = 1; i < HudLayout::ATTR_COUNT; ++i) {
+            const Rect r = layout_.attrRow(i);
+            const f32 x1 = std::max(fit.x + fit.w, r.x + r.w), y1 = std::max(fit.y + fit.h, r.y + r.h);
+            fit.x = std::min(fit.x, r.x); fit.y = std::min(fit.y, r.y);
+            fit.w = x1 - fit.x; fit.h = y1 - fit.y;
+        }
+        drawMenuBackdrop(T(StrKey::Menu_Attributes), &fit);
+    }
 
     auto* prog = player.progression();
     auto* attr = player.attributes();
