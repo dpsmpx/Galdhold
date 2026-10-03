@@ -3,6 +3,7 @@
  * @brief Интерфейс, UiSystem: разговор, журнал заданий, репутация.
  */
 #include "ui_system_internal.h"
+#include <algorithm>
 #include <cstdio>
 #include <string>
 

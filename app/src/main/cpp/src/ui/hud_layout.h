@@ -777,13 +777,20 @@ public:
     /// Был у торговли и настроек — у каждой свой и в пикселях: у
     /// торговли вкладки стояли по (40, 74), то есть ровно на полосах
     /// здоровья и маны.
+    ///
+    /// Вкладка не шире MENU_TAB_MAX_W_DP: у торговли их две, и каждая
+    /// шла на полэкрана под одно слово. Ряд тогда короче области и
+    /// начинается у её левого края, как заголовок. Одна «вкладка» на
+    /// всю ширину — строка над панелями, её потолок не трогает.
     Rect menuTab(u32 i, u32 count) const {
         const Rect a = menuArea();
         const f32 gap = dp(theme::SPACE_S_DP);
         const f32 h = dp(theme::TOUCH_REGULAR_DP);
-        const f32 wdt = count ? (a.w - gap * (f32)(count - 1)) / (f32)count : a.w;
+        f32 wdt = count ? (a.w - gap * (f32)(count - 1)) / (f32)count : a.w;
+        if (count > 1) wdt = std::min(wdt, dp(MENU_TAB_MAX_W_DP));
         return { a.x + (f32)i * (wdt + gap), a.y, wdt, h };
     }
+    static constexpr f32 MENU_TAB_MAX_W_DP = 240.f;
 
     /// Содержимое экрана — под рядом вкладок.
     Rect menuBelowTabs() const {
