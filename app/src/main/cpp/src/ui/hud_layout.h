@@ -569,20 +569,41 @@ public:
     /// (160 точек из 640), и вбок места хватает.
     f32 menuLeft() const {
         const f32 pad = dp(theme::SPACE_XL_DP);
-        if (!hudBehind_) return left() + pad;
+        if (!columnInMenuBand()) return menuBandLeft() + pad;
         const Rect c = hudLeftColumn();
         // Столбец слева — начинаем за ним; справа (левша) — от края.
         return c.x <= left() + dp(theme::SPACE_L_DP) + 1.f
                    ? c.x + c.w + pad
-                   : left() + pad;
+                   : menuBandLeft() + pad;
     }
     f32 menuRight() const {
         const f32 pad = dp(theme::SPACE_XL_DP);
-        if (!hudBehind_) return right() - pad;
+        if (!columnInMenuBand()) return menuBandRight() - pad;
         const Rect c = hudLeftColumn();
         return c.x > left() + dp(theme::SPACE_L_DP) + 1.f
                    ? c.x - pad
-                   : right() - pad;
+                   : menuBandRight() - pad;
+    }
+
+    /// Полоса экранов меню по ширине: весь безопасный экран, а на
+    /// экране шире theme::MENU_MAX_ASPECT высот — полоса этой ширины
+    /// по центру. Поля по бокам — те же SPACE_XL внутри полосы.
+    f32 menuBandLeft() const {
+        return left() + std::max(0.f, (right() - left()) - menuBandMaxW()) * 0.5f;
+    }
+    f32 menuBandRight() const {
+        return right() - std::max(0.f, (right() - left()) - menuBandMaxW()) * 0.5f;
+    }
+    f32 menuBandMaxW() const { return (bottom() - top()) * theme::MENU_MAX_ASPECT; }
+
+    /// Столбец HUD под меню лежит в полосе меню — и меню его обходит.
+    /// На сверхшироком экране полоса уходит к центру, столбец остаётся
+    /// у края, и обходить становится нечего: заголовок и содержимое
+    /// начинаются сверху, как без HUD.
+    bool columnInMenuBand() const {
+        if (!hudBehind_) return false;
+        const Rect c = hudLeftColumn();
+        return c.x + c.w > menuBandLeft() && c.x < menuBandRight();
     }
 
     /// Область, отведённая содержимому полноэкранного меню.
@@ -600,10 +621,10 @@ public:
     Rect menuArea() const {
         const f32 pad = dp(theme::SPACE_XL_DP);
         const Rect t = menuTitle();
-        const f32 below = hudBehind_
+        const f32 below = columnInMenuBand()
             ? hudLeftColumn().y + hudLeftColumn().h : 0.f;
         const f32 y = std::max(t.y + t.h, below) + pad;
-        const f32 x = left() + pad;
+        const f32 x = menuBandLeft() + pad;
         // Снизу меню обходит ПОЯС — по той же причине, по какой
         // сверху обходит столбец ресурсов: HUD под ним рисуется, и
         // класть содержимое на пояс значит закрыть игроку то, чем он
@@ -623,7 +644,7 @@ public:
         const f32 MIN_USEFUL = dp(theme::TOUCH_MIN_DP) * 3.f;
         if (floorY - y < MIN_USEFUL) floorY = bottom() - pad;
 
-        return { x, y, (right() - pad) - x, floorY - y };
+        return { x, y, (menuBandRight() - pad) - x, floorY - y };
     }
 
     /// Подложка экрана меню: область содержимого с полями. Панель
@@ -1133,15 +1154,15 @@ public:
         const f32 pad = dp(theme::SPACE_XL_DP);
         const f32 floorY = bottom() - pad;
         f32 topY = top() + pad;
-        if (hudBehind_) {
+        if (columnInMenuBand()) {
             const Rect c = hudLeftColumn();
             topY = std::max(topY, c.y + c.h + pad);
         }
         const f32 maxH = std::max(0.f, floorY - topY);
         const f32 minH = std::min(maxH, (bottom() - top()) * DIALOGUE_MIN_FRAC);
         const f32 hgt = std::clamp(contentH, minH, maxH);
-        return { left() + pad, floorY - hgt,
-                 (right() - left()) - pad * 2.f, hgt };
+        return { menuBandLeft() + pad, floorY - hgt,
+                 (menuBandRight() - menuBandLeft()) - pad * 2.f, hgt };
     }
     /// Выше этого панель не бывает: вся высота под столбцом ресурсов.
     f32 dialoguePanelMaxH() const { return dialoguePanelFor(1e9f).h; }
@@ -1171,7 +1192,7 @@ public:
 
     /// Окно подтверждения: по центру, не шире семидесяти процентов.
     Rect confirmPanel() const {
-        const f32 wdt = (right() - left()) * CONFIRM_W_FRAC;
+        const f32 wdt = (menuBandRight() - menuBandLeft()) * CONFIRM_W_FRAC;
         const f32 hgt = dp(CONFIRM_H_DP);
         return { (w_ - wdt) * 0.5f, (h_ - hgt) * 0.5f, wdt, hgt };
     }

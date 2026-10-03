@@ -4632,6 +4632,93 @@ void testMonitorScale() {
 }
 
 // ------------------------------------------------------------
+// Предел ширины меню на сверхшироком экране (И2; К5, W5).
+// ------------------------------------------------------------
+void testMenuWidthLimit() {
+    group("меню на 32:9 — полоса по центру, 21:9 и уже — как было");
+    // 21:9 и уже: полоса — весь экран.
+    {
+        struct Sz { i32 w, h, dpi; bool pc; };
+        const Sz SAME[] = { { 2560, 1080, 160, true }, { 3440, 1440, 160, true },
+                            { 1920, 1080, 160, true }, { 2400, 1080, 420, false },
+                            { 2000, 1200, 240, false } };
+        std::string moved;
+        for (const Sz& s : SAME) {
+            UiRig rig(s.w, s.h, s.dpi, s.pc);
+            const ui::HudLayout& L = rig.sys.layout();
+            if (L.menuBandLeft() != L.left() || L.menuBandRight() != L.right()) {
+                char tag[32];
+                std::snprintf(tag, sizeof(tag), " %dx%d", s.w, s.h);
+                moved += tag;
+            }
+        }
+        const std::string m = "полоса меню — во весь экран:" + (moved.empty() ? " везде" : moved);
+        check(moved.empty(), m.c_str());
+    }
+
+    // 32:9: каждая цель касания экранов меню — в полосе, полоса — по
+    // центру и не шире 2,4 высоты. Главное меню — своей полосой слева
+    // (мир справа виден намеренно), HUD — по краям экрана.
+    struct Sc { ui::Screen s; i32 tab; const char* name; };
+    const Sc SCREENS[] = {
+        { ui::Screen::PauseMenu, -1, "пауза" },         { ui::Screen::Inventory, -1, "сумка" },
+        { ui::Screen::Inventory, 100, "сумка с карточкой" },
+        { ui::Screen::Settings, 0, "настройки 0" },     { ui::Screen::Settings, 1, "настройки 1" },
+        { ui::Screen::Settings, 2, "настройки 2" },     { ui::Screen::Settings, 3, "настройки 3" },
+        { ui::Screen::Settings, 4, "настройки 4" },
+        { ui::Screen::SkillTree, -1, "навыки" },        { ui::Screen::Attributes, -1, "атрибуты" },
+        { ui::Screen::QuestLog, -1, "журнал" },         { ui::Screen::Reputation, -1, "репутация" },
+        { ui::Screen::SaveLoad, -1, "сохранение" },     { ui::Screen::Crafting, -1, "ремесло" },
+        { ui::Screen::Trade, -1, "торговля" },          { ui::Screen::Enchant, -1, "зачарование" },
+        { ui::Screen::Worlds, -1, "миры" },             { ui::Screen::NewWorld, -1, "новый мир" },
+        { ui::Screen::Legal, -1, "правовая информация" },
+    };
+    struct Wide { i32 w, h, dpi; };
+    const Wide WIDE[] = { { 3840, 1080, 160 }, { 5120, 1440, 160 } };
+    std::string out;
+    int targets = 0;
+    bool band = true;
+    for (const Wide& wd : WIDE) {
+        for (const Sc& sc : SCREENS) {
+            UiRig rig(wd.w, wd.h, wd.dpi, true);
+            if (auto* inv = rig.pl.inventory()) inv->addItem(items::ITEM_IRON_SWORD, 1);
+            rig.sys.screen = sc.s;
+            if (sc.s == ui::Screen::Inventory && sc.tab == 100) rig.sys.selectedInvSlot = 0;
+            else if (sc.tab >= 0) rig.sys.settingsTab = (ui::SettingsTab)sc.tab;
+            rig.frame();
+            const ui::HudLayout& L = rig.sys.layout();
+            const f32 x0 = L.menuBandLeft(), x1 = L.menuBandRight();
+            const f32 h = L.bottom() - L.top();
+            if (x1 - x0 > h * ui::theme::MENU_MAX_ASPECT + 1.f
+                || std::fabs((x0 - L.left()) - (L.right() - x1)) > 1.f
+                || x0 - L.left() < 1.f)
+                band = false;
+            for (const ui::Rect& r : rig.sys.interactiveRects()) {
+                if (r.w <= 0.f || r.h <= 0.f) continue;
+                ++targets;
+                if (r.x + 0.5f >= x0 && r.x + r.w <= x1 + 0.5f) continue;
+                if (out.size() < 300) {
+                    char m[96];
+                    std::snprintf(m, sizeof(m), " %dx%d %s (%.0f..%.0f)", wd.w, wd.h,
+                                  sc.name, r.x, r.x + r.w);
+                    out += m;
+                }
+            }
+        }
+        // Разговор и подтверждение — той же полосой.
+        UiRig rig(wd.w, wd.h, wd.dpi, true);
+        const ui::HudLayout& L = rig.sys.layout();
+        const ui::Rect d = L.dialoguePanelFor(100.f), c = L.confirmPanel();
+        if (d.x < L.menuBandLeft() || d.x + d.w > L.menuBandRight() + 0.5f) out += " разговор";
+        if (c.x < L.menuBandLeft() || c.x + c.w > L.menuBandRight() + 0.5f) out += " подтверждение";
+    }
+    check(band, "полоса по центру и не шире 2,4 высоты экрана");
+    check(targets > 100, "цели касания на экранах меню нашлись");
+    const std::string m = "все цели касания — в полосе меню:" + (out.empty() ? " да" : out);
+    check(out.empty(), m.c_str());
+}
+
+// ------------------------------------------------------------
 // Окно и полный экран на компьютере (К5, W5).
 // ------------------------------------------------------------
 void testWindowSettings() {
@@ -5433,7 +5520,9 @@ void testEveryTouchTargetIsBigEnough() {
                          { 1280, 720, 320 },  { 1920, 1080, 160 },
                          // Мониторы с признаком компьютера (К5, W5).
                          { 1920, 1080, 160, true }, { 2560, 1440, 240, true },
-                         { 3840, 2160, 240, true } };
+                         { 3840, 2160, 240, true },
+                         // 32:9 — меню полосой по центру (И2).
+                         { 3840, 1080, 160, true } };
     struct Sc { ui::Screen s; i32 tab; const char* name; };
     const Sc SCREENS[] = {
         { ui::Screen::Hud, -1, "HUD" },                 { ui::Screen::PauseMenu, -1, "пауза" },
