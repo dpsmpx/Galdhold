@@ -95,6 +95,9 @@ void PolygonApp::onWindowInit() {
         quit_ = true;
         return;
     }
+    // Полигон меряет цену настроек: страж 30 кадров (Р15) снижал бы
+    // как раз то, что меряется, — на lavapipe кадр реже 30 всегда.
+    render_->setFrameFloor(false);
     if (!gallery_.init(vk_, &host_.assets)) {
         quit_ = true;
         return;

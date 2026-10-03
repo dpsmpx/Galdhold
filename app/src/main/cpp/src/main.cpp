@@ -3622,6 +3622,10 @@ struct Engine final : platform::App {
             if (render->takeTuneChange()) cfg::settings().save(settingsPath);
             if (const i32 d = render->takeTuneNotice(); d != 0 && ui)
                 ui->noteAutoTune(d, dbg::now());
+            // Страж 30 кадров (Р15) упростил кадр — и при выключенной
+            // автонастройке игрок узнаёт, почему.
+            if (render->takeFloorNotice() > 0 && ui) ui->noteFrameFloor(dbg::now());
+            if (ui) ui->setFrameFloorDepth(render->graphicsState().floorDepth);
         }
         // Кнопка HUD объяснила себя — второй раз подсказки не будет и
         // после перезапуска (И19).
@@ -4264,6 +4268,9 @@ struct Engine final : platform::App {
             // Автонастройка — сколько ступеней из скольких снято.
             if (gr.autoTune)
                 g.preset += "/tune " + std::to_string(gs.tuneDepth) + "/" + std::to_string(gs.tuneSteps);
+            // Страж 30 кадров (Р15) — при любом положении автонастройки.
+            if (gs.floorDepth > 0)
+                g.preset += "/floor " + std::to_string(gs.floorDepth);
             g.viewDistance = render->effectiveGraphics().viewDistance;
         }
         if (ui) g.uiVertices = ui->lastVertices();
@@ -4478,8 +4485,9 @@ struct Engine final : platform::App {
                      "частицы %s, углы %s, существа %s, детали %s | кадры %s, "
                      "ожидание предела %.1f мс | дальность %d | пересборок конвейеров %u",
                      cfg::toKey(g.preset),
-                     g.autoTune ? (", автонастройка " + std::to_string(gs.tuneDepth) + "/" +
-                                   std::to_string(gs.tuneSteps)).c_str() : "",
+                     (std::string(g.autoTune ? ", автонастройка " + std::to_string(gs.tuneDepth) + "/" +
+                                                   std::to_string(gs.tuneSteps) : "") +
+                      (gs.floorDepth ? ", страж 30 кадров " + std::to_string(gs.floorDepth) : "")).c_str(),
                      (double)g.fov,
                      gs.sceneExtent.width, gs.sceneExtent.height, gs.scalePct,
                      gs.screenExtent.width, gs.screenExtent.height,

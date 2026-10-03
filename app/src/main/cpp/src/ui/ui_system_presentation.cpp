@@ -27,10 +27,15 @@ PresentationLayout UiSystem::presentationLayout() const {
     const f32 gap = layout_.dp(theme::SPACE_S_DP);
     const f32 btn = layout_.dp(theme::TOUCH_MIN_DP);
 
+    // Кинополосы — во всю ширину экрана, а кнопки, ход ролика и текст —
+    // в холсте меню (Р16): на любом экране одно место и один размер.
+    const Rect k = layout_.canvas();
+    const f32 kl = k.x, kr = k.x + k.w, kb = k.y + k.h;
+
     // Верх: ряд кнопок под вырезом экрана.
-    const f32 rowY = layout_.top() + gap;
+    const f32 rowY = k.y + gap;
     L.barTop = { 0.f, 0.f, W, rowY + btn + gap };
-    L.close  = { layout_.right() - pad - btn, rowY, btn, btn };
+    L.close  = { kr - pad - btn, rowY, btn, btn };
     const f32 nextW = std::max(btn * 2.f,
                                ui_.textWidth(T(StrKey::Present_Next), theme::TEXT_BODY)
                                + layout_.dp(theme::SPACE_XL_DP) * 2.f);
@@ -39,25 +44,23 @@ PresentationLayout UiSystem::presentationLayout() const {
                                  ui_.textWidth(T(StrKey::Present_Stages), theme::TEXT_BODY)
                                  + layout_.dp(theme::SPACE_XL_DP) * 2.f);
     L.stages  = { L.next.x - gap - stagesW, rowY, stagesW, btn };
-    L.chapter = { layout_.left() + pad, rowY, std::max(0.f, L.stages.x - gap - layout_.left() - pad), btn };
+    L.chapter = { kl + pad, rowY, std::max(0.f, L.stages.x - gap - kl - pad), btn };
 
     // Низ: тонкая полоса хода в своей кинополосе.
     const f32 progH = std::max(2.f, layout_.dp(4.f));
-    const f32 barH  = (H - layout_.bottom()) + pad * 2.f + progH;
+    const f32 barH  = (H - kb) + pad * 2.f + progH;
     L.barBottom = { 0.f, H - barH, W, barH };
-    L.progress  = { layout_.left() + pad, L.barBottom.y + pad,
-                    std::max(0.f, layout_.right() - layout_.left() - pad * 2.f), progH };
+    L.progress  = { kl + pad, L.barBottom.y + pad, std::max(0.f, k.w - pad * 2.f), progH };
 
     // Рассказ — слева над нижней полосой: широкая строка читается
-    // хуже, поэтому не шире 720 dp и не больше двух третей экрана.
-    const f32 textW = std::min(layout_.dp(720.f), (layout_.right() - layout_.left()) * 0.66f);
+    // хуже, поэтому не шире 720 dp и не больше двух третей холста.
+    const f32 textW = std::min(layout_.dp(720.f), k.w * 0.66f);
     const f32 textTop = L.barTop.y + L.barTop.h + pad;
     const f32 textBottom = L.barBottom.y - pad;
-    L.text = { layout_.left() + pad, textTop, textW, std::max(0.f, textBottom - textTop) };
+    L.text = { kl + pad, textTop, textW, std::max(0.f, textBottom - textTop) };
 
-    // Заголовок посередине — между полосами, во всю ширину с полями.
-    L.headline = { layout_.left() + pad, textTop,
-                   std::max(0.f, layout_.right() - layout_.left() - pad * 2.f),
+    // Заголовок посередине — между полосами, во всю ширину холста с полями.
+    L.headline = { kl + pad, textTop, std::max(0.f, k.w - pad * 2.f),
                    std::max(0.f, textBottom - textTop) };
 
     // ---- Выбор этапа: сетка кнопок посередине ----
@@ -78,7 +81,7 @@ PresentationLayout UiSystem::presentationLayout() const {
         }
         const u32 rows = (n + cols - 1) / cols;
         const f32 panelH = (f32)rows * btn + (f32)(rows - 1) * gap + pad * 2.f;
-        L.stagePanel = { layout_.left() + (layout_.right() - layout_.left() - availW) * 0.5f,
+        L.stagePanel = { kl + (k.w - availW) * 0.5f,
                          L.headline.y + std::max(0.f, (availH - panelH) * 0.5f),
                          availW, panelH };
         const f32 cellW = (availW - pad * 2.f - gap * (f32)(cols - 1)) / (f32)cols;

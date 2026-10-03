@@ -776,20 +776,21 @@ void testInventoryScrolls() {
 
     char m[220];
 
+    // Холст 960 x 540 вписан в любой экран (Р16), и при обычном
+    // масштабе сумка, экипировка и пояс помещаются целиком везде —
+    // листать нечего. Листается исключение: холст не влез при крупном
+    // масштабе интерфейса (или у нижней границы масштаба).
     struct Size { i32 w, h, dpi; const char* name; bool tight; };
     const Size sizes[] = {
-        // Телефоны 1080 по высоте после того, как интерфейс ужали
-        // (theme::UI_BASE_SCALE), вмещают сумку, экипировку и пояс
-        // целиком — листать там нечего, и это и было целью.
         { 2400, 1080, 440, "2400x1080 @440", false },
         { 1920, 1080, 400, "1920x1080 @400", false },
-        { 1280,  720, 320, "1280x720 @320",  true  },
-        {  960,  540, 240, "960x540 @240",   true  },
-        // Планшет: там всё помещается, и прокручивать нечего.
+        { 1280,  720, 320, "1280x720 @320 x1.3",  true  },
+        {  960,  540, 240, "960x540 @240 x1.3",   true  },
         { 2560, 1600, 280, "2560x1600 @280", false },
     };
 
     for (const auto& sz : sizes) {
+        config::settings().uiScale = sz.tight ? ui::theme::USER_SCALE_MAX : 1.f;
         ecs::Registry reg;
         player::Player pl;
         pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
@@ -838,6 +839,8 @@ void testInventoryScrolls() {
     // содержимое его не читало.
     {
         constexpr i32 W = 1280, H = 720, DPI = 320;
+        // Крупный масштаб интерфейса: холст не влез, и сумка листается.
+        config::settings().uiScale = ui::theme::USER_SCALE_MAX;
         ecs::Registry reg;
         player::Player pl;
         pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
@@ -931,6 +934,8 @@ void testInventoryScrolls() {
     // `routeTouch` — тем же путём, каким приходит палец.
     {
         constexpr i32 W = 1280, H = 720, DPI = 320;
+        // Крупный масштаб интерфейса: холст не влез, и сумка листается.
+        config::settings().uiScale = ui::theme::USER_SCALE_MAX;
         ecs::Registry reg;
         player::Player pl;
         pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
@@ -2850,11 +2855,12 @@ void testHudAndButtonsDoNotOverlap() {
     }
 
     // Низкий экран: доля от высоты и раскладка строк расходятся
-    // сильнее всего именно там. На 1280x600 доля 0.28 даёт 168-ю
-    // точку, а вторая служебная строка кончается на 200-й — плашка
+    // сильнее всего именно там. На 1280x360 при 320 dpi холст не
+    // влезает, точка упирается в нижнюю границу (Р16), и доля 0.28 от
+    // высоты кончается выше второй служебной строки — плашка
     // уведомления села бы прямо на счётчик кадров.
     {
-        const ui::HudLayout S(1280.f, 600.f,
+        const ui::HudLayout S(1280.f, 360.f,
                               ui::theme::Metrics::fromDensityDpi(320),
                               ui::SafeInsets{});
         const ui::Rect nh = S.notice(0, true, S.dp(200.f));
@@ -2863,7 +2869,7 @@ void testHudAndButtonsDoNotOverlap() {
                       "на низком экране уведомление с %.0f ниже строк (кончаются на %.0f)",
                       (double)nh.y, (double)S.debugBottom());
         check(nh.y >= S.debugBottom() - 0.5f, msg);
-        check(600.f * ui::HudLayout::NOTICE_HIGH_Y_FRAC < S.debugBottom(),
+        check(360.f * ui::HudLayout::NOTICE_HIGH_Y_FRAC < S.debugBottom(),
               "и одной доли от высоты для этого не хватило бы");
     }
 }
@@ -3975,8 +3981,109 @@ void testGraphicsScorePlaque() {
         rig.sys.scrollSettingsTo(0.f);
     }
 
+    // ---- Снижение — словом на плашке: автонастройка или страж 30 ----
+    //
+    // Кадр рисуется по большей из двух глубин, и плашка называет ту,
+    // что сейчас решает: при выключенной автонастройке картинку
+    // упрощает только страж 30 кадров (Р15).
+    {
+        UiRig rig(2400, 1080, 420);
+        rig.sys.openScreen(ui::Screen::Settings);
+        rig.frame();
+        rig.tap([&] { return rig.sys.settingsTabRect((u32)ui::SettingsTab::Render); });
+        dbg::PerfScore ps;
+        ps.score = 40.f;
+        ps.grade = dbg::gradeOf(ps.score);
+        rig.sys.setPerfScore(ps);
+        std::vector<std::string> drawn;
+        auto shown = [&](config::StrKey key, u32 depth) {
+            drawn.clear();
+            rig.sys.setTextSink(&drawn);
+            rig.frame();
+            rig.sys.setTextSink(nullptr);
+            const std::string want = std::string(config::T(key)) + ": -" + std::to_string(depth);
+            for (const std::string& t : drawn) if (t == want) return true;
+            return false;
+        };
+        auto& g = config::settings().graphics;
+        g.autoTune = false; g.tuneDepth = 0;
+        rig.sys.setFrameFloorDepth(2);
+        check(shown(config::StrKey::Gfx_FrameFloor, 2),
+              "автонастройка выключена — плашка: «Порог 30 кадров: -2»");
+        g.autoTune = true; g.tuneDepth = 3;
+        rig.sys.setFrameFloorDepth(1);
+        check(shown(config::StrKey::Gfx_AutoTune, 3), "автонастройка глубже стража — её и видно");
+        rig.sys.setFrameFloorDepth(5);
+        check(shown(config::StrKey::Gfx_FrameFloor, 5), "страж глубже — видно его");
+        rig.sys.setFrameFloorDepth(0);
+        g = config::GraphicsSettings{};
+    }
+
     config::settings() = savedCfg;
     config::L().setLanguage(savedCfg.language);
+}
+
+// ------------------------------------------------------------
+// Не меньше 30 кадров на любом устройстве (Р15, решение автора
+// 3 октября 2026).
+//
+// Логика стража — в проверках движка (testFrameBudgetControllers):
+// здесь — что он подключён так, как решено. Порог работает и при
+// выключенной автонастройке, кадр рисуется по большей из двух
+// глубин, выбор игрока в файле не переписывается, полигон стража
+// выключает, игрок узнаёт об упрощении.
+// ------------------------------------------------------------
+void testFrameFloorWiring() {
+    group("графика: страж 30 кадров — при любом положении автонастройки");
+    const std::string rs = readSource("app/src/main/cpp/src/render/render_system.cpp");
+    const usize NONE = std::string::npos;
+    check(!rs.empty(), "исходник рендера на месте");
+    if (rs.empty()) return;
+    const usize guard = rs.find("if (floorOn_ && !passSweep_.active())");
+    const usize call = rs.find("floor_.addFrame(dt * 1000.f, FLOOR_BUDGET_MS");
+    check(guard != NONE && call != NONE && guard < call,
+          "страж меряет интервал кадра против 33 мс и спрашивает только «включён ли»");
+    if (guard != NONE) {
+        const usize lineStart = rs.rfind('\n', guard);
+        const std::string line = rs.substr(lineStart, guard - lineStart + 40);
+        check(line.find("autoTune") == NONE, "условие стража не зависит от автонастройки");
+    }
+    check(rs.find("config::tuned(gs, ladder_, std::max(tuneDepth, floorDepth_))") != NONE,
+          "кадр — по большей из глубин автонастройки и стража");
+    check(rs.find("gs.tuneDepth = (i32)floor") == NONE && rs.find("gs.floor") == NONE,
+          "глубина стража в настройки игрока не пишется");
+    check(rs.find("tune_.addFrame(ms, budget, dt, busy, timed, !timed)") != NONE,
+          "автонастройка без меток GPU меряет интервал по правилу интервала");
+
+    const std::string poly = readSource("polygon/src/app.cpp");
+    check(poly.find("setFrameFloor(false)") != NONE,
+          "полигон меряет цену настроек — страж у него выключен");
+
+    const std::string mainSrc = readSource("app/src/main/cpp/src/main.cpp");
+    check(mainSrc.find("takeFloorNotice()") != NONE && mainSrc.find("noteFrameFloor(") != NONE &&
+          mainSrc.find("setFrameFloorDepth(") != NONE,
+          "игра говорит игроку об упрощении и показывает глубину на плашке");
+
+    // Уведомление — короткое и не чаще раза в 20 с.
+    const auto wasLanguage = config::L().language();
+    config::L().setLanguage(config::Language::Russian);
+    const std::string text = config::T(config::StrKey::Notif_GraphicsFloor);
+    check(text == "Меньше 30 кадров: графика упрощена", "текст — короткий и по делу");
+    ui::UiSystem sys;
+    auto count = [&]() {
+        usize n = 0;
+        for (const auto& x : sys.notices()) if (x.text == text) ++n;
+        return n;
+    };
+    sys.noteFrameFloor(100.0);
+    check(count() == 1 && sys.notices().front().priority == ui::theme::NotifyPriority::Low,
+          "страж упростил кадр — рядовое уведомление");
+    for (int i = 0; i < 300; ++i) sys.tickUi(1.f / 60.f);
+    sys.noteFrameFloor(110.0);
+    check(count() == 0, "раньше 20 с — молчит");
+    sys.noteFrameFloor(100.0 + ui::UiSystem::AUTOTUNE_NOTICE_GAP_S + 0.1);
+    check(count() == 1, "через 20 с — снова можно");
+    config::L().setLanguage(wasLanguage);
 }
 
 void testDebugWindow() {
@@ -4731,11 +4838,9 @@ void testCompactMenuWindows() {
             const bool fits = SCREENS[k] != ui::Screen::PauseMenu
                            || rig.sys.pauseLayout().block.w > 0.f;
             // Влезло — окно меньше полного листа хотя бы по одной
-            // стороне; на планшете — заметно меньше по обеим.
-            const bool tablet = sz.w == 2000;
-            const bool smaller = tablet
-                ? (s.w < full.w * 0.75f && s.h < full.h * 0.75f)
-                : (s.w < full.w - 1.f || s.h < full.h - 1.f);
+            // стороне. Планшет — такой же экран, как прочие (Р16): холст
+            // один, и окно на нём то же.
+            const bool smaller = s.w < full.w - 1.f || s.h < full.h - 1.f;
             std::snprintf(m, sizeof(m), "%dx%d%s, %s: окно %.0fx%.0f из %.0fx%.0f",
                           sz.w, sz.h, sz.pc ? " ПК" : "", NAMES[k],
                           (double)s.w, (double)s.h, (double)full.w, (double)full.h);
@@ -4791,42 +4896,21 @@ void testCompactMenuWindows() {
               && std::fabs((B.panel.x + B.panel.w * 0.5f) - (ba.x + ba.w * 0.5f)) <= bdp * 2.f, m);
     }
 
-    // На планшете все вкладки влезают — и окно настроек по самой
-    // высокой из них, а не до низа экрана; одно на все вкладки.
+    // Окно настроек — одно на все вкладки: не прыгает при переключении.
     {
         UiRig rig(2000, 1200, 240);
         rig.sys.screen = ui::Screen::Settings;
         f32 h0 = -1.f;
-        bool same = true, noScroll = true;
+        bool same = true;
         for (u32 t = 0; t < (u32)ui::SettingsTab::Count; ++t) {
             rig.sys.settingsTab = (ui::SettingsTab)t;
             rig.frame();
             const ui::Rect s = rig.sys.menuSheetRect();
             if (h0 < 0.f) h0 = s.h;
             same = same && std::fabs(s.h - h0) < 0.5f;
-            noScroll = noScroll && rig.sys.settingsScrollMax() <= 0.5f;
         }
-        const ui::Rect full = rig.sys.layout().menuSheet();
-        std::snprintf(m, sizeof(m), "планшет: окно настроек %.0f из %.0f по высоте, одно на все вкладки",
-                      (double)h0, (double)full.h);
-        check(same && noScroll && h0 < full.h * 0.85f, m);
-    }
-
-    // Сохранение и «Клавиши и кнопки» на планшете: всё влезает — лист
-    // по содержимому, а не до пояса.
-    {
-        UiRig rig(2000, 1200, 240);
-        rig.sys.screen = ui::Screen::SaveLoad;
-        rig.frame();
-        const ui::Rect s = rig.sys.menuSheetRect(), full = rig.sys.layout().menuSheet();
-        rig.sys.screen = ui::Screen::InputBinds;
-        rig.frame();
-        const ui::BindsLayout B = rig.sys.bindsLayout();
-        const ui::Rect a = rig.sys.layout().menuArea();
-        std::snprintf(m, sizeof(m), "планшет: сохранение %.0f из %.0f по высоте, клавиши %.0f из %.0f",
-                      (double)s.h, (double)full.h, (double)B.panel.h, (double)a.h);
-        check(s.h < full.h * 0.6f && B.panel.h < a.h * 0.8f &&
-              B.status.y >= B.view.y + B.view.h && B.status.y + B.status.h <= B.panel.y + B.panel.h, m);
+        std::snprintf(m, sizeof(m), "окно настроек %.0f по высоте — одно на все вкладки", (double)h0);
+        check(same, m);
     }
 
     // Окно вопроса — по ширине вопроса: короткий не стоит в окне на
@@ -4965,10 +5049,10 @@ void testInventoryIsCompactWindow() {
         const ui::Rect sh = rig.sys.menuSheetRect();
         std::snprintf(m, sizeof(m), "%dx%d @%d: окно по содержимому (%s) — уже и ниже экрана "
                       "(%.0fx%.0f из %.0fx%.0f)", sz.w, sz.h, sz.dpi,
-                      IL.shape == ui::HudLayout::InvShape::Square ? "Square"
-                      : IL.shape == ui::HudLayout::InvShape::Wide ? "Wide" : "Column",
+                      IL.shape == ui::HudLayout::InvShape::Square ? "Square" : "Column",
                       (double)sh.w, (double)sh.h, (double)full.w, (double)full.h);
-        check(IL.packed() && IL.fits && sh.w < full.w - 1.f && sh.h < full.h - 1.f, m);
+        check(IL.shape == ui::HudLayout::InvShape::Square && IL.fits &&
+              sh.w < full.w - 1.f && sh.h < full.h - 1.f, m);
 
         // Блок посередине области, как у паузы.
         const ui::Rect a = L.menuArea();
@@ -4996,13 +5080,9 @@ void testInventoryIsCompactWindow() {
         const ui::Rect eb = IL.equip.bounds(), hb = IL.belt.bounds(), bb = IL.bag.bounds();
         check(!rectsOverlap(eb, hb) && !rectsOverlap(eb, bb) && !rectsOverlap(hb, bb),
               "сетки сумки, экипировки и пояса не налезают друг на друга");
-        if (IL.shape == ui::HudLayout::InvShape::Square)
-            check(eb.x > bb.x + bb.w && std::fabs(eb.y - bb.y) < 0.5f && hb.y > bb.y + bb.h &&
-                  std::fabs(hb.w - bb.w) < 0.5f,
-                  "Square: экипировка справа от сумки, пояс под ней той же ширины");
-        else
-            check(std::fabs(eb.y - hb.y) < 0.5f && eb.x + eb.w < hb.x && eb.y > bb.y + bb.h,
-                  "Wide: экипировка и пояс — одним рядом под сумкой");
+        check(eb.x > bb.x + bb.w && std::fabs(eb.y - bb.y) < 0.5f && hb.y > bb.y + bb.h &&
+              std::fabs(hb.w - bb.w) < 0.5f,
+              "экипировка справа от сумки, пояс под ней той же ширины");
 
         // Карточка с самыми длинными подписями — у каждой ячейки и в
         // подложке, текст не мельче Label (§9).
@@ -5055,14 +5135,55 @@ void testInventoryIsCompactWindow() {
         check(bad == 0, m);
     }
 
-    // Узкое окно — прежний столбец во всю ширину.
+    // Одна форма на любом экране (Р16): в точках холста окно сумки и
+    // все его сетки — на одних местах на 16:9, 20:9, 16:10 и 4:3.
     {
+        struct S { i32 w, h, dpi; bool pc; };
+        const S ALL[] = { { 1280, 720, 320, false }, { 2400, 1080, 420, false },
+                          { 2560, 1600, 280, false }, { 1024, 768, 160, false },
+                          { 2560, 1440, 160, true } };
+        std::vector<f32> ref;
+        std::string differ;
+        for (const S& sz : ALL) {
+            UiRig rig(sz.w, sz.h, sz.dpi, sz.pc);
+            rig.sys.screen = ui::Screen::Inventory;
+            rig.frame();
+            const ui::HudLayout& L = rig.sys.layout();
+            const ui::Rect k = L.canvas();
+            const f32 u = L.dp(1.f);
+            const auto IL = rig.sys.inventoryLayout();
+            std::vector<f32> v;
+            for (const ui::HudLayout::CellGrid* g : { &IL.bag, &IL.equip, &IL.belt }) {
+                const ui::Rect b = g->bounds();
+                for (f32 q : { (b.x - k.x) / u, (b.y - k.y) / u, b.w / u, b.h / u }) v.push_back(q);
+            }
+            if (ref.empty()) ref = v;
+            // Допуск — 3 точки (0,6 % высоты холста): буквы рисуются
+            // целыми пикселями экрана, и высота строки в точках чуть
+            // разная на разной плотности.
+            for (usize i = 0; i < v.size(); ++i)
+                if (std::fabs(v[i] - ref[i]) > 3.f) {
+                    char t[40];
+                    std::snprintf(t, sizeof(t), " %dx%d", sz.w, sz.h);
+                    differ += t;
+                    break;
+                }
+        }
+        const std::string mm = "сетки сумки — на одних местах холста:" + (differ.empty() ? " везде" : differ);
+        check(differ.empty(), mm.c_str());
+    }
+
+    // Исключение: при крупном масштабе интерфейса холст уже окна —
+    // прежний столбец во всю ширину, с прокруткой.
+    {
+        config::settings().uiScale = ui::theme::USER_SCALE_MAX;
         UiRig rig(1280, 720, 320);
         rig.sys.screen = ui::Screen::Inventory;
         rig.frame();
         const auto IL = rig.sys.inventoryLayout();
+        config::settings() = config::Settings{};
         check(!IL.packed() && std::fabs(IL.view.w - rig.sys.layout().menuArea().w) < 0.01f,
-              "1280x720 @320: ряд «экипировка — пояс» не влез — сумка во всю ширину");
+              "1280x720 при масштабе 130 %: окно не влезло — сумка во всю ширину");
     }
 }
 
@@ -5295,46 +5416,68 @@ void testDesktopKeysAndPadButtons() {
 }
 
 // ------------------------------------------------------------
-// Интерфейс на мониторе (К5, W5; docs/audits/UI_UX_AUDIT_V1.md, И2).
+// Один масштаб на любом устройстве (Р16, решение автора 3 октября
+// 2026; прежде — К5, W5, И2).
 //
-// При масштабе Windows 100 % (160 dpi) dp давал 0,8 пикселя: по
-// короткой стороне 1080 пикселей помещалось 1350 dp, интерфейс был в
-// 2,5 раза мельче, чем на телефоне, а Body — один пиксель экрана на
-// пиксель шрифта.
+// Точка интерфейса шла от плотности экрана, на мониторе — с подгонкой
+// до 540 по короткой стороне: телефону доставалось 450–514 точек,
+// монитору 540, планшету около 1140, и окна перестраивались по месту.
+// Теперь холст 960 x 540 вписан в экран на любом устройстве, а точка
+// не мельче нижней границы по плотности.
 // ------------------------------------------------------------
 void testMonitorScale() {
-    group("монитор: интерфейс по короткой стороне — как на телефоне");
-    struct Sz { i32 w, h, dpi; };
-    const Sz MONITORS[] = { { 1920, 1080, 160 }, { 1366, 768, 160 },
-                            { 2560, 1440, 240 }, { 3840, 2160, 240 }, { 3440, 1440, 160 } };
-    std::string small, shortSide;
-    for (const Sz& s : MONITORS) {
-        UiRig rig(s.w, s.h, s.dpi, true);
+    group("масштаб: холст 960 x 540 вписан в любой экран (Р16)");
+    struct Sz { i32 w, h, dpi; bool desktop; };
+    const Sz SCREENS[] = {
+        { 1920, 1080, 160, true },  { 1366, 768, 160, true },   { 2560, 1440, 240, true },
+        { 3840, 2160, 240, true },  { 3440, 1440, 160, true },  { 2400, 1080, 420, false },
+        { 2306, 1080, 440, false }, { 1280, 720, 320, false },  { 2560, 1600, 280, false },
+        { 2000, 1200, 240, false }, { 1024, 768, 160, false },
+    };
+    std::string small, notFit;
+    for (const Sz& s : SCREENS) {
+        UiRig rig(s.w, s.h, s.dpi, s.desktop);
         const f32 dp1 = rig.sys.layout().dp(1.f);
         const f32 unit = rig.sys.layout().dp(ui::theme::TEXT_DP_PER_UNIT);
         const f32 body = std::floor(ui::theme::TEXT_BODY * unit + 0.5f);
         char tag[48];
         std::snprintf(tag, sizeof(tag), " %dx%d@%d", s.w, s.h, s.dpi);
-        if (body < 2.f) small += tag;
-        const f32 sd = (f32)std::min(s.w, s.h) / dp1;
-        if (sd < 500.f || sd > 560.f) shortSide += tag;
+        if (s.desktop && body < 2.f) small += tag;
+        // Холст влезает, и по одной из сторон — вплотную.
+        const f32 cw = (f32)s.w / dp1, ch = (f32)s.h / dp1;
+        const bool fits = cw >= ui::theme::CANVAS_W_DP - 0.5f && ch >= ui::theme::CANVAS_H_DP - 0.5f;
+        const bool tight = std::fabs(cw - ui::theme::CANVAS_W_DP) < 0.5f ||
+                           std::fabs(ch - ui::theme::CANVAS_H_DP) < 0.5f;
+        if (!fits || !tight) notFit += tag;
     }
-    std::string m = "Body — не меньше 2 пикселей на пиксель шрифта:" + (small.empty() ? " везде" : small);
+    std::string m = "на мониторе Body — не меньше 2 пикселей на пиксель шрифта:" +
+                    (small.empty() ? " везде" : small);
     check(small.empty(), m.c_str());
-    m = "по короткой стороне — около 540 dp:" + (shortSide.empty() ? " везде" : shortSide);
-    check(shortSide.empty(), m.c_str());
+    m = "холст 960 x 540 вписан вплотную по одной из сторон:" + (notFit.empty() ? " везде" : notFit);
+    check(notFit.empty(), m.c_str());
 
-    // Телефон и планшет не меняются: их держат в руках, мера по плотности.
+    // Монитор, телефон и планшет одной пропорции — один масштаб в
+    // точках: признак монитора и плотность его не меняют.
     {
-        UiRig phone(2400, 1080, 420), tablet(2000, 1200, 240);
-        UiRig phonePc(2400, 1080, 420, true);
-        check(std::fabs(phone.sys.layout().dp(1.f) - phonePc.sys.layout().dp(1.f)) < 1e-4f,
-              "телефон, у которого по короткой стороне меньше, — не увеличивается");
-        check(std::fabs(tablet.sys.layout().dp(1.f) - 1.2f) < 1e-3f,
-              "планшет без признака монитора — по плотности, как был");
+        UiRig phone(1920, 1080, 420), monitor(1920, 1080, 160, true), tablet(1920, 1080, 280);
+        check(std::fabs(phone.sys.layout().dp(1.f) - monitor.sys.layout().dp(1.f)) < 1e-4f &&
+              std::fabs(tablet.sys.layout().dp(1.f) - monitor.sys.layout().dp(1.f)) < 1e-4f,
+              "1920x1080 — одна точка на телефоне, мониторе и планшете");
     }
 
-    // Ползунок «Масштаб интерфейса» действует и на мониторе.
+    // Нижняя граница: маленький плотный экран холст не вмещает, но
+    // точка не мельче FIT_MIN от обычной по плотности.
+    {
+        UiRig tiny(1600, 720, 560);
+        const f32 floor = 560.f / 160.f * ui::theme::UI_BASE_SCALE * ui::theme::FIT_MIN;
+        char t[160];
+        std::snprintf(t, sizeof(t), "1600x720 при 560 dpi: точка %.2f, граница %.2f — холст не ужимает ниже",
+                      (double)tiny.sys.layout().dp(1.f), (double)floor);
+        check(std::fabs(tiny.sys.layout().dp(1.f) - floor) < 1e-3f &&
+              720.f / tiny.sys.layout().dp(1.f) < ui::theme::CANVAS_H_DP, t);
+    }
+
+    // Ползунок «Масштаб интерфейса» действует поверх.
     {
         UiRig a(1920, 1080, 160, true);
         const f32 base = a.sys.layout().dp(1.f);
@@ -5721,16 +5864,18 @@ void testHudButtonHints() {
 void testHotbarShape() {
     group("пояс: дуга, выбранная поднята и подчёркнута, номер над ячейкой");
     // pad — играют пальцем: круглые кнопки на HUD. raised — ждём
-    // поднятый пояс; на бюджетном 1280x720 над правыми ячейками висит
-    // «JMP», и пояс там плоский.
+    // поднятый пояс. Раскладка в точках одна на экранах одной
+    // пропорции (Р16): на 16:9 и 16:10 — 960 точек в ширину, и над
+    // правыми ячейками висит «JMP», пояс там плоский; на 20:9 места
+    // по бокам больше, и пояс поднят.
     struct Sz { i32 w, h, dpi; bool pc, pad, raised; };
     // До новой формы на всех этих экранах было видно девять ячеек:
     // зазор, дуга и подъём не должны их убавить.
     const Sz SIZES[] = { { 2400, 1080, 420, false, true, true },
                          { 1600, 720, 270, false, true, true },
                          { 1280, 720, 320, false, true, false },
-                         { 1920, 1080, 160, false, true, true },
-                         { 2000, 1200, 240, false, true, true },
+                         { 1920, 1080, 160, false, true, false },
+                         { 2000, 1200, 240, false, true, false },
                          { 1920, 1080, 160, true, false, true },
                          { 1920, 1080, 160, true, true, false },
                          { 2560, 1440, 240, true, false, true },
@@ -5838,35 +5983,14 @@ void testHotbarShape() {
 }
 
 // ------------------------------------------------------------
-// Предел ширины меню на сверхшироком экране (И2; К5, W5).
+// Меню — в холсте 960 x 540 посередине экрана (Р16, решение автора
+// 3 октября 2026; прежде — предел ширины на сверхшироком экране, И2).
 // ------------------------------------------------------------
 void testMenuWidthLimit() {
-    group("меню на 32:9 — полоса по центру, 21:9 и уже — как было");
-    // 21:9 и уже: полоса — весь экран.
-    {
-        struct Sz { i32 w, h, dpi; bool pc; };
-        const Sz SAME[] = { { 2560, 1080, 160, true }, { 3440, 1440, 160, true },
-                            { 1920, 1080, 160, true }, { 2400, 1080, 420, false },
-                            { 2000, 1200, 240, false } };
-        std::string moved;
-        for (const Sz& s : SAME) {
-            UiRig rig(s.w, s.h, s.dpi, s.pc);
-            const ui::HudLayout& L = rig.sys.layout();
-            if (L.menuBandLeft() != L.left() || L.menuBandRight() != L.right()) {
-                char tag[32];
-                std::snprintf(tag, sizeof(tag), " %dx%d", s.w, s.h);
-                moved += tag;
-            }
-        }
-        const std::string m = "полоса меню — во весь экран:" + (moved.empty() ? " везде" : moved);
-        check(moved.empty(), m.c_str());
-    }
-
-    // 32:9: каждая цель касания экранов меню — в полосе, полоса — по
-    // центру и не шире 2,4 высоты. Главное меню — своей полосой слева
-    // (мир справа виден намеренно), HUD — по краям экрана.
+    group("меню — в холсте 960 x 540 посередине экрана любой пропорции");
     struct Sc { ui::Screen s; i32 tab; const char* name; };
     const Sc SCREENS[] = {
+        { ui::Screen::MainMenu, -1, "главное меню" },   { ui::Screen::Debug, -1, "окно отладки" },
         { ui::Screen::PauseMenu, -1, "пауза" },         { ui::Screen::Inventory, -1, "сумка" },
         { ui::Screen::Inventory, 100, "сумка с карточкой" },
         { ui::Screen::Settings, 0, "настройки 0" },     { ui::Screen::Settings, 1, "настройки 1" },
@@ -5880,49 +6004,156 @@ void testMenuWidthLimit() {
         { ui::Screen::Legal, -1, "правовая информация" },
         { ui::Screen::InputBinds, -1, "клавиши и кнопки" },
     };
-    struct Wide { i32 w, h, dpi; };
-    const Wide WIDE[] = { { 3840, 1080, 160 }, { 5120, 1440, 160 } };
-    std::string out;
+    struct Sz { i32 w, h, dpi; bool pc; const char* name; };
+    const Sz SIZES[] = {
+        { 1920, 1080, 160, true,  "16:9" },   { 2400, 1080, 420, false, "20:9" },
+        { 2560, 1600, 280, false, "16:10" },  { 1024, 768, 160, false,  "4:3" },
+        { 3440, 1440, 160, true,  "21:9" },   { 3840, 1080, 160, true,  "32:9" },
+    };
+    std::string out, bad;
     int targets = 0;
-    bool band = true;
-    for (const Wide& wd : WIDE) {
+    for (const Sz& sz : SIZES) {
         for (const Sc& sc : SCREENS) {
-            UiRig rig(wd.w, wd.h, wd.dpi, true);
+            UiRig rig(sz.w, sz.h, sz.dpi, sz.pc);
             if (auto* inv = rig.pl.inventory()) inv->addItem(items::ITEM_IRON_SWORD, 1);
             rig.sys.screen = sc.s;
             if (sc.s == ui::Screen::Inventory && sc.tab == 100) rig.sys.selectedInvSlot = 0;
             else if (sc.tab >= 0) rig.sys.settingsTab = (ui::SettingsTab)sc.tab;
             rig.frame();
             const ui::HudLayout& L = rig.sys.layout();
-            const f32 x0 = L.menuBandLeft(), x1 = L.menuBandRight();
-            const f32 h = L.bottom() - L.top();
-            if (x1 - x0 > h * ui::theme::MENU_MAX_ASPECT + 1.f
-                || std::fabs((x0 - L.left()) - (L.right() - x1)) > 1.f
-                || x0 - L.left() < 1.f)
-                band = false;
+            const ui::Rect k = L.canvas();
+            // Холст — 960 x 540 точек, посередине рабочей области.
+            const bool size = std::fabs(k.w - L.dp(ui::theme::CANVAS_W_DP)) < 1.f &&
+                              std::fabs(k.h - L.dp(ui::theme::CANVAS_H_DP)) < 1.f;
+            const bool mid = std::fabs((k.x - L.left()) - (L.right() - (k.x + k.w))) <= 1.f &&
+                             std::fabs((k.y - L.top()) - (L.bottom() - (k.y + k.h))) <= 1.f;
+            if ((!size || !mid) && bad.size() < 200) { bad += " "; bad += sz.name; }
+            const ui::Rect hb = L.hotbar();
             for (const ui::Rect& r : rig.sys.interactiveRects()) {
                 if (r.w <= 0.f || r.h <= 0.f) continue;
+                // Пояс — HUD, у края экрана.
+                if (r.y >= hb.y - 0.5f && r.y + r.h <= hb.y + hb.h + 0.5f) continue;
                 ++targets;
-                if (r.x + 0.5f >= x0 && r.x + r.w <= x1 + 0.5f) continue;
+                if (r.x + 0.5f >= k.x && r.x + r.w <= k.x + k.w + 0.5f &&
+                    r.y + 0.5f >= k.y && r.y + r.h <= k.y + k.h + 0.5f) continue;
                 if (out.size() < 300) {
-                    char m[96];
-                    std::snprintf(m, sizeof(m), " %dx%d %s (%.0f..%.0f)", wd.w, wd.h,
-                                  sc.name, r.x, r.x + r.w);
+                    char m[120];
+                    std::snprintf(m, sizeof(m), " %s %s (%.0f,%.0f %.0fx%.0f)", sz.name, sc.name,
+                                  r.x, r.y, r.w, r.h);
                     out += m;
                 }
             }
         }
-        // Разговор и подтверждение — той же полосой.
-        UiRig rig(wd.w, wd.h, wd.dpi, true);
+        // Разговор и подтверждение — в холсте тоже.
+        UiRig rig(sz.w, sz.h, sz.dpi, sz.pc);
         const ui::HudLayout& L = rig.sys.layout();
+        const ui::Rect k = L.canvas();
         const ui::Rect d = L.dialoguePanelFor(100.f), c = L.confirmPanel();
-        if (d.x < L.menuBandLeft() || d.x + d.w > L.menuBandRight() + 0.5f) out += " разговор";
-        if (c.x < L.menuBandLeft() || c.x + c.w > L.menuBandRight() + 0.5f) out += " подтверждение";
+        if (d.x < k.x - 0.5f || d.x + d.w > k.x + k.w + 0.5f || d.y < k.y - 0.5f ||
+            d.y + d.h > k.y + k.h + 0.5f) { out += " "; out += sz.name; out += " разговор"; }
+        if (c.x < k.x - 0.5f || c.x + c.w > k.x + k.w + 0.5f) { out += " "; out += sz.name; out += " подтверждение"; }
     }
-    check(band, "полоса по центру и не шире 2,4 высоты экрана");
-    check(targets > 100, "цели касания на экранах меню нашлись");
-    const std::string m = "все цели касания — в полосе меню:" + (out.empty() ? " да" : out);
+    std::string m = "холст 960 x 540 — посередине экрана:" + (bad.empty() ? " везде" : bad);
+    check(bad.empty(), m.c_str());
+    check(targets > 300, "цели касания на экранах меню нашлись");
+    m = "все цели касания меню — в холсте:" + (out.empty() ? " да" : out);
     check(out.empty(), m.c_str());
+}
+
+// ------------------------------------------------------------
+// Одна раскладка на всех экранах (Р16, решение автора 3 октября 2026).
+//
+// На разных разрешениях и устройствах сумка и прочие интерфейсы
+// выглядят одинаково: в точках холста каждая зона касания каждого
+// экрана меню — на одном месте и одного размера на 16:9, 20:9,
+// 19,5:9, 16:10, 4:3 и 21:9, на телефоне, планшете и мониторе.
+// Допуск — от пиксельного шрифта: буквы рисуются целыми пикселями
+// экрана, и строка текста в точках на разной плотности разная — на
+// 1024x768 (точка — 1,07 пикселя) надпись на 17 % крупнее, чем на
+// 2400x1080. Положение — до 1,5 % холста (14 точек по ширине, 8 по
+// высоте: таблица «Клавиши и кнопки» по самому длинному имени смещается
+// на половину разницы его ширины), размер — до 8 точек или до четверти
+// у зон по ширине надписи. Телефоны и
+// планшеты сравниваются с телефоном 16:9, мониторы — с монитором 16:9:
+// у компьютера свои строки (полный экран). HUD — у краёв экрана, его
+// зоны не сравниваются.
+// ------------------------------------------------------------
+void testOneLayoutOnEveryScreen() {
+    group("одна раскладка: экраны меню одинаковы на любом экране (Р16)");
+    struct Sc { ui::Screen s; i32 tab; const char* name; };
+    const Sc SCREENS[] = {
+        { ui::Screen::MainMenu, -1, "главное меню" },   { ui::Screen::PauseMenu, -1, "пауза" },
+        { ui::Screen::Inventory, -1, "сумка" },         { ui::Screen::Inventory, 100, "сумка с карточкой" },
+        { ui::Screen::Settings, 0, "настройки 0" },     { ui::Screen::Settings, 1, "настройки 1" },
+        { ui::Screen::Settings, 2, "настройки 2" },     { ui::Screen::Settings, 3, "настройки 3" },
+        { ui::Screen::Settings, 4, "настройки 4" },     { ui::Screen::SkillTree, -1, "навыки" },
+        { ui::Screen::Attributes, -1, "атрибуты" },     { ui::Screen::QuestLog, -1, "журнал" },
+        { ui::Screen::Reputation, -1, "репутация" },    { ui::Screen::SaveLoad, -1, "сохранение" },
+        { ui::Screen::Crafting, -1, "ремесло" },        { ui::Screen::Trade, -1, "торговля" },
+        { ui::Screen::Enchant, -1, "зачарование" },     { ui::Screen::Worlds, -1, "миры" },
+        { ui::Screen::Legal, -1, "правовая информация" },
+        { ui::Screen::InputBinds, -1, "клавиши и кнопки" }, { ui::Screen::Debug, -1, "окно отладки" },
+    };
+    struct Sz { i32 w, h, dpi; bool pc; const char* name; };
+    const Sz SIZES[] = {
+        { 1920, 1080, 160, true,  "монитор 16:9" },   { 1920, 1080, 420, false, "телефон 16:9" },
+        { 2400, 1080, 420, false, "телефон 20:9" },   { 2340, 1080, 400, false, "телефон 19,5:9" },
+        { 2560, 1600, 280, false, "планшет 16:10" },  { 1024, 768, 160, false,  "4:3" },
+        { 3440, 1440, 160, true,  "монитор 21:9" },
+    };
+    const auto zones = [](UiRig& rig) {
+        const ui::HudLayout& L = rig.sys.layout();
+        const ui::Rect k = L.canvas(), hb = L.hotbar();
+        const f32 u = L.dp(1.f);
+        std::vector<std::array<f32, 4>> out;
+        for (const ui::Rect& r : rig.sys.interactiveRects()) {
+            if (r.w <= 0.f || r.h <= 0.f) continue;
+            // Пояс — HUD у края экрана: его ячейки не сравниваются.
+            if (L.hudBehind() && r.x >= hb.x - 0.5f && r.x + r.w <= hb.x + hb.w + 0.5f &&
+                r.y >= hb.y - 0.5f && r.y + r.h <= hb.y + hb.h + 0.5f) continue;
+            out.push_back({ (r.x - k.x) / u, (r.y - k.y) / u, r.w / u, r.h / u });
+        }
+        return out;
+    };
+    std::string differ;
+    u32 compared = 0;
+    for (const Sc& sc : SCREENS) {
+        std::vector<std::array<f32, 4>> refPc, refTouch;
+        for (const Sz& sz : SIZES) {
+            UiRig rig(sz.w, sz.h, sz.dpi, sz.pc);
+            if (auto* inv = rig.pl.inventory()) inv->addItem(items::ITEM_IRON_SWORD, 1);
+            rig.sys.screen = sc.s;
+            if (sc.s == ui::Screen::Inventory && sc.tab == 100) rig.sys.selectedInvSlot = 0;
+            else if (sc.tab >= 0) rig.sys.settingsTab = (ui::SettingsTab)sc.tab;
+            rig.frame();
+            rig.frame();
+            const auto z = zones(rig);
+            auto& ref = sz.pc ? refPc : refTouch;
+            if (ref.empty()) { ref = z; continue; }
+            bool same = z.size() == ref.size();
+            f32 worst = 0.f;
+            for (usize i = 0; same && i < z.size(); ++i)
+                for (u32 c = 0; c < 4; ++c) {
+                    const f32 d = std::fabs(z[i][c] - ref[i][c]);
+                    const f32 tol = c == 0 ? 14.f : c == 1 ? 8.f : std::max(8.f, ref[i][c] * 0.25f);
+                    if (d > tol) same = false;
+                    worst = std::max(worst, d);
+                }
+            ++compared;
+            if (!same && differ.size() < 400) {
+                char t[160];
+                std::snprintf(t, sizeof(t), " %s на %s (зон %zu против %zu, расхождение %.1f);",
+                              sc.name, sz.name, z.size(), ref.size(), (double)worst);
+                differ += t;
+            }
+        }
+    }
+    char m[120];
+    std::snprintf(m, sizeof(m), "сравнено экранов на устройствах: %u", compared);
+    check(compared == (u32)(sizeof(SCREENS) / sizeof(SCREENS[0])) * (u32)(sizeof(SIZES) / sizeof(SIZES[0]) - 2), m);
+    const std::string mm = "зоны касания в точках холста — те же, что на экране 16:9:" +
+                           (differ.empty() ? std::string(" везде") : differ);
+    check(differ.empty(), mm.c_str());
 }
 
 // ------------------------------------------------------------
@@ -8087,11 +8318,11 @@ void testUiCompactAndClosable() {
         check(std::fabs(base.dp(48.f) - 48.f * 420.f / 160.f * ui::theme::UI_BASE_SCALE) < 0.01f &&
               ui::theme::UI_BASE_SCALE < 1.f, m);
 
-        // Телефон пользователя: по короткой стороне места хватает, и
-        // подгонка ничего не добавляет.
+        // Телефон пользователя: холст 960 x 540 вписан по высоте (Р16).
         const ui::HudLayout phone(2306.f, 1080.f, base, ui::SafeInsets{});
-        check(std::fabs(phone.metrics().fit - ui::theme::UI_BASE_SCALE) < 1e-4f,
-              "на телефоне 2306x1080 интерфейс только ужат, не подогнан");
+        std::snprintf(m, sizeof(m), "телефон 2306x1080: холст по высоте — %.0f точек (540)",
+                      (double)(1080.f / phone.dp(1.f)));
+        check(std::fabs(1080.f / phone.dp(1.f) - ui::theme::CANVAS_H_DP) < 0.5f, m);
 
         // Маленький и очень плотный экран: 720 точек при 560 dpi —
         // всего 257 dp высоты. Подгонка ужимает ещё, но не ниже предела.

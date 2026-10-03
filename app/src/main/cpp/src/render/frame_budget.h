@@ -23,6 +23,11 @@ namespace render {
 /// задан, и 60 кадров, если нет (Auto, Unlimited).
 f32 frameBudgetMs(config::FrameRate f);
 
+/// Не меньше 30 кадров на любом устройстве (Р15, решение автора
+/// 3 октября 2026): бюджет стража кадра, мс.
+constexpr f32 FLOOR_FPS = 30.f;
+constexpr f32 FLOOR_BUDGET_MS = 1000.f / FLOOR_FPS;
+
 /// Автонастройка: на сколько ступеней лестницы (config::tuneLadder)
 /// снизить выбранную графику, чтобы кадр укладывался в бюджет.
 ///
@@ -43,16 +48,25 @@ public:
     static constexpr f32 WINDOW_SEC  = 2.f;    ///< окно замера
     static constexpr f32 UP_HOLD_SEC = 8.f;    ///< столько запас держится до шага назад
     static constexpr f32 DOWN_FRAC   = 0.95f;  ///< медиана выше — вниз
+    /// То же для интервала показанных кадров. Интервал упирается в
+    /// предел частоты и в экран и при них равен бюджету — нехватку
+    /// видно только заметно сверх него: иначе предел 30, выбранный
+    /// игроком, и синхронизация с экраном читались бы как нехватка, и
+    /// графика сползала бы до низа лестницы.
+    static constexpr f32 INTERVAL_DOWN_FRAC = 1.05f;
     static constexpr f32 UP_FRAC     = 0.60f;  ///< ниже — запас
     static constexpr f32 TWO_STEPS   = 1.25f;  ///< медиана выше бюджета во столько — две ступени
     static constexpr f32 THREE_STEPS = 1.6f;   ///< во столько — три
 
     /// Начать с глубины depth из maxDepth возможных.
     void reset(u32 depth, u32 maxDepth);
-    /// Один кадр. ms — время GPU по меткам; без них — интервал кадра,
-    /// и тогда canGoUp = false: интервал упирается в экран и о запасе
-    /// ничего не говорит. true — глубина только что сменилась.
-    bool addFrame(f32 ms, f32 budgetMs, f32 dt, bool busy, bool canGoUp = true);
+    /// Один кадр. ms — время GPU по меткам или интервал показанного
+    /// кадра (interval = true: вниз — только сверх INTERVAL_DOWN_FRAC).
+    /// canGoUp = false — замер о запасе ничего не говорит (интервал,
+    /// упёршийся в предел частоты или экран): только вниз. true —
+    /// глубина только что сменилась.
+    bool addFrame(f32 ms, f32 budgetMs, f32 dt, bool busy, bool canGoUp = true,
+                  bool interval = false);
 
     u32 depth() const { return depth_; }
     u32 maxDepth() const { return maxDepth_; }
@@ -72,6 +86,13 @@ private:
     f32   lastMedian_ = 0.f;
     std::vector<f32> samples_;
 };
+
+/// Говорит ли интервал показанных кадров о запасе стражу 30 кадров:
+/// только если предел частоты пускает кадр заметно короче бюджета
+/// стража (AutoTune::UP_FRAC). При пределе 30, 40 и 45 интервал не
+/// короче 22 мс, и запаса по нему не видно — страж тогда только
+/// снижает.
+bool floorIntervalShowsHeadroom(config::FrameRate f);
 
 /// Динамическое разрешение: внутренний масштаб между min и max.
 ///

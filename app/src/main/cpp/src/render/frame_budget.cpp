@@ -15,6 +15,11 @@ f32 frameBudgetMs(config::FrameRate f) {
     return 1000.f / (f32)(cap ? cap : 60u);
 }
 
+bool floorIntervalShowsHeadroom(config::FrameRate f) {
+    const u32 cap = config::frameRateCap(f);
+    return cap == 0 || 1000.f / (f32)cap < FLOOR_BUDGET_MS * AutoTune::UP_FRAC;
+}
+
 // ---------------- AutoTune ----------------
 
 void AutoTune::reset(u32 depth, u32 maxDepth) {
@@ -29,7 +34,7 @@ void AutoTune::reset(u32 depth, u32 maxDepth) {
     samples_.clear();
 }
 
-bool AutoTune::addFrame(f32 ms, f32 budgetMs, f32 dt, bool busy, bool canGoUp) {
+bool AutoTune::addFrame(f32 ms, f32 budgetMs, f32 dt, bool busy, bool canGoUp, bool interval) {
     if (busy || !(ms > 0.f) || !(budgetMs > 0.f) || !(dt > 0.f)) return false;
 
     if (warm_ < WARMUP_SEC) { warm_ += dt; return false; }
@@ -47,7 +52,7 @@ bool AutoTune::addFrame(f32 ms, f32 budgetMs, f32 dt, bool busy, bool canGoUp) {
     const f32 closed = window_;
     window_ = 0.f;
 
-    if (lastMedian_ > budgetMs * DOWN_FRAC) {
+    if (lastMedian_ > budgetMs * (interval ? INTERVAL_DOWN_FRAC : DOWN_FRAC)) {
         headroom_ = 0.f;
         if (depth_ >= maxDepth_) return false;
         const f32 over = lastMedian_ / budgetMs;

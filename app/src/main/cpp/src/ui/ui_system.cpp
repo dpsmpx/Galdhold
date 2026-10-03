@@ -60,7 +60,6 @@ void UiSystem::setDensityDpi(i32 dpi) {
 void UiSystem::rebuildLayout() {
     auto m = theme::Metrics::fromDensityDpi(
         densityDpi_, cfg::settingsConst().uiScale);
-    m.desktop = desktop_;
     // Безопасная зона пока нулевая: система сама держит окно вне
     // выреза, пока манифест не просит SHORT_EDGES. Место для неё
     // заведено, чтобы правка была в одном месте, а не в четырнадцати.
@@ -165,6 +164,12 @@ void UiSystem::noteAutoTune(i32 delta, f64 now) {
     // картинка сменилась сама.
     notify(cfg::T(delta > 0 ? StrKey::Notif_GraphicsLowered : StrKey::Notif_GraphicsRaised),
            theme::NotifyPriority::Low);
+}
+
+void UiSystem::noteFrameFloor(f64 now) {
+    if (now - floorNoticeAt_ < AUTOTUNE_NOTICE_GAP_S) return;
+    floorNoticeAt_ = now;
+    notify(cfg::T(StrKey::Notif_GraphicsFloor), theme::NotifyPriority::Low);
 }
 
 void UiSystem::notePickup(u16 itemId, u32 count) {
