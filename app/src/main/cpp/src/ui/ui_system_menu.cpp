@@ -714,8 +714,15 @@ UiSystem::GenLayersLayout UiSystem::genLayersLayout() const {
                                             (panel.w - pad * 2.f - colGap) * 0.55f));
     L.map = { panel.x + pad, panel.y + pad, side, side };
 
-    const f32 x = L.map.x + side + colGap;
-    const f32 w = std::max(0.f, panel.x + panel.w - pad - x);
+    f32 x = L.map.x + side + colGap;
+    const f32 w = std::min(std::max(0.f, panel.x + panel.w - pad - x),
+                           layout_.dp(GEN_CONTROLS_MAX_W_DP));
+    // Карта и столбец — одним блоком по середине: столбец уже
+    // остатка ширины, и прижатый влево блок оставлял справа пустую
+    // полосу.
+    const f32 shift = std::max(0.f, (panel.w - pad * 2.f - (side + colGap + w)) * 0.5f);
+    L.map.x += shift;
+    x += shift;
     // Ряд — обычной высоты, пока влезают три ряда и строка сведений;
     // иначе ужимается, но не ниже цели касания.
     const f32 room = (panel.h - pad * 2.f - infoH - gap * 3.f) / 3.f;
@@ -733,6 +740,8 @@ UiSystem::GenLayersLayout UiSystem::genLayersLayout() const {
         L.scales[i] = { x + (f32)i * (bw + gap), y, std::max(0.f, bw), rowH };
     y += rowH + gap;
     L.around = { x, y, w, rowH };
+    const f32 contentH = std::max(side, L.around.y + L.around.h - L.map.y);
+    L.panel = { L.map.x - pad, panel.y, side + colGap + w + pad * 2.f, contentH + pad * 2.f };
     return L;
 }
 
@@ -823,11 +832,11 @@ void UiSystem::drawLegalScreen() {
 }
 
 void UiSystem::drawGenLayersScreen() {
-    drawMenuBackdrop(T(StrKey::GenL_Title));
+    const GenLayersLayout L = genLayersLayout();
+    drawMenuBackdrop(T(StrKey::GenL_Title), &L.panel);
     drawCloseButton([this]() { closeToPrevious(); });
 
-    const GenLayersLayout L = genLayersLayout();
-    const Rect panel = layout_.menuArea();
+    const Rect panel = L.panel;
     ui_.cutRect(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP), theme::Panel);
     ui_.cutRectOutline(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP),
                     layout_.dp(theme::STROKE_DP), theme::Stroke);

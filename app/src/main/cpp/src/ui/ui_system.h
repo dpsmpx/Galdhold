@@ -1171,8 +1171,12 @@ public:
         Rect info;                                  ///< строка: масштаб, охват
         std::array<Rect, GEN_SCALE_COUNT> scales;   ///< блоков на пиксель
         Rect around;                                ///< «вокруг меня»
+        Rect panel;                                 ///< панель вокруг карты и кнопок
     };
     GenLayersLayout genLayersLayout() const;
+    /// Столбец кнопок слоёв не шире: «2», «4», «8», «16» и «вокруг
+    /// меня» на планшете тянулись на 550 dp.
+    static constexpr f32 GEN_CONTROLS_MAX_W_DP = 400.f;
 
     // ---- Презентация ----
     //

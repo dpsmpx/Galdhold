@@ -5856,6 +5856,11 @@ void testGenLayers() {
     char m[200];
 
     // ---- 1. Имена и словарь ----
+    //
+    // Перевод сверяется на русском, выставленном здесь же: проверка
+    // не должна зависеть от того, какая шла перед ней.
+    const config::Language lang = config::L().language();
+    config::L().setLanguage(config::Language::Russian);
     u32 badName = 0;
     for (u32 l = 0; l < world::GEN_LAYER_COUNT; ++l) {
         const auto layer = (world::GenLayer)l;
@@ -5864,6 +5869,7 @@ void testGenLayers() {
         if (!world::genLayerById(world::genLayerId(layer), back) || back != layer ||
             std::strcmp(config::tr(title), title) == 0) ++badName;
     }
+    config::L().setLanguage(lang);
     std::snprintf(m, sizeof(m), "у всех %u слоёв имя для командной строки и русское название",
                   world::GEN_LAYER_COUNT);
     check(badName == 0, m);
@@ -5935,6 +5941,12 @@ void testGenLayers() {
         for (const auto& r : L.scales) ok = ok && inside(r) && !rectsOverlap(r, L.map);
         check(ok && !rectsOverlap(L.map, L.prev) && !rectsOverlap(L.map, L.around),
               "карта — квадрат, кнопки рядом с ней и в пределах экрана");
+        // Столбец кнопок не шире 400 dp, карта с ним — блоком по
+        // середине: «вокруг меня» на 550 dp было полем под два слова.
+        const f32 mid = std::fabs(L.panel.x + L.panel.w * 0.5f - (area.x + area.w * 0.5f));
+        check(L.around.w <= rig.sys.layout().dp(ui::UiSystem::GEN_CONTROLS_MAX_W_DP) + 0.5f &&
+                  mid <= rig.sys.layout().dp(2.f) && inside(L.panel),
+              "столбец кнопок не шире 400 dp, блок с картой по середине");
 
         rig.tap([&] { return rig.sys.genLayersLayout().next; });
         check(rig.sys.genView.layer == 1, "«>» — следующий слой");
