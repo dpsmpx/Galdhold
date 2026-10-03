@@ -28,9 +28,15 @@ public:
     i32  height() const override;
     void vulkanExtensions(std::vector<const char*>& out) const override;
     bool createSurface(VkInstance instance, VkSurfaceKHR* out) const override;
+    void setMouseCaptured(bool on) override;
+    bool mouseCaptured() const override { return captured_; }
+    void setTextInput(bool on) override;
+    bool textInput() const { return textInput_; }
 
 private:
     SDL_Window* window_ = nullptr;
+    bool captured_ = false;
+    bool textInput_ = false;
 };
 
 /// Звуковой вывод SDL: поток устройства по умолчанию, который сам

@@ -30,6 +30,15 @@ public:
     /// Попросить у экрана частоту обновления; 0 — без предпочтения.
     /// false — платформа так не умеет или экран не согласился.
     virtual bool requestFrameRate(f32 fps) const { (void)fps; return false; }
+
+    /// Захват курсора: курсор скрыт и не упирается в край окна, мышь
+    /// присылает только приращения — так смотрят мышью. Без мыши
+    /// (телефон) — ничего.
+    virtual void setMouseCaptured(bool on) { (void)on; }
+    virtual bool mouseCaptured() const { return false; }
+    /// Принимать набранный с клавиатуры текст (App::onText) — на время
+    /// поля ввода. Система может показать свой способ ввода.
+    virtual void setTextInput(bool on) { (void)on; }
 };
 
 } // namespace platform
