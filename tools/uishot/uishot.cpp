@@ -32,6 +32,7 @@
 #include "combat/hurt_marks.h"
 #include "quests/quest.h"
 #include "quests/quest_def.h"
+#include "progression/skill_tree.h"
 #include "npc/dialogue.h"
 #include "ecs/registry.h"
 #include "config/settings.h"
@@ -41,6 +42,10 @@
 #include "core/log_ring.h"
 #include "debug/debug_report.h"
 #include "debug/game_metrics.h"
+#include "ecs/components.h"
+#include "npc/npc_def.h"
+#include "settlement/settlement.h"
+#include "trade/trade.h"
 #include <array>
 
 #include <cstdio>
@@ -203,6 +208,9 @@ struct Opts {
     /// Масштаб интерфейса игрока (настройка uiScale, 0.85..1.30).
     f32 uiScale = 1.f;
     bool mirror = false;
+    bool desktop = false;   ///< --pc: монитор (Services::desktop)
+    bool mouse = false;     ///< --mouse: играют не пальцем — круглых кнопок нет
+    i32  hint = -1;         ///< --hint N: одноразовая подсказка кнопки N (И19)
     /// Какой экран снимать. HUD — по умолчанию; журнал заданий —
     /// потому что он обещает игроку награду, и обещание надо
     /// прочитать глазами, а не поверить коду на слово.
@@ -386,6 +394,9 @@ int main(int argc, char** argv) {
         else if (k == "--dpi")    o.dpi = std::atoi(next());
         else if (k == "--ui-scale") o.uiScale = (f32)std::atof(next());
         else if (k == "--mirror") o.mirror = true;
+        else if (k == "--pc")     o.desktop = true;
+        else if (k == "--mouse")  o.mouse = true;
+        else if (k == "--hint")   o.hint = std::atoi(next());
         else if (k == "--quests") o.questCount = std::atoi(next());
         else if (k == "--lang") {
             const std::string v = next();
@@ -417,6 +428,7 @@ int main(int argc, char** argv) {
             else if (v == "presentation") o.screen = ui::Screen::Presentation;
             else if (v == "genlayers")  o.screen = ui::Screen::GenLayers;
             else if (v == "legal")      o.screen = ui::Screen::Legal;
+            else if (v == "binds")      o.screen = ui::Screen::InputBinds;
             else if (v == "debug")      o.screen = ui::Screen::Debug;
             else if (v == "loading")    o.loading = true;
             else { std::printf("uishot: неизвестный экран «%s»\n", v.c_str()); return 1; }
@@ -455,13 +467,18 @@ int main(int argc, char** argv) {
     ecs::Registry reg;
     player::Player pl;
     pl.init(reg, { 0.f, 40.f, 0.f });
-    world::ChunkManager wd(0x5150Bull, 1);
+    constexpr u64 WORLD_SEED = 0x5150Bull;
+    world::ChunkManager wd(WORLD_SEED, 1);
 
     // Через настоящую настройку, а не через флаг мимо неё: снимок
     // обязан показывать то, что увидит игрок, переключивший тумблер.
     // `--mirror` — раскладка левши, то есть тумблер «Джойстик слева»
     // ВЫКЛЮЧЕН; по умолчанию он включён.
+    // Язык — тот, что задан `--lang`: сброс настроек его не трогает,
+    // иначе вкладка «Интерфейс» показывала «English» на русском снимке.
+    const config::Language lang = config::settings().language;
     config::settings() = config::Settings{};
+    config::settings().language = lang;
     // Как на первом запуске: Auto со своим уровнем.
     config::applyPreset(config::settings().graphics);
     config::settings().joystickLeftHanded = !o.mirror;
@@ -469,6 +486,8 @@ int main(int argc, char** argv) {
 
     ui::UiSystem sys;
     sys.setDensityDpi(o.dpi);
+    sys.setDesktop(o.desktop);
+    sys.setPadOnHud(!o.mouse);
     sys.setScreenSize(o.w, o.h);
     sys.screen = o.screen;
     sys.settingsTab = (ui::SettingsTab)std::clamp(o.settingsTab, 0, (int)ui::SettingsTab::Count - 1);
@@ -518,8 +537,11 @@ int main(int argc, char** argv) {
     // Миры: несколько настоящих на вид карточек — с названием,
     // зерном и уровнем, одна пустая, одна текущая. Пустой экран миров
     // не показал бы ни превью, ни того, влезает ли текст рядом с ним.
+    // Экран сохранения — те же слоты: пустым он не показывал, как
+    // подписаны свой мир и чужие.
     Image previewAtlas;
-    if (o.screen == ui::Screen::Worlds || o.screen == ui::Screen::MainMenu) {
+    if (o.screen == ui::Screen::Worlds || o.screen == ui::Screen::MainMenu ||
+        o.screen == ui::Screen::SaveLoad) {
         const char* NAMES[] = { "Северный край", "Остров", "Долина рек",
                                 "Пустоши", "Мир 7F3A21C0" };
         u32 n = 0;
@@ -538,6 +560,8 @@ int main(int argc, char** argv) {
         }
         sys.currentWorldSeed = sys.slotMeta[0][0].seed;
         sys.currentWorldName = sys.slotMeta[0][0].worldName;
+        sys.homeProfile = 0;
+        sys.homeSlot = 0;
 
         std::vector<u8> rgb;
         u32 pw = 0, ph = 0;
@@ -660,6 +684,17 @@ int main(int argc, char** argv) {
     // На экране ремесла выбрана первая строка: подробности справа
     // пустыми не снимешь.
     if (o.screen == ui::Screen::Crafting) sys.selectedRecipeIdx = 0;
+    // На экране навыков выбран первый узел ветви силы и есть очко:
+    // карточку с описанием и «Изучить» без выбора не снимешь.
+    if (o.screen == ui::Screen::SkillTree) {
+        if (auto* tree = pl.skillTree()) {
+            tree->unspentPoints = 1;
+            tree->totalPointsEarned = 1;
+        }
+        u16 n = 0;
+        const auto* nodes = progression::skillTree().nodesInBranch(progression::SkillBranch::Strength, n);
+        if (n > 0) sys.selectedSkill = (i32)nodes[0].id;
+    }
     if (o.mining > 0.f) {
         pl.cameraMode = player::CameraMode::FirstPerson;
         pl.mining.active    = true;
@@ -676,26 +711,57 @@ int main(int argc, char** argv) {
         sys.tickUi(0.4f);
     }
 
-    // Разговор: реплика подлиннее и четыре ответа — столько бывает у
-    // старосты с заданием, и именно тогда панель тесна.
-    if (o.screen == ui::Screen::Dialogue) {
-        if (auto* dlg = pl.activeDialogue()) {
-            npc::DialogueNode n;
-            n.id = 1;
-            n.text = config::tr("Welcome, traveler. The wolves have been "
-                                "restless lately, and the palisade needs wood. "
-                                "Will you help our village?");
-            for (const char* t : { "I'll help.", "Show me your goods.",
-                                   "Tell me about this place.", "Goodbye." }) {
-                npc::DialogueChoice c;
-                c.text = config::tr(t);
-                c.action = npc::DialogueAction::EndDialogue;
-                n.choices.push_back(c);
+    // Разговор и прилавок — с настоящим жителем деревни, как в игре:
+    // реплики — из файлов диалогов (npc::startDialogue), товар — склад
+    // поселения (trade::setupCounter, как у NpcSpawner). Прежде разговор
+    // был английской заглушкой без собеседника, а прилавок пустым — эти
+    // экраны снимок показывал хуже, чем их видит игрок (аудит UI/UX, И27).
+    settlement::Settlements towns;
+    if (o.screen == ui::Screen::Dialogue || o.screen == ui::Screen::Trade) {
+        reg.setService(&towns);
+        settlement::Settlement* town = nullptr;
+        for (i32 r = 0; r < 12 && !town; ++r)
+            for (i32 a = -r; a <= r && !town; ++a)
+                for (i32 b = -r; b <= r && !town; ++b)
+                    if (std::max(std::abs(a), std::abs(b)) == r)
+                        town = towns.at(wd.generator(), a, b, WORLD_SEED);
+        // Собеседник: староста с заданиями для разговора, торговец —
+        // для прилавка.
+        const bool talk = o.screen == ui::Screen::Dialogue;
+        const settlement::Resident* who = nullptr;
+        if (town)
+            for (const settlement::Resident& r : town->residents) {
+                if (!r.alive) continue;
+                if (talk ? r.npcType == npc::NPC_QUEST_GIVER
+                         : r.job == settlement::Profession::Trader) { who = &r; break; }
             }
-            dlg->nodes = { n };
-            dlg->currentNodeId = 1;
-            dlg->active = true;
-            dlg->playerEntity = (u32)pl.entity();
+        if (!who) {
+            std::fprintf(stderr, "uishot: в деревне нет %s\n", talk ? "старосты" : "торговца");
+            return 1;
+        }
+        const ecs::Entity e = reg.create();
+        npc::NpcTag tag;
+        tag.id = who->npcType;
+        tag.persistKey = who->key;
+        tag.home = town->id;
+        reg.add(e, tag);
+        ecs::Transform tf;
+        tf.position = pl.controller.state().position + glm::vec3(1.5f, 0.f, 0.f);
+        reg.add(e, tf);
+        if (talk) {
+            const npc::NpcDef& def = npc::npcRegistry().get(who->npcType);
+            if (!npc::startDialogue(reg, wd, (u32)pl.entity(), (u32)e, def.dialogueRoot)) {
+                std::fprintf(stderr, "uishot: разговор со старостой не начался\n");
+                return 1;
+            }
+        } else {
+            trade::TradeInventory shop;
+            trade::setupCounter(shop, who->job, town->id);
+            reg.add(e, std::move(shop));
+            // Сотня монет, как у нового игрока: часть товара по карману,
+            // часть нет — на снимке видны и цены, и отказ.
+            if (auto* w = pl.wallet()) w->gold = 100;
+            sys.openTrade((u32)e);
         }
     }
 
@@ -729,7 +795,7 @@ int main(int argc, char** argv) {
     // общей раскладки и со своими значками. Без них снимок HUD
     // показывал бы экран без управления.
     input::TouchInput touch;
-    if (o.screen == ui::Screen::Hud || o.screen == ui::Screen::ButtonLayout) {
+    if ((o.screen == ui::Screen::Hud && !o.mouse) || o.screen == ui::Screen::ButtonLayout) {
         touch.setViewport(o.w, o.h);
         touch.setJoystickLeftHanded(!o.mirror);
         for (u32 slot = 0; slot < input::DEFAULT_BUTTON_COUNT; ++slot) {
@@ -746,6 +812,17 @@ int main(int argc, char** argv) {
         }
     }
 
+    // Снимок — экран в покое, без появления (applyOpenMotion).
+    sys.openMotion = false;
+    // Подсказка кнопки — после паузы, с которой она и появляется в
+    // игре: все прочие уже показаны.
+    if (o.hint >= 0 && o.hint < (i32)ui::UiSystem::HUD_HINT_COUNT) {
+        config::settings().hudHintsSeen = ((1u << ui::UiSystem::HUD_HINT_COUNT) - 1u) & ~(1u << o.hint);
+        for (f32 t = 0.f; t <= ui::UiSystem::HUD_HINT_FIRST_S; t += 0.25f) {
+            sys.tickUi(0.25f);
+            sys.buildFrame(pl, wd, 60.f);
+        }
+    }
     sys.tickUi(1.f / 60.f);
     sys.buildFrame(pl, wd, 60.f);
     if (o.loading) {

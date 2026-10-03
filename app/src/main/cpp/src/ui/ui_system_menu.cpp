@@ -3,6 +3,7 @@
  * @brief Интерфейс, UiSystem: главное меню, сохранения, миры, правовая информация, слои и снимки мира.
  */
 #include "ui_system_internal.h"
+#include <cstring>
 #include <algorithm>
 #include <cstdio>
 #include <functional>
@@ -20,6 +21,19 @@ static const char* gMonthNames[12] = {
 // ============================================================
 // Save / Load
 // ============================================================
+namespace {
+/// Сколько столбцов карточек сохранения: три, пока карточка не уже
+/// SAVE_CARD_MIN_W_DP, иначе меньше.
+u32 saveCardCols(const HudLayout& L, const Rect& area) {
+    const u32 most = save::SaveSlotManager::NUM_SLOTS;
+    const f32 gap = L.dp(theme::SPACE_M_DP);
+    const f32 minW = L.dp(HudLayout::SAVE_CARD_MIN_W_DP);
+    u32 cols = most;
+    while (cols > 1 && (area.w - gap * (f32)(cols - 1)) / (f32)cols < minW) --cols;
+    return cols;
+}
+} // namespace
+
 void UiSystem::drawSaveLoadScreen(player::Player& player) {
     (void)player;
     const char* title = (saveLoadMode == SaveLoadMode::Save)
@@ -57,30 +71,27 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
     // достать было нельзя. Теперь ряды прокручиваются, а ряд, не
     // поместившийся целиком, не рисуется и не ловит касаний.
     const Rect area = layout_.menuArea();
-    const auto grid = layout_.cardGrid(area, S, ui::HudLayout::SAVE_CARD_H_DP);
+    const u32 cols = saveCardCols(layout_, area);
+    const auto grid = layout_.cardGrid(area, cols, saveCardHeightDp());
+    const u32 rows = (P * S + cols - 1) / cols;
     const f32 pad = layout_.dp(theme::SPACE_M_DP);
     const f32 line = ui_.textHeight(theme::TEXT_LABEL)
                    + layout_.dp(theme::SPACE_XS_DP);
 
     // Окно — вся область: карточки на краю режутся, а не пропадают.
-    saveScroll.setContentHeight((f32)P * grid.rowStride() - grid.gap, area.h);
+    saveScroll.setContentHeight((f32)rows * grid.rowStride() - grid.gap, area.h);
     feedScrollDrag(saveScroll, area);
 
     ui_.setClip(area);
     for (u32 p = 0; p < P; ++p) {
         for (u32 s = 0; s < S; ++s) {
             const auto& meta = slotMeta[p][s];
-            Rect cell = grid.at(s, p);
-            cell.y -= saveScroll.offset;
+            const Rect cell = saveCardRect(p, s);
             if (cell.y + cell.h <= area.y) continue;
             if (cell.y >= area.y + area.h) continue;
 
             int idx = ui_.pushInteractiveRect(cell, [this, p, s]() {
-                if (saveLoadMode == SaveLoadMode::Save) {
-                    if (onSaveRequested) onSaveRequested(p, s);
-                } else {
-                    if (onLoadRequested) onLoadRequested(p, s);
-                }
+                saveSlotTapped(p, s);
             });
 
             // Карточка — как любая плашка интерфейса: занятая поднята,
@@ -89,8 +100,8 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
             bool pressed = ui_.isInteractivePressed(idx);
             const UiColor bg = pressed ? theme::Accent
                              : (meta.exists ? theme::PanelRaised : theme::Panel);
-            ui_.rect(cell.x, cell.y, cell.w, cell.h, bg);
-            ui_.rectOutline(cell.x, cell.y, cell.w, cell.h,
+            ui_.cutRect(cell.x, cell.y, cell.w, cell.h, layout_.dp(theme::CHAMFER_CELL_DP), bg);
+            ui_.cutRectOutline(cell.x, cell.y, cell.w, cell.h, layout_.dp(theme::CHAMFER_CELL_DP),
                             layout_.dp(theme::STROKE_DP),
                             pressed ? theme::AccentPressed : theme::Stroke);
             const UiColor primary   = pressed ? theme::Ink : theme::TextPrimary;
@@ -99,13 +110,26 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
             const f32 tx = cell.x + pad;
             f32 y = cell.y + pad;
 
+            // Заголовок — какой это слот для игрока: «П1 С1» не читалось
+            // (И9). Слот открытого мира назван так же, как на экране
+            // миров, остальные — номером по порядку.
+            const bool home = (i32)p == homeProfile && (i32)s == homeSlot;
             char hdr[48];
-            std::snprintf(hdr, sizeof(hdr), cfg::tr("P%u  S%u"), p + 1, s + 1);
-            ui_.text(hdr, tx, y, theme::TEXT_LABEL, secondary);
+            if (home) std::snprintf(hdr, sizeof(hdr), "%s", T(StrKey::World_Current));
+            else      std::snprintf(hdr, sizeof(hdr), cfg::tr("Slot %u"), p * S + s + 1);
+            ui_.text(hdr, tx, y, theme::TEXT_LABEL,
+                     pressed ? theme::Ink : (home ? theme::Accent : theme::TextSecondary));
             y += line;
 
             if (meta.exists) {
-                ui_.text(meta.worldName, tx, y, theme::TEXT_LABEL, primary);
+                // Строки — левее кнопки удаления: на 1280x720 время
+                // уходило под неё. Не влезает — мельче, как любая
+                // подпись, а не под кнопку.
+                const f32 textW = cell.w - pad * 3.f - layout_.dp(theme::TOUCH_PRIMARY_DP);
+                auto line1 = [&](const char* str, f32 scale, UiColor c) {
+                    ui_.text(str, tx, y, ui_.fitScale(str, textW, scale), c);
+                };
+                line1(meta.worldName, theme::TEXT_LABEL, primary);
                 y += line;
 
                 // Время — часами и минутами, как в паузе: семь тысяч
@@ -114,7 +138,7 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
                 formatPlaytime(meta.playtimeSec, tbuf, sizeof(tbuf));
                 std::snprintf(buf, sizeof(buf), cfg::tr("Lv %u  |  %s"),
                               meta.playerLevel, tbuf);
-                ui_.text(buf, tx, y, theme::TEXT_CAPTION, secondary);
+                line1(buf, theme::TEXT_LABEL, secondary);
                 y += line;
 
                 time_t ts = (time_t)(meta.timestampMs / 1000ULL);
@@ -127,7 +151,7 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
                                   cfg::tr(gMonthNames[tmv->tm_mon % 12]),
                                   tmv->tm_year + 1900,
                                   tmv->tm_hour, tmv->tm_min);
-                    ui_.text(dateBuf, tx, y, theme::TEXT_CAPTION, secondary);
+                    line1(dateBuf, theme::TEXT_LABEL, secondary);
                 }
 
                 // Кнопка удаления — цель касания обычного размера, а
@@ -138,7 +162,7 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
                 Rect del{ cell.x + cell.w - delW - pad,
                           cell.y + cell.h - delH - pad, delW, delH };
                 // Удаление — с вопросом: сохранение не вернуть.
-                drawButton(del, cfg::tr("DEL"), ButtonTone::Normal, true, [this, p, s]() {
+                drawButton(del, T(StrKey::Delete), ButtonTone::Normal, true, [this, p, s]() {
                     askConfirm(T(StrKey::World_DeleteAsk), T(StrKey::Delete), [this, p, s]() {
                         if (onDeleteRequested) onDeleteRequested(p, s);
                     });
@@ -152,6 +176,87 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
     ui_.clearClip();
 }
 
+// Высота карточки сохранения — от её четырёх строк: заголовок слота,
+// имя мира, уровень и время, дата. С заголовком слота (И1, И9) строк
+// стало четыре, а высота осталась прежней — дата ложилась на нижнюю
+// рамку (docs/audits/UI_UX_AUDIT_V1.md, И22).
+f32 UiSystem::saveCardHeightDp() const {
+    const f32 pad  = layout_.dp(theme::SPACE_M_DP);
+    const f32 line = ui_.textHeight(theme::TEXT_LABEL) + layout_.dp(theme::SPACE_XS_DP);
+    const f32 px = pad * 2.f + line * 4.f - layout_.dp(theme::SPACE_XS_DP);
+    return std::max(ui::HudLayout::SAVE_CARD_H_DP, px / layout_.dp(1.f));
+}
+
+Rect UiSystem::saveCardRect(u32 p, u32 s) const {
+    const Rect area = layout_.menuArea();
+    const u32 cols = saveCardCols(layout_, area);
+    const auto grid = layout_.cardGrid(area, cols, saveCardHeightDp());
+    const u32 i = p * save::SaveSlotManager::NUM_SLOTS + s;
+    Rect cell = grid.at(i % cols, i / cols);
+    cell.y -= saveScroll.offset;
+    return cell;
+}
+
+namespace {
+u32 worldCardCols(const HudLayout& L, const Rect& area) {
+    const f32 gap = L.dp(theme::SPACE_M_DP);
+    const f32 minW = L.dp(HudLayout::WORLD_CARD_MIN_W_DP);
+    u32 cols = 3;
+    while (cols > 1 && (area.w - gap * (f32)(cols - 1)) / (f32)cols < minW) --cols;
+    return cols;
+}
+} // namespace
+
+Rect UiSystem::worldCardRect(u32 p, u32 s) const {
+    const Rect area = layout_.menuArea();
+    const u32 cols = worldCardCols(layout_, area);
+    // Рост и зазоры — как в сетке три на три: карточке нужны превью,
+    // три строки и кнопки; что не влезло — прокруткой.
+    const Rect c0 = layout_.menuCell(0, 0, 3, 3);
+    const Rect c1 = layout_.menuCell(1, 1, 3, 3);
+    const f32 gapX = c1.x - (c0.x + c0.w), gapY = c1.y - (c0.y + c0.h);
+    const f32 w = (area.w - gapX * (f32)(cols - 1)) / (f32)cols;
+    const u32 i = p * save::SaveSlotManager::NUM_SLOTS + s;
+    return { area.x + (f32)(i % cols) * (w + gapX),
+             area.y + (f32)(i / cols) * (c0.h + gapY) - worldsScroll.offset,
+             w, c0.h };
+}
+
+void UiSystem::saveSlotTapped(u32 p, u32 s) {
+    const u32 P = save::SaveSlotManager::NUM_PROFILES;
+    const u32 S = save::SaveSlotManager::NUM_SLOTS;
+    if (p >= P || s >= S) return;
+    const save::SlotMeta& meta = slotMeta[p][s];
+    const bool home = (i32)p == homeProfile && (i32)s == homeSlot;
+
+    if (saveLoadMode == SaveLoadMode::Save) {
+        auto save = [this, p, s]() { if (onSaveRequested) onSaveRequested(p, s); };
+        // Свой слот и пустой ничего не теряют. Слот другого мира —
+        // тот же, что на экране миров: запись в него стирает тот мир.
+        if (!meta.exists || home) { save(); return; }
+        char q[128];
+        if (meta.worldName[0])
+            std::snprintf(q, sizeof(q), cfg::tr("Replace the world \"%s\"?"), meta.worldName);
+        else
+            std::snprintf(q, sizeof(q), "%s", cfg::tr("Replace this world?"));
+        askConfirm(q, T(StrKey::World_Replace), save);
+        return;
+    }
+
+    if (!meta.exists) return;   // открывать нечего
+    auto load = [this, p, s]() { if (onLoadRequested) onLoadRequested(p, s); };
+    if (home) {
+        // Тот же мир с диска — это откат: сделанное после сохранения
+        // пропадёт.
+        askConfirm(cfg::tr("Go back to the last save?"), cfg::tr("GO BACK"), load);
+        return;
+    }
+    // Другой мир: открытый сперва ложится в свой слот, как при выходе
+    // в меню, — иначе всё после последнего сохранения терялось молча.
+    if (homeProfile >= 0 && onSave) onSave();
+    load();
+}
+
 namespace {
 
 /// Кнопка с подписью. Одна на весь раздел: три разных вида кнопок на
@@ -162,7 +267,9 @@ struct BtnStyle {
 
 const BtnStyle BTN_NORMAL { theme::PanelRaised, theme::Accent, theme::Stroke };
 const BtnStyle BTN_PRIMARY{ theme::Accent, theme::AccentPressed, theme::Accent };
-const BtnStyle BTN_DANGER { theme::Danger, theme::AccentPressed, theme::Danger };
+/// Опасное — рамкой и подписью Danger на панели, а не заливкой: по
+/// дизайн-системе (§7, §9) красная заливка — это нажатие, а не вид.
+const BtnStyle BTN_DANGER { theme::Panel, theme::Danger, theme::Danger };
 /// Тихая: выход из главного меню. Нужен, но не главный.
 const BtnStyle BTN_QUIET  { theme::Panel, theme::Accent, theme::Stroke };
 
@@ -191,7 +298,9 @@ MainMenuLayout UiSystem::mainMenuLayout() const {
     const f32 titleH = ui_.textHeight(MAIN_MENU_TITLE_SCALE);
     L.title = { x, layout_.top() + pad, btnW, titleH };
 
-    const f32 capH = ui_.textHeight(theme::TEXT_CAPTION)
+    // Под «Продолжить» — имя мира: что именно продолжится, читать
+    // обязательно — ступенью Label (И10).
+    const f32 capH = ui_.textHeight(theme::TEXT_LABEL)
                    + layout_.dp(theme::SPACE_S_DP);
     const f32 top = L.title.y + titleH + pad;
     const f32 avail = layout_.bottom() - pad - top;
@@ -303,8 +412,8 @@ void UiSystem::drawMainMenu() {
         const BtnStyle& st = *items[i].style;
         const int idx = ui_.pushInteractiveRect(r, items[i].act);
         const bool pressed = ui_.isInteractivePressed(idx);
-        ui_.rect(r.x, r.y, r.w, r.h, pressed ? st.fillPressed : st.fill);
-        ui_.rectOutline(r.x, r.y, r.w, r.h,
+        ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), pressed ? st.fillPressed : st.fill);
+        ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                         layout_.dp(i == 0 ? theme::STROKE_SELECTED_DP
                                           : theme::STROKE_DP),
                         st.stroke);
@@ -325,9 +434,9 @@ void UiSystem::drawMainMenu() {
     // Что продолжится — названием мира.
     if (!currentWorldName.empty()) {
         const Rect c = L.caption;
-        const f32 tw = ui_.textWidth(currentWorldName, theme::TEXT_CAPTION);
-        ui_.text(currentWorldName, c.x + (c.w - tw) * 0.5f, c.y,
-                 theme::TEXT_CAPTION, theme::TextSecondary);
+        const f32 cs = ui_.fitScale(currentWorldName, c.w, theme::TEXT_LABEL);
+        const f32 tw = ui_.textWidth(currentWorldName, cs);
+        ui_.text(currentWorldName, c.x + (c.w - tw) * 0.5f, c.y, cs, theme::TextSecondary);
     }
 }
 
@@ -340,16 +449,19 @@ void UiSystem::drawWorldsScreen() {
     {
         const int idx = ui_.pushInteractiveRect(r, std::move(onClick));
         const bool pressed = ui_.isInteractivePressed(idx);
-        ui_.rect(r.x, r.y, r.w, r.h, pressed ? st.fillPressed : st.fill);
-        ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
+        ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), pressed ? st.fillPressed : st.fill);
+        ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), layout_.dp(theme::STROKE_DP),
                         st.stroke);
         // Подпись — не крупнее, чем встаёт в кнопку с полями.
         const f32 fs = ui_.fitScale(label, r.w - layout_.dp(theme::SPACE_S_DP) * 2.f,
                                     size, r.h - layout_.dp(theme::SPACE_XS_DP) * 2.f);
         const f32 tw = ui_.textWidth(label, fs);
+        const bool danger = &st == &BTN_DANGER;
+        const UiColor fg = pressed ? (danger ? theme::TextPrimary : theme::Ink)
+                         : (&st == &BTN_PRIMARY ? theme::Ink
+                         : (danger ? theme::Danger : theme::TextPrimary));
         ui_.text(label, r.x + (r.w - tw) * 0.5f,
-                 r.y + (r.h - ui_.textHeight(fs)) * 0.5f, fs,
-                 pressed || &st == &BTN_PRIMARY ? theme::Ink : theme::TextPrimary);
+                 r.y + (r.h - ui_.textHeight(fs)) * 0.5f, fs, fg);
     };
 
     // ---- Новый мир — в строке заголовка ----
@@ -370,15 +482,24 @@ void UiSystem::drawWorldsScreen() {
     f32 small = theme::TEXT_LABEL;
     {
         const Rect c0 = layout_.menuCell(0, 0, COLS, P);
-        const f32 room = c0.h - pad * 3.f - layout_.dp(theme::TOUCH_MIN_DP) * 0.7f;
+        const f32 room = c0.h - pad * 3.f - layout_.dp(theme::TOUCH_MIN_DP);
         const f32 need = ui_.textHeight(theme::TEXT_LABEL)
                        + (ui_.textHeight(small) + lineGap) * 3.f;
         if (need > room) small = theme::TEXT_CAPTION;
     }
 
+    // Прокрутка — когда столбцов меньше трёх (узкий экран).
+    const Rect area = layout_.menuArea();
+    {
+        const Rect last = worldCardRect(P - 1, S - 1);
+        worldsScroll.setContentHeight(last.y + worldsScroll.offset + last.h - area.y, area.h);
+        feedScrollDrag(worldsScroll, area);
+    }
+    ui_.setClip(area);
     for (u32 p = 0; p < P; ++p) {
         for (u32 s = 0; s < S; ++s) {
-            const Rect cell = layout_.menuCell(s, p, COLS, P);
+            const Rect cell = worldCardRect(p, s);
+            if (cell.y + cell.h <= area.y || cell.y >= area.y + area.h) continue;
             const auto& meta = slotMeta[p][s];
             const PreviewCell& pv = worldPreview[p][s];
 
@@ -392,10 +513,10 @@ void UiSystem::drawWorldsScreen() {
             });
             const bool pressed = ui_.isInteractivePressed(idx) && exists;
 
-            ui_.rect(cell.x, cell.y, cell.w, cell.h,
+            ui_.cutRect(cell.x, cell.y, cell.w, cell.h, layout_.dp(theme::CHAMFER_CELL_DP),
                      pressed ? theme::Accent
                              : (meta.exists ? theme::PanelRaised : theme::Panel));
-            ui_.rectOutline(cell.x, cell.y, cell.w, cell.h,
+            ui_.cutRectOutline(cell.x, cell.y, cell.w, cell.h, layout_.dp(theme::CHAMFER_CELL_DP),
                             layout_.dp(current ? theme::STROKE_SELECTED_DP
                                                : theme::STROKE_DP),
                             current ? theme::Accent : theme::Stroke);
@@ -407,7 +528,7 @@ void UiSystem::drawWorldsScreen() {
             Rect box{ cell.x + pad, cell.y + pad, 0.f, cell.h - pad * 2.f };
             if (meta.exists) {
                 box.w = std::min(box.h * WORLD_PREVIEW_ASPECT, cell.w * 0.48f);
-                ui_.rect(box.x, box.y, box.w, box.h,
+                ui_.cutRect(box.x, box.y, box.w, box.h, layout_.dp(theme::CHAMFER_CELL_DP),
                          rgba(PreviewAtlas::BG_R, PreviewAtlas::BG_G,
                               PreviewAtlas::BG_B, 255));
                 if (pv.has && ui_.hasImage(ImageSlot::WorldPreviews)) {
@@ -418,17 +539,26 @@ void UiSystem::drawWorldsScreen() {
                                   box.y + (box.h - ih) * 0.5f, iw, ih,
                                   COL_WHITE, pv.u0, pv.v0, pv.u1, pv.v1);
                 }
-                ui_.rectOutline(box.x, box.y, box.w, box.h,
+                ui_.cutRectOutline(box.x, box.y, box.w, box.h, layout_.dp(theme::CHAMFER_CELL_DP),
                                 layout_.dp(theme::STROKE_DP), theme::Stroke);
             }
 
             // ---- Текст и кнопки: справа от превью ----
             const f32 tx = meta.exists ? box.x + box.w + pad : cell.x + pad;
             const f32 tw = cell.x + cell.w - pad - tx;
-            const f32 btnH = layout_.dp(theme::TOUCH_MIN_DP) * 0.7f;
+            // Кнопки — во всю цель касания: урезанные до 0.7 (34 dp)
+            // были мельче нормы (docs/audits/UI_UX_AUDIT_V1.md, И7).
+            const f32 btnH = layout_.dp(theme::TOUCH_MIN_DP);
             const f32 btnW = (tw - pad) * 0.5f;
             const Rect bLeft { tx, cell.y + cell.h - pad - btnH, btnW, btnH };
             const Rect bRight{ tx + btnW + pad, bLeft.y, btnW, btnH };
+            // Подписи пары — одной ступенью: «Выгрузить» ужималась
+            // сама по себе и выходила мельче соседней «Удалить».
+            const f32 btnText = std::min(
+                ui_.fitScale(T(StrKey::World_Export), btnW - pad * 2.f, theme::TEXT_BODY,
+                             btnH - lineGap * 2.f),
+                ui_.fitScale(T(StrKey::Delete), btnW - pad * 2.f, theme::TEXT_BODY,
+                             btnH - lineGap * 2.f));
 
             f32 ty = cell.y + pad;
             if (!meta.exists) {
@@ -436,7 +566,7 @@ void UiSystem::drawWorldsScreen() {
                          theme::TextDisabled);
                 // В пустой мир можно ПРИНЕСТИ файл — это единственное,
                 // что с пустой ячейкой вообще можно сделать.
-                textButton(bRight, T(StrKey::World_Import), BTN_NORMAL, theme::TEXT_BODY,
+                textButton(bRight, T(StrKey::World_Import), BTN_NORMAL, btnText,
                            [this, p, s]() {
                                if (onImportRequested) onImportRequested(p, s);
                            });
@@ -453,23 +583,25 @@ void UiSystem::drawWorldsScreen() {
             ui_.text(fitText(buf, tw, small), tx, ty, small, theme::TextSecondary);
             ty += ui_.textHeight(small) + lineGap;
 
-            std::snprintf(buf, sizeof(buf), "%s %u   %u:%02u",
-                          T(StrKey::Hud_Level), meta.playerLevel,
-                          meta.playtimeSec / 3600u,
-                          (meta.playtimeSec / 60u) % 60u);
+            // Время — часами и минутами словами, как у сохранений:
+            // «0:30» не говорило, полчаса это или полминуты (И9).
+            char tbuf[32];
+            formatPlaytime(meta.playtimeSec, tbuf, sizeof(tbuf));
+            std::snprintf(buf, sizeof(buf), "%s %u   %s",
+                          T(StrKey::Hud_Level), meta.playerLevel, tbuf);
             ui_.text(fitText(buf, tw, small), tx, ty, small, theme::TextSecondary);
             ty += ui_.textHeight(small) + lineGap;
 
             if (current && ty + ui_.textHeight(small) <= bLeft.y)
                 ui_.text(T(StrKey::World_Current), tx, ty, small, theme::Accent);
 
-            textButton(bLeft, T(StrKey::World_Export), BTN_NORMAL, theme::TEXT_BODY,
+            textButton(bLeft, T(StrKey::World_Export), BTN_NORMAL, btnText,
                        [this, p, s]() {
                            if (onExportRequested) onExportRequested(p, s);
                        });
             // Удаление спрашивает: мир, которого не вернуть, не
             // удаляют одним касанием по тесной кнопке.
-            textButton(bRight, T(StrKey::Delete), BTN_DANGER, theme::TEXT_BODY,
+            textButton(bRight, T(StrKey::Delete), BTN_DANGER, btnText,
                        [this, p, s]() {
                            askConfirm(T(StrKey::World_DeleteAsk),
                                       T(StrKey::Delete), [this, p, s]() {
@@ -479,6 +611,7 @@ void UiSystem::drawWorldsScreen() {
                        });
         }
     }
+    ui_.clearClip();
 }
 
 NewWorldLayout UiSystem::newWorldLayout() const {
@@ -599,8 +732,8 @@ void UiSystem::drawLegalScreen() {
     drawCloseButton([this]() { closeToPrevious(); });
 
     const Rect panel = layout_.menuArea();
-    ui_.rect(panel.x, panel.y, panel.w, panel.h, theme::Panel);
-    ui_.rectOutline(panel.x, panel.y, panel.w, panel.h,
+    ui_.cutRect(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP), theme::Panel);
+    ui_.cutRectOutline(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP),
                     layout_.dp(theme::STROKE_DP), theme::Stroke);
     const f32 pad = layout_.dp(theme::PANEL_PAD_DP);
     const Rect view{ panel.x + pad, panel.y + pad,
@@ -668,8 +801,8 @@ void UiSystem::drawGenLayersScreen() {
 
     const GenLayersLayout L = genLayersLayout();
     const Rect panel = layout_.menuArea();
-    ui_.rect(panel.x, panel.y, panel.w, panel.h, theme::Panel);
-    ui_.rectOutline(panel.x, panel.y, panel.w, panel.h,
+    ui_.cutRect(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP), theme::Panel);
+    ui_.cutRectOutline(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP),
                     layout_.dp(theme::STROKE_DP), theme::Stroke);
 
     GenLayerView& v = genView;
@@ -717,10 +850,10 @@ void UiSystem::drawGenLayersScreen() {
     }
 
     // ---- Слой: назад, имя, вперёд ----
-    drawButton(L.prev, "<", ButtonTone::Normal, true, [this]() {
+    drawButton(L.prev, "\xE2\x86\x90", ButtonTone::Normal, true, [this]() {
         genView.layer = (genView.layer + count - 1) % count;
     });
-    drawButton(L.next, ">", ButtonTone::Normal, true, [this]() {
+    drawButton(L.next, "\xE2\x86\x92", ButtonTone::Normal, true, [this]() {
         genView.layer = (genView.layer + 1) % count;
     });
     {
@@ -779,8 +912,8 @@ void UiSystem::drawIsoSnapshotScreen() {
     });
 
     const Rect panel = layout_.menuArea();
-    ui_.rect(panel.x, panel.y, panel.w, panel.h, theme::Panel);
-    ui_.rectOutline(panel.x, panel.y, panel.w, panel.h,
+    ui_.cutRect(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP), theme::Panel);
+    ui_.cutRectOutline(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP),
                     layout_.dp(theme::STROKE_DP), theme::Stroke);
 
     const f32 pad  = layout_.dp(theme::PANEL_PAD_DP);
@@ -793,9 +926,9 @@ void UiSystem::drawIsoSnapshotScreen() {
         const int idx = enabled
             ? ui_.pushInteractiveRect(r, std::move(onClick)) : -1;
         const bool pressed = enabled && ui_.isInteractivePressed(idx);
-        ui_.rect(r.x, r.y, r.w, r.h,
+        ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                  enabled ? (pressed ? st.fillPressed : st.fill) : theme::Panel);
-        ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
+        ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), layout_.dp(theme::STROKE_DP),
                         enabled ? st.stroke : theme::Stroke);
         const f32 tw = ui_.textWidth(label, size);
         ui_.text(label, r.x + (r.w - tw) * 0.5f,
@@ -855,8 +988,8 @@ void UiSystem::drawIsoSnapshotScreen() {
 
         char buf[64];
         std::snprintf(buf, sizeof(buf), "%d x %d", iso.size, iso.size);
-        ui_.rect(value.x, value.y, value.w, value.h, theme::PanelRaised);
-        ui_.rectOutline(value.x, value.y, value.w, value.h,
+        ui_.cutRect(value.x, value.y, value.w, value.h, layout_.dp(theme::CHAMFER_CELL_DP), theme::PanelRaised);
+        ui_.cutRectOutline(value.x, value.y, value.w, value.h, layout_.dp(theme::CHAMFER_CELL_DP),
                         layout_.dp(theme::STROKE_DP), theme::Stroke);
         const f32 tw = ui_.textWidth(buf, theme::TEXT_BODY);
         ui_.text(buf, value.x + (value.w - tw) * 0.5f,
@@ -894,10 +1027,10 @@ void UiSystem::drawIsoSnapshotScreen() {
                 if (onIsoParamsChanged) onIsoParamsChanged();
             });
             const bool pressed = !busy && ui_.isInteractivePressed(idx);
-            ui_.rect(r.x, r.y, r.w, r.h,
+            ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                      active ? theme::Accent
                             : (pressed ? theme::PanelRaised : theme::Panel));
-            ui_.rectOutline(r.x, r.y, r.w, r.h,
+            ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                             layout_.dp(active ? theme::STROKE_SELECTED_DP
                                               : theme::STROKE_DP),
                             active ? theme::AccentPressed : theme::Stroke);
@@ -962,8 +1095,8 @@ void UiSystem::drawIsoSnapshotScreen() {
     {
         const f32 previewH = panel.h - pad * 2.f - rowH - gap;
         const Rect pv{ rightX, panel.y + pad, rightW, previewH };
-        ui_.rect(pv.x, pv.y, pv.w, pv.h, theme::Ink);
-        ui_.rectOutline(pv.x, pv.y, pv.w, pv.h,
+        ui_.cutRect(pv.x, pv.y, pv.w, pv.h, layout_.dp(theme::CHAMFER_CELL_DP), theme::Ink);
+        ui_.cutRectOutline(pv.x, pv.y, pv.w, pv.h, layout_.dp(theme::CHAMFER_CELL_DP),
                         layout_.dp(theme::STROKE_DP), theme::Stroke);
 
         if (ui_.hasImage(ImageSlot::IsoPreview) && iso.outW > 0 && iso.outH > 0) {
@@ -1013,15 +1146,17 @@ void UiSystem::drawNewWorldScreen() {
 
     const NewWorldLayout NW = newWorldLayout();
     const f32 pad = layout_.dp(theme::SPACE_M_DP);
-    const f32 small = theme::TEXT_CAPTION;
+    // Подписи полей — Label: «название» и «зерно» читать обязательно
+    // (И10).
+    const f32 small = theme::TEXT_LABEL;
 
     auto textButton = [&](Rect r, const char* label, const BtnStyle& st,
                           f32 size, std::function<void()> onClick)
     {
         const int idx = ui_.pushInteractiveRect(r, std::move(onClick));
         const bool pressed = ui_.isInteractivePressed(idx);
-        ui_.rect(r.x, r.y, r.w, r.h, pressed ? st.fillPressed : st.fill);
-        ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
+        ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), pressed ? st.fillPressed : st.fill);
+        ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), layout_.dp(theme::STROKE_DP),
                         st.stroke);
         const f32 tw = ui_.textWidth(label, size);
         ui_.text(label, r.x + (r.w - tw) * 0.5f,
@@ -1038,8 +1173,8 @@ void UiSystem::drawNewWorldScreen() {
             newWorldField = which;
         });
         (void)idx;
-        ui_.rect(r.x, r.y, r.w, r.h, theme::Panel);
-        ui_.rectOutline(r.x, r.y, r.w, r.h,
+        ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), theme::Panel);
+        ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                         layout_.dp(focused ? theme::STROKE_SELECTED_DP
                                            : theme::STROKE_DP),
                         focused ? theme::Accent : theme::Stroke);
@@ -1048,20 +1183,26 @@ void UiSystem::drawNewWorldScreen() {
                  small, theme::TextSecondary);
 
         const f32 ty = r.y + r.h - pad - ui_.textHeight(theme::TEXT_BODY);
+        const f32 caretW = layout_.dp(theme::STROKE_SELECTED_DP);
+        const f32 caretGap = layout_.dp(theme::SPACE_XS_DP);
         if (te.empty()) {
             // Подсказка серым: пустое поле без неё не объясняет, что
-            // будет, если ничего не набирать.
-            ui_.text(hint, r.x + pad, ty, theme::TEXT_BODY, theme::TextDisabled);
+            // будет, если ничего не набирать. У набираемого поля она —
+            // правее курсора: курсор стоял поверх её первой буквы
+            // (docs/audits/UI_UX_AUDIT_V1.md, И22).
+            const f32 hx = r.x + pad + (focused ? caretW + caretGap : 0.f);
+            ui_.text(hint, hx, ty, ui_.fitScale(hint, r.x + r.w - pad - hx, theme::TEXT_BODY),
+                     theme::TextDisabled);
         } else {
             ui_.text(te.text(), r.x + pad, ty, theme::TEXT_BODY,
                      theme::TextPrimary);
         }
-        // Курсор виден только у того поля, которое набирают.
+        // Курсор виден только у того поля, которое набирают: после
+        // набранного, а в пустом — в самом начале.
         if (focused) {
-            const f32 tw = te.empty() ? 0.f : ui_.textWidth(te.text(), theme::TEXT_BODY);
-            ui_.rect(r.x + pad + tw + layout_.dp(theme::SPACE_XS_DP), ty,
-                     layout_.dp(theme::STROKE_SELECTED_DP),
-                     ui_.textHeight(theme::TEXT_BODY), theme::Accent);
+            const f32 cx = te.empty() ? r.x + pad
+                         : r.x + pad + ui_.textWidth(te.text(), theme::TEXT_BODY) + caretGap;
+            ui_.rect(cx, ty, caretW, ui_.textHeight(theme::TEXT_BODY), theme::Accent);
         }
     };
 
@@ -1102,6 +1243,40 @@ void UiSystem::drawNewWorldScreen() {
 
     // ---- Клавиатура: всё, что осталось между полями и кнопкой ----
     drawKeyboard(NW.keyboard);
+}
+
+// ------------------------------------------------------------
+// Клавиатура компьютера в полях ввода (К5, W3).
+//
+// Текст набирался только экранной клавиатурой игры: событий набора
+// платформа не принимала. Теперь набранное приходит текстом (App::onText)
+// — буквы любой раскладки, — а служебные клавиши — клавишами.
+// ------------------------------------------------------------
+void UiSystem::typeText(const char* utf8) {
+    if (!utf8 || !textEntryActive()) return;
+    const usize len = std::strlen(utf8);
+    for (usize i = 0; i < len; ) {
+        const u32 cp = utf8Next(utf8, len, i);
+        if (cp >= 0x20) activeField().insert(cp);
+    }
+}
+
+bool UiSystem::typeKey(platform::KeyCode k) {
+    if (!textEntryActive()) return false;
+    switch (k) {
+        case platform::KeyCode::Backspace:
+            activeField().backspace();
+            return true;
+        case platform::KeyCode::Tab:
+            newWorldField = newWorldField == WorldField::Name ? WorldField::Seed
+                                                              : WorldField::Name;
+            return true;
+        case platform::KeyCode::Enter:
+            if (onCreateWorld) onCreateWorld(newWorldName.text(), newWorldSeed.text());
+            return true;
+        default:
+            return false;
+    }
 }
 
 } // namespace ui

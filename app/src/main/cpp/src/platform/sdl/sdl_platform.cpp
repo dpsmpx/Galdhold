@@ -37,6 +37,57 @@ void SdlWindow::vulkanExtensions(std::vector<const char*>& out) const {
     for (Uint32 i = 0; exts && i < n; ++i) out.push_back(exts[i]);
 }
 
+void SdlWindow::setMouseCaptured(bool on) {
+    if (!window_ || on == captured_) return;
+    if (!SDL_SetWindowRelativeMouseMode(window_, on)) {
+        LOGW("SDL: захват курсора: %s", SDL_GetError());
+        return;
+    }
+    captured_ = on;
+}
+
+void SdlWindow::setTextInput(bool on) {
+    if (!window_ || on == textInput_) return;
+    const bool ok = on ? SDL_StartTextInput(window_) : SDL_StopTextInput(window_);
+    if (!ok) { LOGW("SDL: ввод текста: %s", SDL_GetError()); return; }
+    textInput_ = on;
+}
+
+bool SdlWindow::setFullscreen(bool on) {
+    if (!window_) return false;
+    if (on == fullscreen()) return true;
+    // Без режима экрана SDL3 делает «полный экран на рабочем столе»:
+    // окно без рамки во весь монитор, разрешение не меняется, и
+    // Alt+Tab не перестраивает экран.
+    if (!SDL_SetWindowFullscreenMode(window_, nullptr) ||
+        !SDL_SetWindowFullscreen(window_, on)) {
+        LOGW("SDL: полный экран: %s", SDL_GetError());
+        return false;
+    }
+    return true;
+}
+
+bool SdlWindow::fullscreen() const {
+    return window_ && (SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN) != 0;
+}
+
+bool SdlWindow::windowedSize(i32& w, i32& h) const {
+    if (!window_ || fullscreen()) return false;
+    int ww = 0, hh = 0;
+    if (!SDL_GetWindowSize(window_, &ww, &hh) || ww <= 0 || hh <= 0) return false;
+    w = ww; h = hh;
+    return true;
+}
+
+void SdlWindow::setWindowedSize(i32 w, i32 h) {
+    if (!window_ || w <= 0 || h <= 0) return;
+    if (!SDL_SetWindowSize(window_, w, h)) {
+        LOGW("SDL: размер окна: %s", SDL_GetError());
+        return;
+    }
+    SDL_SetWindowPosition(window_, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+}
+
 bool SdlWindow::createSurface(VkInstance instance, VkSurfaceKHR* out) const {
     if (!window_) return false;
     if (!SDL_Vulkan_CreateSurface(window_, instance, nullptr, out)) {
@@ -246,23 +297,67 @@ std::string programDir() {
 
 namespace {
 
-/// Клавиатура как геймпад: кнопки — в кнопки, WASD и стрелки — в стики.
-/// Что кнопка значит в игре, решает игра (App::onKey).
-bool keyboardKey(SDL_Keycode k, Key& out) {
+/// Клавиша по месту (scancode), а не по букве раскладки: на русской
+/// раскладке буква на месте W — «ц», и по букве WASD не работали бы.
+KeyCode keyCode(SDL_Scancode s) {
+    if (s >= SDL_SCANCODE_A && s <= SDL_SCANCODE_Z)
+        return (KeyCode)((u16)KeyCode::A + (u16)(s - SDL_SCANCODE_A));
+    if (s >= SDL_SCANCODE_1 && s <= SDL_SCANCODE_9)
+        return (KeyCode)((u16)KeyCode::Num1 + (u16)(s - SDL_SCANCODE_1));
+    if (s >= SDL_SCANCODE_F1 && s <= SDL_SCANCODE_F12)
+        return (KeyCode)((u16)KeyCode::F1 + (u16)(s - SDL_SCANCODE_F1));
+    switch (s) {
+        case SDL_SCANCODE_0:         return KeyCode::Num0;
+        case SDL_SCANCODE_ESCAPE:    return KeyCode::Escape;
+        case SDL_SCANCODE_TAB:       return KeyCode::Tab;
+        case SDL_SCANCODE_RETURN:
+        case SDL_SCANCODE_KP_ENTER:  return KeyCode::Enter;
+        case SDL_SCANCODE_BACKSPACE: return KeyCode::Backspace;
+        case SDL_SCANCODE_SPACE:     return KeyCode::Space;
+        case SDL_SCANCODE_DELETE:    return KeyCode::Delete;
+        case SDL_SCANCODE_LSHIFT:    return KeyCode::LShift;
+        case SDL_SCANCODE_RSHIFT:    return KeyCode::RShift;
+        case SDL_SCANCODE_LCTRL:     return KeyCode::LCtrl;
+        case SDL_SCANCODE_RCTRL:     return KeyCode::RCtrl;
+        case SDL_SCANCODE_LALT:      return KeyCode::LAlt;
+        case SDL_SCANCODE_RALT:      return KeyCode::RAlt;
+        case SDL_SCANCODE_UP:        return KeyCode::Up;
+        case SDL_SCANCODE_DOWN:      return KeyCode::Down;
+        case SDL_SCANCODE_LEFT:      return KeyCode::Left;
+        case SDL_SCANCODE_RIGHT:     return KeyCode::Right;
+        default:                     return KeyCode::Unknown;
+    }
+}
+
+/// Клавиатура как геймпад — для приложения, которое клавиатуру само
+/// не берёт (App::onKeyboard): кнопки — в кнопки, WASD и стрелки — в
+/// стики. Что кнопка значит, решает приложение (App::onKey).
+bool keyboardKey(KeyCode k, Key& out) {
     switch (k) {
-        case SDLK_ESCAPE: out = Key::Back;      return true;
-        case SDLK_P:      out = Key::Start;     return true;
-        case SDLK_SPACE:  out = Key::PadA;      return true;
-        case SDLK_Q:      out = Key::PadB;      return true;
-        case SDLK_F:      out = Key::PadX;      return true;
-        case SDLK_E:      out = Key::PadY;      return true;
-        case SDLK_Z:      out = Key::PadL1;     return true;
-        case SDLK_C:      out = Key::PadR1;     return true;
-        case SDLK_LCTRL:  out = Key::PadL2;     return true;
-        case SDLK_R:      out = Key::PadR2;     return true;
-        case SDLK_LSHIFT: out = Key::PadThumbL; return true;
-        case SDLK_F3:     out = Key::Debug;     return true;
-        default:          return false;
+        case KeyCode::Escape: out = Key::Back;      return true;
+        case KeyCode::P:      out = Key::Start;     return true;
+        case KeyCode::Space:  out = Key::PadA;      return true;
+        case KeyCode::Q:      out = Key::PadB;      return true;
+        case KeyCode::F:      out = Key::PadX;      return true;
+        case KeyCode::E:      out = Key::PadY;      return true;
+        case KeyCode::Z:      out = Key::PadL1;     return true;
+        case KeyCode::C:      out = Key::PadR1;     return true;
+        case KeyCode::LCtrl:  out = Key::PadL2;     return true;
+        case KeyCode::R:      out = Key::PadR2;     return true;
+        case KeyCode::LShift: out = Key::PadThumbL; return true;
+        case KeyCode::F3:     out = Key::Debug;     return true;
+        default:              return false;
+    }
+}
+
+bool mouseButton(Uint8 b, MouseButton& out) {
+    switch (b) {
+        case SDL_BUTTON_LEFT:   out = MouseButton::Left;   return true;
+        case SDL_BUTTON_RIGHT:  out = MouseButton::Right;  return true;
+        case SDL_BUTTON_MIDDLE: out = MouseButton::Middle; return true;
+        case SDL_BUTTON_X1:     out = MouseButton::X1;     return true;
+        case SDL_BUTTON_X2:     out = MouseButton::X2;     return true;
+        default:                return false;
     }
 }
 
@@ -306,16 +401,16 @@ struct Sticks {
         return o.lx != 0.f || o.ly != 0.f || o.rx != 0.f || o.ry != 0.f;
     }
     /// Клавиша стика; true — это была она.
-    bool key(SDL_Keycode k, bool pressed) {
+    bool key(KeyCode k, bool pressed) {
         switch (k) {
-            case SDLK_W:     w = pressed;     return true;
-            case SDLK_A:     a = pressed;     return true;
-            case SDLK_S:     s = pressed;     return true;
-            case SDLK_D:     d = pressed;     return true;
-            case SDLK_UP:    up = pressed;    return true;
-            case SDLK_DOWN:  dn = pressed;    return true;
-            case SDLK_LEFT:  left = pressed;  return true;
-            case SDLK_RIGHT: right = pressed; return true;
+            case KeyCode::W:     w = pressed;     return true;
+            case KeyCode::A:     a = pressed;     return true;
+            case KeyCode::S:     s = pressed;     return true;
+            case KeyCode::D:     d = pressed;     return true;
+            case KeyCode::Up:    up = pressed;    return true;
+            case KeyCode::Down:  dn = pressed;    return true;
+            case KeyCode::Left:  left = pressed;  return true;
+            case KeyCode::Right: right = pressed; return true;
             default: return false;
         }
     }
@@ -369,32 +464,59 @@ void runSdl(SdlPlatform& platform, App& a) {
                     a.onLowMemory();
                     break;
 
-                // ---- Мышь — это палец ----
+                // ---- Мышь ----
+                //
+                // Сначала — приложению (App::onMouseButton). Не взяло —
+                // левая кнопка становится пальцем: интерфейс жмут ею.
+                // Отпускание доходит пальцем всегда, если палец был:
+                // иначе касание, начатое в меню, повисло бы, когда меню
+                // закроется под курсором.
                 case SDL_EVENT_MOUSE_BUTTON_DOWN:
-                case SDL_EVENT_MOUSE_BUTTON_UP:
-                    if (e.button.button == SDL_BUTTON_LEFT && a.acceptsInput()) {
-                        const bool down = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
-                        if (down == mouseDown) break;
-                        mouseDown = down;
-                        const f32 k = pixelScale();
-                        TouchEvent t;
-                        t.phase = down ? TouchPhase::Down : TouchPhase::Up;
-                        t.pointerId = 1;
-                        t.x = e.button.x * k; t.y = e.button.y * k;
-                        t.timeSec = (f32)SDL_GetTicks() / 1000.f;
-                        a.onTouch(t);
-                    }
+                case SDL_EVENT_MOUSE_BUTTON_UP: {
+                    if (!a.acceptsInput()) break;
+                    const bool down = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+                    const f32 k = pixelScale();
+                    MouseButton mb;
+                    const bool known = mouseButton(e.button.button, mb);
+                    const bool took = known && a.onMouseButton(mb, down, e.button.x * k,
+                                                                e.button.y * k);
+                    if (e.button.button != SDL_BUTTON_LEFT) break;
+                    if (down ? (took || mouseDown) : !mouseDown) break;
+                    mouseDown = down;
+                    TouchEvent t;
+                    t.phase = down ? TouchPhase::Down : TouchPhase::Up;
+                    t.pointerId = 1;
+                    t.mouse = true;
+                    t.x = e.button.x * k; t.y = e.button.y * k;
+                    t.timeSec = (f32)SDL_GetTicks() / 1000.f;
+                    a.onTouch(t);
                     break;
-                case SDL_EVENT_MOUSE_MOTION:
-                    if (mouseDown && a.acceptsInput()) {
-                        const f32 k = pixelScale();
+                }
+                case SDL_EVENT_MOUSE_MOTION: {
+                    if (!a.acceptsInput()) break;
+                    const f32 k = pixelScale();
+                    a.onMouseMove(e.motion.x * k, e.motion.y * k,
+                                  e.motion.xrel * k, e.motion.yrel * k);
+                    if (mouseDown) {
                         TouchEvent t;
                         t.phase = TouchPhase::Move;
                         t.pointerId = 1;
+                        t.mouse = true;
                         t.x = e.motion.x * k; t.y = e.motion.y * k;
                         t.timeSec = (f32)SDL_GetTicks() / 1000.f;
                         a.onTouch(t);
                     }
+                    break;
+                }
+                case SDL_EVENT_MOUSE_WHEEL:
+                    if (a.acceptsInput()) {
+                        const f32 dy = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED
+                                     ? -e.wheel.y : e.wheel.y;
+                        if (dy != 0.f) a.onMouseWheel(dy);
+                    }
+                    break;
+                case SDL_EVENT_TEXT_INPUT:
+                    if (a.acceptsInput() && e.text.text) a.onText(e.text.text);
                     break;
 
                 // ---- Сенсорный экран ----
@@ -418,13 +540,24 @@ void runSdl(SdlPlatform& platform, App& a) {
                     break;
 
                 // ---- Клавиатура ----
+                //
+                // Сначала — приложению по месту клавиши (App::onKeyboard);
+                // не взяло — клавиатура как геймпад. Повтор при
+                // удержании нужен только стиранию в поле ввода.
                 case SDL_EVENT_KEY_DOWN:
                 case SDL_EVENT_KEY_UP: {
-                    if (e.key.repeat || !a.acceptsInput()) break;
+                    if (!a.acceptsInput()) break;
                     const bool down = e.type == SDL_EVENT_KEY_DOWN;
-                    if (sticks.key(e.key.key, down)) { sticksChanged = true; break; }
+                    const KeyCode code = keyCode(e.key.scancode);
+                    if (e.key.repeat) {
+                        if (platform.window.textInput() && code == KeyCode::Backspace)
+                            a.onKeyboard(code, true);
+                        break;
+                    }
+                    if (code != KeyCode::Unknown && a.onKeyboard(code, down)) break;
+                    if (sticks.key(code, down)) { sticksChanged = true; break; }
                     Key k;
-                    if (keyboardKey(e.key.key, k)) a.onKey(k, down);
+                    if (keyboardKey(code, k)) a.onKey(k, down);
                     break;
                 }
 

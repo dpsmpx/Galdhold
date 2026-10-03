@@ -1238,6 +1238,7 @@ Windows», архив — артефактом.
 | [docs/audits/PROJECT_AUDIT.md](docs/audits/PROJECT_AUDIT.md) | сквозной аудит документации и проекта на 2 октября 2026: документы против кода, проверки, CI, решения в коде, путь к Steam |
 | [docs/audits/RESOURCES_AND_PROGRESS.md](docs/audits/RESOURCES_AND_PROGRESS.md) | затраты (токены, CI, деньги), сколько осталось и готовность проекта — оценка на 2 октября 2026 |
 | [docs/audits/PROTECTION_AUDIT.md](docs/audits/PROTECTION_AUDIT.md) | защита и лицензирование: состояние, что дают закон и площадки, план по этапам |
+| [docs/audits/UI_UX_AUDIT_V1.md](docs/audits/UI_UX_AUDIT_V1.md) | интерфейс к версии 1 на 2 октября 2026: все экраны на телефонах и мониторах, находки по тяжести и порядок исправлений |
 
 ### Архив — `docs/archive/`
 

@@ -30,6 +30,26 @@ public:
     /// Попросить у экрана частоту обновления; 0 — без предпочтения.
     /// false — платформа так не умеет или экран не согласился.
     virtual bool requestFrameRate(f32 fps) const { (void)fps; return false; }
+
+    /// Захват курсора: курсор скрыт и не упирается в край окна, мышь
+    /// присылает только приращения — так смотрят мышью. Без мыши
+    /// (телефон) — ничего.
+    virtual void setMouseCaptured(bool on) { (void)on; }
+    virtual bool mouseCaptured() const { return false; }
+    /// Принимать набранный с клавиатуры текст (App::onText) — на время
+    /// поля ввода. Система может показать свой способ ввода.
+    virtual void setTextInput(bool on) { (void)on; }
+
+    /// Полный экран без рамки — во весь монитор, без смены режима
+    /// экрана; или окно. Без окон (телефон) — ничего, false.
+    virtual bool setFullscreen(bool on) { (void)on; return false; }
+    virtual bool fullscreen() const { return false; }
+    /// Размер окна в точках системы, а не в пикселях (на мониторе с
+    /// масштабом 150 % окно 1280x720 — это 1920x1080 пикселей). false —
+    /// окна нет или оно во весь экран.
+    virtual bool windowedSize(i32& w, i32& h) const { (void)w; (void)h; return false; }
+    /// Задать размер окна в точках и поставить его посередине экрана.
+    virtual void setWindowedSize(i32 w, i32 h) { (void)w; (void)h; }
 };
 
 } // namespace platform

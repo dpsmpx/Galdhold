@@ -78,6 +78,7 @@ void UiSystem::drawSkillTreeScreen(player::Player& player) {
                                  rows.h);
     feedScrollDrag(skillScroll, rows);
 
+    Rect selCell{};
     for (int b = 0; b < 3; ++b) {
         const f32 cx = area.x + (f32)b * (colW + gap);
 
@@ -110,23 +111,28 @@ void UiSystem::drawSkillTreeScreen(player::Player& player) {
             bool canOpen = tree->canUnlock(def.id);
             u8   rank    = tree->rank(def.id);
 
+            // Касание ВЫБИРАЕТ узел, а не тратит очко: что даёт навык и
+            // чего он требует, видно в карточке до покупки, изучают —
+            // её кнопкой (docs/audits/UI_UX_AUDIT_V1.md, И11).
             int ni = ui_.pushInteractiveRect(nr, [this, id = def.id]() {
-                player::ScreenAction a; a.kind = player::ScreenActionKind::UnlockSkill; a.recipe = (u32)id;
-                act(a);
+                selectedSkill = (selectedSkill == (i32)id) ? -1 : (i32)id;
             });
-            const bool pressed = ui_.isInteractivePressed(ni);
+            const bool pressed  = ui_.isInteractivePressed(ni);
+            const bool selected = selectedSkill == (i32)def.id;
+            if (selected) selCell = nr;
 
-            // Узел — плашкой темы, как любая кнопка. Взятый до конца —
-            // рамкой и подписью акцента, как выбранное; закрытый —
-            // утоплен и приглушён, как выключенное.
+            // Узел — плашкой темы, как любая кнопка. Выбранный — рамкой
+            // акцента и толще; взятый до конца — подписью акцента;
+            // закрытый — утоплен и приглушён, как выключенное.
             const UiColor bg = pressed ? theme::Accent
                              : (canOpen || maxed) ? theme::PanelRaised
                              : withAlpha(theme::Panel, theme::ALPHA_DISABLED);
-            ui_.rect(nr.x, nr.y, nr.w, nr.h, bg);
-            ui_.rectOutline(nr.x, nr.y, nr.w, nr.h,
-                            layout_.dp(maxed ? theme::STROKE_SELECTED_DP : theme::STROKE_DP),
+            ui_.cutRect(nr.x, nr.y, nr.w, nr.h, layout_.dp(theme::CHAMFER_CELL_DP), bg);
+            if (!canOpen && !maxed && !pressed) hatchDisabled(nr, theme::CHAMFER_CELL_DP);
+            ui_.cutRectOutline(nr.x, nr.y, nr.w, nr.h, layout_.dp(theme::CHAMFER_CELL_DP),
+                            layout_.dp(selected ? theme::STROKE_SELECTED_DP : theme::STROKE_DP),
                             pressed ? theme::AccentPressed
-                                    : (maxed ? theme::Accent : theme::Stroke));
+                                    : (selected ? theme::Accent : theme::Stroke));
 
             char label[96];
             std::snprintf(label, sizeof(label), "%s  [%u/%u]",
@@ -141,6 +147,97 @@ void UiSystem::drawSkillTreeScreen(player::Player& player) {
         }
         ui_.clearClip();
     }
+
+    drawSkillCard(*tree, selCell, rows);
+}
+
+Rect UiSystem::skillNodeRect(u32 branch, u32 index) const {
+    const Rect area = layout_.menuArea();
+    const f32 gap  = layout_.dp(theme::SPACE_M_DP);
+    const f32 headH = layout_.dp(theme::SPACE_XXL_DP);
+    const Rect rows{ area.x, area.y + headH + gap, area.w, area.h - headH - gap };
+    Rect r = layout_.cardGrid(rows, 3, theme::TOUCH_MIN_DP).at(branch, index);
+    r.y -= skillScroll.offset;
+    return r;
+}
+
+// ------------------------------------------------------------
+// Карточка навыка: что даёт, какой ранг, что нужно, — и «Изучить».
+//
+// Узел был именем и «[0/3]», а касание сразу тратило очко: что
+// покупаешь, узнавали после покупки (docs/audits/UI_UX_AUDIT_V1.md,
+// И11). Описания навыков в данных были всегда — экран их не показывал.
+// Вид — как у карточки предмета в сумке: рядом с узлом, не поверх.
+// ------------------------------------------------------------
+void UiSystem::drawSkillCard(progression::SkillTree& tree, const Rect& cell, const Rect& area) {
+    skillCard_ = Rect{};
+    skillLearn_ = Rect{};
+    if (selectedSkill < 0 || selectedSkill >= (i32)progression::SKILL_NODE_COUNT ||
+        cell.w <= 0.f) return;
+
+    const auto id = (progression::SkillNodeId)selectedSkill;
+    const auto& def = skillTree().get(id);
+    const u8 rank = tree.rank(id);
+    const bool maxed = rank >= def.maxRank;
+    const bool parentMissing = def.parent != progression::SkillNodeId::None &&
+                               tree.rank(def.parent) == 0;
+    const bool noPoints = !maxed && tree.unspentPoints < (i32)def.costPerRank;
+    const bool can = tree.canUnlock(id);
+
+    const f32 pad  = layout_.dp(theme::SPACE_M_DP);
+    const f32 gap  = layout_.dp(theme::SPACE_S_DP);
+    const f32 btnH = layout_.dp(theme::TOUCH_REGULAR_DP);
+
+    char rankLine[64];
+    std::snprintf(rankLine, sizeof(rankLine), cfg::tr("Rank %u of %u"),
+                  (unsigned)rank, (unsigned)def.maxRank);
+    char need[96] = "";
+    if (parentMissing)
+        std::snprintf(need, sizeof(need), cfg::tr("First: %s"),
+                      cfg::tr(skillTree().get(def.parent).name));
+    const char* desc = def.description ? cfg::tr(def.description) : "";
+
+    const SideCard side = sideCardWidth(cell, area, layout_.dp(SKILL_CARD_W_DP));
+    const f32 innerW = side.w - pad * 2.f;
+    f32 h = pad * 2.f + ui_.textHeight(theme::TEXT_BODY) + gap
+          + ui_.textHeight(theme::TEXT_LABEL) + gap
+          + ui_.wrappedHeight(desc, innerW, theme::TEXT_LABEL) + gap + btnH;
+    if (parentMissing) h += ui_.wrappedHeight(need, innerW, theme::TEXT_LABEL) + gap;
+    if (noPoints)      h += ui_.textHeight(theme::TEXT_LABEL) + gap;
+    const Rect d = sideCardRect(cell, area, side, h);
+    skillCard_ = d;
+
+    // Крышка — до кнопки: касание по карточке не уходит в узлы под ней.
+    // Непрозрачна, в отличие от карточки предмета: под ней — подписи
+    // соседних узлов, и сквозь 0.88 они ложились бы в её собственный
+    // текст.
+    ui_.pushCover(d);
+    ui_.cutRect(d.x, d.y, d.w, d.h, layout_.dp(theme::CHAMFER_PANEL_DP), theme::Panel);
+    ui_.cutRectOutline(d.x, d.y, d.w, d.h, layout_.dp(theme::CHAMFER_PANEL_DP), layout_.dp(theme::STROKE_DP), theme::Stroke);
+
+    f32 y = d.y + pad;
+    const char* name = cfg::tr(def.name);
+    ui_.text(name, d.x + pad, y, ui_.fitScale(name, innerW, theme::TEXT_BODY),
+             maxed ? theme::Accent : theme::TextPrimary);
+    y += ui_.textHeight(theme::TEXT_BODY) + gap;
+    ui_.text(rankLine, d.x + pad, y, theme::TEXT_LABEL, theme::TextSecondary);
+    y += ui_.textHeight(theme::TEXT_LABEL) + gap;
+    y += ui_.textWrapped(desc, d.x + pad, y, innerW, theme::TEXT_LABEL, theme::TextPrimary) + gap;
+    if (parentMissing)
+        y += ui_.textWrapped(need, d.x + pad, y, innerW, theme::TEXT_LABEL, theme::Danger) + gap;
+    if (noPoints) {
+        ui_.text(cfg::tr("No skill points"), d.x + pad, y, theme::TEXT_LABEL, theme::Danger);
+        y += ui_.textHeight(theme::TEXT_LABEL) + gap;
+    }
+
+    const Rect b{ d.x + pad, d.y + d.h - pad - btnH, innerW, btnH };
+    skillLearn_ = b;
+    const char* label = maxed ? cfg::tr("LEARNED")
+                      : rank == 0 ? cfg::tr("LEARN") : cfg::tr("RAISE RANK");
+    drawButton(b, label, ButtonTone::Primary, can, [this, id]() {
+        player::ScreenAction a; a.kind = player::ScreenActionKind::UnlockSkill; a.recipe = (u32)id;
+        act(a);
+    });
 }
 
 // ============================================================
@@ -216,8 +313,8 @@ void UiSystem::drawAttributesScreen(player::Player& player) {
 
     for (u32 i = 0; i < 4; ++i) {
         const Rect r = layout_.attrRow(i);
-        ui_.rect(r.x, r.y, r.w, r.h, theme::PanelRaised);
-        ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
+        ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), theme::PanelRaised);
+        ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), layout_.dp(theme::STROKE_DP),
                         theme::Stroke);
         // Цветная полоса слева — опознавательный знак характеристики.
         ui_.rect(r.x, r.y, layout_.dp(6.f), r.h, rows[i].color);
@@ -225,10 +322,16 @@ void UiSystem::drawAttributesScreen(player::Player& player) {
         const f32 tx = r.x + layout_.dp(theme::SPACE_L_DP);
         ui_.text(rows[i].label, tx, r.y + layout_.dp(theme::SPACE_M_DP),
                  theme::TEXT_BODY, theme::TextPrimary);
-        ui_.text(rows[i].desc, tx,
-                 r.y + r.h - layout_.dp(theme::SPACE_M_DP)
-                     - ui_.textHeight(theme::TEXT_CAPTION),
-                 theme::TEXT_CAPTION, theme::TextSecondary);
+        // Что даёт характеристика — то, ради чего её вкладывают: не
+        // мельче Label (§9; И10), в ширину до числа.
+        {
+            const f32 descW = layout_.attrButton(i, false).x - layout_.dp(theme::SPACE_XXL_DP) * 2.f - tx;
+            ui_.text(rows[i].desc, tx,
+                     r.y + r.h - layout_.dp(theme::SPACE_M_DP)
+                         - ui_.textHeight(theme::TEXT_LABEL),
+                     ui_.fitScale(rows[i].desc, descW, theme::TEXT_LABEL),
+                     theme::TextSecondary);
+        }
 
         // Число — вложенное вместе с черновиком. Черновик виден
         // акцентом и прибавкой «+N»: это ещё не вложено.
@@ -253,10 +356,10 @@ void UiSystem::drawAttributesScreen(player::Player& player) {
         else if (bonus > 0)
             std::snprintf(add, sizeof(add), "%+d", bonus);
         if (add[0]) {
-            const f32 aw = ui_.textWidth(add, theme::TEXT_CAPTION);
+            const f32 aw = ui_.textWidth(add, theme::TEXT_LABEL);
             ui_.text(add, vx - layout_.dp(theme::SPACE_S_DP) - aw,
-                     r.y + (r.h - ui_.textHeight(theme::TEXT_CAPTION)) * 0.5f,
-                     theme::TEXT_CAPTION, theme::Accent);
+                     r.y + (r.h - ui_.textHeight(theme::TEXT_LABEL)) * 0.5f,
+                     theme::TEXT_LABEL, theme::Accent);
         }
 
         // ---- убавить: только из черновика ----

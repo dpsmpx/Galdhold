@@ -104,8 +104,8 @@ void UiSystem::drawPresentation() {
             closeToPrevious();
         });
         const bool pressed = ui_.isInteractivePressed(idx);
-        ui_.rect(r.x, r.y, r.w, r.h, pressed ? theme::Danger : withAlpha(theme::PanelRaised, 220));
-        ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
+        ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), pressed ? theme::Danger : withAlpha(theme::PanelRaised, 220));
+        ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), layout_.dp(theme::STROKE_DP),
                         pressed ? theme::Danger : theme::Stroke);
         const f32 xs = theme::TEXT_BODY;
         const f32 tw = ui_.textWidth("X", xs) - ui_.glyphPx(xs);
@@ -166,9 +166,9 @@ void UiSystem::drawPresentation() {
             tap();
         });
         const bool pressed = ui_.isInteractivePressed(idx);
-        ui_.rect(r.x, r.y, r.w, r.h, pressed ? theme::AccentPressed
+        ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), pressed ? theme::AccentPressed
                                    : (lit ? theme::Accent : withAlpha(theme::PanelRaised, 220)));
-        ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
+        ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), layout_.dp(theme::STROKE_DP),
                         pressed || lit ? theme::Accent : theme::Stroke);
         const char* lbl = T(label);
         const f32 ls = ui_.fitScale(lbl, r.w - layout_.dp(theme::SPACE_S_DP) * 2.f, theme::TEXT_BODY);
@@ -207,9 +207,9 @@ void UiSystem::drawPresentation() {
         ui_.pushInteractiveRect({ 0.f, midY, W, midH }, [this]() { presentationPicker = false; });
         ui_.rect(0.f, midY, W, midH, withAlpha(theme::Ink, 150));
         const Rect pn = L.stagePanel;
-        ui_.pushInteractiveRect(pn, []() {});   // касание по самой панели не закрывает её
-        ui_.rect(pn.x, pn.y, pn.w, pn.h, withAlpha(theme::Panel, 235));
-        ui_.rectOutline(pn.x, pn.y, pn.w, pn.h, layout_.dp(theme::STROKE_DP), theme::Stroke);
+        ui_.pushCover(pn);   // касание по самой панели не закрывает её
+        ui_.cutRect(pn.x, pn.y, pn.w, pn.h, layout_.dp(theme::CHAMFER_PANEL_DP), withAlpha(theme::Panel, 235));
+        ui_.cutRectOutline(pn.x, pn.y, pn.w, pn.h, layout_.dp(theme::CHAMFER_PANEL_DP), layout_.dp(theme::STROKE_DP), theme::Stroke);
         for (u32 i = 0; i < L.stageCount; ++i) {
             const Rect r = L.stageCells[i];
             const bool current = i == v.shot;
@@ -219,9 +219,9 @@ void UiSystem::drawPresentation() {
                 if (onPresentationGoto) onPresentationGoto(i);
             });
             const bool pressed = ui_.isInteractivePressed(idx);
-            ui_.rect(r.x, r.y, r.w, r.h, pressed ? theme::AccentPressed
+            ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), pressed ? theme::AccentPressed
                                        : (current ? theme::Accent : theme::PanelRaised));
-            ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
+            ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), layout_.dp(theme::STROKE_DP),
                             current || pressed ? theme::Accent : theme::Stroke);
             const char* tag = v.tags[i] ? config::tr(v.tags[i]) : "";
             const f32 ls = ui_.fitScale(tag, r.w - layout_.dp(theme::SPACE_S_DP) * 2.f,

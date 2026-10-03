@@ -39,6 +39,17 @@ void UiContext::beginFrame() {
 }
 
 void UiContext::endFrame() {
+    // Наведение — по зонам законченного кадра: верхняя под курсором.
+    hoverHit_ = false;
+    if (hoverOn_)
+        for (int i = (int)interactives_.size() - 1; i >= 0; --i) {
+            const auto& it = interactives_[(usize)i];
+            if (!it.rect.contains(hoverX_, hoverY_)) continue;
+            hoverHit_ = true;
+            hoverRect_ = it.rect;
+            hoverCover_ = it.cover;
+            break;
+        }
     if (r_) r_->endFrame();
 }
 
@@ -108,6 +119,80 @@ void UiContext::rectOutline(float x, float y, float w, float h, float th, UiColo
     rect(x, y + h - th, w, th, c);
     rect(x, y, th, h, c);
     rect(x + w - th, y, th, h, c);
+}
+
+void UiContext::cutRect(float x, float y, float w, float h, float cut, UiColor c) {
+    cut = std::min(cut, std::min(w, h) * 0.5f);
+    if (cut <= 0.5f) { rect(x, y, w, h, c); return; }
+    // Средняя полоса во всю высоту, две боковые — между срезами.
+    rect(x + cut, y, w - cut * 2.f, h, c);
+    rect(x, y + cut, cut, h - cut * 2.f, c);
+    rect(x + w - cut, y + cut, cut, h - cut * 2.f, c);
+    if (!r_) return;
+    auto tri = [&](float ax, float ay, float bx, float by, float cx, float cy) {
+        r_->pushTri({ toNdcX(ax, screenW_), toNdcY(ay, screenH_) },
+                    { toNdcX(bx, screenW_), toNdcY(by, screenH_) },
+                    { toNdcX(cx, screenW_), toNdcY(cy, screenH_) }, c);
+    };
+    const float x1 = x + w, y1 = y + h;
+    tri(x, y + cut,  x + cut, y,       x + cut, y + cut);
+    tri(x1 - cut, y, x1, y + cut,      x1 - cut, y + cut);
+    tri(x1, y1 - cut, x1 - cut, y1,    x1 - cut, y1 - cut);
+    tri(x + cut, y1, x, y1 - cut,      x + cut, y1 - cut);
+}
+
+void UiContext::cutRectOutline(float x, float y, float w, float h, float cut,
+                               float t, UiColor c) {
+    cut = std::min(cut, std::min(w, h) * 0.5f);
+    if (cut <= 0.5f) { rectOutline(x, y, w, h, t, c); return; }
+    // Прямые стороны — между срезами.
+    rect(x + cut, y, w - cut * 2.f, t, c);
+    rect(x + cut, y + h - t, w - cut * 2.f, t, c);
+    rect(x, y + cut, t, h - cut * 2.f, c);
+    rect(x + w - t, y + cut, t, h - cut * 2.f, c);
+    // Косые — полосой между срезом и его копией, сдвинутой внутрь на t:
+    // внутренний край встречает внутренние края прямых сторон.
+    const float d = t * (1.41421356f - 1.f);
+    const float x1 = x + w, y1 = y + h;
+    quad(x, y + cut,       x + cut, y,           x + cut + d, y + t,      x + t, y + cut + d, c);
+    quad(x1 - cut, y,      x1, y + cut,          x1 - t, y + cut + d,     x1 - cut - d, y + t, c);
+    quad(x1, y1 - cut,     x1 - cut, y1,         x1 - cut - d, y1 - t,    x1 - t, y1 - cut - d, c);
+    quad(x + cut, y1,      x, y1 - cut,          x + t, y1 - cut - d,     x + cut + d, y1 - t, c);
+}
+
+void UiContext::hatch(float x, float y, float w, float h, float cut,
+                      float step, float width, UiColor c) {
+    if (!r_ || w <= 0.f || h <= 0.f || step <= 0.f || width <= 0.f) return;
+    cut = std::max(0.f, std::min(cut, std::min(w, h) * 0.5f));
+    // Плашка — выпуклый восьмиугольник (или прямоугольник без среза).
+    std::vector<glm::vec2> shape;
+    const float x1 = x + w, y1 = y + h;
+    if (cut > 0.5f)
+        shape = { { x + cut, y }, { x1 - cut, y }, { x1, y + cut }, { x1, y1 - cut },
+                  { x1 - cut, y1 }, { x + cut, y1 }, { x, y1 - cut }, { x, y + cut } };
+    else
+        shape = { { x, y }, { x1, y }, { x1, y1 }, { x, y1 } };
+    // Отсечь многоугольник полуплоскостью s * (px + py) >= s * k.
+    auto clip = [](const std::vector<glm::vec2>& in, float k, float s) {
+        std::vector<glm::vec2> out;
+        for (usize i = 0; i < in.size(); ++i) {
+            const glm::vec2 a = in[i], b = in[(i + 1) % in.size()];
+            const float da = s * (a.x + a.y - k), db = s * (b.x + b.y - k);
+            if (da >= 0.f) out.push_back(a);
+            if ((da >= 0.f) != (db >= 0.f)) out.push_back(a + (b - a) * (da / (da - db)));
+        }
+        return out;
+    };
+    // Полоса — между прямыми x + y = u и x + y = u + width·√2.
+    const float band = width * 1.41421356f;
+    const float u0 = x + y, u1 = x1 + y1;
+    for (float u = u0 + step * 0.5f; u < u1; u += step) {
+        std::vector<glm::vec2> p = clip(clip(shape, u, 1.f), u + band, -1.f);
+        for (usize i = 1; i + 1 < p.size(); ++i)
+            r_->pushTri({ toNdcX(p[0].x, screenW_), toNdcY(p[0].y, screenH_) },
+                        { toNdcX(p[i].x, screenW_), toNdcY(p[i].y, screenH_) },
+                        { toNdcX(p[i + 1].x, screenW_), toNdcY(p[i + 1].y, screenH_) }, c);
+    }
 }
 
 float UiContext::glyphPx(float scale) const {
@@ -324,22 +409,31 @@ std::vector<std::string> UiContext::wrappedLines(const std::string& s, float max
     return wrapLines(s, maxWidth, glyphPx(scale));
 }
 
+int UiContext::pushCover(Rect r) {
+    const int idx = pushInteractiveRect(r, []() {});
+    interactives_[(usize)idx].cover = true;
+    return idx;
+}
+
 int UiContext::pushInteractiveRect(Rect r, std::function<void()> onTap) {
     int idx = (int)interactives_.size();
     // Под обрезкой нажимается только видимая часть: строка списка,
     // уехавшая под заголовок, не перехватывает касание у заголовка.
     // Целиком невидимая остаётся в списке пустой — номер области
     // вызывающему всё равно нужен.
+    bool clipped = false;
     if (clipOn_) {
         const float x0 = std::max(r.x, clipRect_.x);
         const float y0 = std::max(r.y, clipRect_.y);
         const float x1 = std::min(r.x + r.w, clipRect_.x + clipRect_.w);
         const float y1 = std::min(r.y + r.h, clipRect_.y + clipRect_.h);
+        clipped = x0 > r.x || y0 > r.y || x1 < r.x + r.w || y1 < r.y + r.h;
         r = (x0 < x1 && y0 < y1) ? Rect{ x0, y0, x1 - x0, y1 - y0 }
                                  : Rect{ r.x, r.y, 0.f, 0.f };
     }
     Interactive it;
     it.rect = r;
+    it.clipped = clipped;
     it.onTap = std::move(onTap);
     // Нажатие началось на прошлом кадре, а список с тех пор собран
     // заново. Восстанавливаем подсветку по геометрии: прямоугольник

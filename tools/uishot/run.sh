@@ -13,9 +13,11 @@ SRCS=(
 )
 # Остальное берём уже собранным hostcheck'ом: те же объектники, что
 # проверяет CI, — снимок не имеет права собираться из другого кода.
-OBJ="$PROJ/build/hostcheck/obj"
+# UISHOT_OBJ=build/quick/obj — объекты целевой проверки
+# (tools/hostcheck/quick.sh): свежие после правки без полного прогона.
+OBJ="${UISHOT_OBJ:-$PROJ/build/hostcheck/obj}"
 if [ ! -d "$OBJ" ]; then
-  echo "uishot: сначала нужен полный прогон tools/hostcheck/run.sh (--syntax объектов не оставляет)"
+  echo "uishot: сначала нужен полный прогон tools/hostcheck/run.sh (--syntax объектов не оставляет) или tools/hostcheck/quick.sh --build с UISHOT_OBJ=build/quick/obj"
   exit 1
 fi
 

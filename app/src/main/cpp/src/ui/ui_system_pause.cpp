@@ -81,18 +81,22 @@ PauseLayout UiSystem::pauseLayout() const {
     L.settings = leftOf(2);
     L.saveLoad = leftOf(3);
 
-    // ---- Разделы слева, статистика справа ----
+    // ---- Разделы и статистика — одним блоком по центру ----
     //
-    // Столбцы не шире PAUSE_MAX_COL_DP: на широком экране середина
-    // остаётся пустой, и это лучше растянутых во всю ширину кнопок.
-    // Узкий экран — стопкой, и тогда выручает прокрутка.
+    // Столбцы не шире PAUSE_MAX_COL_DP — растянутые во всю ширину
+    // кнопки хуже. Разделы стояли у левого края, статистика — у
+    // правого, и между ними пустела полоса в половину экрана, на
+    // мониторе — в четыре пятых (docs/audits/UI_UX_AUDIT_V1.md, И16).
+    // Теперь оба столбца — рядом, через один зазор, и блок стоит по
+    // середине области; влезает в высоту — и по высоте тоже. Узкий
+    // экран — стопкой, и тогда выручает прокрутка.
     const f32 colGap = layout_.dp(theme::SPACE_XXL_DP);
     const f32 half   = (area.w - colGap) * 0.5f;
     L.columns = half >= layout_.dp(PAUSE_MIN_COL_DP);
     const f32 colW = L.columns ? std::min(half, layout_.dp(PAUSE_MAX_COL_DP)) : area.w;
-    const f32 x0 = area.x;
-    // Статистика — к правому краю, под значками строки заголовка.
-    const f32 x1 = L.columns ? area.x + area.w - colW : area.x;
+    const f32 blockW = L.columns ? colW * 2.f + colGap : colW;
+    const f32 x0 = area.x + std::max(0.f, (area.w - blockW) * 0.5f);
+    const f32 x1 = L.columns ? x0 + colW + colGap : x0;
 
     const auto& items = menuEntries();
     L.entries.assign(items.size(), Rect{ 0.f, 0.f, 0.f, 0.f });
@@ -121,6 +125,18 @@ PauseLayout UiSystem::pauseLayout() const {
 
     const f32 bottom = std::max(sectionsBottom, L.statsPanel.y + L.statsPanel.h);
     L.contentH = bottom - area.y;
+
+    // Влезает в высоту — блок и по высоте посередине.
+    if (L.contentH < area.h) {
+        const f32 dy = (area.h - L.contentH) * 0.5f;
+        auto down = [dy](Rect& r) { if (r.w > 0.f) r.y += dy; };
+        for (Rect& r : L.groupTitle) down(r);
+        for (Rect& r : L.entries)    down(r);
+        down(L.statsTitle);
+        down(L.statsPanel);
+        for (Rect& r : L.stats)      down(r);
+        L.contentH += dy;
+    }
     return L;
 }
 
@@ -134,8 +150,23 @@ PauseLayout UiSystem::pauseLayout() const {
 // игру за спиной, но не HUD — а заголовок отмеряется от раскладки,
 // которая про столбец HUD знает и обходит его.
 void UiSystem::drawMenuBackdrop(const char* title) {
+    // Отсюда — экран меню: затемнение и всё, что ляжет за ним, проявится
+    // при открытии (applyOpenMotion). HUD под меню — до этой отметки.
+    const bool first = motionScrimFrom_ == MOTION_NONE;
+    if (first) motionScrimFrom_ = ui_.vertexCount();
     ui_.rect(0, 0, (f32)screenW_, (f32)screenH_,
              withAlpha(theme::Ink, theme::ALPHA_SCRIM));
+    if (first) motionFrom_ = ui_.vertexCount();
+    // Подложка под содержимым — панель поверх мира. Без неё пауза,
+    // сумка, навыки, атрибуты, торговля, ремесло, зачарование, журнал,
+    // репутация и сохранение клали строки прямо на затемнение 0.72, и
+    // сквозь подписи шёл движущийся мир; выключенное (×0.45) просвечивало
+    // ещё сильнее. Дизайн-система: панель поверх мира — 0.94, «текст
+    // поверх движущегося мира иначе не читается» (§4, §7;
+    // docs/audits/UI_UX_AUDIT_V1.md, И4).
+    const Rect sh = layout_.menuSheet();
+    ui_.cutRect(sh.x, sh.y, sh.w, sh.h, layout_.dp(theme::CHAMFER_PANEL_DP), withAlpha(theme::Panel, theme::ALPHA_PANEL));
+    ui_.cutRectOutline(sh.x, sh.y, sh.w, sh.h, layout_.dp(theme::CHAMFER_PANEL_DP), layout_.dp(theme::STROKE_DP), theme::Stroke);
     if (!title || !title[0]) return;
     const Rect t = layout_.menuTitle();
     const f32 ts = ui_.fitScale(title, t.w, theme::TEXT_TITLE);
@@ -226,8 +257,8 @@ void UiSystem::drawPauseMenu(player::Player& player) {
         label(r, T(StrKey::Menu_GroupStats));
     const Rect panel = shift(L.statsPanel);
     if (!visible(panel)) { ui_.clearClip(); return; }
-    ui_.rect(panel.x, panel.y, panel.w, panel.h, theme::Panel);
-    ui_.rectOutline(panel.x, panel.y, panel.w, panel.h,
+    ui_.cutRect(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP), theme::Panel);
+    ui_.cutRectOutline(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP),
                     layout_.dp(theme::STROKE_DP), theme::Stroke);
 
     auto* reg = player.registryHandle();

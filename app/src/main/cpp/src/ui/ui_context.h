@@ -39,9 +39,28 @@ public:
     void setClip(Rect r);
     void clearClip();
 
+    /// Сколько вершин положено в этом кадре; затухание и масштаб
+    /// положенных (UiRenderer::fadeScale).
+    usize vertexCount() const { return r_ ? r_->vertexCount() : 0; }
+    void fadeScale(usize from, usize to, float scale, float alpha) {
+        if (r_) r_->fadeScale(from, to, scale, alpha);
+    }
+
     /// ---- Примитивы ----
     void rect(float x, float y, float w, float h, UiColor c);
     void rectOutline(float x, float y, float w, float h, float thickness, UiColor c);
+    /// Прямоугольник со срезанными под 45° углами (дизайн-система, §1):
+    /// три прямоугольника и четыре треугольника. cut — катет среза в
+    /// пикселях; ноль — обычный прямоугольник.
+    void cutRect(float x, float y, float w, float h, float cut, UiColor c);
+    /// Его рамка: четыре прямые и четыре косые полосы толщиной t.
+    void cutRectOutline(float x, float y, float w, float h, float cut,
+                        float t, UiColor c);
+    /// Штриховка: косые полосы «/» шириной width через каждые step
+    /// пикселей, обрезанные по прямоугольнику со срезом cut. Признак
+    /// недоступного помимо цвета (дизайн-система, §9).
+    void hatch(float x, float y, float w, float h, float cut,
+               float step, float width, UiColor c);
     /// Прямоугольник с картинкой снаружи (см. UiRenderer::setImage).
     /// Без установленной картинки рисует заливку цветом c.
     /// u0..v1 — какая часть картинки: по умолчанию вся.
@@ -150,6 +169,22 @@ public:
         for (const Interactive& it : interactives_) out.push_back(it.rect);
         return out;
     }
+    /// Какие из них — крышки (pushCover): их назначение — накрыть то,
+    /// что под ними.
+    std::vector<bool> interactiveCovers() const {
+        std::vector<bool> out;
+        out.reserve(interactives_.size());
+        for (const Interactive& it : interactives_) out.push_back(it.cover);
+        return out;
+    }
+    /// Какие из них урезаны окном прокрутки: строка списка у края видна
+    /// частью, и её зона законно меньше нормы касания.
+    std::vector<bool> interactiveClipped() const {
+        std::vector<bool> out;
+        out.reserve(interactives_.size());
+        for (const Interactive& it : interactives_) out.push_back(it.clipped);
+        return out;
+    }
 
     /// Как рисуется button(): толщина рамки и поля по бокам — в dp,
     /// подпись — ступенью шрифта. Числа задаёт игра (её оформление);
@@ -168,6 +203,10 @@ public:
 
     // ---- Интерактивные области ----
     int  pushInteractiveRect(Rect r, std::function<void()> onTap);
+    /// Крышка: зона, которая только забирает касания у того, что под
+    /// ней, — всплывающая карточка поверх сетки. Сама ничего не делает.
+    /// Кладётся после того, что накрывает, и до своих кнопок.
+    int  pushCover(Rect r);
     /// Сколько областей положено в этом кадре.
     usize interactiveCount() const { return interactives_.size(); }
     /// Забыть области, положенные после `count`-й: нарисованное
@@ -178,6 +217,19 @@ public:
         if (count < interactives_.size()) interactives_.resize(count);
     }
     bool isInteractivePressed(int idx) const;
+
+    /// ---- Наведение (мышь, К5: W3) ----
+    /// Где свободный курсор; clearHover — курсора нет (палец, захват).
+    void setHover(float x, float y) { hoverOn_ = true; hoverX_ = x; hoverY_ = y; }
+    void clearHover() { hoverOn_ = false; hoverHit_ = false; }
+    /// Зона под курсором в прошлом кадре — верхняя, тем же правилом, что
+    /// касание; крышка накрывает то, что под ней. false — ничего (или
+    /// идёт нажатие: под пальцем подсвечивать нечего).
+    bool hoveredRect(Rect& out, bool& cover) const {
+        if (!hoverOn_ || !hoverHit_ || capture_.active) return false;
+        out = hoverRect_; cover = hoverCover_;
+        return true;
+    }
     /// Отменить начатое нажатие: палец не отпустят как «тап». Зовёт
     /// прокрутка, когда палец поехал: иначе список, который листали,
     /// начав с тумблера, переключал этот тумблер при отпускании.
@@ -203,8 +255,14 @@ public:
 private:
     static bool sameRect(const Rect& a, const Rect& b);
 
+    bool  hoverOn_ = false, hoverHit_ = false, hoverCover_ = false;
+    float hoverX_ = 0.f, hoverY_ = 0.f;
+    Rect  hoverRect_{0.f, 0.f, 0.f, 0.f};
+
     struct Interactive {
         Rect rect;
+        bool clipped = false;   ///< обрезана окном (setClip)
+        bool cover   = false;   ///< крышка (pushCover)
         std::function<void()> onTap;
         i32 ownerTouch = -1;
         bool pressed = false;

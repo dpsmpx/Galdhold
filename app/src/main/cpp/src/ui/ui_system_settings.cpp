@@ -4,6 +4,7 @@
  */
 #include "ui_system_internal.h"
 #include <algorithm>
+#include <string>
 #include <vector>
 
 namespace ui {
@@ -12,15 +13,16 @@ Rect UiSystem::settingsTabRect(u32 index) const {
     return layout_.menuTab(index, (u32)SettingsTab::Count);
 }
 
-u32 settingsRowCount(SettingsTab tab) {
+u32 settingsRowCount(SettingsTab tab, bool desktop) {
     switch (tab) {
         // Чувствительность, две инверсии, левша, радиус, мёртвая зона,
         // прозрачность стика, размер и прозрачность кнопок, вход в
-        // редактор раскладки.
-        case SettingsTab::Input:  return 10u;
-        // Масштаб, прозрачность, кадры в секунду, координаты; в сборке
-        // с инструментами разработчика — ещё вход в окно отладки.
-        case SettingsTab::Ui:     return VOXEL_DEV_TOOLS ? 5u : 4u;
+        // редактор раскладки и в «Клавиши и кнопки» (К5, W4).
+        case SettingsTab::Input:  return 11u;
+        // Масштаб, прозрачность, кадры в секунду, координаты; на
+        // компьютере — полный экран (К5, W5); в сборке с инструментами
+        // разработчика — ещё вход в окно отладки.
+        case SettingsTab::Ui:     return (VOXEL_DEV_TOOLS ? 5u : 4u) + (desktop ? 1u : 0u);
         case SettingsTab::Audio:  return 3u;
         // Язык, автосейв, его интервал, журнал; снимок мира, слои
         // генерации и правовая информация — кнопками. Было пять при
@@ -102,13 +104,21 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
             settingsTab = (SettingsTab)i;
         });
         const bool pressed = ui_.isInteractivePressed(idx);
-        ui_.rect(r.x, r.y, r.w, r.h,
+        ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                  pressed ? theme::Accent
                          : (active ? theme::PanelRaised : theme::Panel));
-        ui_.rectOutline(r.x, r.y, r.w, r.h,
-                        layout_.dp(active ? theme::STROKE_SELECTED_DP
-                                          : theme::STROKE_DP),
-                        active ? theme::Accent : theme::Stroke);
+        // Активная — подчёркиванием `Accent` 3 dp, как велит
+        // дизайн-система (§7), а не толстой рамкой акцента: ею же
+        // показан включённый переключатель, и на вкладке «Управление»
+        // выбранная вкладка и «Джойстик слева: вкл» выглядели одинаково
+        // (docs/audits/UI_UX_AUDIT_V1.md, И25).
+        ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), layout_.dp(theme::STROKE_DP), theme::Stroke);
+        if (active && !pressed) {
+            // По нижней прямой стороне — между срезами углов.
+            const f32 u = layout_.dp(theme::STROKE_SELECTED_DP);
+            const f32 cut = layout_.dp(theme::CHAMFER_CELL_DP);
+            ui_.rect(r.x + cut, r.y + r.h - u, r.w - cut * 2.f, u, theme::Accent);
+        }
         // Подпись вкладки — основным текстом: мелкие подписи
         // настроек и были главной жалобой на читаемость. Узкая
         // вкладка ужимает её, а не выпускает за рамку.
@@ -117,7 +127,7 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
         const f32 tw = ui_.textWidth(tabNames[i], ts);
         ui_.text(tabNames[i], r.x + (r.w - tw) * 0.5f,
                  r.y + (r.h - ui_.textHeight(ts)) * 0.5f,
-                 ts, pressed ? theme::Ink : theme::TextPrimary);
+                 ts, pressed ? theme::Ink : (active ? theme::TextPrimary : theme::TextSecondary));
     }
 
     auto& s = cfg::settings();
@@ -125,8 +135,8 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
     const SettingsLayout L = settingsLayout();
     const Rect panel = L.panel;
 
-    ui_.rect(panel.x, panel.y, panel.w, panel.h, theme::Panel);
-    ui_.rectOutline(panel.x, panel.y, panel.w, panel.h,
+    ui_.cutRect(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP), theme::Panel);
+    ui_.cutRectOutline(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP),
                     layout_.dp(theme::STROKE_DP), theme::Stroke);
 
     // Одна ступень на все подписи настроек — самая крупная, при
@@ -142,6 +152,7 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
             StrKey::Settings_JoystickRadius, StrKey::Settings_JoystickDeadzone,
             StrKey::Settings_JoystickOpacity, StrKey::Settings_ButtonScale,
             StrKey::Settings_ButtonOpacity, StrKey::Settings_ButtonLayout,
+            StrKey::Binds_Title,
             StrKey::Settings_UiScale,      StrKey::Settings_UiOpacity,
             StrKey::Settings_ShowFps,      StrKey::Settings_ShowCoordinates,
             StrKey::Settings_Master,       StrKey::Settings_Music,
@@ -168,7 +179,7 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
     // ползунков: там палец тянет бегунок, а не список.
     settingsScroll.setContentHeight(
         settingsTab == SettingsTab::Render ? graphicsTabLayout().contentH
-                                           : L.contentHeight(settingsRowCount(settingsTab)),
+                                           : L.contentHeight(settingsRowCount(settingsTab, desktop_)),
         L.view.h);
     std::vector<Rect> sliderRows;
 
@@ -188,7 +199,7 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &cfg::settings().cameraSensitivity,
                              0.1f, 5.0f, T(StrKey::Settings_CameraSens),
-                             0.05f, [this](float){ notifySettingsChanged(); });
+                             0.05f, [this](float){ notifySettingsChanged(); }, SliderUnit::Percent);
             }
             // Invert X
             if (Rect r; nextRow(r)) {
@@ -217,35 +228,35 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.joystickRadius,
                              80.f, 220.f, T(StrKey::Settings_JoystickRadius),
-                             5.f, [this](float){ notifySettingsChanged(); });
+                             5.f, [this](float){ notifySettingsChanged(); }, SliderUnit::PercentOf, cfg::Settings{}.joystickRadius);
             }
             // Deadzone
             if (Rect r; nextRow(r)) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.joystickDeadzone,
                              0.05f, 0.40f, T(StrKey::Settings_JoystickDeadzone),
-                             0.01f, [this](float){ notifySettingsChanged(); });
+                             0.01f, [this](float){ notifySettingsChanged(); }, SliderUnit::Percent);
             }
             // Прозрачность джойстика
             if (Rect r; nextRow(r)) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.joystickOpacity,
                              0.2f, 1.0f, T(StrKey::Settings_JoystickOpacity),
-                             0.05f, [this](float){ notifySettingsChanged(); });
+                             0.05f, [this](float){ notifySettingsChanged(); }, SliderUnit::Percent);
             }
             // Размер кнопок
             if (Rect r; nextRow(r)) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.buttonScale,
                              0.6f, 1.6f, T(StrKey::Settings_ButtonScale),
-                             0.05f, [this](float){ notifySettingsChanged(); });
+                             0.05f, [this](float){ notifySettingsChanged(); }, SliderUnit::Percent);
             }
             // Прозрачность кнопок
             if (Rect r; nextRow(r)) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.buttonOpacity,
                              0.2f, 1.0f, T(StrKey::Settings_ButtonOpacity),
-                             0.05f, [this](float){ notifySettingsChanged(); });
+                             0.05f, [this](float){ notifySettingsChanged(); }, SliderUnit::Percent);
             }
             // Раскладка кнопок (ТЗ 5.2): нажал — и сразу видишь HUD,
             // по которому раскладываешь. Тумблер «режим перемещения»
@@ -253,6 +264,14 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
             if (Rect r; nextRow(r)) {
                 drawButton(r, T(StrKey::Settings_ButtonLayout), ButtonTone::Normal,
                            true, [this]() { openButtonLayout(); });
+            }
+            // Клавиши и кнопки геймпада (К5, W4).
+            if (Rect r; nextRow(r)) {
+                drawButton(r, T(StrKey::Binds_Title), ButtonTone::Normal, true, [this]() {
+                    bindCapture_ = BindCapture{};
+                    bindsScroll.offset = 0.f;
+                    openScreen(Screen::InputBinds);
+                });
             }
             break;
         }
@@ -266,13 +285,13 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                 sliderWidget(ui_, r, &s.uiScale, theme::USER_SCALE_MIN,
                              theme::USER_SCALE_MAX,
                              T(StrKey::Settings_UiScale), 0.05f,
-                             [this](float){ notifySettingsChanged(); });
+                             [this](float){ notifySettingsChanged(); }, SliderUnit::Percent);
             }
             if (Rect r; nextRow(r)) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.uiOpacity, 0.4f, 1.0f,
                              T(StrKey::Settings_UiOpacity), 0.05f,
-                             [this](float){ notifySettingsChanged(); });
+                             [this](float){ notifySettingsChanged(); }, SliderUnit::Percent);
             }
             if (Rect r; nextRow(r)) {
                 int idx = ui_.pushInteractiveRect(r, [this]() {
@@ -286,6 +305,16 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                     notifySettingsChanged();
                 });
                 toggleWidget(ui_, r, idx, &s.showCoordinates, T(StrKey::Settings_ShowCoordinates));
+            }
+            // Окно или полный экран — только там, где есть окна.
+            if (desktop_) {
+                if (Rect r; nextRow(r)) {
+                    int idx = ui_.pushInteractiveRect(r, [this]() {
+                        cfg::settings().fullscreen = !cfg::settings().fullscreen;
+                        notifySettingsChanged();
+                    });
+                    toggleWidget(ui_, r, idx, &s.fullscreen, T(StrKey::Settings_Fullscreen));
+                }
             }
 #if VOXEL_DEV_TOOLS
             // Окно отладки — рядом с остальной служебной информацией.
@@ -303,19 +332,19 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.masterVolume, 0.f, 1.f,
                              T(StrKey::Settings_Master), 0.05f,
-                             [this](float){ notifySettingsChanged(); });
+                             [this](float){ notifySettingsChanged(); }, SliderUnit::Percent);
             }
             if (Rect r; nextRow(r)) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.musicVolume, 0.f, 1.f,
                              T(StrKey::Settings_Music), 0.05f,
-                             [this](float){ notifySettingsChanged(); });
+                             [this](float){ notifySettingsChanged(); }, SliderUnit::Percent);
             }
             if (Rect r; nextRow(r)) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.sfxVolume, 0.f, 1.f,
                              T(StrKey::Settings_Sfx), 0.05f,
-                             [this](float){ notifySettingsChanged(); });
+                             [this](float){ notifySettingsChanged(); }, SliderUnit::Percent);
             }
             break;
         }
@@ -349,7 +378,7 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                 sliderRows.push_back(r);
                 sliderWidget(ui_, r, &s.autosaveInterval, 60.f, 900.f,
                              T(StrKey::Settings_AutosaveInterval), 30.f,
-                             [this](float){ notifySettingsChanged(); });
+                             [this](float){ notifySettingsChanged(); }, SliderUnit::Minutes);
             }
             // Журнал: выключается целиком, вместе с logcat. Отчёт о
             // падении пишется всё равно — см. core/crashlog.h.
@@ -408,6 +437,8 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
             // Пресет по умолчанию — Auto, и он начинает со своего
             // уровня, а не с полей по умолчанию.
             cfg::applyPreset(def.graphics);
+            // Объяснённые кнопки — пройденное, а не настройка (И19).
+            def.hudHintsSeen = cfg::settingsConst().hudHintsSeen;
             cfg::settings() = def;
             cfg::L().setLanguage(cfg::settings().language);
             // Через общий путь: он пересобирает раскладку. Сброс звал
@@ -423,14 +454,229 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
     if (ui_.hasActivePointer())
         for (const Rect& r : sliderRows)
             if (r.contains(ui_.pointerX(), ui_.pointerY())) onSlider = true;
+    // Полосу прокрутки рисует drawScrollbars — как у всех списков.
     feedScrollDrag(settingsScroll, L.view, onSlider);
-    // Полоса прокрутки: видно, что вниз есть ещё.
-    if (settingsScroll.maxOffset > 0.f) {
-        const f32 bw = layout_.dp(theme::SPACE_XS_DP);
-        const f32 content = L.view.h + settingsScroll.maxOffset;
-        const f32 bh = std::max(layout_.dp(theme::SPACE_L_DP), L.view.h * L.view.h / content);
-        const f32 by = L.view.y + (L.view.h - bh) * (settingsScroll.offset / settingsScroll.maxOffset);
-        ui_.rect(panel.x + panel.w - bw * 2.f, by, bw, bh, theme::Stroke);
+}
+
+
+// ============================================================
+// Клавиши и кнопки (К5, W4)
+// ============================================================
+//
+// Раскладку игрока (controls::Bindings) уже читали игра и файл
+// настроек, а поменять её можно было только правкой settings.cfg.
+// Экран — строка на действие: имя, клавиша, кнопка геймпада. Касание
+// ячейки — «нажмите клавишу», и следующая клавиша встаёт на место.
+// Занятая другим действием переходит обменом (Bindings::bindKey): ни
+// одно действие не остаётся без клавиши. Закреплённые — Esc, F3, F11,
+// Start и «Назад» — не встают никуда.
+
+std::string keyLabel(platform::KeyCode k) {
+    using K = platform::KeyCode;
+    if (k >= K::Num0 && k <= K::Num9) return std::string(1, (char)('0' + ((u32)k - (u32)K::Num0)));
+    switch (k) {
+        case K::Unknown:   return "—";
+        case K::Escape:    return "Esc";
+        case K::Up:        return "↑";
+        case K::Down:      return "↓";
+        case K::Left:      return "←";
+        case K::Right:     return "→";
+        case K::Space:     return T(StrKey::Key_Space);
+        case K::Backspace: return T(StrKey::Key_Backspace);
+        case K::Delete:    return T(StrKey::Key_Delete);
+        case K::Tab:       return T(StrKey::Key_Tab);
+        case K::Enter:     return T(StrKey::Key_Enter);
+        case K::LShift:    return T(StrKey::Key_LShift);
+        case K::RShift:    return T(StrKey::Key_RShift);
+        case K::LCtrl:     return T(StrKey::Key_LCtrl);
+        case K::RCtrl:     return T(StrKey::Key_RCtrl);
+        case K::LAlt:      return T(StrKey::Key_LAlt);
+        case K::RAlt:      return T(StrKey::Key_RAlt);
+        default:           return platform::keyCodeName(k);   // буквы, F1–F12
+    }
+}
+
+const char* padLabel(platform::Key k) {
+    using P = platform::Key;
+    switch (k) {
+        case P::PadA: return "A";
+        case P::PadB: return "B";
+        case P::PadX: return "X";
+        case P::PadY: return "Y";
+        case P::PadL1: return "L1";
+        case P::PadR1: return "R1";
+        case P::PadL2: return "L2";
+        case P::PadR2: return "R2";
+        case P::PadThumbL: return "L3";
+        default: return "—";
+    }
+}
+
+std::vector<controls::Action> UiSystem::bindRows() const {
+    std::vector<controls::Action> rows;
+    for (u32 i = 0; i < controls::ACTION_COUNT; ++i) {
+        const auto a = (controls::Action)i;
+        if (desktop_ || controls::padBindable(a)) rows.push_back(a);
+    }
+    return rows;
+}
+
+BindsLayout UiSystem::bindsLayout() const {
+    BindsLayout L;
+    const f32 needDp = (ui_.textWidth(T(StrKey::Settings_ResetLayout), theme::TEXT_BODY)
+                        + layout_.dp(theme::SPACE_M_DP) * 2.f) / layout_.dp(1.f);
+    L.resetBtn = layout_.titleAction(std::max(BINDS_RESET_W_DP, needDp));
+    L.panel = layout_.menuArea();
+    const f32 pad = layout_.dp(theme::PANEL_PAD_DP);
+    const f32 gap = layout_.dp(theme::SPACE_M_DP);
+    const f32 lineH = ui_.lineStep(theme::TEXT_LABEL);
+    const f32 x = L.panel.x + pad, w = L.panel.w - pad * 2.f;
+    L.head   = { x, L.panel.y + pad, w, lineH };
+    L.status = { x, L.panel.y + L.panel.h - pad - lineH, w, lineH };
+    const f32 top = L.head.y + L.head.h + layout_.dp(theme::SPACE_S_DP);
+    L.view = { x, top, w, std::max(0.f, L.status.y - layout_.dp(theme::SPACE_S_DP) - top) };
+    L.rowH   = layout_.dp(theme::TOUCH_REGULAR_DP);
+    L.rowGap = layout_.dp(theme::SPACE_S_DP);
+    L.scroll = bindsScroll.offset;
+    // Колонки: имя — что осталось; клавиша и кнопка — по доле, но не
+    // уже цели касания с подписью «Левый Shift».
+    L.keys = desktop_;
+    const f32 cellW = std::max(layout_.dp(BINDS_CELL_MIN_DP), w * (L.keys ? 0.26f : 0.34f));
+    L.padW = cellW;
+    L.padX = x + w - cellW;
+    if (L.keys) {
+        L.keyW = cellW;
+        L.keyX = L.padX - gap - cellW;
+    }
+    L.nameX = x;
+    L.nameW = std::max(0.f, (L.keys ? L.keyX : L.padX) - gap - x);
+    return L;
+}
+
+void UiSystem::startBindCapture(controls::Action a, bool pad) {
+    // То же касание по той же ячейке — передумал.
+    if (bindCapture_.active && bindCapture_.action == a && bindCapture_.pad == pad) {
+        bindCapture_ = BindCapture{};
+        return;
+    }
+    bindCapture_ = BindCapture{};
+    bindCapture_.active = true;
+    bindCapture_.pad = pad;
+    bindCapture_.action = a;
+}
+
+bool UiSystem::captureKey(platform::KeyCode k) {
+    if (!bindCaptureActive() || bindCapture_.pad) return false;
+    if (k == platform::KeyCode::Escape) { bindCapture_ = BindCapture{}; return true; }
+    controls::Bindings b = controls::Bindings::from(cfg::settingsConst());
+    if (!b.bindKey(bindCapture_.action, k)) {
+        bindCapture_.deniedT = BINDS_DENIED_S;
+        return true;
+    }
+    b.storeTo(cfg::settings());
+    bindCapture_ = BindCapture{};
+    notifySettingsChanged();
+    return true;
+}
+
+bool UiSystem::capturePad(platform::Key k) {
+    if (!bindCaptureActive()) return false;
+    if (k == platform::Key::Back) { bindCapture_ = BindCapture{}; return true; }
+    if (!bindCapture_.pad) return true;   // ждут клавишу — кнопки мимо
+    controls::Bindings b = controls::Bindings::from(cfg::settingsConst());
+    if (!controls::padButton(k) || !b.bindPad(bindCapture_.action, k)) {
+        bindCapture_.deniedT = BINDS_DENIED_S;
+        return true;
+    }
+    b.storeTo(cfg::settings());
+    bindCapture_ = BindCapture{};
+    notifySettingsChanged();
+    return true;
+}
+
+void UiSystem::drawInputBindsScreen() {
+    drawMenuBackdrop(T(StrKey::Binds_Title));
+    drawCloseButton([this]() { bindCapture_ = BindCapture{}; closeToPrevious(); });
+
+    const BindsLayout L = bindsLayout();
+    drawButton(L.resetBtn, T(StrKey::Settings_ResetLayout), ButtonTone::Normal, true, [this]() {
+        bindCapture_ = BindCapture{};
+        askConfirm(T(StrKey::Binds_ResetAsk), T(StrKey::Settings_ResetLayout), [this]() {
+            controls::Bindings::defaults().storeTo(cfg::settings());
+            notifySettingsChanged();
+        });
+    });
+
+    const Rect panel = L.panel;
+    ui_.cutRect(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP), theme::Panel);
+    ui_.cutRectOutline(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP),
+                       layout_.dp(theme::STROKE_DP), theme::Stroke);
+
+    // Подписи колонок.
+    const f32 hs = theme::TEXT_LABEL;
+    auto head = [&](const char* s, f32 x, f32 w) {
+        const f32 sc = ui_.fitScale(s, w, hs);
+        ui_.text(s, x, L.head.y, sc, theme::TextSecondary);
+    };
+    head(T(StrKey::Binds_Action), L.nameX, L.nameW);
+    if (L.keys) head(T(StrKey::Binds_Key), L.keyX, L.keyW);
+    head(T(StrKey::Binds_Pad), L.padX, L.padW);
+
+    const controls::Bindings b = controls::Bindings::from(cfg::settingsConst());
+    const std::vector<controls::Action> rows = bindRows();
+    bindsScroll.setContentHeight(L.contentHeight((u32)rows.size()), L.view.h);
+
+    // Одна ступень на все имена — самая крупная, при которой встаёт
+    // каждое: соседние строки одного размера.
+    f32 ns = theme::TEXT_BODY;
+    for (controls::Action a : rows)
+        ns = std::min(ns, ui_.fitScale(cfg::tr(controls::actionTitle(a)), L.nameW, ns));
+
+    ui_.setClip(L.view);
+    for (u32 i = 0; i < (u32)rows.size(); ++i) {
+        const Rect r = L.row(i);
+        if (!L.shown(r)) continue;
+        const controls::Action a = rows[i];
+        const char* name = cfg::tr(controls::actionTitle(a));
+        ui_.text(name, L.nameX, r.y + (r.h - ui_.textHeight(ns)) * 0.5f, ns, theme::TextPrimary);
+
+        auto cell = [&](const Rect& c, bool pad, const std::string& label) {
+            const bool waiting = bindCapture_.active && bindCapture_.action == a
+                              && bindCapture_.pad == pad;
+            drawButton(c, waiting ? T(pad ? StrKey::Binds_PressPad : StrKey::Binds_PressKey)
+                                  : label.c_str(),
+                       waiting ? ButtonTone::Primary : ButtonTone::Normal, true,
+                       [this, a, pad]() { startBindCapture(a, pad); });
+        };
+        if (L.keys) cell(L.keyCell(i), false, keyLabel(b.key[(u32)a]));
+        if (controls::padBindable(a)) {
+            cell(L.padCell(i), true,
+                 b.hasPad[(u32)a] ? std::string(padLabel(b.pad[(u32)a])) : std::string("—"));
+        } else {
+            // Движение и взгляд — на стиках, экраны и пояс — в меню:
+            // кнопки у них нет, и ячейка не делает вид, что есть.
+            const Rect c = L.padCell(i);
+            const char* dash = "—";
+            ui_.text(dash, c.x + (c.w - ui_.textWidth(dash, ns)) * 0.5f,
+                     c.y + (c.h - ui_.textHeight(ns)) * 0.5f, ns, theme::TextDisabled);
+        }
+    }
+    ui_.clearClip();
+    feedScrollDrag(bindsScroll, L.view);
+
+    // Строка состояния: чего экран ждёт и как передумать.
+    const char* status = nullptr;
+    UiColor color = theme::TextSecondary;
+    if (bindCapture_.deniedT > 0.f) {
+        status = T(StrKey::Binds_Reserved);
+        color = theme::Danger;
+    } else if (bindCaptureActive()) {
+        status = T(bindCapture_.pad ? StrKey::Binds_CancelPad : StrKey::Binds_CancelKey);
+        color = theme::Accent;
+    }
+    if (status) {
+        const f32 sc = ui_.fitScale(status, L.status.w, theme::TEXT_LABEL);
+        ui_.text(status, L.status.x, L.status.y, sc, color);
     }
 }
 

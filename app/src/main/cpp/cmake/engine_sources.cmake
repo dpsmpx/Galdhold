@@ -24,6 +24,7 @@ set(VOXEL_ENGINE_SOURCES
 
     # Платформа: общее и запуск без окна
     src/platform/dir_assets.cpp
+    src/platform/input.cpp
     src/platform/services.cpp
     src/platform/system_info.cpp
     src/platform/headless/headless_runner.cpp

@@ -55,6 +55,29 @@ constexpr f32 UI_BASE_SCALE = 0.80f;
 constexpr f32 FIT_SHORT_SIDE_DP = 360.f;
 constexpr f32 FIT_MIN           = 0.75f;
 
+/// Сколько dp раскладки по короткой стороне на мониторе — столько же,
+/// сколько на телефоне в руке (2400x1080 при 420 dpi — около 514).
+///
+/// dp — физическая мера, и на мониторе при масштабе Windows 100 %
+/// (160 dpi) интерфейс выходил того же размера в миллиметрах, что на
+/// телефоне, — но монитор вдвое дальше от глаз. По короткой стороне
+/// 1080 пикселей помещалось 1350 dp: интерфейс в 2,5 раза мельче, чем
+/// на телефоне, подписи — буквы в 7 пикселей, штрих в один
+/// (docs/audits/UI_UX_AUDIT_V1.md, И2; К5, W5). На мониторе интерфейс
+/// увеличивается, пока по короткой стороне не останется столько. На
+/// планшете — нет: его держат в руках, и размер по плотности там верен.
+constexpr f32 FIT_DESKTOP_SHORT_SIDE_DP = 540.f;
+
+/// Шире стольких высот экраны меню не бывают. На мониторе 32:9
+/// строка настроек растягивалась на 1900 dp, и глаз ходил от подписи
+/// к значению через весь стол. Предел — по пропорции, а не в dp:
+/// 2,4 высоты — это самый широкий распространённый формат, 21:9
+/// (3440x1440 — 2,39; телефоны 20:9 и 21:9 — до 2,33), и его экраны,
+/// как и планшеты с обычными мониторами, остаются как были. Экран
+/// шире — меню встаёт полосой по центру (docs/audits/UI_UX_AUDIT_V1.md,
+/// И2; К5, W5).
+constexpr f32 MENU_MAX_ASPECT = 2.4f;
+
 /// Перевод dp в пиксели экрана.
 ///
 /// Множителей ровно три, и каждый назван: плотность экрана, настройка
@@ -65,6 +88,9 @@ struct Metrics {
     f32 pxPerDp   = DENSITY_FALLBACK;
     f32 userScale = 1.f;
     f32 fit       = UI_BASE_SCALE;
+    /// Монитор (platform::Services::desktop): fittedTo увеличивает
+    /// интерфейс до FIT_DESKTOP_SHORT_SIDE_DP по короткой стороне.
+    bool desktop  = false;
 
     constexpr f32 dp(f32 v) const { return v * pxPerDp * userScale * fit; }
 
@@ -81,6 +107,11 @@ struct Metrics {
 
     /// Те же мерки, ужатые под экран w×h пикселей: по короткой стороне
     /// должно помещаться FIT_SHORT_SIDE_DP.
+    ///
+    /// На мониторе (desktop) — ещё и увеличенные, пока по короткой
+    /// стороне не останется FIT_DESKTOP_SHORT_SIDE_DP. Масштаб игрока
+    /// (userScale) в эту подгонку не входит и действует поверх: ползунок
+    /// «Масштаб интерфейса» работает и на мониторе.
     constexpr Metrics fittedTo(f32 w, f32 h) const {
         Metrics m = *this;
         const f32 shortPx = w < h ? w : h;
@@ -91,6 +122,10 @@ struct Metrics {
             f32 k = units / FIT_SHORT_SIDE_DP;
             if (k < FIT_MIN) k = FIT_MIN;
             m.fit = fit * k;
+        } else if (desktop) {
+            const f32 unscaled = shortPx / (pxPerDp * fit);
+            if (unscaled > FIT_DESKTOP_SHORT_SIDE_DP)
+                m.fit = fit * (unscaled / FIT_DESKTOP_SHORT_SIDE_DP);
         }
         return m;
     }
@@ -135,6 +170,13 @@ constexpr f32 PANEL_PAD_DP = SPACE_L_DP;
 constexpr f32 CHAMFER_PANEL_DP = 6.f;
 constexpr f32 CHAMFER_CELL_DP  = 4.f;
 constexpr f32 CHAMFER_NONE_DP  = 0.f;   ///< полосы, разделители
+
+/// Штриховка недоступного (§9): косые полосы `Stroke` прозрачностью
+/// HATCH_ALPHA — заметны на приглушённой плашке, но не спорят с её
+/// текстом.
+constexpr f32 HATCH_STEP_DP  = 8.f;
+constexpr f32 HATCH_WIDTH_DP = 1.5f;
+constexpr u8  HATCH_ALPHA    = 150;
 
 /// Толщина рамок.
 constexpr f32 STROKE_DP          = 2.f;
@@ -189,6 +231,9 @@ constexpr UiColor XpBed = rgba(0x24, 0x16, 0x34, 255);
 constexpr u8 ALPHA_SCRIM    = 184;  ///< 0.72 — затемнение под модальным
 constexpr u8 ALPHA_PANEL    = 240;  ///< 0.94 — панель поверх мира
 constexpr u8 ALPHA_HUD      = 219;  ///< 0.86 — HUD поверх мира
+/// 0.88 — карточка поверх сетки (сведения о предмете в сумке): сквозь
+/// неё чуть видны соседние ячейки, а текст читается.
+constexpr u8 ALPHA_CARD     = 224;
 constexpr u8 ALPHA_DISABLED = 115;  ///< 0.45 — выключенный элемент
 
 // ============================================================

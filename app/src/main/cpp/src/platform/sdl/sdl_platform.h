@@ -28,9 +28,19 @@ public:
     i32  height() const override;
     void vulkanExtensions(std::vector<const char*>& out) const override;
     bool createSurface(VkInstance instance, VkSurfaceKHR* out) const override;
+    void setMouseCaptured(bool on) override;
+    bool mouseCaptured() const override { return captured_; }
+    void setTextInput(bool on) override;
+    bool textInput() const { return textInput_; }
+    bool setFullscreen(bool on) override;
+    bool fullscreen() const override;
+    bool windowedSize(i32& w, i32& h) const override;
+    void setWindowedSize(i32 w, i32 h) override;
 
 private:
     SDL_Window* window_ = nullptr;
+    bool captured_ = false;
+    bool textInput_ = false;
 };
 
 /// Звуковой вывод SDL: поток устройства по умолчанию, который сам
@@ -67,6 +77,7 @@ public:
     std::string dataDir() const override { return dataDir_; }
     std::string sharedDir() const override { return {}; }
     i32  densityDpi() const override;
+    bool desktop() const override { return true; }
     bool copyToClipboard(const char* text) override;
     bool openFilePicker() override;
     std::string takePickedFile() override;

@@ -114,12 +114,16 @@ const char* languageCode(Language l) {
 const char* languageName(Language l) {
     switch (l) {
         case Language::English: return "English";
-        case Language::Russian: return "Russian";
+        case Language::Russian: return "Русский";
         default:                return "?";
     }
 }
 
 void Settings::clamp() {
+    // Окно не меньше, чем влезает интерфейс (FIT_SHORT_SIDE_DP), и не
+    // больше разумного: размер приходит из файла, который можно править.
+    windowW            = std::clamp(windowW, 640, 16384);
+    windowH            = std::clamp(windowH, 360, 16384);
     cameraSensitivity  = std::clamp(cameraSensitivity, 0.1f, 5.0f);
     cameraDistance     = std::clamp(cameraDistance, 1.f, 10.f);
     joystickRadius     = std::clamp(joystickRadius, 80.f, 220.f);
@@ -220,6 +224,12 @@ bool Settings::save(const std::string& path) const {
     wf("ui_opacity",         uiOpacity);
     wb("show_fps",           showFps);
     wb("show_coordinates",   showCoordinates);
+    wb("fullscreen",         fullscreen);
+    wi("window_width",       windowW);
+    wi("window_height",      windowH);
+    wi("hud_hints_seen",     (i32)hudHintsSeen);
+    for (const auto& b : inputBinds)
+        std::fprintf(f, "%s=%s\n", b.first.c_str(), b.second.c_str());
 
     std::fprintf(f, "\n[Audio]\n");
     wf("master_volume",      masterVolume);
@@ -348,6 +358,20 @@ bool Settings::load(const std::string& path) {
             showFps = readBool(kv.value, showFps);
         else if (std::strcmp(kv.key, "show_coordinates") == 0)
             showCoordinates = readBool(kv.value, showCoordinates);
+        else if (std::strcmp(kv.key, "fullscreen") == 0)
+            fullscreen = readBool(kv.value, fullscreen);
+        else if (std::strcmp(kv.key, "window_width") == 0)
+            windowW = readI32(kv.value, windowW);
+        else if (std::strcmp(kv.key, "window_height") == 0)
+            windowH = readI32(kv.value, windowH);
+        else if (std::strcmp(kv.key, "hud_hints_seen") == 0)
+            hudHintsSeen = (u32)readI32(kv.value, (i32)hudHintsSeen);
+        else if (std::strncmp(kv.key, "bind_", 5) == 0) {
+            bool known = false;
+            for (auto& b : inputBinds)
+                if (b.first == kv.key) { b.second = kv.value; known = true; }
+            if (!known) inputBinds.emplace_back(kv.key, kv.value);
+        }
 
         else if (std::strcmp(kv.key, "master_volume") == 0)
             masterVolume = readF32(kv.value, masterVolume);

@@ -48,6 +48,42 @@ void labelAndValue(UiContext& ui, Rect r, const std::string& label,
 }
 } // namespace
 
+std::string sliderValueText(float v, float step, SliderUnit unit, float base) {
+    char buf[48];
+    switch (unit) {
+        case SliderUnit::Percent:
+            std::snprintf(buf, sizeof(buf), "%d%%", (int)std::lround(v * 100.f));
+            break;
+        case SliderUnit::PercentInt:
+            std::snprintf(buf, sizeof(buf), "%d%%", (int)std::lround(v));
+            break;
+        case SliderUnit::PercentOf:
+            std::snprintf(buf, sizeof(buf), "%d%%",
+                          (int)std::lround(v / (base > 0.f ? base : 1.f) * 100.f));
+            break;
+        case SliderUnit::Degrees:
+            std::snprintf(buf, sizeof(buf), "%d\xC2\xB0", (int)std::lround(v));
+            break;
+        case SliderUnit::Minutes: {
+            const int s = (int)std::lround(v);
+            if (s % 60 == 0)
+                std::snprintf(buf, sizeof(buf), config::tr("%d min"), s / 60);
+            else
+                std::snprintf(buf, sizeof(buf), config::tr("%d min %d s"), s / 60, s % 60);
+            break;
+        }
+        case SliderUnit::Meters:
+            std::snprintf(buf, sizeof(buf), config::tr("%d m"), (int)std::lround(v * base));
+            break;
+        case SliderUnit::Plain:
+        default:
+            if (step >= 1.f) std::snprintf(buf, sizeof(buf), "%d", (int)(v + 0.5f));
+            else             std::snprintf(buf, sizeof(buf), "%.2f", v);
+            break;
+    }
+    return buf;
+}
+
 bool sliderWidget(UiContext& ui,
                   Rect r,
                   float* value,
@@ -55,7 +91,9 @@ bool sliderWidget(UiContext& ui,
                   float maxV,
                   const std::string& label,
                   float step,
-                  std::function<void(float)> onChanged)
+                  std::function<void(float)> onChanged,
+                  SliderUnit unit,
+                  float base)
 {
     if (!value) return false;
 
@@ -73,9 +111,8 @@ bool sliderWidget(UiContext& ui,
     // крупными буквами «сверху» стало почти всегда — пусть будет
     // всегда. Длиннее и дорожка: она больше не делит строку с
     // подписью.
-    char valBuf[32];
-    if (step >= 1.f) std::snprintf(valBuf, sizeof(valBuf), "%d", (int)(*value + 0.5f));
-    else             std::snprintf(valBuf, sizeof(valBuf), "%.2f", *value);
+    char valBuf[48];
+    std::snprintf(valBuf, sizeof(valBuf), "%s", sliderValueText(*value, step, unit, base).c_str());
     const float valueScale = ui.widgetTextScale();
     const float valW = ui.textWidth(valBuf, valueScale);
 
@@ -158,8 +195,7 @@ bool sliderWidget(UiContext& ui,
     // Значение — справа: в строку с подписью, если та встала над
     // дорожкой, иначе в конце дорожки. Число считалось заново уже
     // ПОСЛЕ перетаскивания — берём то же, что показывает бегунок.
-    if (step >= 1.f) std::snprintf(valBuf, sizeof(valBuf), "%d", (int)(*value + 0.5f));
-    else             std::snprintf(valBuf, sizeof(valBuf), "%.2f", *value);
+    std::snprintf(valBuf, sizeof(valBuf), "%s", sliderValueText(*value, step, unit, base).c_str());
     // Над дорожкой строке — место от верха строки до бегунка.
     const float aboveTrack = trackY - thumbOver - r.y;
     const float lineY = stacked
@@ -186,16 +222,31 @@ void toggleWidget(UiContext& ui,
     const bool pressed = ui.isInteractivePressed(interactiveIdx);
 
     // Как любая кнопка игры: плашка и рамка темы, нажатая — акцентом.
-    // Включённое видно рамкой и значением акцента, а не зелёной
-    // заливкой: зелёный и серый тумблеры были единственными такими
-    // плашками в интерфейсе.
+    // Зелёный и серый тумблеры были единственными такими плашками в
+    // интерфейсе. Включённое показывала толстая рамка акцента — тем
+    // же признаком, что выбранную вкладку, и рядом их было не
+    // различить (docs/audits/UI_UX_AUDIT_V1.md, И25). Теперь у
+    // переключателя свой признак: маленький тумблер справа — у
+    // включённого дорожка акцентом и бегунок справа, у выключенного
+    // дорожка тёмная и бегунок слева, — и значение словом рядом.
     const UiColor bg = pressed ? theme::Accent : theme::PanelRaised;
-    ui.rect(r.x, r.y, r.w, r.h, bg);
-    ui.rectOutline(r.x, r.y, r.w, r.h,
-                   std::max(1.f, std::round(ui.dp(*value ? theme::STROKE_SELECTED_DP
-                                                         : theme::STROKE_DP))),
-                   pressed ? theme::AccentPressed
-                           : (*value ? theme::Accent : theme::Stroke));
+    ui.cutRect(r.x, r.y, r.w, r.h, ui.dp(theme::CHAMFER_CELL_DP), bg);
+    const float stroke = std::max(1.f, std::round(ui.dp(theme::STROKE_DP)));
+    ui.cutRectOutline(r.x, r.y, r.w, r.h, ui.dp(theme::CHAMFER_CELL_DP), stroke,
+                   pressed ? theme::AccentPressed : theme::Stroke);
+
+    const float pad = ui.dp(theme::SPACE_M_DP);
+    const float sw = std::round(ui.dp(TOGGLE_SWITCH_W_DP));
+    const float sh = std::round(ui.dp(TOGGLE_SWITCH_H_DP));
+    const float sx = r.x + r.w - pad - sw;
+    const float sy = std::round(r.y + (r.h - sh) * 0.5f);
+    ui.rect(sx, sy, sw, sh, *value ? theme::Accent : theme::Ink);
+    ui.rectOutline(sx, sy, sw, sh, stroke, pressed ? theme::Ink
+                                           : (*value ? theme::Accent : theme::Stroke));
+    const float in = std::max(stroke, std::round(ui.dp(3.f)));
+    const float k = sh - in * 2.f;
+    ui.rect(*value ? sx + sw - in - k : sx + in, sy + in, k, k,
+            *value ? theme::Ink : theme::TextSecondary);
 
     // Ключи On и Off в таблице строк были с самого начала и не
     // звались ни разу: тумблеры настроек писали «ON» и «OFF»
@@ -203,7 +254,9 @@ void toggleWidget(UiContext& ui,
     // английским.
     const char* stateStr = config::T(*value ? config::StrKey::On
                                             : config::StrKey::Off);
-    labelAndValue(ui, r, label, stateStr,
+    Rect text = r;
+    text.w = std::max(0.f, sx - r.x);
+    labelAndValue(ui, text, label, stateStr,
                   pressed ? theme::Ink : (*value ? theme::Accent : theme::TextSecondary));
 }
 
@@ -220,8 +273,8 @@ void cycleWidget(UiContext& ui,
 
     const bool pressed = ui.isInteractivePressed(interactiveIdx);
 
-    ui.rect(r.x, r.y, r.w, r.h, pressed ? theme::Accent : theme::PanelRaised);
-    ui.rectOutline(r.x, r.y, r.w, r.h,
+    ui.cutRect(r.x, r.y, r.w, r.h, ui.dp(theme::CHAMFER_CELL_DP), pressed ? theme::Accent : theme::PanelRaised);
+    ui.cutRectOutline(r.x, r.y, r.w, r.h, ui.dp(theme::CHAMFER_CELL_DP),
                    std::max(1.f, std::round(ui.dp(theme::STROKE_DP))),
                    pressed ? theme::AccentPressed : theme::Stroke);
 

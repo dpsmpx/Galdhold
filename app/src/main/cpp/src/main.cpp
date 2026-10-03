@@ -96,6 +96,9 @@
 #include "combat/projectile.h"
 #include "combat/status_effects.h"
 #include "combat/weapon.h"
+#include "combat/hit_detection.h"
+#include "controls/desktop_controls.h"
+#include "controls/bindings.h"
 #include "combat/spatial_hash.h"
 
 #include "progression/progression.h"
@@ -391,6 +394,17 @@ struct Engine final : platform::App {
     /// вручную.
     struct WorldHome { bool valid = false; u32 profile = 0, slot = 0; };
     WorldHome home_;
+    /// Мир переехал в другой слот (или остался без своего). Интерфейс
+    /// должен знать, какой слот — его: экран сохранения не затирает
+    /// чужой мир молча и знает, где откат (docs/audits/UI_UX_AUDIT_V1.md,
+    /// И1).
+    void setHome(WorldHome h) {
+        home_ = h;
+        if (ui) {
+            ui->homeProfile = h.valid ? (i32)h.profile : -1;
+            ui->homeSlot    = h.valid ? (i32)h.slot    : -1;
+        }
+    }
 
     std::string settingsPath;
     /// Службы системы: каталоги, плотность экрана, буфер обмена и
@@ -441,6 +455,28 @@ struct Engine final : platform::App {
 
     /// id кнопок по слотам настроек — для применения раскладки.
     u32 buttonIds_[cfg::Settings::BUTTON_SLOTS] = {};
+
+    // ---- Мышь на компьютере (К5, W3) ----
+    //
+    // Мышь нажимает те же экранные кнопки, что палец и геймпад
+    // (TouchInput::injectGamepadButton): новые устройства — новые
+    // источники команд, а не новая логика (Р3).
+    /// Последний указатель — мышь, а не палец: только тогда курсор
+    /// захватывается.
+    bool mouseLast_ = false;
+    /// Какую кнопку держит левая кнопка мыши; 0 — никакую.
+    u32  mouseLeftBtn_ = 0;
+    /// Держит ли правая кнопка мыши защиту.
+    bool mouseRightHeld_ = false;
+    controls::WheelSteps wheel_{};
+
+    // ---- Клавиши и кнопки по раскладке игрока (К5, W4) ----
+    controls::Bindings binds_ = controls::Bindings::defaults();
+    /// Какие действия сейчас держат (клавишей или кнопкой геймпада).
+    std::array<bool, controls::ACTION_COUNT> held_{};
+    /// Стики геймпада после мёртвой зоны: складываются с клавишами
+    /// движения и взгляда каждый кадр (injectSticks).
+    glm::vec2 padMove_{ 0.f }, padLook_{ 0.f };
 
     bool evJump_    = false;
     bool evBreak_   = false;
@@ -550,6 +586,11 @@ struct Engine final : platform::App {
         crash::step("чтение настроек");
         cfg::settings().load(settingsPath);
         cfg::L().setLanguage(cfg::settingsConst().language);
+        // Окно — каким его оставили: размер и полный экран (К5, W5).
+        if (services_.desktop()) {
+            window_.setWindowedSize(cfg::settingsConst().windowW, cfg::settingsConst().windowH);
+            window_.setFullscreen(cfg::settingsConst().fullscreen);
+        }
         // Выключатель журнала применяется ПЕРВЫМ после чтения: всё,
         // что случится дальше, уже подчиняется настройке. Раньше
         // этой строки журнал ведётся всегда — иначе незачем было бы
@@ -613,10 +654,13 @@ struct Engine final : platform::App {
         // пикселей, и цель касания выходила 20..36 dp при норме 48:
         // кнопка меню HUD была 3.2 мм при подушечке пальца 8..10 мм.
         ui->setDensityDpi(services_.densityDpi());
+        // Монитор — интерфейс крупнее, чем по плотности (К5, W5).
+        ui->setDesktop(services_.desktop());
         ui->setScreenSize(ww, wh);
         ui->attachTouch(&touch);
         ui->setSurfaceRotation(vk.surfaceRotationDegrees());
         ui->showFps = cfg::settingsConst().showFps;
+        setHome(home_);   // слот мира мог стать известен до интерфейса
 
         ui->onQuit = [this]() { wantQuit = true; };
         ui->onCopyLogs = [this]() { copyLogsToClipboard(); };
@@ -641,7 +685,7 @@ struct Engine final : platform::App {
             }
             // Удалили слот открытого мира — у мира больше нет дома:
             // следующее сохранение найдёт ему свободный.
-            if (home_.valid && home_.profile == p && home_.slot == s) home_ = {};
+            if (home_.valid && home_.profile == p && home_.slot == s) setHome({});
 
             refreshSlots();
             ui->notify(cfg::T(cfg::StrKey::Notif_Deleted),
@@ -752,6 +796,8 @@ struct Engine final : platform::App {
             crash::setEnabled(s.logEnabled);
 
             applyInputSettings();
+            // Окно или полный экран (компьютер, К5: W5).
+            if (services_.desktop()) window_.setFullscreen(s.fullscreen);
 
             if (ui) ui->showFps = s.showFps;
             if (world) world->setViewDistance(s.graphics.viewDistance);
@@ -1316,7 +1362,7 @@ struct Engine final : platform::App {
         haveFinitePlayerPos_ = false;   // точка из прежнего мира не годится
         // Своего слота у нового мира ещё нет: его даст загрузка, создание
         // или первое сохранение.
-        home_ = {};
+        setHome({});
 
         // Меши старого мира лежат в видеопамяти и к новому рельефу
         // отношения не имеют. Забыть их обязан рендер, и поимённо —
@@ -1419,7 +1465,7 @@ struct Engine final : platform::App {
         else
             world::defaultWorldName(worldName, sizeof(worldName), seed);
 
-        home_ = { true, profile, slot };
+        setHome({ true, profile, slot });
         saveWorld();
 
         if (ui) {
@@ -1440,7 +1486,7 @@ struct Engine final : platform::App {
             u32 p = save::SaveManager::AUTOSAVE_PROFILE;
             u32 s = save::SaveManager::AUTOSAVE_SLOT;
             save::firstFreeSlot(saveMgr.slots(), p, s);
-            home_ = { true, p, s };
+            setHome({ true, p, s });
         }
         doSave(home_.profile, home_.slot);
     }
@@ -1478,7 +1524,7 @@ struct Engine final : platform::App {
         // чужой, и следующее сохранение не должно его затереть.
         if (st == save::TransferStatus::Ok && home_.valid &&
             home_.profile == p && home_.slot == s)
-            home_ = {};
+            setHome({});
         if (!ui) return;
         if (st == save::TransferStatus::Ok) {
             refreshSlots();
@@ -1506,13 +1552,14 @@ struct Engine final : platform::App {
             lastSaveSlot    = slot;
             // Сохранили в слот — мир теперь живёт там: выход и автосейв
             // пойдут туда же.
-            home_ = { true, profile, slot };
+            setHome({ true, profile, slot });
             rememberWorld(profile, slot);
             if (ui) {
+                // Что сохранилось — по имени мира: «P1 S1» латиницей
+                // не говорило ничего (И9).
                 char buf[96];
-                std::snprintf(buf, sizeof(buf), "%s P%u S%u",
-                              cfg::T(cfg::StrKey::Notif_Saved),
-                              profile + 1, slot + 1);
+                std::snprintf(buf, sizeof(buf), "%s: %s",
+                              cfg::T(cfg::StrKey::Notif_Saved), worldName);
                 ui->setStatus(buf);
             }
             refreshSlots();
@@ -1557,7 +1604,7 @@ struct Engine final : platform::App {
             }
             lastSaveProfile = profile;
             lastSaveSlot    = slot;
-            home_ = { true, profile, slot };
+            setHome({ true, profile, slot });
             rememberWorld(profile, slot);
 
             if (auto* tf = registry.get<ecs::Transform>(player->entity())) {
@@ -1578,9 +1625,8 @@ struct Engine final : platform::App {
             player->resyncImpactBaseline();
             if (ui) {
                 char buf[96];
-                std::snprintf(buf, sizeof(buf), "%s P%u S%u",
-                              cfg::T(cfg::StrKey::Notif_Loaded),
-                              profile + 1, slot + 1);
+                std::snprintf(buf, sizeof(buf), "%s: %s",
+                              cfg::T(cfg::StrKey::Notif_Loaded), worldName);
                 ui->setStatus(buf);
                 ui->setDialogueActive(false);
                 // Открытый мир — это вход в игру, откуда бы его ни
@@ -1602,6 +1648,10 @@ struct Engine final : platform::App {
     /// открыто ли меню, и ровно тогда же меняется их доступность
     /// для касания.
     bool padButtonsVisible_ = true;
+    /// Кнопки сейчас убраны меню (а не тем, что играют не пальцем).
+    bool padBlocked_ = false;
+    /// Последний ввод — палец; иначе кнопки на экране прячутся (К5, W3).
+    bool touchLast_ = true;
 
     // ============================================================
     // Изометрический снимок мира
@@ -1958,17 +2008,33 @@ struct Engine final : platform::App {
     /// прямоугольником, поэтому тап по пустому месту проваливался
     /// сквозь меню на невидимую кнопку — включая DIG и PUT, которые
     /// меняют мир.
+    ///
+    /// И только когда играют пальцем (К5, W3): мышью, клавиатурой или
+    /// геймпадом они не нужны и лишь закрывают мир — прячутся до первого
+    /// касания. Кроме редактора их раскладки: там расставляют именно их.
     void syncPadButtons(bool blocked) {
-        if (padButtonsVisible_ == !blocked) return;
-        padButtonsVisible_ = !blocked;
-        for (u32 i = 0; i < cfg::Settings::BUTTON_SLOTS; ++i)
-            if (buttonIds_[i])
-                touch.setButtonVisible(buttonIds_[i], padButtonsVisible_);
+        const bool editor = ui && ui->screen == ui::Screen::ButtonLayout;
+        const bool show = controls::padButtonsShown(blocked, touchLast_, editor);
+        // Пояс обходит кнопки, которые будут на HUD, — и под меню тоже:
+        // иначе он менял бы форму, стоит открыть сумку (И15).
+        if (ui) ui->setPadOnHud(controls::padButtonsShown(false, touchLast_, editor));
+        if (padButtonsVisible_ != show) {
+            padButtonsVisible_ = show;
+            for (u32 i = 0; i < cfg::Settings::BUTTON_SLOTS; ++i)
+                if (buttonIds_[i])
+                    touch.setButtonVisible(buttonIds_[i], padButtonsVisible_);
+        }
         // Зажатую кнопку и джойстик тоже снимаем: иначе палец,
         // опущенный до открытия меню, остаётся «нажатым» внутри
-        // него и отпускается уже неизвестно где.
-        if (!padButtonsVisible_) touch.cancelAll();
+        // него и отпускается уже неизвестно где. Спрятанные оттого, что
+        // играют не пальцем, — нет: то, что держат мышь и геймпад, они
+        // и держат.
+        if (blocked && !padBlocked_) touch.cancelAll();
+        padBlocked_ = blocked;
     }
+
+    /// Ввод не пальцем — кнопки на экране больше не нужны.
+    void noteNonTouchInput() { touchLast_ = false; }
 
     /// Кадр главного меню: мир живёт как фон, игры нет.
     ///
@@ -2254,6 +2320,8 @@ struct Engine final : platform::App {
     /// старте и после каждого изменения в меню.
     void applyInputSettings() {
         const auto& s = cfg::settingsConst();
+        // Клавиши и кнопки геймпада — по раскладке игрока (К5, W4).
+        binds_ = controls::Bindings::from(s);
         touch.setCameraSensitivity(s.cameraSensitivity);
         touch.invertX(s.invertX);
         touch.invertY(s.invertY);
@@ -3317,6 +3385,9 @@ struct Engine final : platform::App {
             // сами и должны пережить перезапуск.
             if (render->takeAutoChange()) cfg::settings().save(settingsPath);
         }
+        // Кнопка HUD объяснила себя — второй раз подсказки не будет и
+        // после перезапуска (И19).
+        if (ui && ui->takeHudHintsChanged()) cfg::settings().save(settingsPath);
     }
 
     // ============================================================
@@ -3325,6 +3396,15 @@ struct Engine final : platform::App {
 
     /// APP_CMD_WINDOW_RESIZED и APP_CMD_CONFIG_CHANGED.
     void onWindowResized() override {
+        // Размер окна запоминается — с ним игра откроется в следующий раз
+        // (компьютер, К5: W5). Во весь экран — нет: это размер монитора.
+        if (services_.desktop()) {
+            i32 w = 0, h = 0;
+            if (window_.windowedSize(w, h)) {
+                cfg::settings().windowW = w;
+                cfg::settings().windowH = h;
+            }
+        }
         if (!initialized && boot_ == Boot::Off) return;
         const i32 ww = window_.width();
         const i32 wh = window_.height();
@@ -3344,6 +3424,7 @@ struct Engine final : platform::App {
                 saveWorld();
         }
         hasFocus = gained;
+        if (!gained) { releaseMouseButtons(); releaseHeldActions(); }
         updateRunning();
     }
 
@@ -3377,40 +3458,269 @@ struct Engine final : platform::App {
 
     bool acceptsInput() const override { return initialized; }
 
-    void onTouch(const platform::TouchEvent& e) override { touch.onTouch(e); }
+    void onTouch(const platform::TouchEvent& e) override {
+        mouseLast_ = e.mouse;
+        // Палец вернулся — кнопки сразу на место, ДО разбора касания:
+        // иначе первое касание после игры с клавиатуры прошло бы мимо
+        // кнопки, которая под ним.
+        if (!e.mouse && !touchLast_) {
+            touchLast_ = true;
+            syncPadButtons(padBlocked_);
+        }
+        // У пальца наведения нет.
+        if (!e.mouse && ui) ui->clearHover();
+        touch.onTouch(e);
+    }
+
+    // ---- Мышь (компьютер, К5, W3) ----
+    void onMouseMove(f32 x, f32 y, f32 dx, f32 dy) override {
+        mouseLast_ = true;
+        noteNonTouchInput();
+        // В захвате мышь — взгляд; в меню она — указатель, и то, что
+        // под ним, подсвечивается.
+        if (window_.mouseCaptured()) {
+            touch.injectMouseLook({ dx, dy });
+            if (ui) ui->clearHover();
+        } else if (ui) {
+            ui->setHover(x, y);
+        }
+    }
+
+    bool onMouseButton(platform::MouseButton b, bool down, f32, f32) override {
+        using platform::MouseButton;
+        mouseLast_ = true;
+        noteNonTouchInput();
+        if (b == MouseButton::Left) {
+            if (!down) {
+                // Отпускание — той кнопке, которую нажали.
+                if (!mouseLeftBtn_) return false;
+                touch.injectGamepadButton(mouseLeftBtn_, false);
+                mouseLeftBtn_ = 0;
+                return true;
+            }
+            // Свободный курсор — палец: им жмут интерфейс.
+            if (!window_.mouseCaptured()) return false;
+            const bool aimed = player && world && player->targetBlock(*world).hit;
+            mouseLeftBtn_ = controls::leftClickAction(enemyInReach(), aimed) ==
+                                    controls::LeftClick::Break
+                                ? btnBreak_ : btnAttack_;
+            touch.injectGamepadButton(mouseLeftBtn_, true);
+            return true;
+        }
+        if (b == MouseButton::Right) {
+            if (!down) {
+                if (!mouseRightHeld_) return false;
+                touch.injectGamepadButton(btnBlock_, false);
+                mouseRightHeld_ = false;
+                return true;
+            }
+            if (!window_.mouseCaptured()) return false;
+            touch.injectGamepadButton(btnBlock_, true);
+            mouseRightHeld_ = true;
+            return true;
+        }
+        return false;
+    }
+
+    void onMouseWheel(f32 dy) override {
+        mouseLast_ = true;
+        noteNonTouchInput();
+        if (!ui) return;
+        // В меню колесо листает список под курсором.
+        if (ui->wheelScroll(dy)) return;
+        // Колесо в игре — по поясу, тем же действием, что касание ячейки.
+        if (!player || ui->atMainMenu || ui->screen != ui::Screen::Hud) return;
+        const i32 steps = wheel_.take(dy);
+        if (steps == 0) return;
+        const auto* inv = player->inventory();
+        if (!inv) return;
+        player::ScreenAction a;
+        a.kind = player::ScreenActionKind::TapHotbar;
+        a.slot = (i32)controls::cycleHotbar(inv->activeHotbar, steps, items::INV_HOTBAR_SLOTS);
+        pendingActions_.push_back(a);
+    }
+
+    // ---- Клавиатура (компьютер, К5: W3, W4) ----
+    //
+    // Все клавиши, кроме закреплённых (Esc, F3, F11), — по раскладке
+    // игрока (controls::Bindings): действия, движение и взгляд.
+    bool onKeyboard(platform::KeyCode k, bool down) override {
+        noteNonTouchInput();
+        // Экран «Клавиши и кнопки» ждёт клавишу — она его, вся, даже F11
+        // и Esc: закреплённую он отклонит с подписью, Esc — отмена.
+        if (ui && ui->bindCaptureActive()) {
+            if (down) ui->captureKey(k);
+            return true;
+        }
+        // F11 — окно или полный экран, откуда угодно, и запоминается.
+        if (k == platform::KeyCode::F11) {
+            if (down && services_.desktop()) {
+                auto& s = cfg::settings();
+                s.fullscreen = !s.fullscreen;
+                window_.setFullscreen(s.fullscreen);
+                if (!settingsPath.empty()) s.save(settingsPath);
+            }
+            return true;
+        }
+        if (ui && ui->bootScreen.active()) return true;
+        // Набирают текст — буквы идут в поле (onText), а не в игру;
+        // Esc — по-прежнему «назад».
+        if (ui && ui->textEntryActive()) {
+            if (k == platform::KeyCode::Escape) return false;
+            if (down) ui->typeKey(k);
+            return true;
+        }
+        // Esc — «назад», F3 — окно отладки: закреплены, платформа пришлёт
+        // их кнопками (onKey).
+        if (k == platform::KeyCode::Escape || k == platform::KeyCode::F3) return false;
+        // Остальное — по раскладке игрока (К5, W4). Клавиша без действия
+        // тоже взята: иначе платформа прочла бы её «как геймпад» по
+        // прежним местам, мимо переназначения.
+        const controls::Action a = binds_.actionForKey(k);
+        if (a != controls::Action::Count) performAction(a, down);
+        return true;
+    }
+
+    void onText(const char* utf8) override {
+        if (ui && ui->textEntryActive()) ui->typeText(utf8);
+    }
+
+    /// Клавиша 1–9 — то же, что касание ячейки пояса.
+    void hotbarKey(u32 index) {
+        if (!ui || !player || ui->atMainMenu || ui->screen != ui::Screen::Hud) return;
+        player::ScreenAction a;
+        a.kind = player::ScreenActionKind::TapHotbar;
+        a.slot = (i32)index;
+        pendingActions_.push_back(a);
+    }
+
+    /// Клавиша экрана открывает его из игры и закрывает, если он открыт.
+    void toggleScreen(ui::Screen s) {
+        if (!ui || !player || ui->atMainMenu) return;
+        if (ui->screen == s) { ui->onBackPressed(); return; }
+        if (ui->screen != ui::Screen::Hud) return;
+        if (s == ui::Screen::Inventory) ui->openInventory();
+        else                            ui->openScreen(s);
+    }
+
+    /// Есть ли перед прицелом, в досягаемости оружия в руке, тот, кого
+    /// можно ударить: тогда левая кнопка бьёт, а не копает стену за ним.
+    bool enemyInReach() {
+        if (!player || !world) return false;
+        const auto* eq = registry.get<combat::EquippedWeapon>(player->entity());
+        const combat::WeaponDef& def = combat::weapons().get(eq ? eq->weaponId : 0);
+        // Дальнее оружие и чары — всегда удар: копать им нечем.
+        if (def.style != combat::AttackStyle::Melee) return true;
+        std::vector<combat::HitTarget> hits;
+        combat::meleeConeHits(*world, registry, &spatialHash,
+                              player->controller.state().position + glm::vec3(0.f, 1.3f, 0.f),
+                              player->aimDir(), def.reach, def.coneAngle,
+                              combat::Faction::of(registry, player->entity()),
+                              player->entity(), hits);
+        return !hits.empty();
+    }
+
+    /// Отпустить всё, что держит мышь: курсор отпущен (открылось меню),
+    /// окно ушло из фокуса — кнопка, нажатая в игре, не должна залипнуть.
+    void releaseMouseButtons() {
+        if (mouseLeftBtn_) { touch.injectGamepadButton(mouseLeftBtn_, false); mouseLeftBtn_ = 0; }
+        if (mouseRightHeld_) { touch.injectGamepadButton(btnBlock_, false); mouseRightHeld_ = false; }
+    }
+
+    /// Захват курсора — по тому, что на экране (controls::wantsMouseCapture).
+    void updateMouseCapture() {
+        controls::CaptureInputs in;
+        in.inGame    = initialized && player && world && ui && !ui->atMainMenu &&
+                       !ui->bootScreen.active();
+        in.hudOnly   = ui && ui->screen == ui::Screen::Hud;
+        in.dead      = player && player->dead;
+        in.touchLast = !mouseLast_;
+        const bool want = hasFocus && controls::wantsMouseCapture(in);
+        if (!want && (mouseLeftBtn_ || mouseRightHeld_)) releaseMouseButtons();
+        window_.setMouseCaptured(want);
+        // Ввод текста — только пока есть поле: иначе система открывала
+        // бы свой способ ввода на каждую клавишу игры.
+        window_.setTextInput(ui && ui->textEntryActive());
+    }
 
     /// Стики геймпада (ТЗ 5.2, опционально).
     void onPadAxes(const platform::PadAxes& a) override {
         auto dead = [](f32 v) { return std::fabs(v) < 0.18f ? 0.f : v; };
-        touch.injectGamepadMove({ dead(a.lx), -dead(a.ly) });   // экранный Y вниз
+        if (dead(a.lx) != 0.f || dead(a.ly) != 0.f || dead(a.rx) != 0.f || dead(a.ry) != 0.f)
+            noteNonTouchInput();
+        // Стики — состоянием: с клавишами движения и взгляда они
+        // складываются каждый кадр (injectSticks).
+        padMove_ = { dead(a.lx), -dead(a.ly) };   // экранный Y вниз
+        padLook_ = { dead(a.rx), dead(a.ry) };
+    }
+
+    /// Движение и взгляд: стики и клавиши вместе, каждый кадр.
+    void injectSticks() {
+        using A = controls::Action;
+        auto h = [this](A a) { return held_[(u32)a] ? 1.f : 0.f; };
+        glm::vec2 mv = padMove_ + glm::vec2(h(A::MoveRight) - h(A::MoveLeft),
+                                            h(A::MoveForward) - h(A::MoveBack));
+        if (glm::length(mv) > 1.f) mv = glm::normalize(mv);
+        touch.injectGamepadMove(mv);
+        const glm::vec2 lk = padLook_ + glm::vec2(h(A::LookRight) - h(A::LookLeft),
+                                                  h(A::LookDown) - h(A::LookUp));
         // Правый стик масштабируем так, чтобы чувствительность совпадала
         // со свайпом: свайп нормирован на высоту экрана.
-        touch.injectGamepadLook({ dead(a.rx) * 0.02f, dead(a.ry) * 0.02f });
+        if (lk.x != 0.f || lk.y != 0.f) touch.injectGamepadLook(lk * 0.02f);
+    }
+
+    /// Действие игрока с клавиши или кнопки геймпада — теми же путями,
+    /// что касание: экранными кнопками и действиями экрана (Р3).
+    void performAction(controls::Action a, bool down) {
+        using A = controls::Action;
+        if ((u32)a >= controls::ACTION_COUNT) return;
+        held_[(u32)a] = down;
+        switch (a) {
+            case A::MoveForward: case A::MoveBack: case A::MoveLeft: case A::MoveRight:
+            case A::LookUp: case A::LookDown: case A::LookLeft: case A::LookRight:
+                break;   // состоянием — в injectSticks
+            case A::Jump:     touch.injectGamepadButton(btnJump_, down);     break;
+            case A::Attack:   touch.injectGamepadButton(btnAttack_, down);   break;
+            case A::Block:    touch.injectGamepadButton(btnBlock_, down);    break;
+            case A::Break:    touch.injectGamepadButton(btnBreak_, down);    break;
+            case A::Place:    touch.injectGamepadButton(btnPlace_, down);    break;
+            case A::Interact: touch.injectGamepadButton(btnInteract_, down); break;
+            case A::UseItem:  touch.injectGamepadButton(btnUseItem_, down);  break;
+            case A::Dash:     touch.injectGamepadButton(btnDash_, down);     break;
+            case A::Sprint:   touch.injectGamepadSprint(down);               break;
+            case A::Inventory: if (down) toggleScreen(ui::Screen::Inventory); break;
+            case A::Quests:    if (down) toggleScreen(ui::Screen::QuestLog);  break;
+            case A::Pause:     if (down && ui) ui->togglePause();             break;
+            default:
+                if (down && a >= A::Hotbar1 && a <= A::Hotbar9)
+                    hotbarKey((u32)a - (u32)A::Hotbar1);
+                break;
+        }
+    }
+
+    /// Отпустить всё, что держат клавиши и кнопки: окно ушло из фокуса.
+    void releaseHeldActions() {
+        for (u32 i = 0; i < controls::ACTION_COUNT; ++i)
+            if (held_[i]) performAction((controls::Action)i, false);
     }
 
     /// Кнопка «Назад» и кнопки геймпада.
     bool onKey(platform::Key k, bool down) override {
         using platform::Key;
+        // «Назад» на телефоне — жест пальцем, а не клавиатура.
+        if (k != Key::Back) noteNonTouchInput();
         // Под экраном загрузки меню не видно — и нажимать в нём нечего.
         if (ui && ui->bootScreen.active()) return true;
+        // Экран «Клавиши и кнопки» ждёт кнопку: «Назад» — отмена.
+        if (ui && ui->bindCaptureActive()) {
+            if (down) ui->capturePad(k);
+            return true;
+        }
         switch (k) {
             case Key::Back:
                 // Назад закрывает открытый экран, а не приложение.
                 if (down && ui) ui->onBackPressed();
                 return true;
-            case Key::PadA:      touch.injectGamepadButton(btnJump_, down);     return true;
-            case Key::PadX:      touch.injectGamepadButton(btnAttack_, down);   return true;
-            case Key::PadY:      touch.injectGamepadButton(btnInteract_, down); return true;
-            case Key::PadB:      touch.injectGamepadButton(btnUseItem_, down);  return true;
-            case Key::PadL1:     touch.injectGamepadButton(btnBreak_, down);    return true;
-            case Key::PadR1:     touch.injectGamepadButton(btnPlace_, down);    return true;
-            case Key::PadThumbL: touch.injectGamepadSprint(down);               return true;
-            // Рывок на левом бампере: он под тем же пальцем, что и
-            // стик направления, а рвутся туда, куда идут.
-            case Key::PadL2:     touch.injectGamepadButton(btnDash_, down);     return true;
-            // Защита — на правом курке, под тем же пальцем, что и
-            // атака на X: блок и удар чередуют одной рукой.
-            case Key::PadR2:     touch.injectGamepadButton(btnBlock_, down);    return true;
             case Key::Start:
                 if (down && ui) ui->togglePause();
                 return true;
@@ -3421,8 +3731,17 @@ struct Engine final : platform::App {
                     else                       ui->openDebugWindow();
                 }
                 return true;
+            default: {
+                // Кнопки геймпада — по раскладке игрока (К5, W4;
+                // controls/bindings). По умолчанию рывок — на левом
+                // курке, под тем же пальцем, что стик направления: рвутся
+                // туда, куда идут; защита — на правом, под тем же
+                // пальцем, что удар на X: блок и удар чередуют одной рукой.
+                const controls::Action a = binds_.actionForPad(k);
+                if (a != controls::Action::Count) performAction(a, down);
+                return true;
+            }
         }
-        return false;
     }
 
     /// Во время запуска — кадры экрана загрузки, с фокусом или без:
@@ -3471,6 +3790,8 @@ struct Engine final : platform::App {
     /// Один кадр: логика, подготовка, рисование, сводка.
     void frame() override {
         if (boot_ != Boot::Off) { bootFrame(); return; }
+        updateMouseCapture();
+        injectSticks();
         const auto now = std::chrono::steady_clock::now();
         f32 dt = std::chrono::duration<f32>(now - lastTime).count();
         lastTime = now;

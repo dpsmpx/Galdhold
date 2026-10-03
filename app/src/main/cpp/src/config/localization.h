@@ -78,9 +78,11 @@ enum class StrKey : u16 {
     Settings_JoystickLeft,
     Settings_JoystickRadius, Settings_JoystickDeadzone,
     Settings_JoystickOpacity, Settings_ButtonScale, Settings_ButtonOpacity,
-    Settings_ButtonLayout, Settings_LayoutHint, Settings_ResetLayout,
+    Settings_ButtonLayout, Settings_LayoutHint, Settings_ResetLayout, Layout_UndoChanges,
+    Settings_LayoutSize,
     Settings_UiScale, Settings_UiOpacity, Settings_ShowFps,
-    Settings_ShowCoordinates, Settings_Master, Settings_Music, Settings_Sfx,
+    Settings_ShowCoordinates, Settings_Fullscreen,
+    Settings_Master, Settings_Music, Settings_Sfx,
     Settings_Language, Settings_Autosave, Settings_AutosaveInterval,
     Settings_Logging,
     Settings_ViewDistance,
@@ -156,6 +158,28 @@ enum class StrKey : u16 {
     // подставил и цел, — а вот что защита, поднятая в последний
     // миг, ОТБИВАЕТ удар, по одной кнопке не угадать никак.
     Hint_Parry,
+
+    // --- Кнопки HUD объясняют себя (UI_UX_AUDIT_V1, И19) ---
+    // Имя — подпись по долгому нажатию; пояснение — одноразовая
+    // подсказка у кнопки. Порядок — как cfg::ButtonSlot, затем две
+    // кнопки навигации (UiSystem::HUD_HINT_*).
+    HudBtn_Attack, HudBtn_Finisher, HudBtn_Jump, HudBtn_Break, HudBtn_Place,
+    HudBtn_Interact, HudBtn_UseItem, HudBtn_Camera, HudBtn_Dash, HudBtn_Block,
+    HudBtn_Menu, HudBtn_Bag,
+    HudTip_Attack, HudTip_Finisher, HudTip_Jump, HudTip_Break, HudTip_Place,
+    HudTip_Interact, HudTip_UseItem, HudTip_Camera, HudTip_Dash, HudTip_Block,
+    HudTip_Menu, HudTip_Bag,
+
+    // --- Клавиши и кнопки (К5, W4) ---
+    Binds_Title, Binds_Action, Binds_Key, Binds_Pad,
+    Binds_PressKey, Binds_PressPad, Binds_CancelKey, Binds_CancelPad,
+    Binds_Reserved, Binds_ResetAsk,
+    // Названия клавиш, у которых на клавише не буква и не цифра.
+    // Надписи, напечатанные на самой клавише (Shift, Ctrl, Alt, Tab,
+    // Enter, Del), остаются латиницей и на русском экране — решение
+    // автора 3 октября 2026 (ROADMAP/Версия 1.md, раздел 2, «Языки»).
+    Key_Space, Key_Backspace, Key_Delete, Key_Tab, Key_Enter,
+    Key_LShift, Key_RShift, Key_LCtrl, Key_RCtrl, Key_LAlt, Key_RAlt,
 
     // --- Подсказка взаимодействия ---
     // Её не было вовсе, и это стоило игроку трёх экранов: близость

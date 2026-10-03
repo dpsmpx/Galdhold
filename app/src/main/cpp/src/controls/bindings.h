@@ -1,0 +1,79 @@
+/**
+ * @file bindings.h
+ * @brief Управление: какие клавиши и кнопки геймпада что делают (К5, W4).
+ *
+ * Действия игры и их привязки: по умолчанию — те же клавиши, что были
+ * зашиты в платформе (WASD, Space, F, E, Q, Z, C, R, Ctrl, Shift, P),
+ * и те же кнопки геймпада. Игрок переназначает их на экране
+ * «Клавиши и кнопки»; в settings.cfg пишутся только отличия от
+ * умолчаний (config::Settings::inputBinds).
+ *
+ * Не переназначаются: Esc — «назад», F3 — окно отладки, F11 — полный
+ * экран; стики и Start/Back геймпада.
+ */
+#pragma once
+#include "../core/types.h"
+#include "../platform/input.h"
+#include <array>
+
+namespace config { struct Settings; }
+
+namespace controls {
+
+/// Что игрок делает клавишей или кнопкой.
+enum class Action : u8 {
+    MoveForward, MoveBack, MoveLeft, MoveRight,
+    LookUp, LookDown, LookLeft, LookRight,
+    Jump, Attack, Block, Break, Place, Interact, UseItem, Dash, Sprint,
+    Inventory, Quests, Pause,
+    Hotbar1, Hotbar2, Hotbar3, Hotbar4, Hotbar5, Hotbar6, Hotbar7, Hotbar8, Hotbar9,
+    Count
+};
+constexpr u32 ACTION_COUNT = (u32)Action::Count;
+
+/// Имя действия в файле настроек: «move_forward», «jump».
+const char* actionId(Action a);
+/// Название для игрока — английская строка словаря (cfg::tr).
+const char* actionTitle(Action a);
+/// Можно ли повесить действие на кнопку геймпада: движение и взгляд —
+/// на стиках, экраны и пояс — на клавиатуре и в меню.
+bool padBindable(Action a);
+
+/// Кнопка геймпада, на которую можно повесить действие. Start и Back
+/// закреплены (пауза и «назад»).
+bool padButton(platform::Key k);
+/// Имя кнопки геймпада в файле настроек: «PadA», «PadL1»; nullptr — не
+/// кнопка геймпада.
+const char* padName(platform::Key k);
+bool padByName(const char* name, platform::Key& out);
+
+/// Клавиши, закреплённые за игрой: их не переназначить.
+bool reservedKey(platform::KeyCode k);
+
+/// Полная раскладка: клавиша и кнопка на каждое действие.
+struct Bindings {
+    std::array<platform::KeyCode, ACTION_COUNT> key{};
+    std::array<bool, ACTION_COUNT> hasPad{};
+    std::array<platform::Key, ACTION_COUNT> pad{};
+
+    /// Раскладка по умолчанию.
+    static Bindings defaults();
+    /// Умолчания с отличиями из настроек поверх; неизвестные имена и
+    /// значения пропускаются.
+    static Bindings from(const config::Settings& s);
+    /// Записать в настройки отличия от умолчаний (и только их).
+    void storeTo(config::Settings& s) const;
+
+    /// Какое действие на клавише / кнопке; Count — никакое.
+    Action actionForKey(platform::KeyCode k) const;
+    Action actionForPad(platform::Key k) const;
+
+    /// Повесить действие на клавишу. Была она занята другим действием —
+    /// тому достаётся прежняя клавиша этого: раскладка не теряет ни
+    /// одного действия. false — клавиша закреплена.
+    bool bindKey(Action a, platform::KeyCode k);
+    /// То же для кнопки геймпада. false — действие или кнопка не те.
+    bool bindPad(Action a, platform::Key k);
+};
+
+} // namespace controls

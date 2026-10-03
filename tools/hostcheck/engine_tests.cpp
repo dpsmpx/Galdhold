@@ -29,6 +29,7 @@
 #include "i18n/dictionary.h"
 #include "platform/assets.h"
 #include "platform/desktop_services.h"
+#include "platform/input.h"
 #include "platform/system_info.h"
 #include "platform/headless/headless_runner.h"
 #include "render/camera.h"
@@ -3543,6 +3544,30 @@ static bool wanted(const char* name) {
 }
 #define RUN(f) do { if (wanted(#f)) f(); } while (0)
 
+// ------------------------------------------------------------
+// Клавиши — по месту, с именами для файла настроек (К5, W3, W4).
+// ------------------------------------------------------------
+void testKeyCodeNames() {
+    group("platform: имена клавиш");
+    using platform::KeyCode;
+    u32 bad = 0, dupes = 0;
+    for (u16 i = 1; i < (u16)KeyCode::Count; ++i) {
+        const char* n = platform::keyCodeName((KeyCode)i);
+        if (!n || !*n || std::strcmp(n, "?") == 0 ||
+            platform::keyCodeByName(n) != (KeyCode)i) ++bad;
+        for (u16 j = 1; j < i; ++j)
+            if (std::strcmp(n, platform::keyCodeName((KeyCode)j)) == 0) ++dupes;
+        for (const char* c = n; *c; ++c)
+            if ((unsigned char)*c < 0x21 || (unsigned char)*c > 0x7E) ++bad;
+    }
+    check(bad == 0, "у каждой клавиши имя латиницей без пробелов, и по нему она находится");
+    check(dupes == 0, "имена не повторяются");
+    check(platform::keyCodeByName("nonsense") == KeyCode::Unknown &&
+          platform::keyCodeByName("") == KeyCode::Unknown &&
+          platform::keyCodeByName(nullptr) == KeyCode::Unknown, "незнакомое имя — Unknown");
+    check(std::strcmp(platform::keyCodeName(KeyCode::Count), "?") == 0, "за краем — «?»");
+}
+
 int main(int argc, char** argv) {
     g_argc = argc;
     g_argv = argv;
@@ -3589,5 +3614,6 @@ int main(int argc, char** argv) {
     RUN(testSaveFile);
     RUN(testWorldCatalog);
     RUN(testRegistryServices);
+    RUN(testKeyCodeNames);
     return summary();
 }

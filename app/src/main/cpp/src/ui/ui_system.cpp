@@ -57,8 +57,9 @@ void UiSystem::setDensityDpi(i32 dpi) {
 /// обязаны видеть одни и те же числа. Раньше каждая сторона считала
 /// свои, и на 1280x720 они расходились на 191 точку.
 void UiSystem::rebuildLayout() {
-    const auto m = theme::Metrics::fromDensityDpi(
+    auto m = theme::Metrics::fromDensityDpi(
         densityDpi_, cfg::settingsConst().uiScale);
+    m.desktop = desktop_;
     // Безопасная зона пока нулевая: система сама держит окно вне
     // выреза, пока манифест не просит SHORT_EDGES. Место для неё
     // заведено, чтобы правка была в одном месте, а не в четырнадцати.
@@ -79,6 +80,7 @@ void UiSystem::rebuildLayout() {
     // кнопки уезжали налево, туда же, где джойстик.
     layout_ = HudLayout((f32)screenW_, (f32)screenH_, m, SafeInsets{},
                         !cfg::settingsConst().joystickLeftHanded);
+    layout_.setPadOnHud(padOnHud_);
     // Буквы — по той же мерке, что раскладка: плотность, масштаб
     // интерфейса игрока и ужатие под маленький экран.
     ui_.setTextUnitPx(layout_.dp(theme::TEXT_DP_PER_UNIT));
@@ -172,6 +174,7 @@ void UiSystem::notePickup(u16 itemId, u32 count) {
 }
 
 void UiSystem::tickUi(f32 dt) {
+    motionAge_ += dt;
     for (auto& n : notices_) { n.timeLeft -= dt; n.age += dt; }
     notices_.erase(std::remove_if(notices_.begin(), notices_.end(),
                                   [](const Notice& n) { return n.timeLeft <= 0.f; }),
@@ -190,6 +193,8 @@ void UiSystem::tickUi(f32 dt) {
     settingsScroll.tick(dt);
     tradeScroll.tick(dt);
     legalScroll.tick(dt);
+    bindsScroll.tick(dt);
+    if (bindCapture_.deniedT > 0.f) bindCapture_.deniedT -= dt;
     invScroll.tick(dt);
 
     uiDt_ = dt;
@@ -352,6 +357,9 @@ void UiSystem::buildFrame(player::Player& player,
     ui_.beginFrame();
     actor_ = &player;
     world_ = &world;
+    scrollMarks_.clear();
+    if (screen != motionScreen_) { motionScreen_ = screen; motionAge_ = 0.f; }
+    motionScrimFrom_ = motionFrom_ = MOTION_NONE;
 
     // Обновляем кэш ресурсов
     {
@@ -381,6 +389,7 @@ void UiSystem::buildFrame(player::Player& player,
         case Screen::Hud:
             drawHud(player, world, fps);
             drawTouchControls();
+            drawHudHints();
             if (loading()) drawLoadingOverlay();
             break;
         case Screen::PauseMenu:
@@ -445,6 +454,9 @@ void UiSystem::buildFrame(player::Player& player,
         case Screen::Legal:
             drawLegalScreen();
             break;
+        case Screen::InputBinds:
+            drawInputBindsScreen();
+            break;
         case Screen::Debug:
             // Под окном — игра как есть, без HUD: окно его всё равно
             // закрывает, а цифры HUD мешали бы читать свои.
@@ -465,15 +477,35 @@ void UiSystem::buildFrame(player::Player& player,
         }
     }
 
+    // Полосы прокрутки — поверх списков, но под тем, что выше экрана.
+    drawScrollbars();
+    applyOpenMotion();
     drawDragOverlay();
     drawStatusToast();
     // Подтверждение — поверх всего: оно модальное.
     drawConfirm();
+    drawHoverMark();
     // Экран загрузки — выше и подтверждения: меню под ним ещё не готово.
     if (bootScreen.active())
         drawLoadingScreen(ui_, layout_.metrics(), (f32)screenW_, (f32)screenH_, bootScreen);
 
     ui_.endFrame();
+}
+
+// Появление экрана меню (дизайн-система, §10): затемнение только
+// проявляется, содержимое — проявляется и подрастает от 0.96 к
+// середине экрана. Меняются числа в уже положенных вершинах, новых
+// вызовов нет; касания — на итоговых местах с первого кадра.
+void UiSystem::applyOpenMotion() {
+    if (!openMotion || motionScrimFrom_ == MOTION_NONE) return;
+    if (motionAge_ >= theme::ANIM_PANEL_IN_S) return;
+    const f32 t = std::clamp(motionAge_ / theme::ANIM_PANEL_IN_S, 0.f, 1.f);
+    const f32 k = 1.f - (1.f - t) * (1.f - t);          // к концу — мягче
+    const f32 s = theme::PANEL_IN_SCALE_FROM + (1.f - theme::PANEL_IN_SCALE_FROM) * k;
+    const usize end = ui_.vertexCount();
+    const usize from = motionFrom_ == MOTION_NONE ? end : motionFrom_;
+    ui_.fadeScale(motionScrimFrom_, from, 1.f, k);
+    ui_.fadeScale(from, end, s, k);
 }
 
 // ============================================================
@@ -495,8 +527,8 @@ void UiSystem::drawItemIcon(items::ItemStack& stack, float x, float y,
     // сумку пёстрее любого другого экрана, а читается редкость и по
     // рамке. Обычному предмету — обычная рамка.
     const bool common = def.rarity == items::ItemRarity::Common;
-    ui_.rect(x, y, size, size, selected ? theme::Accent : theme::PanelRaised);
-    ui_.rectOutline(x, y, size, size,
+    ui_.cutRect(x, y, size, size, layout_.dp(theme::CHAMFER_CELL_DP), selected ? theme::Accent : theme::PanelRaised);
+    ui_.cutRectOutline(x, y, size, size, layout_.dp(theme::CHAMFER_CELL_DP),
                     layout_.dp(common ? theme::STROKE_DP : theme::STROKE_SELECTED_DP),
                     common ? theme::Stroke : rgba(rr, gg, bb, 255));
 
@@ -541,7 +573,7 @@ void UiSystem::drawItemIcon(items::ItemStack& stack, float x, float y,
                           : (frac > 0.2f ? theme::Accent : theme::Danger);
         if (frac > 0.f) ui_.rect(x + in, by, bw * frac, bh, col);
         if (broken)
-            ui_.rectOutline(x, y, size, size,
+            ui_.cutRectOutline(x, y, size, size, layout_.dp(theme::CHAMFER_CELL_DP),
                             layout_.dp(theme::STROKE_SELECTED_DP), theme::Danger);
     }
 }
@@ -569,8 +601,8 @@ void UiSystem::drawLoadingOverlay() {
     const Rect r = layout_.loadingPanel();
     const f32 pad = layout_.dp(theme::SPACE_S_DP);
 
-    ui_.rect(r.x, r.y, r.w, r.h, hudTint(theme::Panel));
-    ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
+    ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), hudTint(theme::Panel));
+    ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), layout_.dp(theme::STROKE_DP),
                     hudTint(theme::Stroke));
 
     const char* label = loadLabel ? loadLabel : T(StrKey::Notif_Loading);
@@ -604,6 +636,14 @@ void UiSystem::drawDebugLine(u32 line, const char* text, f32 scale, UiColor c) {
     ui_.text(text, r.x, r.y + (r.h - ui_.textHeight(scale)) * 0.5f, scale, c);
 }
 
+// Недоступное — не только цветом ×0.45, но и штриховкой (дизайн-
+// система, §9; docs/audits/UI_UX_AUDIT_V1.md, И14): приглушённую
+// плашку на тёмном фоне от обычной одним цветом не отличить.
+void UiSystem::hatchDisabled(const Rect& r, f32 cutDp) {
+    ui_.hatch(r.x, r.y, r.w, r.h, layout_.dp(cutDp), layout_.dp(theme::HATCH_STEP_DP),
+              layout_.dp(theme::HATCH_WIDTH_DP), withAlpha(theme::Stroke, theme::HATCH_ALPHA));
+}
+
 bool UiSystem::drawButton(const Rect& r, const char* label, ButtonTone tone,
                           bool enabled, std::function<void()> onTap)
 {
@@ -623,8 +663,9 @@ bool UiSystem::drawButton(const Rect& r, const char* label, ButtonTone tone,
                        : (pressed ? theme::Accent : theme::PanelRaised);
     const UiColor edge = !enabled ? withAlpha(theme::Stroke, theme::ALPHA_DISABLED)
                        : (pressed || primary) ? theme::Accent : theme::Stroke;
-    ui_.rect(r.x, r.y, r.w, r.h, fill);
-    ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP), edge);
+    ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), fill);
+    if (!enabled) hatchDisabled(r, theme::CHAMFER_CELL_DP);
+    ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), layout_.dp(theme::STROKE_DP), edge);
     if (label && label[0]) {
         const f32 ls = ui_.fitScale(label, r.w - layout_.dp(theme::SPACE_S_DP) * 2.f,
                                     theme::TEXT_BODY);
@@ -667,8 +708,9 @@ void UiSystem::drawStepper(const Rect& r, const char* label,
                        : (pressed ? theme::Accent : theme::PanelRaised);
     const UiColor edge = !enabled ? withAlpha(theme::Stroke, theme::ALPHA_DISABLED)
                        : (pressed ? theme::AccentPressed : theme::Stroke);
-    ui_.rect(r.x, r.y, r.w, r.h, fill);
-    ui_.rectOutline(r.x, r.y, r.w, r.h,
+    ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), fill);
+    if (!enabled) hatchDisabled(r, theme::CHAMFER_CELL_DP);
+    ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                     layout_.dp(enabled ? theme::STROKE_SELECTED_DP
                                        : theme::STROKE_DP), edge);
 
@@ -730,10 +772,10 @@ void UiSystem::drawKeyboard(Rect area) {
     {
         const int idx = ui_.pushInteractiveRect(r, std::move(onClick));
         const bool pressed = ui_.isInteractivePressed(idx);
-        ui_.rect(r.x, r.y, r.w, r.h,
+        ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                  pressed ? theme::Accent
                          : (service ? theme::Panel : theme::PanelRaised));
-        ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
+        ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), layout_.dp(theme::STROKE_DP),
                         theme::Stroke);
         const f32 tw = ui_.textWidth(label, theme::TEXT_LABEL);
         ui_.text(label, r.x + (r.w - tw) * 0.5f,
@@ -759,9 +801,9 @@ void UiSystem::drawKeyboard(Rect area) {
 
     keyCap(L.pageRect(), keyPageName(nextKeyPage(keyPage)), true,
            [this]() { keyPage = nextKeyPage(keyPage); });
-    keyCap(L.spaceRect(), "___", true,
+    keyCap(L.spaceRect(), "\xE2\x90\xA3", true,
            [this]() { activeField().insert((u32)' '); });
-    keyCap(L.backspaceRect(), "<-", true,
+    keyCap(L.backspaceRect(), "\xE2\x86\x90", true,
            [this]() { activeField().backspace(); });
 }
 
@@ -786,8 +828,8 @@ void UiSystem::drawCloseButton(std::function<void()> onClose) {
         });
     const bool pressed = ui_.isInteractivePressed(idx);
 
-    ui_.rect(r.x, r.y, r.w, r.h, pressed ? theme::Danger : theme::PanelRaised);
-    ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
+    ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), pressed ? theme::Danger : theme::PanelRaised);
+    ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), layout_.dp(theme::STROKE_DP),
                     pressed ? theme::Danger : theme::Stroke);
 
     // Крест — ступенью заголовка и основным цветом: мелкий серый «X»
@@ -821,19 +863,23 @@ void UiSystem::drawConfirm() {
 
     ui_.rect(0, 0, (f32)screenW_, (f32)screenH_,
              withAlpha(theme::Ink, theme::ALPHA_SCRIM));
-    ui_.pushInteractiveRect({ 0.f, 0.f, (f32)screenW_, (f32)screenH_ },
-                            [](){});   // глушитель, намеренно пустой
+    // Глушитель — крышкой: касания под окном не доходят до экрана за ним.
+    ui_.pushCover({ 0.f, 0.f, (f32)screenW_, (f32)screenH_ });
 
     const Rect p = layout_.confirmPanel();
-    ui_.rect(p.x, p.y, p.w, p.h, theme::Panel);
-    ui_.rectOutline(p.x, p.y, p.w, p.h,
+    ui_.cutRect(p.x, p.y, p.w, p.h, layout_.dp(theme::CHAMFER_PANEL_DP), theme::Panel);
+    ui_.cutRectOutline(p.x, p.y, p.w, p.h, layout_.dp(theme::CHAMFER_PANEL_DP),
                     layout_.dp(theme::STROKE_SELECTED_DP), theme::Danger);
 
-    if (confirm.question) {
-        const f32 tw = ui_.textWidth(confirm.question, theme::TEXT_TITLE);
-        ui_.text(confirm.question, p.x + (p.w - tw) * 0.5f,
-                 p.y + layout_.dp(theme::PANEL_PAD_DP),
-                 theme::TEXT_TITLE, theme::TextPrimary);
+    if (!confirm.question.empty()) {
+        // Вопрос с именем мира бывает длиннее панели: сперва мельче,
+        // как любая подпись, а не за рамку.
+        const char* q = confirm.question.c_str();
+        const f32 ts = ui_.fitScale(q, p.w - layout_.dp(theme::PANEL_PAD_DP) * 2.f,
+                                    theme::TEXT_TITLE);
+        const f32 tw = ui_.textWidth(q, ts);
+        ui_.text(q, p.x + (p.w - tw) * 0.5f,
+                 p.y + layout_.dp(theme::PANEL_PAD_DP), ts, theme::TextPrimary);
     }
 
     struct Btn { const char* label; bool danger; };
@@ -853,9 +899,9 @@ void UiSystem::drawConfirm() {
         const bool pressed = ui_.isInteractivePressed(idx);
 
         const UiColor accent = btns[i].danger ? theme::Danger : theme::Stroke;
-        ui_.rect(r.x, r.y, r.w, r.h,
+        ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                  pressed ? accent : theme::PanelRaised);
-        ui_.rectOutline(r.x, r.y, r.w, r.h,
+        ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                         layout_.dp(btns[i].danger ? theme::STROKE_SELECTED_DP
                                                   : theme::STROKE_DP),
                         accent);
@@ -896,9 +942,9 @@ void UiSystem::drawStatusToast() {
         const f32 slide = (1.f - k) * layout_.dp(12.f);
         const u8  a     = (u8)(255.f * k);
 
-        ui_.rect(r.x, r.y + slide, r.w, r.h,
+        ui_.cutRect(r.x, r.y + slide, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                  withAlpha(theme::Panel, (u8)(a * 0.94f)));
-        ui_.rectOutline(r.x, r.y + slide, r.w, r.h,
+        ui_.cutRectOutline(r.x, r.y + slide, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                         layout_.dp(high ? theme::STROKE_SELECTED_DP
                                         : theme::STROKE_DP),
                         withAlpha(high ? theme::Accent : theme::Stroke, a));

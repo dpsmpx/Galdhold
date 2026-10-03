@@ -24,6 +24,7 @@
 #include "../config/localization.h"
 #include "../config/settings.h"
 #include "../input/touch.h"
+#include "../controls/bindings.h"
 #include "../platform/assets.h"
 #include "../debug/debug_report.h"
 #include <algorithm>
@@ -76,6 +77,9 @@ enum class Screen {
     /// Окно отладки: полноэкранная диагностика поверх идущей игры
     /// (ui/debug_window.cpp). Только в сборках с VOXEL_DEV_TOOLS.
     Debug,
+    /// Клавиши и кнопки: переназначение (К5, W4). Открывается из
+    /// настроек, вкладка «Управление».
+    InputBinds,
 };
 
 /// Файл уведомлений сторонних лицензий в ассетах: сборка кладёт его из
@@ -252,6 +256,39 @@ struct PresentationView {
 /// мира: проверке нужна ровно та геометрия, по которой экран ловит
 /// касания. Копия правил проверяла бы копию, а расходятся они молча —
 /// палец попадает мимо тумблера, и настройка не переключается.
+/// Экран «Клавиши и кнопки» (К5, W4): строка на действие — имя,
+/// клавиша, кнопка геймпада. Геометрия — отдельно от рисования, как у
+/// настроек: проверке нужна та же, по которой ловится касание.
+struct BindsLayout {
+    Rect resetBtn{0.f, 0.f, 0.f, 0.f};   ///< «По умолчанию» в строке заголовка
+    Rect panel{0.f, 0.f, 0.f, 0.f};
+    Rect head{0.f, 0.f, 0.f, 0.f};       ///< подписи колонок
+    Rect view{0.f, 0.f, 0.f, 0.f};       ///< окно прокрутки строк
+    Rect status{0.f, 0.f, 0.f, 0.f};     ///< «Нажмите клавишу», «Esc — отмена»
+    f32  rowH = 0.f, rowGap = 0.f, scroll = 0.f;
+    /// Колонки: имя, клавиша (на телефоне её нет), кнопка геймпада.
+    f32  nameX = 0.f, nameW = 0.f, keyX = 0.f, keyW = 0.f, padX = 0.f, padW = 0.f;
+    bool keys = true;
+    Rect row(u32 i) const {
+        return { view.x, view.y + (f32)i * (rowH + rowGap) - scroll, view.w, rowH };
+    }
+    Rect keyCell(u32 i) const { const Rect r = row(i); return { keyX, r.y, keyW, r.h }; }
+    Rect padCell(u32 i) const { const Rect r = row(i); return { padX, r.y, padW, r.h }; }
+    bool shown(const Rect& r) const {
+        return r.y < view.y + view.h && r.y + r.h > view.y;
+    }
+    f32 contentHeight(u32 rows) const {
+        return rows ? (f32)rows * (rowH + rowGap) - rowGap : 0.f;
+    }
+};
+
+/// Подпись клавиши для игрока: буква и цифра — как на клавише,
+/// стрелки — значками, остальное — словарём (StrKey::Key_*).
+std::string keyLabel(platform::KeyCode k);
+/// Подпись кнопки геймпада: A, B, X, Y, L1, R1, L2, R2, L3. Своими
+/// словами, без знаков производителей.
+const char* padLabel(platform::Key k);
+
 struct SettingsLayout {
     Rect panel{0.f, 0.f, 0.f, 0.f};
     f32  rowH   = 0.f;
@@ -297,7 +334,8 @@ struct SettingsLayout {
 };
 
 /// Сколько строк рисует вкладка.
-u32 settingsRowCount(SettingsTab tab);
+/// Строк на вкладке; desktop — на компьютере есть ещё «Полный экран».
+u32 settingsRowCount(SettingsTab tab, bool desktop = false);
 
 /// Строки вкладки «Графика» по порядку (ui/settings_graphics.cpp).
 enum class GfxRow : u8 {
@@ -329,15 +367,18 @@ struct GraphicsTabLayout {
 /// на узком экране — две.
 struct ButtonLayoutUi {
     Rect panel{0.f, 0.f, 0.f, 0.f};
-    Rect reset{0.f, 0.f, 0.f, 0.f};      ///< «Сбросить» — к тому, что было
+    Rect reset{0.f, 0.f, 0.f, 0.f};      ///< «Отменить правки» — к тому, что было
     Rect defaults{0.f, 0.f, 0.f, 0.f};   ///< «По умолчанию» — к штатной
     Rect minus{0.f, 0.f, 0.f, 0.f};      ///< размер выбранной меньше
     Rect value{0.f, 0.f, 0.f, 0.f};      ///< её размер, в процентах
     Rect plus{0.f, 0.f, 0.f, 0.f};       ///< больше
     Rect apply{0.f, 0.f, 0.f, 0.f};      ///< «Применить» — и в игру
-    Rect hint{0.f, 0.f, 0.f, 0.f};       ///< подсказка под панелью
+    Rect hint{0.f, 0.f, 0.f, 0.f};       ///< подсказка: под панелью или в ней
     bool twoRows = false;
     bool hintAbove = false;              ///< панель над поясом — подсказка над ней
+    /// Подсказка — в самой панели, слева от размера: под панелью она
+    /// легла бы на экранные кнопки (docs/audits/UI_UX_AUDIT_V1.md, И12).
+    bool hintInside = false;
 };
 
 struct TradeContext {
@@ -370,6 +411,13 @@ public:
     /// выходила 20..36 dp при норме 48: кнопка меню — 3.2 мм при
     /// подушечке пальца 8..10 мм.
     void setDensityDpi(i32 dpi);
+    /// Монитор (platform::Services::desktop): интерфейс крупнее, чем
+    /// по одной плотности (theme::FIT_DESKTOP_SHORT_SIDE_DP).
+    void setDesktop(bool on) { desktop_ = on; rebuildLayout(); }
+    bool desktop() const { return desktop_; }
+    /// Видны ли на HUD круглые кнопки — играют пальцем (К5, W3).
+    /// Пояс обходит их, только пока они видны (И15).
+    void setPadOnHud(bool on) { padOnHud_ = on; layout_.setPadOnHud(on); }
 
     /// Единственный источник геометрии: и отрисовка, и касание.
     const HudLayout& layout() const { return layout_; }
@@ -381,6 +429,8 @@ public:
     /// проверки «текст не вылезает из своей кнопки». В игре не зовётся.
     void setTextRunSink(std::vector<UiContext::TextRun>* sink) { ui_.setTextRunSink(sink); }
     std::vector<Rect> interactiveRects() const { return ui_.interactiveRects(); }
+    std::vector<bool> interactiveClipped() const { return ui_.interactiveClipped(); }
+    std::vector<bool> interactiveCovers() const { return ui_.interactiveCovers(); }
     /// Пикселей экрана на пиксель шрифта при ступени — как нарисует
     /// этот кадр.
     f32 glyphPx(f32 scale) const { return ui_.glyphPx(scale); }
@@ -400,6 +450,17 @@ public:
     /// в строке заголовка или под поясом (на экране — с учётом
     /// прокрутки). Нулевая ширина — в этом кадре её не видно.
     Rect inventorySortTarget() const { return invSortTarget_; }
+    /// Карточка выбранного предмета и его ячейка в последнем кадре
+    /// сумки (на экране, с прокруткой). Нулевая ширина — карточки нет.
+    Rect inventoryCardRect() const { return invCard_; }
+    /// Навыки: выбранный узел (номер SkillNodeId, -1 — нет), его
+    /// карточка и кнопка «Изучить» в последнем кадре; ячейка узла по
+    /// ветви и месту в ней — с прокруткой.
+    i32 selectedSkill = -1;
+    Rect skillCardRect() const { return skillCard_; }
+    Rect skillLearnRect() const { return skillLearn_; }
+    Rect skillNodeRect(u32 branch, u32 index) const;
+    Rect inventorySelectedCell() const { return invSelCell_; }
     f32 inventoryScrollOffset() const { return invScroll.offset; }
     f32 questScrollMax() const { return questScroll.maxOffset; }
     f32 questScrollOffset() const { return questScroll.offset; }
@@ -468,6 +529,62 @@ public:
     /// нельзя (input::TouchInput::setJoystickKeepOut).
     Rect hotbarArea() const { return layout_.hotbar(); }
 
+    // ---- Кнопки HUD объясняют себя (docs/audits/UI_UX_AUDIT_V1.md, И19) ----
+    /// Номера кнопок с подсказкой: круглые — по config::ButtonSlot, за
+    /// ними две кнопки навигации. Тот же номер — бит в
+    /// Settings::hudHintsSeen.
+    static constexpr u32 HUD_HINT_MENU  = config::Settings::BUTTON_SLOTS;
+    static constexpr u32 HUD_HINT_BAG   = HUD_HINT_MENU + 1;
+    static constexpr u32 HUD_HINT_COUNT = HUD_HINT_BAG + 1;
+    /// Сколько держать палец на кнопке (или курсор над ней), чтобы
+    /// появилось её имя.
+    static constexpr f32 HUD_LABEL_HOLD_S = 0.45f;
+    /// Одноразовая подсказка: пауза перед первой, сколько висит каждая
+    /// и пауза между ними. По одной: двенадцать сразу закрыли бы мир.
+    static constexpr f32 HUD_HINT_FIRST_S = 2.0f;
+    static constexpr f32 HUD_HINT_SHOW_S  = 4.5f;
+    static constexpr f32 HUD_HINT_GAP_S   = 1.0f;
+    /// Пузырь подсказки не шире этого.
+    static constexpr f32 HUD_BUBBLE_W_DP  = 240.f;
+    /// Отметились ли новые показанные подсказки: игре — сохранить
+    /// настройки, чтобы подсказка не вернулась после перезапуска.
+    bool takeHudHintsChanged() {
+        const bool c = hudHintsChanged_;
+        hudHintsChanged_ = false;
+        return c;
+    }
+    /// Чья одноразовая подсказка сейчас на экране; -1 — ничья.
+    i32  hudHintShown() const { return hudHintCur_; }
+    /// Чьё имя показано по удержанию; -1 — ничьё.
+    i32  hudLabelShown() const { return hudLabelCur_; }
+    /// Пузырь подсказки или имени, что на экране, — для проверок.
+    Rect hudHintRect() const { return hudHintRect_; }
+    /// Где кнопка подсказки i сейчас: круглая — по TouchInput (с
+    /// раскладкой игрока), навигации — по HudLayout. false — её нет
+    /// на экране (спрятана: играют не пальцем, или под меню).
+    bool hudButtonBox(u32 i, Rect& out) const;
+
+    // ---- Клавиши и кнопки (К5, W4) ----
+    /// Ждёт ли экран клавишу (или кнопку геймпада) для действия.
+    bool bindCaptureActive() const {
+        return bindCapture_.active && screen == Screen::InputBinds;
+    }
+    bool bindCaptureWantsPad() const { return bindCapture_.pad; }
+    controls::Action bindCaptureAction() const { return bindCapture_.action; }
+    /// Начать ждать: следующая клавиша (кнопка) встанет на действие.
+    void startBindCapture(controls::Action a, bool pad);
+    /// Клавиша, пока экран ждёт: Esc — отмена, закреплённая — отказ с
+    /// подписью. true — клавишу взял экран, игре она не идёт.
+    bool captureKey(platform::KeyCode k);
+    /// То же для кнопки геймпада: «Назад» — отмена, Start — отказ.
+    bool capturePad(platform::Key k);
+    /// Строки экрана — действия, которые на этом устройстве можно
+    /// переназначить: на компьютере все, на телефоне — с кнопкой
+    /// геймпада (клавиатуры там почти не бывает).
+    std::vector<controls::Action> bindRows() const;
+    BindsLayout bindsLayout() const;
+    Scroll bindsScroll;
+
     bool routeTouch(i32 id, float px, float py, int phase);
 
     /// Построить кадр: все вершины интерфейса и все области касания.
@@ -499,12 +616,35 @@ public:
     void renderBoot(vk::Context& ctx);
 
     Screen screen = Screen::Hud;
-    bool showFps = true;
+    /// Как в настройках по умолчанию: выключен (config::Settings).
+    bool showFps = false;
 
     /// ---- SaveLoad ----
     SaveLoadMode saveLoadMode = SaveLoadMode::Save;
     std::array<std::array<save::SlotMeta, 3>, 3> slotMeta{};
     void refreshSlotMeta(save::SaveSlotManager& mgr);
+    /// Слот, в котором живёт открытый мир (`home_` игры); -1 — своего
+    /// слота у мира ещё нет. Ставит игра, когда мир переезжает.
+    i32 homeProfile = -1;
+    i32 homeSlot    = -1;
+    /// Касание слота на экране сохранения. Слоты те же, что у экрана
+    /// миров, поэтому чужой мир не затирается и не подменяет открытый
+    /// молча (docs/audits/UI_UX_AUDIT_V1.md, И1):
+    /// * сохранить — в свой или пустой слот сразу, в слот другого
+    ///   мира — с вопросом, который называет этот мир;
+    /// * загрузить другой мир — сперва открытый сохраняется в свой
+    ///   слот, как при выходе в меню; свой слот («вернуться к
+    ///   сохранению») — с вопросом: несохранённое пропадёт.
+    void saveSlotTapped(u32 profile, u32 slot);
+    /// Карточка слота на экране сохранения, с прокруткой. Одна на
+    /// рисование и касание: столбцов три, на узком экране меньше.
+    /// Высота карточки сохранения, dp: по её строкам, не меньше
+    /// HudLayout::SAVE_CARD_H_DP.
+    f32 saveCardHeightDp() const;
+    Rect saveCardRect(u32 profile, u32 slot) const;
+    /// Карточка мира на экране миров, с прокруткой: три столбца, на
+    /// узком экране меньше; рост — как при трёх рядах.
+    Rect worldCardRect(u32 profile, u32 slot) const;
 
     // ---- Crafting ----
     crafting::StationType nearbyStation = crafting::StationType::None;
@@ -653,6 +793,31 @@ public:
     SettingsLayout settingsLayout() const;
     /// Раскладка редактора кнопок — та, по которой он рисует.
     ButtonLayoutUi buttonLayoutUi() const;
+    /// Прокручиваемый список кадра: его окно и, если содержимое
+    /// скрыто и полоса нарисована, — её дорожка.
+    struct ScrollMark {
+        Scroll* scroll = nullptr;
+        Rect view{};
+        Rect track{};
+    };
+    /// Списки, отмеченные в последнем кадре (feedScrollDrag).
+    const std::vector<ScrollMark>& scrollMarks() const { return scrollMarks_; }
+
+    /// Появление экрана меню: 120 мс затухания и масштаба 0.96 -> 1.0
+    /// (дизайн-система, §10; docs/audits/UI_UX_AUDIT_V1.md, И14).
+    /// Касания с первого кадра ловятся на итоговых местах: ввод
+    /// анимации не ждёт. Выключено — экран сразу в покое (проверки и
+    /// снимки смотрят на покой).
+    bool openMotion = true;
+    /// Сколько секунд открыт текущий экран.
+    f32 screenAge() const { return motionAge_; }
+    /// Задевает ли прямоугольник видимую экранную кнопку (её круг
+    /// касания, расширенный на gap).
+    bool overTouchButtons(const Rect& r, f32 gap = 0.f) const;
+    /// Полоса band, ужатая с боков до экранных кнопок на её высоте:
+    /// кнопка правее середины полосы обрезает её справа, левее —
+    /// слева, с зазором gap. Без экранного управления — band как есть.
+    Rect clearOfTouchButtons(const Rect& band, f32 gap) const;
     /// Прямоугольник вкладки настроек.
     Rect settingsTabRect(u32 index) const;
     /// Раскладка вкладки «Графика» и место одной её строки (GfxRow).
@@ -716,6 +881,23 @@ public:
         return newWorldField == WorldField::Name ? newWorldName : newWorldSeed;
     }
 
+    // ---- Клавиатура компьютера в полях ввода (К5, W3) ----
+    /// Набирают ли сейчас текст: тогда буквы — в поле, а не в игру.
+    bool textEntryActive() const { return screen == Screen::NewWorld; }
+    /// Набранный текст (UTF-8) — в поле, которое набирают; то, что
+    /// не рисуется или не влезает, поле само отбрасывает.
+    void typeText(const char* utf8);
+    /// Служебные клавиши поля: Backspace — стереть, Tab — к другому
+    /// полю, Enter — «Создать». true — клавиша взята.
+    bool typeKey(platform::KeyCode k);
+
+    // ---- Наведение мыши (К5, W3) ----
+    void setHover(f32 x, f32 y) { ui_.setHover(x, y); hoverX_ = x; hoverY_ = y; hoverOn_ = true; }
+    void clearHover()           { ui_.clearHover(); hoverOn_ = false; }
+    /// Колесо мыши в меню: листает список под курсором (отмеченный в
+    /// прошлом кадре, feedScrollDrag). false — под курсором списка нет.
+    bool wheelScroll(f32 dy);
+
     /// Подготовить экран создания: пустое имя и пустое зерно.
     void openNewWorld() {
         newWorldName.clear();
@@ -751,7 +933,8 @@ public:
     /// перезаписи сохранения.
     struct Confirm {
         bool active = false;
-        const char* question = nullptr;
+        /// Копия: вопрос бывает собран на кадр — «заменить мир «…»?».
+        std::string question;
         const char* yesLabel = nullptr;
         std::function<void()> onYes;
     };
@@ -760,7 +943,7 @@ public:
     void askConfirm(const char* question, const char* yesLabel,
                     std::function<void()> onYes) {
         confirm.active = true;
-        confirm.question = question;
+        confirm.question = question ? question : "";
         confirm.yesLabel = yesLabel;
         confirm.onYes = std::move(onYes);
     }
@@ -805,6 +988,10 @@ public:
     static constexpr u32 PICKUP_LINES_MAX = 4;
     void notePickup(u16 itemId, u32 count);
     const std::vector<PickupLine>& pickupFeed() const { return pickups_; }
+    /// Где лента подобранного легла в последнем кадре (пусто — не
+    /// рисовалась) и сколько строк в неё вошло.
+    Rect pickupFeedRect() const { return pickupFeedRect_; }
+    u32  pickupFeedShown() const { return pickupFeedShown_; }
 
     /// ---- Утилиты ----
     /// Прежнее имя: рядовое уведомление.
@@ -817,6 +1004,12 @@ public:
     /// Джойстик и экранные кнопки. Только поверх чистого HUD: под
     /// открытым меню управление не работает, рисовать его незачем.
     void drawTouchControls();
+    /// Подсказки кнопок HUD (И19): часы и рисование — после кнопок.
+    void drawHudHints();
+    /// Пузырь с именем и пояснением у кнопки `box`: место — сбоку
+    /// или над ней, где он не ложится на соседние кнопки и полосы.
+    Rect drawHudBubble(const Rect& box, bool round, const std::string& name,
+                       const std::string& tip);
     void tickUi(f32 dt);
 
     /// Отнято ли управление: ввод и круглые кнопки гаснут, музыка
@@ -865,6 +1058,7 @@ public:
             case Screen::GenLayers:
             case Screen::Legal:
             case Screen::Debug:
+            case Screen::InputBinds:
             case Screen::MainMenu:
             case Screen::Presentation:
                 return false;
@@ -989,7 +1183,7 @@ public:
         ButtonLayoutDraft() { size.fill(1.f); }
     };
     ButtonLayoutDraft layoutEdit{};
-    /// Какой раскладка была, когда редактор открыли, — для «Сбросить».
+    /// Какой раскладка была, когда редактор открыли, — для «Отменить правки».
     ButtonLayoutDraft layoutOrig{};
     /// Выбранная кнопка: слот раскладки и её номер во вводе.
     i32 layoutSelSlot = -1;
@@ -1008,7 +1202,7 @@ public:
     /// «Применить»: черновик — в настройки (и в settings.cfg через
     /// onSettingsChanged), и сразу обратно в игру.
     void layoutApply();
-    /// «Сбросить»: черновик — таким, каким редактор открыли.
+    /// «Отменить правки»: черновик — таким, каким редактор открыли.
     void layoutRevert();
     /// «По умолчанию»: все кнопки на штатных местах и штатного размера.
     void layoutDefaults();
@@ -1098,6 +1292,8 @@ public:
     void onBackPressed() {
         // Открытое подтверждение «Назад» отменяет — и только его.
         if (confirm.active) { confirm = Confirm{}; return; }
+        // Ждали клавишу — «назад» отменяет ожидание, а не экран.
+        if (bindCaptureActive()) { bindCapture_ = BindCapture{}; return; }
 
         switch (screen) {
             case Screen::Hud:
@@ -1226,9 +1422,28 @@ private:
     /// `blocked` — не начинать прокрутку с этого касания: в
     /// инвентаре палец, опущенный на занятую ячейку, несёт предмет,
     /// а не листает. Начатую прокрутку это не прерывает.
+    ///
+    /// Заодно отмечает список для полосы прокрутки: её рисует
+    /// drawScrollbars после всего экрана, одним видом для всех.
     void feedScrollDrag(Scroll& sc, const Rect& area, bool blocked = false);
+    /// Полосы прокрутки у отмеченных в этом кадре списков, где скрыто
+    /// содержимое (docs/audits/UI_UX_AUDIT_V1.md, И18, И26).
+    void drawScrollbars();
+    /// Обводка того, что под свободным курсором мыши (К5, W3).
+    void drawHoverMark();
     /// Что за предмет и что с ним можно сделать.
-    void drawItemDetails(player::Player& player);
+    void drawItemDetails(player::Player& player, const Rect& cell, const Rect& view);
+    /// Карточка у ячейки — сумка и навыки: сбоку и не поверх ячейки
+    /// (ячейка в левой половине области — карточка справа, в правой —
+    /// слева; где тесно — с просторной стороны), по высоте от верха
+    /// ячейки и целиком в области. Сперва сторона и ширина, потом —
+    /// по известной высоте — прямоугольник.
+    struct SideCard { bool right = true; f32 w = 0.f; };
+    SideCard sideCardWidth(const Rect& cell, const Rect& area, f32 wantW) const;
+    Rect sideCardRect(const Rect& cell, const Rect& area, const SideCard& s, f32 h) const;
+    void drawSkillCard(progression::SkillTree& tree, const Rect& cell, const Rect& area);
+    /// Ширина карточки навыка: описание в три-четыре строки.
+    static constexpr f32 SKILL_CARD_W_DP = 300.f;
     void drawSkillTreeScreen(player::Player& player);
     void drawAttributesScreen(player::Player& player);
     /// Кнопка «+»/«−» одного вида на всю игру.
@@ -1239,6 +1454,8 @@ private:
     /// остальные — обычной рамкой. Третьего вида нет: кнопка, которая
     /// выглядит иначе, должна и значить иное.
     enum class ButtonTone : u8 { Normal, Primary };
+    /// Штриховка недоступной плашки r со срезом cutDp.
+    void hatchDisabled(const Rect& r, f32 cutDp);
     /// Кнопка с подписью — одного вида на всю игру. Возвращает, нажата
     /// ли она в этом кадре. Выключенная не зовёт `onTap` и видна
     /// приглушённой; касание по ней всё равно поглощается.
@@ -1273,6 +1490,19 @@ private:
     void drawIsoSnapshotScreen();
     void drawGenLayersScreen();
     void drawLegalScreen();
+    void drawInputBindsScreen();
+    struct BindCapture {
+        bool active = false;
+        bool pad = false;
+        controls::Action action = controls::Action::Count;
+        /// Сколько ещё показывать «эта занята игрой».
+        f32 deniedT = 0.f;
+    };
+    BindCapture bindCapture_;
+    static constexpr f32 BINDS_RESET_W_DP = 160.f;
+    /// Ячейка клавиши не уже этого: «Левый Shift» и «Нажмите клавишу».
+    static constexpr f32 BINDS_CELL_MIN_DP = 120.f;
+    static constexpr f32 BINDS_DENIED_S = 2.f;
     void drawDebugScreen();
     void drawDebugPage(const Rect& area);
     void drawDebugLogs(const Rect& area);
@@ -1347,6 +1577,18 @@ private:
     i32        screenW_ = 1080;
     i32        screenH_ = 1920;
     i32        densityDpi_ = 0;      ///< 0 — система не сообщила
+    bool       desktop_ = false;     ///< монитор: setDesktop
+    bool       padOnHud_ = true;     ///< круглые кнопки на HUD: setPadOnHud
+
+    /// Подсказки кнопок HUD (И19).
+    f32        hudHold_[HUD_HINT_COUNT] = {};
+    bool       navPressed_[2] = {};  ///< меню и сумка: нажаты в этом кадре
+    i32        hudHintCur_ = -1;
+    i32        hudLabelCur_ = -1;
+    f32        hudHintT_ = 0.f;      ///< сколько висит текущая
+    f32        hudHintWait_ = HUD_HINT_FIRST_S;
+    Rect       hudHintRect_{};
+    bool       hudHintsChanged_ = false;
     void       rebuildLayout();
     VkDevice   dev_ = VK_NULL_HANDLE;
 
@@ -1355,6 +1597,12 @@ private:
     static constexpr f32 MODE_BUTTON_W_DP = 160.f;
     static constexpr f32 SORT_BUTTON_W_DP = 96.f;
     Rect invSortTarget_{};
+    Rect invCard_{};
+    Rect skillCard_{};
+    Rect skillLearn_{};
+    Rect invSelCell_{};
+    /// Карточка не уже этого: имя предмета и ряд из трёх кнопок.
+    static constexpr f32 INV_CARD_MIN_W_DP = 240.f;
 
     // ---- Действия (player/screen_action.h) ----
     /// Чьи действия и в каком мире — с последнего кадра. Нужны, когда
@@ -1410,6 +1658,7 @@ private:
     /// Карточки сохранений. Девять штук в полный рост на
     /// бюджетный экран не помещаются.
     Scroll saveScroll;
+    Scroll worldsScroll;
     /// Список рецептов алтаря. Он длиннее экрана: шестнадцать
     /// ступеней, а помещается пять-шесть.
     Scroll enchantScroll;
@@ -1462,6 +1711,19 @@ private:
     /// не наоборот.
     std::vector<Notice> notices_;
     std::vector<PickupLine> pickups_;
+    std::vector<ScrollMark> scrollMarks_;
+    f32  hoverX_ = 0.f, hoverY_ = 0.f;
+    bool hoverOn_ = false;
+    /// Появление экрана: какой экран был в прошлом кадре, сколько
+    /// открыт и где в кадре начались затемнение и содержимое меню.
+    Screen motionScreen_ = Screen::Hud;
+    f32    motionAge_ = 1.f;
+    static constexpr usize MOTION_NONE = (usize)-1;
+    usize  motionScrimFrom_ = MOTION_NONE;
+    usize  motionFrom_ = MOTION_NONE;
+    void applyOpenMotion();
+    Rect pickupFeedRect_{};
+    u32  pickupFeedShown_ = 0;
 
     /// Кэш для HUD (чтобы не дёргать ECS каждый кадр)
     f32 cachedHpPct = 1.f;

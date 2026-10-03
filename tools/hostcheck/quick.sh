@@ -110,8 +110,10 @@ if [ -s "$OUT/failed.txt" ]; then
 fi
 
 # Заглушки символов Vulkan и Android — те же, что у hostcheck.
-if [ ! -f "$OUT/stubs.o" ] || [ "$PROJ/tools/hostcheck/stubs.c" -nt "$OUT/stubs.o" ]; then
-    "${CC:-clang}" -c -fPIC -O0 -o "$OUT/stubs.o" "$PROJ/tools/hostcheck/stubs.c" \
+# В каталоге объектов, как у hostcheck: uishot берёт их оттуда же
+# (UISHOT_OBJ=build/quick/obj).
+if [ ! -f "$OUT/obj/_stubs.o" ] || [ "$PROJ/tools/hostcheck/stubs.c" -nt "$OUT/obj/_stubs.o" ]; then
+    "${CC:-clang}" -c -fPIC -O0 -o "$OUT/obj/_stubs.o" "$PROJ/tools/hostcheck/stubs.c" \
         -I "$PROJ/tools/hostcheck/include" -isystem "$TP/Vulkan-Headers/include" \
         -DVK_USE_PLATFORM_ANDROID_KHR || exit 1
 fi
@@ -124,7 +126,7 @@ else
     TEST_OBJS=()
     for f in "$OUT"/tests-obj/tests_*.o; do TEST_OBJS+=("$f"); done
 fi
-"$CXX" -o "$BIN" "${TEST_OBJS[@]}" "$OUT"/obj/*.o "$OUT/stubs.o" -lz -lpthread -ldl || {
+"$CXX" -o "$BIN" "${TEST_OBJS[@]}" "$OUT"/obj/*.o -lz -lpthread -ldl || {
     echo "✗ не слинковалось"; exit 1; }
 echo "✓ собрано: $BIN"
 [ "$BUILD_ONLY" -eq 1 ] && exit 0

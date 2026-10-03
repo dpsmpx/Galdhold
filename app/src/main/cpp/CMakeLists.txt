@@ -207,6 +207,10 @@ add_library(native-lib SHARED
     src/player/player_rig.cpp
     src/player/screen_action.cpp
 
+    # Управление: мышь и клавиатура на компьютере (К5, W3)
+    src/controls/bindings.cpp
+    src/controls/desktop_controls.cpp
+
     # Интерфейс
     src/ui/control_icons.cpp
     src/ui/drag_drop.cpp

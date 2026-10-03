@@ -75,9 +75,9 @@ void UiSystem::drawDialogueScreen(player::Player& player,
                                             (u32)node->choices.size(),
                                             speaker != nullptr);
     const Rect panel = D.panel;
-    ui_.rect(panel.x, panel.y, panel.w, panel.h,
+    ui_.cutRect(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP),
              withAlpha(theme::Panel, theme::ALPHA_PANEL));
-    ui_.rectOutline(panel.x, panel.y, panel.w, panel.h,
+    ui_.cutRectOutline(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP),
                     layout_.dp(theme::STROKE_SELECTED_DP), theme::Accent);
 
     if (speaker)
@@ -115,9 +115,9 @@ void UiSystem::drawDialogueScreen(player::Player& player,
         });
         const bool pressed = ui_.isInteractivePressed(idx);
 
-        ui_.rect(cr.x, cr.y, cr.w, cr.h,
+        ui_.cutRect(cr.x, cr.y, cr.w, cr.h, layout_.dp(theme::CHAMFER_CELL_DP),
                  pressed ? theme::Accent : theme::PanelRaised);
-        ui_.rectOutline(cr.x, cr.y, cr.w, cr.h,
+        ui_.cutRectOutline(cr.x, cr.y, cr.w, cr.h, layout_.dp(theme::CHAMFER_CELL_DP),
                         layout_.dp(pressed ? theme::STROKE_SELECTED_DP
                                            : theme::STROKE_DP),
                         pressed ? theme::AccentPressed : theme::Stroke);
@@ -173,9 +173,9 @@ void UiSystem::drawQuestLogScreen(player::Player& player) {
         const bool pressed  = ui_.isInteractivePressed(idx);
         const bool selected = (questIdx >= 0 && selectedQuest == questIdx);
 
-        ui_.rect(r.x, r.y, r.w, r.h,
+        ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                  pressed ? theme::Accent : theme::PanelRaised);
-        ui_.rectOutline(r.x, r.y, r.w, r.h,
+        ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                         layout_.dp(selected ? theme::STROKE_SELECTED_DP
                                             : theme::STROKE_DP),
                         selected ? theme::Accent : theme::Stroke);
@@ -240,8 +240,8 @@ void UiSystem::drawQuestLogScreen(player::Player& player) {
 // ============================================================
 void UiSystem::drawQuestDetails(player::Player& player) {
     const Rect d = layout_.questDetails();
-    ui_.rect(d.x, d.y, d.w, d.h, theme::Panel);
-    ui_.rectOutline(d.x, d.y, d.w, d.h, layout_.dp(theme::STROKE_DP),
+    ui_.cutRect(d.x, d.y, d.w, d.h, layout_.dp(theme::CHAMFER_PANEL_DP), theme::Panel);
+    ui_.cutRectOutline(d.x, d.y, d.w, d.h, layout_.dp(theme::CHAMFER_PANEL_DP), layout_.dp(theme::STROKE_DP),
                     theme::Stroke);
 
     auto* log = player.questLog();
@@ -373,8 +373,8 @@ void UiSystem::drawReputationScreen(player::Player& player) {
         i32 v = rep->get(f);
         auto tier = rep->tier(f);
 
-        ui_.rect(r.x, r.y, r.w, r.h, theme::PanelRaised);
-        ui_.rectOutline(r.x, r.y, r.w, r.h, stroke, theme::Stroke);
+        ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), theme::PanelRaised);
+        ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), stroke, theme::Stroke);
 
         const f32 tx = r.x + pad;
         f32 ty = r.y + pad;

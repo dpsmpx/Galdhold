@@ -206,9 +206,9 @@ void UiSystem::drawDebugScreen() {
             const bool active = (u32)debugTab_ == i;
             const int idx = ui_.pushInteractiveRect(r, [this, i]() { debugTab_ = (dbg::Tab)i; });
             const bool pressed = ui_.isInteractivePressed(idx);
-            ui_.rect(r.x, r.y, r.w, r.h, pressed ? theme::Accent
+            ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), pressed ? theme::Accent
                                                  : (active ? theme::PanelRaised : withAlpha(theme::Panel, 220)));
-            ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
+            ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), layout_.dp(theme::STROKE_DP),
                             active ? theme::Accent : theme::Stroke);
             const char* name = dbg::tabName((dbg::Tab)i);
             const f32 ts = tabScale;
@@ -347,9 +347,9 @@ void UiSystem::drawDebugLogs(const Rect& area) {
         debugButtonRects_.push_back({ b.label, r });
         const int idx = ui_.pushInteractiveRect(r, b.tap);
         const bool pressed = ui_.isInteractivePressed(idx);
-        ui_.rect(r.x, r.y, r.w, r.h, pressed ? theme::Accent
+        ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), pressed ? theme::Accent
                                              : (b.active ? theme::PanelRaised : withAlpha(theme::Panel, 220)));
-        ui_.rectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::STROKE_DP),
+        ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), layout_.dp(theme::STROKE_DP),
                         b.active ? theme::Accent : theme::Stroke);
         ui_.text(b.label, r.x + (r.w - ui_.textWidth(b.label, theme::TEXT_LABEL)) * 0.5f,
                  r.y + (r.h - ui_.textHeight(theme::TEXT_LABEL)) * 0.5f, theme::TEXT_LABEL,
