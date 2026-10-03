@@ -42,7 +42,10 @@ u32 groupRows(const GfxGroup& g) { return (u32)g.last - (u32)g.first + 1u; }
 u32 graphicsGroupCount() { return GROUP_COUNT; }
 
 GraphicsTabLayout UiSystem::graphicsTabLayout() const {
-    const SettingsLayout L = settingsLayout();
+    return graphicsTabLayoutFor(settingsLayout());
+}
+
+GraphicsTabLayout graphicsTabLayoutFor(const SettingsLayout& L) {
     GraphicsTabLayout G;
     G.headerH = std::round(L.rowH * 0.55f);
     const f32 innerW = L.panel.w - L.pad * 2.f;
@@ -142,6 +145,10 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
         const int idx = ui_.pushInteractiveRect(r, [apply, cur, count]() {
             apply((cur + 1) % count);
         });
+        // Влево-вправо — к соседнему значению (К5, W6).
+        ui_.setAdjust(idx, [apply, cur, count](int dir) {
+            apply((cur + count + (u32)(dir < 0 ? count - 1 : 1)) % count);
+        });
         cycleWidget(ui_, r, idx, T(label), names, count, &cur);
     };
     auto slider = [&](GfxRow row, StrKey label, f32 value, f32 lo, f32 hi, f32 step,
@@ -175,6 +182,15 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
                 auto& gg = cfg::settings().graphics;
                 const u32 next = cur >= (u32)cfg::GraphicsPreset::High ? 0u : cur + 1u;
                 gg.preset = (cfg::GraphicsPreset)next;
+                cfg::applyPreset(gg);
+                notifySettingsChanged();
+            });
+            // Влево-вправо — по выбираемым (Custom мимо), К5, W6.
+            ui_.setAdjust(idx, [this, cur](int dir) {
+                constexpr u32 N = (u32)cfg::GraphicsPreset::High + 1u;
+                const u32 from = cur < N ? cur : 0u;
+                auto& gg = cfg::settings().graphics;
+                gg.preset = (cfg::GraphicsPreset)((from + N + (dir < 0 ? N - 1u : 1u)) % N);
                 cfg::applyPreset(gg);
                 notifySettingsChanged();
             });

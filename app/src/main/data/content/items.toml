@@ -84,12 +84,15 @@ value = 2
 block = "wood"
 also_from = ["trunk"]
 
+# Листья — материал, а не блок: крона в руки не идёт (решение автора,
+# 3 октября 2026). С листвы и срубленного дерева падают листья и палки
+# (items::harvestDrops); значок — россыпь листьев (item_models.cpp).
 [leaves]
 name = "Leaves"
-kind = "block"
+kind = "material"
 stack = 64
 value = 1
-block = "leaves"
+icon = 28
 
 [snow]
 name = "Snow"

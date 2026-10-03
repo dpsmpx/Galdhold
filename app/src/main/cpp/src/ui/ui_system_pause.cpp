@@ -126,9 +126,11 @@ PauseLayout UiSystem::pauseLayout() const {
     const f32 bottom = std::max(sectionsBottom, L.statsPanel.y + L.statsPanel.h);
     L.contentH = bottom - area.y;
 
-    // Влезает в высоту — блок и по высоте посередине.
-    if (L.contentH < area.h) {
+    // Влезает в высоту — блок и по высоте посередине, а подложка
+    // обжимает его: окно паузы — по размеру разделов и статистики.
+    if (L.contentH <= area.h) {
         const f32 dy = (area.h - L.contentH) * 0.5f;
+        L.block = { x0, area.y + dy, blockW, L.contentH };
         auto down = [dy](Rect& r) { if (r.w > 0.f) r.y += dy; };
         for (Rect& r : L.groupTitle) down(r);
         for (Rect& r : L.entries)    down(r);
@@ -149,7 +151,7 @@ PauseLayout UiSystem::pauseLayout() const {
 // нужна ровно тогда, когда он копается в сумке. Затемнение гасит
 // игру за спиной, но не HUD — а заголовок отмеряется от раскладки,
 // которая про столбец HUD знает и обходит его.
-void UiSystem::drawMenuBackdrop(const char* title) {
+void UiSystem::drawMenuBackdrop(const char* title, const Rect* fit) {
     // Отсюда — экран меню: затемнение и всё, что ляжет за ним, проявится
     // при открытии (applyOpenMotion). HUD под меню — до этой отметки.
     const bool first = motionScrimFrom_ == MOTION_NONE;
@@ -164,7 +166,8 @@ void UiSystem::drawMenuBackdrop(const char* title) {
     // ещё сильнее. Дизайн-система: панель поверх мира — 0.94, «текст
     // поверх движущегося мира иначе не читается» (§4, §7;
     // docs/audits/UI_UX_AUDIT_V1.md, И4).
-    const Rect sh = layout_.menuSheet();
+    const Rect sh = fit ? layout_.menuSheetAround(*fit) : layout_.menuSheet();
+    menuSheet_ = sh;
     ui_.cutRect(sh.x, sh.y, sh.w, sh.h, layout_.dp(theme::CHAMFER_PANEL_DP), withAlpha(theme::Panel, theme::ALPHA_PANEL));
     ui_.cutRectOutline(sh.x, sh.y, sh.w, sh.h, layout_.dp(theme::CHAMFER_PANEL_DP), layout_.dp(theme::STROKE_DP), theme::Stroke);
     if (!title || !title[0]) return;
@@ -177,7 +180,8 @@ void UiSystem::drawMenuBackdrop(const char* title) {
 
 void UiSystem::drawPauseMenu(player::Player& player) {
     // Первое, что должен сообщать экран, — что игра остановлена.
-    drawMenuBackdrop(T(StrKey::Menu_Pause));
+    const PauseLayout L = pauseLayout();
+    drawMenuBackdrop(T(StrKey::Menu_Pause), L.block.w > 0.f ? &L.block : nullptr);
 
     auto* tree = player.skillTree();
     auto* prog = player.progression();
@@ -191,7 +195,6 @@ void UiSystem::drawPauseMenu(player::Player& player) {
         return -1;
     };
 
-    const PauseLayout L = pauseLayout();
     const Rect& area = L.area;
 
     // ---- Строка заголовка: значки ----

@@ -143,6 +143,19 @@ bool sliderWidget(UiContext& ui,
                              : Rect{ trackX, r.y, r.x + r.w - trackX, r.h };
     int idx = ui.pushInteractiveRect(hit, nullptr);
     bool pressed = ui.isInteractivePressed(idx);
+    // С клавиатуры и геймпада — шагом влево-вправо (К5, W6): шаг
+    // ползунка, а у плавного — двадцатая часть хода. Значение берётся
+    // нынешнее: шаг приходит между кадрами, а указатель на значение
+    // живёт только в этом.
+    {
+        const float cur = *value, lo = minV, hi = maxV;
+        const float stepV = step > 0.f ? step : range / 20.f;
+        ui.setAdjust(idx, [cur, lo, hi, stepV, onChanged](int dir) {
+            float nv = cur + (float)dir * stepV;
+            nv = nv < lo ? lo : (nv > hi ? hi : nv);
+            if (nv != cur && onChanged) onChanged(nv);
+        });
+    }
 
     bool changed = false;
 

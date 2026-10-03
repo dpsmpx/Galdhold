@@ -184,6 +184,9 @@ struct PauseLayout {
     bool columns = true;
     /// Высота всего содержимого — для прокрутки.
     f32 contentH = 0.f;
+    /// Разделы и статистика целиком; пусто — не влезли и листаются.
+    /// По нему подложка обжимает паузу (drawMenuBackdrop).
+    Rect block{0.f, 0.f, 0.f, 0.f};
 };
 
 /// Раскладка главного меню: левая панель с названием и кнопками,
@@ -196,6 +199,9 @@ struct MainMenuLayout {
     std::array<Rect, BUTTONS> buttons{};
     /// Строка под «продолжить»: какой мир продолжится.
     Rect caption{0.f, 0.f, 0.f, 0.f};
+    /// Правовая информация — тихая кнопка по ширине надписи внизу
+    /// полосы, под столбцом.
+    Rect legal{0.f, 0.f, 0.f, 0.f};
 };
 
 /// Раскладка экрана презентации: кинополосы, кнопки и место текста.
@@ -363,6 +369,10 @@ struct GraphicsTabLayout {
     Rect view{0.f, 0.f, 0.f, 0.f};
 };
 
+/// Раскладка вкладки «Графика» по раскладке настроек: её же зовёт
+/// `UiSystem::settingsLayout`, чтобы знать высоту самой высокой вкладки.
+GraphicsTabLayout graphicsTabLayoutFor(const SettingsLayout& L);
+
 /// Раскладка панели редактора кнопок: одна строка сверху по центру,
 /// на узком экране — две.
 struct ButtonLayoutUi {
@@ -429,6 +439,44 @@ public:
     /// проверки «текст не вылезает из своей кнопки». В игре не зовётся.
     void setTextRunSink(std::vector<UiContext::TextRun>* sink) { ui_.setTextRunSink(sink); }
     std::vector<Rect> interactiveRects() const { return ui_.interactiveRects(); }
+    // ---- Меню клавиатурой и геймпадом (К5, W6) ----
+    //
+    // Фокус ходит по тем же зонам, что ловят касание (UiContext):
+    // отдельной разметки у экранов нет, и новый экран проходится с
+    // геймпада сам. Стрелки и крестовина — к соседу, у ползунка и
+    // выбора из списка влево-вправо — шаг значения; Enter, Пробел и A —
+    // нажать; Esc и B — назад (onBackPressed); Tab и L1/R1 — вкладки.
+    using NavDir = UiContext::NavDir;
+    /// Меню ждёт навигации: открыт экран или главное меню, а не игра.
+    bool menuNavActive() const;
+    /// Сторона. Первое нажатие только показывает фокус — на главном
+    /// месте экрана. false — сдвинуться некуда.
+    bool navigate(NavDir d);
+    /// Нажать то, что под фокусом.
+    bool activateFocus();
+    /// Соседняя вкладка (настройки, торговля); false — вкладок нет.
+    bool cycleTab(int dir);
+    /// Касание или мышь: фокус прячется до следующей клавиши.
+    void pointerInput() { ui_.setFocusVisible(false); }
+    bool focusVisible() const { return ui_.focusVisible() && ui_.hasFocus(); }
+    Rect focusRect() const { return ui_.focusRect(); }
+    /// Для проверок: куда шагнёт фокус из зоны `from` этого кадра в
+    /// сторону d, без прокрутки; false — некуда. Фокус не трогается.
+    bool focusStep(Rect from, NavDir d, Rect& to);
+    /// Какие зоны кадра фокус может взять (UiContext::focusable).
+    std::vector<bool> interactiveFocusable() const {
+        std::vector<bool> out;
+        for (usize i = 0; i < ui_.interactiveCount(); ++i) out.push_back(ui_.focusable(i));
+        return out;
+    }
+
+    /// Окно вопроса и его кнопки — по ширине открытого вопроса.
+    f32  confirmNeedW() const;
+    Rect confirmPanelRect() const { return layout_.confirmPanel(confirmNeedW()); }
+    Rect confirmButtonRect(u32 i) const { return layout_.confirmButton(i, confirmNeedW()); }
+    /// Подложка экрана меню в последнем кадре: во всю область или по
+    /// содержимому (drawMenuBackdrop).
+    Rect menuSheetRect() const { return menuSheet_; }
     std::vector<bool> interactiveClipped() const { return ui_.interactiveClipped(); }
     std::vector<bool> interactiveCovers() const { return ui_.interactiveCovers(); }
     /// Пикселей экрана на пиксель шрифта при ступени — как нарисует
@@ -790,6 +838,9 @@ public:
     /// ли строка с именем собеседника.
     DialogueLayout dialogueLayout(const std::string& text, u32 choiceCount,
                                   bool hasName) const;
+    /// То же при заданной ширине панели.
+    DialogueLayout dialogueLayoutAt(f32 panelW, const std::string& text, u32 choiceCount,
+                                    bool hasName) const;
     SettingsLayout settingsLayout() const;
     /// Раскладка редактора кнопок — та, по которой он рисует.
     ButtonLayoutUi buttonLayoutUi() const;
@@ -827,6 +878,9 @@ public:
     static constexpr f32 RESET_W_DP = 220.f;
     /// Колонка настроек не уже этого: подпись, дорожка и число.
     static constexpr f32 SETTINGS_COL_MIN_DP = 180.f;
+    /// И не шире: на планшете в одну колонку строка тянулась на
+    /// 1300 dp — «Язык» у левого края, «Русский» у правого.
+    static constexpr f32 SETTINGS_COL_MAX_DP = 440.f;
     f32 settingsScrollMax() const { return settingsScroll.maxOffset; }
     f32 settingsScrollOffset() const { return settingsScroll.offset; }
 
@@ -1152,8 +1206,14 @@ public:
         Rect info;                                  ///< строка: масштаб, охват
         std::array<Rect, GEN_SCALE_COUNT> scales;   ///< блоков на пиксель
         Rect around;                                ///< «вокруг меня»
+        Rect panel;                                 ///< панель вокруг карты и кнопок
     };
     GenLayersLayout genLayersLayout() const;
+    /// Столбец кнопок слоёв не шире: «2», «4», «8», «16» и «вокруг
+    /// меня» на планшете тянулись на 550 dp.
+    static constexpr f32 GEN_CONTROLS_MAX_W_DP = 400.f;
+    /// Текст правовой информации не шире: строка — до девяноста знаков.
+    static constexpr f32 LEGAL_MAX_W_DP = 760.f;
 
     // ---- Презентация ----
     //
@@ -1392,7 +1452,10 @@ private:
     /// раскладки: `rect(0, 0, screenW_, screenH_, rgba(10, 5, 30,
     /// 235))` и заголовок по доле ширины. Отсюда и разнобой фонов, и
     /// заголовки, лежащие на полосах HUD.
-    void drawMenuBackdrop(const char* title);
+    ///
+    /// `fit` — содержимое экрана, когда его мало: подложка обжимает
+    /// его (`HudLayout::menuSheetAround`), а не ложится во всю область.
+    void drawMenuBackdrop(const char* title, const Rect* fit = nullptr);
 
     void drawPauseMenu(player::Player& player);
     void drawInventory(player::Player& player);
@@ -1502,6 +1565,9 @@ private:
     static constexpr f32 BINDS_RESET_W_DP = 160.f;
     /// Ячейка клавиши не уже этого: «Левый Shift» и «Нажмите клавишу».
     static constexpr f32 BINDS_CELL_MIN_DP = 120.f;
+    /// И не шире: в ячейке одна клавиша — «W», «A», «L1». На мониторе
+    /// она была 210 dp, на телефоне — 290.
+    static constexpr f32 BINDS_CELL_MAX_DP = 180.f;
     static constexpr f32 BINDS_DENIED_S = 2.f;
     void drawDebugScreen();
     void drawDebugPage(const Rect& area);
@@ -1646,6 +1712,10 @@ private:
     /// Ряд фракции на экране репутации: название, отношение и
     /// полоса.
     static constexpr f32 REP_ROW_H_DP = 64.f;
+    /// Ряд фракции не шире: имя слева и полоса справа — рядом.
+    static constexpr f32 REP_ROW_MAX_W_DP = 560.f;
+    /// Уже ряд не бывает: имя фракции, отношение и полоса в строку.
+    static constexpr f32 REP_ROW_MIN_W_DP = 280.f;
 
     /// Ширина подписи «очки навыков» в строке заголовка.
     static constexpr f32 POINTS_LABEL_W_DP = 200.f;
@@ -1722,6 +1792,20 @@ private:
     usize  motionScrimFrom_ = MOTION_NONE;
     usize  motionFrom_ = MOTION_NONE;
     void applyOpenMotion();
+    /// Подложка экрана меню, нарисованная в этом кадре (пусто — без неё).
+    Rect menuSheet_{};
+    /// Фокус: для какого экрана он выставлен; сменился экран (или
+    /// открылся вопрос) — фокус заново, с главного места.
+    Screen focusScreen_ = Screen::Hud;
+    bool   focusMainMenu_ = false, focusConfirm_ = false;
+    /// Сдвиг, отложенный до кадра после прокрутки: за краем списка
+    /// соседа ещё нет, он появится, когда список подвинется.
+    i32    pendingNav_ = -1;
+    void   pickDefaultFocus();
+    void   updateFocus();
+    void   scrollFocusIntoView();
+    bool   scrollUnderFocus(NavDir d);
+    void   drawFocusRing();
     Rect pickupFeedRect_{};
     u32  pickupFeedShown_ = 0;
 

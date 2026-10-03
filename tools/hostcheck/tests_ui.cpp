@@ -3729,7 +3729,7 @@ void testLoadingScreen() {
 }
 
 void testLegalScreen() {
-    group("правовая информация: из настроек, уведомления целиком");
+    group("правовая информация: из главного меню, уведомления целиком");
     const config::Settings savedCfg = config::settingsConst();
     config::settings() = config::Settings{};
     const platform::DirAssets legal({ "app/src/main/legal" });
@@ -3776,18 +3776,41 @@ void testLegalScreen() {
         UiRig rig(sz[0], sz[1], sz[2]);
         rig.sys.loadLegalNotices(legal);
 
-        // ---- 3. Дойти из настроек и вернуться ----
+        // ---- 3. Дойти из главного меню и вернуться ----
+        //
+        // Решение автора (3 октября 2026): кнопка — в главном меню, а
+        // в настройках её больше нет.
+        rig.sys.enterMainMenu();
+        rig.frame();
+        {
+            std::vector<std::string> menu;
+            rig.sys.setTextSink(&menu);
+            rig.frame();
+            rig.sys.setTextSink(nullptr);
+            std::snprintf(m, sizeof(m), "%dx%d: в главном меню есть «%s»", sz[0], sz[1],
+                          config::T(config::StrKey::Legal_Open));
+            check(drawnHas(menu, config::T(config::StrKey::Legal_Open)), m);
+        }
+        rig.tap([&] { return rig.sys.mainMenuLayout().legal; });
+        std::snprintf(m, sizeof(m), "%dx%d: кнопка главного меню открывает правовую информацию",
+                      sz[0], sz[1]);
+        check(rig.sys.screen == ui::Screen::Legal, m);
+        rig.sys.onBackPressed();
+        check(rig.sys.screen == ui::Screen::MainMenu, "назад — в главное меню");
+
         rig.sys.openScreen(ui::Screen::Settings);
         rig.tap([&] { return rig.sys.settingsTabRect((u32)ui::SettingsTab::Game); });
         rig.frame();
         rig.sys.scrollSettingsTo(rig.sys.settingsScrollMax());
-        const u32 last = ui::settingsRowCount(ui::SettingsTab::Game) - 1;
-        rig.tap([&] { return rig.sys.settingsLayout().row(last); });
-        std::snprintf(m, sizeof(m), "%dx%d: последняя строка вкладки «Игра» открывает правовую информацию",
-                      sz[0], sz[1]);
-        check(rig.sys.screen == ui::Screen::Legal, m);
+        {
+            std::vector<std::string> game;
+            rig.sys.setTextSink(&game);
+            rig.frame();
+            rig.sys.setTextSink(nullptr);
+            check(!drawnHas(game, config::T(config::StrKey::Legal_Open)),
+                  "во вкладке «Игра» настроек её больше нет");
+        }
         rig.sys.onBackPressed();
-        check(rig.sys.screen == ui::Screen::Settings, "назад — в настройки");
 
         // ---- 4. Сверху — правообладатель, внизу — конец файла ----
         rig.sys.openScreen(ui::Screen::Legal);
@@ -3796,6 +3819,17 @@ void testLegalScreen() {
         rig.frame();
         rig.sys.setTextSink(nullptr);
         check(drawnHas(drawn, "dpsmpx"), "сверху — правообладатель");
+        {
+            // Текст не шире 760 dp и по середине: строка лицензии во
+            // всю ширину монитора — больше ста знаков.
+            const ui::Rect s = rig.sys.menuSheetRect(), a = rig.sys.layout().menuArea();
+            const f32 d1 = rig.sys.layout().dp(1.f);
+            const f32 cap = d1 * (ui::UiSystem::LEGAL_MAX_W_DP + ui::theme::PANEL_PAD_DP * 4.f);
+            std::snprintf(m, sizeof(m), "%dx%d: лист правовой информации %.0f dp, по середине",
+                          sz[0], sz[1], (double)(s.w / d1));
+            check(s.w <= cap + 1.f &&
+                  std::fabs(s.x + s.w * 0.5f - (a.x + a.w * 0.5f)) <= d1 * 2.f, m);
+        }
         std::snprintf(m, sizeof(m), "%dx%d: уведомления длиннее экрана и листаются (%.0f)",
                       sz[0], sz[1], (double)rig.sys.legalScrollMax());
         check(rig.sys.legalScrollMax() > 0.f, m);
@@ -3971,14 +4005,18 @@ void testMainMenuNavigation() {
         rig.frame();
         const ui::MainMenuLayout L = rig.sys.mainMenuLayout();
         bool ok = true, overlap = false;
-        for (u32 i = 0; i < ui::MainMenuLayout::BUTTONS; ++i) {
-            const ui::Rect& r = L.buttons[i];
+        // Пять кнопок столбца и шестая — правовая информация внизу.
+        std::array<ui::Rect, ui::MainMenuLayout::BUTTONS + 1> all{};
+        for (u32 i = 0; i < ui::MainMenuLayout::BUTTONS; ++i) all[i] = L.buttons[i];
+        all[ui::MainMenuLayout::BUTTONS] = L.legal;
+        for (u32 i = 0; i < all.size(); ++i) {
+            const ui::Rect& r = all[i];
             if (r.h + 0.5f < rig.sys.layout().minCellH()) ok = false;
             if (r.y < 0.f || r.y + r.h > (f32)sz.h + 0.5f) ok = false;
             if (r.x < 0.f || r.x + r.w > (f32)sz.w + 0.5f) ok = false;
-            if (rectsOverlap(r, L.title)) overlap = true;
-            for (u32 j = i + 1; j < ui::MainMenuLayout::BUTTONS; ++j)
-                if (rectsOverlap(r, L.buttons[j])) overlap = true;
+            if (rectsOverlap(r, L.title) || rectsOverlap(r, L.caption)) overlap = true;
+            for (u32 j = i + 1; j < all.size(); ++j)
+                if (rectsOverlap(r, all[j])) overlap = true;
         }
         char m[128];
         std::snprintf(m, sizeof(m), "%s: кнопки меню на экране и не мельче пальца", sz.name);
@@ -4230,7 +4268,28 @@ void testMenuScreensAreOpaque() {
             UiRig rig(sz.w, sz.h, sz.dpi, sz.pc);
             rig.sys.screen = sc.s;
             rig.frame();
-            const ui::Rect a = rig.sys.layout().menuArea();
+            // Подложка бывает и по содержимому (пауза, атрибуты,
+            // репутация): мерить — её, а всё нажимаемое под заголовком
+            // обязано лежать на ней.
+            const ui::Rect a = rig.sys.menuSheetRect();
+            {
+                const ui::Rect area = rig.sys.layout().menuArea();
+                const auto rects = rig.sys.interactiveRects();
+                const auto clipped = rig.sys.interactiveClipped();
+                for (usize i = 0; i < rects.size(); ++i) {
+                    const ui::Rect& r = rects[i];
+                    if (r.w <= 0.f || r.h <= 0.f || clipped[i] || r.y + r.h <= area.y) continue;
+                    if (r.x < a.x - 0.5f || r.y < a.y - 0.5f ||
+                        r.x + r.w > a.x + a.w + 0.5f || r.y + r.h > a.y + a.h + 0.5f) {
+                        ++bad;
+                        char m[160];
+                        std::snprintf(m, sizeof(m), "%dx%d @%d, %s: кнопка вне подложки",
+                                      sz.w, sz.h, sz.dpi, sc.name);
+                        check(false, m);
+                        break;
+                    }
+                }
+            }
             const auto& v = rig.sys.frameVertices();
 
             struct Tri { glm::vec2 p[3]; f32 alpha; };
@@ -4280,6 +4339,339 @@ void testMenuScreensAreOpaque() {
     std::snprintf(m, sizeof(m), "экранов проверено %d: сквозь содержимое — не больше, чем сквозь панель",
                   measured);
     check(bad == 0, m);
+}
+
+// ------------------------------------------------------------
+// Меню клавиатурой и геймпадом (К5, W6).
+//
+// Фокус ходит по тем же зонам, что ловят касание. Главное — что с
+// геймпада достижима каждая кнопка каждого экрана: отдельной разметки
+// у экранов нет, и новая кнопка не должна оказаться в стороне, куда
+// стрелкой не дойти.
+// ------------------------------------------------------------
+void testMenuFocusNavigation() {
+    group("меню клавиатурой и геймпадом: фокус по зонам касания (К5, W6)");
+    using ND = ui::UiSystem::NavDir;
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings() = config::Settings{};
+    char m[240];
+    auto same = [](const ui::Rect& a, const ui::Rect& b) {
+        return std::fabs(a.x - b.x) < 0.5f && std::fabs(a.y - b.y) < 0.5f &&
+               std::fabs(a.w - b.w) < 0.5f && std::fabs(a.h - b.h) < 0.5f;
+    };
+
+    // ---- 1. Главное меню: первое нажатие показывает фокус ----
+    {
+        UiRig rig(2400, 1080, 420);
+        rig.sys.enterMainMenu();
+        rig.frame();
+        check(!rig.sys.focusVisible(), "пока играют пальцем, фокуса не видно");
+        check(rig.sys.navigate(ND::Down) && rig.sys.focusVisible(), "первая стрелка показывает фокус");
+        rig.frame();
+        check(same(rig.sys.focusRect(), rig.sys.mainMenuLayout().buttons[0]),
+              "и стоит он на «Продолжить», а не сдвинут");
+        rig.sys.navigate(ND::Down);
+        rig.frame();
+        check(same(rig.sys.focusRect(), rig.sys.mainMenuLayout().buttons[1]), "вниз — «Миры»");
+        rig.sys.activateFocus();
+        rig.frame();
+        check(rig.sys.screen == ui::Screen::Worlds, "Enter или A — то же, что касание: открыты миры");
+        check(rig.sys.focusVisible(), "на новом экране фокус сразу виден — на его главном месте");
+        rig.sys.pointerInput();
+        rig.frame();
+        check(!rig.sys.focusVisible(), "палец или мышь фокус прячут");
+    }
+
+    // ---- 2. Настройки: вкладки, шаг ползунка ----
+    {
+        UiRig rig(2400, 1080, 420);
+        rig.sys.openScreen(ui::Screen::Settings);
+        rig.frame();
+        check(rig.sys.cycleTab(1) && rig.sys.settingsTab == ui::SettingsTab::Ui &&
+              rig.sys.cycleTab(-1) && rig.sys.cycleTab(-1) &&
+              rig.sys.settingsTab == ui::SettingsTab::Render,
+              "L1/R1 и Tab — соседняя вкладка, по кругу");
+        rig.sys.settingsTab = ui::SettingsTab::Input;
+        rig.frame();
+        // Ползунок чувствительности — первая строка вкладки.
+        rig.sys.navigate(ND::Down);
+        rig.frame();
+        const ui::Rect row0 = rig.sys.settingsLayout().row(0);
+        for (int i = 0; i < 4 && !same(rig.sys.focusRect(), row0); ++i) {
+            rig.sys.navigate(ND::Down);
+            rig.frame();
+        }
+        const f32 before = config::settingsConst().cameraSensitivity;
+        rig.sys.navigate(ND::Right);
+        rig.frame();
+        std::snprintf(m, sizeof(m), "у ползунка вправо — шаг значения, а не сосед (%.2f -> %.2f; фокус %.0f,%.0f %.0fx%.0f, строка %.0f,%.0f %.0fx%.0f)",
+                      (double)before, (double)config::settingsConst().cameraSensitivity,
+                      (double)rig.sys.focusRect().x, (double)rig.sys.focusRect().y,
+                      (double)rig.sys.focusRect().w, (double)rig.sys.focusRect().h,
+                      (double)row0.x, (double)row0.y, (double)row0.w, (double)row0.h);
+        check(same(rig.sys.focusRect(), row0) && config::settingsConst().cameraSensitivity > before, m);
+    }
+
+    // ---- 3. Вопрос: фокус на «Отмене», вправо — «Да» ----
+    {
+        UiRig rig(2400, 1080, 420);
+        rig.sys.openScreen(ui::Screen::Settings);
+        rig.frame();
+        bool yes = false;
+        rig.sys.askConfirm("?", "OK", [&yes]() { yes = true; });
+        rig.frame();
+        rig.sys.navigate(ND::Down);
+        rig.frame();
+        check(same(rig.sys.focusRect(), rig.sys.confirmButtonRect(0)),
+              "у вопроса фокус сначала на «Отмене» — безопасном");
+        rig.sys.navigate(ND::Right);
+        rig.frame();
+        rig.sys.activateFocus();
+        check(yes && !rig.sys.confirm.active, "вправо и A — согласие");
+    }
+
+    // ---- 4. Каждая кнопка каждого экрана достижима стрелками ----
+    struct Sz { i32 w, h, dpi; bool pc; };
+    const Sz SIZES[] = { { 2000, 1200, 240, false }, { 1920, 1080, 96, true }, { 2400, 1080, 420, false } };
+    struct Sc { ui::Screen s; i32 tab; const char* name; };
+    const Sc SCREENS[] = {
+        { ui::Screen::MainMenu, -1, "главное меню" }, { ui::Screen::PauseMenu, -1, "пауза" },
+        { ui::Screen::Inventory, -1, "сумка" },       { ui::Screen::SkillTree, -1, "навыки" },
+        { ui::Screen::Attributes, -1, "атрибуты" },   { ui::Screen::QuestLog, -1, "журнал" },
+        { ui::Screen::Reputation, -1, "репутация" },  { ui::Screen::SaveLoad, -1, "сохранение" },
+        { ui::Screen::Crafting, -1, "ремесло" },      { ui::Screen::Trade, -1, "торговля" },
+        { ui::Screen::Enchant, -1, "зачарование" },   { ui::Screen::Worlds, -1, "миры" },
+        { ui::Screen::NewWorld, -1, "новый мир" },    { ui::Screen::IsoSnapshot, -1, "снимок" },
+        { ui::Screen::GenLayers, -1, "слои" },        { ui::Screen::Legal, -1, "правовая" },
+        { ui::Screen::InputBinds, -1, "клавиши" },
+        { ui::Screen::Settings, 0, "настройки: управление" }, { ui::Screen::Settings, 1, "настройки: интерфейс" },
+        { ui::Screen::Settings, 2, "настройки: аудио" },      { ui::Screen::Settings, 3, "настройки: игра" },
+        { ui::Screen::Settings, 4, "настройки: графика" },
+    };
+    std::string lost;
+    u32 screens = 0, zonesAll = 0;
+    for (const Sz& sz : SIZES) {
+        for (const Sc& sc : SCREENS) {
+            UiRig rig(sz.w, sz.h, sz.dpi, sz.pc);
+            for (u32 p = 0; p < 3; ++p)
+                for (u32 s = 0; s < 3; ++s) {
+                    if ((p * 3 + s) % 4 == 3) continue;
+                    save::SlotMeta& sm = rig.sys.slotMeta[p][s];
+                    sm.exists = true;
+                    sm.seed = 100 + p * 3 + s;
+                    std::snprintf(sm.worldName, sizeof(sm.worldName), "World %u", p * 3 + s);
+                }
+            if (sc.s == ui::Screen::MainMenu) rig.sys.enterMainMenu();
+            else rig.sys.screen = sc.s;
+            if (sc.tab >= 0) rig.sys.settingsTab = (ui::SettingsTab)sc.tab;
+            rig.frame();
+            rig.sys.navigate(ND::Down);
+            rig.frame();
+            const auto rects = rig.sys.interactiveRects();
+            const auto foc = rig.sys.interactiveFocusable();
+            std::vector<ui::Rect> all;
+            for (usize i = 0; i < rects.size(); ++i) if (foc[i]) all.push_back(rects[i]);
+            if (all.empty() || !rig.sys.focusVisible()) {
+                lost += std::string(" ") + sc.name + "(нет фокуса)";
+                continue;
+            }
+            std::vector<ui::Rect> seen{ rig.sys.focusRect() };
+            for (usize q = 0; q < seen.size(); ++q)
+                for (ND d : { ND::Up, ND::Down, ND::Left, ND::Right }) {
+                    ui::Rect to;
+                    if (!rig.sys.focusStep(seen[q], d, to)) continue;
+                    bool known = false;
+                    for (const ui::Rect& r : seen) known = known || same(r, to);
+                    if (!known) seen.push_back(to);
+                }
+            u32 missed = 0;
+            for (const ui::Rect& r : all) {
+                bool hit = false;
+                for (const ui::Rect& s : seen) hit = hit || same(r, s);
+                if (!hit) ++missed;
+            }
+            ++screens;
+            zonesAll += (u32)all.size();
+            if (missed) {
+                char b[96];
+                std::snprintf(b, sizeof(b), " %dx%d %s: %u из %zu", sz.w, sz.h, sc.name, missed, all.size());
+                lost += b;
+            }
+        }
+    }
+    std::snprintf(m, sizeof(m), "экранов %u, зон %u: до каждой доходит фокус стрелками", screens, zonesAll);
+    check(lost.empty(), (std::string(m) + (lost.empty() ? "" : ":" + lost)).c_str());
+
+    // ---- 5. Повтор, пока держат сторону; стик ----
+    {
+        controls::MenuNavRepeat r;
+        int steps = 0;
+        steps += r.update(1, 0.f) == 1;           // нажали — шаг сразу
+        for (int i = 0; i < 20; ++i) steps += r.update(1, 0.016f) == 1;   // 0,32 с — ещё нет
+        const int early = steps;
+        for (int i = 0; i < 40; ++i) steps += r.update(1, 0.016f) == 1;   // ещё 0,64 с
+        check(early == 1 && steps >= 5 && steps <= 7,
+              "держат — шаг сразу, второй через 0,4 с, дальше каждые 0,12 с");
+        check(r.update(controls::NAV_NONE, 0.016f) == controls::NAV_NONE && r.update(1, 0.016f) == 1,
+              "отпустили и нажали снова — снова шаг сразу");
+        check(controls::stickNavDir(0.3f, 0.2f) == controls::NAV_NONE &&
+              controls::stickNavDir(0.f, -0.9f) == 0 && controls::stickNavDir(0.9f, 0.2f) == 3,
+              "стик: у центра — ничего, наклон — по преобладающей оси");
+    }
+    config::settings() = savedCfg;
+}
+
+// ------------------------------------------------------------
+// Окно по содержимому (поручение автора, 3 октября 2026: ужать окна,
+// где поле много больше содержимого).
+//
+// Пауза, атрибуты и репутация — несколько строк. Лист во всю область
+// вокруг них на планшете пустовал на три четверти; теперь подложка
+// обжимает содержимое. Репутация вдобавок встаёт в два столбца, когда
+// пять фракций не влезают в высоту: на телефоне было видно три.
+// ------------------------------------------------------------
+void testCompactMenuWindows() {
+    group("окна по содержимому: пауза, атрибуты, репутация");
+    struct Sz { i32 w, h, dpi; bool pc = false; };
+    const Sz SIZES[] = { { 2400, 1080, 420 }, { 2000, 1200, 240 }, { 1920, 1080, 96, true },
+                         { 1280, 720, 320 } };
+    const ui::Screen SCREENS[] = { ui::Screen::PauseMenu, ui::Screen::Attributes,
+                                   ui::Screen::Reputation };
+    const char* NAMES[] = { "пауза", "атрибуты", "репутация" };
+    char m[200];
+    for (const Sz& sz : SIZES) {
+        for (u32 k = 0; k < 3; ++k) {
+            UiRig rig(sz.w, sz.h, sz.dpi, sz.pc);
+            rig.sys.screen = SCREENS[k];
+            rig.frame();
+            const ui::Rect s = rig.sys.menuSheetRect();
+            const ui::Rect full = rig.sys.layout().menuSheet();
+            const bool fits = SCREENS[k] != ui::Screen::PauseMenu
+                           || rig.sys.pauseLayout().block.w > 0.f;
+            // Влезло — окно меньше полного листа хотя бы по одной
+            // стороне; на планшете — заметно меньше по обеим.
+            const bool tablet = sz.w == 2000;
+            const bool smaller = tablet
+                ? (s.w < full.w * 0.75f && s.h < full.h * 0.75f)
+                : (s.w < full.w - 1.f || s.h < full.h - 1.f);
+            std::snprintf(m, sizeof(m), "%dx%d%s, %s: окно %.0fx%.0f из %.0fx%.0f",
+                          sz.w, sz.h, sz.pc ? " ПК" : "", NAMES[k],
+                          (double)s.w, (double)s.h, (double)full.w, (double)full.h);
+            check(!fits || smaller, m);
+            // И стоит по середине области — окна не жмутся к краю.
+            const ui::Rect a = rig.sys.layout().menuArea();
+            const f32 off = std::fabs((s.x + s.w * 0.5f) - (a.x + a.w * 0.5f));
+            std::snprintf(m, sizeof(m), "%dx%d%s, %s: окно по середине (сдвиг %.0f)",
+                          sz.w, sz.h, sz.pc ? " ПК" : "", NAMES[k], (double)off);
+            check(off <= rig.sys.layout().dp(1.f) * 2.f, m);
+        }
+        // Пять фракций видно всегда, а не три.
+        UiRig rig(sz.w, sz.h, sz.dpi, sz.pc);
+        rig.sys.screen = ui::Screen::Reputation;
+        std::vector<std::string> drawn;
+        rig.sys.setTextSink(&drawn);
+        rig.frame();
+        rig.sys.setTextSink(nullptr);
+        u32 seen = 0;
+        for (factions::FactionId f : { factions::FactionId::Villagers, factions::FactionId::Traders,
+                                       factions::FactionId::Mages, factions::FactionId::Bandits,
+                                       factions::FactionId::Wildlings }) {
+            for (const std::string& t : drawn)
+                if (t == factions::factionName(f)) { ++seen; break; }
+        }
+        std::snprintf(m, sizeof(m), "%dx%d%s: видно фракций %u из 5", sz.w, sz.h,
+                      sz.pc ? " ПК" : "", seen);
+        check(seen == 5, m);
+
+        // Настройки: колонка не шире потолка — где места много,
+        // колонок больше, а не строки длиннее.
+        UiRig set(sz.w, sz.h, sz.dpi, sz.pc);
+        set.sys.screen = ui::Screen::Settings;
+        set.frame();
+        const ui::SettingsLayout L = set.sys.settingsLayout();
+        std::snprintf(m, sizeof(m), "%dx%d%s: колонка настроек %.0f dp", sz.w, sz.h,
+                      sz.pc ? " ПК" : "", (double)(L.colW / set.sys.layout().dp(1.f)));
+        check(L.colW <= set.sys.layout().dp(ui::UiSystem::SETTINGS_COL_MAX_DP) + 0.5f, m);
+
+        // «Клавиши и кнопки»: в ячейке одна клавиша — ячейка не шире
+        // 180 dp, таблица по содержимому и по середине.
+        UiRig bnd(sz.w, sz.h, sz.dpi, sz.pc);
+        bnd.sys.screen = ui::Screen::InputBinds;
+        bnd.frame();
+        const ui::BindsLayout B = bnd.sys.bindsLayout();
+        const ui::Rect ba = bnd.sys.layout().menuArea();
+        const f32 bdp = bnd.sys.layout().dp(1.f);
+        std::snprintf(m, sizeof(m), "%dx%d%s: ячейка клавиши %.0f dp, таблица %.0f из %.0f dp",
+                      sz.w, sz.h, sz.pc ? " ПК" : "", (double)(B.padW / bdp),
+                      (double)(B.panel.w / bdp), (double)(ba.w / bdp));
+        check(B.padW <= bdp * 180.f + 0.5f && (!B.keys || B.keyW <= bdp * 180.f + 0.5f)
+              && B.panel.w < ba.w - 0.5f
+              && std::fabs((B.panel.x + B.panel.w * 0.5f) - (ba.x + ba.w * 0.5f)) <= bdp * 2.f, m);
+    }
+
+    // На планшете все вкладки влезают — и окно настроек по самой
+    // высокой из них, а не до низа экрана; одно на все вкладки.
+    {
+        UiRig rig(2000, 1200, 240);
+        rig.sys.screen = ui::Screen::Settings;
+        f32 h0 = -1.f;
+        bool same = true, noScroll = true;
+        for (u32 t = 0; t < (u32)ui::SettingsTab::Count; ++t) {
+            rig.sys.settingsTab = (ui::SettingsTab)t;
+            rig.frame();
+            const ui::Rect s = rig.sys.menuSheetRect();
+            if (h0 < 0.f) h0 = s.h;
+            same = same && std::fabs(s.h - h0) < 0.5f;
+            noScroll = noScroll && rig.sys.settingsScrollMax() <= 0.5f;
+        }
+        const ui::Rect full = rig.sys.layout().menuSheet();
+        std::snprintf(m, sizeof(m), "планшет: окно настроек %.0f из %.0f по высоте, одно на все вкладки",
+                      (double)h0, (double)full.h);
+        check(same && noScroll && h0 < full.h * 0.85f, m);
+    }
+
+    // Сохранение и «Клавиши и кнопки» на планшете: всё влезает — лист
+    // по содержимому, а не до пояса.
+    {
+        UiRig rig(2000, 1200, 240);
+        rig.sys.screen = ui::Screen::SaveLoad;
+        rig.frame();
+        const ui::Rect s = rig.sys.menuSheetRect(), full = rig.sys.layout().menuSheet();
+        rig.sys.screen = ui::Screen::InputBinds;
+        rig.frame();
+        const ui::BindsLayout B = rig.sys.bindsLayout();
+        const ui::Rect a = rig.sys.layout().menuArea();
+        std::snprintf(m, sizeof(m), "планшет: сохранение %.0f из %.0f по высоте, клавиши %.0f из %.0f",
+                      (double)s.h, (double)full.h, (double)B.panel.h, (double)a.h);
+        check(s.h < full.h * 0.6f && B.panel.h < a.h * 0.8f &&
+              B.status.y >= B.view.y + B.view.h && B.status.y + B.status.h <= B.panel.y + B.panel.h, m);
+    }
+
+    // Окно вопроса — по ширине вопроса: короткий не стоит в окне на
+    // 930 dp, длинный не мельчает сильнее прежнего.
+    {
+        UiRig rig(2000, 1200, 240);
+        const ui::HudLayout& H = rig.sys.layout();
+        const f32 most = (H.menuBandRight() - H.menuBandLeft()) * ui::HudLayout::CONFIRM_W_FRAC;
+        rig.sys.askConfirm(config::T(config::StrKey::World_DeleteAsk),
+                           config::T(config::StrKey::Delete), []() {});
+        rig.frame();
+        const ui::Rect a = rig.sys.confirmPanelRect();
+        rig.sys.confirm = ui::UiSystem::Confirm{};
+        rig.sys.askConfirm(config::T(config::StrKey::World_SlotsFull),
+                           config::T(config::StrKey::Ok), []() {});
+        rig.frame();
+        const ui::Rect b = rig.sys.confirmPanelRect();
+        const f32 needB = rig.sys.confirmNeedW();
+        rig.sys.confirm = ui::UiSystem::Confirm{};
+        std::snprintf(m, sizeof(m), "планшет: окно вопроса %.0f dp для короткого, %.0f для длинного из %.0f",
+                      (double)(a.w / H.dp(1.f)), (double)(b.w / H.dp(1.f)), (double)(most / H.dp(1.f)));
+        // Длинному — сколько ему нужно, пока это не больше прежних
+        // семидесяти процентов: вопрос не мельчает ради узкого окна.
+        check(a.w < most - 1.f && a.w >= H.dp(ui::HudLayout::CONFIRM_MIN_W_DP) - 0.5f &&
+              std::fabs(b.w - std::min(needB, most)) < 1.f && b.w > a.w &&
+              std::fabs(a.x + a.w * 0.5f - (f32)2000 * 0.5f) < 1.f, m);
+    }
 }
 
 // ------------------------------------------------------------
@@ -4756,7 +5148,7 @@ void testInputBindsScreen() {
     {
         rig.tap([&]() { return rig.sys.bindsLayout().resetBtn; });
         const bool asked = rig.sys.confirm.active;
-        rig.tap([&]() { return rig.sys.layout().confirmButton(1); });
+        rig.tap([&]() { return rig.sys.confirmButtonRect(1); });
         bool any = false;
         for (const auto& kv : config::settingsConst().inputBinds)
             if (kv.first.rfind("bind_", 0) == 0) any = true;
@@ -4815,7 +5207,7 @@ void testHudButtonHints() {
     };
     // Прогнать секунды HUD; вернуть, в каком порядке шли подсказки.
     auto run = [](UiRig& rig, f32 seconds, std::vector<i32>* order,
-                  std::string* bad = nullptr, const char* tag = "") {
+                  std::string* bad = nullptr, const char* tag = "", f32* farDp = nullptr) {
         i32 last = -1;
         for (f32 t = 0.f; t < seconds; t += 1.f / 60.f) {
             rig.frame();
@@ -4829,6 +5221,12 @@ void testHudButtonHints() {
                 const bool on = rig.sys.hudButtonBox((u32)cur, b);
                 const f32 ox = std::min(r.x + r.w, b.x + b.w) - std::max(r.x, b.x);
                 const f32 oy = std::min(r.y + r.h, b.y + b.h) - std::max(r.y, b.y);
+                // Как далеко пузырь от своей кнопки: просвет между ними.
+                if (farDp && on) {
+                    const f32 gx = std::max(0.f, std::max(b.x - (r.x + r.w), r.x - (b.x + b.w)));
+                    const f32 gy = std::max(0.f, std::max(b.y - (r.y + r.h), r.y - (b.y + b.h)));
+                    *farDp = std::max(*farDp, std::sqrt(gx * gx + gy * gy) / L.dp(1.f));
+                }
                 // И не на соседних кнопках, поясе с подписью над ним и
                 // столбце полос (план С6: подсказки не перекрывают
                 // другие элементы интерфейса).
@@ -4860,6 +5258,7 @@ void testHudButtonHints() {
     const Dev devs[] = { { 2400, 1080, 420 }, { 1280, 720, 320 }, { 2000, 1200, 240 },
                          { 1600, 720, 270 }, { 2306, 1080, 440 } };
     std::string orderBad, placeBad;
+    f32 farDp = 0.f;
     for (const Dev& d : devs) {
         config::settings() = config::Settings{};
         UiRig rig(d.w, d.h, d.dpi);
@@ -4870,7 +5269,7 @@ void testHudButtonHints() {
         std::snprintf(tag, sizeof(tag), "%dx%d", d.w, d.h);
         run(rig, UI::HUD_HINT_FIRST_S + (f32)UI::HUD_HINT_COUNT
                      * (UI::HUD_HINT_SHOW_S + UI::HUD_HINT_GAP_S) + 1.f,
-            &order, &placeBad, tag);
+            &order, &placeBad, tag, &farDp);
         const std::vector<i32> want = { config::Btn_Attack, config::Btn_Block, config::Btn_Dash,
             config::Btn_Jump, config::Btn_Break, config::Btn_Place, config::Btn_Interact,
             config::Btn_UseItem, config::Btn_Finisher, config::Btn_Camera,
@@ -4882,6 +5281,15 @@ void testHudButtonHints() {
                              + (orderBad.empty() ? " да" : orderBad)).c_str());
     check(placeBad.empty(), (std::string("пузырь — в безопасной зоне, не на кнопках, поясе и полосах:")
                              + (placeBad.empty() ? " да" : placeBad)).c_str());
+    // Центр экрана подсказке открыт (решение автора, 3 октября 2026):
+    // пузырь не уезжает от кнопки в обход середины. Пока центр был
+    // закрыт, он отходил до 680 dp; теперь самый дальний — у кнопок в
+    // гуще грозди, ≈ 150 dp.
+    {
+        char m[96];
+        std::snprintf(m, sizeof(m), "пузырь стоит у своей кнопки, не дальше 200 dp: %.0f dp", farDp);
+        check(farDp <= 200.f, m);
+    }
 
     // ---- 2. Один раз: показанное помнят настройки ----
     {
@@ -5520,7 +5928,7 @@ void testPlatesHaveCutCorners() {
                    cutAt(P.settings, ui::theme::CHAMFER_CELL_DP);
     for (const ui::Rect& r : P.entries) buttons &= cutAt(r, ui::theme::CHAMFER_CELL_DP);
     check(buttons, "кнопки паузы — срез 4 dp");
-    check(cutAt(rig.sys.layout().menuSheet(), ui::theme::CHAMFER_PANEL_DP),
+    check(cutAt(rig.sys.menuSheetRect(), ui::theme::CHAMFER_PANEL_DP),
           "лист экрана меню — срез 6 dp");
 
     rig.sys.screen = ui::Screen::Settings;
@@ -6838,6 +7246,16 @@ void testDialogueReadsAsAConversation() {
                 check(D.choices.size() == n && inside, m);
                 check(D.textY >= D.panel.y && D.nameY >= D.panel.y,
                       "имя и реплика в панели");
+                // Одной колонкой — не шире 720 dp и по середине: короткие
+                // ответы во всю ширину стояли с пустым хвостом.
+                if (D.cols == 1) {
+                    const f32 cap = sys.layout().dp(ui::HudLayout::DIALOGUE_MAX_W_DP);
+                    const f32 mid = (sys.layout().menuBandLeft() + sys.layout().menuBandRight()) * 0.5f;
+                    std::snprintf(m, sizeof(m), "%dx%d: разговор одной колонкой — %.0f dp",
+                                  sz.w, sz.h, (double)(D.panel.w / sys.layout().dp(1.f)));
+                    check(D.panel.w <= cap + 0.5f &&
+                          std::fabs(D.panel.x + D.panel.w * 0.5f - mid) <= sys.layout().dp(2.f), m);
+                }
             }
         }
         config::settings() = savedCfg;
@@ -7650,7 +8068,7 @@ void testSettingsButtonsWork() {
         // Сброс — с вопросом: до ответа ничего не сброшено.
         check(sys.confirm.active && config::settings().invertX,
               "сброс спрашивает, прежде чем сбросить");
-        tap(sys.layout().confirmButton(1));
+        tap(sys.confirmButtonRect(1));
         config::Settings def{};
         config::applyPreset(def.graphics);   // сброс ставит Auto со своим уровнем
         check(config::settings().invertX == def.invertX &&

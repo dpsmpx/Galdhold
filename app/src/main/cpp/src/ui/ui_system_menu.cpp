@@ -38,7 +38,17 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
     (void)player;
     const char* title = (saveLoadMode == SaveLoadMode::Save)
         ? cfg::tr("SAVE GAME") : cfg::tr("LOAD GAME");
-    drawMenuBackdrop(title);
+    // Девять карточек влезают — подложка по ним: на планшете три ряда
+    // занимали верх листа, а под ними до пояса стоял пустой.
+    {
+        const Rect a = layout_.menuArea();
+        const u32 c = saveCardCols(layout_, a);
+        const auto g = layout_.cardGrid(a, c, saveCardHeightDp());
+        const u32 n = save::SaveSlotManager::NUM_PROFILES * save::SaveSlotManager::NUM_SLOTS;
+        const f32 h = (f32)((n + c - 1) / c) * g.rowStride() - g.gap;
+        const Rect fit{ a.x, a.y, a.w, h };
+        drawMenuBackdrop(title, h < a.h - 0.5f ? &fit : nullptr);
+    }
 
     drawCloseButton([this]() { closeToPrevious(); });
 
@@ -303,8 +313,21 @@ MainMenuLayout UiSystem::mainMenuLayout() const {
     const f32 capH = ui_.textHeight(theme::TEXT_LABEL)
                    + layout_.dp(theme::SPACE_S_DP);
     const f32 top = L.title.y + titleH + pad;
-    const f32 avail = layout_.bottom() - pad - top;
     const u32 N = MainMenuLayout::BUTTONS;
+
+    // Правовая информация — справка, а не шаг игры (решение автора,
+    // 3 октября 2026: из настроек — в главное меню). Шестой кнопкой
+    // столбца она на низком экране сгоняла его в пары, и надпись в
+    // полкнопки мельчала до нечитаемой. Поэтому — отдельно, внизу
+    // полосы, тихой кнопкой по ширине надписи: видна до первой игры
+    // и не спорит с «Продолжить».
+    {
+        const f32 h = layout_.minCellH();
+        const f32 w = std::min(btnW, ui_.textWidth(T(StrKey::Legal_Open), theme::TEXT_BODY)
+                                     + layout_.dp(theme::SPACE_M_DP) * 2.f);
+        L.legal = { x, layout_.bottom() - pad - h, w, h };
+    }
+    const f32 avail = L.legal.y - gap - top;
 
     // Столбцом, пока влезает хотя бы с рядами на палец. Иначе — на
     // низком экране, 640x360 — главная кнопка остаётся во всю ширину,
@@ -429,6 +452,20 @@ void UiSystem::drawMainMenu() {
         ui_.text(lbl, r.x + (r.w - tw) * 0.5f,
                  r.y + (r.h - ui_.textHeight(ls)) * 0.5f,
                  ls, fg);
+    }
+
+    {
+        const Rect r = L.legal;
+        const int idx = ui_.pushInteractiveRect(r, [this]() { openScreen(Screen::Legal); });
+        const bool pressed = ui_.isInteractivePressed(idx);
+        const f32 cut = layout_.dp(theme::CHAMFER_CELL_DP);
+        ui_.cutRect(r.x, r.y, r.w, r.h, cut, pressed ? BTN_QUIET.fillPressed : BTN_QUIET.fill);
+        ui_.cutRectOutline(r.x, r.y, r.w, r.h, cut, layout_.dp(theme::STROKE_DP), BTN_QUIET.stroke);
+        const char* lbl = T(StrKey::Legal_Open);
+        const f32 ls = ui_.fitScale(lbl, r.w - layout_.dp(theme::SPACE_S_DP) * 2.f, theme::TEXT_BODY);
+        ui_.text(lbl, r.x + (r.w - ui_.textWidth(lbl, ls)) * 0.5f,
+                 r.y + (r.h - ui_.textHeight(ls)) * 0.5f, ls,
+                 pressed ? theme::Ink : theme::TextSecondary);
     }
 
     // Что продолжится — названием мира.
@@ -687,8 +724,15 @@ UiSystem::GenLayersLayout UiSystem::genLayersLayout() const {
                                             (panel.w - pad * 2.f - colGap) * 0.55f));
     L.map = { panel.x + pad, panel.y + pad, side, side };
 
-    const f32 x = L.map.x + side + colGap;
-    const f32 w = std::max(0.f, panel.x + panel.w - pad - x);
+    f32 x = L.map.x + side + colGap;
+    const f32 w = std::min(std::max(0.f, panel.x + panel.w - pad - x),
+                           layout_.dp(GEN_CONTROLS_MAX_W_DP));
+    // Карта и столбец — одним блоком по середине: столбец уже
+    // остатка ширины, и прижатый влево блок оставлял справа пустую
+    // полосу.
+    const f32 shift = std::max(0.f, (panel.w - pad * 2.f - (side + colGap + w)) * 0.5f);
+    L.map.x += shift;
+    x += shift;
     // Ряд — обычной высоты, пока влезают три ряда и строка сведений;
     // иначе ужимается, но не ниже цели касания.
     const f32 room = (panel.h - pad * 2.f - infoH - gap * 3.f) / 3.f;
@@ -706,6 +750,8 @@ UiSystem::GenLayersLayout UiSystem::genLayersLayout() const {
         L.scales[i] = { x + (f32)i * (bw + gap), y, std::max(0.f, bw), rowH };
     y += rowH + gap;
     L.around = { x, y, w, rowH };
+    const f32 contentH = std::max(side, L.around.y + L.around.h - L.map.y);
+    L.panel = { L.map.x - pad, panel.y, side + colGap + w + pad * 2.f, contentH + pad * 2.f };
     return L;
 }
 
@@ -728,10 +774,19 @@ void UiSystem::loadLegalNotices(const platform::Assets& assets) {
 }
 
 void UiSystem::drawLegalScreen() {
-    drawMenuBackdrop(T(StrKey::Legal_Title));
+    // Текст — не шире LEGAL_MAX_W_DP и по середине: строка лицензии во
+    // всю ширину монитора — больше ста знаков, и глаз терял начало
+    // следующей. Подложка — по панели.
+    Rect panel = layout_.menuArea();
+    {
+        const f32 w = std::min(panel.w, layout_.dp(LEGAL_MAX_W_DP)
+                                        + layout_.dp(theme::PANEL_PAD_DP) * 2.f);
+        panel.x += (panel.w - w) * 0.5f;
+        panel.w = w;
+    }
+    drawMenuBackdrop(T(StrKey::Legal_Title), &panel);
     drawCloseButton([this]() { closeToPrevious(); });
 
-    const Rect panel = layout_.menuArea();
     ui_.cutRect(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP), theme::Panel);
     ui_.cutRectOutline(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP),
                     layout_.dp(theme::STROKE_DP), theme::Stroke);
@@ -796,11 +851,11 @@ void UiSystem::drawLegalScreen() {
 }
 
 void UiSystem::drawGenLayersScreen() {
-    drawMenuBackdrop(T(StrKey::GenL_Title));
+    const GenLayersLayout L = genLayersLayout();
+    drawMenuBackdrop(T(StrKey::GenL_Title), &L.panel);
     drawCloseButton([this]() { closeToPrevious(); });
 
-    const GenLayersLayout L = genLayersLayout();
-    const Rect panel = layout_.menuArea();
+    const Rect panel = L.panel;
     ui_.cutRect(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP), theme::Panel);
     ui_.cutRectOutline(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP),
                     layout_.dp(theme::STROKE_DP), theme::Stroke);

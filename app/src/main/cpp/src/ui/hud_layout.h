@@ -747,6 +747,24 @@ public:
         return { x0, y0, std::max(0.f, x1 - x0), std::max(0.f, y1 - y0) };
     }
 
+    /// Подложка по содержимому — у экрана, где его мало (пауза,
+    /// атрибуты, репутация). Лист во всю область вокруг четырёх строк
+    /// читался пустым полем, а на планшете и мониторе — пустым на
+    /// три четверти. Поля — отступ панели; край содержимого, что
+    /// стоит на краю области, получает край полной подложки — у
+    /// окна во всю ширину бока те же, что у прочих экранов.
+    Rect menuSheetAround(const Rect& content) const {
+        const Rect a = menuArea(), full = menuSheet();
+        const f32 m = dp(theme::PANEL_PAD_DP);
+        const f32 x0 = content.x <= a.x + 0.5f ? full.x : std::max(full.x, content.x - m);
+        const f32 y0 = content.y <= a.y + 0.5f ? full.y : std::max(full.y, content.y - m);
+        const f32 x1 = content.x + content.w >= a.x + a.w - 0.5f
+            ? full.x + full.w : std::min(full.x + full.w, content.x + content.w + m);
+        const f32 y1 = content.y + content.h >= a.y + a.h - 0.5f
+            ? full.y + full.h : std::min(full.y + full.h, content.y + content.h + m);
+        return { x0, y0, std::max(0.f, x1 - x0), std::max(0.f, y1 - y0) };
+    }
+
     /// Заголовок меню — над областью содержимого.
     Rect menuTitle() const {
         const f32 pad = dp(theme::SPACE_XL_DP);
@@ -759,13 +777,20 @@ public:
     /// Был у торговли и настроек — у каждой свой и в пикселях: у
     /// торговли вкладки стояли по (40, 74), то есть ровно на полосах
     /// здоровья и маны.
+    ///
+    /// Вкладка не шире MENU_TAB_MAX_W_DP: у торговли их две, и каждая
+    /// шла на полэкрана под одно слово. Ряд тогда короче области и
+    /// начинается у её левого края, как заголовок. Одна «вкладка» на
+    /// всю ширину — строка над панелями, её потолок не трогает.
     Rect menuTab(u32 i, u32 count) const {
         const Rect a = menuArea();
         const f32 gap = dp(theme::SPACE_S_DP);
         const f32 h = dp(theme::TOUCH_REGULAR_DP);
-        const f32 wdt = count ? (a.w - gap * (f32)(count - 1)) / (f32)count : a.w;
+        f32 wdt = count ? (a.w - gap * (f32)(count - 1)) / (f32)count : a.w;
+        if (count > 1) wdt = std::min(wdt, dp(MENU_TAB_MAX_W_DP));
         return { a.x + (f32)i * (wdt + gap), a.y, wdt, h };
     }
+    static constexpr f32 MENU_TAB_MAX_W_DP = 240.f;
 
     /// Содержимое экрана — под рядом вкладок.
     Rect menuBelowTabs() const {
@@ -1238,7 +1263,11 @@ public:
     // из разговора было нечем. Теперь панель растёт под реплику и
     // ответы — до места под столбцом ресурсов, — а ответы, которым и
     // так тесно, встают в две-три колонки.
-    Rect dialoguePanelFor(f32 contentH) const {
+    //
+    // Ширина — не больше maxW, по середине полосы меню: короткие
+    // ответы в панели во всю ширину стояли строками с пустым хвостом
+    // в две трети.
+    Rect dialoguePanelFor(f32 contentH, f32 maxW = 1e9f) const {
         const f32 pad = dp(theme::SPACE_XL_DP);
         const f32 floorY = bottom() - pad;
         f32 topY = top() + pad;
@@ -1249,8 +1278,9 @@ public:
         const f32 maxH = std::max(0.f, floorY - topY);
         const f32 minH = std::min(maxH, (bottom() - top()) * DIALOGUE_MIN_FRAC);
         const f32 hgt = std::clamp(contentH, minH, maxH);
-        return { menuBandLeft() + pad, floorY - hgt,
-                 (menuBandRight() - menuBandLeft()) - pad * 2.f, hgt };
+        const f32 avail = (menuBandRight() - menuBandLeft()) - pad * 2.f;
+        const f32 wdt = std::min(avail, maxW);
+        return { menuBandLeft() + pad + (avail - wdt) * 0.5f, floorY - hgt, wdt, hgt };
     }
     /// Выше этого панель не бывает: вся высота под столбцом ресурсов.
     f32 dialoguePanelMaxH() const { return dialoguePanelFor(1e9f).h; }
@@ -1277,17 +1307,27 @@ public:
 
     static constexpr f32 DIALOGUE_MIN_FRAC = 0.30f;
     static constexpr u32 DIALOGUE_MAX_COLS = 3;
+    /// Разговор не шире, пока ответы идут одной колонкой: реплика —
+    /// строками по шестьдесят–семьдесят знаков, ответ — рядом с ней.
+    static constexpr f32 DIALOGUE_MAX_W_DP = 720.f;
 
     /// Окно подтверждения: по центру, не шире семидесяти процентов.
-    Rect confirmPanel() const {
-        const f32 wdt = (menuBandRight() - menuBandLeft()) * CONFIRM_W_FRAC;
+    ///
+    /// needW — ширина, которой хватает вопросу: окно по ней, но не уже
+    /// CONFIRM_MIN_W_DP (две кнопки) и не шире семидесяти процентов.
+    /// На планшете «Удалить этот мир?» с двумя кнопками стоял в окне
+    /// на 930 dp. Без needW — во все семьдесят процентов.
+    Rect confirmPanel(f32 needW = 0.f) const {
+        const f32 most = (menuBandRight() - menuBandLeft()) * CONFIRM_W_FRAC;
+        const f32 wdt = needW > 0.f ? std::clamp(needW, std::min(most, dp(CONFIRM_MIN_W_DP)), most)
+                                    : most;
         const f32 hgt = dp(CONFIRM_H_DP);
         return { (w_ - wdt) * 0.5f, (h_ - hgt) * 0.5f, wdt, hgt };
     }
 
     /// Две кнопки внизу окна: отмена слева, подтверждение справа.
-    Rect confirmButton(u32 i) const {
-        const Rect p = confirmPanel();
+    Rect confirmButton(u32 i, f32 needW = 0.f) const {
+        const Rect p = confirmPanel(needW);
         const f32 pad = dp(theme::PANEL_PAD_DP);
         const f32 gap = dp(theme::SPACE_M_DP);
         const f32 bh = dp(theme::TOUCH_PRIMARY_DP);
@@ -1345,7 +1385,7 @@ public:
     static constexpr f32 HURT_ARC_HALF = 0.30f;
     static constexpr f32 HURT_ARC_THICK_DP = 10.f;
 
-    // ---- свободный центр: сюда не залезает ничто ----
+    // ---- свободный центр: сюда не залезает ничто постоянное ----
     Rect clearCenter() const {
         const f32 cw = w_ * theme::HUD_CLEAR_W_FRAC;
         const f32 ch = h_ * theme::HUD_CLEAR_H_FRAC;
@@ -1411,6 +1451,7 @@ public:
     /// закрытия, и при 40 dp она вылезала за полосу.
     static constexpr f32 MENU_TITLE_DP   = theme::TOUCH_REGULAR_DP;
     static constexpr f32 CONFIRM_W_FRAC  = 0.70f;
+    static constexpr f32 CONFIRM_MIN_W_DP = 360.f;
     static constexpr f32 CONFIRM_H_DP    = 220.f;
     static constexpr u32 HOTBAR_SLOTS =   9;   ///< в данных, всегда
     /// Ниже этого пояс не имеет смысла: одна-две ячейки не пояс.

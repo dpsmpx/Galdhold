@@ -478,6 +478,12 @@ struct Engine final : platform::App {
     /// движения и взгляда каждый кадр (injectSticks).
     glm::vec2 padMove_{ 0.f }, padLook_{ 0.f };
 
+    // ---- Меню клавиатурой и геймпадом (К5, W6) ----
+    /// Сторона, которую держат стрелкой или крестовиной; стик — сам.
+    i32  navKey_ = controls::NAV_NONE;
+    controls::MenuNavRepeat navRepeat_{};
+    bool shiftHeld_ = false;
+
     bool evJump_    = false;
     bool evBreak_   = false;
     bool evPlace_   = false;
@@ -2036,6 +2042,84 @@ struct Engine final : platform::App {
     /// Ввод не пальцем — кнопки на экране больше не нужны.
     void noteNonTouchInput() { touchLast_ = false; }
 
+    // ---- Меню клавиатурой и геймпадом (К5, W6) ----
+
+    /// Нажали сторону: шаг сразу, дальше — повтором (menuNavTick).
+    void navPress(i32 d, bool down) {
+        if (down) {
+            ui->navigate((ui::UiSystem::NavDir)d);
+            navKey_ = d;
+            navRepeat_.dir = d;
+            navRepeat_.t = controls::MenuNavRepeat::FIRST_S;
+        } else if (navKey_ == d) {
+            navKey_ = controls::NAV_NONE;
+        }
+    }
+
+    /// Отпустили кнопку, которой в игре держали действие, уже в меню:
+    /// действие отпускается, а не остаётся зажатым до выхода из меню.
+    void releaseIfHeld(controls::Action a) {
+        if (a != controls::Action::Count && held_[(u32)a]) performAction(a, false);
+    }
+
+    bool menuKeyboard(platform::KeyCode k, bool down) {
+        using K = platform::KeyCode;
+        switch (k) {
+            case K::Up:    navPress(0, down); return true;
+            case K::Down:  navPress(1, down); return true;
+            case K::Left:  navPress(2, down); return true;
+            case K::Right: navPress(3, down); return true;
+            case K::Enter: case K::Space:
+                if (down) ui->activateFocus();
+                else      releaseIfHeld(binds_.actionForKey(k));
+                return true;
+            case K::Tab:
+                if (down) ui->cycleTab(shiftHeld_ ? -1 : 1);
+                else      releaseIfHeld(binds_.actionForKey(k));
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    bool menuPad(platform::Key k, bool down) {
+        using P = platform::Key;
+        switch (k) {
+            case P::PadUp:    navPress(0, down); return true;
+            case P::PadDown:  navPress(1, down); return true;
+            case P::PadLeft:  navPress(2, down); return true;
+            case P::PadRight: navPress(3, down); return true;
+            case P::PadA:
+                if (down) ui->activateFocus();
+                else      releaseIfHeld(binds_.actionForPad(k));
+                return true;
+            case P::PadB:
+                if (down) ui->onBackPressed();
+                else      releaseIfHeld(binds_.actionForPad(k));
+                return true;
+            case P::PadL1: case P::PadR1:
+                if (down) ui->cycleTab(k == P::PadL1 ? -1 : 1);
+                else      releaseIfHeld(binds_.actionForPad(k));
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /// Каждый кадр: держат сторону (или наклонили левый стик) — шаг с
+    /// повтором; не в меню или пишут текст — повтор сброшен.
+    void menuNavTick(f32 dt) {
+        if (!ui || !ui->menuNavActive() || ui->textEntryActive()) {
+            navRepeat_ = {};
+            navKey_ = controls::NAV_NONE;
+            return;
+        }
+        i32 held = navKey_;
+        if (held == controls::NAV_NONE) held = controls::stickNavDir(padMove_.x, -padMove_.y);
+        const i32 d = navRepeat_.update(held, dt);
+        if (d != controls::NAV_NONE) ui->navigate((ui::UiSystem::NavDir)d);
+    }
+
     /// Кадр главного меню: мир живёт как фон, игры нет.
     ///
     /// Ни ввода, ни физики игрока, ни появления мобов, ни их ИИ, ни
@@ -3469,6 +3553,8 @@ struct Engine final : platform::App {
         }
         // У пальца наведения нет.
         if (!e.mouse && ui) ui->clearHover();
+        // Палец или мышь — фокус клавиш прячется (К5, W6).
+        if (ui) ui->pointerInput();
         touch.onTouch(e);
     }
 
@@ -3483,6 +3569,7 @@ struct Engine final : platform::App {
             if (ui) ui->clearHover();
         } else if (ui) {
             ui->setHover(x, y);
+            ui->pointerInput();
         }
     }
 
@@ -3546,6 +3633,7 @@ struct Engine final : platform::App {
     // игрока (controls::Bindings): действия, движение и взгляд.
     bool onKeyboard(platform::KeyCode k, bool down) override {
         noteNonTouchInput();
+        if (k == platform::KeyCode::LShift || k == platform::KeyCode::RShift) shiftHeld_ = down;
         // Экран «Клавиши и кнопки» ждёт клавишу — она его, вся, даже F11
         // и Esc: закреплённую он отклонит с подписью, Esc — отмена.
         if (ui && ui->bindCaptureActive()) {
@@ -3570,6 +3658,9 @@ struct Engine final : platform::App {
             if (down) ui->typeKey(k);
             return true;
         }
+        // Меню: стрелки — фокус, Enter и Пробел — нажать, Tab — вкладки
+        // (К5, W6). Прочие клавиши — как в игре: «I» закрывает сумку.
+        if (ui && ui->menuNavActive() && menuKeyboard(k, down)) return true;
         // Esc — «назад», F3 — окно отладки: закреплены, платформа пришлёт
         // их кнопками (onKey).
         if (k == platform::KeyCode::Escape || k == platform::KeyCode::F3) return false;
@@ -3716,6 +3807,9 @@ struct Engine final : platform::App {
             if (down) ui->capturePad(k);
             return true;
         }
+        // Меню: крестовина — фокус, A — нажать, B — назад, L1/R1 —
+        // вкладки (К5, W6). Прочие кнопки — как в игре.
+        if (ui && ui->menuNavActive() && menuPad(k, down)) return true;
         switch (k) {
             case Key::Back:
                 // Назад закрывает открытый экран, а не приложение.
@@ -3797,6 +3891,7 @@ struct Engine final : platform::App {
         lastTime = now;
         if (dt > 0.1f) dt = 0.1f;
         if (dt < 0.f)  dt = 0.f;
+        menuNavTick(dt);
 
         // Время отсчитывается от старта приложения: секунды от
         // эпохи (~1.75e9) во float дают шаг дискретизации ~128 с,

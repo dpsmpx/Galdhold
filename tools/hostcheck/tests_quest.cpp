@@ -1387,8 +1387,9 @@ void testQuestRewardsReachThePlayer() {
                   (unsigned)world::WOOD, (unsigned)woodItem,
                   (unsigned)world::WOOD, items::items().name(world::WOOD));
     check(woodItem != world::WOOD && woodItem == items::ITEM_WOOD, m);
-    check(leavesItem == items::ITEM_LEAVES && (u16)world::WOOD == items::ITEM_LEAVES,
-          "и именно листва носит номер, равный номеру блока дерева");
+    check(leavesItem == items::ITEM_NONE && (u16)world::WOOD == items::ITEM_LEAVES,
+          "и именно листья носят номер, равный номеру блока дерева "
+          "(а блок листвы предметом не становится)");
     check(oreItem == items::ITEM_IRON_ORE && oreItem != items::ITEM_IRON_INGOT,
           "руда переводится в руду, а не в слиток с тем же номером");
 

@@ -125,8 +125,9 @@ void harvestDrops(u16 blockId, u32 felled, std::vector<ItemStack>& out, u64 key)
             if (chance(0, 0.08f)) add(out, ITEM_FLINT, 1);
             return;
 
-        // С кроны — листва, ветки и изредка яблоко. Ветки — рукояти
-        // всех инструментов, и отламываются они голыми руками.
+        // С кроны — листья, ветки и изредка яблоко; сам блок листвы в
+        // руки не идёт. Ветки — рукояти всех инструментов, и
+        // отламываются они голыми руками.
         case world::LEAVES:
             add(out, ITEM_LEAVES, 1);
             if (chance(0, 0.5f))  add(out, ITEM_STICK, 1);
