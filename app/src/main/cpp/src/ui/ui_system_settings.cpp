@@ -547,6 +547,28 @@ BindsLayout UiSystem::bindsLayout() const {
     const f32 pad = layout_.dp(theme::PANEL_PAD_DP);
     const f32 gap = layout_.dp(theme::SPACE_M_DP);
     const f32 lineH = ui_.lineStep(theme::TEXT_LABEL);
+    L.keys = desktop_;
+
+    // Таблица — по содержимому, а не во всю область: имя действия
+    // слева и его клавиша справа стояли через полэкрана, а в ячейке
+    // шириной 210 dp была одна буква. Колонка имён — по самому
+    // длинному имени, ячейки — BINDS_CELL_MAX_DP; панель по центру.
+    bool narrowed = false;
+    {
+        f32 nameNeed = 0.f;
+        for (controls::Action a : bindRows())
+            nameNeed = std::max(nameNeed, ui_.textWidth(cfg::tr(controls::actionTitle(a)),
+                                                        theme::TEXT_BODY));
+        nameNeed += layout_.dp(theme::SPACE_L_DP);
+        const f32 cell = layout_.dp(BINDS_CELL_MAX_DP);
+        const f32 tableW = nameNeed + (cell + gap) * (L.keys ? 2.f : 1.f);
+        const f32 panelW = tableW + pad * 2.f;
+        if (panelW < L.panel.w) {
+            L.panel.x += (L.panel.w - panelW) * 0.5f;
+            L.panel.w = panelW;
+            narrowed = true;
+        }
+    }
     const f32 x = L.panel.x + pad, w = L.panel.w - pad * 2.f;
     L.head   = { x, L.panel.y + pad, w, lineH };
     L.status = { x, L.panel.y + L.panel.h - pad - lineH, w, lineH };
@@ -556,9 +578,10 @@ BindsLayout UiSystem::bindsLayout() const {
     L.rowGap = layout_.dp(theme::SPACE_S_DP);
     L.scroll = bindsScroll.offset;
     // Колонки: имя — что осталось; клавиша и кнопка — по доле, но не
-    // уже цели касания с подписью «Левый Shift».
-    L.keys = desktop_;
-    const f32 cellW = std::max(layout_.dp(BINDS_CELL_MIN_DP), w * (L.keys ? 0.26f : 0.34f));
+    // уже цели касания с подписью «Левый Shift» и не шире потолка.
+    const f32 cellW = narrowed ? layout_.dp(BINDS_CELL_MAX_DP)
+                               : std::clamp(w * (L.keys ? 0.26f : 0.34f), layout_.dp(BINDS_CELL_MIN_DP),
+                                            layout_.dp(BINDS_CELL_MAX_DP));
     L.padW = cellW;
     L.padX = x + w - cellW;
     if (L.keys) {
@@ -612,10 +635,10 @@ bool UiSystem::capturePad(platform::Key k) {
 }
 
 void UiSystem::drawInputBindsScreen() {
-    drawMenuBackdrop(T(StrKey::Binds_Title));
+    const BindsLayout L = bindsLayout();
+    drawMenuBackdrop(T(StrKey::Binds_Title), &L.panel);
     drawCloseButton([this]() { bindCapture_ = BindCapture{}; closeToPrevious(); });
 
-    const BindsLayout L = bindsLayout();
     drawButton(L.resetBtn, T(StrKey::Settings_ResetLayout), ButtonTone::Normal, true, [this]() {
         bindCapture_ = BindCapture{};
         askConfirm(T(StrKey::Binds_ResetAsk), T(StrKey::Settings_ResetLayout), [this]() {

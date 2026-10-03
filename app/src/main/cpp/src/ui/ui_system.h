@@ -1521,6 +1521,9 @@ private:
     static constexpr f32 BINDS_RESET_W_DP = 160.f;
     /// Ячейка клавиши не уже этого: «Левый Shift» и «Нажмите клавишу».
     static constexpr f32 BINDS_CELL_MIN_DP = 120.f;
+    /// И не шире: в ячейке одна клавиша — «W», «A», «L1». На мониторе
+    /// она была 210 dp, на телефоне — 290.
+    static constexpr f32 BINDS_CELL_MAX_DP = 180.f;
     static constexpr f32 BINDS_DENIED_S = 2.f;
     void drawDebugScreen();
     void drawDebugPage(const Rect& area);

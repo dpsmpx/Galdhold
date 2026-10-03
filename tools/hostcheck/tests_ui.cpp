@@ -4401,6 +4401,21 @@ void testCompactMenuWindows() {
         std::snprintf(m, sizeof(m), "%dx%d%s: колонка настроек %.0f dp", sz.w, sz.h,
                       sz.pc ? " ПК" : "", (double)(L.colW / set.sys.layout().dp(1.f)));
         check(L.colW <= set.sys.layout().dp(ui::UiSystem::SETTINGS_COL_MAX_DP) + 0.5f, m);
+
+        // «Клавиши и кнопки»: в ячейке одна клавиша — ячейка не шире
+        // 180 dp, таблица по содержимому и по середине.
+        UiRig bnd(sz.w, sz.h, sz.dpi, sz.pc);
+        bnd.sys.screen = ui::Screen::InputBinds;
+        bnd.frame();
+        const ui::BindsLayout B = bnd.sys.bindsLayout();
+        const ui::Rect ba = bnd.sys.layout().menuArea();
+        const f32 bdp = bnd.sys.layout().dp(1.f);
+        std::snprintf(m, sizeof(m), "%dx%d%s: ячейка клавиши %.0f dp, таблица %.0f из %.0f dp",
+                      sz.w, sz.h, sz.pc ? " ПК" : "", (double)(B.padW / bdp),
+                      (double)(B.panel.w / bdp), (double)(ba.w / bdp));
+        check(B.padW <= bdp * 180.f + 0.5f && (!B.keys || B.keyW <= bdp * 180.f + 0.5f)
+              && B.panel.w < ba.w - 0.5f
+              && std::fabs((B.panel.x + B.panel.w * 0.5f) - (ba.x + ba.w * 0.5f)) <= bdp * 2.f, m);
     }
 
     // На планшете все вкладки влезают — и окно настроек по самой
