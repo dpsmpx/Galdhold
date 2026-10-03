@@ -224,6 +224,9 @@ struct Opts {
     /// Надетая экипировка и выбранная кираса в сумке: видно ячейки
     /// брони и строку того, что вещь даёт.
     bool armor = false;
+    /// Выбранная ячейка сумки (номер слота, -1 — как задано выше):
+    /// карточка предмета у неё.
+    i32  select = -1;
     /// Удар по блоку: набитая доля, 0 — не бьют. Показывает полосу
     /// под прицелом.
     f32  mining = 0.f;
@@ -445,6 +448,7 @@ int main(int argc, char** argv) {
         else if (k == "--items")  o.items = true;
         else if (k == "--worn")   o.worn = true;
         else if (k == "--armor")  o.armor = true;
+        else if (k == "--select") o.select = std::atoi(next());
         else if (k == "--mining") o.mining = (f32)std::atof(next());
         else if (k == "--pickups") o.pickups = true;
         else if (k == "--station") o.station = std::atoi(next());
@@ -688,6 +692,7 @@ int main(int argc, char** argv) {
             sys.selectedInvSlot = 0;
         }
     }
+    if (o.select >= 0) sys.selectedInvSlot = o.select;
     if (o.station > 0) sys.nearbyStation = (crafting::StationType)o.station;
     // На экране ремесла выбрана первая строка: подробности справа
     // пустыми не снимешь.

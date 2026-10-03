@@ -1340,10 +1340,11 @@ public:
     // Инвентарь
     // ============================================================
     //
-    // Сумка, экипировка и пояс — во всю ширину области; сведения о
-    // выбранном предмете — карточкой рядом с его ячейкой
-    // (UiSystem::drawItemDetails): игрок должен понимать, что это и
-    // можно ли с этим что-то сделать, не гадая по цвету рамки.
+    // Сумка, экипировка и пояс — компактным окном по содержимому
+    // (invLayout); сведения о выбранном предмете — карточкой рядом с
+    // его ячейкой (UiSystem::drawItemDetails): игрок должен понимать,
+    // что это и можно ли с этим что-то сделать, не гадая по цвету
+    // рамки.
     /// Высота строки текста ступени `scale` в пикселях — как её
     /// считает UiContext::textHeight: буквы идут по TEXT_DP_PER_UNIT
     /// точек на единицу ступени, с округлением пикселя шрифта.
@@ -1351,19 +1352,122 @@ public:
         const f32 g = std::floor(scale * dp(theme::TEXT_DP_PER_UNIT) + 0.5f);
         return 7.f * (g < 1.f ? 1.f : g);
     }
-    /// Ячейки сумки — во всю ширину области.
+
+    /// Форма сумки.
+    enum class InvShape : u8 {
+        Column,   ///< во всю ширину: сумка, под ней экипировка, под ней пояс
+        Square,   ///< окно: сумка рядами по поясу, справа экипировка, под сумкой пояс
+        Wide,     ///< окно: сумка рядами по 16, под ней экипировка и пояс одним рядом
+    };
+
+    /// Где лежат сетки сумки.
+    struct InvLayout {
+        InvShape shape = InvShape::Column;
+        Rect view;             ///< окно прокрутки: сетки рисуются в нём
+        Rect block;            ///< содержимое целиком, без прокрутки
+        bool fits = false;     ///< всё влезает без прокрутки
+        CellGrid bag, equip, belt;   ///< при нулевой прокрутке
+        f32 contentH = 0.f;    ///< высота содержимого вместе с хвостом
+        bool packed() const { return shape != InvShape::Column; }
+    };
+
+    /// Сумка — окном по содержимому, а не во весь экран.
     ///
-    /// Треть ширины раньше держала колонка сведений; теперь та
-    /// всплывает снизу и только при выбранном предмете, а ширина
-    /// вернулась ячейкам. Вместе со сжатым столбцом HUD это и
-    /// убрало недоступные ячейки: их было тринадцать из двадцати
-    /// семи на 1280x720.
+    /// Число ячеек постоянное, а окно было во весь экран: на мониторе
+    /// и планшете сумка ложилась рядами вдоль верха, а ниже пустело
+    /// полэкрана под рамкой (решение автора, 3 октября 2026). Теперь
+    /// ячейки — обычного размера, а уложены плотно, и окно — по ним,
+    /// посередине области, как у паузы (подложка — `menuSheetAround`).
+    /// Первая форма, что влезает целиком:
     ///
-    /// Высота берётся вся: экипировка и пояс идут под сумкой, и на
-    /// узком экране до них докручивают (`UiSystem::invScroll`, та же
-    /// `ui::Scroll`, что у ремесла и журнала), а не отнимают место у
-    /// ячеек. Отнять пробовал: сумка тогда теряла все двадцать семь.
-    Rect invLeft() const { return menuArea(); }
+    /// - Square — сумка рядами по ширине пояса (9 x 3), справа от неё
+    ///   экипировка столбцами той же высоты (2 x 3), под сумкой пояс:
+    ///   монитор, планшет;
+    /// - Wide — сумка рядами по 16, под ней одним рядом экипировка,
+    ///   пустая ячейка и пояс: телефон, где Square не влезает в высоту;
+    /// - Column — прежний столбец во всю ширину: экипировка и пояс
+    ///   под сумкой отдельными рядами. Не влезает в высоту —
+    ///   листается (`UiSystem::invScroll`), а не отнимает место у
+    ///   ячеек: отнять пробовал, сумка тогда теряла все двадцать семь.
+    ///
+    /// Карточка предмета встаёт у ячейки в пределах окна
+    /// (UiSystem::drawItemDetails): у Wide места сбоку хватает кнопкам
+    /// в ряд, у Square карточка у средних ячеек ставит их столбиком.
+    /// `tailH` — высота того, что идёт под поясом (кнопка сортировки,
+    /// если ей не хватило строки заголовка).
+    InvLayout invLayout(u32 bagN, u32 equipN, u32 beltN, f32 tailH = 0.f) const {
+        const Rect a = menuArea();
+        const f32 cell = dp(theme::TOUCH_REGULAR_DP);
+        const f32 gap = dp(theme::SPACE_S_DP);
+        // Между сетками — место под подпись: её высота от плотности
+        // зависит, и зазор в 16 dp, в который она раньше помещалась,
+        // крупные буквы уже не вмещают — подпись легла бы на ячейки.
+        const f32 stripGap = textPx(theme::TEXT_LABEL) + gap * 2.f;
+        const auto span = [&](u32 n) { return (f32)n * (cell + gap) - gap; };
+        // Полпикселя запаса: область ровно в N ячеек не должна терять
+        // столбец или ряд на округлении.
+        const f32 slack = 0.5f;
+        const auto grid = [&](f32 x, f32 y, u32 cols, u32 rows, u32 n) {
+            return cellGrid({ x, y, span(cols) + slack, span(rows) + slack }, n);
+        };
+        // Окно посередине области.
+        const auto centred = [&](InvLayout& L, f32 w, f32 h) {
+            L.fits = w <= a.w + slack && h <= a.h + slack;
+            const f32 x = a.x + std::floor((a.w - w) * 0.5f);
+            const f32 y = a.y + std::floor((a.h - h) * 0.5f);
+            L.view = L.block = { x, y, w, h };
+            L.contentH = h;
+            return L.fits;
+        };
+
+        // ---- Square ----
+        {
+            InvLayout L;
+            L.shape = InvShape::Square;
+            const u32 cols = beltN ? beltN : 1;
+            const u32 rows = (bagN + cols - 1) / cols;
+            const u32 eqCols = rows ? (equipN + rows - 1) / rows : equipN;
+            const f32 side = dp(theme::SPACE_XL_DP);
+            const f32 w = span(cols) + side + span(eqCols);
+            const f32 h = stripGap + span(rows) + stripGap + cell + tailH;
+            if (centred(L, w, h)) {
+                const f32 x = L.block.x, y = L.block.y + stripGap;
+                L.bag = grid(x, y, cols, rows, bagN);
+                L.equip = grid(x + span(cols) + side, y, eqCols, rows, equipN);
+                L.belt = grid(x, y + span(rows) + stripGap, cols, 1, beltN);
+                return L;
+            }
+        }
+        // ---- Wide ----
+        {
+            InvLayout L;
+            L.shape = InvShape::Wide;
+            const u32 cols = equipN + 1 + beltN;
+            const u32 rows = (bagN + cols - 1) / cols;
+            const f32 h = span(rows) + stripGap + cell + tailH;
+            if (centred(L, span(cols), h)) {
+                const f32 x = L.block.x, y = L.block.y;
+                const f32 rowY = y + span(rows) + stripGap;
+                L.bag = grid(x, y, cols, rows, bagN);
+                L.equip = grid(x, rowY, equipN, 1, equipN);
+                L.belt = grid(x + (f32)(equipN + 1) * (cell + gap), rowY, beltN, 1, beltN);
+                return L;
+            }
+        }
+        // ---- Column ----
+        InvLayout L;
+        L.view = a;
+        L.bag = cellGrid(a, bagN);
+        const Rect mb = L.bag.bounds();
+        L.equip = cellGrid({ a.x, mb.y + mb.h + stripGap, a.w, cell }, equipN);
+        const Rect eb = L.equip.bounds();
+        L.belt = cellGrid({ a.x, eb.y + eb.h + stripGap, a.w, cell }, beltN);
+        const Rect hb = L.belt.bounds();
+        L.contentH = hb.y + hb.h + tailH - a.y;
+        L.fits = L.contentH <= a.h + slack;
+        L.block = { a.x, a.y, a.w, std::min(L.contentH, a.h) };
+        return L;
+    }
 
 
     // ---- отметки урона: дуги по краю свободного центра ----

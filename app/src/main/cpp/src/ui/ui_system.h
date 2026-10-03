@@ -809,6 +809,9 @@ public:
     PauseLayout pauseLayout() const;
     MainMenuLayout mainMenuLayout() const;
     PresentationLayout presentationLayout() const;
+    /// Сетки сумки — ровно те, по которым она рисуется и ловит
+    /// касания, при нулевой прокрутке (HudLayout::invLayout).
+    HudLayout::InvLayout inventoryLayout() const;
     /// Кнопка ремесла в строке заголовка сумки.
     Rect inventoryCraftButton() const {
         return layout_.titleAction(MODE_BUTTON_W_DP);

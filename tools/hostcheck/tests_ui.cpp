@@ -608,7 +608,8 @@ void testCompactHudUnderMenus() {
         // Это и есть то, ради чего столбец сжимается. Проверяется на
         // ВСЕХ размерах: дыру создаёт как раз тот экран, который не
         // посмотрели.
-        const auto g = lean.cellGrid(lean.invLeft(), items::INV_MAIN_SLOTS);
+        const auto g = lean.invLayout(items::INV_MAIN_SLOTS, items::INV_ARMOR_SLOTS + items::INV_ACC_SLOTS,
+                                      items::INV_HOTBAR_SLOTS).bag;
         if (g.overflow() > 0) {
             ++unreachable;
             if (g.overflow() > worstCount) { worstCount = g.overflow(); worst = sz.name; }
@@ -736,8 +737,16 @@ void testCompactHudUnderMenus() {
         const ui::HudLayout L(1280.f, 720.f,
                               ui::theme::Metrics::fromDensityDpi(320),
                               ui::SafeInsets{});
-        check(std::fabs(L.invLeft().w - L.menuArea().w) < 0.01f,
-              "ячейки сумки занимают всю ширину области");
+        const auto IL = L.invLayout(items::INV_MAIN_SLOTS, items::INV_ARMOR_SLOTS + items::INV_ACC_SLOTS,
+                                    items::INV_HOTBAR_SLOTS);
+        // Места под сведения не держит ни одна форма: столбец — во всю
+        // ширину области, окно — ровно по своим ячейкам.
+        f32 right = IL.block.x;
+        for (const ui::HudLayout::CellGrid* g : { &IL.bag, &IL.equip, &IL.belt })
+            right = std::max(right, g->bounds().x + g->bounds().w);
+        check(IL.packed() ? std::fabs(right - (IL.block.x + IL.block.w)) < 1.f
+                          : std::fabs(IL.view.w - L.menuArea().w) < 0.01f,
+              "ячейки сумки занимают всю ширину своего окна");
     }
 }
 
@@ -851,7 +860,7 @@ void testInventoryScrolls() {
             // СКОЛЬКО там нарисовано, различается: вверху списка
             // видны три ряда сумки, внизу — экипировка и пояс,
             // которых пятнадцать ячеек на две полосы.
-            const ui::Rect view = sys.layout().invLeft();
+            const ui::Rect view = sys.inventoryLayout().view;
             u32 n = 0;
             for (const ui::UiVertex& v : sys.frameVertices()) {
                 const f32 py = (v.pos.y * 0.5f + 0.5f) * (f32)H;
@@ -876,7 +885,7 @@ void testInventoryScrolls() {
             sys.buildFrame(pl, wd, 60.f);
             sys.scrollInventoryTo(offset);
             sys.buildFrame(pl, wd, 60.f);
-            const ui::Rect v = sys.layout().invLeft();
+            const ui::Rect v = sys.inventoryLayout().view;
             const ui::Rect t = sys.layout().menuTitle();
             u32 n = 0;
             for (const ui::UiVertex& vx : sys.frameVertices()) {
@@ -942,8 +951,7 @@ void testInventoryScrolls() {
         frame();
 
         const ui::HudLayout& L = sys.layout();
-        const ui::Rect view = L.invLeft();
-        const auto grid = L.cellGrid(view, items::INV_MAIN_SLOTS);
+        const auto grid = sys.inventoryLayout().bag;
 
         // ---- Пустое место листает ----
         //
@@ -4772,7 +4780,7 @@ void testItemCardBesideItsCell() {
             rig.sys.screen = ui::Screen::Inventory;
             rig.sys.selectedInvSlot = (i32)slot;
             rig.frame();
-            const ui::Rect view = rig.sys.layout().invLeft();
+            const ui::Rect view = rig.sys.inventoryLayout().view;
             ui::Rect cell = rig.sys.inventorySelectedCell();
             // Ячейка под краем — докрутить до неё, как это сделает игрок.
             if (cell.y < view.y || cell.y + cell.h > view.y + view.h) {
@@ -4782,15 +4790,18 @@ void testItemCardBesideItsCell() {
                 cell = rig.sys.inventorySelectedCell();
             }
             const ui::Rect c = rig.sys.inventoryCardRect();
+            // Карточка — в подложке окна: у окна по содержимому та
+            // уже экрана (решение автора, 3 октября 2026).
+            const ui::Rect sh = rig.sys.menuSheetRect();
             ++seen;
             const bool shown = c.w > 0.f && c.h > 0.f;
-            const bool inside = c.x >= view.x - 0.5f && c.y >= view.y - 0.5f &&
-                                c.x + c.w <= view.x + view.w + 0.5f &&
-                                c.y + c.h <= view.y + view.h + 0.5f;
+            const bool inside = c.x >= sh.x - 0.5f && c.y >= sh.y - 0.5f &&
+                                c.x + c.w <= sh.x + sh.w + 0.5f &&
+                                c.y + c.h <= sh.y + sh.h + 0.5f;
             const f32 ix = std::min(c.x + c.w, cell.x + cell.w) - std::max(c.x, cell.x);
             const f32 iy = std::min(c.y + c.h, cell.y + cell.h) - std::max(c.y, cell.y);
             const bool overCell = ix > 0.5f && iy > 0.5f;
-            const bool leftHalf = cell.x + cell.w * 0.5f < view.x + view.w * 0.5f;
+            const bool leftHalf = cell.x + cell.w * 0.5f < sh.x + sh.w * 0.5f;
             const bool sideOk = leftHalf ? c.x >= cell.x + cell.w - 0.5f
                                          : c.x + c.w <= cell.x + 0.5f;
             if (shown && inside && !overCell && sideOk) continue;
@@ -4798,14 +4809,150 @@ void testItemCardBesideItsCell() {
             char m[200];
             std::snprintf(m, sizeof(m), "%dx%d @%d, ячейка %u: карточка %s%s%s%s",
                           sz.w, sz.h, sz.dpi, slot, shown ? "" : "не показана ",
-                          inside ? "" : "вне сумки ", overCell ? "поверх ячейки " : "",
+                          inside ? "" : "вне подложки ", overCell ? "поверх ячейки " : "",
                           sideOk ? "" : "не с той стороны");
             check(false, m);
         }
     }
     char m[160];
-    std::snprintf(m, sizeof(m), "проверено %d положений: карточка сбоку, в сумке, не поверх", seen);
+    std::snprintf(m, sizeof(m), "проверено %d положений: карточка сбоку, в подложке, не поверх", seen);
     check(bad == 0, m);
+}
+
+// ------------------------------------------------------------
+// Сумка — компактным окном (решение автора, 3 октября 2026).
+//
+// Число ячеек постоянное, а окно было во весь экран: на мониторе сумка
+// ложилась двумя рядами вдоль верха, и ниже пустело полэкрана под
+// рамкой. Теперь, где влезает ряд «экипировка — пояс», окно по
+// содержимому: ячейки обычного размера, блок посередине, подложка
+// по нему, карточка предмета — у ячейки и в подложке.
+// ------------------------------------------------------------
+void testInventoryIsCompactWindow() {
+    group("сумка: окно по содержимому, а не во весь экран");
+
+    struct Sz { i32 w, h, dpi; bool desktop; };
+    const Sz SIZES[] = { { 2560, 1440, 160, true }, { 1920, 1080, 160, true },
+                         { 2400, 1080, 420, false }, { 2560, 1600, 280, false } };
+    // Ячейки по краям и посередине каждой сетки: у средней ячейки
+    // сумки места для карточки меньше всего.
+    const u32 SLOTS[] = { items::INV_MAIN_OFFSET + 0,  items::INV_MAIN_OFFSET + 7,
+                          items::INV_MAIN_OFFSET + 8,  items::INV_MAIN_OFFSET + 15,
+                          items::INV_MAIN_OFFSET + 16, items::INV_MAIN_OFFSET + 26,
+                          items::INV_ARMOR_OFFSET,     items::INV_ARMOR_OFFSET + 5,
+                          items::INV_HOTBAR_OFFSET,    items::INV_HOTBAR_OFFSET + 4,
+                          items::INV_HOTBAR_OFFSET + 8 };
+    const auto wasLanguage = config::L().language();
+    char m[220];
+    for (const Sz& sz : SIZES) {
+        UiRig rig(sz.w, sz.h, sz.dpi, sz.desktop);
+        rig.sys.screen = ui::Screen::Inventory;
+        rig.frame();
+        const ui::HudLayout& L = rig.sys.layout();
+        const auto IL = rig.sys.inventoryLayout();
+        const ui::Rect full = L.menuSheet();
+        const ui::Rect sh = rig.sys.menuSheetRect();
+        std::snprintf(m, sizeof(m), "%dx%d @%d: окно по содержимому (%s) — уже и ниже экрана "
+                      "(%.0fx%.0f из %.0fx%.0f)", sz.w, sz.h, sz.dpi,
+                      IL.shape == ui::HudLayout::InvShape::Square ? "Square"
+                      : IL.shape == ui::HudLayout::InvShape::Wide ? "Wide" : "Column",
+                      (double)sh.w, (double)sh.h, (double)full.w, (double)full.h);
+        check(IL.packed() && IL.fits && sh.w < full.w - 1.f && sh.h < full.h - 1.f, m);
+
+        // Блок посередине области, как у паузы.
+        const ui::Rect a = L.menuArea();
+        const f32 dx = (IL.block.x + IL.block.w * 0.5f) - (a.x + a.w * 0.5f);
+        const f32 dy = (IL.block.y + IL.block.h * 0.5f) - (a.y + a.h * 0.5f);
+        std::snprintf(m, sizeof(m), "%dx%d: блок посередине (сдвиг %.1f, %.1f)",
+                      sz.w, sz.h, (double)dx, (double)dy);
+        check(std::fabs(dx) <= 1.f && std::fabs(dy) <= 1.f, m);
+
+        // Содержимое не сжато: ячейка — обычная, все 42 — в подложке.
+        const f32 cell = L.dp(ui::theme::TOUCH_REGULAR_DP);
+        bool sized = true, inside = true;
+        for (const ui::HudLayout::CellGrid* g : { &IL.bag, &IL.equip, &IL.belt }) {
+            if (std::fabs(g->cell - cell) > 0.01f) sized = false;
+            for (u32 i = 0; i < g->total; ++i) {
+                const ui::Rect r = g->at(i);
+                if (r.x < sh.x || r.y < sh.y || r.x + r.w > sh.x + sh.w || r.y + r.h > sh.y + sh.h)
+                    inside = false;
+            }
+        }
+        check(sized, "ячейки — обычного размера, не сжаты");
+        check(inside, "все 42 ячейки — в подложке");
+        // Плотнее: сетки не налезают друг на друга, а рядом с сумкой
+        // нет полосы в ширину экрана.
+        const ui::Rect eb = IL.equip.bounds(), hb = IL.belt.bounds(), bb = IL.bag.bounds();
+        check(!rectsOverlap(eb, hb) && !rectsOverlap(eb, bb) && !rectsOverlap(hb, bb),
+              "сетки сумки, экипировки и пояса не налезают друг на друга");
+        if (IL.shape == ui::HudLayout::InvShape::Square)
+            check(eb.x > bb.x + bb.w && std::fabs(eb.y - bb.y) < 0.5f && hb.y > bb.y + bb.h &&
+                  std::fabs(hb.w - bb.w) < 0.5f,
+                  "Square: экипировка справа от сумки, пояс под ней той же ширины");
+        else
+            check(std::fabs(eb.y - hb.y) < 0.5f && eb.x + eb.w < hb.x && eb.y > bb.y + bb.h,
+                  "Wide: экипировка и пояс — одним рядом под сумкой");
+
+        // Карточка с самыми длинными подписями — у каждой ячейки и в
+        // подложке, текст не мельче Label (§9).
+        config::L().setLanguage(config::Language::Russian);
+        int bad = 0;
+        for (u32 slot : SLOTS) {
+            auto* inv = rig.pl.inventory();
+            if (!inv) { check(false, "у игрока нет сумки"); return; }
+            items::ItemStack st;
+            st.itemId = (slot >= items::INV_ARMOR_OFFSET &&
+                         slot < items::INV_ARMOR_OFFSET + items::INV_ARMOR_SLOTS)
+                ? items::ITEM_IRON_CHESTPLATE : items::ITEM_IRON_INGOT;
+            st.count = 5;
+            inv->at(slot) = st;
+            rig.sys.selectedInvSlot = (i32)slot;
+            std::vector<ui::UiContext::TextRun> runs;
+            rig.sys.setTextRunSink(&runs);
+            rig.frame();
+            rig.sys.setTextRunSink(nullptr);
+            const ui::Rect c = rig.sys.inventoryCardRect();
+            const ui::Rect s2 = rig.sys.menuSheetRect();
+            const ui::Rect sel = rig.sys.inventorySelectedCell();
+            const bool shown = c.w > 0.f;
+            const bool in = c.x >= s2.x - 0.5f && c.y >= s2.y - 0.5f &&
+                            c.x + c.w <= s2.x + s2.w + 0.5f && c.y + c.h <= s2.y + s2.h + 0.5f;
+            const bool beside = c.x >= sel.x + sel.w - 0.5f || c.x + c.w <= sel.x + 0.5f;
+            // Текст карточки — от её названия: под карточкой видны
+            // числа соседних ячеек, они не её.
+            bool readable = true, titled = false;
+            const f32 minH = L.textPx(ui::theme::TEXT_LABEL) - 0.5f;
+            const std::string name = items::items().name(st.itemId);
+            for (const auto& t : runs) {
+                const f32 cx = t.x + t.w * 0.5f, cy = t.y + t.h * 0.5f;
+                const bool onCard = cx > c.x && cx < c.x + c.w && cy > c.y && cy < c.y + c.h;
+                if (onCard && t.s == name) titled = true;
+                if (titled && onCard && t.h < minH) readable = false;
+            }
+            readable = readable && titled;
+            inv->at(slot) = items::ItemStack{};
+            if (shown && in && beside && readable) continue;
+            ++bad;
+            std::snprintf(m, sizeof(m), "%dx%d, ячейка %u: карточка %s%s%s%s", sz.w, sz.h, slot,
+                          shown ? "" : "не показана ", in ? "" : "вне подложки ",
+                          beside ? "" : "поверх ячейки ", readable ? "" : "с мелким текстом");
+            check(false, m);
+        }
+        rig.sys.selectedInvSlot = -1;
+        config::L().setLanguage(wasLanguage);
+        std::snprintf(m, sizeof(m), "%dx%d: карточка у каждой ячейки — в подложке", sz.w, sz.h);
+        check(bad == 0, m);
+    }
+
+    // Узкое окно — прежний столбец во всю ширину.
+    {
+        UiRig rig(1280, 720, 320);
+        rig.sys.screen = ui::Screen::Inventory;
+        rig.frame();
+        const auto IL = rig.sys.inventoryLayout();
+        check(!IL.packed() && std::fabs(IL.view.w - rig.sys.layout().menuArea().w) < 0.01f,
+              "1280x720 @320: ряд «экипировка — пояс» не влез — сумка во всю ширину");
+    }
 }
 
 // ------------------------------------------------------------
@@ -6724,16 +6871,17 @@ void testInventoryShowsEverySlot() {
         const ui::HudLayout L(sz.w, sz.h,
                               ui::theme::Metrics::fromDensityDpi(sz.dpi),
                               ui::SafeInsets{});
-        const ui::Rect left = L.invLeft();
+        const auto IL = L.invLayout(items::INV_MAIN_SLOTS, items::INV_ARMOR_SLOTS + items::INV_ACC_SLOTS,
+                                    items::INV_HOTBAR_SLOTS);
 
-        struct Part { const char* name; u32 count; };
+        struct Part { const char* name; u32 count; ui::HudLayout::CellGrid g; };
         const Part parts[] = {
-            { "сумка",      items::INV_MAIN_SLOTS },
-            { "экипировка", items::INV_ARMOR_SLOTS + items::INV_ACC_SLOTS },
-            { "пояс",       items::INV_HOTBAR_SLOTS },
+            { "сумка",      items::INV_MAIN_SLOTS, IL.bag },
+            { "экипировка", items::INV_ARMOR_SLOTS + items::INV_ACC_SLOTS, IL.equip },
+            { "пояс",       items::INV_HOTBAR_SLOTS, IL.belt },
         };
         for (const auto& pt : parts) {
-            const auto g = L.cellGrid(left, pt.count);
+            const auto& g = pt.g;
             if (g.cols * g.rows < pt.count) {
                 ++problems;
                 char msg[160];
@@ -8514,9 +8662,7 @@ void testInventoryDragMovesItems() {
     // по которым экран рисует и ловит касания, — а проверка при этом
     // уверяла в комментарии, что она «не копия правил, а она сама».
     frame();
-    const ui::HudLayout& L = sys.layout();
-    const ui::HudLayout::CellGrid mainGrid =
-        L.cellGrid(L.invLeft(), items::INV_MAIN_SLOTS);
+    const ui::HudLayout::CellGrid mainGrid = sys.inventoryLayout().bag;
 
     auto centre = [&](u32 slot) {
         const ui::Rect r = mainGrid.at(slot);
