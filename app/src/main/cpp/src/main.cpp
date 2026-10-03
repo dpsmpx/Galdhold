@@ -4014,6 +4014,21 @@ struct Engine final : platform::App {
             if (!debugWasOpen_ || dm.snapshot().seq != debugFedSeq_) feedDebugWindow(tNow);
         }
         debugWasOpen_ = debugOpen;
+
+        // Плашка вкладки «Графика»: та же оценка, тем же путём — память
+        // в фоне, балл раз в окно сборщика и сразу при открытии.
+        const bool scoreOpen = ui && ui->perfScoreWanted();
+        if (scoreOpen) {
+            sysSampler_.request(services_, tNow);
+            if (!scoreWasOpen_ || dm.snapshot().seq != scoreFedSeq_) {
+                dbg::GameState g;
+                fillDebugState(g);
+                const platform::SystemSampler::Sample sys = sysSampler_.latest();
+                ui->setPerfScore(dbg::perfScore(dbg::Inputs{ dm.snapshot(), sys, g, tNow }));
+                scoreFedSeq_ = dm.snapshot().seq;
+            }
+        }
+        scoreWasOpen_ = scoreOpen;
     }
 
     // ---- Окно отладки ----
@@ -4022,6 +4037,8 @@ struct Engine final : platform::App {
     bool deviceInfoRead_ = false;
     bool debugWasOpen_ = false;
     u64  debugFedSeq_ = 0;
+    bool scoreWasOpen_ = false;
+    u64  scoreFedSeq_ = 0;
     std::string gpuName_, gpuApi_;
 
     /// Строки окна отладки из снимка сборщика, памяти и состояния игры.

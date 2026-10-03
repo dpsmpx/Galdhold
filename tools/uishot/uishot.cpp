@@ -376,6 +376,8 @@ static void fillDebugSample(ui::UiSystem& sys, int tab, f32 load) {
     std::array<dbg::Page, dbg::TAB_COUNT> pages{};
     for (u32 i = 0; i < dbg::TAB_COUNT; ++i) pages[i] = dbg::buildPage((dbg::Tab)i, in);
     sys.setDebugReport(dbg::buildHeader(in), dbg::perfScore(in), std::move(pages));
+    // Та же оценка — плашке вкладки «Графика».
+    sys.setPerfScore(dbg::perfScore(in));
     sys.setDebugTab((dbg::Tab)std::clamp(tab, 0, (int)dbg::TAB_COUNT - 1));
 
     crash::setEnabled(true);
@@ -511,6 +513,10 @@ int main(int argc, char** argv) {
     // снимок проверяет раскладку, а не числа. Вкладка — --tab, нагрузка
     // (ступень общей оценки) — --load.
     if (o.screen == ui::Screen::Debug) fillDebugSample(sys, o.settingsTab, o.debugLoad);
+    // Вкладка «Графика»: плашка общей оценки — из того же снимка,
+    // ступень — по --load.
+    if (o.screen == ui::Screen::Settings && sys.settingsTab == ui::SettingsTab::Render)
+        fillDebugSample(sys, 0, o.debugLoad);
 
     // Главное меню и экраны, открытые из него: игры ещё нет.
     if (o.screen == ui::Screen::MainMenu) sys.atMainMenu = true;

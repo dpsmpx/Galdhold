@@ -366,12 +366,22 @@ struct GraphicsTabLayout {
     Rect rows[(u32)GfxRow::Count];
     f32  headerH  = 0.f;
     f32  contentH = 0.f;   ///< самая высокая колонка
+    /// Плашка общей оценки производительности — над строками, не
+    /// листается: её видно, пока игрок крутит любую настройку.
+    Rect score{0.f, 0.f, 0.f, 0.f};
+    /// Сколько высоты панели занимает плашка с отступом под ней.
+    f32  fixedH = 0.f;
+    /// Где строки видны: панель без полей и без плашки.
     Rect view{0.f, 0.f, 0.f, 0.f};
 };
 
 /// Раскладка вкладки «Графика» по раскладке настроек: её же зовёт
 /// `UiSystem::settingsLayout`, чтобы знать высоту самой высокой вкладки.
 GraphicsTabLayout graphicsTabLayoutFor(const SettingsLayout& L);
+
+/// Цвет ступени общей оценки производительности — один для окна
+/// отладки и плашки вкладки «Графика» (docs/DEBUG_WINDOW.md, раздел 4).
+UiColor perfGradeColor(dbg::Grade g);
 
 /// Раскладка панели редактора кнопок: одна строка сверху по центру,
 /// на узком экране — две.
@@ -905,6 +915,15 @@ public:
     static constexpr f32 SETTINGS_COL_MAX_DP = 440.f;
     f32 settingsScrollMax() const { return settingsScroll.maxOffset; }
     f32 settingsScrollOffset() const { return settingsScroll.offset; }
+
+    /// Общая оценка производительности для плашки вкладки «Графика» —
+    /// та же, что в окне отладки (dbg::perfScore). Нужна, пока вкладка
+    /// открыта: тогда main.cpp раз в секунду кладёт её сюда.
+    bool perfScoreWanted() const {
+        return screen == Screen::Settings && settingsTab == SettingsTab::Render;
+    }
+    void setPerfScore(dbg::PerfScore score) { perfScore_ = std::move(score); }
+    const dbg::PerfScore& perfScore() const { return perfScore_; }
 
     // ---- Окно отладки (ui/debug_window.cpp) ----
     //
@@ -1607,6 +1626,11 @@ private:
     void drawEnchantScreen(player::Player& player);
     void drawSettingsScreen(player::Player& player);
     void drawGraphicsTab(std::vector<Rect>& sliderRows);
+    /// Плашка общей оценки над строками вкладки «Графика».
+    void drawGraphicsScore(const Rect& r);
+    /// Шкала ступени общей оценки: пять делений, закрашено по ступени
+    /// (отлично — все, критично — одно). Возвращает ширину.
+    f32 drawPerfMeter(f32 x, f32 y, f32 cell, dbg::Grade g, UiColor tone);
     /// Редактор раскладки: рамки кнопок, панель и подсказка.
     void drawButtonLayoutEditor();
     /// Всплывающее событие по центру: заголовок (может не быть) и
@@ -1771,6 +1795,8 @@ private:
     std::vector<dbg::Row> debugHeader_;
     dbg::PerfScore debugScore_;
     Rect debugScoreRect_{};
+    /// Оценка для плашки вкладки «Графика» (setPerfScore).
+    dbg::PerfScore perfScore_;
     std::array<dbg::Page, dbg::TAB_COUNT> debugPages_{};
     u64 debugReportSeq_ = 0;
     dbg::LogView debugLog_;

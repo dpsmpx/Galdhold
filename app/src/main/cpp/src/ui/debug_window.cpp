@@ -42,17 +42,6 @@ UiColor levelColor(dbg::Level l) {
     }
 }
 
-/// Цвет ступени общей оценки.
-UiColor gradeColor(dbg::Grade g) {
-    switch (g) {
-        case dbg::Grade::Excellent: return theme::PerfExcellent;
-        case dbg::Grade::Good:      return theme::PerfGood;
-        case dbg::Grade::Normal:    return theme::PerfNormal;
-        case dbg::Grade::Bad:       return theme::PerfBad;
-        default:                    return theme::PerfCritical;
-    }
-}
-
 /// Цвет строки журнала по уровню.
 UiColor logColor(char level) {
     switch (level) {
@@ -76,6 +65,29 @@ constexpr f32 LOG_TEXT = theme::TEXT_LABEL;
 constexpr f32 SCORE_TEXT = theme::TEXT_BODY;
 
 } // namespace
+
+UiColor perfGradeColor(dbg::Grade g) {
+    switch (g) {
+        case dbg::Grade::Excellent: return theme::PerfExcellent;
+        case dbg::Grade::Good:      return theme::PerfGood;
+        case dbg::Grade::Normal:    return theme::PerfNormal;
+        case dbg::Grade::Bad:       return theme::PerfBad;
+        default:                    return theme::PerfCritical;
+    }
+}
+
+f32 UiSystem::drawPerfMeter(f32 x, f32 y, f32 cell, dbg::Grade g, UiColor tone) {
+    const f32 gap = layout_.dp(2.f);
+    // Делений закрашено по ступени: отлично — все пять, критично —
+    // одно. Цвет — не единственный признак.
+    const u32 filled = dbg::GRADE_COUNT - (u32)g;
+    for (u32 i = 0; i < dbg::GRADE_COUNT; ++i) {
+        const f32 mx = x + (cell + gap) * (f32)i;
+        if (i < filled) ui_.rect(mx, y, cell, cell, tone);
+        else ui_.rectOutline(mx, y, cell, cell, layout_.dp(1.f), theme::Stroke);
+    }
+    return cell * (f32)dbg::GRADE_COUNT + gap * (f32)(dbg::GRADE_COUNT - 1);
+}
 
 // ============================================================
 // Вход и данные
@@ -130,7 +142,7 @@ void UiSystem::drawDebugScreen() {
         const f32 cell  = ui_.textHeight(DBG_TEXT);
         const f32 cellGap = layout_.dp(2.f);
         const bool known = debugScore_.known();
-        const UiColor tone = known ? gradeColor(debugScore_.grade) : theme::TextSecondary;
+        const UiColor tone = known ? perfGradeColor(debugScore_.grade) : theme::TextSecondary;
         const std::string label = "PERF";
         const std::string value = known ? std::to_string((int)debugScore_.score) : std::string(dbg::NA);
         std::string grade = known ? dbg::gradeName(debugScore_.grade) : "";
@@ -152,14 +164,7 @@ void UiSystem::drawDebugScreen() {
         if (known) {
             ui_.text(grade, cx, cy, DBG_TEXT, tone);
             cx += ui_.textWidth(grade, DBG_TEXT) + inner * 2.f;
-            // Делений закрашено по ступени: отлично — все пять,
-            // критично — одно. Цвет — не единственный признак.
-            const u32 filled = dbg::GRADE_COUNT - (u32)debugScore_.grade;
-            for (u32 i = 0; i < dbg::GRADE_COUNT; ++i) {
-                const f32 mx = cx + (cell + cellGap) * (f32)i;
-                if (i < filled) ui_.rect(mx, cy, cell, cell, tone);
-                else ui_.rectOutline(mx, cy, cell, cell, layout_.dp(1.f), theme::Stroke);
-            }
+            drawPerfMeter(cx, cy, cell, debugScore_.grade, tone);
         }
         x += w + gap;
         rowH = std::max(line, h);

@@ -92,7 +92,8 @@ SettingsLayout UiSystem::settingsLayout() const {
     {
         SettingsLayout probe = L;
         probe.scroll = 0.f;
-        const f32 need = std::max(L.contentHeight(maxRows), graphicsTabLayoutFor(probe).contentH);
+        const GraphicsTabLayout G = graphicsTabLayoutFor(probe);
+        const f32 need = std::max(L.contentHeight(maxRows), G.contentH + G.fixedH);
         if (need < availH) {
             L.panel.h = need + L.pad * 2.f;
             L.view.h  = need;
@@ -202,10 +203,14 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
 
     // Не поместившееся по высоте листается пальцем — кроме касаний
     // ползунков: там палец тянет бегунок, а не список.
+    // У «Графики» над строками — неподвижная плашка оценки: листается
+    // только то, что под ней.
+    const bool gfx = settingsTab == SettingsTab::Render;
+    const GraphicsTabLayout GL = gfx ? graphicsTabLayout() : GraphicsTabLayout{};
+    const Rect view = gfx ? GL.view : L.view;
     settingsScroll.setContentHeight(
-        settingsTab == SettingsTab::Render ? graphicsTabLayout().contentH
-                                           : L.contentHeight(settingsRowCount(settingsTab, desktop_)),
-        L.view.h);
+        gfx ? GL.contentH : L.contentHeight(settingsRowCount(settingsTab, desktop_)), view.h);
+    if (gfx) drawGraphicsScore(GL.score);
     std::vector<Rect> sliderRows;
 
     // Строка видна — рисуется; нет — пропускается, но место за ней
@@ -216,7 +221,7 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
         return L.shown(out);
     };
 
-    ui_.setClip(L.view);
+    ui_.setClip(view);
     switch (settingsTab) {
         case SettingsTab::Input: {
             // Sensitivity
@@ -481,7 +486,7 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
         for (const Rect& r : sliderRows)
             if (r.contains(ui_.pointerX(), ui_.pointerY())) onSlider = true;
     // Полосу прокрутки рисует drawScrollbars — как у всех списков.
-    feedScrollDrag(settingsScroll, L.view, onSlider);
+    feedScrollDrag(settingsScroll, view, onSlider);
 }
 
 
