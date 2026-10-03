@@ -427,6 +427,8 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
             // Пресет по умолчанию — Auto, и он начинает со своего
             // уровня, а не с полей по умолчанию.
             cfg::applyPreset(def.graphics);
+            // Объяснённые кнопки — пройденное, а не настройка (И19).
+            def.hudHintsSeen = cfg::settingsConst().hudHintsSeen;
             cfg::settings() = def;
             cfg::L().setLanguage(cfg::settings().language);
             // Через общий путь: он пересобирает раскладку. Сброс звал

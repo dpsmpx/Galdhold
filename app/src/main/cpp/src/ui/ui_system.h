@@ -492,6 +492,41 @@ public:
     /// нельзя (input::TouchInput::setJoystickKeepOut).
     Rect hotbarArea() const { return layout_.hotbar(); }
 
+    // ---- Кнопки HUD объясняют себя (docs/audits/UI_UX_AUDIT_V1.md, И19) ----
+    /// Номера кнопок с подсказкой: круглые — по config::ButtonSlot, за
+    /// ними две кнопки навигации. Тот же номер — бит в
+    /// Settings::hudHintsSeen.
+    static constexpr u32 HUD_HINT_MENU  = config::Settings::BUTTON_SLOTS;
+    static constexpr u32 HUD_HINT_BAG   = HUD_HINT_MENU + 1;
+    static constexpr u32 HUD_HINT_COUNT = HUD_HINT_BAG + 1;
+    /// Сколько держать палец на кнопке (или курсор над ней), чтобы
+    /// появилось её имя.
+    static constexpr f32 HUD_LABEL_HOLD_S = 0.45f;
+    /// Одноразовая подсказка: пауза перед первой, сколько висит каждая
+    /// и пауза между ними. По одной: двенадцать сразу закрыли бы мир.
+    static constexpr f32 HUD_HINT_FIRST_S = 2.0f;
+    static constexpr f32 HUD_HINT_SHOW_S  = 4.5f;
+    static constexpr f32 HUD_HINT_GAP_S   = 1.0f;
+    /// Пузырь подсказки не шире этого.
+    static constexpr f32 HUD_BUBBLE_W_DP  = 240.f;
+    /// Отметились ли новые показанные подсказки: игре — сохранить
+    /// настройки, чтобы подсказка не вернулась после перезапуска.
+    bool takeHudHintsChanged() {
+        const bool c = hudHintsChanged_;
+        hudHintsChanged_ = false;
+        return c;
+    }
+    /// Чья одноразовая подсказка сейчас на экране; -1 — ничья.
+    i32  hudHintShown() const { return hudHintCur_; }
+    /// Чьё имя показано по удержанию; -1 — ничьё.
+    i32  hudLabelShown() const { return hudLabelCur_; }
+    /// Пузырь подсказки или имени, что на экране, — для проверок.
+    Rect hudHintRect() const { return hudHintRect_; }
+    /// Где кнопка подсказки i сейчас: круглая — по TouchInput (с
+    /// раскладкой игрока), навигации — по HudLayout. false — её нет
+    /// на экране (спрятана: играют не пальцем, или под меню).
+    bool hudButtonBox(u32 i, Rect& out) const;
+
     bool routeTouch(i32 id, float px, float py, int phase);
 
     /// Построить кадр: все вершины интерфейса и все области касания.
@@ -911,6 +946,12 @@ public:
     /// Джойстик и экранные кнопки. Только поверх чистого HUD: под
     /// открытым меню управление не работает, рисовать его незачем.
     void drawTouchControls();
+    /// Подсказки кнопок HUD (И19): часы и рисование — после кнопок.
+    void drawHudHints();
+    /// Пузырь с именем и пояснением у кнопки `box`: место — сбоку
+    /// или над ней, где он не ложится на соседние кнопки и полосы.
+    Rect drawHudBubble(const Rect& box, bool round, const std::string& name,
+                       const std::string& tip);
     void tickUi(f32 dt);
 
     /// Отнято ли управление: ввод и круглые кнопки гаснут, музыка
@@ -1464,6 +1505,16 @@ private:
     i32        densityDpi_ = 0;      ///< 0 — система не сообщила
     bool       desktop_ = false;     ///< монитор: setDesktop
     bool       padOnHud_ = true;     ///< круглые кнопки на HUD: setPadOnHud
+
+    /// Подсказки кнопок HUD (И19).
+    f32        hudHold_[HUD_HINT_COUNT] = {};
+    bool       navPressed_[2] = {};  ///< меню и сумка: нажаты в этом кадре
+    i32        hudHintCur_ = -1;
+    i32        hudLabelCur_ = -1;
+    f32        hudHintT_ = 0.f;      ///< сколько висит текущая
+    f32        hudHintWait_ = HUD_HINT_FIRST_S;
+    Rect       hudHintRect_{};
+    bool       hudHintsChanged_ = false;
     void       rebuildLayout();
     VkDevice   dev_ = VK_NULL_HANDLE;
 

@@ -3385,6 +3385,9 @@ struct Engine final : platform::App {
             // сами и должны пережить перезапуск.
             if (render->takeAutoChange()) cfg::settings().save(settingsPath);
         }
+        // Кнопка HUD объяснила себя — второй раз подсказки не будет и
+        // после перезапуска (И19).
+        if (ui && ui->takeHudHintsChanged()) cfg::settings().save(settingsPath);
     }
 
     // ============================================================

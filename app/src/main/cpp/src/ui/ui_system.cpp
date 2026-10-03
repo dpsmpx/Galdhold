@@ -387,6 +387,7 @@ void UiSystem::buildFrame(player::Player& player,
         case Screen::Hud:
             drawHud(player, world, fps);
             drawTouchControls();
+            drawHudHints();
             if (loading()) drawLoadingOverlay();
             break;
         case Screen::PauseMenu:

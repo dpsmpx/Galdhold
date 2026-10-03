@@ -159,6 +159,17 @@ enum class StrKey : u16 {
     // миг, ОТБИВАЕТ удар, по одной кнопке не угадать никак.
     Hint_Parry,
 
+    // --- Кнопки HUD объясняют себя (UI_UX_AUDIT_V1, И19) ---
+    // Имя — подпись по долгому нажатию; пояснение — одноразовая
+    // подсказка у кнопки. Порядок — как cfg::ButtonSlot, затем две
+    // кнопки навигации (UiSystem::HUD_HINT_*).
+    HudBtn_Attack, HudBtn_Finisher, HudBtn_Jump, HudBtn_Break, HudBtn_Place,
+    HudBtn_Interact, HudBtn_UseItem, HudBtn_Camera, HudBtn_Dash, HudBtn_Block,
+    HudBtn_Menu, HudBtn_Bag,
+    HudTip_Attack, HudTip_Finisher, HudTip_Jump, HudTip_Break, HudTip_Place,
+    HudTip_Interact, HudTip_UseItem, HudTip_Camera, HudTip_Dash, HudTip_Block,
+    HudTip_Menu, HudTip_Bag,
+
     // --- Подсказка взаимодействия ---
     // Её не было вовсе, и это стоило игроку трёх экранов: близость
     // станка и алтаря считалась каждый кадр, а показать было нечем.

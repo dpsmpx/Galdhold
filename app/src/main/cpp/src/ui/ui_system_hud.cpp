@@ -9,6 +9,7 @@
 #include <functional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace ui {
 
@@ -18,11 +19,13 @@ void UiSystem::drawHud(player::Player& player,
 {
     const auto& st = player.controller.state();
 
-    auto drawMenuButton = [&](Rect r, ControlIcon icon,
+    navPressed_[0] = navPressed_[1] = false;
+    auto drawMenuButton = [&](Rect r, ControlIcon icon, u32 nav,
                               std::function<void()> onClick)
     {
         int idx = ui_.pushInteractiveRect(r, std::move(onClick));
         bool pressed = ui_.isInteractivePressed(idx);
+        navPressed_[nav] = pressed;   // подпись по удержанию (И19)
         ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                  hudTint(pressed ? theme::Accent : theme::Panel));
         ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), layout_.dp(theme::STROKE_DP),
@@ -54,9 +57,9 @@ void UiSystem::drawHud(player::Player& player,
     // «СУМКА» они выбивались из круглых кнопок, у которых подписи
     // тоже стали значками.
     if (!layout_.hudCompact()) {
-        drawMenuButton(layout_.navButton(0), ControlIcon::Menu,
+        drawMenuButton(layout_.navButton(0), ControlIcon::Menu, 0,
                        [this]() { openScreen(Screen::PauseMenu); });
-        drawMenuButton(layout_.navButton(1), ControlIcon::Bag,
+        drawMenuButton(layout_.navButton(1), ControlIcon::Bag, 1,
                        [this]() { openInventory(); });
     }
 
@@ -295,6 +298,241 @@ void UiSystem::drawTouchControls() {
         if (len > j.radius) d *= j.radius / len;
         ui_.circle(j.center.x + d.x, j.center.y + d.y,
                    j.radius * 0.34f, rgba(245, 245, 250, ja));
+    }
+}
+
+// ============================================================
+// Кнопки HUD объясняют себя (docs/audits/UI_UX_AUDIT_V1.md, И19)
+// ============================================================
+//
+// На кнопках — значки без подписей: что делают «щит» или «две
+// стрелки», игрок узнавал, только нажав. Теперь у каждой кнопки одна
+// подсказка при первом появлении — у самой кнопки, по одной за раз,
+// — и её имя, пока кнопку держат (мышью — пока курсор на ней).
+// Показанное помнят настройки (Settings::hudHintsSeen): подсказка
+// одна на игрока, а не на каждый запуск.
+
+namespace {
+
+constexpr StrKey HUD_BTN_NAME[UiSystem::HUD_HINT_COUNT] = {
+    StrKey::HudBtn_Attack, StrKey::HudBtn_Finisher, StrKey::HudBtn_Jump,
+    StrKey::HudBtn_Break, StrKey::HudBtn_Place, StrKey::HudBtn_Interact,
+    StrKey::HudBtn_UseItem, StrKey::HudBtn_Camera, StrKey::HudBtn_Dash,
+    StrKey::HudBtn_Block, StrKey::HudBtn_Menu, StrKey::HudBtn_Bag,
+};
+constexpr StrKey HUD_BTN_TIP[UiSystem::HUD_HINT_COUNT] = {
+    StrKey::HudTip_Attack, StrKey::HudTip_Finisher, StrKey::HudTip_Jump,
+    StrKey::HudTip_Break, StrKey::HudTip_Place, StrKey::HudTip_Interact,
+    StrKey::HudTip_UseItem, StrKey::HudTip_Camera, StrKey::HudTip_Dash,
+    StrKey::HudTip_Block, StrKey::HudTip_Menu, StrKey::HudTip_Bag,
+};
+static_assert(cfg::Btn_SlotCount == 10 && UiSystem::HUD_HINT_COUNT == 12,
+              "имена и пояснения — по кнопке на слот и две навигации");
+
+/// Порядок знакомства: сначала бой и движение — с ними игрок
+/// сталкивается первым, — потом мир, потом навигация.
+constexpr u32 HUD_HINT_ORDER[UiSystem::HUD_HINT_COUNT] = {
+    cfg::Btn_Attack, cfg::Btn_Block, cfg::Btn_Dash, cfg::Btn_Jump,
+    cfg::Btn_Break, cfg::Btn_Place, cfg::Btn_Interact, cfg::Btn_UseItem,
+    cfg::Btn_Finisher, cfg::Btn_Camera, UiSystem::HUD_HINT_MENU, UiSystem::HUD_HINT_BAG,
+};
+
+f32 overlapArea(const Rect& a, const Rect& b) {
+    const f32 w = std::min(a.x + a.w, b.x + b.w) - std::max(a.x, b.x);
+    const f32 h = std::min(a.y + a.h, b.y + b.h) - std::max(a.y, b.y);
+    return (w > 0.f && h > 0.f) ? w * h : 0.f;
+}
+
+} // namespace
+
+bool UiSystem::hudButtonBox(u32 i, Rect& out) const {
+    if (screen != Screen::Hud) return false;
+    if (i < HUD_HINT_MENU) {
+        if (!touch_) return false;
+        for (const auto& b : touch_->buttons()) {
+            if (!b.visible || b.icon != (i16)padIcon(i)) continue;
+            const glm::vec2 c = touch_->buttonCenterPx(b.id);
+            const f32 r = touch_->buttonRadiusPx(b.id);
+            if (r <= 0.f) return false;
+            out = { c.x - r, c.y - r, r * 2.f, r * 2.f };
+            return true;
+        }
+        return false;
+    }
+    if (i >= HUD_HINT_COUNT || layout_.hudCompact()) return false;
+    out = layout_.navButton(i - HUD_HINT_MENU);
+    return true;
+}
+
+Rect UiSystem::drawHudBubble(const Rect& box, bool round, const std::string& name,
+                             const std::string& tip) {
+    const f32 pad = layout_.dp(theme::SPACE_S_DP);
+    const f32 gap = layout_.dp(theme::SPACE_M_DP);
+    const f32 maxW = std::min(layout_.dp(HUD_BUBBLE_W_DP),
+                              (layout_.right() - layout_.left()) * 0.45f);
+    // Ширина — по самой длинной строке, а не всегда предельная:
+    // «Меню» в пузыре на полэкрана читалось бы как заголовок.
+    f32 textW = ui_.textWidth(name, theme::TEXT_BODY);
+    std::vector<std::string> lines;
+    if (!tip.empty()) {
+        lines = ui_.wrappedLines(tip, maxW - pad * 2.f, theme::TEXT_LABEL);
+        for (const auto& l : lines) textW = std::max(textW, ui_.textWidth(l, theme::TEXT_LABEL));
+    }
+    const f32 nameH = ui_.textHeight(theme::TEXT_BODY);
+    const f32 step  = ui_.lineStep(theme::TEXT_LABEL);
+    const f32 w = std::min(maxW, textW) + pad * 2.f;
+    const f32 h = pad * 2.f + nameH
+                + (lines.empty() ? 0.f : layout_.dp(theme::SPACE_XS_DP) + step * (f32)lines.size());
+
+    // Место: ближайшее к кнопке, где пузырь не ложится на соседние
+    // кнопки, пояс с подписью над ним и столбец полос. Круглые кнопки
+    // стоят гроздью, и место рядом с кнопкой в её середине всегда
+    // занято: пузырь отъезжает от неё внутрь экрана — на высоте
+    // кнопки, над ней или под ней, — пока не найдёт свободное. Нет
+    // свободного — наименее закрывающее.
+    std::vector<Rect> busy;
+    for (u32 k = 0; k < HUD_HINT_COUNT; ++k) {
+        Rect o;
+        if (hudButtonBox(k, o) && !(o.x == box.x && o.y == box.y)) busy.push_back(o);
+    }
+    busy.push_back(layout_.hotbar());
+    busy.push_back(layout_.pickupRow());
+    busy.push_back(layout_.hudLeftColumn());
+    const f32 cx = box.x + box.w * 0.5f, cy = box.y + box.h * 0.5f;
+    const f32 midX = (layout_.left() + layout_.right()) * 0.5f;
+    const bool inLeft = cx > midX;
+    const f32 x0 = layout_.left() + pad, x1 = layout_.right() - pad;
+    const f32 y0 = layout_.top() + pad, y1 = layout_.bottom() - pad;
+    const f32 ys[] = { cy - h * 0.5f, box.y - gap - h, box.y + box.h + gap,
+                       box.y + box.h - h, box.y, box.y - gap - h * 2.f,
+                       box.y - gap * 2.f - h * 3.f };
+    const f32 stepX = layout_.dp(theme::SPACE_L_DP);
+    Rect best{};
+    f32 bestScore = 1e30f;
+    // Центр экрана — для мира (docs/UI_DESIGN_SYSTEM.md, §6): пузырь
+    // заходит туда, только если иначе закрыл бы кнопки. Подсказка —
+    // по событию, как уведомление, и висит секунды, но и секунды мир
+    // лучше видеть.
+    const Rect center{ (f32)screenW_ * 0.2f, (f32)screenH_ * 0.25f,
+                       (f32)screenW_ * 0.6f, (f32)screenH_ * 0.5f };
+    auto consider = [&](Rect c) {
+        c.x = std::clamp(c.x, x0, std::max(x0, x1 - c.w));
+        c.y = std::clamp(c.y, y0, std::max(y0, y1 - c.h));
+        f32 cover = overlapArea(c, box) * 4.f;   // свою кнопку — тем более
+        for (const Rect& o : busy) cover += overlapArea(c, o);
+        const f32 mid = overlapArea(c, center);
+        const f32 dx = (c.x + c.w * 0.5f) - cx, dy = (c.y + c.h * 0.5f) - cy;
+        const f32 score = cover > 0.f ? 1e12f + cover
+                        : mid > 0.f   ? 1e9f + mid
+                        : std::sqrt(dx * dx + dy * dy);
+        if (score < bestScore) { bestScore = score; best = c; }
+    };
+    for (const f32 y : ys) {
+        // Внутрь — до середины экрана; и над кнопкой — тоже, от её
+        // внешнего края.
+        const f32 reach = std::fabs(cx - midX) + w;
+        for (f32 d = 0.f; d <= reach; d += stepX) {
+            consider({ inLeft ? box.x - gap - w - d : box.x + box.w + gap + d, y, w, h });
+            consider({ inLeft ? box.x + box.w - w - d : box.x + d, y, w, h });
+        }
+    }
+    consider({ cx - w * 0.5f, box.y - gap - h, w, h });
+    consider({ inLeft ? box.x + box.w + gap : box.x - gap - w, cy - h * 0.5f, w, h });
+
+    // Какая кнопка объясняется — видно по кольцу вокруг неё.
+    const f32 ringIn = layout_.dp(theme::SPACE_XS_DP) * 0.5f;
+    const f32 ringW  = layout_.dp(theme::STROKE_SELECTED_DP);
+    if (round)
+        ui_.ring(cx, cy, box.w * 0.5f + ringIn, box.w * 0.5f + ringIn + ringW, theme::Accent);
+    else
+        ui_.cutRectOutline(box.x - ringIn - ringW, box.y - ringIn - ringW,
+                           box.w + (ringIn + ringW) * 2.f, box.h + (ringIn + ringW) * 2.f,
+                           layout_.dp(theme::CHAMFER_CELL_DP), ringW, theme::Accent);
+
+    const f32 cut = layout_.dp(theme::CHAMFER_CELL_DP);
+    ui_.cutRect(best.x, best.y, best.w, best.h, cut, theme::PanelRaised);
+    ui_.cutRectOutline(best.x, best.y, best.w, best.h, cut,
+                       layout_.dp(theme::STROKE_DP), theme::Accent);
+    const f32 nameScale = ui_.fitScale(name, best.w - pad * 2.f, theme::TEXT_BODY);
+    ui_.text(name, best.x + pad, best.y + pad, nameScale, theme::Accent);
+    f32 y = best.y + pad + nameH + layout_.dp(theme::SPACE_XS_DP);
+    for (const auto& l : lines) {
+        ui_.text(l, best.x + pad, y, theme::TEXT_LABEL, theme::TextPrimary);
+        y += step;
+    }
+    return best;
+}
+
+void UiSystem::drawHudHints() {
+    hudHintRect_ = Rect{};
+    hudLabelCur_ = -1;
+    if (screen != Screen::Hud || atMainMenu || loading()) {
+        for (f32& t : hudHold_) t = 0.f;
+        return;
+    }
+    const f32 dt = uiDt_;
+    u32& seen = cfg::settings().hudHintsSeen;
+    auto mark = [&](u32 i) {
+        const u32 bit = 1u << i;
+        if (!(seen & bit)) { seen |= bit; hudHintsChanged_ = true; }
+    };
+
+    // Где кнопки и какие из них держат. Мышью кнопку «держит»
+    // курсор над ней: нажать её, чтобы прочесть имя, значило бы
+    // открыть меню.
+    Rect box[HUD_HINT_COUNT];
+    bool on[HUD_HINT_COUNT] = {}, pressed[HUD_HINT_COUNT] = {};
+    Rect hov{};
+    bool hovCover = false;
+    const bool hovered = ui_.hoveredRect(hov, hovCover);
+    for (u32 i = 0; i < HUD_HINT_COUNT; ++i) {
+        on[i] = hudButtonBox(i, box[i]);
+        bool held = false;
+        if (on[i] && i < HUD_HINT_MENU) {
+            for (const auto& b : touch_->buttons())
+                if (b.visible && b.icon == (i16)padIcon(i)) pressed[i] = b.pressed;
+            held = pressed[i];
+        } else if (on[i]) {
+            pressed[i] = navPressed_[i - HUD_HINT_MENU];
+            held = pressed[i] || (hovered && hov.x == box[i].x && hov.y == box[i].y
+                                  && hov.w == box[i].w && hov.h == box[i].h);
+        }
+        hudHold_[i] = held ? hudHold_[i] + dt : 0.f;
+        // Нашёл кнопку сам — объяснять её уже незачем.
+        if (pressed[i]) mark(i);
+    }
+
+    // Одноразовые — по одной, в порядке знакомства.
+    if (hudHintCur_ >= 0) {
+        hudHintT_ += dt;
+        const u32 c = (u32)hudHintCur_;
+        if (!on[c] || pressed[c] || hudHintT_ >= HUD_HINT_SHOW_S) {
+            hudHintCur_ = -1;
+            hudHintWait_ = HUD_HINT_GAP_S;
+        }
+    } else if ((hudHintWait_ -= dt) <= 0.f) {
+        hudHintWait_ = 0.f;
+        for (u32 k : HUD_HINT_ORDER)
+            if (on[k] && !(seen & (1u << k))) {
+                hudHintCur_ = (i32)k;
+                hudHintT_ = 0.f;
+                mark(k);
+                break;
+            }
+    }
+    if (hudHintCur_ >= 0) {
+        const u32 c = (u32)hudHintCur_;
+        hudHintRect_ = drawHudBubble(box[c], c < HUD_HINT_MENU,
+                                     T(HUD_BTN_NAME[c]), T(HUD_BTN_TIP[c]));
+    }
+
+    // Имя по удержанию — поверх, у той кнопки, что держат.
+    for (u32 i = 0; i < HUD_HINT_COUNT; ++i) {
+        if (!on[i] || hudHold_[i] < HUD_LABEL_HOLD_S || (i32)i == hudHintCur_) continue;
+        hudLabelCur_ = (i32)i;
+        mark(i);
+        hudHintRect_ = drawHudBubble(box[i], i < HUD_HINT_MENU, T(HUD_BTN_NAME[i]), {});
+        break;
     }
 }
 

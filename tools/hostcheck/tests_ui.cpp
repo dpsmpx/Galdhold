@@ -4632,6 +4632,191 @@ void testMonitorScale() {
 }
 
 // ------------------------------------------------------------
+// Кнопки HUD объясняют себя (docs/audits/UI_UX_AUDIT_V1.md, И19).
+// ------------------------------------------------------------
+void testHudButtonHints() {
+    group("кнопки HUD: подсказка при первом появлении, имя по удержанию");
+    using UI = ui::UiSystem;
+    auto attach = [](UiRig& rig, input::TouchInput& t, i32 w, i32 h) {
+        t.setViewport(w, h);
+        t.setJoystickLeftHanded(config::settingsConst().joystickLeftHanded);
+        for (u32 slot = 0; slot < input::DEFAULT_BUTTON_COUNT; ++slot) {
+            const u32 id = t.addButton(input::buttonCenterNdc(rig.sys.layout(), slot),
+                                       input::buttonRadiusPx(rig.sys.layout(), slot));
+            t.setButtonIcon(id, (i16)ui::padIcon(slot));
+        }
+        rig.sys.attachTouch(&t);
+    };
+    // Прогнать секунды HUD; вернуть, в каком порядке шли подсказки.
+    auto run = [](UiRig& rig, f32 seconds, std::vector<i32>* order,
+                  std::string* bad = nullptr, const char* tag = "") {
+        i32 last = -1;
+        for (f32 t = 0.f; t < seconds; t += 1.f / 60.f) {
+            rig.frame();
+            const i32 cur = rig.sys.hudHintShown();
+            if (cur >= 0 && cur != last && order) order->push_back(cur);
+            if (cur >= 0 && bad) {
+                // Пузырь — в безопасной зоне и не на своей кнопке.
+                const ui::HudLayout& L = rig.sys.layout();
+                const ui::Rect r = rig.sys.hudHintRect();
+                ui::Rect b;
+                const bool on = rig.sys.hudButtonBox((u32)cur, b);
+                const f32 ox = std::min(r.x + r.w, b.x + b.w) - std::max(r.x, b.x);
+                const f32 oy = std::min(r.y + r.h, b.y + b.h) - std::max(r.y, b.y);
+                // И не на соседних кнопках, поясе с подписью над ним и
+                // столбце полос (план С6: подсказки не перекрывают
+                // другие элементы интерфейса).
+                bool covers = false;
+                auto hit = [&](const ui::Rect& o) {
+                    const f32 ax = std::min(r.x + r.w, o.x + o.w) - std::max(r.x, o.x);
+                    const f32 ay = std::min(r.y + r.h, o.y + o.h) - std::max(r.y, o.y);
+                    return ax > 0.5f && ay > 0.5f;
+                };
+                for (u32 k = 0; k < UI::HUD_HINT_COUNT; ++k) {
+                    ui::Rect o;
+                    if ((i32)k != cur && rig.sys.hudButtonBox(k, o) && hit(o)) covers = true;
+                }
+                if (hit(L.hotbar()) || hit(L.pickupRow()) || hit(L.hudLeftColumn())) covers = true;
+                if (!on || r.w <= 0.f || r.x < L.left() - 0.5f || r.x + r.w > L.right() + 0.5f
+                    || r.y < L.top() - 0.5f || r.y + r.h > L.bottom() + 0.5f
+                    || (ox > 0.5f && oy > 0.5f) || covers) {
+                    char m[64];
+                    std::snprintf(m, sizeof(m), " %s#%d", tag, cur);
+                    if (bad->find(m) == std::string::npos) *bad += m;
+                }
+            }
+            last = cur;
+        }
+    };
+
+    // ---- 1. Пальцем: все двенадцать, по одной, в порядке знакомства ----
+    struct Dev { i32 w, h, dpi; };
+    const Dev devs[] = { { 2400, 1080, 420 }, { 1280, 720, 320 }, { 2000, 1200, 240 },
+                         { 1600, 720, 270 }, { 2306, 1080, 440 } };
+    std::string orderBad, placeBad;
+    for (const Dev& d : devs) {
+        config::settings() = config::Settings{};
+        UiRig rig(d.w, d.h, d.dpi);
+        input::TouchInput t;
+        attach(rig, t, d.w, d.h);
+        std::vector<i32> order;
+        char tag[24];
+        std::snprintf(tag, sizeof(tag), "%dx%d", d.w, d.h);
+        run(rig, UI::HUD_HINT_FIRST_S + (f32)UI::HUD_HINT_COUNT
+                     * (UI::HUD_HINT_SHOW_S + UI::HUD_HINT_GAP_S) + 1.f,
+            &order, &placeBad, tag);
+        const std::vector<i32> want = { config::Btn_Attack, config::Btn_Block, config::Btn_Dash,
+            config::Btn_Jump, config::Btn_Break, config::Btn_Place, config::Btn_Interact,
+            config::Btn_UseItem, config::Btn_Finisher, config::Btn_Camera,
+            (i32)UI::HUD_HINT_MENU, (i32)UI::HUD_HINT_BAG };
+        if (order != want || config::settingsConst().hudHintsSeen != (1u << UI::HUD_HINT_COUNT) - 1u)
+            orderBad += std::string(" ") + tag;
+    }
+    check(orderBad.empty(), (std::string("двенадцать подсказок по одной, бой и движение первыми, все отмечены:")
+                             + (orderBad.empty() ? " да" : orderBad)).c_str());
+    check(placeBad.empty(), (std::string("пузырь — в безопасной зоне, не на кнопках, поясе и полосах:")
+                             + (placeBad.empty() ? " да" : placeBad)).c_str());
+
+    // ---- 2. Один раз: показанное помнят настройки ----
+    {
+        config::Settings a;
+        a.hudHintsSeen = (1u << UI::HUD_HINT_COUNT) - 1u;
+        const std::string path = "build/hostcheck/hud_hints.cfg";
+        a.save(path);
+        config::Settings b;
+        b.load(path);
+        config::settings() = b;
+        UiRig rig(2400, 1080, 420);
+        input::TouchInput t;
+        attach(rig, t, 2400, 1080);
+        std::vector<i32> order;
+        run(rig, 10.f, &order);
+        check(b.hudHintsSeen == a.hudHintsSeen && order.empty(),
+              "после перезапуска показанное не повторяется");
+        check(!rig.sys.takeHudHintsChanged(), "и сохранять настройки незачем");
+    }
+    {
+        config::settings() = config::Settings{};
+        UiRig rig(2400, 1080, 420);
+        input::TouchInput t;
+        attach(rig, t, 2400, 1080);
+        run(rig, UI::HUD_HINT_FIRST_S + 0.1f, nullptr);
+        check(rig.sys.takeHudHintsChanged() && !rig.sys.takeHudHintsChanged(),
+              "новая показанная — игре знак сохранить настройки, один раз");
+    }
+
+    // ---- 3. Мышью круглых кнопок нет — и подсказок о них тоже ----
+    {
+        config::settings() = config::Settings{};
+        UiRig rig(1920, 1080, 160, true);
+        std::vector<i32> order;
+        run(rig, 20.f, &order);
+        check(order == std::vector<i32>({ (i32)UI::HUD_HINT_MENU, (i32)UI::HUD_HINT_BAG }),
+              "мышью — только меню и сумка");
+        check(config::settingsConst().hudHintsSeen == ((1u << UI::HUD_HINT_MENU) | (1u << UI::HUD_HINT_BAG)),
+              "круглые кнопки ждут своего появления");
+    }
+
+    // ---- 4. Имя по удержанию; нажатая кнопка в объяснении не нуждается ----
+    {
+        config::settings() = config::Settings{};
+        UiRig rig(2400, 1080, 420);
+        input::TouchInput t;
+        attach(rig, t, 2400, 1080);
+        u32 dash = 0;
+        for (const auto& b : t.buttons())
+            if (b.icon == (i16)ui::padIcon(config::Btn_Dash)) dash = b.id;
+        t.injectGamepadButton(dash, true);
+        std::vector<std::string> seen;
+        rig.sys.setTextSink(&seen);
+        run(rig, 0.2f, nullptr);
+        const bool early = rig.sys.hudLabelShown() < 0;
+        seen.clear();
+        run(rig, UI::HUD_LABEL_HOLD_S, nullptr);
+        bool named = false;
+        for (const auto& s : seen)
+            if (s == config::T(config::StrKey::HudBtn_Dash)) named = true;
+        check(early && rig.sys.hudLabelShown() == (i32)config::Btn_Dash && named,
+              "держат «рывок» — над ним его имя, но не от касания мимолётом");
+        check((config::settingsConst().hudHintsSeen & (1u << config::Btn_Dash)) != 0,
+              "нажатую кнопку подсказка уже не объясняет");
+        t.injectGamepadButton(dash, false);
+        run(rig, 0.1f, nullptr);
+        check(rig.sys.hudLabelShown() < 0, "отпустили — имя ушло");
+        rig.sys.setTextSink(nullptr);
+    }
+    {
+        // Кнопка навигации: имя по удержанию, и нажатие не пропадает.
+        config::settings() = config::Settings{};
+        config::settings().hudHintsSeen = (1u << UI::HUD_HINT_COUNT) - 1u;
+        UiRig rig(2400, 1080, 420);
+        rig.frame();
+        const ui::Rect bag = rig.sys.layout().navButton(1);
+        const f32 cx = bag.x + bag.w * 0.5f, cy = bag.y + bag.h * 0.5f;
+        rig.sys.routeTouch(1, cx, cy, 0);
+        run(rig, UI::HUD_LABEL_HOLD_S + 0.1f, nullptr);
+        check(rig.sys.hudLabelShown() == (i32)UI::HUD_HINT_BAG, "держат «сумку» — её имя");
+        rig.sys.routeTouch(1, cx, cy, 1);
+        rig.frame();
+        check(rig.sys.screen == ui::Screen::Inventory, "а отпустили — сумка открылась, как обычно");
+    }
+
+    // ---- 5. Под меню и при загрузке подсказок нет ----
+    {
+        config::settings() = config::Settings{};
+        UiRig rig(2400, 1080, 420);
+        input::TouchInput t;
+        attach(rig, t, 2400, 1080);
+        rig.sys.screen = ui::Screen::Inventory;
+        std::vector<i32> order;
+        run(rig, 10.f, &order);
+        check(order.empty() && config::settingsConst().hudHintsSeen == 0,
+              "под сумкой подсказки ждут, ничего не отмечено");
+    }
+    config::settings() = config::Settings{};
+}
+
+// ------------------------------------------------------------
 // Пояс — своей формы (docs/audits/UI_UX_AUDIT_V1.md, И15).
 // ------------------------------------------------------------
 void testHotbarShape() {

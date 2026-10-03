@@ -210,6 +210,7 @@ struct Opts {
     bool mirror = false;
     bool desktop = false;   ///< --pc: монитор (Services::desktop)
     bool mouse = false;     ///< --mouse: играют не пальцем — круглых кнопок нет
+    i32  hint = -1;         ///< --hint N: одноразовая подсказка кнопки N (И19)
     /// Какой экран снимать. HUD — по умолчанию; журнал заданий —
     /// потому что он обещает игроку награду, и обещание надо
     /// прочитать глазами, а не поверить коду на слово.
@@ -395,6 +396,7 @@ int main(int argc, char** argv) {
         else if (k == "--mirror") o.mirror = true;
         else if (k == "--pc")     o.desktop = true;
         else if (k == "--mouse")  o.mouse = true;
+        else if (k == "--hint")   o.hint = std::atoi(next());
         else if (k == "--quests") o.questCount = std::atoi(next());
         else if (k == "--lang") {
             const std::string v = next();
@@ -811,6 +813,15 @@ int main(int argc, char** argv) {
 
     // Снимок — экран в покое, без появления (applyOpenMotion).
     sys.openMotion = false;
+    // Подсказка кнопки — после паузы, с которой она и появляется в
+    // игре: все прочие уже показаны.
+    if (o.hint >= 0 && o.hint < (i32)ui::UiSystem::HUD_HINT_COUNT) {
+        config::settings().hudHintsSeen = ((1u << ui::UiSystem::HUD_HINT_COUNT) - 1u) & ~(1u << o.hint);
+        for (f32 t = 0.f; t <= ui::UiSystem::HUD_HINT_FIRST_S; t += 0.25f) {
+            sys.tickUi(0.25f);
+            sys.buildFrame(pl, wd, 60.f);
+        }
+    }
     sys.tickUi(1.f / 60.f);
     sys.buildFrame(pl, wd, 60.f);
     if (o.loading) {
