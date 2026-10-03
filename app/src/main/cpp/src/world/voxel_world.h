@@ -8,6 +8,7 @@
 #include "chunk_pool.h"
 #include "world_source.h"
 #include "../core/job_system.h"
+#include <algorithm>
 #include <unordered_map>
 #include <memory>
 #include <mutex>
