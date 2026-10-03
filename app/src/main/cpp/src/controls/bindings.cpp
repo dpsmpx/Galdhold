@@ -108,17 +108,21 @@ Bindings Bindings::defaults() {
 
 Bindings Bindings::from(const config::Settings& s) {
     Bindings b = defaults();
+    // Тем же обменом, что и переназначение (bindKey, bindPad), а не
+    // присваиванием: файл можно править руками, и одна клавиша у двух
+    // действий оставила бы второе без клавиши — actionForKey находит
+    // первое. Записанное storeTo читается так же точно: в нём клавиши
+    // и так у всех разные.
     for (const auto& [name, value] : s.inputBinds) {
         Action a;
         if (name.rfind(KEY_PREFIX, 0) == 0) {
             if (!actionById(name.c_str() + std::strlen(KEY_PREFIX), a)) continue;
-            const K k = platform::keyCodeByName(value.c_str());
-            if (!reservedKey(k)) b.key[(u32)a] = k;
+            b.bindKey(a, platform::keyCodeByName(value.c_str()));   // закреплённую — нет
         } else if (name.rfind(PAD_PREFIX, 0) == 0) {
             if (!actionById(name.c_str() + std::strlen(PAD_PREFIX), a) || !padBindable(a)) continue;
             P p;
-            if (value == "None")              b.hasPad[(u32)a] = false;
-            else if (padByName(value.c_str(), p)) { b.hasPad[(u32)a] = true; b.pad[(u32)a] = p; }
+            if (value == "None")                  b.hasPad[(u32)a] = false;
+            else if (padByName(value.c_str(), p)) b.bindPad(a, p);
         }
     }
     return b;

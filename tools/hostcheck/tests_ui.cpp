@@ -4724,6 +4724,21 @@ void testInputBindings() {
     check(j.actionForKey(K::Space) == Ac::Jump && j.actionForKey(K::F) == Ac::Attack &&
           !j.hasPad[(u32)Ac::MoveForward], "неизвестное и закреплённое из файла пропускается");
 
+    // Файл, поправленный руками: одна клавиша и одна кнопка у двух
+    // действий. Читается обменом — у каждого действия своя клавиша.
+    config::Settings dup;
+    dup.inputBinds = { { "bind_key_jump", "W" }, { "bind_pad_block", "PadA" } };
+    const controls::Bindings d = controls::Bindings::from(dup);
+    bool distinct = true;
+    for (u32 i = 0; i < controls::ACTION_COUNT; ++i)
+        for (u32 k = i + 1; k < controls::ACTION_COUNT; ++k) {
+            distinct &= d.key[i] != d.key[k];
+            distinct &= !(d.hasPad[i] && d.hasPad[k] && d.pad[i] == d.pad[k]);
+        }
+    check(distinct && d.actionForKey(K::W) == Ac::Jump &&
+          d.actionForKey(K::Space) == Ac::MoveForward && d.actionForPad(P::PadA) == Ac::Block,
+          "одна клавиша у двух действий в файле — обмен, ни одно действие не теряет клавишу");
+
     // У каждого действия — имя для файла и название для игрока.
     bool named = true;
     for (u32 i = 0; i < controls::ACTION_COUNT; ++i)
