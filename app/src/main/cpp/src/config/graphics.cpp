@@ -208,7 +208,7 @@ constexpr TuneStep LADDER[] = {
     { TuneKnob::Water,          (i32)WaterQuality::Medium },
     { TuneKnob::Shadows,        (i32)ShadowQuality::Low },
     { TuneKnob::RenderScale,    80 },
-    { TuneKnob::EntityDistance, (i32)EntityDistance::Normal },
+    { TuneKnob::EntityDistance, (i32)TUNE_MIN_ENTITY_DISTANCE },
     { TuneKnob::ObjectDetail,   (i32)ObjectDetail::Low },
     { TuneKnob::Ao,             (i32)AoQuality::Low },
     { TuneKnob::Lights,         (i32)LightQuality::Low },
@@ -221,12 +221,12 @@ constexpr TuneStep LADDER[] = {
     { TuneKnob::ViewDistance,   8 },
     { TuneKnob::Sky,            (i32)SkyQuality::Low },
     { TuneKnob::Water,          (i32)WaterQuality::Low },
-    { TuneKnob::RenderScale,    60 },
+    { TuneKnob::RenderScale,    TUNE_MIN_RENDER_SCALE },
     { TuneKnob::AntiAliasing,   (i32)AntiAliasing::Off },
-    { TuneKnob::ViewDistance,   6 },
-    { TuneKnob::EntityDistance, (i32)EntityDistance::Short },
-    { TuneKnob::RenderScale,    RENDER_SCALE_MIN },
-    { TuneKnob::ViewDistance,   VIEW_DISTANCE_MIN },
+    { TuneKnob::ViewDistance,   TUNE_MIN_VIEW_DISTANCE },
+    // Ниже этих пределов — существа Short, разрешение 50%, дальность 4 —
+    // лестница не идёт (TUNE_MIN_*): нижняя ступень, не дающая 30
+    // кадров, — это минимальные требования, а не повод портить игру.
 };
 
 i32 knobValue(const GraphicsSettings& g, TuneKnob k) {

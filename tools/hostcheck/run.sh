@@ -20,6 +20,13 @@
 #   ./tools/hostcheck/run.sh --deps     — только скачать third_party
 #                                         (хук веб-сессии,
 #                                         .claude/hooks/session-start.sh)
+#   ./tools/hostcheck/run.sh --affected — только то, что задели изменения
+#                                         (affected.py); неизвестное и
+#                                         случаи из «Когда полный
+#                                         hostcheck» — полный прогон
+#   ./tools/hostcheck/run.sh --brief    — с любым ключом: журнал — в
+#                                         build/logs, на экран — итог
+#                                         (brief.py)
 #
 # Движок и игра проверяются раздельно (решение Р1): CI запускает
 # --game на каждом изменении, а --engine — когда изменение задевает
@@ -36,6 +43,30 @@ SRC_DIR="$CPP_DIR/src"
 TP="$PROJ/third_party"
 OUT="$PROJ/build/hostcheck"
 
+# ---- краткий вывод и проверка по изменениям ----
+# Разбираются до остального: --brief перезапускает этот же скрипт без
+# себя под brief.py, --affected отдаёт выбор проверок affected.py (а тот
+# для полного прогона снова зовёт этот скрипт).
+BRIEF=0
+AFFECTED=0
+ARGS=()
+for arg in "$@"; do
+    case "$arg" in
+        --brief)    BRIEF=1 ;;
+        --affected) AFFECTED=1 ;;
+        *) ARGS+=("$arg") ;;
+    esac
+done
+if [ "$BRIEF" -eq 1 ]; then
+    if [ "$AFFECTED" -eq 1 ]; then
+        exec python3 "$PROJ/tools/hostcheck/brief.py" affected "$PROJ/tools/hostcheck/run.sh" --affected "${ARGS[@]}"
+    fi
+    exec python3 "$PROJ/tools/hostcheck/brief.py" hostcheck "$PROJ/tools/hostcheck/run.sh" "${ARGS[@]}"
+fi
+if [ "$AFFECTED" -eq 1 ]; then
+    exec python3 "$PROJ/tools/hostcheck/affected.py" "${ARGS[@]}"
+fi
+
 SYNTAX_ONLY=0
 DEPS_ONLY=0
 MODE=all
@@ -45,7 +76,7 @@ for arg in "$@"; do
         --engine) MODE=engine ;;
         --game)   MODE=game ;;
         --deps)   DEPS_ONLY=1 ;;
-        *) echo "hostcheck: неизвестный ключ $arg (есть --engine, --game, --syntax, --deps)"; exit 2 ;;
+        *) echo "hostcheck: неизвестный ключ $arg (есть --engine, --game, --syntax, --deps, --affected, --brief)"; exit 2 ;;
     esac
 done
 
@@ -120,6 +151,12 @@ fi
 # пункт сделанным — блок обновляется (check_progress.py --write).
 echo "==> Готовность в README..."
 if ! python3 "$PROJ/tools/hostcheck/check_progress.py"; then
+    exit 1
+fi
+# --affected выбирает проверки по их телам: проверка, которую он не
+# разобрал, не выбирается никогда — значит, и молча не идёт.
+echo "==> Выбор проверок по изменениям..."
+if ! python3 "$PROJ/tools/hostcheck/affected.py" --self-check; then
     exit 1
 fi
 
@@ -600,63 +637,11 @@ if ! "$OUT/rivercheck"; then
 fi
 
 # ---- списки исходников у инструментов ----
-#
-# bench, vkcheck и isocheck собирают игру из СВОИХ списков файлов, а
-# CI их не запускает (Vulkan есть не везде). Когда появился
-# world/hydrology.cpp, все три перестали линковаться — и этого никто
-# не видел. Здесь каждый список линкуется (без запуска) с уже
-# собранными объектами и заглушками: забытый файл — ошибка сразу.
+# Инструменты собирают игру своими списками или всеми объектами сразу,
+# а CI их не запускает: забытый в списке файл или сменившийся вызов —
+# ошибка здесь (link_tools.sh, его же зовёт quick.sh --tools).
 echo "==> Списки исходников инструментов..."
-mkdir -p "$OUT/tools"
-for TOOL in bench vkcheck isocheck worldmap; do
-    SCRIPT="$PROJ/tools/$TOOL/run.sh"
-    MAIN="$PROJ/tools/$TOOL/$TOOL.cpp"
-    [ -f "$SCRIPT" ] && [ -f "$MAIN" ] || continue
-    TOOL_OBJS=()
-    # "$SRC"/dir/{a,b}.cpp и "$SRC"/dir/a.cpp — ровно как в скрипте;
-    # фигурные скобки раскрывает сам bash. Свои заглушки Android у
-    # инструментов свои, поэтому повтор определения разрешён: ищем здесь
-    # только НЕРАЗРЕШЁННЫЕ символы, и побеждает определение инструмента.
-    while read -r SPEC; do
-        for F in $(eval echo "$SPEC"); do
-            TOOL_OBJS+=("$OUT/obj/src_$(echo "${F%.cpp}" | tr '/' '_').o")
-        done
-    done < <(grep -o '"\$SRC"/[A-Za-z0-9_/{},.-]*\.cpp' "$SCRIPT" | sed 's|"\$SRC"/||')
-    for O in "${TOOL_OBJS[@]}"; do
-        [ -f "$O" ] || { echo "✗ $TOOL: в списке файл, которого нет: $O"; exit 1; }
-    done
-    if ! "$CXX" -std=c++20 -O0 -g0 \
-            -D__ANDROID__ -DVK_USE_PLATFORM_ANDROID_KHR \
-            -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL -DENTT_NO_ETO -DHOSTCHECK=1 \
-            -I "$SRC_DIR" -I "$PROJ/tools/hostcheck/include" \
-            -isystem "$TP/glm" -isystem "$TP/entt/include" -isystem "$TP/tomlplusplus/include" -isystem "$TP/Vulkan-Headers/include" \
-            -o "$OUT/tools/$TOOL" "$MAIN" "${TOOL_OBJS[@]}" "$OUT/obj/_stubs.o" \
-            -Wl,--allow-multiple-definition \
-            -lz -lpthread -ldl 2> "$OUT/tools/$TOOL.err"; then
-        echo "✗ $TOOL не линкуется со своим списком исходников (tools/$TOOL/run.sh):"
-        grep -E "undefined|error" "$OUT/tools/$TOOL.err" | sed 's/^/    /' | head -20
-        exit 1
-    fi
-done
-# soak и uishot берут все объекты разом — у них ломается не список, а
-# вызовы: SaveManager::save/load получили жителей и клады, и soak
-# перестал собираться, никем не замеченный.
-for TOOL in soak uishot; do
-    MAIN="$PROJ/tools/$TOOL/$TOOL.cpp"
-    [ -f "$MAIN" ] || continue
-    if ! "$CXX" -std=c++20 -O0 -g0 \
-            -D__ANDROID__ -DVK_USE_PLATFORM_ANDROID_KHR \
-            -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL -DENTT_NO_ETO -DHOSTCHECK=1 \
-            -I "$SRC_DIR" -I "$PROJ/tools/hostcheck/include" \
-            -isystem "$TP/glm" -isystem "$TP/entt/include" -isystem "$TP/tomlplusplus/include" -isystem "$TP/Vulkan-Headers/include" \
-            -o "$OUT/tools/$TOOL" "$MAIN" "$OUT"/obj/*.o \
-            -lz -lpthread -ldl 2> "$OUT/tools/$TOOL.err"; then
-        echo "✗ $TOOL не собирается с текущим кодом игры:"
-        grep -E "error|undefined" "$OUT/tools/$TOOL.err" | sed 's/^/    /' | head -20
-        exit 1
-    fi
-done
-echo "✓ bench, vkcheck, isocheck, worldmap, soak, uishot собираются"
+"$PROJ/tools/hostcheck/link_tools.sh" "$OUT/obj" src_ "$OUT/tools" || exit 1
 
 # ---- Java: активность движка и активность игры ----
 #
@@ -959,6 +944,64 @@ if [ -f /usr/share/vulkan/icd.d/lvp_icd.json ] || [ -n "${VK_ICD_FILENAMES:-}" ]
         [ -f /usr/share/vulkan/explicit_layer.d/VkLayer_khronos_validation.json ] ||
             LAYER=" (слоя проверки нет: apt-get install -y vulkan-validationlayers)"
         echo "✓ $(grep -E '^без окна:' "$OUT/game-headless.log")$LAYER"
+
+        # ---- Лестница графики на lavapipe ----
+        #
+        # Автонастройка и страж 30 кадров (DECISIONS.md, Р15) снимают
+        # ступени лестницы по порядку, и каждая обязана делать кадр не
+        # дороже: ступень, после которой кадр дороже, страж снимет — и
+        # кадров станет меньше. Развёртка (render::LadderSweep) рисует
+        # кадр игры на каждой глубине от High по умолчанию и пишет
+        # таблицу; на телефоне та же таблица — цена ступеней на
+        # настоящем GPU (TODO.md). Около 40 секунд; при спорном итоге —
+        # повторный прогон, ещё столько же.
+        echo "==> Лестница графики на lavapipe..."
+        # $1 — номер прогона: свой каталог данных и свой журнал.
+        ladderRun() {
+            local data="$OUT/game-ladder$1"
+            rm -rf "$data"; mkdir -p "$data"
+            printf '[Game]\nlog_to_file=1\n\n[Render]\ngraphics_ladder_sweep=1\nexit_after_sweep=1\n' \
+                > "$data/settings.cfg"
+            VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/lvp_icd.json}" \
+                "$GAME_BUILD/voxelrpg" --headless 20000 --assets "$OUT" \
+                --assets "$PROJ/app/src/main/data" --data "$data" \
+                > "$OUT/game-ladder$1.log" 2>&1
+        }
+        ladderPassed() { grep -q "развёртка лестницы: каждая ступень не дороже предыдущей" "$OUT/game-ladder$1.log"; }
+        # Глубины из строк ПРОВАЛ: «… дороже предыдущей: 19 (water low)».
+        ladderBad() { grep -E "развёртка лестницы: ПРОВАЛ" "$OUT/game-ladder$1.log" | grep -oE "[0-9]+ \(" | grep -oE "[0-9]+" | sort -u; }
+        ladderFail() {
+            echo "✗ Лестница графики: $1"
+            grep -hE "развёртка лестницы|^\[.\] +[0-9]+  |^без окна:" "$OUT"/game-ladder[12].log | sed 's/^/    /'
+            exit 1
+        }
+        ladderRun 1 || ladderFail "прогон игры без окна не дошёл до конца (журнал: $OUT/game-ladder1.log)"
+        LADDER_LOG="$OUT/game-ladder1.log"
+        if ! ladderPassed 1; then
+            # Время на lavapipe шумит вместе с нагрузкой машины, а дорогая
+            # ступень — свойство лестницы: она повторяется. Провал — только
+            # ступень, названная и повторным прогоном.
+            echo "  первый прогон назвал глубины: $(ladderBad 1 | tr '\n' ' ')— меряю ещё раз"
+            ladderRun 2 || ladderFail "повторный прогон игры без окна не дошёл до конца"
+            LADDER_LOG="$OUT/game-ladder2.log"
+            if ! ladderPassed 2; then
+                BOTH=$(comm -12 <(ladderBad 1) <(ladderBad 2) | tr '\n' ' ')
+                if [ -n "$BOTH" ]; then
+                    ladderFail "оба прогона назвали глубины: $BOTH— ступень дороже предыдущей или без замера"
+                fi
+            fi
+            echo "  в повторе не подтвердилось — шум замера"
+        fi
+        LADDER_STEPS=$(grep -oE "развёртка лестницы: ступеней в лестнице: [0-9]+" "$LADDER_LOG" | grep -oE "[0-9]+$")
+        LADDER_TOP=$(grep -oE "выбранная графика +[0-9.]+" "$LADDER_LOG" | grep -oE "[0-9.]+$")
+        LADDER_LOW=$(grep -oE "^\[I\] +[0-9]+  .* [0-9.]+ мс +[-+]" "$LADDER_LOG" | tail -1 | grep -oE "[0-9.]+ мс" | grep -oE "[0-9.]+")
+        # Пустая лестница проходит «не дороже» ни о чём: у High по
+        # умолчанию ступени есть всегда.
+        if [ "${LADDER_STEPS:-0}" -lt 1 ]; then
+            echo "✗ Лестница графики: у High по умолчанию нет ни одной ступени"
+            exit 1
+        fi
+        echo "✓ Лестница графики: ступеней в лестнице ${LADDER_STEPS}, кадр от ${LADDER_TOP} до ${LADDER_LOW} мс, ни одна не дороже предыдущей"
     else
         echo "==> Кадр игры без окна: пропущено (нет cmake)"
     fi

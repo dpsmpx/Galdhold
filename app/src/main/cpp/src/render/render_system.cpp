@@ -82,7 +82,7 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
 
     // Настройки графики — до всего, что от них зависит. Кадр, в котором
     // догружается мир, для замера не годится: он дороже обычного.
-    applyGraphics(ctx, dt, !ready.empty() || dt > 0.25f);
+    applyGraphics(ctx, dt, !ready.empty());
     const config::GraphicsSettings& g = effective_;
 
     floraRenderer_.setQuality(floraQuality(g.vegetation, g.objectDetail));
@@ -335,8 +335,12 @@ void RenderSystem::render(vk::Context& ctx) {
 // Настройки графики
 // ============================================================
 
-void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool busy) {
+void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
     config::GraphicsSettings& gs = settings_->graphics;
+    // Для решений автонастройки и стража негоден и кадр-рывок: он
+    // говорит о паузе, а не о цене графики. Развёртке лестницы нужна
+    // только догрузка: на lavapipe любой кадр дольше четверти секунды.
+    const bool busy = uploading || dt > 0.25f;
 
     // ---- Автонастройка: снижение выбранного по замеру ----
     //
@@ -348,6 +352,13 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool busy) {
     // заметно сверх бюджета: при синхронизации с экраном и пределе
     // частоты интервал равен бюджету, и это не нехватка.
     if (!tuneStarted_ || !config::sameQuality(gs, tunedFrom_)) {
+        // Развёртка мерила прежнюю лестницу: её таблица уже ни о чём.
+        if (tuneStarted_ && ladderSweep_.active()) {
+            ladderSweep_.stop();
+            ladderSweepDone_ = true;
+            settings_->graphicsLadderSweep = false;
+            LOGE("развёртка лестницы: ПРОВАЛ — прервана, графику сменили; таблицы нет");
+        }
         if (tuneStarted_) gs.tuneDepth = 0;
         ladder_ = config::tuneLadder(gs);
         gs.tuneDepth = std::clamp(gs.tuneDepth, 0, (i32)ladder_.size());
@@ -357,9 +368,17 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool busy) {
         tunedFrom_ = gs;
         tuneStarted_ = true;
     }
-    // Развёртка проходов меряет кадр при неизменных настройках:
-    // автонастройка на это время молчит.
-    if (gs.autoTune && !passSweep_.active()) {
+    if (ladderSweepPending_) {
+        ladderSweepPending_ = false;
+        ladderSweep_.start((u32)ladder_.size());
+        LOGI("развёртка лестницы: ступеней в лестнице: %zu, кругов змейкой: %u, отрезок не короче "
+             "%.2f с и %u кадров", ladder_.size(), LadderSweep::ROUNDS, (double)LadderSweep::SLICE_SEC,
+             LadderSweep::SLICE_FRAMES);
+    }
+    // Развёртки меряют кадр при заданных ими настройках: автонастройка и
+    // страж на это время молчат.
+    const bool sweeping = passSweep_.active() || ladderSweep_.active();
+    if (gs.autoTune && !sweeping) {
         const f32 budget = frameBudgetMs(gs.frameRate);
         const bool timed = ctx.gpuTimingAvailable() && ctx.lastGpuMs() > 0.f;
         const f32 ms = timed ? ctx.lastGpuMs() : dt * 1000.f;
@@ -375,8 +394,9 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool busy) {
                  config::tuneKnobName(st.knob), timed ? "GPU" : "кадра",
                  (double)tune_.lastMedianMs(), (double)budget);
         }
-    } else if (gs.tuneDepth != 0) {
-        // Выключил — выбранная графика как есть.
+    } else if (gs.tuneDepth != 0 && !ladderSweep_.active()) {
+        // Выключил — выбранная графика как есть. Развёртка лестницы
+        // глубину игрока не трогает: она ставит свою поверх и уходит.
         gs.tuneDepth = 0;
         tune_.reset(0, (u32)ladder_.size());
         tuneChanged_ = true;
@@ -395,7 +415,7 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool busy) {
     // по большей из глубин автонастройки и стража; глубина стража в
     // настройки не пишется: выбор игрока в файле тот же.
     const u32 tuneDepth = gs.autoTune ? (u32)gs.tuneDepth : 0u;
-    if (floorOn_ && !passSweep_.active()) {
+    if (floorOn_ && !sweeping) {
         const u32 was = floorDepth_;
         if (floor_.addFrame(dt * 1000.f, FLOOR_BUDGET_MS, dt, busy,
                             floorIntervalShowsHeadroom(gs.frameRate), true)) {
@@ -414,7 +434,23 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool busy) {
         floorDepth_ = 0;
         floor_.reset(0, (u32)ladder_.size());
     }
-    effective_ = config::tuned(gs, ladder_, std::max(tuneDepth, floorDepth_));
+    u32 depth = std::max(tuneDepth, floorDepth_);
+    if (ladderSweep_.active()) {
+        // Кадр, который только что показан, рисовался прошлой глубиной;
+        // метки GPU читаются с отставанием — его покрывает разгон отрезка.
+        const bool timed = ctx.gpuTimingAvailable() && ctx.lastGpuMs() > 0.f;
+        if (ladderSweep_.tick(dt, timed ? ctx.lastGpuMs() : dt * 1000.f, timed, uploading)) {
+            ladderSweep_.report(ladder_);
+            ladderSweepDone_ = true;
+            // Один ключ — один замер: иначе развёртка шла бы на каждом
+            // запуске, и всё это время страж 30 кадров молчал бы.
+            // Сохраняет main — тем же путём, что глубину автонастройки.
+            settings_->graphicsLadderSweep = false;
+            tuneChanged_ = true;
+        }
+        depth = ladderSweep_.active() ? ladderSweep_.depth() : 0u;
+    }
+    effective_ = config::tuned(gs, ladder_, depth);
     gfx_.tuneDepth = tuneDepth;
     gfx_.floorDepth = floorDepth_;
     gfx_.tuneSteps = (u32)ladder_.size();
@@ -431,7 +467,9 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool busy) {
     // Решает по времени GPU; масштаб не выше выбранного разрешения и не
     // ниже предела режима. Без него — ровно выбранное разрешение.
     u32 scale = (u32)g.renderScale;
-    if (g.dynamicRes != config::DynamicResolution::Off && ctx.sceneOffscreen()) {
+    // Развёртки меряют заданное разрешение: динамическое на это время
+    // молчит, иначе спрятало бы ступени разрешения.
+    if (g.dynamicRes != config::DynamicResolution::Off && ctx.sceneOffscreen() && !sweeping) {
         dynRes_.configure(config::dynamicResMin(g), g.renderScale,
                           DynamicResolution::targetFrac(g.dynamicRes));
         if (ctx.gpuTimingAvailable() && !busy)

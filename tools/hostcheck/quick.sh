@@ -9,7 +9,14 @@
 #        — то же для проверок движка
 #   ./tools/hostcheck/quick.sh --build
 #        — только сборка, без прогона
+#   ./tools/hostcheck/quick.sh --tools
+#        — сборка и инструменты (bench, uishot, soak…) с текущим кодом
+#          игры, без прогона (link_tools.sh)
+#   ./tools/hostcheck/quick.sh --strict …
+#        — предупреждения в исходниках — ошибка, как у hostcheck
 #   ./tools/hostcheck/quick.sh            — все проверки игры
+#   ./tools/hostcheck/quick.sh --brief …  — с любым из ключей выше:
+#        журнал — в build/logs, на экран — итог (brief.py)
 #
 # Объекты — свои (build/quick) и с зависимостями от заголовков:
 # пересобирается только то, чьи исходник или заголовки новее объекта.
@@ -28,15 +35,25 @@ NPROC="$(nproc 2>/dev/null || echo 4)"
 
 ENGINE=0
 BUILD_ONLY=0
+TOOLS=0
+STRICT=0
+BRIEF=0
+ARGS=()
 FILTER=()
 for arg in "$@"; do
     case "$arg" in
         --engine) ENGINE=1 ;;
         --build)  BUILD_ONLY=1 ;;
-        --*) echo "quick: неизвестный ключ $arg (есть --engine, --build)"; exit 2 ;;
+        --tools)  TOOLS=1; BUILD_ONLY=1 ;;
+        --strict) STRICT=1 ;;
+        --brief)  BRIEF=1; continue ;;
+        --*) echo "quick: неизвестный ключ $arg (есть --engine, --build, --tools, --strict, --brief)"; exit 2 ;;
         *) FILTER+=("$arg") ;;
     esac
+    ARGS+=("$arg")
 done
+# Тот же запуск без --brief — под brief.py.
+[ "$BRIEF" -eq 1 ] && exec python3 "$PROJ/tools/hostcheck/brief.py" quick "$PROJ/tools/hostcheck/quick.sh" "${ARGS[@]}"
 
 "$PROJ/tools/deps.sh" glm entt tomlplusplus Vulkan-Headers || exit 1
 
@@ -91,7 +108,7 @@ done
 obj="$OUT/tests-obj/engine_tests.o"
 stale "$obj" && JOBS+=("$obj|$PROJ/tools/hostcheck/engine_tests.cpp|etest")
 
-echo "==> quick: пересобрать ${#JOBS[@]} файлов (-j$NPROC)"
+echo "quick: пересобрать ${#JOBS[@]} файлов (-j$NPROC)"
 running=0
 for j in "${JOBS[@]}"; do
     IFS='|' read -r obj src kind <<< "$j"
@@ -107,6 +124,16 @@ wait
 if [ -s "$OUT/failed.txt" ]; then
     echo "✗ не скомпилировалось: $(sort -u "$OUT/failed.txt" | tr '\n' ' ')"
     exit 1
+fi
+# Предупреждения: у каждого объекта свой .err от последней компиляции,
+# поэтому видны и те, что появились в прошлый, не строгий запуск.
+if [ "$STRICT" -eq 1 ]; then
+    WARNED=$(grep -l "warning:" "$OUT"/obj/*.err 2>/dev/null)
+    if [ -n "$WARNED" ]; then
+        grep -h "warning:" $WARNED | head -20 | sed 's/^/    /'
+        echo "✗ Предупреждения считаются ошибкой, как у hostcheck: $(echo "$WARNED" | wc -l) файлов"
+        exit 1
+    fi
 fi
 
 # Заглушки символов Vulkan и Android — те же, что у hostcheck.
@@ -129,6 +156,9 @@ fi
 "$CXX" -o "$BIN" "${TEST_OBJS[@]}" "$OUT"/obj/*.o -lz -lpthread -ldl || {
     echo "✗ не слинковалось"; exit 1; }
 echo "✓ собрано: $BIN"
+if [ "$TOOLS" -eq 1 ]; then
+    "$PROJ/tools/hostcheck/link_tools.sh" "$OUT/obj" "" "$OUT/tools" || exit 1
+fi
 [ "$BUILD_ONLY" -eq 1 ] && exit 0
 
 cd "$PROJ" && "$BIN" "${FILTER[@]}"

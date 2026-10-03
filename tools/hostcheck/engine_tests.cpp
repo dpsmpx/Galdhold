@@ -38,6 +38,7 @@
 #include "render/iso_projection.h"
 #include "render/iso_save.h"
 #include "render/iso_snapshot.h"
+#include "render/ladder_sweep.h"
 #include "render/lights.h"
 #include "render/pass_sweep.h"
 #include "render/shadow_cascades.h"
@@ -937,9 +938,20 @@ void testFrameBudgetControllers() {
         check(someLower, "каждая ступень что-то снижает");
         check(down, "ни одна ступень ничего не поднимает");
         const GraphicsSettings bottom = tuned(hi, (u32)ladder.size());
-        check(bottom.renderScale == RENDER_SCALE_MIN && bottom.viewDistance == VIEW_DISTANCE_MIN &&
-              bottom.shadows == ShadowQuality::Off,
-              "низ лестницы — самое лёгкое, что есть");
+        check(bottom.renderScale == TUNE_MIN_RENDER_SCALE &&
+              bottom.viewDistance == TUNE_MIN_VIEW_DISTANCE &&
+              bottom.entityDistance == TUNE_MIN_ENTITY_DISTANCE &&
+              bottom.shadows == ShadowQuality::Off && bottom.antiAliasing == AntiAliasing::Off,
+              "низ лестницы — самое лёгкое, что разрешено: существа Normal, 60%, дальность 6 (Р15)");
+        // Выбранное ниже пределов — выбор игрока: лестница его не поднимает.
+        GraphicsSettings lowest = hi;
+        lowest.renderScale = RENDER_SCALE_MIN; lowest.viewDistance = VIEW_DISTANCE_MIN;
+        lowest.entityDistance = EntityDistance::Short;
+        const GraphicsSettings lowestBottom = tuned(lowest, 1000);
+        check(lowestBottom.renderScale == RENDER_SCALE_MIN &&
+              lowestBottom.viewDistance == VIEW_DISTANCE_MIN &&
+              lowestBottom.entityDistance == EntityDistance::Short,
+              "выбранное ниже пределов лестница не поднимает");
         check(bottom.fov == hi.fov && bottom.frameRate == hi.frameRate &&
               bottom.brightness == hi.brightness && bottom.preset == hi.preset,
               "личные параметры и пресет лестница не трогает");
@@ -3649,6 +3661,92 @@ void testWorldCatalog() {
           "удалённый каталог — нет мира");
 }
 
+// Развёртка лестницы графики (render::LadderSweep): порядок глубин,
+// что идёт в замер и итог «каждая ступень не дороже предыдущей» — по
+// подставному времени кадра. Цену на настоящем Vulkan меряет прогон
+// игры без окна в hostcheck («Лестница графики на lavapipe»).
+void testLadderSweep() {
+    group("render: развёртка лестницы графики");
+    using S = render::LadderSweep;
+    const f32 dt = S::SLICE_SEC;   // один кадр закрывает время отрезка
+
+    // Прогнать развёртку: цена глубины d — cost(d), busy(f) — догружает
+    // ли мир кадр f. В order — глубина каждого кадра.
+    auto run = [&](S& s, u32 steps, auto cost, auto busy, std::vector<u32>* order) {
+        s.start(steps);
+        for (u32 f = 0; f < 100000 && s.active(); ++f) {
+            if (order) order->push_back(s.depth());
+            s.tick(dt, cost(s.depth()), true, busy(f));
+        }
+    };
+    auto falling = [](u32 d) { return 20.f - 2.f * (f32)d; };
+    auto never   = [](u32)   { return false; };
+
+    S s;
+    std::vector<u32> order;
+    run(s, 3, falling, never, &order);
+    check(s.finished() && !s.active() && s.depth() == 0,
+          "развёртка кончается сама и отдаёт кадру выбранную графику");
+    std::vector<u32> path;
+    for (u32 d : order) if (path.empty() || path.back() != d) path.push_back(d);
+    check(path == std::vector<u32>({ 0, 1, 2, 3, 2, 1, 0 }),
+          "глубины идут змейкой: вниз по лестнице и обратно");
+    bool counted = true;
+    for (u32 d = 0; d <= 3; ++d)
+        if (s.samples(d) != S::ROUNDS * S::SLICE_FRAMES || s.medianMs(d) != falling(d))
+            counted = false;
+    check(counted, "каждая глубина меряется в каждом круге своими кадрами");
+    check(s.costlier().empty() && s.passed(), "лестница, где каждая ступень дешевле, проходит");
+
+    // Разгон не идёт в замер: первые кадры после смены глубины — с
+    // прежней графикой.
+    {
+        S w;
+        w.start(1);
+        for (u32 f = 0; f < S::WARMUP_FRAMES; ++f) w.tick(dt, 999.f, true, false);
+        for (u32 f = 0; f < S::SLICE_FRAMES; ++f) w.tick(dt, 10.f, true, false);
+        check(w.samples(0) == S::SLICE_FRAMES && w.medianMs(0) == 10.f,
+              "кадры разгона в замер не идут");
+    }
+
+    // Ступень, после которой кадр дороже, — провал; шум — нет.
+    {
+        S b;
+        run(b, 4, [](u32 d) { return d == 2 ? 30.f : 20.f - (f32)d; }, never, nullptr);
+        check(b.costlier() == std::vector<u32>({ 2 }), "ступень дороже предыдущей названа");
+        S n;
+        run(n, 2, [](u32 d) { return d == 1 ? 20.f * (1.f + S::NOISE_FRAC * 0.5f) : 20.f; },
+            never, nullptr);
+        check(n.costlier().empty(), "разброс в пределах шума — не провал");
+    }
+
+    // Кадры догрузки мира — мимо замера, и следом за ними — на время
+    // отставания: время GPU приходит на LAG_FRAMES кадров позже.
+    {
+        S l;
+        l.start(1);
+        for (u32 f = 0; f < S::WARMUP_FRAMES; ++f) l.tick(dt, 999.f, true, false);
+        l.tick(dt, 777.f, true, true);                                   // догрузка
+        for (u32 f = 1; f < S::WARMUP_FRAMES; ++f) l.tick(dt, 555.f, true, false);
+        for (u32 f = 0; f < S::SLICE_FRAMES; ++f) l.tick(dt, 10.f, true, false);
+        check(l.samples(0) == S::SLICE_FRAMES && l.medianMs(0) == 10.f,
+              "догрузка и отставание её замера — мимо счёта");
+        check(S::WARMUP_FRAMES > S::LAG_FRAMES && S::LAG_FRAMES > vk::Context::MAX_FRAMES,
+              "разгон длиннее отставания замера, а оно — кадров в полёте");
+        S g;
+        run(g, 2, [](u32 d) { return 20.f - 2.f * (f32)d; }, [](u32 f) { return f % 40u < 3u; },
+            nullptr);
+        bool clean = g.finished() && g.passed();
+        for (u32 d = 0; d <= 2; ++d) if (g.medianMs(d) != 20.f - 2.f * (f32)d) clean = false;
+        check(clean, "мир то догружается, то нет — каждая глубина всё равно померена");
+        S stuck;
+        run(stuck, 1, falling, [](u32) { return true; }, nullptr);
+        check(stuck.finished() && stuck.samples(0) == 0 && !stuck.unmeasured().empty() &&
+                  !stuck.passed(),
+              "вечная догрузка не держит развёртку, но и не проходит: замера нет");
+    }
+}
+
 // Развёртка проходов (render::PassSweep) проверяется по своим данным, а
 // не по тексту: текстовая проверка сверяла маски с числами 0x09, 0x49,
 // 0x08 — и продержала их в неизменности, когда проход травы убрали и
@@ -3871,6 +3969,7 @@ int main(int argc, char** argv) {
     RUN(testFrameBudgetControllers);
     RUN(testShadowCascades);
     RUN(testPassSweepMasks);
+    RUN(testLadderSweep);
     RUN(testClipboardLogTrimming);
     RUN(testDebugMetricsAggregation);
     RUN(testDebugThresholds);

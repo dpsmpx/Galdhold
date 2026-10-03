@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Краткий вывод проверки: полный журнал — в файл, на экран — итог.
+
+    python3 tools/hostcheck/brief.py <имя> <команда> [аргументы...]
+
+Так его вызывают `run.sh --brief` и `quick.sh --brief`: вывод проверки
+в тысячи строк агенту не нужен, а нужен итог.
+
+- Журнал целиком — build/logs/<имя>-<коммит>[-dirty]-<время>.log и
+  копия build/logs/<имя>-last.log; от каждой проверки хранятся
+  последние десять.
+- Зелёный: счёт — шаги (и какие пропущены), проверки «X из Y» — и путь
+  к журналу.
+- Красный: шаг, на котором упало, первый сбой с двумя строками после
+  него и хвост журнала (BRIEF_TAIL строк, по умолчанию 40).
+
+Код возврата — код самой проверки.
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+PROJ = os.path.realpath(os.path.join(os.path.dirname(__file__), "..", ".."))
+LOGS = os.path.join(PROJ, "build", "logs")
+
+# Признаки сбоя: ошибки компилятора и линкера, проваленные проверки
+# логики (check.h: «FAIL …», «ПРОВАЛЕНО»), строки «✗» шагов hostcheck,
+# итог развёрток («ПРОВАЛ») и падения процесса.
+FAILURE = re.compile(
+    r"error:|ошибка:|undefined reference|^\s*FAIL\b|^✗|ПРОВАЛ"
+    r"|Assertion|Segmentation fault|Aborted|core dumped")
+STEP = re.compile(r"^==> ")
+TOTAL = re.compile(r"итог: (\d+) из (\d+) проверок")
+
+
+def git(*args):
+    r = subprocess.run(["git", "-C", PROJ, *args], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def log_name(name):
+    sha = git("rev-parse", "--short", "HEAD") or "nogit"
+    dirty = "-dirty" if git("status", "--porcelain", "--untracked-files=no") else ""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    return os.path.join(LOGS, f"{name}-{sha}{dirty}-{stamp}.log")
+
+
+def duration(sec):
+    sec = int(round(sec))
+    return f"{sec // 60} мин {sec % 60} с" if sec >= 60 else f"{sec} с"
+
+
+def first_failure(lines):
+    """Номер строки первого сбоя — в последнем шаге, иначе где угодно."""
+    last_step = max((i for i, l in enumerate(lines) if STEP.match(l)), default=0)
+    for start in (last_step, 0):
+        for i in range(start, len(lines)):
+            if FAILURE.search(lines[i]):
+                return i
+    nonempty = [i for i, l in enumerate(lines) if l.strip()]
+    return nonempty[-1] if nonempty else None
+
+
+def step_of(lines, at):
+    for i in range(at, -1, -1):
+        if STEP.match(lines[i]):
+            return lines[i][4:].rstrip(".").strip()
+    return None
+
+
+def choice(lines):
+    """Что выбрал affected.py — полный прогон или по изменениям."""
+    for l in lines:
+        if l.startswith("Выбор: "):
+            print(f"  {l}")
+            return
+
+
+def green(name, lines, spent, rel):
+    steps = [l for l in lines if STEP.match(l)]
+    skipped = [l[4:].strip() for l in steps if "пропущен" in l]
+    passed = total = 0
+    for l in lines:
+        m = TOTAL.search(l)
+        if m:
+            passed += int(m.group(1))
+            total += int(m.group(2))
+    parts = []
+    if steps:
+        parts.append(f"шагов {len(steps)}" + (f" (пропущено {len(skipped)})" if skipped else ""))
+    if total:
+        parts.append(f"проверок {passed} из {total}")
+    print(f"✓ {name}: зелёный за {duration(spent)}" + (" — " + ", ".join(parts) if parts else ""))
+    choice(lines)
+    for s in skipped:
+        print(f"  пропущено: {s}")
+    print(f"  журнал: {rel}")
+
+
+def red(name, lines, spent, rel, code):
+    tail = int(os.environ.get("BRIEF_TAIL", "40"))
+    print(f"✗ {name}: красный за {duration(spent)}, код {code}")
+    choice(lines)
+    at = first_failure(lines)
+    if at is not None:
+        step = step_of(lines, at)
+        if step:
+            print(f"  шаг: {step}")
+        print("  первый сбой:")
+        for l in lines[at:at + 3]:
+            print(f"    {l}")
+    print(f"  хвост журнала (строк: {min(tail, len(lines))}):")
+    for l in lines[-tail:]:
+        print(f"    {l}")
+    print(f"  журнал: {rel}")
+
+
+def prune(name, keep=10):
+    """Журналы копятся в build/: от каждой проверки — последние keep."""
+    mine = sorted((f for f in os.listdir(LOGS)
+                   if f.startswith(name + "-") and f.endswith(".log")
+                   and f != f"{name}-last.log"),
+                  key=lambda f: os.path.getmtime(os.path.join(LOGS, f)))
+    for f in mine[:-keep] if len(mine) > keep else []:
+        os.remove(os.path.join(LOGS, f))
+
+
+def main():
+    if len(sys.argv) < 3:
+        print("brief: нужно имя и команда: brief.py <имя> <команда> [аргументы...]")
+        return 2
+    name, cmd = sys.argv[1], sys.argv[2:]
+    os.makedirs(LOGS, exist_ok=True)
+    path = log_name(name)
+    rel = os.path.relpath(path, PROJ)
+    print(f"{name}: идёт, журнал — {rel}", flush=True)
+
+    begin = time.monotonic()
+    with open(path, "wb") as out:
+        try:
+            code = subprocess.run(cmd, stdout=out, stderr=subprocess.STDOUT,
+                                  cwd=PROJ).returncode
+        except KeyboardInterrupt:
+            code = 130
+        except OSError as e:
+            out.write(f"brief: не запустилось: {e}\n".encode())
+            code = 127
+    if code < 0:  # убит сигналом — код, как у оболочки
+        code = 128 - code
+    spent = time.monotonic() - begin
+    shutil.copyfile(path, os.path.join(LOGS, f"{name}-last.log"))
+    prune(name)
+
+    with open(path, encoding="utf-8", errors="replace") as f:
+        lines = f.read().splitlines()
+    if code == 0:
+        green(name, lines, spent, rel)
+    else:
+        red(name, lines, spent, rel, code)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

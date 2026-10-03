@@ -4039,16 +4039,21 @@ void testFrameFloorWiring() {
     const usize NONE = std::string::npos;
     check(!rs.empty(), "исходник рендера на месте");
     if (rs.empty()) return;
-    const usize guard = rs.find("if (floorOn_ && !passSweep_.active())");
+    // Молчит страж только на время развёрток: они меряют кадр при
+    // заданных ими настройках. «Развёртка» — ровно две развёртки.
+    const usize sweeps = rs.find("const bool sweeping = passSweep_.active() || ladderSweep_.active();");
+    const usize guard = rs.find("if (floorOn_ && !sweeping)");
     const usize call = rs.find("floor_.addFrame(dt * 1000.f, FLOOR_BUDGET_MS");
-    check(guard != NONE && call != NONE && guard < call,
+    check(sweeps != NONE && guard != NONE && call != NONE && sweeps < guard && guard < call,
           "страж меряет интервал кадра против 33 мс и спрашивает только «включён ли»");
     if (guard != NONE) {
         const usize lineStart = rs.rfind('\n', guard);
         const std::string line = rs.substr(lineStart, guard - lineStart + 40);
         check(line.find("autoTune") == NONE, "условие стража не зависит от автонастройки");
     }
-    check(rs.find("config::tuned(gs, ladder_, std::max(tuneDepth, floorDepth_))") != NONE,
+    const usize both = rs.find("u32 depth = std::max(tuneDepth, floorDepth_);");
+    const usize drawn = rs.find("effective_ = config::tuned(gs, ladder_, depth);");
+    check(both != NONE && drawn != NONE && both < drawn,
           "кадр — по большей из глубин автонастройки и стража");
     check(rs.find("gs.tuneDepth = (i32)floor") == NONE && rs.find("gs.floor") == NONE,
           "глубина стража в настройки игрока не пишется");
