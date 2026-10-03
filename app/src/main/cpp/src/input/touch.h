@@ -267,6 +267,10 @@ public:
     void injectGamepadLook(glm::vec2 delta) { padLook_ += delta; padActive_ = true; }
     /// Нажатие/отпускание кнопки, привязанной к экранной.
     void injectGamepadButton(u32 buttonId, bool down);
+    /// Мышь в захвате (компьютер): приращение курсора в пикселях — в
+    /// тех же единицах, что свайп (на высоту экрана), с той же
+    /// чувствительностью и инверсией: настройка обзора одна на всё.
+    void injectMouseLook(glm::vec2 deltaPx);
     bool gamepadActive() const { return padActive_; }
 
     const VirtualJoystick& joystick() const { return joystick_; }

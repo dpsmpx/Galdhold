@@ -5,6 +5,7 @@
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.
 // ============================================================
 #include "tests_common.h"
+#include "controls/desktop_controls.h"
 
 // ------------------------------------------------------------
 // Переключатели настроек
@@ -4486,6 +4487,52 @@ void testSettingsValuesHaveUnits() {
         std::snprintf(m, sizeof(m), "%s: ползунков %d, с единицей %d", file, calls, withUnit);
         check(calls > 0 && calls == withUnit, m);
     }
+}
+
+// ------------------------------------------------------------
+// Мышь на компьютере (К5, W3): курсор захвачен только в самой игре,
+// левая кнопка — удар или добыча, колесо — по поясу, взгляд мышью —
+// в тех же единицах и с той же инверсией, что свайп.
+// ------------------------------------------------------------
+void testDesktopMouseControls() {
+    group("мышь: захват, левая кнопка, колесо, взгляд");
+    using controls::CaptureInputs;
+
+    CaptureInputs play{ true, true, false, false };
+    check(controls::wantsMouseCapture(play), "в игре без меню и мышью — курсор захвачен");
+    CaptureInputs m = play; m.hudOnly = false;
+    check(!controls::wantsMouseCapture(m), "открыто меню — курсор свободен");
+    m = play; m.inGame = false;
+    check(!controls::wantsMouseCapture(m), "главное меню и загрузка — свободен");
+    m = play; m.dead = true;
+    check(!controls::wantsMouseCapture(m), "мёртвому — свободен: ждёт выбора");
+    m = play; m.touchLast = true;
+    check(!controls::wantsMouseCapture(m), "играют пальцем — курсор не прячется");
+
+    using controls::LeftClick;
+    check(controls::leftClickAction(true, true) == LeftClick::Attack,
+          "враг в досягаемости — удар, даже если за ним стена");
+    check(controls::leftClickAction(false, true) == LeftClick::Break, "только блок — добыча");
+    check(controls::leftClickAction(false, false) == LeftClick::Attack, "пусто — удар");
+
+    controls::WheelSteps w;
+    check(w.take(0.4f) == 0 && w.take(0.4f) == 0 && w.take(0.4f) == 1,
+          "доли щелчка копятся в шаг");
+    check(w.take(-1.f) == -1 && w.take(3.f) == 3, "и целые щелчки — шагами в обе стороны");
+    check(controls::cycleHotbar(0, 1, 9) == 8 && controls::cycleHotbar(8, -1, 9) == 0 &&
+          controls::cycleHotbar(4, 2, 9) == 2, "колесо от себя — влево, по кругу");
+
+    input::TouchInput t;
+    t.setViewport(1920, 1080);
+    t.setCameraSensitivity(1.f);
+    t.injectMouseLook({ 108.f, -54.f });
+    const glm::vec2 d = t.cameraDelta();
+    check(std::fabs(d.x - 0.1f) < 1e-5f && std::fabs(d.y + 0.05f) < 1e-5f,
+          "мышь — на высоту экрана, как свайп");
+    t.endFrame();
+    t.invertY(true);
+    t.injectMouseLook({ 0.f, 108.f });
+    check(t.cameraDelta().y < 0.f, "инверсия обзора действует и на мышь");
 }
 
 // ------------------------------------------------------------

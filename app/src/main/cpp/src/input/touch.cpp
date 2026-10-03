@@ -505,6 +505,13 @@ void TouchInput::injectGamepadButton(u32 buttonId, bool down) {
     }
 }
 
+void TouchInput::injectMouseLook(glm::vec2 deltaPx) {
+    glm::vec2 d = deltaPx / (f32)(screenH_ > 0 ? screenH_ : 1);
+    if (invertX_) d.x = -d.x;
+    if (invertY_) d.y = -d.y;
+    cameraDelta_ += d;
+}
+
 void TouchInput::endFrame() {
     cameraDelta_ = {0, 0};
     padLook_     = {0, 0};

@@ -96,6 +96,8 @@
 #include "combat/projectile.h"
 #include "combat/status_effects.h"
 #include "combat/weapon.h"
+#include "combat/hit_detection.h"
+#include "controls/desktop_controls.h"
 #include "combat/spatial_hash.h"
 
 #include "progression/progression.h"
@@ -452,6 +454,20 @@ struct Engine final : platform::App {
 
     /// id кнопок по слотам настроек — для применения раскладки.
     u32 buttonIds_[cfg::Settings::BUTTON_SLOTS] = {};
+
+    // ---- Мышь на компьютере (К5, W3) ----
+    //
+    // Мышь нажимает те же экранные кнопки, что палец и геймпад
+    // (TouchInput::injectGamepadButton): новые устройства — новые
+    // источники команд, а не новая логика (Р3).
+    /// Последний указатель — мышь, а не палец: только тогда курсор
+    /// захватывается.
+    bool mouseLast_ = false;
+    /// Какую кнопку держит левая кнопка мыши; 0 — никакую.
+    u32  mouseLeftBtn_ = 0;
+    /// Держит ли правая кнопка мыши защиту.
+    bool mouseRightHeld_ = false;
+    controls::WheelSteps wheel_{};
 
     bool evJump_    = false;
     bool evBreak_   = false;
@@ -3356,6 +3372,7 @@ struct Engine final : platform::App {
                 saveWorld();
         }
         hasFocus = gained;
+        if (!gained) releaseMouseButtons();
         updateRunning();
     }
 
@@ -3389,7 +3406,103 @@ struct Engine final : platform::App {
 
     bool acceptsInput() const override { return initialized; }
 
-    void onTouch(const platform::TouchEvent& e) override { touch.onTouch(e); }
+    void onTouch(const platform::TouchEvent& e) override {
+        mouseLast_ = e.mouse;
+        touch.onTouch(e);
+    }
+
+    // ---- Мышь (компьютер, К5, W3) ----
+    void onMouseMove(f32, f32, f32 dx, f32 dy) override {
+        mouseLast_ = true;
+        // В захвате мышь — взгляд; в меню она — указатель.
+        if (window_.mouseCaptured()) touch.injectMouseLook({ dx, dy });
+    }
+
+    bool onMouseButton(platform::MouseButton b, bool down, f32, f32) override {
+        using platform::MouseButton;
+        mouseLast_ = true;
+        if (b == MouseButton::Left) {
+            if (!down) {
+                // Отпускание — той кнопке, которую нажали.
+                if (!mouseLeftBtn_) return false;
+                touch.injectGamepadButton(mouseLeftBtn_, false);
+                mouseLeftBtn_ = 0;
+                return true;
+            }
+            // Свободный курсор — палец: им жмут интерфейс.
+            if (!window_.mouseCaptured()) return false;
+            const bool aimed = player && world && player->targetBlock(*world).hit;
+            mouseLeftBtn_ = controls::leftClickAction(enemyInReach(), aimed) ==
+                                    controls::LeftClick::Break
+                                ? btnBreak_ : btnAttack_;
+            touch.injectGamepadButton(mouseLeftBtn_, true);
+            return true;
+        }
+        if (b == MouseButton::Right) {
+            if (!down) {
+                if (!mouseRightHeld_) return false;
+                touch.injectGamepadButton(btnBlock_, false);
+                mouseRightHeld_ = false;
+                return true;
+            }
+            if (!window_.mouseCaptured()) return false;
+            touch.injectGamepadButton(btnBlock_, true);
+            mouseRightHeld_ = true;
+            return true;
+        }
+        return false;
+    }
+
+    void onMouseWheel(f32 dy) override {
+        mouseLast_ = true;
+        // Колесо в игре — по поясу, тем же действием, что касание ячейки.
+        if (!ui || !player || ui->atMainMenu || ui->screen != ui::Screen::Hud) return;
+        const i32 steps = wheel_.take(dy);
+        if (steps == 0) return;
+        const auto* inv = player->inventory();
+        if (!inv) return;
+        player::ScreenAction a;
+        a.kind = player::ScreenActionKind::TapHotbar;
+        a.slot = (i32)controls::cycleHotbar(inv->activeHotbar, steps, items::INV_HOTBAR_SLOTS);
+        pendingActions_.push_back(a);
+    }
+
+    /// Есть ли перед прицелом, в досягаемости оружия в руке, тот, кого
+    /// можно ударить: тогда левая кнопка бьёт, а не копает стену за ним.
+    bool enemyInReach() {
+        if (!player || !world) return false;
+        const auto* eq = registry.get<combat::EquippedWeapon>(player->entity());
+        const combat::WeaponDef& def = combat::weapons().get(eq ? eq->weaponId : 0);
+        // Дальнее оружие и чары — всегда удар: копать им нечем.
+        if (def.style != combat::AttackStyle::Melee) return true;
+        std::vector<combat::HitTarget> hits;
+        combat::meleeConeHits(*world, registry, &spatialHash,
+                              player->controller.state().position + glm::vec3(0.f, 1.3f, 0.f),
+                              player->aimDir(), def.reach, def.coneAngle,
+                              combat::Faction::of(registry, player->entity()),
+                              player->entity(), hits);
+        return !hits.empty();
+    }
+
+    /// Отпустить всё, что держит мышь: курсор отпущен (открылось меню),
+    /// окно ушло из фокуса — кнопка, нажатая в игре, не должна залипнуть.
+    void releaseMouseButtons() {
+        if (mouseLeftBtn_) { touch.injectGamepadButton(mouseLeftBtn_, false); mouseLeftBtn_ = 0; }
+        if (mouseRightHeld_) { touch.injectGamepadButton(btnBlock_, false); mouseRightHeld_ = false; }
+    }
+
+    /// Захват курсора — по тому, что на экране (controls::wantsMouseCapture).
+    void updateMouseCapture() {
+        controls::CaptureInputs in;
+        in.inGame    = initialized && player && world && ui && !ui->atMainMenu &&
+                       !ui->bootScreen.active();
+        in.hudOnly   = ui && ui->screen == ui::Screen::Hud;
+        in.dead      = player && player->dead;
+        in.touchLast = !mouseLast_;
+        const bool want = hasFocus && controls::wantsMouseCapture(in);
+        if (!want && (mouseLeftBtn_ || mouseRightHeld_)) releaseMouseButtons();
+        window_.setMouseCaptured(want);
+    }
 
     /// Стики геймпада (ТЗ 5.2, опционально).
     void onPadAxes(const platform::PadAxes& a) override {
@@ -3483,6 +3596,7 @@ struct Engine final : platform::App {
     /// Один кадр: логика, подготовка, рисование, сводка.
     void frame() override {
         if (boot_ != Boot::Off) { bootFrame(); return; }
+        updateMouseCapture();
         const auto now = std::chrono::steady_clock::now();
         f32 dt = std::chrono::duration<f32>(now - lastTime).count();
         lastTime = now;

@@ -451,6 +451,7 @@ void runSdl(SdlPlatform& platform, App& a) {
                     TouchEvent t;
                     t.phase = down ? TouchPhase::Down : TouchPhase::Up;
                     t.pointerId = 1;
+                    t.mouse = true;
                     t.x = e.button.x * k; t.y = e.button.y * k;
                     t.timeSec = (f32)SDL_GetTicks() / 1000.f;
                     a.onTouch(t);
@@ -465,6 +466,7 @@ void runSdl(SdlPlatform& platform, App& a) {
                         TouchEvent t;
                         t.phase = TouchPhase::Move;
                         t.pointerId = 1;
+                        t.mouse = true;
                         t.x = e.motion.x * k; t.y = e.motion.y * k;
                         t.timeSec = (f32)SDL_GetTicks() / 1000.f;
                         a.onTouch(t);
