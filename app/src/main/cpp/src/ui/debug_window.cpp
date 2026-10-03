@@ -122,9 +122,11 @@ void UiSystem::drawDebugScreen() {
     // остаётся контрастным.
     ui_.rect(0.f, 0.f, W, H, withAlpha(theme::Ink, 205));
 
+    // Окно — в холсте меню (Р16): на любом экране одна раскладка.
+    const Rect k = layout_.canvas();
     const f32 pad  = layout_.dp(theme::SPACE_S_DP);
-    const f32 left = layout_.left() + pad, right = layout_.right() - pad;
-    f32 y = layout_.top() + pad;
+    const f32 left = k.x + pad, right = k.x + k.w - pad;
+    f32 y = k.y + pad;
     const f32 line = ui_.lineStep(DBG_TEXT);
     const f32 gap  = layout_.dp(theme::SPACE_M_DP);
 
@@ -225,7 +227,7 @@ void UiSystem::drawDebugScreen() {
         y += tabH + pad;
     }
 
-    const Rect area{ left, y, right - left, layout_.bottom() - pad - y };
+    const Rect area{ left, y, right - left, k.y + k.h - pad - y };
     debugContentRect_ = area;
     debugButtonRects_.clear();
     if (area.h <= line) return;

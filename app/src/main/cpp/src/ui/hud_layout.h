@@ -657,50 +657,66 @@ public:
         return { x, first.y, wdt, (last.y + last.h) - first.y };
     }
 
+    // ---- холст меню (Р16, решение автора 3 октября 2026) ----
+    //
+    // Окна меню стоят в холсте theme::CANVAS_W_DP x CANVAS_H_DP
+    // посередине рабочей области; HUD — у краёв экрана. Холст больше
+    // рабочей области (нижняя граница масштаба, крупный масштаб игрока)
+    // — во всю неё, и содержимое листается.
+    Rect canvas() const {
+        const f32 sw = right() - left(), sh = bottom() - top();
+        const f32 cw = std::min(dp(theme::CANVAS_W_DP), sw);
+        const f32 ch = std::min(dp(theme::CANVAS_H_DP), sh);
+        return { left() + std::floor((sw - cw) * 0.5f), top() + std::floor((sh - ch) * 0.5f), cw, ch };
+    }
+
+    /// Столбец HUD — в мерках холста: на том же месте от края холста,
+    /// что сам столбец от края рабочей области. Меню обходит его так же,
+    /// как на экране 16:9, где холст и есть экран, — на телефоне 20:9
+    /// и планшете 16:10 окно меню то же, а сам столбец остаётся у края.
+    Rect menuColumn() const {
+        const Rect c = hudLeftColumn(), k = canvas();
+        const bool atLeft = c.x <= left() + dp(theme::SPACE_L_DP) + 1.f;
+        const f32 x = atLeft ? k.x + (c.x - left()) : k.x + k.w - (right() - c.x);
+        return { x, k.y + (c.y - top()), c.w, c.h };
+    }
+    /// Верх пояса — в мерках холста, по тому же правилу.
+    f32 menuHotbarTop() const {
+        const Rect k = canvas();
+        return k.y + k.h - (bottom() - hotbar().y);
+    }
+
     /// С какой стороны и насколько меню отступает от столбца HUD.
     ///
-    /// Уводить меню ВНИЗ нельзя: столбец занимает около 120 точек, а
-    /// на 640x360 (это и 1280x720, и 960x540) высоты всего 360 — под
-    /// содержимое не осталось бы ничего. Зато по ширине столбец узок
-    /// (160 точек из 640), и вбок места хватает.
+    /// Уводить меню ВНИЗ нельзя: столбец занимает около 120 точек из
+    /// 540 высоты холста — под содержимое осталось бы мало. Зато по
+    /// ширине столбец узок, и вбок места хватает.
     f32 menuLeft() const {
         const f32 pad = dp(theme::SPACE_XL_DP);
         if (!columnInMenuBand()) return menuBandLeft() + pad;
-        const Rect c = hudLeftColumn();
+        const Rect c = menuColumn();
         // Столбец слева — начинаем за ним; справа (левша) — от края.
-        return c.x <= left() + dp(theme::SPACE_L_DP) + 1.f
+        return c.x <= canvas().x + dp(theme::SPACE_L_DP) + 1.f
                    ? c.x + c.w + pad
                    : menuBandLeft() + pad;
     }
     f32 menuRight() const {
         const f32 pad = dp(theme::SPACE_XL_DP);
         if (!columnInMenuBand()) return menuBandRight() - pad;
-        const Rect c = hudLeftColumn();
-        return c.x > left() + dp(theme::SPACE_L_DP) + 1.f
+        const Rect c = menuColumn();
+        return c.x > canvas().x + dp(theme::SPACE_L_DP) + 1.f
                    ? c.x - pad
                    : menuBandRight() - pad;
     }
 
-    /// Полоса экранов меню по ширине: весь безопасный экран, а на
-    /// экране шире theme::MENU_MAX_ASPECT высот — полоса этой ширины
-    /// по центру. Поля по бокам — те же SPACE_XL внутри полосы.
-    f32 menuBandLeft() const {
-        return left() + std::max(0.f, (right() - left()) - menuBandMaxW()) * 0.5f;
-    }
-    f32 menuBandRight() const {
-        return right() - std::max(0.f, (right() - left()) - menuBandMaxW()) * 0.5f;
-    }
-    f32 menuBandMaxW() const { return (bottom() - top()) * theme::MENU_MAX_ASPECT; }
+    /// Полоса экранов меню по ширине — холст. Поля по бокам — SPACE_XL
+    /// внутри него.
+    f32 menuBandLeft() const { return canvas().x; }
+    f32 menuBandRight() const { const Rect k = canvas(); return k.x + k.w; }
 
-    /// Столбец HUD под меню лежит в полосе меню — и меню его обходит.
-    /// На сверхшироком экране полоса уходит к центру, столбец остаётся
-    /// у края, и обходить становится нечего: заголовок и содержимое
-    /// начинаются сверху, как без HUD.
-    bool columnInMenuBand() const {
-        if (!hudBehind_) return false;
-        const Rect c = hudLeftColumn();
-        return c.x + c.w > menuBandLeft() && c.x < menuBandRight();
-    }
+    /// Столбец HUD под меню — в холсте всегда (menuColumn), и меню его
+    /// обходит, пока HUD под меню рисуется.
+    bool columnInMenuBand() const { return hudBehind_; }
 
     /// Область, отведённая содержимому полноэкранного меню.
     ///
@@ -717,8 +733,10 @@ public:
     Rect menuArea() const {
         const f32 pad = dp(theme::SPACE_XL_DP);
         const Rect t = menuTitle();
+        const Rect k = canvas();
+        const f32 cb = k.y + k.h;
         const f32 below = columnInMenuBand()
-            ? hudLeftColumn().y + hudLeftColumn().h : 0.f;
+            ? menuColumn().y + menuColumn().h : 0.f;
         const f32 y = std::max(t.y + t.h, below) + pad;
         const f32 x = menuBandLeft() + pad;
         // Снизу меню обходит ПОЯС — по той же причине, по какой
@@ -727,8 +745,8 @@ public:
         // пользуется не выходя из меню. Видно это стало на снимке
         // инвентаря: нижний ряд ячеек лёг ровно на пояс.
         f32 floorY = (hudBehind_ && !menuOverHotbar_)
-            ? std::min(bottom() - pad, hotbar().y - pad)
-            : bottom() - pad;
+            ? std::min(cb - pad, menuHotbarTop() - pad)
+            : cb - pad;
 
         // ...но только пока после этого что-то остаётся.
         //
@@ -738,7 +756,7 @@ public:
         // ценой экрана, на котором нечего показать, — поэтому ниже
         // трёх целей касания меню забирает и его место.
         const f32 MIN_USEFUL = dp(theme::TOUCH_MIN_DP) * 3.f;
-        if (floorY - y < MIN_USEFUL) floorY = bottom() - pad;
+        if (floorY - y < MIN_USEFUL) floorY = cb - pad;
 
         return { x, y, (menuBandRight() - pad) - x, floorY - y };
     }
@@ -747,11 +765,11 @@ public:
     /// поверх мира — под строками и подписями, чтобы сквозь них не
     /// шёл мир (docs/audits/UI_UX_AUDIT_V1.md, И4).
     Rect menuSheet() const {
-        const Rect a = menuArea();
+        const Rect a = menuArea(), k = canvas();
         const f32 m = dp(theme::SPACE_S_DP);
-        const f32 x0 = std::max(left(), a.x - m), y0 = std::max(top(), a.y - m);
-        const f32 x1 = std::min(right(), a.x + a.w + m);
-        const f32 y1 = std::min(bottom(), a.y + a.h + m);
+        const f32 x0 = std::max(k.x, a.x - m), y0 = std::max(k.y, a.y - m);
+        const f32 x1 = std::min(k.x + k.w, a.x + a.w + m);
+        const f32 y1 = std::min(k.y + k.h, a.y + a.h + m);
         return { x0, y0, std::max(0.f, x1 - x0), std::max(0.f, y1 - y0) };
     }
 
@@ -777,7 +795,7 @@ public:
     Rect menuTitle() const {
         const f32 pad = dp(theme::SPACE_XL_DP);
         const f32 x = menuLeft();
-        return { x, top() + pad, menuRight() - x, dp(MENU_TITLE_DP) };
+        return { x, canvas().y + pad, menuRight() - x, dp(MENU_TITLE_DP) };
     }
 
     /// Ряд вкладок под заголовком экрана.
@@ -1277,14 +1295,15 @@ public:
     // в две трети.
     Rect dialoguePanelFor(f32 contentH, f32 maxW = 1e9f) const {
         const f32 pad = dp(theme::SPACE_XL_DP);
-        const f32 floorY = bottom() - pad;
-        f32 topY = top() + pad;
+        const Rect k = canvas();
+        const f32 floorY = k.y + k.h - pad;
+        f32 topY = k.y + pad;
         if (columnInMenuBand()) {
-            const Rect c = hudLeftColumn();
+            const Rect c = menuColumn();
             topY = std::max(topY, c.y + c.h + pad);
         }
         const f32 maxH = std::max(0.f, floorY - topY);
-        const f32 minH = std::min(maxH, (bottom() - top()) * DIALOGUE_MIN_FRAC);
+        const f32 minH = std::min(maxH, k.h * DIALOGUE_MIN_FRAC);
         const f32 hgt = std::clamp(contentH, minH, maxH);
         const f32 avail = (menuBandRight() - menuBandLeft()) - pad * 2.f;
         const f32 wdt = std::min(avail, maxW);

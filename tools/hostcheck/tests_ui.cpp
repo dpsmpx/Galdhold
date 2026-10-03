@@ -2850,11 +2850,12 @@ void testHudAndButtonsDoNotOverlap() {
     }
 
     // Низкий экран: доля от высоты и раскладка строк расходятся
-    // сильнее всего именно там. На 1280x600 доля 0.28 даёт 168-ю
-    // точку, а вторая служебная строка кончается на 200-й — плашка
+    // сильнее всего именно там. На 1280x360 при 320 dpi холст не
+    // влезает, точка упирается в нижнюю границу (Р16), и доля 0.28 от
+    // высоты кончается выше второй служебной строки — плашка
     // уведомления села бы прямо на счётчик кадров.
     {
-        const ui::HudLayout S(1280.f, 600.f,
+        const ui::HudLayout S(1280.f, 360.f,
                               ui::theme::Metrics::fromDensityDpi(320),
                               ui::SafeInsets{});
         const ui::Rect nh = S.notice(0, true, S.dp(200.f));
@@ -2863,7 +2864,7 @@ void testHudAndButtonsDoNotOverlap() {
                       "на низком экране уведомление с %.0f ниже строк (кончаются на %.0f)",
                       (double)nh.y, (double)S.debugBottom());
         check(nh.y >= S.debugBottom() - 0.5f, msg);
-        check(600.f * ui::HudLayout::NOTICE_HIGH_Y_FRAC < S.debugBottom(),
+        check(360.f * ui::HudLayout::NOTICE_HIGH_Y_FRAC < S.debugBottom(),
               "и одной доли от высоты для этого не хватило бы");
     }
 }
@@ -5844,16 +5845,18 @@ void testHudButtonHints() {
 void testHotbarShape() {
     group("пояс: дуга, выбранная поднята и подчёркнута, номер над ячейкой");
     // pad — играют пальцем: круглые кнопки на HUD. raised — ждём
-    // поднятый пояс; на бюджетном 1280x720 над правыми ячейками висит
-    // «JMP», и пояс там плоский.
+    // поднятый пояс. Раскладка в точках одна на экранах одной
+    // пропорции (Р16): на 16:9 и 16:10 — 960 точек в ширину, и над
+    // правыми ячейками висит «JMP», пояс там плоский; на 20:9 места
+    // по бокам больше, и пояс поднят.
     struct Sz { i32 w, h, dpi; bool pc, pad, raised; };
     // До новой формы на всех этих экранах было видно девять ячеек:
     // зазор, дуга и подъём не должны их убавить.
     const Sz SIZES[] = { { 2400, 1080, 420, false, true, true },
                          { 1600, 720, 270, false, true, true },
                          { 1280, 720, 320, false, true, false },
-                         { 1920, 1080, 160, false, true, true },
-                         { 2000, 1200, 240, false, true, true },
+                         { 1920, 1080, 160, false, true, false },
+                         { 2000, 1200, 240, false, true, false },
                          { 1920, 1080, 160, true, false, true },
                          { 1920, 1080, 160, true, true, false },
                          { 2560, 1440, 240, true, false, true },
@@ -5961,35 +5964,14 @@ void testHotbarShape() {
 }
 
 // ------------------------------------------------------------
-// Предел ширины меню на сверхшироком экране (И2; К5, W5).
+// Меню — в холсте 960 x 540 посередине экрана (Р16, решение автора
+// 3 октября 2026; прежде — предел ширины на сверхшироком экране, И2).
 // ------------------------------------------------------------
 void testMenuWidthLimit() {
-    group("меню на 32:9 — полоса по центру, 21:9 и уже — как было");
-    // 21:9 и уже: полоса — весь экран.
-    {
-        struct Sz { i32 w, h, dpi; bool pc; };
-        const Sz SAME[] = { { 2560, 1080, 160, true }, { 3440, 1440, 160, true },
-                            { 1920, 1080, 160, true }, { 2400, 1080, 420, false },
-                            { 2000, 1200, 240, false } };
-        std::string moved;
-        for (const Sz& s : SAME) {
-            UiRig rig(s.w, s.h, s.dpi, s.pc);
-            const ui::HudLayout& L = rig.sys.layout();
-            if (L.menuBandLeft() != L.left() || L.menuBandRight() != L.right()) {
-                char tag[32];
-                std::snprintf(tag, sizeof(tag), " %dx%d", s.w, s.h);
-                moved += tag;
-            }
-        }
-        const std::string m = "полоса меню — во весь экран:" + (moved.empty() ? " везде" : moved);
-        check(moved.empty(), m.c_str());
-    }
-
-    // 32:9: каждая цель касания экранов меню — в полосе, полоса — по
-    // центру и не шире 2,4 высоты. Главное меню — своей полосой слева
-    // (мир справа виден намеренно), HUD — по краям экрана.
+    group("меню — в холсте 960 x 540 посередине экрана любой пропорции");
     struct Sc { ui::Screen s; i32 tab; const char* name; };
     const Sc SCREENS[] = {
+        { ui::Screen::MainMenu, -1, "главное меню" },   { ui::Screen::Debug, -1, "окно отладки" },
         { ui::Screen::PauseMenu, -1, "пауза" },         { ui::Screen::Inventory, -1, "сумка" },
         { ui::Screen::Inventory, 100, "сумка с карточкой" },
         { ui::Screen::Settings, 0, "настройки 0" },     { ui::Screen::Settings, 1, "настройки 1" },
@@ -6003,48 +5985,59 @@ void testMenuWidthLimit() {
         { ui::Screen::Legal, -1, "правовая информация" },
         { ui::Screen::InputBinds, -1, "клавиши и кнопки" },
     };
-    struct Wide { i32 w, h, dpi; };
-    const Wide WIDE[] = { { 3840, 1080, 160 }, { 5120, 1440, 160 } };
-    std::string out;
+    struct Sz { i32 w, h, dpi; bool pc; const char* name; };
+    const Sz SIZES[] = {
+        { 1920, 1080, 160, true,  "16:9" },   { 2400, 1080, 420, false, "20:9" },
+        { 2560, 1600, 280, false, "16:10" },  { 1024, 768, 160, false,  "4:3" },
+        { 3440, 1440, 160, true,  "21:9" },   { 3840, 1080, 160, true,  "32:9" },
+    };
+    std::string out, bad;
     int targets = 0;
-    bool band = true;
-    for (const Wide& wd : WIDE) {
+    for (const Sz& sz : SIZES) {
         for (const Sc& sc : SCREENS) {
-            UiRig rig(wd.w, wd.h, wd.dpi, true);
+            UiRig rig(sz.w, sz.h, sz.dpi, sz.pc);
             if (auto* inv = rig.pl.inventory()) inv->addItem(items::ITEM_IRON_SWORD, 1);
             rig.sys.screen = sc.s;
             if (sc.s == ui::Screen::Inventory && sc.tab == 100) rig.sys.selectedInvSlot = 0;
             else if (sc.tab >= 0) rig.sys.settingsTab = (ui::SettingsTab)sc.tab;
             rig.frame();
             const ui::HudLayout& L = rig.sys.layout();
-            const f32 x0 = L.menuBandLeft(), x1 = L.menuBandRight();
-            const f32 h = L.bottom() - L.top();
-            if (x1 - x0 > h * ui::theme::MENU_MAX_ASPECT + 1.f
-                || std::fabs((x0 - L.left()) - (L.right() - x1)) > 1.f
-                || x0 - L.left() < 1.f)
-                band = false;
+            const ui::Rect k = L.canvas();
+            // Холст — 960 x 540 точек, посередине рабочей области.
+            const bool size = std::fabs(k.w - L.dp(ui::theme::CANVAS_W_DP)) < 1.f &&
+                              std::fabs(k.h - L.dp(ui::theme::CANVAS_H_DP)) < 1.f;
+            const bool mid = std::fabs((k.x - L.left()) - (L.right() - (k.x + k.w))) <= 1.f &&
+                             std::fabs((k.y - L.top()) - (L.bottom() - (k.y + k.h))) <= 1.f;
+            if ((!size || !mid) && bad.size() < 200) { bad += " "; bad += sz.name; }
+            const ui::Rect hb = L.hotbar();
             for (const ui::Rect& r : rig.sys.interactiveRects()) {
                 if (r.w <= 0.f || r.h <= 0.f) continue;
+                // Пояс — HUD, у края экрана.
+                if (r.y >= hb.y - 0.5f && r.y + r.h <= hb.y + hb.h + 0.5f) continue;
                 ++targets;
-                if (r.x + 0.5f >= x0 && r.x + r.w <= x1 + 0.5f) continue;
+                if (r.x + 0.5f >= k.x && r.x + r.w <= k.x + k.w + 0.5f &&
+                    r.y + 0.5f >= k.y && r.y + r.h <= k.y + k.h + 0.5f) continue;
                 if (out.size() < 300) {
-                    char m[96];
-                    std::snprintf(m, sizeof(m), " %dx%d %s (%.0f..%.0f)", wd.w, wd.h,
-                                  sc.name, r.x, r.x + r.w);
+                    char m[120];
+                    std::snprintf(m, sizeof(m), " %s %s (%.0f,%.0f %.0fx%.0f)", sz.name, sc.name,
+                                  r.x, r.y, r.w, r.h);
                     out += m;
                 }
             }
         }
-        // Разговор и подтверждение — той же полосой.
-        UiRig rig(wd.w, wd.h, wd.dpi, true);
+        // Разговор и подтверждение — в холсте тоже.
+        UiRig rig(sz.w, sz.h, sz.dpi, sz.pc);
         const ui::HudLayout& L = rig.sys.layout();
+        const ui::Rect k = L.canvas();
         const ui::Rect d = L.dialoguePanelFor(100.f), c = L.confirmPanel();
-        if (d.x < L.menuBandLeft() || d.x + d.w > L.menuBandRight() + 0.5f) out += " разговор";
-        if (c.x < L.menuBandLeft() || c.x + c.w > L.menuBandRight() + 0.5f) out += " подтверждение";
+        if (d.x < k.x - 0.5f || d.x + d.w > k.x + k.w + 0.5f || d.y < k.y - 0.5f ||
+            d.y + d.h > k.y + k.h + 0.5f) { out += " "; out += sz.name; out += " разговор"; }
+        if (c.x < k.x - 0.5f || c.x + c.w > k.x + k.w + 0.5f) { out += " "; out += sz.name; out += " подтверждение"; }
     }
-    check(band, "полоса по центру и не шире 2,4 высоты экрана");
-    check(targets > 100, "цели касания на экранах меню нашлись");
-    const std::string m = "все цели касания — в полосе меню:" + (out.empty() ? " да" : out);
+    std::string m = "холст 960 x 540 — посередине экрана:" + (bad.empty() ? " везде" : bad);
+    check(bad.empty(), m.c_str());
+    check(targets > 300, "цели касания на экранах меню нашлись");
+    m = "все цели касания меню — в холсте:" + (out.empty() ? " да" : out);
     check(out.empty(), m.c_str());
 }
 
