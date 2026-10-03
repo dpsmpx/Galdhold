@@ -859,6 +859,12 @@ void UiSystem::askQuit() {
                [this]() { if (onQuit) onQuit(); });
 }
 
+f32 UiSystem::confirmNeedW() const {
+    if (confirm.question.empty()) return 0.f;
+    return ui_.textWidth(confirm.question, theme::TEXT_TITLE)
+         + layout_.dp(theme::PANEL_PAD_DP) * 2.f;
+}
+
 void UiSystem::drawConfirm() {
     if (!confirm.active) return;
 
@@ -867,7 +873,8 @@ void UiSystem::drawConfirm() {
     // Глушитель — крышкой: касания под окном не доходят до экрана за ним.
     ui_.pushCover({ 0.f, 0.f, (f32)screenW_, (f32)screenH_ });
 
-    const Rect p = layout_.confirmPanel();
+    const f32 needW = confirmNeedW();
+    const Rect p = layout_.confirmPanel(needW);
     ui_.cutRect(p.x, p.y, p.w, p.h, layout_.dp(theme::CHAMFER_PANEL_DP), theme::Panel);
     ui_.cutRectOutline(p.x, p.y, p.w, p.h, layout_.dp(theme::CHAMFER_PANEL_DP),
                     layout_.dp(theme::STROKE_SELECTED_DP), theme::Danger);
@@ -890,7 +897,7 @@ void UiSystem::drawConfirm() {
     };
 
     for (u32 i = 0; i < 2; ++i) {
-        const Rect r = layout_.confirmButton(i);
+        const Rect r = layout_.confirmButton(i, needW);
         const bool isYes = (i == 1);
         const int idx = ui_.pushInteractiveRect(r, [this, isYes]() {
             auto act = confirm.onYes;

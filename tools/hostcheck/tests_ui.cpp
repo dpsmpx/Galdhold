@@ -4438,6 +4438,32 @@ void testCompactMenuWindows() {
                       (double)h0, (double)full.h);
         check(same && noScroll && h0 < full.h * 0.85f, m);
     }
+
+    // Окно вопроса — по ширине вопроса: короткий не стоит в окне на
+    // 930 dp, длинный не мельчает сильнее прежнего.
+    {
+        UiRig rig(2000, 1200, 240);
+        const ui::HudLayout& H = rig.sys.layout();
+        const f32 most = (H.menuBandRight() - H.menuBandLeft()) * ui::HudLayout::CONFIRM_W_FRAC;
+        rig.sys.askConfirm(config::T(config::StrKey::World_DeleteAsk),
+                           config::T(config::StrKey::Delete), []() {});
+        rig.frame();
+        const ui::Rect a = rig.sys.confirmPanelRect();
+        rig.sys.confirm = ui::UiSystem::Confirm{};
+        rig.sys.askConfirm(config::T(config::StrKey::World_SlotsFull),
+                           config::T(config::StrKey::Ok), []() {});
+        rig.frame();
+        const ui::Rect b = rig.sys.confirmPanelRect();
+        const f32 needB = rig.sys.confirmNeedW();
+        rig.sys.confirm = ui::UiSystem::Confirm{};
+        std::snprintf(m, sizeof(m), "планшет: окно вопроса %.0f dp для короткого, %.0f для длинного из %.0f",
+                      (double)(a.w / H.dp(1.f)), (double)(b.w / H.dp(1.f)), (double)(most / H.dp(1.f)));
+        // Длинному — сколько ему нужно, пока это не больше прежних
+        // семидесяти процентов: вопрос не мельчает ради узкого окна.
+        check(a.w < most - 1.f && a.w >= H.dp(ui::HudLayout::CONFIRM_MIN_W_DP) - 0.5f &&
+              std::fabs(b.w - std::min(needB, most)) < 1.f && b.w > a.w &&
+              std::fabs(a.x + a.w * 0.5f - (f32)2000 * 0.5f) < 1.f, m);
+    }
 }
 
 // ------------------------------------------------------------
@@ -4914,7 +4940,7 @@ void testInputBindsScreen() {
     {
         rig.tap([&]() { return rig.sys.bindsLayout().resetBtn; });
         const bool asked = rig.sys.confirm.active;
-        rig.tap([&]() { return rig.sys.layout().confirmButton(1); });
+        rig.tap([&]() { return rig.sys.confirmButtonRect(1); });
         bool any = false;
         for (const auto& kv : config::settingsConst().inputBinds)
             if (kv.first.rfind("bind_", 0) == 0) any = true;
@@ -7834,7 +7860,7 @@ void testSettingsButtonsWork() {
         // Сброс — с вопросом: до ответа ничего не сброшено.
         check(sys.confirm.active && config::settings().invertX,
               "сброс спрашивает, прежде чем сбросить");
-        tap(sys.layout().confirmButton(1));
+        tap(sys.confirmButtonRect(1));
         config::Settings def{};
         config::applyPreset(def.graphics);   // сброс ставит Auto со своим уровнем
         check(config::settings().invertX == def.invertX &&

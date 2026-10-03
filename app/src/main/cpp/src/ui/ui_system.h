@@ -439,6 +439,10 @@ public:
     /// проверки «текст не вылезает из своей кнопки». В игре не зовётся.
     void setTextRunSink(std::vector<UiContext::TextRun>* sink) { ui_.setTextRunSink(sink); }
     std::vector<Rect> interactiveRects() const { return ui_.interactiveRects(); }
+    /// Окно вопроса и его кнопки — по ширине открытого вопроса.
+    f32  confirmNeedW() const;
+    Rect confirmPanelRect() const { return layout_.confirmPanel(confirmNeedW()); }
+    Rect confirmButtonRect(u32 i) const { return layout_.confirmButton(i, confirmNeedW()); }
     /// Подложка экрана меню в последнем кадре: во всю область или по
     /// содержимому (drawMenuBackdrop).
     Rect menuSheetRect() const { return menuSheet_; }

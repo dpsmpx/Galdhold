@@ -1312,15 +1312,22 @@ public:
     static constexpr f32 DIALOGUE_MAX_W_DP = 720.f;
 
     /// Окно подтверждения: по центру, не шире семидесяти процентов.
-    Rect confirmPanel() const {
-        const f32 wdt = (menuBandRight() - menuBandLeft()) * CONFIRM_W_FRAC;
+    ///
+    /// needW — ширина, которой хватает вопросу: окно по ней, но не уже
+    /// CONFIRM_MIN_W_DP (две кнопки) и не шире семидесяти процентов.
+    /// На планшете «Удалить этот мир?» с двумя кнопками стоял в окне
+    /// на 930 dp. Без needW — во все семьдесят процентов.
+    Rect confirmPanel(f32 needW = 0.f) const {
+        const f32 most = (menuBandRight() - menuBandLeft()) * CONFIRM_W_FRAC;
+        const f32 wdt = needW > 0.f ? std::clamp(needW, std::min(most, dp(CONFIRM_MIN_W_DP)), most)
+                                    : most;
         const f32 hgt = dp(CONFIRM_H_DP);
         return { (w_ - wdt) * 0.5f, (h_ - hgt) * 0.5f, wdt, hgt };
     }
 
     /// Две кнопки внизу окна: отмена слева, подтверждение справа.
-    Rect confirmButton(u32 i) const {
-        const Rect p = confirmPanel();
+    Rect confirmButton(u32 i, f32 needW = 0.f) const {
+        const Rect p = confirmPanel(needW);
         const f32 pad = dp(theme::PANEL_PAD_DP);
         const f32 gap = dp(theme::SPACE_M_DP);
         const f32 bh = dp(theme::TOUCH_PRIMARY_DP);
@@ -1444,6 +1451,7 @@ public:
     /// закрытия, и при 40 dp она вылезала за полосу.
     static constexpr f32 MENU_TITLE_DP   = theme::TOUCH_REGULAR_DP;
     static constexpr f32 CONFIRM_W_FRAC  = 0.70f;
+    static constexpr f32 CONFIRM_MIN_W_DP = 360.f;
     static constexpr f32 CONFIRM_H_DP    = 220.f;
     static constexpr u32 HOTBAR_SLOTS =   9;   ///< в данных, всегда
     /// Ниже этого пояс не имеет смысла: одна-две ячейки не пояс.
