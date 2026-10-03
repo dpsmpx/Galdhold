@@ -73,10 +73,12 @@ def step_of(lines, at):
 
 
 def choice(lines):
-    """Что выбрал affected.py — полный прогон или по изменениям."""
+    """Что выбрал affected.py — класс задачи, полный прогон или по
+    изменениям."""
     for l in lines:
-        if l.startswith("Выбор: "):
+        if l.startswith(("Класс задачи: ", "Выбор: ")):
             print(f"  {l}")
+        if l.startswith("Выбор: "):
             return
 
 

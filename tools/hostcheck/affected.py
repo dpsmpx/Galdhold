@@ -46,6 +46,12 @@
 Изменения задачи — от начала задачи, но без того, что принёс влитый
 после начала main (scope_check.task_changes).
 
+Класс задачи (docs/PROCESS.md, «Классы задач») — по тем же
+изменениям, первой строкой выбора: рискованная — есть причина полного
+прогона; системная — задет движок, подсистем (каталогов исходников и
+контента, без таблиц строк) три и больше или изменены решения и
+правила; иначе обычная.
+
 Статические проверки (~5 с) идут всегда. Порядок — как у run.sh, и
 первый сбой останавливает прогон.
 """
@@ -101,6 +107,14 @@ STATIC_SCRIPT = re.compile(r"^tools/hostcheck/(check_[a-z_]+|find_unused)\.py$")
 TEST_FILE = re.compile(r"^tools/hostcheck/(tests_[a-z_]+\.cpp|engine_tests\.cpp)$")
 GAME_TESTS_ALL = {"tools/hostcheck/tests_main.cpp", "tools/hostcheck/tests_common.h"}
 ALL_TESTS = {"tools/hostcheck/check.h"}
+# Решения и правила: задача, которая их меняет, — системная.
+RULES = {"CLAUDE.md", "docs/direction/DECISIONS.md"}
+# Таблицы строк идут с любой видимой правкой: подсистемой для класса
+# задачи они не считаются.
+STRINGS = re.compile(r"^app/src/main/data/content/lang/")
+# Подсистем столько и больше — задача системная (docs/PROCESS.md,
+# «Классы задач»).
+SYSTEM_AREAS = 3
 
 # Статические проверки — те же и в том же порядке, что в run.sh.
 STATIC = [
@@ -398,6 +412,8 @@ class Plan:
         self.build_game = False
         self.build_engine = False
         self.engine_full = False   # задет движок: run.sh --engine
+        self.areas = set()        # задетые подсистемы — для класса задачи
+        self.rules = []           # изменённые решения и правила
 
     def take(self, picked):
         """Выбранные проверки: игры — по именам; задета хоть одна проверка
@@ -437,6 +453,8 @@ def choose(paths, inc, tests):
             if rel.endswith(".h") and len(deps) >= shared_min:
                 plan.full.append((path, f"общий заголовок: от него зависят {len(deps)} из {len(inc.sources)} исходников"))
                 continue
+            if "/" in rel:
+                plan.areas.add(rel.split("/")[0])
             spaces = namespaces(text) or {rel.split("/")[0]}
             for user in users:
                 spaces |= namespaces(read(os.path.join(SRC, user)))
@@ -456,10 +474,14 @@ def choose(paths, inc, tests):
                 note += ", движок — run.sh --engine"
             plan.notes.append((path, note))
         elif DOCS.search(path):
+            if path in RULES:
+                plan.rules.append(path)
             game = plan.take(tests.touching(set(), path))
             plan.notes.append((path, "документы: статические проверки" +
                                (f" и проверки с путём к нему, {len(game)}" if game else "")))
         elif CONTENT.search(path):
+            if not STRINGS.search(path):
+                plan.areas.add("контент")
             plan.all_game = plan.build_game = True
             plan.notes.append((path, "контент: все проверки игры"))
         elif STATIC_SCRIPT.search(path):
@@ -486,12 +508,41 @@ def choose(paths, inc, tests):
     return plan
 
 
+def task_class(plan):
+    """Класс задачи по её изменениям (docs/PROCESS.md, «Классы задач»):
+    (класс, причина). Нижняя граница: задача, которая по постановке
+    заденет больше, — того класса, что выше."""
+    if plan.full:
+        return "рискованная", "; ".join(sorted({why.split(":")[0] for _, why in plan.full}))
+    why = []
+    if plan.engine_full:
+        why.append("движок")
+    if len(plan.areas) >= SYSTEM_AREAS:
+        why.append(f"подсистем {len(plan.areas)}: {', '.join(sorted(plan.areas))}")
+    if plan.rules:
+        why.append("решения и правила: " + ", ".join(plan.rules))
+    if why:
+        return "системная", "; ".join(why)
+    if plan.areas:
+        return "обычная", "задето: " + ", ".join(sorted(plan.areas))
+    return "обычная", "без исходников и контента"
+
+
+CLASS_DUTY = {
+    "обычная": "целевая проверка; полный hostcheck — раз в пять задач",
+    "системная": "целевая проверка всех задетых подсистем; полный hostcheck — раз в пять задач",
+    "рискованная": "полный hostcheck сразу и проверяющий после задачи",
+}
+
+
 def show(plan, base_name, count):
     print(f"Изменения от {base_name}: файлов {count}")
     for path, why in plan.full:
         print(f"  {path} — полный прогон: {why}")
     for path, why in plan.notes:
         print(f"  {path} — {why}")
+    cls, why = task_class(plan)
+    print(f"Класс задачи: {cls} ({why}) — {CLASS_DUTY[cls]}")
     if plan.full:
         reasons = sorted({why.split(":")[0] for _, why in plan.full})
         print(f"Выбор: полный прогон ({'; '.join(reasons)})")
@@ -610,12 +661,29 @@ def self_check():
     plan = choose([(SRC_PREFIX + "content/content.cpp", "M")], inc, tests)
     if not plan.all_game and not plan.full:
         problems.append("content/: main() проверок игры его готовит — нужны все проверки игры")
+    # Класс задачи: (файлы, класс).
+    classes = [
+        ([SRC_PREFIX + "config/settings.cpp"], "обычная"),
+        ([SRC_PREFIX + "config/settings.cpp", SRC_PREFIX + "audio/music.cpp",
+          "app/src/main/data/content/lang/ru.toml"], "обычная"),
+        ([SRC_PREFIX + "config/settings.cpp", SRC_PREFIX + "audio/music.cpp",
+          "app/src/main/data/content/items.toml"], "системная"),
+        ([SRC_PREFIX + "i18n/dictionary.cpp"], "системная"),   # движок
+        (["CLAUDE.md"], "системная"),
+        (["docs/PROCESS.md"], "обычная"),
+        ([SRC_PREFIX + "ui/ui_context.h"], "рискованная"),
+    ]
+    for files, want in classes:
+        got = task_class(choose([(f, "M") for f in files], inc, tests))[0]
+        if got != want:
+            problems.append(f"класс задачи для {', '.join(files)}: ждали «{want}», вышло «{got}»")
     if problems:
         for p in problems:
             print(f"✗ Выбор проверок: {p}")
         return 1
     print(f"✓ Выбор проверок: разобрано проверок {len(tests.home)} из {len(tests.binary)}"
-          f" (строк RUN {tests.runs}), правил проверено {len(samples)}")
+          f" (строк RUN {tests.runs}), правил проверено {len(samples)},"
+          f" классов задач {len(classes)}")
     return 0
 
 
