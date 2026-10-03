@@ -409,22 +409,16 @@ Rect UiSystem::drawHudBubble(const Rect& box, bool round, const std::string& nam
     const f32 stepX = layout_.dp(theme::SPACE_L_DP);
     Rect best{};
     f32 bestScore = 1e30f;
-    // Центр экрана — для мира (docs/UI_DESIGN_SYSTEM.md, §6): пузырь
-    // заходит туда, только если иначе закрыл бы кнопки. Подсказка —
-    // по событию, как уведомление, и висит секунды, но и секунды мир
-    // лучше видеть.
-    const Rect center{ (f32)screenW_ * 0.2f, (f32)screenH_ * 0.25f,
-                       (f32)screenW_ * 0.6f, (f32)screenH_ * 0.5f };
+    // Центр экрана пузырю открыт (решение автора, 3 октября 2026;
+    // docs/UI_DESIGN_SYSTEM.md, §6): он временный, как уведомление, и
+    // ближе к своей кнопке читается лучше, чем в стороне от неё.
     auto consider = [&](Rect c) {
         c.x = std::clamp(c.x, x0, std::max(x0, x1 - c.w));
         c.y = std::clamp(c.y, y0, std::max(y0, y1 - c.h));
         f32 cover = overlapArea(c, box) * 4.f;   // свою кнопку — тем более
         for (const Rect& o : busy) cover += overlapArea(c, o);
-        const f32 mid = overlapArea(c, center);
         const f32 dx = (c.x + c.w * 0.5f) - cx, dy = (c.y + c.h * 0.5f) - cy;
-        const f32 score = cover > 0.f ? 1e12f + cover
-                        : mid > 0.f   ? 1e9f + mid
-                        : std::sqrt(dx * dx + dy * dy);
+        const f32 score = cover > 0.f ? 1e12f + cover : std::sqrt(dx * dx + dy * dy);
         if (score < bestScore) { bestScore = score; best = c; }
     };
     for (const f32 y : ys) {

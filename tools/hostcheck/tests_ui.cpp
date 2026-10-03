@@ -4815,7 +4815,7 @@ void testHudButtonHints() {
     };
     // Прогнать секунды HUD; вернуть, в каком порядке шли подсказки.
     auto run = [](UiRig& rig, f32 seconds, std::vector<i32>* order,
-                  std::string* bad = nullptr, const char* tag = "") {
+                  std::string* bad = nullptr, const char* tag = "", f32* farDp = nullptr) {
         i32 last = -1;
         for (f32 t = 0.f; t < seconds; t += 1.f / 60.f) {
             rig.frame();
@@ -4829,6 +4829,12 @@ void testHudButtonHints() {
                 const bool on = rig.sys.hudButtonBox((u32)cur, b);
                 const f32 ox = std::min(r.x + r.w, b.x + b.w) - std::max(r.x, b.x);
                 const f32 oy = std::min(r.y + r.h, b.y + b.h) - std::max(r.y, b.y);
+                // Как далеко пузырь от своей кнопки: просвет между ними.
+                if (farDp && on) {
+                    const f32 gx = std::max(0.f, std::max(b.x - (r.x + r.w), r.x - (b.x + b.w)));
+                    const f32 gy = std::max(0.f, std::max(b.y - (r.y + r.h), r.y - (b.y + b.h)));
+                    *farDp = std::max(*farDp, std::sqrt(gx * gx + gy * gy) / L.dp(1.f));
+                }
                 // И не на соседних кнопках, поясе с подписью над ним и
                 // столбце полос (план С6: подсказки не перекрывают
                 // другие элементы интерфейса).
@@ -4860,6 +4866,7 @@ void testHudButtonHints() {
     const Dev devs[] = { { 2400, 1080, 420 }, { 1280, 720, 320 }, { 2000, 1200, 240 },
                          { 1600, 720, 270 }, { 2306, 1080, 440 } };
     std::string orderBad, placeBad;
+    f32 farDp = 0.f;
     for (const Dev& d : devs) {
         config::settings() = config::Settings{};
         UiRig rig(d.w, d.h, d.dpi);
@@ -4870,7 +4877,7 @@ void testHudButtonHints() {
         std::snprintf(tag, sizeof(tag), "%dx%d", d.w, d.h);
         run(rig, UI::HUD_HINT_FIRST_S + (f32)UI::HUD_HINT_COUNT
                      * (UI::HUD_HINT_SHOW_S + UI::HUD_HINT_GAP_S) + 1.f,
-            &order, &placeBad, tag);
+            &order, &placeBad, tag, &farDp);
         const std::vector<i32> want = { config::Btn_Attack, config::Btn_Block, config::Btn_Dash,
             config::Btn_Jump, config::Btn_Break, config::Btn_Place, config::Btn_Interact,
             config::Btn_UseItem, config::Btn_Finisher, config::Btn_Camera,
@@ -4882,6 +4889,15 @@ void testHudButtonHints() {
                              + (orderBad.empty() ? " да" : orderBad)).c_str());
     check(placeBad.empty(), (std::string("пузырь — в безопасной зоне, не на кнопках, поясе и полосах:")
                              + (placeBad.empty() ? " да" : placeBad)).c_str());
+    // Центр экрана подсказке открыт (решение автора, 3 октября 2026):
+    // пузырь не уезжает от кнопки в обход середины. Пока центр был
+    // закрыт, он отходил до 680 dp; теперь самый дальний — у кнопок в
+    // гуще грозди, ≈ 150 dp.
+    {
+        char m[96];
+        std::snprintf(m, sizeof(m), "пузырь стоит у своей кнопки, не дальше 200 dp: %.0f dp", farDp);
+        check(farDp <= 200.f, m);
+    }
 
     // ---- 2. Один раз: показанное помнят настройки ----
     {

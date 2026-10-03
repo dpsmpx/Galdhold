@@ -1345,7 +1345,7 @@ public:
     static constexpr f32 HURT_ARC_HALF = 0.30f;
     static constexpr f32 HURT_ARC_THICK_DP = 10.f;
 
-    // ---- свободный центр: сюда не залезает ничто ----
+    // ---- свободный центр: сюда не залезает ничто постоянное ----
     Rect clearCenter() const {
         const f32 cw = w_ * theme::HUD_CLEAR_W_FRAC;
         const f32 ch = h_ * theme::HUD_CLEAR_H_FRAC;
