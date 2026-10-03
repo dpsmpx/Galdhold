@@ -116,6 +116,12 @@ echo "==> Растровые изображения..."
 if ! python3 "$PROJ/tools/hostcheck/check_raster.py"; then
     exit 1
 fi
+# Полосы готовности в README считаются из ROADMAP и оценки: отметили
+# пункт сделанным — блок обновляется (check_progress.py --write).
+echo "==> Готовность в README..."
+if ! python3 "$PROJ/tools/hostcheck/check_progress.py"; then
+    exit 1
+fi
 
 # ---- компиляция ----
 rm -rf "$OUT"; mkdir -p "$OUT/obj"
