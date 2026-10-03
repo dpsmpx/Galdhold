@@ -6,6 +6,7 @@
 // ============================================================
 #include "tests_common.h"
 #include "controls/desktop_controls.h"
+#include "controls/bindings.h"
 
 // ------------------------------------------------------------
 // Переключатели настроек
@@ -4543,19 +4544,19 @@ void testDesktopMouseControls() {
 void testDesktopKeysAndPadButtons() {
     group("клавиатура: пояс и экраны; кнопки на экране — для пальца");
     using K = platform::KeyCode;
-    using A = controls::KeyAction;
+    using Ac = controls::Action;
+    const controls::Bindings b = controls::Bindings::defaults();
     bool hotbar = true;
-    for (u32 i = 0; i < 9; ++i) {
-        const A a = controls::keyAction((K)((u32)K::Num1 + i));
-        hotbar &= a.kind == A::Hotbar && a.index == i;
-    }
+    for (u32 i = 0; i < 9; ++i)
+        hotbar &= b.actionForKey((K)((u32)K::Num1 + i)) == (Ac)((u32)Ac::Hotbar1 + i);
     check(hotbar, "1–9 — ячейки пояса 1–9");
-    check(controls::keyAction(K::I).kind == A::Inventory &&
-          controls::keyAction(K::Tab).kind == A::Inventory, "I и Tab — сумка");
-    check(controls::keyAction(K::J).kind == A::Quests, "J — журнал");
-    check(controls::keyAction(K::W).kind == A::None && controls::keyAction(K::Space).kind == A::None &&
-          controls::keyAction(K::Num0).kind == A::None && controls::keyAction(K::Escape).kind == A::None,
-          "движение, прыжок и «назад» игра не перехватывает — они как прежде");
+    check(b.actionForKey(K::I) == Ac::Inventory, "I — сумка");
+    check(b.actionForKey(K::J) == Ac::Quests, "J — журнал");
+    check(b.actionForKey(K::W) == Ac::MoveForward && b.actionForKey(K::Space) == Ac::Jump &&
+          b.actionForKey(K::LShift) == Ac::Sprint && b.actionForKey(K::P) == Ac::Pause,
+          "движение, прыжок, бег и пауза — на прежних местах");
+    check(b.actionForKey(K::Escape) == Ac::Count && b.actionForKey(K::F3) == Ac::Count &&
+          b.actionForKey(K::F11) == Ac::Count, "Esc, F3, F11 — закреплены, не действия");
 
     check(controls::padButtonsShown(false, true, false), "играют пальцем — кнопки видны");
     check(!controls::padButtonsShown(false, false, false),
@@ -4670,6 +4671,65 @@ void testWindowSettings() {
         check(c.windowW == 640 && c.windowH == 16384, "размер окна из файла — в разумных пределах");
     }
     config::settings() = config::Settings{};
+}
+
+// ------------------------------------------------------------
+// Переназначение клавиш и кнопок геймпада (К5, W4).
+// ------------------------------------------------------------
+void testInputBindings() {
+    group("переназначение: обмен, закреплённые, только отличия в настройках");
+    using K = platform::KeyCode;
+    using P = platform::Key;
+    using Ac = controls::Action;
+
+    controls::Bindings b = controls::Bindings::defaults();
+    check(b.actionForPad(P::PadA) == Ac::Jump && b.actionForPad(P::PadX) == Ac::Attack &&
+          b.actionForPad(P::PadR2) == Ac::Block && b.actionForPad(P::PadL2) == Ac::Dash,
+          "кнопки геймпада по умолчанию — прежние");
+
+    // Прыжок на F — удар (был на F) получает Space: никто не теряет клавишу.
+    check(b.bindKey(Ac::Jump, K::F), "прыжок — на F");
+    check(b.actionForKey(K::F) == Ac::Jump && b.actionForKey(K::Space) == Ac::Attack,
+          "занятая клавиша — обмен: удар на прежней клавише прыжка");
+    check(!b.bindKey(Ac::Jump, K::Escape) && !b.bindKey(Ac::Jump, K::F3) &&
+          !b.bindKey(Ac::Jump, K::F11) && !b.bindKey(Ac::Jump, K::Unknown),
+          "на закреплённые клавиши не повесить");
+    check(!b.bindPad(Ac::MoveForward, P::PadA) && !b.bindPad(Ac::Jump, P::Start),
+          "движение — на стиках, Start и Back — закреплены");
+    check(b.bindPad(Ac::Block, P::PadA) && b.actionForPad(P::PadA) == Ac::Block &&
+          b.actionForPad(P::PadR2) == Ac::Jump, "и у геймпада занятая кнопка — обменом");
+
+    // В настройки — только отличия; обратно — то же самое.
+    config::Settings s;
+    b.storeTo(s);
+    check(s.inputBinds.size() == 4, "в настройках — только четыре отличия");
+    const std::string path = "build/hostcheck/binds_settings.cfg";
+    s.save(path);
+    config::Settings r;
+    r.load(path);
+    const controls::Bindings back = controls::Bindings::from(r);
+    bool same = true;
+    for (u32 i = 0; i < controls::ACTION_COUNT; ++i)
+        same &= back.key[i] == b.key[i] && back.hasPad[i] == b.hasPad[i] &&
+                (!b.hasPad[i] || back.pad[i] == b.pad[i]);
+    check(same, "раскладка переживает settings.cfg");
+    controls::Bindings::defaults().storeTo(r);
+    check(r.inputBinds.empty(), "умолчания — пустой список");
+
+    // Мусор из файла не ломает раскладку.
+    config::Settings junk;
+    junk.inputBinds = { { "bind_key_jump", "Esc" }, { "bind_key_nonsense", "W" },
+                        { "bind_pad_move_forward", "PadA" }, { "bind_key_attack", "Zzz" } };
+    const controls::Bindings j = controls::Bindings::from(junk);
+    check(j.actionForKey(K::Space) == Ac::Jump && j.actionForKey(K::F) == Ac::Attack &&
+          !j.hasPad[(u32)Ac::MoveForward], "неизвестное и закреплённое из файла пропускается");
+
+    // У каждого действия — имя для файла и название для игрока.
+    bool named = true;
+    for (u32 i = 0; i < controls::ACTION_COUNT; ++i)
+        named &= std::strlen(controls::actionId((Ac)i)) > 0 &&
+                 std::strcmp(config::tr(controls::actionTitle((Ac)i)), "") != 0;
+    check(named, "у каждого действия — имя и название");
 }
 
 // ------------------------------------------------------------

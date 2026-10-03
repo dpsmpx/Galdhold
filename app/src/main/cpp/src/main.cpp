@@ -98,6 +98,7 @@
 #include "combat/weapon.h"
 #include "combat/hit_detection.h"
 #include "controls/desktop_controls.h"
+#include "controls/bindings.h"
 #include "combat/spatial_hash.h"
 
 #include "progression/progression.h"
@@ -468,6 +469,14 @@ struct Engine final : platform::App {
     /// Держит ли правая кнопка мыши защиту.
     bool mouseRightHeld_ = false;
     controls::WheelSteps wheel_{};
+
+    // ---- Клавиши и кнопки по раскладке игрока (К5, W4) ----
+    controls::Bindings binds_ = controls::Bindings::defaults();
+    /// Какие действия сейчас держат (клавишей или кнопкой геймпада).
+    std::array<bool, controls::ACTION_COUNT> held_{};
+    /// Стики геймпада после мёртвой зоны: складываются с клавишами
+    /// движения и взгляда каждый кадр (injectSticks).
+    glm::vec2 padMove_{ 0.f }, padLook_{ 0.f };
 
     bool evJump_    = false;
     bool evBreak_   = false;
@@ -2308,6 +2317,8 @@ struct Engine final : platform::App {
     /// старте и после каждого изменения в меню.
     void applyInputSettings() {
         const auto& s = cfg::settingsConst();
+        // Клавиши и кнопки геймпада — по раскладке игрока (К5, W4).
+        binds_ = controls::Bindings::from(s);
         touch.setCameraSensitivity(s.cameraSensitivity);
         touch.invertX(s.invertX);
         touch.invertY(s.invertY);
@@ -3407,7 +3418,7 @@ struct Engine final : platform::App {
                 saveWorld();
         }
         hasFocus = gained;
-        if (!gained) releaseMouseButtons();
+        if (!gained) { releaseMouseButtons(); releaseHeldActions(); }
         updateRunning();
     }
 
@@ -3523,11 +3534,10 @@ struct Engine final : platform::App {
         pendingActions_.push_back(a);
     }
 
-    // ---- Клавиатура (компьютер, К5, W3) ----
+    // ---- Клавиатура (компьютер, К5: W3, W4) ----
     //
-    // Клавиши пояса и экранов берёт игра; остальные — движение, взгляд
-    // стрелками, действия, «назад», пауза, F3 — платформа присылает как
-    // геймпад (onKey, onPadAxes), как раньше. Переназначение — шаг W4.
+    // Все клавиши, кроме закреплённых (Esc, F3, F11), — по раскладке
+    // игрока (controls::Bindings): действия, движение и взгляд.
     bool onKeyboard(platform::KeyCode k, bool down) override {
         noteNonTouchInput();
         // F11 — окно или полный экран, откуда угодно, и запоминается.
@@ -3548,13 +3558,14 @@ struct Engine final : platform::App {
             if (down) ui->typeKey(k);
             return true;
         }
-        const controls::KeyAction a = controls::keyAction(k);
-        switch (a.kind) {
-            case controls::KeyAction::None:      return false;
-            case controls::KeyAction::Hotbar:    if (down) hotbarKey(a.index); break;
-            case controls::KeyAction::Inventory: if (down) toggleScreen(ui::Screen::Inventory); break;
-            case controls::KeyAction::Quests:    if (down) toggleScreen(ui::Screen::QuestLog); break;
-        }
+        // Esc — «назад», F3 — окно отладки: закреплены, платформа пришлёт
+        // их кнопками (onKey).
+        if (k == platform::KeyCode::Escape || k == platform::KeyCode::F3) return false;
+        // Остальное — по раскладке игрока (К5, W4). Клавиша без действия
+        // тоже взята: иначе платформа прочла бы её «как геймпад» по
+        // прежним местам, мимо переназначения.
+        const controls::Action a = binds_.actionForKey(k);
+        if (a != controls::Action::Count) performAction(a, down);
         return true;
     }
 
@@ -3625,10 +3636,60 @@ struct Engine final : platform::App {
         auto dead = [](f32 v) { return std::fabs(v) < 0.18f ? 0.f : v; };
         if (dead(a.lx) != 0.f || dead(a.ly) != 0.f || dead(a.rx) != 0.f || dead(a.ry) != 0.f)
             noteNonTouchInput();
-        touch.injectGamepadMove({ dead(a.lx), -dead(a.ly) });   // экранный Y вниз
+        // Стики — состоянием: с клавишами движения и взгляда они
+        // складываются каждый кадр (injectSticks).
+        padMove_ = { dead(a.lx), -dead(a.ly) };   // экранный Y вниз
+        padLook_ = { dead(a.rx), dead(a.ry) };
+    }
+
+    /// Движение и взгляд: стики и клавиши вместе, каждый кадр.
+    void injectSticks() {
+        using A = controls::Action;
+        auto h = [this](A a) { return held_[(u32)a] ? 1.f : 0.f; };
+        glm::vec2 mv = padMove_ + glm::vec2(h(A::MoveRight) - h(A::MoveLeft),
+                                            h(A::MoveForward) - h(A::MoveBack));
+        if (glm::length(mv) > 1.f) mv = glm::normalize(mv);
+        touch.injectGamepadMove(mv);
+        const glm::vec2 lk = padLook_ + glm::vec2(h(A::LookRight) - h(A::LookLeft),
+                                                  h(A::LookDown) - h(A::LookUp));
         // Правый стик масштабируем так, чтобы чувствительность совпадала
         // со свайпом: свайп нормирован на высоту экрана.
-        touch.injectGamepadLook({ dead(a.rx) * 0.02f, dead(a.ry) * 0.02f });
+        if (lk.x != 0.f || lk.y != 0.f) touch.injectGamepadLook(lk * 0.02f);
+    }
+
+    /// Действие игрока с клавиши или кнопки геймпада — теми же путями,
+    /// что касание: экранными кнопками и действиями экрана (Р3).
+    void performAction(controls::Action a, bool down) {
+        using A = controls::Action;
+        if ((u32)a >= controls::ACTION_COUNT) return;
+        held_[(u32)a] = down;
+        switch (a) {
+            case A::MoveForward: case A::MoveBack: case A::MoveLeft: case A::MoveRight:
+            case A::LookUp: case A::LookDown: case A::LookLeft: case A::LookRight:
+                break;   // состоянием — в injectSticks
+            case A::Jump:     touch.injectGamepadButton(btnJump_, down);     break;
+            case A::Attack:   touch.injectGamepadButton(btnAttack_, down);   break;
+            case A::Block:    touch.injectGamepadButton(btnBlock_, down);    break;
+            case A::Break:    touch.injectGamepadButton(btnBreak_, down);    break;
+            case A::Place:    touch.injectGamepadButton(btnPlace_, down);    break;
+            case A::Interact: touch.injectGamepadButton(btnInteract_, down); break;
+            case A::UseItem:  touch.injectGamepadButton(btnUseItem_, down);  break;
+            case A::Dash:     touch.injectGamepadButton(btnDash_, down);     break;
+            case A::Sprint:   touch.injectGamepadSprint(down);               break;
+            case A::Inventory: if (down) toggleScreen(ui::Screen::Inventory); break;
+            case A::Quests:    if (down) toggleScreen(ui::Screen::QuestLog);  break;
+            case A::Pause:     if (down && ui) ui->togglePause();             break;
+            default:
+                if (down && a >= A::Hotbar1 && a <= A::Hotbar9)
+                    hotbarKey((u32)a - (u32)A::Hotbar1);
+                break;
+        }
+    }
+
+    /// Отпустить всё, что держат клавиши и кнопки: окно ушло из фокуса.
+    void releaseHeldActions() {
+        for (u32 i = 0; i < controls::ACTION_COUNT; ++i)
+            if (held_[i]) performAction((controls::Action)i, false);
     }
 
     /// Кнопка «Назад» и кнопки геймпада.
@@ -3643,19 +3704,6 @@ struct Engine final : platform::App {
                 // Назад закрывает открытый экран, а не приложение.
                 if (down && ui) ui->onBackPressed();
                 return true;
-            case Key::PadA:      touch.injectGamepadButton(btnJump_, down);     return true;
-            case Key::PadX:      touch.injectGamepadButton(btnAttack_, down);   return true;
-            case Key::PadY:      touch.injectGamepadButton(btnInteract_, down); return true;
-            case Key::PadB:      touch.injectGamepadButton(btnUseItem_, down);  return true;
-            case Key::PadL1:     touch.injectGamepadButton(btnBreak_, down);    return true;
-            case Key::PadR1:     touch.injectGamepadButton(btnPlace_, down);    return true;
-            case Key::PadThumbL: touch.injectGamepadSprint(down);               return true;
-            // Рывок на левом бампере: он под тем же пальцем, что и
-            // стик направления, а рвутся туда, куда идут.
-            case Key::PadL2:     touch.injectGamepadButton(btnDash_, down);     return true;
-            // Защита — на правом курке, под тем же пальцем, что и
-            // атака на X: блок и удар чередуют одной рукой.
-            case Key::PadR2:     touch.injectGamepadButton(btnBlock_, down);    return true;
             case Key::Start:
                 if (down && ui) ui->togglePause();
                 return true;
@@ -3666,8 +3714,17 @@ struct Engine final : platform::App {
                     else                       ui->openDebugWindow();
                 }
                 return true;
+            default: {
+                // Кнопки геймпада — по раскладке игрока (К5, W4;
+                // controls/bindings). По умолчанию рывок — на левом
+                // курке, под тем же пальцем, что стик направления: рвутся
+                // туда, куда идут; защита — на правом, под тем же
+                // пальцем, что удар на X: блок и удар чередуют одной рукой.
+                const controls::Action a = binds_.actionForPad(k);
+                if (a != controls::Action::Count) performAction(a, down);
+                return true;
+            }
         }
-        return false;
     }
 
     /// Во время запуска — кадры экрана загрузки, с фокусом или без:
@@ -3717,6 +3774,7 @@ struct Engine final : platform::App {
     void frame() override {
         if (boot_ != Boot::Off) { bootFrame(); return; }
         updateMouseCapture();
+        injectSticks();
         const auto now = std::chrono::steady_clock::now();
         f32 dt = std::chrono::duration<f32>(now - lastTime).count();
         lastTime = now;

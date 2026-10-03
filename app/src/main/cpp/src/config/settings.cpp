@@ -227,6 +227,8 @@ bool Settings::save(const std::string& path) const {
     wb("fullscreen",         fullscreen);
     wi("window_width",       windowW);
     wi("window_height",      windowH);
+    for (const auto& b : inputBinds)
+        std::fprintf(f, "%s=%s\n", b.first.c_str(), b.second.c_str());
 
     std::fprintf(f, "\n[Audio]\n");
     wf("master_volume",      masterVolume);
@@ -361,6 +363,12 @@ bool Settings::load(const std::string& path) {
             windowW = readI32(kv.value, windowW);
         else if (std::strcmp(kv.key, "window_height") == 0)
             windowH = readI32(kv.value, windowH);
+        else if (std::strncmp(kv.key, "bind_", 5) == 0) {
+            bool known = false;
+            for (auto& b : inputBinds)
+                if (b.first == kv.key) { b.second = kv.value; known = true; }
+            if (!known) inputBinds.emplace_back(kv.key, kv.value);
+        }
 
         else if (std::strcmp(kv.key, "master_volume") == 0)
             masterVolume = readF32(kv.value, masterVolume);

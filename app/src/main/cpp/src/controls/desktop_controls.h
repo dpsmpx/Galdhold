@@ -47,14 +47,6 @@ struct WheelSteps {
 /// (к меньшему номеру), по кругу.
 u32 cycleHotbar(u32 active, i32 steps, u32 count);
 
-/// Клавиши, которые берёт сама игра: пояс и экраны. Остальные платформа
-/// присылает как геймпад. Переназначение — шаг W4.
-struct KeyAction {
-    enum Kind : u8 { None, Hotbar, Inventory, Quests } kind = None;
-    u32 index = 0;   ///< Hotbar: ячейка 0..8
-};
-KeyAction keyAction(platform::KeyCode k);
-
 /// Видны ли экранные кнопки: не под меню (blocked) и только когда
 /// играют пальцем — кроме редактора их раскладки, где их расставляют.
 bool padButtonsShown(bool blocked, bool touchLast, bool layoutEditor);

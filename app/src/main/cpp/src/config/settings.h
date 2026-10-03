@@ -6,6 +6,7 @@
 #include "../core/types.h"
 #include "engine_settings.h"
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace config {
@@ -102,6 +103,13 @@ struct Settings : EngineSettings {
     /// игра и открывается.
     i32  windowW            = 1280;
     i32  windowH            = 720;
+
+    /// --- Переназначенные клавиши и кнопки (К5, W4) ---
+    /// Только отличия от раскладки по умолчанию: пара «bind_key_jump» —
+    /// «Space», «bind_pad_attack» — «PadX». Что они значат, толкует
+    /// controls/bindings; настройки лишь хранят и пишут их. Пусто —
+    /// всё по умолчанию.
+    std::vector<std::pair<std::string, std::string>> inputBinds;
 
     /// --- Аудио (используется Phase 14) ---
     f32 masterVolume        = 1.0f;

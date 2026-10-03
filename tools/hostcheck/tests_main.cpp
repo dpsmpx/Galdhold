@@ -117,6 +117,7 @@ void testDesktopKeysAndPadButtons();
 void testDesktopTypingHoverWheel();
 void testMonitorScale();
 void testWindowSettings();
+void testInputBindings();
 void testInventoryShowsEverySlot();
 void testSortButtonOnEveryScreen();
 void testInventoryTapDoesOneThing();
@@ -414,6 +415,7 @@ int main(int argc, char** argv) {
     RUN(testDesktopTypingHoverWheel);
     RUN(testMonitorScale);
     RUN(testWindowSettings);
+    RUN(testInputBindings);
     RUN(testInventoryShowsEverySlot);
     RUN(testSortButtonOnEveryScreen);
     RUN(testInventoryTapDoesOneThing);
