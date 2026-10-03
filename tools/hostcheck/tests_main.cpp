@@ -113,6 +113,7 @@ void testPlatesHaveCutCorners();
 void testScreenOpensWithMotion();
 void testDisabledIsHatched();
 void testDesktopMouseControls();
+void testDesktopKeysAndPadButtons();
 void testInventoryShowsEverySlot();
 void testSortButtonOnEveryScreen();
 void testInventoryTapDoesOneThing();
@@ -406,6 +407,7 @@ int main(int argc, char** argv) {
     RUN(testScreenOpensWithMotion);
     RUN(testDisabledIsHatched);
     RUN(testDesktopMouseControls);
+    RUN(testDesktopKeysAndPadButtons);
     RUN(testInventoryShowsEverySlot);
     RUN(testSortButtonOnEveryScreen);
     RUN(testInventoryTapDoesOneThing);

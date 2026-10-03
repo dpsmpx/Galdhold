@@ -4536,6 +4536,34 @@ void testDesktopMouseControls() {
 }
 
 // ------------------------------------------------------------
+// Клавиатура на компьютере (К5, W3): пояс и экраны — клавишами;
+// экранные кнопки — только когда играют пальцем.
+// ------------------------------------------------------------
+void testDesktopKeysAndPadButtons() {
+    group("клавиатура: пояс и экраны; кнопки на экране — для пальца");
+    using K = platform::KeyCode;
+    using A = controls::KeyAction;
+    bool hotbar = true;
+    for (u32 i = 0; i < 9; ++i) {
+        const A a = controls::keyAction((K)((u32)K::Num1 + i));
+        hotbar &= a.kind == A::Hotbar && a.index == i;
+    }
+    check(hotbar, "1–9 — ячейки пояса 1–9");
+    check(controls::keyAction(K::I).kind == A::Inventory &&
+          controls::keyAction(K::Tab).kind == A::Inventory, "I и Tab — сумка");
+    check(controls::keyAction(K::J).kind == A::Quests, "J — журнал");
+    check(controls::keyAction(K::W).kind == A::None && controls::keyAction(K::Space).kind == A::None &&
+          controls::keyAction(K::Num0).kind == A::None && controls::keyAction(K::Escape).kind == A::None,
+          "движение, прыжок и «назад» игра не перехватывает — они как прежде");
+
+    check(controls::padButtonsShown(false, true, false), "играют пальцем — кнопки видны");
+    check(!controls::padButtonsShown(false, false, false),
+          "мышью, клавиатурой, геймпадом — спрятаны");
+    check(controls::padButtonsShown(false, false, true), "в редакторе раскладки — видны всегда");
+    check(!controls::padButtonsShown(true, true, false), "под меню — спрятаны");
+}
+
+// ------------------------------------------------------------
 // Недоступное — не только цветом, но и штриховкой
 // (docs/audits/UI_UX_AUDIT_V1.md, И14; дизайн-система, §9).
 // ------------------------------------------------------------

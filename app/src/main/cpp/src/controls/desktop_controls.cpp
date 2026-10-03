@@ -26,6 +26,24 @@ i32 WheelSteps::take(f32 dy) {
     return n;
 }
 
+KeyAction keyAction(platform::KeyCode k) {
+    using K = platform::KeyCode;
+    KeyAction a;
+    if (k >= K::Num1 && k <= K::Num9) {
+        a.kind = KeyAction::Hotbar;
+        a.index = (u32)k - (u32)K::Num1;
+    } else if (k == K::I || k == K::Tab) {
+        a.kind = KeyAction::Inventory;
+    } else if (k == K::J) {
+        a.kind = KeyAction::Quests;
+    }
+    return a;
+}
+
+bool padButtonsShown(bool blocked, bool touchLast, bool layoutEditor) {
+    return !blocked && (touchLast || layoutEditor);
+}
+
 u32 cycleHotbar(u32 active, i32 steps, u32 count) {
     if (count == 0) return 0;
     const i32 c = (i32)count;

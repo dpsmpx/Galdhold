@@ -1630,6 +1630,10 @@ struct Engine final : platform::App {
     /// открыто ли меню, и ровно тогда же меняется их доступность
     /// для касания.
     bool padButtonsVisible_ = true;
+    /// Кнопки сейчас убраны меню (а не тем, что играют не пальцем).
+    bool padBlocked_ = false;
+    /// Последний ввод — палец; иначе кнопки на экране прячутся (К5, W3).
+    bool touchLast_ = true;
 
     // ============================================================
     // Изометрический снимок мира
@@ -1986,17 +1990,30 @@ struct Engine final : platform::App {
     /// прямоугольником, поэтому тап по пустому месту проваливался
     /// сквозь меню на невидимую кнопку — включая DIG и PUT, которые
     /// меняют мир.
+    ///
+    /// И только когда играют пальцем (К5, W3): мышью, клавиатурой или
+    /// геймпадом они не нужны и лишь закрывают мир — прячутся до первого
+    /// касания. Кроме редактора их раскладки: там расставляют именно их.
     void syncPadButtons(bool blocked) {
-        if (padButtonsVisible_ == !blocked) return;
-        padButtonsVisible_ = !blocked;
-        for (u32 i = 0; i < cfg::Settings::BUTTON_SLOTS; ++i)
-            if (buttonIds_[i])
-                touch.setButtonVisible(buttonIds_[i], padButtonsVisible_);
+        const bool show = controls::padButtonsShown(
+            blocked, touchLast_, ui && ui->screen == ui::Screen::ButtonLayout);
+        if (padButtonsVisible_ != show) {
+            padButtonsVisible_ = show;
+            for (u32 i = 0; i < cfg::Settings::BUTTON_SLOTS; ++i)
+                if (buttonIds_[i])
+                    touch.setButtonVisible(buttonIds_[i], padButtonsVisible_);
+        }
         // Зажатую кнопку и джойстик тоже снимаем: иначе палец,
         // опущенный до открытия меню, остаётся «нажатым» внутри
-        // него и отпускается уже неизвестно где.
-        if (!padButtonsVisible_) touch.cancelAll();
+        // него и отпускается уже неизвестно где. Спрятанные оттого, что
+        // играют не пальцем, — нет: то, что держат мышь и геймпад, они
+        // и держат.
+        if (blocked && !padBlocked_) touch.cancelAll();
+        padBlocked_ = blocked;
     }
+
+    /// Ввод не пальцем — кнопки на экране больше не нужны.
+    void noteNonTouchInput() { touchLast_ = false; }
 
     /// Кадр главного меню: мир живёт как фон, игры нет.
     ///
@@ -3408,12 +3425,20 @@ struct Engine final : platform::App {
 
     void onTouch(const platform::TouchEvent& e) override {
         mouseLast_ = e.mouse;
+        // Палец вернулся — кнопки сразу на место, ДО разбора касания:
+        // иначе первое касание после игры с клавиатуры прошло бы мимо
+        // кнопки, которая под ним.
+        if (!e.mouse && !touchLast_) {
+            touchLast_ = true;
+            syncPadButtons(padBlocked_);
+        }
         touch.onTouch(e);
     }
 
     // ---- Мышь (компьютер, К5, W3) ----
     void onMouseMove(f32, f32, f32 dx, f32 dy) override {
         mouseLast_ = true;
+        noteNonTouchInput();
         // В захвате мышь — взгляд; в меню она — указатель.
         if (window_.mouseCaptured()) touch.injectMouseLook({ dx, dy });
     }
@@ -3421,6 +3446,7 @@ struct Engine final : platform::App {
     bool onMouseButton(platform::MouseButton b, bool down, f32, f32) override {
         using platform::MouseButton;
         mouseLast_ = true;
+        noteNonTouchInput();
         if (b == MouseButton::Left) {
             if (!down) {
                 // Отпускание — той кнопке, которую нажали.
@@ -3455,6 +3481,7 @@ struct Engine final : platform::App {
 
     void onMouseWheel(f32 dy) override {
         mouseLast_ = true;
+        noteNonTouchInput();
         // Колесо в игре — по поясу, тем же действием, что касание ячейки.
         if (!ui || !player || ui->atMainMenu || ui->screen != ui::Screen::Hud) return;
         const i32 steps = wheel_.take(dy);
@@ -3465,6 +3492,42 @@ struct Engine final : platform::App {
         a.kind = player::ScreenActionKind::TapHotbar;
         a.slot = (i32)controls::cycleHotbar(inv->activeHotbar, steps, items::INV_HOTBAR_SLOTS);
         pendingActions_.push_back(a);
+    }
+
+    // ---- Клавиатура (компьютер, К5, W3) ----
+    //
+    // Клавиши пояса и экранов берёт игра; остальные — движение, взгляд
+    // стрелками, действия, «назад», пауза, F3 — платформа присылает как
+    // геймпад (onKey, onPadAxes), как раньше. Переназначение — шаг W4.
+    bool onKeyboard(platform::KeyCode k, bool down) override {
+        noteNonTouchInput();
+        if (ui && ui->bootScreen.active()) return true;
+        const controls::KeyAction a = controls::keyAction(k);
+        switch (a.kind) {
+            case controls::KeyAction::None:      return false;
+            case controls::KeyAction::Hotbar:    if (down) hotbarKey(a.index); break;
+            case controls::KeyAction::Inventory: if (down) toggleScreen(ui::Screen::Inventory); break;
+            case controls::KeyAction::Quests:    if (down) toggleScreen(ui::Screen::QuestLog); break;
+        }
+        return true;
+    }
+
+    /// Клавиша 1–9 — то же, что касание ячейки пояса.
+    void hotbarKey(u32 index) {
+        if (!ui || !player || ui->atMainMenu || ui->screen != ui::Screen::Hud) return;
+        player::ScreenAction a;
+        a.kind = player::ScreenActionKind::TapHotbar;
+        a.slot = (i32)index;
+        pendingActions_.push_back(a);
+    }
+
+    /// Клавиша экрана открывает его из игры и закрывает, если он открыт.
+    void toggleScreen(ui::Screen s) {
+        if (!ui || !player || ui->atMainMenu) return;
+        if (ui->screen == s) { ui->onBackPressed(); return; }
+        if (ui->screen != ui::Screen::Hud) return;
+        if (s == ui::Screen::Inventory) ui->openInventory();
+        else                            ui->openScreen(s);
     }
 
     /// Есть ли перед прицелом, в досягаемости оружия в руке, тот, кого
@@ -3507,6 +3570,8 @@ struct Engine final : platform::App {
     /// Стики геймпада (ТЗ 5.2, опционально).
     void onPadAxes(const platform::PadAxes& a) override {
         auto dead = [](f32 v) { return std::fabs(v) < 0.18f ? 0.f : v; };
+        if (dead(a.lx) != 0.f || dead(a.ly) != 0.f || dead(a.rx) != 0.f || dead(a.ry) != 0.f)
+            noteNonTouchInput();
         touch.injectGamepadMove({ dead(a.lx), -dead(a.ly) });   // экранный Y вниз
         // Правый стик масштабируем так, чтобы чувствительность совпадала
         // со свайпом: свайп нормирован на высоту экрана.
@@ -3516,6 +3581,8 @@ struct Engine final : platform::App {
     /// Кнопка «Назад» и кнопки геймпада.
     bool onKey(platform::Key k, bool down) override {
         using platform::Key;
+        // «Назад» на телефоне — жест пальцем, а не клавиатура.
+        if (k != Key::Back) noteNonTouchInput();
         // Под экраном загрузки меню не видно — и нажимать в нём нечего.
         if (ui && ui->bootScreen.active()) return true;
         switch (k) {
