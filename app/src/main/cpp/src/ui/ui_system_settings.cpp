@@ -24,11 +24,9 @@ u32 settingsRowCount(SettingsTab tab, bool desktop) {
         // разработчика — ещё вход в окно отладки.
         case SettingsTab::Ui:     return (VOXEL_DEV_TOOLS ? 5u : 4u) + (desktop ? 1u : 0u);
         case SettingsTab::Audio:  return 3u;
-        // Язык, автосейв, его интервал, журнал; снимок мира, слои
-        // генерации и правовая информация — кнопками. Было пять при
-        // шести строках: последняя не входила в высоту прокрутки и в
-        // перебор строк проверкой настроек.
-        case SettingsTab::Game:   return 7u;
+        // Язык, автосейв, его интервал, журнал; снимок мира и слои
+        // генерации — кнопками. Правовая информация — в главном меню.
+        case SettingsTab::Game:   return 6u;
         case SettingsTab::Render: return (u32)GfxRow::Count;
         default:                  return 0u;
     }
@@ -405,15 +403,8 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                     openScreen(Screen::GenLayers);
                 });
             }
-            // Правовая информация — справка, а не настройка: чья
-            // программа, что с данными игрока, чьи библиотеки внутри.
-            // Здесь, а не в главном меню: настройки открываются и из
-            // меню, и из паузы, и меню не теряет места под игру.
-            if (Rect r; nextRow(r)) {
-                drawButton(r, T(StrKey::Legal_Open), ButtonTone::Normal, true, [this]() {
-                    openScreen(Screen::Legal);
-                });
-            }
+            // Правовая информация — не здесь, а в главном меню (решение
+            // автора, 3 октября 2026): справка, а не настройка.
             break;
         }
 

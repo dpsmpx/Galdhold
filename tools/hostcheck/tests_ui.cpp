@@ -3729,7 +3729,7 @@ void testLoadingScreen() {
 }
 
 void testLegalScreen() {
-    group("правовая информация: из настроек, уведомления целиком");
+    group("правовая информация: из главного меню, уведомления целиком");
     const config::Settings savedCfg = config::settingsConst();
     config::settings() = config::Settings{};
     const platform::DirAssets legal({ "app/src/main/legal" });
@@ -3776,18 +3776,41 @@ void testLegalScreen() {
         UiRig rig(sz[0], sz[1], sz[2]);
         rig.sys.loadLegalNotices(legal);
 
-        // ---- 3. Дойти из настроек и вернуться ----
+        // ---- 3. Дойти из главного меню и вернуться ----
+        //
+        // Решение автора (3 октября 2026): кнопка — в главном меню, а
+        // в настройках её больше нет.
+        rig.sys.enterMainMenu();
+        rig.frame();
+        {
+            std::vector<std::string> menu;
+            rig.sys.setTextSink(&menu);
+            rig.frame();
+            rig.sys.setTextSink(nullptr);
+            std::snprintf(m, sizeof(m), "%dx%d: в главном меню есть «%s»", sz[0], sz[1],
+                          config::T(config::StrKey::Legal_Open));
+            check(drawnHas(menu, config::T(config::StrKey::Legal_Open)), m);
+        }
+        rig.tap([&] { return rig.sys.mainMenuLayout().legal; });
+        std::snprintf(m, sizeof(m), "%dx%d: кнопка главного меню открывает правовую информацию",
+                      sz[0], sz[1]);
+        check(rig.sys.screen == ui::Screen::Legal, m);
+        rig.sys.onBackPressed();
+        check(rig.sys.screen == ui::Screen::MainMenu, "назад — в главное меню");
+
         rig.sys.openScreen(ui::Screen::Settings);
         rig.tap([&] { return rig.sys.settingsTabRect((u32)ui::SettingsTab::Game); });
         rig.frame();
         rig.sys.scrollSettingsTo(rig.sys.settingsScrollMax());
-        const u32 last = ui::settingsRowCount(ui::SettingsTab::Game) - 1;
-        rig.tap([&] { return rig.sys.settingsLayout().row(last); });
-        std::snprintf(m, sizeof(m), "%dx%d: последняя строка вкладки «Игра» открывает правовую информацию",
-                      sz[0], sz[1]);
-        check(rig.sys.screen == ui::Screen::Legal, m);
+        {
+            std::vector<std::string> game;
+            rig.sys.setTextSink(&game);
+            rig.frame();
+            rig.sys.setTextSink(nullptr);
+            check(!drawnHas(game, config::T(config::StrKey::Legal_Open)),
+                  "во вкладке «Игра» настроек её больше нет");
+        }
         rig.sys.onBackPressed();
-        check(rig.sys.screen == ui::Screen::Settings, "назад — в настройки");
 
         // ---- 4. Сверху — правообладатель, внизу — конец файла ----
         rig.sys.openScreen(ui::Screen::Legal);
@@ -3971,14 +3994,18 @@ void testMainMenuNavigation() {
         rig.frame();
         const ui::MainMenuLayout L = rig.sys.mainMenuLayout();
         bool ok = true, overlap = false;
-        for (u32 i = 0; i < ui::MainMenuLayout::BUTTONS; ++i) {
-            const ui::Rect& r = L.buttons[i];
+        // Пять кнопок столбца и шестая — правовая информация внизу.
+        std::array<ui::Rect, ui::MainMenuLayout::BUTTONS + 1> all{};
+        for (u32 i = 0; i < ui::MainMenuLayout::BUTTONS; ++i) all[i] = L.buttons[i];
+        all[ui::MainMenuLayout::BUTTONS] = L.legal;
+        for (u32 i = 0; i < all.size(); ++i) {
+            const ui::Rect& r = all[i];
             if (r.h + 0.5f < rig.sys.layout().minCellH()) ok = false;
             if (r.y < 0.f || r.y + r.h > (f32)sz.h + 0.5f) ok = false;
             if (r.x < 0.f || r.x + r.w > (f32)sz.w + 0.5f) ok = false;
-            if (rectsOverlap(r, L.title)) overlap = true;
-            for (u32 j = i + 1; j < ui::MainMenuLayout::BUTTONS; ++j)
-                if (rectsOverlap(r, L.buttons[j])) overlap = true;
+            if (rectsOverlap(r, L.title) || rectsOverlap(r, L.caption)) overlap = true;
+            for (u32 j = i + 1; j < all.size(); ++j)
+                if (rectsOverlap(r, all[j])) overlap = true;
         }
         char m[128];
         std::snprintf(m, sizeof(m), "%s: кнопки меню на экране и не мельче пальца", sz.name);

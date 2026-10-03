@@ -303,8 +303,21 @@ MainMenuLayout UiSystem::mainMenuLayout() const {
     const f32 capH = ui_.textHeight(theme::TEXT_LABEL)
                    + layout_.dp(theme::SPACE_S_DP);
     const f32 top = L.title.y + titleH + pad;
-    const f32 avail = layout_.bottom() - pad - top;
     const u32 N = MainMenuLayout::BUTTONS;
+
+    // Правовая информация — справка, а не шаг игры (решение автора,
+    // 3 октября 2026: из настроек — в главное меню). Шестой кнопкой
+    // столбца она на низком экране сгоняла его в пары, и надпись в
+    // полкнопки мельчала до нечитаемой. Поэтому — отдельно, внизу
+    // полосы, тихой кнопкой по ширине надписи: видна до первой игры
+    // и не спорит с «Продолжить».
+    {
+        const f32 h = layout_.minCellH();
+        const f32 w = std::min(btnW, ui_.textWidth(T(StrKey::Legal_Open), theme::TEXT_BODY)
+                                     + layout_.dp(theme::SPACE_M_DP) * 2.f);
+        L.legal = { x, layout_.bottom() - pad - h, w, h };
+    }
+    const f32 avail = L.legal.y - gap - top;
 
     // Столбцом, пока влезает хотя бы с рядами на палец. Иначе — на
     // низком экране, 640x360 — главная кнопка остаётся во всю ширину,
@@ -429,6 +442,20 @@ void UiSystem::drawMainMenu() {
         ui_.text(lbl, r.x + (r.w - tw) * 0.5f,
                  r.y + (r.h - ui_.textHeight(ls)) * 0.5f,
                  ls, fg);
+    }
+
+    {
+        const Rect r = L.legal;
+        const int idx = ui_.pushInteractiveRect(r, [this]() { openScreen(Screen::Legal); });
+        const bool pressed = ui_.isInteractivePressed(idx);
+        const f32 cut = layout_.dp(theme::CHAMFER_CELL_DP);
+        ui_.cutRect(r.x, r.y, r.w, r.h, cut, pressed ? BTN_QUIET.fillPressed : BTN_QUIET.fill);
+        ui_.cutRectOutline(r.x, r.y, r.w, r.h, cut, layout_.dp(theme::STROKE_DP), BTN_QUIET.stroke);
+        const char* lbl = T(StrKey::Legal_Open);
+        const f32 ls = ui_.fitScale(lbl, r.w - layout_.dp(theme::SPACE_S_DP) * 2.f, theme::TEXT_BODY);
+        ui_.text(lbl, r.x + (r.w - ui_.textWidth(lbl, ls)) * 0.5f,
+                 r.y + (r.h - ui_.textHeight(ls)) * 0.5f, ls,
+                 pressed ? theme::Ink : theme::TextSecondary);
     }
 
     // Что продолжится — названием мира.
