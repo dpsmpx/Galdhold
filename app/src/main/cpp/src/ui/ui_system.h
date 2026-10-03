@@ -803,6 +803,9 @@ public:
     /// ли строка с именем собеседника.
     DialogueLayout dialogueLayout(const std::string& text, u32 choiceCount,
                                   bool hasName) const;
+    /// То же при заданной ширине панели.
+    DialogueLayout dialogueLayoutAt(f32 panelW, const std::string& text, u32 choiceCount,
+                                    bool hasName) const;
     SettingsLayout settingsLayout() const;
     /// Раскладка редактора кнопок — та, по которой он рисует.
     ButtonLayoutUi buttonLayoutUi() const;

@@ -1256,7 +1256,11 @@ public:
     // из разговора было нечем. Теперь панель растёт под реплику и
     // ответы — до места под столбцом ресурсов, — а ответы, которым и
     // так тесно, встают в две-три колонки.
-    Rect dialoguePanelFor(f32 contentH) const {
+    //
+    // Ширина — не больше maxW, по середине полосы меню: короткие
+    // ответы в панели во всю ширину стояли строками с пустым хвостом
+    // в две трети.
+    Rect dialoguePanelFor(f32 contentH, f32 maxW = 1e9f) const {
         const f32 pad = dp(theme::SPACE_XL_DP);
         const f32 floorY = bottom() - pad;
         f32 topY = top() + pad;
@@ -1267,8 +1271,9 @@ public:
         const f32 maxH = std::max(0.f, floorY - topY);
         const f32 minH = std::min(maxH, (bottom() - top()) * DIALOGUE_MIN_FRAC);
         const f32 hgt = std::clamp(contentH, minH, maxH);
-        return { menuBandLeft() + pad, floorY - hgt,
-                 (menuBandRight() - menuBandLeft()) - pad * 2.f, hgt };
+        const f32 avail = (menuBandRight() - menuBandLeft()) - pad * 2.f;
+        const f32 wdt = std::min(avail, maxW);
+        return { menuBandLeft() + pad + (avail - wdt) * 0.5f, floorY - hgt, wdt, hgt };
     }
     /// Выше этого панель не бывает: вся высота под столбцом ресурсов.
     f32 dialoguePanelMaxH() const { return dialoguePanelFor(1e9f).h; }
@@ -1295,6 +1300,9 @@ public:
 
     static constexpr f32 DIALOGUE_MIN_FRAC = 0.30f;
     static constexpr u32 DIALOGUE_MAX_COLS = 3;
+    /// Разговор не шире, пока ответы идут одной колонкой: реплика —
+    /// строками по шестьдесят–семьдесят знаков, ответ — рядом с ней.
+    static constexpr f32 DIALOGUE_MAX_W_DP = 720.f;
 
     /// Окно подтверждения: по центру, не шире семидесяти процентов.
     Rect confirmPanel() const {

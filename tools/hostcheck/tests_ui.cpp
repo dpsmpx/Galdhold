@@ -7012,6 +7012,16 @@ void testDialogueReadsAsAConversation() {
                 check(D.choices.size() == n && inside, m);
                 check(D.textY >= D.panel.y && D.nameY >= D.panel.y,
                       "имя и реплика в панели");
+                // Одной колонкой — не шире 720 dp и по середине: короткие
+                // ответы во всю ширину стояли с пустым хвостом.
+                if (D.cols == 1) {
+                    const f32 cap = sys.layout().dp(ui::HudLayout::DIALOGUE_MAX_W_DP);
+                    const f32 mid = (sys.layout().menuBandLeft() + sys.layout().menuBandRight()) * 0.5f;
+                    std::snprintf(m, sizeof(m), "%dx%d: разговор одной колонкой — %.0f dp",
+                                  sz.w, sz.h, (double)(D.panel.w / sys.layout().dp(1.f)));
+                    check(D.panel.w <= cap + 0.5f &&
+                          std::fabs(D.panel.x + D.panel.w * 0.5f - mid) <= sys.layout().dp(2.f), m);
+                }
             }
         }
         config::settings() = savedCfg;

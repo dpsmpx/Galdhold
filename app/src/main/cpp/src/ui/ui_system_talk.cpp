@@ -13,10 +13,21 @@ namespace ui {
 // ============================================================
 DialogueLayout UiSystem::dialogueLayout(const std::string& text, u32 choiceCount,
                                         bool hasName) const {
+    // Не шире DIALOGUE_MAX_W_DP, пока ответы встают одной колонкой.
+    // Не встали — во всю ширину: в узкой панели ответам в две-три
+    // колонки не хватило бы места на подпись.
+    const f32 full = layout_.dialoguePanelFor(0.f).w;
+    const f32 narrow = std::min(full, layout_.dp(HudLayout::DIALOGUE_MAX_W_DP));
+    DialogueLayout D = dialogueLayoutAt(narrow, text, choiceCount, hasName);
+    if (D.cols > 1 && narrow < full - 0.5f) D = dialogueLayoutAt(full, text, choiceCount, hasName);
+    return D;
+}
+
+DialogueLayout UiSystem::dialogueLayoutAt(f32 panelW, const std::string& text, u32 choiceCount,
+                                          bool hasName) const {
     DialogueLayout D;
     const f32 pad = layout_.dp(theme::PANEL_PAD_DP);
-    const f32 full = layout_.dialoguePanelFor(0.f).w;
-    D.textW = full - pad * 2.f;
+    D.textW = panelW - pad * 2.f;
 
     const f32 nameH = hasName ? ui_.textHeight(theme::TEXT_LABEL)
                               + layout_.dp(theme::SPACE_M_DP)
@@ -33,7 +44,7 @@ DialogueLayout UiSystem::dialogueLayout(const std::string& text, u32 choiceCount
         ++D.cols;
 
     D.panel = layout_.dialoguePanelFor(
-        above + layout_.dialogueChoicesH(choiceCount, D.cols) + pad);
+        above + layout_.dialogueChoicesH(choiceCount, D.cols) + pad, panelW);
     D.textX = D.panel.x + pad;
     D.nameY = D.panel.y + pad;
     D.textY = D.nameY + nameH;
@@ -125,9 +136,12 @@ void UiSystem::drawDialogueScreen(player::Player& player,
         char line[256];
         std::snprintf(line, sizeof(line), "%d. %s",
                       (int)(i + 1), node->choices[i].text.c_str());
+        // Ответ — в свою ячейку: в колонке длинный ответ уходил за рамку.
+        const f32 ls = ui_.fitScale(line, cr.w - layout_.dp(theme::SPACE_M_DP) * 2.f,
+                                    theme::TEXT_BODY);
         ui_.text(line, cr.x + layout_.dp(theme::SPACE_M_DP),
-                 cr.y + (cr.h - ui_.textHeight(theme::TEXT_BODY)) * 0.5f,
-                 theme::TEXT_BODY, pressed ? theme::Ink : theme::TextPrimary);
+                 cr.y + (cr.h - ui_.textHeight(ls)) * 0.5f,
+                 ls, pressed ? theme::Ink : theme::TextPrimary);
     }
 }
 
