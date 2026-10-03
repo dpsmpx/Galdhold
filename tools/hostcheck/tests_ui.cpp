@@ -4489,6 +4489,41 @@ void testSettingsValuesHaveUnits() {
 }
 
 // ------------------------------------------------------------
+// Недоступное — не только цветом, но и штриховкой
+// (docs/audits/UI_UX_AUDIT_V1.md, И14; дизайн-система, §9).
+// ------------------------------------------------------------
+void testDisabledIsHatched() {
+    group("недоступное: штриховка, у доступного — нет");
+
+    UiRig rig(2400, 1080, 420);
+    rig.sys.screen = ui::Screen::Settings;
+    rig.sys.openButtonLayout();
+    rig.frame();
+    const ui::ButtonLayoutUi L = rig.sys.buttonLayoutUi();
+    const ui::UiColor H = ui::withAlpha(ui::theme::Stroke, ui::theme::HATCH_ALPHA);
+    auto stripesIn = [&](const ui::Rect& r) {
+        u32 n = 0;
+        const auto& v = rig.sys.frameVertices();
+        for (usize i = 0; i + 2 < v.size(); i += 3) {
+            if (v[i].uv.x >= 0.f || v[i].a != (H & 0xFF) || v[i].r != ((H >> 24) & 0xFF) ||
+                v[i].g != ((H >> 16) & 0xFF) || v[i].b != ((H >> 8) & 0xFF)) continue;
+            f32 cx = 0.f, cy = 0.f;
+            for (usize k = 0; k < 3; ++k) {
+                cx += (v[i + k].pos.x * 0.5f + 0.5f) * 2400.f / 3.f;
+                cy += (v[i + k].pos.y * 0.5f + 0.5f) * 1080.f / 3.f;
+            }
+            if (r.contains(cx, cy)) ++n;
+        }
+        return n;
+    };
+    // Только что открытый редактор: «Сбросить» и «По умолчанию» менять
+    // нечего — выключены; «Применить» — всегда доступна.
+    check(stripesIn(L.reset) > 0 && stripesIn(L.defaults) > 0,
+          "выключенные кнопки заштрихованы");
+    check(stripesIn(L.apply) == 0, "доступная — без штриховки");
+}
+
+// ------------------------------------------------------------
 // Экран меню появляется, а не возникает (docs/audits/UI_UX_AUDIT_V1.md,
 // И14; дизайн-система, §10): 120 мс затухания и масштаба 0.96 -> 1.0.
 // Ввод анимации не ждёт, новых вызовов отрисовки она не добавляет.

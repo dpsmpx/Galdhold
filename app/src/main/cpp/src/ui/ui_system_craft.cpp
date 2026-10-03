@@ -111,6 +111,7 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
                          : canNow ? theme::PanelRaised
                          : withAlpha(theme::Panel, theme::ALPHA_DISABLED);
         ui_.cutRect(rr.x, rr.y, rr.w, rr.h, layout_.dp(theme::CHAMFER_CELL_DP), bg);
+        if (!canNow && !pressed) hatchDisabled(rr, theme::CHAMFER_CELL_DP);
         ui_.cutRectOutline(rr.x, rr.y, rr.w, rr.h, layout_.dp(theme::CHAMFER_CELL_DP),
                         layout_.dp(isSel ? theme::STROKE_SELECTED_DP : theme::STROKE_DP),
                         isSel ? theme::Accent : theme::Stroke);

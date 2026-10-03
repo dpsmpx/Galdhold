@@ -136,6 +136,13 @@ constexpr f32 CHAMFER_PANEL_DP = 6.f;
 constexpr f32 CHAMFER_CELL_DP  = 4.f;
 constexpr f32 CHAMFER_NONE_DP  = 0.f;   ///< полосы, разделители
 
+/// Штриховка недоступного (§9): косые полосы `Stroke` прозрачностью
+/// HATCH_ALPHA — заметны на приглушённой плашке, но не спорят с её
+/// текстом.
+constexpr f32 HATCH_STEP_DP  = 8.f;
+constexpr f32 HATCH_WIDTH_DP = 1.5f;
+constexpr u8  HATCH_ALPHA    = 150;
+
 /// Толщина рамок.
 constexpr f32 STROKE_DP          = 2.f;
 constexpr f32 STROKE_SELECTED_DP = 3.f;  ///< выбранное толще — признак помимо цвета

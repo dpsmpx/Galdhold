@@ -149,6 +149,41 @@ void UiContext::cutRectOutline(float x, float y, float w, float h, float cut,
     quad(x + cut, y1,      x, y1 - cut,          x + t, y1 - cut - d,     x + cut + d, y1 - t, c);
 }
 
+void UiContext::hatch(float x, float y, float w, float h, float cut,
+                      float step, float width, UiColor c) {
+    if (!r_ || w <= 0.f || h <= 0.f || step <= 0.f || width <= 0.f) return;
+    cut = std::max(0.f, std::min(cut, std::min(w, h) * 0.5f));
+    // Плашка — выпуклый восьмиугольник (или прямоугольник без среза).
+    std::vector<glm::vec2> shape;
+    const float x1 = x + w, y1 = y + h;
+    if (cut > 0.5f)
+        shape = { { x + cut, y }, { x1 - cut, y }, { x1, y + cut }, { x1, y1 - cut },
+                  { x1 - cut, y1 }, { x + cut, y1 }, { x, y1 - cut }, { x, y + cut } };
+    else
+        shape = { { x, y }, { x1, y }, { x1, y1 }, { x, y1 } };
+    // Отсечь многоугольник полуплоскостью s * (px + py) >= s * k.
+    auto clip = [](const std::vector<glm::vec2>& in, float k, float s) {
+        std::vector<glm::vec2> out;
+        for (usize i = 0; i < in.size(); ++i) {
+            const glm::vec2 a = in[i], b = in[(i + 1) % in.size()];
+            const float da = s * (a.x + a.y - k), db = s * (b.x + b.y - k);
+            if (da >= 0.f) out.push_back(a);
+            if ((da >= 0.f) != (db >= 0.f)) out.push_back(a + (b - a) * (da / (da - db)));
+        }
+        return out;
+    };
+    // Полоса — между прямыми x + y = u и x + y = u + width·√2.
+    const float band = width * 1.41421356f;
+    const float u0 = x + y, u1 = x1 + y1;
+    for (float u = u0 + step * 0.5f; u < u1; u += step) {
+        std::vector<glm::vec2> p = clip(clip(shape, u, 1.f), u + band, -1.f);
+        for (usize i = 1; i + 1 < p.size(); ++i)
+            r_->pushTri({ toNdcX(p[0].x, screenW_), toNdcY(p[0].y, screenH_) },
+                        { toNdcX(p[i].x, screenW_), toNdcY(p[i].y, screenH_) },
+                        { toNdcX(p[i + 1].x, screenW_), toNdcY(p[i + 1].y, screenH_) }, c);
+    }
+}
+
 float UiContext::glyphPx(float scale) const {
     const float g = std::floor(scale * textUnitPx_ + 0.5f);
     return g < 1.f ? 1.f : g;

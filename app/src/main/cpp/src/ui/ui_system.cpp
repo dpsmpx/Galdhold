@@ -627,6 +627,14 @@ void UiSystem::drawDebugLine(u32 line, const char* text, f32 scale, UiColor c) {
     ui_.text(text, r.x, r.y + (r.h - ui_.textHeight(scale)) * 0.5f, scale, c);
 }
 
+// Недоступное — не только цветом ×0.45, но и штриховкой (дизайн-
+// система, §9; docs/audits/UI_UX_AUDIT_V1.md, И14): приглушённую
+// плашку на тёмном фоне от обычной одним цветом не отличить.
+void UiSystem::hatchDisabled(const Rect& r, f32 cutDp) {
+    ui_.hatch(r.x, r.y, r.w, r.h, layout_.dp(cutDp), layout_.dp(theme::HATCH_STEP_DP),
+              layout_.dp(theme::HATCH_WIDTH_DP), withAlpha(theme::Stroke, theme::HATCH_ALPHA));
+}
+
 bool UiSystem::drawButton(const Rect& r, const char* label, ButtonTone tone,
                           bool enabled, std::function<void()> onTap)
 {
@@ -647,6 +655,7 @@ bool UiSystem::drawButton(const Rect& r, const char* label, ButtonTone tone,
     const UiColor edge = !enabled ? withAlpha(theme::Stroke, theme::ALPHA_DISABLED)
                        : (pressed || primary) ? theme::Accent : theme::Stroke;
     ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), fill);
+    if (!enabled) hatchDisabled(r, theme::CHAMFER_CELL_DP);
     ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), layout_.dp(theme::STROKE_DP), edge);
     if (label && label[0]) {
         const f32 ls = ui_.fitScale(label, r.w - layout_.dp(theme::SPACE_S_DP) * 2.f,
@@ -691,6 +700,7 @@ void UiSystem::drawStepper(const Rect& r, const char* label,
     const UiColor edge = !enabled ? withAlpha(theme::Stroke, theme::ALPHA_DISABLED)
                        : (pressed ? theme::AccentPressed : theme::Stroke);
     ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), fill);
+    if (!enabled) hatchDisabled(r, theme::CHAMFER_CELL_DP);
     ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                     layout_.dp(enabled ? theme::STROKE_SELECTED_DP
                                        : theme::STROKE_DP), edge);

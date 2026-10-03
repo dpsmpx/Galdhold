@@ -111,6 +111,7 @@ void testPauseIsCentered();
 void testRoughEdgesSmoothed();
 void testPlatesHaveCutCorners();
 void testScreenOpensWithMotion();
+void testDisabledIsHatched();
 void testInventoryShowsEverySlot();
 void testSortButtonOnEveryScreen();
 void testInventoryTapDoesOneThing();
@@ -402,6 +403,7 @@ int main(int argc, char** argv) {
     RUN(testRoughEdgesSmoothed);
     RUN(testPlatesHaveCutCorners);
     RUN(testScreenOpensWithMotion);
+    RUN(testDisabledIsHatched);
     RUN(testInventoryShowsEverySlot);
     RUN(testSortButtonOnEveryScreen);
     RUN(testInventoryTapDoesOneThing);

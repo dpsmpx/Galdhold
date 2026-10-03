@@ -128,6 +128,7 @@ void UiSystem::drawSkillTreeScreen(player::Player& player) {
                              : (canOpen || maxed) ? theme::PanelRaised
                              : withAlpha(theme::Panel, theme::ALPHA_DISABLED);
             ui_.cutRect(nr.x, nr.y, nr.w, nr.h, layout_.dp(theme::CHAMFER_CELL_DP), bg);
+            if (!canOpen && !maxed && !pressed) hatchDisabled(nr, theme::CHAMFER_CELL_DP);
             ui_.cutRectOutline(nr.x, nr.y, nr.w, nr.h, layout_.dp(theme::CHAMFER_CELL_DP),
                             layout_.dp(selected ? theme::STROKE_SELECTED_DP : theme::STROKE_DP),
                             pressed ? theme::AccentPressed

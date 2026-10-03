@@ -56,6 +56,11 @@ public:
     /// Его рамка: четыре прямые и четыре косые полосы толщиной t.
     void cutRectOutline(float x, float y, float w, float h, float cut,
                         float t, UiColor c);
+    /// Штриховка: косые полосы «/» шириной width через каждые step
+    /// пикселей, обрезанные по прямоугольнику со срезом cut. Признак
+    /// недоступного помимо цвета (дизайн-система, §9).
+    void hatch(float x, float y, float w, float h, float cut,
+               float step, float width, UiColor c);
     /// Прямоугольник с картинкой снаружи (см. UiRenderer::setImage).
     /// Без установленной картинки рисует заливку цветом c.
     /// u0..v1 — какая часть картинки: по умолчанию вся.
