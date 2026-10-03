@@ -6061,6 +6061,102 @@ void testMenuWidthLimit() {
 }
 
 // ------------------------------------------------------------
+// Одна раскладка на всех экранах (Р16, решение автора 3 октября 2026).
+//
+// На разных разрешениях и устройствах сумка и прочие интерфейсы
+// выглядят одинаково: в точках холста каждая зона касания каждого
+// экрана меню — на одном месте и одного размера на 16:9, 20:9,
+// 19,5:9, 16:10, 4:3 и 21:9, на телефоне, планшете и мониторе.
+// Допуск — от пиксельного шрифта: буквы рисуются целыми пикселями
+// экрана, и строка текста в точках на разной плотности разная — на
+// 1024x768 (точка — 1,07 пикселя) надпись на 17 % крупнее, чем на
+// 2400x1080. Положение — до 1,5 % холста (14 точек по ширине, 8 по
+// высоте: таблица «Клавиши и кнопки» по самому длинному имени смещается
+// на половину разницы его ширины), размер — до 8 точек или до четверти
+// у зон по ширине надписи. Телефоны и
+// планшеты сравниваются с телефоном 16:9, мониторы — с монитором 16:9:
+// у компьютера свои строки (полный экран). HUD — у краёв экрана, его
+// зоны не сравниваются.
+// ------------------------------------------------------------
+void testOneLayoutOnEveryScreen() {
+    group("одна раскладка: экраны меню одинаковы на любом экране (Р16)");
+    struct Sc { ui::Screen s; i32 tab; const char* name; };
+    const Sc SCREENS[] = {
+        { ui::Screen::MainMenu, -1, "главное меню" },   { ui::Screen::PauseMenu, -1, "пауза" },
+        { ui::Screen::Inventory, -1, "сумка" },         { ui::Screen::Inventory, 100, "сумка с карточкой" },
+        { ui::Screen::Settings, 0, "настройки 0" },     { ui::Screen::Settings, 1, "настройки 1" },
+        { ui::Screen::Settings, 2, "настройки 2" },     { ui::Screen::Settings, 3, "настройки 3" },
+        { ui::Screen::Settings, 4, "настройки 4" },     { ui::Screen::SkillTree, -1, "навыки" },
+        { ui::Screen::Attributes, -1, "атрибуты" },     { ui::Screen::QuestLog, -1, "журнал" },
+        { ui::Screen::Reputation, -1, "репутация" },    { ui::Screen::SaveLoad, -1, "сохранение" },
+        { ui::Screen::Crafting, -1, "ремесло" },        { ui::Screen::Trade, -1, "торговля" },
+        { ui::Screen::Enchant, -1, "зачарование" },     { ui::Screen::Worlds, -1, "миры" },
+        { ui::Screen::Legal, -1, "правовая информация" },
+        { ui::Screen::InputBinds, -1, "клавиши и кнопки" }, { ui::Screen::Debug, -1, "окно отладки" },
+    };
+    struct Sz { i32 w, h, dpi; bool pc; const char* name; };
+    const Sz SIZES[] = {
+        { 1920, 1080, 160, true,  "монитор 16:9" },   { 1920, 1080, 420, false, "телефон 16:9" },
+        { 2400, 1080, 420, false, "телефон 20:9" },   { 2340, 1080, 400, false, "телефон 19,5:9" },
+        { 2560, 1600, 280, false, "планшет 16:10" },  { 1024, 768, 160, false,  "4:3" },
+        { 3440, 1440, 160, true,  "монитор 21:9" },
+    };
+    const auto zones = [](UiRig& rig) {
+        const ui::HudLayout& L = rig.sys.layout();
+        const ui::Rect k = L.canvas(), hb = L.hotbar();
+        const f32 u = L.dp(1.f);
+        std::vector<std::array<f32, 4>> out;
+        for (const ui::Rect& r : rig.sys.interactiveRects()) {
+            if (r.w <= 0.f || r.h <= 0.f) continue;
+            // Пояс — HUD у края экрана: его ячейки не сравниваются.
+            if (L.hudBehind() && r.x >= hb.x - 0.5f && r.x + r.w <= hb.x + hb.w + 0.5f &&
+                r.y >= hb.y - 0.5f && r.y + r.h <= hb.y + hb.h + 0.5f) continue;
+            out.push_back({ (r.x - k.x) / u, (r.y - k.y) / u, r.w / u, r.h / u });
+        }
+        return out;
+    };
+    std::string differ;
+    u32 compared = 0;
+    for (const Sc& sc : SCREENS) {
+        std::vector<std::array<f32, 4>> refPc, refTouch;
+        for (const Sz& sz : SIZES) {
+            UiRig rig(sz.w, sz.h, sz.dpi, sz.pc);
+            if (auto* inv = rig.pl.inventory()) inv->addItem(items::ITEM_IRON_SWORD, 1);
+            rig.sys.screen = sc.s;
+            if (sc.s == ui::Screen::Inventory && sc.tab == 100) rig.sys.selectedInvSlot = 0;
+            else if (sc.tab >= 0) rig.sys.settingsTab = (ui::SettingsTab)sc.tab;
+            rig.frame();
+            rig.frame();
+            const auto z = zones(rig);
+            auto& ref = sz.pc ? refPc : refTouch;
+            if (ref.empty()) { ref = z; continue; }
+            bool same = z.size() == ref.size();
+            f32 worst = 0.f;
+            for (usize i = 0; same && i < z.size(); ++i)
+                for (u32 c = 0; c < 4; ++c) {
+                    const f32 d = std::fabs(z[i][c] - ref[i][c]);
+                    const f32 tol = c == 0 ? 14.f : c == 1 ? 8.f : std::max(8.f, ref[i][c] * 0.25f);
+                    if (d > tol) same = false;
+                    worst = std::max(worst, d);
+                }
+            ++compared;
+            if (!same && differ.size() < 400) {
+                char t[160];
+                std::snprintf(t, sizeof(t), " %s на %s (зон %zu против %zu, расхождение %.1f);",
+                              sc.name, sz.name, z.size(), ref.size(), (double)worst);
+                differ += t;
+            }
+        }
+    }
+    char m[120];
+    std::snprintf(m, sizeof(m), "сравнено экранов на устройствах: %u", compared);
+    check(compared == (u32)(sizeof(SCREENS) / sizeof(SCREENS[0])) * (u32)(sizeof(SIZES) / sizeof(SIZES[0]) - 2), m);
+    const std::string mm = "зоны касания в точках холста — те же, что на экране 16:9:" +
+                           (differ.empty() ? std::string(" везде") : differ);
+    check(differ.empty(), mm.c_str());
+}
+
+// ------------------------------------------------------------
 // Окно и полный экран на компьютере (К5, W5).
 // ------------------------------------------------------------
 void testWindowSettings() {

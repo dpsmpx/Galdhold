@@ -564,7 +564,10 @@ BindsLayout UiSystem::bindsLayout() const {
     L.panel = layout_.menuArea();
     const f32 pad = layout_.dp(theme::PANEL_PAD_DP);
     const f32 gap = layout_.dp(theme::SPACE_M_DP);
-    const f32 lineH = ui_.lineStep(theme::TEXT_LABEL);
+    // Строки шапки и состояния — в точках, с запасом на округление
+    // пикселя шрифта: одни на любом экране (Р16). По округлённой на
+    // этом экране таблица на 4:3 съезжала на дюжину точек.
+    const f32 lineH = layout_.dp(9.f * (theme::TEXT_LABEL * theme::TEXT_DP_PER_UNIT + 0.5f));
     L.keys = desktop_;
 
     // Таблица — по содержимому, а не во всю область: имя действия

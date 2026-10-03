@@ -190,11 +190,16 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
 // имя мира, уровень и время, дата. С заголовком слота (И1, И9) строк
 // стало четыре, а высота осталась прежней — дата ложилась на нижнюю
 // рамку (docs/audits/UI_UX_AUDIT_V1.md, И22).
+//
+// Считается в точках и одна на любом экране (Р16): строка — с запасом
+// на округление пикселя шрифта (до полупикселя на строку пикселей при
+// точке от пикселя), а не по округлённой на этом экране. По
+// округлённой карточка на 4:3 выходила на десять точек выше, и в окно
+// влезало другое число рядов.
 f32 UiSystem::saveCardHeightDp() const {
-    const f32 pad  = layout_.dp(theme::SPACE_M_DP);
-    const f32 line = ui_.textHeight(theme::TEXT_LABEL) + layout_.dp(theme::SPACE_XS_DP);
-    const f32 px = pad * 2.f + line * 4.f - layout_.dp(theme::SPACE_XS_DP);
-    return std::max(ui::HudLayout::SAVE_CARD_H_DP, px / layout_.dp(1.f));
+    const f32 line = 7.f * (theme::TEXT_LABEL * theme::TEXT_DP_PER_UNIT + 0.5f) + theme::SPACE_XS_DP;
+    const f32 dp = theme::SPACE_M_DP * 2.f + line * 4.f - theme::SPACE_XS_DP;
+    return std::max(ui::HudLayout::SAVE_CARD_H_DP, dp);
 }
 
 Rect UiSystem::saveCardRect(u32 p, u32 s) const {
