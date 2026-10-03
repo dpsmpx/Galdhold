@@ -180,6 +180,8 @@ enum class StrKey : u16 {
     // автора 3 октября 2026 (ROADMAP/Версия 1.md, раздел 2, «Языки»).
     Key_Space, Key_Backspace, Key_Delete, Key_Tab, Key_Enter,
     Key_LShift, Key_RShift, Key_LCtrl, Key_RCtrl, Key_LAlt, Key_RAlt,
+    // Подсказки кнопок в меню (К5, W6): «назад» — общее Back.
+    Hint_Select, Hint_Tabs, Hint_Adjust,
 
     // --- Подсказка взаимодействия ---
     // Её не было вовсе, и это стоило игроку трёх экранов: близость

@@ -299,6 +299,9 @@ static const char* EN[STR_KEY_COUNT] = {
     /* Key_RCtrl */         "Right Ctrl",
     /* Key_LAlt */          "Left Alt",
     /* Key_RAlt */          "Right Alt",
+    /* Hint_Select */       "Select",
+    /* Hint_Tabs */         "Tabs",
+    /* Hint_Adjust */       "Change",
 
     /* Hud_Use */           "USE",
     /* Ench_Altar */        "Enchant Altar",
@@ -633,6 +636,9 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Key_RCtrl */         "Правый Ctrl",
     /* Key_LAlt */          "Левый Alt",
     /* Key_RAlt */          "Правый Alt",
+    /* Hint_Select */       "Выбрать",
+    /* Hint_Tabs */         "Вкладки",
+    /* Hint_Adjust */       "Изменить",
 
     /* Hud_Use */           "ИСПОЛЬЗОВАТЬ",
     /* Ench_Altar */        "Алтарь зачарования",

@@ -4404,12 +4404,31 @@ void testMenuFocusNavigation() {
         const f32 before = config::settingsConst().cameraSensitivity;
         rig.sys.navigate(ND::Right);
         rig.frame();
-        std::snprintf(m, sizeof(m), "у ползунка вправо — шаг значения, а не сосед (%.2f -> %.2f; фокус %.0f,%.0f %.0fx%.0f, строка %.0f,%.0f %.0fx%.0f)",
-                      (double)before, (double)config::settingsConst().cameraSensitivity,
-                      (double)rig.sys.focusRect().x, (double)rig.sys.focusRect().y,
-                      (double)rig.sys.focusRect().w, (double)rig.sys.focusRect().h,
-                      (double)row0.x, (double)row0.y, (double)row0.w, (double)row0.h);
+        std::snprintf(m, sizeof(m), "у ползунка вправо — шаг значения, а не сосед (%.2f -> %.2f)",
+                      (double)before, (double)config::settingsConst().cameraSensitivity);
         check(same(rig.sys.focusRect(), row0) && config::settingsConst().cameraSensitivity > before, m);
+        // На ползунке подсказка зовёт менять значение; вкладки у настроек есть.
+        std::vector<std::string> drawn;
+        rig.sys.setTextSink(&drawn);
+        rig.frame();
+        rig.sys.setTextSink(nullptr);
+        auto drew = [&](const char* w) {
+            for (const std::string& t : drawn) if (t == w) return true;
+            return false;
+        };
+        check(rig.sys.navHintsRect().w > 0.f &&
+              drew(config::T(config::StrKey::Hint_Select)) && drew(config::T(config::StrKey::Back)) &&
+              drew(config::T(config::StrKey::Hint_Tabs)) && drew(config::T(config::StrKey::Hint_Adjust)),
+              "подсказки внизу: выбрать, назад, вкладки и — на ползунке — изменить");
+        rig.sys.noteNavSource(ui::UiSystem::NavSource::Keys);
+        drawn.clear();
+        rig.sys.setTextSink(&drawn);
+        rig.frame();
+        rig.sys.setTextSink(nullptr);
+        check(drew("Enter") && drew("Esc"), "ходят клавишами — на плашках клавиши: Enter, Esc");
+        rig.sys.pointerInput();
+        rig.frame();
+        check(rig.sys.navHintsRect().w == 0.f, "палец или мышь — подсказки прячутся вместе с фокусом");
     }
 
     // ---- 3. Вопрос: фокус на «Отмене», вправо — «Да» ----
@@ -4448,8 +4467,8 @@ void testMenuFocusNavigation() {
         { ui::Screen::Settings, 2, "настройки: аудио" },      { ui::Screen::Settings, 3, "настройки: игра" },
         { ui::Screen::Settings, 4, "настройки: графика" },
     };
-    std::string lost;
-    u32 screens = 0, zonesAll = 0;
+    std::string lost, hintsOver, hintsNone;
+    u32 screens = 0, zonesAll = 0, hintsShown = 0;
     for (const Sz& sz : SIZES) {
         for (const Sc& sc : SCREENS) {
             UiRig rig(sz.w, sz.h, sz.dpi, sz.pc);
@@ -4469,6 +4488,27 @@ void testMenuFocusNavigation() {
             rig.frame();
             const auto rects = rig.sys.interactiveRects();
             const auto foc = rig.sys.interactiveFocusable();
+            // Подсказки кнопок не ложатся ни на одну зону касания.
+            {
+                const ui::Rect h = rig.sys.navHintsRect();
+                // Новый мир — поле ввода: там пишут, подсказок нет нарочно.
+                const bool typing = sc.s == ui::Screen::NewWorld;
+                if (typing != (h.w <= 0.f)) {
+                    char b[96];
+                    std::snprintf(b, sizeof(b), " %dx%d %s", sz.w, sz.h, sc.name);
+                    hintsNone += b;
+                }
+                if (h.w > 0.f) {
+                    ++hintsShown;
+                    for (const ui::Rect& z : rects)
+                        if (h.x < z.x + z.w && z.x < h.x + h.w && h.y < z.y + z.h && z.y < h.y + h.h) {
+                            char b[96];
+                            std::snprintf(b, sizeof(b), " %dx%d %s", sz.w, sz.h, sc.name);
+                            hintsOver += b;
+                            break;
+                        }
+                }
+            }
             std::vector<ui::Rect> all;
             for (usize i = 0; i < rects.size(); ++i) if (foc[i]) all.push_back(rects[i]);
             if (all.empty() || !rig.sys.focusVisible()) {
@@ -4501,6 +4541,11 @@ void testMenuFocusNavigation() {
     }
     std::snprintf(m, sizeof(m), "экранов %u, зон %u: до каждой доходит фокус стрелками", screens, zonesAll);
     check(lost.empty(), (std::string(m) + (lost.empty() ? "" : ":" + lost)).c_str());
+    std::snprintf(m, sizeof(m), "подсказки кнопок на %u из %u экранов (кроме ввода текста) — и ни одна не на зоне касания",
+                  hintsShown, screens);
+    check(hintsOver.empty() && hintsNone.empty(),
+          (std::string(m) + (hintsOver.empty() ? "" : ": на зоне —" + hintsOver)
+           + (hintsNone.empty() ? "" : "; не так:" + hintsNone)).c_str());
 
     // ---- 5. Повтор, пока держат сторону; стик ----
     {
@@ -5163,8 +5208,12 @@ void testInputBindsScreen() {
               && ui::keyLabel(K::Up) == "↑" && ui::keyLabel(K::Num1) == "1"
               && ui::keyLabel(K::F5) == "F5" && ui::keyLabel(K::W) == "W",
               "подписи: «Левый Shift», «Пробел», ↑, 1, F5, W");
-        check(std::string(ui::padLabel(P::PadThumbL)) == "L3" && std::string(ui::padLabel(P::PadR2)) == "R2",
-              "кнопки геймпада — своими словами: L3, R2");
+        check(std::string(ui::padLabel(P::PadThumbL)) == "L3" && std::string(ui::padLabel(P::PadR2)) == "R2" &&
+              std::string(ui::padLabel(P::PadThumbR)) == "R3",
+              "кнопки геймпада — своими словами: L3, R2, R3");
+        platform::Key r3 = P::PadA;
+        check(controls::padButton(P::PadThumbR) && controls::padByName("PadThumbR", r3) && r3 == P::PadThumbR,
+              "нажатие правого стика назначается и пишется в файл (PadThumbR)");
         // Английских слов на экране нет — кроме надписей самих клавиш
         // (решение автора 3 октября 2026).
         config::settings() = config::Settings{};

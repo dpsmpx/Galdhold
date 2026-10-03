@@ -2064,6 +2064,8 @@ struct Engine final : platform::App {
 
     bool menuKeyboard(platform::KeyCode k, bool down) {
         using K = platform::KeyCode;
+        // Подсказки внизу — клавишами, раз ходят клавишами.
+        if (down) ui->noteNavSource(ui::UiSystem::NavSource::Keys);
         switch (k) {
             case K::Up:    navPress(0, down); return true;
             case K::Down:  navPress(1, down); return true;
@@ -2084,6 +2086,7 @@ struct Engine final : platform::App {
 
     bool menuPad(platform::Key k, bool down) {
         using P = platform::Key;
+        if (down) ui->noteNavSource(ui::UiSystem::NavSource::Pad);
         switch (k) {
             case P::PadUp:    navPress(0, down); return true;
             case P::PadDown:  navPress(1, down); return true;
@@ -2115,7 +2118,10 @@ struct Engine final : platform::App {
             return;
         }
         i32 held = navKey_;
-        if (held == controls::NAV_NONE) held = controls::stickNavDir(padMove_.x, -padMove_.y);
+        if (held == controls::NAV_NONE) {
+            held = controls::stickNavDir(padMove_.x, -padMove_.y);
+            if (held != controls::NAV_NONE) ui->noteNavSource(ui::UiSystem::NavSource::Pad);
+        }
         const i32 d = navRepeat_.update(held, dt);
         if (d != controls::NAV_NONE) ui->navigate((ui::UiSystem::NavDir)d);
     }

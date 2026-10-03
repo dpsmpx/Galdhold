@@ -61,7 +61,7 @@ struct PadDef { P key; const char* name; };
 constexpr PadDef PADS[] = {
     { P::PadA, "PadA" }, { P::PadB, "PadB" }, { P::PadX, "PadX" }, { P::PadY, "PadY" },
     { P::PadL1, "PadL1" }, { P::PadR1, "PadR1" }, { P::PadL2, "PadL2" }, { P::PadR2, "PadR2" },
-    { P::PadThumbL, "PadThumbL" },
+    { P::PadThumbL, "PadThumbL" }, { P::PadThumbR, "PadThumbR" },
 };
 
 constexpr const char* KEY_PREFIX = "bind_key_";
