@@ -159,6 +159,12 @@ echo "==> Выбор проверок по изменениям..."
 if ! python3 "$PROJ/tools/hostcheck/affected.py" --self-check; then
     exit 1
 fi
+# lookup.py (поиск по коду) разбирает функции своим разбором: функция,
+# которую он не нашёл, выпала бы из «кто зовёт» и «через вызывающих».
+echo "==> Поиск по коду..."
+if ! python3 "$PROJ/tools/hostcheck/lookup.py" --self-check; then
+    exit 1
+fi
 
 # ---- компиляция ----
 rm -rf "$OUT"; mkdir -p "$OUT/obj"
