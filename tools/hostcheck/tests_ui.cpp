@@ -2571,13 +2571,24 @@ void testHudAndButtonsDoNotOverlap() {
       // точках тогда ниже всего, и именно там низ столбца HUD ложился
       // на круглые кнопки.
       for (int big = 0; big < 2; ++big)
-      for (int mirror = 0; mirror < 2; ++mirror) {
-        const char* mode = big ? (mirror ? " (крупно, левша)" : " (крупно)")
-                               : (mirror ? " (левша)" : "");
+      for (int mirror = 0; mirror < 2; ++mirror)
+      // Вырез камеры (targetSdk 35+: окно всегда под ним): слева, справа
+      // или нет. Отступы — в физических сторонах экрана, и у левши
+      // тоже: зеркалится раскладка, а камера остаётся, где была.
+      for (int cut = 0; cut < 3; ++cut) {
+        char mode[64];
+        std::snprintf(mode, sizeof(mode), "%s%s%s",
+                      big ? " (крупно)" : "", mirror ? " (левша)" : "",
+                      cut == 1 ? " (вырез слева)" : cut == 2 ? " (вырез справа)" : "");
+        const f32 cutPx = std::round(sz.w * 0.05f);
+        const ui::SafeInsets si = cut == 1 ? ui::SafeInsets{ cutPx, 0.f, 0.f, 0.f }
+                                : cut == 2 ? ui::SafeInsets{ 0.f, 0.f, cutPx, 0.f }
+                                           : ui::SafeInsets{};
+        const f32 safeL = si.left, safeR = sz.w - si.right;
         const ui::HudLayout L(sz.w, sz.h,
                               ui::theme::Metrics::fromDensityDpi(
                                   sz.dpi, big ? ui::theme::USER_SCALE_MAX : 1.f),
-                              ui::SafeInsets{}, mirror != 0);
+                              si, mirror != 0);
 
         // ---- прямоугольники HUD, которые всегда на экране ----
         std::vector<std::pair<const char*, ui::Rect>> rects;
@@ -2675,8 +2686,8 @@ void testHudAndButtonsDoNotOverlap() {
                               sz.name, mode, name);
                 check(false, msg);
             }
-            if (tb.x < -0.5f || tb.y < -0.5f ||
-                tb.x + tb.w > sz.w + 0.5f || tb.y + tb.h > sz.h + 0.5f) {
+            if (tb.x < safeL - 0.5f || tb.y < -0.5f ||
+                tb.x + tb.w > safeR + 0.5f || tb.y + tb.h > sz.h + 0.5f) {
                 ++problems;
                 char msg[160];
                 std::snprintf(msg, sizeof(msg), "%s%s: полоса цели за краем экрана",
@@ -2685,13 +2696,13 @@ void testHudAndButtonsDoNotOverlap() {
             }
         }
 
-        // ---- ничто не уходит за экран ----
+        // ---- ничто не уходит за экран и под вырез ----
         for (const auto& [name, r] : rects) {
-            if (r.x >= -0.5f && r.y >= -0.5f &&
-                r.x + r.w <= sz.w + 0.5f && r.y + r.h <= sz.h + 0.5f) continue;
+            if (r.x >= safeL - 0.5f && r.y >= -0.5f &&
+                r.x + r.w <= safeR + 0.5f && r.y + r.h <= sz.h + 0.5f) continue;
             ++problems;
             char msg[160];
-            std::snprintf(msg, sizeof(msg), "%s%s: %s за краем экрана",
+            std::snprintf(msg, sizeof(msg), "%s%s: %s за краем экрана или под вырезом",
                           sz.name, mode, name);
             check(false, msg);
         }
@@ -2718,11 +2729,11 @@ void testHudAndButtonsDoNotOverlap() {
             for (u32 b = 0; b < ui::PAD_BUTTON_COUNT; ++b) {
                 const auto def = L.padButton(b);
                 const glm::vec2 c = centerOf(b);
-                if (c.x - def.r < -0.5f || c.y - def.r < -0.5f ||
-                    c.x + def.r > sz.w + 0.5f || c.y + def.r > sz.h + 0.5f) {
+                if (c.x - def.r < safeL - 0.5f || c.y - def.r < -0.5f ||
+                    c.x + def.r > safeR + 0.5f || c.y + def.r > sz.h + 0.5f) {
                     ++problems;
                     char msg[160];
-                    std::snprintf(msg, sizeof(msg), "%s%s: кнопка %s за краем",
+                    std::snprintf(msg, sizeof(msg), "%s%s: кнопка %s за краем или под вырезом",
                                   sz.name, mode, def.label);
                     check(false, msg);
                 }

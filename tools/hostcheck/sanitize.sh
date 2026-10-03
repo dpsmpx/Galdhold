@@ -21,5 +21,7 @@
 SAN_FLAGS=(-fsanitize=address,undefined -fno-sanitize=vptr -fno-sanitize-recover=all
            -fsanitize-ignorelist="$PROJ/tools/hostcheck/sanitize.ignore"
            -fno-omit-frame-pointer -gline-tables-only)
-export ASAN_OPTIONS="${ASAN_OPTIONS:-halt_on_error=1:detect_leaks=1:detect_stack_use_after_return=1:check_initialization_order=1:strict_init_order=1}"
-export UBSAN_OPTIONS="${UBSAN_OPTIONS:-print_stacktrace=1:halt_on_error=1}"
+# Свои настройки из окружения дописываются в конец и перекрывают только
+# названные: целиком набор не заменить, detect_leaks молча не выключить.
+export ASAN_OPTIONS="halt_on_error=1:detect_leaks=1:detect_stack_use_after_return=1:check_initialization_order=1:strict_init_order=1${ASAN_OPTIONS:+:$ASAN_OPTIONS}"
+export UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1${UBSAN_OPTIONS:+:$UBSAN_OPTIONS}"

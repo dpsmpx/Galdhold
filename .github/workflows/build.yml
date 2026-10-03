@@ -180,7 +180,7 @@ jobs:
           packages: ''
 
       - name: Установка NDK и platform-tools
-        run: sdkmanager --install "platform-tools" "ndk;26.1.10909125" > /dev/null
+        run: sdkmanager --install "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;30.0.16248370" > /dev/null
 
       - name: Зависимости
         run: |
