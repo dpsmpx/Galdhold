@@ -809,6 +809,31 @@ void testJoystickClearsCutout() {
         const bool offCut  = left ? c.x - R >= CUT - 0.01f : c.x + R <= W - CUT + 0.01f;
         std::snprintf(m, sizeof(m), "%s: у пояса — и не на поясе, и не под вырезом", side);
         check(offBelt && offCut && c.y - R >= -0.01f, m);
+
+        // Пояс чуть дальше от выреза: вбок к вырезу короче, чем вверх, и
+        // край экрана кандидата уже не отсекает — отсекает граница выреза.
+        const f32 bx2 = left ? CUT + 2.f * R - 20.f : W - CUT - 2.f * R + 20.f - 500.f;
+        t.setJoystickKeepOut(bx2, H - 110.f, 500.f, 100.f);
+        const f32 y0 = H - 110.f - R;
+        const glm::vec2 c2 = t.joystickCenterFor({ left ? CUT + R + 5.f : W - CUT - R - 5.f, y0 + 60.f });
+        const bool offBelt2 = c2.x + R <= bx2 || c2.x - R >= bx2 + 500.f || c2.y + R <= H - 110.f + 0.01f;
+        const bool offCut2  = left ? c2.x - R >= CUT - 0.01f : c2.x + R <= W - CUT + 0.01f;
+        std::snprintf(m, sizeof(m), "%s: вбок к вырезу ближе, чем вверх, — всё равно вверх", side);
+        check(offBelt2 && offCut2, m);
+        t.setJoystickKeepOut(0.f, 0.f, 0.f, 0.f);
+    }
+
+    // Вырез сверху: кольцо и после сдвига вверх от пояса — ниже выреза.
+    {
+        input::TouchInput t;
+        t.setViewport((i32)W, (i32)H);
+        const f32 R = t.joystick().radius, TOP = 300.f;
+        t.setSafeInsets(0.f, TOP, 0.f, 0.f);
+        t.setJoystickKeepOut(200.f, 400.f, 500.f, 100.f);
+        const glm::vec2 c = t.joystickCenterFor({ 300.f, 450.f });
+        check(c.y - R >= TOP - 0.01f, "вырез сверху: кольцо, сдвинутое вверх от пояса, — под вырезом не встаёт");
+        check(t.joystickCenterFor({ 300.f, 10.f }).y - R >= TOP - 0.01f,
+              "вырез сверху: палец у верхнего края — кольцо ниже выреза");
     }
 
     // Экран уже двух радиусов между вырезами — граница не действует,
