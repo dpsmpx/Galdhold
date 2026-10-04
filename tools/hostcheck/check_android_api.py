@@ -228,7 +228,40 @@ def check_store():
     for need in ('registerOnBackInvokedCallback', 'nativeSafeInsets', 'layoutInDisplayCutoutMode'):
         if need not in java:
             bad.append('%s: нет %s' % (os.path.relpath(ENGINE_ACTIVITY, PROJ), need))
+    if not loads_library_first(java):
+        bad.append('%s: onCreate не вызывает System.loadLibrary до super.onCreate — '
+                   'вызовы Java -> C++ (nativeSafeInsets, nativeBack) упадут '
+                   'с UnsatisfiedLinkError' % os.path.relpath(ENGINE_ACTIVITY, PROJ))
     return bad
+
+
+def java_body(java, head):
+    """Тело метода, чей заголовок подходит под head, — до парной «}»."""
+    m = re.search(head + r'[^{;]*\{', java)
+    if not m:
+        return None
+    depth, i = 1, m.end()
+    while i < len(java) and depth:
+        depth += {'{': 1, '}': -1}.get(java[i], 0)
+        i += 1
+    return java[m.end():i - 1]
+
+
+def loads_library_first(java):
+    """System.loadLibrary — в onCreate до super.onCreate, прямо или через
+    свой метод. NativeActivity открывает библиотеку в обход него, и ART не
+    видит в ней функций Java_*: без вызова приложение падает при старте."""
+    body = java_body(java, r'void\s+onCreate\s*\(')
+    if body is None or 'super.onCreate' not in body:
+        return False
+    before = body[:body.index('super.onCreate')]
+    if 'System.loadLibrary(' in before:
+        return True
+    for name in re.findall(r'\b(\w+)\s*\(\s*\)\s*;', before):
+        inner = java_body(java, r'void\s+' + re.escape(name) + r'\s*\(\s*\)')
+        if inner and 'System.loadLibrary(' in inner:
+            return True
+    return False
 
 
 def main():
@@ -280,7 +313,7 @@ def main():
         return 1
 
     print('  вызовов NDK проверено: %d, минимальный API %d — расхождений нет; '
-          'targetSdk %d, страницы 16 КБ, «Назад» и вырез — по требованиям магазина'
+          'targetSdk %d, страницы 16 КБ, «Назад», вырез и System.loadLibrary — по требованиям магазина'
           % (checked, target, STORE_TARGET_SDK))
     return 0
 
