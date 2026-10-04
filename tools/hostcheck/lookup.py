@@ -23,8 +23,9 @@
 включает заголовок (прямо и всего), что выбрал бы `run.sh --affected` и
 последние коммиты файла.
 
-Разбор — эвристика по тексту без комментариев и строк (affected.blank):
-скобки, заголовки перед «{», ключевые слова. Он не заменяет компилятор:
+Разбор — общий с выбором проверок (affected.Parsed): эвристика по
+тексту без комментариев и строк (affected.blank) — скобки, заголовки
+перед «{», ключевые слова. Он не заменяет компилятор:
 перегрузки и одинаковые имена в разных классах — одним списком, с
 полным именем у каждого места. Ищется в исходниках игры и движка,
 полигона и инструментов (tools/), только в файлах Git и новых.
@@ -47,24 +48,8 @@ SRC_PREFIX = affected.SRC_PREFIX
 ROOTS = (SRC_PREFIX, "polygon/", "tools/")
 SKIP = re.compile(r"^tools/hostcheck/(include|javastub)/")
 SHOW = 8
-
-KEYWORDS = {"if", "for", "while", "switch", "return", "sizeof", "alignof", "decltype",
-            "catch", "new", "delete", "throw", "case", "else", "do", "static_assert",
-            "co_return", "co_await", "co_yield", "typeid", "noexcept", "requires",
-            "using", "typedef", "namespace", "goto", "operator", "template"}
-TYPE_HEAD = re.compile(r"^\s*(?:template\s*<[^{};]*>\s*)?(?:typedef\s+)?"
-                       r"(struct|class|enum\s+class|enum\s+struct|enum|union)\b"
-                       r"(?:\s+(?:\[\[.*?\]\]|alignas\s*\([^)]*\)))*\s*([A-Za-z_]\w*)?")
-# Спецификаторы доступа перед заголовком: «private: struct Slot {».
-ACCESS = re.compile(r"^\s*(?:(?:public|private|protected)\s*:(?!:)\s*)+")
+# Слово типа перед именем: «struct X;», «class X*».
 TYPE_WORD = re.compile(r"\b(?:struct|class|union|enum(?:\s+class|\s+struct)?)\s*$")
-# Конец списка инициализации конструктора: «) : член(…)» — имя функции
-# до двоеточия.
-CTOR_INIT = re.compile(r"\)\s*(?:(?:const|noexcept|override|final)\b\s*)*:(?!:)")
-# После «)» заголовка функции: квалификаторы и тип после «->».
-AFTER_PARAMS = re.compile(r"\s*(?:(?:const|noexcept|override|final|volatile|mutable)\b\s*|&&?\s*"
-                          r"|->\s*[\w:<>,\s*&]+?(?=[;={]))*")
-SIG_END = re.compile(r"\)" + AFTER_PARAMS.pattern + r"$")
 
 
 def git(*args):
@@ -84,118 +69,6 @@ def line_of(text, pos):
     return text.count("\n", 0, pos) + 1
 
 
-def close_paren(code, i):
-    """Индекс «)», парной к «(» в i; -1, если пары нет."""
-    depth = 0
-    for j in range(i, len(code)):
-        if code[j] == "(":
-            depth += 1
-        elif code[j] == ")":
-            depth -= 1
-            if depth == 0:
-                return j
-    return -1
-
-
-def name_in_head(code, seg, sig_end, name):
-    """(позиция имени, полное имя с классом) в заголовке code[seg:sig_end]:
-    имя, чья «(» закрывается последней «)» заголовка."""
-    last = code.rfind(")", seg, sig_end)
-    for m in re.finditer(r"((?:[A-Za-z_]\w*\s*::\s*)*)(~?)\b(" + re.escape(name) + r")\s*\(", code[seg:sig_end]):
-        if close_paren(code, seg + m.end() - 1) == last:
-            return seg + m.start(3), re.sub(r"\s+", "", m.group(1)) + m.group(2) + name
-    return None, name
-
-
-class Parsed:
-    """Разбор файла: тела функций, типы и пространства имён — участками."""
-
-    def __init__(self, path, text=None):
-        self.path = path
-        self.text = affected.read(os.path.join(PROJ, path)) if text is None else text
-        self.code = affected.blank(self.text)
-        self.funcs = []    # (начало «{», конец «}», полное имя, простое имя, позиция имени)
-        self.types = []    # (начало «{», конец «}», полное имя)
-        self.ns = []       # (начало, конец, имя)
-        self._parse()
-
-    def _parse(self):
-        code = self.code
-        stack = []   # (вид, начало, данные): ns, type, func, block
-        seg = 0
-
-        def scope():
-            return [d for k, _, d in stack if k in ("ns", "type") and d]
-
-        for i, c in enumerate(code):
-            if c == "{":
-                if stack and stack[-1][0] in ("func", "block"):
-                    stack.append(("block", i, None))
-                    continue
-                head = code[seg:i]
-                m = re.match(r"\s*(?:inline\s+)?namespace\s*([\w:]*)\s*$", head)
-                if m or re.search(r'extern\s+"C"\s*$', self.text[seg:i]):
-                    stack.append(("ns", i, (m.group(1) if m else "") or None))
-                    seg = i + 1
-                    continue
-                t = TYPE_HEAD.match(ACCESS.sub("", head))
-                if t and not SIG_END.search(head):
-                    stack.append(("type", i, t.group(2)))
-                    seg = i + 1
-                    continue
-                cut = CTOR_INIT.search(head)
-                if cut:
-                    tail = head[cut.end():]
-                    if re.search(r"[\w>]\s*$", tail):
-                        stack.append(("block", i, None))   # «член{…}» в списке инициализации
-                        continue
-                    sig_end = seg + cut.start() + 1
-                elif SIG_END.search(head):
-                    sig_end = seg + len(head.rstrip())
-                else:
-                    stack.append(("block", i, None))
-                    continue
-                name = affected.signature_name(code[seg:sig_end])
-                if not name or name in KEYWORDS:
-                    stack.append(("block", i, None))
-                    continue
-                at, qual = name_in_head(code, seg, sig_end, name)
-                full = "::".join(scope() + [qual])
-                stack.append(("func", i, (full, name, at)))
-            elif c == "}" and stack:
-                kind, start, data = stack.pop()
-                if kind == "func":
-                    self.funcs.append((start, i, data[0], data[1], data[2]))
-                elif kind == "type":
-                    self.types.append((start, i, "::".join(scope() + [data]) if data else None))
-                elif kind == "ns" and data:
-                    self.ns.append((start, i, data))
-                if kind != "block":
-                    seg = i + 1
-            elif c == ";" and (not stack or stack[-1][0] in ("ns", "type")):
-                seg = i + 1
-
-    def func_at(self, pos):
-        """Самая внутренняя функция, в теле которой pos."""
-        best = None
-        for start, end, full, _, _ in self.funcs:
-            if start < pos < end and (best is None or start > best[0]):
-                best = (start, full)
-        return best[1] if best else None
-
-    def type_at(self, pos):
-        best = None
-        for start, end, full in self.types:
-            if start < pos < end and (best is None or start > best[0]):
-                best = (start, end, full)
-        return best
-
-    def scope_at(self, pos):
-        names = [n for s, e, n in sorted(self.ns) if s < pos < e]
-        t = self.type_at(pos)
-        return names + ([t[2].split("::")[-1]] if t and t[2] else [])
-
-
 class Index:
     def __init__(self):
         self.files = code_files()
@@ -204,7 +77,7 @@ class Index:
 
     def parse(self, f):
         if f not in self.parsed:
-            self.parsed[f] = Parsed(f)
+            self.parsed[f] = affected.Parsed(f)
         return self.parsed[f]
 
     def find(self, name):
@@ -260,11 +133,11 @@ class Index:
                         and prev in ("{", ",") and after in (",", "=", "}"):
                     defs.append((f, line, "значение перечисления", qual))
                     continue
-                declarator = (re.match(r"[A-Za-z_]\w*$", prev) and prev not in KEYWORDS) or prev in (">", "*", "&", "~")
+                declarator = (re.match(r"[A-Za-z_]\w*$", prev) and prev not in affected.KEYWORDS) or prev in (">", "*", "&", "~")
                 if declarator and after == "(":
-                    j = close_paren(code, m.end() + rest.index("("))
+                    j = affected.close_paren(code, m.end() + rest.index("("))
                     tail = code[j + 1:j + 200] if j > 0 else ""
-                    tail = tail[AFTER_PARAMS.match(tail).end():]
+                    tail = tail[affected.AFTER_PARAMS.match(tail).end():]
                     if tail[:1] in (";", "="):
                         decls.append((f, line, "объявление", qual))
                         continue
@@ -384,7 +257,7 @@ def show_file(path, show_all, commits):
         rel = path[len(SRC_PREFIX):]
         print(f"  часть: {'движок' if boundary.classify(rel) == 'engine' else 'игра'}")
     if path.endswith((".cpp", ".h")):
-        p = Parsed(path)
+        p = affected.Parsed(path)
         spaces = sorted({n for _, _, n in p.ns})
         print(f"  пространства имён: {', '.join(spaces) or '—'}; функций {len(p.funcs)},"
               f" типов {len([t for t in p.types if t[2]])}")
@@ -453,7 +326,7 @@ def self_check():
         problems.append(f"{header}: не найдено, кто включает")
     # Разбор на образце: вложенные типы после спецификатора доступа,
     # список инициализации с «член{…}», метод вне класса.
-    sample = Parsed("образец.h", SAMPLE)
+    sample = affected.Parsed("образец.h", SAMPLE)
     types = {t[2] for t in sample.types}
     funcs = {f[2] for f in sample.funcs}
     for want in ("n::A", "n::A::Slot", "n::A::Phase"):

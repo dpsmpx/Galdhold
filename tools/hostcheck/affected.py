@@ -80,7 +80,7 @@ FULL = [
     (r"(^|/)CMakeLists\.txt$|\.cmake$", "сборка и CI: CMake"),
     (r"(^|/)(gradle/|gradlew|[^/]*\.gradle(\.kts)?$|gradle\.properties$)", "сборка и CI: Gradle"),
     (r"^\.claude/", "сборка и CI: хуки сессии"),
-    (r"^tools/deps\.sh$", "сборка и CI: зависимости"),
+    (r"^tools/(deps\.sh$|patches/)", "сборка и CI: зависимости"),
     (r"^tools/hostcheck/(run\.sh|quick\.sh|sanitize\.(sh|ignore)$|brief\.py|affected\.py|scope_check\.py|stubs\.c|include/|javastub/)",
      "сборка и CI: сам hostcheck"),
     (r"^" + SRC_PREFIX + r"core/", "ядро"),
@@ -313,34 +313,148 @@ def signature_name(head):
     return m.group(1) if m else None
 
 
-def functions(text):
-    """{имя: [(код без строк, исходный текст)]} — функции верхнего уровня."""
-    code = blank(text)
-    found = {}
-    stack, seg, start, name = [], 0, 0, None
-    for i, c in enumerate(code):
-        in_block = "blk" in stack
-        if c == "{":
-            if not in_block:
+# Разбор функций и типов — один на affected.py и lookup.py (поиск по
+# коду): эвристика по тексту без комментариев и строк (blank) — скобки,
+# заголовки перед «{», ключевые слова. Не компилятор.
+KEYWORDS = {"if", "for", "while", "switch", "return", "sizeof", "alignof", "decltype",
+            "catch", "new", "delete", "throw", "case", "else", "do", "static_assert",
+            "co_return", "co_await", "co_yield", "typeid", "noexcept", "requires",
+            "using", "typedef", "namespace", "goto", "operator", "template"}
+TYPE_HEAD = re.compile(r"^\s*(?:template\s*<[^{};]*>\s*)?(?:typedef\s+)?"
+                       r"(struct|class|enum\s+class|enum\s+struct|enum|union)\b"
+                       r"(?:\s+(?:\[\[.*?\]\]|alignas\s*\([^)]*\)))*\s*([A-Za-z_]\w*)?")
+# Спецификаторы доступа перед заголовком: «private: struct Slot {».
+ACCESS = re.compile(r"^\s*(?:(?:public|private|protected)\s*:(?!:)\s*)+")
+# Конец списка инициализации конструктора: «) : член(…)» — имя функции
+# до двоеточия.
+CTOR_INIT = re.compile(r"\)\s*(?:(?:const|noexcept|override|final)\b\s*)*:(?!:)")
+# После «)» заголовка функции: квалификаторы и тип после «->».
+AFTER_PARAMS = re.compile(r"\s*(?:(?:const|noexcept|override|final|volatile|mutable)\b\s*|&&?\s*"
+                          r"|->\s*[\w:<>,\s*&]+?(?=[;={]))*")
+SIG_END = re.compile(r"\)" + AFTER_PARAMS.pattern + r"$")
+
+
+def close_paren(code, i):
+    """Индекс «)», парной к «(» в i; -1, если пары нет."""
+    depth = 0
+    for j in range(i, len(code)):
+        if code[j] == "(":
+            depth += 1
+        elif code[j] == ")":
+            depth -= 1
+            if depth == 0:
+                return j
+    return -1
+
+
+def name_in_head(code, seg, sig_end, name):
+    """(позиция имени, полное имя с классом) в заголовке code[seg:sig_end]:
+    имя, чья «(» закрывается последней «)» заголовка."""
+    last = code.rfind(")", seg, sig_end)
+    for m in re.finditer(r"((?:[A-Za-z_]\w*\s*::\s*)*)(~?)\b(" + re.escape(name) + r")\s*\(", code[seg:sig_end]):
+        if close_paren(code, seg + m.end() - 1) == last:
+            return seg + m.start(3), re.sub(r"\s+", "", m.group(1)) + m.group(2) + name
+    return None, name
+
+
+class Parsed:
+    """Разбор файла: тела функций, типы и пространства имён — участками."""
+
+    def __init__(self, path, text=None):
+        self.path = path
+        self.text = read(os.path.join(PROJ, path)) if text is None else text
+        self.code = blank(self.text)
+        self.funcs = []    # (начало «{», конец «}», полное имя, простое имя, позиция имени)
+        self.types = []    # (начало «{», конец «}», полное имя)
+        self.ns = []       # (начало, конец, имя)
+        self._parse()
+
+    def _parse(self):
+        code = self.code
+        stack = []   # (вид, начало, данные): ns, type, func, block
+        seg = 0
+
+        def scope():
+            return [d for k, _, d in stack if k in ("ns", "type") and d]
+
+        for i, c in enumerate(code):
+            if c == "{":
+                if stack and stack[-1][0] in ("func", "block"):
+                    stack.append(("block", i, None))
+                    continue
                 head = code[seg:i]
-                if re.match(r"\s*(namespace\b|extern\s*$)", head) or \
-                        re.search(r'extern\s+"C"\s*$', text[seg:i]):
-                    stack.append("ns")
+                m = re.match(r"\s*(?:inline\s+)?namespace\s*([\w:]*)\s*$", head)
+                if m or re.search(r'extern\s+"C"\s*$', self.text[seg:i]):
+                    stack.append(("ns", i, (m.group(1) if m else "") or None))
                     seg = i + 1
                     continue
-                kind = re.match(r"\s*(?:template\s*<[^>]*>\s*)?(struct|class|enum|union)\b", head)
-                name, start = (None if kind else signature_name(head)), i
-            stack.append("blk")
-        elif c == "}" and stack:
-            kind = stack.pop()
-            if kind == "blk" and "blk" not in stack:
-                if name:
-                    found.setdefault(name, []).append((code[start:i + 1], text[start:i + 1]))
-                name = None
-            if "blk" not in stack:
+                t = TYPE_HEAD.match(ACCESS.sub("", head))
+                if t and not SIG_END.search(head):
+                    stack.append(("type", i, t.group(2)))
+                    seg = i + 1
+                    continue
+                cut = CTOR_INIT.search(head)
+                if cut:
+                    tail = head[cut.end():]
+                    if re.search(r"[\w>]\s*$", tail):
+                        stack.append(("block", i, None))   # «член{…}» в списке инициализации
+                        continue
+                    sig_end = seg + cut.start() + 1
+                elif SIG_END.search(head):
+                    sig_end = seg + len(head.rstrip())
+                else:
+                    stack.append(("block", i, None))
+                    continue
+                name = signature_name(code[seg:sig_end])
+                if not name or name in KEYWORDS:
+                    stack.append(("block", i, None))
+                    continue
+                at, qual = name_in_head(code, seg, sig_end, name)
+                full = "::".join(scope() + [qual])
+                stack.append(("func", i, (full, name, at)))
+            elif c == "}" and stack:
+                kind, start, data = stack.pop()
+                if kind == "func":
+                    self.funcs.append((start, i, data[0], data[1], data[2]))
+                elif kind == "type":
+                    self.types.append((start, i, "::".join(scope() + [data]) if data else None))
+                elif kind == "ns" and data:
+                    self.ns.append((start, i, data))
+                if kind != "block":
+                    seg = i + 1
+            elif c == ";" and (not stack or stack[-1][0] in ("ns", "type")):
                 seg = i + 1
-        elif c == ";" and not in_block:
-            seg = i + 1
+
+    def func_at(self, pos):
+        """Самая внутренняя функция, в теле которой pos."""
+        best = None
+        for start, end, full, _, _ in self.funcs:
+            if start < pos < end and (best is None or start > best[0]):
+                best = (start, full)
+        return best[1] if best else None
+
+    def type_at(self, pos):
+        best = None
+        for start, end, full in self.types:
+            if start < pos < end and (best is None or start > best[0]):
+                best = (start, end, full)
+        return best
+
+    def scope_at(self, pos):
+        names = [n for s, e, n in sorted(self.ns) if s < pos < e]
+        t = self.type_at(pos)
+        return names + ([t[2].split("::")[-1]] if t and t[2] else [])
+
+
+def functions(text):
+    """{имя: [(код без строк, исходный текст)]} — функции вне типов (тела
+    с «{» по «}»): проверки и их помощники. Разбор — Parsed; методы
+    внутри классов и структур (UiRig::frame) помощниками не считаются."""
+    p = Parsed("", text)
+    found = {}
+    for start, end, _, name, _ in p.funcs:
+        if p.type_at(start) is None:
+            found.setdefault(name, []).append((p.code[start:end + 1], text[start:end + 1]))
     return found
 
 
@@ -676,6 +790,7 @@ def self_check():
         ("app/src/main/cpp/CMakeLists.txt", True),
         (".github/workflows/build.yml", True),
         ("tools/hostcheck/run.sh", True),
+        ("tools/patches/tomlplusplus-3.4.0-whitespace.patch", True),
         ("неизвестно/файл.txt", True),
         ("docs/PROCESS.md", False),
         (SRC_PREFIX + "audio/music.cpp", False),

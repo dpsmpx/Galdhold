@@ -8,6 +8,7 @@
 #include "savegame.h"
 #include "audio/audio_engine.h"
 #include "core/log.h"
+#include "platform/window.h"
 #include "render/pass_sweep.h"
 #include "vk/vk_context.h"
 #include "world/block.h"
@@ -510,6 +511,55 @@ void touchControls(PolygonApp& app) {
           "PANEL прячет виджеты, кнопки управления остаются");
     tapRect(app, 12, g.controlRect(Control::Widgets));
     app.handleControls();
+
+    // Вырез камеры: окно полигона заходит под него, как окно игры.
+    // Слева и справа (поворот на 180°): панель, столбец кнопок, текст
+    // строки состояния и кольцо стика — вне выреза. Палец у самого края
+    // (у выреза — над ним) стик заводит, кольцо отодвигается, а тело не
+    // дёргается: ход — от места касания, а не от центра кольца.
+    {
+        const i32 cut = 60;
+        const bool widgetsWas = m.showWidgets;
+        const glm::vec2 ahead{ std::sin(app.lookYaw()), std::cos(app.lookYaw()) };
+        bool clear = true, ring = true, still = true;
+        for (int right = 0; right < 2; ++right) {
+            platform::SafeArea sa;
+            (right ? sa.right : sa.left) = cut;
+            g.setSafeArea(sa);
+            m.showWidgets = true;
+            g.build(m);
+            const f32 L = g.safeLeft(), R = g.safeRight();
+            auto in = [&](const ui::Rect& r) { return r.w > 0.f && r.x >= L && r.x + r.w <= R; };
+            for (u32 i = 0; i < CONTROL_COUNT; ++i) clear &= in(g.controlRect((Control)i));
+            clear &= in(g.buttonRect()) && in(g.toggleRect()) && g.statusTextX() >= L;
+
+            // Панель спрятана — стик заводится от самого края экрана.
+            m.showWidgets = false;
+            g.build(m);
+            clear &= g.panelRight() == 0.f && g.statusTextX() >= L;
+            const f32 x = right ? 2.f : L * 0.5f, y = (f32)H * 0.6f;
+            app.onTouch(touch(TouchPhase::Down, 13, x, y));
+            const f32 rad = g.stickRadius();
+            ring &= m.stickOn && m.stickX - rad >= L - 0.01f && m.stickX + rad <= R + 0.01f;
+            c = app.inputCommand();
+            still &= glm::dot(c.move, c.move) < 0.01f;
+            // Палец на месте касания — хода нет, хотя кольцо от него
+            // отодвинуто почти на свой радиус.
+            app.onTouch(touch(TouchPhase::Move, 13, x, y));
+            c = app.inputCommand();
+            still &= glm::dot(c.move, c.move) < 0.01f;
+            app.onTouch(touch(TouchPhase::Move, 13, x, y - 400.f));
+            c = app.inputCommand();
+            still &= glm::dot(c.move, ahead) > 0.95f;
+            app.onTouch(touch(TouchPhase::Up, 13, x, y - 400.f));
+        }
+        m.showWidgets = widgetsWas;
+        g.setSafeArea(platform::SafeArea{});
+        g.build(m);
+        check(clear, "вырез слева и справа: панель, кнопки и строка состояния — вне его");
+        check(ring, "вырез: палец у края заводит стик, кольцо — целиком вне выреза");
+        check(still, "кольцо отодвинуто — палец на месте касания не двигает, вперёд — вперёд");
+    }
 
     // Без поверхности замер не начинается сам по себе, но встаёт
     // сценарием — и не поверх другого.

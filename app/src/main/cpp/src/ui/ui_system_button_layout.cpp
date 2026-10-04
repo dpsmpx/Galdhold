@@ -121,8 +121,11 @@ ButtonLayoutUi UiSystem::buttonLayoutUi() const {
 
     // Полоса сверху между столбцом ресурсов и столбцом навигации: там
     // у HUD пусто. Столбцы меняются местами у левши — считаем, что
-    // где стоит.
-    f32 lo = (f32)0 + edge, hi = (f32)screenW_ - edge;
+    // где стоит. Запасная полоса, когда между столбцами тесно, — во
+    // всю ширину, но от краёв безопасной области, а не экрана: с
+    // вырезом сбоку панель иначе легла бы под камеру.
+    const f32 safeLo = layout_.safeLeft() + edge, safeHi = layout_.safeRight() - edge;
+    f32 lo = safeLo, hi = safeHi;
     {
         const Rect c = layout_.hudLeftColumn();
         if (c.x + c.w * 0.5f < (f32)screenW_ * 0.5f) lo = std::max(lo, c.x + c.w + edge);
@@ -130,7 +133,7 @@ ButtonLayoutUi UiSystem::buttonLayoutUi() const {
         const Rect n = layout_.navButton(0);
         if (n.x + n.w * 0.5f > (f32)screenW_ * 0.5f) hi = std::min(hi, n.x - edge);
         else                                         lo = std::max(lo, n.x + n.w + edge);
-        if (hi - lo < h * 4.f) { lo = edge; hi = (f32)screenW_ - edge; }
+        if (hi - lo < h * 4.f) { lo = safeLo; hi = safeHi; }
     }
     const f32 band = hi - lo;
 
