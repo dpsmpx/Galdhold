@@ -1,6 +1,6 @@
 /**
  * @file entity_layer.cpp
- * @brief VoxelRPG в кадре движка: существа, предметы, снаряды, свечение.
+ * @brief Galdhold в кадре движка: существа, предметы, снаряды, свечение.
  */
 #include "entity_layer.h"
 #include "../core/log.h"

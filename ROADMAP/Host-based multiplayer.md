@@ -229,11 +229,11 @@ events
 
 Например, на уровне продукта можно иметь:
 
-Voxel RPG — Offline
+Galdhold — Offline
 
 и
 
-Voxel RPG — Co-op
+Galdhold — Co-op
 
 При этом:
 

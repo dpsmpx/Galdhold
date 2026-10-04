@@ -1,6 +1,6 @@
 /**
  * @file game_atlas.h
- * @brief Интерфейс VoxelRPG: атлас игры — кнопки управления и значки предметов.
+ * @brief Интерфейс Galdhold: атлас игры — кнопки управления и значки предметов.
  */
 #pragma once
 #include "../core/types.h"

@@ -1,5 +1,5 @@
 // ============================================================
-// tools/hostcheck/tests_settlement.cpp — проверки VoxelRPG,
+// tools/hostcheck/tests_settlement.cpp — проверки Galdhold,
 // поселения: жители, время, события, регион, караваны, переселение.
 //
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.

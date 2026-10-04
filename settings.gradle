@@ -14,7 +14,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "VoxelRPG"
+rootProject.name = "Galdhold"
 include ':app'
 
 // Полигон движка на телефоне: APK из одного движка (polygon/android).

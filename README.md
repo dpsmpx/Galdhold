@@ -21,8 +21,8 @@ AAudio, на компьютере — SDL3. Около 167 тысяч строк
 <!-- готовность: начало — пишет tools/hostcheck/check_progress.py --write -->
 | Готовность | Оценка на 3 октября 2026 | Счёт пунктов ROADMAP |
 |---|---|---|
-| **Первый релиз в Steam** | `█████████░░░░░░░░░░░` 43 % | `████████░░░░░░░░░░░░` 39 % — 96 из 244 |
-| **Все задачи** | `██████░░░░░░░░░░░░░░` 31 % | `███████░░░░░░░░░░░░░` 37 % — 96 из 262 |
+| **Первый релиз в Steam** | `█████████░░░░░░░░░░░` 43 % | `████████░░░░░░░░░░░░` 40 % — 97 из 244 |
+| **Все задачи** | `██████░░░░░░░░░░░░░░` 31 % | `███████░░░░░░░░░░░░░` 37 % — 97 из 262 |
 <!-- готовность: конец -->
 
 **Оценка** — взвешенная готовность продукта: к релизу — по чек-листу
@@ -528,7 +528,7 @@ AAudio, на компьютере — SDL3. Около 167 тысяч строк
 Windows (Steam) (Р2), модель продаж — премиум (Р13), в Steam — сначала
 Steam Playtest (Р14).
 
-Фундамент — это выделение движка из кода игры (движок и VoxelRPG
+Фундамент — это выделение движка из кода игры (движок и Galdhold
 остаются в одном репозитории), платформенный слой (Android, SDL3 на
 компьютере, режим без окна для CI), подготовка к кооперативу,
 фиксированный такт симуляции и контент в файлах TOML. Полигон движка —
@@ -760,14 +760,14 @@ cd 3D_Voxel_OpenWorld_RPG
 #### Если игра вылетает при запуске
 
 Logcat приложения с телефона другим программам не прочитать, поэтому
-игра ведёт журнал сама — файлом `voxelrpg.log` в своём каталоге
+игра ведёт журнал сама — файлом `galdhold.log` в своём каталоге
 данных. Наружу он уходит через буфер обмена: при сворачивании и выходе
 игра кладёт туда весь журнал, и его можно вставить куда угодно. С
-компьютера по USB — `adb logcat -s VoxelRPG` или сам файл (у
+компьютера по USB — `adb logcat -s Galdhold` или сам файл (у
 отладочного APK):
 
 ```bash
-adb shell run-as com.voxelrpg.game cat files/voxelrpg.log > voxelrpg.log
+adb shell run-as com.dpsmpx.galdhold cat files/galdhold.log > galdhold.log
 ```
 
 Если файла нет, игра ещё ни разу не запускалась — журнал создаётся при
@@ -796,7 +796,7 @@ S: --- этап: система рендера
 Адреса превращаются в строки исходников — журнал сохранить в файл и:
 
 ```bash
-./tools/symbolize.sh voxelrpg.log
+./tools/symbolize.sh galdhold.log
 ```
 
 Скрипт берёт неурезанную `libnative-lib.so` из выхода gradle или из
@@ -880,7 +880,7 @@ hostcheck). Потеря ключа — потеря возможности об
 │   ├── build.gradle
 │   └── src/main/
 │       ├── AndroidManifest.xml
-│       ├── java/com/voxelrpg/game/ единственный Java-класс: активность
+│       ├── java/com/dpsmpx/galdhold/ единственный Java-класс: активность
 │       ├── data/content/           контент в TOML: предметы, рецепты, мобы, жители, перевод
 │       ├── legal/                  THIRD_PARTY_NOTICES.txt — в каждом APK
 │       ├── res/
@@ -1088,11 +1088,11 @@ python3 tools/hostcheck/check_progress.py --write  # блок готовност
 участника (ходьба, спринт, телепорт), правки блоков, сохранения файлом
 движка. Смотрит за числом чанков, очередями задач и резидентной
 памятью — за тем, что ломается не в кадре, а через двадцать минут.
-**tools/soak** — та же сессия на рельефе VoxelRPG с её сохранениями.
+**tools/soak** — та же сессия на рельефе Galdhold с её сохранениями.
 
 **polygon --bench** меряет то, что крутится в кадре движка: чанк,
 меширование, сборку вершин, чтение вокселей, поиск пути и микшер.
-**tools/bench** — генерацию рельефа VoxelRPG и её музыку. Числа с хоста нельзя
+**tools/bench** — генерацию рельефа Galdhold и её музыку. Числа с хоста нельзя
 переносить на телефон один в один, но соотношения переносятся — а нужны
 именно они. Именно он показал, что путь в восемь блоков состоит из
 четырёх тысяч точек.
@@ -1114,7 +1114,7 @@ python3 tools/hostcheck/check_progress.py --write  # блок готовност
 
 ```bash
 tools/desktop/run.sh            # собрать и запустить
-tools/desktop/run.sh --build    # только собрать: build/desktop/cmake/voxelrpg
+tools/desktop/run.sh --build    # только собрать: build/desktop/cmake/galdhold
 ```
 
 Нужны clang (или gcc), cmake, ninja, загрузчик и драйвер Vulkan,
@@ -1122,7 +1122,7 @@ tools/desktop/run.sh --build    # только собрать: build/desktop/cma
 какого-то расширения X11 — его можно выключить:
 `DESKTOP_CMAKE_ARGS="-DSDL_X11_XCURSOR=OFF" tools/desktop/run.sh`.
 Данные (настройки, сохранения, журнал) — в каталоге SDL для
-приложения (`~/.local/share/VoxelRPG`).
+приложения (`~/.local/share/Galdhold`).
 
 Управление — мышью, клавиатурой и геймпадом, как в разделе
 [«Клавиатура, мышь и геймпад»](#клавиатура-мышь-и-геймпад); касание
@@ -1142,7 +1142,7 @@ Windows (W7–W9; [аудит](docs/audits/WINDOWS_PRODUCT_AUDIT.md)). Соби�
 те же, что у сборки для Linux.
 
 ```bash
-tools/windows/build.sh   # build/windows/VoxelRPG/ и архив VoxelRPG-windows.zip
+tools/windows/build.sh   # build/windows/Galdhold/ и архив Galdhold-windows.zip
 tools/windows/check.sh   # системный слой Windows под Wine
 ```
 
@@ -1153,7 +1153,7 @@ cmake, ninja и glslangValidator; для проверки — `wine64`. zlib с�
 только системные DLL. `vulkan-1.dll` ставит драйвер видеокарты, и
 программа берёт её отложенно: без драйвера она запускается и говорит
 игроку, что нужна видеокарта с Vulkan 1.1, а не падает с системной
-ошибкой. Данные — в `%APPDATA%\VoxelRPG`. Символы отладки —
+ошибкой. Данные — в `%APPDATA%\Galdhold`. Символы отладки —
 `build/windows/symbols`, в архив не идут. В CI — задание «Сборка
 Windows», архив — артефактом.
 
@@ -1333,7 +1333,7 @@ Windows», архив — артефактом.
 | Файл | О чём |
 |------|-------|
 | [docs/direction/DECISIONS.md](docs/direction/DECISIONS.md) | архитектурные решения Р0–Р16, модель проекта, порядок этапов, отложенное и история решений |
-| [docs/direction/ENGINE_SEPARATION.md](docs/direction/ENGINE_SEPARATION.md) | выделение движка из игры: движок и VoxelRPG как его первый потребитель |
+| [docs/direction/ENGINE_SEPARATION.md](docs/direction/ENGINE_SEPARATION.md) | выделение движка из игры: движок и Galdhold как его первый потребитель |
 | [docs/direction/COMMERCIAL_STRATEGY.md](docs/direction/COMMERCIAL_STRATEGY.md) | рынок, бюджет разработки и цена — материал к отложенным решениям о выпуске |
 | [docs/direction/PROJECT_COSTS.md](docs/direction/PROJECT_COSTS.md) | деньги, потраченные на проект: подписки, пошлины — по датам, с итогом |
 | [docs/direction/AGENT_PROCESS_PROPOSALS.md](docs/direction/AGENT_PROCESS_PROPOSALS.md) | предложения автора по процессу работы ИИ-агента — изучить и применить до версии 1 |
@@ -1385,7 +1385,7 @@ Logcat приложения с телефона другим программа�
 кабелю:
 
 ```bash
-adb shell run-as com.voxelrpg.game cat files/voxelrpg.log > voxelrpg.log
+adb shell run-as com.dpsmpx.galdhold cat files/galdhold.log > galdhold.log
 ```
 
 В журнале есть отметки этапов запуска — последняя показывает, где всё
@@ -1393,7 +1393,7 @@ adb shell run-as com.voxelrpg.game cat files/voxelrpg.log > voxelrpg.log
 исходников:
 
 ```bash
-./tools/symbolize.sh voxelrpg.log
+./tools/symbolize.sh galdhold.log
 ```
 
 Расшифровка верна только для той сборки, которая упала.
@@ -1401,7 +1401,7 @@ adb shell run-as com.voxelrpg.game cat files/voxelrpg.log > voxelrpg.log
 На подключённом кабелем устройстве всё то же есть и в logcat:
 
 ```bash
-adb logcat -s VoxelRPG:V
+adb logcat -s Galdhold:V
 ```
 
 Строка состояния кадра:
@@ -1457,7 +1457,7 @@ FPS=60 LV=15 gold=1234 inv=12 mobs=8 npc=24 voices=4 cells=42 time=1m 23s
 
 ## Лицензия
 
-VoxelRPG — **проприетарное** программное обеспечение. Это **не open
+Galdhold — **проприетарное** программное обеспечение. Это **не open
 source**. **С 1 октября 2026 репозиторий закрыт**
 ([`docs/direction/DECISIONS.md`](docs/direction/DECISIONS.md), Р12):
 исходный код, история, сборки и релизы доступны только правообладателю,

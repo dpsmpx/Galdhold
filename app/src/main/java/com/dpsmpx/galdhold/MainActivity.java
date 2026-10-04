@@ -1,4 +1,4 @@
-package com.voxelrpg.game;
+package com.dpsmpx.galdhold;
 
 import android.content.Intent;
 import android.net.Uri;
@@ -28,7 +28,7 @@ import voxel.engine.EngineActivity;
  */
 public class MainActivity extends EngineActivity {
 
-    private static final String TAG = "VoxelRPG";
+    private static final String TAG = "Galdhold";
     private static final int REQ_PICK_WORLD = 0x5701;
 
     /** Куда кладётся выбранный файл: игра читает его уже оттуда. */

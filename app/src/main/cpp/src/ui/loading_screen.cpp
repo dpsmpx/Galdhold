@@ -1,6 +1,6 @@
 /**
  * @file loading_screen.cpp
- * @brief Интерфейс VoxelRPG: экран загрузки при запуске игры.
+ * @brief Интерфейс Galdhold: экран загрузки при запуске игры.
  */
 #include "loading_screen.h"
 #include "ui_context.h"

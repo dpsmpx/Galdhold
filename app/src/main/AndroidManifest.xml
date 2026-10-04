@@ -47,7 +47,7 @@
         android:appCategory="game"
         android:enableOnBackInvokedCallback="true"
         android:extractNativeLibs="false"
-        android:theme="@style/Theme.VoxelRPG"
+        android:theme="@style/Theme.Galdhold"
         android:usesCleartextTraffic="false">
 
         <activity
@@ -57,7 +57,7 @@
             android:screenOrientation="sensorLandscape"
             android:exported="true"
             android:launchMode="singleTask"
-            android:theme="@style/Theme.VoxelRPG">
+            android:theme="@style/Theme.Galdhold">
 
             <meta-data
                 android:name="android.app.lib_name"

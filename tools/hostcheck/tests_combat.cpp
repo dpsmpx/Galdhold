@@ -1,5 +1,5 @@
 // ============================================================
-// tools/hostcheck/tests_combat.cpp — проверки VoxelRPG,
+// tools/hostcheck/tests_combat.cpp — проверки Galdhold,
 // бой: атаки, оружие, удары, защита, боссы, заклинания.
 //
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.

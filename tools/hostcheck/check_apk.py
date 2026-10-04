@@ -30,6 +30,7 @@ GitHub Actions, где раньше шли проверки APK, не испол
 """
 import io
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -49,19 +50,51 @@ DEBUG_ONLY_LIBS = {'libVkLayer_khronos_validation.so'}
 # Главная библиотека меньше этого — нативная сборка не отработала.
 MIN_MAIN_LIB = 500_000
 
+def shader_assets():
+    """SPIR-V каждого шейдера из исходников (gradle/compile-shaders.gradle
+    собирает их все, игре и полигону — из одного каталога)."""
+    src = os.path.join(PROJ, 'app', 'src', 'main', 'cpp', 'shaders')
+    return sorted('assets/shaders/%s.spv' % f for f in os.listdir(src)
+                  if f.endswith(('.vert', '.frag')))
+
+
+def packed_asset(name, is_dir):
+    """Пакует ли AGP файл или каталог ассетов: шаблон ignoreAssetsPattern
+    по умолчанию — !.svn:!.git:!.ds_store:!*.scc:.*:<dir>_*:!CVS:
+    !thumbs.db:!picasa.ini:!*~ (без учёта регистра)."""
+    n = name.lower()
+    if n.startswith('.') or n.endswith(('.scc', '~')):
+        return False
+    if n in ('cvs', 'thumbs.db', 'picasa.ini'):
+        return False
+    return not (is_dir and n.startswith('_'))
+
+
+def source_assets(*dirs):
+    """Файлы каталогов assets.srcDirs — так они лежат в APK."""
+    out = []
+    for d in dirs:
+        base = os.path.join(PROJ, d)
+        for root, subdirs, files in os.walk(base):
+            subdirs[:] = [s for s in subdirs if packed_asset(s, True)]
+            out += ['assets/' + os.path.relpath(os.path.join(root, f), base).replace(os.sep, '/')
+                    for f in files if packed_asset(f, False)]
+    return sorted(out)
+
+
+# Состав — из исходников, а не списком: APK без lang/ru.toml или без
+# шейдера должен падать здесь, а не на телефоне.
 KINDS = {
     'game': {
         'main': 'libnative-lib.so',
         'libs': {'libnative-lib.so', 'libc++_shared.so'},
-        'assets': ['assets/shaders/voxel.vert.spv', 'assets/shaders/ui.frag.spv',
-                   'assets/content/items.toml', 'assets/THIRD_PARTY_NOTICES.txt'],
+        'assets': shader_assets() + source_assets('app/src/main/data', 'app/src/main/legal'),
         'forbid': [],
     },
     'polygon': {
         'main': 'libpolygon.so',
         'libs': {'libpolygon.so', 'libc++_shared.so'},
-        'assets': ['assets/shaders/voxel.vert.spv', 'assets/shaders/ui.frag.spv',
-                   'assets/content/palette.toml', 'assets/THIRD_PARTY_NOTICES.txt'],
+        'assets': shader_assets() + source_assets('polygon/data', 'app/src/main/legal'),
         # Полигон — движок без игры (Р1, Р5).
         'forbid': ['lib/%s/libnative-lib.so' % ABI, 'assets/content/items.toml'],
     },
@@ -168,8 +201,9 @@ def check(path, release=False, raster=True):
             if data[:4] == b'\x7fELF' and not exported(data, ENTRY):
                 bad.append('%s: нет %s — NativeActivity не найдёт точку входа'
                            ' (-u ANativeActivity_onCreate в CMake)' % (n, ENTRY))
-            if kind == 'polygon' and b'voxelrpg' in data.lower():
-                bad.append('%s: в библиотеке полигона имя игры — движок ссылается на VoxelRPG' % n)
+            if kind == 'polygon' and game_name_refs(data):
+                bad.append('%s: в библиотеке полигона имя игры — движок ссылается на Galdhold: %s'
+                           % (n, game_name_refs(data)[0].decode('ascii')))
 
     for a in spec['assets']:
         if root + a not in names:
@@ -188,9 +222,23 @@ def check(path, release=False, raster=True):
     return kind, bad
 
 
+# Путь к исходнику — то, что вшивает __FILE__ (core/log.h,
+# vk/vk_context.cpp). Другие строки с «/» — например, имя класса JNI
+# com/dpsmpx/galdhold/… — это ссылка на игру, их не пропускать.
+SOURCE_PATH = re.compile(rb'/\S*\.(?:c|cc|cpp|h|hpp|inl)$')
+
+
+def game_name_refs(data):
+    """Строки библиотеки с именем игры, кроме путей к исходникам: клон в
+    каталоге `Galdhold/` не должен давать ложный провал."""
+    return [s for s in re.findall(rb'[\x20-\x7e]{4,}', data)
+            if b'galdhold' in s.lower() and not SOURCE_PATH.search(s)]
+
+
 # ------------------------------------------------------------- самопроверка
 
-def fake_elf(load_align=PAGE_16K, relro_end_ok=True, with_entry=True, machine=EM_AARCH64, pad=0):
+def fake_elf(load_align=PAGE_16K, relro_end_ok=True, with_entry=True, machine=EM_AARCH64, pad=0,
+             tail=b''):
     """Наименьший ELF, который читает check: заголовок, LOAD×2,
     GNU_RELRO и .dynsym с .dynstr."""
     strtab = b'\0' + ENTRY.encode() + b'\0'
@@ -212,7 +260,7 @@ def fake_elf(load_align=PAGE_16K, relro_end_ok=True, with_entry=True, machine=EM
             struct.pack('<HHIQQQIHHHHHH', 3, machine, 1, 0, phoff, shoff, 0, 64, 56, phnum, 64, 3, 0))
     out = head + ph + sym0 + sym1 + strtab
     out += b'\0' * (shoff - len(out)) + sh
-    return out + b'\0' * pad
+    return out + b'\0' * pad + tail
 
 
 def fake_apk(path, kind='game', libs=None, align=PAGE_16K, compress=False, assets=None):
@@ -240,8 +288,15 @@ def fake_apk(path, kind='game', libs=None, align=PAGE_16K, compress=False, asset
 
 
 def self_test():
+    """Каждая поломка ловится; (всё ли так, сколько случаев). Временные
+    APK — в каталоге, который убирается: самопроверку зовёт каждый
+    hostcheck."""
     import tempfile
-    d = tempfile.mkdtemp(prefix='check_apk-')
+    with tempfile.TemporaryDirectory(prefix='check_apk-') as d:
+        return _self_test(d)
+
+
+def _self_test(d):
     cases = []
 
     def case(title, expect_ok, needle='', release=False, **kw):
@@ -275,9 +330,22 @@ def self_test():
     case('неизвестная .so ловится', False, 'неизвестная библиотека',
          libs={**{l: fake_elf(pad=big if l == g['main'] else 0) for l in g['libs']},
                'libfoo.so': fake_elf()})
-    case('нет шейдеров — ловится', False, 'voxel.vert.spv', assets=g['assets'][1:])
+    case('нет шейдера — ловится', False, 'voxel.vert.spv',
+         assets=[a for a in g['assets'] if not a.endswith('/voxel.vert.spv')])
+    case('нет перевода — ловится', False, 'lang/ru.toml',
+         assets=[a for a in g['assets'] if not a.endswith('/lang/ru.toml')])
     case('игра в полигоне ловится', False, 'часть игры', kind='polygon',
          assets=KINDS['polygon']['assets'] + ['assets/content/items.toml'])
+    p_big = MIN_MAIN_LIB + 1024
+    case('имя игры в библиотеке полигона ловится', False, 'имя игры', kind='polygon',
+         libs={'libpolygon.so': fake_elf(pad=p_big, tail=b'\0Galdhold\0'),
+               'libc++_shared.so': fake_elf()})
+    case('путь клона с именем игры в полигоне — можно', True, kind='polygon',
+         libs={'libpolygon.so': fake_elf(pad=p_big, tail=b'\0/home/a/Galdhold/app/src/main/cpp/src/core/log.cpp\0'),
+               'libc++_shared.so': fake_elf()})
+    case('класс JNI игры в полигоне ловится', False, 'имя игры', kind='polygon',
+         libs={'libpolygon.so': fake_elf(pad=p_big, tail=b'\0com/dpsmpx/galdhold/MainActivity\0'),
+               'libc++_shared.so': fake_elf()})
 
     failed = [c for c in cases if not c[1]]
     for title, ok, bad in cases:

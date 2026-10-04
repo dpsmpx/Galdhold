@@ -9,7 +9,7 @@
  * общих моделей (render/flora_batch.h).
  *
  * Какие виды есть, движок не знает: перечень FloraKind и описание
- * каждого вида (FloraKindDef) задаёт потребитель — у VoxelRPG это
+ * каждого вида (FloraKindDef) задаёт потребитель — у Galdhold это
  * world/flora_types.h и render::registerFloraContent.
  */
 #pragma once

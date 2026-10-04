@@ -17,7 +17,7 @@ import android.window.OnBackInvokedDispatcher;
  * Активность движка на Android: NativeActivity во весь экран.
  *
  * Её берут оба приложения: игра — через свою активность
- * (com.voxelrpg.game.MainActivity, выбор файла), APK полигона — как
+ * (com.dpsmpx.galdhold.MainActivity, выбор файла), APK полигона — как
  * есть. Сделать то же из нативного кода нельзя: окном распоряжаются
  * только из главного потока, а игровой цикл крутится в своём.
  */

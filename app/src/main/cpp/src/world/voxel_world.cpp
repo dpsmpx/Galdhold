@@ -456,7 +456,7 @@ void VoxelWorld::update(std::span<const glm::vec3> centers) {
     }
     capped_ = full;
 
-    // Фоновая подготовка источника: у VoxelRPG — плитки гидросети,
+    // Фоновая подготовка источника: у Galdhold — плитки гидросети,
     // заказанные заранее, пока до их чанков ещё сотни блоков.
     static thread_local std::vector<std::function<void()>> tasks;
     tasks.clear();

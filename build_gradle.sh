@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================
-# VoxelRPG: сборка APK через gradle.
+# Galdhold: сборка APK через gradle.
 #
 # Нужны Android SDK с NDK, glslc и gradle (или gradlew в корне
 # проекта); зависимости third_party — tools/hostcheck/run.sh --deps.

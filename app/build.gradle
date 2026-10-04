@@ -8,12 +8,12 @@ plugins {
 apply from: rootProject.file('gradle/compile-shaders.gradle')
 
 android {
-    namespace 'com.voxelrpg.game'
+    namespace 'com.dpsmpx.galdhold'
     compileSdk 36
     ndkVersion '30.0.16248370'
 
     defaultConfig {
-        applicationId "com.voxelrpg.game"
+        applicationId project.property('appId')
         minSdk 24
         targetSdk 36
         versionCode 1

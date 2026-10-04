@@ -188,7 +188,7 @@ void UiSystem::drawDebugScreen() {
             x += w + gap;
         }
         if (debugHeader_.empty())
-            ui_.text("VoxelRPG DEBUG  (collecting...)", x, ty, DBG_TEXT, theme::TextSecondary);
+            ui_.text("Galdhold DEBUG  (collecting...)", x, ty, DBG_TEXT, theme::TextSecondary);
         y += rowH + pad;
     }
 

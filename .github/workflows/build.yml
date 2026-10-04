@@ -294,7 +294,7 @@ jobs:
         continue-on-error: ${{ github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: VoxelRPG-debug
+          name: Galdhold-debug
           path: app/build/outputs/apk/debug/*.apk
           # Только переносит файл в задачу release — та кладёт его в
           # latest-apk и удаляет артефакт.
@@ -341,9 +341,12 @@ jobs:
               echo "✗ в libpolygon.so нет ANativeActivity_onCreate: NativeActivity не найдёт точку входа"
               exit 1
           fi
-          if strings -a "$SO" | grep -qi 'voxelrpg'; then
-              echo "✗ в библиотеке полигона есть имя игры — движок ссылается на VoxelRPG:"
-              strings -a "$SO" | grep -i 'voxelrpg' | head -5
+          # Пути к исходникам (__FILE__) не в счёт: клон в каталоге Galdhold/ —
+          # не ссылка движка на игру; имя класса JNI com/dpsmpx/galdhold/… — ссылка.
+          SRC_PATH='/[^ ]*\.(c|cc|cpp|h|hpp|inl)$'
+          if strings -a "$SO" | grep -i 'galdhold' | grep -Evq "$SRC_PATH"; then
+              echo "✗ в библиотеке полигона есть имя игры — движок ссылается на Galdhold:"
+              strings -a "$SO" | grep -i 'galdhold' | grep -Ev "$SRC_PATH" | head -5
               exit 1
           fi
           echo "✓ APK полигона: библиотека движка с точкой входа, шейдеры, палитра, игры нет"
@@ -370,7 +373,7 @@ jobs:
         continue-on-error: ${{ github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: VoxelRPG-symbols
+          name: Galdhold-symbols
           path: app/build/intermediates/cxx/**/libnative-lib.so
           # Только переносит файл в задачу release — та кладёт его в
           # latest-apk и удаляет артефакт.
@@ -420,7 +423,7 @@ jobs:
       - name: Программа — Windows GUI и без лишних DLL
         run: |
           set -e
-          EXE=build/windows/VoxelRPG/VoxelRPG.exe
+          EXE=build/windows/Galdhold/Galdhold.exe
           x86_64-w64-mingw32-objdump -p "$EXE" > /tmp/pe.txt
           grep -q 'Subsystem.*(Windows GUI)' /tmp/pe.txt \
               || { echo "✗ программа не оконная — откроется консоль"; exit 1; }
@@ -444,8 +447,8 @@ jobs:
         continue-on-error: ${{ github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: VoxelRPG-windows
-          path: build/windows/VoxelRPG-windows.zip
+          name: Galdhold-windows
+          path: build/windows/Galdhold-windows.zip
           retention-days: ${{ github.event_name == 'pull_request' && 1 || 3 }}
           if-no-files-found: error
 
@@ -456,8 +459,8 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: VoxelRPG-windows-symbols
-          path: build/windows/symbols/VoxelRPG.debug
+          name: Galdhold-windows-symbols
+          path: build/windows/symbols/Galdhold.debug
           retention-days: 3
           if-no-files-found: warn
 
@@ -493,7 +496,7 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         continue-on-error: ${{ github.event_name == 'pull_request' }}
         with:
-          name: VoxelRPG-debug
+          name: Galdhold-debug
           path: dist
 
       # На запросе на слияние APK — удобство, а не проверка: если его
@@ -507,7 +510,7 @@ jobs:
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: VoxelRPG-symbols
+          name: Galdhold-symbols
           path: symbols
         continue-on-error: true
 
@@ -524,9 +527,9 @@ jobs:
               echo "✗ нет APK этого прогона"
               exit 1
           fi
-          mv dist/*.apk VoxelRPG-debug.apk
+          mv dist/*.apk Galdhold-debug.apk
           mv polygon/*.apk Polygon-debug.apk
-          FILES="VoxelRPG-debug.apk Polygon-debug.apk"
+          FILES="Galdhold-debug.apk Polygon-debug.apk"
           SO="$(find symbols -name 'libnative-lib.so' 2>/dev/null | head -1)"
           if [ -n "$SO" ]; then
               cp "$SO" libnative-lib-unstripped.so
@@ -539,9 +542,9 @@ jobs:
           Ветка: ${{ github.ref_name }}
           Коммит: ${{ github.sha }}
 
-          Обычная игра — VoxelRPG-debug.apk на этой странице или:
+          Обычная игра — Galdhold-debug.apk на этой странице или:
 
-              gh release download latest-apk -R ${{ github.repository }} -p VoxelRPG-debug.apk --clobber
+              gh release download latest-apk -R ${{ github.repository }} -p Galdhold-debug.apk --clobber
 
           Полигон движка — отдельное приложение из одного движка, ставится
           рядом с игрой. При запуске гоняет проверки движка на GPU телефона
@@ -566,7 +569,7 @@ jobs:
           fi
 
           echo "Ссылки (репозиторий закрыт — нужен вход в GitHub):"
-          echo "  обычная игра:  https://github.com/${{ github.repository }}/releases/download/latest-apk/VoxelRPG-debug.apk"
+          echo "  обычная игра:  https://github.com/${{ github.repository }}/releases/download/latest-apk/Galdhold-debug.apk"
           echo "  полигон:       https://github.com/${{ github.repository }}/releases/download/latest-apk/Polygon-debug.apk"
 
       # Файлы уже в latest-apk, артефакты прогона больше не нужны: квота
@@ -579,7 +582,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           for id in $(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" \
-                  --jq '.artifacts[] | select(.name == "VoxelRPG-debug" or .name == "Polygon-debug" or .name == "VoxelRPG-symbols") | .id'); do
+                  --jq '.artifacts[] | select(.name == "Galdhold-debug" or .name == "Polygon-debug" or .name == "Galdhold-symbols") | .id'); do
               gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id"
               echo "удалён артефакт $id"
           done

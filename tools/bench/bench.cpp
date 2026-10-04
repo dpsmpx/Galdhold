@@ -1,5 +1,5 @@
 // ============================================================
-// tools/bench/bench.cpp — замеры горячих участков VoxelRPG на хосте,
+// tools/bench/bench.cpp — замеры горячих участков Galdhold на хосте,
 // без устройства и без Vulkan: генерация рельефа игры и её музыка.
 //
 // Замеры движка — чанк, мешер, сборка вершин, чтение мира, поиск
@@ -116,7 +116,7 @@ int main(int argc, char** argv) {
     world::registerBlockTypes();   // блоки игры — до первого мира
     if (argc > 1) g_filter = argv[1];
 
-    std::printf("bench: горячие участки VoxelRPG (хост, %s)\n\n",
+    std::printf("bench: горячие участки Galdhold (хост, %s)\n\n",
 #if defined(__OPTIMIZE__)
                 "с оптимизацией"
 #else

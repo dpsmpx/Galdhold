@@ -26,7 +26,10 @@ Console или на телефоне с Android 16:
   * манифест: appCategory="game" (API 36 на больших экранах не трогает
     ориентацию игры) и enableOnBackInvokedCallback="true", а активность
     движка ловит «Назад» обратным вызовом: с API 36 KEYCODE_BACK не
-    приходит.
+    приходит;
+  * applicationId — одна точка (DECISIONS.md, Р20): `appId` в
+    gradle.properties вида com.dpsmpx.<имя>, игра и полигон берут его
+    оттуда, а не пишут своей строкой.
 
 Собранный APK проверяет check_apk.py (build_gradle.sh зовёт её после
 сборки); её самопроверка идёт здесь.
@@ -199,9 +202,16 @@ def read(path):
 def check_store():
     """Требования магазина к сборке; список расхождений."""
     bad = []
+    app_id = re.search(r'^appId=(\S+)\s*$', read(os.path.join(PROJ, 'gradle.properties')), re.M)
+    if not app_id or not re.fullmatch(r'com\.dpsmpx\.[a-z][a-z0-9]*', app_id.group(1)):
+        bad.append('gradle.properties: appId %s — нужен com.dpsmpx.<имя> строчными (Р20)'
+                   % (app_id.group(1) if app_id else 'не задан'))
     for path in GRADLE_FILES:
         rel = os.path.relpath(path, PROJ)
         text = read(path)
+        ids = re.findall(r'^\s*applicationId\s+(.+)$', text, re.M)
+        if not ids or any("property('appId')" not in v for v in ids):
+            bad.append('%s: applicationId не из appId в gradle.properties (одна точка, Р20)' % rel)
         num = lambda key: int(m.group(1)) if (m := re.search(r'^\s*%s\s+(\d+)' % key, text, re.M)) else 0
         target, compile_ = num('targetSdk'), num('compileSdk')
         if target < STORE_TARGET_SDK:
@@ -326,6 +336,7 @@ def main():
 
     print('  вызовов NDK проверено: %d, минимальный API %d — расхождений нет; '
           'targetSdk %d, страницы 16 КБ, «Назад» и вырез — по требованиям магазина; '
+          'applicationId — из appId; '
           'System.loadLibrary — до super.onCreate; проверка APK — самопроверка %d случаев'
           % (checked, target, STORE_TARGET_SDK, apk_cases))
     return 0

@@ -39,7 +39,7 @@ bool pickerPending();
 /// Зовёт обёртка JNI у того, чей это класс активности: имя обёртки
 /// собирается из пакета и класса Java приложения
 /// (Java_<пакет>_<класс>_<метод>), и движку его знать неоткуда. У
-/// VoxelRPG она в main.cpp.
+/// Galdhold она в main.cpp.
 void onFilePicked(const char* path);
 
 } // namespace sys

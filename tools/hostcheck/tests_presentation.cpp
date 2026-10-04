@@ -1,5 +1,5 @@
 // ============================================================
-// tools/hostcheck/tests_presentation.cpp — проверки VoxelRPG,
+// tools/hostcheck/tests_presentation.cpp — проверки Galdhold,
 // ролик: сценарий, сцена, правки, экран.
 //
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.

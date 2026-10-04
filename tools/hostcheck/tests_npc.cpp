@@ -1,5 +1,5 @@
 // ============================================================
-// tools/hostcheck/tests_npc.cpp — проверки VoxelRPG,
+// tools/hostcheck/tests_npc.cpp — проверки Galdhold,
 // жители и звери: походка, ИИ, рождение, поиск пути.
 //
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.

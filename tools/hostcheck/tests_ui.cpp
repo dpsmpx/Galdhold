@@ -1,5 +1,5 @@
 // ============================================================
-// tools/hostcheck/tests_ui.cpp — проверки VoxelRPG,
+// tools/hostcheck/tests_ui.cpp — проверки Galdhold,
 // интерфейс: экраны, меню, HUD, прокрутка, текст, тема.
 //
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.
@@ -3669,7 +3669,7 @@ void testLoadingScreen() {
               std::string::npos, "loading_background в colors.xml — это theme::Ink");
         check(themes.find("android:windowBackground\">@color/loading_background") !=
               std::string::npos, "тема красит фон окна им");
-        check(manifest.find("android:theme=\"@style/Theme.VoxelRPG\"") != std::string::npos &&
+        check(manifest.find("android:theme=\"@style/Theme.Galdhold\"") != std::string::npos &&
               manifest.find("Theme.Material.NoActionBar.Fullscreen") == std::string::npos,
               "активность — в этой теме, а не в чёрной стандартной");
     }

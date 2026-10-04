@@ -195,7 +195,7 @@ bool Settings::save(const std::string& path) const {
         std::fprintf(f, "%s=%d\n", key, v ? 1 : 0);
     };
 
-    std::fprintf(f, "# VoxelRPG Settings\n");
+    std::fprintf(f, "# Galdhold Settings\n");
     std::fprintf(f, "# Format: key=value\n\n");
 
     std::fprintf(f, "[Input]\n");

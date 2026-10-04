@@ -1,5 +1,5 @@
 # ============================================================
-# VoxelRPG на компьютере (SDL3): Linux — рабочий инструмент
+# Galdhold на компьютере (SDL3): Linux — рабочий инструмент
 # (решение Р2 в docs/direction/DECISIONS.md), собирается скриптом
 # tools/desktop/run.sh; Windows — продукт к выпуску (Р2, К5),
 # кросс-сборкой на Linux: tools/windows/build.sh с
@@ -9,7 +9,7 @@
 # движок одни, отличается только platform/.
 # ============================================================
 cmake_minimum_required(VERSION 3.22)
-project(voxelrpg_desktop LANGUAGES C CXX)
+project(galdhold_desktop LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -28,7 +28,7 @@ set(SRC "${PROJ}/app/src/main/cpp/src")
 set(TP  "${PROJ}/third_party")
 
 # Без SDL3 собирается игра только для прогона без окна
-# (voxelrpg --headless N): так её кадры проверяет hostcheck на lavapipe,
+# (galdhold --headless N): так её кадры проверяет hostcheck на lavapipe,
 # не собирая SDL.
 option(VOXEL_DESKTOP_SDL "Окно SDL3; OFF — только режим без окна" ON)
 
@@ -130,17 +130,17 @@ set(NOT_GAME ${VOXEL_ENGINE_SOURCES} ${VOXEL_ENGINE_ANDROID_SOURCES} ${VOXEL_ENG
 list(TRANSFORM NOT_GAME PREPEND "${CPP}/")
 list(REMOVE_ITEM GAME_SOURCES ${NOT_GAME})
 
-add_executable(voxelrpg ${GAME_SOURCES})
-target_link_libraries(voxelrpg PRIVATE voxel_engine)
-target_compile_options(voxelrpg PRIVATE ${WARNINGS})
+add_executable(galdhold ${GAME_SOURCES})
+target_link_libraries(galdhold PRIVATE voxel_engine)
+target_compile_options(galdhold PRIVATE ${WARNINGS})
 
 if(WIN32)
     # Одна программа без сопутствующих DLL: C++, libgcc и потоки —
     # статически. Окно без консоли; консоль для отладки —
     # -DVOXEL_WINDOWS_CONSOLE=ON (туда идёт поток ошибок журнала).
     option(VOXEL_WINDOWS_CONSOLE "Консольное окно рядом с игрой" OFF)
-    target_link_options(voxelrpg PRIVATE -static)
+    target_link_options(galdhold PRIVATE -static)
     if(NOT VOXEL_WINDOWS_CONSOLE)
-        target_link_options(voxelrpg PRIVATE -mwindows)
+        target_link_options(galdhold PRIVATE -mwindows)
     endif()
 endif()

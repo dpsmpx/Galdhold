@@ -1,5 +1,5 @@
 // ============================================================
-// tools/hostcheck/tests_audio.cpp — проверки VoxelRPG,
+// tools/hostcheck/tests_audio.cpp — проверки Galdhold,
 // звук: музыка, микшер, события звука.
 //
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.

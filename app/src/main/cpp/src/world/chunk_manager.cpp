@@ -1,6 +1,6 @@
 /**
  * @file chunk_manager.cpp
- * @brief Мир VoxelRPG: воксельный мир движка над рельефом игры.
+ * @brief Мир Galdhold: воксельный мир движка над рельефом игры.
  */
 #include "chunk_manager.h"
 #include "flora.h"

@@ -1,6 +1,6 @@
 /**
  * @file game_atlas.cpp
- * @brief Интерфейс VoxelRPG: атлас игры — кнопки управления и значки предметов.
+ * @brief Интерфейс Galdhold: атлас игры — кнопки управления и значки предметов.
  */
 #include "game_atlas.h"
 #include "control_icons.h"

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(voxel_rpg C CXX)
+project(galdhold C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -162,7 +162,7 @@ target_link_libraries(voxel_engine PUBLIC
 )
 
 # ============================================================
-# VoxelRPG: игра поверх движка.
+# Galdhold: игра поверх движка.
 # ============================================================
 add_library(native-lib SHARED
     src/main.cpp

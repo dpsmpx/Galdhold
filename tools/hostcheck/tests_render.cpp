@@ -1,5 +1,5 @@
 // ============================================================
-// tools/hostcheck/tests_render.cpp — проверки VoxelRPG,
+// tools/hostcheck/tests_render.cpp — проверки Galdhold,
 // отрисовка: освещение, небо, кадр, проходы, модели, шейдеры.
 //
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.
@@ -1629,7 +1629,7 @@ void testFramePassOrder() {
     const usize outline  = at("blockOutline_.render");
     const usize ui       = at("overlay_(ctx)");
     {
-        // А внутри слоя VoxelRPG — все четыре рода моделей.
+        // А внутри слоя Galdhold — все четыре рода моделей.
         const std::string el = readSource("app/src/main/cpp/src/render/entity_layer.cpp");
         const usize ro = el.find("u32 EntityLayer::renderOpaque(");
         const std::string body = ro == std::string::npos ? std::string()
@@ -1638,7 +1638,7 @@ void testFramePassOrder() {
               body.find("mob_.render(") != std::string::npos &&
               body.find("proj_.renderOpaque(") != std::string::npos &&
               body.find("item_.render(") != std::string::npos,
-              "слой VoxelRPG рисует жителей, мобов, снаряды и предметы непрозрачными");
+              "слой Galdhold рисует жителей, мобов, снаряды и предметы непрозрачными");
     }
 
     const usize NONE = std::string::npos;
@@ -4574,7 +4574,7 @@ void testCreatureShadows() {
     check(lbody.find("mob_.modelRenderer().renderShadow(") != std::string::npos &&
           lbody.find("npc_.modelRenderer().renderShadow(") != std::string::npos &&
           lbody.find("item_.modelRenderer().renderShadow(") != std::string::npos,
-          "слой VoxelRPG рисует в каскад мобов, жителей с игроком и предметы на земле");
+          "слой Galdhold рисует в каскад мобов, жителей с игроком и предметы на земле");
     // Экземпляры выгружаются в prepareFrame — до прохода теней, иначе
     // тень рисовалась бы по прошлому кадру.
     const usize up = rs.find("layer_->prepare(ctx, lf);");

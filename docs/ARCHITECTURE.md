@@ -1,4 +1,4 @@
-# Архитектура VoxelRPG
+# Архитектура Galdhold
 
 Техническое описание внутренней структуры игры — как устроена
 текущая реализация. Что решено на будущее и почему — в
@@ -112,7 +112,7 @@ UTF-8, на Windows — широкие функции системы и подм
 `onWindowInit` и не рисует. С размером `NoWindow` даёт поверхность без
 экрана (`VK_EXT_headless_surface`, есть у lavapipe): приложение, как в
 окне, получает `onWindowInit` и рисует настоящие кадры — цепочка показа,
-проходы, сведение, — только их никто не видит. Так `voxelrpg --headless N`
+проходы, сведение, — только их никто не видит. Так `galdhold --headless N`
 (сборка для компьютера, можно без SDL3: `VOXEL_DESKTOP_SDL=OFF`) играет
 кадры игры в hostcheck со слоем проверки Vulkan; число его ошибок —
 `vk::validationErrorCount()`, мимо журнала. Игра — `Engine` в `main.cpp`:
@@ -123,12 +123,12 @@ UTF-8, на Windows — широкие функции системы и подм
 своей платформы.
 
 Имени у движка своего нет: его называет приложение первой строкой,
-`crash::init("VoxelRPG", …)` или `crash::init("Polygon", …)`. Из
-имени — файл журнала (`voxelrpg.log`, `polygon.log`), заголовок
+`crash::init("Galdhold", …)` или `crash::init("Polygon", …)`. Из
+имени — файл журнала (`galdhold.log`, `polygon.log`), заголовок
 запуска, тег logcat, подпись журнала в буфере обмена, имя приложения
 для Vulkan и начало имени снимка карты. То, что система зовёт по
 имени класса Java, — тоже у приложения: обёртка JNI ответа выбора файла
-(`Java_com_voxelrpg_game_MainActivity_nativeWorldPicked`) живёт в
+(`Java_com_dpsmpx_galdhold_MainActivity_nativeWorldPicked`) живёт в
 `main.cpp` игры и отдаёт путь движку (`sys::onFilePicked`).
 
 Java у движка одна — активность во весь экран
@@ -307,7 +307,7 @@ APK. Игра наследует от неё свою
   движковых исходников; их список — `app/src/main/cpp/cmake/engine_sources.cmake`,
   общий у APK (`app/src/main/cpp/CMakeLists.txt`, платформа Android) и
   сборки для компьютера (`tools/desktop/CMakeLists.txt`, платформа
-  SDL3). Игра — `native-lib` (на компьютере — `voxelrpg`) — собирается
+  SDL3). Игра — `native-lib` (на компьютере — `galdhold`) — собирается
   из остальных и получает движок целиком вместе с его путями
   заголовков и системными библиотеками. toml++ виден только движку.
   Какой файл в каком списке, сверяет та же карта границы: движковый
@@ -334,7 +334,7 @@ APK. Игра наследует от неё свою
 
 Решение Р5: второй потребитель движка — программа, которая собирается
 только из движка и своих файлов. Если движку понадобится символ
-VoxelRPG, полигон не слинкуется; включить игровой заголовок ему не даёт
+Galdhold, полигон не слинкуется; включить игровой заголовок ему не даёт
 карта границы (`check_engine_boundary.py` проверяет и `polygon/src`).
 
 - **Где.** `polygon/` рядом с `app/`: `src/` — исходники, `data/` —
@@ -385,7 +385,7 @@ VoxelRPG, полигон не слинкуется; включить игров�
   (телефон) возвращает её человеку.
 - **На телефоне — APK полигона** (`polygon/android`: `build.gradle`,
   манифест с активностью движка, `src/android_main.cpp`). Свой пакет
-  `com.voxelrpg.polygon` рядом с игрой; `libpolygon.so` — ветка
+  `com.dpsmpx.galdhold.polygon` рядом с игрой; `libpolygon.so` — ветка
   `ANDROID` той же `polygon/CMakeLists.txt`: движок с платформой
   Android и `polygon/src` без командной строки хоста, с `-O2` и в
   отладочном APK — он меряет. Шейдеры — общим скриптом с APK игры
@@ -553,7 +553,7 @@ std::unordered_map<ChunkCoord, std::shared_ptr<Chunk>, ChunkCoordHash>
 чанк, он не знает — это решает `world::WorldSource`
 (`world/world_source.h`): воксели, высоты поверхности, уровень моря,
 модели при мешировании, ответ ниже дна, фоновая подготовка. Мир
-VoxelRPG — `world::ChunkManager` (`world/chunk_manager.h`): тот же
+Galdhold — `world::ChunkManager` (`world/chunk_manager.h`): тот же
 `VoxelWorld` с источником `TerrainSource` (рельеф, гидросеть,
 постройки, растения или сцена сверки рендеров) и доступом к
 генератору.
@@ -680,7 +680,7 @@ VoxelRPG — `world::ChunkManager` (`world/chunk_manager.h`): тот же
 столб `TRUNK` / `CACTUS_CORE` (`BlockDef::isInvisible`): на нём
 столкновения, рубка (весь столб разом — `VoxelWorld::setVoxel`),
 огонь и сохранение правок. Меширование отбирает записи, которые
-стоят при нынешних вокселях (`WorldSource::models`, у VoxelRPG —
+стоят при нынешних вокселях (`WorldSource::models`, у Galdhold —
 `floraStillStands`), и отдаёт их рендеру вместе с квадами; срубленное
 дерево и вскопанная трава исчезают так же, как любая правка блоков.
 
@@ -1986,7 +1986,7 @@ Rest / Sleep / Dead. Последние четыре — жизнь жителя
   `-O1`): устройство и интерфейс 113 мс от окна, мир 250, шейдеры 240,
   окрестности 540 — до меню 1,2 с.
 - **Android до первого кадра.** Окно рисует фон темы
-  (`res/values/themes.xml`, `Theme.VoxelRPG`) раньше, чем приходит
+  (`res/values/themes.xml`, `Theme.Galdhold`) раньше, чем приходит
   первый кадр Vulkan; фон — цвет экрана загрузки (`loading_background`
   = `theme::Ink`), и заставка Android 12+ берёт его же.
 

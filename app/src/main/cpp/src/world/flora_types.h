@@ -21,7 +21,7 @@
 
 namespace world {
 
-/// Виды VoxelRPG. Движок объявляет FloraKind без перечня
+/// Виды Galdhold. Движок объявляет FloraKind без перечня
 /// (world/flora_kinds.h); перечень — здесь.
 enum class FloraKind : u8 {
     // ---- деревья: у них ствол (невидимые блоки) ----
