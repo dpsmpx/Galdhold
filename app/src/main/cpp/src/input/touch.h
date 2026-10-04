@@ -6,6 +6,7 @@
 #include "../core/types.h"
 #include "../platform/input.h"
 #include <glm/glm.hpp>
+#include <algorithm>
 #include <array>
 #include <functional>
 #include <vector>
@@ -165,9 +166,17 @@ public:
     /// джойстика, появившегося рядом, на пояс не наплывало. Нулевая
     /// ширина — запретной области нет.
     void setJoystickKeepOut(f32 x, f32 y, f32 w, f32 h) { keepOut_ = { x, y, w, h }; }
+    /// Вырез камеры — отступы безопасной области от краёв окна
+    /// (platform::Window::safeArea), пиксели. Палец у края со стороны
+    /// выреза джойстик заводит, но кольцо встаёт целиком вне выреза.
+    void setSafeInsets(f32 left, f32 top, f32 right, f32 bottom) {
+        safe_ = { std::max(0.f, left), std::max(0.f, top),
+                  std::max(0.f, right), std::max(0.f, bottom) };
+    }
     /// Где встанет центр кольца, если коснуться точки p на половине
     /// джойстика: под пальцем — или ближе всего к нему, но так, чтобы
-    /// кольцо не закрывало запретную область.
+    /// кольцо не закрывало запретную область и не уходило под вырез.
+    /// Без выреза край экрана кольцу не мешает, как и раньше.
     glm::vec2 joystickCenterFor(glm::vec2 p) const;
 
     /// Регистрирует кнопку. centerNdc — (-1..1, Y вверх).
@@ -308,6 +317,7 @@ private:
     bool  joystickLeft_ = true;
     f32   buttonScale_ = 1.f;
     glm::vec4 keepOut_{0.f};   ///< x, y, w, h в пикселях
+    glm::vec4 safe_{0.f};      ///< вырез: отступы слева, сверху, справа, снизу
 
     std::array<TouchPoint, MAX_TOUCHES> touches_{};
     VirtualJoystick                     joystick_{};

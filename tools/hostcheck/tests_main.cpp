@@ -233,6 +233,7 @@ void testUiCompactAndClosable();
 void testEveryButtonHasAnAction();
 void testSprintByDoubleTap();
 void testJoystickZoneAndPinch();
+void testJoystickClearsCutout();
 void testHotbarInGame();
 void testPlayerControls();
 void testWalkingNeverTeleports();
@@ -544,6 +545,7 @@ int main(int argc, char** argv) {
     RUN(testEveryButtonHasAnAction);
     RUN(testSprintByDoubleTap);
     RUN(testJoystickZoneAndPinch);
+    RUN(testJoystickClearsCutout);
     RUN(testHotbarInGame);
     RUN(testPlayerControls);
     RUN(testWalkingNeverTeleports);

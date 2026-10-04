@@ -753,6 +753,106 @@ void testJoystickZoneAndPinch() {
     }
 }
 
+// ------------------------------------------------------------
+// Кольцо джойстика — вне выреза камеры.
+//
+// TouchInput отодвигал кольцо только от пояса, о вырезе не знал: палец
+// у края со стороны выреза ставил кольцо частью под камеру. Теперь
+// игра каждый кадр отдаёт вырез (setSafeInsets), и кольцо встаёт
+// целиком вне него — как стик полигона (Gallery::stickCenterFor).
+// Вырез слева и справа, джойстик на его стороне у правши и левши; без
+// выреза и с другой его стороны — под пальцем, как было.
+// ------------------------------------------------------------
+void testJoystickClearsCutout() {
+    group("управление: кольцо джойстика вне выреза камеры");
+
+    constexpr f32 W = 2400.f, H = 1080.f, CUT = 120.f;
+    auto touch = [](input::TouchInput& t, i32 act, f32 x, f32 y, f32 at) {
+        touchRaw(t, act, 0, 1, x, y, at);
+    };
+    for (const bool left : { true, false }) {
+        const char* side = left ? "вырез слева, джойстик слева" : "вырез справа, джойстик справа";
+        input::TouchInput t;
+        t.setViewport((i32)W, (i32)H);
+        t.setJoystickLeftHanded(left);
+        const f32 R = t.joystick().radius;
+        const glm::vec2 edge{ left ? 5.f : W - 5.f, H - 200.f };
+        const glm::vec2 mid{ left ? W * 0.2f : W * 0.8f, H - 200.f };
+        check(t.joystickCenterFor(edge) == edge, "без выреза у края — под пальцем, как было");
+
+        t.setSafeInsets(left ? CUT : 0.f, 0.f, left ? 0.f : CUT, 0.f);
+        touch(t, AMOTION_EVENT_ACTION_DOWN, edge.x, edge.y, 1.f);
+        const auto& j = t.joystick();
+        const bool clear = left ? j.center.x - R >= CUT - 0.01f : j.center.x + R <= W - CUT + 0.01f;
+        char m[200];
+        std::snprintf(m, sizeof(m), "%s: палец у выреза заводит джойстик", side);
+        check(j.active, m);
+        std::snprintf(m, sizeof(m), "%s: кольцо целиком вне выреза", side);
+        check(clear, m);
+        check(std::fabs(j.center.y - edge.y) < 1e-3f, "по высоте — под пальцем");
+        check(glm::length(t.moveAxis()) < 1e-4f, "отодвинутое кольцо само игрока не ведёт");
+        touch(t, AMOTION_EVENT_ACTION_MOVE, edge.x, edge.y - R, 1.1f);
+        check(t.moveAxis().y > 0.9f, "ведение пальца — от точки касания");
+        touch(t, AMOTION_EVENT_ACTION_UP, edge.x, edge.y - R, 1.2f);
+        check(t.joystickCenterFor(mid) == mid, "вдали от выреза — под пальцем");
+
+        // Вырез с другой стороны джойстику не мешает.
+        t.setSafeInsets(left ? 0.f : CUT, 0.f, left ? CUT : 0.f, 0.f);
+        check(t.joystickCenterFor(edge) == edge, "вырез на чужой стороне — под пальцем");
+
+        // Пояс у выреза: кольцо, отодвинутое от пояса, под вырез не уходит.
+        t.setSafeInsets(left ? CUT : 0.f, 0.f, left ? 0.f : CUT, 0.f);
+        const f32 bx = left ? CUT + 40.f : W - CUT - 40.f - 500.f;
+        t.setJoystickKeepOut(bx, H - 110.f, 500.f, 100.f);
+        const glm::vec2 c = t.joystickCenterFor({ left ? CUT + 30.f : W - CUT - 30.f, H - 150.f });
+        const bool offBelt = c.x + R <= bx || c.x - R >= bx + 500.f || c.y + R <= H - 110.f;
+        const bool offCut  = left ? c.x - R >= CUT - 0.01f : c.x + R <= W - CUT + 0.01f;
+        std::snprintf(m, sizeof(m), "%s: у пояса — и не на поясе, и не под вырезом", side);
+        check(offBelt && offCut && c.y - R >= -0.01f, m);
+
+        // Пояс чуть дальше от выреза: вбок к вырезу короче, чем вверх, и
+        // край экрана кандидата уже не отсекает — отсекает граница выреза.
+        const f32 bx2 = left ? CUT + 2.f * R - 20.f : W - CUT - 2.f * R + 20.f - 500.f;
+        t.setJoystickKeepOut(bx2, H - 110.f, 500.f, 100.f);
+        const f32 y0 = H - 110.f - R;
+        const glm::vec2 c2 = t.joystickCenterFor({ left ? CUT + R + 5.f : W - CUT - R - 5.f, y0 + 60.f });
+        const bool offBelt2 = c2.x + R <= bx2 || c2.x - R >= bx2 + 500.f || c2.y + R <= H - 110.f + 0.01f;
+        const bool offCut2  = left ? c2.x - R >= CUT - 0.01f : c2.x + R <= W - CUT + 0.01f;
+        std::snprintf(m, sizeof(m), "%s: вбок к вырезу ближе, чем вверх, — всё равно вверх", side);
+        check(offBelt2 && offCut2, m);
+        t.setJoystickKeepOut(0.f, 0.f, 0.f, 0.f);
+    }
+
+    // Вырез сверху: кольцо и после сдвига вверх от пояса — ниже выреза.
+    {
+        input::TouchInput t;
+        t.setViewport((i32)W, (i32)H);
+        const f32 R = t.joystick().radius, TOP = 300.f;
+        t.setSafeInsets(0.f, TOP, 0.f, 0.f);
+        t.setJoystickKeepOut(200.f, 400.f, 500.f, 100.f);
+        const glm::vec2 c = t.joystickCenterFor({ 300.f, 450.f });
+        check(c.y - R >= TOP - 0.01f, "вырез сверху: кольцо, сдвинутое вверх от пояса, — под вырезом не встаёт");
+        check(t.joystickCenterFor({ 300.f, 10.f }).y - R >= TOP - 0.01f,
+              "вырез сверху: палец у верхнего края — кольцо ниже выреза");
+    }
+
+    // Экран уже двух радиусов между вырезами — граница не действует,
+    // кольцо под пальцем (как у полигона).
+    {
+        input::TouchInput t;
+        t.setViewport(200, 1080);
+        const f32 R = t.joystick().radius;
+        t.setSafeInsets(60.f, 0.f, 60.f, 0.f);
+        const glm::vec2 p{ 30.f, 900.f };
+        check(200.f - 120.f < 2.f * R, "проба: между вырезами меньше двух радиусов");
+        check(t.joystickCenterFor(p) == p, "узкий экран — кольцо под пальцем");
+    }
+
+    const std::string src = readSource("app/src/main/cpp/src/main.cpp");
+    check(src.find("touch.setSafeInsets(") != std::string::npos,
+          "игра отдаёт джойстику вырез каждый кадр (main.cpp)");
+}
+
 void testPlayerControls() {
     group("управление: прыжок, ступень, бег");
 

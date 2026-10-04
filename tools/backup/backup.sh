@@ -20,7 +20,6 @@
 # ============================================================
 set -euo pipefail
 PROJ="$(cd "$(dirname "$0")/../.." && pwd)"
-REPO="dpsmpx/3D_Voxel_OpenWorld_RPG"
 ROOT="${1:-$HOME/galdhold-backups}"
 OUT="$ROOT/$(date -u +%Y-%m-%d_%H%M)"
 mkdir -p "$OUT"
@@ -43,8 +42,18 @@ git -C "$TMP/repo.git" bundle create "$OUT/galdhold.bundle" --all
 git bundle verify -q "$OUT/galdhold.bundle"
 echo "✓ galdhold.bundle: $(git -C "$TMP/repo.git" for-each-ref | wc -l) веток и меток"
 
+# Имя на GitHub — у самого GitHub, а не вписанное: репозиторий уже
+# переименовывали (3D_Voxel_OpenWorld_RPG -> Galdhold, Р20), старое имя
+# только перенаправляет, и его могут занять. origin даёт исходное имя
+# (URL GitHub или прокси — последние две части пути), gh — нынешнее.
+REPO=""
 if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
-    echo "==> Релизы, задачи и запросы..."
+    ORIGIN_REPO="$(git remote get-url origin | sed -E 's#\.git$##; s#.*[:/]([^/]+/[^/]+)$#\1#')"
+    REPO="$(gh repo view "$ORIGIN_REPO" --json nameWithOwner --jq .nameWithOwner 2>/dev/null)" || REPO=""
+    [ -n "$REPO" ] || echo "! gh не нашёл репозиторий $ORIGIN_REPO — релизы, задачи и запросы не сохранены"
+fi
+if [ -n "$REPO" ]; then
+    echo "==> Релизы, задачи и запросы ($REPO)..."
     mkdir -p "$OUT/releases"
     for tag in $(gh release list -R "$REPO" --limit 100 --json tagName --jq '.[].tagName'); do
         gh release download "$tag" -R "$REPO" -D "$OUT/releases/$tag" --clobber || true
@@ -53,7 +62,7 @@ if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
         > "$OUT/issues.json" || true
     gh pr list -R "$REPO" --state all --limit 1000 \
         --json number,title,state,createdAt,mergedAt,headRefName,body > "$OUT/pulls.json" || true
-else
+elif ! command -v gh >/dev/null 2>&1 || ! gh auth status >/dev/null 2>&1; then
     echo "! gh не найден или нет входа — релизы, задачи и запросы не сохранены"
     echo "  (pkg install gh или https://cli.github.com, затем gh auth login)"
 fi
