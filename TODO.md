@@ -66,6 +66,13 @@ Git и PR (`docs/CHANGELOG.md` — к выпуску и вехам), устро�
   отладочном APK); `check_apk.py` на готовом APK — собирать через
   `build_gradle.sh`, прямой `./gradlew :app:assembleDebug` идёт мимо
   неё; AAB — ещё и `bundletool dump config` → `PAGE_ALIGNMENT_16K`.
+- `М` **Старый адрес репозитория в документах** — репозиторий
+  переименован в `dpsmpx/Galdhold` (4 октября 2026), а
+  `github.com/dpsmpx/3D_Voxel_OpenWorld_RPG` осталось в `README.md`
+  (менять — по запросу автора), `docs/direction/AGENT_PROCESS_PROPOSALS.md`
+  и в п. 1.6 лицензии (`LICENSE_ru`, `LICENSE` — до юриста: строкой в
+  черновик `ROADMAP/Лицензия 1.2 — правки.md`). Старое имя только
+  перенаправляет, и его могут занять. Скрипты уже берут имя у GitHub.
 - `С` **Логотип и товарный знак (К3)** — название решено: Galdhold
   (`DECISIONS.md`, Р20; переименование и `applicationId`
   `com.dpsmpx.galdhold` — сделаны). Осталось до любых публичных
