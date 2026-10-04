@@ -50,19 +50,39 @@ DEBUG_ONLY_LIBS = {'libVkLayer_khronos_validation.so'}
 # Главная библиотека меньше этого — нативная сборка не отработала.
 MIN_MAIN_LIB = 500_000
 
+def shader_assets():
+    """SPIR-V каждого шейдера из исходников (gradle/compile-shaders.gradle
+    собирает их все, игре и полигону — из одного каталога)."""
+    src = os.path.join(PROJ, 'app', 'src', 'main', 'cpp', 'shaders')
+    return sorted('assets/shaders/%s.spv' % f for f in os.listdir(src)
+                  if f.endswith(('.vert', '.frag')))
+
+
+def source_assets(*dirs):
+    """Файлы каталогов assets.srcDirs — так они лежат в APK (имена с
+    точкой в начале gradle не пакует)."""
+    out = []
+    for d in dirs:
+        base = os.path.join(PROJ, d)
+        for root, _dirs, files in os.walk(base):
+            out += ['assets/' + os.path.relpath(os.path.join(root, f), base).replace(os.sep, '/')
+                    for f in files if not f.startswith('.')]
+    return sorted(out)
+
+
+# Состав — из исходников, а не списком: APK без lang/ru.toml или без
+# шейдера должен падать здесь, а не на телефоне.
 KINDS = {
     'game': {
         'main': 'libnative-lib.so',
         'libs': {'libnative-lib.so', 'libc++_shared.so'},
-        'assets': ['assets/shaders/voxel.vert.spv', 'assets/shaders/ui.frag.spv',
-                   'assets/content/items.toml', 'assets/THIRD_PARTY_NOTICES.txt'],
+        'assets': shader_assets() + source_assets('app/src/main/data', 'app/src/main/legal'),
         'forbid': [],
     },
     'polygon': {
         'main': 'libpolygon.so',
         'libs': {'libpolygon.so', 'libc++_shared.so'},
-        'assets': ['assets/shaders/voxel.vert.spv', 'assets/shaders/ui.frag.spv',
-                   'assets/content/palette.toml', 'assets/THIRD_PARTY_NOTICES.txt'],
+        'assets': shader_assets() + source_assets('polygon/data', 'app/src/main/legal'),
         # Полигон — движок без игры (Р1, Р5).
         'forbid': ['lib/%s/libnative-lib.so' % ABI, 'assets/content/items.toml'],
     },
@@ -251,8 +271,15 @@ def fake_apk(path, kind='game', libs=None, align=PAGE_16K, compress=False, asset
 
 
 def self_test():
+    """Каждая поломка ловится; (всё ли так, сколько случаев). Временные
+    APK — в каталоге, который убирается: самопроверку зовёт каждый
+    hostcheck."""
     import tempfile
-    d = tempfile.mkdtemp(prefix='check_apk-')
+    with tempfile.TemporaryDirectory(prefix='check_apk-') as d:
+        return _self_test(d)
+
+
+def _self_test(d):
     cases = []
 
     def case(title, expect_ok, needle='', release=False, **kw):
@@ -286,7 +313,10 @@ def self_test():
     case('неизвестная .so ловится', False, 'неизвестная библиотека',
          libs={**{l: fake_elf(pad=big if l == g['main'] else 0) for l in g['libs']},
                'libfoo.so': fake_elf()})
-    case('нет шейдеров — ловится', False, 'voxel.vert.spv', assets=g['assets'][1:])
+    case('нет шейдера — ловится', False, 'voxel.vert.spv',
+         assets=[a for a in g['assets'] if not a.endswith('/voxel.vert.spv')])
+    case('нет перевода — ловится', False, 'lang/ru.toml',
+         assets=[a for a in g['assets'] if not a.endswith('/lang/ru.toml')])
     case('игра в полигоне ловится', False, 'часть игры', kind='polygon',
          assets=KINDS['polygon']['assets'] + ['assets/content/items.toml'])
     p_big = MIN_MAIN_LIB + 1024
