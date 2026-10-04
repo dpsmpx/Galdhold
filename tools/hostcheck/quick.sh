@@ -101,6 +101,11 @@ if [ -f "$OUT/flags.sig" ] && [ "$(cat "$OUT/flags.sig")" != "$FLAGS_SIG" ]; the
 fi
 mkdir -p "$OUT/obj" "$OUT/tests-obj"
 printf '%s' "$FLAGS_SIG" > "$OUT/flags.sig"
+# Санитайзер ловит и останавливает — до сборки, а не после зелёного
+# прогона вхолостую (sanitize.sh).
+if [ "$SANITIZE" -eq 1 ]; then
+    sanitizer_probe "$OUT" || exit 1
+fi
 
 # Нужна ли пересборка: нет объекта, нет списка зависимостей или
 # что-то из списка новее объекта.
@@ -209,6 +214,10 @@ fi
 "$CXX" "${LINK_FLAGS[@]}" -o "$BIN" "${TEST_OBJS[@]}" "${SRC_OBJS[@]}" "$OUT/obj/_stubs.o" \
         -lz -lpthread -ldl || {
     echo "✗ не слинковалось"; exit 1; }
+# Под санитайзерами — каждый объект правда инструментирован.
+if [ "$SANITIZE" -eq 1 ]; then
+    sanitizer_check_objects "$BIN" "${TEST_OBJS[@]}" "${SRC_OBJS[@]}" || exit 1
+fi
 echo "✓ собрано: $BIN"
 if [ "$TOOLS" -eq 1 ]; then
     "$PROJ/tools/hostcheck/link_tools.sh" "$OUT/obj" "" "$OUT/tools" || exit 1

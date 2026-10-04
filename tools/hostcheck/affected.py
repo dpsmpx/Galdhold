@@ -81,7 +81,7 @@ FULL = [
     (r"(^|/)(gradle/|gradlew|[^/]*\.gradle(\.kts)?$|gradle\.properties$)", "сборка и CI: Gradle"),
     (r"^\.claude/", "сборка и CI: хуки сессии"),
     (r"^tools/deps\.sh$", "сборка и CI: зависимости"),
-    (r"^tools/hostcheck/(run\.sh|quick\.sh|brief\.py|affected\.py|scope_check\.py|stubs\.c|include/|javastub/)",
+    (r"^tools/hostcheck/(run\.sh|quick\.sh|sanitize\.(sh|ignore)$|brief\.py|affected\.py|scope_check\.py|stubs\.c|include/|javastub/)",
      "сборка и CI: сам hostcheck"),
     (r"^" + SRC_PREFIX + r"core/", "ядро"),
     (r"^" + SRC_PREFIX + r"save/", "сохранение и загрузка"),

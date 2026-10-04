@@ -247,16 +247,13 @@ compile_files() {
 
 # ---- санитайзеры: помощники шагов «… под ASan и UBSan» ----
 # Сборка и прогон — quick.sh --sanitize (свои объекты в build/quick-san,
-# флаги — sanitize.sh). Нет рантайма — провал, а не пропуск: проверка,
-# которая молча не шла, хуже, чем никакой.
+# флаги — sanitize.sh). Нет рантайма или санитайзер не ловит нарочную
+# ошибку пробы — провал, а не пропуск: проверка, которая молча не шла,
+# хуже, чем никакой. quick.sh --sanitize ещё сверяет, что каждый объект
+# инструментирован (sanitize.sh).
 sanitizerReady() {
     . "$PROJ/tools/hostcheck/sanitize.sh"
-    printf 'int main() { return 0; }\n' > "$OUT/san-probe.cpp"
-    if ! "$CXX" "${SAN_FLAGS[@]}" -o "$OUT/san-probe" "$OUT/san-probe.cpp" 2> "$OUT/san-probe.err"; then
-        echo "✗ Нет рантайма санитайзеров clang (apt-get install libclang-rt-dev):"
-        head -3 "$OUT/san-probe.err" | sed 's/^/    /'
-        return 1
-    fi
+    sanitizer_probe "$OUT"
 }
 # Первая находка санитайзера или проваленная проверка — и хвост журнала.
 sanitizerFail() {
