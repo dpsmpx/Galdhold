@@ -51,29 +51,42 @@ bool TouchInput::inPinchZone(glm::vec2 p) const {
 }
 
 glm::vec2 TouchInput::joystickCenterFor(glm::vec2 p) const {
+    const f32 r = joystick_.radius;
+    // Границы центра: кольцо целиком вне выреза — только с тех сторон,
+    // где он есть (как Gallery::stickCenterFor полигона). Без выреза
+    // граница — край экрана, и под палец у края кольцо встаёт как было.
+    // Экран уже двух радиусов между вырезами — граница не действует.
+    f32 lx = safe_.x > 0.f ? safe_.x + r : -1e9f;
+    f32 hx = safe_.z > 0.f ? (f32)screenW_ - safe_.z - r : 1e9f;
+    f32 ly = safe_.y > 0.f ? safe_.y + r : -1e9f;
+    f32 hy = safe_.w > 0.f ? (f32)screenH_ - safe_.w - r : 1e9f;
+    if (lx > hx) { lx = -1e9f; hx = 1e9f; }
+    if (ly > hy) { ly = -1e9f; hy = 1e9f; }
+    p = { std::clamp(p.x, lx, hx), std::clamp(p.y, ly, hy) };
+
     if (keepOut_.z <= 0.f || keepOut_.w <= 0.f) return p;
     // Запретная область, раздутая на радиус кольца: центр внутри неё
     // — и кольцо легло бы на пояс.
-    const f32 r  = joystick_.radius;
     const f32 x0 = keepOut_.x - r, x1 = keepOut_.x + keepOut_.z + r;
     const f32 y0 = keepOut_.y - r, y1 = keepOut_.y + keepOut_.w + r;
     if (p.x <= x0 || p.x >= x1 || p.y <= y0 || p.y >= y1) return p;
 
     // Выталкиваем к ближайшей стороне, на которой кольцо целиком
-    // помещается на экране и на своей половине. Вниз некуда: пояс
-    // стоит у нижнего края.
+    // помещается на экране, вне выреза и на своей половине. Вниз
+    // некуда: пояс стоит у нижнего края.
     glm::vec2 best{ p.x, y0 };
     f32 bestD = p.y - y0;
     auto consider = [&](glm::vec2 c) {
         if (c.x - r < 0.f || c.x + r > (f32)screenW_) return;
+        if (c.x < lx || c.x > hx) return;
         if (!onJoystickHalf(c.x)) return;
         const f32 d = std::fabs(c.x - p.x);
         if (d < bestD) { bestD = d; best = c; }
     };
     consider({ x0, p.y });
     consider({ x1, p.y });
-    // Выше кольцо тоже не должно уходить за край.
-    best.y = std::max(best.y, r);
+    // Выше кольцо тоже не должно уходить за край и под вырез.
+    best.y = std::max({ best.y, r, ly });
     return best;
 }
 
