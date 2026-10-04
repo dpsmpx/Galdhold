@@ -6776,6 +6776,35 @@ void testPauseIsCentered() {
     check(low.empty(), m.c_str());
 }
 
+/// Наполнить списки так, чтобы им было что листать: в сумке — все
+/// предметы, в журнале — восемь заданий, слоты сохранений заняты.
+static void fillScrollLists(UiRig& rig) {
+    if (auto* inv = rig.pl.inventory())
+        for (u16 id = 1; id < items::ITEM_COUNT; ++id)
+            if (items::items().get(id).name) inv->addItem(id, 1);
+    if (auto* log = rig.pl.questLog())
+        for (int k = 0; k < 8; ++k) {
+            quests::Quest q{};
+            q.id = quests::nextQuestId();
+            q.tmpl.type = quests::QuestType::Kill;
+            q.tmpl.difficulty = quests::QuestDifficulty::Normal;
+            q.tmpl.targetMobId = mobs::MOB_WOLF;
+            q.tmpl.requiredCount = 6;
+            q.state = quests::QuestState::Active;
+            q.ownerId = rig.reg.stableId(rig.pl.entity());
+            const ecs::Entity qe = rig.reg.create();
+            rig.reg.add(qe, q);
+            log->addActive(qe);
+        }
+    for (u32 p = 0; p < 3; ++p)
+        for (u32 s = 0; s < 3; ++s) {
+            save::SlotMeta& m = rig.sys.slotMeta[p][s];
+            m.exists = true;
+            m.seed = 100 + p * 3 + s;
+            std::snprintf(m.worldName, sizeof(m.worldName), "World %u", p * 3 + s);
+        }
+}
+
 // ------------------------------------------------------------
 // У списка со скрытым содержимым — полоса прокрутки
 // (docs/audits/UI_UX_AUDIT_V1.md, И18, И26).
@@ -6812,30 +6841,7 @@ void testEveryScrollableListShowsBar() {
     for (const Sz& sz : SIZES) {
         for (const Sc& sc : SCREENS) {
             UiRig rig(sz.w, sz.h, sz.dpi, sz.pc);
-            if (auto* inv = rig.pl.inventory())
-                for (u16 id = 1; id < items::ITEM_COUNT; ++id)
-                    if (items::items().get(id).name) inv->addItem(id, 1);
-            if (auto* log = rig.pl.questLog())
-                for (int k = 0; k < 8; ++k) {
-                    quests::Quest q{};
-                    q.id = quests::nextQuestId();
-                    q.tmpl.type = quests::QuestType::Kill;
-                    q.tmpl.difficulty = quests::QuestDifficulty::Normal;
-                    q.tmpl.targetMobId = mobs::MOB_WOLF;
-                    q.tmpl.requiredCount = 6;
-                    q.state = quests::QuestState::Active;
-                    q.ownerId = rig.reg.stableId(rig.pl.entity());
-                    const ecs::Entity qe = rig.reg.create();
-                    rig.reg.add(qe, q);
-                    log->addActive(qe);
-                }
-            for (u32 p = 0; p < 3; ++p)
-                for (u32 s = 0; s < 3; ++s) {
-                    save::SlotMeta& m = rig.sys.slotMeta[p][s];
-                    m.exists = true;
-                    m.seed = 100 + p * 3 + s;
-                    std::snprintf(m.worldName, sizeof(m.worldName), "World %u", p * 3 + s);
-                }
+            fillScrollLists(rig);
             rig.sys.screen = sc.s;
             if (sc.tab >= 0) rig.sys.settingsTab = (ui::SettingsTab)sc.tab;
             rig.frame();
@@ -6949,6 +6955,113 @@ void testCombatButtonsStayClear() {
     check(feedGone.empty(), m.c_str());
     m = "подобранное не под кнопками:" + (feedBad.empty() ? " везде" : feedBad);
     check(feedBad.empty(), m.c_str());
+}
+
+// ------------------------------------------------------------
+// Редактор раскладки и полоса прокрутки — мимо выреза камеры.
+//
+// HUD от выреза отступал, а эти двое мерили от края экрана: запасная
+// полоса редактора (когда между столбцами HUD тесно) тянулась во всю
+// ширину экрана, полоса прокрутки за окном сверялась с краем экрана, а
+// не с вырезом. Края у обоих теперь — HudLayout::safeLeft и safeRight.
+// На этих экранах ни то ни другое под вырез и раньше не попадало —
+// запасная полоса не включается, полоса прокрутки отстоит от выреза
+// на 18 точек и больше (4 октября 2026), — проверка стережёт, чтобы
+// так и осталось: вырез слева и справа, у правши и левши, обычный и
+// самый крупный интерфейс.
+// ------------------------------------------------------------
+void testCutoutClearsEditorAndScrollbars() {
+    group("вырез: редактор раскладки и полоса прокрутки — вне его");
+
+    struct Dev { i32 w, h, dpi; };
+    const Dev devs[] = { { 2400, 1080, 420 }, { 2306, 1080, 440 }, { 1600, 720, 270 },
+                         { 1280, 720, 320 }, { 960, 540, 240 }, { 800, 480, 240 },
+                         { 2560, 1440, 240 } };
+    struct Sc { ui::Screen s; i32 tab; };
+    const Sc screens[] = {
+        { ui::Screen::Inventory, -1 }, { ui::Screen::Settings, 0 }, { ui::Screen::Settings, 1 },
+        { ui::Screen::Settings, 2 },   { ui::Screen::Settings, 3 }, { ui::Screen::Settings, 4 },
+        { ui::Screen::SkillTree, -1 }, { ui::Screen::QuestLog, -1 }, { ui::Screen::Crafting, -1 },
+        { ui::Screen::Legal, -1 },
+    };
+    const config::Settings saved = config::settings();
+
+    std::string editorBad, barBad;
+    u32 panels = 0, bars = 0;
+    // И с самым крупным интерфейсом (uiScale): между столбцами HUD
+    // тогда теснее всего.
+    for (int big = 0; big < 2; ++big)
+    for (int lefty = 0; lefty < 2; ++lefty)
+    for (int right = 0; right < 2; ++right)
+    for (const Dev& d : devs) {
+        const f32 cut = std::round((f32)d.w * 0.05f);
+        const ui::SafeInsets si = right ? ui::SafeInsets{ 0.f, 0.f, cut, 0.f }
+                                        : ui::SafeInsets{ cut, 0.f, 0.f, 0.f };
+        const f32 safeL = si.left, safeR = (f32)d.w - si.right;
+        auto under = [&](const ui::Rect& r) {
+            return r.w > 0.f && (r.x < safeL - 0.5f || r.x + r.w > safeR + 0.5f);
+        };
+        char tag[64];
+        std::snprintf(tag, sizeof(tag), " %dx%d@%d%s%s, вырез %s;", d.w, d.h, d.dpi,
+                      big ? " крупно" : "", lefty ? " левша" : "", right ? "справа" : "слева");
+        config::settings() = config::Settings{};
+        if (lefty) config::settings().joystickLeftHanded = false;
+        if (big) config::settings().uiScale = ui::theme::USER_SCALE_MAX;
+
+        // ---- Редактор раскладки ----
+        {
+            UiRig rig(d.w, d.h, d.dpi);
+            rig.sys.setSafeInsets(si);
+            input::TouchInput t;
+            t.setViewport(d.w, d.h);
+            t.setJoystickLeftHanded(config::settingsConst().joystickLeftHanded);
+            for (u32 slot = 0; slot < input::DEFAULT_BUTTON_COUNT; ++slot)
+                t.addButton(input::buttonCenterNdc(rig.sys.layout(), slot),
+                            input::buttonRadiusPx(rig.sys.layout(), slot));
+            rig.sys.attachTouch(&t);
+            rig.sys.screen = ui::Screen::Settings;
+            rig.sys.openButtonLayout();
+            rig.frame();
+            const ui::ButtonLayoutUi L = rig.sys.buttonLayoutUi();
+            const ui::Rect parts[] = { L.panel, L.reset, L.defaults, L.minus,
+                                       L.value, L.plus, L.apply, L.hint };
+            if (L.panel.w > 0.f) ++panels;
+            for (const ui::Rect& r : parts)
+                if (under(r)) { editorBad += tag; break; }
+        }
+
+        // ---- Полосы прокрутки ----
+        for (const Sc& sc : screens) {
+            UiRig rig(d.w, d.h, d.dpi);
+            rig.sys.setSafeInsets(si);
+            fillScrollLists(rig);
+            rig.sys.screen = sc.s;
+            if (sc.tab >= 0) rig.sys.settingsTab = (ui::SettingsTab)sc.tab;
+            rig.frame();
+            rig.frame();   // границы прокрутки — из прошлого кадра у части списков
+            for (const auto& m : rig.sys.scrollMarks()) {
+                if (!m.scroll || m.scroll->maxOffset < 0.5f || m.track.w <= 0.f) continue;
+                ++bars;
+                if (under(m.track)) {
+                    char where[96];
+                    std::snprintf(where, sizeof(where), "%s экран %d/%d", tag,
+                                  (int)sc.s, (int)sc.tab);
+                    barBad += where;
+                }
+            }
+        }
+    }
+    config::settings() = saved;
+
+    const u32 cases = (u32)std::size(devs) * 8;
+    std::string m = "панель редактора есть: " + std::to_string(panels) + " из " +
+                    std::to_string(cases);
+    check(panels == cases, m.c_str());
+    m = "редактор раскладки не под вырезом:" + (editorBad.empty() ? " везде" : editorBad);
+    check(editorBad.empty(), m.c_str());
+    m = "полосы прокрутки (" + std::to_string(bars) + ") не под вырезом:" +
+        (barBad.empty() ? " везде" : barBad);
+    check(bars > 0 && barBad.empty(), m.c_str());
 }
 
 // ------------------------------------------------------------
