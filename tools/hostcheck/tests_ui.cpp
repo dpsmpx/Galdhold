@@ -9918,9 +9918,10 @@ void testHudWasFinallyLookedAt() {
     // настройках на ходу. TouchInput хранит место кнопки до зеркала, а
     // при вырезе с одной стороны оно у правши и левши разное: центры,
     // взятые один раз при запуске левшой с вырезом слева, после
-    // переключения на правшу клали «PUT», «USE», «ITM» и «DSH» под
-    // камеру. Игра переставляет кнопки при каждой пересборке раскладки
-    // (input::placeButtons) — здесь тот же вызов.
+    // переключения на правшу клали кнопку у края («PUT» на 1280x720)
+    // под камеру. Игра переставляет кнопки, когда сменилась версия
+    // раскладки (UiSystem::hudLayoutVersion), — input::placeButtons,
+    // здесь тот же вызов.
     {
         const f32 W = 1280.f, cut = 80.f;
         config::settings() = config::Settings{};
@@ -9955,9 +9956,16 @@ void testHudWasFinallyLookedAt() {
                       under, misplaced);
         check(under == 0 && misplaced == 0, m);
 
+        // Версия раскладки — сигнал игре переставить кнопки: те же
+        // отступы каждый кадр её не меняют, пересборка — меняет.
+        const u32 v0 = sys.hudLayoutVersion();
+        sys.setSafeInsets({ cut, 0.f, 0.f, 0.f });
+        check(sys.hudLayoutVersion() == v0, "те же отступы: раскладка не пересобрана");
+
         // Правша на ходу — тумблер в настройках.
         config::settings().joystickLeftHanded = true;
         sys.setDensityDpi(320);   // пересборка раскладки, как после настроек
+        check(sys.hudLayoutVersion() != v0, "смена руки: версия раскладки сменилась");
         t.setJoystickLeftHanded(true);
         count(cut, W);
         std::snprintf(m, sizeof(m), "без перестановки кнопки правши под вырезом: %u", under);
@@ -9969,12 +9977,28 @@ void testHudWasFinallyLookedAt() {
         check(under == 0 && misplaced == 0, m);
 
         // Поворот на 180°: вырез переехал направо.
+        const u32 v1 = sys.hudLayoutVersion();
         sys.setSafeInsets({ 0.f, 0.f, cut, 0.f });
+        check(sys.hudLayoutVersion() != v1, "поворот: версия раскладки сменилась");
         input::placeButtons(t, sys.layout(), ids);
         count(0.f, W - cut);
         std::snprintf(m, sizeof(m), "поворот на 180°: под вырезом %u, не на местах %u",
                       under, misplaced);
         check(under == 0 && misplaced == 0, m);
+
+        // Перестановка меняет только штатное место: сдвиг и размер,
+        // заданные игроком в редакторе раскладки, остаются.
+        const glm::vec2 off{ 0.05f, -0.04f };
+        t.setButtonOffset(ids[0], off);
+        t.setButtonSize(ids[0], 1.25f);
+        sys.setSafeInsets({ cut, 0.f, 0.f, 0.f });   // поворот обратно
+        input::placeButtons(t, sys.layout(), ids);
+        const glm::vec2 offAfter = t.buttonOffset(ids[0]);
+        check(std::fabs(offAfter.x - off.x) < 1e-6f && std::fabs(offAfter.y - off.y) < 1e-6f,
+              "перестановка: сдвиг игрока остался");
+        check(std::fabs(t.buttonRadiusPx(ids[0])
+                        - input::buttonRadiusPx(sys.layout(), 0) * 1.25f) < 0.01f,
+              "перестановка: размер игрока остался");
     }
 
     config::settings() = saved;
