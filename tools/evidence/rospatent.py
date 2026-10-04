@@ -29,7 +29,9 @@ import sys
 from xml.sax.saxutils import escape
 
 PROJ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-SRC = os.path.join(PROJ, 'app', 'src', 'main', 'cpp')
+SRC = 'app/src/main/cpp'
+# Объём — исходный текст: C++, шейдеры, Java.
+SIZE_DIRS = [SRC + '/src', SRC + '/shaders', 'app/src/main/java']
 
 REFERAT_LIMIT = 900
 
@@ -48,19 +50,24 @@ def git(*args):
                           check=True).stdout.strip()
 
 
-def source_size_kb():
+# Всё — из коммита --commit, а не из рабочего дерева: пересборка
+# комплекта «с тем же коммитом» (TODO.md, docs/PROVENANCE.md, §2.1)
+# должна дать те же фрагменты и тот же объём, что в поданной заявке.
+def source_size_kb(commit):
     total = 0
-    dirs = [os.path.join(SRC, 'src'), os.path.join(SRC, 'shaders'),
-            os.path.join(PROJ, 'app', 'src', 'main', 'java')]
-    for d in dirs:
-        for root, _, names in os.walk(d):
-            for n in names:
-                total += os.path.getsize(os.path.join(root, n))
+    for row in git('ls-tree', '-r', '-l', commit, '--', *SIZE_DIRS).splitlines():
+        total += int(row.split()[3])     # <режим> blob <хеш> <размер>\t<путь>
     return total // 1024
 
 
+def source_at(commit, rel):
+    """Текст файла в коммите — без strip(), в отличие от git()."""
+    return subprocess.run(['git', '-C', PROJ, 'show', f'{commit}:{rel}'], capture_output=True,
+                          check=True).stdout.decode('utf-8', errors='replace')
+
+
 def referat(name, holder, author, commit):
-    kb = source_size_kb()
+    kb = source_size_kb(commit)
     return f"""РЕФЕРАТ
 
 Правообладатель: {holder}
@@ -85,8 +92,7 @@ def referat(name, holder, author, commit):
 def fodt(name, holder, author, commit, today):
     pages = []
     for rel, a, b in FRAGMENTS:
-        path = os.path.join(SRC, rel)
-        lines = open(path, encoding='utf-8', errors='replace').read().split('\n')
+        lines = source_at(commit, SRC + '/' + rel).split('\n')
         b = min(b, len(lines))
         body = '\n'.join(
             f'<text:p text:style-name="Code">{escape(l.expandtabs(4)) or "<text:s/>"}</text:p>'
