@@ -219,6 +219,9 @@ private:
     // Касания: стик (левая часть экрана) и взгляд (правая) — у каждого
     // свой палец; -1 — пальца нет.
     i32   stickId_ = -1, lookId_ = -1;
+    /// Палец относительно центра кольца в миг касания: кольцо, отодвинутое
+    /// от выреза (Gallery::stickCenterFor), не даёт рывка с места.
+    f32   stickGrabX_ = 0.f, stickGrabY_ = 0.f;
     f32   lookX_ = 0.f, lookY_ = 0.f;
     bool  captureSound_ = false;
     f32   lastDt_ = 1.f / 60.f;

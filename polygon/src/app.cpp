@@ -266,8 +266,11 @@ void PolygonApp::onTouch(const platform::TouchEvent& e) {
         if (left && stickId_ < 0 && e.x > gallery_.panelRight()) {
             stickId_ = e.pointerId;
             model_.stickOn = true;
-            model_.stickX = model_.knobX = e.x;
-            model_.stickY = model_.knobY = e.y;
+            gallery_.stickCenterFor(e.x, e.y, model_.stickX, model_.stickY);
+            model_.knobX = model_.stickX;
+            model_.knobY = model_.stickY;
+            stickGrabX_ = e.x - model_.stickX;
+            stickGrabY_ = e.y - model_.stickY;
         } else if (!left && lookId_ < 0) {
             lookId_ = e.pointerId;
             lookX_ = e.x;
@@ -283,7 +286,7 @@ void PolygonApp::onTouch(const platform::TouchEvent& e) {
         }
         // Ручка — под пальцем, но не дальше края стика.
         const f32 R = gallery_.stickRadius();
-        glm::vec2 d{ e.x - model_.stickX, e.y - model_.stickY };
+        glm::vec2 d{ e.x - stickGrabX_ - model_.stickX, e.y - stickGrabY_ - model_.stickY };
         const f32 len = glm::length(d);
         if (len > R) d *= R / len;
         model_.knobX = model_.stickX + d.x;
@@ -528,6 +531,9 @@ void PolygonApp::frame() {
     }
 
     buildStatus();
+    // Вырез — каждый кадр, как у игры: поворот на 180° переносит его на
+    // другую сторону без смены размера окна.
+    gallery_.setSafeArea(host_.window.safeArea());
     gallery_.build(model_);
 
     if (render_) {

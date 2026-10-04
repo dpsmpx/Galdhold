@@ -402,9 +402,9 @@ void UiSystem::feedScrollDrag(Scroll& sc, const Rect& area, bool blocked) {
 // дорожка `Stroke` во всю высоту окна, бегунок `TextSecondary` — доля
 // видимого и место в списке. Стоит сразу справа за окном, в поле
 // панели или в зазоре до соседней, — строки и числа у правого края
-// она не закрывает; если там кнопка или край экрана — внутри окна у
-// правого края. Карточку, лёгшую поверх (крышка pushCover), полоса не
-// пересекает.
+// она не закрывает; если там кнопка, край экрана или вырез камеры
+// (HudLayout::safeRight) — внутри окна у правого края. Карточку,
+// лёгшую поверх (крышка pushCover), полоса не пересекает.
 void UiSystem::drawScrollbars() {
     if (scrollMarks_.empty()) return;
     const std::vector<Rect> zones = ui_.interactiveRects();
@@ -426,7 +426,7 @@ void UiSystem::drawScrollbars() {
         const Rect& v = m.view;
         if (sc.maxOffset < 0.5f || v.w <= bw * 2.f || v.h <= minH) continue;
         Rect track{ v.x + v.w + off, v.y, bw, v.h };
-        if (track.x + track.w > (f32)screenW_ - off || hits(track, false))
+        if (track.x + track.w > layout_.safeRight() - off || hits(track, false))
             track.x = v.x + v.w - bw;
         if (hits(track, true)) continue;
         const f32 content = v.h + sc.maxOffset;

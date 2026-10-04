@@ -113,6 +113,7 @@ void testRussianTermsFromGlossary();
 void testSettingsValuesHaveUnits();
 void testSkillTapSelectsNotSpends();
 void testCombatButtonsStayClear();
+void testCutoutClearsEditorAndScrollbars();
 void testEveryScrollableListShowsBar();
 void testPauseIsCentered();
 void testRoughEdgesSmoothed();
@@ -423,6 +424,7 @@ int main(int argc, char** argv) {
     RUN(testSettingsValuesHaveUnits);
     RUN(testSkillTapSelectsNotSpends);
     RUN(testCombatButtonsStayClear);
+    RUN(testCutoutClearsEditorAndScrollbars);
     RUN(testEveryScrollableListShowsBar);
     RUN(testPauseIsCentered);
     RUN(testRoughEdgesSmoothed);
