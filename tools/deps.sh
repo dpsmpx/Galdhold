@@ -20,6 +20,11 @@
 # (app/src/main/legal/THIRD_PARTY_NOTICES.txt) и docs/PROVENANCE.md
 # называют версию. Новая версия — новый коммит здесь и там.
 #
+# Ошибку в зависимости, у которой нет исправленного выпуска, правит
+# правка из tools/patches/: она ложится сразу после клона, и сверка
+# тогда требует, чтобы отслеживаемые файлы отличались от коммита ровно
+# ею. Вышел исправленный выпуск — новый коммит, правку удалить.
+#
 # Зовут: tools/hostcheck/run.sh (--deps — хук веб-сессии), CI,
 # tools/desktop/run.sh, tools/windows/build.sh.
 # ============================================================
@@ -36,14 +41,41 @@ VKH_COMMIT=577baa05033cf1d9236b3d078ca4b3269ed87a2b     # v1.3.280
 SDL_COMMIT=fa2c02bb6e21974a89ea9824bc53c9932abe5f9c     # release-3.4.16
 ZLIB_COMMIT=51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf    # v1.3.1
 
-# Клон в $1 из $2 на коммите $3. Уже стоит на нём и не правлен —
-# остаётся как есть.
+# Отслеживаемые файлы клона $1 — ровно коммит и правка $2 (без правки —
+# ровно коммит). Индекс клона ставится на коммит с правкой, и рабочие
+# файлы сверяются с ним: любая другая правка, в тех же файлах или
+# других, — расхождение.
+as_pinned() {
+    local dir="$1" patch="$2"
+    if [ -z "$patch" ]; then
+        git -C "$dir" diff --quiet HEAD 2>/dev/null
+        return
+    fi
+    git -C "$dir" read-tree HEAD 2>/dev/null &&
+    git -C "$dir" apply --cached "$patch" 2>/dev/null &&
+    git -C "$dir" diff --quiet 2>/dev/null
+}
+
+# Положить правку $2 на чистый клон $1 и сверить.
+put_patch() {
+    local dir="$1" patch="$2"
+    echo "==> Правка $(basename "$dir"): $(basename "$patch")"
+    { git -C "$dir" apply "$patch" && as_pinned "$dir" "$patch"; } || {
+        echo "deps: правка $(basename "$patch") не легла на $(basename "$dir")"; exit 1; }
+}
+
+# Клон в $1 из $2 на коммите $3 с правкой $4 (необязательна). Уже стоит
+# на нём и правлен ровно ею — остаётся как есть; стоит на нём чистым, а
+# правка новая, — она ложится без нового клона.
 pinned() {
-    local dir="$1" url="$2" commit="$3" name
+    local dir="$1" url="$2" commit="$3" patch="${4:-}" name
     name="$(basename "$dir")"
-    if [ "$(git -C "$dir" rev-parse HEAD 2>/dev/null)" = "$commit" ] &&
-       git -C "$dir" diff --quiet HEAD 2>/dev/null; then
-        return 0
+    if [ "$(git -C "$dir" rev-parse HEAD 2>/dev/null)" = "$commit" ]; then
+        as_pinned "$dir" "$patch" && return 0
+        if [ -n "$patch" ] && git -C "$dir" diff --quiet HEAD 2>/dev/null; then
+            put_patch "$dir" "$patch"
+            return 0
+        fi
     fi
     echo "==> Получаю $name $commit..."
     rm -rf "$dir" && mkdir -p "$dir"
@@ -51,6 +83,9 @@ pinned() {
       git -C "$dir" fetch -q --depth=1 "$url" "$commit" &&
       git -C "$dir" -c advice.detachedHead=false checkout -q FETCH_HEAD; } || {
         echo "deps: не удалось получить $name"; exit 1; }
+    if [ -n "$patch" ]; then
+        put_patch "$dir" "$patch"
+    fi
 }
 
 entt_ok() {
@@ -78,7 +113,10 @@ get() {
         entt)           entt ;;
         # toml++ — разбор файлов контента (решение Р11). Заголовочная,
         # MIT; собирается в одной единице трансляции (src/data/toml.cpp).
-        tomlplusplus)   pinned "$TP/tomlplusplus" https://github.com/marzer/tomlplusplus.git "$TOML_COMMIT" ;;
+        # Правка — неопределённое поведение на кириллице (в ней же —
+        # подробно).
+        tomlplusplus)   pinned "$TP/tomlplusplus" https://github.com/marzer/tomlplusplus.git "$TOML_COMMIT" \
+                               "$PROJ/tools/patches/tomlplusplus-3.4.0-whitespace.patch" ;;
         Vulkan-Headers) pinned "$TP/Vulkan-Headers" https://github.com/KhronosGroup/Vulkan-Headers.git "$VKH_COMMIT" ;;
         # SDL3 — платформа компьютера (tools/desktop, tools/windows).
         SDL)            pinned "$TP/SDL" https://github.com/libsdl-org/SDL.git "$SDL_COMMIT" ;;
