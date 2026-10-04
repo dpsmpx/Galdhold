@@ -125,9 +125,11 @@ bool Context::init(const platform::Window& window) {
 // На обычном телефоне слоя нет: vkEnumerateInstanceLayerProperties
 // возвращает пустой список, и всё происходит ровно как раньше, без
 // единого лишнего вызова. Чтобы он появился, достаточно положить
-// libVkLayer_khronos_validation.so в jniLibs/arm64-v8a (он есть в NDK,
-// в toolchains/llvm/.../lib/linux/arm64) и пересобрать APK. Поэтому
-// проверка «есть ли слой» и есть выключатель: отдельного флага
+// libVkLayer_khronos_validation.so (выпуски Khronos
+// Vulkan-ValidationLayers для Android) в app/src/main/jniLibs/arm64-v8a
+// и пересобрать отладочный APK: в релизный этот каталог не попадает
+// (app/build.gradle), а check_apk.py не пропустит слой в релизе.
+// Поэтому проверка «есть ли слой» и есть выключатель: отдельного флага
 // сборки не нужно, а забыть его переключить невозможно.
 bool Context::createInstance(const platform::Window& window) {
     std::vector<const char*> exts;

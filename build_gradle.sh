@@ -17,6 +17,7 @@ cd "$PROJ"
 
 MODE="release"
 INSTALL=0
+APK_KIND=""
 for arg in "$@"; do
     case "$arg" in
         debug)   MODE="debug" ;;
@@ -56,12 +57,19 @@ elif [ ! -f app/release.keystore ]; then
 else
     ./gradlew :app:assembleRelease
     APK=$(find app/build/outputs/apk/release -name "*.apk" | head -1)
+    APK_KIND="--release"
 fi
 
 if [ -z "$APK" ]; then
     echo "✗ APK не найден"
     exit 1
 fi
+
+# Собранный APK — на требования магазина и на то, без чего он падает при
+# старте: .so на страницах 16 КБ и несжатые, точка входа, состав, в
+# релизе — ничего лишнего (tools/hostcheck/check_apk.py). GitHub Actions,
+# где такие проверки шли раньше, не используются (DECISIONS.md, Р12).
+python3 tools/hostcheck/check_apk.py "$APK" $APK_KIND || exit 1
 
 echo ""
 echo "✓ APK готов: $APK"

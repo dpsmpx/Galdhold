@@ -96,11 +96,18 @@ android {
     }
 
     sourceSets {
-        main {
-            // Нативную библиотеку собирает CMake; в jniLibs кладут
-            // вручную то, что идёт в APK готовым, — например, слой
-            // проверки Vulkan (vk/vk_context.cpp, createInstance).
+        // Готовые .so из src/main/jniLibs (в Git их нет) — только в
+        // отладочный APK: это слой проверки Vulkan (vk/vk_context.cpp,
+        // createInstance), а он включается сам, если лежит в APK. В
+        // релизе — только то, что собрал CMake, и libc++_shared из NDK:
+        // чужую готовую .so никто не выравнивал на 16 КБ, а слой
+        // проверки замедлил бы игру (tools/hostcheck/check_apk.py ловит
+        // и то и другое).
+        debug {
             jniLibs.srcDirs = ['src/main/jniLibs']
+        }
+        main {
+            jniLibs.srcDirs = []
             // Java игры и Java движка: активность движка во весь экран
             // (voxel.engine.EngineActivity), от неё — активность игры.
             java.srcDirs    = ['src/main/java', 'src/main/cpp/src/platform/android/java']

@@ -27,6 +27,9 @@ Console или на телефоне с Android 16:
     ориентацию игры) и enableOnBackInvokedCallback="true", а активность
     движка ловит «Назад» обратным вызовом: с API 36 KEYCODE_BACK не
     приходит.
+
+Собранный APK проверяет check_apk.py (build_gradle.sh зовёт её после
+сборки); её самопроверка идёт здесь.
 """
 import os
 import re
@@ -312,10 +315,19 @@ def main():
             print('      ' + p)
         return 1
 
+    # Собранный APK проверяет check_apk.py (build_gradle.sh): APK в сессии
+    # собирают только по запросу автора, поэтому поломка самой проверки
+    # должна всплыть здесь, раньше сборки.
+    import check_apk
+    apk_ok, apk_cases = check_apk.self_test()
+    if not apk_ok:
+        print('  ✗ проверка собранного APK (check_apk.py) пропускает поломки — см. выше')
+        return 1
+
     print('  вызовов NDK проверено: %d, минимальный API %d — расхождений нет; '
           'targetSdk %d, страницы 16 КБ, «Назад» и вырез — по требованиям магазина; '
-          'System.loadLibrary — до super.onCreate'
-          % (checked, target, STORE_TARGET_SDK))
+          'System.loadLibrary — до super.onCreate; проверка APK — самопроверка %d случаев'
+          % (checked, target, STORE_TARGET_SDK, apk_cases))
     return 0
 
 
