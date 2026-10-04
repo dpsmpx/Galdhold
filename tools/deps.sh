@@ -42,18 +42,24 @@ SDL_COMMIT=fa2c02bb6e21974a89ea9824bc53c9932abe5f9c     # release-3.4.16
 ZLIB_COMMIT=51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf    # v1.3.1
 
 # Отслеживаемые файлы клона $1 — ровно коммит и правка $2 (без правки —
-# ровно коммит). Индекс клона ставится на коммит с правкой, и рабочие
-# файлы сверяются с ним: любая другая правка, в тех же файлах или
-# других, — расхождение.
+# ровно коммит). Временный индекс ставится на коммит с правкой, и
+# рабочие файлы сверяются с ним: любая другая правка, в тех же файлах
+# или других, — расхождение. Индекс самого клона не трогается: сверка
+# только читает, и параллельный запуск (hostcheck в фоне, сборка
+# Windows) или забытый index.lock не выдаёт верный клон за испорченный.
 as_pinned() {
-    local dir="$1" patch="$2"
+    local dir="$1" patch="$2" tmp rc
     if [ -z "$patch" ]; then
         git -C "$dir" diff --quiet HEAD 2>/dev/null
         return
     fi
-    git -C "$dir" read-tree HEAD 2>/dev/null &&
-    git -C "$dir" apply --cached "$patch" 2>/dev/null &&
-    git -C "$dir" diff --quiet 2>/dev/null
+    tmp="$(mktemp -d)" || return 1
+    GIT_INDEX_FILE="$tmp/index" git -C "$dir" read-tree HEAD 2>/dev/null &&
+    GIT_INDEX_FILE="$tmp/index" git -C "$dir" apply --cached "$patch" 2>/dev/null &&
+    GIT_INDEX_FILE="$tmp/index" git -C "$dir" diff --quiet 2>/dev/null
+    rc=$?
+    rm -rf "$tmp"
+    return "$rc"
 }
 
 # Положить правку $2 на чистый клон $1 и сверить.

@@ -70,7 +70,7 @@ void Gallery::build(GalleryModel& m) {
     const f32 x = px + pad, iw = pw - pad * 2.f;
     GalleryModel* mp = &m;
     button_ = toggle_ = ui::Rect{};
-    panelRight_ = safeLeft();
+    panelRight_ = 0.f;
 
     if (m.showWidgets) {
         panelRight_ = px + pw;
@@ -139,12 +139,16 @@ void Gallery::build(GalleryModel& m) {
     buildControls(m);
 
     // ---- Строка состояния: снизу по всей ширине ----
-    // Подложка — до краёв экрана, под вырез тоже; текст — вне его.
+    // Подложка — до краёв экрана, под вырез тоже; текст — вне его: с
+    // начала области и обрезан по её правому краю (длинная строка
+    // уходила за экран и раньше).
     const f32 sh = ui_.lineStep(2.f) + pad;
     const f32 sy = safeBottom() - sh;
     ui_.rect(0.f, sy, (f32)w_, (f32)h_ - sy, t.backdrop);
     statusX_ = m.showWidgets ? px + pw + pad : safeLeft() + pad;
+    ui_.setClip({ statusX_, sy, std::max(0.f, safeRight() - pad - statusX_), (f32)h_ - sy });
     ui_.text(mp->status, statusX_, sy + pad * 0.5f, 2.f, t.text);
+    ui_.clearClip();
 
     ui_.endFrame();
 }

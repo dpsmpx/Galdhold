@@ -117,8 +117,10 @@ public:
     ui::Rect controlRect(Control c) const { return controls_[(u32)c]; }
     /// Радиус стика в пикселях: палец дальше — стик до упора.
     f32 stickRadius() const { return ui_.dp(56.f); }
-    /// Правый край панели виджетов: касание левее — не стик. Панель
-    /// спрятана — край выреза слева (без выреза 0).
+    /// Правый край панели виджетов: касание левее — не стик. 0 —
+    /// панель спрятана: стик заводится от самого края экрана, и у
+    /// выреза тоже (палец ложится у края), а кольцо отодвигает
+    /// stickCenterFor.
     f32 panelRight() const { return panelRight_; }
     i32 screenW() const { return w_; }
     i32 screenH() const { return h_; }
@@ -128,8 +130,10 @@ public:
     f32 safeRight() const  { return (f32)w_ - safeR_; }
     f32 safeBottom() const { return (f32)h_ - safeB_; }
     /// Куда встанет центр кольца стика, если палец коснулся (x, y):
-    /// под пальцем — или ближе всего к нему, но так, чтобы кольцо не
-    /// заходило под вырез (как TouchInput::joystickCenterFor у игры).
+    /// под пальцем — или ближе всего к нему, но так, чтобы кольцо
+    /// целиком лежало в области вне выреза (и не уходило за край
+    /// экрана). Так же игра отодвигает кольцо от пояса
+    /// (TouchInput::joystickCenterFor).
     void stickCenterFor(f32 x, f32 y, f32& cx, f32& cy) const;
     /// Строка состояния на этом кадре: где начинается её текст.
     f32 statusTextX() const { return statusX_; }
