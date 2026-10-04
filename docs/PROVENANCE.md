@@ -60,7 +60,7 @@
 | компонент ГИС | нет |
 | реферат | 854 знака (предел поля — 900) |
 | депонируемые материалы | PDF/A-2b, 31 страница: титульный лист и фрагменты `src/main.cpp`, `src/settlement/settlement.cpp`, `src/world/terrain.cpp`, `shaders/voxel.frag` |
-| пересобрать | `python3 tools/evidence/rospatent.py --holder "<ФИО>" --author "<ФИО>" --commit fbed5d80552bc330902ab3ffb242117fd9b738b0` (нужен LibreOffice Writer) |
+| пересобрать | `python3 tools/evidence/rospatent.py --holder "<ФИО>" --author "<ФИО>" --name VoxelRPG --commit fbed5d80552bc330902ab3ffb242117fd9b738b0` (нужен LibreOffice Writer; `--name VoxelRPG` — заявка подана под этим названием, по умолчанию скрипт берёт Galdhold) |
 | свидетельство | — (номер и дата — вписать, ожидается примерно через два месяца) |
 
 Документы об оплате и квитанции — у автора, не в репозитории.

@@ -316,7 +316,9 @@ Reddit и Discord (§8); пункт 1 — за автором перед зая�
 - **Не меняется:** имя репозитория и `3DOWVRPG` в именах файлов
   `ROADMAP/` (за автором, настройки GitHub); движок (`voxel_engine`,
   `voxel.engine`); записи о прошлом (`docs/CHANGELOG.md`,
-  `docs/archive/`, `docs/evidence/`, история `DECISIONS.md`).
+  `docs/archive/`, `docs/evidence/`, `docs/audits/`, история
+  `DECISIONS.md`, заявка в Роспатент, релиз `latest-apk`); `LICENSE_ru`
+  и `LICENSE` — до юриста, переименование — в черновике 1.2.
 - **Для телефона** новый `applicationId` — новое приложение: старое
   `com.voxelrpg.game` с его сохранениями остаётся рядом, пока его не
   удалить (совместимость не нужна — `CLAUDE.md`).

@@ -341,10 +341,12 @@ jobs:
               echo "✗ в libpolygon.so нет ANativeActivity_onCreate: NativeActivity не найдёт точку входа"
               exit 1
           fi
-          # Пути __FILE__ не в счёт: клон в каталоге Galdhold/ — не ссылка движка на игру.
-          if strings -a "$SO" | grep -i 'galdhold' | grep -qv '/'; then
+          # Пути к исходникам (__FILE__) не в счёт: клон в каталоге Galdhold/ —
+          # не ссылка движка на игру; имя класса JNI com/dpsmpx/galdhold/… — ссылка.
+          SRC_PATH='/[^ ]*\.(c|cc|cpp|h|hpp|inl)$'
+          if strings -a "$SO" | grep -i 'galdhold' | grep -Evq "$SRC_PATH"; then
               echo "✗ в библиотеке полигона есть имя игры — движок ссылается на Galdhold:"
-              strings -a "$SO" | grep -i 'galdhold' | grep -v '/' | head -5
+              strings -a "$SO" | grep -i 'galdhold' | grep -Ev "$SRC_PATH" | head -5
               exit 1
           fi
           echo "✓ APK полигона: библиотека движка с точкой входа, шейдеры, палитра, игры нет"

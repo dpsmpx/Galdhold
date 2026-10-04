@@ -685,8 +685,8 @@ GitHub, или GitHub CLI под своим аккаунтом (один раз 
 
 ```bash
 gh release download latest-apk -R dpsmpx/3D_Voxel_OpenWorld_RPG \
-    -p Galdhold-debug.apk --clobber
-adb install -r Galdhold-debug.apk     # или открыть файл на телефоне
+    -p VoxelRPG-debug.apk --clobber
+adb install -r VoxelRPG-debug.apk     # или открыть файл на телефоне
 ```
 
 Рядом лежит `libnative-lib-unstripped.so.gz` — по ней `tools/symbolize.sh`
@@ -808,7 +808,7 @@ S: --- этап: система рендера
 причина в самом APK (не загрузилась библиотека, не найдена точка
 входа). Тогда сравните с заведомо рабочим APK из GitHub Actions:
 вкладка Actions → последний успешный прогон → артефакт
-`Galdhold-debug`.
+`VoxelRPG-debug`.
 
 #### Звук и Android 7
 
@@ -1464,7 +1464,7 @@ source**. **С 1 октября 2026 репозиторий закрыт**
 посторонним — только по письменному разрешению. Все права защищены.
 
 Версии, которые до закрытия были опубликованы с файлами лицензии,
-остаются у получивших их на условиях **Galdhold Proprietary
+остаются у получивших их на условиях **VoxelRPG Proprietary
 Source-Available License 1.1** — она лежит в корне: официальный текст
 — русский, [LICENSE_ru](LICENSE_ru); английский, [LICENSE](LICENSE), —
 перевод, при расхождениях приоритет у русского. Она разрешает изучать
@@ -1477,7 +1477,7 @@ Source-Available License 1.1** — она лежит в корне: официа
 ### Использованные библиотеки
 
 Сторонние библиотеки распространяются на собственных лицензиях, и
-лицензия Galdhold их не меняет:
+лицензия VoxelRPG их не меняет:
 
 - **GLM** — MIT, https://github.com/g-truc/glm
 - **EnTT** — MIT, https://github.com/skypjack/entt

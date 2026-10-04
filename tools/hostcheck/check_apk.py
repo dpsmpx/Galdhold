@@ -58,15 +58,27 @@ def shader_assets():
                   if f.endswith(('.vert', '.frag')))
 
 
+def packed_asset(name, is_dir):
+    """Пакует ли AGP файл или каталог ассетов: шаблон ignoreAssetsPattern
+    по умолчанию — !.svn:!.git:!.ds_store:!*.scc:.*:<dir>_*:!CVS:
+    !thumbs.db:!picasa.ini:!*~ (без учёта регистра)."""
+    n = name.lower()
+    if n.startswith('.') or n.endswith(('.scc', '~')):
+        return False
+    if n in ('cvs', 'thumbs.db', 'picasa.ini'):
+        return False
+    return not (is_dir and n.startswith('_'))
+
+
 def source_assets(*dirs):
-    """Файлы каталогов assets.srcDirs — так они лежат в APK (имена с
-    точкой в начале gradle не пакует)."""
+    """Файлы каталогов assets.srcDirs — так они лежат в APK."""
     out = []
     for d in dirs:
         base = os.path.join(PROJ, d)
-        for root, _dirs, files in os.walk(base):
+        for root, subdirs, files in os.walk(base):
+            subdirs[:] = [s for s in subdirs if packed_asset(s, True)]
             out += ['assets/' + os.path.relpath(os.path.join(root, f), base).replace(os.sep, '/')
-                    for f in files if not f.startswith('.')]
+                    for f in files if packed_asset(f, False)]
     return sorted(out)
 
 
@@ -210,12 +222,17 @@ def check(path, release=False, raster=True):
     return kind, bad
 
 
+# Путь к исходнику — то, что вшивает __FILE__ (core/log.h,
+# vk/vk_context.cpp). Другие строки с «/» — например, имя класса JNI
+# com/dpsmpx/galdhold/… — это ссылка на игру, их не пропускать.
+SOURCE_PATH = re.compile(rb'/\S*\.(?:c|cc|cpp|h|hpp|inl)$')
+
+
 def game_name_refs(data):
-    """Строки библиотеки с именем игры, кроме путей: движок вшивает
-    __FILE__ (core/log.h, vk/vk_context.cpp), и клон в каталоге
-    `Galdhold/` дал бы ложный провал."""
+    """Строки библиотеки с именем игры, кроме путей к исходникам: клон в
+    каталоге `Galdhold/` не должен давать ложный провал."""
     return [s for s in re.findall(rb'[\x20-\x7e]{4,}', data)
-            if b'galdhold' in s.lower() and b'/' not in s]
+            if b'galdhold' in s.lower() and not SOURCE_PATH.search(s)]
 
 
 # ------------------------------------------------------------- самопроверка
@@ -325,6 +342,9 @@ def _self_test(d):
                'libc++_shared.so': fake_elf()})
     case('путь клона с именем игры в полигоне — можно', True, kind='polygon',
          libs={'libpolygon.so': fake_elf(pad=p_big, tail=b'\0/home/a/Galdhold/app/src/main/cpp/src/core/log.cpp\0'),
+               'libc++_shared.so': fake_elf()})
+    case('класс JNI игры в полигоне ловится', False, 'имя игры', kind='polygon',
+         libs={'libpolygon.so': fake_elf(pad=p_big, tail=b'\0com/dpsmpx/galdhold/MainActivity\0'),
                'libc++_shared.so': fake_elf()})
 
     failed = [c for c in cases if not c[1]]

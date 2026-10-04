@@ -554,7 +554,12 @@ Linux) и без окна. Это не значит, что игра выход�
   - имена движка (`voxel_engine`, пакет `voxel.engine`) — это имя
     движка, а не игры;
   - записи о прошлом пишут его как было: раздел 8, `docs/CHANGELOG.md`,
-    `docs/archive/`, `docs/evidence/`.
+    `docs/archive/`, `docs/evidence/`, `docs/audits/` (срезы на дату:
+    задачи из них выполняются уже под новыми именами), заявка в
+    Роспатент под VoxelRPG (`docs/PROVENANCE.md`), опубликованный
+    релиз `latest-apk` (`VoxelRPG-debug.apk`);
+  - `LICENSE_ru` и `LICENSE` (1.1) — до ответа юриста (`TODO.md`,
+    «Лицензия 1.2»): переименование записано в черновик 1.2.
 - **Проверка 4 октября 2026** (подробно —
   [`NAME_CANDIDATES.md`](./NAME_CANDIDATES.md), §8). Точных совпадений
   нет в вебе, а напрямую — в Steam, Google Play, App Store, itch.io,
