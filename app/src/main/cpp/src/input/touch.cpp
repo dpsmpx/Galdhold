@@ -155,6 +155,13 @@ bool TouchInput::isButtonHeld(u32 id) const {
 
 
 
+void TouchInput::setButtonPlace(u32 id, glm::vec2 centerNdc, f32 radiusPx) {
+    if (Button* b = findButton(id)) {
+        b->center   = centerNdc;
+        b->radiusPx = radiusPx;
+    }
+}
+
 void TouchInput::setButtonOffset(u32 id, glm::vec2 offsetNdc) {
     if (Button* b = findButton(id)) b->userOffset = offsetNdc;
 }

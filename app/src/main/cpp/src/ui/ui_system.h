@@ -446,6 +446,9 @@ public:
 
     /// Единственный источник геометрии: и отрисовка, и касание.
     const HudLayout& layout() const { return layout_; }
+    /// Сколько раз раскладка пересобиралась: сменился — пора
+    /// переставить то, что взяло из неё числа (кнопки TouchInput).
+    u32 hudLayoutVersion() const { return hudLayoutVersion_; }
 
     /// Куда складывать всё, что вышло на экран буквами.
     /// См. UiContext::setTextSink. В игре не зовётся.
@@ -1729,6 +1732,7 @@ private:
     Rect       hudHintRect_{};
     bool       hudHintsChanged_ = false;
     void       rebuildLayout();
+    u32        hudLayoutVersion_ = 0;
     VkDevice   dev_ = VK_NULL_HANDLE;
 
     /// Скролл

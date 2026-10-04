@@ -14,8 +14,9 @@ namespace ui {
 /// Безопасная зона: отступы от краёв экрана в точках, по физическим
 /// сторонам экрана — вырез камеры (platform::Window::safeArea). С
 /// targetSdk 35 окно всегда заходит под вырез, и отступы приходят из
-/// системы (UiSystem::setSafeInsets); все привязанные к краю элементы
-/// отступают от них в одном месте — здесь.
+/// системы (UiSystem::setSafeInsets); элементы HUD отступают от них
+/// здесь, остальные — от физических краёв HudLayout::safeLeft и
+/// соседей.
 struct SafeInsets {
     f32 left = 0.f, top = 0.f, right = 0.f, bottom = 0.f;
 };
@@ -90,14 +91,14 @@ constexpr u32 PAD_BUTTON_COUNT =
 class HudLayout {
 public:
     HudLayout() = default;
-    /// si — по физическим сторонам экрана. Раскладка левши строится как
-    /// обычная и отражается в конце (flip), поэтому отступы ей — тоже
-    /// отражённые: иначе вырез слева доставался бы правому краю, а
-    /// кнопки отражались бы ровно под камеру.
+    /// si — по физическим сторонам экрана, так и хранятся. Раскладка
+    /// левши строится как обычная и отражается в конце (flip), поэтому
+    /// края для расчёта до отражения (закрытые left()/right()) берут
+    /// отступы переставленными: иначе вырез слева доставался бы правому
+    /// краю, а кнопки отражались бы ровно под камеру.
     HudLayout(f32 screenW, f32 screenH, theme::Metrics m, SafeInsets si,
               bool mirrored = false)
-        : w_(screenW), h_(screenH), m_(m.fittedTo(screenW, screenH)),
-          si_(si),
+        : w_(screenW), h_(screenH), m_(m.fittedTo(screenW, screenH)), si_(si),
           mirror_(mirrored) {}
 
     /// Раскладка для левши: зеркалится ВЕСЬ экран, а не одни кнопки.
@@ -126,13 +127,27 @@ private:
     }
     f32 flipX(f32 x) const { return mirror_ ? w_ - x : x; }
 
+    // ---- края рабочей области — до отражения ----
+    //
+    // Только для расчёта внутри раскладки: прямоугольник строится от
+    // этих краёв как у правши и отражается flip. У левши левый и правый
+    // отступ здесь переставлены — после отражения вырез окажется там,
+    // где он на самом деле. Снаружи края читаются физическими —
+    // safeLeft() и соседи.
+    f32 left()   const { return mirror_ ? si_.right : si_.left; }
+    f32 top()    const { return si_.top; }
+    f32 right()  const { return w_ - (mirror_ ? si_.left : si_.right); }
+    f32 bottom() const { return h_ - si_.bottom; }
+
 public:
 
-    // ---- края рабочей области ----
-    f32 left()   const { return si_.left; }
-    f32 top()    const { return si_.top; }
-    f32 right()  const { return w_ - si_.right; }
-    f32 bottom() const { return h_ - si_.bottom; }
+    // ---- края рабочей области на экране ----
+    /// Физические края области вне выреза, в точках экрана, — для всех,
+    /// кто кладёт что-то у края сам (подсказки, пузыри).
+    f32 safeLeft()   const { return si_.left; }
+    f32 safeTop()    const { return si_.top; }
+    f32 safeRight()  const { return w_ - si_.right; }
+    f32 safeBottom() const { return h_ - si_.bottom; }
 
     // ---- полоса опыта: во всю рабочую ширину, вверху ----
     Rect xpBar() const {
@@ -154,10 +169,12 @@ public:
         const f32 wdt = dp(LOADING_W_DP);
         const f32 hgt = dp(LOADING_H_DP);
         const Rect xb = xpBar();
-        // По центру рабочей области; зеркалить не нужно — центр
-        // симметричен, и flip оставил бы плашку на месте.
-        return { left() + (right() - left() - wdt) * 0.5f,
-                 xb.y + xb.h + dp(theme::SPACE_M_DP), wdt, hgt };
+        // По центру рабочей области — через flip, как всё остальное:
+        // у левши отступы выреза переставлены (left/right до
+        // отражения), и середина между ними без отражения съехала бы
+        // к вырезу.
+        return flip({ left() + (right() - left() - wdt) * 0.5f,
+                      xb.y + xb.h + dp(theme::SPACE_M_DP), wdt, hgt });
     }
 
     // ---- полоса цели: сверху по центру, под плашкой подгрузки ----
@@ -191,9 +208,10 @@ public:
     Rect targetBar() const {
         const f32 wdt = dp(TARGET_W_DP);
         const Rect xb = xpBar();
-        // Зеркалить не нужно: середина симметрична.
-        return { left() + (right() - left() - wdt) * 0.5f,
-                 xb.y + xb.h + dp(theme::SPACE_M_DP), wdt, dp(TARGET_H_DP) };
+        // Через flip: середина между отступами выреза, а они у левши
+        // переставлены (см. loadingPanel).
+        return flip({ left() + (right() - left() - wdt) * 0.5f,
+                      xb.y + xb.h + dp(theme::SPACE_M_DP), wdt, dp(TARGET_H_DP) });
     }
 
     // ---- полосы ресурсов: слева под опытом ----
@@ -413,7 +431,8 @@ public:
     Rect pickupRow() const {
         const Rect hb = hotbar();
         const f32 h = dp(PICKUP_ROW_H_DP);
-        return { left(), hb.y - dp(theme::SPACE_XS_DP) - h, right() - left(), h };
+        // Через flip: от отступа до отступа, а они у левши переставлены.
+        return flip({ left(), hb.y - dp(theme::SPACE_XS_DP) - h, right() - left(), h });
     }
     static constexpr f32 PICKUP_ROW_H_DP = 26.f;
 
@@ -669,7 +688,12 @@ public:
         const f32 sw = right() - left(), sh = bottom() - top();
         const f32 cw = std::min(dp(theme::CANVAS_W_DP), sw);
         const f32 ch = std::min(dp(theme::CANVAS_H_DP), sh);
-        return { left() + std::floor((sw - cw) * 0.5f), top() + std::floor((sh - ch) * 0.5f), cw, ch };
+        // Через flip: середина между отступами выреза, у левши они
+        // переставлены (left/right до отражения); x — по целому пикселю
+        // и после отражения.
+        Rect r = flip({ left() + std::floor((sw - cw) * 0.5f), top() + std::floor((sh - ch) * 0.5f), cw, ch });
+        r.x = std::floor(r.x);
+        return r;
     }
 
     /// Тот же HUD на опорном холсте: та же точка и те же признаки,
@@ -1070,8 +1094,8 @@ public:
         // На низком экране — в полосе цели, по середине (questOnTop).
         if (questOnTop()) {
             const f32 wdt = dp(TRACKER_W_DP);
-            return { left() + (right() - left() - wdt) * 0.5f, targetBar().y,
-                     wdt, dp(TRACKER_H_DP) };
+            return flip({ left() + (right() - left() - wdt) * 0.5f, targetBar().y,
+                          wdt, dp(TRACKER_H_DP) });
         }
         const Rect air = airBar();
         return { air.x, air.y + air.h + dp(theme::SPACE_M_DP),

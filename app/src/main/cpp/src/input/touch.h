@@ -199,6 +199,10 @@ public:
     f32       buttonRadiusPx(u32 id) const;
 
     // ---- Настройка раскладки (ТЗ 5.2) ----
+    /// Новое штатное место кнопки (NDC, до зеркала) и радиус — когда
+    /// раскладка экрана пересобралась: вырез, поворот, левша, масштаб.
+    /// Сдвиг и размер игрока, нажатие и подпись остаются.
+    void      setButtonPlace(u32 id, glm::vec2 centerNdc, f32 radiusPx);
     /// Сдвиг кнопки относительно штатного места, в NDC.
     void      setButtonOffset(u32 id, glm::vec2 offsetNdc);
     glm::vec2 buttonOffset(u32 id) const;

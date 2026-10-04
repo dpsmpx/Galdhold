@@ -456,6 +456,8 @@ struct Engine final : platform::App {
 
     /// id кнопок по слотам настроек — для применения раскладки.
     u32 buttonIds_[cfg::Settings::BUTTON_SLOTS] = {};
+    /// Версия раскладки HUD, по которой стоят кнопки (placeButtons).
+    u32 placedHudLayout_ = 0;
 
     // ---- Мышь на компьютере (К5, W3) ----
     //
@@ -2542,6 +2544,7 @@ struct Engine final : platform::App {
         buttonIds_[cfg::Btn_UseItem]  = btnUseItem_;
         buttonIds_[cfg::Btn_Camera]   = btnCamera_;
         buttonIds_[cfg::Btn_Dash]     = btnDash_;
+        placedHudLayout_ = ui->hudLayoutVersion();
 
         // Перетаскивание кнопки сразу сохраняется в настройки.
         // Отпущенная кнопка уходит в черновик редактора, а не в файл:
@@ -2555,6 +2558,15 @@ struct Engine final : platform::App {
         });
 
         applyInputSettings();
+    }
+
+    /// Кнопки — на места из текущей раскладки HUD, если она
+    /// пересобралась с тех пор, как их ставили: вырез переезжает при
+    /// повороте на 180°, рука и масштаб меняются в настройках на ходу.
+    void placeButtons() {
+        if (!ui || ui->hudLayoutVersion() == placedHudLayout_) return;
+        input::placeButtons(touch, ui->layout(), buttonIds_);
+        placedHudLayout_ = ui->hudLayoutVersion();
     }
 
     /// Переносит настройки управления в TouchInput. Вызывается при
@@ -4057,6 +4069,7 @@ struct Engine final : platform::App {
         if (ui) {
             const platform::SafeArea sa = window_.safeArea();
             ui->setSafeInsets({ (f32)sa.left, (f32)sa.top, (f32)sa.right, (f32)sa.bottom });
+            placeButtons();
         }
         if (boot_ != Boot::Off) { bootFrame(); return; }
         updateMouseCapture();

@@ -27,6 +27,9 @@ Console или на телефоне с Android 16:
     ориентацию игры) и enableOnBackInvokedCallback="true", а активность
     движка ловит «Назад» обратным вызовом: с API 36 KEYCODE_BACK не
     приходит.
+
+Собранный APK проверяет check_apk.py (build_gradle.sh зовёт её после
+сборки); её самопроверка идёт здесь.
 """
 import os
 import re
@@ -228,7 +231,40 @@ def check_store():
     for need in ('registerOnBackInvokedCallback', 'nativeSafeInsets', 'layoutInDisplayCutoutMode'):
         if need not in java:
             bad.append('%s: нет %s' % (os.path.relpath(ENGINE_ACTIVITY, PROJ), need))
+    if not loads_library_first(java):
+        bad.append('%s: onCreate не вызывает System.loadLibrary до super.onCreate — '
+                   'вызовы Java -> C++ (nativeSafeInsets, nativeBack) упадут '
+                   'с UnsatisfiedLinkError' % os.path.relpath(ENGINE_ACTIVITY, PROJ))
     return bad
+
+
+def java_body(java, head):
+    """Тело метода, чей заголовок подходит под head, — до парной «}»."""
+    m = re.search(head + r'[^{;]*\{', java)
+    if not m:
+        return None
+    depth, i = 1, m.end()
+    while i < len(java) and depth:
+        depth += {'{': 1, '}': -1}.get(java[i], 0)
+        i += 1
+    return java[m.end():i - 1]
+
+
+def loads_library_first(java):
+    """System.loadLibrary — в onCreate до super.onCreate, прямо или через
+    свой метод. NativeActivity открывает библиотеку в обход него, и ART не
+    видит в ней функций Java_*: без вызова приложение падает при старте."""
+    body = java_body(java, r'void\s+onCreate\s*\(')
+    if body is None or 'super.onCreate' not in body:
+        return False
+    before = body[:body.index('super.onCreate')]
+    if 'System.loadLibrary(' in before:
+        return True
+    for name in re.findall(r'\b(\w+)\s*\(\s*\)\s*;', before):
+        inner = java_body(java, r'void\s+' + re.escape(name) + r'\s*\(\s*\)')
+        if inner and 'System.loadLibrary(' in inner:
+            return True
+    return False
 
 
 def main():
@@ -279,9 +315,19 @@ def main():
             print('      ' + p)
         return 1
 
+    # Собранный APK проверяет check_apk.py (build_gradle.sh): APK в сессии
+    # собирают только по запросу автора, поэтому поломка самой проверки
+    # должна всплыть здесь, раньше сборки.
+    import check_apk
+    apk_ok, apk_cases = check_apk.self_test()
+    if not apk_ok:
+        print('  ✗ проверка собранного APK (check_apk.py) пропускает поломки — см. выше')
+        return 1
+
     print('  вызовов NDK проверено: %d, минимальный API %d — расхождений нет; '
-          'targetSdk %d, страницы 16 КБ, «Назад» и вырез — по требованиям магазина'
-          % (checked, target, STORE_TARGET_SDK))
+          'targetSdk %d, страницы 16 КБ, «Назад» и вырез — по требованиям магазина; '
+          'System.loadLibrary — до super.onCreate; проверка APK — самопроверка %d случаев'
+          % (checked, target, STORE_TARGET_SDK, apk_cases))
     return 0
 
 

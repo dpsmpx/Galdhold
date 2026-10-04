@@ -369,7 +369,7 @@ Rect UiSystem::drawHudBubble(const Rect& box, bool round, const std::string& nam
     const f32 pad = layout_.dp(theme::SPACE_S_DP);
     const f32 gap = layout_.dp(theme::SPACE_M_DP);
     const f32 maxW = std::min(layout_.dp(HUD_BUBBLE_W_DP),
-                              (layout_.right() - layout_.left()) * 0.45f);
+                              (layout_.safeRight() - layout_.safeLeft()) * 0.45f);
     // Ширина — по самой длинной строке, а не всегда предельная:
     // «Меню» в пузыре на полэкрана читалось бы как заголовок.
     f32 textW = ui_.textWidth(name, theme::TEXT_BODY);
@@ -399,10 +399,10 @@ Rect UiSystem::drawHudBubble(const Rect& box, bool round, const std::string& nam
     busy.push_back(layout_.pickupRow());
     busy.push_back(layout_.hudLeftColumn());
     const f32 cx = box.x + box.w * 0.5f, cy = box.y + box.h * 0.5f;
-    const f32 midX = (layout_.left() + layout_.right()) * 0.5f;
+    const f32 midX = (layout_.safeLeft() + layout_.safeRight()) * 0.5f;
     const bool inLeft = cx > midX;
-    const f32 x0 = layout_.left() + pad, x1 = layout_.right() - pad;
-    const f32 y0 = layout_.top() + pad, y1 = layout_.bottom() - pad;
+    const f32 x0 = layout_.safeLeft() + pad, x1 = layout_.safeRight() - pad;
+    const f32 y0 = layout_.safeTop() + pad, y1 = layout_.safeBottom() - pad;
     const f32 ys[] = { cy - h * 0.5f, box.y - gap - h, box.y + box.h + gap,
                        box.y + box.h - h, box.y, box.y - gap - h * 2.f,
                        box.y - gap * 2.f - h * 3.f };

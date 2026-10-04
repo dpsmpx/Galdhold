@@ -88,6 +88,7 @@ void UiSystem::rebuildLayout() {
     // кнопки уезжали налево, туда же, где джойстик.
     layout_ = HudLayout((f32)screenW_, (f32)screenH_, m, safe_,
                         !cfg::settingsConst().joystickLeftHanded);
+    ++hudLayoutVersion_;
     layout_.setPadOnHud(padOnHud_);
     // Буквы — по той же мерке, что раскладка: плотность, масштаб
     // интерфейса игрока и ужатие под маленький экран.
@@ -1115,14 +1116,14 @@ void UiSystem::drawNavHints() {
     // нет: закрыть кнопку хуже, чем не подсказать.
     // У главного меню листа нет — полоса под его столбцом, у кнопок.
     const Rect sheet = layout_.menuSheet();
-    const f32 cx = (layout_.left() + layout_.right()) * 0.5f;
+    const f32 cx = (layout_.safeLeft() + layout_.safeRight()) * 0.5f;
     const bool mainMenu = screen == Screen::MainMenu && !confirm.active;
     const Rect column = mainMenu ? mainMenuLayout().panel : Rect{ cx, 0.f, 0.f, 0.f };
     const Rect cand[] = {
-        mainMenu ? Rect{ column.x + (column.w - w) * 0.5f, layout_.bottom() - h, w, h }
-                 : Rect{ cx - w * 0.5f, std::min(sheet.y + sheet.h + padY, layout_.bottom() - h), w, h },
-        { layout_.right() - w, layout_.bottom() - h, w, h },
-        { layout_.right() - w, layout_.top(), w, h },
+        mainMenu ? Rect{ column.x + (column.w - w) * 0.5f, layout_.safeBottom() - h, w, h }
+                 : Rect{ cx - w * 0.5f, std::min(sheet.y + sheet.h + padY, layout_.safeBottom() - h), w, h },
+        { layout_.safeRight() - w, layout_.safeBottom() - h, w, h },
+        { layout_.safeRight() - w, layout_.safeTop(), w, h },
     };
     // Рамка фокуса выходит за свою зону — запас только ей: вокруг
     // прочих зон рамки нет.
@@ -1132,7 +1133,7 @@ void UiSystem::drawNavHints() {
     const std::vector<Rect> zones = ui_.interactiveRects();
     const Rect* at = nullptr;
     for (const Rect& c : cand) {
-        if (c.x < layout_.left() - 0.5f || c.x + c.w > layout_.right() + 0.5f) continue;
+        if (c.x < layout_.safeLeft() - 0.5f || c.x + c.w > layout_.safeRight() + 0.5f) continue;
         bool free = !overlaps(c, focusRing);
         for (usize i = 0; free && i < zones.size(); ++i) free = !overlaps(c, zones[i]);
         if (free) { at = &c; break; }

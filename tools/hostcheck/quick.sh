@@ -6,7 +6,8 @@
 #   ./tools/hostcheck/quick.sh Settlement VoxelReader
 #        — проверки игры, в чьём имени есть любая из подстрок
 #   ./tools/hostcheck/quick.sh --engine ChunkPool
-#        — то же для проверок движка
+#        — то же для проверок движка: собираются и линкуются только
+#          исходники движка (cmake/engine_sources.cmake, Р1), без игры
 #   ./tools/hostcheck/quick.sh --build
 #        — только сборка, без прогона
 #   ./tools/hostcheck/quick.sh --tools
@@ -65,6 +66,11 @@ done
 if [ "$SANITIZE" -eq 1 ] && [ "$TOOLS" -eq 1 ]; then
     echo "quick: --tools не сочетается с --sanitize"; exit 2
 fi
+# Инструменты (bench, soak, uishot) линкуются с объектами игры, а с
+# --engine собирается один движок.
+if [ "$ENGINE" -eq 1 ] && [ "$TOOLS" -eq 1 ]; then
+    echo "quick: --tools не сочетается с --engine"; exit 2
+fi
 
 "$PROJ/tools/deps.sh" glm entt tomlplusplus Vulkan-Headers || exit 1
 
@@ -95,6 +101,11 @@ if [ -f "$OUT/flags.sig" ] && [ "$(cat "$OUT/flags.sig")" != "$FLAGS_SIG" ]; the
 fi
 mkdir -p "$OUT/obj" "$OUT/tests-obj"
 printf '%s' "$FLAGS_SIG" > "$OUT/flags.sig"
+# Санитайзер ловит и останавливает — до сборки, а не после зелёного
+# прогона вхолостую (sanitize.sh).
+if [ "$SANITIZE" -eq 1 ]; then
+    sanitizer_probe "$OUT" || exit 1
+fi
 
 # Нужна ли пересборка: нет объекта, нет списка зависимостей или
 # что-то из списка новее объекта.
@@ -120,20 +131,36 @@ compile() {
     echo "$src" >> "$OUT/failed.txt"
 }
 
+# Исходники: с --engine — только движок, тем же списком и разбором, что
+# у run.sh (cmake/engine_sources.cmake): проверки движка не собираются и
+# не линкуются с игрой (Р1). Иначе — всё, кроме платформы компьютера.
+if [ "$ENGINE" -eq 1 ]; then
+    mapfile -t SRC_LIST < <(sed 's/#.*//' "$SRC_DIR/../cmake/engine_sources.cmake" \
+        | grep -oE 'src/[A-Za-z0-9_/.-]+\.cpp' | grep -v '^src/platform/sdl/' \
+        | sed 's|^src/||' | sort)
+else
+    mapfile -t SRC_LIST < <(cd "$SRC_DIR" && find . -name '*.cpp' ! -path './platform/sdl/*' \
+        | sed 's|^\./||' | sort)
+fi
+obj_of() { echo "$OUT/obj/$(echo "${1%.cpp}" | tr '/' '_').o"; }
+SRC_OBJS=()
+for f in "${SRC_LIST[@]}"; do SRC_OBJS+=("$(obj_of "$f")"); done
+
 rm -f "$OUT/failed.txt"
 JOBS=()
-cd "$SRC_DIR"
-while IFS= read -r f; do
-    obj="$OUT/obj/$(echo "${f%.cpp}" | tr '/' '_').o"
+for f in "${SRC_LIST[@]}"; do
+    obj="$(obj_of "$f")"
     stale "$obj" && JOBS+=("$obj|$SRC_DIR/$f|src")
-done < <(find . -name '*.cpp' ! -path './platform/sdl/*' | sed 's|^\./||' | sort)
-cd "$PROJ"
-for f in tools/hostcheck/tests_*.cpp; do
-    obj="$OUT/tests-obj/$(basename "${f%.cpp}").o"
-    stale "$obj" && JOBS+=("$obj|$PROJ/$f|test")
 done
-obj="$OUT/tests-obj/engine_tests.o"
-stale "$obj" && JOBS+=("$obj|$PROJ/tools/hostcheck/engine_tests.cpp|etest")
+if [ "$ENGINE" -eq 1 ]; then
+    obj="$OUT/tests-obj/engine_tests.o"
+    stale "$obj" && JOBS+=("$obj|$PROJ/tools/hostcheck/engine_tests.cpp|etest")
+else
+    for f in "$PROJ"/tools/hostcheck/tests_*.cpp; do
+        obj="$OUT/tests-obj/$(basename "${f%.cpp}").o"
+        stale "$obj" && JOBS+=("$obj|$f|test")
+    done
+fi
 
 echo "quick: пересобрать ${#JOBS[@]} файлов (-j$NPROC)"
 running=0
@@ -155,7 +182,7 @@ fi
 # Предупреждения: у каждого объекта свой .err от последней компиляции,
 # поэтому видны и те, что появились в прошлый, не строгий запуск.
 if [ "$STRICT" -eq 1 ]; then
-    WARNED=$(grep -l "warning:" "$OUT"/obj/*.err 2>/dev/null)
+    WARNED=$(grep -l "warning:" "${SRC_OBJS[@]/%.o/.err}" 2>/dev/null)
     if [ -n "$WARNED" ]; then
         grep -h "warning:" $WARNED | head -20 | sed 's/^/    /'
         echo "✗ Предупреждения считаются ошибкой, как у hostcheck: $(echo "$WARNED" | wc -l) файлов"
@@ -177,15 +204,28 @@ if [ "$ENGINE" -eq 1 ]; then
     TEST_OBJS=("$OUT/tests-obj/engine_tests.o")
 else
     BIN="$OUT/tests"
+    # По исходникам, а не маской *.o: объект удалённого файла проверок
+    # в сборку не попадёт.
     TEST_OBJS=()
-    for f in "$OUT"/tests-obj/tests_*.o; do TEST_OBJS+=("$f"); done
+    for f in "$PROJ"/tools/hostcheck/tests_*.cpp; do
+        TEST_OBJS+=("$OUT/tests-obj/$(basename "${f%.cpp}").o")
+    done
 fi
-"$CXX" "${LINK_FLAGS[@]}" -o "$BIN" "${TEST_OBJS[@]}" "$OUT"/obj/*.o -lz -lpthread -ldl || {
+"$CXX" "${LINK_FLAGS[@]}" -o "$BIN" "${TEST_OBJS[@]}" "${SRC_OBJS[@]}" "$OUT/obj/_stubs.o" \
+        -lz -lpthread -ldl || {
     echo "✗ не слинковалось"; exit 1; }
+# Под санитайзерами — каждый объект правда инструментирован.
+if [ "$SANITIZE" -eq 1 ]; then
+    sanitizer_check_objects "$BIN" "${TEST_OBJS[@]}" "${SRC_OBJS[@]}" || exit 1
+fi
 echo "✓ собрано: $BIN"
 if [ "$TOOLS" -eq 1 ]; then
     "$PROJ/tools/hostcheck/link_tools.sh" "$OUT/obj" "" "$OUT/tools" || exit 1
 fi
 [ "$BUILD_ONLY" -eq 1 ] && exit 0
 
+# Проверки пишут временные файлы в build/hostcheck (у run.sh это $OUT):
+# в свежей рабочей копии его нет, и проверки журнала, буфера обмена и
+# файла сохранения падали бы на первом же прогоне.
+mkdir -p "$PROJ/build/hostcheck"
 cd "$PROJ" && "$BIN" "${FILTER[@]}"

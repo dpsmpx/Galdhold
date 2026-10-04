@@ -247,16 +247,13 @@ compile_files() {
 
 # ---- санитайзеры: помощники шагов «… под ASan и UBSan» ----
 # Сборка и прогон — quick.sh --sanitize (свои объекты в build/quick-san,
-# флаги — sanitize.sh). Нет рантайма — провал, а не пропуск: проверка,
-# которая молча не шла, хуже, чем никакой.
+# флаги — sanitize.sh). Нет рантайма или санитайзер не ловит нарочную
+# ошибку пробы — провал, а не пропуск: проверка, которая молча не шла,
+# хуже, чем никакой. quick.sh --sanitize ещё сверяет, что каждый объект
+# инструментирован (sanitize.sh).
 sanitizerReady() {
     . "$PROJ/tools/hostcheck/sanitize.sh"
-    printf 'int main() { return 0; }\n' > "$OUT/san-probe.cpp"
-    if ! "$CXX" "${SAN_FLAGS[@]}" -o "$OUT/san-probe" "$OUT/san-probe.cpp" 2> "$OUT/san-probe.err"; then
-        echo "✗ Нет рантайма санитайзеров clang (apt-get install libclang-rt-dev):"
-        head -3 "$OUT/san-probe.err" | sed 's/^/    /'
-        return 1
-    fi
+    sanitizer_probe "$OUT"
 }
 # Первая находка санитайзера или проваленная проверка — и хвост журнала.
 sanitizerFail() {
@@ -662,8 +659,11 @@ echo "✓ Под ASan и UBSan: $(grep -E 'итог:' "$OUT/san-game.log" | tail
 
 # Soak — минута настоящей сессии: потоковая подгрузка на планировщике
 # задач, правки блоков, выгрузка чанков, сохранение и загрузка. Тесты
-# так долго и так многопоточно мир не гоняют. Рост памяти под ASan не
-# судится (soak.cpp, SOAK_ASAN): утечки ищет LeakSanitizer.
+# так долго и так многопоточно мир не гоняют. Под ASan RSS растёт от
+# карантина освобождённой памяти, поэтому рост судится по выделенному
+# программой (soak.cpp, SOAK_ASAN: __sanitizer_get_current_allocated_bytes)
+# тем же порогом; LeakSanitizer его не заменяет — он видит только
+# недостижимое при выходе, а не рост кэшей и очередей.
 echo "==> Короткий soak под ASan и UBSan..."
 if ! "$CXX" -std=c++20 -O1 "${SAN_FLAGS[@]}" \
         -D__ANDROID__ -DVK_USE_PLATFORM_ANDROID_KHR \

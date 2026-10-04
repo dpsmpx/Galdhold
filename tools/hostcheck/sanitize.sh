@@ -1,7 +1,8 @@
 # ============================================================
 # sanitize.sh — санитайзеры hostcheck: одни флаги и настройки для
 # run.sh (шаг «Тесты под ASan и UBSan») и quick.sh --sanitize.
-# Подключается через source, сам ничего не запускает.
+# Подключается через source, сам ничего не запускает; sanitizer_probe и
+# sanitizer_check_objects зовут quick.sh --sanitize и run.sh.
 #
 # AddressSanitizer ловит выход за границы, обращение к освобождённому,
 # утечки (LeakSanitizer), порядок инициализации глобальных;
@@ -22,6 +23,83 @@ SAN_FLAGS=(-fsanitize=address,undefined -fno-sanitize=vptr -fno-sanitize-recover
            -fsanitize-ignorelist="$PROJ/tools/hostcheck/sanitize.ignore"
            -fno-omit-frame-pointer -gline-tables-only)
 # Свои настройки из окружения дописываются в конец и перекрывают только
-# названные: целиком набор не заменить, detect_leaks молча не выключить.
+# названные: целиком набор не заменить. Выключенное оттуда (например,
+# detect_leaks=0) ловит sanitizer_probe ниже — шаг падает, а не идёт
+# вхолостую.
 export ASAN_OPTIONS="halt_on_error=1:detect_leaks=1:detect_stack_use_after_return=1:check_initialization_order=1:strict_init_order=1${ASAN_OPTIONS:+:$ASAN_OPTIONS}"
 export UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1${UBSAN_OPTIONS:+:$UBSAN_OPTIONS}"
+
+# ---- проверка самих санитайзеров ----
+#
+# Санитайзер ловит и останавливает: проба нарочно делает три ошибки —
+# выход за границу кучи (ASan), переполнение знакового (UBSan), утечку
+# (LeakSanitizer), — и каждая обязана завершить её ненулевым кодом со
+# своим отчётом. Проба «программа собралась» этого не видела: потерянный
+# флаг или ASAN_OPTIONS=detect_leaks=0 из окружения — и шаг шёл
+# зелёным, ничего не проверяя. $1 — каталог для пробы.
+sanitizer_probe() {
+    local dir="$1" k want
+    mkdir -p "$dir"
+    # Утечка — в своей функции, а её кадр затирается: LeakSanitizer ищет
+    # указатели в стеке консервативно, и брошенный в main указатель он
+    # находил в старом кадре и утечкой не считал.
+    cat > "$dir/san-probe.cpp" <<'PROBE'
+__attribute__((noinline)) static void leak() { int* volatile p = new int[4]; p[0] = 1; }
+__attribute__((noinline)) static void scrub() {
+    volatile char b[8192];
+    for (int i = 0; i < 8192; ++i) b[i] = 0;
+}
+int main(int argc, char** argv) {
+    const char k = argc > 1 ? argv[1][0] : '-';
+    if (k == 'a') { int* volatile p = new int[4]; p[4] = 1; delete[] p; }
+    if (k == 'u') { volatile int a = 2147483647; volatile int b = a + argc; (void)b; }
+    if (k == 'l') { leak(); scrub(); }
+    return 0;
+}
+PROBE
+    if ! "${CXX:-clang++}" "${SAN_FLAGS[@]}" -O0 -o "$dir/san-probe" "$dir/san-probe.cpp" \
+            2> "$dir/san-probe.err"; then
+        echo "✗ Нет рантайма санитайзеров clang (apt-get install libclang-rt-dev):"
+        head -3 "$dir/san-probe.err" | sed 's/^/    /'
+        return 1
+    fi
+    if ! "$dir/san-probe" > "$dir/san-probe.out" 2>&1; then
+        echo "✗ Проба санитайзеров падает и без ошибки:"
+        head -5 "$dir/san-probe.out" | sed 's/^/    /'
+        return 1
+    fi
+    for k in "a|AddressSanitizer: heap-buffer-overflow" \
+             "u|runtime error: signed integer overflow" \
+             "l|LeakSanitizer: detected memory leaks"; do
+        want="${k#*|}"
+        if "$dir/san-probe" "${k%%|*}" > "$dir/san-probe.out" 2>&1 ||
+           ! grep -q "$want" "$dir/san-probe.out"; then
+            echo "✗ Санитайзер не остановил пробу «$want» — шаг шёл бы вхолостую"
+            echo "    ASAN_OPTIONS=$ASAN_OPTIONS"
+            echo "    UBSAN_OPTIONS=$UBSAN_OPTIONS"
+            head -5 "$dir/san-probe.out" | sed 's/^/    /'
+            return 1
+        fi
+    done
+}
+
+# Объекты под санитайзерами правда инструментированы: каждый ссылается
+# на __asan_init (конструктор модуля ASan), а в программе есть
+# обработчики UBSan. Флаг, потерянный по дороге, дал бы программу с
+# рантаймом, но без проверок в коде — и снова зелёный шаг.
+# $1 — программа, дальше — её объекты из исходников (без заглушек на C).
+sanitizer_check_objects() {
+    local bin="$1"; shift
+    local bare
+    bare=$(comm -23 <(printf '%s\n' "$@" | sort -u) \
+                    <(nm -u -A "$@" 2>/dev/null | grep ' __asan_init$' | cut -d: -f1 | sort -u))
+    if [ -n "$bare" ]; then
+        echo "✗ Объекты без инструментирования ASan ($(echo "$bare" | wc -l)):"
+        echo "$bare" | head -5 | sed "s|^|    |"
+        return 1
+    fi
+    if ! nm "$bin" 2>/dev/null | grep -q ' __ubsan_handle_'; then
+        echo "✗ В $bin нет обработчиков UBSan"
+        return 1
+    fi
+}

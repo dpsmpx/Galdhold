@@ -2707,6 +2707,30 @@ void testHudAndButtonsDoNotOverlap() {
             check(false, msg);
         }
 
+        // Полоса подобранного и холст меню — тоже вне выреза, а холст —
+        // посередине между настоящими краями. В список наложений они не
+        // входят: полоса на пару секунд уступает место поясу, холст
+        // лежит поверх HUD. Края раскладки снаружи — физические: по ним
+        // кладут подсказки и пузыри (ui_system, ui_system_hud).
+        {
+            const ui::Rect pr = L.pickupRow(), k = L.canvas();
+            const bool edges = std::fabs(L.safeLeft() - safeL) <= 0.01f &&
+                               std::fabs(L.safeRight() - safeR) <= 0.01f;
+            const bool rowIn = pr.x >= safeL - 0.5f && pr.x + pr.w <= safeR + 0.5f;
+            const bool canvasMid = k.x >= safeL - 0.5f && k.x + k.w <= safeR + 0.5f &&
+                std::fabs((k.x - safeL) - (safeR - (k.x + k.w))) <= 1.f;
+            if (!edges || !rowIn || !canvasMid) {
+                ++problems;
+                char msg[200];
+                std::snprintf(msg, sizeof(msg),
+                              "%s%s: края раскладки %s, полоса подобранного %s, холст %s",
+                              sz.name, mode, edges ? "верны" : "НЕ физические",
+                              rowIn ? "вне выреза" : "ПОД ВЫРЕЗОМ",
+                              canvasMid ? "посередине" : "НЕ ПОСЕРЕДИНЕ");
+                check(false, msg);
+            }
+        }
+
         // ---- прямоугольники HUD не налезают друг на друга ----
         for (usize a = 0; a < rects.size(); ++a)
             for (usize b = a + 1; b < rects.size(); ++b) {
@@ -5725,8 +5749,8 @@ void testHudButtonHints() {
                     if ((i32)k != cur && rig.sys.hudButtonBox(k, o) && hit(o)) covers = true;
                 }
                 if (hit(L.hotbar()) || hit(L.pickupRow()) || hit(L.hudLeftColumn())) covers = true;
-                if (!on || r.w <= 0.f || r.x < L.left() - 0.5f || r.x + r.w > L.right() + 0.5f
-                    || r.y < L.top() - 0.5f || r.y + r.h > L.bottom() + 0.5f
+                if (!on || r.w <= 0.f || r.x < L.safeLeft() - 0.5f || r.x + r.w > L.safeRight() + 0.5f
+                    || r.y < L.safeTop() - 0.5f || r.y + r.h > L.safeBottom() + 0.5f
                     || (ox > 0.5f && oy > 0.5f) || covers) {
                     char m[64];
                     std::snprintf(m, sizeof(m), " %s#%d", tag, cur);
@@ -5978,7 +6002,7 @@ void testHotbarShape() {
             const f32 numTop = L.hotbarRaised()
                 ? r.y - dp1 * ui::theme::SPACE_XS_DP - L.textPx(ui::theme::TEXT_CAPTION) : r.y;
             if (numTop < hb.y - 0.5f || r.x < hb.x - 0.5f || r.x + r.w > hb.x + hb.w + 0.5f
-                || b.y + b.h > hb.y + hb.h + 0.5f || hb.y + hb.h > L.bottom() + 0.5f)
+                || b.y + b.h > hb.y + hb.h + 0.5f || hb.y + hb.h > L.safeBottom() + 0.5f)
                 inside += tag;
         }
     }
@@ -6041,8 +6065,8 @@ void testMenuWidthLimit() {
             // Холст — 960 x 540 точек, посередине рабочей области.
             const bool size = std::fabs(k.w - L.dp(ui::theme::CANVAS_W_DP)) < 1.f &&
                               std::fabs(k.h - L.dp(ui::theme::CANVAS_H_DP)) < 1.f;
-            const bool mid = std::fabs((k.x - L.left()) - (L.right() - (k.x + k.w))) <= 1.f &&
-                             std::fabs((k.y - L.top()) - (L.bottom() - (k.y + k.h))) <= 1.f;
+            const bool mid = std::fabs((k.x - L.safeLeft()) - (L.safeRight() - (k.x + k.w))) <= 1.f &&
+                             std::fabs((k.y - L.safeTop()) - (L.safeBottom() - (k.y + k.h))) <= 1.f;
             if ((!size || !mid) && bad.size() < 200) { bad += " "; bad += sz.name; }
             const ui::Rect hb = L.hotbar();
             for (const ui::Rect& r : rig.sys.interactiveRects()) {
@@ -9887,6 +9911,94 @@ void testHudWasFinallyLookedAt() {
                           lefty ? "левша" : "правша", (double)freeX);
             check(t.joystick().active, m);
         }
+    }
+
+    // Кнопки идут за раскладкой и после запуска: поворот на 180°
+    // переносит вырез на другую сторону, рука и масштаб меняются в
+    // настройках на ходу. TouchInput хранит место кнопки до зеркала, а
+    // при вырезе с одной стороны оно у правши и левши разное: центры,
+    // взятые один раз при запуске левшой с вырезом слева, после
+    // переключения на правшу клали кнопку у края («PUT» на 1280x720)
+    // под камеру. Игра переставляет кнопки, когда сменилась версия
+    // раскладки (UiSystem::hudLayoutVersion), — input::placeButtons,
+    // здесь тот же вызов.
+    {
+        const f32 W = 1280.f, cut = 80.f;
+        config::settings() = config::Settings{};
+        config::settings().joystickLeftHanded = false;   // левша: столбец и кнопки слева
+        ui::UiSystem sys;
+        sys.setDensityDpi(320);
+        sys.setScreenSize(1280, 720);
+        sys.setSafeInsets({ cut, 0.f, 0.f, 0.f });        // вырез слева
+        input::TouchInput t;
+        t.setViewport(1280, 720);
+        t.setJoystickLeftHanded(config::settingsConst().joystickLeftHanded);
+        u32 ids[input::DEFAULT_BUTTON_COUNT] = {};
+        for (u32 slot = 0; slot < input::DEFAULT_BUTTON_COUNT; ++slot)
+            ids[slot] = t.addButton(input::buttonCenterNdc(sys.layout(), slot),
+                                    input::buttonRadiusPx(sys.layout(), slot));
+        u32 under = 0, misplaced = 0;
+        auto count = [&](f32 safeL, f32 safeR) {
+            under = misplaced = 0;
+            const ui::HudLayout& L = sys.layout();
+            for (u32 slot = 0; slot < input::DEFAULT_BUTTON_COUNT; ++slot) {
+                const glm::vec2 c = t.buttonCenterPx(ids[slot]);
+                const f32 r = t.buttonRadiusPx(ids[slot]);
+                if (c.x - r < safeL - 0.5f || c.x + r > safeR + 0.5f) ++under;
+                const auto want = L.padButton(slot);
+                if (std::fabs(c.x - want.cx) > 0.5f || std::fabs(c.y - want.cy) > 0.5f)
+                    ++misplaced;
+            }
+        };
+        char m[160];
+        count(cut, W);
+        std::snprintf(m, sizeof(m), "левша, вырез слева: под вырезом %u, не на местах %u",
+                      under, misplaced);
+        check(under == 0 && misplaced == 0, m);
+
+        // Версия раскладки — сигнал игре переставить кнопки: те же
+        // отступы каждый кадр её не меняют, пересборка — меняет.
+        const u32 v0 = sys.hudLayoutVersion();
+        sys.setSafeInsets({ cut, 0.f, 0.f, 0.f });
+        check(sys.hudLayoutVersion() == v0, "те же отступы: раскладка не пересобрана");
+
+        // Правша на ходу — тумблер в настройках.
+        config::settings().joystickLeftHanded = true;
+        sys.setDensityDpi(320);   // пересборка раскладки, как после настроек
+        check(sys.hudLayoutVersion() != v0, "смена руки: версия раскладки сменилась");
+        t.setJoystickLeftHanded(true);
+        count(cut, W);
+        std::snprintf(m, sizeof(m), "без перестановки кнопки правши под вырезом: %u", under);
+        check(under > 0, m);
+        input::placeButtons(t, sys.layout(), ids);
+        count(cut, W);
+        std::snprintf(m, sizeof(m), "правша на ходу: под вырезом %u, не на местах %u",
+                      under, misplaced);
+        check(under == 0 && misplaced == 0, m);
+
+        // Поворот на 180°: вырез переехал направо.
+        const u32 v1 = sys.hudLayoutVersion();
+        sys.setSafeInsets({ 0.f, 0.f, cut, 0.f });
+        check(sys.hudLayoutVersion() != v1, "поворот: версия раскладки сменилась");
+        input::placeButtons(t, sys.layout(), ids);
+        count(0.f, W - cut);
+        std::snprintf(m, sizeof(m), "поворот на 180°: под вырезом %u, не на местах %u",
+                      under, misplaced);
+        check(under == 0 && misplaced == 0, m);
+
+        // Перестановка меняет только штатное место: сдвиг и размер,
+        // заданные игроком в редакторе раскладки, остаются.
+        const glm::vec2 off{ 0.05f, -0.04f };
+        t.setButtonOffset(ids[0], off);
+        t.setButtonSize(ids[0], 1.25f);
+        sys.setSafeInsets({ cut, 0.f, 0.f, 0.f });   // поворот обратно
+        input::placeButtons(t, sys.layout(), ids);
+        const glm::vec2 offAfter = t.buttonOffset(ids[0]);
+        check(std::fabs(offAfter.x - off.x) < 1e-6f && std::fabs(offAfter.y - off.y) < 1e-6f,
+              "перестановка: сдвиг игрока остался");
+        check(std::fabs(t.buttonRadiusPx(ids[0])
+                        - input::buttonRadiusPx(sys.layout(), 0) * 1.25f) < 0.01f,
+              "перестановка: размер игрока остался");
     }
 
     config::settings() = saved;
