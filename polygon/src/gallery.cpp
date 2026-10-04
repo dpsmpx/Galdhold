@@ -4,6 +4,7 @@
  */
 #include "gallery.h"
 #include "core/log.h"
+#include "platform/window.h"
 #include "ui/ui_atlas.h"
 #include "vk/vk_context.h"
 #include <algorithm>
@@ -37,20 +38,39 @@ void Gallery::setScreen(i32 w, i32 h) {
     ui_.setButtonStyle({ 2.f, 10.f, 2.f });
 }
 
+void Gallery::setSafeArea(const platform::SafeArea& sa) {
+    safeL_ = (f32)std::max(0, sa.left);
+    safeT_ = (f32)std::max(0, sa.top);
+    safeR_ = (f32)std::max(0, sa.right);
+    safeB_ = (f32)std::max(0, sa.bottom);
+}
+
+void Gallery::stickCenterFor(f32 x, f32 y, f32& cx, f32& cy) const {
+    // Кольцо целиком вне выреза. Не помещается между краями (экран уже
+    // двух радиусов) — под пальцем, как было.
+    const f32 R = stickRadius();
+    const f32 x0 = safeLeft() + R, x1 = safeRight() - R;
+    const f32 y0 = safeTop() + R,  y1 = safeBottom() - R;
+    cx = x0 <= x1 ? std::clamp(x, x0, x1) : x;
+    cy = y0 <= y1 ? std::clamp(y, y0, y1) : y;
+}
+
 void Gallery::build(GalleryModel& m) {
     const Theme& t = theme_;
     ui_.beginFrame();
 
+    // Всё — от краёв области вне выреза: панель слева, столбец кнопок
+    // справа, строка состояния снизу.
     const f32 pad = ui_.dp(t.padDp);
     const f32 row = ui_.dp(t.rowDp);
-    const f32 pw  = std::min((f32)w_ * 0.44f, ui_.dp(300.f));
-    const f32 px  = pad, py = pad;
-    const f32 ph  = (f32)h_ - pad * 2.f;
+    const f32 pw  = std::min((safeRight() - safeLeft()) * 0.44f, ui_.dp(300.f));
+    const f32 px  = safeLeft() + pad, py = safeTop() + pad;
+    const f32 ph  = safeBottom() - safeTop() - pad * 2.f;
     f32 y = py + pad;
     const f32 x = px + pad, iw = pw - pad * 2.f;
     GalleryModel* mp = &m;
     button_ = toggle_ = ui::Rect{};
-    panelRight_ = 0.f;
+    panelRight_ = safeLeft();
 
     if (m.showWidgets) {
         panelRight_ = px + pw;
@@ -119,10 +139,12 @@ void Gallery::build(GalleryModel& m) {
     buildControls(m);
 
     // ---- Строка состояния: снизу по всей ширине ----
+    // Подложка — до краёв экрана, под вырез тоже; текст — вне его.
     const f32 sh = ui_.lineStep(2.f) + pad;
-    ui_.rect(0.f, (f32)h_ - sh, (f32)w_, sh, t.backdrop);
-    ui_.text(mp->status, (m.showWidgets ? pw + pad * 2.f : pad), (f32)h_ - sh + pad * 0.5f,
-             2.f, t.text);
+    const f32 sy = safeBottom() - sh;
+    ui_.rect(0.f, sy, (f32)w_, (f32)h_ - sy, t.backdrop);
+    statusX_ = m.showWidgets ? px + pw + pad : safeLeft() + pad;
+    ui_.text(mp->status, statusX_, sy + pad * 0.5f, 2.f, t.text);
 
     ui_.endFrame();
 }
@@ -135,11 +157,12 @@ void Gallery::buildControls(GalleryModel& m) {
         "JUMP", "BREAK", "PLACE", "SWAP", "SAVE", "LOAD", "LOG", "MEASURE", "PANEL",
     };
 
-    // Столбец справа: палец правой руки у края экрана.
+    // Столбец справа: палец правой руки у края экрана — у края области
+    // вне выреза.
     const f32 pad = ui_.dp(t.padDp);
     const f32 cw = ui_.dp(120.f), ch = ui_.dp(36.f), gap = ui_.dp(8.f);
-    const f32 cx = (f32)w_ - pad - cw;
-    f32 cy = pad;
+    const f32 cx = safeRight() - pad - cw;
+    f32 cy = safeTop() + pad;
     GalleryModel* mp = &m;
     for (u32 i = 0; i < CONTROL_COUNT; ++i) {
         const ui::Rect r{ cx, cy, cw, ch };

@@ -16,6 +16,12 @@
  * На телефоне тот же каркас несёт и управление касаниями: столбец
  * кнопок справа и стик под пальцем слева. Это не HUD игры, а самое
  * простое, чем можно водить тело полигона без клавиатуры.
+ *
+ * Окно полигона, как и игры, заходит под вырез камеры (EngineActivity,
+ * targetSdk 36): панель, столбец кнопок, строка состояния и кольцо
+ * стика отступают от него, как HUD игры (ui::HudLayout). Руки у
+ * полигона одной стороны — столбец всегда справа, стик слева, —
+ * поэтому отступы физические, без перестановки у левши.
  */
 #pragma once
 #include "core/types.h"
@@ -25,7 +31,7 @@
 #include <string>
 #include <vector>
 
-namespace platform { class Assets; }
+namespace platform { class Assets; struct SafeArea; }
 namespace vk { class Context; }
 
 namespace polygon {
@@ -83,6 +89,10 @@ public:
     /// Размер окна — в нём приходят касания и в нём же считается
     /// раскладка.
     void setScreen(i32 w, i32 h);
+    /// Вырез камеры (platform::Window::safeArea), пиксели окна. Читается
+    /// каждый кадр: поворот на 180° переносит вырез на другую сторону
+    /// без смены размера окна.
+    void setSafeArea(const platform::SafeArea& sa);
     /// Доворот при выводе (vk::Context::surfaceRotationDegrees): его
     /// обещали композитору, и интерфейс поворачивается сам, как кадр.
     void setSurfaceRotation(u32 degrees) { renderer_.setSurfaceRotation(degrees); }
@@ -107,11 +117,22 @@ public:
     ui::Rect controlRect(Control c) const { return controls_[(u32)c]; }
     /// Радиус стика в пикселях: палец дальше — стик до упора.
     f32 stickRadius() const { return ui_.dp(56.f); }
-    /// Правый край панели виджетов: касание левее — не стик. 0 —
-    /// панель спрятана.
+    /// Правый край панели виджетов: касание левее — не стик. Панель
+    /// спрятана — край выреза слева (без выреза 0).
     f32 panelRight() const { return panelRight_; }
     i32 screenW() const { return w_; }
     i32 screenH() const { return h_; }
+    /// Края области вне выреза, пиксели окна.
+    f32 safeLeft() const   { return safeL_; }
+    f32 safeTop() const    { return safeT_; }
+    f32 safeRight() const  { return (f32)w_ - safeR_; }
+    f32 safeBottom() const { return (f32)h_ - safeB_; }
+    /// Куда встанет центр кольца стика, если палец коснулся (x, y):
+    /// под пальцем — или ближе всего к нему, но так, чтобы кольцо не
+    /// заходило под вырез (как TouchInput::joystickCenterFor у игры).
+    void stickCenterFor(f32 x, f32 y, f32& cx, f32& cy) const;
+    /// Строка состояния на этом кадре: где начинается её текст.
+    f32 statusTextX() const { return statusX_; }
 
     const ui::UiRenderer& renderer() const { return renderer_; }
     ui::UiContext&        context()        { return ui_; }
@@ -126,6 +147,8 @@ private:
     ui::Rect       button_{}, toggle_{};
     ui::Rect       controls_[CONTROL_COUNT]{};
     f32            panelRight_ = 0.f;
+    f32            statusX_ = 0.f;
+    f32            safeL_ = 0.f, safeT_ = 0.f, safeR_ = 0.f, safeB_ = 0.f;
 
     void buildControls(GalleryModel& m);
 };
