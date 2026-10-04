@@ -5,7 +5,9 @@
 #pragma once
 #include "../core/types.h"
 #include "../ui/hud_layout.h"
+#include "touch.h"
 #include <glm/glm.hpp>
+#include <span>
 
 namespace input {
 
@@ -51,6 +53,17 @@ inline glm::vec2 buttonCenterNdc(const ui::HudLayout& L, u32 i) {
     const f32 x = px.x / w * 2.f - 1.f;
     return { L.mirrored() ? -x : x,
              -(px.y / h * 2.f - 1.f) };
+}
+
+/// Штатные места и радиусы кнопок — заново из раскладки: звать при
+/// каждой её пересборке (вырез, поворот на 180°, левша, масштаб). Место
+/// до зеркала у правши и левши при вырезе с одной стороны разное, и
+/// центры, посчитанные один раз при запуске, после поворота или смены
+/// руки клали кнопки под камеру. ids — номера кнопок по слотам
+/// раскладки (0 — кнопки нет); сдвиги и размеры игрока остаются.
+inline void placeButtons(TouchInput& t, const ui::HudLayout& L, std::span<const u32> ids) {
+    for (u32 slot = 0; slot < (u32)ids.size() && slot < DEFAULT_BUTTON_COUNT; ++slot)
+        if (ids[slot]) t.setButtonPlace(ids[slot], buttonCenterNdc(L, slot), buttonRadiusPx(L, slot));
 }
 
 } // namespace input

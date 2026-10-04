@@ -66,6 +66,11 @@ done
 if [ "$SANITIZE" -eq 1 ] && [ "$TOOLS" -eq 1 ]; then
     echo "quick: --tools не сочетается с --sanitize"; exit 2
 fi
+# Инструменты (bench, soak, uishot) линкуются с объектами игры, а с
+# --engine собирается один движок.
+if [ "$ENGINE" -eq 1 ] && [ "$TOOLS" -eq 1 ]; then
+    echo "quick: --tools не сочетается с --engine"; exit 2
+fi
 
 "$PROJ/tools/deps.sh" glm entt tomlplusplus Vulkan-Headers || exit 1
 
@@ -194,8 +199,12 @@ if [ "$ENGINE" -eq 1 ]; then
     TEST_OBJS=("$OUT/tests-obj/engine_tests.o")
 else
     BIN="$OUT/tests"
+    # По исходникам, а не маской *.o: объект удалённого файла проверок
+    # в сборку не попадёт.
     TEST_OBJS=()
-    for f in "$OUT"/tests-obj/tests_*.o; do TEST_OBJS+=("$f"); done
+    for f in "$PROJ"/tools/hostcheck/tests_*.cpp; do
+        TEST_OBJS+=("$OUT/tests-obj/$(basename "${f%.cpp}").o")
+    done
 fi
 "$CXX" "${LINK_FLAGS[@]}" -o "$BIN" "${TEST_OBJS[@]}" "${SRC_OBJS[@]}" "$OUT/obj/_stubs.o" \
         -lz -lpthread -ldl || {

@@ -313,7 +313,8 @@ def main():
         return 1
 
     print('  вызовов NDK проверено: %d, минимальный API %d — расхождений нет; '
-          'targetSdk %d, страницы 16 КБ, «Назад», вырез и System.loadLibrary — по требованиям магазина'
+          'targetSdk %d, страницы 16 КБ, «Назад» и вырез — по требованиям магазина; '
+          'System.loadLibrary — до super.onCreate'
           % (checked, target, STORE_TARGET_SDK))
     return 0
 

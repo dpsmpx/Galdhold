@@ -90,14 +90,14 @@ constexpr u32 PAD_BUTTON_COUNT =
 class HudLayout {
 public:
     HudLayout() = default;
-    /// si — по физическим сторонам экрана. Раскладка левши строится как
-    /// обычная и отражается в конце (flip), поэтому отступы ей — тоже
-    /// отражённые: иначе вырез слева доставался бы правому краю, а
-    /// кнопки отражались бы ровно под камеру.
+    /// si — по физическим сторонам экрана, так и хранятся. Раскладка
+    /// левши строится как обычная и отражается в конце (flip), поэтому
+    /// края для расчёта до отражения (закрытые left()/right()) берут
+    /// отступы переставленными: иначе вырез слева доставался бы правому
+    /// краю, а кнопки отражались бы ровно под камеру.
     HudLayout(f32 screenW, f32 screenH, theme::Metrics m, SafeInsets si,
               bool mirrored = false)
-        : w_(screenW), h_(screenH), m_(m.fittedTo(screenW, screenH)),
-          si_(mirrored ? SafeInsets{ si.right, si.top, si.left, si.bottom } : si),
+        : w_(screenW), h_(screenH), m_(m.fittedTo(screenW, screenH)), si_(si),
           mirror_(mirrored) {}
 
     /// Раскладка для левши: зеркалится ВЕСЬ экран, а не одни кнопки.
@@ -126,13 +126,27 @@ private:
     }
     f32 flipX(f32 x) const { return mirror_ ? w_ - x : x; }
 
+    // ---- края рабочей области — до отражения ----
+    //
+    // Только для расчёта внутри раскладки: прямоугольник строится от
+    // этих краёв как у правши и отражается flip. У левши левый и правый
+    // отступ здесь переставлены — после отражения вырез окажется там,
+    // где он на самом деле. Снаружи края читаются физическими —
+    // safeLeft() и соседи.
+    f32 left()   const { return mirror_ ? si_.right : si_.left; }
+    f32 top()    const { return si_.top; }
+    f32 right()  const { return w_ - (mirror_ ? si_.left : si_.right); }
+    f32 bottom() const { return h_ - si_.bottom; }
+
 public:
 
-    // ---- края рабочей области ----
-    f32 left()   const { return si_.left; }
-    f32 top()    const { return si_.top; }
-    f32 right()  const { return w_ - si_.right; }
-    f32 bottom() const { return h_ - si_.bottom; }
+    // ---- края рабочей области на экране ----
+    /// Физические края области вне выреза, в точках экрана, — для всех,
+    /// кто кладёт что-то у края сам (подсказки, пузыри).
+    f32 safeLeft()   const { return si_.left; }
+    f32 safeTop()    const { return si_.top; }
+    f32 safeRight()  const { return w_ - si_.right; }
+    f32 safeBottom() const { return h_ - si_.bottom; }
 
     // ---- полоса опыта: во всю рабочую ширину, вверху ----
     Rect xpBar() const {
@@ -673,8 +687,11 @@ public:
         const f32 cw = std::min(dp(theme::CANVAS_W_DP), sw);
         const f32 ch = std::min(dp(theme::CANVAS_H_DP), sh);
         // Через flip: середина между отступами выреза, у левши они
-        // переставлены (конструктор).
-        return flip({ left() + std::floor((sw - cw) * 0.5f), top() + std::floor((sh - ch) * 0.5f), cw, ch });
+        // переставлены (left/right до отражения); x — по целому пикселю
+        // и после отражения.
+        Rect r = flip({ left() + std::floor((sw - cw) * 0.5f), top() + std::floor((sh - ch) * 0.5f), cw, ch });
+        r.x = std::floor(r.x);
+        return r;
     }
 
     /// Тот же HUD на опорном холсте: та же точка и те же признаки,
