@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================
-# VoxelRPG для Windows (x86_64): кросс-сборка на Linux.
+# Galdhold для Windows (x86_64): кросс-сборка на Linux.
 #
 #   tools/windows/build.sh
 #
@@ -15,16 +15,16 @@
 # берётся здесь — по коммиту, как GLM: на Linux она системная, а в
 # Windows её нет.
 #
-# Итог — build/windows/VoxelRPG/ (программа, ассеты, уведомления
-# лицензий) и архив build/windows/VoxelRPG-windows.zip; символы
-# отладки (DWARF) — build/windows/symbols/VoxelRPG.debug, в архив не
+# Итог — build/windows/Galdhold/ (программа, ассеты, уведомления
+# лицензий) и архив build/windows/Galdhold-windows.zip; символы
+# отладки (DWARF) — build/windows/symbols/Galdhold.debug, в архив не
 # идут: по ним адреса из отчёта о падении читает llvm-symbolizer.
 # ============================================================
 set -e
 PROJ="$(cd "$(dirname "$0")/../.." && pwd)"
 TP="$PROJ/third_party"
 OUT="$PROJ/build/windows"
-PKG="$OUT/VoxelRPG"
+PKG="$OUT/Galdhold"
 
 # Зависимости — коммитами со сверкой (tools/deps.sh); zlib — только
 # здесь: на Android и Linux она системная.
@@ -56,20 +56,20 @@ cmake -S "$PROJ/tools/desktop" -B "$OUT/cmake" -G Ninja \
 cmake --build "$OUT/cmake" --parallel
 mkdir -p "$OUT/symbols"
 OBJCOPY="$(command -v llvm-objcopy || command -v x86_64-w64-mingw32-objcopy)"
-"$OBJCOPY" --only-keep-debug "$OUT/cmake/voxelrpg.exe" "$OUT/symbols/VoxelRPG.debug"
-"$OBJCOPY" --strip-debug --add-gnu-debuglink="$OUT/symbols/VoxelRPG.debug" \
-           "$OUT/cmake/voxelrpg.exe" "$PKG/VoxelRPG.exe"
+"$OBJCOPY" --only-keep-debug "$OUT/cmake/galdhold.exe" "$OUT/symbols/Galdhold.debug"
+"$OBJCOPY" --strip-debug --add-gnu-debuglink="$OUT/symbols/Galdhold.debug" \
+           "$OUT/cmake/galdhold.exe" "$PKG/Galdhold.exe"
 
 echo "==> Архив..."
-rm -f "$OUT/VoxelRPG-windows.zip"
+rm -f "$OUT/Galdhold-windows.zip"
 ( cd "$OUT" && python3 -c "
 import os, sys, zipfile
-with zipfile.ZipFile('VoxelRPG-windows.zip', 'w', zipfile.ZIP_DEFLATED) as z:
-    for root, _, files in os.walk('VoxelRPG'):
+with zipfile.ZipFile('Galdhold-windows.zip', 'w', zipfile.ZIP_DEFLATED) as z:
+    for root, _, files in os.walk('Galdhold'):
         for n in sorted(files):
             z.write(os.path.join(root, n))
 " )
 # Растровых картинок нет и в сборке Windows — как в APK.
-python3 "$PROJ/tools/hostcheck/check_raster.py" --zip "$OUT/VoxelRPG-windows.zip"
+python3 "$PROJ/tools/hostcheck/check_raster.py" --zip "$OUT/Galdhold-windows.zip"
 
-echo "✓ собрано: $PKG/VoxelRPG.exe, архив $OUT/VoxelRPG-windows.zip"
+echo "✓ собрано: $PKG/Galdhold.exe, архив $OUT/Galdhold-windows.zip"

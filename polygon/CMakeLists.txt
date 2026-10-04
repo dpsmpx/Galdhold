@@ -1,7 +1,7 @@
 # ============================================================
 # Полигон движка (решение Р5, docs/direction/DECISIONS.md): программа,
 # собранная ТОЛЬКО из движка и своих исходников. Игровых файлов в
-# сборке нет — если движку понадобится символ VoxelRPG, полигон не
+# сборке нет — если движку понадобится символ Galdhold, полигон не
 # слинкуется. Собирается скриптом polygon/run.sh; hostcheck собирает
 # его без SDL и гоняет автоматический режим на lavapipe.
 #
@@ -19,7 +19,7 @@ get_filename_component(PROJ "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 set(SRC "${PROJ}/app/src/main/cpp/src")
 set(TP  "${PROJ}/third_party")
 
-# ---- Движок: тот же список, что у APK и VoxelRPG на компьютере ----
+# ---- Движок: тот же список, что у APK и Galdhold на компьютере ----
 set(CPP "${PROJ}/app/src/main/cpp")
 include("${CPP}/cmake/engine_sources.cmake")
 

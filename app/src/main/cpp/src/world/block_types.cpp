@@ -1,6 +1,6 @@
 /**
  * @file block_types.cpp
- * @brief Мир VoxelRPG: блоки игры и чем их добывают.
+ * @brief Мир Galdhold: блоки игры и чем их добывают.
  */
 #include "block_types.h"
 #include <array>

@@ -1,6 +1,6 @@
 /**
  * @file sound_registry.h
- * @brief Звук VoxelRPG: процедурные эффекты и музыка игры.
+ * @brief Звук Galdhold: процедурные эффекты и музыка игры.
  */
 #pragma once
 #include "../core/types.h"

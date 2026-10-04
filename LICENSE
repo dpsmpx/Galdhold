@@ -1,4 +1,4 @@
-VoxelRPG Proprietary Source-Available License
+Galdhold Proprietary Source-Available License
 
 Version 1.1, edition of 26 September 2026
 
@@ -9,20 +9,20 @@ OFFICIAL LANGUAGE NOTICE: This English text is a translation of the official Rus
 
 PREAMBLE
 
-The source code of VoxelRPG is available for inspection, but it is not open-source software. This License permits you to study the source code, to build and run the Software, and to make private modifications for personal non-commercial purposes. It does not permit you to distribute the source code or the Software in any form, to create forks for independent development or distribution, to use the source code for commercial purposes, to create derivative or competing products based on it, or to use it to train or build artificial intelligence systems. All rights not expressly granted by this License are reserved by the Copyright Holder.
+The source code of Galdhold is available for inspection, but it is not open-source software. This License permits you to study the source code, to build and run the Software, and to make private modifications for personal non-commercial purposes. It does not permit you to distribute the source code or the Software in any form, to create forks for independent development or distribution, to use the source code for commercial purposes, to create derivative or competing products based on it, or to use it to train or build artificial intelligence systems. All rights not expressly granted by this License are reserved by the Copyright Holder.
 
 The Preamble explains the purpose of the License and neither limits nor extends its terms.
 
 
 1. DEFINITIONS
 
-1.1. "Copyright Holder" means the author of VoxelRPG, the holder of the exclusive right in the Software, acting under the pseudonym dpsmpx, and the author's successors in title.
+1.1. "Copyright Holder" means the author of Galdhold, the holder of the exclusive right in the Software, acting under the pseudonym dpsmpx, and the author's successors in title.
 
 1.2. "Licensee" or "you" means any natural person or legal entity that has performed any of the actions listed in Section 2.3 and has thereby accepted the terms of this License.
 
 1.3. "License" means this text in the version determined under Section 16.
 
-1.4. "Software" means the computer game VoxelRPG in all its forms and parts: source code and object code, including shaders, scripts, build and configuration files, development and verification tools, tests, documentation, user-interface and other texts, data, tables, procedural-generation parameters and algorithms as expressed in code, graphics and audio materials and the results of their procedural generation, and the change history of the Official Repository, excluding Third-Party Components.
+1.4. "Software" means the computer game Galdhold (working title until 4 October 2026: VoxelRPG) in all its forms and parts: source code and object code, including shaders, scripts, build and configuration files, development and verification tools, tests, documentation, user-interface and other texts, data, tables, procedural-generation parameters and algorithms as expressed in code, graphics and audio materials and the results of their procedural generation, and the change history of the Official Repository, excluding Third-Party Components.
 
 1.5. "Source Code" means the Software in source-text form, together with any other files of the Official Repository that are not Third-Party Components.
 
@@ -105,7 +105,7 @@ The Preamble explains the purpose of the License and neither limits nor extends 
 (2) to reproduce the Source Code (download, clone, store in device memory) in the number of copies necessary for study and for Private Modifications, on devices, media and accounts under your exclusive control;
 (3) to build (compile) the Software from the Source Code and run it on devices under your exclusive control: for a natural person, for personal non-commercial purposes; for an organization, only from the unmodified Source Code and only for the purposes stated in the last sentence of Section 1.13;
 (4) for a natural person, to create and use Private Modifications under Section 5;
-(5) to quote Portions of the Source Code in bug reports and discussions in the Official Repository, and in scientific, educational, critical, polemical and informational publications, provided that all of the following conditions are met: a single quoted excerpt does not exceed 50 lines; the quotations in a single publication do not exceed 150 lines in total; the source (VoxelRPG, the Official Repository) and the Copyright Holder are indicated; and the quotations do not add up to a working program or module and are not used in a Derivative Product;
+(5) to quote Portions of the Source Code in bug reports and discussions in the Official Repository, and in scientific, educational, critical, polemical and informational publications, provided that all of the following conditions are met: a single quoted excerpt does not exceed 50 lines; the quotations in a single publication do not exceed 150 lines in total; the source (Galdhold, the Official Repository) and the Copyright Holder are indicated; and the quotations do not add up to a working program or module and are not used in a Derivative Product;
 (6) to describe, discuss, review and criticize the Software, and to publish links to the Official Repository and to the distribution channels of Official Builds;
 (7) to submit Contributions and to create forks for preparing them under Section 9;
 (8) to install and use Official Builds under Section 6.
@@ -227,11 +227,11 @@ The Preamble explains the purpose of the License and neither limits nor extends 
 
 13. NAME, TRADEMARKS AND BRANDING
 
-13.1. The License does not grant any right to use the name "VoxelRPG", associated logos, trademarks, service marks, artwork or other branding of the Copyright Holder, except for references to the extent necessary to accurately identify the Software and its Official Builds.
+13.1. The License does not grant any right to use the names "Galdhold" and "VoxelRPG", associated logos, trademarks, service marks, artwork or other branding of the Copyright Holder, except for references to the extent necessary to accurately identify the Software and its Official Builds.
 
 13.2. You may not use such designations, or designations confusingly similar to them, in product names, domain names, accounts, application-store listings or in any other manner capable of suggesting an affiliation with the Copyright Holder or an official status.
 
-13.3. No modified product or Derivative Product may be represented as an official VoxelRPG release.
+13.3. No modified product or Derivative Product may be represented as an official Galdhold release.
 
 
 14. NO PATENT LICENSE
@@ -340,6 +340,6 @@ The Preamble explains the purpose of the License and neither limits nor extends 
 
 ---
 
-VoxelRPG is proprietary source-available software.
+Galdhold is proprietary source-available software.
 
 Copyright (c) 2026 dpsmpx. All rights reserved.

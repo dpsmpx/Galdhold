@@ -1,6 +1,6 @@
 /**
  * @file chunk_manager.h
- * @brief Мир VoxelRPG: воксельный мир движка над рельефом игры.
+ * @brief Мир Galdhold: воксельный мир движка над рельефом игры.
  */
 #pragma once
 #include "voxel_world.h"
@@ -15,7 +15,7 @@
 
 namespace world {
 
-/// Источник мира VoxelRPG: рельеф, биомы, реки, постройки и растения
+/// Источник мира Galdhold: рельеф, биомы, реки, постройки и растения
 /// из зерна.
 class TerrainSource final : public WorldSource {
 public:
@@ -51,7 +51,7 @@ private:
     i32 hydroCheckedCx_ = 0x7FFFFFFF, hydroCheckedCz_ = 0x7FFFFFFF;
 };
 
-/// Мир VoxelRPG: воксельный мир движка, наполняемый TerrainSource.
+/// Мир Galdhold: воксельный мир движка, наполняемый TerrainSource.
 class ChunkManager : public VoxelWorld {
 public:
     explicit ChunkManager(u64 seed, i32 viewDistance = 8);

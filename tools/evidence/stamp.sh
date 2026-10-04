@@ -61,7 +61,7 @@ content_sha256() {
 }
 
 {
-    echo "VoxelRPG — снимок репозитория для метки времени"
+    echo "Galdhold — снимок репозитория для метки времени"
     echo "Репозиторий: https://github.com/dpsmpx/3D_Voxel_OpenWorld_RPG (закрытый, DECISIONS.md Р12)"
     echo "Правообладатель: dpsmpx"
     echo "Снимок сделан (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"

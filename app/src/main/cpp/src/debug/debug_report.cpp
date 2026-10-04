@@ -185,7 +185,7 @@ std::vector<Row> buildHeader(const Inputs& in) {
     const GameState& g = in.game;
     const Stat& frame = in.snap[FrameMs];
     std::vector<Row> h;
-    h.push_back(row("VoxelRPG", g.buildType.empty() ? std::string("debug") : g.buildType));
+    h.push_back(row("Galdhold", g.buildType.empty() ? std::string("debug") : g.buildType));
     h.push_back(row("Build", orNa(g.build)));
     h.push_back(row("Device", orNa(g.device.model)));
     h.push_back(row("OS", orNa(g.device.os)));

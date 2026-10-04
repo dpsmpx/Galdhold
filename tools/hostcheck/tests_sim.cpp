@@ -1,5 +1,5 @@
 // ============================================================
-// tools/hostcheck/tests_sim.cpp — проверки VoxelRPG,
+// tools/hostcheck/tests_sim.cpp — проверки Galdhold,
 // симуляция и сборка: такт, команды, участники, контент, журнал.
 //
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.
@@ -669,7 +669,7 @@ void testSystemBarsHidden() {
     const usize NONE = std::string::npos;
     const std::string ea = readSource(
         "app/src/main/cpp/src/platform/android/java/voxel/engine/EngineActivity.java");
-    const std::string ma = readSource("app/src/main/java/com/voxelrpg/game/MainActivity.java");
+    const std::string ma = readSource("app/src/main/java/com/dpsmpx/galdhold/MainActivity.java");
     const std::string pm = readSource("polygon/android/AndroidManifest.xml");
     const std::string pg = readSource("polygon/android/build.gradle");
     const std::string ag = readSource("app/build.gradle");
@@ -715,7 +715,7 @@ void testLogCanBeTurnedOff() {
     ::mkdir("build", 0777);
     ::mkdir("build/hostcheck", 0777);
     ::mkdir(dir.c_str(), 0777);
-    crash::init("VoxelRPG", dir.c_str());
+    crash::init("Galdhold", dir.c_str());
 
     const std::string path = crash::logPath();
     check(!path.empty(), "журнал открыт");

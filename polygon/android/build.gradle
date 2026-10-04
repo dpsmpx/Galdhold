@@ -2,7 +2,7 @@
 // APK полигона движка (решение Р5, docs/ARCHITECTURE.md §1.7).
 //
 // Второе приложение на телефоне рядом с игрой: свой пакет
-// com.voxelrpg.polygon, своя библиотека libpolygon.so из движка и
+// com.dpsmpx.galdhold.polygon, своя библиотека libpolygon.so из движка и
 // polygon/src (polygon/CMakeLists.txt, ветка ANDROID), свои данные —
 // палитра из polygon/data. Игры в нём нет ни строчки: движку, чтобы
 // его собрать, не нужен никто, кроме платформы Android.
@@ -21,12 +21,12 @@ plugins {
 apply from: rootProject.file('gradle/compile-shaders.gradle')
 
 android {
-    namespace 'com.voxelrpg.polygon'
+    namespace 'com.dpsmpx.galdhold.polygon'
     compileSdk 36
     ndkVersion '30.0.16248370'
 
     defaultConfig {
-        applicationId "com.voxelrpg.polygon"
+        applicationId "${project.property('appId')}.polygon"
         minSdk 24
         targetSdk 36
         versionCode 1

@@ -1,17 +1,17 @@
 THIRD-PARTY NOTICES / УВЕДОМЛЕНИЯ О СТОРОННИХ КОМПОНЕНТАХ
 
-VoxelRPG
+Galdhold
 Copyright (c) 2026 dpsmpx. All rights reserved. Все права защищены.
 
-VoxelRPG is proprietary software. It includes or links the third-party
+Galdhold is proprietary software. It includes or links the third-party
 components listed below; each is distributed under its own license,
-reproduced here as that license requires. The VoxelRPG license does not
+reproduced here as that license requires. The Galdhold license does not
 change their terms.
 
-VoxelRPG — проприетарная программа. Она содержит или подключает
+Galdhold — проприетарная программа. Она содержит или подключает
 перечисленные ниже сторонние компоненты; каждый распространяется на
 условиях своей лицензии, текст которой приведён здесь, как она того
-требует. Лицензия VoxelRPG их условий не меняет.
+требует. Лицензия Galdhold их условий не меняет.
 
 Components / Компоненты:
   1. GLM (OpenGL Mathematics) ............ MIT

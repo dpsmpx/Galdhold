@@ -390,7 +390,7 @@ if [ "$MODE" != game ]; then
             exit 1
         fi
         echo "✓ путь телефона: $(grep -E '^полигон: [0-9]' "$OUT/polygon-phone.log")"
-        # Окно полигона — платформа SDL3, как у VoxelRPG на компьютере.
+        # Окно полигона — платформа SDL3, как у Galdhold на компьютере.
         if ! "$CXX" -std=c++20 -fsyntax-only -Werror \
                 -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL -DENTT_NO_ETO \
                 -I "$SRC_DIR" -isystem "$TP/glm" -isystem "$TP/entt/include" \
@@ -466,7 +466,7 @@ if [ "$MODE" = engine ]; then
 fi
 
 # ============================================================
-# VoxelRPG: игра поверх движка.
+# Galdhold: игра поверх движка.
 # ============================================================
 if [ "$MODE" = game ]; then
     compile_files "игра с движком" "${DISK[@]}"
@@ -999,7 +999,7 @@ if [ -f /usr/share/vulkan/icd.d/lvp_icd.json ] || [ -n "${VK_ICD_FILENAMES:-}" ]
         fi
         rm -rf "$OUT/game-data"
         if ! VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/lvp_icd.json}" \
-                "$GAME_BUILD/voxelrpg" --headless 200 --assets "$OUT" \
+                "$GAME_BUILD/galdhold" --headless 200 --assets "$OUT" \
                 --assets "$PROJ/app/src/main/data" --data "$OUT/game-data" \
                 > "$OUT/game-headless.log" 2>&1; then
             echo "✗ Кадр игры без окна:"
@@ -1030,7 +1030,7 @@ if [ -f /usr/share/vulkan/icd.d/lvp_icd.json ] || [ -n "${VK_ICD_FILENAMES:-}" ]
             printf '[Game]\nlog_to_file=1\n\n[Render]\ngraphics_ladder_sweep=1\nexit_after_sweep=1\n' \
                 > "$data/settings.cfg"
             VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/lvp_icd.json}" \
-                "$GAME_BUILD/voxelrpg" --headless 20000 --assets "$OUT" \
+                "$GAME_BUILD/galdhold" --headless 20000 --assets "$OUT" \
                 --assets "$PROJ/app/src/main/data" --data "$data" \
                 > "$OUT/game-ladder$1.log" 2>&1
         }

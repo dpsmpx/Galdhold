@@ -1,5 +1,5 @@
 // ============================================================
-// src/main.cpp — точка входа VoxelRPG. Фазы 1–15.
+// src/main.cpp — точка входа Galdhold. Фазы 1–15.
 // ============================================================
 
 #if defined(__ANDROID__)
@@ -172,7 +172,7 @@ namespace cfg = config;
 static bool tellNoVulkan(platform::Services& services) {
     const char* text = cfg::T(cfg::StrKey::Start_NoVulkan);
     LOGE("игроку: %s", text);
-    return services.showFatalError("VoxelRPG", text);
+    return services.showFatalError("Galdhold", text);
 }
 
 
@@ -260,7 +260,7 @@ struct Engine final : platform::App {
     ecs::Registry                          registry;
     std::unique_ptr<world::ChunkManager>   world;
     std::unique_ptr<render::RenderSystem>  render;
-    /// VoxelRPG в кадре движка: существа, предметы, снаряды, свечение
+    /// Galdhold в кадре движка: существа, предметы, снаряды, свечение
     /// (render/entity_layer.h). Кадр движка зовёт его в своих местах.
     render::EntityLayer                    entityLayer_;
     /// Кого и в каком мире показывает интерфейс поверх кадра: игрока в
@@ -586,7 +586,7 @@ struct Engine final : platform::App {
         const platform::Window& w = window_;
         windowAt_ = std::chrono::steady_clock::now();
 
-        LOGI("=== VoxelRPG: инициализация окна (Phase 15) ===");
+        LOGI("=== Galdhold: инициализация окна (Phase 15) ===");
 
         internalDataPath = services_.dataDir();
         externalDataPath = services_.sharedDir();
@@ -1094,7 +1094,7 @@ struct Engine final : platform::App {
             initialized = true;
             updateRunning();
             running     = true;
-            LOGI("=== VoxelRPG готов (Phase 15). Spawn y=%.1f ===", playerSpawn.y);
+            LOGI("=== Galdhold готов (Phase 15). Spawn y=%.1f ===", playerSpawn.y);
             // Метки времени GPU внутри прохода рендера стоят двух
             // миллисекунд на плиточном GPU и всё равно не делят кадр —
             // см. config::Settings::gpuPassTiming. По умолчанию их нет.
@@ -4555,7 +4555,7 @@ struct Engine final : platform::App {
 // (sys::onFilePicked).
 // ============================================================
 extern "C" JNIEXPORT void JNICALL
-Java_com_voxelrpg_game_MainActivity_nativeWorldPicked(JNIEnv* env, jclass, jstring path) {
+Java_com_dpsmpx_galdhold_MainActivity_nativeWorldPicked(JNIEnv* env, jclass, jstring path) {
     if (!path) {
         sys::onFilePicked(nullptr);
         return;
@@ -4574,11 +4574,11 @@ Java_com_voxelrpg_game_MainActivity_nativeWorldPicked(JNIEnv* env, jclass, jstri
 // ============================================================
 extern "C" void android_main(android_app* app) {
     // Первым делом — журнал: всё, что случится раньше, увидеть нельзя.
-    crash::init("VoxelRPG",
+    crash::init("Galdhold",
                 app->activity ? app->activity->internalDataPath : nullptr);
 
     LOGI("================================================");
-    LOGI(" VoxelRPG: android_main (Phase 1-15)");
+    LOGI(" Galdhold: android_main (Phase 1-15)");
 #ifdef VOXEL_BUILD_SHA
     LOGI(" сборка: %s", VOXEL_BUILD_SHA);
 #endif
@@ -4609,8 +4609,8 @@ static int runWithoutWindow(const std::vector<std::string>& assets,
                             const std::string& data, u32 frames) {
     sys::makeDir(data.c_str());   // есть — не беда
     platform::HeadlessPlatform platform(assets, data, 1280, 720);
-    crash::init("VoxelRPG", data.c_str());
-    LOGI("VoxelRPG без окна: %u кадров, данные: %s", frames, data.c_str());
+    crash::init("Galdhold", data.c_str());
+    LOGI("Galdhold без окна: %u кадров, данные: %s", frames, data.c_str());
     content::registerAll(platform.assets);
 
     Engine eng(platform.host());
@@ -4635,8 +4635,8 @@ static int runWithoutWindow(const std::vector<std::string>& assets,
 // tools/windows/build.sh), а нет его — build/desktop/assets
 // (tools/desktop/run.sh).
 //
-//   voxelrpg [ассеты]                         — окно SDL3
-//   voxelrpg --headless N --assets КАТАЛОГ… --data КАТАЛОГ
+//   galdhold [ассеты]                         — окно SDL3
+//   galdhold --headless N --assets КАТАЛОГ… --data КАТАЛОГ
 //                                             — N кадров без окна
 // ============================================================
 int main(int argc, char** argv) {
@@ -4669,12 +4669,12 @@ int main(int argc, char** argv) {
 #else
     const std::string& assetsDir = assetDirs.front();
     platform::SdlPlatform platform({ assetsDir });
-    if (!platform.init("VoxelRPG", 1280, 720, "", "VoxelRPG")) {
+    if (!platform.init("Galdhold", 1280, 720, "", "Galdhold")) {
         if (!platform.vulkanMissing()) return 1;
         // Vulkan для окна нет — окна игры не будет. Каталог данных
         // уже известен: туда журнал, оттуда — язык игрока.
         const std::string data = platform.services.dataDir();
-        crash::init("VoxelRPG", data.c_str());
+        crash::init("Galdhold", data.c_str());
         LOGE("Vulkan: недоступен — игра не запустится");
         cfg::settings().load(data + "/settings.cfg");
         crash::setEnabled(cfg::settingsConst().logEnabled);
@@ -4685,9 +4685,9 @@ int main(int argc, char** argv) {
 
     // Журнал — в каталог данных, как на телефоне.
     const std::string data = platform.services.dataDir();
-    crash::init("VoxelRPG", data.c_str());
+    crash::init("Galdhold", data.c_str());
     LOGI("================================================");
-    LOGI(" VoxelRPG: компьютер (SDL3)");
+    LOGI(" Galdhold: компьютер (SDL3)");
 #ifdef VOXEL_BUILD_SHA
     LOGI(" сборка: %s", VOXEL_BUILD_SHA);
 #endif

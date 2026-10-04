@@ -1,5 +1,5 @@
 // ============================================================
-// tools/hostcheck/tests_quest.cpp — проверки VoxelRPG,
+// tools/hostcheck/tests_quest.cpp — проверки Galdhold,
 // задания, сюжет, диалоги, торговля, репутация.
 //
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.

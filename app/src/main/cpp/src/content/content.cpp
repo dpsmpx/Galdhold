@@ -1,6 +1,6 @@
 /**
  * @file content.cpp
- * @brief VoxelRPG: содержимое игры в реестрах движка.
+ * @brief Galdhold: содержимое игры в реестрах движка.
  */
 #include "content.h"
 #include "../audio/sound_registry.h"

@@ -16,7 +16,7 @@ docs/audits/PROTECTION_AUDIT.md, шаги 0.9 и 2.3: регистрация (с
 депонируемые материалы не публикуются (публикуется реферат).
 
     python3 tools/evidence/rospatent.py --holder "Фамилия Имя Отчество" \\
-        --author "Фамилия Имя Отчество" [--name VoxelRPG] [--out build/rospatent]
+        --author "Фамилия Имя Отчество" [--name Galdhold] [--out build/rospatent]
 
 Личные данные в репозиторий не попадают: результат — в build/ (не
 отслеживается Git). Нужен LibreOffice (soffice) для PDF/A.
@@ -173,7 +173,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--holder', default='[ФИО правообладателя]')
     ap.add_argument('--author', default='[ФИО автора]')
-    ap.add_argument('--name', default='VoxelRPG')
+    ap.add_argument('--name', default='Galdhold')
     ap.add_argument('--commit', default='HEAD')
     ap.add_argument('--out', default=os.path.join(PROJ, 'build', 'rospatent'))
     a = ap.parse_args()

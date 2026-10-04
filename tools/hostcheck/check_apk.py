@@ -30,6 +30,7 @@ GitHub Actions, где раньше шли проверки APK, не испол
 """
 import io
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -168,8 +169,9 @@ def check(path, release=False, raster=True):
             if data[:4] == b'\x7fELF' and not exported(data, ENTRY):
                 bad.append('%s: нет %s — NativeActivity не найдёт точку входа'
                            ' (-u ANativeActivity_onCreate в CMake)' % (n, ENTRY))
-            if kind == 'polygon' and b'voxelrpg' in data.lower():
-                bad.append('%s: в библиотеке полигона имя игры — движок ссылается на VoxelRPG' % n)
+            if kind == 'polygon' and game_name_refs(data):
+                bad.append('%s: в библиотеке полигона имя игры — движок ссылается на Galdhold: %s'
+                           % (n, game_name_refs(data)[0].decode('ascii')))
 
     for a in spec['assets']:
         if root + a not in names:
@@ -188,9 +190,18 @@ def check(path, release=False, raster=True):
     return kind, bad
 
 
+def game_name_refs(data):
+    """Строки библиотеки с именем игры, кроме путей: движок вшивает
+    __FILE__ (core/log.h, vk/vk_context.cpp), и клон в каталоге
+    `Galdhold/` дал бы ложный провал."""
+    return [s for s in re.findall(rb'[\x20-\x7e]{4,}', data)
+            if b'galdhold' in s.lower() and b'/' not in s]
+
+
 # ------------------------------------------------------------- самопроверка
 
-def fake_elf(load_align=PAGE_16K, relro_end_ok=True, with_entry=True, machine=EM_AARCH64, pad=0):
+def fake_elf(load_align=PAGE_16K, relro_end_ok=True, with_entry=True, machine=EM_AARCH64, pad=0,
+             tail=b''):
     """Наименьший ELF, который читает check: заголовок, LOAD×2,
     GNU_RELRO и .dynsym с .dynstr."""
     strtab = b'\0' + ENTRY.encode() + b'\0'
@@ -212,7 +223,7 @@ def fake_elf(load_align=PAGE_16K, relro_end_ok=True, with_entry=True, machine=EM
             struct.pack('<HHIQQQIHHHHHH', 3, machine, 1, 0, phoff, shoff, 0, 64, 56, phnum, 64, 3, 0))
     out = head + ph + sym0 + sym1 + strtab
     out += b'\0' * (shoff - len(out)) + sh
-    return out + b'\0' * pad
+    return out + b'\0' * pad + tail
 
 
 def fake_apk(path, kind='game', libs=None, align=PAGE_16K, compress=False, assets=None):
@@ -278,6 +289,13 @@ def self_test():
     case('нет шейдеров — ловится', False, 'voxel.vert.spv', assets=g['assets'][1:])
     case('игра в полигоне ловится', False, 'часть игры', kind='polygon',
          assets=KINDS['polygon']['assets'] + ['assets/content/items.toml'])
+    p_big = MIN_MAIN_LIB + 1024
+    case('имя игры в библиотеке полигона ловится', False, 'имя игры', kind='polygon',
+         libs={'libpolygon.so': fake_elf(pad=p_big, tail=b'\0Galdhold\0'),
+               'libc++_shared.so': fake_elf()})
+    case('путь клона с именем игры в полигоне — можно', True, kind='polygon',
+         libs={'libpolygon.so': fake_elf(pad=p_big, tail=b'\0/home/a/Galdhold/app/src/main/cpp/src/core/log.cpp\0'),
+               'libc++_shared.so': fake_elf()})
 
     failed = [c for c in cases if not c[1]]
     for title, ok, bad in cases:

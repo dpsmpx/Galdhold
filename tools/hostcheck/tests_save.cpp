@@ -1,5 +1,5 @@
 // ============================================================
-// tools/hostcheck/tests_save.cpp — проверки VoxelRPG,
+// tools/hostcheck/tests_save.cpp — проверки Galdhold,
 // сохранения: файлы, слоты, каталог миров, дельты.
 //
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.
@@ -1393,7 +1393,7 @@ void testContinueLastWorldAndFilePicker() {
     // активности её), движок имён классов Java не знает.
     {
         const std::string java =
-            readSource("app/src/main/java/com/voxelrpg/game/MainActivity.java");
+            readSource("app/src/main/java/com/dpsmpx/galdhold/MainActivity.java");
         const std::string cpp = readSource("app/src/main/cpp/src/main.cpp");
         const std::string engine =
             readSource("app/src/main/cpp/src/platform/android/android_file_picker.cpp");
@@ -1406,7 +1406,7 @@ void testContinueLastWorldAndFilePicker() {
         check(!manifest.empty(), "манифест прочитан");
         if (java.empty() || cpp.empty() || manifest.empty()) return;
 
-        // package com.voxelrpg.game;  ->  com_voxelrpg_game
+        // package com.dpsmpx.galdhold;  ->  com_dpsmpx_galdhold
         const usize pk = java.find("package ");
         check(pk != std::string::npos, "пакет объявлен");
         if (pk == std::string::npos) return;

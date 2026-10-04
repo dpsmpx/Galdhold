@@ -22,7 +22,7 @@
 
 namespace render {
 
-/// Зарегистрировать виды VoxelRPG в world::floraKinds() и их модели в
+/// Зарегистрировать виды Galdhold в world::floraKinds() и их модели в
 /// render::setFloraModels(). Звать на старте, до первого мира.
 void registerFloraContent();
 

@@ -1,12 +1,12 @@
 # ============================================================
-# Doxygen для VoxelRPG (требование ТЗ 9).
+# Doxygen для Galdhold (требование ТЗ 9).
 #
 #   pkg install doxygen graphviz
 #   doxygen Doxyfile
 #   открыть build/docs/html/index.html
 # ============================================================
 
-PROJECT_NAME           = "VoxelRPG"
+PROJECT_NAME           = "Galdhold"
 PROJECT_BRIEF          = "Воксельная Action-RPG для Android"
 PROJECT_NUMBER         = 1.0.0
 

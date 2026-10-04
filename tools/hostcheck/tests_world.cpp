@@ -1,5 +1,5 @@
 // ============================================================
-// tools/hostcheck/tests_world.cpp — проверки VoxelRPG,
+// tools/hostcheck/tests_world.cpp — проверки Galdhold,
 // мир: рельеф, чанки, потоковая загрузка, флора, погода, постройки.
 //
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.

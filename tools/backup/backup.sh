@@ -5,15 +5,15 @@
 # аккаунте: потеря аккаунта, удаление или порча истории не должны
 # стоить проекта.
 #
-#   tools/backup/backup.sh [каталог]     — по умолчанию ~/voxelrpg-backups
+#   tools/backup/backup.sh [каталог]     — по умолчанию ~/galdhold-backups
 #
 # Делает в каталоге <каталог>/<дата-время>/:
-#   voxelrpg.bundle       вся история: все ветки и метки (git bundle);
+#   galdhold.bundle       вся история: все ветки и метки (git bundle);
 #   SHA256SUMS            хэши файлов копии;
 #   releases/             файлы релизов (если есть gh и вход в GitHub);
 #   issues.json, pulls.json — список задач и запросов (если есть gh).
 #
-# Восстановление: git clone <каталог>/<дата-время>/voxelrpg.bundle VoxelRPG
+# Восстановление: git clone <каталог>/<дата-время>/galdhold.bundle Galdhold
 #
 # Копию — офлайн и ещё в одно место, не на тот же аккаунт: внешний диск,
 # флешка, другое облако. Раз в неделю и перед крупными шагами.
@@ -21,7 +21,7 @@
 set -euo pipefail
 PROJ="$(cd "$(dirname "$0")/../.." && pwd)"
 REPO="dpsmpx/3D_Voxel_OpenWorld_RPG"
-ROOT="${1:-$HOME/voxelrpg-backups}"
+ROOT="${1:-$HOME/galdhold-backups}"
 OUT="$ROOT/$(date -u +%Y-%m-%d_%H%M)"
 mkdir -p "$OUT"
 cd "$PROJ"
@@ -39,9 +39,9 @@ git init -q --bare "$TMP/repo.git"
 git -C "$TMP/repo.git" fetch -q "$PROJ" '+refs/remotes/origin/*:refs/heads/*' '+refs/tags/*:refs/tags/*'
 git -C "$TMP/repo.git" update-ref -d refs/heads/HEAD 2>/dev/null || true
 git -C "$TMP/repo.git" symbolic-ref HEAD refs/heads/main
-git -C "$TMP/repo.git" bundle create "$OUT/voxelrpg.bundle" --all
-git bundle verify -q "$OUT/voxelrpg.bundle"
-echo "✓ voxelrpg.bundle: $(git -C "$TMP/repo.git" for-each-ref | wc -l) веток и меток"
+git -C "$TMP/repo.git" bundle create "$OUT/galdhold.bundle" --all
+git bundle verify -q "$OUT/galdhold.bundle"
+echo "✓ galdhold.bundle: $(git -C "$TMP/repo.git" for-each-ref | wc -l) веток и меток"
 
 if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
     echo "==> Релизы, задачи и запросы..."

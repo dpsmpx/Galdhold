@@ -53,16 +53,16 @@ export WINEPREFIX="$OUT/wineprefix" WINEDEBUG=-all LANG=C.UTF-8 LC_ALL=C.UTF-8
 # без экрана закрывает сам. Язык и журнал — из настроек игрока.
 echo
 echo "  программа без vulkan-1.dll"
-EXE="$PROJ/build/windows/VoxelRPG/VoxelRPG.exe"
+EXE="$PROJ/build/windows/Galdhold/Galdhold.exe"
 [ -f "$EXE" ] || { echo "windows/check: нет $EXE — сначала tools/windows/build.sh"; exit 1; }
-DATA="$WINEPREFIX/drive_c/users/$(id -un)/AppData/Roaming/VoxelRPG"
+DATA="$WINEPREFIX/drive_c/users/$(id -un)/AppData/Roaming/Galdhold"
 rm -rf "$DATA" && mkdir -p "$DATA"
 printf '[Game]\nlanguage=ru\nlog_to_file=1\n' > "$DATA/settings.cfg"
 set +e
 WINEDLLOVERRIDES="vulkan-1=" timeout 120 "$WINE" "$EXE" > "$OUT/novulkan.txt" 2>&1
 code=$?
 set -e
-LOG="$DATA/voxelrpg.log"
+LOG="$DATA/galdhold.log"
 fail=0
 say() { if [ "$1" = ok ]; then echo "    ok   $2"; else echo "    FAIL $2"; fail=1; fi; }
 [ "$code" -eq 1 ] && say ok "запустилась и вышла сама (код 1)" || say no "запустилась и вышла сама (код $code)"

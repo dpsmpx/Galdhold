@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================
-# VoxelRPG на компьютере (SDL3, Linux): сборка и запуск.
+# Galdhold на компьютере (SDL3, Linux): сборка и запуск.
 #
 #   tools/desktop/run.sh            — собрать и запустить
 #   tools/desktop/run.sh --build    — только собрать
@@ -57,8 +57,8 @@ cmake -S "$PROJ/tools/desktop" -B "$OUT/cmake" $GEN -DCMAKE_BUILD_TYPE=RelWithDe
       ${DESKTOP_CMAKE_ARGS:-} >/dev/null
 cmake --build "$OUT/cmake" --parallel
 
-[ "$ONLY_BUILD" -eq 1 ] && { echo "✓ собрано: $OUT/cmake/voxelrpg"; exit 0; }
+[ "$ONLY_BUILD" -eq 1 ] && { echo "✓ собрано: $OUT/cmake/galdhold"; exit 0; }
 
 echo "==> Запуск..."
 cd "$PROJ"
-exec "$OUT/cmake/voxelrpg" "$OUT/assets"
+exec "$OUT/cmake/galdhold" "$OUT/assets"

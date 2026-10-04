@@ -1,5 +1,5 @@
 // ============================================================
-// tools/hostcheck/tests_player.cpp — проверки VoxelRPG,
+// tools/hostcheck/tests_player.cpp — проверки Galdhold,
 // игрок: управление, движение, инвентарь, ремесло, атрибуты.
 //
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.
