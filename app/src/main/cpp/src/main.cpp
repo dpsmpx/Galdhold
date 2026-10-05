@@ -4651,15 +4651,27 @@ struct Engine final : platform::App {
             // за первые полминуты игры и дальше не падала, а чья это
             // доля — по журналу было не узнать. Среднее за такт.
             if (statAcc_[dbg::SimTickMs].stat(1.0).count > 0) {
-                const double perFrame = avg(dbg::UpdateMs) -
-                                        avg(dbg::TicksPerFrame) * avg(dbg::SimTickMs);
+                // Логика вне тактов — разность средних, и она верна, только
+                // когда каждый кадр окна дошёл до тактов: в меню и ролике
+                // update() выходит раньше, UpdateMs пишется, а TicksPerFrame
+                // — нет, и в окне перехода меню ↔ игра разность занижена
+                // вплоть до нуля. Там — прочерк, а не неверное число.
+                const dbg::Stat tk = statAcc_[dbg::TicksPerFrame].stat(1.0);
+                const dbg::Stat up = statAcc_[dbg::UpdateMs].stat(1.0);
+                char rest[96] = "— (в окне есть кадры без тактов)";
+                if (tk.count == up.count) {
+                    const double perFrame = avg(dbg::UpdateMs) -
+                                            avg(dbg::TicksPerFrame) * avg(dbg::SimTickMs);
+                    std::snprintf(rest, sizeof(rest), "%.1f мс на кадр",
+                                  perFrame > 0.0 ? perFrame : 0.0);
+                }
                 LOGI("такт (мс): весь %.2f | игрок %.2f, мобы %.2f, жители %.2f, "
                      "ловушки %.2f, предметы %.2f, бой %.2f, развитие %.2f, мир %.2f "
-                     "| логика вне тактов %.1f мс на кадр",
+                     "| логика вне тактов %s",
                      avg(dbg::SimTickMs), avg(dbg::SimPlayerMs), avg(dbg::SimMobsMs),
                      avg(dbg::SimNpcsMs), avg(dbg::SimHazardsMs), avg(dbg::SimItemsMs),
                      avg(dbg::SimCombatMs), avg(dbg::SimProgressMs), avg(dbg::SimWorldMs),
-                     perFrame > 0.0 ? perFrame : 0.0);
+                     rest);
             }
             // Раскладка кадра по проходам. Отдельной строкой, а не
             // в общей: в одну она не влезает, а читают её тогда,

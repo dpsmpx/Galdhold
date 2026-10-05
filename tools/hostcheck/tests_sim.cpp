@@ -345,6 +345,9 @@ void testLogSummaryReadsTrue() {
     check(sum.find("такт (мс): весь") != NONE &&
           sum.find("statAcc_[dbg::SimTickMs].stat(1.0).count > 0") != NONE,
           "строка такта — только когда такты были");
+    check(sum.find("tk.count == up.count") != NONE &&
+          sum.find("в окне есть кадры без тактов") != NONE,
+          "логика вне тактов — только когда каждый кадр окна дошёл до тактов, иначе прочерк");
 
     // После фона счёт кадров начинается заново.
     const std::string run = method("void updateRunning() {");
@@ -356,6 +359,11 @@ void testLogSummaryReadsTrue() {
           rs.find("lastPresented = vk.framesPresented()") != NONE &&
           rs.find("statWindows_ = 0") != NONE && rs.find("jobSampleAt_ = -1.0") != NONE,
           "FPS и сводка не делят кадры на время в фоне");
+    // Две несущие строки: без fill в сводку вернутся окна до фона, без
+    // snapshotNow окно сборщика закроется в первом же кадре — и сводка
+    // поделит кадры на миллисекунды (тысячи кадров в секунду).
+    check(rs.find("statAcc_.fill(") != NONE && rs.find("snapshotNow(") != NONE,
+          "после фона накопленное сбрасывается и окно сборщика начинается заново");
 }
 
 // ------------------------------------------------------------
