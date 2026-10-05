@@ -350,6 +350,8 @@ static const char* EN[STR_KEY_COUNT] = {
     /* Start_DeviceLost */  "The graphics card stopped responding: its driver reset "
                             "several times in a row. Your world has been saved.\n\n"
                             "Update the graphics card driver and start the game again.",
+    /* Start_AlreadyRunning */ "Galdhold is already running. Switch to its window: "
+                            "two copies would overwrite each other's settings and worlds.",
 
     /* Boot_Graphics */     "Graphics",
     /* Boot_World */        "World",
@@ -715,6 +717,8 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Start_DeviceLost */  "Видеокарта перестала отвечать: её драйвер сбросился "
                             "несколько раз подряд. Мир сохранён.\n\n"
                             "Обновите драйвер видеокарты и запустите игру снова.",
+    /* Start_AlreadyRunning */ "Galdhold уже запущен. Переключитесь на его окно: "
+                            "две копии затирали бы друг другу настройки и миры.",
 
     /* Boot_Graphics */     "Графика",
     /* Boot_World */        "Мир",

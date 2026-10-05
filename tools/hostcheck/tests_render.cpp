@@ -5118,3 +5118,21 @@ void testDeviceLossIsHandled() {
     check(m.find("if (!vk.deviceLost()) renderWorldPreview();") != std::string::npos,
           "на потерянном устройстве превью мира не снимается");
 }
+
+// ------------------------------------------------------------
+// Вторая копия игры на компьютере (WINDOWS_PRODUCT_AUDIT.md, Н15):
+// окна не открывает, а говорит словами на языке игрока и выходит.
+// ------------------------------------------------------------
+void testSecondCopySaysSo() {
+    group("компьютер: вторая копия игры — словами, без окна");
+    const std::string m = readSource("app/src/main/cpp/src/main.cpp");
+    check(m.find("platform.init(\"Galdhold\", 1280, 720, \"\", \"Galdhold\", INSTANCE_LOCK)") !=
+              std::string::npos,
+          "игра на компьютере просит замок одной копии");
+    const usize at = m.find("if (platform.alreadyRunning()) {");
+    const std::string body = at != std::string::npos ? m.substr(at, 900) : "";
+    check(body.find("Start_AlreadyRunning") != std::string::npos &&
+              body.find("setLanguage") != std::string::npos &&
+              body.find("crash::init(\"Galdhold\", nullptr") != std::string::npos,
+          "вторая копия говорит на языке игрока и не трогает журнал первой");
+}

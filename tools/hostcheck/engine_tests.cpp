@@ -11,6 +11,7 @@
 #include "check.h"
 #include "core/clipboard.h"
 #include "core/crashlog.h"
+#include "core/file_io.h"
 #include "core/debug_metrics.h"
 #include "core/log_ring.h"
 #include "core/fixed_step.h"
@@ -3031,6 +3032,28 @@ void testDesktopPadAndWindow() {
 }
 
 // ------------------------------------------------------------
+// Одна копия игры на компьютере (WINDOWS_PRODUCT_AUDIT.md, Н15): две
+// писали бы одни настройки и сохранения. Замок — файл, занятый до конца
+// процесса; второе открытие, и в этом же процессе, его не берёт. На
+// Windows то же проверяет tools/windows/wincheck.cpp под Wine.
+// ------------------------------------------------------------
+void testSingleInstanceLock() {
+    group("компьютер: одна копия — замок каталога данных");
+    ::mkdir("build", 0777);
+    ::mkdir("build/hostcheck", 0777);
+    const std::string lock = "build/hostcheck/instance-probe.lock";
+    std::remove(lock.c_str());
+    check(sys::holdExclusive(lock.c_str()) == sys::Hold::Held, "первая копия берёт замок");
+    check(sys::holdExclusive(lock.c_str()) == sys::Hold::Busy, "вторая — видит, что он занят");
+    check(sys::holdExclusive("build/hostcheck/нет-каталога/x.lock") == sys::Hold::Failed,
+          "файла не открыть — не «занято», а «не вышло»: играть это не мешает");
+    const std::string sdl = readSource("app/src/main/cpp/src/platform/sdl/sdl_platform.cpp");
+    const usize at = sdl.find("sys::holdExclusive(lock.c_str())");
+    check(at != std::string::npos && at < sdl.find("SDL_CreateWindow"),
+          "платформа берёт замок до окна: вторая копия окна не открывает");
+}
+
+// ------------------------------------------------------------
 // Формат цепочки показа — явно (WINDOWS_PRODUCT_AUDIT.md, Н8): шейдеры
 // пишут цвет уже в гамме sRGB, и формат *_SRGB закодировал бы её второй
 // раз (блёклая картинка), а HDR — пересветил бы. Прежде за
@@ -4243,6 +4266,7 @@ int main(int argc, char** argv) {
     RUN(testValidationOnRequest);
     RUN(testSurfaceFormatChoice);
     RUN(testDesktopPadAndWindow);
+    RUN(testSingleInstanceLock);
     RUN(testWorldWaitsRunningTask);
     RUN(testChunkPool);
     RUN(testUiGeometry);

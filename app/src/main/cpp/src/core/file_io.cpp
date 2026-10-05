@@ -22,6 +22,7 @@
 #else
 #  include <dirent.h>
 #  include <fcntl.h>
+#  include <sys/file.h>
 #  include <sys/stat.h>
 #  include <unistd.h>
 #endif
@@ -124,7 +125,32 @@ bool listDir(const char* path, std::vector<std::string>& out) {
     return true;
 }
 
+Hold holdExclusive(const char* path) {
+    const std::wstring w = wide(path);
+    if (w.empty()) return Hold::Failed;
+    // Без общего доступа: второй CreateFileW — и в другом процессе, и в
+    // этом же — получит отказ по совместному доступу. Описатель не
+    // закрывается: замок живёт до выхода, и система закроет его сама.
+    const HANDLE h = CreateFileW(w.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+                                 OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h != INVALID_HANDLE_VALUE) return Hold::Held;
+    return GetLastError() == ERROR_SHARING_VIOLATION ? Hold::Busy : Hold::Failed;
+}
+
 #else // POSIX
+
+Hold holdExclusive(const char* path) {
+    if (!path || !*path) return Hold::Failed;
+    const int fd = ::open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    if (fd < 0) return Hold::Failed;
+    // Замок — на открытое описание файла: второе open того же файла, и в
+    // этом процессе тоже, замок уже не возьмёт. Описатель не
+    // закрывается — замок живёт до выхода.
+    if (::flock(fd, LOCK_EX | LOCK_NB) == 0) return Hold::Held;
+    const bool busy = errno == EWOULDBLOCK;
+    ::close(fd);
+    return busy ? Hold::Busy : Hold::Failed;
+}
 
 std::FILE* openFile(const char* path, const char* mode) {
     return (path && *path) ? std::fopen(path, mode) : nullptr;

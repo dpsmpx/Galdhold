@@ -5,6 +5,7 @@
 #include "sdl_platform.h"
 #include "../desktop_input.h"
 #include "../../core/crashlog.h"
+#include "../../core/file_io.h"
 #include "../../core/job_system.h"
 #include "../../core/log.h"
 #include <SDL3/SDL.h>
@@ -257,7 +258,7 @@ SdlPlatform::~SdlPlatform() {
 }
 
 bool SdlPlatform::init(const char* title, i32 width, i32 height,
-                       const char* org, const char* app) {
+                       const char* org, const char* app, const char* instanceLock) {
     // Касание сенсорного экрана — пальцем, и только им: по умолчанию SDL
     // делает из него ещё и мышь, и каждое касание доходило бы дважды
     // (WINDOWS_PRODUCT_AUDIT.md, Н12). Мышь из касаний ниже отсекается и
@@ -277,6 +278,23 @@ bool SdlPlatform::init(const char* title, i32 width, i32 height,
         // На Windows путь кончается на «\», на остальных — на «/».
         if (!dir.empty() && (dir.back() == '/' || dir.back() == '\\')) dir.pop_back();
         services.setDataDir(dir);
+    }
+
+    // Одна копия на каталог данных — до окна: вторая копия не открывает
+    // окна, а говорит, что программа уже запущена (WINDOWS_PRODUCT_AUDIT.md,
+    // Н15). Замок не взять (нет прав) — не причина не играть.
+    if (instanceLock && *instanceLock && !services.dataDir().empty()) {
+        const std::string lock = services.dataDir() + "/" + instanceLock;
+        switch (sys::holdExclusive(lock.c_str())) {
+            case sys::Hold::Held: break;
+            case sys::Hold::Busy:
+                LOGW("SDL: замок %s держит другая копия программы", lock.c_str());
+                alreadyRunning_ = true;
+                return false;
+            case sys::Hold::Failed:
+                LOGW("SDL: замок %s не взят — две копии не отличить", lock.c_str());
+                break;
+        }
     }
 
     // Vulkan — до окна, отдельным вопросом: окно с Vulkan без него тоже

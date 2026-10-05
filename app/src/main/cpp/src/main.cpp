@@ -4786,8 +4786,21 @@ int main(int argc, char** argv) {
     return 2;
 #else
     const std::string& assetsDir = assetDirs.front();
+    // Файл-замок в каталоге данных: одна копия игры (sys::holdExclusive).
+    // В облако Steam его класть незачем.
+    constexpr const char* INSTANCE_LOCK = "instance.lock";
     platform::SdlPlatform platform({ assetsDir });
-    if (!platform.init("Galdhold", 1280, 720, "", "Galdhold")) {
+    if (!platform.init("Galdhold", 1280, 720, "", "Galdhold", INSTANCE_LOCK)) {
+        if (platform.alreadyRunning()) {
+            // Вторая копия: две писали бы одни настройки и сохранения
+            // (Н15). Окна у неё нет — словами, на языке игрока, и выход.
+            const std::string data = platform.services.dataDir();
+            crash::init("Galdhold", nullptr, BUILD_STAMP);   // журнал первой копии не трогаем
+            cfg::settings().load(data + "/settings.cfg");
+            cfg::L().setLanguage(cfg::settingsConst().language);
+            platform.services.showFatalError("Galdhold", cfg::T(cfg::StrKey::Start_AlreadyRunning));
+            return 0;
+        }
         if (!platform.vulkanMissing()) return 1;
         // Vulkan для окна нет — окна игры не будет. Каталог данных
         // уже известен: туда журнал, оттуда — язык игрока.

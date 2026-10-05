@@ -88,6 +88,14 @@ int main(int argc, char** argv) {
           "listDir отдаёт имя в UTF-8");
     check(sys::removeFile(path.c_str()), "removeFile");
 
+    group("одна копия: замок каталога данных (Н15)");
+    {
+        const std::string lock = base + "/instance.lock";
+        check(sys::holdExclusive(lock.c_str()) == sys::Hold::Held, "первая копия берёт замок");
+        check(sys::holdExclusive(lock.c_str()) == sys::Hold::Busy,
+              "вторая — видит, что он занят (совместного доступа нет)");
+    }
+
     group("настройки: запись дважды и чтение");
     {
         const std::string cfg = base + "/settings.cfg";
