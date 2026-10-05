@@ -93,6 +93,20 @@ if [ "$fail" -ne 0 ]; then
     exit 1
 fi
 
+# Один ключ мира — один мир на Windows и Linux (WINDOWS_PRODUCT_AUDIT.md,
+# Н19): сохранение — правки поверх генерации по зерну, и мир с другой
+# землёй принял бы их мимо. Генерация — той же программой, одними
+# флагами выпуска; libm MinGW — статически, тот же код, что у игрока.
+echo
+echo "  один мир на Windows и Linux"
+if "$PROJ/tools/worldhash/run.sh" linux windows > "$OUT/worldhash.txt" 2>&1; then
+    say ok "отпечаток генерации под Wine равен отпечатку на Linux ($(grep -m1 'итог' "$OUT/worldhash.txt" | sed 's/^ *//'))"
+else
+    say no "отпечаток генерации под Wine равен отпечатку на Linux"
+    sed 's/^/      /' "$OUT/worldhash.txt" | tail -20
+    exit 1
+fi
+
 # Без драйвера видеокарты нет и vulkan-1.dll. Импорт её отложенный
 # (tools/desktop/CMakeLists.txt): программа обязана запуститься,
 # сказать игроку, что нужна видеокарта с Vulkan, и выйти, — а не упасть

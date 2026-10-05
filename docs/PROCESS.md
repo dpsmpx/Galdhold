@@ -191,6 +191,11 @@
   функцию и строку. Отчёт игрока с Windows разбирает тот же
   `tools/symbolize.sh` по символам той же сборки
   (`build/windows/symbols/Galdhold.debug` или `VOXEL_DEBUG`).
+  Там же — один мир на Windows и Linux: `tools/worldhash/run.sh`
+  строит проверочные чанки (4 зерна, 40 чанков, срез) одними флагами
+  выпуска под каждую цель и сравнивает отпечатки; цель `arm64` — под
+  qemu-aarch64 (кодогенерация телефона, но libm glibc), около полутора
+  минут; разошлось — `compare.py` по `--dump` говорит, сколько блоков.
 - **Окружение веб-сессии**: пакеты (lavapipe, слой проверки Vulkan,
   glslang, cmake) и `third_party` ставит хук
   `.claude/hooks/session-start.sh`; вручную — `tools/hostcheck/run.sh
