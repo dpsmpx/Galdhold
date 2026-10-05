@@ -5,6 +5,8 @@
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.
 // ============================================================
 #include "tests_common.h"
+#include <fstream>
+#include <iterator>
 
 // ------------------------------------------------------------
 // Файлы одинаково на всех платформах (core/file_io).
@@ -1283,6 +1285,242 @@ void testWorldKeepsItsSlot() {
         check(from != std::string::npos &&
               m.substr(from, 900).find("saveWorld()") != std::string::npos, msg);
     }
+}
+
+// ------------------------------------------------------------
+// Неудачная загрузка не теряет открытый мир.
+//
+// doLoad перестраивал мир под зерно сохранения ДО чтения каталога: мир
+// другой версии или повреждённый не открывался, а открытый уже был
+// заменён миром с чужим зерном. Ошибка — английской строкой статуса;
+// список миров показывал такой мир обычным; без свободных слотов
+// сохранение молча писало в слот автосохранения, не глядя, что там
+// (DECISIONS Р19, docs/direction/SAVE_COMPATIBILITY.md, 1.1).
+// ------------------------------------------------------------
+void testFailedLoadKeepsOpenWorld() {
+    group("сохранения: неоткрывающийся мир виден заранее, открытый мир цел");
+    items::items();
+    world::blocks();
+    npc::npcRegistry();
+
+    ::mkdir("build", 0777);
+    ::mkdir("build/hostcheck", 0777);
+    ::mkdir("build/hostcheck/slots_safe", 0777);
+    save::SaveManager mgr;
+    mgr.init("build/hostcheck/slots_safe");
+    for (u32 p = 0; p < save::SaveSlotManager::NUM_PROFILES; ++p)
+        for (u32 q = 0; q < save::SaveSlotManager::NUM_SLOTS; ++q)
+            mgr.slots().slot(p, q).removeFiles();
+
+    constexpr u64 SEED = 0x5AFE10ADull;
+    world::ChunkManager wd(SEED, 2);
+    world::DayCycle day;
+    save::WorldDeltaStore deltas;
+    ecs::Registry reg;
+    const ecs::Entity player = reg.create();
+    reg.add(player, ecs::Transform{});
+    reg.add(player, items::Wallet{});
+    npc::NpcSpawner spawner;
+    hazards::TreasureKeeper treasures;
+    deltas.recordBlock(3, 40, 4, 1);
+    auto saveTo = [&](u32 p, u32 q) {
+        return mgr.save(mgr.slots().slot(p, q), wd, reg, player, deltas, SEED, 77, day,
+                        spawner, treasures, "Цел") == save::SaveStatus::Ok;
+    };
+    // Байты всех файлов каталога: отказ не должен тронуть ни одного.
+    auto snapshot = [](const save::SaveSlot& sl) {
+        std::map<std::string, std::string> out;
+        std::vector<std::string> names;
+        sys::listDir(sl.path().c_str(), names);
+        for (const auto& n : names) {
+            std::ifstream f(sl.path() + "/" + n, std::ios::binary);
+            out[n] = std::string(std::istreambuf_iterator<char>(f), {});
+        }
+        return out;
+    };
+
+    // ---- 1. Состояние слота видно в списке заранее ----
+    const save::SaveSlot ready = mgr.slots().slot(0, 0);
+    const save::SaveSlot other = mgr.slots().slot(0, 1);
+    const save::SaveSlot broken = mgr.slots().slot(0, 2);
+    const save::SaveSlot garbled = mgr.slots().slot(1, 0);
+    check(mgr.slots().scan(0, 0).state == save::SlotState::Empty, "пустой слот — пуст");
+    check(saveTo(0, 0) && mgr.slots().scan(0, 0).state == save::SlotState::Ready &&
+              mgr.slots().scan(0, 0).openable(),
+          "сохранённый мир этой версии — открывается");
+
+    // Мир той же разметки, но другой версии формата — как от прошлой
+    // или будущей сборки.
+    {
+        save::SlotMeta m{};
+        m.version = save::SAVE_VERSION + 1;
+        m.seed = SEED;
+        std::snprintf(m.worldName, sizeof(m.worldName), "%s", "Будущий");
+        std::vector<save::CatalogPart> parts{ { "world", { 1, 2, 3 } } };
+        check(save::writeCatalog(other.path(), m, parts) == save::SaveStatus::Ok,
+              "мир другой версии записан");
+    }
+    const save::SlotMeta otherMeta = mgr.slots().scan(0, 1);
+    check(otherMeta.exists && otherMeta.state == save::SlotState::OtherVersion &&
+              !otherMeta.openable() && std::string(otherMeta.worldName) == "Будущий",
+          "мир другой версии виден с именем и помечен — до попытки открыть");
+
+    check(saveTo(0, 2), "третий мир сохранён");
+    {
+        const std::vector<std::string> files = save::catalogFiles(broken.path());
+        if (files.size() > 1) std::remove((broken.path() + "/" + files.back()).c_str());
+    }
+    const save::SlotMeta brokenMeta = mgr.slots().scan(0, 2);
+    check(!brokenMeta.exists && brokenMeta.state == save::SlotState::Damaged,
+          "мир без части — повреждённый, а не пустой");
+    check(saveTo(1, 0), "четвёртый мир сохранён");
+    {
+        // Манифест испорчен одним байтом.
+        const std::string path = garbled.path() + "/" + save::CATALOG_MANIFEST;
+        std::fstream f(path, std::ios::in | std::ios::out | std::ios::binary);
+        f.seekp(12);
+        f.put('\x5A');
+    }
+    check(mgr.slots().scan(1, 0).state == save::SlotState::Damaged,
+          "мир с испорченным манифестом — тоже повреждённый");
+
+    save::SlotMeta all[save::SaveSlotManager::NUM_PROFILES][save::SaveSlotManager::NUM_SLOTS];
+    mgr.slots().scanAll(all);
+    check(all[0][0].state == save::SlotState::Ready &&
+              all[0][1].state == save::SlotState::OtherVersion &&
+              all[0][2].state == save::SlotState::Damaged &&
+              all[1][0].state == save::SlotState::Damaged &&
+              all[1][1].state == save::SlotState::Empty,
+          "список слотов — те же состояния");
+
+    // ---- 2. Такой мир не продолжают при запуске ----
+    u64 seed = 0;
+    check(save::continueWorld(mgr.slots(), 0, 0, seed) && seed == SEED,
+          "мир этой версии продолжается");
+    check(!save::continueWorld(mgr.slots(), 0, 1, seed),
+          "мир другой версии не продолжается: его зерно дало бы мир без правок");
+    check(!save::continueWorld(mgr.slots(), 0, 2, seed), "повреждённый — тоже");
+
+    // ---- 3. Чтение отказывает, ничего не тронув ----
+    //
+    // read() не получает ни мира, ни игрока — тронуть живое ему нечем;
+    // проверяется, что и файлы слота те же.
+    struct Case { const save::SaveSlot* slot; save::SaveStatus want; const char* what; };
+    for (const Case& c : { Case{ &other, save::SaveStatus::UnsupportedVersion, "другая версия" },
+                           Case{ &broken, save::SaveStatus::FileNotFound, "нет части" },
+                           Case{ &garbled, save::SaveStatus::CorruptedData, "испорчен манифест" } }) {
+        const auto before = snapshot(*c.slot);
+        save::LoadedSave loaded;
+        const save::SaveStatus st = mgr.read(*c.slot, loaded);
+        char msg[160];
+        std::snprintf(msg, sizeof(msg), "%s: отказ «%s», файлы слота не тронуты", c.what,
+                      save::statusString(st));
+        check(st == c.want && loaded.parts.empty() && snapshot(*c.slot) == before, msg);
+    }
+
+    // Части сошлись с манифестом, а тело не разбирается: черновик
+    // отбивает его до того, как что-то легло в мир.
+    const save::SaveSlot junk = mgr.slots().slot(1, 1);
+    {
+        save::SlotMeta m{};
+        m.version = save::SAVE_VERSION;
+        m.seed = SEED + 1;
+        std::vector<save::CatalogPart> parts{ { "world", { 1, 2, 3 } },
+                                              { "participant_0", { 0 } } };
+        check(save::writeCatalog(junk.path(), m, parts) == save::SaveStatus::Ok,
+              "каталог с телами не по формату записан");
+    }
+    {
+        save::LoadedSave loaded;
+        check(mgr.slots().scan(1, 1).openable() &&
+                  mgr.read(junk, loaded) == save::SaveStatus::CorruptedData,
+              "целый каталог с неразборным телом — отказ при чтении, до мира");
+    }
+
+    // ---- 4. Чтение и наложение — то же, что загрузка ----
+    {
+        save::LoadedSave loaded;
+        check(mgr.read(ready, loaded) == save::SaveStatus::Ok &&
+                  loaded.meta.seed == SEED && !loaded.parts.empty(),
+              "мир этой версии читается целиком");
+        world::ChunkManager wd2(SEED, 2);
+        save::WorldDeltaStore d2;
+        ecs::Registry reg2;
+        const ecs::Entity p2 = reg2.create();
+        npc::NpcSpawner sp2;
+        hazards::TreasureKeeper tr2;
+        world::DayCycle day2;
+        u64 outSeed = 0; u32 outPlay = 0;
+        check(mgr.apply(loaded, wd2, reg2, p2, d2, &outSeed, &outPlay, &day2, sp2, tr2) ==
+                      save::SaveStatus::Ok &&
+                  outSeed == SEED && outPlay == 77 && d2.totalMods() == deltas.totalMods(),
+              "и ложится в мир с тем же зерном");
+        world::ChunkManager alien(SEED + 5, 2);
+        check(mgr.apply(loaded, alien, reg2, p2, d2, &outSeed, &outPlay, &day2, sp2, tr2) !=
+                  save::SaveStatus::Ok,
+              "в мир с другим зерном — не ложится");
+    }
+
+    // ---- 5. Игроку — словами, на его языке ----
+    const config::Settings savedCfg = config::settingsConst();
+    for (const config::Language lang : { config::Language::Russian, config::Language::English }) {
+        config::settings().language = lang;
+        config::L().setLanguage(lang);
+        bool worded = true;
+        for (const save::SaveStatus st : { save::SaveStatus::FileNotFound, save::SaveStatus::ReadError,
+                                           save::SaveStatus::WriteError, save::SaveStatus::BadMagic,
+                                           save::SaveStatus::UnsupportedVersion,
+                                           save::SaveStatus::CorruptedData,
+                                           save::SaveStatus::ChecksumMismatch })
+            for (const bool writing : { false, true }) {
+                const char* text = config::T(save::problemText(st, writing));
+                worded &= text && std::strlen(text) > 16 &&
+                          std::strcmp(text, save::statusString(st)) != 0;
+            }
+        check(worded, lang == config::Language::Russian
+                          ? "каждый отказ — фразой из таблицы строк (RU), а не статусом"
+                          : "каждый отказ — фразой из таблицы строк (EN), а не статусом");
+    }
+    config::settings().language = savedCfg.language;
+    config::L().setLanguage(savedCfg.language);
+    check(save::problemText(save::SaveStatus::UnsupportedVersion, false) ==
+                  config::StrKey::Save_LoadOtherVersion &&
+              save::problemText(save::SaveStatus::ChecksumMismatch, false) ==
+                  config::StrKey::Save_LoadDamaged &&
+              save::problemText(save::SaveStatus::WriteError, true) ==
+                  config::StrKey::Save_WriteFailed,
+          "другая версия, повреждение и запись — каждое своей фразой");
+
+    // ---- 6. Проводка в main.cpp ----
+    const std::string m = readSource("app/src/main/cpp/src/main.cpp");
+    const usize load = m.find("void doLoad(u32 profile, u32 slot) {");
+    const usize loadEnd = m.find("\n    }\n", load);
+    const std::string body = load != std::string::npos ? m.substr(load, loadEnd - load) : "";
+    const usize readAt = body.find("saveMgr.read(");
+    const usize makeAt = body.find("makeWorld(");
+    check(readAt != std::string::npos && makeAt != std::string::npos && readAt < makeAt,
+          "doLoad читает сохранение до того, как перестроить мир");
+    check(body.find("return;", readAt) < makeAt,
+          "и при отказе выходит, не трогая открытый мир");
+    check(m.find("ui->setStatus(save::statusString") == std::string::npos &&
+              m.find("ui->notify(save::statusString") == std::string::npos,
+          "игроку не показывается английская строка статуса");
+    const usize sw = m.find("void saveWorld() {");
+    const std::string swBody = sw != std::string::npos ? m.substr(sw, 1600) : "";
+    check(swBody.find("AUTOSAVE_") == std::string::npos &&
+              swBody.find("Save_NoFreeSlot") != std::string::npos,
+          "без свободного слота сохранение не берёт занятый, а говорит игроку");
+
+    // ---- 7. Интерфейс помечает и не открывает ----
+    const std::string ui = readSource("app/src/main/cpp/src/ui/ui_system_menu.cpp");
+    check(ui.find("World_Damaged") != std::string::npos &&
+              ui.find("World_OtherVersion") != std::string::npos &&
+              ui.find("tellUnopenable(") != std::string::npos,
+          "списки миров и сохранений помечают неоткрывающийся мир и говорят почему");
+
+    for (u32 p = 0; p < save::SaveSlotManager::NUM_PROFILES; ++p)
+        for (u32 q = 0; q < save::SaveSlotManager::NUM_SLOTS; ++q)
+            mgr.slots().slot(p, q).removeFiles();
 }
 
 // ------------------------------------------------------------

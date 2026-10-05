@@ -14,7 +14,10 @@
 #include "save_file.h"
 #include "save_format.h"
 #include "save_slot.h"
+#include "world_catalog.h"
 #include "world_delta.h"
+
+namespace config { enum class StrKey : u16; }
 
 namespace save {
 
@@ -72,10 +75,23 @@ namespace save {
 /// «не поддерживается», чем прочитать данные со сдвигом.
 constexpr u32 SAVE_VERSION = 20;
 
+/// Что сказать игроку, если мир не открылся (`writing` = false) или
+/// не записался (true): строка из таблиц (config::T) с тем, что
+/// случилось и что делать. statusString — для журнала.
+config::StrKey problemText(SaveStatus st, bool writing);
+
 /// Регион каталога мира — квадрат из стольких чанков: 1024 × 1024
 /// блока, шестнадцать поселений. Правки в одном месте переписывают
 /// при сохранении один регион, а не все.
 constexpr i32 REGION_CHUNKS = 32;
+
+/// Сохранение, прочитанное с диска целиком и разобранное в черновик:
+/// каталог сверен с манифестом, каждая часть прочиталась. Применить
+/// его к живому миру — уже не ошибка формата (SaveManager::apply).
+struct LoadedSave {
+    SlotMeta                 meta;
+    std::vector<CatalogPart> parts;
+};
 
 /// SaveManager — высокоуровневый API.
 ///
@@ -83,6 +99,11 @@ constexpr i32 REGION_CHUNKS = 32;
 ///   mgr.init(internalDataPath);
 ///   mgr.save(slot, world, registry, playerEntity, deltas, seed, playtime);
 ///   mgr.load(slot, world, registry, playerEntity, deltas, &seed, &playtime);
+///
+/// Загрузка в открытый мир — двумя шагами: read() читает и проверяет,
+/// ничего не трогая, apply() кладёт прочитанное в мир. Между ними мир
+/// перестраивается под зерно сохранения: неудачная загрузка не должна
+/// успеть заменить открытый мир (DECISIONS Р19).
 class SaveManager {
 public:
     void init(const char* baseDir);
@@ -106,7 +127,27 @@ public:
                     const char* worldName = nullptr,
                     const mobs::Spawner* mobSpawner = nullptr);
 
-    /// Загрузить состояние. world должен быть уже создан с тем же seed.
+    /// Прочитать сохранение слота целиком и разобрать его в черновик
+    /// — без мира, игрока и спавнеров. Не Ok — сохранение не
+    /// открывается, и ничего живого при этом не тронуто.
+    SaveStatus read(const SaveSlot& slot, LoadedSave& out) const;
+
+    /// Положить прочитанное read() в мир. world должен быть уже создан
+    /// с зерном сохранения (in.meta.seed).
+    SaveStatus apply(const LoadedSave& in,
+                     world::ChunkManager& world,
+                     ecs::Registry& registry,
+                     ecs::Entity playerEntity,
+                     WorldDeltaStore& deltas,
+                     u64* outSeed,
+                     u32* outPlaytimeSec,
+                     world::DayCycle* outDay,
+                     npc::NpcSpawner& npcSpawner,
+                     hazards::TreasureKeeper& treasures,
+                     mobs::Spawner* mobSpawner = nullptr) const;
+
+    /// Загрузить состояние: read() и apply(). world должен быть уже
+    /// создан с тем же seed.
     SaveStatus load(const SaveSlot& slot,
                     world::ChunkManager& world,
                     ecs::Registry& registry,

@@ -327,6 +327,20 @@ static const char* EN[STR_KEY_COUNT] = {
     /* Notif_ExportFailed */  "Export failed",
     /* Notif_Imported */      "World imported",
     /* Notif_ImportFailed */  "Import failed",
+    /* Save_LoadNotFound */   "The world was not found: its slot is empty.",
+    /* Save_LoadOtherVersion */ "This world was saved by another version of the game, "
+                              "and this version cannot open it. Its files were not changed.",
+    /* Save_LoadDamaged */    "The world is damaged and cannot be opened. "
+                              "Its files were not changed.",
+    /* Save_LoadReadError */  "The world could not be read from storage. "
+                              "Its files were not changed.",
+    /* Save_WriteFailed */    "The world was not saved: writing to storage failed. "
+                              "Check that there is free space.",
+    /* Save_NoFreeSlot */     "The world was not saved: all slots are taken. "
+                              "Delete a world you do not need on the Worlds screen: "
+                              "the game never writes over a taken slot by itself.",
+    /* World_Damaged */       "Damaged world",
+    /* World_OtherVersion */  "Another game version",
 
     /* Start_NoVulkan */    "The game needs a graphics card with Vulkan 1.1 support, "
                             "and none was found.\n\n"
@@ -677,6 +691,18 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Notif_ExportFailed */  "Выгрузить не вышло",
     /* Notif_Imported */      "Мир загружен",
     /* Notif_ImportFailed */  "Загрузить не вышло",
+    /* Save_LoadNotFound */   "Мир не найден: слот пуст.",
+    /* Save_LoadOtherVersion */ "Этот мир сохранён другой версией игры, и эта версия "
+                              "его не открывает. Файлы мира не тронуты.",
+    /* Save_LoadDamaged */    "Мир повреждён и не открывается. Файлы мира не тронуты.",
+    /* Save_LoadReadError */  "Мир не прочитался с диска. Файлы мира не тронуты.",
+    /* Save_WriteFailed */    "Мир не сохранился: запись на диск не удалась. "
+                              "Проверьте, есть ли свободное место.",
+    /* Save_NoFreeSlot */     "Мир не сохранён: свободных слотов нет. Удалите "
+                              "ненужный мир на экране миров — занятый слот игра "
+                              "сама не переписывает.",
+    /* World_Damaged */       "Повреждённый мир",
+    /* World_OtherVersion */  "Другая версия игры",
 
     /* Start_NoVulkan */    "Игре нужна видеокарта с поддержкой Vulkan 1.1, "
                             "а такой не нашлось.\n\n"

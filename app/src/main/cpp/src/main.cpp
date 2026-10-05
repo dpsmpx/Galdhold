@@ -1514,6 +1514,7 @@ struct Engine final : platform::App {
     /// прежнего мира останутся стоять в новом.
     void makeWorld(u64 seed) {
         haveFinitePlayerPos_ = false;   // точка из прежнего мира не годится
+        noFreeSlotTold_ = false;
         // Своего слота у нового мира ещё нет: его даст загрузка, создание
         // или первое сохранение.
         setHome({});
@@ -1636,18 +1637,31 @@ struct Engine final : platform::App {
     }
 
     /// Сохранить открытый мир в его слот. Своего нет — в первый
-    /// свободный; свободных нет — в слот автосохранения (создание мира
-    /// об этом спрашивает заранее, здесь же это первый мир первого
-    /// запуска при полностью занятых слотах).
+    /// свободный. Свободных нет — не сохранять и сказать игроку:
+    /// занятый слот без его согласия не переписывается (DECISIONS Р19).
+    /// Раньше мир ложился в слот автосохранения, не глядя, что там, —
+    /// и первый мир запуска при занятых слотах (прошлый не открылся)
+    /// молча стирал чей-то мир. Создание мира спрашивает заранее и
+    /// приходит сюда уже со слотом.
     void saveWorld() {
         if (!home_.valid) {
-            u32 p = save::SaveManager::AUTOSAVE_PROFILE;
-            u32 s = save::SaveManager::AUTOSAVE_SLOT;
-            save::firstFreeSlot(saveMgr.slots(), p, s);
+            u32 p = 0, s = 0;
+            if (!save::firstFreeSlot(saveMgr.slots(), p, s)) {
+                LOGW("сохранение: свободных слотов нет — мир не сохранён");
+                // Один раз за мир: автосохранение повторяло бы это
+                // каждые несколько минут.
+                if (ui && !noFreeSlotTold_)
+                    ui->notify(cfg::T(cfg::StrKey::Save_NoFreeSlot),
+                               ui::theme::NotifyPriority::High);
+                noFreeSlotTold_ = true;
+                return;
+            }
             setHome({ true, p, s });
         }
         doSave(home_.profile, home_.slot);
     }
+    /// Игроку уже сказано, что этому миру некуда сохраниться.
+    bool noFreeSlotTold_ = false;
 
     /// Запомнить, в каком мире играли: с него начнётся следующий
     /// запуск. Пишется в настройки сразу — приложение на Android
@@ -1722,7 +1736,9 @@ struct Engine final : platform::App {
             }
             refreshSlots();
         } else {
-            if (ui) ui->notify(save::statusString(st),
+            LOGE("сохранение в П%u С%u не удалось: %s", profile + 1, slot + 1,
+                 save::statusString(st));
+            if (ui) ui->notify(cfg::T(save::problemText(st, true)),
                                ui::theme::NotifyPriority::High);
         }
     }
@@ -1731,23 +1747,34 @@ struct Engine final : platform::App {
         if (!player || !world || !npcSpawner) return;
         auto sl = saveMgr.slots().slot(profile, slot);
 
+        // Сначала — всё сохранение с диска, разобранное в черновик.
+        // Не открылось (другая версия, повреждён, нет части) — открытый
+        // мир остаётся как был: перестроить его под зерно сохранения и
+        // потом споткнуться о чтение значило бы молча потерять и его,
+        // и несохранённое в нём (DECISIONS Р19).
+        save::LoadedSave loaded;
+        if (const auto rs = saveMgr.read(sl, loaded); rs != save::SaveStatus::Ok) {
+            LOGW("мир П%u С%u не открыт: %s — открытый мир не тронут",
+                 profile + 1, slot + 1, save::statusString(rs));
+            if (ui) ui->notify(cfg::T(save::problemText(rs, false)),
+                               ui::theme::NotifyPriority::High);
+            return;
+        }
+        const save::SlotMeta& meta = loaded.meta;
+
         // Сейв хранит зерно СВОЕГО мира, и загрузка в чужой мир
         // отбивается по несовпадению зерна. Пока зерно было
         // константой, этого не случалось никогда; со случайным зерном
         // при запуске не грузился бы ни один сейв. Поэтому мир
-        // сначала перестраивается под сейв — и только потом чтение.
-        save::SlotMeta meta;
-        if (saveMgr.peekMeta(sl, meta) == save::SaveStatus::Ok &&
-            meta.seed != worldSeed) {
-            makeWorld(meta.seed);
-        }
+        // перестраивается под сейв — уже прочитанный и проверенный.
+        if (meta.seed != worldSeed) makeWorld(meta.seed);
 
         u64 loadedSeed = worldSeed;
         u32 loadedPlaytime = 0;
 
-        auto st = saveMgr.load(sl, *world, registry, player->entity(),
-                               worldDelta, &loadedSeed, &loadedPlaytime,
-                               &dayCycle, *npcSpawner, treasures, spawner.get());
+        auto st = saveMgr.apply(loaded, *world, registry, player->entity(),
+                                worldDelta, &loadedSeed, &loadedPlaytime,
+                                &dayCycle, *npcSpawner, treasures, spawner.get());
 
         if (st == save::SaveStatus::Ok) {
             worldSeed = loadedSeed;
@@ -1793,7 +1820,13 @@ struct Engine final : platform::App {
                 ui->enterGame();
             }
         } else {
-            if (ui) ui->setStatus(save::statusString(st));
+            // Сюда не доходит: черновик уже разобрал те же байты тем же
+            // кодом. Дошло — ошибка в коде загрузки, и игроку — то же,
+            // что о повреждённом мире.
+            LOGE("мир П%u С%u прочитан, но не лёг в мир: %s",
+                 profile + 1, slot + 1, save::statusString(st));
+            if (ui) ui->notify(cfg::T(save::problemText(st, false)),
+                               ui::theme::NotifyPriority::High);
         }
     }
 

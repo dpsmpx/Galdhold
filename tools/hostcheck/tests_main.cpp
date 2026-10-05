@@ -277,6 +277,7 @@ void testCloudsAreNotOneColour();
 void testSkyObjectsAreCells();
 void testControlIconsReadAtAGlance();
 void testWorldKeepsItsSlot();
+void testFailedLoadKeepsOpenWorld();
 void testPlayerBuiltStations();
 void testArmorAndAccessories();
 void testGenLayers();
@@ -590,6 +591,7 @@ int main(int argc, char** argv) {
     RUN(testSkyObjectsAreCells);
     RUN(testControlIconsReadAtAGlance);
     RUN(testWorldKeepsItsSlot);
+    RUN(testFailedLoadKeepsOpenWorld);
     RUN(testPlayerBuiltStations);
     RUN(testArmorAndAccessories);
     RUN(testGenLayers);

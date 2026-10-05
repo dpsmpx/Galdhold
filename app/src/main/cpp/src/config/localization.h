@@ -206,6 +206,12 @@ enum class StrKey : u16 {
     Notif_WorldCreated, Notif_WorldDeleted, World_SlotsFull, World_Replace,
     Notif_Exported, Notif_ExportFailed,
     Notif_Imported, Notif_ImportFailed,
+    // Мир не открылся или не записался — словами игрока и с тем, что
+    // делать, а не «Corrupted data» строкой статуса (DECISIONS Р19,
+    // docs/direction/SAVE_COMPATIBILITY.md, 1.1).
+    Save_LoadNotFound, Save_LoadOtherVersion, Save_LoadDamaged,
+    Save_LoadReadError, Save_WriteFailed, Save_NoFreeSlot,
+    World_Damaged, World_OtherVersion,
 
     // --- Запуск ---
     // Без видеокарты с Vulkan 1.1 игре нечем рисовать: окно оставалось

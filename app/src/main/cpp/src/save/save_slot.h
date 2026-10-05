@@ -10,10 +10,24 @@
 
 namespace save {
 
+/// Можно ли открыть мир слота. Видно в списке заранее, до попытки
+/// открыть: мир другой версии и повреждённый выглядели как обычный и
+/// пустой, а ошибка всплывала только при загрузке (DECISIONS Р19,
+/// docs/direction/SAVE_COMPATIBILITY.md, 1.1).
+enum class SlotState : u8 {
+    Empty,          ///< в слоте ничего нет
+    Ready,          ///< мир цел и читается этой версией игры
+    OtherVersion,   ///< мир цел, но записан другой версией формата
+    Damaged,        ///< в слоте что-то лежит, а мир не собрать
+};
+
 /// Метаданные слота — то, что показывает список слотов. Лежат в
 /// манифесте каталога (world_catalog.h), и список читается без частей.
 struct SlotMeta {
+    /// Манифест читается, и все его части на месте — мир на диске
+    /// цел, пусть и другой версии (state).
     bool exists       = false;
+    SlotState state   = SlotState::Empty;
     u32  version      = 0;
     u32  profileId    = 0;
     u32  slotId       = 0;
@@ -25,6 +39,9 @@ struct SlotMeta {
 
     char playerName[32] = {};
     char worldName[32]  = {};
+
+    /// Мир открывается этой версией игры.
+    bool openable() const { return state == SlotState::Ready; }
 };
 
 /// SaveSlot — каталог мира слота (DECISIONS Р10, world_catalog.h):
@@ -63,19 +80,25 @@ public:
     static constexpr u32 NUM_SLOTS    = 3;
 
     /// baseDir — ANativeActivity::internalDataPath.
-    /// Создаёт `baseDir/saves/` при необходимости.
-    void init(const char* baseDir);
+    /// Создаёт `baseDir/saves/` при необходимости. version — версия
+    /// формата, которую читает игра: мир другой версии в списке —
+    /// SlotState::OtherVersion; 0 — любая.
+    void init(const char* baseDir, u32 version = 0);
 
     SaveSlot slot(u32 profile, u32 slot) const;
 
+    /// Метаданные одного слота и его состояние.
+    SlotMeta scan(u32 profile, u32 slot) const;
     /// Прочитать метаданные всех 9 слотов.
     void scanAll(SlotMeta outMeta[NUM_PROFILES][NUM_SLOTS]) const;
 
     const std::string& savesDir()   const { return savesDir_; }
     bool               initialized()const { return initialized_; }
+    u32                version()    const { return version_; }
 
 private:
     std::string savesDir_;
+    u32         version_     = 0;
     bool        initialized_ = false;
 };
 
@@ -86,8 +109,9 @@ private:
 /// вспомнив, в каком он слоте.
 ///
 /// Отдельной функцией, а не веткой в main: решение «продолжать или
-/// начинать заново» имеет ровно четыре исхода — слот не задан, слот
-/// вне границ, файла нет, файл на месте, — и проверить их можно
+/// начинать заново» имеет ровно пять исходов — слот не задан, слот
+/// вне границ, файла нет, мир не открывается этой версией (другой
+/// формат или повреждён), мир на месте, — и проверить их можно
 /// только тогда, когда они не вплетены в инициализацию приложения.
 ///
 /// @return true, если продолжать есть что; outSeed — зерно того мира.
