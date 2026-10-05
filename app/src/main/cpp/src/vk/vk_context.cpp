@@ -141,8 +141,16 @@ VkSurfaceFormatKHR chooseSurfaceFormat(const VkSurfaceFormatKHR* formats, u32 co
             if (formats[i].format == want &&
                 formats[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
                 return formats[i];
-    for (u32 i = 0; i < count; ++i)
-        if (surfaceFormatIsGammaUnorm(formats[i])) return formats[i];
+    // Дальше — по разрядности: восьмибитные, десятибитные, и только
+    // потом шестнадцатибитные 565.
+    for (const VkFormat want : { VK_FORMAT_A8B8G8R8_UNORM_PACK32,
+                                 VK_FORMAT_A2B10G10R10_UNORM_PACK32,
+                                 VK_FORMAT_A2R10G10B10_UNORM_PACK32,
+                                 VK_FORMAT_R5G6B5_UNORM_PACK16, VK_FORMAT_B5G6R5_UNORM_PACK16 })
+        for (u32 i = 0; i < count; ++i)
+            if (formats[i].format == want &&
+                formats[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
+                return formats[i];
     return formats[0];
 }
 

@@ -341,14 +341,19 @@ static const char* EN[STR_KEY_COUNT] = {
                               "the game never writes over a taken slot by itself.",
     /* World_Damaged */       "Damaged world",
     /* World_OtherVersion */  "Another game version",
+    /* Save_LastOtherVersion */ "The last world did not open: it was saved by another "
+                              "version of the game. It stays in the list of worlds, "
+                              "its files were not changed.",
+    /* Save_LastDamaged */    "The last world did not open: it is damaged. It stays in "
+                              "the list of worlds, its files were not changed.",
 
     /* Start_NoVulkan */    "The game needs a graphics card with Vulkan 1.1 support, "
                             "and none was found.\n\n"
                             "Update the graphics card driver and start the game again. "
                             "If that does not help, this computer's graphics card "
                             "cannot run the game.",
-    /* Start_DeviceLost */  "The graphics card stopped responding: its driver reset "
-                            "several times in a row. Your world has been saved.\n\n"
+    /* Start_DeviceLost */  "The graphics card stopped responding: its driver has "
+                            "reset several times since the game started.\n\n"
                             "Update the graphics card driver and start the game again.",
     /* Start_AlreadyRunning */ "Galdhold is already running. Switch to its window: "
                             "two copies would overwrite each other's settings and worlds.",
@@ -708,6 +713,10 @@ static const char* RU[STR_KEY_COUNT] = {
                               "сама не переписывает.",
     /* World_Damaged */       "Повреждённый мир",
     /* World_OtherVersion */  "Другая версия игры",
+    /* Save_LastOtherVersion */ "Прошлый мир не открылся: он сохранён другой версией "
+                              "игры. Он остался в списке миров, файлы не тронуты.",
+    /* Save_LastDamaged */    "Прошлый мир не открылся: он повреждён. Он остался в "
+                              "списке миров, файлы не тронуты.",
 
     /* Start_NoVulkan */    "Игре нужна видеокарта с поддержкой Vulkan 1.1, "
                             "а такой не нашлось.\n\n"
@@ -715,7 +724,7 @@ static const char* RU[STR_KEY_COUNT] = {
                             "Если не поможет — видеокарта этого компьютера "
                             "игру не поддерживает.",
     /* Start_DeviceLost */  "Видеокарта перестала отвечать: её драйвер сбросился "
-                            "несколько раз подряд. Мир сохранён.\n\n"
+                            "уже несколько раз с запуска игры.\n\n"
                             "Обновите драйвер видеокарты и запустите игру снова.",
     /* Start_AlreadyRunning */ "Galdhold уже запущен. Переключитесь на его окно: "
                             "две копии затирали бы друг другу настройки и миры.",

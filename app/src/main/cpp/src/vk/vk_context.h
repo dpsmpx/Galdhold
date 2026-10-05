@@ -61,8 +61,8 @@ i64 deviceScore(VkPhysicalDeviceType type, u32 maxImageDimension2D);
 /// SRGB_NONLINEAR: формат *_SRGB закодировал бы гамму второй раз —
 /// блёклая картинка, а формат HDR (плавающий, PQ) — пересвеченная.
 /// Порядок: R8G8B8A8_UNORM (телефон), B8G8R8A8_UNORM (Windows: у
-/// NVIDIA порядка RGBA нет), любой другой UNORM без знака в
-/// SRGB_NONLINEAR (10 бит), и только потом первый в списке. Список из
+/// NVIDIA порядка RGBA нет), другой UNORM в SRGB_NONLINEAR — 8 бит, 10,
+/// потом 16-битный 565, — и только потом первый в списке. Список из
 /// одного VK_FORMAT_UNDEFINED — «любой»: R8G8B8A8_UNORM. Прежде за
 /// R8G8B8A8_UNORM сразу шёл первый в списке — какой драйвер первым
 /// поставит, тот и брался (docs/audits/WINDOWS_PRODUCT_AUDIT.md, Н8).

@@ -1517,6 +1517,13 @@ void testFailedLoadKeepsOpenWorld() {
               swBody.find("Save_NoFreeSlot") != std::string::npos,
           "без свободного слота сохранение не берёт занятый, а говорит игроку");
 
+    // Прошлый мир при запуске не открылся — новый мир не молча: игрок
+    // слышит это в главном меню.
+    const usize boot = m.find("bootNotice_ = last.state == save::SlotState::OtherVersion");
+    check(boot != std::string::npos && m.find("Save_LastOtherVersion", boot) != std::string::npos &&
+              m.find("ui->notify(cfg::T(bootNotice_)") != std::string::npos,
+          "запуск: прошлый мир не открылся — игрок слышит это в главном меню");
+
     // ---- 7. Интерфейс помечает и не открывает ----
     const std::string ui = readSource("app/src/main/cpp/src/ui/ui_system_menu.cpp");
     check(ui.find("World_Damaged") != std::string::npos &&

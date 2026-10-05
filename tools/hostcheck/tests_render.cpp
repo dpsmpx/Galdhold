@@ -5117,6 +5117,23 @@ void testDeviceLossIsHandled() {
           "восстановление — мир в слот, всё заново; MAX_DEVICE_LOSSES-я — слова игроку");
     check(m.find("if (!vk.deviceLost()) renderWorldPreview();") != std::string::npos,
           "на потерянном устройстве превью мира не снимается");
+
+    // Крюк проверки (--lose-device-at) — только в сборке без окна для
+    // hostcheck: в выпуске скрытых отладочных входов нет (план защиты,
+    // шаг 2.6). Ни APK, ни программа Windows с окном его не получают.
+    const std::string dk = readSource("tools/desktop/CMakeLists.txt");
+    const usize sdlIf = dk.find("if(VOXEL_DESKTOP_SDL)\n    target_link_libraries(voxel_engine PUBLIC SDL3::SDL3-static)");
+    const usize elseAt = sdlIf != std::string::npos ? dk.find("else()", sdlIf) : std::string::npos;
+    const usize hook = dk.find("target_compile_definitions(voxel_engine PUBLIC VOXEL_NO_SDL VOXEL_TEST_HOOKS)");
+    const usize endIf = elseAt != std::string::npos ? dk.find("endif()", elseAt) : std::string::npos;
+    usize defs = 0;
+    for (usize at = dk.find("VOXEL_TEST_HOOKS)"); at != std::string::npos; at = dk.find("VOXEL_TEST_HOOKS)", at + 1))
+        ++defs;
+    check(hook != std::string::npos && elseAt < hook && hook < endIf && defs == 1,
+          "VOXEL_TEST_HOOKS — только в ветке без SDL (сборка для проверок)");
+    check(readSource("app/src/main/cpp/CMakeLists.txt").find("VOXEL_TEST_HOOKS") == std::string::npos &&
+              readSource("polygon/CMakeLists.txt").find("VOXEL_TEST_HOOKS") == std::string::npos,
+          "в APK игры и полигона крюков проверки нет");
 }
 
 // ------------------------------------------------------------

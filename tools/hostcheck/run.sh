@@ -704,6 +704,27 @@ if ! "$OUT/rivercheck"; then
     exit 1
 fi
 
+# ---- один мир на Linux и Windows ----
+# Сохранение — правки поверх генерации по зерну (Р10): мир с другой
+# землёй принял бы их мимо (WINDOWS_PRODUCT_AUDIT.md, Н19). Правка
+# генератора (world/) — полный прогон, и здесь она сверяется с Windows:
+# tools/worldhash одними флагами выпуска под Linux и MinGW-w64 под Wine.
+# Без MinGW-w64 или Wine шаг пропускается со словами — их ставят пакеты
+# задания windows в build.yml (их же требует tools/windows/check.sh).
+if [ -d /usr/lib/gcc/x86_64-w64-mingw32 ] &&
+   { command -v wine64 >/dev/null 2>&1 || [ -x /usr/lib/wine/wine64 ]; }; then
+    echo "==> Один мир на Linux и Windows..."
+    if ! "$PROJ/tools/worldhash/run.sh" linux windows > "$OUT/worldhash.log" 2>&1; then
+        echo "✗ Мир на Windows другой, чем на Linux:"
+        tail -20 "$OUT/worldhash.log" | sed 's/^/    /'
+        exit 1
+    fi
+    echo "✓ мир Windows (под Wine) равен миру Linux: $(grep -m1 'итог' "$OUT/worldhash.log" | sed 's/^ *итог: //')"
+else
+    echo "==> Один мир на Linux и Windows: пропущено (нет MinGW-w64 или Wine;"
+    echo "    apt-get install -y g++-mingw-w64-x86-64-posix wine64)"
+fi
+
 # ---- списки исходников у инструментов ----
 # Инструменты собирают игру своими списками или всеми объектами сразу,
 # а CI их не запускает: забытый в списке файл или сменившийся вызов —
@@ -1031,7 +1052,8 @@ if [ -f /usr/share/vulkan/icd.d/lvp_icd.json ] || [ -n "${VK_ICD_FILENAMES:-}" ]
         LOST_CODE=$?
         REBUILT=$(grep -c "графика собрана заново после потери устройства" "$LOST/galdhold.log" 2>/dev/null)
         if [ "$LOST_CODE" -ne 4 ] || [ "${REBUILT:-0}" -ne 2 ] ||
-           ! grep -q "игроку: " "$LOST/galdhold.log" ||
+           ! grep -q "устройство потеряно 3 раз за запуск — игроку сказано, выход" "$LOST/galdhold.log" ||
+           grep -q "графика не собралась" "$LOST/galdhold.log" ||
            ! grep -qE "^без окна:.*ошибок слоя проверки 0" "$OUT/game-devlost.log"; then
             echo "✗ Потеря устройства: код $LOST_CODE (ждали 4), собрано заново ${REBUILT:-0} раз (ждали 2)"
             grep -E "потеряно|собрана заново|игроку:" "$LOST/galdhold.log" 2>/dev/null | head -8 | sed 's/^/    /'

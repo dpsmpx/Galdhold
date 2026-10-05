@@ -3086,6 +3086,10 @@ void testSurfaceFormatChoice() {
                     { VK_FORMAT_A2B10G10R10_UNORM_PACK32, NL } }),
              VK_FORMAT_A2B10G10R10_UNORM_PACK32),
           "восьмибитного в sRGB нет — десятибитный UNORM в sRGB, а не чужое пространство");
+    check(is(pick({ { VK_FORMAT_R5G6B5_UNORM_PACK16, NL }, { VK_FORMAT_B8G8R8A8_SRGB, NL },
+                    { VK_FORMAT_A2B10G10R10_UNORM_PACK32, NL } }),
+             VK_FORMAT_A2B10G10R10_UNORM_PACK32),
+          "16-битный 565 первым — берётся десятибитный, а не он");
     check(is(pick({ { VK_FORMAT_UNDEFINED, NL } }), VK_FORMAT_R8G8B8A8_UNORM),
           "UNDEFINED одним элементом — «любой»: R8G8B8A8_UNORM");
     const VkSurfaceFormatKHR odd = pick({ { VK_FORMAT_B8G8R8A8_SRGB, NL } });

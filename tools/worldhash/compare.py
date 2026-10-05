@@ -26,8 +26,13 @@ def main():
     names = sorted(n for n in os.listdir(a) if n.endswith(".vox"))
     differ = 0
     for n in names:
-        va, vb = load(os.path.join(a, n)), load(os.path.join(b, n))
-        diff = sum(1 for x, y in zip(va, vb) if x != y)
+        other = os.path.join(b, n)
+        if not os.path.exists(other):
+            differ += 1
+            print("  %-40s нет во втором каталоге" % n)
+            continue
+        va, vb = load(os.path.join(a, n)), load(other)
+        diff = sum(1 for x, y in zip(va, vb) if x != y) + abs(len(va) - len(vb))
         if diff:
             differ += 1
             print("  %-40s блоков разных %5d из %d (%.2f%%)"

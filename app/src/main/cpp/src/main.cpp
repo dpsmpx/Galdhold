@@ -600,10 +600,13 @@ struct Engine final : platform::App {
         crash::step("чтение настроек");
         cfg::settings().load(settingsPath);
         cfg::L().setLanguage(cfg::settingsConst().language);
-        // Окно — каким его оставили: размер и полный экран (К5, W5).
-        if (services_.desktop()) {
+        // Окно — каким его оставили: размер и полный экран (К5, W5). Один
+        // раз за запуск: полная сборка заново (потеря устройства, окно, не
+        // вернувшееся на прежнее устройство) окно с места не двигает.
+        if (services_.desktop() && !windowPlaced_) {
             window_.setWindowedSize(cfg::settingsConst().windowW, cfg::settingsConst().windowH);
             window_.setFullscreen(cfg::settingsConst().fullscreen);
+            windowPlaced_ = true;
         }
         // Выключатель журнала применяется ПЕРВЫМ после чтения: всё,
         // что случится дальше, уже подчиняется настройке. Раньше
@@ -661,6 +664,21 @@ struct Engine final : platform::App {
                 saveMgr.slots(), st.lastProfile, st.lastSlot, seed);
             bootSeed_ = continuing ? seed : world::randomWorldSeed();
             continueSlot = continuing ? (i32)st.lastProfile : -1;
+            // Прошлый мир есть, но эта версия его не открывает (другая
+            // версия формата или повреждён): новый мир — не молча
+            // (DECISIONS Р19). Игрок узнаёт это в главном меню; мир
+            // остался в списке с пометкой, файлы не тронуты.
+            bootNotice_ = cfg::StrKey::None;
+            if (!continuing && st.lastProfile >= 0 && st.lastSlot >= 0 &&
+                (u32)st.lastProfile < save::SaveSlotManager::NUM_PROFILES &&
+                (u32)st.lastSlot < save::SaveSlotManager::NUM_SLOTS) {
+                const save::SlotMeta last =
+                    saveMgr.slots().scan((u32)st.lastProfile, (u32)st.lastSlot);
+                if (!last.empty() && !last.openable())
+                    bootNotice_ = last.state == save::SlotState::OtherVersion
+                                      ? cfg::StrKey::Save_LastOtherVersion
+                                      : cfg::StrKey::Save_LastDamaged;
+            }
         }
 
         crash::step("интерфейс");
@@ -875,6 +893,8 @@ struct Engine final : platform::App {
     /// Когда появилось окно: от него считается, сколько игрок ждал.
     std::chrono::steady_clock::time_point windowAt_{};
     u64  bootSeed_ = 0;
+    /// Что сказать в главном меню после запуска: прошлый мир не открылся.
+    cfg::StrKey bootNotice_ = cfg::StrKey::None;
     std::chrono::steady_clock::time_point bootStart_{};
     /// Банк звуков синтезируется в фоне с первого кадра: от графики он
     /// не зависит, а на телефоне это заметная доля запуска.
@@ -1097,6 +1117,11 @@ struct Engine final : platform::App {
                 else
                     enterMainMenu();
                 resumeInGame_ = false;
+                if (bootNotice_ != cfg::StrKey::None) {
+                    LOGW("запуск: прошлый мир не открылся — %s", cfg::T(bootNotice_));
+                    ui->notify(cfg::T(bootNotice_), ui::theme::NotifyPriority::High);
+                    bootNotice_ = cfg::StrKey::None;
+                }
             }
 
             fpsTime = std::chrono::steady_clock::now();
@@ -4129,9 +4154,12 @@ struct Engine final : platform::App {
     // (leaveWindow), всё разбирается (shutdownAll) и собирается заново
     // (onWindowInit), с экраном загрузки и возвращением туда же, где
     // были. Сбросился драйвер MAX_DEVICE_LOSSES раз за запуск — с
-    // видеокартой беда: игроку — словами, мир уже сохранён, выход.
+    // видеокартой беда: игроку — словами (мир сохранён, если было куда:
+    // saveWorld), выход.
     static constexpr u32 MAX_DEVICE_LOSSES = 3;
     u32 deviceLosses_ = 0;
+    /// Окно уже поставлено по настройкам (размер, полный экран).
+    bool windowPlaced_ = false;
 
     void recoverFromDeviceLoss() {
         ++deviceLosses_;
@@ -4140,13 +4168,20 @@ struct Engine final : platform::App {
         shutdownAll();
         if (deviceLosses_ >= MAX_DEVICE_LOSSES) {
             const char* text = cfg::T(cfg::StrKey::Start_DeviceLost);
+            LOGE("Vulkan: устройство потеряно %u раз за запуск — игроку сказано, выход",
+                 deviceLosses_);
             LOGE("игроку: %s", text);
             services_.showFatalError("Galdhold", text);
             wantQuit = true;
             return;
         }
         onWindowInit();
-        LOGI("Vulkan: графика собрана заново после потери устройства");
+        // Собрать могло и не выйти (новое устройство не встало — тогда
+        // onWindowInit уже сказал игроку и попросил выхода).
+        if (vk.hasDevice() && !wantQuit)
+            LOGI("Vulkan: графика собрана заново после потери устройства");
+        else
+            LOGE("Vulkan: после потери устройства графика не собралась");
     }
 
 #ifdef VOXEL_TEST_HOOKS
