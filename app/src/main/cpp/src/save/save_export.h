@@ -27,7 +27,9 @@ const char* transferStatusString(TransferStatus s);
 /// Мир — каталог из манифеста и частей (world_catalog.h), а наружу он
 /// едет одним файлом: файлы каталога игрок разнёс бы по разным папкам
 /// при первой же пересылке, и мир приехал бы без половины регионов.
-constexpr const char* EXPORT_EXT = ".vxworld";
+/// «ghwrld» — Galdhold world (поручение автора 5 октября 2026; прежнее
+/// «.vxworld» осталось от рабочего названия VoxelRPG).
+constexpr const char* EXPORT_EXT = ".ghwrld";
 
 /// Куда складывать выгруженные миры внутри общего каталога.
 constexpr const char* EXPORT_SUBDIR = "worlds";

@@ -2,7 +2,7 @@
 // tools/fuzz/fuzz_save.cpp — фаззинг всего, что читает сохранения и
 // данные извне (ROADMAP «Полнота проверок», TESTING_AUDIT §3, п. 6).
 //
-// Сохранение — вход не только своей игры: выгруженный мир (.vxworld)
+// Сохранение — вход не только своей игры: выгруженный мир (.ghwrld)
 // приходит из общей папки, с другого устройства, от другого игрока;
 // файлы каталога портятся на диске; settings.cfg правят руками; TOML —
 // контент и будущие моды. Контрольные суммы ловят случайную порчу, а
@@ -54,7 +54,7 @@ enum Mode : u8 {
     RegionPart,     ///< часть региона: правки вокселей и поселения
     Manifest,       ///< файл манифеста каталога
     PartFile,       ///< файл части (заголовок, сжатие, сумма)
-    Import,         ///< выгруженный мир .vxworld
+    Import,         ///< выгруженный мир .ghwrld
     SettingsFile,   ///< settings.cfg
     Toml,           ///< текст TOML
     MODE_COUNT
@@ -210,7 +210,7 @@ extern "C" int LLVMFuzzerTestOneInput(const u8* data, size_t size) {
             break;
         }
         case Import: {
-            const std::string file = DIR + "/fuzz.vxworld";
+            const std::string file = DIR + "/fuzz" + std::string(save::EXPORT_EXT);
             writeFile(file, data, size);
             const save::SaveSlot slot(DIR + "/import", 0, 0);
             sys::makeDir((DIR + "/import").c_str());

@@ -1066,6 +1066,16 @@ void testWorldsMenuCreateAndTransfer() {
         check(safe, "и состоит только из безопасных символов");
         check(fname.find(save::EXPORT_EXT) != std::string::npos,
               "и оканчивается расширением мира");
+        // Расширение — Galdhold world (поручение автора 5 октября 2026):
+        // прежнее .vxworld осталось от рабочего названия VoxelRPG.
+        check(std::string(save::EXPORT_EXT) == ".ghwrld" && fname.size() > 7 &&
+                  fname.compare(fname.size() - 7, 7, ".ghwrld") == 0,
+              "выгруженный мир — файл .ghwrld");
+        const std::string act =
+            readSource("app/src/main/java/com/dpsmpx/galdhold/MainActivity.java");
+        check(act.find("\"picked_world.ghwrld\"") != std::string::npos &&
+                  act.find(".vxworld") == std::string::npos,
+              "и выбранный в системе файл игра на Android кладёт под тем же расширением");
 
         const std::string dir = "build/hostcheck/exporttest";
         std::remove((dir + "/" + fname).c_str());
