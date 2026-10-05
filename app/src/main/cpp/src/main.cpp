@@ -616,6 +616,11 @@ struct Engine final : platform::App {
         // свойство. Иначе первая цепочка родится с ограничением по
         // экрану, а снялось бы оно только после первой смены тумблера.
         vk.setVsync(cfg::frameRateVsync(cfg::settingsConst().graphics.frameRate));
+        // Слой проверки на компьютере игрока — только по просьбе: он
+        // есть у любого с Vulkan SDK, и игра шла бы с ним в разы
+        // медленнее (Н7). Телефон и прогон без окна — как прежде.
+        vk.setValidation(services_.desktop() ? vk::Validation::OnRequest
+                                             : vk::Validation::IfPresent);
         if (!vk.init(w)) {
             LOGE("Vulkan init failed");
             // Сказали игроку — выходим; на Android окна ошибки нет, и

@@ -2968,6 +2968,43 @@ void testDeviceChoice() {
 }
 
 // ------------------------------------------------------------
+// Слой проверки — по просьбе на компьютере игрока (WINDOWS_PRODUCT_AUDIT.md,
+// Н7): слой есть у любого с Vulkan SDK, и игра шла бы с ним в разы
+// медленнее. Телефон, прогон без окна и полигон включают его, если он
+// есть: на этом стоят проверки «0 ошибок слоя».
+// ------------------------------------------------------------
+void testValidationOnRequest() {
+    group("vk: слой проверки — сам на телефоне и без окна, по просьбе на компьютере");
+    using vk::Validation;
+    using vk::wantValidation;
+    check(wantValidation(Validation::IfPresent, true, nullptr),
+          "телефон и прогон без окна: слой есть — включён");
+    check(!wantValidation(Validation::IfPresent, false, "1"),
+          "слоя нет — не включить никакой просьбой");
+    check(!wantValidation(Validation::OnRequest, true, nullptr),
+          "компьютер игрока: слой в системе есть, просьбы нет — выключен");
+    check(!wantValidation(Validation::OnRequest, true, "") &&
+              !wantValidation(Validation::OnRequest, true, "yes") &&
+              !wantValidation(Validation::OnRequest, true, "10"),
+          "пустая или непонятная переменная — не просьба");
+    check(wantValidation(Validation::OnRequest, true, "1"), "по просьбе — включён");
+    check(!wantValidation(Validation::IfPresent, true, "0"),
+          "«0» выключает и там, где слой включался бы сам");
+
+    // Контекст по умолчанию (прогон без окна, полигон) — как прежде;
+    // что игра на компьютере ставит «по просьбе» — проверка игры
+    // testDesktopValidationOnRequest.
+    const std::string h = readSource("app/src/main/cpp/src/vk/vk_context.h");
+    check(h.find("Validation               validation_  = Validation::IfPresent;") !=
+              std::string::npos,
+          "по умолчанию — как прежде: слой есть — включён");
+    const std::string c = readSource("app/src/main/cpp/src/vk/vk_context.cpp");
+    check(c.find("wantValidation(validation_, layerPresent, std::getenv(VALIDATION_ENV))") !=
+              std::string::npos,
+          "контекст решает это одной функцией");
+}
+
+// ------------------------------------------------------------
 // Геометрия интерфейса.
 //
 // Интерфейс строится целиком на процессоре: пиксели экрана он сам
@@ -4093,6 +4130,7 @@ int main(int argc, char** argv) {
     RUN(testHumanoidRigIsWholeBody);
     RUN(testVulkanGuards);
     RUN(testDeviceChoice);
+    RUN(testValidationOnRequest);
     RUN(testWorldWaitsRunningTask);
     RUN(testChunkPool);
     RUN(testUiGeometry);

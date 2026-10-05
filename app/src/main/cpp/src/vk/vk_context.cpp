@@ -9,6 +9,7 @@
 #include <array>
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <utility>
@@ -115,7 +116,17 @@ bool Context::init(const platform::Window& window) {
     return true;
 }
 
-// Слой проверки включается САМ, если он есть на устройстве.
+bool wantValidation(Validation policy, bool present, const char* env) {
+    if (!present) return false;
+    if (env && env[0] == '0' && env[1] == '\0') return false;   // попросили без слоя
+    if (policy == Validation::IfPresent) return true;
+    return env && env[0] == '1' && env[1] == '\0';
+}
+
+// Слой проверки включается САМ, если он есть на устройстве, — на
+// телефоне, без окна и в полигоне (Validation::IfPresent). На
+// компьютере игрока — только по просьбе (Validation::OnRequest,
+// VOXEL_VK_VALIDATION=1): там он есть у любого с Vulkan SDK.
 //
 // Все ошибки этого движка, найденные за последние круги, — перепутанный
 // семафор показа, запись в буфер под читающим его GPU, неполная
@@ -136,7 +147,9 @@ bool Context::createInstance(const platform::Window& window) {
     window.vulkanExtensions(exts);
     std::vector<const char*> layers;
 
-    const bool haveValidation = instanceLayerPresent("VK_LAYER_KHRONOS_validation");
+    const bool layerPresent = instanceLayerPresent("VK_LAYER_KHRONOS_validation");
+    const bool haveValidation =
+        wantValidation(validation_, layerPresent, std::getenv(VALIDATION_ENV));
     const bool haveDebugUtils = instanceExtensionPresent(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     if (haveValidation) {
         layers.push_back("VK_LAYER_KHRONOS_validation");
@@ -144,6 +157,9 @@ bool Context::createInstance(const platform::Window& window) {
         LOGI("Vulkan: слой проверки найден и включён%s",
              haveDebugUtils ? " (сообщения пойдут в этот журнал)"
                             : " (VK_EXT_debug_utils нет — сообщения только в logcat)");
+    } else if (layerPresent) {
+        LOGI("Vulkan: слой проверки есть в системе, но не включён (включить: %s=1)",
+             VALIDATION_ENV);
     } else {
         LOGI("Vulkan: слоя проверки на устройстве нет — работаем без него");
     }

@@ -115,7 +115,12 @@ UTF-8, на Windows — широкие функции системы и подм
 проходы, сведение, — только их никто не видит. Так `galdhold --headless N`
 (сборка для компьютера, можно без SDL3: `VOXEL_DESKTOP_SDL=OFF`) играет
 кадры игры в hostcheck со слоем проверки Vulkan; число его ошибок —
-`vk::validationErrorCount()`, мимо журнала. Игра — `Engine` в `main.cpp`:
+`vk::validationErrorCount()`, мимо журнала. Слой включается сам, если
+он есть в системе (`vk::Validation::IfPresent`: телефон — слой только в
+отладочном APK, прогон без окна, полигон); игра на компьютере ставит
+`Validation::OnRequest` (`Context::setValidation`): слой есть у любого с
+Vulkan SDK, и он включается только переменной `VOXEL_VK_VALIDATION=1`;
+`0` выключает его везде. Решает `vk::wantValidation`. Игра — `Engine` в `main.cpp`:
 её `frame()` — логика (такты и кадр, §1.3), подготовка, рисование и
 сводка кадра;
 `android_main` (и `main()` на компьютере) только пишет заголовок

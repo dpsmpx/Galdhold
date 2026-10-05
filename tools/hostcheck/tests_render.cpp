@@ -5044,3 +5044,21 @@ void testCreatureFlashReachesTheShader() {
     if (expr.find("iFlash") == std::string::npos)
         std::printf("       цвет считается как: %s\n", expr.c_str());
 }
+
+// ------------------------------------------------------------
+// Слой проверки Vulkan на компьютере игрока — только по просьбе
+// (WINDOWS_PRODUCT_AUDIT.md, Н7). Выбор — движковая
+// vk::wantValidation (проверка движка testValidationOnRequest); здесь —
+// что игра на компьютере ставит «по просьбе», а прогон без окна —
+// нет: на нём стоит проверка «0 ошибок слоя».
+// ------------------------------------------------------------
+void testDesktopValidationOnRequest() {
+    group("vk: игра на компьютере просит слой проверки только по переменной");
+    const std::string m = readSource("app/src/main/cpp/src/main.cpp");
+    const usize at = m.find("vk.setValidation(services_.desktop() ? vk::Validation::OnRequest");
+    check(at != std::string::npos, "на компьютере — Validation::OnRequest");
+    check(at != std::string::npos && at < m.find("if (!vk.init(w))", at),
+          "и до создания контекста");
+    check(m.find("Validation::IfPresent") != std::string::npos,
+          "телефон и прогон без окна — как прежде");
+}

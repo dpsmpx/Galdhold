@@ -56,6 +56,25 @@ bool createFinalRenderPass(VkDevice dev, VkFormat color, VkFormat depth, VkRende
 /// и верный выбор держался на совпадении.
 i64 deviceScore(VkPhysicalDeviceType type, u32 maxImageDimension2D);
 
+/// Когда просить слой проверки (VK_LAYER_KHRONOS_validation).
+enum class Validation : u8 {
+    /// Есть в системе — включён: телефон (слой кладут только в
+    /// отладочный APK), прогон без окна и полигон — на нём стоят
+    /// проверки «0 ошибок слоя».
+    IfPresent,
+    /// Только по просьбе — переменной окружения VALIDATION_ENV = 1:
+    /// компьютер игрока. Слой есть у любого с Vulkan SDK, и игра шла бы
+    /// с ним в разы медленнее, с потоком сообщений в журнале
+    /// (docs/audits/WINDOWS_PRODUCT_AUDIT.md, Н7).
+    OnRequest,
+};
+constexpr const char* VALIDATION_ENV = "VOXEL_VK_VALIDATION";
+
+/// Включать ли слой: present — он есть в системе, env — значение
+/// VALIDATION_ENV (nullptr — не задана). Просьба — «1»; «0» выключает
+/// слой и там, где он включался бы сам.
+bool wantValidation(Validation policy, bool present, const char* env);
+
 class Context {
 public:
     bool init(const platform::Window& window);
@@ -247,6 +266,8 @@ public:
     ///
     /// Смена вступает в силу пересозданием цепочки: режим показа —
     /// её свойство, менять его на лету нельзя.
+    /// Когда просить слой проверки — до init() (Validation).
+    void setValidation(Validation v) { validation_ = v; }
     void setVsync(bool on);
     bool vsync() const { return vsyncWanted_; }
     /// Какой режим показа выбран на самом деле. Устройство может не
@@ -455,6 +476,7 @@ private:
 
     /// Просим ли ограничение по экрану и что получилось на самом деле.
     bool                     vsyncWanted_ = true;
+    Validation               validation_  = Validation::IfPresent;
     VkPresentModeKHR         presentMode_ = VK_PRESENT_MODE_FIFO_KHR;
 
     // ---- Метки времени GPU ----
