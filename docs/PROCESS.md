@@ -184,7 +184,13 @@
   — снимок экрана интерфейса в PNG без Vulkan.
 - **Windows**: `tools/windows/build.sh` — сборка кросс-компиляцией,
   `tools/windows/check.sh` — системный слой под Wine. Пакеты — из
-  задания `windows` в `build.yml`.
+  задания `windows` в `build.yml`. В `check.sh` — и путь отчёта о
+  падении: `wincheck.exe --crash` падает нарочно при выключенном
+  журнале, отчёт обязан лечь в каталог с кириллицей с коммитом сборки и
+  местом падения, а `tools/symbolize.sh` — назвать по нему упавшую
+  функцию и строку. Отчёт игрока с Windows разбирает тот же
+  `tools/symbolize.sh` по символам той же сборки
+  (`build/windows/symbols/Galdhold.debug` или `VOXEL_DEBUG`).
 - **Окружение веб-сессии**: пакеты (lavapipe, слой проверки Vulkan,
   glslang, cmake) и `third_party` ставит хук
   `.claude/hooks/session-start.sh`; вручную — `tools/hostcheck/run.sh

@@ -33,7 +33,9 @@ for f in adler32 compress crc32 deflate inffast inflate inftrees trees uncompr z
     $CC -O2 -w -c "$TP/zlib/$f.c" -o "$OUT/obj/z_$f.o"
 done
 # Флаги — как у игры под Windows (tools/desktop/CMakeLists.txt).
-$CXX -fuse-ld=lld -static -std=c++20 -O1 -femulated-tls -fno-exceptions -fno-rtti \
+# -g: по символам проверки tools/symbolize.sh разбирает отчёт о нарочном
+# падении (группа «падение» ниже) — тем же путём, что отчёт игрока.
+$CXX -fuse-ld=lld -static -std=c++20 -O1 -g -femulated-tls -fno-exceptions -fno-rtti \
      -I"$SRC" -isystem "$TP/zlib" -isystem "$TP/glm" \
      "$PROJ/tools/windows/wincheck.cpp" \
      "$SRC"/core/{file_io,crashlog,debug_metrics,log_ring,shared_dir,frame_pacer,job_system}.cpp \
@@ -45,6 +47,51 @@ echo "==> Под Wine..."
 cd "$OUT"
 export WINEPREFIX="$OUT/wineprefix" WINEDEBUG=-all LANG=C.UTF-8 LC_ALL=C.UTF-8
 "$WINE" ./wincheck.exe 2>/dev/null | grep -v '^\['
+
+fail=0
+say() { if [ "$1" = ok ]; then echo "    ok   $2"; else echo "    FAIL $2"; fail=1; fi; }
+
+# Путь отчёта о падении (WINDOWS_PRODUCT_AUDIT.md, S2: Н4, Н6). Падение
+# нарочное — запись по нулевому адресу в crashProbeTarget; журнал
+# выключен, как у игрока по умолчанию. Отчёт обязан лечь в каталог с
+# кириллицей, назвать сборку и место, а tools/symbolize.sh — назвать по
+# нему упавшую функцию: иначе отчёт игрока из Playtest не прочитать.
+# Отладчик Wine (winedbg) выключен — падение уходит системе, как у
+# игрока без отладчика.
+echo
+echo "  падение: отчёт в каталоге с кириллицей и разбор адресов"
+CRASH_DIR="$OUT/wincheck-данные/Падение"
+rm -rf "$CRASH_DIR"
+set +e
+WINEDLLOVERRIDES="winedbg.exe=d" timeout 120 "$WINE" ./wincheck.exe --crash > "$OUT/crash.txt" 2>&1
+code=$?
+set -e
+REPORT="$CRASH_DIR/wincheck.log"
+[ "$code" -ne 0 ] && [ "$code" -ne 124 ] && say ok "программа упала, а не вышла сама (код $code)" \
+    || say no "программа упала, а не вышла сама (код $code)"
+grep -q 'ПАДЕНИЕ' "$REPORT" 2>/dev/null \
+    && say ok "отчёт записан при выключенном журнале" || say no "отчёт записан при выключенном журнале"
+grep -q 'программа: WinCheck, сборка: проба-сборки' "$REPORT" 2>/dev/null \
+    && say ok "отчёт называет сборку" || say no "отчёт называет сборку"
+grep -q 'ACCESS_VIOLATION' "$REPORT" 2>/dev/null && grep -q 'последний этап запуска: нарочное падение' "$REPORT" \
+    && say ok "причина и этап" || say no "причина и этап"
+SYM="$(VOXEL_DEBUG="$OUT/wincheck.exe" "$PROJ/tools/symbolize.sh" "$REPORT" 2>/dev/null || true)"
+printf '%s\n' "$SYM" | grep -A1 '@@@' | grep -q 'crashProbeTarget' \
+    && say ok "symbolize.sh называет упавшую функцию: crashProbeTarget" \
+    || say no "symbolize.sh называет упавшую функцию: crashProbeTarget"
+printf '%s\n' "$SYM" | grep -A1 '@@@' | grep -q 'wincheck.cpp:' \
+    && say ok "и строку исходника" || say no "и строку исходника"
+# Стек проходит через диспетчер исключений к упавшей функции и дальше к
+# вызвавшей её — по нему видно, откуда пришли.
+printf '%s\n' "$SYM" | grep -A1 '^  #' | grep -q 'crashProbe(' \
+    && say ok "стек доходит до вызвавшей функции" || say no "стек доходит до вызвавшей функции"
+grep -q 'pc ffff' "$REPORT" \
+    && say no "в стеке нет мусорных кадров" || say ok "в стеке нет мусорных кадров"
+if [ "$fail" -ne 0 ]; then
+    echo "    отчёт:"; sed 's/^/      /' "$REPORT" 2>/dev/null | tail -20
+    echo "    разбор:"; printf '%s\n' "$SYM" | tail -12 | sed 's/^/      /'
+    exit 1
+fi
 
 # Без драйвера видеокарты нет и vulkan-1.dll. Импорт её отложенный
 # (tools/desktop/CMakeLists.txt): программа обязана запуститься,
@@ -63,8 +110,6 @@ WINEDLLOVERRIDES="vulkan-1=" timeout 120 "$WINE" "$EXE" > "$OUT/novulkan.txt" 2>
 code=$?
 set -e
 LOG="$DATA/galdhold.log"
-fail=0
-say() { if [ "$1" = ok ]; then echo "    ok   $2"; else echo "    FAIL $2"; fail=1; fi; }
 [ "$code" -eq 1 ] && say ok "запустилась и вышла сама (код 1)" || say no "запустилась и вышла сама (код $code)"
 grep -q 'Vulkan: недоступен — игра не запустится' "$LOG" 2>/dev/null \
     && say ok "журнал: Vulkan недоступен" || say no "журнал: Vulkan недоступен"
