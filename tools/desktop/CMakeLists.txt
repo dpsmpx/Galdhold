@@ -27,6 +27,13 @@ get_filename_component(PROJ "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 set(SRC "${PROJ}/app/src/main/cpp/src")
 set(TP  "${PROJ}/third_party")
 
+# Пути исходников в программе и символах — от корня репозитория, а не
+# абсолютные: __FILE__ ассертов и разборщика TOML уносил в программу
+# игрока путь машины сборки (с именем пользователя), а один коммит на
+# двух машинах давал разные байты. tools/symbolize.sh печатает строки
+# от корня репозитория.
+add_compile_options("-ffile-prefix-map=${PROJ}/=")
+
 # Без SDL3 собирается игра только для прогона без окна
 # (galdhold --headless N): так её кадры проверяет hostcheck на lavapipe,
 # не собирая SDL.
@@ -161,6 +168,9 @@ if(WIN32)
     # -DVOXEL_WINDOWS_CONSOLE=ON (туда идёт поток ошибок журнала).
     option(VOXEL_WINDOWS_CONSOLE "Консольное окно рядом с игрой" OFF)
     target_link_options(galdhold PRIVATE -static)
+    # Без метки времени в заголовке PE: один коммит — одни байты
+    # программы (воспроизводимая сборка, отпечатки сборок для защиты).
+    target_link_options(galdhold PRIVATE -Wl,--no-insert-timestamp)
 
     # Сведения о версии (VERSIONINFO) — текстом, без значка: у программы
     # без ресурса версии эвристики антивирусов строже (Н16). Версия —

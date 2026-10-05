@@ -16,9 +16,13 @@
 #     её ищет в выходе gradle (app/build/intermediates/cxx) или берёт
 #     из VOXEL_SO — например, libnative-lib-unstripped.so.gz из релиза
 #     latest-apk, распакованную;
-#   Galdhold.exe (Windows) — символы DWARF той же сборки,
-#     build/windows/symbols/Galdhold.debug (tools/windows/build.sh) или
-#     VOXEL_DEBUG. Адрес в символах — ImageBase образа + смещение; кадры
+#   Galdhold.exe (Windows) — символы DWARF той же сборки: VOXEL_DEBUG,
+#     а без него — по коммиту из строки «сборка: …» отчёта,
+#     <каталог символов>/<коммит>/Galdhold.debug (каталог —
+#     VOXEL_SYMBOLS, по умолчанию build/windows/symbols, его пишет
+#     tools/windows/build.sh), и только потом последние собранные
+#     build/windows/symbols/Galdhold.debug — с предупреждением, если они
+#     другой сборки. Адрес в символах — ImageBase образа + смещение; кадры
 #     стека — адреса возврата (берётся байт перед ним — строка вызова),
 #     кроме кадра упавшей функции за диспетчером исключений: у него, как
 #     у строки «@@@» под «место падения», адрес — сама инструкция.
@@ -71,13 +75,29 @@ need_so() {
 }
 
 # ---- Windows: символы образа и его ImageBase ----
-DBG="${VOXEL_DEBUG:-$PROJ/build/windows/symbols/Galdhold.debug}"
+SYMBOLS="${VOXEL_SYMBOLS:-$PROJ/build/windows/symbols}"
+DBG="${VOXEL_DEBUG:-}"
+REPORT_BUILD=""   # коммит из строки «программа: …, сборка: …» отчёта
 DBG_READY=0
 BASE=0
 FAULT=""   # смещение упавшей инструкции (строка «@@@»)
 OBJDUMP="$(command -v llvm-objdump || command -v x86_64-w64-mingw32-objdump || true)"
 need_dbg() {
     [ "$DBG_READY" -eq 1 ] && return 0
+    if [ -z "$DBG" ]; then
+        if [ -n "$REPORT_BUILD" ] && [ -f "$SYMBOLS/$REPORT_BUILD/Galdhold.debug" ]; then
+            DBG="$SYMBOLS/$REPORT_BUILD/Galdhold.debug"
+        else
+            DBG="$SYMBOLS/Galdhold.debug"
+            local have=""
+            [ -f "$SYMBOLS/Galdhold.debug.build" ] && have="$(cat "$SYMBOLS/Galdhold.debug.build")"
+            if [ -n "$REPORT_BUILD" ] && [ "$have" != "$REPORT_BUILD" ]; then
+                printf "${C_Y}!${C_0}  символов сборки %s нет в %s — беру последние собранные (%s):\n" \
+                       "$REPORT_BUILD" "$SYMBOLS" "${have:-сборка неизвестна}" >&2
+                printf "${C_Y}!${C_0}  строки будут неверными, если сборка другая\n" >&2
+            fi
+        fi
+    fi
     if [ ! -f "$DBG" ]; then
         err "Не найдены символы Windows: $DBG"
         err "Сборка: tools/windows/build.sh, или VOXEL_DEBUG=/путь/к/Galdhold.debug $0 <журнал>"
@@ -153,6 +173,10 @@ fi
 while IFS= read -r line; do
     case "$line" in
         *"  pc "*) resolve "$line" ;;
+        *"сборка: "*)
+            # «программа: Galdhold, сборка: 1a2b3c4» — чьи символы нужны.
+            REPORT_BUILD="$(printf '%s' "$line" | sed -n 's/.*сборка: \([^ ,]*\).*/\1/p')"
+            printf '%s\n' "$line" ;;
         *)         printf '%s\n' "$line" ;;
     esac
 done

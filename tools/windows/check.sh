@@ -48,6 +48,7 @@ cd "$OUT"
 export WINEPREFIX="$OUT/wineprefix" WINEDEBUG=-all LANG=C.UTF-8 LC_ALL=C.UTF-8
 "$WINE" ./wincheck.exe 2>/dev/null | grep -v '^\['
 
+EXE="$PROJ/build/windows/Galdhold/Galdhold.exe"
 fail=0
 say() { if [ "$1" = ok ]; then echo "    ok   $2"; else echo "    FAIL $2"; fail=1; fi; }
 
@@ -91,6 +92,51 @@ if [ "$fail" -ne 0 ]; then
     echo "    отчёт:"; sed 's/^/      /' "$REPORT" 2>/dev/null | tail -20
     echo "    разбор:"; printf '%s\n' "$SYM" | tail -12 | sed 's/^/      /'
     exit 1
+fi
+
+# Состав архива: программа, уведомления, ассеты — и ничего лишнего
+# (символов, журналов, настроек); шейдеров ровно столько, сколько
+# исходников. Пути внутри программы — от корня репозитория: путь машины
+# сборки (с именем пользователя) игроку не уходит.
+echo
+echo "  архив Windows: состав и пути"
+ZIP="$PROJ/build/windows/Galdhold-windows.zip"
+SHADERS=$(ls "$PROJ"/app/src/main/cpp/shaders/*.vert "$PROJ"/app/src/main/cpp/shaders/*.frag | wc -l)
+if python3 - "$ZIP" "$SHADERS" <<'PY'
+import sys, zipfile
+names = zipfile.ZipFile(sys.argv[1]).namelist()
+spv = [n for n in names if n.startswith('Galdhold/assets/shaders/') and n.endswith('.spv')]
+bad = [n for n in names if not (n in ('Galdhold/Galdhold.exe', 'Galdhold/THIRD_PARTY_NOTICES.txt',
+                                      'Galdhold/assets/THIRD_PARTY_NOTICES.txt')
+                                or n in spv
+                                or (n.startswith('Galdhold/assets/content/') and n.endswith('.toml')))]
+ok = 'Galdhold/Galdhold.exe' in names and len(spv) == int(sys.argv[2]) and not bad
+if bad: print('      лишнее: ' + ', '.join(bad[:5]))
+sys.exit(0 if ok else 1)
+PY
+then say ok "программа, уведомления, ${SHADERS} шейдеров, контент — и ничего лишнего"
+else say no "программа, уведомления, ${SHADERS} шейдеров, контент — и ничего лишнего"; fi
+{ [ -f "$EXE" ] && ! strings "$EXE" | grep -q "$PROJ/"; } \
+    && say ok "в программе нет пути машины сборки" || say no "в программе нет пути машины сборки"
+llvm-readobj --file-headers "$EXE" | grep -q 'TimeDateStamp: .*(0x0)' \
+    && say ok "в заголовке PE нет метки времени — сборка воспроизводима" \
+    || say no "в заголовке PE нет метки времени — сборка воспроизводима"
+
+# Символы по коммиту сборки (S3): отчёт о падении называет сборку, и
+# tools/symbolize.sh без подсказок берёт символы ровно её.
+BUILD="$(cat "$PROJ/build/windows/symbols/Galdhold.debug.build" 2>/dev/null || true)"
+MAIN_VA="$(llvm-nm "$PROJ/build/windows/symbols/Galdhold.debug" 2>/dev/null | awk '$3 == "main" {print $1; exit}')"
+if [ -n "$BUILD" ] && [ -n "$MAIN_VA" ] && [ -f "$PROJ/build/windows/symbols/$BUILD/Galdhold.debug" ]; then
+    RVA=$(( 16#$MAIN_VA - 0x140000000 + 4 ))
+    printf 'программа: Galdhold, сборка: %s\nместо падения:\n  @@@  pc %012x  Galdhold.exe\n' "$BUILD" "$RVA" \
+        > "$OUT/report-probe.txt"
+    VOXEL_SYMBOLS="$PROJ/build/windows/symbols" "$PROJ/tools/symbolize.sh" "$OUT/report-probe.txt" 2>"$OUT/report-probe.err" \
+        | grep -A1 '@@@' | grep -qE '^ +main ' \
+        && ! grep -q 'символов сборки' "$OUT/report-probe.err" \
+        && say ok "symbolize.sh берёт символы сборки $BUILD по отчёту" \
+        || say no "symbolize.sh берёт символы сборки $BUILD по отчёту"
+else
+    say no "символы сборки лежат под её коммитом (symbols/<коммит>/Galdhold.debug)"
 fi
 
 # Сведения о версии (Н16): ресурс VERSIONINFO с версией из
