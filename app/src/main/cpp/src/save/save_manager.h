@@ -16,6 +16,7 @@
 #include "save_slot.h"
 #include "world_catalog.h"
 #include "world_delta.h"
+#include <vector>
 
 namespace config { enum class StrKey : u16; }
 
