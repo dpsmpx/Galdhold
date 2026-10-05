@@ -347,6 +347,9 @@ static const char* EN[STR_KEY_COUNT] = {
                             "Update the graphics card driver and start the game again. "
                             "If that does not help, this computer's graphics card "
                             "cannot run the game.",
+    /* Start_DeviceLost */  "The graphics card stopped responding: its driver reset "
+                            "several times in a row. Your world has been saved.\n\n"
+                            "Update the graphics card driver and start the game again.",
 
     /* Boot_Graphics */     "Graphics",
     /* Boot_World */        "World",
@@ -709,6 +712,9 @@ static const char* RU[STR_KEY_COUNT] = {
                             "Обновите драйвер видеокарты и запустите игру снова. "
                             "Если не поможет — видеокарта этого компьютера "
                             "игру не поддерживает.",
+    /* Start_DeviceLost */  "Видеокарта перестала отвечать: её драйвер сбросился "
+                            "несколько раз подряд. Мир сохранён.\n\n"
+                            "Обновите драйвер видеокарты и запустите игру снова.",
 
     /* Boot_Graphics */     "Графика",
     /* Boot_World */        "Мир",

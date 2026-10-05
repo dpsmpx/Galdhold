@@ -747,6 +747,9 @@ bool Context::surfaceExtentChanged() const {
 }
 
 void Context::onResize() {
+    // На потерянном устройстве цепочку не собрать — и незачем: приложение
+    // соберёт всё заново.
+    if (deviceLost_) return;
     destroySwapchain();
     if (!createSwapchain())    { LOGE("resize: swapchain"); return; }
     // Число изображений при пересоздании может измениться, а семафоры
@@ -812,7 +815,16 @@ bool Context::recreateSurface(const platform::Window& window) {
     return true;
 }
 
+void Context::noteResult(VkResult r, const char* where) {
+    if (r != VK_ERROR_DEVICE_LOST || deviceLost_) return;
+    deviceLost_ = true;
+    LOGE("Vulkan: устройство потеряно (%s) — кадров больше не будет до новой сборки", where);
+}
+
 bool Context::beginFrame() {
+    // Устройство потеряно — кадр не начать ничем: решает приложение.
+    if (deviceLost_) return false;
+
     // Показ предыдущего кадра сообщил, что swapchain устарел. Раньше
     // этот ответ игнорировался: кадры продолжали уходить в устаревшую
     // цепочку, и на экране не менялось ничего.
@@ -840,11 +852,15 @@ bool Context::beginFrame() {
     // Ждём забор, только если кто-то обещал его подать. Без этой
     // проверки слот, чью отправку очередь отвергла, вставал бы здесь
     // навсегда: забор так и остался неподанным, а ждём мы без срока.
-    if (framePending_[currentFrame_])
-        vkWaitForFences(device_, 1, &inFlight_[currentFrame_], VK_TRUE, UINT64_MAX);
+    if (framePending_[currentFrame_]) {
+        noteResult(vkWaitForFences(device_, 1, &inFlight_[currentFrame_], VK_TRUE, UINT64_MAX),
+                   "забор кадра");
+        if (deviceLost_) return false;
+    }
 
     VkResult r = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX,
                                        imgAvailable_[currentFrame_], VK_NULL_HANDLE, &imgIdx_);
+    noteResult(r, "взятие картинки");
     if (r == VK_ERROR_OUT_OF_DATE_KHR) {
         // Пересоздать swapchain — вызовет main loop
         return false;
@@ -870,7 +886,8 @@ bool Context::beginFrame() {
     if (imgIdx_ < imagesInFlight_.size() &&
         imagesInFlight_[imgIdx_] != VK_NULL_HANDLE)
     {
-        vkWaitForFences(device_, 1, &imagesInFlight_[imgIdx_], VK_TRUE, UINT64_MAX);
+        noteResult(vkWaitForFences(device_, 1, &imagesInFlight_[imgIdx_], VK_TRUE, UINT64_MAX),
+                   "забор картинки");
     }
     if (imgIdx_ < imagesInFlight_.size())
         imagesInFlight_[imgIdx_] = inFlight_[currentFrame_];
@@ -1136,6 +1153,7 @@ void Context::endFrame() {
     si.signalSemaphoreCount = 1;
     si.pSignalSemaphores = sigSem;
     const VkResult sub = vkQueueSubmit(gfxQueue_, 1, &si, inFlight_[currentFrame_]);
+    noteResult(sub, "отправка кадра");
     if (sub != VK_SUCCESS) {
         // Семафор «дорисовано» тоже не будет подан, а показ его
         // ждёт: показывать после отвергнутой отправки нельзя вовсе.
@@ -1162,6 +1180,7 @@ void Context::endFrame() {
     pi.pImageIndices = &imgIdx_;
     const VkResult pres = vkQueuePresentKHR(gfxQueue_, &pi);
     lastPresent_ = pres;
+    noteResult(pres, "показ");
     if (pres == VK_ERROR_OUT_OF_DATE_KHR) {
         needsResize_ = true;
     } else if (pres == VK_SUCCESS || pres == VK_SUBOPTIMAL_KHR) {
@@ -1422,6 +1441,9 @@ void Context::shutdown() {
     instance_ = VK_NULL_HANDLE;
     device_   = VK_NULL_HANDLE;
     surface_  = VK_NULL_HANDLE;
+    // Потерянное устройство разобрано — новое init() начинает с чистого.
+    deviceLost_   = false;
+    lastPresent_  = VK_SUCCESS;
 }
 
 // ============================================================

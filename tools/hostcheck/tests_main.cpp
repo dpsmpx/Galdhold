@@ -280,6 +280,7 @@ void testWorldKeepsItsSlot();
 void testFailedLoadKeepsOpenWorld();
 void testDesktopValidationOnRequest();
 void testDensityFollowsMonitor();
+void testDeviceLossIsHandled();
 void testPlayerBuiltStations();
 void testArmorAndAccessories();
 void testGenLayers();
@@ -596,6 +597,7 @@ int main(int argc, char** argv) {
     RUN(testFailedLoadKeepsOpenWorld);
     RUN(testDesktopValidationOnRequest);
     RUN(testDensityFollowsMonitor);
+    RUN(testDeviceLossIsHandled);
     RUN(testPlayerBuiltStations);
     RUN(testArmorAndAccessories);
     RUN(testGenLayers);

@@ -1355,8 +1355,9 @@ struct Engine final : platform::App {
             LOGI("Сохранение мира при выходе...");
             saveWorld();
             // Мир выгружается — самое время снять его превью: после
-            // этого места мира в памяти уже не будет.
-            renderWorldPreview();
+            // этого места мира в памяти уже не будет. На потерянном
+            // устройстве снимать нечем.
+            if (!vk.deviceLost()) renderWorldPreview();
         }
         // Окно вернётся — вернуться туда же, где были (это нужно полной
         // сборке: при возвращении на то же устройство экран и так тот же).
@@ -4116,7 +4117,52 @@ struct Engine final : platform::App {
     u64 jobDoneAt_ = 0, jobBusyAt_ = 0, presentedAt_ = 0;
 
     /// Один кадр: логика, подготовка, рисование, сводка.
+    // ============================================================
+    // Потеря устройства Vulkan
+    // ============================================================
+    //
+    // VK_ERROR_DEVICE_LOST — сброс или обновление драйвера, переключение
+    // видеокарты: всё, что лежало на устройстве, пропало. Прежде кадры
+    // просто переставали идти, и игрок видел замершую картинку без слова
+    // (WINDOWS_PRODUCT_AUDIT.md, Н14). Теперь — как окно, которое не
+    // удалось вернуть на прежнее устройство: мир — в свой слот
+    // (leaveWindow), всё разбирается (shutdownAll) и собирается заново
+    // (onWindowInit), с экраном загрузки и возвращением туда же, где
+    // были. Сбросился драйвер MAX_DEVICE_LOSSES раз за запуск — с
+    // видеокартой беда: игроку — словами, мир уже сохранён, выход.
+    static constexpr u32 MAX_DEVICE_LOSSES = 3;
+    u32 deviceLosses_ = 0;
+
+    void recoverFromDeviceLoss() {
+        ++deviceLosses_;
+        LOGE("Vulkan: устройство потеряно (%u-й раз за запуск) — мир сохраняется, "
+             "графика собирается заново", deviceLosses_);
+        shutdownAll();
+        if (deviceLosses_ >= MAX_DEVICE_LOSSES) {
+            const char* text = cfg::T(cfg::StrKey::Start_DeviceLost);
+            LOGE("игроку: %s", text);
+            services_.showFatalError("Galdhold", text);
+            wantQuit = true;
+            return;
+        }
+        onWindowInit();
+        LOGI("Vulkan: графика собрана заново после потери устройства");
+    }
+
+#ifdef VOXEL_TEST_HOOKS
+    /// Проверка восстановления (hostcheck, прогон без окна): каждый
+    /// такой кадр устройство «теряется». Только в сборке без окна для
+    /// проверок — в выпуске такого входа нет.
+    u32 loseDeviceAtFrame = 0;
+    u32 testFrames_ = 0;
+#endif
+
     void frame() override {
+        // Устройство потеряно — собрать заново, прежде чем рисовать.
+        if (vk.deviceLost()) { recoverFromDeviceLoss(); return; }
+#ifdef VOXEL_TEST_HOOKS
+        if (loseDeviceAtFrame && ++testFrames_ % loseDeviceAtFrame == 0) vk.simulateDeviceLoss();
+#endif
         // Вырез камеры — каждый кадр: поворот на 180° переносит его на
         // другую сторону без смены размера окна. Интерфейс отступает от
         // него, кольцо джойстика встаёт целиком вне него.
@@ -4663,7 +4709,7 @@ extern "C" void android_main(android_app* app) {
 // этого не нужен, его может выключить настройка.
 // ============================================================
 static int runWithoutWindow(const std::vector<std::string>& assets,
-                            const std::string& data, u32 frames) {
+                            const std::string& data, u32 frames, u32 loseDeviceAt) {
     sys::makeDir(data.c_str());   // есть — не беда
     platform::HeadlessPlatform platform(assets, data, 1280, 720);
     crash::init("Galdhold", data.c_str(), BUILD_STAMP);
@@ -4671,6 +4717,11 @@ static int runWithoutWindow(const std::vector<std::string>& assets,
     content::registerAll(platform.assets);
 
     Engine eng(platform.host());
+#ifdef VOXEL_TEST_HOOKS
+    eng.loseDeviceAtFrame = loseDeviceAt;
+#else
+    (void)loseDeviceAt;
+#endif
     const u32 played = platform::runHeadless(platform, eng, frames);
     const u32 errors = vk::validationErrorCount();
     std::printf("без окна: кадров %u из %u, ошибок слоя проверки %u%s%s\n",
@@ -4695,9 +4746,15 @@ static int runWithoutWindow(const std::vector<std::string>& assets,
 //   galdhold [ассеты]                         — окно SDL3
 //   galdhold --headless N --assets КАТАЛОГ… --data КАТАЛОГ
 //                                             — N кадров без окна
+//   … --lose-device-at K                      — только в сборке без
+//                                               окна для проверок
+//                                               (VOXEL_TEST_HOOKS):
+//                                               потеря устройства
+//                                               каждые K кадров
 // ============================================================
 int main(int argc, char** argv) {
     u32 headless = 0;
+    u32 loseDeviceAt = 0;
     std::vector<std::string> assetDirs;
     std::string dataDir = "build/headless-data";
     for (int i = 1; i < argc; ++i) {
@@ -4707,6 +4764,10 @@ int main(int argc, char** argv) {
             assetDirs.push_back(argv[++i]);
         else if (std::strcmp(argv[i], "--data") == 0 && i + 1 < argc)
             dataDir = argv[++i];
+#ifdef VOXEL_TEST_HOOKS
+        else if (std::strcmp(argv[i], "--lose-device-at") == 0 && i + 1 < argc)
+            loseDeviceAt = (u32)std::max(1, std::atoi(argv[++i]));
+#endif
         else
             assetDirs.push_back(argv[i]);
     }
@@ -4718,7 +4779,7 @@ int main(int argc, char** argv) {
 #endif
         if (assetDirs.empty()) assetDirs.push_back("build/desktop/assets");
     }
-    if (headless) return runWithoutWindow(assetDirs, dataDir, headless);
+    if (headless) return runWithoutWindow(assetDirs, dataDir, headless, loseDeviceAt);
 
 #if defined(VOXEL_NO_SDL)
     std::fprintf(stderr, "собрано без SDL3: только --headless N\n");

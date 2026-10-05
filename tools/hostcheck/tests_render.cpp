@@ -5078,3 +5078,43 @@ void testDensityFollowsMonitor() {
               body.find("ui->setDensityDpi(dpi)") != std::string::npos,
           "onWindowResized перечитывает плотность экрана");
 }
+
+// ------------------------------------------------------------
+// Потеря устройства Vulkan (WINDOWS_PRODUCT_AUDIT.md, Н14). Само
+// восстановление гоняет шаг hostcheck «Потеря устройства Vulkan»
+// (прогон игры без окна, --lose-device-at); здесь — что его не обойти:
+// контекст ловит потерю на каждом пути кадра, а кадр игры начинается с
+// восстановления.
+// ------------------------------------------------------------
+void testDeviceLossIsHandled() {
+    group("vk: потеря устройства — поймана на каждом пути кадра и чинится сборкой заново");
+    const std::string c = readSource("app/src/main/cpp/src/vk/vk_context.cpp");
+    for (const char* where : { "\"забор кадра\"", "\"взятие картинки\"", "\"забор картинки\"",
+                               "\"отправка кадра\"", "\"показ\"" }) {
+        char msg[128];
+        std::snprintf(msg, sizeof(msg), "контекст ловит потерю: %s", where);
+        check(c.find(where) != std::string::npos, msg);
+    }
+    const usize bf = c.find("bool Context::beginFrame() {");
+    check(bf != std::string::npos &&
+              c.find("if (deviceLost_) return false;", bf) < c.find("vkAcquireNextImageKHR", bf),
+          "на потерянном устройстве кадр не начинается");
+    const usize rs = c.find("void Context::onResize() {");
+    check(rs != std::string::npos && c.find("if (deviceLost_) return;", rs) < c.find("destroySwapchain", rs),
+          "и цепочка не пересоздаётся каждый кадр");
+
+    const std::string m = readSource("app/src/main/cpp/src/main.cpp");
+    const usize fr = m.find("void frame() override {");
+    check(fr != std::string::npos &&
+              m.find("if (vk.deviceLost()) { recoverFromDeviceLoss(); return; }", fr) <
+                  m.find("bootFrame()", fr),
+          "кадр игры начинается с восстановления");
+    const usize rc = m.find("void recoverFromDeviceLoss() {");
+    const std::string body = rc != std::string::npos ? m.substr(rc, 900) : "";
+    check(body.find("shutdownAll();") != std::string::npos &&
+              body.find("onWindowInit();") != std::string::npos &&
+              body.find("Start_DeviceLost") != std::string::npos,
+          "восстановление — мир в слот, всё заново; MAX_DEVICE_LOSSES-я — слова игроку");
+    check(m.find("if (!vk.deviceLost()) renderWorldPreview();") != std::string::npos,
+          "на потерянном устройстве превью мира не снимается");
+}

@@ -1013,6 +1013,33 @@ if [ -f /usr/share/vulkan/icd.d/lvp_icd.json ] || [ -n "${VK_ICD_FILENAMES:-}" ]
             LAYER=" (слоя проверки нет: apt-get install -y vulkan-validationlayers)"
         echo "✓ $(grep -E '^без окна:' "$OUT/game-headless.log")$LAYER"
 
+        # ---- Потеря устройства Vulkan ----
+        #
+        # Сброс драйвера (VK_ERROR_DEVICE_LOST) прежде останавливал кадры
+        # навсегда — замершая картинка (WINDOWS_PRODUCT_AUDIT.md, Н14).
+        # Сборка без окна для проверок теряет устройство каждые 70 кадров
+        # (--lose-device-at, только с VOXEL_TEST_HOOKS): первые две
+        # потери игра обязана пережить — мир в слот, графика заново, кадры
+        # дальше, слой проверки молчит; третья — сказать игроку и выйти.
+        echo "==> Потеря устройства Vulkan..."
+        LOST="$OUT/game-devlost"
+        rm -rf "$LOST"; mkdir -p "$LOST"
+        printf '[Game]\nlog_to_file=1\n' > "$LOST/settings.cfg"
+        VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/lvp_icd.json}" \
+            "$GAME_BUILD/galdhold" --headless 400 --lose-device-at 70 --assets "$OUT" \
+            --assets "$PROJ/app/src/main/data" --data "$LOST" > "$OUT/game-devlost.log" 2>&1
+        LOST_CODE=$?
+        REBUILT=$(grep -c "графика собрана заново после потери устройства" "$LOST/galdhold.log" 2>/dev/null)
+        if [ "$LOST_CODE" -ne 4 ] || [ "${REBUILT:-0}" -ne 2 ] ||
+           ! grep -q "игроку: " "$LOST/galdhold.log" ||
+           ! grep -qE "^без окна:.*ошибок слоя проверки 0" "$OUT/game-devlost.log"; then
+            echo "✗ Потеря устройства: код $LOST_CODE (ждали 4), собрано заново ${REBUILT:-0} раз (ждали 2)"
+            grep -E "потеряно|собрана заново|игроку:" "$LOST/galdhold.log" 2>/dev/null | head -8 | sed 's/^/    /'
+            grep -E "^без окна:" "$OUT/game-devlost.log" | sed 's/^/    /'
+            exit 1
+        fi
+        echo "✓ потеря устройства: две пережиты (мир сохранён, графика собрана заново), третья — слова игроку и выход; $(grep -E '^без окна:' "$OUT/game-devlost.log" | sed 's/^без окна: //')"
+
         # ---- Лестница графики на lavapipe ----
         #
         # Автонастройка и страж 30 кадров (DECISIONS.md, Р15) снимают

@@ -121,7 +121,10 @@ endif()
 if(VOXEL_DESKTOP_SDL)
     target_link_libraries(voxel_engine PUBLIC SDL3::SDL3-static)
 else()
-    target_compile_definitions(voxel_engine PUBLIC VOXEL_NO_SDL)
+    # Сборка без окна — только для проверок (hostcheck): в ней и крюки
+    # проверок (VOXEL_TEST_HOOKS, --lose-device-at). Игроку она не
+    # уходит, и в выпуске таких входов нет (план защиты, шаг 2.6).
+    target_compile_definitions(voxel_engine PUBLIC VOXEL_NO_SDL VOXEL_TEST_HOOKS)
 endif()
 
 # ---- Игра: всё остальное, кроме платформ ----
