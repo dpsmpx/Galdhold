@@ -160,6 +160,11 @@ static_assert((u32)world::VillageStyle::Farmstead == 0u &&
 #    include "build_sha.h"
 #  endif
 #endif
+#ifdef VOXEL_BUILD_SHA
+static constexpr const char* BUILD_STAMP = VOXEL_BUILD_SHA;
+#else
+static constexpr const char* BUILD_STAMP = nullptr;   // собрано без CMake
+#endif
 
 using namespace ecs;
 namespace cfg = config;
@@ -595,10 +600,13 @@ struct Engine final : platform::App {
         crash::step("чтение настроек");
         cfg::settings().load(settingsPath);
         cfg::L().setLanguage(cfg::settingsConst().language);
-        // Окно — каким его оставили: размер и полный экран (К5, W5).
-        if (services_.desktop()) {
+        // Окно — каким его оставили: размер и полный экран (К5, W5). Один
+        // раз за запуск: полная сборка заново (потеря устройства, окно, не
+        // вернувшееся на прежнее устройство) окно с места не двигает.
+        if (services_.desktop() && !windowPlaced_) {
             window_.setWindowedSize(cfg::settingsConst().windowW, cfg::settingsConst().windowH);
             window_.setFullscreen(cfg::settingsConst().fullscreen);
+            windowPlaced_ = true;
         }
         // Выключатель журнала применяется ПЕРВЫМ после чтения: всё,
         // что случится дальше, уже подчиняется настройке. Раньше
@@ -611,6 +619,11 @@ struct Engine final : platform::App {
         // свойство. Иначе первая цепочка родится с ограничением по
         // экрану, а снялось бы оно только после первой смены тумблера.
         vk.setVsync(cfg::frameRateVsync(cfg::settingsConst().graphics.frameRate));
+        // Слой проверки на компьютере игрока — только по просьбе: он
+        // есть у любого с Vulkan SDK, и игра шла бы с ним в разы
+        // медленнее (Н7). Телефон и прогон без окна — как прежде.
+        vk.setValidation(services_.desktop() ? vk::Validation::OnRequest
+                                             : vk::Validation::IfPresent);
         if (!vk.init(w)) {
             LOGE("Vulkan init failed");
             // Сказали игроку — выходим; на Android окна ошибки нет, и
@@ -651,6 +664,21 @@ struct Engine final : platform::App {
                 saveMgr.slots(), st.lastProfile, st.lastSlot, seed);
             bootSeed_ = continuing ? seed : world::randomWorldSeed();
             continueSlot = continuing ? (i32)st.lastProfile : -1;
+            // Прошлый мир есть, но эта версия его не открывает (другая
+            // версия формата или повреждён): новый мир — не молча
+            // (DECISIONS Р19). Игрок узнаёт это в главном меню; мир
+            // остался в списке с пометкой, файлы не тронуты.
+            bootNotice_ = cfg::StrKey::None;
+            if (!continuing && st.lastProfile >= 0 && st.lastSlot >= 0 &&
+                (u32)st.lastProfile < save::SaveSlotManager::NUM_PROFILES &&
+                (u32)st.lastSlot < save::SaveSlotManager::NUM_SLOTS) {
+                const save::SlotMeta last =
+                    saveMgr.slots().scan((u32)st.lastProfile, (u32)st.lastSlot);
+                if (!last.empty() && !last.openable())
+                    bootNotice_ = last.state == save::SlotState::OtherVersion
+                                      ? cfg::StrKey::Save_LastOtherVersion
+                                      : cfg::StrKey::Save_LastDamaged;
+            }
         }
 
         crash::step("интерфейс");
@@ -662,7 +690,8 @@ struct Engine final : platform::App {
         // Плотность экрана. Без неё размеры считались от числа
         // пикселей, и цель касания выходила 20..36 dp при норме 48:
         // кнопка меню HUD была 3.2 мм при подушечке пальца 8..10 мм.
-        ui->setDensityDpi(services_.densityDpi());
+        densityDpi_ = services_.densityDpi();
+        ui->setDensityDpi(densityDpi_);
         // Монитор — интерфейс крупнее, чем по плотности (К5, W5).
         ui->setDesktop(services_.desktop());
         ui->setScreenSize(ww, wh);
@@ -734,7 +763,7 @@ struct Engine final : platform::App {
                            ": " + outPath, ui::theme::NotifyPriority::High);
             } else {
                 ui->notify(std::string(cfg::T(cfg::StrKey::Notif_ExportFailed)) +
-                           ": " + save::transferStatusString(st),
+                           ": " + cfg::T(save::transferText(st)),
                            ui::theme::NotifyPriority::High);
             }
         };
@@ -864,6 +893,8 @@ struct Engine final : platform::App {
     /// Когда появилось окно: от него считается, сколько игрок ждал.
     std::chrono::steady_clock::time_point windowAt_{};
     u64  bootSeed_ = 0;
+    /// Что сказать в главном меню после запуска: прошлый мир не открылся.
+    cfg::StrKey bootNotice_ = cfg::StrKey::None;
     std::chrono::steady_clock::time_point bootStart_{};
     /// Банк звуков синтезируется в фоне с первого кадра: от графики он
     /// не зависит, а на телефоне это заметная доля запуска.
@@ -1086,6 +1117,11 @@ struct Engine final : platform::App {
                 else
                     enterMainMenu();
                 resumeInGame_ = false;
+                if (bootNotice_ != cfg::StrKey::None) {
+                    LOGW("запуск: прошлый мир не открылся — %s", cfg::T(bootNotice_));
+                    ui->notify(cfg::T(bootNotice_), ui::theme::NotifyPriority::High);
+                    bootNotice_ = cfg::StrKey::None;
+                }
             }
 
             fpsTime = std::chrono::steady_clock::now();
@@ -1344,8 +1380,9 @@ struct Engine final : platform::App {
             LOGI("Сохранение мира при выходе...");
             saveWorld();
             // Мир выгружается — самое время снять его превью: после
-            // этого места мира в памяти уже не будет.
-            renderWorldPreview();
+            // этого места мира в памяти уже не будет. На потерянном
+            // устройстве снимать нечем.
+            if (!vk.deviceLost()) renderWorldPreview();
         }
         // Окно вернётся — вернуться туда же, где были (это нужно полной
         // сборке: при возвращении на то же устройство экран и так тот же).
@@ -1367,7 +1404,12 @@ struct Engine final : platform::App {
         // Только если журнал ведётся на момент выхода: выключенный
         // журнал — это просьба не оставлять его нигде, и буфер
         // обмена, затёртый старым файлом, игрок бы не понял.
-        if (crash::logPath()[0] && crash::enabled()) {
+        //
+        // И только на телефоне. На компьютере файл журнала лежит в
+        // каталоге данных на виду, а сворачивание — каждый Alt+Tab:
+        // журнал затирал бы игроку буфер обмена (WINDOWS_PRODUCT_AUDIT.md,
+        // Р17). Там журнал кладут в буфер кнопкой окна отладки.
+        if (crash::logPath()[0] && crash::enabled() && !services_.desktop()) {
             if (!platform::copyFileToClipboard(services_, crash::logPath()))
                 LOGW("Журнал в буфер обмена не попал — файл на месте: %s",
                      crash::logPath());
@@ -1514,6 +1556,7 @@ struct Engine final : platform::App {
     /// прежнего мира останутся стоять в новом.
     void makeWorld(u64 seed) {
         haveFinitePlayerPos_ = false;   // точка из прежнего мира не годится
+        noFreeSlotTold_ = false;
         // Своего слота у нового мира ещё нет: его даст загрузка, создание
         // или первое сохранение.
         setHome({});
@@ -1636,18 +1679,31 @@ struct Engine final : platform::App {
     }
 
     /// Сохранить открытый мир в его слот. Своего нет — в первый
-    /// свободный; свободных нет — в слот автосохранения (создание мира
-    /// об этом спрашивает заранее, здесь же это первый мир первого
-    /// запуска при полностью занятых слотах).
+    /// свободный. Свободных нет — не сохранять и сказать игроку:
+    /// занятый слот без его согласия не переписывается (DECISIONS Р19).
+    /// Раньше мир ложился в слот автосохранения, не глядя, что там, —
+    /// и первый мир запуска при занятых слотах (прошлый не открылся)
+    /// молча стирал чей-то мир. Создание мира спрашивает заранее и
+    /// приходит сюда уже со слотом.
     void saveWorld() {
         if (!home_.valid) {
-            u32 p = save::SaveManager::AUTOSAVE_PROFILE;
-            u32 s = save::SaveManager::AUTOSAVE_SLOT;
-            save::firstFreeSlot(saveMgr.slots(), p, s);
+            u32 p = 0, s = 0;
+            if (!save::firstFreeSlot(saveMgr.slots(), p, s)) {
+                LOGW("сохранение: свободных слотов нет — мир не сохранён");
+                // Один раз за мир: автосохранение повторяло бы это
+                // каждые несколько минут.
+                if (ui && !noFreeSlotTold_)
+                    ui->notify(cfg::T(cfg::StrKey::Save_NoFreeSlot),
+                               ui::theme::NotifyPriority::High);
+                noFreeSlotTold_ = true;
+                return;
+            }
             setHome({ true, p, s });
         }
         doSave(home_.profile, home_.slot);
     }
+    /// Игроку уже сказано, что этому миру некуда сохраниться.
+    bool noFreeSlotTold_ = false;
 
     /// Запомнить, в каком мире играли: с него начнётся следующий
     /// запуск. Пишется в настройки сразу — приложение на Android
@@ -1690,7 +1746,7 @@ struct Engine final : platform::App {
                        ui::theme::NotifyPriority::High);
         } else {
             ui->notify(std::string(cfg::T(cfg::StrKey::Notif_ImportFailed)) +
-                       ": " + save::transferStatusString(st),
+                       ": " + cfg::T(save::transferText(st)),
                        ui::theme::NotifyPriority::High);
         }
     }
@@ -1722,7 +1778,9 @@ struct Engine final : platform::App {
             }
             refreshSlots();
         } else {
-            if (ui) ui->notify(save::statusString(st),
+            LOGE("сохранение в П%u С%u не удалось: %s", profile + 1, slot + 1,
+                 save::statusString(st));
+            if (ui) ui->notify(cfg::T(save::problemText(st, true)),
                                ui::theme::NotifyPriority::High);
         }
     }
@@ -1731,23 +1789,34 @@ struct Engine final : platform::App {
         if (!player || !world || !npcSpawner) return;
         auto sl = saveMgr.slots().slot(profile, slot);
 
+        // Сначала — всё сохранение с диска, разобранное в черновик.
+        // Не открылось (другая версия, повреждён, нет части) — открытый
+        // мир остаётся как был: перестроить его под зерно сохранения и
+        // потом споткнуться о чтение значило бы молча потерять и его,
+        // и несохранённое в нём (DECISIONS Р19).
+        save::LoadedSave loaded;
+        if (const auto rs = saveMgr.read(sl, loaded); rs != save::SaveStatus::Ok) {
+            LOGW("мир П%u С%u не открыт: %s — открытый мир не тронут",
+                 profile + 1, slot + 1, save::statusString(rs));
+            if (ui) ui->notify(cfg::T(save::problemText(rs, false)),
+                               ui::theme::NotifyPriority::High);
+            return;
+        }
+        const save::SlotMeta& meta = loaded.meta;
+
         // Сейв хранит зерно СВОЕГО мира, и загрузка в чужой мир
         // отбивается по несовпадению зерна. Пока зерно было
         // константой, этого не случалось никогда; со случайным зерном
         // при запуске не грузился бы ни один сейв. Поэтому мир
-        // сначала перестраивается под сейв — и только потом чтение.
-        save::SlotMeta meta;
-        if (saveMgr.peekMeta(sl, meta) == save::SaveStatus::Ok &&
-            meta.seed != worldSeed) {
-            makeWorld(meta.seed);
-        }
+        // перестраивается под сейв — уже прочитанный и проверенный.
+        if (meta.seed != worldSeed) makeWorld(meta.seed);
 
         u64 loadedSeed = worldSeed;
         u32 loadedPlaytime = 0;
 
-        auto st = saveMgr.load(sl, *world, registry, player->entity(),
-                               worldDelta, &loadedSeed, &loadedPlaytime,
-                               &dayCycle, *npcSpawner, treasures, spawner.get());
+        auto st = saveMgr.apply(loaded, *world, registry, player->entity(),
+                                worldDelta, &loadedSeed, &loadedPlaytime,
+                                &dayCycle, *npcSpawner, treasures, spawner.get());
 
         if (st == save::SaveStatus::Ok) {
             worldSeed = loadedSeed;
@@ -1793,7 +1862,13 @@ struct Engine final : platform::App {
                 ui->enterGame();
             }
         } else {
-            if (ui) ui->setStatus(save::statusString(st));
+            // Сюда не доходит: черновик уже разобрал те же байты тем же
+            // кодом. Дошло — ошибка в коде загрузки, и игроку — то же,
+            // что о повреждённом мире.
+            LOGE("мир П%u С%u прочитан, но не лёг в мир: %s",
+                 profile + 1, slot + 1, save::statusString(st));
+            if (ui) ui->notify(cfg::T(save::problemText(st, false)),
+                               ui::theme::NotifyPriority::High);
         }
     }
 
@@ -3675,9 +3750,18 @@ struct Engine final : platform::App {
         winW_ = ww; winH_ = wh;
         vk.onResize();
         touch.setViewport(ww, wh);
+        // Окно перенесли на монитор с другим масштабом — плотность
+        // другая: читалась она один раз, и интерфейс оставался прежнего
+        // размера (WINDOWS_PRODUCT_AUDIT.md, Н13).
+        if (const i32 dpi = services_.densityDpi(); ui && dpi != densityDpi_) {
+            densityDpi_ = dpi;
+            ui->setDensityDpi(dpi);
+        }
         if (ui) ui->setScreenSize(ww, wh);
         applySurfaceGeometry();
     }
+    /// Плотность экрана, с которой собран интерфейс.
+    i32 densityDpi_ = 0;
 
     void onFocus(bool gained) override {
         if (!gained) {
@@ -4063,7 +4147,62 @@ struct Engine final : platform::App {
     u64 jobDoneAt_ = 0, jobBusyAt_ = 0, presentedAt_ = 0;
 
     /// Один кадр: логика, подготовка, рисование, сводка.
+    // ============================================================
+    // Потеря устройства Vulkan
+    // ============================================================
+    //
+    // VK_ERROR_DEVICE_LOST — сброс или обновление драйвера, переключение
+    // видеокарты: всё, что лежало на устройстве, пропало. Прежде кадры
+    // просто переставали идти, и игрок видел замершую картинку без слова
+    // (WINDOWS_PRODUCT_AUDIT.md, Н14). Теперь — как окно, которое не
+    // удалось вернуть на прежнее устройство: мир — в свой слот
+    // (leaveWindow), всё разбирается (shutdownAll) и собирается заново
+    // (onWindowInit), с экраном загрузки и возвращением туда же, где
+    // были. Сбросился драйвер MAX_DEVICE_LOSSES раз за запуск — с
+    // видеокартой беда: игроку — словами (мир сохранён, если было куда:
+    // saveWorld), выход.
+    static constexpr u32 MAX_DEVICE_LOSSES = 3;
+    u32 deviceLosses_ = 0;
+    /// Окно уже поставлено по настройкам (размер, полный экран).
+    bool windowPlaced_ = false;
+
+    void recoverFromDeviceLoss() {
+        ++deviceLosses_;
+        LOGE("Vulkan: устройство потеряно (%u-й раз за запуск) — мир сохраняется, "
+             "графика собирается заново", deviceLosses_);
+        shutdownAll();
+        if (deviceLosses_ >= MAX_DEVICE_LOSSES) {
+            const char* text = cfg::T(cfg::StrKey::Start_DeviceLost);
+            LOGE("Vulkan: устройство потеряно %u раз за запуск — игроку сказано, выход",
+                 deviceLosses_);
+            LOGE("игроку: %s", text);
+            services_.showFatalError("Galdhold", text);
+            wantQuit = true;
+            return;
+        }
+        onWindowInit();
+        // Собрать могло и не выйти (новое устройство не встало — тогда
+        // onWindowInit уже сказал игроку и попросил выхода).
+        if (vk.hasDevice() && !wantQuit)
+            LOGI("Vulkan: графика собрана заново после потери устройства");
+        else
+            LOGE("Vulkan: после потери устройства графика не собралась");
+    }
+
+#ifdef VOXEL_TEST_HOOKS
+    /// Проверка восстановления (hostcheck, прогон без окна): каждый
+    /// такой кадр устройство «теряется». Только в сборке без окна для
+    /// проверок — в выпуске такого входа нет.
+    u32 loseDeviceAtFrame = 0;
+    u32 testFrames_ = 0;
+#endif
+
     void frame() override {
+        // Устройство потеряно — собрать заново, прежде чем рисовать.
+        if (vk.deviceLost()) { recoverFromDeviceLoss(); return; }
+#ifdef VOXEL_TEST_HOOKS
+        if (loseDeviceAtFrame && ++testFrames_ % loseDeviceAtFrame == 0) vk.simulateDeviceLoss();
+#endif
         // Вырез камеры — каждый кадр: поворот на 180° переносит его на
         // другую сторону без смены размера окна. Интерфейс отступает от
         // него, кольцо джойстика встаёт целиком вне него.
@@ -4579,7 +4718,7 @@ Java_com_dpsmpx_galdhold_MainActivity_nativeWorldPicked(JNIEnv* env, jclass, jst
 extern "C" void android_main(android_app* app) {
     // Первым делом — журнал: всё, что случится раньше, увидеть нельзя.
     crash::init("Galdhold",
-                app->activity ? app->activity->internalDataPath : nullptr);
+                app->activity ? app->activity->internalDataPath : nullptr, BUILD_STAMP);
 
     LOGI("================================================");
     LOGI(" Galdhold: android_main (Phase 1-15)");
@@ -4610,14 +4749,19 @@ extern "C" void android_main(android_app* app) {
 // этого не нужен, его может выключить настройка.
 // ============================================================
 static int runWithoutWindow(const std::vector<std::string>& assets,
-                            const std::string& data, u32 frames) {
+                            const std::string& data, u32 frames, u32 loseDeviceAt) {
     sys::makeDir(data.c_str());   // есть — не беда
     platform::HeadlessPlatform platform(assets, data, 1280, 720);
-    crash::init("Galdhold", data.c_str());
+    crash::init("Galdhold", data.c_str(), BUILD_STAMP);
     LOGI("Galdhold без окна: %u кадров, данные: %s", frames, data.c_str());
     content::registerAll(platform.assets);
 
     Engine eng(platform.host());
+#ifdef VOXEL_TEST_HOOKS
+    eng.loseDeviceAtFrame = loseDeviceAt;
+#else
+    (void)loseDeviceAt;
+#endif
     const u32 played = platform::runHeadless(platform, eng, frames);
     const u32 errors = vk::validationErrorCount();
     std::printf("без окна: кадров %u из %u, ошибок слоя проверки %u%s%s\n",
@@ -4642,9 +4786,15 @@ static int runWithoutWindow(const std::vector<std::string>& assets,
 //   galdhold [ассеты]                         — окно SDL3
 //   galdhold --headless N --assets КАТАЛОГ… --data КАТАЛОГ
 //                                             — N кадров без окна
+//   … --lose-device-at K                      — только в сборке без
+//                                               окна для проверок
+//                                               (VOXEL_TEST_HOOKS):
+//                                               потеря устройства
+//                                               каждые K кадров
 // ============================================================
 int main(int argc, char** argv) {
     u32 headless = 0;
+    u32 loseDeviceAt = 0;
     std::vector<std::string> assetDirs;
     std::string dataDir = "build/headless-data";
     for (int i = 1; i < argc; ++i) {
@@ -4654,6 +4804,10 @@ int main(int argc, char** argv) {
             assetDirs.push_back(argv[++i]);
         else if (std::strcmp(argv[i], "--data") == 0 && i + 1 < argc)
             dataDir = argv[++i];
+#ifdef VOXEL_TEST_HOOKS
+        else if (std::strcmp(argv[i], "--lose-device-at") == 0 && i + 1 < argc)
+            loseDeviceAt = (u32)std::max(1, std::atoi(argv[++i]));
+#endif
         else
             assetDirs.push_back(argv[i]);
     }
@@ -4665,20 +4819,34 @@ int main(int argc, char** argv) {
 #endif
         if (assetDirs.empty()) assetDirs.push_back("build/desktop/assets");
     }
-    if (headless) return runWithoutWindow(assetDirs, dataDir, headless);
+    if (headless) return runWithoutWindow(assetDirs, dataDir, headless, loseDeviceAt);
 
 #if defined(VOXEL_NO_SDL)
     std::fprintf(stderr, "собрано без SDL3: только --headless N\n");
     return 2;
 #else
     const std::string& assetsDir = assetDirs.front();
+    // Файл-замок в каталоге данных: одна копия игры (sys::holdExclusive).
+    // В облако Steam его класть незачем.
+    constexpr const char* INSTANCE_LOCK = "instance.lock";
     platform::SdlPlatform platform({ assetsDir });
-    if (!platform.init("Galdhold", 1280, 720, "", "Galdhold")) {
+    if (!platform.init("Galdhold", 1280, 720, "", "Galdhold", INSTANCE_LOCK)) {
+        if (platform.alreadyRunning()) {
+            // Вторая копия: две писали бы одни настройки и сохранения
+            // (Н15). Окна у неё нет — словами, на языке игрока, и выход.
+            const std::string data = platform.services.dataDir();
+            crash::init("Galdhold", nullptr, BUILD_STAMP);   // журнал первой копии не трогаем
+            cfg::settings().load(data + "/settings.cfg");
+            cfg::L().setLanguage(cfg::settingsConst().language);
+            platform.services.showFatalError("Galdhold", cfg::T(cfg::StrKey::Start_AlreadyRunning));
+            return 0;
+        }
         if (!platform.vulkanMissing()) return 1;
         // Vulkan для окна нет — окна игры не будет. Каталог данных
         // уже известен: туда журнал, оттуда — язык игрока.
         const std::string data = platform.services.dataDir();
-        crash::init("Galdhold", data.c_str());
+        crash::init("Galdhold", data.c_str(), BUILD_STAMP);
+        LOGI(" Galdhold: компьютер (SDL3), сборка %s", crash::build());
         LOGE("Vulkan: недоступен — игра не запустится");
         cfg::settings().load(data + "/settings.cfg");
         crash::setEnabled(cfg::settingsConst().logEnabled);
@@ -4689,7 +4857,7 @@ int main(int argc, char** argv) {
 
     // Журнал — в каталог данных, как на телефоне.
     const std::string data = platform.services.dataDir();
-    crash::init("Galdhold", data.c_str());
+    crash::init("Galdhold", data.c_str(), BUILD_STAMP);
     LOGI("================================================");
     LOGI(" Galdhold: компьютер (SDL3)");
 #ifdef VOXEL_BUILD_SHA

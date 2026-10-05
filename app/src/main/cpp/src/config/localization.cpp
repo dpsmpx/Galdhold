@@ -327,12 +327,41 @@ static const char* EN[STR_KEY_COUNT] = {
     /* Notif_ExportFailed */  "Export failed",
     /* Notif_Imported */      "World imported",
     /* Notif_ImportFailed */  "Import failed",
+    /* Save_LoadNotFound */   "The world was not found: its slot is empty.",
+    /* Save_LoadOtherVersion */ "This world was saved by another version of the game, "
+                              "and this version cannot open it. Its files were not changed.",
+    /* Save_LoadDamaged */    "The world is damaged and cannot be opened. "
+                              "Its files were not changed.",
+    /* Save_LoadReadError */  "The world could not be read from storage. "
+                              "Its files were not changed.",
+    /* Save_WriteFailed */    "The world was not saved: writing to storage failed. "
+                              "Check that there is free space.",
+    /* Save_NoFreeSlot */     "The world was not saved: all slots are taken. "
+                              "Delete a world you do not need on the Worlds screen: "
+                              "the game never writes over a taken slot by itself.",
+    /* World_Damaged */       "Damaged world",
+    /* World_OtherVersion */  "Another game version",
+    /* Save_LastOtherVersion */ "The last world did not open: it was saved by another "
+                              "version of the game. It stays in the list of worlds, "
+                              "its files were not changed.",
+    /* Save_LastDamaged */    "The last world did not open: it is damaged. It stays in "
+                              "the list of worlds, its files were not changed.",
+    /* Transfer_NoSource */   "the slot is empty",
+    /* Transfer_NoTarget */   "the shared folder is not available",
+    /* Transfer_ReadError */  "the file could not be read",
+    /* Transfer_WriteError */ "the file could not be written; check free space",
+    /* Transfer_BadFile */    "this is not a Galdhold world file, or it is from another version",
 
     /* Start_NoVulkan */    "The game needs a graphics card with Vulkan 1.1 support, "
                             "and none was found.\n\n"
                             "Update the graphics card driver and start the game again. "
                             "If that does not help, this computer's graphics card "
                             "cannot run the game.",
+    /* Start_DeviceLost */  "The graphics card stopped responding: its driver has "
+                            "reset several times since the game started.\n\n"
+                            "Update the graphics card driver and start the game again.",
+    /* Start_AlreadyRunning */ "Galdhold is already running. Switch to its window: "
+                            "two copies would overwrite each other's settings and worlds.",
 
     /* Boot_Graphics */     "Graphics",
     /* Boot_World */        "World",
@@ -677,12 +706,38 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Notif_ExportFailed */  "Выгрузить не вышло",
     /* Notif_Imported */      "Мир загружен",
     /* Notif_ImportFailed */  "Загрузить не вышло",
+    /* Save_LoadNotFound */   "Мир не найден: слот пуст.",
+    /* Save_LoadOtherVersion */ "Этот мир сохранён другой версией игры, и эта версия "
+                              "его не открывает. Файлы мира не тронуты.",
+    /* Save_LoadDamaged */    "Мир повреждён и не открывается. Файлы мира не тронуты.",
+    /* Save_LoadReadError */  "Мир не прочитался с диска. Файлы мира не тронуты.",
+    /* Save_WriteFailed */    "Мир не сохранился: запись на диск не удалась. "
+                              "Проверьте, есть ли свободное место.",
+    /* Save_NoFreeSlot */     "Мир не сохранён: свободных слотов нет. Удалите "
+                              "ненужный мир на экране миров — занятый слот игра "
+                              "сама не переписывает.",
+    /* World_Damaged */       "Повреждённый мир",
+    /* World_OtherVersion */  "Другая версия игры",
+    /* Save_LastOtherVersion */ "Прошлый мир не открылся: он сохранён другой версией "
+                              "игры. Он остался в списке миров, файлы не тронуты.",
+    /* Save_LastDamaged */    "Прошлый мир не открылся: он повреждён. Он остался в "
+                              "списке миров, файлы не тронуты.",
+    /* Transfer_NoSource */   "слот пуст",
+    /* Transfer_NoTarget */   "общая папка недоступна",
+    /* Transfer_ReadError */  "файл не прочитался",
+    /* Transfer_WriteError */ "файл не записался — проверьте свободное место",
+    /* Transfer_BadFile */    "это не файл мира Galdhold или он другой версии",
 
     /* Start_NoVulkan */    "Игре нужна видеокарта с поддержкой Vulkan 1.1, "
                             "а такой не нашлось.\n\n"
                             "Обновите драйвер видеокарты и запустите игру снова. "
                             "Если не поможет — видеокарта этого компьютера "
                             "игру не поддерживает.",
+    /* Start_DeviceLost */  "Видеокарта перестала отвечать: её драйвер сбросился "
+                            "уже несколько раз с запуска игры.\n\n"
+                            "Обновите драйвер видеокарты и запустите игру снова.",
+    /* Start_AlreadyRunning */ "Galdhold уже запущен. Переключитесь на его окно: "
+                            "две копии затирали бы друг другу настройки и миры.",
 
     /* Boot_Graphics */     "Графика",
     /* Boot_World */        "Мир",

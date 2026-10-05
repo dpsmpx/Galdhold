@@ -586,9 +586,14 @@ int main(int argc, char** argv) {
         u32 n = 0;
         for (u32 p = 0; p < 3; ++p) {
             for (u32 s = 0; s < 3; ++s) {
-                if ((p * 3 + s) % 4 == 3) continue;       // пустые — тоже
                 auto& m = sys.slotMeta[p][s];
+                // Повреждённый и другой версии — тоже: их пометки
+                // должны влезать в карточку (DECISIONS Р19).
+                if (p * 3 + s == 7) { m.state = save::SlotState::Damaged; continue; }
+                if ((p * 3 + s) % 4 == 3) continue;       // пустые — тоже
                 m.exists = true;
+                m.state = p * 3 + s == 5 ? save::SlotState::OtherVersion
+                                         : save::SlotState::Ready;
                 m.seed = 0x5150Bull + n * 7919ull;
                 m.playerLevel = 1 + n * 3;
                 m.playtimeSec = 1800u + n * 4000u;
@@ -896,6 +901,11 @@ int main(int argc, char** argv) {
     // список узнаёт, только нарисовавшись.
     if (o.scroll > 0.f && o.screen == ui::Screen::Crafting) {
         sys.scrollCraftingTo(o.scroll);
+        sys.buildFrame(pl, wd, 60.f);
+    }
+    if (o.scroll > 0.f && (o.screen == ui::Screen::Worlds || o.screen == ui::Screen::SaveLoad)) {
+        if (o.screen == ui::Screen::Worlds) sys.scrollWorldsTo(o.scroll);
+        else                                sys.scrollSavesTo(o.scroll);
         sys.buildFrame(pl, wd, 60.f);
     }
 

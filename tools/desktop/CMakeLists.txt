@@ -27,6 +27,20 @@ get_filename_component(PROJ "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 set(SRC "${PROJ}/app/src/main/cpp/src")
 set(TP  "${PROJ}/third_party")
 
+# Пути исходников в программе и символах — от корня репозитория, а не
+# абсолютные: __FILE__ ассертов и разборщика TOML уносил в программу
+# игрока путь машины сборки (с именем пользователя), а один коммит на
+# двух машинах давал разные байты. tools/symbolize.sh печатает строки
+# от корня репозитория.
+add_compile_options("-ffile-prefix-map=${PROJ}/=")
+# Каталог компиляции в символах — «.»: иначе карта путей делает его
+# build/windows/cmake, и разбор адресов клеит его к пути исходника
+# (несуществующий build/windows/cmake/app/…). Флаг есть только у clang
+# (им собираются Windows и hostcheck); с GCC строки — с каталогом сборки.
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    add_compile_options("-fdebug-compilation-dir=.")
+endif()
+
 # Без SDL3 собирается игра только для прогона без окна
 # (galdhold --headless N): так её кадры проверяет hostcheck на lavapipe,
 # не собирая SDL.
@@ -121,7 +135,10 @@ endif()
 if(VOXEL_DESKTOP_SDL)
     target_link_libraries(voxel_engine PUBLIC SDL3::SDL3-static)
 else()
-    target_compile_definitions(voxel_engine PUBLIC VOXEL_NO_SDL)
+    # Сборка без окна — только для проверок (hostcheck): в ней и крюки
+    # проверок (VOXEL_TEST_HOOKS, --lose-device-at). Игроку она не
+    # уходит, и в выпуске таких входов нет (план защиты, шаг 2.6).
+    target_compile_definitions(voxel_engine PUBLIC VOXEL_NO_SDL VOXEL_TEST_HOOKS)
 endif()
 
 # ---- Игра: всё остальное, кроме платформ ----
@@ -134,12 +151,48 @@ add_executable(galdhold ${GAME_SOURCES})
 target_link_libraries(galdhold PRIVATE voxel_engine)
 target_compile_options(galdhold PRIVATE ${WARNINGS})
 
+# ---- Отпечаток сборки: тот же скрипт, что у APK и полигона ----
+#
+# Коммит — в журнале запуска и в каждом отчёте о падении (crash::init):
+# адреса отчёта игрока читаются только символами той же сборки
+# (docs/audits/WINDOWS_PRODUCT_AUDIT.md, Н3). Считается на каждую
+# сборку, а не при настройке CMake (cmake/build_sha.cmake).
+set(DESKTOP_SHA_DIR "${CMAKE_BINARY_DIR}/generated")
+file(MAKE_DIRECTORY "${DESKTOP_SHA_DIR}")
+add_custom_target(galdhold_build_sha ALL
+    COMMAND ${CMAKE_COMMAND}
+            -DOUT=${DESKTOP_SHA_DIR}/build_sha.h
+            -DSRC=${PROJ}
+            -P "${CPP}/cmake/build_sha.cmake"
+    BYPRODUCTS "${DESKTOP_SHA_DIR}/build_sha.h"
+    COMMENT "отпечаток сборки")
+target_include_directories(galdhold PRIVATE "${DESKTOP_SHA_DIR}")
+add_dependencies(galdhold galdhold_build_sha)
+
 if(WIN32)
     # Одна программа без сопутствующих DLL: C++, libgcc и потоки —
     # статически. Окно без консоли; консоль для отладки —
     # -DVOXEL_WINDOWS_CONSOLE=ON (туда идёт поток ошибок журнала).
     option(VOXEL_WINDOWS_CONSOLE "Консольное окно рядом с игрой" OFF)
     target_link_options(galdhold PRIVATE -static)
+    # Без метки времени в заголовке PE: один коммит — одни байты
+    # программы (воспроизводимая сборка, отпечатки сборок для защиты).
+    target_link_options(galdhold PRIVATE -Wl,--no-insert-timestamp)
+
+    # Сведения о версии (VERSIONINFO) — текстом, без значка: у программы
+    # без ресурса версии эвристики антивирусов строже (Н16). Версия —
+    # одна на APK и Windows: versionName и versionCode из app/build.gradle.
+    enable_language(RC)
+    file(STRINGS "${PROJ}/app/build.gradle" VOXEL_GRADLE_NAME REGEX "versionName \"[0-9]+\\.[0-9]+\\.[0-9]+\"")
+    file(STRINGS "${PROJ}/app/build.gradle" VOXEL_GRADLE_CODE REGEX "versionCode [0-9]+")
+    string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" VOXEL_VERSION "${VOXEL_GRADLE_NAME}")
+    string(REGEX MATCH "[0-9]+" VOXEL_VERSION_CODE "${VOXEL_GRADLE_CODE}")
+    if(NOT VOXEL_VERSION OR NOT VOXEL_VERSION_CODE)
+        message(FATAL_ERROR "версия не найдена в app/build.gradle (versionName, versionCode)")
+    endif()
+    string(REPLACE "." "," VOXEL_VERSION_COMMAS "${VOXEL_VERSION}")
+    configure_file("${PROJ}/tools/windows/version.rc.in" "${CMAKE_BINARY_DIR}/version.rc" @ONLY)
+    target_sources(galdhold PRIVATE "${CMAKE_BINARY_DIR}/version.rc")
     if(NOT VOXEL_WINDOWS_CONSOLE)
         target_link_options(galdhold PRIVATE -mwindows)
     endif()

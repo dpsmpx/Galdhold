@@ -5044,3 +5044,131 @@ void testCreatureFlashReachesTheShader() {
     if (expr.find("iFlash") == std::string::npos)
         std::printf("       цвет считается как: %s\n", expr.c_str());
 }
+
+// ------------------------------------------------------------
+// Слой проверки Vulkan на компьютере игрока — только по просьбе
+// (WINDOWS_PRODUCT_AUDIT.md, Н7). Выбор — движковая
+// vk::wantValidation (проверка движка testValidationOnRequest); здесь —
+// что игра на компьютере ставит «по просьбе», а прогон без окна —
+// нет: на нём стоит проверка «0 ошибок слоя».
+// ------------------------------------------------------------
+void testDesktopValidationOnRequest() {
+    group("vk: игра на компьютере просит слой проверки только по переменной");
+    const std::string m = readSource("app/src/main/cpp/src/main.cpp");
+    const usize at = m.find("vk.setValidation(services_.desktop() ? vk::Validation::OnRequest");
+    check(at != std::string::npos, "на компьютере — Validation::OnRequest");
+    check(at != std::string::npos && at < m.find("if (!vk.init(w))", at),
+          "и до создания контекста");
+    check(m.find("Validation::IfPresent") != std::string::npos,
+          "телефон и прогон без окна — как прежде");
+}
+
+// ------------------------------------------------------------
+// Окно перенесли на монитор с другим масштабом (WINDOWS_PRODUCT_AUDIT.md,
+// Н13): плотность читалась один раз при создании окна, и интерфейс
+// оставался прежнего размера. Теперь её перечитывает каждое изменение
+// окна — SDL шлёт его и на смену масштаба.
+// ------------------------------------------------------------
+void testDensityFollowsMonitor() {
+    group("компьютер: другой масштаб монитора — интерфейс перечитывает плотность");
+    const std::string m = readSource("app/src/main/cpp/src/main.cpp");
+    const usize at = m.find("void onWindowResized() override {");
+    const std::string body = at != std::string::npos ? m.substr(at, 2200) : "";
+    check(body.find("services_.densityDpi()") != std::string::npos &&
+              body.find("ui->setDensityDpi(dpi)") != std::string::npos,
+          "onWindowResized перечитывает плотность экрана");
+}
+
+// ------------------------------------------------------------
+// Потеря устройства Vulkan (WINDOWS_PRODUCT_AUDIT.md, Н14). Само
+// восстановление гоняет шаг hostcheck «Потеря устройства Vulkan»
+// (прогон игры без окна, --lose-device-at); здесь — что его не обойти:
+// контекст ловит потерю на каждом пути кадра, а кадр игры начинается с
+// восстановления.
+// ------------------------------------------------------------
+void testDeviceLossIsHandled() {
+    group("vk: потеря устройства — поймана на каждом пути кадра и чинится сборкой заново");
+    const std::string c = readSource("app/src/main/cpp/src/vk/vk_context.cpp");
+    for (const char* where : { "\"забор кадра\"", "\"взятие картинки\"", "\"забор картинки\"",
+                               "\"отправка кадра\"", "\"показ\"" }) {
+        char msg[128];
+        std::snprintf(msg, sizeof(msg), "контекст ловит потерю: %s", where);
+        check(c.find(where) != std::string::npos, msg);
+    }
+    const usize bf = c.find("bool Context::beginFrame() {");
+    check(bf != std::string::npos &&
+              c.find("if (deviceLost_) return false;", bf) < c.find("vkAcquireNextImageKHR", bf),
+          "на потерянном устройстве кадр не начинается");
+    const usize rs = c.find("void Context::onResize() {");
+    check(rs != std::string::npos && c.find("if (deviceLost_) return;", rs) < c.find("destroySwapchain", rs),
+          "и цепочка не пересоздаётся каждый кадр");
+
+    const std::string m = readSource("app/src/main/cpp/src/main.cpp");
+    const usize fr = m.find("void frame() override {");
+    check(fr != std::string::npos &&
+              m.find("if (vk.deviceLost()) { recoverFromDeviceLoss(); return; }", fr) <
+                  m.find("bootFrame()", fr),
+          "кадр игры начинается с восстановления");
+    const usize rc = m.find("void recoverFromDeviceLoss() {");
+    const std::string body = rc != std::string::npos ? m.substr(rc, 900) : "";
+    check(body.find("shutdownAll();") != std::string::npos &&
+              body.find("onWindowInit();") != std::string::npos &&
+              body.find("Start_DeviceLost") != std::string::npos,
+          "восстановление — мир в слот, всё заново; MAX_DEVICE_LOSSES-я — слова игроку");
+    check(m.find("if (!vk.deviceLost()) renderWorldPreview();") != std::string::npos,
+          "на потерянном устройстве превью мира не снимается");
+
+    // Крюк проверки (--lose-device-at) — только в сборке без окна для
+    // hostcheck: в выпуске скрытых отладочных входов нет (план защиты,
+    // шаг 2.6). Ни APK, ни программа Windows с окном его не получают.
+    const std::string dk = readSource("tools/desktop/CMakeLists.txt");
+    const usize sdlIf = dk.find("if(VOXEL_DESKTOP_SDL)\n    target_link_libraries(voxel_engine PUBLIC SDL3::SDL3-static)");
+    const usize elseAt = sdlIf != std::string::npos ? dk.find("else()", sdlIf) : std::string::npos;
+    const usize hook = dk.find("target_compile_definitions(voxel_engine PUBLIC VOXEL_NO_SDL VOXEL_TEST_HOOKS)");
+    const usize endIf = elseAt != std::string::npos ? dk.find("endif()", elseAt) : std::string::npos;
+    usize defs = 0;
+    for (usize at = dk.find("VOXEL_TEST_HOOKS)"); at != std::string::npos; at = dk.find("VOXEL_TEST_HOOKS)", at + 1))
+        ++defs;
+    check(hook != std::string::npos && elseAt < hook && hook < endIf && defs == 1,
+          "VOXEL_TEST_HOOKS — только в ветке без SDL (сборка для проверок)");
+    check(readSource("app/src/main/cpp/CMakeLists.txt").find("VOXEL_TEST_HOOKS") == std::string::npos &&
+              readSource("polygon/CMakeLists.txt").find("VOXEL_TEST_HOOKS") == std::string::npos,
+          "в APK игры и полигона крюков проверки нет");
+}
+
+// ------------------------------------------------------------
+// Вторая копия игры на компьютере (WINDOWS_PRODUCT_AUDIT.md, Н15):
+// окна не открывает, а говорит словами на языке игрока и выходит.
+// ------------------------------------------------------------
+void testSecondCopySaysSo() {
+    group("компьютер: вторая копия игры — словами, без окна");
+    const std::string m = readSource("app/src/main/cpp/src/main.cpp");
+    check(m.find("platform.init(\"Galdhold\", 1280, 720, \"\", \"Galdhold\", INSTANCE_LOCK)") !=
+              std::string::npos,
+          "игра на компьютере просит замок одной копии");
+    const usize at = m.find("if (platform.alreadyRunning()) {");
+    const std::string body = at != std::string::npos ? m.substr(at, 900) : "";
+    check(body.find("Start_AlreadyRunning") != std::string::npos &&
+              body.find("setLanguage") != std::string::npos &&
+              body.find("crash::init(\"Galdhold\", nullptr") != std::string::npos,
+          "вторая копия говорит на языке игрока и не трогает журнал первой");
+}
+
+// ------------------------------------------------------------
+// Журнал в буфер обмена при уходе — только на телефоне: там это способ
+// достать файл из каталога данных. На компьютере сворачивание — каждый
+// Alt+Tab, и журнал затирал бы игроку буфер (WINDOWS_PRODUCT_AUDIT.md,
+// Р17); там файл на виду, а в буфер его кладёт кнопка окна отладки.
+// ------------------------------------------------------------
+void testLogClipboardOnlyOnPhone() {
+    group("журнал: в буфер обмена при уходе — только на телефоне");
+    const std::string m = readSource("app/src/main/cpp/src/main.cpp");
+    const usize at = m.find("void leaveWindow() {");
+    const std::string body = at != std::string::npos ? m.substr(at, 3200) : "";
+    const usize copy = body.find("platform::copyFileToClipboard(services_, crash::logPath())");
+    const usize guard = body.find("crash::enabled() && !services_.desktop()");
+    check(copy != std::string::npos && guard != std::string::npos && guard < copy,
+          "уход из окна на компьютере буфер обмена не трогает");
+    check(m.find("ui->onCopyLogs = [this]() { copyLogsToClipboard(); };") != std::string::npos,
+          "кнопка окна отладки кладёт журнал в буфер на любой платформе");
+}

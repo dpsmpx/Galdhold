@@ -19,6 +19,11 @@
 #        — то же под AddressSanitizer и UndefinedBehaviorSanitizer
 #          (sanitize.sh): свои объекты в build/quick-san, любая
 #          найденная ошибка — провал
+#   ./tools/hostcheck/quick.sh --fuzz
+#        — цель фаззинга загрузчика сохранений и разбора TOML
+#          (tools/fuzz): объекты игры под санитайзерами и с покрытием
+#          для libFuzzer — свои, в build/quick-fuzz; только сборка,
+#          прогон — tools/fuzz/run.sh
 #   ./tools/hostcheck/quick.sh            — все проверки игры
 #   ./tools/hostcheck/quick.sh --brief …  — с любым из ключей выше:
 #        журнал — в build/logs, на экран — итог (brief.py)
@@ -43,6 +48,7 @@ BUILD_ONLY=0
 TOOLS=0
 STRICT=0
 SANITIZE=0
+FUZZ=0
 BRIEF=0
 ARGS=()
 FILTER=()
@@ -53,8 +59,9 @@ for arg in "$@"; do
         --tools)  TOOLS=1; BUILD_ONLY=1 ;;
         --strict) STRICT=1 ;;
         --sanitize) SANITIZE=1 ;;
+        --fuzz)   SANITIZE=1; FUZZ=1; BUILD_ONLY=1 ;;
         --brief)  BRIEF=1; continue ;;
-        --*) echo "quick: неизвестный ключ $arg (есть --engine, --build, --tools, --strict, --sanitize, --brief)"; exit 2 ;;
+        --*) echo "quick: неизвестный ключ $arg (есть --engine, --build, --tools, --strict, --sanitize, --fuzz, --brief)"; exit 2 ;;
         *) FILTER+=("$arg") ;;
     esac
     ARGS+=("$arg")
@@ -91,6 +98,14 @@ if [ "$SANITIZE" -eq 1 ]; then
     FLAGS+=("${SAN_FLAGS[@]}")
     LINK_FLAGS=("${SAN_FLAGS[@]}")
 fi
+# Фаззинг: те же санитайзеры и покрытие для libFuzzer во всех объектах —
+# без него фаззер не видит ветвей разборщиков и мутирует вслепую.
+if [ "$FUZZ" -eq 1 ]; then
+    [ "$ENGINE" -eq 0 ] && [ "$TOOLS" -eq 0 ] || {
+        echo "quick: --fuzz не сочетается с --engine и --tools"; exit 2; }
+    OUT="$PROJ/build/quick-fuzz"
+    FLAGS+=(-fsanitize=fuzzer-no-link)
+fi
 
 # Объекты собраны с другими флагами (сменился sanitize.sh или эти
 # списки) — они не годятся, а по датам исходников этого не видно.
@@ -108,11 +123,13 @@ if [ "$SANITIZE" -eq 1 ]; then
 fi
 
 # Нужна ли пересборка: нет объекта, нет списка зависимостей или
-# что-то из списка новее объекта.
+# что-то из списка новее объекта. Заголовков third_party в списке нет
+# (-isystem, а -MMD системные не пишет); их содержимое задают коммиты
+# в tools/deps.sh и правки tools/patches — по ним и сверяемся.
 stale() {
     local obj="$1" dep="${1%.o}.d" f
     [ -f "$obj" ] && [ -f "$dep" ] || return 0
-    for f in $(sed -e 's/\\$//' -e 's/^[^:]*://' "$dep"); do
+    for f in $(sed -e 's/\\$//' -e 's/^[^:]*://' "$dep") "$PROJ"/tools/deps.sh "$PROJ"/tools/patches/*.patch; do
         [ "$f" -nt "$obj" ] && return 0
     done
     return 1
@@ -155,7 +172,7 @@ done
 if [ "$ENGINE" -eq 1 ]; then
     obj="$OUT/tests-obj/engine_tests.o"
     stale "$obj" && JOBS+=("$obj|$PROJ/tools/hostcheck/engine_tests.cpp|etest")
-else
+elif [ "$FUZZ" -eq 0 ]; then
     for f in "$PROJ"/tools/hostcheck/tests_*.cpp; do
         obj="$OUT/tests-obj/$(basename "${f%.cpp}").o"
         stale "$obj" && JOBS+=("$obj|$f|test")
@@ -199,7 +216,14 @@ if [ ! -f "$OUT/obj/_stubs.o" ] || [ "$PROJ/tools/hostcheck/stubs.c" -nt "$OUT/o
         -DVK_USE_PLATFORM_ANDROID_KHR || exit 1
 fi
 
-if [ "$ENGINE" -eq 1 ]; then
+if [ "$FUZZ" -eq 1 ]; then
+    # Цель фаззинга вместо проверок: main у libFuzzer.
+    BIN="$OUT/fuzz_save"
+    compile "$OUT/tests-obj/fuzz_save.o" "$PROJ/tools/fuzz/fuzz_save.cpp" "${SRC_FLAGS[@]}"
+    [ -s "$OUT/failed.txt" ] && { echo "✗ не скомпилировалось: tools/fuzz/fuzz_save.cpp"; exit 1; }
+    TEST_OBJS=("$OUT/tests-obj/fuzz_save.o")
+    LINK_FLAGS+=(-fsanitize=fuzzer)
+elif [ "$ENGINE" -eq 1 ]; then
     BIN="$OUT/engine_tests"
     TEST_OBJS=("$OUT/tests-obj/engine_tests.o")
 else

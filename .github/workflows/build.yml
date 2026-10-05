@@ -388,7 +388,12 @@ jobs:
   windows:
     name: Сборка Windows
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: ubuntu-latest
+    # Образ закреплён: рантайм MinGW-w64 и libstdc++ уходят в программу
+    # статически, а уведомления лицензий и docs/PROVENANCE.md называют их
+    # версии (11.0.1, GCC 13 — пакеты Ubuntu 24.04). ubuntu-latest сменил
+    # бы их молча (WINDOWS_PRODUCT_AUDIT.md, Р16); сверяет
+    # tools/windows/check.sh.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

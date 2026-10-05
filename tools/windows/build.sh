@@ -17,8 +17,14 @@
 #
 # Итог — build/windows/Galdhold/ (программа, ассеты, уведомления
 # лицензий) и архив build/windows/Galdhold-windows.zip; символы
-# отладки (DWARF) — build/windows/symbols/Galdhold.debug, в архив не
-# идут: по ним адреса из отчёта о падении читает llvm-symbolizer.
+# отладки (DWARF) — build/windows/symbols/Galdhold.debug и копией по
+# коммиту сборки, symbols/<коммит>/Galdhold.debug, в архив не идут: по
+# ним адреса из отчёта о падении читает tools/symbolize.sh — сам
+# находит символы сборки, названной в отчёте.
+#
+# Сборка воспроизводимая: один коммит — одни байты программы и архива
+# (без метки времени PE, пути от корня репозитория, записи архива
+# по порядку и со временем коммита).
 # ============================================================
 set -e
 PROJ="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -59,16 +65,39 @@ OBJCOPY="$(command -v llvm-objcopy || command -v x86_64-w64-mingw32-objcopy)"
 "$OBJCOPY" --only-keep-debug "$OUT/cmake/galdhold.exe" "$OUT/symbols/Galdhold.debug"
 "$OBJCOPY" --strip-debug --add-gnu-debuglink="$OUT/symbols/Galdhold.debug" \
            "$OUT/cmake/galdhold.exe" "$PKG/Galdhold.exe"
+# Символы — и под коммитом сборки: отчёт о падении называет сборку
+# («сборка: …»), и tools/symbolize.sh берёт символы ровно её. Где
+# хранить их для сборок игрокам — решение автора (аудит Windows, S3):
+# каталог по коммиту годится для любого места.
+BUILD="$(sed -n 's/.*VOXEL_BUILD_SHA "\(.*\)".*/\1/p' "$OUT/cmake/generated/build_sha.h")"
+if [ -n "$BUILD" ]; then
+    mkdir -p "$OUT/symbols/$BUILD"
+    ln -f "$OUT/symbols/Galdhold.debug" "$OUT/symbols/$BUILD/Galdhold.debug"
+    printf '%s\n' "$BUILD" > "$OUT/symbols/Galdhold.debug.build"
+    # Локально — символы пяти последних сборок (около 90 МБ каждая):
+    # хранить их для сборок игрокам — не здесь (S3).
+    ls -1dt "$OUT"/symbols/*/ 2>/dev/null | tail -n +6 | xargs -r rm -rf
+fi
 
 echo "==> Архив..."
 rm -f "$OUT/Galdhold-windows.zip"
+# Записи — по порядку имён, время — коммита, права — одни: архив того
+# же коммита байт в байт тот же.
+STAMP="$(git -C "$PROJ" log -1 --format=%ct 2>/dev/null || echo 315532800)"
 ( cd "$OUT" && python3 -c "
-import os, sys, zipfile
+import os, sys, time, zipfile
+stamp = time.gmtime(max(int(sys.argv[1]), 315532800))[:6]
 with zipfile.ZipFile('Galdhold-windows.zip', 'w', zipfile.ZIP_DEFLATED) as z:
-    for root, _, files in os.walk('Galdhold'):
+    for root, dirs, files in os.walk('Galdhold'):
+        dirs.sort()
         for n in sorted(files):
-            z.write(os.path.join(root, n))
-" )
+            path = os.path.join(root, n)
+            info = zipfile.ZipInfo(path, stamp)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = (0o755 if n.endswith('.exe') else 0o644) << 16
+            with open(path, 'rb') as f:
+                z.writestr(info, f.read())
+" "$STAMP" )
 # Растровых картинок нет и в сборке Windows — как в APK.
 python3 "$PROJ/tools/hostcheck/check_raster.py" --zip "$OUT/Galdhold-windows.zip"
 

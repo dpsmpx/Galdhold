@@ -1,0 +1,35 @@
+// Сведения о версии Galdhold.exe (VERSIONINFO). Пишет CMake
+// (tools/desktop/CMakeLists.txt) — версия из app/build.gradle, одна на
+// APK и программу Windows. Без значка (решение автора, файл задачи К5,
+// 3.8): только текст. У программы без ресурса версии эвристики
+// антивирусов строже (docs/audits/WINDOWS_PRODUCT_AUDIT.md, Н16).
+// CompanyName и LegalCopyright — после решения о правообладателе и
+// продавце (К4), не раньше.
+#include <winver.h>
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION @VOXEL_VERSION_COMMAS@,@VOXEL_VERSION_CODE@
+ PRODUCTVERSION @VOXEL_VERSION_COMMAS@,@VOXEL_VERSION_CODE@
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+ FILEFLAGS 0x0L
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "FileDescription", "Galdhold"
+            VALUE "FileVersion", "@VOXEL_VERSION@"
+            VALUE "InternalName", "Galdhold"
+            VALUE "OriginalFilename", "Galdhold.exe"
+            VALUE "ProductName", "Galdhold"
+            VALUE "ProductVersion", "@VOXEL_VERSION@"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

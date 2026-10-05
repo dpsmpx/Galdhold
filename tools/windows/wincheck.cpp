@@ -34,7 +34,32 @@
 
 #include "../hostcheck/check.h"
 
-int main() {
+/// Нарочное падение для проверки пути отчёта (check.sh, группа
+/// «падение»): tools/symbolize.sh обязан назвать эту функцию по отчёту.
+/// noinline — иначе имени в символах не останется.
+__attribute__((noinline)) void crashProbeTarget(volatile int* where) {
+    *where = 42;   // ACCESS_VIOLATION: запись по нулевому адресу
+}
+
+/// `wincheck.exe --crash`: журнал выключен, как у игрока по умолчанию;
+/// отчёт обязан появиться всё равно — в каталоге с кириллицей
+/// (CRASH_DIR; из argv его не передать: доводы командной строки MinGW —
+/// в кодировке системы, Н39), с коммитом сборки, местом и стеком.
+static const char* CRASH_DIR = "wincheck-данные/Падение";
+
+static int crashProbe(const char* dir) {
+    sys::makeDirs(dir);
+    crash::init("WinCheck", dir, "проба-сборки");
+    crash::setEnabled(false);
+    crash::step("нарочное падение");
+    volatile int* null = nullptr;
+    crashProbeTarget(null);
+    return 0;   // сюда не доходит
+}
+
+int main(int argc, char** argv) {
+    if (argc == 2 && std::string(argv[1]) == "--crash") return crashProbe(CRASH_DIR);
+
     const std::string base = "wincheck-данные/Борис/AppData";
     sys::makeDirs(base.c_str());
 
@@ -62,6 +87,14 @@ int main() {
     check(sys::listDir(base.c_str(), names) && names.size() == 1 && names[0] == "сохранение.dat",
           "listDir отдаёт имя в UTF-8");
     check(sys::removeFile(path.c_str()), "removeFile");
+
+    group("одна копия: замок каталога данных (Н15)");
+    {
+        const std::string lock = base + "/instance.lock";
+        check(sys::holdExclusive(lock.c_str()) == sys::Hold::Held, "первая копия берёт замок");
+        check(sys::holdExclusive(lock.c_str()) == sys::Hold::Busy,
+              "вторая — видит, что он занят (совместного доступа нет)");
+    }
 
     group("настройки: запись дважды и чтение");
     {

@@ -32,7 +32,7 @@ public class MainActivity extends EngineActivity {
     private static final int REQ_PICK_WORLD = 0x5701;
 
     /** Куда кладётся выбранный файл: игра читает его уже оттуда. */
-    private static final String PICKED_NAME = "picked_world.vxworld";
+    private static final String PICKED_NAME = "picked_world.ghwrld";
 
     /**
      * Выбранный файл готов.

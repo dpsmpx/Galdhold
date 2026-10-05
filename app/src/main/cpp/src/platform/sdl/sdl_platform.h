@@ -105,13 +105,18 @@ public:
     /// Поднять SDL и открыть окно. org и app — имена для каталога
     /// данных (SDL_GetPrefPath). false — не вышло (причина в журнале);
     /// каталог данных к этому времени уже может быть известен.
+    /// instanceLock — имя файла-замка в каталоге данных: приложение
+    /// хочет быть одной копией (sys::holdExclusive). nullptr — без замка.
     bool init(const char* title, i32 width, i32 height,
-              const char* org, const char* app);
+              const char* org, const char* app, const char* instanceLock = nullptr);
 
     /// init не прошёл потому, что в системе нет Vulkan для окна:
     /// загрузчика (vulkan-1.dll, libvulkan.so.1) не нашлось или он не
     /// умеет поверхности окна.
     bool vulkanMissing() const { return vulkanMissing_; }
+    /// init не прошёл потому, что замок держит другая копия программы:
+    /// окна нет, каталог данных известен (services.dataDir()).
+    bool alreadyRunning() const { return alreadyRunning_; }
 
     SdlWindow      window;
     SdlServices    services;
@@ -123,6 +128,7 @@ public:
 private:
     bool vulkanLoaded_  = false;
     bool vulkanMissing_ = false;
+    bool alreadyRunning_ = false;
 };
 
 /// Каталог программы (UTF-8, без разделителя в конце); пусто — SDL не

@@ -41,9 +41,10 @@ void SaveSlot::removeFiles() const {
 // ============================================================
 // SaveSlotManager
 // ============================================================
-void SaveSlotManager::init(const char* baseDir) {
+void SaveSlotManager::init(const char* baseDir, u32 version) {
     savesDir_ = baseDir ? baseDir : "/tmp";
     savesDir_ += "/saves";
+    version_ = version;
 
     sys::makeDir(savesDir_.c_str());
 
@@ -55,15 +56,26 @@ SaveSlot SaveSlotManager::slot(u32 profile, u32 slot) const {
     return SaveSlot(savesDir_, profile, slot);
 }
 
-void SaveSlotManager::scanAll(SlotMeta outMeta[NUM_PROFILES][NUM_SLOTS]) const {
-    for (u32 p = 0; p < NUM_PROFILES; ++p) {
-        for (u32 s = 0; s < NUM_SLOTS; ++s) {
-            outMeta[p][s] = SlotMeta{};
-            const SaveSlot sl = slot(p, s);
-            SlotMeta m;
-            if (sl.exists() && sl.readMeta(m)) outMeta[p][s] = m;
-        }
+SlotMeta SaveSlotManager::scan(u32 profile, u32 s) const {
+    const SaveSlot sl = slot(profile, s);
+    SlotMeta m;
+    if (sl.exists() && sl.readMeta(m)) {
+        m.exists = true;
+        m.state = (version_ == 0 || m.version == version_) ? SlotState::Ready
+                                                          : SlotState::OtherVersion;
+        return m;
     }
+    // Манифест испорчен или части нет, но файлы лежат: это чей-то мир,
+    // и пустым его не показать — запись туда стёрла бы его без вопроса.
+    m = SlotMeta{};
+    if (sl.occupied()) m.state = SlotState::Damaged;
+    return m;
+}
+
+void SaveSlotManager::scanAll(SlotMeta outMeta[NUM_PROFILES][NUM_SLOTS]) const {
+    for (u32 p = 0; p < NUM_PROFILES; ++p)
+        for (u32 s = 0; s < NUM_SLOTS; ++s)
+            outMeta[p][s] = scan(p, s);
 }
 
 bool continueWorld(const SaveSlotManager& slots,
@@ -74,10 +86,11 @@ bool continueWorld(const SaveSlotManager& slots,
     if ((u32)lastProfile >= SaveSlotManager::NUM_PROFILES) return false;
     if ((u32)lastSlot    >= SaveSlotManager::NUM_SLOTS)    return false;
 
-    const SaveSlot slot = slots.slot((u32)lastProfile, (u32)lastSlot);
-    // Манифест читается, и все части на месте: иначе мир не собрать.
-    SlotMeta meta{};
-    if (!slot.exists() || !slot.readMeta(meta)) return false;
+    // Манифест читается, все части на месте и формат — этой версии:
+    // иначе мир не собрать. Мир другой версии не продолжают — его
+    // зерно дало бы игроку мир без его правок под видом его мира.
+    const SlotMeta meta = slots.scan((u32)lastProfile, (u32)lastSlot);
+    if (!meta.openable()) return false;
 
     // Зерно ноль — это не мир, это пустая запись: у настоящего мира
     // зерно берётся у системы и нулём не бывает.

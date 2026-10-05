@@ -131,6 +131,21 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
                      pressed ? theme::Ink : (home ? theme::Accent : theme::TextSecondary));
             y += line;
 
+            // Кнопка удаления — цель касания обычного размера, а не 36
+            // точек, и прижата к правому нижнему углу ячейки.
+            auto drawDelete = [&]() {
+                const f32 delW = layout_.dp(theme::TOUCH_PRIMARY_DP);
+                const f32 delH = layout_.dp(theme::TOUCH_MIN_DP);
+                Rect del{ cell.x + cell.w - delW - pad,
+                          cell.y + cell.h - delH - pad, delW, delH };
+                // Удаление — с вопросом: сохранение не вернуть.
+                drawButton(del, T(StrKey::Delete), ButtonTone::Normal, true, [this, p, s]() {
+                    askConfirm(T(StrKey::World_DeleteAsk), T(StrKey::Delete), [this, p, s]() {
+                        if (onDeleteRequested) onDeleteRequested(p, s);
+                    });
+                });
+            };
+
             if (meta.exists) {
                 // Строки — левее кнопки удаления: на 1280x720 время
                 // уходило под неё. Не влезает — мельче, как любая
@@ -153,7 +168,12 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
 
                 time_t ts = (time_t)(meta.timestampMs / 1000ULL);
                 struct tm* tmv = std::localtime(&ts);
-                if (tmv) {
+                if (!meta.openable()) {
+                    // Вместо даты — почему не откроется: дата мира,
+                    // который не открыть, игроку ничего не даёт.
+                    line1(T(StrKey::World_OtherVersion), theme::TEXT_LABEL,
+                          pressed ? theme::Ink : theme::Danger);
+                } else if (tmv) {
                     char dateBuf[64];
                     std::snprintf(dateBuf, sizeof(dateBuf),
                                   "%02d %s %04d  %02d:%02d",
@@ -164,19 +184,13 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
                     line1(dateBuf, theme::TEXT_LABEL, secondary);
                 }
 
-                // Кнопка удаления — цель касания обычного размера, а
-                // не 36 точек, и прижата к правому нижнему углу
-                // ячейки.
-                const f32 delW = layout_.dp(theme::TOUCH_PRIMARY_DP);
-                const f32 delH = layout_.dp(theme::TOUCH_MIN_DP);
-                Rect del{ cell.x + cell.w - delW - pad,
-                          cell.y + cell.h - delH - pad, delW, delH };
-                // Удаление — с вопросом: сохранение не вернуть.
-                drawButton(del, T(StrKey::Delete), ButtonTone::Normal, true, [this, p, s]() {
-                    askConfirm(T(StrKey::World_DeleteAsk), T(StrKey::Delete), [this, p, s]() {
-                        if (onDeleteRequested) onDeleteRequested(p, s);
-                    });
-                });
+                drawDelete();
+            } else if (meta.state == save::SlotState::Damaged) {
+                // Повреждённый мир убирается только явным удалением —
+                // тем же, что и целый.
+                ui_.text(T(StrKey::World_Damaged), tx, y, theme::TEXT_BODY,
+                         pressed ? theme::Ink : theme::Danger);
+                drawDelete();
             } else {
                 ui_.text(cfg::tr("Empty"), tx, y, theme::TEXT_BODY,
                          pressed ? theme::Ink : theme::TextDisabled);
@@ -184,6 +198,12 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
         }
     }
     ui_.clearClip();
+}
+
+void UiSystem::tellUnopenable(const save::SlotMeta& meta) {
+    notify(T(meta.state == save::SlotState::OtherVersion ? StrKey::Save_LoadOtherVersion
+                                                         : StrKey::Save_LoadDamaged),
+           theme::NotifyPriority::High);
 }
 
 // Высота карточки сохранения — от её четырёх строк: заголовок слота,
@@ -247,10 +267,11 @@ void UiSystem::saveSlotTapped(u32 p, u32 s) {
     if (saveLoadMode == SaveLoadMode::Save) {
         auto save = [this, p, s]() { if (onSaveRequested) onSaveRequested(p, s); };
         // Свой слот и пустой ничего не теряют. Слот другого мира —
-        // тот же, что на экране миров: запись в него стирает тот мир.
-        if (!meta.exists || home) { save(); return; }
+        // тот же, что на экране миров: запись в него стирает тот мир,
+        // и повреждённый тоже — его файлы ещё можно выгрузить и спасти.
+        if (meta.empty() || home) { save(); return; }
         char q[128];
-        if (meta.worldName[0])
+        if (meta.exists && meta.worldName[0])
             std::snprintf(q, sizeof(q), cfg::tr("Replace the world \"%s\"?"), meta.worldName);
         else
             std::snprintf(q, sizeof(q), "%s", cfg::tr("Replace this world?"));
@@ -258,7 +279,9 @@ void UiSystem::saveSlotTapped(u32 p, u32 s) {
         return;
     }
 
-    if (!meta.exists) return;   // открывать нечего
+    if (meta.empty()) return;   // открывать нечего
+    // Не откроется — сказать сразу, не трогая открытый мир.
+    if (!meta.openable()) { tellUnopenable(meta); return; }
     auto load = [this, p, s]() { if (onLoadRequested) onLoadRequested(p, s); };
     if (home) {
         // Тот же мир с диска — это откат: сделанное после сохранения
@@ -554,8 +577,13 @@ void UiSystem::drawWorldsScreen() {
             // Ссылку на meta в обработчик не кладём: он переживает
             // кадр, а список слотов между кадрами перечитывается.
             const bool exists = meta.exists;
-            const int idx = ui_.pushInteractiveRect(cell, [this, p, s, exists]() {
-                if (exists && onLoadRequested) onLoadRequested(p, s);
+            const save::SlotMeta copy = meta;
+            const int idx = ui_.pushInteractiveRect(cell, [this, p, s, copy]() {
+                if (copy.empty()) return;
+                // Мир, который не откроется, сразу говорит почему, а не
+                // после попытки (DECISIONS Р19).
+                if (!copy.openable()) { tellUnopenable(copy); return; }
+                if (onLoadRequested) onLoadRequested(p, s);
             });
             const bool pressed = ui_.isInteractivePressed(idx) && exists;
 
@@ -607,6 +635,22 @@ void UiSystem::drawWorldsScreen() {
                              btnH - lineGap * 2.f));
 
             f32 ty = cell.y + pad;
+            if (meta.state == save::SlotState::Damaged) {
+                // В слоте лежит мир, которого не собрать. Пустым его не
+                // показать: запись или загрузка файла туда стёрли бы его
+                // без вопроса. Убрать — только явным удалением.
+                ui_.text(fitText(T(StrKey::World_Damaged), tw, theme::TEXT_LABEL), tx, ty,
+                         theme::TEXT_LABEL, theme::Danger);
+                textButton(bRight, T(StrKey::Delete), BTN_DANGER, btnText,
+                           [this, p, s]() {
+                               askConfirm(T(StrKey::World_DeleteAsk),
+                                          T(StrKey::Delete), [this, p, s]() {
+                                              if (onDeleteRequested)
+                                                  onDeleteRequested(p, s);
+                                          });
+                           });
+                continue;
+            }
             if (!meta.exists) {
                 ui_.text(T(StrKey::World_Empty), tx, ty, small,
                          theme::TextDisabled);
@@ -638,7 +682,10 @@ void UiSystem::drawWorldsScreen() {
             ui_.text(fitText(buf, tw, small), tx, ty, small, theme::TextSecondary);
             ty += ui_.textHeight(small) + lineGap;
 
-            if (current && ty + ui_.textHeight(small) <= bLeft.y)
+            if (!meta.openable() && ty + ui_.textHeight(small) <= bLeft.y)
+                ui_.text(fitText(T(StrKey::World_OtherVersion), tw, small), tx, ty,
+                         small, theme::Danger);
+            else if (current && ty + ui_.textHeight(small) <= bLeft.y)
                 ui_.text(T(StrKey::World_Current), tx, ty, small, theme::Accent);
 
             textButton(bLeft, T(StrKey::World_Export), BTN_NORMAL, btnText,

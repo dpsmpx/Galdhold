@@ -549,6 +549,14 @@ public:
         craftScroll.offset = o; craftScroll.velocity = 0.f;
         craftScroll.clampOffset();
     }
+    void scrollWorldsTo(f32 o) {
+        worldsScroll.offset = o; worldsScroll.velocity = 0.f;
+        worldsScroll.clampOffset();
+    }
+    void scrollSavesTo(f32 o) {
+        saveScroll.offset = o; saveScroll.velocity = 0.f;
+        saveScroll.clampOffset();
+    }
     void scrollQuestsTo(f32 o) {
         questScroll.offset = o; questScroll.velocity = 0.f;
         questScroll.clampOffset();
@@ -714,6 +722,9 @@ public:
     ///   слот, как при выходе в меню; свой слот («вернуться к
     ///   сохранению») — с вопросом: несохранённое пропадёт.
     void saveSlotTapped(u32 profile, u32 slot);
+    /// Сказать, почему мир слота не откроется (другая версия или
+    /// повреждён), — до попытки, без загрузки.
+    void tellUnopenable(const save::SlotMeta& meta);
     /// Карточка слота на экране сохранения, с прокруткой. Одна на
     /// рисование и касание: столбцов три, на узком экране меньше.
     /// Высота карточки сохранения, dp: по её строкам, не меньше

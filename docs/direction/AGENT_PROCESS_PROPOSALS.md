@@ -15,7 +15,7 @@
 
 Да. Я сопоставил свежие рекомендации Anthropic по Claude Code и agentic coding с исследованиями 2026 года по ошибочным правкам уже исправленного кода, контекстным файлам и long-horizon агентам, а затем наложил это на состояние Galdhold на b32e4d3.
 
-Главный вывод: следующий большой прирост скорости даст не уменьшение “думания” Claude, а перенос части контроля из модели в детерминированные правила репозитория. Сейчас у тебя уже хороший процесс, но значительная часть защиты всё ещё находится в тексте CLAUDE.md, то есть решение о том, соблюдать её или нет, фактически оставлено модели. При этом .claude/settings.json пока содержит только SessionStart-hook. [CLAUDE.md на b32e4d3](https://github.com/dpsmpx/3D_Voxel_OpenWorld_RPG/blob/b32e4d3/CLAUDE.md?utm_source=chatgpt.com) [.claude/settings.json на b32e4d3](https://github.com/dpsmpx/3D_Voxel_OpenWorld_RPG/blob/b32e4d3/.claude/settings.json?utm_source=chatgpt.com)
+Главный вывод: следующий большой прирост скорости даст не уменьшение “думания” Claude, а перенос части контроля из модели в детерминированные правила репозитория. Сейчас у тебя уже хороший процесс, но значительная часть защиты всё ещё находится в тексте CLAUDE.md, то есть решение о том, соблюдать её или нет, фактически оставлено модели. При этом .claude/settings.json пока содержит только SessionStart-hook. [CLAUDE.md на b32e4d3](https://github.com/dpsmpx/Galdhold/blob/b32e4d3/CLAUDE.md?utm_source=chatgpt.com) [.claude/settings.json на b32e4d3](https://github.com/dpsmpx/Galdhold/blob/b32e4d3/.claude/settings.json?utm_source=chatgpt.com)
 
 1. Самый важный антигаллюцинационный механизм: fix / verify / abstain
 

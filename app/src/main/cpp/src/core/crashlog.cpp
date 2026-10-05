@@ -68,6 +68,7 @@ int  gFd       = -1;          ///< каталог данных приложен�
 char gPath[512]       = {0};
 char gApp[48]         = "engine";
 char gFile[64]        = "engine.log";   ///< имя файла журнала: <имя>.log
+char gBuild[64]       = "неизвестна";   ///< коммит сборки — в каждый отчёт
 char gLastStep[128]   = "(ни одного этапа)";
 
 void openFiles();
@@ -147,31 +148,41 @@ int openLog(const char* path) {
 
 #if defined(_WIN32)
 
+/// Адрес — модулем и смещением от его начала: так его читает
+/// llvm-symbolizer по символам сборки (tools/symbolize.sh: адрес в
+/// символах = ImageBase образа + смещение). Только имя файла: полный
+/// путь несёт имя пользователя.
+void writeFrame(const char* label, const void* addr) {
+    HMODULE mod = nullptr;
+    char object[MAX_PATH] = "";
+    uintptr_t offset = (uintptr_t)addr;
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                           GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           (LPCSTR)addr, &mod) && mod) {
+        GetModuleFileNameA(mod, object, MAX_PATH);
+        offset = (uintptr_t)addr - (uintptr_t)mod;
+    }
+    const char* name = object;
+    for (const char* c = object; *c; ++c)
+        if (*c == '\\' || *c == '/') name = c + 1;
+    char line[512];
+    std::snprintf(line, sizeof(line), "  %s  pc %012llx  %s\n",
+                  label, (unsigned long long)offset, name);
+    fileStr(line);
+}
+
 /// Стек: CaptureStackBackTrace из фильтра исключений идёт через
-/// диспетчер исключений системы к упавшей функции. Адрес — модулем и
-/// смещением от его начала: так его читает llvm-symbolizer по символам
-/// сборки (как tools/symbolize.sh у APK).
+/// диспетчер исключений системы к упавшей функции. Кадры — адреса
+/// возврата.
 void writeBacktrace() {
     void* frames[MAX_FRAMES];
     const int count = (int)CaptureStackBackTrace(0, MAX_FRAMES, frames, nullptr);
-    char line[512];
     for (int i = 0; i < count; ++i) {
-        HMODULE mod = nullptr;
-        char object[MAX_PATH] = "";
-        uintptr_t offset = (uintptr_t)frames[i];
-        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-                               GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                               (LPCSTR)frames[i], &mod) && mod) {
-            GetModuleFileNameA(mod, object, MAX_PATH);
-            offset = (uintptr_t)frames[i] - (uintptr_t)mod;
-        }
-        // Только имя файла: полный путь несёт имя пользователя.
-        const char* name = object;
-        for (const char* c = object; *c; ++c)
-            if (*c == '\\' || *c == '/') name = c + 1;
-        std::snprintf(line, sizeof(line), "  #%02d  pc %012llx  %s\n",
-                      i, (unsigned long long)offset, name);
-        fileStr(line);
+        // Нулевой кадр — конец цепочки: дальше системе нечего отдать.
+        if (!frames[i]) break;
+        char label[8];
+        std::snprintf(label, sizeof(label), "#%02d", i);
+        writeFrame(label, frames[i]);
     }
 }
 
@@ -188,12 +199,20 @@ const char* exceptionName(DWORD code) {
     }
 }
 
-/// Общая часть отчёта: заголовок, причина, этап, стек.
-void writeReport(const char* cause) {
+/// Общая часть отчёта: заголовок, причина, место, этап, стек. where —
+/// адрес упавшей инструкции (у исключения он точный, а кадры стека —
+/// адреса возврата и диспетчер системы); nullptr — неизвестен.
+void writeReport(const char* cause, const void* where = nullptr) {
     char line[512];
     flushEarly();
     fileStr("\n================ ПАДЕНИЕ ================\n");
+    std::snprintf(line, sizeof(line), "программа: %s, сборка: %s\n", gApp, gBuild);
+    fileStr(line);
     fileStr(cause);
+    if (where) {
+        fileStr("место падения:\n");
+        writeFrame("@@@", where);
+    }
     std::snprintf(line, sizeof(line), "последний этап запуска: %s\n", gLastStep);
     fileStr(line);
     fileStr("стек вызовов:\n");
@@ -209,7 +228,7 @@ LONG WINAPI exceptionFilter(EXCEPTION_POINTERS* ep) {
                   r ? (unsigned long)r->ExceptionCode : 0ul,
                   exceptionName(r ? r->ExceptionCode : 0),
                   r ? r->ExceptionAddress : nullptr);
-    writeReport(cause);
+    writeReport(cause, r ? r->ExceptionAddress : nullptr);
     // Дальше — система: отчёт Windows и привычное окно о падении.
     return EXCEPTION_CONTINUE_SEARCH;
 }
@@ -287,6 +306,8 @@ void handler(int sig, siginfo_t* info, void* ctx) {
     // ровно то, что происходило перед падением.
     flushEarly();
     fileStr("\n================ ПАДЕНИЕ ================\n");
+    std::snprintf(line, sizeof(line), "программа: %s, сборка: %s\n", gApp, gBuild);
+    fileStr(line);
     std::snprintf(line, sizeof(line), "сигнал: %d — %s\n", sig, signalName(sig));
     fileStr(line);
     std::snprintf(line, sizeof(line), "адрес: %p, код: %d\n",
@@ -347,7 +368,8 @@ void openFiles() {
 
 } // namespace
 
-void init(const char* appName, const char* internalDataPath) {
+void init(const char* appName, const char* internalDataPath, const char* build) {
+    if (build && *build) std::snprintf(gBuild, sizeof(gBuild), "%s", build);
     if (appName && *appName) {
         std::snprintf(gApp, sizeof(gApp), "%s", appName);
         size_t n = 0;
@@ -366,8 +388,8 @@ void init(const char* appName, const char* internalDataPath) {
     char head[640];
     const std::time_t t = std::time(nullptr);
     std::snprintf(head, sizeof(head),
-                  "\n======== %s: запуск, unix-время %lld ========\n",
-                  gApp, (long long)t);
+                  "\n======== %s: запуск, сборка %s, unix-время %lld ========\n",
+                  gApp, gBuild, (long long)t);
     rawStr(head);
 
     write('I', "журнал: %s", gPath[0] ? gPath : "(нет)");
@@ -399,6 +421,8 @@ void writeLine(char level, const char* fmt, va_list ap, bool direct) {
 }
 
 } // namespace
+
+const char* build() { return gBuild; }
 
 void write(char level, const char* fmt, ...) {
     if (!gEnabled) return;

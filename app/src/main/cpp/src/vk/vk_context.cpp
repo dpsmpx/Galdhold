@@ -9,6 +9,7 @@
 #include <array>
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <utility>
@@ -115,7 +116,55 @@ bool Context::init(const platform::Window& window) {
     return true;
 }
 
-// Слой проверки включается САМ, если он есть на устройстве.
+bool surfaceFormatIsGammaUnorm(VkSurfaceFormatKHR f) {
+    if (f.colorSpace != VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) return false;
+    switch (f.format) {
+        case VK_FORMAT_R8G8B8A8_UNORM:
+        case VK_FORMAT_B8G8R8A8_UNORM:
+        case VK_FORMAT_A8B8G8R8_UNORM_PACK32:
+        case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
+        case VK_FORMAT_A2R10G10B10_UNORM_PACK32:
+        case VK_FORMAT_R5G6B5_UNORM_PACK16:
+        case VK_FORMAT_B5G6R5_UNORM_PACK16:
+            return true;
+        default:
+            return false;
+    }
+}
+
+VkSurfaceFormatKHR chooseSurfaceFormat(const VkSurfaceFormatKHR* formats, u32 count) {
+    if (count == 0) return { VK_FORMAT_UNDEFINED, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR };
+    if (count == 1 && formats[0].format == VK_FORMAT_UNDEFINED)
+        return { VK_FORMAT_R8G8B8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR };
+    for (const VkFormat want : { VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_B8G8R8A8_UNORM })
+        for (u32 i = 0; i < count; ++i)
+            if (formats[i].format == want &&
+                formats[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
+                return formats[i];
+    // Дальше — по разрядности: восьмибитные, десятибитные, и только
+    // потом шестнадцатибитные 565.
+    for (const VkFormat want : { VK_FORMAT_A8B8G8R8_UNORM_PACK32,
+                                 VK_FORMAT_A2B10G10R10_UNORM_PACK32,
+                                 VK_FORMAT_A2R10G10B10_UNORM_PACK32,
+                                 VK_FORMAT_R5G6B5_UNORM_PACK16, VK_FORMAT_B5G6R5_UNORM_PACK16 })
+        for (u32 i = 0; i < count; ++i)
+            if (formats[i].format == want &&
+                formats[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
+                return formats[i];
+    return formats[0];
+}
+
+bool wantValidation(Validation policy, bool present, const char* env) {
+    if (!present) return false;
+    if (env && env[0] == '0' && env[1] == '\0') return false;   // попросили без слоя
+    if (policy == Validation::IfPresent) return true;
+    return env && env[0] == '1' && env[1] == '\0';
+}
+
+// Слой проверки включается САМ, если он есть на устройстве, — на
+// телефоне, без окна и в полигоне (Validation::IfPresent). На
+// компьютере игрока — только по просьбе (Validation::OnRequest,
+// VOXEL_VK_VALIDATION=1): там он есть у любого с Vulkan SDK.
 //
 // Все ошибки этого движка, найденные за последние круги, — перепутанный
 // семафор показа, запись в буфер под читающим его GPU, неполная
@@ -136,7 +185,9 @@ bool Context::createInstance(const platform::Window& window) {
     window.vulkanExtensions(exts);
     std::vector<const char*> layers;
 
-    const bool haveValidation = instanceLayerPresent("VK_LAYER_KHRONOS_validation");
+    const bool layerPresent = instanceLayerPresent("VK_LAYER_KHRONOS_validation");
+    const bool haveValidation =
+        wantValidation(validation_, layerPresent, std::getenv(VALIDATION_ENV));
     const bool haveDebugUtils = instanceExtensionPresent(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     if (haveValidation) {
         layers.push_back("VK_LAYER_KHRONOS_validation");
@@ -144,6 +195,9 @@ bool Context::createInstance(const platform::Window& window) {
         LOGI("Vulkan: слой проверки найден и включён%s",
              haveDebugUtils ? " (сообщения пойдут в этот журнал)"
                             : " (VK_EXT_debug_utils нет — сообщения только в logcat)");
+    } else if (layerPresent) {
+        LOGI("Vulkan: слой проверки есть в системе, но не включён (включить: %s=1)",
+             VALIDATION_ENV);
     } else {
         LOGI("Vulkan: слоя проверки на устройстве нет — работаем без него");
     }
@@ -376,11 +430,13 @@ bool Context::createSwapchain() {
     // векторе — чтение за границей, и падает оно далеко от причины.
     if (fmts.empty()) { LOGE("Поверхность не предлагает ни одного формата"); return false; }
 
-    VkSurfaceFormatKHR chosen = fmts[0];
-    for (auto& f : fmts) {
-        if (f.format == VK_FORMAT_R8G8B8A8_UNORM && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
-            { chosen = f; break; }
-    }
+    const VkSurfaceFormatKHR chosen = chooseSurfaceFormat(fmts.data(), (u32)fmts.size());
+    if (!surfaceFormatIsGammaUnorm(chosen))
+        LOGW("Свопчейн: формата UNORM в SRGB_NONLINEAR нет — взят формат %d в пространстве %d, "
+             "цвета могут уйти", (int)chosen.format, (int)chosen.colorSpace);
+    if (chosen.format != swapFormat_)
+        LOGI("Свопчейн: формат %d, пространство %d (из %u)", (int)chosen.format,
+             (int)chosen.colorSpace, (u32)fmts.size());
     swapFormat_ = chosen.format;
 
     // Поворот экрана.
@@ -699,6 +755,9 @@ bool Context::surfaceExtentChanged() const {
 }
 
 void Context::onResize() {
+    // На потерянном устройстве цепочку не собрать — и незачем: приложение
+    // соберёт всё заново.
+    if (deviceLost_) return;
     destroySwapchain();
     if (!createSwapchain())    { LOGE("resize: swapchain"); return; }
     // Число изображений при пересоздании может измениться, а семафоры
@@ -764,7 +823,16 @@ bool Context::recreateSurface(const platform::Window& window) {
     return true;
 }
 
+void Context::noteResult(VkResult r, const char* where) {
+    if (r != VK_ERROR_DEVICE_LOST || deviceLost_) return;
+    deviceLost_ = true;
+    LOGE("Vulkan: устройство потеряно (%s) — кадров больше не будет до новой сборки", where);
+}
+
 bool Context::beginFrame() {
+    // Устройство потеряно — кадр не начать ничем: решает приложение.
+    if (deviceLost_) return false;
+
     // Показ предыдущего кадра сообщил, что swapchain устарел. Раньше
     // этот ответ игнорировался: кадры продолжали уходить в устаревшую
     // цепочку, и на экране не менялось ничего.
@@ -792,11 +860,15 @@ bool Context::beginFrame() {
     // Ждём забор, только если кто-то обещал его подать. Без этой
     // проверки слот, чью отправку очередь отвергла, вставал бы здесь
     // навсегда: забор так и остался неподанным, а ждём мы без срока.
-    if (framePending_[currentFrame_])
-        vkWaitForFences(device_, 1, &inFlight_[currentFrame_], VK_TRUE, UINT64_MAX);
+    if (framePending_[currentFrame_]) {
+        noteResult(vkWaitForFences(device_, 1, &inFlight_[currentFrame_], VK_TRUE, UINT64_MAX),
+                   "забор кадра");
+        if (deviceLost_) return false;
+    }
 
     VkResult r = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX,
                                        imgAvailable_[currentFrame_], VK_NULL_HANDLE, &imgIdx_);
+    noteResult(r, "взятие картинки");
     if (r == VK_ERROR_OUT_OF_DATE_KHR) {
         // Пересоздать swapchain — вызовет main loop
         return false;
@@ -822,7 +894,8 @@ bool Context::beginFrame() {
     if (imgIdx_ < imagesInFlight_.size() &&
         imagesInFlight_[imgIdx_] != VK_NULL_HANDLE)
     {
-        vkWaitForFences(device_, 1, &imagesInFlight_[imgIdx_], VK_TRUE, UINT64_MAX);
+        noteResult(vkWaitForFences(device_, 1, &imagesInFlight_[imgIdx_], VK_TRUE, UINT64_MAX),
+                   "забор картинки");
     }
     if (imgIdx_ < imagesInFlight_.size())
         imagesInFlight_[imgIdx_] = inFlight_[currentFrame_];
@@ -1088,6 +1161,7 @@ void Context::endFrame() {
     si.signalSemaphoreCount = 1;
     si.pSignalSemaphores = sigSem;
     const VkResult sub = vkQueueSubmit(gfxQueue_, 1, &si, inFlight_[currentFrame_]);
+    noteResult(sub, "отправка кадра");
     if (sub != VK_SUCCESS) {
         // Семафор «дорисовано» тоже не будет подан, а показ его
         // ждёт: показывать после отвергнутой отправки нельзя вовсе.
@@ -1114,6 +1188,7 @@ void Context::endFrame() {
     pi.pImageIndices = &imgIdx_;
     const VkResult pres = vkQueuePresentKHR(gfxQueue_, &pi);
     lastPresent_ = pres;
+    noteResult(pres, "показ");
     if (pres == VK_ERROR_OUT_OF_DATE_KHR) {
         needsResize_ = true;
     } else if (pres == VK_SUCCESS || pres == VK_SUBOPTIMAL_KHR) {
@@ -1374,6 +1449,9 @@ void Context::shutdown() {
     instance_ = VK_NULL_HANDLE;
     device_   = VK_NULL_HANDLE;
     surface_  = VK_NULL_HANDLE;
+    // Потерянное устройство разобрано — новое init() начинает с чистого.
+    deviceLost_   = false;
+    lastPresent_  = VK_SUCCESS;
 }
 
 // ============================================================

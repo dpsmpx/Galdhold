@@ -10,6 +10,8 @@
 // ============================================================
 #include "check.h"
 #include "core/clipboard.h"
+#include "core/crashlog.h"
+#include "core/file_io.h"
 #include "core/debug_metrics.h"
 #include "core/log_ring.h"
 #include "core/fixed_step.h"
@@ -28,6 +30,7 @@
 #include "entity/rig.h"
 #include "i18n/dictionary.h"
 #include "platform/assets.h"
+#include "platform/desktop_input.h"
 #include "platform/desktop_services.h"
 #include "platform/input.h"
 #include "platform/system_info.h"
@@ -62,6 +65,9 @@
 #include "world/world_source.h"
 
 #include <algorithm>
+#include <csignal>
+#include <unistd.h>
+#include <sys/wait.h>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -1229,6 +1235,60 @@ void testDebugThresholds() {
 // ------------------------------------------------------------
 // Кольцо журнала (core/log_ring.h): вкладка «Журнал» окна отладки.
 // ------------------------------------------------------------
+// ------------------------------------------------------------
+// Отчёт о падении называет сборку.
+//
+// Адреса стека читаются только символами той же сборки, а журнал по
+// умолчанию выключен: строка «сборка» из начала запуска до файла не
+// доходит. Без коммита в самом отчёте отчёт игрока не к чему приложить
+// (docs/audits/WINDOWS_PRODUCT_AUDIT.md, Н3). Падение — настоящее, в
+// дочернем процессе: сигнал проходит через обработчик движка.
+// ------------------------------------------------------------
+void testCrashReportNamesBuild() {
+    group("отчёт о падении: программа, сборка, этап и стек — при выключенном журнале");
+    ::mkdir("build", 0777);
+    ::mkdir("build/hostcheck", 0777);
+    const std::string dir = "build/hostcheck/crashprobe";
+    ::mkdir(dir.c_str(), 0777);
+    const std::string log = dir + "/crashprobe.log";
+    std::remove(log.c_str());
+
+    const pid_t pid = ::fork();
+    if (pid == 0) {
+        // Ребёнок: поток ошибок — в никуда, падение — SIGILL (его не
+        // перехватывают санитайзеры, и дальше идёт обработчик по
+        // умолчанию).
+        std::freopen("/dev/null", "w", stderr);
+        crash::init("CrashProbe", dir.c_str(), "abc1234-проба");
+        crash::setEnabled(false);
+        crash::step("проверочный этап падения");
+        ::raise(SIGILL);
+        ::_exit(0);
+    }
+    int status = 0;
+    const bool waited = pid > 0 && ::waitpid(pid, &status, 0) == pid;
+    check(waited && WIFSIGNALED(status) && WTERMSIG(status) == SIGILL,
+          "ребёнок упал сигналом, а не вышел сам");
+    std::FILE* f = std::fopen(log.c_str(), "rb");
+    std::string text;
+    if (f) {
+        char buf[4096];
+        usize n = 0;
+        while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
+        std::fclose(f);
+    }
+    const usize at = text.find("ПАДЕНИЕ");
+    check(at != std::string::npos, "отчёт записан при выключенном журнале");
+    const std::string rep = at != std::string::npos ? text.substr(at) : "";
+    check(rep.find("программа: CrashProbe, сборка: abc1234-проба") != std::string::npos,
+          "отчёт называет программу и коммит сборки");
+    check(rep.find("последний этап запуска: проверочный этап падения") != std::string::npos,
+          "и этап, на котором оборвалось");
+    check(rep.find("стек вызовов:") != std::string::npos && rep.find("#00") != std::string::npos,
+          "и стек");
+    std::remove(log.c_str());
+}
+
 void testLogRing() {
     group("окно отладки: последние строки журнала");
     using namespace crash;
@@ -2910,6 +2970,178 @@ void testDeviceChoice() {
 }
 
 // ------------------------------------------------------------
+// Компьютер игрока (WINDOWS_PRODUCT_AUDIT.md, Н9, Н10): отключившийся
+// геймпад отпускает всё, что держал, а окно встаёт в рабочую область
+// экрана. Логика — platform/desktop_input.h, без SDL; цикл SDL её только
+// зовёт (проводку сверяет проверка ниже по исходнику).
+// ------------------------------------------------------------
+void testDesktopPadAndWindow() {
+    group("компьютер: геймпад отключился — всё отпущено; окно — в рабочей области");
+    using platform::Key;
+    platform::PadState st;
+    st.pad = { 0.9f, -0.4f, 0.3f, 0.f };
+    st.button(Key::PadA, true);
+    st.button(Key::PadThumbL, true);
+    check(st.trigger(false, 0.8f) && st.r2, "правый курок выжат — нажат");
+    check(!st.trigger(false, 0.9f), "выжат дальше — не новое нажатие");
+    check(st.key(platform::KeyCode::W, true), "W — клавиша стика");
+    std::vector<Key> rel;
+    st.padRemoved(rel);
+    const auto has = [&](Key k) { return std::find(rel.begin(), rel.end(), k) != rel.end(); };
+    check(rel.size() == 3 && has(Key::PadA) && has(Key::PadThumbL) && has(Key::PadR2),
+          "отключение отпускает нажатые кнопки и курок — и только их");
+    check(!st.r2 && !st.l2 && st.held == 0, "курки и кнопки — отпущены");
+    const platform::PadAxes left = st.sum();
+    check(st.pad.lx == 0.f && st.pad.ly == 0.f && st.pad.rx == 0.f && st.pad.ry == 0.f &&
+              left.ly == -1.f && left.lx == 0.f,
+          "оси геймпада — в ноль, клавиатура (W) — на месте");
+    st.button(Key::PadB, true);
+    st.button(Key::PadB, false);
+    st.padRemoved(rel);
+    check(rel.empty(), "отпущенное раньше второй раз не отпускается");
+
+    using platform::fitWindow;
+    // Ноутбук 1366×768: рабочая область без панели задач 1366×728,
+    // рамка Windows 16×39.
+    platform::WindowFit f = fitWindow(1280, 720, 1366, 728, 16, 39,
+                                      platform::MIN_WINDOW_W, platform::MIN_WINDOW_H);
+    check(f.w == 1280 && f.h == 689, "1280×720 на 1366×768 — ниже на рамку и панель задач");
+    f = fitWindow(2560, 1440, 1920, 1040, 16, 39, platform::MIN_WINDOW_W, platform::MIN_WINDOW_H);
+    check(f.w == 1904 && f.h == 1001, "окно с монитора 1440p на 1080p — во всю рабочую область");
+    f = fitWindow(1280, 720, 2560, 1400, 16, 39, platform::MIN_WINDOW_W, platform::MIN_WINDOW_H);
+    check(f.w == 1280 && f.h == 720, "влезает — не трогается");
+    f = fitWindow(300, 200, 0, 0, 0, 0, platform::MIN_WINDOW_W, platform::MIN_WINDOW_H);
+    check(f.w == platform::MIN_WINDOW_W && f.h == platform::MIN_WINDOW_H,
+          "экран неизвестен — только наименьший размер");
+
+    const std::string sdl = readSource("app/src/main/cpp/src/platform/sdl/sdl_platform.cpp");
+    check(sdl.find("case SDL_EVENT_GAMEPAD_REMOVED:") != std::string::npos &&
+              sdl.find("SDL_CloseGamepad(") != std::string::npos &&
+              sdl.find("sticks.padRemoved(released)") != std::string::npos,
+          "цикл SDL закрывает отключённый геймпад и отпускает нажатое");
+    check(sdl.find("SDL_SetWindowMinimumSize(w, MIN_WINDOW_W, MIN_WINDOW_H)") != std::string::npos &&
+              sdl.find("SDL_GetDisplayUsableBounds") != std::string::npos &&
+              sdl.find("fitWindow(") != std::string::npos,
+          "окно — не меньше наименьшего и не больше рабочей области");
+    check(sdl.find("SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, \"0\")") != std::string::npos &&
+              sdl.find("e.button.which == SDL_TOUCH_MOUSEID") != std::string::npos &&
+              sdl.find("e.motion.which == SDL_TOUCH_MOUSEID") != std::string::npos,
+          "касание на сенсорном экране — пальцем, без второй мыши");
+    check(sdl.find("case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:") != std::string::npos,
+          "смена масштаба монитора доходит до приложения");
+}
+
+// ------------------------------------------------------------
+// Одна копия игры на компьютере (WINDOWS_PRODUCT_AUDIT.md, Н15): две
+// писали бы одни настройки и сохранения. Замок — файл, занятый до конца
+// процесса; второе открытие, и в этом же процессе, его не берёт. На
+// Windows то же проверяет tools/windows/wincheck.cpp под Wine.
+// ------------------------------------------------------------
+void testSingleInstanceLock() {
+    group("компьютер: одна копия — замок каталога данных");
+    ::mkdir("build", 0777);
+    ::mkdir("build/hostcheck", 0777);
+    const std::string lock = "build/hostcheck/instance-probe.lock";
+    std::remove(lock.c_str());
+    check(sys::holdExclusive(lock.c_str()) == sys::Hold::Held, "первая копия берёт замок");
+    check(sys::holdExclusive(lock.c_str()) == sys::Hold::Busy, "вторая — видит, что он занят");
+    check(sys::holdExclusive("build/hostcheck/нет-каталога/x.lock") == sys::Hold::Failed,
+          "файла не открыть — не «занято», а «не вышло»: играть это не мешает");
+    const std::string sdl = readSource("app/src/main/cpp/src/platform/sdl/sdl_platform.cpp");
+    const usize at = sdl.find("sys::holdExclusive(lock.c_str())");
+    check(at != std::string::npos && at < sdl.find("SDL_CreateWindow"),
+          "платформа берёт замок до окна: вторая копия окна не открывает");
+}
+
+// ------------------------------------------------------------
+// Формат цепочки показа — явно (WINDOWS_PRODUCT_AUDIT.md, Н8): шейдеры
+// пишут цвет уже в гамме sRGB, и формат *_SRGB закодировал бы её второй
+// раз (блёклая картинка), а HDR — пересветил бы. Прежде за
+// R8G8B8A8_UNORM шёл первый в списке. Списки — как их отдают драйверы.
+// ------------------------------------------------------------
+void testSurfaceFormatChoice() {
+    group("vk: формат цепочки показа — UNORM в SRGB_NONLINEAR, не первый попавшийся");
+    using vk::chooseSurfaceFormat;
+    constexpr VkColorSpaceKHR NL = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+    auto pick = [](std::initializer_list<VkSurfaceFormatKHR> l) {
+        return chooseSurfaceFormat(l.begin(), (u32)l.size());
+    };
+    auto is = [](VkSurfaceFormatKHR f, VkFormat want) {
+        return f.format == want && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+    };
+    check(is(pick({ { VK_FORMAT_R8G8B8A8_UNORM, NL }, { VK_FORMAT_R8G8B8A8_SRGB, NL },
+                    { VK_FORMAT_R5G6B5_UNORM_PACK16, NL } }), VK_FORMAT_R8G8B8A8_UNORM),
+          "телефон: R8G8B8A8_UNORM, как прежде");
+    check(is(pick({ { VK_FORMAT_B8G8R8A8_SRGB, NL }, { VK_FORMAT_B8G8R8A8_UNORM, NL } }),
+             VK_FORMAT_B8G8R8A8_UNORM),
+          "SRGB первым (Intel, lavapipe) — берётся UNORM, а не первый");
+    check(is(pick({ { VK_FORMAT_B8G8R8A8_UNORM, NL }, { VK_FORMAT_B8G8R8A8_SRGB, NL },
+                    { VK_FORMAT_A2B10G10R10_UNORM_PACK32, NL } }), VK_FORMAT_B8G8R8A8_UNORM),
+          "NVIDIA под Windows: порядка RGBA нет — B8G8R8A8_UNORM");
+    check(is(pick({ { VK_FORMAT_R16G16B16A16_SFLOAT, VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT },
+                    { VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_COLOR_SPACE_HDR10_ST2084_EXT },
+                    { VK_FORMAT_B8G8R8A8_UNORM, NL } }), VK_FORMAT_B8G8R8A8_UNORM),
+          "монитор HDR первым в списке — всё равно sRGB");
+    check(is(pick({ { VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_DISPLAY_P3_NONLINEAR_EXT },
+                    { VK_FORMAT_A2B10G10R10_UNORM_PACK32, NL } }),
+             VK_FORMAT_A2B10G10R10_UNORM_PACK32),
+          "восьмибитного в sRGB нет — десятибитный UNORM в sRGB, а не чужое пространство");
+    check(is(pick({ { VK_FORMAT_R5G6B5_UNORM_PACK16, NL }, { VK_FORMAT_B8G8R8A8_SRGB, NL },
+                    { VK_FORMAT_A2B10G10R10_UNORM_PACK32, NL } }),
+             VK_FORMAT_A2B10G10R10_UNORM_PACK32),
+          "16-битный 565 первым — берётся десятибитный, а не он");
+    check(is(pick({ { VK_FORMAT_UNDEFINED, NL } }), VK_FORMAT_R8G8B8A8_UNORM),
+          "UNDEFINED одним элементом — «любой»: R8G8B8A8_UNORM");
+    const VkSurfaceFormatKHR odd = pick({ { VK_FORMAT_B8G8R8A8_SRGB, NL } });
+    check(odd.format == VK_FORMAT_B8G8R8A8_SRGB && !vk::surfaceFormatIsGammaUnorm(odd),
+          "только SRGB — берётся он, но как формат с оговоркой (предупреждение в журнал)");
+    check(vk::surfaceFormatIsGammaUnorm({ VK_FORMAT_B8G8R8A8_UNORM, NL }) &&
+              !vk::surfaceFormatIsGammaUnorm({ VK_FORMAT_B8G8R8A8_UNORM,
+                                               VK_COLOR_SPACE_HDR10_ST2084_EXT }),
+          "UNORM в чужом пространстве — не годится");
+    const std::string c = readSource("app/src/main/cpp/src/vk/vk_context.cpp");
+    check(c.find("chooseSurfaceFormat(fmts.data(), (u32)fmts.size())") != std::string::npos,
+          "цепочка показа берёт формат этой функцией");
+}
+
+// ------------------------------------------------------------
+// Слой проверки — по просьбе на компьютере игрока (WINDOWS_PRODUCT_AUDIT.md,
+// Н7): слой есть у любого с Vulkan SDK, и игра шла бы с ним в разы
+// медленнее. Телефон, прогон без окна и полигон включают его, если он
+// есть: на этом стоят проверки «0 ошибок слоя».
+// ------------------------------------------------------------
+void testValidationOnRequest() {
+    group("vk: слой проверки — сам на телефоне и без окна, по просьбе на компьютере");
+    using vk::Validation;
+    using vk::wantValidation;
+    check(wantValidation(Validation::IfPresent, true, nullptr),
+          "телефон и прогон без окна: слой есть — включён");
+    check(!wantValidation(Validation::IfPresent, false, "1"),
+          "слоя нет — не включить никакой просьбой");
+    check(!wantValidation(Validation::OnRequest, true, nullptr),
+          "компьютер игрока: слой в системе есть, просьбы нет — выключен");
+    check(!wantValidation(Validation::OnRequest, true, "") &&
+              !wantValidation(Validation::OnRequest, true, "yes") &&
+              !wantValidation(Validation::OnRequest, true, "10"),
+          "пустая или непонятная переменная — не просьба");
+    check(wantValidation(Validation::OnRequest, true, "1"), "по просьбе — включён");
+    check(!wantValidation(Validation::IfPresent, true, "0"),
+          "«0» выключает и там, где слой включался бы сам");
+
+    // Контекст по умолчанию (прогон без окна, полигон) — как прежде;
+    // что игра на компьютере ставит «по просьбе» — проверка игры
+    // testDesktopValidationOnRequest.
+    const std::string h = readSource("app/src/main/cpp/src/vk/vk_context.h");
+    check(h.find("Validation               validation_  = Validation::IfPresent;") !=
+              std::string::npos,
+          "по умолчанию — как прежде: слой есть — включён");
+    const std::string c = readSource("app/src/main/cpp/src/vk/vk_context.cpp");
+    check(c.find("wantValidation(validation_, layerPresent, std::getenv(VALIDATION_ENV))") !=
+              std::string::npos,
+          "контекст решает это одной функцией");
+}
+
+// ------------------------------------------------------------
 // Геометрия интерфейса.
 //
 // Интерфейс строится целиком на процессоре: пиксели экрана он сам
@@ -3373,7 +3605,7 @@ void testTomlData() {
     // Пробелы после «\» в многострочной строке toml++ 3.4.0 пропускал
     // функцией, которая на кириллице (и ещё на двух участках, в том
     // числе «、» U+3001) доходила до __builtin_unreachable(): поведение
-    // не определено. Правка — tools/patches/tomlplusplus-3.4.0-whitespace.patch.
+    // не определено. Правка — tools/patches/tomlplusplus-3.4.0.patch.
     // Без неё под UBSan (шаг «Тесты под ASan и UBSan») разбор здесь
     // останавливается — проверка не зависит от того, остались ли такие
     // строки в lang/ru.toml. Пробел U+3000 после «\» пропускается, как
@@ -3389,6 +3621,24 @@ void testTomlData() {
         data::Table t = doc.root().table("t", err);
         check(t.string("s", err) == "абв" && t.string("u", err) == "x、y" && err.ok(),
               "после «\\» пропущены пробелы (и U+3000), кириллица и «、» — на месте");
+    }
+
+    // ---- Заголовок таблицы без имени ----
+    //
+    // «[» и за ним не начало ключа toml++ 3.4.0 передавал в parse_key(),
+    // который это лишь утверждает: в отладке — падение, в выпуске
+    // (утверждение — __builtin_assume) поведение не определено. Нашёл
+    // фаззинг (tools/fuzz); правка — тот же файл
+    // tools/patches/tomlplusplus-3.4.0.patch, перенесена из toml++.
+    {
+        bool allRefused = true;
+        for (const char* text : { "[\n", "[=", "[[\n", "[ ]\n", "a = 1\n[,]\n" }) {
+            data::Errors err;
+            data::Document doc;
+            allRefused = allRefused && !doc.parse(text, "h.toml", err) && err.count() == 1 &&
+                         err.list()[0].rfind("h.toml:", 0) == 0;
+        }
+        check(allRefused, "«[» без имени таблицы — ошибка разбора с местом, а не падение");
     }
 
     // ---- Массивы: списки записей и строк ----
@@ -3523,6 +3773,43 @@ void testSaveFile() {
           "заголовок прочитан целым");
     check(save::readSaveFile(path, 8, r, got) == save::SaveStatus::UnsupportedVersion &&
           r.version == 7, "чужая версия — честный отказ, версия названа");
+
+    // Размеры из заголовка сверяются с файлом до выделения памяти:
+    // испорченный файл с телом «в 4 ГБ» просил столько памяти, и на
+    // телефоне загрузка кончалась вылетом (нашёл фаззинг, tools/fuzz).
+    // Поля: развёрнутый размер — байт 36, сжатый — 40, сумма — 44.
+    // Сверка размеров — раньше контрольной суммы: с испорченной суммой
+    // без неё был бы ChecksumMismatch — так проверка различает, есть ли
+    // сверка, и для развёрнутого размера (его прежде ловила распаковка).
+    {
+        auto withFields = [&](std::initializer_list<std::pair<long, u32>> fields) {
+            save::writeSaveFile(path, h, body);
+            std::FILE* f = std::fopen(path.c_str(), "r+b");
+            if (!f) return save::SaveStatus::FileNotFound;
+            for (const auto& [at, v] : fields) {
+                const u8 le[4] = { (u8)v, (u8)(v >> 8), (u8)(v >> 16), (u8)(v >> 24) };
+                std::fseek(f, at, SEEK_SET);
+                std::fwrite(le, 1, 4, f);
+            }
+            std::fclose(f);
+            return save::readSaveFile(path, 7, r, got);
+        };
+        check(withFields({ { 40, 0xFFFFFFF0u }, { 44, 0 } }) == save::SaveStatus::CorruptedData &&
+              got.empty(), "сжатый размер больше файла — отказ до выделения памяти");
+        check(withFields({ { 40, 16 }, { 44, 0 } }) == save::SaveStatus::CorruptedData,
+              "сжатый размер меньше файла — тоже отказ");
+        check(withFields({ { 36, 0xFFFFFFFFu }, { 44, 0 } }) == save::SaveStatus::CorruptedData,
+              "развёрнутый размер больше предела части — отказ");
+        save::writeSaveFile(path, h, body);
+    }
+    // Запись — с тем же пределом: записанное сверх него загрузчик
+    // отверг бы, и мир, сохранённый «успешно», открылся бы повреждённым.
+    {
+        const std::vector<u8> huge(save::SAVE_PART_MAX_BYTES + 1, 0);
+        check(save::writeSaveFile(path, h, huge) == save::SaveStatus::WriteError &&
+              save::readSaveFile(path, 7, r, got) == save::SaveStatus::Ok && got == body,
+              "часть больше предела не пишется, прежний файл цел");
+    }
 
     // Испортить байт тела: контрольная сумма обязана это заметить.
     {
@@ -4022,6 +4309,7 @@ int main(int argc, char** argv) {
     RUN(testDebugMetricsAggregation);
     RUN(testDebugThresholds);
     RUN(testLogRing);
+    RUN(testCrashReportNamesBuild);
     RUN(testSystemInfo);
     RUN(testUiTapSurvivesRedraw);
     RUN(testFacingTurnsSmoothly);
@@ -4034,6 +4322,10 @@ int main(int argc, char** argv) {
     RUN(testHumanoidRigIsWholeBody);
     RUN(testVulkanGuards);
     RUN(testDeviceChoice);
+    RUN(testValidationOnRequest);
+    RUN(testSurfaceFormatChoice);
+    RUN(testDesktopPadAndWindow);
+    RUN(testSingleInstanceLock);
     RUN(testWorldWaitsRunningTask);
     RUN(testChunkPool);
     RUN(testUiGeometry);

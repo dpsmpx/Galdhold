@@ -9,6 +9,7 @@
 #include "save_npc.h"
 #include "save_inventory.h"
 #include "../core/log.h"
+#include "../config/localization.h"
 #include "../ecs/components.h"
 #include "../progression/progression.h"
 #include <cstdio>
@@ -21,8 +22,39 @@
 
 namespace save {
 
+config::StrKey problemText(SaveStatus st, bool writing) {
+    using config::StrKey;
+    if (writing) return StrKey::Save_WriteFailed;
+    switch (st) {
+        case SaveStatus::FileNotFound:       return StrKey::Save_LoadNotFound;
+        case SaveStatus::UnsupportedVersion: return StrKey::Save_LoadOtherVersion;
+        case SaveStatus::ReadError:          return StrKey::Save_LoadReadError;
+        case SaveStatus::BadMagic:
+        case SaveStatus::CorruptedData:
+        case SaveStatus::ChecksumMismatch:
+        case SaveStatus::WriteError:
+        case SaveStatus::Ok:                 break;
+    }
+    return StrKey::Save_LoadDamaged;
+}
+
+config::StrKey transferText(TransferStatus st) {
+    using config::StrKey;
+    switch (st) {
+        case TransferStatus::NoSource:   return StrKey::Transfer_NoSource;
+        case TransferStatus::NoTarget:   return StrKey::Transfer_NoTarget;
+        case TransferStatus::ReadError:  return StrKey::Transfer_ReadError;
+        case TransferStatus::WriteError: return StrKey::Transfer_WriteError;
+        case TransferStatus::BadFile:
+        case TransferStatus::Ok:         break;
+    }
+    return StrKey::Transfer_BadFile;
+}
+
 void SaveManager::init(const char* baseDir) {
-    slotMgr_.init(baseDir);
+    // Список слотов знает версию формата игры: мир другой версии
+    // помечается в нём заранее, а не только при попытке открыть.
+    slotMgr_.init(baseDir, SAVE_VERSION);
     initialized_ = true;
 }
 
@@ -148,39 +180,23 @@ SaveStatus SaveManager::save(const SaveSlot& slot,
     return SaveStatus::Ok;
 }
 
-SaveStatus SaveManager::load(const SaveSlot& slot,
-                             world::ChunkManager& world,
-                             ecs::Registry& registry,
-                             ecs::Entity playerEntity,
-                             WorldDeltaStore& deltas,
-                             u64* outSeed,
-                             u32* outPlaytimeSec,
-                             world::DayCycle* outDay,
-                             npc::NpcSpawner& npcSpawner,
-                             hazards::TreasureKeeper& treasures,
-                             mobs::Spawner* mobSpawner)
-{
-    if (!initialized_) return SaveStatus::ReadError;
+namespace {
 
-    // Весь каталог — до того, как трогать мир: часть, не сошедшаяся с
-    // манифестом, отменяет загрузку целиком.
-    SlotMeta meta;
-    std::vector<CatalogPart> parts;
-    if (const SaveStatus st = readCatalog(slot.path(), SAVE_VERSION, meta, parts);
-        st != SaveStatus::Ok)
-        return st;
+/// Куда разбираются части сохранения: в живой мир или в черновик.
+struct Into {
+    ecs::Registry&            registry;
+    ecs::Entity               player;
+    WorldDeltaStore&          deltas;
+    settlement::Settlements&  settlements;
+    hazards::TreasureKeeper&  treasures;
+    mobs::Spawner*            bosses;
+    world::DayCycle*          day;
+};
 
-    // ============================================================
-    // Phase 15: проверка seed
-    // Если seed из сейва не совпадает с seed мира — сейв непригоден.
-    // ============================================================
-    if (world.seed() != meta.seed) {
-        LOGE("Save: seed mismatch (file=%llX world=%llX)",
-             (unsigned long long)meta.seed,
-             (unsigned long long)world.seed());
-        return SaveStatus::CorruptedData;
-    }
-
+/// Разобрать все части сохранения. Один код и для черновика, и для
+/// живого мира: черновик, который читал бы иначе, ничего бы не
+/// доказывал.
+SaveStatus readParts(const std::vector<CatalogPart>& parts, Into to) {
     const CatalogPart* worldPart = nullptr;
     const CatalogPart* hostPart  = nullptr;
     for (const CatalogPart& p : parts) {
@@ -198,31 +214,31 @@ SaveStatus SaveManager::load(const SaveSlot& slot,
         f32 timeOfDay = 0.3f;
         u32 dayNumber = 0;
         if (!br.f32v(timeOfDay) || !br.u32v(dayNumber)) return SaveStatus::CorruptedData;
-        if (outDay) outDay->setRaw(timeOfDay, dayNumber);
-        if (!deserializeTreasures(br, treasures)) {
+        if (to.day) to.day->setRaw(timeOfDay, dayNumber);
+        if (!deserializeTreasures(br, to.treasures)) {
             LOGE("Save: treasure deserialize failed");
             return SaveStatus::CorruptedData;
         }
-        if (!deserializeBosses(br, mobSpawner)) {
+        if (!deserializeBosses(br, to.bosses)) {
             LOGE("Save: boss deserialize failed");
             return SaveStatus::CorruptedData;
         }
-        if (!deserializePickups(br, registry)) {
+        if (!deserializePickups(br, to.registry)) {
             LOGE("Save: pickups deserialize failed");
             return SaveStatus::CorruptedData;
         }
     }
     {
         ByteReader br(hostPart->body);
-        if (!deserializePlayer(br, registry, playerEntity)) {
+        if (!deserializePlayer(br, to.registry, to.player)) {
             LOGE("Save: player deserialize failed");
             return SaveStatus::CorruptedData;
         }
     }
 
     // Регионы: правки и поселения — к прочитанному.
-    deltas.clearAll();
-    npcSpawner.settlements().clear();
+    to.deltas.clearAll();
+    to.settlements.clear();
     for (const CatalogPart& p : parts) {
         if (&p == worldPart || &p == hostPart) continue;
         i32 rx = 0, rz = 0;
@@ -231,15 +247,86 @@ SaveStatus SaveManager::load(const SaveSlot& slot,
             return SaveStatus::CorruptedData;
         }
         ByteReader br(p.body);
-        if (!deltas.readMore(br)) {
+        if (!to.deltas.readMore(br)) {
             LOGE("Save: world delta deserialize failed (%s)", p.name.c_str());
             return SaveStatus::CorruptedData;
         }
-        if (!npcSpawner.settlements().readMore(br)) {
+        if (!to.settlements.readMore(br)) {
             LOGE("Save: settlements deserialize failed (%s)", p.name.c_str());
             return SaveStatus::CorruptedData;
         }
     }
+    return SaveStatus::Ok;
+}
+
+} // namespace
+
+SaveStatus checkParts(const std::vector<CatalogPart>& parts) {
+    ecs::Registry scratch;
+    const ecs::Entity who = scratch.create();
+    WorldDeltaStore deltas;
+    settlement::Settlements settlements;
+    hazards::TreasureKeeper treasures;
+    world::DayCycle day;
+    return readParts(parts, Into{ scratch, who, deltas, settlements, treasures, nullptr, &day });
+}
+
+SaveStatus SaveManager::read(const SaveSlot& slot, LoadedSave& out) const {
+    out = LoadedSave{};
+    if (!initialized_) return SaveStatus::ReadError;
+
+    // Весь каталог — до того, как трогать мир: часть, не сошедшаяся с
+    // манифестом, отменяет загрузку целиком.
+    if (const SaveStatus st = readCatalog(slot.path(), SAVE_VERSION, out.meta, out.parts);
+        st != SaveStatus::Ok)
+    {
+        LOGW("Save: %s не читается — %s", slot.path().c_str(), statusString(st));
+        out.parts.clear();
+        return st;
+    }
+
+    // Черновик: те же разборщики, что и при загрузке. Часть, которая
+    // сошлась с манифестом, но не разбирается (ошибка записи прошлой
+    // версии, правка на диске), отбивается здесь, пока живой мир цел.
+    if (const SaveStatus st = checkParts(out.parts); st != SaveStatus::Ok) {
+        LOGW("Save: %s не разбирается", slot.path().c_str());
+        out.parts.clear();
+        return st;
+    }
+    return SaveStatus::Ok;
+}
+
+SaveStatus SaveManager::apply(const LoadedSave& in,
+                              world::ChunkManager& world,
+                              ecs::Registry& registry,
+                              ecs::Entity playerEntity,
+                              WorldDeltaStore& deltas,
+                              u64* outSeed,
+                              u32* outPlaytimeSec,
+                              world::DayCycle* outDay,
+                              npc::NpcSpawner& npcSpawner,
+                              hazards::TreasureKeeper& treasures,
+                              mobs::Spawner* mobSpawner) const
+{
+    if (!initialized_) return SaveStatus::ReadError;
+    const SlotMeta& meta = in.meta;
+
+    // ============================================================
+    // Phase 15: проверка seed
+    // Если seed из сейва не совпадает с seed мира — сейв непригоден.
+    // ============================================================
+    if (world.seed() != meta.seed) {
+        LOGE("Save: seed mismatch (file=%llX world=%llX)",
+             (unsigned long long)meta.seed,
+             (unsigned long long)world.seed());
+        return SaveStatus::CorruptedData;
+    }
+
+    if (const SaveStatus st = readParts(in.parts,
+            Into{ registry, playerEntity, deltas, npcSpawner.settlements(),
+                  treasures, mobSpawner, outDay });
+        st != SaveStatus::Ok)
+        return st;
 
     // Правки сохранения — в мир. Изменённые чанки НЕ строятся здесь
     // все разом, где бы они ни лежали: каждый получит свои правки,
@@ -252,12 +339,29 @@ SaveStatus SaveManager::load(const SaveSlot& slot,
     if (outSeed)        *outSeed = meta.seed;
     if (outPlaytimeSec) *outPlaytimeSec = meta.playtimeSec;
 
-    LOGI("Load OK: %s  seed=%llX  playtime=%us  частей %zu  delta_chunks=%zu  mods=%zu",
-         slot.path().c_str(),
-         (unsigned long long)meta.seed, meta.playtimeSec, parts.size(),
+    LOGI("Load OK: seed=%llX  playtime=%us  частей %zu  delta_chunks=%zu  mods=%zu",
+         (unsigned long long)meta.seed, meta.playtimeSec, in.parts.size(),
          deltas.chunkCount(), deltas.totalMods());
 
     return SaveStatus::Ok;
+}
+
+SaveStatus SaveManager::load(const SaveSlot& slot,
+                             world::ChunkManager& world,
+                             ecs::Registry& registry,
+                             ecs::Entity playerEntity,
+                             WorldDeltaStore& deltas,
+                             u64* outSeed,
+                             u32* outPlaytimeSec,
+                             world::DayCycle* outDay,
+                             npc::NpcSpawner& npcSpawner,
+                             hazards::TreasureKeeper& treasures,
+                             mobs::Spawner* mobSpawner)
+{
+    LoadedSave in;
+    if (const SaveStatus st = read(slot, in); st != SaveStatus::Ok) return st;
+    return apply(in, world, registry, playerEntity, deltas, outSeed, outPlaytimeSec,
+                 outDay, npcSpawner, treasures, mobSpawner);
 }
 
 SaveStatus SaveManager::peekMeta(const SaveSlot& slot, SlotMeta& out) const {
