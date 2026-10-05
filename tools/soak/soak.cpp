@@ -48,11 +48,14 @@
 #include <thread>
 #include <vector>
 
-// Собран ли soak с AddressSanitizer (tools/hostcheck/sanitize.sh).
-#if defined(__SANITIZE_ADDRESS__)
+// Собран ли soak с AddressSanitizer или ThreadSanitizer
+// (tools/hostcheck/sanitize.sh): у обоих свой распределитель и своя
+// память сверх программы — карантин у ASan, теневая память у TSan, —
+// и рост судится по выделенному программой, а не по RSS.
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
 #  define SOAK_ASAN 1
 #elif defined(__has_feature)
-#  if __has_feature(address_sanitizer)
+#  if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
 #    define SOAK_ASAN 1
 #  endif
 #endif
