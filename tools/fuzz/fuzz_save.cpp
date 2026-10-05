@@ -28,10 +28,7 @@
 #include "npc/npc_def.h"
 #include "npc/npc_spawner.h"
 #include "save/save_export.h"
-#include "save/save_inventory.h"
 #include "save/save_manager.h"
-#include "save/save_npc.h"
-#include "save/save_player.h"
 #include "save/world_catalog.h"
 #include "save/world_delta.h"
 #include "settlement/settlement.h"
@@ -49,9 +46,9 @@
 namespace {
 
 enum Mode : u8 {
-    WorldPart,      ///< часть «world»: время, тайники, боссы, предметы на земле
-    PlayerPart,     ///< часть участника
-    RegionPart,     ///< часть региона: правки вокселей и поселения
+    WorldPart,      ///< часть «world» — вместо настоящей, остальные целы
+    PlayerPart,     ///< часть хозяина — так же
+    RegionPart,     ///< часть региона — так же (правки вокселей, поселения)
     Manifest,       ///< файл манифеста каталога
     PartFile,       ///< файл части (заголовок, сжатие, сумма)
     Import,         ///< выгруженный мир .ghwrld
@@ -81,11 +78,19 @@ void seed(const char* dir, const char* name, Mode m, const std::vector<u8>& body
     writeFile(std::string(dir) + "/" + name, in.data(), in.size());
 }
 
-/// Семена — настоящий мир текущего формата: на них фаззер начинает с
-/// разборов, которые идут до конца, а не спотыкаются о первый байт.
-void writeSeeds(const char* out) {
-    sys::makeDirs(out);
-    save::SaveManager mgr;
+/// Настоящий мир текущего формата: части — для семян и для режимов
+/// частей (вход подменяет одну, остальные — отсюда), слот — для семян.
+struct RealWorld {
+    std::vector<save::CatalogPart> parts;
+    const save::CatalogPart* world  = nullptr;
+    const save::CatalogPart* host   = nullptr;
+    const save::CatalogPart* region = nullptr;
+};
+RealWorld gReal;
+
+/// Записать мир, прочитать его тем же SaveManager::read и оставить
+/// слот на диске (его снимут семена или следующий запуск).
+save::SaveSlot makeRealWorld(save::SaveManager& mgr) {
     mgr.init(DIR.c_str());
     const save::SaveSlot slot = mgr.slots().slot(0, 0);
     slot.removeFiles();
@@ -119,9 +124,25 @@ void writeSeeds(const char* out) {
         std::printf("семена: мир не читается\n");
         std::exit(1);
     }
-    for (const save::CatalogPart& p : loaded.parts) {
-        const Mode m = p.name == "world" ? WorldPart
-                     : p.name.rfind("participant_", 0) == 0 ? PlayerPart : RegionPart;
+    gReal.parts = std::move(loaded.parts);
+    for (const save::CatalogPart& p : gReal.parts) {
+        if (p.name == "world") gReal.world = &p;
+        else if (p.name.rfind("participant_", 0) == 0) gReal.host = &p;
+        else if (!gReal.region) gReal.region = &p;
+    }
+    if (!gReal.world || !gReal.host || !gReal.region) {
+        std::printf("фаззинг: в настоящем мире нет мира, хозяина или региона\n");
+        std::exit(1);
+    }
+    return slot;
+}
+
+/// Семена — настоящий мир текущего формата: на них фаззер начинает с
+/// разборов, которые идут до конца, а не спотыкаются о первый байт.
+void writeSeeds(const char* out, const save::SaveSlot& slot) {
+    sys::makeDirs(out);
+    for (const save::CatalogPart& p : gReal.parts) {
+        const Mode m = &p == gReal.world ? WorldPart : &p == gReal.host ? PlayerPart : RegionPart;
         seed(out, ("part-" + p.name).c_str(), m, p.body);
     }
     seed(out, "manifest", Manifest, readFile(slot.path() + "/" + save::CATALOG_MANIFEST));
@@ -140,9 +161,16 @@ void writeSeeds(const char* out) {
                               "app/src/main/data/content/mobs.toml",
                               "app/src/main/data/content/lang/ru.toml" })
         seed(out, (std::string("toml-") + (std::strrchr(toml, '/') + 1)).c_str(), Toml, readFile(toml));
-    slot.removeFiles();
     std::printf("семена: %zu частей, манифест, файл части, выгрузка, настройки, TOML — в %s\n",
-                loaded.parts.size(), out);
+                gReal.parts.size(), out);
+}
+
+/// Части настоящего мира, где `which` заменена входом.
+save::SaveStatus partsWith(const save::CatalogPart* which, const u8* data, size_t size) {
+    std::vector<save::CatalogPart> parts = gReal.parts;
+    for (save::CatalogPart& p : parts)
+        if (p.name == which->name) p.body.assign(data, data + size);
+    return save::checkParts(parts);
 }
 
 } // namespace
@@ -154,10 +182,14 @@ extern "C" int LLVMFuzzerInitialize(int*, char***) {
     items::items();
     world::blocks();
     npc::npcRegistry();
+    save::SaveManager mgr;
+    const save::SaveSlot slot = makeRealWorld(mgr);
     if (const char* out = std::getenv("FUZZ_SEEDS_OUT")) {
-        writeSeeds(out);
+        writeSeeds(out, slot);
+        slot.removeFiles();
         std::exit(0);
     }
+    slot.removeFiles();
     return 0;
 }
 
@@ -166,30 +198,12 @@ extern "C" int LLVMFuzzerTestOneInput(const u8* data, size_t size) {
     const Mode mode = (Mode)(data[0] % MODE_COUNT);
     ++data;
     --size;
-    save::ByteReader br(data, size);
+    // Части — тем же разбором, что у загрузки (save::checkParts): своя
+    // раскладка здесь устарела бы молча при первой правке формата.
     switch (mode) {
-        case WorldPart: {
-            f32 t = 0.f; u32 dayNo = 0;
-            if (!br.f32v(t) || !br.u32v(dayNo)) break;
-            hazards::TreasureKeeper treasures;
-            if (!save::deserializeTreasures(br, treasures)) break;
-            if (!save::deserializeBosses(br, nullptr)) break;
-            ecs::Registry reg;
-            save::deserializePickups(br, reg);
-            break;
-        }
-        case PlayerPart: {
-            ecs::Registry reg;
-            const ecs::Entity e = reg.create();
-            save::deserializePlayer(br, reg, e);
-            break;
-        }
-        case RegionPart: {
-            save::WorldDeltaStore deltas;
-            settlement::Settlements settlements;
-            if (deltas.readMore(br)) settlements.readMore(br);
-            break;
-        }
+        case WorldPart:  partsWith(gReal.world, data, size);  break;
+        case PlayerPart: partsWith(gReal.host, data, size);   break;
+        case RegionPart: partsWith(gReal.region, data, size); break;
         case Manifest: {
             const std::string dir = DIR + "/manifest";
             sys::makeDir(dir.c_str());

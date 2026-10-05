@@ -261,6 +261,16 @@ SaveStatus readParts(const std::vector<CatalogPart>& parts, Into to) {
 
 } // namespace
 
+SaveStatus checkParts(const std::vector<CatalogPart>& parts) {
+    ecs::Registry scratch;
+    const ecs::Entity who = scratch.create();
+    WorldDeltaStore deltas;
+    settlement::Settlements settlements;
+    hazards::TreasureKeeper treasures;
+    world::DayCycle day;
+    return readParts(parts, Into{ scratch, who, deltas, settlements, treasures, nullptr, &day });
+}
+
 SaveStatus SaveManager::read(const SaveSlot& slot, LoadedSave& out) const {
     out = LoadedSave{};
     if (!initialized_) return SaveStatus::ReadError;
@@ -275,20 +285,10 @@ SaveStatus SaveManager::read(const SaveSlot& slot, LoadedSave& out) const {
         return st;
     }
 
-    // Черновик: те же разборщики, что и при загрузке, — в пустой
-    // реестр, свои правки, поселения и тайники. Часть, которая сошлась
-    // с манифестом, но не разбирается (ошибка записи прошлой версии,
-    // правка на диске), отбивается здесь, пока живой мир цел.
-    ecs::Registry scratch;
-    const ecs::Entity who = scratch.create();
-    WorldDeltaStore deltas;
-    settlement::Settlements settlements;
-    hazards::TreasureKeeper treasures;
-    world::DayCycle day;
-    if (const SaveStatus st = readParts(out.parts,
-            Into{ scratch, who, deltas, settlements, treasures, nullptr, &day });
-        st != SaveStatus::Ok)
-    {
+    // Черновик: те же разборщики, что и при загрузке. Часть, которая
+    // сошлась с манифестом, но не разбирается (ошибка записи прошлой
+    // версии, правка на диске), отбивается здесь, пока живой мир цел.
+    if (const SaveStatus st = checkParts(out.parts); st != SaveStatus::Ok) {
         LOGW("Save: %s не разбирается", slot.path().c_str());
         out.parts.clear();
         return st;

@@ -99,6 +99,13 @@ struct LoadedSave {
     std::vector<CatalogPart> parts;
 };
 
+/// Разобрать части сохранения в черновик — пустой реестр, свои правки,
+/// поселения и тайники; живой мир не трогается. Это и есть проверка
+/// SaveManager::read после сверки каталога, тем же кодом, что потом
+/// применяет apply(); её же зовёт фаззинг (tools/fuzz), чтобы гонять
+/// ровно тот разбор, что у загрузки.
+SaveStatus checkParts(const std::vector<CatalogPart>& parts);
+
 /// SaveManager — высокоуровневый API.
 ///
 ///   SaveManager mgr;

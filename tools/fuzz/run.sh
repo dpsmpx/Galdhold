@@ -16,8 +16,9 @@ PROJ="$(cd "$(dirname "$0")/../.." && pwd)"
 SECONDS_TO_RUN="${1:-120}"
 OUT="$PROJ/build/fuzz"
 
-"$PROJ/tools/hostcheck/quick.sh" --fuzz > "$OUT.build.log" 2>&1 || {
-    echo "✗ цель фаззинга не собралась:"; tail -20 "$OUT.build.log" | sed 's/^/    /'; exit 1; }
+mkdir -p "$OUT"
+"$PROJ/tools/hostcheck/quick.sh" --fuzz > "$OUT/build.log" 2>&1 || {
+    echo "✗ цель фаззинга не собралась:"; tail -20 "$OUT/build.log" | sed 's/^/    /'; exit 1; }
 BIN="$PROJ/build/quick-fuzz/fuzz_save"
 
 rm -rf "$OUT/seeds"
