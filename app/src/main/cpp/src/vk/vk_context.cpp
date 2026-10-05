@@ -116,6 +116,36 @@ bool Context::init(const platform::Window& window) {
     return true;
 }
 
+bool surfaceFormatIsGammaUnorm(VkSurfaceFormatKHR f) {
+    if (f.colorSpace != VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) return false;
+    switch (f.format) {
+        case VK_FORMAT_R8G8B8A8_UNORM:
+        case VK_FORMAT_B8G8R8A8_UNORM:
+        case VK_FORMAT_A8B8G8R8_UNORM_PACK32:
+        case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
+        case VK_FORMAT_A2R10G10B10_UNORM_PACK32:
+        case VK_FORMAT_R5G6B5_UNORM_PACK16:
+        case VK_FORMAT_B5G6R5_UNORM_PACK16:
+            return true;
+        default:
+            return false;
+    }
+}
+
+VkSurfaceFormatKHR chooseSurfaceFormat(const VkSurfaceFormatKHR* formats, u32 count) {
+    if (count == 0) return { VK_FORMAT_UNDEFINED, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR };
+    if (count == 1 && formats[0].format == VK_FORMAT_UNDEFINED)
+        return { VK_FORMAT_R8G8B8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR };
+    for (const VkFormat want : { VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_B8G8R8A8_UNORM })
+        for (u32 i = 0; i < count; ++i)
+            if (formats[i].format == want &&
+                formats[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
+                return formats[i];
+    for (u32 i = 0; i < count; ++i)
+        if (surfaceFormatIsGammaUnorm(formats[i])) return formats[i];
+    return formats[0];
+}
+
 bool wantValidation(Validation policy, bool present, const char* env) {
     if (!present) return false;
     if (env && env[0] == '0' && env[1] == '\0') return false;   // попросили без слоя
@@ -392,11 +422,13 @@ bool Context::createSwapchain() {
     // векторе — чтение за границей, и падает оно далеко от причины.
     if (fmts.empty()) { LOGE("Поверхность не предлагает ни одного формата"); return false; }
 
-    VkSurfaceFormatKHR chosen = fmts[0];
-    for (auto& f : fmts) {
-        if (f.format == VK_FORMAT_R8G8B8A8_UNORM && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
-            { chosen = f; break; }
-    }
+    const VkSurfaceFormatKHR chosen = chooseSurfaceFormat(fmts.data(), (u32)fmts.size());
+    if (!surfaceFormatIsGammaUnorm(chosen))
+        LOGW("Свопчейн: формата UNORM в SRGB_NONLINEAR нет — взят формат %d в пространстве %d, "
+             "цвета могут уйти", (int)chosen.format, (int)chosen.colorSpace);
+    if (chosen.format != swapFormat_)
+        LOGI("Свопчейн: формат %d, пространство %d (из %u)", (int)chosen.format,
+             (int)chosen.colorSpace, (u32)fmts.size());
     swapFormat_ = chosen.format;
 
     // Поворот экрана.

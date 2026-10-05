@@ -56,6 +56,21 @@ bool createFinalRenderPass(VkDevice dev, VkFormat color, VkFormat depth, VkRende
 /// и верный выбор держался на совпадении.
 i64 deviceScore(VkPhysicalDeviceType type, u32 maxImageDimension2D);
 
+/// Формат цепочки показа. Шейдеры пишут цвет уже в гамме sRGB (сведение,
+/// интерфейс), поэтому картинке нужен формат UNORM в пространстве
+/// SRGB_NONLINEAR: формат *_SRGB закодировал бы гамму второй раз —
+/// блёклая картинка, а формат HDR (плавающий, PQ) — пересвеченная.
+/// Порядок: R8G8B8A8_UNORM (телефон), B8G8R8A8_UNORM (Windows: у
+/// NVIDIA порядка RGBA нет), любой другой UNORM без знака в
+/// SRGB_NONLINEAR (10 бит), и только потом первый в списке. Список из
+/// одного VK_FORMAT_UNDEFINED — «любой»: R8G8B8A8_UNORM. Прежде за
+/// R8G8B8A8_UNORM сразу шёл первый в списке — какой драйвер первым
+/// поставит, тот и брался (docs/audits/WINDOWS_PRODUCT_AUDIT.md, Н8).
+VkSurfaceFormatKHR chooseSurfaceFormat(const VkSurfaceFormatKHR* formats, u32 count);
+/// Годится ли формат без оговорок — так, как его выбрала бы
+/// chooseSurfaceFormat первыми тремя ступенями.
+bool surfaceFormatIsGammaUnorm(VkSurfaceFormatKHR f);
+
 /// Когда просить слой проверки (VK_LAYER_KHRONOS_validation).
 enum class Validation : u8 {
     /// Есть в системе — включён: телефон (слой кладут только в

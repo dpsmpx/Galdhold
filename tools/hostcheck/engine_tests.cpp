@@ -2968,6 +2968,53 @@ void testDeviceChoice() {
 }
 
 // ------------------------------------------------------------
+// Формат цепочки показа — явно (WINDOWS_PRODUCT_AUDIT.md, Н8): шейдеры
+// пишут цвет уже в гамме sRGB, и формат *_SRGB закодировал бы её второй
+// раз (блёклая картинка), а HDR — пересветил бы. Прежде за
+// R8G8B8A8_UNORM шёл первый в списке. Списки — как их отдают драйверы.
+// ------------------------------------------------------------
+void testSurfaceFormatChoice() {
+    group("vk: формат цепочки показа — UNORM в SRGB_NONLINEAR, не первый попавшийся");
+    using vk::chooseSurfaceFormat;
+    constexpr VkColorSpaceKHR NL = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+    auto pick = [](std::initializer_list<VkSurfaceFormatKHR> l) {
+        return chooseSurfaceFormat(l.begin(), (u32)l.size());
+    };
+    auto is = [](VkSurfaceFormatKHR f, VkFormat want) {
+        return f.format == want && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+    };
+    check(is(pick({ { VK_FORMAT_R8G8B8A8_UNORM, NL }, { VK_FORMAT_R8G8B8A8_SRGB, NL },
+                    { VK_FORMAT_R5G6B5_UNORM_PACK16, NL } }), VK_FORMAT_R8G8B8A8_UNORM),
+          "телефон: R8G8B8A8_UNORM, как прежде");
+    check(is(pick({ { VK_FORMAT_B8G8R8A8_SRGB, NL }, { VK_FORMAT_B8G8R8A8_UNORM, NL } }),
+             VK_FORMAT_B8G8R8A8_UNORM),
+          "SRGB первым (Intel, lavapipe) — берётся UNORM, а не первый");
+    check(is(pick({ { VK_FORMAT_B8G8R8A8_UNORM, NL }, { VK_FORMAT_B8G8R8A8_SRGB, NL },
+                    { VK_FORMAT_A2B10G10R10_UNORM_PACK32, NL } }), VK_FORMAT_B8G8R8A8_UNORM),
+          "NVIDIA под Windows: порядка RGBA нет — B8G8R8A8_UNORM");
+    check(is(pick({ { VK_FORMAT_R16G16B16A16_SFLOAT, VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT },
+                    { VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_COLOR_SPACE_HDR10_ST2084_EXT },
+                    { VK_FORMAT_B8G8R8A8_UNORM, NL } }), VK_FORMAT_B8G8R8A8_UNORM),
+          "монитор HDR первым в списке — всё равно sRGB");
+    check(is(pick({ { VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_DISPLAY_P3_NONLINEAR_EXT },
+                    { VK_FORMAT_A2B10G10R10_UNORM_PACK32, NL } }),
+             VK_FORMAT_A2B10G10R10_UNORM_PACK32),
+          "восьмибитного в sRGB нет — десятибитный UNORM в sRGB, а не чужое пространство");
+    check(is(pick({ { VK_FORMAT_UNDEFINED, NL } }), VK_FORMAT_R8G8B8A8_UNORM),
+          "UNDEFINED одним элементом — «любой»: R8G8B8A8_UNORM");
+    const VkSurfaceFormatKHR odd = pick({ { VK_FORMAT_B8G8R8A8_SRGB, NL } });
+    check(odd.format == VK_FORMAT_B8G8R8A8_SRGB && !vk::surfaceFormatIsGammaUnorm(odd),
+          "только SRGB — берётся он, но как формат с оговоркой (предупреждение в журнал)");
+    check(vk::surfaceFormatIsGammaUnorm({ VK_FORMAT_B8G8R8A8_UNORM, NL }) &&
+              !vk::surfaceFormatIsGammaUnorm({ VK_FORMAT_B8G8R8A8_UNORM,
+                                               VK_COLOR_SPACE_HDR10_ST2084_EXT }),
+          "UNORM в чужом пространстве — не годится");
+    const std::string c = readSource("app/src/main/cpp/src/vk/vk_context.cpp");
+    check(c.find("chooseSurfaceFormat(fmts.data(), (u32)fmts.size())") != std::string::npos,
+          "цепочка показа берёт формат этой функцией");
+}
+
+// ------------------------------------------------------------
 // Слой проверки — по просьбе на компьютере игрока (WINDOWS_PRODUCT_AUDIT.md,
 // Н7): слой есть у любого с Vulkan SDK, и игра шла бы с ним в разы
 // медленнее. Телефон, прогон без окна и полигон включают его, если он
@@ -4131,6 +4178,7 @@ int main(int argc, char** argv) {
     RUN(testVulkanGuards);
     RUN(testDeviceChoice);
     RUN(testValidationOnRequest);
+    RUN(testSurfaceFormatChoice);
     RUN(testWorldWaitsRunningTask);
     RUN(testChunkPool);
     RUN(testUiGeometry);
