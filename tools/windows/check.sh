@@ -139,6 +139,19 @@ else
     say no "символы сборки лежат под её коммитом (symbols/<коммит>/Galdhold.debug)"
 fi
 
+# Версии того, что уходит в программу статически, — те, что названы в
+# уведомлениях и docs/PROVENANCE.md (Р16 аудита): новый образ или пакеты
+# сменили бы их молча.
+MGW_H=/usr/share/mingw-w64/include/_mingw_mac.h
+MGW_V="$(awk '/define __MINGW64_VERSION_(MAJOR|MINOR|BUGFIX)/ {v = v (v ? "." : "") $3} END {print v}' "$MGW_H" 2>/dev/null)"
+GCC_V="$(x86_64-w64-mingw32-g++-posix -dumpversion 2>/dev/null | cut -d. -f1 | cut -d- -f1)"
+if [ -n "$MGW_V" ] && grep -q "рантайм MinGW-w64 | $MGW_V," "$PROJ/docs/PROVENANCE.md" &&
+   [ -n "$GCC_V" ] && grep -q "libstdc++ и libgcc | GCC $GCC_V," "$PROJ/docs/PROVENANCE.md"; then
+    say ok "MinGW-w64 $MGW_V и GCC $GCC_V — те, что названы в PROVENANCE.md"
+else
+    say no "MinGW-w64 ${MGW_V:-?} и GCC ${GCC_V:-?} — те, что названы в PROVENANCE.md (обновите его и уведомления)"
+fi
+
 # Сведения о версии (Н16): ресурс VERSIONINFO с версией из
 # app/build.gradle — и никакого значка (растровых картинок в сборке нет).
 echo
