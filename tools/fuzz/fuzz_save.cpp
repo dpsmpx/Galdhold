@@ -1,0 +1,243 @@
+// ============================================================
+// tools/fuzz/fuzz_save.cpp — фаззинг всего, что читает сохранения и
+// данные извне (ROADMAP «Полнота проверок», TESTING_AUDIT §3, п. 6).
+//
+// Сохранение — вход не только своей игры: выгруженный мир (.vxworld)
+// приходит из общей папки, с другого устройства, от другого игрока;
+// файлы каталога портятся на диске; settings.cfg правят руками; TOML —
+// контент и будущие моды. Контрольные суммы ловят случайную порчу, а
+// не подобранный файл. Здесь каждый разборщик получает произвольные
+// байты: падение, выход за границы, неопределённое поведение, утечка
+// или просьба памяти на миллиард записей — находка.
+//
+// Первый байт входа — что разбирать (Mode), остальное — данные. Семена
+// пишет сама цель (FUZZ_SEEDS_OUT=каталог): настоящий мир текущего
+// формата — сохранение, части, манифест, выгрузка, настройки, контент.
+// В репозитории их нет: формат до первого Playtest меняется свободно
+// (CLAUDE.md), и сохранённые байты молча устарели бы.
+//
+// Сборка — tools/hostcheck/quick.sh --fuzz, прогон — tools/fuzz/run.sh.
+// ============================================================
+#include "core/crashlog.h"
+#include "core/file_io.h"
+#include "config/settings.h"
+#include "data/toml.h"
+#include "ecs/components.h"
+#include "items/item_def.h"
+#include "items/currency.h"
+#include "npc/npc_def.h"
+#include "npc/npc_spawner.h"
+#include "save/save_export.h"
+#include "save/save_inventory.h"
+#include "save/save_manager.h"
+#include "save/save_npc.h"
+#include "save/save_player.h"
+#include "save/world_catalog.h"
+#include "save/world_delta.h"
+#include "settlement/settlement.h"
+#include "world/block.h"
+#include "world/hazards.h"
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+namespace {
+
+enum Mode : u8 {
+    WorldPart,      ///< часть «world»: время, тайники, боссы, предметы на земле
+    PlayerPart,     ///< часть участника
+    RegionPart,     ///< часть региона: правки вокселей и поселения
+    Manifest,       ///< файл манифеста каталога
+    PartFile,       ///< файл части (заголовок, сжатие, сумма)
+    Import,         ///< выгруженный мир .vxworld
+    SettingsFile,   ///< settings.cfg
+    Toml,           ///< текст TOML
+    MODE_COUNT
+};
+
+const std::string DIR = "build/fuzz/work";
+
+void writeFile(const std::string& path, const u8* data, size_t size) {
+    if (std::FILE* f = std::fopen(path.c_str(), "wb")) {
+        if (size) std::fwrite(data, 1, size, f);
+        std::fclose(f);
+    }
+}
+
+std::vector<u8> readFile(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    return std::vector<u8>(std::istreambuf_iterator<char>(f), {});
+}
+
+void seed(const char* dir, const char* name, Mode m, const std::vector<u8>& body) {
+    std::vector<u8> in;
+    in.push_back((u8)m);
+    in.insert(in.end(), body.begin(), body.end());
+    writeFile(std::string(dir) + "/" + name, in.data(), in.size());
+}
+
+/// Семена — настоящий мир текущего формата: на них фаззер начинает с
+/// разборов, которые идут до конца, а не спотыкаются о первый байт.
+void writeSeeds(const char* out) {
+    sys::makeDirs(out);
+    save::SaveManager mgr;
+    mgr.init(DIR.c_str());
+    const save::SaveSlot slot = mgr.slots().slot(0, 0);
+    slot.removeFiles();
+
+    constexpr u64 SEED = 0xF0CC0F0CCull;
+    world::ChunkManager wd(SEED, 2);
+    world::DayCycle day;
+    save::WorldDeltaStore deltas;
+    deltas.recordBlock(5, 40, 7, 1);
+    deltas.recordBlock(-1100, 41, 2000, 2);
+    ecs::Registry reg;
+    const ecs::Entity player = reg.create();
+    reg.add(player, ecs::Transform{});
+    reg.add(player, items::Wallet{});
+    npc::NpcSpawner spawner;
+    settlement::Settlements& st = spawner.settlements();
+    for (i32 sz = -6; sz <= 6; ++sz)
+        for (i32 sx = -6; sx <= 6; ++sx)
+            if (settlement::Settlement* v = st.at(wd.generator(), sx, sz, SEED)) {
+                if (!v->residents.empty()) st.markDead(v->id, v->residents.back().key);
+                sz = sx = 7;
+            }
+    hazards::TreasureKeeper treasures;
+    if (mgr.save(slot, wd, reg, player, deltas, SEED, 99, day, spawner, treasures, "Семя") !=
+        save::SaveStatus::Ok) {
+        std::printf("семена: мир не сохранился\n");
+        std::exit(1);
+    }
+    save::LoadedSave loaded;
+    if (mgr.read(slot, loaded) != save::SaveStatus::Ok) {
+        std::printf("семена: мир не читается\n");
+        std::exit(1);
+    }
+    for (const save::CatalogPart& p : loaded.parts) {
+        const Mode m = p.name == "world" ? WorldPart
+                     : p.name.rfind("participant_", 0) == 0 ? PlayerPart : RegionPart;
+        seed(out, ("part-" + p.name).c_str(), m, p.body);
+    }
+    seed(out, "manifest", Manifest, readFile(slot.path() + "/" + save::CATALOG_MANIFEST));
+    for (const std::string& f : save::catalogFiles(slot.path()))
+        if (f != save::CATALOG_MANIFEST) {
+            seed(out, ("file-" + f).c_str(), PartFile, readFile(slot.path() + "/" + f));
+            break;
+        }
+    std::string exported;
+    if (save::exportSlot(slot, DIR, exported) == save::TransferStatus::Ok)
+        seed(out, "export", Import, readFile(exported));
+    config::Settings defaults;
+    defaults.save(DIR + "/settings-seed.cfg");
+    seed(out, "settings", SettingsFile, readFile(DIR + "/settings-seed.cfg"));
+    for (const char* toml : { "app/src/main/data/content/items.toml",
+                              "app/src/main/data/content/mobs.toml",
+                              "app/src/main/data/content/lang/ru.toml" })
+        seed(out, (std::string("toml-") + (std::strrchr(toml, '/') + 1)).c_str(), Toml, readFile(toml));
+    slot.removeFiles();
+    std::printf("семена: %zu частей, манифест, файл части, выгрузка, настройки, TOML — в %s\n",
+                loaded.parts.size(), out);
+}
+
+} // namespace
+
+extern "C" int LLVMFuzzerInitialize(int*, char***) {
+    // Журнал — в память и прочь: миллионы разборов не пишут его на диск.
+    crash::setEnabled(false);
+    sys::makeDirs(DIR.c_str());
+    items::items();
+    world::blocks();
+    npc::npcRegistry();
+    if (const char* out = std::getenv("FUZZ_SEEDS_OUT")) {
+        writeSeeds(out);
+        std::exit(0);
+    }
+    return 0;
+}
+
+extern "C" int LLVMFuzzerTestOneInput(const u8* data, size_t size) {
+    if (size < 1) return 0;
+    const Mode mode = (Mode)(data[0] % MODE_COUNT);
+    ++data;
+    --size;
+    save::ByteReader br(data, size);
+    switch (mode) {
+        case WorldPart: {
+            f32 t = 0.f; u32 dayNo = 0;
+            if (!br.f32v(t) || !br.u32v(dayNo)) break;
+            hazards::TreasureKeeper treasures;
+            if (!save::deserializeTreasures(br, treasures)) break;
+            if (!save::deserializeBosses(br, nullptr)) break;
+            ecs::Registry reg;
+            save::deserializePickups(br, reg);
+            break;
+        }
+        case PlayerPart: {
+            ecs::Registry reg;
+            const ecs::Entity e = reg.create();
+            save::deserializePlayer(br, reg, e);
+            break;
+        }
+        case RegionPart: {
+            save::WorldDeltaStore deltas;
+            settlement::Settlements settlements;
+            if (deltas.readMore(br)) settlements.readMore(br);
+            break;
+        }
+        case Manifest: {
+            const std::string dir = DIR + "/manifest";
+            sys::makeDir(dir.c_str());
+            writeFile(dir + "/" + save::CATALOG_MANIFEST, data, size);
+            save::SlotMeta meta;
+            save::readCatalogMeta(dir, meta);
+            std::vector<save::CatalogPart> parts;
+            save::readCatalog(dir, save::SAVE_VERSION, meta, parts);
+            save::catalogComplete(dir);
+            break;
+        }
+        case PartFile: {
+            const std::string path = DIR + "/part.vxp";
+            writeFile(path, data, size);
+            save::SaveFileHeader h;
+            std::vector<u8> body;
+            save::readSaveFile(path, save::SAVE_VERSION, h, body);
+            break;
+        }
+        case Import: {
+            const std::string file = DIR + "/fuzz.vxworld";
+            writeFile(file, data, size);
+            const save::SaveSlot slot(DIR + "/import", 0, 0);
+            sys::makeDir((DIR + "/import").c_str());
+            if (save::importSlot(file, slot) == save::TransferStatus::Ok) {
+                // Принятое загрузкой — дальше читается как мир.
+                save::SlotMeta meta;
+                std::vector<save::CatalogPart> parts;
+                save::readCatalog(slot.path(), save::SAVE_VERSION, meta, parts);
+            }
+            slot.removeFiles();
+            break;
+        }
+        case SettingsFile: {
+            const std::string path = DIR + "/settings.cfg";
+            writeFile(path, data, size);
+            config::Settings s;
+            s.load(path);
+            break;
+        }
+        case Toml: {
+            data::Document doc;
+            data::Errors err;
+            doc.parse(std::string_view((const char*)data, size), "fuzz.toml", err);
+            break;
+        }
+        case MODE_COUNT:
+            break;
+    }
+    return 0;
+}

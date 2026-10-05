@@ -115,6 +115,23 @@ SaveStatus readSaveFile(const std::string& path, u32 expectedVersion,
         return SaveStatus::ReadError;
     }
 
+    // Размеры из заголовка — до выделения памяти: испорченный или
+    // подобранный файл (выгрузка из общей папки) просил бы гигабайты, и
+    // на телефоне загрузка кончалась бы вылетом (нашёл фаззинг,
+    // tools/fuzz). Сжатое тело — ровно остаток файла, развёрнутое — не
+    // больше предела части.
+    const long bodyAt = std::ftell(f);
+    std::fseek(f, 0, SEEK_END);
+    const long fileEnd = std::ftell(f);
+    std::fseek(f, bodyAt, SEEK_SET);
+    if (bodyAt < 0 || fileEnd < bodyAt || (u64)(fileEnd - bodyAt) != compSize ||
+        compSize > SAVE_PART_MAX_BYTES || origSize > SAVE_PART_MAX_BYTES) {
+        LOGE("Load: %s — размеры в заголовке не сходятся с файлом (тело %u, развёрнутое %u)",
+             path.c_str(), compSize, origSize);
+        std::fclose(f);
+        return SaveStatus::CorruptedData;
+    }
+
     std::vector<u8> compressed(compSize);
     const usize read = std::fread(compressed.data(), 1, compSize, f);
     std::fclose(f);
@@ -126,7 +143,7 @@ SaveStatus readSaveFile(const std::string& path, u32 expectedVersion,
         return SaveStatus::ChecksumMismatch;
     }
 
-    body = zdecompress(compressed, 64ull * 1024ull * 1024ull);
+    body = zdecompress(compressed, SAVE_PART_MAX_BYTES);
     if (body.size() != origSize) {
         LOGE("Save: decompressed size mismatch (%zu vs %u)", body.size(), origSize);
         body.clear();
