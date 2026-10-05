@@ -120,6 +120,7 @@ void testPauseIsCentered();
 void testRoughEdgesSmoothed();
 void testPlatesHaveCutCorners();
 void testScreenOpensWithMotion();
+void testMenuToMenuKeepsBackdrop();
 void testDisabledIsHatched();
 void testDesktopMouseControls();
 void testDesktopKeysAndPadButtons();
@@ -439,6 +440,7 @@ int main(int argc, char** argv) {
     RUN(testRoughEdgesSmoothed);
     RUN(testPlatesHaveCutCorners);
     RUN(testScreenOpensWithMotion);
+    RUN(testMenuToMenuKeepsBackdrop);
     RUN(testDisabledIsHatched);
     RUN(testDesktopMouseControls);
     RUN(testDesktopKeysAndPadButtons);

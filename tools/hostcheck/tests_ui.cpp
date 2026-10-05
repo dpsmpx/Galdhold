@@ -6485,6 +6485,99 @@ void testScreenOpensWithMotion() {
 }
 
 // ------------------------------------------------------------
+// Переход с экрана меню на экран меню не мигает (найдено автором на
+// телефоне, 5 октября 2026): затемнение и лист, которые уже стоят,
+// заново с нуля не проявляются — иначе на несколько кадров между двумя
+// тёмными экранами виден светлый мир. Проявляется только содержимое.
+// Первый вход из игры и повторное открытие — с проявлением, как было.
+// ------------------------------------------------------------
+void testMenuToMenuKeepsBackdrop() {
+    group("смена экрана меню: затемнение не мигает, содержимое проявляется");
+
+    UiRig rig(2400, 1080, 420);
+    rig.sys.openMotion = true;
+    auto rgbIs = [](const ui::UiVertex& v, ui::UiColor c) {
+        return v.r == ((c >> 24) & 0xFF) && v.g == ((c >> 16) & 0xFF) && v.b == ((c >> 8) & 0xFF);
+    };
+    // Затемнение — треугольник цвета Ink во весь экран; лист — первый
+    // треугольник цвета Panel за ним. Нет затемнения — SIZE_MAX.
+    struct Backdrop { usize scrim = SIZE_MAX, sheet = SIZE_MAX; };
+    auto backdropOf = [&](const std::vector<ui::UiVertex>& v) {
+        Backdrop b;
+        for (usize i = 0; i + 2 < v.size() && b.scrim == SIZE_MAX; i += 3) {
+            bool full = rgbIs(v[i], ui::theme::Ink);
+            for (usize k = 0; full && k < 3; ++k)
+                full = std::fabs(std::fabs(v[i + k].pos.x) - 1.f) < 1e-4f &&
+                       std::fabs(std::fabs(v[i + k].pos.y) - 1.f) < 1e-4f;
+            if (full) b.scrim = i;
+        }
+        for (usize i = b.scrim == SIZE_MAX ? v.size() : b.scrim + 3; i + 2 < v.size(); i += 3)
+            if (rgbIs(v[i], ui::theme::Panel)) { b.sheet = i; break; }
+        return b;
+    };
+    auto settle = [&]() { for (int i = 0; i < 12; ++i) rig.frame(); };   // 0.2 с — дольше 120 мс
+    // Первый кадр нового экрана: прозрачность затемнения, листа и
+    // последней вершины кадра (содержимое).
+    struct FirstFrame { bool scrim = false; u8 scrimA = 0, sheetA = 0, contentA = 0; };
+    auto open = [&](ui::Screen sc) {
+        rig.sys.screen = sc;
+        rig.frame();
+        const auto& v = rig.sys.frameVertices();
+        const Backdrop b = backdropOf(v);
+        FirstFrame f;
+        f.scrim = b.scrim != SIZE_MAX && b.sheet != SIZE_MAX;
+        if (f.scrim) { f.scrimA = v[b.scrim].a; f.sheetA = v[b.sheet].a; }
+        if (!v.empty()) f.contentA = v.back().a;
+        return f;
+    };
+
+    rig.frame();
+    rig.frame();
+
+    // Игра → пауза: первый вход — затемнение проявляется с нуля.
+    FirstFrame f = open(ui::Screen::PauseMenu);
+    check(f.scrim && f.scrimA == 0 && f.sheetA == 0 && f.contentA == 0,
+          "игра → пауза: затемнение, лист и содержимое проявляются с нуля");
+    settle();
+    {
+        const auto& v = rig.sys.frameVertices();
+        const Backdrop b = backdropOf(v);
+        check(b.scrim != SIZE_MAX && v[b.scrim].a == ui::theme::ALPHA_SCRIM &&
+              b.sheet != SIZE_MAX && v[b.sheet].a == ui::theme::ALPHA_PANEL,
+              "в покое — затемнение 0.72 и лист 0.94");
+    }
+
+    // Пауза → сумка → настройки → правовая информация: экран меню на
+    // экран меню, в том числе без HUD под затемнением.
+    const ui::Screen chain[] = { ui::Screen::Inventory, ui::Screen::Settings, ui::Screen::Legal };
+    const char* names[] = { "пауза → сумка", "сумка → настройки", "настройки → правовая информация" };
+    for (usize i = 0; i < 3; ++i) {
+        f = open(chain[i]);
+        check(f.scrim && f.scrimA == ui::theme::ALPHA_SCRIM && f.sheetA == ui::theme::ALPHA_PANEL,
+              (std::string(names[i]) + ": затемнение и лист с первого кадра целиком").c_str());
+        check(f.contentA == 0, (std::string(names[i]) + ": содержимое нового экрана проявляется").c_str());
+        settle();
+        check(!rig.sys.frameVertices().empty() && rig.sys.frameVertices().back().a > 0,
+              (std::string(names[i]) + ": через 120 мс содержимое видно").c_str());
+    }
+
+    // Экран → игра: затемнения нет с первого кадра.
+    f = open(ui::Screen::Hud);
+    check(!f.scrim, "экран → игра: затемнения нет сразу");
+    settle();
+
+    // Игра → экран ещё раз: снова первый вход, с проявлением.
+    f = open(ui::Screen::Inventory);
+    check(f.scrim && f.scrimA == 0 && f.sheetA == 0,
+          "повторное открытие из игры: затемнение снова проявляется с нуля");
+    settle();
+    f = open(ui::Screen::Hud);
+    f = open(ui::Screen::PauseMenu);
+    check(f.scrim && f.scrimA == 0,
+          "игра на один кадр между экранами — следующий экран снова проявляется");
+}
+
+// ------------------------------------------------------------
 // Панели и кнопки — со срезанным углом (docs/audits/UI_UX_AUDIT_V1.md,
 // И14; дизайн-система, §1).
 //

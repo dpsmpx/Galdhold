@@ -1880,12 +1880,16 @@ private:
     f32  hoverX_ = 0.f, hoverY_ = 0.f;
     bool hoverOn_ = false;
     /// Появление экрана: какой экран был в прошлом кадре, сколько
-    /// открыт и где в кадре начались затемнение и содержимое меню.
+    /// открыт и где в кадре начались затемнение, лист и содержимое меню.
     Screen motionScreen_ = Screen::Hud;
     f32    motionAge_ = 1.f;
     static constexpr usize MOTION_NONE = (usize)-1;
     usize  motionScrimFrom_ = MOTION_NONE;
     usize  motionFrom_ = MOTION_NONE;
+    usize  motionContentFrom_ = MOTION_NONE;
+    /// Экран открыт с другого экрана меню, где затемнение и лист уже
+    /// стояли: они остаются как были, проявляется только содержимое.
+    bool   motionBackdropHeld_ = false;
     void applyOpenMotion();
     /// Подложка экрана меню, нарисованная в этом кадре (пусто — без неё).
     Rect menuSheet_{};

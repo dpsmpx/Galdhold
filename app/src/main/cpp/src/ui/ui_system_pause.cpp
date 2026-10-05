@@ -170,6 +170,9 @@ void UiSystem::drawMenuBackdrop(const char* title, const Rect* fit) {
     menuSheet_ = sh;
     ui_.cutRect(sh.x, sh.y, sh.w, sh.h, layout_.dp(theme::CHAMFER_PANEL_DP), withAlpha(theme::Panel, theme::ALPHA_PANEL));
     ui_.cutRectOutline(sh.x, sh.y, sh.w, sh.h, layout_.dp(theme::CHAMFER_PANEL_DP), layout_.dp(theme::STROKE_DP), theme::Stroke);
+    // Дальше — содержимое листа: при переходе с другого экрана меню
+    // проявляется только оно.
+    if (first) motionContentFrom_ = ui_.vertexCount();
     if (!title || !title[0]) return;
     const Rect t = layout_.menuTitle();
     const f32 ts = ui_.fitScale(title, t.w, theme::TEXT_TITLE);
