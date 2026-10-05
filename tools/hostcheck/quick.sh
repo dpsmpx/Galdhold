@@ -236,6 +236,18 @@ if [ ! -f "$OUT/obj/_stubs.o" ] || [ "$PROJ/tools/hostcheck/stubs.c" -nt "$OUT/o
         -DVK_USE_PLATFORM_ANDROID_KHR || exit 1
 fi
 
+# Под TSan — переходник clock-захватов rwlock (tsan_clocklock.c): TSan из
+# LLVM 18 их не видит и принимает ожидание в ~VoxelWorld за гонку.
+EXTRA_OBJS=()
+if [ "$TSAN" -eq 1 ]; then
+    if [ ! -f "$OUT/obj/_tsan_clocklock.o" ] ||
+       [ "$PROJ/tools/hostcheck/tsan_clocklock.c" -nt "$OUT/obj/_tsan_clocklock.o" ]; then
+        "${CC:-clang}" -c -fPIC -O1 -o "$OUT/obj/_tsan_clocklock.o" \
+            "$PROJ/tools/hostcheck/tsan_clocklock.c" || exit 1
+    fi
+    EXTRA_OBJS=("$OUT/obj/_tsan_clocklock.o")
+fi
+
 if [ "$FUZZ" -eq 1 ]; then
     # Цель фаззинга вместо проверок: main у libFuzzer.
     BIN="$OUT/fuzz_save"
@@ -255,7 +267,7 @@ else
         TEST_OBJS+=("$OUT/tests-obj/$(basename "${f%.cpp}").o")
     done
 fi
-"$CXX" "${LINK_FLAGS[@]}" -o "$BIN" "${TEST_OBJS[@]}" "${SRC_OBJS[@]}" "$OUT/obj/_stubs.o" \
+"$CXX" "${LINK_FLAGS[@]}" -o "$BIN" "${TEST_OBJS[@]}" "${SRC_OBJS[@]}" "$OUT/obj/_stubs.o" "${EXTRA_OBJS[@]}" \
         -lz -lpthread -ldl || {
     echo "✗ не слинковалось"; exit 1; }
 # Под санитайзерами — каждый объект правда инструментирован.

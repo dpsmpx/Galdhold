@@ -135,17 +135,43 @@ export TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1:history_size=4${TSA
 # Проба: гонка двух потоков на простом int обязана остановить её с
 # отчётом «data race», а та же работа под мьютексом — пройти. Иначе
 # рантайма нет, флаг потерян или TSAN_OPTIONS из окружения выключили
-# остановку (halt_on_error=0, report_bugs=0) — и шаг шёл бы вхолостую.
+# отчёты (report_bugs=0) — и шаг шёл бы вхолостую. Третий случай —
+# ожидание через shared_timed_mutex::try_lock_for, как в ~VoxelWorld:
+# с переходником tsan_clocklock.c оно обязано пройти без отчёта; без
+# него TSan из LLVM 18 захвата не видит и сообщает о гонке, которой нет.
 # $1 — каталог для пробы.
 tsan_probe() {
     local dir="$1"
     mkdir -p "$dir"
     cat > "$dir/tsan-probe.cpp" <<'PROBE'
+#include <atomic>
+#include <chrono>
 #include <mutex>
+#include <shared_mutex>
 #include <thread>
 static int shared = 0;
 static std::mutex m;
+static std::shared_timed_mutex rw;
+static std::atomic<int> stage{0};
 int main(int argc, char** argv) {
+    if (argc > 1 && argv[1][0] == 't') {
+        // Порядок — только через rwlock: флаг stage — relaxed, а для TSan
+        // relaxed ничего не упорядочивает.
+        std::thread t([] {
+            { std::shared_lock<std::shared_timed_mutex> l(rw); shared = 1; }
+            stage.store(1, std::memory_order_relaxed);
+            while (stage.load(std::memory_order_relaxed) != 2) {}
+        });
+        while (stage.load(std::memory_order_relaxed) != 1) {}
+        {
+            std::unique_lock<std::shared_timed_mutex> l(rw, std::defer_lock);
+            if (!l.try_lock_for(std::chrono::seconds(5))) return 1;
+            shared += 1;
+        }
+        stage.store(2, std::memory_order_relaxed);
+        t.join();
+        return shared == 2 ? 0 : 1;
+    }
     const bool race = argc > 1 && argv[1][0] == 'r';
     auto work = [&] {
         for (int i = 0; i < 1000; ++i) {
@@ -158,8 +184,10 @@ int main(int argc, char** argv) {
     return shared > 0 ? 0 : 1;
 }
 PROBE
-    if ! "${CXX:-clang++}" "${TSAN_FLAGS[@]}" -O1 -o "$dir/tsan-probe" "$dir/tsan-probe.cpp" \
-            -lpthread 2> "$dir/tsan-probe.err"; then
+    if ! "${CC:-clang}" -c -O1 -o "$dir/tsan-clocklock.o" \
+            "$PROJ/tools/hostcheck/tsan_clocklock.c" 2> "$dir/tsan-probe.err" ||
+       ! "${CXX:-clang++}" "${TSAN_FLAGS[@]}" -O1 -o "$dir/tsan-probe" "$dir/tsan-probe.cpp" \
+            "$dir/tsan-clocklock.o" -lpthread 2>> "$dir/tsan-probe.err"; then
         echo "✗ Нет рантайма ThreadSanitizer clang (apt-get install libclang-rt-dev):"
         head -3 "$dir/tsan-probe.err" | sed 's/^/    /'
         return 1
@@ -174,6 +202,12 @@ PROBE
         echo "✗ ThreadSanitizer не остановил пробу с гонкой — шаг шёл бы вхолостую"
         echo "    TSAN_OPTIONS=$TSAN_OPTIONS"
         head -5 "$dir/tsan-probe.out" | sed 's/^/    /'
+        return 1
+    fi
+    if ! "$dir/tsan-probe" t > "$dir/tsan-probe.out" 2>&1; then
+        echo "✗ ThreadSanitizer не видит ожидания через try_lock_for — переходник"
+        echo "  tsan_clocklock.c не сработал, и ~VoxelWorld пошёл бы ложной гонкой:"
+        grep -m3 -E "ThreadSanitizer|#[0-9] " "$dir/tsan-probe.out" | sed 's/^/    /'
         return 1
     fi
 }
