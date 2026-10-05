@@ -5153,3 +5153,22 @@ void testSecondCopySaysSo() {
               body.find("crash::init(\"Galdhold\", nullptr") != std::string::npos,
           "вторая копия говорит на языке игрока и не трогает журнал первой");
 }
+
+// ------------------------------------------------------------
+// Журнал в буфер обмена при уходе — только на телефоне: там это способ
+// достать файл из каталога данных. На компьютере сворачивание — каждый
+// Alt+Tab, и журнал затирал бы игроку буфер (WINDOWS_PRODUCT_AUDIT.md,
+// Р17); там файл на виду, а в буфер его кладёт кнопка окна отладки.
+// ------------------------------------------------------------
+void testLogClipboardOnlyOnPhone() {
+    group("журнал: в буфер обмена при уходе — только на телефоне");
+    const std::string m = readSource("app/src/main/cpp/src/main.cpp");
+    const usize at = m.find("void leaveWindow() {");
+    const std::string body = at != std::string::npos ? m.substr(at, 3200) : "";
+    const usize copy = body.find("platform::copyFileToClipboard(services_, crash::logPath())");
+    const usize guard = body.find("crash::enabled() && !services_.desktop()");
+    check(copy != std::string::npos && guard != std::string::npos && guard < copy,
+          "уход из окна на компьютере буфер обмена не трогает");
+    check(m.find("ui->onCopyLogs = [this]() { copyLogsToClipboard(); };") != std::string::npos,
+          "кнопка окна отладки кладёт журнал в буфер на любой платформе");
+}

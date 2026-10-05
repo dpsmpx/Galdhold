@@ -282,6 +282,7 @@ void testDesktopValidationOnRequest();
 void testDensityFollowsMonitor();
 void testDeviceLossIsHandled();
 void testSecondCopySaysSo();
+void testLogClipboardOnlyOnPhone();
 void testPlayerBuiltStations();
 void testArmorAndAccessories();
 void testGenLayers();
@@ -600,6 +601,7 @@ int main(int argc, char** argv) {
     RUN(testDensityFollowsMonitor);
     RUN(testDeviceLossIsHandled);
     RUN(testSecondCopySaysSo);
+    RUN(testLogClipboardOnlyOnPhone);
     RUN(testPlayerBuiltStations);
     RUN(testArmorAndAccessories);
     RUN(testGenLayers);
