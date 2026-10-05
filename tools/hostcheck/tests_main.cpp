@@ -279,6 +279,7 @@ void testControlIconsReadAtAGlance();
 void testWorldKeepsItsSlot();
 void testFailedLoadKeepsOpenWorld();
 void testDesktopValidationOnRequest();
+void testDensityFollowsMonitor();
 void testPlayerBuiltStations();
 void testArmorAndAccessories();
 void testGenLayers();
@@ -594,6 +595,7 @@ int main(int argc, char** argv) {
     RUN(testWorldKeepsItsSlot);
     RUN(testFailedLoadKeepsOpenWorld);
     RUN(testDesktopValidationOnRequest);
+    RUN(testDensityFollowsMonitor);
     RUN(testPlayerBuiltStations);
     RUN(testArmorAndAccessories);
     RUN(testGenLayers);

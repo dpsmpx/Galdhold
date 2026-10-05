@@ -672,7 +672,8 @@ struct Engine final : platform::App {
         // Плотность экрана. Без неё размеры считались от числа
         // пикселей, и цель касания выходила 20..36 dp при норме 48:
         // кнопка меню HUD была 3.2 мм при подушечке пальца 8..10 мм.
-        ui->setDensityDpi(services_.densityDpi());
+        densityDpi_ = services_.densityDpi();
+        ui->setDensityDpi(densityDpi_);
         // Монитор — интерфейс крупнее, чем по плотности (К5, W5).
         ui->setDesktop(services_.desktop());
         ui->setScreenSize(ww, wh);
@@ -3718,9 +3719,18 @@ struct Engine final : platform::App {
         winW_ = ww; winH_ = wh;
         vk.onResize();
         touch.setViewport(ww, wh);
+        // Окно перенесли на монитор с другим масштабом — плотность
+        // другая: читалась она один раз, и интерфейс оставался прежнего
+        // размера (WINDOWS_PRODUCT_AUDIT.md, Н13).
+        if (const i32 dpi = services_.densityDpi(); ui && dpi != densityDpi_) {
+            densityDpi_ = dpi;
+            ui->setDensityDpi(dpi);
+        }
         if (ui) ui->setScreenSize(ww, wh);
         applySurfaceGeometry();
     }
+    /// Плотность экрана, с которой собран интерфейс.
+    i32 densityDpi_ = 0;
 
     void onFocus(bool gained) override {
         if (!gained) {

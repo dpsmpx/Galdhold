@@ -5062,3 +5062,19 @@ void testDesktopValidationOnRequest() {
     check(m.find("Validation::IfPresent") != std::string::npos,
           "телефон и прогон без окна — как прежде");
 }
+
+// ------------------------------------------------------------
+// Окно перенесли на монитор с другим масштабом (WINDOWS_PRODUCT_AUDIT.md,
+// Н13): плотность читалась один раз при создании окна, и интерфейс
+// оставался прежнего размера. Теперь её перечитывает каждое изменение
+// окна — SDL шлёт его и на смену масштаба.
+// ------------------------------------------------------------
+void testDensityFollowsMonitor() {
+    group("компьютер: другой масштаб монитора — интерфейс перечитывает плотность");
+    const std::string m = readSource("app/src/main/cpp/src/main.cpp");
+    const usize at = m.find("void onWindowResized() override {");
+    const std::string body = at != std::string::npos ? m.substr(at, 2200) : "";
+    check(body.find("services_.densityDpi()") != std::string::npos &&
+              body.find("ui->setDensityDpi(dpi)") != std::string::npos,
+          "onWindowResized перечитывает плотность экрана");
+}

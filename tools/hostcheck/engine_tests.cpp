@@ -29,6 +29,7 @@
 #include "entity/rig.h"
 #include "i18n/dictionary.h"
 #include "platform/assets.h"
+#include "platform/desktop_input.h"
 #include "platform/desktop_services.h"
 #include "platform/input.h"
 #include "platform/system_info.h"
@@ -2968,6 +2969,68 @@ void testDeviceChoice() {
 }
 
 // ------------------------------------------------------------
+// Компьютер игрока (WINDOWS_PRODUCT_AUDIT.md, Н9, Н10): отключившийся
+// геймпад отпускает всё, что держал, а окно встаёт в рабочую область
+// экрана. Логика — platform/desktop_input.h, без SDL; цикл SDL её только
+// зовёт (проводку сверяет проверка ниже по исходнику).
+// ------------------------------------------------------------
+void testDesktopPadAndWindow() {
+    group("компьютер: геймпад отключился — всё отпущено; окно — в рабочей области");
+    using platform::Key;
+    platform::PadState st;
+    st.pad = { 0.9f, -0.4f, 0.3f, 0.f };
+    st.button(Key::PadA, true);
+    st.button(Key::PadThumbL, true);
+    check(st.trigger(false, 0.8f) && st.r2, "правый курок выжат — нажат");
+    check(!st.trigger(false, 0.9f), "выжат дальше — не новое нажатие");
+    check(st.key(platform::KeyCode::W, true), "W — клавиша стика");
+    std::vector<Key> rel;
+    st.padRemoved(rel);
+    const auto has = [&](Key k) { return std::find(rel.begin(), rel.end(), k) != rel.end(); };
+    check(rel.size() == 3 && has(Key::PadA) && has(Key::PadThumbL) && has(Key::PadR2),
+          "отключение отпускает нажатые кнопки и курок — и только их");
+    check(!st.r2 && !st.l2 && st.held == 0, "курки и кнопки — отпущены");
+    const platform::PadAxes left = st.sum();
+    check(st.pad.lx == 0.f && st.pad.ly == 0.f && st.pad.rx == 0.f && st.pad.ry == 0.f &&
+              left.ly == -1.f && left.lx == 0.f,
+          "оси геймпада — в ноль, клавиатура (W) — на месте");
+    st.button(Key::PadB, true);
+    st.button(Key::PadB, false);
+    st.padRemoved(rel);
+    check(rel.empty(), "отпущенное раньше второй раз не отпускается");
+
+    using platform::fitWindow;
+    // Ноутбук 1366×768: рабочая область без панели задач 1366×728,
+    // рамка Windows 16×39.
+    platform::WindowFit f = fitWindow(1280, 720, 1366, 728, 16, 39,
+                                      platform::MIN_WINDOW_W, platform::MIN_WINDOW_H);
+    check(f.w == 1280 && f.h == 689, "1280×720 на 1366×768 — ниже на рамку и панель задач");
+    f = fitWindow(2560, 1440, 1920, 1040, 16, 39, platform::MIN_WINDOW_W, platform::MIN_WINDOW_H);
+    check(f.w == 1904 && f.h == 1001, "окно с монитора 1440p на 1080p — во всю рабочую область");
+    f = fitWindow(1280, 720, 2560, 1400, 16, 39, platform::MIN_WINDOW_W, platform::MIN_WINDOW_H);
+    check(f.w == 1280 && f.h == 720, "влезает — не трогается");
+    f = fitWindow(300, 200, 0, 0, 0, 0, platform::MIN_WINDOW_W, platform::MIN_WINDOW_H);
+    check(f.w == platform::MIN_WINDOW_W && f.h == platform::MIN_WINDOW_H,
+          "экран неизвестен — только наименьший размер");
+
+    const std::string sdl = readSource("app/src/main/cpp/src/platform/sdl/sdl_platform.cpp");
+    check(sdl.find("case SDL_EVENT_GAMEPAD_REMOVED:") != std::string::npos &&
+              sdl.find("SDL_CloseGamepad(") != std::string::npos &&
+              sdl.find("sticks.padRemoved(released)") != std::string::npos,
+          "цикл SDL закрывает отключённый геймпад и отпускает нажатое");
+    check(sdl.find("SDL_SetWindowMinimumSize(w, MIN_WINDOW_W, MIN_WINDOW_H)") != std::string::npos &&
+              sdl.find("SDL_GetDisplayUsableBounds") != std::string::npos &&
+              sdl.find("fitWindow(") != std::string::npos,
+          "окно — не меньше наименьшего и не больше рабочей области");
+    check(sdl.find("SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, \"0\")") != std::string::npos &&
+              sdl.find("e.button.which == SDL_TOUCH_MOUSEID") != std::string::npos &&
+              sdl.find("e.motion.which == SDL_TOUCH_MOUSEID") != std::string::npos,
+          "касание на сенсорном экране — пальцем, без второй мыши");
+    check(sdl.find("case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:") != std::string::npos,
+          "смена масштаба монитора доходит до приложения");
+}
+
+// ------------------------------------------------------------
 // Формат цепочки показа — явно (WINDOWS_PRODUCT_AUDIT.md, Н8): шейдеры
 // пишут цвет уже в гамме sRGB, и формат *_SRGB закодировал бы её второй
 // раз (блёклая картинка), а HDR — пересветил бы. Прежде за
@@ -4179,6 +4242,7 @@ int main(int argc, char** argv) {
     RUN(testDeviceChoice);
     RUN(testValidationOnRequest);
     RUN(testSurfaceFormatChoice);
+    RUN(testDesktopPadAndWindow);
     RUN(testWorldWaitsRunningTask);
     RUN(testChunkPool);
     RUN(testUiGeometry);

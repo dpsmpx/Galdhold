@@ -3,6 +3,7 @@
  * @brief Платформа SDL3: окно, звук, службы и цикл на компьютере.
  */
 #include "sdl_platform.h"
+#include "../desktop_input.h"
 #include "../../core/crashlog.h"
 #include "../../core/job_system.h"
 #include "../../core/log.h"
@@ -81,7 +82,22 @@ bool SdlWindow::windowedSize(i32& w, i32& h) const {
 
 void SdlWindow::setWindowedSize(i32 w, i32 h) {
     if (!window_ || w <= 0 || h <= 0) return;
-    if (!SDL_SetWindowSize(window_, w, h)) {
+    // Не больше рабочей области экрана, на котором окно, с рамкой:
+    // сохранённый размер бывает с другого монитора (облако Steam), а
+    // первый запуск на ноутбуке 1366×768 уводил низ окна под панель
+    // задач (WINDOWS_PRODUCT_AUDIT.md, Н10).
+    SDL_Rect area{};
+    const SDL_DisplayID display = SDL_GetDisplayForWindow(window_);
+    if (!display || !SDL_GetDisplayUsableBounds(display, &area)) area = SDL_Rect{};
+    int top = 0, left = 0, bottom = 0, right = 0;
+    if (!SDL_GetWindowBordersSize(window_, &top, &left, &bottom, &right))
+        top = left = bottom = right = 0;
+    const WindowFit fit = fitWindow(w, h, area.w, area.h, left + right, top + bottom,
+                                    MIN_WINDOW_W, MIN_WINDOW_H);
+    if (fit.w != w || fit.h != h)
+        LOGI("SDL: окно %dx%d не влезает в рабочую область %dx%d — %dx%d",
+             (int)w, (int)h, area.w, area.h, (int)fit.w, (int)fit.h);
+    if (!SDL_SetWindowSize(window_, fit.w, fit.h)) {
         LOGW("SDL: размер окна: %s", SDL_GetError());
         return;
     }
@@ -242,6 +258,11 @@ SdlPlatform::~SdlPlatform() {
 
 bool SdlPlatform::init(const char* title, i32 width, i32 height,
                        const char* org, const char* app) {
+    // Касание сенсорного экрана — пальцем, и только им: по умолчанию SDL
+    // делает из него ещё и мышь, и каждое касание доходило бы дважды
+    // (WINDOWS_PRODUCT_AUDIT.md, Н12). Мышь из касаний ниже отсекается и
+    // по SDL_TOUCH_MOUSEID — на случай, если подсказку не примут.
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         LOGE("SDL_Init: %s", SDL_GetError());
         return false;
@@ -280,6 +301,12 @@ bool SdlPlatform::init(const char* title, i32 width, i32 height,
     }
     window.reset(w);
     services.setWindow(w);
+    // Меньше этого опорный холст интерфейса не читается (Н10).
+    if (!SDL_SetWindowMinimumSize(w, MIN_WINDOW_W, MIN_WINDOW_H))
+        LOGW("SDL: наименьший размер окна: %s", SDL_GetError());
+    // Первое окно — тоже в рабочей области: 1280×720 с рамкой на
+    // ноутбуке 1366×768 выше неё.
+    window.setWindowedSize(width, height);
     return true;
 }
 
@@ -381,46 +408,6 @@ bool gamepadKey(Uint8 button, Key& out) {
     }
 }
 
-/// Состояние стиков: геймпад и клавиатура складываются. SDL присылает
-/// оси только при изменении, а игра берёт взгляд приращениями, — поэтому
-/// ненулевые стики отдаются каждый кадр.
-struct Sticks {
-    PadAxes pad;                       ///< геймпад
-    bool w = false, a = false, s = false, d = false;
-    bool up = false, dn = false, left = false, right = false;
-    bool l2 = false, r2 = false;       ///< курки как кнопки
-
-    PadAxes sum() const {
-        PadAxes o = pad;
-        o.lx += (d ? 1.f : 0.f) - (a ? 1.f : 0.f);
-        o.ly += (s ? 1.f : 0.f) - (w ? 1.f : 0.f);
-        o.rx += (right ? 1.f : 0.f) - (left ? 1.f : 0.f);
-        o.ry += (dn ? 1.f : 0.f) - (up ? 1.f : 0.f);
-        auto clamp1 = [](f32 v) { return v < -1.f ? -1.f : (v > 1.f ? 1.f : v); };
-        o.lx = clamp1(o.lx); o.ly = clamp1(o.ly);
-        o.rx = clamp1(o.rx); o.ry = clamp1(o.ry);
-        return o;
-    }
-    bool moving() const {
-        const PadAxes o = sum();
-        return o.lx != 0.f || o.ly != 0.f || o.rx != 0.f || o.ry != 0.f;
-    }
-    /// Клавиша стика; true — это была она.
-    bool key(KeyCode k, bool pressed) {
-        switch (k) {
-            case KeyCode::W:     w = pressed;     return true;
-            case KeyCode::A:     a = pressed;     return true;
-            case KeyCode::S:     s = pressed;     return true;
-            case KeyCode::D:     d = pressed;     return true;
-            case KeyCode::Up:    up = pressed;    return true;
-            case KeyCode::Down:  dn = pressed;    return true;
-            case KeyCode::Left:  left = pressed;  return true;
-            case KeyCode::Right: right = pressed; return true;
-            default: return false;
-        }
-    }
-};
-
 f32 axisValue(Sint16 v) { return v < 0 ? (f32)v / 32768.f : (f32)v / 32767.f; }
 
 } // namespace
@@ -432,7 +419,8 @@ void runSdl(SdlPlatform& platform, App& a) {
     SDL_Window* win = platform.window.native();
     a.onWindowInit();
 
-    Sticks sticks;
+    PadState sticks;
+    std::vector<Key> released;
     bool mouseDown = false;
     bool minimized = false;
     bool quit = false;
@@ -453,6 +441,10 @@ void runSdl(SdlPlatform& platform, App& a) {
                     quit = true;
                     break;
                 case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+                // Окно ушло на монитор с другим масштабом: плотность
+                // другая, и интерфейс перечитывает её вместе с размером
+                // (Н13).
+                case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
                     if (!minimized) a.onWindowResized();
                     break;
                 case SDL_EVENT_WINDOW_FOCUS_GAINED: a.onFocus(true);  break;
@@ -479,6 +471,7 @@ void runSdl(SdlPlatform& platform, App& a) {
                 case SDL_EVENT_MOUSE_BUTTON_DOWN:
                 case SDL_EVENT_MOUSE_BUTTON_UP: {
                     if (!a.acceptsInput()) break;
+                    if (e.button.which == SDL_TOUCH_MOUSEID) break;   // это палец (Н12)
                     const bool down = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
                     const f32 k = pixelScale();
                     MouseButton mb;
@@ -499,6 +492,7 @@ void runSdl(SdlPlatform& platform, App& a) {
                 }
                 case SDL_EVENT_MOUSE_MOTION: {
                     if (!a.acceptsInput()) break;
+                    if (e.motion.which == SDL_TOUCH_MOUSEID) break;   // это палец (Н12)
                     const f32 k = pixelScale();
                     a.onMouseMove(e.motion.x * k, e.motion.y * k,
                                   e.motion.xrel * k, e.motion.yrel * k);
@@ -571,12 +565,27 @@ void runSdl(SdlPlatform& platform, App& a) {
                     if (SDL_OpenGamepad(e.gdevice.which))
                         LOGI("SDL: геймпад подключён");
                     break;
+                // Геймпад отключился (сел, ушёл из Bluetooth): закрыть,
+                // стики — в ноль, нажатое — отпустить. Иначе персонаж шёл
+                // бы, камера крутилась, а курок «держал» защиту до
+                // переподключения (Н9).
+                case SDL_EVENT_GAMEPAD_REMOVED:
+                    if (SDL_Gamepad* pad = SDL_GetGamepadFromID(e.gdevice.which))
+                        SDL_CloseGamepad(pad);
+                    LOGI("SDL: геймпад отключён");
+                    sticks.padRemoved(released);
+                    for (Key k : released) a.onKey(k, false);
+                    sticksChanged = true;
+                    break;
                 case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
                 case SDL_EVENT_GAMEPAD_BUTTON_UP: {
-                    if (!a.acceptsInput()) break;
                     Key k;
-                    if (gamepadKey(e.gbutton.button, k))
-                        a.onKey(k, e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN);
+                    if (!gamepadKey(e.gbutton.button, k)) break;
+                    const bool down = e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+                    // Отпускание помнится и тогда, когда приложение ввод
+                    // не берёт: иначе отключение отпустило бы её второй раз.
+                    sticks.button(k, down);
+                    if (a.acceptsInput()) a.onKey(k, down);
                     break;
                 }
                 case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
@@ -590,11 +599,8 @@ void runSdl(SdlPlatform& platform, App& a) {
                         case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER: {
                             // Курок — кнопка: нажат, когда выжат наполовину.
                             const bool left = e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER;
-                            bool& was = left ? sticks.l2 : sticks.r2;
-                            const bool now = v > 0.5f;
-                            if (now != was && a.acceptsInput())
-                                a.onKey(left ? Key::PadL2 : Key::PadR2, now);
-                            was = now;
+                            if (sticks.trigger(left, v) && a.acceptsInput())
+                                a.onKey(left ? Key::PadL2 : Key::PadR2, left ? sticks.l2 : sticks.r2);
                             break;
                         }
                         default: break;
