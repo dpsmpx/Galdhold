@@ -108,7 +108,23 @@ bool UiSystem::routeTouch(i32 id, float px, float py, int phase) {
     // журнал посреди боя.
     if (phase == 0 && screen == Screen::Hud && padButtonAt(px, py)) return false;
     // Передаём в ui-context (для активного указателя и hit-тестов).
-    return ui_.handleTouch(id, px, py, phase);
+    const bool taken = ui_.handleTouch(id, px, py, phase);
+    if (phase != 0 || taken) return taken;
+    // Палец лёг мимо нажимаемого. На окне списка это прокрутка, и
+    // касание — интерфейса: иначе TouchInput не пришлёт ни хода пальца,
+    // ни отпускания, и список его не увидит. Правовая информация —
+    // текст без строк-кнопок — так не листалась вовсе, остальные списки
+    // — с промежутков между строками.
+    if (overScrollView(px, py)) return true;
+    // Касание игры: указатель интерфейса не остаётся нажатым за ним.
+    ui_.releasePointer(id);
+    return false;
+}
+
+bool UiSystem::overScrollView(float px, float py) const {
+    for (const ScrollMark& m : scrollMarks_)
+        if (m.scroll && m.scroll->maxOffset > 0.5f && m.view.contains(px, py)) return true;
+    return false;
 }
 
 bool UiSystem::padButtonAt(float px, float py) const {

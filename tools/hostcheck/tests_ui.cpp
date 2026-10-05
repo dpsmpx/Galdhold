@@ -6485,6 +6485,100 @@ void testScreenOpensWithMotion() {
 }
 
 // ------------------------------------------------------------
+// Списки листаются настоящим пальцем (найдено автором на телефоне,
+// 5 октября 2026: правовая информация не листалась). Палец идёт тем же
+// путём, что на телефоне: сырой MotionEvent → input::TouchInput →
+// UiSystem::routeTouch. TouchInput шлёт интерфейсу ход и отпускание
+// только касаний, которые интерфейс взял при нажатии; текст правовой
+// информации нажимаемых зон не имеет, и раньше его касание уходило игре
+// — список видел палец, но не его ход. Теперь касание окна списка,
+// которому есть что листать, — интерфейса; касание мимо интерфейса
+// указатель интерфейса нажатым не оставляет.
+// ------------------------------------------------------------
+void testListsScrollByRealFinger() {
+    group("списки листаются пальцем через TouchInput, как на телефоне");
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings() = config::Settings{};
+    const platform::DirAssets legal({ "app/src/main/legal" });
+
+    UiRig rig(2400, 1080, 420);
+    rig.sys.loadLegalNotices(legal);
+    input::TouchInput t;
+    t.setViewport(2400, 1080);
+    t.setJoystickLeftHanded(true);
+    t.setUiRouter([&](i32 id, float x, float y, int phase) {
+        return rig.sys.routeTouch(id, x, y, phase);
+    });
+    f32 at = 0.f;
+    auto finger = [&](i32 action, f32 x, f32 y) {
+        at += 1.f / 60.f;
+        touchRaw(t, action, 0, 0, x, y, at);
+        rig.frame();
+    };
+    auto drag = [&](f32 x, f32 y0, f32 y1) {
+        finger(AMOTION_EVENT_ACTION_DOWN, x, y0);
+        for (int i = 1; i <= 8; ++i)
+            finger(AMOTION_EVENT_ACTION_MOVE, x, y0 + (y1 - y0) * (f32)i / 8.f);
+        finger(AMOTION_EVENT_ACTION_UP, x, y1);
+        for (int i = 0; i < 30; ++i) rig.frame();   // бросок дотекает
+    };
+    // Список экрана: окно и прокрутка, которой есть что листать.
+    auto listOf = [&](ui::Rect& view) -> ui::Scroll* {
+        for (const auto& m : rig.sys.scrollMarks())
+            if (m.scroll && m.scroll->maxOffset > 0.5f) { view = m.view; return m.scroll; }
+        return nullptr;
+    };
+
+    // ---- 1. Правовая информация: палец по тексту листает ----
+    rig.sys.screen = ui::Screen::Legal;
+    rig.frame();
+    rig.frame();
+    ui::Rect view{};
+    ui::Scroll* sc = listOf(view);
+    check(sc != nullptr, "правовой информации есть что листать");
+    if (!sc) { config::settings() = savedCfg; return; }
+    const f32 x = view.x + view.w * 0.5f;
+    drag(x, view.y + view.h * 0.75f, view.y + view.h * 0.25f);
+    const f32 down = sc->offset;
+    check(down > view.h * 0.3f, "палец вверх по тексту — текст едет вниз");
+    drag(x, view.y + view.h * 0.25f, view.y + view.h * 0.6f);
+    check(sc->offset < down, "палец вниз — обратно к началу");
+    check(!rig.sys.pointerDown(), "палец отпущен — указатель интерфейса тоже");
+
+    // ---- 2. Касание мимо интерфейса не оставляет указатель нажатым ----
+    //
+    // Джойстик в игре: касание игры, его отпускание интерфейс не
+    // получит. Указатель, оставленный нажатым, повёл бы следующий
+    // открытый список сам.
+    rig.sys.screen = ui::Screen::Hud;
+    rig.frame();
+    finger(AMOTION_EVENT_ACTION_DOWN, 300.f, 850.f);
+    finger(AMOTION_EVENT_ACTION_MOVE, 300.f, 760.f);
+    check(glm::length(t.moveAxis()) > 0.1f && !rig.sys.pointerDown(),
+          "палец на джойстике ведёт игрока, указатель интерфейса не нажат");
+    finger(AMOTION_EVENT_ACTION_UP, 300.f, 760.f);
+    rig.sys.screen = ui::Screen::Legal;
+    rig.frame();
+    rig.frame();
+    check(!rig.sys.pointerDown() && !sc->dragging,
+          "открытый после игры список не тянется сам");
+
+    // ---- 3. Список со строками — тоже ----
+    rig.sys.screen = ui::Screen::Settings;
+    rig.sys.settingsTab = ui::SettingsTab::Render;   // самая длинная вкладка
+    rig.frame();
+    rig.frame();
+    sc = listOf(view);
+    check(sc != nullptr, "настройкам есть что листать");
+    if (sc) {
+        const f32 before = sc->offset;
+        drag(view.x + view.w * 0.5f, view.y + view.h * 0.8f, view.y + view.h * 0.3f);
+        check(sc->offset > before, "настройки листаются пальцем");
+    }
+    config::settings() = savedCfg;
+}
+
+// ------------------------------------------------------------
 // Переход с экрана меню на экран меню не мигает (найдено автором на
 // телефоне, 5 октября 2026): затемнение и лист, которые уже стоят,
 // заново с нуля не проявляются — иначе на несколько кадров между двумя

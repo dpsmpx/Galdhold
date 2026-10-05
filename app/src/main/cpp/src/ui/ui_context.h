@@ -285,6 +285,16 @@ public:
     bool  pointerInside(Rect r) const {
         return pointerActive_ && r.contains(pointerX_, pointerY_);
     }
+    /// Касание id ушло мимо интерфейса: ни его ход, ни отпускание сюда
+    /// не придут (input::TouchInput шлёт их только касаниям, взятым
+    /// интерфейсом), и указатель, оставленный нажатым, вёл бы списки и
+    /// перетаскивание сам. Чужое касание не трогает.
+    void releasePointer(i32 id) {
+        if (pointerActive_ && activePointerId_ == id) {
+            pointerActive_ = false;
+            activePointerId_ = -1;
+        }
+    }
 
     /// ---- Доступ к размеру ----
     i32 screenWidth()  const { return screenW_; }
