@@ -95,6 +95,13 @@
 касаний SDL выключена (`SDL_HINT_TOUCH_MOUSE_EVENTS`) и отсекается по
 `SDL_TOUCH_MOUSEID`. Смена масштаба монитора приходит как изменение
 окна, и `Engine::onWindowResized` перечитывает плотность экрана.
+Игра на компьютере — одна копия на каталог данных: `SdlPlatform::init`
+до окна берёт замок `instance.lock` (`sys::holdExclusive`: на Windows —
+файл без совместного доступа, на POSIX — `flock`; система отпускает его
+при любом выходе), а вторая копия окна не открывает — объясняет
+(`Start_AlreadyRunning`) и выходит. У программы Windows — ресурс
+сведений о версии (VERSIONINFO, `tools/windows/version.rc.in`) с
+версией из `app/build.gradle`, без значка.
 Файлы и каталоги платформа-независимо —
 `core/file_io` (`sys::openFile`, `replaceFile`, `listDir`…): пути в
 UTF-8, на Windows — широкие функции системы и подмена файла

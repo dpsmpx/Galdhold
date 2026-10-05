@@ -161,6 +161,21 @@ if(WIN32)
     # -DVOXEL_WINDOWS_CONSOLE=ON (туда идёт поток ошибок журнала).
     option(VOXEL_WINDOWS_CONSOLE "Консольное окно рядом с игрой" OFF)
     target_link_options(galdhold PRIVATE -static)
+
+    # Сведения о версии (VERSIONINFO) — текстом, без значка: у программы
+    # без ресурса версии эвристики антивирусов строже (Н16). Версия —
+    # одна на APK и Windows: versionName и versionCode из app/build.gradle.
+    enable_language(RC)
+    file(STRINGS "${PROJ}/app/build.gradle" VOXEL_GRADLE_NAME REGEX "versionName \"[0-9]+\\.[0-9]+\\.[0-9]+\"")
+    file(STRINGS "${PROJ}/app/build.gradle" VOXEL_GRADLE_CODE REGEX "versionCode [0-9]+")
+    string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" VOXEL_VERSION "${VOXEL_GRADLE_NAME}")
+    string(REGEX MATCH "[0-9]+" VOXEL_VERSION_CODE "${VOXEL_GRADLE_CODE}")
+    if(NOT VOXEL_VERSION OR NOT VOXEL_VERSION_CODE)
+        message(FATAL_ERROR "версия не найдена в app/build.gradle (versionName, versionCode)")
+    endif()
+    string(REPLACE "." "," VOXEL_VERSION_COMMAS "${VOXEL_VERSION}")
+    configure_file("${PROJ}/tools/windows/version.rc.in" "${CMAKE_BINARY_DIR}/version.rc" @ONLY)
+    target_sources(galdhold PRIVATE "${CMAKE_BINARY_DIR}/version.rc")
     if(NOT VOXEL_WINDOWS_CONSOLE)
         target_link_options(galdhold PRIVATE -mwindows)
     endif()

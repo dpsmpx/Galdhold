@@ -93,6 +93,24 @@ if [ "$fail" -ne 0 ]; then
     exit 1
 fi
 
+# Сведения о версии (Н16): ресурс VERSIONINFO с версией из
+# app/build.gradle — и никакого значка (растровых картинок в сборке нет).
+echo
+echo "  сведения о версии в программе"
+EXE_V="$PROJ/build/windows/Galdhold/Galdhold.exe"
+RES="$(llvm-readobj --coff-resources "$EXE_V" 2>/dev/null || true)"
+WANT_V="$(sed -n 's/.*versionName "\([0-9.]*\)".*/\1/p' "$PROJ/app/build.gradle" | head -1)"
+printf '%s\n' "$RES" | grep -q 'Type: VERSIONINFO' \
+    && say ok "ресурс VERSIONINFO есть" || say no "ресурс VERSIONINFO есть"
+printf '%s\n' "$RES" | grep -qE 'Type: (ICON|GROUP_ICON|BITMAP)' \
+    && say no "значков и картинок в ресурсах нет" || say ok "значков и картинок в ресурсах нет"
+# Строки ресурса — UTF-16.
+if [ -n "$WANT_V" ] && python3 -c "import sys; sys.exit(0 if ('ProductVersion'.encode('utf-16-le') in open(sys.argv[1],'rb').read() and sys.argv[2].encode('utf-16-le') in open(sys.argv[1],'rb').read()) else 1)" "$EXE_V" "$WANT_V"; then
+    say ok "версия $WANT_V — из app/build.gradle"
+else
+    say no "версия ${WANT_V:-?} — из app/build.gradle"
+fi
+
 # Один ключ мира — один мир на Windows и Linux (WINDOWS_PRODUCT_AUDIT.md,
 # Н19): сохранение — правки поверх генерации по зерну, и мир с другой
 # землёй принял бы их мимо. Генерация — той же программой, одними
