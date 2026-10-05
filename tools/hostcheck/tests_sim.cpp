@@ -188,7 +188,33 @@ void testBuildStampIsNotStale() {
         check(mc.find("build_sha.h") != NONE, "main.cpp включает сгенерированный заголовок");
         check(mc.find("LOGI(\" сборка: %s\", VOXEL_BUILD_SHA)") != NONE,
               "и печатает отпечаток в журнал");
+        // Журнал по умолчанию выключен: строка «сборка» до файла не
+        // доходит, и отчёт о падении игрока без коммита в нём самом
+        // не к чему приложить. Каждый вход игры отдаёт его crash::init.
+        usize inits = 0, stamped = 0;
+        for (usize at = mc.find("crash::init(\"Galdhold\""); at != NONE;
+             at = mc.find("crash::init(\"Galdhold\"", at + 1)) {
+            ++inits;
+            const usize end = mc.find(';', at);
+            if (mc.substr(at, end - at).find("BUILD_STAMP") != NONE) ++stamped;
+        }
+        check(inits >= 4 && stamped == inits,
+              "каждый вход игры (Android, компьютер, без окна, без Vulkan) отдаёт коммит отчёту о падении");
     }
+
+    // Сборка для компьютера — и Windows для игроков — тем же скриптом:
+    // без цели отпечатка программа Windows не знала своего коммита (Н3).
+    const std::string dk = readSource("tools/desktop/CMakeLists.txt");
+    check(dk.find("add_custom_target(galdhold_build_sha ALL") != NONE &&
+              dk.find("cmake/build_sha.cmake") != NONE &&
+              dk.find("add_dependencies(galdhold galdhold_build_sha)") != NONE,
+          "сборка для компьютера пишет отпечаток на каждую сборку");
+    const std::string cr = readSource("app/src/main/cpp/src/core/crashlog.cpp");
+    usize reports = 0;
+    for (usize at = cr.find("ПАДЕНИЕ"); at != NONE; at = cr.find("ПАДЕНИЕ", at + 1)) {
+        if (cr.substr(at, 300).find("сборка: %s") != NONE) ++reports;
+    }
+    check(reports == 2, "отчёт о падении — и на Windows, и на POSIX — называет сборку");
 }
 
 /// Сборка APK идёт с -ffast-math. Без -fno-finite-math-only компилятор

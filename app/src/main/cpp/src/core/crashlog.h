@@ -25,7 +25,17 @@ namespace crash {
 /// заголовок запуска, тег системного журнала, журнал в буфере обмена и
 /// приложение для Vulkan. Движок своего имени у приложения не
 /// придумывает: на одном телефоне их может стоять два.
-void init(const char* appName, const char* internalDataPath);
+///
+/// build — коммит сборки (VOXEL_BUILD_SHA): он в заголовке запуска и
+/// в каждом отчёте о падении. Адреса отчёта читаются только символами
+/// той же сборки, а журнал по умолчанию выключен — строка «сборка» из
+/// начала запуска до файла не доходит, и без него отчёт игрока не к
+/// чему приложить (WINDOWS_PRODUCT_AUDIT.md, Н3). nullptr — неизвестна.
+void init(const char* appName, const char* internalDataPath,
+          const char* build = nullptr);
+
+/// Коммит сборки из init(); до него — «неизвестна».
+const char* build();
 
 /// Имя приложения из init(); до него — «engine».
 const char* appName();

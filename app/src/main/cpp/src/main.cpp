@@ -160,6 +160,11 @@ static_assert((u32)world::VillageStyle::Farmstead == 0u &&
 #    include "build_sha.h"
 #  endif
 #endif
+#ifdef VOXEL_BUILD_SHA
+static constexpr const char* BUILD_STAMP = VOXEL_BUILD_SHA;
+#else
+static constexpr const char* BUILD_STAMP = nullptr;   // собрано без CMake
+#endif
 
 using namespace ecs;
 namespace cfg = config;
@@ -4612,7 +4617,7 @@ Java_com_dpsmpx_galdhold_MainActivity_nativeWorldPicked(JNIEnv* env, jclass, jst
 extern "C" void android_main(android_app* app) {
     // Первым делом — журнал: всё, что случится раньше, увидеть нельзя.
     crash::init("Galdhold",
-                app->activity ? app->activity->internalDataPath : nullptr);
+                app->activity ? app->activity->internalDataPath : nullptr, BUILD_STAMP);
 
     LOGI("================================================");
     LOGI(" Galdhold: android_main (Phase 1-15)");
@@ -4646,7 +4651,7 @@ static int runWithoutWindow(const std::vector<std::string>& assets,
                             const std::string& data, u32 frames) {
     sys::makeDir(data.c_str());   // есть — не беда
     platform::HeadlessPlatform platform(assets, data, 1280, 720);
-    crash::init("Galdhold", data.c_str());
+    crash::init("Galdhold", data.c_str(), BUILD_STAMP);
     LOGI("Galdhold без окна: %u кадров, данные: %s", frames, data.c_str());
     content::registerAll(platform.assets);
 
@@ -4711,7 +4716,8 @@ int main(int argc, char** argv) {
         // Vulkan для окна нет — окна игры не будет. Каталог данных
         // уже известен: туда журнал, оттуда — язык игрока.
         const std::string data = platform.services.dataDir();
-        crash::init("Galdhold", data.c_str());
+        crash::init("Galdhold", data.c_str(), BUILD_STAMP);
+        LOGI(" Galdhold: компьютер (SDL3), сборка %s", crash::build());
         LOGE("Vulkan: недоступен — игра не запустится");
         cfg::settings().load(data + "/settings.cfg");
         crash::setEnabled(cfg::settingsConst().logEnabled);
@@ -4722,7 +4728,7 @@ int main(int argc, char** argv) {
 
     // Журнал — в каталог данных, как на телефоне.
     const std::string data = platform.services.dataDir();
-    crash::init("Galdhold", data.c_str());
+    crash::init("Galdhold", data.c_str(), BUILD_STAMP);
     LOGI("================================================");
     LOGI(" Galdhold: компьютер (SDL3)");
 #ifdef VOXEL_BUILD_SHA

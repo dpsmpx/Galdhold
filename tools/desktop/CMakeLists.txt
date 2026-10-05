@@ -134,6 +134,24 @@ add_executable(galdhold ${GAME_SOURCES})
 target_link_libraries(galdhold PRIVATE voxel_engine)
 target_compile_options(galdhold PRIVATE ${WARNINGS})
 
+# ---- Отпечаток сборки: тот же скрипт, что у APK и полигона ----
+#
+# Коммит — в журнале запуска и в каждом отчёте о падении (crash::init):
+# адреса отчёта игрока читаются только символами той же сборки
+# (docs/audits/WINDOWS_PRODUCT_AUDIT.md, Н3). Считается на каждую
+# сборку, а не при настройке CMake (cmake/build_sha.cmake).
+set(DESKTOP_SHA_DIR "${CMAKE_BINARY_DIR}/generated")
+file(MAKE_DIRECTORY "${DESKTOP_SHA_DIR}")
+add_custom_target(galdhold_build_sha ALL
+    COMMAND ${CMAKE_COMMAND}
+            -DOUT=${DESKTOP_SHA_DIR}/build_sha.h
+            -DSRC=${PROJ}
+            -P "${CPP}/cmake/build_sha.cmake"
+    BYPRODUCTS "${DESKTOP_SHA_DIR}/build_sha.h"
+    COMMENT "отпечаток сборки")
+target_include_directories(galdhold PRIVATE "${DESKTOP_SHA_DIR}")
+add_dependencies(galdhold galdhold_build_sha)
+
 if(WIN32)
     # Одна программа без сопутствующих DLL: C++, libgcc и потоки —
     # статически. Окно без консоли; консоль для отладки —

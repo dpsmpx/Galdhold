@@ -38,7 +38,8 @@
 
 extern "C" void android_main(android_app* app) {
     ANativeActivity* act = app->activity;
-    crash::init("Polygon", act ? act->internalDataPath : nullptr);
+    crash::init("Polygon", act ? act->internalDataPath : nullptr,
+                polygon::buildStamp());
     // У полигона нет настройки «вести журнал»: он для того и стоит на
     // телефоне, чтобы его журнал читали.
     crash::setEnabled(true);

@@ -10,6 +10,7 @@
 // ============================================================
 #include "check.h"
 #include "core/clipboard.h"
+#include "core/crashlog.h"
 #include "core/debug_metrics.h"
 #include "core/log_ring.h"
 #include "core/fixed_step.h"
@@ -62,6 +63,9 @@
 #include "world/world_source.h"
 
 #include <algorithm>
+#include <csignal>
+#include <unistd.h>
+#include <sys/wait.h>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -1229,6 +1233,60 @@ void testDebugThresholds() {
 // ------------------------------------------------------------
 // Кольцо журнала (core/log_ring.h): вкладка «Журнал» окна отладки.
 // ------------------------------------------------------------
+// ------------------------------------------------------------
+// Отчёт о падении называет сборку.
+//
+// Адреса стека читаются только символами той же сборки, а журнал по
+// умолчанию выключен: строка «сборка» из начала запуска до файла не
+// доходит. Без коммита в самом отчёте отчёт игрока не к чему приложить
+// (docs/audits/WINDOWS_PRODUCT_AUDIT.md, Н3). Падение — настоящее, в
+// дочернем процессе: сигнал проходит через обработчик движка.
+// ------------------------------------------------------------
+void testCrashReportNamesBuild() {
+    group("отчёт о падении: программа, сборка, этап и стек — при выключенном журнале");
+    ::mkdir("build", 0777);
+    ::mkdir("build/hostcheck", 0777);
+    const std::string dir = "build/hostcheck/crashprobe";
+    ::mkdir(dir.c_str(), 0777);
+    const std::string log = dir + "/crashprobe.log";
+    std::remove(log.c_str());
+
+    const pid_t pid = ::fork();
+    if (pid == 0) {
+        // Ребёнок: поток ошибок — в никуда, падение — SIGILL (его не
+        // перехватывают санитайзеры, и дальше идёт обработчик по
+        // умолчанию).
+        std::freopen("/dev/null", "w", stderr);
+        crash::init("CrashProbe", dir.c_str(), "abc1234-проба");
+        crash::setEnabled(false);
+        crash::step("проверочный этап падения");
+        ::raise(SIGILL);
+        ::_exit(0);
+    }
+    int status = 0;
+    const bool waited = pid > 0 && ::waitpid(pid, &status, 0) == pid;
+    check(waited && WIFSIGNALED(status) && WTERMSIG(status) == SIGILL,
+          "ребёнок упал сигналом, а не вышел сам");
+    std::FILE* f = std::fopen(log.c_str(), "rb");
+    std::string text;
+    if (f) {
+        char buf[4096];
+        usize n = 0;
+        while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
+        std::fclose(f);
+    }
+    const usize at = text.find("ПАДЕНИЕ");
+    check(at != std::string::npos, "отчёт записан при выключенном журнале");
+    const std::string rep = at != std::string::npos ? text.substr(at) : "";
+    check(rep.find("программа: CrashProbe, сборка: abc1234-проба") != std::string::npos,
+          "отчёт называет программу и коммит сборки");
+    check(rep.find("последний этап запуска: проверочный этап падения") != std::string::npos,
+          "и этап, на котором оборвалось");
+    check(rep.find("стек вызовов:") != std::string::npos && rep.find("#00") != std::string::npos,
+          "и стек");
+    std::remove(log.c_str());
+}
+
 void testLogRing() {
     group("окно отладки: последние строки журнала");
     using namespace crash;
@@ -4022,6 +4080,7 @@ int main(int argc, char** argv) {
     RUN(testDebugMetricsAggregation);
     RUN(testDebugThresholds);
     RUN(testLogRing);
+    RUN(testCrashReportNamesBuild);
     RUN(testSystemInfo);
     RUN(testUiTapSurvivesRedraw);
     RUN(testFacingTurnsSmoothly);

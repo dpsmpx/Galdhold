@@ -68,6 +68,7 @@ int  gFd       = -1;          ///< каталог данных приложен�
 char gPath[512]       = {0};
 char gApp[48]         = "engine";
 char gFile[64]        = "engine.log";   ///< имя файла журнала: <имя>.log
+char gBuild[64]       = "неизвестна";   ///< коммит сборки — в каждый отчёт
 char gLastStep[128]   = "(ни одного этапа)";
 
 void openFiles();
@@ -193,6 +194,8 @@ void writeReport(const char* cause) {
     char line[512];
     flushEarly();
     fileStr("\n================ ПАДЕНИЕ ================\n");
+    std::snprintf(line, sizeof(line), "программа: %s, сборка: %s\n", gApp, gBuild);
+    fileStr(line);
     fileStr(cause);
     std::snprintf(line, sizeof(line), "последний этап запуска: %s\n", gLastStep);
     fileStr(line);
@@ -287,6 +290,8 @@ void handler(int sig, siginfo_t* info, void* ctx) {
     // ровно то, что происходило перед падением.
     flushEarly();
     fileStr("\n================ ПАДЕНИЕ ================\n");
+    std::snprintf(line, sizeof(line), "программа: %s, сборка: %s\n", gApp, gBuild);
+    fileStr(line);
     std::snprintf(line, sizeof(line), "сигнал: %d — %s\n", sig, signalName(sig));
     fileStr(line);
     std::snprintf(line, sizeof(line), "адрес: %p, код: %d\n",
@@ -347,7 +352,8 @@ void openFiles() {
 
 } // namespace
 
-void init(const char* appName, const char* internalDataPath) {
+void init(const char* appName, const char* internalDataPath, const char* build) {
+    if (build && *build) std::snprintf(gBuild, sizeof(gBuild), "%s", build);
     if (appName && *appName) {
         std::snprintf(gApp, sizeof(gApp), "%s", appName);
         size_t n = 0;
@@ -366,8 +372,8 @@ void init(const char* appName, const char* internalDataPath) {
     char head[640];
     const std::time_t t = std::time(nullptr);
     std::snprintf(head, sizeof(head),
-                  "\n======== %s: запуск, unix-время %lld ========\n",
-                  gApp, (long long)t);
+                  "\n======== %s: запуск, сборка %s, unix-время %lld ========\n",
+                  gApp, gBuild, (long long)t);
     rawStr(head);
 
     write('I', "журнал: %s", gPath[0] ? gPath : "(нет)");
@@ -399,6 +405,8 @@ void writeLine(char level, const char* fmt, va_list ap, bool direct) {
 }
 
 } // namespace
+
+const char* build() { return gBuild; }
 
 void write(char level, const char* fmt, ...) {
     if (!gEnabled) return;
