@@ -292,6 +292,73 @@ void testFrameRateIsMeasuredByWallClock() {
 }
 
 // ------------------------------------------------------------
+// Сводка журнала говорит то, что меряет (журнал Redmi Note 13)
+// ------------------------------------------------------------
+//
+// Журнал с Redmi Note 13 (5 октября 2026) прочитался неверно в трёх
+// местах: у каждого прохода GPU стояло «0.00» — метки по проходам
+// выключены, и нуль был отсутствием замера; «снаряды 1049» в меню
+// были дождём; после возвращения окна — «FPS=0» и «1.1/с»: первое окно
+// делило кадры на время в фоне. И одного числа там не было: логика
+// росла до 5 мс на такт, а чья это доля — журнал не говорил.
+void testLogSummaryReadsTrue() {
+    group("сводка журнала: нет замера — не ноль, снаряды с разбивкой, такт по системам");
+
+    const std::string m = readSource("app/src/main/cpp/src/main.cpp");
+    if (m.empty()) { check(true, "исходник не найден, проверка пропущена"); return; }
+    const std::string src = stripComments(m);
+    const usize NONE = std::string::npos;
+    // Метод класса движка — до закрывающей скобки с его отступом.
+    auto method = [&](const char* sig) -> std::string {
+        const usize at = src.find(sig);
+        if (at == NONE) return {};
+        const usize end = src.find("\n    }\n", at);
+        return src.substr(at, end == NONE ? NONE : end - at);
+    };
+
+    const std::string sum = method("void onMetricsWindow(");
+    check(!sum.empty(), "сводка журнала найдена");
+
+    // Проходы: время — только при метках по проходам.
+    check(sum.find("vk.passTiming() && vk.gpuTimingAvailable()") != NONE &&
+          sum.find("время по проходам не меряется") != NONE,
+          "без меток по проходам строка проходов так и говорит, а не печатает нули");
+    const usize timed = sum.find("\"%s %.2f/%u  \"");
+    const usize bare  = sum.find("\"%s %u  \"");
+    check(timed != NONE && bare != NONE,
+          "проход — «время/команды» с метками и одни команды без них");
+
+    // Снаряды: поток свечения целиком и сколько в нём осадков и осколков.
+    check(sum.find("из них осадки %u, осколки %u") != NONE &&
+          sum.find("entityLayer_.precipInstances()") != NONE &&
+          sum.find("entityLayer_.particleInstances()") != NONE,
+          "в снарядах видно, сколько из них осадки и осколки");
+
+    // Такт по системам: те же замеры, что во вкладке Gameplay окна отладки.
+    for (const char* id : { "dbg::SimTickMs", "dbg::SimPlayerMs", "dbg::SimMobsMs",
+                            "dbg::SimNpcsMs", "dbg::SimHazardsMs", "dbg::SimItemsMs",
+                            "dbg::SimCombatMs", "dbg::SimProgressMs", "dbg::SimWorldMs" }) {
+        const usize first = sum.find(id);
+        check(first != NONE && sum.find(id, first + 1) != NONE,
+              (std::string("такт в сводке: ") + id + " и копится, и печатается").c_str());
+    }
+    check(sum.find("такт (мс): весь") != NONE &&
+          sum.find("statAcc_[dbg::SimTickMs].stat(1.0).count > 0") != NONE,
+          "строка такта — только когда такты были");
+
+    // После фона счёт кадров начинается заново.
+    const std::string run = method("void updateRunning() {");
+    check(run.find("if (want) restartFrameStats();") != NONE,
+          "цикл кадров пошёл — счёт кадров заново");
+    const std::string rs = method("void restartFrameStats() {");
+    check(rs.find("fpsTime = now") != NONE && rs.find("frameCount = 0") != NONE &&
+          rs.find("statWall = now") != NONE &&
+          rs.find("lastPresented = vk.framesPresented()") != NONE &&
+          rs.find("statWindows_ = 0") != NONE && rs.find("jobSampleAt_ = -1.0") != NONE,
+          "FPS и сводка не делят кадры на время в фоне");
+}
+
+// ------------------------------------------------------------
 // Окно отладки: страницы из снимка (debug/debug_report).
 //
 // Экран только рисует строки; что в них — решается здесь, и здесь же

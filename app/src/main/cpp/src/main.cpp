@@ -558,8 +558,30 @@ struct Engine final : platform::App {
         if (want != running) {
             LOGI("цикл кадров: %s (окно=%d, фокус=%d)",
                  want ? "запущен" : "остановлен", (int)initialized, (int)hasFocus);
+            if (want) restartFrameStats();
         }
         running = want;
+    }
+
+    /// Цикл кадров снова пошёл (запуск, окно или фокус вернулись): счёт
+    /// кадров в секунду и окна сводки — с этого мгновения. Иначе первое
+    /// окно после фона делит кадры на всё время в фоне: в журнале с
+    /// Redmi Note 13 после возвращения окна стояло «FPS=0» и «показано
+    /// 2272 (1.1/с)» при шестидесяти кадрах в секунду.
+    void restartFrameStats() {
+        const auto now = std::chrono::steady_clock::now();
+        fpsTime = now;
+        frameCount = 0;
+        statWall = now;
+        lastPresented = vk.framesPresented();
+        // Окна сборщика, слитые в сводку до фона, в неё не идут; окно,
+        // открытое до фона, закрывается сейчас, а пропускная
+        // способность планировщика и показанные кадры окна отладки
+        // считаются со следующего окна.
+        statAcc_.fill(dbg::Accum{});
+        statWindows_ = 0;
+        jobSampleAt_ = -1.0;
+        dbg::metrics().snapshotNow(dbg::now());
     }
     bool wantQuit    = false;
 
@@ -4553,6 +4575,9 @@ struct Engine final : platform::App {
             dbg::GpuPass0 + 4, dbg::GpuPass0 + 5,
             dbg::DrawPass0, dbg::DrawPass0 + 1, dbg::DrawPass0 + 2, dbg::DrawPass0 + 3,
             dbg::DrawPass0 + 4, dbg::DrawPass0 + 5,
+            dbg::SimTickMs, dbg::SimPlayerMs, dbg::SimMobsMs, dbg::SimNpcsMs,
+            dbg::SimHazardsMs, dbg::SimItemsMs, dbg::SimCombatMs, dbg::SimProgressMs,
+            dbg::SimWorldMs,
         };
         for (u32 id : LOGGED) statAcc_[id].merge(dbg::metrics().lastWindow(id));
         ++statWindows_;
@@ -4577,7 +4602,7 @@ struct Engine final : platform::App {
             LOGI("кадры: показано %llu (%.1f/с), показ: %s, цепочка %llu | камера %.1f %.1f %.1f "
                  "| чанки: загружено %zu, нарисовано %u, индексов %u, "
                  "дыр %u (ждут меша %u) "
-                 "| мобы %u, NPC %u, предметы %u, снаряды %u "
+                 "| мобы %u, NPC %u, предметы %u, снаряды %u (из них осадки %u, осколки %u) "
                  "| интерфейс: вершин %u, нарисовано %u, экран %d "
                  "| тактов на кадр %.2f "
                  "| мс: логика %.1f, подготовка %.1f, рисование %.1f "
@@ -4600,7 +4625,13 @@ struct Engine final : platform::App {
                  // по картинке сотня таких кубиков неотличима от
                  // артефакта рендера, по числу — сразу видна.
                  render ? entityLayer_.itemInstances() : 0u,
+                 // Снаряды здесь — весь поток свечения: заклинания и
+                 // вспышки ударов, но ещё осколки и осадки. В журнале
+                 // с Redmi Note 13 в меню стояло «снаряды 1049» — это
+                 // был дождь, и без разбивки число читалось как беда.
                  render ? entityLayer_.projInstances() : 0u,
+                 render ? entityLayer_.precipInstances() : 0u,
+                 render ? entityLayer_.particleInstances() : 0u,
                  ui ? ui->lastVertices() : 0u,
                  ui ? ui->lastDrawn() : 0u,
                  ui ? (int)ui->screen : -1,
@@ -4613,6 +4644,23 @@ struct Engine final : platform::App {
                  avg(dbg::SubmitMs),
                  vk.gpuTimingAvailable() ? "" : "нет:",
                  avg(dbg::GpuMs));
+            // Такт по системам — когда такты были (в меню и ролике их
+            // нет). «Логика» строкой выше — это такты кадра и то, что
+            // идёт кадром, и сама по себе не говорит, кто её съел: в
+            // журнале с Redmi Note 13 она росла с 0,3 до 5 мс на такт
+            // за первые полминуты игры и дальше не падала, а чья это
+            // доля — по журналу было не узнать. Среднее за такт.
+            if (statAcc_[dbg::SimTickMs].stat(1.0).count > 0) {
+                const double perFrame = avg(dbg::UpdateMs) -
+                                        avg(dbg::TicksPerFrame) * avg(dbg::SimTickMs);
+                LOGI("такт (мс): весь %.2f | игрок %.2f, мобы %.2f, жители %.2f, "
+                     "ловушки %.2f, предметы %.2f, бой %.2f, развитие %.2f, мир %.2f "
+                     "| логика вне тактов %.1f мс на кадр",
+                     avg(dbg::SimTickMs), avg(dbg::SimPlayerMs), avg(dbg::SimMobsMs),
+                     avg(dbg::SimNpcsMs), avg(dbg::SimHazardsMs), avg(dbg::SimItemsMs),
+                     avg(dbg::SimCombatMs), avg(dbg::SimProgressMs), avg(dbg::SimWorldMs),
+                     perFrame > 0.0 ? perFrame : 0.0);
+            }
             // Раскладка кадра по проходам. Отдельной строкой, а не
             // в общей: в одну она не влезает, а читают её тогда,
             // когда общая уже сказала «GPU занят» и остался вопрос
@@ -4627,17 +4675,27 @@ struct Engine final : platform::App {
             // меряют вычитанием — render_passes в settings.cfg
             // выключает проход, и разность полного времени кадра
             // и есть его цена.
+            //
+            // Меток по проходам по умолчанию нет (gpu_pass_timing), и
+            // тогда времени у проходов нет вовсе — печатаются только
+            // команды. Раньше на его месте стоял «0.00»: в журнале с
+            // Redmi Note 13 каждый проход «стоил» ноль при GPU 12 мс,
+            // и отсутствие замера читалось как замер.
             {
+                const bool passTimed = vk.passTiming() && vk.gpuTimingAvailable();
                 char buf[512];
-                int off = std::snprintf(buf, sizeof(buf),
-                    "проходы GPU (мс / команд): ");
+                int off = std::snprintf(buf, sizeof(buf), passTimed
+                    ? "проходы GPU (мс / команд): "
+                    : "проходы GPU (команд; время по проходам не меряется — gpu_pass_timing): ");
                 for (u32 i = 0; i < vk::Context::GPU_PASSES && off > 0 &&
                                 off < (int)sizeof(buf); ++i) {
-                    off += std::snprintf(buf + off, sizeof(buf) - (usize)off,
-                        "%s %.2f/%u  ",
-                        vk::Context::passName((vk::Context::GpuPass)i),
-                        avg(dbg::GpuPass0 + i),
-                        (unsigned)(avg(dbg::DrawPass0 + i) + 0.5));
+                    const char* name = vk::Context::passName((vk::Context::GpuPass)i);
+                    const unsigned draws = (unsigned)(avg(dbg::DrawPass0 + i) + 0.5);
+                    off += passTimed
+                        ? std::snprintf(buf + off, sizeof(buf) - (usize)off, "%s %.2f/%u  ",
+                                        name, avg(dbg::GpuPass0 + i), draws)
+                        : std::snprintf(buf + off, sizeof(buf) - (usize)off, "%s %u  ",
+                                        name, draws);
                 }
                 LOGI("%s| чанки: рассмотрено %u, отсечено %u, "
                      "нарисовано %u, вершин %u, маска проходов 0x%02X",

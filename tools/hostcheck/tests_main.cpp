@@ -41,6 +41,7 @@ void testMeshQueueLosesNothing();
 void testFramePassOrder();
 void testFrameGpuBreakdown();
 void testFrameRateIsMeasuredByWallClock();
+void testLogSummaryReadsTrue();
 void testFrameRateLimitSetting();
 void testGraphicsSettingsModel();
 void testGraphicsSettingsEffects();
@@ -359,6 +360,7 @@ int main(int argc, char** argv) {
     RUN(testFramePassOrder);
     RUN(testFrameGpuBreakdown);
     RUN(testFrameRateIsMeasuredByWallClock);
+    RUN(testLogSummaryReadsTrue);
     RUN(testFrameRateLimitSetting);
     RUN(testGraphicsSettingsModel);
     RUN(testGraphicsSettingsEffects);
