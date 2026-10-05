@@ -38,6 +38,19 @@ config::StrKey problemText(SaveStatus st, bool writing) {
     return StrKey::Save_LoadDamaged;
 }
 
+config::StrKey transferText(TransferStatus st) {
+    using config::StrKey;
+    switch (st) {
+        case TransferStatus::NoSource:   return StrKey::Transfer_NoSource;
+        case TransferStatus::NoTarget:   return StrKey::Transfer_NoTarget;
+        case TransferStatus::ReadError:  return StrKey::Transfer_ReadError;
+        case TransferStatus::WriteError: return StrKey::Transfer_WriteError;
+        case TransferStatus::BadFile:
+        case TransferStatus::Ok:         break;
+    }
+    return StrKey::Transfer_BadFile;
+}
+
 void SaveManager::init(const char* baseDir) {
     // Список слотов знает версию формата игры: мир другой версии
     // помечается в нём заранее, а не только при попытке открыть.

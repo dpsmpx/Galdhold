@@ -1486,6 +1486,23 @@ void testFailedLoadKeepsOpenWorld() {
         check(worded, lang == config::Language::Russian
                           ? "каждый отказ — фразой из таблицы строк (RU), а не статусом"
                           : "каждый отказ — фразой из таблицы строк (EN), а не статусом");
+        // Выгрузка и загрузка файлом: причина отказа — на языке игрока.
+        // Строки движка (transferStatusString) — для журнала, по-русски,
+        // и в английской игре были видны по-русски.
+        std::set<std::string> reasons;
+        for (const save::TransferStatus st : { save::TransferStatus::NoSource,
+                                               save::TransferStatus::NoTarget,
+                                               save::TransferStatus::ReadError,
+                                               save::TransferStatus::WriteError,
+                                               save::TransferStatus::BadFile }) {
+            const char* text = config::T(save::transferText(st));
+            if (text && *text && (lang != config::Language::English ||
+                                  std::strcmp(text, save::transferStatusString(st)) != 0))
+                reasons.insert(text);
+        }
+        check(reasons.size() == 5, lang == config::Language::Russian
+                                       ? "отказ выгрузки и загрузки файлом — своей фразой (RU)"
+                                       : "отказ выгрузки и загрузки файлом — своей фразой (EN)");
     }
     config::settings().language = savedLang;
     config::L().setLanguage(savedTable);
@@ -1508,6 +1525,8 @@ void testFailedLoadKeepsOpenWorld() {
           "doLoad читает сохранение до того, как перестроить мир");
     check(body.find("return;", readAt) < makeAt,
           "и при отказе выходит, не трогая открытый мир");
+    check(m.find("transferStatusString") == std::string::npos,
+          "причина отказа выгрузки и загрузки — из таблиц строк, а не строкой движка");
     check(m.find("ui->setStatus(save::statusString") == std::string::npos &&
               m.find("ui->notify(save::statusString") == std::string::npos,
           "игроку не показывается английская строка статуса");

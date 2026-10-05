@@ -346,6 +346,11 @@ static const char* EN[STR_KEY_COUNT] = {
                               "its files were not changed.",
     /* Save_LastDamaged */    "The last world did not open: it is damaged. It stays in "
                               "the list of worlds, its files were not changed.",
+    /* Transfer_NoSource */   "the slot is empty",
+    /* Transfer_NoTarget */   "the shared folder is not available",
+    /* Transfer_ReadError */  "the file could not be read",
+    /* Transfer_WriteError */ "the file could not be written; check free space",
+    /* Transfer_BadFile */    "this is not a Galdhold world file, or it is from another version",
 
     /* Start_NoVulkan */    "The game needs a graphics card with Vulkan 1.1 support, "
                             "and none was found.\n\n"
@@ -717,6 +722,11 @@ static const char* RU[STR_KEY_COUNT] = {
                               "игры. Он остался в списке миров, файлы не тронуты.",
     /* Save_LastDamaged */    "Прошлый мир не открылся: он повреждён. Он остался в "
                               "списке миров, файлы не тронуты.",
+    /* Transfer_NoSource */   "слот пуст",
+    /* Transfer_NoTarget */   "общая папка недоступна",
+    /* Transfer_ReadError */  "файл не прочитался",
+    /* Transfer_WriteError */ "файл не записался — проверьте свободное место",
+    /* Transfer_BadFile */    "это не файл мира Galdhold или он другой версии",
 
     /* Start_NoVulkan */    "Игре нужна видеокарта с поддержкой Vulkan 1.1, "
                             "а такой не нашлось.\n\n"

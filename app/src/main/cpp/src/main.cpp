@@ -763,7 +763,7 @@ struct Engine final : platform::App {
                            ": " + outPath, ui::theme::NotifyPriority::High);
             } else {
                 ui->notify(std::string(cfg::T(cfg::StrKey::Notif_ExportFailed)) +
-                           ": " + save::transferStatusString(st),
+                           ": " + cfg::T(save::transferText(st)),
                            ui::theme::NotifyPriority::High);
             }
         };
@@ -1741,7 +1741,7 @@ struct Engine final : platform::App {
                        ui::theme::NotifyPriority::High);
         } else {
             ui->notify(std::string(cfg::T(cfg::StrKey::Notif_ImportFailed)) +
-                       ": " + save::transferStatusString(st),
+                       ": " + cfg::T(save::transferText(st)),
                        ui::theme::NotifyPriority::High);
         }
     }

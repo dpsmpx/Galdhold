@@ -213,6 +213,9 @@ enum class StrKey : u16 {
     Save_LoadReadError, Save_WriteFailed, Save_NoFreeSlot,
     World_Damaged, World_OtherVersion,
     Save_LastOtherVersion, Save_LastDamaged,
+    // Почему мир не выгрузился в файл или не загрузился из него.
+    Transfer_NoSource, Transfer_NoTarget, Transfer_ReadError,
+    Transfer_WriteError, Transfer_BadFile,
 
     // --- Запуск ---
     // Без видеокарты с Vulkan 1.1 игре нечем рисовать: окно оставалось

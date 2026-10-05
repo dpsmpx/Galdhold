@@ -11,6 +11,7 @@
 #include "../npc/npc_spawner.h"
 #include "../sim/command_queue.h"
 #include "../world/hazards.h"
+#include "save_export.h"
 #include "save_file.h"
 #include "save_format.h"
 #include "save_slot.h"
@@ -80,6 +81,10 @@ constexpr u32 SAVE_VERSION = 20;
 /// не записался (true): строка из таблиц (config::T) с тем, что
 /// случилось и что делать. statusString — для журнала.
 config::StrKey problemText(SaveStatus st, bool writing);
+
+/// Почему мир не выгрузился в файл или не загрузился из него — строка
+/// из таблиц: transferStatusString движка — для журнала, по-русски.
+config::StrKey transferText(TransferStatus st);
 
 /// Регион каталога мира — квадрат из стольких чанков: 1024 × 1024
 /// блока, шестнадцать поселений. Правки в одном месте переписывают
