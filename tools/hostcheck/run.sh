@@ -69,6 +69,7 @@ fi
 
 SYNTAX_ONLY=0
 DEPS_ONLY=0
+TSAN_ONLY=0
 MODE=all
 for arg in "$@"; do
     case "$arg" in
@@ -76,7 +77,8 @@ for arg in "$@"; do
         --engine) MODE=engine ;;
         --game)   MODE=game ;;
         --deps)   DEPS_ONLY=1 ;;
-        *) echo "hostcheck: неизвестный ключ $arg (есть --engine, --game, --syntax, --deps, --affected, --brief)"; exit 2 ;;
+        --tsan)   TSAN_ONLY=1 ;;
+        *) echo "hostcheck: неизвестный ключ $arg (есть --engine, --game, --syntax, --deps, --tsan, --affected, --brief)"; exit 2 ;;
     esac
 done
 
@@ -91,6 +93,58 @@ command -v "$CXX" >/dev/null 2>&1 || { echo "hostcheck: не найден $CXX";
     echo "hostcheck: зависимости не получены"; exit 1; }
 if [ "$DEPS_ONLY" -eq 1 ]; then
     echo "✓ Зависимости на месте: $TP"
+    exit 0
+fi
+
+# ---- --tsan: проверки под ThreadSanitizer ----
+# Отдельным ключом, а не шагом полного прогона: TSan не живёт в одной
+# программе с ASan, сборка — своя (build/quick-tsan), а прогон под ним
+# в разы медленнее. Ловит гонки данных потоков планировщика задач
+# (подгрузка, меширование, генерация, сохранение) — sanitize.sh. С
+# --engine — только движок, с --game — тесты игры и soak.
+if [ "$TSAN_ONLY" -eq 1 ]; then
+    mkdir -p "$OUT"
+    . "$PROJ/tools/hostcheck/sanitize.sh"
+    tsanFail() {
+        grep -m1 -E "ThreadSanitizer: |    FAIL |ПЛОХО|✗" "$1" | sed 's/^/    /'
+        tail -40 "$1" | sed 's/^/    /'
+        echo "    журнал: $1"
+        exit 1
+    }
+    echo "==> Проба ThreadSanitizer..."
+    tsan_probe "$OUT" || exit 1
+    echo "✓ гонку двух потоков TSan ловит и останавливает"
+    if [ "$MODE" != game ]; then
+        echo "==> Проверки движка под TSan..."
+        "$PROJ/tools/hostcheck/quick.sh" --tsan --engine > "$OUT/tsan-engine.log" 2>&1 ||
+            { echo "✗ Проверки движка под TSan:"; tsanFail "$OUT/tsan-engine.log"; }
+        echo "✓ Под TSan: $(grep -E 'итог:' "$OUT/tsan-engine.log" | tail -1 | sed 's/^ *итог: //')"
+    fi
+    if [ "$MODE" != engine ]; then
+        echo "==> Тесты под TSan..."
+        "$PROJ/tools/hostcheck/quick.sh" --tsan > "$OUT/tsan-game.log" 2>&1 ||
+            { echo "✗ Тесты под TSan:"; tsanFail "$OUT/tsan-game.log"; }
+        echo "✓ Под TSan: $(grep -E 'итог:' "$OUT/tsan-game.log" | tail -1 | sed 's/^ *итог: //')"
+        # Минута настоящей сессии — самая многопоточная проверка: подгрузка
+        # и меширование на планировщике, правки блоков, сохранение.
+        echo "==> Короткий soak под TSan..."
+        if ! "$CXX" -std=c++20 -O1 "${TSAN_FLAGS[@]}" \
+                -D__ANDROID__ -DVK_USE_PLATFORM_ANDROID_KHR \
+                -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL -DENTT_NO_ETO -DHOSTCHECK=1 \
+                -I "$SRC_DIR" -I "$PROJ/tools/hostcheck/include" \
+                -isystem "$TP/glm" -isystem "$TP/entt/include" -isystem "$TP/tomlplusplus/include" -isystem "$TP/Vulkan-Headers/include" \
+                -o "$PROJ/build/quick-tsan/soak" "$PROJ/tools/soak/soak.cpp" "$PROJ"/build/quick-tsan/obj/*.o \
+                -lz -lpthread -ldl 2> "$OUT/tsan-soak-build.err"; then
+            echo "✗ soak не собрался под TSan:"
+            head -20 "$OUT/tsan-soak-build.err" | sed 's/^/    /'
+            exit 1
+        fi
+        mkdir -p "$PROJ/build/soak"
+        (cd "$PROJ" && build/quick-tsan/soak --minutes 1 --quiet) > "$OUT/tsan-soak.log" 2>&1 ||
+            { echo "✗ soak под TSan:"; tsanFail "$OUT/tsan-soak.log"; }
+        echo "✓ soak под TSan: минута сессии, гонок нет"
+    fi
+    echo "✓ ThreadSanitizer: гонок не найдено"
     exit 0
 fi
 

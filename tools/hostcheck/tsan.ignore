@@ -1,0 +1,2 @@
+# Исключения ThreadSanitizer (-fsanitize-ignorelist, sanitize.sh).
+# Только найденное и записанное в TODO.md: каждая строка — с причиной.

@@ -31,7 +31,7 @@ LOGS = os.path.join(PROJ, "build", "logs")
 # итог развёрток («ПРОВАЛ»), падения процесса и Python.
 FAILURE = re.compile(
     r"error:|ошибка:|undefined reference|^\s*FAIL\b|^✗|ПРОВАЛ|ПЛОХО"
-    r"|ERROR: [A-Za-z]+Sanitizer"
+    r"|ERROR: [A-Za-z]+Sanitizer|WARNING: ThreadSanitizer"
     r"|Assertion|Segmentation fault|Aborted|core dumped|^Traceback ")
 STEP = re.compile(r"^==> ")
 TOTAL = re.compile(r"итог: (\d+) из (\d+) проверок")

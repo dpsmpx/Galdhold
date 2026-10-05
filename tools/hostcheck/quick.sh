@@ -19,6 +19,10 @@
 #        — то же под AddressSanitizer и UndefinedBehaviorSanitizer
 #          (sanitize.sh): свои объекты в build/quick-san, любая
 #          найденная ошибка — провал
+#   ./tools/hostcheck/quick.sh --tsan …
+#        — то же под ThreadSanitizer (гонки потоков, sanitize.sh): свои
+#          объекты в build/quick-tsan; с --sanitize не сочетается —
+#          TSan и ASan в одной программе не живут
 #   ./tools/hostcheck/quick.sh --fuzz
 #        — цель фаззинга загрузчика сохранений и разбора TOML
 #          (tools/fuzz): объекты игры под санитайзерами и с покрытием
@@ -48,6 +52,7 @@ BUILD_ONLY=0
 TOOLS=0
 STRICT=0
 SANITIZE=0
+TSAN=0
 FUZZ=0
 BRIEF=0
 ARGS=()
@@ -59,9 +64,10 @@ for arg in "$@"; do
         --tools)  TOOLS=1; BUILD_ONLY=1 ;;
         --strict) STRICT=1 ;;
         --sanitize) SANITIZE=1 ;;
+        --tsan)   TSAN=1 ;;
         --fuzz)   SANITIZE=1; FUZZ=1; BUILD_ONLY=1 ;;
         --brief)  BRIEF=1; continue ;;
-        --*) echo "quick: неизвестный ключ $arg (есть --engine, --build, --tools, --strict, --sanitize, --fuzz, --brief)"; exit 2 ;;
+        --*) echo "quick: неизвестный ключ $arg (есть --engine, --build, --tools, --strict, --sanitize, --tsan, --fuzz, --brief)"; exit 2 ;;
         *) FILTER+=("$arg") ;;
     esac
     ARGS+=("$arg")
@@ -72,6 +78,11 @@ done
 # Инструменты линкуются без рантайма санитайзеров (link_tools.sh).
 if [ "$SANITIZE" -eq 1 ] && [ "$TOOLS" -eq 1 ]; then
     echo "quick: --tools не сочетается с --sanitize"; exit 2
+fi
+# TSan не живёт в одной программе с ASan, а инструменты линкуются без
+# рантайма санитайзеров.
+if [ "$TSAN" -eq 1 ] && { [ "$SANITIZE" -eq 1 ] || [ "$TOOLS" -eq 1 ]; }; then
+    echo "quick: --tsan не сочетается с --sanitize, --fuzz и --tools"; exit 2
 fi
 # Инструменты (bench, soak, uishot) линкуются с объектами игры, а с
 # --engine собирается один движок.
@@ -98,6 +109,12 @@ if [ "$SANITIZE" -eq 1 ]; then
     FLAGS+=("${SAN_FLAGS[@]}")
     LINK_FLAGS=("${SAN_FLAGS[@]}")
 fi
+if [ "$TSAN" -eq 1 ]; then
+    . "$PROJ/tools/hostcheck/sanitize.sh"
+    OUT="$PROJ/build/quick-tsan"
+    FLAGS+=("${TSAN_FLAGS[@]}")
+    LINK_FLAGS=("${TSAN_FLAGS[@]}")
+fi
 # Фаззинг: те же санитайзеры и покрытие для libFuzzer во всех объектах —
 # без него фаззер не видит ветвей разборщиков и мутирует вслепую.
 if [ "$FUZZ" -eq 1 ]; then
@@ -120,6 +137,9 @@ printf '%s' "$FLAGS_SIG" > "$OUT/flags.sig"
 # прогона вхолостую (sanitize.sh).
 if [ "$SANITIZE" -eq 1 ]; then
     sanitizer_probe "$OUT" || exit 1
+fi
+if [ "$TSAN" -eq 1 ]; then
+    tsan_probe "$OUT" || exit 1
 fi
 
 # Нужна ли пересборка: нет объекта, нет списка зависимостей или
@@ -241,6 +261,9 @@ fi
 # Под санитайзерами — каждый объект правда инструментирован.
 if [ "$SANITIZE" -eq 1 ]; then
     sanitizer_check_objects "$BIN" "${TEST_OBJS[@]}" "${SRC_OBJS[@]}" || exit 1
+fi
+if [ "$TSAN" -eq 1 ]; then
+    tsan_check_objects "${TEST_OBJS[@]}" "${SRC_OBJS[@]}" || exit 1
 fi
 echo "✓ собрано: $BIN"
 if [ "$TOOLS" -eq 1 ]; then
