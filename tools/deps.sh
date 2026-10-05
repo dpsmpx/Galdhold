@@ -122,7 +122,7 @@ get() {
         # Правка — неопределённое поведение на кириллице (в ней же —
         # подробно).
         tomlplusplus)   pinned "$TP/tomlplusplus" https://github.com/marzer/tomlplusplus.git "$TOML_COMMIT" \
-                               "$PROJ/tools/patches/tomlplusplus-3.4.0-whitespace.patch" ;;
+                               "$PROJ/tools/patches/tomlplusplus-3.4.0.patch" ;;
         Vulkan-Headers) pinned "$TP/Vulkan-Headers" https://github.com/KhronosGroup/Vulkan-Headers.git "$VKH_COMMIT" ;;
         # SDL3 — платформа компьютера (tools/desktop, tools/windows).
         SDL)            pinned "$TP/SDL" https://github.com/libsdl-org/SDL.git "$SDL_COMMIT" ;;

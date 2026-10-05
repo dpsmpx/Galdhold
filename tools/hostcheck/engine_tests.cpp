@@ -3605,7 +3605,7 @@ void testTomlData() {
     // Пробелы после «\» в многострочной строке toml++ 3.4.0 пропускал
     // функцией, которая на кириллице (и ещё на двух участках, в том
     // числе «、» U+3001) доходила до __builtin_unreachable(): поведение
-    // не определено. Правка — tools/patches/tomlplusplus-3.4.0-whitespace.patch.
+    // не определено. Правка — tools/patches/tomlplusplus-3.4.0.patch.
     // Без неё под UBSan (шаг «Тесты под ASan и UBSan») разбор здесь
     // останавливается — проверка не зависит от того, остались ли такие
     // строки в lang/ru.toml. Пробел U+3000 после «\» пропускается, как
@@ -3621,6 +3621,24 @@ void testTomlData() {
         data::Table t = doc.root().table("t", err);
         check(t.string("s", err) == "абв" && t.string("u", err) == "x、y" && err.ok(),
               "после «\\» пропущены пробелы (и U+3000), кириллица и «、» — на месте");
+    }
+
+    // ---- Заголовок таблицы без имени ----
+    //
+    // «[» и за ним не начало ключа toml++ 3.4.0 передавал в parse_key(),
+    // который это лишь утверждает: в отладке — падение, в выпуске
+    // (утверждение — __builtin_assume) поведение не определено. Нашёл
+    // фаззинг (tools/fuzz); правка — тот же файл
+    // tools/patches/tomlplusplus-3.4.0.patch, перенесена из toml++.
+    {
+        bool allRefused = true;
+        for (const char* text : { "[\n", "[=", "[[\n", "[ ]\n", "a = 1\n[,]\n" }) {
+            data::Errors err;
+            data::Document doc;
+            allRefused = allRefused && !doc.parse(text, "h.toml", err) && err.count() == 1 &&
+                         err.list()[0].rfind("h.toml:", 0) == 0;
+        }
+        check(allRefused, "«[» без имени таблицы — ошибка разбора с местом, а не падение");
     }
 
     // ---- Массивы: списки записей и строк ----
@@ -3755,6 +3773,30 @@ void testSaveFile() {
           "заголовок прочитан целым");
     check(save::readSaveFile(path, 8, r, got) == save::SaveStatus::UnsupportedVersion &&
           r.version == 7, "чужая версия — честный отказ, версия названа");
+
+    // Размеры из заголовка сверяются с файлом до выделения памяти:
+    // испорченный файл с телом «в 4 ГБ» просил столько памяти, и на
+    // телефоне загрузка кончалась вылетом (нашёл фаззинг, tools/fuzz).
+    // Поля: развёрнутый размер — байт 36, сжатый — 40.
+    {
+        auto withField = [&](long at, u32 v) {
+            save::writeSaveFile(path, h, body);
+            std::FILE* f = std::fopen(path.c_str(), "r+b");
+            if (!f) return save::SaveStatus::FileNotFound;
+            const u8 le[4] = { (u8)v, (u8)(v >> 8), (u8)(v >> 16), (u8)(v >> 24) };
+            std::fseek(f, at, SEEK_SET);
+            std::fwrite(le, 1, 4, f);
+            std::fclose(f);
+            return save::readSaveFile(path, 7, r, got);
+        };
+        check(withField(40, 0xFFFFFFF0u) == save::SaveStatus::CorruptedData && got.empty(),
+              "сжатый размер больше файла — отказ до выделения памяти");
+        check(withField(40, 16) == save::SaveStatus::CorruptedData,
+              "сжатый размер меньше файла — тоже отказ");
+        check(withField(36, 0xFFFFFFFFu) == save::SaveStatus::CorruptedData,
+              "развёрнутый размер больше предела части — отказ");
+        save::writeSaveFile(path, h, body);
+    }
 
     // Испортить байт тела: контрольная сумма обязана это заметить.
     {

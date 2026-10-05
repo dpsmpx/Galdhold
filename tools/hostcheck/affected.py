@@ -790,7 +790,7 @@ def self_check():
         ("app/src/main/cpp/CMakeLists.txt", True),
         (".github/workflows/build.yml", True),
         ("tools/hostcheck/run.sh", True),
-        ("tools/patches/tomlplusplus-3.4.0-whitespace.patch", True),
+        ("tools/patches/tomlplusplus-3.4.0.patch", True),
         ("неизвестно/файл.txt", True),
         ("docs/PROCESS.md", False),
         (SRC_PREFIX + "audio/music.cpp", False),

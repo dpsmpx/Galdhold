@@ -123,11 +123,13 @@ if [ "$SANITIZE" -eq 1 ]; then
 fi
 
 # Нужна ли пересборка: нет объекта, нет списка зависимостей или
-# что-то из списка новее объекта.
+# что-то из списка новее объекта. Заголовков third_party в списке нет
+# (-isystem, а -MMD системные не пишет); их содержимое задают коммиты
+# в tools/deps.sh и правки tools/patches — по ним и сверяемся.
 stale() {
     local obj="$1" dep="${1%.o}.d" f
     [ -f "$obj" ] && [ -f "$dep" ] || return 0
-    for f in $(sed -e 's/\\$//' -e 's/^[^:]*://' "$dep"); do
+    for f in $(sed -e 's/\\$//' -e 's/^[^:]*://' "$dep") "$PROJ"/tools/deps.sh "$PROJ"/tools/patches/*.patch; do
         [ "$f" -nt "$obj" ] && return 0
     done
     return 1
