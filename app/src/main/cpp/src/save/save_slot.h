@@ -40,8 +40,11 @@ struct SlotMeta {
     char playerName[32] = {};
     char worldName[32]  = {};
 
-    /// Мир открывается этой версией игры.
-    bool openable() const { return state == SlotState::Ready; }
+    /// Мир открывается этой версией игры. state помечает беду (другая
+    /// версия, повреждён); целый мир без пометки — открывается.
+    bool openable() const { return exists && state != SlotState::OtherVersion; }
+    /// В слоте ничего нет: ни мира, ни его обломков.
+    bool empty() const { return !exists && state != SlotState::Damaged; }
 };
 
 /// SaveSlot — каталог мира слота (DECISIONS Р10, world_catalog.h):

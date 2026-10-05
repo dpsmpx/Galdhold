@@ -269,7 +269,7 @@ void UiSystem::saveSlotTapped(u32 p, u32 s) {
         // Свой слот и пустой ничего не теряют. Слот другого мира —
         // тот же, что на экране миров: запись в него стирает тот мир,
         // и повреждённый тоже — его файлы ещё можно выгрузить и спасти.
-        if (meta.state == save::SlotState::Empty || home) { save(); return; }
+        if (meta.empty() || home) { save(); return; }
         char q[128];
         if (meta.exists && meta.worldName[0])
             std::snprintf(q, sizeof(q), cfg::tr("Replace the world \"%s\"?"), meta.worldName);
@@ -279,7 +279,7 @@ void UiSystem::saveSlotTapped(u32 p, u32 s) {
         return;
     }
 
-    if (meta.state == save::SlotState::Empty) return;   // открывать нечего
+    if (meta.empty()) return;   // открывать нечего
     // Не откроется — сказать сразу, не трогая открытый мир.
     if (!meta.openable()) { tellUnopenable(meta); return; }
     auto load = [this, p, s]() { if (onLoadRequested) onLoadRequested(p, s); };
@@ -579,7 +579,7 @@ void UiSystem::drawWorldsScreen() {
             const bool exists = meta.exists;
             const save::SlotMeta copy = meta;
             const int idx = ui_.pushInteractiveRect(cell, [this, p, s, copy]() {
-                if (copy.state == save::SlotState::Empty) return;
+                if (copy.empty()) return;
                 // Мир, который не откроется, сразу говорит почему, а не
                 // после попытки (DECISIONS Р19).
                 if (!copy.openable()) { tellUnopenable(copy); return; }

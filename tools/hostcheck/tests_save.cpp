@@ -1344,7 +1344,9 @@ void testFailedLoadKeepsOpenWorld() {
     const save::SaveSlot other = mgr.slots().slot(0, 1);
     const save::SaveSlot broken = mgr.slots().slot(0, 2);
     const save::SaveSlot garbled = mgr.slots().slot(1, 0);
-    check(mgr.slots().scan(0, 0).state == save::SlotState::Empty, "пустой слот — пуст");
+    check(mgr.slots().scan(0, 0).state == save::SlotState::Empty &&
+              mgr.slots().scan(0, 0).empty() && !mgr.slots().scan(0, 0).openable(),
+          "пустой слот — пуст");
     check(saveTo(0, 0) && mgr.slots().scan(0, 0).state == save::SlotState::Ready &&
               mgr.slots().scan(0, 0).openable(),
           "сохранённый мир этой версии — открывается");
@@ -1371,7 +1373,8 @@ void testFailedLoadKeepsOpenWorld() {
         if (files.size() > 1) std::remove((broken.path() + "/" + files.back()).c_str());
     }
     const save::SlotMeta brokenMeta = mgr.slots().scan(0, 2);
-    check(!brokenMeta.exists && brokenMeta.state == save::SlotState::Damaged,
+    check(!brokenMeta.exists && brokenMeta.state == save::SlotState::Damaged &&
+              !brokenMeta.empty() && !brokenMeta.openable(),
           "мир без части — повреждённый, а не пустой");
     check(saveTo(1, 0), "четвёртый мир сохранён");
     {
@@ -1462,7 +1465,10 @@ void testFailedLoadKeepsOpenWorld() {
     }
 
     // ---- 5. Игроку — словами, на его языке ----
-    const config::Settings savedCfg = config::settingsConst();
+    // Язык таблиц строк и язык настроек бывают разными посреди прогона:
+    // каждый возвращается к своему.
+    const config::Language savedLang = config::settingsConst().language;
+    const config::Language savedTable = config::L().language();
     for (const config::Language lang : { config::Language::Russian, config::Language::English }) {
         config::settings().language = lang;
         config::L().setLanguage(lang);
@@ -1481,8 +1487,8 @@ void testFailedLoadKeepsOpenWorld() {
                           ? "каждый отказ — фразой из таблицы строк (RU), а не статусом"
                           : "каждый отказ — фразой из таблицы строк (EN), а не статусом");
     }
-    config::settings().language = savedCfg.language;
-    config::L().setLanguage(savedCfg.language);
+    config::settings().language = savedLang;
+    config::L().setLanguage(savedTable);
     check(save::problemText(save::SaveStatus::UnsupportedVersion, false) ==
                   config::StrKey::Save_LoadOtherVersion &&
               save::problemText(save::SaveStatus::ChecksumMismatch, false) ==
