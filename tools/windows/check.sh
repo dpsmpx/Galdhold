@@ -116,7 +116,8 @@ sys.exit(0 if ok else 1)
 PY
 then say ok "программа, уведомления, ${SHADERS} шейдеров, контент — и ничего лишнего"
 else say no "программа, уведомления, ${SHADERS} шейдеров, контент — и ничего лишнего"; fi
-{ [ -f "$EXE" ] && ! strings "$EXE" | grep -q "$PROJ/"; } \
+# grep -a, а не strings: путь с кириллицей strings разорвал бы.
+{ [ -f "$EXE" ] && ! grep -a -q -F "$PROJ/" "$EXE"; } \
     && say ok "в программе нет пути машины сборки" || say no "в программе нет пути машины сборки"
 llvm-readobj --file-headers "$EXE" | grep -q 'TimeDateStamp: .*(0x0)' \
     && say ok "в заголовке PE нет метки времени — сборка воспроизводима" \
@@ -131,10 +132,10 @@ if [ -n "$BUILD" ] && [ -n "$MAIN_VA" ] && [ -f "$PROJ/build/windows/symbols/$BU
     printf 'программа: Galdhold, сборка: %s\nместо падения:\n  @@@  pc %012x  Galdhold.exe\n' "$BUILD" "$RVA" \
         > "$OUT/report-probe.txt"
     VOXEL_SYMBOLS="$PROJ/build/windows/symbols" "$PROJ/tools/symbolize.sh" "$OUT/report-probe.txt" 2>"$OUT/report-probe.err" \
-        | grep -A1 '@@@' | grep -qE '^ +main ' \
+        | grep -A1 '@@@' | grep -qE '^ +main app/src/main/cpp/src/main\.cpp:[0-9]+' \
         && ! grep -q 'символов сборки' "$OUT/report-probe.err" \
-        && say ok "symbolize.sh берёт символы сборки $BUILD по отчёту" \
-        || say no "symbolize.sh берёт символы сборки $BUILD по отчёту"
+        && say ok "symbolize.sh берёт символы сборки $BUILD по отчёту, строка — от корня репозитория" \
+        || say no "symbolize.sh берёт символы сборки $BUILD по отчёту, строка — от корня репозитория"
 else
     say no "символы сборки лежат под её коммитом (symbols/<коммит>/Galdhold.debug)"
 fi

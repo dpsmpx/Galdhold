@@ -40,7 +40,8 @@ struct SaveFileHeader {
 /// Записать файл: заголовок, тело сжатым, контрольная сумма сжатого.
 /// Пишет во временный файл рядом и переименовывает — оборванная
 /// запись не портит прежнее сохранение. `outChecksum` — сумма, как в
-/// заголовке (для метаданных слота); может быть nullptr.
+/// заголовке (для метаданных слота); может быть nullptr. Тело или
+/// сжатое тело больше SAVE_PART_MAX_BYTES — WriteError, прежний файл цел.
 SaveStatus writeSaveFile(const std::string& path, const SaveFileHeader& header,
                          const std::vector<u8>& body, u32* outChecksum = nullptr);
 

@@ -87,6 +87,13 @@ need_dbg() {
     if [ -z "$DBG" ]; then
         if [ -n "$REPORT_BUILD" ] && [ -f "$SYMBOLS/$REPORT_BUILD/Galdhold.debug" ]; then
             DBG="$SYMBOLS/$REPORT_BUILD/Galdhold.debug"
+            # Сборка с неподтверждённого дерева: у одного коммита таких
+            # состояний много, а символы лежат только от последнего.
+            case "$REPORT_BUILD" in *-грязный)
+                printf "${C_Y}!${C_0}  сборка %s — с неподтверждённого дерева: символы от последней такой сборки этого коммита\n" \
+                       "$REPORT_BUILD" >&2
+                printf "${C_Y}!${C_0}  строки будут неверными, если правки с тех пор менялись\n" >&2 ;;
+            esac
         else
             DBG="$SYMBOLS/Galdhold.debug"
             local have=""
@@ -156,7 +163,7 @@ resolve() {
                 elif [ "$pc" != "$FAULT" ] && [ "$off" -gt 0 ]; then
                     off=$((off - 1))
                 fi
-                say "$line" "$("$A2L" -C -f -e "$DBG" "$(printf '0x%x' $((BASE + off)))" 2>/dev/null | tr '\n' ' ')"
+                say "$line" "$("$A2L" -C -f -e "$DBG" "$(printf '0x%x' $((BASE + off)))" 2>/dev/null | tr '\n' ' ' | sed 's# \./# #')"
             else
                 printf '%s  (не наш образ)\n' "$line"
             fi

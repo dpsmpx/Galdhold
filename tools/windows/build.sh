@@ -74,6 +74,9 @@ if [ -n "$BUILD" ]; then
     mkdir -p "$OUT/symbols/$BUILD"
     ln -f "$OUT/symbols/Galdhold.debug" "$OUT/symbols/$BUILD/Galdhold.debug"
     printf '%s\n' "$BUILD" > "$OUT/symbols/Galdhold.debug.build"
+    # Локально — символы пяти последних сборок (около 90 МБ каждая):
+    # хранить их для сборок игрокам — не здесь (S3).
+    ls -1dt "$OUT"/symbols/*/ 2>/dev/null | tail -n +6 | xargs -r rm -rf
 fi
 
 echo "==> Архив..."

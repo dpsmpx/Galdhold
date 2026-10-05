@@ -30,8 +30,21 @@ const char* statusString(SaveStatus s) {
 SaveStatus writeSaveFile(const std::string& path, const SaveFileHeader& h,
                          const std::vector<u8>& body, u32* outChecksum)
 {
+    // Предел части — тот же, что у чтения (readSaveFile): записанное
+    // сверх него загрузчик отверг бы, и мир, сохранённый с «Ok», при
+    // следующем открытии был бы «повреждён». Отказ здесь оставляет
+    // прежний файл целым.
+    if (body.size() > SAVE_PART_MAX_BYTES) {
+        LOGE("Save: %s — тело %zu байт больше предела части", path.c_str(), body.size());
+        return SaveStatus::WriteError;
+    }
     std::vector<u8> compressed = zcompress(body, 6);
     if (compressed.empty() && !body.empty()) return SaveStatus::WriteError;
+    if (compressed.size() > SAVE_PART_MAX_BYTES) {
+        LOGE("Save: %s — сжатое тело %zu байт больше предела части", path.c_str(),
+             compressed.size());
+        return SaveStatus::WriteError;
+    }
     const u32 checksum = crc32_compute(compressed.data(), compressed.size());
 
     ByteWriter header;

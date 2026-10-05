@@ -3777,25 +3777,38 @@ void testSaveFile() {
     // Размеры из заголовка сверяются с файлом до выделения памяти:
     // испорченный файл с телом «в 4 ГБ» просил столько памяти, и на
     // телефоне загрузка кончалась вылетом (нашёл фаззинг, tools/fuzz).
-    // Поля: развёрнутый размер — байт 36, сжатый — 40.
+    // Поля: развёрнутый размер — байт 36, сжатый — 40, сумма — 44.
+    // Сверка размеров — раньше контрольной суммы: с испорченной суммой
+    // без неё был бы ChecksumMismatch — так проверка различает, есть ли
+    // сверка, и для развёрнутого размера (его прежде ловила распаковка).
     {
-        auto withField = [&](long at, u32 v) {
+        auto withFields = [&](std::initializer_list<std::pair<long, u32>> fields) {
             save::writeSaveFile(path, h, body);
             std::FILE* f = std::fopen(path.c_str(), "r+b");
             if (!f) return save::SaveStatus::FileNotFound;
-            const u8 le[4] = { (u8)v, (u8)(v >> 8), (u8)(v >> 16), (u8)(v >> 24) };
-            std::fseek(f, at, SEEK_SET);
-            std::fwrite(le, 1, 4, f);
+            for (const auto& [at, v] : fields) {
+                const u8 le[4] = { (u8)v, (u8)(v >> 8), (u8)(v >> 16), (u8)(v >> 24) };
+                std::fseek(f, at, SEEK_SET);
+                std::fwrite(le, 1, 4, f);
+            }
             std::fclose(f);
             return save::readSaveFile(path, 7, r, got);
         };
-        check(withField(40, 0xFFFFFFF0u) == save::SaveStatus::CorruptedData && got.empty(),
-              "сжатый размер больше файла — отказ до выделения памяти");
-        check(withField(40, 16) == save::SaveStatus::CorruptedData,
+        check(withFields({ { 40, 0xFFFFFFF0u }, { 44, 0 } }) == save::SaveStatus::CorruptedData &&
+              got.empty(), "сжатый размер больше файла — отказ до выделения памяти");
+        check(withFields({ { 40, 16 }, { 44, 0 } }) == save::SaveStatus::CorruptedData,
               "сжатый размер меньше файла — тоже отказ");
-        check(withField(36, 0xFFFFFFFFu) == save::SaveStatus::CorruptedData,
+        check(withFields({ { 36, 0xFFFFFFFFu }, { 44, 0 } }) == save::SaveStatus::CorruptedData,
               "развёрнутый размер больше предела части — отказ");
         save::writeSaveFile(path, h, body);
+    }
+    // Запись — с тем же пределом: записанное сверх него загрузчик
+    // отверг бы, и мир, сохранённый «успешно», открылся бы повреждённым.
+    {
+        const std::vector<u8> huge(save::SAVE_PART_MAX_BYTES + 1, 0);
+        check(save::writeSaveFile(path, h, huge) == save::SaveStatus::WriteError &&
+              save::readSaveFile(path, 7, r, got) == save::SaveStatus::Ok && got == body,
+              "часть больше предела не пишется, прежний файл цел");
     }
 
     // Испортить байт тела: контрольная сумма обязана это заметить.

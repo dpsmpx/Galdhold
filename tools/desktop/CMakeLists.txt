@@ -33,6 +33,13 @@ set(TP  "${PROJ}/third_party")
 # двух машинах давал разные байты. tools/symbolize.sh печатает строки
 # от корня репозитория.
 add_compile_options("-ffile-prefix-map=${PROJ}/=")
+# Каталог компиляции в символах — «.»: иначе карта путей делает его
+# build/windows/cmake, и разбор адресов клеит его к пути исходника
+# (несуществующий build/windows/cmake/app/…). Флаг есть только у clang
+# (им собираются Windows и hostcheck); с GCC строки — с каталогом сборки.
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    add_compile_options("-fdebug-compilation-dir=.")
+endif()
 
 # Без SDL3 собирается игра только для прогона без окна
 # (galdhold --headless N): так её кадры проверяет hostcheck на lavapipe,
