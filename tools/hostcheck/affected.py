@@ -17,7 +17,10 @@
                   project.affected-selfcheck (DECISIONS.md, Р21)
 
 Изменения — коммиты ветки от общего предка, правки рабочего дерева и
-новые файлы. Каждый файл относится к подсистеме, подсистема — к
+новые файлы. Под DP Verify (run.sh --affected → dpv run affected,
+делегирование) — его список: файл из DPV_CHANGED (путь на строку), а
+без него — его база DPV_BASE; так выбор DP Verify и выбор здесь
+считают одни и те же изменения (в том числе с dpv … --files и --base). Каждый файл относится к подсистеме, подсистема — к
 проверкам:
 
 - полный прогон (hostcheck.sh) — случаи из «Когда полный hostcheck»
@@ -868,6 +871,16 @@ def self_check():
     return 0
 
 
+def dpv_changes():
+    """Изменения, которые посчитал DP Verify при делегировании (F-10 его ТЗ):
+    (файлы, None) из DPV_CHANGED, (None, база) из DPV_BASE или (None, None)."""
+    listed = os.environ.get("DPV_CHANGED", "")
+    if listed and os.path.isfile(listed):
+        with open(listed, encoding="utf-8") as f:
+            return [line.rstrip("\n") for line in f if line.strip()], None
+    return None, os.environ.get("DPV_BASE") or None
+
+
 def main():
     args = sys.argv[1:]
     if args == ["--self-check"]:
@@ -885,6 +898,8 @@ def main():
             print(f"affected: неизвестный ключ {a} (есть --base REF, --plan, --files Ф…, --self-check)")
             return 2
 
+    if files is None and ref is None:
+        files, ref = dpv_changes()
     if files is not None:
         files = [f[2:] if f.startswith("./") else f for f in files]
         paths, base_name = [(f, file_status(f)) for f in files], "списка"
