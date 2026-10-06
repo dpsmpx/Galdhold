@@ -17,7 +17,9 @@ namespace save {
 enum class SlotState : u8 {
     Empty,          ///< в слоте ничего нет
     Ready,          ///< мир цел и читается этой версией игры
-    OtherVersion,   ///< мир цел, но записан другой версией формата
+    TooOld,         ///< мир цел, но записан прошлым форматом, которого эта версия не читает
+    TooNew,         ///< мир цел, но записан более новой версией игры
+    OtherGenerator, ///< формат тот, а мир построен другим генератором (Р19)
     Damaged,        ///< в слоте что-то лежит, а мир не собрать
 };
 
@@ -28,7 +30,14 @@ struct SlotMeta {
     /// цел, пусть и другой версии (state).
     bool exists       = false;
     SlotState state   = SlotState::Empty;
-    u32  version      = 0;
+    u32  version      = 0;   ///< версия формата тел (её ведёт игра)
+    /// Версия генератора мира (DECISIONS Р19) — отдельно от формата:
+    /// мир хранится правками поверх генерации по зерну, и другой
+    /// генератор дал бы под ними другую землю. 0 — не задана.
+    u32  generator    = 0;
+    /// Разметка манифеста, которой мир записан (world_catalog.h). Не
+    /// та, что у этой версии, — читаются только версия и генератор.
+    u32  layout       = 0;
     u32  profileId    = 0;
     u32  slotId       = 0;
     u64  seed         = 0;
@@ -40,9 +49,14 @@ struct SlotMeta {
     char playerName[32] = {};
     char worldName[32]  = {};
 
+    /// Мир записан не этой версией игры: другой формат или генератор.
+    bool foreign() const {
+        return state == SlotState::TooOld || state == SlotState::TooNew ||
+               state == SlotState::OtherGenerator;
+    }
     /// Мир открывается этой версией игры. state помечает беду (другая
     /// версия, повреждён); целый мир без пометки — открывается.
-    bool openable() const { return exists && state != SlotState::OtherVersion; }
+    bool openable() const { return exists && !foreign(); }
     /// В слоте ничего нет: ни мира, ни его обломков.
     bool empty() const { return !exists && state != SlotState::Damaged; }
 };
@@ -85,8 +99,12 @@ public:
     /// baseDir — ANativeActivity::internalDataPath.
     /// Создаёт `baseDir/saves/` при необходимости. version — версия
     /// формата, которую читает игра: мир другой версии в списке —
-    /// SlotState::OtherVersion; 0 — любая.
-    void init(const char* baseDir, u32 version = 0);
+    /// SlotState::TooOld или TooNew; generator — версия генератора
+    /// мира: другой — SlotState::OtherGenerator. 0 — любая.
+    void init(const char* baseDir, u32 version = 0, u32 generator = 0);
+    /// Состояние целого мира с манифестом этой разметки: версия
+    /// формата, потом генератор.
+    SlotState stateOf(const SlotMeta& m) const;
 
     SaveSlot slot(u32 profile, u32 slot) const;
 
@@ -98,10 +116,12 @@ public:
     const std::string& savesDir()   const { return savesDir_; }
     bool               initialized()const { return initialized_; }
     u32                version()    const { return version_; }
+    u32                generator()  const { return generator_; }
 
 private:
     std::string savesDir_;
     u32         version_     = 0;
+    u32         generator_   = 0;
     bool        initialized_ = false;
 };
 

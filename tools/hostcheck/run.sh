@@ -758,23 +758,34 @@ if ! "$OUT/rivercheck"; then
     exit 1
 fi
 
-# ---- один мир на Linux и Windows ----
+# ---- отпечаток генерации; один мир на Linux и Windows ----
 # Сохранение — правки поверх генерации по зерну (Р10): мир с другой
-# землёй принял бы их мимо (WINDOWS_PRODUCT_AUDIT.md, Н19). Правка
-# генератора (world/) — полный прогон, и здесь она сверяется с Windows:
-# tools/worldhash одними флагами выпуска под Linux и MinGW-w64 под Wine.
-# Без MinGW-w64 или Wine шаг пропускается со словами — их ставят пакеты
-# задания windows в build.yml (их же требует tools/windows/check.sh).
+# землёй принял бы их мимо. Правка генератора (world/) — полный прогон,
+# и здесь:
+#   - отпечаток генерации на Linux сверяется с записанным вместе с
+#     версией генератора (tools/worldhash/fingerprint.txt, DECISIONS
+#     Р19): мир изменился, а world::GENERATOR_VERSION — нет, — провал;
+#   - с MinGW-w64 и Wine — тот же мир на Windows (WINDOWS_PRODUCT_AUDIT.md,
+#     Н19): tools/worldhash одними флагами выпуска под обе цели. Без них
+#     эта половина пропускается со словами — их ставят пакеты задания
+#     windows в build.yml (их же требует tools/windows/check.sh).
 if [ -d /usr/lib/gcc/x86_64-w64-mingw32 ] &&
    { command -v wine64 >/dev/null 2>&1 || [ -x /usr/lib/wine/wine64 ]; }; then
-    echo "==> Один мир на Linux и Windows..."
+    echo "==> Отпечаток генерации; один мир на Linux и Windows..."
     if ! "$PROJ/tools/worldhash/run.sh" linux windows > "$OUT/worldhash.log" 2>&1; then
-        echo "✗ Мир на Windows другой, чем на Linux:"
+        echo "✗ Отпечаток генерации или мир на Windows разошёлся:"
         tail -20 "$OUT/worldhash.log" | sed 's/^/    /'
         exit 1
     fi
-    echo "✓ мир Windows (под Wine) равен миру Linux: $(grep -m1 'итог' "$OUT/worldhash.log" | sed 's/^ *итог: //')"
+    echo "✓ отпечаток генерации тот же, что записан ($(head -1 "$PROJ/tools/worldhash/fingerprint.txt")); мир Windows (под Wine) равен миру Linux: $(grep -m1 'итог' "$OUT/worldhash.log" | sed 's/^ *итог: //')"
 else
+    echo "==> Отпечаток генерации..."
+    if ! "$PROJ/tools/worldhash/run.sh" linux > "$OUT/worldhash.log" 2>&1; then
+        echo "✗ Отпечаток генерации разошёлся:"
+        tail -20 "$OUT/worldhash.log" | sed 's/^/    /'
+        exit 1
+    fi
+    echo "✓ отпечаток генерации тот же, что записан ($(head -1 "$PROJ/tools/worldhash/fingerprint.txt"))"
     echo "==> Один мир на Linux и Windows: пропущено (нет MinGW-w64 или Wine;"
     echo "    apt-get install -y g++-mingw-w64-x86-64-posix wine64)"
 fi

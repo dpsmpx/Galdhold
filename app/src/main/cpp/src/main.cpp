@@ -697,9 +697,7 @@ struct Engine final : platform::App {
                 const save::SlotMeta last =
                     saveMgr.slots().scan((u32)st.lastProfile, (u32)st.lastSlot);
                 if (!last.empty() && !last.openable())
-                    bootNotice_ = last.state == save::SlotState::OtherVersion
-                                      ? cfg::StrKey::Save_LastOtherVersion
-                                      : cfg::StrKey::Save_LastDamaged;
+                    bootNotice_ = save::slotProblem(last.state).last;
             }
         }
 

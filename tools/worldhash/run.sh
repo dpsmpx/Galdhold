@@ -18,6 +18,14 @@
 #
 # Разошлось — код 1, и для каждой цели — чанки и число разных блоков
 # (compare.py по --dump). Вывод — build/worldhash/.
+#
+# Отпечаток генерации (DECISIONS Р19): вывод Linux x86_64 сверяется с
+# записанным в fingerprint.txt вместе с версией генератора
+# (world::GENERATOR_VERSION, world/terrain.h). Мир изменился, а версия
+# та же, — код 1: подними версию или верни поведение; версию подняли —
+# запиши отпечаток заново:
+#
+#   tools/worldhash/run.sh --record
 # ============================================================
 set -u
 PROJ="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -26,8 +34,16 @@ TP="$PROJ/third_party"
 OUT="$PROJ/build/worldhash"
 mkdir -p "$OUT"
 
-TARGETS=("$@")
-[ ${#TARGETS[@]} -eq 0 ] && TARGETS=(linux windows)
+RECORD=0
+TARGETS=()
+for a in "$@"; do
+    case "$a" in
+        --record) RECORD=1 ;;
+        *) TARGETS+=("$a") ;;
+    esac
+done
+[ ${#TARGETS[@]} -eq 0 ] && { [ "$RECORD" -eq 1 ] && TARGETS=(linux) || TARGETS=(linux windows); }
+FINGERPRINT="$PROJ/tools/worldhash/fingerprint.txt"
 
 # Флаги — как у игры в выпуске (app/src/main/cpp/CMakeLists.txt,
 # tools/desktop/CMakeLists.txt): -ffast-math разрешает слияние a*b+c в
@@ -75,6 +91,31 @@ LINUX="$(build linux)" || { echo "worldhash: Linux не собрался"; exit 
 REF="$(run linux "$LINUX")"
 echo "linux x86_64:"; printf '%s\n' "$REF" | sed 's/^/  /'
 fail=0
+
+# ---- Отпечаток генерации против записанного ----
+if [ "$RECORD" -eq 1 ]; then
+    printf '%s\n' "$REF" > "$FINGERPRINT"
+    echo "  отпечаток записан: tools/worldhash/fingerprint.txt ($(head -1 "$FINGERPRINT"))"
+elif [ ! -f "$FINGERPRINT" ]; then
+    echo "  FAIL отпечатка нет: tools/worldhash/fingerprint.txt — tools/worldhash/run.sh --record"
+    fail=1
+else
+    WANT="$(cat "$FINGERPRINT")"
+    if [ "$REF" = "$WANT" ]; then
+        echo "  ok   отпечаток генерации тот же, что записан ($(head -1 "$FINGERPRINT"))"
+    elif [ "$(printf '%s\n' "$REF" | head -1)" != "$(head -1 "$FINGERPRINT")" ]; then
+        echo "  FAIL версия генератора другая ($(head -1 "$FINGERPRINT") → $(printf '%s\n' "$REF" | head -1)):"
+        echo "       запиши отпечаток новой версии — tools/worldhash/run.sh --record"
+        fail=1
+    else
+        echo "  FAIL генерация изменилась, а версия генератора та же ($(head -1 "$FINGERPRINT")):"
+        echo "       у того же зерна другой мир — правки игрока легли бы на другую землю"
+        echo "       (DECISIONS Р19). Подними GENERATOR_VERSION (world/terrain.h) и запиши"
+        echo "       отпечаток (tools/worldhash/run.sh --record) или верни поведение."
+        diff <(printf '%s\n' "$WANT") <(printf '%s\n' "$REF") | sed 's/^/       /'
+        fail=1
+    fi
+fi
 for t in "${TARGETS[@]}"; do
     [ "$t" = linux ] && continue
     exe="$(build "$t")" || { echo "worldhash: $t не собрался"; fail=1; continue; }
