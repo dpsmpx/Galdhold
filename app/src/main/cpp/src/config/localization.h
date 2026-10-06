@@ -209,12 +209,10 @@ enum class StrKey : u16 {
     // Мир не открылся или не записался — словами игрока и с тем, что
     // делать, а не «Corrupted data» строкой статуса (DECISIONS Р19,
     // docs/direction/SAVE_COMPATIBILITY.md, 1.1).
-    // Другая версия — тремя случаями (Р19): мир старой версии игры,
-    // мир новее этой версии, мир другого генератора.
-    Save_LoadNotFound, Save_LoadTooOld, Save_LoadTooNew, Save_LoadOtherGenerator,
-    Save_LoadDamaged, Save_LoadReadError, Save_WriteFailed, Save_NoFreeSlot,
-    World_Damaged, World_TooOld, World_TooNew, World_OtherGenerator,
-    Save_LastTooOld, Save_LastTooNew, Save_LastOtherGenerator, Save_LastDamaged,
+    Save_LoadNotFound, Save_LoadOtherVersion, Save_LoadDamaged,
+    Save_LoadReadError, Save_WriteFailed, Save_NoFreeSlot,
+    World_Damaged, World_OtherVersion,
+    Save_LastOtherVersion, Save_LastDamaged,
     // Почему мир не выгрузился в файл или не загрузился из него.
     Transfer_NoSource, Transfer_NoTarget, Transfer_ReadError,
     Transfer_WriteError, Transfer_BadFile,

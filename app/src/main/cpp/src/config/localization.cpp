@@ -328,13 +328,8 @@ static const char* EN[STR_KEY_COUNT] = {
     /* Notif_Imported */      "World imported",
     /* Notif_ImportFailed */  "Import failed",
     /* Save_LoadNotFound */   "The world was not found: its slot is empty.",
-    /* Save_LoadTooOld */     "This world was saved by an older version of the game, "
+    /* Save_LoadOtherVersion */ "This world was saved by another version of the game, "
                               "and this version cannot open it. Its files were not changed.",
-    /* Save_LoadTooNew */     "This world was saved by a newer version of the game. "
-                              "Update the game to open it. Its files were not changed.",
-    /* Save_LoadOtherGenerator */ "This world was built by another version of the world "
-                              "generator: its land would not match the changes made in it. "
-                              "Its files were not changed.",
     /* Save_LoadDamaged */    "The world is damaged and cannot be opened. "
                               "Its files were not changed.",
     /* Save_LoadReadError */  "The world could not be read from storage. "
@@ -345,18 +340,10 @@ static const char* EN[STR_KEY_COUNT] = {
                               "Delete a world you do not need on the Worlds screen: "
                               "the game never writes over a taken slot by itself.",
     /* World_Damaged */       "Damaged world",
-    /* World_TooOld */        "Older game version",
-    /* World_TooNew */        "Newer game version",
-    /* World_OtherGenerator */ "Other world generator",
-    /* Save_LastTooOld */     "The last world did not open: it was saved by an older "
+    /* World_OtherVersion */  "Another game version",
+    /* Save_LastOtherVersion */ "The last world did not open: it was saved by another "
                               "version of the game. It stays in the list of worlds, "
                               "its files were not changed.",
-    /* Save_LastTooNew */     "The last world did not open: it was saved by a newer "
-                              "version of the game — update the game. It stays in the "
-                              "list of worlds, its files were not changed.",
-    /* Save_LastOtherGenerator */ "The last world did not open: it was built by another "
-                              "version of the world generator. It stays in the list of "
-                              "worlds, its files were not changed.",
     /* Save_LastDamaged */    "The last world did not open: it is damaged. It stays in "
                               "the list of worlds, its files were not changed.",
     /* Transfer_NoSource */   "the slot is empty",
@@ -720,13 +707,8 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Notif_Imported */      "Мир загружен",
     /* Notif_ImportFailed */  "Загрузить не вышло",
     /* Save_LoadNotFound */   "Мир не найден: слот пуст.",
-    /* Save_LoadTooOld */     "Этот мир сохранён старой версией игры, и эта версия "
+    /* Save_LoadOtherVersion */ "Этот мир сохранён другой версией игры, и эта версия "
                               "его не открывает. Файлы мира не тронуты.",
-    /* Save_LoadTooNew */     "Этот мир сохранён более новой версией игры. Обновите "
-                              "игру, чтобы открыть его. Файлы мира не тронуты.",
-    /* Save_LoadOtherGenerator */ "Этот мир построен другой версией генератора: земля "
-                              "в нём не сошлась бы с тем, что в нём изменено. Файлы "
-                              "мира не тронуты.",
     /* Save_LoadDamaged */    "Мир повреждён и не открывается. Файлы мира не тронуты.",
     /* Save_LoadReadError */  "Мир не прочитался с диска. Файлы мира не тронуты.",
     /* Save_WriteFailed */    "Мир не сохранился: запись на диск не удалась. "
@@ -735,16 +717,9 @@ static const char* RU[STR_KEY_COUNT] = {
                               "ненужный мир на экране миров — занятый слот игра "
                               "сама не переписывает.",
     /* World_Damaged */       "Повреждённый мир",
-    /* World_TooOld */        "Старая версия игры",
-    /* World_TooNew */        "Новее этой версии",
-    /* World_OtherGenerator */ "Другой генератор мира",
-    /* Save_LastTooOld */     "Прошлый мир не открылся: он сохранён старой версией "
+    /* World_OtherVersion */  "Другая версия игры",
+    /* Save_LastOtherVersion */ "Прошлый мир не открылся: он сохранён другой версией "
                               "игры. Он остался в списке миров, файлы не тронуты.",
-    /* Save_LastTooNew */     "Прошлый мир не открылся: он сохранён более новой версией "
-                              "игры — обновите игру. Он остался в списке миров, файлы "
-                              "не тронуты.",
-    /* Save_LastOtherGenerator */ "Прошлый мир не открылся: он построен другой версией "
-                              "генератора. Он остался в списке миров, файлы не тронуты.",
     /* Save_LastDamaged */    "Прошлый мир не открылся: он повреждён. Он остался в "
                               "списке миров, файлы не тронуты.",
     /* Transfer_NoSource */   "слот пуст",

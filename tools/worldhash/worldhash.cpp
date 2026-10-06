@@ -14,11 +14,6 @@
 // у начала пути. tools/windows/check.sh собирает её под Linux и под
 // Windows одними флагами игры и сравнивает вывод построчно.
 //
-// Первая строка — версия генератора (world::GENERATOR_VERSION,
-// DECISIONS Р19). Вывод на Linux x86_64 записан в fingerprint.txt: мир
-// изменился, а версия — нет, — run.sh скажет «подними версию» (шаг
-// hostcheck «Отпечаток генерации»).
-//
 //   worldhash              — по зерну строка с хешем и итог
 //   worldhash --chunks     — и хеш каждого чанка: где именно разошлось
 //   worldhash --dump КАТ   — и воксели каждого чанка файлом в каталог:
@@ -85,7 +80,6 @@ int main(int argc, char** argv) {
     const u64 SEEDS[] = { 1ull, 0x5150Bull, 0x600DBEEFull, 0xC0FFEE1234567890ull };
     const std::vector<Coord> coords = chunkList();
 
-    std::printf("генератор %u\n", (unsigned)GENERATOR_VERSION);
     Hash all;
     std::vector<TerrainGenerator::Column> cols;
     for (const u64 seed : SEEDS) {

@@ -5,7 +5,6 @@
 #include "save_manager.h"
 #include "world_catalog.h"
 #include "../world/world_spec.h"
-#include "../world/terrain.h"
 #include "save_player.h"
 #include "save_npc.h"
 #include "save_inventory.h"
@@ -28,9 +27,7 @@ config::StrKey problemText(SaveStatus st, bool writing) {
     if (writing) return StrKey::Save_WriteFailed;
     switch (st) {
         case SaveStatus::FileNotFound:       return StrKey::Save_LoadNotFound;
-        case SaveStatus::TooOld:             return StrKey::Save_LoadTooOld;
-        case SaveStatus::TooNew:             return StrKey::Save_LoadTooNew;
-        case SaveStatus::OtherGenerator:     return StrKey::Save_LoadOtherGenerator;
+        case SaveStatus::UnsupportedVersion: return StrKey::Save_LoadOtherVersion;
         case SaveStatus::ReadError:          return StrKey::Save_LoadReadError;
         case SaveStatus::BadMagic:
         case SaveStatus::CorruptedData:
@@ -39,23 +36,6 @@ config::StrKey problemText(SaveStatus st, bool writing) {
         case SaveStatus::Ok:                 break;
     }
     return StrKey::Save_LoadDamaged;
-}
-
-SlotProblem slotProblem(SlotState st) {
-    using config::StrKey;
-    switch (st) {
-        case SlotState::TooOld:
-            return { StrKey::World_TooOld, StrKey::Save_LoadTooOld, StrKey::Save_LastTooOld };
-        case SlotState::TooNew:
-            return { StrKey::World_TooNew, StrKey::Save_LoadTooNew, StrKey::Save_LastTooNew };
-        case SlotState::OtherGenerator:
-            return { StrKey::World_OtherGenerator, StrKey::Save_LoadOtherGenerator,
-                     StrKey::Save_LastOtherGenerator };
-        case SlotState::Empty:
-        case SlotState::Ready:
-        case SlotState::Damaged: break;
-    }
-    return { StrKey::World_Damaged, StrKey::Save_LoadDamaged, StrKey::Save_LastDamaged };
 }
 
 config::StrKey transferText(TransferStatus st) {
@@ -72,10 +52,9 @@ config::StrKey transferText(TransferStatus st) {
 }
 
 void SaveManager::init(const char* baseDir) {
-    // Список слотов знает версию формата игры и генератора мира: мир
-    // другой версии помечается в нём заранее, а не только при попытке
-    // открыть.
-    slotMgr_.init(baseDir, SAVE_VERSION, world::GENERATOR_VERSION);
+    // Список слотов знает версию формата игры: мир другой версии
+    // помечается в нём заранее, а не только при попытке открыть.
+    slotMgr_.init(baseDir, SAVE_VERSION);
     initialized_ = true;
 }
 
@@ -170,7 +149,6 @@ SaveStatus SaveManager::save(const SaveSlot& slot,
     SlotMeta meta{};
     meta.exists      = true;
     meta.version     = SAVE_VERSION;
-    meta.generator   = world::GENERATOR_VERSION;
     meta.profileId   = slot.profile();
     meta.slotId      = slot.slot();
     meta.seed        = worldSeed;
@@ -299,8 +277,7 @@ SaveStatus SaveManager::read(const SaveSlot& slot, LoadedSave& out) const {
 
     // Весь каталог — до того, как трогать мир: часть, не сошедшаяся с
     // манифестом, отменяет загрузку целиком.
-    if (const SaveStatus st = readCatalog(slot.path(), SAVE_VERSION, out.meta, out.parts,
-                                          world::GENERATOR_VERSION);
+    if (const SaveStatus st = readCatalog(slot.path(), SAVE_VERSION, out.meta, out.parts);
         st != SaveStatus::Ok)
     {
         LOGW("Save: %s не читается — %s", slot.path().c_str(), statusString(st));

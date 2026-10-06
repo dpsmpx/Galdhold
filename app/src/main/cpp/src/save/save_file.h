@@ -20,22 +20,12 @@ enum class SaveStatus : u8 {
     ReadError,
     WriteError,
     BadMagic,
-    /// Записан прошлой версией формата, которую эта версия не читает.
-    TooOld,
-    /// Записан более новой версией игры: эта его не понимает.
-    TooNew,
-    /// Формат тот, а мир построен другим генератором (DECISIONS Р19):
-    /// правки игрока легли бы на другую землю.
-    OtherGenerator,
+    UnsupportedVersion,
     CorruptedData,
     ChecksumMismatch,
 };
 
 const char* statusString(SaveStatus s);
-
-/// Версия записи got против версии expected, которую читает игра:
-/// Ok — та же, TooOld — старше, TooNew — новее.
-SaveStatus versionStatus(u32 got, u32 expected);
 
 /// Поля заголовка, которые задаёт тот, кто сохраняет.
 struct SaveFileHeader {
@@ -56,8 +46,7 @@ SaveStatus writeSaveFile(const std::string& path, const SaveFileHeader& header,
                          const std::vector<u8>& body, u32* outChecksum = nullptr);
 
 /// Прочитать файл: проверить магию, версию (ровно `expectedVersion` —
-/// лучше честно отказать, чем прочитать со сдвигом; старше — TooOld,
-/// новее — TooNew), контрольную
+/// лучше честно отказать, чем прочитать со сдвигом), контрольную
 /// сумму и распаковать тело. `header` заполняется и при отказе по
 /// версии.
 SaveStatus readSaveFile(const std::string& path, u32 expectedVersion,

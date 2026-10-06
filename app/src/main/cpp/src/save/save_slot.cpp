@@ -41,11 +41,10 @@ void SaveSlot::removeFiles() const {
 // ============================================================
 // SaveSlotManager
 // ============================================================
-void SaveSlotManager::init(const char* baseDir, u32 version, u32 generator) {
+void SaveSlotManager::init(const char* baseDir, u32 version) {
     savesDir_ = baseDir ? baseDir : "/tmp";
     savesDir_ += "/saves";
     version_ = version;
-    generator_ = generator;
 
     sys::makeDir(savesDir_.c_str());
 
@@ -57,30 +56,14 @@ SaveSlot SaveSlotManager::slot(u32 profile, u32 slot) const {
     return SaveSlot(savesDir_, profile, slot);
 }
 
-SlotState SaveSlotManager::stateOf(const SlotMeta& m) const {
-    if (version_ != 0 && m.version != version_)
-        return m.version < version_ ? SlotState::TooOld : SlotState::TooNew;
-    if (generator_ != 0 && m.generator != generator_) return SlotState::OtherGenerator;
-    return SlotState::Ready;
-}
-
 SlotMeta SaveSlotManager::scan(u32 profile, u32 s) const {
     const SaveSlot sl = slot(profile, s);
     SlotMeta m;
-    if (sl.readMeta(m)) {
-        // Манифест другой разметки — мир другой версии движка: части
-        // по нему не сверить, но цел и сам манифест, и видно, старше
-        // мир или новее. Пустым такой слот не показать.
-        if (m.layout != catalogLayout()) {
-            m.exists = true;
-            m.state = m.layout < catalogLayout() ? SlotState::TooOld : SlotState::TooNew;
-            return m;
-        }
-        if (sl.exists()) {
-            m.exists = true;
-            m.state = stateOf(m);
-            return m;
-        }
+    if (sl.exists() && sl.readMeta(m)) {
+        m.exists = true;
+        m.state = (version_ == 0 || m.version == version_) ? SlotState::Ready
+                                                          : SlotState::OtherVersion;
+        return m;
     }
     // Манифест испорчен или части нет, но файлы лежат: это чей-то мир,
     // и пустым его не показать — запись туда стёрла бы его без вопроса.

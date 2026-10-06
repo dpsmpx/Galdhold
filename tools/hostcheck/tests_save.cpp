@@ -1354,12 +1354,6 @@ void testFailedLoadKeepsOpenWorld() {
     const save::SaveSlot other = mgr.slots().slot(0, 1);
     const save::SaveSlot broken = mgr.slots().slot(0, 2);
     const save::SaveSlot garbled = mgr.slots().slot(1, 0);
-    // Другая версия — тремя случаями (Р19) и манифестом другой
-    // разметки: прошлой и будущей.
-    const save::SaveSlot old = mgr.slots().slot(1, 2);
-    const save::SaveSlot gen = mgr.slots().slot(2, 0);
-    const save::SaveSlot oldLayout = mgr.slots().slot(2, 1);
-    const save::SaveSlot newLayout = mgr.slots().slot(2, 2);
     check(mgr.slots().scan(0, 0).state == save::SlotState::Empty &&
               mgr.slots().scan(0, 0).empty() && !mgr.slots().scan(0, 0).openable(),
           "пустой слот — пуст");
@@ -1379,53 +1373,9 @@ void testFailedLoadKeepsOpenWorld() {
               "мир другой версии записан");
     }
     const save::SlotMeta otherMeta = mgr.slots().scan(0, 1);
-    check(otherMeta.exists && otherMeta.state == save::SlotState::TooNew &&
+    check(otherMeta.exists && otherMeta.state == save::SlotState::OtherVersion &&
               !otherMeta.openable() && std::string(otherMeta.worldName) == "Будущий",
-          "мир более новой версии виден с именем и помечен «новее» — до попытки открыть");
-    {
-        save::SlotMeta m{};
-        m.version = save::SAVE_VERSION - 1;
-        m.generator = world::GENERATOR_VERSION;
-        m.seed = SEED;
-        std::vector<save::CatalogPart> parts{ { "world", { 1, 2, 3 } } };
-        check(save::writeCatalog(old.path(), m, parts) == save::SaveStatus::Ok,
-              "мир прошлой версии записан");
-        m.version = save::SAVE_VERSION;
-        m.generator = world::GENERATOR_VERSION + 1;
-        check(save::writeCatalog(gen.path(), m, parts) == save::SaveStatus::Ok,
-              "мир другого генератора записан");
-    }
-    check(mgr.slots().scan(1, 2).state == save::SlotState::TooOld &&
-              !mgr.slots().scan(1, 2).openable(),
-          "мир прошлой версии помечен «старый»");
-    check(mgr.slots().scan(2, 0).state == save::SlotState::OtherGenerator &&
-              !mgr.slots().scan(2, 0).openable() && mgr.slots().scan(2, 0).exists,
-          "мир того же формата, но другого генератора помечен — Р19: генератор отдельно");
-    // Манифест другой разметки — от прошлой и от будущей версии движка:
-    // его постоянное начало (подпись, разметка, версия, генератор)
-    // читается любой версией. Разметка правится в настоящем манифесте,
-    // сумма — заново.
-    auto relayout = [&](const save::SaveSlot& sl, u32 layout) {
-        check(saveTo(sl.profile(), sl.slot()), "мир для другой разметки сохранён");
-        const std::string path = sl.path() + "/" + save::CATALOG_MANIFEST;
-        std::ifstream in(path, std::ios::binary);
-        std::vector<u8> b((std::istreambuf_iterator<char>(in)), {});
-        in.close();
-        if (b.size() < 12) return;
-        for (u32 k = 0; k < 4; ++k) b[4 + k] = (u8)(layout >> (8 * k));
-        const u32 crc = save::crc32_compute(b.data(), b.size() - 4);
-        for (u32 k = 0; k < 4; ++k) b[b.size() - 4 + k] = (u8)(crc >> (8 * k));
-        std::ofstream out(path, std::ios::binary | std::ios::trunc);
-        out.write((const char*)b.data(), (std::streamsize)b.size());
-    };
-    relayout(oldLayout, save::catalogLayout() - 1);
-    relayout(newLayout, save::catalogLayout() + 1);
-    check(mgr.slots().scan(2, 1).state == save::SlotState::TooOld &&
-              mgr.slots().scan(2, 1).exists && !mgr.slots().scan(2, 1).empty(),
-          "манифест прошлой разметки — мир «старый», а не повреждённый и не пустой");
-    check(mgr.slots().scan(2, 2).state == save::SlotState::TooNew &&
-              mgr.slots().scan(2, 2).version == save::SAVE_VERSION,
-          "манифест будущей разметки — мир «новее», версия прочитана из постоянного начала");
+          "мир другой версии виден с именем и помечен — до попытки открыть");
 
     check(saveTo(0, 2), "третий мир сохранён");
     {
@@ -1450,9 +1400,7 @@ void testFailedLoadKeepsOpenWorld() {
     save::SlotMeta all[save::SaveSlotManager::NUM_PROFILES][save::SaveSlotManager::NUM_SLOTS];
     mgr.slots().scanAll(all);
     check(all[0][0].state == save::SlotState::Ready &&
-              all[0][1].state == save::SlotState::TooNew &&
-              all[1][2].state == save::SlotState::TooOld &&
-              all[2][0].state == save::SlotState::OtherGenerator &&
+              all[0][1].state == save::SlotState::OtherVersion &&
               all[0][2].state == save::SlotState::Damaged &&
               all[1][0].state == save::SlotState::Damaged &&
               all[1][1].state == save::SlotState::Empty,
@@ -1462,17 +1410,8 @@ void testFailedLoadKeepsOpenWorld() {
     u64 seed = 0;
     check(save::continueWorld(mgr.slots(), 0, 0, seed) && seed == SEED,
           "мир этой версии продолжается");
-    check(!save::continueWorld(mgr.slots(), 0, 1, seed) &&
-              !save::continueWorld(mgr.slots(), 1, 2, seed) &&
-              !save::continueWorld(mgr.slots(), 2, 0, seed) &&
-              !save::continueWorld(mgr.slots(), 2, 2, seed),
-          "мир другой версии и другого генератора не продолжается: его зерно дало бы мир без правок");
-    {
-        u32 fp = 9, fs = 9;
-        check(save::firstFreeSlot(mgr.slots(), fp, fs) && !(fp == 0 && fs == 1) &&
-                  !(fp == 1 && fs == 2) && !(fp == 2 && fs == 0) && fp < 2,
-              "мир другой версии слот не освобождает: новому миру он не отдаётся");
-    }
+    check(!save::continueWorld(mgr.slots(), 0, 1, seed),
+          "мир другой версии не продолжается: его зерно дало бы мир без правок");
     check(!save::continueWorld(mgr.slots(), 0, 2, seed), "повреждённый — тоже");
 
     // ---- 3. Чтение отказывает, ничего не тронув ----
@@ -1480,11 +1419,7 @@ void testFailedLoadKeepsOpenWorld() {
     // read() не получает ни мира, ни игрока — тронуть живое ему нечем;
     // проверяется, что и файлы слота те же.
     struct Case { const save::SaveSlot* slot; save::SaveStatus want; const char* what; };
-    for (const Case& c : { Case{ &other, save::SaveStatus::TooNew, "версия новее" },
-                           Case{ &old, save::SaveStatus::TooOld, "прошлая версия" },
-                           Case{ &gen, save::SaveStatus::OtherGenerator, "другой генератор" },
-                           Case{ &oldLayout, save::SaveStatus::TooOld, "прошлая разметка" },
-                           Case{ &newLayout, save::SaveStatus::TooNew, "будущая разметка" },
+    for (const Case& c : { Case{ &other, save::SaveStatus::UnsupportedVersion, "другая версия" },
                            Case{ &broken, save::SaveStatus::FileNotFound, "нет части" },
                            Case{ &garbled, save::SaveStatus::CorruptedData, "испорчен манифест" } }) {
         const auto before = snapshot(*c.slot);
@@ -1502,7 +1437,6 @@ void testFailedLoadKeepsOpenWorld() {
     {
         save::SlotMeta m{};
         m.version = save::SAVE_VERSION;
-        m.generator = world::GENERATOR_VERSION;
         m.seed = SEED + 1;
         std::vector<save::CatalogPart> parts{ { "world", { 1, 2, 3 } },
                                               { "participant_0", { 0 } } };
@@ -1551,8 +1485,7 @@ void testFailedLoadKeepsOpenWorld() {
         bool worded = true;
         for (const save::SaveStatus st : { save::SaveStatus::FileNotFound, save::SaveStatus::ReadError,
                                            save::SaveStatus::WriteError, save::SaveStatus::BadMagic,
-                                           save::SaveStatus::TooOld, save::SaveStatus::TooNew,
-                                           save::SaveStatus::OtherGenerator,
+                                           save::SaveStatus::UnsupportedVersion,
                                            save::SaveStatus::CorruptedData,
                                            save::SaveStatus::ChecksumMismatch })
             for (const bool writing : { false, true }) {
@@ -1583,34 +1516,13 @@ void testFailedLoadKeepsOpenWorld() {
     }
     config::settings().language = savedLang;
     config::L().setLanguage(savedTable);
-    check(save::problemText(save::SaveStatus::TooOld, false) == config::StrKey::Save_LoadTooOld &&
-              save::problemText(save::SaveStatus::TooNew, false) == config::StrKey::Save_LoadTooNew &&
-              save::problemText(save::SaveStatus::OtherGenerator, false) ==
-                  config::StrKey::Save_LoadOtherGenerator &&
+    check(save::problemText(save::SaveStatus::UnsupportedVersion, false) ==
+                  config::StrKey::Save_LoadOtherVersion &&
               save::problemText(save::SaveStatus::ChecksumMismatch, false) ==
                   config::StrKey::Save_LoadDamaged &&
               save::problemText(save::SaveStatus::WriteError, true) ==
                   config::StrKey::Save_WriteFailed,
-          "старый мир, мир новее, другой генератор, повреждение и запись — каждое своей фразой");
-    // Пометка, фраза на касание и фраза при запуске — одной таблицей,
-    // у каждого состояния свои и на обоих языках.
-    for (const config::Language lang : { config::Language::Russian, config::Language::English }) {
-        config::L().setLanguage(lang);
-        std::set<std::string> labels, taps, lasts;
-        for (const save::SlotState st : { save::SlotState::TooOld, save::SlotState::TooNew,
-                                          save::SlotState::OtherGenerator,
-                                          save::SlotState::Damaged }) {
-            const save::SlotProblem p = save::slotProblem(st);
-            labels.insert(config::T(p.label));
-            taps.insert(config::T(p.tap));
-            lasts.insert(config::T(p.last));
-        }
-        check(labels.size() == 4 && taps.size() == 4 && lasts.size() == 4,
-              lang == config::Language::Russian
-                  ? "старый, новее, другой генератор, повреждён — у каждого свои слова (RU)"
-                  : "старый, новее, другой генератор, повреждён — у каждого свои слова (EN)");
-    }
-    config::L().setLanguage(savedTable);
+          "другая версия, повреждение и запись — каждое своей фразой");
 
     // ---- 6. Проводка в main.cpp ----
     const std::string m = readSource("app/src/main/cpp/src/main.cpp");
@@ -1636,16 +1548,15 @@ void testFailedLoadKeepsOpenWorld() {
 
     // Прошлый мир при запуске не открылся — новый мир не молча: игрок
     // слышит это в главном меню.
-    const usize boot = m.find("bootNotice_ = save::slotProblem(last.state).last");
-    check(boot != std::string::npos &&
+    const usize boot = m.find("bootNotice_ = last.state == save::SlotState::OtherVersion");
+    check(boot != std::string::npos && m.find("Save_LastOtherVersion", boot) != std::string::npos &&
               m.find("ui->notify(cfg::T(bootNotice_)") != std::string::npos,
           "запуск: прошлый мир не открылся — игрок слышит это в главном меню");
 
     // ---- 7. Интерфейс помечает и не открывает ----
     const std::string ui = readSource("app/src/main/cpp/src/ui/ui_system_menu.cpp");
     check(ui.find("World_Damaged") != std::string::npos &&
-              ui.find("slotProblem(meta.state).label") != std::string::npos &&
-              ui.find("slotProblem(meta.state).tap") != std::string::npos &&
+              ui.find("World_OtherVersion") != std::string::npos &&
               ui.find("tellUnopenable(") != std::string::npos,
           "списки миров и сохранений помечают неоткрывающийся мир и говорят почему");
 

@@ -3850,10 +3850,8 @@ void testSaveFile() {
     check(r.profile == 1 && r.slot == 2 && r.seed == h.seed &&
           r.timestampMs == h.timestampMs && r.playtimeSec == 3600,
           "заголовок прочитан целым");
-    check(save::readSaveFile(path, 8, r, got) == save::SaveStatus::TooOld &&
-          r.version == 7, "старшая версия игры, файл прошлой — честный отказ «старый», версия названа");
-    check(save::readSaveFile(path, 6, r, got) == save::SaveStatus::TooNew,
-          "файл версии новее, чем читает игра, — отказ «новее»");
+    check(save::readSaveFile(path, 8, r, got) == save::SaveStatus::UnsupportedVersion &&
+          r.version == 7, "чужая версия — честный отказ, версия названа");
 
     // Размеры из заголовка сверяются с файлом до выделения памяти:
     // испорченный файл с телом «в 4 ГБ» просил столько памяти, и на
@@ -3954,7 +3952,6 @@ void testWorldCatalog() {
 
     save::SlotMeta meta;
     meta.version = 5;
-    meta.generator = 3;
     meta.seed = 0xC47A106ull;
     meta.playtimeSec = 12;
     std::snprintf(meta.worldName, sizeof(meta.worldName), "%s", "Каталог");
@@ -3984,13 +3981,8 @@ void testWorldCatalog() {
               got[2].name == "region_0_0" && got[2].body == parts[2].body &&
               back.seed == meta.seed && std::strcmp(back.worldName, "Каталог") == 0,
           "прочитано то, что записано, и метаданные при нём");
-    check(save::readCatalog(dir, 6, back, got) == save::SaveStatus::TooOld &&
-              save::readCatalog(dir, 4, back, got) == save::SaveStatus::TooNew,
-          "чужая версия тел — честный отказ: старше — «старый», новее — «новее»");
-    check(save::readCatalog(dir, 5, back, got, meta.generator + 1) ==
-                  save::SaveStatus::OtherGenerator && got.empty() &&
-              save::readCatalog(dir, 5, back, got, meta.generator) == save::SaveStatus::Ok,
-          "другой генератор мира — отказ до частей (Р19); тот же — читается");
+    check(save::readCatalog(dir, 6, back, got) == save::SaveStatus::UnsupportedVersion,
+          "чужая версия тел — честный отказ");
 
     // Меняется один регион — пишется один файл, старый убирается.
     parts[2].body[100] ^= 0x55;

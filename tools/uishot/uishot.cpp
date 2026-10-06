@@ -592,8 +592,7 @@ int main(int argc, char** argv) {
                 if (p * 3 + s == 7) { m.state = save::SlotState::Damaged; continue; }
                 if ((p * 3 + s) % 4 == 3) continue;       // пустые — тоже
                 m.exists = true;
-                // Пометка «другой генератор» — самая длинная из трёх.
-                m.state = p * 3 + s == 5 ? save::SlotState::OtherGenerator
+                m.state = p * 3 + s == 5 ? save::SlotState::OtherVersion
                                          : save::SlotState::Ready;
                 m.seed = 0x5150Bull + n * 7919ull;
                 m.playerLevel = 1 + n * 3;

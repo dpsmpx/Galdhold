@@ -60,24 +60,13 @@ SaveStatus writeCatalog(const std::string& dir, const SlotMeta& meta,
                         const std::vector<CatalogPart>& parts,
                         CatalogWriteStats* stats = nullptr, bool commit = true);
 
-/// Разметка манифеста этой версии движка (SlotMeta::layout).
-u32 catalogLayout();
-
-/// Прочитать только манифест — для списка слотов. true и манифест
-/// другой разметки (out.layout != catalogLayout()) — мир другой версии
-/// движка: известны только версия формата и генератора — из
-/// постоянного начала манифеста, которое не меняется ни в одной
-/// разметке.
+/// Прочитать только манифест — для списка слотов.
 bool readCatalogMeta(const std::string& dir, SlotMeta& out);
 
 /// Прочитать каталог: манифест и все части, каждая сверена с ним.
-/// Версия тел — ровно expectedVersion: старше — TooOld, новее —
-/// TooNew (и по разметке манифеста). expectedGenerator — версия
-/// генератора мира: другая — OtherGenerator; 0 — любая. При отказе
-/// meta заполнена тем, что известно, части не читаются.
+/// Версия тел — ровно expectedVersion.
 SaveStatus readCatalog(const std::string& dir, u32 expectedVersion,
-                       SlotMeta& meta, std::vector<CatalogPart>& parts,
-                       u32 expectedGenerator = 0);
+                       SlotMeta& meta, std::vector<CatalogPart>& parts);
 
 /// Мир в каталоге целиком: манифест читается и все его части на месте.
 bool catalogComplete(const std::string& dir);
