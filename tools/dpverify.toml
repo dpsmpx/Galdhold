@@ -21,9 +21,11 @@ provenance = "docs/PROVENANCE.md"
 foreign_projects = ["DPlang", "DPpass"]
 
 [budget]
+# full — по снимку 6 октября 2026: hostcheck на main за 29 мин в контейнере сессии
+# (4 ядра, объекты под санитайзерами — с нуля); с готовыми объектами — быстрее.
 static = "10s"
 affected = "5m"
-full = "20m"
+full = "30m"
 
 [affected]
 # Выбор целиком за affected.py (делегирование): любой файл — project.hostcheck --affected.
@@ -130,7 +132,8 @@ level = "full"
 paths = ["**"]
 affected_args = ["--affected"]
 requires = ["clang", "cmake", "ninja", "glslang", "lavapipe", "clang-rt"]
-timeout = "30m"
+# с запасом вдвое к холодному прогону (29 мин): тайм-аут — провал, а не пропуск
+timeout = "60m"
 summary = '^[✓✗] hostcheck: '
 
 # ---- исключения: записи о прошлом внутри живых файлов ----
