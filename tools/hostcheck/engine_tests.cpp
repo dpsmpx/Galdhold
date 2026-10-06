@@ -886,6 +886,31 @@ void testFrameBudgetControllers() {
         check(changed && slow.depth() == 1 && t >= AutoTune::WARMUP_SEC + AutoTune::WINDOW_SEC * 0.9f, m);
         for (f32 tt = 0.f; tt < 60.f; tt += 0.04f) slow.addFrame(40.f, floorMs, 0.04f, false, true, true);
         check(slow.depth() > 1, "кадров всё ещё меньше 30 — ниже по лестнице");
+        // Экран 60 Гц, кадр то в одно обновление, то в два: 70% по 33 мс
+        // и 30% по 50 мс — 26 кадров в секунду. Медиана интервала этого
+        // не видела (33 мс), а Р15 обещает кадры в секунду (журнал Redmi
+        // Note 13, 5 октября 2026).
+        AutoTune mixed;
+        mixed.reset(0, 20);
+        bool mixedDown = false;
+        f32 tm = 0.f;
+        for (u32 i = 0; tm < 30.f && !mixedDown; ++i) {
+            const f32 ms = (i % 10) < 3 ? 50.f : 1000.f / 30.f;
+            mixedDown = mixed.addFrame(ms, floorMs, ms / 1000.f, false, true, true);
+            tm += ms / 1000.f;
+        }
+        std::snprintf(m, sizeof(m), "70%% кадров по 33 мс и 30%% по 50 мс (26 в секунду) — "
+                      "ступень вниз (средний кадр окна %.1f мс)", (double)mixed.lastWindowMs());
+        check(mixedDown && mixed.depth() >= 1, m);
+        // Ровные 30 и два рывка по 300 мс в каждом окне — рывки мимо.
+        AutoTune hitch;
+        hitch.reset(0, 20);
+        for (u32 i = 0; i < 3600; ++i) {
+            const f32 ms = (i % 30) == 7 ? 300.f : 1000.f / 30.f;
+            hitch.addFrame(ms, floorMs, ms / 1000.f, false, false, true);
+        }
+        check(hitch.depth() == 0 && hitch.changes() == 0,
+              "ровные 30 кадров с редкими рывками — без смен: рывок графику не снижает");
         // Кадры загрузки в замер не идут.
         AutoTune busy;
         busy.reset(0, 20);

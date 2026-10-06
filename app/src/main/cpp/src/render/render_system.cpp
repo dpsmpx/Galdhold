@@ -392,7 +392,7 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
             LOGI("Графика: автонастройка — ступень %d из %zu (%s %s, медиана %s %.1f мс при бюджете %.1f мс)",
                  gs.tuneDepth, ladder_.size(), gs.tuneDepth > was ? "снижен" : "возвращён",
                  config::tuneKnobName(st.knob), timed ? "GPU" : "кадра",
-                 (double)tune_.lastMedianMs(), (double)budget);
+                 (double)tune_.lastWindowMs(), (double)budget);
         }
     } else if (gs.tuneDepth != 0 && !ladderSweep_.active()) {
         // Выключил — выбранная графика как есть. Развёртка лестницы
@@ -403,8 +403,9 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
     }
     // ---- Не меньше 30 кадров (Р15) ----
     //
-    // Страховка снизу при любом положении автонастройки: медиана
-    // показанных кадров за окно реже 30 в секунду — ступень вниз по
+    // Страховка снизу при любом положении автонастройки: показанных
+    // кадров за окно меньше 30 в секунду (средний интервал без рывков,
+    // AutoTune::INTERVAL_TRIM_FRAC) — ступень вниз по
     // той же лестнице. Меряется интервал показанного кадра, а не время
     // GPU: порог — о том, что видит игрок, и кадр, упёршийся в
     // процессор, ниже 30 тоже опускаться не должен. Предел 30,
@@ -426,9 +427,9 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
             const i32 lowered = (i32)std::max(floorDepth_, tuneDepth) -
                                 (i32)std::max(was, tuneDepth);
             if (lowered > 0) floorNotice_ += lowered;
-            LOGI("Графика: меньше %.0f кадров — страж %s до ступени %u из %zu (медиана кадра %.1f мс)",
+            LOGI("Графика: меньше %.0f кадров — страж %s до ступени %u из %zu (кадр в среднем %.1f мс)",
                  (double)FLOOR_FPS, floorDepth_ > was ? "снизил" : "вернул", floorDepth_,
-                 ladder_.size(), (double)floor_.lastMedianMs());
+                 ladder_.size(), (double)floor_.lastWindowMs());
         }
     } else if (floorDepth_ != 0) {
         floorDepth_ = 0;
