@@ -9,24 +9,23 @@ APK нет ни одной картинки, иконка приложения �
 появляются тексели, которых в нём не должно быть.
 
 Ловит по расширению и по сигнатуре содержимого — переименованный PNG
-не проходит. Без ключей проверяет файлы репозитория: отслеживаемые
-Git и новые, ещё не добавленные (кроме игнорируемых — третьих
-сторонних библиотек и каталогов сборки). С ключом --apk — содержимое
-собранных APK, с ключом --zip — архива сборки Windows
-(tools/windows/build.sh): туда картинку может положить и зависимость
-сборки, которой в репозитории нет.
+не проходит. С ключом --apk — содержимое собранных APK, с ключом
+--zip — архива сборки Windows (tools/windows/build.sh): туда картинку
+может положить и зависимость сборки, которой в репозитории нет.
 
-Исключение — только записью в ALLOWED с причиной: правку видно в
-истории, и решение о ней принимается осознанно.
+Файлы самого репозитория с 6 октября 2026 проверяет DP Verify —
+repo.layout с preset = "raster" в tools/dpverify.toml, тем же набором
+расширений и сигнатур (DECISIONS.md, Р21).
+
+Исключение — только записью в ALLOWED с причиной (в репозитории — ещё
+и [[waiver]] repo.layout в профиле DP Verify): правку видно в истории,
+и решение о ней принимается осознанно.
 """
 import os
-import subprocess
 import sys
 import zipfile
 
-PROJ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-# Путь (от корня репозитория или внутри APK) → почему он разрешён.
+# Путь внутри APK или архива → почему он разрешён.
 # Сейчас пусто, и так должно оставаться, пока нет веской причины.
 # Снимки и обложки для магазинов в репозитории не хранятся — они
 # загружаются в консоли площадок.
@@ -40,8 +39,6 @@ EXTENSIONS = {
     'ico', 'icns', 'qoi', 'avif', 'heic', 'heif', 'jxl', 'pcx', 'ppm', 'pgm',
     'pbm', 'pnm', 'sgi',
 }
-
-SKIP_DIRS = ('third_party/', 'build/', '.git/', '.gradle/', 'app/build/', '.cxx/')
 
 HEAD = 32  # байт начала файла хватает на любую сигнатуру ниже
 
@@ -98,41 +95,6 @@ def verdict(path, head, size):
     return None
 
 
-def repo_files():
-    try:
-        out = subprocess.run(['git', '-C', PROJ, 'ls-files', '-z', '--cached', '--others',
-                              '--exclude-standard'], capture_output=True, check=True)
-        return sorted({f for f in out.stdout.decode('utf-8', 'replace').split('\0') if f})
-    except (OSError, subprocess.CalledProcessError):
-        found = []
-        for root, dirs, names in os.walk(PROJ):
-            rel_root = os.path.relpath(root, PROJ)
-            dirs[:] = [d for d in dirs
-                       if not (os.path.normpath(os.path.join(rel_root, d)) + '/').startswith(SKIP_DIRS)]
-            for n in names:
-                found.append(os.path.normpath(os.path.join(rel_root, n)))
-        return sorted(found)
-
-
-def check_repo():
-    errors, checked = [], 0
-    for rel in repo_files():
-        if rel.startswith(SKIP_DIRS):
-            continue
-        path = os.path.join(PROJ, rel)
-        try:
-            size = os.path.getsize(path)
-            with open(path, 'rb') as f:
-                head = f.read(HEAD)
-        except OSError:
-            continue  # удалён в рабочей копии, но ещё в индексе
-        checked += 1
-        why = verdict(rel, head, size)
-        if why and rel not in ALLOWED:
-            errors.append(f'{rel}: {why}')
-    return errors, [], checked, 'файлов репозитория'
-
-
 def check_archives(apks, kind):
     errors, broken, checked = [], [], 0
     for apk in apks:
@@ -163,7 +125,9 @@ def main(argv):
         print(f'check_raster: неизвестный ключ {argv[0]} (есть --apk ФАЙЛ… и --zip ФАЙЛ…)')
         return 2
     else:
-        errors, broken, checked, what = check_repo()
+        print('check_raster: нужен --apk ФАЙЛ… или --zip ФАЙЛ…; файлы репозитория проверяет'
+              ' DP Verify — repo.layout, preset = "raster" (DECISIONS.md, Р21)')
+        return 2
     if broken:
         print('✗ Проверить сборку нельзя:')
         for b in broken:
@@ -174,7 +138,8 @@ def main(argv):
         for e in errors:
             print('    ' + e)
         print('  Убрать файл (и из истории, если он чужой), а если без него никак — '
-              'записать путь и причину в ALLOWED (tools/hostcheck/check_raster.py).')
+              'записать путь и причину в ALLOWED (tools/hostcheck/check_raster.py);'
+              ' если картинка лежит и в репозитории — ещё [[waiver]] repo.layout в tools/dpverify.toml.')
         return 1
     print(f'✓ растровых изображений нет ({what} проверено: {checked})')
     return 0
