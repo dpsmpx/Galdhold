@@ -59,8 +59,13 @@ probe = ["dpkg", "-s", "libclang-rt-dev"]
 
 # ---- обязательный набор ----
 
+# security.secrets — без настроек: репозиторий закрыт (Р12), поиска секретов GitHub в нём нет,
+# его заменяет эта проверка. Пароли подписи — только из окружения (app/build.gradle).
+
 [checks."repo.layout"]
 # В корне — только точки входа и файлы сборки (CLAUDE.md, «Где лежат не-кодовые файлы»).
+# Растровых картинок (текстур, спрайтов, иконок) нет и не будет: preset "raster" ловит их по
+# расширению и по сигнатуре; содержимое APK и архива Windows — check_raster.py --apk и --zip.
 root_allow = [".gitignore", "CLAUDE.md", "Doxyfile", "LICENSE", "LICENSE_ru", "README.md", "TODO.md",
               "build.gradle", "build_gradle.sh", "gradle.properties", "gradlew", "gradlew.bat", "settings.gradle"]
 required = ["docs/PROCESS.md", "docs/ORIGINALITY.md", "app/src/main/legal/THIRD_PARTY_NOTICES.txt"]
@@ -84,26 +89,34 @@ homoglyph_context = 'DECISIONS|решени'
 # ---- команды проекта ----
 
 [[command]]
+# Движок не включает игру (Р1); сборка и проверки разделены по той же карте.
 id = "project.engine-boundary"
 run = ["python3", "tools/hostcheck/check_engine_boundary.py"]
 level = "static"
 
 [[command]]
+# Уведомления MIT и Apache 2.0 обязаны идти с каждой сборкой (THIRD_PARTY_NOTICES.txt).
 id = "project.notices"
 run = ["python3", "tools/hostcheck/check_notices.py"]
 level = "static"
 
 [[command]]
+# Полосы готовности в README считаются из ROADMAP и оценки: пункт отмечен сделанным —
+# блок обновляет check_progress.py --write.
 id = "project.progress"
 run = ["python3", "tools/hostcheck/check_progress.py"]
 level = "static"
 
 [[command]]
+# --affected выбирает проверки по их телам: проверка, которую он не разобрал, не выбирается
+# никогда — значит, и молча не идёт. Сверяет и списки статики с hostcheck.sh и этим профилем.
 id = "project.affected-selfcheck"
 run = ["python3", "tools/hostcheck/affected.py", "--self-check"]
 level = "static"
 
 [[command]]
+# lookup.py разбирает функции тем же разбором, что и выбор проверок (affected.Parsed):
+# функция, которую он не нашёл, выпала бы из «кто зовёт» и «через вызывающих».
 id = "project.lookup-selfcheck"
 run = ["python3", "tools/hostcheck/lookup.py", "--self-check"]
 level = "static"
