@@ -24,6 +24,9 @@
 #                                         (affected.py); неизвестное и
 #                                         случаи из «Когда полный
 #                                         hostcheck» — полный прогон
+#   ./tools/hostcheck/run.sh --tsan     — проверки движка и игры и
+#                                         минута soak под ThreadSanitizer
+#                                         (sanitize.sh, build/quick-tsan)
 #   ./tools/hostcheck/run.sh --brief    — с любым ключом: журнал — в
 #                                         build/logs, на экран — итог
 #                                         (brief.py)
