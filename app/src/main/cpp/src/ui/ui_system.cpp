@@ -108,7 +108,23 @@ bool UiSystem::routeTouch(i32 id, float px, float py, int phase) {
     // журнал посреди боя.
     if (phase == 0 && screen == Screen::Hud && padButtonAt(px, py)) return false;
     // Передаём в ui-context (для активного указателя и hit-тестов).
-    return ui_.handleTouch(id, px, py, phase);
+    const bool taken = ui_.handleTouch(id, px, py, phase);
+    if (phase != 0 || taken) return taken;
+    // Палец лёг мимо нажимаемого. На окне списка это прокрутка, и
+    // касание — интерфейса: иначе TouchInput не пришлёт ни хода пальца,
+    // ни отпускания, и список его не увидит. Правовая информация —
+    // текст без строк-кнопок — так не листалась вовсе, остальные списки
+    // — с промежутков между строками.
+    if (overScrollView(px, py)) return true;
+    // Касание игры: указатель интерфейса не остаётся нажатым за ним.
+    ui_.releasePointer(id);
+    return false;
+}
+
+bool UiSystem::overScrollView(float px, float py) const {
+    for (const ScrollMark& m : scrollMarks_)
+        if (m.scroll && m.scroll->maxOffset > 0.5f && m.view.contains(px, py)) return true;
+    return false;
 }
 
 bool UiSystem::padButtonAt(float px, float py) const {
@@ -384,8 +400,16 @@ void UiSystem::buildFrame(player::Player& player,
     actor_ = &player;
     world_ = &world;
     scrollMarks_.clear();
-    if (screen != motionScreen_) { motionScreen_ = screen; motionAge_ = 0.f; }
-    motionScrimFrom_ = motionFrom_ = MOTION_NONE;
+    if (screen != motionScreen_) {
+        // Затемнение было в прошлом кадре — значит, переход с экрана
+        // меню на экран меню: затемнение и лист уже на месте, и
+        // проявлять их с нуля — показать на несколько кадров светлый
+        // мир между двумя тёмными экранами.
+        motionBackdropHeld_ = motionScrimFrom_ != MOTION_NONE;
+        motionScreen_ = screen;
+        motionAge_ = 0.f;
+    }
+    motionScrimFrom_ = motionFrom_ = motionContentFrom_ = MOTION_NONE;
     menuSheet_ = Rect{};
 
     // Обновляем кэш ресурсов
@@ -526,7 +550,9 @@ void UiSystem::buildFrame(player::Player& player,
 // Появление экрана меню (дизайн-система, §10): затемнение только
 // проявляется, содержимое — проявляется и подрастает от 0.96 к
 // середине экрана. Меняются числа в уже положенных вершинах, новых
-// вызовов нет; касания — на итоговых местах с первого кадра.
+// вызовов нет; касания — на итоговых местах с первого кадра. С экрана
+// меню на экран меню затемнение и лист стоят как стояли — появляется
+// только содержимое нового листа.
 void UiSystem::applyOpenMotion() {
     if (!openMotion || motionScrimFrom_ == MOTION_NONE) return;
     if (motionAge_ >= theme::ANIM_PANEL_IN_S) return;
@@ -534,6 +560,11 @@ void UiSystem::applyOpenMotion() {
     const f32 k = 1.f - (1.f - t) * (1.f - t);          // к концу — мягче
     const f32 s = theme::PANEL_IN_SCALE_FROM + (1.f - theme::PANEL_IN_SCALE_FROM) * k;
     const usize end = ui_.vertexCount();
+    if (motionBackdropHeld_) {
+        const usize from = motionContentFrom_ == MOTION_NONE ? end : motionContentFrom_;
+        ui_.fadeScale(from, end, s, k);
+        return;
+    }
     const usize from = motionFrom_ == MOTION_NONE ? end : motionFrom_;
     ui_.fadeScale(motionScrimFrom_, from, 1.f, k);
     ui_.fadeScale(from, end, s, k);

@@ -90,12 +90,34 @@ constexpr const char* VALIDATION_ENV = "VOXEL_VK_VALIDATION";
 /// слой и там, где он включался бы сам.
 bool wantValidation(Validation policy, bool present, const char* env);
 
+/// Годится ли цепочка показа размера swap, собранная при повороте экрана
+/// shownTransform, поверхности такой, какая она сейчас (caps): тот же
+/// размер и тот же поворот. Поверхность, которая размера не знает
+/// (currentExtent = 0xFFFFFFFF: Wayland, без экрана), получает размер
+/// окна в пределах, которые она разрешает, — его и сравниваем. Окно
+/// нулевого размера не годится ничему.
+bool swapchainFitsSurface(const VkSurfaceCapabilitiesKHR& caps, VkExtent2D window,
+                          VkExtent2D swap, VkSurfaceTransformFlagBitsKHR shownTransform);
+
 class Context {
 public:
     bool init(const platform::Window& window);
     void shutdown();
-    /// Окно сменило размер или повернулось: пересобрать цепочку показа.
+    /// Пересобрать цепочку показа: её попросили пересоздать (поворот,
+    /// показ ответил «устарела», смена синхронизации) или кадр не
+    /// начался. Причина — в строке журнала «Swapchain пересоздан».
     void onResize();
+    /// Окно сообщило о смене размера (Android: APP_CMD_WINDOW_RESIZED и
+    /// APP_CMD_CONFIG_CHANGED, компьютер — SDL); w x h — его размер в
+    /// пикселях. Цепочка пересобирается, только если поверхность стала
+    /// другой — размер или поворот (swapchainFitsSurface): Android шлёт
+    /// эти команды и тому же окну — на каждом запуске и возвращении, — а
+    /// пересборка стоит vkDeviceWaitIdle, цепочки, глубины и картинки
+    /// сцены. true — пересобрана.
+    bool onWindowChanged(u32 w, u32 h);
+    /// Размер цепочки задаёт окно: поверхность своего не знает (Wayland,
+    /// без экрана).
+    bool extentFromWindow() const { return extentFromWindow_; }
 
     // ---- Окно ушло и вернулось ----
     //
@@ -446,9 +468,11 @@ private:
     VkSwapchainKHR           swapchain_ = VK_NULL_HANDLE;
     VkFormat                 swapFormat_ = VK_FORMAT_UNDEFINED;
     VkExtent2D               swapExtent_{};
-    /// Размер окна при создании поверхности: им задаётся цепочка, если
-    /// поверхность размера не знает (без экрана).
+    /// Размер окна — при создании поверхности и с каждым сообщением
+    /// окна (onWindowChanged): им задаётся цепочка, если поверхность
+    /// размера не знает (Wayland, без экрана).
     VkExtent2D               windowExtent_{};
+    bool                     extentFromWindow_ = false;
     std::vector<VkImage>     swapImages_;
     std::vector<VkImageView> swapViews_;
 
@@ -540,6 +564,9 @@ private:
     /// (один раз).
     void noteResult(VkResult r, const char* where);
     bool                     needsResize_ = false;
+    /// Почему цепочку пересоздают: кто попросил (needsResize_) или
+    /// почему кадр не начался. Для строки журнала onResize.
+    const char*              resizeWhy_ = nullptr;
     /// Поворот экрана, каким его видит драйвер (в отличие от того,
     /// какой мы просим через preTransform).
     VkSurfaceTransformFlagBitsKHR displayTransform_ =

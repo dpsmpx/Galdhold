@@ -20,11 +20,18 @@ const char* statusString(SaveStatus s) {
         case SaveStatus::ReadError:          return "Read error";
         case SaveStatus::WriteError:         return "Write error";
         case SaveStatus::BadMagic:           return "Bad magic";
-        case SaveStatus::UnsupportedVersion: return "Unsupported version";
+        case SaveStatus::TooOld:             return "Older format";
+        case SaveStatus::TooNew:             return "Newer format";
+        case SaveStatus::OtherGenerator:     return "Other world generator";
         case SaveStatus::CorruptedData:      return "Corrupted data";
         case SaveStatus::ChecksumMismatch:   return "Checksum mismatch";
     }
     return "?";
+}
+
+SaveStatus versionStatus(u32 got, u32 expected) {
+    if (got == expected) return SaveStatus::Ok;
+    return got < expected ? SaveStatus::TooOld : SaveStatus::TooNew;
 }
 
 SaveStatus writeSaveFile(const std::string& path, const SaveFileHeader& h,
@@ -108,7 +115,7 @@ SaveStatus readSaveFile(const std::string& path, u32 expectedVersion,
     if (!hr.u32v(magic))     { std::fclose(f); return SaveStatus::ReadError; }
     if (magic != SAVE_MAGIC) { std::fclose(f); return SaveStatus::BadMagic; }
     if (!hr.u32v(h.version)) { std::fclose(f); return SaveStatus::ReadError; }
-    if (h.version != expectedVersion) { std::fclose(f); return SaveStatus::UnsupportedVersion; }
+    if (h.version != expectedVersion) { std::fclose(f); return versionStatus(h.version, expectedVersion); }
 
     // Результат каждого чтения проверяем. Раньше он отбрасывался, и
     // не дочитанная контрольная сумма молча оставалась нулём —

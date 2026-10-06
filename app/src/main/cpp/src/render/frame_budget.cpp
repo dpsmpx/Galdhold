@@ -30,7 +30,7 @@ void AutoTune::reset(u32 depth, u32 maxDepth) {
     window_ = 0.f;
     headroom_ = 0.f;
     changes_ = 0;
-    lastMedian_ = 0.f;
+    lastWindow_ = 0.f;
     samples_.clear();
 }
 
@@ -43,23 +43,36 @@ bool AutoTune::addFrame(f32 ms, f32 budgetMs, f32 dt, bool busy, bool canGoUp, b
     window_ += dt;
     if (window_ < WINDOW_SEC) return false;
 
-    // Медиана, а не среднее: один кадр с догрузкой шейдера на
-    // сотню миллисекунд утащил бы среднее целого окна.
-    const usize mid = samples_.size() / 2;
-    std::nth_element(samples_.begin(), samples_.begin() + (std::ptrdiff_t)mid, samples_.end());
-    lastMedian_ = samples_[mid];
+    if (interval) {
+        // Кадры в секунду — среднее время на кадр, но без самых долгих
+        // INTERVAL_TRIM_FRAC: рывок мимо, а ровный поток долгих кадров
+        // (каждый третий — два обновления экрана вместо одного) — нет.
+        std::sort(samples_.begin(), samples_.end());
+        const usize keep = samples_.size() -
+                           (usize)((f32)samples_.size() * INTERVAL_TRIM_FRAC);
+        f64 sum = 0.0;
+        for (usize i = 0; i < keep; ++i) sum += samples_[i];
+        lastWindow_ = (f32)(sum / (f64)keep);
+    } else {
+        // Время GPU — медианой, а не средним: один кадр с догрузкой
+        // шейдера на сотню миллисекунд утащил бы среднее целого окна.
+        const usize mid = samples_.size() / 2;
+        std::nth_element(samples_.begin(), samples_.begin() + (std::ptrdiff_t)mid,
+                         samples_.end());
+        lastWindow_ = samples_[mid];
+    }
     samples_.clear();
     const f32 closed = window_;
     window_ = 0.f;
 
-    if (lastMedian_ > budgetMs * (interval ? INTERVAL_DOWN_FRAC : DOWN_FRAC)) {
+    if (lastWindow_ > budgetMs * (interval ? INTERVAL_DOWN_FRAC : DOWN_FRAC)) {
         headroom_ = 0.f;
         if (depth_ >= maxDepth_) return false;
-        const f32 over = lastMedian_ / budgetMs;
+        const f32 over = lastWindow_ / budgetMs;
         const u32 steps = over > THREE_STEPS ? 3u : over > TWO_STEPS ? 2u : 1u;
         leftDown_[depth_] = true;
         depth_ = std::min(maxDepth_, depth_ + steps);
-    } else if (canGoUp && lastMedian_ < budgetMs * UP_FRAC && depth_ > 0 &&
+    } else if (canGoUp && lastWindow_ < budgetMs * UP_FRAC && depth_ > 0 &&
                !leftDown_[depth_ - 1]) {
         headroom_ += closed;
         if (headroom_ < UP_HOLD_SEC) return false;

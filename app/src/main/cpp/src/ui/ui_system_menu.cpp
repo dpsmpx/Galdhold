@@ -3,6 +3,7 @@
  * @brief Интерфейс, UiSystem: главное меню, сохранения, миры, правовая информация, слои и снимки мира.
  */
 #include "ui_system_internal.h"
+#include "../save/save_manager.h"
 #include <cstring>
 #include <algorithm>
 #include <cstdio>
@@ -171,7 +172,7 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
                 if (!meta.openable()) {
                     // Вместо даты — почему не откроется: дата мира,
                     // который не открыть, игроку ничего не даёт.
-                    line1(T(StrKey::World_OtherVersion), theme::TEXT_LABEL,
+                    line1(T(save::slotProblem(meta.state).label), theme::TEXT_LABEL,
                           pressed ? theme::Ink : theme::Danger);
                 } else if (tmv) {
                     char dateBuf[64];
@@ -201,9 +202,7 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
 }
 
 void UiSystem::tellUnopenable(const save::SlotMeta& meta) {
-    notify(T(meta.state == save::SlotState::OtherVersion ? StrKey::Save_LoadOtherVersion
-                                                         : StrKey::Save_LoadDamaged),
-           theme::NotifyPriority::High);
+    notify(T(save::slotProblem(meta.state).tap), theme::NotifyPriority::High);
 }
 
 // Высота карточки сохранения — от её четырёх строк: заголовок слота,
@@ -683,7 +682,7 @@ void UiSystem::drawWorldsScreen() {
             ty += ui_.textHeight(small) + lineGap;
 
             if (!meta.openable() && ty + ui_.textHeight(small) <= bLeft.y)
-                ui_.text(fitText(T(StrKey::World_OtherVersion), tw, small), tx, ty,
+                ui_.text(fitText(T(save::slotProblem(meta.state).label), tw, small), tx, ty,
                          small, theme::Danger);
             else if (current && ty + ui_.textHeight(small) <= bLeft.y)
                 ui_.text(T(StrKey::World_Current), tx, ty, small, theme::Accent);

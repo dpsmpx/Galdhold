@@ -57,6 +57,7 @@
 #include "ui/ui_context.h"
 #include "ui/ui_renderer.h"
 #include "ui/ui_types.h"
+#include "vk/vk_context.h"
 #include "vk/vk_buffer.h"
 #include "vk/vk_texture.h"
 #include "world/day_cycle.h"
@@ -885,6 +886,31 @@ void testFrameBudgetControllers() {
         check(changed && slow.depth() == 1 && t >= AutoTune::WARMUP_SEC + AutoTune::WINDOW_SEC * 0.9f, m);
         for (f32 tt = 0.f; tt < 60.f; tt += 0.04f) slow.addFrame(40.f, floorMs, 0.04f, false, true, true);
         check(slow.depth() > 1, "кадров всё ещё меньше 30 — ниже по лестнице");
+        // Экран 60 Гц, кадр то в одно обновление, то в два: 70% по 33 мс
+        // и 30% по 50 мс — 26 кадров в секунду. Медиана интервала этого
+        // не видела (33 мс), а Р15 обещает кадры в секунду (журнал Redmi
+        // Note 13, 5 октября 2026).
+        AutoTune mixed;
+        mixed.reset(0, 20);
+        bool mixedDown = false;
+        f32 tm = 0.f;
+        for (u32 i = 0; tm < 30.f && !mixedDown; ++i) {
+            const f32 ms = (i % 10) < 3 ? 50.f : 1000.f / 30.f;
+            mixedDown = mixed.addFrame(ms, floorMs, ms / 1000.f, false, true, true);
+            tm += ms / 1000.f;
+        }
+        std::snprintf(m, sizeof(m), "70%% кадров по 33 мс и 30%% по 50 мс (26 в секунду) — "
+                      "ступень вниз (средний кадр окна %.1f мс)", (double)mixed.lastWindowMs());
+        check(mixedDown && mixed.depth() >= 1, m);
+        // Ровные 30 и два рывка по 300 мс в каждом окне — рывки мимо.
+        AutoTune hitch;
+        hitch.reset(0, 20);
+        for (u32 i = 0; i < 3600; ++i) {
+            const f32 ms = (i % 30) == 7 ? 300.f : 1000.f / 30.f;
+            hitch.addFrame(ms, floorMs, ms / 1000.f, false, false, true);
+        }
+        check(hitch.depth() == 0 && hitch.changes() == 0,
+              "ровные 30 кадров с редкими рывками — без смен: рывок графику не снижает");
         // Кадры загрузки в замер не идут.
         AutoTune busy;
         busy.reset(0, 20);
@@ -2650,6 +2676,59 @@ void testVulkanGuards() {
 }
 
 // ------------------------------------------------------------
+// Цепочка показа не пересоздаётся тому же окну
+//
+// Android шлёт APP_CMD_WINDOW_RESIZED и APP_CMD_CONFIG_CHANGED и окну,
+// которое не изменилось: на каждом запуске и после каждого возвращения
+// (журнал Redmi Note 13, 5 октября 2026: «Swapchain пересоздан» с тем же
+// 2400x1080). Пересборка стоит vkDeviceWaitIdle, цепочки, глубины и
+// картинки сцены. Решает vk::swapchainFitsSurface: тот же размер и тот
+// же поворот — цепочка годится; Wayland и поверхность без экрана
+// размера не знают — там сравнивается окно.
+// ------------------------------------------------------------
+void testSwapchainFitsSurface() {
+    group("vk: цепочка показа не пересоздаётся тому же окну");
+    VkSurfaceCapabilitiesKHR caps{};
+    caps.minImageExtent = { 1, 1 };
+    caps.maxImageExtent = { 4096, 4096 };
+    caps.currentTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+    caps.currentExtent = { 2400, 1080 };
+    const VkExtent2D swap{ 2400, 1080 };
+    const auto ID = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+
+    check(vk::swapchainFitsSurface(caps, { 2400, 1080 }, swap, ID),
+          "тот же размер и поворот — цепочка годится");
+    check(vk::swapchainFitsSurface(caps, { 0, 0 }, swap, ID),
+          "поверхность знает свой размер — окно не спрашивается");
+    caps.currentExtent = { 1080, 2400 };
+    check(!vk::swapchainFitsSurface(caps, { 1080, 2400 }, swap, ID),
+          "поворот на 90° — размер другой, пересоздать");
+    caps.currentExtent = { 2400, 1080 };
+    caps.currentTransform = VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR;
+    check(!vk::swapchainFitsSurface(caps, { 2400, 1080 }, swap, ID),
+          "поворот на 180° — размер тот же, поворот другой: пересоздать");
+    check(vk::swapchainFitsSurface(caps, { 2400, 1080 }, swap,
+                                   VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR),
+          "цепочка уже под этот поворот — годится");
+    caps.currentTransform = ID;
+    caps.currentExtent = { 0, 0 };
+    check(!vk::swapchainFitsSurface(caps, { 2400, 1080 }, swap, ID),
+          "окно нулевого размера не годится ничему");
+
+    // Wayland и поверхность без экрана: размер задаёт окно.
+    caps.currentExtent = { UINT32_MAX, UINT32_MAX };
+    check(vk::swapchainFitsSurface(caps, { 2400, 1080 }, swap, ID),
+          "размер задаёт окно: окно то же — цепочка годится");
+    check(!vk::swapchainFitsSurface(caps, { 1920, 1080 }, swap, ID),
+          "окно стало другим — пересоздать");
+    check(!vk::swapchainFitsSurface(caps, { 0, 0 }, swap, ID),
+          "окна нет — пересоздать (и не сравнивать с нулём)");
+    caps.maxImageExtent = { 2048, 1024 };
+    check(vk::swapchainFitsSurface(caps, { 3000, 1500 }, { 2048, 1024 }, ID),
+          "окно больше предела поверхности — сравнивается урезанное, как у цепочки");
+}
+
+// ------------------------------------------------------------
 // Деструктор мира ждёт выполняющуюся задачу, сколько бы она ни шла
 //
 // Раньше он ждал счётчик задач не дольше пяти секунд и шёл дальше:
@@ -3771,8 +3850,10 @@ void testSaveFile() {
     check(r.profile == 1 && r.slot == 2 && r.seed == h.seed &&
           r.timestampMs == h.timestampMs && r.playtimeSec == 3600,
           "заголовок прочитан целым");
-    check(save::readSaveFile(path, 8, r, got) == save::SaveStatus::UnsupportedVersion &&
-          r.version == 7, "чужая версия — честный отказ, версия названа");
+    check(save::readSaveFile(path, 8, r, got) == save::SaveStatus::TooOld &&
+          r.version == 7, "старшая версия игры, файл прошлой — честный отказ «старый», версия названа");
+    check(save::readSaveFile(path, 6, r, got) == save::SaveStatus::TooNew,
+          "файл версии новее, чем читает игра, — отказ «новее»");
 
     // Размеры из заголовка сверяются с файлом до выделения памяти:
     // испорченный файл с телом «в 4 ГБ» просил столько памяти, и на
@@ -3873,6 +3954,7 @@ void testWorldCatalog() {
 
     save::SlotMeta meta;
     meta.version = 5;
+    meta.generator = 3;
     meta.seed = 0xC47A106ull;
     meta.playtimeSec = 12;
     std::snprintf(meta.worldName, sizeof(meta.worldName), "%s", "Каталог");
@@ -3902,8 +3984,13 @@ void testWorldCatalog() {
               got[2].name == "region_0_0" && got[2].body == parts[2].body &&
               back.seed == meta.seed && std::strcmp(back.worldName, "Каталог") == 0,
           "прочитано то, что записано, и метаданные при нём");
-    check(save::readCatalog(dir, 6, back, got) == save::SaveStatus::UnsupportedVersion,
-          "чужая версия тел — честный отказ");
+    check(save::readCatalog(dir, 6, back, got) == save::SaveStatus::TooOld &&
+              save::readCatalog(dir, 4, back, got) == save::SaveStatus::TooNew,
+          "чужая версия тел — честный отказ: старше — «старый», новее — «новее»");
+    check(save::readCatalog(dir, 5, back, got, meta.generator + 1) ==
+                  save::SaveStatus::OtherGenerator && got.empty() &&
+              save::readCatalog(dir, 5, back, got, meta.generator) == save::SaveStatus::Ok,
+          "другой генератор мира — отказ до частей (Р19); тот же — читается");
 
     // Меняется один регион — пишется один файл, старый убирается.
     parts[2].body[100] ^= 0x55;
@@ -4321,6 +4408,7 @@ int main(int argc, char** argv) {
     RUN(testIsoAreaAndOrientation);
     RUN(testHumanoidRigIsWholeBody);
     RUN(testVulkanGuards);
+    RUN(testSwapchainFitsSurface);
     RUN(testDeviceChoice);
     RUN(testValidationOnRequest);
     RUN(testSurfaceFormatChoice);

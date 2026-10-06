@@ -697,9 +697,7 @@ struct Engine final : platform::App {
                 const save::SlotMeta last =
                     saveMgr.slots().scan((u32)st.lastProfile, (u32)st.lastSlot);
                 if (!last.empty() && !last.openable())
-                    bootNotice_ = last.state == save::SlotState::OtherVersion
-                                      ? cfg::StrKey::Save_LastOtherVersion
-                                      : cfg::StrKey::Save_LastDamaged;
+                    bootNotice_ = save::slotProblem(last.state).last;
             }
         }
 
@@ -3770,7 +3768,9 @@ struct Engine final : platform::App {
         const i32 ww = window_.width();
         const i32 wh = window_.height();
         winW_ = ww; winH_ = wh;
-        vk.onResize();
+        // Цепочка — только если окно и правда стало другим: Android шлёт
+        // эти команды и тому же окну, на каждом запуске и возвращении.
+        vk.onWindowChanged((u32)std::max(0, ww), (u32)std::max(0, wh));
         touch.setViewport(ww, wh);
         // Окно перенесли на монитор с другим масштабом — плотность
         // другая: читалась она один раз, и интерфейс оставался прежнего

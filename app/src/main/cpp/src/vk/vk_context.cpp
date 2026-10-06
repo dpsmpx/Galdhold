@@ -242,6 +242,19 @@ bool Context::createInstance(const platform::Window& window) {
     return true;
 }
 
+bool swapchainFitsSurface(const VkSurfaceCapabilitiesKHR& caps, VkExtent2D window,
+                          VkExtent2D swap, VkSurfaceTransformFlagBitsKHR shownTransform) {
+    if (caps.currentTransform != shownTransform) return false;
+    VkExtent2D now = caps.currentExtent;
+    if (now.width == UINT32_MAX) {
+        if (window.width == 0 || window.height == 0) return false;
+        now.width  = std::clamp(window.width,  caps.minImageExtent.width,  caps.maxImageExtent.width);
+        now.height = std::clamp(window.height, caps.minImageExtent.height, caps.maxImageExtent.height);
+    }
+    if (now.width == 0 || now.height == 0) return false;
+    return now.width == swap.width && now.height == swap.height;
+}
+
 bool Context::createSurface(const platform::Window& w) {
     // Размер окна — на случай поверхности, которая размера не знает
     // сама (без экрана, VK_EXT_headless_surface): тогда его задаём мы.
@@ -396,6 +409,7 @@ void Context::setVsync(bool on) {
     // путём, которым это делает поворот экрана: beginFrame вернёт
     // false, и главный цикл позовёт onResize.
     needsResize_ = true;
+    resizeWhy_ = on ? "синхронизация с экраном включена" : "синхронизация с экраном снята";
     LOGI("Ограничение кадров по экрану: %s (цепочка будет пересоздана)",
          on ? "включено" : "снято");
 }
@@ -475,6 +489,7 @@ bool Context::createSwapchain() {
     suboptimalPresents_ = 0;
 
     swapExtent_ = caps.currentExtent;
+    extentFromWindow_ = caps.currentExtent.width == UINT32_MAX;
     // Свёрнутое окно: цепочка нулевого размера не создаётся, а
     // ошибка vkCreateSwapchainKHR об этом не скажет ничего внятного.
     if (swapExtent_.width == 0 || swapExtent_.height == 0) {
@@ -755,6 +770,10 @@ bool Context::surfaceExtentChanged() const {
 }
 
 void Context::onResize() {
+    // Причина — тот, кто попросил; не просил никто — кадр не начался
+    // (цепочки нет: прошлая сборка не удалась).
+    const char* why = resizeWhy_ ? resizeWhy_ : "кадр не начался";
+    resizeWhy_ = nullptr;
     // На потерянном устройстве цепочку не собрать — и незачем: приложение
     // соберёт всё заново.
     if (deviceLost_) return;
@@ -769,9 +788,27 @@ void Context::onResize() {
     // Картинка сцены — доля от размера экрана, а он мог смениться.
     if (sceneWanted_ && !rebuildScene()) LOGE("resize: картинка сцены");
     ++swapchainRebuilds_;
-    LOGI("Swapchain пересоздан (%llu-й раз): %ux%u",
+    LOGI("Swapchain пересоздан (%llu-й раз): %ux%u — %s",
          (unsigned long long)swapchainRebuilds_,
-         swapExtent_.width, swapExtent_.height);
+         swapExtent_.width, swapExtent_.height, why);
+}
+
+bool Context::onWindowChanged(u32 w, u32 h) {
+    if (w > 0 && h > 0) windowExtent_ = { w, h };
+    // Окна нет (свёрнуто) или устройство потеряно — пересобирать не во
+    // что; вернётся окно — recreateSurface, потеряно — сборка заново.
+    if (deviceLost_ || surface_ == VK_NULL_HANDLE) return false;
+    if (swapchain_ != VK_NULL_HANDLE && !framebuffers_.empty() && !needsResize_) {
+        VkSurfaceCapabilitiesKHR caps{};
+        if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_, surface_, &caps) == VK_SUCCESS &&
+            swapchainFitsSurface(caps, windowExtent_, swapExtent_, displayTransform_)) {
+            LOGI("Окно: %ux%u, размер и поворот цепочки те же — не пересоздаётся", w, h);
+            return false;
+        }
+    }
+    if (!resizeWhy_) resizeWhy_ = "окно: другой размер или поворот";
+    onResize();
+    return true;
 }
 
 void Context::releaseSurface() {
@@ -871,6 +908,7 @@ bool Context::beginFrame() {
     noteResult(r, "взятие картинки");
     if (r == VK_ERROR_OUT_OF_DATE_KHR) {
         // Пересоздать swapchain — вызовет main loop
+        resizeWhy_ = "взятие картинки: цепочка устарела";
         return false;
     }
     if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) return false;
@@ -883,6 +921,7 @@ bool Context::beginFrame() {
              imgIdx_, framebuffers_.size());
         discardAcquiredFrame();
         needsResize_ = true;
+        resizeWhy_ = "нет кадрового буфера для картинки";
         return false;
     }
 
@@ -1117,6 +1156,7 @@ void Context::endFrame() {
         discardAcquiredFrame();
         frameStarted_ = false;
         needsResize_ = true;
+        resizeWhy_ = "нет семафора показа для картинки";
         return;
     }
     endPass();
@@ -1191,6 +1231,7 @@ void Context::endFrame() {
     noteResult(pres, "показ");
     if (pres == VK_ERROR_OUT_OF_DATE_KHR) {
         needsResize_ = true;
+        resizeWhy_ = "показ: цепочка устарела";
     } else if (pres == VK_SUCCESS || pres == VK_SUBOPTIMAL_KHR) {
         // «Suboptimal» — это не «устарело»: кадр показан. Пока мы сами
         // просим preTransform, отличный от поворота экрана, драйвер
@@ -1203,6 +1244,7 @@ void Context::endFrame() {
             if (!presentMayBeSuboptimal_) {
                 // Расхождения мы не просили — значит оно настоящее.
                 needsResize_ = true;
+                resizeWhy_ = "показ: SUBOPTIMAL";
             } else {
                 // Поворот мы отдали композитору осознанно, а вот
                 // изменившийся размер окна — настоящая причина
@@ -1213,8 +1255,10 @@ void Context::endFrame() {
                     LOGI("показ отвечает SUBOPTIMAL — это ожидаемо: поворот "
                          "отдан композитору; следим только за размером окна");
                 if ((suboptimalPresents_++ % SUBOPTIMAL_RECHECK) == 0 &&
-                    surfaceExtentChanged())
+                    surfaceExtentChanged()) {
                     needsResize_ = true;
+                    resizeWhy_ = "показ: окно другого размера";
+                }
             }
         }
         // Первый показанный кадр — важная веха: до него «чёрный экран»
@@ -1244,7 +1288,10 @@ void Context::setFrameCapture(bool on) {
     captureWanted_ = on;
     if (!on) captureState_ = CaptureState::Idle;
     // Возможность копирования — свойство цепочки, как и режим показа.
-    if (swapchain_ != VK_NULL_HANDLE) needsResize_ = true;
+    if (swapchain_ != VK_NULL_HANDLE) {
+        needsResize_ = true;
+        resizeWhy_ = on ? "снимок кадра разрешён" : "снимок кадра снят";
+    }
     LOGI("Снимок кадра: %s (цепочка будет пересоздана)", on ? "разрешён" : "снят");
 }
 
