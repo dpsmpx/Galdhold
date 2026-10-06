@@ -152,7 +152,8 @@ void PolygonApp::setSky(f32 timeOfDay, f32 cloud) {
 
 void PolygonApp::onWindowResized() {
     if (!render_) return;
-    vk_.onResize();
+    vk_.onWindowChanged((u32)std::max(0, host_.window.width()),
+                        (u32)std::max(0, host_.window.height()));
     applyGeometry();
 }
 

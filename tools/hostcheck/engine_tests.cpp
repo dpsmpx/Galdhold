@@ -57,6 +57,7 @@
 #include "ui/ui_context.h"
 #include "ui/ui_renderer.h"
 #include "ui/ui_types.h"
+#include "vk/vk_context.h"
 #include "vk/vk_buffer.h"
 #include "vk/vk_texture.h"
 #include "world/day_cycle.h"
@@ -2650,6 +2651,59 @@ void testVulkanGuards() {
 }
 
 // ------------------------------------------------------------
+// Цепочка показа не пересоздаётся тому же окну
+//
+// Android шлёт APP_CMD_WINDOW_RESIZED и APP_CMD_CONFIG_CHANGED и окну,
+// которое не изменилось: на каждом запуске и после каждого возвращения
+// (журнал Redmi Note 13, 5 октября 2026: «Swapchain пересоздан» с тем же
+// 2400x1080). Пересборка стоит vkDeviceWaitIdle, цепочки, глубины и
+// картинки сцены. Решает vk::swapchainFitsSurface: тот же размер и тот
+// же поворот — цепочка годится; Wayland и поверхность без экрана
+// размера не знают — там сравнивается окно.
+// ------------------------------------------------------------
+void testSwapchainFitsSurface() {
+    group("vk: цепочка показа не пересоздаётся тому же окну");
+    VkSurfaceCapabilitiesKHR caps{};
+    caps.minImageExtent = { 1, 1 };
+    caps.maxImageExtent = { 4096, 4096 };
+    caps.currentTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+    caps.currentExtent = { 2400, 1080 };
+    const VkExtent2D swap{ 2400, 1080 };
+    const auto ID = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+
+    check(vk::swapchainFitsSurface(caps, { 2400, 1080 }, swap, ID),
+          "тот же размер и поворот — цепочка годится");
+    check(vk::swapchainFitsSurface(caps, { 0, 0 }, swap, ID),
+          "поверхность знает свой размер — окно не спрашивается");
+    caps.currentExtent = { 1080, 2400 };
+    check(!vk::swapchainFitsSurface(caps, { 1080, 2400 }, swap, ID),
+          "поворот на 90° — размер другой, пересоздать");
+    caps.currentExtent = { 2400, 1080 };
+    caps.currentTransform = VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR;
+    check(!vk::swapchainFitsSurface(caps, { 2400, 1080 }, swap, ID),
+          "поворот на 180° — размер тот же, поворот другой: пересоздать");
+    check(vk::swapchainFitsSurface(caps, { 2400, 1080 }, swap,
+                                   VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR),
+          "цепочка уже под этот поворот — годится");
+    caps.currentTransform = ID;
+    caps.currentExtent = { 0, 0 };
+    check(!vk::swapchainFitsSurface(caps, { 2400, 1080 }, swap, ID),
+          "окно нулевого размера не годится ничему");
+
+    // Wayland и поверхность без экрана: размер задаёт окно.
+    caps.currentExtent = { UINT32_MAX, UINT32_MAX };
+    check(vk::swapchainFitsSurface(caps, { 2400, 1080 }, swap, ID),
+          "размер задаёт окно: окно то же — цепочка годится");
+    check(!vk::swapchainFitsSurface(caps, { 1920, 1080 }, swap, ID),
+          "окно стало другим — пересоздать");
+    check(!vk::swapchainFitsSurface(caps, { 0, 0 }, swap, ID),
+          "окна нет — пересоздать (и не сравнивать с нулём)");
+    caps.maxImageExtent = { 2048, 1024 };
+    check(vk::swapchainFitsSurface(caps, { 3000, 1500 }, { 2048, 1024 }, ID),
+          "окно больше предела поверхности — сравнивается урезанное, как у цепочки");
+}
+
+// ------------------------------------------------------------
 // Деструктор мира ждёт выполняющуюся задачу, сколько бы она ни шла
 //
 // Раньше он ждал счётчик задач не дольше пяти секунд и шёл дальше:
@@ -4321,6 +4375,7 @@ int main(int argc, char** argv) {
     RUN(testIsoAreaAndOrientation);
     RUN(testHumanoidRigIsWholeBody);
     RUN(testVulkanGuards);
+    RUN(testSwapchainFitsSurface);
     RUN(testDeviceChoice);
     RUN(testValidationOnRequest);
     RUN(testSurfaceFormatChoice);

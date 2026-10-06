@@ -5104,6 +5104,16 @@ void testDeviceLossIsHandled() {
           "и цепочка не пересоздаётся каждый кадр");
 
     const std::string m = readSource("app/src/main/cpp/src/main.cpp");
+    // Сообщение окна пересобирает цепочку, только если окно и правда
+    // стало другим (vk::Context::onWindowChanged, testSwapchainFitsSurface):
+    // Android шлёт его и тому же окну.
+    {
+        const usize ow = m.find("void onWindowResized() override {");
+        const std::string body = ow != std::string::npos ? m.substr(ow, 1400) : "";
+        check(body.find("vk.onWindowChanged(") != std::string::npos &&
+                  body.find("vk.onResize()") == std::string::npos,
+              "сообщение окна — onWindowChanged, а не пересборка всегда");
+    }
     const usize fr = m.find("void frame() override {");
     check(fr != std::string::npos &&
               m.find("if (vk.deviceLost()) { recoverFromDeviceLoss(); return; }", fr) <
