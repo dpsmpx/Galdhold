@@ -18,8 +18,14 @@ namespace {
 /// Четыре числа приходят вместе, но читаются по одному; смесь старых и
 /// новых живёт один кадр — следующий перестроит раскладку по новым.
 std::atomic<i32> gSafeLeft{0}, gSafeTop{0}, gSafeRight{0}, gSafeBottom{0};
+/// Частота экрана, Гц; 0 — Java ещё не прислала.
+std::atomic<f32> gRefreshHz{0.f};
 
 } // namespace
+
+f32 AndroidWindow::refreshRate() const {
+    return gRefreshHz.load(std::memory_order_relaxed);
+}
 
 SafeArea AndroidWindow::safeArea() const {
     return { gSafeLeft.load(std::memory_order_relaxed), gSafeTop.load(std::memory_order_relaxed),
@@ -78,4 +84,12 @@ Java_voxel_engine_EngineActivity_nativeSafeInsets(JNIEnv*, jclass,
     gSafeTop.store(top, std::memory_order_relaxed);
     gSafeRight.store(right, std::memory_order_relaxed);
     gSafeBottom.store(bottom, std::memory_order_relaxed);
+}
+
+/// Частота экрана от активности движка (EngineActivity.nativeScreenRefresh):
+/// наибольшая, какую экран умеет при нынешнем разрешении. По ней игра
+/// ставит цель частоты кадров (config::framePacing, Р15).
+extern "C" JNIEXPORT void JNICALL
+Java_voxel_engine_EngineActivity_nativeScreenRefresh(JNIEnv*, jclass, jfloat hz) {
+    platform::gRefreshHz.store(hz > 0.f ? (f32)hz : 0.f, std::memory_order_relaxed);
 }

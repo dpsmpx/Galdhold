@@ -9043,12 +9043,18 @@ void testSettingsButtonsWork() {
         tap(row((u32)ui::GfxRow::AutoTune));
         check(g.autoTune, "и включается снова");
 
-        // Личное — FOV, частота, яркость — набор своим не делает.
+        // Личное — FOV, синхронизация, яркость — набор своим не делает.
         g.preset = config::GraphicsPreset::High;
         config::applyPreset(g);
-        tap(row((u32)ui::GfxRow::FrameRate));
+        const bool vsyncWas = g.vsync;
+        const int seenVsync = changes;
+        tap(row((u32)ui::GfxRow::Vsync));
+        check(g.vsync != vsyncWas && changes > seenVsync,
+              "вертикальная синхронизация переключается нажатием, игра узнаёт");
         check(g.preset == config::GraphicsPreset::High,
-              "частота кадров пресет не сбивает");
+              "синхронизация пресет не сбивает");
+        tap(row((u32)ui::GfxRow::Vsync));
+        check(g.vsync == vsyncWas, "и возвращается вторым нажатием");
     }
 
     // ---- 6. Язык переключается по кругу ----

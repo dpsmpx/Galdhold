@@ -232,8 +232,13 @@ struct Engine final : platform::App {
           assets_(host.assets), audioOut_(host.audio) {}
 
     vk::Context                            vk;
-    /// Программный предел частоты кадров (config::FrameRate).
+    /// Программный предел частоты кадров (config::framePacing).
     core::FramePacer                       pacer;
+    /// Как идёт кадр сейчас и при какой частоте экрана это посчитано:
+    /// экран сменился (окно на другом мониторе, другой режим экрана) —
+    /// посчитать заново.
+    cfg::FramePacing                       pacing_{};
+    f32                                    pacingRefreshHz_ = -1.f;
     /// Часы такта симуляции (DECISIONS Р7): физика, ИИ, бой и мир
     /// идут ровными тактами, кадр — как получится.
     core::FixedStep                        simClock_;
@@ -591,14 +596,26 @@ struct Engine final : platform::App {
     std::chrono::steady_clock::time_point fpsTime;
 
     // ============================================================
-    /// Частота кадров из настроек — в три места сразу: синхронизация
-    /// с экраном (режим показа), программный предел (ожидание в конце
-    /// кадра) и просьба к экрану о частоте (90 и 120 без неё не бывает).
+    /// Вертикальная синхронизация из настроек и частота экрана
+    /// (config::framePacing, Р15) — в четыре места сразу: режим показа,
+    /// программный предел (ожидание в конце кадра), просьба к экрану о
+    /// частоте (90 и 120 без неё не бывает) и цель — бюджет кадра
+    /// автонастройки и динамического разрешения.
     void applyFrameRate() {
-        const cfg::FrameRate fr = cfg::settingsConst().graphics.frameRate;
-        vk.setVsync(cfg::frameRateVsync(fr));
-        pacer.setCap(cfg::frameRateCap(fr));
-        window_.requestFrameRate(cfg::frameRateHint(fr));
+        pacingRefreshHz_ = window_.refreshRate();
+        const cfg::FramePacing p = cfg::framePacing(cfg::settingsConst().graphics.vsync,
+                                                    pacingRefreshHz_);
+        if (p.vsync != pacing_.vsync || p.capFps != pacing_.capFps ||
+            p.targetFps != pacing_.targetFps)
+            LOGI("Кадры: синхронизация %s, экран %.0f Гц%s — цель %.0f кадров%s",
+                 p.vsync ? "включена" : "выключена", (double)pacingRefreshHz_,
+                 pacingRefreshHz_ > 0.f ? "" : " (неизвестно, считаем 60)",
+                 (double)p.targetFps, p.capFps ? ", программный предел" : ", держит экран");
+        pacing_ = p;
+        vk.setVsync(p.vsync);
+        pacer.setCap(p.capFps);
+        window_.requestFrameRate(p.hintHz);
+        if (render) render->setTargetFps(p.targetFps);
     }
 
     /// APP_CMD_INIT_WINDOW: окно появилось (платформа уже взяла его).
@@ -640,7 +657,7 @@ struct Engine final : platform::App {
         // Режим показа надо выбрать ДО создания цепочки: это её
         // свойство. Иначе первая цепочка родится с ограничением по
         // экрану, а снялось бы оно только после первой смены тумблера.
-        vk.setVsync(cfg::frameRateVsync(cfg::settingsConst().graphics.frameRate));
+        vk.setVsync(cfg::settingsConst().graphics.vsync);
         // Слой проверки на компьютере игрока — только по просьбе: он
         // есть у любого с Vulkan SDK, и игра шла бы с ним в разы
         // медленнее (Н7). Телефон и прогон без окна — как прежде.
@@ -866,7 +883,6 @@ struct Engine final : platform::App {
             // пересоздаёт её. Context сам решит, когда: он поднимет
             // признак, beginFrame вернёт false, и главный цикл позовёт
             // onResize тем же путём, что и при повороте экрана.
-            vk.setVsync(cfg::frameRateVsync(s.graphics.frameRate));
             applyFrameRate();
 
             cfg::L().setLanguage(s.language);
@@ -1038,6 +1054,7 @@ struct Engine final : platform::App {
                 boot_ = Boot::Off;   // кадров больше нет — как и прежде
                 return;
             }
+            render->setTargetFps(pacing_.targetFps);
             applySurfaceGeometry();
             render->camera().setFog(140.f, 380.f);
             render->camera().setSunDir(dayCycle.sunDirection());
@@ -4238,6 +4255,9 @@ struct Engine final : platform::App {
                 placeButtons();
             }
         }
+        // Частота экрана — каждый кадр: окно перенесли на другой
+        // монитор, телефон сменил режим экрана — цель кадра другая.
+        if (window_.refreshRate() != pacingRefreshHz_) applyFrameRate();
         if (boot_ != Boot::Off) { bootFrame(); return; }
         updateMouseCapture();
         injectSticks();
@@ -4442,9 +4462,8 @@ struct Engine final : platform::App {
         g.passTiming = vk.passTiming();
         const dbg::Stat& fps = dbg::metrics().snapshot()[dbg::PresentFps];
         if (fps.seen()) g.presentedFps = fps.last;
-        // Цель оценки — предел частоты игрока; без предела — 60.
-        const u32 cap = cfg::frameRateCap(cfg::settingsConst().graphics.frameRate);
-        g.targetFps = cap > 0 ? (f32)cap : 60.f;
+        // Цель оценки — цель частоты кадров (config::framePacing).
+        g.targetFps = pacing_.targetFps;
 
         if (render) {
             g.drawnChunks = render->drawnChunks();
@@ -4732,8 +4751,8 @@ struct Engine final : platform::App {
                 LOGI("графика: пресет %s%s | угол %.0f° | сцена %ux%u (%u%%) на экране %ux%u, "
                      "%s%s | сглаживание %s, отсчётов %u | тени %s: каскадов %u, карта %u, "
                      "чанков %u, растений %u, существ и вещей %u | свет %u | растительность %s, вода %s, небо %s, "
-                     "частицы %s, углы %s, существа %s, детали %s | кадры %s, "
-                     "ожидание предела %.1f мс | дальность %d | пересборок конвейеров %u",
+                     "частицы %s, углы %s, существа %s, детали %s | синхронизация %s, цель %.0f "
+                     "кадров, ожидание предела %.1f мс | дальность %d | пересборок конвейеров %u",
                      cfg::toKey(g.preset),
                      (std::string(g.autoTune ? ", автонастройка " + std::to_string(gs.tuneDepth) + "/" +
                                                    std::to_string(gs.tuneSteps) : "") +
@@ -4749,7 +4768,7 @@ struct Engine final : platform::App {
                      cfg::toKey(g.vegetation), cfg::toKey(g.water), cfg::toKey(g.sky),
                      cfg::toKey(g.particles), cfg::toKey(g.ao),
                      cfg::toKey(g.entityDistance), cfg::toKey(g.objectDetail),
-                     cfg::toKey(g.frameRate), avg(dbg::PaceMs),
+                     g.vsync ? "вкл" : "выкл", (double)pacing_.targetFps, avg(dbg::PaceMs),
                      g.viewDistance, gs.pipelineRebuilds);
             }
 

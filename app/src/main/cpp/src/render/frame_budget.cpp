@@ -10,14 +10,8 @@
 
 namespace render {
 
-f32 frameBudgetMs(config::FrameRate f) {
-    const u32 cap = config::frameRateCap(f);
-    return 1000.f / (f32)(cap ? cap : 60u);
-}
-
-bool floorIntervalShowsHeadroom(config::FrameRate f) {
-    const u32 cap = config::frameRateCap(f);
-    return cap == 0 || 1000.f / (f32)cap < FLOOR_BUDGET_MS * AutoTune::UP_FRAC;
+f32 frameBudgetMs(f32 targetFps) {
+    return 1000.f / (targetFps > 0.f ? targetFps : 60.f);
 }
 
 // ---------------- AutoTune ----------------

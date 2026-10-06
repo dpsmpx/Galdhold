@@ -620,51 +620,50 @@ void testDebugReport() {
 }
 
 // ------------------------------------------------------------
-// Настройка частоты кадров доходит до цепочки показа
+// Вертикальная синхронизация доходит до цепочки показа (Р15)
 //
-// Тумблер уже был: он лежал в структуре настроек, сохранялся в файл,
-// показывался в меню — и НЕ ДЕЛАЛ НИЧЕГО. Режим показа стоял в
-// createSwapchain намертво (VK_PRESENT_MODE_FIFO_KHR), и переключение
-// в меню меняло только строчку в settings.cfg.
+// Прежний тумблер частоты уже был: он лежал в структуре настроек,
+// сохранялся в файл, показывался в меню — и НЕ ДЕЛАЛ НИЧЕГО. Режим
+// показа стоял в createSwapchain намертво (VK_PRESENT_MODE_FIFO_KHR), и
+// переключение в меню меняло только строчку в settings.cfg.
 //
 // Это ровно тот класс поломки, который не видно ни в одном журнале:
 // всё «работает», настройка сохраняется, а поведение не меняется.
 // Поэтому проверяется не наличие поля, а цепочка целиком: значение по
-// умолчанию, запись и чтение файла, чтение старого ключа — и по
+// умолчанию, запись и чтение файла, правило цели кадра — и по
 // исходнику то, что режим показа выбирается, а не зашит.
 // ------------------------------------------------------------
-void testFrameRateLimitSetting() {
-    group("настройки: частота кадров доходит до цепочки");
+void testVsyncSetting() {
+    group("настройки: вертикальная синхронизация доходит до цепочки");
 
-    // 1. По умолчанию — Auto: синхронизация с экраном и без
-    //    программного предела. Прежний тумблер «без ограничения» был
-    //    включён по умолчанию ради замеров; частота для замеров теперь
-    //    одна из значений списка, а по умолчанию телефон не греется.
+    // 1. По умолчанию синхронизация выключена: на экранах 60–120 Гц цель
+    //    — 60 кадров, автонастройка не снижает графику ради частоты,
+    //    которой игрок не просил.
     {
         config::Settings s;
-        check(s.graphics.frameRate == config::FrameRate::Auto,
-              "по умолчанию частота кадров — Auto");
-        check(config::frameRateVsync(s.graphics.frameRate),
-              "и она держится за экран");
+        check(!s.graphics.vsync, "по умолчанию синхронизация выключена");
+        const config::FramePacing p = config::framePacing(s.graphics.vsync, 120.f);
+        check(!p.vsync && p.targetFps == 60.f && p.capFps == 60,
+              "экран 120 Гц без синхронизации — 60 кадров программным пределом");
     }
 
-    // 2. Каждое значение переживает запись и чтение.
+    // 2. Оба положения переживают запись и чтение.
     const std::string path = "build/hostcheck/settings_fps.cfg";
     {
         bool all = true;
-        for (u32 i = 0; i < (u32)config::FrameRate::Count; ++i) {
+        for (bool v : { false, true }) {
             config::Settings s;
-            s.graphics.frameRate = (config::FrameRate)i;
+            s.graphics.vsync = v;
             s.save(path);
             config::Settings back;
             back.load(path);
-            if (back.graphics.frameRate != (config::FrameRate)i) all = false;
+            if (back.graphics.vsync != v) all = false;
         }
-        check(all, "все восемь значений частоты доходят целыми");
+        check(all, "оба положения синхронизации доходят целыми");
     }
 
-    // 3. Старых ключей нет (CLAUDE.md: совместимость не нужна):
-    //    прежний тумблер unlimited_fps ничего не значит, а файл без
+    // 3. Старых ключей нет (CLAUDE.md: совместимость не нужна): прежние
+    //    unlimited_fps и frame_rate ничего не значат, а файл без
     //    graphics_preset остаётся с пресетом по умолчанию.
     auto loadText = [&](const char* text, config::Settings& s) {
         std::FILE* f = std::fopen(path.c_str(), "wb");
@@ -676,10 +675,10 @@ void testFrameRateLimitSetting() {
     {
         config::Settings s;
         const config::GraphicsSettings def{};
-        check(loadText("[Render]\nview_distance=9\nunlimited_fps=1\n", s),
+        check(loadText("[Render]\nview_distance=9\nunlimited_fps=1\nframe_rate=unlimited\n", s),
               "файл без раздела «Графика» прочитан");
-        check(s.graphics.frameRate == def.frameRate,
-              "unlimited_fps больше ничего не значит");
+        check(s.graphics.vsync == def.vsync,
+              "unlimited_fps и frame_rate больше ничего не значат");
         check(s.graphics.preset == def.preset,
               "файл без graphics_preset — пресет по умолчанию");
     }
@@ -700,10 +699,10 @@ void testFrameRateLimitSetting() {
                        "[Graphics]\n"
                        " graphics_preset = custom \n"
                        "  view_distance  =  9  \n"
-                       "\tframe_rate\t=\t45\t\n", s),
+                       "\tvsync\t=\ttrue\t\n", s),
               "файл с пробелами прочитан");
         check(s.graphics.viewDistance == 9, "пробелы вокруг числа не мешают");
-        check(s.graphics.frameRate == config::FrameRate::Fps45, "и вокруг слова тоже");
+        check(s.graphics.vsync, "и вокруг слова тоже");
     }
 
     // 3b. Заголовок раздела и комментарий — не пары «ключ-значение».
@@ -720,22 +719,54 @@ void testFrameRateLimitSetting() {
 
     std::remove(path.c_str());
 
-    // 4. Цепочка показа берёт режим из настройки, а не из зашитой
-    //    константы; предел ниже частоты экрана держит программный
-    //    ограничитель, а 90 и 120 кадров просятся у экрана.
-    check(config::frameRateVsync(config::FrameRate::Fps30) &&
-          !config::frameRateVsync(config::FrameRate::Unlimited),
-          "синхронизация снята только у Unlimited");
-    check(config::frameRateCap(config::FrameRate::Fps30) == 30 &&
-          config::frameRateCap(config::FrameRate::Fps45) == 45 &&
-          config::frameRateCap(config::FrameRate::Auto) == 0 &&
-          config::frameRateCap(config::FrameRate::Unlimited) == 0,
-          "программный предел — у числовых значений, у Auto и Unlimited его нет");
-    check(config::frameRateHint(config::FrameRate::Fps120) == 120.f &&
-          config::frameRateHint(config::FrameRate::Fps90) == 90.f &&
-          config::frameRateHint(config::FrameRate::Fps60) == 0.f,
-          "90 и 120 кадров просятся у экрана, меньшие — нет");
+    // 4. Цель кадра (решение автора 6 октября 2026): с синхронизацией —
+    //    частота экрана, без неё — половина её, но не ниже 60.
+    {
+        using config::framePacing;
+        const config::FramePacing on = framePacing(true, 120.f);
+        check(on.vsync && on.targetFps == 120.f && on.capFps == 0 && on.hintHz == 120.f,
+              "синхронизация на 120 Гц — 120 кадров, держит экран, его и просим");
+        char m[160];
+        struct Case { f32 hz, target; u32 cap; f32 hint; };
+        const Case off[] = {
+            { 120.f,  60.f,  60,  60.f },
+            { 144.f,  72.f,  72,  72.f },
+            { 240.f, 120.f, 120, 120.f },
+            {  90.f,  60.f,  60,  60.f },
+            {  60.f,  60.f,  60,  60.f },
+            // Экран реже 60: цель всё равно 60, а просьба — не выше экрана.
+            {  50.f,  60.f,  60,  50.f },
+        };
+        for (const Case& c : off) {
+            const config::FramePacing p = framePacing(false, c.hz);
+            std::snprintf(m, sizeof(m), "без синхронизации, экран %.0f Гц — цель %.0f, предел %u, "
+                          "просьба %.0f Гц", (double)c.hz, (double)c.target, c.cap, (double)c.hint);
+            check(!p.vsync && p.targetFps == c.target && p.capFps == c.cap && p.hintHz == c.hint, m);
+        }
+        const config::FramePacing ntsc = framePacing(false, 59.94f);
+        check(ntsc.targetFps == 60.f && ntsc.capFps == 60, "экран 59,94 Гц — те же 60");
+        const config::FramePacing odd = framePacing(false, 143.86f);
+        check(odd.capFps == 72, "предел — целым числом кадров: 143,86 Гц — 72");
+        // Платформа частоты не знает (окна без экрана) или прислала мусор.
+        for (f32 hz : { 0.f, -1.f, std::numeric_limits<f32>::quiet_NaN(), 1e9f }) {
+            const config::FramePacing a = framePacing(true, hz);
+            const config::FramePacing b = framePacing(false, hz);
+            if (!(a.targetFps == 60.f && a.hintHz == 0.f && b.targetFps == 60.f &&
+                  b.capFps == 60 && b.hintHz == 0.f)) {
+                std::snprintf(m, sizeof(m), "частота экрана %g — считается 60, экран не просим",
+                              (double)hz);
+                check(false, m);
+            }
+        }
+        check(true, "неизвестная частота экрана — 60 кадров, экран не просим");
+        check(render::frameBudgetMs(on.targetFps) == 1000.f / 120.f &&
+              render::frameBudgetMs(0.f) == 1000.f / 60.f,
+              "бюджет автонастройки — по цели кадра");
+    }
 
+    // 5. Цепочка показа берёт режим из настройки, а не из зашитой
+    //    константы; без синхронизации игра берёт MAILBOX — без разрывов
+    //    кадра, IMMEDIATE — только запасной и для замера наибольшей частоты.
     const std::string vk  = readSource("app/src/main/cpp/src/vk/vk_context.cpp");
     const std::string mn  = readSource("app/src/main/cpp/src/main.cpp");
     if (vk.empty() || mn.empty()) {
@@ -746,13 +777,18 @@ void testFrameRateLimitSetting() {
           "режим показа выбирается, а не зашит");
     check(vk.find("ci.presentMode      = VK_PRESENT_MODE_FIFO_KHR;") == std::string::npos,
           "зашитого FIFO не осталось");
-    check(vk.find("VK_PRESENT_MODE_IMMEDIATE_KHR") != std::string::npos,
-          "без ограничения просим IMMEDIATE — он и показывает максимум");
-    check(mn.find("vk.setVsync(cfg::frameRateVsync(s.graphics.frameRate))") != std::string::npos,
-          "смена частоты доходит до контекста");
-    check(mn.find("vk.setVsync(cfg::frameRateVsync(cfg::settingsConst().graphics.frameRate))")
-              != std::string::npos,
+    check(vk.find("maxRateWanted_ ? VK_PRESENT_MODE_IMMEDIATE_KHR") != std::string::npos &&
+          vk.find(": VK_PRESENT_MODE_MAILBOX_KHR;") != std::string::npos,
+          "без синхронизации — MAILBOX первым, IMMEDIATE — для замера максимума");
+    check(mn.find("cfg::framePacing(cfg::settingsConst().graphics.vsync") != std::string::npos &&
+          mn.find("vk.setVsync(p.vsync);") != std::string::npos &&
+          mn.find("pacer.setCap(p.capFps);") != std::string::npos &&
+          mn.find("render->setTargetFps(p.targetFps);") != std::string::npos,
+          "синхронизация доходит до режима показа, предела и цели кадра");
+    check(mn.find("vk.setVsync(cfg::settingsConst().graphics.vsync);") != std::string::npos,
           "и применяется ещё до создания первой цепочки");
+    check(mn.find("window_.refreshRate() != pacingRefreshHz_") != std::string::npos,
+          "сменился экран — цель кадра считается заново");
 }
 
 // ------------------------------------------------------------

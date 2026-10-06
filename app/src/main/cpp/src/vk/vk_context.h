@@ -293,19 +293,22 @@ public:
         return (u32)p < GPU_PASSES ? passMs_[(u32)p] : 0.f;
     }
 
-    /// Ограничивать ли частоту кадров вертикальной синхронизацией.
+    /// Вертикальная синхронизация: ждать ли экран при показе кадра (Р15,
+    /// config::framePacing).
     ///
-    /// Настройка была в файле и в меню, но до свопчейна не доходила:
-    /// режим показа стоял в коде намертво (FIFO), и тумблер не делал
-    /// ничего. Со снятым ограничением видно, сколько кадров машина
-    /// выдаёт на самом деле, — а без этого числа нельзя понять,
-    /// упёрлись мы в GPU или просто ждём экран.
+    /// С ней — FIFO: кадр не чаще частоты экрана. Без неё — MAILBOX:
+    /// кадр не ждёт экран и не рвётся, частоту держит программный
+    /// предел (core::FramePacer); где MAILBOX нет — IMMEDIATE, с
+    /// разрывом кадра, как у любой игры без синхронизации. maxRate —
+    /// для замеров (полигон): IMMEDIATE первым, только он показывает,
+    /// сколько кадров машина выдаёт на самом деле, — а без этого числа
+    /// нельзя понять, упёрлись мы в GPU или просто ждём экран.
     ///
     /// Смена вступает в силу пересозданием цепочки: режим показа —
     /// её свойство, менять его на лету нельзя.
+    void setVsync(bool on, bool maxRate = false);
     /// Когда просить слой проверки — до init() (Validation).
     void setValidation(Validation v) { validation_ = v; }
-    void setVsync(bool on);
     bool vsync() const { return vsyncWanted_; }
     /// Какой режим показа выбран на самом деле. Устройство может не
     /// уметь того, что мы просим.
@@ -434,8 +437,8 @@ private:
     bool createSurface(const platform::Window& w);
     bool pickPhysicalDevice();
     bool createLogicalDevice();
-    /// Режим показа по настройке vsyncWanted_; заодно запоминает, что
-    /// получилось, в presentMode_.
+    /// Режим показа по vsyncWanted_ и maxRateWanted_; заодно запоминает,
+    /// что получилось, в presentMode_.
     VkPresentModeKHR choosePresentMode();
     bool createSwapchain();
     bool createImageViews();
@@ -530,6 +533,7 @@ private:
 
     /// Просим ли ограничение по экрану и что получилось на самом деле.
     bool                     vsyncWanted_ = true;
+    bool                     maxRateWanted_ = false;
     Validation               validation_  = Validation::IfPresent;
     VkPresentModeKHR         presentMode_ = VK_PRESENT_MODE_FIFO_KHR;
 

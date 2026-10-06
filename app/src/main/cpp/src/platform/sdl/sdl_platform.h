@@ -36,6 +36,9 @@ public:
     bool fullscreen() const override;
     bool windowedSize(i32& w, i32& h) const override;
     void setWindowedSize(i32 w, i32 h) override;
+    /// Частота режима экрана, на котором окно: на компьютере режим
+    /// выбирает игрок в системе, и он же — наибольшая частота.
+    f32  refreshRate() const override;
 
 private:
     SDL_Window* window_ = nullptr;

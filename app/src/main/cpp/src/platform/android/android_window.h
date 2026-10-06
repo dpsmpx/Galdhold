@@ -27,6 +27,9 @@ public:
     /// Вырез камеры: его присылает Java (EngineActivity, слушатель
     /// отступов окна) — с API 35 окно всегда заходит под вырез.
     SafeArea safeArea() const override;
+    /// Частота экрана: её присылает Java (EngineActivity) — наибольшая
+    /// из режимов экрана при нынешнем разрешении.
+    f32 refreshRate() const override;
 
 private:
     ANativeWindow* window_ = nullptr;

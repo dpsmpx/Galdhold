@@ -175,6 +175,11 @@ public:
     /// Страж 30 кадров — включён всегда, кроме инструментов, которые
     /// меряют цену настроек (полигон): он снижал бы то, что меряется.
     void setFrameFloor(bool on) { floorOn_ = on; }
+    /// Цель частоты кадров (config::framePacing): по ней бюджет кадра
+    /// автонастройки и динамического разрешения. Её знает тот, кто знает
+    /// экран, — игра и полигон; рендеру экран не виден.
+    void setTargetFps(f32 fps) { targetFps_ = fps > 0.f ? fps : 60.f; }
+    f32  targetFps() const { return targetFps_; }
     /// Действующие настройки графики: выбранные игроком со снижением
     /// автонастройки. Ими рисуется кадр; их же читает всё, что зависит
     /// от качества (частицы, дальность существ).
@@ -240,6 +245,7 @@ private:
     u32                   floorDepth_ = 0;
     i32                   floorNotice_ = 0;
     bool                  floorOn_ = true;
+    f32                   targetFps_ = 60.f;
     GraphicsState         gfx_{};
     const platform::Assets*        assets_ = nullptr;
 

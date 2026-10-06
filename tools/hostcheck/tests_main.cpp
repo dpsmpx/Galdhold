@@ -42,7 +42,7 @@ void testFramePassOrder();
 void testFrameGpuBreakdown();
 void testFrameRateIsMeasuredByWallClock();
 void testLogSummaryReadsTrue();
-void testFrameRateLimitSetting();
+void testVsyncSetting();
 void testGraphicsSettingsModel();
 void testGraphicsSettingsEffects();
 void testFileIo();
@@ -363,7 +363,7 @@ int main(int argc, char** argv) {
     RUN(testFrameGpuBreakdown);
     RUN(testFrameRateIsMeasuredByWallClock);
     RUN(testLogSummaryReadsTrue);
-    RUN(testFrameRateLimitSetting);
+    RUN(testVsyncSetting);
     RUN(testGraphicsSettingsModel);
     RUN(testGraphicsSettingsEffects);
     RUN(testFileIo);

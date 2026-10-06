@@ -369,18 +369,21 @@ bool Context::createLogicalDevice() {
     return true;
 }
 
-// Режим показа по настройке «ограничивать частоту кадров».
+// Режим показа по вертикальной синхронизации (Р15).
 //
 // FIFO есть всегда — это единственный режим, который спецификация
-// обязывает поддерживать. Остальные надо спрашивать: без снятия
-// ограничения максимальную частоту не увидеть, а увидеть её нужно,
-// чтобы отличить «упёрлись в GPU» от «ждём экран».
+// обязывает поддерживать. Остальные надо спрашивать.
 //
-// Без ограничения берём IMMEDIATE: он показывает ровно то, что машина
-// успевает, ценой разрыва кадра. MAILBOX разрывов не даёт, но он же и
-// не даёт увидеть максимум — лишние кадры он выбрасывает, а на экран
-// отдаёт всё те же шестьдесят в секунду. Поэтому он только запасной,
-// на устройствах без IMMEDIATE.
+// Без синхронизации игра берёт MAILBOX: кадр не ждёт экран и не рвётся
+// — новый кадр заменяет ещё не показанный. Частоту при этом держит
+// программный предел (core::FramePacer, половина частоты экрана), а
+// не экран. Где MAILBOX нет — IMMEDIATE: разрыв кадра — цена
+// выключенной синхронизации у любой игры.
+//
+// Замер «сколько выдаёт машина» (maxRate, полигон) — наоборот,
+// IMMEDIATE первым: он показывает ровно то, что машина успевает.
+// MAILBOX лишние кадры выбрасывает, и на экран уходит всё та же частота
+// экрана, поэтому для замера он только запасной.
 VkPresentModeKHR Context::choosePresentMode() {
     presentMode_ = VK_PRESENT_MODE_FIFO_KHR;
     if (vsyncWanted_) return presentMode_;
@@ -394,24 +397,29 @@ VkPresentModeKHR Context::choosePresentMode() {
         for (auto x : modes) if (x == m) return true;
         return false;
     };
-    if      (has(VK_PRESENT_MODE_IMMEDIATE_KHR)) presentMode_ = VK_PRESENT_MODE_IMMEDIATE_KHR;
-    else if (has(VK_PRESENT_MODE_MAILBOX_KHR))   presentMode_ = VK_PRESENT_MODE_MAILBOX_KHR;
+    const VkPresentModeKHR first  = maxRateWanted_ ? VK_PRESENT_MODE_IMMEDIATE_KHR
+                                                   : VK_PRESENT_MODE_MAILBOX_KHR;
+    const VkPresentModeKHR second = maxRateWanted_ ? VK_PRESENT_MODE_MAILBOX_KHR
+                                                   : VK_PRESENT_MODE_IMMEDIATE_KHR;
+    if      (has(first))  presentMode_ = first;
+    else if (has(second)) presentMode_ = second;
     else {
-        LOGW("Без ограничения кадров просили, но устройство даёт только FIFO");
+        LOGW("Синхронизацию с экраном сняли, но устройство даёт только FIFO");
     }
     return presentMode_;
 }
 
-void Context::setVsync(bool on) {
-    if (vsyncWanted_ == on) return;
+void Context::setVsync(bool on, bool maxRate) {
+    if (vsyncWanted_ == on && maxRateWanted_ == maxRate) return;
     vsyncWanted_ = on;
+    maxRateWanted_ = maxRate;
     // Режим показа — свойство цепочки. Просим пересоздать её тем же
     // путём, которым это делает поворот экрана: beginFrame вернёт
     // false, и главный цикл позовёт onResize.
     needsResize_ = true;
     resizeWhy_ = on ? "синхронизация с экраном включена" : "синхронизация с экраном снята";
-    LOGI("Ограничение кадров по экрану: %s (цепочка будет пересоздана)",
-         on ? "включено" : "снято");
+    LOGI("Синхронизация с экраном: %s%s (цепочка будет пересоздана)",
+         on ? "включена" : "снята", !on && maxRate ? ", замер наибольшей частоты" : "");
 }
 
 const char* Context::lastPresentName() const {

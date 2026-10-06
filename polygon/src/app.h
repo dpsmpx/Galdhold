@@ -71,10 +71,11 @@ struct Options {
     /// тратит батарею. Без поверхности автоматический режим крутит
     /// кадры сам, ему это не нужно.
     bool      pauseWithoutWindow = false;
-    /// Ждать экран при показе. На телефоне — да, как игра по
-    /// умолчанию: замер идёт при тех же частотах GPU, что у неё. На
-    /// компьютере и без экрана — нет.
-    bool      vsync = false;
+    /// Кадр идёт как у игры по умолчанию (config::framePacing с
+    /// синхронизацией из умолчаний настроек). На телефоне — да: замер
+    /// идёт при тех же частотах GPU, что у игры. На компьютере и без
+    /// экрана — нет: FrameMode::Max, без ожидания и без предела.
+    bool      gamePacing = false;
     /// Снимки показанного кадра для проверок (vk::Context::
     /// setFrameCapture): только пока идёт сценарий проверок —
     /// человеку и замеру достаётся та же цепочка показа, что у игры.
@@ -83,6 +84,14 @@ struct Options {
     /// --shots КАТАЛОГ); пусто — не кладут.
     std::string shotsDir;
 };
+
+/// Как идёт кадр полигона. VsyncOn и VsyncOff — как у игры с
+/// переключателем вертикальной синхронизации в том или ином положении
+/// (config::framePacing, Р15); Max — только для замера: без
+/// синхронизации и без предела, сколько выдаёт машина.
+enum class FrameMode : u8 { VsyncOn = 0, VsyncOff, Max, Count };
+/// Имя для таблиц журнала.
+const char* frameModeName(FrameMode m);
 
 class PolygonApp final : public platform::App {
 public:
@@ -137,13 +146,17 @@ public:
     /// Новый мир для обоих участников; рендер забывает прежние меши.
     void restartWorld(WorldKind k, u64 seed);
     /// Уровень графики (Low/Medium/High) — пресет движка. Частота
-    /// кадров — та, с которой полигон начинает (Options::vsync).
+    /// кадров — та, с которой полигон начинает (Options::gamePacing).
     void setQuality(config::QualityLevel q);
-    /// Частота кадров — тремя путями, как у игры (main.cpp,
-    /// applyFrameRate): режим показа, программный предел и просьба к
-    /// экрану о частоте (90 и 120 без неё не бывает). Возвращает,
-    /// приняла ли платформа просьбу; false — и когда просить нечего.
-    bool setFrameRate(config::FrameRate fr);
+    /// Частота кадров — теми же путями, что у игры (main.cpp,
+    /// applyFrameRate): режим показа, программный предел, просьба к
+    /// экрану о частоте (90 и 120 без неё не бывает) и цель кадра.
+    /// Возвращает, приняла ли платформа просьбу; false — и когда
+    /// просить нечего.
+    bool setFrameMode(FrameMode m);
+    FrameMode frameMode() const { return frameMode_; }
+    /// Как идёт кадр сейчас: цель, предел, просьба к экрану.
+    const config::FramePacing& pacing() const { return pacing_; }
     /// Сколько кадр ждал программного предела, мс.
     f32  paceMs() const { return paceMs_; }
     /// Камера: над площадкой (обзор) или за участником `who`.
@@ -206,6 +219,8 @@ private:
     std::unique_ptr<render::RenderSystem> render_;
     core::FramePacer       pacer_;
     f32                    paceMs_ = 0.f;
+    FrameMode              frameMode_ = FrameMode::Max;
+    config::FramePacing    pacing_{};
     /// О какой частоте экран уже попросили (-1 — ни о какой) и
     /// приняла ли платформа просьбу.
     f32                    askedHint_ = -1.f;

@@ -25,13 +25,6 @@ enum class GraphicsPreset : u8 { Low = 0, Medium, High, Custom, Count };
 /// GraphicsPreset.
 enum class QualityLevel : u8 { Low = 0, Medium, High, Count };
 
-enum class FrameRate : u8 {
-    Auto = 0,   ///< вертикальная синхронизация, частота экрана по умолчанию
-    Fps30, Fps40, Fps45, Fps60, Fps90, Fps120,
-    Unlimited,  ///< без синхронизации и без программного ограничения
-    Count
-};
-
 enum class DynamicResolution : u8 { Off = 0, Balanced, Performance, Count };
 enum class VegetationQuality : u8 { Off = 0, Low, Medium, High, Count };
 enum class WaterQuality      : u8 { Low = 0, Medium, High, Count };
@@ -67,10 +60,15 @@ struct GraphicsSettings {
 
     // ---- личные: пресет их не трогает ----
     f32               fov            = FOV_DEFAULT;       ///< по вертикали, градусы
-    FrameRate         frameRate      = FrameRate::Auto;
+    /// Вертикальная синхронизация (Р15): включена — кадр идёт с частотой
+    /// экрана, выключена — с половиной её, но не ниже 60 (framePacing).
+    /// Выключена по умолчанию: цель 60 кадров на экранах 60–120 Гц, и
+    /// автонастройка не снижает графику ради частоты, которой игрок не
+    /// просил.
+    bool              vsync          = false;
     f32               brightness     = 1.f;
     DynamicResolution dynamicRes     = DynamicResolution::Off;
-    /// Автонастройка: держать выбранную частоту кадров, снижая
+    /// Автонастройка: держать цель частоты кадров (framePacing), снижая
     /// выбранную графику по лестнице tuneLadder — сперва то, что глаз
     /// почти не видит. Выбор игрока при этом не меняется: снижение
     /// действует поверх него и уходит, когда кадр снова в бюджете.
@@ -136,8 +134,8 @@ enum class TuneKnob : u8 {
 /// Что лестница не опускает никогда (решение автора 3 октября 2026,
 /// DECISIONS.md, Р15): ниже — уже не «графика проще», а игра хуже —
 /// врага не видно издали, картинка мылится, мир кончается у порога.
-/// Личные параметры (угол обзора, яркость, частота кадров, динамическое
-/// разрешение) лестница не трогает вовсе. Выбранное игроком ниже этих
+/// Личные параметры (угол обзора, яркость, вертикальная синхронизация,
+/// динамическое разрешение) лестница не трогает вовсе. Выбранное игроком ниже этих
 /// пределов она не поднимает: это его выбор.
 constexpr i32            TUNE_MIN_RENDER_SCALE    = 60;
 constexpr i32            TUNE_MIN_VIEW_DISTANCE   = 6;
@@ -170,20 +168,38 @@ void applyPreset(GraphicsSettings& g);
 /// Совпадают ли поля пресета с уровнем level.
 bool matchesLevel(const GraphicsSettings& g, QualityLevel level);
 /// Игрок поменял параметр пресета руками: набор становится Custom.
-/// Личные параметры (FOV, частота кадров, яркость, динамическое
-/// разрешение) этого не делают — их вызывающий сюда не шлёт.
+/// Личные параметры (FOV, вертикальная синхронизация, яркость,
+/// динамическое разрешение) этого не делают — их вызывающий сюда не шлёт.
 void markCustom(GraphicsSettings& g);
 
 // ---- производные величины: одно правило на игру и на тесты ----
 
-/// Ограничение частоты кадров, кадров в секунду; 0 — без
-/// программного ограничения (Auto и Unlimited).
-u32  frameRateCap(FrameRate f);
-/// Нужна ли вертикальная синхронизация (FIFO). Без неё — только Unlimited.
-bool frameRateVsync(FrameRate f);
-/// Какую частоту просить у экрана (ANativeWindow_setFrameRate); 0 —
-/// не просить, решает система.
-f32  frameRateHint(FrameRate f);
+/// Частота экрана, если платформа её не сообщила, Гц.
+constexpr f32 REFRESH_DEFAULT_HZ = 60.f;
+/// Ниже этого цель без синхронизации не опускается (Р15), кадров в секунду.
+constexpr f32 VSYNC_OFF_MIN_FPS = 60.f;
+
+/// Как идёт кадр — одно правило для игры, полигона и тестов (Р15).
+struct FramePacing {
+    /// Режим показа ждёт экран (FIFO). Без синхронизации — показ без
+    /// ожидания (vk::Context::setVsync), частоту держит программный предел.
+    bool vsync = false;
+    /// Цель, кадров в секунду: по ней бюджет кадра автонастройки и
+    /// динамического разрешения.
+    f32  targetFps = 60.f;
+    /// Программный предел, кадров в секунду; 0 — без него (частоту
+    /// держит экран).
+    u32  capFps = 0;
+    /// Какую частоту просить у экрана (ANativeWindow_setFrameRate); 0 —
+    /// не просить, решает система.
+    f32  hintHz = 0.f;
+};
+/// Синхронизация включена — частота экрана; выключена — половина её, но
+/// не ниже VSYNC_OFF_MIN_FPS (120 Гц — 60, 144 — 72, 240 — 120, 60 — 60).
+/// refreshHz — наибольшая частота, какую экран умеет
+/// (platform::Window::refreshRate); 0 — неизвестна, считается
+/// REFRESH_DEFAULT_HZ.
+FramePacing framePacing(bool vsync, f32 refreshHz);
 
 /// Сколько отсчётов MSAA просит сглаживание: 1, 2 или 4.
 u32  msaaSamples(AntiAliasing a);
@@ -207,7 +223,6 @@ f32  shadowDistance(ShadowQuality q);
 // ---- текст для settings.cfg и для меню ----
 
 const char* toKey(GraphicsPreset v);
-const char* toKey(FrameRate v);
 const char* toKey(DynamicResolution v);
 const char* toKey(VegetationQuality v);
 const char* toKey(WaterQuality v);
@@ -222,7 +237,6 @@ const char* toKey(ObjectDetail v);
 
 /// Разбор значения из файла; неизвестное — false, поле не меняется.
 bool fromKey(const char* s, GraphicsPreset& out);
-bool fromKey(const char* s, FrameRate& out);
 bool fromKey(const char* s, DynamicResolution& out);
 bool fromKey(const char* s, VegetationQuality& out);
 bool fromKey(const char* s, WaterQuality& out);

@@ -47,10 +47,10 @@ const config::DynamicResolution MeasureScript::DYNAMIC[] = {
 };
 const u32 MeasureScript::DYNAMIC_COUNT = sizeof(DYNAMIC) / sizeof(DYNAMIC[0]);
 
-const config::FrameRate MeasureScript::RATES[] = {
-    config::FrameRate::Auto,  config::FrameRate::Fps30, config::FrameRate::Fps40,
-    config::FrameRate::Fps45, config::FrameRate::Fps60, config::FrameRate::Fps90,
-    config::FrameRate::Fps120, config::FrameRate::Unlimited,
+// Оба положения переключателя вертикальной синхронизации (Р15) и
+// замер «сколько выдаёт машина».
+const FrameMode MeasureScript::RATES[] = {
+    FrameMode::VsyncOn, FrameMode::VsyncOff, FrameMode::Max,
 };
 const u32 MeasureScript::RATE_COUNT = sizeof(RATES) / sizeof(RATES[0]);
 
@@ -222,7 +222,7 @@ void MeasureScript::startTable(PolygonApp& app) {
                      "кадр — по часам, GPU — по меткам", measured_ + 1, TABLE_COUNT,
                      (double)RATE_SEC);
             }
-            asked_ = app.setFrameRate(RATES[case_]);
+            asked_ = app.setFrameMode(RATES[case_]);
             gpuMs_.clear();
             frameMs_.clear();
             paceMs_.clear();
@@ -408,7 +408,7 @@ bool MeasureScript::dynamicFrame(PolygonApp& app) {
 
 void MeasureScript::reportDynamic(PolygonApp& app) {
     const config::GraphicsSettings& g = app.settings().graphics;
-    const f32 budget = render::frameBudgetMs(g.frameRate);
+    const f32 budget = render::frameBudgetMs(app.pacing().targetFps);
     u32 changes = 0;
     for (usize i = 1; i < scale_.size(); ++i) changes += scale_[i] != scale_[i - 1] ? 1u : 0u;
     // Вторая половина — установившийся ход.
@@ -427,7 +427,7 @@ void MeasureScript::reportDynamic(PolygonApp& app) {
     const usize n = scale_.size() - half;
     LOGI("динамическое разрешение %s: hills, High (%d%%, %s), %.0f с, бюджет %.1f мс (%s)",
          config::toKey(DYNAMIC[case_]), g.renderScale, config::toKey(g.antiAliasing),
-         (double)DYNAMIC_SEC, (double)budget, config::toKey(g.frameRate));
+         (double)DYNAMIC_SEC, (double)budget, frameModeName(app.frameMode()));
     LOGI("  масштаб: %u%% в начале, %u%% в конце, смен %u; во второй половине %u–%u%%, "
          "медиана %.0f%%", scale_.empty() ? 0u : scale_.front(), scale_.empty() ? 0u : scale_.back(),
          changes, lo, hi, (double)median(sc));
@@ -461,9 +461,11 @@ bool MeasureScript::ratesFrame(PolygonApp& app) {
 }
 
 void MeasureScript::reportRate(PolygonApp& app) {
-    const config::FrameRate fr = RATES[case_];
-    const u32 cap = config::frameRateCap(fr);
-    const f32 hint = config::frameRateHint(fr);
+    const FrameMode mode = RATES[case_];
+    const config::FramePacing& p = app.pacing();
+    const u32 cap = p.capFps;
+    const f32 target = p.targetFps;
+    const f32 hint = p.hintHz;
     f64 total = 0.0, pace = 0.0;
     for (f32 ms : frameMs_) total += ms;
     for (f32 ms : paceMs_) pace += ms;
@@ -471,31 +473,33 @@ void MeasureScript::reportRate(PolygonApp& app) {
     const f32 gpu = median(gpuMs_);
 
     char verdict[200];
-    if (fr == config::FrameRate::Unlimited) {
+    // Цель — та, что посчитала бы игра (config::framePacing): с
+    // синхронизацией её держит экран, без неё — программный предел.
+    if (mode == FrameMode::Max) {
         std::snprintf(verdict, sizeof(verdict), "сколько выдаёт машина");
-    } else if (cap == 0) {
-        std::snprintf(verdict, sizeof(verdict), "частота экрана без просьб");
-    } else if (fps >= 0.95f * (f32)cap && fps <= 1.05f * (f32)cap) {
-        std::snprintf(verdict, sizeof(verdict), "держит %u", cap);
-    } else if (fps > 1.05f * (f32)cap) {
-        std::snprintf(verdict, sizeof(verdict), "выше предела %u — предел не держит", cap);
-    } else if (gpu > 1000.f / (f32)cap) {
-        std::snprintf(verdict, sizeof(verdict), "не держит %u — упирается в GPU", cap);
+    } else if (fps >= 0.95f * target && fps <= 1.05f * target) {
+        std::snprintf(verdict, sizeof(verdict), "держит %.0f", (double)target);
+    } else if (fps > 1.05f * target) {
+        std::snprintf(verdict, sizeof(verdict), cap ? "выше цели %.0f — предел не держит"
+                                                    : "выше цели %.0f — экран чаще, чем сказал",
+                      (double)target);
+    } else if (gpu > 1000.f / target) {
+        std::snprintf(verdict, sizeof(verdict), "не держит %.0f — упирается в GPU", (double)target);
     } else if (hint > 0.f) {
-        std::snprintf(verdict, sizeof(verdict), "не держит %u — экран не дал %.0f Гц", cap,
-                      (double)hint);
+        std::snprintf(verdict, sizeof(verdict), "не держит %.0f — экран не дал %.0f Гц",
+                      (double)target, (double)hint);
     } else {
-        std::snprintf(verdict, sizeof(verdict), "не держит %u — ждёт экран", cap);
+        std::snprintf(verdict, sizeof(verdict), "не держит %.0f — ждёт экран", (double)target);
     }
     // Просьбу к экрану — в каждой строке, где она есть: «упирается в
     // GPU» не говорит, дал бы экран 120 Гц или нет.
-    if (hint > 0.f && cap != 0) {
+    if (hint > 0.f && mode != FrameMode::Max) {
         const usize len = std::strlen(verdict);
         std::snprintf(verdict + len, sizeof(verdict) - len, "; просьба о %.0f Гц %s",
                       (double)hint, asked_ ? "принята" : "не принята");
     }
     LOGI("  %-9s %6.1f к/с  интервал %5.1f / %5.1f мс (медиана / 95%%)  GPU %5.1f мс  "
-         "ждал предела %4.1f мс  показ %-9s — %s", config::toKey(fr), (double)fps,
+         "ждал предела %4.1f мс  показ %-9s — %s", frameModeName(mode), (double)fps,
          (double)median(frameMs_), (double)percentile(frameMs_, 0.95f), (double)gpu,
          paceMs_.empty() ? 0.0 : pace / (f64)paceMs_.size(), presentName(app.vk().presentMode()),
          verdict);

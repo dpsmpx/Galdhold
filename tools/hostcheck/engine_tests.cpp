@@ -764,10 +764,12 @@ void testFailedUploadGoesBackToTheQueue() {
 // ------------------------------------------------------------
 void testFrameBudgetControllers() {
     group("графика: автонастройка и динамическое разрешение решают спокойно");
-    const f32 budget = render::frameBudgetMs(config::FrameRate::Auto);
-    check(std::fabs(budget - 1000.f / 60.f) < 1e-3f, "бюджет Auto — 60 кадров");
-    check(std::fabs(render::frameBudgetMs(config::FrameRate::Fps30) - 1000.f / 30.f) < 1e-3f,
-          "бюджет 30 — 33 мс");
+    const f32 budget = render::frameBudgetMs(60.f);
+    check(std::fabs(budget - 1000.f / 60.f) < 1e-3f, "бюджет цели 60 — 16,7 мс");
+    check(std::fabs(render::frameBudgetMs(120.f) - 1000.f / 120.f) < 1e-3f,
+          "бюджет цели 120 — 8,3 мс");
+    check(std::fabs(render::frameBudgetMs(0.f) - 1000.f / 60.f) < 1e-3f,
+          "цель не задана — 60 кадров");
 
     // ---- AutoTune ----
     {
@@ -863,16 +865,15 @@ void testFrameBudgetControllers() {
         const f32 floorMs = render::FLOOR_BUDGET_MS;
         check(std::fabs(floorMs - 1000.f / 30.f) < 1e-3f, "бюджет стража — 33 мс");
         char m[160];
-        // Предел 30, выбранный игроком: интервал ровно 33 мс с дрожью —
-        // минута без единой смены.
+        // Экран, который сам держит кадр на 30: интервал ровно 33 мс с
+        // дрожью — минута без единой смены.
         AutoTune cap;
         cap.reset(0, 20);
         const f32 step = 1.f / 30.f;
         for (u32 i = 0; i < 1800; ++i)
-            cap.addFrame(floorMs + (i % 4 == 0 ? 0.9f : -0.3f), floorMs, step, false,
-                         render::floorIntervalShowsHeadroom(config::FrameRate::Fps30), true);
+            cap.addFrame(floorMs + (i % 4 == 0 ? 0.9f : -0.3f), floorMs, step, false, true, true);
         check(cap.depth() == 0 && cap.changes() == 0,
-              "предел 30, выбранный игроком, — не нехватка: минута без смен");
+              "экран на 30 кадров — не нехватка: минута без смен");
         // 25 кадров — вниз, по окну, и дальше, пока кадров меньше 30.
         AutoTune slow;
         slow.reset(0, 20);
@@ -916,17 +917,6 @@ void testFrameBudgetControllers() {
         busy.reset(0, 20);
         for (f32 tt = 0.f; tt < 60.f; tt += 0.1f) busy.addFrame(100.f, floorMs, 0.1f, true, true, true);
         check(busy.depth() == 0, "загрузка (busy) стража не трогает");
-        // Запас по интервалу виден, только если предел частоты пускает
-        // кадр короче 20 мс.
-        using config::FrameRate;
-        check(!render::floorIntervalShowsHeadroom(FrameRate::Fps30) &&
-              !render::floorIntervalShowsHeadroom(FrameRate::Fps40) &&
-              !render::floorIntervalShowsHeadroom(FrameRate::Fps45),
-              "предел 30, 40, 45 — интервал о запасе не говорит: только вниз");
-        check(render::floorIntervalShowsHeadroom(FrameRate::Fps60) &&
-              render::floorIntervalShowsHeadroom(FrameRate::Auto) &&
-              render::floorIntervalShowsHeadroom(FrameRate::Unlimited),
-              "60 кадров, экран и без предела — запас виден");
         // Запас держится — назад к выбранному, но не туда, откуда
         // в этой сессии спускались.
         AutoTune back;
@@ -984,7 +974,7 @@ void testFrameBudgetControllers() {
               lowestBottom.viewDistance == VIEW_DISTANCE_MIN &&
               lowestBottom.entityDistance == EntityDistance::Short,
               "выбранное ниже пределов лестница не поднимает");
-        check(bottom.fov == hi.fov && bottom.frameRate == hi.frameRate &&
+        check(bottom.fov == hi.fov && bottom.vsync == hi.vsync &&
               bottom.brightness == hi.brightness && bottom.preset == hi.preset,
               "личные параметры и пресет лестница не трогает");
         check(sameQuality(tuned(hi, 0), hi) && sameQuality(tuned(hi, ladder, 4), tuned(hi, 4)),

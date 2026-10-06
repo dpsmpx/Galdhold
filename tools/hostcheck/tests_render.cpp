@@ -1785,12 +1785,12 @@ void testGraphicsSettingsModel() {
 
         // Личное пресет не трогает.
         GraphicsSettings g;
-        g.fov = 90.f; g.frameRate = FrameRate::Fps30; g.brightness = 1.1f;
+        g.fov = 90.f; g.vsync = true; g.brightness = 1.1f;
         g.dynamicRes = DynamicResolution::Performance;
         applyQualityLevel(g, QualityLevel::Low);
-        check(g.fov == 90.f && g.frameRate == FrameRate::Fps30 && g.brightness == 1.1f &&
+        check(g.fov == 90.f && g.vsync && g.brightness == 1.1f &&
               g.dynamicRes == DynamicResolution::Performance,
-              "угол, частота, яркость и динамическое разрешение пресет не трогает");
+              "угол, синхронизацию, яркость и динамическое разрешение пресет не трогает");
 
         g.preset = GraphicsPreset::High; g.autoTune = false; applyPreset(g);
         check(matchesLevel(g, QualityLevel::High) && !g.autoTune,
@@ -1808,7 +1808,7 @@ void testGraphicsSettingsModel() {
         Settings s;
         GraphicsSettings& g = s.graphics;
         g.preset = GraphicsPreset::Custom;
-        g.fov = 83.f; g.renderScale = 65; g.viewDistance = 11; g.frameRate = FrameRate::Fps40;
+        g.fov = 83.f; g.renderScale = 65; g.viewDistance = 11; g.vsync = true;
         g.brightness = 0.9f; g.dynamicRes = DynamicResolution::Balanced;
         g.vegetation = VegetationQuality::Low; g.vegetationAnim = false;
         g.water = WaterQuality::Medium; g.sky = SkyQuality::Low;
@@ -1823,7 +1823,7 @@ void testGraphicsSettingsModel() {
         const GraphicsSettings& b = back.graphics;
         check(b.preset == g.preset && std::fabs(b.fov - g.fov) < 1e-3f &&
               b.renderScale == g.renderScale && b.viewDistance == g.viewDistance &&
-              b.frameRate == g.frameRate && std::fabs(b.brightness - g.brightness) < 1e-3f &&
+              b.vsync == g.vsync && std::fabs(b.brightness - g.brightness) < 1e-3f &&
               b.dynamicRes == g.dynamicRes && b.vegetation == g.vegetation &&
               b.vegetationAnim == g.vegetationAnim && b.water == g.water && b.sky == g.sky &&
               b.particles == g.particles && b.ao == g.ao && b.lights == g.lights &&
@@ -1884,7 +1884,6 @@ void testGraphicsSettingsModel() {
             }
         };
         roundTrip(GraphicsPreset::Count, GraphicsPreset::Low);
-        roundTrip(FrameRate::Count, FrameRate::Auto);
         roundTrip(DynamicResolution::Count, DynamicResolution::Off);
         roundTrip(VegetationQuality::Count, VegetationQuality::Off);
         roundTrip(WaterQuality::Count, WaterQuality::Low);
