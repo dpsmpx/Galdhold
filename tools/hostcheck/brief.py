@@ -3,8 +3,12 @@
 
     python3 tools/hostcheck/brief.py <имя> <команда> [аргументы...]
 
-Так его вызывают `run.sh --brief` и `quick.sh --brief`: вывод проверки
-в тысячи строк агенту не нужен, а нужен итог.
+Так его вызывают `quick.sh --brief`, прямые вызовы `run.sh --brief`
+(`--engine`, `--game`, `--tsan`…) и команда профиля DP Verify
+`project.hostcheck` (`tools/dpverify.toml`, DECISIONS.md, Р21): вывод
+проверки в тысячи строк агенту не нужен, а нужен итог. DP Verify
+показывает первую строку итога — в ней и класс задачи, если его
+напечатал affected.py.
 
 - Журнал целиком — build/logs/<имя>-<коммит>[-dirty]-<время>.log и
   копия build/logs/<имя>-last.log; от каждой проверки хранятся
@@ -83,6 +87,15 @@ def choice(lines):
             return
 
 
+def task_class(lines):
+    """«; класс задачи — …» для строки итога, если его напечатал
+    affected.py («Класс задачи: обычная (…) — …»)."""
+    for l in lines:
+        if l.startswith("Класс задачи: "):
+            return "; класс задачи — " + l[len("Класс задачи: "):].split(" ", 1)[0]
+    return ""
+
+
 def green(name, lines, spent, rel):
     steps = [l for l in lines if STEP.match(l)]
     skipped = [l[4:].strip() for l in steps if "пропущен" in l]
@@ -97,7 +110,8 @@ def green(name, lines, spent, rel):
         parts.append(f"шагов {len(steps)}" + (f" (пропущено {len(skipped)})" if skipped else ""))
     if total:
         parts.append(f"проверок {passed} из {total}")
-    print(f"✓ {name}: зелёный за {duration(spent)}" + (" — " + ", ".join(parts) if parts else ""))
+    print(f"✓ {name}: зелёный за {duration(spent)}" + (" — " + ", ".join(parts) if parts else "")
+          + task_class(lines))
     choice(lines)
     for s in skipped:
         print(f"  пропущено: {s}")
@@ -106,7 +120,7 @@ def green(name, lines, spent, rel):
 
 def red(name, lines, spent, rel, code):
     tail = int(os.environ.get("BRIEF_TAIL", "40"))
-    print(f"✗ {name}: красный за {duration(spent)}, код {code}")
+    print(f"✗ {name}: красный за {duration(spent)}, код {code}" + task_class(lines))
     choice(lines)
     at = first_failure(lines)
     if at is not None:

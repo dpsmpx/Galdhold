@@ -36,7 +36,15 @@
   Снимок `2026-10-01` (23:37:43 UTC) подтверждён в Bitcoin: блок
   969508 (2 октября 2026, 00:31:40 UTC, корень Меркла `942d5c5d…`) и
   блок 969510 (00:47:51 UTC); проверка — `ots verify
-  docs/evidence/2026-10-01/manifest.txt.ots`.
+  docs/evidence/2026-10-01/manifest.txt.ots`. Двоичные файлы снимка и их
+  SHA-256 (сверяет `provenance.binaries` DP Verify, Р21; после `ots
+  upgrade` сумма `.ots` меняется — запись обновляется вместе с ним):
+  - `docs/evidence/2026-10-01/manifest.txt.ots` — OpenTimestamps,
+    `39e0ab7bdaf631cf8eded9131c3c9104cc0a22d5dfaf7b44302a9ff36daa9d7c`;
+  - `docs/evidence/2026-10-01/manifest.tsq` — запрос RFC 3161 к FreeTSA,
+    `9d2d71febdabb525349b80b95bfca75a73ec81feadaec92368a3718658a62719`;
+  - `docs/evidence/2026-10-01/manifest.tsr` — ответ FreeTSA,
+    `4e05ca770a3f20a3b528fd4b952a989043ffd9b4e1f90ffcd46910086f901481`.
 - **Резервные копии** вне GitHub — `tools/backup/backup.sh`.
 - **Регистрация в Роспатенте** — комплект (реферат, депонируемые
   материалы в PDF/A) собирает `tools/evidence/rospatent.py`; ход

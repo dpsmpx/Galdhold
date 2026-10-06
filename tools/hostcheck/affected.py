@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """hostcheck по изменениям: только то, что задели изменённые файлы.
 
-    ./tools/hostcheck/run.sh --affected [--brief]   — так его зовут
+    ./tools/hostcheck/run.sh --affected   — так его зовут: dpv run affected
+                                            → hostcheck.sh --affected
     python3 tools/hostcheck/affected.py [--base REF] [--plan] [--files Ф…]
     python3 tools/hostcheck/affected.py --self-check
 
@@ -12,13 +13,14 @@
     --files Ф…  — взять эти файлы вместо изменений в Git
     --self-check — проверить сам выбор: каждая проверка из RUN найдена в
                   файлах проверок (иначе её не выберет никто), правила
-                  полного прогона на месте; это шаг run.sh
+                  полного прогона на месте; это команда профиля DP Verify
+                  project.affected-selfcheck (DECISIONS.md, Р21)
 
 Изменения — коммиты ветки от общего предка, правки рабочего дерева и
 новые файлы. Каждый файл относится к подсистеме, подсистема — к
 проверкам:
 
-- полный прогон (run.sh) — случаи из «Когда полный hostcheck»
+- полный прогон (hostcheck.sh) — случаи из «Когда полный hostcheck»
   (CLAUDE.md): сборка и CI, CMake, проверочная сборка hostcheck, ядро,
   сохранения, состояние мира, Vulkan, рендер и шейдеры, платформа и
   точка входа, общий заголовок, новый или удалённый исходник, а также
@@ -39,7 +41,7 @@
   проверки, в чьём теле есть путь к нему или к его каталогу: путь
   сравнивается по началу сегмента, ("/" + файл).find("/" + строка);
 - файл проверок — проверки, которые в нём определены;
-- задет движок (карта check_engine_boundary.py) — run.sh --engine:
+- задет движок (карта check_engine_boundary.py) — hostcheck.sh --engine:
   движок без игры, его проверки и полигон (~2 мин).
 
 Проверка — пара (программа, имя): одно имя бывает и в игре, и в движке.
@@ -53,8 +55,10 @@
 изменены решения и правила или полный прогон по осторожности (полигон,
 неузнанный файл); иначе обычная.
 
-Статические проверки (~5 с) идут всегда. Порядок — как у run.sh, и
-первый сбой останавливает прогон.
+Статические проверки hostcheck.sh (~5 с) идут всегда, в его порядке, и
+первый сбой останавливает прогон. Общие и дешёвые проверки (граница
+движка, уведомления, секреты, картинки, готовность в README,
+самопроверки выбора и поиска) до этого прогнал DP Verify (Р21).
 """
 import os
 import re
@@ -81,8 +85,9 @@ FULL = [
     (r"(^|/)(gradle/|gradlew|[^/]*\.gradle(\.kts)?$|gradle\.properties$)", "сборка и CI: Gradle"),
     (r"^\.claude/", "сборка и CI: хуки сессии"),
     (r"^tools/(deps\.sh$|patches/)", "сборка и CI: зависимости"),
-    (r"^tools/hostcheck/(run\.sh|quick\.sh|sanitize\.(sh|ignore)$|brief\.py|affected\.py|scope_check\.py|stubs\.c|include/|javastub/)",
+    (r"^tools/hostcheck/(run\.sh|hostcheck\.sh|quick\.sh|sanitize\.(sh|ignore)$|brief\.py|affected\.py|scope_check\.py|stubs\.c|include/|javastub/)",
      "сборка и CI: сам hostcheck"),
+    (r"^tools/(dpv/|dpverify\.toml$|dpverify\.baseline\.json$)", "сборка и CI: DP Verify"),
     (r"^" + SRC_PREFIX + r"core/", "ядро"),
     (r"^" + SRC_PREFIX + r"save/", "сохранение и загрузка"),
     (r"^" + SRC_PREFIX + r"world/", "состояние мира"),
@@ -126,15 +131,8 @@ RISKY = {"сборка и CI", "состав сборки", "общий заго
          "состояние мира", "Vulkan и рендер", "шейдеры", "платформенный слой"}
 DOCS_ONLY = "одни документы"
 
-# Статические проверки — те же и в том же порядке, что в run.sh.
+# Статические проверки hostcheck.sh — те же и в том же порядке.
 STATIC = [
-    ("Граница движка", ["check_engine_boundary.py"]),
-    ("Уведомления сторонних лицензий", ["check_notices.py"]),
-    ("Секреты в репозитории", ["check_secrets.py"]),
-    ("Растровые изображения", ["check_raster.py"]),
-    ("Готовность в README", ["check_progress.py"]),
-    ("Выбор проверок по изменениям", ["affected.py", "--self-check"]),
-    ("Поиск по коду", ["lookup.py", "--self-check"]),
     ("Вершинные форматы", ["check_shaders.py"]),
     ("Недостающие #include", ["check_includes.py"]),
     ("Дескрипторы конвейеров", ["check_bindings.py"]),
@@ -142,6 +140,15 @@ STATIC = [
     ("Обход граней", ["check_winding.py"]),
     ("Уровни Android API", ["check_android_api.py"]),
     ("Мёртвый код", ["find_unused.py", "--strict"]),
+]
+# Статические проверки, которые гоняет DP Verify (команды профиля
+# tools/dpverify.toml, Р21): до hostcheck.sh, при любом уровне.
+DPV_STATIC = [
+    ["check_engine_boundary.py"],
+    ["check_notices.py"],
+    ["check_progress.py"],
+    ["affected.py", "--self-check"],
+    ["lookup.py", "--self-check"],
 ]
 
 
@@ -539,7 +546,7 @@ class Plan:
         self.all_engine = False
         self.build_game = False
         self.build_engine = False
-        self.engine_full = False   # задет движок: run.sh --engine
+        self.engine_full = False   # задет движок: hostcheck.sh --engine
         self.areas = set()        # задетые подсистемы — для класса задачи
         self.code = False         # задето не только документами
         self.rules = []           # изменённые решения и правила
@@ -601,7 +608,7 @@ def choose(paths, inc, tests):
                     note += f", main() проверок {what} готовит {', '.join(sorted(spaces & tests.main_ns[prog]))} — все"
             if boundary.classify(rel) == "engine":
                 plan.all_engine = plan.build_engine = plan.engine_full = True
-                note += ", движок — run.sh --engine"
+                note += ", движок — hostcheck.sh --engine"
             plan.notes.append((path, note))
         elif DOCS.search(path):
             if path in RULES:
@@ -702,7 +709,7 @@ def show(plan, base_name, count):
         names = sorted(plan.game)
         print(f"  проверки игры: {len(names)} — {', '.join(names)}")
     if plan.engine_full:
-        print("  движок: run.sh --engine — без игры, все его проверки, полигон")
+        print("  движок: hostcheck.sh --engine — без игры, все его проверки, полигон")
     elif plan.all_engine:
         print("  проверки движка: все")
     elif plan.build_engine:
@@ -725,19 +732,19 @@ def run(plan):
     hc = os.path.join(PROJ, "tools", "hostcheck")
     if plan.full:
         sys.stdout.flush()
-        os.execv(os.path.join(hc, "run.sh"), [os.path.join(hc, "run.sh")])
+        os.execv(os.path.join(hc, "hostcheck.sh"), [os.path.join(hc, "hostcheck.sh")])
     for title, args in STATIC:
         step(title, [sys.executable, os.path.join(hc, args[0]), *args[1:]])
     quick = [os.path.join(hc, "quick.sh"), "--strict"]
     if plan.engine_full:
-        # Движок задет — как run.sh для движка: сборка без игры, его
-        # проверки и полигон.
-        step("Движок: без игры, проверки и полигон (run.sh --engine)",
-             [os.path.join(hc, "run.sh"), "--engine"])
+        # Движок задет — как hostcheck.sh для движка: сборка без игры,
+        # его проверки и полигон.
+        step("Движок: без игры, проверки и полигон (hostcheck.sh --engine)",
+             [os.path.join(hc, "hostcheck.sh"), "--engine"])
     elif plan.build_engine:
         step("Движок: сборка и проверки", [*quick, "--engine"] if plan.all_engine else [*quick, "--engine", "--build"])
         if plan.all_engine:
-            # run.sh --engine гоняет их под санитайзерами сам.
+            # hostcheck.sh --engine гоняет их под санитайзерами сам.
             step("Движок: проверки под ASan и UBSan", [*quick, "--sanitize", "--engine"])
     if plan.all_game:
         step("Игра: сборка и все проверки", quick)
@@ -769,16 +776,25 @@ def self_check():
     for (prog, name), home in tests.home.items():
         if not re.search(r"^[\w:<>\s*&]*\b" + name + r"\s*\(", read(os.path.join(PROJ, home)), re.M):
             problems.append(f"{prog}:{name}: в {home} нет определения в начале строки")
-    # Список статических проверок — тот же, что зовёт run.sh, в том же
-    # порядке и с теми же ключами.
-    run_sh = read(os.path.join(hc, "run.sh"))
+    # Список статических проверок — тот же, что зовёт hostcheck.sh, в
+    # том же порядке и с теми же ключами.
+    hostcheck_sh = read(os.path.join(hc, "hostcheck.sh"))
     called = [[f, *a.split()] for f, a in re.findall(
-        r'^if ! python3 "\$PROJ/tools/hostcheck/([a-z_]+\.py)"((?: --[\w-]+)*); then', run_sh, re.M)]
+        r'^if ! python3 "\$PROJ/tools/hostcheck/([a-z_]+\.py)"((?: --[\w-]+)*); then', hostcheck_sh, re.M)]
     mine = [args for _, args in STATIC]
     if called != mine:
-        problems.append("статические проверки расходятся с run.sh: там "
+        problems.append("статические проверки расходятся с hostcheck.sh: там "
                         + ", ".join(" ".join(c) for c in called) + "; здесь "
                         + ", ".join(" ".join(m) for m in mine))
+    # Остальные статические — команды профиля DP Verify, в том же
+    # порядке и с теми же ключами: ни одна не потерялась при переносе.
+    profile = read(os.path.join(PROJ, "tools", "dpverify.toml"))
+    in_profile = [[f, *re.findall(r'"(--[\w-]+)"', a)] for f, a in re.findall(
+        r'^run = \["python3", "tools/hostcheck/([a-z_]+\.py)"((?:, "--[\w-]+")*)\]$', profile, re.M)]
+    if in_profile != DPV_STATIC:
+        problems.append("статические проверки DP Verify расходятся с tools/dpverify.toml: там "
+                        + ", ".join(" ".join(c) for c in in_profile) + "; здесь "
+                        + ", ".join(" ".join(m) for m in DPV_STATIC))
     if "content" not in tests.main_ns["game"]:
         problems.append("main() проверок игры: не найдено, что он готовит (content)")
     # (файл, нужен ли полный прогон)
@@ -790,6 +806,8 @@ def self_check():
         ("app/src/main/cpp/CMakeLists.txt", True),
         (".github/workflows/build.yml", True),
         ("tools/hostcheck/run.sh", True),
+        ("tools/hostcheck/hostcheck.sh", True),
+        ("tools/dpverify.toml", True),
         ("tools/patches/tomlplusplus-3.4.0.patch", True),
         ("неизвестно/файл.txt", True),
         ("docs/PROCESS.md", False),
@@ -828,6 +846,7 @@ def self_check():
         (["docs/PROCESS.md"], "обычная"),
         ([SRC_PREFIX + "ui/ui_context.h"], "рискованная"),
         (["tools/hostcheck/run.sh"], "рискованная"),
+        (["tools/hostcheck/hostcheck.sh"], "рискованная"),
         # Полный прогон по осторожности, но не рискованная правка из
         # CLAUDE.md: проверяющего после неё правило не требует.
         (["polygon/src/app.cpp"], "системная"),

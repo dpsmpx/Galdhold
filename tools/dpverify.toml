@@ -119,3 +119,19 @@ affected_args = ["--affected"]
 requires = ["clang", "cmake", "ninja", "glslang", "lavapipe", "clang-rt"]
 timeout = "30m"
 summary = '^[✓✗] hostcheck: '
+
+# ---- исключения: записи о прошлом внутри живых файлов ----
+
+[[waiver]]
+check = "docs.links"
+rule = "missing-path-ref"
+path = "{app/src/main/cpp/shaders/*.frag,gradle/compile-shaders.gradle,tools/hostcheck/tests_sim.cpp,.github/workflows/build.yml}"
+match = '^tools/gpubench(/run\.sh)?$'
+reason = "запись о прошлом: замер и запись шейдеров делал tools/gpubench, теперь — polygon/run.sh --gpubench (polygon/src/gpubench.cpp); build.yml не правится (Р12, Р21)"
+
+[[waiver]]
+check = "docs.links"
+rule = "missing-path-ref"
+path = "{ROADMAP/AAA-ROADMAP.md,docs/direction/DECISIONS.md}"
+match = '^ROADMAP/AAA-tier\.md$'
+reason = "прежнее имя ROADMAP/AAA-ROADMAP.md: документ заменил его (исходник — в истории Git, cef2a38); раздел 7 решений называет оба имени"
