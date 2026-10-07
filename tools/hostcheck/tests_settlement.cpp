@@ -2144,7 +2144,7 @@ void testCaravans() {
     // не меньше его норм запаса.
     {
         bool keeps = true;
-        u64 seen = 0;
+        u64 seen = 0, afterArrival = 0;
         for (const R& r : regions) {
             auto v = regionOf(gen, r.rx, r.rz, SEED);
             for (i32 d = 1; d <= 400; ++d) {
@@ -2153,13 +2153,20 @@ void testCaravans() {
                     for (const auto& f : reps[i].items) {
                         if (f.sent == 0) continue;
                         ++seen;
-                        keeps = keeps && v[i].stockOf(f.itemId) >= v[i].reserveOf(f.itemId);
+                        if (v[i].stockOf(f.itemId) >= v[i].reserveOf(f.itemId)) continue;
+                        std::printf("       сутки %d, поселение %zu, предмет %u: запас %u, нормы %u, "
+                                    "отправлено %llu, пришло жителей %llu\n",
+                                    d, i, (unsigned)f.itemId, v[i].stockOf(f.itemId),
+                                    v[i].reserveOf(f.itemId), (unsigned long long)f.sent,
+                                    (unsigned long long)reps[i].immigrated);
+                        if (reps[i].immigrated > 0) ++afterArrival;
+                        keeps = false;
                     }
             }
         }
         char m[160];
-        std::snprintf(m, sizeof(m), "отправитель оставляет себе свои нормы (отправок %llu)",
-                      (unsigned long long)seen);
+        std::snprintf(m, sizeof(m), "отправитель оставляет себе свои нормы (отправок %llu, после прихода %llu)",
+                      (unsigned long long)seen, (unsigned long long)afterArrival);
         check(keeps && seen > 0, m);
     }
 

@@ -80,6 +80,7 @@
 #include "ui/font_data.h"
 #include "world/biome.h"
 #include "world/features.h"
+#include "world/interiors.h"
 #include "world/slice.h"
 #include "world/gen_layers.h"
 #include "world/flora.h"
@@ -138,6 +139,7 @@
 #include "ui/ui_context.h"
 #include "ui/slider.h"
 #include "world/features.h"
+#include "world/interiors.h"
 #include "world/ai/pathfinding.h"
 #include "core/job_system.h"
 

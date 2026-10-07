@@ -220,6 +220,7 @@ void testMobArchetypes();
 void testMobGroups();
 void testSettlementSituation();
 void testPropCatalog();
+void testHouseInteriors();
 void testVillageHousesAreBuildings();
 void testVillagesDifferFromEachOther();
 void testBlockEconomy();
@@ -490,6 +491,7 @@ int main(int argc, char** argv) {
     RUN(testSettlementState);
     RUN(testSettlementSituation);
     RUN(testPropCatalog);
+    RUN(testHouseInteriors);
     RUN(testSettlementTime);
     RUN(testSettlementEvents);
     RUN(testSettlementsAreIndependent);

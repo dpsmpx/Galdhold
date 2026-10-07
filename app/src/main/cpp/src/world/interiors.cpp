@@ -195,6 +195,9 @@ constexpr GroupDef GROUPS[(u32)Group::Count] = {
 };
 
 /// Что в доме по хозяину: обязательные группы и из чего добрать.
+/// Обязательные ставятся по порядку: где спать, рабочее место — по
+/// ним видно, чей дом, — потом остальное; в тесной комнате 3 x 3 до
+/// стола у селянина может и не дойти.
 struct RolePlan {
     Group base[3];
     u8    nBase;
@@ -208,10 +211,10 @@ constexpr RolePlan ROLE_PLANS[(u32)Household::Count] = {
     /* Smith      */ { { Group::Sleep, Group::Forge }, 2, { Group::Meal, Group::Hearth, Group::Pantry }, 3 },
     /* Healer     */ { { Group::Sleep, Group::Herbs }, 2, { Group::Hearth, Group::Meal, Group::Study }, 3 },
     /* Guard      */ { { Group::Sleep, Group::GuardKit }, 2, { Group::Meal, Group::Pantry }, 2 },
-    /* Farmer     */ { { Group::Sleep, Group::Meal, Group::FarmTools }, 3, { Group::Hearth, Group::Pantry }, 2 },
-    /* Woodcutter */ { { Group::Sleep, Group::Meal, Group::WoodTools }, 3, { Group::Hearth, Group::Pantry }, 2 },
-    /* Miner      */ { { Group::Sleep, Group::Meal, Group::MineTools }, 3, { Group::Hearth, Group::Pantry }, 2 },
-    /* Hunter     */ { { Group::Sleep, Group::Meal, Group::HuntTools }, 3, { Group::Hearth, Group::Pantry }, 2 },
+    /* Farmer     */ { { Group::Sleep, Group::FarmTools, Group::Meal }, 3, { Group::Hearth, Group::Pantry }, 2 },
+    /* Woodcutter */ { { Group::Sleep, Group::WoodTools, Group::Meal }, 3, { Group::Hearth, Group::Pantry }, 2 },
+    /* Miner      */ { { Group::Sleep, Group::MineTools, Group::Meal }, 3, { Group::Hearth, Group::Pantry }, 2 },
+    /* Hunter     */ { { Group::Sleep, Group::HuntTools, Group::Meal }, 3, { Group::Hearth, Group::Pantry }, 2 },
     /* Store      */ { { Group::Goods, Group::Pantry }, 2, { Group::Goods, Group::Pantry }, 2 },
 };
 
@@ -278,29 +281,41 @@ struct Planner {
     }
 };
 
-/// Клетки-кандидаты места по кругу с `turn`: у стены — обход по
-/// периметру, угол — четыре угла, середина — внутренние клетки.
+/// Клетки-кандидаты места, каждый набор — по кругу с `turn`: угол —
+/// четыре угла, середина — внутренние клетки, а за ними — весь
+/// периметр (обход: −Z слева направо, +X, +Z справа налево, −X). Не
+/// встала группа ни в одном углу — пусть встанет у стены.
 u32 candidates(const Planner& pl, Spot spot, u32 turn, i32 cu[], i32 cv[]) {
-    i32 au[GRID * GRID], av[GRID * GRID];
     u32 m = 0;
-    auto add = [&](i32 u, i32 v) { if (pl.freeAt(u, v)) { au[m] = u; av[m] = v; ++m; } };
+    i32 au[GRID * GRID], av[GRID * GRID];
+    u32 k = 0;
+    auto add = [&](i32 u, i32 v) {
+        if (!pl.freeAt(u, v)) return;
+        for (u32 i = 0; i < m + k; ++i)
+            if ((i < m ? cu[i] : au[i - m]) == u && (i < m ? cv[i] : av[i - m]) == v) return;
+        au[k] = u; av[k] = v; ++k;
+    };
+    auto flush = [&]() {
+        for (u32 i = 0; i < k; ++i) {
+            const u32 j = (i + turn) % k;
+            cu[m + i] = au[j]; cv[m + i] = av[j];
+        }
+        m += k;
+        k = 0;
+    };
     if (spot == Spot::Corner) {
         add(0, 0); add(pl.W - 1, 0); add(pl.W - 1, pl.D - 1); add(0, pl.D - 1);
+        flush();
     } else if (spot == Spot::Center) {
         for (i32 v = 1; v < pl.D - 1; ++v)
             for (i32 u = 1; u < pl.W - 1; ++u) add(u, v);
+        flush();
     }
-    if (m == 0) {
-        // Периметр по кругу: −Z слева направо, +X, +Z справа налево, −X.
-        for (i32 u = 0; u < pl.W; ++u) add(u, 0);
-        for (i32 v = 1; v < pl.D; ++v) add(pl.W - 1, v);
-        for (i32 u = pl.W - 2; u >= 0; --u) add(u, pl.D - 1);
-        for (i32 v = pl.D - 2; v >= 1; --v) add(0, v);
-    }
-    for (u32 i = 0; i < m; ++i) {
-        const u32 k = (i + turn) % m;
-        cu[i] = au[k]; cv[i] = av[k];
-    }
+    for (i32 u = 0; u < pl.W; ++u) add(u, 0);
+    for (i32 v = 1; v < pl.D; ++v) add(pl.W - 1, v);
+    for (i32 u = pl.W - 2; u >= 0; --u) add(u, pl.D - 1);
+    for (i32 v = pl.D - 2; v >= 1; --v) add(0, v);
+    flush();
     return m;
 }
 
@@ -319,7 +334,9 @@ void put(Planner& pl, u16 block, i32 u, i32 v, bool onTable) {
 }
 
 /// Поставить группу целиком: опору — на первое место из кандидатов,
-/// где группа встала и проход остался. Не вышло нигде — ничего.
+/// где встаёт вся группа. Каждая вещь берёт первое место, где проход
+/// от двери остаётся; необязательной места нет — её нет, обязательной
+/// — группа пробует следующее место опоры. Не вышло нигде — ничего.
 bool placeGroup(Planner& pl, Group g, u64 key, u32 what) {
     const GroupDef& def = GROUPS[(u32)g];
     i32 cu[GRID * GRID], cv[GRID * GRID];
@@ -327,53 +344,52 @@ bool placeGroup(Planner& pl, Group g, u64 key, u32 what) {
     const u32 m = candidates(pl, def.s[0].spot, turn, cu, cv);
 
     for (u32 c = 0; c < m; ++c) {
+        if (pl.n >= HOUSE_PROPS_MAX || pl.floorUsed >= pl.floorMax) return false;
         // Снимок: группа ставится целиком или откатывается.
         const Planner before = pl;
-        if (pl.n >= HOUSE_PROPS_MAX || pl.floorUsed >= pl.floorMax) return false;
-        i32 at[STEPS_MAX][2];
+        i32 at[STEPS_MAX][2] = {};
         bool placed[STEPS_MAX] = {};
-        bool ok = true;
         put(pl, def.s[0].block, cu[c], cv[c], false);
+        if (!pl.passable()) { pl = before; continue; }
         at[0][0] = cu[c]; at[0][1] = cv[c]; placed[0] = true;
 
+        bool ok = true;
         for (u32 i = 1; i < def.n && ok; ++i) {
             const Step& st = def.s[i];
-            const bool hasAnchor = st.anchor >= 0 && placed[(u32)st.anchor];
-            if (st.anchor >= 0 && !hasAnchor) { ok = !st.required; continue; }
-            bool done = false;
-            if (pl.n < HOUSE_PROPS_MAX) {
-                if (st.spot == Spot::OnTable) {
-                    const i32 u = at[st.anchor][0], v = at[st.anchor][1];
-                    if (pl.cell[u][v] == PROP_TABLE && !pl.topped[u][v]) {
-                        put(pl, st.block, u, v, true);
-                        at[i][0] = u; at[i][1] = v; done = true;
+            if (st.anchor >= 0 && !placed[(u32)st.anchor]) { ok = !st.required; continue; }
+            if (pl.n >= HOUSE_PROPS_MAX) { ok = !st.required; continue; }
+            if (st.spot == Spot::OnTable) {
+                const i32 u = at[st.anchor][0], v = at[st.anchor][1];
+                if (pl.cell[u][v] == PROP_TABLE && !pl.topped[u][v]) {
+                    put(pl, st.block, u, v, true);
+                    at[i][0] = u; at[i][1] = v; placed[i] = true;
+                }
+            } else if (pl.floorUsed < pl.floorMax) {
+                i32 su[GRID * GRID], sv[GRID * GRID];
+                u32 k = 0;
+                if (st.spot == Spot::Near || st.spot == Spot::NearWall) {
+                    constexpr i32 SIDE[4][2] = { { 0, -1 }, { -1, 0 }, { 0, 1 }, { 1, 0 } };
+                    const i32 au = at[st.anchor][0], av = at[st.anchor][1];
+                    for (u32 q = 0; q < 4; ++q) {
+                        const auto& s = SIDE[(q + turn + i) & 3u];
+                        const i32 u = au + s[0], v = av + s[1];
+                        if (!pl.freeAt(u, v)) continue;
+                        if (st.spot == Spot::NearWall && !pl.byWall(u, v)) continue;
+                        su[k] = u; sv[k] = v; ++k;
                     }
-                } else if (pl.floorUsed < pl.floorMax) {
-                    i32 su[GRID * GRID], sv[GRID * GRID];
-                    u32 k = 0;
-                    if (st.spot == Spot::Near || st.spot == Spot::NearWall) {
-                        constexpr i32 SIDE[4][2] = { { 0, -1 }, { -1, 0 }, { 0, 1 }, { 1, 0 } };
-                        const i32 au = at[st.anchor][0], av = at[st.anchor][1];
-                        for (u32 q = 0; q < 4; ++q) {
-                            const auto& s = SIDE[(q + turn + i) & 3u];
-                            const i32 u = au + s[0], v = av + s[1];
-                            if (!pl.freeAt(u, v)) continue;
-                            if (st.spot == Spot::NearWall && !pl.byWall(u, v)) continue;
-                            su[k] = u; sv[k] = v; ++k;
-                        }
-                    } else {
-                        k = candidates(pl, st.spot, turn + i * 7u, su, sv);
-                    }
-                    if (k > 0) {
-                        put(pl, st.block, su[0], sv[0], false);
-                        at[i][0] = su[0]; at[i][1] = sv[0]; done = true;
-                    }
+                } else {
+                    k = candidates(pl, st.spot, turn + i * 7u, su, sv);
+                }
+                for (u32 j = 0; j < k && !placed[i]; ++j) {
+                    const Planner step = pl;
+                    put(pl, st.block, su[j], sv[j], false);
+                    if (pl.passable()) { at[i][0] = su[j]; at[i][1] = sv[j]; placed[i] = true; }
+                    else pl = step;
                 }
             }
-            placed[i] = done;
-            if (!done && st.required) ok = false;
+            if (!placed[i] && st.required) ok = false;
         }
-        if (ok && pl.passable()) return true;
+        if (ok) return true;
         pl = before;
     }
     return false;
