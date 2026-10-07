@@ -288,6 +288,7 @@ add_library(native-lib SHARED
     # Поселения: жители, склад, время
     src/settlement/profession.cpp
     src/settlement/settlement.cpp
+    src/settlement/situation.cpp
 
     # Презентация: ролик по отдельному миру
     src/present/presentation.cpp

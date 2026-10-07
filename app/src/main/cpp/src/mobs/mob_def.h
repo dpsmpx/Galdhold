@@ -31,6 +31,44 @@ enum class MobCategory : u8 {
 // собой только то, что нужно игровой логике: скорости, урон, размеры
 // тела для физики.
 
+/// Архетип особи — поправки к поведению вида (ROADMAP, «Уникальность
+/// мест и встреч», шаг 4). Две особи одного вида различаются не
+/// моделью, а тем, как ведут себя: одна держит дистанцию и отходит
+/// раненой, другая бросается первой и бьётся до конца, третья ждёт в
+/// засаде, четвёртая не уходит от своего места. Числа — к уже
+/// существующему конечному автомату (mob_ai.cpp), второго ИИ нет.
+///
+/// Архетип 0 — «обычный» (steady): поправок нет, особь ведёт себя
+/// ровно так, как вид вёл себя до архетипов. Его получает и всякая
+/// тварь, поставленная без ключа появления (проверочная площадка).
+struct Archetype {
+    const char* key = "steady";
+    /// Множитель дальности, с которой замечает добычу.
+    f32  aggroMult    = 1.f;
+    /// Ниже какой доли здоровья отходит; 0 — бьётся до конца.
+    f32  fleeBelow    = 0.30f;
+    /// Держит дистанцию: подходит на столько блоков и выжидает
+    /// holdTime секунд, прежде чем сблизиться. 0 — сразу в бой.
+    f32  keepDistance = 0.f;
+    f32  holdTime     = 0.f;
+    /// Множитель скорости погони в первые BURST_TIME секунд — рывок.
+    f32  burstMult    = 1.f;
+    /// Засада: не бродит, стоит на месте, пока добыча не подойдёт.
+    bool ambush       = false;
+    /// Защищает место: дальше стольких блоков от дома не гонится. 0 —
+    /// гонится, пока видит.
+    f32  leash        = 0.f;
+    /// Мирное животное: робкое — бежит от участника ближе shyRange;
+    /// любопытное — подходит к нему на approachTo блоков. 0 — нет.
+    f32  shyRange     = 0.f;
+    f32  approachTo   = 0.f;
+};
+
+/// Сколько архетипов разрешено одному виду.
+constexpr u32 MAX_ARCHETYPES_PER_MOB = 6;
+/// Сколько секунд длится рывок погони (Archetype::burstMult).
+constexpr f32 ARCHETYPE_BURST_TIME = 1.5f;
+
 struct MobDef {
     /// Английское имя, оно же ключ словаря перевода. Строку держит
     /// реестр: определения приходят из файла (content/mobs.toml).
@@ -126,6 +164,13 @@ struct MobDef {
     f32      healPeriod  = 0.f;
     /// Ниже какой доли здоровья начинает лечиться.
     f32      healBelow   = 0.5f;
+
+    // ---- Архетипы особей ----
+    /// Какие архетипы разрешены виду (номера в реестре архетипов);
+    /// особь берёт один по ключу появления (pickArchetype). Пусто —
+    /// все особи «обычные».
+    u8       archetypes[MAX_ARCHETYPES_PER_MOB] = {};
+    u8       archetypeCount = 0;
 };
 
 enum MobId : u16 {
@@ -189,16 +234,33 @@ public:
     /// содержимое во время игры: реестр принимает и то и другое.
     static void define(u16 id, const MobDef& def, std::string name);
 
+    /// Архетип по номеру; номер вне реестра — «обычный» (0).
+    const Archetype& archetype(u8 id) const;
+    u8 archetypeCount() const { return archetypeCount_; }
+    /// Номер архетипа по ключу файла; нет такого — 0xFF.
+    u8 archetypeByKey(std::string_view key) const;
+
+    /// Предел числа архетипов в реестре.
+    static constexpr u32 MAX_ARCHETYPES = 16;
+
 private:
     MobRegistry();
     static MobRegistry& mutableInstance();
     MobDef      defs_[MOB_COUNT];
     std::string names_[MOB_COUNT];
+    Archetype   archetypes_[MAX_ARCHETYPES];
+    std::string archetypeKeys_[MAX_ARCHETYPES];
+    u8          archetypeCount_ = 1;
 };
 
 inline const MobRegistry& mobRegistry() { return MobRegistry::instance(); }
 
 /// Вид по ключу файла контента ("wolf"); нет такого — MOB_NONE.
 u16 mobByKey(std::string_view key);
+
+/// Архетип особи вида по её ключу идентичности
+/// (content::creatureIdentity): тот же ключ — тот же архетип, из
+/// разрешённых виду. Ключ 0 или вид без архетипов — «обычный» (0).
+u8 pickArchetype(const MobDef& def, u64 identity);
 
 } // namespace mobs

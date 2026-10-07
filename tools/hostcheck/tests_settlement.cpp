@@ -5,6 +5,9 @@
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.
 // ============================================================
 #include "tests_common.h"
+#include "content/identity.h"
+#include "content/random_streams.h"
+#include "settlement/situation.h"
 
 // ------------------------------------------------------------
 // Деревня помнит.
@@ -3490,4 +3493,225 @@ void testResidentsMaterializeOnce() {
     for (usize i = 0; i < picks.size(); ++i)
         if (const auto* p = picks.get(picks.entityAt((u32)i))) again[p->stack.itemId] += p->stack.count;
     check(again == cargo, "и не удваивается, пока тело лежит");
+}
+
+// ------------------------------------------------------------
+// Ключи идентичности (ROADMAP, «Уникальность мест и встреч», шаг 1).
+//
+// Профиль вещи — функция её ключа, а не запись: тот же ключ — тот же
+// профиль у любого, кто спрашивает, и в любом порядке; разные вещи —
+// разные ключи; ребёнок выводится из родителя, и поселение другого
+// мира с тем же номером — другое поселение.
+// ------------------------------------------------------------
+void testIdentityKeys() {
+    group("идентичность: профиль — функция ключа по иерархии");
+
+    constexpr u64 SEED = 0x1D3A7u;
+    using settlement::settlementId;
+
+    // ---- Тот же ключ — тот же профиль ----
+    const u64 s = content::settlementIdentity(SEED, settlementId(3, -2));
+    check(s == content::settlementIdentity(SEED, settlementId(3, -2)),
+          "то же поселение того же мира — тот же ключ");
+    check(content::aspectOf(s, content::RAND_ID_SITUATION, 4) ==
+          content::aspectOf(s, content::RAND_ID_SITUATION, 4),
+          "тот же аспект того же ключа — тот же бросок");
+    check(content::aspectOf(s, content::RAND_ID_SITUATION) !=
+          content::aspectOf(s, content::RAND_ID_ENCOUNTER),
+          "разные аспекты одной вещи — разные броски");
+
+    // ---- Иерархия ----
+    // Ключ поселения — от ключа его региона; регион по зерну другой —
+    // и поселение другое.
+    const i32 rx = world::regionOfCell(3), rz = world::regionOfCell(-2);
+    check(s == content::identityKey(content::regionIdentity(SEED, rx, rz),
+                                    content::ID_SETTLEMENT, settlementId(3, -2)),
+          "ключ поселения выводится из ключа его региона");
+    check(s != content::settlementIdentity(SEED + 1, settlementId(3, -2)),
+          "то же место в другом мире — другое поселение");
+    check(content::buildingIdentity(SEED, settlementId(3, -2), 0) !=
+          content::buildingIdentity(SEED, settlementId(3, -2), 1),
+          "два дома одной деревни — разные ключи");
+    check(content::buildingIdentity(SEED, settlementId(3, -2), 1) !=
+          content::buildingIdentity(SEED, settlementId(4, -2), 1),
+          "дом № 1 двух деревень — разные ключи");
+
+    // ---- Разные вещи — разные ключи, и уровни не путаются ----
+    // Один и тот же номер на разных уровнях (житель с ключом 7, существо
+    // с ключом 7, встреча в месте 7) — разные вещи.
+    std::set<u64> all;
+    usize total = 0;
+    for (i32 sx = -8; sx <= 8; ++sx)
+        for (i32 sz = -8; sz <= 8; ++sz) {
+            const settlement::SettlementId id = settlementId(sx, sz);
+            all.insert(content::settlementIdentity(SEED, id)); ++total;
+            for (u32 h = 0; h < 12; ++h) { all.insert(content::buildingIdentity(SEED, id, h)); ++total; }
+            for (u32 n = 0; n < 12; ++n) {
+                all.insert(content::residentIdentity(SEED, npc::npcPersistentKey(sx, sz, n))); ++total;
+            }
+        }
+    for (u64 k = 0; k < 2000; ++k) {
+        all.insert(content::creatureIdentity(SEED, k)); ++total;
+        all.insert(content::encounterIdentity(SEED, k)); ++total;
+        all.insert(content::residentIdentity(SEED, k)); ++total;
+    }
+    std::printf("       ключей %zu, различных %zu\n", total, all.size());
+    check(all.size() == total, "ни один ключ не совпал — ни внутри уровня, ни между уровнями");
+
+    // ---- Порядок обработки не меняет результат ----
+    // Профили жителей, посчитанные в прямом и в перемешанном порядке,
+    // — одни и те же: ключ ни от чего, кроме самой вещи, не зависит.
+    std::vector<u64> keys;
+    for (u32 n = 0; n < 64; ++n) keys.push_back(npc::npcPersistentKey(1, 1, n));
+    std::map<u64, u64> forward, shuffled;
+    for (u64 k : keys)
+        forward[k] = content::aspectOf(content::residentIdentity(SEED, k), content::RAND_ID_ARCHETYPE);
+    for (usize i = keys.size(); i > 1; --i)
+        std::swap(keys[i - 1], keys[sim::belowOf(sim::mix64(i), (u32)i)]);
+    for (u64 k : keys)
+        shuffled[k] = content::aspectOf(content::residentIdentity(SEED, k), content::RAND_ID_ARCHETYPE);
+    check(forward == shuffled, "профили 64 жителей в любом порядке — те же");
+
+    // ---- В сохранении не растёт ----
+    // Ключ — чистая функция: считается на этапе компиляции, без
+    // состояния, которое пришлось бы хранить.
+    static_assert(content::settlementIdentity(1, settlementId(0, 0)) ==
+                  content::settlementIdentity(1, settlementId(0, 0)));
+    check(true, "ключ считается без состояния (constexpr) — сохранению нечего хранить");
+}
+
+// ------------------------------------------------------------
+// Обстоятельства поселения (ROADMAP, «Уникальность мест и встреч»,
+// шаг 2): опора хозяйства, нужда, угроза, рост или упадок — из записи,
+// а не из броска. Разные деревни — разные допустимые ситуации, тот же
+// мир — те же; изменение записи меняет ситуацию по правилам; догон от
+// неё не зависит.
+// ------------------------------------------------------------
+void testSettlementSituation() {
+    group("поселение: обстоятельства — из записи, бросок только между равными");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    constexpr u64 SEED = 0x51707;
+    world::TerrainGenerator gen(SEED);
+    world::TerrainGenerator gen2(SEED);
+
+    std::vector<std::pair<i32, i32>> cells;
+    for (i32 sz = -14; sz <= 14; ++sz)
+        for (i32 sx = -14; sx <= 14; ++sx)
+            if (world::villageAt(sx, sz, SEED, &gen).exists) cells.push_back({ sx, sz });
+    check(cells.size() > 20, "деревень в округе хватает");
+
+    // ---- 1. База: тот же мир — та же ситуация; деревни различаются ----
+    bool same = true, fedAtStart = true, steady = true, calm = true;
+    std::set<u8> livelihoods;
+    usize beasts = 0;
+    for (const auto& [sx, sz] : cells) {
+        settlement::Settlement a, b;
+        if (!settlement::baseline(gen, sx, sz, SEED, a) ||
+            !settlement::baseline(gen2, sx, sz, SEED, b)) { same = false; continue; }
+        const settlement::Situation sa = settlement::situationOf(a, &gen);
+        const settlement::Situation sb = settlement::situationOf(b, &gen2);
+        if (sa.livelihood != sb.livelihood || sa.need != sb.need || sa.needItem != sb.needItem ||
+            sa.threat != sb.threat || sa.trend != sb.trend) same = false;
+        livelihoods.insert((u8)sa.livelihood);
+        if (sa.need == settlement::Need::Food) fedAtStart = false;
+        if (sa.trend != settlement::Trend::Steady) steady = false;
+        if (sa.threat == settlement::Threat::Beasts) ++beasts;
+        else if (sa.threat != settlement::Threat::None) calm = false;
+    }
+    std::printf("       опор хозяйства в округе: %zu; деревень с логовом рядом: %zu из %zu\n",
+                livelihoods.size(), beasts, cells.size());
+    check(same, "тот же мир в другом сеансе — та же ситуация у каждой деревни");
+    check(livelihoods.size() >= 3, "деревни округи живут разным: не меньше трёх опор хозяйства");
+    check(fedAtStart, "в начале мира деревня сыта: склад по нормам — нужды в еде нет");
+    check(steady && calm, "в начале мира никто не уходит и никого не убивали");
+    check(beasts > 0 && beasts < cells.size(), "логово рядом — у части деревень, а не у всех");
+
+    // ---- 2. Изменение записи меняет ситуацию по правилам ----
+    const auto& [sx, sz] = cells[0];
+    settlement::Settlement s;
+    settlement::baseline(gen, sx, sz, SEED, s);
+    s.simulatedTo = 30.0 * world::DayCycle::DAY_LENGTH_SEC;
+    const u64 today = settlement::dayOf(s.simulatedTo);
+    auto event = [&](settlement::EventType t, u64 target, u64 day) {
+        settlement::Event e;
+        e.type = t; e.day = day; e.where = s.id; e.target = target;
+        e.id = settlement::eventId(SEED, s.id, t, day, target);
+        s.journal.push_back(e);
+    };
+
+    {
+        settlement::Settlement h = s;
+        for (const auto& st : h.capacity)
+            if (items::items().isFood(st.itemId)) setStock(h, st.itemId, 0);
+        const auto sit = settlement::situationOf(h, nullptr);
+        check(sit.need == settlement::Need::Food && sit.needLevel >= 2,
+              "еды на складе нет — нужда в еде, сильная");
+        h.hungerDays = settlement::STARVE_DAYS - 1;
+        check(settlement::situationOf(h, nullptr).needLevel == 3,
+              "голод на пороге смерти — нужда «беда»");
+    }
+    {
+        settlement::Settlement k = s;
+        event(settlement::EventType::CaravanLost, 1, today - 2);
+        k.journal = s.journal;
+        auto sit = settlement::situationOf(k, nullptr);
+        check(sit.threat == settlement::Threat::Roads, "пропал караван — угроза на дорогах");
+        event(settlement::EventType::ResidentKilled, s.residents[1].key, today - 1);
+        k.journal = s.journal;
+        sit = settlement::situationOf(k, nullptr);
+        check(sit.threat == settlement::Threat::Violence,
+              "убили жителя — угроза насилия, весомее пропавшего каравана");
+        check(sit.trend == settlement::Trend::Declining, "убитый — деревня убывает");
+        s.journal.clear();
+        event(settlement::EventType::ResidentKilled, s.residents[1].key,
+              today - settlement::SITUATION_RECENT_DAYS - 3);
+        k.journal = s.journal;
+        check(settlement::situationOf(k, nullptr).threat == settlement::Threat::None,
+              "давнее убийство угрозой уже не считается");
+        s.journal.clear();
+    }
+    {
+        settlement::Settlement g = s;
+        event(settlement::EventType::Arrived, 7, today);
+        event(settlement::EventType::Arrived, 8, today);
+        event(settlement::EventType::Left, 9, today);
+        g.journal = s.journal;
+        check(settlement::situationOf(g, nullptr).trend == settlement::Trend::Growing,
+              "пришли двое, ушёл один — деревня растёт");
+        s.journal.clear();
+    }
+    {
+        // Работы нет: место добычи, у которого есть работники, опустело.
+        settlement::Settlement w = s;
+        bool found = false;
+        for (auto& site : w.sites) {
+            const settlement::Profession worker =
+                site.kind == settlement::SiteKind::Field  ? settlement::Profession::Farmer
+              : site.kind == settlement::SiteKind::Forest ? settlement::Profession::Woodcutter
+              : site.kind == settlement::SiteKind::Mine   ? settlement::Profession::Miner
+              : settlement::Profession::Hunter;
+            if (site.max > 0 && w.count(worker) > 0) { site.amount = 0; found = true; break; }
+        }
+        if (found)
+            check(settlement::situationOf(w, nullptr).need == settlement::Need::Work,
+                  "место добычи опустело при работниках — нужда в работе");
+    }
+
+    // ---- 3. Догон от ситуации не зависит ----
+    {
+        settlement::Settlement a, b;
+        settlement::baseline(gen, sx, sz, SEED, a);
+        settlement::baseline(gen, sx, sz, SEED, b);
+        const f64 end = 40.0 * world::DayCycle::DAY_LENGTH_SEC;
+        for (u32 d = 1; d <= 40; ++d) {
+            (void)settlement::situationOf(a, &gen);
+            settlement::advance(a, d * world::DayCycle::DAY_LENGTH_SEC);
+        }
+        settlement::advance(b, end);
+        check(sameSettlement(a, b), "спрашивали ситуацию каждые сутки или ни разу — деревня та же");
+    }
 }

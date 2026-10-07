@@ -5,6 +5,7 @@
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.
 // ============================================================
 #include "tests_common.h"
+#include "content/identity.h"
 
 // ------------------------------------------------------------
 // Твари опасны с первых минут.
@@ -2392,6 +2393,174 @@ void testPathShape() {
                       "путь не разрастается в тысячи точек");
             }
         }
+    }
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Архетипы особей (ROADMAP, «Уникальность мест и встреч», шаг 4).
+//
+// Две особи одного вида различаются поведением: осторожная держит
+// дистанцию и отходит раненой, отчаянная бьётся до конца, засадная не
+// бродит, робкое животное убегает. Архетип — из разрешённых виду, по
+// ключу появления: то же появление — тот же архетип.
+// ------------------------------------------------------------
+void testMobArchetypes() {
+    group("твари: архетипы особей — из разрешённых виду, по ключу появления");
+
+    world::blocks();
+    items::items();
+    const mobs::MobRegistry& mr = mobs::mobRegistry();
+
+    // ---- 1. Реестр ----
+    check(mr.archetypeCount() >= 7, "архетипы прочитаны из mobs.toml");
+    const mobs::Archetype& steady = mr.archetype(0);
+    check(std::string(steady.key) == "steady" && steady.aggroMult == 1.f &&
+          steady.fleeBelow == 0.30f && !steady.ambush && steady.leash == 0.f,
+          "архетип 0 — «steady», без поправок: прежнее поведение вида");
+    const u8 WARY = mr.archetypeByKey("wary"), RECKLESS = mr.archetypeByKey("reckless"),
+             AMBUSH = mr.archetypeByKey("ambusher"), TIMID = mr.archetypeByKey("timid");
+    check(WARY != 0xFF && RECKLESS != 0xFF && AMBUSH != 0xFF && TIMID != 0xFF,
+          "осторожный, отчаянный, засадный и робкий — в реестре");
+
+    // ---- 2. Выбор по ключу ----
+    const mobs::MobDef& wolf = mr.get(mobs::MOB_WOLF);
+    check(mobs::pickArchetype(wolf, 0) == 0, "без ключа появления — «steady»");
+    std::map<u8, u32> seen;
+    bool stable = true, allowed = true;
+    for (u64 k = 1; k <= 4000; ++k) {
+        const u64 id = content::creatureIdentity(0xA2C4u, k);
+        const u8 a = mobs::pickArchetype(wolf, id);
+        if (a != mobs::pickArchetype(wolf, id)) stable = false;
+        bool in = false;
+        for (u8 i = 0; i < wolf.archetypeCount; ++i) in = in || wolf.archetypes[i] == a;
+        if (!in) allowed = false;
+        ++seen[a];
+    }
+    check(stable, "тот же ключ — тот же архетип");
+    check(allowed, "архетип — всегда из разрешённых виду");
+    bool spread = seen.size() == wolf.archetypeCount;
+    for (const auto& [a, n] : seen) spread = spread && n > 4000 / wolf.archetypeCount / 2;
+    check(spread, "все разрешённые архетипы встречаются, ни один не теряется");
+    check(mr.get(mobs::MOB_BOSS_WARDEN).archetypeCount == 0,
+          "у боссов архетипов нет — у них свой профиль встречи (шаг 6)");
+
+    // Ключ, дающий нужный архетип вида.
+    auto identityFor = [&](const mobs::MobDef& d, u8 want) -> u64 {
+        for (u64 k = 1; k < 100000; ++k) {
+            const u64 id = content::creatureIdentity(0xA2C4u, k);
+            if (mobs::pickArchetype(d, id) == want) return id;
+        }
+        return 0;
+    };
+
+    // ---- 3. Поведение на ровной площадке ----
+    jobs::gJobs.start(2);
+    constexpr u64 SEED = 0xA2C4u;
+    world::ChunkManager world(SEED, 2);
+    bool ready = false;
+    for (int i = 0; i < 900 && !ready; ++i) {
+        world.update({ 8.f, 70.f, 8.f });
+        ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(ready, "мир построен");
+    if (!ready) { jobs::gJobs.stop(); return; }
+    const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+    for (i32 z = -40; z <= 40; ++z)
+        for (i32 x = -40; x <= 40; ++x) {
+            world.setVoxel(x, F - 1, z, world::STONE);
+            for (i32 y = F; y < F + 6; ++y) world.setVoxel(x, y, z, world::AIR);
+        }
+    auto makeDummy = [&](ecs::Registry& reg, const glm::vec3& at) {
+        const ecs::Entity e = reg.create();
+        ecs::Transform tf; tf.position = at;        reg.add(e, tf);
+        ecs::Velocity  v{};                          reg.add(e, v);
+        ecs::Health    h; h.max = 1000.f; h.current = 1000.f; reg.add(e, h);
+        reg.add(e, ecs::PlayerTag{});
+        reg.add(e, combat::StatusEffects{});
+        reg.add(e, combat::Combatant{});
+        return e;
+    };
+    const glm::vec3 dummyAt{ 8.5f, (f32)F, 8.5f };
+    const f32 dt = 1.f / 60.f;
+    char m[200];
+
+    // Тварь заданного архетипа в `dist` блоках от чучела; сколько
+    // секунд до первого урона (≤ 0 — не ударила за `secs`) и как близко
+    // подходила в первые `holdSecs` секунд.
+    struct Run { f32 hitAt = -1.f; f32 closestEarly = 1e9f; ecs::AIAgent::State last{}; };
+    auto run = [&](u16 mob, u64 identity, f32 dist, f32 secs, f32 holdSecs, f32 healthFrac) {
+        Run r;
+        ecs::Registry reg;
+        const ecs::Entity dummy = makeDummy(reg, dummyAt);
+        const ecs::Entity w = mobs::spawnMob(world, reg, mob, dummyAt + glm::vec3(dist, 0.f, 0.f), identity);
+        if (!w.valid()) return r;
+        if (healthFrac < 1.f) reg.get<ecs::Health>(w)->current *= healthFrac;
+        auto* dh = reg.get<ecs::Health>(dummy);
+        for (int i = 0; i < (int)(secs * 60.f); ++i) {
+            auto* dtf = reg.get<ecs::Transform>(dummy);
+            mobs::updateMobs(world, reg, sim::one({ dummy, dtf->position }), dt);
+            combat::tickStatuses(reg, dt);
+            const f32 t = (f32)i * dt;
+            if (t < holdSecs)
+                r.closestEarly = std::min(r.closestEarly,
+                                          glm::length(reg.get<ecs::Transform>(w)->position - dtf->position));
+            if (r.hitAt < 0.f && dh->current < 1000.f) r.hitAt = t;
+            if (auto* ag = reg.get<ecs::AIAgent>(w)) r.last = ag->state;
+        }
+        return r;
+    };
+
+    const u64 wary = identityFor(wolf, WARY);
+    const u64 reckless = identityFor(wolf, RECKLESS);
+    check(wary && reckless, "ключи осторожного и отчаянного волка нашлись");
+    const mobs::Archetype& wa = mr.archetype(WARY);
+
+    const Run plain = run(mobs::MOB_WOLF, 0, 9.f, 8.f, 0.f, 1.f);
+    const Run careful = run(mobs::MOB_WOLF, wary, 9.f, 8.f, wa.holdTime * 0.8f, 1.f);
+    std::snprintf(m, sizeof(m), "обычный волк кусает через %.1f с, осторожный — через %.1f с "
+                  "и в первые %.1f с держится не ближе %.1f блока",
+                  (double)plain.hitAt, (double)careful.hitAt, (double)(wa.holdTime * 0.8f),
+                  (double)careful.closestEarly);
+    check(plain.hitAt > 0.f && careful.hitAt > plain.hitAt + wa.holdTime * 0.5f, m);
+    check(careful.closestEarly > wa.keepDistance - 1.5f, "осторожный выжидает на дистанции, а не у ног");
+
+    // Раненый: «steady» отходит, отчаянный бьётся до конца.
+    const Run hurtSteady = run(mobs::MOB_WOLF, 0, 1.0f, 1.0f, 0.f, 0.2f);
+    const Run hurtReckless = run(mobs::MOB_WOLF, reckless, 1.0f, 1.0f, 0.f, 0.2f);
+    check(hurtSteady.last == ecs::AIAgent::Flee, "раненый обычный волк отходит");
+    check(hurtReckless.last != ecs::AIAgent::Flee, "раненый отчаянный волк не отходит");
+
+    // Засадный: без добычи рядом не бродит.
+    {
+        const u64 amb = identityFor(wolf, AMBUSH);
+        ecs::Registry reg;
+        const ecs::Entity w = mobs::spawnMob(world, reg, mobs::MOB_WOLF, dummyAt + glm::vec3(30.f, 0.f, 0.f), amb);
+        const ecs::Entity plainW = mobs::spawnMob(world, reg, mobs::MOB_WOLF, dummyAt + glm::vec3(-30.f, 0.f, 0.f), 0);
+        const glm::vec3 start = reg.get<ecs::Transform>(w)->position;
+        const glm::vec3 startPlain = reg.get<ecs::Transform>(plainW)->position;
+        for (int i = 0; i < 60 * 12; ++i)
+            mobs::updateMobs(world, reg, sim::Participants{}, dt);
+        const f32 movedAmb = glm::length(reg.get<ecs::Transform>(w)->position - start);
+        const f32 movedPlain = glm::length(reg.get<ecs::Transform>(plainW)->position - startPlain);
+        std::snprintf(m, sizeof(m), "засадный за 12 с сдвинулся на %.1f, обычный — на %.1f блока",
+                      (double)movedAmb, (double)movedPlain);
+        check(amb && movedAmb < 0.5f && movedPlain > 1.f, m);
+    }
+
+    // Робкая овца убегает от подошедшего; обычная стоит.
+    {
+        const mobs::MobDef& sheep = mr.get(mobs::MOB_SHEEP);
+        const u64 timid = identityFor(sheep, TIMID);
+        ecs::Registry reg;
+        const ecs::Entity who = makeDummy(reg, dummyAt);
+        const ecs::Entity s = mobs::spawnMob(world, reg, mobs::MOB_SHEEP, dummyAt + glm::vec3(3.f, 0.f, 0.f), timid);
+        for (int i = 0; i < 60 * 3; ++i)
+            mobs::updateMobs(world, reg, sim::one({ who, dummyAt }), dt);
+        const f32 d = glm::length(reg.get<ecs::Transform>(s)->position - dummyAt);
+        std::snprintf(m, sizeof(m), "робкая овца за 3 с отбежала на %.1f блока", (double)d);
+        check(timid && d > 6.f, m);
     }
     jobs::gJobs.stop();
 }

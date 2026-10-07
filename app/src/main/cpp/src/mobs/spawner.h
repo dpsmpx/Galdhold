@@ -33,10 +33,16 @@ u16 mobIdForBiome(world::BiomeId biome, bool night, u32 rng);
 ///
 /// Возвращает пустую сущность, если тело в это место не помещается:
 /// место ищется по ВСЕМУ телу, а не по двум блокам воздуха.
+///
+/// `identity` — ключ идентичности особи (content::creatureIdentity из
+/// ключа решения о её появлении): по нему особь берёт архетип из
+/// разрешённых виду (pickArchetype). 0 — «обычная» особь: так ставит
+/// тварей проверочная площадка.
 ecs::Entity spawnMob(world::ChunkManager& world,
                      ecs::Registry& reg,
                      u16 mobId,
-                     const glm::vec3& pos);
+                     const glm::vec3& pos,
+                     u64 identity = 0);
 
 class Spawner {
 public:

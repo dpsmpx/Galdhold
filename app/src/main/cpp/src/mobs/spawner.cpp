@@ -13,6 +13,7 @@
 #include "../core/log.h"
 #include "../sim/keyed_random.h"
 #include "../content/random_streams.h"
+#include "../content/identity.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -172,7 +173,8 @@ u16 Spawner::lairMobId(world::LairKind kind) {
 ecs::Entity spawnMob(world::ChunkManager& world,
                      ecs::Registry& reg,
                      u16 mobId,
-                     const glm::vec3& pos)
+                     const glm::vec3& pos,
+                     u64 identity)
 {
     const MobDef& def = mobRegistry().get(mobId);
     if (def.maxHealth <= 0.f) return {};
@@ -215,7 +217,7 @@ ecs::Entity spawnMob(world::ChunkManager& world,
     });
     if (def.hostile) reg.add(e, ecs::EnemyTag{});
     reg.add(e, ecs::AIAgent{});
-    reg.add(e, MobTag{ mobId });
+    reg.add(e, MobTag{ mobId, pickArchetype(def, identity) });
 
     MobAI ai;
     ai.homePos = at;
@@ -306,7 +308,8 @@ void Spawner::updateGarrison(world::ChunkManager& world, ecs::Registry& reg,
             static const u16 KIND[3] = { MOB_SKELETON, MOB_GOBLIN, MOB_BANDIT };
             const u16 id = KIND[(h >> 24) % 3u];
             const glm::vec3 pos{ (f32)wx + 0.5f, (f32)y, (f32)wz + 0.5f };
-            if (spawnMob(world, reg, id, pos).valid()) {
+            if (spawnMob(world, reg, id, pos,
+                         content::creatureIdentity(worldSeed, sim::mix64(((u64)h << 8) ^ k))).valid()) {
                 ++placed;
                 ++mobCount_;
             }
@@ -432,7 +435,8 @@ void Spawner::updateAmbushes(world::ChunkManager& world, ecs::Registry& reg,
 
                     const u16 id = ((h >> (i * 2)) & 1) ? MOB_GOBLIN : MOB_SKELETON;
                     const glm::vec3 at{ (f32)bx + 0.5f, (f32)gy, (f32)bz + 0.5f };
-                    if (spawnMob(world, reg, id, at).valid()) {
+                    if (spawnMob(world, reg, id, at,
+                                 content::creatureIdentity(worldSeed, sim::mix64(key ^ ((u64)i << 56)))).valid()) {
                         ++mobCount_;
                         ++placed;
                     }
@@ -551,8 +555,9 @@ void Spawner::update(world::ChunkManager& world,
             const bool blight =
                 world.generator().biomeAt(sx, sz) == world::Blight;
 
-            const u32 rv = (u32)sim::randomKey(worldSeed, content::RAND_SPAWN_KIND,
+            const u64 kindKey = sim::randomKey(worldSeed, content::RAND_SPAWN_KIND,
                                                chunkKey(cx, cz), reg.sim().tick, attempt);
+            const u32 rv = (u32)kindKey;
             const u16 id = lair.exists
                 ? lairMobId(lair.kind)
                 : mobIdForBiome(world.generator().biomeAt(sx, sz),
@@ -574,7 +579,10 @@ void Spawner::update(world::ChunkManager& world,
             if (perChunk_[ck] >= cap) continue;
 
             const glm::vec3 pos { (f32)sx + 0.5f, (f32)sy, (f32)sz + 0.5f };
-            if (spawnMob(world, reg, id, pos).valid()) {
+            // Особь — по ключу решения о её появлении: тот же чанк, тот
+            // же такт, та же попытка — та же особь с тем же архетипом.
+            if (spawnMob(world, reg, id, pos,
+                         content::creatureIdentity(worldSeed, kindKey)).valid()) {
                 perChunk_[ck]++;
                 ++mobCount_;
                 break;

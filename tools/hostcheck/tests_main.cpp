@@ -215,6 +215,9 @@ void testWisdomNodesActuallyWork();
 void testDesertGrowsCactus();
 void testDeadNpcStaysDead();
 void testResidentKeyIsNeverZero();
+void testIdentityKeys();
+void testMobArchetypes();
+void testSettlementSituation();
 void testVillageHousesAreBuildings();
 void testVillagesDifferFromEachOther();
 void testBlockEconomy();
@@ -469,6 +472,7 @@ int main(int argc, char** argv) {
     RUN(testRigHierarchyIsSound);
     RUN(testGaitMatchesAnatomy);
     RUN(testBeastsHaveCharacter);
+    RUN(testMobArchetypes);
     RUN(testNpcsVaryBetweenIndividuals);
     RUN(testLocomotionStatesAndTransitions);
     RUN(testWellIsRespawnPoint);
@@ -479,7 +483,9 @@ int main(int argc, char** argv) {
     RUN(testLairHoldsOneBeast);
     RUN(testSystemBarsHidden);
     RUN(testSimulationRandomIsKeyed);
+    RUN(testIdentityKeys);
     RUN(testSettlementState);
+    RUN(testSettlementSituation);
     RUN(testSettlementTime);
     RUN(testSettlementEvents);
     RUN(testSettlementsAreIndependent);
