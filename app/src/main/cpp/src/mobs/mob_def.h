@@ -66,6 +66,28 @@ struct Archetype {
 
 /// Сколько архетипов разрешено одному виду.
 constexpr u32 MAX_ARCHETYPES_PER_MOB = 6;
+
+/// Роль особи в группе (шаг 5 «Уникальности»): раздаётся при появлении
+/// группы по её ключу, без общего тактического ИИ. Согласование — одно
+/// маленькое общее состояние: сколько членов группы уже в бою.
+enum class GroupRole : u8 {
+    Solo = 0,   ///< не в группе
+    Striker,    ///< нападает
+    Flanker,    ///< заходит сбоку
+    Harrier,    ///< держит дистанцию, пока бьются другие
+    Count
+};
+/// Предел размера группы.
+constexpr u32 GROUP_MAX = 4;
+/// Сколько членов группы бьют одну цель одновременно; остальные ждут
+/// на кольце вокруг неё.
+constexpr u32 GROUP_MAX_ATTACKERS = 2;
+/// Радиус кольца, на котором ждут.
+constexpr f32 GROUP_RING = 4.0f;
+
+/// Роль члена группы по ключу группы и номеру: первый — всегда
+/// нападает, остальные — бросок между ролями.
+GroupRole groupRoleFor(u64 groupIdentity, u32 member);
 /// Сколько секунд длится рывок погони (Archetype::burstMult).
 constexpr f32 ARCHETYPE_BURST_TIME = 1.5f;
 
@@ -171,6 +193,11 @@ struct MobDef {
     /// все особи «обычные».
     u8       archetypes[MAX_ARCHETYPES_PER_MOB] = {};
     u8       archetypeCount = 0;
+
+    /// Сколько особей появляется вместе (группа, шаг 5): от packMin до
+    /// packMax, не больше GROUP_MAX. 1 — одиночка.
+    u8       packMin = 1;
+    u8       packMax = 1;
 };
 
 enum MobId : u16 {

@@ -10,7 +10,9 @@
 #include "../physics/creature_motion.h"
 #include "../combat/swing.h"
 #include "../sim/participants.h"
+#include "mob_def.h"
 #include <glm/glm.hpp>
+#include <utility>
 #include <vector>
 
 namespace mobs {
@@ -20,6 +22,10 @@ struct MobTag {
     u16 id = 0;          // MobId
     /// Архетип особи (MobRegistry::archetype): 0 — «обычная».
     u8  archetype = 0;
+    /// Группа (шаг 5): ключ группы (0 — одиночка), номер и роль в ней.
+    u8  member = 0;
+    GroupRole role = GroupRole::Solo;
+    u64 group = 0;
 };
 
 struct MobAI {
@@ -99,6 +105,12 @@ inline u8 bossPhaseFor(f32 healthFraction, u8 phaseCount) {
         if (healthFraction > 1.f - step * (f32)(p + 1)) return p;
     return (u8)(phaseCount - 1);
 }
+
+/// Сколько членов каждой группы сейчас в бою (состояние Attack) —
+/// общее маленькое состояние групп. Считается по состояниям до хода,
+/// поэтому от порядка обработки тварей не зависит. По возрастанию
+/// ключа группы.
+std::vector<std::pair<u64, u32>> groupAttackers(ecs::Registry& reg);
 
 /// Основной апдейт мобов. `who` — участники: на кого нападать, от
 /// кого бежать и к кому присматриваться, тварь выбирает из всех, а не

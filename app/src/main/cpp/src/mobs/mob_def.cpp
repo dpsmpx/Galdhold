@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace mobs {
 
@@ -126,6 +127,15 @@ MobDef readMob(data::Table& t, std::string& name, data::Errors& err) {
         }
     }
 
+    {
+        const i64 lo = t.integer("pack_min", d.packMin, err);
+        const i64 hi = t.integer("pack_max", std::max<i64>(lo, d.packMax), err);
+        if (lo < 1 || hi < lo || hi > (i64)GROUP_MAX)
+            t.fail(err, "pack_max", "группа — от 1 до " + std::to_string(GROUP_MAX) + ", pack_min ≤ pack_max");
+        d.packMin = (u8)std::clamp<i64>(lo, 1, GROUP_MAX);
+        d.packMax = (u8)std::clamp<i64>(hi, d.packMin, GROUP_MAX);
+    }
+
     // Числа, которые не бывают нулём или меньше: тело без размера
     // проваливается сквозь мир, а тварь без здоровья умирает, не
     // родившись.
@@ -159,6 +169,12 @@ u8 MobRegistry::archetypeByKey(std::string_view key) const {
     for (u8 i = 0; i < archetypeCount_; ++i)
         if (key == archetypeKeys_[i]) return i;
     return 0xFF;
+}
+
+GroupRole groupRoleFor(u64 groupIdentity, u32 member) {
+    if (member == 0) return GroupRole::Striker;
+    const u64 k = content::aspectOf(groupIdentity, content::RAND_ID_GROUP_ROLE, member);
+    return (GroupRole)(1 + sim::belowOf(k, (u32)GroupRole::Count - 1));
 }
 
 u8 pickArchetype(const MobDef& def, u64 identity) {

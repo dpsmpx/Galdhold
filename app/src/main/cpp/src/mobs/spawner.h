@@ -44,6 +44,21 @@ ecs::Entity spawnMob(world::ChunkManager& world,
                      const glm::vec3& pos,
                      u64 identity = 0);
 
+/// Поставить группу тварей вида вокруг точки (шаг 5 «Уникальности»):
+/// первая особь — в `pos`, остальные — на кольце рядом, всего не больше
+/// `count`, GROUP_MAX и `room` (сколько ещё тварей можно поставить —
+/// пределы спавнера). У всех — ключ группы `groupIdentity`, номер и
+/// роль (groupRoleFor); особь — по ключу из ключа группы и номера.
+/// Одна особь (count 1 или вид-одиночка) — без группы. Возвращает,
+/// сколько поставлено.
+u32 spawnGroup(world::ChunkManager& world,
+               ecs::Registry& reg,
+               u16 mobId,
+               const glm::vec3& pos,
+               u64 groupIdentity,
+               u32 count,
+               u32 room);
+
 class Spawner {
 public:
     /// day — игровые сутки: от них зависит, какие мобы появятся.

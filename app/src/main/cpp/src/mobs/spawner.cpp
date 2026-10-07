@@ -478,6 +478,43 @@ void Spawner::watchBosses(ecs::Registry& reg) {
     }
 }
 
+u32 spawnGroup(world::ChunkManager& world,
+               ecs::Registry& reg,
+               u16 mobId,
+               const glm::vec3& pos,
+               u64 groupIdentity,
+               u32 count,
+               u32 room)
+{
+    count = std::min({ count, (u32)GROUP_MAX, room });
+    if (count == 0) return 0;
+    if (count == 1) return spawnMob(world, reg, mobId, pos, groupIdentity).valid() ? 1u : 0u;
+
+    u32 placed = 0;
+    for (u32 i = 0; i < count; ++i) {
+        // Первая — в точке, остальные — на кольце в два-три блока:
+        // стая стоит вместе, но не в одной клетке.
+        glm::vec3 at = pos;
+        if (i > 0) {
+            const u64 k = content::aspectOf(groupIdentity, content::RAND_ID_GROUP_ROLE, 100 + i);
+            const f32 ang = sim::rangeOf(sim::subKey(k, 0), 0.f, 6.28318f);
+            const f32 r   = sim::rangeOf(sim::subKey(k, 1), 2.f, 3.f);
+            at += glm::vec3(std::cos(ang) * r, 0.f, std::sin(ang) * r);
+        }
+        const u64 identity = i == 0 ? groupIdentity
+                                    : content::identityKey(groupIdentity, content::ID_CREATURE, i);
+        const ecs::Entity e = spawnMob(world, reg, mobId, at, identity);
+        if (!e.valid()) continue;
+        if (auto* tag = reg.get<MobTag>(e)) {
+            tag->group  = groupIdentity;
+            tag->member = (u8)i;
+            tag->role   = groupRoleFor(groupIdentity, i);
+        }
+        ++placed;
+    }
+    return placed;
+}
+
 void Spawner::update(world::ChunkManager& world,
                      ecs::Registry& reg,
                      sim::Participants who,
@@ -581,10 +618,17 @@ void Spawner::update(world::ChunkManager& world,
             const glm::vec3 pos { (f32)sx + 0.5f, (f32)sy, (f32)sz + 0.5f };
             // Особь — по ключу решения о её появлении: тот же чанк, тот
             // же такт, та же попытка — та же особь с тем же архетипом.
-            if (spawnMob(world, reg, id, pos,
-                         content::creatureIdentity(worldSeed, kindKey)).valid()) {
-                perChunk_[ck]++;
-                ++mobCount_;
+            // Стайный вид появляется группой (шаг 5): размер — по ключу
+            // группы, в пределах чанка и общего предела.
+            const u64 groupId = content::creatureIdentity(worldSeed, kindKey);
+            const u32 size = def.packMax > 1
+                ? (u32)sim::betweenOf(content::aspectOf(groupId, content::RAND_ID_GROUP_ROLE, 99),
+                                      def.packMin, def.packMax)
+                : 1u;
+            const u32 room = std::min(cap - perChunk_[ck], MAX_MOBS_TOTAL - mobCount_);
+            if (const u32 n = spawnGroup(world, reg, id, pos, groupId, size, room); n > 0) {
+                perChunk_[ck] += n;
+                mobCount_ += n;
                 break;
             }
         }

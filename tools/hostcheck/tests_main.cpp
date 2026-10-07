@@ -217,6 +217,7 @@ void testDeadNpcStaysDead();
 void testResidentKeyIsNeverZero();
 void testIdentityKeys();
 void testMobArchetypes();
+void testMobGroups();
 void testSettlementSituation();
 void testVillageHousesAreBuildings();
 void testVillagesDifferFromEachOther();
@@ -473,6 +474,7 @@ int main(int argc, char** argv) {
     RUN(testGaitMatchesAnatomy);
     RUN(testBeastsHaveCharacter);
     RUN(testMobArchetypes);
+    RUN(testMobGroups);
     RUN(testNpcsVaryBetweenIndividuals);
     RUN(testLocomotionStatesAndTransitions);
     RUN(testWellIsRespawnPoint);

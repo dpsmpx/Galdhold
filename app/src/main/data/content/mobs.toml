@@ -38,6 +38,11 @@
 #   heal_amount      самолечение: сколько за раз
 #   heal_period      и как часто
 #   heal_below       ниже какой доли здоровья начинает лечиться (0.5)
+#   pack_min         сколько особей появляется вместе — от pack_min до
+#   pack_max         pack_max (не больше 4); по умолчанию 1 — одиночка.
+#                    Группа раздаёт роли (нападает, заходит сбоку, держит
+#                    дистанцию), и бить одну цель разом могут не больше
+#                    двух — остальные ждут на кольце (mobs::GroupRole)
 #   archetypes       какие архетипы особей разрешены виду (раздел
 #                    [archetypes] ниже); особь берёт один по своему
 #                    ключу появления. Нет поля — все особи «steady»
@@ -157,6 +162,8 @@ xp          = 8
 [wolf]
 name          = "Wolf"
 archetypes  = ["steady", "wary", "reckless", "ambusher"]
+pack_min    = 1
+pack_max    = 3
 category      = "hostile"
 max_health    = 14
 walk_speed    = 2.5
@@ -200,6 +207,8 @@ weapon        = "Iron Sword"
 [goblin]
 name          = "Goblin"
 archetypes  = ["steady", "wary", "ambusher", "reckless"]
+pack_min    = 1
+pack_max    = 3
 category      = "hostile"
 max_health    = 12
 walk_speed    = 2.4
@@ -302,6 +311,8 @@ attack_shape  = "bite"
 [bandit]
 name          = "Bandit"
 archetypes  = ["steady", "wary", "ambusher", "guardian"]
+pack_min    = 1
+pack_max    = 2
 category      = "hostile"
 max_health    = 30
 walk_speed    = 2.2

@@ -206,6 +206,23 @@ void mobAttackPlayer(ecs::Registry& reg, ecs::Entity attacker,
 
 } // namespace
 
+std::vector<std::pair<u64, u32>> groupAttackers(ecs::Registry& reg) {
+    std::vector<std::pair<u64, u32>> out;
+    auto& tags = reg.pool<MobTag>();
+    for (usize i = 0; i < tags.size(); ++i) {
+        const ecs::Entity e = tags.entityAt((u32)i);
+        const MobTag* tag = tags.get(e);
+        if (!tag || tag->group == 0) continue;
+        const auto* ag = reg.get<AIAgent>(e);
+        const u32 fighting = ag && ag->state == AIAgent::Attack ? 1u : 0u;
+        auto it = std::lower_bound(out.begin(), out.end(), tag->group,
+                                   [](const std::pair<u64, u32>& p, u64 g) { return p.first < g; });
+        if (it == out.end() || it->first != tag->group) it = out.insert(it, { tag->group, 0u });
+        it->second += fighting;
+    }
+    return out;
+}
+
 void dealDamage(ecs::Registry& reg, ecs::Entity target, f32 dmg) {
     combat::DamageInstance d{};
     d.amount = dmg;
@@ -225,6 +242,16 @@ void updateMobs(world::ChunkManager& world,
     auto& pool = reg.pool<MobAI>();
     const usize n = pool.size();
     std::vector<ecs::Entity> toRemove;
+
+    // Общее маленькое состояние групп — сколько членов уже в бою, по
+    // состояниям до хода: каждая тварь читает одно и то же, в каком бы
+    // порядке её ни считали.
+    const std::vector<std::pair<u64, u32>> fighting = groupAttackers(reg);
+    auto fightingIn = [&](u64 group) -> u32 {
+        const auto it = std::lower_bound(fighting.begin(), fighting.end(), group,
+                                         [](const std::pair<u64, u32>& p, u64 g) { return p.first < g; });
+        return it != fighting.end() && it->first == group ? it->second : 0u;
+    };
 
     for (usize i = 0; i < n; ++i) {
         ecs::Entity e = pool.entityAt((u32)i);
@@ -508,6 +535,24 @@ void updateMobs(world::ChunkManager& world,
                 break;
             }
             case AIAgent::Chase: {
+                // Группа: бить одну цель одновременно могут не больше
+                // GROUP_MAX_ATTACKERS; остальные — и тот, кто держит
+                // дистанцию, пока бьются другие, — ждут на кольце.
+                if (tag->group != 0 && distToPlayer < GROUP_RING) {
+                    const u32 busy = fightingIn(tag->group);
+                    const bool wait = busy >= GROUP_MAX_ATTACKERS ||
+                                      (tag->role == GroupRole::Harrier && busy > 0);
+                    if (wait) {
+                        vel->linear.x *= std::exp(-6.f * dt);
+                        vel->linear.z *= std::exp(-6.f * dt);
+                        if (auto* fc = reg.get<ecs::Facing>(e)) {
+                            const glm::vec3 toTarget = targetPos - pos;
+                            if (toTarget.x * toTarget.x + toTarget.z * toTarget.z > 1e-4f)
+                                fc->moveYaw = std::atan2(toTarget.x, toTarget.z);
+                        }
+                        break;
+                    }
+                }
                 // Привязь: защитник своего места дальше него не гонится —
                 // возвращается домой.
                 if (arch.leash > 0.f && glm::length(pos - ai->homePos) > arch.leash) {
@@ -553,6 +598,18 @@ void updateMobs(world::ChunkManager& world,
                 if (end) {
                     glm::vec3 d = targetPos - pos; d.y = 0;
                     if (glm::length(d) > 0.1f) dir = glm::normalize(d);
+                }
+                // Заходящий сбоку: издали забирает в сторону от прямой,
+                // вблизи — прямо к цели. Сторона — по номеру в группе.
+                if (tag->role == GroupRole::Flanker && distToPlayer > GROUP_RING) {
+                    glm::vec3 d = targetPos - pos; d.y = 0.f;
+                    const f32 len = glm::length(d);
+                    if (len > 0.1f) {
+                        d /= len;
+                        const f32 side = (tag->member & 1u) ? 1.f : -1.f;
+                        const glm::vec3 across{ -d.z * side, 0.f, d.x * side };
+                        dir = glm::normalize(d + across * 0.8f);
+                    }
                 }
                 // Рывок: первые секунды погони — быстрее.
                 const f32 burst = ai->stateTime < ARCHETYPE_BURST_TIME ? arch.burstMult : 1.f;

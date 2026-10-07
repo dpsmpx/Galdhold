@@ -2564,3 +2564,128 @@ void testMobArchetypes() {
     }
     jobs::gJobs.stop();
 }
+
+// ------------------------------------------------------------
+// Группы тварей (ROADMAP, «Уникальность мест и встреч», шаг 5).
+//
+// Стая — не несколько одиночек: роли раздаются при появлении по ключу
+// группы, бить одну цель разом могут не больше двух, остальные ждут на
+// кольце. Общего хода нет — согласование одним маленьким состоянием
+// (сколько уже в бою), посчитанным до хода, поэтому от порядка
+// обработки оно не зависит.
+// ------------------------------------------------------------
+void testMobGroups() {
+    group("твари: группы — роли по ключу, не больше двух в бою, предел размера");
+
+    world::blocks();
+    items::items();
+
+    // ---- 1. Роли ----
+    bool firstStrikes = true, inRange = true, stable = true;
+    u32 perRole[(u32)mobs::GroupRole::Count] = {};
+    for (u64 g = 1; g <= 500; ++g) {
+        const u64 id = content::creatureIdentity(0x6A0u, g);
+        firstStrikes = firstStrikes && mobs::groupRoleFor(id, 0) == mobs::GroupRole::Striker;
+        for (u32 m = 1; m < mobs::GROUP_MAX; ++m) {
+            const mobs::GroupRole r = mobs::groupRoleFor(id, m);
+            inRange = inRange && r != mobs::GroupRole::Solo && r < mobs::GroupRole::Count;
+            stable = stable && r == mobs::groupRoleFor(id, m);
+            ++perRole[(u32)r];
+        }
+    }
+    check(firstStrikes, "первый в группе всегда нападает");
+    check(inRange && stable, "роли — из списка, тот же ключ — та же роль");
+    check(perRole[(u32)mobs::GroupRole::Flanker] > 0 && perRole[(u32)mobs::GroupRole::Harrier] > 0,
+          "встречаются и заходящие сбоку, и держащие дистанцию");
+    const mobs::MobDef& wolf = mobs::mobRegistry().get(mobs::MOB_WOLF);
+    check(wolf.packMax > 1 && wolf.packMax <= mobs::GROUP_MAX, "волки появляются стаей, не больше предела");
+
+    // ---- 2. Площадка ----
+    jobs::gJobs.start(2);
+    constexpr u64 SEED = 0x6A0u;
+    world::ChunkManager world(SEED, 2);
+    bool ready = false;
+    for (int i = 0; i < 900 && !ready; ++i) {
+        world.update({ 8.f, 70.f, 8.f });
+        ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(ready, "мир построен");
+    if (!ready) { jobs::gJobs.stop(); return; }
+    const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+    for (i32 z = -40; z <= 40; ++z)
+        for (i32 x = -40; x <= 40; ++x) {
+            world.setVoxel(x, F - 1, z, world::STONE);
+            for (i32 y = F; y < F + 6; ++y) world.setVoxel(x, y, z, world::AIR);
+        }
+    const glm::vec3 at{ 8.5f, (f32)F, 8.5f };
+    const u64 gid = content::creatureIdentity(SEED, 77);
+
+    // ---- 3. Размер и пределы ----
+    {
+        ecs::Registry reg;
+        check(mobs::spawnGroup(world, reg, mobs::MOB_WOLF, at + glm::vec3(10.f, 0.f, 0.f), gid, 9, 99)
+                  == mobs::GROUP_MAX,
+              "группа не больше предела, сколько бы ни просили");
+        ecs::Registry reg2;
+        check(mobs::spawnGroup(world, reg2, mobs::MOB_WOLF, at + glm::vec3(10.f, 0.f, 0.f), gid, 4, 2) == 2 &&
+              reg2.pool<mobs::MobTag>().size() == 2,
+              "и не больше, чем осталось места у спавнера: лишних сущностей нет");
+        bool sameGroup = true;
+        std::set<u8> members;
+        auto& tags = reg.pool<mobs::MobTag>();
+        for (usize i = 0; i < tags.size(); ++i) {
+            const auto* tg = tags.get(tags.entityAt((u32)i));
+            sameGroup = sameGroup && tg->group == gid && tg->role == mobs::groupRoleFor(gid, tg->member);
+            members.insert(tg->member);
+        }
+        check(sameGroup && members.size() == mobs::GROUP_MAX,
+              "у всех — ключ группы, свой номер и роль по нему");
+    }
+
+    // ---- 4. Порядок обработки не меняет общего состояния ----
+    {
+        ecs::Registry a, b;
+        mobs::spawnGroup(world, a, mobs::MOB_WOLF, at, gid, 4, 99);
+        mobs::spawnGroup(world, a, mobs::MOB_WOLF, at + glm::vec3(0.f, 0.f, 12.f),
+                         content::creatureIdentity(SEED, 78), 3, 99);
+        // В другом реестре — в обратном порядке групп.
+        mobs::spawnGroup(world, b, mobs::MOB_WOLF, at + glm::vec3(0.f, 0.f, 12.f),
+                         content::creatureIdentity(SEED, 78), 3, 99);
+        mobs::spawnGroup(world, b, mobs::MOB_WOLF, at, gid, 4, 99);
+        check(mobs::groupAttackers(a) == mobs::groupAttackers(b),
+              "состояние групп одно и то же при любом порядке тварей в реестре");
+    }
+
+    // ---- 5. Бой: не больше двух на одну цель ----
+    {
+        ecs::Registry reg;
+        const ecs::Entity dummy = reg.create();
+        { ecs::Transform tf; tf.position = at; reg.add(dummy, tf); }
+        reg.add(dummy, ecs::Velocity{});
+        { ecs::Health h; h.max = 1e6f; h.current = 1e6f; reg.add(dummy, h); }
+        reg.add(dummy, ecs::PlayerTag{});
+        reg.add(dummy, combat::StatusEffects{});
+        reg.add(dummy, combat::Combatant{});
+        const u32 n = mobs::spawnGroup(world, reg, mobs::MOB_WOLF, at + glm::vec3(5.f, 0.f, 0.f), gid, 4, 99);
+        check(n == 4, "стая из четырёх на площадке");
+        u32 most = 0, frames = 0, overTwo = 0;
+        for (int i = 0; i < 60 * 12; ++i) {
+            mobs::updateMobs(world, reg, sim::one({ dummy, at }), 1.f / 60.f);
+            combat::tickStatuses(reg, 1.f / 60.f);
+            u32 now = 0;
+            for (const auto& [g, k] : mobs::groupAttackers(reg)) now += k;
+            most = std::max(most, now);
+            overTwo += now > mobs::GROUP_MAX_ATTACKERS ? 1u : 0u;
+            ++frames;
+        }
+        char m[160];
+        std::snprintf(m, sizeof(m), "в бою разом не больше %u из %u (больше двух — %u кадров из %u)",
+                      most, n, overTwo, frames);
+        // Двое, вошедшие в бой в один такт, видят одно и то же
+        // состояние до хода — третий может войти в тот же такт, но
+        // не задерживается: такт спустя он ждёт.
+        check(most <= mobs::GROUP_MAX_ATTACKERS + 1 && overTwo * 20 < frames, m);
+    }
+    jobs::gJobs.stop();
+}
