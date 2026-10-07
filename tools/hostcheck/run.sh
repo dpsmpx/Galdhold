@@ -27,6 +27,9 @@
 #   ./tools/hostcheck/run.sh --tsan     — проверки движка и игры и
 #                                         минута soak под ThreadSanitizer
 #                                         (sanitize.sh, build/quick-tsan)
+#   ./tools/hostcheck/run.sh --coverage — покрытие проверок движка и игры
+#                                         (llvm-cov, coverage.py): отчёт
+#                                         в build/coverage, без порога
 #   ./tools/hostcheck/run.sh --brief    — с любым ключом: журнал — в
 #                                         build/logs, на экран — итог
 #                                         (brief.py)
@@ -73,6 +76,7 @@ fi
 SYNTAX_ONLY=0
 DEPS_ONLY=0
 TSAN_ONLY=0
+COVERAGE_ONLY=0
 MODE=all
 for arg in "$@"; do
     case "$arg" in
@@ -81,7 +85,8 @@ for arg in "$@"; do
         --game)   MODE=game ;;
         --deps)   DEPS_ONLY=1 ;;
         --tsan)   TSAN_ONLY=1 ;;
-        *) echo "hostcheck: неизвестный ключ $arg (есть --engine, --game, --syntax, --deps, --tsan, --affected, --brief)"; exit 2 ;;
+        --coverage) COVERAGE_ONLY=1 ;;
+        *) echo "hostcheck: неизвестный ключ $arg (есть --engine, --game, --syntax, --deps, --tsan, --coverage, --affected, --brief)"; exit 2 ;;
     esac
 done
 
@@ -148,6 +153,31 @@ if [ "$TSAN_ONLY" -eq 1 ]; then
         echo "✓ soak под TSan: минута сессии, гонок нет"
     fi
     echo "✓ ThreadSanitizer: гонок не найдено"
+    exit 0
+fi
+
+# ---- --coverage: покрытие проверок ----
+# Отдельным ключом, без порога (docs/audits/TESTING_AUDIT.md, §3, п. 3):
+# сборка своя (build/quick-cov), прогон под счётчиками медленнее, а итог —
+# список слепых зон, а не «зелёный/красный». Красный — только если
+# проверки упали или отчёт не собрался. С --engine — только движок, с
+# --game — только игра.
+if [ "$COVERAGE_ONLY" -eq 1 ]; then
+    mkdir -p "$OUT"
+    covFail() {
+        grep -m1 -E "    FAIL |ПЛОХО|✗" "$1" | sed 's/^/    /'
+        tail -30 "$1" | sed 's/^/    /'
+        echo "    журнал: $1"
+        exit 1
+    }
+    for kind in engine game; do
+        [ "$MODE" = all ] || [ "$MODE" = "$kind" ] || continue
+        key=(); [ "$kind" = engine ] && key=(--engine)
+        echo "==> Покрытие: проверки $( [ "$kind" = engine ] && echo движка || echo игры )..."
+        "$PROJ/tools/hostcheck/quick.sh" --coverage "${key[@]}" > "$OUT/coverage-$kind.log" 2>&1 ||
+            { echo "✗ Покрытие ($kind):"; covFail "$OUT/coverage-$kind.log"; }
+        sed -n '/^подсистема/,$p' "$OUT/coverage-$kind.log"
+    done
     exit 0
 fi
 
