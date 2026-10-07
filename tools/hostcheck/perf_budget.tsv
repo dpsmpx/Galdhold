@@ -1,0 +1,8 @@
+# Опора порогов производительности (tools/hostcheck/perf_check.py --update):
+# имя, вид (count — точно ±5 %, ratio — доля, до 1.6 × опоры), значение.
+chunk_p50_per_calib	ratio	0.0329
+chunk_p99_to_p50	ratio	2.004
+flora_per_chunk	count	77
+flora_per_chunk_p95	count	140
+mesh_quads	count	1039
+mesh_verts	count	4156
