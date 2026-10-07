@@ -484,11 +484,18 @@ u32 spawnGroup(world::ChunkManager& world,
                const glm::vec3& pos,
                u64 groupIdentity,
                u32 count,
-               u32 room)
+               u32 room,
+               sim::Participants who,
+               f32 minDist,
+               std::vector<ecs::Entity>* placedOut)
 {
     count = std::min({ count, (u32)GROUP_MAX, room });
     if (count == 0) return 0;
-    if (count == 1) return spawnMob(world, reg, mobId, pos, groupIdentity).valid() ? 1u : 0u;
+    if (count == 1) {
+        const ecs::Entity e = spawnMob(world, reg, mobId, pos, groupIdentity);
+        if (e.valid() && placedOut) placedOut->push_back(e);
+        return e.valid() ? 1u : 0u;
+    }
 
     u32 placed = 0;
     for (u32 i = 0; i < count; ++i) {
@@ -496,15 +503,19 @@ u32 spawnGroup(world::ChunkManager& world,
         // стая стоит вместе, но не в одной клетке.
         glm::vec3 at = pos;
         if (i > 0) {
-            const u64 k = content::aspectOf(groupIdentity, content::RAND_ID_GROUP_ROLE, 100 + i);
+            const u64 k = content::aspectOf(groupIdentity, content::RAND_ID_GROUP_SPOT, i);
             const f32 ang = sim::rangeOf(sim::subKey(k, 0), 0.f, 6.28318f);
             const f32 r   = sim::rangeOf(sim::subKey(k, 1), 2.f, 3.f);
             at += glm::vec3(std::cos(ang) * r, 0.f, std::sin(ang) * r);
         }
+        if (i > 0 && minDist > 0.f &&
+            sim::nearestParticipantDist2(who, glm::vec3(at.x, 0.f, at.z)) < minDist * minDist)
+            continue;
         const u64 identity = i == 0 ? groupIdentity
                                     : content::identityKey(groupIdentity, content::ID_CREATURE, i);
         const ecs::Entity e = spawnMob(world, reg, mobId, at, identity);
         if (!e.valid()) continue;
+        if (placedOut) placedOut->push_back(e);
         if (auto* tag = reg.get<MobTag>(e)) {
             tag->group  = groupIdentity;
             tag->member = (u8)i;
@@ -622,12 +633,20 @@ void Spawner::update(world::ChunkManager& world,
             // группы, в пределах чанка и общего предела.
             const u64 groupId = content::creatureIdentity(worldSeed, kindKey);
             const u32 size = def.packMax > 1
-                ? (u32)sim::betweenOf(content::aspectOf(groupId, content::RAND_ID_GROUP_ROLE, 99),
+                ? (u32)sim::betweenOf(content::aspectOf(groupId, content::RAND_ID_GROUP_SIZE),
                                       def.packMin, def.packMax)
                 : 1u;
             const u32 room = std::min(cap - perChunk_[ck], MAX_MOBS_TOTAL - mobCount_);
-            if (const u32 n = spawnGroup(world, reg, id, pos, groupId, size, room); n > 0) {
-                perChunk_[ck] += n;
+            std::vector<ecs::Entity> placed;
+            if (const u32 n = spawnGroup(world, reg, id, pos, groupId, size, room,
+                                         who, SPAWN_RADIUS_MIN, &placed); n > 0) {
+                // Каждый — в счёт своего чанка: член стаи у края стоит
+                // уже в соседнем.
+                for (const ecs::Entity m : placed)
+                    if (const auto* mtf = reg.get<ecs::Transform>(m))
+                        perChunk_[world::ChunkCoord{
+                            (i32)std::floor(mtf->position.x / world::CHUNK_SIZE),
+                            (i32)std::floor(mtf->position.z / world::CHUNK_SIZE) }]++;
                 mobCount_ += n;
                 break;
             }

@@ -29,17 +29,6 @@ Livelihood livelihoodOf(Profession p) {
     }
 }
 
-/// Место добычи, которым живёт профессия; None — без места.
-SiteKind siteOfLivelihood(Livelihood l) {
-    switch (l) {
-        case Livelihood::Farming:  return SiteKind::Field;
-        case Livelihood::Forestry: return SiteKind::Forest;
-        case Livelihood::Mining:   return SiteKind::Mine;
-        case Livelihood::Hunting:  return SiteKind::Hunt;
-        default:                   return SiteKind::None;
-    }
-}
-
 /// Бросок между равно правдоподобными: какой из n. Ключ — поселения,
 /// `what` разводит решения (опора, нужда).
 u32 pickAmong(const Settlement& s, u32 n, u64 what) {
@@ -66,10 +55,25 @@ Situation situationOf(const Settlement& s, const world::TerrainGenerator* terrai
     }
     u32 most = 0;
     for (u32 h : hands) most = std::max(most, h);
+    // Правдоподобные: у кого рук больше всех; работников нет вовсе
+    // (остались староста и стража) — то, для чего у деревни есть место
+    // добычи (professions.toml: site), и ремесло.
+    bool plausible[(u32)Livelihood::Count] = {};
+    if (most > 0) {
+        for (u32 l = 0; l < (u32)Livelihood::Count; ++l) plausible[l] = hands[l] == most;
+    } else {
+        plausible[(u32)Livelihood::Crafts] = true;
+        for (u32 p = 0; p < (u32)Profession::Count; ++p) {
+            const SiteKind k = professions().get((Profession)p).site;
+            const Site* site = k == SiteKind::None ? nullptr : s.siteOf(k);
+            const Livelihood l = livelihoodOf((Profession)p);
+            if (site && site->max > 0 && l != Livelihood::Count) plausible[(u32)l] = true;
+        }
+    }
     Livelihood tied[(u32)Livelihood::Count];
     u32 nTied = 0;
     for (u32 l = 0; l < (u32)Livelihood::Count; ++l)
-        if (hands[l] == most) tied[nTied++] = (Livelihood)l;
+        if (plausible[l]) tied[nTied++] = (Livelihood)l;
     out.livelihood = tied[pickAmong(s, nTied, 0)];
 
     // ---- Нужда: еда, работа, прочее — по важности ----
@@ -97,14 +101,17 @@ Situation situationOf(const Settlement& s, const world::TerrainGenerator* terrai
     }
 
     if (out.need == Need::None) {
-        // Работы нет: место, которым живут, опустело, а руки при нём есть.
-        for (const Site& site : s.sites) {
-            if (site.max == 0 || site.amount > 0) continue;
-            for (u32 l = 0; l < (u32)Livelihood::Count; ++l)
-                if (siteOfLivelihood((Livelihood)l) == site.kind && hands[l] > 0) {
-                    out.need = Need::Work;
-                    out.needLevel = (Livelihood)l == out.livelihood ? 3 : 2;
-                }
+        // Работы нет: место живого работника опустело навсегда (то же
+        // правило, по которому он уходит к соседу, — siteExhausted).
+        // Сильнее всего — если это место опоры хозяйства.
+        for (const Resident& r : s.residents) {
+            if (!r.alive) continue;
+            const SiteKind k = professions().get(r.job).site;
+            const Site* site = k == SiteKind::None ? nullptr : s.siteOf(k);
+            if (!site || site->max == 0 || !siteExhausted(*site)) continue;
+            out.need = Need::Work;
+            out.needLevel = std::max<u8>(out.needLevel,
+                                         livelihoodOf(r.job) == out.livelihood ? 3 : 2);
         }
     }
 

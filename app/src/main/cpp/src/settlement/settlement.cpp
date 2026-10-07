@@ -875,12 +875,12 @@ bool migrateDay(const std::vector<Settlement*>& group, u64 day, std::vector<DayL
                 const SiteKind kind = professions().get(r.job).site;
                 if (kind == SiteKind::None) continue;
                 const Site* here = s.siteOf(kind);
-                if (!here || here->amount > 0 || here->regrow > 0) continue;
+                if (!here || !siteExhausted(*here)) continue;
                 for (const Link& l : s.links) {
                     const usize j = indexOf(l.to);
                     if (j == group.size()) continue;
                     const Site* there = group[j]->siteOf(kind);
-                    if (!there || (there->amount == 0 && there->regrow == 0)) continue;
+                    if (!there || siteExhausted(*there)) continue;
                     dest = j;
                     who = k;
                     why = lastEvent(s, EventType::SiteExhausted, (u64)kind);

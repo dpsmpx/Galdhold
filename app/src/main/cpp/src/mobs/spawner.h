@@ -49,15 +49,21 @@ ecs::Entity spawnMob(world::ChunkManager& world,
 /// `count`, GROUP_MAX и `room` (сколько ещё тварей можно поставить —
 /// пределы спавнера). У всех — ключ группы `groupIdentity`, номер и
 /// роль (groupRoleFor); особь — по ключу из ключа группы и номера.
-/// Одна особь (count 1 или вид-одиночка) — без группы. Возвращает,
-/// сколько поставлено.
+/// Одна особь (count 1 или вид-одиночка) — без группы. Член группы не
+/// встаёт ближе `minDist` к участнику из `who`: у другого на глазах
+/// тварь из воздуха не появляется. Поставленные — в `placed`, если он
+/// задан (спавнер считает их по чанкам). Возвращает, сколько
+/// поставлено.
 u32 spawnGroup(world::ChunkManager& world,
                ecs::Registry& reg,
                u16 mobId,
                const glm::vec3& pos,
                u64 groupIdentity,
                u32 count,
-               u32 room);
+               u32 room,
+               sim::Participants who = {},
+               f32 minDist = 0.f,
+               std::vector<ecs::Entity>* placed = nullptr);
 
 class Spawner {
 public:

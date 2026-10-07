@@ -35,6 +35,14 @@ enum RandomStream : u32 {
     RAND_ID_ARCHETYPE  = 17,  ///< архетип твари из разрешённых виду; ключ — существа
     RAND_ID_GROUP_ROLE = 18,  ///< роль в группе; ключ — группы, что — номер в группе
     RAND_ID_ENCOUNTER  = 19,  ///< профиль встречи с боссом; ключ — встречи
+    RAND_ID_GROUP_SIZE = 20,  ///< сколько особей в группе; ключ — группы
+    RAND_ID_GROUP_SPOT = 21,  ///< где встаёт член группы; ключ — группы, что — номер
 };
+
+/// Связь «родитель → ребёнок» в иерархии идентичности
+/// (content::identityKey) — свой поток на каждый уровень:
+/// IDENTITY_STREAM_BASE | IdentityLevel. Старшие биты разводят их с
+/// потоками решений выше.
+constexpr u32 IDENTITY_STREAM_BASE = 0x1D000000u;
 
 } // namespace content

@@ -27,6 +27,7 @@
  */
 #pragma once
 #include "../core/types.h"
+#include "random_streams.h"
 #include "../settlement/event.h"
 #include "../sim/keyed_random.h"
 #include "../world/region.h"
@@ -47,7 +48,7 @@ enum IdentityLevel : u32 {
 /// Такт не участвует — профиль вещи от времени не зависит; что с ней
 /// случилось, решают обстоятельства, а не профиль.
 constexpr u64 identityKey(u64 parent, IdentityLevel level, u64 id) {
-    return sim::randomKey(parent, 0x1D000000u | (u32)level, id, 0);
+    return sim::randomKey(parent, IDENTITY_STREAM_BASE | (u32)level, id, 0);
 }
 
 /// Бросок аспекта профиля: что решаем (поток) и, если бросков у аспекта

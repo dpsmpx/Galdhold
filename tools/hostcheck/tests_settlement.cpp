@@ -3685,20 +3685,44 @@ void testSettlementSituation() {
         s.journal.clear();
     }
     {
-        // Работы нет: место добычи, у которого есть работники, опустело.
+        // Работы нет: место живого работника опустело навсегда (то же
+        // правило, по которому он уходит к соседу, — siteExhausted).
         settlement::Settlement w = s;
         bool found = false;
-        for (auto& site : w.sites) {
-            const settlement::Profession worker =
-                site.kind == settlement::SiteKind::Field  ? settlement::Profession::Farmer
-              : site.kind == settlement::SiteKind::Forest ? settlement::Profession::Woodcutter
-              : site.kind == settlement::SiteKind::Mine   ? settlement::Profession::Miner
-              : settlement::Profession::Hunter;
-            if (site.max > 0 && w.count(worker) > 0) { site.amount = 0; found = true; break; }
+        for (const auto& r : w.residents) {
+            if (!r.alive) continue;
+            settlement::Site* site = w.siteOf(settlement::professions().get(r.job).site);
+            if (!site || site->max == 0) continue;
+            site->amount = 0;
+            site->regrow = 0;
+            found = true;
+            break;
         }
-        if (found)
-            check(settlement::situationOf(w, nullptr).need == settlement::Need::Work,
-                  "место добычи опустело при работниках — нужда в работе");
+        check(found, "у деревни есть работник с местом добычи");
+        const auto sit = settlement::situationOf(w, nullptr);
+        check(sit.need == settlement::Need::Work && sit.needLevel >= 2,
+              "его место опустело навсегда — нужда в работе");
+    }
+    {
+        // Работников нет вовсе — опора хозяйства из того, для чего у
+        // деревни есть место добычи, или ремесло, но не что угодно.
+        settlement::Settlement e = s;
+        for (auto& r : e.residents)
+            if (settlement::professions().get(r.job).site != settlement::SiteKind::None ||
+                r.job == settlement::Profession::Smith || r.job == settlement::Profession::Healer ||
+                r.job == settlement::Profession::Trader) r.alive = false;
+        const auto sit = settlement::situationOf(e, nullptr);
+        bool plausible = sit.livelihood == settlement::Livelihood::Crafts;
+        for (const auto& site : e.sites)
+            if (site.max > 0)
+                for (u32 p = 0; p < (u32)settlement::Profession::Count; ++p)
+                    if (settlement::professions().get((settlement::Profession)p).site == site.kind &&
+                        ((site.kind == settlement::SiteKind::Field  && sit.livelihood == settlement::Livelihood::Farming) ||
+                         (site.kind == settlement::SiteKind::Forest && sit.livelihood == settlement::Livelihood::Forestry) ||
+                         (site.kind == settlement::SiteKind::Mine   && sit.livelihood == settlement::Livelihood::Mining) ||
+                         (site.kind == settlement::SiteKind::Hunt   && sit.livelihood == settlement::Livelihood::Hunting)))
+                        plausible = true;
+        check(plausible, "без работников опора — из мест добычи деревни или ремесло");
     }
 
     // ---- 3. Догон от ситуации не зависит ----
