@@ -113,7 +113,7 @@ void houseOwners(const VillagePlot plots[], u32 n, const std::vector<Household>&
 // ============================================================
 //
 // Комната — сетка W x D клеток пола внутри стен (у домов деревни — от
-// 3 x 3 до 6 x 6). Вещи ставятся группами — «где спать», «где есть»,
+// 3 x 3 до 6 x 6, у комнаты вообще — до ROOM_MAX). Вещи ставятся группами — «где спать», «где есть»,
 // «рабочее место» — и каждая группа ставится целиком или не ставится
 // вовсе: стол без стула для еды, стул без стола — россыпь, а не
 // обстановка. После группы — проверка прохода: от двери до каждой
@@ -224,7 +224,7 @@ constexpr Group STYLE_FAVOURITE[(u32)VillageStyle::Count] = {
     Group::Pantry, Group::Study, Group::Meal, Group::Hearth,
 };
 
-constexpr i32 GRID = 8;
+constexpr i32 GRID = ROOM_MAX;
 
 struct Planner {
     i32 W = 0, D = 0;                 ///< клеток пола по X и Z
@@ -397,28 +397,38 @@ bool placeGroup(Planner& pl, Group g, u64 key, u32 what) {
 
 } // namespace
 
-u32 furnishPlan(const VillagePlot& p, i32 floorY, Household role, VillageStyle style, u64 key,
+Room roomOf(const VillagePlot& p, i32 floorY) {
+    Room r;
+    r.x = p.x + 1;
+    r.z = p.z + 1;
+    r.w = p.w - 2;
+    r.d = p.d - 2;
+    r.floorY = floorY;
+    switch (p.face) {
+        case Facing::NegZ: r.doorX = p.doorX;       r.doorZ = r.z;           break;
+        case Facing::PosZ: r.doorX = p.doorX;       r.doorZ = r.z + r.d - 1; break;
+        case Facing::NegX: r.doorX = r.x;           r.doorZ = p.doorZ;       break;
+        default:           r.doorX = r.x + r.w - 1; r.doorZ = p.doorZ;       break;
+    }
+    return r;
+}
+
+u32 furnishPlan(const Room& room, Household role, VillageStyle style, u64 key,
                 PlacedProp out[HOUSE_PROPS_MAX]) {
     Planner pl;
-    pl.W = p.w - 2;
-    pl.D = p.d - 2;
+    pl.W = room.w;
+    pl.D = room.d;
     if (pl.W < 2 || pl.D < 2 || pl.W > GRID || pl.D > GRID) return 0;
-    pl.x0 = p.x + 1;
-    pl.z0 = p.z + 1;
-    pl.y = floorY;
+    pl.x0 = room.x;
+    pl.z0 = room.z;
+    pl.y = room.floorY;
     pl.out = out;
     // Пол занят не больше чем наполовину: дом, а не склад, — кроме
     // амбара, где и держат добро.
     const u32 cells = (u32)(pl.W * pl.D);
     pl.floorMax = role == Household::Store ? cells - 2u : cells / 2u;
-
-    // Клетка за дверью (VillagePlot: doorX/doorZ — снаружи).
-    switch (p.face) {
-        case Facing::NegZ: pl.doorU = p.doorX - pl.x0; pl.doorV = 0;          break;
-        case Facing::PosZ: pl.doorU = p.doorX - pl.x0; pl.doorV = pl.D - 1;   break;
-        case Facing::NegX: pl.doorU = 0;               pl.doorV = p.doorZ - pl.z0; break;
-        default:           pl.doorU = pl.W - 1;        pl.doorV = p.doorZ - pl.z0; break;
-    }
+    pl.doorU = room.doorX - room.x;
+    pl.doorV = room.doorZ - room.z;
     if (!pl.inside(pl.doorU, pl.doorV)) return 0;
 
     const u32 r = (u32)role < (u32)Household::Count ? (u32)role : (u32)Household::Store;
@@ -453,10 +463,9 @@ u64 houseKey(u64 worldSeed, i32 sx, i32 sz, u32 plot) {
     return content::buildingIdentity(worldSeed, id, plot);
 }
 
-void furnishHouse(Chunk& c, const VillagePlot& p, i32 floorY, Household role, VillageStyle style,
-                  u64 key) {
+void furnishRoom(Chunk& c, const Room& room, Household role, VillageStyle style, u64 key) {
     PlacedProp props[HOUSE_PROPS_MAX];
-    const u32 n = furnishPlan(p, floorY, role, style, key, props);
+    const u32 n = furnishPlan(room, role, style, key, props);
     for (u32 i = 0; i < n; ++i) putWorld(c, props[i].x, props[i].y, props[i].z, props[i].block, true);
 }
 

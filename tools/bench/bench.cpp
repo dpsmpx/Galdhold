@@ -183,7 +183,7 @@ int main(int argc, char** argv) {
                 for (u32 i = 0; i < n; ++i) {
                     if (!plots[i].built) continue;
                     world::PlacedProp out[world::HOUSE_PROPS_MAX];
-                    props += world::furnishPlan(plots[i], 64, world::houseRole(roster, owner[i]),
+                    props += world::furnishPlan(world::roomOf(plots[i], 64), world::houseRole(roster, owner[i]),
                                                 site.style, world::houseKey(seed, vx, vz, i), out);
                     ++built;
                 }

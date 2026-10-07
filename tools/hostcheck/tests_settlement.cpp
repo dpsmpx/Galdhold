@@ -2141,7 +2141,10 @@ void testCaravans() {
     // ---- 3. Уходит только избыток ----
     //
     // По суткам: всё, что поселение отправило за сутки, оставляет ему
-    // не меньше его норм запаса.
+    // не меньше его норм запаса — тех, что были при отправке. В полночь
+    // караваны уходят раньше, чем приходят переселенцы (advance:
+    // отправка, потом приход), и пришедший в те же сутки поднимает нормы
+    // уже после отправки: его нормы в счёт не идут.
     {
         bool keeps = true;
         u64 seen = 0, afterArrival = 0;
@@ -2153,20 +2156,26 @@ void testCaravans() {
                     for (const auto& f : reps[i].items) {
                         if (f.sent == 0) continue;
                         ++seen;
-                        if (v[i].stockOf(f.itemId) >= v[i].reserveOf(f.itemId)) continue;
-                        std::printf("       сутки %d, поселение %zu, предмет %u: запас %u, нормы %u, "
-                                    "отправлено %llu, пришло жителей %llu\n",
-                                    d, i, (unsigned)f.itemId, v[i].stockOf(f.itemId),
-                                    v[i].reserveOf(f.itemId), (unsigned long long)f.sent,
-                                    (unsigned long long)reps[i].immigrated);
-                        if (reps[i].immigrated > 0) ++afterArrival;
+                        u32 arrivedNorm = 0;
+                        for (const auto& e : reps[i].events) {
+                            if (e.type != settlement::EventType::Arrived) continue;
+                            const settlement::Resident* who = v[i].resident(e.target);
+                            if (!who || !who->alive) continue;
+                            for (const auto& st : settlement::professions().get(who->job).reserve)
+                                if (st.itemId == f.itemId) arrivedNorm += st.count;
+                        }
+                        if (arrivedNorm > 0) ++afterArrival;
+                        const u32 norm = v[i].reserveOf(f.itemId) - arrivedNorm;
+                        if (v[i].stockOf(f.itemId) >= norm) continue;
+                        std::printf("       сутки %d, поселение %zu, предмет %u: запас %u, нормы при отправке %u\n",
+                                    d, i, (unsigned)f.itemId, v[i].stockOf(f.itemId), norm);
                         keeps = false;
                     }
             }
         }
-        char m[160];
-        std::snprintf(m, sizeof(m), "отправитель оставляет себе свои нормы (отправок %llu, после прихода %llu)",
-                      (unsigned long long)seen, (unsigned long long)afterArrival);
+        char m[192];
+        std::snprintf(m, sizeof(m), "отправитель оставляет себе свои нормы (отправок %llu, из них в сутки "
+                      "прихода переселенцев %llu)", (unsigned long long)seen, (unsigned long long)afterArrival);
         check(keeps && seen > 0, m);
     }
 

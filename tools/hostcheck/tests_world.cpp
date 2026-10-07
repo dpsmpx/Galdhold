@@ -6250,8 +6250,8 @@ void testHouseInteriors() {
             const u64 key = houseKey(SEED, cell.sx, cell.sz, i);
             const i32 floorY = 64;
             PlacedProp a[HOUSE_PROPS_MAX], b[HOUSE_PROPS_MAX];
-            const u32 na = furnishPlan(p, floorY, role, cell.v.style, key, a);
-            const u32 nb = furnishPlan(p, floorY, role, cell.v.style, key, b);
+            const u32 na = furnishPlan(roomOf(p, floorY), role, cell.v.style, key, a);
+            const u32 nb = furnishPlan(roomOf(p, floorY), role, cell.v.style, key, b);
             bool same = na == nb;
             for (u32 k = 0; k < na && same; ++k)
                 same = a[k].block == b[k].block && a[k].x == b[k].x && a[k].y == b[k].y && a[k].z == b[k].z;
@@ -6284,14 +6284,14 @@ void testHouseInteriors() {
             if (out) ++outside;
             if (clash) ++overlap;
 
-            // Клетка за дверью.
-            i32 du = 0, dv = 0;
-            switch (p.face) {
-                case Facing::NegZ: du = p.doorX - x0; dv = 0;     break;
-                case Facing::PosZ: du = p.doorX - x0; dv = D - 1; break;
-                case Facing::NegX: du = 0;     dv = p.doorZ - z0; break;
-                default:           du = W - 1; dv = p.doorZ - z0; break;
-            }
+            // Клетка за дверью: у стены с проёмом, напротив него.
+            const Room room = roomOf(p, floorY);
+            const i32 du = room.doorX - x0, dv = room.doorZ - z0;
+            const bool atDoor = (p.face == Facing::NegZ && dv == 0 && room.doorX == p.doorX) ||
+                                (p.face == Facing::PosZ && dv == D - 1 && room.doorX == p.doorX) ||
+                                (p.face == Facing::NegX && du == 0 && room.doorZ == p.doorZ) ||
+                                (p.face == Facing::PosX && du == W - 1 && room.doorZ == p.doorZ);
+            if (!atDoor || du < 0 || dv < 0 || du >= W || dv >= D) { ++doorBlocked; continue; }
             if (floor[du][dv] != AIR) ++doorBlocked;
 
             // Проход от двери: по пустому полу и мелочи — до соседа
@@ -6391,7 +6391,7 @@ void testHouseInteriors() {
         p.x = 0; p.z = 0; p.w = 8; p.d = 8; p.face = Facing::NegZ; p.doorX = 3; p.doorZ = -1;
         p.built = true;
         PlacedProp a[HOUSE_PROPS_MAX];
-        const u32 na = furnishPlan(p, 64, Household::Store, VillageStyle::Farmstead, 77, a);
+        const u32 na = furnishPlan(roomOf(p, 64), Household::Store, VillageStyle::Farmstead, 77, a);
         bool bed = false, goods = false;
         for (u32 k = 0; k < na; ++k) {
             bed |= a[k].block == PROP_BED;
@@ -6404,9 +6404,9 @@ void testHouseInteriors() {
         int hearthWood = 0, hearthFarm = 0;
         for (u64 key = 1; key <= 200; ++key) {
             PlacedProp b[HOUSE_PROPS_MAX];
-            const u32 nw = furnishPlan(p, 64, Household::Hunter, VillageStyle::Woodland, key, b);
+            const u32 nw = furnishPlan(roomOf(p, 64), Household::Hunter, VillageStyle::Woodland, key, b);
             for (u32 k = 0; k < nw; ++k) hearthWood += b[k].block == PROP_HEARTH;
-            const u32 nf = furnishPlan(p, 64, Household::Hunter, VillageStyle::Farmstead, key, b);
+            const u32 nf = furnishPlan(roomOf(p, 64), Household::Hunter, VillageStyle::Farmstead, key, b);
             for (u32 k = 0; k < nf; ++k) hearthFarm += b[k].block == PROP_HEARTH;
         }
         std::snprintf(m, sizeof(m), "уклад тянет к своему: очаг у охотника в лесной %d из 200, в хлебной %d",
@@ -6482,7 +6482,7 @@ void testHouseInteriors() {
             if (!p.built) continue;
             const i32 floorY = gen.surfaceHeight(p.x + p.w / 2, p.z + p.d / 2);
             PlacedProp pl[HOUSE_PROPS_MAX];
-            const u32 np = furnishPlan(p, floorY, houseRole(roster, owner[i]), cell.v.style,
+            const u32 np = furnishPlan(roomOf(p, floorY), houseRole(roster, owner[i]), cell.v.style,
                                        houseKey(SEED, cell.sx, cell.sz, i), pl);
             for (u32 k = 0; k < np; ++k) {
                 ++planned;

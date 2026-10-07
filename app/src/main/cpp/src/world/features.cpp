@@ -689,7 +689,7 @@ void stampWell(Chunk& c, i32 wx, i32 wz, i32 wy) {
 /// именно по материалу стены и кровли.
 using HouseKit = VillageMaterials;
 
-/// Ответ — высота пола комнаты: на ней стоят вещи (world::furnishHouse).
+/// Ответ — высота пола комнаты: на ней стоят вещи (world::furnishRoom).
 i32 stampHouse(Chunk& c, const FeatureContext& ctx,
                i32 wx, i32 wz, i32 w, i32 d, u32 rng, Facing face,
                const HouseKit& kit)
@@ -1155,8 +1155,8 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
         const VillagePlot& p = plots[i];
         const i32 floorY = stampHouse(c, ctx, p.x, p.z, p.w, p.d, h + (u32)i * 31u, p.face,
                                       plan.kit);
-        furnishHouse(c, p, floorY, houseRole(roster, owner[i]), site.style,
-                     houseKey(ctx.seed, sx, sz, (u32)i));
+        furnishRoom(c, roomOf(p, floorY), houseRole(roster, owner[i]), site.style,
+                    houseKey(ctx.seed, sx, sz, (u32)i));
     }
 }
 
