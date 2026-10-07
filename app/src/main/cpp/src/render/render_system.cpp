@@ -379,7 +379,7 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
     // страж на это время молчат.
     const bool sweeping = passSweep_.active() || ladderSweep_.active();
     if (gs.autoTune && !sweeping) {
-        const f32 budget = frameBudgetMs(gs.frameRate);
+        const f32 budget = frameBudgetMs(targetFps_);
         const bool timed = ctx.gpuTimingAvailable() && ctx.lastGpuMs() > 0.f;
         const f32 ms = timed ? ctx.lastGpuMs() : dt * 1000.f;
         if (tune_.addFrame(ms, budget, dt, busy, timed, !timed)) {
@@ -392,7 +392,7 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
             LOGI("Графика: автонастройка — ступень %d из %zu (%s %s, медиана %s %.1f мс при бюджете %.1f мс)",
                  gs.tuneDepth, ladder_.size(), gs.tuneDepth > was ? "снижен" : "возвращён",
                  config::tuneKnobName(st.knob), timed ? "GPU" : "кадра",
-                 (double)tune_.lastMedianMs(), (double)budget);
+                 (double)tune_.lastWindowMs(), (double)budget);
         }
     } else if (gs.tuneDepth != 0 && !ladderSweep_.active()) {
         // Выключил — выбранная графика как есть. Развёртка лестницы
@@ -403,22 +403,22 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
     }
     // ---- Не меньше 30 кадров (Р15) ----
     //
-    // Страховка снизу при любом положении автонастройки: медиана
-    // показанных кадров за окно реже 30 в секунду — ступень вниз по
+    // Страховка снизу при любом положении автонастройки: показанных
+    // кадров за окно меньше 30 в секунду (средний интервал без рывков,
+    // AutoTune::INTERVAL_TRIM_FRAC) — ступень вниз по
     // той же лестнице. Меряется интервал показанного кадра, а не время
     // GPU: порог — о том, что видит игрок, и кадр, упёршийся в
-    // процессор, ниже 30 тоже опускаться не должен. Предел 30,
-    // выбранный игроком, — не нехватка: интервал при нём равен
-    // бюджету, а вниз — только заметно сверх него
-    // (AutoTune::INTERVAL_DOWN_FRAC). Назад, к выбранному, — только
-    // если предел частоты даёт интервалу показать запас. Кадр рисуется
-    // по большей из глубин автонастройки и стража; глубина стража в
-    // настройки не пишется: выбор игрока в файле тот же.
+    // процессор, ниже 30 тоже опускаться не должен. Экран, который сам
+    // держит кадр на 30, — не нехватка: интервал при нём равен бюджету,
+    // а вниз — только заметно сверх него (AutoTune::INTERVAL_DOWN_FRAC).
+    // Назад, к выбранному, — когда интервал показывает запас
+    // (AutoTune::UP_FRAC). Кадр рисуется по большей из глубин
+    // автонастройки и стража; глубина стража в настройки не пишется:
+    // выбор игрока в файле тот же.
     const u32 tuneDepth = gs.autoTune ? (u32)gs.tuneDepth : 0u;
     if (floorOn_ && !sweeping) {
         const u32 was = floorDepth_;
-        if (floor_.addFrame(dt * 1000.f, FLOOR_BUDGET_MS, dt, busy,
-                            floorIntervalShowsHeadroom(gs.frameRate), true)) {
+        if (floor_.addFrame(dt * 1000.f, FLOOR_BUDGET_MS, dt, busy, true, true)) {
             floorDepth_ = floor_.depth();
             ++gfx_.floorChanges;
             // Игроку говорят, только когда страж и правда упростил
@@ -426,9 +426,9 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
             const i32 lowered = (i32)std::max(floorDepth_, tuneDepth) -
                                 (i32)std::max(was, tuneDepth);
             if (lowered > 0) floorNotice_ += lowered;
-            LOGI("Графика: меньше %.0f кадров — страж %s до ступени %u из %zu (медиана кадра %.1f мс)",
+            LOGI("Графика: меньше %.0f кадров — страж %s до ступени %u из %zu (кадр в среднем %.1f мс)",
                  (double)FLOOR_FPS, floorDepth_ > was ? "снизил" : "вернул", floorDepth_,
-                 ladder_.size(), (double)floor_.lastMedianMs());
+                 ladder_.size(), (double)floor_.lastWindowMs());
         }
     } else if (floorDepth_ != 0) {
         floorDepth_ = 0;
@@ -473,7 +473,7 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
         dynRes_.configure(config::dynamicResMin(g), g.renderScale,
                           DynamicResolution::targetFrac(g.dynamicRes));
         if (ctx.gpuTimingAvailable() && !busy)
-            scale = (u32)dynRes_.update(ctx.lastGpuMs(), frameBudgetMs(g.frameRate), dt);
+            scale = (u32)dynRes_.update(ctx.lastGpuMs(), frameBudgetMs(targetFps_), dt);
         else
             scale = (u32)dynRes_.scale();
     } else {

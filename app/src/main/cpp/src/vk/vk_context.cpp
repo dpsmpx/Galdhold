@@ -242,6 +242,19 @@ bool Context::createInstance(const platform::Window& window) {
     return true;
 }
 
+bool swapchainFitsSurface(const VkSurfaceCapabilitiesKHR& caps, VkExtent2D window,
+                          VkExtent2D swap, VkSurfaceTransformFlagBitsKHR shownTransform) {
+    if (caps.currentTransform != shownTransform) return false;
+    VkExtent2D now = caps.currentExtent;
+    if (now.width == UINT32_MAX) {
+        if (window.width == 0 || window.height == 0) return false;
+        now.width  = std::clamp(window.width,  caps.minImageExtent.width,  caps.maxImageExtent.width);
+        now.height = std::clamp(window.height, caps.minImageExtent.height, caps.maxImageExtent.height);
+    }
+    if (now.width == 0 || now.height == 0) return false;
+    return now.width == swap.width && now.height == swap.height;
+}
+
 bool Context::createSurface(const platform::Window& w) {
     // Размер окна — на случай поверхности, которая размера не знает
     // сама (без экрана, VK_EXT_headless_surface): тогда его задаём мы.
@@ -356,18 +369,21 @@ bool Context::createLogicalDevice() {
     return true;
 }
 
-// Режим показа по настройке «ограничивать частоту кадров».
+// Режим показа по вертикальной синхронизации (Р15).
 //
 // FIFO есть всегда — это единственный режим, который спецификация
-// обязывает поддерживать. Остальные надо спрашивать: без снятия
-// ограничения максимальную частоту не увидеть, а увидеть её нужно,
-// чтобы отличить «упёрлись в GPU» от «ждём экран».
+// обязывает поддерживать. Остальные надо спрашивать.
 //
-// Без ограничения берём IMMEDIATE: он показывает ровно то, что машина
-// успевает, ценой разрыва кадра. MAILBOX разрывов не даёт, но он же и
-// не даёт увидеть максимум — лишние кадры он выбрасывает, а на экран
-// отдаёт всё те же шестьдесят в секунду. Поэтому он только запасной,
-// на устройствах без IMMEDIATE.
+// Без синхронизации игра берёт MAILBOX: кадр не ждёт экран и не рвётся
+// — новый кадр заменяет ещё не показанный. Частоту при этом держит
+// программный предел (core::FramePacer, половина частоты экрана), а
+// не экран. Где MAILBOX нет — IMMEDIATE: разрыв кадра — цена
+// выключенной синхронизации у любой игры.
+//
+// Замер «сколько выдаёт машина» (maxRate, полигон) — наоборот,
+// IMMEDIATE первым: он показывает ровно то, что машина успевает.
+// MAILBOX лишние кадры выбрасывает, и на экран уходит всё та же частота
+// экрана, поэтому для замера он только запасной.
 VkPresentModeKHR Context::choosePresentMode() {
     presentMode_ = VK_PRESENT_MODE_FIFO_KHR;
     if (vsyncWanted_) return presentMode_;
@@ -381,23 +397,29 @@ VkPresentModeKHR Context::choosePresentMode() {
         for (auto x : modes) if (x == m) return true;
         return false;
     };
-    if      (has(VK_PRESENT_MODE_IMMEDIATE_KHR)) presentMode_ = VK_PRESENT_MODE_IMMEDIATE_KHR;
-    else if (has(VK_PRESENT_MODE_MAILBOX_KHR))   presentMode_ = VK_PRESENT_MODE_MAILBOX_KHR;
+    const VkPresentModeKHR first  = maxRateWanted_ ? VK_PRESENT_MODE_IMMEDIATE_KHR
+                                                   : VK_PRESENT_MODE_MAILBOX_KHR;
+    const VkPresentModeKHR second = maxRateWanted_ ? VK_PRESENT_MODE_MAILBOX_KHR
+                                                   : VK_PRESENT_MODE_IMMEDIATE_KHR;
+    if      (has(first))  presentMode_ = first;
+    else if (has(second)) presentMode_ = second;
     else {
-        LOGW("Без ограничения кадров просили, но устройство даёт только FIFO");
+        LOGW("Синхронизацию с экраном сняли, но устройство даёт только FIFO");
     }
     return presentMode_;
 }
 
-void Context::setVsync(bool on) {
-    if (vsyncWanted_ == on) return;
+void Context::setVsync(bool on, bool maxRate) {
+    if (vsyncWanted_ == on && maxRateWanted_ == maxRate) return;
     vsyncWanted_ = on;
+    maxRateWanted_ = maxRate;
     // Режим показа — свойство цепочки. Просим пересоздать её тем же
     // путём, которым это делает поворот экрана: beginFrame вернёт
     // false, и главный цикл позовёт onResize.
     needsResize_ = true;
-    LOGI("Ограничение кадров по экрану: %s (цепочка будет пересоздана)",
-         on ? "включено" : "снято");
+    resizeWhy_ = on ? "синхронизация с экраном включена" : "синхронизация с экраном снята";
+    LOGI("Синхронизация с экраном: %s%s (цепочка будет пересоздана)",
+         on ? "включена" : "снята", !on && maxRate ? ", замер наибольшей частоты" : "");
 }
 
 const char* Context::lastPresentName() const {
@@ -475,6 +497,7 @@ bool Context::createSwapchain() {
     suboptimalPresents_ = 0;
 
     swapExtent_ = caps.currentExtent;
+    extentFromWindow_ = caps.currentExtent.width == UINT32_MAX;
     // Свёрнутое окно: цепочка нулевого размера не создаётся, а
     // ошибка vkCreateSwapchainKHR об этом не скажет ничего внятного.
     if (swapExtent_.width == 0 || swapExtent_.height == 0) {
@@ -755,6 +778,10 @@ bool Context::surfaceExtentChanged() const {
 }
 
 void Context::onResize() {
+    // Причина — тот, кто попросил; не просил никто — кадр не начался
+    // (цепочки нет: прошлая сборка не удалась).
+    const char* why = resizeWhy_ ? resizeWhy_ : "кадр не начался";
+    resizeWhy_ = nullptr;
     // На потерянном устройстве цепочку не собрать — и незачем: приложение
     // соберёт всё заново.
     if (deviceLost_) return;
@@ -769,9 +796,27 @@ void Context::onResize() {
     // Картинка сцены — доля от размера экрана, а он мог смениться.
     if (sceneWanted_ && !rebuildScene()) LOGE("resize: картинка сцены");
     ++swapchainRebuilds_;
-    LOGI("Swapchain пересоздан (%llu-й раз): %ux%u",
+    LOGI("Swapchain пересоздан (%llu-й раз): %ux%u — %s",
          (unsigned long long)swapchainRebuilds_,
-         swapExtent_.width, swapExtent_.height);
+         swapExtent_.width, swapExtent_.height, why);
+}
+
+bool Context::onWindowChanged(u32 w, u32 h) {
+    if (w > 0 && h > 0) windowExtent_ = { w, h };
+    // Окна нет (свёрнуто) или устройство потеряно — пересобирать не во
+    // что; вернётся окно — recreateSurface, потеряно — сборка заново.
+    if (deviceLost_ || surface_ == VK_NULL_HANDLE) return false;
+    if (swapchain_ != VK_NULL_HANDLE && !framebuffers_.empty() && !needsResize_) {
+        VkSurfaceCapabilitiesKHR caps{};
+        if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_, surface_, &caps) == VK_SUCCESS &&
+            swapchainFitsSurface(caps, windowExtent_, swapExtent_, displayTransform_)) {
+            LOGI("Окно: %ux%u, размер и поворот цепочки те же — не пересоздаётся", w, h);
+            return false;
+        }
+    }
+    if (!resizeWhy_) resizeWhy_ = "окно: другой размер или поворот";
+    onResize();
+    return true;
 }
 
 void Context::releaseSurface() {
@@ -871,6 +916,7 @@ bool Context::beginFrame() {
     noteResult(r, "взятие картинки");
     if (r == VK_ERROR_OUT_OF_DATE_KHR) {
         // Пересоздать swapchain — вызовет main loop
+        resizeWhy_ = "взятие картинки: цепочка устарела";
         return false;
     }
     if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) return false;
@@ -883,6 +929,7 @@ bool Context::beginFrame() {
              imgIdx_, framebuffers_.size());
         discardAcquiredFrame();
         needsResize_ = true;
+        resizeWhy_ = "нет кадрового буфера для картинки";
         return false;
     }
 
@@ -1117,6 +1164,7 @@ void Context::endFrame() {
         discardAcquiredFrame();
         frameStarted_ = false;
         needsResize_ = true;
+        resizeWhy_ = "нет семафора показа для картинки";
         return;
     }
     endPass();
@@ -1191,6 +1239,7 @@ void Context::endFrame() {
     noteResult(pres, "показ");
     if (pres == VK_ERROR_OUT_OF_DATE_KHR) {
         needsResize_ = true;
+        resizeWhy_ = "показ: цепочка устарела";
     } else if (pres == VK_SUCCESS || pres == VK_SUBOPTIMAL_KHR) {
         // «Suboptimal» — это не «устарело»: кадр показан. Пока мы сами
         // просим preTransform, отличный от поворота экрана, драйвер
@@ -1203,6 +1252,7 @@ void Context::endFrame() {
             if (!presentMayBeSuboptimal_) {
                 // Расхождения мы не просили — значит оно настоящее.
                 needsResize_ = true;
+                resizeWhy_ = "показ: SUBOPTIMAL";
             } else {
                 // Поворот мы отдали композитору осознанно, а вот
                 // изменившийся размер окна — настоящая причина
@@ -1213,8 +1263,10 @@ void Context::endFrame() {
                     LOGI("показ отвечает SUBOPTIMAL — это ожидаемо: поворот "
                          "отдан композитору; следим только за размером окна");
                 if ((suboptimalPresents_++ % SUBOPTIMAL_RECHECK) == 0 &&
-                    surfaceExtentChanged())
+                    surfaceExtentChanged()) {
                     needsResize_ = true;
+                    resizeWhy_ = "показ: окно другого размера";
+                }
             }
         }
         // Первый показанный кадр — важная веха: до него «чёрный экран»
@@ -1244,7 +1296,10 @@ void Context::setFrameCapture(bool on) {
     captureWanted_ = on;
     if (!on) captureState_ = CaptureState::Idle;
     // Возможность копирования — свойство цепочки, как и режим показа.
-    if (swapchain_ != VK_NULL_HANDLE) needsResize_ = true;
+    if (swapchain_ != VK_NULL_HANDLE) {
+        needsResize_ = true;
+        resizeWhy_ = on ? "снимок кадра разрешён" : "снимок кадра снят";
+    }
     LOGI("Снимок кадра: %s (цепочка будет пересоздана)", on ? "разрешён" : "снят");
 }
 

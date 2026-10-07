@@ -60,7 +60,7 @@ extern "C" void android_main(android_app* app) {
     o.touchControls = true;
     o.quitAfterScript = false;
     o.pauseWithoutWindow = true;
-    o.vsync = true;
+    o.gamePacing = true;
     // Проверки при запуске разбирают показанный кадр в числа.
     o.frameCapture = true;
     // Проверки — с шагом ровно в такт, как в CI; интерактивный режим

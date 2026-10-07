@@ -238,7 +238,8 @@ def check_store():
             if attr not in text:
                 bad.append('%s: нет %s' % (os.path.relpath(path, PROJ), attr))
     java = strip_noise(read(ENGINE_ACTIVITY))
-    for need in ('registerOnBackInvokedCallback', 'nativeSafeInsets', 'layoutInDisplayCutoutMode'):
+    for need in ('registerOnBackInvokedCallback', 'nativeSafeInsets', 'layoutInDisplayCutoutMode',
+                 'nativeScreenRefresh'):
         if need not in java:
             bad.append('%s: нет %s' % (os.path.relpath(ENGINE_ACTIVITY, PROJ), need))
     if not loads_library_first(java):

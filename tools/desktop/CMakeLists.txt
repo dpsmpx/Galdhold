@@ -20,8 +20,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # отчёт о падении. Формат — DWARF и на Windows: CodeView (PDB) при
 # эмулируемых локальных для потока переменных (ниже) ссылается на
 # символы, которых нет, и не линкуется; tools/windows/build.sh уносит
-# символы в отдельный файл.
-set(CMAKE_CXX_FLAGS_RELEASE "-O2 -g -ffast-math -fno-finite-math-only")
+# символы в отдельный файл. -ffp-contract=off — тоже как у APK: без
+# слияния FMA мир по одному зерну тот же, что на телефоне (DECISIONS Р2).
+set(CMAKE_CXX_FLAGS_RELEASE "-O2 -g -ffast-math -fno-finite-math-only -ffp-contract=off")
 
 get_filename_component(PROJ "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 set(SRC "${PROJ}/app/src/main/cpp/src")
@@ -39,6 +40,16 @@ add_compile_options("-ffile-prefix-map=${PROJ}/=")
 # (им собираются Windows и hostcheck); с GCC строки — с каталогом сборки.
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     add_compile_options("-fdebug-compilation-dir=.")
+    # Один мир на всех платформах (DECISIONS Р2): без слияния FMA при
+    # любом типе сборки (tools/desktop/run.sh — RelWithDebInfo), и без
+    # crtfastmath. Компоновка с -ffast-math подключает его к программе,
+    # и он включает сброс денормалов в ноль (FTZ/DAZ) — у телефона его
+    # нет: библиотеку Android clang компонует без crtfastmath. Денормал,
+    # сброшенный в ноль, менял бы последний бит мира.
+    add_compile_options("-ffp-contract=off")
+    # Строка компоновки идёт после флагов выпуска с -ffast-math, и
+    # последний флаг побеждает: crtfastmath не подключается.
+    add_link_options("-fno-fast-math")
 endif()
 
 # Без SDL3 собирается игра только для прогона без окна

@@ -346,7 +346,7 @@ u32 settingsRowCount(SettingsTab tab, bool desktop = false);
 /// Строки вкладки «Графика» по порядку (ui/settings_graphics.cpp).
 enum class GfxRow : u8 {
     // Основное
-    Preset = 0, AutoTune, Fov, RenderScale, ViewDistance, FrameRate, Brightness, DynamicRes,
+    Preset = 0, AutoTune, Fov, RenderScale, ViewDistance, Vsync, Brightness, DynamicRes,
     // Мир
     Vegetation, VegetationAnim, Water, Sky, Particles,
     // Свет и тени
@@ -457,6 +457,8 @@ public:
     /// проверки «текст не вылезает из своей кнопки». В игре не зовётся.
     void setTextRunSink(std::vector<UiContext::TextRun>* sink) { ui_.setTextRunSink(sink); }
     std::vector<Rect> interactiveRects() const { return ui_.interactiveRects(); }
+    /// Палец интерфейса сейчас нажат (UiContext::hasActivePointer).
+    bool pointerDown() const { return ui_.hasActivePointer(); }
     // ---- Меню клавиатурой и геймпадом (К5, W6) ----
     //
     // Фокус ходит по тем же зонам, что ловят касание (UiContext):
@@ -671,7 +673,13 @@ public:
     BindsLayout bindsLayout() const;
     Scroll bindsScroll;
 
+    /// Касание от input::TouchInput. true — касание интерфейса: тогда
+    /// его ход и отпускание тоже придут сюда. Взято нажимаемой зоной
+    /// или легло на окно списка, которому есть что листать.
     bool routeTouch(i32 id, float px, float py, int phase);
+    /// Точка — на окне списка, которому есть что листать (по спискам
+    /// последнего кадра).
+    bool overScrollView(float px, float py) const;
 
     /// Построить кадр: все вершины интерфейса и все области касания.
     ///
@@ -1880,12 +1888,16 @@ private:
     f32  hoverX_ = 0.f, hoverY_ = 0.f;
     bool hoverOn_ = false;
     /// Появление экрана: какой экран был в прошлом кадре, сколько
-    /// открыт и где в кадре начались затемнение и содержимое меню.
+    /// открыт и где в кадре начались затемнение, лист и содержимое меню.
     Screen motionScreen_ = Screen::Hud;
     f32    motionAge_ = 1.f;
     static constexpr usize MOTION_NONE = (usize)-1;
     usize  motionScrimFrom_ = MOTION_NONE;
     usize  motionFrom_ = MOTION_NONE;
+    usize  motionContentFrom_ = MOTION_NONE;
+    /// Экран открыт с другого экрана меню, где затемнение и лист уже
+    /// стояли: они остаются как были, проявляется только содержимое.
+    bool   motionBackdropHeld_ = false;
     void applyOpenMotion();
     /// Подложка экрана меню, нарисованная в этом кадре (пусто — без неё).
     Rect menuSheet_{};

@@ -186,7 +186,7 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
             StrKey::Settings_Logging,      StrKey::Settings_ViewDistance,
             StrKey::Gfx_Preset,            StrKey::Gfx_AutoTune,
             StrKey::Gfx_Fov,
-            StrKey::Gfx_RenderScale,       StrKey::Gfx_FrameRate,
+            StrKey::Gfx_RenderScale,       StrKey::Gfx_Vsync,
             StrKey::Gfx_Brightness,        StrKey::Gfx_DynamicRes,
             StrKey::Gfx_Vegetation,        StrKey::Gfx_VegetationAnim,
             StrKey::Gfx_Water,             StrKey::Gfx_Sky,

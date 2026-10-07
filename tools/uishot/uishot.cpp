@@ -903,6 +903,10 @@ int main(int argc, char** argv) {
         sys.scrollCraftingTo(o.scroll);
         sys.buildFrame(pl, wd, 60.f);
     }
+    if (o.scroll > 0.f && o.screen == ui::Screen::Settings) {
+        sys.scrollSettingsTo(o.scroll);
+        sys.buildFrame(pl, wd, 60.f);
+    }
     if (o.scroll > 0.f && (o.screen == ui::Screen::Worlds || o.screen == ui::Screen::SaveLoad)) {
         if (o.screen == ui::Screen::Worlds) sys.scrollWorldsTo(o.scroll);
         else                                sys.scrollSavesTo(o.scroll);

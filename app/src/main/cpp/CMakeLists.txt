@@ -28,7 +28,14 @@ else()
     message(STATUS "LTO выключена (VOXEL_LTO=OFF)")
 endif()
 
-set(CMAKE_CXX_FLAGS_RELEASE "-O2 -ffast-math -fno-finite-math-only -fno-exceptions -fno-rtti ${VOXEL_LTO_FLAG}")
+# -ffp-contract=off — без слияния a*b+c в одну операцию FMA. На ARM64
+# FMA есть всегда, и -ffast-math сливал умножение со сложением там, где
+# x86 считает их порознь: последний бит выходил другим, и мир по тому же
+# зерну на телефоне отличался от мира на компьютере (DECISIONS Р2, «Один
+# мир на всех платформах»). Файлы генератора к тому же строгие целиком
+# (STRICT_FP_BEGIN, core/det_math.h); флаг здесь — чтобы и встроенные
+# функции заголовков, общие у генератора с остальной игрой, были одни.
+set(CMAKE_CXX_FLAGS_RELEASE "-O2 -ffast-math -fno-finite-math-only -ffp-contract=off -fno-exceptions -fno-rtti ${VOXEL_LTO_FLAG}")
 # Отладочный тип — тоже -O2, как у APK полигона. Отладочный APK и есть
 # то, что ставится на телефон: CI выкладывает его в latest-apk, release
 # без своего ключа не собирают. С -O0 все числа процессора с телефона —
@@ -36,7 +43,7 @@ set(CMAKE_CXX_FLAGS_RELEASE "-O2 -ffast-math -fno-finite-math-only -fno-exceptio
 # игру. Отладчик по шагам на телефоне не применяется; символы остаются
 # (-g) — по ним tools/symbolize.sh читает отчёт о падении. От release
 # отличается только LTO: ради скорости сборки.
-set(CMAKE_CXX_FLAGS_DEBUG   "-O2 -g -ffast-math -fno-finite-math-only -fno-exceptions -fno-rtti")
+set(CMAKE_CXX_FLAGS_DEBUG   "-O2 -g -ffast-math -fno-finite-math-only -ffp-contract=off -fno-exceptions -fno-rtti")
 set(CMAKE_SHARED_LINKER_FLAGS_RELEASE "${VOXEL_LTO_FLAG}")
 
 add_compile_definitions(

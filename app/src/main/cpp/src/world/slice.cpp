@@ -2,6 +2,10 @@
  * @file slice.cpp
  * @brief Мир: срез у начала пути — что стоит вокруг стартовой деревни.
  */
+// Генерация мира одинакова бит в бит на любой платформе (DECISIONS Р2):
+// строгая плавающая точка — до всех включений (core/det_math.h).
+#include "../core/det_math.h"
+STRICT_FP_BEGIN
 #include "slice.h"
 #include "features.h"
 #include "terrain.h"

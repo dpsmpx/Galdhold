@@ -2,6 +2,10 @@
  * @file flora_kinds.cpp
  * @brief Мир: реестр видов растений и мелких моделей в чанке.
  */
+// Генерация мира одинакова бит в бит на любой платформе (DECISIONS Р2):
+// строгая плавающая точка — до всех включений (core/det_math.h).
+#include "../core/det_math.h"
+STRICT_FP_BEGIN
 #include "flora_kinds.h"
 
 namespace world {

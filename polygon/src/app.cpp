@@ -52,22 +52,43 @@ void PolygonApp::setQuality(config::QualityLevel q) {
     // что меряется, и замер говорил бы не о том уровне.
     g.autoTune = false;
     g.tuneDepth = 0;
-    // Без ожидания экрана: поверхности без экрана ждать нечего, а окну
-    // на компьютере незачем. Телефон ждёт экран, как игра.
-    g.frameRate = opt_.vsync ? config::FrameRate::Auto : config::FrameRate::Unlimited;
+    // Без ожидания экрана и без предела: поверхности без экрана ждать
+    // нечего, а окну на компьютере незачем. Телефон — как игра.
     opt_.quality = q;
-    setFrameRate(g.frameRate);
+    setFrameMode(!opt_.gamePacing             ? FrameMode::Max
+                 : config::GraphicsSettings{}.vsync ? FrameMode::VsyncOn
+                                                    : FrameMode::VsyncOff);
 }
 
-bool PolygonApp::setFrameRate(config::FrameRate fr) {
-    settings_.graphics.frameRate = fr;
-    vk_.setVsync(config::frameRateVsync(fr));
-    pacer_.setCap(config::frameRateCap(fr));
+const char* frameModeName(FrameMode m) {
+    switch (m) {
+        case FrameMode::VsyncOn:  return "vsync_on";
+        case FrameMode::VsyncOff: return "vsync_off";
+        case FrameMode::Max:      return "max";
+        default:                  return "?";
+    }
+}
+
+bool PolygonApp::setFrameMode(FrameMode m) {
+    frameMode_ = m;
+    const f32 refresh = host_.window.refreshRate();
+    config::FramePacing p = config::framePacing(m == FrameMode::VsyncOn, refresh);
+    if (m == FrameMode::Max) {
+        // Без предела, а экран — о наибольшей частоте: иначе телефон
+        // отдал бы 60 Гц, и MAILBOX выбрасывал бы всё сверх них.
+        p.capFps = 0;
+        p.hintHz = config::framePacing(true, refresh).hintHz;
+    }
+    pacing_ = p;
+    settings_.graphics.vsync = p.vsync;
+    vk_.setVsync(p.vsync, m == FrameMode::Max);
+    pacer_.setCap(p.capFps);
     // Окна ещё нет (конструктор) — попросим, когда появится
     // (onWindowInit). Просим, только когда частота другая: замер
     // ставит уровень графики на каждом отрезке.
     if (!render_) return false;
-    const f32 hint = config::frameRateHint(fr);
+    render_->setTargetFps(p.targetFps);
+    const f32 hint = p.hintHz;
     if (hint == askedHint_) return hintTaken_;
     askedHint_ = hint;
     hintTaken_ = host_.window.requestFrameRate(hint);
@@ -81,7 +102,7 @@ bool PolygonApp::setFrameRate(config::FrameRate fr) {
 // ============================================================
 
 void PolygonApp::onWindowInit() {
-    vk_.setVsync(config::frameRateVsync(settings_.graphics.frameRate));
+    vk_.setVsync(pacing_.vsync, frameMode_ == FrameMode::Max);
     vk_.setFrameCapture(opt_.frameCapture);
     if (!vk_.init(host_.window)) {
         LOGE("полигон: Vulkan не встал");
@@ -109,7 +130,7 @@ void PolygonApp::onWindowInit() {
     // Окно есть — теперь и просьба к экрану о частоте: новому окну
     // заново.
     askedHint_ = -1.f;
-    setFrameRate(settings_.graphics.frameRate);
+    setFrameMode(frameMode_);
     applyGeometry();
     auto& cam = render_->camera();
     cam.setFog(90.f, 220.f);
@@ -152,7 +173,8 @@ void PolygonApp::setSky(f32 timeOfDay, f32 cloud) {
 
 void PolygonApp::onWindowResized() {
     if (!render_) return;
-    vk_.onResize();
+    vk_.onWindowChanged((u32)std::max(0, host_.window.width()),
+                        (u32)std::max(0, host_.window.height()));
     applyGeometry();
 }
 

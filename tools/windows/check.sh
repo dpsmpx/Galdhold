@@ -38,7 +38,7 @@ done
 $CXX -fuse-ld=lld -static -std=c++20 -O1 -g -femulated-tls -fno-exceptions -fno-rtti \
      -I"$SRC" -isystem "$TP/zlib" -isystem "$TP/glm" \
      "$PROJ/tools/windows/wincheck.cpp" \
-     "$SRC"/core/{file_io,crashlog,debug_metrics,log_ring,shared_dir,frame_pacer,job_system}.cpp \
+     "$SRC"/core/{file_io,crashlog,debug_metrics,det_math,log_ring,shared_dir,frame_pacer,job_system}.cpp \
      "$SRC"/config/{settings,graphics}.cpp \
      "$SRC"/save/{save_file,zlib_util}.cpp \
      "$OUT"/obj/z_*.o -lpthread -lwinmm -o "$OUT/wincheck.exe"

@@ -2,6 +2,10 @@
  * @file terrain.cpp
  * @brief Мир: чанки, процедурная генерация, биомы, структуры, цикл суток.
  */
+// Генерация мира одинакова бит в бит на любой платформе (DECISIONS Р2):
+// строгая плавающая точка — до всех включений (core/det_math.h).
+#include "../core/det_math.h"
+STRICT_FP_BEGIN
 #include "terrain.h"
 #include "block_types.h"
 #include "chunk.h"
@@ -58,7 +62,7 @@ TerrainGenerator::Column TerrainGenerator::column(i32 x, i32 z) const {
     // Сжатие экспонентой, а не дробью: дробь прижимала всё выше
     // сотни к ста десяти, и вершины выходили столами под снегом.
     auto ceilingOf = [](f32 v) {
-        if (v > 100.f) v = 100.f + 22.f * (1.f - std::exp(-(v - 100.f) / 22.f));
+        if (v > 100.f) v = 100.f + 22.f * (1.f - dmath::exp(-(v - 100.f) / 22.f));
         return std::clamp(v, 1.f, 124.f);
     };
     h = ceilingOf(h);

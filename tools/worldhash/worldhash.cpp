@@ -4,15 +4,17 @@
 // Один ключ мира обязан давать один мир на каждой платформе: сохранение
 // хранит правки поверх генерации по зерну (DECISIONS Р10), и выгрузка
 // мира с телефона на компьютер — а позже кооператив (Р9) — легли бы на
-// другую землю. Генератор зовёт std::exp, std::pow, std::sin и другие
-// функции libm, а у glibc (Linux), msvcrt (MinGW, Windows) и bionic
-// (Android) они свои (docs/audits/WINDOWS_PRODUCT_AUDIT.md, Н19).
+// другую землю (DECISIONS Р2, «Один мир на всех платформах»). libm у
+// glibc (Linux), MinGW (Windows) и bionic (Android) своя, а ARM64
+// сливает a*b+c в FMA, поэтому генератор зовёт dmath:: вместо libm и
+// собирается со строгой плавающей точкой (docs/WORLD_GENERATION.md §9б).
 //
 // Программа строит те же чанки той же генерацией, что игра
 // (computeChunkColumns и generateChunkVoxels), и печатает хеш каждого:
 // воксели, высоты поверхности, вода, уровень моря, растения; плюс срез
-// у начала пути. tools/windows/check.sh собирает её под Linux и под
-// Windows одними флагами игры и сравнивает вывод построчно.
+// у начала пути. tools/worldhash/run.sh собирает её одними флагами игры
+// под Linux, Windows (Wine) и ARM64 (qemu) и сравнивает вывод
+// построчно; его зовут шаг hostcheck «Один мир» и tools/windows/check.sh.
 //
 //   worldhash              — по зерну строка с хешем и итог
 //   worldhash --chunks     — и хеш каждого чанка: где именно разошлось
@@ -75,6 +77,18 @@ u64 chunkHash(const Chunk& c) {
 } // namespace
 
 int main(int argc, char** argv) {
+    // Среда — как у телефона: денормалы не сбрасываются в ноль. С
+    // FTZ/DAZ (crtfastmath при компоновке с -ffast-math) отпечаток
+    // мерил бы не тот мир, что у игрока.
+    {
+        volatile f32 tiny = 1.0e-39f;          // денормал float
+        volatile f32 half = tiny * 0.5f;
+        if (!(tiny > 0.f) || !(half > 0.f)) {
+            std::fprintf(stderr, "worldhash: денормалы сбрасываются в ноль (FTZ/DAZ) — "
+                                 "среда не та, что у телефона; компоновать без -ffast-math\n");
+            return 2;
+        }
+    }
     const bool perChunk = argc > 1 && std::strcmp(argv[1], "--chunks") == 0;
     const char* dumpDir = argc > 2 && std::strcmp(argv[1], "--dump") == 0 ? argv[2] : nullptr;
     const u64 SEEDS[] = { 1ull, 0x5150Bull, 0x600DBEEFull, 0xC0FFEE1234567890ull };

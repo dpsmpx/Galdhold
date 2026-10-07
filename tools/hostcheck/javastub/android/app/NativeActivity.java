@@ -7,6 +7,7 @@ import java.io.File;
 public class NativeActivity {
     public static final int RESULT_OK = -1;
     public static final String META_DATA_LIB_NAME = "android.app.lib_name";
+    public static final String DISPLAY_SERVICE = "display";
     protected void onCreate(Bundle b) {}
     public android.content.pm.PackageManager getPackageManager() { return null; }
     public Intent getIntent() { return null; }
@@ -20,4 +21,7 @@ public class NativeActivity {
     public File getFilesDir() { return null; }
     public void onWindowFocusChanged(boolean hasFocus) {}
     public Window getWindow() { return null; }
+    public Object getSystemService(String name) { return null; }
+    public android.view.WindowManager getWindowManager() { return null; }
+    public android.view.Display getDisplay() { return null; }
 }

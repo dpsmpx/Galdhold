@@ -13,6 +13,7 @@
 #include "core/crashlog.h"
 #include "core/file_io.h"
 #include "core/debug_metrics.h"
+#include "core/det_math.h"
 #include "core/log_ring.h"
 #include "core/fixed_step.h"
 #include "core/job_system.h"
@@ -57,6 +58,7 @@
 #include "ui/ui_context.h"
 #include "ui/ui_renderer.h"
 #include "ui/ui_types.h"
+#include "vk/vk_context.h"
 #include "vk/vk_buffer.h"
 #include "vk/vk_texture.h"
 #include "world/day_cycle.h"
@@ -763,10 +765,12 @@ void testFailedUploadGoesBackToTheQueue() {
 // ------------------------------------------------------------
 void testFrameBudgetControllers() {
     group("графика: автонастройка и динамическое разрешение решают спокойно");
-    const f32 budget = render::frameBudgetMs(config::FrameRate::Auto);
-    check(std::fabs(budget - 1000.f / 60.f) < 1e-3f, "бюджет Auto — 60 кадров");
-    check(std::fabs(render::frameBudgetMs(config::FrameRate::Fps30) - 1000.f / 30.f) < 1e-3f,
-          "бюджет 30 — 33 мс");
+    const f32 budget = render::frameBudgetMs(60.f);
+    check(std::fabs(budget - 1000.f / 60.f) < 1e-3f, "бюджет цели 60 — 16,7 мс");
+    check(std::fabs(render::frameBudgetMs(120.f) - 1000.f / 120.f) < 1e-3f,
+          "бюджет цели 120 — 8,3 мс");
+    check(std::fabs(render::frameBudgetMs(0.f) - 1000.f / 60.f) < 1e-3f,
+          "цель не задана — 60 кадров");
 
     // ---- AutoTune ----
     {
@@ -862,16 +866,15 @@ void testFrameBudgetControllers() {
         const f32 floorMs = render::FLOOR_BUDGET_MS;
         check(std::fabs(floorMs - 1000.f / 30.f) < 1e-3f, "бюджет стража — 33 мс");
         char m[160];
-        // Предел 30, выбранный игроком: интервал ровно 33 мс с дрожью —
-        // минута без единой смены.
+        // Экран, который сам держит кадр на 30: интервал ровно 33 мс с
+        // дрожью — минута без единой смены.
         AutoTune cap;
         cap.reset(0, 20);
         const f32 step = 1.f / 30.f;
         for (u32 i = 0; i < 1800; ++i)
-            cap.addFrame(floorMs + (i % 4 == 0 ? 0.9f : -0.3f), floorMs, step, false,
-                         render::floorIntervalShowsHeadroom(config::FrameRate::Fps30), true);
+            cap.addFrame(floorMs + (i % 4 == 0 ? 0.9f : -0.3f), floorMs, step, false, true, true);
         check(cap.depth() == 0 && cap.changes() == 0,
-              "предел 30, выбранный игроком, — не нехватка: минута без смен");
+              "экран на 30 кадров — не нехватка: минута без смен");
         // 25 кадров — вниз, по окну, и дальше, пока кадров меньше 30.
         AutoTune slow;
         slow.reset(0, 20);
@@ -885,22 +888,36 @@ void testFrameBudgetControllers() {
         check(changed && slow.depth() == 1 && t >= AutoTune::WARMUP_SEC + AutoTune::WINDOW_SEC * 0.9f, m);
         for (f32 tt = 0.f; tt < 60.f; tt += 0.04f) slow.addFrame(40.f, floorMs, 0.04f, false, true, true);
         check(slow.depth() > 1, "кадров всё ещё меньше 30 — ниже по лестнице");
+        // Экран 60 Гц, кадр то в одно обновление, то в два: 70% по 33 мс
+        // и 30% по 50 мс — 26 кадров в секунду. Медиана интервала этого
+        // не видела (33 мс), а Р15 обещает кадры в секунду (журнал Redmi
+        // Note 13, 5 октября 2026).
+        AutoTune mixed;
+        mixed.reset(0, 20);
+        bool mixedDown = false;
+        f32 tm = 0.f;
+        for (u32 i = 0; tm < 30.f && !mixedDown; ++i) {
+            const f32 ms = (i % 10) < 3 ? 50.f : 1000.f / 30.f;
+            mixedDown = mixed.addFrame(ms, floorMs, ms / 1000.f, false, true, true);
+            tm += ms / 1000.f;
+        }
+        std::snprintf(m, sizeof(m), "70%% кадров по 33 мс и 30%% по 50 мс (26 в секунду) — "
+                      "ступень вниз (средний кадр окна %.1f мс)", (double)mixed.lastWindowMs());
+        check(mixedDown && mixed.depth() >= 1, m);
+        // Ровные 30 и два рывка по 300 мс в каждом окне — рывки мимо.
+        AutoTune hitch;
+        hitch.reset(0, 20);
+        for (u32 i = 0; i < 3600; ++i) {
+            const f32 ms = (i % 30) == 7 ? 300.f : 1000.f / 30.f;
+            hitch.addFrame(ms, floorMs, ms / 1000.f, false, false, true);
+        }
+        check(hitch.depth() == 0 && hitch.changes() == 0,
+              "ровные 30 кадров с редкими рывками — без смен: рывок графику не снижает");
         // Кадры загрузки в замер не идут.
         AutoTune busy;
         busy.reset(0, 20);
         for (f32 tt = 0.f; tt < 60.f; tt += 0.1f) busy.addFrame(100.f, floorMs, 0.1f, true, true, true);
         check(busy.depth() == 0, "загрузка (busy) стража не трогает");
-        // Запас по интервалу виден, только если предел частоты пускает
-        // кадр короче 20 мс.
-        using config::FrameRate;
-        check(!render::floorIntervalShowsHeadroom(FrameRate::Fps30) &&
-              !render::floorIntervalShowsHeadroom(FrameRate::Fps40) &&
-              !render::floorIntervalShowsHeadroom(FrameRate::Fps45),
-              "предел 30, 40, 45 — интервал о запасе не говорит: только вниз");
-        check(render::floorIntervalShowsHeadroom(FrameRate::Fps60) &&
-              render::floorIntervalShowsHeadroom(FrameRate::Auto) &&
-              render::floorIntervalShowsHeadroom(FrameRate::Unlimited),
-              "60 кадров, экран и без предела — запас виден");
         // Запас держится — назад к выбранному, но не туда, откуда
         // в этой сессии спускались.
         AutoTune back;
@@ -958,7 +975,7 @@ void testFrameBudgetControllers() {
               lowestBottom.viewDistance == VIEW_DISTANCE_MIN &&
               lowestBottom.entityDistance == EntityDistance::Short,
               "выбранное ниже пределов лестница не поднимает");
-        check(bottom.fov == hi.fov && bottom.frameRate == hi.frameRate &&
+        check(bottom.fov == hi.fov && bottom.vsync == hi.vsync &&
               bottom.brightness == hi.brightness && bottom.preset == hi.preset,
               "личные параметры и пресет лестница не трогает");
         check(sameQuality(tuned(hi, 0), hi) && sameQuality(tuned(hi, ladder, 4), tuned(hi, 4)),
@@ -1207,6 +1224,104 @@ void testDebugMetricsAggregation() {
 
     c.reset(10.0);
     check(c.snapshot().seq == 0 && !c.snapshot()[A].seen(), "reset забывает всё");
+}
+
+
+// ------------------------------------------------------------
+// Математика генератора мира (core/det_math.h).
+//
+// Мир по одному зерну одинаков на телефоне, Windows и Linux (DECISIONS
+// Р2), поэтому генератор не зовёт libm. Своя математика обязана быть
+// не хуже: расхождение с точным значением больше единицы последнего
+// знака float заметно сдвинет русла и горы. Здесь — точность против
+// libm в double (её ошибка на порядки меньше, чем у float) и особые
+// значения; одинаковость между платформами — tools/worldhash.
+// ------------------------------------------------------------
+namespace {
+i32 ulpDiff(f32 a, f32 b) {
+    if (a == b) return 0;
+    if (std::isnan(a) && std::isnan(b)) return 0;
+    i32 ia, ib;
+    std::memcpy(&ia, &a, 4);
+    std::memcpy(&ib, &b, 4);
+    if ((ia < 0) != (ib < 0)) return 1 << 30;
+    return std::abs(ia - ib);
+}
+} // namespace
+
+void testDetMath() {
+    group("один мир: своя математика генератора");
+
+    // Сетки по тем диапазонам, где их зовёт генератор: углы русел и
+    // хребтов, фазы, сжатие высот, степени влажности.
+    i32 worst[6] = {};
+    for (i32 i = 0; i <= 40000; ++i) {
+        const f32 a = -1000.f + (f32)i * 0.05f;           // угол
+        const f32 e = -90.f + (f32)i * 0.0045f;            // показатель
+        const f32 p = (f32)i * 0.001f + 1e-6f;             // положительное
+        const f32 y = std::sin((f32)i) * 37.f;             // для atan2
+        worst[0] = std::max(worst[0], ulpDiff(dmath::sin(a), (f32)std::sin((f64)a)));
+        worst[1] = std::max(worst[1], ulpDiff(dmath::cos(a), (f32)std::cos((f64)a)));
+        worst[2] = std::max(worst[2], ulpDiff(dmath::exp(e), (f32)std::exp((f64)e)));
+        worst[3] = std::max(worst[3], ulpDiff(dmath::log(p), (f32)std::log((f64)p)));
+        worst[4] = std::max(worst[4], ulpDiff(dmath::pow(p, 1.25f), (f32)std::pow((f64)p, (f64)1.25f)));
+        worst[5] = std::max(worst[5], ulpDiff(dmath::atan2(y, a), (f32)std::atan2((f64)y, (f64)a)));
+    }
+    const char* names[6] = { "sin", "cos", "exp", "log", "pow", "atan2" };
+    char m[160];
+    for (i32 k = 0; k < 6; ++k) {
+        std::snprintf(m, sizeof(m), "%s — не дальше 1 ulp float от точного (худшее %d)",
+                      names[k], worst[k]);
+        check(worst[k] <= 1, m);
+    }
+
+    // Особые значения — как у libm.
+    check(dmath::sin(0.f) == 0.f && dmath::cos(0.f) == 1.f, "sin 0 = 0, cos 0 = 1");
+    check(dmath::exp(0.f) == 1.f && dmath::log(1.f) == 0.f, "e^0 = 1, ln 1 = 0");
+    check(dmath::pow(2.f, 10.f) == 1024.f && dmath::pow(5.f, 0.f) == 1.f &&
+          dmath::pow(0.f, 1.4f) == 0.f, "степени: 2^10, x^0, 0^y");
+    check(std::isnan(dmath::log(-1.f)) && std::isinf(dmath::log(0.f)) && dmath::log(0.f) < 0.f,
+          "логарифм отрицательного — не число, нуля — минус бесконечность");
+    check(dmath::exp(-200.f) == 0.f && std::isinf(dmath::exp(200.f)),
+          "экспонента за пределами float — ноль и бесконечность");
+    check(std::isnan(dmath::sin(std::numeric_limits<f32>::infinity())) &&
+          std::isnan(dmath::cos(std::numeric_limits<f32>::quiet_NaN())),
+          "синус бесконечности и косинус не числа — не число");
+    check(dmath::atan2(0.f, 1.f) == 0.f &&
+          dmath::atan2(1.f, 0.f) == (f32)1.5707963267948966 &&
+          dmath::atan2(0.f, -1.f) == (f32)3.141592653589793 &&
+          dmath::atan2(-1.f, -1.f) == (f32)-2.356194490192345,
+          "atan2 по осям и в третьей четверти");
+    check(dmath::atan2(0.f, 0.f) == 0.f, "atan2(0, 0) — ноль, как у libm");
+    check(dmath::atan2(0.f, -0.f) == (f32)3.141592653589793 &&
+          std::signbit(dmath::atan2(-0.f, 1.f)) &&
+          dmath::atan2(-0.f, -1.f) == (f32)-3.141592653589793 &&
+          std::signbit(dmath::sin(-0.f)),
+          "знак нуля — как у libm: atan2(+0, −0) = π, atan2(−0, 1) = −0, sin(−0) = −0");
+    check(dmath::pow(-2.f, 3.f) == -8.f && dmath::pow(-2.f, 2.f) == 4.f &&
+          std::isnan(dmath::pow(-2.f, 0.5f)) && dmath::pow(1.f, std::numeric_limits<f32>::quiet_NaN()) == 1.f,
+          "отрицательное основание — в целой степени; 1^NaN = 1");
+    {
+        // Огромные углы: без неопределённого поведения при переводе номера
+        // четверти в целое и в пределах [−1, 1] — одинаково везде.
+        bool inRange = true;
+        for (f32 x : { 1e10f, -1e20f, 3e38f, -3e38f })
+            inRange = inRange && std::fabs(dmath::sin(x)) <= 1.f && std::fabs(dmath::cos(x)) <= 1.f;
+        check(inRange, "sin и cos огромных углов — в пределах [−1, 1]");
+    }
+    check(std::fabs(dmath::expD(709.78) / std::exp(709.78) - 1.0) < 1e-14 &&
+          dmath::expD(-744.0) > 0.0 && dmath::expD(-746.0) == 0.0,
+          "экспонента в double — до края диапазона, с подстрочными");
+
+    // Тождества — на больших аргументах, где редукция угла теряет
+    // точность первой.
+    bool ident = true;
+    for (f32 x : { 1e3f, 12345.678f, 99999.5f, -54321.25f }) {
+        const f64 s = dmath::sinD((f64)x), c = dmath::cosD((f64)x);
+        if (std::fabs(s * s + c * c - 1.0) > 1e-12) ident = false;
+        if (std::fabs(s - std::sin((f64)x)) > 1e-9) ident = false;
+    }
+    check(ident, "sin² + cos² = 1 и совпадение с libm при углах до 10^5");
 }
 
 void testDebugThresholds() {
@@ -2647,6 +2762,59 @@ void testVulkanGuards() {
                       0, 0, VK_FORMAT_R8G8B8A8_UNORM, nullptr, 0,
                       VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, false),
           "текстура нулевого размера не создаётся");
+}
+
+// ------------------------------------------------------------
+// Цепочка показа не пересоздаётся тому же окну
+//
+// Android шлёт APP_CMD_WINDOW_RESIZED и APP_CMD_CONFIG_CHANGED и окну,
+// которое не изменилось: на каждом запуске и после каждого возвращения
+// (журнал Redmi Note 13, 5 октября 2026: «Swapchain пересоздан» с тем же
+// 2400x1080). Пересборка стоит vkDeviceWaitIdle, цепочки, глубины и
+// картинки сцены. Решает vk::swapchainFitsSurface: тот же размер и тот
+// же поворот — цепочка годится; Wayland и поверхность без экрана
+// размера не знают — там сравнивается окно.
+// ------------------------------------------------------------
+void testSwapchainFitsSurface() {
+    group("vk: цепочка показа не пересоздаётся тому же окну");
+    VkSurfaceCapabilitiesKHR caps{};
+    caps.minImageExtent = { 1, 1 };
+    caps.maxImageExtent = { 4096, 4096 };
+    caps.currentTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+    caps.currentExtent = { 2400, 1080 };
+    const VkExtent2D swap{ 2400, 1080 };
+    const auto ID = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+
+    check(vk::swapchainFitsSurface(caps, { 2400, 1080 }, swap, ID),
+          "тот же размер и поворот — цепочка годится");
+    check(vk::swapchainFitsSurface(caps, { 0, 0 }, swap, ID),
+          "поверхность знает свой размер — окно не спрашивается");
+    caps.currentExtent = { 1080, 2400 };
+    check(!vk::swapchainFitsSurface(caps, { 1080, 2400 }, swap, ID),
+          "поворот на 90° — размер другой, пересоздать");
+    caps.currentExtent = { 2400, 1080 };
+    caps.currentTransform = VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR;
+    check(!vk::swapchainFitsSurface(caps, { 2400, 1080 }, swap, ID),
+          "поворот на 180° — размер тот же, поворот другой: пересоздать");
+    check(vk::swapchainFitsSurface(caps, { 2400, 1080 }, swap,
+                                   VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR),
+          "цепочка уже под этот поворот — годится");
+    caps.currentTransform = ID;
+    caps.currentExtent = { 0, 0 };
+    check(!vk::swapchainFitsSurface(caps, { 2400, 1080 }, swap, ID),
+          "окно нулевого размера не годится ничему");
+
+    // Wayland и поверхность без экрана: размер задаёт окно.
+    caps.currentExtent = { UINT32_MAX, UINT32_MAX };
+    check(vk::swapchainFitsSurface(caps, { 2400, 1080 }, swap, ID),
+          "размер задаёт окно: окно то же — цепочка годится");
+    check(!vk::swapchainFitsSurface(caps, { 1920, 1080 }, swap, ID),
+          "окно стало другим — пересоздать");
+    check(!vk::swapchainFitsSurface(caps, { 0, 0 }, swap, ID),
+          "окна нет — пересоздать (и не сравнивать с нулём)");
+    caps.maxImageExtent = { 2048, 1024 };
+    check(vk::swapchainFitsSurface(caps, { 3000, 1500 }, { 2048, 1024 }, ID),
+          "окно больше предела поверхности — сравнивается урезанное, как у цепочки");
 }
 
 // ------------------------------------------------------------
@@ -4309,6 +4477,7 @@ int main(int argc, char** argv) {
     RUN(testDebugMetricsAggregation);
     RUN(testDebugThresholds);
     RUN(testLogRing);
+    RUN(testDetMath);
     RUN(testCrashReportNamesBuild);
     RUN(testSystemInfo);
     RUN(testUiTapSurvivesRedraw);
@@ -4321,6 +4490,7 @@ int main(int argc, char** argv) {
     RUN(testIsoAreaAndOrientation);
     RUN(testHumanoidRigIsWholeBody);
     RUN(testVulkanGuards);
+    RUN(testSwapchainFitsSurface);
     RUN(testDeviceChoice);
     RUN(testValidationOnRequest);
     RUN(testSurfaceFormatChoice);

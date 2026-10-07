@@ -105,6 +105,15 @@ void SdlWindow::setWindowedSize(i32 w, i32 h) {
     SDL_SetWindowPosition(window_, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
 }
 
+f32 SdlWindow::refreshRate() const {
+    if (!window_) return 0.f;
+    const SDL_DisplayID display = SDL_GetDisplayForWindow(window_);
+    if (!display) return 0.f;
+    // 0 в refresh_rate — SDL частоты не знает.
+    const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(display);
+    return mode && mode->refresh_rate > 0.f ? mode->refresh_rate : 0.f;
+}
+
 bool SdlWindow::createSurface(VkInstance instance, VkSurfaceKHR* out) const {
     if (!window_) return false;
     if (!SDL_Vulkan_CreateSurface(window_, instance, nullptr, out)) {

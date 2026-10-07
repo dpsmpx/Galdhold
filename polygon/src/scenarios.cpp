@@ -897,6 +897,39 @@ bool AutoScript::gpuStep(PolygonApp& app) {
     return true;
 }
 
+// Android шлёт APP_CMD_WINDOW_RESIZED и APP_CMD_CONFIG_CHANGED и окну,
+// которое не изменилось, — на каждом запуске и возвращении; пересборка
+// цепочки стоит vkDeviceWaitIdle, глубины и картинки сцены
+// (vk::Context::onWindowChanged). На телефоне — то же окно, как у игры;
+// на lavapipe поверхность без экрана размера не знает, как Wayland, и
+// размер ей задаёт окно — там проверяется и другое окно.
+void AutoScript::windowChecks(PolygonApp& app) {
+    group("кадр: сообщение окна — цепочка показа только под другое окно");
+    vk::Context& vk = app.vk();
+    const VkExtent2D was = vk.extent();
+    const u64 r0 = vk.swapchainRebuilds();
+    char msg[200];
+    app.onWindowResized();
+    std::snprintf(msg, sizeof(msg), "окно то же (%ux%u) — цепочка не пересоздана (пересборок %llu)",
+                  was.width, was.height, (unsigned long long)(vk.swapchainRebuilds() - r0));
+    check(vk.swapchainRebuilds() == r0 && vk.extent().width == was.width &&
+              vk.extent().height == was.height, msg);
+    if (!vk.extentFromWindow()) {
+        skipBecause("окно другого размера — цепочка под него", "размер задаёт поверхность");
+        return;
+    }
+    const u32 w = std::max(64u, was.width - 64u), h = std::max(64u, was.height - 36u);
+    const bool rebuilt = vk.onWindowChanged(w, h);
+    std::snprintf(msg, sizeof(msg), "окно %ux%u — цепочка пересоздана под него (%ux%u)", w, h,
+                  vk.extent().width, vk.extent().height);
+    check(rebuilt && vk.swapchainRebuilds() == r0 + 1 && vk.extent().width == w &&
+              vk.extent().height == h, msg);
+    vk.onWindowChanged(was.width, was.height);
+    check(vk.extent().width == was.width && vk.extent().height == was.height &&
+              vk.swapchainRebuilds() == r0 + 2,
+          "и обратно под прежнее окно");
+}
+
 bool AutoScript::after(PolygonApp& app, u32) {
     if (step_ < GPU_STEP_COUNT) {
         if (!app.drawing()) {
@@ -904,7 +937,8 @@ bool AutoScript::after(PolygonApp& app, u32) {
             return false;
         }
         gpuStep(app);
-        return step_ < GPU_STEP_COUNT;
+        if (step_ < GPU_STEP_COUNT) return true;
+        windowChecks(app);
     }
     return false;
 }

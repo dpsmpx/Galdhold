@@ -246,12 +246,18 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
                gg.viewDistance = nv;
                custom();
            });
+    // Вертикальная синхронизация — личная, как и автонастройка. Выбора
+    // частоты нет (Р15): цель кадра — от неё и от частоты экрана.
     {
-        const char* names[(u32)cfg::FrameRate::Count] = {
-            T(StrKey::Gfx_Auto), "30", "40", "45", "60", "90", "120", T(StrKey::Gfx_Unlimited) };
-        cycle(GfxRow::FrameRate, StrKey::Gfx_FrameRate, names, (u32)cfg::FrameRate::Count,
-              (u32)g.frameRate, [personal](u32 v) {
-                  cfg::settings().graphics.frameRate = (cfg::FrameRate)v; personal(); });
+        const Rect r = G.rows[(u32)GfxRow::Vsync];
+        if (shown(r)) {
+            const int idx = ui_.pushInteractiveRect(r, [personal]() {
+                auto& gg = cfg::settings().graphics;
+                gg.vsync = !gg.vsync;
+                personal();
+            });
+            toggleWidget(ui_, r, idx, &g.vsync, T(StrKey::Gfx_Vsync));
+        }
     }
     // Яркость — в процентах: «105» понятнее, чем «1.05».
     slider(GfxRow::Brightness, StrKey::Gfx_Brightness, std::round(g.brightness * 100.f),

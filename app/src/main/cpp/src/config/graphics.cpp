@@ -35,7 +35,6 @@ bool parse(const char* s, E& out, const char* const (&names)[N]) {
 }
 
 const char* const PRESET_KEYS[]  = { "low", "medium", "high", "custom" };
-const char* const FPS_KEYS[]     = { "auto", "30", "40", "45", "60", "90", "120", "unlimited" };
 const char* const DYNRES_KEYS[]  = { "off", "balanced", "performance" };
 const char* const Q4_KEYS[]      = { "off", "low", "medium", "high" };
 const char* const Q3_KEYS[]      = { "low", "medium", "high" };
@@ -87,7 +86,6 @@ constexpr LevelValues LEVELS[(u32)QualityLevel::Count] = {
 
 void GraphicsSettings::clamp() {
     preset       = clampEnum(preset);
-    frameRate    = clampEnum(frameRate);
     dynamicRes   = clampEnum(dynamicRes);
     vegetation   = clampEnum(vegetation);
     water        = clampEnum(water);
@@ -127,7 +125,6 @@ i32 GraphicsSettings::viewDistanceMax() const {
 
 bool GraphicsSettings::isValid() const {
     if ((u8)preset >= (u8)GraphicsPreset::Count) return false;
-    if ((u8)frameRate >= (u8)FrameRate::Count) return false;
     if ((u8)dynamicRes >= (u8)DynamicResolution::Count) return false;
     if ((u8)vegetation >= (u8)VegetationQuality::Count) return false;
     if ((u8)water >= (u8)WaterQuality::Count) return false;
@@ -310,31 +307,28 @@ const char* tuneKnobName(TuneKnob k) {
     return (usize)k < (usize)TuneKnob::Count ? NAMES[(usize)k] : "?";
 }
 
-u32 frameRateCap(FrameRate f) {
-    switch (f) {
-        case FrameRate::Fps30:  return 30;
-        case FrameRate::Fps40:  return 40;
-        case FrameRate::Fps45:  return 45;
-        case FrameRate::Fps60:  return 60;
-        case FrameRate::Fps90:  return 90;
-        case FrameRate::Fps120: return 120;
-        default:                return 0;
+FramePacing framePacing(bool vsync, f32 refreshHz) {
+    // NaN и мусор от платформы — «неизвестно».
+    const bool known = refreshHz > 0.f && refreshHz < 1000.f;
+    const f32 screen = known ? refreshHz : REFRESH_DEFAULT_HZ;
+    FramePacing p;
+    p.vsync = vsync;
+    if (vsync) {
+        // Кадр держит экран: предела нет, а экран просят о наибольшей
+        // частоте — многие телефоны с экраном 90–120 Гц без просьбы
+        // отдают приложению 60.
+        p.targetFps = screen;
+        p.capFps = 0;
+        p.hintHz = known ? screen : 0.f;
+    } else {
+        // Половина частоты экрана, но не ниже 60. Экран просят о той же
+        // частоте: телефону незачем гнать экран 120 Гц ради 60 кадров.
+        // Просьба выше частоты экрана (60 при 50 Гц) экрану ни к чему.
+        p.targetFps = std::max(screen * 0.5f, VSYNC_OFF_MIN_FPS);
+        p.capFps = (u32)std::lround(p.targetFps);
+        p.hintHz = known ? std::min(p.targetFps, screen) : 0.f;
     }
-}
-
-bool frameRateVsync(FrameRate f) { return f != FrameRate::Unlimited; }
-
-f32 frameRateHint(FrameRate f) {
-    // Экран на 120 Гц по умолчанию отдаёт приложению 60: без просьбы
-    // 90 и 120 кадров не будет, как ни снимай ограничение у себя.
-    // Меньшие пределы экрану не заказываются — их держит программное
-    // ограничение, а экран остаётся на своей частоте.
-    switch (f) {
-        case FrameRate::Fps90:     return 90.f;
-        case FrameRate::Fps120:    return 120.f;
-        case FrameRate::Unlimited: return 120.f;
-        default:                   return 0.f;
-    }
+    return p;
 }
 
 u32 msaaSamples(AntiAliasing a) {
@@ -401,7 +395,6 @@ f32 shadowDistance(ShadowQuality q) {
 }
 
 const char* toKey(GraphicsPreset v)    { return keyOf(v, PRESET_KEYS); }
-const char* toKey(FrameRate v)         { return keyOf(v, FPS_KEYS); }
 const char* toKey(DynamicResolution v) { return keyOf(v, DYNRES_KEYS); }
 const char* toKey(VegetationQuality v) { return keyOf(v, Q4_KEYS); }
 const char* toKey(WaterQuality v)      { return keyOf(v, Q3_KEYS); }
@@ -415,7 +408,6 @@ const char* toKey(EntityDistance v)    { return keyOf(v, DIST_KEYS); }
 const char* toKey(ObjectDetail v)      { return keyOf(v, DETAIL_KEYS); }
 
 bool fromKey(const char* s, GraphicsPreset& o)    { return parse(s, o, PRESET_KEYS); }
-bool fromKey(const char* s, FrameRate& o)         { return parse(s, o, FPS_KEYS); }
 bool fromKey(const char* s, DynamicResolution& o) { return parse(s, o, DYNRES_KEYS); }
 bool fromKey(const char* s, VegetationQuality& o) { return parse(s, o, Q4_KEYS); }
 bool fromKey(const char* s, WaterQuality& o)      { return parse(s, o, Q3_KEYS); }

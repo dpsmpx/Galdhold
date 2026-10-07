@@ -8,6 +8,10 @@
  *   подробные русла ядра → индекс сегментов по чанкам.
  * Подробности — в hydrology.h.
  */
+// Генерация мира одинакова бит в бит на любой платформе (DECISIONS Р2):
+// строгая плавающая точка — до всех включений (core/det_math.h).
+#include "../core/det_math.h"
+STRICT_FP_BEGIN
 #include "hydrology.h"
 #include "terrain.h"
 #include "chunk.h"
@@ -32,7 +36,7 @@ u8 packWaterFlow(f32 dirX, f32 dirZ, u32 speedQ, u32 turbulence) {
     if (len2 < 1e-8f || speedQ == 0) return 0;
     // Румбы как у FLOW_DIR в voxel.frag: 0 — +X, 2 — +Z, 6 — -Z.
     constexpr f32 OCTANT = 0.78539816f;
-    i32 oct = (i32)std::lround(std::atan2(dirZ, dirX) / OCTANT);
+    i32 oct = (i32)std::lround(dmath::atan2(dirZ, dirX) / OCTANT);
     oct = ((oct % 8) + 8) % 8;
     if (speedQ > 7) speedQ = 7;
     if (turbulence > 3) turbulence = 3;
@@ -391,7 +395,7 @@ std::shared_ptr<Tile> Hydrology::build(i32 tx, i32 tz) const {
             const i32 k = lj * W + li;
             if (seaF[k]) { rain[k] = 0.f; continue; }
             const f32 wet = std::clamp((humid[k] + 0.55f) / 1.3f, 0.f, 1.f);
-            f32 r = 0.18f + 1.05f * std::pow(wet, 1.4f);
+            f32 r = 0.18f + 1.05f * dmath::pow(wet, 1.4f);
             const f32 up2 = heightAt(li - windDx_ * 2, lj - windDz_ * 2);
             const f32 up5 = heightAt(li - windDx_ * 5, lj - windDz_ * 5);
             const f32 windward = std::clamp((hf[k] - up2) / 24.f, 0.f, 1.f) * 0.6f;
@@ -801,7 +805,7 @@ std::shared_ptr<Tile> Hydrology::build(i32 tx, i32 tz) const {
         const V2 normal{ -dir.z, dir.x };
         const f32 lam = std::clamp(hw * 14.f, 60.f, 220.f);
         const f32 amp = std::min(0.32f * (f32)NODE, 0.18f * lam);
-        const f32 off = amp * std::sin(TWO_PI * phase[k]) * m;
+        const f32 off = amp * dmath::sin(TWO_PI * phase[k]) * m;
         return { g.x + (f32)snapDx[k] * (1.f - m) + normal.x * off,
                  g.z + (f32)snapDz[k] * (1.f - m) + normal.z * off };
     };
@@ -970,7 +974,7 @@ std::shared_ptr<Tile> Hydrology::build(i32 tx, i32 tz) const {
                     const f32 tl = length(tg);
                     if (tl > 1e-4f) {
                         tg = tg * (1.f / tl);
-                        const f32 off = wig * std::sin(3.14159265f * wigK * t);
+                        const f32 off = wig * dmath::sin(3.14159265f * wigK * t);
                         pt = pt + V2{ -tg.z, tg.x } * off;
                     }
                 }
@@ -1048,7 +1052,7 @@ std::shared_ptr<Tile> Hydrology::build(i32 tx, i32 tz) const {
             i32 arms = 0;
             for (i32 a = 0; a < 6 && arms < wantArms; ++a) {
                 const f32 ang = ANGLES[a];
-                const f32 ca = std::cos(ang), sa = std::sin(ang);
+                const f32 ca = dmath::cos(ang), sa = dmath::sin(ang);
                 const V2 dir{ d0.x * ca - d0.z * sa, d0.x * sa + d0.z * ca };
                 const f32 reachLen = toSea * 1.25f + (f32)NODE;
                 const V2 c1 = A0 + dir * (0.55f * reachLen);
@@ -1071,8 +1075,8 @@ std::shared_ptr<Tile> Hydrology::build(i32 tx, i32 tz) const {
                     const f32 t = (f32)s / (f32)STEPS;
                     V2 q = A0 * ((1.f - t) * (1.f - t)) + c1 * (2.f * (1.f - t) * t)
                          + e * (t * t);
-                    q = q + across * (wobA * std::sin(3.14159265f * wobK * t) *
-                                      std::sin(3.14159265f * t));
+                    q = q + across * (wobA * dmath::sin(3.14159265f * wobK * t) *
+                                      dmath::sin(3.14159265f * t));
                     const TerrainGenerator::Column col =
                         terrain_.column((i32)std::floor(q.x), (i32)std::floor(q.z));
                     if (s > 0) levCur = std::max(SEA, std::min(levCur, col.surface - 2));
@@ -1267,7 +1271,7 @@ ColumnWater Hydrology::evaluate(const ChunkView& v, i32 wx, i32 wz, i32 raw,
             rel = INF;
             for (i32 kk = 0; kk < 3; ++kk) {
                 const f32 c = braid * belt * 0.6f *
-                              std::sin(uu * TWO_PI / lam + (f32)kk * 2.0944f);
+                              dmath::sin(uu * TWO_PI / lam + (f32)kk * 2.0944f);
                 const f32 e = std::fabs(lat - c) + jitter;
                 if (e <= sub) { inWater = true; rel = std::min(rel, e / sub); }
             }

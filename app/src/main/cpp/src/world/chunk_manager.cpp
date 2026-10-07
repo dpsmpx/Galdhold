@@ -2,6 +2,10 @@
  * @file chunk_manager.cpp
  * @brief Мир Galdhold: воксельный мир движка над рельефом игры.
  */
+// Генерация мира одинакова бит в бит на любой платформе (DECISIONS Р2):
+// строгая плавающая точка — до всех включений (core/det_math.h).
+#include "../core/det_math.h"
+STRICT_FP_BEGIN
 #include "chunk_manager.h"
 #include "flora.h"
 #include "../debug/game_metrics.h"

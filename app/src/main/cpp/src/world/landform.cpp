@@ -2,6 +2,10 @@
  * @file landform.cpp
  * @brief Мир: крупные формы рельефа — из чего складывается высота.
  */
+// Генерация мира одинакова бит в бит на любой платформе (DECISIONS Р2):
+// строгая плавающая точка — до всех включений (core/det_math.h).
+#include "../core/det_math.h"
+STRICT_FP_BEGIN
 #include "landform.h"
 #include <algorithm>
 #include <cmath>
@@ -65,7 +69,7 @@ OrientFrames OrientFrames::of(f32 angle) {
     f32 sum = 0.f, sq = 0.f;
     for (i32 k = 0; k < 3; ++k) {
         const f32 th = (f32)k * 1.0471976f;
-        f32 w = std::cos(2.f * (angle - th)) + 0.5f;
+        f32 w = dmath::cos(2.f * (angle - th)) + 0.5f;
         w = w > 0.f ? w * w : 0.f;
         f.w[k] = w;
         sum += w;
@@ -147,7 +151,7 @@ LandformSample LandformNoise::sample(const MacroFields& m, i32 x, i32 z) const {
         // Высота хребта своя у каждого участка гор: одна и та же
         // амплитуда всюду дала бы горы одной высоты, как забор.
         const f32 amp = 34.f + 34.f * m.peaks + 12.f * m.region;
-        const f32 core = std::pow(M, 1.25f);
+        const f32 core = dmath::pow(M, 1.25f);
         // Мультифрактал нормирован суммой октав, и его размах — около
         // половины единицы: гребни выходили в два десятка блоков над
         // распадками, и горная страна читалась плоским каменным полем.

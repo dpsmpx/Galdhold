@@ -2,6 +2,10 @@
  * @file features.cpp
  * @brief Мир: чанки, процедурная генерация, биомы, структуры, цикл суток.
  */
+// Генерация мира одинакова бит в бит на любой платформе (DECISIONS Р2):
+// строгая плавающая точка — до всех включений (core/det_math.h).
+#include "../core/det_math.h"
+STRICT_FP_BEGIN
 #include "features.h"
 #include "../debug/game_metrics.h"
 #include "flora.h"
@@ -1051,7 +1055,7 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
 
     for (i32 i = 0; i < plotCount; ++i) {
         const f32 angle = (f32)i / (f32)plotCount * 6.28318f;
-        const f32 ca = std::cos(angle), sa = std::sin(angle);
+        const f32 ca = dmath::cos(angle), sa = dmath::sin(angle);
         const f32 r = plan.ringBase + (f32)((h >> (i % 16)) & plan.ringJitter);
 
         Plot& p = plots[i];
@@ -1226,6 +1230,13 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
 // ============================================================
 // Подземелье: коридор с комнатами и спуск к нему
 // ============================================================
+void dungeonCorridor(u32 seed, f32& dx, f32& dz, i32& length) {
+    const f32 angle = (f32)(seed & 0xFFFF) / 65535.f * 6.28318f;
+    dx = dmath::cos(angle);
+    dz = dmath::sin(angle);
+    length = 40 + (i32)(seed % 20);
+}
+
 namespace dungeon {
 
 /// Лестница спуска — по квадратному кольцу радиусом 3 вокруг
@@ -1245,12 +1256,9 @@ inline void ringCell(i32 k, i32& dx, i32& dz) {
     else                   { dx = -R + (k - 3 * side); dz = -R; }
 }
 
-/// Коридор из зала: направление и длина — от зерна подземелья.
+/// Коридор из зала: world::dungeonCorridor.
 inline void corridor(u32 seed, f32& dx, f32& dz, i32& length) {
-    const f32 angle = (f32)(seed & 0xFFFF) / 65535.f * 6.28318f;
-    dx = std::cos(angle);
-    dz = std::sin(angle);
-    length = 40 + (i32)(seed % 20);
+    dungeonCorridor(seed, dx, dz, length);
 }
 
 } // namespace dungeon

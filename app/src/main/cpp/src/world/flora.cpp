@@ -2,6 +2,10 @@
  * @file flora.cpp
  * @brief Мир: где что растёт — растения и мелкая природная мелочь.
  */
+// Генерация мира одинакова бит в бит на любой платформе (DECISIONS Р2):
+// строгая плавающая точка — до всех включений (core/det_math.h).
+#include "../core/det_math.h"
+STRICT_FP_BEGIN
 #include "flora.h"
 #include "block_types.h"
 #include <algorithm>

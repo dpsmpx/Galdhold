@@ -3,8 +3,10 @@ package voxel.engine;
 import android.app.NativeActivity;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
+import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.Display;
 import android.view.DisplayCutout;
 import android.view.View;
 import android.view.WindowInsets;
@@ -30,8 +32,11 @@ public class EngineActivity extends NativeActivity {
     private static native boolean nativeBack();
     /** Безопасные отступы от выреза камеры, пиксели окна (android_window.cpp). */
     private static native void nativeSafeInsets(int left, int top, int right, int bottom);
+    /** Частота экрана, Гц (android_window.cpp): по ней цель частоты кадров. */
+    private static native void nativeScreenRefresh(float hz);
 
     private OnBackInvokedCallback backCallback;
+    private DisplayManager.DisplayListener displayListener;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -40,6 +45,7 @@ public class EngineActivity extends NativeActivity {
         useWholeScreen();
         hideSystemBars();
         watchCutout();
+        watchRefreshRate();
         handleBack();
     }
 
@@ -47,6 +53,10 @@ public class EngineActivity extends NativeActivity {
     protected void onDestroy() {
         if (Build.VERSION.SDK_INT >= 33 && backCallback != null)
             getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
+        if (displayListener != null) {
+            DisplayManager dm = (DisplayManager) getSystemService(DISPLAY_SERVICE);
+            if (dm != null) dm.unregisterDisplayListener(displayListener);
+        }
         super.onDestroy();
     }
 
@@ -113,6 +123,42 @@ public class EngineActivity extends NativeActivity {
                         return v.onApplyWindowInsets(insets);
                     }
                 });
+    }
+
+    /**
+     * Частота экрана — в нативный код при запуске и при каждой смене
+     * режима экрана (другое разрешение, другой экран у складного).
+     */
+    private void watchRefreshRate() {
+        reportRefreshRate();
+        DisplayManager dm = (DisplayManager) getSystemService(DISPLAY_SERVICE);
+        if (dm == null) return;
+        displayListener = new DisplayManager.DisplayListener() {
+            @Override public void onDisplayAdded(int displayId) {}
+            @Override public void onDisplayRemoved(int displayId) {}
+            @Override public void onDisplayChanged(int displayId) { reportRefreshRate(); }
+        };
+        dm.registerDisplayListener(displayListener, null);
+    }
+
+    /**
+     * Наибольшая частота из режимов экрана при нынешнем разрешении, а не
+     * нынешняя: нынешнюю меняет и сама просьба игры о частоте
+     * (ANativeWindow_setFrameRate), и цель кадра, посчитанная по ней,
+     * качалась бы вслед за просьбой. Режимы с другим разрешением не в
+     * счёт: телефон, у которого 120 Гц только в FHD, при WQHD их не даст.
+     */
+    private void reportRefreshRate() {
+        Display d = Build.VERSION.SDK_INT >= 30 ? getDisplay()
+                                                : getWindowManager().getDefaultDisplay();
+        if (d == null) return;
+        float best = d.getRefreshRate();
+        Display.Mode cur = d.getMode();
+        for (Display.Mode m : d.getSupportedModes())
+            if (m.getPhysicalWidth() == cur.getPhysicalWidth()
+                    && m.getPhysicalHeight() == cur.getPhysicalHeight())
+                best = Math.max(best, m.getRefreshRate());
+        nativeScreenRefresh(best);
     }
 
     /**
