@@ -10,7 +10,7 @@
 #include "../progression/progression.h"
 #include "../progression/resource_regen.h"
 #include "../core/log.h"
-#include "../sim/keyed_random.h"
+#include "../sim/entity_key.h"
 #include "../content/random_streams.h"
 #include <cmath>
 #include <algorithm>

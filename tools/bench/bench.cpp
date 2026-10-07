@@ -178,7 +178,7 @@ int main(int argc, char** argv) {
             i32 owner[world::VILLAGE_PLOTS_MAX];
             world::houseOwners(plots, n, roster, site.seed, owner);
             u32 built = 0, props = 0;
-            bench("обстановка всех домов деревни (план)", [&] {
+            auto furnishAll = [&] {
                 built = 0; props = 0;
                 for (u32 i = 0; i < n; ++i) {
                     if (!plots[i].built) continue;
@@ -187,7 +187,9 @@ int main(int argc, char** argv) {
                                                 site.style, world::houseKey(seed, vx, vz, i), out);
                     ++built;
                 }
-            }, "дом", (double)std::max(1u, built));
+            };
+            furnishAll();   // делитель «на дом» — до замера
+            bench("обстановка всех домов деревни (план)", furnishAll, "дом", (double)std::max(1u, built));
 
             std::vector<world::FloraInstance> models;
             const world::Chunk& vc = *village;
@@ -196,10 +198,12 @@ int main(int argc, char** argv) {
                 if (y < 0 || y >= world::CHUNK_SIZE_Y) return world::AIR;
                 return vc.at(x, y, z);
             };
-            bench("записи моделей чанка деревни", [&] {
+            auto collect = [&] {
                 models.clear();
                 world::collectBlockModels(voxel, models);
-            }, "запись", (double)std::max<usize>(1, models.size()));
+            };
+            collect();
+            bench("записи моделей чанка деревни", collect, "запись", (double)std::max<usize>(1, models.size()));
             std::printf("    деревня: домов %u, вещей %u; записей моделей в чанке колодца %zu\n",
                         built, props, models.size());
         }

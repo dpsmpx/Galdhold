@@ -53,6 +53,7 @@
 #include "save/world_catalog.h"
 #include "save/zlib_util.h"
 #include "sim/command_queue.h"
+#include "sim/entity_key.h"
 #include "sim/keyed_random.h"
 #include "sim/participants.h"
 #include "ui/ui_context.h"

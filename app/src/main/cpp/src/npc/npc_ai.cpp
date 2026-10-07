@@ -15,7 +15,7 @@
 #include "../combat/weapon.h"
 #include "../audio/audio_events.h"
 #include "../core/log.h"
-#include "../sim/keyed_random.h"
+#include "../sim/entity_key.h"
 #include "../content/random_streams.h"
 #include "../settlement/settlement.h"
 #include <cmath>
