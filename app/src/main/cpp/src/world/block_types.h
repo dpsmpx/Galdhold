@@ -127,9 +127,19 @@ inline bool isStationBlock(u16 b) {
 }
 
 /// Вещь интерьера (PROP_TABLE..PROP_TOOL_RACK).
-inline bool isPropBlock(u16 b) { return b >= PROP_TABLE && b <= PROP_TOOL_RACK; }
+constexpr bool isPropBlock(u16 b) { return b >= PROP_TABLE && b <= PROP_TOOL_RACK; }
 /// Сколько вещей интерьеров.
 constexpr u16 PROP_COUNT = PROP_TOOL_RACK - PROP_TABLE + 1;
+
+/// Мебель — твёрдая, во весь блок; мелочь (мешок, ведро, книги,
+/// посуда, свеча, травы) — сквозная. Одно правило на блок
+/// (registerBlockTypes) и генератор интерьеров (world/interiors.h):
+/// генератору реестр блоков может быть и не заполнен — worldhash его
+/// не заполняет, — а мир от этого зависеть не должен.
+constexpr bool propIsFurniture(u16 b) {
+    return isPropBlock(b) && b != PROP_SACK && b != PROP_BUCKET && b != PROP_BOOKS &&
+           b != PROP_DISHES && b != PROP_CANDLE && b != PROP_HERBS;
+}
 
 /// Блок, который рисуется моделью предмета во весь блок: станки,
 /// алтарь и вещи интерьеров (world::collectBlockModels).

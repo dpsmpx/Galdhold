@@ -16,6 +16,7 @@ STRICT_FP_BEGIN
 #include "../save/save_format.h"
 #include "../sim/keyed_random.h"
 #include "../world/day_cycle.h"
+#include "../world/interiors.h"
 #include "../world/terrain.h"
 #include <algorithm>
 #include <cmath>
@@ -102,40 +103,32 @@ const Site* Settlement::siteOf(SiteKind k) const {
 
 namespace {
 
-/// Профессия жителя по его виду; селянину — по укладу деревни.
-///
-/// Доли селян — это уклад: хлебная кормит хлебом, лесная живёт лесом и
-/// охотой, каменная — рудником. Номер жителя входит в ключ, поэтому
-/// деревня одна и та же при каждом вопросе.
-Profession professionOf(u16 npcType, world::VillageStyle style, u64 worldSeed,
-                        SettlementId id, u32 index)
-{
-    switch (npcType) {
-        case npc::NPC_QUEST_GIVER: return Profession::Elder;
-        case npc::NPC_TRADER:      return Profession::Trader;
-        case npc::NPC_BLACKSMITH:  return Profession::Smith;
-        case npc::NPC_HEALER:      return Profession::Healer;
-        case npc::NPC_GUARD:       return Profession::Guard;
-        default: break;
+/// Вид и профессия жителя по его месту в деревне (world::Household).
+/// Состав деревни и ремесло селянина с рождения — правило генератора
+/// (world::villageRoster, settlerCraft): по нему же обставлены дома.
+u16 npcTypeOf(world::Household h) {
+    switch (h) {
+        case world::Household::Elder:  return npc::NPC_QUEST_GIVER;
+        case world::Household::Trader: return npc::NPC_TRADER;
+        case world::Household::Smith:  return npc::NPC_BLACKSMITH;
+        case world::Household::Healer: return npc::NPC_HEALER;
+        case world::Household::Guard:  return npc::NPC_GUARD;
+        default:                       return npc::NPC_VILLAGER;
     }
-    // Доли в процентах: земледелец, лесоруб, рудокоп, охотник.
-    static constexpr u8 SHARES[(u32)world::VillageStyle::Count][4] = {
-        { 60, 15, 10, 15 },   // хлебная
-        { 20, 20, 50, 10 },   // каменная
-        { 35, 20, 15, 30 },   // сторожевая
-        { 20, 45,  0, 35 },   // лесная
-    };
-    const u8* sh = SHARES[(u32)style < (u32)world::VillageStyle::Count ? (u32)style : 0u];
-    const u32 roll = sim::belowOf(
-        sim::randomKey(worldSeed, content::RAND_SETTLER_JOB, id, 0, index), 100);
-    static constexpr Profession JOBS[4] = {
-        Profession::Farmer, Profession::Woodcutter, Profession::Miner, Profession::Hunter };
-    u32 acc = 0;
-    for (u32 i = 0; i < 4; ++i) {
-        acc += sh[i];
-        if (roll < acc) return JOBS[i];
+}
+
+Profession professionOf(world::Household h) {
+    switch (h) {
+        case world::Household::Elder:      return Profession::Elder;
+        case world::Household::Trader:     return Profession::Trader;
+        case world::Household::Smith:      return Profession::Smith;
+        case world::Household::Healer:     return Profession::Healer;
+        case world::Household::Guard:      return Profession::Guard;
+        case world::Household::Woodcutter: return Profession::Woodcutter;
+        case world::Household::Miner:      return Profession::Miner;
+        case world::Household::Hunter:     return Profession::Hunter;
+        default:                           return Profession::Farmer;
     }
-    return Profession::Farmer;
 }
 
 void addStock(std::vector<Stock>& stock, u16 itemId, u32 count) {
@@ -220,12 +213,24 @@ bool baseline(const world::TerrainGenerator& terrain, i32 sx, i32 sz, u64 worldS
     const u32 h  = site.seed;
     const i32 cx = site.center.x;
     const i32 cz = site.center.z;
-    const world::VillageStyle style = site.style;
 
-    // Состав и места жителей — правила, по которым деревню заселял
-    // спавнер (npc::generateVillageNpcs): теперь они живут здесь, а
-    // спавнер берёт их отсюда.
-    auto add = [&](u16 type, f32 ox, f32 oz) {
+    // Состав деревни — правило генератора (world::villageRoster): по
+    // тому же списку генератор знает, кто в каком доме живёт, и
+    // обставляет дом по хозяину. Номер в списке — номер жителя.
+    std::vector<world::Household> roster;
+    world::villageRoster(site, sx, sz, worldSeed, roster);
+    world::VillagePlot plots[world::VILLAGE_PLOTS_MAX];
+    const u32 nPlots = world::villagePlots(site, terrain, worldSeed, plots);
+    i32 owner[world::VILLAGE_PLOTS_MAX];
+    world::houseOwners(plots, nPlots, roster, h, owner);
+    std::vector<u8> houseOf(roster.size(), NO_HOUSE);
+    for (u32 i = 0; i < nPlots; ++i)
+        if (owner[i] >= 0) houseOf[(usize)owner[i]] = (u8)i;
+
+    // Места жителей — правила, по которым деревню заселял спавнер
+    // (npc::generateVillageNpcs): теперь они живут здесь, а спавнер
+    // берёт их отсюда.
+    auto add = [&](u16 type, Profession job, f32 ox, f32 oz) {
         const i32 px = cx + (i32)ox;
         const i32 pz = cz + (i32)oz;
         const i32 py = terrain.surfaceHeight(px, pz);
@@ -233,68 +238,84 @@ bool baseline(const world::TerrainGenerator& terrain, i32 sx, i32 sz, u64 worldS
         const u32 index = (u32)out.residents.size();
         r.key     = npc::npcPersistentKey(sx, sz, index);
         r.npcType = type;
-        r.job     = professionOf(type, style, worldSeed, out.id, index);
+        r.job     = job;
         r.home    = { (f32)px + 0.5f, (f32)py + 0.5f, (f32)pz + 0.5f };
+        r.house   = index < houseOf.size() ? houseOf[index] : NO_HOUSE;
         out.residents.push_back(r);
     };
-
-    // Старейшина у колодца — есть везде: без него некому выдавать
-    // задания, а сюжет идёт через него.
-    add(npc::NPC_QUEST_GIVER, 2.f, 2.f);
-
-    // Торговцы. В ремесленной их больше: там есть чем торговать.
-    add(npc::NPC_TRADER, -3.f, 2.f);
-    if (style == world::VillageStyle::Stonemason || ((h >> 20) & 1))
-        add(npc::NPC_TRADER, 3.f, -3.f);
-
-    // Кузнец. В ремесленной — двое: она тем и живёт. В лесной его нет
-    // вовсе — до кузни оттуда ходят к соседям.
-    if (style != world::VillageStyle::Woodland)
-        add(npc::NPC_BLACKSMITH, -5.f, -3.f);
-    if (style == world::VillageStyle::Stonemason)
-        add(npc::NPC_BLACKSMITH, 6.f, -5.f);
-
-    // Лекарь. В сторожевой он нужнее прочего, в лесной его нет.
-    if (style != world::VillageStyle::Woodland)
-        add(npc::NPC_HEALER, 5.f, 5.f);
-
-    // Стража. В сторожевой её вдвое: деревню держат как заставу.
-    i32 guards = 3 + (i32)((h >> 22) & 0x3);
-    if (style == world::VillageStyle::Garrison) guards *= 2;
-    else if (style == world::VillageStyle::Woodland) guards = 1 + (guards / 2);
-    for (i32 i = 0; i < guards; ++i) {
-        const f32 ang = (f32)i / (f32)guards * 6.28318f;
-        const f32 r = 12.f + (f32)((h >> (i * 2)) & 0x7);
-        add(npc::NPC_GUARD, dmath::cos(ang) * r, dmath::sin(ang) * r);
-    }
-
-    // Селяне. В хлебной их больше всех: она тем и живёт.
-    i32 villagers = 3 + (i32)((h >> 26) & 0x3);
-    if (style == world::VillageStyle::Farmstead) villagers += 3;
-    for (i32 i = 0; i < villagers; ++i) {
-        const f32 ang = (f32)((h >> (i + 4)) & 0xFF) / 255.f * 6.28318f;
-        // До девяти жителей: сдвиг 8 + 3·8 = 32 для 32-битного h — UB.
-        // «& 31» даёт то же, что процессор делал и так.
+    // Селянин — по кругу у колодца. До девяти жителей: сдвиг 8 + 3·8 =
+    // 32 для 32-битного h — UB. «& 31» даёт то же, что процессор делал
+    // и так.
+    auto settlerSpot = [&](u32 i, f32& ox, f32& oz) {
+        const f32 ang = (f32)((h >> ((i + 4) & 31)) & 0xFF) / 255.f * 6.28318f;
         const f32 r = 6.f + (f32)((h >> ((i * 3 + 8) & 31)) & 0xF);
-        add(npc::NPC_VILLAGER, dmath::cos(ang) * r, dmath::sin(ang) * r);
+        ox = dmath::cos(ang) * r;
+        oz = dmath::sin(ang) * r;
+    };
+
+    u32 guards = 0;
+    for (world::Household role : roster) guards += role == world::Household::Guard ? 1u : 0u;
+    u32 traders = 0, smiths = 0, guard = 0, settlers = 0;
+    for (world::Household role : roster) {
+        const u16 type = npcTypeOf(role);
+        const Profession job = professionOf(role);
+        switch (role) {
+            // Старейшина — у колодца.
+            case world::Household::Elder:  add(type, job, 2.f, 2.f); break;
+            case world::Household::Trader:
+                if (traders++ == 0) add(type, job, -3.f, 2.f);
+                else                add(type, job, 3.f, -3.f);
+                break;
+            case world::Household::Smith:
+                if (smiths++ == 0) add(type, job, -5.f, -3.f);
+                else               add(type, job, 6.f, -5.f);
+                break;
+            case world::Household::Healer: add(type, job, 5.f, 5.f); break;
+            // Стража — кольцом.
+            case world::Household::Guard: {
+                const f32 ang = (f32)guard / (f32)guards * 6.28318f;
+                const f32 r = 12.f + (f32)((h >> (guard * 2)) & 0x7);
+                add(type, job, dmath::cos(ang) * r, dmath::sin(ang) * r);
+                ++guard;
+                break;
+            }
+            default: {
+                f32 ox = 0.f, oz = 0.f;
+                settlerSpot(settlers++, ox, oz);
+                add(type, job, ox, oz);
+                break;
+            }
+        }
     }
 
     // Деревня себя кормит. Доли укладов — про то, чем она живёт, но
     // при трёх селянах на двадцать ртов доля ничего не гарантирует:
-    // земледельцев не хватает — ими становятся селяне с конца списка.
-    // Кормить нужно и рты, и мастерские, которые перерабатывают еду
-    // (лекарь варит настой из яблок).
+    // земледельцев не хватает — ими становятся селяне без дома, с
+    // конца списка; у хозяина дома ремесло своё — по нему обставлен
+    // его дом (world::furnishHouse). Не хватило и их — в деревне с
+    // начала мира живут ещё земледельцы, тоже без дома. Кормить нужно
+    // и рты, и мастерские, которые перерабатывают еду (лекарь варит
+    // настой из яблок).
     if (const u32 perFarmer = feeds(Profession::Farmer); perFarmer > 0) {
         u32 demand = (u32)out.residents.size();
         for (const Resident& r : out.residents)
             for (const Stock& in : professions().get(r.job).inputs)
                 if (items::items().isFood(in.itemId)) demand += in.count;
-        const u32 need = (demand + perFarmer - 1) / perFarmer;
         u32 farmers = out.count(Profession::Farmer);
-        for (auto it = out.residents.rbegin(); it != out.residents.rend() && farmers < need; ++it) {
-            if (it->npcType != npc::NPC_VILLAGER || it->job == Profession::Farmer) continue;
+        for (auto it = out.residents.rbegin();
+             it != out.residents.rend() && farmers < (demand + perFarmer - 1) / perFarmer; ++it) {
+            if (it->npcType != npc::NPC_VILLAGER || it->job == Profession::Farmer ||
+                it->house != NO_HOUSE)
+                continue;
             it->job = Profession::Farmer;
             ++farmers;
+        }
+        while (farmers < (demand + perFarmer - 1) / perFarmer) {
+            f32 ox = 0.f, oz = 0.f;
+            settlerSpot(settlers++, ox, oz);
+            add(npc::NPC_VILLAGER, Profession::Farmer, ox, oz);
+            ++farmers;
+            ++demand;
         }
     }
 
@@ -815,6 +836,7 @@ bool migrateDay(const std::vector<Settlement*>& group, u64 day, std::vector<DayL
                 r.newcomer = false;
             } else {
                 r.home = homeForNewcomer(into, r.key);
+                r.house = NO_HOUSE;              // в чужой деревне дома нет
                 r.newcomer = true;
             }
             r.workedFor = 0;
@@ -1475,13 +1497,15 @@ void writeResident(save::ByteWriter& w, const Resident& r) {
     w.writeF32(r.home.y);
     w.writeF32(r.home.z);
     w.writeU8((u8)((r.alive ? 1u : 0u) | (r.newcomer ? 2u : 0u)));
+    // Дом — у переселенца в пути: вернётся — в прежний.
+    w.writeU8(r.house);
 }
 
 bool readResident(save::ByteReader& rd, Resident& r) {
     u8 job = 0, flags = 0;
     if (!rd.u64v(r.key) || !rd.u16v(r.npcType) || !rd.u8v(job) ||
         job >= (u8)Profession::Count || !rd.f32v(r.home.x) || !rd.f32v(r.home.y) ||
-        !rd.f32v(r.home.z) || !rd.u8v(flags))
+        !rd.f32v(r.home.z) || !rd.u8v(flags) || !rd.u8v(r.house))
         return false;
     r.job = (Profession)job;
     r.alive = (flags & 1u) != 0;

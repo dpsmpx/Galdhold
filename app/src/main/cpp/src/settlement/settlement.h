@@ -57,6 +57,9 @@ constexpr RegionId regionOf(SettlementId id) {
     return regionId(regionOfCell(settlementX(id)), regionOfCell(settlementZ(id)));
 }
 
+/// Житель без дома: стража и селяне, кому дома не хватило, пришлые.
+constexpr u8 NO_HOUSE = 0xFF;
+
 /// Житель — запись, а не сущность.
 struct Resident {
     /// Постоянный ключ особи, npc::npcPersistentKey(sx, sz, номер). Тот
@@ -66,6 +69,10 @@ struct Resident {
     u16        npcType = 0;      ///< npc::NpcTypeId
     Profession job = Profession::Elder;
     glm::vec3  home{ 0.f };      ///< где стоит дома
+    /// В каком доме деревни живёт: номер участка (world::villagePlots)
+    /// или NO_HOUSE. Дом выбирает то же правило, по которому генератор
+    /// обставляет дом по хозяину (world::houseOwners).
+    u8         house = NO_HOUSE;
     bool       alive = true;
     /// Пришёл от соседа (шаг 4.7): в базе этого поселения его нет, и
     /// в сохранении он пишется целиком.

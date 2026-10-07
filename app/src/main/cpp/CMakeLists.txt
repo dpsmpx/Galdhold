@@ -190,6 +190,7 @@ add_library(native-lib SHARED
     src/world/chunk_manager.cpp
     src/world/enchant_altar.cpp
     src/world/features.cpp
+    src/world/interiors.cpp
     src/world/slice.cpp
     src/world/village_deeds.cpp
     src/world/hazards.cpp

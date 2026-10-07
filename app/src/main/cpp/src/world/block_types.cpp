@@ -168,22 +168,22 @@ void registerBlockTypes() {
     // щепок при сломе. Столкновение — здесь, а не в файле: мир по зерну
     // один, загружено содержимое или нет; каталог content/props.toml с
     // ним сверяется (PropRegistry::load).
-    reg(PROP_TABLE,    "Table",        true,  true, L::None, false, 0, bcolor(176,132, 84), bcolor(140,102, 62), bcolor(110, 78, 46));
-    reg(PROP_CHAIR,    "Chair",        true,  true, L::None, false, 0, bcolor(168,124, 78), bcolor(132, 96, 58), bcolor(104, 74, 44));
-    reg(PROP_BENCH,    "Bench",        true,  true, L::None, false, 0, bcolor(160,118, 74), bcolor(126, 90, 54), bcolor(100, 70, 42));
-    reg(PROP_BED,      "Bed",          true,  true, L::None, false, 0, bcolor(196, 64, 58), bcolor(140,102, 62), bcolor(110, 78, 46));
-    reg(PROP_CHEST,    "Chest",        true,  true, L::None, false, 0, bcolor(150,104, 58), bcolor(120, 82, 46), bcolor( 96, 66, 38));
-    reg(PROP_SHELF,    "Shelf",        true,  true, L::None, false, 0, bcolor(158,116, 72), bcolor(124, 88, 52), bcolor( 98, 70, 42));
-    reg(PROP_BARREL,   "Barrel",       true,  true, L::None, false, 0, bcolor(150,108, 64), bcolor(120, 86, 50), bcolor( 84, 88, 98));
-    reg(PROP_CRATE,    "Crate",        true,  true, L::None, false, 0, bcolor(190,150, 96), bcolor(160,122, 74), bcolor(130, 98, 58));
-    reg(PROP_SACK,     "Sack",         false, true, L::None, false, 0, bcolor(206,186,140), bcolor(186,164,118), bcolor(160,140, 98));
-    reg(PROP_BUCKET,   "Bucket",       false, true, L::None, false, 0, bcolor(150,108, 64), bcolor(120, 86, 50), bcolor( 84, 88, 98));
-    reg(PROP_HEARTH,   "Hearth",       true,  true, L::None, false, 0, bcolor(140,136,130), bcolor(118,114,108), bcolor( 96, 92, 86));
-    reg(PROP_BOOKS,    "Books",        false, true, L::None, false, 0, bcolor(150, 52, 44), bcolor( 60, 84,140), bcolor( 70,120, 60));
-    reg(PROP_DISHES,   "Dishes",       false, true, L::None, false, 0, bcolor(220,214,200), bcolor(176,128, 82), bcolor(150,108, 64));
-    reg(PROP_CANDLE,   "Candle",       false, true, L::None, true,  9, bcolor(255,200,110), bcolor(236,228,206), bcolor(236,228,206));
-    reg(PROP_HERBS,    "Drying Herbs", false, true, L::None, false, 0, bcolor(110,150, 70), bcolor( 90,126, 58), bcolor(150,108, 64));
-    reg(PROP_TOOL_RACK,"Tool Rack",    true,  true, L::None, false, 0, bcolor(150,108, 64), bcolor(120,124,134), bcolor( 96, 66, 38));
+    reg(PROP_TABLE,    "Table",        propIsFurniture(PROP_TABLE), true, L::None, false, 0, bcolor(176,132, 84), bcolor(140,102, 62), bcolor(110, 78, 46));
+    reg(PROP_CHAIR,    "Chair",        propIsFurniture(PROP_CHAIR), true, L::None, false, 0, bcolor(168,124, 78), bcolor(132, 96, 58), bcolor(104, 74, 44));
+    reg(PROP_BENCH,    "Bench",        propIsFurniture(PROP_BENCH), true, L::None, false, 0, bcolor(160,118, 74), bcolor(126, 90, 54), bcolor(100, 70, 42));
+    reg(PROP_BED,      "Bed",          propIsFurniture(PROP_BED), true, L::None, false, 0, bcolor(196, 64, 58), bcolor(140,102, 62), bcolor(110, 78, 46));
+    reg(PROP_CHEST,    "Chest",        propIsFurniture(PROP_CHEST), true, L::None, false, 0, bcolor(150,104, 58), bcolor(120, 82, 46), bcolor( 96, 66, 38));
+    reg(PROP_SHELF,    "Shelf",        propIsFurniture(PROP_SHELF), true, L::None, false, 0, bcolor(158,116, 72), bcolor(124, 88, 52), bcolor( 98, 70, 42));
+    reg(PROP_BARREL,   "Barrel",       propIsFurniture(PROP_BARREL), true, L::None, false, 0, bcolor(150,108, 64), bcolor(120, 86, 50), bcolor( 84, 88, 98));
+    reg(PROP_CRATE,    "Crate",        propIsFurniture(PROP_CRATE), true, L::None, false, 0, bcolor(190,150, 96), bcolor(160,122, 74), bcolor(130, 98, 58));
+    reg(PROP_SACK,     "Sack",         propIsFurniture(PROP_SACK), true, L::None, false, 0, bcolor(206,186,140), bcolor(186,164,118), bcolor(160,140, 98));
+    reg(PROP_BUCKET,   "Bucket",       propIsFurniture(PROP_BUCKET), true, L::None, false, 0, bcolor(150,108, 64), bcolor(120, 86, 50), bcolor( 84, 88, 98));
+    reg(PROP_HEARTH,   "Hearth",       propIsFurniture(PROP_HEARTH), true, L::None, false, 0, bcolor(140,136,130), bcolor(118,114,108), bcolor( 96, 92, 86));
+    reg(PROP_BOOKS,    "Books",        propIsFurniture(PROP_BOOKS), true, L::None, false, 0, bcolor(150, 52, 44), bcolor( 60, 84,140), bcolor( 70,120, 60));
+    reg(PROP_DISHES,   "Dishes",       propIsFurniture(PROP_DISHES), true, L::None, false, 0, bcolor(220,214,200), bcolor(176,128, 82), bcolor(150,108, 64));
+    reg(PROP_CANDLE,   "Candle",       propIsFurniture(PROP_CANDLE), true, L::None, true,  9, bcolor(255,200,110), bcolor(236,228,206), bcolor(236,228,206));
+    reg(PROP_HERBS,    "Drying Herbs", propIsFurniture(PROP_HERBS), true, L::None, false, 0, bcolor(110,150, 70), bcolor( 90,126, 58), bcolor(150,108, 64));
+    reg(PROP_TOOL_RACK,"Tool Rack",    propIsFurniture(PROP_TOOL_RACK), true, L::None, false, 0, bcolor(150,108, 64), bcolor(120,124,134), bcolor( 96, 66, 38));
 
     // Щебень — между камнем и землёй и по цвету, и по светлоте:
     // осыпь под скалой обязана читаться переходом, а не пятном.
