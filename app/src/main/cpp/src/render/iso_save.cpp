@@ -89,7 +89,7 @@ std::string saveIsoSnapshot(const char* internalDataPath,
 
     const std::string name = isoFileName(centerX, centerZ, sizeBlocks,
                                          view, unixTime);
-    const std::string path = dir + "/" + name;
+    std::string path = dir + "/" + name;
     if (!writePngFile(path.c_str(), rgb, w, h)) return {};
     LOGI("снимок сохранён: %s (%ux%u)", path.c_str(), w, h);
     return path;

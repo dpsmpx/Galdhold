@@ -504,15 +504,18 @@ void UiSystem::drawHudHints() {
             hudHintCur_ = -1;
             hudHintWait_ = HUD_HINT_GAP_S;
         }
-    } else if ((hudHintWait_ -= dt) <= 0.f) {
-        hudHintWait_ = 0.f;
-        for (u32 k : HUD_HINT_ORDER)
-            if (on[k] && !(seen & (1u << k))) {
-                hudHintCur_ = (i32)k;
-                hudHintT_ = 0.f;
-                mark(k);
-                break;
-            }
+    } else {
+        hudHintWait_ -= dt;
+        if (hudHintWait_ <= 0.f) {
+            hudHintWait_ = 0.f;
+            for (u32 k : HUD_HINT_ORDER)
+                if (on[k] && !(seen & (1u << k))) {
+                    hudHintCur_ = (i32)k;
+                    hudHintT_ = 0.f;
+                    mark(k);
+                    break;
+                }
+        }
     }
     if (hudHintCur_ >= 0) {
         const u32 c = (u32)hudHintCur_;

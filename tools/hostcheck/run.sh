@@ -30,6 +30,8 @@
 #   ./tools/hostcheck/run.sh --coverage — покрытие проверок движка и игры
 #                                         (llvm-cov, coverage.py): отчёт
 #                                         в build/coverage, без порога
+#   ./tools/hostcheck/run.sh --tidy     — clang-tidy с узким набором
+#                                         (tidy.sh, clang-tidy.yaml)
 #   ./tools/hostcheck/run.sh --brief    — с любым ключом: журнал — в
 #                                         build/logs, на экран — итог
 #                                         (brief.py)
@@ -77,6 +79,7 @@ SYNTAX_ONLY=0
 DEPS_ONLY=0
 TSAN_ONLY=0
 COVERAGE_ONLY=0
+TIDY_ONLY=0
 MODE=all
 for arg in "$@"; do
     case "$arg" in
@@ -86,7 +89,8 @@ for arg in "$@"; do
         --deps)   DEPS_ONLY=1 ;;
         --tsan)   TSAN_ONLY=1 ;;
         --coverage) COVERAGE_ONLY=1 ;;
-        *) echo "hostcheck: неизвестный ключ $arg (есть --engine, --game, --syntax, --deps, --tsan, --coverage, --affected, --brief)"; exit 2 ;;
+        --tidy)   TIDY_ONLY=1 ;;
+        *) echo "hostcheck: неизвестный ключ $arg (есть --engine, --game, --syntax, --deps, --tsan, --coverage, --tidy, --affected, --brief)"; exit 2 ;;
     esac
 done
 
@@ -154,6 +158,14 @@ if [ "$TSAN_ONLY" -eq 1 ]; then
     fi
     echo "✓ ThreadSanitizer: гонок не найдено"
     exit 0
+fi
+
+# ---- --tidy: clang-tidy с узким набором ----
+# Отдельным ключом: около 15 минут на четырёх ядрах (tidy.sh). Набор и
+# исключения с причинами — clang-tidy.yaml; находка — провал.
+if [ "$TIDY_ONLY" -eq 1 ]; then
+    echo "==> clang-tidy (bugprone-*, performance-*)..."
+    exec "$PROJ/tools/hostcheck/tidy.sh"
 fi
 
 # ---- --coverage: покрытие проверок ----

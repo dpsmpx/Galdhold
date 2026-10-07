@@ -1456,6 +1456,7 @@ std::vector<SettlementId> Settlements::saved() const {
     std::set<RegionId> touched;
     for (const auto& [id, s] : built_) if (s.touched) touched.insert(regionOf(id));
     std::vector<SettlementId> ids;
+    ids.reserve(pending_.size() + built_.size());
     for (const auto& [id, d] : pending_) ids.push_back(id);
     for (const auto& [id, s] : built_) if (touched.count(regionOf(id))) ids.push_back(id);
     std::sort(ids.begin(), ids.end());

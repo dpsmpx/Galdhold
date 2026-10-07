@@ -240,7 +240,10 @@ std::vector<std::string> listExports(const std::string& dir) {
         const usize n = name.size();
         if (n <= extLen) continue;
         if (std::strcmp(name.c_str() + (n - extLen), EXPORT_EXT) != 0) continue;
-        out.push_back(dir + "/" + name);
+        std::string path = dir;
+        path += '/';
+        path += name;
+        out.push_back(std::move(path));
     }
     std::sort(out.begin(), out.end());
     return out;

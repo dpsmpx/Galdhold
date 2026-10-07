@@ -7,7 +7,9 @@
 #include "../data/toml.h"
 #include <cstdarg>
 #include <cstdio>
+#include <algorithm>
 #include <cstring>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -768,7 +770,7 @@ static const char* RU[STR_KEY_COUNT] = {
 // Localization
 // ============================================================
 Localization::Localization() {
-    std::memcpy(table_, en::EN, sizeof(table_));
+    std::copy(std::begin(en::EN), std::end(en::EN), table_);
     current_ = Language::English;
 
     // Регистрируем текстовые имена для отладки.
@@ -783,11 +785,11 @@ Localization& Localization::instance() {
 }
 
 void Localization::buildEnglish() {
-    std::memcpy(table_, en::EN, sizeof(table_));
+    std::copy(std::begin(en::EN), std::end(en::EN), table_);
 }
 
 void Localization::buildRussian() {
-    std::memcpy(table_, ru::RU, sizeof(table_));
+    std::copy(std::begin(ru::RU), std::end(ru::RU), table_);
 }
 
 void Localization::setLanguage(Language l) {
