@@ -2883,9 +2883,12 @@ void testPlayerBuiltStations() {
         for (u8 v = 0; v < kinds; ++v)
             same &= world::stationVariantOf(world::stationBlockOf(v)) == v &&
                     render::buildFloraModel(world::FloraKind::Station, v, 0).cells ==
+                    items::placedBlockModel(world::stationBlockOf(v), -1).cells;
+        for (u8 v = 0; v < 4; ++v)
+            same &= items::placedBlockModel(world::stationBlockOf(v), -1).cells ==
                     items::itemModel(items::placedModelItem(world::stationBlockOf(v))).cells;
-        check(kinds == 4 && same,
-              "в мире — та же модель, что на значке: три станка и алтарь");
+        check(kinds == 4 + world::PROP_COUNT && same,
+              "в мире — та же модель, что на значке: три станка и алтарь; вещи — своя");
         check(world::floraClass(world::FloraKind::Station) == world::FloraClass::Tree &&
               render::floraSway(world::FloraKind::Station) == 0.f,
               "станок виден до тумана и не качается на ветру");

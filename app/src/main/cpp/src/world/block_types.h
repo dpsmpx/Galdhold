@@ -83,6 +83,31 @@ enum BlockId : u16 {
     /// имущество деревни, унести его нельзя.
     ENCHANT_ALTAR = 28,
 
+    // ---- Вещи интерьеров ----
+    //
+    // Мебель, утварь и декор домов, руин и подземелий (ROADMAP,
+    // «Наполнение интерьеров»): блок в сетке мира, невидимый для
+    // мешера, — рисует его воксельная модель (items::propModel), как
+    // станок. Что вещь такое — content/props.toml (world/prop_catalog.h), как
+    // расставлена — генератор (world::furnishHouse). Сущности ни на одну
+    // вещь не заводится.
+    PROP_TABLE = 29,
+    PROP_CHAIR,
+    PROP_BENCH,
+    PROP_BED,
+    PROP_CHEST,
+    PROP_SHELF,
+    PROP_BARREL,
+    PROP_CRATE,
+    PROP_SACK,
+    PROP_BUCKET,
+    PROP_HEARTH,
+    PROP_BOOKS,
+    PROP_DISHES,
+    PROP_CANDLE,
+    PROP_HERBS,
+    PROP_TOOL_RACK,
+
     /// Количество заданных ID. Служит верхней границей для таблиц,
     /// индексируемых блоком (атлас текстур, block→item).
     BLOCK_COUNT
@@ -101,10 +126,15 @@ inline bool isStationBlock(u16 b) {
     return b == WORKBENCH || b == ANVIL || b == ALCHEMY_TABLE;
 }
 
-/// Блок, который рисуется моделью предмета во весь блок: станки и
-/// алтарь (world::collectBlockModels).
+/// Вещь интерьера (PROP_TABLE..PROP_TOOL_RACK).
+inline bool isPropBlock(u16 b) { return b >= PROP_TABLE && b <= PROP_TOOL_RACK; }
+/// Сколько вещей интерьеров.
+constexpr u16 PROP_COUNT = PROP_TOOL_RACK - PROP_TABLE + 1;
+
+/// Блок, который рисуется моделью предмета во весь блок: станки,
+/// алтарь и вещи интерьеров (world::collectBlockModels).
 inline bool isModelBlock(u16 b) {
-    return isStationBlock(b) || b == ENCHANT_ALTAR;
+    return isStationBlock(b) || b == ENCHANT_ALTAR || isPropBlock(b);
 }
 
 /// Каким инструментом блок берётся.

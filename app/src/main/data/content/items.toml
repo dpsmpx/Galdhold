@@ -45,12 +45,14 @@
 # Ставятся в мир. Станки носят по одному-два, стоят они как собранный
 # инструмент.
 
+# Очаг интерьера — сложен из камня, им и разбирается.
 [stone]
 name = "Stone"
 kind = "block"
 stack = 64
 value = 1
 block = "stone"
+also_from = ["prop_hearth"]
 
 [dirt]
 name = "Dirt"
@@ -75,14 +77,16 @@ stack = 64
 value = 1
 block = "sand"
 
-# Ствол дерева рубится древесиной.
+# Ствол дерева рубится древесиной, деревянная мебель интерьеров
+# (content/props.toml) разбирается ею же.
 [wood]
 name = "Wood"
 kind = "block"
 stack = 64
 value = 2
 block = "wood"
-also_from = ["trunk"]
+also_from = ["trunk", "prop_table", "prop_chair", "prop_bench", "prop_bed", "prop_chest",
+             "prop_shelf", "prop_barrel", "prop_crate", "prop_tool_rack"]
 
 # Листья — материал, а не блок: крона в руки не идёт (решение автора,
 # 3 октября 2026). С листвы и срубленного дерева падают листья и палки

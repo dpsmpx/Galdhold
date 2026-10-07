@@ -186,6 +186,7 @@ add_library(native-lib SHARED
     # Мир: генерация, поселения, погода, огонь
     src/world/biome.cpp
     src/world/block_types.cpp
+    src/world/prop_catalog.cpp
     src/world/chunk_manager.cpp
     src/world/enchant_altar.cpp
     src/world/features.cpp

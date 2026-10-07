@@ -56,23 +56,27 @@ enum class FloraKind : u8 {
     /// (world::collectBlockModels). Вариант 0 — на полу, 1 — на стене,
     /// в железной скобе (TORCH_ON_WALL, world::torchWall).
     Torch,
-    /// Станок ремесла (world::WORKBENCH, ANVIL, ALCHEMY_TABLE) или
-    /// алтарь зачарования (ENCHANT_ALTAR): вариант — какой. Тоже модель
-    /// предмета.
+    /// Станок ремесла (world::WORKBENCH, ANVIL, ALCHEMY_TABLE), алтарь
+    /// зачарования (ENCHANT_ALTAR) или вещь интерьера (PROP_*): вариант
+    /// — какой. Станок и алтарь — модель предмета, вещь — своя модель
+    /// (items::propModel), повёрнутая по соседям (propQuarter).
     Station,
     Count
 };
 
-/// Блок станка или алтаря по варианту записи и обратно.
+/// Блок станка, алтаря или вещи по варианту записи и обратно: 0–2 —
+/// станки, 3 — алтарь, дальше — вещи интерьеров по порядку PROP_*.
 inline u16 stationBlockOf(u8 variant) {
     switch (variant) {
         case 0:  return WORKBENCH;
         case 1:  return ANVIL;
         case 2:  return ALCHEMY_TABLE;
-        default: return ENCHANT_ALTAR;
+        case 3:  return ENCHANT_ALTAR;
+        default: return variant - 4u < PROP_COUNT ? (u16)(PROP_TABLE + (variant - 4u)) : ENCHANT_ALTAR;
     }
 }
 inline u8 stationVariantOf(u16 block) {
+    if (isPropBlock(block)) return (u8)(4u + (block - PROP_TABLE));
     return block == WORKBENCH ? 0 : block == ANVIL ? 1 : block == ALCHEMY_TABLE ? 2 : 3;
 }
 
@@ -83,7 +87,7 @@ constexpr u8 FLORA_VARIANTS[(u32)FloraKind::Count] = {
     3, 2, 4, 2,            // трава, цветы (4 цвета), тростник
     2, 3, 2, 1, 2,         // камни, коряга, пень, грибы
     2,                     // факел: на полу, на стене
-    4,                     // станки: верстак, наковальня, алхимия; алтарь
+    4 + PROP_COUNT,        // станки: верстак, наковальня, алхимия; алтарь; вещи
 };
 
 inline FloraClass floraClass(FloraKind k) {
@@ -124,6 +128,25 @@ i32 torchWall(SolidFn&& solid, i32 x, i32 y, i32 z) {
     for (i32 q = 0; q < 4; ++q)
         if (solid(x + SIDE[q][0], y, z + SIDE[q][1])) return q;
     return TORCH_ON_FLOOR;
+}
+
+/// Куда повёрнута вещь интерьера. Блок поворота не хранит — его дают
+/// соседи, как факелу: модель вещи стоит спиной в −Z (кровать
+/// изголовьем, полка и стойка — к стене, стул — спинкой), четверть —
+/// как у torchWall. Стул и лавка — лицом к соседнему столу; прочее —
+/// спиной к первой твёрдой стене (не вещи) в порядке −Z, −X, +Z, +X;
+/// ни того ни другого — четверть 0.
+template <class VoxelFn>
+u32 propQuarter(VoxelFn&& voxel, u16 block, i32 x, i32 y, i32 z) {
+    constexpr i32 SIDE[4][2] = { { 0, -1 }, { -1, 0 }, { 0, 1 }, { 1, 0 } };
+    if (block == PROP_CHAIR || block == PROP_BENCH)
+        for (u32 q = 0; q < 4; ++q)
+            if (voxel(x + SIDE[q][0], y, z + SIDE[q][1]) == PROP_TABLE) return (q + 2u) & 3u;
+    for (u32 q = 0; q < 4; ++q) {
+        const u16 b = voxel(x + SIDE[q][0], y, z + SIDE[q][1]);
+        if (b != UNKNOWN && b != AIR && !isPropBlock(b) && blocks().get(b).isSolid) return q;
+    }
+    return 0;
 }
 
 /// Есть ли у вида ствол в сетке мира (рубится, держит столкновение).

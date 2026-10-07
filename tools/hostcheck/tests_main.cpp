@@ -219,6 +219,7 @@ void testIdentityKeys();
 void testMobArchetypes();
 void testMobGroups();
 void testSettlementSituation();
+void testPropCatalog();
 void testVillageHousesAreBuildings();
 void testVillagesDifferFromEachOther();
 void testBlockEconomy();
@@ -488,6 +489,7 @@ int main(int argc, char** argv) {
     RUN(testIdentityKeys);
     RUN(testSettlementState);
     RUN(testSettlementSituation);
+    RUN(testPropCatalog);
     RUN(testSettlementTime);
     RUN(testSettlementEvents);
     RUN(testSettlementsAreIndependent);

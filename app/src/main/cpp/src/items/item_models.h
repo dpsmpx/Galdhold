@@ -53,7 +53,17 @@ const render::VoxelModel& wallTorchModel();
 bool placedModelBox(u16 blockId, i32 wall, glm::vec3& lo, glm::vec3& hi);
 
 /// Каким предметом рисуется поставленный блок: факел, станки.
-/// ITEM_NONE — блок рисуется гранями.
+/// ITEM_NONE — блок рисуется гранями (или это вещь интерьера — у неё
+/// своя модель, propModel).
 u16 placedModelItem(u16 blockId);
+
+/// Модель вещи интерьера (world::PROP_*): спиной в −Z, во всю высоту
+/// блока. Не вещь — пустая модель.
+const render::VoxelModel& propModel(u16 blockId);
+
+/// Модель поставленного блока, который рисуется моделью: вещь —
+/// propModel, факел на стене (wall ≥ 0) — wallTorchModel, станок —
+/// модель его предмета.
+const render::VoxelModel& placedBlockModel(u16 blockId, i32 wall);
 
 } // namespace items

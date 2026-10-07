@@ -3850,8 +3850,12 @@ void testFloraModels() {
             if (tree && kind != FloraKind::Cactus && (h < 3.f || h > 8.5f)) ++badHeight;
             if ((kind == FloraKind::Grass || kind == FloraKind::Flowers ||
                  kind == FloraKind::Pebbles || kind == FloraKind::Mushroom) && h > 1.f) ++badHeight;
-            if (meshes[idx * render::FLORA_LODS].quadCount() > 700) ++heavy;
-            if (tree && meshes[idx * render::FLORA_LODS + render::FLORA_LODS - 1].quadCount() > 80) ++heavy;
+            const usize near = meshes[idx * render::FLORA_LODS].quadCount();
+            const usize far = meshes[idx * render::FLORA_LODS + render::FLORA_LODS - 1].quadCount();
+            if (near > 700 || (tree && far > 80)) {
+                if (heavy++ < 6) std::printf("       тяжёлая: вид %u, вариант %u — квадов %zu, у горизонта %zu\n",
+                                          k, (unsigned)v, near, far);
+            }
             for (u32 l = 0; l < render::FLORA_LODS; ++l)
                 quadsByLod[l] += meshes[idx * render::FLORA_LODS + l].quadCount();
             if (!tree) continue;
@@ -5983,5 +5987,198 @@ void testGenLayers() {
               mainSrc.find("jobs::gJobs.submit(&runGenLayerJob", t) != std::string::npos &&
               mainSrc.find("setGenLayerImage(genLayerTex.view()", t) != std::string::npos,
               "игра считает карту задачей в фоне и показывает её на экране");
+    }
+}
+
+// ------------------------------------------------------------
+// Вещи интерьеров: каталог и блоки-модели (ROADMAP, «Наполнение
+// интерьеров», шаги 1 и 2).
+//
+// Вещь — блок в сетке мира, невидимый для мешера: рисует её модель
+// записью чанка, как станок, без сущности. Каталог (content/props.toml)
+// говорит, что вещь такое: мебель или мелочь, где может стоять и о чём
+// говорит. Столкновение — у блока: мир один, загружено содержимое или
+// нет; каталог с ним сверяется.
+// ------------------------------------------------------------
+void testPropCatalog() {
+    group("вещи интерьеров: каталог props.toml, модель, поворот, добыча");
+    using namespace world;
+    char m[192];
+
+    // ---- Каталог прочитан: каждая вещь, и всё у неё есть ----
+    {
+        int bad = 0;
+        for (u16 b = PROP_TABLE; b <= PROP_TOOL_RACK; ++b) {
+            const PropDef& d = props().get(b);
+            const bool furniture = d.category == PropCategory::Furniture;
+            const bool ok = d.name[0] && d.places && d.meanings &&
+                            furniture == (blocks().get(b).isSolid != 0) &&
+                            d.solid == furniture &&
+                            propByKey(propKey(b)) == b && blockByKey(blockKey(b)) == b;
+            if (!ok) {
+                ++bad;
+                std::snprintf(m, sizeof(m), "вещь «%s» (%u) описана не целиком", propKey(b), (unsigned)b);
+                check(false, m);
+            }
+        }
+        std::snprintf(m, sizeof(m), "описана каждая из %u вещей: имя, место, смысл, мебель твёрдая",
+                      (unsigned)PROP_COUNT);
+        check(bad == 0, m);
+        check(!props().get(STONE).name[0] && propByKey("stone") == AIR && !propKey(STONE)[0],
+              "не вещь — пустая запись");
+        check(props().get(PROP_BOOKS).places == PLACE_TABLE &&
+              props().get(PROP_SHELF).places == PLACE_WALL &&
+              (props().get(PROP_HEARTH).meanings & MEAN_KITCHEN) &&
+              (props().get(PROP_TOOL_RACK).meanings & MEAN_FORGE),
+              "книги — на столе, полка — у стены, очаг — кухня, стойка — кузня");
+    }
+
+    // ---- Ошибки файла: чужая вещь, забытая, неверное место, мебель-мелочь ----
+    {
+        struct Mem : platform::Assets {
+            std::string text;
+            bool read(const char*, std::vector<u8>& out) const override {
+                out.assign(text.begin(), text.end());
+                return true;
+            }
+        } mem;
+        mem.text = "[throne]\nname = \"Throne\"\n"
+                   "[table]\nname = \"Table\"\ncategory = \"furniture\"\nplace = [\"ceiling\"]\n"
+                   "meaning = [\"home\"]\n"
+                   "[sack]\nname = \"Sack\"\ncategory = \"furniture\"\nplace = [\"floor\"]\n"
+                   "meaning = [\"store\"]\nweight = 3\n";
+        data::Errors err;
+        check(!PropRegistry::load(mem, err), "файл с ошибками не проходит");
+        bool foreign = false, forgotten = false, place = false, kind = false, field = false;
+        for (const std::string& e : err.list()) {
+            foreign   |= e.find("throne") != std::string::npos;
+            forgotten |= e.find("[chair] не описана") != std::string::npos;
+            place     |= e.find("ceiling") != std::string::npos;
+            kind      |= e.find("сквозной") != std::string::npos;
+            field     |= e.find("weight") != std::string::npos;
+        }
+        check(foreign && forgotten, "названы и чужая вещь, и забытая");
+        check(place, "место не из перечня — ошибка с его именем");
+        check(kind, "сквозную вещь мебелью не назвать: столкновение решает блок");
+        check(field, "незнакомое поле — ошибка");
+        check(blocks().get(PROP_SACK).isSolid == 0, "и файл блок не переделал");
+
+        // Вернуть настоящий каталог: реестр общий для всех проверок.
+        const platform::DirAssets gameData({ "app/src/main/data" });
+        data::Errors again;
+        check(PropRegistry::load(gameData, again), "настоящий файл читается снова");
+    }
+
+    // ---- Модель: у каждой вещи — своя, в пределах блока ----
+    {
+        const i32 full = (i32)std::lround(1.f / render::MODEL_VOXEL);
+        int empty = 0, tooBig = 0;
+        for (u16 b = PROP_TABLE; b <= PROP_TOOL_RACK; ++b) {
+            const render::VoxelModel& md = items::propModel(b);
+            u32 n = 0;
+            for (i32 y = 0; y < md.sy; ++y)
+                for (i32 z = 0; z < md.sz; ++z)
+                    for (i32 x = 0; x < md.sx; ++x) n += md.solid(x, y, z) ? 1u : 0u;
+            if (n == 0) ++empty;
+            if (md.sx > full || md.sy > full || md.sz > full) ++tooBig;
+            if (&items::placedBlockModel(b, -1) != &md) ++empty;
+        }
+        check(empty == 0, "у каждой вещи — непустая модель, и рисуется именно она");
+        check(tooBig == 0, "модель вещи — в пределах своего блока");
+        check(items::propModel(PROP_TABLE).sy == full,
+              "стол — во всю высоту блока: мелочь в блоке над ним стоит на столешнице");
+        const render::VoxelModel& shelf = items::propModel(PROP_SHELF);
+        bool backAtWall = false, frontEmpty = true;
+        for (i32 y = 0; y < shelf.sy; ++y)
+            for (i32 x = 0; x < shelf.sx; ++x) {
+                backAtWall |= shelf.solid(x, y, 0);
+                frontEmpty &= !shelf.solid(x, y, shelf.sz - 1);
+            }
+        check(shelf.sz == full && backAtWall && frontEmpty,
+              "полка — спиной у края −Z сетки во всю глубину блока: стоит у стены, а не посреди");
+        check(items::propModel(STONE).sx == 0, "не вещь — пустая модель");
+
+        glm::vec3 lo, hi;
+        check(items::placedModelBox(PROP_CHEST, -1, lo, hi) && hi.y > 0.f && hi.y <= 1.f,
+              "рамка цели вещи — по её модели, в пределах блока");
+    }
+
+    // ---- Запись чанка: вещь — модель со своим вариантом и поворотом ----
+    {
+        int bad = 0;
+        for (u16 b = PROP_TABLE; b <= PROP_TOOL_RACK; ++b) {
+            const u8 v = stationVariantOf(b);
+            if (stationBlockOf(v) != b || v >= FLORA_VARIANTS[(u32)FloraKind::Station]) ++bad;
+        }
+        for (u8 v = 0; v < 4; ++v)
+            if (stationVariantOf(stationBlockOf(v)) != v) ++bad;
+        check(bad == 0, "вариант записи ↔ блок: станки, алтарь и каждая вещь — туда и обратно");
+
+        // Комната 8×8 в чанке: стены по краю, стол посередине, стул к
+        // нему с +X, полка у стены −Z, сундук у стены +X.
+        static u16 grid[CHUNK_SIZE][CHUNK_SIZE_Y][CHUNK_SIZE];
+        std::memset(grid, 0, sizeof(grid));
+        for (i32 z = 0; z < 8; ++z)
+            for (i32 x = 0; x < 8; ++x)
+                for (i32 y = 1; y <= 4; ++y)
+                    if (x == 0 || z == 0 || x == 7 || z == 7) grid[x][y][z] = STONE;
+        for (i32 z = 0; z < 8; ++z)
+            for (i32 x = 0; x < 8; ++x) grid[x][0][z] = STONE;
+        grid[3][1][3] = PROP_TABLE;
+        grid[4][1][3] = PROP_CHAIR;
+        grid[3][2][3] = PROP_BOOKS;
+        grid[3][1][1] = PROP_SHELF;
+        grid[6][1][5] = PROP_CHEST;
+        auto voxel = [&](i32 x, i32 y, i32 z) -> u16 {
+            if (x < 0 || z < 0 || x >= CHUNK_SIZE || z >= CHUNK_SIZE) return UNKNOWN;
+            if (y < 0 || y >= CHUNK_SIZE_Y) return AIR;
+            return grid[x][y][z];
+        };
+        std::vector<FloraInstance> out;
+        collectBlockModels(voxel, out);
+        auto find = [&](u16 b) -> const FloraInstance* {
+            for (const FloraInstance& f : out)
+                if (f.kind == FloraKind::Station && stationBlockOf(f.variant) == b) return &f;
+            return nullptr;
+        };
+        const FloraInstance* chair = find(PROP_CHAIR);
+        const FloraInstance* shelf = find(PROP_SHELF);
+        const FloraInstance* chest = find(PROP_CHEST);
+        const FloraInstance* books = find(PROP_BOOKS);
+        check(out.size() == 5 && chair && shelf && chest && books && find(PROP_TABLE),
+              "каждая вещь — одна запись модели в чанке, без сущности");
+        // Четверть: 0 — спиной в −Z, 1 — в −X, 2 — в +Z, 3 — в +X.
+        // Стол у стула с −X: спинка — в +X (четверть 3), лицом к столу.
+        check(chair && chair->yaw == (3u << 6), "стул — лицом к соседнему столу");
+        check(shelf && shelf->yaw == 0, "полка — спиной к стене −Z");
+        check(chest && chest->yaw == (3u << 6), "сундук — спиной к стене +X");
+        check(books && books->y == 2, "книги — в блоке над столом");
+
+        // Стол убран — запись стула пересобирается и смотрит на стену.
+        grid[3][1][3] = AIR;
+        out.clear();
+        collectBlockModels(voxel, out);
+        chair = find(PROP_CHAIR);
+        check(chair && chair->yaw != (3u << 6), "без стола стул поворачивается по стенам");
+        grid[3][1][3] = PROP_TABLE;
+    }
+
+    // ---- Добыча: мебель разбирается материалом, мелочь — ничем ----
+    {
+        std::vector<items::ItemStack> drop;
+        items::harvestDrops(PROP_TABLE, 1, drop, 1);
+        const bool wood = drop.size() == 1 && drop[0].itemId == items::ITEM_WOOD;
+        drop.clear();
+        items::harvestDrops(PROP_HEARTH, 1, drop, 1);
+        const bool stone = drop.size() == 1 && drop[0].itemId == items::ITEM_STONE;
+        drop.clear();
+        items::harvestDrops(PROP_CANDLE, 1, drop, 1);
+        check(wood && stone && drop.empty(),
+              "стол разбирается деревом, очаг — камнем, свеча — ничем");
+        check(harvestOf(PROP_TABLE).tool == Tool::Axe && harvestOf(PROP_HEARTH).tool == Tool::Pickaxe &&
+              harvestOf(PROP_BOOKS).tool == Tool::None,
+              "мебель — топором, очаг — киркой, мелочь — рукой");
+        check(blocks().get(PROP_CANDLE).lightLevel > 0 && blocks().get(PROP_CANDLE).isSolid == 0,
+              "свеча светит и сквозная");
     }
 }

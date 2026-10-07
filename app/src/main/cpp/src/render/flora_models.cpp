@@ -694,9 +694,9 @@ VoxelModel buildFloraModel(FloraKind k, u8 variant, u32 lod, u8 sizeClass) {
     if (k == FloraKind::Torch)
         return coarsen(variant == world::TORCH_ON_WALL ? items::wallTorchModel()
                                                        : items::itemModel(items::ITEM_TORCH), lod);
-    // Станок — тоже модель своего предмета.
+    // Станок — тоже модель своего предмета, вещь интерьера — своя.
     if (k == FloraKind::Station)
-        return coarsen(items::itemModel(items::placedModelItem(world::stationBlockOf(variant))), lod);
+        return coarsen(items::placedBlockModel(world::stationBlockOf(variant), -1), lod);
     const f32 size = floraVoxelSize(k) * (f32)(1u << lod);
     const f32 scale = world::floraIsTree(k)
         ? world::FLORA_SIZE_SCALE[sizeClass < world::FLORA_SIZES ? sizeClass : 1] : 1.f;

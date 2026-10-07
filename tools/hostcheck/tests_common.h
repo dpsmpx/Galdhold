@@ -88,6 +88,7 @@
 #include "ecs/registry.h"
 #include "save/save_format.h"
 #include "world/block_types.h"
+#include "world/prop_catalog.h"
 #include "content/content.h"
 #include "world/chunk.h"
 #include "world/chunk_manager.h"

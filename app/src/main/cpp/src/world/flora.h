@@ -131,6 +131,7 @@ void collectBlockModels(VoxelFn&& voxel, std::vector<FloraInstance>& out) {
                 f.variant = station ? stationVariantOf(b) : 0;
                 f.size = 0;
                 f.offset = 0x88;   // ровно середина блока
+                if (isPropBlock(b)) f.yaw = (u8)(propQuarter(voxel, b, x, y, z) << 6);
                 if (!station) {
                     const i32 wall = torchWall(solid, x, y, z);
                     if (wall != TORCH_ON_FLOOR) {

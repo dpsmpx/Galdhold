@@ -177,6 +177,24 @@
 "Sticks" = "Палки"
 "Planks" = "Доски"
 
+# ---- Вещи интерьеров (props.toml) ----
+"Table" = "Стол"
+"Chair" = "Стул"
+"Bench" = "Лавка"
+"Bed" = "Кровать"
+"Chest" = "Сундук"
+"Shelf" = "Полка"
+"Barrel" = "Бочка"
+"Crate" = "Ящик"
+"Sack" = "Мешок"
+"Bucket" = "Ведро"
+"Hearth" = "Очаг"
+"Books" = "Книги"
+"Dishes" = "Посуда"
+"Candle" = "Свеча"
+"Drying Herbs" = "Сушёные травы"
+"Tool Rack" = "Стойка с инструментом"
+
 # ---- Навыки ----
 "Heavy Hitter" = "Тяжёлая рука"
 "Quick Strike" = "Быстрый удар"
