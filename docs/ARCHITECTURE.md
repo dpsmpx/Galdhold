@@ -629,6 +629,12 @@ Galdhold — `world::ChunkManager` (`world/chunk_manager.h`): тот же
 
 Все шаги выполняются асинхронно в **job system**.
 
+Генерация одинакова бит в бит на телефоне, Windows и Linux (Р2): файлы
+генератора не зовут libm (`dmath::`, `core/det_math.h`) и собираются со
+строгой плавающей точкой (`STRICT_FP_BEGIN`), вся игра — с
+`-ffp-contract=off`; сторожа — `check_det_fp.py` и `tools/worldhash`
+(`docs/WORLD_GENERATION.md` §9б).
+
 ### 3.2.3 Срез у начала пути
 
 Этап 3, шаг 3.11 (`world/slice.h`, `ROADMAP/AAA-ROADMAP.md` §9.1): компактный кусок

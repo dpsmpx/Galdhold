@@ -650,6 +650,16 @@ if ! python3 "$PROJ/tools/hostcheck/check_android_api.py"; then
     exit 1
 fi
 
+# ---- один мир на всех платформах ----
+# Мир по одному зерну одинаков бит в бит на телефоне, Windows и Linux
+# (DECISIONS Р2): генератор не зовёт libm платформы и собирается со
+# строгой плавающей точкой. Сам мир между платформами сравнивает
+# tools/worldhash.
+echo "==> Один мир: генератор без libm и fast-math..."
+if ! python3 "$PROJ/tools/hostcheck/check_det_fp.py"; then
+    exit 1
+fi
+
 # ---- мёртвый код ----
 # Система, написанная целиком и не вызванная никем, — болезнь, которую
 # здесь находили не раз: ассортимент торговца, уведомления квестов,
@@ -761,26 +771,40 @@ if ! "$OUT/rivercheck"; then
     exit 1
 fi
 
-# ---- один мир на Linux и Windows ----
-# Сохранение — правки поверх генерации по зерну (Р10): мир с другой
-# землёй принял бы их мимо (WINDOWS_PRODUCT_AUDIT.md, Н19). Правка
-# генератора (world/) — полный прогон, и здесь она сверяется с Windows:
-# tools/worldhash одними флагами выпуска под Linux и MinGW-w64 под Wine.
-# Без MinGW-w64 или Wine шаг пропускается со словами — их ставят пакеты
-# задания windows в build.yml (их же требует tools/windows/check.sh).
+# ---- один мир на Linux, Windows и ARM64 ----
+# Мир по одному зерну одинаков бит в бит на телефоне, Windows и Linux
+# (DECISIONS Р2): сохранение — правки поверх генерации по зерну (Р10), и
+# мир с другой землёй принял бы их мимо. Правка генератора (world/) —
+# полный прогон, и здесь он сверяется с другими целями: tools/worldhash
+# одними флагами выпуска под Linux, под MinGW-w64 в Wine и под ARM64 в
+# qemu (кодогенерация телефона: там FMA есть всегда). Без набора цели
+# она пропускается со словами — пакеты ставит хук сессии
+# (.claude/hooks/session-start.sh), те же — у задания windows в build.yml.
+WH_TARGETS=(linux)
+WH_SKIP=()
 if [ -d /usr/lib/gcc/x86_64-w64-mingw32 ] &&
    { command -v wine64 >/dev/null 2>&1 || [ -x /usr/lib/wine/wine64 ]; }; then
-    echo "==> Один мир на Linux и Windows..."
-    if ! "$PROJ/tools/worldhash/run.sh" linux windows > "$OUT/worldhash.log" 2>&1; then
-        echo "✗ Мир на Windows другой, чем на Linux:"
-        tail -20 "$OUT/worldhash.log" | sed 's/^/    /'
+    WH_TARGETS+=(windows)
+else
+    WH_SKIP+=("Windows (нет MinGW-w64 или Wine: g++-mingw-w64-x86-64-posix wine64)")
+fi
+if command -v qemu-aarch64 >/dev/null 2>&1 && [ -d /usr/aarch64-linux-gnu/lib ]; then
+    WH_TARGETS+=(arm64)
+else
+    WH_SKIP+=("ARM64 (нет qemu-aarch64 или библиотек: qemu-user libc6-arm64-cross libstdc++-13-dev-arm64-cross)")
+fi
+if [ ${#WH_TARGETS[@]} -gt 1 ]; then
+    echo "==> Один мир: ${WH_TARGETS[*]}..."
+    if ! "$PROJ/tools/worldhash/run.sh" "${WH_TARGETS[@]}" > "$OUT/worldhash.log" 2>&1; then
+        echo "✗ Мир на другой платформе не тот, что на Linux:"
+        tail -24 "$OUT/worldhash.log" | sed 's/^/    /'
         exit 1
     fi
-    echo "✓ мир Windows (под Wine) равен миру Linux: $(grep -m1 'итог' "$OUT/worldhash.log" | sed 's/^ *итог: //')"
-else
-    echo "==> Один мир на Linux и Windows: пропущено (нет MinGW-w64 или Wine;"
-    echo "    apt-get install -y g++-mingw-w64-x86-64-posix wine64)"
+    echo "✓ мир одинаков (${WH_TARGETS[*]}): $(grep -m1 'итог' "$OUT/worldhash.log" | sed 's/^ *итог: //')"
 fi
+for skip in "${WH_SKIP[@]}"; do
+    echo "! один мир: пропущено — $skip"
+done
 
 # ---- списки исходников у инструментов ----
 # Инструменты собирают игру своими списками или всеми объектами сразу,

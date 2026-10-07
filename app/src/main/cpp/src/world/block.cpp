@@ -2,6 +2,10 @@
  * @file block.cpp
  * @brief Мир: реестр блоков — свойства материала, воздух и «неизвестно».
  */
+// Генерация мира одинакова бит в бит на любой платформе (DECISIONS Р2):
+// строгая плавающая точка — до всех включений (core/det_math.h).
+#include "../core/det_math.h"
+STRICT_FP_BEGIN
 #include "block.h"
 #include "../core/log.h"
 

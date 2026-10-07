@@ -13,6 +13,7 @@
 #include "core/crashlog.h"
 #include "core/file_io.h"
 #include "core/debug_metrics.h"
+#include "core/det_math.h"
 #include "core/log_ring.h"
 #include "core/fixed_step.h"
 #include "core/job_system.h"
@@ -1223,6 +1224,85 @@ void testDebugMetricsAggregation() {
 
     c.reset(10.0);
     check(c.snapshot().seq == 0 && !c.snapshot()[A].seen(), "reset забывает всё");
+}
+
+
+// ------------------------------------------------------------
+// Математика генератора мира (core/det_math.h).
+//
+// Мир по одному зерну одинаков на телефоне, Windows и Linux (DECISIONS
+// Р2), поэтому генератор не зовёт libm. Своя математика обязана быть
+// не хуже: расхождение с точным значением больше единицы последнего
+// знака float заметно сдвинет русла и горы. Здесь — точность против
+// libm в double (её ошибка на порядки меньше, чем у float) и особые
+// значения; одинаковость между платформами — tools/worldhash.
+// ------------------------------------------------------------
+namespace {
+i32 ulpDiff(f32 a, f32 b) {
+    if (a == b) return 0;
+    if (std::isnan(a) && std::isnan(b)) return 0;
+    i32 ia, ib;
+    std::memcpy(&ia, &a, 4);
+    std::memcpy(&ib, &b, 4);
+    if ((ia < 0) != (ib < 0)) return 1 << 30;
+    return std::abs(ia - ib);
+}
+} // namespace
+
+void testDetMath() {
+    group("один мир: своя математика генератора");
+
+    // Сетки по тем диапазонам, где их зовёт генератор: углы русел и
+    // хребтов, фазы, сжатие высот, степени влажности.
+    i32 worst[6] = {};
+    for (i32 i = 0; i <= 40000; ++i) {
+        const f32 a = -1000.f + (f32)i * 0.05f;           // угол
+        const f32 e = -90.f + (f32)i * 0.0045f;            // показатель
+        const f32 p = (f32)i * 0.001f + 1e-6f;             // положительное
+        const f32 y = std::sin((f32)i) * 37.f;             // для atan2
+        worst[0] = std::max(worst[0], ulpDiff(dmath::sin(a), (f32)std::sin((f64)a)));
+        worst[1] = std::max(worst[1], ulpDiff(dmath::cos(a), (f32)std::cos((f64)a)));
+        worst[2] = std::max(worst[2], ulpDiff(dmath::exp(e), (f32)std::exp((f64)e)));
+        worst[3] = std::max(worst[3], ulpDiff(dmath::log(p), (f32)std::log((f64)p)));
+        worst[4] = std::max(worst[4], ulpDiff(dmath::pow(p, 1.25f), (f32)std::pow((f64)p, (f64)1.25f)));
+        worst[5] = std::max(worst[5], ulpDiff(dmath::atan2(y, a), (f32)std::atan2((f64)y, (f64)a)));
+    }
+    const char* names[6] = { "sin", "cos", "exp", "log", "pow", "atan2" };
+    char m[160];
+    for (i32 k = 0; k < 6; ++k) {
+        std::snprintf(m, sizeof(m), "%s — не дальше 1 ulp float от точного (худшее %d)",
+                      names[k], worst[k]);
+        check(worst[k] <= 1, m);
+    }
+
+    // Особые значения — как у libm.
+    check(dmath::sin(0.f) == 0.f && dmath::cos(0.f) == 1.f, "sin 0 = 0, cos 0 = 1");
+    check(dmath::exp(0.f) == 1.f && dmath::log(1.f) == 0.f, "e^0 = 1, ln 1 = 0");
+    check(dmath::pow(2.f, 10.f) == 1024.f && dmath::pow(5.f, 0.f) == 1.f &&
+          dmath::pow(0.f, 1.4f) == 0.f, "степени: 2^10, x^0, 0^y");
+    check(std::isnan(dmath::log(-1.f)) && std::isinf(dmath::log(0.f)) && dmath::log(0.f) < 0.f,
+          "логарифм отрицательного — не число, нуля — минус бесконечность");
+    check(dmath::exp(-200.f) == 0.f && std::isinf(dmath::exp(200.f)),
+          "экспонента за пределами float — ноль и бесконечность");
+    check(std::isnan(dmath::sin(std::numeric_limits<f32>::infinity())) &&
+          std::isnan(dmath::cos(std::numeric_limits<f32>::quiet_NaN())),
+          "синус бесконечности и косинус не числа — не число");
+    check(dmath::atan2(0.f, 1.f) == 0.f &&
+          dmath::atan2(1.f, 0.f) == (f32)1.5707963267948966 &&
+          dmath::atan2(0.f, -1.f) == (f32)3.141592653589793 &&
+          dmath::atan2(-1.f, -1.f) == (f32)-2.356194490192345,
+          "atan2 по осям и в третьей четверти");
+    check(dmath::atan2(0.f, 0.f) == 0.f, "atan2(0, 0) — ноль, как у libm");
+
+    // Тождества — на больших аргументах, где редукция угла теряет
+    // точность первой.
+    bool ident = true;
+    for (f32 x : { 1e3f, 12345.678f, 99999.5f, -54321.25f }) {
+        const f64 s = dmath::sinD((f64)x), c = dmath::cosD((f64)x);
+        if (std::fabs(s * s + c * c - 1.0) > 1e-12) ident = false;
+        if (std::fabs(s - std::sin((f64)x)) > 1e-9) ident = false;
+    }
+    check(ident, "sin² + cos² = 1 и совпадение с libm при углах до 10^5");
 }
 
 void testDebugThresholds() {
@@ -4378,6 +4458,7 @@ int main(int argc, char** argv) {
     RUN(testDebugMetricsAggregation);
     RUN(testDebugThresholds);
     RUN(testLogRing);
+    RUN(testDetMath);
     RUN(testCrashReportNamesBuild);
     RUN(testSystemInfo);
     RUN(testUiTapSurvivesRedraw);

@@ -141,6 +141,7 @@ STATIC = [
     ("Таблицы строк", ["check_localization.py"]),
     ("Обход граней", ["check_winding.py"]),
     ("Уровни Android API", ["check_android_api.py"]),
+    ("Один мир: генератор без libm и fast-math", ["check_det_fp.py"]),
     ("Мёртвый код", ["find_unused.py", "--strict"]),
 ]
 

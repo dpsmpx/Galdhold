@@ -30,15 +30,15 @@ TARGETS=("$@")
 [ ${#TARGETS[@]} -eq 0 ] && TARGETS=(linux windows)
 
 # Флаги — как у игры в выпуске (app/src/main/cpp/CMakeLists.txt,
-# tools/desktop/CMakeLists.txt): -ffast-math разрешает слияние a*b+c в
-# FMA, и на ARM64 оно происходит.
-FLAGS=(-std=c++20 -O2 -ffast-math -fno-finite-math-only -fno-exceptions -fno-rtti -w
+# tools/desktop/CMakeLists.txt), вместе с -ffp-contract=off: без него
+# -ffast-math сливает a*b+c в FMA, и на ARM64 это меняло мир.
+FLAGS=(-std=c++20 -O2 -ffast-math -fno-finite-math-only -ffp-contract=off -fno-exceptions -fno-rtti -w
        -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL
        -I"$SRC" -isystem "$TP/glm")
 SOURCES=("$PROJ/tools/worldhash/worldhash.cpp")
 for f in chunk block block_types terrain biome noise features slice hydrology landform \
          flora flora_kinds gen_layers; do SOURCES+=("$SRC/world/$f.cpp"); done
-for f in crashlog debug_metrics log_ring file_io; do SOURCES+=("$SRC/core/$f.cpp"); done
+for f in crashlog debug_metrics det_math log_ring file_io; do SOURCES+=("$SRC/core/$f.cpp"); done
 
 WINE="$(command -v wine64 || true)"
 [ -z "$WINE" ] && [ -x /usr/lib/wine/wine64 ] && WINE=/usr/lib/wine/wine64

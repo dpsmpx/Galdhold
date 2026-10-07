@@ -2,6 +2,10 @@
  * @file chunk.cpp
  * @brief Мир: чанки, процедурная генерация, биомы, структуры, цикл суток.
  */
+// Генерация мира одинакова бит в бит на любой платформе (DECISIONS Р2):
+// строгая плавающая точка — до всех включений (core/det_math.h).
+#include "../core/det_math.h"
+STRICT_FP_BEGIN
 #include "chunk.h"
 #include "../core/memory.h"
 #include "../core/log.h"

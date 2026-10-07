@@ -239,7 +239,17 @@ void testReleaseKeepsNanChecks() {
               "после -ffast-math NaN и бесконечность снова что-то значат");
         check(line.find("-O2") != std::string::npos,
               "код для телефона собирается с -O2: с -O0 замеры мерят компилятор");
+        // Один мир на всех платформах (DECISIONS Р2): слияние a*b+c в
+        // FMA на ARM64 меняло мир телефона.
+        const usize fc = line.find("-ffp-contract=off");
+        check(fc != std::string::npos && (fm == std::string::npos || fc > fm),
+              "без слияния FMA после -ffast-math: мир телефона тот же, что на компьютере");
     }
+    const std::string desk = readSource("tools/desktop/CMakeLists.txt");
+    const usize dr = desk.find("set(CMAKE_CXX_FLAGS_RELEASE");
+    check(dr != std::string::npos &&
+          desk.substr(dr, desk.find('\n', dr) - dr).find("-ffp-contract=off") != std::string::npos,
+          "компьютерная сборка (Windows) — тоже без слияния FMA");
 }
 
 // ------------------------------------------------------------

@@ -20,8 +20,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # отчёт о падении. Формат — DWARF и на Windows: CodeView (PDB) при
 # эмулируемых локальных для потока переменных (ниже) ссылается на
 # символы, которых нет, и не линкуется; tools/windows/build.sh уносит
-# символы в отдельный файл.
-set(CMAKE_CXX_FLAGS_RELEASE "-O2 -g -ffast-math -fno-finite-math-only")
+# символы в отдельный файл. -ffp-contract=off — тоже как у APK: без
+# слияния FMA мир по одному зерну тот же, что на телефоне (DECISIONS Р2).
+set(CMAKE_CXX_FLAGS_RELEASE "-O2 -g -ffast-math -fno-finite-math-only -ffp-contract=off")
 
 get_filename_component(PROJ "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 set(SRC "${PROJ}/app/src/main/cpp/src")

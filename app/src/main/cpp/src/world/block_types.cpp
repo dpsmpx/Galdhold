@@ -2,6 +2,10 @@
  * @file block_types.cpp
  * @brief Мир Galdhold: блоки игры и чем их добывают.
  */
+// Генерация мира одинакова бит в бит на любой платформе (DECISIONS Р2):
+// строгая плавающая точка — до всех включений (core/det_math.h).
+#include "../core/det_math.h"
+STRICT_FP_BEGIN
 #include "block_types.h"
 #include <array>
 #include <initializer_list>
