@@ -250,6 +250,10 @@ void testReleaseKeepsNanChecks() {
     check(dr != std::string::npos &&
           desk.substr(dr, desk.find('\n', dr) - dr).find("-ffp-contract=off") != std::string::npos,
           "компьютерная сборка (Windows) — тоже без слияния FMA");
+    // Компоновка с -ffast-math подключает crtfastmath: сброс денормалов
+    // в ноль, которого у телефона нет.
+    check(desk.find("add_link_options(\"-mno-daz-ftz\")") != std::string::npos,
+          "компьютерная сборка — без crtfastmath: денормалы как на телефоне");
 }
 
 // ------------------------------------------------------------

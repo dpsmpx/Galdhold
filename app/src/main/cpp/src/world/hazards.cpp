@@ -44,13 +44,15 @@ void trapPointsNear(const glm::vec3& around, u64 worldSeed,
             // ---- Подземелье: ловушки в коридоре ----
             //
             // Коридор идёт из середины в ту же сторону, что и у
-            // stampDungeon: угол считается из того же seed. Второй
-            // копии правила здесь нет — есть тот же расчёт от того
-            // же числа, и разойтись им нечем.
+            // stampDungeon: тот же вызов от того же зерна
+            // (world::dungeonCorridor). Своя копия расчёта здесь
+            // расходилась с генератором: он считается строго
+            // (STRICT_FP_BEGIN), а этот файл — с -ffast-math.
             const world::DungeonSite d = world::dungeonAt(sx, sz, worldSeed);
             if (d.exists) {
-                const f32 angle = (f32)(d.seed & 0xFFFF) / 65535.f * 6.28318f;
-                const f32 ax = std::cos(angle), az = std::sin(angle);
+                f32 ax = 0.f, az = 0.f;
+                i32 corridorLen = 0;
+                world::dungeonCorridor(d.seed, ax, az, corridorLen);
                 // Через каждые десять шагов stampDungeon вырезает
                 // комнату — ловушку ставим на подходе к ней, в
                 // коридоре, а не в самой комнате: в комнате её

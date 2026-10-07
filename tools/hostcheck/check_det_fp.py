@@ -25,20 +25,75 @@ import os
 import re
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from check_android_api import strip_noise          # noqa: E402
-
 PROJ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SRC = os.path.join(PROJ, 'app', 'src', 'main', 'cpp', 'src')
 WORLDHASH = os.path.join(PROJ, 'tools', 'worldhash', 'run.sh')
 
+# Сверх списка worldhash: вход генерации в игре и места угодий и жителей
+# деревни, которые тоже выводятся из зерна (docs/WORLD_GENERATION.md §9б).
+# Они проверяются сами, без своих заголовков: те тянут анимацию и время
+# суток, к миру не относящиеся.
+EXTRA = ['world/chunk_manager.cpp', 'settlement/settlement.cpp']
+
 # Функции, результат которых у каждой libm свой. sqrt, floor, fabs,
-# fmod, lround и подобные IEEE задаёт однозначно — они разрешены.
+# fmod, lround и подобные IEEE задаёт однозначно — они разрешены. fma
+# тоже однозначна по стандарту, но там, где её нет в процессоре (x86
+# без FMA), её считает libm — и не у всех верно.
 LIBM = ('sin', 'cos', 'tan', 'exp', 'exp2', 'expm1', 'log', 'log2', 'log10', 'log1p',
         'pow', 'atan', 'atan2', 'asin', 'acos', 'sinh', 'cosh', 'tanh', 'asinh', 'acosh',
-        'atanh', 'cbrt', 'hypot', 'erf', 'erfc', 'tgamma', 'lgamma', 'sincos')
-CALL = re.compile(r'(?:\bstd::|\bglm::|(?<![\w:.>]))(' + '|'.join(LIBM) + r')f?\s*\(')
+        'atanh', 'cbrt', 'hypot', 'erf', 'erfc', 'tgamma', 'lgamma', 'sincos', 'fma')
+# Функции glm, которые сами зовут libm (тригонометрия поворотов и
+# проекций).
+GLM = LIBM + ('rotate', 'rotateX', 'rotateY', 'rotateZ', 'angleAxis', 'eulerAngles', 'slerp',
+              'perspective', 'perspectiveFov', 'infinitePerspective', 'angle', 'axis',
+              'orientedAngle', 'yaw', 'pitch', 'roll')
+NAMES = '|'.join(LIBM)
+PATTERNS = [
+    # std::sin — и вызов, и адрес (&std::sin).
+    re.compile(r'\bstd::(' + NAMES + r')f?\b'),
+    # ::sinf( — глобальная функция C.
+    re.compile(r'(?<![\w:])::(' + NAMES + r')f?\s*\('),
+    # sin( без квалификатора (dmath::sin, x.sin, p->sin — не то).
+    re.compile(r'(?<![\w:.>])(' + NAMES + r')f?\s*\('),
+    re.compile(r'\bglm::(' + '|'.join(GLM) + r')\b'),
+]
 INCLUDE = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.M)
+
+
+# Число, к которому прилипает апостроф-разделитель: 1'000, 0xFF'FF, 1'000'000.
+DIGITS = re.compile(r"(?<![\w.'])[0-9][0-9A-Fa-fxXbB.']*$")
+
+
+def strip(text):
+    """Комментарии, строки и символы — пробелами, переводы строк
+    остаются: номер строки находки — настоящий. Апостроф между цифрами
+    (1'000) — разделитель разрядов, а не начало символа."""
+    out, i, n = [], 0, len(text)
+
+    def blank(chunk):
+        out.append(''.join('\n' if c == '\n' else ' ' for c in chunk))
+
+    while i < n:
+        c = text[i]
+        if text.startswith('//', i):
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            blank(text[i:j]); i = j
+        elif text.startswith('/*', i):
+            j = text.find('*/', i + 2)
+            j = n if j < 0 else j + 2
+            blank(text[i:j]); i = j
+        elif c == "'" and i + 1 < n and text[i + 1].isalnum() and DIGITS.search(text[max(0, i - 40):i]):
+            out.append(' '); i += 1          # разделитель разрядов
+        elif c in '"\'':
+            j = i + 1
+            while j < n and text[j] != c and text[j] != '\n':
+                j += 2 if text[j] == '\\' else 1
+            j = min(n, j + 1)
+            blank(text[i:j]); i = j
+        else:
+            out.append(c); i += 1
+    return ''.join(out)
 
 
 def generator_files():
@@ -94,7 +149,7 @@ def main():
     if len(gen) < 5:
         print('✗ один мир: не разобран список файлов генератора в tools/worldhash/run.sh')
         return 1
-    files = gen + ['core/det_math.cpp']
+    files = gen + EXTRA + ['core/det_math.cpp']
 
     for rel in files:
         if not os.path.isfile(os.path.join(SRC, rel)):
@@ -105,21 +160,26 @@ def main():
                           f'#include "../core/det_math.h" и STRICT_FP_BEGIN — до остальных включений')
 
     # Файлы генератора и наши заголовки, которые они включают (транзитивно).
-    seen, todo = set(), [f for f in files if os.path.isfile(os.path.join(SRC, f))]
+    seen = set(f for f in EXTRA if os.path.isfile(os.path.join(SRC, f)))
+    todo = [f for f in gen + ['core/det_math.cpp'] if os.path.isfile(os.path.join(SRC, f))]
     while todo:
         rel = todo.pop()
         if rel in seen:
             continue
         seen.add(rel)
-        todo += [i for i in includes_of(rel) if i not in seen]
+        todo += [i for i in includes_of(rel) if i not in seen and i not in EXTRA]
     for rel in sorted(seen):
         if rel.startswith('core/det_math.'):
             continue
-        text = strip_noise(open(os.path.join(SRC, rel), encoding='utf-8').read())
-        for m in CALL.finditer(text):
+        text = strip(open(os.path.join(SRC, rel), encoding='utf-8').read())
+        hits = {}
+        for pat in PATTERNS:
+            for m in pat.finditer(text):
+                hits.setdefault(m.start(1), m)
+        for _, m in sorted(hits.items()):
             line = text.count('\n', 0, m.start()) + 1
             errors.append(f'{rel}:{line}: {m.group(0).strip()} — функция libm в генераторе мира: '
-                          f'у каждой платформы она своя; нужна dmath::{m.group(1)} (core/det_math.h)')
+                          f'у каждой платформы она своя; нужна dmath:: (core/det_math.h)')
 
     wh = open(WORLDHASH, encoding='utf-8').read()
     if '-ffp-contract=off' not in wh:

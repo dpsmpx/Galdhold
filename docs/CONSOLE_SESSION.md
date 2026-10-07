@@ -88,18 +88,21 @@ sudo apt-get install -y clang libclang-rt-dev cmake ninja-build zlib1g-dev libvu
 ./tools/hostcheck/run.sh --deps
 ```
 
-Список пакетов — тот же, что в самом хуке; если он там поменяется,
-поменяется и здесь.
+Список пакетов — обязательный список хука (`PKGS`); если он там
+поменяется, поменяется и здесь.
 
 Для `tools/windows/build.sh` и `tools/windows/check.sh` (их требует
-`CLAUDE.md` после правок `core/`, `platform/`, `save/` и сборки) нужен
-ещё набор MinGW, LLD и Wine. Хук его не ставит — ни в консоли, ни в
-облаке, — поэтому тоже руками (список — из заголовков самих
-сценариев):
+`CLAUDE.md` после правок `core/`, `platform/`, `save/` и сборки) и для
+цели `arm64` у `tools/worldhash` (мир телефона против мира компьютера,
+`DECISIONS.md`, Р2) нужен ещё набор MinGW, LLD, Wine и qemu — список
+хука «по желанию» (`OPT_PKGS`). В облаке хук ставит и его, но его сбой
+сессию не останавливает; в консоли — руками:
 
 ```
-sudo apt-get install -y lld llvm g++-mingw-w64-x86-64-posix python3 wine64
+sudo apt-get install -y lld llvm g++-mingw-w64-x86-64-posix wine64 qemu-user libc6-arm64-cross libstdc++-13-dev-arm64-cross
 ```
+
+Без него hostcheck пропускает эти шаги со словами «пропущено».
 
 **Перед каждой сессией** — тот же хук, запущенный вручную. Пакеты он уже
 найдёт, `third_party` сверит и напечатает ветки с невлитой работой:
@@ -237,7 +240,7 @@ claude --resume
 | Хук начала сессии | запускается сам | вручную, шаг 4 |
 | Пакеты и `third_party` | ставит хук | шаг 4, один раз |
 | Доступ к GitHub | через посредника сессии | свои ключи или токен git |
-| Windows-проверки (`tools/windows/*`) | пакеты MinGW и Wine — руками, хук их не ставит | то же, шаг 4 |
+| Windows-проверки (`tools/windows/*`) и цель `arm64` у `worldhash` | MinGW, Wine и qemu ставит хук (по желанию: сбой не останавливает) | руками, шаг 4 |
 | Правила `CLAUDE.md` | те же | те же: пуш после каждого куска, PR всегда, hostcheck перед коммитом |
 
 ## Источники

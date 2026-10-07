@@ -40,6 +40,14 @@ add_compile_options("-ffile-prefix-map=${PROJ}/=")
 # (им собираются Windows и hostcheck); с GCC строки — с каталогом сборки.
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     add_compile_options("-fdebug-compilation-dir=.")
+    # Один мир на всех платформах (DECISIONS Р2): без слияния FMA при
+    # любом типе сборки (tools/desktop/run.sh — RelWithDebInfo), и без
+    # crtfastmath. Компоновка с -ffast-math подключает его к программе,
+    # и он включает сброс денормалов в ноль (FTZ/DAZ) — у телефона его
+    # нет: библиотеку Android clang компонует без crtfastmath. Денормал,
+    # сброшенный в ноль, менял бы последний бит мира.
+    add_compile_options("-ffp-contract=off")
+    add_link_options("-mno-daz-ftz")
 endif()
 
 # Без SDL3 собирается игра только для прогона без окна

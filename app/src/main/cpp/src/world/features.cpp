@@ -1230,6 +1230,13 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
 // ============================================================
 // Подземелье: коридор с комнатами и спуск к нему
 // ============================================================
+void dungeonCorridor(u32 seed, f32& dx, f32& dz, i32& length) {
+    const f32 angle = (f32)(seed & 0xFFFF) / 65535.f * 6.28318f;
+    dx = dmath::cos(angle);
+    dz = dmath::sin(angle);
+    length = 40 + (i32)(seed % 20);
+}
+
 namespace dungeon {
 
 /// Лестница спуска — по квадратному кольцу радиусом 3 вокруг
@@ -1249,12 +1256,9 @@ inline void ringCell(i32 k, i32& dx, i32& dz) {
     else                   { dx = -R + (k - 3 * side); dz = -R; }
 }
 
-/// Коридор из зала: направление и длина — от зерна подземелья.
+/// Коридор из зала: world::dungeonCorridor.
 inline void corridor(u32 seed, f32& dx, f32& dz, i32& length) {
-    const f32 angle = (f32)(seed & 0xFFFF) / 65535.f * 6.28318f;
-    dx = dmath::cos(angle);
-    dz = dmath::sin(angle);
-    length = 40 + (i32)(seed % 20);
+    dungeonCorridor(seed, dx, dz, length);
 }
 
 } // namespace dungeon

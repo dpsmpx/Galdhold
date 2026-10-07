@@ -1,20 +1,23 @@
 #!/usr/bin/env bash
 # ============================================================
-# Один ключ мира — один мир на каждой платформе (WINDOWS_PRODUCT_AUDIT.md,
-# Н19). Собирает tools/worldhash/worldhash.cpp одними флагами выпуска
-# игры (-O2 -ffast-math -fno-finite-math-only) под каждую цель, гоняет и
-# сравнивает отпечатки с Linux x86_64.
+# Один ключ мира — один мир на каждой платформе (DECISIONS Р2,
+# docs/WORLD_GENERATION.md §9б). Собирает tools/worldhash/worldhash.cpp
+# одними флагами выпуска игры (-O2 -ffast-math -fno-finite-math-only
+# -ffp-contract=off, компоновка без crtfastmath) под каждую цель, гоняет
+# и сравнивает отпечатки с Linux x86_64. Его зовёт шаг hostcheck «Один
+# мир» со всеми целями, набор которых есть.
 #
 #   tools/worldhash/run.sh [linux] [windows] [arm64]   (по умолчанию —
 #                                                       linux windows)
 #
 #   windows — MinGW-w64 тем же набором, что tools/windows/build.sh, под
-#             Wine; libm — статически из MinGW (sin, cos, exp — x87),
-#             тот же код, что у игрока;
+#             Wine;
 #   arm64   — clang под aarch64-linux-gnu, под qemu-aarch64 (пакеты
 #             qemu-user, libc6-arm64-cross, libstdc++-13-dev-arm64-cross):
-#             кодогенерация телефона (FMA), но libm — glibc, а не bionic
-#             Android; около полутора минут.
+#             кодогенерация телефона, где FMA есть всегда; стандартная
+#             библиотека — libstdc++ и glibc, а не libc++ и bionic
+#             Android: генератор не зовёт libm, так что это не важно;
+#             около полутора минут.
 #
 # Разошлось — код 1, и для каждой цели — чанки и число разных блоков
 # (compare.py по --dump). Вывод — build/worldhash/.
@@ -32,7 +35,11 @@ TARGETS=("$@")
 # Флаги — как у игры в выпуске (app/src/main/cpp/CMakeLists.txt,
 # tools/desktop/CMakeLists.txt), вместе с -ffp-contract=off: без него
 # -ffast-math сливает a*b+c в FMA, и на ARM64 это меняло мир.
-FLAGS=(-std=c++20 -O2 -ffast-math -fno-finite-math-only -ffp-contract=off -fno-exceptions -fno-rtti -w
+# -mno-daz-ftz — компоновка без crtfastmath: иначе программа шла бы со
+# сбросом денормалов в ноль (FTZ/DAZ), которого у телефона нет
+# (библиотеку Android clang компонует без него); worldhash.cpp сам
+# проверяет это при запуске.
+FLAGS=(-std=c++20 -O2 -ffast-math -fno-finite-math-only -ffp-contract=off -mno-daz-ftz -fno-exceptions -fno-rtti -w
        -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL
        -I"$SRC" -isystem "$TP/glm")
 SOURCES=("$PROJ/tools/worldhash/worldhash.cpp")

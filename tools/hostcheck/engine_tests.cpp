@@ -1293,6 +1293,25 @@ void testDetMath() {
           dmath::atan2(-1.f, -1.f) == (f32)-2.356194490192345,
           "atan2 по осям и в третьей четверти");
     check(dmath::atan2(0.f, 0.f) == 0.f, "atan2(0, 0) — ноль, как у libm");
+    check(dmath::atan2(0.f, -0.f) == (f32)3.141592653589793 &&
+          std::signbit(dmath::atan2(-0.f, 1.f)) &&
+          dmath::atan2(-0.f, -1.f) == (f32)-3.141592653589793 &&
+          std::signbit(dmath::sin(-0.f)),
+          "знак нуля — как у libm: atan2(+0, −0) = π, atan2(−0, 1) = −0, sin(−0) = −0");
+    check(dmath::pow(-2.f, 3.f) == -8.f && dmath::pow(-2.f, 2.f) == 4.f &&
+          std::isnan(dmath::pow(-2.f, 0.5f)) && dmath::pow(1.f, std::numeric_limits<f32>::quiet_NaN()) == 1.f,
+          "отрицательное основание — в целой степени; 1^NaN = 1");
+    {
+        // Огромные углы: без неопределённого поведения при переводе номера
+        // четверти в целое и в пределах [−1, 1] — одинаково везде.
+        bool inRange = true;
+        for (f32 x : { 1e10f, -1e20f, 3e38f, -3e38f })
+            inRange = inRange && std::fabs(dmath::sin(x)) <= 1.f && std::fabs(dmath::cos(x)) <= 1.f;
+        check(inRange, "sin и cos огромных углов — в пределах [−1, 1]");
+    }
+    check(std::fabs(dmath::expD(709.78) / std::exp(709.78) - 1.0) < 1e-14 &&
+          dmath::expD(-744.0) > 0.0 && dmath::expD(-746.0) == 0.0,
+          "экспонента в double — до края диапазона, с подстрочными");
 
     // Тождества — на больших аргументах, где редукция угла теряет
     // точность первой.

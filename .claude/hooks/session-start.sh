@@ -22,26 +22,37 @@ fi
 PROJ="${CLAUDE_PROJECT_DIR:-$(cd "$(dirname "$0")/../.." && pwd)}"
 # libclang-rt-dev — рантайм санитайзеров clang: без него hostcheck не
 # слинкует проверки под ASan и UBSan (tools/hostcheck/sanitize.sh).
-# lld, llvm, MinGW-w64 и Wine — сборка Windows и её проверка
-# (tools/windows/build.sh, check.sh; CLAUDE.md требует их на правку
-# core/, platform/, save/ и сборки); qemu-user и библиотеки ARM64 —
-# цель arm64 у tools/worldhash: мир телефона против мира компьютера
-# (DECISIONS Р2). Без них hostcheck пропускает эти шаги со словами.
 PKGS=(clang libclang-rt-dev cmake ninja-build zlib1g-dev libvulkan-dev
-      mesa-vulkan-drivers vulkan-validationlayers glslang-tools
-      lld llvm g++-mingw-w64-x86-64-posix wine64
-      qemu-user libc6-arm64-cross libstdc++-13-dev-arm64-cross)
+      mesa-vulkan-drivers vulkan-validationlayers glslang-tools)
+# По желанию: lld, llvm, MinGW-w64 и Wine — сборка Windows и её
+# проверка (tools/windows/build.sh, check.sh; CLAUDE.md требует их на
+# правку core/, platform/, save/ и сборки); qemu-user и библиотеки
+# ARM64 — цель arm64 у tools/worldhash: мир телефона против мира
+# компьютера (DECISIONS Р2). Пакеты тяжёлые и привязаны к версии
+# системы, поэтому их сбой хук не роняет: hostcheck пропускает эти шаги
+# со словами, а невлитые ветки ниже печатаются всё равно.
+OPT_PKGS=(lld llvm g++-mingw-w64-x86-64-posix wine64
+          qemu-user libc6-arm64-cross libstdc++-13-dev-arm64-cross)
 
-MISSING=()
-for p in "${PKGS[@]}"; do
-    dpkg -s "$p" >/dev/null 2>&1 || MISSING+=("$p")
-done
+SUDO=""
+[ "$(id -u)" -ne 0 ] && SUDO="sudo -n"
+missing() { for p in "$@"; do dpkg -s "$p" >/dev/null 2>&1 || echo "$p"; done; }
+APT_UPDATED=0
+install() {   # install ПАКЕТ… — ставит недостающие; код apt
+    [ "$APT_UPDATED" -eq 1 ] || { $SUDO apt-get update -qq; APT_UPDATED=1; }
+    DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y -qq "$@" >/dev/null
+}
+
+mapfile -t MISSING < <(missing "${PKGS[@]}")
 if [ "${#MISSING[@]}" -gt 0 ]; then
-    SUDO=""
-    [ "$(id -u)" -ne 0 ] && SUDO="sudo -n"
     echo "session-start: ставлю ${MISSING[*]}"
-    $SUDO apt-get update -qq
-    DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y -qq "${MISSING[@]}" >/dev/null
+    install "${MISSING[@]}"
+fi
+mapfile -t MISSING < <(missing "${OPT_PKGS[@]}")
+if [ "${#MISSING[@]}" -gt 0 ]; then
+    echo "session-start: ставлю по желанию ${MISSING[*]}"
+    install "${MISSING[@]}" ||
+        echo "session-start: ! не поставились ${MISSING[*]} — Windows и цель arm64 у worldhash hostcheck пропустит"
 fi
 
 "$PROJ/tools/hostcheck/run.sh" --deps

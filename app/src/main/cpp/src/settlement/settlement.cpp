@@ -2,6 +2,11 @@
  * @file settlement.cpp
  * @brief Поселение: состояние деревни как данные — жители, склад, время.
  */
+// Места угодий и жителей деревни выводятся из зерна — часть мира, и
+// мир одинаков бит в бит на любой платформе (DECISIONS Р2): строгая
+// плавающая точка до всех включений, углы — dmath (core/det_math.h).
+#include "../core/det_math.h"
+STRICT_FP_BEGIN
 #include "settlement.h"
 #include "../content/random_streams.h"
 #include "../core/log.h"
@@ -168,8 +173,8 @@ std::vector<Site> sitesOf(const world::TerrainGenerator& terrain, const world::V
         s.amount = s.max;
         const f32 a = sim::rangeOf(
             sim::randomKey(worldSeed, content::RAND_SITE_SPOT, id, 0, (u64)s.kind), 0.f, 6.28318f);
-        const i32 px = v.center.x + (i32)std::lround(std::cos(a) * DIST[(u32)s.kind]);
-        const i32 pz = v.center.z + (i32)std::lround(std::sin(a) * DIST[(u32)s.kind]);
+        const i32 px = v.center.x + (i32)std::lround(dmath::cos(a) * DIST[(u32)s.kind]);
+        const i32 pz = v.center.z + (i32)std::lround(dmath::sin(a) * DIST[(u32)s.kind]);
         s.at = { (f32)px + 0.5f, (f32)terrain.surfaceHeight(px, pz) + 0.5f, (f32)pz + 0.5f };
     }
     return out;
@@ -260,7 +265,7 @@ bool baseline(const world::TerrainGenerator& terrain, i32 sx, i32 sz, u64 worldS
     for (i32 i = 0; i < guards; ++i) {
         const f32 ang = (f32)i / (f32)guards * 6.28318f;
         const f32 r = 12.f + (f32)((h >> (i * 2)) & 0x7);
-        add(npc::NPC_GUARD, std::cos(ang) * r, std::sin(ang) * r);
+        add(npc::NPC_GUARD, dmath::cos(ang) * r, dmath::sin(ang) * r);
     }
 
     // Селяне. В хлебной их больше всех: она тем и живёт.
@@ -271,7 +276,7 @@ bool baseline(const world::TerrainGenerator& terrain, i32 sx, i32 sz, u64 worldS
         // До девяти жителей: сдвиг 8 + 3·8 = 32 для 32-битного h — UB.
         // «& 31» даёт то же, что процессор делал и так.
         const f32 r = 6.f + (f32)((h >> ((i * 3 + 8) & 31)) & 0xF);
-        add(npc::NPC_VILLAGER, std::cos(ang) * r, std::sin(ang) * r);
+        add(npc::NPC_VILLAGER, dmath::cos(ang) * r, dmath::sin(ang) * r);
     }
 
     // Деревня себя кормит. Доли укладов — про то, чем она живёт, но
@@ -767,7 +772,7 @@ glm::vec3 homeForNewcomer(const Settlement& t, u64 key) {
     const u64 h = sim::mix64(key ^ 0x4E3C0E7ull);
     const f32 ang = (f32)(h & 0xFFFFu) / 65536.f * 6.2831853f;
     const f32 r = 8.f + (f32)((h >> 16) % 6u);
-    return glm::vec3(t.site.center) + glm::vec3(0.5f + std::cos(ang) * r, 0.f, 0.5f + std::sin(ang) * r);
+    return glm::vec3(t.site.center) + glm::vec3(0.5f + dmath::cos(ang) * r, 0.f, 0.5f + dmath::sin(ang) * r);
 }
 
 /// Переселение в полночь суток `day` (шаг 4.7), после обмена.

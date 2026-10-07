@@ -71,8 +71,13 @@ f64 cosKernel(f64 r) {
 
 /// Четверть и остаток: x = k·π/2 + r. Точность — для |x| до ~10^6;
 /// дальше она падает, но однозначность остаётся: те же операции дают
-/// те же биты везде.
+/// те же биты везде. Больше 10^9 угол сперва сводится к одному обороту
+/// точным fmod (его результат IEEE задаёт однозначно): иначе номер
+/// четверти не влез бы в i64, а приведение — неопределённое поведение,
+/// и x86 с ARM64 разошлись бы.
 f64 reduce(f64 x, i64& quadrant) {
+    constexpr f64 TWO_PI = 6.283185307179586;
+    if (!(x < 1e9 && x > -1e9)) x = std::fmod(x, TWO_PI);
     const f64 k = nearest(x * TWO_OVER_PI);
     quadrant = (i64)k;
     return (x - k * PIO2_HI) - k * PIO2_LO;
@@ -104,6 +109,7 @@ f64 atan01(f64 t) {
 
 f64 sinD(f64 x) {
     if (isNan(x) || x == inf() || x == -inf()) return nan();
+    if (x == 0.0) return x;   // ±0 — со своим знаком, как у libm
     i64 q;
     const f64 r = reduce(x, q);
     switch (q & 3) {
@@ -128,8 +134,10 @@ f64 cosD(f64 x) {
 
 f64 expD(f64 x) {
     if (isNan(x)) return nan();
-    if (x > 709.0) return inf();
-    if (x < -708.0) return 0.0;   // ниже — уже не нормальное double
+    // Границы double: выше — бесконечность, ниже — меньше половины
+    // наименьшего подстрочного, то есть ноль.
+    if (x > 709.782712893384) return inf();
+    if (x < -745.1332191019412) return 0.0;
     const f64 k = nearest(x * INV_LN2);
     const f64 r = (x - k * LN2_HI) - k * LN2_LO;   // |r| <= ln2/2
     // e^r рядом до r^13: хвост меньше 1e-17.
@@ -137,11 +145,12 @@ f64 expD(f64 x) {
                   r * (1.0 / 120.0 + r * (1.0 / 720.0 + r * (1.0 / 5040.0 + r * (1.0 / 40320.0 +
                   r * (1.0 / 362880.0 + r * (1.0 / 3628800.0 + r * (1.0 / 39916800.0 +
                   r * (1.0 / 479001600.0 + r * (1.0 / 6227020800.0)))))))))))));
-    i32 ki = (i32)k;
-    // 2^k множителем: при k у края диапазона — в два приёма, чтобы
-    // множитель оставался нормальным числом.
+    const i32 ki = (i32)k;
+    // 2^k множителем: у края диапазона — в два приёма, чтобы каждый
+    // множитель оставался нормальным числом; в подстрочные результат
+    // уходит последним умножением, одним округлением.
     if (ki > 1023) return p * pow2(1023) * pow2(ki - 1023);
-    if (ki < -1022) return p * pow2(-1022) * pow2(ki + 1022);
+    if (ki < -1022) return (p * pow2(ki + 1022)) * pow2(-1022);
     return p * pow2(ki);
 }
 
@@ -172,20 +181,25 @@ f64 logD(f64 x) {
 
 f64 atan2D(f64 y, f64 x) {
     if (isNan(x) || isNan(y)) return nan();
-    const f64 ax = x < 0.0 ? -x : x;
-    const f64 ay = y < 0.0 ? -y : y;
-    if (ax == 0.0 && ay == 0.0) return (x < 0.0) ? (y < 0.0 ? -PI : PI) : 0.0;
-    if (ax == inf() || ay == inf()) {
+    // Знак — по битам, а не сравнением: −0 отличается от +0 так же, как
+    // у libm (atan2(+0, −0) = π, atan2(−0, 1) = −0).
+    const bool xNeg = std::signbit(x), yNeg = std::signbit(y);
+    const f64 ax = xNeg ? -x : x;
+    const f64 ay = yNeg ? -y : y;
+    f64 a;
+    if (ay == 0.0) {
+        a = xNeg ? PI : 0.0;
+    } else if (ax == inf() || ay == inf()) {
         // Бесконечности: направление по знакам, как у libm.
-        f64 a = (ax == inf() && ay == inf()) ? PI / 4.0 : (ay == inf() ? HALF_PI : 0.0);
-        if (x < 0.0) a = PI - a;
-        return y < 0.0 ? -a : a;
+        a = (ax == inf() && ay == inf()) ? PI / 4.0 : (ay == inf() ? HALF_PI : 0.0);
+        if (xNeg) a = PI - a;
+    } else {
+        const bool steep = ay > ax;
+        a = steep ? atan01(ax / ay) : atan01(ay / ax);
+        if (steep) a = HALF_PI - a;
+        if (xNeg) a = PI - a;
     }
-    const bool steep = ay > ax;
-    f64 a = steep ? atan01(ax / ay) : atan01(ay / ax);
-    if (steep) a = HALF_PI - a;
-    if (x < 0.0) a = PI - a;
-    return y < 0.0 ? -a : a;
+    return yNeg ? -a : a;
 }
 
 // ------------------------------------------------------------
@@ -200,10 +214,18 @@ f32 atan2(f32 y, f32 x) { return (f32)atan2D((f64)y, (f64)x); }
 
 f32 pow(f32 x, f32 y) {
     const f64 dx = (f64)x, dy = (f64)y;
-    if (isNan(dx) || isNan(dy)) return (f32)nan();
+    // Как у libm: x^0 = 1 и 1^y = 1 даже для не числа.
     if (dy == 0.0 || dx == 1.0) return 1.f;
-    if (dx < 0.0) return (f32)nan();
+    if (isNan(dx) || isNan(dy)) return (f32)nan();
     if (dx == 0.0) return dy > 0.0 ? 0.f : (f32)inf();
+    if (dx < 0.0) {
+        // Отрицательное основание — только в целой степени; знак — по
+        // чётности показателя.
+        if (std::floor(dy) != dy) return (f32)nan();
+        const f64 r = expD(dy * logD(-dx));
+        const bool odd = std::fmod(dy, 2.0) != 0.0;
+        return (f32)(odd ? -r : r);
+    }
     return (f32)expD(dy * logD(dx));
 }
 
