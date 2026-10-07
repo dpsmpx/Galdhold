@@ -3,7 +3,8 @@
 # Один ключ мира — один мир на каждой платформе (DECISIONS Р2,
 # docs/WORLD_GENERATION.md §9б). Собирает tools/worldhash/worldhash.cpp
 # одними флагами выпуска игры (-O2 -ffast-math -fno-finite-math-only
-# -ffp-contract=off, компоновка без crtfastmath) под каждую цель, гоняет
+# -ffp-contract=off; компоновка без -ffast-math, то есть без crtfastmath)
+# под каждую цель, гоняет
 # и сравнивает отпечатки с Linux x86_64. Его зовёт шаг hostcheck «Один
 # мир» со всеми целями, набор которых есть.
 #
@@ -35,11 +36,11 @@ TARGETS=("$@")
 # Флаги — как у игры в выпуске (app/src/main/cpp/CMakeLists.txt,
 # tools/desktop/CMakeLists.txt), вместе с -ffp-contract=off: без него
 # -ffast-math сливает a*b+c в FMA, и на ARM64 это меняло мир.
-# -mno-daz-ftz — компоновка без crtfastmath: иначе программа шла бы со
-# сбросом денормалов в ноль (FTZ/DAZ), которого у телефона нет
-# (библиотеку Android clang компонует без него); worldhash.cpp сам
-# проверяет это при запуске.
-FLAGS=(-std=c++20 -O2 -ffast-math -fno-finite-math-only -ffp-contract=off -mno-daz-ftz -fno-exceptions -fno-rtti -w
+# Компоновка — отдельно и без -ffast-math (LINK): с ним драйвер clang
+# подключает crtfastmath, и программа шла бы со сбросом денормалов в
+# ноль (FTZ/DAZ), которого у телефона нет (библиотеку Android clang
+# компонует без него); worldhash.cpp сам проверяет это при запуске.
+FLAGS=(-std=c++20 -O2 -ffast-math -fno-finite-math-only -ffp-contract=off -fno-exceptions -fno-rtti -w
        -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL
        -I"$SRC" -isystem "$TP/glm")
 SOURCES=("$PROJ/tools/worldhash/worldhash.cpp")
@@ -50,20 +51,35 @@ for f in crashlog debug_metrics det_math log_ring file_io; do SOURCES+=("$SRC/co
 WINE="$(command -v wine64 || true)"
 [ -z "$WINE" ] && [ -x /usr/lib/wine/wine64 ] && WINE=/usr/lib/wine/wine64
 
+LINK=(-fno-fast-math -lpthread)
+
+# compile ЦЕЛЬ ДОВОДЫ_CLANG… — объекты в $OUT/obj-ЦЕЛЬ, флагами игры.
+compile() {
+    local t="$1"; shift
+    local dir="$OUT/obj-$t"
+    rm -rf "$dir" && mkdir -p "$dir"
+    ( cd "$dir" && clang++ "$@" "${FLAGS[@]}" -c "${SOURCES[@]}" ) || return 1
+    echo "$dir"
+}
+
 build() {   # цель → программа; пусто — собрать нельзя
+    local obj
     case "$1" in
         linux)
-            clang++ "${FLAGS[@]}" "${SOURCES[@]}" -lpthread -o "$OUT/worldhash" && echo "$OUT/worldhash" ;;
+            obj="$(compile linux)" || return 1
+            clang++ "$obj"/*.o "${LINK[@]}" -o "$OUT/worldhash" && echo "$OUT/worldhash" ;;
         windows)
             [ -d /usr/lib/gcc/x86_64-w64-mingw32 ] || { echo "нет MinGW-w64" >&2; return 1; }
             [ -n "$WINE" ] || { echo "нет wine64" >&2; return 1; }
+            obj="$(compile windows --target=x86_64-w64-mingw32 -femulated-tls)" || return 1
             clang++ --target=x86_64-w64-mingw32 -fuse-ld=lld -static -femulated-tls \
-                "${FLAGS[@]}" "${SOURCES[@]}" -lpthread -o "$OUT/worldhash.exe" && echo "$OUT/worldhash.exe" ;;
+                "$obj"/*.o "${LINK[@]}" -o "$OUT/worldhash.exe" && echo "$OUT/worldhash.exe" ;;
         arm64)
             command -v qemu-aarch64 >/dev/null || { echo "нет qemu-aarch64" >&2; return 1; }
             [ -d /usr/aarch64-linux-gnu/lib ] || { echo "нет libc6-arm64-cross" >&2; return 1; }
-            clang++ --target=aarch64-linux-gnu -fuse-ld=lld "${FLAGS[@]}" "${SOURCES[@]}" \
-                -lpthread -o "$OUT/worldhash-arm64" && echo "$OUT/worldhash-arm64" ;;
+            obj="$(compile arm64 --target=aarch64-linux-gnu)" || return 1
+            clang++ --target=aarch64-linux-gnu -fuse-ld=lld "$obj"/*.o "${LINK[@]}" \
+                -o "$OUT/worldhash-arm64" && echo "$OUT/worldhash-arm64" ;;
         *) echo "неизвестная цель $1 (есть linux, windows, arm64)" >&2; return 1 ;;
     esac
 }

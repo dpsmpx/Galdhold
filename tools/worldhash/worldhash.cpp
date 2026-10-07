@@ -85,7 +85,7 @@ int main(int argc, char** argv) {
         volatile f32 half = tiny * 0.5f;
         if (!(tiny > 0.f) || !(half > 0.f)) {
             std::fprintf(stderr, "worldhash: денормалы сбрасываются в ноль (FTZ/DAZ) — "
-                                 "среда не та, что у телефона; компоновать с -mno-daz-ftz\n");
+                                 "среда не та, что у телефона; компоновать без -ffast-math\n");
             return 2;
         }
     }

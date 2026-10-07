@@ -47,7 +47,9 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     # нет: библиотеку Android clang компонует без crtfastmath. Денормал,
     # сброшенный в ноль, менял бы последний бит мира.
     add_compile_options("-ffp-contract=off")
-    add_link_options("-mno-daz-ftz")
+    # Строка компоновки идёт после флагов выпуска с -ffast-math, и
+    # последний флаг побеждает: crtfastmath не подключается.
+    add_link_options("-fno-fast-math")
 endif()
 
 # Без SDL3 собирается игра только для прогона без окна

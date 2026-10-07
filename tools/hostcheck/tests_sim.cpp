@@ -252,7 +252,7 @@ void testReleaseKeepsNanChecks() {
           "компьютерная сборка (Windows) — тоже без слияния FMA");
     // Компоновка с -ffast-math подключает crtfastmath: сброс денормалов
     // в ноль, которого у телефона нет.
-    check(desk.find("add_link_options(\"-mno-daz-ftz\")") != std::string::npos,
+    check(desk.find("add_link_options(\"-fno-fast-math\")") != std::string::npos,
           "компьютерная сборка — без crtfastmath: денормалы как на телефоне");
 }
 
