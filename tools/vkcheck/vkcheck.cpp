@@ -318,6 +318,17 @@ int main(int argc, char** argv) {
         else if (a == "--outline-h")       outlineH = std::max(1, atoi(next()));
         else if (a == "--outline-mine")    outlineMine = (float)atof(next());
         else if (a == "--outline-refused") outlineRefused = true;
+        // Уровень графики целиком — тем же набором, что пресет игры
+        // (config::applyPreset): опорные кадры (tools/vkcheck/refs.py)
+        // снимают сцену на каждом уровне. Ключи режимов после него
+        // меняют набор дальше.
+        else if (a == "--preset") {
+            const char* v = next();
+            if (!config::fromKey(v, gfx.preset) || gfx.preset == config::GraphicsPreset::Custom) {
+                std::printf("vkcheck: пресет %s? (low, medium, high)\n", v); return 2;
+            }
+            config::applyPreset(gfx);
+        }
         else if (a == "--shadows") {
             const char* v = next();
             if (!config::fromKey(v, gfx.shadows)) { std::printf("vkcheck: тени %s?\n", v); return 2; }
