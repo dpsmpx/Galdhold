@@ -1392,6 +1392,7 @@ void testSoftLandings() {
         ecs::Registry reg;
         player::Player pl;
         pl.init(reg, glm::vec3(4.5f, (f32)surf, 4.5f));
+        reg.get<progression::Abilities>(pl.entity())->grant(progression::ABILITY_DASH);
         auto* hp = reg.get<ecs::Health>(pl.entity());
         auto* sp = reg.get<ecs::Stamina>(pl.entity());
         check(hp && sp, "здоровье и выносливость есть");
@@ -1650,6 +1651,8 @@ void testDashMovesForward() {
         ecs::Registry reg;
         player::Player pl;
         pl.init(reg, glm::vec3(4.5f, (f32)surf, 4.5f));
+        // Рывок получают за главу; здесь меряется сам рывок.
+        reg.get<progression::Abilities>(pl.entity())->grant(progression::ABILITY_DASH);
 
         auto* st = reg.get<ecs::Stamina>(pl.entity());
         check(st != nullptr, "выносливость есть");
@@ -4088,5 +4091,168 @@ void testDurabilityAndRepair() {
                     worn = st.wear > 0 && !st.broken();
         }
         check(worn, "кинжал с гоблина — поношенный, но целый");
+    }
+}
+
+// ------------------------------------------------------------
+// Способности получают, а не имеют с начала (решение автора 8 октября
+// 2026, ROADMAP «Первые пять минут»): защита, парирование, финишер,
+// рывок; кнопка — вместе со способностью.
+// ------------------------------------------------------------
+void testAbilitiesAreEarned() {
+    group("способности: получают по ходу игры, кнопка — вместе с ними");
+
+    world::blocks();
+    items::items();
+    jobs::gJobs.start(2);
+    {
+        world::ChunkManager world(0xAB11, 2);
+        bool ready = false;
+        for (int i = 0; i < 600 && !ready; ++i) {
+            world.update({ 8.f, 70.f, 8.f });
+            ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
+            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        check(ready, "мир построен");
+        if (!ready) { jobs::gJobs.stop(); return; }
+        const i32 surf = world.generator().surfaceHeight(8, 8) + 4;
+        for (i32 z = -4; z <= 24; ++z)
+            for (i32 x = -4; x <= 12; ++x) {
+                world.setVoxel(x, surf - 1, z, world::STONE);
+                for (i32 y = surf; y < surf + 3; ++y) world.setVoxel(x, y, z, world::AIR);
+            }
+
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(4.5f, (f32)surf, 4.5f));
+        auto* ab = reg.get<progression::Abilities>(pl.entity());
+        auto* st = reg.get<ecs::Stamina>(pl.entity());
+        auto* g  = reg.get<combat::GuardState>(pl.entity());
+        auto* rs = reg.get<combat::ResonanceState>(pl.entity());
+        check(ab && st && g && rs, "у участника есть способности, защита и Резонанс");
+        if (!ab || !st || !g || !rs) { jobs::gJobs.stop(); return; }
+        check(ab->known == 0 && !ab->resonanceAwoken, "с начала — ни одной способности");
+
+        auto step = [&](player::PlayerInput in, int n) {
+            for (int i = 0; i < n; ++i) pl.update(world, in, 1.f / 60.f, 0.f, 0.f);
+        };
+        for (int i = 0; i < 60; ++i) step({}, 1);   // встать на ноги
+
+        // ---- 1. Без способности действия нет — с любой кнопки ----
+        player::PlayerInput dash; dash.dashPressed = true;
+        st->current = st->max;
+        const glm::vec3 p0 = pl.controller.state().position;
+        step(dash, 1); step({}, 20);
+        check(glm::length(pl.controller.state().position - p0) < 0.5f &&
+              st->current >= st->max - 0.5f, "рывка нет, пока его не дали");
+
+        player::PlayerInput guard; guard.blockHeld = true;
+        step(guard, 5);
+        check(!g->up, "защиты нет, пока её не дали");
+        step({}, 30);
+
+        // ---- 2. Защита — есть, парирования — нет, пока не научили ----
+        check(ab->grant(progression::ABILITY_GUARD), "защита выдана впервые");
+        check(!ab->grant(progression::ABILITY_GUARD), "второй раз — не впервые");
+        check(ab->takeFresh() == progression::ABILITY_GUARD && ab->takeFresh() == 0,
+              "о выданном говорят один раз");
+        step(guard, 1);
+        check(g->up && !g->parryReady(), "защита поднята, но отбить ещё не умеет");
+        step({}, 30);
+        ab->grant(progression::ABILITY_PARRY);
+        step(guard, 1);
+        check(g->up && g->parryReady(), "после урока — подъём даёт окно парирования");
+        step({}, 30);
+
+        // ---- 3. Резонанс: всплеск в первом бою, финишер — на пике ----
+        rs->onHit(false);
+        rs->onHit(false);
+        step({}, 1);
+        check(ab->resonanceAwoken && ab->takeAwakening() && !ab->takeAwakening(),
+              "первая ступень Резонанса — всплеск, один раз");
+        check(!ab->has(progression::ABILITY_FINISHER), "финишера в первом бою ещё нет");
+        player::PlayerInput fin; fin.finisherInput = true;
+        for (int i = 0; i < 12 && !rs->finisherReady; ++i) rs->onHit(false);
+        check(rs->finisherReady, "шкала полна");
+        step({}, 1);
+        check(ab->has(progression::ABILITY_FINISHER) &&
+              (ab->takeFresh() & progression::ABILITY_FINISHER),
+              "шкала впервые полна — финишер получен");
+
+        // Финишер тратит Резонанс самого участника: шкала пуста, второе
+        // нажатие ничего не делает.
+        step(fin, 1);
+        check(!rs->finisherReady && rs->value <= 0.f, "финишер потратил шкалу");
+        const f32 cd = rs->finisherCooldown;
+        step(fin, 1);
+        check(!rs->finisherReady && rs->finisherCooldown <= cd,
+              "второе нажатие — без финишера");
+
+        // ---- 4. Сохранение: полученное остаётся, сказанное — нет ----
+        ab->grant(progression::ABILITY_DASH);
+        const u8 known = ab->known;
+        save::ByteWriter w;
+        save::serializePlayer(w, reg, pl.entity());
+        *ab = progression::Abilities{};
+        save::ByteReader r(w.data());
+        check(save::deserializePlayer(r, reg, pl.entity()), "игрок прочитан обратно");
+        ab = reg.get<progression::Abilities>(pl.entity());
+        check(ab && ab->known == known && ab->resonanceAwoken && ab->fresh == 0 &&
+              !ab->awakeningFresh,
+              "способности и всплеск пережили сохранение; повторно о них не говорят");
+    }
+    jobs::gJobs.stop();
+
+    // ---- 5. Рывок — награда «Старой сторожевой башни» ----
+    {
+        bool found = false;
+        for (u8 i = 0; i < quests::storyChapterCount(); ++i) {
+            const quests::StoryChapter& c = quests::storyChapter(i);
+            if (std::string(c.title) == "The old watchtower")
+                found = c.rewards.ability == progression::ABILITY_DASH;
+        }
+        check(found, "глава «The old watchtower» даёт рывок");
+
+        ecs::Registry reg;
+        const ecs::Entity p = reg.create();
+        reg.add(p, progression::Abilities{});
+        quests::Quest q{};
+        q.rewards.ability = progression::ABILITY_DASH;
+        const quests::GrantedRewards a = quests::grantRewards(reg, (u32)p, q);
+        const quests::GrantedRewards b = quests::grantRewards(reg, (u32)p, q);
+        check(a.ability == progression::ABILITY_DASH && a.any() && b.ability == 0 &&
+              reg.get<progression::Abilities>(p)->has(progression::ABILITY_DASH),
+              "награда главы учит рывку; второй раз — не новость");
+        check(progression::abilityById("dash") == progression::ABILITY_DASH &&
+              progression::abilityById("fly") == 0, "способности в файлах — по имени");
+    }
+
+    // ---- 6. Кнопки — по способностям и руке ----
+    {
+        controls::PadNeeds none;
+        bool innate = true;
+        for (u32 s : { (u32)config::Btn_Attack, (u32)config::Btn_Jump, (u32)config::Btn_Break,
+                       (u32)config::Btn_Interact, (u32)config::Btn_Camera })
+            innate = innate && controls::padSlotNeeded(s, none, false);
+        check(innate, "удар, прыжок, добыча, взаимодействие, камера — с начала");
+        bool earned = true;
+        for (u32 s : { (u32)config::Btn_Block, (u32)config::Btn_Finisher, (u32)config::Btn_Dash,
+                       (u32)config::Btn_Place, (u32)config::Btn_UseItem })
+            earned = earned && !controls::padSlotNeeded(s, none, false) &&
+                     controls::padSlotNeeded(s, none, true);
+        check(earned, "защиты, финишера, рывка и контекстных кнопок с начала нет; в редакторе раскладки — все");
+        controls::PadNeeds all;
+        all.abilities = progression::ABILITY_ALL;
+        all.blockInHand = all.usableInHand = true;
+        bool shown = true;
+        for (u32 s = 0; s < config::Settings::BUTTON_SLOTS; ++s)
+            shown = shown && controls::padSlotNeeded(s, all, false);
+        check(shown, "получил всё и держит нужное — видны все кнопки");
+
+        const u16 sword = items::ITEM_IRON_SWORD;
+        const u16 stone = items::items().blockToItem(world::STONE);
+        check(sword != items::ITEM_NONE && items::usableFromHand(sword) &&
+              !items::usableFromHand(stone) && !items::usableFromHand(items::ITEM_NONE),
+              "«предмет» — для оружия, а не для блока и пустой руки");
     }
 }

@@ -17,6 +17,7 @@
 #include "../combat/spatial_hash.h"
 #include "../progression/progression.h"
 #include "../progression/skill_tree.h"
+#include "../progression/abilities.h"
 #include "../quests/quest.h"
 #include "../factions/faction.h"
 #include "../npc/dialogue.h"
@@ -87,6 +88,10 @@ constexpr f32 WELL_TOUCH_DIST = 4.f;
 /// То же для полевого колодца у точки появления: он в три блока, на
 /// блок уже с каждой стороны, и подойти к нему надо на блок ближе.
 constexpr f32 FIELD_WELL_TOUCH_DIST = WELL_TOUCH_DIST - 1.f;
+
+/// Цвет всплеска — первого проявления Резонанса (RGBA): холодный, не
+/// как золото финишера.
+constexpr u32 RESONANCE_AWAKENING_COLOR = 0x7FD8FFFFu;
 
 /// Сколько выносливости стоит рывок.
 ///

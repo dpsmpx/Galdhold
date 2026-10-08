@@ -516,6 +516,16 @@
 "New spell: %s. Equip its rune and attack to cast." = """\
     Новое заклинание: %s. Наденьте его руну и атакуйте, чтобы \
     колдовать."""
+"Something answered your strike: Resonance woke." = """\
+    Что-то отозвалось на удар: проснулся Резонанс."""
+"Guard learned: raise it to take a blow." = """\
+    Вы научились защищаться: поднимите защиту, чтобы принять удар."""
+"Parry learned: raise the guard just as the blow lands." = """\
+    Вы научились парировать: поднимите защиту в тот миг, когда \
+    приходит удар."""
+"Resonance peaked: a finisher is ready." = "Резонанс на пике: готово добивание."
+"Dash learned: burst aside out of harm's way." = """\
+    Вы научились рывку: уйдите из-под удара."""
 "INV" = "СУМКА"
 "MENU" = "МЕНЮ"
 "FIRE" = "ЖАР"

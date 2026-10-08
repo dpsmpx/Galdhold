@@ -8,6 +8,7 @@
 #include "../ecs/components.h"
 #include "../progression/progression.h"
 #include "../progression/resource_regen.h"
+#include "../progression/abilities.h"
 #include "../items/currency.h"
 #include "../items/item_def.h"
 #include "../items/inventory.h"
@@ -446,6 +447,17 @@ GrantedRewards grantRewards(ecs::Registry& reg, u32 playerEntity,
             rep->add(q.rewards.reputationFaction,
                      q.rewards.reputationDelta);
             got.reputation = q.rewards.reputationDelta;
+        }
+    }
+
+    // ---- Способность ----
+    //
+    // Глава учит, а не только платит: рывок — за сторожевую башню
+    // (решение автора 8 октября 2026). Полученная раньше — не в счёт.
+    if (q.rewards.ability != 0) {
+        if (auto* ab = reg.get<progression::Abilities>(playerEntity)) {
+            if (ab->grant((progression::Ability)q.rewards.ability))
+                got.ability = q.rewards.ability;
         }
     }
 

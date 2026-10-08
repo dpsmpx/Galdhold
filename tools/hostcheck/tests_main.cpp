@@ -204,6 +204,7 @@ void testTreeDungeonIsClimbable();
 void testShurikenFliesAndHits();
 void testTreeSpells();
 void testDashMovesForward();
+void testAbilitiesAreEarned();
 void testRunningAndFightingTire();
 void testSwimmingAndDiving();
 void testNoRunningOnWater();
@@ -544,6 +545,7 @@ int main(int argc, char** argv) {
     RUN(testShurikenFliesAndHits);
     RUN(testTreeSpells);
     RUN(testDashMovesForward);
+    RUN(testAbilitiesAreEarned);
     RUN(testRunningAndFightingTire);
     RUN(testSwimmingAndDiving);
     RUN(testNoRunningOnWater);

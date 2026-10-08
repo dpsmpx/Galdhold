@@ -113,6 +113,10 @@ void Player::init(ecs::Registry& reg, const glm::vec3& spawnPos, u32 participant
 
     reg.add(entity_, progression::AttributeBuffs{});
 
+    // Защита, парирование, финишер и рывок получают по ходу игры, а не
+    // с начала (решение автора 8 октября 2026, «Первые пять минут»).
+    reg.add(entity_, progression::Abilities{});
+
     // Точка возвращения по умолчанию — там, где начали. Иначе первая
     // же смерть до ближайшего колодца уносила бы в нулевые координаты.
     ecs::Respawn rp;
@@ -363,8 +367,15 @@ void Player::updateImpl(world::ChunkManager& world,
     const auto* seNow = reg_->get<combat::StatusEffects>(entity_);
     const bool stunned = seNow && seNow->stunned();
 
+    // Чего участник ещё не получил, того нет ни с кнопки, ни с
+    // клавиши, ни с геймпада: проверка здесь, в симуляции, а не у
+    // кнопок.
+    const auto* ab = reg_->get<progression::Abilities>(entity_);
+    auto knows = [ab](progression::Ability a) { return ab && ab->has(a); };
+
     const bool wantsGuard = input.blockHeld && !dialogueOpen && !dead &&
-                            handsFree && !stunned;
+                            handsFree && !stunned &&
+                            knows(progression::ABILITY_GUARD);
 
     // Смотрит защита ТУДА, КУДА СМОТРИТ КАМЕРА, а не куда идут ноги:
     // ecs::Facing у игрока догоняет направление ходьбы, и отступая
@@ -372,6 +383,7 @@ void Player::updateImpl(world::ChunkManager& world,
     const glm::vec3 guardDir { fwd.x, 0.f, fwd.z };
     bool guarding = false;
     if (auto* g = reg_->get<combat::GuardState>(entity_)) {
+        g->parryKnown = knows(progression::ABILITY_PARRY);
         g->tick(dt, wantsGuard, guardDir);
         guarding = g->up;
         // Копия для интерфейса снимается в конце кадра, вместе с
@@ -432,6 +444,7 @@ void Player::updateImpl(world::ChunkManager& world,
     // поднявшего щит незачем. Оглушённый не рвётся: на то и стан.
     mi.dashPressed = false;
     if (input.dashPressed && !dialogueOpen && !stunned &&
+        knows(progression::ABILITY_DASH) &&
         controller.state().dashCooldown <= 0.f &&
         !controller.state().dashing())
     {
@@ -560,7 +573,7 @@ void Player::updateImpl(world::ChunkManager& world,
         combat::CombatInput ci;
         ci.attackPressed = input.attackPressed;
         ci.attackHeld    = input.attackHeld;
-        ci.finisherInput = input.finisherInput;
+        ci.finisherInput = input.finisherInput && knows(progression::ABILITY_FINISHER);
 
         glm::vec3 attackOrigin =
             controller.state().position + glm::vec3(0.f, 1.3f, 0.f);
@@ -619,8 +632,14 @@ void Player::updateImpl(world::ChunkManager& world,
         }
 
         // ---- Финишер ----
-        if (input.finisherInput && resonance.finisherReady) {
-            f32 mult = resonance.consumeFinisher();
+        //
+        // Тратится Резонанс КОМПОНЕНТА, а не копии для интерфейса:
+        // копию в конце кадра переписывает компонент, и потраченное на
+        // ней возвращалось бы — шкала оставалась полной, и финишер
+        // бился бы снова с каждым нажатием.
+        auto* rsNow = reg_->get<combat::ResonanceState>(entity_);
+        if (ci.finisherInput && rsNow && rsNow->finisherReady) {
+            f32 mult = rsNow->consumeFinisher();
             if (mult > 0.f) {
                 mult *= d.finisherDamageMult;
 
@@ -686,13 +705,37 @@ void Player::updateImpl(world::ChunkManager& world,
                     // руках, и про её вторую половину пора
                     // рассказать. До этого момента объяснять было
                     // нечего.
-                    if (!parryHintShown_) {
+                    // Парировать он должен уже уметь: до урока стража
+                    // объяснять вторую половину не о чем.
+                    if (!parryHintShown_ && g->parryKnown) {
                         parryHintShown_  = true;
                         pendingParryHint = true;
                     }
                     break;
                 default: break;
             }
+        }
+    }
+
+    // ---- Резонанс открывается в бою ----
+    //
+    // Первое проявление — всплеск, когда Резонанс впервые отозвался на
+    // удар; финишер — когда шкала впервые полна (решение автора 8
+    // октября 2026: в первом бою — только всплеск, без финишера).
+    // Отмечает симуляция; показывает представление (takeAwakening,
+    // takeFresh).
+    if (auto* abNow = reg_->get<progression::Abilities>(entity_)) {
+        if (const auto* rs = reg_->get<combat::ResonanceState>(entity_)) {
+            if (rs->stack >= 1 && abNow->awaken()) {
+                // Всплеск: свет, звук и толчок — мир отозвался на удар.
+                // Свой звук и вид — в задаче «Резонанс» (С5); до неё —
+                // звук отбитого удара, самый звонкий из боевых.
+                const glm::vec3 at = controller.state().position + glm::vec3(0.f, 1.2f, 0.f);
+                combat::spawnHitFx(*reg_, at, RESONANCE_AWAKENING_COLOR, 0.9f, 4.5f, 0.6f);
+                audio::events().parry(at);
+                cameraShake_ += 0.3f;
+            }
+            if (rs->finisherReady) abNow->grant(progression::ABILITY_FINISHER);
         }
     }
 

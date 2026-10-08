@@ -45,6 +45,8 @@
 #include "progression/skill_tree.h"
 #include "progression/progression.h"
 #include "progression/resource_regen.h"
+#include "progression/abilities.h"
+#include "controls/desktop_controls.h"
 #include "crafting/crafting.h"
 #include "crafting/recipe.h"
 #include "items/item_use.h"

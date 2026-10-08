@@ -1944,6 +1944,8 @@ struct Engine final : platform::App {
     /// открыто ли меню, и ровно тогда же меняется их доступность
     /// для касания.
     bool padButtonsVisible_ = true;
+    /// Какие кнопки видны сейчас — по способностям и руке (бит на слот).
+    u32  padSlotMask_ = ~0u;
     /// Кнопки сейчас убраны меню (а не тем, что играют не пальцем).
     bool padBlocked_ = false;
     /// Последний ввод — палец; иначе кнопки на экране прячутся (К5, W3).
@@ -2314,11 +2316,28 @@ struct Engine final : platform::App {
         // Пояс обходит кнопки, которые будут на HUD, — и под меню тоже:
         // иначе он менял бы форму, стоит открыть сумку (И15).
         if (ui) ui->setPadOnHud(controls::padButtonsShown(false, touchLast_, editor));
-        if (padButtonsVisible_ != show) {
+        // Каждая кнопка — ещё и по тому, нужна ли она участнику: защита,
+        // финишер и рывок — со способностью, «поставить» и «предмет» —
+        // по руке («Первые пять минут»).
+        controls::PadNeeds needs;
+        if (player) {
+            if (const auto* ab = registry.get<progression::Abilities>(player->entity()))
+                needs.abilities = ab->known;
+            needs.blockInHand = player->selectedBlock() != 0;
+            if (const auto* inv = player->inventory()) {
+                const auto& s = inv->at(items::INV_HOTBAR_OFFSET + inv->activeHotbar);
+                needs.usableInHand = !s.empty() && items::usableFromHand(s.itemId);
+            }
+        }
+        u32 mask = 0;
+        for (u32 i = 0; i < cfg::Settings::BUTTON_SLOTS; ++i)
+            if (show && controls::padSlotNeeded(i, needs, editor)) mask |= 1u << i;
+        if (padButtonsVisible_ != show || padSlotMask_ != mask) {
             padButtonsVisible_ = show;
+            padSlotMask_ = mask;
             for (u32 i = 0; i < cfg::Settings::BUTTON_SLOTS; ++i)
                 if (buttonIds_[i])
-                    touch.setButtonVisible(buttonIds_[i], padButtonsVisible_);
+                    touch.setButtonVisible(buttonIds_[i], (mask >> i) & 1u);
         }
         // Зажатую кнопку и джойстик тоже снимаем: иначе палец,
         // опущенный до открытия меню, остаётся «нажатым» внутри
@@ -3264,6 +3283,29 @@ struct Engine final : platform::App {
                     player->pendingParryHint = false;
                     ui->notify(cfg::T(cfg::StrKey::Hint_Parry),
                                ui::theme::NotifyPriority::High);
+                }
+                // Полученная способность — словом, один раз: кнопка
+                // появилась сама, и что она делает, иначе не понять
+                // («Первые пять минут»).
+                if (auto* ab = registry.get<progression::Abilities>(player->entity())) {
+                    if (ab->takeAwakening())
+                        ui->notify(cfg::tr("Something answered your strike: Resonance woke."),
+                                   ui::theme::NotifyPriority::High);
+                    const u8 fresh = ab->takeFresh();
+                    struct Said { progression::Ability a; const char* text; };
+                    static constexpr Said SAID[] = {
+                        { progression::ABILITY_GUARD,
+                          "Guard learned: raise it to take a blow." },
+                        { progression::ABILITY_PARRY,
+                          "Parry learned: raise the guard just as the blow lands." },
+                        { progression::ABILITY_FINISHER,
+                          "Resonance peaked: a finisher is ready." },
+                        { progression::ABILITY_DASH,
+                          "Dash learned: burst aside out of harm's way." },
+                    };
+                    for (const Said& s : SAID)
+                        if (fresh & s.a)
+                            ui->notify(cfg::tr(s.text), ui::theme::NotifyPriority::High);
                 }
                 // Выученное заклинание: чем его колдовать, иначе
                 // не догадаться — руна молча появилась в поясе.
