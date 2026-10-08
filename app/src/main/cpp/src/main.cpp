@@ -166,6 +166,13 @@ static constexpr const char* BUILD_STAMP = VOXEL_BUILD_SHA;
 #else
 static constexpr const char* BUILD_STAMP = nullptr;   // собрано без CMake
 #endif
+// Версия ГГГГ.ММ.ДД.N (CLAUDE.md, «Версия игры») — тем же заголовком:
+// главное меню пишет её мелко внизу полосы.
+#ifdef VOXEL_BUILD_VERSION
+static constexpr const char* BUILD_VERSION = VOXEL_BUILD_VERSION;
+#else
+static constexpr const char* BUILD_VERSION = "";      // собрано без CMake
+#endif
 
 using namespace ecs;
 namespace cfg = config;
@@ -727,6 +734,7 @@ struct Engine final : platform::App {
 
         crash::step("интерфейс");
         ui = std::make_unique<ui::UiSystem>();
+        ui->gameVersion = BUILD_VERSION;
         if (!ui->init(vk, &assets_)) {
             LOGE("UI init failed");
             return;
@@ -4831,6 +4839,7 @@ extern "C" void android_main(android_app* app) {
     LOGI(" Galdhold: android_main (Phase 1-15)");
 #ifdef VOXEL_BUILD_SHA
     LOGI(" сборка: %s", VOXEL_BUILD_SHA);
+    LOGI(" версия: %s", BUILD_VERSION);
 #endif
     LOGI("================================================");
     if (crash::logPath()[0]) LOGI("журнал: %s", crash::logPath());
@@ -4969,6 +4978,7 @@ int main(int argc, char** argv) {
     LOGI(" Galdhold: компьютер (SDL3)");
 #ifdef VOXEL_BUILD_SHA
     LOGI(" сборка: %s", VOXEL_BUILD_SHA);
+    LOGI(" версия: %s", BUILD_VERSION);
 #endif
     LOGI(" ассеты: %s, данные: %s", assetsDir.c_str(), data.c_str());
     LOGI("================================================");

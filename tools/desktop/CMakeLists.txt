@@ -170,12 +170,17 @@ target_compile_options(galdhold PRIVATE ${WARNINGS})
 # сборку, а не при настройке CMake (cmake/build_sha.cmake).
 set(DESKTOP_SHA_DIR "${CMAKE_BINARY_DIR}/generated")
 file(MAKE_DIRECTORY "${DESKTOP_SHA_DIR}")
+set(DESKTOP_SHA_ARGS -DOUT=${DESKTOP_SHA_DIR}/build_sha.h -DSRC=${PROJ})
+set(DESKTOP_SHA_OUT "${DESKTOP_SHA_DIR}/build_sha.h")
+if(WIN32)
+    list(APPEND DESKTOP_SHA_ARGS -DRC_IN=${PROJ}/tools/windows/version.rc.in
+                                 -DRC_OUT=${DESKTOP_SHA_DIR}/version.rc)
+    list(APPEND DESKTOP_SHA_OUT "${DESKTOP_SHA_DIR}/version.rc")
+endif()
 add_custom_target(galdhold_build_sha ALL
-    COMMAND ${CMAKE_COMMAND}
-            -DOUT=${DESKTOP_SHA_DIR}/build_sha.h
-            -DSRC=${PROJ}
+    COMMAND ${CMAKE_COMMAND} ${DESKTOP_SHA_ARGS}
             -P "${CPP}/cmake/build_sha.cmake"
-    BYPRODUCTS "${DESKTOP_SHA_DIR}/build_sha.h"
+    BYPRODUCTS ${DESKTOP_SHA_OUT}
     COMMENT "отпечаток сборки")
 target_include_directories(galdhold PRIVATE "${DESKTOP_SHA_DIR}")
 add_dependencies(galdhold galdhold_build_sha)
@@ -192,18 +197,13 @@ if(WIN32)
 
     # Сведения о версии (VERSIONINFO) — текстом, без значка: у программы
     # без ресурса версии эвристики антивирусов строже (Н16). Версия —
-    # одна на APK и Windows: versionName и versionCode из app/build.gradle.
+    # ГГГГ.ММ.ДД.N по коммиту, одна на APK и Windows (CLAUDE.md, «Версия
+    # игры»): её, как и отпечаток, пишет на каждую сборку цель
+    # galdhold_build_sha выше — при настройке она застревала бы.
     enable_language(RC)
-    file(STRINGS "${PROJ}/app/build.gradle" VOXEL_GRADLE_NAME REGEX "versionName \"[0-9]+\\.[0-9]+\\.[0-9]+\"")
-    file(STRINGS "${PROJ}/app/build.gradle" VOXEL_GRADLE_CODE REGEX "versionCode [0-9]+")
-    string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" VOXEL_VERSION "${VOXEL_GRADLE_NAME}")
-    string(REGEX MATCH "[0-9]+" VOXEL_VERSION_CODE "${VOXEL_GRADLE_CODE}")
-    if(NOT VOXEL_VERSION OR NOT VOXEL_VERSION_CODE)
-        message(FATAL_ERROR "версия не найдена в app/build.gradle (versionName, versionCode)")
-    endif()
-    string(REPLACE "." "," VOXEL_VERSION_COMMAS "${VOXEL_VERSION}")
-    configure_file("${PROJ}/tools/windows/version.rc.in" "${CMAKE_BINARY_DIR}/version.rc" @ONLY)
-    target_sources(galdhold PRIVATE "${CMAKE_BINARY_DIR}/version.rc")
+    set(VOXEL_VERSION_RC "${CMAKE_BINARY_DIR}/generated/version.rc")
+    set_source_files_properties("${VOXEL_VERSION_RC}" PROPERTIES GENERATED TRUE)
+    target_sources(galdhold PRIVATE "${VOXEL_VERSION_RC}")
     if(NOT VOXEL_WINDOWS_CONSOLE)
         target_link_options(galdhold PRIVATE -mwindows)
     endif()

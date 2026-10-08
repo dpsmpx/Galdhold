@@ -358,6 +358,11 @@ MainMenuLayout UiSystem::mainMenuLayout() const {
         const f32 w = std::min(btnW, ui_.textWidth(T(StrKey::Legal_Open), theme::TEXT_BODY)
                                      + layout_.dp(theme::SPACE_M_DP) * 2.f);
         L.legal = { x, k.y + k.h - pad - h, w, h };
+        // Версия — в том же ряду, у правого края холста, над миром: в
+        // столбце рядом с правовой кнопкой на низком экране (640x360)
+        // она не влезала, а справа от полосы свободно всегда.
+        const f32 vx = L.panel.w + pad;
+        L.version = { vx, L.legal.y, std::max(0.f, k.x + k.w - pad - vx), h };
     }
     const f32 avail = L.legal.y - gap - top;
 
@@ -498,6 +503,18 @@ void UiSystem::drawMainMenu() {
         ui_.text(lbl, r.x + (r.w - ui_.textWidth(lbl, ls)) * 0.5f,
                  r.y + (r.h - ui_.textHeight(ls)) * 0.5f, ls,
                  pressed ? theme::Ink : theme::TextSecondary);
+    }
+
+    // Версия — мелко и тихо: для отчёта об ошибке, а не для игры. Под
+    // ней мир, а не полоса, — со ступенькой тени, как у названия.
+    if (!gameVersion.empty() && L.version.w > 0.f) {
+        const Rect v = L.version;
+        const f32 vs = ui_.fitScale(gameVersion, v.w, theme::TEXT_CAPTION);
+        const f32 tx = v.x + v.w - ui_.textWidth(gameVersion, vs);
+        const f32 ty = v.y + (v.h - ui_.textHeight(vs)) * 0.5f;
+        const f32 off = std::max(1.f, layout_.dp(1.f));
+        ui_.text(gameVersion, tx + off, ty + off, vs, withAlpha(theme::Ink, 200));
+        ui_.text(gameVersion, tx, ty, vs, theme::TextSecondary);
     }
 
     // Что продолжится — названием мира.

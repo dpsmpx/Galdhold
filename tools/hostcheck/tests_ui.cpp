@@ -4298,6 +4298,19 @@ void testMainMenuNavigation() {
         // Полоса меню оставляет мир видимым.
         std::snprintf(m, sizeof(m), "%s: полоса меню не шире двух третей экрана", sz.name);
         check(L.panel.w <= (f32)sz.w * 0.67f || sz.w <= 700, m);
+        // Версия (CLAUDE.md, «Версия игры») — в ряду правовой кнопки,
+        // правее полосы, на экране, никого не накрывает, и
+        // «2026.10.08.21» в неё влезает служебной ступенью шрифта, не
+        // ужимаясь.
+        bool vOk = L.version.w > 0.f && L.version.x >= L.panel.w &&
+                   L.version.y == L.legal.y &&
+                   L.version.x + L.version.w <= (f32)sz.w + 0.5f &&
+                   L.version.y + L.version.h <= (f32)sz.h + 0.5f;
+        for (u32 i = 0; i < all.size(); ++i)
+            if (rectsOverlap(L.version, all[i])) vOk = false;
+        if (rig.sys.textWidth("2026.10.08.21", ui::theme::TEXT_CAPTION) > L.version.w) vOk = false;
+        std::snprintf(m, sizeof(m), "%s: версия — мелко внизу полосы, никого не накрывает", sz.name);
+        check(vOk, m);
     }
 
     UiRig rig(2400, 1080, 420);

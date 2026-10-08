@@ -541,6 +541,8 @@ int main(int argc, char** argv) {
 
     // Главное меню и экраны, открытые из него: игры ещё нет.
     if (o.screen == ui::Screen::MainMenu) sys.atMainMenu = true;
+    // Версия — постоянная: снимок не должен меняться с каждым коммитом.
+    sys.gameVersion = "2026.10.08.21";
     if (o.screen == ui::Screen::Worlds || o.screen == ui::Screen::NewWorld ||
         o.screen == ui::Screen::Presentation) {
         sys.atMainMenu = true;
