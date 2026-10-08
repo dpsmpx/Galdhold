@@ -3307,6 +3307,14 @@ struct Engine final : platform::App {
                         if (fresh & s.a)
                             ui->notify(cfg::tr(s.text), ui::theme::NotifyPriority::High);
                 }
+                // Нападение на деревню отбито — страж зовёт к себе: у
+                // него первое оружие для того, кто дрался голыми руками.
+                if (spawner && spawner->takeRaidEnded()) {
+                    const auto* ab = registry.get<progression::Abilities>(player->entity());
+                    if (ab && !ab->has(progression::ABILITY_GUARD))
+                        ui->notify(cfg::tr("The guard waves you over."),
+                                   ui::theme::NotifyPriority::High);
+                }
                 // Выученное заклинание: чем его колдовать, иначе
                 // не догадаться — руна молча появилась в поясе.
                 if (player->grantedRune != 0) {

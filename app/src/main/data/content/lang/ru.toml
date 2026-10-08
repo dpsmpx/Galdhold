@@ -526,6 +526,21 @@
 "Resonance peaked: a finisher is ready." = "Резонанс на пике: готово добивание."
 "Dash learned: burst aside out of harm's way." = """\
     Вы научились рывку: уйдите из-под удара."""
+"You stood your ground with bare hands. Take this blade, and keep it between you and the teeth." = """\
+    Голыми руками — и устоял. Держи клинок, и пусть он будет между \
+    тобой и зубами."""
+"Thank you." = "Спасибо."
+"A blade is half of it. Raise your guard to take a blow. Want to learn the other half?" = """\
+    Клинок — это половина дела. Подними защиту — и примешь удар. \
+    Хочешь узнать вторую половину?"""
+"Show me." = "Покажи."
+"Another time." = "В другой раз."
+"Don't hold the guard up and wait. Raise it the moment the blow lands: a blade turned at the last instant throws the attacker open." = """\
+    Не держи защиту поднятой и не жди. Поднимай её в тот миг, когда \
+    приходит удар: клинок, отведённый в последний миг, раскрывает \
+    нападающего."""
+"I'll remember." = "Запомню."
+"The guard waves you over." = "Страж машет вам: подойдите."
 "INV" = "СУМКА"
 "MENU" = "МЕНЮ"
 "FIRE" = "ЖАР"

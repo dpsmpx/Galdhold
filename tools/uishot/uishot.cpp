@@ -33,6 +33,8 @@
 #include "quests/quest.h"
 #include "quests/quest_def.h"
 #include "progression/skill_tree.h"
+#include "progression/abilities.h"
+#include "controls/desktop_controls.h"
 #include "npc/dialogue.h"
 #include "ecs/registry.h"
 #include "config/settings.h"
@@ -210,6 +212,10 @@ struct Opts {
     bool mirror = false;
     bool desktop = false;   ///< --pc: монитор (Services::desktop)
     bool mouse = false;     ///< --mouse: играют не пальцем — круглых кнопок нет
+    /// --abilities <маска>: какие способности получены
+    /// (progression::Ability), в руке — ничего; кнопки — как в игре
+    /// (controls::padSlotNeeded). -1 — все кнопки, как прежде.
+    i32  abilities = -1;
     i32  hint = -1;         ///< --hint N: одноразовая подсказка кнопки N (И19)
     /// Какой экран снимать. HUD — по умолчанию; журнал заданий —
     /// потому что он обещает игроку награду, и обещание надо
@@ -417,6 +423,7 @@ int main(int argc, char** argv) {
         else if (k == "--mirror") o.mirror = true;
         else if (k == "--pc")     o.desktop = true;
         else if (k == "--mouse")  o.mouse = true;
+        else if (k == "--abilities") o.abilities = std::atoi(next());
         else if (k == "--hint")   o.hint = std::atoi(next());
         else if (k == "--quests") o.questCount = std::atoi(next());
         else if (k == "--lang") {
@@ -850,6 +857,12 @@ int main(int argc, char** argv) {
                                            input::buttonRadiusPx(sys.layout(), slot));
             touch.setButtonLabel(id, input::buttonLabel(slot));
             touch.setButtonIcon(id, (i16)ui::padIcon(slot));
+            if (o.abilities >= 0) {
+                controls::PadNeeds needs;
+                needs.abilities = (u8)o.abilities;
+                touch.setButtonVisible(id, controls::padSlotNeeded(
+                    slot, needs, o.screen == ui::Screen::ButtonLayout));
+            }
         }
         sys.attachTouch(&touch);
         // Редактор открывают из настроек — черновик берётся из них.
