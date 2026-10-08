@@ -67,6 +67,7 @@
 #include "mobs/spawner.h"
 #include "world/hazards.h"
 #include "world/spawn.h"
+#include "world/start_marker.h"
 #include "world/weather.h"
 #include "world/precipitation.h"
 #include "world/particles.h"

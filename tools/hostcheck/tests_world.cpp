@@ -6653,3 +6653,168 @@ void testHouseInteriors() {
                   stylesSeen, planned, found);
     check(stylesSeen == (int)VillageStyle::Count && planned > 0 && found == planned, m);
 }
+
+// ------------------------------------------------------------
+// Знак начала пути (ROADMAP, «Знак начала пути», шаг 4).
+//
+// Межа со стартовой деревней, полевой колодец без неё; знак есть в
+// каждом мире, не перекрывает ноги и дорогу, не меняет точку
+// появления, и колодец — колодец: вода в кольце, в которой не утечь.
+// ------------------------------------------------------------
+void testStartMarker() {
+    group("знак начала пути");
+    world::blocks();
+
+    using world::StartMarker;
+    using world::StartMarkerKind;
+    auto isSolid = [](u16 b) { return b != world::UNKNOWN && world::blocks().get(b).isSolid; };
+
+    i32 worlds = 0, marked = 0, cairns = 0, villages = 0, wells = 0, wellTries = 0;
+    i32 feetOk = 0, roadOk = 0, sameOk = 0, wellOk = 0, materialWood = 0, wasOk = 0;
+    for (u64 sd = 1; sd <= 16; ++sd) {
+        const u64 seed = sd * 0x9E3779B97F4A7C15ull;
+        world::TerrainGenerator gen(seed);
+        world::SpawnVoxelProbe probe(gen, seed);
+        const world::SpawnSearch found = world::findSpawn(
+            gen, seed, 0, 0, world::SPAWN_HALF_EXTENT,
+            [&probe](i32 x, i32 y, i32 z) { return probe.standable(x, y, z); });
+        if (!found.found) continue;
+        ++worlds;
+        const glm::vec3 spawn{ (f32)found.point.x + 0.5f, (f32)found.point.y,
+                               (f32)found.point.z + 0.5f };
+        const world::MarkerVoxel vox = [&probe](i32 x, i32 y, i32 z) { return probe.block(x, y, z); };
+
+        const world::SliceSite& sv = world::slicePlan(seed).at(world::SliceRole::StartVillage);
+        const StartMarker m = world::startMarkerPlan(gen, seed, spawn, sv.exists ? &sv : nullptr, vox);
+        if (m.kind != StartMarkerKind::None) ++marked;
+        if (sv.exists) {
+            ++villages;
+            if (m.kind == StartMarkerKind::Cairn) ++cairns;
+        }
+
+        // Знак — поверх настоящих вокселей.
+        auto over = [&](const StartMarker& mk) {
+            return [&mk, &probe](i32 x, i32 y, i32 z) -> u16 {
+                for (const world::MarkerBlock& b : mk.blocks)
+                    if (b.x == x && b.y == y && b.z == z) return b.block;
+                return probe.block(x, y, z);
+            };
+        };
+        const i32 fx = found.point.x, fy = found.point.y, fz = found.point.z;
+        auto ov = over(m);
+        if (isSolid(ov(fx, fy - 1, fz)) && !isSolid(ov(fx, fy, fz)) && !isSolid(ov(fx, fy + 1, fz)))
+            ++feetOk;
+        bool road = false, near = false, wasRight = true;
+        for (const world::MarkerBlock& b : m.blocks) {
+            if (std::max(std::abs(b.x - fx), std::abs(b.z - fz)) < 2) near = true;
+            if (world::buildingNear(b.x, b.z, seed, &gen)) road = true;
+            if (b.was != probe.block(b.x, b.y, b.z)) wasRight = false;
+        }
+        if (!near && !road) ++roadOk;
+        if (wasRight) ++wasOk;
+
+        // Точка та же: знак ставится после неё, и тот же мир даёт тот
+        // же знак — заново, с чистыми вокселями.
+        {
+            world::SpawnVoxelProbe p2(gen, seed);
+            const world::SpawnSearch again = world::findSpawn(
+                gen, seed, 0, 0, world::SPAWN_HALF_EXTENT,
+                [&p2](i32 x, i32 y, i32 z) { return p2.standable(x, y, z); });
+            const StartMarker m2 = world::startMarkerPlan(
+                gen, seed, spawn, sv.exists ? &sv : nullptr,
+                [&p2](i32 x, i32 y, i32 z) { return p2.block(x, y, z); });
+            bool same = again.found && again.point == found.point && m2.kind == m.kind &&
+                        m2.at == m.at && m2.blocks.size() == m.blocks.size();
+            for (usize i = 0; same && i < m.blocks.size(); ++i)
+                same = m2.blocks[i].x == m.blocks[i].x && m2.blocks[i].y == m.blocks[i].y &&
+                       m2.blocks[i].z == m.blocks[i].z && m2.blocks[i].block == m.blocks[i].block;
+            if (same) ++sameOk;
+        }
+        if (m.kind == StartMarkerKind::Cairn)
+            for (const world::MarkerBlock& b : m.blocks)
+                if (b.block == world::WOOD) { ++materialWood; break; }
+
+        // Без стартовой деревни — колодец. Мир без неё редок, поэтому
+        // колодец спрашивается у каждого мира: план не смотрит, есть
+        // ли деревня на самом деле, ему её передают.
+        const StartMarker w = world::startMarkerPlan(gen, seed, spawn, nullptr, vox);
+        ++wellTries;
+        if (w.kind != StartMarkerKind::FieldWell) continue;
+        ++wells;
+        auto wv = over(w);
+        const glm::ivec3 c = w.at;
+        bool ok = wv(c.x, c.y, c.z) == world::WATER && wv(c.x, c.y - 1, c.z) == world::WATER;
+        // Кольцо: вода не утекает ни на уровне земли, ни под ней.
+        for (i32 k = 0; k < 4; ++k) {
+            static const i32 dx[4] = { 1, -1, 0, 0 }, dz[4] = { 0, 0, 1, -1 };
+            ok = ok && isSolid(wv(c.x + dx[k], c.y, c.z + dz[k])) &&
+                 isSolid(wv(c.x + dx[k], c.y - 1, c.z + dz[k]));
+        }
+        ok = ok && isSolid(wv(c.x, c.y - 2, c.z));
+        for (i32 dz = -1; dz <= 1; ++dz)
+            for (i32 dx = -1; dx <= 1; ++dx)
+                if (dx != 0 || dz != 0) ok = ok && wv(c.x + dx, c.y, c.z + dz) == world::STONE;
+        i32 torches = 0;
+        for (const world::MarkerBlock& b : w.blocks) torches += b.block == world::TORCH;
+        ok = ok && torches == 1;
+        // Возвращает на сушу у кольца, где можно стоять, и оттуда
+        // колодец «тронут»; из точки появления — ещё нет.
+        const i32 rx = (i32)std::floor(w.respawn.x), ry = (i32)std::floor(w.respawn.y),
+                  rz = (i32)std::floor(w.respawn.z);
+        ok = ok && isSolid(wv(rx, ry - 1, rz)) && wv(rx, ry, rz) == world::AIR && wv(rx, ry + 1, rz) == world::AIR;
+        auto dist = [&c](f32 x, f32 z) {
+            const f32 ddx = (f32)c.x + 0.5f - x, ddz = (f32)c.z + 0.5f - z;
+            return std::sqrt(ddx * ddx + ddz * ddz);
+        };
+        ok = ok && dist(w.respawn.x, w.respawn.z) <= player::FIELD_WELL_TOUCH_DIST;
+        ok = ok && dist(spawn.x, spawn.z) > player::FIELD_WELL_TOUCH_DIST;
+        if (ok) ++wellOk;
+        else {
+            char m2[120];
+            std::snprintf(m2, sizeof(m2), "зерно %llu: колодец в (%d, %d, %d) собран не так",
+                          (unsigned long long)seed, c.x, c.y, c.z);
+            check(false, m2);
+        }
+    }
+
+    char m[400];
+    std::snprintf(m, sizeof(m),
+                  "миров %d: со знаком %d, ноги свободны %d, не у ног и не на дороге %d, "
+                  "тот же знак заново %d; деревня у %d — межа у %d (из дерева %d); "
+                  "колодец без деревни встал в %d из %d, собран верно %d",
+                  worlds, marked, feetOk, roadOk, sameOk, villages, cairns, materialWood, wells,
+                  wellTries, wellOk);
+    check(true, m);
+    check(worlds >= 12, "точка появления нашлась почти во всех мирах");
+    check(marked == worlds, "знак есть в каждом мире");
+    check(feetOk == worlds, "знак не перекрывает ноги");
+    check(roadOk == worlds, "знак не у самых ног и не на дороге и постройке");
+    check(wasOk == worlds, "что было в клетке до знака, записано верно");
+    check(sameOk == worlds, "точка появления та же, и знак тот же при новом открытии мира");
+    check(cairns == villages, "со стартовой деревней — межа");
+    check(wells * 4 >= wellTries * 3, "без деревни колодец встаёт хотя бы в трёх мирах из четырёх");
+    check(wellOk == wells, "и всякий раз это колодец: вода в кольце, факел, место возвращения");
+
+    // Межа — со стороны деревни: на её стороне от ног, а не за спиной.
+    {
+        i32 toward = 0, total = 0;
+        for (u64 sd = 1; sd <= 16; ++sd) {
+            const u64 seed = sd * 0x9E3779B97F4A7C15ull;
+            const world::SliceSite& sv = world::slicePlan(seed).at(world::SliceRole::StartVillage);
+            if (!sv.exists) continue;
+            world::TerrainGenerator gen(seed);
+            world::SpawnVoxelProbe probe(gen, seed);
+            const glm::vec3 spawn = world::spawnPositionOrFallback(
+                gen, seed, 0, 0, [&probe](i32 x, i32 y, i32 z) { return probe.standable(x, y, z); });
+            const StartMarker mk = world::startMarkerPlan(
+                gen, seed, spawn, &sv, [&probe](i32 x, i32 y, i32 z) { return probe.block(x, y, z); });
+            if (mk.kind != StartMarkerKind::Cairn) continue;
+            ++total;
+            const f32 vx = (f32)sv.center.x - spawn.x, vz = (f32)sv.center.z - spawn.z;
+            const f32 mx = (f32)mk.at.x + 0.5f - spawn.x, mz = (f32)mk.at.z + 0.5f - spawn.z;
+            if (vx * mx + vz * mz > 0.f) ++toward;
+        }
+        std::snprintf(m, sizeof(m), "межа на стороне деревни в %d мирах из %d", toward, total);
+        check(total > 0 && toward == total, m);
+    }
+}

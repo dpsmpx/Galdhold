@@ -84,6 +84,7 @@
 #include "world/hazards.h"
 #include "world/fire.h"
 #include "world/spawn.h"
+#include "world/start_marker.h"
 #include "world/slice.h"
 #include "world/weather.h"
 #include "world/precipitation.h"
@@ -452,6 +453,20 @@ struct Engine final : platform::App {
 
     glm::vec2 cameraYawPitch{ 0.f, -0.35f };
     glm::vec3 playerSpawn{ 4.5f, 60.f, 4.5f };
+    /// Знак начала пути у точки появления (world/start_marker.h).
+    world::StartMarker startMarker;
+
+    /// Полевой колодец знака — игроку: он, как колодец деревни, станет
+    /// точкой возвращения. Игрок при первом запуске создаётся позже
+    /// мира, поэтому и отдельным вызовом.
+    void bindFieldWell() {
+        if (!player) return;
+        player::FieldWell fw;
+        fw.has = startMarker.kind == world::StartMarkerKind::FieldWell;
+        fw.center = startMarker.at;
+        fw.respawn = startMarker.respawn;
+        player->fieldWell = fw;
+    }
 
     u32 btnJump_    = 0;
     u32 btnDash_    = 0;
@@ -1080,6 +1095,7 @@ struct Engine final : platform::App {
 
             player = std::make_unique<player::Player>();
             player->init(registry, playerSpawn);
+            bindFieldWell();
             // Дальность камеры — та, до которой игрок довёл щипком в
             // прошлый раз: это привычка руки, а не состояние мира.
             player->thirdPersonDistance =
@@ -1651,6 +1667,20 @@ struct Engine final : platform::App {
             });
         if (player) player->controller.setPosition(playerSpawn);
 
+        // Знак начала пути — после точки и вокруг неё, правкой мира:
+        // проверка точки его не видит, и она та же, что без знака.
+        // Чанков мира ещё нет, правки лягут на них при постройке.
+        {
+            const world::SliceSite& sv =
+                world::slicePlan(seed).at(world::SliceRole::StartVillage);
+            startMarker = world::startMarkerPlan(
+                world->generator(), seed, playerSpawn, sv.exists ? &sv : nullptr,
+                [&probe](i32 wx, i32 wy, i32 wz) { return probe.block(wx, wy, wz); });
+            for (const world::MarkerBlock& b : startMarker.blocks)
+                worldDelta.recordBlock(b.x, b.y, b.z, b.block, b.was);
+            bindFieldWell();
+        }
+
         // Погода у нового мира своя, и догоняется она сразу: плавный
         // переход от погоды ПРОШЛОГО мира не имел бы смысла.
         weather.init(seed);
@@ -1672,6 +1702,9 @@ struct Engine final : platform::App {
              (unsigned long long)seed, (double)playerSpawn.x,
              (double)playerSpawn.y, (double)playerSpawn.z,
              probe.chunksBuilt());
+        LOGI("знак начала пути: %s — (%d, %d, %d), блоков %u",
+             world::startMarkerKindName(startMarker.kind), startMarker.at.x,
+             startMarker.at.y, startMarker.at.z, (u32)startMarker.blocks.size());
         // Срез у начала пути — в журнал: где что стоит, по нему
         // разбирают «глава не выдалась» и «башни не видно».
         {

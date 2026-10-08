@@ -1227,6 +1227,92 @@ void testWellIsRespawnPoint() {
 
 
 // ------------------------------------------------------------
+// Полевой колодец у точки появления — колодец (ROADMAP, «Знак начала
+// пути», шаг 2): подошёл — запомнил, смерть возвращает к нему. Стоя
+// в точке появления, колодца не коснуться: к нему надо подойти.
+// ------------------------------------------------------------
+void testFieldWellIsRespawnPoint() {
+    group("знак начала пути: полевой колодец возвращает");
+
+    world::blocks();
+    items::items();
+
+    constexpr u64 SEED = 4242;
+    world::TerrainGenerator gen(SEED);
+    world::SpawnVoxelProbe probe(gen, SEED);
+    const glm::vec3 spawn = world::spawnPositionOrFallback(
+        gen, SEED, 0, 0, [&probe](i32 x, i32 y, i32 z) { return probe.standable(x, y, z); });
+    // Колодец ставится в мире без стартовой деревни; план ему её и не
+    // передаёт — проверяется сам колодец, а не то, есть ли деревня.
+    const world::StartMarker mk = world::startMarkerPlan(
+        gen, SEED, spawn, nullptr, [&probe](i32 x, i32 y, i32 z) { return probe.block(x, y, z); });
+    check(mk.kind == world::StartMarkerKind::FieldWell, "колодец у точки появления встал");
+    if (mk.kind != world::StartMarkerKind::FieldWell) return;
+
+    jobs::gJobs.start(2);
+    world::ChunkManager world(SEED, 2);
+    save::WorldDeltaStore delta;
+    delta.attach(world);
+    for (const world::MarkerBlock& b : mk.blocks) delta.recordBlock(b.x, b.y, b.z, b.block, b.was);
+
+    bool ready = false;
+    for (int i = 0; i < 900 && !ready; ++i) {
+        world.update(spawn);
+        ready = world.isReadyAt(mk.at.x, mk.at.z) && world.isReadyAt((i32)spawn.x, (i32)spawn.z) &&
+                world.pendingJobs() == 0;
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(ready, "чанки у точки появления построены");
+    if (!ready) { jobs::gJobs.stop(); return; }
+    {
+        world::VoxelReader rd(world);
+        check(rd.at(mk.at.x, mk.at.y, mk.at.z) == world::WATER, "и колодец в мире стоит: вода в середине");
+    }
+
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, spawn);
+    pl.fieldWell = { true, mk.at, mk.respawn };
+    auto* rp = reg.get<ecs::Respawn>(pl.entity());
+    check(rp != nullptr, "точка возвращения у игрока есть");
+    if (!rp) { jobs::gJobs.stop(); return; }
+
+    bool bound = false;
+    for (int i = 0; i < 60 && !bound; ++i) {
+        pl.controller.setPosition(spawn);
+        pl.update(world, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+        if (pl.newRespawnPoint) bound = true;
+    }
+    check(!bound, "из точки появления колодец не тронут");
+    check(glm::length(rp->point - spawn) < 0.01f, "и возвращает пока точка появления");
+
+    for (int i = 0; i < 60 && !bound; ++i) {
+        pl.controller.setPosition(mk.respawn);
+        pl.update(world, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+        if (pl.newRespawnPoint) bound = true;
+    }
+    check(bound, "подошёл — колодец замечен и объявлен");
+    check(glm::length(rp->point - mk.respawn) < 0.01f, "точка возвращения — у колодца, не в воде");
+
+    // Смерть вдали — и обратно к колодцу.
+    pl.controller.setPosition(spawn + glm::vec3(40.f, 6.f, 40.f));
+    auto* hp = reg.get<ecs::Health>(pl.entity());
+    check(hp != nullptr, "здоровье есть");
+    if (!hp) { jobs::gJobs.stop(); return; }
+    hp->current = 0.f;
+    bool back = false;
+    for (int i = 0; i < 60 * 6 && !back; ++i) {
+        pl.update(world, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+        if (pl.justRespawned) back = true;
+    }
+    check(back, "смерть вернула игрока");
+    const glm::vec3 now = pl.controller.state().position;
+    check(glm::length(glm::vec2(now.x - mk.respawn.x, now.z - mk.respawn.z)) < 1.f,
+          "и ровно к полевому колодцу");
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
 // Мягкое приземление: листва, снег, солома, песок, лёд, вода.
 //
 // Падение стоит столько, с какой высоты началось, за вычетом того,

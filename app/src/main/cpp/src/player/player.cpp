@@ -1034,6 +1034,27 @@ void Player::noticeWell(world::ChunkManager& world) {
     if (!rp) return;
 
     const glm::vec3 p = controller.state().position;
+    auto touches = [&p](const glm::ivec3& center, f32 dist) {
+        const f32 ddx = (f32)center.x + 0.5f - p.x;
+        const f32 ddz = (f32)center.z + 0.5f - p.z;
+        return ddx * ddx + ddz * ddz <= dist * dist;
+    };
+    auto bind = [&](const glm::vec3& spot) {
+        const glm::vec3 d = spot - rp->point;
+        if (glm::dot(d, d) < 1.f) return;   // этот уже запомнен
+        rp->point = spot;
+        rp->set   = true;
+        newRespawnPoint = true;
+        audio::events().uiClick();
+    };
+
+    // Полевой колодец у точки появления — тем же правилом: подошёл —
+    // он и вернёт (world/start_marker.h).
+    if (fieldWell.has && touches(fieldWell.center, FIELD_WELL_TOUCH_DIST)) {
+        bind(fieldWell.respawn);
+        return;
+    }
+
     const i32 sx = (i32)std::floor(p.x / (f32)world::SUPER_CHUNK_BLOCKS);
     const i32 sz = (i32)std::floor(p.z / (f32)world::SUPER_CHUNK_BLOCKS);
 
@@ -1043,24 +1064,11 @@ void Player::noticeWell(world::ChunkManager& world) {
         for (i32 dx = -1; dx <= 1; ++dx) {
             const world::VillageSite v = world::villageAt(
                 sx + dx, sz + dz, world.seed(), &world.generator());
-            if (!v.exists) continue;
-
-            const f32 ddx = (f32)v.center.x + 0.5f - p.x;
-            const f32 ddz = (f32)v.center.z + 0.5f - p.z;
-            if (ddx * ddx + ddz * ddz > WELL_TOUCH_DIST * WELL_TOUCH_DIST) continue;
+            if (!v.exists || !touches(v.center, WELL_TOUCH_DIST)) continue;
 
             // Возвращаемся НА край колодца, а не в него: в середине
             // вода, и респаун туда был бы падением в воду.
-            const glm::vec3 spot{ (f32)v.center.x + 2.5f,
-                                  (f32)v.center.y + 1.f,
-                                  (f32)v.center.z + 0.5f };
-            const glm::vec3 d = spot - rp->point;
-            if (glm::dot(d, d) < 1.f) return;   // этот уже запомнен
-
-            rp->point = spot;
-            rp->set   = true;
-            newRespawnPoint = true;
-            audio::events().uiClick();
+            bind({ (f32)v.center.x + 2.5f, (f32)v.center.y + 1.f, (f32)v.center.z + 0.5f });
             return;
         }
 }

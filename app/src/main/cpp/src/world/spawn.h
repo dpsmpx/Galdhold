@@ -96,10 +96,11 @@ SpawnSearch findSpawn(const TerrainGenerator& terrain, u64 worldSeed,
 /// вокруг игрока, а игрока некуда поставить, пока место не выбрано.
 /// Поэтому чанк-кандидат строится здесь и сразу выбрасывается.
 ///
-/// Хранится ОДИН последний чанк, а не все: перебор идёт кольцами, и
-/// соседние кандидаты почти всегда лежат в одном чанке. Чанк весит
-/// четверть мегабайта — держать их пачкой ради редкого попадания
-/// было бы дорого.
+/// Хранятся ЧЕТЫРЕ последних чанка, а не все: перебор идёт кольцами,
+/// и соседние кандидаты почти всегда лежат в одном чанке, а знак
+/// начала пути (world/start_marker.h) у точки на углу чанка — в
+/// четырёх. Чанк весит четверть мегабайта — держать их пачкой ради
+/// редкого попадания было бы дорого.
 class SpawnVoxelProbe {
 public:
     SpawnVoxelProbe(const TerrainGenerator& terrain, u64 seed)
@@ -108,18 +109,24 @@ public:
     /// Можно ли встать: под ногами твёрдое, а ноги и голова в пустоте.
     bool standable(i32 wx, i32 wy, i32 wz);
 
+    /// Блок в клетке, каким его построил мир; за пределами высоты —
+    /// UNKNOWN.
+    u16 block(i32 wx, i32 wy, i32 wz);
+
     /// Сколько чанков пришлось построить. Нужно, чтобы видеть цену.
     u32 chunksBuilt() const { return built_; }
 
 private:
     const Chunk* chunkAt(i32 cx, i32 cz);
 
+    static constexpr u32 KEEP = 4;
     const TerrainGenerator* terrain_;
     u64 seed_;
-    std::unique_ptr<Chunk> chunk_;
-    i32 haveX_ = 0, haveZ_ = 0;
-    bool have_ = false;
-    u32  built_ = 0;
+    std::unique_ptr<Chunk> chunk_[KEEP];
+    i32 haveX_[KEEP] = {}, haveZ_[KEEP] = {};
+    u32 used_[KEEP] = {};   ///< когда спрашивали; 0 — слот пуст
+    u32 tick_ = 0;
+    u32 built_ = 0;
 };
 
 /// Точка появления с запасным вариантом.

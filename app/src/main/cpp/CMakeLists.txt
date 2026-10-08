@@ -196,6 +196,7 @@ add_library(native-lib SHARED
     src/world/hazards.cpp
     src/world/fire.cpp
     src/world/spawn.cpp
+    src/world/start_marker.cpp
     src/world/hydrology.cpp
     src/world/landform.cpp
     src/world/flora.cpp
