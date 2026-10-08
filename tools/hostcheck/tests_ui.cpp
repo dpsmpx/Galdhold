@@ -1741,7 +1741,7 @@ void testOneLanguageEverywhere() {
             want(config::tr(combat::weapons().get(id).name), "оружие");
         for (u8 s = 1; s < (u8)crafting::StationType::Count; ++s)
             want(crafting::stationName((crafting::StationType)s), "станок");
-        for (u16 b = world::PROP_TABLE; b <= world::PROP_TOOL_RACK; ++b)
+        for (u16 b = world::PROP_TABLE; b <= world::PROP_LAST; ++b)
             want(config::tr(world::props().get(b).name), "вещь интерьера");
         // Отказ ремесла игрок читает красной строкой под рецептом —
         // и читал по-английски, пока весь экран был русским.

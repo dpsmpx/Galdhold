@@ -110,12 +110,17 @@ OutlineTarget aimOutline(const world::VoxelWorld& world, const physics::RayHit& 
     // Поставленный факел обводится по своей модели: рамка во весь блок
     // вокруг тонкой палки читалась бы пустым кубом. Висящий на стене —
     // по модели со скобой, у той стены, на которой висит.
+    // Вещь интерьера — по своей модели и повороту, который дают соседи.
     glm::vec3 lo, hi;
     i32 wall = world::TORCH_ON_FLOOR;
     if (hit.blockType == world::TORCH) {
         world::VoxelReader r(world);
         wall = world::torchWall([&](i32 x, i32 y, i32 z) { return r.isSolid(x, y, z); },
                                 b.x, b.y, b.z);
+    } else if (world::isPropBlock(hit.blockType)) {
+        world::VoxelReader r(world);
+        wall = (i32)world::propQuarter([&](i32 x, i32 y, i32 z) { return r.at(x, y, z); },
+                                       hit.blockType, b.x, b.y, b.z);
     }
     if (items::placedModelBox(hit.blockType, wall, lo, hi)) {
         o.min  = glm::vec3((f32)b.x, (f32)b.y, (f32)b.z) + lo;

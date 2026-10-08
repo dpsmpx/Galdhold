@@ -124,3 +124,29 @@ name     = "Tool Rack"
 category = "furniture"
 place    = ["wall"]
 meaning  = ["forge", "farm", "hunt"]
+
+# ---- Знаки ремёсел селян: по ним видно, чей дом ----
+
+[sheaf]
+name     = "Wheat Sheaf"
+category = "decor"
+place    = ["floor", "corner"]
+meaning  = ["farm"]
+
+[log_stack]
+name     = "Log Stack"
+category = "furniture"
+place    = ["wall", "corner"]
+meaning  = ["store", "home"]
+
+[ore_basket]
+name     = "Ore Basket"
+category = "furniture"
+place    = ["floor", "corner"]
+meaning  = ["store"]
+
+[pelts]
+name     = "Stretched Hide"
+category = "furniture"
+place    = ["wall"]
+meaning  = ["hunt"]

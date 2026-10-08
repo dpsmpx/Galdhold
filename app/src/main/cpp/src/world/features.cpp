@@ -1146,7 +1146,7 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
     static thread_local std::vector<Household> roster;
     villageRoster(site, sx, sz, ctx.seed, roster);
     i32 owner[VILLAGE_PLOTS_MAX];
-    houseOwners(plots, (u32)plotCount, roster, h, owner);
+    houseOwners((u32)plotCount, roster, h, owner);
 
     stampWell(c, cx, cz, wy);
     stampCraftYard(c, ctx, cx, cz, h, onRoad);
@@ -1169,8 +1169,7 @@ u32 villagePlotsUncached(const VillageSite& v, const TerrainGenerator& terrain, 
     const u32 h = v.seed;
     const i32 cx = v.center.x, cz = v.center.z;
     const VillagePlan plan = villagePlanFor(v.style);
-    const i32 count = std::max(4, 6 + (i32)(h % 5) + plan.extraHouses);
-    const i32 plotCount = (count < (i32)VILLAGE_PLOTS_MAX) ? count : (i32)VILLAGE_PLOTS_MAX;
+    const i32 plotCount = (i32)villagePlotCount(v);
 
     for (i32 i = 0; i < plotCount; ++i) {
         const f32 angle = (f32)i / (f32)plotCount * 6.28318f;
@@ -1269,10 +1268,34 @@ u32 villagePlotsUncached(const VillageSite& v, const TerrainGenerator& terrain, 
         for (const glm::vec2& to : roadTo)
             if (segmentTouchesRect(well, to, x0, z0, x1, z1, ROAD_CLEAR)) p.built = false;
     }
+
+    // ---- Соседи не налезают друг на друга ----
+    //
+    // Кольцо с разбросом радиуса изредка ставит два дома внахлёст
+    // (около процента каменных деревень): стены и фундамент второго
+    // затирали первый — и его вещи, и проход к ним. Дом ровняет землю
+    // и кладёт фундамент на блок вокруг себя, поэтому сравниваются
+    // участки с этой каймой; из двух налезающих стоит раньший.
+    for (i32 j = 0; j < plotCount; ++j) {
+        VillagePlot& b = plots[j];
+        for (i32 i = 0; i < j && b.built; ++i) {
+            const VillagePlot& a = plots[i];
+            if (!a.built) continue;
+            const bool apart = a.x + a.w < b.x - 1 || b.x + b.w < a.x - 1 ||
+                               a.z + a.d < b.z - 1 || b.z + b.d < a.z - 1;
+            if (!apart) b.built = false;
+        }
+    }
     return (u32)plotCount;
 }
 
 } // namespace
+
+u32 villagePlotCount(const VillageSite& v) {
+    if (!v.exists) return 0;
+    const i32 count = std::max(4, 6 + (i32)(v.seed % 5) + villagePlanFor(v.style).extraHouses);
+    return (u32)std::min(count, (i32)VILLAGE_PLOTS_MAX);
+}
 
 u32 villagePlots(const VillageSite& v, const TerrainGenerator& terrain, u64 worldSeed,
                  VillagePlot out[VILLAGE_PLOTS_MAX]) {

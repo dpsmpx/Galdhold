@@ -87,8 +87,8 @@ void villageRoster(const VillageSite& v, i32 sx, i32 sz, u64 worldSeed,
         out.push_back(settlerCraft(style, worldSeed, sx, sz, (u32)out.size()));
 }
 
-void houseOwners(const VillagePlot plots[], u32 n, const std::vector<Household>& roster,
-                 u32 villageSeed, i32 owner[VILLAGE_PLOTS_MAX]) {
+void houseOwners(u32 n, const std::vector<Household>& roster, u32 villageSeed,
+                 i32 owner[VILLAGE_PLOTS_MAX]) {
     if (n > VILLAGE_PLOTS_MAX) n = VILLAGE_PLOTS_MAX;
     for (u32 i = 0; i < n; ++i) owner[i] = NO_OWNER;
     if (n == 0) return;
@@ -105,7 +105,7 @@ void houseOwners(const VillagePlot plots[], u32 n, const std::vector<Household>&
     u32 next = 0;
     for (u32 j = 0; j < n; ++j) {
         const u32 i = (start + j) % n;
-        if (plots[i].built && next < q) owner[i] = queue[next++];
+        if (next < q) owner[i] = queue[next++];
     }
 }
 
@@ -157,7 +157,7 @@ struct GroupDef {
 
 /// Группы вещей — правило генератора (DECISIONS, Р8): по ним мир и
 /// строится. Первый шаг — опора: для неё перебираются места.
-constexpr GroupDef GROUPS[(u32)Group::Count] = {
+constexpr GroupDef GROUPS[] = {
     // Где спать: кровать у стены, сундук рядом с ней.
     { 2, { { PROP_BED, Spot::Wall, -1, true }, { PROP_CHEST, Spot::NearWall, 0, false } } },
     // Где есть: стол, стул к нему, посуда на столе.
@@ -170,30 +170,52 @@ constexpr GroupDef GROUPS[(u32)Group::Count] = {
     { 2, { { PROP_HEARTH, Spot::Corner, -1, true }, { PROP_BUCKET, Spot::Near, 0, false } } },
     // Кладовая: бочка в углу, мешок рядом.
     { 2, { { PROP_BARREL, Spot::Corner, -1, true }, { PROP_SACK, Spot::Near, 0, false } } },
-    // Кузнец: стойка с инструментом, бочка для закалки, ящик.
-    { 3, { { PROP_TOOL_RACK, Spot::Wall, -1, true }, { PROP_BARREL, Spot::NearWall, 0, false },
+    // Кузнец: стойка с инструментом и бочка для закалки рядом, ящик.
+    { 3, { { PROP_TOOL_RACK, Spot::Wall, -1, true }, { PROP_BARREL, Spot::NearWall, 0, true },
            { PROP_CRATE, Spot::Corner, -1, false } } },
     // Знахарь: полка со склянками, травы сохнут на столе.
-    { 3, { { PROP_SHELF, Spot::Wall, -1, true }, { PROP_TABLE, Spot::Center, -1, false },
-           { PROP_HERBS, Spot::OnTable, 1, false } } },
+    { 3, { { PROP_SHELF, Spot::Wall, -1, true }, { PROP_TABLE, Spot::Center, -1, true },
+           { PROP_HERBS, Spot::OnTable, 1, true } } },
     // Товар: ящики, мешок, бочка.
     { 4, { { PROP_CRATE, Spot::Corner, -1, true }, { PROP_CRATE, Spot::NearWall, 0, false },
            { PROP_SACK, Spot::Wall, -1, false }, { PROP_BARREL, Spot::Corner, -1, false } } },
-    // Земледелец: инструмент, мешок зерна, ведро.
-    { 3, { { PROP_TOOL_RACK, Spot::Wall, -1, true }, { PROP_SACK, Spot::Near, 0, false },
+    // Земледелец: сноп в углу, мешок зерна рядом, ведро.
+    { 3, { { PROP_SHEAF, Spot::Corner, -1, true }, { PROP_SACK, Spot::Near, 0, false },
            { PROP_BUCKET, Spot::Wall, -1, false } } },
-    // Лесоруб: инструмент и ящик.
-    { 2, { { PROP_TOOL_RACK, Spot::Wall, -1, true }, { PROP_CRATE, Spot::Corner, -1, false } } },
-    // Рудокоп: инструмент, ящик, бочка.
-    { 3, { { PROP_TOOL_RACK, Spot::Wall, -1, true }, { PROP_CRATE, Spot::NearWall, 0, false },
+    // Лесоруб: поленья у стены, ящик.
+    { 2, { { PROP_LOG_STACK, Spot::Wall, -1, true }, { PROP_CRATE, Spot::Corner, -1, false } } },
+    // Рудокоп: корзина с рудой в углу, ящик, бочка.
+    { 3, { { PROP_ORE_BASKET, Spot::Corner, -1, true }, { PROP_CRATE, Spot::NearWall, 0, false },
            { PROP_BARREL, Spot::Corner, -1, false } } },
-    // Охотник: инструмент, бочка солонины, мешок шкур.
-    { 3, { { PROP_TOOL_RACK, Spot::Wall, -1, true }, { PROP_BARREL, Spot::Corner, -1, false },
+    // Охотник: шкура на распорке у стены, бочка солонины, мешок.
+    { 3, { { PROP_PELTS, Spot::Wall, -1, true }, { PROP_BARREL, Spot::Corner, -1, false },
            { PROP_SACK, Spot::Near, 1, false } } },
-    // Страж: лавка у стены, оружие на стойке, сундук.
-    { 3, { { PROP_BENCH, Spot::Wall, -1, true }, { PROP_TOOL_RACK, Spot::Wall, -1, false },
-           { PROP_CHEST, Spot::Corner, -1, false } } },
+    // Страж: лавка у стены, сундук в углу.
+    { 2, { { PROP_BENCH, Spot::Wall, -1, true }, { PROP_CHEST, Spot::Corner, -1, false } } },
 };
+static_assert(sizeof(GROUPS) / sizeof(GROUPS[0]) == (usize)Group::Count, "по группе на каждый Group");
+
+/// Таблица групп не ломает планировщик: опора — первая вещь без
+/// опоры; шаг «рядом» и «на столе» ссылается на поставленный раньше
+/// шаг; «на столе» — на стол; все вещи — вещи интерьеров.
+constexpr bool groupsValid() {
+    for (const GroupDef& g : GROUPS) {
+        if (g.n < 1 || g.n > STEPS_MAX || g.s[0].anchor != -1 || !g.s[0].required) return false;
+        if (g.s[0].spot == Spot::Near || g.s[0].spot == Spot::NearWall || g.s[0].spot == Spot::OnTable)
+            return false;
+        for (u32 i = 0; i < g.n; ++i) {
+            const Step& st = g.s[i];
+            if (!isPropBlock(st.block)) return false;
+            const bool needsAnchor = st.spot == Spot::Near || st.spot == Spot::NearWall ||
+                                     st.spot == Spot::OnTable;
+            if (needsAnchor && (st.anchor < 0 || (u32)st.anchor >= i)) return false;
+            if (st.anchor >= (i8)i) return false;
+            if (st.spot == Spot::OnTable && g.s[(u32)st.anchor].block != PROP_TABLE) return false;
+        }
+    }
+    return true;
+}
+static_assert(groupsValid(), "таблица групп интерьеров");
 
 /// Что в доме по хозяину: обязательные группы и из чего добрать.
 /// Обязательные ставятся по порядку: где спать, рабочее место — по
@@ -206,7 +228,7 @@ struct RolePlan {
     u8    nPool;
 };
 
-constexpr RolePlan ROLE_PLANS[(u32)Household::Count] = {
+constexpr RolePlan ROLE_PLANS[] = {
     /* Elder      */ { { Group::Sleep, Group::Study }, 2, { Group::Hearth, Group::Meal, Group::Pantry }, 3 },
     /* Trader     */ { { Group::Sleep, Group::Goods }, 2, { Group::Meal, Group::Hearth, Group::Pantry }, 3 },
     /* Smith      */ { { Group::Sleep, Group::Forge }, 2, { Group::Meal, Group::Hearth, Group::Pantry }, 3 },
@@ -218,12 +240,16 @@ constexpr RolePlan ROLE_PLANS[(u32)Household::Count] = {
     /* Hunter     */ { { Group::Sleep, Group::HuntTools, Group::Meal }, 3, { Group::Hearth, Group::Pantry }, 2 },
     /* Store      */ { { Group::Goods, Group::Pantry }, 2, { Group::Goods, Group::Pantry }, 2 },
 };
+static_assert(sizeof(ROLE_PLANS) / sizeof(ROLE_PLANS[0]) == (usize)Household::Count,
+              "по плану на каждого хозяина, в порядке Household");
 
 /// Уклад тянет к своему: хлебная деревня запасливее, в каменной больше
 /// читают, сторожевая ест за общим столом, в лесной всегда горит очаг.
-constexpr Group STYLE_FAVOURITE[(u32)VillageStyle::Count] = {
+constexpr Group STYLE_FAVOURITE[] = {
     Group::Pantry, Group::Study, Group::Meal, Group::Hearth,
 };
+static_assert(sizeof(STYLE_FAVOURITE) / sizeof(STYLE_FAVOURITE[0]) == (usize)VillageStyle::Count,
+              "по любимой группе на каждый уклад");
 
 constexpr i32 GRID = ROOM_MAX;
 
@@ -245,8 +271,9 @@ struct Planner {
     u32 walls(i32 u, i32 v) const {
         return (u == 0 ? 1u : 0u) + (u == W - 1 ? 1u : 0u) + (v == 0 ? 1u : 0u) + (v == D - 1 ? 1u : 0u);
     }
-    /// Клетка у стены — но не у той, где дверь, рядом с проёмом: там
-    /// вещь повернулась бы спиной в пустоту.
+    /// Клетка у стены. Клетка за дверью — у стены с проёмом — в
+    /// кандидаты не попадает вовсе (freeAt), а её соседи вдоль той же
+    /// стены стоят у сплошной стены.
     bool byWall(i32 u, i32 v) const { return walls(u, v) > 0; }
 
     /// Проход: от клетки за дверью по полу, где пусто или мелочь, — до
@@ -341,7 +368,7 @@ void put(Planner& pl, u16 block, i32 u, i32 v, bool onTable) {
 bool placeGroup(Planner& pl, Group g, u64 key, u32 what) {
     const GroupDef& def = GROUPS[(u32)g];
     i32 cu[GRID * GRID], cv[GRID * GRID];
-    const u32 turn = (u32)(sim::mix64(key ^ (0x6A09E667F3BCC909ull * (what + 1))) & 0xFFFFu);
+    const u32 turn = (u32)(content::aspectOf(key, content::RAND_ID_INTERIOR, 1u + what) & 0xFFFFu);
     const u32 m = candidates(pl, def.s[0].spot, turn, cu, cv);
 
     for (u32 c = 0; c < m; ++c) {
@@ -440,7 +467,7 @@ u32 furnishPlan(const Room& room, Household role, VillageStyle style, u64 key,
     // Добор: одна-две группы из запаса, любимая укладом — первой, если
     // она в запасе; прочие — по ключу дома. Это и делает два дома
     // кузнецов разными по составу, а не по сдвигу сундука.
-    const u64 roll = sim::mix64(key ^ 0xA5A5F00DCAFEull);
+    const u64 roll = content::aspectOf(key, content::RAND_ID_INTERIOR, 0);
     const u32 extras = 1u + (u32)(roll & 1u);
     Group order[4];
     u32 nOrder = 0;

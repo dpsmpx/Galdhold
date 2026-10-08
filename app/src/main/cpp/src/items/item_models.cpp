@@ -1582,6 +1582,88 @@ VoxelModel propToolRack() {
     return m;
 }
 
+/// Сноп: стебли перевязаны бечёвкой, колосья вверху шире. Цвет стебля
+/// — по столбцу, а не по вокселю: грань сливается полосой.
+VoxelModel propSheaf() {
+    VoxelModel m = make(14, 24, 14, false);
+    B b{ m, 0x5EAFu };
+    const u32 straw = rgb(214, 182, 98), dark = rgb(184, 150, 74);
+    const u32 ear = rgb(232, 204, 120), twine = rgb(140, 100, 60);
+    for (i32 y = 0; y < 24; ++y) {
+        const f32 r = y < 16 ? 4.6f : 6.4f;
+        for (i32 z = 0; z < 14; ++z)
+            for (i32 x = 0; x < 14; ++x) {
+                const f32 dx = (f32)x - 6.5f, dz = (f32)z - 6.5f;
+                if (dx * dx + dz * dz > r * r) continue;
+                u32 c = y >= 16 ? ear : (((x + 2 * z) / 3) % 2 ? straw : dark);
+                if (y == 8 || y == 9) c = twine;
+                b.put(x, y, z, c);
+            }
+    }
+    return m;
+}
+
+/// Поленья у стены: три ряда колотых поленьев вдоль стены, торцы светлые.
+VoxelModel propLogStack() {
+    VoxelModel m = make(30, 18, 12, false);
+    B b{ m, 0x1065u };
+    const u32 bark = rgb(104, 74, 46), cut = rgb(206, 166, 108), ring = rgb(176, 136, 84);
+    for (i32 row = 0; row < 3; ++row)
+        for (i32 k = 0; k < 2; ++k) {
+            const i32 y0 = row * 6, z0 = k * 6 + (row % 2 ? 1 : 0);
+            if (z0 + 4 >= 12) continue;
+            b.box(1, y0, z0, 28, y0 + 4, z0 + 4, bark);
+            for (i32 x : { 0, 29 }) {
+                b.box(x, y0, z0, x, y0 + 4, z0 + 4, cut);
+                b.box(x, y0 + 1, z0 + 1, x, y0 + 3, z0 + 3, ring);
+            }
+        }
+    return m;
+}
+
+/// Корзина с рудой: плетёная корзина, сверху — куски камня и руды.
+VoxelModel propOreBasket() {
+    VoxelModel m = make(20, 16, 20, false);
+    B b{ m, 0x0BA5u };
+    const u32 wicker = rgb(176, 136, 84), band = rgb(138, 100, 58);
+    for (i32 y = 0; y < 11; ++y)
+        for (i32 z = 0; z < 20; ++z)
+            for (i32 x = 0; x < 20; ++x) {
+                const f32 dx = (f32)x - 9.5f, dz = (f32)z - 9.5f;
+                const f32 r2 = dx * dx + dz * dz;
+                if (r2 > 81.f) continue;
+                if (r2 > 56.f || y == 0) b.put(x, y, z, y % 3 == 1 ? band : wicker);
+            }
+    // Руда горкой: серый камень, рыжие и тёмные куски.
+    b.box(3, 9, 3, 16, 10, 16, rgb(118, 112, 106));
+    b.box(5, 11, 5, 14, 12, 14, rgb(128, 122, 116));
+    b.box(7, 13, 7, 12, 13, 12, rgb(110, 104, 98));
+    b.box(4, 11, 9, 6, 12, 11, rgb(176, 104, 62));
+    b.box(12, 11, 6, 14, 13, 8, rgb(176, 104, 62));
+    b.box(9, 12, 12, 11, 14, 14, rgb(70, 72, 82));
+    return m;
+}
+
+/// Шкура на распорке у стены: рама из жердей, шкура на шнуровке.
+VoxelModel propPelts() {
+    VoxelModel m = make(26, 30, 6, false);
+    B b{ m, 0x9E17u };
+    const u32 pole = rgb(124, 90, 56), hide = rgb(170, 128, 88), cord = rgb(214, 196, 160);
+    b.box(0, 0, 0, 1, 29, 1, pole);
+    b.box(24, 0, 0, 25, 29, 1, pole);
+    b.box(0, 27, 0, 25, 28, 1, pole);
+    b.box(0, 3, 0, 25, 4, 1, pole);
+    b.box(4, 7, 2, 21, 24, 3, hide);
+    b.box(6, 5, 2, 19, 6, 3, hide);
+    b.box(6, 25, 2, 19, 25, 3, hide);
+    b.box(9, 12, 4, 16, 19, 4, rgb(150, 108, 72));           // хребет темнее
+    for (i32 y = 8; y <= 23; y += 5) {
+        b.box(2, y, 1, 3, y, 2, cord);
+        b.box(22, y, 1, 23, y, 2, cord);
+    }
+    return m;
+}
+
 /// Модель в мире ставится серединой сетки в середину блока. Вещь у
 /// стены — полка, стойка, очаг, сундук — получает сетку во всю
 /// глубину блока, а сама стоит у её края −Z: середина сетки — в
@@ -1617,6 +1699,10 @@ struct PropModels {
         m[PROP_CANDLE - PROP_TABLE]    = propCandle();
         m[PROP_HERBS - PROP_TABLE]     = propHerbs();
         m[PROP_TOOL_RACK - PROP_TABLE] = toWall(propToolRack());
+        m[PROP_SHEAF - PROP_TABLE]      = propSheaf();
+        m[PROP_LOG_STACK - PROP_TABLE]  = toWall(propLogStack());
+        m[PROP_ORE_BASKET - PROP_TABLE] = propOreBasket();
+        m[PROP_PELTS - PROP_TABLE]      = toWall(propPelts());
     }
 };
 
@@ -1659,22 +1745,13 @@ const render::VoxelModel& wallTorchModel() {
     return m;
 }
 
-bool placedModelBox(u16 blockId, i32 wall, glm::vec3& lo, glm::vec3& hi) {
-    const u16 item = placedModelItem(blockId);
-    if (item == ITEM_NONE && !world::isPropBlock(blockId)) return false;
-    if (blockId != world::TORCH || wall < 0) {
-        // Вещь интерьера — коробка сетки без поворота: сетки вещей почти
-        // квадратные, а рамке цели и столкновению хватает блока.
-        const VoxelModel& m = world::isPropBlock(blockId) ? propModel(blockId) : itemModel(item);
-        const glm::vec3 ext = glm::vec3((f32)m.sx, (f32)m.sy, (f32)m.sz) * m.voxelSize;
-        lo = { 0.5f - ext.x * 0.5f, 0.f,   0.5f - ext.z * 0.5f };
-        hi = { 0.5f + ext.x * 0.5f, ext.y, 0.5f + ext.z * 0.5f };
-        return true;
-    }
-    // На стене — коробка самой модели, а не её сетки: сетка во всю
-    // глубину блока, а факел со скобой — у одной стены. Повёрнута так
-    // же, как модель в мире (flora.vert): x' = c·x + s·z, z' = −s·x + c·z.
-    const VoxelModel& m = wallTorchModel();
+namespace {
+
+/// Коробка самой модели, а не её сетки, повёрнутая на четверть так же,
+/// как модель в мире (flora.vert): x' = c·x + s·z, z' = −s·x + c·z.
+/// Сетка у стенных вещей и факела в скобе — во всю глубину блока, а
+/// сама модель — у одной стены.
+void rotatedModelBox(const VoxelModel& m, i32 quarter, glm::vec3& lo, glm::vec3& hi) {
     glm::ivec3 a{ m.sx, m.sy, m.sz }, b{ -1 };
     for (i32 y = 0; y < m.sy; ++y)
         for (i32 z = 0; z < m.sz; ++z)
@@ -1687,7 +1764,7 @@ bool placedModelBox(u16 blockId, i32 wall, glm::vec3& lo, glm::vec3& hi) {
     const glm::vec2 l0{ ((f32)a.x - 0.5f * (f32)m.sx) * vs, ((f32)a.z - 0.5f * (f32)m.sz) * vs };
     const glm::vec2 l1{ ((f32)(b.x + 1) - 0.5f * (f32)m.sx) * vs, ((f32)(b.z + 1) - 0.5f * (f32)m.sz) * vs };
     static constexpr i32 CS[4][2] = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } };
-    const f32 c = (f32)CS[wall & 3][0], sn = (f32)CS[wall & 3][1];
+    const f32 c = (f32)CS[quarter & 3][0], sn = (f32)CS[quarter & 3][1];
     glm::vec2 r0{ 1e9f }, r1{ -1e9f };
     for (const glm::vec2 p : { l0, l1, glm::vec2{ l0.x, l1.y }, glm::vec2{ l1.x, l0.y } }) {
         const glm::vec2 q{ c * p.x + sn * p.y, -sn * p.x + c * p.y };
@@ -1696,6 +1773,29 @@ bool placedModelBox(u16 blockId, i32 wall, glm::vec3& lo, glm::vec3& hi) {
     }
     lo = { 0.5f + r0.x, (f32)a.y * vs,       0.5f + r0.y };
     hi = { 0.5f + r1.x, (f32)(b.y + 1) * vs, 0.5f + r1.y };
+}
+
+} // namespace
+
+bool placedModelBox(u16 blockId, i32 quarter, glm::vec3& lo, glm::vec3& hi) {
+    // Вещь интерьера — по своей модели и повороту (world::propQuarter):
+    // лавка поперёк стены обводится поперёк.
+    if (world::isPropBlock(blockId)) {
+        rotatedModelBox(propModel(blockId), quarter < 0 ? 0 : quarter, lo, hi);
+        return true;
+    }
+    const u16 item = placedModelItem(blockId);
+    if (item == ITEM_NONE) return false;
+    if (blockId != world::TORCH || quarter < 0) {
+        const VoxelModel& m = itemModel(item);
+        const glm::vec3 ext = glm::vec3((f32)m.sx, (f32)m.sy, (f32)m.sz) * m.voxelSize;
+        lo = { 0.5f - ext.x * 0.5f, 0.f,   0.5f - ext.z * 0.5f };
+        hi = { 0.5f + ext.x * 0.5f, ext.y, 0.5f + ext.z * 0.5f };
+        return true;
+    }
+    // Факел на стене — коробка модели со скобой, у той стены, на
+    // которой висит.
+    rotatedModelBox(wallTorchModel(), quarter, lo, hi);
     return true;
 }
 

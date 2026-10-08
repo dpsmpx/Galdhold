@@ -219,10 +219,11 @@ bool baseline(const world::TerrainGenerator& terrain, i32 sx, i32 sz, u64 worldS
     // обставляет дом по хозяину. Номер в списке — номер жителя.
     std::vector<world::Household> roster;
     world::villageRoster(site, sx, sz, worldSeed, roster);
-    world::VillagePlot plots[world::VILLAGE_PLOTS_MAX];
-    const u32 nPlots = world::villagePlots(site, terrain, worldSeed, plots);
+    // Участки — по числу из зерна деревни, без рельефа: база региона
+    // не трогает гидросеть (world::houseOwners).
+    const u32 nPlots = world::villagePlotCount(site);
     i32 owner[world::VILLAGE_PLOTS_MAX];
-    world::houseOwners(plots, nPlots, roster, h, owner);
+    world::houseOwners(nPlots, roster, h, owner);
     std::vector<u8> houseOf(roster.size(), NO_HOUSE);
     for (u32 i = 0; i < nPlots; ++i)
         if (owner[i] >= 0) houseOf[(usize)owner[i]] = (u8)i;
@@ -310,12 +311,20 @@ bool baseline(const world::TerrainGenerator& terrain, i32 sx, i32 sz, u64 worldS
             it->job = Profession::Farmer;
             ++farmers;
         }
-        while (farmers < (demand + perFarmer - 1) / perFarmer) {
+        // Сколько добавить: каждый добавленный — ещё рот, поэтому не
+        // цикл «добавлять, пока не хватит» (при земледельце, кормящем
+        // одного, он не кончился бы — а это правка файла контента, Р8),
+        // а наименьшее k: (farmers + k)·p ≥ demand + k. Кормит одного и
+        // меньше — прибавкой не накормить: голод — следствие контента.
+        const u64 fed = (u64)farmers * perFarmer;
+        u32 more = 0;
+        if (fed < demand && perFarmer > 1)
+            more = (u32)std::min<u64>(FARMERS_ADDED_MAX,
+                                      ((u64)demand - fed + perFarmer - 2) / (perFarmer - 1));
+        for (u32 k = 0; k < more; ++k) {
             f32 ox = 0.f, oz = 0.f;
             settlerSpot(settlers++, ox, oz);
             add(npc::NPC_VILLAGER, Profession::Farmer, ox, oz);
-            ++farmers;
-            ++demand;
         }
     }
 

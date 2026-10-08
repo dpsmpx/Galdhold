@@ -86,7 +86,7 @@ stack = 64
 value = 2
 block = "wood"
 also_from = ["trunk", "prop_table", "prop_chair", "prop_bench", "prop_bed", "prop_chest",
-             "prop_shelf", "prop_barrel", "prop_crate", "prop_tool_rack"]
+             "prop_shelf", "prop_barrel", "prop_crate", "prop_tool_rack", "prop_log_stack"]
 
 # Листья — материал, а не блок: крона в руки не идёт (решение автора,
 # 3 октября 2026). С листвы и срубленного дерева падают листья и палки

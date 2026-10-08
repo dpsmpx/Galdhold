@@ -57,7 +57,7 @@ constexpr RegionId regionOf(SettlementId id) {
     return regionId(regionOfCell(settlementX(id)), regionOfCell(settlementZ(id)));
 }
 
-/// Житель без дома: стража и селяне, кому дома не хватило, пришлые.
+/// Житель без участка: стража и селяне, кому участка не хватило, пришлые.
 constexpr u8 NO_HOUSE = 0xFF;
 
 /// Житель — запись, а не сущность.
@@ -69,9 +69,11 @@ struct Resident {
     u16        npcType = 0;      ///< npc::NpcTypeId
     Profession job = Profession::Elder;
     glm::vec3  home{ 0.f };      ///< где стоит дома
-    /// В каком доме деревни живёт: номер участка (world::villagePlots)
-    /// или NO_HOUSE. Дом выбирает то же правило, по которому генератор
-    /// обставляет дом по хозяину (world::houseOwners).
+    /// Чей участок деревни — номер участка (world::villagePlots) или
+    /// NO_HOUSE. Участок раздаёт то же правило, по которому генератор
+    /// обставляет дом по хозяину (world::houseOwners). Построен ли на
+    /// участке дом (вода, дорога), решает раскладка с рельефом
+    /// (VillagePlot::built): не построен — живёт, как без дома.
     u8         house = NO_HOUSE;
     bool       alive = true;
     /// Пришёл от соседа (шаг 4.7): в базе этого поселения его нет, и
@@ -256,6 +258,11 @@ constexpr f32 WORK_TO   = 0.70f;
 
 /// Сколько суток подряд без еды на всех, прежде чем кто-то умрёт.
 constexpr u32 STARVE_DAYS = 3;
+/// Сколько земледельцев без дома база может добавить деревне, чтобы
+/// она себя кормила (settlement::baseline). Предел — от правки
+/// контента: при земледельце, кормящем едва больше одного, их
+/// понадобились бы сотни.
+constexpr u32 FARMERS_ADDED_MAX = 16;
 /// Сколько последних событий помнит журнал поселения.
 constexpr usize JOURNAL_MAX = 64;
 

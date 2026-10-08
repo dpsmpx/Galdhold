@@ -232,9 +232,16 @@ struct VillagePlot {
 };
 constexpr u32 VILLAGE_PLOTS_MAX = 16;
 
+/// Сколько участков у деревни `v` — из её зерна и уклада, без рельефа:
+/// столько же, сколько отдаёт villagePlots. Поселению этого хватает,
+/// чтобы раздать участки жителям (world::houseOwners), не трогая
+/// гидросеть.
+u32 villagePlotCount(const VillageSite& v);
+
 /// Участки домов деревни `v`: сколько, и сами — в `out`. Ответ не
 /// зависит от того, какой чанк строится: вода и дороги спрашиваются
-/// точечно, как у соседнего чанка.
+/// точечно, как у соседнего чанка. Первый вопрос о деревне строит
+/// гидросеть вокруг неё — его задаёт генерация её чанков.
 u32 villagePlots(const VillageSite& v, const TerrainGenerator& terrain, u64 worldSeed,
                  VillagePlot out[VILLAGE_PLOTS_MAX]);
 

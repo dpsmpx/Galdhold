@@ -107,6 +107,11 @@ enum BlockId : u16 {
     PROP_CANDLE,
     PROP_HERBS,
     PROP_TOOL_RACK,
+    // Знаки ремёсел селян: по ним видно, чей дом (world/interiors.h).
+    PROP_SHEAF,        ///< сноп — земледелец
+    PROP_LOG_STACK,    ///< поленья у стены — лесоруб
+    PROP_ORE_BASKET,   ///< корзина с рудой — рудокоп
+    PROP_PELTS,        ///< шкура на распорке — охотник
 
     /// Количество заданных ID. Служит верхней границей для таблиц,
     /// индексируемых блоком (атлас текстур, block→item).
@@ -126,19 +131,21 @@ inline bool isStationBlock(u16 b) {
     return b == WORKBENCH || b == ANVIL || b == ALCHEMY_TABLE;
 }
 
-/// Вещь интерьера (PROP_TABLE..PROP_TOOL_RACK).
-constexpr bool isPropBlock(u16 b) { return b >= PROP_TABLE && b <= PROP_TOOL_RACK; }
+/// Последняя вещь интерьера: вещи — PROP_TABLE..PROP_LAST подряд.
+constexpr u16 PROP_LAST = PROP_PELTS;
+/// Вещь интерьера (PROP_TABLE..PROP_LAST).
+constexpr bool isPropBlock(u16 b) { return b >= PROP_TABLE && b <= PROP_LAST; }
 /// Сколько вещей интерьеров.
-constexpr u16 PROP_COUNT = PROP_TOOL_RACK - PROP_TABLE + 1;
+constexpr u16 PROP_COUNT = PROP_LAST - PROP_TABLE + 1;
 
 /// Мебель — твёрдая, во весь блок; мелочь (мешок, ведро, книги,
-/// посуда, свеча, травы) — сквозная. Одно правило на блок
+/// посуда, свеча, травы, сноп) — сквозная. Одно правило на блок
 /// (registerBlockTypes) и генератор интерьеров (world/interiors.h):
 /// генератору реестр блоков может быть и не заполнен — worldhash его
 /// не заполняет, — а мир от этого зависеть не должен.
 constexpr bool propIsFurniture(u16 b) {
     return isPropBlock(b) && b != PROP_SACK && b != PROP_BUCKET && b != PROP_BOOKS &&
-           b != PROP_DISHES && b != PROP_CANDLE && b != PROP_HERBS;
+           b != PROP_DISHES && b != PROP_CANDLE && b != PROP_HERBS && b != PROP_SHEAF;
 }
 
 /// Блок, который рисуется моделью предмета во весь блок: станки,

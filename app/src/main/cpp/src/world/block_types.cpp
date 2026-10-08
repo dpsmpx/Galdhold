@@ -26,6 +26,7 @@ constexpr const char* KEYS[BLOCK_COUNT] = {
     "prop_table", "prop_chair", "prop_bench", "prop_bed", "prop_chest", "prop_shelf",
     "prop_barrel", "prop_crate", "prop_sack", "prop_bucket", "prop_hearth", "prop_books",
     "prop_dishes", "prop_candle", "prop_herbs", "prop_tool_rack",
+    "prop_sheaf", "prop_log_stack", "prop_ore_basket", "prop_pelts",
 };
 static_assert(sizeof(KEYS) / sizeof(KEYS[0]) == BLOCK_COUNT, "у каждого блока — свой ключ");
 }
@@ -184,6 +185,10 @@ void registerBlockTypes() {
     reg(PROP_CANDLE,   "Candle",       propIsFurniture(PROP_CANDLE), true, L::None, true,  9, bcolor(255,200,110), bcolor(236,228,206), bcolor(236,228,206));
     reg(PROP_HERBS,    "Drying Herbs", propIsFurniture(PROP_HERBS), true, L::None, false, 0, bcolor(110,150, 70), bcolor( 90,126, 58), bcolor(150,108, 64));
     reg(PROP_TOOL_RACK,"Tool Rack",    propIsFurniture(PROP_TOOL_RACK), true, L::None, false, 0, bcolor(150,108, 64), bcolor(120,124,134), bcolor( 96, 66, 38));
+    reg(PROP_SHEAF,    "Wheat Sheaf",  propIsFurniture(PROP_SHEAF), true, L::None, false, 0, bcolor(222,190,104), bcolor(200,166, 84), bcolor(150,120, 60));
+    reg(PROP_LOG_STACK,"Log Stack",    propIsFurniture(PROP_LOG_STACK), true, L::None, false, 0, bcolor(196,156,100), bcolor(112, 80, 50), bcolor( 96, 68, 42));
+    reg(PROP_ORE_BASKET,"Ore Basket",  propIsFurniture(PROP_ORE_BASKET), true, L::None, false, 0, bcolor(120,112,104), bcolor(170,130, 80), bcolor(130, 96, 58));
+    reg(PROP_PELTS,    "Stretched Hide", propIsFurniture(PROP_PELTS), true, L::None, false, 0, bcolor(170,128, 88), bcolor(140,102, 62), bcolor(110, 78, 46));
 
     // Щебень — между камнем и землёй и по цвету, и по светлоте:
     // осыпь под скалой обязана читаться переходом, а не пятном.
@@ -210,7 +215,7 @@ void registerBlockTypes() {
         d.isInvisible = 1;
         inst.registerBlock(id, d);
     }
-    for (u16 id = PROP_TABLE; id <= PROP_TOOL_RACK; ++id) {
+    for (u16 id = PROP_TABLE; id <= PROP_LAST; ++id) {
         BlockDef d = inst.get(id);
         d.isInvisible = 1;
         inst.registerBlock(id, d);
@@ -327,7 +332,7 @@ void registerBlockTypes() {
     // Алтарь — имущество деревни: не ломается ничем.
     harvest(ENCHANT_ALTAR, -1.f, Tool::None,    0);
     // Мебель разбирают топором, мелочь берут рукой.
-    for (u16 id = PROP_TABLE; id <= PROP_TOOL_RACK; ++id)
+    for (u16 id = PROP_TABLE; id <= PROP_LAST; ++id)
         harvest(id, inst.get(id).isSolid ? 1.5f : 0.2f,
                 inst.get(id).isSolid ? Tool::Axe : Tool::None, 0);
     harvest(PROP_HEARTH, 4.0f, Tool::Pickaxe, 1);

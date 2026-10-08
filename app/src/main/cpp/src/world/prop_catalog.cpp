@@ -18,6 +18,7 @@ namespace {
 constexpr const char* KEYS[PROP_COUNT] = {
     "table", "chair", "bench", "bed", "chest", "shelf", "barrel", "crate",
     "sack", "bucket", "hearth", "books", "dishes", "candle", "herbs", "tool_rack",
+    "sheaf", "log_stack", "ore_basket", "pelts",
 };
 
 constexpr std::string_view PLACE_KEYS[] = { "floor", "wall", "table", "corner" };
