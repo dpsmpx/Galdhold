@@ -706,11 +706,28 @@ void testJoystickZoneAndPinch() {
         pl.thirdPersonDistance = 5.f;
         pl.zoomCamera(0.5f);
         check(std::fabs(pl.thirdPersonDistance - 2.5f) < 1e-4f, "щипок вдвое — вдвое ближе");
-        for (int i = 0; i < 10; ++i) pl.zoomCamera(0.5f);
-        std::snprintf(m, sizeof(m), "ближе метра не подходит (%.2f)",
+        pl.zoomCamera(0.5f);
+        pl.zoomCamera(0.8f);
+        pl.zoomCamera(0.9f);
+        std::snprintf(m, sizeof(m), "ближе метра не подходит, и чуть сверх — ещё третье лицо (%.2f)",
                       (double)pl.thirdPersonDistance);
         check(pl.thirdPersonDistance == player::Player::CAM_DIST_MIN &&
-              player::Player::CAM_DIST_MIN == 1.f, m);
+              player::Player::CAM_DIST_MIN == 1.f &&
+              pl.cameraMode == player::CameraMode::ThirdPerson, m);
+        // Сведение сверх метра — вид от первого лица (поручение автора
+        // 8 октября 2026); дрожь пальцев того же щипка его не меняет.
+        pl.zoomCamera(0.85f);
+        check(pl.cameraMode == player::CameraMode::FirstPerson,
+              "щипок сверх ближней дальности — вид от первого лица");
+        pl.zoomCamera(1.05f);
+        check(pl.cameraMode == player::CameraMode::FirstPerson,
+              "дрожь пальцев того же щипка вид не возвращает");
+        pl.pinchEnded();
+        pl.zoomCamera(1.1f);
+        check(pl.cameraMode == player::CameraMode::ThirdPerson &&
+              pl.thirdPersonDistance == player::Player::CAM_DIST_MIN,
+              "новый щипок врозь — снова третье лицо, на метр");
+        pl.pinchEnded();
         for (int i = 0; i < 10; ++i) pl.zoomCamera(2.f);
         std::snprintf(m, sizeof(m), "дальше десяти не отходит (%.2f)",
                       (double)pl.thirdPersonDistance);
@@ -718,6 +735,7 @@ void testJoystickZoneAndPinch() {
               player::Player::CAM_DIST_MAX == 10.f, m);
 
         pl.cameraMode = player::CameraMode::FirstPerson;
+        pl.pinchEnded();
         pl.zoomCamera(0.5f);
         check(pl.cameraMode == player::CameraMode::FirstPerson,
               "от первого лица приближать некуда — вид прежний");
@@ -746,8 +764,9 @@ void testJoystickZoneAndPinch() {
     {
         const std::string src = readSource("app/src/main/cpp/src/main.cpp");
         check(src.find("touch.pinchZoom()") != std::string::npos &&
-              src.find("player->zoomCamera(") != std::string::npos,
-              "главный цикл передаёт щипок камере игрока");
+              src.find("player->zoomCamera(") != std::string::npos &&
+              src.find("player->pinchEnded()") != std::string::npos,
+              "главный цикл передаёт щипок камере игрока и говорит, когда пальцы сняты");
         check(src.find("settingsConst().cameraDistance") != std::string::npos,
               "и берёт сохранённую дальность при создании игрока");
     }
@@ -4255,4 +4274,62 @@ void testAbilitiesAreEarned() {
               !items::usableFromHand(stone) && !items::usableFromHand(items::ITEM_NONE),
               "«предмет» — для оружия, а не для блока и пустой руки");
     }
+}
+
+// ------------------------------------------------------------
+// Прицел от третьего лица — выше середины экрана (поручение автора 8
+// октября 2026), и луч удара, добычи и установки идёт через него: то,
+// что под прицелом, то и берут.
+// ------------------------------------------------------------
+void testThirdPersonCrosshairRaised() {
+    group("прицел от третьего лица: выше середины, луч — через него");
+
+    const f32 a70 = player::crosshairRaiseAngle(70.f);
+    check(a70 > 0.08f && a70 < 0.14f, "при угле обзора 70° прицел выше взгляда на 5–8°");
+    check(std::fabs(std::tan(a70) - player::CROSSHAIR_RAISE * std::tan(35.f * 0.01745329f)) < 1e-4f,
+          "угол — ровно до поднятого прицела на экране");
+
+    world::blocks();
+    jobs::gJobs.start(1);
+    {
+        world::ChunkManager world(0xC055ull, 1);
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.5f, 90.f, 0.5f));
+        pl.thirdPersonDistance = 5.5f;
+        pl.thirdPersonAimRaise = a70;
+
+        for (const f32 pitch : { -0.6f, 0.f, 0.5f }) {
+            const f32 yaw = 0.7f;
+            pl.cameraMode = player::CameraMode::ThirdPerson;
+            pl.update(world, player::PlayerInput{}, 1.f / 60.f, yaw, pitch);
+            const glm::vec3 look = pl.lookDir(), aim = pl.aimDir();
+            const f32 between = std::acos(std::clamp(glm::dot(look, aim), -1.f, 1.f));
+            // Камера — на дальности позади точки на высоте thirdPersonHeight.
+            const glm::vec3 feet = pl.controller.state().position;
+            const glm::vec3 cam = feet + glm::vec3(0.f, pl.thirdPersonHeight, 0.f) -
+                                  look * pl.thirdPersonDistance;
+            const glm::vec3 off = pl.aimOrigin() - cam;
+            const f32 miss = glm::length(off - aim * glm::dot(off, aim));
+            char m[160];
+            std::snprintf(m, sizeof(m),
+                          "наклон %.1f: прицел выше взгляда на %.3f рад, луч из камеры мимо точки прицела на %.4f",
+                          (double)pitch, (double)between, (double)miss);
+            check(std::fabs(between - a70) < 1e-3f && miss < 1e-3f && aim.y > look.y, m);
+
+            pl.cameraMode = player::CameraMode::FirstPerson;
+            pl.update(world, player::PlayerInput{}, 1.f / 60.f, yaw, pitch);
+            check(glm::length(pl.aimDir() - pl.lookDir()) < 1e-5f &&
+                  glm::length(pl.aimOrigin() - pl.eyePosition()) < 1e-5f,
+                  "от первого лица прицел — в середине, луч — из глаз");
+        }
+    }
+    jobs::gJobs.stop();
+
+    const std::string hud = readSource("app/src/main/cpp/src/ui/ui_system_hud.cpp");
+    const std::string mc = readSource("app/src/main/cpp/src/main.cpp");
+    check(hud.find("player::CROSSHAIR_RAISE") != std::string::npos &&
+          mc.find("crosshairRaiseAngle(cam.fov())") != std::string::npos &&
+          mc.find("followTarget(*world, player->lookDir())") != std::string::npos,
+          "прицел рисуется поднятым; камера смотрит взглядом, а не прицелом");
 }

@@ -139,9 +139,11 @@ void UiSystem::drawHud(player::Player& player,
 // Под прицелом — удар по блоку: полоса набитого и значок того, чем
 // бьют. Держать кнопку, не видя, сколько осталось, — стоять и ждать.
 void UiSystem::drawCrosshair(player::Player& player) {
-    const f32 cx = std::round(screenW_ * 0.5f);
-    const f32 cy = std::round(screenH_ * 0.5f);
     const bool fp = player.cameraMode == player::CameraMode::FirstPerson;
+    // От третьего лица — выше середины (player::CROSSHAIR_RAISE): там
+    // его не закрывает персонаж. Луч прицела идёт через это же место.
+    const f32 cx = std::round(screenW_ * 0.5f);
+    const f32 cy = std::round(screenH_ * 0.5f * (fp ? 1.f : 1.f - player::CROSSHAIR_RAISE));
     const f32 arm = std::round(layout_.dp(fp ? 8.f : 6.f));
     const f32 th  = std::max(2.f, std::round(layout_.dp(fp ? 1.5f : 1.25f)));
     const u8  a   = fp ? 235 : 170;

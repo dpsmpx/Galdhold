@@ -207,6 +207,7 @@ void testDashMovesForward();
 void testAbilitiesAreEarned();
 void testGuardTeaches();
 void testStartVillageRaid();
+void testThirdPersonCrosshairRaised();
 void testRunningAndFightingTire();
 void testSwimmingAndDiving();
 void testNoRunningOnWater();
@@ -550,6 +551,7 @@ int main(int argc, char** argv) {
     RUN(testAbilitiesAreEarned);
     RUN(testGuardTeaches);
     RUN(testStartVillageRaid);
+    RUN(testThirdPersonCrosshairRaised);
     RUN(testRunningAndFightingTire);
     RUN(testSwimmingAndDiving);
     RUN(testNoRunningOnWater);

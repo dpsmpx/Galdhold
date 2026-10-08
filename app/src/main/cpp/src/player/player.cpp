@@ -546,9 +546,26 @@ void Player::updateImpl(world::ChunkManager& world,
     }
 
     // ---- Направление прицела ----
+    //
+    // От третьего лица прицел выше середины экрана (CROSSHAIR_RAISE):
+    // луч прицела — луч камеры через него. Камера висит на
+    // thirdPersonDistance позади точки на высоте thirdPersonHeight;
+    // луч через поднятый прицел повёрнут вверх на угол и на глубине
+    // игрока проходит выше этой точки на дальность · tg(угла) — оттуда
+    // он и начинается.
     const f32 cp = std::cos(cameraPitch);
     const f32 sp = std::sin(cameraPitch);
-    aimDir_ = { cp * sy, sp, cp * cy };
+    lookDir_ = { cp * sy, sp, cp * cy };
+    aimDir_ = lookDir_;
+    aimLift_ = glm::vec3(0.f);
+    if (cameraMode == CameraMode::ThirdPerson && thirdPersonAimRaise > 0.f) {
+        // Вверх не дальше отвеса: луч, перевалившийся через зенит,
+        // смотрел бы за спину.
+        const f32 raise = std::min(thirdPersonAimRaise, std::max(0.f, 1.55f - cameraPitch));
+        const glm::vec3 up{ -sp * sy, cp, -sp * cy };
+        aimDir_ = lookDir_ * std::cos(raise) + up * std::sin(raise);
+        aimLift_ = up * (thirdPersonDistance * std::tan(raise));
+    }
 
     // ---- Синхронизация ECS ----
     if (auto* tf = reg_->get<ecs::Transform>(entity_)) {
@@ -823,22 +840,43 @@ glm::vec3 Player::eyePosition() const {
 
 void Player::zoomCamera(f32 factor) {
     if (!(factor > 0.f)) return;
+    // Вид уже сменили этим щипком — дальше пальцы только дрожат.
+    if (pinchSwitched_) return;
     if (cameraMode == CameraMode::FirstPerson) {
         // Приближать от первого лица некуда; отдаление — выход в третье.
         if (factor <= 1.f) return;
         cameraMode = CameraMode::ThirdPerson;
         thirdPersonDistance = CAM_DIST_MIN;
+        pinchSwitched_ = true;
         return;
     }
-    thirdPersonDistance = std::clamp(thirdPersonDistance * factor,
-                                     CAM_DIST_MIN, CAM_DIST_MAX);
+    const f32 want = thirdPersonDistance * factor;
+    if (want < CAM_DIST_MIN) {
+        // Ближе метра камера не подходит; сведение сверх этого копится,
+        // и сведённые ещё на FP_PINCH_IN пальцы переводят в глаза.
+        pinchPast_ *= want / CAM_DIST_MIN;
+        thirdPersonDistance = CAM_DIST_MIN;
+        if (pinchPast_ < FP_PINCH_IN) {
+            cameraMode = CameraMode::FirstPerson;
+            pinchPast_ = 1.f;
+            pinchSwitched_ = true;
+        }
+        return;
+    }
+    pinchPast_ = 1.f;
+    thirdPersonDistance = std::min(want, CAM_DIST_MAX);
+}
+
+f32 crosshairRaiseAngle(f32 fovDeg) {
+    const f32 half = std::clamp(fovDeg, 20.f, 150.f) * 0.5f * 0.01745329252f;
+    return std::atan(CROSSHAIR_RAISE * std::tan(half));
 }
 
 glm::vec3 Player::aimOrigin() const {
     const glm::vec3 feet = controller.state().position;
     return cameraMode == CameraMode::FirstPerson
          ? feet + glm::vec3(0.f, firstPersonEye, 0.f)
-         : feet + glm::vec3(0.f, thirdPersonHeight, 0.f);
+         : feet + glm::vec3(0.f, thirdPersonHeight, 0.f) + aimLift_;
 }
 
 physics::RayHit Player::targetBlock(world::ChunkManager& world, f32 reach) const {

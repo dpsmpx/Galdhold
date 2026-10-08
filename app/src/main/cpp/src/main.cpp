@@ -2960,6 +2960,7 @@ struct Engine final : platform::App {
                 player->zoomCamera(zoom);
                 cfg::settings().cameraDistance = player->thirdPersonDistance;
             }
+            if (!touch.pinching()) player->pinchEnded();
         }
 
         // ---- Такты симуляции (DECISIONS Р7) ----
@@ -3632,6 +3633,9 @@ struct Engine final : platform::App {
         cam.setFirstPersonEye(player->firstPersonEye);
         cam.setThirdPersonDistance(player->thirdPersonDistance);
         cam.setThirdPersonHeight(player->thirdPersonHeight);
+        // Прицел от третьего лица — выше середины: угол — от угла обзора
+        // этой камеры (CROSSHAIR_RAISE).
+        player->thirdPersonAimRaise = player::crosshairRaiseAngle(cam.fov());
         cam.setHeadBob(player->bobPhase, player->bobAmount);
         // Отдача камеры: игрок за кадр уже узнал и о своём попадании,
         // и о своей боли — камере остаётся забрать накопленное.
@@ -3650,7 +3654,7 @@ struct Engine final : platform::App {
         // разойтись с текущим миром уже не может.
         cam.setWorldSeed(worldSeed);
 
-        cam.followTarget(*world, player->aimDir());
+        cam.followTarget(*world, player->lookDir());
 
         // Phase 14: audio update
         {
