@@ -322,8 +322,8 @@ ARM64 расходился в 15 чанках из 160 на 1–7 блоков.
   компьютерной сборки — `-fno-fast-math` в строке компоновки), и
   `worldhash` при запуске проверяет, что денормалы живы.
 
-Файлы генератора — список `tools/worldhash/run.sh` (13 файлов
-`world/`), `core/det_math.cpp` и `world/chunk_manager.cpp` (вход
+Файлы генератора — список `tools/worldhash/run.sh` (14 файлов
+`world/`, с обстановкой домов — `world/interiors.cpp`), `core/det_math.cpp` и `world/chunk_manager.cpp` (вход
 генерации в игре). Ловушки в коридорах подземелий
 (`world/hazards.cpp`) берут направление коридора тем же вызовом, что
 генератор (`world::dungeonCorridor`), а места угодий и жителей деревни
