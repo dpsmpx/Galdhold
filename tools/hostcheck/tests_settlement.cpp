@@ -3755,3 +3755,219 @@ void testSettlementSituation() {
         check(sameSettlement(a, b), "спрашивали ситуацию каждые сутки или ни разу — деревня та же");
     }
 }
+
+// ------------------------------------------------------------
+// Связи между жителями и память о событиях (ROADMAP, «Повседневная
+// жизнь жителей», шаги 9–10; AAA-ROADMAP, Q5).
+//
+// Память — вид на журнал поселения, связи — из базы: ничего из этого
+// не пишется. Житель помнит одно, самое значимое для себя: смерть
+// друга весит больше смерти чужого, у вида события свой срок. Видно
+// игроку — в приветствии и в горе (вечер дома дольше тревоги).
+// ------------------------------------------------------------
+void testResidentMemory() {
+    group("жители: друзья и соседи, память о событиях, приветствие и горе");
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+    char m[200];
+
+    constexpr u64 SEED = 0x71A6E;
+    world::TerrainGenerator gen(SEED);
+    std::vector<std::pair<i32, i32>> cells;
+    for (i32 sz = -10; sz <= 10; ++sz)
+        for (i32 sx = -10; sx <= 10; ++sx)
+            if (world::villageAt(sx, sz, SEED, &gen).exists) cells.push_back({ sx, sz });
+    check(cells.size() > 10, "деревень в округе хватает");
+
+    // ---- Связи: взаимные, у каждого не больше одного друга, из базы ----
+    {
+        int bad = 0, villages = 0, neighbors = 0, residents = 0, withFriend = 0;
+        for (const auto& [sx, sz] : cells) {
+            settlement::Settlement a, b;
+            if (!settlement::baseline(gen, sx, sz, SEED, a)) continue;
+            world::TerrainGenerator gen2(SEED);
+            settlement::baseline(gen2, sx, sz, SEED, b);
+            ++villages;
+            if (a.friends != b.friends) ++bad;
+            std::vector<u64> seen;
+            for (const auto& [x, y] : a.friends) {
+                if (!a.resident(x) || !a.resident(y) || x == y) ++bad;
+                if (std::find(seen.begin(), seen.end(), x) != seen.end() ||
+                    std::find(seen.begin(), seen.end(), y) != seen.end()) ++bad;
+                seen.push_back(x);
+                seen.push_back(y);
+            }
+            for (const settlement::Resident& r : a.residents) {
+                ++residents;
+                const u64 f = settlement::friendOf(a, r.key);
+                if (f) {
+                    ++withFriend;
+                    if (settlement::friendOf(a, f) != r.key ||
+                        settlement::bondOf(a, r.key, f) != settlement::Bond::Friend) ++bad;
+                }
+                for (const settlement::Resident& o : a.residents)
+                    neighbors += settlement::bondOf(a, r.key, o.key) == settlement::Bond::Neighbor ? 1 : 0;
+            }
+            if (a.residents.size() - (usize)(a.residents.size() % 2) != a.friends.size() * 2) ++bad;
+        }
+        std::snprintf(m, sizeof(m), "%d деревень: друзей %d из %d жителей, пар соседей %d", villages, withFriend,
+                      residents, neighbors / 2);
+        check(true, m);
+        check(villages > 10 && bad == 0 && neighbors > 0,
+              "друзья взаимны, у каждого не больше одного, все из базы, те же в другом сеансе; соседи есть");
+    }
+
+    // ---- Память: что весит больше, что выходит сроком ----
+    settlement::Settlement s;
+    const auto& [sx0, sz0] = cells[0];
+    settlement::baseline(gen, sx0, sz0, SEED, s);
+    const u64 today = 40;
+    u64 a = 0, f = 0, y = 0;   // житель, его друг, посторонний обоим
+    for (const settlement::Resident& r : s.residents) {
+        const u64 fr = settlement::friendOf(s, r.key);
+        if (!fr || a) continue;
+        a = r.key;
+        f = fr;
+    }
+    for (const settlement::Resident& r : s.residents)
+        if (!y && r.key != a && r.key != f && settlement::bondOf(s, r.key, f) == settlement::Bond::None)
+            y = r.key;
+    check(a && f && y, "нашлись житель, его друг и посторонний");
+    {
+        settlement::Event e;
+        e.id = 1;
+        e.type = settlement::EventType::ResidentKilled;
+        e.day = today;
+        e.where = s.id;
+        e.target = f;
+        s.journal.push_back(e);
+        for (settlement::Resident& r : s.residents)
+            if (r.key == f) r.alive = false;
+
+        const settlement::Memory ma = settlement::recall(s, a, today);
+        const settlement::Memory my = settlement::recall(s, y, today);
+        check(ma.kind == settlement::MemoryKind::Killed && ma.bond == settlement::Bond::Friend && ma.about == f,
+              "житель помнит, что убили его друга");
+        check(my.kind == settlement::MemoryKind::Killed && my.weight > 0 && ma.weight > my.weight,
+              "смерть друга весит больше, чем смерть чужого");
+        check(settlement::recall(s, y, today + 30).kind == settlement::MemoryKind::None &&
+              settlement::recall(s, a, today + 30).kind == settlement::MemoryKind::Killed &&
+              settlement::recall(s, a, today + 60).kind == settlement::MemoryKind::None,
+              "срок: смерть чужого помнится 30 суток, друга — 60");
+        check(settlement::grieves(s, a, today) && settlement::grieves(s, a, today + settlement::GRIEF_DAYS - 1) &&
+              !settlement::grieves(s, a, today + settlement::GRIEF_DAYS) && !settlement::grieves(s, y, today),
+              "горюет друг — GRIEF_DAYS суток, посторонний — нет");
+        // Порядок журнала ответа не меняет.
+        settlement::Settlement r = s;
+        settlement::Event older = e;
+        older.id = 2;
+        older.type = settlement::EventType::CaravanLost;
+        older.target = 0;
+        r.journal.insert(r.journal.begin(), older);
+        settlement::Settlement q = s;
+        q.journal.push_back(older);
+        const settlement::Memory mr = settlement::recall(r, a, today), mq = settlement::recall(q, a, today);
+        check(mr.kind == mq.kind && mr.about == mq.about && mr.weight == mq.weight,
+              "порядок журнала не меняет воспоминания");
+    }
+    {
+        settlement::Settlement h = s;
+        h.journal.clear();
+        h.hungerDays = 2;
+        check(settlement::recall(h, y, today).kind == settlement::MemoryKind::Hunger, "в голод помнят голод");
+        settlement::Resident n;
+        n.key = 0xABCDEF;
+        n.npcType = npc::NPC_VILLAGER;
+        n.newcomer = true;
+        h.residents.push_back(n);
+        h.hungerDays = 0;
+        settlement::Event e;
+        e.id = 3;
+        e.type = settlement::EventType::Arrived;
+        e.day = today;
+        e.target = n.key;
+        h.journal.push_back(e);
+        const settlement::Memory mn = settlement::recall(h, n.key, today);
+        check(mn.kind == settlement::MemoryKind::Arrived && mn.bond == settlement::Bond::Self &&
+              settlement::friendOf(h, n.key) == 0,
+              "пришлый помнит, что пришёл сам, и друзей у него нет");
+    }
+
+    // ---- Реплики: раздел полон и переведён, вид — по воспоминанию ----
+    {
+        const npc::DialogueTemplate& lines = npc::dialogues().get(npc::MEMORY_DIALOGUE);
+        int missing = 0;
+        for (u32 id = 1; id <= npc::MEMORY_NODES; ++id) {
+            const npc::DialogueNode* node = nullptr;
+            for (const auto& nd : lines.nodes) if (nd.id == id) node = &nd;
+            if (!node || node->text.empty()) ++missing;
+        }
+        // Перевод реплик сверяет testOneLanguageEverywhere (реплики жителей).
+        check(missing == 0 && lines.nodes.size() == npc::MEMORY_NODES,
+              "в content/dialogues.toml есть реплика на каждый вид воспоминания, лишних нет");
+        settlement::Memory mk;
+        mk.kind = settlement::MemoryKind::Killed;
+        mk.bond = settlement::Bond::Friend;
+        mk.weight = 400;
+        settlement::Memory weak = mk;
+        weak.weight = npc::MEMORY_SPEAK_WEIGHT - 1;
+        check(npc::memoryNode(mk) == 1 && npc::memoryNode(weak) == 0 && npc::memoryNode({}) == 0,
+              "о слабом воспоминании не говорят");
+    }
+
+    // ---- В разговоре и после загрузки ----
+    {
+        settlement::Settlements store;
+        settlement::Settlement* live = store.at(gen, sx0, sz0, SEED);
+        check(live != nullptr, "поселение построено");
+        if (!live) return;
+        const f64 day = (f64)world::DayCycle::DAY_LENGTH_SEC;
+        store.setTime(live->simulatedTo + 0.5 * day);
+        check(store.markDead(live->id, f), "друга убили");
+        const settlement::Memory before = settlement::recall(store, live->id, a);
+        check(before.kind == settlement::MemoryKind::Killed && before.bond == settlement::Bond::Friend,
+              "Settlements: житель помнит убийство друга");
+
+        save::ByteWriter w;
+        store.write(w);
+        settlement::Settlements loaded;
+        save::ByteReader rd(w.data());
+        check(loaded.read(rd), "сохранение прочитано");
+        loaded.setTime(store.time());
+        loaded.at(gen, sx0, sz0, SEED);
+        const settlement::Memory after = settlement::recall(loaded, live->id, a);
+        check(after.kind == before.kind && after.bond == before.bond && after.about == before.about &&
+              after.weight == before.weight && settlement::grieves(loaded, live->id, a),
+              "после загрузки — то же воспоминание и то же горе (память — из журнала)");
+
+        // Приветствие жителя называет воспоминание.
+        world::ChunkManager wd(SEED, 1);
+        ecs::Registry reg;
+        reg.setService(&store);
+        const ecs::Entity player = reg.create();
+        reg.add(player, ecs::Transform{ glm::vec3(0.f) });
+        reg.add(player, npc::ActiveDialogue{});
+        reg.add(player, factions::Reputation{});
+        const ecs::Entity villager = reg.create();
+        reg.add(villager, ecs::Transform{ glm::vec3((f32)live->site.center.x, (f32)live->site.center.y,
+                                                    (f32)live->site.center.z) });
+        npc::NpcTag tag;
+        tag.id = npc::NPC_VILLAGER;
+        tag.home = live->id;
+        tag.persistKey = a;
+        reg.add(villager, tag);
+        const npc::NpcDef& def = npc::npcRegistry().get(npc::NPC_VILLAGER);
+        const bool started = npc::startDialogue(reg, wd, (u32)player, (u32)villager, def.dialogueRoot);
+        auto* dlg = reg.get<npc::ActiveDialogue>(player);
+        std::string greeting;
+        if (started && dlg)
+            if (auto* root = dlg->findNode(dlg->currentNodeId)) greeting = root->text;
+        std::string expect;
+        for (const auto& nd : npc::dialogues().get(npc::MEMORY_DIALOGUE).nodes)
+            if (nd.id == 1) expect = config::tr(nd.text.c_str());
+        check(started && !greeting.empty() && greeting == expect,
+              "житель, у которого убили друга, говорит о нём, а не здоровается, как обычно");
+        reg.setService<settlement::Settlements>(nullptr);
+    }
+}

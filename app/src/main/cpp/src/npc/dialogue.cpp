@@ -11,6 +11,7 @@
 #include "../quests/quest_generator.h"
 #include "../quests/story.h"
 #include "../world/village_deeds.h"
+#include "../settlement/memory.h"
 #include "../progression/progression.h"
 #include "../progression/resource_regen.h"
 #include "../items/currency.h"
@@ -217,6 +218,24 @@ bool choiceIsAvailable(ecs::Registry& reg,
     return true;
 }
 
+u32 memoryNode(const settlement::Memory& m) {
+    using settlement::Bond;
+    using settlement::MemoryKind;
+    if (m.kind == MemoryKind::None || m.weight < MEMORY_SPEAK_WEIGHT) return 0;
+    const bool close = m.bond == Bond::Friend || m.bond == Bond::Neighbor;
+    switch (m.kind) {
+        case MemoryKind::Killed:
+            return m.bond == Bond::Friend ? 1u : m.bond == Bond::Neighbor ? 2u : 3u;
+        case MemoryKind::Starved:     return close ? 4u : 5u;
+        case MemoryKind::CaravanLost: return 6u;
+        case MemoryKind::Left:        return m.bond == Bond::Friend ? 7u : 8u;
+        case MemoryKind::Arrived:     return m.bond == Bond::Self ? 9u : 10u;
+        case MemoryKind::Hunger:      return 11u;
+        case MemoryKind::SiteGone:    return m.bond == Bond::Self ? 12u : 13u;
+        default:                      return 0;
+    }
+}
+
 // ============================================================
 // startDialogue
 // ============================================================
@@ -267,6 +286,21 @@ bool startDialogue(ecs::Registry& reg,
             if (auto* root = active->findNode(tmpl.rootNodeId))
                 root->text = "Good to see you again. The village "
                              "remembers what you did.";
+        }
+    }
+
+    // ---- Житель помнит, что случилось в деревне ----
+    //
+    // Память — вид на журнал поселения (settlement/memory.h): у кого
+    // убили друга, тот говорит о нём, а не о погоде. Сильнее факелов у
+    // колодца: случившееся с соседом весит больше сделанного игроком.
+    if (auto* tag = reg.get<NpcTag>(npcEntity); tag && tag->home && tag->persistKey) {
+        if (const auto* all = reg.service<settlement::Settlements>()) {
+            const u32 line = memoryNode(settlement::recall(*all, tag->home, tag->persistKey));
+            const DialogueTemplate& lines = dialogues().get(MEMORY_DIALOGUE);
+            for (const DialogueNode& n : lines.nodes)
+                if (line != 0 && n.id == line)
+                    if (auto* root = active->findNode(tmpl.rootNodeId)) root->text = n.text;
         }
     }
 

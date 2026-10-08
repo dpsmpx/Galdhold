@@ -8,6 +8,7 @@
 #include "../core/det_math.h"
 STRICT_FP_BEGIN
 #include "settlement.h"
+#include "memory.h"
 #include "../content/random_streams.h"
 #include "../core/log.h"
 #include "../items/item_def.h"
@@ -351,6 +352,9 @@ bool baseline(const world::TerrainGenerator& terrain, i32 sx, i32 sz, u64 worldS
 
     out.worldSeed = worldSeed;
     out.sites = sitesOf(terrain, site, worldSeed, out.id);
+    // Друзья — пары жителей базы по ключу (memory.h): из базы, не
+    // пишутся.
+    pairFriends(out);
 
     // Дороги к поселениям своего региона — та же сеть, что камнем в
     // мире (world::regionRoads). Через границу региона караваны не ходят.
@@ -1187,6 +1191,11 @@ void Settlements::advanceRegion(RegionId region) {
 }
 
 Settlement* Settlements::find(SettlementId id) {
+    auto it = built_.find(id);
+    return it != built_.end() ? &it->second : nullptr;
+}
+
+const Settlement* Settlements::find(SettlementId id) const {
     auto it = built_.find(id);
     return it != built_.end() ? &it->second : nullptr;
 }

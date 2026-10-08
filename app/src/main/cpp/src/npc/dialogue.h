@@ -14,6 +14,7 @@
 #include <string>
 
 namespace platform { class Assets; }
+namespace settlement { struct Memory; }
 namespace data { class Errors; }
 
 namespace npc {
@@ -125,6 +126,21 @@ private:
     };
     std::vector<Entry> entries_;
 };
+
+/// Реплики памяти жителя — раздел content/dialogues.toml: номер узла —
+/// вид воспоминания и связь (memoryNode). Приветствие жителя заменяет
+/// реплика того, что он помнит (startDialogue).
+inline constexpr const char* MEMORY_DIALOGUE = "memories";
+
+/// Сколько весит воспоминание, чтобы о нём заговорили: меньше —
+/// здоровается, как обычно.
+constexpr u32 MEMORY_SPEAK_WEIGHT = 20;
+
+/// Узел реплики в MEMORY_DIALOGUE по воспоминанию; 0 — говорить не о
+/// чем (не помнит или слишком мало весит).
+u32 memoryNode(const settlement::Memory& m);
+/// Наибольший номер узла реплик памяти — проверке, что раздел полон.
+constexpr u32 MEMORY_NODES = 13;
 
 inline const DialogueRegistry& dialogues() {
     return DialogueRegistry::instance();

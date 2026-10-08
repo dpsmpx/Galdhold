@@ -167,6 +167,7 @@
 #include "npc/npc_rig.h"
 #include "npc/npc_spawner.h"
 #include "settlement/settlement.h"
+#include "settlement/memory.h"
 #include "player/player_rig.h"
 #include "player/player.h"
 #include "entity/rig.h"

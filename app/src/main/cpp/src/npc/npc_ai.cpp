@@ -3,6 +3,7 @@
  * @brief NPC: роли, диалоги с ветвлением, поведение жителей.
  */
 #include "npc_ai.h"
+#include "../settlement/memory.h"
 #include "routine.h"
 #include "../ecs/components.h"
 #include "../combat/components.h"
@@ -341,6 +342,15 @@ void updateNpcs(world::ChunkManager& world,
         return alarmAnswer;
     };
 
+    // Горе — свойство жителя: друга или соседа убили, он умер от
+    // голода (settlement/memory.h) — и житель дольше деревни сидит
+    // вечером дома. Проход по журналу — только тем, кто решает, где
+    // провести вечер.
+    auto grieving = [&](const NpcTag* tag) {
+        return settlements && tag && tag->home && tag->persistKey &&
+               settlement::grieves(*settlements, tag->home, tag->persistKey);
+    };
+
     auto& pool = reg.pool<NpcAI>();
     const usize n = pool.size();
     std::vector<ecs::Entity> toRemove;
@@ -526,7 +536,8 @@ void updateNpcs(world::ChunkManager& world,
             // В тревоге вечернего сбора нет: соседа убили или он умер
             // от голода — и деревня сидит по домам, а не стоит на миру.
             if (settlements && tag->home && !def.defender) {
-                const bool fear = alarmed(tag->home);
+                const bool fear = alarmed(tag->home) ||
+                                  (part == Daypart::Evening && grieving(tag));
                 if (part == Daypart::Sleep ||
                     (part == Daypart::Evening && fear))
                 {
@@ -846,7 +857,8 @@ void updateNpcs(world::ChunkManager& world,
             // когда деревня успокоилась, — и житель оставался спать до
             // следующего утра.
             const bool indoors = part == Daypart::Sleep ||
-                                 (part == Daypart::Evening && alarmed(tag->home));
+                                 (part == Daypart::Evening &&
+                                  (alarmed(tag->home) || grieving(tag)));
             if (!indoors || shun) {
                 ai->state = NpcAI::Idle;
                 ai->stateTime = 0.f;

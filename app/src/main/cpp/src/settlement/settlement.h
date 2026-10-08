@@ -192,6 +192,10 @@ struct Settlement {
     /// Ключи жителей базы, которых здесь больше нет — ушли к соседям, по
     /// возрастанию. Из базы их убирает загрузка.
     std::vector<u64> departed;
+    /// Друзья — пары постоянных ключей жителей базы (settlement/
+    /// memory.h, pairFriends): у каждого не больше одного, взаимно. Из
+    /// базы, не хранится.
+    std::vector<std::pair<u64, u64>> friends;
     /// Сколько суток подряд еды не хватило на всех.
     u32 hungerDays = 0;
     /// Журнал: последние JOURNAL_MAX событий поселения, по порядку.
@@ -407,6 +411,7 @@ public:
     /// Построенное поселение — без постройки и без догона; nullptr —
     /// не построено (далеко от участников или забыто загрузкой).
     Settlement* find(SettlementId id);
+    const Settlement* find(SettlementId id) const;
 
     /// Время мира, до которого at() доводит поселения.
     void setTime(f64 worldSeconds) { now_ = worldSeconds; }

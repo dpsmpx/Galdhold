@@ -219,6 +219,7 @@ void testIdentityKeys();
 void testMobArchetypes();
 void testMobGroups();
 void testSettlementSituation();
+void testResidentMemory();
 void testPropCatalog();
 void testHouseInteriors();
 void testVillageHousesAreBuildings();
@@ -490,6 +491,7 @@ int main(int argc, char** argv) {
     RUN(testIdentityKeys);
     RUN(testSettlementState);
     RUN(testSettlementSituation);
+    RUN(testResidentMemory);
     RUN(testPropCatalog);
     RUN(testHouseInteriors);
     RUN(testSettlementTime);
