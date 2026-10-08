@@ -21,7 +21,8 @@
 файлы, кроме того, что принёс влитый в ветку после начала main
 (task_changes: пересечение с изменениями от общего предка с main).
 Без записи всегда разрешены `TODO.md`, отметка шага в
-`ROADMAP/ROADMAP.md` (только смена флажка `[ ]` на `[+]` и обратно) и
+`ROADMAP/ROADMAP.md` (только смена флажка: `[ ]` ↔ `[x]`, у задачи
+⬜ ↔ ✅, прежний `[+]` — тоже; в заголовке и в оглавлении) и
 блок готовности в `README.md` (check_progress.py --write): их меняет
 почти каждая задача (CLAUDE.md, «Работа над задачей»).
 
@@ -51,7 +52,7 @@ README = "README.md"
 # Блок готовности — тот же, что пишет check_progress.py: одно место для
 # его границ.
 BLOCK = re.compile(re.escape(check_progress.BEGIN) + ".*?" + re.escape(check_progress.END), re.S)
-FLAG = re.compile(r"\[[ +]\]")
+FLAG = re.compile(r"\[[ +xX]\]|✅|⬜")
 HEADING = re.compile(r"^(#{1,6})\s")
 
 
