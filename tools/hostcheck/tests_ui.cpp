@@ -1924,13 +1924,14 @@ void testOneLanguageEverywhere() {
     //
     // Берём не список строк, а тех, с кем игрок может заговорить:
     // у каждого жителя в определении записан корень его диалога. И
-    // реплики памяти (npc::MEMORY_DIALOGUE): ими житель здоровается,
-    // когда помнит случившееся.
+    // реплики памяти и обстоятельств (npc::MEMORY_DIALOGUE,
+    // SITUATION_DIALOGUE): ими житель здоровается, когда помнит
+    // случившееся или видит, чем живёт деревня.
     {
         int bad = 0, lines = 0;
-        for (u16 id = 1; id <= npc::NPC_COUNT; ++id) {
+        for (u16 id = 1; id <= npc::NPC_COUNT + 1; ++id) {
             const char* root = id < npc::NPC_COUNT ? npc::npcRegistry().get(id).dialogueRoot
-                                                   : npc::MEMORY_DIALOGUE;
+                             : id == npc::NPC_COUNT ? npc::MEMORY_DIALOGUE : npc::SITUATION_DIALOGUE;
             if (!root) continue;
             const auto& tm = npc::dialogues().get(root);
             for (const auto& n : tm.nodes) {

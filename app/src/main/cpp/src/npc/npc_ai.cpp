@@ -4,6 +4,7 @@
  */
 #include "npc_ai.h"
 #include "../settlement/memory.h"
+#include "../settlement/situation.h"
 #include "routine.h"
 #include "../ecs/components.h"
 #include "../combat/components.h"
@@ -351,6 +352,33 @@ void updateNpcs(world::ChunkManager& world,
                settlement::grieves(*settlements, tag->home, tag->persistKey);
     };
 
+    // Угроза деревни — для поста стражи. Считать её каждый кадр
+    // незачем: situationOf смотрит логова вокруг; ответ меняется с
+    // журналом и сутками — по ним и память.
+    // Ключ — и зерно мира: процесс может прожить не один мир (проверки,
+    // смена мира в меню), а номер поселения у них один.
+    struct ThreatMemo {
+        settlement::SettlementId home = 0;
+        u64 seed = 0, day = ~0ull;
+        settlement::EventId last = 0;   ///< последнее событие журнала
+        u8 level = 0;
+    };
+    static ThreatMemo threatMemo[8];
+    auto threatLevel = [&](settlement::SettlementId home) -> u8 {
+        if (!settlements || !home) return 0;
+        const settlement::Settlement* s = settlements->find(home);
+        if (!s) return 0;
+        const u64 today = settlement::dayOf(settlements->time());
+        ThreatMemo& memo = threatMemo[(usize)(home ^ (home >> 29)) & 7u];
+        // Не длина журнала: полный журнал (JOURNAL_MAX) длины не меняет.
+        const settlement::EventId last = s->journal.empty() ? 0 : s->journal.back().id;
+        if (memo.home != home || memo.seed != s->worldSeed || memo.day != today || memo.last != last) {
+            memo = { home, s->worldSeed, today, last,
+                     settlement::situationOf(*s, &world.generator()).threatLevel };
+        }
+        return memo.level;
+    };
+
     auto& pool = reg.pool<NpcAI>();
     const usize n = pool.size();
     std::vector<ecs::Entity> toRemove;
@@ -578,14 +606,26 @@ void updateNpcs(world::ChunkManager& world,
                 }
             }
 
+            // Пост стражника под угрозой — у околицы (guardPost): он
+            // держит край деревни со стороны своего места, на коротком
+            // поводке. Остальные живут у своего места, как прежде.
+            u8 threat = 0;
+            glm::vec3 anchor = ai->homePos;
+            if (def.defender && tag && tag->home) {
+                glm::vec3 well;
+                threat = threatLevel(tag->home);
+                if (threat > 0 && settlements->wellOf(tag->home, well))
+                    anchor = guardPost(ai->homePos, well, threat);
+            }
+
             // Далеко от дома — возвращаемся. Защитник после погони
             // иначе так и остался бы стоять там, где кончился бой.
             {
-                glm::vec3 home = ai->homePos - pos;
+                glm::vec3 home = anchor - pos;
                 home.y = 0.f;
                 if (glm::length(home) > 6.f) {
                     ai->state = NpcAI::Wander;
-                    ai->wanderTarget = ai->homePos;
+                    ai->wanderTarget = anchor;
                     ai->stateTime = 0.f;
                     ai->repathCooldown = 0.f;
                     break;
@@ -601,10 +641,10 @@ void updateNpcs(world::ChunkManager& world,
                 f32 a = sim::rangeOf(sim::subKey(key, 1), 0.f, 6.28318f);
                 // Настороже от дома далеко не отходят: тот же бросок,
                 // вдвое короче поводок.
-                const f32 leash = alarmed(tag->home) ? WANDER_RADIUS * 0.5f
-                                                     : WANDER_RADIUS;
+                const f32 leash = (alarmed(tag->home) || threat > 0) ? WANDER_RADIUS * 0.5f
+                                                                      : WANDER_RADIUS;
                 f32 r = sim::rangeOf(sim::subKey(key, 2), 2.f, leash);
-                ai->wanderTarget = ai->homePos +
+                ai->wanderTarget = anchor +
                     glm::vec3(std::cos(a) * r, 0, std::sin(a) * r);
             }
             break;

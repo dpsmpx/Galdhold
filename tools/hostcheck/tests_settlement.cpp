@@ -3292,6 +3292,71 @@ void testVillagerRoutine() {
         store.setTime(day.worldSeconds());
     }
 
+    // ---- 4б. Горе и стража под угрозой ----
+    //
+    // Друг убитого горюет дольше деревни (settlement/memory.h): тревога
+    // прошла, все снова у колодца, а он вечером дома. Стража под
+    // угрозой держит околицу (npc::guardPost).
+    {
+        auto bodyOf = [&](u64 key) -> const Body* {
+            for (const Body& b : bodies) if (b.key == key && !b.defender) return &b;
+            return nullptr;
+        };
+        const Body* mourner = nullptr;
+        u64 victim2 = 0;
+        for (const auto& [x, y] : s->friends) {
+            const settlement::Resident* rx = s->resident(x);
+            const settlement::Resident* ry = s->resident(y);
+            if (!rx || !ry || !rx->alive || !ry->alive) continue;
+            if (bodyOf(x) && bodyOf(y)) { mourner = bodyOf(x); victim2 = y; break; }
+        }
+        std::vector<f32> guardsBefore;
+        for (const Body& b : bodies) if (b.defender) guardsBefore.push_back(distTo(b, well));
+        if (mourner) {
+            check(store.markDead(s->id, victim2), "убит второй житель — у него на площадке друг");
+            const u64 today = settlement::dayOf(store.time());
+            // Вечер через ALARM_DAYS суток: тревога прошла, горе — нет.
+            day.reset(0.71f, (u32)(today + npc::ALARM_DAYS));
+            store.setTime(day.worldSeconds());
+            for (const Body& b : bodies) {
+                if (auto* ai = reg.get<npc::NpcAI>(b.e)) {
+                    ai->state = npc::NpcAI::Idle;
+                    ai->stateTime = 0.f;
+                    ai->settled = false;
+                }
+                if (auto* tf = reg.get<ecs::Transform>(b.e)) tf->position = b.home;
+            }
+            check(!store.alarmed(s->id, npc::ALARM_DAYS) && settlement::grieves(store, s->id, mourner->key),
+                  "тревога прошла, а друг убитого ещё горюет");
+            pump(40.f, { ecs::Entity{}, nowhere });
+            const auto* ai = reg.get<npc::NpcAI>(mourner->e);
+            std::snprintf(m, sizeof(m), "вечер после тревоги: у колодца %zu, друг убитого — %s",
+                          atWell(), ai && ai->state == npc::NpcAI::Sleep ? "дома" : "не дома");
+            check(true, m);
+            check(atWell() >= 2 && ai && ai->state == npc::NpcAI::Sleep && distTo(*mourner, well) > 8.f,
+                  "деревня снова у колодца, а друг убитого вечером дома");
+
+            // Двое убитых за несколько суток — угроза «сильно»: стража
+            // держит околицу, дальше от колодца, чем её места.
+            const settlement::Situation sit = settlement::situationOf(*s, &world.generator());
+            if (!guardsBefore.empty()) {
+                f32 before = 0.f, after = 0.f;
+                for (f32 d : guardsBefore) before += d;
+                usize n = 0;
+                for (const Body& b : bodies) if (b.defender) { after += distTo(b, well); ++n; }
+                before /= (f32)guardsBefore.size();
+                after /= (f32)std::max<usize>(1, n);
+                std::snprintf(m, sizeof(m), "угроза %s %u: стража от колодца %.1f → %.1f",
+                              settlement::threatName(sit.threat), (unsigned)sit.threatLevel, before, after);
+                check(true, m);
+                check(sit.threatLevel >= 2 && after > before + 2.f, "под угрозой стража держит околицу");
+            }
+        } else {
+            check(true, "на площадке нет пары друзей — горе проверяет testResidentMemory");
+        }
+        store.setTime(day.worldSeconds());
+    }
+
     // ---- 5. Дурная слава: житель отступает ----
     {
         const ecs::Entity rogue = reg.create();
@@ -3968,6 +4033,135 @@ void testResidentMemory() {
             if (nd.id == 1) expect = config::tr(nd.text.c_str());
         check(started && !greeting.empty() && greeting == expect,
               "житель, у которого убили друга, говорит о нём, а не здоровается, как обычно");
+        reg.setService<settlement::Settlements>(nullptr);
+    }
+}
+
+
+// ------------------------------------------------------------
+// Обстоятельства видны (ROADMAP, «Уникальность мест и встреч», шаг 3).
+//
+// Житель, которому нечего вспомнить о себе, говорит о том, чем живёт
+// деревня: угроза, нужда, рост или упадок (settlement::situationOf);
+// торговец при нужде — о пустом прилавке. Стража под угрозой держит
+// околицу (npc::guardPost; поведение — в testVillagerRoutine).
+// ------------------------------------------------------------
+void testVisibleCircumstances() {
+    group("обстоятельства видны: реплики о деревне, торговец, пост стражи");
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+    using settlement::Need;
+    using settlement::Threat;
+    using settlement::Trend;
+
+    // ---- Выбор реплики ----
+    {
+        settlement::Situation calm;
+        settlement::Situation beasts = calm; beasts.threat = Threat::Beasts; beasts.threatLevel = 1;
+        settlement::Situation blood = calm;  blood.threat = Threat::Violence; blood.threatLevel = 2;
+        blood.need = Need::Food; blood.needLevel = 1;
+        settlement::Situation hungry = calm; hungry.need = Need::Food; hungry.needLevel = 2;
+        hungry.threat = Threat::Beasts; hungry.threatLevel = 1;
+        settlement::Situation idle = calm;   idle.need = Need::Work; idle.needLevel = 3;
+        settlement::Situation growing = calm; growing.trend = Trend::Growing;
+        settlement::Situation dying = calm;   dying.trend = Trend::Declining;
+        settlement::Situation goods = calm;   goods.need = Need::Goods; goods.needLevel = 1;
+        check(npc::situationNode(calm, false) == 0 && npc::situationNode(calm, true) == 0,
+              "в спокойной деревне — обычное приветствие");
+        check(npc::situationNode(beasts, false) == 1 && npc::situationNode(blood, false) == 2,
+              "звери и кровь — о них");
+        check(npc::situationNode(hungry, false) == 4, "сильная нужда важнее слабой угрозы");
+        check(npc::situationNode(blood, false) == 2, "сильная угроза важнее слабой нужды");
+        check(npc::situationNode(idle, false) == 6 && npc::situationNode(goods, false) == 5,
+              "нет работы, не хватает товара");
+        check(npc::situationNode(growing, false) == 7 && npc::situationNode(dying, false) == 8,
+              "рост и упадок — когда больше не о чем");
+        check(npc::situationNode(goods, true) == 9 && npc::situationNode(hungry, true) == 9 &&
+              npc::situationNode(beasts, true) == 1,
+              "торговец при нужде — о пустом прилавке, иначе как все");
+        const npc::DialogueTemplate& lines = npc::dialogues().get(npc::SITUATION_DIALOGUE);
+        int missing = 0;
+        for (u32 id = 1; id <= npc::SITUATION_NODES; ++id) {
+            bool found = false;
+            for (const auto& nd : lines.nodes) found |= nd.id == id && !nd.text.empty();
+            missing += found ? 0 : 1;
+        }
+        check(missing == 0 && lines.nodes.size() == npc::SITUATION_NODES,
+              "в content/dialogues.toml есть реплика на каждое обстоятельство, лишних нет");
+    }
+
+    // ---- Пост стражи ----
+    {
+        const glm::vec3 well{ 0.f, 10.f, 0.f }, home{ 12.f, 10.f, 5.f };
+        const glm::vec3 p0 = npc::guardPost(home, well, 0);
+        const glm::vec3 p2 = npc::guardPost(home, well, 2);
+        const glm::vec3 p9 = npc::guardPost(home, well, 9);
+        const f32 r0 = glm::length(glm::vec2(p0.x, p0.z)), r2 = glm::length(glm::vec2(p2.x, p2.z));
+        const f32 r9 = glm::length(glm::vec2(p9.x, p9.z));
+        check(p0 == home && std::abs(r2 - (13.f + 2.f * npc::GUARD_POST_STEP)) < 1e-3f &&
+              std::abs(r9 - (13.f + 3.f * npc::GUARD_POST_STEP)) < 1e-3f && p2.y == home.y,
+              "пост стражи — от колодца наружу, по ступени угрозы, не дальше трёх ступеней");
+        check(npc::guardPost(well, well, 2) == well, "стражник у самого колодца остаётся на месте");
+    }
+
+    // ---- В разговоре: житель и торговец в деревне без еды ----
+    {
+        constexpr u64 SEED = 0x71A6E;
+        world::TerrainGenerator gen(SEED);
+        settlement::Settlements store;
+        settlement::Settlement* s = nullptr;
+        for (i32 sz = -10; sz <= 10 && !s; ++sz)
+            for (i32 sx = -10; sx <= 10 && !s; ++sx) {
+                if (!world::villageAt(sx, sz, SEED, &gen).exists) continue;
+                settlement::Settlement* t = store.at(gen, sx, sz, SEED);
+                if (t && t->count(settlement::Profession::Trader) > 0 && t->journal.empty()) s = t;
+            }
+        check(s != nullptr, "деревня с торговцем и пустым журналом нашлась");
+        if (!s) return;
+        // Еды на складе нет: нужда «сильно».
+        s->stock.erase(std::remove_if(s->stock.begin(), s->stock.end(),
+                                      [](const settlement::Stock& st) { return items::items().isFood(st.itemId); }),
+                       s->stock.end());
+        world::ChunkManager wd(SEED, 1);
+        const settlement::Situation sit = settlement::situationOf(*s, &wd.generator());
+        check(sit.need == Need::Food && sit.needLevel >= 2, "без еды на складе — нужда в еде");
+
+        ecs::Registry reg;
+        reg.setService(&store);
+        const ecs::Entity player = reg.create();
+        reg.add(player, ecs::Transform{ glm::vec3(0.f) });
+        reg.add(player, npc::ActiveDialogue{});
+        reg.add(player, factions::Reputation{});
+        auto greet = [&](const settlement::Resident& r) {
+            const ecs::Entity e = reg.create();
+            reg.add(e, ecs::Transform{ glm::vec3((f32)s->site.center.x, (f32)s->site.center.y,
+                                                 (f32)s->site.center.z) });
+            npc::NpcTag tag;
+            tag.id = r.npcType;
+            tag.home = s->id;
+            tag.persistKey = r.key;
+            reg.add(e, tag);
+            std::string text;
+            if (npc::startDialogue(reg, wd, (u32)player, (u32)e, npc::npcRegistry().get(r.npcType).dialogueRoot))
+                if (auto* dlg = reg.get<npc::ActiveDialogue>(player))
+                    if (auto* root = dlg->findNode(dlg->currentNodeId)) text = root->text;
+            if (auto* dlg = reg.get<npc::ActiveDialogue>(player)) dlg->active = false;
+            return text;
+        };
+        auto line = [](u32 id) {
+            for (const auto& nd : npc::dialogues().get(npc::SITUATION_DIALOGUE).nodes)
+                if (nd.id == id) return std::string(config::tr(nd.text.c_str()));
+            return std::string();
+        };
+        const settlement::Resident* villager = nullptr;
+        const settlement::Resident* trader = nullptr;
+        for (const settlement::Resident& r : s->residents) {
+            if (!villager && r.npcType == npc::NPC_VILLAGER) villager = &r;
+            if (!trader && r.npcType == npc::NPC_TRADER) trader = &r;
+        }
+        check(villager && greet(*villager) == line(4), "селянин в деревне без еды говорит о нехватке");
+        check(trader && greet(*trader) == line(9), "торговцу продать почти нечего");
         reg.setService<settlement::Settlements>(nullptr);
     }
 }

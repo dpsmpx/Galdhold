@@ -7,6 +7,7 @@
 #include "../settlement/settlement.h"
 #include "../world/day_cycle.h"
 #include <cmath>
+#include <glm/glm.hpp>
 
 namespace npc {
 
@@ -68,5 +69,22 @@ constexpr f32 SLEEP_ARRIVE  = 1.2f;
 /// плохой славой подходит и видит, что от него отступают, но его не
 /// убегают через всю деревню.
 constexpr f32 SHUN_DISTANCE = 6.f;
+
+/// На сколько блоков пост стражи уходит к краю деревни за ступень
+/// угрозы (settlement::Situation::threatLevel, 0..3). Под угрозой
+/// стража держит околицу, а не бродит у своего места: это видно
+/// издали (ROADMAP, «Уникальность мест и встреч», шаг 3).
+constexpr f32 GUARD_POST_STEP = 3.f;
+
+/// Пост стражника: его место дома (home), сдвинутое от колодца (well)
+/// наружу на GUARD_POST_STEP за ступень угрозы. Без угрозы — дом.
+inline glm::vec3 guardPost(const glm::vec3& home, const glm::vec3& well, u8 threatLevel) {
+    if (threatLevel == 0) return home;
+    glm::vec3 out = home - well;
+    out.y = 0.f;
+    const f32 len = std::sqrt(out.x * out.x + out.z * out.z);
+    if (len < 1e-3f) return home;
+    return home + out / len * (GUARD_POST_STEP * (f32)(threatLevel > 3 ? 3 : threatLevel));
+}
 
 } // namespace npc

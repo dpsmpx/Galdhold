@@ -214,6 +214,17 @@
 "The place I worked is empty now. I don't know what to do with my hands." = "Там, где я работал, всё опустело. Не знаю, куда деть руки."
 "The old diggings are empty now. Some of us have nothing to do." = "Старые выработки опустели. Кому-то из нас теперь нечем заняться."
 
+# ---- Обстоятельства деревни (dialogues.toml, раздел situation) ----
+"Beasts prowl close to the village. Nobody goes far after dark." = "Звери бродят у самой деревни. В темноте далеко никто не ходит."
+"Blood was spilled here. The guards keep watch at the edge of the village." = "Здесь пролилась кровь. Стража стоит на краю деревни."
+"The roads are dangerous now. Caravans go missing." = "На дорогах опасно. Караваны пропадают."
+"Food is short. Every loaf counts." = "Еды мало. Каждый хлеб на счету."
+"We're short of what we need. The trader can't keep up." = "Не хватает самого нужного. Торговец не поспевает."
+"There isn't enough work for everyone. Idle hands, empty purses." = "Работы на всех не хватает. Руки без дела, кошельки пусты."
+"The village is growing. More voices at the well every week." = "Деревня растёт. У колодца что ни неделя — новые голоса."
+"There are fewer of us every month. Empty places at the well." = "Нас всё меньше. У колодца пустые места."
+"I have little to sell. We barely have enough ourselves." = "Продать почти нечего: самим едва хватает."
+
 # ---- Навыки ----
 "Heavy Hitter" = "Тяжёлая рука"
 "Quick Strike" = "Быстрый удар"

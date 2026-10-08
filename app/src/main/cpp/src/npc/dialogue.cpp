@@ -12,6 +12,7 @@
 #include "../quests/story.h"
 #include "../world/village_deeds.h"
 #include "../settlement/memory.h"
+#include "../settlement/situation.h"
 #include "../progression/progression.h"
 #include "../progression/resource_regen.h"
 #include "../items/currency.h"
@@ -236,6 +237,36 @@ u32 memoryNode(const settlement::Memory& m) {
     }
 }
 
+u32 situationNode(const settlement::Situation& s, bool trader) {
+    using settlement::Need;
+    using settlement::Threat;
+    using settlement::Trend;
+    if (trader && (s.need == Need::Food || s.need == Need::Goods) && s.needLevel >= 1) return 9;
+    auto threatLine = [&]() -> u32 {
+        switch (s.threat) {
+            case Threat::Beasts:   return 1;
+            case Threat::Violence: return 2;
+            case Threat::Roads:    return 3;
+            default:               return 0;
+        }
+    };
+    auto needLine = [&]() -> u32 {
+        switch (s.need) {
+            case Need::Food:  return 4;
+            case Need::Goods: return 5;
+            case Need::Work:  return 6;
+            default:          return 0;
+        }
+    };
+    if (s.threatLevel >= 2 && threatLine()) return threatLine();
+    if (s.needLevel >= 2 && needLine()) return needLine();
+    if (s.threatLevel >= 1 && threatLine()) return threatLine();
+    if (s.needLevel >= 1 && needLine()) return needLine();
+    if (s.trend == Trend::Growing) return 7;
+    if (s.trend == Trend::Declining) return 8;
+    return 0;
+}
+
 // ============================================================
 // startDialogue
 // ============================================================
@@ -294,13 +325,28 @@ bool startDialogue(ecs::Registry& reg,
     // Память — вид на журнал поселения (settlement/memory.h): у кого
     // убили друга, тот говорит о нём, а не о погоде. Сильнее факелов у
     // колодца: случившееся с соседом весит больше сделанного игроком.
+    //
+    // Кому вспомнить о себе нечего, тот говорит о том, чем живёт
+    // деревня сейчас: зверь у околицы, кровь, опасные дороги, нехватка,
+    // рост или упадок (settlement::situationOf). Торговец при нужде —
+    // о пустом прилавке.
     if (auto* tag = reg.get<NpcTag>(npcEntity); tag && tag->home && tag->persistKey) {
         if (const auto* all = reg.service<settlement::Settlements>()) {
-            const u32 line = memoryNode(settlement::recall(*all, tag->home, tag->persistKey));
-            const DialogueTemplate& lines = dialogues().get(MEMORY_DIALOGUE);
-            for (const DialogueNode& n : lines.nodes)
-                if (line != 0 && n.id == line)
-                    if (auto* root = active->findNode(tmpl.rootNodeId)) root->text = n.text;
+            auto say = [&](const char* section, u32 line) {
+                if (line == 0) return false;
+                for (const DialogueNode& n : dialogues().get(section).nodes)
+                    if (n.id == line)
+                        if (auto* root = active->findNode(tmpl.rootNodeId)) {
+                            root->text = n.text;
+                            return true;
+                        }
+                return false;
+            };
+            if (!say(MEMORY_DIALOGUE, memoryNode(settlement::recall(*all, tag->home, tag->persistKey))))
+                if (const settlement::Settlement* s = all->find(tag->home))
+                    say(SITUATION_DIALOGUE,
+                        situationNode(settlement::situationOf(*s, &world.generator()),
+                                      tag->id == NPC_TRADER));
         }
     }
 

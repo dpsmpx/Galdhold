@@ -220,6 +220,7 @@ void testMobArchetypes();
 void testMobGroups();
 void testSettlementSituation();
 void testResidentMemory();
+void testVisibleCircumstances();
 void testPropCatalog();
 void testHouseInteriors();
 void testVillageHousesAreBuildings();
@@ -492,6 +493,7 @@ int main(int argc, char** argv) {
     RUN(testSettlementState);
     RUN(testSettlementSituation);
     RUN(testResidentMemory);
+    RUN(testVisibleCircumstances);
     RUN(testPropCatalog);
     RUN(testHouseInteriors);
     RUN(testSettlementTime);
