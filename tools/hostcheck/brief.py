@@ -8,7 +8,10 @@
 
 - Журнал целиком — build/logs/<имя>-<коммит>[-dirty]-<время>.log и
   копия build/logs/<имя>-last.log; от каждой проверки хранятся
-  последние десять. Последняя строка журнала — «brief: код возврата N».
+  последние десять. Первая строка журнала — «brief: ключи — …» (у
+  полного прогона — «нет»), последняя — «brief: код возврата N»; если
+  во время прогона менялись коммит или дерево — перед ней строка об
+  этом.
 - Зелёный: счёт — шаги (и какие пропущены), проверки «X из Y» — и путь
   к журналу.
 - Красный: шаг, на котором упало, первый сбой с двумя строками после
@@ -147,8 +150,14 @@ def main():
     rel = os.path.relpath(path, PROJ)
     print(f"{name}: идёт, журнал — {rel}", flush=True)
 
+    # Ключи и состояние дерева в начале: по ним видно, полный ли это
+    # прогон и проверил ли он ровно этот коммит (check_readme.py).
+    keys = " ".join(cmd[1:]) or "нет"
+    state = (git("rev-parse", "HEAD"), git("status", "--porcelain", "--untracked-files=no"))
     begin = time.monotonic()
     with open(path, "wb") as out:
+        out.write(f"brief: ключи — {keys}\n".encode())
+        out.flush()
         try:
             code = subprocess.run(cmd, stdout=out, stderr=subprocess.STDOUT,
                                   cwd=PROJ).returncode
@@ -162,7 +171,11 @@ def main():
     spent = time.monotonic() - begin
     # Исход — последней строкой журнала: по нему другие инструменты
     # находят зелёный прогон (check_readme.py — проверки для README).
+    # Коммит или правка во время прогона — он проверил смесь: такой
+    # прогон помечается и для вливания не годится.
     with open(path, "ab") as out:
+        if (git("rev-parse", "HEAD"), git("status", "--porcelain", "--untracked-files=no")) != state:
+            out.write("\nbrief: дерево менялось во время прогона — для вливания он не годится\n".encode())
         out.write(f"\nbrief: код возврата {code}\n".encode())
     shutil.copyfile(path, os.path.join(LOGS, f"{name}-last.log"))
     prune(name)
