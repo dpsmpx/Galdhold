@@ -12,7 +12,10 @@
 // Программа строит те же чанки той же генерацией, что игра
 // (computeChunkColumns и generateChunkVoxels), и печатает хеш каждого:
 // воксели, высоты поверхности, вода, уровень моря, растения; плюс срез
-// у начала пути. tools/worldhash/run.sh собирает её одними флагами игры
+// у начала пути, точка появления и знак у неё (world/start_marker.h):
+// знак — правка поверх генерации, но где полевой колодец, игра после
+// загрузки считает заново, и ответ обязан совпасть с блоками в
+// сохранении на любой платформе. tools/worldhash/run.sh собирает её одними флагами игры
 // под Linux, Windows (Wine) и ARM64 (qemu) и сравнивает вывод
 // построчно; его зовут шаг hostcheck «Один мир» и tools/windows/check.sh.
 //
@@ -23,6 +26,8 @@
 // ============================================================
 #include "world/features.h"
 #include "world/slice.h"
+#include "world/spawn.h"
+#include "world/start_marker.h"
 #include "world/terrain.h"
 #include "world/chunk.h"
 
@@ -126,6 +131,20 @@ int main(int argc, char** argv) {
         for (const SliceSite& s : sl.sites) {
             world.add((u8)s.exists);
             world.add(s.center.x); world.add(s.center.y); world.add(s.center.z);
+        }
+        // Точка появления и знак у неё — тем же путём, что игра.
+        {
+            SpawnVoxelProbe probe(gen, seed);
+            const StartPoint sp = startPointOf(gen, seed, probe);
+            world.add(sp.spawn.x); world.add(sp.spawn.y); world.add(sp.spawn.z);
+            const StartMarker& m = sp.marker;
+            world.add((u8)m.kind);
+            world.add(m.at.x); world.add(m.at.y); world.add(m.at.z);
+            world.add(m.respawn.x); world.add(m.respawn.y); world.add(m.respawn.z);
+            world.add((u32)m.blocks.size());
+            for (const MarkerBlock& b : m.blocks) {
+                world.add(b.x); world.add(b.y); world.add(b.z); world.add(b.block); world.add(b.was);
+            }
         }
         std::printf("зерно %016llx: %016llx\n", (unsigned long long)seed,
                     (unsigned long long)world.h);

@@ -267,6 +267,13 @@ u32 situationNode(const settlement::Situation& s, bool trader) {
     return 0;
 }
 
+Greeting greetingOf(u32 memoryLine, bool deeds, u32 situationLine) {
+    if (memoryLine != 0) return Greeting::Memory;
+    if (deeds) return Greeting::Deeds;
+    if (situationLine != 0) return Greeting::Situation;
+    return Greeting::Plain;
+}
+
 // ============================================================
 // startDialogue
 // ============================================================
@@ -301,52 +308,51 @@ bool startDialogue(ecs::Registry& reg,
     active->playerEntity  = playerEntity;
     active->nodes         = tmpl.nodes;
 
-    // ---- Деревня узнаёт того, кто ей помогал ----
+    // ---- Чем житель здоровается (greetingOf) ----
     //
-    // Факелы у колодца видно глазами, но последствие должно ещё и
-    // называться словами: иначе игрок решит, что деревня всегда так
-    // и стояла. Здоровается иначе всякий её житель, а не только
-    // раздатчик заданий: помогали деревне, а не ему лично.
+    // Деревня узнаёт того, кто ей помогал: факелы у колодца видно
+    // глазами, но последствие должно ещё и называться словами — иначе
+    // игрок решит, что деревня всегда так и стояла. Здоровается иначе
+    // всякий её житель, а не только раздатчик заданий: помогали
+    // деревне, а не ему лично.
+    //
+    // Сильнее — память: вид на журнал поселения (settlement/memory.h);
+    // у кого убили друга, тот говорит о нём. Слабее — то, чем деревня
+    // живёт сейчас: зверь у околицы, кровь, опасные дороги, нехватка,
+    // рост или упадок (settlement::situationOf); торговец при нужде —
+    // о пустом прилавке.
     {
         glm::ivec3 at{ 0 };
         if (auto* tf = reg.get<ecs::Transform>(npcEntity))
             at = { (i32)tf->position.x, (i32)tf->position.y,
                    (i32)tf->position.z };
         const world::VillageSite v = world::villageAtPoint(world, at);
-        if (v.exists && world::villageDeeds(world, v) > 0) {
-            if (auto* root = active->findNode(tmpl.rootNodeId))
-                root->text = "Good to see you again. The village "
-                             "remembers what you did.";
-        }
-    }
+        const bool deeds = v.exists && world::villageDeeds(world, v) > 0;
 
-    // ---- Житель помнит, что случилось в деревне ----
-    //
-    // Память — вид на журнал поселения (settlement/memory.h): у кого
-    // убили друга, тот говорит о нём, а не о погоде. Сильнее факелов у
-    // колодца: случившееся с соседом весит больше сделанного игроком.
-    //
-    // Кому вспомнить о себе нечего, тот говорит о том, чем живёт
-    // деревня сейчас: зверь у околицы, кровь, опасные дороги, нехватка,
-    // рост или упадок (settlement::situationOf). Торговец при нужде —
-    // о пустом прилавке.
-    if (auto* tag = reg.get<NpcTag>(npcEntity); tag && tag->home && tag->persistKey) {
-        if (const auto* all = reg.service<settlement::Settlements>()) {
-            auto say = [&](const char* section, u32 line) {
-                if (line == 0) return false;
-                for (const DialogueNode& n : dialogues().get(section).nodes)
-                    if (n.id == line)
-                        if (auto* root = active->findNode(tmpl.rootNodeId)) {
-                            root->text = n.text;
-                            return true;
-                        }
-                return false;
-            };
-            if (!say(MEMORY_DIALOGUE, memoryNode(settlement::recall(*all, tag->home, tag->persistKey))))
-                if (const settlement::Settlement* s = all->find(tag->home))
-                    say(SITUATION_DIALOGUE,
-                        situationNode(settlement::situationOf(*s, &world.generator()),
-                                      tag->id == NPC_TRADER));
+        u32 memoryLine = 0, situationLine = 0;
+        if (auto* tag = reg.get<NpcTag>(npcEntity); tag && tag->home && tag->persistKey)
+            if (const auto* all = reg.service<settlement::Settlements>()) {
+                memoryLine = memoryNode(settlement::recall(*all, tag->home, tag->persistKey));
+                if (const settlement::Settlement* s = all->find(tag->home); s && memoryLine == 0 && !deeds)
+                    situationLine = situationNode(settlement::situationOf(*s, &world.generator()),
+                                                  tag->id == NPC_TRADER);
+            }
+
+        auto say = [&](const char* section, u32 line) {
+            for (const DialogueNode& n : dialogues().get(section).nodes)
+                if (n.id == line)
+                    if (auto* root = active->findNode(tmpl.rootNodeId)) root->text = n.text;
+        };
+        switch (greetingOf(memoryLine, deeds, situationLine)) {
+            case Greeting::Memory:    say(MEMORY_DIALOGUE, memoryLine); break;
+            case Greeting::Situation: say(SITUATION_DIALOGUE, situationLine); break;
+            case Greeting::Deeds:
+                if (auto* root = active->findNode(tmpl.rootNodeId))
+                    root->text = "Good to see you again. The village "
+                                 "remembers what you did.";
+                break;
+            case Greeting::Plain:
+                break;
         }
     }
 

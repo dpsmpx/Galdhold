@@ -155,6 +155,15 @@ constexpr u32 SITUATION_NODES = 9;
 /// потом рост или упадок.
 u32 situationNode(const settlement::Situation& s, bool trader);
 
+/// Чем житель здоровается. Случившееся с соседом весит больше
+/// сделанного игроком, а сделанное игроком — больше того, чем деревня
+/// живёт: иначе зверь у околицы (он у многих деревень всегда) заглушил
+/// бы «деревня помнит, что ты сделал».
+enum class Greeting : u8 { Plain = 0, Memory, Deeds, Situation };
+/// `memoryLine` — memoryNode, `deeds` — игрок оставил деревне след
+/// (world::villageDeeds), `situationLine` — situationNode.
+Greeting greetingOf(u32 memoryLine, bool deeds, u32 situationLine);
+
 inline const DialogueRegistry& dialogues() {
     return DialogueRegistry::instance();
 }

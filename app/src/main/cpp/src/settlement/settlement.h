@@ -196,6 +196,16 @@ struct Settlement {
     /// memory.h, pairFriends): у каждого не больше одного, взаимно. Из
     /// базы, не хранится.
     std::vector<std::pair<u64, u64>> friends;
+    /// Угроза деревни (situationOf().threatLevel) на сутки `day` и
+    /// последнее событие журнала `last` — память поста стражи
+    /// (npc::updateNpcs): ответ меняется с журналом и сутками, считать
+    /// его каждый такт незачем. Не хранится.
+    struct ThreatMemo {
+        u64     day = ~0ull;
+        EventId last = 0;
+        u8      level = 0;
+    };
+    mutable ThreatMemo threatMemo;
     /// Сколько суток подряд еды не хватило на всех.
     u32 hungerDays = 0;
     /// Журнал: последние JOURNAL_MAX событий поселения, по порядку.

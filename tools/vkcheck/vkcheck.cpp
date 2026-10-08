@@ -45,8 +45,6 @@
 #include "data/toml.h"
 #include "world/terrain.h"
 #include "world/features.h"
-#include "world/slice.h"
-#include "world/spawn.h"
 #include "world/start_marker.h"
 #include "present/scene.h"
 #include "core/orientation.h"
@@ -632,13 +630,13 @@ int main(int argc, char** argv) {
     world::StartMarker marker;
     if (startMarker) {
         world::SpawnVoxelProbe probe(gen, seed);
-        const glm::vec3 sp = world::spawnPositionOrFallback(
-            gen, seed, 0, 0, [&probe](i32 x, i32 y, i32 z) { return probe.standable(x, y, z); });
-        const world::SliceSite& sv = world::slicePlan(seed).at(world::SliceRole::StartVillage);
-        const bool village = !std::strcmp(startMarker, "village") && sv.exists;
-        marker = world::startMarkerPlan(
-            gen, seed, sp, village ? &sv : nullptr,
-            [&probe](i32 x, i32 y, i32 z) { return probe.block(x, y, z); });
+        world::StartPoint start = world::startPointOf(gen, seed, probe);
+        const glm::vec3 sp = start.spawn;
+        marker = std::move(start.marker);
+        // Колодец — как в мире без стартовой деревни: план без неё.
+        if (!std::strcmp(startMarker, "well"))
+            marker = world::startMarkerPlan(gen, seed, sp, nullptr,
+                                            [&probe](i32 x, i32 y, i32 z) { return probe.block(x, y, z); });
         std::printf("vkcheck: появление (%.1f %.1f %.1f), знак %s в (%d %d %d), блоков %zu\n",
                     (double)sp.x, (double)sp.y, (double)sp.z, world::startMarkerKindName(marker.kind),
                     marker.at.x, marker.at.y, marker.at.z, marker.blocks.size());

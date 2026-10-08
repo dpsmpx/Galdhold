@@ -23,6 +23,7 @@
 #include "../world/block_types.h"
 #include "../audio/audio_events.h"
 #include "../world/particles.h"
+#include "../world/start_marker.h"
 #include <cmath>
 #include <algorithm>
 #include <vector>
@@ -1049,9 +1050,11 @@ void Player::noticeWell(world::ChunkManager& world) {
     };
 
     // Полевой колодец у точки появления — тем же правилом: подошёл —
-    // он и вернёт (world/start_marker.h).
-    if (fieldWell.has && touches(fieldWell.center, FIELD_WELL_TOUCH_DIST)) {
-        bind(fieldWell.respawn);
+    // он и вернёт. Знак — факт мира, сервис реестра (world/start_marker.h).
+    if (const auto* sm = reg_->service<world::StartMarker>();
+        sm && sm->kind == world::StartMarkerKind::FieldWell &&
+        touches(sm->at, FIELD_WELL_TOUCH_DIST)) {
+        bind(sm->respawn);
         return;
     }
 

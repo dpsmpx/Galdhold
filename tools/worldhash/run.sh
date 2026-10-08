@@ -45,7 +45,7 @@ FLAGS=(-std=c++20 -O2 -ffast-math -fno-finite-math-only -ffp-contract=off -fno-e
        -I"$SRC" -isystem "$TP/glm")
 SOURCES=("$PROJ/tools/worldhash/worldhash.cpp")
 for f in chunk block block_types terrain biome noise features interiors slice hydrology landform \
-         flora flora_kinds gen_layers; do SOURCES+=("$SRC/world/$f.cpp"); done
+         flora flora_kinds gen_layers spawn start_marker; do SOURCES+=("$SRC/world/$f.cpp"); done
 for f in crashlog debug_metrics det_math log_ring file_io; do SOURCES+=("$SRC/core/$f.cpp"); done
 
 WINE="$(command -v wine64 || true)"

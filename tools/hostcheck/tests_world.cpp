@@ -6680,12 +6680,15 @@ void testStartMarker() {
             [&probe](i32 x, i32 y, i32 z) { return probe.standable(x, y, z); });
         if (!found.found) continue;
         ++worlds;
-        const glm::vec3 spawn{ (f32)found.point.x + 0.5f, (f32)found.point.y,
-                               (f32)found.point.z + 0.5f };
+        // Точка и знак — тем же путём, что в игре (main.cpp, makeWorld).
+        const world::StartPoint start = world::startPointOf(gen, seed, probe);
+        const glm::vec3 spawn = start.spawn;
+        check(spawn == glm::vec3((f32)found.point.x + 0.5f, (f32)found.point.y, (f32)found.point.z + 0.5f),
+              "точка появления у игры — та, что нашёл перебор");
         const world::MarkerVoxel vox = [&probe](i32 x, i32 y, i32 z) { return probe.block(x, y, z); };
 
         const world::SliceSite& sv = world::slicePlan(seed).at(world::SliceRole::StartVillage);
-        const StartMarker m = world::startMarkerPlan(gen, seed, spawn, sv.exists ? &sv : nullptr, vox);
+        const StartMarker& m = start.marker;
         if (m.kind != StartMarkerKind::None) ++marked;
         if (sv.exists) {
             ++villages;
@@ -6717,13 +6720,9 @@ void testStartMarker() {
         // же знак — заново, с чистыми вокселями.
         {
             world::SpawnVoxelProbe p2(gen, seed);
-            const world::SpawnSearch again = world::findSpawn(
-                gen, seed, 0, 0, world::SPAWN_HALF_EXTENT,
-                [&p2](i32 x, i32 y, i32 z) { return p2.standable(x, y, z); });
-            const StartMarker m2 = world::startMarkerPlan(
-                gen, seed, spawn, sv.exists ? &sv : nullptr,
-                [&p2](i32 x, i32 y, i32 z) { return p2.block(x, y, z); });
-            bool same = again.found && again.point == found.point && m2.kind == m.kind &&
+            const world::StartPoint again = world::startPointOf(gen, seed, p2);
+            const StartMarker& m2 = again.marker;
+            bool same = again.spawn == spawn && m2.kind == m.kind &&
                         m2.at == m.at && m2.blocks.size() == m.blocks.size();
             for (usize i = 0; same && i < m.blocks.size(); ++i)
                 same = m2.blocks[i].x == m.blocks[i].x && m2.blocks[i].y == m.blocks[i].y &&
@@ -6804,10 +6803,9 @@ void testStartMarker() {
             if (!sv.exists) continue;
             world::TerrainGenerator gen(seed);
             world::SpawnVoxelProbe probe(gen, seed);
-            const glm::vec3 spawn = world::spawnPositionOrFallback(
-                gen, seed, 0, 0, [&probe](i32 x, i32 y, i32 z) { return probe.standable(x, y, z); });
-            const StartMarker mk = world::startMarkerPlan(
-                gen, seed, spawn, &sv, [&probe](i32 x, i32 y, i32 z) { return probe.block(x, y, z); });
+            const world::StartPoint start = world::startPointOf(gen, seed, probe);
+            const glm::vec3 spawn = start.spawn;
+            const StartMarker& mk = start.marker;
             if (mk.kind != StartMarkerKind::Cairn) continue;
             ++total;
             const f32 vx = (f32)sv.center.x - spawn.x, vz = (f32)sv.center.z - spawn.z;

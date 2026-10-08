@@ -3312,6 +3312,10 @@ void testVillagerRoutine() {
         }
         std::vector<f32> guardsBefore;
         for (const Body& b : bodies) if (b.defender) guardsBefore.push_back(distTo(b, well));
+        // Зерно проверки выбрано так, что есть и пара друзей на
+        // площадке, и стража: иначе раздел прошёл бы впустую.
+        check(mourner != nullptr, "на площадке есть пара друзей");
+        check(!guardsBefore.empty(), "и стража");
         if (mourner) {
             check(store.markDead(s->id, victim2), "убит второй житель — у него на площадке друг");
             const u64 today = settlement::dayOf(store.time());
@@ -3339,20 +3343,18 @@ void testVillagerRoutine() {
             // Двое убитых за несколько суток — угроза «сильно»: стража
             // держит околицу, дальше от колодца, чем её места.
             const settlement::Situation sit = settlement::situationOf(*s, &world.generator());
-            if (!guardsBefore.empty()) {
+            {
                 f32 before = 0.f, after = 0.f;
                 for (f32 d : guardsBefore) before += d;
                 usize n = 0;
                 for (const Body& b : bodies) if (b.defender) { after += distTo(b, well); ++n; }
-                before /= (f32)guardsBefore.size();
+                before /= (f32)std::max<usize>(1, guardsBefore.size());
                 after /= (f32)std::max<usize>(1, n);
                 std::snprintf(m, sizeof(m), "угроза %s %u: стража от колодца %.1f → %.1f",
                               settlement::threatName(sit.threat), (unsigned)sit.threatLevel, before, after);
                 check(true, m);
                 check(sit.threatLevel >= 2 && after > before + 2.f, "под угрозой стража держит околицу");
             }
-        } else {
-            check(true, "на площадке нет пары друзей — горе проверяет testResidentMemory");
         }
         store.setTime(day.worldSeconds());
     }
@@ -4161,6 +4163,15 @@ void testVisibleCircumstances() {
             if (!trader && r.npcType == npc::NPC_TRADER) trader = &r;
         }
         check(villager && greet(*villager) == line(4), "селянин в деревне без еды говорит о нехватке");
+        // Порядок приветствий: память — сильнее всего, потом след,
+        // оставленный игроком, потом обстоятельства. Зверь у околицы
+        // стоит у многих деревень всегда и не должен глушить «деревня
+        // помнит, что ты сделал».
+        check(npc::greetingOf(3, true, 1) == npc::Greeting::Memory &&
+              npc::greetingOf(0, true, 1) == npc::Greeting::Deeds &&
+              npc::greetingOf(0, false, 1) == npc::Greeting::Situation &&
+              npc::greetingOf(0, false, 0) == npc::Greeting::Plain,
+              "память важнее сделанного игроком, сделанное — важнее обстоятельств");
         check(trader && greet(*trader) == line(9), "торговцу продать почти нечего");
         reg.setService<settlement::Settlements>(nullptr);
     }

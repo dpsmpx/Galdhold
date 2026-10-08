@@ -453,20 +453,10 @@ struct Engine final : platform::App {
 
     glm::vec2 cameraYawPitch{ 0.f, -0.35f };
     glm::vec3 playerSpawn{ 4.5f, 60.f, 4.5f };
-    /// Знак начала пути у точки появления (world/start_marker.h).
+    /// Знак начала пути у точки появления (world/start_marker.h) — факт
+    /// мира: лежит сервисом реестра, полевой колодец из него берёт
+    /// каждый участник (Player::noticeWell).
     world::StartMarker startMarker;
-
-    /// Полевой колодец знака — игроку: он, как колодец деревни, станет
-    /// точкой возвращения. Игрок при первом запуске создаётся позже
-    /// мира, поэтому и отдельным вызовом.
-    void bindFieldWell() {
-        if (!player) return;
-        player::FieldWell fw;
-        fw.has = startMarker.kind == world::StartMarkerKind::FieldWell;
-        fw.center = startMarker.at;
-        fw.respawn = startMarker.respawn;
-        player->fieldWell = fw;
-    }
 
     u32 btnJump_    = 0;
     u32 btnDash_    = 0;
@@ -1095,7 +1085,6 @@ struct Engine final : platform::App {
 
             player = std::make_unique<player::Player>();
             player->init(registry, playerSpawn);
-            bindFieldWell();
             // Дальность камеры — та, до которой игрок довёл щипком в
             // прошлый раз: это привычка руки, а не состояние мира.
             player->thirdPersonDistance =
@@ -1577,6 +1566,7 @@ struct Engine final : platform::App {
         // до того, как они умрут.
         registry.setService<settlement::Settlements>(nullptr);
         registry.setService<mobs::Spawner>(nullptr);
+        registry.setService<world::StartMarker>(nullptr);
         npcSpawner.reset();
         spawner.reset();
         trapSpawner.reset();
@@ -1659,27 +1649,20 @@ struct Engine final : platform::App {
         // один раз и за всех, кто спрашивает.
         // Воксели спрашиваются по-настоящему: перебор по рельефу не
         // знает про деревья, и игрок просыпался внутри кроны.
-        world::SpawnVoxelProbe probe(world->generator(), seed);
-        playerSpawn = world::spawnPositionOrFallback(
-            world->generator(), seed, 0, 0,
-            [&probe](i32 wx, i32 wy, i32 wz) {
-                return probe.standable(wx, wy, wz);
-            });
-        if (player) player->controller.setPosition(playerSpawn);
-
+        //
         // Знак начала пути — после точки и вокруг неё, правкой мира:
         // проверка точки его не видит, и она та же, что без знака.
         // Чанков мира ещё нет, правки лягут на них при постройке.
+        world::SpawnVoxelProbe probe(world->generator(), seed);
         {
-            const world::SliceSite& sv =
-                world::slicePlan(seed).at(world::SliceRole::StartVillage);
-            startMarker = world::startMarkerPlan(
-                world->generator(), seed, playerSpawn, sv.exists ? &sv : nullptr,
-                [&probe](i32 wx, i32 wy, i32 wz) { return probe.block(wx, wy, wz); });
-            for (const world::MarkerBlock& b : startMarker.blocks)
-                worldDelta.recordBlock(b.x, b.y, b.z, b.block, b.was);
-            bindFieldWell();
+            world::StartPoint sp = world::startPointOf(world->generator(), seed, probe);
+            playerSpawn = sp.spawn;
+            startMarker = std::move(sp.marker);
         }
+        for (const world::MarkerBlock& b : startMarker.blocks)
+            worldDelta.recordBlock(b.x, b.y, b.z, b.block, b.was);
+        registry.setService<world::StartMarker>(&startMarker);
+        if (player) player->controller.setPosition(playerSpawn);
 
         // Погода у нового мира своя, и догоняется она сразу: плавный
         // переход от погоды ПРОШЛОГО мира не имел бы смысла.

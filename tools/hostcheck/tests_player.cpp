@@ -1240,11 +1240,10 @@ void testFieldWellIsRespawnPoint() {
     constexpr u64 SEED = 4242;
     world::TerrainGenerator gen(SEED);
     world::SpawnVoxelProbe probe(gen, SEED);
-    const glm::vec3 spawn = world::spawnPositionOrFallback(
-        gen, SEED, 0, 0, [&probe](i32 x, i32 y, i32 z) { return probe.standable(x, y, z); });
+    const glm::vec3 spawn = world::startPointOf(gen, SEED, probe).spawn;
     // Колодец ставится в мире без стартовой деревни; план ему её и не
     // передаёт — проверяется сам колодец, а не то, есть ли деревня.
-    const world::StartMarker mk = world::startMarkerPlan(
+    world::StartMarker mk = world::startMarkerPlan(
         gen, SEED, spawn, nullptr, [&probe](i32 x, i32 y, i32 z) { return probe.block(x, y, z); });
     check(mk.kind == world::StartMarkerKind::FieldWell, "колодец у точки появления встал");
     if (mk.kind != world::StartMarkerKind::FieldWell) return;
@@ -1269,10 +1268,11 @@ void testFieldWellIsRespawnPoint() {
         check(rd.at(mk.at.x, mk.at.y, mk.at.z) == world::WATER, "и колодец в мире стоит: вода в середине");
     }
 
+    // Знак — факт мира: сервис реестра, как в игре (main.cpp).
     ecs::Registry reg;
+    reg.setService<world::StartMarker>(&mk);
     player::Player pl;
     pl.init(reg, spawn);
-    pl.fieldWell = { true, mk.at, mk.respawn };
     auto* rp = reg.get<ecs::Respawn>(pl.entity());
     check(rp != nullptr, "точка возвращения у игрока есть");
     if (!rp) { jobs::gJobs.stop(); return; }

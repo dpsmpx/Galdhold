@@ -18,11 +18,14 @@
  * деревни среза и настоящих вокселей у точки: мир с тем же зерном
  * считает его заново при каждом открытии (main.cpp, makeWorld), и
  * где полевой колодец, после загрузки известно без записи в
- * сохранение.
+ * сохранение. Знак — факт мира, а не игрока: он лежит сервисом
+ * реестра (ecs::Registry::service<StartMarker>), и колодцем его
+ * считает любой участник.
  */
 #pragma once
 #include "../core/types.h"
 #include "slice.h"
+#include "spawn.h"
 #include "terrain.h"
 #include <functional>
 #include <glm/glm.hpp>
@@ -67,6 +70,19 @@ constexpr i32 FIELD_WELL_DIST = 4;
 /// None.
 StartMarker startMarkerPlan(const TerrainGenerator& terrain, u64 worldSeed, const glm::vec3& spawn,
                             const SliceSite* village, const MarkerVoxel& voxel);
+
+/// Точка появления и знак мира.
+struct StartPoint {
+    glm::vec3   spawn{ 0.f };   ///< ноги, середина клетки
+    StartMarker marker;
+};
+
+/// Точка появления и знак у неё — одним путём для игры (main.cpp,
+/// makeWorld), проверок и инструментов: точка — world::findSpawn по
+/// настоящим вокселям (`probe`), знак — план у неё со стартовой
+/// деревней среза. Мир с тем же зерном даёт тот же ответ; сторож этого
+/// между платформами — tools/worldhash.
+StartPoint startPointOf(const TerrainGenerator& terrain, u64 worldSeed, SpawnVoxelProbe& probe);
 
 const char* startMarkerKindName(StartMarkerKind k);
 

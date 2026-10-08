@@ -2,6 +2,12 @@
  * @file spawn.cpp
  * @brief Мир: выбор точки, в которой игрок появляется впервые.
  */
+// Точка появления — часть одного мира (DECISIONS Р2): по ней игра
+// заново считает знак начала пути (start_marker.h), и сторож —
+// tools/worldhash. Строгая плавающая точка — до всех включений
+// (core/det_math.h).
+#include "../core/det_math.h"
+STRICT_FP_BEGIN
 #include "spawn.h"
 #include "features.h"
 #include "block_types.h"

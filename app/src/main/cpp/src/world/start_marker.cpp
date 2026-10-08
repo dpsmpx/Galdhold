@@ -145,7 +145,10 @@ struct Planner {
                 const i32 x = cx + dx, z = cz + dz;
                 const i32 h = level(x, z, g, 1);
                 if (h == INT32_MIN || voxel(x, g + 1, z) != AIR) return false;
-                if (h == g - 1) put(m, x, g - 1, z, STONE);
+                // Под кольцом — опора и стенка для воды середины: где
+                // там воздух (ниже земли — пещера, свес), вода стоит
+                // у пустоты; кладётся камень.
+                if (h == g - 1 || !natural(voxel(x, g - 1, z))) put(m, x, g - 1, z, STONE);
                 if (voxel(x, g, z) != STONE) put(m, x, g, z, STONE);
             }
         put(m, cx, g - 1, cz, WATER);
@@ -195,6 +198,17 @@ StartMarker startMarkerPlan(const TerrainGenerator& terrain, u64 worldSeed, cons
     for (const i32 d : order)
         for (const i32 r : DIST)
             if (p.cairn(p.fx + DIR_X[d] * r, p.fz + DIR_Z[d] * r, out)) return out;
+    return out;
+}
+
+StartPoint startPointOf(const TerrainGenerator& terrain, u64 worldSeed, SpawnVoxelProbe& probe) {
+    StartPoint out;
+    out.spawn = spawnPositionOrFallback(terrain, worldSeed, 0, 0, [&probe](i32 x, i32 y, i32 z) {
+        return probe.standable(x, y, z);
+    });
+    const SliceSite& village = slicePlan(worldSeed).at(SliceRole::StartVillage);
+    out.marker = startMarkerPlan(terrain, worldSeed, out.spawn, village.exists ? &village : nullptr,
+                                 [&probe](i32 x, i32 y, i32 z) { return probe.block(x, y, z); });
     return out;
 }
 

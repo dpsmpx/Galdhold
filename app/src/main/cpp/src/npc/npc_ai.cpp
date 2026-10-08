@@ -30,6 +30,25 @@ using namespace ecs;
 
 namespace {
 
+/// Пост стражи, на котором можно стоять: суша в ±3 блоках по высоте от
+/// дома (`home`); нет такой — дом. Пост на воде, за обрывом или в стене
+/// стражник обходил бы по кругу: дальше — к посту, тайм-аут, снова.
+glm::vec3 standablePost(world::ChunkManager& world, const glm::vec3& post, const glm::vec3& home,
+                        const world::ai::MoveParams& mp) {
+    world::VoxelReader rd(world);
+    world::ai::MoveParams dry = mp;
+    dry.allowWater = false;
+    const i32 x = (i32)std::floor(post.x), z = (i32)std::floor(post.z);
+    const i32 y0 = (i32)std::floor(home.y);
+    for (i32 k = 0; k <= 6; ++k) {
+        const i32 y = y0 + ((k & 1) ? (k + 1) / 2 : -(k / 2));
+        if (!world::ai::isStandable(rd, x, y, z, dry)) continue;
+        if (world::blocks().get(rd.at(x, y, z)).liquid != world::Liquid::None) continue;
+        return { (f32)x + 0.5f, (f32)y, (f32)z + 0.5f };
+    }
+    return home;
+}
+
 constexpr f32 IDLE_MIN = 2.0f;
 /// Сколько работник проводит на месте и через сколько бросает дорогу,
 /// если так и не дошёл (застрял, путь закрыт).
@@ -354,28 +373,19 @@ void updateNpcs(world::ChunkManager& world,
 
     // Угроза деревни — для поста стражи. Считать её каждый кадр
     // незачем: situationOf смотрит логова вокруг; ответ меняется с
-    // журналом и сутками — по ним и память.
-    // Ключ — и зерно мира: процесс может прожить не один мир (проверки,
-    // смена мира в меню), а номер поселения у них один.
-    struct ThreatMemo {
-        settlement::SettlementId home = 0;
-        u64 seed = 0, day = ~0ull;
-        settlement::EventId last = 0;   ///< последнее событие журнала
-        u8 level = 0;
-    };
-    static ThreatMemo threatMemo[8];
+    // журналом и сутками — по ним и память, у самого поселения
+    // (Settlement::threatMemo): поселение принадлежит своему миру, и
+    // два мира в одном процессе друг другу не мешают.
     auto threatLevel = [&](settlement::SettlementId home) -> u8 {
         if (!settlements || !home) return 0;
         const settlement::Settlement* s = settlements->find(home);
         if (!s) return 0;
         const u64 today = settlement::dayOf(settlements->time());
-        ThreatMemo& memo = threatMemo[(usize)(home ^ (home >> 29)) & 7u];
         // Не длина журнала: полный журнал (JOURNAL_MAX) длины не меняет.
         const settlement::EventId last = s->journal.empty() ? 0 : s->journal.back().id;
-        if (memo.home != home || memo.seed != s->worldSeed || memo.day != today || memo.last != last) {
-            memo = { home, s->worldSeed, today, last,
-                     settlement::situationOf(*s, &world.generator()).threatLevel };
-        }
+        settlement::Settlement::ThreatMemo& memo = s->threatMemo;
+        if (memo.day != today || memo.last != last)
+            memo = { today, last, settlement::situationOf(*s, &world.generator()).threatLevel };
         return memo.level;
     };
 
@@ -615,7 +625,8 @@ void updateNpcs(world::ChunkManager& world,
                 glm::vec3 well;
                 threat = threatLevel(tag->home);
                 if (threat > 0 && settlements->wellOf(tag->home, well))
-                    anchor = guardPost(ai->homePos, well, threat);
+                    anchor = standablePost(world, guardPost(ai->homePos, well, threat), ai->homePos,
+                                           ai->moveParams);
             }
 
             // Далеко от дома — возвращаемся. Защитник после погони
