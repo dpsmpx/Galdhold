@@ -13,10 +13,11 @@
 #include "../world/block_types.h"
 #include "../audio/audio_events.h"
 #include "../core/log.h"
-#include "../sim/keyed_random.h"
+#include "../sim/entity_key.h"
 #include "../content/random_streams.h"
 #include <cmath>
 #include <algorithm>
+#include <bit>
 #include <utility>
 #include <vector>
 
@@ -30,7 +31,8 @@ constexpr f32 IDLE_TIME_MIN   = 1.5f;
 constexpr f32 IDLE_TIME_MAX   = 4.0f;
 constexpr f32 WANDER_RADIUS   = 8.f;
 constexpr f32 REPATH_INTERVAL = 1.2f;
-constexpr f32 FLEE_HEALTH_PCT = 0.30f;
+/// Любопытное животное подходит к тому, кто ближе этого.
+constexpr f32 CURIOUS_RANGE   = 12.f;
 
 /// Тело твари для движения. Составляется из её определения, чтобы
 /// ширина и высота брались там же, где их назначили.
@@ -205,6 +207,25 @@ void mobAttackPlayer(ecs::Registry& reg, ecs::Entity attacker,
 
 } // namespace
 
+std::vector<GroupFight> groupAttackers(ecs::Registry& reg) {
+    std::vector<GroupFight> out;
+    auto& tags = reg.pool<MobTag>();
+    for (usize i = 0; i < tags.size(); ++i) {
+        const ecs::Entity e = tags.entityAt((u32)i);
+        const MobTag* tag = tags.get(e);
+        if (!tag || tag->group == 0) continue;
+        const auto* ag = reg.get<AIAgent>(e);
+        auto it = std::lower_bound(out.begin(), out.end(), tag->group,
+                                   [](const GroupFight& g, u64 key) { return g.group < key; });
+        if (it == out.end() || it->group != tag->group) it = out.insert(it, GroupFight{ tag->group });
+        if (ag && ag->state == AIAgent::Attack) {
+            ++it->fighting;
+            it->members |= 1u << (tag->member & 31u);
+        }
+    }
+    return out;
+}
+
 void dealDamage(ecs::Registry& reg, ecs::Entity target, f32 dmg) {
     combat::DamageInstance d{};
     d.amount = dmg;
@@ -225,6 +246,16 @@ void updateMobs(world::ChunkManager& world,
     const usize n = pool.size();
     std::vector<ecs::Entity> toRemove;
 
+    // Общее маленькое состояние групп — сколько членов уже в бою, по
+    // состояниям до хода: каждая тварь читает одно и то же, в каком бы
+    // порядке её ни считали.
+    const std::vector<GroupFight> fighting = groupAttackers(reg);
+    auto fightOf = [&](u64 group) -> GroupFight {
+        const auto it = std::lower_bound(fighting.begin(), fighting.end(), group,
+                                         [](const GroupFight& g, u64 key) { return g.group < key; });
+        return it != fighting.end() && it->group == group ? *it : GroupFight{ group };
+    };
+
     for (usize i = 0; i < n; ++i) {
         ecs::Entity e = pool.entityAt((u32)i);
         auto* ai = pool.get(e);
@@ -239,6 +270,17 @@ void updateMobs(world::ChunkManager& world,
 
         const MobDef& def = mobRegistry().get(tag->id);
         if (tag->id == MOB_NONE) continue;
+        // Архетип особи — поправки к поведению вида (mob_def.h):
+        // дальность тревоги, порог отхода, дистанция, рывок, засада,
+        // привязь к месту; у мирных — робость и любопытство.
+        const Archetype& arch = mobRegistry().archetype(tag->archetype);
+        const f32 aggroRange = def.aggroRange * arch.aggroMult;
+        // Защитник места (leash) замечает и гонит только тех, кто у его
+        // места: иначе у края привязи он метался бы — домой, снова в
+        // погоню — и тратил общий бюджет поиска пути.
+        auto nearHome = [&](const glm::vec3& p) {
+            return arch.leash <= 0.f || glm::length(p - ai->homePos) <= arch.leash;
+        };
 
         if (hp->invulnTime > 0.f) hp->invulnTime = std::max(0.f, hp->invulnTime - dt);
         if (ai->damageFlash > 0.f) ai->damageFlash = std::max(0.f, ai->damageFlash - dt);
@@ -334,7 +376,8 @@ void updateMobs(world::ChunkManager& world,
                 auto* ahp = reg.get<Health>(atk);
                 auto* atf = reg.get<Transform>(atk);
                 if (ahp && atf && ahp->current > 0.f && atk != e &&
-                    glm::length(atf->position - pos) < def.aggroRange * 1.6f)
+                    glm::length(atf->position - pos) < aggroRange * 1.6f &&
+                    nearHome(atf->position))
                 {
                     ai->target = atk;
                     ai->targetCooldown = 1.5f;
@@ -344,11 +387,13 @@ void updateMobs(world::ChunkManager& world,
                         agent->state = AIAgent::Chase;
                         ai->stateTime = 0.f;
                         ai->repathCooldown = 0.f;
+                        // Ударили — не до выжидания.
+                        ai->holdLeft = 0.f;
                     }
                 }
             }
             if (ai->targetCooldown <= 0.f) {
-                const Prey p = findPrey(reg, who, pos, def.aggroRange * 1.6f);
+                const Prey p = findPrey(reg, who, pos, aggroRange * 1.6f);
                 ai->target = p.valid() ? p.e : ecs::Entity{};
                 ai->targetCooldown = 0.5f;
             }
@@ -365,8 +410,10 @@ void updateMobs(world::ChunkManager& world,
         }
         const f32 distToPlayer = glm::length(targetPos - pos);
 
+        // Отход раненого — по порогу архетипа: осторожный уходит рано,
+        // отчаянный (0) не уходит вовсе.
         const bool wantFlee = isHostile &&
-            (hp->current / def.maxHealth < FLEE_HEALTH_PCT) &&
+            (hp->current / def.maxHealth < arch.fleeBelow) &&
             (agent->state == AIAgent::Chase || agent->state == AIAgent::Attack);
 
         if (wantFlee && agent->state != AIAgent::Flee) {
@@ -414,7 +461,9 @@ void updateMobs(world::ChunkManager& world,
                 // Порог, угол и радиус — три броска одного ключа:
                 // тварь, такт.
                 const u64 key = sim::entityKey(reg, content::RAND_MOB_IDLE, e);
-                if (ai->stateTime > sim::rangeOf(sim::subKey(key, 0),
+                // В засаде не бродят: стоят, пока добыча не подойдёт.
+                if (!arch.ambush &&
+                    ai->stateTime > sim::rangeOf(sim::subKey(key, 0),
                                                  IDLE_TIME_MIN, IDLE_TIME_MAX)) {
                     agent->state = AIAgent::Patrol;
                     ai->stateTime = 0.f;
@@ -425,12 +474,31 @@ void updateMobs(world::ChunkManager& world,
                     ai->repathCooldown = 0.f;
                 }
 
-                if (isHostile && distToPlayer < def.aggroRange) {
+                if (isHostile && distToPlayer < aggroRange && nearHome(targetPos)) {
                     if (hasLOS(world, pos + glm::vec3(0, def.eyeHeight, 0),
                                      targetPos + glm::vec3(0, 1.f, 0))) {
                         agent->state = AIAgent::Chase;
                         ai->stateTime = 0.f;
                         ai->repathCooldown = 0.f;
+                        ai->holdLeft = arch.holdTime;
+                    }
+                }
+                // Мирное животное: робкое бежит от того, кто подошёл
+                // близко; любопытное само подходит посмотреть.
+                if (!isHostile && nearest) {
+                    if (arch.shyRange > 0.f && distToPlayer < arch.shyRange) {
+                        agent->state = AIAgent::Flee;
+                        ai->stateTime = 0.f;
+                    } else if (arch.approachTo > 0.f && distToPlayer > arch.approachTo + 1.f &&
+                               distToPlayer < CURIOUS_RANGE) {
+                        glm::vec3 to = targetPos - pos; to.y = 0.f;
+                        const f32 d = glm::length(to);
+                        if (d > 0.1f) {
+                            ai->wanderTarget = pos + to / d * (d - arch.approachTo);
+                            agent->state = AIAgent::Patrol;
+                            ai->stateTime = 0.f;
+                            ai->repathCooldown = 0.f;
+                        }
                     }
                 }
                 break;
@@ -450,13 +518,18 @@ void updateMobs(world::ChunkManager& world,
                 vel->linear.x = dir.x * def.walkSpeed * speedMult;
                 vel->linear.z = dir.z * def.walkSpeed * speedMult;
 
-                if (isHostile && distToPlayer < def.aggroRange) {
+                if (isHostile && distToPlayer < aggroRange && nearHome(targetPos)) {
                     if (hasLOS(world, pos + glm::vec3(0, def.eyeHeight, 0),
                                      targetPos + glm::vec3(0, 1.f, 0))) {
                         agent->state = AIAgent::Chase;
                         ai->stateTime = 0.f;
                         ai->repathCooldown = 0.f;
+                        ai->holdLeft = arch.holdTime;
                     }
+                }
+                if (!isHostile && arch.shyRange > 0.f && nearest && distToPlayer < arch.shyRange) {
+                    agent->state = AIAgent::Flee;
+                    ai->stateTime = 0.f;
                 }
                 if (!ai->path.empty() && ai->pathIndex < (i32)ai->path.size()) {
                     glm::vec3 wp = glm::vec3(ai->path[ai->pathIndex]) + glm::vec3(0.5f,0,0.5f);
@@ -472,14 +545,56 @@ void updateMobs(world::ChunkManager& world,
                 break;
             }
             case AIAgent::Chase: {
+                // Группа: бить одну цель одновременно могут не больше
+                // GROUP_MAX_ATTACKERS; остальные — и тот, кто держит
+                // дистанцию, пока бьются другие, — ждут на кольце.
+                if (tag->group != 0 && distToPlayer < GROUP_RING) {
+                    const u32 busy = fightOf(tag->group).fighting;
+                    const bool wait = busy >= GROUP_MAX_ATTACKERS ||
+                                      (tag->role == GroupRole::Harrier && busy > 0);
+                    if (wait) {
+                        vel->linear.x *= std::exp(-6.f * dt);
+                        vel->linear.z *= std::exp(-6.f * dt);
+                        if (auto* fc = reg.get<ecs::Facing>(e)) {
+                            const glm::vec3 toTarget = targetPos - pos;
+                            if (toTarget.x * toTarget.x + toTarget.z * toTarget.z > 1e-4f)
+                                fc->moveYaw = std::atan2(toTarget.x, toTarget.z);
+                        }
+                        break;
+                    }
+                }
+                // Привязь: защитник своего места дальше него не гонится —
+                // возвращается домой.
+                if (!nearHome(pos) || !nearHome(targetPos)) {
+                    agent->state = AIAgent::Patrol;
+                    ai->wanderTarget = ai->homePos;
+                    ai->stateTime = 0.f;
+                    ai->target = ecs::Entity{};
+                    ai->targetCooldown = 2.f;
+                    break;
+                }
                 if (distToPlayer < def.attackRange) {
                     agent->state = AIAgent::Attack;
                     ai->stateTime = 0.f;
                     break;
                 }
-                if (distToPlayer > def.aggroRange * 1.6f) {
+                if (distToPlayer > aggroRange * 1.6f) {
                     agent->state = AIAgent::Idle;
                     ai->stateTime = 0.f;
+                    break;
+                }
+                // Держит дистанцию: подошёл — стоит лицом к добыче,
+                // пока не выйдет срок, и только потом сближается.
+                if (ai->holdLeft > 0.f && arch.keepDistance > 0.f &&
+                    distToPlayer <= arch.keepDistance) {
+                    ai->holdLeft -= dt;
+                    vel->linear.x *= std::exp(-6.f * dt);
+                    vel->linear.z *= std::exp(-6.f * dt);
+                    if (auto* fc = reg.get<ecs::Facing>(e)) {
+                        const glm::vec3 toTarget = targetPos - pos;
+                        if (toTarget.x * toTarget.x + toTarget.z * toTarget.z > 1e-4f)
+                            fc->moveYaw = std::atan2(toTarget.x, toTarget.z);
+                    }
                     break;
                 }
 
@@ -493,8 +608,22 @@ void updateMobs(world::ChunkManager& world,
                     glm::vec3 d = targetPos - pos; d.y = 0;
                     if (glm::length(d) > 0.1f) dir = glm::normalize(d);
                 }
-                vel->linear.x = dir.x * def.chaseSpeed * speedMult;
-                vel->linear.z = dir.z * def.chaseSpeed * speedMult;
+                // Заходящий сбоку: издали забирает в сторону от прямой,
+                // вблизи — прямо к цели. Сторона — по номеру в группе.
+                if (tag->role == GroupRole::Flanker && distToPlayer > GROUP_RING) {
+                    glm::vec3 d = targetPos - pos; d.y = 0.f;
+                    const f32 len = glm::length(d);
+                    if (len > 0.1f) {
+                        d /= len;
+                        const f32 side = (tag->member & 1u) ? 1.f : -1.f;
+                        const glm::vec3 across{ -d.z * side, 0.f, d.x * side };
+                        dir = glm::normalize(d + across * 0.8f);
+                    }
+                }
+                // Рывок: первые секунды погони — быстрее.
+                const f32 burst = ai->stateTime < ARCHETYPE_BURST_TIME ? arch.burstMult : 1.f;
+                vel->linear.x = dir.x * def.chaseSpeed * speedMult * burst;
+                vel->linear.z = dir.z * def.chaseSpeed * speedMult * burst;
 
                 if (!ai->path.empty() && ai->pathIndex < (i32)ai->path.size()) {
                     glm::vec3 wp = glm::vec3(ai->path[ai->pathIndex]) + glm::vec3(0.5f,0,0.5f);
@@ -506,6 +635,24 @@ void updateMobs(world::ChunkManager& world,
             case AIAgent::Attack: {
                 vel->linear.x *= std::exp(-4.f * dt);
                 vel->linear.z *= std::exp(-4.f * dt);
+
+                // Лишний в бою — назад на кольцо. Войти в бой в один такт
+                // могут несколько: все видят одно состояние до хода. В
+                // следующий такт остаются первые GROUP_MAX_ATTACKERS по
+                // номеру в группе — тоже от порядка обработки не
+                // зависит. Замах лишнего обрывается раньше, чем дойдёт
+                // до цели: бьют не больше двух.
+                if (tag->group != 0) {
+                    const GroupFight g = fightOf(tag->group);
+                    const u32 before = g.members & ((1u << (tag->member & 31u)) - 1u);
+                    if ((g.members >> (tag->member & 31u) & 1u) &&
+                        (u32)std::popcount(before) >= GROUP_MAX_ATTACKERS) {
+                        agent->state = AIAgent::Chase;
+                        ai->stateTime = 0.f;
+                        ai->swing.cancel();
+                        break;
+                    }
+                }
 
                 // Смотреть надо на того, кого бьёшь. moveYaw при
                 // остановке держит прежнее направление, и тварь,
@@ -633,7 +780,12 @@ void updateMobs(world::ChunkManager& world,
                 vel->linear.x = away.x * def.chaseSpeed * speedMult;
                 vel->linear.z = away.z * def.chaseSpeed * speedMult;
 
-                if (hp->current / def.maxHealth > 0.7f || ai->stateTime > 8.f) {
+                // Раненый хищник отходит, пока не оправится; робкое
+                // животное — пока не отбежит подальше.
+                const bool calm = isHostile
+                    ? hp->current / def.maxHealth > 0.7f
+                    : distToPlayer > arch.shyRange * 1.6f;
+                if (calm || ai->stateTime > 8.f) {
                     agent->state = AIAgent::Idle;
                     ai->stateTime = 0.f;
                 }

@@ -694,9 +694,9 @@ VoxelModel buildFloraModel(FloraKind k, u8 variant, u32 lod, u8 sizeClass) {
     if (k == FloraKind::Torch)
         return coarsen(variant == world::TORCH_ON_WALL ? items::wallTorchModel()
                                                        : items::itemModel(items::ITEM_TORCH), lod);
-    // Станок — тоже модель своего предмета.
+    // Станок — тоже модель своего предмета, вещь интерьера — своя.
     if (k == FloraKind::Station)
-        return coarsen(items::itemModel(items::placedModelItem(world::stationBlockOf(variant))), lod);
+        return coarsen(items::placedBlockModel(world::stationBlockOf(variant), -1), lod);
     const f32 size = floraVoxelSize(k) * (f32)(1u << lod);
     const f32 scale = world::floraIsTree(k)
         ? world::FLORA_SIZE_SCALE[sizeClass < world::FLORA_SIZES ? sizeClass : 1] : 1.f;
@@ -735,11 +735,11 @@ namespace {
 std::vector<VoxelMesh> buildMeshes() {
     std::vector<VoxelMesh> out(floraModelCount() * FLORA_LODS);
     for (u32 k = 0; k < (u32)FloraKind::Count; ++k)
-        for (u8 v = 0; v < world::FLORA_VARIANTS[k]; ++v)
-            for (u8 sz = 0; sz < world::floraSizeCount((FloraKind)k); ++sz)
+        for (u32 v = 0; v < world::FLORA_VARIANTS[k]; ++v)
+            for (u32 sz = 0; sz < world::floraSizeCount((FloraKind)k); ++sz)
                 for (u32 lod = 0; lod < FLORA_LODS; ++lod)
-                    out[floraModelIndex((FloraKind)k, v, sz) * FLORA_LODS + lod] =
-                        meshVoxelModel(buildFloraModel((FloraKind)k, v, lod, sz));
+                    out[floraModelIndex((FloraKind)k, (u8)v, (u8)sz) * FLORA_LODS + lod] =
+                        meshVoxelModel(buildFloraModel((FloraKind)k, (u8)v, lod, (u8)sz));
     return out;
 }
 
@@ -750,10 +750,10 @@ f32 halfWidth(FloraKind k, u8 variant, u8 size) {
     static const std::vector<f32> table = [] {
         std::vector<f32> t(floraModelCount(), 0.f);
         for (u32 kk = 0; kk < (u32)FloraKind::Count; ++kk)
-            for (u8 v = 0; v < world::FLORA_VARIANTS[kk]; ++v)
-                for (u8 sz = 0; sz < world::floraSizeCount((FloraKind)kk); ++sz) {
-                    const VoxelModel m = buildFloraModel((FloraKind)kk, v, 0, sz);
-                    t[floraModelIndex((FloraKind)kk, v, sz)] =
+            for (u32 v = 0; v < world::FLORA_VARIANTS[kk]; ++v)
+                for (u32 sz = 0; sz < world::floraSizeCount((FloraKind)kk); ++sz) {
+                    const VoxelModel m = buildFloraModel((FloraKind)kk, (u8)v, 0, (u8)sz);
+                    t[floraModelIndex((FloraKind)kk, (u8)v, (u8)sz)] =
                         (f32)std::max(m.sx, m.sz) * m.voxelSize * 0.5f;
                 }
         return t;

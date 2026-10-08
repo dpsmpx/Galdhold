@@ -16,7 +16,7 @@
 #include "../progression/skill_tree.h"
 #include "../world/fire.h"
 #include "../world/particles.h"
-#include "../sim/keyed_random.h"
+#include "../sim/entity_key.h"
 #include "../content/random_streams.h"
 #include <algorithm>
 #include <cmath>

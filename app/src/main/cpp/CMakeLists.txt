@@ -186,14 +186,17 @@ add_library(native-lib SHARED
     # Мир: генерация, поселения, погода, огонь
     src/world/biome.cpp
     src/world/block_types.cpp
+    src/world/prop_catalog.cpp
     src/world/chunk_manager.cpp
     src/world/enchant_altar.cpp
     src/world/features.cpp
+    src/world/interiors.cpp
     src/world/slice.cpp
     src/world/village_deeds.cpp
     src/world/hazards.cpp
     src/world/fire.cpp
     src/world/spawn.cpp
+    src/world/start_marker.cpp
     src/world/hydrology.cpp
     src/world/landform.cpp
     src/world/flora.cpp
@@ -288,6 +291,8 @@ add_library(native-lib SHARED
     # Поселения: жители, склад, время
     src/settlement/profession.cpp
     src/settlement/settlement.cpp
+    src/settlement/situation.cpp
+    src/settlement/memory.cpp
 
     # Презентация: ролик по отдельному миру
     src/present/presentation.cpp

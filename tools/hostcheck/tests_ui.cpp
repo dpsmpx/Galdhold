@@ -1741,6 +1741,8 @@ void testOneLanguageEverywhere() {
             want(config::tr(combat::weapons().get(id).name), "оружие");
         for (u8 s = 1; s < (u8)crafting::StationType::Count; ++s)
             want(crafting::stationName((crafting::StationType)s), "станок");
+        for (u16 b = world::PROP_TABLE; b <= world::PROP_LAST; ++b)
+            want(config::tr(world::props().get(b).name), "вещь интерьера");
         // Отказ ремесла игрок читает красной строкой под рецептом —
         // и читал по-английски, пока весь экран был русским.
         for (u8 s = 0; s <= (u8)crafting::CraftStatus::MissingTool; ++s)
@@ -1921,11 +1923,15 @@ void testOneLanguageEverywhere() {
     // ---- 7. Реплики жителей ----
     //
     // Берём не список строк, а тех, с кем игрок может заговорить:
-    // у каждого жителя в определении записан корень его диалога.
+    // у каждого жителя в определении записан корень его диалога. И
+    // реплики памяти и обстоятельств (npc::MEMORY_DIALOGUE,
+    // SITUATION_DIALOGUE): ими житель здоровается, когда помнит
+    // случившееся или видит, чем живёт деревня.
     {
         int bad = 0, lines = 0;
-        for (u16 id = 1; id < npc::NPC_COUNT; ++id) {
-            const char* root = npc::npcRegistry().get(id).dialogueRoot;
+        for (u16 id = 1; id <= npc::NPC_COUNT + 1; ++id) {
+            const char* root = id < npc::NPC_COUNT ? npc::npcRegistry().get(id).dialogueRoot
+                             : id == npc::NPC_COUNT ? npc::MEMORY_DIALOGUE : npc::SITUATION_DIALOGUE;
             if (!root) continue;
             const auto& tm = npc::dialogues().get(root);
             for (const auto& n : tm.nodes) {

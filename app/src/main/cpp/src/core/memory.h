@@ -138,7 +138,9 @@ private:
         if (!p) { LOGE("Arena: не хватило памяти на %zu байт", total); return nullptr; }
         blocks_.push_back(Block{ (u8*)p, total });
         const usize mask = align - 1;
-        return (void*)(((usize)p + mask) & ~mask);
+        // Выравнивание адреса — арифметикой над числом: иначе его не
+        // выразить.
+        return (void*)(((usize)p + mask) & ~mask);  // NOLINT(performance-no-int-to-ptr)
     }
 
     void releaseAll() {

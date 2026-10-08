@@ -40,7 +40,7 @@ bool sliderWidget(UiContext& ui,
                   float maxV,
                   const std::string& label,
                   float step = 0.f,
-                  std::function<void(float)> onChanged = nullptr,
+                  const std::function<void(float)>& onChanged = nullptr,
                   SliderUnit unit = SliderUnit::Plain,
                   float base = 1.f);
 

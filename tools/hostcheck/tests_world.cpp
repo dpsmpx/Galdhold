@@ -3850,8 +3850,12 @@ void testFloraModels() {
             if (tree && kind != FloraKind::Cactus && (h < 3.f || h > 8.5f)) ++badHeight;
             if ((kind == FloraKind::Grass || kind == FloraKind::Flowers ||
                  kind == FloraKind::Pebbles || kind == FloraKind::Mushroom) && h > 1.f) ++badHeight;
-            if (meshes[idx * render::FLORA_LODS].quadCount() > 700) ++heavy;
-            if (tree && meshes[idx * render::FLORA_LODS + render::FLORA_LODS - 1].quadCount() > 80) ++heavy;
+            const usize near = meshes[idx * render::FLORA_LODS].quadCount();
+            const usize far = meshes[idx * render::FLORA_LODS + render::FLORA_LODS - 1].quadCount();
+            if (near > 700 || (tree && far > 80)) {
+                if (heavy++ < 6) std::printf("       тяжёлая: вид %u, вариант %u — квадов %zu, у горизонта %zu\n",
+                                          k, (unsigned)v, near, far);
+            }
             for (u32 l = 0; l < render::FLORA_LODS; ++l)
                 quadsByLod[l] += meshes[idx * render::FLORA_LODS + l].quadCount();
             if (!tree) continue;
@@ -5983,5 +5987,832 @@ void testGenLayers() {
               mainSrc.find("jobs::gJobs.submit(&runGenLayerJob", t) != std::string::npos &&
               mainSrc.find("setGenLayerImage(genLayerTex.view()", t) != std::string::npos,
               "игра считает карту задачей в фоне и показывает её на экране");
+    }
+}
+
+// ------------------------------------------------------------
+// Вещи интерьеров: каталог и блоки-модели (ROADMAP, «Наполнение
+// интерьеров», шаги 1 и 2).
+//
+// Вещь — блок в сетке мира, невидимый для мешера: рисует её модель
+// записью чанка, как станок, без сущности. Каталог (content/props.toml)
+// говорит, что вещь такое: мебель или мелочь, где может стоять и о чём
+// говорит. Столкновение — у блока: мир один, загружено содержимое или
+// нет; каталог с ним сверяется.
+// ------------------------------------------------------------
+void testPropCatalog() {
+    group("вещи интерьеров: каталог props.toml, модель, поворот, добыча");
+    using namespace world;
+    char m[192];
+
+    // ---- Каталог прочитан: каждая вещь, и всё у неё есть ----
+    {
+        int bad = 0;
+        for (u16 b = PROP_TABLE; b <= PROP_LAST; ++b) {
+            const PropDef& d = props().get(b);
+            const bool furniture = d.category == PropCategory::Furniture;
+            const bool ok = d.name[0] && d.places && d.meanings &&
+                            furniture == (blocks().get(b).isSolid != 0) &&
+                            d.solid == furniture &&
+                            propByKey(propKey(b)) == b && blockByKey(blockKey(b)) == b;
+            if (!ok) {
+                ++bad;
+                std::snprintf(m, sizeof(m), "вещь «%s» (%u) описана не целиком", propKey(b), (unsigned)b);
+                check(false, m);
+            }
+        }
+        std::snprintf(m, sizeof(m), "описана каждая из %u вещей: имя, место, смысл, мебель твёрдая",
+                      (unsigned)PROP_COUNT);
+        check(bad == 0, m);
+        check(!props().get(STONE).name[0] && propByKey("stone") == AIR && !propKey(STONE)[0],
+              "не вещь — пустая запись");
+        check(props().get(PROP_BOOKS).places == PLACE_TABLE &&
+              props().get(PROP_SHELF).places == PLACE_WALL &&
+              (props().get(PROP_HEARTH).meanings & MEAN_KITCHEN) &&
+              (props().get(PROP_TOOL_RACK).meanings & MEAN_FORGE),
+              "книги — на столе, полка — у стены, очаг — кухня, стойка — кузня");
+    }
+
+    // ---- Ошибки файла: чужая вещь, забытая, неверное место, мебель-мелочь ----
+    {
+        struct Mem : platform::Assets {
+            std::string text;
+            bool read(const char*, std::vector<u8>& out) const override {
+                out.assign(text.begin(), text.end());
+                return true;
+            }
+        } mem;
+        mem.text = "[throne]\nname = \"Throne\"\n"
+                   "[table]\nname = \"Table\"\ncategory = \"furniture\"\nplace = [\"ceiling\"]\n"
+                   "meaning = [\"home\"]\n"
+                   "[sack]\nname = \"Sack\"\ncategory = \"furniture\"\nplace = [\"floor\"]\n"
+                   "meaning = [\"store\"]\nweight = 3\n";
+        data::Errors err;
+        check(!PropRegistry::load(mem, err), "файл с ошибками не проходит");
+        bool foreign = false, forgotten = false, place = false, kind = false, field = false;
+        for (const std::string& e : err.list()) {
+            foreign   |= e.find("throne") != std::string::npos;
+            forgotten |= e.find("[chair] не описана") != std::string::npos;
+            place     |= e.find("ceiling") != std::string::npos;
+            kind      |= e.find("сквозной") != std::string::npos;
+            field     |= e.find("weight") != std::string::npos;
+        }
+        check(foreign && forgotten, "названы и чужая вещь, и забытая");
+        check(place, "место не из перечня — ошибка с его именем");
+        check(kind, "сквозную вещь мебелью не назвать: столкновение решает блок");
+        check(field, "незнакомое поле — ошибка");
+        check(blocks().get(PROP_SACK).isSolid == 0, "и файл блок не переделал");
+
+        // Вернуть настоящий каталог: реестр общий для всех проверок.
+        const platform::DirAssets gameData({ "app/src/main/data" });
+        data::Errors again;
+        check(PropRegistry::load(gameData, again), "настоящий файл читается снова");
+    }
+
+    // ---- Модель: у каждой вещи — своя, в пределах блока ----
+    {
+        const i32 full = (i32)std::lround(1.f / render::MODEL_VOXEL);
+        int empty = 0, tooBig = 0;
+        for (u16 b = PROP_TABLE; b <= PROP_LAST; ++b) {
+            const render::VoxelModel& md = items::propModel(b);
+            u32 n = 0;
+            for (i32 y = 0; y < md.sy; ++y)
+                for (i32 z = 0; z < md.sz; ++z)
+                    for (i32 x = 0; x < md.sx; ++x) n += md.solid(x, y, z) ? 1u : 0u;
+            if (n == 0) ++empty;
+            if (md.sx > full || md.sy > full || md.sz > full) ++tooBig;
+            if (&items::placedBlockModel(b, -1) != &md) ++empty;
+        }
+        check(empty == 0, "у каждой вещи — непустая модель, и рисуется именно она");
+        check(tooBig == 0, "модель вещи — в пределах своего блока");
+        check(items::propModel(PROP_TABLE).sy == full,
+              "стол — во всю высоту блока: мелочь в блоке над ним стоит на столешнице");
+        const render::VoxelModel& shelf = items::propModel(PROP_SHELF);
+        bool backAtWall = false, frontEmpty = true;
+        for (i32 y = 0; y < shelf.sy; ++y)
+            for (i32 x = 0; x < shelf.sx; ++x) {
+                backAtWall |= shelf.solid(x, y, 0);
+                frontEmpty &= !shelf.solid(x, y, shelf.sz - 1);
+            }
+        check(shelf.sz == full && backAtWall && frontEmpty,
+              "полка — спиной у края −Z сетки во всю глубину блока: стоит у стены, а не посреди");
+        check(items::propModel(STONE).sx == 0, "не вещь — пустая модель");
+
+        glm::vec3 lo, hi;
+        check(items::placedModelBox(PROP_CHEST, -1, lo, hi) && hi.y > 0.f && hi.y <= 1.f,
+              "рамка цели вещи — по её модели, в пределах блока");
+    }
+
+    // ---- Запись чанка: вещь — модель со своим вариантом и поворотом ----
+    {
+        int bad = 0;
+        for (u16 b = PROP_TABLE; b <= PROP_LAST; ++b) {
+            const u8 v = stationVariantOf(b);
+            if (stationBlockOf(v) != b || v >= FLORA_VARIANTS[(u32)FloraKind::Station]) ++bad;
+        }
+        for (u8 v = 0; v < 4; ++v)
+            if (stationVariantOf(stationBlockOf(v)) != v) ++bad;
+        check(bad == 0, "вариант записи ↔ блок: станки, алтарь и каждая вещь — туда и обратно");
+
+        // Комната 8×8 в чанке: стены по краю, стол посередине, стул к
+        // нему с +X, полка у стены −Z, сундук у стены +X.
+        static u16 grid[CHUNK_SIZE][CHUNK_SIZE_Y][CHUNK_SIZE];
+        std::memset(grid, 0, sizeof(grid));
+        for (i32 z = 0; z < 8; ++z)
+            for (i32 x = 0; x < 8; ++x)
+                for (i32 y = 1; y <= 4; ++y)
+                    if (x == 0 || z == 0 || x == 7 || z == 7) grid[x][y][z] = STONE;
+        for (i32 z = 0; z < 8; ++z)
+            for (i32 x = 0; x < 8; ++x) grid[x][0][z] = STONE;
+        grid[3][1][3] = PROP_TABLE;
+        grid[4][1][3] = PROP_CHAIR;
+        grid[3][2][3] = PROP_BOOKS;
+        grid[3][1][1] = PROP_SHELF;
+        grid[6][1][5] = PROP_CHEST;
+        auto voxel = [&](i32 x, i32 y, i32 z) -> u16 {
+            if (x < 0 || z < 0 || x >= CHUNK_SIZE || z >= CHUNK_SIZE) return UNKNOWN;
+            if (y < 0 || y >= CHUNK_SIZE_Y) return AIR;
+            return grid[x][y][z];
+        };
+        std::vector<FloraInstance> out;
+        collectBlockModels(voxel, out);
+        auto find = [&](u16 b) -> const FloraInstance* {
+            for (const FloraInstance& f : out)
+                if (f.kind == FloraKind::Station && stationBlockOf(f.variant) == b) return &f;
+            return nullptr;
+        };
+        const FloraInstance* chair = find(PROP_CHAIR);
+        const FloraInstance* shelf = find(PROP_SHELF);
+        const FloraInstance* chest = find(PROP_CHEST);
+        const FloraInstance* books = find(PROP_BOOKS);
+        check(out.size() == 5 && chair && shelf && chest && books && find(PROP_TABLE),
+              "каждая вещь — одна запись модели в чанке, без сущности");
+        // Четверть: 0 — спиной в −Z, 1 — в −X, 2 — в +Z, 3 — в +X.
+        // Стол у стула с −X: спинка — в +X (четверть 3), лицом к столу.
+        check(chair && chair->yaw == (3u << 6), "стул — лицом к соседнему столу");
+        check(shelf && shelf->yaw == 0, "полка — спиной к стене −Z");
+        check(chest && chest->yaw == (3u << 6), "сундук — спиной к стене +X");
+        check(books && books->y == 2, "книги — в блоке над столом");
+
+        // Стол убран — запись стула пересобирается и смотрит на стену.
+        grid[3][1][3] = AIR;
+        out.clear();
+        collectBlockModels(voxel, out);
+        chair = find(PROP_CHAIR);
+        check(chair && chair->yaw != (3u << 6), "без стола стул поворачивается по стенам");
+        grid[3][1][3] = PROP_TABLE;
+    }
+
+    // ---- Добыча: мебель разбирается материалом, мелочь — ничем ----
+    {
+        std::vector<items::ItemStack> drop;
+        items::harvestDrops(PROP_TABLE, 1, drop, 1);
+        const bool wood = drop.size() == 1 && drop[0].itemId == items::ITEM_WOOD;
+        drop.clear();
+        items::harvestDrops(PROP_HEARTH, 1, drop, 1);
+        const bool stone = drop.size() == 1 && drop[0].itemId == items::ITEM_STONE;
+        drop.clear();
+        items::harvestDrops(PROP_CANDLE, 1, drop, 1);
+        check(wood && stone && drop.empty(),
+              "стол разбирается деревом, очаг — камнем, свеча — ничем");
+        check(harvestOf(PROP_TABLE).tool == Tool::Axe && harvestOf(PROP_HEARTH).tool == Tool::Pickaxe &&
+              harvestOf(PROP_BOOKS).tool == Tool::None,
+              "мебель — топором, очаг — киркой, мелочь — рукой");
+        check(blocks().get(PROP_CANDLE).lightLevel > 0 && blocks().get(PROP_CANDLE).isSolid == 0,
+              "свеча светит и сквозная");
+    }
+}
+
+// ------------------------------------------------------------
+// Обстановка домов деревни и хозяин дома (ROADMAP, «Наполнение
+// интерьеров», шаги 3 и 4).
+//
+// Дом обставляется группами вещей по хозяину: у кузнеца — инструмент,
+// у старосты — книги, у торговца — товар, лишний дом — амбар. Хозяина
+// дома знают по одному правилу и генератор, и поселение. Проверяется:
+// тот же мир — та же обстановка; вещи не пересекаются, не закрывают
+// дверь, к каждой мебели есть проход; место вещи — по каталогу;
+// число вещей ограничено; дома одного хозяина различаются составом.
+// ------------------------------------------------------------
+void testHouseInteriors() {
+    group("интерьеры: обстановка по хозяину, проход, места по каталогу, хозяин дома");
+    using namespace world;
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+    char m[256];
+
+    constexpr u64 SEED = 0x71A6E;
+    TerrainGenerator gen(SEED);
+    struct Cell { i32 sx, sz; VillageSite v; };
+    std::vector<Cell> cells;
+    for (i32 sz = -14; sz <= 14; ++sz)
+        for (i32 sx = -14; sx <= 14; ++sx) {
+            const VillageSite v = villageAt(sx, sz, SEED, &gen);
+            if (v.exists) cells.push_back({ sx, sz, v });
+        }
+    check(cells.size() > 20, "деревень в округе хватает");
+
+    int houses = 0, foreignSign = 0, overlap = 0, doorBlocked = 0, unreachable = 0, badPlace = 0;
+    int tooMany = 0, noBed = 0, noSign = 0, storeBed = 0, outside = 0, floating = 0;
+    u32 maxProps = 0, totalProps = 0;
+    u32 perRole[(u32)Household::Count] = {};
+    // Состав дома — множество вещей; разных составов у хозяина.
+    std::vector<std::vector<u32>> mixes((u32)Household::Count);
+    std::string firstBad;
+
+    // Знак хозяина: вещь, по которой видно, чей дом. У каждого — свой.
+    auto signOf = [](Household h) -> u16 {
+        switch (h) {
+            case Household::Elder:      return PROP_BOOKS;
+            case Household::Trader:     return PROP_CRATE;
+            case Household::Smith:      return PROP_TOOL_RACK;
+            case Household::Healer:     return PROP_HERBS;
+            case Household::Guard:      return PROP_BENCH;
+            case Household::Farmer:     return PROP_SHEAF;
+            case Household::Woodcutter: return PROP_LOG_STACK;
+            case Household::Miner:      return PROP_ORE_BASKET;
+            case Household::Hunter:     return PROP_PELTS;
+            default:                    return PROP_BARREL;   // амбар
+        }
+    };
+    // Знаки ремёсел, которых в чужом доме не бывает: по ним хозяина
+    // узнают наверняка. Книги, ящик и бочка бывают и у других.
+    auto exclusive = [](u16 b) {
+        return b == PROP_TOOL_RACK || b == PROP_HERBS || b == PROP_BENCH || b == PROP_SHEAF ||
+               b == PROP_LOG_STACK || b == PROP_ORE_BASKET || b == PROP_PELTS;
+    };
+    {
+        bool distinct = true;
+        for (u32 a = 0; a < (u32)Household::Store; ++a)
+            for (u32 b = a + 1; b < (u32)Household::Store; ++b)
+                distinct &= signOf((Household)a) != signOf((Household)b);
+        check(distinct, "знаки хозяев попарно разные: кузнец, знахарь, староста и селяне каждого ремесла");
+    }
+
+    int countOff = 0, housesOverlap = 0;
+    for (const Cell& cell : cells) {
+        VillagePlot plots[VILLAGE_PLOTS_MAX];
+        const u32 n = villagePlots(cell.v, gen, SEED, plots);
+        if (n != villagePlotCount(cell.v)) ++countOff;
+        // Построенные дома не налезают друг на друга вместе с каймой
+        // фундамента: иначе стены второго затирают вещи первого.
+        for (u32 j = 0; j < n; ++j)
+            for (u32 i = 0; i < j; ++i) {
+                const VillagePlot& a = plots[i];
+                const VillagePlot& b = plots[j];
+                if (!a.built || !b.built) continue;
+                if (!(a.x + a.w < b.x - 1 || b.x + b.w < a.x - 1 || a.z + a.d < b.z - 1 || b.z + b.d < a.z - 1))
+                    ++housesOverlap;
+            }
+        std::vector<Household> roster;
+        villageRoster(cell.v, cell.sx, cell.sz, SEED, roster);
+        i32 owner[VILLAGE_PLOTS_MAX];
+        houseOwners(n, roster, cell.v.seed, owner);
+        for (u32 i = 0; i < n; ++i) {
+            const VillagePlot& p = plots[i];
+            if (!p.built) continue;   // участок без дома: хозяин живёт, как без дома
+            ++houses;
+            const Household role = houseRole(roster, owner[i]);
+            ++perRole[(u32)role];
+            const u64 key = houseKey(SEED, cell.sx, cell.sz, i);
+            const i32 floorY = 64;
+            PlacedProp a[HOUSE_PROPS_MAX];
+            const u32 na = furnishPlan(roomOf(p, floorY), role, cell.v.style, key, a);
+            for (u32 k = 0; k < na; ++k)
+                if (exclusive(a[k].block) && a[k].block != signOf(role)) ++foreignSign;
+            maxProps = std::max(maxProps, na);
+            totalProps += na;
+            if (na > HOUSE_PROPS_MAX) ++tooMany;
+
+            // Сетка комнаты: что на полу, что над ним.
+            const i32 W = p.w - 2, D = p.d - 2, x0 = p.x + 1, z0 = p.z + 1;
+            u16 floor[8][8] = {}, top[8][8] = {};
+            bool clash = false, out = false;
+            u32 floorUsed = 0, mix = 0;
+            for (u32 k = 0; k < na; ++k) {
+                const i32 u = a[k].x - x0, v = a[k].z - z0;
+                if (u < 0 || v < 0 || u >= W || v >= D || (a[k].y != floorY && a[k].y != floorY + 1)) {
+                    out = true;
+                    continue;
+                }
+                u16& slot = a[k].y == floorY ? floor[u][v] : top[u][v];
+                if (slot != AIR) clash = true;
+                slot = a[k].block;
+                if (a[k].y == floorY) ++floorUsed;
+            }
+            // Состав — сколько вещей каждого вида, без порядка и мест.
+            u32 count[PROP_COUNT] = {};
+            for (u32 k = 0; k < na; ++k)
+                if (isPropBlock(a[k].block)) ++count[a[k].block - PROP_TABLE];
+            for (u32 k = 0; k < PROP_COUNT; ++k) mix = mix * 7u + count[k];
+            if (out) ++outside;
+            if (clash) ++overlap;
+
+            // Клетка за дверью: у стены с проёмом, напротив него.
+            const Room room = roomOf(p, floorY);
+            const i32 du = room.doorX - x0, dv = room.doorZ - z0;
+            const bool atDoor = (p.face == Facing::NegZ && dv == 0 && room.doorX == p.doorX) ||
+                                (p.face == Facing::PosZ && dv == D - 1 && room.doorX == p.doorX) ||
+                                (p.face == Facing::NegX && du == 0 && room.doorZ == p.doorZ) ||
+                                (p.face == Facing::PosX && du == W - 1 && room.doorZ == p.doorZ);
+            if (!atDoor || du < 0 || dv < 0 || du >= W || dv >= D) { ++doorBlocked; continue; }
+            if (floor[du][dv] != AIR) ++doorBlocked;
+
+            // Проход от двери: по пустому полу и мелочи — до соседа
+            // каждой мебели.
+            bool seen[8][8] = {};
+            std::vector<std::pair<i32, i32>> q{ { du, dv } };
+            seen[du][dv] = true;
+            constexpr i32 SIDE[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+            for (usize h = 0; h < q.size(); ++h)
+                for (const auto& s : SIDE) {
+                    const i32 uu = q[h].first + s[0], vv = q[h].second + s[1];
+                    if (uu < 0 || vv < 0 || uu >= W || vv >= D || seen[uu][vv]) continue;
+                    if (blocks().get(floor[uu][vv]).isSolid) continue;
+                    seen[uu][vv] = true;
+                    q.push_back({ uu, vv });
+                }
+            bool reach = true;
+            for (i32 u = 0; u < W; ++u)
+                for (i32 v = 0; v < D; ++v) {
+                    if (!blocks().get(floor[u][v]).isSolid) continue;
+                    bool any = false;
+                    for (const auto& s : SIDE) {
+                        const i32 uu = u + s[0], vv = v + s[1];
+                        any |= uu >= 0 && vv >= 0 && uu < W && vv < D && seen[uu][vv];
+                    }
+                    reach &= any;
+                }
+            if (!reach) ++unreachable;
+
+            // Место — по каталогу: на столе, у стены, в углу, на полу.
+            for (u32 k = 0; k < na; ++k) {
+                const i32 u = a[k].x - x0, v = a[k].z - z0;
+                if (u < 0 || v < 0 || u >= W || v >= D) continue;
+                u8 here = 0;
+                if (a[k].y == floorY + 1) {
+                    if (floor[u][v] == PROP_TABLE) here |= PLACE_TABLE;
+                    else ++floating;
+                } else {
+                    const u32 walls = (u == 0) + (u == W - 1) + (v == 0) + (v == D - 1);
+                    here |= PLACE_FLOOR;
+                    if (walls > 0) here |= PLACE_WALL;
+                    if (walls > 1) here |= PLACE_CORNER;
+                }
+                if (!(props().get(a[k].block).places & here)) {
+                    ++badPlace;
+                    if (firstBad.empty()) firstBad = std::string(propKey(a[k].block)) + " у " + householdName(role);
+                }
+            }
+
+            bool bed = false, sign = false;
+            for (u32 k = 0; k < na; ++k) {
+                bed |= a[k].block == PROP_BED;
+                sign |= a[k].block == signOf(role);
+            }
+            if (role == Household::Store) storeBed += bed ? 1 : 0;
+            else if (!bed) ++noBed;
+            if (!sign && noSign++ < 6)
+                std::printf("       без знака: %s, комната %dx%d, вещей %u\n", householdName(role), W, D, na);
+            if (role != Household::Store && floorUsed > (u32)(W * D) / 2u) ++tooMany;
+            auto& list = mixes[(u32)role];
+            if (std::find(list.begin(), list.end(), mix) == list.end()) list.push_back(mix);
+        }
+    }
+
+    std::snprintf(m, sizeof(m), "домов %d, вещей %u (в доме до %u, в среднем %.1f)", houses, totalProps,
+                  maxProps, houses ? (f64)totalProps / houses : 0.0);
+    check(houses > 100, m);
+    check(foreignSign == 0, "знак ремесла — только в доме своего ремесла");
+    check(countOff == 0, "число участков без рельефа (villagePlotCount) — то же, что у раскладки");
+    check(housesOverlap == 0, "построенные дома деревни не налезают друг на друга");
+    check(overlap == 0 && outside == 0, "вещи не пересекаются и стоят в комнате");
+    check(doorBlocked == 0, "клетка за дверью свободна");
+    check(unreachable == 0, "от двери есть проход к каждой мебели");
+    check(floating == 0, "мелочь над полом — только на столе");
+    std::snprintf(m, sizeof(m), "место каждой вещи — из разрешённых каталогом (первая не там: %s)",
+                  firstBad.empty() ? "нет" : firstBad.c_str());
+    check(badPlace == 0, m);
+    check(tooMany == 0, "вещей не больше предела, пол занят не больше чем наполовину (кроме амбара)");
+    check(noBed == 0 && storeBed == 0, "в каждом жилом доме есть где спать, в амбаре — нет");
+    std::snprintf(m, sizeof(m), "по обстановке видно хозяина: знак ремесла есть (без знака — %d)", noSign);
+    check(noSign == 0, m);
+    std::string roles;
+    int sameMix = 0;
+    for (u32 r = 0; r < (u32)Household::Count; ++r) {
+        if (perRole[r] == 0) continue;
+        roles += std::string(" ") + householdName((Household)r) + " " + std::to_string(perRole[r]) + "/" +
+                 std::to_string(mixes[r].size());
+        if (perRole[r] >= 4 && mixes[r].size() < 2) ++sameMix;
+    }
+    check(true, ("домов и разных составов по хозяину:" + roles).c_str());
+    check(sameMix == 0, "дома одного хозяина различаются составом, а не сдвигом");
+    check(perRole[(u32)Household::Elder] > 0 && perRole[(u32)Household::Smith] > 0 &&
+          perRole[(u32)Household::Healer] > 0 && perRole[(u32)Household::Trader] > 0,
+          "есть дома старосты, кузнеца, знахаря, торговца");
+
+    // ---- Амбар и уклад: дом без хозяина, любимое уклада ----
+    {
+        VillagePlot p;
+        p.x = 0; p.z = 0; p.w = 8; p.d = 8; p.face = Facing::NegZ; p.doorX = 3; p.doorZ = -1;
+        p.built = true;
+        PlacedProp a[HOUSE_PROPS_MAX];
+        const u32 na = furnishPlan(roomOf(p, 64), Household::Store, VillageStyle::Farmstead, 77, a);
+        bool bed = false, goods = false;
+        for (u32 k = 0; k < na; ++k) {
+            bed |= a[k].block == PROP_BED;
+            goods |= a[k].block == PROP_CRATE || a[k].block == PROP_BARREL;
+        }
+        check(na >= 4 && goods && !bed, "амбар — товар и запасы, без кровати");
+
+        // Лесная деревня тянет к очагу: у селянина он есть чаще, чем в
+        // хлебной.
+        int hearthWood = 0, hearthFarm = 0;
+        for (u64 key = 1; key <= 200; ++key) {
+            PlacedProp b[HOUSE_PROPS_MAX];
+            const u32 nw = furnishPlan(roomOf(p, 64), Household::Hunter, VillageStyle::Woodland, key, b);
+            for (u32 k = 0; k < nw; ++k) hearthWood += b[k].block == PROP_HEARTH;
+            const u32 nf = furnishPlan(roomOf(p, 64), Household::Hunter, VillageStyle::Farmstead, key, b);
+            for (u32 k = 0; k < nf; ++k) hearthFarm += b[k].block == PROP_HEARTH;
+        }
+        std::snprintf(m, sizeof(m), "уклад тянет к своему: очаг у охотника в лесной %d из 200, в хлебной %d",
+                      hearthWood, hearthFarm);
+        check(hearthWood == 200 && hearthFarm < hearthWood, m);
+
+        // Та же комната, тот же хозяин — состав решает ключ дома: разные
+        // ключи дают разные наборы групп, а не тот же набор со сдвигом.
+        int sameForAll = 0;
+        for (u32 r = 0; r < (u32)Household::Count; ++r) {
+            std::vector<u32> sets;
+            for (u64 key = 1; key <= 64; ++key) {
+                PlacedProp b[HOUSE_PROPS_MAX];
+                const u32 nb = furnishPlan(roomOf(p, 64), (Household)r, VillageStyle::Stonemason, key, b);
+                u32 count[PROP_COUNT] = {};
+                for (u32 k = 0; k < nb; ++k) ++count[b[k].block - PROP_TABLE];
+                u32 mix = 0;
+                for (u32 k = 0; k < PROP_COUNT; ++k) mix = mix * 7u + count[k];
+                if (std::find(sets.begin(), sets.end(), mix) == sets.end()) sets.push_back(mix);
+            }
+            if (sets.size() < 2) {
+                ++sameForAll;
+                std::printf("       один состав на все ключи: %s\n", householdName((Household)r));
+            }
+        }
+        check(sameForAll == 0, "та же комната и тот же хозяин: разные ключи дома — разные наборы групп");
+    }
+
+    // ---- Крайние комнаты: 2 x 2, 16 x 16, дверь в углу ----
+    //
+    // Room объявляет комнату до ROOM_MAX по стороне: её отдаст будущий
+    // генератор строений. План не выходит из комнаты, клетку за дверью
+    // не занимает, к мебели есть проход, вещей не больше предела.
+    {
+        int bad = 0;
+        struct Edge { i32 w, d, du, dv; };
+        const Edge EDGES[] = { { 2, 2, 0, 0 }, { 2, 2, 1, 1 }, { 16, 16, 0, 0 }, { 16, 16, 8, 15 },
+                               { 3, 16, 0, 7 }, { 16, 2, 15, 1 }, { 17, 4, 0, 0 } };
+        for (const Edge& e : EDGES)
+            for (u32 r = 0; r < (u32)Household::Count; ++r)
+                for (u64 key = 1; key <= 8; ++key) {
+                    Room room;
+                    room.x = 100; room.z = -50; room.w = e.w; room.d = e.d; room.floorY = 70;
+                    room.doorX = room.x + e.du; room.doorZ = room.z + e.dv;
+                    PlacedProp a[HOUSE_PROPS_MAX];
+                    const u32 na = furnishPlan(room, (Household)r, VillageStyle::Farmstead, key, a);
+                    if (e.w > ROOM_MAX) { bad += na != 0; continue; }   // больше предела — пусто
+                    if (na > HOUSE_PROPS_MAX) { ++bad; continue; }
+                    std::vector<u16> floor((usize)(e.w * e.d), AIR);
+                    for (u32 k = 0; k < na; ++k) {
+                        const i32 u = a[k].x - room.x, v = a[k].z - room.z;
+                        if (u < 0 || v < 0 || u >= e.w || v >= e.d) { ++bad; continue; }
+                        if (a[k].y == room.floorY) floor[(usize)(u * e.d + v)] = a[k].block;
+                        else if (a[k].y != room.floorY + 1) ++bad;
+                    }
+                    if (floor[(usize)(e.du * e.d + e.dv)] != AIR) ++bad;
+                    // Проход от двери к каждой мебели.
+                    std::vector<char> seen((usize)(e.w * e.d), 0);
+                    std::vector<std::pair<i32, i32>> q{ { e.du, e.dv } };
+                    seen[(usize)(e.du * e.d + e.dv)] = 1;
+                    constexpr i32 SIDE[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+                    for (usize h = 0; h < q.size(); ++h)
+                        for (const auto& sd : SIDE) {
+                            const i32 u = q[h].first + sd[0], v = q[h].second + sd[1];
+                            if (u < 0 || v < 0 || u >= e.w || v >= e.d || seen[(usize)(u * e.d + v)]) continue;
+                            if (propIsFurniture(floor[(usize)(u * e.d + v)])) continue;
+                            seen[(usize)(u * e.d + v)] = 1;
+                            q.push_back({ u, v });
+                        }
+                    for (i32 u = 0; u < e.w; ++u)
+                        for (i32 v = 0; v < e.d; ++v) {
+                            if (!propIsFurniture(floor[(usize)(u * e.d + v)])) continue;
+                            bool any = false;
+                            for (const auto& sd : SIDE) {
+                                const i32 uu = u + sd[0], vv = v + sd[1];
+                                any |= uu >= 0 && vv >= 0 && uu < e.w && vv < e.d && seen[(usize)(uu * e.d + vv)];
+                            }
+                            if (!any) ++bad;
+                        }
+                }
+        check(bad == 0, "крайние комнаты (2 x 2, 16 x 16, дверь в углу, больше предела): план в комнате, "
+                        "дверь свободна, проход есть");
+    }
+
+    // ---- Хозяин дома: поселение и генератор сходятся ----
+    {
+        int mismatch = 0, typeOff = 0, converted = 0, idOff = 0, villages = 0, extraFarmers = 0;
+        // Цена базы с раскладкой домов: новый рельеф того же мира — его
+        // гидросеть и память участков пусты, как у другого сеанса.
+        {
+            TerrainGenerator cold(SEED ^ 0x5EEDull);
+            const auto t0 = std::chrono::steady_clock::now();
+            int n = 0;
+            for (const Cell& cell : cells) {
+                settlement::Settlement s;
+                n += settlement::baseline(cold, cell.sx, cell.sz, SEED ^ 0x5EEDull, s) ? 1 : 0;
+            }
+            const f64 ms = std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            // Из них — раскладка участков (вода и дороги точечно) на
+            // своём холодном рельефе: сколько добавил шаг 4.
+            // Первая раскладка на холодном рельефе платит за гидросеть
+            // вокруг деревни — её всё равно строит генерация чанков
+            // деревни. Своя цена раскладки — повторная, с другим зерном
+            // деревни (мимо памяти участков) на том же, уже прогретом
+            // месте.
+            TerrainGenerator cold2(SEED ^ 0x5EEEull);
+            f64 msFirst = 0.0, msAgain = 0.0;
+            int np = 0;
+            for (const Cell& cell : cells) {
+                VillageSite v = villageAt(cell.sx, cell.sz, SEED ^ 0x5EEEull, &cold2);
+                if (!v.exists) continue;
+                VillagePlot plots[VILLAGE_PLOTS_MAX];
+                const auto t1 = std::chrono::steady_clock::now();
+                villagePlots(v, cold2, SEED ^ 0x5EEEull, plots);
+                const auto t2 = std::chrono::steady_clock::now();
+                v.seed ^= 0x1u;
+                villagePlots(v, cold2, SEED ^ 0x5EEEull, plots);
+                const auto t3 = std::chrono::steady_clock::now();
+                msFirst += std::chrono::duration<f64, std::milli>(t2 - t1).count();
+                msAgain += std::chrono::duration<f64, std::milli>(t3 - t2).count();
+                ++np;
+            }
+            std::snprintf(m, sizeof(m), "база поселения без прогретой памяти: %.2f мс на деревню (%d); раскладка "
+                          "участков — первая %.2f мс (гидросеть вокруг), своя цена %.3f мс",
+                          n ? ms / n : 0.0, n, np ? msFirst / np : 0.0, np ? msAgain / np : 0.0);
+            check(true, m);
+            check(np == 0 || msAgain / np < 5.0, "своя цена раскладки участков — меньше 5 мс на деревню");
+        }
+        for (const Cell& cell : cells) {
+            settlement::Settlement s;
+            if (!settlement::baseline(gen, cell.sx, cell.sz, SEED, s)) continue;
+            ++villages;
+            if (settlement::settlementId(cell.sx, cell.sz) !=
+                (((u64)(u32)cell.sx << 32) | (u64)(u32)cell.sz)) ++idOff;
+            VillagePlot plots[VILLAGE_PLOTS_MAX];
+            const u32 n = villagePlots(cell.v, gen, SEED, plots);
+            std::vector<Household> roster;
+            villageRoster(cell.v, cell.sx, cell.sz, SEED, roster);
+            i32 owner[VILLAGE_PLOTS_MAX];
+            houseOwners(n, roster, cell.v.seed, owner);
+            if (s.residents.size() < roster.size()) { ++typeOff; continue; }
+            for (usize k = 0; k < roster.size(); ++k) {
+                const settlement::Resident& r = s.residents[k];
+                const bool villager = r.npcType == npc::NPC_VILLAGER;
+                if (villager != isSettler(roster[k])) ++typeOff;
+                if (r.house != settlement::NO_HOUSE) {
+                    if (r.house >= n || owner[r.house] != (i32)k) ++mismatch;
+                    // Хозяин дома своего ремесла не меняет: дом обставлен по нему.
+                    const Household role = roster[k];
+                    const bool jobOk =
+                        (role == Household::Farmer && r.job == settlement::Profession::Farmer) ||
+                        (role == Household::Woodcutter && r.job == settlement::Profession::Woodcutter) ||
+                        (role == Household::Miner && r.job == settlement::Profession::Miner) ||
+                        (role == Household::Hunter && r.job == settlement::Profession::Hunter) ||
+                        !isSettler(role);
+                    if (!jobOk) ++converted;
+                }
+            }
+            for (u32 i = 0; i < n; ++i)
+                if (owner[i] >= 0 && (usize)owner[i] < s.residents.size() &&
+                    s.residents[(usize)owner[i]].house != i) ++mismatch;
+            // Земледельцы сверх списка — без дома.
+            for (usize k = roster.size(); k < s.residents.size(); ++k) {
+                ++extraFarmers;
+                if (s.residents[k].house != settlement::NO_HOUSE ||
+                    s.residents[k].job != settlement::Profession::Farmer) ++mismatch;
+            }
+        }
+        std::snprintf(m, sizeof(m), "поселение и генератор: у %d деревень те же хозяева домов", villages);
+        check(villages > 20 && mismatch == 0, m);
+        check(typeOff == 0 && idOff == 0, "жители базы — по списку генератора, в том же порядке");
+        check(converted == 0, "хозяин дома не переучивается в земледельцы: дом обставлен по его ремеслу");
+        std::snprintf(m, sizeof(m), "земледельцев без дома сверх списка — на %d деревень: %d", villages,
+                      extraFarmers);
+        check(true, m);
+    }
+
+    // ---- В мире: вещи стоят в чанках деревни там, где их план ----
+    //
+    // По деревне каждого уклада: тот же план видит любой чанк, который
+    // дом задевает, и генерация чанков его не затирает.
+    int stylesSeen = 0, planned = 0, found = 0;
+    for (u32 st = 0; st < (u32)VillageStyle::Count; ++st) {
+        const Cell* pick = nullptr;
+        for (const Cell& c : cells)
+            if ((u32)c.v.style == st) { pick = &c; break; }
+        if (!pick) continue;
+        ++stylesSeen;
+        const Cell& cell = *pick;
+        VillagePlot plots[VILLAGE_PLOTS_MAX];
+        const u32 n = villagePlots(cell.v, gen, SEED, plots);
+        std::vector<Household> roster;
+        villageRoster(cell.v, cell.sx, cell.sz, SEED, roster);
+        i32 owner[VILLAGE_PLOTS_MAX];
+        houseOwners(n, roster, cell.v.seed, owner);
+        std::vector<world::TerrainGenerator::Column> cols;
+        for (u32 i = 0; i < n; ++i) {
+            const VillagePlot& p = plots[i];
+            if (!p.built) continue;
+            const i32 floorY = gen.surfaceHeight(p.x + p.w / 2, p.z + p.d / 2);
+            PlacedProp pl[HOUSE_PROPS_MAX];
+            const u32 np = furnishPlan(roomOf(p, floorY), houseRole(roster, owner[i]), cell.v.style,
+                                       houseKey(SEED, cell.sx, cell.sz, i), pl);
+            for (u32 k = 0; k < np; ++k) {
+                ++planned;
+                const i32 chx = (i32)std::floor((f32)pl[k].x / (f32)CHUNK_SIZE);
+                const i32 chz = (i32)std::floor((f32)pl[k].z / (f32)CHUNK_SIZE);
+                auto ch = std::make_unique<Chunk>();
+                ch->coord = { chx, 0, chz };
+                world::computeChunkColumns(gen, chx, chz, cols);
+                world::generateChunkVoxels(*ch, gen, cols.data(), SEED);
+                if (ch->at(pl[k].x - chx * CHUNK_SIZE, pl[k].y, pl[k].z - chz * CHUNK_SIZE) == pl[k].block) ++found;
+            }
+        }
+    }
+    std::snprintf(m, sizeof(m), "в чанках деревень %d укладов стоят все %d вещей плана (нашлось %d)",
+                  stylesSeen, planned, found);
+    check(stylesSeen == (int)VillageStyle::Count && planned > 0 && found == planned, m);
+}
+
+// ------------------------------------------------------------
+// Знак начала пути (ROADMAP, «Знак начала пути», шаг 4).
+//
+// Межа со стартовой деревней, полевой колодец без неё; знак есть в
+// каждом мире, не перекрывает ноги и дорогу, не меняет точку
+// появления, и колодец — колодец: вода в кольце, в которой не утечь.
+// ------------------------------------------------------------
+void testStartMarker() {
+    group("знак начала пути");
+    world::blocks();
+
+    using world::StartMarker;
+    using world::StartMarkerKind;
+    auto isSolid = [](u16 b) { return b != world::UNKNOWN && world::blocks().get(b).isSolid; };
+
+    i32 worlds = 0, marked = 0, cairns = 0, villages = 0, wells = 0, wellTries = 0;
+    i32 feetOk = 0, roadOk = 0, sameOk = 0, wellOk = 0, materialWood = 0, wasOk = 0;
+    for (u64 sd = 1; sd <= 16; ++sd) {
+        const u64 seed = sd * 0x9E3779B97F4A7C15ull;
+        world::TerrainGenerator gen(seed);
+        world::SpawnVoxelProbe probe(gen, seed);
+        const world::SpawnSearch found = world::findSpawn(
+            gen, seed, 0, 0, world::SPAWN_HALF_EXTENT,
+            [&probe](i32 x, i32 y, i32 z) { return probe.standable(x, y, z); });
+        if (!found.found) continue;
+        ++worlds;
+        // Точка и знак — тем же путём, что в игре (main.cpp, makeWorld).
+        const world::StartPoint start = world::startPointOf(gen, seed, probe);
+        const glm::vec3 spawn = start.spawn;
+        check(spawn == glm::vec3((f32)found.point.x + 0.5f, (f32)found.point.y, (f32)found.point.z + 0.5f),
+              "точка появления у игры — та, что нашёл перебор");
+        const world::MarkerVoxel vox = [&probe](i32 x, i32 y, i32 z) { return probe.block(x, y, z); };
+
+        const world::SliceSite& sv = world::slicePlan(seed).at(world::SliceRole::StartVillage);
+        const StartMarker& m = start.marker;
+        if (m.kind != StartMarkerKind::None) ++marked;
+        if (sv.exists) {
+            ++villages;
+            if (m.kind == StartMarkerKind::Cairn) ++cairns;
+        }
+
+        // Знак — поверх настоящих вокселей.
+        auto over = [&](const StartMarker& mk) {
+            return [&mk, &probe](i32 x, i32 y, i32 z) -> u16 {
+                for (const world::MarkerBlock& b : mk.blocks)
+                    if (b.x == x && b.y == y && b.z == z) return b.block;
+                return probe.block(x, y, z);
+            };
+        };
+        const i32 fx = found.point.x, fy = found.point.y, fz = found.point.z;
+        auto ov = over(m);
+        if (isSolid(ov(fx, fy - 1, fz)) && !isSolid(ov(fx, fy, fz)) && !isSolid(ov(fx, fy + 1, fz)))
+            ++feetOk;
+        bool road = false, near = false, wasRight = true;
+        for (const world::MarkerBlock& b : m.blocks) {
+            if (std::max(std::abs(b.x - fx), std::abs(b.z - fz)) < 2) near = true;
+            if (world::buildingNear(b.x, b.z, seed, &gen)) road = true;
+            if (b.was != probe.block(b.x, b.y, b.z)) wasRight = false;
+        }
+        if (!near && !road) ++roadOk;
+        if (wasRight) ++wasOk;
+
+        // Точка та же: знак ставится после неё, и тот же мир даёт тот
+        // же знак — заново, с чистыми вокселями.
+        {
+            world::SpawnVoxelProbe p2(gen, seed);
+            const world::StartPoint again = world::startPointOf(gen, seed, p2);
+            const StartMarker& m2 = again.marker;
+            bool same = again.spawn == spawn && m2.kind == m.kind &&
+                        m2.at == m.at && m2.blocks.size() == m.blocks.size();
+            for (usize i = 0; same && i < m.blocks.size(); ++i)
+                same = m2.blocks[i].x == m.blocks[i].x && m2.blocks[i].y == m.blocks[i].y &&
+                       m2.blocks[i].z == m.blocks[i].z && m2.blocks[i].block == m.blocks[i].block;
+            if (same) ++sameOk;
+        }
+        if (m.kind == StartMarkerKind::Cairn)
+            for (const world::MarkerBlock& b : m.blocks)
+                if (b.block == world::WOOD) { ++materialWood; break; }
+
+        // Без стартовой деревни — колодец. Мир без неё редок, поэтому
+        // колодец спрашивается у каждого мира: план не смотрит, есть
+        // ли деревня на самом деле, ему её передают.
+        const StartMarker w = world::startMarkerPlan(gen, seed, spawn, nullptr, vox);
+        ++wellTries;
+        if (w.kind != StartMarkerKind::FieldWell) continue;
+        ++wells;
+        auto wv = over(w);
+        const glm::ivec3 c = w.at;
+        bool ok = wv(c.x, c.y, c.z) == world::WATER && wv(c.x, c.y - 1, c.z) == world::WATER;
+        // Кольцо: вода не утекает ни на уровне земли, ни под ней.
+        for (i32 k = 0; k < 4; ++k) {
+            static const i32 dx[4] = { 1, -1, 0, 0 }, dz[4] = { 0, 0, 1, -1 };
+            ok = ok && isSolid(wv(c.x + dx[k], c.y, c.z + dz[k])) &&
+                 isSolid(wv(c.x + dx[k], c.y - 1, c.z + dz[k]));
+        }
+        ok = ok && isSolid(wv(c.x, c.y - 2, c.z));
+        for (i32 dz = -1; dz <= 1; ++dz)
+            for (i32 dx = -1; dx <= 1; ++dx)
+                if (dx != 0 || dz != 0) ok = ok && wv(c.x + dx, c.y, c.z + dz) == world::STONE;
+        i32 torches = 0;
+        for (const world::MarkerBlock& b : w.blocks) torches += b.block == world::TORCH;
+        ok = ok && torches == 1;
+        // Возвращает на сушу у кольца, где можно стоять, и оттуда
+        // колодец «тронут»; из точки появления — ещё нет.
+        const i32 rx = (i32)std::floor(w.respawn.x), ry = (i32)std::floor(w.respawn.y),
+                  rz = (i32)std::floor(w.respawn.z);
+        ok = ok && isSolid(wv(rx, ry - 1, rz)) && wv(rx, ry, rz) == world::AIR && wv(rx, ry + 1, rz) == world::AIR;
+        auto dist = [&c](f32 x, f32 z) {
+            const f32 ddx = (f32)c.x + 0.5f - x, ddz = (f32)c.z + 0.5f - z;
+            return std::sqrt(ddx * ddx + ddz * ddz);
+        };
+        ok = ok && dist(w.respawn.x, w.respawn.z) <= player::FIELD_WELL_TOUCH_DIST;
+        ok = ok && dist(spawn.x, spawn.z) > player::FIELD_WELL_TOUCH_DIST;
+        if (ok) ++wellOk;
+        else {
+            char m2[120];
+            std::snprintf(m2, sizeof(m2), "зерно %llu: колодец в (%d, %d, %d) собран не так",
+                          (unsigned long long)seed, c.x, c.y, c.z);
+            check(false, m2);
+        }
+    }
+
+    char m[400];
+    std::snprintf(m, sizeof(m),
+                  "миров %d: со знаком %d, ноги свободны %d, не у ног и не на дороге %d, "
+                  "тот же знак заново %d; деревня у %d — межа у %d (из дерева %d); "
+                  "колодец без деревни встал в %d из %d, собран верно %d",
+                  worlds, marked, feetOk, roadOk, sameOk, villages, cairns, materialWood, wells,
+                  wellTries, wellOk);
+    check(true, m);
+    check(worlds >= 12, "точка появления нашлась почти во всех мирах");
+    check(marked == worlds, "знак есть в каждом мире");
+    check(feetOk == worlds, "знак не перекрывает ноги");
+    check(roadOk == worlds, "знак не у самых ног и не на дороге и постройке");
+    check(wasOk == worlds, "что было в клетке до знака, записано верно");
+    check(sameOk == worlds, "точка появления та же, и знак тот же при новом открытии мира");
+    check(cairns == villages, "со стартовой деревней — межа");
+    check(wells * 4 >= wellTries * 3, "без деревни колодец встаёт хотя бы в трёх мирах из четырёх");
+    check(wellOk == wells, "и всякий раз это колодец: вода в кольце, факел, место возвращения");
+
+    // Межа — со стороны деревни: на её стороне от ног, а не за спиной.
+    {
+        i32 toward = 0, total = 0;
+        for (u64 sd = 1; sd <= 16; ++sd) {
+            const u64 seed = sd * 0x9E3779B97F4A7C15ull;
+            const world::SliceSite& sv = world::slicePlan(seed).at(world::SliceRole::StartVillage);
+            if (!sv.exists) continue;
+            world::TerrainGenerator gen(seed);
+            world::SpawnVoxelProbe probe(gen, seed);
+            const world::StartPoint start = world::startPointOf(gen, seed, probe);
+            const glm::vec3 spawn = start.spawn;
+            const StartMarker& mk = start.marker;
+            if (mk.kind != StartMarkerKind::Cairn) continue;
+            ++total;
+            const f32 vx = (f32)sv.center.x - spawn.x, vz = (f32)sv.center.z - spawn.z;
+            const f32 mx = (f32)mk.at.x + 0.5f - spawn.x, mz = (f32)mk.at.z + 0.5f - spawn.z;
+            if (vx * mx + vz * mz > 0.f) ++toward;
+        }
+        std::snprintf(m, sizeof(m), "межа на стороне деревни в %d мирах из %d", toward, total);
+        check(total > 0 && toward == total, m);
     }
 }

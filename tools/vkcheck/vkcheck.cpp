@@ -45,6 +45,7 @@
 #include "data/toml.h"
 #include "world/terrain.h"
 #include "world/features.h"
+#include "world/start_marker.h"
 #include "present/scene.h"
 #include "core/orientation.h"
 #include "present/script.h"
@@ -211,6 +212,10 @@ int main(int argc, char** argv) {
     // рисуется моделью предмета, как в игре (--torch-at x z, можно
     // несколько раз).
     std::vector<glm::ivec2> torchAt;
+    // Знак начала пути (--start-marker village|well): межа к стартовой
+    // деревне или полевой колодец — тем же планом, что у игры, у
+    // точки появления этого зерна; камера — из-за спины на знак.
+    const char* startMarker = nullptr;
     // Факел на стене (--torch-wall x z): за ним, в столбце z + 1,
     // встаёт каменная стена в три блока шириной и четыре высотой —
     // лицом к камере витрины, что смотрит в +Z; факел — у неё, на
@@ -295,6 +300,7 @@ int main(int argc, char** argv) {
         else if (a == "--wind")    { windX = (float)atof(next()); windZ = (float)atof(next()); weatherGiven = true; }
         // Свет от факела видно только глазами, а глаза здесь — кадр.
         else if (a == "--torch")   torch = (float)atof(next());
+        else if (a == "--start-marker") startMarker = next();
         else if (a == "--torch-at") { const int x = atoi(next()); torchAt.push_back({ x, atoi(next()) }); }
         else if (a == "--torch-wall") { const int x = atoi(next()); torchWallAt.push_back({ x, atoi(next()) }); }
         else if (a == "--drop")    dropItem = atoi(next());
@@ -318,6 +324,17 @@ int main(int argc, char** argv) {
         else if (a == "--outline-h")       outlineH = std::max(1, atoi(next()));
         else if (a == "--outline-mine")    outlineMine = (float)atof(next());
         else if (a == "--outline-refused") outlineRefused = true;
+        // Уровень графики целиком — тем же набором, что пресет игры
+        // (config::applyPreset): опорные кадры (tools/vkcheck/refs.py)
+        // снимают сцену на каждом уровне. Ключи режимов после него
+        // меняют набор дальше.
+        else if (a == "--preset") {
+            const char* v = next();
+            if (!config::fromKey(v, gfx.preset) || gfx.preset == config::GraphicsPreset::Custom) {
+                std::printf("vkcheck: пресет %s? (low, medium, high)\n", v); return 2;
+            }
+            config::applyPreset(gfx);
+        }
         else if (a == "--shadows") {
             const char* v = next();
             if (!config::fromKey(v, gfx.shadows)) { std::printf("vkcheck: тени %s?\n", v); return 2; }
@@ -608,6 +625,31 @@ int main(int argc, char** argv) {
     // ---- мир: тот же генератор и тот же мешер ----
     world::blocks();
     world::TerrainGenerator gen(seed);
+    // Знак — тем же путём, что при создании мира в игре (main.cpp,
+    // makeWorld): точка появления по настоящим вокселям, потом план.
+    world::StartMarker marker;
+    if (startMarker) {
+        world::SpawnVoxelProbe probe(gen, seed);
+        world::StartPoint start = world::startPointOf(gen, seed, probe);
+        const glm::vec3 sp = start.spawn;
+        marker = std::move(start.marker);
+        // Колодец — как в мире без стартовой деревни: план без неё.
+        if (!std::strcmp(startMarker, "well"))
+            marker = world::startMarkerPlan(gen, seed, sp, nullptr,
+                                            [&probe](i32 x, i32 y, i32 z) { return probe.block(x, y, z); });
+        std::printf("vkcheck: появление (%.1f %.1f %.1f), знак %s в (%d %d %d), блоков %zu\n",
+                    (double)sp.x, (double)sp.y, (double)sp.z, world::startMarkerKindName(marker.kind),
+                    marker.at.x, marker.at.y, marker.at.z, marker.blocks.size());
+        if (!camGiven && marker.kind != world::StartMarkerKind::None) {
+            glm::vec2 u{ (float)marker.at.x + 0.5f - sp.x, (float)marker.at.z + 0.5f - sp.z };
+            u = glm::length(u) > 0.01f ? glm::normalize(u) : glm::vec2(0.f, 1.f);
+            px = sp.x - u.x * 4.f;
+            pz = sp.z - u.y * 4.f;
+            yaw = std::atan2(u.x, u.y);
+            height = 3.f;
+            pitch = -0.18f;
+        }
+    }
     present::Edits presentEdits;
     if (presentMode) presentEdits = present::buildEdits();
     // Радиус в чанках — как дальность прорисовки в игре.
@@ -674,6 +716,8 @@ int main(int argc, char** argv) {
         if (u16* v = worldCell(t.x, g + 3, t.y)) *v = world::TORCH;
         std::printf("vkcheck: факел на стене в (%d %d %d), стена с +Z\n", t.x, g + 3, t.y);
     }
+    for (const world::MarkerBlock& b : marker.blocks)
+        if (u16* v = worldCell(b.x, b.y, b.z)) *v = b.block;
     // Соседи чанка — для моделей у края: факел висит и на стене
     // соседнего чанка (WorldSource::models читает соседей так же).
     auto neighborsOf = [&](const world::Chunk& c) {

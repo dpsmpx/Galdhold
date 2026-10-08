@@ -5,6 +5,9 @@
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.
 // ============================================================
 #include "tests_common.h"
+#include "content/identity.h"
+#include "content/random_streams.h"
+#include "settlement/situation.h"
 
 // ------------------------------------------------------------
 // Деревня помнит.
@@ -2138,10 +2141,13 @@ void testCaravans() {
     // ---- 3. Уходит только избыток ----
     //
     // По суткам: всё, что поселение отправило за сутки, оставляет ему
-    // не меньше его норм запаса.
+    // не меньше его норм запаса — тех, что были при отправке. В полночь
+    // караваны уходят раньше, чем приходят переселенцы (advance:
+    // отправка, потом приход), и пришедший в те же сутки поднимает нормы
+    // уже после отправки: его нормы в счёт не идут.
     {
         bool keeps = true;
-        u64 seen = 0;
+        u64 seen = 0, afterArrival = 0;
         for (const R& r : regions) {
             auto v = regionOf(gen, r.rx, r.rz, SEED);
             for (i32 d = 1; d <= 400; ++d) {
@@ -2150,13 +2156,26 @@ void testCaravans() {
                     for (const auto& f : reps[i].items) {
                         if (f.sent == 0) continue;
                         ++seen;
-                        keeps = keeps && v[i].stockOf(f.itemId) >= v[i].reserveOf(f.itemId);
+                        u32 arrivedNorm = 0;
+                        for (const auto& e : reps[i].events) {
+                            if (e.type != settlement::EventType::Arrived) continue;
+                            const settlement::Resident* who = v[i].resident(e.target);
+                            if (!who || !who->alive) continue;
+                            for (const auto& st : settlement::professions().get(who->job).reserve)
+                                if (st.itemId == f.itemId) arrivedNorm += st.count;
+                        }
+                        if (arrivedNorm > 0) ++afterArrival;
+                        const u32 norm = v[i].reserveOf(f.itemId) - arrivedNorm;
+                        if (v[i].stockOf(f.itemId) >= norm) continue;
+                        std::printf("       сутки %d, поселение %zu, предмет %u: запас %u, нормы при отправке %u\n",
+                                    d, i, (unsigned)f.itemId, v[i].stockOf(f.itemId), norm);
+                        keeps = false;
                     }
             }
         }
-        char m[160];
-        std::snprintf(m, sizeof(m), "отправитель оставляет себе свои нормы (отправок %llu)",
-                      (unsigned long long)seen);
+        char m[192];
+        std::snprintf(m, sizeof(m), "отправитель оставляет себе свои нормы (отправок %llu, из них в сутки "
+                      "прихода переселенцев %llu)", (unsigned long long)seen, (unsigned long long)afterArrival);
         check(keeps && seen > 0, m);
     }
 
@@ -3273,6 +3292,73 @@ void testVillagerRoutine() {
         store.setTime(day.worldSeconds());
     }
 
+    // ---- 4б. Горе и стража под угрозой ----
+    //
+    // Друг убитого горюет дольше деревни (settlement/memory.h): тревога
+    // прошла, все снова у колодца, а он вечером дома. Стража под
+    // угрозой держит околицу (npc::guardPost).
+    {
+        auto bodyOf = [&](u64 key) -> const Body* {
+            for (const Body& b : bodies) if (b.key == key && !b.defender) return &b;
+            return nullptr;
+        };
+        const Body* mourner = nullptr;
+        u64 victim2 = 0;
+        for (const auto& [x, y] : s->friends) {
+            const settlement::Resident* rx = s->resident(x);
+            const settlement::Resident* ry = s->resident(y);
+            if (!rx || !ry || !rx->alive || !ry->alive) continue;
+            if (bodyOf(x) && bodyOf(y)) { mourner = bodyOf(x); victim2 = y; break; }
+        }
+        std::vector<f32> guardsBefore;
+        for (const Body& b : bodies) if (b.defender) guardsBefore.push_back(distTo(b, well));
+        // Зерно проверки выбрано так, что есть и пара друзей на
+        // площадке, и стража: иначе раздел прошёл бы впустую.
+        check(mourner != nullptr, "на площадке есть пара друзей");
+        check(!guardsBefore.empty(), "и стража");
+        if (mourner) {
+            check(store.markDead(s->id, victim2), "убит второй житель — у него на площадке друг");
+            const u64 today = settlement::dayOf(store.time());
+            // Вечер через ALARM_DAYS суток: тревога прошла, горе — нет.
+            day.reset(0.71f, (u32)(today + npc::ALARM_DAYS));
+            store.setTime(day.worldSeconds());
+            for (const Body& b : bodies) {
+                if (auto* ai = reg.get<npc::NpcAI>(b.e)) {
+                    ai->state = npc::NpcAI::Idle;
+                    ai->stateTime = 0.f;
+                    ai->settled = false;
+                }
+                if (auto* tf = reg.get<ecs::Transform>(b.e)) tf->position = b.home;
+            }
+            check(!store.alarmed(s->id, npc::ALARM_DAYS) && settlement::grieves(store, s->id, mourner->key),
+                  "тревога прошла, а друг убитого ещё горюет");
+            pump(40.f, { ecs::Entity{}, nowhere });
+            const auto* ai = reg.get<npc::NpcAI>(mourner->e);
+            std::snprintf(m, sizeof(m), "вечер после тревоги: у колодца %zu, друг убитого — %s",
+                          atWell(), ai && ai->state == npc::NpcAI::Sleep ? "дома" : "не дома");
+            check(true, m);
+            check(atWell() >= 2 && ai && ai->state == npc::NpcAI::Sleep && distTo(*mourner, well) > 8.f,
+                  "деревня снова у колодца, а друг убитого вечером дома");
+
+            // Двое убитых за несколько суток — угроза «сильно»: стража
+            // держит околицу, дальше от колодца, чем её места.
+            const settlement::Situation sit = settlement::situationOf(*s, &world.generator());
+            {
+                f32 before = 0.f, after = 0.f;
+                for (f32 d : guardsBefore) before += d;
+                usize n = 0;
+                for (const Body& b : bodies) if (b.defender) { after += distTo(b, well); ++n; }
+                before /= (f32)std::max<usize>(1, guardsBefore.size());
+                after /= (f32)std::max<usize>(1, n);
+                std::snprintf(m, sizeof(m), "угроза %s %u: стража от колодца %.1f → %.1f",
+                              settlement::threatName(sit.threat), (unsigned)sit.threatLevel, before, after);
+                check(true, m);
+                check(sit.threatLevel >= 2 && after > before + 2.f, "под угрозой стража держит околицу");
+            }
+        }
+        store.setTime(day.worldSeconds());
+    }
+
     // ---- 5. Дурная слава: житель отступает ----
     {
         const ecs::Entity rogue = reg.create();
@@ -3490,4 +3576,603 @@ void testResidentsMaterializeOnce() {
     for (usize i = 0; i < picks.size(); ++i)
         if (const auto* p = picks.get(picks.entityAt((u32)i))) again[p->stack.itemId] += p->stack.count;
     check(again == cargo, "и не удваивается, пока тело лежит");
+}
+
+// ------------------------------------------------------------
+// Ключи идентичности (ROADMAP, «Уникальность мест и встреч», шаг 1).
+//
+// Профиль вещи — функция её ключа, а не запись: тот же ключ — тот же
+// профиль у любого, кто спрашивает, и в любом порядке; разные вещи —
+// разные ключи; ребёнок выводится из родителя, и поселение другого
+// мира с тем же номером — другое поселение.
+// ------------------------------------------------------------
+void testIdentityKeys() {
+    group("идентичность: профиль — функция ключа по иерархии");
+
+    constexpr u64 SEED = 0x1D3A7u;
+    using settlement::settlementId;
+
+    // ---- Тот же ключ — тот же профиль ----
+    const u64 s = content::settlementIdentity(SEED, settlementId(3, -2));
+    check(s == content::settlementIdentity(SEED, settlementId(3, -2)),
+          "то же поселение того же мира — тот же ключ");
+    check(content::aspectOf(s, content::RAND_ID_SITUATION, 4) ==
+          content::aspectOf(s, content::RAND_ID_SITUATION, 4),
+          "тот же аспект того же ключа — тот же бросок");
+    check(content::aspectOf(s, content::RAND_ID_SITUATION) !=
+          content::aspectOf(s, content::RAND_ID_ENCOUNTER),
+          "разные аспекты одной вещи — разные броски");
+
+    // ---- Иерархия ----
+    // Ключ поселения — от ключа его региона; регион по зерну другой —
+    // и поселение другое.
+    const i32 rx = world::regionOfCell(3), rz = world::regionOfCell(-2);
+    check(s == content::identityKey(content::regionIdentity(SEED, rx, rz),
+                                    content::ID_SETTLEMENT, settlementId(3, -2)),
+          "ключ поселения выводится из ключа его региона");
+    check(s != content::settlementIdentity(SEED + 1, settlementId(3, -2)),
+          "то же место в другом мире — другое поселение");
+    check(content::buildingIdentity(SEED, settlementId(3, -2), 0) !=
+          content::buildingIdentity(SEED, settlementId(3, -2), 1),
+          "два дома одной деревни — разные ключи");
+    check(content::buildingIdentity(SEED, settlementId(3, -2), 1) !=
+          content::buildingIdentity(SEED, settlementId(4, -2), 1),
+          "дом № 1 двух деревень — разные ключи");
+
+    // ---- Разные вещи — разные ключи, и уровни не путаются ----
+    // Один и тот же номер на разных уровнях (житель с ключом 7, существо
+    // с ключом 7, встреча в месте 7) — разные вещи.
+    std::set<u64> all;
+    usize total = 0;
+    for (i32 sx = -8; sx <= 8; ++sx)
+        for (i32 sz = -8; sz <= 8; ++sz) {
+            const settlement::SettlementId id = settlementId(sx, sz);
+            all.insert(content::settlementIdentity(SEED, id)); ++total;
+            for (u32 h = 0; h < 12; ++h) { all.insert(content::buildingIdentity(SEED, id, h)); ++total; }
+            for (u32 n = 0; n < 12; ++n) {
+                all.insert(content::residentIdentity(SEED, npc::npcPersistentKey(sx, sz, n))); ++total;
+            }
+        }
+    for (u64 k = 0; k < 2000; ++k) {
+        all.insert(content::creatureIdentity(SEED, k)); ++total;
+        all.insert(content::encounterIdentity(SEED, k)); ++total;
+        all.insert(content::residentIdentity(SEED, k)); ++total;
+    }
+    std::printf("       ключей %zu, различных %zu\n", total, all.size());
+    check(all.size() == total, "ни один ключ не совпал — ни внутри уровня, ни между уровнями");
+
+    // ---- Порядок обработки не меняет результат ----
+    // Профили жителей, посчитанные в прямом и в перемешанном порядке,
+    // — одни и те же: ключ ни от чего, кроме самой вещи, не зависит.
+    std::vector<u64> keys;
+    for (u32 n = 0; n < 64; ++n) keys.push_back(npc::npcPersistentKey(1, 1, n));
+    std::map<u64, u64> forward, shuffled;
+    for (u64 k : keys)
+        forward[k] = content::aspectOf(content::residentIdentity(SEED, k), content::RAND_ID_ARCHETYPE);
+    for (usize i = keys.size(); i > 1; --i)
+        std::swap(keys[i - 1], keys[sim::belowOf(sim::mix64(i), (u32)i)]);
+    for (u64 k : keys)
+        shuffled[k] = content::aspectOf(content::residentIdentity(SEED, k), content::RAND_ID_ARCHETYPE);
+    check(forward == shuffled, "профили 64 жителей в любом порядке — те же");
+
+    // ---- В сохранении не растёт ----
+    // Ключ — чистая функция: считается на этапе компиляции, без
+    // состояния, которое пришлось бы хранить.
+    static_assert(content::settlementIdentity(1, settlementId(0, 0)) ==
+                  content::settlementIdentity(1, settlementId(0, 0)));
+    check(true, "ключ считается без состояния (constexpr) — сохранению нечего хранить");
+}
+
+// ------------------------------------------------------------
+// Обстоятельства поселения (ROADMAP, «Уникальность мест и встреч»,
+// шаг 2): опора хозяйства, нужда, угроза, рост или упадок — из записи,
+// а не из броска. Разные деревни — разные допустимые ситуации, тот же
+// мир — те же; изменение записи меняет ситуацию по правилам; догон от
+// неё не зависит.
+// ------------------------------------------------------------
+void testSettlementSituation() {
+    group("поселение: обстоятельства — из записи, бросок только между равными");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    constexpr u64 SEED = 0x51707;
+    world::TerrainGenerator gen(SEED);
+    world::TerrainGenerator gen2(SEED);
+
+    std::vector<std::pair<i32, i32>> cells;
+    for (i32 sz = -14; sz <= 14; ++sz)
+        for (i32 sx = -14; sx <= 14; ++sx)
+            if (world::villageAt(sx, sz, SEED, &gen).exists) cells.push_back({ sx, sz });
+    check(cells.size() > 20, "деревень в округе хватает");
+
+    // ---- 1. База: тот же мир — та же ситуация; деревни различаются ----
+    bool same = true, fedAtStart = true, steady = true, calm = true;
+    std::set<u8> livelihoods;
+    usize beasts = 0;
+    for (const auto& [sx, sz] : cells) {
+        settlement::Settlement a, b;
+        if (!settlement::baseline(gen, sx, sz, SEED, a) ||
+            !settlement::baseline(gen2, sx, sz, SEED, b)) { same = false; continue; }
+        const settlement::Situation sa = settlement::situationOf(a, &gen);
+        const settlement::Situation sb = settlement::situationOf(b, &gen2);
+        if (sa.livelihood != sb.livelihood || sa.need != sb.need || sa.needItem != sb.needItem ||
+            sa.threat != sb.threat || sa.trend != sb.trend) same = false;
+        livelihoods.insert((u8)sa.livelihood);
+        if (sa.need == settlement::Need::Food) fedAtStart = false;
+        if (sa.trend != settlement::Trend::Steady) steady = false;
+        if (sa.threat == settlement::Threat::Beasts) ++beasts;
+        else if (sa.threat != settlement::Threat::None) calm = false;
+    }
+    std::printf("       опор хозяйства в округе: %zu; деревень с логовом рядом: %zu из %zu\n",
+                livelihoods.size(), beasts, cells.size());
+    check(same, "тот же мир в другом сеансе — та же ситуация у каждой деревни");
+    check(livelihoods.size() >= 3, "деревни округи живут разным: не меньше трёх опор хозяйства");
+    check(fedAtStart, "в начале мира деревня сыта: склад по нормам — нужды в еде нет");
+    check(steady && calm, "в начале мира никто не уходит и никого не убивали");
+    check(beasts > 0 && beasts < cells.size(), "логово рядом — у части деревень, а не у всех");
+
+    // ---- 2. Изменение записи меняет ситуацию по правилам ----
+    const auto& [sx, sz] = cells[0];
+    settlement::Settlement s;
+    settlement::baseline(gen, sx, sz, SEED, s);
+    s.simulatedTo = 30.0 * world::DayCycle::DAY_LENGTH_SEC;
+    const u64 today = settlement::dayOf(s.simulatedTo);
+    auto event = [&](settlement::EventType t, u64 target, u64 day) {
+        settlement::Event e;
+        e.type = t; e.day = day; e.where = s.id; e.target = target;
+        e.id = settlement::eventId(SEED, s.id, t, day, target);
+        s.journal.push_back(e);
+    };
+
+    {
+        settlement::Settlement h = s;
+        for (const auto& st : h.capacity)
+            if (items::items().isFood(st.itemId)) setStock(h, st.itemId, 0);
+        const auto sit = settlement::situationOf(h, nullptr);
+        check(sit.need == settlement::Need::Food && sit.needLevel >= 2,
+              "еды на складе нет — нужда в еде, сильная");
+        h.hungerDays = settlement::STARVE_DAYS - 1;
+        check(settlement::situationOf(h, nullptr).needLevel == 3,
+              "голод на пороге смерти — нужда «беда»");
+    }
+    {
+        settlement::Settlement k = s;
+        event(settlement::EventType::CaravanLost, 1, today - 2);
+        k.journal = s.journal;
+        auto sit = settlement::situationOf(k, nullptr);
+        check(sit.threat == settlement::Threat::Roads, "пропал караван — угроза на дорогах");
+        event(settlement::EventType::ResidentKilled, s.residents[1].key, today - 1);
+        k.journal = s.journal;
+        sit = settlement::situationOf(k, nullptr);
+        check(sit.threat == settlement::Threat::Violence,
+              "убили жителя — угроза насилия, весомее пропавшего каравана");
+        check(sit.trend == settlement::Trend::Declining, "убитый — деревня убывает");
+        s.journal.clear();
+        event(settlement::EventType::ResidentKilled, s.residents[1].key,
+              today - settlement::SITUATION_RECENT_DAYS - 3);
+        k.journal = s.journal;
+        check(settlement::situationOf(k, nullptr).threat == settlement::Threat::None,
+              "давнее убийство угрозой уже не считается");
+        s.journal.clear();
+    }
+    {
+        settlement::Settlement g = s;
+        event(settlement::EventType::Arrived, 7, today);
+        event(settlement::EventType::Arrived, 8, today);
+        event(settlement::EventType::Left, 9, today);
+        g.journal = s.journal;
+        check(settlement::situationOf(g, nullptr).trend == settlement::Trend::Growing,
+              "пришли двое, ушёл один — деревня растёт");
+        s.journal.clear();
+    }
+    {
+        // Работы нет: место живого работника опустело навсегда (то же
+        // правило, по которому он уходит к соседу, — siteExhausted).
+        settlement::Settlement w = s;
+        bool found = false;
+        for (const auto& r : w.residents) {
+            if (!r.alive) continue;
+            settlement::Site* site = w.siteOf(settlement::professions().get(r.job).site);
+            if (!site || site->max == 0) continue;
+            site->amount = 0;
+            site->regrow = 0;
+            found = true;
+            break;
+        }
+        check(found, "у деревни есть работник с местом добычи");
+        const auto sit = settlement::situationOf(w, nullptr);
+        check(sit.need == settlement::Need::Work && sit.needLevel >= 2,
+              "его место опустело навсегда — нужда в работе");
+    }
+    {
+        // Работников нет вовсе — опора хозяйства из того, для чего у
+        // деревни есть место добычи, или ремесло, но не что угодно.
+        settlement::Settlement e = s;
+        for (auto& r : e.residents)
+            if (settlement::professions().get(r.job).site != settlement::SiteKind::None ||
+                r.job == settlement::Profession::Smith || r.job == settlement::Profession::Healer ||
+                r.job == settlement::Profession::Trader) r.alive = false;
+        const auto sit = settlement::situationOf(e, nullptr);
+        bool plausible = sit.livelihood == settlement::Livelihood::Crafts;
+        for (const auto& site : e.sites)
+            if (site.max > 0)
+                for (u32 p = 0; p < (u32)settlement::Profession::Count; ++p)
+                    if (settlement::professions().get((settlement::Profession)p).site == site.kind &&
+                        ((site.kind == settlement::SiteKind::Field  && sit.livelihood == settlement::Livelihood::Farming) ||
+                         (site.kind == settlement::SiteKind::Forest && sit.livelihood == settlement::Livelihood::Forestry) ||
+                         (site.kind == settlement::SiteKind::Mine   && sit.livelihood == settlement::Livelihood::Mining) ||
+                         (site.kind == settlement::SiteKind::Hunt   && sit.livelihood == settlement::Livelihood::Hunting)))
+                        plausible = true;
+        check(plausible, "без работников опора — из мест добычи деревни или ремесло");
+    }
+
+    // ---- 3. Догон от ситуации не зависит ----
+    {
+        settlement::Settlement a, b;
+        settlement::baseline(gen, sx, sz, SEED, a);
+        settlement::baseline(gen, sx, sz, SEED, b);
+        const f64 end = 40.0 * world::DayCycle::DAY_LENGTH_SEC;
+        for (u32 d = 1; d <= 40; ++d) {
+            (void)settlement::situationOf(a, &gen);
+            settlement::advance(a, d * world::DayCycle::DAY_LENGTH_SEC);
+        }
+        settlement::advance(b, end);
+        check(sameSettlement(a, b), "спрашивали ситуацию каждые сутки или ни разу — деревня та же");
+    }
+}
+
+// ------------------------------------------------------------
+// Связи между жителями и память о событиях (ROADMAP, «Повседневная
+// жизнь жителей», шаги 9–10; AAA-ROADMAP, Q5).
+//
+// Память — вид на журнал поселения, связи — из базы: ничего из этого
+// не пишется. Житель помнит одно, самое значимое для себя: смерть
+// друга весит больше смерти чужого, у вида события свой срок. Видно
+// игроку — в приветствии и в горе (вечер дома дольше тревоги).
+// ------------------------------------------------------------
+void testResidentMemory() {
+    group("жители: друзья и соседи, память о событиях, приветствие и горе");
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+    char m[200];
+
+    constexpr u64 SEED = 0x71A6E;
+    world::TerrainGenerator gen(SEED);
+    std::vector<std::pair<i32, i32>> cells;
+    for (i32 sz = -10; sz <= 10; ++sz)
+        for (i32 sx = -10; sx <= 10; ++sx)
+            if (world::villageAt(sx, sz, SEED, &gen).exists) cells.push_back({ sx, sz });
+    check(cells.size() > 10, "деревень в округе хватает");
+
+    // ---- Связи: взаимные, у каждого не больше одного друга, из базы ----
+    {
+        int bad = 0, villages = 0, neighbors = 0, residents = 0, withFriend = 0;
+        for (const auto& [sx, sz] : cells) {
+            settlement::Settlement a, b;
+            if (!settlement::baseline(gen, sx, sz, SEED, a)) continue;
+            world::TerrainGenerator gen2(SEED);
+            settlement::baseline(gen2, sx, sz, SEED, b);
+            ++villages;
+            if (a.friends != b.friends) ++bad;
+            std::vector<u64> seen;
+            for (const auto& [x, y] : a.friends) {
+                if (!a.resident(x) || !a.resident(y) || x == y) ++bad;
+                if (std::find(seen.begin(), seen.end(), x) != seen.end() ||
+                    std::find(seen.begin(), seen.end(), y) != seen.end()) ++bad;
+                seen.push_back(x);
+                seen.push_back(y);
+            }
+            for (const settlement::Resident& r : a.residents) {
+                ++residents;
+                const u64 f = settlement::friendOf(a, r.key);
+                if (f) {
+                    ++withFriend;
+                    if (settlement::friendOf(a, f) != r.key ||
+                        settlement::bondOf(a, r.key, f) != settlement::Bond::Friend) ++bad;
+                }
+                for (const settlement::Resident& o : a.residents)
+                    neighbors += settlement::bondOf(a, r.key, o.key) == settlement::Bond::Neighbor ? 1 : 0;
+            }
+            if (a.residents.size() - (usize)(a.residents.size() % 2) != a.friends.size() * 2) ++bad;
+        }
+        std::snprintf(m, sizeof(m), "%d деревень: друзей %d из %d жителей, пар соседей %d", villages, withFriend,
+                      residents, neighbors / 2);
+        check(true, m);
+        check(villages > 10 && bad == 0 && neighbors > 0,
+              "друзья взаимны, у каждого не больше одного, все из базы, те же в другом сеансе; соседи есть");
+    }
+
+    // ---- Память: что весит больше, что выходит сроком ----
+    settlement::Settlement s;
+    const auto& [sx0, sz0] = cells[0];
+    settlement::baseline(gen, sx0, sz0, SEED, s);
+    const u64 today = 40;
+    u64 a = 0, f = 0, y = 0;   // житель, его друг, посторонний обоим
+    for (const settlement::Resident& r : s.residents) {
+        const u64 fr = settlement::friendOf(s, r.key);
+        if (!fr || a) continue;
+        a = r.key;
+        f = fr;
+    }
+    for (const settlement::Resident& r : s.residents)
+        if (!y && r.key != a && r.key != f && settlement::bondOf(s, r.key, f) == settlement::Bond::None)
+            y = r.key;
+    check(a && f && y, "нашлись житель, его друг и посторонний");
+    {
+        settlement::Event e;
+        e.id = 1;
+        e.type = settlement::EventType::ResidentKilled;
+        e.day = today;
+        e.where = s.id;
+        e.target = f;
+        s.journal.push_back(e);
+        for (settlement::Resident& r : s.residents)
+            if (r.key == f) r.alive = false;
+
+        const settlement::Memory ma = settlement::recall(s, a, today);
+        const settlement::Memory my = settlement::recall(s, y, today);
+        check(ma.kind == settlement::MemoryKind::Killed && ma.bond == settlement::Bond::Friend && ma.about == f,
+              "житель помнит, что убили его друга");
+        check(my.kind == settlement::MemoryKind::Killed && my.weight > 0 && ma.weight > my.weight,
+              "смерть друга весит больше, чем смерть чужого");
+        check(settlement::recall(s, y, today + 30).kind == settlement::MemoryKind::None &&
+              settlement::recall(s, a, today + 30).kind == settlement::MemoryKind::Killed &&
+              settlement::recall(s, a, today + 60).kind == settlement::MemoryKind::None,
+              "срок: смерть чужого помнится 30 суток, друга — 60");
+        check(settlement::grieves(s, a, today) && settlement::grieves(s, a, today + settlement::GRIEF_DAYS - 1) &&
+              !settlement::grieves(s, a, today + settlement::GRIEF_DAYS) && !settlement::grieves(s, y, today),
+              "горюет друг — GRIEF_DAYS суток, посторонний — нет");
+        // Порядок журнала ответа не меняет.
+        settlement::Settlement r = s;
+        settlement::Event older = e;
+        older.id = 2;
+        older.type = settlement::EventType::CaravanLost;
+        older.target = 0;
+        r.journal.insert(r.journal.begin(), older);
+        settlement::Settlement q = s;
+        q.journal.push_back(older);
+        const settlement::Memory mr = settlement::recall(r, a, today), mq = settlement::recall(q, a, today);
+        check(mr.kind == mq.kind && mr.about == mq.about && mr.weight == mq.weight,
+              "порядок журнала не меняет воспоминания");
+    }
+    {
+        settlement::Settlement h = s;
+        h.journal.clear();
+        h.hungerDays = 2;
+        check(settlement::recall(h, y, today).kind == settlement::MemoryKind::Hunger, "в голод помнят голод");
+        settlement::Resident n;
+        n.key = 0xABCDEF;
+        n.npcType = npc::NPC_VILLAGER;
+        n.newcomer = true;
+        h.residents.push_back(n);
+        h.hungerDays = 0;
+        settlement::Event e;
+        e.id = 3;
+        e.type = settlement::EventType::Arrived;
+        e.day = today;
+        e.target = n.key;
+        h.journal.push_back(e);
+        const settlement::Memory mn = settlement::recall(h, n.key, today);
+        check(mn.kind == settlement::MemoryKind::Arrived && mn.bond == settlement::Bond::Self &&
+              settlement::friendOf(h, n.key) == 0,
+              "пришлый помнит, что пришёл сам, и друзей у него нет");
+    }
+
+    // ---- Реплики: раздел полон и переведён, вид — по воспоминанию ----
+    {
+        const npc::DialogueTemplate& lines = npc::dialogues().get(npc::MEMORY_DIALOGUE);
+        int missing = 0;
+        for (u32 id = 1; id <= npc::MEMORY_NODES; ++id) {
+            const npc::DialogueNode* node = nullptr;
+            for (const auto& nd : lines.nodes) if (nd.id == id) node = &nd;
+            if (!node || node->text.empty()) ++missing;
+        }
+        // Перевод реплик сверяет testOneLanguageEverywhere (реплики жителей).
+        check(missing == 0 && lines.nodes.size() == npc::MEMORY_NODES,
+              "в content/dialogues.toml есть реплика на каждый вид воспоминания, лишних нет");
+        settlement::Memory mk;
+        mk.kind = settlement::MemoryKind::Killed;
+        mk.bond = settlement::Bond::Friend;
+        mk.weight = 400;
+        settlement::Memory weak = mk;
+        weak.weight = npc::MEMORY_SPEAK_WEIGHT - 1;
+        check(npc::memoryNode(mk) == 1 && npc::memoryNode(weak) == 0 && npc::memoryNode({}) == 0,
+              "о слабом воспоминании не говорят");
+    }
+
+    // ---- В разговоре и после загрузки ----
+    {
+        settlement::Settlements store;
+        settlement::Settlement* live = store.at(gen, sx0, sz0, SEED);
+        check(live != nullptr, "поселение построено");
+        if (!live) return;
+        const f64 day = (f64)world::DayCycle::DAY_LENGTH_SEC;
+        store.setTime(live->simulatedTo + 0.5 * day);
+        check(store.markDead(live->id, f), "друга убили");
+        const settlement::Memory before = settlement::recall(store, live->id, a);
+        check(before.kind == settlement::MemoryKind::Killed && before.bond == settlement::Bond::Friend,
+              "Settlements: житель помнит убийство друга");
+
+        save::ByteWriter w;
+        store.write(w);
+        settlement::Settlements loaded;
+        save::ByteReader rd(w.data());
+        check(loaded.read(rd), "сохранение прочитано");
+        loaded.setTime(store.time());
+        loaded.at(gen, sx0, sz0, SEED);
+        const settlement::Memory after = settlement::recall(loaded, live->id, a);
+        check(after.kind == before.kind && after.bond == before.bond && after.about == before.about &&
+              after.weight == before.weight && settlement::grieves(loaded, live->id, a),
+              "после загрузки — то же воспоминание и то же горе (память — из журнала)");
+
+        // Приветствие жителя называет воспоминание.
+        world::ChunkManager wd(SEED, 1);
+        ecs::Registry reg;
+        reg.setService(&store);
+        const ecs::Entity player = reg.create();
+        reg.add(player, ecs::Transform{ glm::vec3(0.f) });
+        reg.add(player, npc::ActiveDialogue{});
+        reg.add(player, factions::Reputation{});
+        const ecs::Entity villager = reg.create();
+        reg.add(villager, ecs::Transform{ glm::vec3((f32)live->site.center.x, (f32)live->site.center.y,
+                                                    (f32)live->site.center.z) });
+        npc::NpcTag tag;
+        tag.id = npc::NPC_VILLAGER;
+        tag.home = live->id;
+        tag.persistKey = a;
+        reg.add(villager, tag);
+        const npc::NpcDef& def = npc::npcRegistry().get(npc::NPC_VILLAGER);
+        const bool started = npc::startDialogue(reg, wd, (u32)player, (u32)villager, def.dialogueRoot);
+        auto* dlg = reg.get<npc::ActiveDialogue>(player);
+        std::string greeting;
+        if (started && dlg)
+            if (auto* root = dlg->findNode(dlg->currentNodeId)) greeting = root->text;
+        std::string expect;
+        for (const auto& nd : npc::dialogues().get(npc::MEMORY_DIALOGUE).nodes)
+            if (nd.id == 1) expect = config::tr(nd.text.c_str());
+        check(started && !greeting.empty() && greeting == expect,
+              "житель, у которого убили друга, говорит о нём, а не здоровается, как обычно");
+        reg.setService<settlement::Settlements>(nullptr);
+    }
+}
+
+
+// ------------------------------------------------------------
+// Обстоятельства видны (ROADMAP, «Уникальность мест и встреч», шаг 3).
+//
+// Житель, которому нечего вспомнить о себе, говорит о том, чем живёт
+// деревня: угроза, нужда, рост или упадок (settlement::situationOf);
+// торговец при нужде — о пустом прилавке. Стража под угрозой держит
+// околицу (npc::guardPost; поведение — в testVillagerRoutine).
+// ------------------------------------------------------------
+void testVisibleCircumstances() {
+    group("обстоятельства видны: реплики о деревне, торговец, пост стражи");
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+    using settlement::Need;
+    using settlement::Threat;
+    using settlement::Trend;
+
+    // ---- Выбор реплики ----
+    {
+        settlement::Situation calm;
+        settlement::Situation beasts = calm; beasts.threat = Threat::Beasts; beasts.threatLevel = 1;
+        settlement::Situation blood = calm;  blood.threat = Threat::Violence; blood.threatLevel = 2;
+        blood.need = Need::Food; blood.needLevel = 1;
+        settlement::Situation hungry = calm; hungry.need = Need::Food; hungry.needLevel = 2;
+        hungry.threat = Threat::Beasts; hungry.threatLevel = 1;
+        settlement::Situation idle = calm;   idle.need = Need::Work; idle.needLevel = 3;
+        settlement::Situation growing = calm; growing.trend = Trend::Growing;
+        settlement::Situation dying = calm;   dying.trend = Trend::Declining;
+        settlement::Situation goods = calm;   goods.need = Need::Goods; goods.needLevel = 1;
+        check(npc::situationNode(calm, false) == 0 && npc::situationNode(calm, true) == 0,
+              "в спокойной деревне — обычное приветствие");
+        check(npc::situationNode(beasts, false) == 1 && npc::situationNode(blood, false) == 2,
+              "звери и кровь — о них");
+        check(npc::situationNode(hungry, false) == 4, "сильная нужда важнее слабой угрозы");
+        check(npc::situationNode(blood, false) == 2, "сильная угроза важнее слабой нужды");
+        check(npc::situationNode(idle, false) == 6 && npc::situationNode(goods, false) == 5,
+              "нет работы, не хватает товара");
+        check(npc::situationNode(growing, false) == 7 && npc::situationNode(dying, false) == 8,
+              "рост и упадок — когда больше не о чем");
+        check(npc::situationNode(goods, true) == 9 && npc::situationNode(hungry, true) == 9 &&
+              npc::situationNode(beasts, true) == 1,
+              "торговец при нужде — о пустом прилавке, иначе как все");
+        const npc::DialogueTemplate& lines = npc::dialogues().get(npc::SITUATION_DIALOGUE);
+        int missing = 0;
+        for (u32 id = 1; id <= npc::SITUATION_NODES; ++id) {
+            bool found = false;
+            for (const auto& nd : lines.nodes) found |= nd.id == id && !nd.text.empty();
+            missing += found ? 0 : 1;
+        }
+        check(missing == 0 && lines.nodes.size() == npc::SITUATION_NODES,
+              "в content/dialogues.toml есть реплика на каждое обстоятельство, лишних нет");
+    }
+
+    // ---- Пост стражи ----
+    {
+        const glm::vec3 well{ 0.f, 10.f, 0.f }, home{ 12.f, 10.f, 5.f };
+        const glm::vec3 p0 = npc::guardPost(home, well, 0);
+        const glm::vec3 p2 = npc::guardPost(home, well, 2);
+        const glm::vec3 p9 = npc::guardPost(home, well, 9);
+        const f32 r0 = glm::length(glm::vec2(p0.x, p0.z)), r2 = glm::length(glm::vec2(p2.x, p2.z));
+        const f32 r9 = glm::length(glm::vec2(p9.x, p9.z));
+        check(p0 == home && std::abs(r2 - (13.f + 2.f * npc::GUARD_POST_STEP)) < 1e-3f &&
+              std::abs(r9 - (13.f + 3.f * npc::GUARD_POST_STEP)) < 1e-3f && p2.y == home.y,
+              "пост стражи — от колодца наружу, по ступени угрозы, не дальше трёх ступеней");
+        check(npc::guardPost(well, well, 2) == well, "стражник у самого колодца остаётся на месте");
+    }
+
+    // ---- В разговоре: житель и торговец в деревне без еды ----
+    {
+        constexpr u64 SEED = 0x71A6E;
+        world::TerrainGenerator gen(SEED);
+        settlement::Settlements store;
+        settlement::Settlement* s = nullptr;
+        for (i32 sz = -10; sz <= 10 && !s; ++sz)
+            for (i32 sx = -10; sx <= 10 && !s; ++sx) {
+                if (!world::villageAt(sx, sz, SEED, &gen).exists) continue;
+                settlement::Settlement* t = store.at(gen, sx, sz, SEED);
+                if (t && t->count(settlement::Profession::Trader) > 0 && t->journal.empty()) s = t;
+            }
+        check(s != nullptr, "деревня с торговцем и пустым журналом нашлась");
+        if (!s) return;
+        // Еды на складе нет: нужда «сильно».
+        s->stock.erase(std::remove_if(s->stock.begin(), s->stock.end(),
+                                      [](const settlement::Stock& st) { return items::items().isFood(st.itemId); }),
+                       s->stock.end());
+        world::ChunkManager wd(SEED, 1);
+        const settlement::Situation sit = settlement::situationOf(*s, &wd.generator());
+        check(sit.need == Need::Food && sit.needLevel >= 2, "без еды на складе — нужда в еде");
+
+        ecs::Registry reg;
+        reg.setService(&store);
+        const ecs::Entity player = reg.create();
+        reg.add(player, ecs::Transform{ glm::vec3(0.f) });
+        reg.add(player, npc::ActiveDialogue{});
+        reg.add(player, factions::Reputation{});
+        auto greet = [&](const settlement::Resident& r) {
+            const ecs::Entity e = reg.create();
+            reg.add(e, ecs::Transform{ glm::vec3((f32)s->site.center.x, (f32)s->site.center.y,
+                                                 (f32)s->site.center.z) });
+            npc::NpcTag tag;
+            tag.id = r.npcType;
+            tag.home = s->id;
+            tag.persistKey = r.key;
+            reg.add(e, tag);
+            std::string text;
+            if (npc::startDialogue(reg, wd, (u32)player, (u32)e, npc::npcRegistry().get(r.npcType).dialogueRoot))
+                if (auto* dlg = reg.get<npc::ActiveDialogue>(player))
+                    if (auto* root = dlg->findNode(dlg->currentNodeId)) text = root->text;
+            if (auto* dlg = reg.get<npc::ActiveDialogue>(player)) dlg->active = false;
+            return text;
+        };
+        auto line = [](u32 id) {
+            for (const auto& nd : npc::dialogues().get(npc::SITUATION_DIALOGUE).nodes)
+                if (nd.id == id) return std::string(config::tr(nd.text.c_str()));
+            return std::string();
+        };
+        const settlement::Resident* villager = nullptr;
+        const settlement::Resident* trader = nullptr;
+        for (const settlement::Resident& r : s->residents) {
+            if (!villager && r.npcType == npc::NPC_VILLAGER) villager = &r;
+            if (!trader && r.npcType == npc::NPC_TRADER) trader = &r;
+        }
+        check(villager && greet(*villager) == line(4), "селянин в деревне без еды говорит о нехватке");
+        // Порядок приветствий: память — сильнее всего, потом след,
+        // оставленный игроком, потом обстоятельства. Зверь у околицы
+        // стоит у многих деревень всегда и не должен глушить «деревня
+        // помнит, что ты сделал».
+        check(npc::greetingOf(3, true, 1) == npc::Greeting::Memory &&
+              npc::greetingOf(0, true, 1) == npc::Greeting::Deeds &&
+              npc::greetingOf(0, false, 1) == npc::Greeting::Situation &&
+              npc::greetingOf(0, false, 0) == npc::Greeting::Plain,
+              "память важнее сделанного игроком, сделанное — важнее обстоятельств");
+        check(trader && greet(*trader) == line(9), "торговцу продать почти нечего");
+        reg.setService<settlement::Settlements>(nullptr);
+    }
 }

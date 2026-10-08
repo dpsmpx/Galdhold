@@ -10,14 +10,22 @@
 #include "../physics/creature_motion.h"
 #include "../combat/swing.h"
 #include "../sim/participants.h"
+#include "mob_def.h"
 #include <glm/glm.hpp>
+#include <utility>
 #include <vector>
 
 namespace mobs {
 
 /// Компоненты ECS, специфичные для мобов.
 struct MobTag {
-    u16 id = 0;   // MobId
+    u16 id = 0;          // MobId
+    /// Архетип особи (MobRegistry::archetype): 0 — «обычная».
+    u8  archetype = 0;
+    /// Группа (шаг 5): ключ группы (0 — одиночка), номер и роль в ней.
+    u8  member = 0;
+    GroupRole role = GroupRole::Solo;
+    u64 group = 0;
 };
 
 struct MobAI {
@@ -75,6 +83,11 @@ struct MobAI {
     /// Сколько до следующего самолечения. Только для тех, у кого оно
     /// есть (healPeriod > 0).
     f32 healCooldown   = 0.f;
+
+    // ---- Архетип (Archetype) ----
+    /// Сколько ещё выжидать на дистанции, прежде чем сблизиться;
+    /// ставится при начале погони.
+    f32 holdLeft = 0.f;
 };
 
 /// Откат твари между ударами, секунды: от попадания до начала
@@ -92,6 +105,19 @@ inline u8 bossPhaseFor(f32 healthFraction, u8 phaseCount) {
         if (healthFraction > 1.f - step * (f32)(p + 1)) return p;
     return (u8)(phaseCount - 1);
 }
+
+/// Общее маленькое состояние группы: кто из её членов сейчас в бою
+/// (состояние Attack) — битами номеров в группе.
+struct GroupFight {
+    u64 group = 0;
+    u32 fighting = 0;   ///< сколько в бою
+    u32 members = 0;    ///< биты номеров тех, кто в бою
+    bool operator==(const GroupFight&) const = default;
+};
+
+/// Состояние всех групп по состояниям до хода — поэтому от порядка
+/// обработки тварей оно не зависит. По возрастанию ключа группы.
+std::vector<GroupFight> groupAttackers(ecs::Registry& reg);
 
 /// Основной апдейт мобов. `who` — участники: на кого нападать, от
 /// кого бежать и к кому присматриваться, тварь выбирает из всех, а не

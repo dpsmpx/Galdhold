@@ -3,6 +3,8 @@
  * @brief NPC: роли, диалоги с ветвлением, поведение жителей.
  */
 #include "npc_ai.h"
+#include "../settlement/memory.h"
+#include "../settlement/situation.h"
 #include "routine.h"
 #include "../ecs/components.h"
 #include "../combat/components.h"
@@ -15,7 +17,7 @@
 #include "../combat/weapon.h"
 #include "../audio/audio_events.h"
 #include "../core/log.h"
-#include "../sim/keyed_random.h"
+#include "../sim/entity_key.h"
 #include "../content/random_streams.h"
 #include "../settlement/settlement.h"
 #include <cmath>
@@ -27,6 +29,25 @@ namespace npc {
 using namespace ecs;
 
 namespace {
+
+/// Пост стражи, на котором можно стоять: суша в ±3 блоках по высоте от
+/// дома (`home`); нет такой — дом. Пост на воде, за обрывом или в стене
+/// стражник обходил бы по кругу: дальше — к посту, тайм-аут, снова.
+glm::vec3 standablePost(world::ChunkManager& world, const glm::vec3& post, const glm::vec3& home,
+                        const world::ai::MoveParams& mp) {
+    world::VoxelReader rd(world);
+    world::ai::MoveParams dry = mp;
+    dry.allowWater = false;
+    const i32 x = (i32)std::floor(post.x), z = (i32)std::floor(post.z);
+    const i32 y0 = (i32)std::floor(home.y);
+    for (i32 k = 0; k <= 6; ++k) {
+        const i32 y = y0 + ((k & 1) ? (k + 1) / 2 : -(k / 2));
+        if (!world::ai::isStandable(rd, x, y, z, dry)) continue;
+        if (world::blocks().get(rd.at(x, y, z)).liquid != world::Liquid::None) continue;
+        return { (f32)x + 0.5f, (f32)y, (f32)z + 0.5f };
+    }
+    return home;
+}
 
 constexpr f32 IDLE_MIN = 2.0f;
 /// Сколько работник проводит на месте и через сколько бросает дорогу,
@@ -341,6 +362,33 @@ void updateNpcs(world::ChunkManager& world,
         return alarmAnswer;
     };
 
+    // Горе — свойство жителя: друга или соседа убили, он умер от
+    // голода (settlement/memory.h) — и житель дольше деревни сидит
+    // вечером дома. Проход по журналу — только тем, кто решает, где
+    // провести вечер.
+    auto grieving = [&](const NpcTag* tag) {
+        return settlements && tag && tag->home && tag->persistKey &&
+               settlement::grieves(*settlements, tag->home, tag->persistKey);
+    };
+
+    // Угроза деревни — для поста стражи. Считать её каждый кадр
+    // незачем: situationOf смотрит логова вокруг; ответ меняется с
+    // журналом и сутками — по ним и память, у самого поселения
+    // (Settlement::threatMemo): поселение принадлежит своему миру, и
+    // два мира в одном процессе друг другу не мешают.
+    auto threatLevel = [&](settlement::SettlementId home) -> u8 {
+        if (!settlements || !home) return 0;
+        const settlement::Settlement* s = settlements->find(home);
+        if (!s) return 0;
+        const u64 today = settlement::dayOf(settlements->time());
+        // Не длина журнала: полный журнал (JOURNAL_MAX) длины не меняет.
+        const settlement::EventId last = s->journal.empty() ? 0 : s->journal.back().id;
+        settlement::Settlement::ThreatMemo& memo = s->threatMemo;
+        if (memo.day != today || memo.last != last)
+            memo = { today, last, settlement::situationOf(*s, &world.generator()).threatLevel };
+        return memo.level;
+    };
+
     auto& pool = reg.pool<NpcAI>();
     const usize n = pool.size();
     std::vector<ecs::Entity> toRemove;
@@ -526,7 +574,8 @@ void updateNpcs(world::ChunkManager& world,
             // В тревоге вечернего сбора нет: соседа убили или он умер
             // от голода — и деревня сидит по домам, а не стоит на миру.
             if (settlements && tag->home && !def.defender) {
-                const bool fear = alarmed(tag->home);
+                const bool fear = alarmed(tag->home) ||
+                                  (part == Daypart::Evening && grieving(tag));
                 if (part == Daypart::Sleep ||
                     (part == Daypart::Evening && fear))
                 {
@@ -567,14 +616,27 @@ void updateNpcs(world::ChunkManager& world,
                 }
             }
 
+            // Пост стражника под угрозой — у околицы (guardPost): он
+            // держит край деревни со стороны своего места, на коротком
+            // поводке. Остальные живут у своего места, как прежде.
+            u8 threat = 0;
+            glm::vec3 anchor = ai->homePos;
+            if (def.defender && tag && tag->home) {
+                glm::vec3 well;
+                threat = threatLevel(tag->home);
+                if (threat > 0 && settlements->wellOf(tag->home, well))
+                    anchor = standablePost(world, guardPost(ai->homePos, well, threat), ai->homePos,
+                                           ai->moveParams);
+            }
+
             // Далеко от дома — возвращаемся. Защитник после погони
             // иначе так и остался бы стоять там, где кончился бой.
             {
-                glm::vec3 home = ai->homePos - pos;
+                glm::vec3 home = anchor - pos;
                 home.y = 0.f;
                 if (glm::length(home) > 6.f) {
                     ai->state = NpcAI::Wander;
-                    ai->wanderTarget = ai->homePos;
+                    ai->wanderTarget = anchor;
                     ai->stateTime = 0.f;
                     ai->repathCooldown = 0.f;
                     break;
@@ -590,10 +652,10 @@ void updateNpcs(world::ChunkManager& world,
                 f32 a = sim::rangeOf(sim::subKey(key, 1), 0.f, 6.28318f);
                 // Настороже от дома далеко не отходят: тот же бросок,
                 // вдвое короче поводок.
-                const f32 leash = alarmed(tag->home) ? WANDER_RADIUS * 0.5f
-                                                     : WANDER_RADIUS;
+                const f32 leash = (alarmed(tag->home) || threat > 0) ? WANDER_RADIUS * 0.5f
+                                                                      : WANDER_RADIUS;
                 f32 r = sim::rangeOf(sim::subKey(key, 2), 2.f, leash);
-                ai->wanderTarget = ai->homePos +
+                ai->wanderTarget = anchor +
                     glm::vec3(std::cos(a) * r, 0, std::sin(a) * r);
             }
             break;
@@ -846,7 +908,8 @@ void updateNpcs(world::ChunkManager& world,
             // когда деревня успокоилась, — и житель оставался спать до
             // следующего утра.
             const bool indoors = part == Daypart::Sleep ||
-                                 (part == Daypart::Evening && alarmed(tag->home));
+                                 (part == Daypart::Evening &&
+                                  (alarmed(tag->home) || grieving(tag)));
             if (!indoors || shun) {
                 ai->state = NpcAI::Idle;
                 ai->stateTime = 0.f;

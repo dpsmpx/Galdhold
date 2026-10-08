@@ -11,6 +11,8 @@
 #include "../quests/quest_generator.h"
 #include "../quests/story.h"
 #include "../world/village_deeds.h"
+#include "../settlement/memory.h"
+#include "../settlement/situation.h"
 #include "../progression/progression.h"
 #include "../progression/resource_regen.h"
 #include "../items/currency.h"
@@ -217,6 +219,61 @@ bool choiceIsAvailable(ecs::Registry& reg,
     return true;
 }
 
+u32 memoryNode(const settlement::Memory& m) {
+    using settlement::Bond;
+    using settlement::MemoryKind;
+    if (m.kind == MemoryKind::None || m.weight < MEMORY_SPEAK_WEIGHT) return 0;
+    const bool close = m.bond == Bond::Friend || m.bond == Bond::Neighbor;
+    switch (m.kind) {
+        case MemoryKind::Killed:
+            return m.bond == Bond::Friend ? 1u : m.bond == Bond::Neighbor ? 2u : 3u;
+        case MemoryKind::Starved:     return close ? 4u : 5u;
+        case MemoryKind::CaravanLost: return 6u;
+        case MemoryKind::Left:        return m.bond == Bond::Friend ? 7u : 8u;
+        case MemoryKind::Arrived:     return m.bond == Bond::Self ? 9u : 10u;
+        case MemoryKind::Hunger:      return 11u;
+        case MemoryKind::SiteGone:    return m.bond == Bond::Self ? 12u : 13u;
+        default:                      return 0;
+    }
+}
+
+u32 situationNode(const settlement::Situation& s, bool trader) {
+    using settlement::Need;
+    using settlement::Threat;
+    using settlement::Trend;
+    if (trader && (s.need == Need::Food || s.need == Need::Goods) && s.needLevel >= 1) return 9;
+    auto threatLine = [&]() -> u32 {
+        switch (s.threat) {
+            case Threat::Beasts:   return 1;
+            case Threat::Violence: return 2;
+            case Threat::Roads:    return 3;
+            default:               return 0;
+        }
+    };
+    auto needLine = [&]() -> u32 {
+        switch (s.need) {
+            case Need::Food:  return 4;
+            case Need::Goods: return 5;
+            case Need::Work:  return 6;
+            default:          return 0;
+        }
+    };
+    if (s.threatLevel >= 2 && threatLine()) return threatLine();
+    if (s.needLevel >= 2 && needLine()) return needLine();
+    if (s.threatLevel >= 1 && threatLine()) return threatLine();
+    if (s.needLevel >= 1 && needLine()) return needLine();
+    if (s.trend == Trend::Growing) return 7;
+    if (s.trend == Trend::Declining) return 8;
+    return 0;
+}
+
+Greeting greetingOf(u32 memoryLine, bool deeds, u32 situationLine) {
+    if (memoryLine != 0) return Greeting::Memory;
+    if (deeds) return Greeting::Deeds;
+    if (situationLine != 0) return Greeting::Situation;
+    return Greeting::Plain;
+}
+
 // ============================================================
 // startDialogue
 // ============================================================
@@ -251,22 +308,51 @@ bool startDialogue(ecs::Registry& reg,
     active->playerEntity  = playerEntity;
     active->nodes         = tmpl.nodes;
 
-    // ---- Деревня узнаёт того, кто ей помогал ----
+    // ---- Чем житель здоровается (greetingOf) ----
     //
-    // Факелы у колодца видно глазами, но последствие должно ещё и
-    // называться словами: иначе игрок решит, что деревня всегда так
-    // и стояла. Здоровается иначе всякий её житель, а не только
-    // раздатчик заданий: помогали деревне, а не ему лично.
+    // Деревня узнаёт того, кто ей помогал: факелы у колодца видно
+    // глазами, но последствие должно ещё и называться словами — иначе
+    // игрок решит, что деревня всегда так и стояла. Здоровается иначе
+    // всякий её житель, а не только раздатчик заданий: помогали
+    // деревне, а не ему лично.
+    //
+    // Сильнее — память: вид на журнал поселения (settlement/memory.h);
+    // у кого убили друга, тот говорит о нём. Слабее — то, чем деревня
+    // живёт сейчас: зверь у околицы, кровь, опасные дороги, нехватка,
+    // рост или упадок (settlement::situationOf); торговец при нужде —
+    // о пустом прилавке.
     {
         glm::ivec3 at{ 0 };
         if (auto* tf = reg.get<ecs::Transform>(npcEntity))
             at = { (i32)tf->position.x, (i32)tf->position.y,
                    (i32)tf->position.z };
         const world::VillageSite v = world::villageAtPoint(world, at);
-        if (v.exists && world::villageDeeds(world, v) > 0) {
-            if (auto* root = active->findNode(tmpl.rootNodeId))
-                root->text = "Good to see you again. The village "
-                             "remembers what you did.";
+        const bool deeds = v.exists && world::villageDeeds(world, v) > 0;
+
+        u32 memoryLine = 0, situationLine = 0;
+        if (auto* tag = reg.get<NpcTag>(npcEntity); tag && tag->home && tag->persistKey)
+            if (const auto* all = reg.service<settlement::Settlements>()) {
+                memoryLine = memoryNode(settlement::recall(*all, tag->home, tag->persistKey));
+                if (const settlement::Settlement* s = all->find(tag->home); s && memoryLine == 0 && !deeds)
+                    situationLine = situationNode(settlement::situationOf(*s, &world.generator()),
+                                                  tag->id == NPC_TRADER);
+            }
+
+        auto say = [&](const char* section, u32 line) {
+            for (const DialogueNode& n : dialogues().get(section).nodes)
+                if (n.id == line)
+                    if (auto* root = active->findNode(tmpl.rootNodeId)) root->text = n.text;
+        };
+        switch (greetingOf(memoryLine, deeds, situationLine)) {
+            case Greeting::Memory:    say(MEMORY_DIALOGUE, memoryLine); break;
+            case Greeting::Situation: say(SITUATION_DIALOGUE, situationLine); break;
+            case Greeting::Deeds:
+                if (auto* root = active->findNode(tmpl.rootNodeId))
+                    root->text = "Good to see you again. The village "
+                                 "remembers what you did.";
+                break;
+            case Greeting::Plain:
+                break;
         }
     }
 

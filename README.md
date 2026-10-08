@@ -6,23 +6,23 @@
 (`docs/direction/DECISIONS.md`, Р2).
 
 ![Build](https://github.com/dpsmpx/3D_Voxel_OpenWorld_RPG/actions/workflows/build.yml/badge.svg)
-![Lines](https://img.shields.io/badge/lines-167k-blue)
-![Checks](https://img.shields.io/badge/checks-5453-green)
+![Lines](https://img.shields.io/badge/lines-183k-blue)
+![Checks](https://img.shields.io/badge/checks-6042-green)
 ![Android](https://img.shields.io/badge/Android-7.0%2B-orange)
 ![Windows](https://img.shields.io/badge/Windows-x64-blue)
 ![Vulkan](https://img.shields.io/badge/Vulkan-1.1-red)
 
-**Технологии:** C++20, Vulkan 1.1, EnTT, toml++; на Android — NDK 26 и
-AAudio, на компьютере — SDL3. Около 167 тысяч строк собственного кода
-вместе с инструментами и проверками (154 тысячи — C++). Сторонних
+**Технологии:** C++20, Vulkan 1.1, EnTT, toml++; на Android — NDK 30 и
+AAudio, на компьютере — SDL3. Около 183 тысяч строк собственного кода
+вместе с инструментами и проверками (166 тысяч — C++). Сторонних
 ассетов нет — вся графика, звук и музыка генерируются процедурно при
 запуске.
 
 <!-- готовность: начало — пишет tools/hostcheck/check_progress.py --write -->
 | Готовность | Оценка на 3 октября 2026 | Счёт пунктов ROADMAP |
 |---|---|---|
-| **Первый релиз в Steam** | `█████████░░░░░░░░░░░` 43 % | `████████░░░░░░░░░░░░` 41 % — 99 из 244 |
-| **Все задачи** | `██████░░░░░░░░░░░░░░` 31 % | `████████░░░░░░░░░░░░` 38 % — 99 из 262 |
+| **Первый релиз в Steam** | `█████████░░░░░░░░░░░` 43 % | `█████████░░░░░░░░░░░` 45 % — 118 из 263 |
+| **Все задачи** | `██████░░░░░░░░░░░░░░` 31 % | `████████░░░░░░░░░░░░` 42 % — 118 из 281 |
 <!-- готовность: конец -->
 
 **Оценка** — взвешенная готовность продукта: к релизу — по чек-листу
@@ -30,7 +30,7 @@ AAudio, на компьютере — SDL3. Около 167 тысяч строк
 вместе с тем, что после выпуска. Мерой объёма сделанной работы выходит
 больше — ≈ 78 % и ≈ 54 %
 ([пересчёт](docs/audits/RESOURCES_AND_PROGRESS.md#7-пересчёт-готовности-на-3-октября-2026)).
-**Счёт** — закрытые пункты `[+]` из всех в ROADMAP и файлах задач, без
+**Счёт** — закрытые пункты (`[x]` и ✅) из всех в ROADMAP и файлах задач, без
 весов: королевства и мелкая правка весят одинаково. Его пишет и при
 каждом hostcheck сверяет `tools/hostcheck/check_progress.py`.
 
@@ -38,8 +38,8 @@ AAudio, на компьютере — SDL3. Около 167 тысяч строк
 > поселение, регионы; идёт этап 5 — коммерческая версия 1 и выпуск
 > ([Версия 1](ROADMAP/Версия%201.md), [ROADMAP](ROADMAP/ROADMAP.md)).
 > Код собирается и линкуется без ошибок и предупреждений, логика
-> покрыта **5453 автоматическими проверками** (`tools/hostcheck/run.sh`:
-> 579 — движка, 4695 — игры, 179 — полигона); кадры рисуются настоящим Vulkan на хосте со слоем
+> покрыта **6042 автоматическими проверками** (`tools/hostcheck/run.sh`:
+> 714 — движка, 5143 — игры, 185 — полигона); кадры рисуются настоящим Vulkan на хосте со слоем
 > проверки.
 >
 > APK проверялся на **Redmi Note 13** и **Poco X7 Pro 5G**: запуск,
@@ -684,7 +684,7 @@ dedicated server. Сетевого кода сейчас нет: на этапе
 GitHub, или GitHub CLI под своим аккаунтом (один раз — `gh auth login`):
 
 ```bash
-gh release download latest-apk -R dpsmpx/3D_Voxel_OpenWorld_RPG \
+gh release download latest-apk -R dpsmpx/Galdhold \
     -p VoxelRPG-debug.apk --clobber
 adb install -r VoxelRPG-debug.apk     # или открыть файл на телефоне
 ```
@@ -707,7 +707,7 @@ adb install -r VoxelRPG-debug.apk     # или открыть файл на те
 буфере после каждой таблицы:
 
 ```bash
-gh release download latest-apk -R dpsmpx/3D_Voxel_OpenWorld_RPG \
+gh release download latest-apk -R dpsmpx/Galdhold \
     -p Polygon-debug.apk --clobber
 adb install -r Polygon-debug.apk
 ```
@@ -728,7 +728,7 @@ APK собирает gradle — на компьютере с Linux, macOS или
 ### Что нужно (один раз)
 
 - JDK 17;
-- Android SDK: платформа 34, NDK `26.1.10909125` и CMake 3.22.1 (их
+- Android SDK: платформа 36, NDK `30.0.16248370` и CMake 3.22.1 (их
   называет `app/build.gradle`; ставятся `sdkmanager` или из Android
   Studio);
 - `glslc` — компилятор шейдеров, его зовёт сборка APK
@@ -737,8 +737,8 @@ APK собирает gradle — на компьютере с Linux, macOS или
 - заголовочные зависимости в `third_party/` (GLM, EnTT, toml++):
 
 ```bash
-git clone https://github.com/dpsmpx/3D_Voxel_OpenWorld_RPG.git
-cd 3D_Voxel_OpenWorld_RPG
+git clone https://github.com/dpsmpx/Galdhold.git
+cd Galdhold
 ./tools/hostcheck/run.sh --deps
 ```
 
@@ -863,7 +863,7 @@ hostcheck). Потеря ключа — потеря возможности об
 ## Структура проекта
 
 ```
-3D_Voxel_OpenWorld_RPG/
+Galdhold/
 ├── build_gradle.sh                 сборка APK через gradle
 ├── README.md
 ├── CLAUDE.md                       правила работы над проектом

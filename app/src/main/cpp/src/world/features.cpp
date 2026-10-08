@@ -7,6 +7,7 @@
 #include "../core/det_math.h"
 STRICT_FP_BEGIN
 #include "features.h"
+#include "interiors.h"
 #include "../debug/game_metrics.h"
 #include "flora.h"
 #include "slice.h"
@@ -674,9 +675,6 @@ void stampWell(Chunk& c, i32 wx, i32 wz, i32 wy) {
             putWorld(c, wx + dx, wy + 4, wz + dz, WOOD, true);
 }
 
-/// Куда смотрит фасад дома.
-enum class Facing : u8 { NegZ = 0, PosZ, NegX, PosX };
-
 /// Дом.
 ///
 /// Прежний дом был коробкой из WOOD с плоской нашлёпкой из LEAVES
@@ -691,9 +689,10 @@ enum class Facing : u8 { NegZ = 0, PosZ, NegX, PosX };
 /// именно по материалу стены и кровли.
 using HouseKit = VillageMaterials;
 
-void stampHouse(Chunk& c, const FeatureContext& ctx,
-                i32 wx, i32 wz, i32 w, i32 d, u32 rng, Facing face,
-                const HouseKit& kit)
+/// Ответ — высота пола комнаты: на ней стоят вещи (world::furnishRoom).
+i32 stampHouse(Chunk& c, const FeatureContext& ctx,
+               i32 wx, i32 wz, i32 w, i32 d, u32 rng, Facing face,
+               const HouseKit& kit)
 {
     // Дом меньше четырёх блоков по стороне — это не дом, а будка: в
     // нём не разместить ни двери, ни окна.
@@ -813,6 +812,7 @@ void stampHouse(Chunk& c, const FeatureContext& ctx,
 
     // Фонарь под потолком. Раньше здесь лежала лужа ЛАВЫ.
     putWorld(c, centerX, surf + wallH - 1, centerZ, LANTERN, true);
+    return surf;
 }
 
 
@@ -1039,86 +1039,22 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
 
     const u32 h = L.seed;
     const VillagePlan plan = villagePlanFor(villageStyleOf(h));
-    const i32 count = std::max(4, 6 + (i32)(h % 5) + plan.extraHouses);
 
     // Раскладка домов считается ОДИН раз и переиспользуется: дорожки,
-    // утварь и сами дома обязаны знать одни и те же места. Раньше
-    // раскладки не было вовсе — дома ставились прямо в цикле, и
-    // поставить рядом с домом поленницу было негде.
-    struct Plot {
-        i32 x, z, w, d;
-        Facing face;
-        i32 doorX, doorZ;     // блок ПЕРЕД дверью, снаружи
-    };
-    Plot plots[16];
-    const i32 plotCount = (count < 16) ? count : 16;
+    // утварь и сами дома обязаны знать одни и те же места. Её же
+    // спрашивает поселение — в каком доме кто живёт (villagePlots).
+    VillageSite site;
+    site.exists = true;
+    site.seed = h;
+    site.style = villageStyleOf(h);
+    site.center = { cx, wy, cz };
+    VillagePlot plots[VILLAGE_PLOTS_MAX];
+    const i32 plotCount = (i32)villagePlots(site, *ctx.terrain, ctx.seed, plots);
+    bool dry[VILLAGE_PLOTS_MAX];
+    for (i32 i = 0; i < plotCount; ++i) dry[i] = plots[i].built;
 
-    for (i32 i = 0; i < plotCount; ++i) {
-        const f32 angle = (f32)i / (f32)plotCount * 6.28318f;
-        const f32 ca = dmath::cos(angle), sa = dmath::sin(angle);
-        const f32 r = plan.ringBase + (f32)((h >> (i % 16)) & plan.ringJitter);
-
-        Plot& p = plots[i];
-        p.w = 5 + (i32)((h >> i) & 3);
-        p.d = 5 + (i32)((h >> (i + 3)) & 3);
-        p.x = cx + (i32)(ca * r) - p.w / 2;
-        p.z = cz + (i32)(sa * r) - p.d / 2;
-
-        // Дом стоит к деревне лицом: дверь в той стене, что ближе к
-        // колодцу. Раньше дверь всегда была в стене -Z, и у половины
-        // домов вход выходил в поле.
-        if (std::fabs(ca) > std::fabs(sa))
-            p.face = (ca > 0.f) ? Facing::NegX : Facing::PosX;
-        else
-            p.face = (sa > 0.f) ? Facing::NegZ : Facing::PosZ;
-
-        const u32 rng = h + (u32)i * 31u;
-        const i32 dX = p.x + 1 + (i32)(rng % (u32)(p.w > 2 ? p.w - 2 : 1));
-        const i32 dZ = p.z + 1 + (i32)((rng >> 8) % (u32)(p.d > 2 ? p.d - 2 : 1));
-        switch (p.face) {
-            case Facing::NegZ: p.doorX = dX;           p.doorZ = p.z - 1;       break;
-            case Facing::PosZ: p.doorX = dX;           p.doorZ = p.z + p.d;     break;
-            case Facing::NegX: p.doorX = p.x - 1;      p.doorZ = dZ;            break;
-            default:           p.doorX = p.x + p.w;    p.doorZ = dZ;            break;
-        }
-    }
-
-    // ---- Вода ----
-    //
-    // Деревня часто стоит у реки, и участок может прийтись на русло
-    // или озеро. Дом выравнивает землю под собой и засыпал бы реку,
-    // поэтому на воде и у самой воды дом не ставится — вместе с его
-    // двором и дорожкой. Решение берётся из гидросети, а не из
-    // вокселей: его обязан одинаково принять каждый чанк, который
-    // задевает деревня, а соседские воксели здесь не видны.
-    //
-    // Участок с отступом в блок обходится через колонку: сухая полоса
-    // у воды — самое узкое, что бывает, — шире двух блоков, и через
-    // неё шаг не перешагнёт. Последний ряд берётся всегда.
-    bool dry[16];
-    const i32 bx0 = c.coord.x * CHUNK_SIZE, bz0 = c.coord.z * CHUNK_SIZE;
-    for (i32 i = 0; i < plotCount; ++i) {
-        const Plot& p = plots[i];
-        dry[i] = true;
-        for (i32 dz = -1; dz <= p.d && dry[i]; dz += (dz + 2 >= p.d ? 1 : 2))
-            for (i32 dx = -1; dx <= p.w && dry[i]; dx += (dx + 2 >= p.w ? 1 : 2)) {
-                const i32 wx = p.x + dx, wz = p.z + dz;
-                bool wet = false;
-                (void)ctx.groundAt(wx - bx0, wz - bz0, wx, wz, &wet);
-                if (wet) dry[i] = false;
-            }
-    }
-
-    // ---- Улица под дорогой ----
-    //
-    // Дорога к соседней деревне (applyRoads) идёт от колодца прямо к
-    // её колодцу, а дома стоят кольцом. Дом, вставший на этой прямой,
-    // её перегораживал: камень дороги ложится только на землю, и под
-    // домом дорога просто пропадала, а фонарь или верстак на ней
-    // вставали поперёк пути. Участок, который дорога задевает вместе
-    // со двором, остаётся улицей — без дома, двора и фонаря. Дороги —
-    // те же, что кладёт applyRoads (roadsFrom): и те, что начинаются у
-    // соседа, — они всё равно идут через эту деревню.
+    // Дорога к соседней деревне: под ней улица (villagePlots), а
+    // фонарь и станок на неё не встают.
     std::vector<glm::vec2> roadTo;
     {
         const i32 sx = (i32)std::floor((f32)cx / (f32)structs::SUPER_BLOCKS);
@@ -1132,27 +1068,12 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
         }
     }
     const glm::vec2 well{ (f32)cx + 0.5f, (f32)cz + 0.5f };
-    // Запас — полотно дороги (ROAD_HALF) и ещё блок: вплотную к
-    // обочине тоже ничего не стоит.
     constexpr f32 ROAD_CLEAR = (f32)ROAD_HALF + 1.f;
     auto onRoad = [&](f32 x0, f32 z0, f32 x1, f32 z1, f32 margin) {
         for (const glm::vec2& to : roadTo)
             if (segmentTouchesRect(well, to, x0, z0, x1, z1, margin)) return true;
         return false;
     };
-    for (i32 i = 0; i < plotCount; ++i) {
-        if (!dry[i]) continue;
-        const Plot& p = plots[i];
-        // Двор — за домом, до пяти блоков (поленница, стог, грядка,
-        // изгородь, см. утварь ниже).
-        const i32 backX = (p.face == Facing::NegX) ? p.x + p.w + 1
-                        : (p.face == Facing::PosX) ? p.x - 3 : p.x;
-        const i32 backZ = (p.face == Facing::NegZ) ? p.z + p.d + 1
-                        : (p.face == Facing::PosZ) ? p.z - 3 : p.z;
-        const f32 x0 = (f32)std::min(p.x, backX), z0 = (f32)std::min(p.z, backZ);
-        const f32 x1 = (f32)std::max(p.x + p.w, backX + 5), z1 = (f32)std::max(p.z + p.d, backZ + 5);
-        if (onRoad(x0, z0, x1, z1, ROAD_CLEAR)) dry[i] = false;
-    }
 
     // ---- Дорожки ----
     //
@@ -1163,8 +1084,8 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
 
     // Кольцевая дорожка по деревне: от двери к двери соседа.
     for (i32 i = 0; i < plotCount; ++i) {
-        const Plot& a = plots[i];
-        const Plot& b = plots[(i + 1) % plotCount];
+        const VillagePlot& a = plots[i];
+        const VillagePlot& b = plots[(i + 1) % plotCount];
         if (dry[i] && dry[(i + 1) % plotCount])
             stampPath(c, ctx, a.doorX, a.doorZ, b.doorX, b.doorZ);
     }
@@ -1175,7 +1096,7 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
     // вариация сводится к размеру коробки.
     for (i32 i = 0; i < plotCount; ++i) {
         if (!dry[i]) continue;
-        const Plot& p = plots[i];
+        const VillagePlot& p = plots[i];
         const u32 rng = hashXZ(p.x, p.z, L.seed ^ 0x9D7u);
 
         // Сторона двора, противоположная двери, — задняя: там и
@@ -1215,17 +1136,192 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
     }
 
     // ---- Колодец и дома ----
+    //
+    // Дом обставляется по хозяину (world/interiors.h): кто в каком доме
+    // живёт, решает то же правило, по которому поселение заводит
+    // жителей, — у кузнеца инструмент, у знахаря травы, у старосты
+    // книги, лишний дом — амбар.
+    const i32 sx = (i32)std::floor((f32)cx / (f32)structs::SUPER_BLOCKS);
+    const i32 sz = (i32)std::floor((f32)cz / (f32)structs::SUPER_BLOCKS);
+    static thread_local std::vector<Household> roster;
+    villageRoster(site, sx, sz, ctx.seed, roster);
+    i32 owner[VILLAGE_PLOTS_MAX];
+    houseOwners((u32)plotCount, roster, h, owner);
+
     stampWell(c, cx, cz, wy);
     stampCraftYard(c, ctx, cx, cz, h, onRoad);
     for (i32 i = 0; i < plotCount; ++i) {
         if (!dry[i]) continue;
-        const Plot& p = plots[i];
-        stampHouse(c, ctx, p.x, p.z, p.w, p.d, h + (u32)i * 31u, p.face,
-                   plan.kit);
+        const VillagePlot& p = plots[i];
+        const i32 floorY = stampHouse(c, ctx, p.x, p.z, p.w, p.d, h + (u32)i * 31u, p.face,
+                                      plan.kit);
+        furnishRoom(c, roomOf(p, floorY), houseRole(roster, owner[i]), site.style,
+                    houseKey(ctx.seed, sx, sz, (u32)i));
     }
 }
 
 } // namespace
+
+namespace {
+
+u32 villagePlotsUncached(const VillageSite& v, const TerrainGenerator& terrain, u64 worldSeed,
+                         VillagePlot plots[VILLAGE_PLOTS_MAX]) {
+    const u32 h = v.seed;
+    const i32 cx = v.center.x, cz = v.center.z;
+    const VillagePlan plan = villagePlanFor(v.style);
+    const i32 plotCount = (i32)villagePlotCount(v);
+
+    for (i32 i = 0; i < plotCount; ++i) {
+        const f32 angle = (f32)i / (f32)plotCount * 6.28318f;
+        const f32 ca = dmath::cos(angle), sa = dmath::sin(angle);
+        const f32 r = plan.ringBase + (f32)((h >> (i % 16)) & plan.ringJitter);
+
+        VillagePlot& p = plots[i];
+        p = VillagePlot{};
+        p.built = true;
+        p.w = 5 + (i32)((h >> i) & 3);
+        p.d = 5 + (i32)((h >> (i + 3)) & 3);
+        p.x = cx + (i32)(ca * r) - p.w / 2;
+        p.z = cz + (i32)(sa * r) - p.d / 2;
+
+        // Дом стоит к деревне лицом: дверь в той стене, что ближе к
+        // колодцу. Раньше дверь всегда была в стене -Z, и у половины
+        // домов вход выходил в поле.
+        if (std::fabs(ca) > std::fabs(sa))
+            p.face = (ca > 0.f) ? Facing::NegX : Facing::PosX;
+        else
+            p.face = (sa > 0.f) ? Facing::NegZ : Facing::PosZ;
+
+        const u32 rng = h + (u32)i * 31u;
+        const i32 dX = p.x + 1 + (i32)(rng % (u32)(p.w > 2 ? p.w - 2 : 1));
+        const i32 dZ = p.z + 1 + (i32)((rng >> 8) % (u32)(p.d > 2 ? p.d - 2 : 1));
+        switch (p.face) {
+            case Facing::NegZ: p.doorX = dX;           p.doorZ = p.z - 1;       break;
+            case Facing::PosZ: p.doorX = dX;           p.doorZ = p.z + p.d;     break;
+            case Facing::NegX: p.doorX = p.x - 1;      p.doorZ = dZ;            break;
+            default:           p.doorX = p.x + p.w;    p.doorZ = dZ;            break;
+        }
+    }
+
+    // ---- Вода ----
+    //
+    // Деревня часто стоит у реки, и участок может прийтись на русло
+    // или озеро. Дом выравнивает землю под собой и засыпал бы реку,
+    // поэтому на воде и у самой воды дом не ставится — вместе с его
+    // двором и дорожкой. Решение берётся из гидросети, а не из
+    // вокселей: его обязан одинаково принять каждый чанк, который
+    // задевает деревня, а соседские воксели здесь не видны. Колонки
+    // спрашиваются точечно (контекст без карты чанка) — и поселение,
+    // которое строит не чанк, получает тот же ответ.
+    //
+    // Участок с отступом в блок обходится через колонку: сухая полоса
+    // у воды — самое узкое, что бывает, — шире двух блоков, и через
+    // неё шаг не перешагнёт. Последний ряд берётся всегда.
+    const FeatureContext ctx{ &terrain, worldSeed };
+    for (i32 i = 0; i < plotCount; ++i) {
+        VillagePlot& p = plots[i];
+        for (i32 dz = -1; dz <= p.d && p.built; dz += (dz + 2 >= p.d ? 1 : 2))
+            for (i32 dx = -1; dx <= p.w && p.built; dx += (dx + 2 >= p.w ? 1 : 2)) {
+                const i32 wx = p.x + dx, wz = p.z + dz;
+                bool wet = false;
+                (void)ctx.groundAt(-1, -1, wx, wz, &wet);
+                if (wet) p.built = false;
+            }
+    }
+
+    // ---- Улица под дорогой ----
+    //
+    // Дорога к соседней деревне (applyRoads) идёт от колодца прямо к
+    // её колодцу, а дома стоят кольцом. Дом, вставший на этой прямой,
+    // её перегораживал: камень дороги ложится только на землю, и под
+    // домом дорога просто пропадала, а фонарь или верстак на ней
+    // вставали поперёк пути. Участок, который дорога задевает вместе
+    // со двором, остаётся улицей — без дома, двора и фонаря. Дороги —
+    // те же, что кладёт applyRoads (roadsFrom): и те, что начинаются у
+    // соседа, — они всё равно идут через эту деревню.
+    std::vector<glm::vec2> roadTo;
+    {
+        const i32 sx = (i32)std::floor((f32)cx / (f32)structs::SUPER_BLOCKS);
+        const i32 sz = (i32)std::floor((f32)cz / (f32)structs::SUPER_BLOCKS);
+        std::vector<RoadLink> mine;
+        roadsFrom(sx, sz, worldSeed, &terrain, mine);
+        for (const RoadLink& r : mine) {
+            const glm::ivec3 far = r.a == glm::ivec2{ sx, sz } ? r.to : r.from;
+            roadTo.push_back({ (f32)far.x + 0.5f, (f32)far.z + 0.5f });
+        }
+    }
+    const glm::vec2 well{ (f32)cx + 0.5f, (f32)cz + 0.5f };
+    // Запас — полотно дороги (ROAD_HALF) и ещё блок: вплотную к
+    // обочине тоже ничего не стоит.
+    constexpr f32 ROAD_CLEAR = (f32)ROAD_HALF + 1.f;
+    for (i32 i = 0; i < plotCount; ++i) {
+        VillagePlot& p = plots[i];
+        if (!p.built) continue;
+        // Двор — за домом, до пяти блоков (поленница, стог, грядка,
+        // изгородь, см. утварь в stampVillage).
+        const i32 backX = (p.face == Facing::NegX) ? p.x + p.w + 1
+                        : (p.face == Facing::PosX) ? p.x - 3 : p.x;
+        const i32 backZ = (p.face == Facing::NegZ) ? p.z + p.d + 1
+                        : (p.face == Facing::PosZ) ? p.z - 3 : p.z;
+        const f32 x0 = (f32)std::min(p.x, backX), z0 = (f32)std::min(p.z, backZ);
+        const f32 x1 = (f32)std::max(p.x + p.w, backX + 5), z1 = (f32)std::max(p.z + p.d, backZ + 5);
+        for (const glm::vec2& to : roadTo)
+            if (segmentTouchesRect(well, to, x0, z0, x1, z1, ROAD_CLEAR)) p.built = false;
+    }
+
+    // ---- Соседи не налезают друг на друга ----
+    //
+    // Кольцо с разбросом радиуса изредка ставит два дома внахлёст
+    // (около процента каменных деревень): стены и фундамент второго
+    // затирали первый — и его вещи, и проход к ним. Дом ровняет землю
+    // и кладёт фундамент на блок вокруг себя, поэтому сравниваются
+    // участки с этой каймой; из двух налезающих стоит раньший.
+    for (i32 j = 0; j < plotCount; ++j) {
+        VillagePlot& b = plots[j];
+        for (i32 i = 0; i < j && b.built; ++i) {
+            const VillagePlot& a = plots[i];
+            if (!a.built) continue;
+            const bool apart = a.x + a.w < b.x - 1 || b.x + b.w < a.x - 1 ||
+                               a.z + a.d < b.z - 1 || b.z + b.d < a.z - 1;
+            if (!apart) b.built = false;
+        }
+    }
+    return (u32)plotCount;
+}
+
+} // namespace
+
+u32 villagePlotCount(const VillageSite& v) {
+    if (!v.exists) return 0;
+    const i32 count = std::max(4, 6 + (i32)(v.seed % 5) + villagePlanFor(v.style).extraHouses);
+    return (u32)std::min(count, (i32)VILLAGE_PLOTS_MAX);
+}
+
+u32 villagePlots(const VillageSite& v, const TerrainGenerator& terrain, u64 worldSeed,
+                 VillagePlot out[VILLAGE_PLOTS_MAX]) {
+    if (!v.exists) return 0;
+    // Память на поток: деревню задевают десятки чанков, а у каждого
+    // участка — до тридцати точечных запросов к гидросети. Ключ —
+    // деревня, мир и зерно рельефа, как у villageAt.
+    struct Memo {
+        u64 worldSeed = 0, terrainSeed = 0;
+        i32 cx = 0, cz = 0;
+        u32 seed = 0, n = 0;
+        bool valid = false;
+        VillagePlot plots[VILLAGE_PLOTS_MAX];
+    };
+    static thread_local Memo memo[64];
+    Memo& m = memo[hashXZ(v.center.x, v.center.z, 0x9107ull) & 63u];
+    if (!(m.valid && m.cx == v.center.x && m.cz == v.center.z && m.seed == v.seed &&
+          m.worldSeed == worldSeed && m.terrainSeed == terrain.seed())) {
+        m.n = villagePlotsUncached(v, terrain, worldSeed, m.plots);
+        m.cx = v.center.x; m.cz = v.center.z; m.seed = v.seed;
+        m.worldSeed = worldSeed; m.terrainSeed = terrain.seed();
+        m.valid = true;
+    }
+    for (u32 i = 0; i < m.n; ++i) out[i] = m.plots[i];
+    return m.n;
+}
 
 // ============================================================
 // Подземелье: коридор с комнатами и спуск к нему

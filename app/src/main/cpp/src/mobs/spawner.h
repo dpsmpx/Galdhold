@@ -33,10 +33,37 @@ u16 mobIdForBiome(world::BiomeId biome, bool night, u32 rng);
 ///
 /// Возвращает пустую сущность, если тело в это место не помещается:
 /// место ищется по ВСЕМУ телу, а не по двум блокам воздуха.
+///
+/// `identity` — ключ идентичности особи (content::creatureIdentity из
+/// ключа решения о её появлении): по нему особь берёт архетип из
+/// разрешённых виду (pickArchetype). 0 — «обычная» особь: так ставит
+/// тварей проверочная площадка.
 ecs::Entity spawnMob(world::ChunkManager& world,
                      ecs::Registry& reg,
                      u16 mobId,
-                     const glm::vec3& pos);
+                     const glm::vec3& pos,
+                     u64 identity = 0);
+
+/// Поставить группу тварей вида вокруг точки (шаг 5 «Уникальности»):
+/// первая особь — в `pos`, остальные — на кольце рядом, всего не больше
+/// `count`, GROUP_MAX и `room` (сколько ещё тварей можно поставить —
+/// пределы спавнера). У всех — ключ группы `groupIdentity`, номер и
+/// роль (groupRoleFor); особь — по ключу из ключа группы и номера.
+/// Одна особь (count 1 или вид-одиночка) — без группы. Член группы не
+/// встаёт ближе `minDist` к участнику из `who`: у другого на глазах
+/// тварь из воздуха не появляется. Поставленные — в `placed`, если он
+/// задан (спавнер считает их по чанкам). Возвращает, сколько
+/// поставлено.
+u32 spawnGroup(world::ChunkManager& world,
+               ecs::Registry& reg,
+               u16 mobId,
+               const glm::vec3& pos,
+               u64 groupIdentity,
+               u32 count,
+               u32 room,
+               sim::Participants who = {},
+               f32 minDist = 0.f,
+               std::vector<ecs::Entity>* placed = nullptr);
 
 class Spawner {
 public:

@@ -258,7 +258,8 @@ _Unwind_Reason_Code unwindCallback(_Unwind_Context* ctx, void* arg) {
     auto* state = static_cast<BacktraceState*>(arg);
     uintptr_t pc = _Unwind_GetIP(ctx);
     if (pc && state->current != state->end) {
-        *state->current++ = reinterpret_cast<void*>(pc);
+        // Адрес возврата из разметчика стека приходит числом.
+        *state->current++ = reinterpret_cast<void*>(pc);  // NOLINT(performance-no-int-to-ptr)
     }
     return _URC_NO_REASON;
 }

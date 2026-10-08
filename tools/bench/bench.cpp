@@ -25,10 +25,13 @@
 #include "world/block_types.h"
 #include "world/chunk.h"
 #include "world/features.h"
+#include "world/flora.h"
+#include "world/interiors.h"
 #include "world/terrain.h"
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -142,6 +145,69 @@ int main(int argc, char** argv) {
     bench("генерация чанка целиком",
           [&] { world::generateChunkVoxels(*scratch, gen, cols.data(), seed); },
           "воксель", (double)world::CHUNK_SIZE * world::CHUNK_SIZE * world::CHUNK_SIZE_Y);
+
+    // ---- Деревня: чанк с домами и их обстановкой ----
+    //
+    // Дома обставлены вещами (world/interiors.h): цена — план обстановки
+    // в каждом чанке, который дом задевает, и записи моделей в чанке
+    // (collectBlockModels) — без сущностей. Чанк — тот, где колодец
+    // первой деревни у начала мира.
+    {
+        world::VillageSite site;
+        i32 vx = 0, vz = 0;
+        for (i32 r = 0; r < 12 && !site.exists; ++r)
+            for (i32 sz = -r; sz <= r && !site.exists; ++sz)
+                for (i32 sx = -r; sx <= r && !site.exists; ++sx) {
+                    site = world::villageAt(sx, sz, seed, &gen);
+                    vx = sx; vz = sz;
+                }
+        if (site.exists) {
+            const i32 cx = (i32)std::floor((f32)site.center.x / (f32)world::CHUNK_SIZE);
+            const i32 cz = (i32)std::floor((f32)site.center.z / (f32)world::CHUNK_SIZE);
+            auto village = std::make_unique<world::Chunk>();
+            village->coord = { cx, 0, cz };
+            world::computeChunkColumns(gen, cx, cz, cols);
+            bench("генерация чанка деревни",
+                  [&] { world::generateChunkVoxels(*village, gen, cols.data(), seed); },
+                  "воксель", (double)world::CHUNK_SIZE * world::CHUNK_SIZE * world::CHUNK_SIZE_Y);
+
+            world::VillagePlot plots[world::VILLAGE_PLOTS_MAX];
+            const u32 n = world::villagePlots(site, gen, seed, plots);
+            std::vector<world::Household> roster;
+            world::villageRoster(site, vx, vz, seed, roster);
+            i32 owner[world::VILLAGE_PLOTS_MAX];
+            world::houseOwners(n, roster, site.seed, owner);
+            u32 built = 0, props = 0;
+            auto furnishAll = [&] {
+                built = 0; props = 0;
+                for (u32 i = 0; i < n; ++i) {
+                    if (!plots[i].built) continue;
+                    world::PlacedProp out[world::HOUSE_PROPS_MAX];
+                    props += world::furnishPlan(world::roomOf(plots[i], 64), world::houseRole(roster, owner[i]),
+                                                site.style, world::houseKey(seed, vx, vz, i), out);
+                    ++built;
+                }
+            };
+            furnishAll();   // делитель «на дом» — до замера
+            bench("обстановка всех домов деревни (план)", furnishAll, "дом", (double)std::max(1u, built));
+
+            std::vector<world::FloraInstance> models;
+            const world::Chunk& vc = *village;
+            auto voxel = [&](i32 x, i32 y, i32 z) -> u16 {
+                if (x < 0 || z < 0 || x >= world::CHUNK_SIZE || z >= world::CHUNK_SIZE) return world::UNKNOWN;
+                if (y < 0 || y >= world::CHUNK_SIZE_Y) return world::AIR;
+                return vc.at(x, y, z);
+            };
+            auto collect = [&] {
+                models.clear();
+                world::collectBlockModels(voxel, models);
+            };
+            collect();
+            bench("записи моделей чанка деревни", collect, "запись", (double)std::max<usize>(1, models.size()));
+            std::printf("    деревня: домов %u, вещей %u; записей моделей в чанке колодца %zu\n",
+                        built, props, models.size());
+        }
+    }
 
     // ---- Звук ----
     // mixInto крутится на потоке реального времени: буфер надо отдать

@@ -247,8 +247,11 @@ SaveStatus writeCatalog(const std::string& dir, const SlotMeta& meta,
             for (const Entry& e : m.entries) if (partFile(e.name, e.gen) == n) { live = true; break; }
             if (!live) drop.push_back(n);
         }
-        for (const std::string& n : drop)
-            if (sys::removeFile((dir + "/" + n).c_str())) ++st.removed;
+        std::string path;
+        for (const std::string& n : drop) {
+            path.assign(dir).append(1, '/').append(n);
+            if (sys::removeFile(path.c_str())) ++st.removed;
+        }
     }
     if (stats) *stats = st;
     return SaveStatus::Ok;
@@ -317,7 +320,11 @@ std::vector<std::string> catalogFiles(const std::string& dir) {
 void removeCatalog(const std::string& dir) {
     std::vector<std::string> names;
     if (sys::listDir(dir.c_str(), names))
-        for (const std::string& n : names) sys::removeFile((dir + "/" + n).c_str());
+        for (const std::string& n : names) {
+            std::string path = dir;
+            path.append(1, '/').append(n);
+            sys::removeFile(path.c_str());
+        }
     sys::removeDir(dir.c_str());
 }
 

@@ -97,3 +97,107 @@ choices = [
     { text = "Heal me (%u gold).", action = "heal" },
     { text = "Not now.", action = "end" },
 ]
+
+# Что житель помнит (settlement/memory.h): реплика заменяет приветствие
+# его диалога (npc::startDialogue). Номер узла — вид воспоминания и
+# связь с тем, о ком оно (npc::memoryNode): 1 — убили друга, 2 — убили
+# соседа, 3 — убили кого-то из деревни, 4 — друг или сосед умер с
+# голоду, 5 — кто-то умер с голоду, 6 — пропал караван, 7 — друг ушёл к
+# соседям, 8 — люди уходят, 9 — сам пришёл недавно, 10 — пришли новые,
+# 11 — голод сейчас, 12 — опустело место его работы, 13 — опустело
+# место добычи. Вариантов ответа нет: их даёт диалог жителя.
+[memories]
+[[memories.node]]
+id = 1
+text = "They killed my friend. I keep looking at the road, as if they'll come back."
+
+[[memories.node]]
+id = 2
+text = "My neighbour was killed. The house next door stands dark now."
+
+[[memories.node]]
+id = 3
+text = "One of ours was killed not long ago. Keep your blade close."
+
+[[memories.node]]
+id = 4
+text = "Someone close to me starved to death. There wasn't enough for everyone."
+
+[[memories.node]]
+id = 5
+text = "Hunger took one of us. Nobody here has forgotten."
+
+[[memories.node]]
+id = 6
+text = "Our caravan never reached the neighbours. The roads are not safe."
+
+[[memories.node]]
+id = 7
+text = "My friend left for another village. There was no work for them here."
+
+[[memories.node]]
+id = 8
+text = "People are leaving. Some say there is more bread elsewhere."
+
+[[memories.node]]
+id = 9
+text = "I came here not long ago. Still getting used to the place."
+
+[[memories.node]]
+id = 10
+text = "We have new faces in the village. More hands, more mouths."
+
+[[memories.node]]
+id = 11
+text = "There isn't enough food. We share what we have."
+
+[[memories.node]]
+id = 12
+text = "The place I worked is empty now. I don't know what to do with my hands."
+
+[[memories.node]]
+id = 13
+text = "The old diggings are empty now. Some of us have nothing to do."
+
+# Что жителю видно в деревне сейчас (settlement::situationOf; ROADMAP,
+# «Уникальность мест и встреч», шаг 3): реплика заменяет приветствие,
+# если вспомнить о себе ему нечего (раздел memories). Номер узла —
+# npc::situationNode: 1 — звери у околицы, 2 — пролилась кровь, 3 —
+# опасные дороги, 4 — мало еды, 5 — не хватает товара, 6 — нет работы,
+# 7 — деревня растёт, 8 — пустеет, 9 — торговцу нечего продать.
+[situation]
+[[situation.node]]
+id = 1
+text = "Beasts prowl close to the village. Nobody goes far after dark."
+
+[[situation.node]]
+id = 2
+text = "Blood was spilled here. The guards keep watch at the edge of the village."
+
+[[situation.node]]
+id = 3
+text = "The roads are dangerous now. Caravans go missing."
+
+[[situation.node]]
+id = 4
+text = "Food is short. Every loaf counts."
+
+[[situation.node]]
+id = 5
+text = "We're short of what we need. The trader can't keep up."
+
+[[situation.node]]
+id = 6
+text = "There isn't enough work for everyone. Idle hands, empty purses."
+
+[[situation.node]]
+id = 7
+text = "The village is growing. More voices at the well every week."
+
+[[situation.node]]
+id = 8
+text = "There are fewer of us every month. Empty places at the well."
+
+[[situation.node]]
+id = 9
+text = "I have little to sell. We barely have enough ourselves."

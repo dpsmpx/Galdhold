@@ -7,10 +7,14 @@
 #include "../combat/weapon.h"
 #include "../data/toml.h"
 #include "../core/log.h"
+#include "../content/random_streams.h"
+#include "../content/identity.h"
+#include "../sim/keyed_random.h"
 #include <algorithm>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace mobs {
 
@@ -34,6 +38,32 @@ constexpr const char* KEYS[MOB_COUNT] = {
     "boss_hollow",
 };
 static_assert(sizeof(KEYS) / sizeof(KEYS[0]) == MOB_COUNT, "у каждого вида — свой ключ");
+
+/// Архетип: поля таблицы → Archetype. Пределы — чтобы опечатка в
+/// файле не сделала из волка неуязвимую черепаху: поправка, а не
+/// второй вид.
+Archetype readArchetype(data::Table& t, data::Errors& err) {
+    Archetype a{};
+    a.aggroMult    = t.number("aggro_mult", a.aggroMult, err);
+    a.fleeBelow    = t.number("flee_below", a.fleeBelow, err);
+    a.keepDistance = t.number("keep_distance", a.keepDistance, err);
+    a.holdTime     = t.number("hold_time", a.holdTime, err);
+    a.burstMult    = t.number("burst_mult", a.burstMult, err);
+    a.ambush       = t.boolean("ambush", a.ambush, err);
+    a.leash        = t.number("leash", a.leash, err);
+    a.shyRange     = t.number("shy_range", a.shyRange, err);
+    a.approachTo   = t.number("approach_to", a.approachTo, err);
+    if (a.aggroMult < 0.3f || a.aggroMult > 2.f)   t.fail(err, "aggro_mult", "от 0.3 до 2");
+    if (a.fleeBelow < 0.f || a.fleeBelow > 0.8f)   t.fail(err, "flee_below", "от 0 до 0.8");
+    if (a.keepDistance < 0.f || a.keepDistance > 8.f) t.fail(err, "keep_distance", "от 0 до 8");
+    if (a.holdTime < 0.f || a.holdTime > 5.f)      t.fail(err, "hold_time", "от 0 до 5 секунд");
+    if (a.burstMult < 1.f || a.burstMult > 1.6f)   t.fail(err, "burst_mult", "от 1 до 1.6");
+    if (a.leash < 0.f || (a.leash > 0.f && a.leash < 6.f)) t.fail(err, "leash", "0 или от 6 блоков");
+    if (a.shyRange < 0.f || a.shyRange > 16.f)     t.fail(err, "shy_range", "от 0 до 16");
+    if (a.approachTo < 0.f || a.approachTo > 8.f)  t.fail(err, "approach_to", "от 0 до 8");
+    t.finish(err);
+    return a;
+}
 
 /// Один вид: поля таблицы → MobDef. Умолчания — у самого MobDef.
 MobDef readMob(data::Table& t, std::string& name, data::Errors& err) {
@@ -86,6 +116,26 @@ MobDef readMob(data::Table& t, std::string& name, data::Errors& err) {
     d.healPeriod = t.number("heal_period", d.healPeriod, err);
     d.healBelow  = t.number("heal_below", d.healBelow, err);
 
+    if (t.has("archetypes")) {
+        const std::vector<std::string> list = t.strings("archetypes", err);
+        if (list.size() > MAX_ARCHETYPES_PER_MOB)
+            t.fail(err, "archetypes", "не больше " + std::to_string(MAX_ARCHETYPES_PER_MOB));
+        for (const std::string& k : list) {
+            const u8 a = MobRegistry::instance().archetypeByKey(k);
+            if (a == 0xFF) { t.fail(err, "archetypes", "«" + k + "» — такого архетипа нет в [archetypes]"); continue; }
+            if (d.archetypeCount < MAX_ARCHETYPES_PER_MOB) d.archetypes[d.archetypeCount++] = a;
+        }
+    }
+
+    {
+        const i64 lo = t.integer("pack_min", d.packMin, err);
+        const i64 hi = t.integer("pack_max", std::max<i64>(lo, d.packMax), err);
+        if (lo < 1 || hi < lo || hi > (i64)GROUP_MAX)
+            t.fail(err, "pack_max", "группа — от 1 до " + std::to_string(GROUP_MAX) + ", pack_min ≤ pack_max");
+        d.packMin = (u8)std::clamp<i64>(lo, 1, GROUP_MAX);
+        d.packMax = (u8)std::clamp<i64>(hi, d.packMin, GROUP_MAX);
+    }
+
     // Числа, которые не бывают нулём или меньше: тело без размера
     // проваливается сквозь мир, а тварь без здоровья умирает, не
     // родившись.
@@ -107,6 +157,30 @@ MobRegistry::MobRegistry() {
     // там валит игру в printf, а не в понятном месте.
     names_[MOB_NONE] = "nothing";
     for (u16 i = 0; i < MOB_COUNT; ++i) defs_[i].name = names_[i].c_str();
+    archetypeKeys_[0] = "steady";
+    archetypes_[0].key = archetypeKeys_[0].c_str();
+}
+
+const Archetype& MobRegistry::archetype(u8 id) const {
+    return archetypes_[id < archetypeCount_ ? id : 0];
+}
+
+u8 MobRegistry::archetypeByKey(std::string_view key) const {
+    for (u8 i = 0; i < archetypeCount_; ++i)
+        if (key == archetypeKeys_[i]) return i;
+    return 0xFF;
+}
+
+GroupRole groupRoleFor(u64 groupIdentity, u32 member) {
+    if (member == 0) return GroupRole::Striker;
+    const u64 k = content::aspectOf(groupIdentity, content::RAND_ID_GROUP_ROLE, member);
+    return (GroupRole)(1 + sim::belowOf(k, (u32)GroupRole::Count - 1));
+}
+
+u8 pickArchetype(const MobDef& def, u64 identity) {
+    if (identity == 0 || def.archetypeCount == 0) return 0;
+    const u64 k = content::aspectOf(identity, content::RAND_ID_ARCHETYPE);
+    return def.archetypes[sim::belowOf(k, def.archetypeCount)];
 }
 
 MobRegistry& MobRegistry::mutableInstance() {
@@ -132,8 +206,29 @@ bool MobRegistry::load(const platform::Assets& assets, data::Errors& err) {
     if (!doc.load(assets, "content/mobs.toml", err)) return false;
     data::Table root = doc.root();
 
+    // Архетипы — раньше видов: вид ссылается на них по ключу. «Обычный»
+    // (steady) — номер 0 и в файле не описывается: поправок у него нет.
+    {
+        MobRegistry& r = mutableInstance();
+        r.archetypeCount_ = 1;
+        if (root.has("archetypes")) {
+            data::Table at = root.table("archetypes", err);
+            for (const std::string& k : at.keys()) {
+                if (k == "steady") { at.fail(err, k, "«steady» — архетип по умолчанию, без поправок; описывать не нужно"); continue; }
+                if (r.archetypeCount_ >= MAX_ARCHETYPES) { at.fail(err, k, "архетипов больше предела"); continue; }
+                data::Table a = at.table(k, err);
+                if (!a.valid()) continue;
+                const u8 n = r.archetypeCount_++;
+                r.archetypes_[n] = readArchetype(a, err);
+                r.archetypeKeys_[n] = k;
+                r.archetypes_[n].key = r.archetypeKeys_[n].c_str();
+            }
+        }
+    }
+
     bool described[MOB_COUNT] = {};
     for (const std::string& k : root.keys()) {
+        if (k == "archetypes") continue;
         u16 id = MOB_NONE;
         for (u16 i = 1; i < MOB_COUNT; ++i)
             if (k == KEYS[i]) { id = i; break; }

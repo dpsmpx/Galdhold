@@ -14,7 +14,7 @@
 #include "../factions/faction.h"
 #include "../npc/npc_def.h"
 #include "../quests/quest.h"
-#include "../sim/keyed_random.h"
+#include "../sim/entity_key.h"
 #include "../content/random_streams.h"
 #include "../audio/audio_events.h"
 #include "../entity/creature_info.h"

@@ -14,6 +14,7 @@
 #include <string>
 
 namespace platform { class Assets; }
+namespace settlement { struct Memory; struct Situation; }
 namespace data { class Errors; }
 
 namespace npc {
@@ -125,6 +126,43 @@ private:
     };
     std::vector<Entry> entries_;
 };
+
+/// Реплики памяти жителя — раздел content/dialogues.toml: номер узла —
+/// вид воспоминания и связь (memoryNode). Приветствие жителя заменяет
+/// реплика того, что он помнит (startDialogue).
+inline constexpr const char* MEMORY_DIALOGUE = "memories";
+
+/// Сколько весит воспоминание, чтобы о нём заговорили: меньше —
+/// здоровается, как обычно.
+constexpr u32 MEMORY_SPEAK_WEIGHT = 20;
+
+/// Узел реплики в MEMORY_DIALOGUE по воспоминанию; 0 — говорить не о
+/// чем (не помнит или слишком мало весит).
+u32 memoryNode(const settlement::Memory& m);
+/// Наибольший номер узла реплик памяти — проверке, что раздел полон.
+constexpr u32 MEMORY_NODES = 13;
+
+/// Реплики обстоятельств поселения — раздел content/dialogues.toml:
+/// житель, которому нечего вспомнить о себе, говорит о том, чем живёт
+/// деревня сейчас (settlement::situationOf; ROADMAP, «Уникальность мест
+/// и встреч», шаг 3).
+inline constexpr const char* SITUATION_DIALOGUE = "situation";
+constexpr u32 SITUATION_NODES = 9;
+
+/// Узел реплики в SITUATION_DIALOGUE по обстоятельствам; 0 — говорить
+/// не о чем. Торговец (`trader`) при нужде в еде или товаре говорит о
+/// пустом прилавке. Сильное — угроза, потом нужда; слабое — так же;
+/// потом рост или упадок.
+u32 situationNode(const settlement::Situation& s, bool trader);
+
+/// Чем житель здоровается. Случившееся с соседом весит больше
+/// сделанного игроком, а сделанное игроком — больше того, чем деревня
+/// живёт: иначе зверь у околицы (он у многих деревень всегда) заглушил
+/// бы «деревня помнит, что ты сделал».
+enum class Greeting : u8 { Plain = 0, Memory, Deeds, Situation };
+/// `memoryLine` — memoryNode, `deeds` — игрок оставил деревне след
+/// (world::villageDeeds), `situationLine` — situationNode.
+Greeting greetingOf(u32 memoryLine, bool deeds, u32 situationLine);
 
 inline const DialogueRegistry& dialogues() {
     return DialogueRegistry::instance();

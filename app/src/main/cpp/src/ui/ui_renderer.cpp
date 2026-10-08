@@ -29,7 +29,7 @@ bool UiRenderer::init(vk::Context& ctx, const platform::Assets* mgr, const UiAtl
                            a.pixels.data(), a.pixels.size(),
                            VK_FILTER_NEAREST,
                            VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-                           /*mips=*/false)) {
+                           /*generateMips=*/false)) {
         LOGE("UI atlas не создан");
         return false;
     }

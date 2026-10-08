@@ -27,6 +27,11 @@
 #   ./tools/hostcheck/run.sh --tsan     — проверки движка и игры и
 #                                         минута soak под ThreadSanitizer
 #                                         (sanitize.sh, build/quick-tsan)
+#   ./tools/hostcheck/run.sh --coverage — покрытие проверок движка и игры
+#                                         (llvm-cov, coverage.py): отчёт
+#                                         в build/coverage, без порога
+#   ./tools/hostcheck/run.sh --tidy     — clang-tidy с узким набором
+#                                         (tidy.sh, clang-tidy.yaml)
 #   ./tools/hostcheck/run.sh --brief    — с любым ключом: журнал — в
 #                                         build/logs, на экран — итог
 #                                         (brief.py)
@@ -73,6 +78,8 @@ fi
 SYNTAX_ONLY=0
 DEPS_ONLY=0
 TSAN_ONLY=0
+COVERAGE_ONLY=0
+TIDY_ONLY=0
 MODE=all
 for arg in "$@"; do
     case "$arg" in
@@ -81,7 +88,9 @@ for arg in "$@"; do
         --game)   MODE=game ;;
         --deps)   DEPS_ONLY=1 ;;
         --tsan)   TSAN_ONLY=1 ;;
-        *) echo "hostcheck: неизвестный ключ $arg (есть --engine, --game, --syntax, --deps, --tsan, --affected, --brief)"; exit 2 ;;
+        --coverage) COVERAGE_ONLY=1 ;;
+        --tidy)   TIDY_ONLY=1 ;;
+        *) echo "hostcheck: неизвестный ключ $arg (есть --engine, --game, --syntax, --deps, --tsan, --coverage, --tidy, --affected, --brief)"; exit 2 ;;
     esac
 done
 
@@ -148,6 +157,39 @@ if [ "$TSAN_ONLY" -eq 1 ]; then
         echo "✓ soak под TSan: минута сессии, гонок нет"
     fi
     echo "✓ ThreadSanitizer: гонок не найдено"
+    exit 0
+fi
+
+# ---- --tidy: clang-tidy с узким набором ----
+# Отдельным ключом: около 15 минут на четырёх ядрах (tidy.sh). Набор и
+# исключения с причинами — clang-tidy.yaml; находка — провал.
+if [ "$TIDY_ONLY" -eq 1 ]; then
+    echo "==> clang-tidy (bugprone-*, performance-*)..."
+    exec "$PROJ/tools/hostcheck/tidy.sh"
+fi
+
+# ---- --coverage: покрытие проверок ----
+# Отдельным ключом, без порога (docs/audits/TESTING_AUDIT.md, §3, п. 3):
+# сборка своя (build/quick-cov), прогон под счётчиками медленнее, а итог —
+# список слепых зон, а не «зелёный/красный». Красный — только если
+# проверки упали или отчёт не собрался. С --engine — только движок, с
+# --game — только игра.
+if [ "$COVERAGE_ONLY" -eq 1 ]; then
+    mkdir -p "$OUT"
+    covFail() {
+        grep -m1 -E "    FAIL |ПЛОХО|✗" "$1" | sed 's/^/    /'
+        tail -30 "$1" | sed 's/^/    /'
+        echo "    журнал: $1"
+        exit 1
+    }
+    for kind in engine game; do
+        [ "$MODE" = all ] || [ "$MODE" = "$kind" ] || continue
+        key=(); [ "$kind" = engine ] && key=(--engine)
+        echo "==> Покрытие: проверки $( [ "$kind" = engine ] && echo движка || echo игры )..."
+        "$PROJ/tools/hostcheck/quick.sh" --coverage "${key[@]}" > "$OUT/coverage-$kind.log" 2>&1 ||
+            { echo "✗ Покрытие ($kind):"; covFail "$OUT/coverage-$kind.log"; }
+        sed -n '/^подсистема/,$p' "$OUT/coverage-$kind.log"
+    done
     exit 0
 fi
 
@@ -806,6 +848,18 @@ for skip in "${WH_SKIP[@]}"; do
     echo "! один мир: пропущено — $skip"
 done
 
+# ---- пороги производительности ----
+# Генерация чанка (worldmap --stats) и меш чанка полигона: счётные
+# величины — точно, время — в долях эталона машины, с запасом на шум
+# общего сервера (perf_check.py, опора — perf_budget.tsv). Регрессию
+# скорости раньше ловили только руками. Около минуты.
+echo "==> Пороги производительности..."
+if ! python3 "$PROJ/tools/hostcheck/perf_check.py" > "$OUT/perf.log" 2>&1; then
+    sed 's/^/  /' "$OUT/perf.log" | tail -20
+    exit 1
+fi
+tail -1 "$OUT/perf.log"
+
 # ---- списки исходников у инструментов ----
 # Инструменты собирают игру своими списками или всеми объектами сразу,
 # а CI их не запускает: забытый в списке файл или сменившийся вызов —
@@ -1075,6 +1129,23 @@ if [ -f /usr/share/vulkan/icd.d/lvp_icd.json ] || [ -n "${VK_ICD_FILENAMES:-}" ]
         tail -5 "$OUT"/vktint_*.log 2>/dev/null | sed 's/^/    /'
         exit 1
     fi
+
+    # ---- Опорные кадры ----
+    #
+    # Сцена × погода × время суток × уровень графики — попарно, и два
+    # рискованных сочетания (tools/vkcheck/refs.py): каждый кадр
+    # сверяется с опорой числами — средние цвета клеток, яркость,
+    # подробности — с допуском. Ловит то, что шаги выше не меряют:
+    # сдвиг картинки целиком на одном уровне графики, в одно время
+    # суток, в одной погоде. Опора — tools/vkcheck/refs.tsv; картинка
+    # поменялась намеренно — refs.py --update и сказать в коммите,
+    # почему. Около трёх минут.
+    echo "==> Опорные кадры..."
+    if ! python3 "$PROJ/tools/vkcheck/refs.py" > "$OUT/vkrefs.log" 2>&1; then
+        sed 's/^/  /' "$OUT/vkrefs.log" | tail -30
+        exit 1
+    fi
+    tail -1 "$OUT/vkrefs.log"
 
     # ---- Кадр самой игры со слоем проверки ----
     #

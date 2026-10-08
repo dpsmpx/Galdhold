@@ -23,6 +23,12 @@
 #        — то же под ThreadSanitizer (гонки потоков, sanitize.sh): свои
 #          объекты в build/quick-tsan; с --sanitize не сочетается —
 #          TSan и ASan в одной программе не живут
+#   ./tools/hostcheck/quick.sh --coverage …
+#        — то же с замером покрытия (llvm-cov): свои объекты в
+#          build/quick-cov; после прогона — отчёт coverage.py в
+#          build/coverage/<игра|движок>: итог по подсистемам и функции,
+#          ни разу не исполненные проверками. Порога нет — отчёт
+#          показывает слепые зоны, а не валит прогон
 #   ./tools/hostcheck/quick.sh --fuzz
 #        — цель фаззинга загрузчика сохранений и разбора TOML
 #          (tools/fuzz): объекты игры под санитайзерами и с покрытием
@@ -53,6 +59,7 @@ TOOLS=0
 STRICT=0
 SANITIZE=0
 TSAN=0
+COVERAGE=0
 FUZZ=0
 BRIEF=0
 ARGS=()
@@ -65,9 +72,10 @@ for arg in "$@"; do
         --strict) STRICT=1 ;;
         --sanitize) SANITIZE=1 ;;
         --tsan)   TSAN=1 ;;
+        --coverage) COVERAGE=1 ;;
         --fuzz)   SANITIZE=1; FUZZ=1; BUILD_ONLY=1 ;;
         --brief)  BRIEF=1; continue ;;
-        --*) echo "quick: неизвестный ключ $arg (есть --engine, --build, --tools, --strict, --sanitize, --tsan, --fuzz, --brief)"; exit 2 ;;
+        --*) echo "quick: неизвестный ключ $arg (есть --engine, --build, --tools, --strict, --sanitize, --tsan, --coverage, --fuzz, --brief)"; exit 2 ;;
         *) FILTER+=("$arg") ;;
     esac
     ARGS+=("$arg")
@@ -83,6 +91,11 @@ fi
 # рантайма санитайзеров.
 if [ "$TSAN" -eq 1 ] && { [ "$SANITIZE" -eq 1 ] || [ "$TOOLS" -eq 1 ]; }; then
     echo "quick: --tsan не сочетается с --sanitize, --fuzz и --tools"; exit 2
+fi
+# Покрытие меряется на обычной сборке: санитайзеры меняют ветви кода, а
+# инструменты и фаззер — не проверки.
+if [ "$COVERAGE" -eq 1 ] && { [ "$SANITIZE" -eq 1 ] || [ "$TSAN" -eq 1 ] || [ "$TOOLS" -eq 1 ]; }; then
+    echo "quick: --coverage не сочетается с --sanitize, --tsan, --fuzz и --tools"; exit 2
 fi
 # Инструменты (bench, soak, uishot) линкуются с объектами игры, а с
 # --engine собирается один движок.
@@ -114,6 +127,13 @@ if [ "$TSAN" -eq 1 ]; then
     OUT="$PROJ/build/quick-tsan"
     FLAGS+=("${TSAN_FLAGS[@]}")
     LINK_FLAGS=("${TSAN_FLAGS[@]}")
+fi
+# Покрытие: счётчики областей кода в каждом объекте — свои объекты, с
+# обычными их не смешать.
+if [ "$COVERAGE" -eq 1 ]; then
+    OUT="$PROJ/build/quick-cov"
+    FLAGS+=(-fprofile-instr-generate -fcoverage-mapping)
+    LINK_FLAGS=(-fprofile-instr-generate)
 fi
 # Фаззинг: те же санитайзеры и покрытие для libFuzzer во всех объектах —
 # без него фаззер не видит ветвей разборщиков и мутирует вслепую.
@@ -287,4 +307,17 @@ fi
 # в свежей рабочей копии его нет, и проверки журнала, буфера обмена и
 # файла сохранения падали бы на первом же прогоне.
 mkdir -p "$PROJ/build/hostcheck"
+if [ "$COVERAGE" -eq 1 ]; then
+    # Счётчики — в свой каталог; старые удаляются, иначе отчёт сложил бы
+    # прошлый прогон с этим. Отчёт пишется и при упавшей проверке — по
+    # ней тоже видно, что исполнялось, — а код возврата — от проверок.
+    KIND=game; [ "$ENGINE" -eq 1 ] && KIND=engine
+    rm -rf "$OUT/prof-$KIND"
+    mkdir -p "$OUT/prof-$KIND"
+    (cd "$PROJ" && LLVM_PROFILE_FILE="$OUT/prof-$KIND/%p.profraw" "$BIN" "${FILTER[@]}")
+    rc=$?
+    python3 "$PROJ/tools/hostcheck/coverage.py" "$BIN" "$OUT/prof-$KIND" \
+        "$PROJ/build/coverage/$KIND" || exit 1
+    exit "$rc"
+fi
 cd "$PROJ" && "$BIN" "${FILTER[@]}"

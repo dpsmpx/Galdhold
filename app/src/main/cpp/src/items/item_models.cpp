@@ -1301,6 +1301,425 @@ render::VoxelModel trampolinePadModel() {
     return m;
 }
 
+// ============================================================
+// Вещи интерьеров (world::PROP_*)
+// ============================================================
+//
+// Мебель и утварь домов, руин и подземелий. Стоят спиной в −Z — к
+// стене, на которую их повернёт world::propQuarter (кровать —
+// изголовьем, полка и стойка — задней доской, стул — спинкой), и во
+// всю высоту блока: мелочь, поставленная «на стол», стоит в блоке над
+// ним на самой столешнице. Как у станков, шума по вокселю на крупных
+// гранях нет — фактуру дают полосы досок.
+
+namespace {
+
+const u32 WOOD = 0, DARK = 1;
+u32 woodOf(u32 which) { return which == WOOD ? rgb(176, 132, 84) : rgb(118, 84, 50); }
+
+/// Стол во всю высоту блока: столешница из досок, четыре ножки.
+VoxelModel propTable() {
+    VoxelModel m = make(30, 32, 30, false);
+    B b{ m, 0x7AB1u };
+    const u32 wood = woodOf(WOOD), dark = woodOf(DARK);
+    for (i32 z = 0; z < 30; ++z)
+        for (i32 x = 0; x < 30; ++x)
+            for (i32 y = 28; y < 32; ++y)
+                b.put(x, y, z, (x % 8 == 7) ? shade(wood, 0.8f) : wood);
+    for (i32 lz : { 2, 25 })
+        for (i32 lx : { 2, 25 })
+            b.box(lx, 0, lz, lx + 2, 27, lz + 2, dark);
+    b.box(4, 24, 3, 25, 25, 3, dark);
+    b.box(4, 24, 26, 25, 25, 26, dark);
+    return m;
+}
+
+/// Стул: сиденье на половине высоты, спинка у −Z.
+VoxelModel propChair() {
+    VoxelModel m = make(20, 32, 20, false);
+    B b{ m, 0xC4A1u };
+    const u32 wood = rgb(168, 124, 78), dark = rgb(112, 80, 48);
+    for (i32 lz : { 1, 16 })
+        for (i32 lx : { 1, 16 })
+            b.box(lx, 0, lz, lx + 2, 13, lz + 2, dark);
+    b.box(0, 14, 0, 19, 16, 19, wood);
+    b.box(1, 17, 0, 3, 31, 2, dark);
+    b.box(16, 17, 0, 18, 31, 2, dark);
+    for (i32 y : { 21, 26, 30 }) b.box(4, y, 0, 15, y + 1, 1, wood);
+    return m;
+}
+
+/// Лавка: длинная доска на двух опорах.
+VoxelModel propBench() {
+    VoxelModel m = make(30, 16, 12, false);
+    B b{ m, 0xBE4Cu };
+    const u32 wood = rgb(160, 118, 74), dark = rgb(106, 76, 46);
+    b.box(0, 12, 0, 29, 15, 11, wood);
+    for (i32 x = 0; x < 30; x += 10) b.box(x, 15, 0, x, 15, 11, shade(wood, 0.82f));
+    for (i32 lx : { 3, 24 }) b.box(lx, 0, 2, lx + 2, 11, 9, dark);
+    b.box(5, 4, 5, 24, 5, 6, dark);
+    return m;
+}
+
+/// Кровать: рама, тюфяк, красное одеяло, подушка у изголовья (−Z).
+VoxelModel propBed() {
+    VoxelModel m = make(28, 16, 32, false);
+    B b{ m, 0xBEDu };
+    const u32 frame = rgb(140, 102, 62), dark = rgb(104, 74, 44);
+    b.box(0, 0, 0, 27, 6, 31, frame);
+    for (i32 lz : { 0, 29 })
+        for (i32 lx : { 0, 25 })
+            b.box(lx, 0, lz, lx + 2, 2, lz + 2, dark);
+    b.box(0, 7, 0, 27, 15, 2, dark);                       // изголовье
+    b.box(1, 7, 3, 26, 9, 30, rgb(220, 206, 176));          // тюфяк
+    b.box(1, 10, 12, 26, 11, 30, rgb(178, 52, 46));         // одеяло
+    for (i32 z = 14; z <= 30; z += 4) b.box(1, 11, z, 26, 11, z, rgb(150, 40, 36));
+    b.box(4, 10, 4, 23, 12, 10, rgb(236, 230, 216));        // подушка
+    return m;
+}
+
+/// Сундук: короб из досок, крышка темнее, железные полосы и замок.
+VoxelModel propChest() {
+    VoxelModel m = make(26, 20, 20, false);
+    B b{ m, 0xC4E5u };
+    const u32 wood = rgb(150, 104, 58), lid = rgb(122, 84, 46), iron = rgb(84, 88, 98);
+    b.box(0, 0, 0, 25, 13, 19, wood);
+    for (i32 y = 3; y <= 12; y += 5) b.box(0, y, 0, 25, y, 19, shade(wood, 0.82f));
+    b.box(0, 14, 0, 25, 19, 19, lid);
+    for (i32 x : { 3, 21 }) b.box(x, 0, 0, x + 1, 19, 19, iron);
+    b.box(11, 11, 19, 14, 15, 19, rgb(196, 164, 70));       // замок спереди
+    return m;
+}
+
+/// Полка у стены: задняя доска, три полки, на них горшки и склянки.
+VoxelModel propShelf() {
+    VoxelModel m = make(28, 32, 10, false);
+    B b{ m, 0x5E1Fu };
+    const u32 wood = rgb(158, 116, 72), dark = rgb(104, 74, 44);
+    b.box(0, 0, 0, 27, 31, 1, dark);
+    for (i32 x : { 0, 27 }) b.box(x, 0, 2, x, 31, 9, wood);
+    for (i32 y : { 0, 11, 22 }) b.box(0, y, 2, 27, y + 1, 9, wood);
+    b.box(3, 2, 3, 7, 7, 7, rgb(170, 96, 62));              // горшок
+    b.box(11, 2, 4, 13, 6, 6, rgb(90, 140, 170));            // склянка
+    b.box(18, 2, 3, 23, 5, 8, rgb(196, 182, 150));           // свёрток
+    b.box(4, 13, 4, 6, 18, 6, rgb(120, 170, 90));            // склянка
+    b.box(10, 13, 3, 16, 16, 7, rgb(178, 128, 80));          // миска
+    b.box(20, 13, 3, 24, 19, 7, rgb(150, 70, 60));           // кувшин
+    b.box(3, 24, 3, 9, 26, 8, rgb(220, 210, 190));           // стопка ткани
+    b.box(15, 24, 3, 18, 29, 6, rgb(110, 90, 160));          // склянка
+    return m;
+}
+
+/// Бочка: клёпки и обручи. Цилиндр ступенями, а не шар: цвет клёпки
+/// постоянен по высоте, и грань между обручами сливается в одну
+/// полосу — шумный узор по вокселю дал бы тысячу квадов.
+VoxelModel propBarrel() {
+    VoxelModel m = make(22, 28, 22, false);
+    B b{ m, 0xBA22u };
+    const u32 wood = rgb(150, 108, 64), hoop = rgb(84, 88, 98);
+    for (i32 y = 0; y < 28; ++y) {
+        const f32 r = (y < 4 || y > 23) ? 9.6f : 10.8f;   // пузо шире дна и крышки
+        for (i32 z = 0; z < 22; ++z)
+            for (i32 x = 0; x < 22; ++x) {
+                const f32 dx = (f32)x - 10.5f, dz = (f32)z - 10.5f;
+                if (dx * dx + dz * dz > r * r) continue;
+                u32 c = ((x * 5 + z * 3) / 6) % 3 == 0 ? shade(wood, 0.84f) : wood;
+                if (y == 0 || y == 27) c = shade(wood, 0.9f);
+                if (y == 4 || y == 5 || y == 22 || y == 23) c = hoop;
+                b.put(x, y, z, c);
+            }
+    }
+    return m;
+}
+
+/// Ящик: доски в раме.
+VoxelModel propCrate() {
+    VoxelModel m = make(26, 26, 26, false);
+    B b{ m, 0xC3A7u };
+    const u32 wood = rgb(190, 150, 96), frame = rgb(140, 104, 62);
+    b.box(0, 0, 0, 25, 25, 25, wood);
+    for (i32 y = 5; y < 25; y += 6) b.box(0, y, 0, 25, y, 25, shade(wood, 0.84f));
+    for (i32 a : { 0, 25 })
+        for (i32 c : { 0, 25 }) {
+            b.box(a, 0, c, a, 25, c, frame);
+            b.box(a, c, 0, a, c, 25, frame);
+            b.box(0, a, c, 25, a, c, frame);
+        }
+    return m;
+}
+
+/// Мешок: мягкий ком с завязкой.
+VoxelModel propSack() {
+    VoxelModel m = make(18, 18, 16, false);
+    B b{ m, 0x5ACCu };
+    const u32 cloth = rgb(206, 186, 140);
+    // Ткань ровная: узор по вокселю на круглом боку рвёт слияние граней.
+    b.blob(9.f, 7.f, 8.f, 9.f, 8.f, 8.f, [&](i32, i32 y, i32) {
+        return y == 5 ? shade(cloth, 0.88f) : cloth;
+    });
+    b.box(7, 14, 6, 10, 15, 9, rgb(150, 120, 80));
+    b.box(8, 16, 7, 9, 17, 8, cloth);
+    return m;
+}
+
+/// Ведро с водой и железным обручем.
+VoxelModel propBucket() {
+    VoxelModel m = make(14, 16, 14, false);
+    B b{ m, 0xB0CEu };
+    const u32 wood = rgb(150, 108, 64), hoop = rgb(84, 88, 98);
+    for (i32 y = 0; y < 12; ++y)
+        for (i32 z = 0; z < 14; ++z)
+            for (i32 x = 0; x < 14; ++x) {
+                const f32 dx = (f32)x - 6.5f, dz = (f32)z - 6.5f;
+                const f32 r = dx * dx + dz * dz;
+                if (r > 49.f) continue;
+                if (r > 30.f || y == 0) b.put(x, y, z, (y == 2 || y == 9) ? hoop : wood);
+                else if (y == 10) b.put(x, y, z, rgb(70, 120, 170));
+            }
+    b.box(1, 12, 6, 1, 15, 7, hoop);
+    b.box(12, 12, 6, 12, 15, 7, hoop);
+    b.box(1, 15, 6, 12, 15, 7, hoop);
+    return m;
+}
+
+/// Очаг у стены: каменный свод, угли и огонь в проёме.
+VoxelModel propHearth() {
+    VoxelModel m = make(30, 32, 16, false);
+    B b{ m, 0x4EA7u };
+    const u32 stone = rgb(140, 136, 130), dark = rgb(98, 94, 88);
+    b.box(0, 0, 0, 29, 31, 15, stone);
+    for (i32 y = 4; y < 32; y += 6) b.box(0, y, 0, 29, y, 15, dark);
+    b.box(6, 2, 6, 23, 18, 15, 0u);                          // проём
+    for (i32 z = 6; z <= 15; ++z)
+        for (i32 x = 6; x <= 23; ++x) m.set(x, 2, z, 0u);
+    b.box(6, 0, 4, 23, 1, 15, dark);                         // под
+    b.box(8, 2, 6, 21, 3, 12, rgb(62, 52, 46));              // угли
+    b.box(10, 4, 8, 12, 9, 10, rgb(255, 142, 40));           // огонь
+    b.box(14, 4, 7, 16, 12, 9, rgb(255, 208, 76));
+    b.box(18, 4, 8, 19, 8, 10, rgb(226, 84, 28));
+    b.box(4, 19, 10, 25, 20, 15, rgb(104, 74, 44));          // полка-карниз
+    return m;
+}
+
+/// Стопка книг.
+VoxelModel propBooks() {
+    VoxelModel m = make(16, 10, 12, false);
+    B b{ m, 0xB00Cu };
+    const u32 page = rgb(236, 226, 200);
+    struct Bk { i32 x0, x1, z0, z1, y0, y1; u32 c; };
+    const Bk bk[] = { { 0, 15, 0, 11, 0, 2, rgb(150, 52, 44) },
+                      { 1, 13, 1, 10, 3, 5, rgb(60, 84, 140) },
+                      { 2, 14, 0, 9, 6, 8, rgb(70, 120, 60) } };
+    for (const Bk& k : bk) {
+        b.box(k.x0, k.y0, k.z0, k.x1, k.y1, k.z1, k.c);
+        b.box(k.x0 + 1, k.y0, k.z1, k.x1 - 1, k.y1 - 1, k.z1, page);
+    }
+    return m;
+}
+
+/// Посуда: две миски, кувшин, ложка.
+VoxelModel propDishes() {
+    VoxelModel m = make(20, 10, 14, false);
+    B b{ m, 0xD15Eu };
+    const u32 clay = rgb(220, 214, 200), wood = rgb(176, 128, 82);
+    b.box(0, 0, 0, 7, 2, 7, clay);
+    b.box(1, 2, 1, 6, 2, 6, rgb(196, 160, 110));
+    b.box(9, 0, 1, 15, 2, 7, wood);
+    b.box(10, 2, 2, 14, 2, 6, rgb(150, 104, 58));
+    b.box(16, 0, 7, 19, 9, 11, rgb(170, 96, 62));
+    b.box(17, 9, 8, 18, 9, 10, rgb(130, 70, 46));
+    b.box(2, 0, 10, 12, 0, 10, wood);
+    return m;
+}
+
+/// Свеча в подсвечнике.
+VoxelModel propCandle() {
+    VoxelModel m = make(8, 16, 8, false);
+    B b{ m, 0xCA4Du };
+    b.box(0, 0, 0, 7, 1, 7, rgb(196, 164, 70));
+    b.box(2, 2, 2, 5, 10, 5, rgb(236, 228, 206));
+    b.box(3, 11, 3, 4, 11, 4, rgb(40, 34, 30));
+    b.box(3, 12, 3, 4, 14, 4, rgb(255, 200, 110));
+    b.put(3, 15, 3, rgb(255, 236, 170));
+    return m;
+}
+
+/// Пучки трав сохнут, связанные бечёвкой.
+VoxelModel propHerbs() {
+    VoxelModel m = make(18, 12, 12, false);
+    B b{ m, 0x4E4Bu };
+    const u32 green = rgb(110, 150, 70), dry = rgb(150, 160, 90), twine = rgb(150, 108, 64);
+    for (i32 k = 0; k < 3; ++k) {
+        const i32 x0 = 1 + k * 6;
+        b.box(x0, 0, 2, x0 + 3, 1, 9, twine);
+        for (i32 z = 0; z < 12; ++z)
+            for (i32 dx = 0; dx < 4; ++dx)
+                if ((dx + z + k) % 3 != 0)
+                    b.put(x0 + dx, 2 + ((z + dx) % 4), z, (z + k) % 2 ? green : dry);
+        b.box(x0 + 1, 2, 5, x0 + 2, 7, 6, twine);
+    }
+    return m;
+}
+
+/// Стойка с инструментом у стены: доска, молот, пила, клещи, серп.
+VoxelModel propToolRack() {
+    VoxelModel m = make(28, 32, 8, false);
+    B b{ m, 0x7001u };
+    const u32 board = rgb(150, 108, 64), dark = rgb(104, 74, 44);
+    const u32 iron = rgb(120, 124, 134), handle = rgb(176, 132, 84);
+    b.box(0, 0, 0, 27, 31, 1, board);
+    for (i32 x : { 0, 27 }) b.box(x, 0, 0, x, 31, 3, dark);
+    b.box(0, 24, 2, 27, 25, 3, dark);                         // планка с крюками
+    b.box(3, 10, 3, 4, 23, 4, handle);                        // молот
+    b.box(1, 20, 3, 6, 23, 5, iron);
+    b.box(9, 6, 3, 14, 23, 3, iron);                          // пила
+    b.box(9, 20, 3, 15, 23, 5, handle);
+    b.box(18, 12, 3, 19, 23, 4, iron);                        // клещи
+    b.box(21, 12, 3, 22, 23, 4, iron);
+    b.box(18, 22, 3, 22, 23, 4, iron);
+    b.box(24, 8, 3, 25, 23, 4, handle);                       // серп
+    b.box(22, 4, 3, 26, 7, 4, iron);
+    return m;
+}
+
+/// Сноп: стебли перевязаны бечёвкой, колосья вверху шире. Цвет стебля
+/// — по столбцу, а не по вокселю: грань сливается полосой.
+VoxelModel propSheaf() {
+    VoxelModel m = make(14, 24, 14, false);
+    B b{ m, 0x5EAFu };
+    const u32 straw = rgb(214, 182, 98), dark = rgb(184, 150, 74);
+    const u32 ear = rgb(232, 204, 120), twine = rgb(140, 100, 60);
+    for (i32 y = 0; y < 24; ++y) {
+        const f32 r = y < 16 ? 4.6f : 6.4f;
+        for (i32 z = 0; z < 14; ++z)
+            for (i32 x = 0; x < 14; ++x) {
+                const f32 dx = (f32)x - 6.5f, dz = (f32)z - 6.5f;
+                if (dx * dx + dz * dz > r * r) continue;
+                u32 c = y >= 16 ? ear : (((x + 2 * z) / 3) % 2 ? straw : dark);
+                if (y == 8 || y == 9) c = twine;
+                b.put(x, y, z, c);
+            }
+    }
+    return m;
+}
+
+/// Поленья у стены: три ряда колотых поленьев вдоль стены, торцы светлые.
+VoxelModel propLogStack() {
+    VoxelModel m = make(30, 18, 12, false);
+    B b{ m, 0x1065u };
+    const u32 bark = rgb(104, 74, 46), cut = rgb(206, 166, 108), ring = rgb(176, 136, 84);
+    for (i32 row = 0; row < 3; ++row)
+        for (i32 k = 0; k < 2; ++k) {
+            const i32 y0 = row * 6, z0 = k * 6 + (row % 2 ? 1 : 0);
+            if (z0 + 4 >= 12) continue;
+            b.box(1, y0, z0, 28, y0 + 4, z0 + 4, bark);
+            for (i32 x : { 0, 29 }) {
+                b.box(x, y0, z0, x, y0 + 4, z0 + 4, cut);
+                b.box(x, y0 + 1, z0 + 1, x, y0 + 3, z0 + 3, ring);
+            }
+        }
+    return m;
+}
+
+/// Корзина с рудой: плетёная корзина, сверху — куски камня и руды.
+VoxelModel propOreBasket() {
+    VoxelModel m = make(20, 16, 20, false);
+    B b{ m, 0x0BA5u };
+    const u32 wicker = rgb(176, 136, 84), band = rgb(138, 100, 58);
+    for (i32 y = 0; y < 11; ++y)
+        for (i32 z = 0; z < 20; ++z)
+            for (i32 x = 0; x < 20; ++x) {
+                const f32 dx = (f32)x - 9.5f, dz = (f32)z - 9.5f;
+                const f32 r2 = dx * dx + dz * dz;
+                if (r2 > 81.f) continue;
+                if (r2 > 56.f || y == 0) b.put(x, y, z, y % 3 == 1 ? band : wicker);
+            }
+    // Руда горкой: серый камень, рыжие и тёмные куски.
+    b.box(3, 9, 3, 16, 10, 16, rgb(118, 112, 106));
+    b.box(5, 11, 5, 14, 12, 14, rgb(128, 122, 116));
+    b.box(7, 13, 7, 12, 13, 12, rgb(110, 104, 98));
+    b.box(4, 11, 9, 6, 12, 11, rgb(176, 104, 62));
+    b.box(12, 11, 6, 14, 13, 8, rgb(176, 104, 62));
+    b.box(9, 12, 12, 11, 14, 14, rgb(70, 72, 82));
+    return m;
+}
+
+/// Шкура на распорке у стены: рама из жердей, шкура на шнуровке.
+VoxelModel propPelts() {
+    VoxelModel m = make(26, 30, 6, false);
+    B b{ m, 0x9E17u };
+    const u32 pole = rgb(124, 90, 56), hide = rgb(170, 128, 88), cord = rgb(214, 196, 160);
+    b.box(0, 0, 0, 1, 29, 1, pole);
+    b.box(24, 0, 0, 25, 29, 1, pole);
+    b.box(0, 27, 0, 25, 28, 1, pole);
+    b.box(0, 3, 0, 25, 4, 1, pole);
+    b.box(4, 7, 2, 21, 24, 3, hide);
+    b.box(6, 5, 2, 19, 6, 3, hide);
+    b.box(6, 25, 2, 19, 25, 3, hide);
+    b.box(9, 12, 4, 16, 19, 4, rgb(150, 108, 72));           // хребет темнее
+    for (i32 y = 8; y <= 23; y += 5) {
+        b.box(2, y, 1, 3, y, 2, cord);
+        b.box(22, y, 1, 23, y, 2, cord);
+    }
+    return m;
+}
+
+/// Модель в мире ставится серединой сетки в середину блока. Вещь у
+/// стены — полка, стойка, очаг, сундук — получает сетку во всю
+/// глубину блока, а сама стоит у её края −Z: середина сетки — в
+/// середине блока, спина — у стены (как у факела в скобе).
+VoxelModel toWall(const VoxelModel& t) {
+    const i32 depth = (i32)std::lround(1.f / VOXEL);
+    if (t.sz >= depth) return t;
+    VoxelModel m = make(t.sx, t.sy, depth, false);
+    for (i32 y = 0; y < t.sy; ++y)
+        for (i32 z = 0; z < t.sz; ++z)
+            for (i32 x = 0; x < t.sx; ++x)
+                if (t.solid(x, y, z)) m.set(x, y, z, t.at(x, y, z));
+    return m;
+}
+
+struct PropModels {
+    VoxelModel m[world::PROP_COUNT];
+    PropModels() {
+        using namespace world;
+        m[PROP_TABLE - PROP_TABLE]     = propTable();
+        m[PROP_CHAIR - PROP_TABLE]     = propChair();
+        m[PROP_BENCH - PROP_TABLE]     = propBench();
+        m[PROP_BED - PROP_TABLE]       = propBed();
+        m[PROP_CHEST - PROP_TABLE]     = toWall(propChest());
+        m[PROP_SHELF - PROP_TABLE]     = toWall(propShelf());
+        m[PROP_BARREL - PROP_TABLE]    = propBarrel();
+        m[PROP_CRATE - PROP_TABLE]     = propCrate();
+        m[PROP_SACK - PROP_TABLE]      = propSack();
+        m[PROP_BUCKET - PROP_TABLE]    = propBucket();
+        m[PROP_HEARTH - PROP_TABLE]    = toWall(propHearth());
+        m[PROP_BOOKS - PROP_TABLE]     = propBooks();
+        m[PROP_DISHES - PROP_TABLE]    = propDishes();
+        m[PROP_CANDLE - PROP_TABLE]    = propCandle();
+        m[PROP_HERBS - PROP_TABLE]     = propHerbs();
+        m[PROP_TOOL_RACK - PROP_TABLE] = toWall(propToolRack());
+        m[PROP_SHEAF - PROP_TABLE]      = propSheaf();
+        m[PROP_LOG_STACK - PROP_TABLE]  = toWall(propLogStack());
+        m[PROP_ORE_BASKET - PROP_TABLE] = propOreBasket();
+        m[PROP_PELTS - PROP_TABLE]      = toWall(propPelts());
+    }
+};
+
+} // namespace
+
+const render::VoxelModel& propModel(u16 blockId) {
+    static const PropModels models;
+    static const VoxelModel none;
+    return world::isPropBlock(blockId) ? models.m[blockId - world::PROP_TABLE] : none;
+}
+
+const render::VoxelModel& placedBlockModel(u16 blockId, i32 wall) {
+    if (world::isPropBlock(blockId)) return propModel(blockId);
+    if (blockId == world::TORCH && wall >= 0) return wallTorchModel();
+    return itemModel(placedModelItem(blockId));
+}
+
 bool heldInHand(u16 itemId) {
     const ItemDef& d = items().get(itemId);
     if (!d.name) return false;
@@ -1326,20 +1745,13 @@ const render::VoxelModel& wallTorchModel() {
     return m;
 }
 
-bool placedModelBox(u16 blockId, i32 wall, glm::vec3& lo, glm::vec3& hi) {
-    const u16 item = placedModelItem(blockId);
-    if (item == ITEM_NONE) return false;
-    if (blockId != world::TORCH || wall < 0) {
-        const VoxelModel& m = itemModel(item);
-        const glm::vec3 ext = glm::vec3((f32)m.sx, (f32)m.sy, (f32)m.sz) * m.voxelSize;
-        lo = { 0.5f - ext.x * 0.5f, 0.f,   0.5f - ext.z * 0.5f };
-        hi = { 0.5f + ext.x * 0.5f, ext.y, 0.5f + ext.z * 0.5f };
-        return true;
-    }
-    // На стене — коробка самой модели, а не её сетки: сетка во всю
-    // глубину блока, а факел со скобой — у одной стены. Повёрнута так
-    // же, как модель в мире (flora.vert): x' = c·x + s·z, z' = −s·x + c·z.
-    const VoxelModel& m = wallTorchModel();
+namespace {
+
+/// Коробка самой модели, а не её сетки, повёрнутая на четверть так же,
+/// как модель в мире (flora.vert): x' = c·x + s·z, z' = −s·x + c·z.
+/// Сетка у стенных вещей и факела в скобе — во всю глубину блока, а
+/// сама модель — у одной стены.
+void rotatedModelBox(const VoxelModel& m, i32 quarter, glm::vec3& lo, glm::vec3& hi) {
     glm::ivec3 a{ m.sx, m.sy, m.sz }, b{ -1 };
     for (i32 y = 0; y < m.sy; ++y)
         for (i32 z = 0; z < m.sz; ++z)
@@ -1352,7 +1764,7 @@ bool placedModelBox(u16 blockId, i32 wall, glm::vec3& lo, glm::vec3& hi) {
     const glm::vec2 l0{ ((f32)a.x - 0.5f * (f32)m.sx) * vs, ((f32)a.z - 0.5f * (f32)m.sz) * vs };
     const glm::vec2 l1{ ((f32)(b.x + 1) - 0.5f * (f32)m.sx) * vs, ((f32)(b.z + 1) - 0.5f * (f32)m.sz) * vs };
     static constexpr i32 CS[4][2] = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } };
-    const f32 c = (f32)CS[wall & 3][0], sn = (f32)CS[wall & 3][1];
+    const f32 c = (f32)CS[quarter & 3][0], sn = (f32)CS[quarter & 3][1];
     glm::vec2 r0{ 1e9f }, r1{ -1e9f };
     for (const glm::vec2 p : { l0, l1, glm::vec2{ l0.x, l1.y }, glm::vec2{ l1.x, l0.y } }) {
         const glm::vec2 q{ c * p.x + sn * p.y, -sn * p.x + c * p.y };
@@ -1361,6 +1773,29 @@ bool placedModelBox(u16 blockId, i32 wall, glm::vec3& lo, glm::vec3& hi) {
     }
     lo = { 0.5f + r0.x, (f32)a.y * vs,       0.5f + r0.y };
     hi = { 0.5f + r1.x, (f32)(b.y + 1) * vs, 0.5f + r1.y };
+}
+
+} // namespace
+
+bool placedModelBox(u16 blockId, i32 quarter, glm::vec3& lo, glm::vec3& hi) {
+    // Вещь интерьера — по своей модели и повороту (world::propQuarter):
+    // лавка поперёк стены обводится поперёк.
+    if (world::isPropBlock(blockId)) {
+        rotatedModelBox(propModel(blockId), quarter < 0 ? 0 : quarter, lo, hi);
+        return true;
+    }
+    const u16 item = placedModelItem(blockId);
+    if (item == ITEM_NONE) return false;
+    if (blockId != world::TORCH || quarter < 0) {
+        const VoxelModel& m = itemModel(item);
+        const glm::vec3 ext = glm::vec3((f32)m.sx, (f32)m.sy, (f32)m.sz) * m.voxelSize;
+        lo = { 0.5f - ext.x * 0.5f, 0.f,   0.5f - ext.z * 0.5f };
+        hi = { 0.5f + ext.x * 0.5f, ext.y, 0.5f + ext.z * 0.5f };
+        return true;
+    }
+    // Факел на стене — коробка модели со скобой, у той стены, на
+    // которой висит.
+    rotatedModelBox(wallTorchModel(), quarter, lo, hi);
     return true;
 }
 

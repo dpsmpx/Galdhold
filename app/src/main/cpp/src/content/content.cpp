@@ -17,6 +17,7 @@
 #include "../render/flora_models.h"
 #include "../settlement/profession.h"
 #include "../world/block_types.h"
+#include "../world/prop_catalog.h"
 #include <string>
 
 namespace content {
@@ -30,6 +31,8 @@ bool registerAll(const platform::Assets& assets) {
     // Оружие — первым: предметы, мобы и жители ссылаются на него по
     // имени; предметы — до всего, что ссылается на них по ключу.
     combat::WeaponRegistry::load(assets, err);
+    // Вещи интерьеров сверяются с блоками — после них.
+    world::PropRegistry::load(assets, err);
     items::ItemRegistry::load(assets, err);
     crafting::RecipeRegistry::load(assets, err);
     mobs::MobRegistry::load(assets, err);

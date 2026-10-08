@@ -11,8 +11,9 @@
 #include "../combat/components.h"
 #include "../world/block_types.h"
 #include "../core/log.h"
-#include "../sim/keyed_random.h"
+#include "../sim/entity_key.h"
 #include "../content/random_streams.h"
+#include "../content/identity.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -172,7 +173,8 @@ u16 Spawner::lairMobId(world::LairKind kind) {
 ecs::Entity spawnMob(world::ChunkManager& world,
                      ecs::Registry& reg,
                      u16 mobId,
-                     const glm::vec3& pos)
+                     const glm::vec3& pos,
+                     u64 identity)
 {
     const MobDef& def = mobRegistry().get(mobId);
     if (def.maxHealth <= 0.f) return {};
@@ -215,7 +217,7 @@ ecs::Entity spawnMob(world::ChunkManager& world,
     });
     if (def.hostile) reg.add(e, ecs::EnemyTag{});
     reg.add(e, ecs::AIAgent{});
-    reg.add(e, MobTag{ mobId });
+    reg.add(e, MobTag{ mobId, pickArchetype(def, identity) });
 
     MobAI ai;
     ai.homePos = at;
@@ -306,7 +308,8 @@ void Spawner::updateGarrison(world::ChunkManager& world, ecs::Registry& reg,
             static const u16 KIND[3] = { MOB_SKELETON, MOB_GOBLIN, MOB_BANDIT };
             const u16 id = KIND[(h >> 24) % 3u];
             const glm::vec3 pos{ (f32)wx + 0.5f, (f32)y, (f32)wz + 0.5f };
-            if (spawnMob(world, reg, id, pos).valid()) {
+            if (spawnMob(world, reg, id, pos,
+                         content::creatureIdentity(worldSeed, sim::mix64(((u64)h << 8) ^ k))).valid()) {
                 ++placed;
                 ++mobCount_;
             }
@@ -432,7 +435,8 @@ void Spawner::updateAmbushes(world::ChunkManager& world, ecs::Registry& reg,
 
                     const u16 id = ((h >> (i * 2)) & 1) ? MOB_GOBLIN : MOB_SKELETON;
                     const glm::vec3 at{ (f32)bx + 0.5f, (f32)gy, (f32)bz + 0.5f };
-                    if (spawnMob(world, reg, id, at).valid()) {
+                    if (spawnMob(world, reg, id, at,
+                                 content::creatureIdentity(worldSeed, sim::mix64(key ^ ((u64)i << 56)))).valid()) {
                         ++mobCount_;
                         ++placed;
                     }
@@ -472,6 +476,54 @@ void Spawner::watchBosses(ecs::Registry& reg) {
             ++it;
         }
     }
+}
+
+u32 spawnGroup(world::ChunkManager& world,
+               ecs::Registry& reg,
+               u16 mobId,
+               const glm::vec3& pos,
+               u64 groupIdentity,
+               u32 count,
+               u32 room,
+               sim::Participants who,
+               f32 minDist,
+               std::vector<ecs::Entity>* placedOut)
+{
+    count = std::min({ count, (u32)GROUP_MAX, room });
+    if (count == 0) return 0;
+    if (count == 1) {
+        const ecs::Entity e = spawnMob(world, reg, mobId, pos, groupIdentity);
+        if (e.valid() && placedOut) placedOut->push_back(e);
+        return e.valid() ? 1u : 0u;
+    }
+
+    u32 placed = 0;
+    for (u32 i = 0; i < count; ++i) {
+        // Первая — в точке, остальные — на кольце в два-три блока:
+        // стая стоит вместе, но не в одной клетке.
+        glm::vec3 at = pos;
+        if (i > 0) {
+            const u64 k = content::aspectOf(groupIdentity, content::RAND_ID_GROUP_SPOT, i);
+            const f32 ang = sim::rangeOf(sim::subKey(k, 0), 0.f, 6.28318f);
+            const f32 r   = sim::rangeOf(sim::subKey(k, 1), 2.f, 3.f);
+            at += glm::vec3(std::cos(ang) * r, 0.f, std::sin(ang) * r);
+        }
+        if (i > 0 && minDist > 0.f &&
+            sim::nearestParticipantDist2(who, glm::vec3(at.x, 0.f, at.z)) < minDist * minDist)
+            continue;
+        const u64 identity = i == 0 ? groupIdentity
+                                    : content::identityKey(groupIdentity, content::ID_CREATURE, i);
+        const ecs::Entity e = spawnMob(world, reg, mobId, at, identity);
+        if (!e.valid()) continue;
+        if (placedOut) placedOut->push_back(e);
+        if (auto* tag = reg.get<MobTag>(e)) {
+            tag->group  = groupIdentity;
+            tag->member = (u8)i;
+            tag->role   = groupRoleFor(groupIdentity, i);
+        }
+        ++placed;
+    }
+    return placed;
 }
 
 void Spawner::update(world::ChunkManager& world,
@@ -551,8 +603,9 @@ void Spawner::update(world::ChunkManager& world,
             const bool blight =
                 world.generator().biomeAt(sx, sz) == world::Blight;
 
-            const u32 rv = (u32)sim::randomKey(worldSeed, content::RAND_SPAWN_KIND,
+            const u64 kindKey = sim::randomKey(worldSeed, content::RAND_SPAWN_KIND,
                                                chunkKey(cx, cz), reg.sim().tick, attempt);
+            const u32 rv = (u32)kindKey;
             const u16 id = lair.exists
                 ? lairMobId(lair.kind)
                 : mobIdForBiome(world.generator().biomeAt(sx, sz),
@@ -574,9 +627,27 @@ void Spawner::update(world::ChunkManager& world,
             if (perChunk_[ck] >= cap) continue;
 
             const glm::vec3 pos { (f32)sx + 0.5f, (f32)sy, (f32)sz + 0.5f };
-            if (spawnMob(world, reg, id, pos).valid()) {
-                perChunk_[ck]++;
-                ++mobCount_;
+            // Особь — по ключу решения о её появлении: тот же чанк, тот
+            // же такт, та же попытка — та же особь с тем же архетипом.
+            // Стайный вид появляется группой (шаг 5): размер — по ключу
+            // группы, в пределах чанка и общего предела.
+            const u64 groupId = content::creatureIdentity(worldSeed, kindKey);
+            const u32 size = def.packMax > 1
+                ? (u32)sim::betweenOf(content::aspectOf(groupId, content::RAND_ID_GROUP_SIZE),
+                                      def.packMin, def.packMax)
+                : 1u;
+            const u32 room = std::min(cap - perChunk_[ck], MAX_MOBS_TOTAL - mobCount_);
+            std::vector<ecs::Entity> placed;
+            if (const u32 n = spawnGroup(world, reg, id, pos, groupId, size, room,
+                                         who, SPAWN_RADIUS_MIN, &placed); n > 0) {
+                // Каждый — в счёт своего чанка: член стаи у края стоит
+                // уже в соседнем.
+                for (const ecs::Entity m : placed)
+                    if (const auto* mtf = reg.get<ecs::Transform>(m))
+                        perChunk_[world::ChunkCoord{
+                            (i32)std::floor(mtf->position.x / world::CHUNK_SIZE),
+                            (i32)std::floor(mtf->position.z / world::CHUNK_SIZE) }]++;
+                mobCount_ += n;
                 break;
             }
         }

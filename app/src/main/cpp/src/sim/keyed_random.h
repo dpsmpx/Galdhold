@@ -15,10 +15,14 @@
  *
  * Потоки заводит потребитель движка (у Galdhold — content/random_streams.h):
  * два разных решения об одном и том же в один такт обязаны не совпадать.
+ *
+ * Здесь — только целые и ключи, без реестра сущностей: заголовок
+ * берёт и генератор мира, которому ECS ни к чему (worldhash, worldmap,
+ * bench собираются без EnTT). Ключ решения сущности по реестру —
+ * sim/entity_key.h.
  */
 #pragma once
 #include "../core/types.h"
-#include "../ecs/registry.h"
 
 namespace sim {
 
@@ -75,12 +79,6 @@ constexpr i32 betweenOf(u64 key, i32 lo, i32 hi) {
 /// Сбылось ли с вероятностью p.
 constexpr bool chanceOf(u64 key, f32 p) {
     return p >= 1.f || (p > 0.f && unitOf(key) < p);
-}
-
-/// Ключ решения сущности в текущем такте: зерно и такт — из реестра
-/// (ecs::Registry::sim), «чей» — устойчивый номер сущности.
-inline u64 entityKey(const ecs::Registry& reg, u32 stream, ecs::Entity who, u64 what = 0) {
-    return randomKey(reg.sim().seed, stream, reg.stableId(who), reg.sim().tick, what);
 }
 
 } // namespace sim

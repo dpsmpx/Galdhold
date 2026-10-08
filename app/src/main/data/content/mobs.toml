@@ -38,6 +38,34 @@
 #   heal_amount      самолечение: сколько за раз
 #   heal_period      и как часто
 #   heal_below       ниже какой доли здоровья начинает лечиться (0.5)
+#   pack_min         сколько особей появляется вместе — от pack_min до
+#   pack_max         pack_max (не больше 4); по умолчанию 1 — одиночка.
+#                    Группа раздаёт роли (нападает, заходит сбоку, держит
+#                    дистанцию), и бьёт группа разом не больше чем
+#                    двумя — остальные ждут на кольце (mobs::GroupRole)
+#   archetypes       какие архетипы особей разрешены виду (раздел
+#                    [archetypes] ниже); особь берёт один по своему
+#                    ключу появления. Нет поля — все особи «steady»
+#
+# ---- Архетипы особей ----
+#
+# Две особи одного вида различаются не моделью, а поведением: одна
+# держит дистанцию и отходит раненой, другая бросается первой и бьётся
+# до конца, третья ждёт в засаде, четвёртая не уходит от своего места.
+# Архетип — поправки к поведению вида, а не второй вид (mobs::Archetype).
+# «steady» — без поправок, как вид вёл себя всегда; его не описывают.
+# Поля архетипа (все необязательные):
+#   aggro_mult     множитель дальности тревоги (0.3–2)
+#   flee_below     ниже какой доли здоровья отходит; 0 — до конца (0.30)
+#   keep_distance  подходит на столько блоков и выжидает hold_time
+#   hold_time      сколько секунд выжидает на дистанции (до 5)
+#   burst_mult     рывок: скорость первых полутора секунд погони (1–1.6)
+#   ambush         засада: не бродит, ждёт, пока добыча подойдёт
+#   leash          защищает место: дальше стольких блоков от дома не
+#                  гонится (0 или от 6)
+#   shy_range      мирное животное: бежит от того, кто ближе (до 16)
+#   approach_to    мирное животное: подходит посмотреть на столько
+#                  блоков (до 8)
 #
 # ---- Урон ----
 #
@@ -58,8 +86,44 @@
 # тяжёлая тварь — долго, и по одной длительности видно, с кем имеешь
 # дело.
 
+[archetypes.wary]
+# Осторожный: замечает чуть позже, подходит и выжидает, раненым
+# отходит рано. С ним есть время подготовиться.
+aggro_mult    = 0.85
+flee_below    = 0.45
+keep_distance = 4.5
+hold_time     = 2.0
+
+[archetypes.reckless]
+# Отчаянный: замечает издалека, бросается рывком и бьётся до конца.
+aggro_mult = 1.2
+flee_below = 0.0
+burst_mult = 1.25
+
+[archetypes.ambusher]
+# Засадный: не бродит, подпускает близко и бросается.
+aggro_mult = 0.6
+ambush     = true
+burst_mult = 1.4
+flee_below = 0.2
+
+[archetypes.guardian]
+# Сторож места: бьётся до конца, но от дома далеко не гонится.
+aggro_mult = 1.1
+flee_below = 0.0
+leash      = 14.0
+
+[archetypes.timid]
+# Робкое животное: убегает от подошедшего.
+shy_range = 6.0
+
+[archetypes.curious]
+# Любопытное животное: подходит посмотреть.
+approach_to = 3.0
+
 [sheep]
 name        = "Sheep"
+archetypes  = ["steady", "timid", "curious"]
 category    = "passive"
 max_health  = 8
 walk_speed  = 1.6
@@ -72,6 +136,7 @@ xp          = 12
 
 [cow]
 name        = "Cow"
+archetypes  = ["steady", "curious"]
 category    = "passive"
 max_health  = 12
 walk_speed  = 1.4
@@ -84,6 +149,7 @@ xp          = 20
 
 [chicken]
 name        = "Chicken"
+archetypes  = ["steady", "timid"]
 category    = "passive"
 max_health  = 4
 walk_speed  = 1.8
@@ -95,6 +161,9 @@ xp          = 8
 
 [wolf]
 name          = "Wolf"
+archetypes  = ["steady", "wary", "reckless", "ambusher"]
+pack_min    = 1
+pack_max    = 3
 category      = "hostile"
 max_health    = 14
 walk_speed    = 2.5
@@ -118,6 +187,7 @@ attack_shape  = "bite"
 
 [skeleton]
 name          = "Skeleton"
+archetypes  = ["steady", "guardian", "reckless"]
 category      = "hostile"
 max_health    = 18
 walk_speed    = 1.8
@@ -136,6 +206,9 @@ weapon        = "Iron Sword"
 
 [goblin]
 name          = "Goblin"
+archetypes  = ["steady", "wary", "ambusher", "reckless"]
+pack_min    = 1
+pack_max    = 3
 category      = "hostile"
 max_health    = 12
 walk_speed    = 2.4
@@ -179,6 +252,7 @@ attack_shape  = "bite"
 # переждать её, отбежав и отдышавшись, нельзя.
 [witch]
 name          = "Witch"
+archetypes  = ["steady", "wary", "guardian"]
 category      = "hostile"
 max_health    = 34
 walk_speed    = 1.5
@@ -212,6 +286,7 @@ weapon        = "Frost Wand"
 # только дракой или деревом.
 [boar]
 name          = "Boar"
+archetypes  = ["steady", "reckless", "guardian"]
 category      = "hostile"
 max_health    = 26
 walk_speed    = 1.9
@@ -235,6 +310,9 @@ attack_shape  = "bite"
 # дорогой.
 [bandit]
 name          = "Bandit"
+archetypes  = ["steady", "wary", "ambusher", "guardian"]
+pack_min    = 1
+pack_max    = 2
 category      = "hostile"
 max_health    = 30
 walk_speed    = 2.2

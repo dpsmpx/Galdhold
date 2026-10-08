@@ -23,6 +23,10 @@ constexpr const char* KEYS[BLOCK_COUNT] = {
     "thatch", "glass", "lantern", "cactus", "brick", "torch", "gravel",
     "dry_grass", "trunk", "cactus_core", "workbench", "anvil", "alchemy_table",
     "enchant_altar",
+    "prop_table", "prop_chair", "prop_bench", "prop_bed", "prop_chest", "prop_shelf",
+    "prop_barrel", "prop_crate", "prop_sack", "prop_bucket", "prop_hearth", "prop_books",
+    "prop_dishes", "prop_candle", "prop_herbs", "prop_tool_rack",
+    "prop_sheaf", "prop_log_stack", "prop_ore_basket", "prop_pelts",
 };
 static_assert(sizeof(KEYS) / sizeof(KEYS[0]) == BLOCK_COUNT, "у каждого блока — свой ключ");
 }
@@ -158,6 +162,34 @@ void registerBlockTypes() {
     // Алтарь зачарования: тёсаный камень и аметист.
     reg(ENCHANT_ALTAR,"Enchant Altar", true, true, L::None, false, 0, bcolor(150, 96, 214), bcolor(120,116,128), bcolor( 96, 92,104));
 
+    // Вещи интерьеров. Мебель твёрдая — об неё спотыкаются и на неё
+    // встают; мелочь (мешок, ведро, книги, посуда, свеча, травы) —
+    // сквозная, как факел. Прозрачные и невидимые, как станки: рисует
+    // модель (items::propModel). Свеча светит слабее факела. Цвета —
+    // щепок при сломе. Столкновение — здесь, а не в файле: мир по зерну
+    // один, загружено содержимое или нет; каталог content/props.toml с
+    // ним сверяется (PropRegistry::load).
+    reg(PROP_TABLE,    "Table",        propIsFurniture(PROP_TABLE), true, L::None, false, 0, bcolor(176,132, 84), bcolor(140,102, 62), bcolor(110, 78, 46));
+    reg(PROP_CHAIR,    "Chair",        propIsFurniture(PROP_CHAIR), true, L::None, false, 0, bcolor(168,124, 78), bcolor(132, 96, 58), bcolor(104, 74, 44));
+    reg(PROP_BENCH,    "Bench",        propIsFurniture(PROP_BENCH), true, L::None, false, 0, bcolor(160,118, 74), bcolor(126, 90, 54), bcolor(100, 70, 42));
+    reg(PROP_BED,      "Bed",          propIsFurniture(PROP_BED), true, L::None, false, 0, bcolor(196, 64, 58), bcolor(140,102, 62), bcolor(110, 78, 46));
+    reg(PROP_CHEST,    "Chest",        propIsFurniture(PROP_CHEST), true, L::None, false, 0, bcolor(150,104, 58), bcolor(120, 82, 46), bcolor( 96, 66, 38));
+    reg(PROP_SHELF,    "Shelf",        propIsFurniture(PROP_SHELF), true, L::None, false, 0, bcolor(158,116, 72), bcolor(124, 88, 52), bcolor( 98, 70, 42));
+    reg(PROP_BARREL,   "Barrel",       propIsFurniture(PROP_BARREL), true, L::None, false, 0, bcolor(150,108, 64), bcolor(120, 86, 50), bcolor( 84, 88, 98));
+    reg(PROP_CRATE,    "Crate",        propIsFurniture(PROP_CRATE), true, L::None, false, 0, bcolor(190,150, 96), bcolor(160,122, 74), bcolor(130, 98, 58));
+    reg(PROP_SACK,     "Sack",         propIsFurniture(PROP_SACK), true, L::None, false, 0, bcolor(206,186,140), bcolor(186,164,118), bcolor(160,140, 98));
+    reg(PROP_BUCKET,   "Bucket",       propIsFurniture(PROP_BUCKET), true, L::None, false, 0, bcolor(150,108, 64), bcolor(120, 86, 50), bcolor( 84, 88, 98));
+    reg(PROP_HEARTH,   "Hearth",       propIsFurniture(PROP_HEARTH), true, L::None, false, 0, bcolor(140,136,130), bcolor(118,114,108), bcolor( 96, 92, 86));
+    reg(PROP_BOOKS,    "Books",        propIsFurniture(PROP_BOOKS), true, L::None, false, 0, bcolor(150, 52, 44), bcolor( 60, 84,140), bcolor( 70,120, 60));
+    reg(PROP_DISHES,   "Dishes",       propIsFurniture(PROP_DISHES), true, L::None, false, 0, bcolor(220,214,200), bcolor(176,128, 82), bcolor(150,108, 64));
+    reg(PROP_CANDLE,   "Candle",       propIsFurniture(PROP_CANDLE), true, L::None, true,  9, bcolor(255,200,110), bcolor(236,228,206), bcolor(236,228,206));
+    reg(PROP_HERBS,    "Drying Herbs", propIsFurniture(PROP_HERBS), true, L::None, false, 0, bcolor(110,150, 70), bcolor( 90,126, 58), bcolor(150,108, 64));
+    reg(PROP_TOOL_RACK,"Tool Rack",    propIsFurniture(PROP_TOOL_RACK), true, L::None, false, 0, bcolor(150,108, 64), bcolor(120,124,134), bcolor( 96, 66, 38));
+    reg(PROP_SHEAF,    "Wheat Sheaf",  propIsFurniture(PROP_SHEAF), true, L::None, false, 0, bcolor(222,190,104), bcolor(200,166, 84), bcolor(150,120, 60));
+    reg(PROP_LOG_STACK,"Log Stack",    propIsFurniture(PROP_LOG_STACK), true, L::None, false, 0, bcolor(196,156,100), bcolor(112, 80, 50), bcolor( 96, 68, 42));
+    reg(PROP_ORE_BASKET,"Ore Basket",  propIsFurniture(PROP_ORE_BASKET), true, L::None, false, 0, bcolor(120,112,104), bcolor(170,130, 80), bcolor(130, 96, 58));
+    reg(PROP_PELTS,    "Stretched Hide", propIsFurniture(PROP_PELTS), true, L::None, false, 0, bcolor(170,128, 88), bcolor(140,102, 62), bcolor(110, 78, 46));
+
     // Щебень — между камнем и землёй и по цвету, и по светлоте:
     // осыпь под скалой обязана читаться переходом, а не пятном.
     // Крапчатый, как всё природное и разнородное.
@@ -179,6 +211,11 @@ void registerBlockTypes() {
     for (u16 id : { (u16)TRUNK, (u16)CACTUS_CORE, (u16)TORCH,
                     (u16)WORKBENCH, (u16)ANVIL, (u16)ALCHEMY_TABLE,
                     (u16)ENCHANT_ALTAR }) {
+        BlockDef d = inst.get(id);
+        d.isInvisible = 1;
+        inst.registerBlock(id, d);
+    }
+    for (u16 id = PROP_TABLE; id <= PROP_LAST; ++id) {
         BlockDef d = inst.get(id);
         d.isInvisible = 1;
         inst.registerBlock(id, d);
@@ -294,6 +331,11 @@ void registerBlockTypes() {
     harvest(ANVIL,         5.0f, Tool::Pickaxe, 1);
     // Алтарь — имущество деревни: не ломается ничем.
     harvest(ENCHANT_ALTAR, -1.f, Tool::None,    0);
+    // Мебель разбирают топором, мелочь берут рукой.
+    for (u16 id = PROP_TABLE; id <= PROP_LAST; ++id)
+        harvest(id, inst.get(id).isSolid ? 1.5f : 0.2f,
+                inst.get(id).isSolid ? Tool::Axe : Tool::None, 0);
+    harvest(PROP_HEARTH, 4.0f, Tool::Pickaxe, 1);
     // Порода: только киркой.
     harvest(STONE,     4.0f, Tool::Pickaxe, 1);
     harvest(BRICK,     5.0f, Tool::Pickaxe, 1);

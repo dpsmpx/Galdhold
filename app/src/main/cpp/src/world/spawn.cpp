@@ -2,6 +2,12 @@
  * @file spawn.cpp
  * @brief Мир: выбор точки, в которой игрок появляется впервые.
  */
+// Точка появления — часть одного мира (DECISIONS Р2): по ней игра
+// заново считает знак начала пути (start_marker.h), и сторож —
+// tools/worldhash. Строгая плавающая точка — до всех включений
+// (core/det_math.h).
+#include "../core/det_math.h"
+STRICT_FP_BEGIN
 #include "spawn.h"
 #include "features.h"
 #include "block_types.h"
@@ -116,18 +122,34 @@ SpawnReject spawnPointCheck(const TerrainGenerator& terrain, u64 worldSeed,
 }
 
 const Chunk* SpawnVoxelProbe::chunkAt(i32 cx, i32 cz) {
-    if (have_ && haveX_ == cx && haveZ_ == cz) return chunk_.get();
+    ++tick_;
+    u32 slot = 0;
+    for (u32 i = 0; i < KEEP; ++i) {
+        if (used_[i] != 0 && haveX_[i] == cx && haveZ_[i] == cz) {
+            used_[i] = tick_;
+            return chunk_[i].get();
+        }
+        // Пустой слот или тот, о котором спрашивали давнее всех.
+        if (used_[i] < used_[slot]) slot = i;
+    }
 
-    if (!chunk_) chunk_ = std::make_unique<Chunk>();
-    chunk_->coord = { cx, 0, cz };
+    if (!chunk_[slot]) chunk_[slot] = std::make_unique<Chunk>();
+    Chunk& c = *chunk_[slot];
+    c.coord = { cx, 0, cz };
 
     std::vector<TerrainGenerator::Column> cols;
     computeChunkColumns(*terrain_, cx, cz, cols);
-    generateChunkVoxels(*chunk_, *terrain_, cols.data(), seed_);
+    generateChunkVoxels(c, *terrain_, cols.data(), seed_);
 
-    haveX_ = cx; haveZ_ = cz; have_ = true;
+    haveX_[slot] = cx; haveZ_[slot] = cz; used_[slot] = tick_;
     ++built_;
-    return chunk_.get();
+    return &c;
+}
+
+u16 SpawnVoxelProbe::block(i32 wx, i32 wy, i32 wz) {
+    if (wy < 0 || wy >= CHUNK_SIZE_Y) return UNKNOWN;
+    const Chunk* c = chunkAt(wx >> 5, wz >> 5);
+    return c ? c->at(wx & 31, wy, wz & 31) : UNKNOWN;
 }
 
 bool SpawnVoxelProbe::standable(i32 wx, i32 wy, i32 wz) {

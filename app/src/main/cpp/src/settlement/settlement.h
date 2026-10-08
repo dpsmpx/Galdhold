@@ -57,6 +57,9 @@ constexpr RegionId regionOf(SettlementId id) {
     return regionId(regionOfCell(settlementX(id)), regionOfCell(settlementZ(id)));
 }
 
+/// Житель без участка: стража и селяне, кому участка не хватило, пришлые.
+constexpr u8 NO_HOUSE = 0xFF;
+
 /// Житель — запись, а не сущность.
 struct Resident {
     /// Постоянный ключ особи, npc::npcPersistentKey(sx, sz, номер). Тот
@@ -66,6 +69,12 @@ struct Resident {
     u16        npcType = 0;      ///< npc::NpcTypeId
     Profession job = Profession::Elder;
     glm::vec3  home{ 0.f };      ///< где стоит дома
+    /// Чей участок деревни — номер участка (world::villagePlots) или
+    /// NO_HOUSE. Участок раздаёт то же правило, по которому генератор
+    /// обставляет дом по хозяину (world::houseOwners). Построен ли на
+    /// участке дом (вода, дорога), решает раскладка с рельефом
+    /// (VillagePlot::built): не построен — живёт, как без дома.
+    u8         house = NO_HOUSE;
     bool       alive = true;
     /// Пришёл от соседа (шаг 4.7): в базе этого поселения его нет, и
     /// в сохранении он пишется целиком.
@@ -90,6 +99,11 @@ struct Site {
     u32      regrow = 0;   ///< прибавка за сутки, не выше max
     glm::vec3 at{ 0.f };   ///< куда ходят работать
 };
+
+/// Место опустело навсегда: взять нечего и не отрастает. По этому
+/// правилу житель уходит искать работу к соседу (переселение, шаг 4.7)
+/// и деревня нуждается в работе (situation.h).
+inline bool siteExhausted(const Site& s) { return s.amount == 0 && s.regrow == 0; }
 
 /// Дорога к поселению своего региона (world::regionRoads): по ней
 /// ходят караваны. Из базы, не хранится.
@@ -178,6 +192,20 @@ struct Settlement {
     /// Ключи жителей базы, которых здесь больше нет — ушли к соседям, по
     /// возрастанию. Из базы их убирает загрузка.
     std::vector<u64> departed;
+    /// Друзья — пары постоянных ключей жителей базы (settlement/
+    /// memory.h, pairFriends): у каждого не больше одного, взаимно. Из
+    /// базы, не хранится.
+    std::vector<std::pair<u64, u64>> friends;
+    /// Угроза деревни (situationOf().threatLevel) на сутки `day` и
+    /// последнее событие журнала `last` — память поста стражи
+    /// (npc::updateNpcs): ответ меняется с журналом и сутками, считать
+    /// его каждый такт незачем. Не хранится.
+    struct ThreatMemo {
+        u64     day = ~0ull;
+        EventId last = 0;
+        u8      level = 0;
+    };
+    mutable ThreatMemo threatMemo;
     /// Сколько суток подряд еды не хватило на всех.
     u32 hungerDays = 0;
     /// Журнал: последние JOURNAL_MAX событий поселения, по порядку.
@@ -244,6 +272,11 @@ constexpr f32 WORK_TO   = 0.70f;
 
 /// Сколько суток подряд без еды на всех, прежде чем кто-то умрёт.
 constexpr u32 STARVE_DAYS = 3;
+/// Сколько земледельцев без дома база может добавить деревне, чтобы
+/// она себя кормила (settlement::baseline). Предел — от правки
+/// контента: при земледельце, кормящем едва больше одного, их
+/// понадобились бы сотни.
+constexpr u32 FARMERS_ADDED_MAX = 16;
 /// Сколько последних событий помнит журнал поселения.
 constexpr usize JOURNAL_MAX = 64;
 
@@ -388,6 +421,7 @@ public:
     /// Построенное поселение — без постройки и без догона; nullptr —
     /// не построено (далеко от участников или забыто загрузкой).
     Settlement* find(SettlementId id);
+    const Settlement* find(SettlementId id) const;
 
     /// Время мира, до которого at() доводит поселения.
     void setTime(f64 worldSeconds) { now_ = worldSeconds; }

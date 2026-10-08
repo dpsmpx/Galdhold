@@ -1,0 +1,47 @@
+# clang-tidy для tools/hostcheck/tidy.sh: узкий набор — ошибки, видимые
+# статикой (docs/audits/TESTING_AUDIT.md, §3, п. 9). Исключённая
+# проверка — с причиной.
+Checks: >
+  -*,
+  bugprone-*,
+  performance-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-narrowing-conversions,
+  -bugprone-implicit-widening-of-multiplication-result,
+  -bugprone-integer-division,
+  -bugprone-branch-clone,
+  -bugprone-exception-escape,
+  -performance-enum-size,
+  -performance-avoid-endl,
+  -bugprone-suspicious-missing-comma,
+  -bugprone-incorrect-roundings,
+  -bugprone-misplaced-widening-cast
+# Почему исключены:
+#   easily-swappable-parameters — соседние параметры одного типа
+#     (x, y, z; ширина, высота) — норма вычислительного кода, находок
+#     тысячи, а ошибку такого рода ловят проверки;
+#   narrowing-conversions, implicit-widening-of-multiplication-result —
+#     f64 → f32, i32 → f32 и u32 × u32 в координатах и цветах намеренны
+#     и повсюду; ошибки этого рода видят санитайзер UBSan и проверки;
+#   integer-division — деление целых в сетке чанков и раскладке
+#     интерфейса намеренно;
+#   branch-clone — одинаковые ветви switch по видам («так же, как у
+#     соседа») — читаемость, а не ошибка;
+#   exception-escape — сборка без исключений (-fno-exceptions);
+#   enum-size — размер перечислений выбирается под формат сохранения и
+#     ECS, а не под память;
+#   avoid-endl — std::endl в коде не используется;
+#   suspicious-missing-comma — таблицы строк перевода
+#     (config/localization.cpp) склеивают длинную строку из соседних
+#     литералов намеренно; пропущенную запятую там ловят размер таблицы
+#     (StrKey::Count) и проверка «Таблицы строк» hostcheck;
+#   incorrect-roundings — (x + 0.5) с усечением — верное округление
+#     неотрицательного числа, а у проекта все такие места неотрицательны:
+#     альфа, проценты, доли, скорость (первый прогон, 7 октября 2026 —
+#     13 мест, проверены по одному); отрицательные округляются через
+#     floor или lround;
+#   misplaced-widening-cast — (usize)(a * b + c) у индексов малых сеток
+#     (модель до 64³ вокселей, сетка чанков вокруг игрока): i32 там не
+#     переполняется (первый прогон — 11 мест, проверены).
+WarningsAsErrors: ''
+FormatStyle: none
