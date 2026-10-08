@@ -5,7 +5,6 @@
 настоящий свет от факелов. Первый выпуск — на Android и Windows (Steam)
 (`docs/direction/DECISIONS.md`, Р2).
 
-![Build](https://github.com/dpsmpx/3D_Voxel_OpenWorld_RPG/actions/workflows/build.yml/badge.svg)
 ![Lines](https://img.shields.io/badge/lines-183k-blue)
 ![Checks](https://img.shields.io/badge/checks-6042-green)
 ![Android](https://img.shields.io/badge/Android-7.0%2B-orange)
