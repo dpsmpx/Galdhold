@@ -156,8 +156,7 @@ void UiSystem::drawMenuBackdrop(const char* title, const Rect* fit) {
     // при открытии (applyOpenMotion). HUD под меню — до этой отметки.
     const bool first = motionScrimFrom_ == MOTION_NONE;
     if (first) motionScrimFrom_ = ui_.vertexCount();
-    ui_.rect(0, 0, (f32)screenW_, (f32)screenH_,
-             withAlpha(theme::Ink, theme::ALPHA_SCRIM));
+    drawScreenScrim(theme::ALPHA_SCRIM);
     if (first) motionFrom_ = ui_.vertexCount();
     // Подложка под содержимым — панель поверх мира. Без неё пауза,
     // сумка, навыки, атрибуты, торговля, ремесло, зачарование, журнал,

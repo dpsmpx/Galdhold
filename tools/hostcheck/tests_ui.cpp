@@ -6674,6 +6674,23 @@ void testMenuToMenuKeepsBackdrop() {
               (std::string(names[i]) + ": через 120 мс содержимое видно").c_str());
     }
 
+    // Экраны со своим затемнением, без листа меню: новый мир и снимок
+    // мира. С них на экран меню — тоже без проявления с нуля (находка
+    // проверяющего, 6 октября 2026: «новый мир» → «миры» показывал живой
+    // мир главного меню на 120 мс).
+    const struct { ui::Screen from, to; const char* what; } own[] = {
+        { ui::Screen::NewWorld, ui::Screen::Worlds, "новый мир → миры" },
+        { ui::Screen::IsoSnapshot, ui::Screen::Settings, "снимок мира → настройки" },
+    };
+    for (const auto& o : own) {
+        open(o.from);
+        settle();
+        f = open(o.to);
+        check(f.scrim && f.scrimA == ui::theme::ALPHA_SCRIM && f.sheetA == ui::theme::ALPHA_PANEL,
+              (std::string(o.what) + ": затемнение и лист с первого кадра целиком").c_str());
+        settle();
+    }
+
     // Экран → игра: затемнения нет с первого кадра.
     f = open(ui::Screen::Hud);
     check(!f.scrim, "экран → игра: затемнения нет сразу");

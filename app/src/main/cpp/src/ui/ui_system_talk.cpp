@@ -69,8 +69,7 @@ void UiSystem::drawDialogueScreen(player::Player& player,
 
     // Затемняем мир слабее, чем под меню: разговор идёт В мире, а не
     // поверх него, и собеседника должно быть видно.
-    ui_.rect(0, 0, (f32)screenW_, (f32)screenH_,
-             withAlpha(theme::Ink, (u8)(theme::ALPHA_SCRIM / 2)));
+    drawScreenScrim((u8)(theme::ALPHA_SCRIM / 2));
 
     // Кто говорит: имя собеседника. Его не было — реплика висела в
     // пустоте, и понять, с кем идёт разговор, можно было только по

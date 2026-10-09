@@ -1023,8 +1023,7 @@ void UiSystem::drawGenLayersScreen() {
 }
 
 void UiSystem::drawIsoSnapshotScreen() {
-    ui_.rect(0, 0, (f32)screenW_, (f32)screenH_,
-             withAlpha(theme::Ink, theme::ALPHA_SCRIM));
+    drawScreenScrim(theme::ALPHA_SCRIM);
 
     const Rect title = layout_.menuTitle();
     ui_.text(T(StrKey::Iso_Title), title.x,
@@ -1262,8 +1261,7 @@ void UiSystem::drawIsoSnapshotScreen() {
 }
 
 void UiSystem::drawNewWorldScreen() {
-    ui_.rect(0, 0, (f32)screenW_, (f32)screenH_,
-             withAlpha(theme::Ink, theme::ALPHA_SCRIM));
+    drawScreenScrim(theme::ALPHA_SCRIM);
 
     const Rect title = layout_.menuTitle();
     ui_.text(T(StrKey::World_New), title.x,

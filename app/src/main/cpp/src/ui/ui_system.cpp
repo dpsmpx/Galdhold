@@ -400,12 +400,14 @@ void UiSystem::buildFrame(player::Player& player,
     actor_ = &player;
     world_ = &world;
     scrollMarks_.clear();
+    const bool hadScrim = scrimDrawn_;
+    scrimDrawn_ = false;
     if (screen != motionScreen_) {
-        // Затемнение было в прошлом кадре — значит, переход с экрана
-        // меню на экран меню: затемнение и лист уже на месте, и
-        // проявлять их с нуля — показать на несколько кадров светлый
-        // мир между двумя тёмными экранами.
-        motionBackdropHeld_ = motionScrimFrom_ != MOTION_NONE;
+        // Мир был затемнён в прошлом кадре — листом меню, своим
+        // затемнением экрана или окном вопроса: затемнение уже на
+        // месте, и проявлять его с нуля — показать на несколько кадров
+        // светлый мир между двумя тёмными экранами.
+        motionBackdropHeld_ = hadScrim;
         motionScreen_ = screen;
         motionAge_ = 0.f;
     }
@@ -1233,11 +1235,15 @@ f32 UiSystem::confirmNeedW() const {
          + layout_.dp(theme::PANEL_PAD_DP) * 2.f;
 }
 
+void UiSystem::drawScreenScrim(u8 alpha) {
+    ui_.rect(0, 0, (f32)screenW_, (f32)screenH_, withAlpha(theme::Ink, alpha));
+    scrimDrawn_ = true;
+}
+
 void UiSystem::drawConfirm() {
     if (!confirm.active) return;
 
-    ui_.rect(0, 0, (f32)screenW_, (f32)screenH_,
-             withAlpha(theme::Ink, theme::ALPHA_SCRIM));
+    drawScreenScrim(theme::ALPHA_SCRIM);
     // Глушитель — крышкой: касания под окном не доходят до экрана за ним.
     ui_.pushCover({ 0.f, 0.f, (f32)screenW_, (f32)screenH_ });
 
