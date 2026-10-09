@@ -714,7 +714,7 @@ void testJoystickZoneAndPinch() {
         check(pl.thirdPersonDistance == player::Player::CAM_DIST_MIN &&
               player::Player::CAM_DIST_MIN == 1.f &&
               pl.cameraMode == player::CameraMode::ThirdPerson, m);
-        // Сведение сверх метра — вид от первого лица (поручение автора
+        // Приближение сверх метра — вид от первого лица (поручение автора
         // 8 октября 2026); дрожь пальцев того же щипка его не меняет.
         pl.zoomCamera(0.85f);
         check(pl.cameraMode == player::CameraMode::FirstPerson,
@@ -726,7 +726,7 @@ void testJoystickZoneAndPinch() {
         pl.zoomCamera(1.1f);
         check(pl.cameraMode == player::CameraMode::ThirdPerson &&
               pl.thirdPersonDistance == player::Player::CAM_DIST_MIN,
-              "новый щипок врозь — снова третье лицо, на метр");
+              "новый щипок на отдаление — снова третье лицо, на метр");
         pl.pinchEnded();
         for (int i = 0; i < 10; ++i) pl.zoomCamera(2.f);
         std::snprintf(m, sizeof(m), "дальше десяти не отходит (%.2f)",
@@ -4291,11 +4291,22 @@ void testThirdPersonCrosshairRaised() {
 
     world::blocks();
     jobs::gJobs.start(1);
+    // Мир загружен: незагруженное луч камеры считает твёрдым, и камера
+    // упёрлась бы в него вплотную.
+    world::ChunkManager world(0xC0571ull, 1);
+    bool ready = false;
+    for (int i = 0; i < 500 && !ready; ++i) {
+        world.update({ 8.f, 70.f, 8.f });
+        ready = world.isReadyAt(8, 8);
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(ready, "чанк сгенерирован");
+    if (!ready) { jobs::gJobs.stop(); return; }
+    const f32 top = (f32)world.generator().surfaceHeight(8, 8) + 30.f;
     {
-        world::ChunkManager world(0xC055ull, 1);
         ecs::Registry reg;
         player::Player pl;
-        pl.init(reg, glm::vec3(0.5f, 90.f, 0.5f));
+        pl.init(reg, glm::vec3(8.5f, top, 8.5f));
         pl.thirdPersonDistance = 5.5f;
         pl.thirdPersonAimRaise = a70;
 
@@ -4323,6 +4334,48 @@ void testThirdPersonCrosshairRaised() {
                   glm::length(pl.aimOrigin() - pl.eyePosition()) < 1e-5f,
                   "от первого лица прицел — в середине, луч — из глаз");
         }
+    }
+
+    // Стена за спиной подтягивает камеру ближе — и луч прицела всё
+    // равно идёт из неё: подъём считается от того, где камера стоит, а
+    // не от того, где хотела бы стоять (находка проверяющего, 9 октября
+    // 2026: подъём от 5.5 м уводил луч у стены на полметра выше прицела).
+    {
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(8.5f, top, 8.5f));
+        pl.thirdPersonDistance = 5.5f;
+        pl.thirdPersonAimRaise = a70;
+        pl.cameraMode = player::CameraMode::ThirdPerson;
+        const f32 yaw = 0.f, pitch = 0.f;
+        // Стена в 2.5 м позади точки, через которую смотрит камера.
+        const glm::vec3 pivot0 = glm::vec3(8.5f, top, 8.5f) +
+                                 glm::vec3(0.f, pl.thirdPersonHeight, 0.f);
+        const i32 wz = (i32)std::floor(pivot0.z - 2.5f);
+        for (i32 y = (i32)pivot0.y - 4; y <= (i32)pivot0.y + 4; ++y)
+            for (i32 x = 6; x <= 10; ++x) world.setVoxel(x, y, wz, world::STONE);
+
+        pl.update(world, player::PlayerInput{}, 1.f / 60.f, yaw, pitch);
+        render::Camera cam;
+        cam.setTargetPosition(pl.controller.state().position);
+        cam.setFirstPerson(false);
+        cam.setThirdPersonDistance(pl.thirdPersonDistance);
+        cam.setThirdPersonHeight(pl.thirdPersonHeight);
+        cam.setYawPitch(yaw, pitch);
+        cam.followTarget(world, pl.lookDir());
+        const glm::vec3 pivot = pl.controller.state().position +
+                                glm::vec3(0.f, pl.thirdPersonHeight, 0.f);
+        const f32 dist = glm::length(cam.position() - pivot);
+        const glm::vec3 off = pl.aimOrigin() - cam.position();
+        const f32 miss = glm::length(off - pl.aimDir() * glm::dot(off, pl.aimDir()));
+        char m[160];
+        std::snprintf(m, sizeof(m),
+                      "стена за спиной: камера в %.2f м вместо 5.5, луч прицела мимо камеры на %.4f м",
+                      (double)dist, (double)miss);
+        check(dist < 2.5f && miss < 1e-3f, m);
+        const std::string ch = readSource("app/src/main/cpp/src/render/camera.h");
+        check(ch.find("physics::cameraBoom(") != std::string::npos,
+              "камера встаёт по тому же правилу, по которому поднят прицел");
     }
     jobs::gJobs.stop();
 

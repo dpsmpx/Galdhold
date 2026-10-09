@@ -39,4 +39,11 @@ RayHit raycastVoxels(world::VoxelWorld& world,
                      f32 maxDist,
                      RayMode mode = RayMode::Solid);
 
+/// Как далеко позади точки `pivot` (по направлению `back`) встанет
+/// камера от третьего лица, если хочет на `want`: упёрлась в твёрдое —
+/// на 0.35 м перед ним, но не ближе 0.6 м к точке. Одно правило для
+/// камеры и для прицела: луч прицела идёт из той же камеры.
+f32 cameraBoom(world::VoxelWorld& world, const glm::vec3& pivot,
+               const glm::vec3& back, f32 want);
+
 } // namespace physics

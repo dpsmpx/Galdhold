@@ -548,11 +548,12 @@ void Player::updateImpl(world::ChunkManager& world,
     // ---- Направление прицела ----
     //
     // От третьего лица прицел выше середины экрана (CROSSHAIR_RAISE):
-    // луч прицела — луч камеры через него. Камера висит на
-    // thirdPersonDistance позади точки на высоте thirdPersonHeight;
-    // луч через поднятый прицел повёрнут вверх на угол и на глубине
-    // игрока проходит выше этой точки на дальность · tg(угла) — оттуда
-    // он и начинается.
+    // луч прицела — луч камеры через него. Камера висит позади точки
+    // на высоте thirdPersonHeight — на thirdPersonDistance, а у стены
+    // ближе (physics::cameraBoom, то же правило, что у камеры); луч
+    // через поднятый прицел повёрнут вверх на угол и на глубине игрока
+    // проходит выше этой точки на дальность · tg(угла) — оттуда он и
+    // начинается.
     const f32 cp = std::cos(cameraPitch);
     const f32 sp = std::sin(cameraPitch);
     lookDir_ = { cp * sy, sp, cp * cy };
@@ -564,7 +565,10 @@ void Player::updateImpl(world::ChunkManager& world,
         const f32 raise = std::min(thirdPersonAimRaise, std::max(0.f, 1.55f - cameraPitch));
         const glm::vec3 up{ -sp * sy, cp, -sp * cy };
         aimDir_ = lookDir_ * std::cos(raise) + up * std::sin(raise);
-        aimLift_ = up * (thirdPersonDistance * std::tan(raise));
+        const glm::vec3 pivot = controller.state().position +
+                                glm::vec3(0.f, thirdPersonHeight, 0.f);
+        const f32 boom = physics::cameraBoom(world, pivot, -lookDir_, thirdPersonDistance);
+        aimLift_ = up * (boom * std::tan(raise));
     }
 
     // ---- Синхронизация ECS ----
@@ -852,8 +856,9 @@ void Player::zoomCamera(f32 factor) {
     }
     const f32 want = thirdPersonDistance * factor;
     if (want < CAM_DIST_MIN) {
-        // Ближе метра камера не подходит; сведение сверх этого копится,
-        // и сведённые ещё на FP_PINCH_IN пальцы переводят в глаза.
+        // Ближе метра камера не подходит; приближение сверх этого
+        // копится, и раздвинутые ещё на 1/FP_PINCH_IN пальцы переводят
+        // в глаза.
         pinchPast_ *= want / CAM_DIST_MIN;
         thirdPersonDistance = CAM_DIST_MIN;
         if (pinchPast_ < FP_PINCH_IN) {
