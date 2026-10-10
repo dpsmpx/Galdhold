@@ -738,6 +738,12 @@ Galdhold — `world::ChunkManager` (`world/chunk_manager.h`): тот же
 (`world::buildingNear`); колодцу не нашлось места — межа. Проверки —
 `testStartMarker`, `testFieldWellIsRespawnPoint`.
 
+Новый мир (`makeWorld`) ставит игрока в свою точку появления через
+`Player::enterWorld`: точка возвращения — она, а не колодец прежнего
+мира, счёт смертей (`ecs::DeathCount`, счёт мира) — с нуля. Сумка,
+уровень и задания переходят с игроком; так ли это должно быть — вопрос
+автору (`TODO.md`). Проверка — `testNewWorldOwnRespawn`.
+
 ### 3.2.2 Растения
 
 Рельеф из крупных блоков, растения — из вокселей в 4–8 раз мельче

@@ -841,6 +841,16 @@ glm::vec3 Player::eyePosition() const {
     return controller.state().position + glm::vec3(0.f, firstPersonEye, 0.f);
 }
 
+void Player::enterWorld(const glm::vec3& spawn) {
+    controller.setPosition(spawn);
+    if (!reg_) return;
+    if (auto* rp = reg_->get<ecs::Respawn>(entity_)) {
+        rp->point = spawn;
+        rp->set   = true;
+    }
+    if (auto* dc = reg_->get<ecs::DeathCount>(entity_)) *dc = ecs::DeathCount{};
+}
+
 
 void Player::zoomCamera(f32 factor) {
     if (!(factor > 0.f)) return;

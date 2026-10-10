@@ -1670,7 +1670,8 @@ struct Engine final : platform::App {
         for (const world::MarkerBlock& b : startMarker.blocks)
             worldDelta.recordBlock(b.x, b.y, b.z, b.block, b.was);
         registry.setService<world::StartMarker>(&startMarker);
-        if (player) player->controller.setPosition(playerSpawn);
+        // Точка возвращения и счёт смертей — этого мира, не прошлого.
+        if (player) player->enterWorld(playerSpawn);
 
         // Погода у нового мира своя, и догоняется она сразу: плавный
         // переход от погоды ПРОШЛОГО мира не имел бы смысла.

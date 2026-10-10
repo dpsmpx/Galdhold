@@ -1246,6 +1246,78 @@ void testWellIsRespawnPoint() {
 
 
 // ------------------------------------------------------------
+// Новый мир — своя точка возвращения и свой счёт смертей (долг из
+// TODO.md, проверяющий 8 октября 2026): makeWorld переносит игрока
+// со всем, что у него в карманах, но колодец и смерти — прежнего
+// мира. Без enterWorld смерть во втором мире уносила к колодцу
+// первого, а пауза показывала его счёт рядом с нулевым временем.
+// ------------------------------------------------------------
+void testNewWorldOwnRespawn() {
+    group("новый мир: своя точка возвращения и свой счёт смертей");
+
+    world::blocks();
+    items::items();
+    jobs::gJobs.start(1);
+    {
+        world::ChunkManager world(0x5EC0DDull, 1);
+        ecs::Registry reg;
+        player::Player pl;
+        const glm::vec3 first{ 0.5f, 80.f, 0.5f };
+        pl.init(reg, first);
+
+        // Прожитое в первом мире: запомненный колодец, две смерти,
+        // добыча в сумке.
+        auto* rp = reg.get<ecs::Respawn>(pl.entity());
+        auto* dc = reg.get<ecs::DeathCount>(pl.entity());
+        auto* inv = pl.inventory();
+        check(rp && dc && inv, "у игрока есть точка возвращения, счёт смертей и сумка");
+        if (!rp || !dc || !inv) { jobs::gJobs.stop(); return; }
+        rp->point = glm::vec3(120.5f, 70.f, -40.5f);
+        rp->set = true;
+        dc->value = 2;
+        inv->addItem(items::ITEM_FLINT_PICKAXE, 1);
+
+        const glm::vec3 spawn{ 300.5f, 90.f, 300.5f };
+        pl.enterWorld(spawn);
+        check(glm::length(pl.controller.state().position - spawn) < 1e-4f,
+              "игрок стоит в точке появления нового мира");
+        check(rp->set && glm::length(rp->point - spawn) < 1e-4f,
+              "точка возвращения — она же, а не колодец прежнего мира");
+        check(dc->value == 0, "счёт смертей нового мира — с нуля");
+        check(inv->countOf(items::ITEM_FLINT_PICKAXE) == 1,
+              "сумка переехала вместе с игроком");
+
+        // Смерть во втором мире возвращает к его точке появления.
+        pl.controller.setPosition(spawn + glm::vec3(30.f, 0.f, 30.f));
+        auto* hp = reg.get<ecs::Health>(pl.entity());
+        check(hp != nullptr, "здоровье есть");
+        if (hp) {
+            hp->current = 0.f;
+            bool back = false;
+            for (int i = 0; i < 60 * 6 && !back; ++i) {
+                pl.update(world, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+                if (pl.justRespawned) back = true;
+            }
+            const glm::vec3 now = pl.controller.state().position;
+            char m[160];
+            std::snprintf(m, sizeof(m),
+                          "смерть во втором мире — к его точке появления (до неё %.2f м)",
+                          (double)glm::length(glm::vec2(now.x - spawn.x, now.z - spawn.z)));
+            check(back && glm::length(glm::vec2(now.x - spawn.x, now.z - spawn.z)) < 1.f, m);
+            check(dc->value == 1, "и считается уже в счёт нового мира");
+        }
+    }
+    jobs::gJobs.stop();
+
+    const std::string mc = readSource("app/src/main/cpp/src/main.cpp");
+    const size_t mw = mc.find("void makeWorld(u64 seed)");
+    const size_t ew = mc.find("player->enterWorld(playerSpawn)", mw);
+    const size_t end = mc.find("void createWorld(", mw);
+    check(mw != std::string::npos && ew != std::string::npos && ew < end,
+          "makeWorld переводит игрока в новый мир через enterWorld");
+}
+
+// ------------------------------------------------------------
 // Полевой колодец у точки появления — колодец (ROADMAP, «Знак начала
 // пути», шаг 2): подошёл — запомнил, смерть возвращает к нему. Стоя
 // в точке появления, колодца не коснуться: к нему надо подойти.

@@ -152,6 +152,7 @@ void testNpcsVaryBetweenIndividuals();
 void testLocomotionStatesAndTransitions();
 void testWellIsRespawnPoint();
 void testFieldWellIsRespawnPoint();
+void testNewWorldOwnRespawn();
 void testForestGroves();
 void testRoadConnectsVillages();
 void testCourierWalksTheRoad();
@@ -489,6 +490,7 @@ int main(int argc, char** argv) {
     RUN(testLocomotionStatesAndTransitions);
     RUN(testWellIsRespawnPoint);
     RUN(testFieldWellIsRespawnPoint);
+    RUN(testNewWorldOwnRespawn);
     RUN(testForestGroves);
     RUN(testRoadConnectsVillages);
     RUN(testCourierWalksTheRoad);
