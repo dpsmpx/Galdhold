@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Фон иконки: глубокий сине-серый, как небо в игре на рассвете -->
-    <color name="ic_launcher_background">#1B2733</color>
+    <!-- Фон иконки: белый, как у логотипа «GH» (drawable/ic_launcher_foreground.xml) -->
+    <color name="ic_launcher_background">#FFFFFF</color>
     <!-- Фон окна до первого кадра и экрана загрузки: ui::theme::Ink
          (ui/ui_theme.h). Свериться с ним — проверка hostcheck. -->
     <color name="loading_background">#0E1219</color>
