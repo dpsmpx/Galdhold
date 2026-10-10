@@ -337,7 +337,7 @@ void NpcSpawner::update(world::ChunkManager& world,
 
             // Не заселяем деревню, до которой далеко всем.
             if (home->residents.empty() ||
-                sim::nearestParticipantDist2(who, home->residents[0].home) > SPAWN_DIST * SPAWN_DIST)
+                sim::nearestParticipantDist2(who, home->residents[0].home) > spawnDist() * spawnDist())
                 continue;
 
             // Каждый живой житель — ровно одна сущность. Раньше деревню
@@ -410,7 +410,7 @@ void NpcSpawner::update(world::ChunkManager& world,
         for (const settlement::CaravanView& c : roads) {
             if (present.count(c.key)) continue;
             const glm::vec3 p = c.position();
-            if (sim::nearestParticipantDist2(who, p) > SPAWN_DIST * SPAWN_DIST) continue;
+            if (sim::nearestParticipantDist2(who, p) > spawnDist() * spawnDist()) continue;
             const i32 bx = (i32)std::floor(p.x), bz = (i32)std::floor(p.z);
             if (!world.findChunk(bx >> 5, bz >> 5)) continue;
             // Земля — настоящая, а не расчётная: у реки и в ложбине она
@@ -429,7 +429,7 @@ void NpcSpawner::update(world::ChunkManager& world,
         for (const settlement::MigrantView& m : walkers) {
             if (present.count(m.key)) continue;
             const glm::vec3 p = m.position();
-            if (sim::nearestParticipantDist2(who, p) > SPAWN_DIST * SPAWN_DIST) continue;
+            if (sim::nearestParticipantDist2(who, p) > spawnDist() * spawnDist()) continue;
             const i32 bx = (i32)std::floor(p.x), bz = (i32)std::floor(p.z);
             if (!world.findChunk(bx >> 5, bz >> 5)) continue;
             i32 gy = world.generator().surfaceHeight(bx, bz);
@@ -453,7 +453,7 @@ void NpcSpawner::update(world::ChunkManager& world,
             if (!ai || !tf) continue;
 
             // Уходит тот, кто далеко от всех участников.
-            if (sim::nearestParticipantDist2(who, tf->position) > DESPAWN_DIST * DESPAWN_DIST)
+            if (sim::nearestParticipantDist2(who, tf->position) > despawnDist() * despawnDist())
                 toRemove.push_back(e);
         }
         for (auto e : toRemove) {

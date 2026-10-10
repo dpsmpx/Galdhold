@@ -79,6 +79,20 @@ public:
 
     u32 mobCount() const { return mobCount_; }
 
+    /// ---- «Шире живой мир» (тяжёлая нагрузка, ROADMAP 3.5.3) ----
+    ///
+    /// Круг, в котором твари появляются и живут, — в WIDE_SCALE раз
+    /// шире; общий предел — под во столько же раз большую в квадрате
+    /// площадь, густота на чанк — в WIDE_SCALE раз. Решения те же и по
+    /// тем же ключам (Р2): шире — только круг и пределы. Выключил —
+    /// лишние уходят обычным деспавном.
+    static constexpr u32 WIDE_SCALE = 2;
+    void setWide(bool on) { wide_ = on; }
+    bool wide() const     { return wide_; }
+    f32 spawnRadius() const   { return SPAWN_RADIUS * (wide_ ? (f32)WIDE_SCALE : 1.f); }
+    f32 despawnRadius() const { return DESPAWN_RADIUS * (wide_ ? (f32)WIDE_SCALE : 1.f); }
+    u32 maxMobsTotal() const  { return MAX_MOBS_TOTAL * (wide_ ? WIDE_SCALE * WIDE_SCALE : 1u); }
+
     /// ---- Боссы ----
     ///
     /// Босс стоит в подземелье, пока его не убьют: уход игрока его не
@@ -145,6 +159,14 @@ private:
     static constexpr f32 SPAWN_RADIUS       = 40.f;
     static constexpr f32 SPAWN_RADIUS_MIN   = 16.f;
     static constexpr f32 DESPAWN_RADIUS     = 64.f;
+    /// Ширь не выводит круг за выбор чанка (±3 от участника) и за
+    /// забывание счёта по чанкам (десять чанков).
+    static_assert(SPAWN_RADIUS * WIDE_SCALE <= 3.f * 32.f &&
+                  DESPAWN_RADIUS * WIDE_SCALE < 10.f * 32.f, "шире живой мир — в пределах выбора чанка");
+    bool wide_ = false;
+    u32 perChunkCap(bool lair) const {
+        return (lair ? MAX_MOBS_PER_LAIR_CHUNK : MAX_MOBS_PER_CHUNK) * (wide_ ? WIDE_SCALE : 1u);
+    }
 
     /// ---- Засады ----
     ///

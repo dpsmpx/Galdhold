@@ -360,11 +360,13 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
     }
     // Под кнопкой — что она раскрывает: тумблер на каждую крайнюю
     // настройку. Личные, как сама кнопка; выключение кнопки их выбор не
-    // стирает (GraphicsSettings::heavyFarView, heavyFullDetail).
+    // стирает (GraphicsSettings::heavyFarView, heavyFullDetail,
+    // heavyWideWorld).
     {
         static constexpr struct { GfxRow row; StrKey label; bool cfg::GraphicsSettings::* flag; } HEAVY[] = {
             { GfxRow::HeavyFarView,    StrKey::Gfx_HeavyFarView,    &cfg::GraphicsSettings::heavyFarView },
             { GfxRow::HeavyFullDetail, StrKey::Gfx_HeavyFullDetail, &cfg::GraphicsSettings::heavyFullDetail },
+            { GfxRow::HeavyWideWorld,  StrKey::Gfx_HeavyWideWorld,  &cfg::GraphicsSettings::heavyWideWorld },
         };
         for (const auto& h : HEAVY) {
             const Rect r = G.rows[(u32)h.row];
@@ -382,7 +384,6 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
     // пометкой «позже», как будущий синтез речи, и касаний не берёт.
     {
         static constexpr struct { GfxRow row; StrKey label; } LATER[] = {
-            { GfxRow::HeavyWideWorld,  StrKey::Gfx_HeavyWideWorld },
             { GfxRow::HeavyVoice,      StrKey::Gfx_HeavyVoice },
         };
         for (const auto& l : LATER) {

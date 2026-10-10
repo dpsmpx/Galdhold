@@ -559,6 +559,35 @@ void testLairHoldsOneBeast() {
     check(inside > 5, "днём в логове появляются звери, а не пустота");
     check(wrongInside == 0, "и все они одного рода — рода логова");
 
+    // ---- 3а. «Шире живой мир» (тяжёлая нагрузка, ROADMAP 3.5.3) ----
+    //
+    // Тварь в сотне блоков от участника: в обычном круге (64) уходит,
+    // в широком (128) живёт. Пределы шире — во столько же раз.
+    {
+        check(!spawner.wide() && spawner.spawnRadius() == 40.f && spawner.despawnRadius() == 64.f &&
+                  spawner.maxMobsTotal() == 60,
+              "по умолчанию — обычный круг и предел");
+        spawner.setWide(true);
+        check(spawner.spawnRadius() == 80.f && spawner.despawnRadius() == 128.f &&
+                  spawner.maxMobsTotal() == 240,
+              "шире — круг вдвое, предел под вчетверо большую площадь");
+        ecs::Entity probe{};
+        glm::vec3 at{ 0.f };
+        {
+            auto& pool = reg.pool<mobs::MobTag>();
+            for (usize i = 0; i < pool.size() && probe == ecs::Entity{}; ++i) {
+                const ecs::Entity e = pool.entityAt((u32)i);
+                if (const auto* tf = reg.get<ecs::Transform>(e)) { probe = e; at = tf->position; }
+            }
+        }
+        const glm::vec3 far = at + glm::vec3(100.f, 0.f, 0.f);
+        spawner.update(world, nextTick(reg), sim::one({ ecs::Entity{}, far }), day, SEED, 2.1f);
+        check(probe != ecs::Entity{} && reg.alive(probe), "шире — тварь в сотне блоков живёт");
+        spawner.setWide(false);
+        spawner.update(world, nextTick(reg), sim::one({ ecs::Entity{}, far }), day, SEED, 2.1f);
+        check(!reg.alive(probe), "выключено — уходит обычным деспавном");
+    }
+
     // ---- 4. Игрок узнаёт, куда попал ----
     ecs::Registry preg;
     player::Player pl;

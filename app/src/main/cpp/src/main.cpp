@@ -3071,7 +3071,11 @@ struct Engine final : platform::App {
         const ecs::Entity self = player->entity();
 
         sysT0 = dbg::now();   // список участников — копейки, ни к чему не относим
+        // «Шире живой мир» (тяжёлая нагрузка) — настройка этого
+        // устройства: до кооператива хост и игрок — одно.
+        const bool wide = cfg::settingsConst().graphics.wideWorld();
         if (spawner) {
+            spawner->setWide(wide);
             spawner->update(*world, registry, participants_, dayCycle, worldSeed, dt);
             mobs::updateMobs(*world, registry, participants_, dt);
         }
@@ -3080,6 +3084,7 @@ struct Engine final : platform::App {
             // Поселения рядом с участниками живут по часам мира: за
             // прошедшие сутки едят, работают и голодают (settlement::advance).
             npcSpawner->settlements().setTime(dayCycle.worldSeconds());
+            npcSpawner->setWide(wide);
             npcSpawner->update(*world, registry, participants_, worldSeed, dt);
             npc::updateNpcs(*world, registry, participants_, dayCycle, dt);
         }

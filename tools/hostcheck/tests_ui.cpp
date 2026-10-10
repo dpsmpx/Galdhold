@@ -4133,12 +4133,13 @@ void testFrameFloorWiring() {
 }
 
 // ------------------------------------------------------------
-// «Разрешить тяжёлую нагрузку» (ROADMAP 3.5.3, шаги 2–5; исключение
+// «Разрешить тяжёлую нагрузку» (ROADMAP 3.5.3, шаги 2–6; исключение
 // Р15): красная кнопка во вкладке «Графика». Включается только через
 // вопрос, выключается сразу; строки под ней видны, только пока она
-// включена, и соседние группы с места не сдвигают; «Дальше предела» и
-// «Без упрощения вдали» — тумблеры (шаги 4–5); пока она включена, страж
-// 30 кадров и автонастройка молчат, и плашка это говорит.
+// включена, и соседние группы с места не сдвигают; «Дальше предела»,
+// «Без упрощения вдали» и «Шире живой мир» — тумблеры (шаги 4–6); пока
+// она включена, страж 30 кадров и автонастройка молчат, и плашка это
+// говорит.
 // ------------------------------------------------------------
 void testHeavyLoadButton() {
     group("тяжёлая нагрузка: кнопка, вопрос, строки под ней, порог снят");
@@ -4222,6 +4223,15 @@ void testHeavyLoadButton() {
         rig.tap([&] { return rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyFullDetail); });
         check(g.heavyFullDetail, "второе касание — снова включён");
     }
+    // «Шире живой мир» — тумблер.
+    {
+        check(g.heavyWideWorld && g.wideWorld(), "«Шире живой мир» включён");
+        reveal(ui::GfxRow::HeavyWideWorld);
+        rig.tap([&] { return rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyWideWorld); });
+        check(!g.heavyWideWorld && !g.wideWorld(), "касание — выключен");
+        rig.tap([&] { return rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyWideWorld); });
+        check(g.heavyWideWorld, "второе касание — снова включён");
+    }
     // Пока шага нет, строка видна, но касаний не берёт.
     {
         reveal(ui::GfxRow::HeavyVoice);
@@ -4246,7 +4256,7 @@ void testHeavyLoadButton() {
     rig.tap([&] { return rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyLoad); });
     check(!g.heavyLoad && !rig.sys.confirm.active, "выключение — сразу, без вопроса");
     check(g.heavyFarView && g.viewDistanceMax() == 20 && g.heavyFullDetail &&
-              g.objectDetailNow() == g.objectDetail,
+              g.objectDetailNow() == g.objectDetail && g.heavyWideWorld && !g.wideWorld(),
           "выключение кнопки — обычные пределы, выбор тумблеров цел");
 
     // Файл настроек помнит выбор.
@@ -4256,11 +4266,12 @@ void testHeavyLoadButton() {
         a.graphics.heavyLoad = true;
         a.graphics.heavyFarView = false;
         a.graphics.heavyFullDetail = false;
+        a.graphics.heavyWideWorld = false;
         check(a.save(path), "настройки записаны");
         config::Settings b;
         check(b.load(path) && b.graphics.heavyLoad, "heavy_load прочитан обратно");
-        check(!b.graphics.heavyFarView && !b.graphics.heavyFullDetail,
-              "heavy_far_view и heavy_full_detail прочитаны обратно");
+        check(!b.graphics.heavyFarView && !b.graphics.heavyFullDetail && !b.graphics.heavyWideWorld,
+              "heavy_far_view, heavy_full_detail и heavy_wide_world прочитаны обратно");
         std::remove(path.c_str());
     }
 

@@ -535,7 +535,7 @@ void Spawner::updateRaid(world::ChunkManager& world, ecs::Registry& reg,
         const u32 n = spawnGroup(world, reg, MOB_WOLF,
                                  glm::vec3((f32)bx + 0.5f, (f32)gy, (f32)bz + 0.5f),
                                  sim::mix64(key ^ worldSeed), RAID_SIZE,
-                                 MAX_MOBS_TOTAL > mobCount_ ? MAX_MOBS_TOTAL - mobCount_ : 0u,
+                                 maxMobsTotal() > mobCount_ ? maxMobsTotal() - mobCount_ : 0u,
                                  who, 6.f, &placed);
         // Нападение считается начатым, только если из него кто-то
         // вышел: как и у засады.
@@ -655,7 +655,7 @@ void Spawner::update(world::ChunkManager& world,
     mobCount_ = (u32)reg.pool<MobTag>().size();
 
     spawnTimer_ += dt;
-    if (spawnTimer_ >= 0.5f && mobCount_ < MAX_MOBS_TOTAL && !who.empty()) {
+    if (spawnTimer_ >= 0.5f && mobCount_ < maxMobsTotal() && !who.empty()) {
         spawnTimer_ = 0.f;
         const bool night = day.isNight();
 
@@ -681,7 +681,7 @@ void Spawner::update(world::ChunkManager& world,
             world::ChunkCoord ck{ cx, cz };
             // Предел на чанк здесь общий; логово поднимает его ниже,
             // когда уже известно, что точка в него попала.
-            if (perChunk_[ck] >= MAX_MOBS_PER_LAIR_CHUNK) continue;
+            if (perChunk_[ck] >= perChunkCap(true)) continue;
 
             i32 sx = 0, sy = 0, sz = 0;
             if (!findSpawnSpot(world, cx, cz,
@@ -695,7 +695,7 @@ void Spawner::update(world::ChunkManager& world,
             const f32 ddx = (f32)sx - playerPos.x;
             const f32 ddz = (f32)sz - playerPos.z;
             const f32 dd  = std::sqrt(ddx * ddx + ddz * ddz);
-            if (dd > SPAWN_RADIUS) continue;
+            if (dd > spawnRadius()) continue;
             if (sim::nearestParticipantDist2(who, glm::vec3((f32)sx, 0.f, (f32)sz))
                 < SPAWN_RADIUS_MIN * SPAWN_RADIUS_MIN) continue;
 
@@ -737,8 +737,7 @@ void Spawner::update(world::ChunkManager& world,
             // Густота: в логове зверья больше, чем в чистом поле, —
             // иначе «область, где водится волк» ничем не отличается
             // от поля, по которому изредка пробегает волк.
-            const u32 cap = (lair.exists || blight) ? MAX_MOBS_PER_LAIR_CHUNK
-                                                    : MAX_MOBS_PER_CHUNK;
+            const u32 cap = perChunkCap(lair.exists || blight);
             if (perChunk_[ck] >= cap) continue;
 
             const glm::vec3 pos { (f32)sx + 0.5f, (f32)sy, (f32)sz + 0.5f };
@@ -751,7 +750,7 @@ void Spawner::update(world::ChunkManager& world,
                 ? (u32)sim::betweenOf(content::aspectOf(groupId, content::RAND_ID_GROUP_SIZE),
                                       def.packMin, def.packMax)
                 : 1u;
-            const u32 room = std::min(cap - perChunk_[ck], MAX_MOBS_TOTAL - mobCount_);
+            const u32 room = std::min(cap - perChunk_[ck], maxMobsTotal() - mobCount_);
             std::vector<ecs::Entity> placed;
             if (const u32 n = spawnGroup(world, reg, id, pos, groupId, size, room,
                                          who, SPAWN_RADIUS_MIN, &placed); n > 0) {
@@ -796,7 +795,7 @@ void Spawner::update(world::ChunkManager& world,
 
             // Уходит тот, кто далеко от всех участников.
             if (sim::nearestParticipantDist2(who, tf->position) >
-                DESPAWN_RADIUS * DESPAWN_RADIUS) {
+                despawnRadius() * despawnRadius()) {
                 toRemove.push_back(e);
             }
         }

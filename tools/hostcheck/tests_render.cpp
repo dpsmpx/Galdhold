@@ -1806,6 +1806,16 @@ void testGraphicsSettingsModel() {
         check(g.objectDetail == ObjectDetail::High && g.isValid(), "и сходит до High");
     }
 
+    // ---- 2г. «Шире живой мир» — только под кнопкой ----
+    {
+        GraphicsSettings g;
+        check(g.heavyWideWorld && !g.wideWorld(), "кнопка выключена — мир обычный");
+        g.heavyLoad = true;
+        check(g.wideWorld(), "кнопка и тумблер — шире");
+        g.heavyWideWorld = false;
+        check(!g.wideWorld(), "тумблер выключен — обычный");
+    }
+
     // ---- 3. Пресеты ставят свои значения и честно дешевеют сверху вниз ----
     {
         GraphicsSettings lo, mid, hi;
@@ -1865,7 +1875,7 @@ void testGraphicsSettingsModel() {
         g.antiAliasing = AntiAliasing::Msaa4; g.entityDistance = EntityDistance::Short;
         g.objectDetail = ObjectDetail::Low; g.autoTune = false; g.tuneDepth = 3;
         g.viewDistanceLimit = 27; g.worldMemoryMb = 700;
-        g.heavyFarView = false; g.heavyFullDetail = false;
+        g.heavyFarView = false; g.heavyFullDetail = false; g.heavyWideWorld = false;
         g.viewDistanceFarLimit = 41; g.worldMemoryFarMb = 1900;
         check(s.save(path), "настройки графики записаны");
         Settings back;
@@ -1882,7 +1892,7 @@ void testGraphicsSettingsModel() {
               b.autoTune == g.autoTune && b.tuneDepth == g.tuneDepth &&
               b.viewDistanceLimit == g.viewDistanceLimit &&
               b.worldMemoryMb == g.worldMemoryMb && b.heavyFarView == g.heavyFarView &&
-              b.heavyFullDetail == g.heavyFullDetail &&
+              b.heavyFullDetail == g.heavyFullDetail && b.heavyWideWorld == g.heavyWideWorld &&
               b.viewDistanceFarLimit == g.viewDistanceFarLimit &&
               b.worldMemoryFarMb == g.worldMemoryFarMb,
               "все параметры графики и итог замера пережили запись и чтение");
