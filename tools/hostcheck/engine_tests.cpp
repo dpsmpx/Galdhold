@@ -3154,11 +3154,19 @@ void testViewRangeWithinMemory() {
     {
         check(render::Camera::farPlaneFor(7) == render::Camera::FAR_PLANE_MIN,
               "ближняя дальность — плоскость прежняя, 512 блоков");
-        bool beyondFog = true;
-        for (i32 r = 1; r <= 64; ++r)
-            if (!(render::Camera::farPlaneFor(r) > (f32)r * (f32)world::CHUNK_SIZE * 0.94f))
-                beyondFog = false;
-        check(beyondFog, "плоскость дальше конца тумана: всё, что она режет, уже скрыто");
+        // Камера — где угодно в своём чанке, чанк круга — любой: самый
+        // дальний угол чанка на краю круга обязан быть ближе плоскости.
+        bool covers = true;
+        for (i32 r = 1; r <= 64 && covers; ++r) {
+            const f32 plane = render::Camera::farPlaneFor(r);
+            for (i32 dz = -r; dz <= r; ++dz)
+                for (i32 dx = -r; dx <= r; ++dx) {
+                    if (dx * dx + dz * dz > r * r) continue;
+                    const f32 ax = (f32)(std::abs(dx) + 1), az = (f32)(std::abs(dz) + 1);
+                    if (std::sqrt(ax * ax + az * az) * (f32)world::CHUNK_SIZE > plane) covers = false;
+                }
+        }
+        check(covers, "дальний угол любого чанка круга подгрузки — ближе дальней плоскости");
         render::Camera cam;
         math::AABB box;
         const glm::vec3 at = cam.position() + cam.forward() * 900.f;

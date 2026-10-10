@@ -10,6 +10,7 @@
 #include "../world/day_cycle.h"
 #include "../world/features.h"
 #include "../sim/participants.h"
+#include "../content/living_range.h"
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -84,9 +85,9 @@ public:
     /// Круг, в котором твари появляются и живут, — в WIDE_SCALE раз
     /// шире; общий предел — под во столько же раз большую в квадрате
     /// площадь, густота на чанк — в WIDE_SCALE раз. Решения те же и по
-    /// тем же ключам (Р2): шире — только круг и пределы. Выключил —
-    /// лишние уходят обычным деспавном.
-    static constexpr u32 WIDE_SCALE = 2;
+    /// тем же ключам (DECISIONS.md, раздел 4): шире — только круг и
+    /// пределы. Выключил — лишние уходят обычным деспавном.
+    static constexpr u32 WIDE_SCALE = content::WIDE_WORLD_SCALE;
     void setWide(bool on) { wide_ = on; }
     bool wide() const     { return wide_; }
     f32 spawnRadius() const   { return SPAWN_RADIUS * (wide_ ? (f32)WIDE_SCALE : 1.f); }
@@ -159,10 +160,14 @@ private:
     static constexpr f32 SPAWN_RADIUS       = 40.f;
     static constexpr f32 SPAWN_RADIUS_MIN   = 16.f;
     static constexpr f32 DESPAWN_RADIUS     = 64.f;
-    /// Ширь не выводит круг за выбор чанка (±3 от участника) и за
-    /// забывание счёта по чанкам (десять чанков).
-    static_assert(SPAWN_RADIUS * WIDE_SCALE <= 3.f * 32.f &&
-                  DESPAWN_RADIUS * WIDE_SCALE < 10.f * 32.f, "шире живой мир — в пределах выбора чанка");
+    /// Чанк для твари выбирается не дальше стольких чанков от участника.
+    static constexpr i32 SPAWN_PICK_CHUNKS  = 3;
+    /// Счёт тварей по чанкам забывается дальше стольких чанков от всех.
+    static constexpr i32 COUNT_FORGET_CHUNKS = 10;
+    /// Ширь не выводит круг за выбор чанка и за забывание счёта.
+    static_assert(SPAWN_RADIUS * WIDE_SCALE <= (f32)(SPAWN_PICK_CHUNKS * world::CHUNK_SIZE) &&
+                  DESPAWN_RADIUS * WIDE_SCALE < (f32)(COUNT_FORGET_CHUNKS * world::CHUNK_SIZE),
+                  "шире живой мир — в пределах выбора чанка и счёта по чанкам");
     bool wide_ = false;
     u32 perChunkCap(bool lair) const {
         return (lair ? MAX_MOBS_PER_LAIR_CHUNK : MAX_MOBS_PER_CHUNK) * (wide_ ? WIDE_SCALE : 1u);
