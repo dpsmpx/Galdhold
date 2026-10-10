@@ -438,6 +438,28 @@ inline bool hasLatin(const char* s) {
     return false;
 }
 
+// Довести мир до готовности в точке (x, z): ждать, пока подгрузка
+// идёт, а не сколько-то по часам. Под санитайзерами и счётчиками
+// покрытия (run.sh --coverage) сборка в разы медленнее, и окно «1200 ×
+// 5 мс» кончалось раньше подгрузки (TODO.md, долг, 7 октября 2026).
+// Отказ — только когда подгрузка встала: две тысячи шагов подряд
+// (10 с) не выполнено ни одной задачи и не сменилось число задач в
+// пути.
+inline bool loadUntilReady(world::ChunkManager& w, const glm::vec3& at, i32 x, i32 z) {
+    u64 done = jobs::gJobs.jobsDone();
+    usize inFlight = w.pendingJobs();
+    for (int still = 0; still < 2000;) {
+        w.update(at);
+        if (w.isReadyAt(x, z) && w.pendingJobs() == 0) return true;
+        const u64 d = jobs::gJobs.jobsDone();
+        const usize f = w.pendingJobs();
+        if (d != done || f != inFlight) { done = d; inFlight = f; still = 0; }
+        else ++still;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return false;
+}
+
 // Довести мир до готовности вокруг колодца.
 //
 // Ставить факел в ещё не порождённый чанк бессмысленно: генерация
