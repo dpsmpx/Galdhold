@@ -35,7 +35,12 @@ enum class LightQuality      : u8 { Off = 0, Low, High, Count };
 enum class ShadowQuality     : u8 { Off = 0, Low, Medium, High, Count };
 enum class AntiAliasing      : u8 { Off = 0, Fxaa, Msaa2, Msaa4, Count };
 enum class EntityDistance    : u8 { Short = 0, Normal, Long, Count };
-enum class ObjectDetail      : u8 { Low = 0, High, Count };
+/// Full — без ступеней детальности: полная модель на любом расстоянии.
+/// Одна настройка для «Максимума» (ROADMAP 3.5.1) и тумблера тяжёлой
+/// нагрузки «Без упрощения вдали» (3.5.3); выбрать её в списке — с
+/// «Максимумом», до него её даёт только тяжёлая нагрузка
+/// (GraphicsSettings::objectDetailNow).
+enum class ObjectDetail      : u8 { Low = 0, High, Full, Count };
 
 /// Пределы числовых параметров.
 constexpr f32 FOV_MIN = 50.f, FOV_MAX = 100.f, FOV_DEFAULT = 70.f;
@@ -98,6 +103,9 @@ struct GraphicsSettings {
     /// устройства (viewDistanceFarLimit) вместо обычного, тени дальше
     /// (SHADOW_FAR_SCALE).
     bool              heavyFarView   = true;
+    /// «Без упрощения вдали»: растения и камни — полной моделью на любом
+    /// расстоянии (ObjectDetail::Full поверх выбранной детализации).
+    bool              heavyFullDetail = true;
 
     // ---- входят в пресет ----
     //
@@ -140,6 +148,11 @@ struct GraphicsSettings {
 
     /// Действует ли сейчас «Дальше предела»: тумблер и кнопка.
     bool farView() const { return heavyLoad && heavyFarView; }
+    /// Детализация объектов сейчас: «Без упрощения вдали» — Full, иначе
+    /// выбранная.
+    ObjectDetail objectDetailNow() const {
+        return heavyLoad && heavyFullDetail ? ObjectDetail::Full : objectDetail;
+    }
     /// Предел ползунка дальности сейчас.
     i32 viewDistanceMax() const;
     /// Потолок памяти мира сейчас, МБ; 0 — по умолчанию мира.

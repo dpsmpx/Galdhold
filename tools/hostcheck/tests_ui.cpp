@@ -4133,12 +4133,12 @@ void testFrameFloorWiring() {
 }
 
 // ------------------------------------------------------------
-// «Разрешить тяжёлую нагрузку» (ROADMAP 3.5.3, шаги 2–4; исключение
+// «Разрешить тяжёлую нагрузку» (ROADMAP 3.5.3, шаги 2–5; исключение
 // Р15): красная кнопка во вкладке «Графика». Включается только через
 // вопрос, выключается сразу; строки под ней видны, только пока она
-// включена, и соседние группы с места не сдвигают; «Дальше предела» —
-// тумблер (шаг 4); пока она включена, страж 30 кадров и автонастройка
-// молчат, и плашка это говорит.
+// включена, и соседние группы с места не сдвигают; «Дальше предела» и
+// «Без упрощения вдали» — тумблеры (шаги 4–5); пока она включена, страж
+// 30 кадров и автонастройка молчат, и плашка это говорит.
 // ------------------------------------------------------------
 void testHeavyLoadButton() {
     group("тяжёлая нагрузка: кнопка, вопрос, строки под ней, порог снят");
@@ -4211,6 +4211,17 @@ void testHeavyLoadButton() {
         rig.tap([&] { return rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyFarView); });
         check(g.heavyFarView && g.viewDistanceMax() == 48, "второе касание — снова включён");
     }
+    // «Без упрощения вдали» — тумблер: полная модель на любом расстоянии.
+    {
+        check(g.heavyFullDetail && g.objectDetailNow() == config::ObjectDetail::Full,
+              "«Без упрощения вдали» включён — детализация Full");
+        reveal(ui::GfxRow::HeavyFullDetail);
+        rig.tap([&] { return rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyFullDetail); });
+        check(!g.heavyFullDetail && g.objectDetailNow() == g.objectDetail,
+              "касание — выключен, детализация выбранная");
+        rig.tap([&] { return rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyFullDetail); });
+        check(g.heavyFullDetail, "второе касание — снова включён");
+    }
     // Пока шага нет, строка видна, но касаний не берёт.
     {
         reveal(ui::GfxRow::HeavyVoice);
@@ -4234,8 +4245,9 @@ void testHeavyLoadButton() {
     reveal(ui::GfxRow::HeavyLoad);
     rig.tap([&] { return rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyLoad); });
     check(!g.heavyLoad && !rig.sys.confirm.active, "выключение — сразу, без вопроса");
-    check(g.heavyFarView && g.viewDistanceMax() == 20,
-          "выключение кнопки — обычные пределы, выбор тумблера цел");
+    check(g.heavyFarView && g.viewDistanceMax() == 20 && g.heavyFullDetail &&
+              g.objectDetailNow() == g.objectDetail,
+          "выключение кнопки — обычные пределы, выбор тумблеров цел");
 
     // Файл настроек помнит выбор.
     {
@@ -4243,10 +4255,12 @@ void testHeavyLoadButton() {
         config::Settings a;
         a.graphics.heavyLoad = true;
         a.graphics.heavyFarView = false;
+        a.graphics.heavyFullDetail = false;
         check(a.save(path), "настройки записаны");
         config::Settings b;
         check(b.load(path) && b.graphics.heavyLoad, "heavy_load прочитан обратно");
-        check(!b.graphics.heavyFarView, "heavy_far_view прочитан обратно");
+        check(!b.graphics.heavyFarView && !b.graphics.heavyFullDetail,
+              "heavy_far_view и heavy_full_detail прочитаны обратно");
         std::remove(path.c_str());
     }
 

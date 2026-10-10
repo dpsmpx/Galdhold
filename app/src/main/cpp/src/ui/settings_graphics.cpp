@@ -360,23 +360,28 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
     }
     // Под кнопкой — что она раскрывает: тумблер на каждую крайнюю
     // настройку. Личные, как сама кнопка; выключение кнопки их выбор не
-    // стирает (GraphicsSettings::heavyFarView).
+    // стирает (GraphicsSettings::heavyFarView, heavyFullDetail).
     {
-        const Rect r = G.rows[(u32)GfxRow::HeavyFarView];
-        if (shown(r)) {
-            const int idx = ui_.pushInteractiveRect(r, [personal]() {
+        static constexpr struct { GfxRow row; StrKey label; bool cfg::GraphicsSettings::* flag; } HEAVY[] = {
+            { GfxRow::HeavyFarView,    StrKey::Gfx_HeavyFarView,    &cfg::GraphicsSettings::heavyFarView },
+            { GfxRow::HeavyFullDetail, StrKey::Gfx_HeavyFullDetail, &cfg::GraphicsSettings::heavyFullDetail },
+        };
+        for (const auto& h : HEAVY) {
+            const Rect r = G.rows[(u32)h.row];
+            if (!shown(r)) continue;
+            const auto flag = h.flag;
+            const int idx = ui_.pushInteractiveRect(r, [personal, flag]() {
                 auto& gg = cfg::settings().graphics;
-                gg.heavyFarView = !gg.heavyFarView;
+                gg.*flag = !(gg.*flag);
                 personal();
             });
-            toggleWidget(ui_, r, idx, &g.heavyFarView, T(StrKey::Gfx_HeavyFarView));
+            toggleWidget(ui_, r, idx, &(g.*flag), T(h.label));
         }
     }
     // Строка, у которой ещё нет своего шага, видна приглушённой с
     // пометкой «позже», как будущий синтез речи, и касаний не берёт.
     {
         static constexpr struct { GfxRow row; StrKey label; } LATER[] = {
-            { GfxRow::HeavyFullDetail, StrKey::Gfx_HeavyFullDetail },
             { GfxRow::HeavyWideWorld,  StrKey::Gfx_HeavyWideWorld },
             { GfxRow::HeavyVoice,      StrKey::Gfx_HeavyVoice },
         };

@@ -35,7 +35,9 @@ FloraQuality floraQuality(config::VegetationQuality v, config::ObjectDetail d) {
             q.density[MED] = 0.f; q.density[SMALL] = 0.f;
             break;
     }
-    q.lodScale = d == config::ObjectDetail::Low ? 0.5f : 1.f;
+    q.lodScale = d == config::ObjectDetail::Low  ? 0.5f
+               : d == config::ObjectDetail::Full ? FloraQuality::LOD_OFF
+                                                 : 1.f;
     return q;
 }
 

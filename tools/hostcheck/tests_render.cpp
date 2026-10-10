@@ -1789,6 +1789,23 @@ void testGraphicsSettingsModel() {
         check(g.worldMemoryFarMb == 0, "потолок не отрицательный");
     }
 
+    // ---- 2в. «Без упрощения вдали» — ObjectDetail::Full, общая с «Максимумом» ----
+    {
+        GraphicsSettings g;
+        g.objectDetail = ObjectDetail::Low;
+        check(g.heavyFullDetail && g.objectDetailNow() == ObjectDetail::Low,
+              "кнопка выключена — выбранная детализация");
+        g.heavyLoad = true;
+        check(g.objectDetailNow() == ObjectDetail::Full && g.objectDetail == ObjectDetail::Low,
+              "кнопка и тумблер — полная модель вдали, выбор игрока цел");
+        g.heavyFullDetail = false;
+        check(g.objectDetailNow() == ObjectDetail::Low, "тумблер выключен — выбранная");
+        g.objectDetail = ObjectDetail::Full;
+        check(!g.isValid(), "Full в выборе игрока — до «Максимума» недопустим");
+        g.clamp();
+        check(g.objectDetail == ObjectDetail::High && g.isValid(), "и сходит до High");
+    }
+
     // ---- 3. Пресеты ставят свои значения и честно дешевеют сверху вниз ----
     {
         GraphicsSettings lo, mid, hi;
@@ -1848,7 +1865,8 @@ void testGraphicsSettingsModel() {
         g.antiAliasing = AntiAliasing::Msaa4; g.entityDistance = EntityDistance::Short;
         g.objectDetail = ObjectDetail::Low; g.autoTune = false; g.tuneDepth = 3;
         g.viewDistanceLimit = 27; g.worldMemoryMb = 700;
-        g.heavyFarView = false; g.viewDistanceFarLimit = 41; g.worldMemoryFarMb = 1900;
+        g.heavyFarView = false; g.heavyFullDetail = false;
+        g.viewDistanceFarLimit = 41; g.worldMemoryFarMb = 1900;
         check(s.save(path), "настройки графики записаны");
         Settings back;
         check(back.load(path), "и прочитаны");
@@ -1864,6 +1882,7 @@ void testGraphicsSettingsModel() {
               b.autoTune == g.autoTune && b.tuneDepth == g.tuneDepth &&
               b.viewDistanceLimit == g.viewDistanceLimit &&
               b.worldMemoryMb == g.worldMemoryMb && b.heavyFarView == g.heavyFarView &&
+              b.heavyFullDetail == g.heavyFullDetail &&
               b.viewDistanceFarLimit == g.viewDistanceFarLimit &&
               b.worldMemoryFarMb == g.worldMemoryFarMb,
               "все параметры графики и итог замера пережили запись и чтение");
@@ -2015,6 +2034,8 @@ void testGraphicsSettingsEffects() {
         const u32 low  = count(VegetationQuality::Low, ObjectDetail::High, nullptr, nullptr);
         const u32 off  = count(VegetationQuality::Off, ObjectDetail::High, &tOff, nullptr);
         count(VegetationQuality::High, ObjectDetail::Low, nullptr, &cLow);
+        u32 cFull = 1;
+        const u32 full = count(VegetationQuality::High, ObjectDetail::Full, nullptr, &cFull);
         char m[200];
         std::snprintf(m, sizeof(m), "растений в кадре: High %u, Medium %u, Low %u, Off %u", high, med, low, off);
         check(high > med && med > low && low > off, m);
@@ -2022,6 +2043,9 @@ void testGraphicsSettingsEffects() {
               "Off оставляет только деревья — все, что были: у них ствол в сетке мира");
         std::snprintf(m, sizeof(m), "детали Low: грубых ступеней %u против %u", cLow, cHigh);
         check(cLow > cHigh, m);
+        std::snprintf(m, sizeof(m), "детали Full: грубых ступеней %u (у High %u), растений столько же",
+                      cFull, cHigh);
+        check(cFull == 0 && cHigh > 0 && full == high, m);
         // Одинаковые настройки — одинаковый набор: прореживание по
         // месту, а не по случаю.
         check(count(VegetationQuality::Low, ObjectDetail::High, nullptr, nullptr) == low,

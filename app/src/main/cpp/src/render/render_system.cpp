@@ -85,7 +85,7 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
     applyGraphics(ctx, dt, !ready.empty());
     const config::GraphicsSettings& g = effective_;
 
-    floraRenderer_.setQuality(floraQuality(g.vegetation, g.objectDetail));
+    floraRenderer_.setQuality(floraQuality(g.vegetation, g.objectDetailNow()));
     camera_.setFov(g.fov);
 
     // Модели слоя — до теней: тень рисуется по этому кадру, а не по

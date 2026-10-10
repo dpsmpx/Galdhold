@@ -4857,7 +4857,7 @@ struct Engine final : platform::App {
                      gs.shadowChunks, gs.shadowFlora, gs.shadowModels, gs.lights,
                      cfg::toKey(g.vegetation), cfg::toKey(g.water), cfg::toKey(g.sky),
                      cfg::toKey(g.particles), cfg::toKey(g.ao),
-                     cfg::toKey(g.entityDistance), cfg::toKey(g.objectDetail),
+                     cfg::toKey(g.entityDistance), cfg::toKey(g.objectDetailNow()),
                      g.vsync ? "вкл" : "выкл", (double)pacing_.targetFps, avg(dbg::PaceMs),
                      g.viewDistance, gs.pipelineRebuilds);
             }

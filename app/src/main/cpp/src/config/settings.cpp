@@ -256,6 +256,7 @@ bool Settings::save(const std::string& path) const {
     wb("auto_tune",           g.autoTune);
     wb("heavy_load",          g.heavyLoad);
     wb("heavy_far_view",      g.heavyFarView);
+    wb("heavy_full_detail",   g.heavyFullDetail);
     // Сколько ступеней автонастройка держала снятыми — следующий запуск
     // начинает с этого, а не заново.
     wi("graphics_tune_depth", g.tuneDepth);
@@ -410,6 +411,8 @@ bool Settings::load(const std::string& path) {
         else if (gfx("auto_tune", kv))       g.autoTune = readBool(kv.value, g.autoTune);
         else if (gfx("heavy_load", kv))      g.heavyLoad = readBool(kv.value, g.heavyLoad);
         else if (gfx("heavy_far_view", kv))  g.heavyFarView = readBool(kv.value, g.heavyFarView);
+        else if (gfx("heavy_full_detail", kv))
+            g.heavyFullDetail = readBool(kv.value, g.heavyFullDetail);
         else if (gfx("graphics_tune_depth", kv)) g.tuneDepth = readI32(kv.value, g.tuneDepth);
         else if (gfx("fov", kv))             g.fov = readF32(kv.value, g.fov);
         else if (gfx("render_scale", kv))    g.renderScale = readI32(kv.value, g.renderScale);

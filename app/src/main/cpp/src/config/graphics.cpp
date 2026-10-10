@@ -41,7 +41,7 @@ const char* const Q3_KEYS[]      = { "low", "medium", "high" };
 const char* const OLH_KEYS[]     = { "off", "low", "high" };
 const char* const AA_KEYS[]      = { "off", "fxaa", "msaa2", "msaa4" };
 const char* const DIST_KEYS[]    = { "short", "normal", "long" };
-const char* const DETAIL_KEYS[]  = { "low", "high" };
+const char* const DETAIL_KEYS[]  = { "low", "high", "full" };
 
 /// Что ставит каждый уровень. Строки — поля GraphicsSettings, входящие
 /// в пресет; личные (FOV, частота, яркость, динамическое разрешение)
@@ -96,7 +96,9 @@ void GraphicsSettings::clamp() {
     shadows      = clampEnum(shadows);
     antiAliasing = clampEnum(antiAliasing);
     entityDistance = clampEnum(entityDistance);
-    objectDetail = clampEnum(objectDetail);
+    // Full в выборе игрока — с «Максимумом» (ROADMAP 3.5.1): до него
+    // список его не показывает, и из файла он сходит до High.
+    objectDetail = std::min(clampEnum(objectDetail), ObjectDetail::High);
 
     // NaN сравнения не проходит и сквозь std::clamp проскакивает как
     // есть — поле с мусором из файла возвращается к умолчанию.
@@ -146,7 +148,7 @@ bool GraphicsSettings::isValid() const {
     if ((u8)shadows >= (u8)ShadowQuality::Count) return false;
     if ((u8)antiAliasing >= (u8)AntiAliasing::Count) return false;
     if ((u8)entityDistance >= (u8)EntityDistance::Count) return false;
-    if ((u8)objectDetail >= (u8)ObjectDetail::Count) return false;
+    if ((u8)objectDetail > (u8)ObjectDetail::High) return false;
     if (!(fov >= FOV_MIN && fov <= FOV_MAX)) return false;
     if (!(brightness >= BRIGHTNESS_MIN && brightness <= BRIGHTNESS_MAX)) return false;
     if (renderScale < RENDER_SCALE_MIN || renderScale > RENDER_SCALE_MAX) return false;
