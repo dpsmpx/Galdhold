@@ -773,6 +773,28 @@ void testFrameBudgetControllers() {
     check(std::fabs(render::frameBudgetMs(0.f) - 1000.f / 60.f) < 1e-3f,
           "цель не задана — 60 кадров");
 
+    // Кто судит кадр: страж 30 кадров молчит только при тяжёлой
+    // нагрузке, развёртке и выключенном страже (полигон).
+    {
+        config::GraphicsSettings g;
+        auto j = render::frameJudges(g, false, true);
+        check(j.tune && j.floor, "обычно — и автонастройка, и страж");
+        g.autoTune = false;
+        j = render::frameJudges(g, false, true);
+        check(!j.tune && j.floor, "автонастройка выключена — страж всё равно судит (Р15)");
+        g.heavyLoad = true;
+        j = render::frameJudges(g, false, true);
+        check(!j.tune && !j.floor, "тяжёлая нагрузка — ни стража, ни автонастройки");
+        g.autoTune = true;
+        j = render::frameJudges(g, false, true);
+        check(!j.tune && !j.floor, "и при включённой автонастройке");
+        g.heavyLoad = false;
+        check(render::frameJudges(g, true, true).floor == false &&
+                  render::frameJudges(g, false, false).floor == false &&
+                  render::frameJudges(g, false, false).tune,
+              "развёртка — никто; полигон — без стража");
+    }
+
     // ---- AutoTune ----
     {
         using render::AutoTune;

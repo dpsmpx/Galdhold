@@ -28,6 +28,20 @@ f32 frameBudgetMs(f32 targetFps);
 constexpr f32 FLOOR_FPS = 30.f;
 constexpr f32 FLOOR_BUDGET_MS = 1000.f / FLOOR_FPS;
 
+/// Кто судит кадр в этом кадре: автонастройка (если включена) и страж
+/// 30 кадров (Р15; выключаемый — полигон меряет цену настроек).
+/// Тяжёлая нагрузка (GraphicsSettings::heavyLoad, исключение Р15) и
+/// развёртки, которые меряют кадр при своих настройках, — ни того, ни
+/// другого: держится ровно выбранное.
+struct FrameJudges {
+    bool tune  = false;
+    bool floor = false;
+};
+inline FrameJudges frameJudges(const config::GraphicsSettings& g, bool sweeping, bool floorOn) {
+    const bool unjudged = g.heavyLoad || sweeping;
+    return { g.autoTune && !unjudged, floorOn && !unjudged };
+}
+
 /// Автонастройка: на сколько ступеней лестницы (config::tuneLadder)
 /// снизить выбранную графику, чтобы кадр укладывался в бюджет.
 ///

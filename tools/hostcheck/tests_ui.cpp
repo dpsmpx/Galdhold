@@ -4080,13 +4080,17 @@ void testFrameFloorWiring() {
     const usize NONE = std::string::npos;
     check(!rs.empty(), "исходник рендера на месте");
     if (rs.empty()) return;
-    // Молчит страж только на время развёрток: они меряют кадр при
-    // заданных ими настройках. «Развёртка» — ровно две развёртки.
+    // Молчит страж только на время развёрток (они меряют кадр при
+    // заданных ими настройках; «развёртка» — ровно две развёртки) и
+    // тяжёлой нагрузки: решает render::frameJudges, его поведение —
+    // testFrameBudgetControllers (движок).
     const usize sweeps = rs.find("const bool sweeping = passSweep_.active() || ladderSweep_.active();");
-    const usize guard = rs.find("if (floorOn_ && !heavy && !sweeping)");
+    const usize judges = rs.find("frameJudges(gs, sweeping, floorOn_)");
+    const usize guard = rs.find("if (judges.floor)");
     const usize call = rs.find("floor_.addFrame(dt * 1000.f, FLOOR_BUDGET_MS");
-    check(sweeps != NONE && guard != NONE && call != NONE && sweeps < guard && guard < call,
-          "страж меряет интервал кадра против 33 мс и спрашивает только «включён ли»");
+    check(sweeps != NONE && judges != NONE && guard != NONE && call != NONE &&
+              sweeps < judges && judges < guard && guard < call,
+          "страж меряет интервал кадра против 33 мс и спрашивает только frameJudges");
     if (guard != NONE) {
         const usize lineStart = rs.rfind('\n', guard);
         const std::string line = rs.substr(lineStart, guard - lineStart + 40);
@@ -4275,12 +4279,13 @@ void testHeavyLoadButton() {
         std::remove(path.c_str());
     }
 
-    // Рендер: при тяжёлой нагрузке молчат и страж, и автонастройка.
+    // Рендер: кто судит кадр, решает frameJudges — при тяжёлой нагрузке
+    // молчат и страж, и автонастройка (поведение — testFrameBudgetControllers).
     const std::string rs = readSource("app/src/main/cpp/src/render/render_system.cpp");
-    check(rs.find("const bool heavy = gs.heavyLoad;") != std::string::npos &&
-              rs.find("if (gs.autoTune && !heavy && !sweeping)") != std::string::npos &&
-              rs.find("if (floorOn_ && !heavy && !sweeping)") != std::string::npos,
-          "при тяжёлой нагрузке страж и автонастройка не действуют");
+    check(rs.find("frameJudges(gs, sweeping, floorOn_)") != std::string::npos &&
+              rs.find("if (judges.tune)") != std::string::npos &&
+              rs.find("if (judges.floor)") != std::string::npos,
+          "рендер спрашивает frameJudges: при тяжёлой нагрузке страж и автонастройка не действуют");
 
     config::settings() = savedCfg;
     config::L().setLanguage(savedCfg.language);
