@@ -29,6 +29,7 @@ void AutoTune::reset(u32 depth, u32 maxDepth) {
     shortWindows_ = 0;
     loadRun_ = 0.f;
     loadQuiet_ = 0.f;
+    windowLoading_ = false;
 }
 
 bool AutoTune::addFrame(f32 ms, f32 budgetMs, f32 dt, bool busy, bool canGoUp, bool interval,
@@ -41,6 +42,7 @@ bool AutoTune::addFrame(f32 ms, f32 budgetMs, f32 dt, bool busy, bool canGoUp, b
         loadQuiet_ = 0.f;
         loadRun_ += dt;
         if (!(floorRule_ && interval) || loadRun_ < WINDOW_SEC) return false;
+        windowLoading_ = true;
     } else {
         loadQuiet_ += dt;
         if (loadQuiet_ >= LOAD_QUIET_SEC) loadRun_ = 0.f;
@@ -70,6 +72,8 @@ bool AutoTune::addFrame(f32 ms, f32 budgetMs, f32 dt, bool busy, bool canGoUp, b
     samples_.clear();
     const f32 closed = window_;
     window_ = 0.f;
+    const bool byLoading = windowLoading_;
+    windowLoading_ = false;
 
     const f32 downFrac = floor ? FLOOR_DOWN_FRAC : interval ? INTERVAL_DOWN_FRAC : DOWN_FRAC;
     if (lastWindow_ > budgetMs * downFrac) {
@@ -81,7 +85,8 @@ bool AutoTune::addFrame(f32 ms, f32 budgetMs, f32 dt, bool busy, bool canGoUp, b
         if (depth_ >= maxDepth_) return false;
         const f32 over = lastWindow_ / budgetMs;
         const u32 steps = over > THREE_STEPS ? 3u : over > TWO_STEPS ? 2u : 1u;
-        leftDown_[depth_] = true;
+        // Спуск по окну с догрузкой назад не запрещает (LOAD_QUIET_SEC).
+        if (!byLoading) leftDown_[depth_] = true;
         depth_ = std::min(maxDepth_, depth_ + steps);
     } else {
         shortWindows_ = 0;

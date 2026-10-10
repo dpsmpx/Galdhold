@@ -48,15 +48,17 @@
   - Затем — `tools/hostcheck/hostcheck.sh`, команда `project.hostcheck`:
     компиляция всех исходников и линковка, шейдеры, статические
     проверки проекта (`#include`, дескрипторы, строки, обход граней,
-    уровни Android API, мёртвый код), тесты логики, санитайзеры, кадры
-    Vulkan на lavapipe и прогоны игры без окна. Около 12 минут. Шаги и
+    уровни Android API, версия игры, генератор без libm, мёртвый код),
+    тесты логики, санитайзеры, кадры Vulkan на lavapipe и прогоны игры
+    без окна. Около 12 минут с готовыми объектами, до получаса с нуля
+    (бюджет `full` в `tools/dpverify.toml`). Шаги и
     что каждый ловит — комментарии к шагам в `hostcheck.sh`.
   - Ключи: без ключа — `dpv run full`; `--ci` — то же на закоммиченном
     дереве, пропуск — провал (перед переводом PR из черновика и перед
     вливанием; итог — `tools/dpv/dpv report --md` в описании PR);
     `--affected` — `dpv run affected`; `--engine`, `--game`, `--syntax` —
-    `dpv run static`, затем части `hostcheck.sh`; `--tsan` и `--deps` —
-    сразу `hostcheck.sh`.
+    `dpv run static`, затем части `hostcheck.sh`; `--tsan`, `--deps`,
+    `--coverage` и `--tidy` — сразу `hostcheck.sh`.
   - Что ловит проверка DP Verify и как оформить исключение —
     `tools/dpv/dpv explain <проверка>`; что будет запущено —
     `tools/dpv/dpv plan`. Записи о прошлом внутри живых файлов (имя
@@ -123,7 +125,7 @@
   правила полного прогона и выбора по путям и `main()` — на месте.
 - **`--brief`** (`brief.py`) — у `quick.sh` и прямых вызовов
   `hostcheck.sh` через `run.sh` (`--engine`, `--game`, `--syntax`,
-  `--tsan`). `run.sh` без ключа, с `--ci` и `--affected` выводит итог
+  `--tsan`, `--deps`, `--coverage`, `--tidy`). `run.sh` без ключа, с `--ci` и `--affected` выводит итог
   сам (DP Verify), а `hostcheck.sh` в его профиле идёт через тот же
   `brief.py`. Полный вывод — в
   `build/logs/<имя>-<коммит>-<время>.log` (и `<имя>-last.log`), на

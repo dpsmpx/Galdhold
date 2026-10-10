@@ -976,6 +976,39 @@ void testFrameBudgetControllers() {
             }
             check(burst.depth() == 0 && burst.changes() == 0,
                   "короткая догрузка между ровными 30 кадрами — страж молчит");
+            // Однократная долгая догрузка (заполнение дальности после
+            // старта) и потом ровные 60: ступень, снятая по догрузке,
+            // возвращается — графика не снижена на всю сессию.
+            AutoTune once{FLOOR};
+            once.reset(0, 20);
+            bool fell = false;
+            for (f32 to = 0.f; to < 20.f && !fell; to += s15)
+                fell = once.addFrame(s15 * 1000.f, floorMs, s15, false, true, true, true);
+            const u32 deep = once.depth();
+            for (f32 to = 0.f; to < 60.f; to += 1.f / 60.f)
+                once.addFrame(1000.f / 60.f, floorMs, 1.f / 60.f, false, true, true, false);
+            std::snprintf(m, sizeof(m), "долгая догрузка один раз — страж вниз до %u, потом назад до %u",
+                          deep, once.depth());
+            check(fell && deep >= 1 && once.depth() == 0, m);
+            // Граница перерыва (LOAD_QUIET_SEC): догрузка по 1,5 с при
+            // 15 кадрах с перерывами чуть короче 0,5 с — одна догрузка, и
+            // страж её судит; с перерывами чуть длиннее — каждый раз новая,
+            // короче окна, и мимо.
+            auto withGaps = [&](f32 gap) {
+                AutoTune a{FLOOR};
+                a.reset(0, 20);
+                for (f32 tg = 0.f; tg < 60.f;) {
+                    for (f32 x = 0.f; x < 1.5f; x += s15, tg += s15)
+                        a.addFrame(s15 * 1000.f, floorMs, s15, false, true, true, true);
+                    for (f32 x = 0.f; x + 1e-4f < gap; x += 1.f / 60.f, tg += 1.f / 60.f)
+                        a.addFrame(1000.f / 60.f, floorMs, 1.f / 60.f, false, true, true, false);
+                }
+                return a.depth();
+            };
+            check(withGaps(AutoTune::LOAD_QUIET_SEC - 0.1f) >= 1,
+                  "перерывы короче LOAD_QUIET_SEC — та же догрузка: страж судит");
+            check(withGaps(AutoTune::LOAD_QUIET_SEC + 0.1f) == 0,
+                  "перерывы длиннее — каждая догрузка своя и короче окна: мимо");
             // Автонастройка мерит игру, а не загрузку: догрузку не судит.
             AutoTune tuneLoad;
             tuneLoad.reset(0, 20);

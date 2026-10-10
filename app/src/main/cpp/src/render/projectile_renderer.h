@@ -24,8 +24,9 @@ namespace render {
 
 /// Во сколько раз `shaders/projectile.frag` осветляет цвет инстанса.
 ///
-/// Конвейер снарядов писался под светящееся: заклинание, искру,
-/// каплю, поймавшую свет. Осколку это ни к чему — он обязан быть
+/// Конвейер снарядов писался под светящееся: заклинание, искру. Капли
+/// и снежинки освещает небо (GlowPush, projectile.frag), а осколку
+/// свечение ни к чему — он обязан быть
 /// цвета того блока, от которого откололся. Поэтому цвет частицы
 /// делится здесь ровно на то, на что шейдер потом умножит.
 ///
@@ -136,7 +137,12 @@ public:
     u32 instanceCount() const { return instanceCount_ + models_.instanceCount(); }
     u32 drawCount() const { return glowDrawCount() + modelDrawCount(); }
     u32 modelDrawCount() const { return models_.drawCount(); }
-    u32 glowDrawCount() const { return instanceCount_ ? 1u : 0u; }
+    /// Вызовов конвейера свечения: то, что светится само, и осадки —
+    /// порознь (GlowPush, renderTransparent).
+    u32 glowDrawCount() const {
+        const u32 sky = precipCount_ < instanceCount_ ? precipCount_ : instanceCount_;
+        return (instanceCount_ > sky ? 1u : 0u) + (sky > 0 ? 1u : 0u);
+    }
     /// Летящие модели этого кадра — до upload.
     const ModelInstances& modelFrame() const { return models_.pending(); }
 

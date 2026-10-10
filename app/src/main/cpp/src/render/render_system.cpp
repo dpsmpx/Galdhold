@@ -437,7 +437,10 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
                  (double)FLOOR_FPS, floorDepth_ > was ? "снизил" : "вернул", floorDepth_,
                  ladder_.size(), (double)floor_.lastWindowMs());
         }
-    } else if (floorDepth_ != 0) {
+    } else {
+        // Страж молчит (развёртка, тяжёлая нагрузка, полигон): и глубину,
+        // и замер — с нуля, чтобы после возврата не судить по старому
+        // (например, по догрузке, начатой до выключения).
         floorDepth_ = 0;
         floor_.reset(0, (u32)ladder_.size());
     }

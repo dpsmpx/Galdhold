@@ -636,7 +636,7 @@ Linux) и без окна. Это не значит, что игра выход�
     - `--affected` → `dpv run affected`;
     - `--engine`, `--game`, `--syntax` → `dpv run static`, затем
       `hostcheck.sh` с теми же ключами;
-    - `--tsan` и `--deps` → сразу `hostcheck.sh`;
+    - `--tsan`, `--deps`, `--coverage` и `--tidy` → сразу `hostcheck.sh`;
     - `--brief` принимается: краткий вывод даёт сам DP Verify, журналы
       — в `build/dpv/last/`;
     - новый ключ `--ci` → `dpv run full --ci`, на закоммиченном дереве.
