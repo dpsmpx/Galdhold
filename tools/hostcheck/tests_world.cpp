@@ -4945,6 +4945,83 @@ void testVillagesDifferFromEachOther() {
 }
 
 // ------------------------------------------------------------
+// План строения (ROADMAP «Генераторы структур и дерево-данж», шаг 1):
+// постройка — данные, а укладка в чанк — одна на все виды. Постройка
+// на стыке чанков у каждого из них выходит своей частью того же целого,
+// тот же ключ — тот же план, кровля дома закрывает его целиком. Что дом
+// после перевода на план тот же, что был, показывает отпечаток мира
+// (tools/worldhash: dcc486006db749ef до и после).
+// ------------------------------------------------------------
+void testBuildingPlan() {
+    group("структуры: план строения — швы чанков, ключ, кровля");
+    world::blocks();
+    const world::TerrainGenerator gen(4242);
+    const world::VillageMaterials kit = world::villageMaterialsOf(world::VillageStyle(0));
+    // Угол участка — у стыка четырёх чанков (x = 32, z = 64).
+    const i32 wx = 28, wz = 61, w = 9, d = 7;
+    const world::BuildingPlan a = world::housePlan(gen, wx, wz, w, d, 12345u, world::Facing::PosZ, kit);
+    const world::BuildingPlan b = world::housePlan(gen, wx, wz, w, d, 12345u, world::Facing::PosZ, kit);
+    bool sameKey = a.ops.size() == b.ops.size() && a.floorY == b.floorY;
+    for (usize i = 0; sameKey && i < a.ops.size(); ++i)
+        sameKey = a.ops[i].kind == b.ops[i].kind && a.ops[i].lo == b.ops[i].lo &&
+                  a.ops[i].hi == b.ops[i].hi && a.ops[i].block == b.ops[i].block;
+    check(sameKey && !a.ops.empty(), "тот же участок и ключ — тот же план");
+
+    // Целое — те же действия по порядку, без деления на чанки.
+    std::map<std::tuple<i32, i32, i32>, u16> whole;
+    glm::ivec3 lo{ INT32_MAX }, hi{ INT32_MIN };
+    for (const world::PlanOp& op : a.ops) {
+        lo = glm::min(lo, op.lo); hi = glm::max(hi, op.hi);
+        for (i32 z = op.lo.z; z <= op.hi.z; ++z)
+            for (i32 x = op.lo.x; x <= op.hi.x; ++x) {
+                if (op.kind == world::PlanOp::Kind::Level) {
+                    const i32 sh = gen.surfaceHeight(x, z);
+                    for (i32 y = op.lo.y; y < sh; ++y) whole[{ x, y, z }] = world::AIR;
+                    for (i32 y = sh; y < op.lo.y; ++y) whole[{ x, y, z }] = world::DIRT;
+                } else {
+                    for (i32 y = op.lo.y; y <= op.hi.y; ++y) whole[{ x, y, z }] = op.block;
+                }
+            }
+    }
+    const i32 cx0 = (i32)std::floor((f32)lo.x / world::CHUNK_SIZE), cx1 = (i32)std::floor((f32)hi.x / world::CHUNK_SIZE);
+    const i32 cz0 = (i32)std::floor((f32)lo.z / world::CHUNK_SIZE), cz1 = (i32)std::floor((f32)hi.z / world::CHUNK_SIZE);
+    check(cx1 > cx0 && cz1 > cz0, "дом задевает четыре чанка");
+    usize matched = 0, wrong = 0;
+    for (i32 cz = cz0; cz <= cz1; ++cz)
+        for (i32 cx = cx0; cx <= cx1; ++cx) {
+            auto c = std::make_unique<world::Chunk>();
+            c->coord = { cx, 0, cz };
+            world::stampPlan(*c, gen, a);
+            for (const auto& [at, block] : whole) {
+                const auto [x, y, z] = at;
+                if ((i32)std::floor((f32)x / world::CHUNK_SIZE) != cx ||
+                    (i32)std::floor((f32)z / world::CHUNK_SIZE) != cz) continue;
+                if (y < 0 || y >= world::CHUNK_SIZE_Y) continue;
+                ++matched;
+                if (world::feat_util::getWorld(*c, x, y, z) != block) ++wrong;
+            }
+        }
+    char m[160];
+    std::snprintf(m, sizeof(m), "каждый чанк кладёт свою часть того же целого: блоков %zu, расхождений %zu",
+                  matched, wrong);
+    check(matched > 500 && wrong == 0, m);
+
+    // Кровля закрывает дом: над каждой клеткой внутри стен верхний блок
+    // плана — кровля, а не воздух под открытым небом.
+    bool covered = true;
+    for (i32 z = wz; z < wz + d; ++z)
+        for (i32 x = wx; x < wx + w; ++x) {
+            i32 top = INT32_MIN; u16 block = world::AIR;
+            for (const auto& [at, bl] : whole) {
+                const auto [px, py, pz] = at;
+                if (px == x && pz == z && bl != world::AIR && py > top) { top = py; block = bl; }
+            }
+            if (block != kit.roof) covered = false;
+        }
+    check(covered, "над каждой клеткой дома — кровля: скаты сошлись");
+}
+
+// ------------------------------------------------------------
 void testVillageHousesAreBuildings() {
     group("деревня: дом построен, а не насыпан");
 

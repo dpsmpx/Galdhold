@@ -8,6 +8,7 @@
 STRICT_FP_BEGIN
 #include "features.h"
 #include "interiors.h"
+#include "building_plan.h"
 #include "../debug/game_metrics.h"
 #include "flora.h"
 #include "slice.h"
@@ -675,146 +676,11 @@ void stampWell(Chunk& c, i32 wx, i32 wz, i32 wy) {
             putWorld(c, wx + dx, wy + 4, wz + dz, WOOD, true);
 }
 
-/// Дом.
-///
-/// Прежний дом был коробкой из WOOD с плоской нашлёпкой из LEAVES
-/// сверху и лужей ЛАВЫ посередине вместо очага. Дверь всегда стояла в
-/// стене -Z, независимо от того, где центр деревни, поэтому у половины
-/// домов вход смотрел в поле. Окон не было.
-///
-/// Здесь: фундамент и цоколь из камня, стены из доски, угловые стойки
-/// из бревна, окна, соломенная ДВУСКАТНАЯ кровля со свесом, фонарь под
-/// коньком и дверь в той стене, что обращена к центру деревни.
 /// Из чего сложен дом. Не украшение: уклад деревни видно с порога
-/// именно по материалу стены и кровли.
+/// именно по материалу стены и кровли. Сам дом — план строения
+/// (world::housePlan, building_plan.h): одна укладка в чанк на все виды
+/// построек.
 using HouseKit = VillageMaterials;
-
-/// Ответ — высота пола комнаты: на ней стоят вещи (world::furnishRoom).
-i32 stampHouse(Chunk& c, const FeatureContext& ctx,
-               i32 wx, i32 wz, i32 w, i32 d, u32 rng, Facing face,
-               const HouseKit& kit)
-{
-    // Дом меньше четырёх блоков по стороне — это не дом, а будка: в
-    // нём не разместить ни двери, ни окна.
-    if (w < 4) w = 4;
-    if (d < 4) d = 4;
-
-    const i32 centerX = wx + w / 2, centerZ = wz + d / 2;
-    const i32 surf = ctx.terrain->surfaceHeight(centerX, centerZ);
-
-    // Выровнять землю под домом и на шаг вокруг.
-    for (i32 dx = -1; dx <= w; ++dx)
-        for (i32 dz = -1; dz <= d; ++dz) {
-            const i32 sh = ctx.terrain->surfaceHeight(wx + dx, wz + dz);
-            for (i32 y = surf; y < sh; ++y) putWorld(c, wx+dx, y, wz+dz, AIR, true);
-            for (i32 y = sh; y < surf; ++y) putWorld(c, wx+dx, y, wz+dz, DIRT, true);
-        }
-
-    // Фундамент под всем домом и пол внутри.
-    for (i32 dx = -1; dx <= w; ++dx)
-        for (i32 dz = -1; dz <= d; ++dz)
-            putWorld(c, wx + dx, surf - 1, wz + dz, STONE, true);
-
-    const i32 wallH = 4;
-
-    // Где дверь: в стене, обращённой к центру деревни. Раньше она
-    // всегда была в -Z, и у половины домов вход смотрел в поле.
-    const i32 doorX = wx + 1 + (i32)(rng % (u32)(w - 2));
-    const i32 doorZ = wz + 1 + (i32)((rng >> 8) % (u32)(d - 2));
-
-    auto isDoor = [&](i32 gx, i32 gz, i32 y) {
-        if (y > 1) return false;                 // проём в два блока
-        switch (face) {
-            case Facing::NegZ: return gz == wz         && gx == doorX;
-            case Facing::PosZ: return gz == wz + d - 1 && gx == doorX;
-            case Facing::NegX: return gx == wx         && gz == doorZ;
-            case Facing::PosX: return gx == wx + w - 1 && gz == doorZ;
-        }
-        return false;
-    };
-
-    // Окна — на середине стены, на уровне глаз, и не в дверной стене
-    // рядом с проёмом.
-    auto isWindow = [&](i32 gx, i32 gz, i32 y) {
-        if (y != 2) return false;
-        const bool onX = (gx == wx || gx == wx + w - 1);
-        const bool onZ = (gz == wz || gz == wz + d - 1);
-        if (!onX && !onZ) return false;
-        if (onX && onZ) return false;            // угол — там стойка
-        // По одному окну на стену, ближе к середине.
-        if (onX) return gz == wz + d / 2;
-        return gx == wx + w / 2;
-    };
-
-    // Стены.
-    for (i32 y = 0; y < wallH; ++y)
-        for (i32 dx = 0; dx < w; ++dx)
-            for (i32 dz = 0; dz < d; ++dz) {
-                const i32 gx = wx + dx, gz = wz + dz;
-                const bool edge = (dx == 0 || dx == w-1 || dz == 0 || dz == d-1);
-                if (!edge) { putWorld(c, gx, surf + y, gz, AIR, true); continue; }
-                if (isDoor(gx, gz, y)) { putWorld(c, gx, surf + y, gz, AIR, true); continue; }
-                if (isWindow(gx, gz, y)) { putWorld(c, gx, surf + y, gz, GLASS, true); continue; }
-
-                // Угловые стойки из бревна: они и держат силуэт. Без
-                // них стена — однотонная плоскость.
-                const bool corner = (dx == 0 || dx == w-1) && (dz == 0 || dz == d-1);
-                putWorld(c, gx, surf + y, gz, corner ? kit.post : kit.wall, true);
-            }
-
-    // Двускатная кровля вдоль длинной стороны, со свесом в один блок.
-    //
-    // Плоская нашлёпка сверху читалась кустом, а не крышей: именно
-    // скат и делает дом домом.
-    //
-    // Скаты обязаны СОЙТИСЬ. Пока каждый уровень просто сдвигался
-    // внутрь на блок, при нечётной ширине они останавливались, не
-    // встретившись, и вдоль всего конька оставалась щель: дом стоял с
-    // открытым верхом. Поэтому уровень, на котором стороны сошлись,
-    // закрывается целиком.
-    const bool alongZ = (w <= d);
-    const i32 span = alongZ ? w : d;
-
-    for (i32 lvl = 0; ; ++lvl) {
-        const i32 y = surf + wallH + lvl;
-        const i32 inset = lvl - 1;               // -1 даёт свес
-        const i32 lo = inset, hi = span - 1 - inset;
-        const bool closing = (lo >= hi - 1);     // стороны сошлись
-
-        if (alongZ) {
-            for (i32 gz = wz - 1; gz <= wz + d; ++gz) {
-                if (closing) {
-                    for (i32 t = lo; t <= hi; ++t)
-                        putWorld(c, wx + t, y, gz, kit.roof, true);
-                } else {
-                    putWorld(c, wx + lo, y, gz, kit.roof, true);
-                    putWorld(c, wx + hi, y, gz, kit.roof, true);
-                    // Под скатом — воздух, иначе чердак зальётся соломой.
-                    for (i32 t = lo + 1; t < hi; ++t)
-                        putWorld(c, wx + t, y, gz, AIR, true);
-                }
-            }
-        } else {
-            for (i32 gx = wx - 1; gx <= wx + w; ++gx) {
-                if (closing) {
-                    for (i32 t = lo; t <= hi; ++t)
-                        putWorld(c, gx, y, wz + t, kit.roof, true);
-                } else {
-                    putWorld(c, gx, y, wz + lo, kit.roof, true);
-                    putWorld(c, gx, y, wz + hi, kit.roof, true);
-                    for (i32 t = lo + 1; t < hi; ++t)
-                        putWorld(c, gx, y, wz + t, AIR, true);
-                }
-            }
-        }
-        if (closing) break;
-    }
-
-    // Фонарь под потолком. Раньше здесь лежала лужа ЛАВЫ.
-    putWorld(c, centerX, surf + wallH - 1, centerZ, LANTERN, true);
-    return surf;
-}
-
 
 // ============================================================
 // Утварь деревни
@@ -1153,8 +1019,10 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
     for (i32 i = 0; i < plotCount; ++i) {
         if (!dry[i]) continue;
         const VillagePlot& p = plots[i];
-        const i32 floorY = stampHouse(c, ctx, p.x, p.z, p.w, p.d, h + (u32)i * 31u, p.face,
-                                      plan.kit);
+        const BuildingPlan house = housePlan(*ctx.terrain, p.x, p.z, p.w, p.d, h + (u32)i * 31u,
+                                             p.face, plan.kit);
+        stampPlan(c, *ctx.terrain, house);
+        const i32 floorY = house.floorY;
         furnishRoom(c, roomOf(p, floorY), houseRole(roster, owner[i]), site.style,
                     houseKey(ctx.seed, sx, sz, (u32)i));
     }

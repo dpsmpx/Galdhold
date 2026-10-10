@@ -132,7 +132,7 @@ u32 furnishPlan(const Room& room, Household role, VillageStyle style, u64 key,
 u64 houseKey(u64 worldSeed, i32 sx, i32 sz, u32 plot);
 
 /// Поставить обстановку в чанк — свою часть комнаты. Звать после стен
-/// постройки (stampHouse): комната уже пустая.
+/// постройки (stampPlan): комната уже пустая.
 void furnishRoom(Chunk& c, const Room& room, Household role, VillageStyle style, u64 key);
 
 } // namespace world
