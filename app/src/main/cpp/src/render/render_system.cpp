@@ -115,6 +115,7 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
     const i32 vd = world.streamRadius();
     const f32 vdBlocks = (f32)vd * (f32)world::CHUNK_SIZE;
     camera_.setFog(vdBlocks * 0.55f, vdBlocks * 0.94f);
+    camera_.setFarPlane(Camera::farPlaneFor(vd));
     // Отладочный вид террейна из settings.cfg: debug_shading = 1..6.
     // Пока идёт развёртка, вид задаёт она: одна из её ступеней меряет
     // ландшафт с ранним выходом из фрагментного шейдера, и разность с

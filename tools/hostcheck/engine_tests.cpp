@@ -3094,6 +3094,29 @@ void testViewRangeWithinMemory() {
         check(world::rangeVerdict(noMesh, 12, 32).byMemory <= vp.byMemory,
               "меш не измерен — считается не меньше вокселей, предел не выше");
     }
+
+    // ---- Дальняя плоскость камеры — за кругом подгрузки ----
+    //
+    // Постоянные 512 блоков отсекали мир дальше 16 чанков: он был
+    // загружен, туман ещё не скрыл его, а кадр обрывался.
+    {
+        check(render::Camera::farPlaneFor(7) == render::Camera::FAR_PLANE_MIN,
+              "ближняя дальность — плоскость прежняя, 512 блоков");
+        bool beyondFog = true;
+        for (i32 r = 1; r <= 64; ++r)
+            if (!(render::Camera::farPlaneFor(r) > (f32)r * (f32)world::CHUNK_SIZE * 0.94f))
+                beyondFog = false;
+        check(beyondFog, "плоскость дальше конца тумана: всё, что она режет, уже скрыто");
+        render::Camera cam;
+        math::AABB box;
+        const glm::vec3 at = cam.position() + cam.forward() * 900.f;
+        box.expand(at - glm::vec3(1.f));
+        box.expand(at + glm::vec3(1.f));
+        const bool cutBefore = !cam.frustum().intersectsAABB(box);
+        cam.setFarPlane(render::Camera::farPlaneFor(32));
+        check(cutBefore && cam.frustum().intersectsAABB(box),
+              "дальность 32: блок в 900 блоках прямо по взгляду — в кадре");
+    }
 }
 
 void testWorldWaitsRunningTask() {
