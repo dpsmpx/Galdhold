@@ -1241,39 +1241,81 @@ void testWellIsRespawnPoint() {
         if (rp2) check(glm::length(rp2->point - saved) < 0.01f,
                        "и это тот же колодец");
     }
-
-    // ---- Новый мир: точка возвращения — его точка появления ----
-    // Мир, созданный из меню при открытом мире, возвращал смерть к
-    // колодцу прошлого мира (проверяющий, 8 октября 2026): makeWorld
-    // переносит участника целиком, а точку возвращения не трогал.
-    {
-        const auto* dc = reg.get<ecs::DeathCount>(pl.entity());
-        check(dc && dc->value > 0, "смерть в прошлом мире посчитана");
-        const glm::vec3 next = well + glm::vec3(-60.f, 4.f, 70.f);
-        pl.startInWorld(next);
-        check(rp->set && glm::length(rp->point - next) < 0.01f,
-              "новый мир: точка возвращения — его точка появления, а не колодец прошлого");
-        check(dc && dc->value == 0, "и счёт смертей — этого мира, с нуля");
-        pl.controller.setPosition(next + glm::vec3(30.f, 6.f, -30.f));
-        hp->current = 0.f;
-        bool back2 = false;
-        for (int i = 0; i < 60 * 6 && !back2; ++i) {
-            pl.update(world, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
-            if (pl.justRespawned) back2 = true;
-        }
-        const glm::vec3 at = pl.controller.state().position;
-        check(back2 && glm::length(glm::vec2(at.x - next.x, at.z - next.z)) < 1.f,
-              "смерть до первого колодца нового мира возвращает к его точке появления");
-        const std::string m = readSource("app/src/main/cpp/src/main.cpp");
-        const usize mw = m.find("void makeWorld(u64 seed) {");
-        const usize mwEnd = m.find("\n    }\n", mw);
-        const std::string body = mw != std::string::npos ? m.substr(mw, mwEnd - mw) : "";
-        check(body.find("player->startInWorld(playerSpawn)") != std::string::npos,
-              "makeWorld ставит участника в новый мир через startInWorld");
-    }
     jobs::gJobs.stop();
 }
 
+
+// ------------------------------------------------------------
+// Новый мир — своя точка возвращения и свой счёт смертей (долг из
+// TODO.md, проверяющий 8 октября 2026): makeWorld переносит игрока
+// со всем, что у него в карманах, но колодец и смерти — прежнего
+// мира. Без enterWorld смерть во втором мире уносила к колодцу
+// первого, а пауза показывала его счёт рядом с нулевым временем.
+// ------------------------------------------------------------
+void testNewWorldOwnRespawn() {
+    group("новый мир: своя точка возвращения и свой счёт смертей");
+
+    world::blocks();
+    items::items();
+    jobs::gJobs.start(1);
+    {
+        world::ChunkManager world(0x5EC0DDull, 1);
+        ecs::Registry reg;
+        player::Player pl;
+        const glm::vec3 first{ 0.5f, 80.f, 0.5f };
+        pl.init(reg, first);
+
+        // Прожитое в первом мире: запомненный колодец, две смерти,
+        // добыча в сумке.
+        auto* rp = reg.get<ecs::Respawn>(pl.entity());
+        auto* dc = reg.get<ecs::DeathCount>(pl.entity());
+        auto* inv = pl.inventory();
+        check(rp && dc && inv, "у игрока есть точка возвращения, счёт смертей и сумка");
+        if (!rp || !dc || !inv) { jobs::gJobs.stop(); return; }
+        rp->point = glm::vec3(120.5f, 70.f, -40.5f);
+        rp->set = true;
+        dc->value = 2;
+        inv->addItem(items::ITEM_FLINT_PICKAXE, 1);
+
+        const glm::vec3 spawn{ 300.5f, 90.f, 300.5f };
+        pl.enterWorld(spawn);
+        check(glm::length(pl.controller.state().position - spawn) < 1e-4f,
+              "игрок стоит в точке появления нового мира");
+        check(rp->set && glm::length(rp->point - spawn) < 1e-4f,
+              "точка возвращения — она же, а не колодец прежнего мира");
+        check(dc->value == 0, "счёт смертей нового мира — с нуля");
+        check(inv->countOf(items::ITEM_FLINT_PICKAXE) == 1,
+              "сумка переехала вместе с игроком");
+
+        // Смерть во втором мире возвращает к его точке появления.
+        pl.controller.setPosition(spawn + glm::vec3(30.f, 0.f, 30.f));
+        auto* hp = reg.get<ecs::Health>(pl.entity());
+        check(hp != nullptr, "здоровье есть");
+        if (hp) {
+            hp->current = 0.f;
+            bool back = false;
+            for (int i = 0; i < 60 * 6 && !back; ++i) {
+                pl.update(world, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+                if (pl.justRespawned) back = true;
+            }
+            const glm::vec3 now = pl.controller.state().position;
+            char m[160];
+            std::snprintf(m, sizeof(m),
+                          "смерть во втором мире — к его точке появления (до неё %.2f м)",
+                          (double)glm::length(glm::vec2(now.x - spawn.x, now.z - spawn.z)));
+            check(back && glm::length(glm::vec2(now.x - spawn.x, now.z - spawn.z)) < 1.f, m);
+            check(dc->value == 1, "и считается уже в счёт нового мира");
+        }
+    }
+    jobs::gJobs.stop();
+
+    const std::string mc = readSource("app/src/main/cpp/src/main.cpp");
+    const size_t mw = mc.find("void makeWorld(u64 seed)");
+    const size_t ew = mc.find("player->enterWorld(playerSpawn)", mw);
+    const size_t end = mc.find("void createWorld(", mw);
+    check(mw != std::string::npos && ew != std::string::npos && ew < end,
+          "makeWorld переводит игрока в новый мир через enterWorld");
+}
 
 // ------------------------------------------------------------
 // Полевой колодец у точки появления — колодец (ROADMAP, «Знак начала
@@ -4219,7 +4261,7 @@ void testAbilitiesAreEarned() {
         step({}, 1);
         check(ab->resonanceAwoken && ab->takeAwakening() && !ab->takeAwakening(),
               "первая ступень Резонанса — всплеск, один раз");
-        check(!ab->has(progression::ABILITY_FINISHER), "финишера в первом бою ещё нет");
+        check(!ab->has(progression::ABILITY_FINISHER), "после двух ударов финишера ещё нет");
         player::PlayerInput fin; fin.finisherInput = true;
         for (int i = 0; i < 12 && !rs->finisherReady; ++i) rs->onHit(false);
         check(rs->finisherReady, "шкала полна");
@@ -4304,6 +4346,85 @@ void testAbilitiesAreEarned() {
               !items::usableFromHand(stone) && !items::usableFromHand(items::ITEM_NONE),
               "«предмет» — для оружия, а не для блока и пустой руки");
     }
+}
+
+// ------------------------------------------------------------
+// Без финишера в первом бою (решение автора 8 октября 2026, ROADMAP
+// «Первые пять минут»; находка проверяющего контрольной точки #173).
+// В бою у деревни игрок дерётся голыми руками, и девяти ударов подряд
+// хватает, чтобы шкала Резонанса дошла до предела: это всплеск, но не
+// финишер. Финишер — новое наполнение после оружия от стража (с ним
+// защита); полная шкала, оставшаяся с боя, его не даёт.
+// ------------------------------------------------------------
+void testNoFinisherInFirstFight() {
+    group("Резонанс: в первом бою — всплеск, финишер — после оружия от стража");
+
+    world::blocks();
+    items::items();
+    jobs::gJobs.start(2);
+    {
+        world::ChunkManager world(0xF1F7, 2);
+        i32 surf = 0;
+        const bool ok = flatArena(world, surf);
+        check(ok, "площадка построена");
+        if (!ok) { jobs::gJobs.stop(); return; }
+
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(4.5f, (f32)surf, 4.5f));
+        auto* ab = reg.get<progression::Abilities>(pl.entity());
+        auto* rs = reg.get<combat::ResonanceState>(pl.entity());
+        check(ab && rs, "у участника есть способности и Резонанс");
+        if (!ab || !rs) { jobs::gJobs.stop(); return; }
+
+        auto step = [&](player::PlayerInput in, int n) {
+            for (int i = 0; i < n; ++i) pl.update(world, in, 1.f / 60.f, 0.f, 0.f);
+        };
+        step({}, 60);   // встать на ноги
+        player::PlayerInput fin; fin.finisherInput = true;
+
+        // ---- Первый бой: голыми руками, девять ударов подряд ----
+        for (int i = 0; i < 9; ++i) rs->onHit(false);
+        step({}, 1);
+        check(rs->finisherReady, "шкала дошла до предела ещё в первом бою");
+        check(ab->resonanceAwoken, "первое проявление — всплеск — было");
+        check(!ab->has(progression::ABILITY_FINISHER) &&
+              !(ab->takeFresh() & progression::ABILITY_FINISHER),
+              "финишера в первом бою нет, хоть шкала полна, и о нём не говорят");
+        step(fin, 1);
+        check(rs->finisherReady && rs->value >= combat::RESONANCE_MAX - 0.5f,
+              "кнопкой финишера шкалу в первом бою не потратить");
+
+        // ---- Страж отдал оружие, пока шкала ещё полна ----
+        // В разговоре бой стоит, и шкала не тает: подарок стража
+        // приходит при полной шкале с первого боя. Финишера она не даёт.
+        ab->grant(progression::ABILITY_GUARD);
+        ab->takeFresh();
+        step({}, 1);
+        check(!ab->has(progression::ABILITY_FINISHER),
+              "полная шкала с первого боя финишера не даёт и после оружия от стража");
+
+        // ---- Шкала растаяла и наполнилась снова — финишер ----
+        step({}, 60 * 7);
+        check(!rs->finisherReady && rs->value <= 0.f, "без ударов шкала растаяла");
+        for (int i = 0; i < 9; ++i) rs->onHit(false);
+        step({}, 1);
+        check(ab->has(progression::ABILITY_FINISHER) &&
+              (ab->takeFresh() & progression::ABILITY_FINISHER),
+              "новое наполнение после оружия от стража — финишер получен");
+        step(fin, 1);
+        check(!rs->finisherReady && rs->value <= 0.f, "и финишер тратит шкалу");
+    }
+    jobs::gJobs.stop();
+
+    // «Финишер готов» над шкалой — только тому, у кого финишер есть.
+    const std::string hud = readSource("app/src/main/cpp/src/ui/ui_system_hud.cpp");
+    const size_t a = hud.find("void UiSystem::drawResonanceBar(");
+    const size_t b = a == std::string::npos ? a : hud.find("\n}\n", a);
+    const std::string body = b == std::string::npos ? std::string() : hud.substr(a, b - a);
+    check(body.find("Hud_FinisherReady") != std::string::npos &&
+          body.find("ABILITY_FINISHER") != std::string::npos,
+          "«Финишер готов» пишется только тому, у кого финишер есть");
 }
 
 // ------------------------------------------------------------

@@ -817,7 +817,13 @@ void UiSystem::drawResonanceBar(player::Player& player) {
                  by + (bh - ui_.textHeight(rs)) * 0.5f, rs, hudTint(COL_WHITE));
     }
 
-    if (res.finisherReady) {
+    // «Финишер готов» — тому, кто его получил: в первом бою шкала
+    // наполняется, а финишера ещё нет («Первые пять минут»), и подпись
+    // звала бы к кнопке, которой нет. Золото полной шкалы остаётся —
+    // оно про шкалу, а не про кнопку.
+    auto* reg = player.registryHandle();
+    const auto* ab = reg ? reg->get<progression::Abilities>(player.entity()) : nullptr;
+    if (res.finisherReady && ab && ab->has(progression::ABILITY_FINISHER)) {
         const char* txt = T(StrKey::Hud_FinisherReady);
         const float tw = ui_.textWidth(txt, theme::TEXT_LABEL);
         ui_.text(txt, bx + bw - tw, by - layout_.dp(theme::SPACE_L_DP),

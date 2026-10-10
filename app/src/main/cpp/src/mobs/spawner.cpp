@@ -461,6 +461,7 @@ u64 Spawner::raidKey(const glm::ivec3& center) {
 }
 
 bool Spawner::raidHappened(u64 worldSeed) const {
+    if (!raid_.empty()) return true;
     const world::SliceSite& v = world::slicePlan(worldSeed).at(world::SliceRole::StartVillage);
     if (!v.exists) return false;
     return std::find(sprung_.begin(), sprung_.end(), raidKey(v.center)) != sprung_.end();
@@ -476,18 +477,43 @@ u32 Spawner::raidAlive(ecs::Registry& reg) const {
     return n;
 }
 
+void Spawner::watchRaid(ecs::Registry& reg) {
+    if (raid_.empty()) return;
+    // Павший — у кого кончилось здоровье: тело лежит ещё полторы
+    // секунды (mobs::updateMobs), и каждый такт его видно. Пропавший
+    // из реестра, не павши, ушёл: деспавн вдали от всех участников,
+    // упал за мир. Ушедший нападения не отбивает.
+    std::erase_if(raid_, [&](ecs::Entity e) {
+        if (!reg.alive(e)) return true;
+        const auto* h = reg.get<ecs::Health>(e);
+        const auto* a = reg.get<ecs::AIAgent>(e);
+        const bool fell = (h && h->current <= 0.f) ||
+                          (a && a->state == ecs::AIAgent::Dead);
+        if (fell) ++raidFallen_;
+        return fell;
+    });
+    if (!raid_.empty()) return;
+    if (raidFallen_ == 0) {
+        // Ушли все, никто не пал, — не отбито: ключ цел, и при
+        // следующем подходе деревня снова в беде.
+        LOGI("Деревня в беде: твари ушли, нападение не отбито");
+        return;
+    }
+    // Пал хоть один, а остальные ушли или пали, — отбито. Иначе стаю
+    // можно было бы звать снова и снова: убить двоих, дать третьему
+    // уйти (TODO.md, «Решения, требующие автора»).
+    raidFallen_ = 0;
+    sprung_.push_back(raidSite_);
+    raidEnded_ = true;
+    LOGI("Деревня в беде: нападение отбито");
+}
+
 void Spawner::updateRaid(world::ChunkManager& world, ecs::Registry& reg,
                          sim::Participants who, u64 worldSeed)
 {
-    // Идёт — ждём, пока стража и участники перебьют тварей.
-    if (!raid_.empty()) {
-        if (raidAlive(reg) == 0) {
-            raid_.clear();
-            raidEnded_ = true;
-            LOGI("Деревня в беде: нападение отбито");
-        }
-        return;
-    }
+    // Идёт — ждём, пока стража и участники перебьют тварей; досмотр —
+    // watchRaid, каждый такт.
+    if (!raid_.empty()) return;
     const world::SliceSite& v = world::slicePlan(worldSeed).at(world::SliceRole::StartVillage);
     if (!v.exists) return;
     const u64 key = raidKey(v.center);
@@ -516,7 +542,11 @@ void Spawner::updateRaid(world::ChunkManager& world, ecs::Registry& reg,
         if (n == 0) return;
         mobCount_ += n;
         raid_ = std::move(placed);
-        sprung_.push_back(key);
+        // Ключ сгорает, когда нападение отбито (watchRaid), а не здесь:
+        // ушедшие не павшими твари его не отбивают, и сохранение посреди
+        // нападения его не уносит.
+        raidSite_   = key;
+        raidFallen_ = 0;
         LOGI("Деревня в беде: у околицы (%d, %d) — тварей %u", bx, bz, n);
         return;
     }
@@ -533,7 +563,8 @@ void Spawner::setSprungKeys(std::vector<u64> keys) {
     keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
     sprung_ = std::move(keys);
     raid_.clear();
-    raidEnded_ = false;
+    raidFallen_ = 0;
+    raidEnded_  = false;
 }
 
 void Spawner::setDefeatedBosses(std::vector<u64> keys) {
@@ -617,6 +648,7 @@ void Spawner::update(world::ChunkManager& world,
                      f32 dt)
 {
     watchBosses(reg);
+    watchRaid(reg);
     updateBosses(world, reg, who, worldSeed, dt);
     updateGarrison(world, reg, who, worldSeed, dt);
 
