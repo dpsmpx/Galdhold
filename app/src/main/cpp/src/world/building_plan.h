@@ -18,6 +18,7 @@
 #pragma once
 #include "../core/types.h"
 #include "features.h"
+#include "interiors.h"
 #include <glm/glm.hpp>
 #include <vector>
 
@@ -55,13 +56,48 @@ struct BuildingPlan {
     void put(const glm::ivec3& at, u16 block) { fill(at, at, block); }
 };
 
+/// Форма кровли.
+enum class RoofForm : u8 {
+    Gable,    ///< двускат с закрытыми фронтонами
+    Hip,      ///< вальма: скаты на все четыре стороны
+    LeanTo,   ///< односкат: низ над дверью, верх над задней стеной
+    Flat,     ///< плоская с зубчатым парапетом — караульня
+};
+
+/// Что роль хозяина и ключ дома решают об облике: форма, высота,
+/// пристройки, проёмы, материалы. Комната внутри — та же, что у участка
+/// (roomOf): облик снаружи её не меняет.
+struct HouseShape {
+    i32      wallH = 4;            ///< стены, блоков
+    RoofForm roofForm = RoofForm::Gable;
+    bool     ridgeAlongLong = true; ///< конёк двуската — вдоль длинной стороны
+    i32      plinthRows = 0;       ///< рядов каменного цоколя в стене
+    bool     porch    = false;     ///< крыльцо со стойками перед дверью
+    bool     awning   = false;     ///< навес во всю переднюю стену
+    bool     canopy   = false;     ///< козырёк над дверью
+    bool     forge    = false;     ///< навес горна сбоку от двери
+    i32      chimney  = 0;         ///< ширина трубы у боковой стены; 0 — нет
+    bool     chimneyLeft = false;  ///< у какой боковой стены
+    i32      doorWidth = 1;        ///< проём, блоков
+    i32      frontWindows = 1;     ///< окон в передней стене
+    bool     windows  = true;      ///< окна в стенах (у амбара — нет)
+    bool     gableVent = false;    ///< слуховое окно во фронтоне
+    u16      wall = 0, post = 0, roof = 0;
+    u16      trim = 0;             ///< навесы, крыльцо, плоская кровля
+    u16      stone = 0;            ///< цоколь, труба, парапет
+};
+
+/// Облик дома по роли хозяина и ключу. Чистая функция: тот же ключ —
+/// тот же облик; два дома одной роли различаются формой, а не сдвигом.
+HouseShape houseShape(Household role, u64 key, const VillageMaterials& kit);
+
 /// Дом деревни на участке: угол (wx, wz) со стенами, размер w × d, дверь
-/// в стене `face`, место двери — от `rng`, материалы — уклад деревни.
-/// Каменный цоколь, стены из доски, угловые стойки, окно на стену,
-/// двускатная кровля со свесом вдоль длинной стороны, фонарь под
-/// коньком (docs/VILLAGE_STYLE_GUIDE.md, §2).
+/// в стене `face`, место двери — от `rng` (как у участка, villagePlots),
+/// облик — от роли хозяина и ключа дома (houseShape). Каменный цоколь
+/// фундамента, стены и угловые стойки уклада, окна, кровля со свесом,
+/// фонарь под потолком (docs/VILLAGE_STYLE_GUIDE.md, §2).
 BuildingPlan housePlan(const TerrainGenerator& terrain, i32 wx, i32 wz, i32 w, i32 d, u32 rng,
-                       Facing face, const VillageMaterials& kit);
+                       Facing face, const HouseShape& shape);
 
 /// Положить в чанк свою часть плана.
 void stampPlan(Chunk& c, const TerrainGenerator& terrain, const BuildingPlan& plan);

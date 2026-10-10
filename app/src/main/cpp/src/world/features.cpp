@@ -1019,12 +1019,14 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
     for (i32 i = 0; i < plotCount; ++i) {
         if (!dry[i]) continue;
         const VillagePlot& p = plots[i];
+        // Облик — по хозяину и ключу дома (houseShape): кузня, лавка,
+        // караульня и амбар видны снаружи, а не только с порога.
+        const Household role = houseRole(roster, owner[i]);
+        const u64 key = houseKey(ctx.seed, sx, sz, (u32)i);
         const BuildingPlan house = housePlan(*ctx.terrain, p.x, p.z, p.w, p.d, h + (u32)i * 31u,
-                                             p.face, plan.kit);
+                                             p.face, houseShape(role, key, plan.kit));
         stampPlan(c, *ctx.terrain, house);
-        const i32 floorY = house.floorY;
-        furnishRoom(c, roomOf(p, floorY), houseRole(roster, owner[i]), site.style,
-                    houseKey(ctx.seed, sx, sz, (u32)i));
+        furnishRoom(c, roomOf(p, house.floorY), role, site.style, key);
     }
 }
 
