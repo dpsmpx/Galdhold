@@ -150,12 +150,7 @@ if(TARGET native_app_glue)
     target_link_libraries(voxel_engine PUBLIC native_app_glue)
 endif()
 
-find_library(Z_LIB z)
-if(Z_LIB)
-    target_link_libraries(voxel_engine PUBLIC ${Z_LIB})
-else()
-    target_link_libraries(voxel_engine PUBLIC z)
-endif()
+target_link_libraries(voxel_engine PUBLIC z)
 
 # libaaudio намеренно НЕ линкуется: она появилась в API 26, а минимум
 # по ТЗ — API 24. Запись DT_NEEDED на неё сделала бы .so незагружаемым
