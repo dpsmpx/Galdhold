@@ -2429,7 +2429,11 @@ hostcheck «Потеря устройства Vulkan»: сборка без ок
 
 - **Voxel**: cull back, depth test/write on, no blend.
 - **Instanced** (`projectile.vert`): same + instance binding
-  (pos/size/color/yaw) — осколки, осадки и свечение снарядов.
+  (pos/size/color/yaw) — осколки, осадки и свечение снарядов. Push-
+  константа `render::GlowPush` делит вызов надвое: снаряды, вспышки и
+  осколки светятся сами, капли и снежинки (в конце буфера) освещают
+  небо и рассеянный свет — днём под тучами как прежде, ночью тускло
+  (`projectile.frag`, `PRECIP_GAIN_*`).
 - **UI**: cull none, depth off, blend on.
 - **Outline** (`outline.vert`, `render/outline_mesh.h`): cull back,
   depth test on, write off, blend on. Рёбра — бруски из треугольников

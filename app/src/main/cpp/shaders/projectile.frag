@@ -40,6 +40,12 @@ layout(set = 0, binding = 0) uniform CameraUbo {
     mat4 shadowMat[3];   // мир -> карта теней каскада
 } cam;
 
+// render::GlowPush. x — 1: капли и снежинки, их освещают небо и
+// рассеянный свет; 0: снаряды, вспышки, осколки — светятся сами.
+layout(push_constant) uniform GlowPush {
+    vec4 kind;
+} glowPush;
+
 layout(location = 0) out vec4 outColor;
 
 // Яркость из настроек (cam.quality.w, 0.8..1.2): кривая полутонов
@@ -51,6 +57,23 @@ vec3 brightness(vec3 srgb) {
     return srgb + k * srgb * (1.0 - srgb);
 }
 
+// Осадки днём ярче честно освещённой поверхности: полупрозрачный
+// штрих иначе теряется. Множитель подобран так, что днём под тучами
+// (сильный дождь: рассеянный 0.6 и солнце сквозь тучи, всего около
+// 0.67) капля та же, что прежде светилась сама (×1.4 в sRGB, ×1.96 в
+// линейном): 1.96 / 0.67 ≈ 2.9. Ночью запас меньше — штрих чуть
+// светлее мира вокруг, а не светится: света там в пять раз меньше, и
+// прибавка к нему множителем дня делала дождь серой пеленой.
+const float PRECIP_GAIN_DAY   = 2.9;
+const float PRECIP_GAIN_NIGHT = 1.5;
+
 void main() {
-    outColor = vec4(brightness(vColor.rgb * 1.4), vColor.a);
+    vec3 c = vColor.rgb * 1.4;
+    if (glowPush.kind.x > 0.5) {
+        vec3 light = cam.ambLight.rgb * cam.ambLight.w
+                   + cam.sunLight.rgb * (0.46 * cam.sunLight.w);
+        float gain = mix(PRECIP_GAIN_NIGHT, PRECIP_GAIN_DAY, cam.skyColor.w);
+        c = sqrt(min(vColor.rgb * vColor.rgb * light * gain, vec3(1.0)));
+    }
+    outColor = vec4(brightness(c), vColor.a);
 }
