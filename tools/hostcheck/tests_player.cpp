@@ -4261,7 +4261,7 @@ void testAbilitiesAreEarned() {
         step({}, 1);
         check(ab->resonanceAwoken && ab->takeAwakening() && !ab->takeAwakening(),
               "первая ступень Резонанса — всплеск, один раз");
-        check(!ab->has(progression::ABILITY_FINISHER), "финишера в первом бою ещё нет");
+        check(!ab->has(progression::ABILITY_FINISHER), "после двух ударов финишера ещё нет");
         player::PlayerInput fin; fin.finisherInput = true;
         for (int i = 0; i < 12 && !rs->finisherReady; ++i) rs->onHit(false);
         check(rs->finisherReady, "шкала полна");
@@ -4346,6 +4346,85 @@ void testAbilitiesAreEarned() {
               !items::usableFromHand(stone) && !items::usableFromHand(items::ITEM_NONE),
               "«предмет» — для оружия, а не для блока и пустой руки");
     }
+}
+
+// ------------------------------------------------------------
+// Без финишера в первом бою (решение автора 8 октября 2026, ROADMAP
+// «Первые пять минут»; находка проверяющего контрольной точки #173).
+// В бою у деревни игрок дерётся голыми руками, и девяти ударов подряд
+// хватает, чтобы шкала Резонанса дошла до предела: это всплеск, но не
+// финишер. Финишер — новое наполнение после оружия от стража (с ним
+// защита); полная шкала, оставшаяся с боя, его не даёт.
+// ------------------------------------------------------------
+void testNoFinisherInFirstFight() {
+    group("Резонанс: в первом бою — всплеск, финишер — после оружия от стража");
+
+    world::blocks();
+    items::items();
+    jobs::gJobs.start(2);
+    {
+        world::ChunkManager world(0xF1F7, 2);
+        i32 surf = 0;
+        const bool ok = flatArena(world, surf);
+        check(ok, "площадка построена");
+        if (!ok) { jobs::gJobs.stop(); return; }
+
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(4.5f, (f32)surf, 4.5f));
+        auto* ab = reg.get<progression::Abilities>(pl.entity());
+        auto* rs = reg.get<combat::ResonanceState>(pl.entity());
+        check(ab && rs, "у участника есть способности и Резонанс");
+        if (!ab || !rs) { jobs::gJobs.stop(); return; }
+
+        auto step = [&](player::PlayerInput in, int n) {
+            for (int i = 0; i < n; ++i) pl.update(world, in, 1.f / 60.f, 0.f, 0.f);
+        };
+        step({}, 60);   // встать на ноги
+        player::PlayerInput fin; fin.finisherInput = true;
+
+        // ---- Первый бой: голыми руками, девять ударов подряд ----
+        for (int i = 0; i < 9; ++i) rs->onHit(false);
+        step({}, 1);
+        check(rs->finisherReady, "шкала дошла до предела ещё в первом бою");
+        check(ab->resonanceAwoken, "первое проявление — всплеск — было");
+        check(!ab->has(progression::ABILITY_FINISHER) &&
+              !(ab->takeFresh() & progression::ABILITY_FINISHER),
+              "финишера в первом бою нет, хоть шкала полна, и о нём не говорят");
+        step(fin, 1);
+        check(rs->finisherReady && rs->value >= combat::RESONANCE_MAX - 0.5f,
+              "кнопкой финишера шкалу в первом бою не потратить");
+
+        // ---- Страж отдал оружие, пока шкала ещё полна ----
+        // В разговоре бой стоит, и шкала не тает: подарок стража
+        // приходит при полной шкале с первого боя. Финишера она не даёт.
+        ab->grant(progression::ABILITY_GUARD);
+        ab->takeFresh();
+        step({}, 1);
+        check(!ab->has(progression::ABILITY_FINISHER),
+              "полная шкала с первого боя финишера не даёт и после оружия от стража");
+
+        // ---- Шкала растаяла и наполнилась снова — финишер ----
+        step({}, 60 * 7);
+        check(!rs->finisherReady && rs->value <= 0.f, "без ударов шкала растаяла");
+        for (int i = 0; i < 9; ++i) rs->onHit(false);
+        step({}, 1);
+        check(ab->has(progression::ABILITY_FINISHER) &&
+              (ab->takeFresh() & progression::ABILITY_FINISHER),
+              "новое наполнение после оружия от стража — финишер получен");
+        step(fin, 1);
+        check(!rs->finisherReady && rs->value <= 0.f, "и финишер тратит шкалу");
+    }
+    jobs::gJobs.stop();
+
+    // «Финишер готов» над шкалой — только тому, у кого финишер есть.
+    const std::string hud = readSource("app/src/main/cpp/src/ui/ui_system_hud.cpp");
+    const size_t a = hud.find("void UiSystem::drawResonanceBar(");
+    const size_t b = a == std::string::npos ? a : hud.find("\n}\n", a);
+    const std::string body = b == std::string::npos ? std::string() : hud.substr(a, b - a);
+    check(body.find("Hud_FinisherReady") != std::string::npos &&
+          body.find("ABILITY_FINISHER") != std::string::npos,
+          "«Финишер готов» пишется только тому, у кого финишер есть");
 }
 
 // ------------------------------------------------------------

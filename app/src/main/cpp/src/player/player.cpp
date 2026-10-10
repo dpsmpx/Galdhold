@@ -741,10 +741,15 @@ void Player::updateImpl(world::ChunkManager& world,
     // ---- Резонанс открывается в бою ----
     //
     // Первое проявление — всплеск, когда Резонанс впервые отозвался на
-    // удар; финишер — когда шкала впервые полна (решение автора 8
-    // октября 2026: в первом бою — только всплеск, без финишера).
-    // Отмечает симуляция; показывает представление (takeAwakening,
-    // takeFresh).
+    // удар; финишер — когда шкала впервые наполнилась уже после первого
+    // боя (решение автора 8 октября 2026: в первом бою — только
+    // всплеск, без финишера). Первый бой кончается первым оружием от
+    // стража — с ним приходит защита. Голыми руками шкала доходит до
+    // предела за девять ударов подряд, ещё в бою у деревни, — финишера
+    // это не даёт; и полная шкала, оставшаяся с боя и замершая в
+    // разговоре со стражем (бой в разговоре стоит), — тоже: финишер даёт
+    // только новое наполнение. Отмечает симуляция; показывает
+    // представление (takeAwakening, takeFresh).
     if (auto* abNow = reg_->get<progression::Abilities>(entity_)) {
         if (const auto* rs = reg_->get<combat::ResonanceState>(entity_)) {
             if (rs->stack >= 1 && abNow->awaken()) {
@@ -756,7 +761,10 @@ void Player::updateImpl(world::ChunkManager& world,
                 audio::events().parry(at);
                 cameraShake_ += 0.3f;
             }
-            if (rs->finisherReady) abNow->grant(progression::ABILITY_FINISHER);
+            const bool full = rs->finisherReady;
+            if (full && !finisherFullSeen_ && abNow->has(progression::ABILITY_GUARD))
+                abNow->grant(progression::ABILITY_FINISHER);
+            finisherFullSeen_ = full;
         }
     }
 
