@@ -945,6 +945,48 @@ void testFrameBudgetControllers() {
         busy.reset(0, 20);
         for (f32 tt = 0.f; tt < 60.f; tt += 0.1f) busy.addFrame(100.f, floorMs, 0.1f, true, true, true);
         check(busy.depth() == 0, "загрузка (busy) стража не трогает");
+        // Догрузка мира без перерыва (журнал Adreno 610, 8 октября 2026:
+        // дальность 32, около 15 кадров, страж молчал): дольше окна — цена
+        // дальности, страж её судит. Перерывы короче LOAD_QUIET_SEC — та
+        // же догрузка.
+        {
+            const f32 s15 = 1.f / 15.f;
+            AutoTune load{FLOOR};
+            load.reset(0, 20);
+            bool down = false;
+            f32 tl = 0.f;
+            for (u32 i = 0; tl < 30.f && !down; ++i) {
+                down = load.addFrame(s15 * 1000.f, floorMs, s15, false, true, true, i % 5 != 0);
+                tl += s15;
+            }
+            std::snprintf(m, sizeof(m),
+                          "15 кадров при непрерывной догрузке — страж вниз через %.1f с", (double)tl);
+            check(down && load.depth() >= 1 &&
+                      tl < AutoTune::WINDOW_SEC + AutoTune::WARMUP_SEC +
+                               AutoTune::WINDOW_SEC * (f32)(AutoTune::FLOOR_CONFIRM_WINDOWS + 1), m);
+            // Короткая догрузка (подошёл к краю загруженного) — пауза: по
+            // секунде догрузки с рывками по 100 мс, между ними — ровные 30.
+            AutoTune burst{FLOOR};
+            burst.reset(0, 20);
+            for (f32 tb = 0.f; tb < 120.f;) {
+                for (f32 x = 0.f; x < 1.f; x += 0.1f, tb += 0.1f)
+                    burst.addFrame(100.f, floorMs, 0.1f, false, true, true, true);
+                for (f32 x = 0.f; x < 3.f; x += 1.f / 30.f, tb += 1.f / 30.f)
+                    burst.addFrame(1000.f / 30.f, floorMs, 1.f / 30.f, false, true, true, false);
+            }
+            check(burst.depth() == 0 && burst.changes() == 0,
+                  "короткая догрузка между ровными 30 кадрами — страж молчит");
+            // Автонастройка мерит игру, а не загрузку: догрузку не судит.
+            AutoTune tuneLoad;
+            tuneLoad.reset(0, 20);
+            for (f32 ta = 0.f; ta < 60.f; ta += 0.1f)
+                tuneLoad.addFrame(100.f, 1000.f / 60.f, 0.1f, false, true, false, true);
+            check(tuneLoad.depth() == 0, "автонастройка догрузку не судит");
+            const std::string rs = readSource("app/src/main/cpp/src/render/render_system.cpp");
+            check(rs.find("floor_.addFrame(dt * 1000.f, FLOOR_BUDGET_MS, dt, hitch, true, true, uploading)") !=
+                      std::string::npos,
+                  "игра даёт стражу догрузку отдельно от рывка");
+        }
         // Запас держится — назад к выбранному, но не туда, откуда
         // в этой сессии спускались.
         AutoTune back{FLOOR};

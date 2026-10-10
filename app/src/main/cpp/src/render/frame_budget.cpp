@@ -27,10 +27,25 @@ void AutoTune::reset(u32 depth, u32 maxDepth) {
     lastWindow_ = 0.f;
     samples_.clear();
     shortWindows_ = 0;
+    loadRun_ = 0.f;
+    loadQuiet_ = 0.f;
 }
 
-bool AutoTune::addFrame(f32 ms, f32 budgetMs, f32 dt, bool busy, bool canGoUp, bool interval) {
+bool AutoTune::addFrame(f32 ms, f32 budgetMs, f32 dt, bool busy, bool canGoUp, bool interval,
+                        bool loading) {
     if (busy || !(ms > 0.f) || !(budgetMs > 0.f) || !(dt > 0.f)) return false;
+
+    // Догрузка мира: коротка — пауза; у стража дольше окна — цена
+    // дальности, и кадры с ней идут в замер (LOAD_QUIET_SEC).
+    if (loading) {
+        loadQuiet_ = 0.f;
+        loadRun_ += dt;
+        if (!(floorRule_ && interval) || loadRun_ < WINDOW_SEC) return false;
+    } else {
+        loadQuiet_ += dt;
+        if (loadQuiet_ >= LOAD_QUIET_SEC) loadRun_ = 0.f;
+        else if (loadRun_ > 0.f) loadRun_ += dt;
+    }
 
     if (warm_ < WARMUP_SEC) { warm_ += dt; return false; }
 

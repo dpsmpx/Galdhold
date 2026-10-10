@@ -340,7 +340,10 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
     // Для решений автонастройки и стража негоден и кадр-рывок: он
     // говорит о паузе, а не о цене графики. Развёртке лестницы нужна
     // только догрузка: на lavapipe любой кадр дольше четверти секунды.
-    const bool busy = uploading || dt > 0.25f;
+    // Страж судит долгую догрузку (AutoTune::LOAD_QUIET_SEC), поэтому
+    // ему рывок и догрузка — порознь.
+    const bool hitch = dt > 0.25f;
+    const bool busy = uploading || hitch;
 
     // ---- Автонастройка: снижение выбранного по замеру ----
     //
@@ -405,7 +408,8 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
     //
     // Страховка снизу при любом положении автонастройки: показанных
     // кадров меньше 30 в секунду (средний интервал за окно, два окна
-    // подряд — AutoTune::FloorRule) — ступень вниз по
+    // подряд — AutoTune::FloorRule; догрузка дольше окна — в замере)
+    // — ступень вниз по
     // той же лестнице. Меряется интервал показанного кадра, а не время
     // GPU: порог — о том, что видит игрок, и кадр, упёршийся в
     // процессор, ниже 30 тоже опускаться не должен. Экран, который сам
@@ -418,7 +422,7 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
     const u32 tuneDepth = gs.autoTune ? (u32)gs.tuneDepth : 0u;
     if (floorOn_ && !sweeping) {
         const u32 was = floorDepth_;
-        if (floor_.addFrame(dt * 1000.f, FLOOR_BUDGET_MS, dt, busy, true, true)) {
+        if (floor_.addFrame(dt * 1000.f, FLOOR_BUDGET_MS, dt, hitch, true, true, uploading)) {
             floorDepth_ = floor_.depth();
             ++gfx_.floorChanges;
             // Игроку говорят, только когда страж и правда упростил
