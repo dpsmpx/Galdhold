@@ -4005,6 +4005,51 @@ void testSaveFile() {
               save::readSaveFile(path, 7, r, got) == save::SaveStatus::Ok && got == body,
               "часть больше предела не пишется, прежний файл цел");
     }
+    // Остальные отказы записи: каждый — WriteError, прежний файл цел и
+    // читается, временного файла не остаётся. Условие версии 1 «сбой
+    // посреди записи не портит сохранение» держится на них, а покрытие
+    // (run.sh --coverage, 7 октября 2026) показало, что их не исполняет
+    // ни одна проверка. Короткую запись и отказ сброса на диск без
+    // подмены системных вызовов не устроить — их ветвь та же, что у
+    // отказа подмены: ok = false, временный файл удаляется.
+    {
+        const std::string tmp = path + ".tmp";
+        auto oldIntact = [&] {
+            return save::readSaveFile(path, 7, r, got) == save::SaveStatus::Ok && got == body;
+        };
+        // Тело в пределе, а сжатое — больше: случайные байты не
+        // сжимаются, и deflate добавляет к ним свои заголовки блоков.
+        {
+            std::vector<u8> noise(save::SAVE_PART_MAX_BYTES);
+            u64 x = 0x9E3779B97F4A7C15ull;
+            for (u8& b : noise) {
+                x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+                b = (u8)(x >> 32);
+            }
+            check(save::writeSaveFile(path, h, noise) == save::SaveStatus::WriteError &&
+                      oldIntact() && !sys::isFile(tmp.c_str()),
+                  "сжатое тело больше предела — отказ, прежний файл цел, временного нет");
+        }
+        // Временный файл не открывается: на его месте каталог.
+        check(sys::makeDir(tmp.c_str()), "на месте временного файла — каталог");
+        check(save::writeSaveFile(path, h, body) == save::SaveStatus::WriteError && oldIntact(),
+              "временный файл не открылся — отказ, прежний файл цел");
+        sys::removeDir(tmp.c_str());
+        // Подмена не удалась: на месте файла — непустой каталог.
+        const std::string blocked = "build/hostcheck/engine_save_blocked";
+        const std::string inside = blocked + "/занято";
+        check(sys::makeDirs(blocked.c_str()), "на месте файла — каталог");
+        if (std::FILE* f = sys::openFile(inside.c_str(), "wb")) std::fclose(f);
+        check(save::writeSaveFile(blocked, h, body) == save::SaveStatus::WriteError &&
+                  sys::isDir(blocked.c_str()) && sys::isFile(inside.c_str()) &&
+                  !sys::isFile((blocked + ".tmp").c_str()),
+              "подмена не удалась — отказ, на месте всё прежнее, временный файл убран");
+        sys::removeFile(inside.c_str());
+        sys::removeDir(blocked.c_str());
+        check(save::writeSaveFile(path, h, body) == save::SaveStatus::Ok && oldIntact() &&
+                  !sys::isFile(tmp.c_str()),
+              "после отказов запись снова удаётся, временного файла нет");
+    }
 
     // Испортить байт тела: контрольная сумма обязана это заметить.
     {
