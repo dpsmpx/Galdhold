@@ -1,0 +1,165 @@
+# tools/dpverify.toml — профиль DP Verify для Galdhold (DECISIONS.md, Р21).
+# Каркас — dpv init --adopt; настройки — по пилоту DP Verify (его ТЗ, §12.3,
+# приложение Б). Кода Python и bash здесь нет: предметные шаги — команды.
+schema = 1
+dpv = ">=1.0.0-rc2, <2"
+
+[project]
+name = "Galdhold"
+languages = ["cpp", "c", "glsl", "java", "python", "shell", "markdown"]
+main_branch = "main"
+
+[process]
+agent_rules = "CLAUDE.md"
+todo = "TODO.md"
+todo_item = '^- `[МСТК]` '
+roadmap = "ROADMAP/ROADMAP.md"
+decisions = "docs/direction/DECISIONS.md"
+decision_heading = '^### Р(\d+)\.'
+decision_ref = '(?<![\w-])Р(\d{1,3})\b'
+provenance = "docs/PROVENANCE.md"
+foreign_projects = ["DPlang", "DPpass"]
+
+[budget]
+# full — по снимку 6 октября 2026: hostcheck на main за 29 мин в контейнере сессии
+# (4 ядра, объекты под санитайзерами — с нуля); с готовыми объектами — быстрее.
+static = "10s"
+affected = "5m"
+full = "30m"
+
+[affected]
+# Выбор целиком за affected.py (делегирование): любой файл — project.hostcheck --affected.
+on_unmapped = "full"
+static_only = []
+
+[[tool]]
+name = "clang"
+probe = ["clang", "--version"]
+version_regex = 'clang version (\d+)'
+
+[[tool]]
+name = "cmake"
+probe = ["cmake", "--version"]
+
+[[tool]]
+name = "ninja"
+probe = ["ninja", "--version"]
+
+[[tool]]
+name = "glslang"
+probe = ["glslangValidator", "--version"]
+
+[[tool]]
+# программный драйвер Vulkan: кадры полигона и игры без GPU
+name = "lavapipe"
+probe = ["test", "-f", "/usr/share/vulkan/icd.d/lvp_icd.json"]
+
+[[tool]]
+# рантайм санитайзеров clang (sanitize.sh)
+name = "clang-rt"
+probe = ["dpkg", "-s", "libclang-rt-dev"]
+
+# ---- обязательный набор ----
+
+# security.secrets — без настроек: репозиторий закрыт (Р12), поиска секретов GitHub в нём нет,
+# его заменяет эта проверка. Пароли подписи — только из окружения (app/build.gradle).
+
+[checks."repo.layout"]
+# В корне — только точки входа и файлы сборки (CLAUDE.md, «Где лежат не-кодовые файлы»).
+# Растровых картинок (текстур, спрайтов, иконок) нет и не будет: preset "raster" ловит их по
+# расширению и по сигнатуре; содержимое APK и архива Windows — check_raster.py --apk и --zip.
+root_allow = [".gitignore", "CLAUDE.md", "CLAUDE_AGENT_TASKS.md", "Doxyfile", "LICENSE", "LICENSE_ru", "README.md", "TODO.md",
+              "build.gradle", "build_gradle.sh", "gradle.properties", "gradlew", "gradlew.bat", "settings.gradle"]
+required = ["docs/PROCESS.md", "docs/ORIGINALITY.md", "app/src/main/legal/THIRD_PARTY_NOTICES.txt"]
+forbid = [
+  { preset = "raster", reason = "графика — воксели, палитра и шейдеры; растровых картинок в репозитории нет (CLAUDE.md, «Защита проекта»)" },
+]
+
+[checks."format.scripts"]
+# Скрипт с #! запускается напрямую (./build_gradle.sh, как обещает README): без бита
+# исполнения — «Permission denied». Подключаемые через «.» (glsl-cc.sh, sanitize.sh) — без #!.
+executable = true
+
+[checks."docs.links"]
+path_prefixes = ["docs/", "tools/", "ROADMAP/"]
+# AGENT_PROCESS_PROPOSALS.md — текст автора, записанный как есть
+historical = ["docs/CHANGELOG.md", "docs/audits/**", "docs/archive/**", "docs/direction/AGENT_PROCESS_PROPOSALS.md"]
+planned = [
+  { path = "docs/audits/SECURITY_AUDIT.md", reason = "итог полного аудита ИБ — ROADMAP/ROADMAP.md, задача 6" },
+  { path = "docs/SCRIPTING.md", reason = "описание скриптового языка — ROADMAP/Детерминированный скриптовый язык.md" },
+]
+
+[checks."docs.refs"]
+# Без контекста — ложные срабатывания на перцентилях P10…P90.
+homoglyph_context = 'DECISIONS|решени'
+
+# ---- команды проекта ----
+
+[[command]]
+# Движок не включает игру (Р1); сборка и проверки разделены по той же карте.
+id = "project.engine-boundary"
+run = ["python3", "tools/hostcheck/check_engine_boundary.py"]
+level = "static"
+
+[[command]]
+# Уведомления MIT и Apache 2.0 обязаны идти с каждой сборкой (THIRD_PARTY_NOTICES.txt).
+id = "project.notices"
+run = ["python3", "tools/hostcheck/check_notices.py"]
+level = "static"
+
+[[command]]
+# Полосы готовности в README считаются из ROADMAP и оценки: пункт отмечен сделанным —
+# блок обновляет check_progress.py --write.
+id = "project.progress"
+run = ["python3", "tools/hostcheck/check_progress.py"]
+level = "static"
+
+[[command]]
+# --affected выбирает проверки по их телам: проверка, которую он не разобрал, не выбирается
+# никогда — значит, и молча не идёт. Сверяет и списки статики с hostcheck.sh и этим профилем.
+id = "project.affected-selfcheck"
+run = ["python3", "tools/hostcheck/affected.py", "--self-check"]
+level = "static"
+
+[[command]]
+# lookup.py разбирает функции тем же разбором, что и выбор проверок (affected.Parsed):
+# функция, которую он не нашёл, выпала бы из «кто зовёт» и «через вызывающих».
+id = "project.lookup-selfcheck"
+run = ["python3", "tools/hostcheck/lookup.py", "--self-check"]
+level = "static"
+
+[[command]]
+# Предметная часть бывшего run.sh (Р21). brief.py — журнал целиком в build/logs,
+# итог — шаги, пропуски и сумма «итог: N из M проверок» всех программ проверок.
+id = "project.hostcheck"
+run = ["python3", "tools/hostcheck/brief.py", "hostcheck", "tools/hostcheck/hostcheck.sh"]
+level = "full"
+paths = ["**"]
+affected_args = ["--affected"]
+requires = ["clang", "cmake", "ninja", "glslang", "lavapipe", "clang-rt"]
+# с запасом вдвое к холодному прогону (29 мин): тайм-аут — провал, а не пропуск
+timeout = "60m"
+summary = '^[✓✗] hostcheck: '
+
+# ---- исключения: записи о прошлом внутри живых файлов ----
+
+[[waiver]]
+check = "docs.links"
+rule = "missing-path-ref"
+path = "{app/src/main/cpp/shaders/*.frag,gradle/compile-shaders.gradle,tools/hostcheck/tests_sim.cpp,.github/workflows/build.yml}"
+match = '^tools/gpubench(/run\.sh)?$'
+reason = "запись о прошлом: замер и запись шейдеров делал tools/gpubench, теперь — polygon/run.sh --gpubench (polygon/src/gpubench.cpp); build.yml не правится (Р12, Р21)"
+
+[[waiver]]
+check = "docs.links"
+rule = "missing-path-ref"
+path = "{ROADMAP/AAA-ROADMAP.md,docs/direction/DECISIONS.md}"
+match = '^ROADMAP/AAA-tier\.md$'
+reason = "прежнее имя ROADMAP/AAA-ROADMAP.md: документ заменил его (исходник — в истории Git, cef2a38); раздел 7 решений называет оба имени"
+
+[[waiver]]
+check = "docs.links"
+rule = "missing-path-ref"
+path = "tools/hostcheck/check_readme.py"
+match = '^tools/hostcheck/run\\\.sh$'
+reason = "не ссылка, а регулярное выражение образца README (строка числа проверок): точка экранирована"

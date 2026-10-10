@@ -1,9 +1,9 @@
 # ============================================================
 # sanitize.sh — санитайзеры hostcheck: одни флаги и настройки для
-# run.sh (шаг «Тесты под ASan и UBSan», ключ --tsan) и quick.sh
+# hostcheck.sh (шаг «Тесты под ASan и UBSan», ключ --tsan) и quick.sh
 # --sanitize и --tsan. Подключается через source, сам ничего не
 # запускает; sanitizer_probe, sanitizer_check_objects, tsan_probe и
-# tsan_check_objects зовут quick.sh и run.sh.
+# tsan_check_objects зовут quick.sh и hostcheck.sh.
 #
 # AddressSanitizer ловит выход за границы, обращение к освобождённому,
 # утечки (LeakSanitizer), порядок инициализации глобальных;
@@ -121,7 +121,7 @@ sanitizer_check_objects() {
 # сохранение в своих потоках; гонка на хосте почти всегда «работает», а
 # на телефоне с другим числом ядер и порядком памяти ARM — портит мир
 # или падает раз в час. TSan не сочетается с ASan, поэтому — свой ключ:
-# quick.sh --tsan и run.sh --tsan, объекты — в build/quick-tsan.
+# quick.sh --tsan и hostcheck.sh --tsan, объекты — в build/quick-tsan.
 #
 # halt_on_error=1 — первая же гонка останавливает программу с ненулевым
 # кодом, а не остаётся строкой в журнале (как -fno-sanitize-recover у

@@ -85,7 +85,7 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
     applyGraphics(ctx, dt, !ready.empty());
     const config::GraphicsSettings& g = effective_;
 
-    floraRenderer_.setQuality(floraQuality(g.vegetation, g.objectDetail));
+    floraRenderer_.setQuality(floraQuality(g.vegetation, g.objectDetailNow()));
     camera_.setFov(g.fov);
 
     // Модели слоя — до теней: тень рисуется по этому кадру, а не по
@@ -115,6 +115,7 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
     const i32 vd = world.streamRadius();
     const f32 vdBlocks = (f32)vd * (f32)world::CHUNK_SIZE;
     camera_.setFog(vdBlocks * 0.55f, vdBlocks * 0.94f);
+    camera_.setFarPlane(Camera::farPlaneFor(vd));
     // Отладочный вид террейна из settings.cfg: debug_shading = 1..6.
     // Пока идёт развёртка, вид задаёт она: одна из её ступеней меряет
     // ландшафт с ранним выходом из фрагментного шейдера, и разность с
@@ -201,10 +202,13 @@ void RenderSystem::render(vk::Context& ctx) {
             v.tanHalfV = std::tan(glm::radians(camera_.fov()) * 0.5f);
             v.aspect   = camera_.aspect();
             v.nearZ    = camera_.nearPlane();
+            // «Дальше предела» (тяжёлая нагрузка) — тени дальше самых
+            // дальних ступеней: растягивается последний каскад.
+            const f32 dist = config::shadowDistance(shadowQuality_);
             shadowSetup_ = computeShadowCascades(v, camera_.sunDir(),
                                                  config::shadowCascades(shadowQuality_),
-                                                 config::shadowDistance(shadowQuality_),
-                                                 shadowMap_.size());
+                                                 dist, shadowMap_.size(),
+                                                 g.farView() ? dist * config::SHADOW_FAR_SCALE : dist);
         }
     }
     applyGraphicsUbo(ubo, g, shadowSetup_, shadowMap_.size());
@@ -340,7 +344,10 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
     // Для решений автонастройки и стража негоден и кадр-рывок: он
     // говорит о паузе, а не о цене графики. Развёртке лестницы нужна
     // только догрузка: на lavapipe любой кадр дольше четверти секунды.
-    const bool busy = uploading || dt > 0.25f;
+    // Страж судит долгую догрузку (AutoTune::LOAD_QUIET_SEC), поэтому
+    // ему рывок и догрузка — порознь.
+    const bool hitch = dt > 0.25f;
+    const bool busy = uploading || hitch;
 
     // ---- Автонастройка: снижение выбранного по замеру ----
     //
@@ -375,10 +382,13 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
              "%.2f с и %u кадров", ladder_.size(), LadderSweep::ROUNDS, (double)LadderSweep::SLICE_SEC,
              LadderSweep::SLICE_FRAMES);
     }
-    // Развёртки меряют кадр при заданных ими настройках: автонастройка и
-    // страж на это время молчат.
+    // Развёртки меряют кадр при заданных ими настройках, тяжёлая
+    // нагрузка (исключение Р15) держит ровно выбранное: автонастройка и
+    // страж на это время молчат (frameJudges; автонастройка при
+    // тяжёлой нагрузке — временный выбор, TODO.md).
     const bool sweeping = passSweep_.active() || ladderSweep_.active();
-    if (gs.autoTune && !sweeping) {
+    const FrameJudges judges = frameJudges(gs, sweeping, floorOn_);
+    if (judges.tune) {
         const f32 budget = frameBudgetMs(targetFps_);
         const bool timed = ctx.gpuTimingAvailable() && ctx.lastGpuMs() > 0.f;
         const f32 ms = timed ? ctx.lastGpuMs() : dt * 1000.f;
@@ -404,21 +414,22 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
     // ---- Не меньше 30 кадров (Р15) ----
     //
     // Страховка снизу при любом положении автонастройки: показанных
-    // кадров за окно меньше 30 в секунду (средний интервал без рывков,
-    // AutoTune::INTERVAL_TRIM_FRAC) — ступень вниз по
+    // кадров меньше 30 в секунду (средний интервал за окно, два окна
+    // подряд — AutoTune::FloorRule; догрузка дольше окна — в замере)
+    // — ступень вниз по
     // той же лестнице. Меряется интервал показанного кадра, а не время
     // GPU: порог — о том, что видит игрок, и кадр, упёршийся в
     // процессор, ниже 30 тоже опускаться не должен. Экран, который сам
-    // держит кадр на 30, — не нехватка: интервал при нём равен бюджету,
-    // а вниз — только заметно сверх него (AutoTune::INTERVAL_DOWN_FRAC).
+    // держит кадр на 30, — не нехватка: интервал при нём ровно 33,3 мс,
+    // а допуск — только на шум замера (AutoTune::FLOOR_DOWN_FRAC).
     // Назад, к выбранному, — когда интервал показывает запас
     // (AutoTune::UP_FRAC). Кадр рисуется по большей из глубин
     // автонастройки и стража; глубина стража в настройки не пишется:
     // выбор игрока в файле тот же.
     const u32 tuneDepth = gs.autoTune ? (u32)gs.tuneDepth : 0u;
-    if (floorOn_ && !sweeping) {
+    if (judges.floor) {
         const u32 was = floorDepth_;
-        if (floor_.addFrame(dt * 1000.f, FLOOR_BUDGET_MS, dt, busy, true, true)) {
+        if (floor_.addFrame(dt * 1000.f, FLOOR_BUDGET_MS, dt, hitch, true, true, uploading)) {
             floorDepth_ = floor_.depth();
             ++gfx_.floorChanges;
             // Игроку говорят, только когда страж и правда упростил
@@ -430,7 +441,10 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
                  (double)FLOOR_FPS, floorDepth_ > was ? "снизил" : "вернул", floorDepth_,
                  ladder_.size(), (double)floor_.lastWindowMs());
         }
-    } else if (floorDepth_ != 0) {
+    } else {
+        // Страж молчит (развёртка, тяжёлая нагрузка, полигон): и глубину,
+        // и замер — с нуля, чтобы после возврата не судить по старому
+        // (например, по догрузке, начатой до выключения).
         floorDepth_ = 0;
         floor_.reset(0, (u32)ladder_.size());
     }

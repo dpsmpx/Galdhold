@@ -111,9 +111,15 @@ struct GuardState {
     /// поза щёлкает между двумя положениями.
     f32 pose = 0.f;
 
+    /// Умеет ли владелец отбивать. Защищаться может кто угодно, а
+    /// парировать — только тот, кто научился: игрока учит страж
+    /// (progression::ABILITY_PARRY, «Первые пять минут»); до этого
+    /// защита только принимает удар. У остальных — умеют.
+    bool parryKnown = true;
+
     /// Успеет ли ещё отбить.
     bool parryReady() const {
-        return up && armed && raisedFor < PARRY_WINDOW;
+        return parryKnown && up && armed && raisedFor < PARRY_WINDOW;
     }
 
     GuardResult takeResult() {

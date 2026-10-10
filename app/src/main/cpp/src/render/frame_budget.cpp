@@ -26,10 +26,28 @@ void AutoTune::reset(u32 depth, u32 maxDepth) {
     changes_ = 0;
     lastWindow_ = 0.f;
     samples_.clear();
+    shortWindows_ = 0;
+    loadRun_ = 0.f;
+    loadQuiet_ = 0.f;
+    windowLoading_ = false;
 }
 
-bool AutoTune::addFrame(f32 ms, f32 budgetMs, f32 dt, bool busy, bool canGoUp, bool interval) {
+bool AutoTune::addFrame(f32 ms, f32 budgetMs, f32 dt, bool busy, bool canGoUp, bool interval,
+                        bool loading) {
     if (busy || !(ms > 0.f) || !(budgetMs > 0.f) || !(dt > 0.f)) return false;
+
+    // Догрузка мира: коротка — пауза; у стража дольше окна — цена
+    // дальности, и кадры с ней идут в замер (LOAD_QUIET_SEC).
+    if (loading) {
+        loadQuiet_ = 0.f;
+        loadRun_ += dt;
+        if (!(floorRule_ && interval) || loadRun_ < WINDOW_SEC) return false;
+        windowLoading_ = true;
+    } else {
+        loadQuiet_ += dt;
+        if (loadQuiet_ >= LOAD_QUIET_SEC) loadRun_ = 0.f;
+        else if (loadRun_ > 0.f) loadRun_ += dt;
+    }
 
     if (warm_ < WARMUP_SEC) { warm_ += dt; return false; }
 
@@ -37,19 +55,15 @@ bool AutoTune::addFrame(f32 ms, f32 budgetMs, f32 dt, bool busy, bool canGoUp, b
     window_ += dt;
     if (window_ < WINDOW_SEC) return false;
 
-    if (interval) {
-        // Кадры в секунду — среднее время на кадр, но без самых долгих
-        // INTERVAL_TRIM_FRAC: рывок мимо, а ровный поток долгих кадров
-        // (каждый третий — два обновления экрана вместо одного) — нет.
-        std::sort(samples_.begin(), samples_.end());
-        const usize keep = samples_.size() -
-                           (usize)((f32)samples_.size() * INTERVAL_TRIM_FRAC);
+    const bool floor = floorRule_ && interval;
+    if (floor) {
+        // Страж Р15: кадры в секунду — среднее время на кадр окна.
         f64 sum = 0.0;
-        for (usize i = 0; i < keep; ++i) sum += samples_[i];
-        lastWindow_ = (f32)(sum / (f64)keep);
+        for (const f32 s : samples_) sum += s;
+        lastWindow_ = (f32)(sum / (f64)samples_.size());
     } else {
-        // Время GPU — медианой, а не средним: один кадр с догрузкой
-        // шейдера на сотню миллисекунд утащил бы среднее целого окна.
+        // Медианой, а не средним: один кадр с догрузкой шейдера на сотню
+        // миллисекунд утащил бы среднее целого окна.
         const usize mid = samples_.size() / 2;
         std::nth_element(samples_.begin(), samples_.begin() + (std::ptrdiff_t)mid,
                          samples_.end());
@@ -58,23 +72,34 @@ bool AutoTune::addFrame(f32 ms, f32 budgetMs, f32 dt, bool busy, bool canGoUp, b
     samples_.clear();
     const f32 closed = window_;
     window_ = 0.f;
+    const bool byLoading = windowLoading_;
+    windowLoading_ = false;
 
-    if (lastWindow_ > budgetMs * (interval ? INTERVAL_DOWN_FRAC : DOWN_FRAC)) {
+    const f32 downFrac = floor ? FLOOR_DOWN_FRAC : interval ? INTERVAL_DOWN_FRAC : DOWN_FRAC;
+    if (lastWindow_ > budgetMs * downFrac) {
         headroom_ = 0.f;
+        // Страж ждёт, пока нехватка подтвердится окнами подряд: рывок в
+        // одном окне — не 28 кадров в секунду.
+        if (floor && ++shortWindows_ < FLOOR_CONFIRM_WINDOWS) return false;
+        shortWindows_ = 0;
         if (depth_ >= maxDepth_) return false;
         const f32 over = lastWindow_ / budgetMs;
         const u32 steps = over > THREE_STEPS ? 3u : over > TWO_STEPS ? 2u : 1u;
-        leftDown_[depth_] = true;
+        // Спуск по окну с догрузкой назад не запрещает (LOAD_QUIET_SEC).
+        if (!byLoading) leftDown_[depth_] = true;
         depth_ = std::min(maxDepth_, depth_ + steps);
-    } else if (canGoUp && lastWindow_ < budgetMs * UP_FRAC && depth_ > 0 &&
-               !leftDown_[depth_ - 1]) {
-        headroom_ += closed;
-        if (headroom_ < UP_HOLD_SEC) return false;
-        headroom_ = 0.f;
-        --depth_;
     } else {
-        headroom_ = 0.f;
-        return false;
+        shortWindows_ = 0;
+        if (canGoUp && lastWindow_ < budgetMs * UP_FRAC && depth_ > 0 &&
+            !leftDown_[depth_ - 1]) {
+            headroom_ += closed;
+            if (headroom_ < UP_HOLD_SEC) return false;
+            headroom_ = 0.f;
+            --depth_;
+        } else {
+            headroom_ = 0.f;
+            return false;
+        }
     }
     ++changes_;
     warm_ = 0.f;

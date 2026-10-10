@@ -8,6 +8,7 @@
 #include "../world/slice.h"
 #include "../mobs/spawner.h"
 #include "../ecs/components.h"
+#include "../progression/abilities.h"
 #include "../core/log.h"
 #include "../data/toml.h"
 #include <cstdio>
@@ -69,6 +70,13 @@ bool loadStory(const platform::Assets& assets, data::Errors& err) {
         c.rewards.gold = (u32)t.integer("gold", err);
         c.rewards.reputationDelta   = (i32)t.integer("reputation", err);
         c.rewards.reputationFaction = factions::FactionId::Villagers;
+        // Способность — не у каждой главы: поле по желанию.
+        if (t.has("ability")) {
+            const std::string id = t.string("ability", err);
+            c.rewards.ability = progression::abilityById(id.c_str());
+            if (c.rewards.ability == 0)
+                t.fail(err, "ability", "нет такой способности (guard, parry, finisher, dash)");
+        }
         t.finish(err);
         ++st.count;
     }

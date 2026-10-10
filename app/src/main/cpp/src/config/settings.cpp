@@ -254,6 +254,10 @@ bool Settings::save(const std::string& path) const {
     const GraphicsSettings& g = graphics;
     w("graphics_preset",      toKey(g.preset));
     wb("auto_tune",           g.autoTune);
+    wb("heavy_load",          g.heavyLoad);
+    wb("heavy_far_view",      g.heavyFarView);
+    wb("heavy_full_detail",   g.heavyFullDetail);
+    wb("heavy_wide_world",    g.heavyWideWorld);
     // Сколько ступеней автонастройка держала снятыми — следующий запуск
     // начинает с этого, а не заново.
     wi("graphics_tune_depth", g.tuneDepth);
@@ -278,6 +282,8 @@ bool Settings::save(const std::string& path) const {
     // потолок памяти мира. Ноль — замера ещё не было.
     wi("view_distance_limit", g.viewDistanceLimit);
     wi("world_memory_mb",     g.worldMemoryMb);
+    wi("view_distance_far_limit", g.viewDistanceFarLimit);
+    wi("world_memory_far_mb", g.worldMemoryFarMb);
 
     std::fprintf(f, "\n[Render]\n");
     wi("debug_shading",      debugShading);
@@ -404,6 +410,12 @@ bool Settings::load(const std::string& path) {
 
         else if (gfx("graphics_preset", kv)) fromKey(kv.value, g.preset);
         else if (gfx("auto_tune", kv))       g.autoTune = readBool(kv.value, g.autoTune);
+        else if (gfx("heavy_load", kv))      g.heavyLoad = readBool(kv.value, g.heavyLoad);
+        else if (gfx("heavy_far_view", kv))  g.heavyFarView = readBool(kv.value, g.heavyFarView);
+        else if (gfx("heavy_full_detail", kv))
+            g.heavyFullDetail = readBool(kv.value, g.heavyFullDetail);
+        else if (gfx("heavy_wide_world", kv))
+            g.heavyWideWorld = readBool(kv.value, g.heavyWideWorld);
         else if (gfx("graphics_tune_depth", kv)) g.tuneDepth = readI32(kv.value, g.tuneDepth);
         else if (gfx("fov", kv))             g.fov = readF32(kv.value, g.fov);
         else if (gfx("render_scale", kv))    g.renderScale = readI32(kv.value, g.renderScale);
@@ -426,6 +438,10 @@ bool Settings::load(const std::string& path) {
         else if (gfx("view_distance_limit", kv))
             g.viewDistanceLimit = readI32(kv.value, g.viewDistanceLimit);
         else if (gfx("world_memory_mb", kv)) g.worldMemoryMb = readI32(kv.value, g.worldMemoryMb);
+        else if (gfx("view_distance_far_limit", kv))
+            g.viewDistanceFarLimit = readI32(kv.value, g.viewDistanceFarLimit);
+        else if (gfx("world_memory_far_mb", kv))
+            g.worldMemoryFarMb = readI32(kv.value, g.worldMemoryFarMb);
         else if (std::strcmp(kv.key, "debug_shading") == 0)
             debugShading = readI32(kv.value, debugShading);
         else if (std::strcmp(kv.key, "render_passes") == 0)

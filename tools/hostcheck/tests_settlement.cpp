@@ -167,12 +167,7 @@ void testCourierWalksTheRoad() {
                                (f32)world.generator().surfaceHeight(mx, mz),
                                (f32)mz + 0.5f };
 
-    bool ready = false;
-    for (int i = 0; i < 1200 && !ready; ++i) {
-        world.update(playerPos);
-        ready = world.isReadyAt(mx, mz) && world.pendingJobs() == 0;
-        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
+    const bool ready = loadUntilReady(world, playerPos, mx, mz);
     check(ready, "дорога под ногами построена");
     if (!ready) { jobs::gJobs.stop(); return; }
 
@@ -294,12 +289,7 @@ void testMigrantWalksTheRoad() {
     const i32 mx = (A.x + B.x) / 2, mz = (A.z + B.z) / 2;
     const glm::vec3 playerPos{ (f32)mx + 0.5f, (f32)world.generator().surfaceHeight(mx, mz),
                                (f32)mz + 0.5f };
-    bool ready = false;
-    for (int i = 0; i < 1500 && !ready; ++i) {
-        world.update(playerPos);
-        ready = world.isReadyAt(mx, mz) && world.pendingJobs() == 0;
-        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
+    const bool ready = loadUntilReady(world, playerPos, mx, mz);
     check(ready, "середина дороги построена");
     if (!ready) { jobs::gJobs.stop(); return; }
 

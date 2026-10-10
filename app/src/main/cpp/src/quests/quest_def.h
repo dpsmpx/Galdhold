@@ -69,6 +69,9 @@ struct QuestRewards {
     u8  itemCount       = 0;
     i32 reputationDelta = 0;   // к союзной фракции
     factions::FactionId reputationFaction = factions::FactionId::None;
+    /// Способность (progression::Ability), 0 — нет. Её дают главы
+    /// сюжета: рывок — за «Старую сторожевую башню».
+    u8  ability         = 0;
 };
 
 /// Шаблон квеста — генерируется один раз и не меняется.

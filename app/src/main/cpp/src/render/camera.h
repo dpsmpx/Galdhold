@@ -129,6 +129,20 @@ public:
     f32  fov() const                      { return fov_; }
     f32  aspect() const                   { return aspect_; }
     f32  nearPlane() const                { return near_; }
+    /// Дальняя плоскость, блоков, — не ближе FAR_PLANE_MIN. Её двигает
+    /// дальность подгрузки (RenderSystem): постоянные 512 блоков резали
+    /// мир дальше 16 чанков — загруженный и ещё не скрытый туманом.
+    /// Точность глубины вдали от дальней плоскости почти не зависит:
+    /// её держит ближняя (near_).
+    static constexpr f32 FAR_PLANE_MIN = 512.f;
+    void setFarPlane(f32 f)               { far_ = std::max(f, FAR_PLANE_MIN); }
+    f32  farPlane() const                 { return far_; }
+    /// Дальняя плоскость под круг подгрузки радиусом chunks: за его
+    /// краем — дальний угол чанка на краю лежит не дальше полутора
+    /// чанков за радиусом.
+    static f32 farPlaneFor(i32 chunks) {
+        return std::max((f32)(chunks + 2) * (f32)world::CHUNK_SIZE, FAR_PLANE_MIN);
+    }
     u32  surfaceRotation() const          { return surfaceRot_; }
 
     /// Точечные источники на этот кадр. Собирает render::LightField,
@@ -277,16 +291,9 @@ public:
                       + glm::vec3(0, bobY, 0)
                       + right() * bobX;
         } else {
-            /// Third person: желаемое положение за спиной
-            glm::vec3 desired = pivot - aimDir * thirdDist_;
-
-            // Raycast от pivot к desired. Если что-то мешает — сократить дистанцию.
-            auto hit = physics::raycastVoxels(world, pivot, -aimDir, thirdDist_);
-            if (hit.hit) {
-                f32 d = std::max(0.6f, hit.distance - 0.35f);
-                desired = pivot - aimDir * d;
-            }
-            position_ = desired;
+            // Третье лицо: за спиной на thirdDist_, а мешает стена —
+            // ближе (physics::cameraBoom; по нему же поднят прицел).
+            position_ = pivot - aimDir * physics::cameraBoom(world, pivot, -aimDir, thirdDist_);
         }
 
         // Тряска кладётся ПОСЛЕ разрешения коллизии и намеренно мала
@@ -447,7 +454,7 @@ private:
     // неё, и вдвое более дальняя плоскость даёт вдвое больше разрядов
     // на всю остальную сцену. Ближе десяти сантиметров камера всё
     // равно не подходит: её не пускают столкновения.
-    f32 near_ = 0.1f, far_ = 512.f;
+    f32 near_ = 0.1f, far_ = FAR_PLANE_MIN;
     f32 cloud_ = 0.f, precip_ = 0.f, rainbow_ = 0.f, snowMix_ = 0.f;
     glm::vec2 wind_{0.f};
     f32       tintSeed_ = 0.f;

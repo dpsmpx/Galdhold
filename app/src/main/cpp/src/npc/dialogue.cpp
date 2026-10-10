@@ -16,6 +16,12 @@
 #include "../progression/progression.h"
 #include "../progression/resource_regen.h"
 #include "../items/currency.h"
+#include "../items/inventory.h"
+#include "../items/item_use.h"
+#include "../items/item_pickup.h"
+#include "../progression/abilities.h"
+#include "../combat/components.h"
+#include "../combat/weapon.h"
 #include "../core/log.h"
 #include "../data/toml.h"
 #include <cstdio>
@@ -50,7 +56,7 @@ DialogueNode readNode(data::Table& t, data::Errors& err) {
         ch.action = (DialogueAction)c.choice(
             "action",
             { "none", "accept_quest", "complete_quest", "open_trade", "open_craft",
-              "heal", "end", "reputation_check" },
+              "heal", "end", "reputation_check", "gift_weapon", "teach_parry" },
             (u32)DialogueAction::None, err);
         ch.nextNodeId = (u32)c.integer("next", 0, err);
         c.finish(err);
@@ -300,6 +306,25 @@ bool startDialogue(ecs::Registry& reg,
         }
     }
 
+    // ---- Страж учит («Первые пять минут») ----
+    //
+    // Пока у участника нет защиты, страж вместо «Стой, кто идёт» отдаёт
+    // ему первое оружие; пока не умеет парировать — предлагает урок.
+    // Решает разговор, а не место: так же учит страж любой деревни,
+    // если стартовой нет.
+    u32 startNode = 0;
+    if (auto* tag = reg.get<NpcTag>(npcEntity);
+        tag && npcRegistry().get(tag->id).role == NpcRole::Guard)
+        if (const auto* ab = reg.get<progression::Abilities>(playerEntity)) {
+            if (!ab->has(progression::ABILITY_GUARD)) {
+                dialogueRoot = GUARD_GIFT_DIALOGUE;
+            } else if (!ab->has(progression::ABILITY_PARRY)) {
+                dialogueRoot = GUARD_GIFT_DIALOGUE;
+                startNode = GUARD_LESSON_NODE;
+            }
+        }
+    const bool teaching = std::strcmp(dialogueRoot, GUARD_GIFT_DIALOGUE) == 0;
+
     const auto& tmpl = dialogues().get(dialogueRoot);
     if (tmpl.nodes.empty()) return false;
 
@@ -320,8 +345,8 @@ bool startDialogue(ecs::Registry& reg,
     // у кого убили друга, тот говорит о нём. Слабее — то, чем деревня
     // живёт сейчас: зверь у околицы, кровь, опасные дороги, нехватка,
     // рост или упадок (settlement::situationOf); торговец при нужде —
-    // о пустом прилавке.
-    {
+    // о пустом прилавке. Урок стража — не приветствие: его не заменяют.
+    if (!teaching) {
         glm::ivec3 at{ 0 };
         if (auto* tf = reg.get<ecs::Transform>(npcEntity))
             at = { (i32)tf->position.x, (i32)tf->position.y,
@@ -357,7 +382,8 @@ bool startDialogue(ecs::Registry& reg,
     }
 
     translateNodes(active->nodes);
-    active->currentNodeId = tmpl.rootNodeId;
+    active->currentNodeId = startNode != 0 && active->findNode(startNode) ? startNode
+                                                                          : tmpl.rootNodeId;
     active->highlightedChoice = -1;
 
     // Обработка элдера: динамически подставляем квесты
@@ -604,6 +630,42 @@ bool applyChoice(ecs::Registry& reg,
             h->current = h->max;
             LOGI("Целитель: восстановил здоровье за %u золотых",
                  (unsigned)HEAL_COST);
+        }
+        dlg.active = false;
+        return false;
+    }
+
+    // ---- Страж учит ----
+    case DialogueAction::GiftWeapon:
+    case DialogueAction::TeachParry: {
+        auto* ab = reg.get<progression::Abilities>(dlg.playerEntity);
+        if (!ab) { dlg.active = false; return false; }
+        if (choice.action == DialogueAction::TeachParry) {
+            ab->grant(progression::ABILITY_PARRY);
+        } else if (ab->grant(progression::ABILITY_GUARD)) {
+            // Оружие — в руку, если она пуста; в сумку, если в руке
+            // уже что-то; под ноги, если и сумка полна: обещанное не
+            // пропадает.
+            const ecs::Entity p = reg.fromId(dlg.playerEntity);
+            auto* inv = reg.get<items::Inventory>(dlg.playerEntity);
+            const auto* eq = reg.get<combat::EquippedWeapon>(dlg.playerEntity);
+            const bool handsEmpty = !eq || eq->weaponId == combat::WEAPON_NONE;
+            if (inv && inv->addItem(GUARD_GIFT_ITEM, 1).added == 1) {
+                const i32 slot = inv->findItem(GUARD_GIFT_ITEM);
+                if (handsEmpty && slot >= 0) items::useItemFromSlot(reg, p, (u32)slot);
+            } else if (auto* tf = reg.get<ecs::Transform>(dlg.playerEntity)) {
+                items::ItemStack drop{};
+                drop.itemId = GUARD_GIFT_ITEM;
+                drop.count  = 1;
+                items::spawnPickup(reg, tf->position + glm::vec3(0.f, 0.6f, 0.f), drop,
+                                   glm::vec3(0.f, 2.5f, 0.f));
+            }
+            LOGI("Страж отдал первое оружие: защита получена");
+        }
+        if (choice.nextNodeId != 0 && dlg.findNode(choice.nextNodeId)) {
+            dlg.currentNodeId = choice.nextNodeId;
+            dlg.highlightedChoice = -1;
+            return true;
         }
         dlg.active = false;
         return false;

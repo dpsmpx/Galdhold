@@ -4,7 +4,7 @@
 // Движок проверяется отдельно от Galdhold (решение Р1): эта
 // программа включает только движковые заголовки (это сверяет
 // check_engine_boundary.py) и линкуется только с объектами движка
-// (tools/hostcheck/run.sh --engine). Проверке, которой понадобилась
+// (tools/hostcheck/hostcheck.sh --engine). Проверке, которой понадобилась
 // игра, здесь не собраться — её место в tests.cpp, как и проверкам
 // того, как игра пользуется движком.
 // ============================================================
@@ -773,6 +773,28 @@ void testFrameBudgetControllers() {
     check(std::fabs(render::frameBudgetMs(0.f) - 1000.f / 60.f) < 1e-3f,
           "цель не задана — 60 кадров");
 
+    // Кто судит кадр: страж 30 кадров молчит только при тяжёлой
+    // нагрузке, развёртке и выключенном страже (полигон).
+    {
+        config::GraphicsSettings g;
+        auto j = render::frameJudges(g, false, true);
+        check(j.tune && j.floor, "обычно — и автонастройка, и страж");
+        g.autoTune = false;
+        j = render::frameJudges(g, false, true);
+        check(!j.tune && j.floor, "автонастройка выключена — страж всё равно судит (Р15)");
+        g.heavyLoad = true;
+        j = render::frameJudges(g, false, true);
+        check(!j.tune && !j.floor, "тяжёлая нагрузка — ни стража, ни автонастройки");
+        g.autoTune = true;
+        j = render::frameJudges(g, false, true);
+        check(!j.tune && !j.floor, "и при включённой автонастройке");
+        g.heavyLoad = false;
+        check(render::frameJudges(g, true, true).floor == false &&
+                  render::frameJudges(g, false, false).floor == false &&
+                  render::frameJudges(g, false, false).tune,
+              "развёртка — никто; полигон — без стража");
+    }
+
     // ---- AutoTune ----
     {
         using render::AutoTune;
@@ -869,15 +891,17 @@ void testFrameBudgetControllers() {
         char m[160];
         // Экран, который сам держит кадр на 30: интервал ровно 33 мс с
         // дрожью — минута без единой смены.
-        AutoTune cap;
+        const AutoTune::FloorRule FLOOR{};
+        AutoTune cap{FLOOR};
         cap.reset(0, 20);
         const f32 step = 1.f / 30.f;
         for (u32 i = 0; i < 1800; ++i)
             cap.addFrame(floorMs + (i % 4 == 0 ? 0.9f : -0.3f), floorMs, step, false, true, true);
         check(cap.depth() == 0 && cap.changes() == 0,
               "экран на 30 кадров — не нехватка: минута без смен");
-        // 25 кадров — вниз, по окну, и дальше, пока кадров меньше 30.
-        AutoTune slow;
+        // 25 кадров — вниз, после двух окон подряд, и дальше, пока кадров
+        // меньше 30.
+        AutoTune slow{FLOOR};
         slow.reset(0, 20);
         f32 t = 0.f;
         bool changed = false;
@@ -885,43 +909,142 @@ void testFrameBudgetControllers() {
             changed = slow.addFrame(40.f, floorMs, 0.04f, false, true, true);
             t += 0.04f;
         }
-        std::snprintf(m, sizeof(m), "25 кадров — ступень вниз через %.1f с", (double)t);
-        check(changed && slow.depth() == 1 && t >= AutoTune::WARMUP_SEC + AutoTune::WINDOW_SEC * 0.9f, m);
+        std::snprintf(m, sizeof(m), "25 кадров — ступень вниз через %.1f с (два окна подряд)", (double)t);
+        check(changed && slow.depth() == 1 &&
+                  t >= AutoTune::WARMUP_SEC + AutoTune::WINDOW_SEC * (f32)AutoTune::FLOOR_CONFIRM_WINDOWS * 0.95f &&
+                  t < AutoTune::WARMUP_SEC + AutoTune::WINDOW_SEC * (f32)(AutoTune::FLOOR_CONFIRM_WINDOWS + 1), m);
         for (f32 tt = 0.f; tt < 60.f; tt += 0.04f) slow.addFrame(40.f, floorMs, 0.04f, false, true, true);
         check(slow.depth() > 1, "кадров всё ещё меньше 30 — ниже по лестнице");
-        // Экран 60 Гц, кадр то в одно обновление, то в два: 70% по 33 мс
-        // и 30% по 50 мс — 26 кадров в секунду. Медиана интервала этого
-        // не видела (33 мс), а Р15 обещает кадры в секунду (журнал Redmi
-        // Note 13, 5 октября 2026).
-        AutoTune mixed;
-        mixed.reset(0, 20);
-        bool mixedDown = false;
-        f32 tm = 0.f;
-        for (u32 i = 0; tm < 30.f && !mixedDown; ++i) {
-            const f32 ms = (i % 10) < 3 ? 50.f : 1000.f / 30.f;
-            mixedDown = mixed.addFrame(ms, floorMs, ms / 1000.f, false, true, true);
-            tm += ms / 1000.f;
+        // Экран 60 Гц, кадр то в одно обновление, то в два: доля p кадров
+        // по 50 мс, остальные по 33 мс — 1000 / (33,3 + 16,7·p) кадров в
+        // секунду. Медиана интервала этого не видела, а Р15 обещает кадры в
+        // секунду (журналы Redmi Note 13, 5 октября 2026: 26 кадров; 28–29
+        // кадров 12 с подряд — страж молчал). Каждый случай — вниз.
+        const struct { u32 longOf100; const char* what; } paced[] = {
+            { 30, "26 кадров (30% кадров в два обновления)" },
+            { 11, "28,5 кадра (11%)" },
+            { 7, "29 кадров (7%)" },
+        };
+        for (const auto& pc : paced) {
+            AutoTune a{FLOOR};
+            a.reset(0, 20);
+            bool down = false;
+            f32 tm = 0.f;
+            for (u32 i = 0; tm < 30.f && !down; ++i) {
+                // Долгие кадры — вразброс по сотне, а не пачкой: так их
+                // доля одинакова в каждом окне.
+                const f32 ms = ((i * 37u) % 100u) < pc.longOf100 ? 50.f : 1000.f / 30.f;
+                down = a.addFrame(ms, floorMs, ms / 1000.f, false, true, true);
+                tm += ms / 1000.f;
+            }
+            std::snprintf(m, sizeof(m), "%s — ступень вниз (средний кадр окна %.2f мс)",
+                          pc.what, (double)a.lastWindowMs());
+            check(down && a.depth() >= 1, m);
         }
-        std::snprintf(m, sizeof(m), "70%% кадров по 33 мс и 30%% по 50 мс (26 в секунду) — "
-                      "ступень вниз (средний кадр окна %.1f мс)", (double)mixed.lastWindowMs());
-        check(mixedDown && mixed.depth() >= 1, m);
-        // Ровные 30 и два рывка по 300 мс в каждом окне — рывки мимо.
-        AutoTune hitch;
+        // Ровные 30 и рывок по 300 мс раз в 20 с — рывок мимо: нехватка
+        // одного окна не подтверждается следующим.
+        AutoTune hitch{FLOOR};
         hitch.reset(0, 20);
         for (u32 i = 0; i < 3600; ++i) {
-            const f32 ms = (i % 30) == 7 ? 300.f : 1000.f / 30.f;
+            const f32 ms = (i % 600) == 77 ? 300.f : 1000.f / 30.f;
             hitch.addFrame(ms, floorMs, ms / 1000.f, false, false, true);
         }
         check(hitch.depth() == 0 && hitch.changes() == 0,
-              "ровные 30 кадров с редкими рывками — без смен: рывок графику не снижает");
+              "ровные 30 кадров с редким рывком — без смен: рывок графику не снижает");
+        // Автонастройка без меток GPU судит интервал медианой и по-прежнему
+        // с допуском: цель 60, редкий кадр в два обновления — не нехватка.
+        AutoTune tuneIv;
+        tuneIv.reset(0, 20);
+        const f32 b60 = 1000.f / 60.f;
+        for (u32 i = 0; i < 3600; ++i) {
+            const f32 ms = (i % 40) == 3 ? 2.f * b60 : b60;
+            tuneIv.addFrame(ms, b60, ms / 1000.f, false, false, true);
+        }
+        check(tuneIv.depth() == 0,
+              "автонастройка по интервалу: цель 60 и редкий кадр в два обновления — без смен");
         // Кадры загрузки в замер не идут.
-        AutoTune busy;
+        AutoTune busy{FLOOR};
         busy.reset(0, 20);
         for (f32 tt = 0.f; tt < 60.f; tt += 0.1f) busy.addFrame(100.f, floorMs, 0.1f, true, true, true);
         check(busy.depth() == 0, "загрузка (busy) стража не трогает");
+        // Догрузка мира без перерыва (журнал Adreno 610, 8 октября 2026:
+        // дальность 32, около 15 кадров, страж молчал): дольше окна — цена
+        // дальности, страж её судит. Перерывы короче LOAD_QUIET_SEC — та
+        // же догрузка.
+        {
+            const f32 s15 = 1.f / 15.f;
+            AutoTune load{FLOOR};
+            load.reset(0, 20);
+            bool down = false;
+            f32 tl = 0.f;
+            for (u32 i = 0; tl < 30.f && !down; ++i) {
+                down = load.addFrame(s15 * 1000.f, floorMs, s15, false, true, true, i % 5 != 0);
+                tl += s15;
+            }
+            std::snprintf(m, sizeof(m),
+                          "15 кадров при непрерывной догрузке — страж вниз через %.1f с", (double)tl);
+            check(down && load.depth() >= 1 &&
+                      tl < AutoTune::WINDOW_SEC + AutoTune::WARMUP_SEC +
+                               AutoTune::WINDOW_SEC * (f32)(AutoTune::FLOOR_CONFIRM_WINDOWS + 1), m);
+            // Короткая догрузка (подошёл к краю загруженного) — пауза: по
+            // секунде догрузки с рывками по 100 мс, между ними — ровные 30.
+            AutoTune burst{FLOOR};
+            burst.reset(0, 20);
+            for (f32 tb = 0.f; tb < 120.f;) {
+                for (f32 x = 0.f; x < 1.f; x += 0.1f, tb += 0.1f)
+                    burst.addFrame(100.f, floorMs, 0.1f, false, true, true, true);
+                for (f32 x = 0.f; x < 3.f; x += 1.f / 30.f, tb += 1.f / 30.f)
+                    burst.addFrame(1000.f / 30.f, floorMs, 1.f / 30.f, false, true, true, false);
+            }
+            check(burst.depth() == 0 && burst.changes() == 0,
+                  "короткая догрузка между ровными 30 кадрами — страж молчит");
+            // Однократная долгая догрузка (заполнение дальности после
+            // старта) и потом ровные 60: ступень, снятая по догрузке,
+            // возвращается — графика не снижена на всю сессию.
+            AutoTune once{FLOOR};
+            once.reset(0, 20);
+            bool fell = false;
+            for (f32 to = 0.f; to < 20.f && !fell; to += s15)
+                fell = once.addFrame(s15 * 1000.f, floorMs, s15, false, true, true, true);
+            const u32 deep = once.depth();
+            for (f32 to = 0.f; to < 60.f; to += 1.f / 60.f)
+                once.addFrame(1000.f / 60.f, floorMs, 1.f / 60.f, false, true, true, false);
+            std::snprintf(m, sizeof(m), "долгая догрузка один раз — страж вниз до %u, потом назад до %u",
+                          deep, once.depth());
+            check(fell && deep >= 1 && once.depth() == 0, m);
+            // Граница перерыва (LOAD_QUIET_SEC): догрузка по 1,5 с при
+            // 15 кадрах с перерывами чуть короче 0,5 с — одна догрузка, и
+            // страж её судит; с перерывами чуть длиннее — каждый раз новая,
+            // короче окна, и мимо.
+            auto withGaps = [&](f32 gap) {
+                AutoTune a{FLOOR};
+                a.reset(0, 20);
+                for (f32 tg = 0.f; tg < 60.f;) {
+                    for (f32 x = 0.f; x < 1.5f; x += s15, tg += s15)
+                        a.addFrame(s15 * 1000.f, floorMs, s15, false, true, true, true);
+                    for (f32 x = 0.f; x + 1e-4f < gap; x += 1.f / 60.f, tg += 1.f / 60.f)
+                        a.addFrame(1000.f / 60.f, floorMs, 1.f / 60.f, false, true, true, false);
+                }
+                return a.depth();
+            };
+            check(withGaps(AutoTune::LOAD_QUIET_SEC - 0.1f) >= 1,
+                  "перерывы короче LOAD_QUIET_SEC — та же догрузка: страж судит");
+            check(withGaps(AutoTune::LOAD_QUIET_SEC + 0.1f) == 0,
+                  "перерывы длиннее — каждая догрузка своя и короче окна: мимо");
+            // Автонастройка мерит игру, а не загрузку: догрузку не судит.
+            AutoTune tuneLoad;
+            tuneLoad.reset(0, 20);
+            for (f32 ta = 0.f; ta < 60.f; ta += 0.1f)
+                tuneLoad.addFrame(100.f, 1000.f / 60.f, 0.1f, false, true, false, true);
+            check(tuneLoad.depth() == 0, "автонастройка догрузку не судит");
+            const std::string rs = readSource("app/src/main/cpp/src/render/render_system.cpp");
+            check(rs.find("floor_.addFrame(dt * 1000.f, FLOOR_BUDGET_MS, dt, hitch, true, true, uploading)") !=
+                      std::string::npos,
+                  "игра даёт стражу догрузку отдельно от рывка");
+        }
         // Запас держится — назад к выбранному, но не туда, откуда
         // в этой сессии спускались.
-        AutoTune back;
+        AutoTune back{FLOOR};
         back.reset(0, 20);
         // Медленная часть кончается ровно на смене: окно после неё
         // свежее и замешивать медленные кадры с быстрыми не будет.
@@ -1092,6 +1215,23 @@ void testShadowCascades() {
         check(above.z >= 0.f && above.z < 1.f, "высокий предмет над каскадом попадает в карту");
     }
     check(a.cascades[0].texel < a.cascades[2].texel, "ближний каскад подробнее дальнего");
+
+    // Тени дальше (reach): ближние каскады те же, растягивается последний.
+    {
+        const render::ShadowSetup far = render::computeShadowCascades(v, sun, 3, 96.f, 1024, 192.f);
+        check(far.count == 3 && far.cascades[2].splitFar == 192.f &&
+                  far.cascades[2].splitNear == a.cascades[2].splitNear,
+              "дальше — последний каскад до 192, начало его то же");
+        check(far.cascades[0].splitFar == a.cascades[0].splitFar &&
+                  far.cascades[0].radius == a.cascades[0].radius &&
+                  far.cascades[1].splitFar == a.cascades[1].splitFar &&
+                  far.cascades[1].radius == a.cascades[1].radius,
+              "ближние каскады не меняются — тень у ног та же");
+        check(render::computeShadowCascades(v, sun, 3, 96.f, 1024, 50.f).cascades[2].splitFar == 96.f,
+              "reach ближе дальности — без изменений");
+        const render::ShadowSetup one = render::computeShadowCascades(v, sun, 1, 40.f, 512, 80.f);
+        check(one.count == 1 && one.cascades[0].splitFar == 80.f, "один каскад — растягивается он");
+    }
 }
 
 // ------------------------------------------------------------
@@ -2948,7 +3088,7 @@ void testViewRangeWithinMemory() {
 
     // ---- Предел по замеру ----
     {
-        const world::RangeVerdict none = world::rangeVerdict(world::RangeProbe{}, 12, 32);
+        const world::RangeVerdict none = world::rangeVerdict(world::RangeProbe{}, 12, 32, 64);
         check(none.limit == 12 && none.byMemory == 0 && none.byLoad == 0,
               "замер ничего не узнал — прежние 12");
         check(none.worldBudget == VoxelWorld::DEFAULT_MEMORY_BUDGET,
@@ -2957,7 +3097,7 @@ void testViewRangeWithinMemory() {
         world::RangeProbe big;
         big.chunkMs = 6.0; big.workers = 7; big.meshBytes = 150.0 * 1024.0;
         big.availBytes = 8ll << 30; big.totalBytes = 16ll << 30;
-        const world::RangeVerdict vb = world::rangeVerdict(big, 12, 32);
+        const world::RangeVerdict vb = world::rangeVerdict(big, 12, 32, 64);
         std::snprintf(m, sizeof(m), "сильный компьютер — 32 (память %d, подгрузка %d)",
                       vb.byMemory, vb.byLoad);
         check(vb.limit == 32, m);
@@ -2966,7 +3106,7 @@ void testViewRangeWithinMemory() {
 
         world::RangeProbe phone = big;
         phone.availBytes = 1ll << 30; phone.totalBytes = 3ll << 30;
-        const world::RangeVerdict vp = world::rangeVerdict(phone, 12, 32);
+        const world::RangeVerdict vp = world::rangeVerdict(phone, 12, 32, 64);
         std::snprintf(m, sizeof(m), "1 ГБ доступно из 3 — предел %d по памяти", vp.limit);
         check(vp.limit < 32 && vp.limit >= 12 && vp.limit == vp.byMemory, m);
         const f64 perChunk = (f64)VoxelWorld::CHUNK_BYTES + phone.meshBytes;
@@ -2977,7 +3117,7 @@ void testViewRangeWithinMemory() {
 
         world::RangeProbe slow = big;
         slow.chunkMs = 100.0; slow.workers = 2;
-        const world::RangeVerdict vs = world::rangeVerdict(slow, 12, 32);
+        const world::RangeVerdict vs = world::rangeVerdict(slow, 12, 32, 64);
         std::snprintf(m, sizeof(m), "медленная подгрузка — предел %d (по подгрузке %d)",
                       vs.limit, vs.byLoad);
         check(vs.limit < 32 && vs.limit == std::max(12, vs.byLoad) &&
@@ -2986,12 +3126,48 @@ void testViewRangeWithinMemory() {
 
         world::RangeProbe more = phone;
         more.availBytes = 2ll << 30;
-        check(world::rangeVerdict(more, 12, 32).limit >= vp.limit,
+        check(world::rangeVerdict(more, 12, 32, 64).limit >= vp.limit,
               "больше памяти — предел не меньше");
         world::RangeProbe noMesh = phone;
         noMesh.meshBytes = -1.0;
-        check(world::rangeVerdict(noMesh, 12, 32).byMemory <= vp.byMemory,
+        check(world::rangeVerdict(noMesh, 12, 32, 64).byMemory <= vp.byMemory,
               "меш не измерен — считается не меньше вокселей, предел не выше");
+
+        // Предел только по памяти: подгрузка не в счёт, память — да.
+        check(none.farLimit == none.limit && none.farBudget == none.worldBudget,
+              "память неизвестна — дальше обычного предела ничего");
+        std::snprintf(m, sizeof(m), "медленная подгрузка, 8 ГБ — по памяти %d, обычный %d",
+                      vs.farLimit, vs.limit);
+        check(vs.farLimit > 32 && vs.farLimit <= 64 && vs.farLimit > vs.limit, m);
+        check(VoxelWorld::radiusForCapacity(vs.farBudget / VoxelWorld::CHUNK_BYTES) >= vs.farLimit,
+              "потолок мира держит круг предела по памяти");
+        check(vp.farLimit == vp.limit && vp.farBudget == vp.worldBudget,
+              "телефон упёрся в память — и по памяти дальше нельзя");
+        check(world::rangeVerdict(big, 12, 32, 32).farLimit == 32,
+              "farCeil = ceil — дальше ceil не идёт");
+    }
+
+    // ---- Дальняя плоскость камеры — за кругом подгрузки ----
+    //
+    // Постоянные 512 блоков отсекали мир дальше 16 чанков: он был
+    // загружен, туман ещё не скрыл его, а кадр обрывался.
+    {
+        check(render::Camera::farPlaneFor(7) == render::Camera::FAR_PLANE_MIN,
+              "ближняя дальность — плоскость прежняя, 512 блоков");
+        bool beyondFog = true;
+        for (i32 r = 1; r <= 64; ++r)
+            if (!(render::Camera::farPlaneFor(r) > (f32)r * (f32)world::CHUNK_SIZE * 0.94f))
+                beyondFog = false;
+        check(beyondFog, "плоскость дальше конца тумана: всё, что она режет, уже скрыто");
+        render::Camera cam;
+        math::AABB box;
+        const glm::vec3 at = cam.position() + cam.forward() * 900.f;
+        box.expand(at - glm::vec3(1.f));
+        box.expand(at + glm::vec3(1.f));
+        const bool cutBefore = !cam.frustum().intersectsAABB(box);
+        cam.setFarPlane(render::Camera::farPlaneFor(32));
+        check(cutBefore && cam.frustum().intersectsAABB(box),
+              "дальность 32: блок в 900 блоках прямо по взгляду — в кадре");
     }
 }
 
@@ -3978,6 +4154,51 @@ void testSaveFile() {
         check(save::writeSaveFile(path, h, huge) == save::SaveStatus::WriteError &&
               save::readSaveFile(path, 7, r, got) == save::SaveStatus::Ok && got == body,
               "часть больше предела не пишется, прежний файл цел");
+    }
+    // Остальные отказы записи: каждый — WriteError, прежний файл цел и
+    // читается, временного файла не остаётся. Условие версии 1 «сбой
+    // посреди записи не портит сохранение» держится на них, а покрытие
+    // (run.sh --coverage, 7 октября 2026) показало, что их не исполняет
+    // ни одна проверка. Короткую запись и отказ сброса на диск без
+    // подмены системных вызовов не устроить — их ветвь та же, что у
+    // отказа подмены: ok = false, временный файл удаляется.
+    {
+        const std::string tmp = path + ".tmp";
+        auto oldIntact = [&] {
+            return save::readSaveFile(path, 7, r, got) == save::SaveStatus::Ok && got == body;
+        };
+        // Тело в пределе, а сжатое — больше: случайные байты не
+        // сжимаются, и deflate добавляет к ним свои заголовки блоков.
+        {
+            std::vector<u8> noise(save::SAVE_PART_MAX_BYTES);
+            u64 x = 0x9E3779B97F4A7C15ull;
+            for (u8& b : noise) {
+                x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+                b = (u8)(x >> 32);
+            }
+            check(save::writeSaveFile(path, h, noise) == save::SaveStatus::WriteError &&
+                      oldIntact() && !sys::isFile(tmp.c_str()),
+                  "сжатое тело больше предела — отказ, прежний файл цел, временного нет");
+        }
+        // Временный файл не открывается: на его месте каталог.
+        check(sys::makeDir(tmp.c_str()), "на месте временного файла — каталог");
+        check(save::writeSaveFile(path, h, body) == save::SaveStatus::WriteError && oldIntact(),
+              "временный файл не открылся — отказ, прежний файл цел");
+        sys::removeDir(tmp.c_str());
+        // Подмена не удалась: на месте файла — непустой каталог.
+        const std::string blocked = "build/hostcheck/engine_save_blocked";
+        const std::string inside = blocked + "/занято";
+        check(sys::makeDirs(blocked.c_str()), "на месте файла — каталог");
+        if (std::FILE* f = sys::openFile(inside.c_str(), "wb")) std::fclose(f);
+        check(save::writeSaveFile(blocked, h, body) == save::SaveStatus::WriteError &&
+                  sys::isDir(blocked.c_str()) && sys::isFile(inside.c_str()) &&
+                  !sys::isFile((blocked + ".tmp").c_str()),
+              "подмена не удалась — отказ, на месте всё прежнее, временный файл убран");
+        sys::removeFile(inside.c_str());
+        sys::removeDir(blocked.c_str());
+        check(save::writeSaveFile(path, h, body) == save::SaveStatus::Ok && oldIntact() &&
+                  !sys::isFile(tmp.c_str()),
+              "после отказов запись снова удаётся, временного файла нет");
     }
 
     // Испортить байт тела: контрольная сумма обязана это заметить.

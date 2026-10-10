@@ -153,22 +153,23 @@ else
     say no "MinGW-w64 ${MGW_V:-?} и GCC ${GCC_V:-?} — те, что названы в PROVENANCE.md (обновите его и уведомления)"
 fi
 
-# Сведения о версии (Н16): ресурс VERSIONINFO с версией из
-# app/build.gradle — и никакого значка (растровых картинок в сборке нет).
+# Сведения о версии (Н16): ресурс VERSIONINFO с версией ГГГГ.ММ.ДД.N
+# по коммиту — та же, что у APK (cmake/version.cmake, CLAUDE.md, «Версия
+# игры»), — и никакого значка (растровых картинок в сборке нет).
 echo
 echo "  сведения о версии в программе"
 EXE_V="$PROJ/build/windows/Galdhold/Galdhold.exe"
 RES="$(llvm-readobj --coff-resources "$EXE_V" 2>/dev/null || true)"
-WANT_V="$(sed -n 's/.*versionName "\([0-9.]*\)".*/\1/p' "$PROJ/app/build.gradle" | head -1)"
+WANT_V="$(cmake -DSRC="$PROJ" -P "$PROJ/app/src/main/cpp/cmake/version.cmake" 2>/dev/null | cut -d' ' -f1)"
 printf '%s\n' "$RES" | grep -q 'Type: VERSIONINFO' \
     && say ok "ресурс VERSIONINFO есть" || say no "ресурс VERSIONINFO есть"
 printf '%s\n' "$RES" | grep -qE 'Type: (ICON|GROUP_ICON|BITMAP)' \
     && say no "значков и картинок в ресурсах нет" || say ok "значков и картинок в ресурсах нет"
 # Строки ресурса — UTF-16.
 if [ -n "$WANT_V" ] && python3 -c "import sys; sys.exit(0 if ('ProductVersion'.encode('utf-16-le') in open(sys.argv[1],'rb').read() and sys.argv[2].encode('utf-16-le') in open(sys.argv[1],'rb').read()) else 1)" "$EXE_V" "$WANT_V"; then
-    say ok "версия $WANT_V — из app/build.gradle"
+    say ok "версия $WANT_V — по коммиту, как у APK"
 else
-    say no "версия ${WANT_V:-?} — из app/build.gradle"
+    say no "версия ${WANT_V:-?} — по коммиту, как у APK"
 fi
 
 # Один ключ мира — один мир на Windows и Linux (WINDOWS_PRODUCT_AUDIT.md,

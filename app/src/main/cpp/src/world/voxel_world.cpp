@@ -512,8 +512,10 @@ i32 VoxelWorld::radiusForCapacity(usize capacity) {
     return r;
 }
 
-RangeVerdict rangeVerdict(const RangeProbe& p, i32 floor, i32 ceil) {
+RangeVerdict rangeVerdict(const RangeProbe& p, i32 floor, i32 ceil, i32 farCeil) {
     RangeVerdict v;
+    farCeil = std::max(farCeil, ceil);
+    i32 memRange = 0;   // по памяти до farCeil; 0 — не знаем
     // ---- Память: воксели и меш каждого чанка круга с гистерезисом ----
     f64 allowance = -1.0;
     if (p.availBytes > 0) allowance = (f64)p.availBytes * RANGE_SHARE_AVAIL;
@@ -527,10 +529,11 @@ RangeVerdict rangeVerdict(const RangeProbe& p, i32 floor, i32 ceil) {
         const f64 perChunk = (f64)VoxelWorld::CHUNK_BYTES +
                              (p.meshBytes >= 0.0 ? p.meshBytes : (f64)VoxelWorld::CHUNK_BYTES);
         i32 r = 0;
-        while (r < ceil &&
+        while (r < farCeil &&
                (f64)VoxelWorld::circleChunks(r + 1 + VoxelWorld::UNLOAD_MARGIN) * perChunk <= allowance)
             ++r;
-        v.byMemory = std::max(r, 1);
+        memRange = std::max(r, 1);
+        v.byMemory = std::min(memRange, ceil);
     }
     // ---- Подгрузка: весь круг за RANGE_FILL_SEC всеми потоками ----
     if (p.chunkMs > 0.0) {
@@ -549,6 +552,13 @@ RangeVerdict rangeVerdict(const RangeProbe& p, i32 floor, i32 ceil) {
     v.worldBudget = std::max(VoxelWorld::DEFAULT_MEMORY_BUDGET,
                              VoxelWorld::circleChunks(v.limit + VoxelWorld::UNLOAD_MARGIN) *
                                  VoxelWorld::CHUNK_BYTES);
+    // Без предела подгрузки, но не памяти: круг — сколько держит
+    // память, а медленную подгрузку игрок принял сам. Память
+    // неизвестна — дальше обычного предела не обещаем ничего.
+    v.farLimit  = memRange > 0 ? std::clamp(memRange, v.limit, farCeil) : v.limit;
+    v.farBudget = std::max(v.worldBudget,
+                           VoxelWorld::circleChunks(v.farLimit + VoxelWorld::UNLOAD_MARGIN) *
+                               VoxelWorld::CHUNK_BYTES);
     return v;
 }
 

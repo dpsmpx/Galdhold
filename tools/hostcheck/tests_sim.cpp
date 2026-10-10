@@ -104,6 +104,7 @@ void testApkCarriesTheShadersItWasBuiltFrom() {
         { "tools/vkcheck/run.sh",  readSource("tools/vkcheck/run.sh")  },
         { "polygon/run.sh",        readSource("polygon/run.sh") },
         { "tools/hostcheck/run.sh", readSource("tools/hostcheck/run.sh") },
+        { "tools/hostcheck/hostcheck.sh", readSource("tools/hostcheck/hostcheck.sh") },
     };
     bool clean = true;
     for (const auto& t : tools) {
@@ -123,7 +124,8 @@ void testApkCarriesTheShadersItWasBuiltFrom() {
     // компьютера копирует их ИЗ src/main/data к себе, и никак иначе.
     bool dataClean = true;
     for (const char* path : { "tools/desktop/run.sh", "tools/vkcheck/run.sh",
-                              "tools/hostcheck/run.sh", "polygon/run.sh" }) {
+                              "tools/hostcheck/run.sh", "tools/hostcheck/hostcheck.sh",
+                              "polygon/run.sh" }) {
         for (const std::string& line : splitLines(readSource(path))) {
             const std::string l = trimmed(line);
             if (l.empty() || l[0] == '#' || l.find("src/main/data") == NONE) continue;
@@ -182,12 +184,19 @@ void testBuildStampIsNotStale() {
           "и помечает сборку с незакоммиченными правками грязной");
     check(sh.find("NOT OLD STREQUAL TEXT") != NONE,
           "файл переписывается только при изменении — иначе пересборка каждый раз");
+    // Версия ГГГГ.ММ.ДД.N (CLAUDE.md, «Версия игры») — от коммита, как
+    // и метка: считается тем же проходом, а не при настройке CMake.
+    check(sh.find("version.cmake") != NONE && sh.find("VOXEL_BUILD_VERSION") != NONE,
+          "тем же проходом пишется версия игры (cmake/version.cmake)");
 
     const std::string mc = readSource("app/src/main/cpp/src/main.cpp");
     if (!mc.empty()) {
         check(mc.find("build_sha.h") != NONE, "main.cpp включает сгенерированный заголовок");
         check(mc.find("LOGI(\" сборка: %s\", VOXEL_BUILD_SHA)") != NONE,
               "и печатает отпечаток в журнал");
+        check(mc.find("ui->gameVersion = BUILD_VERSION") != NONE &&
+              mc.find("LOGI(\" версия: %s\", BUILD_VERSION)") != NONE,
+              "версию видно на главном экране и в журнале");
         // Журнал по умолчанию выключен: строка «сборка» до файла не
         // доходит, и отчёт о падении игрока без коммита в нём самом
         // не к чему приложить. Каждый вход игры отдаёт его crash::init.
@@ -209,6 +218,11 @@ void testBuildStampIsNotStale() {
               dk.find("cmake/build_sha.cmake") != NONE &&
               dk.find("add_dependencies(galdhold galdhold_build_sha)") != NONE,
           "сборка для компьютера пишет отпечаток на каждую сборку");
+    // Ресурс версии программы Windows — тоже на каждую сборку: при
+    // настройке он подписал бы свежую программу давнишней версией.
+    check(dk.find("-DRC_IN=") != NONE && dk.find("version.rc.in") != NONE &&
+              dk.find("configure_file(\"${PROJ}/tools/windows/version.rc.in\"") == NONE,
+          "ресурс версии Windows пишется на каждую сборку, а не при настройке");
     const std::string cr = readSource("app/src/main/cpp/src/core/crashlog.cpp");
     usize reports = 0;
     for (usize at = cr.find("ПАДЕНИЕ"); at != NONE; at = cr.find("ПАДЕНИЕ", at + 1)) {

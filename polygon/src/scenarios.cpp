@@ -928,6 +928,20 @@ void AutoScript::windowChecks(PolygonApp& app) {
     check(vk.extent().width == was.width && vk.extent().height == was.height &&
               vk.swapchainRebuilds() == r0 + 2,
           "и обратно под прежнее окно");
+
+    // Пересоздать уже попросили (смена синхронизации), и тут пришло
+    // сообщение окна: одна пересборка, и просьба ею исполнена — второй
+    // на следующем кадре с причиной «кадр не начался» нет.
+    const bool vs = vk.vsync();
+    const bool maxRate = app.frameMode() == FrameMode::Max;
+    vk.setVsync(!vs, maxRate);
+    const bool pending = vk.resizePending();
+    vk.onWindowChanged(was.width, was.height);
+    check(pending && !vk.resizePending() && vk.swapchainRebuilds() == r0 + 3,
+          "просьба пересоздать и сообщение окна — одна пересборка, просьба исполнена");
+    vk.setVsync(vs, maxRate);
+    vk.onWindowChanged(was.width, was.height);
+    check(!vk.resizePending() && vk.swapchainRebuilds() == r0 + 4, "синхронизация — как была");
 }
 
 bool AutoScript::after(PolygonApp& app, u32) {

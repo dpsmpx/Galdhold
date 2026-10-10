@@ -39,7 +39,7 @@ void shadowSplits(u32 count, f32 nearZ, f32 farZ, f32* outFar) {
 }
 
 ShadowSetup computeShadowCascades(const ShadowView& v, const glm::vec3& toSun,
-                                  u32 count, f32 distance, u32 mapSize)
+                                  u32 count, f32 distance, u32 mapSize, f32 reach)
 {
     ShadowSetup s;
     count = std::min(count, MAX_SHADOW_CASCADES);
@@ -50,6 +50,7 @@ ShadowSetup computeShadowCascades(const ShadowView& v, const glm::vec3& toSun,
 
     f32 far[MAX_SHADOW_CASCADES] = {};
     shadowSplits(count, v.nearZ, distance, far);
+    if (reach > distance) far[count - 1] = reach;
 
     const glm::mat4 rot = shadowLightRotation(L);
     const glm::mat4 rotInv = glm::transpose(rot);   // чистый поворот

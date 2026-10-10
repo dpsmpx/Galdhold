@@ -113,6 +113,10 @@ void Player::init(ecs::Registry& reg, const glm::vec3& spawnPos, u32 participant
 
     reg.add(entity_, progression::AttributeBuffs{});
 
+    // Защита, парирование, финишер и рывок получают по ходу игры, а не
+    // с начала (решение автора 8 октября 2026, «Первые пять минут»).
+    reg.add(entity_, progression::Abilities{});
+
     // Точка возвращения по умолчанию — там, где начали. Иначе первая
     // же смерть до ближайшего колодца уносила бы в нулевые координаты.
     ecs::Respawn rp;
@@ -363,8 +367,15 @@ void Player::updateImpl(world::ChunkManager& world,
     const auto* seNow = reg_->get<combat::StatusEffects>(entity_);
     const bool stunned = seNow && seNow->stunned();
 
+    // Чего участник ещё не получил, того нет ни с кнопки, ни с
+    // клавиши, ни с геймпада: проверка здесь, в симуляции, а не у
+    // кнопок.
+    const auto* ab = reg_->get<progression::Abilities>(entity_);
+    auto knows = [ab](progression::Ability a) { return ab && ab->has(a); };
+
     const bool wantsGuard = input.blockHeld && !dialogueOpen && !dead &&
-                            handsFree && !stunned;
+                            handsFree && !stunned &&
+                            knows(progression::ABILITY_GUARD);
 
     // Смотрит защита ТУДА, КУДА СМОТРИТ КАМЕРА, а не куда идут ноги:
     // ecs::Facing у игрока догоняет направление ходьбы, и отступая
@@ -372,6 +383,7 @@ void Player::updateImpl(world::ChunkManager& world,
     const glm::vec3 guardDir { fwd.x, 0.f, fwd.z };
     bool guarding = false;
     if (auto* g = reg_->get<combat::GuardState>(entity_)) {
+        g->parryKnown = knows(progression::ABILITY_PARRY);
         g->tick(dt, wantsGuard, guardDir);
         guarding = g->up;
         // Копия для интерфейса снимается в конце кадра, вместе с
@@ -432,6 +444,7 @@ void Player::updateImpl(world::ChunkManager& world,
     // поднявшего щит незачем. Оглушённый не рвётся: на то и стан.
     mi.dashPressed = false;
     if (input.dashPressed && !dialogueOpen && !stunned &&
+        knows(progression::ABILITY_DASH) &&
         controller.state().dashCooldown <= 0.f &&
         !controller.state().dashing())
     {
@@ -533,9 +546,30 @@ void Player::updateImpl(world::ChunkManager& world,
     }
 
     // ---- Направление прицела ----
+    //
+    // От третьего лица прицел выше середины экрана (CROSSHAIR_RAISE):
+    // луч прицела — луч камеры через него. Камера висит позади точки
+    // на высоте thirdPersonHeight — на thirdPersonDistance, а у стены
+    // ближе (physics::cameraBoom, то же правило, что у камеры); луч
+    // через поднятый прицел повёрнут вверх на угол и на глубине игрока
+    // проходит выше этой точки на дальность · tg(угла) — оттуда он и
+    // начинается.
     const f32 cp = std::cos(cameraPitch);
     const f32 sp = std::sin(cameraPitch);
-    aimDir_ = { cp * sy, sp, cp * cy };
+    lookDir_ = { cp * sy, sp, cp * cy };
+    aimDir_ = lookDir_;
+    aimLift_ = glm::vec3(0.f);
+    if (cameraMode == CameraMode::ThirdPerson && thirdPersonAimRaise > 0.f) {
+        // Вверх не дальше отвеса: луч, перевалившийся через зенит,
+        // смотрел бы за спину.
+        const f32 raise = std::min(thirdPersonAimRaise, std::max(0.f, 1.55f - cameraPitch));
+        const glm::vec3 up{ -sp * sy, cp, -sp * cy };
+        aimDir_ = lookDir_ * std::cos(raise) + up * std::sin(raise);
+        const glm::vec3 pivot = controller.state().position +
+                                glm::vec3(0.f, thirdPersonHeight, 0.f);
+        const f32 boom = physics::cameraBoom(world, pivot, -lookDir_, thirdPersonDistance);
+        aimLift_ = up * (boom * std::tan(raise));
+    }
 
     // ---- Синхронизация ECS ----
     if (auto* tf = reg_->get<ecs::Transform>(entity_)) {
@@ -560,7 +594,7 @@ void Player::updateImpl(world::ChunkManager& world,
         combat::CombatInput ci;
         ci.attackPressed = input.attackPressed;
         ci.attackHeld    = input.attackHeld;
-        ci.finisherInput = input.finisherInput;
+        ci.finisherInput = input.finisherInput && knows(progression::ABILITY_FINISHER);
 
         glm::vec3 attackOrigin =
             controller.state().position + glm::vec3(0.f, 1.3f, 0.f);
@@ -619,8 +653,14 @@ void Player::updateImpl(world::ChunkManager& world,
         }
 
         // ---- Финишер ----
-        if (input.finisherInput && resonance.finisherReady) {
-            f32 mult = resonance.consumeFinisher();
+        //
+        // Тратится Резонанс КОМПОНЕНТА, а не копии для интерфейса:
+        // копию в конце кадра переписывает компонент, и потраченное на
+        // ней возвращалось бы — шкала оставалась полной, и финишер
+        // бился бы снова с каждым нажатием.
+        auto* rsNow = reg_->get<combat::ResonanceState>(entity_);
+        if (ci.finisherInput && rsNow && rsNow->finisherReady) {
+            f32 mult = rsNow->consumeFinisher();
             if (mult > 0.f) {
                 mult *= d.finisherDamageMult;
 
@@ -686,13 +726,45 @@ void Player::updateImpl(world::ChunkManager& world,
                     // руках, и про её вторую половину пора
                     // рассказать. До этого момента объяснять было
                     // нечего.
-                    if (!parryHintShown_) {
+                    // Парировать он должен уже уметь: до урока стража
+                    // объяснять вторую половину не о чем.
+                    if (!parryHintShown_ && g->parryKnown) {
                         parryHintShown_  = true;
                         pendingParryHint = true;
                     }
                     break;
                 default: break;
             }
+        }
+    }
+
+    // ---- Резонанс открывается в бою ----
+    //
+    // Первое проявление — всплеск, когда Резонанс впервые отозвался на
+    // удар; финишер — когда шкала впервые наполнилась уже после первого
+    // боя (решение автора 8 октября 2026: в первом бою — только
+    // всплеск, без финишера). Первый бой кончается первым оружием от
+    // стража — с ним приходит защита. Голыми руками шкала доходит до
+    // предела за девять ударов подряд, ещё в бою у деревни, — финишера
+    // это не даёт; и полная шкала, оставшаяся с боя и замершая в
+    // разговоре со стражем (бой в разговоре стоит), — тоже: финишер даёт
+    // только новое наполнение. Отмечает симуляция; показывает
+    // представление (takeAwakening, takeFresh).
+    if (auto* abNow = reg_->get<progression::Abilities>(entity_)) {
+        if (const auto* rs = reg_->get<combat::ResonanceState>(entity_)) {
+            if (rs->stack >= 1 && abNow->awaken()) {
+                // Всплеск: свет, звук и толчок — мир отозвался на удар.
+                // Свой звук и вид — в задаче «Резонанс» (С5); до неё —
+                // звук отбитого удара, самый звонкий из боевых.
+                const glm::vec3 at = controller.state().position + glm::vec3(0.f, 1.2f, 0.f);
+                combat::spawnHitFx(*reg_, at, RESONANCE_AWAKENING_COLOR, 0.9f, 4.5f, 0.6f);
+                audio::events().parry(at);
+                cameraShake_ += 0.3f;
+            }
+            const bool full = rs->finisherReady;
+            if (full && !finisherFullSeen_ && abNow->has(progression::ABILITY_GUARD))
+                abNow->grant(progression::ABILITY_FINISHER);
+            finisherFullSeen_ = full;
         }
     }
 
@@ -777,25 +849,57 @@ glm::vec3 Player::eyePosition() const {
     return controller.state().position + glm::vec3(0.f, firstPersonEye, 0.f);
 }
 
+void Player::enterWorld(const glm::vec3& spawn) {
+    controller.setPosition(spawn);
+    if (!reg_) return;
+    if (auto* rp = reg_->get<ecs::Respawn>(entity_)) {
+        rp->point = spawn;
+        rp->set   = true;
+    }
+    if (auto* dc = reg_->get<ecs::DeathCount>(entity_)) *dc = ecs::DeathCount{};
+}
+
 
 void Player::zoomCamera(f32 factor) {
     if (!(factor > 0.f)) return;
+    // Вид уже сменили этим щипком — дальше пальцы только дрожат.
+    if (pinchSwitched_) return;
     if (cameraMode == CameraMode::FirstPerson) {
         // Приближать от первого лица некуда; отдаление — выход в третье.
         if (factor <= 1.f) return;
         cameraMode = CameraMode::ThirdPerson;
         thirdPersonDistance = CAM_DIST_MIN;
+        pinchSwitched_ = true;
         return;
     }
-    thirdPersonDistance = std::clamp(thirdPersonDistance * factor,
-                                     CAM_DIST_MIN, CAM_DIST_MAX);
+    const f32 want = thirdPersonDistance * factor;
+    if (want < CAM_DIST_MIN) {
+        // Ближе метра камера не подходит; приближение сверх этого
+        // копится, и раздвинутые ещё на 1/FP_PINCH_IN пальцы переводят
+        // в глаза.
+        pinchPast_ *= want / CAM_DIST_MIN;
+        thirdPersonDistance = CAM_DIST_MIN;
+        if (pinchPast_ < FP_PINCH_IN) {
+            cameraMode = CameraMode::FirstPerson;
+            pinchPast_ = 1.f;
+            pinchSwitched_ = true;
+        }
+        return;
+    }
+    pinchPast_ = 1.f;
+    thirdPersonDistance = std::min(want, CAM_DIST_MAX);
+}
+
+f32 crosshairRaiseAngle(f32 fovDeg) {
+    const f32 half = std::clamp(fovDeg, 20.f, 150.f) * 0.5f * 0.01745329252f;
+    return std::atan(CROSSHAIR_RAISE * std::tan(half));
 }
 
 glm::vec3 Player::aimOrigin() const {
     const glm::vec3 feet = controller.state().position;
     return cameraMode == CameraMode::FirstPerson
          ? feet + glm::vec3(0.f, firstPersonEye, 0.f)
-         : feet + glm::vec3(0.f, thirdPersonHeight, 0.f);
+         : feet + glm::vec3(0.f, thirdPersonHeight, 0.f) + aimLift_;
 }
 
 physics::RayHit Player::targetBlock(world::ChunkManager& world, f32 reach) const {

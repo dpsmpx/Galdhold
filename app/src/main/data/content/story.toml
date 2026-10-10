@@ -23,12 +23,15 @@
 #   blight         ближайший Чёрный лес (дойти)
 #   castle         ближайший замок (дойти)
 #
-# Поля (все обязательны):
+# Поля (обязательны все, кроме ability):
 #   title, text    название и суть главы
 #   goal           см. выше
 #   difficulty     trivial | easy | normal | hard | epic
 #   xp, gold       награда
 #   reputation     прибавка к репутации у жителей
+#   ability        способность в награду: guard | parry | finisher | dash
+#                  (progression::Ability). Рывок — за сторожевую башню:
+#                  решение автора 8 октября 2026, «Первые пять минут»
 #
 # Награда растёт с номером: последняя глава должна стоить больше
 # первой, иначе цепочка не читается как путь.
@@ -53,6 +56,7 @@ difficulty = "easy"
 xp = 500
 gold = 100
 reputation = 14
+ability = "dash"
 
 [[chapter]]
 title = "What the ruins hid"

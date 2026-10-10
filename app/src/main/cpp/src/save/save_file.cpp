@@ -80,6 +80,7 @@ SaveStatus writeSaveFile(const std::string& path, const SaveFileHeader& h,
     if (!sys::flushToDisk(f)) ok = false;
     std::fclose(f);
     if (!ok || !sys::replaceFile(tmpPath.c_str(), path.c_str())) {
+        LOGE("Save: %s — %s", path.c_str(), ok ? "подмена не удалась" : "запись не удалась");
         sys::removeFile(tmpPath.c_str());
         return SaveStatus::WriteError;
     }

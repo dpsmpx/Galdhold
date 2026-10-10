@@ -1,25 +1,92 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Иконка запуска: изометрический воксельный блок.
-  Векторная, поэтому не нужны растровые mipmap под каждую плотность.
-  Рабочая область adaptive icon — центральные 72x72 из 108x108.
+  Иконка запуска: монограмма «GH» — логотип Galdhold, нарисованный
+  автором (galdhold_logo.jpg, 8 октября 2026, f615ea2). По поручению
+  автора 10 октября 2026 тот же рисунок переведён в вектор: грани
+  выделены заливкой по соседним пикселям исходника, обведены
+  многоугольниками, цвет каждой — линейным градиентом по исходнику
+  (docs/PROVENANCE.md). Растра нет ни в репозитории, ни в APK.
+  Рабочая область adaptive icon — центральные 72x72 из 108x108:
+  монограмма — в круге диаметром 65 посередине (безопасная
+  зона круглой маски — 66), фон — белый, как у логотипа
+  (@color/ic_launcher_background).
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-
-    <!-- верхняя грань -->
-    <path
-        android:fillColor="#7BC96F"
-        android:pathData="M54,26 L80,40 L54,54 L28,40 Z" />
-    <!-- левая грань -->
-    <path
-        android:fillColor="#4E8B46"
-        android:pathData="M28,40 L54,54 L54,84 L28,70 Z" />
-    <!-- правая грань -->
-    <path
-        android:fillColor="#3A6B35"
-        android:pathData="M80,40 L80,70 L54,84 L54,54 Z" />
+    <path android:fillType="evenOdd"
+        android:pathData="M75.17,29.34 L74.03,29.66 L64.38,34.53 L64.38,34.85 L68.33,36.93 L68.33,48.45 L59.29,53.74 L50.58,48.96 L49.85,48.96 L45.69,51.15 L45.39,51.56 L45.49,51.87 L53.28,55.92 L53.58,56.34 L53.48,78.55 L54.00,78.55 L59.08,75.13 L59.08,60.08 L67.71,54.98 L68.33,54.88 L68.33,71.80 L69.05,71.60 L75.28,67.65Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear"
+                android:startX="53.58" android:startY="78.45"
+                android:endX="75.07" android:endY="29.45"
+                android:startColor="#767C83" android:endColor="#CFD0D3" />
+        </aapt:attr>
+    </path>
+    <path android:fillType="evenOdd"
+        android:pathData="M32.83,33.81 L32.83,66.71 L42.48,72.11 L53.07,78.45 L53.58,78.45 L53.58,55.92 L47.98,53.02 L46.42,51.98 L45.28,51.66 L45.18,56.55 L48.71,58.62 L48.71,61.63 L48.39,61.74 L43.10,58.83 L42.06,59.14 L38.74,61.11 L38.53,61.01 L38.53,39.21 L38.84,39.10 L50.05,44.92 L50.47,44.92 L50.47,41.18 L49.64,40.97 L40.29,36.30 L38.53,36.51Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear"
+                android:startX="32.93" android:startY="66.61"
+                android:endX="50.37" android:endY="41.29"
+                android:startColor="#0D1F3A" android:endColor="#142844" />
+        </aapt:attr>
+    </path>
+    <path android:fillType="evenOdd"
+        android:pathData="M33.03,33.70 L33.13,34.12 L38.33,36.61 L40.09,36.40 L49.95,41.29 L50.68,41.29 L58.36,37.23 L58.36,36.93 L57.53,36.40 L42.58,29.45Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear"
+                android:startX="42.48" android:startY="29.55"
+                android:endX="50.58" android:endY="41.18"
+                android:startColor="#233859" android:endColor="#294065" />
+        </aapt:attr>
+    </path>
+    <path android:fillType="evenOdd"
+        android:pathData="M38.43,38.90 L38.43,61.21 L38.95,61.21 L42.89,58.93 L42.89,41.08 L39.05,39.00Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear"
+                android:startX="38.53" android:startY="39.00"
+                android:endX="42.79" android:endY="58.83"
+                android:startColor="#010D20" android:endColor="#101F32" />
+        </aapt:attr>
+    </path>
+    <path android:fillType="evenOdd"
+        android:pathData="M68.12,54.57 L64.07,56.96 L64.17,69.41 L67.91,71.70 L68.43,71.80 L68.43,54.68Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear"
+                android:startX="64.38" android:startY="56.85"
+                android:endX="68.33" android:endY="71.70"
+                android:startColor="#4E5359" android:endColor="#7A7F85" />
+        </aapt:attr>
+    </path>
+    <path android:fillType="evenOdd"
+        android:pathData="M64.27,34.64 L64.07,46.26 L64.80,47.20 L68.43,48.45 L68.43,36.72Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear"
+                android:startX="68.12" android:startY="48.34"
+                android:endX="64.38" android:endY="34.74"
+                android:startColor="#80858B" android:endColor="#979BA1" />
+        </aapt:attr>
+    </path>
+    <path android:fillType="evenOdd"
+        android:pathData="M68.43,48.34 L66.67,47.51 L65.01,47.09 L64.17,46.06 L63.76,46.06 L55.55,50.62 L54.42,51.04 L54.42,51.25 L58.98,53.85 L59.50,53.85 L68.33,48.75Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear"
+                android:startX="64.07" android:startY="46.16"
+                android:endX="59.08" android:endY="53.74"
+                android:startColor="#AEB0B5" android:endColor="#DBDCDF" />
+        </aapt:attr>
+    </path>
+    <path android:fillType="evenOdd"
+        android:pathData="M58.46,37.13 L58.05,37.13 L50.37,41.18 L50.37,44.82 L51.51,44.40 L58.36,40.56Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear"
+                android:startX="50.58" android:startY="44.71"
+                android:endX="58.15" android:endY="37.23"
+                android:startColor="#0A1A32" android:endColor="#0C1D36" />
+        </aapt:attr>
+    </path>
 </vector>

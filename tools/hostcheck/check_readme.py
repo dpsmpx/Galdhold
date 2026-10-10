@@ -95,7 +95,8 @@ def green_full_run():
     """Счёт проверок зелёного полного hostcheck этого коммита.
 
     Годится журнал build/logs/hostcheck-<коммит>-<время>.log (не -dirty
-    и не -last): прогон без ключей (`run.sh --brief`), с кодом 0, без
+    и не -last): прогон hostcheck.sh без ключей (`run.sh --ci` — DP Verify, Р21,
+    зовёт его через brief.py), с кодом 0, без
     правок дерева посреди прогона (brief.py пишет это в журнал), на
     HEAD — или на коммите, после которого менялись одни документы .md
     (сам README перед вливанием). Нужны итоги движка, игры и полигона
@@ -139,7 +140,7 @@ def green_full_run():
     if best is None:
         sys.exit('check_readme: нет журнала зелёного полного hostcheck этого коммита (без '
                  'ключей, без правок посреди прогона; build/logs/hostcheck-<коммит>-….log) — '
-                 'сначала ./tools/hostcheck/run.sh --brief, дерево во время прогона не трогать')
+                 'сначала ./tools/hostcheck/run.sh --ci, дерево во время прогона не трогать')
     return best[1:]
 
 

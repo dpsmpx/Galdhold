@@ -178,7 +178,7 @@ def affected_line(paths, inc, tests):
     elif plan.game:
         parts.append(f"проверок игры {len(plan.game)}")
     if plan.engine_full:
-        parts.append("run.sh --engine")
+        parts.append("hostcheck.sh --engine")
     elif plan.all_engine:
         parts.append("все проверки движка")
     print(f"  run.sh --affected: {', '.join(parts) or 'статические проверки'}; класс — {cls}")

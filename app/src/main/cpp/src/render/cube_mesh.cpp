@@ -56,6 +56,8 @@ vk::PipelineDesc glowPipelineDesc(VkRenderPass rp, VkDescriptorSetLayout layout,
     d.bindingCount = BOX_BINDING_COUNT;
     d.attrs        = BOX_ATTRS;
     d.attrCount    = BOX_ATTR_COUNT;
+    d.pushConstantSize  = sizeof(GlowPush);
+    d.pushConstantStage = VK_SHADER_STAGE_FRAGMENT_BIT;
     return d;
 }
 

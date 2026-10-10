@@ -296,7 +296,20 @@ void ProjectileRenderer::renderTransparent(vk::Context& ctx, VkDescriptorSet set
     VkDeviceSize offs[2] = { 0, 0 };
     vkCmdBindVertexBuffers(cmd, 0, 2, vbs, offs);
     vkCmdBindIndexBuffer(cmd, ibo_.handle(), 0, VK_INDEX_TYPE_UINT32);
-    vkCmdDrawIndexed(cmd, 36, instanceCount_, 0, 0, 0);
+    // Осадки лежат в конце буфера (build): сначала то, что светится
+    // само, затем капли и снежинки — светом неба (GlowPush).
+    const u32 sky  = std::min(precipCount_, instanceCount_);
+    const u32 glow = instanceCount_ - sky;
+    auto draw = [&](u32 first, u32 count, f32 skyLit) {
+        if (count == 0) return;
+        GlowPush pc;
+        pc.skyLit = skyLit;
+        vkCmdPushConstants(cmd, pipeline_.layout(), VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                           sizeof(pc), &pc);
+        vkCmdDrawIndexed(cmd, 36, count, 0, 0, first);
+    };
+    draw(0, glow, 0.f);
+    draw(glow, sky, 1.f);
 }
 
 void ProjectileRenderer::destroy() {

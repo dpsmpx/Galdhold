@@ -6,7 +6,7 @@
 #
 # Объекты исходников лежат в <каталог объектов> под именами
 # <приставка><путь_через_подчёркивания>.o, там же — _stubs.o: так их
-# кладут run.sh (build/hostcheck/obj, приставка src_) и quick.sh
+# кладут hostcheck.sh (build/hostcheck/obj, приставка src_) и quick.sh
 # (build/quick/obj, без приставки). Бинарники — в <куда>.
 #
 # bench, vkcheck, isocheck и worldmap собирают игру из СВОИХ списков

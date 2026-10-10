@@ -4,6 +4,7 @@
  */
 #include "raycast.h"
 #include "../world/block.h"
+#include <algorithm>
 #include <cmath>
 
 namespace physics {
@@ -100,6 +101,12 @@ RayHit raycastVoxels(world::VoxelWorld& world,
     }
 
     return hit;
+}
+
+f32 cameraBoom(world::VoxelWorld& world, const glm::vec3& pivot,
+               const glm::vec3& back, f32 want) {
+    const RayHit hit = raycastVoxels(world, pivot, back, want);
+    return hit.hit ? std::max(0.6f, hit.distance - 0.35f) : want;
 }
 
 } // namespace physics

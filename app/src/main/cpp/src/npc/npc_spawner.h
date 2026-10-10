@@ -85,6 +85,15 @@ public:
 
     u32 activeNpcCount() const { return activeCount_; }
 
+    /// «Шире живой мир» (тяжёлая нагрузка, ROADMAP 3.5.3): жители
+    /// вселяются и живут в WIDE_SCALE раз дальше от участников. Кто и
+    /// что делает — те же записи поселения и те же ключи (Р2).
+    static constexpr f32 WIDE_SCALE = 2.f;
+    void setWide(bool on) { wide_ = on; }
+    bool wide() const     { return wide_; }
+    f32 spawnDist() const   { return SPAWN_DIST * (wide_ ? WIDE_SCALE : 1.f); }
+    f32 despawnDist() const { return DESPAWN_DIST * (wide_ ? WIDE_SCALE : 1.f); }
+
     /// ---- Поселения ----
     ///
     /// Жители вселяются из записей поселения (settlement::Settlements),
@@ -116,6 +125,12 @@ private:
 
     static constexpr f32 SPAWN_DIST   = 200.f;
     static constexpr f32 DESPAWN_DIST = 260.f;
+    /// И шире жители — внутри спрошенных поселений: вселяются ближе
+    /// ASK_RING ячеек, уходят раньше, чем поселение забыто.
+    static_assert(SPAWN_DIST * WIDE_SCALE <= (f32)(ASK_RING * SUPER_BLOCKS) &&
+                  DESPAWN_DIST * WIDE_SCALE < (f32)(FORGET_RING * SUPER_BLOCKS),
+                  "шире живой мир — в пределах спрошенных поселений");
+    bool wide_ = false;
 
     f32 caravanTimer_ = 0.f;
     f32 spawnTimer_ = 0.f;

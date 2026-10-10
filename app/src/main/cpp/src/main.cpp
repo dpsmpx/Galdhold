@@ -166,6 +166,13 @@ static constexpr const char* BUILD_STAMP = VOXEL_BUILD_SHA;
 #else
 static constexpr const char* BUILD_STAMP = nullptr;   // собрано без CMake
 #endif
+// Версия ГГГГ.ММ.ДД.N (CLAUDE.md, «Версия игры») — тем же заголовком:
+// главное меню пишет её мелко внизу полосы.
+#ifdef VOXEL_BUILD_VERSION
+static constexpr const char* BUILD_VERSION = VOXEL_BUILD_VERSION;
+#else
+static constexpr const char* BUILD_VERSION = "";      // собрано без CMake
+#endif
 
 using namespace ecs;
 namespace cfg = config;
@@ -727,6 +734,7 @@ struct Engine final : platform::App {
 
         crash::step("интерфейс");
         ui = std::make_unique<ui::UiSystem>();
+        ui->gameVersion = BUILD_VERSION;
         if (!ui->init(vk, &assets_)) {
             LOGE("UI init failed");
             return;
@@ -883,6 +891,11 @@ struct Engine final : platform::App {
 
             if (ui) ui->showFps = s.showFps;
             if (world) world->setViewDistance(s.graphics.viewDistance);
+            // Потолок памяти мира — вместе с дальностью: «Дальше предела»
+            // поднимает его до предела по памяти устройства, выключил —
+            // лишнее уходит выгрузкой по потолку, как всегда.
+            if (const i32 mb = s.graphics.worldMemoryMbNow(); world && mb > 0)
+                world->setMemoryBudget((usize)mb << 20);
 
             // Режим показа — свойство цепочки, поэтому смена тумблера
             // пересоздаёт её. Context сам решит, когда: он поднимет
@@ -1030,7 +1043,8 @@ struct Engine final : platform::App {
                                    : "запуск: прошлого мира нет, создан случайный");
             // Первый запуск — мини-замер дальности, тем же этапом «Мир»:
             // игроку это та же подготовка мира.
-            if (cfg::settingsConst().graphics.viewDistanceLimit <= 0) {
+            if (cfg::settingsConst().graphics.viewDistanceLimit <= 0 ||
+                cfg::settingsConst().graphics.viewDistanceFarLimit <= 0) {
                 probe_ = std::make_unique<RangeProbeRun>();
                 boot_ = Boot::Probe;
                 return;
@@ -1318,21 +1332,25 @@ struct Engine final : platform::App {
         rp.availBytes = mem.availBytes;
         rp.totalBytes = mem.totalBytes;
         const world::RangeVerdict v =
-            world::rangeVerdict(rp, cfg::VIEW_DISTANCE_SAFE, cfg::VIEW_DISTANCE_MAX);
+            world::rangeVerdict(rp, cfg::VIEW_DISTANCE_SAFE, cfg::VIEW_DISTANCE_MAX,
+                                cfg::VIEW_DISTANCE_FAR_MAX);
 
         auto& st = cfg::settings();
         st.graphics.viewDistanceLimit = v.limit;
         // Вверх до мегабайта: потолок обязан вместить круг предела.
         st.graphics.worldMemoryMb = (i32)((v.worldBudget + (1ull << 20) - 1) >> 20);
+        st.graphics.viewDistanceFarLimit = v.farLimit;
+        st.graphics.worldMemoryFarMb = (i32)((v.farBudget + (1ull << 20) - 1) >> 20);
         st.clamp();
         st.save(settingsPath);
-        if (world) world->setMemoryBudget((usize)st.graphics.worldMemoryMb << 20);
+        if (world) world->setMemoryBudget((usize)st.graphics.worldMemoryMbNow() << 20);
         LOGI("замер дальности: чанк %.1f мс (генерация %.1f, меш %.1f), потоков %u, "
              "меш %.0f КБ; память %lld из %lld МБ — по памяти %d, по подгрузке %d, "
-             "предел %d чанков, потолок мира %d МБ",
+             "предел %d чанков, потолок мира %d МБ; только по памяти — %d чанков, %d МБ",
              rp.chunkMs, gen, mesh, rp.workers, rp.meshBytes / 1024.0,
              (long long)(mem.availBytes >> 20), (long long)(mem.totalBytes >> 20),
-             v.byMemory, v.byLoad, v.limit, st.graphics.worldMemoryMb);
+             v.byMemory, v.byLoad, v.limit, st.graphics.worldMemoryMb,
+             v.farLimit, st.graphics.worldMemoryFarMb);
     }
 
     /// Доля чанков ближнего круга (радиус 4, не дальше прорисовки)
@@ -1621,8 +1639,9 @@ struct Engine final : platform::App {
         world = std::make_unique<world::ChunkManager>(
             seed, cfg::settingsConst().graphics.viewDistance);
         // Потолок памяти мира — по мини-замеру первого запуска: ровно
-        // под предел ползунка дальности этого устройства.
-        if (const i32 mb = cfg::settingsConst().graphics.worldMemoryMb; mb > 0)
+        // под предел ползунка дальности этого устройства (при «Дальше
+        // предела» — под предел по памяти; дальше следит update).
+        if (const i32 mb = cfg::settingsConst().graphics.worldMemoryMbNow(); mb > 0)
             world->setMemoryBudget((usize)mb << 20);
         // Правки игрока — и записываются, и накладываются на каждый
         // строящийся чанк: ушедший из памяти и построенный заново чанк
@@ -1662,7 +1681,8 @@ struct Engine final : platform::App {
         for (const world::MarkerBlock& b : startMarker.blocks)
             worldDelta.recordBlock(b.x, b.y, b.z, b.block, b.was);
         registry.setService<world::StartMarker>(&startMarker);
-        if (player) player->controller.setPosition(playerSpawn);
+        // Точка возвращения и счёт смертей — этого мира, не прошлого.
+        if (player) player->enterWorld(playerSpawn);
 
         // Погода у нового мира своя, и догоняется она сразу: плавный
         // переход от погоды ПРОШЛОГО мира не имел бы смысла.
@@ -1936,6 +1956,8 @@ struct Engine final : platform::App {
     /// открыто ли меню, и ровно тогда же меняется их доступность
     /// для касания.
     bool padButtonsVisible_ = true;
+    /// Какие кнопки видны сейчас — по способностям и руке (бит на слот).
+    u32  padSlotMask_ = ~0u;
     /// Кнопки сейчас убраны меню (а не тем, что играют не пальцем).
     bool padBlocked_ = false;
     /// Последний ввод — палец; иначе кнопки на экране прячутся (К5, W3).
@@ -2306,11 +2328,28 @@ struct Engine final : platform::App {
         // Пояс обходит кнопки, которые будут на HUD, — и под меню тоже:
         // иначе он менял бы форму, стоит открыть сумку (И15).
         if (ui) ui->setPadOnHud(controls::padButtonsShown(false, touchLast_, editor));
-        if (padButtonsVisible_ != show) {
+        // Каждая кнопка — ещё и по тому, нужна ли она участнику: защита,
+        // финишер и рывок — со способностью, «поставить» и «предмет» —
+        // по руке («Первые пять минут»).
+        controls::PadNeeds needs;
+        if (player) {
+            if (const auto* ab = registry.get<progression::Abilities>(player->entity()))
+                needs.abilities = ab->known;
+            needs.blockInHand = player->selectedBlock() != 0;
+            if (const auto* inv = player->inventory()) {
+                const auto& s = inv->at(items::INV_HOTBAR_OFFSET + inv->activeHotbar);
+                needs.usableInHand = !s.empty() && items::usableFromHand(s.itemId);
+            }
+        }
+        u32 mask = 0;
+        for (u32 i = 0; i < cfg::Settings::BUTTON_SLOTS; ++i)
+            if (show && controls::padSlotNeeded(i, needs, editor)) mask |= 1u << i;
+        if (padButtonsVisible_ != show || padSlotMask_ != mask) {
             padButtonsVisible_ = show;
+            padSlotMask_ = mask;
             for (u32 i = 0; i < cfg::Settings::BUTTON_SLOTS; ++i)
                 if (buttonIds_[i])
-                    touch.setButtonVisible(buttonIds_[i], padButtonsVisible_);
+                    touch.setButtonVisible(buttonIds_[i], (mask >> i) & 1u);
         }
         // Зажатую кнопку и джойстик тоже снимаем: иначе палец,
         // опущенный до открытия меню, остаётся «нажатым» внутри
@@ -2933,6 +2972,7 @@ struct Engine final : platform::App {
                 player->zoomCamera(zoom);
                 cfg::settings().cameraDistance = player->thirdPersonDistance;
             }
+            if (!touch.pinching()) player->pinchEnded();
         }
 
         // ---- Такты симуляции (DECISIONS Р7) ----
@@ -3031,7 +3071,11 @@ struct Engine final : platform::App {
         const ecs::Entity self = player->entity();
 
         sysT0 = dbg::now();   // список участников — копейки, ни к чему не относим
+        // «Шире живой мир» (тяжёлая нагрузка) — настройка этого
+        // устройства: до кооператива хост и игрок — одно.
+        const bool wide = cfg::settingsConst().graphics.wideWorld();
         if (spawner) {
+            spawner->setWide(wide);
             spawner->update(*world, registry, participants_, dayCycle, worldSeed, dt);
             mobs::updateMobs(*world, registry, participants_, dt);
         }
@@ -3040,6 +3084,7 @@ struct Engine final : platform::App {
             // Поселения рядом с участниками живут по часам мира: за
             // прошедшие сутки едят, работают и голодают (settlement::advance).
             npcSpawner->settlements().setTime(dayCycle.worldSeconds());
+            npcSpawner->setWide(wide);
             npcSpawner->update(*world, registry, participants_, worldSeed, dt);
             npc::updateNpcs(*world, registry, participants_, dayCycle, dt);
         }
@@ -3256,6 +3301,37 @@ struct Engine final : platform::App {
                     player->pendingParryHint = false;
                     ui->notify(cfg::T(cfg::StrKey::Hint_Parry),
                                ui::theme::NotifyPriority::High);
+                }
+                // Полученная способность — словом, один раз: кнопка
+                // появилась сама, и что она делает, иначе не понять
+                // («Первые пять минут»).
+                if (auto* ab = registry.get<progression::Abilities>(player->entity())) {
+                    if (ab->takeAwakening())
+                        ui->notify(cfg::tr("Something answered your strike: Resonance woke."),
+                                   ui::theme::NotifyPriority::High);
+                    const u8 fresh = ab->takeFresh();
+                    struct Said { progression::Ability a; const char* text; };
+                    static constexpr Said SAID[] = {
+                        { progression::ABILITY_GUARD,
+                          "Guard learned: raise it to take a blow." },
+                        { progression::ABILITY_PARRY,
+                          "Parry learned: raise the guard just as the blow lands." },
+                        { progression::ABILITY_FINISHER,
+                          "Resonance peaked: a finisher is ready." },
+                        { progression::ABILITY_DASH,
+                          "Dash learned: burst aside out of harm's way." },
+                    };
+                    for (const Said& s : SAID)
+                        if (fresh & s.a)
+                            ui->notify(cfg::tr(s.text), ui::theme::NotifyPriority::High);
+                }
+                // Нападение на деревню отбито — страж зовёт к себе: у
+                // него первое оружие для того, кто дрался голыми руками.
+                if (spawner && spawner->takeRaidEnded()) {
+                    const auto* ab = registry.get<progression::Abilities>(player->entity());
+                    if (ab && !ab->has(progression::ABILITY_GUARD))
+                        ui->notify(cfg::tr("The guard waves you over."),
+                                   ui::theme::NotifyPriority::High);
                 }
                 // Выученное заклинание: чем его колдовать, иначе
                 // не догадаться — руна молча появилась в поясе.
@@ -3574,6 +3650,9 @@ struct Engine final : platform::App {
         cam.setFirstPersonEye(player->firstPersonEye);
         cam.setThirdPersonDistance(player->thirdPersonDistance);
         cam.setThirdPersonHeight(player->thirdPersonHeight);
+        // Прицел от третьего лица — выше середины: угол — от угла обзора
+        // этой камеры (CROSSHAIR_RAISE).
+        player->thirdPersonAimRaise = player::crosshairRaiseAngle(cam.fov());
         cam.setHeadBob(player->bobPhase, player->bobAmount);
         // Отдача камеры: игрок за кадр уже узнал и о своём попадании,
         // и о своей боли — камере остаётся забрать накопленное.
@@ -3592,7 +3671,7 @@ struct Engine final : platform::App {
         // разойтись с текущим миром уже не может.
         cam.setWorldSeed(worldSeed);
 
-        cam.followTarget(*world, player->aimDir());
+        cam.followTarget(*world, player->lookDir());
 
         // Phase 14: audio update
         {
@@ -4783,7 +4862,7 @@ struct Engine final : platform::App {
                      gs.shadowChunks, gs.shadowFlora, gs.shadowModels, gs.lights,
                      cfg::toKey(g.vegetation), cfg::toKey(g.water), cfg::toKey(g.sky),
                      cfg::toKey(g.particles), cfg::toKey(g.ao),
-                     cfg::toKey(g.entityDistance), cfg::toKey(g.objectDetail),
+                     cfg::toKey(g.entityDistance), cfg::toKey(g.objectDetailNow()),
                      g.vsync ? "вкл" : "выкл", (double)pacing_.targetFps, avg(dbg::PaceMs),
                      g.viewDistance, gs.pipelineRebuilds);
             }
@@ -4831,6 +4910,7 @@ extern "C" void android_main(android_app* app) {
     LOGI(" Galdhold: android_main (Phase 1-15)");
 #ifdef VOXEL_BUILD_SHA
     LOGI(" сборка: %s", VOXEL_BUILD_SHA);
+    LOGI(" версия: %s", BUILD_VERSION);
 #endif
     LOGI("================================================");
     if (crash::logPath()[0]) LOGI("журнал: %s", crash::logPath());
@@ -4969,6 +5049,7 @@ int main(int argc, char** argv) {
     LOGI(" Galdhold: компьютер (SDL3)");
 #ifdef VOXEL_BUILD_SHA
     LOGI(" сборка: %s", VOXEL_BUILD_SHA);
+    LOGI(" версия: %s", BUILD_VERSION);
 #endif
     LOGI(" ассеты: %s, данные: %s", assetsDir.c_str(), data.c_str());
     LOGI("================================================");

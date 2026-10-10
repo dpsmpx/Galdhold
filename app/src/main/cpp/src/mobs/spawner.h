@@ -79,6 +79,20 @@ public:
 
     u32 mobCount() const { return mobCount_; }
 
+    /// ---- «Шире живой мир» (тяжёлая нагрузка, ROADMAP 3.5.3) ----
+    ///
+    /// Круг, в котором твари появляются и живут, — в WIDE_SCALE раз
+    /// шире; общий предел — под во столько же раз большую в квадрате
+    /// площадь, густота на чанк — в WIDE_SCALE раз. Решения те же и по
+    /// тем же ключам (Р2): шире — только круг и пределы. Выключил —
+    /// лишние уходят обычным деспавном.
+    static constexpr u32 WIDE_SCALE = 2;
+    void setWide(bool on) { wide_ = on; }
+    bool wide() const     { return wide_; }
+    f32 spawnRadius() const   { return SPAWN_RADIUS * (wide_ ? (f32)WIDE_SCALE : 1.f); }
+    f32 despawnRadius() const { return DESPAWN_RADIUS * (wide_ ? (f32)WIDE_SCALE : 1.f); }
+    u32 maxMobsTotal() const  { return MAX_MOBS_TOTAL * (wide_ ? WIDE_SCALE * WIDE_SCALE : 1u); }
+
     /// ---- Боссы ----
     ///
     /// Босс стоит в подземелье, пока его не убьют: уход игрока его не
@@ -99,6 +113,42 @@ public:
     /// ли» — это и есть всё поведение засады.
     u32 sprungAmbushCount() const { return (u32)sprung_.size(); }
 
+    /// Что в мире уже случилось у спавнера: сработавшие засады и
+    /// отбитое нападение на стартовую деревню. Ключи, в возрастающем
+    /// порядке, — для сохранения: второй раз в том же месте ни засады,
+    /// ни отбитого нападения не бывает, в том числе после загрузки.
+    /// Идущее нападение ключа ещё не дало: твари в сохранение не
+    /// пишутся, и после загрузки деревня снова в беде.
+    std::vector<u64> sprungKeys() const;
+    void setSprungKeys(std::vector<u64> keys);
+
+    /// ---- «Деревня в беде» ----
+    ///
+    /// Первое знакомство со стартовой деревней (world/slice.h): она под
+    /// нападением — у околицы твари, стража выходит им навстречу
+    /// (решение автора 8 октября 2026, ROADMAP «Первые пять минут»).
+    /// Начинается, когда участник впервые подходит ближе RAID_TRIGGER;
+    /// твари — группой на RAID_EDGE от середины деревни в его сторону,
+    /// в пределах, которые держит стража. Одно отбитое нападение на мир:
+    /// ключ сгорает, когда тварей не осталось и хотя бы одна пала
+    /// (watchRaid). Ушли все, не павши, — участник прошёл мимо, деспавн
+    /// убрал их вдали от всех, упали за мир, — не отбито: страж не зовёт,
+    /// и при следующем подходе деревня снова в беде.
+    static constexpr f32 RAID_TRIGGER = 56.f;
+    static constexpr f32 RAID_EDGE    = 18.f;
+    static constexpr u32 RAID_SIZE    = 3;
+    /// Ключ нападения на деревню с серединой `center`.
+    static u64 raidKey(const glm::ivec3& center);
+    /// Нападение идёт или уже отбито: пока так, нового не будет.
+    bool raidHappened(u64 worldSeed) const;
+    /// Живых тварей нападения.
+    u32 raidAlive(ecs::Registry& reg) const;
+    /// Твари идущего нападения; пусто — не идёт.
+    const std::vector<ecs::Entity>& raidMobs() const { return raid_; }
+    /// Нападение только что отбито — твари перебиты, а не ушли.
+    /// Забирает представление: страж зовёт к себе.
+    bool takeRaidEnded() { const bool e = raidEnded_; raidEnded_ = false; return e; }
+
 private:
     /// Лимиты
     static constexpr u32 MAX_MOBS_TOTAL    = 60;
@@ -109,6 +159,14 @@ private:
     static constexpr f32 SPAWN_RADIUS       = 40.f;
     static constexpr f32 SPAWN_RADIUS_MIN   = 16.f;
     static constexpr f32 DESPAWN_RADIUS     = 64.f;
+    /// Ширь не выводит круг за выбор чанка (±3 от участника) и за
+    /// забывание счёта по чанкам (десять чанков).
+    static_assert(SPAWN_RADIUS * WIDE_SCALE <= 3.f * 32.f &&
+                  DESPAWN_RADIUS * WIDE_SCALE < 10.f * 32.f, "шире живой мир — в пределах выбора чанка");
+    bool wide_ = false;
+    u32 perChunkCap(bool lair) const {
+        return (lair ? MAX_MOBS_PER_LAIR_CHUNK : MAX_MOBS_PER_CHUNK) * (wide_ ? WIDE_SCALE : 1u);
+    }
 
     /// ---- Засады ----
     ///
@@ -120,6 +178,21 @@ private:
     /// там, где ходят.
     void updateAmbushes(world::ChunkManager& world, ecs::Registry& reg,
                         const glm::vec3& playerPos, u64 worldSeed);
+    void updateRaid(world::ChunkManager& world, ecs::Registry& reg,
+                    sim::Participants who, u64 worldSeed);
+    /// Досмотр идущего нападения — каждый такт, как watchBosses:
+    /// павшего видно, только пока лежит тело (полторы секунды), и
+    /// отличить его от ушедшего можно только так. Павший и пропавший
+    /// из реестра уходят из raid_; опустело и пал хоть один — отбито,
+    /// ключ сгорает.
+    void watchRaid(ecs::Registry& reg);
+    std::vector<ecs::Entity> raid_;
+    /// Ключ идущего нападения: в sprung_ он ложится, когда отбито.
+    u64  raidSite_   = 0;
+    /// Павших тварей идущего нападения.
+    u32  raidFallen_ = 0;
+    bool raidEnded_  = false;
+
     /// Вокруг кого ставить следующую тварь: участники по очереди.
     u32 spawnTurn_ = 0;
 

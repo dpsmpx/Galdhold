@@ -4,7 +4,7 @@
 // tests_common.h. Новая проверка — объявление здесь и вызов в
 // main() в своём месте порядка.
 //
-// Собирается и запускается скриптом tools/hostcheck/run.sh.
+// Собирается и запускается скриптом tools/hostcheck/hostcheck.sh.
 // ============================================================
 #include "tests_common.h"
 
@@ -50,6 +50,7 @@ void testDebugReport();
 void testDebugWindow();
 void testGraphicsScorePlaque();
 void testFrameFloorWiring();
+void testHeavyLoadButton();
 void testAutoTuneNotice();
 void testResumeLeavesNoGhosts();
 void testWaterSortedByWaterCenter();
@@ -152,6 +153,7 @@ void testNpcsVaryBetweenIndividuals();
 void testLocomotionStatesAndTransitions();
 void testWellIsRespawnPoint();
 void testFieldWellIsRespawnPoint();
+void testNewWorldOwnRespawn();
 void testForestGroves();
 void testRoadConnectsVillages();
 void testCourierWalksTheRoad();
@@ -204,6 +206,11 @@ void testTreeDungeonIsClimbable();
 void testShurikenFliesAndHits();
 void testTreeSpells();
 void testDashMovesForward();
+void testAbilitiesAreEarned();
+void testNoFinisherInFirstFight();
+void testGuardTeaches();
+void testStartVillageRaid();
+void testThirdPersonCrosshairRaised();
 void testRunningAndFightingTire();
 void testSwimmingAndDiving();
 void testNoRunningOnWater();
@@ -381,6 +388,7 @@ int main(int argc, char** argv) {
     RUN(testDebugWindow);
     RUN(testGraphicsScorePlaque);
     RUN(testFrameFloorWiring);
+    RUN(testHeavyLoadButton);
     RUN(testAutoTuneNotice);
     RUN(testResumeLeavesNoGhosts);
     RUN(testWaterSortedByWaterCenter);
@@ -485,6 +493,7 @@ int main(int argc, char** argv) {
     RUN(testLocomotionStatesAndTransitions);
     RUN(testWellIsRespawnPoint);
     RUN(testFieldWellIsRespawnPoint);
+    RUN(testNewWorldOwnRespawn);
     RUN(testForestGroves);
     RUN(testRoadConnectsVillages);
     RUN(testCourierWalksTheRoad);
@@ -544,6 +553,11 @@ int main(int argc, char** argv) {
     RUN(testShurikenFliesAndHits);
     RUN(testTreeSpells);
     RUN(testDashMovesForward);
+    RUN(testAbilitiesAreEarned);
+    RUN(testNoFinisherInFirstFight);
+    RUN(testGuardTeaches);
+    RUN(testStartVillageRaid);
+    RUN(testThirdPersonCrosshairRaised);
     RUN(testRunningAndFightingTire);
     RUN(testSwimmingAndDiving);
     RUN(testNoRunningOnWater);

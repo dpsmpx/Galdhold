@@ -45,6 +45,8 @@
 #include "progression/skill_tree.h"
 #include "progression/progression.h"
 #include "progression/resource_regen.h"
+#include "progression/abilities.h"
+#include "controls/desktop_controls.h"
 #include "crafting/crafting.h"
 #include "crafting/recipe.h"
 #include "items/item_use.h"
@@ -436,6 +438,29 @@ inline bool hasLatin(const char* s) {
     return false;
 }
 
+// Довести мир до готовности в точке (x, z): ждать, пока подгрузка
+// идёт, а не сколько-то по часам. Под санитайзерами и счётчиками
+// покрытия (run.sh --coverage) сборка в разы медленнее, и окно «1200 ×
+// 5 мс» кончалось раньше подгрузки (TODO.md, долг, 7 октября 2026).
+// Отказ — когда подгрузка встала: две тысячи шагов подряд (10 с) не
+// выполнено ни одной задачи и не сменилось число задач в пути. И общий
+// потолок — 24 000 шагов (2 мин): мир, который крутит задачи и всё не
+// готов, — тоже провал с именем, а не тайм-аут всего прогона.
+inline bool loadUntilReady(world::ChunkManager& w, const glm::vec3& at, i32 x, i32 z) {
+    u64 done = jobs::gJobs.jobsDone();
+    usize inFlight = w.pendingJobs();
+    for (int still = 0, total = 0; still < 2000 && total < 24000; ++total) {
+        w.update(at);
+        if (w.isReadyAt(x, z) && w.pendingJobs() == 0) return true;
+        const u64 d = jobs::gJobs.jobsDone();
+        const usize f = w.pendingJobs();
+        if (d != done || f != inFlight) { done = d; inFlight = f; still = 0; }
+        else ++still;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return false;
+}
+
 // Довести мир до готовности вокруг колодца.
 //
 // Ставить факел в ещё не порождённый чанк бессмысленно: генерация
@@ -446,12 +471,7 @@ inline bool loadAroundWell(world::ChunkManager& w,
     const glm::vec3 well{ (f32)site.center.x + 0.5f,
                           (f32)site.center.y,
                           (f32)site.center.z + 0.5f };
-    for (int i = 0; i < 900; ++i) {
-        w.update(well);
-        if (w.isReadyAt(site.center.x, site.center.z) && w.pendingJobs() == 0)
-            return true;
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    if (loadUntilReady(w, well, site.center.x, site.center.z)) return true;
     check(false, "чанк с колодцем так и не построился");
     return false;
 }

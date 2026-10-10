@@ -86,5 +86,16 @@ extern const u32        UNIT_CUBE_I[36];
 vk::PipelineDesc glowPipelineDesc(VkRenderPass rp, VkDescriptorSetLayout layout,
                                   VkFormat depth);
 
+/// Что рисует вызов конвейера свечения (push constant фрагментного
+/// шейдера, projectile.frag). Снаряды, вспышки и осколки светятся сами;
+/// капли и снежинки — нет: их освещают небо и рассеянный свет, как мир,
+/// иначе ночью дождь шёл белыми штрихами (опорные кадры, 7 октября
+/// 2026: «лес/дождь/ночь» ярче ясной ночи в два с половиной раза).
+struct GlowPush {
+    f32 skyLit = 0.f;   ///< 1 — осадки, 0 — свечение
+    f32 pad[3]{};
+};
+static_assert(sizeof(GlowPush) == 16, "projectile.frag ждёт один vec4");
+
 
 } // namespace render

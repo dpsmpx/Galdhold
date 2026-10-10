@@ -66,6 +66,9 @@ struct FloraQuality {
     f32  density[(u32)world::FloraClass::Count] = { 1.f, 1.f, 1.f };
     /// Множитель расстояний ступеней детальности (< 1 — грубее ближе).
     f32  lodScale = 1.f;
+    /// lodScale без ступеней: первая ступень дальше любой дальности.
+    /// Конечное число, а не бесконечность: сборка — с -ffast-math.
+    static constexpr f32 LOD_OFF = 1e6f;
 };
 
 /// Правило одно на игру и тесты. VegetationQuality::Off гасит подлесок

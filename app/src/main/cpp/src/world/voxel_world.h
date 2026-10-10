@@ -566,6 +566,11 @@ struct RangeVerdict {
     i32   byLoad   = 0;     ///< по скорости подгрузки; 0 — не знаем
     i32   limit    = 0;     ///< итог: меньший из известных, в [floor, ceil]
     usize worldBudget = 0;  ///< потолок вокселей мира, байт (VoxelWorld::setMemoryBudget)
+    /// Предел только по памяти, без скорости подгрузки, в [limit,
+    /// farCeil] — когда медленную подгрузку игрок принял сам (игра:
+    /// тяжёлая нагрузка). Память неизвестна — limit.
+    i32   farLimit = 0;
+    usize farBudget = 0;    ///< потолок вокселей мира под farLimit, байт
 };
 
 /// Доля памяти, которую мир (воксели и меши) может занять: не больше
@@ -582,7 +587,8 @@ constexpr f64 RANGE_FILL_SEC = 30.0;
 constexpr f64 RANGE_MESH_PASSES = 2.0;
 
 /// Предел дальности по замеру — в [floor, ceil]. Ничего не известно —
-/// floor: столько было у всех до замера.
-RangeVerdict rangeVerdict(const RangeProbe& p, i32 floor, i32 ceil);
+/// floor: столько было у всех до замера. farCeil (не ниже ceil) —
+/// потолок предела только по памяти (RangeVerdict::farLimit).
+RangeVerdict rangeVerdict(const RangeProbe& p, i32 floor, i32 ceil, i32 farCeil);
 
 } // namespace world

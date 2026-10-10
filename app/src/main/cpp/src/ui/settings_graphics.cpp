@@ -32,6 +32,8 @@ constexpr GfxGroup GROUPS[] = {
     { StrKey::Gfx_GroupWorld,    GfxRow::Vegetation,   GfxRow::Particles },
     { StrKey::Gfx_GroupLighting, GfxRow::Ao,           GfxRow::Shadows },
     { StrKey::Gfx_GroupImage,    GfxRow::AntiAliasing, GfxRow::ObjectDetail },
+    // Последней: крайние настройки — не то, что меняют часто.
+    { StrKey::Gfx_GroupHeavy,    GfxRow::HeavyLoad,    GfxRow::HeavyVoice },
 };
 constexpr u32 GROUP_COUNT = sizeof(GROUPS) / sizeof(GROUPS[0]);
 static_assert(GROUP_COUNT == GFX_GROUPS, "группы и место под их заголовки — одно число");
@@ -41,6 +43,12 @@ u32 groupRows(const GfxGroup& g) { return (u32)g.last - (u32)g.first + 1u; }
 } // namespace
 
 u32 graphicsGroupCount() { return GROUP_COUNT; }
+
+bool gfxRowShown(GfxRow row, const cfg::GraphicsSettings& g) {
+    // Строки под кнопкой тяжёлой нагрузки появляются, только когда она
+    // включена (ROADMAP «Тяжёлая нагрузка», шаг 3).
+    return (u32)row <= (u32)GfxRow::HeavyLoad || (u32)row >= (u32)GfxRow::Count || g.heavyLoad;
+}
 
 GraphicsTabLayout UiSystem::graphicsTabLayout() const {
     return graphicsTabLayoutFor(settingsLayout());
@@ -64,6 +72,10 @@ GraphicsTabLayout graphicsTabLayoutFor(const SettingsLayout& L) {
         G.view   = { L.view.x, L.view.y + G.fixedH, L.view.w, std::max(0.f, L.view.h - G.fixedH) };
     }
 
+    // Колонки делятся по полному составу строк: включённая тяжёлая
+    // нагрузка удлиняет свою группу, но соседние группы с места не
+    // сдвигает — кнопка под пальцем не уезжает.
+    const cfg::GraphicsSettings& gs = cfg::settingsConst().graphics;
     auto groupH = [&](u32 g) {
         return G.headerH + L.rowGap + (f32)groupRows(GROUPS[g]) * (L.rowH + L.rowGap);
     };
@@ -109,6 +121,7 @@ GraphicsTabLayout graphicsTabLayoutFor(const SettingsLayout& L) {
         G.headers[g] = { x, y, L.colW, G.headerH };
         y += G.headerH + L.rowGap;
         for (u32 r = (u32)GROUPS[g].first; r <= (u32)GROUPS[g].last; ++r) {
+            if (!gfxRowShown((GfxRow)r, gs)) { G.rows[r] = {}; continue; }
             G.rows[r] = { x, y, L.colW, L.rowH };
             y += L.rowH + L.rowGap;
         }
@@ -129,7 +142,7 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
     // Видна ли строка — по окну под плашкой: строка, уехавшая под
     // плашку, не ловит касаний, предназначенных плашке.
     auto shown = [&G](const Rect& r) {
-        return r.y < G.view.y + G.view.h && r.y + r.h > G.view.y;
+        return r.w > 0.f && r.y < G.view.y + G.view.h && r.y + r.h > G.view.y;
     };
 
     // Заголовки групп — мелким вторичным текстом: они делят список, а
@@ -235,7 +248,8 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
                custom();
            });
     // Предел — по мини-замеру первого запуска: сколько держат память
-    // и подгрузка этого устройства (GraphicsSettings::viewDistanceMax).
+    // и подгрузка этого устройства, а при «Дальше предела» — одна память
+    // (GraphicsSettings::viewDistanceMax).
     slider(GfxRow::ViewDistance, StrKey::Settings_ViewDistance, (f32)g.viewDistance,
            (f32)cfg::VIEW_DISTANCE_MIN, (f32)g.viewDistanceMax(), 1.f,
            // Чанками игрок не мерит: дальность — в метрах (блок — метр).
@@ -302,7 +316,11 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
 
     // ---- Изображение и объекты ----
     {
-        const char* names[4] = { T(StrKey::Gfx_Off), "FXAA", "MSAA 2x", "MSAA 4x" };
+        // Названия способов — словарём: в русском «FXAA» и «MSAA» были
+        // бы латиницей на экране (проверка «на экране нет английских
+        // слов»).
+        const char* names[4] = { T(StrKey::Gfx_Off), T(StrKey::Gfx_AaFast),
+                                 T(StrKey::Gfx_Aa2x), T(StrKey::Gfx_Aa4x) };
         cycle(GfxRow::AntiAliasing, StrKey::Gfx_AntiAliasing, names, 4, (u32)g.antiAliasing,
               [custom](u32 v) { cfg::settings().graphics.antiAliasing = (cfg::AntiAliasing)v; custom(); });
     }
@@ -315,6 +333,63 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
         const char* names[2] = { T(StrKey::Gfx_Low), T(StrKey::Gfx_High) };
         cycle(GfxRow::ObjectDetail, StrKey::Gfx_ObjectDetail, names, 2, (u32)g.objectDetail,
               [custom](u32 v) { cfg::settings().graphics.objectDetail = (cfg::ObjectDetail)v; custom(); });
+    }
+
+    // ---- Тяжёлая нагрузка (ROADMAP 3.5.3, исключение Р15) ----
+    //
+    // Красная кнопка: включение — только через подтверждение, выключение
+    // — сразу (это возврат к безопасному). Личная: пресет её не трогает.
+    {
+        const Rect r = G.rows[(u32)GfxRow::HeavyLoad];
+        if (shown(r)) {
+            const int idx = ui_.pushInteractiveRect(r, [this, personal]() {
+                auto& gg = cfg::settings().graphics;
+                if (gg.heavyLoad) {
+                    gg.heavyLoad = false;
+                    personal();
+                    return;
+                }
+                askConfirm(T(StrKey::Gfx_HeavyConfirm), T(StrKey::Gfx_HeavyAllow), [personal]() {
+                    cfg::settings().graphics.heavyLoad = true;
+                    personal();
+                });
+            });
+            dangerToggleWidget(ui_, r, idx, g.heavyLoad,
+                               T(g.heavyLoad ? StrKey::Gfx_HeavyLoadOn : StrKey::Gfx_HeavyLoad));
+        }
+    }
+    // Под кнопкой — что она раскрывает: тумблер на каждую крайнюю
+    // настройку. Личные, как сама кнопка; выключение кнопки их выбор не
+    // стирает (GraphicsSettings::heavyFarView, heavyFullDetail,
+    // heavyWideWorld).
+    {
+        static constexpr struct { GfxRow row; StrKey label; bool cfg::GraphicsSettings::* flag; } HEAVY[] = {
+            { GfxRow::HeavyFarView,    StrKey::Gfx_HeavyFarView,    &cfg::GraphicsSettings::heavyFarView },
+            { GfxRow::HeavyFullDetail, StrKey::Gfx_HeavyFullDetail, &cfg::GraphicsSettings::heavyFullDetail },
+            { GfxRow::HeavyWideWorld,  StrKey::Gfx_HeavyWideWorld,  &cfg::GraphicsSettings::heavyWideWorld },
+        };
+        for (const auto& h : HEAVY) {
+            const Rect r = G.rows[(u32)h.row];
+            if (!shown(r)) continue;
+            const auto flag = h.flag;
+            const int idx = ui_.pushInteractiveRect(r, [personal, flag]() {
+                auto& gg = cfg::settings().graphics;
+                gg.*flag = !(gg.*flag);
+                personal();
+            });
+            toggleWidget(ui_, r, idx, &(g.*flag), T(h.label));
+        }
+    }
+    // Строка, у которой ещё нет своего шага, видна приглушённой с
+    // пометкой «позже», как будущий синтез речи, и касаний не берёт.
+    {
+        static constexpr struct { GfxRow row; StrKey label; } LATER[] = {
+            { GfxRow::HeavyVoice,      StrKey::Gfx_HeavyVoice },
+        };
+        for (const auto& l : LATER) {
+            const Rect r = G.rows[(u32)l.row];
+            if (shown(r)) laterWidget(ui_, r, T(l.label), T(StrKey::Gfx_Later));
+        }
     }
 }
 
@@ -378,7 +453,15 @@ void UiSystem::drawGraphicsScore(const Rect& r) {
     const auto& gs = cfg::settingsConst().graphics;
     const u32 tune = gs.autoTune ? (u32)std::max(gs.tuneDepth, 0) : 0u;
     const bool byFloor = frameFloorDepth_ > tune;
-    if (tune > 0 || byFloor) {
+    if (gs.heavyLoad) {
+        // Тяжёлая нагрузка: ни стража, ни автонастройки — игрок видит, что
+        // порог 30 кадров снят, на той же плашке, где видел бы снижение.
+        // Цветом ступени «критично»: тёмно-красный на плашке не читается.
+        const char* t = T(StrKey::Gfx_HeavyNoFloor);
+        const f32 ts = std::min(ls, ui_.fitScale(t, r.x + r.w - inner - x, ls));
+        if (ui_.textWidth(t, ts) <= r.x + r.w - inner - x)
+            ui_.text(t, x, r.y + (r.h - ui_.textHeight(ts)) * 0.5f, ts, theme::PerfCritical);
+    } else if (tune > 0 || byFloor) {
         const std::string t = std::string(T(byFloor ? StrKey::Gfx_FrameFloor : StrKey::Gfx_AutoTune)) +
                               ": -" + std::to_string(byFloor ? frameFloorDepth_ : tune);
         const f32 ts = std::min(ls, ui_.fitScale(t.c_str(), r.x + r.w - inner - x, ls));

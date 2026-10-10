@@ -80,9 +80,10 @@ struct GrantedRewards {
     u16 itemsToBag  = 0;   ///< сколько влезло в сумку
     u16 itemsToGround = 0; ///< сколько пришлось положить под ноги
     i32 reputation  = 0;
+    u8  ability     = 0;   ///< способность, полученная только что
 
     bool any() const {
-        return xp || gold || itemsToBag || itemsToGround || reputation;
+        return xp || gold || itemsToBag || itemsToGround || reputation || ability;
     }
 };
 

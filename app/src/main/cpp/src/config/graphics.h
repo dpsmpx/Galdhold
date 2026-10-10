@@ -35,7 +35,12 @@ enum class LightQuality      : u8 { Off = 0, Low, High, Count };
 enum class ShadowQuality     : u8 { Off = 0, Low, Medium, High, Count };
 enum class AntiAliasing      : u8 { Off = 0, Fxaa, Msaa2, Msaa4, Count };
 enum class EntityDistance    : u8 { Short = 0, Normal, Long, Count };
-enum class ObjectDetail      : u8 { Low = 0, High, Count };
+/// Full — без ступеней детальности: полная модель на любом расстоянии.
+/// Одна настройка для «Максимума» (ROADMAP 3.5.1) и тумблера тяжёлой
+/// нагрузки «Без упрощения вдали» (3.5.3); выбрать её в списке — с
+/// «Максимумом», до него её даёт только тяжёлая нагрузка
+/// (GraphicsSettings::objectDetailNow).
+enum class ObjectDetail      : u8 { Low = 0, High, Full, Count };
 
 /// Пределы числовых параметров.
 constexpr f32 FOV_MIN = 50.f, FOV_MAX = 100.f, FOV_DEFAULT = 70.f;
@@ -47,6 +52,14 @@ constexpr i32 RENDER_SCALE_MIN = 50, RENDER_SCALE_MAX = 100, RENDER_SCALE_STEP =
 /// «Настройки графики»). SAFE — прежний потолок ползунка, которого
 /// держались все устройства до замера.
 constexpr i32 VIEW_DISTANCE_MIN = 4, VIEW_DISTANCE_SAFE = 12, VIEW_DISTANCE_MAX = 32;
+/// Потолок дальности тяжёлой нагрузки «Дальше предела» (ROADMAP 3.5.3),
+/// чанков: на деле предел ниже — столько, сколько держит память
+/// устройства (GraphicsSettings::viewDistanceFarLimit). Этот — только
+/// страховка от числа, при котором один круг мира — десятки гигабайт.
+constexpr i32 VIEW_DISTANCE_FAR_MAX = 64;
+/// Во сколько раз «Дальше предела» отодвигает тени: ближние каскады те
+/// же, растягивается последний (RenderSystem).
+constexpr f32 SHADOW_FAR_SCALE = 2.f;
 /// Яркость — кривая полутонов на выходе c + k·c·(1 − c), k = 2·(b − 1):
 /// 1 — как есть. Небольшой
 /// диапазон намеренно: чёрное остаётся чёрным, белое белым, цвета
@@ -75,6 +88,29 @@ struct GraphicsSettings {
     /// Обязательна в игре, для игрока — переключатель, по умолчанию
     /// включён (решение автора 3 октября 2026).
     bool              autoTune       = true;
+    /// «Разрешить тяжёлую нагрузку» (ROADMAP 3.5.3, исключение Р15):
+    /// крайние настройки, которые могут критически снизить частоту, но
+    /// раскрывают всё. Пока включена, страж 30 кадров и пределы лестницы
+    /// не действуют; автонастройка тоже молчит — временный выбор до ответа
+    /// автора (TODO.md, «Автонастройка при тяжёлой нагрузке»): держится
+    /// ровно выбранное. Личная, по умолчанию выключена, включается с
+    /// подтверждением. Предел памяти устройства остаётся.
+    bool              heavyLoad      = false;
+    /// Тумблеры под кнопкой: действуют, только пока она включена, а
+    /// выключение кнопки их выбор не стирает. Включены по умолчанию:
+    /// кнопка «включает экстремальные настройки», тумблер — снять одну.
+    /// «Дальше предела»: дальность прорисовки — до предела памяти
+    /// устройства (viewDistanceFarLimit) вместо обычного, тени дальше
+    /// (SHADOW_FAR_SCALE).
+    bool              heavyFarView   = true;
+    /// «Без упрощения вдали»: растения и камни — полной моделью на любом
+    /// расстоянии (ObjectDetail::Full поверх выбранной детализации).
+    bool              heavyFullDetail = true;
+    /// «Шире живой мир»: твари и жители появляются и живут вдвое дальше
+    /// от участников, тварей гуще (mobs::Spawner, npc::NpcSpawner —
+    /// setWide). Это симуляция, а не картинка: в кооперативе решает
+    /// хост.
+    bool              heavyWideWorld = true;
 
     // ---- входят в пресет ----
     //
@@ -109,9 +145,25 @@ struct GraphicsSettings {
     /// Потолок памяти мира под этот предел, МБ (VoxelWorld::
     /// setMemoryBudget); 0 — по умолчанию мира.
     i32               worldMemoryMb  = 0;
+    /// Предел «Дальше предела» — только по памяти устройства, без
+    /// скорости подгрузки (world::RangeVerdict::farLimit), и потолок
+    /// мира под него, МБ; 0 — замера ещё не было.
+    i32               viewDistanceFarLimit = 0;
+    i32               worldMemoryFarMb     = 0;
 
+    /// Действует ли сейчас «Дальше предела»: тумблер и кнопка.
+    bool farView() const { return heavyLoad && heavyFarView; }
+    /// Действует ли сейчас «Шире живой мир».
+    bool wideWorld() const { return heavyLoad && heavyWideWorld; }
+    /// Детализация объектов сейчас: «Без упрощения вдали» — Full, иначе
+    /// выбранная.
+    ObjectDetail objectDetailNow() const {
+        return heavyLoad && heavyFullDetail ? ObjectDetail::Full : objectDetail;
+    }
     /// Предел ползунка дальности сейчас.
     i32 viewDistanceMax() const;
+    /// Потолок памяти мира сейчас, МБ; 0 — по умолчанию мира.
+    i32 worldMemoryMbNow() const;
 
     void clamp();
     bool isValid() const;

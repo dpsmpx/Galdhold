@@ -706,11 +706,28 @@ void testJoystickZoneAndPinch() {
         pl.thirdPersonDistance = 5.f;
         pl.zoomCamera(0.5f);
         check(std::fabs(pl.thirdPersonDistance - 2.5f) < 1e-4f, "щипок вдвое — вдвое ближе");
-        for (int i = 0; i < 10; ++i) pl.zoomCamera(0.5f);
-        std::snprintf(m, sizeof(m), "ближе метра не подходит (%.2f)",
+        pl.zoomCamera(0.5f);
+        pl.zoomCamera(0.8f);
+        pl.zoomCamera(0.9f);
+        std::snprintf(m, sizeof(m), "ближе метра не подходит, и чуть сверх — ещё третье лицо (%.2f)",
                       (double)pl.thirdPersonDistance);
         check(pl.thirdPersonDistance == player::Player::CAM_DIST_MIN &&
-              player::Player::CAM_DIST_MIN == 1.f, m);
+              player::Player::CAM_DIST_MIN == 1.f &&
+              pl.cameraMode == player::CameraMode::ThirdPerson, m);
+        // Приближение сверх метра — вид от первого лица (поручение автора
+        // 8 октября 2026); дрожь пальцев того же щипка его не меняет.
+        pl.zoomCamera(0.85f);
+        check(pl.cameraMode == player::CameraMode::FirstPerson,
+              "щипок сверх ближней дальности — вид от первого лица");
+        pl.zoomCamera(1.05f);
+        check(pl.cameraMode == player::CameraMode::FirstPerson,
+              "дрожь пальцев того же щипка вид не возвращает");
+        pl.pinchEnded();
+        pl.zoomCamera(1.1f);
+        check(pl.cameraMode == player::CameraMode::ThirdPerson &&
+              pl.thirdPersonDistance == player::Player::CAM_DIST_MIN,
+              "новый щипок на отдаление — снова третье лицо, на метр");
+        pl.pinchEnded();
         for (int i = 0; i < 10; ++i) pl.zoomCamera(2.f);
         std::snprintf(m, sizeof(m), "дальше десяти не отходит (%.2f)",
                       (double)pl.thirdPersonDistance);
@@ -718,6 +735,7 @@ void testJoystickZoneAndPinch() {
               player::Player::CAM_DIST_MAX == 10.f, m);
 
         pl.cameraMode = player::CameraMode::FirstPerson;
+        pl.pinchEnded();
         pl.zoomCamera(0.5f);
         check(pl.cameraMode == player::CameraMode::FirstPerson,
               "от первого лица приближать некуда — вид прежний");
@@ -746,8 +764,9 @@ void testJoystickZoneAndPinch() {
     {
         const std::string src = readSource("app/src/main/cpp/src/main.cpp");
         check(src.find("touch.pinchZoom()") != std::string::npos &&
-              src.find("player->zoomCamera(") != std::string::npos,
-              "главный цикл передаёт щипок камере игрока");
+              src.find("player->zoomCamera(") != std::string::npos &&
+              src.find("player->pinchEnded()") != std::string::npos,
+              "главный цикл передаёт щипок камере игрока и говорит, когда пальцы сняты");
         check(src.find("settingsConst().cameraDistance") != std::string::npos,
               "и берёт сохранённую дальность при создании игрока");
     }
@@ -1227,6 +1246,78 @@ void testWellIsRespawnPoint() {
 
 
 // ------------------------------------------------------------
+// Новый мир — своя точка возвращения и свой счёт смертей (долг из
+// TODO.md, проверяющий 8 октября 2026): makeWorld переносит игрока
+// со всем, что у него в карманах, но колодец и смерти — прежнего
+// мира. Без enterWorld смерть во втором мире уносила к колодцу
+// первого, а пауза показывала его счёт рядом с нулевым временем.
+// ------------------------------------------------------------
+void testNewWorldOwnRespawn() {
+    group("новый мир: своя точка возвращения и свой счёт смертей");
+
+    world::blocks();
+    items::items();
+    jobs::gJobs.start(1);
+    {
+        world::ChunkManager world(0x5EC0DDull, 1);
+        ecs::Registry reg;
+        player::Player pl;
+        const glm::vec3 first{ 0.5f, 80.f, 0.5f };
+        pl.init(reg, first);
+
+        // Прожитое в первом мире: запомненный колодец, две смерти,
+        // добыча в сумке.
+        auto* rp = reg.get<ecs::Respawn>(pl.entity());
+        auto* dc = reg.get<ecs::DeathCount>(pl.entity());
+        auto* inv = pl.inventory();
+        check(rp && dc && inv, "у игрока есть точка возвращения, счёт смертей и сумка");
+        if (!rp || !dc || !inv) { jobs::gJobs.stop(); return; }
+        rp->point = glm::vec3(120.5f, 70.f, -40.5f);
+        rp->set = true;
+        dc->value = 2;
+        inv->addItem(items::ITEM_FLINT_PICKAXE, 1);
+
+        const glm::vec3 spawn{ 300.5f, 90.f, 300.5f };
+        pl.enterWorld(spawn);
+        check(glm::length(pl.controller.state().position - spawn) < 1e-4f,
+              "игрок стоит в точке появления нового мира");
+        check(rp->set && glm::length(rp->point - spawn) < 1e-4f,
+              "точка возвращения — она же, а не колодец прежнего мира");
+        check(dc->value == 0, "счёт смертей нового мира — с нуля");
+        check(inv->countOf(items::ITEM_FLINT_PICKAXE) == 1,
+              "сумка переехала вместе с игроком");
+
+        // Смерть во втором мире возвращает к его точке появления.
+        pl.controller.setPosition(spawn + glm::vec3(30.f, 0.f, 30.f));
+        auto* hp = reg.get<ecs::Health>(pl.entity());
+        check(hp != nullptr, "здоровье есть");
+        if (hp) {
+            hp->current = 0.f;
+            bool back = false;
+            for (int i = 0; i < 60 * 6 && !back; ++i) {
+                pl.update(world, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+                if (pl.justRespawned) back = true;
+            }
+            const glm::vec3 now = pl.controller.state().position;
+            char m[160];
+            std::snprintf(m, sizeof(m),
+                          "смерть во втором мире — к его точке появления (до неё %.2f м)",
+                          (double)glm::length(glm::vec2(now.x - spawn.x, now.z - spawn.z)));
+            check(back && glm::length(glm::vec2(now.x - spawn.x, now.z - spawn.z)) < 1.f, m);
+            check(dc->value == 1, "и считается уже в счёт нового мира");
+        }
+    }
+    jobs::gJobs.stop();
+
+    const std::string mc = readSource("app/src/main/cpp/src/main.cpp");
+    const size_t mw = mc.find("void makeWorld(u64 seed)");
+    const size_t ew = mc.find("player->enterWorld(playerSpawn)", mw);
+    const size_t end = mc.find("void createWorld(", mw);
+    check(mw != std::string::npos && ew != std::string::npos && ew < end,
+          "makeWorld переводит игрока в новый мир через enterWorld");
+}
+
+// ------------------------------------------------------------
 // Полевой колодец у точки появления — колодец (ROADMAP, «Знак начала
 // пути», шаг 2): подошёл — запомнил, смерть возвращает к нему. Стоя
 // в точке появления, колодца не коснуться: к нему надо подойти.
@@ -1392,6 +1483,7 @@ void testSoftLandings() {
         ecs::Registry reg;
         player::Player pl;
         pl.init(reg, glm::vec3(4.5f, (f32)surf, 4.5f));
+        reg.get<progression::Abilities>(pl.entity())->grant(progression::ABILITY_DASH);
         auto* hp = reg.get<ecs::Health>(pl.entity());
         auto* sp = reg.get<ecs::Stamina>(pl.entity());
         check(hp && sp, "здоровье и выносливость есть");
@@ -1650,6 +1742,8 @@ void testDashMovesForward() {
         ecs::Registry reg;
         player::Player pl;
         pl.init(reg, glm::vec3(4.5f, (f32)surf, 4.5f));
+        // Рывок получают за главу; здесь меряется сам рывок.
+        reg.get<progression::Abilities>(pl.entity())->grant(progression::ABILITY_DASH);
 
         auto* st = reg.get<ecs::Stamina>(pl.entity());
         check(st != nullptr, "выносливость есть");
@@ -4089,4 +4183,357 @@ void testDurabilityAndRepair() {
         }
         check(worn, "кинжал с гоблина — поношенный, но целый");
     }
+}
+
+// ------------------------------------------------------------
+// Способности получают, а не имеют с начала (решение автора 8 октября
+// 2026, ROADMAP «Первые пять минут»): защита, парирование, финишер,
+// рывок; кнопка — вместе со способностью.
+// ------------------------------------------------------------
+void testAbilitiesAreEarned() {
+    group("способности: получают по ходу игры, кнопка — вместе с ними");
+
+    world::blocks();
+    items::items();
+    jobs::gJobs.start(2);
+    {
+        world::ChunkManager world(0xAB11, 2);
+        bool ready = false;
+        for (int i = 0; i < 600 && !ready; ++i) {
+            world.update({ 8.f, 70.f, 8.f });
+            ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
+            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        check(ready, "мир построен");
+        if (!ready) { jobs::gJobs.stop(); return; }
+        const i32 surf = world.generator().surfaceHeight(8, 8) + 4;
+        for (i32 z = -4; z <= 24; ++z)
+            for (i32 x = -4; x <= 12; ++x) {
+                world.setVoxel(x, surf - 1, z, world::STONE);
+                for (i32 y = surf; y < surf + 3; ++y) world.setVoxel(x, y, z, world::AIR);
+            }
+
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(4.5f, (f32)surf, 4.5f));
+        auto* ab = reg.get<progression::Abilities>(pl.entity());
+        auto* st = reg.get<ecs::Stamina>(pl.entity());
+        auto* g  = reg.get<combat::GuardState>(pl.entity());
+        auto* rs = reg.get<combat::ResonanceState>(pl.entity());
+        check(ab && st && g && rs, "у участника есть способности, защита и Резонанс");
+        if (!ab || !st || !g || !rs) { jobs::gJobs.stop(); return; }
+        check(ab->known == 0 && !ab->resonanceAwoken, "с начала — ни одной способности");
+
+        auto step = [&](player::PlayerInput in, int n) {
+            for (int i = 0; i < n; ++i) pl.update(world, in, 1.f / 60.f, 0.f, 0.f);
+        };
+        for (int i = 0; i < 60; ++i) step({}, 1);   // встать на ноги
+
+        // ---- 1. Без способности действия нет — с любой кнопки ----
+        player::PlayerInput dash; dash.dashPressed = true;
+        st->current = st->max;
+        const glm::vec3 p0 = pl.controller.state().position;
+        step(dash, 1); step({}, 20);
+        check(glm::length(pl.controller.state().position - p0) < 0.5f &&
+              st->current >= st->max - 0.5f, "рывка нет, пока его не дали");
+
+        player::PlayerInput guard; guard.blockHeld = true;
+        step(guard, 5);
+        check(!g->up, "защиты нет, пока её не дали");
+        step({}, 30);
+
+        // ---- 2. Защита — есть, парирования — нет, пока не научили ----
+        check(ab->grant(progression::ABILITY_GUARD), "защита выдана впервые");
+        check(!ab->grant(progression::ABILITY_GUARD), "второй раз — не впервые");
+        check(ab->takeFresh() == progression::ABILITY_GUARD && ab->takeFresh() == 0,
+              "о выданном говорят один раз");
+        step(guard, 1);
+        check(g->up && !g->parryReady(), "защита поднята, но отбить ещё не умеет");
+        step({}, 30);
+        ab->grant(progression::ABILITY_PARRY);
+        step(guard, 1);
+        check(g->up && g->parryReady(), "после урока — подъём даёт окно парирования");
+        step({}, 30);
+
+        // ---- 3. Резонанс: всплеск в первом бою, финишер — на пике ----
+        rs->onHit(false);
+        rs->onHit(false);
+        step({}, 1);
+        check(ab->resonanceAwoken && ab->takeAwakening() && !ab->takeAwakening(),
+              "первая ступень Резонанса — всплеск, один раз");
+        check(!ab->has(progression::ABILITY_FINISHER), "после двух ударов финишера ещё нет");
+        player::PlayerInput fin; fin.finisherInput = true;
+        for (int i = 0; i < 12 && !rs->finisherReady; ++i) rs->onHit(false);
+        check(rs->finisherReady, "шкала полна");
+        step({}, 1);
+        check(ab->has(progression::ABILITY_FINISHER) &&
+              (ab->takeFresh() & progression::ABILITY_FINISHER),
+              "шкала впервые полна — финишер получен");
+
+        // Финишер тратит Резонанс самого участника: шкала пуста, второе
+        // нажатие ничего не делает.
+        step(fin, 1);
+        check(!rs->finisherReady && rs->value <= 0.f, "финишер потратил шкалу");
+        const f32 cd = rs->finisherCooldown;
+        step(fin, 1);
+        check(!rs->finisherReady && rs->finisherCooldown <= cd,
+              "второе нажатие — без финишера");
+
+        // ---- 4. Сохранение: полученное остаётся, сказанное — нет ----
+        ab->grant(progression::ABILITY_DASH);
+        const u8 known = ab->known;
+        save::ByteWriter w;
+        save::serializePlayer(w, reg, pl.entity());
+        *ab = progression::Abilities{};
+        save::ByteReader r(w.data());
+        check(save::deserializePlayer(r, reg, pl.entity()), "игрок прочитан обратно");
+        ab = reg.get<progression::Abilities>(pl.entity());
+        check(ab && ab->known == known && ab->resonanceAwoken && ab->fresh == 0 &&
+              !ab->awakeningFresh,
+              "способности и всплеск пережили сохранение; повторно о них не говорят");
+    }
+    jobs::gJobs.stop();
+
+    // ---- 5. Рывок — награда «Старой сторожевой башни» ----
+    {
+        bool found = false;
+        for (u8 i = 0; i < quests::storyChapterCount(); ++i) {
+            const quests::StoryChapter& c = quests::storyChapter(i);
+            if (std::string(c.title) == "The old watchtower")
+                found = c.rewards.ability == progression::ABILITY_DASH;
+        }
+        check(found, "глава «The old watchtower» даёт рывок");
+
+        ecs::Registry reg;
+        const ecs::Entity p = reg.create();
+        reg.add(p, progression::Abilities{});
+        quests::Quest q{};
+        q.rewards.ability = progression::ABILITY_DASH;
+        const quests::GrantedRewards a = quests::grantRewards(reg, (u32)p, q);
+        const quests::GrantedRewards b = quests::grantRewards(reg, (u32)p, q);
+        check(a.ability == progression::ABILITY_DASH && a.any() && b.ability == 0 &&
+              reg.get<progression::Abilities>(p)->has(progression::ABILITY_DASH),
+              "награда главы учит рывку; второй раз — не новость");
+        check(progression::abilityById("dash") == progression::ABILITY_DASH &&
+              progression::abilityById("fly") == 0, "способности в файлах — по имени");
+    }
+
+    // ---- 6. Кнопки — по способностям и руке ----
+    {
+        controls::PadNeeds none;
+        bool innate = true;
+        for (u32 s : { (u32)config::Btn_Attack, (u32)config::Btn_Jump, (u32)config::Btn_Break,
+                       (u32)config::Btn_Interact, (u32)config::Btn_Camera })
+            innate = innate && controls::padSlotNeeded(s, none, false);
+        check(innate, "удар, прыжок, добыча, взаимодействие, камера — с начала");
+        bool earned = true;
+        for (u32 s : { (u32)config::Btn_Block, (u32)config::Btn_Finisher, (u32)config::Btn_Dash,
+                       (u32)config::Btn_Place, (u32)config::Btn_UseItem })
+            earned = earned && !controls::padSlotNeeded(s, none, false) &&
+                     controls::padSlotNeeded(s, none, true);
+        check(earned, "защиты, финишера, рывка и контекстных кнопок с начала нет; в редакторе раскладки — все");
+        controls::PadNeeds all;
+        all.abilities = progression::ABILITY_ALL;
+        all.blockInHand = all.usableInHand = true;
+        bool shown = true;
+        for (u32 s = 0; s < config::Settings::BUTTON_SLOTS; ++s)
+            shown = shown && controls::padSlotNeeded(s, all, false);
+        check(shown, "получил всё и держит нужное — видны все кнопки");
+
+        const u16 sword = items::ITEM_IRON_SWORD;
+        const u16 stone = items::items().blockToItem(world::STONE);
+        check(sword != items::ITEM_NONE && items::usableFromHand(sword) &&
+              !items::usableFromHand(stone) && !items::usableFromHand(items::ITEM_NONE),
+              "«предмет» — для оружия, а не для блока и пустой руки");
+    }
+}
+
+// ------------------------------------------------------------
+// Без финишера в первом бою (решение автора 8 октября 2026, ROADMAP
+// «Первые пять минут»; находка проверяющего контрольной точки #173).
+// В бою у деревни игрок дерётся голыми руками, и девяти ударов подряд
+// хватает, чтобы шкала Резонанса дошла до предела: это всплеск, но не
+// финишер. Финишер — новое наполнение после оружия от стража (с ним
+// защита); полная шкала, оставшаяся с боя, его не даёт.
+// ------------------------------------------------------------
+void testNoFinisherInFirstFight() {
+    group("Резонанс: в первом бою — всплеск, финишер — после оружия от стража");
+
+    world::blocks();
+    items::items();
+    jobs::gJobs.start(2);
+    {
+        world::ChunkManager world(0xF1F7, 2);
+        i32 surf = 0;
+        const bool ok = flatArena(world, surf);
+        check(ok, "площадка построена");
+        if (!ok) { jobs::gJobs.stop(); return; }
+
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(4.5f, (f32)surf, 4.5f));
+        auto* ab = reg.get<progression::Abilities>(pl.entity());
+        auto* rs = reg.get<combat::ResonanceState>(pl.entity());
+        check(ab && rs, "у участника есть способности и Резонанс");
+        if (!ab || !rs) { jobs::gJobs.stop(); return; }
+
+        auto step = [&](player::PlayerInput in, int n) {
+            for (int i = 0; i < n; ++i) pl.update(world, in, 1.f / 60.f, 0.f, 0.f);
+        };
+        step({}, 60);   // встать на ноги
+        player::PlayerInput fin; fin.finisherInput = true;
+
+        // ---- Первый бой: голыми руками, девять ударов подряд ----
+        for (int i = 0; i < 9; ++i) rs->onHit(false);
+        step({}, 1);
+        check(rs->finisherReady, "шкала дошла до предела ещё в первом бою");
+        check(ab->resonanceAwoken, "первое проявление — всплеск — было");
+        check(!ab->has(progression::ABILITY_FINISHER) &&
+              !(ab->takeFresh() & progression::ABILITY_FINISHER),
+              "финишера в первом бою нет, хоть шкала полна, и о нём не говорят");
+        step(fin, 1);
+        check(rs->finisherReady && rs->value >= combat::RESONANCE_MAX - 0.5f,
+              "кнопкой финишера шкалу в первом бою не потратить");
+
+        // ---- Страж отдал оружие, пока шкала ещё полна ----
+        // В разговоре бой стоит, и шкала не тает: подарок стража
+        // приходит при полной шкале с первого боя. Финишера она не даёт.
+        ab->grant(progression::ABILITY_GUARD);
+        ab->takeFresh();
+        step({}, 1);
+        check(!ab->has(progression::ABILITY_FINISHER),
+              "полная шкала с первого боя финишера не даёт и после оружия от стража");
+
+        // ---- Шкала растаяла и наполнилась снова — финишер ----
+        step({}, 60 * 7);
+        check(!rs->finisherReady && rs->value <= 0.f, "без ударов шкала растаяла");
+        for (int i = 0; i < 9; ++i) rs->onHit(false);
+        step({}, 1);
+        check(ab->has(progression::ABILITY_FINISHER) &&
+              (ab->takeFresh() & progression::ABILITY_FINISHER),
+              "новое наполнение после оружия от стража — финишер получен");
+        step(fin, 1);
+        check(!rs->finisherReady && rs->value <= 0.f, "и финишер тратит шкалу");
+    }
+    jobs::gJobs.stop();
+
+    // «Финишер готов» над шкалой — только тому, у кого финишер есть.
+    const std::string hud = readSource("app/src/main/cpp/src/ui/ui_system_hud.cpp");
+    const size_t a = hud.find("void UiSystem::drawResonanceBar(");
+    const size_t b = a == std::string::npos ? a : hud.find("\n}\n", a);
+    const std::string body = b == std::string::npos ? std::string() : hud.substr(a, b - a);
+    check(body.find("Hud_FinisherReady") != std::string::npos &&
+          body.find("ABILITY_FINISHER") != std::string::npos,
+          "«Финишер готов» пишется только тому, у кого финишер есть");
+}
+
+// ------------------------------------------------------------
+// Прицел от третьего лица — выше середины экрана (поручение автора 8
+// октября 2026), и луч удара, добычи и установки идёт через него: то,
+// что под прицелом, то и берут.
+// ------------------------------------------------------------
+void testThirdPersonCrosshairRaised() {
+    group("прицел от третьего лица: выше середины, луч — через него");
+
+    const f32 a70 = player::crosshairRaiseAngle(70.f);
+    check(a70 > 0.08f && a70 < 0.14f, "при угле обзора 70° прицел выше взгляда на 5–8°");
+    check(std::fabs(std::tan(a70) - player::CROSSHAIR_RAISE * std::tan(35.f * 0.01745329f)) < 1e-4f,
+          "угол — ровно до поднятого прицела на экране");
+
+    world::blocks();
+    jobs::gJobs.start(1);
+    // Мир загружен: незагруженное луч камеры считает твёрдым, и камера
+    // упёрлась бы в него вплотную.
+    world::ChunkManager world(0xC0571ull, 1);
+    bool ready = false;
+    for (int i = 0; i < 500 && !ready; ++i) {
+        world.update({ 8.f, 70.f, 8.f });
+        ready = world.isReadyAt(8, 8);
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(ready, "чанк сгенерирован");
+    if (!ready) { jobs::gJobs.stop(); return; }
+    const f32 top = (f32)world.generator().surfaceHeight(8, 8) + 30.f;
+    {
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(8.5f, top, 8.5f));
+        pl.thirdPersonDistance = 5.5f;
+        pl.thirdPersonAimRaise = a70;
+
+        for (const f32 pitch : { -0.6f, 0.f, 0.5f }) {
+            const f32 yaw = 0.7f;
+            pl.cameraMode = player::CameraMode::ThirdPerson;
+            pl.update(world, player::PlayerInput{}, 1.f / 60.f, yaw, pitch);
+            const glm::vec3 look = pl.lookDir(), aim = pl.aimDir();
+            const f32 between = std::acos(std::clamp(glm::dot(look, aim), -1.f, 1.f));
+            // Камера — на дальности позади точки на высоте thirdPersonHeight.
+            const glm::vec3 feet = pl.controller.state().position;
+            const glm::vec3 cam = feet + glm::vec3(0.f, pl.thirdPersonHeight, 0.f) -
+                                  look * pl.thirdPersonDistance;
+            const glm::vec3 off = pl.aimOrigin() - cam;
+            const f32 miss = glm::length(off - aim * glm::dot(off, aim));
+            char m[160];
+            std::snprintf(m, sizeof(m),
+                          "наклон %.1f: прицел выше взгляда на %.3f рад, луч из камеры мимо точки прицела на %.4f",
+                          (double)pitch, (double)between, (double)miss);
+            check(std::fabs(between - a70) < 1e-3f && miss < 1e-3f && aim.y > look.y, m);
+
+            pl.cameraMode = player::CameraMode::FirstPerson;
+            pl.update(world, player::PlayerInput{}, 1.f / 60.f, yaw, pitch);
+            check(glm::length(pl.aimDir() - pl.lookDir()) < 1e-5f &&
+                  glm::length(pl.aimOrigin() - pl.eyePosition()) < 1e-5f,
+                  "от первого лица прицел — в середине, луч — из глаз");
+        }
+    }
+
+    // Стена за спиной подтягивает камеру ближе — и луч прицела всё
+    // равно идёт из неё: подъём считается от того, где камера стоит, а
+    // не от того, где хотела бы стоять (находка проверяющего, 9 октября
+    // 2026: подъём от 5.5 м уводил луч у стены на полметра выше прицела).
+    {
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(8.5f, top, 8.5f));
+        pl.thirdPersonDistance = 5.5f;
+        pl.thirdPersonAimRaise = a70;
+        pl.cameraMode = player::CameraMode::ThirdPerson;
+        const f32 yaw = 0.f, pitch = 0.f;
+        // Стена в 2.5 м позади точки, через которую смотрит камера.
+        const glm::vec3 pivot0 = glm::vec3(8.5f, top, 8.5f) +
+                                 glm::vec3(0.f, pl.thirdPersonHeight, 0.f);
+        const i32 wz = (i32)std::floor(pivot0.z - 2.5f);
+        for (i32 y = (i32)pivot0.y - 4; y <= (i32)pivot0.y + 4; ++y)
+            for (i32 x = 6; x <= 10; ++x) world.setVoxel(x, y, wz, world::STONE);
+
+        pl.update(world, player::PlayerInput{}, 1.f / 60.f, yaw, pitch);
+        render::Camera cam;
+        cam.setTargetPosition(pl.controller.state().position);
+        cam.setFirstPerson(false);
+        cam.setThirdPersonDistance(pl.thirdPersonDistance);
+        cam.setThirdPersonHeight(pl.thirdPersonHeight);
+        cam.setYawPitch(yaw, pitch);
+        cam.followTarget(world, pl.lookDir());
+        const glm::vec3 pivot = pl.controller.state().position +
+                                glm::vec3(0.f, pl.thirdPersonHeight, 0.f);
+        const f32 dist = glm::length(cam.position() - pivot);
+        const glm::vec3 off = pl.aimOrigin() - cam.position();
+        const f32 miss = glm::length(off - pl.aimDir() * glm::dot(off, pl.aimDir()));
+        char m[160];
+        std::snprintf(m, sizeof(m),
+                      "стена за спиной: камера в %.2f м вместо 5.5, луч прицела мимо камеры на %.4f м",
+                      (double)dist, (double)miss);
+        check(dist < 2.5f && miss < 1e-3f, m);
+        const std::string ch = readSource("app/src/main/cpp/src/render/camera.h");
+        check(ch.find("physics::cameraBoom(") != std::string::npos,
+              "камера встаёт по тому же правилу, по которому поднят прицел");
+    }
+    jobs::gJobs.stop();
+
+    const std::string hud = readSource("app/src/main/cpp/src/ui/ui_system_hud.cpp");
+    const std::string mc = readSource("app/src/main/cpp/src/main.cpp");
+    check(hud.find("player::CROSSHAIR_RAISE") != std::string::npos &&
+          mc.find("crosshairRaiseAngle(cam.fov())") != std::string::npos &&
+          mc.find("followTarget(*world, player->lookDir())") != std::string::npos,
+          "прицел рисуется поднятым; камера смотрит взглядом, а не прицелом");
 }

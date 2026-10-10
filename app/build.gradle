@@ -7,6 +7,38 @@ plugins {
 // исходник шейдера — единственный источник того, что лежит в APK.
 apply from: rootProject.file('gradle/compile-shaders.gradle')
 
+// Версия — ГГГГ.ММ.ДД.N по коммиту сборки (CLAUDE.md, «Версия игры»;
+// docs/PROCESS.md): день — дата коммита HEAD по UTC, N — сколько коммитов
+// истории HEAD сделано в этот день. Те же команды git, что у
+// app/src/main/cpp/cmake/version.cmake (версия в игре и в программе
+// Windows); что они не разошлись, сверяет tools/hostcheck/check_version.py.
+// versionCode — ГГГГММДД·100 + N: растёт с каждой сборкой.
+def gitVersion = {
+    def run = { List<String> cmd ->
+        def pb = new ProcessBuilder(cmd).directory(rootProject.projectDir)
+        pb.environment().put('TZ', 'UTC0')
+        def p = pb.start()
+        def out = p.inputStream.text.trim()
+        if (p.waitFor() != 0) throw new GradleException("версия: не выполнилось ${cmd.join(' ')}")
+        out
+    }
+    def day = run(['git', 'log', '-1', '--format=%cd', '--date=format-local:%Y-%m-%d', 'HEAD'])
+    def m = day =~ /^(\d{4})-(\d{2})-(\d{2})$/
+    if (!m.matches()) throw new GradleException("версия: дата коммита не прочиталась: '${day}'")
+    def since = "--since=${day} 00:00:00 +0000".toString()
+    // Неполная история (git clone --depth): у коммитов на её границе нет
+    // родителей. Счёт ниже останавливается на первом коммите старше
+    // полуночи UTC, так что номер точен, если среди коммитов дня такого
+    // нет; иначе коммитов дня может не хватать (как в version.cmake).
+    if (run(['git', 'rev-parse', '--is-shallow-repository']) == 'true' &&
+        run(['git', 'rev-list', '--count', '--max-parents=0', since, 'HEAD']) != '0')
+        throw new GradleException('версия: история git неполная — git fetch --unshallow')
+    def n = run(['git', 'rev-list', '--count', since, 'HEAD']) as int
+    if (n < 1 || n > 99) throw new GradleException("версия: ${n} сборок за ${day} — versionCode вмещает 99 за день")
+    [name: "${m.group(1)}.${m.group(2)}.${m.group(3)}.${n}".toString(),
+     code: Integer.parseInt(m.group(1) + m.group(2) + m.group(3)) * 100 + n]
+}()
+
 android {
     namespace 'com.dpsmpx.galdhold'
     compileSdk 36
@@ -16,8 +48,8 @@ android {
         applicationId project.property('appId')
         minSdk 24
         targetSdk 36
-        versionCode 1
-        versionName "1.0.0"
+        versionCode gitVersion.code
+        versionName gitVersion.name
 
         // Только ARM64 — минимальный размер APK, максимум производительности.
         ndk {

@@ -14,6 +14,7 @@
 #include "../sim/entity_key.h"
 #include "../content/random_streams.h"
 #include "../content/identity.h"
+#include "../world/slice.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -453,6 +454,119 @@ bool Spawner::bossDefeated(u64 key) const {
     return std::binary_search(bossDefeated_.begin(), bossDefeated_.end(), key);
 }
 
+u64 Spawner::raidKey(const glm::ivec3& center) {
+    // Своё пространство ключей: с засадами (супер-чанк и сторона дороги)
+    // нападение не совпадёт.
+    return sim::mix64(0x5241494445ull ^ ((u64)(u32)center.x << 32) ^ (u32)center.z);
+}
+
+bool Spawner::raidHappened(u64 worldSeed) const {
+    if (!raid_.empty()) return true;
+    const world::SliceSite& v = world::slicePlan(worldSeed).at(world::SliceRole::StartVillage);
+    if (!v.exists) return false;
+    return std::find(sprung_.begin(), sprung_.end(), raidKey(v.center)) != sprung_.end();
+}
+
+u32 Spawner::raidAlive(ecs::Registry& reg) const {
+    u32 n = 0;
+    for (ecs::Entity e : raid_) {
+        if (!reg.alive(e)) continue;
+        const auto* h = reg.get<ecs::Health>(e);
+        if (h && h->current > 0.f) ++n;
+    }
+    return n;
+}
+
+void Spawner::watchRaid(ecs::Registry& reg) {
+    if (raid_.empty()) return;
+    // Павший — у кого кончилось здоровье: тело лежит ещё полторы
+    // секунды (mobs::updateMobs), и каждый такт его видно. Пропавший
+    // из реестра, не павши, ушёл: деспавн вдали от всех участников,
+    // упал за мир. Ушедший нападения не отбивает.
+    std::erase_if(raid_, [&](ecs::Entity e) {
+        if (!reg.alive(e)) return true;
+        const auto* h = reg.get<ecs::Health>(e);
+        const auto* a = reg.get<ecs::AIAgent>(e);
+        const bool fell = (h && h->current <= 0.f) ||
+                          (a && a->state == ecs::AIAgent::Dead);
+        if (fell) ++raidFallen_;
+        return fell;
+    });
+    if (!raid_.empty()) return;
+    if (raidFallen_ == 0) {
+        // Ушли все, никто не пал, — не отбито: ключ цел, и при
+        // следующем подходе деревня снова в беде.
+        LOGI("Деревня в беде: твари ушли, нападение не отбито");
+        return;
+    }
+    // Пал хоть один, а остальные ушли или пали, — отбито. Иначе стаю
+    // можно было бы звать снова и снова: убить двоих, дать третьему
+    // уйти (TODO.md, «Решения, требующие автора»).
+    raidFallen_ = 0;
+    sprung_.push_back(raidSite_);
+    raidEnded_ = true;
+    LOGI("Деревня в беде: нападение отбито");
+}
+
+void Spawner::updateRaid(world::ChunkManager& world, ecs::Registry& reg,
+                         sim::Participants who, u64 worldSeed)
+{
+    // Идёт — ждём, пока стража и участники перебьют тварей; досмотр —
+    // watchRaid, каждый такт.
+    if (!raid_.empty()) return;
+    const world::SliceSite& v = world::slicePlan(worldSeed).at(world::SliceRole::StartVillage);
+    if (!v.exists) return;
+    const u64 key = raidKey(v.center);
+    if (std::find(sprung_.begin(), sprung_.end(), key) != sprung_.end()) return;
+
+    const glm::vec2 c{ (f32)v.center.x + 0.5f, (f32)v.center.z + 0.5f };
+    for (const sim::ParticipantView& p : who) {
+        const glm::vec2 d{ p.position.x - c.x, p.position.z - c.y };
+        const f32 dist = glm::length(d);
+        if (dist > RAID_TRIGGER || dist < RAID_EDGE + 4.f) continue;
+
+        // Твари — у околицы, между участником и деревней: он видит, на
+        // кого они идут, и стража выходит им навстречу.
+        const glm::vec2 at2 = c + d / dist * RAID_EDGE;
+        const i32 bx = (i32)std::floor(at2.x), bz = (i32)std::floor(at2.y);
+        if (!world.findChunk(bx >> 5, bz >> 5)) return;
+        const i32 gy = world.generator().surfaceHeight(bx, bz);
+        std::vector<ecs::Entity> placed;
+        const u32 n = spawnGroup(world, reg, MOB_WOLF,
+                                 glm::vec3((f32)bx + 0.5f, (f32)gy, (f32)bz + 0.5f),
+                                 sim::mix64(key ^ worldSeed), RAID_SIZE,
+                                 maxMobsTotal() > mobCount_ ? maxMobsTotal() - mobCount_ : 0u,
+                                 who, 6.f, &placed);
+        // Нападение считается начатым, только если из него кто-то
+        // вышел: как и у засады.
+        if (n == 0) return;
+        mobCount_ += n;
+        raid_ = std::move(placed);
+        // Ключ сгорает, когда нападение отбито (watchRaid), а не здесь:
+        // ушедшие не павшими твари его не отбивают, и сохранение посреди
+        // нападения его не уносит.
+        raidSite_   = key;
+        raidFallen_ = 0;
+        LOGI("Деревня в беде: у околицы (%d, %d) — тварей %u", bx, bz, n);
+        return;
+    }
+}
+
+std::vector<u64> Spawner::sprungKeys() const {
+    std::vector<u64> keys = sprung_;
+    std::sort(keys.begin(), keys.end());
+    return keys;
+}
+
+void Spawner::setSprungKeys(std::vector<u64> keys) {
+    std::sort(keys.begin(), keys.end());
+    keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+    sprung_ = std::move(keys);
+    raid_.clear();
+    raidFallen_ = 0;
+    raidEnded_  = false;
+}
+
 void Spawner::setDefeatedBosses(std::vector<u64> keys) {
     std::sort(keys.begin(), keys.end());
     keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
@@ -534,13 +648,14 @@ void Spawner::update(world::ChunkManager& world,
                      f32 dt)
 {
     watchBosses(reg);
+    watchRaid(reg);
     updateBosses(world, reg, who, worldSeed, dt);
     updateGarrison(world, reg, who, worldSeed, dt);
 
     mobCount_ = (u32)reg.pool<MobTag>().size();
 
     spawnTimer_ += dt;
-    if (spawnTimer_ >= 0.5f && mobCount_ < MAX_MOBS_TOTAL && !who.empty()) {
+    if (spawnTimer_ >= 0.5f && mobCount_ < maxMobsTotal() && !who.empty()) {
         spawnTimer_ = 0.f;
         const bool night = day.isNight();
 
@@ -566,7 +681,7 @@ void Spawner::update(world::ChunkManager& world,
             world::ChunkCoord ck{ cx, cz };
             // Предел на чанк здесь общий; логово поднимает его ниже,
             // когда уже известно, что точка в него попала.
-            if (perChunk_[ck] >= MAX_MOBS_PER_LAIR_CHUNK) continue;
+            if (perChunk_[ck] >= perChunkCap(true)) continue;
 
             i32 sx = 0, sy = 0, sz = 0;
             if (!findSpawnSpot(world, cx, cz,
@@ -580,7 +695,7 @@ void Spawner::update(world::ChunkManager& world,
             const f32 ddx = (f32)sx - playerPos.x;
             const f32 ddz = (f32)sz - playerPos.z;
             const f32 dd  = std::sqrt(ddx * ddx + ddz * ddz);
-            if (dd > SPAWN_RADIUS) continue;
+            if (dd > spawnRadius()) continue;
             if (sim::nearestParticipantDist2(who, glm::vec3((f32)sx, 0.f, (f32)sz))
                 < SPAWN_RADIUS_MIN * SPAWN_RADIUS_MIN) continue;
 
@@ -622,8 +737,7 @@ void Spawner::update(world::ChunkManager& world,
             // Густота: в логове зверья больше, чем в чистом поле, —
             // иначе «область, где водится волк» ничем не отличается
             // от поля, по которому изредка пробегает волк.
-            const u32 cap = (lair.exists || blight) ? MAX_MOBS_PER_LAIR_CHUNK
-                                                    : MAX_MOBS_PER_CHUNK;
+            const u32 cap = perChunkCap(lair.exists || blight);
             if (perChunk_[ck] >= cap) continue;
 
             const glm::vec3 pos { (f32)sx + 0.5f, (f32)sy, (f32)sz + 0.5f };
@@ -636,7 +750,7 @@ void Spawner::update(world::ChunkManager& world,
                 ? (u32)sim::betweenOf(content::aspectOf(groupId, content::RAND_ID_GROUP_SIZE),
                                       def.packMin, def.packMax)
                 : 1u;
-            const u32 room = std::min(cap - perChunk_[ck], MAX_MOBS_TOTAL - mobCount_);
+            const u32 room = std::min(cap - perChunk_[ck], maxMobsTotal() - mobCount_);
             std::vector<ecs::Entity> placed;
             if (const u32 n = spawnGroup(world, reg, id, pos, groupId, size, room,
                                          who, SPAWN_RADIUS_MIN, &placed); n > 0) {
@@ -662,6 +776,7 @@ void Spawner::update(world::ChunkManager& world,
         ambushTimer_ = 0.f;
         for (const sim::ParticipantView& p : who)
             updateAmbushes(world, reg, p.position, worldSeed);
+        updateRaid(world, reg, who, worldSeed);
     }
 
     despawnTimer_ += dt;
@@ -680,7 +795,7 @@ void Spawner::update(world::ChunkManager& world,
 
             // Уходит тот, кто далеко от всех участников.
             if (sim::nearestParticipantDist2(who, tf->position) >
-                DESPAWN_RADIUS * DESPAWN_RADIUS) {
+                despawnRadius() * despawnRadius()) {
                 toRemove.push_back(e);
             }
         }

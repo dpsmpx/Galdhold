@@ -33,6 +33,8 @@
 #include "quests/quest.h"
 #include "quests/quest_def.h"
 #include "progression/skill_tree.h"
+#include "progression/abilities.h"
+#include "controls/desktop_controls.h"
 #include "npc/dialogue.h"
 #include "ecs/registry.h"
 #include "config/settings.h"
@@ -210,6 +212,10 @@ struct Opts {
     bool mirror = false;
     bool desktop = false;   ///< --pc: монитор (Services::desktop)
     bool mouse = false;     ///< --mouse: играют не пальцем — круглых кнопок нет
+    /// --abilities <маска>: какие способности получены
+    /// (progression::Ability), в руке — ничего; кнопки — как в игре
+    /// (controls::padSlotNeeded). -1 — все кнопки, как прежде.
+    i32  abilities = -1;
     i32  hint = -1;         ///< --hint N: одноразовая подсказка кнопки N (И19)
     /// Какой экран снимать. HUD — по умолчанию; журнал заданий —
     /// потому что он обещает игроку награду, и обещание надо
@@ -276,6 +282,10 @@ struct Opts {
     /// HUD: уведомление автонастройки (--tune-notice 1 — «упрощена»,
     /// -1 — «улучшена»).
     int tuneNotice = 0;
+    /// Вкладка «Графика»: тяжёлая нагрузка (--heavy 1 — разрешена,
+    /// строки под кнопкой видны; 2 — выключена, открыт вопрос
+    /// подтверждения, как после касания кнопки).
+    int heavy = 0;
     /// Презентация: какой кадр ролика и через сколько секунд от его
     /// начала (текст уже проявился). Отрицательная доля загрузки —
     /// ролик идёт; 0..1 — мир ещё строится.
@@ -417,6 +427,7 @@ int main(int argc, char** argv) {
         else if (k == "--mirror") o.mirror = true;
         else if (k == "--pc")     o.desktop = true;
         else if (k == "--mouse")  o.mouse = true;
+        else if (k == "--abilities") o.abilities = std::atoi(next());
         else if (k == "--hint")   o.hint = std::atoi(next());
         else if (k == "--quests") o.questCount = std::atoi(next());
         else if (k == "--lang") {
@@ -479,6 +490,7 @@ int main(int argc, char** argv) {
         else if (k == "--load")   o.debugLoad = (f32)std::atof(next());
         else if (k == "--tune")   o.tuneDepth = std::atoi(next());
         else if (k == "--tune-notice") o.tuneNotice = std::atoi(next());
+        else if (k == "--heavy")  o.heavy = std::atoi(next());
         else if (k == "--nav")    o.nav = next();
         else if (k == "--keyboard") o.keyboard = std::atoi(next()) != 0;
         else if (k == "--shot")   o.presentShot = std::atoi(next());
@@ -512,6 +524,7 @@ int main(int argc, char** argv) {
     config::settings().joystickLeftHanded = !o.mirror;
     config::settings().uiScale = o.uiScale;
     config::settings().graphics.tuneDepth = std::max(0, o.tuneDepth);
+    config::settings().graphics.heavyLoad = o.heavy == 1;
 
     ui::UiSystem sys;
     sys.setDensityDpi(o.dpi);
@@ -529,6 +542,10 @@ int main(int argc, char** argv) {
     // снимок проверяет раскладку, а не числа. Вкладка — --tab, нагрузка
     // (ступень общей оценки) — --load.
     if (o.screen == ui::Screen::Debug) fillDebugSample(sys, o.settingsTab, o.debugLoad);
+    // Вопрос — тот же, что задаёт кнопка (settings_graphics.cpp).
+    if (o.heavy == 2)
+        sys.askConfirm(config::T(config::StrKey::Gfx_HeavyConfirm),
+                       config::T(config::StrKey::Gfx_HeavyAllow), [] {});
     if (o.tuneNotice != 0) {
         sys.noteAutoTune(o.tuneNotice, 0.0);
         // Уведомление проявляется; снимок — в покое, а не на первом кадре.
@@ -541,6 +558,8 @@ int main(int argc, char** argv) {
 
     // Главное меню и экраны, открытые из него: игры ещё нет.
     if (o.screen == ui::Screen::MainMenu) sys.atMainMenu = true;
+    // Версия — постоянная: снимок не должен меняться с каждым коммитом.
+    sys.gameVersion = "2026.10.08.21";
     if (o.screen == ui::Screen::Worlds || o.screen == ui::Screen::NewWorld ||
         o.screen == ui::Screen::Presentation) {
         sys.atMainMenu = true;
@@ -848,6 +867,12 @@ int main(int argc, char** argv) {
                                            input::buttonRadiusPx(sys.layout(), slot));
             touch.setButtonLabel(id, input::buttonLabel(slot));
             touch.setButtonIcon(id, (i16)ui::padIcon(slot));
+            if (o.abilities >= 0) {
+                controls::PadNeeds needs;
+                needs.abilities = (u8)o.abilities;
+                touch.setButtonVisible(id, controls::padSlotNeeded(
+                    slot, needs, o.screen == ui::Screen::ButtonLayout));
+            }
         }
         sys.attachTouch(&touch);
         // Редактор открывают из настроек — черновик берётся из них.

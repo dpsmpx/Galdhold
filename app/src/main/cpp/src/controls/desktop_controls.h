@@ -51,6 +51,21 @@ u32 cycleHotbar(u32 active, i32 steps, u32 count);
 /// играют пальцем — кроме редактора их раскладки, где их расставляют.
 bool padButtonsShown(bool blocked, bool touchLast, bool layoutEditor);
 
+/// Что умеет участник и что у него в руке: от этого — какие экранные
+/// кнопки ему нужны (решение автора 8 октября 2026, «Первые пять
+/// минут»: кнопка появляется вместе со способностью).
+struct PadNeeds {
+    u8   abilities    = 0;      ///< progression::Abilities::known
+    bool blockInHand  = false;  ///< в руке блок — есть что поставить
+    bool usableInHand = false;  ///< items::usableFromHand
+};
+
+/// Нужна ли кнопка слота (config::ButtonSlot). Удар, прыжок, добыча,
+/// взаимодействие, камера — всегда; защита, финишер, рывок — со
+/// способностью; «поставить» и «предмет» — по руке. В редакторе
+/// раскладки нужны все: там их расставляют.
+bool padSlotNeeded(u32 slot, const PadNeeds& n, bool layoutEditor);
+
 /// Сторона по меню: стрелки, крестовина, стик (К5, W6). Номера — как
 /// у ui::UiContext::NavDir: вверх, вниз, влево, вправо; NAV_NONE — ни одна.
 constexpr i32 NAV_NONE = -1;

@@ -782,6 +782,11 @@ void Context::onResize() {
     // (цепочки нет: прошлая сборка не удалась).
     const char* why = resizeWhy_ ? resizeWhy_ : "кадр не начался";
     resizeWhy_ = nullptr;
+    // Цепочку пересобирают сейчас — просьба пересоздать её исполнена.
+    // Иначе пересборка по окну (onWindowChanged) при поднятой просьбе
+    // повторилась бы на следующем кадре, и журнал назвал бы вторую
+    // пересборку «кадр не начался».
+    needsResize_ = false;
     // На потерянном устройстве цепочку не собрать — и незачем: приложение
     // соберёт всё заново.
     if (deviceLost_) return;
@@ -828,6 +833,7 @@ void Context::releaseSurface() {
     if (surface_) vkDestroySurfaceKHR(instance_, surface_, nullptr);
     surface_ = VK_NULL_HANDLE;
     needsResize_ = false;
+    resizeWhy_ = nullptr;
     frameStarted_ = false;
     LOGI("Vulkan: окно ушло — поверхность отпущена, устройство остаётся");
 }
@@ -1491,6 +1497,7 @@ void Context::shutdown() {
     currentFrame_    = 0;
     frameStarted_    = false;
     needsResize_     = false;
+    resizeWhy_       = nullptr;
     transferCmd_     = VK_NULL_HANDLE;
     transferSlot_    = 0;
     if (surface_)  vkDestroySurfaceKHR(instance_, surface_, nullptr);

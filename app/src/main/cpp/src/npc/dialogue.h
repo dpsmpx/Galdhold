@@ -9,6 +9,7 @@
 #include "../factions/faction.h"
 #include "../quests/quest_def.h"
 #include "../quests/quest_generator.h"
+#include "../items/item_def.h"
 #include <functional>
 #include <vector>
 #include <string>
@@ -29,6 +30,8 @@ enum class DialogueAction : u8 {
     Heal,            // вылечить игрока за золото
     EndDialogue,
     ReputationCheck, // переход к другой ветке по репутации
+    GiftWeapon,      // страж отдаёт первое оружие — с ним защита
+    TeachParry,      // страж учит парировать
 };
 
 /// Вариант ответа игрока.
@@ -131,6 +134,14 @@ private:
 /// вид воспоминания и связь (memoryNode). Приветствие жителя заменяет
 /// реплика того, что он помнит (startDialogue).
 inline constexpr const char* MEMORY_DIALOGUE = "memories";
+
+/// Страж учит («Первые пять минут», решение автора 8 октября 2026):
+/// разговор content/dialogues.toml — тому, у кого нет защиты, с первого
+/// узла (первое оружие), тому, кто не умеет парировать, — с узла урока.
+inline constexpr const char* GUARD_GIFT_DIALOGUE = "guard_gift";
+constexpr u32 GUARD_LESSON_NODE = 2;
+/// Первое оружие от стража.
+constexpr u16 GUARD_GIFT_ITEM = items::ITEM_IRON_SWORD;
 
 /// Сколько весит воспоминание, чтобы о нём заговорили: меньше —
 /// здоровается, как обычно.

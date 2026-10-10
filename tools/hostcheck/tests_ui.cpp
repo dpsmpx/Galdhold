@@ -4080,13 +4080,17 @@ void testFrameFloorWiring() {
     const usize NONE = std::string::npos;
     check(!rs.empty(), "исходник рендера на месте");
     if (rs.empty()) return;
-    // Молчит страж только на время развёрток: они меряют кадр при
-    // заданных ими настройках. «Развёртка» — ровно две развёртки.
+    // Молчит страж только на время развёрток (они меряют кадр при
+    // заданных ими настройках; «развёртка» — ровно две развёртки) и
+    // тяжёлой нагрузки: решает render::frameJudges, его поведение —
+    // testFrameBudgetControllers (движок).
     const usize sweeps = rs.find("const bool sweeping = passSweep_.active() || ladderSweep_.active();");
-    const usize guard = rs.find("if (floorOn_ && !sweeping)");
+    const usize judges = rs.find("frameJudges(gs, sweeping, floorOn_)");
+    const usize guard = rs.find("if (judges.floor)");
     const usize call = rs.find("floor_.addFrame(dt * 1000.f, FLOOR_BUDGET_MS");
-    check(sweeps != NONE && guard != NONE && call != NONE && sweeps < guard && guard < call,
-          "страж меряет интервал кадра против 33 мс и спрашивает только «включён ли»");
+    check(sweeps != NONE && judges != NONE && guard != NONE && call != NONE &&
+              sweeps < judges && judges < guard && guard < call,
+          "страж меряет интервал кадра против 33 мс и спрашивает только frameJudges");
     if (guard != NONE) {
         const usize lineStart = rs.rfind('\n', guard);
         const std::string line = rs.substr(lineStart, guard - lineStart + 40);
@@ -4130,6 +4134,161 @@ void testFrameFloorWiring() {
     sys.noteFrameFloor(100.0 + ui::UiSystem::AUTOTUNE_NOTICE_GAP_S + 0.1);
     check(count() == 1, "через 20 с — снова можно");
     config::L().setLanguage(wasLanguage);
+}
+
+// ------------------------------------------------------------
+// «Разрешить тяжёлую нагрузку» (ROADMAP 3.5.3, шаги 2–6; исключение
+// Р15): красная кнопка во вкладке «Графика». Включается только через
+// вопрос, выключается сразу; строки под ней видны, только пока она
+// включена, и соседние группы с места не сдвигают; «Дальше предела»,
+// «Без упрощения вдали» и «Шире живой мир» — тумблеры (шаги 4–6); пока
+// она включена, страж 30 кадров и автонастройка молчат, и плашка это
+// говорит.
+// ------------------------------------------------------------
+void testHeavyLoadButton() {
+    group("тяжёлая нагрузка: кнопка, вопрос, строки под ней, порог снят");
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings() = config::Settings{};
+    config::L().setLanguage(config::Language::Russian);
+    auto& g = config::settings().graphics;
+    check(!g.heavyLoad, "по умолчанию выключена");
+    // Итог мини-замера: обычный предел 20, по памяти — 48.
+    g.viewDistanceLimit = 20; g.viewDistanceFarLimit = 48;
+
+    UiRig rig(2400, 1080, 420);
+    rig.sys.openScreen(ui::Screen::Settings);
+    rig.frame();
+    rig.tap([&] { return rig.sys.settingsTabRect((u32)ui::SettingsTab::Render); });
+    const ui::Rect detailOff = rig.sys.graphicsRowRect((u32)ui::GfxRow::ObjectDetail);
+    const ui::Rect btnOff = rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyLoad);
+    check(btnOff.w > 0.f, "кнопка во вкладке есть");
+    bool hidden = true;
+    for (u32 r = (u32)ui::GfxRow::HeavyFarView; r <= (u32)ui::GfxRow::HeavyVoice; ++r)
+        hidden = hidden && rig.sys.graphicsRowRect(r).w == 0.f;
+    check(hidden, "выключена — строк под ней нет");
+
+    // Долистать до строки, как палец: колонки разной высоты, и строка
+    // бывает и выше окна, и ниже.
+    auto reveal = [&](ui::GfxRow row) {
+        rig.frame();
+        const ui::Rect r = rig.sys.graphicsRowRect((u32)row);
+        const ui::Rect v = rig.sys.graphicsTabLayout().view;
+        const f32 at = rig.sys.settingsScrollOffset();
+        if (r.y < v.y) rig.sys.scrollSettingsTo(at - (v.y - r.y));
+        else if (r.y + r.h > v.y + v.h) rig.sys.scrollSettingsTo(at + (r.y + r.h) - (v.y + v.h));
+        rig.frame();
+    };
+    // Касание — вопрос, а не включение.
+    reveal(ui::GfxRow::HeavyLoad);
+    rig.tap([&] { return rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyLoad); });
+    check(rig.sys.confirm.active && !g.heavyLoad, "касание — сперва вопрос, нагрузка ещё не разрешена");
+    check(rig.sys.confirm.question == config::T(config::StrKey::Gfx_HeavyConfirm),
+          "вопрос называет цену: может критически снизить производительность");
+    rig.tap([&] { return rig.sys.confirmButtonRect(0); });
+    check(!rig.sys.confirm.active && !g.heavyLoad, "«Отмена» — выключена, как была");
+    reveal(ui::GfxRow::HeavyLoad);
+    rig.tap([&] { return rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyLoad); });
+    rig.tap([&] { return rig.sys.confirmButtonRect(1); });
+    check(g.heavyLoad, "«Разрешить» — включена");
+
+    // Строки под кнопкой появились; соседние группы на месте.
+    rig.sys.scrollSettingsTo(0.f);
+    rig.frame();
+    bool shownAll = true;
+    for (u32 r = (u32)ui::GfxRow::HeavyFarView; r <= (u32)ui::GfxRow::HeavyVoice; ++r)
+        shownAll = shownAll && rig.sys.graphicsRowRect(r).w > 0.f;
+    check(shownAll, "включена — под ней строки того, что она раскрывает");
+    const ui::Rect detailOn = rig.sys.graphicsRowRect((u32)ui::GfxRow::ObjectDetail);
+    const ui::Rect btnOn = rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyLoad);
+    check(detailOn.x == detailOff.x && detailOn.y == detailOff.y &&
+              btnOn.x == btnOff.x && btnOn.y == btnOff.y,
+          "кнопка и соседние группы при включении с места не сдвигаются");
+    // «Дальше предела» — настоящий тумблер: включён по умолчанию, и
+    // ползунок дальности — до предела памяти, а не обычного.
+    {
+        check(g.heavyFarView && g.viewDistanceMax() == 48,
+              "«Дальше предела» включён — дальность до предела памяти (48)");
+        reveal(ui::GfxRow::HeavyFarView);
+        rig.tap([&] { return rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyFarView); });
+        check(!g.heavyFarView && g.heavyLoad && !rig.sys.confirm.active &&
+                  g.viewDistanceMax() == 20,
+              "касание — тумблер выключен, без вопроса, предел снова обычный");
+        rig.tap([&] { return rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyFarView); });
+        check(g.heavyFarView && g.viewDistanceMax() == 48, "второе касание — снова включён");
+    }
+    // «Без упрощения вдали» — тумблер: полная модель на любом расстоянии.
+    {
+        check(g.heavyFullDetail && g.objectDetailNow() == config::ObjectDetail::Full,
+              "«Без упрощения вдали» включён — детализация Full");
+        reveal(ui::GfxRow::HeavyFullDetail);
+        rig.tap([&] { return rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyFullDetail); });
+        check(!g.heavyFullDetail && g.objectDetailNow() == g.objectDetail,
+              "касание — выключен, детализация выбранная");
+        rig.tap([&] { return rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyFullDetail); });
+        check(g.heavyFullDetail, "второе касание — снова включён");
+    }
+    // «Шире живой мир» — тумблер.
+    {
+        check(g.heavyWideWorld && g.wideWorld(), "«Шире живой мир» включён");
+        reveal(ui::GfxRow::HeavyWideWorld);
+        rig.tap([&] { return rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyWideWorld); });
+        check(!g.heavyWideWorld && !g.wideWorld(), "касание — выключен");
+        rig.tap([&] { return rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyWideWorld); });
+        check(g.heavyWideWorld, "второе касание — снова включён");
+    }
+    // Пока шага нет, строка видна, но касаний не берёт.
+    {
+        reveal(ui::GfxRow::HeavyVoice);
+        const config::GraphicsSettings before = g;
+        rig.tap([&] { return rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyVoice); });
+        check(g.heavyLoad == before.heavyLoad && !rig.sys.confirm.active &&
+                  rig.sys.screen == ui::Screen::Settings,
+              "строка «позже» касаний не берёт");
+    }
+    // Плашка говорит, что порог снят.
+    {
+        std::vector<std::string> drawn;
+        rig.sys.setTextSink(&drawn);
+        rig.frame();
+        rig.sys.setTextSink(nullptr);
+        bool said = false;
+        for (const std::string& t : drawn) said = said || t == config::T(config::StrKey::Gfx_HeavyNoFloor);
+        check(said, "плашка: «Порог 30 кадров снят»");
+    }
+    // Выключение — сразу, без вопроса.
+    reveal(ui::GfxRow::HeavyLoad);
+    rig.tap([&] { return rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyLoad); });
+    check(!g.heavyLoad && !rig.sys.confirm.active, "выключение — сразу, без вопроса");
+    check(g.heavyFarView && g.viewDistanceMax() == 20 && g.heavyFullDetail &&
+              g.objectDetailNow() == g.objectDetail && g.heavyWideWorld && !g.wideWorld(),
+          "выключение кнопки — обычные пределы, выбор тумблеров цел");
+
+    // Файл настроек помнит выбор.
+    {
+        const std::string path = "build/hostcheck/heavy_settings.cfg";
+        config::Settings a;
+        a.graphics.heavyLoad = true;
+        a.graphics.heavyFarView = false;
+        a.graphics.heavyFullDetail = false;
+        a.graphics.heavyWideWorld = false;
+        check(a.save(path), "настройки записаны");
+        config::Settings b;
+        check(b.load(path) && b.graphics.heavyLoad, "heavy_load прочитан обратно");
+        check(!b.graphics.heavyFarView && !b.graphics.heavyFullDetail && !b.graphics.heavyWideWorld,
+              "heavy_far_view, heavy_full_detail и heavy_wide_world прочитаны обратно");
+        std::remove(path.c_str());
+    }
+
+    // Рендер: кто судит кадр, решает frameJudges — при тяжёлой нагрузке
+    // молчат и страж, и автонастройка (поведение — testFrameBudgetControllers).
+    const std::string rs = readSource("app/src/main/cpp/src/render/render_system.cpp");
+    check(rs.find("frameJudges(gs, sweeping, floorOn_)") != std::string::npos &&
+              rs.find("if (judges.tune)") != std::string::npos &&
+              rs.find("if (judges.floor)") != std::string::npos,
+          "рендер спрашивает frameJudges: при тяжёлой нагрузке страж и автонастройка не действуют");
+
+    config::settings() = savedCfg;
+    config::L().setLanguage(savedCfg.language);
 }
 
 void testDebugWindow() {
@@ -4298,6 +4457,19 @@ void testMainMenuNavigation() {
         // Полоса меню оставляет мир видимым.
         std::snprintf(m, sizeof(m), "%s: полоса меню не шире двух третей экрана", sz.name);
         check(L.panel.w <= (f32)sz.w * 0.67f || sz.w <= 700, m);
+        // Версия (CLAUDE.md, «Версия игры») — в ряду правовой кнопки,
+        // правее полосы, на экране, никого не накрывает, и
+        // «2026.10.08.21» в неё влезает служебной ступенью шрифта, не
+        // ужимаясь.
+        bool vOk = L.version.w > 0.f && L.version.x >= L.panel.w &&
+                   L.version.y == L.legal.y &&
+                   L.version.x + L.version.w <= (f32)sz.w + 0.5f &&
+                   L.version.y + L.version.h <= (f32)sz.h + 0.5f;
+        for (u32 i = 0; i < all.size(); ++i)
+            if (rectsOverlap(L.version, all[i])) vOk = false;
+        if (rig.sys.textWidth("2026.10.08.21", ui::theme::TEXT_CAPTION) > L.version.w) vOk = false;
+        std::snprintf(m, sizeof(m), "%s: версия — мелко внизу полосы, никого не накрывает", sz.name);
+        check(vOk, m);
     }
 
     UiRig rig(2400, 1080, 420);
@@ -6661,6 +6833,23 @@ void testMenuToMenuKeepsBackdrop() {
               (std::string(names[i]) + ": через 120 мс содержимое видно").c_str());
     }
 
+    // Экраны со своим затемнением, без листа меню: новый мир и снимок
+    // мира. С них на экран меню — тоже без проявления с нуля (находка
+    // проверяющего, 6 октября 2026: «новый мир» → «миры» показывал живой
+    // мир главного меню на 120 мс).
+    const struct { ui::Screen from, to; const char* what; } own[] = {
+        { ui::Screen::NewWorld, ui::Screen::Worlds, "новый мир → миры" },
+        { ui::Screen::IsoSnapshot, ui::Screen::Settings, "снимок мира → настройки" },
+    };
+    for (const auto& o : own) {
+        open(o.from);
+        settle();
+        f = open(o.to);
+        check(f.scrim && f.scrimA == ui::theme::ALPHA_SCRIM && f.sheetA == ui::theme::ALPHA_PANEL,
+              (std::string(o.what) + ": затемнение и лист с первого кадра целиком").c_str());
+        settle();
+    }
+
     // Экран → игра: затемнения нет с первого кадра.
     f = open(ui::Screen::Hud);
     check(!f.scrim, "экран → игра: затемнения нет сразу");
@@ -8953,8 +9142,17 @@ void testSettingsButtonsWork() {
             tap(sys.settingsTabRect(t));
             const u32 n = ui::settingsRowCount((ui::SettingsTab)t);
             for (u32 r = 0; r < n; ++r) {
+                // Строка, которой при этих настройках не видно (под
+                // выключенной кнопкой тяжёлой нагрузки), — мимо.
+                if (rowRect(r).w <= 0.f) continue;
                 tap(row(r));
                 ++rows;
+                // Строка может спросить подтверждения («Разрешить
+                // тяжёлую нагрузку»): вопрос снимается, как «Отмена».
+                if (sys.confirm.active) {
+                    sys.confirm = ui::UiSystem::Confirm{};
+                    frame();
+                }
                 // Строка может БЫТЬ ДЕЙСТВИЕМ, а не настройкой:
                 // «Изометрический снимок мира» уводит на свой экран.
                 // Это законно, и проверка «строка пережила нажатие»
