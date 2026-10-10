@@ -1241,6 +1241,36 @@ void testWellIsRespawnPoint() {
         if (rp2) check(glm::length(rp2->point - saved) < 0.01f,
                        "и это тот же колодец");
     }
+
+    // ---- Новый мир: точка возвращения — его точка появления ----
+    // Мир, созданный из меню при открытом мире, возвращал смерть к
+    // колодцу прошлого мира (проверяющий, 8 октября 2026): makeWorld
+    // переносит участника целиком, а точку возвращения не трогал.
+    {
+        const auto* dc = reg.get<ecs::DeathCount>(pl.entity());
+        check(dc && dc->value > 0, "смерть в прошлом мире посчитана");
+        const glm::vec3 next = well + glm::vec3(-60.f, 4.f, 70.f);
+        pl.startInWorld(next);
+        check(rp->set && glm::length(rp->point - next) < 0.01f,
+              "новый мир: точка возвращения — его точка появления, а не колодец прошлого");
+        check(dc && dc->value == 0, "и счёт смертей — этого мира, с нуля");
+        pl.controller.setPosition(next + glm::vec3(30.f, 6.f, -30.f));
+        hp->current = 0.f;
+        bool back2 = false;
+        for (int i = 0; i < 60 * 6 && !back2; ++i) {
+            pl.update(world, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+            if (pl.justRespawned) back2 = true;
+        }
+        const glm::vec3 at = pl.controller.state().position;
+        check(back2 && glm::length(glm::vec2(at.x - next.x, at.z - next.z)) < 1.f,
+              "смерть до первого колодца нового мира возвращает к его точке появления");
+        const std::string m = readSource("app/src/main/cpp/src/main.cpp");
+        const usize mw = m.find("void makeWorld(u64 seed) {");
+        const usize mwEnd = m.find("\n    }\n", mw);
+        const std::string body = mw != std::string::npos ? m.substr(mw, mwEnd - mw) : "";
+        check(body.find("player->startInWorld(playerSpawn)") != std::string::npos,
+              "makeWorld ставит участника в новый мир через startInWorld");
+    }
     jobs::gJobs.stop();
 }
 

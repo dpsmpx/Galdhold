@@ -210,6 +210,15 @@ public:
     /// сущности игрока (ecs/stable_id.h), тот же в каждом сеансе.
     void init(ecs::Registry& reg, const glm::vec3& spawnPos, u32 participant = 0);
 
+    /// Участник переходит в другой мир (main.cpp, makeWorld): встаёт в
+    /// его точке появления, и она же — точка возвращения. Колодец
+    /// прошлого мира в новом ничего не значит: смерть до первого
+    /// колодца унесла бы туда, куда в этом мире не ходили. Счёт смертей
+    /// — счёт мира (ecs::DeathCount), он с нуля, как и время в мире.
+    /// Остальное, что при участнике, уходит с ним (TODO.md, «Новый мир
+    /// берёт с собой участника целиком»).
+    void startInWorld(const glm::vec3& spawn);
+
     /// Базовый апдейт без spatial hash (fallback).
     void update(world::ChunkManager& world,
                 const PlayerInput& input,

@@ -1115,6 +1115,16 @@ void Player::resyncReputationBaseline() {
     repTiersKnown_ = true;
 }
 
+void Player::startInWorld(const glm::vec3& spawn) {
+    controller.setPosition(spawn);
+    if (!reg_) return;
+    if (auto* rp = reg_->get<ecs::Respawn>(entity_)) {
+        rp->point = spawn;
+        rp->set   = true;
+    }
+    if (auto* dc = reg_->get<ecs::DeathCount>(entity_)) dc->value = 0;
+}
+
 void Player::noticeWell(world::ChunkManager& world) {
     if (!reg_) return;
     auto* rp = reg_->get<ecs::Respawn>(entity_);
