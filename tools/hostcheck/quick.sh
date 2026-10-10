@@ -189,7 +189,7 @@ compile() {
 }
 
 # Исходники: с --engine — только движок, тем же списком и разбором, что
-# у run.sh (cmake/engine_sources.cmake): проверки движка не собираются и
+# у hostcheck.sh (cmake/engine_sources.cmake): проверки движка не собираются и
 # не линкуются с игрой (Р1). Иначе — всё, кроме платформы компьютера.
 if [ "$ENGINE" -eq 1 ]; then
     mapfile -t SRC_LIST < <(sed 's/#.*//' "$SRC_DIR/../cmake/engine_sources.cmake" \
@@ -303,7 +303,7 @@ if [ "$TOOLS" -eq 1 ]; then
 fi
 [ "$BUILD_ONLY" -eq 1 ] && exit 0
 
-# Проверки пишут временные файлы в build/hostcheck (у run.sh это $OUT):
+# Проверки пишут временные файлы в build/hostcheck (у hostcheck.sh это $OUT):
 # в свежей рабочей копии его нет, и проверки журнала, буфера обмена и
 # файла сохранения падали бы на первом же прогоне.
 mkdir -p "$PROJ/build/hostcheck"

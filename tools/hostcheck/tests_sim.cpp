@@ -104,6 +104,7 @@ void testApkCarriesTheShadersItWasBuiltFrom() {
         { "tools/vkcheck/run.sh",  readSource("tools/vkcheck/run.sh")  },
         { "polygon/run.sh",        readSource("polygon/run.sh") },
         { "tools/hostcheck/run.sh", readSource("tools/hostcheck/run.sh") },
+        { "tools/hostcheck/hostcheck.sh", readSource("tools/hostcheck/hostcheck.sh") },
     };
     bool clean = true;
     for (const auto& t : tools) {
@@ -123,7 +124,8 @@ void testApkCarriesTheShadersItWasBuiltFrom() {
     // компьютера копирует их ИЗ src/main/data к себе, и никак иначе.
     bool dataClean = true;
     for (const char* path : { "tools/desktop/run.sh", "tools/vkcheck/run.sh",
-                              "tools/hostcheck/run.sh", "polygon/run.sh" }) {
+                              "tools/hostcheck/run.sh", "tools/hostcheck/hostcheck.sh",
+                              "polygon/run.sh" }) {
         for (const std::string& line : splitLines(readSource(path))) {
             const std::string l = trimmed(line);
             if (l.empty() || l[0] == '#' || l.find("src/main/data") == NONE) continue;

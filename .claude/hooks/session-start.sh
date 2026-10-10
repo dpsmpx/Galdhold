@@ -1,7 +1,8 @@
 #!/bin/bash
 # ============================================================
 # Хук начала веб-сессии Claude Code: всё, что нужно
-# tools/hostcheck/run.sh и polygon/run.sh --auto.
+# tools/hostcheck/run.sh (вход через DP Verify, Р21) и
+# polygon/run.sh --auto.
 #
 #   * пакеты — тот же список, что ставит CI (.github/workflows/
 #     build.yml, задачи движка и windows): компилятор, cmake и ninja,
@@ -57,29 +58,38 @@ fi
 
 "$PROJ/tools/hostcheck/run.sh" --deps
 
+# ---- Окружение для DP Verify (Р21) ----
+# Чего не хватает командам профиля tools/dpverify.toml (их requires) и
+# цела ли копия tools/dpv/. Не останавливает хук: сессия начнётся и
+# скажет, что поставить.
+"$PROJ/tools/dpv/dpv" doctor || true
+
 # ---- Невлитая работа прошлых сессий ----
 #
 # Сессию обрывает лимит, и сделанное живёт только в запушенных ветках
 # (CLAUDE.md, «Не терять работу между сессиями»). Здесь — ветки с
-# коммитами, которых нет в main, свежие первыми: с них продолжают, а не
-# делают заново.
+# коммитами, которых нет в основной ветке, свежие первыми: с них
+# продолжают, а не делают заново. Блок — шаблон process-kit DP Verify
+# (родом отсюда); refspec явно: клон с одной веткой другие ветки не видит.
 {
-    git -C "$PROJ" fetch -q origin 2>/dev/null || true
-    echo "session-start: ветки с работой, не влитой в main (свежие первыми):"
+    MAIN="$(sed -n 's/^main_branch *= *"\(.*\)"/\1/p' "$PROJ/tools/dpverify.toml" 2>/dev/null | head -1)"
+    MAIN="${MAIN:-main}"
+    git -C "$PROJ" fetch -q origin '+refs/heads/*:refs/remotes/origin/*' 2>/dev/null || true
+    echo "session-start: ветки с работой, не влитой в $MAIN (свежие первыми):"
     # Восемь самых свежих СРЕДИ невлитых: срез до отбора терял старую
     # ветку с невлитым коммитом за восемью свежими влитыми.
     found=0
     while read -r ref; do
-        n="$(git -C "$PROJ" rev-list --count "origin/main..$ref" 2>/dev/null || echo 0)"
+        n="$(git -C "$PROJ" rev-list --count "origin/$MAIN..$ref" 2>/dev/null || echo 0)"
         [ "$n" -gt 0 ] || continue
         note=""
-        git -C "$PROJ" merge-base origin/main "$ref" >/dev/null 2>&1 ||
-            note=" (история не связана с main)"
+        git -C "$PROJ" merge-base "origin/$MAIN" "$ref" >/dev/null 2>&1 ||
+            note=" (история не связана с $MAIN)"
         echo "  ${ref#origin/}: коммитов $n$note, последний — $(git -C "$PROJ" log -1 --format='%cr: %s' "$ref")"
         found=$((found + 1))
         [ "$found" -lt 8 ] || break
     done < <(git -C "$PROJ" for-each-ref --sort=-committerdate --format='%(refname:short)' \
-                 refs/remotes/origin | grep -v -e '^origin$' -e '^origin/HEAD$' -e '^origin/main$')
+                 refs/remotes/origin | grep -v -e '^origin$' -e '^origin/HEAD$' -e "^origin/$MAIN\$")
     [ "$found" -gt 0 ] || echo "  нет"
-    echo "  Перед работой сверить с ними задачу: git log origin/main..origin/<ветка>."
+    echo "  Перед работой сверить с ними задачу: git log origin/$MAIN..origin/<ветка>."
 } || true

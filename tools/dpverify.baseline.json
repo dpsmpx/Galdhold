@@ -1,0 +1,464 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "fingerprint": "sha256:f4cf88a4cb5077cf5b0e8b274df8c5e2b607ddb88f71a762f292f34b785e1205",
+      "check": "docs.links",
+      "rule": "missing-path-ref",
+      "path": "app/src/main/cpp/src/world/features.h",
+      "message": "нет tools/preview",
+      "reason": "комментарии называют удалённый tools/preview — было до подключения DP Verify (Р21); пункт TODO.md «Комментарии называют удалённый инструмент preview»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:52a4af5e13e016dad53295ad8dbf3b20e93c2d75398e1b4da66afba0f7bb48ed",
+      "check": "docs.links",
+      "rule": "missing-path-ref",
+      "path": "tools/vkcheck/vkcheck.cpp",
+      "message": "нет tools/preview",
+      "reason": "комментарии называют удалённый tools/preview — было до подключения DP Verify (Р21); пункт TODO.md «Комментарии называют удалённый инструмент preview»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:06a2fbca76a068de75636c1680a3d57ed45a7b504dffeffe9d6f05a6125bde09",
+      "check": "docs.refs",
+      "rule": "missing-section",
+      "path": "ROADMAP/Соцсети и публичный образ.md",
+      "message": "в ROADMAP/ROADMAP.md нет раздела «Соцсети и публичный образ, боты Discord»",
+      "reason": "в ROADMAP.md это пункт списка, а не раздел — было до подключения DP Verify (Р21); пункт TODO.md «Ссылка на раздел «Соцсети и публичный образ, боты Discord»»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:f8bb1b404399614e4c300e39d1b51bf067a55e71b7a0576fb4c2e673cc2cbc9d",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "ROADMAP/Host-based multiplayer.md",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:cce1c78caaf7e15035eb1c874ab6b7a934b032d1b1368214aa0c6840cae0cbd7",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "ROADMAP/Автосортировка.md",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:a8063925fbc218f913bc20dd6723e26cda39bb7d60e6d58cd3caa34b6c2ecd98",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "ROADMAP/Большие королевства.md",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:a810b898fe20095149a12c43a36a9f41491e2d70e9a4a67672236349a0fa5ca2",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "ROADMAP/Грузоподъёмность 3DOWVRPG.md",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:2ba231e0096d38acddcb079965141848c22af806cb937f6c3584a073828fddc7",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "ROADMAP/Добавление настройки FOV и других настроек графики.md",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:4524cfbc413d95c84c32b3fa3043bb7ca7e1bafd4a42e7b3931c3ffff0f4c288",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "ROADMAP/Добавление привязок к игровым профилям на онлайн площадках - Google Play Games etc.md",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:0a9861cd60fdf4aaac985fcb0c5c1c6aa6575e00fa064729537a0e9d098eb52c",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "ROADMAP/Лицензирование 3DOWVRPG.md",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:945c30216e3a3cd1a6f8510d23c53b671e5b6640fc624270e9e5437ea3af6187",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "ROADMAP/Магические артефакты.md",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:7cc882237c2e72fe572495b7a0836e477112f83d2d0e2293dd6076f3922bb71a",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "ROADMAP/Переработка сеттинга игры.md",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:98eadce3bede70d6c56548a3e3e9bb317e127aeabc9c99361b67843a93cde07c",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "ROADMAP/Повышение коммерческой силы игры.md",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:28138097284e171726c69316605d197d0bcdc12a1052647182e72d79e80a31ab",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "ROADMAP/Повышение связности систем.md",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:d55ae75790590ee86eee8c724314d74fffe76fb7366e719889dcfa0e2546ca94",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "ROADMAP/Полировка шрифтов и настроек.md",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:fdd9686029717ae0fef4d9cf0e2bc9dd5e2ac93dbc264cd4d902aeeed6624d93",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "ROADMAP/Расширение отладочной информации.md",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:adb40fa9ebec6957e33335a9f2775ec9a7e15f503de2da8ce551ae3f7b9e151f",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "ROADMAP/Улучшение изометрического рендера.md",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:25dd48385673d8e7b51f0271e101cd2166e2b6106b44b429197bb8dd394c2386",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "Windows_Build_Instruction.md",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:55cb3710bbf458a2549575d7748037ff4bbe6fe1f11e6292cea88f389ba5bf1c",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "app/build.gradle",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:d04f093e3db7648171a233c6b026ef9c1e62d8785a7c8326cf710fb4028c104e",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "app/proguard-rules.pro",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:d8aa02a00cddbb3b4d2c975b533e9ae0b6f73f64d9a29d3959e6ceaf37cf3dd1",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "app/src/main/AndroidManifest.xml",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:cd6797c4aeb015c4ae6427fc73e45659ee0820609492dddd4832ad03f07c4004",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "app/src/main/cpp/src/combat/projectile.cpp",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:5e6ffa7d539f66dba842aa75d925effaffed99a353e5aecbbcd35382204d2476",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "app/src/main/cpp/src/items/item_pickup.cpp",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:6d38c16e4fa4778eb60bbfbc0ba9b39429ac493c0369f435718f88ac538707c4",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "app/src/main/cpp/src/items/item_pickup.h",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:96e427e5f2e0f7d551ed74de98fb47f660a193b11f71362352520acd309931fe",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "app/src/main/cpp/src/npc/dialogue.cpp",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:8e77c499f74bc84b5b975d610d6bd9c51ac4e1b2a8fa9df6e7be262ea5283e70",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "app/src/main/cpp/src/npc/npc_spawner.cpp",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:63d3dc83905cbd547403c0c7c49f5f9ec2df52bca4db4ba0f2c65d08464c698e",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "app/src/main/cpp/src/npc/npc_spawner.h",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:d4295987aa08185ecbe5f392197afdfc6629dacc00d2af2525fd1409b68a76ba",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "app/src/main/cpp/src/player/player.cpp",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:990b07dacdab4a12ea21dea3492903136db2b1cae36238a0c645d48c4b08a0fd",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "app/src/main/cpp/src/quests/quest.cpp",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:fd39cab5a91c08c7581fe7e5edea91fd6a33d7906f5d1586827bd5dc1582c0bd",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "app/src/main/cpp/src/quests/quest.h",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:0476ce5f667c8081f5ea555589a00f6cce32e5b7beee845e4aabb663eb6c139f",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "app/src/main/cpp/src/quests/quest_def.h",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:0861349432fa329a63ca53b7a7b36e3bf480877335c0ee5baf6839744b4a2df0",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "app/src/main/cpp/src/save/save_format.h",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:c4dbc43b58dda74a3db1a3da09142aad4a5a21ee9ddefd5ebee791aaee29ce66",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "app/src/main/cpp/src/save/save_inventory.cpp",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:6d2b008894b248f5a0b404988662914b0e342532b00589c34c5f3c7ef7ee135b",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "app/src/main/cpp/src/save/save_manager.cpp",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:a4d29c837d2a9753e032c110e7d4ae4755758f104e388514a3496b0e2e2bbfe3",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "app/src/main/cpp/src/save/save_player.cpp",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:b42f54c99420c1ffd7ff09814d7dcf01eaa5adb73edcbef7d1b88cededf5ea75",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "app/src/main/cpp/src/save/save_slot.cpp",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:cb861a4f25b7aea0a6c5f1728458e24a2f55eba79ed18395ac064ae593458df6",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "app/src/main/cpp/src/save/world_delta.cpp",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:db83e6d5fe5388f60044e6df6fafdeafad29a419f48a6f2d8819f14217bdd26e",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "app/src/main/cpp/src/save/world_delta.h",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:e5dce297ff83e20e4735fa9e09f8c2d60555dde0fd86f07eb532bf8a783afc09",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "app/src/main/cpp/src/world/enchant_altar.h",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:2f20976ea3630116990f3b5609f8c862d51f877b510c4321c5622fe3c51eb8ed",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "app/src/main/cpp/src/world/voxel_world.cpp",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:56b0251fa798339a98a79e4b0c64b9f835588e0b6554141d896a39118f41f02e",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "build.gradle",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:d93240e9d697c900c085159c3da0ca31c8039ba053bef9b4ed76c507b61f7e0e",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "build_gradle.sh",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:0f0c80dbd719dc914edca5b82982f336fed2fdb0b98f42d6c0342bff47f9fddd",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "docs/ARCHITECTURE.md",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:dcf2a50b6859265a2e8ca0d91130311b630327d96153629957fa04a03aa1f446",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "docs/CHANGELOG.md",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:a4422ca3b309bd27210e809aeb4e28a266e0c8874e8b2c1f40bc11db4a9eba05",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "docs/archive/direction/COMPETITIVENESS_AUDIT.md",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:c14a1f3ab3e25821b7b1cacc7748ca0e0e08225cc148d69bddbd8fc8a23b447f",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "docs/archive/direction/TECHNICAL_TASK.md",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:70dfdcf2f7a8eb8e70bbeaa26b0d8f3fc39ed40c62bb3fe543165913ca78acf5",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "docs/direction/ENGINE_SEPARATION.md",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:4d30037edaff3d94daab2cef511d93c285fa1ac118bec52b70998fac7192fe87",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "gradle.properties",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:1363827bc29e4b0d6d32084eff9af54cac23d03de7ebd1c79b012c7299c35009",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "gradle/wrapper/gradle-wrapper.properties",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:65dcfbf3e69d11d059c6fc22a5ca051c88e63c02a30eb4a6e39b34f33dc96460",
+      "check": "format.text",
+      "rule": "no-final-newline",
+      "path": "settings.gradle",
+      "message": "нет перевода строки в конце",
+      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
+      "date": "2026-10-06"
+    },
+    {
+      "fingerprint": "sha256:cda08b757cb31a7fa9de56e295ee72de7ec48b97d4406f0e83461981d5845df2",
+      "check": "repo.layout",
+      "rule": "root-extra",
+      "path": "Windows_Build_Instruction.md",
+      "message": "в корне только точки входа (root_allow)",
+      "reason": "файл добавлен в корень 6 октября 2026, решение — за автором; пункт TODO.md «Windows_Build_Instruction.md в корне — решить»",
+      "date": "2026-10-06"
+    }
+  ]
+}
