@@ -5101,6 +5101,40 @@ void testHouseShapesByRole() {
         });
         check(gate == 3 && wallGlass == 0, "амбар: ворота в три блока, окон в стенах нет");
     }
+    // Общие постройки (3.2.5, шаг 3): таверна выше любого жилого дома и
+    // с широким входом, склад — ворота в три блока без окон и каменный
+    // цоколь, мастерская — широкие двери под навесом.
+    {
+        auto doorGap = [&](const world::BuildingPlan& p, const std::map<std::tuple<i32, i32, i32>, u16>& m) {
+            i32 gap = 0;
+            for (i32 x = wx + 1; x < wx + w - 1; ++x)
+                if (blockOf(m, x, p.floorY, wz) == world::AIR) ++gap;
+            return gap;
+        };
+        bool tavernTall = true, tavernDoor = true, storeOk = true, shopOk = true;
+        for (u64 k : { 0ull, 0x1234567ull, 0xDEADBEEFull, 0x9E3779B97F4A7C15ull }) {
+            const world::HouseShape tv = world::houseShape(Household::Tavern, k, kit);
+            for (u32 r = 0; r < (u32)Household::Store; ++r)
+                if (world::houseShape((Household)r, k, kit).wallH >= tv.wallH) tavernTall = false;
+            const world::BuildingPlan pt = planOf(Household::Tavern, k);
+            if (doorGap(pt, planBlocks(pt, gen)) != 2) tavernDoor = false;
+
+            const world::BuildingPlan pw = planOf(Household::Warehouse, k);
+            const auto mw = planBlocks(pw, gen);
+            const usize glass = count(mw, [&](auto at, u16 b) {
+                return b == world::GLASS && std::get<1>(at) == pw.floorY + 2;
+            });
+            if (doorGap(pw, mw) != 3 || glass != 0 || blockOf(mw, wx, pw.floorY, wz + d - 1) != world::STONE)
+                storeOk = false;
+
+            const world::HouseShape ws = world::houseShape(Household::Workshop, k, kit);
+            const world::BuildingPlan pm = planOf(Household::Workshop, k);
+            if (!ws.awning || doorGap(pm, planBlocks(pm, gen)) != 2) shopOk = false;
+        }
+        check(tavernTall && tavernDoor, "таверна: выше любого жилого дома, вход в два блока");
+        check(storeOk, "склад: ворота в три блока, окон нет, каменный цоколь");
+        check(shopOk, "мастерская: навес во всю стену, двери в два блока");
+    }
     // Караульня: плоская кровля и зубцы — парапет с промежутками.
     {
         const world::BuildingPlan p = planOf(Household::Guard, 0);
@@ -6451,6 +6485,9 @@ void testHouseInteriors() {
             case Household::Smith:      return PROP_TOOL_RACK;
             case Household::Healer:     return PROP_HERBS;
             case Household::Guard:      return PROP_BENCH;
+            case Household::Tavern:     return PROP_BENCH;      // скамьи застолья
+            case Household::Workshop:   return PROP_TOOL_RACK;  // верстак
+            case Household::Warehouse:  return PROP_CRATE;
             case Household::Farmer:     return PROP_SHEAF;
             case Household::Woodcutter: return PROP_LOG_STACK;
             case Household::Miner:      return PROP_ORE_BASKET;
@@ -6490,7 +6527,7 @@ void testHouseInteriors() {
         std::vector<Household> roster;
         villageRoster(cell.v, cell.sx, cell.sz, SEED, roster);
         i32 owner[VILLAGE_PLOTS_MAX];
-        houseOwners(n, roster, cell.v.seed, owner);
+        houseOwners(cell.v, n, roster, owner);
         for (u32 i = 0; i < n; ++i) {
             const VillagePlot& p = plots[i];
             if (!p.built) continue;   // участок без дома: хозяин живёт, как без дома
@@ -6593,11 +6630,12 @@ void testHouseInteriors() {
                 bed |= a[k].block == PROP_BED;
                 sign |= a[k].block == signOf(role);
             }
-            if (role == Household::Store) storeBed += bed ? 1 : 0;
+            if (role == Household::Store || isHall(role)) storeBed += bed ? 1 : 0;
             else if (!bed) ++noBed;
             if (!sign && noSign++ < 6)
                 std::printf("       без знака: %s, комната %dx%d, вещей %u\n", householdName(role), W, D, na);
-            if (role != Household::Store && floorUsed > (u32)(W * D) / 2u) ++tooMany;
+            if (role != Household::Store && role != Household::Warehouse && floorUsed > (u32)(W * D) / 2u)
+                ++tooMany;
             auto& list = mixes[(u32)role];
             if (std::find(list.begin(), list.end(), mix) == list.end()) list.push_back(mix);
         }
@@ -6616,8 +6654,8 @@ void testHouseInteriors() {
     std::snprintf(m, sizeof(m), "место каждой вещи — из разрешённых каталогом (первая не там: %s)",
                   firstBad.empty() ? "нет" : firstBad.c_str());
     check(badPlace == 0, m);
-    check(tooMany == 0, "вещей не больше предела, пол занят не больше чем наполовину (кроме амбара)");
-    check(noBed == 0 && storeBed == 0, "в каждом жилом доме есть где спать, в амбаре — нет");
+    check(tooMany == 0, "вещей не больше предела, пол занят не больше чем наполовину (кроме амбара и склада)");
+    check(noBed == 0 && storeBed == 0, "в каждом жилом доме есть где спать, в амбаре и общих постройках — нет");
     std::snprintf(m, sizeof(m), "по обстановке видно хозяина: знак ремесла есть (без знака — %d)", noSign);
     check(noSign == 0, m);
     std::string roles;
@@ -6633,6 +6671,56 @@ void testHouseInteriors() {
     check(perRole[(u32)Household::Elder] > 0 && perRole[(u32)Household::Smith] > 0 &&
           perRole[(u32)Household::Healer] > 0 && perRole[(u32)Household::Trader] > 0,
           "есть дома старосты, кузнеца, знахаря, торговца");
+    check(perRole[(u32)Household::Tavern] > 0 && perRole[(u32)Household::Workshop] > 0 &&
+          perRole[(u32)Household::Warehouse] > 0,
+          "построены таверны, мастерские и склады (3.2.5, шаг 3)");
+
+    // ---- Общие постройки: список деревни, участки, жильё жителей ----
+    //
+    // Склад и таверна — в каждой деревне, мастерская — в каменной и
+    // лесной всегда; у каждой общей постройки свой участок, жителей
+    // туда не селят, и жилых участков не меньше, чем было до них.
+    {
+        int noBasics = 0, noCraftShop = 0, hallClash = 0, settled = 0, fewerHomes = 0, hallsSeen = 0;
+        for (const Cell& cell : cells) {
+            Household halls[VILLAGE_HALLS_MAX];
+            const u32 nh = villageHalls(cell.v, halls);
+            bool wh = false, tv = false, ws = false;
+            for (u32 k = 0; k < nh; ++k) {
+                wh |= halls[k] == Household::Warehouse;
+                tv |= halls[k] == Household::Tavern;
+                ws |= halls[k] == Household::Workshop;
+            }
+            if (!wh || !tv) ++noBasics;
+            if ((cell.v.style == VillageStyle::Stonemason || cell.v.style == VillageStyle::Woodland) && !ws)
+                ++noCraftShop;
+            const u32 n = villagePlotCount(cell.v);
+            std::vector<Household> roster;
+            villageRoster(cell.v, cell.sx, cell.sz, SEED, roster);
+            i32 owner[VILLAGE_PLOTS_MAX];
+            houseOwners(cell.v, n, roster, owner);
+            u32 hallPlots = 0, homes = 0;
+            for (u32 i = 0; i < n; ++i) {
+                const Household hall = hallAtPlot(cell.v, n, i);
+                if (isHall(hall)) {
+                    ++hallPlots;
+                    if (houseRole(roster, owner[i]) != hall) ++hallClash;
+                    if (owner[i] >= 0) ++settled;
+                } else if (owner[i] >= 0) {
+                    ++homes;
+                }
+            }
+            hallsSeen += (int)hallPlots;
+            if (hallPlots != nh) ++hallClash;
+            if (homes < std::min<u32>(n - nh, (u32)roster.size())) ++fewerHomes;
+        }
+        check(noBasics == 0, "склад и таверна — в каждой деревне");
+        check(noCraftShop == 0, "мастерская — в каждой каменной и лесной деревне");
+        std::snprintf(m, sizeof(m), "у каждой общей постройки свой участок и её вид (участков %d)", hallsSeen);
+        check(hallClash == 0 && hallsSeen > 0, m);
+        check(settled == 0, "в общие постройки жителей не селят");
+        check(fewerHomes == 0, "жилых участков — по-прежнему на всех, кому хватало");
+    }
 
     // ---- Амбар и уклад: дом без хозяина, любимое уклада ----
     {
@@ -6795,7 +6883,7 @@ void testHouseInteriors() {
             std::vector<Household> roster;
             villageRoster(cell.v, cell.sx, cell.sz, SEED, roster);
             i32 owner[VILLAGE_PLOTS_MAX];
-            houseOwners(n, roster, cell.v.seed, owner);
+            houseOwners(cell.v, n, roster, owner);
             if (s.residents.size() < roster.size()) { ++typeOff; continue; }
             for (usize k = 0; k < roster.size(); ++k) {
                 const settlement::Resident& r = s.residents[k];
@@ -6850,7 +6938,7 @@ void testHouseInteriors() {
         std::vector<Household> roster;
         villageRoster(cell.v, cell.sx, cell.sz, SEED, roster);
         i32 owner[VILLAGE_PLOTS_MAX];
-        houseOwners(n, roster, cell.v.seed, owner);
+        houseOwners(cell.v, n, roster, owner);
         std::vector<world::TerrainGenerator::Column> cols;
         for (u32 i = 0; i < n; ++i) {
             const VillagePlot& p = plots[i];

@@ -1012,7 +1012,7 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
     static thread_local std::vector<Household> roster;
     villageRoster(site, sx, sz, ctx.seed, roster);
     i32 owner[VILLAGE_PLOTS_MAX];
-    houseOwners((u32)plotCount, roster, h, owner);
+    houseOwners(site, (u32)plotCount, roster, owner);
 
     stampWell(c, cx, cz, wy);
     stampCraftYard(c, ctx, cx, cz, h, onRoad);
@@ -1040,17 +1040,26 @@ u32 villagePlotsUncached(const VillageSite& v, const TerrainGenerator& terrain, 
     const i32 cx = v.center.x, cz = v.center.z;
     const VillagePlan plan = villagePlanFor(v.style);
     const i32 plotCount = (i32)villagePlotCount(v);
+    // Общие постройки (villageHalls) — сверх домов жителей: кольцо
+    // шире во столько же раз, во сколько на нём больше участков, — шаг
+    // между домами прежний, и соседи не налезают чаще.
+    Household halls[VILLAGE_HALLS_MAX];
+    const i32 nHalls = (i32)villageHalls(v, halls);
+    const f32 ringBase = plan.ringBase * (f32)plotCount / (f32)std::max(1, plotCount - nHalls);
 
     for (i32 i = 0; i < plotCount; ++i) {
         const f32 angle = (f32)i / (f32)plotCount * 6.28318f;
         const f32 ca = dmath::cos(angle), sa = dmath::sin(angle);
-        const f32 r = plan.ringBase + (f32)((h >> (i % 16)) & plan.ringJitter);
+        const f32 r = ringBase + (f32)((h >> (i % 16)) & plan.ringJitter);
 
         VillagePlot& p = plots[i];
         p = VillagePlot{};
         p.built = true;
-        p.w = 5 + (i32)((h >> i) & 3);
-        p.d = 5 + (i32)((h >> (i + 3)) & 3);
+        // Общая постройка просторнее дома: в зале таверны — несколько
+        // столов, на складе — ряды ящиков.
+        const i32 base = isHall(hallAtPlot(v, (u32)plotCount, (u32)i)) ? 7 : 5;
+        p.w = base + (i32)((h >> i) & 3);
+        p.d = base + (i32)((h >> (i + 3)) & 3);
         p.x = cx + (i32)(ca * r) - p.w / 2;
         p.z = cz + (i32)(sa * r) - p.d / 2;
 
@@ -1163,7 +1172,10 @@ u32 villagePlotsUncached(const VillageSite& v, const TerrainGenerator& terrain, 
 
 u32 villagePlotCount(const VillageSite& v) {
     if (!v.exists) return 0;
-    const i32 count = std::max(4, 6 + (i32)(v.seed % 5) + villagePlanFor(v.style).extraHouses);
+    // Дома жителей и общие постройки деревни (villageHalls).
+    Household halls[VILLAGE_HALLS_MAX];
+    const i32 count = std::max(4, 6 + (i32)(v.seed % 5) + villagePlanFor(v.style).extraHouses) +
+                      (i32)villageHalls(v, halls);
     return (u32)std::min(count, (i32)VILLAGE_PLOTS_MAX);
 }
 

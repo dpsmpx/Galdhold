@@ -176,7 +176,7 @@ int main(int argc, char** argv) {
             std::vector<world::Household> roster;
             world::villageRoster(site, vx, vz, seed, roster);
             i32 owner[world::VILLAGE_PLOTS_MAX];
-            world::houseOwners(n, roster, site.seed, owner);
+            world::houseOwners(site, n, roster, owner);
             u32 built = 0, props = 0;
             auto furnishAll = [&] {
                 built = 0; props = 0;

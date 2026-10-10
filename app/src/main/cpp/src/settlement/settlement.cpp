@@ -224,7 +224,7 @@ bool baseline(const world::TerrainGenerator& terrain, i32 sx, i32 sz, u64 worldS
     // не трогает гидросеть (world::houseOwners).
     const u32 nPlots = world::villagePlotCount(site);
     i32 owner[world::VILLAGE_PLOTS_MAX];
-    world::houseOwners(nPlots, roster, h, owner);
+    world::houseOwners(site, nPlots, roster, owner);
     std::vector<u8> houseOf(roster.size(), NO_HOUSE);
     for (u32 i = 0; i < nPlots; ++i)
         if (owner[i] >= 0) houseOf[(usize)owner[i]] = (u8)i;

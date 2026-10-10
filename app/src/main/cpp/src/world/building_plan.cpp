@@ -94,6 +94,43 @@ HouseShape houseShape(Household role, u64 key, const VillageMaterials& kit) {
             s.frontWindows = 0;
             s.gableVent = true;
             break;
+        case Household::Tavern:
+            // Таверна видна с площади: самая высокая на улице, широкий
+            // вход, два окна по фасаду, труба очага; перед входом —
+            // крыльцо или навес, под которым сидят.
+            s.wallH = 6;
+            s.roofForm = bits(2, 2) == 0 ? RoofForm::Hip : RoofForm::Gable;
+            s.doorWidth = 2;
+            s.frontWindows = 2;
+            s.porch  = bits(5, 1) != 0;
+            s.awning = !s.porch;
+            s.chimney = 2;
+            s.chimneyLeft = bits(4, 1) != 0;
+            s.gableVent = bits(6, 1) != 0;
+            break;
+        case Household::Workshop:
+            // Мастерская: широкие двери — заносить заготовки, навес во
+            // всю стену — работают под ним; цоколь, труба — не у всех.
+            s.wallH = 4 + (i32)bits(5, 1);
+            s.roofForm = bits(2, 1) != 0 ? RoofForm::LeanTo : RoofForm::Gable;
+            s.doorWidth = 2;
+            s.awning = true;
+            s.plinthRows = (i32)bits(7, 1);
+            s.chimney = (i32)bits(8, 1);
+            s.chimneyLeft = bits(4, 1) != 0;
+            break;
+        case Household::Warehouse:
+            // Склад: выше амбара и на каменном цоколе — добро держат
+            // сухим; ворота в три блока, окон нет, кровля — вальма или
+            // двускат со слуховым окном.
+            s.wallH = 5 + (i32)bits(5, 1);
+            s.plinthRows = 1;
+            s.roofForm = bits(2, 2) == 0 ? RoofForm::Hip : RoofForm::Gable;
+            s.doorWidth = 3;
+            s.windows = false;
+            s.frontWindows = 0;
+            s.gableVent = true;
+            break;
         case Household::Farmer:
         default:
             s.gableVent = bits(6, 1) != 0;
