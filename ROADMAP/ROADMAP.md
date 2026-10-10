@@ -903,7 +903,7 @@
 
 > **Версия 1:** входит (К3).
 
-> **Сделано частично:** название — **Galdhold** (`DECISIONS.md`, Р20, 4 октября 2026): проверка совпадений — [`NAME_CANDIDATES.md`](../docs/direction/NAME_CANDIDATES.md), §8; переименование полное, `applicationId` — `com.dpsmpx.galdhold`. Осталось: логотип; формальный поиск ФИПС, EUIPO, WIPO перед заявкой на знак ([`docs/audits/PROTECTION_AUDIT.md`](../docs/audits/PROTECTION_AUDIT.md), шаг 2.2); «Resonance» — в названии игры Focus Entertainment (27.08.2026), механике — своё название.
+> **Сделано частично:** название — **Galdhold** (`DECISIONS.md`, Р20, 4 октября 2026): проверка совпадений — [`NAME_CANDIDATES.md`](../docs/direction/NAME_CANDIDATES.md), §8; переименование полное, `applicationId` — `com.dpsmpx.galdhold`. Логотип — монограмма «GH» автора (8 октября 2026), значок запуска Android — она же вектором (поручение автора 10 октября 2026, `res/drawable/ic_launcher_foreground.xml`; значок Windows — вопрос в `TODO.md`). Осталось: формальный поиск ФИПС, EUIPO, WIPO перед заявкой на знак ([`docs/audits/PROTECTION_AUDIT.md`](../docs/audits/PROTECTION_AUDIT.md), шаг 2.2); «Resonance» — в названии игры Focus Entertainment (27.08.2026), механике — своё название.
 
 ### <a id="fin-fonts"></a>⬜ 4.2. [Полировка шрифтов и настроек](./Полировка%20шрифтов%20и%20настроек.md)
 
