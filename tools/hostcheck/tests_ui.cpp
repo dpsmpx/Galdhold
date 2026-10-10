@@ -4083,7 +4083,7 @@ void testFrameFloorWiring() {
     // Молчит страж только на время развёрток: они меряют кадр при
     // заданных ими настройках. «Развёртка» — ровно две развёртки.
     const usize sweeps = rs.find("const bool sweeping = passSweep_.active() || ladderSweep_.active();");
-    const usize guard = rs.find("if (floorOn_ && !sweeping)");
+    const usize guard = rs.find("if (floorOn_ && !heavy && !sweeping)");
     const usize call = rs.find("floor_.addFrame(dt * 1000.f, FLOOR_BUDGET_MS");
     check(sweeps != NONE && guard != NONE && call != NONE && sweeps < guard && guard < call,
           "страж меряет интервал кадра против 33 мс и спрашивает только «включён ли»");
@@ -4130,6 +4130,115 @@ void testFrameFloorWiring() {
     sys.noteFrameFloor(100.0 + ui::UiSystem::AUTOTUNE_NOTICE_GAP_S + 0.1);
     check(count() == 1, "через 20 с — снова можно");
     config::L().setLanguage(wasLanguage);
+}
+
+// ------------------------------------------------------------
+// «Разрешить тяжёлую нагрузку» (ROADMAP 3.5.3, шаги 2–3; исключение
+// Р15): красная кнопка во вкладке «Графика». Включается только через
+// вопрос, выключается сразу; строки под ней видны, только пока она
+// включена, и соседние группы с места не сдвигают; пока она включена,
+// страж 30 кадров и автонастройка молчат, и плашка это говорит.
+// ------------------------------------------------------------
+void testHeavyLoadButton() {
+    group("тяжёлая нагрузка: кнопка, вопрос, строки под ней, порог снят");
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings() = config::Settings{};
+    config::L().setLanguage(config::Language::Russian);
+    auto& g = config::settings().graphics;
+    check(!g.heavyLoad, "по умолчанию выключена");
+
+    UiRig rig(2400, 1080, 420);
+    rig.sys.openScreen(ui::Screen::Settings);
+    rig.frame();
+    rig.tap([&] { return rig.sys.settingsTabRect((u32)ui::SettingsTab::Render); });
+    const ui::Rect detailOff = rig.sys.graphicsRowRect((u32)ui::GfxRow::ObjectDetail);
+    const ui::Rect btnOff = rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyLoad);
+    check(btnOff.w > 0.f, "кнопка во вкладке есть");
+    bool hidden = true;
+    for (u32 r = (u32)ui::GfxRow::HeavyFarView; r <= (u32)ui::GfxRow::HeavyVoice; ++r)
+        hidden = hidden && rig.sys.graphicsRowRect(r).w == 0.f;
+    check(hidden, "выключена — строк под ней нет");
+
+    // Долистать до строки, как палец: колонки разной высоты, и строка
+    // бывает и выше окна, и ниже.
+    auto reveal = [&](ui::GfxRow row) {
+        rig.frame();
+        const ui::Rect r = rig.sys.graphicsRowRect((u32)row);
+        const ui::Rect v = rig.sys.graphicsTabLayout().view;
+        const f32 at = rig.sys.settingsScrollOffset();
+        if (r.y < v.y) rig.sys.scrollSettingsTo(at - (v.y - r.y));
+        else if (r.y + r.h > v.y + v.h) rig.sys.scrollSettingsTo(at + (r.y + r.h) - (v.y + v.h));
+        rig.frame();
+    };
+    // Касание — вопрос, а не включение.
+    reveal(ui::GfxRow::HeavyLoad);
+    rig.tap([&] { return rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyLoad); });
+    check(rig.sys.confirm.active && !g.heavyLoad, "касание — сперва вопрос, нагрузка ещё не разрешена");
+    check(rig.sys.confirm.question == config::T(config::StrKey::Gfx_HeavyConfirm),
+          "вопрос называет цену: может критически снизить производительность");
+    rig.tap([&] { return rig.sys.confirmButtonRect(0); });
+    check(!rig.sys.confirm.active && !g.heavyLoad, "«Отмена» — выключена, как была");
+    reveal(ui::GfxRow::HeavyLoad);
+    rig.tap([&] { return rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyLoad); });
+    rig.tap([&] { return rig.sys.confirmButtonRect(1); });
+    check(g.heavyLoad, "«Разрешить» — включена");
+
+    // Строки под кнопкой появились; соседние группы на месте.
+    rig.sys.scrollSettingsTo(0.f);
+    rig.frame();
+    bool shownAll = true;
+    for (u32 r = (u32)ui::GfxRow::HeavyFarView; r <= (u32)ui::GfxRow::HeavyVoice; ++r)
+        shownAll = shownAll && rig.sys.graphicsRowRect(r).w > 0.f;
+    check(shownAll, "включена — под ней строки того, что она раскрывает");
+    const ui::Rect detailOn = rig.sys.graphicsRowRect((u32)ui::GfxRow::ObjectDetail);
+    const ui::Rect btnOn = rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyLoad);
+    check(detailOn.x == detailOff.x && detailOn.y == detailOff.y &&
+              btnOn.x == btnOff.x && btnOn.y == btnOff.y,
+          "кнопка и соседние группы при включении с места не сдвигаются");
+    // Пока шага нет, строка видна, но касаний не берёт.
+    {
+        reveal(ui::GfxRow::HeavyVoice);
+        const config::GraphicsSettings before = g;
+        rig.tap([&] { return rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyVoice); });
+        check(g.heavyLoad == before.heavyLoad && !rig.sys.confirm.active &&
+                  rig.sys.screen == ui::Screen::Settings,
+              "строка «позже» касаний не берёт");
+    }
+    // Плашка говорит, что порог снят.
+    {
+        std::vector<std::string> drawn;
+        rig.sys.setTextSink(&drawn);
+        rig.frame();
+        rig.sys.setTextSink(nullptr);
+        bool said = false;
+        for (const std::string& t : drawn) said = said || t == config::T(config::StrKey::Gfx_HeavyNoFloor);
+        check(said, "плашка: «Порог 30 кадров снят»");
+    }
+    // Выключение — сразу, без вопроса.
+    reveal(ui::GfxRow::HeavyLoad);
+    rig.tap([&] { return rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyLoad); });
+    check(!g.heavyLoad && !rig.sys.confirm.active, "выключение — сразу, без вопроса");
+
+    // Файл настроек помнит выбор.
+    {
+        const std::string path = "build/hostcheck/heavy_settings.cfg";
+        config::Settings a;
+        a.graphics.heavyLoad = true;
+        check(a.save(path), "настройки записаны");
+        config::Settings b;
+        check(b.load(path) && b.graphics.heavyLoad, "heavy_load прочитан обратно");
+        std::remove(path.c_str());
+    }
+
+    // Рендер: при тяжёлой нагрузке молчат и страж, и автонастройка.
+    const std::string rs = readSource("app/src/main/cpp/src/render/render_system.cpp");
+    check(rs.find("const bool heavy = gs.heavyLoad;") != std::string::npos &&
+              rs.find("if (gs.autoTune && !heavy && !sweeping)") != std::string::npos &&
+              rs.find("if (floorOn_ && !heavy && !sweeping)") != std::string::npos,
+          "при тяжёлой нагрузке страж и автонастройка не действуют");
+
+    config::settings() = savedCfg;
+    config::L().setLanguage(savedCfg.language);
 }
 
 void testDebugWindow() {
@@ -8983,8 +9092,17 @@ void testSettingsButtonsWork() {
             tap(sys.settingsTabRect(t));
             const u32 n = ui::settingsRowCount((ui::SettingsTab)t);
             for (u32 r = 0; r < n; ++r) {
+                // Строка, которой при этих настройках не видно (под
+                // выключенной кнопкой тяжёлой нагрузки), — мимо.
+                if (rowRect(r).w <= 0.f) continue;
                 tap(row(r));
                 ++rows;
+                // Строка может спросить подтверждения («Разрешить
+                // тяжёлую нагрузку»): вопрос снимается, как «Отмена».
+                if (sys.confirm.active) {
+                    sys.confirm = ui::UiSystem::Confirm{};
+                    frame();
+                }
                 // Строка может БЫТЬ ДЕЙСТВИЕМ, а не настройкой:
                 // «Изометрический снимок мира» уводит на свой экран.
                 // Это законно, и проверка «строка пережила нажатие»

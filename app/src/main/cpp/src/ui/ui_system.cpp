@@ -1254,14 +1254,32 @@ void UiSystem::drawConfirm() {
                     layout_.dp(theme::STROKE_SELECTED_DP), theme::Danger);
 
     if (!confirm.question.empty()) {
-        // Вопрос с именем мира бывает длиннее панели: сперва мельче,
-        // как любая подпись, а не за рамку.
-        const char* q = confirm.question.c_str();
-        const f32 ts = ui_.fitScale(q, p.w - layout_.dp(theme::PANEL_PAD_DP) * 2.f,
-                                    theme::TEXT_TITLE);
-        const f32 tw = ui_.textWidth(q, ts);
-        ui_.text(q, p.x + (p.w - tw) * 0.5f,
-                 p.y + layout_.dp(theme::PANEL_PAD_DP), ts, theme::TextPrimary);
+        // Вопрос длиннее панели — в несколько строк тем же крупным
+        // шрифтом, пока строки помещаются над кнопками: место под ними в
+        // окне есть («Крайние настройки могут критически снизить…» одной
+        // строкой ужимался до мелкого). Не помещаются (имя мира без
+        // пробелов) — одной строкой мельче, как любая подпись, а не за
+        // рамку.
+        const f32 pad = layout_.dp(theme::PANEL_PAD_DP);
+        const f32 maxW = p.w - pad * 2.f;
+        const f32 room = layout_.confirmButton(0, needW).y - p.y - pad * 2.f;
+        f32 ts = theme::TEXT_TITLE;
+        std::vector<std::string> lines;
+        if (ui_.textWidth(confirm.question, ts) > maxW) {
+            lines = ui_.wrappedLines(confirm.question, maxW, ts);
+            bool fits = (f32)lines.size() * ui_.lineStep(ts) <= room;
+            for (const std::string& l : lines) fits = fits && ui_.textWidth(l, ts) <= maxW;
+            if (!fits) lines.clear();
+        }
+        if (lines.empty()) {
+            ts = ui_.fitScale(confirm.question, maxW, theme::TEXT_TITLE);
+            lines = { confirm.question };
+        }
+        f32 y = p.y + pad;
+        for (const std::string& l : lines) {
+            ui_.text(l, p.x + (p.w - ui_.textWidth(l, ts)) * 0.5f, y, ts, theme::TextPrimary);
+            y += ui_.lineStep(ts);
+        }
     }
 
     struct Btn { const char* label; bool danger; };

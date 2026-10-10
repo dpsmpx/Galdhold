@@ -66,6 +66,20 @@ void toggleWidget(UiContext& ui,
                   const bool* value,
                   const std::string& label);
 
+/// Кнопка с двумя состояниями цвета опасности — для настройки, которая
+/// может критически снизить производительность («Разрешить тяжёлую
+/// нагрузку»): та же форма, что у toggleWidget, но включённая «горит»
+/// красным, а подпись своя у каждого состояния.
+void dangerToggleWidget(UiContext& ui,
+                        Rect r,
+                        int interactiveIdx,
+                        bool on,
+                        const std::string& label);
+
+/// Строка, которой ещё нечего делать: подпись приглушённая и пометка
+/// «позже» (`later`). Касаний не берёт.
+void laterWidget(UiContext& ui, Rect r, const std::string& label, const std::string& later);
+
 void cycleWidget(UiContext& ui,
                  Rect r,
                  int interactiveIdx,

@@ -356,9 +356,15 @@ enum class GfxRow : u8 {
     Ao, Lights, Shadows,
     // Изображение и объекты
     AntiAliasing, EntityDistance, ObjectDetail,
+    // Тяжёлая нагрузка (ROADMAP 3.5.3): кнопка и строки под ней — они
+    // видны, только пока кнопка включена (gfxRowShown)
+    HeavyLoad, HeavyFarView, HeavyFullDetail, HeavyWideWorld, HeavyVoice,
     Count
 };
-constexpr u32 GFX_GROUPS = 4;
+constexpr u32 GFX_GROUPS = 5;
+/// Видна ли строка вкладки «Графика» при этих настройках: строки под
+/// кнопкой тяжёлой нагрузки — только при включённой.
+bool gfxRowShown(GfxRow row, const config::GraphicsSettings& g);
 u32 graphicsGroupCount();
 
 /// Раскладка вкладки «Графика»: строк больше, чем у любой другой, и

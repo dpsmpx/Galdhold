@@ -24,7 +24,8 @@ namespace {
 /// настроек писались ступенью 1.6 пикселя и на плотном экране
 /// выходили в 11 пикселей высотой в строке на 112.
 void labelAndValue(UiContext& ui, Rect r, const std::string& label,
-                   const char* value, UiColor valueColor) {
+                   const char* value, UiColor valueColor,
+                   UiColor labelColor = theme::TextPrimary) {
     const float pad = ui.dp(theme::SPACE_M_DP);
     const float body = ui.widgetTextScale();
     const float lw = label.empty() ? 0.f : ui.textWidth(label, body);
@@ -37,12 +38,12 @@ void labelAndValue(UiContext& ui, Rect r, const std::string& label,
         // И по высоте обе строки обязаны поместиться.
         float lh = ui.textHeight(ls), vh = ui.textHeight(vs);
         const float gapY = std::max(0.f, (r.h - lh - vh) / 3.f);
-        if (!label.empty()) ui.text(label, r.x + pad, r.y + gapY, ls, theme::TextPrimary);
+        if (!label.empty()) ui.text(label, r.x + pad, r.y + gapY, ls, labelColor);
         ui.text(value, r.x + r.w - ui.textWidth(value, vs) - pad,
                 r.y + gapY * 2.f + lh, vs, valueColor);
     } else {
         const float y = r.y + (r.h - ui.textHeight(body)) * 0.5f;
-        if (!label.empty()) ui.text(label, r.x + pad, y, body, theme::TextPrimary);
+        if (!label.empty()) ui.text(label, r.x + pad, y, body, labelColor);
         ui.text(value, r.x + r.w - vw - pad, y, body, valueColor);
     }
 }
@@ -264,6 +265,48 @@ void toggleWidget(UiContext& ui,
     ui.text(label, r.x + (r.w - ui.textWidth(label, scale)) * 0.5f,
             r.y + (r.h - ui.textHeight(scale)) * 0.5f, scale,
             pressed ? theme::Ink : (on ? theme::TextPrimary : theme::TextSecondary));
+}
+
+void dangerToggleWidget(UiContext& ui,
+                        Rect r,
+                        int interactiveIdx,
+                        bool on,
+                        const std::string& label)
+{
+    // Как toggleWidget, но цвет — опасности: красная рамка и у
+    // выключенной (кнопка видна как особая и до нажатия), включённая
+    // залита красным. Подпись — основным светлым на любом фоне: красный
+    // текст на тёмной панели не набирает контраста 4.5
+    // (docs/UI_DESIGN_SYSTEM.md, §9).
+    const bool pressed = ui.isInteractivePressed(interactiveIdx);
+    const float cut = ui.dp(theme::CHAMFER_CELL_DP);
+    const float stroke = std::max(1.f, std::round(ui.dp(theme::STROKE_DP)));
+    if (pressed) {
+        ui.cutRect(r.x, r.y, r.w, r.h, cut, theme::Danger);
+    } else if (on) {
+        ui.cutRect(r.x, r.y, r.w, r.h, cut, theme::PanelRaised);
+        ui.cutRect(r.x, r.y, r.w, r.h, cut, withAlpha(theme::Danger, (u8)(TOGGLE_ON_ALPHA * 2)));
+    } else {
+        ui.cutRect(r.x, r.y, r.w, r.h, cut, theme::Panel);
+    }
+    ui.cutRectOutline(r.x, r.y, r.w, r.h, cut, stroke, theme::Danger);
+    if (label.empty()) return;
+    const float pad = ui.dp(theme::SPACE_M_DP);
+    const float scale = ui.fitScale(label, r.w - pad * 2.f, ui.widgetTextScale());
+    ui.text(label, r.x + (r.w - ui.textWidth(label, scale)) * 0.5f,
+            r.y + (r.h - ui.textHeight(scale)) * 0.5f, scale, theme::TextPrimary);
+}
+
+void laterWidget(UiContext& ui, Rect r, const std::string& label, const std::string& later)
+{
+    // Раскладка выбора из списка — подпись слева, «позже» на месте
+    // значения справа, — только тёмная и приглушённая: строка видна, а
+    // нажать её нечем.
+    const float cut = ui.dp(theme::CHAMFER_CELL_DP);
+    const float stroke = std::max(1.f, std::round(ui.dp(theme::STROKE_DP)));
+    ui.cutRect(r.x, r.y, r.w, r.h, cut, theme::Panel);
+    ui.cutRectOutline(r.x, r.y, r.w, r.h, cut, stroke, theme::Stroke);
+    labelAndValue(ui, r, label, later.c_str(), theme::TextDisabled, theme::TextDisabled);
 }
 
 void cycleWidget(UiContext& ui,

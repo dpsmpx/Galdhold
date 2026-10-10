@@ -381,7 +381,10 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
     // Развёртки меряют кадр при заданных ими настройках: автонастройка и
     // страж на это время молчат.
     const bool sweeping = passSweep_.active() || ladderSweep_.active();
-    if (gs.autoTune && !sweeping) {
+    // Тяжёлая нагрузка (исключение Р15): держится ровно выбранное — ни
+    // автонастройки, ни стража (временный выбор, TODO.md).
+    const bool heavy = gs.heavyLoad;
+    if (gs.autoTune && !heavy && !sweeping) {
         const f32 budget = frameBudgetMs(targetFps_);
         const bool timed = ctx.gpuTimingAvailable() && ctx.lastGpuMs() > 0.f;
         const f32 ms = timed ? ctx.lastGpuMs() : dt * 1000.f;
@@ -420,7 +423,7 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
     // автонастройки и стража; глубина стража в настройки не пишется:
     // выбор игрока в файле тот же.
     const u32 tuneDepth = gs.autoTune ? (u32)gs.tuneDepth : 0u;
-    if (floorOn_ && !sweeping) {
+    if (floorOn_ && !heavy && !sweeping) {
         const u32 was = floorDepth_;
         if (floor_.addFrame(dt * 1000.f, FLOOR_BUDGET_MS, dt, hitch, true, true, uploading)) {
             floorDepth_ = floor_.depth();
