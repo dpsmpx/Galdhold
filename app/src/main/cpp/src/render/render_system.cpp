@@ -202,10 +202,13 @@ void RenderSystem::render(vk::Context& ctx) {
             v.tanHalfV = std::tan(glm::radians(camera_.fov()) * 0.5f);
             v.aspect   = camera_.aspect();
             v.nearZ    = camera_.nearPlane();
+            // «Дальше предела» (тяжёлая нагрузка) — тени дальше самых
+            // дальних ступеней: растягивается последний каскад.
+            const f32 dist = config::shadowDistance(shadowQuality_);
             shadowSetup_ = computeShadowCascades(v, camera_.sunDir(),
                                                  config::shadowCascades(shadowQuality_),
-                                                 config::shadowDistance(shadowQuality_),
-                                                 shadowMap_.size());
+                                                 dist, shadowMap_.size(),
+                                                 g.farView() ? dist * config::SHADOW_FAR_SCALE : dist);
         }
     }
     applyGraphicsUbo(ubo, g, shadowSetup_, shadowMap_.size());

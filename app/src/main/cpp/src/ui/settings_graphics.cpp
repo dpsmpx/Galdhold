@@ -248,7 +248,8 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
                custom();
            });
     // Предел — по мини-замеру первого запуска: сколько держат память
-    // и подгрузка этого устройства (GraphicsSettings::viewDistanceMax).
+    // и подгрузка этого устройства, а при «Дальше предела» — одна память
+    // (GraphicsSettings::viewDistanceMax).
     slider(GfxRow::ViewDistance, StrKey::Settings_ViewDistance, (f32)g.viewDistance,
            (f32)cfg::VIEW_DISTANCE_MIN, (f32)g.viewDistanceMax(), 1.f,
            // Чанками игрок не мерит: дальность — в метрах (блок — метр).
@@ -357,12 +358,24 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
                                T(g.heavyLoad ? StrKey::Gfx_HeavyLoadOn : StrKey::Gfx_HeavyLoad));
         }
     }
-    // Под кнопкой — что она раскрывает. Действие каждой строки — свой
-    // шаг задачи; пока шага нет, строка видна приглушённой с пометкой
-    // «позже», как будущий синтез речи, и касаний не берёт.
+    // Под кнопкой — что она раскрывает: тумблер на каждую крайнюю
+    // настройку. Личные, как сама кнопка; выключение кнопки их выбор не
+    // стирает (GraphicsSettings::heavyFarView).
+    {
+        const Rect r = G.rows[(u32)GfxRow::HeavyFarView];
+        if (shown(r)) {
+            const int idx = ui_.pushInteractiveRect(r, [personal]() {
+                auto& gg = cfg::settings().graphics;
+                gg.heavyFarView = !gg.heavyFarView;
+                personal();
+            });
+            toggleWidget(ui_, r, idx, &g.heavyFarView, T(StrKey::Gfx_HeavyFarView));
+        }
+    }
+    // Строка, у которой ещё нет своего шага, видна приглушённой с
+    // пометкой «позже», как будущий синтез речи, и касаний не берёт.
     {
         static constexpr struct { GfxRow row; StrKey label; } LATER[] = {
-            { GfxRow::HeavyFarView,    StrKey::Gfx_HeavyFarView },
             { GfxRow::HeavyFullDetail, StrKey::Gfx_HeavyFullDetail },
             { GfxRow::HeavyWideWorld,  StrKey::Gfx_HeavyWideWorld },
             { GfxRow::HeavyVoice,      StrKey::Gfx_HeavyVoice },

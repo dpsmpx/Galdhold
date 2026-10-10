@@ -114,13 +114,24 @@ void GraphicsSettings::clamp() {
     if (viewDistanceLimit != 0)
         viewDistanceLimit = std::clamp(viewDistanceLimit, VIEW_DISTANCE_SAFE, VIEW_DISTANCE_MAX);
     worldMemoryMb = std::max(worldMemoryMb, 0);
+    if (viewDistanceFarLimit != 0)
+        viewDistanceFarLimit = std::clamp(viewDistanceFarLimit, VIEW_DISTANCE_SAFE, VIEW_DISTANCE_FAR_MAX);
+    worldMemoryFarMb = std::max(worldMemoryFarMb, 0);
     viewDistance = std::clamp(viewDistance, VIEW_DISTANCE_MIN, viewDistanceMax());
     tuneDepth    = std::max(tuneDepth, 0);
 }
 
 i32 GraphicsSettings::viewDistanceMax() const {
-    return viewDistanceLimit > 0 ? std::clamp(viewDistanceLimit, VIEW_DISTANCE_SAFE, VIEW_DISTANCE_MAX)
-                                 : VIEW_DISTANCE_SAFE;
+    const i32 base = viewDistanceLimit > 0
+                         ? std::clamp(viewDistanceLimit, VIEW_DISTANCE_SAFE, VIEW_DISTANCE_MAX)
+                         : VIEW_DISTANCE_SAFE;
+    if (farView() && viewDistanceFarLimit > base)
+        return std::min(viewDistanceFarLimit, VIEW_DISTANCE_FAR_MAX);
+    return base;
+}
+
+i32 GraphicsSettings::worldMemoryMbNow() const {
+    return farView() ? std::max(worldMemoryMb, worldMemoryFarMb) : worldMemoryMb;
 }
 
 bool GraphicsSettings::isValid() const {
@@ -144,6 +155,10 @@ bool GraphicsSettings::isValid() const {
     if (viewDistanceLimit != 0 &&
         (viewDistanceLimit < VIEW_DISTANCE_SAFE || viewDistanceLimit > VIEW_DISTANCE_MAX)) return false;
     if (worldMemoryMb < 0) return false;
+    if (viewDistanceFarLimit != 0 &&
+        (viewDistanceFarLimit < VIEW_DISTANCE_SAFE || viewDistanceFarLimit > VIEW_DISTANCE_FAR_MAX))
+        return false;
+    if (worldMemoryFarMb < 0) return false;
     if (tuneDepth < 0) return false;
     return true;
 }

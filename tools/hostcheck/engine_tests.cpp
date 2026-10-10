@@ -1193,6 +1193,23 @@ void testShadowCascades() {
         check(above.z >= 0.f && above.z < 1.f, "высокий предмет над каскадом попадает в карту");
     }
     check(a.cascades[0].texel < a.cascades[2].texel, "ближний каскад подробнее дальнего");
+
+    // Тени дальше (reach): ближние каскады те же, растягивается последний.
+    {
+        const render::ShadowSetup far = render::computeShadowCascades(v, sun, 3, 96.f, 1024, 192.f);
+        check(far.count == 3 && far.cascades[2].splitFar == 192.f &&
+                  far.cascades[2].splitNear == a.cascades[2].splitNear,
+              "дальше — последний каскад до 192, начало его то же");
+        check(far.cascades[0].splitFar == a.cascades[0].splitFar &&
+                  far.cascades[0].radius == a.cascades[0].radius &&
+                  far.cascades[1].splitFar == a.cascades[1].splitFar &&
+                  far.cascades[1].radius == a.cascades[1].radius,
+              "ближние каскады не меняются — тень у ног та же");
+        check(render::computeShadowCascades(v, sun, 3, 96.f, 1024, 50.f).cascades[2].splitFar == 96.f,
+              "reach ближе дальности — без изменений");
+        const render::ShadowSetup one = render::computeShadowCascades(v, sun, 1, 40.f, 512, 80.f);
+        check(one.count == 1 && one.cascades[0].splitFar == 80.f, "один каскад — растягивается он");
+    }
 }
 
 // ------------------------------------------------------------
@@ -3049,7 +3066,7 @@ void testViewRangeWithinMemory() {
 
     // ---- Предел по замеру ----
     {
-        const world::RangeVerdict none = world::rangeVerdict(world::RangeProbe{}, 12, 32);
+        const world::RangeVerdict none = world::rangeVerdict(world::RangeProbe{}, 12, 32, 64);
         check(none.limit == 12 && none.byMemory == 0 && none.byLoad == 0,
               "замер ничего не узнал — прежние 12");
         check(none.worldBudget == VoxelWorld::DEFAULT_MEMORY_BUDGET,
@@ -3058,7 +3075,7 @@ void testViewRangeWithinMemory() {
         world::RangeProbe big;
         big.chunkMs = 6.0; big.workers = 7; big.meshBytes = 150.0 * 1024.0;
         big.availBytes = 8ll << 30; big.totalBytes = 16ll << 30;
-        const world::RangeVerdict vb = world::rangeVerdict(big, 12, 32);
+        const world::RangeVerdict vb = world::rangeVerdict(big, 12, 32, 64);
         std::snprintf(m, sizeof(m), "сильный компьютер — 32 (память %d, подгрузка %d)",
                       vb.byMemory, vb.byLoad);
         check(vb.limit == 32, m);
@@ -3067,7 +3084,7 @@ void testViewRangeWithinMemory() {
 
         world::RangeProbe phone = big;
         phone.availBytes = 1ll << 30; phone.totalBytes = 3ll << 30;
-        const world::RangeVerdict vp = world::rangeVerdict(phone, 12, 32);
+        const world::RangeVerdict vp = world::rangeVerdict(phone, 12, 32, 64);
         std::snprintf(m, sizeof(m), "1 ГБ доступно из 3 — предел %d по памяти", vp.limit);
         check(vp.limit < 32 && vp.limit >= 12 && vp.limit == vp.byMemory, m);
         const f64 perChunk = (f64)VoxelWorld::CHUNK_BYTES + phone.meshBytes;
@@ -3078,7 +3095,7 @@ void testViewRangeWithinMemory() {
 
         world::RangeProbe slow = big;
         slow.chunkMs = 100.0; slow.workers = 2;
-        const world::RangeVerdict vs = world::rangeVerdict(slow, 12, 32);
+        const world::RangeVerdict vs = world::rangeVerdict(slow, 12, 32, 64);
         std::snprintf(m, sizeof(m), "медленная подгрузка — предел %d (по подгрузке %d)",
                       vs.limit, vs.byLoad);
         check(vs.limit < 32 && vs.limit == std::max(12, vs.byLoad) &&
@@ -3087,12 +3104,25 @@ void testViewRangeWithinMemory() {
 
         world::RangeProbe more = phone;
         more.availBytes = 2ll << 30;
-        check(world::rangeVerdict(more, 12, 32).limit >= vp.limit,
+        check(world::rangeVerdict(more, 12, 32, 64).limit >= vp.limit,
               "больше памяти — предел не меньше");
         world::RangeProbe noMesh = phone;
         noMesh.meshBytes = -1.0;
-        check(world::rangeVerdict(noMesh, 12, 32).byMemory <= vp.byMemory,
+        check(world::rangeVerdict(noMesh, 12, 32, 64).byMemory <= vp.byMemory,
               "меш не измерен — считается не меньше вокселей, предел не выше");
+
+        // Предел только по памяти: подгрузка не в счёт, память — да.
+        check(none.farLimit == none.limit && none.farBudget == none.worldBudget,
+              "память неизвестна — дальше обычного предела ничего");
+        std::snprintf(m, sizeof(m), "медленная подгрузка, 8 ГБ — по памяти %d, обычный %d",
+                      vs.farLimit, vs.limit);
+        check(vs.farLimit > 32 && vs.farLimit <= 64 && vs.farLimit > vs.limit, m);
+        check(VoxelWorld::radiusForCapacity(vs.farBudget / VoxelWorld::CHUNK_BYTES) >= vs.farLimit,
+              "потолок мира держит круг предела по памяти");
+        check(vp.farLimit == vp.limit && vp.farBudget == vp.worldBudget,
+              "телефон упёрся в память — и по памяти дальше нельзя");
+        check(world::rangeVerdict(big, 12, 32, 32).farLimit == 32,
+              "farCeil = ceil — дальше ceil не идёт");
     }
 
     // ---- Дальняя плоскость камеры — за кругом подгрузки ----

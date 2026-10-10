@@ -1758,6 +1758,37 @@ void testGraphicsSettingsModel() {
         check(!h.isValid(), "без замера 16 недопустимо");
     }
 
+    // ---- 2б. «Дальше предела» (тяжёлая нагрузка) — до предела памяти ----
+    {
+        GraphicsSettings g;
+        g.viewDistanceLimit = 20; g.worldMemoryMb = 600;
+        g.viewDistanceFarLimit = 48; g.worldMemoryFarMb = 2400;
+        check(g.heavyFarView && !g.farView() && g.viewDistanceMax() == 20 &&
+                  g.worldMemoryMbNow() == 600,
+              "кнопка выключена — тумблер не действует, пределы обычные");
+        g.heavyLoad = true;
+        check(g.farView() && g.viewDistanceMax() == 48 && g.worldMemoryMbNow() == 2400,
+              "кнопка и тумблер — дальность и потолок мира до предела памяти");
+        g.viewDistance = 99; g.clamp();
+        check(g.viewDistance == 48 && g.isValid(), "дальность — не выше предела памяти");
+        g.heavyFarView = false; g.clamp();
+        check(g.viewDistanceMax() == 20 && g.viewDistance == 20 && g.worldMemoryMbNow() == 600,
+              "тумблер выключен — обычные пределы");
+        g.heavyFarView = true; g.viewDistance = 48;
+        g.heavyLoad = false; g.clamp();
+        check(g.heavyFarView && g.viewDistance == 20 && g.viewDistanceMax() == 20,
+              "кнопка выключена — обычные пределы, выбор тумблера цел");
+        g.heavyLoad = true; g.viewDistanceFarLimit = 12; g.clamp();
+        check(g.viewDistanceMax() == 20, "предел памяти ниже обычного — обычный");
+        g.viewDistanceFarLimit = 500; g.clamp();
+        check(g.viewDistanceFarLimit == VIEW_DISTANCE_FAR_MAX && g.viewDistanceMax() == VIEW_DISTANCE_FAR_MAX,
+              "выше VIEW_DISTANCE_FAR_MAX — не бывает");
+        g.viewDistanceFarLimit = 0;
+        check(g.viewDistanceMax() == 20, "замера по памяти не было — обычный предел");
+        g.worldMemoryFarMb = -1; g.clamp();
+        check(g.worldMemoryFarMb == 0, "потолок не отрицательный");
+    }
+
     // ---- 3. Пресеты ставят свои значения и честно дешевеют сверху вниз ----
     {
         GraphicsSettings lo, mid, hi;
@@ -1817,6 +1848,7 @@ void testGraphicsSettingsModel() {
         g.antiAliasing = AntiAliasing::Msaa4; g.entityDistance = EntityDistance::Short;
         g.objectDetail = ObjectDetail::Low; g.autoTune = false; g.tuneDepth = 3;
         g.viewDistanceLimit = 27; g.worldMemoryMb = 700;
+        g.heavyFarView = false; g.viewDistanceFarLimit = 41; g.worldMemoryFarMb = 1900;
         check(s.save(path), "настройки графики записаны");
         Settings back;
         check(back.load(path), "и прочитаны");
@@ -1831,7 +1863,9 @@ void testGraphicsSettingsModel() {
               b.entityDistance == g.entityDistance && b.objectDetail == g.objectDetail &&
               b.autoTune == g.autoTune && b.tuneDepth == g.tuneDepth &&
               b.viewDistanceLimit == g.viewDistanceLimit &&
-              b.worldMemoryMb == g.worldMemoryMb,
+              b.worldMemoryMb == g.worldMemoryMb && b.heavyFarView == g.heavyFarView &&
+              b.viewDistanceFarLimit == g.viewDistanceFarLimit &&
+              b.worldMemoryFarMb == g.worldMemoryFarMb,
               "все параметры графики и итог замера пережили запись и чтение");
     }
     {

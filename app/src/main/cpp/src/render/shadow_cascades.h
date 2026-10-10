@@ -58,9 +58,11 @@ constexpr f32 SHADOW_CASTER_REACH = 320.f;
 /// (λ = 0.7) — ближнему каскаду достаётся короткий отрезок.
 void shadowSplits(u32 count, f32 nearZ, f32 farZ, f32* outFar);
 
-/// Каскады для камеры и направления НА солнце.
+/// Каскады для камеры и направления НА солнце. reach дальше distance —
+/// тени дальше: границы ближних каскадов — как при distance, до reach
+/// растягивается последний (его тексель крупнее, ближние не меняются).
 ShadowSetup computeShadowCascades(const ShadowView& v, const glm::vec3& toSun,
-                                  u32 count, f32 distance, u32 mapSize);
+                                  u32 count, f32 distance, u32 mapSize, f32 reach = 0.f);
 
 /// Поворот «мир -> плоскость света» без переноса: одинаков для всех
 /// каскадов. Нужен тестам и привязке к сетке.

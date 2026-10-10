@@ -473,6 +473,8 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
             // игрока: сброс его не трогает.
             def.graphics.viewDistanceLimit = cfg::settingsConst().graphics.viewDistanceLimit;
             def.graphics.worldMemoryMb     = cfg::settingsConst().graphics.worldMemoryMb;
+            def.graphics.viewDistanceFarLimit = cfg::settingsConst().graphics.viewDistanceFarLimit;
+            def.graphics.worldMemoryFarMb  = cfg::settingsConst().graphics.worldMemoryFarMb;
             cfg::settings() = def;
             cfg::L().setLanguage(cfg::settings().language);
             // Через общий путь: он пересобирает раскладку. Сброс звал

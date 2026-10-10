@@ -891,6 +891,11 @@ struct Engine final : platform::App {
 
             if (ui) ui->showFps = s.showFps;
             if (world) world->setViewDistance(s.graphics.viewDistance);
+            // Потолок памяти мира — вместе с дальностью: «Дальше предела»
+            // поднимает его до предела по памяти устройства, выключил —
+            // лишнее уходит выгрузкой по потолку, как всегда.
+            if (const i32 mb = s.graphics.worldMemoryMbNow(); world && mb > 0)
+                world->setMemoryBudget((usize)mb << 20);
 
             // Режим показа — свойство цепочки, поэтому смена тумблера
             // пересоздаёт её. Context сам решит, когда: он поднимет
@@ -1038,7 +1043,8 @@ struct Engine final : platform::App {
                                    : "запуск: прошлого мира нет, создан случайный");
             // Первый запуск — мини-замер дальности, тем же этапом «Мир»:
             // игроку это та же подготовка мира.
-            if (cfg::settingsConst().graphics.viewDistanceLimit <= 0) {
+            if (cfg::settingsConst().graphics.viewDistanceLimit <= 0 ||
+                cfg::settingsConst().graphics.viewDistanceFarLimit <= 0) {
                 probe_ = std::make_unique<RangeProbeRun>();
                 boot_ = Boot::Probe;
                 return;
@@ -1326,21 +1332,25 @@ struct Engine final : platform::App {
         rp.availBytes = mem.availBytes;
         rp.totalBytes = mem.totalBytes;
         const world::RangeVerdict v =
-            world::rangeVerdict(rp, cfg::VIEW_DISTANCE_SAFE, cfg::VIEW_DISTANCE_MAX);
+            world::rangeVerdict(rp, cfg::VIEW_DISTANCE_SAFE, cfg::VIEW_DISTANCE_MAX,
+                                cfg::VIEW_DISTANCE_FAR_MAX);
 
         auto& st = cfg::settings();
         st.graphics.viewDistanceLimit = v.limit;
         // Вверх до мегабайта: потолок обязан вместить круг предела.
         st.graphics.worldMemoryMb = (i32)((v.worldBudget + (1ull << 20) - 1) >> 20);
+        st.graphics.viewDistanceFarLimit = v.farLimit;
+        st.graphics.worldMemoryFarMb = (i32)((v.farBudget + (1ull << 20) - 1) >> 20);
         st.clamp();
         st.save(settingsPath);
-        if (world) world->setMemoryBudget((usize)st.graphics.worldMemoryMb << 20);
+        if (world) world->setMemoryBudget((usize)st.graphics.worldMemoryMbNow() << 20);
         LOGI("замер дальности: чанк %.1f мс (генерация %.1f, меш %.1f), потоков %u, "
              "меш %.0f КБ; память %lld из %lld МБ — по памяти %d, по подгрузке %d, "
-             "предел %d чанков, потолок мира %d МБ",
+             "предел %d чанков, потолок мира %d МБ; только по памяти — %d чанков, %d МБ",
              rp.chunkMs, gen, mesh, rp.workers, rp.meshBytes / 1024.0,
              (long long)(mem.availBytes >> 20), (long long)(mem.totalBytes >> 20),
-             v.byMemory, v.byLoad, v.limit, st.graphics.worldMemoryMb);
+             v.byMemory, v.byLoad, v.limit, st.graphics.worldMemoryMb,
+             v.farLimit, st.graphics.worldMemoryFarMb);
     }
 
     /// Доля чанков ближнего круга (радиус 4, не дальше прорисовки)
@@ -1629,8 +1639,9 @@ struct Engine final : platform::App {
         world = std::make_unique<world::ChunkManager>(
             seed, cfg::settingsConst().graphics.viewDistance);
         // Потолок памяти мира — по мини-замеру первого запуска: ровно
-        // под предел ползунка дальности этого устройства.
-        if (const i32 mb = cfg::settingsConst().graphics.worldMemoryMb; mb > 0)
+        // под предел ползунка дальности этого устройства (при «Дальше
+        // предела» — под предел по памяти; дальше следит update).
+        if (const i32 mb = cfg::settingsConst().graphics.worldMemoryMbNow(); mb > 0)
             world->setMemoryBudget((usize)mb << 20);
         // Правки игрока — и записываются, и накладываются на каждый
         // строящийся чанк: ушедший из памяти и построенный заново чанк
