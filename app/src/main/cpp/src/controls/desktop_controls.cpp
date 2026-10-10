@@ -3,6 +3,8 @@
  * @brief Управление: мышь и клавиатура на компьютере — что когда значит.
  */
 #include "desktop_controls.h"
+#include "../config/settings.h"
+#include "../progression/abilities.h"
 #include <cmath>
 
 namespace controls {
@@ -28,6 +30,19 @@ i32 WheelSteps::take(f32 dy) {
 
 bool padButtonsShown(bool blocked, bool touchLast, bool layoutEditor) {
     return !blocked && (touchLast || layoutEditor);
+}
+
+bool padSlotNeeded(u32 slot, const PadNeeds& n, bool layoutEditor) {
+    if (layoutEditor) return true;
+    auto knows = [&n](progression::Ability a) { return (n.abilities & a) != 0; };
+    switch (slot) {
+        case config::Btn_Block:    return knows(progression::ABILITY_GUARD);
+        case config::Btn_Finisher: return knows(progression::ABILITY_FINISHER);
+        case config::Btn_Dash:     return knows(progression::ABILITY_DASH);
+        case config::Btn_Place:    return n.blockInHand;
+        case config::Btn_UseItem:  return n.usableInHand;
+        default:                   return true;
+    }
 }
 
 i32 stickNavDir(f32 x, f32 y) {

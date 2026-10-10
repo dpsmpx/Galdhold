@@ -63,4 +63,15 @@ bool deserializeBosses(ByteReader& r, mobs::Spawner* spawner) {
     return true;
 }
 
+void serializeSprung(ByteWriter& w, const mobs::Spawner* spawner) {
+    writeKeys(w, spawner ? spawner->sprungKeys() : std::vector<u64>{});
+}
+
+bool deserializeSprung(ByteReader& r, mobs::Spawner* spawner) {
+    std::vector<u64> keys;
+    if (!readKeys(r, keys)) return false;
+    if (spawner) spawner->setSprungKeys(std::move(keys));
+    return true;
+}
+
 } // namespace save

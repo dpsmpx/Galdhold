@@ -277,16 +277,9 @@ public:
                       + glm::vec3(0, bobY, 0)
                       + right() * bobX;
         } else {
-            /// Third person: желаемое положение за спиной
-            glm::vec3 desired = pivot - aimDir * thirdDist_;
-
-            // Raycast от pivot к desired. Если что-то мешает — сократить дистанцию.
-            auto hit = physics::raycastVoxels(world, pivot, -aimDir, thirdDist_);
-            if (hit.hit) {
-                f32 d = std::max(0.6f, hit.distance - 0.35f);
-                desired = pivot - aimDir * d;
-            }
-            position_ = desired;
+            // Третье лицо: за спиной на thirdDist_, а мешает стена —
+            // ближе (physics::cameraBoom; по нему же поднят прицел).
+            position_ = pivot - aimDir * physics::cameraBoom(world, pivot, -aimDir, thirdDist_);
         }
 
         // Тряска кладётся ПОСЛЕ разрешения коллизии и намеренно мала

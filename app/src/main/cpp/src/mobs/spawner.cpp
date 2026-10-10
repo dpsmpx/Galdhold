@@ -14,6 +14,7 @@
 #include "../sim/entity_key.h"
 #include "../content/random_streams.h"
 #include "../content/identity.h"
+#include "../world/slice.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -453,6 +454,88 @@ bool Spawner::bossDefeated(u64 key) const {
     return std::binary_search(bossDefeated_.begin(), bossDefeated_.end(), key);
 }
 
+u64 Spawner::raidKey(const glm::ivec3& center) {
+    // Своё пространство ключей: с засадами (супер-чанк и сторона дороги)
+    // нападение не совпадёт.
+    return sim::mix64(0x5241494445ull ^ ((u64)(u32)center.x << 32) ^ (u32)center.z);
+}
+
+bool Spawner::raidHappened(u64 worldSeed) const {
+    const world::SliceSite& v = world::slicePlan(worldSeed).at(world::SliceRole::StartVillage);
+    if (!v.exists) return false;
+    return std::find(sprung_.begin(), sprung_.end(), raidKey(v.center)) != sprung_.end();
+}
+
+u32 Spawner::raidAlive(ecs::Registry& reg) const {
+    u32 n = 0;
+    for (ecs::Entity e : raid_) {
+        if (!reg.alive(e)) continue;
+        const auto* h = reg.get<ecs::Health>(e);
+        if (h && h->current > 0.f) ++n;
+    }
+    return n;
+}
+
+void Spawner::updateRaid(world::ChunkManager& world, ecs::Registry& reg,
+                         sim::Participants who, u64 worldSeed)
+{
+    // Идёт — ждём, пока стража и участники перебьют тварей.
+    if (!raid_.empty()) {
+        if (raidAlive(reg) == 0) {
+            raid_.clear();
+            raidEnded_ = true;
+            LOGI("Деревня в беде: нападение отбито");
+        }
+        return;
+    }
+    const world::SliceSite& v = world::slicePlan(worldSeed).at(world::SliceRole::StartVillage);
+    if (!v.exists) return;
+    const u64 key = raidKey(v.center);
+    if (std::find(sprung_.begin(), sprung_.end(), key) != sprung_.end()) return;
+
+    const glm::vec2 c{ (f32)v.center.x + 0.5f, (f32)v.center.z + 0.5f };
+    for (const sim::ParticipantView& p : who) {
+        const glm::vec2 d{ p.position.x - c.x, p.position.z - c.y };
+        const f32 dist = glm::length(d);
+        if (dist > RAID_TRIGGER || dist < RAID_EDGE + 4.f) continue;
+
+        // Твари — у околицы, между участником и деревней: он видит, на
+        // кого они идут, и стража выходит им навстречу.
+        const glm::vec2 at2 = c + d / dist * RAID_EDGE;
+        const i32 bx = (i32)std::floor(at2.x), bz = (i32)std::floor(at2.y);
+        if (!world.findChunk(bx >> 5, bz >> 5)) return;
+        const i32 gy = world.generator().surfaceHeight(bx, bz);
+        std::vector<ecs::Entity> placed;
+        const u32 n = spawnGroup(world, reg, MOB_WOLF,
+                                 glm::vec3((f32)bx + 0.5f, (f32)gy, (f32)bz + 0.5f),
+                                 sim::mix64(key ^ worldSeed), RAID_SIZE,
+                                 MAX_MOBS_TOTAL > mobCount_ ? MAX_MOBS_TOTAL - mobCount_ : 0u,
+                                 who, 6.f, &placed);
+        // Нападение считается начатым, только если из него кто-то
+        // вышел: как и у засады.
+        if (n == 0) return;
+        mobCount_ += n;
+        raid_ = std::move(placed);
+        sprung_.push_back(key);
+        LOGI("Деревня в беде: у околицы (%d, %d) — тварей %u", bx, bz, n);
+        return;
+    }
+}
+
+std::vector<u64> Spawner::sprungKeys() const {
+    std::vector<u64> keys = sprung_;
+    std::sort(keys.begin(), keys.end());
+    return keys;
+}
+
+void Spawner::setSprungKeys(std::vector<u64> keys) {
+    std::sort(keys.begin(), keys.end());
+    keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+    sprung_ = std::move(keys);
+    raid_.clear();
+    raidEnded_ = false;
+}
+
 void Spawner::setDefeatedBosses(std::vector<u64> keys) {
     std::sort(keys.begin(), keys.end());
     keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
@@ -662,6 +745,7 @@ void Spawner::update(world::ChunkManager& world,
         ambushTimer_ = 0.f;
         for (const sim::ParticipantView& p : who)
             updateAmbushes(world, reg, p.position, worldSeed);
+        updateRaid(world, reg, who, worldSeed);
     }
 
     despawnTimer_ += dt;

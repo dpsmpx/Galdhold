@@ -99,6 +99,36 @@ public:
     /// ли» — это и есть всё поведение засады.
     u32 sprungAmbushCount() const { return (u32)sprung_.size(); }
 
+    /// Что в мире уже случилось у спавнера: сработавшие засады и
+    /// нападение на стартовую деревню. Ключи, в возрастающем порядке, —
+    /// для сохранения: второй раз в том же месте ни засады, ни нападения
+    /// не бывает, в том числе после загрузки.
+    std::vector<u64> sprungKeys() const;
+    void setSprungKeys(std::vector<u64> keys);
+
+    /// ---- «Деревня в беде» ----
+    ///
+    /// Первое знакомство со стартовой деревней (world/slice.h): она под
+    /// нападением — у околицы твари, стража выходит им навстречу
+    /// (решение автора 8 октября 2026, ROADMAP «Первые пять минут»).
+    /// Начинается, когда участник впервые подходит ближе RAID_TRIGGER;
+    /// твари — группой на RAID_EDGE от середины деревни в его сторону,
+    /// в пределах, которые держит стража. Один раз на мир.
+    static constexpr f32 RAID_TRIGGER = 56.f;
+    static constexpr f32 RAID_EDGE    = 18.f;
+    static constexpr u32 RAID_SIZE    = 3;
+    /// Ключ нападения на деревню с серединой `center`.
+    static u64 raidKey(const glm::ivec3& center);
+    /// Нападение было (начато в этом мире когда-либо).
+    bool raidHappened(u64 worldSeed) const;
+    /// Живых тварей нападения.
+    u32 raidAlive(ecs::Registry& reg) const;
+    /// Твари идущего нападения; пусто — не идёт.
+    const std::vector<ecs::Entity>& raidMobs() const { return raid_; }
+    /// Нападение только что кончилось — твари перебиты. Забирает
+    /// представление: страж зовёт к себе.
+    bool takeRaidEnded() { const bool e = raidEnded_; raidEnded_ = false; return e; }
+
 private:
     /// Лимиты
     static constexpr u32 MAX_MOBS_TOTAL    = 60;
@@ -120,6 +150,11 @@ private:
     /// там, где ходят.
     void updateAmbushes(world::ChunkManager& world, ecs::Registry& reg,
                         const glm::vec3& playerPos, u64 worldSeed);
+    void updateRaid(world::ChunkManager& world, ecs::Registry& reg,
+                    sim::Participants who, u64 worldSeed);
+    std::vector<ecs::Entity> raid_;
+    bool raidEnded_ = false;
+
     /// Вокруг кого ставить следующую тварь: участники по очереди.
     u32 spawnTurn_ = 0;
 

@@ -22,5 +22,9 @@ bool deserializeTreasures(ByteReader& r, hazards::TreasureKeeper& keeper);
 /// список, а прочитанный выбрасывается.
 void serializeBosses(ByteWriter& w, const mobs::Spawner* spawner);
 bool deserializeBosses(ByteReader& r, mobs::Spawner* spawner);
+/// Сработавшие засады и нападение на стартовую деревню
+/// (Spawner::sprungKeys): без них после загрузки они случались бы снова.
+void serializeSprung(ByteWriter& w, const mobs::Spawner* spawner);
+bool deserializeSprung(ByteReader& r, mobs::Spawner* spawner);
 
 } // namespace save

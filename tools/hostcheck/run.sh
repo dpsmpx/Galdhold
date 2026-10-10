@@ -692,6 +692,15 @@ if ! python3 "$PROJ/tools/hostcheck/check_android_api.py"; then
     exit 1
 fi
 
+# ---- версия игры ----
+# ГГГГ.ММ.ДД.N по коммиту (CLAUDE.md, «Версия игры»): APK считает её в
+# gradle, игра и программа Windows — в CMake. Одно правило в двух местах
+# сверяется здесь, чтобы APK и главный экран не назвали разные версии.
+echo "==> Версия игры..."
+if ! python3 "$PROJ/tools/hostcheck/check_version.py"; then
+    exit 1
+fi
+
 # ---- один мир на всех платформах ----
 # Мир по одному зерну одинаков бит в бит на телефоне, Windows и Linux
 # (DECISIONS Р2): генератор не зовёт libm платформы и собирается со

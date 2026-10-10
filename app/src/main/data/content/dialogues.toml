@@ -14,8 +14,8 @@
 #   text*      что говорит игрок; %u в тексте заменит код (цена
 #              лечения — npc::HEAL_COST)
 #   action     что делает выбор: none | accept_quest | complete_quest |
-#              open_trade | open_craft | heal | end | reputation_check
-#              (по умолчанию none)
+#              open_trade | open_craft | heal | end | reputation_check |
+#              gift_weapon | teach_parry (по умолчанию none)
 #   next       к какому узлу перейти; нет — разговор на этом узле
 #              заканчивается
 
@@ -201,3 +201,31 @@ text = "There are fewer of us every month. Empty places at the well."
 [[situation.node]]
 id = 9
 text = "I have little to sell. We barely have enough ourselves."
+
+# Страж учит («Первые пять минут», решение автора 8 октября 2026): тому,
+# у кого нет защиты, он вместо обычного разговора отдаёт первое оружие —
+# с ним приходит защита (gift_weapon); тому, кто не умеет парировать,
+# предлагает урок (teach_parry). Узел урока — GUARD_LESSON_NODE
+# (npc/dialogue.h): с него начинается разговор, когда оружие уже отдано.
+[guard_gift]
+[[guard_gift.node]]
+id = 1
+text = "You stood your ground with bare hands. Take this blade, and keep it between you and the teeth."
+choices = [
+    { text = "Thank you.", action = "gift_weapon", next = 2 },
+]
+
+[[guard_gift.node]]
+id = 2
+text = "A blade is half of it. Raise your guard to take a blow. Want to learn the other half?"
+choices = [
+    { text = "Show me.", action = "teach_parry", next = 3 },
+    { text = "Another time.", action = "end" },
+]
+
+[[guard_gift.node]]
+id = 3
+text = "Don't hold the guard up and wait. Raise it the moment the blow lands: a blade turned at the last instant throws the attacker open."
+choices = [
+    { text = "I'll remember.", action = "end" },
+]

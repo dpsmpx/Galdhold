@@ -182,12 +182,19 @@ void testBuildStampIsNotStale() {
           "и помечает сборку с незакоммиченными правками грязной");
     check(sh.find("NOT OLD STREQUAL TEXT") != NONE,
           "файл переписывается только при изменении — иначе пересборка каждый раз");
+    // Версия ГГГГ.ММ.ДД.N (CLAUDE.md, «Версия игры») — от коммита, как
+    // и метка: считается тем же проходом, а не при настройке CMake.
+    check(sh.find("version.cmake") != NONE && sh.find("VOXEL_BUILD_VERSION") != NONE,
+          "тем же проходом пишется версия игры (cmake/version.cmake)");
 
     const std::string mc = readSource("app/src/main/cpp/src/main.cpp");
     if (!mc.empty()) {
         check(mc.find("build_sha.h") != NONE, "main.cpp включает сгенерированный заголовок");
         check(mc.find("LOGI(\" сборка: %s\", VOXEL_BUILD_SHA)") != NONE,
               "и печатает отпечаток в журнал");
+        check(mc.find("ui->gameVersion = BUILD_VERSION") != NONE &&
+              mc.find("LOGI(\" версия: %s\", BUILD_VERSION)") != NONE,
+              "версию видно на главном экране и в журнале");
         // Журнал по умолчанию выключен: строка «сборка» до файла не
         // доходит, и отчёт о падении игрока без коммита в нём самом
         // не к чему приложить. Каждый вход игры отдаёт его crash::init.
@@ -209,6 +216,11 @@ void testBuildStampIsNotStale() {
               dk.find("cmake/build_sha.cmake") != NONE &&
               dk.find("add_dependencies(galdhold galdhold_build_sha)") != NONE,
           "сборка для компьютера пишет отпечаток на каждую сборку");
+    // Ресурс версии программы Windows — тоже на каждую сборку: при
+    // настройке он подписал бы свежую программу давнишней версией.
+    check(dk.find("-DRC_IN=") != NONE && dk.find("version.rc.in") != NONE &&
+              dk.find("configure_file(\"${PROJ}/tools/windows/version.rc.in\"") == NONE,
+          "ресурс версии Windows пишется на каждую сборку, а не при настройке");
     const std::string cr = readSource("app/src/main/cpp/src/core/crashlog.cpp");
     usize reports = 0;
     for (usize at = cr.find("ПАДЕНИЕ"); at != NONE; at = cr.find("ПАДЕНИЕ", at + 1)) {

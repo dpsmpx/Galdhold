@@ -266,6 +266,7 @@ add_library(native-lib SHARED
     src/combat/weapon.cpp
 
     # Прогрессия
+    src/progression/abilities.cpp
     src/progression/attributes.cpp
     src/progression/progression.cpp
     src/progression/resource_regen.cpp

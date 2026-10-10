@@ -103,6 +103,20 @@ bool applyConsumable(ecs::Registry& reg, ecs::Entity player, const ItemDef& def)
 
 } // namespace
 
+bool usableFromHand(u16 itemId) {
+    if (itemId == ITEM_NONE) return false;
+    switch (items().get(itemId).category) {
+        case ItemCategory::Weapon:
+        case ItemCategory::Armor:
+        case ItemCategory::Potion:
+        case ItemCategory::Food:
+        case ItemCategory::Throwable:
+            return true;
+        default:
+            return false;
+    }
+}
+
 UseResult useItemFromSlot(ecs::Registry& reg,
                           ecs::Entity playerEntity,
                           u32 slotIndex)

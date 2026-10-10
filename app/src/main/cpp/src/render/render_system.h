@@ -241,7 +241,7 @@ private:
     i32                   tuneNotice_ = 0;
     /// Страж 30 кадров (Р15): та же лестница, свой замер — интервал
     /// показанных кадров. Глубина в настройки не пишется.
-    AutoTune              floor_;
+    AutoTune              floor_{AutoTune::FloorRule{}};
     u32                   floorDepth_ = 0;
     i32                   floorNotice_ = 0;
     bool                  floorOn_ = true;

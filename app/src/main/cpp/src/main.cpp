@@ -166,6 +166,13 @@ static constexpr const char* BUILD_STAMP = VOXEL_BUILD_SHA;
 #else
 static constexpr const char* BUILD_STAMP = nullptr;   // собрано без CMake
 #endif
+// Версия ГГГГ.ММ.ДД.N (CLAUDE.md, «Версия игры») — тем же заголовком:
+// главное меню пишет её мелко внизу полосы.
+#ifdef VOXEL_BUILD_VERSION
+static constexpr const char* BUILD_VERSION = VOXEL_BUILD_VERSION;
+#else
+static constexpr const char* BUILD_VERSION = "";      // собрано без CMake
+#endif
 
 using namespace ecs;
 namespace cfg = config;
@@ -727,6 +734,7 @@ struct Engine final : platform::App {
 
         crash::step("интерфейс");
         ui = std::make_unique<ui::UiSystem>();
+        ui->gameVersion = BUILD_VERSION;
         if (!ui->init(vk, &assets_)) {
             LOGE("UI init failed");
             return;
@@ -1936,6 +1944,8 @@ struct Engine final : platform::App {
     /// открыто ли меню, и ровно тогда же меняется их доступность
     /// для касания.
     bool padButtonsVisible_ = true;
+    /// Какие кнопки видны сейчас — по способностям и руке (бит на слот).
+    u32  padSlotMask_ = ~0u;
     /// Кнопки сейчас убраны меню (а не тем, что играют не пальцем).
     bool padBlocked_ = false;
     /// Последний ввод — палец; иначе кнопки на экране прячутся (К5, W3).
@@ -2306,11 +2316,28 @@ struct Engine final : platform::App {
         // Пояс обходит кнопки, которые будут на HUD, — и под меню тоже:
         // иначе он менял бы форму, стоит открыть сумку (И15).
         if (ui) ui->setPadOnHud(controls::padButtonsShown(false, touchLast_, editor));
-        if (padButtonsVisible_ != show) {
+        // Каждая кнопка — ещё и по тому, нужна ли она участнику: защита,
+        // финишер и рывок — со способностью, «поставить» и «предмет» —
+        // по руке («Первые пять минут»).
+        controls::PadNeeds needs;
+        if (player) {
+            if (const auto* ab = registry.get<progression::Abilities>(player->entity()))
+                needs.abilities = ab->known;
+            needs.blockInHand = player->selectedBlock() != 0;
+            if (const auto* inv = player->inventory()) {
+                const auto& s = inv->at(items::INV_HOTBAR_OFFSET + inv->activeHotbar);
+                needs.usableInHand = !s.empty() && items::usableFromHand(s.itemId);
+            }
+        }
+        u32 mask = 0;
+        for (u32 i = 0; i < cfg::Settings::BUTTON_SLOTS; ++i)
+            if (show && controls::padSlotNeeded(i, needs, editor)) mask |= 1u << i;
+        if (padButtonsVisible_ != show || padSlotMask_ != mask) {
             padButtonsVisible_ = show;
+            padSlotMask_ = mask;
             for (u32 i = 0; i < cfg::Settings::BUTTON_SLOTS; ++i)
                 if (buttonIds_[i])
-                    touch.setButtonVisible(buttonIds_[i], padButtonsVisible_);
+                    touch.setButtonVisible(buttonIds_[i], (mask >> i) & 1u);
         }
         // Зажатую кнопку и джойстик тоже снимаем: иначе палец,
         // опущенный до открытия меню, остаётся «нажатым» внутри
@@ -2933,6 +2960,7 @@ struct Engine final : platform::App {
                 player->zoomCamera(zoom);
                 cfg::settings().cameraDistance = player->thirdPersonDistance;
             }
+            if (!touch.pinching()) player->pinchEnded();
         }
 
         // ---- Такты симуляции (DECISIONS Р7) ----
@@ -3257,6 +3285,37 @@ struct Engine final : platform::App {
                     ui->notify(cfg::T(cfg::StrKey::Hint_Parry),
                                ui::theme::NotifyPriority::High);
                 }
+                // Полученная способность — словом, один раз: кнопка
+                // появилась сама, и что она делает, иначе не понять
+                // («Первые пять минут»).
+                if (auto* ab = registry.get<progression::Abilities>(player->entity())) {
+                    if (ab->takeAwakening())
+                        ui->notify(cfg::tr("Something answered your strike: Resonance woke."),
+                                   ui::theme::NotifyPriority::High);
+                    const u8 fresh = ab->takeFresh();
+                    struct Said { progression::Ability a; const char* text; };
+                    static constexpr Said SAID[] = {
+                        { progression::ABILITY_GUARD,
+                          "Guard learned: raise it to take a blow." },
+                        { progression::ABILITY_PARRY,
+                          "Parry learned: raise the guard just as the blow lands." },
+                        { progression::ABILITY_FINISHER,
+                          "Resonance peaked: a finisher is ready." },
+                        { progression::ABILITY_DASH,
+                          "Dash learned: burst aside out of harm's way." },
+                    };
+                    for (const Said& s : SAID)
+                        if (fresh & s.a)
+                            ui->notify(cfg::tr(s.text), ui::theme::NotifyPriority::High);
+                }
+                // Нападение на деревню отбито — страж зовёт к себе: у
+                // него первое оружие для того, кто дрался голыми руками.
+                if (spawner && spawner->takeRaidEnded()) {
+                    const auto* ab = registry.get<progression::Abilities>(player->entity());
+                    if (ab && !ab->has(progression::ABILITY_GUARD))
+                        ui->notify(cfg::tr("The guard waves you over."),
+                                   ui::theme::NotifyPriority::High);
+                }
                 // Выученное заклинание: чем его колдовать, иначе
                 // не догадаться — руна молча появилась в поясе.
                 if (player->grantedRune != 0) {
@@ -3574,6 +3633,9 @@ struct Engine final : platform::App {
         cam.setFirstPersonEye(player->firstPersonEye);
         cam.setThirdPersonDistance(player->thirdPersonDistance);
         cam.setThirdPersonHeight(player->thirdPersonHeight);
+        // Прицел от третьего лица — выше середины: угол — от угла обзора
+        // этой камеры (CROSSHAIR_RAISE).
+        player->thirdPersonAimRaise = player::crosshairRaiseAngle(cam.fov());
         cam.setHeadBob(player->bobPhase, player->bobAmount);
         // Отдача камеры: игрок за кадр уже узнал и о своём попадании,
         // и о своей боли — камере остаётся забрать накопленное.
@@ -3592,7 +3654,7 @@ struct Engine final : platform::App {
         // разойтись с текущим миром уже не может.
         cam.setWorldSeed(worldSeed);
 
-        cam.followTarget(*world, player->aimDir());
+        cam.followTarget(*world, player->lookDir());
 
         // Phase 14: audio update
         {
@@ -4831,6 +4893,7 @@ extern "C" void android_main(android_app* app) {
     LOGI(" Galdhold: android_main (Phase 1-15)");
 #ifdef VOXEL_BUILD_SHA
     LOGI(" сборка: %s", VOXEL_BUILD_SHA);
+    LOGI(" версия: %s", BUILD_VERSION);
 #endif
     LOGI("================================================");
     if (crash::logPath()[0]) LOGI("журнал: %s", crash::logPath());
@@ -4969,6 +5032,7 @@ int main(int argc, char** argv) {
     LOGI(" Galdhold: компьютер (SDL3)");
 #ifdef VOXEL_BUILD_SHA
     LOGI(" сборка: %s", VOXEL_BUILD_SHA);
+    LOGI(" версия: %s", BUILD_VERSION);
 #endif
     LOGI(" ассеты: %s, данные: %s", assetsDir.c_str(), data.c_str());
     LOGI("================================================");

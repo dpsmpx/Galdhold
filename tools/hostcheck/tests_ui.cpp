@@ -4298,6 +4298,19 @@ void testMainMenuNavigation() {
         // Полоса меню оставляет мир видимым.
         std::snprintf(m, sizeof(m), "%s: полоса меню не шире двух третей экрана", sz.name);
         check(L.panel.w <= (f32)sz.w * 0.67f || sz.w <= 700, m);
+        // Версия (CLAUDE.md, «Версия игры») — в ряду правовой кнопки,
+        // правее полосы, на экране, никого не накрывает, и
+        // «2026.10.08.21» в неё влезает служебной ступенью шрифта, не
+        // ужимаясь.
+        bool vOk = L.version.w > 0.f && L.version.x >= L.panel.w &&
+                   L.version.y == L.legal.y &&
+                   L.version.x + L.version.w <= (f32)sz.w + 0.5f &&
+                   L.version.y + L.version.h <= (f32)sz.h + 0.5f;
+        for (u32 i = 0; i < all.size(); ++i)
+            if (rectsOverlap(L.version, all[i])) vOk = false;
+        if (rig.sys.textWidth("2026.10.08.21", ui::theme::TEXT_CAPTION) > L.version.w) vOk = false;
+        std::snprintf(m, sizeof(m), "%s: версия — мелко внизу полосы, никого не накрывает", sz.name);
+        check(vOk, m);
     }
 
     UiRig rig(2400, 1080, 420);
@@ -6659,6 +6672,23 @@ void testMenuToMenuKeepsBackdrop() {
         settle();
         check(!rig.sys.frameVertices().empty() && rig.sys.frameVertices().back().a > 0,
               (std::string(names[i]) + ": через 120 мс содержимое видно").c_str());
+    }
+
+    // Экраны со своим затемнением, без листа меню: новый мир и снимок
+    // мира. С них на экран меню — тоже без проявления с нуля (находка
+    // проверяющего, 6 октября 2026: «новый мир» → «миры» показывал живой
+    // мир главного меню на 120 мс).
+    const struct { ui::Screen from, to; const char* what; } own[] = {
+        { ui::Screen::NewWorld, ui::Screen::Worlds, "новый мир → миры" },
+        { ui::Screen::IsoSnapshot, ui::Screen::Settings, "снимок мира → настройки" },
+    };
+    for (const auto& o : own) {
+        open(o.from);
+        settle();
+        f = open(o.to);
+        check(f.scrim && f.scrimA == ui::theme::ALPHA_SCRIM && f.sheetA == ui::theme::ALPHA_PANEL,
+              (std::string(o.what) + ": затемнение и лист с первого кадра целиком").c_str());
+        settle();
     }
 
     // Экран → игра: затемнения нет с первого кадра.

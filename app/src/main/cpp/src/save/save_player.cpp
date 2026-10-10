@@ -10,6 +10,7 @@
 #include "../combat/components.h"
 #include "../progression/progression.h"
 #include "../progression/skill_tree.h"
+#include "../progression/abilities.h"
 #include "../quests/quest.h"
 #include "../quests/story.h"
 #include "../factions/faction.h"
@@ -81,6 +82,7 @@ void writeQuest(ByteWriter& w, const quests::Quest& q) {
     w.writeU8(q.rewards.itemCount);
     w.writeI32(q.rewards.reputationDelta);
     w.writeU8((u8)q.rewards.reputationFaction);
+    w.writeU8(q.rewards.ability);
 }
 
 bool readQuest(ByteReader& r, quests::Quest& q) {
@@ -132,6 +134,8 @@ bool readQuest(ByteReader& r, quests::Quest& q) {
     u8 rewardFaction = 0;
     if (!r.u8v(rewardFaction)) return false;
     q.rewards.reputationFaction = (factions::FactionId)rewardFaction;
+    if (!r.u8v(q.rewards.ability)) return false;
+    if (q.rewards.ability & ~progression::ABILITY_ALL) return false;
     return true;
 }
 
@@ -285,6 +289,15 @@ void serializePlayer(ByteWriter& w, ecs::Registry& reg, ecs::Entity player) {
     {
         const auto* dc = reg.get<ecs::DeathCount>(player);
         w.varU32(dc ? dc->value : 0u);
+    }
+
+    // Полученные способности и первое проявление Резонанса. Без них
+    // загрузка отнимала бы выданное стражем и главами, и всплеск
+    // случался бы снова.
+    {
+        const auto* ab = reg.get<progression::Abilities>(player);
+        w.writeU8(ab ? ab->known : 0u);
+        w.writeU8(ab && ab->resonanceAwoken ? 1u : 0u);
     }
 
     serializeInventory(w, reg, player);
@@ -577,6 +590,19 @@ bool deserializePlayer(ByteReader& r, ecs::Registry& reg, ecs::Entity player) {
             dc = reg.get<ecs::DeathCount>(player);
         }
         if (dc) dc->value = deaths;
+    }
+
+    {
+        u8 known = 0, awoken = 0;
+        if (!r.u8v(known) || !r.u8v(awoken)) return false;
+        if (known & ~progression::ABILITY_ALL) return false;
+        auto* ab = reg.get<progression::Abilities>(player);
+        if (!ab) {
+            reg.add(player, progression::Abilities{});
+            ab = reg.get<progression::Abilities>(player);
+        }
+        // Сказанное до загрузки не повторяется: свежих нет.
+        if (ab) *ab = progression::Abilities{ known, awoken != 0 };
     }
 
     if (!deserializeInventory(r, reg, player)) return false;
