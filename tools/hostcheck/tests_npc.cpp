@@ -2856,7 +2856,7 @@ void testGuardTeaches() {
 }
 
 void testStartVillageRaid() {
-    group("деревня в беде: нападение у околицы, один раз на мир");
+    group("деревня в беде: нападение у околицы, одно отбитое на мир");
 
     world::blocks();
     items::items();
@@ -2931,6 +2931,69 @@ void testStartVillageRaid() {
         mobs::Spawner back;
         save::ByteReader r(w.data());
         check(save::deserializeSprung(r, &back) && back.raidHappened(seed), "сработавшее пишется в сохранение");
+
+        // ---- 5. Прошёл мимо — никто не пал: не отбито ----
+        //
+        // Участник ушёл, твари нападения оказались дальше
+        // DESPAWN_RADIUS от всех, деспавн их убрал. Это не победа:
+        // страж не зовёт, ключ цел, и при новом подходе деревня снова
+        // в беде (находка проверяющего контрольной точки #173). Уход —
+        // настоящий деспавн спавнера, а не destroy из проверки.
+        const glm::vec3 farAway = c + glm::vec3(mobs::Spawner::RAID_TRIGGER + 60.f, 0.f, 0.f);
+        auto walkAway = [&](mobs::Spawner& s, ecs::Registry& rg, ecs::Entity who,
+                            const std::vector<ecs::Entity>& pack) {
+            bool gone = false;
+            for (int i = 0; i < 20 && !gone; ++i) {
+                s.update(world, rg, sim::one({ who, farAway }), day, seed, 0.6f);
+                gone = true;
+                for (ecs::Entity e : pack) if (rg.alive(e)) gone = false;
+            }
+            // Ещё такт: досмотр видит пропажу на следующем.
+            s.update(world, rg, sim::one({ who, farAway }), day, seed, 0.6f);
+            return gone;
+        };
+        {
+            mobs::Spawner lost;
+            ecs::Registry reg3;
+            const ecs::Entity pe3 = reg3.create();
+            reg3.add(pe3, ecs::Transform{ near });
+            lost.update(world, reg3, sim::one({ pe3, near }), day, seed, 0.6f);
+            const std::vector<ecs::Entity> pack = lost.raidMobs();
+            check(!pack.empty(), "ещё одно нападение — проверить уход");
+            mobs::Spawner midSave;
+            midSave.setSprungKeys(lost.sprungKeys());
+            check(!midSave.raidHappened(seed), "сохранение посреди нападения его не сжигает");
+            check(walkAway(lost, reg3, pe3, pack), "ушёл — деспавн убрал тварей нападения");
+            check(lost.raidMobs().empty() && !lost.takeRaidEnded() && !lost.raidHappened(seed),
+                  "ушли, никто не пал, — не отбито: страж не зовёт, ключ цел");
+            lost.update(world, reg3, sim::one({ pe3, near }), day, seed, 0.6f);
+            check(lost.raidAlive(reg3) > 0, "вернулся — деревня снова в беде");
+        }
+
+        // ---- 6. Одна пала, остальные ушли — отбито ----
+        //
+        // Стража или участник убили одну тварь, остальных убрал
+        // деспавн. Временный выбор (TODO.md, «Решения, требующие
+        // автора»): отбито — иначе стаю можно звать снова и снова,
+        // убивая часть и давая остальным уйти.
+        {
+            mobs::Spawner part;
+            ecs::Registry reg4;
+            const ecs::Entity pe4 = reg4.create();
+            reg4.add(pe4, ecs::Transform{ near });
+            part.update(world, reg4, sim::one({ pe4, near }), day, seed, 0.6f);
+            const std::vector<ecs::Entity> pack = part.raidMobs();
+            check(pack.size() >= 2, "нападение из нескольких тварей");
+            if (pack.size() >= 2) {
+                if (auto* h = reg4.get<ecs::Health>(pack[0])) h->current = 0.f;
+                part.update(world, reg4, sim::one({ pe4, near }), day, seed, 0.6f);
+                check(!part.takeRaidEnded() && part.raidMobs().size() == pack.size() - 1,
+                      "одна пала — нападение ещё идёт");
+                walkAway(part, reg4, pe4, pack);
+                check(part.raidMobs().empty() && part.takeRaidEnded() && part.raidHappened(seed),
+                      "одна пала, остальные ушли — отбито, ключ сгорел");
+            }
+        }
     }
     jobs::gJobs.stop();
 }
