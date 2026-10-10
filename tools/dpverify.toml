@@ -68,7 +68,7 @@ probe = ["dpkg", "-s", "libclang-rt-dev"]
 # В корне — только точки входа и файлы сборки (CLAUDE.md, «Где лежат не-кодовые файлы»).
 # Растровых картинок (текстур, спрайтов, иконок) нет и не будет: preset "raster" ловит их по
 # расширению и по сигнатуре; содержимое APK и архива Windows — check_raster.py --apk и --zip.
-root_allow = [".gitignore", "CLAUDE.md", "Doxyfile", "LICENSE", "LICENSE_ru", "README.md", "TODO.md",
+root_allow = [".gitignore", "CLAUDE.md", "CLAUDE_AGENT_TASKS.md", "Doxyfile", "LICENSE", "LICENSE_ru", "README.md", "TODO.md",
               "build.gradle", "build_gradle.sh", "gradle.properties", "gradlew", "gradlew.bat", "settings.gradle"]
 required = ["docs/PROCESS.md", "docs/ORIGINALITY.md", "app/src/main/legal/THIRD_PARTY_NOTICES.txt"]
 forbid = [
