@@ -441,12 +441,23 @@ void testPresentationRuns() {
             const u32 flintBefore = countOf(items::ITEM_FLINT_PICKAXE);
             P.go((u32)present::Beat::Crafting);
             arrive();
-            live(12.f);
-            std::snprintf(m, sizeof(m), "кремнёвых кирок у героя: было %u, стало %u",
-                          flintBefore, countOf(items::ITEM_FLINT_PICKAXE));
+            f32 craftClosest = 1e9f;
+            for (int k = 0; k < 30 * 12; ++k) {
+                step();
+                const glm::vec3 hp = P.hero().controller.state().position;
+                craftClosest = std::min(craftClosest, glm::length(glm::vec2(hp.x, hp.z) - present::CRAFT_STAND));
+            }
+            std::snprintf(m, sizeof(m), "кремнёвых кирок у героя: было %u, стало %u (к месту ремесла подходил на %.2f)",
+                          flintBefore, countOf(items::ITEM_FLINT_PICKAXE), (double)craftClosest);
             check(countOf(items::ITEM_FLINT_PICKAXE) > flintBefore, m);
 
             // ---- Предметы: выложены на стол броском из сумки ----
+            auto benchInBag = [&]() {
+                u32 n = 0;
+                for (u32 k = 0; k < present::BENCH_COUNT; ++k) n += countOf(present::BENCH_ITEMS[k]);
+                return n;
+            };
+            const u32 bagBefore = benchInBag();
             P.go((u32)present::Beat::Items);
             arrive();
             f32 closest = 1e9f;
@@ -476,8 +487,9 @@ void testPresentationRuns() {
             }
             const glm::vec3 hp = P.hero().controller.state().position;
             std::snprintf(m, sizeof(m), "у стола лежит предметов: %u (всего %u:%s; герой у (%.1f %.1f %.1f), "
-                          "к месту у стола подходил на %.1f)",
-                          lying, anywhere, spots.c_str(), (double)hp.x, (double)hp.y, (double)hp.z, (double)closest);
+                          "к месту у стола подходил на %.2f; для стола в сумке было %u, стало %u)",
+                          lying, anywhere, spots.c_str(), (double)hp.x, (double)hp.y, (double)hp.z, (double)closest,
+                          bagBefore, benchInBag());
             check(lying >= 3, m);
 
             // ---- Бой: тварь пришла сама, герой бьётся ----
