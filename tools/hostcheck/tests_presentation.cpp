@@ -349,6 +349,12 @@ void testPresentationRuns() {
                         }
                         std::printf("    карта z %+3d: %s\n", z, row.c_str());
                     }
+                    for (i32 z = -18; z <= -6; ++z) {
+                        std::string row;
+                        for (i32 x = 30; x <= 62; ++x)
+                            row += " " + std::to_string(P.world().generator().surfaceHeight(x, z));
+                        std::printf("    высота z %+3d, x 30..62:%s\n", z, row.c_str());
+                    }
                 }
             }
 
