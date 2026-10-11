@@ -32,7 +32,14 @@ constexpr f32 RISE_TOP = 1.40f;
 /// Перелёт идёт над твёрдым с таким запасом, блоков.
 constexpr f32 FLIGHT_CLEAR = 1.5f;
 /// Выше этого перелёт над препятствием не поднимается.
-constexpr f32 FLIGHT_LIFT_MAX = 40.f;
+constexpr f32 FLIGHT_LIFT_MAX = 24.f;
+/// Как быстро подъём перелёта растёт в пути, блоков в секунду: конец
+/// пути движется за целью, и новое препятствие на пути не подбрасывает
+/// камеру скачком.
+constexpr f32 FLIGHT_LIFT_GROW = 8.f;
+/// Над камерой в кадре — столько воздуха, блоков: под свесом кровли
+/// она не встаёт, и перелёт к ней не задевает кровлю дугой.
+constexpr f32 HEADROOM = 2.f;
 /// Точек пути, по которым ищется препятствие.
 constexpr int FLIGHT_PROBES = 16;
 
@@ -248,10 +255,12 @@ void Director::place(world::ChunkManager& world, ecs::Registry& reg, const Cast&
                 const f32 rise = (f32)k * RISE_STEP;
                 // Чуть дальше глаза: камера — не точка, и блок вплотную
                 // к ней лезет в кадр.
-                if (!physics::raycastVoxels(world, out.look, dirAt(rise), len + 0.4f).hit) {
-                    need = rise;
-                    break;
-                }
+                const glm::vec3 d = dirAt(rise);
+                if (physics::raycastVoxels(world, out.look, d, len + 0.4f).hit) continue;
+                if (physics::raycastVoxels(world, out.look + d * len, glm::vec3(0.f, 1.f, 0.f), HEADROOM).hit)
+                    continue;
+                need = rise;
+                break;
             }
             const f32 goal = need < 0.f ? (f32)RISE_STEPS * RISE_STEP : need;
             if (fresh || goal > rise_) rise_ = goal;
@@ -290,12 +299,13 @@ void Director::frame(world::ChunkManager& world, ecs::Registry& reg, const Cast&
 
         v.eye = glm::mix(from_.eye, to.eye, u);
         // Дугой вверх, как в сценарии, — и не ниже того, что стоит на
-        // пути: скалы, дома, холма. Подъём за перелёт только растёт:
-        // конец пути движется, и камера не ныряет вниз, найдя путь
-        // чуть ниже.
+        // пути: скалы, дома, холма. Подъём считается в начале
+        // перелёта; дальше конец пути движется за целью, и подъём только
+        // растёт, и не скачком (FLIGHT_LIFT_GROW).
         const f32 dist = glm::length(to.eye - from_.eye);
-        if (start) lift_ = 0.f;
-        lift_ = std::max({ lift_, std::clamp(dist * 0.18f, 0.f, 18.f), clearLift(world, from_.eye, to.eye) });
+        const f32 lift = std::max(std::clamp(dist * 0.18f, 0.f, 18.f), clearLift(world, from_.eye, to.eye));
+        if (start) lift_ = lift;
+        else if (lift > lift_) lift_ = std::min(lift, lift_ + FLIGHT_LIFT_GROW * dt);
         v.eye.y += lift_ * arcAt(s01);
 
         // Взгляд поворачивается углом по кратчайшей дуге, а не ведётся
