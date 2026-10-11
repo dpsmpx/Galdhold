@@ -192,6 +192,14 @@ BuildingPlan housePlan(const TerrainGenerator& terrain, i32 wx, i32 wz, i32 w, i
     plan.level(wx - 1, wz - 1, wx + w, wz + d, surf);
     if (sh.porch || sh.awning || sh.forge) levelBox(0, -2, W - 1, -1);
     plan.fill({ wx - 1, surf - 1, wz - 1 }, { wx + w, surf - 1, wz + d }, STONE);
+    // Склон: пол — по земле в середине (участки — villagePlots), и под
+    // низким краем ровнять пришлось бы насыпью. Там встаёт каменный
+    // цоколь до земли — тяжёлое внизу, как у стены.
+    i32 low = surf - 1;
+    for (const glm::ivec2 q : { glm::ivec2{ wx - 1, wz - 1 }, glm::ivec2{ wx + w, wz - 1 },
+                                glm::ivec2{ wx - 1, wz + d }, glm::ivec2{ wx + w, wz + d } })
+        low = std::min(low, terrain.surfaceHeight(q.x, q.y));
+    if (low < surf - 1) plan.fill({ wx - 1, low, wz - 1 }, { wx + w, surf - 2, wz + d }, STONE);
 
     // ---- Стены ----
     box(0, 0, W - 1, 0, surf, top, sh.wall);
