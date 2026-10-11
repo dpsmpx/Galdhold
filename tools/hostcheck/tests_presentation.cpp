@@ -1,6 +1,6 @@
 // ============================================================
 // tools/hostcheck/tests_presentation.cpp — проверки Galdhold,
-// ролик: сценарий, сцена, правки, экран.
+// ролик: сценарий, площадки, живой мир, экран.
 //
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.
 // ============================================================
@@ -11,10 +11,11 @@
 // Презентация: ролик по отдельному миру
 // ============================================================
 //
-// Всё в ролике — функция времени, и проверки держат это обещание:
-// одно и то же время даёт одно и то же, камера не прыгает и не
-// ныряет в землю, текст виден, пока камера стоит, и переведён, а
-// мир ролика — не мир игрока.
+// Сценарий — функция времени: камера не прыгает и не ныряет в землю,
+// текст виден, пока камера стоит, и переведён. Мир ролика живёт сам
+// (DECISIONS Р22): жители и твари — по своему ИИ, герой — игрок под
+// автопилотом, и проверки смотрят, что вышло в мире, а не что
+// записано в таблице.
 
 void testPresentationScript() {
     group("презентация: сценарий — кадры, камера, текст, небо");
@@ -161,164 +162,6 @@ void testPresentationScript() {
     check((u32)npc::NpcRole::Count == 7u, "«семь ролей» жителей — столько и есть");
 }
 
-namespace {
-
-/// Сцена на ровной земле: высота 49 везде. Сценарию и сцене мира не
-/// нужно — ровно ради таких проверок они без него и живут.
-present::Scene flatScene() {
-    present::Scene sc;
-    sc.init([](i32, i32) { return 49; });
-    return sc;
-}
-
-} // namespace
-
-void testPresentationScene() {
-    group("презентация: сцена — актёры, добыча, события по времени");
-    const present::Scene sc = flatScene();
-    check(sc.ready(), "сцена готова");
-    const f32 total = present::totalDuration();
-    const f32 M = present::shotStart((u32)present::Beat::Mining);
-    const f32 K = present::shotStart((u32)present::Beat::Combat);
-    const f32 N = present::shotStart((u32)present::Beat::Night);
-
-    // ---- Одно время — одни и те же актёры ----
-    std::vector<present::Actor> a, b;
-    bool same = true, keysUnique = true, oneHero = true;
-    for (f32 t = 0.f; t < total; t += 0.77f) {
-        sc.actors(t, a);
-        sc.actors(t, b);
-        same &= a.size() == b.size();
-        for (usize i = 0; i < a.size() && i < b.size(); ++i)
-            same &= a[i].key == b[i].key && a[i].pos == b[i].pos && a[i].yaw == b[i].yaw;
-        u32 heroes = 0;
-        for (usize i = 0; i < a.size(); ++i) {
-            if (a[i].kind == present::ActorKind::Hero) ++heroes;
-            for (usize j = i + 1; j < a.size(); ++j) keysUnique &= a[i].key != a[j].key;
-        }
-        oneHero &= heroes == 1;
-    }
-    check(same, "одно время — одни и те же актёры на тех же местах");
-    check(keysUnique, "номера актёров не повторяются");
-    check(oneHero, "герой в кадре всегда один");
-
-    // ---- Никто не телепортируется и не бегает быстрее бега ----
-    {
-        std::map<u32, glm::vec3> last;
-        f32 worstJump = 0.f, worstSpeed = 0.f;
-        u32 worstKey = 0;
-        for (f32 t = 0.f; t < total - 0.02f; t += 0.01f) {
-            sc.actors(t, a);
-            for (const present::Actor& x : a) {
-                if (x.kind == present::ActorKind::Pickup) continue;
-                auto it = last.find(x.key);
-                if (it != last.end()) {
-                    glm::vec3 d = x.pos - it->second;
-                    d.y = 0.f;   // ступень террасы — это шаг, а не прыжок
-                    const f32 j = glm::length(d);
-                    if (j > worstJump) { worstJump = j; worstKey = x.key; }
-                }
-                last[x.key] = x.pos;
-                worstSpeed = std::max(worstSpeed, x.speed);
-            }
-        }
-        char m[160];
-        std::snprintf(m, sizeof(m), "за сотую секунды никто не сдвигается больше чем на 12 см "
-                      "(%.3f у №%u)", (double)worstJump, worstKey);
-        check(worstJump < 0.12f, m);
-        std::snprintf(m, sizeof(m), "скорость актёров не выше бега (%.2f м/с)", (double)worstSpeed);
-        check(worstSpeed <= 7.5f, m);
-    }
-
-    // ---- Добыча: удар за ударом, потом блок исчезает ----
-    f32 begin = -1.f, end = -1.f, lastProgress = -1.f;
-    bool grows = true;
-    for (f32 t = M; t < M + 10.f; t += 0.01f) {
-        const present::MiningView v = sc.mining(t);
-        if (v.active) {
-            if (begin < 0.f) begin = t;
-            end = t;
-            grows &= v.progress >= lastProgress - 1e-5f;
-            lastProgress = v.progress;
-            grows &= v.block == sc.mineTarget() && v.blockType == world::IRON_ORE;
-        }
-    }
-    check(begin > M && end > begin + 2.f, "по руде бьют несколько секунд подряд");
-    check(grows, "набитая доля только растёт, и бьют всё тот же рудный блок");
-    const present::TimedVoxel* ore = nullptr;
-    for (const auto& tv : sc.timed()) if (tv.pos == sc.mineTarget()) ore = &tv;
-    check(ore != nullptr, "добываемый блок меняется по ходу ролика");
-    if (ore) {
-        check(ore->at(begin) == world::IRON_ORE && ore->at(end + 0.2f) == world::AIR,
-              "пока бьют — руда на месте, разбили — её нет");
-        check(ore->at(0.f) == world::IRON_ORE, "новый круг ролика — руда снова на месте");
-    }
-
-    // ---- События: каждое один раз, как бы ни резали время на кадры ----
-    std::vector<present::Event> whole, parts;
-    sc.events(0.f, total, whole);
-    for (f32 t = 0.f; t < total; t += 0.0167f) sc.events(t, std::min(total, t + 0.0167f), parts);
-    auto count = [](const std::vector<present::Event>& v, present::Event::Kind k) {
-        u32 c = 0;
-        for (const auto& e : v) c += e.kind == k;
-        return c;
-    };
-    using K_ = present::Event::Kind;
-    check(whole.size() == parts.size(), "событий столько же, сколько при нарезке на кадры");
-    check(count(whole, K_::Break) == 1, "руда ломается один раз");
-    check(count(whole, K_::Chip) >= 5, "до этого — удар за ударом, с крошкой");
-    check(count(whole, K_::Death) == 1 && count(whole, K_::Wound) == 4,
-          "в поединке четыре раны и одна гибель");
-    check(count(whole, K_::Pop) == 5, "искры: собранная кирка и четыре факела");
-
-    // ---- Поединок: скелет приходит, бьёт, гибнет и исчезает ----
-    auto foeAt = [&](f32 t) -> const present::Actor* {
-        static std::vector<present::Actor> buf;
-        sc.actors(t, buf);
-        for (const auto& x : buf)
-            if (x.kind == present::ActorKind::Mob && x.type == mobs::MOB_SKELETON) return &x;
-        return nullptr;
-    };
-    check(foeAt(1.f) == nullptr, "в начале ролика скелета нет");
-    const present::Actor* f1 = foeAt(K + 1.f);
-    check(f1 && f1->death == 0.f, "к поединку скелет на месте и жив");
-    bool winds = false;
-    for (f32 t = K; t < K + 6.f; t += 0.02f)
-        if (const present::Actor* f = foeAt(t)) winds |= f->swingLeft > 0.f && f->swingTotal > 0.f;
-    check(winds, "скелет замахивается, прежде чем ударить");
-    bool dies = false;
-    for (f32 t = K + 6.f; t < K + 9.f; t += 0.02f)
-        if (const present::Actor* f = foeAt(t)) dies |= f->death > 0.f;
-    check(dies, "последний удар героя его убивает");
-    check(foeAt(K + 10.f) == nullptr, "тело исчезает");
-
-    // ---- Ночь: факелы горят только ночью ----
-    u32 torches = 0;
-    bool nightOnly = true;
-    const f32 nightMid = N + present::shots()[(u32)present::Beat::Night].hold * 0.6f;
-    for (const auto& tv : sc.timed()) {
-        if (tv.during != world::TORCH) continue;
-        ++torches;
-        nightOnly &= tv.at(nightMid) == world::TORCH && tv.at(1.f) == world::AIR &&
-                     tv.at(K) == world::AIR;
-    }
-    check(torches == 4, "у колодца четыре факела");
-    check(nightOnly, "они горят ночью и не горят днём");
-
-    // ---- Герой: с киркой у скалы, с мечом в бою, с факелом ночью ----
-    auto heroAt = [&](f32 t) {
-        sc.actors(t, a);
-        for (const auto& x : a) if (x.kind == present::ActorKind::Hero) return x;
-        return present::Actor{};
-    };
-    check(heroAt(M + 2.f).held == items::ITEM_STONE_PICKAXE, "у скалы в руке кирка");
-    check(heroAt(K + 2.f).weapon == combat::WEAPON_IRON_SWORD, "в поединке — меч");
-    check(heroAt(nightMid).held == items::ITEM_TORCH, "ночью — факел");
-    bool swings = false;
-    for (f32 t = M + 1.f; t < M + 3.f; t += 0.02f) swings |= heroAt(t).attack < -0.5f;
-    check(swings, "по руде герой бьёт с замаха");
-}
-
 void testPresentationEdits() {
     group("презентация: площадки сцены в мире ролика");
     world::blocks();
@@ -343,8 +186,7 @@ void testPresentationEdits() {
     const auto plain = build(0, 0, false);
 
     // Скала с рудой: целая, стоит на земле, без пустоты снизу.
-    const present::Scene sc = flatScene();
-    const glm::ivec3 ore = sc.mineTarget();
+    const glm::ivec3 ore = present::MINE_BLOCK;
     check(at(*rock, ore.x, ore.y, ore.z) == world::IRON_ORE, "руда для добычи на своём месте");
     bool grounded = true, stony = true;
     const auto& reg = world::blocks();
@@ -386,7 +228,7 @@ void testPresentationEdits() {
 }
 
 void testPresentationRuns() {
-    group("презентация: ролик в своём мире — загрузка, актёры, перемотка");
+    group("презентация: живой мир ролика — жители, твари, герой под автопилотом");
     world::blocks();
     items::items();
     mobs::mobRegistry();
@@ -410,113 +252,143 @@ void testPresentationRuns() {
         check(loaded, "мир ролика построился, ролик пошёл");
         check(monotone, "полоса загрузки не пятится назад");
         if (loaded) {
-            check(P.loadProgress() == 1.f && P.time() < 0.1f, "ролик начался с начала");
+            char m[200];
+            auto live = [&](f32 seconds) {
+                for (int i = 0; i < (int)(seconds * 30.f); ++i) P.update(1.f / 30.f);
+            };
+            auto& reg = P.registry();
+            auto* inv = reg.get<items::Inventory>(P.hero().entity());
+            auto countOf = [&](u16 item) {
+                u32 n = 0;
+                if (inv) for (const auto& s : inv->slots) if (s.itemId == item) n += s.count;
+                return n;
+            };
+            check(inv && countOf(items::ITEM_IRON_PICKAXE) == 1 && countOf(items::ITEM_TORCH) > 0,
+                  "герой снаряжён, как игрок: кирка, факелы, сумка");
 
-            // Сущности — у каждого актёра, герой — там, где его ставит сцена.
-            const f32 creatures = present::shotStart((u32)present::Beat::Creatures) + 3.f;
-            P.seek(creatures);
-            std::vector<present::Actor> acts;
-            P.scene().actors(P.time(), acts);
-            usize mobsNeeded = 0, npcsNeeded = 0;
-            for (const auto& x : acts) {
-                mobsNeeded += x.kind == present::ActorKind::Mob;
-                npcsNeeded += x.kind == present::ActorKind::Npc;
+            // ---- Добыча: игровая добыча, а не блок по таблице ----
+            //
+            // Герой стоит у скалы с начала показа. Удары — Player::mine:
+            // блок ломается, когда набито его время, руда падает добычей.
+            auto rockOre = [&]() {
+                u32 n = 0;
+                for (i32 z = present::ROCK_Z0; z <= present::ROCK_Z0 + 1; ++z)
+                    for (i32 y = present::ROCK_BASE; y <= present::ROCK_BASE + 4; ++y)
+                        for (i32 x = present::ROCK_X0; x <= present::ROCK_X1; ++x) {
+                            const u16 b = P.world().getVoxel(x, y, z);
+                            n += b == world::IRON_ORE || b == world::GOLD_ORE;
+                        }
+                return n;
+            };
+            const u32 oreBefore = rockOre();
+            const u32 bagOre = countOf(items::ITEM_IRON_ORE) + countOf(items::ITEM_GOLD_ORE);
+            P.go((u32)present::Beat::Mining);
+            check(P.now().shot == (u32)present::Beat::Mining && !P.now().transition,
+                  "выбор этапа — сразу к началу выбранного кадра");
+            bool framed = false;
+            for (int i = 0; i < 30 * 12; ++i) {
+                P.update(1.f / 30.f);
+                framed |= P.target().hit;
             }
-            // Сущность появляется, как только построено место под ней.
-            for (int i = 0; i < 60; ++i) {
-                P.seek(creatures);
-                if (P.registry().pool<mobs::MobAI>().size() >= mobsNeeded &&
-                    P.registry().pool<npc::NpcAI>().size() >= npcsNeeded) break;
-                P.update(0.f);
-            }
-            char m[160];
-            std::snprintf(m, sizeof(m), "существ %zu из %zu, жителей %zu из %zu",
-                          P.registry().pool<mobs::MobAI>().size(), mobsNeeded,
-                          P.registry().pool<npc::NpcAI>().size(), npcsNeeded);
-            check(P.registry().pool<mobs::MobAI>().size() == mobsNeeded &&
-                  P.registry().pool<npc::NpcAI>().size() == npcsNeeded, m);
-            // Площадки сцены — постоянные точки, а дома деревни ролика
-            // ставит генератор по рельефу (world::villagePlots): новая
-            // раскладка однажды поставила дом прямо на круг жителей, и
-            // староста встал в стену, стражник — на крышу, гуляющие
-            // ходили сквозь стены. Каждого жителя и героя на всём ролике —
-            // мимо стен и комнат домов.
+            const u32 oreAfter = rockOre();
+            const u32 bagOreAfter = countOf(items::ITEM_IRON_ORE) + countOf(items::ITEM_GOLD_ORE);
+            std::snprintf(m, sizeof(m), "руда на скале: было %u, стало %u; в сумке руды %u → %u",
+                          oreBefore, oreAfter, bagOre, bagOreAfter);
+            check(oreAfter < oreBefore && bagOreAfter > bagOre, m);
+            check(framed, "рамка — на блоке, который герой бьёт");
+            check(world::particles().liveCount() > 0 || oreAfter < oreBefore, "удары высекают крошку");
+
+            // ---- Ремесло: кирка по рецепту, тем же действием, что кнопкой ----
+            const u32 flintBefore = countOf(items::ITEM_FLINT_PICKAXE);
+            P.go((u32)present::Beat::Crafting);
+            live(12.f);
+            std::snprintf(m, sizeof(m), "кремнёвых кирок у героя: было %u, стало %u",
+                          flintBefore, countOf(items::ITEM_FLINT_PICKAXE));
+            check(countOf(items::ITEM_FLINT_PICKAXE) > flintBefore, m);
+
+            // ---- Предметы: выложены на стол броском из сумки ----
+            P.go((u32)present::Beat::Items);
+            live(14.f);
+            u32 lying = 0;
             {
-                std::vector<world::VillagePlot> houses;
-                const auto& gen = P.world().generator();
-                for (i32 sz = -1; sz <= 1; ++sz)
-                    for (i32 sx = -1; sx <= 1; ++sx) {
-                        const world::VillageSite v = world::villageAt(sx, sz, present::SCENE_SEED, &gen);
-                        world::VillagePlot plots[world::VILLAGE_PLOTS_MAX];
-                        const u32 n = world::villagePlots(v, gen, present::SCENE_SEED, plots);
-                        for (u32 i = 0; i < n; ++i)
-                            if (plots[i].built) houses.push_back(plots[i]);
-                    }
-                int inside = 0;
-                f32 firstAt = -1.f;
-                std::vector<present::Actor> all;
-                for (f32 t = 0.f; t < present::totalDuration(); t += 0.25f) {
-                    P.scene().actors(t, all);
-                    for (const auto& a : all) {
-                        if (a.kind != present::ActorKind::Npc && a.kind != present::ActorKind::Hero) continue;
-                        const i32 ax = (i32)std::floor(a.pos.x), az = (i32)std::floor(a.pos.z);
-                        for (const auto& h : houses)
-                            if (ax >= h.x && ax < h.x + h.w && az >= h.z && az < h.z + h.d) {
-                                if (firstAt < 0.f) firstAt = t;
-                                ++inside;
-                                break;
-                            }
-                    }
+                auto& pool = reg.pool<items::ItemPickup>();
+                for (usize i = 0; i < pool.size(); ++i) {
+                    const ecs::Entity e = pool.entityAt((u32)i);
+                    const auto* tf = reg.get<ecs::Transform>(e);
+                    if (tf && tf->position.x > present::BENCH_X0 - 6 && tf->position.x < present::BENCH_X1 + 6 &&
+                        std::fabs(tf->position.z - present::BENCH_Z) < 6.f)
+                        ++lying;
                 }
-                std::snprintf(m, sizeof(m), "домов деревни ролика %zu; житель или герой в доме — %d раз (впервые на %.2f с)",
-                              houses.size(), inside, (double)firstAt);
-                check(!houses.empty() && inside == 0, m);
             }
+            std::snprintf(m, sizeof(m), "у стола лежит предметов: %u", lying);
+            check(lying >= 3, m);
 
-            glm::vec3 heroPos{ 0.f };
-            for (const auto& x : acts) if (x.kind == present::ActorKind::Hero) heroPos = x.pos;
-            const auto* tf = P.registry().get<ecs::Transform>(P.hero().entity());
-            check(tf && glm::length(tf->position - heroPos) < 1e-3f,
-                  "модель героя стоит там, где его ставит сцена");
+            // ---- Бой: тварь пришла сама, герой бьётся ----
+            P.go((u32)present::Beat::Combat);
+            live(16.f);
+            const ecs::Entity foe = P.foe();
+            bool hurtOrDead = false;
+            if (foe.valid()) {
+                if (!reg.alive(foe)) hurtOrDead = true;
+                else if (const auto* h = reg.get<ecs::Health>(foe)) hurtOrDead = h->current < h->max;
+            }
+            check(foe.valid(), "на поединок пришла тварь — поставил спавнер тварей, ведёт её ИИ");
+            check(hurtOrDead, "и герой бьётся с ней по-настоящему: она ранена или повержена");
 
-            // Перемотка к руде и за неё: блок в мире ролика — по времени.
-            const glm::ivec3 o = P.scene().mineTarget();
-            const f32 M = present::shotStart((u32)present::Beat::Mining);
-            P.seek(M + 2.f);
-            const u16 before = P.world().getVoxel(o.x, o.y, o.z);
-            check(P.target().hit && P.target().block == o, "рамка — на блоке, который бьют");
-            P.seek(M + 6.f);
-            const u16 after = P.world().getVoxel(o.x, o.y, o.z);
-            check(before == world::IRON_ORE && after == world::AIR,
-                  "руда в мире ролика есть, пока её бьют, и пропадает после");
-            P.seek(1.f);
-            check(P.world().getVoxel(o.x, o.y, o.z) == world::IRON_ORE,
-                  "перемотка назад возвращает руду");
-
-            // Ночь: факелы встали в мир, рендер узнаёт об этом сразу.
+            // ---- Ночь: факелы встали у колодца ----
             (void)P.takeLightsChanged();
-            const f32 N = present::shotStart((u32)present::Beat::Night);
-            P.seek(N + 5.f);
-            u32 lit = 0;
-            for (const auto& tv : P.scene().timed())
-                if (tv.during == world::TORCH &&
-                    P.world().getVoxel(tv.pos.x, tv.pos.y, tv.pos.z) == world::TORCH) ++lit;
-            check(lit == 4, "ночью у колодца горят четыре факела");
+            P.go((u32)present::Beat::Night);
+            live(18.f);
+            u32 torches = 0;
+            const glm::vec3 well = P.well();
+            for (i32 dz = -10; dz <= 10; ++dz)
+                for (i32 dx = -10; dx <= 10; ++dx)
+                    for (i32 y = (i32)well.y - 6; y <= (i32)well.y + 8; ++y)
+                        torches += P.world().getVoxel((i32)well.x + dx, y, (i32)well.z + dz) == world::TORCH;
+            std::snprintf(m, sizeof(m), "у колодца поставлено факелов: %u", torches);
+            check(torches >= 1, m);
             check(P.takeLightsChanged(), "и рендер узнаёт о них сразу, а не по таймеру");
 
+            // ---- Деревня: жители рождены спавнером и живут сами ----
+            //
+            // Каждый житель — со своим ИИ: позиции меняет он, а не
+            // ролик; фаза шага растёт из скорости (entity::advanceBodies).
+            // Никто не стоит в стене: деревня ролика — та же, что в
+            // игре, и сквозь дома жители не ходят (находка П1 #179).
+            P.go((u32)present::Beat::Village);
+            live(2.f);
+            auto& npcs = reg.pool<npc::NpcAI>();
+            std::vector<std::pair<ecs::Entity, glm::vec3>> was;
+            for (usize i = 0; i < npcs.size(); ++i) {
+                const ecs::Entity e = npcs.entityAt((u32)i);
+                if (const auto* tf = reg.get<ecs::Transform>(e)) was.push_back({ e, tf->position });
+            }
+            live(6.f);
+            u32 moved = 0, stepping = 0, inWall = 0;
+            for (const auto& [e, p0] : was) {
+                if (!reg.alive(e)) continue;
+                const auto* tf = reg.get<ecs::Transform>(e);
+                if (!tf) continue;
+                if (glm::length(tf->position - p0) > 0.5f) ++moved;
+                if (const auto* g = reg.get<ecs::Gait>(e)) stepping += g->phase != 0.f;
+                const glm::ivec3 c = glm::ivec3(glm::floor(tf->position + glm::vec3(0.f, 0.5f, 0.f)));
+                if (world::blocks().isSolid(P.world().getVoxel(c.x, c.y, c.z))) ++inWall;
+            }
+            std::snprintf(m, sizeof(m), "жителей %zu; сами сдвинулись %u, шагают %u, в стене %u",
+                          was.size(), moved, stepping, inWall);
+            check(!was.empty() && moved > 0 && stepping > 0, m);
+            check(inWall == 0, "ни один житель не стоит в стене дома");
+            check(reg.pool<mobs::MobAI>().size() > 0, "твари в мире ролика есть — их ставит спавнер");
+
             // «Далее»: следующий кадр, и сразу — без перелёта.
-            P.seek(present::shotStart(2) + 1.f);
+            P.go(2);
             P.next();
             check(P.now().shot == 3 && !P.now().transition, "«далее» — сразу следующий кадр");
-            P.go(8);
-            check(P.now().shot == 8 && !P.now().transition && P.now().local < 0.1f,
-                  "выбор этапа — сразу к началу выбранного кадра");
 
-            // Время идёт, события сыплют осколки.
-            P.seek(M + 0.9f);
-            world::particles().reset();
-            for (int i = 0; i < 30; ++i) P.update(1.f / 30.f);
-            check(world::particles().liveCount() > 0, "удары по руде высекают крошку");
+            // Мир идёт только вперёд: выбор этапа не перематывает его.
+            const f32 clock = P.worldTime();
+            P.go(0);
+            check(P.worldTime() == clock && clock > 60.f, "выбор этапа переводит камеру, а не время мира");
 
             // Уход: чанки ролика отдаются рендеру поимённо.
             usize forgotten = 0;

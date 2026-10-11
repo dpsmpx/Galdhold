@@ -1,6 +1,6 @@
 /**
  * @file presentation.h
- * @brief Презентация: ролик по отдельному миру — сцена, герой, камера.
+ * @brief Презентация: ролик по отдельному миру — живой мир, герой, камера.
  *
  * Презентационный режим открывается из главного меню и показывает
  * игру игрокам, которые в неё ещё не играли: одна большая сцена,
@@ -12,28 +12,35 @@
  * В мир игрока ролик не пишет ничего, и после выхода из него от
  * ролика не остаётся ни чанка, ни сущности, ни осколка.
  *
- * Всё, что в кадре движется, выводится из одного числа — времени
- * ролика: кто где стоит, какой блок уже добыт, где рука в замахе.
- * ИИ, физика, спавнеры и бой здесь не работают вовсе, поэтому ролик
- * при каждом запуске одинаков и не зависит от частоты кадров.
+ * Мир ролика живёт тем же тактом, что мир игрока (DECISIONS Р22):
+ * спавнеры тварей и жителей, их ИИ и распорядок дня, физика, лежащие
+ * предметы, снаряды, раны, огонь, походка. Герой — настоящий игрок,
+ * которого ведёт автопилот (autopilot.h) командами игрока. Сценарий
+ * ведёт только камеру, небо и текст; время мира идёт только вперёд.
  *
  * Модуль не знает ни о видеокарте, ни об интерфейсе: камеру по
  * `now()` ставит main.cpp, текст рисует ui::UiSystem.
  */
 #pragma once
 #include "../core/types.h"
+#include "../combat/spatial_hash.h"
 #include "../ecs/registry.h"
 #include "../player/player.h"
+#include "../sim/participants.h"
 #include "../world/chunk_manager.h"
+#include "../world/day_cycle.h"
 #include "../world/precipitation.h"
 #include "../physics/raycast.h"
+#include "autopilot.h"
 #include "scene.h"
 #include "script.h"
 #include <glm/glm.hpp>
 #include <functional>
 #include <memory>
-#include <unordered_map>
 #include <vector>
+
+namespace mobs { class Spawner; }
+namespace npc { class NpcSpawner; }
 
 namespace present {
 
@@ -44,6 +51,9 @@ constexpr i32 LOAD_RADIUS_CHUNKS = 5;
 /// После того как всё построено, меши ещё уезжают в видеопамять по
 /// нескольку за кадр — столько ждём, чтобы ролик не начался с дыр.
 constexpr f32 LOAD_GRACE_S = 0.8f;
+/// Самый длинный шаг такта: долгий кадр (приложение сворачивали) мир
+/// проживает не одним скачком, а не дольше этого.
+constexpr f32 MAX_STEP_S = 0.1f;
 
 class Presentation {
 public:
@@ -58,22 +68,18 @@ public:
     Presentation(const Presentation&) = delete;
     Presentation& operator=(const Presentation&) = delete;
 
-    /// Кадр ролика. Пока мир строится — только подгрузка; потом время
-    /// идёт, и сцена, герой и события догоняют его. Осколки и дождь
-    /// живут вокруг камеры ролика — `now().eye`.
+    /// Кадр ролика. Пока мир строится — только подгрузка; потом мир
+    /// живёт такт за тактом, а камера идёт по сценарию. Осколки и
+    /// дождь — вокруг камеры ролика (`now().eye`).
     void update(f32 dt);
 
-    /// Следующий кадр ролика — кнопкой «Далее». Переход обрывается,
-    /// и камера сразу стоит на следующем месте.
+    /// Следующий кадр сценария — кнопкой «Далее». Камера сразу стоит
+    /// на следующем месте; мир не перематывается — он живёт дальше.
     void next();
 
     /// Сразу к кадру `shot` — кнопкой выбора этапа. Как и «Далее»,
-    /// без перелёта: камера встаёт на начало показа этого кадра.
+    /// переводит камеру и задачу героя, а не время мира.
     void go(u32 shot);
-
-    /// Встать на момент `t` ролика: сцена, воксели и актёры — ровно
-    /// такие, как в этот момент. Для проверок и перемотки.
-    void seek(f32 t);
 
     /// Выгрузить из рендера все чанки ролика — перед тем как ролик
     /// уничтожат.
@@ -82,16 +88,17 @@ public:
     bool loading() const { return loading_; }
     /// Доля готовности мира, 0..1.
     f32  loadProgress() const { return loadProgress_; }
-    /// Время ролика, секунды от начала круга.
+    /// Время сценария: секунды от начала его круга (камера, текст).
     f32  time() const { return t_; }
+    /// Время мира ролика: секунды с начала показа, только вперёд —
+    /// вода, трава и искры качаются по нему.
+    f32  worldTime() const { return clock_; }
     /// Камера, небо и текст в этот момент.
     const Sample& now() const { return now_; }
-    const Scene& scene() const { return scene_; }
 
-    /// Изменился ли светящийся блок (факел зажёгся или погас) с
+    /// Изменился ли светящийся блок (факел встал или пропал) с
     /// прошлого вопроса. Рендер тогда пересобирает список светильников
-    /// сразу, а не по своему таймеру: иначе факел загорался бы с
-    /// опозданием до секунды.
+    /// сразу, а не по своему таймеру.
     bool takeLightsChanged() {
         const bool c = lightsChanged_;
         lightsChanged_ = false;
@@ -102,47 +109,45 @@ public:
     ecs::Registry&        registry() { return reg_; }
     player::Player&       hero()     { return hero_; }
     world::Precipitation& precip()   { return precip_; }
+    const world::DayCycle& day() const { return day_; }
+    /// Где колодец деревни ролика (по генератору, world::villageAt).
+    glm::vec3 well() const { return well_; }
+    /// Тварь поединка, если позвана и ещё есть.
+    ecs::Entity foe() const { return pilot_.foe(); }
 
-    /// Блок, по которому бьёт герой, — для рамки (или пусто).
+    /// Блок под прицелом героя, когда он его бьёт, — для рамки.
     physics::RayHit target() const;
-
 
 private:
     void updateLoading(f32 dt);
-    /// Время перешло от `from` к `to` (оба в пределах круга): события
-    /// между ними, воксели, актёры, добыча.
-    void advance(f32 from, f32 to, bool fireEvents);
-    void applyTimedVoxels();
-    void syncActors();
-    void syncHero(const Actor& a);
-    void syncPuppet(const Actor& a);
-    ecs::Entity spawnPuppet(const Actor& a);
-    void fire(const Event& e);
+    /// Такт живого мира: герой по команде автопилота, затем мир вокруг
+    /// участников — тем же порядком, что в игре (main.cpp).
+    void tick(f32 dt);
+    void steerHero(f32 dt);
+    void callFoe(const glm::vec3& at);
 
     std::unique_ptr<world::ChunkManager> world_;
     ecs::Registry          reg_;
     player::Player         hero_;
     world::Precipitation   precip_;
-    Scene                  scene_;
+    world::DayCycle        day_;
+    combat::SpatialHash    hash_;
+    std::unique_ptr<mobs::Spawner>   spawner_;
+    std::unique_ptr<npc::NpcSpawner> npcSpawner_;
+    Autopilot              pilot_;
+    PilotOutput            plan_;
+    std::vector<sim::ParticipantView> participants_;
+    glm::vec3              well_{ 0.f };
 
     bool loading_ = true;
     f32  loadProgress_ = 0.f;
     f32  waited_ = 0.f;   ///< ближний круг построен столько секунд
     f32  grace_ = 0.f;    ///< задачи мира доделаны столько секунд
     f32  t_ = 0.f;
+    f32  clock_ = 0.f;
     Sample now_{};
     bool lightsChanged_ = false;
-
-    /// Номер актёра → его сущность.
-    struct Puppet {
-        ecs::Entity e;
-        ActorKind   kind;
-        u16         type;
-        bool        seen;   ///< есть в этом кадре
-    };
-    std::unordered_map<u32, Puppet> puppets_;
-    std::vector<Actor> actors_;
-    std::vector<Event> events_;
+    bool mining_ = false;   ///< герой бьёт блок в этом такте
 };
 
 } // namespace present

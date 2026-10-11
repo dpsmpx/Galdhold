@@ -1,0 +1,316 @@
+/**
+ * @file autopilot.cpp
+ * @brief Презентация: герой — игрок под автопилотом (DECISIONS Р22).
+ */
+#include "autopilot.h"
+#include "scene.h"
+#include "../world/chunk_manager.h"
+#include "../world/block_types.h"
+#include "../ecs/components.h"
+#include "../ecs/registry.h"
+#include "../items/inventory.h"
+#include "../items/item_def.h"
+#include "../crafting/recipe.h"
+#include "../mobs/mob_ai.h"
+#include "../mobs/mob_def.h"
+#include "../player/player.h"
+#include <algorithm>
+#include <cmath>
+
+namespace present {
+
+namespace {
+
+/// Ближе — уже на месте.
+constexpr f32 ARRIVE = 0.6f;
+/// Дальше — бегом.
+constexpr f32 SPRINT_FROM = 8.f;
+/// Столько стоять на месте, идя, — и прыгнуть: уступ или куст.
+constexpr f32 STUCK_JUMP = 0.45f;
+/// Достаёт ли рука блок: тот же предел, что у прицела игрока.
+constexpr f32 REACH = 4.5f;
+/// Сколько факелов ставит герой у колодца за ночь.
+constexpr u32 NIGHT_TORCHES = 3;
+
+/// Кирка из кадра «ремесло» — её рецепт и ищется.
+constexpr u16 CRAFTED_TOOL = items::ITEM_FLINT_PICKAXE;
+
+const crafting::Recipe* craftRecipe() {
+    for (const crafting::Recipe& r : crafting::recipes().all())
+        if (r.output.itemId == CRAFTED_TOOL) return &r;
+    return nullptr;
+}
+
+/// Своё место у задачи: у кадра без места — нет.
+bool placeOf(Beat b, const glm::vec3& well, glm::vec2& out) {
+    switch (b) {
+        case Beat::Mining:   out = MINE_STAND;  return true;
+        case Beat::Crafting: out = CRAFT_STAND; return true;
+        case Beat::Items:    out = ITEMS_STAND; return true;
+        case Beat::Combat:   out = DUEL_HERO;   return true;
+        // У колодца, у края его площадки: факелы встают вокруг героя.
+        case Beat::Night:    out = { well.x - 3.5f, well.z - 2.5f }; return true;
+        default:             return false;
+    }
+}
+
+u32 countOf(const items::Inventory& inv, u16 item) {
+    u32 n = 0;
+    for (const items::ItemStack& s : inv.slots)
+        if (s.itemId == item) n += s.count;
+    return n;
+}
+
+/// Положить в сумку, чего в ней не хватает до `want`.
+void topUp(items::Inventory& inv, u16 item, u16 want) {
+    const u32 have = countOf(inv, item);
+    if (have < want) inv.addItem(item, (u16)(want - have));
+}
+
+} // namespace
+
+void Autopilot::equip(world::ChunkManager& world, ecs::Registry& reg, player::Player& hero) {
+    auto* inv = reg.get<items::Inventory>(hero.entity());
+    if (!inv) return;
+    *inv = items::Inventory{};
+    inv->hotbarSlot(SLOT_PICKAXE) = items::ItemStack{ items::ITEM_IRON_PICKAXE, 1 };
+    inv->hotbarSlot(SLOT_SWORD)   = items::ItemStack{ items::ITEM_IRON_SWORD, 1 };
+    inv->hotbarSlot(SLOT_TORCH)   = items::ItemStack{ items::ITEM_TORCH, 32 };
+    for (u32 i = 0; i < BENCH_COUNT; ++i) inv->addItem(BENCH_ITEMS[i], 1);
+    if (const crafting::Recipe* r = craftRecipe())
+        for (const crafting::RecipeIngredient& in : r->inputs) inv->addItem(in.itemId, in.count);
+    // Меч — в руку, как касанием его ячейки на поясе.
+    player::ScreenAction a;
+    a.kind = player::ScreenActionKind::TapHotbar;
+    a.slot = SLOT_SWORD;
+    player::perform({ reg, world }, hero, a);
+}
+
+void Autopilot::begin(Beat beat) {
+    beat_ = beat;
+    crafted_ = false;
+    laid_ = 0;
+    torches_ = 0;
+    timer_ = 0.f;
+    foeCalled_ = false;
+}
+
+bool Autopilot::walkTo(const player::Player& hero, glm::vec2 goal, f32 dt, player::PlayerCommand& c) {
+    const glm::vec3 p = hero.controller.state().position;
+    const glm::vec2 d{ goal.x - p.x, goal.y - p.z };
+    const f32 dist = std::sqrt(d.x * d.x + d.y * d.y);
+    if (dist < ARRIVE) {
+        stuck_ = 0.f;
+        lastPos_ = p;
+        return true;
+    }
+    c.yaw = std::atan2(d.x, d.y);
+    c.pitch = 0.f;
+    c.move = { 0.f, 1.f };
+    if (dist > SPRINT_FROM) c.held |= player::HOLD_SPRINT;
+    // Застрял — уступ или куст на пути: прыгнуть, как прыгнул бы игрок.
+    const glm::vec2 moved{ p.x - lastPos_.x, p.z - lastPos_.z };
+    if (std::sqrt(moved.x * moved.x + moved.y * moved.y) < 0.6f * dt) stuck_ += dt;
+    else stuck_ = std::max(0.f, stuck_ - dt);
+    lastPos_ = p;
+    if (stuck_ > STUCK_JUMP) {
+        c.pressed |= player::PRESS_JUMP;
+        c.held |= player::HOLD_JUMP;
+        stuck_ = 0.f;
+    }
+    return false;
+}
+
+void Autopilot::aimAt(const player::Player& hero, const glm::vec3& at, player::PlayerCommand& c) {
+    const glm::vec3 d = at - hero.aimOrigin();
+    c.yaw = std::atan2(d.x, d.z);
+    c.pitch = std::atan2(d.y, std::sqrt(d.x * d.x + d.z * d.z));
+}
+
+void Autopilot::select(const player::Player& hero, u32 slot, PilotOutput& out) {
+    const auto* inv = hero.registryHandle() ? hero.registryHandle()->get<items::Inventory>(hero.entity()) : nullptr;
+    if (!inv || inv->activeHotbar == slot) return;
+    player::ScreenAction a;
+    a.kind = player::ScreenActionKind::TapHotbar;
+    a.slot = slot;
+    out.actions.push_back(a);
+}
+
+void Autopilot::think(world::ChunkManager& world, ecs::Registry& reg, player::Player& hero,
+                      Beat beat, f32 local, f32 dt, PilotOutput& out) {
+    out = PilotOutput{};
+    if (beat != beat_) begin(beat);
+
+    // У кадра без своего места — к месту следующего: туда герою идти.
+    glm::vec2 goal{ 0.f };
+    Beat task = beat;
+    for (u32 k = 0; k < (u32)Beat::Count && !placeOf(task, well_, goal); ++k)
+        task = (Beat)(((u32)task + 1) % (u32)Beat::Count);
+
+    // Поединок: с тварью, где бы она ни была, — не стоя на месте.
+    if (task == Beat::Combat && beat == Beat::Combat) {
+        duel(reg, hero, local, dt, out);
+        return;
+    }
+    if (!walkTo(hero, goal, dt, out.cmd)) return;
+    if (task != beat) return;   // пришёл заранее — ждёт своего кадра
+
+    switch (beat) {
+        case Beat::Mining:   mine(world, hero, out); break;
+        case Beat::Crafting: craft(hero, dt, out); break;
+        case Beat::Items:    lay(hero, dt, out); break;
+        case Beat::Night:    light(world, hero, dt, out); break;
+        default: break;
+    }
+}
+
+// ------------------------------------------------------------
+// Добыча: кирка в руке, удар по руде, пока не разобьёт
+// ------------------------------------------------------------
+
+void Autopilot::mine(world::ChunkManager& world, player::Player& hero, PilotOutput& out) {
+    select(hero, SLOT_PICKAXE, out);
+    // Руда на грани скалы — ближняя к руке; кончилась — камень скалы.
+    const glm::vec3 eye = hero.aimOrigin();
+    glm::ivec3 best{ 0 };
+    f32 bestScore = 1e9f;
+    for (i32 z = ROCK_Z0; z <= ROCK_Z0 + 1; ++z)
+        for (i32 y = ROCK_BASE; y <= ROCK_BASE + 4; ++y)
+            for (i32 x = ROCK_X0; x <= ROCK_X1; ++x) {
+                const u16 b = world.getVoxel(x, y, z);
+                if (b != world::IRON_ORE && b != world::GOLD_ORE && b != world::STONE) continue;
+                const f32 d = glm::length(glm::vec3(x + 0.5f, y + 0.5f, z + 0.5f) - eye);
+                if (d > REACH) continue;
+                const f32 score = d + (b == world::STONE ? 10.f : 0.f);
+                if (score < bestScore) { bestScore = score; best = { x, y, z }; }
+            }
+    if (bestScore > 1e8f) return;
+    aimAt(hero, glm::vec3(best) + glm::vec3(0.5f), out.cmd);
+    out.cmd.held |= player::HOLD_BREAK;
+}
+
+// ------------------------------------------------------------
+// Ремесло: кирка из сумки — тем же действием, что кнопкой рецепта
+// ------------------------------------------------------------
+
+void Autopilot::craft(player::Player& hero, f32 dt, PilotOutput& out) {
+    timer_ += dt;
+    auto* inv = hero.registryHandle() ? hero.registryHandle()->get<items::Inventory>(hero.entity()) : nullptr;
+    if (!inv) return;
+    // Взглянуть на руки: материалы — в сумке.
+    out.cmd.pitch = -0.5f;
+    out.cmd.yaw = 0.f;
+    const crafting::Recipe* r = craftRecipe();
+    if (!crafted_ && timer_ > 1.2f && r) {
+        // Материалы — то, что герой принёс с собой (их кладёт equip);
+        // в новом круге ролика — снова в сумке.
+        for (const crafting::RecipeIngredient& in : r->inputs) topUp(*inv, in.itemId, in.count);
+        player::ScreenAction a;
+        a.kind = player::ScreenActionKind::Craft;
+        a.recipe = r->id;
+        out.actions.push_back(a);
+        crafted_ = true;
+        timer_ = 0.f;
+        return;
+    }
+    // Сделанное — в руку: на свободную ячейку пояса и выбрать её.
+    if (crafted_ && timer_ > 0.4f) {
+        for (u32 i = 0; i < items::INV_MAIN_SLOTS; ++i)
+            if (inv->at(i).itemId == CRAFTED_TOOL) {
+                player::ScreenAction m;
+                m.kind = player::ScreenActionKind::MoveItem;
+                m.slot = i;
+                m.dst = (i32)(items::INV_HOTBAR_OFFSET + 3);
+                out.actions.push_back(m);
+                break;
+            }
+        if (inv->hotbarSlot(3).itemId == CRAFTED_TOOL) select(hero, 3, out);
+    }
+}
+
+// ------------------------------------------------------------
+// Предметы: выложить на стол из сумки — броском, как игрок
+// ------------------------------------------------------------
+
+void Autopilot::lay(player::Player& hero, f32 dt, PilotOutput& out) {
+    auto* inv = hero.registryHandle() ? hero.registryHandle()->get<items::Inventory>(hero.entity()) : nullptr;
+    if (!inv) return;
+    aimAt(hero, glm::vec3(ITEMS_STAND.x, (f32)BENCH_Y + 1.2f, (f32)BENCH_Z + 0.5f), out.cmd);
+    timer_ += dt;
+    if (laid_ >= BENCH_COUNT || timer_ < 0.6f) return;
+    timer_ = 0.f;
+    const u16 item = BENCH_ITEMS[laid_++];
+    if (countOf(*inv, item) == 0) inv->addItem(item, 1);   // подобрал в прошлом круге — снова в сумке
+    for (u32 i = 0; i < items::INV_TOTAL_SLOTS; ++i)
+        if (inv->at(i).itemId == item && (i < items::INV_HOTBAR_OFFSET)) {
+            player::ScreenAction a;
+            a.kind = player::ScreenActionKind::DropItem;
+            a.slot = i;
+            out.actions.push_back(a);
+            return;
+        }
+}
+
+// ------------------------------------------------------------
+// Бой: тварь приходит сама, герой бьётся и закрывается
+// ------------------------------------------------------------
+
+void Autopilot::duel(ecs::Registry& reg, player::Player& hero, f32 local, f32 dt, PilotOutput& out) {
+    select(hero, SLOT_SWORD, out);
+    // Позвать тварь — заранее, ещё в перелёте камеры: ей идти к герою.
+    if (!foeCalled_ && local > -5.f) {
+        out.callFoe = true;
+        out.foeAt = glm::vec3(DUEL_FOE.x, 0.f, DUEL_FOE.y);
+        foeCalled_ = true;
+    }
+    const bool alive = foe_.valid() && reg.alive(foe_) &&
+                       !(reg.get<ecs::AIAgent>(foe_) && reg.get<ecs::AIAgent>(foe_)->state == ecs::AIAgent::Dead);
+    if (!alive) {
+        walkTo(hero, DUEL_HERO, dt, out.cmd);
+        return;
+    }
+    const auto* tf = reg.get<ecs::Transform>(foe_);
+    if (!tf) return;
+    const glm::vec3 p = hero.controller.state().position;
+    const glm::vec2 d{ tf->position.x - p.x, tf->position.z - p.z };
+    const f32 dist = std::sqrt(d.x * d.x + d.y * d.y);
+    if (dist > 2.2f) walkTo(hero, { tf->position.x, tf->position.z }, dt, out.cmd);
+    aimAt(hero, tf->position + glm::vec3(0.f, 1.f, 0.f), out.cmd);
+    // Тварь замахнулась — закрыться; иначе — бить, когда достаёт.
+    const auto* ai = reg.get<mobs::MobAI>(foe_);
+    const bool threat = ai && ai->swing.windupLeft > 0.f && dist < 3.5f;
+    timer_ += dt;
+    if (threat) {
+        out.cmd.held |= player::HOLD_BLOCK;
+    } else if (dist < 2.8f && timer_ > 0.45f) {
+        out.cmd.pressed |= player::PRESS_ATTACK;
+        timer_ = 0.f;
+    }
+}
+
+// ------------------------------------------------------------
+// Ночь: факел в руке, факелы вокруг себя у колодца
+// ------------------------------------------------------------
+
+void Autopilot::light(world::ChunkManager& world, player::Player& hero, f32 dt, PilotOutput& out) {
+    select(hero, SLOT_TORCH, out);
+    timer_ += dt;
+    if (torches_ >= NIGHT_TORCHES || timer_ < 1.4f) return;
+    // Земля в двух шагах — справа, слева и впереди: факел встаёт на неё.
+    static constexpr glm::ivec2 AROUND[NIGHT_TORCHES] = { { 2, 0 }, { -2, 0 }, { 0, 2 } };
+    const glm::vec3 p = hero.controller.state().position;
+    const glm::ivec2 o = AROUND[torches_];
+    const i32 x = (i32)std::floor(p.x) + o.x, z = (i32)std::floor(p.z) + o.y;
+    i32 y = (i32)std::floor(p.y) + 2;
+    const auto& reg = world::blocks();
+    while (y > (i32)std::floor(p.y) - 4 && !reg.isSolid(world.getVoxel(x, y, z))) --y;
+    aimAt(hero, glm::vec3(x + 0.5f, (f32)y + 0.95f, z + 0.5f), out.cmd);
+    // Прицел доворачивается такт, ставить — следующим.
+    if (timer_ > 1.6f) {
+        out.cmd.pressed |= player::PRESS_PLACE;
+        ++torches_;
+        timer_ = 0.f;
+    }
+}
+
+} // namespace present

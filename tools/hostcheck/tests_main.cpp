@@ -318,7 +318,6 @@ void testScreenActionsAreCommands();
 void testParticipants();
 void testContentFiles();
 void testPresentationScript();
-void testPresentationScene();
 void testPresentationEdits();
 void testPresentationRuns();
 void testPresentationScreen();
@@ -660,7 +659,6 @@ int main(int argc, char** argv) {
     RUN(testParticipants);
     RUN(testContentFiles);
     RUN(testPresentationScript);
-    RUN(testPresentationScene);
     RUN(testPresentationEdits);
     RUN(testPresentationRuns);
     RUN(testPresentationScreen);

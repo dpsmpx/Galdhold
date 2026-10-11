@@ -3762,9 +3762,9 @@ struct Engine final : platform::App {
             entityLayer_.setPrecip(precipInstances.data(), (u32)precipInstances.size());
             render::particleInstances(world::particles(), render->camera().position(),
                                       particleInstances, budget);
-            // Время ролика, а не приложения: вода, трава и искры
-            // качаются одинаково при каждом показе.
-            const f32 t = P.time();
+            // Время мира ролика, а не приложения: вода, трава и искры
+            // качаются по нему, и оно идёт только вперёд.
+            const f32 t = P.worldTime();
             render::pickupGlints(P.registry(), t, render->camera().position(),
                                  particleInstances);
             entityLayer_.setParticles(particleInstances.data(), (u32)particleInstances.size());
