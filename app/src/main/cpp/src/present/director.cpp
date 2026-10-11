@@ -24,6 +24,11 @@ constexpr f32 CHEST = 1.1f;
 /// Сколько ближних к месту сценария берётся в толпу: жители у колодца,
 /// стадо. Больше — центр уползает к тем, кто бредёт с краю.
 constexpr u32 CROWD = 4;
+/// Заслонённая камера поднимается над целью шагами по столько,
+/// радианы (5°), не больше RISE_STEPS шагов и не выше RISE_TOP.
+constexpr f32 RISE_STEP = 0.0873f;
+constexpr int RISE_STEPS = 12;
+constexpr f32 RISE_TOP = 1.40f;
 /// Перелёт идёт над твёрдым с таким запасом, блоков.
 constexpr f32 FLIGHT_CLEAR = 1.5f;
 /// Выше этого перелёт над препятствием не поднимается.
@@ -210,19 +215,38 @@ void Director::place(world::ChunkManager& world, ecs::Registry& reg, const Cast&
     out.look = lookS + drift_;
     out.eye  = out.look + off * pull_ + glm::vec3(0.f, (pull_ - 1.f) * offLen * 0.5f, 0.f);
 
-    // Стена между целью и камерой: камера встаёт ближе к цели, как
-    // камера игрока, — сразу, а отходит назад плавно. Рисунки без
-    // живой цели сценарий выверил сам, их не трогаем.
+    // Стена между целью и камерой: камера поднимается по дуге над
+    // целью до первого чистого взгляда — сразу, а опускается плавно.
+    // Подходить к цели, как камера игрока, облёту нельзя: холм на
+    // пути то заслоняет, то нет, и камера прыгала бы туда-сюда на
+    // десяток блоков. Не нашлось чистого и на самом верху — тогда уже
+    // ближе к цели (physics::cameraBoom). Рисунки без живой цели
+    // сценарий выверил сам, их не трогаем.
     if (lively(sh.beat)) {
         const glm::vec3 back = out.eye - out.look;
         const f32 len = glm::length(back);
         if (len > 1e-3f) {
-            const glm::vec3 dir = back / len;
-            const f32 got = physics::cameraBoom(world, out.look, dir, len);
-            if (fresh || got < boom_) boom_ = got;
-            else boom_ += (got - boom_) * follow(FOLLOW_RATE, dt);
-            boom_ = std::min(boom_, len);
-            out.eye = out.look + dir * boom_;
+            const f32 yaw = std::atan2(back.x, back.z);
+            const f32 pitch = std::asin(std::clamp(back.y / len, -1.f, 1.f));
+            auto dirAt = [&](f32 rise) {
+                const f32 p = std::min(pitch + rise, RISE_TOP);
+                return glm::vec3(std::cos(p) * std::sin(yaw), std::sin(p), std::cos(p) * std::cos(yaw));
+            };
+            f32 need = -1.f;
+            for (int k = 0; k <= RISE_STEPS; ++k) {
+                const f32 rise = (f32)k * RISE_STEP;
+                // Чуть дальше глаза: камера — не точка, и блок вплотную
+                // к ней лезет в кадр.
+                if (!physics::raycastVoxels(world, out.look, dirAt(rise), len + 0.4f).hit) {
+                    need = rise;
+                    break;
+                }
+            }
+            const f32 goal = need < 0.f ? (f32)RISE_STEPS * RISE_STEP : need;
+            if (fresh || goal > rise_) rise_ = goal;
+            else rise_ += (goal - rise_) * follow(FOLLOW_RATE, dt);
+            const glm::vec3 dir = dirAt(rise_);
+            out.eye = out.look + dir * (need < 0.f ? physics::cameraBoom(world, out.look, dir, len) : len);
         }
     }
 
