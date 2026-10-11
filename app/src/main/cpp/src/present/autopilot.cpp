@@ -300,10 +300,9 @@ void Autopilot::craft(player::Player& hero, f32 dt, PilotOutput& out) {
 void Autopilot::lay(player::Player& hero, f32 dt, PilotOutput& out) {
     auto* inv = hero.registryHandle() ? hero.registryHandle()->get<items::Inventory>(hero.entity()) : nullptr;
     if (!inv) return;
-    // Навесом, а не в лоб: бросок идёт от груди, а столешница выше
-    // её — пущенное прямо бьётся о край стола, отскакивает под ноги, и
-    // герой подбирает его обратно.
-    aimAt(hero, glm::vec3(ITEMS_STAND.x, (f32)BENCH_Y + 3.f, (f32)BENCH_Z + 0.5f), out.cmd);
+    // Почти вровень с грудью: стол низкий, и брошенное ложится на
+    // середину столешницы, дальше руки — герой его обратно не подберёт.
+    aimAt(hero, glm::vec3(ITEMS_STAND.x, (f32)BENCH_Y + 1.8f, (f32)BENCH_Z + 0.5f), out.cmd);
     timer_ += dt;
     if (laid_ >= BENCH_COUNT || timer_ < 0.6f) return;
     timer_ = 0.f;
