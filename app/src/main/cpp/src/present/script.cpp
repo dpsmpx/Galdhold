@@ -164,15 +164,14 @@ glm::vec3 hermite(const glm::vec3& p0, const glm::vec3& v0,
     return p0 * h00 + v0 * (T * h10) + p1 * h01 + v1 * (T * h11);
 }
 
-/// Время суток — только вперёд, через полночь, если надо.
+} // namespace
+
 f32 dayForward(f32 a, f32 b, f32 u) {
     f32 d = b - a;
     if (d < 0.f) d += 1.f;
     const f32 v = a + d * u;
     return v - std::floor(v);
 }
-
-} // namespace
 
 const Shot* shots() { return SHOTS; }
 u32 shotCount() { return SHOT_COUNT; }

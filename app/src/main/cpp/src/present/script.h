@@ -100,6 +100,10 @@ struct Sample {
 /// Ролик в момент `t` (секунды от начала; больше длины — по кругу).
 Sample sample(f32 t);
 
+/// Время суток от `a` к `b` на долю `u`: только вперёд, через
+/// полночь, если надо, — от ночи к дню через рассвет.
+f32 dayForward(f32 a, f32 b, f32 u);
+
 /// Направление взгляда: yaw и pitch в соглашении render::Camera
 /// (forward = (cos p·sin y, sin p, cos p·cos y)).
 void lookAngles(const glm::vec3& eye, const glm::vec3& look, f32& yaw, f32& pitch);

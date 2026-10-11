@@ -1,0 +1,233 @@
+/**
+ * @file director.cpp
+ * @brief Презентация: камера ищет живое (DECISIONS Р22, задача 3.6.8).
+ */
+#include "director.h"
+#include "../world/chunk_manager.h"
+#include "../physics/raycast.h"
+#include "../ecs/components.h"
+#include "../ecs/registry.h"
+#include "../mobs/mob_ai.h"
+#include "../mobs/mob_def.h"
+#include "../npc/npc_ai.h"
+#include <algorithm>
+#include <cmath>
+
+namespace present {
+
+namespace {
+
+constexpr f32 PI = 3.14159265f;
+/// Грудь от ступней: камера смотрит в лицо, а не под ноги.
+constexpr f32 CHEST = 1.1f;
+/// Сколько ближних к месту сценария берётся в толпу: жители у колодца,
+/// стадо. Больше — центр уползает к тем, кто бредёт с краю.
+constexpr u32 CROWD = 4;
+
+f32 smooth(f32 s) { s = std::clamp(s, 0.f, 1.f); return s * s * (3.f - 2.f * s); }
+
+/// Доля пути к цели за `dt` при скорости догона `rate`: от частоты
+/// кадров не зависит.
+f32 follow(f32 rate, f32 dt) { return 1.f - std::exp(-rate * std::max(dt, 0.f)); }
+
+bool alive(ecs::Registry& reg, ecs::Entity e) {
+    if (!e.valid() || !reg.alive(e)) return false;
+    const auto* h = reg.get<ecs::Health>(e);
+    return !h || h->current > 0.f;
+}
+
+/// Середина нескольких ближних к `place` из пула `Tag`, кого пропускает
+/// `keep`, не дальше FOCUS_REACH. Нет никого — нет и цели.
+template <class Tag, class Keep>
+bool crowd(ecs::Registry& reg, const glm::vec3& place, Keep keep, glm::vec3& out) {
+    glm::vec3 pos[CROWD];
+    f32 d2[CROWD];
+    u32 n = 0;
+    auto& pool = reg.pool<Tag>();
+    for (usize i = 0; i < pool.size(); ++i) {
+        const ecs::Entity e = pool.entityAt((u32)i);
+        if (!alive(reg, e) || !keep(e)) continue;
+        const auto* tf = reg.get<ecs::Transform>(e);
+        if (!tf) continue;
+        const glm::vec3 d = tf->position - place;
+        const f32 dd = glm::dot(d, d);
+        if (dd > FOCUS_REACH * FOCUS_REACH) continue;
+        // Вставка в короткий список ближних, по возрастанию.
+        u32 k = n < CROWD ? n++ : CROWD;
+        if (k == CROWD) {
+            if (dd >= d2[CROWD - 1]) continue;
+            k = CROWD - 1;
+        }
+        while (k > 0 && d2[k - 1] > dd) { d2[k] = d2[k - 1]; pos[k] = pos[k - 1]; --k; }
+        d2[k] = dd;
+        pos[k] = tf->position;
+    }
+    if (n == 0) return false;
+    glm::vec3 sum{ 0.f };
+    for (u32 k = 0; k < n; ++k) sum += pos[k];
+    out = sum / (f32)n + glm::vec3(0.f, CHEST, 0.f);
+    return true;
+}
+
+/// Есть ли у кадра живая цель вообще. У неба, рек и растений её нет:
+/// они и есть то, что показано, и рисунок сценария не сдвигается.
+bool lively(Beat b) {
+    switch (b) {
+        case Beat::Village: case Beat::Mining: case Beat::Crafting: case Beat::Items:
+        case Beat::Creatures: case Beat::Combat: case Beat::Night:
+            return true;
+        default:
+            return false;
+    }
+}
+
+/// Живая цель кадра рядом с местом сценария `place`.
+bool liveFocus(ecs::Registry& reg, const Cast& cast, Beat beat, const glm::vec3& place, glm::vec3& out) {
+    const glm::vec3 hero = cast.hero + glm::vec3(0.f, CHEST, 0.f);
+    switch (beat) {
+        case Beat::Village:
+            // Жители у колодца — кто ближе к площади.
+            return crowd<npc::NpcAI>(reg, place, [](ecs::Entity) { return true; }, out);
+        case Beat::Creatures:
+            // Стадо: мирные твари, а не волк, что ходит поодаль.
+            return crowd<mobs::MobTag>(reg, place, [&](ecs::Entity e) {
+                const auto* t = reg.get<mobs::MobTag>(e);
+                return t && mobs::mobRegistry().get(t->id).category == mobs::MobCategory::Passive;
+            }, out);
+        case Beat::Mining: case Beat::Items: case Beat::Night:
+            // Герой и то, над чем он работает: руда, стол, колодец.
+            out = glm::mix(place, hero, 0.5f);
+            return true;
+        case Beat::Crafting:
+            out = hero;
+            return true;
+        case Beat::Combat:
+            // Оба бойца: пока твари нет — герой, который её ждёт.
+            if (alive(reg, cast.foe))
+                if (const auto* tf = reg.get<ecs::Transform>(cast.foe)) {
+                    out = glm::mix(hero, tf->position + glm::vec3(0.f, CHEST, 0.f), 0.5f);
+                    return true;
+                }
+            out = hero;
+            return true;
+        default:
+            return false;
+    }
+}
+
+} // namespace
+
+void Director::place(world::ChunkManager& world, ecs::Registry& reg, const Cast& cast,
+                     u32 shot, f32 local, f32 dt, bool fresh, View& out)
+{
+    const Shot& sh = shots()[shot];
+    const f32 f = std::clamp(local / sh.hold, 0.f, 1.f);
+    const glm::vec3 eyeS  = glm::mix(sh.eyeA, sh.eyeB, f);
+    const glm::vec3 lookS = glm::mix(sh.lookA, sh.lookB, f);
+
+    // Сдвиг рисунка к цели: не дальше MAX_DRIFT, а цель за FOCUS_REACH
+    // — не цель (герой ещё идёт сюда, стадо ушло за холм).
+    glm::vec3 want{ 0.f };
+    glm::vec3 at{ 0.f };
+    live_ = lively(sh.beat) && liveFocus(reg, cast, sh.beat, lookS, at) &&
+            glm::length(at - lookS) <= FOCUS_REACH;
+    if (live_) {
+        focus_ = at;
+        want = at - lookS;
+        const f32 len = glm::length(want);
+        if (len > MAX_DRIFT) want *= MAX_DRIFT / len;
+    }
+    drift_ = fresh ? want : drift_ + (want - drift_) * follow(FOLLOW_RATE, dt);
+
+    out.look = lookS + drift_;
+    out.eye  = eyeS + drift_;
+
+    // Стена между целью и камерой: камера встаёт ближе к цели, как
+    // камера игрока, — сразу, а отходит назад плавно. Рисунки без
+    // живой цели сценарий выверил сам, их не трогаем.
+    if (lively(sh.beat)) {
+        const glm::vec3 back = out.eye - out.look;
+        const f32 len = glm::length(back);
+        if (len > 1e-3f) {
+            const glm::vec3 dir = back / len;
+            const f32 got = physics::cameraBoom(world, out.look, dir, len);
+            if (fresh || got < boom_) boom_ = got;
+            else boom_ += (got - boom_) * follow(FOLLOW_RATE, dt);
+            boom_ = std::min(boom_, len);
+            out.eye = out.look + dir * boom_;
+        }
+    }
+
+    out.timeOfDay = dayForward(sh.dayA, sh.dayB, f);
+    out.cloud   = glm::mix(sh.cloudA, sh.cloudB, f);
+    out.rain    = glm::mix(sh.rainA, sh.rainB, f);
+    out.rainbow = glm::mix(sh.rainbowA, sh.rainbowB, f);
+}
+
+void Director::frame(world::ChunkManager& world, ecs::Registry& reg, const Cast& cast, f32 dt, Sample& s) {
+    const u32 n = shotCount();
+    const u32 shot = s.shot % n;
+    const bool fresh = !have_ || shot != shot_;
+    View v;
+
+    if (s.transition) {
+        // ---- Перелёт к кадру `shot` ----
+        //
+        // Начало — где камера стоит сейчас, конец — живое место нового
+        // кадра в начале его показа: оно может сдвигаться, пока летим,
+        // и камера прилетает туда, где цель окажется.
+        const bool start = capture_ || !flying_ || fresh;
+        View to;
+        place(world, reg, cast, shot, 0.f, dt, fresh, to);
+        if (start) from_ = have_ ? last_ : to;
+
+        const f32 T = transitionAfter((shot + n - 1) % n);
+        const f32 s01 = std::clamp((s.local + T) / T, 0.f, 1.f);
+        const f32 u = smooth(s01);
+
+        v.eye = glm::mix(from_.eye, to.eye, u);
+        // Дугой вверх, как в сценарии: камера перелетает холм между
+        // двумя местами, а не протыкает его.
+        const f32 dist = glm::length(to.eye - from_.eye);
+        const f32 lift = std::clamp(dist * 0.18f, 0.f, 18.f);
+        const f32 arc = std::sin(PI * s01);
+        v.eye.y += lift * arc * arc;
+
+        // Взгляд поворачивается углом по кратчайшей дуге, а не ведётся
+        // точкой (script.cpp, переход).
+        f32 y0, p0, y1, p1;
+        lookAngles(from_.eye, from_.look, y0, p0);
+        lookAngles(to.eye, to.look, y1, p1);
+        const f32 yaw = y0 + std::remainder(y1 - y0, 2.f * PI) * u;
+        const f32 pitch = glm::mix(p0, p1, u);
+        const f32 reach = glm::mix(glm::length(from_.look - from_.eye), glm::length(to.look - to.eye), u);
+        v.look = v.eye + glm::vec3(std::cos(pitch) * std::sin(yaw), std::sin(pitch),
+                                   std::cos(pitch) * std::cos(yaw)) * reach;
+
+        // Небо — от того, что было видно, к небу кадра: после «Далее»
+        // из ночи в день — через рассвет, а не вспышкой.
+        v.timeOfDay = dayForward(from_.timeOfDay, to.timeOfDay, u);
+        v.cloud   = glm::mix(from_.cloud, to.cloud, u);
+        v.rain    = glm::mix(from_.rain, to.rain, u);
+        v.rainbow = glm::mix(from_.rainbow, to.rainbow, u);
+        flying_ = true;
+    } else {
+        place(world, reg, cast, shot, s.local, dt, fresh, v);
+        flying_ = false;
+    }
+
+    capture_ = false;
+    shot_ = shot;
+    have_ = true;
+    last_ = v;
+
+    s.eye = v.eye;
+    s.look = v.look;
+    lookAngles(s.eye, s.look, s.yaw, s.pitch);
+    s.timeOfDay = v.timeOfDay;
+    s.cloud = v.cloud;
+    s.rain = v.rain;
+    s.rainbow = v.rainbow;
+}
+
+} // namespace present
