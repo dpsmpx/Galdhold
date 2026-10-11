@@ -5633,13 +5633,16 @@ void testVillageHousesAreBuildings() {
         // вниз не больше блока. Дошли до колодца (за оголовком в два
         // блока — улица) — дверь связана с деревней мостовой. Прежде
         // мерилась прямая от двери к колодцу; дома стоят вдоль улиц, и
-        // путь идёт по улице, а не по прямой.
+        // путь идёт по улице, а не по прямой. Настил крыльца перед
+        // дверью — тоже пол, а не трава (HouseShape::trim).
+        const u16 deck = kit.roof == world::PLANK ? world::WOOD : world::PLANK;
         const i32 W = 2 * VR + 1, YB = site.center.y - 32, YN = 64;
         std::vector<u8> seenStep((usize)W * W * YN, 0);
         auto standable = [&](i32 x, i32 y, i32 z) {
             if (std::abs(x - site.center.x) > VR || std::abs(z - site.center.z) > VR) return false;
             if (y - 1 < YB || y + 1 >= YB + YN) return false;
-            if (blockAt(x, y - 1, z) != world::STONE) return false;
+            const u16 under = blockAt(x, y - 1, z);
+            if (under != world::STONE && under != deck) return false;
             for (const i32 yy : { y, y + 1 }) {
                 const u16 b = blockAt(x, yy, z);
                 if (b == world::UNKNOWN || b == world::WATER || world::blocks().isSolid(b)) return false;
@@ -5682,7 +5685,7 @@ void testVillageHousesAreBuildings() {
         }
         char pm[180];
         std::snprintf(pm, sizeof(pm),
-                      "дорожки: от %d дверей из %d до колодца по камню; фонарей %d, стогов %d, всходов %d",
+                      "дорожки: от %d дверей из %d до колодца по мостовой; фонарей %d, стогов %d, всходов %d",
                       doorsLinked, doorsWalked, streetLamps, hay, garden);
         check(true, pm);
         check(doorsWalked > 0, "от дверей до колодца есть что мерить");
