@@ -737,14 +737,6 @@ void forEachPathCell(i32 x0, i32 z0, i32 x1, i32 z1, Fn&& fn) {
     }
 }
 
-/// Дорожка от точки до точки (forEachPathCell) — камнем по земле.
-void stampPath(Chunk& c, const FeatureContext& ctx,
-               i32 x0, i32 z0, i32 x1, i32 z1)
-{
-    if (x0 == x1 && z0 == z1) return;
-    forEachPathCell(x0, z0, x1, z1, [&](i32 x, i32 z) { putOnGround(c, ctx, x, z, STONE); });
-}
-
 /// Шаг наружу из двери — поперёк фасада.
 glm::ivec2 doorOut(const VillagePlot& p) {
     return { p.face == Facing::NegX ? -1 : p.face == Facing::PosX ? 1 : 0,
@@ -773,7 +765,8 @@ void forEachDoorPathCell(const VillagePlot& p, Fn&& fn) {
 }
 
 /// Дорожка от двери лесенкой: от площадки (на высоте пола `floorY`) до
-/// улицы шаг вверх или вниз — не больше блока. Земля — после рек,
+/// улицы (на высоте `endY`, VillagePlot::streetY) шаг вверх или вниз —
+/// не больше блока. Земля — после рек,
 /// точечно: та же у любого чанка. Высота клетки — ближе всего к земле,
 /// но так, чтобы и до пола, и до улицы хватило шагов; ниже — подсыпка
 /// камнем, выше — выемка. Дверь, обращённая в гору, иначе выходила бы в
@@ -781,7 +774,7 @@ void forEachDoorPathCell(const VillagePlot& p, Fn&& fn) {
 /// за площадкой. Ложь — не выйдет: вода на пути или перепад больше,
 /// чем шагов.
 template <class Fn>
-bool gradePath(const FeatureContext& ctx, const VillagePlot& p, i32 floorY, Fn&& cell) {
+bool gradePath(const FeatureContext& ctx, const VillagePlot& p, i32 floorY, i32 endY, Fn&& cell) {
     glm::ivec2 c[48];
     u32 n = 0;
     forEachDoorPathCell(p, [&](i32 x, i32 z) {
@@ -794,7 +787,7 @@ bool gradePath(const FeatureContext& ctx, const VillagePlot& p, i32 floorY, Fn&&
         g[k] = ctx.groundAt(-1, -1, c[k].x, c[k].y, &wet);
         if (wet) return false;
     }
-    const i32 last = (i32)n - 1, endY = g[last];
+    const i32 last = (i32)n - 1;
     if (std::abs(endY - floorY) > last - (i32)DOOR_FLAT_CELLS + 1) return false;
     i32 prev = floorY;
     for (u32 k = DOOR_FLAT_CELLS; k < n; ++k) {
@@ -989,13 +982,61 @@ glm::ivec2 yardCorner(const VillagePlot& p) {
     return { backX, backZ };
 }
 
-/// Улица в три блока: ось и по ряду с боков — поперёк той оси мира,
-/// вдоль которой улица идёт больше.
-void stampStreet(Chunk& c, const FeatureContext& ctx, const VillageStreet& s) {
-    const bool alongX = std::abs(s.toX - s.fromX) >= std::abs(s.toZ - s.fromZ);
-    for (i32 k = -ROAD_HALF; k <= ROAD_HALF; ++k) {
-        const i32 ox = alongX ? 0 : k, oz = alongX ? k : 0;
-        stampPath(c, ctx, s.fromX + ox, s.fromZ + oz, s.toX + ox, s.toZ + oz);
+/// Ось улицы: клетки через блок от колодца, первая — за оголовком.
+constexpr i32 STREET_FROM = 3;
+constexpr i32 STREET_AXIS_MAX = 96;
+/// Насколько улица-лесенка отходит от земли — подсыпкой или выемкой.
+/// Дальше — это уже не улица, а насыпь или траншея: там она кончается.
+constexpr i32 STREET_GRADE_MAX = 3;
+
+/// Раскладка деревни: участки и улицы — одна на всех, кто спрашивает.
+struct VillageLayout {
+    VillagePlot plots[VILLAGE_PLOTS_MAX];
+    VillageStreet streets[VILLAGE_STREETS_MAX];
+    u32 n = 0, nStreets = 0;
+    /// Улица лесенкой: направление и высота (на ней стоят) клеток оси
+    /// STREET_FROM..len.
+    glm::vec2 dir[VILLAGE_STREETS_MAX]{};
+    i16 axisY[VILLAGE_STREETS_MAX][STREET_AXIS_MAX]{};
+    i32 len[VILLAGE_STREETS_MAX]{};
+};
+const VillageLayout& villageLayout(const VillageSite& v, const TerrainGenerator& terrain, u64 worldSeed);
+
+/// Клетка оси улицы `k`: от середины колодца шагом в блок по `dir`.
+glm::ivec2 streetCell(i32 cx, i32 cz, glm::vec2 dir, i32 k) {
+    return { (i32)std::floor((f32)cx + 0.5f + dir.x * (f32)k), (i32)std::floor((f32)cz + 0.5f + dir.y * (f32)k) };
+}
+
+/// Положить клетку мощёного хода на высоту `y` (на ней стоят): земля
+/// ниже — подсыпка камнем, выше — выемка, поверх — камень.
+void stampGradedCell(Chunk& c, const FeatureContext& ctx, i32 x, i32 z, i32 y) {
+    const i32 lx = x - c.coord.x * CHUNK_SIZE, lz = z - c.coord.z * CHUNK_SIZE;
+    if ((u32)lx >= (u32)CHUNK_SIZE || (u32)lz >= (u32)CHUNK_SIZE) return;
+    bool wet = false;
+    const i32 g = ctx.groundAt(lx, lz, x, z, &wet);
+    if (wet || y < 2 || y >= CHUNK_SIZE_Y) return;
+    if (y == g) { putOnGround(c, ctx, x, z, STONE); return; }
+    for (i32 yy = y; yy < g; ++yy) putWorld(c, x, yy, z, AIR, true);     // выемка
+    for (i32 yy = g; yy < y; ++yy) putWorld(c, x, yy, z, STONE, true);   // подсыпка
+    putWorld(c, x, y - 1, z, STONE, true);
+}
+
+/// Улица в три блока лесенкой: клетки оси (наискось — с угловой) и по
+/// ряду с боков поперёк той оси мира, вдоль которой улица идёт больше;
+/// весь поперечный ряд — на высоте своей клетки оси.
+void stampGradedStreet(Chunk& c, const FeatureContext& ctx, i32 cx, i32 cz, glm::vec2 dir, const i16* axisY,
+                       i32 len) {
+    const bool alongX = std::fabs(dir.x) >= std::fabs(dir.y);
+    auto row = [&](glm::ivec2 q, i32 y) {
+        for (i32 k = -ROAD_HALF; k <= ROAD_HALF; ++k)
+            stampGradedCell(c, ctx, q.x + (alongX ? 0 : k), q.y + (alongX ? k : 0), y);
+    };
+    glm::ivec2 prev = streetCell(cx, cz, dir, STREET_FROM);
+    for (i32 k = STREET_FROM; k <= len; ++k) {
+        const glm::ivec2 q = streetCell(cx, cz, dir, k);
+        if (q.x != prev.x && q.y != prev.y) row({ q.x, prev.y }, axisY[k]);
+        row(q, axisY[k]);
+        prev = q;
     }
 }
 
@@ -1049,8 +1090,11 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
     // Кладутся ПЕРВЫМИ: дома и колодец ставятся поверх и всегда
     // выигрывают. Иначе дорожка прорезала бы порог. Камень дороги к
     // соседу кладёт applyRoads — деревня только строится вдоль неё.
-    for (i32 k = 0; k < streetCount; ++k)
-        if (!streets[k].road) stampStreet(c, ctx, streets[k]);
+    {
+        const VillageLayout& lay = villageLayout(site, *ctx.terrain, ctx.seed);
+        for (u32 k = 0; k < lay.nStreets; ++k)
+            if (lay.len[k] >= STREET_FROM) stampGradedStreet(c, ctx, cx, cz, lay.dir[k], lay.axisY[k], lay.len[k]);
+    }
     // От двери — сперва два шага прямо, по мощёной площадке перед ней
     // (housePlan): крыльцо и навес стоят на стойках по углам, и дорожка
     // наискось от порога упиралась бы в стойку. Дальше — к улице. Клетки
@@ -1068,14 +1112,8 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
         if (std::max(o.x, p.streetX) < bx0 || std::min(o.x, p.streetX) >= bx0 + CHUNK_SIZE ||
             std::max(o.y, p.streetZ) < bz0 || std::min(o.y, p.streetZ) >= bz0 + CHUNK_SIZE)
             continue;
-        gradePath(ctx, p, houseFloorY(ctx, p.x, p.z, p.w, p.d), [&](i32 x, i32 z, i32 g, i32 y) {
-            const i32 lx = x - bx0, lz = z - bz0;
-            if ((u32)lx >= (u32)CHUNK_SIZE || (u32)lz >= (u32)CHUNK_SIZE) return;
-            if (y == g) { putOnGround(c, ctx, x, z, STONE); return; }
-            for (i32 yy = y; yy < g; ++yy) putWorld(c, x, yy, z, AIR, true);    // выемка
-            for (i32 yy = g; yy < y; ++yy) putWorld(c, x, yy, z, STONE, true);  // подсыпка
-            putWorld(c, x, y - 1, z, STONE, true);
-        });
+        gradePath(ctx, p, houseFloorY(ctx, p.x, p.z, p.w, p.d), p.streetY,
+                  [&](i32 x, i32 z, i32, i32 y) { stampGradedCell(c, ctx, x, z, y); });
     }
 
     // ---- Утварь ----
@@ -1194,19 +1232,12 @@ f32 angleGap(f32 a, f32 b) {
 /// Склон под домом: перепад земли по углам каймы и середине, при
 /// котором дом ещё садится на цоколь (housePlan) — выше это уже не
 /// цоколь, а стена.
-constexpr i32 HOUSE_SLOPE_MAX = 3;
+constexpr i32 HOUSE_SLOPE_MAX = 4;
 /// Насколько пол дома выше или ниже колодца: деревня — на одном
 /// месте, а не по уступам горы.
-constexpr i32 HOUSE_RISE_MAX = 12;
+constexpr i32 HOUSE_RISE_MAX = 16;
 /// Сколько мест у улиц пробует участок, прежде чем остаться без дома.
 constexpr u32 PLOT_TRIES = 64;
-
-/// Раскладка деревни: участки и улицы — одна на всех, кто спрашивает.
-struct VillageLayout {
-    VillagePlot plots[VILLAGE_PLOTS_MAX];
-    VillageStreet streets[VILLAGE_STREETS_MAX];
-    u32 n = 0, nStreets = 0;
-};
 
 void villageLayoutUncached(const VillageSite& v, const TerrainGenerator& terrain, u64 worldSeed,
                            VillageLayout& out) {
@@ -1312,26 +1343,25 @@ void villageLayoutUncached(const VillageSite& v, const TerrainGenerator& terrain
     const i32 wellY = ground(cx, cz);
     const CellBox plaza{ cx - plan.plaza, cz - plan.plaza, cx + plan.plaza, cz + plan.plaza };
 
-    // Улица проходима от колодца до места t: по её оси нет воды и
-    // ступени выше блока — иначе от дома на дальнем её конце до колодца
-    // не дойти. Ось меряется по требованию и запоминается.
-    constexpr i32 AXIS_MAX = 2 * 48;
-    struct Axis { i32 h[AXIS_MAX]; i32 known = 0, okTo = 0; bool broken = false; };
+    // Улица лесенкой от колодца до клетки оси `k`: шаг по высоте не
+    // больше блока, от земли — не дальше STREET_GRADE_MAX, без воды.
+    // Иначе от дома на её дальнем конце до колодца не дойти. Ось
+    // меряется по требованию и запоминается; первая клетка — по земле.
+    struct Axis { i32 known = 0, okTo = STREET_FROM - 1; bool broken = false; };
     Axis axes[VILLAGE_STREETS_MAX];
-    auto streetWalkable = [&](u32 w, f32 t) {
+    auto streetReach = [&](u32 w, i32 need) {
         Axis& A = axes[w];
-        const i32 need = std::min(AXIS_MAX - 1, (i32)std::ceil(t));
-        // От края оголовка колодца (в двух блоках) наружу.
-        constexpr i32 FROM = 3;
+        need = std::min(STREET_AXIS_MAX - 1, need);
+        if (A.known < STREET_FROM) A.known = STREET_FROM;
         while (!A.broken && A.known <= need) {
             const i32 k = A.known++;
-            if (k < FROM) continue;
             bool wet = false;
-            const i32 x = (i32)std::floor(well.x + ways[w].dir.x * (f32)k);
-            const i32 z = (i32)std::floor(well.y + ways[w].dir.y * (f32)k);
-            A.h[k] = ground(x, z, &wet);
-            if (wet || (k > FROM && std::abs(A.h[k] - A.h[k - 1]) > 1)) A.broken = true;
-            else A.okTo = k;
+            const glm::ivec2 q = streetCell(cx, cz, ways[w].dir, k);
+            const i32 g = ground(q.x, q.y, &wet);
+            const i32 y = k == STREET_FROM ? g : std::clamp(g, out.axisY[w][k - 1] - 1, out.axisY[w][k - 1] + 1);
+            if (wet || std::abs(y - g) > STREET_GRADE_MAX) { A.broken = true; break; }
+            out.axisY[w][k] = (i16)y;
+            A.okTo = k;
         }
         return A.okTo >= need;
     };
@@ -1402,10 +1432,15 @@ void villageLayoutUncached(const VillageSite& v, const TerrainGenerator& terrain
                 case Facing::NegX: p.doorX = p.x - 1;      p.doorZ = dZ;            break;
                 default:           p.doorX = p.x + p.w;    p.doorZ = dZ;            break;
             }
-            // Дорожка от двери — на ось улицы напротив неё.
-            const f32 along = ((f32)p.doorX + 0.5f - well.x) * u.x + ((f32)p.doorZ + 0.5f - well.y) * u.y;
-            p.streetX = (i32)std::floor(well.x + u.x * along);
-            p.streetZ = (i32)std::floor(well.y + u.y * along);
+            // Дорожка от двери — на клетку оси улицы напротив неё.
+            const i32 foot = std::max(STREET_FROM, (i32)std::lround(
+                ((f32)p.doorX + 0.5f - well.x) * u.x + ((f32)p.doorZ + 0.5f - well.y) * u.y));
+            const f32 along = (f32)foot;
+            {
+                const glm::ivec2 q = streetCell(cx, cz, u, foot);
+                p.streetX = q.x;
+                p.streetZ = q.y;
+            }
 
             const CellBox lot = lotOf(p);
             if (lot.x0 < cx - reach || lot.x1 > cx + reach || lot.z0 < cz - reach || lot.z1 > cz + reach)
@@ -1458,9 +1493,9 @@ void villageLayoutUncached(const VillageSite& v, const TerrainGenerator& terrain
             // перед дверью (на уровне пола) идёт к улице лесенкой
             // (gradePath), а дальше — по улице. Перепад больше, чем
             // шагов до улицы, или вода на пути — место не годится.
-            if (!gradePath(ctx, p, mid, [](i32, i32, i32, i32) {}) ||
-                !streetWalkable(f.way, along))
-                return 0;
+            if (!streetReach(f.way, foot)) return 0;
+            p.streetY = out.axisY[f.way][foot];
+            if (!gradePath(ctx, p, mid, p.streetY, [](i32, i32, i32, i32) {})) return 0;
 
             // Деревня часто стоит у реки, и место может прийтись на
             // русло или озеро. Дом выравнивает землю под собой и засыпал
@@ -1548,6 +1583,9 @@ void villageLayoutUncached(const VillageSite& v, const TerrainGenerator& terrain
         s.fromZ = cz;
         s.road = ways[k].road;
         // Своя улица — до последней дорожки от двери; дорога — до соседа.
+        // Лесенкой улица идёт до последней дорожки и у дороги.
+        out.dir[k] = ways[k].dir;
+        out.len[k] = wayLen[k] > 0.f ? std::min(axes[k].okTo, (i32)wayLen[k]) : 0;
         const glm::vec2 to = s.road ? ways[k].end : well + ways[k].dir * wayLen[k];
         s.toX = (i32)std::floor(to.x);
         s.toZ = (i32)std::floor(to.y);
