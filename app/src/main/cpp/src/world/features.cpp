@@ -1347,9 +1347,11 @@ void villageLayoutUncached(const VillageSite& v, const TerrainGenerator& terrain
             if (isHall(hallAtPlot(v, (u32)plotCount, (u32)i)) == (pass == 0)) order[nOrder++] = i;
     for (i32 i = 0; i < plotCount; ++i) out.plots[i] = VillagePlot{};
 
-    for (i32 q = 0; q < plotCount; ++q) {
-        const i32 i = order[q];
+    // Участок `i` (по очереди `q`) — на место у улицы. `fromStart` —
+    // искать и в промежутках уже застроенных фронтов, от площади.
+    auto placePlot = [&](i32 q, i32 i, bool fromStart) -> bool {
         VillagePlot& p = out.plots[i];
+        p = VillagePlot{};
         // Общая постройка просторнее дома: в зале таверны — несколько
         // столов, на складе — ряды ящиков.
         const bool hall = isHall(hallAtPlot(v, (u32)plotCount, (u32)i));
@@ -1491,6 +1493,7 @@ void villageLayoutUncached(const VillageSite& v, const TerrainGenerator& terrain
             for (u32 k = 0; k < count && !p.built && tries < PLOT_TRIES; ++k) {
                 Front& f = fronts[first + ((u32)q + k + h % count) % count];
                 Front probe = f;
+                if (fromStart) probe.t = (f32)plan.plaza;
                 while (!p.built && tries < PLOT_TRIES) {
                     ++tries;
                     const i32 r = tryAt(probe);
@@ -1498,7 +1501,8 @@ void villageLayoutUncached(const VillageSite& v, const TerrainGenerator& terrain
                     if (r > 0) {
                         p.built = true;
                         const glm::vec2 u = ways[f.way].dir;
-                        f.t = probe.t + 2.f * (0.5f * (f32)p.w * std::fabs(u.x) + 0.5f * (f32)p.d * std::fabs(u.y)) + gap;
+                        f.t = std::max(f.t, probe.t + 2.f * (0.5f * (f32)p.w * std::fabs(u.x) +
+                                                             0.5f * (f32)p.d * std::fabs(u.y)) + gap);
                     } else probe.t += 2.f;
                 }
             }
@@ -1512,6 +1516,27 @@ void villageLayoutUncached(const VillageSite& v, const TerrainGenerator& terrain
             p.d = std::max(5, p.d - 2);
             placeOn(0, nMainFronts);
             if (!p.built && nFronts > nMainFronts) placeOn(nMainFronts, nFronts - nMainFronts);
+        }
+        return p.built;
+    };
+    for (i32 q = 0; q < plotCount; ++q) placePlot(q, order[q], false);
+
+    // Таверна или склад без места, а жилой дом стоит: общая постройка
+    // деревне нужнее — её место освобождается, а жилой дом ищет себе
+    // другое (не нашёл — живёт, как без дома). Освобождается последний
+    // поставленный жилой дом, за ним — предпоследний, не больше четырёх.
+    for (i32 q = 0; q < plotCount; ++q) {
+        const i32 i = order[q];
+        if (out.plots[i].built || !isHall(hallAtPlot(v, (u32)plotCount, (u32)i))) continue;
+        i32 freed = 0;
+        for (i32 r = plotCount - 1; r >= 0 && !out.plots[i].built && freed < 4; --r) {
+            const i32 j = order[r];
+            if (!out.plots[j].built || isHall(hallAtPlot(v, (u32)plotCount, (u32)j))) continue;
+            ++freed;
+            const VillagePlot keep = out.plots[j];
+            out.plots[j].built = false;
+            if (placePlot(q, i, true)) placePlot(r, j, true);
+            else out.plots[j] = keep;
         }
     }
     out.n = (u32)plotCount;
