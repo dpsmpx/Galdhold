@@ -6,6 +6,7 @@
 #include "scene.h"
 #include "../world/chunk_manager.h"
 #include "../world/block_types.h"
+#include "../world/ai/pathfinding.h"
 #include "../ecs/components.h"
 #include "../ecs/registry.h"
 #include "../items/inventory.h"
@@ -95,28 +96,71 @@ void Autopilot::begin(Beat beat) {
     foeCalled_ = false;
 }
 
-bool Autopilot::walkTo(const player::Player& hero, glm::vec2 goal, f32 dt, player::PlayerCommand& c) {
+bool Autopilot::walkTo(world::ChunkManager& world, const player::Player& hero, glm::vec2 goal, f32 dt,
+                       player::PlayerCommand& c) {
     const glm::vec3 p = hero.controller.state().position;
     const glm::vec2 d{ goal.x - p.x, goal.y - p.z };
     const f32 dist = std::sqrt(d.x * d.x + d.y * d.y);
     if (dist < ARRIVE) {
         stuck_ = 0.f;
         lastPos_ = p;
+        path_.clear();
         return true;
     }
-    c.yaw = std::atan2(d.x, d.y);
+
+    // Путь — тем же поиском, что у жителей и тварей: прямая через дом
+    // или куст упиралась бы в стену. Ищется заново, когда цель
+    // сдвинулась, путь кончился или герой застрял.
+    pathAge_ += dt;
+    const bool moved = std::fabs(goal.x - pathGoal_.x) + std::fabs(goal.y - pathGoal_.y) > 1.5f;
+    if (path_.empty() || moved || stuck_ > 1.2f || (pathAge_ > 2.f && pathIndex_ >= path_.size())) {
+        pathGoal_ = goal;
+        pathAge_ = 0.f;
+        path_.clear();
+        pathIndex_ = 0;
+        world::ai::MoveParams mp;
+        mp.bodyHeight = 1.8f;
+        world::VoxelReader rd(world);
+        const glm::ivec3 from{ (i32)std::floor(p.x), (i32)std::floor(p.y + 0.1f), (i32)std::floor(p.z) };
+        // Цель — место, где можно стоять, ближе всего по высоте к герою.
+        glm::ivec3 to{ (i32)std::floor(goal.x), from.y, (i32)std::floor(goal.y) };
+        for (i32 k = 0; k <= 24; ++k) {
+            const i32 y = from.y + ((k & 1) ? (k + 1) / 2 : -(k / 2));
+            if (world::ai::isStandable(rd, to.x, y, to.z, mp)) { to.y = y; break; }
+        }
+        world::ai::PathResult r = world::ai::findPath(world, from, to, mp, 4000);
+        if (r.ok && r.waypoints.size() > 1) {
+            world::ai::smoothPath(world, r.waypoints, mp);
+            path_ = std::move(r.waypoints);
+            pathIndex_ = 1;
+        }
+    }
+    glm::vec3 target{ goal.x, p.y, goal.y };
+    while (pathIndex_ < path_.size()) {
+        const glm::vec3 wp = glm::vec3(path_[pathIndex_]) + glm::vec3(0.5f, 0.f, 0.5f);
+        if (glm::length(glm::vec2(wp.x - p.x, wp.z - p.z)) < 0.5f && pathIndex_ + 1 < path_.size()) {
+            ++pathIndex_;
+            continue;
+        }
+        target = wp;
+        break;
+    }
+
+    const glm::vec2 t{ target.x - p.x, target.z - p.z };
+    c.yaw = std::atan2(t.x, t.y);
     c.pitch = 0.f;
     c.move = { 0.f, 1.f };
     if (dist > SPRINT_FROM) c.held |= player::HOLD_SPRINT;
-    // Застрял — уступ или куст на пути: прыгнуть, как прыгнул бы игрок.
-    const glm::vec2 moved{ p.x - lastPos_.x, p.z - lastPos_.z };
-    if (std::sqrt(moved.x * moved.x + moved.y * moved.y) < 0.6f * dt) stuck_ += dt;
+    // Уступ на пути — прыжком, как прыгнул бы игрок.
+    const bool stepUp = target.y > p.y + 0.5f && glm::length(t) < 1.6f;
+    // Застрял — куст или край на пути: тоже прыжок, а там и новый путь.
+    const glm::vec2 went{ p.x - lastPos_.x, p.z - lastPos_.z };
+    if (std::sqrt(went.x * went.x + went.y * went.y) < 0.6f * dt) stuck_ += dt;
     else stuck_ = std::max(0.f, stuck_ - dt);
     lastPos_ = p;
-    if (stuck_ > STUCK_JUMP) {
+    if (stepUp || (stuck_ > STUCK_JUMP && stuck_ < STUCK_JUMP + dt * 1.5f)) {
         c.pressed |= player::PRESS_JUMP;
         c.held |= player::HOLD_JUMP;
-        stuck_ = 0.f;
     }
     return false;
 }
@@ -149,10 +193,10 @@ void Autopilot::think(world::ChunkManager& world, ecs::Registry& reg, player::Pl
 
     // Поединок: с тварью, где бы она ни была, — не стоя на месте.
     if (task == Beat::Combat && beat == Beat::Combat) {
-        duel(reg, hero, local, dt, out);
+        duel(world, reg, hero, local, dt, out);
         return;
     }
-    if (!walkTo(hero, goal, dt, out.cmd)) return;
+    if (!walkTo(world, hero, goal, dt, out.cmd)) return;
     if (task != beat) return;   // пришёл заранее — ждёт своего кадра
 
     switch (beat) {
@@ -255,7 +299,8 @@ void Autopilot::lay(player::Player& hero, f32 dt, PilotOutput& out) {
 // Бой: тварь приходит сама, герой бьётся и закрывается
 // ------------------------------------------------------------
 
-void Autopilot::duel(ecs::Registry& reg, player::Player& hero, f32 local, f32 dt, PilotOutput& out) {
+void Autopilot::duel(world::ChunkManager& world, ecs::Registry& reg, player::Player& hero, f32 local, f32 dt,
+                     PilotOutput& out) {
     select(hero, SLOT_SWORD, out);
     // Позвать тварь — заранее, ещё в перелёте камеры: ей идти к герою.
     if (!foeCalled_ && local > -5.f) {
@@ -266,7 +311,7 @@ void Autopilot::duel(ecs::Registry& reg, player::Player& hero, f32 local, f32 dt
     const bool alive = foe_.valid() && reg.alive(foe_) &&
                        !(reg.get<ecs::AIAgent>(foe_) && reg.get<ecs::AIAgent>(foe_)->state == ecs::AIAgent::Dead);
     if (!alive) {
-        walkTo(hero, DUEL_HERO, dt, out.cmd);
+        walkTo(world, hero, DUEL_HERO, dt, out.cmd);
         return;
     }
     const auto* tf = reg.get<ecs::Transform>(foe_);
@@ -274,7 +319,7 @@ void Autopilot::duel(ecs::Registry& reg, player::Player& hero, f32 local, f32 dt
     const glm::vec3 p = hero.controller.state().position;
     const glm::vec2 d{ tf->position.x - p.x, tf->position.z - p.z };
     const f32 dist = std::sqrt(d.x * d.x + d.y * d.y);
-    if (dist > 2.2f) walkTo(hero, { tf->position.x, tf->position.z }, dt, out.cmd);
+    if (dist > 2.2f) walkTo(world, hero, { tf->position.x, tf->position.z }, dt, out.cmd);
     aimAt(hero, tf->position + glm::vec3(0.f, 1.f, 0.f), out.cmd);
     // Тварь замахнулась — закрыться; иначе — бить, когда достаёт.
     const auto* ai = reg.get<mobs::MobAI>(foe_);

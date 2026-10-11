@@ -263,7 +263,8 @@ void testPresentationRuns() {
                 if (inv) for (const auto& s : inv->slots) if (s.itemId == item) n += s.count;
                 return n;
             };
-            check(inv && countOf(items::ITEM_IRON_PICKAXE) == 1 && countOf(items::ITEM_TORCH) > 0,
+            check(inv && inv->hotbarSlot(present::SLOT_PICKAXE).itemId == items::ITEM_IRON_PICKAXE &&
+                      countOf(items::ITEM_TORCH) > 0,
                   "герой снаряжён, как игрок: кирка, факелы, сумка");
 
             // ---- Добыча: игровая добыча, а не блок по таблице ----

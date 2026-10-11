@@ -68,8 +68,11 @@ public:
 private:
     /// Новая задача: сбросить то, что сделано для прежней.
     void begin(Beat beat);
-    /// Идти к точке (x, z). Да — уже там.
-    bool walkTo(const player::Player& hero, glm::vec2 goal, f32 dt, player::PlayerCommand& c);
+    /// Идти к точке (x, z) путём, как ходят жители и твари
+    /// (world::ai::findPath): дома, кусты и обрывы — в обход, уступ в
+    /// блок — прыжком. Да — уже там.
+    bool walkTo(world::ChunkManager& world, const player::Player& hero, glm::vec2 goal, f32 dt,
+                player::PlayerCommand& c);
     /// Смотреть на точку мира.
     static void aimAt(const player::Player& hero, const glm::vec3& at, player::PlayerCommand& c);
     /// Выбрать ячейку пояса, как касанием кнопки пояса.
@@ -78,13 +81,18 @@ private:
     void mine(world::ChunkManager& world, player::Player& hero, PilotOutput& out);
     void craft(player::Player& hero, f32 dt, PilotOutput& out);
     void lay(player::Player& hero, f32 dt, PilotOutput& out);
-    void duel(ecs::Registry& reg, player::Player& hero, f32 local, f32 dt, PilotOutput& out);
+    void duel(world::ChunkManager& world, ecs::Registry& reg, player::Player& hero, f32 local, f32 dt,
+              PilotOutput& out);
     void light(world::ChunkManager& world, player::Player& hero, f32 dt, PilotOutput& out);
 
     Beat beat_ = Beat::Count;
     glm::vec3 well_{ 0.f };
 
-    // Ход: застрял — прыгнуть.
+    // Ход: путь до цели, застрял — прыгнуть и искать путь заново.
+    std::vector<glm::ivec3> path_;
+    u32 pathIndex_ = 0;
+    glm::vec2 pathGoal_{ 1e9f };
+    f32 pathAge_ = 0.f;
     glm::vec3 lastPos_{ 0.f };
     f32 stuck_ = 0.f;
 
