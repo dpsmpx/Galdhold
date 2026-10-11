@@ -4945,6 +4945,257 @@ void testVillagesDifferFromEachOther() {
 }
 
 // ------------------------------------------------------------
+// План строения (ROADMAP «Генераторы структур и дерево-данж», шаги 1–2):
+// постройка — данные, а укладка в чанк — одна на все виды. Постройка
+// на стыке чанков у каждого из них выходит своей частью того же целого,
+// тот же ключ — тот же план, кровля дома закрывает его целиком.
+// ------------------------------------------------------------
+namespace {
+// Целое — действия плана по порядку, без деления на чанки.
+std::map<std::tuple<i32, i32, i32>, u16> planBlocks(const world::BuildingPlan& p,
+                                                    const world::TerrainGenerator& gen) {
+    std::map<std::tuple<i32, i32, i32>, u16> whole;
+    for (const world::PlanOp& op : p.ops)
+        for (i32 z = op.lo.z; z <= op.hi.z; ++z)
+            for (i32 x = op.lo.x; x <= op.hi.x; ++x) {
+                if (op.kind == world::PlanOp::Kind::Level) {
+                    const i32 sh = gen.surfaceHeight(x, z);
+                    for (i32 y = op.lo.y; y < sh; ++y) whole[{ x, y, z }] = world::AIR;
+                    for (i32 y = sh; y < op.lo.y; ++y) whole[{ x, y, z }] = world::DIRT;
+                } else {
+                    for (i32 y = op.lo.y; y <= op.hi.y; ++y) whole[{ x, y, z }] = op.block;
+                }
+            }
+    return whole;
+}
+u16 blockOf(const std::map<std::tuple<i32, i32, i32>, u16>& m, i32 x, i32 y, i32 z) {
+    const auto it = m.find({ x, y, z });
+    return it == m.end() ? (u16)world::AIR : it->second;
+}
+bool samePlan(const world::BuildingPlan& a, const world::BuildingPlan& b) {
+    if (a.ops.size() != b.ops.size() || a.floorY != b.floorY) return false;
+    for (usize i = 0; i < a.ops.size(); ++i)
+        if (a.ops[i].kind != b.ops[i].kind || a.ops[i].lo != b.ops[i].lo ||
+            a.ops[i].hi != b.ops[i].hi || a.ops[i].block != b.ops[i].block) return false;
+    return true;
+}
+} // namespace
+
+void testBuildingPlan() {
+    group("структуры: план строения — швы чанков, ключ, кровля");
+    world::blocks();
+    const world::TerrainGenerator gen(4242);
+    const world::VillageMaterials kit = world::villageMaterialsOf(world::VillageStyle(0));
+    // Угол участка — у стыка четырёх чанков (x = 32, z = 64).
+    const i32 wx = 28, wz = 61, w = 9, d = 7;
+    const world::HouseShape shape = world::houseShape(world::Household::Farmer, 0x51u, kit);
+    const world::BuildingPlan a = world::housePlan(gen, wx, wz, w, d, 12345u, world::Facing::PosZ, shape);
+    const world::BuildingPlan b = world::housePlan(gen, wx, wz, w, d, 12345u, world::Facing::PosZ, shape);
+    check(samePlan(a, b) && !a.ops.empty(), "тот же участок и ключ — тот же план");
+
+    const auto whole = planBlocks(a, gen);
+    glm::ivec3 lo{ INT32_MAX }, hi{ INT32_MIN };
+    for (const world::PlanOp& op : a.ops) { lo = glm::min(lo, op.lo); hi = glm::max(hi, op.hi); }
+    const i32 cx0 = (i32)std::floor((f32)lo.x / world::CHUNK_SIZE), cx1 = (i32)std::floor((f32)hi.x / world::CHUNK_SIZE);
+    const i32 cz0 = (i32)std::floor((f32)lo.z / world::CHUNK_SIZE), cz1 = (i32)std::floor((f32)hi.z / world::CHUNK_SIZE);
+    check(cx1 > cx0 && cz1 > cz0, "дом задевает четыре чанка");
+    usize matched = 0, wrong = 0;
+    for (i32 cz = cz0; cz <= cz1; ++cz)
+        for (i32 cx = cx0; cx <= cx1; ++cx) {
+            auto c = std::make_unique<world::Chunk>();
+            c->coord = { cx, 0, cz };
+            world::stampPlan(*c, gen, a);
+            for (const auto& [at, block] : whole) {
+                const auto [x, y, z] = at;
+                if ((i32)std::floor((f32)x / world::CHUNK_SIZE) != cx ||
+                    (i32)std::floor((f32)z / world::CHUNK_SIZE) != cz) continue;
+                if (y < 0 || y >= world::CHUNK_SIZE_Y) continue;
+                ++matched;
+                if (world::feat_util::getWorld(*c, x, y, z) != block) ++wrong;
+            }
+        }
+    char m[160];
+    std::snprintf(m, sizeof(m), "каждый чанк кладёт свою часть того же целого: блоков %zu, расхождений %zu",
+                  matched, wrong);
+    check(matched > 500 && wrong == 0, m);
+
+    // Кровля закрывает дом: над каждой клеткой внутри стен верхний блок
+    // плана — кровля, а не воздух под открытым небом.
+    bool covered = true;
+    for (i32 z = wz; z < wz + d; ++z)
+        for (i32 x = wx; x < wx + w; ++x) {
+            i32 top = INT32_MIN; u16 block = world::AIR;
+            for (const auto& [at, bl] : whole) {
+                const auto [px, py, pz] = at;
+                if (px == x && pz == z && bl != world::AIR && py > top) { top = py; block = bl; }
+            }
+            if (block != kit.roof) covered = false;
+        }
+    check(covered, "над каждой клеткой дома — кровля: скаты сошлись");
+}
+
+// ------------------------------------------------------------
+// Дом по роли (шаг 2): облик — от хозяина и ключа дома. Два дома одной
+// роли различаются формой; кузня, лавка, караульня, амбар и дом старосты
+// узнаются снаружи; комната внутри та же, дверь проходима, фронтоны
+// двуската закрыты.
+// ------------------------------------------------------------
+void testHouseShapesByRole() {
+    group("структуры: дом по роли — облик снаружи, различия по ключу");
+    world::blocks();
+    const world::TerrainGenerator gen(4242);
+    const world::VillageMaterials kit = world::villageMaterialsOf(world::VillageStyle(0));
+    using world::Household;
+    const i32 wx = 100, wz = 100, w = 7, d = 6;
+    const world::Facing face = world::Facing::NegZ;      // фасад — стена z = wz
+    const u32 rng = 7u;
+    const i32 doorA = 1 + (i32)(rng % (u32)(w - 2));     // как в housePlan
+    auto planOf = [&](Household r, u64 key) {
+        return world::housePlan(gen, wx, wz, w, d, rng, face, world::houseShape(r, key, kit));
+    };
+
+    // Различия по ключу — у каждой роли.
+    bool allVary = true;
+    for (u32 r = 0; r < (u32)Household::Count; ++r) {
+        const world::BuildingPlan first = planOf((Household)r, 0);
+        bool varies = false;
+        for (u64 k = 1; k < 64 && !varies; ++k)
+            varies = !samePlan(first, planOf((Household)r, k * 0x9E3779B97F4A7C15ull));
+        if (!varies) allVary = false;
+    }
+    check(allVary, "у каждой роли два дома различаются планом");
+
+    // Общее для всех: комната внутри пуста, дверь проходима.
+    bool roomsClear = true, doorsOpen = true;
+    for (u32 r = 0; r < (u32)Household::Count; ++r)
+        for (u64 k : { 0ull, 0x1234567ull, 0xDEADBEEFull }) {
+            const world::BuildingPlan p = planOf((Household)r, k);
+            const auto m = planBlocks(p, gen);
+            const i32 f = p.floorY;
+            for (i32 z = wz + 1; z < wz + d - 1; ++z)
+                for (i32 x = wx + 1; x < wx + w - 1; ++x)
+                    for (i32 y = f; y < f + 2; ++y)
+                        if (blockOf(m, x, y, z) != world::AIR) roomsClear = false;
+            for (i32 y = f; y < f + 2; ++y)
+                if (blockOf(m, wx + doorA, y, wz) != world::AIR) doorsOpen = false;
+        }
+    check(roomsClear, "комната внутри стен пуста — обстановка встанет как прежде");
+    check(doorsOpen, "дверь в два блока проходима у дома любой роли");
+
+    auto count = [](const std::map<std::tuple<i32, i32, i32>, u16>& m, auto&& pred) {
+        usize n = 0;
+        for (const auto& [at, b] : m) if (pred(at, b)) ++n;
+        return n;
+    };
+
+    // Амбар: ворота в три блока, в стенах окон нет.
+    {
+        const world::BuildingPlan p = planOf(Household::Store, 0);
+        const auto m = planBlocks(p, gen);
+        i32 gate = 0;
+        for (i32 x = wx + 1; x < wx + w - 1; ++x)
+            if (blockOf(m, x, p.floorY, wz) == world::AIR) ++gate;
+        const usize wallGlass = count(m, [&](auto at, u16 b) {
+            const auto [x, y, z] = at;
+            return b == world::GLASS && y == p.floorY + 2;
+        });
+        check(gate == 3 && wallGlass == 0, "амбар: ворота в три блока, окон в стенах нет");
+    }
+    // Общие постройки (3.2.5, шаг 3): таверна выше любого жилого дома и
+    // с широким входом, склад — ворота в три блока без окон и каменный
+    // цоколь, мастерская — широкие двери под навесом.
+    {
+        auto doorGap = [&](const world::BuildingPlan& p, const std::map<std::tuple<i32, i32, i32>, u16>& m) {
+            i32 gap = 0;
+            for (i32 x = wx + 1; x < wx + w - 1; ++x)
+                if (blockOf(m, x, p.floorY, wz) == world::AIR) ++gap;
+            return gap;
+        };
+        bool tavernTall = true, tavernDoor = true, storeOk = true, shopOk = true;
+        for (u64 k : { 0ull, 0x1234567ull, 0xDEADBEEFull, 0x9E3779B97F4A7C15ull }) {
+            const world::HouseShape tv = world::houseShape(Household::Tavern, k, kit);
+            for (u32 r = 0; r < (u32)Household::Store; ++r)
+                if (world::houseShape((Household)r, k, kit).wallH >= tv.wallH) tavernTall = false;
+            const world::BuildingPlan pt = planOf(Household::Tavern, k);
+            if (doorGap(pt, planBlocks(pt, gen)) != 2) tavernDoor = false;
+
+            const world::BuildingPlan pw = planOf(Household::Warehouse, k);
+            const auto mw = planBlocks(pw, gen);
+            const usize glass = count(mw, [&](auto at, u16 b) {
+                return b == world::GLASS && std::get<1>(at) == pw.floorY + 2;
+            });
+            if (doorGap(pw, mw) != 3 || glass != 0 || blockOf(mw, wx, pw.floorY, wz + d - 1) != world::STONE)
+                storeOk = false;
+
+            const world::HouseShape ws = world::houseShape(Household::Workshop, k, kit);
+            const world::BuildingPlan pm = planOf(Household::Workshop, k);
+            if (!ws.awning || doorGap(pm, planBlocks(pm, gen)) != 2) shopOk = false;
+        }
+        check(tavernTall && tavernDoor, "таверна: выше любого жилого дома, вход в два блока");
+        check(storeOk, "склад: ворота в три блока, окон нет, каменный цоколь");
+        check(shopOk, "мастерская: навес во всю стену, двери в два блока");
+    }
+    // Караульня: плоская кровля и зубцы — парапет с промежутками.
+    {
+        const world::BuildingPlan p = planOf(Household::Guard, 0);
+        const auto m = planBlocks(p, gen);
+        const world::HouseShape sh = world::houseShape(Household::Guard, 0, kit);
+        const i32 roofY = p.floorY + sh.wallH;
+        const usize deck = count(m, [&](auto at, u16 b) { return std::get<1>(at) == roofY && b == sh.trim; });
+        const usize teeth = count(m, [&](auto at, u16 b) { return std::get<1>(at) == roofY + 1 && b == sh.stone; });
+        const usize perim = (usize)(2 * (w + d) - 4);
+        check(deck == (usize)(w * d) && teeth > perim / 3 && teeth < perim,
+              "караульня: плоский настил и зубчатый парапет");
+        check(count(m, [&](auto, u16 b) { return b == kit.roof; }) == 0, "у караульни нет скатной кровли");
+    }
+    // Староста: крыльцо на стойках перед дверью.
+    {
+        const auto m = planBlocks(planOf(Household::Elder, 0), gen);
+        const world::HouseShape sh = world::houseShape(Household::Elder, 0, kit);
+        const usize posts = count(m, [&](auto at, u16 b) { return std::get<2>(at) == wz - 2 && b == sh.post; });
+        check(posts >= 4, "дом старосты: крыльцо на стойках");
+    }
+    // Кузня: труба выше кровли.
+    {
+        const auto m = planBlocks(planOf(Household::Smith, 0), gen);
+        const world::HouseShape sh = world::houseShape(Household::Smith, 0, kit);
+        i32 roofTop = INT32_MIN, stackTop = INT32_MIN;
+        for (const auto& [at, b] : m) {
+            if (b == kit.roof) roofTop = std::max(roofTop, std::get<1>(at));
+            if (b == sh.stone && (std::get<0>(at) == wx - 1 || std::get<0>(at) == wx + w))
+                stackTop = std::max(stackTop, std::get<1>(at));
+        }
+        check(stackTop > roofTop, "кузня: труба выше кровли");
+    }
+    // Двускат: фронтоны закрыты — между верхом стены и скатом в торце нет
+    // дыры на чердак.
+    {
+        bool closed = true;
+        for (u64 k = 0; k < 16; ++k) {
+            const world::HouseShape sh = world::houseShape(Household::Farmer, k * 0x9E3779B97F4A7C15ull, kit);
+            if (sh.roofForm != world::RoofForm::Gable) continue;
+            const world::BuildingPlan p = planOf(Household::Farmer, k * 0x9E3779B97F4A7C15ull);
+            const auto m = planBlocks(p, gen);
+            const bool ridgeZ = sh.ridgeAlongLong ? (w <= d) : (w > d);
+            const i32 y0 = p.floorY + sh.wallH;
+            for (const i32 e : { 0, 1 }) {
+                const i32 span = ridgeZ ? w : d;
+                for (i32 t = 0; t < span; ++t) {
+                    const i32 x = ridgeZ ? wx + t : (e ? wx + w - 1 : wx);
+                    const i32 z = ridgeZ ? (e ? wz + d - 1 : wz) : wz + t;
+                    for (i32 y = y0; y < y0 + span; ++y) {
+                        const u16 bl = blockOf(m, x, y, z);
+                        if (bl == kit.roof) break;
+                        if (bl == world::AIR) { closed = false; break; }
+                    }
+                }
+            }
+        }
+        check(closed, "фронтоны двуската закрыты стеной");
+    }
+}
+
+// ------------------------------------------------------------
 void testVillageHousesAreBuildings() {
     group("деревня: дом построен, а не насыпан");
 
@@ -5208,6 +5459,10 @@ void testVillageHousesAreBuildings() {
                     const bool jambX = wall(wx-1, y, wz) && wall(wx+1, y, wz);
                     const bool jambZ = wall(wx, y, wz-1) && wall(wx, y, wz+1);
                     if (!jambX && !jambZ) continue;
+                    // Над проёмом — перемычка: стена продолжается над
+                    // дверью. Щель между углом дома и стойкой навеса или
+                    // столбом изгороди сверху открыта — это не дверь.
+                    if (blockAt(wx, y + 2, wz) == world::AIR) continue;
                     // Дверь принадлежит ДОМУ, а над домом кровля.
                     // Просвет между столбами изгороди на каменной
                     // дорожке выглядел ровно так же.
@@ -5254,6 +5509,7 @@ void testVillageHousesAreBuildings() {
                     const bool jambX = wall2(wx-1, y, wz) && wall2(wx+1, y, wz);
                     const bool jambZ = wall2(wx, y, wz-1) && wall2(wx, y, wz+1);
                     if (!jambX && !jambZ) continue;
+                    if (blockAt(wx, y + 2, wz) == world::AIR) continue;   // без перемычки
                     if (!underRoof(wx, y, wz)) continue;   // не изгородь
 
                     // Ось поперёк стены и та её сторона, где дома нет.
@@ -6229,6 +6485,9 @@ void testHouseInteriors() {
             case Household::Smith:      return PROP_TOOL_RACK;
             case Household::Healer:     return PROP_HERBS;
             case Household::Guard:      return PROP_BENCH;
+            case Household::Tavern:     return PROP_BENCH;      // скамьи застолья
+            case Household::Workshop:   return PROP_TOOL_RACK;  // верстак
+            case Household::Warehouse:  return PROP_CRATE;
             case Household::Farmer:     return PROP_SHEAF;
             case Household::Woodcutter: return PROP_LOG_STACK;
             case Household::Miner:      return PROP_ORE_BASKET;
@@ -6268,7 +6527,7 @@ void testHouseInteriors() {
         std::vector<Household> roster;
         villageRoster(cell.v, cell.sx, cell.sz, SEED, roster);
         i32 owner[VILLAGE_PLOTS_MAX];
-        houseOwners(n, roster, cell.v.seed, owner);
+        houseOwners(cell.v, n, roster, owner);
         for (u32 i = 0; i < n; ++i) {
             const VillagePlot& p = plots[i];
             if (!p.built) continue;   // участок без дома: хозяин живёт, как без дома
@@ -6371,11 +6630,12 @@ void testHouseInteriors() {
                 bed |= a[k].block == PROP_BED;
                 sign |= a[k].block == signOf(role);
             }
-            if (role == Household::Store) storeBed += bed ? 1 : 0;
+            if (role == Household::Store || isHall(role)) storeBed += bed ? 1 : 0;
             else if (!bed) ++noBed;
             if (!sign && noSign++ < 6)
                 std::printf("       без знака: %s, комната %dx%d, вещей %u\n", householdName(role), W, D, na);
-            if (role != Household::Store && floorUsed > (u32)(W * D) / 2u) ++tooMany;
+            if (role != Household::Store && role != Household::Warehouse && floorUsed > (u32)(W * D) / 2u)
+                ++tooMany;
             auto& list = mixes[(u32)role];
             if (std::find(list.begin(), list.end(), mix) == list.end()) list.push_back(mix);
         }
@@ -6394,8 +6654,8 @@ void testHouseInteriors() {
     std::snprintf(m, sizeof(m), "место каждой вещи — из разрешённых каталогом (первая не там: %s)",
                   firstBad.empty() ? "нет" : firstBad.c_str());
     check(badPlace == 0, m);
-    check(tooMany == 0, "вещей не больше предела, пол занят не больше чем наполовину (кроме амбара)");
-    check(noBed == 0 && storeBed == 0, "в каждом жилом доме есть где спать, в амбаре — нет");
+    check(tooMany == 0, "вещей не больше предела, пол занят не больше чем наполовину (кроме амбара и склада)");
+    check(noBed == 0 && storeBed == 0, "в каждом жилом доме есть где спать, в амбаре и общих постройках — нет");
     std::snprintf(m, sizeof(m), "по обстановке видно хозяина: знак ремесла есть (без знака — %d)", noSign);
     check(noSign == 0, m);
     std::string roles;
@@ -6411,6 +6671,56 @@ void testHouseInteriors() {
     check(perRole[(u32)Household::Elder] > 0 && perRole[(u32)Household::Smith] > 0 &&
           perRole[(u32)Household::Healer] > 0 && perRole[(u32)Household::Trader] > 0,
           "есть дома старосты, кузнеца, знахаря, торговца");
+    check(perRole[(u32)Household::Tavern] > 0 && perRole[(u32)Household::Workshop] > 0 &&
+          perRole[(u32)Household::Warehouse] > 0,
+          "построены таверны, мастерские и склады (3.2.5, шаг 3)");
+
+    // ---- Общие постройки: список деревни, участки, жильё жителей ----
+    //
+    // Склад и таверна — в каждой деревне, мастерская — в каменной и
+    // лесной всегда; у каждой общей постройки свой участок, жителей
+    // туда не селят, и жилых участков не меньше, чем было до них.
+    {
+        int noBasics = 0, noCraftShop = 0, hallClash = 0, settled = 0, fewerHomes = 0, hallsSeen = 0;
+        for (const Cell& cell : cells) {
+            Household halls[VILLAGE_HALLS_MAX];
+            const u32 nh = villageHalls(cell.v, halls);
+            bool wh = false, tv = false, ws = false;
+            for (u32 k = 0; k < nh; ++k) {
+                wh |= halls[k] == Household::Warehouse;
+                tv |= halls[k] == Household::Tavern;
+                ws |= halls[k] == Household::Workshop;
+            }
+            if (!wh || !tv) ++noBasics;
+            if ((cell.v.style == VillageStyle::Stonemason || cell.v.style == VillageStyle::Woodland) && !ws)
+                ++noCraftShop;
+            const u32 n = villagePlotCount(cell.v);
+            std::vector<Household> roster;
+            villageRoster(cell.v, cell.sx, cell.sz, SEED, roster);
+            i32 owner[VILLAGE_PLOTS_MAX];
+            houseOwners(cell.v, n, roster, owner);
+            u32 hallPlots = 0, homes = 0;
+            for (u32 i = 0; i < n; ++i) {
+                const Household hall = hallAtPlot(cell.v, n, i);
+                if (isHall(hall)) {
+                    ++hallPlots;
+                    if (houseRole(roster, owner[i]) != hall) ++hallClash;
+                    if (owner[i] >= 0) ++settled;
+                } else if (owner[i] >= 0) {
+                    ++homes;
+                }
+            }
+            hallsSeen += (int)hallPlots;
+            if (hallPlots != nh) ++hallClash;
+            if (homes < std::min<u32>(n - nh, (u32)roster.size())) ++fewerHomes;
+        }
+        check(noBasics == 0, "склад и таверна — в каждой деревне");
+        check(noCraftShop == 0, "мастерская — в каждой каменной и лесной деревне");
+        std::snprintf(m, sizeof(m), "у каждой общей постройки свой участок и её вид (участков %d)", hallsSeen);
+        check(hallClash == 0 && hallsSeen > 0, m);
+        check(settled == 0, "в общие постройки жителей не селят");
+        check(fewerHomes == 0, "жилых участков — по-прежнему на всех, кому хватало");
+    }
 
     // ---- Амбар и уклад: дом без хозяина, любимое уклада ----
     {
@@ -6549,7 +6859,16 @@ void testHouseInteriors() {
                 const auto t1 = std::chrono::steady_clock::now();
                 villagePlots(v, cold2, SEED ^ 0x5EEEull, plots);
                 const auto t2 = std::chrono::steady_clock::now();
-                v.seed ^= 0x1u;
+                // Другое зерно — с тем же числом участков: от числа
+                // зависит радиус кольца (общие постройки, 3.2.5, шаг 3),
+                // и с другим числом раскладка легла бы на непрогретое
+                // кольцо и снова платила бы за гидросеть.
+                const u32 nSame = villagePlotCount(v);
+                const auto seed0 = v.seed;
+                for (u32 t = 1; t < 64; ++t) {
+                    v.seed = seed0 ^ (t << 8);
+                    if (villagePlotCount(v) == nSame) break;
+                }
                 villagePlots(v, cold2, SEED ^ 0x5EEEull, plots);
                 const auto t3 = std::chrono::steady_clock::now();
                 msFirst += std::chrono::duration<f64, std::milli>(t2 - t1).count();
@@ -6573,7 +6892,7 @@ void testHouseInteriors() {
             std::vector<Household> roster;
             villageRoster(cell.v, cell.sx, cell.sz, SEED, roster);
             i32 owner[VILLAGE_PLOTS_MAX];
-            houseOwners(n, roster, cell.v.seed, owner);
+            houseOwners(cell.v, n, roster, owner);
             if (s.residents.size() < roster.size()) { ++typeOff; continue; }
             for (usize k = 0; k < roster.size(); ++k) {
                 const settlement::Resident& r = s.residents[k];
@@ -6628,7 +6947,7 @@ void testHouseInteriors() {
         std::vector<Household> roster;
         villageRoster(cell.v, cell.sx, cell.sz, SEED, roster);
         i32 owner[VILLAGE_PLOTS_MAX];
-        houseOwners(n, roster, cell.v.seed, owner);
+        houseOwners(cell.v, n, roster, owner);
         std::vector<world::TerrainGenerator::Column> cols;
         for (u32 i = 0; i < n; ++i) {
             const VillagePlot& p = plots[i];

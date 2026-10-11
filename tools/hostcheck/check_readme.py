@@ -10,7 +10,7 @@ README пишет автор (CLAUDE.md, «README.md»); этот скрипт �
 | значок и строка «N тысяч строк собственного кода (M — C++)» | файлы в git вне third_party/ |
 | значок и строка «N автоматическими проверками (движка, игры, полигона)» | журнал последнего зелёного полного hostcheck этого коммита или его предка |
 | значок «Android N+», «NDK N» в «Технологиях», «платформа N, NDK x.y.z и CMake x.y.z» | app/build.gradle |
-| репозиторий в `gh release download -R …`, `git clone …` и корень дерева «Структура проекта» | адрес origin |
+| репозиторий в `gh release download -R …`, `git clone …` и корень дерева «Структура проекта» | владелец — из адреса origin, имя — `rootProject.name` в settings.gradle |
 | блок готовности | check_progress.py |
 
 Собственный код — C++ (.cpp .h .hpp .c), шейдеры, Python и оболочка,
@@ -160,11 +160,19 @@ def gradle():
 
 
 def repo():
+    """owner/имя. Имя — не из origin: репозиторий переименован в имя игры
+    (Р20, Galdhold), а клон, сделанный по прежнему адресу, — например,
+    облачной сессии — так и держит в origin старое имя, и GitHub его
+    молча перенаправляет. Имя проекта одно — rootProject.name."""
     url = git('remote', 'get-url', 'origin') or ''
-    m = re.search(r'github\.com[/:]([^/]+/[^/.]+?)(?:\.git)?/?$', url)
+    m = re.search(r'github\.com[/:]([^/]+)/[^/]+?(?:\.git)?/?$', url)
     if not m:
         sys.exit(f'check_readme: адрес origin не на GitHub: {url}')
-    return m.group(1)
+    with open(os.path.join(PROJ, 'settings.gradle'), encoding='utf-8') as f:
+        n = re.search(r'rootProject\.name\s*=\s*["\']([^"\']+)["\']', f.read())
+    if not n:
+        sys.exit('check_readme: в settings.gradle нет rootProject.name')
+    return f'{m.group(1)}/{n.group(1)}'
 
 
 def fields():

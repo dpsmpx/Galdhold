@@ -8,6 +8,7 @@
 #include "../world/chunk_manager.h"
 #include "../sim/participants.h"
 #include "../settlement/settlement.h"
+#include "../content/living_range.h"
 #include <vector>
 
 namespace npc {
@@ -87,8 +88,9 @@ public:
 
     /// «Шире живой мир» (тяжёлая нагрузка, ROADMAP 3.5.3): жители
     /// вселяются и живут в WIDE_SCALE раз дальше от участников. Кто и
-    /// что делает — те же записи поселения и те же ключи (Р2).
-    static constexpr f32 WIDE_SCALE = 2.f;
+    /// что делает — те же записи поселения и те же ключи (DECISIONS.md,
+    /// раздел 4).
+    static constexpr f32 WIDE_SCALE = (f32)content::WIDE_WORLD_SCALE;
     void setWide(bool on) { wide_ = on; }
     bool wide() const     { return wide_; }
     f32 spawnDist() const   { return SPAWN_DIST * (wide_ ? WIDE_SCALE : 1.f); }

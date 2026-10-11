@@ -3073,7 +3073,7 @@ struct Engine final : platform::App {
         sysT0 = dbg::now();   // список участников — копейки, ни к чему не относим
         // «Шире живой мир» (тяжёлая нагрузка) — настройка этого
         // устройства: до кооператива хост и игрок — одно.
-        const bool wide = cfg::settingsConst().graphics.wideWorld();
+        const bool wide = cfg::settingsConst().wideWorld();
         if (spawner) {
             spawner->setWide(wide);
             spawner->update(*world, registry, participants_, dayCycle, worldSeed, dt);

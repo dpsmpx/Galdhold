@@ -360,24 +360,30 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
     }
     // Под кнопкой — что она раскрывает: тумблер на каждую крайнюю
     // настройку. Личные, как сама кнопка; выключение кнопки их выбор не
-    // стирает (GraphicsSettings::heavyFarView, heavyFullDetail,
-    // heavyWideWorld).
+    // стирает (GraphicsSettings::heavyFarView, heavyFullDetail;
+    // Settings::heavyWideWorld — симуляция, она в игровых настройках).
     {
-        static constexpr struct { GfxRow row; StrKey label; bool cfg::GraphicsSettings::* flag; } HEAVY[] = {
-            { GfxRow::HeavyFarView,    StrKey::Gfx_HeavyFarView,    &cfg::GraphicsSettings::heavyFarView },
-            { GfxRow::HeavyFullDetail, StrKey::Gfx_HeavyFullDetail, &cfg::GraphicsSettings::heavyFullDetail },
-            { GfxRow::HeavyWideWorld,  StrKey::Gfx_HeavyWideWorld,  &cfg::GraphicsSettings::heavyWideWorld },
+        // Поле тумблера: картинка — в настройках графики, «Шире живой
+        // мир» — в игровых (это симуляция).
+        using Flag = bool& (*)(cfg::Settings&);
+        static constexpr struct { GfxRow row; StrKey label; Flag flag; } HEAVY[] = {
+            { GfxRow::HeavyFarView,    StrKey::Gfx_HeavyFarView,
+              [](cfg::Settings& s) -> bool& { return s.graphics.heavyFarView; } },
+            { GfxRow::HeavyFullDetail, StrKey::Gfx_HeavyFullDetail,
+              [](cfg::Settings& s) -> bool& { return s.graphics.heavyFullDetail; } },
+            { GfxRow::HeavyWideWorld,  StrKey::Gfx_HeavyWideWorld,
+              [](cfg::Settings& s) -> bool& { return s.heavyWideWorld; } },
         };
         for (const auto& h : HEAVY) {
             const Rect r = G.rows[(u32)h.row];
             if (!shown(r)) continue;
-            const auto flag = h.flag;
+            const Flag flag = h.flag;
             const int idx = ui_.pushInteractiveRect(r, [personal, flag]() {
-                auto& gg = cfg::settings().graphics;
-                gg.*flag = !(gg.*flag);
+                bool& on = flag(cfg::settings());
+                on = !on;
                 personal();
             });
-            toggleWidget(ui_, r, idx, &(g.*flag), T(h.label));
+            toggleWidget(ui_, r, idx, &flag(cfg::settings()), T(h.label));
         }
     }
     // Строка, у которой ещё нет своего шага, видна приглушённой с

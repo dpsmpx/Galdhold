@@ -84,6 +84,7 @@
 #include "world/biome.h"
 #include "world/features.h"
 #include "world/interiors.h"
+#include "world/building_plan.h"
 #include "world/slice.h"
 #include "world/gen_layers.h"
 #include "world/flora.h"

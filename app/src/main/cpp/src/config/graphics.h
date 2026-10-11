@@ -106,11 +106,8 @@ struct GraphicsSettings {
     /// «Без упрощения вдали»: растения и камни — полной моделью на любом
     /// расстоянии (ObjectDetail::Full поверх выбранной детализации).
     bool              heavyFullDetail = true;
-    /// «Шире живой мир»: твари и жители появляются и живут вдвое дальше
-    /// от участников, тварей гуще (mobs::Spawner, npc::NpcSpawner —
-    /// setWide). Это симуляция, а не картинка: в кооперативе решает
-    /// хост.
-    bool              heavyWideWorld = true;
+    // «Шире живой мир» — симуляция игры, а не картинка: его тумблер —
+    // в игровых настройках (cfg::Settings::heavyWideWorld).
 
     // ---- входят в пресет ----
     //
@@ -153,8 +150,6 @@ struct GraphicsSettings {
 
     /// Действует ли сейчас «Дальше предела»: тумблер и кнопка.
     bool farView() const { return heavyLoad && heavyFarView; }
-    /// Действует ли сейчас «Шире живой мир».
-    bool wideWorld() const { return heavyLoad && heavyWideWorld; }
     /// Детализация объектов сейчас: «Без упрощения вдали» — Full, иначе
     /// выбранная.
     ObjectDetail objectDetailNow() const {

@@ -28,6 +28,9 @@ const char* householdName(Household h) {
         case Household::Miner:      return "miner";
         case Household::Hunter:     return "hunter";
         case Household::Store:      return "store";
+        case Household::Tavern:     return "tavern";
+        case Household::Workshop:   return "workshop";
+        case Household::Warehouse:  return "warehouse";
         default:                    return "?";
     }
 }
@@ -87,11 +90,46 @@ void villageRoster(const VillageSite& v, i32 sx, i32 sz, u64 worldSeed,
         out.push_back(settlerCraft(style, worldSeed, sx, sz, (u32)out.size()));
 }
 
-void houseOwners(u32 n, const std::vector<Household>& roster, u32 villageSeed,
+u32 villageHalls(const VillageSite& v, Household out[VILLAGE_HALLS_MAX]) {
+    if (!v.exists) return 0;
+    u32 n = 0;
+    // Склад — у каждой деревни: с него торгуют и шлют караваны
+    // (settlement/). Таверна — тоже: деревня — узел дорог, и путнику
+    // есть где сесть.
+    out[n++] = Household::Warehouse;
+    out[n++] = Household::Tavern;
+    // Мастерская: каменная и лесная живут ремеслом, у остальных — через
+    // одну. Бит — от перемешанного зерна: младшие биты зерна уже
+    // решают размеры участков.
+    const bool crafts = v.style == VillageStyle::Stonemason || v.style == VillageStyle::Woodland;
+    if (crafts || (((v.seed * 0x9E3779B9u) >> 29) & 1u)) out[n++] = Household::Workshop;
+    return n;
+}
+
+Household hallAtPlot(const VillageSite& v, u32 n, u32 plot) {
+    Household halls[VILLAGE_HALLS_MAX];
+    const u32 nh = villageHalls(v, halls);
+    if (nh == 0 || n < nh || plot >= n) return Household::Count;
+    // Через равные промежутки: при шаге n / nh участки k·шаг (k < nh)
+    // не совпадают по модулю n — общие постройки не встают на один.
+    const u32 step = n / nh;
+    const u32 start = ((v.seed * 0x85EBCA6Bu) >> 16) % n;
+    for (u32 k = 0; k < nh; ++k)
+        if ((start + k * step) % n == plot) return halls[k];
+    return Household::Count;
+}
+
+void houseOwners(const VillageSite& v, u32 n, const std::vector<Household>& roster,
                  i32 owner[VILLAGE_PLOTS_MAX]) {
     if (n > VILLAGE_PLOTS_MAX) n = VILLAGE_PLOTS_MAX;
     for (u32 i = 0; i < n; ++i) owner[i] = NO_OWNER;
     if (n == 0) return;
+    // Общие постройки — первыми: их участки решает деревня, а не
+    // список жителей (раскладка знает их размер без списка).
+    for (u32 i = 0; i < n; ++i) {
+        const Household hall = hallAtPlot(v, n, i);
+        if (isHall(hall)) owner[i] = hallOwner(hall);
+    }
     // Очередь на дом: сперва те, кто живёт хозяйством, по порядку
     // списка, потом стража — она и так ночует на посту.
     i32 queue[VILLAGE_PLOTS_MAX];
@@ -101,11 +139,11 @@ void houseOwners(u32 n, const std::vector<Household>& roster, u32 villageSeed,
             if ((roster[k] == Household::Guard) == (pass == 1)) queue[q++] = (i32)k;
     // Староста не всегда в доме «на востоке»: круг начинается с
     // участка по зерну деревни.
-    const u32 start = (villageSeed >> 3) % n;
+    const u32 start = (v.seed >> 3) % n;
     u32 next = 0;
     for (u32 j = 0; j < n; ++j) {
         const u32 i = (start + j) % n;
-        if (next < q) owner[i] = queue[next++];
+        if (owner[i] == NO_OWNER && next < q) owner[i] = queue[next++];
     }
 }
 
@@ -146,7 +184,7 @@ struct Step {
 
 enum class Group : u8 {
     Sleep, Meal, Study, Hearth, Pantry, Forge, Herbs, Goods,
-    FarmTools, WoodTools, MineTools, HuntTools, GuardKit, Count
+    FarmTools, WoodTools, MineTools, HuntTools, GuardKit, Feast, Workbench, Count
 };
 
 constexpr u32 STEPS_MAX = 4;
@@ -192,6 +230,14 @@ constexpr GroupDef GROUPS[] = {
            { PROP_SACK, Spot::Near, 1, false } } },
     // Страж: лавка у стены, сундук в углу.
     { 2, { { PROP_BENCH, Spot::Wall, -1, true }, { PROP_CHEST, Spot::Corner, -1, false } } },
+    // Застолье таверны: стол посреди зала, скамья к нему, стул напротив,
+    // посуда на столе.
+    { 4, { { PROP_TABLE, Spot::Center, -1, true }, { PROP_BENCH, Spot::Near, 0, true },
+           { PROP_CHAIR, Spot::Near, 0, false }, { PROP_DISHES, Spot::OnTable, 0, false } } },
+    // Верстак мастерской: стойка с инструментом у стены, стол-верстак,
+    // ящик заготовок в углу.
+    { 3, { { PROP_TOOL_RACK, Spot::Wall, -1, true }, { PROP_TABLE, Spot::Center, -1, true },
+           { PROP_CRATE, Spot::Corner, -1, false } } },
 };
 static_assert(sizeof(GROUPS) / sizeof(GROUPS[0]) == (usize)Group::Count, "по группе на каждый Group");
 
@@ -239,6 +285,10 @@ constexpr RolePlan ROLE_PLANS[] = {
     /* Miner      */ { { Group::Sleep, Group::MineTools, Group::Meal }, 3, { Group::Hearth, Group::Pantry }, 2 },
     /* Hunter     */ { { Group::Sleep, Group::HuntTools, Group::Meal }, 3, { Group::Hearth, Group::Pantry }, 2 },
     /* Store      */ { { Group::Goods, Group::Pantry }, 2, { Group::Goods, Group::Pantry }, 2 },
+    // Общие постройки: кровати нет — в них не живут.
+    /* Tavern     */ { { Group::Feast, Group::Hearth }, 2, { Group::Feast, Group::Pantry, Group::Meal }, 3 },
+    /* Workshop   */ { { Group::Workbench, Group::Goods }, 2, { Group::Pantry, Group::Hearth, Group::Meal }, 3 },
+    /* Warehouse  */ { { Group::Goods, Group::Pantry, Group::Goods }, 3, { Group::Goods, Group::Pantry }, 2 },
 };
 static_assert(sizeof(ROLE_PLANS) / sizeof(ROLE_PLANS[0]) == (usize)Household::Count,
               "по плану на каждого хозяина, в порядке Household");
@@ -452,9 +502,9 @@ u32 furnishPlan(const Room& room, Household role, VillageStyle style, u64 key,
     pl.y = room.floorY;
     pl.out = out;
     // Пол занят не больше чем наполовину: дом, а не склад, — кроме
-    // амбара, где и держат добро.
+    // амбара и склада, где и держат добро.
     const u32 cells = (u32)(pl.W * pl.D);
-    pl.floorMax = role == Household::Store ? cells - 2u : cells / 2u;
+    pl.floorMax = (role == Household::Store || role == Household::Warehouse) ? cells - 2u : cells / 2u;
     pl.doorU = room.doorX - room.x;
     pl.doorV = room.doorZ - room.z;
     if (!pl.inside(pl.doorU, pl.doorV)) return 0;

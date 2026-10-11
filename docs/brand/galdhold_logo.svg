@@ -18,16 +18,16 @@
     <linearGradient id="h-front" gradientUnits="userSpaceOnUse" x1="353.0" y1="483.7" x2="299.3" y2="39.9"><stop offset="0" stop-color="#777b82"/><stop offset="1" stop-color="#d0d1d5"/></linearGradient>
   </defs>
   <g stroke-width="0.8" stroke-linejoin="round">
-    <polygon id="g-wall" points="79.0,117.5 119.0,138.0 119.0,309.5 79.0,331.5" fill="url(#g-wall)" stroke="url(#g-wall)"/>
-    <polygon id="g-floor" points="79.0,331.5 119.0,309.5 177.0,340.0 177.0,388.0" fill="url(#g-floor)" stroke="url(#g-floor)"/>
-    <polygon id="g-top" points="24.5,69.0 117.5,27.0 271.0,99.0 191.5,140.0 90.0,91.5 80.5,96.5" fill="url(#g-top)" stroke="url(#g-top)"/>
-    <polygon id="g-bar-end" points="271.0,99.0 271.0,131.5 191.5,174.5 191.5,140.0" fill="url(#g-bar-end)" stroke="url(#g-bar-end)"/>
-    <polygon id="g-bar-front" points="80.5,96.5 90.0,91.5 191.5,140.0 191.5,174.5 79.0,117.5" fill="url(#g-bar-front)" stroke="url(#g-bar-front)"/>
-    <polygon id="g-front" points="24.5,69.0 80.5,96.5 79.0,117.5 79.0,331.5 177.0,388.0 177.0,340.0 177.5,305.5 144.0,287.0 144.0,240.0 225.5,281.5 226.0,499.0 24.0,384.5" fill="url(#g-front)" stroke="url(#g-front)"/>
-    <polygon id="h-side-up" points="326.5,76.0 367.0,95.0 367.0,210.5 326.5,185.5" fill="url(#h-side-up)" stroke="url(#h-side-up)"/>
-    <polygon id="h-side-low" points="326.5,291.0 367.0,269.0 367.0,433.0 326.5,411.0" fill="url(#h-side-low)" stroke="url(#h-side-low)"/>
-    <polygon id="h-bar-top" points="234.0,234.5 326.5,185.5 367.0,210.5 276.0,259.0" fill="url(#h-bar-top)" stroke="url(#h-bar-top)"/>
-    <polygon id="h-arm-top" points="144.0,240.0 191.0,213.5 234.0,234.5 276.0,259.0 225.5,281.5" fill="url(#h-arm-top)" stroke="url(#h-arm-top)"/>
-    <polygon id="h-front" points="225.5,281.5 276.0,259.0 367.0,210.5 367.0,95.0 326.5,76.0 431.0,24.0 431.0,392.0 367.0,433.0 367.0,269.0 276.0,319.0 276.0,468.5 226.0,499.0" fill="url(#h-front)" stroke="url(#h-front)"/>
+    <polygon id="face-g-wall" points="79.0,117.5 119.0,138.0 119.0,309.5 79.0,331.5" fill="url(#g-wall)" stroke="url(#g-wall)"/>
+    <polygon id="face-g-floor" points="79.0,331.5 119.0,309.5 177.0,340.0 177.0,388.0" fill="url(#g-floor)" stroke="url(#g-floor)"/>
+    <polygon id="face-g-top" points="24.5,69.0 117.5,27.0 271.0,99.0 191.5,140.0 90.0,91.5 80.5,96.5" fill="url(#g-top)" stroke="url(#g-top)"/>
+    <polygon id="face-g-bar-end" points="271.0,99.0 271.0,131.5 191.5,174.5 191.5,140.0" fill="url(#g-bar-end)" stroke="url(#g-bar-end)"/>
+    <polygon id="face-g-bar-front" points="80.5,96.5 90.0,91.5 191.5,140.0 191.5,174.5 79.0,117.5" fill="url(#g-bar-front)" stroke="url(#g-bar-front)"/>
+    <polygon id="face-g-front" points="24.5,69.0 80.5,96.5 79.0,117.5 79.0,331.5 177.0,388.0 177.0,340.0 177.5,305.5 144.0,287.0 144.0,240.0 225.5,281.5 226.0,499.0 24.0,384.5" fill="url(#g-front)" stroke="url(#g-front)"/>
+    <polygon id="face-h-side-up" points="326.5,76.0 367.0,95.0 367.0,210.5 326.5,185.5" fill="url(#h-side-up)" stroke="url(#h-side-up)"/>
+    <polygon id="face-h-side-low" points="326.5,291.0 367.0,269.0 367.0,433.0 326.5,411.0" fill="url(#h-side-low)" stroke="url(#h-side-low)"/>
+    <polygon id="face-h-bar-top" points="234.0,234.5 326.5,185.5 367.0,210.5 276.0,259.0" fill="url(#h-bar-top)" stroke="url(#h-bar-top)"/>
+    <polygon id="face-h-arm-top" points="144.0,240.0 191.0,213.5 234.0,234.5 276.0,259.0 225.5,281.5" fill="url(#h-arm-top)" stroke="url(#h-arm-top)"/>
+    <polygon id="face-h-front" points="225.5,281.5 276.0,259.0 367.0,210.5 367.0,95.0 326.5,76.0 431.0,24.0 431.0,392.0 367.0,433.0 367.0,269.0 276.0,319.0 276.0,468.5 226.0,499.0" fill="url(#h-front)" stroke="url(#h-front)"/>
   </g>
 </svg>

@@ -232,6 +232,8 @@ void testVisibleCircumstances();
 void testPropCatalog();
 void testHouseInteriors();
 void testStartMarker();
+void testBuildingPlan();
+void testHouseShapesByRole();
 void testVillageHousesAreBuildings();
 void testVillagesDifferFromEachOther();
 void testBlockEconomy();
@@ -570,6 +572,8 @@ int main(int argc, char** argv) {
     RUN(testDesertGrowsCactus);
     RUN(testDeadNpcStaysDead);
     RUN(testResidentKeyIsNeverZero);
+    RUN(testBuildingPlan);
+    RUN(testHouseShapesByRole);
     RUN(testVillageHousesAreBuildings);
     RUN(testVillagesDifferFromEachOther);
     RUN(testBlockEconomy);

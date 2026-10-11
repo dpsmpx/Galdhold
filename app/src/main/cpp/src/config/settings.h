@@ -141,6 +141,15 @@ struct Settings : EngineSettings {
     /// файл вместе с отчётом (см. core/crashlog.h).
     bool     logEnabled     = false;
 
+    /// «Шире живой мир» — тумблер под кнопкой тяжёлой нагрузки
+    /// (GraphicsSettings::heavyLoad, ROADMAP 3.5.3): твари и жители
+    /// появляются и живут вдвое дальше от участников, тварей гуще
+    /// (content::WIDE_WORLD_SCALE; mobs::Spawner, npc::NpcSpawner —
+    /// setWide). Личный, включён по умолчанию; действует только при
+    /// кнопке. Это симуляция: в кооперативе решать будет хост.
+    bool     heavyWideWorld = true;
+    bool wideWorld() const { return graphics.heavyLoad && heavyWideWorld; }
+
     /// Слот мира, в котором играли в прошлый раз; -1 — ни одного.
     ///
     /// Игра начиналась новым случайным миром КАЖДЫЙ запуск: прошлый

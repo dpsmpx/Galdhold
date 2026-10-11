@@ -51,8 +51,20 @@ enum class Household : u8 {
     Hunter,
     /// Дом без хозяина — амбар деревни: ящики, бочки, мешки.
     Store,
+    // Общие постройки деревни (villageHalls): в них не живут — у них
+    // назначение, а не хозяин. Номера — после амбара: жилые роли идут
+    // подряд до Store.
+    /// Таверна: общий зал — столы со скамьями, очаг, бочки.
+    Tavern,
+    /// Мастерская: верстак, стойка с инструментом, заготовки.
+    Workshop,
+    /// Склад поселения: запасы, с которых торгуют и шлют караваны.
+    Warehouse,
     Count
 };
+
+/// Общая ли это постройка деревни (таверна, мастерская, склад).
+inline bool isHall(Household h) { return h >= Household::Tavern && h < Household::Count; }
 
 const char* householdName(Household h);
 
@@ -72,23 +84,45 @@ void villageRoster(const VillageSite& v, i32 sx, i32 sz, u64 worldSeed,
 /// Нет хозяина: дом — амбар.
 constexpr i32 NO_OWNER = -1;
 
+/// Общих построек в деревне не больше стольких.
+constexpr u32 VILLAGE_HALLS_MAX = 3;
+
+/// Общие постройки деревни — её список построек сверх домов жителей:
+/// склад и таверна есть в каждой, мастерская — в каменной и лесной
+/// всегда (ремеслом там живут), в хлебной и сторожевой — по зерну.
+/// Порядок — порядок участков под них. Только от деревни: и раскладка
+/// (размер участка), и поселение спрашивают одно и то же.
+u32 villageHalls(const VillageSite& v, Household out[VILLAGE_HALLS_MAX]);
+
+/// Хозяин участка общей постройки: не житель, а её вид. Поселение
+/// жителей сюда не селит (хозяин < 0), houseRole отдаёт вид.
+inline i32 hallOwner(Household h) { return -2 - ((i32)h - (i32)Household::Tavern); }
+
+/// Участок под общую постройку: её вид или Household::Count — участок
+/// жилой. Участки общих построек разнесены по кругу деревни через
+/// равные промежутки, начало — по зерну деревни.
+Household hallAtPlot(const VillageSite& v, u32 n, u32 plot);
+
 /// Хозяин каждого из `n` участков деревни (villagePlotCount) — номер
-/// жителя в `roster` или NO_OWNER. Участки раздаются по кругу с
-/// участка, выбранного зерном деревни: сперва староста, торговцы,
-/// кузнецы, лекарь и селяне (по порядку списка), потом стража; лишние
-/// участки — амбары, лишние жители — без участка.
+/// жителя в `roster`, hallOwner общей постройки или NO_OWNER. Сперва
+/// встают общие постройки (hallAtPlot); остальные участки раздаются
+/// по кругу с участка, выбранного зерном деревни: сперва староста,
+/// торговцы, кузнецы, лекарь и селяне (по порядку списка), потом
+/// стража; лишние участки — амбары, лишние жители — без участка.
 ///
 /// Раздаются участки, а не построенные дома: построен ли дом (вода,
 /// дорога, сосед — VillagePlot::built), знает только раскладка с
 /// рельефом, а поселению её не нужно — база региона строится без
 /// гидросети. Чей участок без дома, тот живёт, как без дома; у
 /// генератора на таком участке обставлять нечего.
-void houseOwners(u32 n, const std::vector<Household>& roster, u32 villageSeed,
+void houseOwners(const VillageSite& v, u32 n, const std::vector<Household>& roster,
                  i32 owner[VILLAGE_PLOTS_MAX]);
 
-/// Что в доме по хозяину: роль хозяина или Store.
+/// Что в доме по хозяину: роль хозяина, вид общей постройки или Store.
 inline Household houseRole(const std::vector<Household>& roster, i32 owner) {
-    return owner >= 0 && (usize)owner < roster.size() ? roster[(usize)owner] : Household::Store;
+    if (owner >= 0) return (usize)owner < roster.size() ? roster[(usize)owner] : Household::Store;
+    const i32 hall = (i32)Household::Tavern + (-2 - owner);
+    return owner <= -2 && hall < (i32)Household::Count ? (Household)hall : Household::Store;
 }
 
 /// Вещь в доме: блок и клетка (мировые X, Z; Y — пол комнаты или над
@@ -132,7 +166,7 @@ u32 furnishPlan(const Room& room, Household role, VillageStyle style, u64 key,
 u64 houseKey(u64 worldSeed, i32 sx, i32 sz, u32 plot);
 
 /// Поставить обстановку в чанк — свою часть комнаты. Звать после стен
-/// постройки (stampHouse): комната уже пустая.
+/// постройки (stampPlan): комната уже пустая.
 void furnishRoom(Chunk& c, const Room& room, Household role, VillageStyle style, u64 key);
 
 } // namespace world

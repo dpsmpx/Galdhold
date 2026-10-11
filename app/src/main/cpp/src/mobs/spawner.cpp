@@ -673,8 +673,8 @@ void Spawner::update(world::ChunkManager& world,
 
         for (u32 attempt = 0; attempt < 6; ++attempt) {
             const u64 ak = sim::subKey(chunkPick, attempt);
-            const i32 dx = (i32)sim::belowOf(sim::subKey(ak, 0), 7) - 3;
-            const i32 dz = (i32)sim::belowOf(sim::subKey(ak, 1), 7) - 3;
+            const i32 dx = (i32)sim::belowOf(sim::subKey(ak, 0), 2 * SPAWN_PICK_CHUNKS + 1) - SPAWN_PICK_CHUNKS;
+            const i32 dz = (i32)sim::belowOf(sim::subKey(ak, 1), 2 * SPAWN_PICK_CHUNKS + 1) - SPAWN_PICK_CHUNKS;
             const i32 cx = pcx + dx;
             const i32 cz = pcz + dz;
 
@@ -806,7 +806,7 @@ void Spawner::update(world::ChunkManager& world,
         std::erase_if(perChunk_, [&](auto& kv) {
             const glm::vec3 c{ ((f32)kv.first.x + 0.5f) * (f32)world::CHUNK_SIZE, 0.f,
                                ((f32)kv.first.z + 0.5f) * (f32)world::CHUNK_SIZE };
-            const f32 far = 10.f * (f32)world::CHUNK_SIZE;
+            const f32 far = (f32)COUNT_FORGET_CHUNKS * (f32)world::CHUNK_SIZE;
             return sim::nearestParticipantDist2(who, c) > far * far;
         });
     }
