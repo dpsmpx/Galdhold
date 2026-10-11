@@ -332,15 +332,23 @@ void testPresentationRuns() {
                 }
                 check(bad.empty(), ("глаз сценария — в воздухе, над ним два блока воздуха" +
                                     (bad.empty() ? std::string() : ":" + bad)).c_str());
-                // Карта у стола (y 53–55): # — твёрдое. Для разбора.
-                for (i32 y = 53; y <= 55; ++y) {
-                    std::string row = "у стола y " + std::to_string(y) + ", x 36..52, z -2..5:";
-                    for (i32 z = -2; z <= 5; ++z) {
-                        row += " ";
-                        for (i32 x = 36; x <= 52; ++x)
-                            row += world::blocks().isSolid(P.world().getVoxel(x, y, z)) ? '#' : '.';
+                // Карта площадок для разбора: высота верха твёрдого над
+                // рельефом генератора, 0 — голая земля, 1–9 — постройка,
+                // дерево, скала.
+                {
+                    world::VoxelReader rd(P.world());
+                    for (i32 z = -20; z <= 20; ++z) {
+                        std::string row;
+                        for (i32 x = 0; x <= 90; ++x) {
+                            const i32 g = P.world().generator().surfaceHeight(x, z);
+                            i32 top = g;
+                            for (i32 y = g + 12; y > g; --y)
+                                if (rd.isSolid(x, y, z)) { top = y; break; }
+                            const i32 h = top - g;
+                            row += h <= 0 ? '.' : (char)('0' + std::min(h, 9));
+                        }
+                        std::printf("    карта z %+3d: %s\n", z, row.c_str());
                     }
-                    std::printf("    %s\n", row.c_str());
                 }
             }
 
