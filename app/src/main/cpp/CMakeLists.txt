@@ -240,6 +240,7 @@ add_library(native-lib SHARED
     # Мобы
     src/mobs/mob_ai.cpp
     src/entity/creature_info.cpp
+    src/entity/motion.cpp
     src/entity/mob_rigs.cpp
     src/entity/showcase.cpp
     src/mobs/mob_def.cpp
