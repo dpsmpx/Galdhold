@@ -182,7 +182,8 @@ void testPresentationEdits() {
                                           z - c.coord.z * world::CHUNK_SIZE)];
     };
     const auto rock  = build(0, 0, true);
-    const auto bench = build(1, 0, true);
+    const auto bench = build((i32)std::floor((f32)present::BENCH_X0 / (f32)world::CHUNK_SIZE),
+                             (i32)std::floor((f32)present::BENCH_Z / (f32)world::CHUNK_SIZE), true);
     const auto plain = build(0, 0, false);
 
     // Скала с рудой: целая, стоит на земле, без пустоты снизу.
