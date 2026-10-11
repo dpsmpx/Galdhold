@@ -6986,7 +6986,7 @@ void testVillageStreetsFollowTerrain() {
     const FeatureContext fc{ &gen, SEED };
     int villages = 0, plotsAll = 0, built = 0, badFace = 0, offStreet = 0;
     int onPlaza = 0, outside = 0, roadThrough = 0, fewStreets = 0, roadNotStreet = 0;
-    int bothSides = 0, hallsAll = 0, hallsBuilt = 0;
+    int bothSides = 0, hallsAll = 0, hallsBuilt = 0, hallsWithoutRoom = 0, emptyVillages = 0;
     // По вокселям — у каждой десятой деревни: чанки строятся честно, как
     // в игре, и смотрится то, что получилось, а не формула раскладки.
     int sampled = 0, sampledHouses = 0, hanging = 0, dirtFace = 0, walked = 0, linked = 0;
@@ -7002,12 +7002,22 @@ void testVillageStreetsFollowTerrain() {
             const u32 ns = villageStreets(v, gen, SEED, streets);
             const i32 cx = v.center.x, cz = v.center.z;
 
-            // Общие постройки получают место первыми (villagePlots).
-            for (u32 i = 0; i < n; ++i)
-                if (isHall(hallAtPlot(v, n, i))) {
-                    ++hallsAll;
-                    hallsBuilt += plots[i].built;
+            // Общие постройки получают место первыми (villagePlots), а без
+            // места им уступает жилой дом: таверна или склад без дома — только
+            // там, где не встал ни один жилой.
+            {
+                int homes = 0, missing = 0, any = 0;
+                for (u32 i = 0; i < n; ++i) {
+                    any += plots[i].built;
+                    if (isHall(hallAtPlot(v, n, i))) {
+                        ++hallsAll;
+                        hallsBuilt += plots[i].built;
+                        missing += !plots[i].built;
+                    } else homes += plots[i].built;
                 }
+                if (missing > 0 && homes > 0) hallsWithoutRoom += missing;
+                if (any <= 1) ++emptyVillages;
+            }
 
             // Улиц не меньше трёх, и каждая дорога к соседу — улица.
             if (ns < 3) ++fewStreets;
@@ -7134,8 +7144,12 @@ void testVillageStreetsFollowTerrain() {
     check(built * 10 >= plotsAll * 8, "дом нашёл место у улицы у восьми участков из десяти и больше");
     check(badFace == 0, "дверь каждого дома — к своей улице, дорожка от неё недлинная");
     check(offStreet == 0, "дорожка от двери выходит на ось улицы");
-    std::snprintf(m, sizeof(m), "общие постройки с домом: %d из %d", hallsBuilt, hallsAll);
-    check(hallsBuilt * 50 >= hallsAll * 49, m);
+    std::snprintf(m, sizeof(m), "общие постройки с домом: %d из %d; без дома при стоящем жилом — %d",
+                  hallsBuilt, hallsAll, hallsWithoutRoom);
+    check(hallsWithoutRoom == 0, m);
+    std::snprintf(m, sizeof(m), "деревень, где рельеф не дал места больше чем одному дому: %d из %d",
+                  emptyVillages, villages);
+    check(emptyVillages * 20 <= villages, m);
     std::snprintf(m, sizeof(m), "по вокселям %d деревень, %d домов: висят над пустотой %d, земля на боку цоколя %d",
                   sampled, sampledHouses, hanging, dirtFace);
     check(sampled >= 8 && hanging == 0 && dirtFace == 0, m);
