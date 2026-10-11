@@ -4,6 +4,7 @@
  */
 #include "director.h"
 #include "../world/chunk_manager.h"
+#include "../world/voxel_world.h"
 #include "../physics/raycast.h"
 #include "../ecs/components.h"
 #include "../ecs/registry.h"
@@ -23,6 +24,12 @@ constexpr f32 CHEST = 1.1f;
 /// Сколько ближних к месту сценария берётся в толпу: жители у колодца,
 /// стадо. Больше — центр уползает к тем, кто бредёт с краю.
 constexpr u32 CROWD = 4;
+/// Перелёт идёт над твёрдым с таким запасом, блоков.
+constexpr f32 FLIGHT_CLEAR = 1.5f;
+/// Выше этого перелёт над препятствием не поднимается.
+constexpr f32 FLIGHT_LIFT_MAX = 40.f;
+/// Точек пути, по которым ищется препятствие.
+constexpr int FLIGHT_PROBES = 16;
 
 f32 smooth(f32 s) { s = std::clamp(s, 0.f, 1.f); return s * s * (3.f - 2.f * s); }
 
@@ -76,6 +83,37 @@ bool crowd(ecs::Registry& reg, const glm::vec3& place, Keep keep, Focus& out) {
     for (u32 k = 0; k < n; ++k) out.spread = std::max(out.spread, glm::length(pos[k] - mid));
     out.at = mid + glm::vec3(0.f, CHEST, 0.f);
     return true;
+}
+
+/// Дуга перелёта: 0 на концах, 1 посередине; скорость подъёма на концах
+/// нулевая, и дуга не ломает хода.
+f32 arcAt(f32 s01) {
+    const f32 a = std::sin(PI * s01);
+    return a * a;
+}
+
+/// Как высоко поднять середину перелёта от `a` к `b`, чтобы путь шёл
+/// над твёрдым — скалой, домом, холмом — с запасом FLIGHT_CLEAR.
+/// Путь — тот же, что в перелёте: смягчённый ход и дуга arcAt.
+f32 clearLift(world::ChunkManager& world, const glm::vec3& a, const glm::vec3& b) {
+    world::VoxelReader rd(world);
+    f32 need = 0.f;
+    for (int k = 1; k < FLIGHT_PROBES; ++k) {
+        const f32 s01 = (f32)k / (f32)FLIGHT_PROBES;
+        const glm::vec3 p = glm::mix(a, b, smooth(s01));
+        const i32 x = (i32)std::floor(p.x), z = (i32)std::floor(p.z);
+        // Чанк не построен — мир считает его камнем; над ним не летим.
+        if (!world.isReadyAt(x, z)) continue;
+        // Верх твёрдого над низом пути: сверху вниз, до пути.
+        const i32 y0 = (i32)std::floor(p.y - FLIGHT_CLEAR);
+        for (i32 y = y0 + (i32)FLIGHT_LIFT_MAX; y >= y0; --y)
+            if (rd.isSolid(x, y, z)) {
+                const f32 over = (f32)(y + 1) + FLIGHT_CLEAR - p.y;
+                need = std::max(need, over / std::max(arcAt(s01), 0.1f));
+                break;
+            }
+    }
+    return std::min(need, FLIGHT_LIFT_MAX);
 }
 
 /// Есть ли у кадра живая цель вообще. У неба, рек и растений её нет:
@@ -149,6 +187,14 @@ void Director::place(world::ChunkManager& world, ecs::Registry& reg, const Cast&
         want = at.at - lookS;
         const f32 len = glm::length(want);
         if (len > MAX_DRIFT) want *= MAX_DRIFT / len;
+        // Середина между бойцами на склоне уходит в землю: смотреть —
+        // на воздух над ней, иначе камере не от чего отступать.
+        world::VoxelReader rd(world);
+        for (int k = 0; k < 6; ++k) {
+            const glm::vec3 p = lookS + want;
+            if (!rd.isSolid((i32)std::floor(p.x), (i32)std::floor(p.y), (i32)std::floor(p.z))) break;
+            want.y += 1.f;
+        }
     }
     drift_ = fresh ? want : drift_ + (want - drift_) * follow(FOLLOW_RATE, dt);
 
@@ -208,12 +254,14 @@ void Director::frame(world::ChunkManager& world, ecs::Registry& reg, const Cast&
         const f32 u = smooth(s01);
 
         v.eye = glm::mix(from_.eye, to.eye, u);
-        // Дугой вверх, как в сценарии: камера перелетает холм между
-        // двумя местами, а не протыкает его.
+        // Дугой вверх, как в сценарии, — и не ниже того, что стоит на
+        // пути: скалы, дома, холма. Подъём за перелёт только растёт:
+        // конец пути движется, и камера не ныряет вниз, найдя путь
+        // чуть ниже.
         const f32 dist = glm::length(to.eye - from_.eye);
-        const f32 lift = std::clamp(dist * 0.18f, 0.f, 18.f);
-        const f32 arc = std::sin(PI * s01);
-        v.eye.y += lift * arc * arc;
+        if (start) lift_ = 0.f;
+        lift_ = std::max({ lift_, std::clamp(dist * 0.18f, 0.f, 18.f), clearLift(world, from_.eye, to.eye) });
+        v.eye.y += lift_ * arcAt(s01);
 
         // Взгляд поворачивается углом по кратчайшей дуге, а не ведётся
         // точкой (script.cpp, переход).
