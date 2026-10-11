@@ -1236,8 +1236,11 @@ void villageLayoutUncached(const VillageSite& v, const TerrainGenerator& terrain
                 ways[nWays++] = { a, { dmath::cos(a), dmath::sin(a) }, end, true };
         }
     }
-    const u32 want = std::min<u32>(VILLAGE_STREETS_MAX, std::max(nWays, plan.streets));
-    while (nWays < want) {
+    // Улицы уклада, а за ними — запасные: на них строятся, только когда
+    // у своих улиц места кончились (крутой склон, вода, край следа).
+    // Запасная улица без домов не прокладывается и никому не мешает.
+    const u32 nMain = std::min<u32>(VILLAGE_STREETS_MAX, std::max(nWays, plan.streets));
+    while (nWays < VILLAGE_STREETS_MAX) {
         f32 a = 0.f;
         if (nWays == 0) {
             a = plan.square ? (f32)((h >> 3) & 3u) * (PI2 / 4.f)
@@ -1274,11 +1277,14 @@ void villageLayoutUncached(const VillageSite& v, const TerrainGenerator& terrain
     // встают по очереди на фронты по кругу — деревня растёт по всем
     // улицам сразу, ближние к площади места занимаются первыми. Место
     // не подошло — фронт сдвигается дальше по улице.
-    struct Front { u32 way; f32 side, t; bool done; };
+    struct Front { u32 way; f32 side, t; };
     Front fronts[VILLAGE_STREETS_MAX * 2];
-    const u32 nFronts = nWays * 2;
-    for (u32 k = 0; k < nFronts; ++k)
-        fronts[k] = { k % nWays, k < nWays ? 1.f : -1.f, (f32)plan.plaza, false };
+    u32 nFronts = 0;
+    for (u32 side = 0; side < 2; ++side)          // улицы уклада — первыми
+        for (u32 w = 0; w < nMain; ++w) fronts[nFronts++] = { w, side ? -1.f : 1.f, (f32)plan.plaza };
+    const u32 nMainFronts = nFronts;
+    for (u32 side = 0; side < 2; ++side)
+        for (u32 w = nMain; w < nWays; ++w) fronts[nFronts++] = { w, side ? -1.f : 1.f, (f32)plan.plaza };
     f32 wayLen[VILLAGE_STREETS_MAX] = {};
 
     // Высоты — земля после рек (groundAt), точечно: долину, которую
@@ -1329,7 +1335,8 @@ void villageLayoutUncached(const VillageSite& v, const TerrainGenerator& terrain
         VillagePlot& p = out.plots[i];
         // Общая постройка просторнее дома: в зале таверны — несколько
         // столов, на складе — ряды ящиков.
-        const i32 base = isHall(hallAtPlot(v, (u32)plotCount, (u32)i)) ? 7 : 5;
+        const bool hall = isHall(hallAtPlot(v, (u32)plotCount, (u32)i));
+        const i32 base = hall ? 7 : 5;
         p.w = base + (i32)((h >> i) & 3);
         p.d = base + (i32)((h >> (i + 3)) & 3);
         const u32 rng = h + (u32)i * 31u;
@@ -1388,8 +1395,11 @@ void villageLayoutUncached(const VillageSite& v, const TerrainGenerator& terrain
             // Ни дом, ни двор не стоят на чужой улице или дороге. Своя
             // улица идёт перед фасадом, и отступ от неё задан выше.
             const f32 x0 = (f32)lot.x0, z0 = (f32)lot.z0, x1 = (f32)lot.x1 + 1.f, z1 = (f32)lot.z1 + 1.f;
+            // Своя улица — там, докуда она уже застроена.
             for (u32 k = 0; k < nWays; ++k)
-                if (k != f.way && segmentTouchesRect(well, ways[k].end, x0, z0, x1, z1, ROAD_CLEAR)) return 0;
+                if (k != f.way && !ways[k].road && wayLen[k] > 0.f &&
+                    segmentTouchesRect(well, well + ways[k].dir * (wayLen[k] + 1.f), x0, z0, x1, z1, ROAD_CLEAR))
+                    return 0;
             for (const glm::vec2& end : roadEnds)
                 if (!(way.road && end == way.end) && segmentTouchesRect(well, end, x0, z0, x1, z1, ROAD_CLEAR))
                     return 0;
@@ -1398,6 +1408,16 @@ void villageLayoutUncached(const VillageSite& v, const TerrainGenerator& terrain
             // затирали бы вещи первого и проход к ним.
             for (i32 j = 0; j < plotCount; ++j)
                 if (j != i && out.plots[j].built && overlaps(lot, lotOf(out.plots[j]))) return 0;
+            // И улица, дотянутая до этого дома, не идёт сквозь чужой
+            // участок: она растёт вслед за домами.
+            if (!way.road && along + 1.f > wayLen[f.way])
+                for (i32 j = 0; j < plotCount; ++j) {
+                    if (j == i || !out.plots[j].built) continue;
+                    const CellBox o = lotOf(out.plots[j]);
+                    if (segmentTouchesRect(well, well + u * (along + 1.f), (f32)o.x0, (f32)o.z0, (f32)o.x1 + 1.f,
+                                           (f32)o.z1 + 1.f, (f32)ROAD_HALF + 0.5f))
+                        return 0;
+                }
 
             // ---- Рельеф ----
             //
@@ -1445,20 +1465,35 @@ void villageLayoutUncached(const VillageSite& v, const TerrainGenerator& terrain
             return 1;
         };
 
-        u32 tries = 0;
-        for (u32 k = 0; k < nFronts && !p.built && tries < PLOT_TRIES; ++k) {
-            Front& f = fronts[((u32)q + k + h % nFronts) % nFronts];
-            while (!f.done && !p.built && tries < PLOT_TRIES) {
-                ++tries;
-                const f32 t0 = f.t;
-                const i32 r = tryAt(f);
-                if (r < 0) f.done = true;
-                else if (r > 0) {
-                    p.built = true;
-                    const glm::vec2 u = ways[f.way].dir;
-                    f.t = t0 + 2.f * (0.5f * (f32)p.w * std::fabs(u.x) + 0.5f * (f32)p.d * std::fabs(u.y)) + gap;
-                } else f.t += 2.f;
+        // Место ищется по фронтам по кругу, от того, докуда фронт уже
+        // застроен; не подошло — шаг дальше по улице. Неудача одного
+        // участка фронт не двигает: меньшему дому место там ещё найдётся.
+        auto placeOn = [&](u32 first, u32 count) {
+            u32 tries = 0;
+            for (u32 k = 0; k < count && !p.built && tries < PLOT_TRIES; ++k) {
+                Front& f = fronts[first + ((u32)q + k + h % count) % count];
+                Front probe = f;
+                while (!p.built && tries < PLOT_TRIES) {
+                    ++tries;
+                    const i32 r = tryAt(probe);
+                    if (r < 0) break;
+                    if (r > 0) {
+                        p.built = true;
+                        const glm::vec2 u = ways[f.way].dir;
+                        f.t = probe.t + 2.f * (0.5f * (f32)p.w * std::fabs(u.x) + 0.5f * (f32)p.d * std::fabs(u.y)) + gap;
+                    } else probe.t += 2.f;
+                }
             }
+        };
+        placeOn(0, nMainFronts);
+        if (!p.built && nFronts > nMainFronts) placeOn(nMainFronts, nFronts - nMainFronts);
+        // Общей постройке не нашлось места — она скромнее, но стоит:
+        // таверна и склад нужны деревне больше простора в них.
+        if (!p.built && hall) {
+            p.w = std::max(6, p.w - 2);
+            p.d = std::max(6, p.d - 2);
+            placeOn(0, nMainFronts);
+            if (!p.built && nFronts > nMainFronts) placeOn(nMainFronts, nFronts - nMainFronts);
         }
     }
     out.n = (u32)plotCount;
