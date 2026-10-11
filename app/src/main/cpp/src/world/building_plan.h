@@ -31,8 +31,8 @@ struct PlanOp {
     enum class Kind : u8 {
         /// Земля под прямоугольником [lo.x..hi.x] × [lo.z..hi.z] — на
         /// высоту lo.y: выше — воздух до прежней поверхности, ниже —
-        /// земля от неё. Рельеф спрашивается у генератора, а не у чанка:
-        /// так соседний чанк выравнивает так же.
+        /// подсыпка блоком `block` (0 — земля) от неё. Поверхность — после
+        /// рек (FeatureContext::groundAt): та же, что видит соседний чанк.
         Level,
         /// Коробка lo..hi целиком одним блоком.
         Fill,
@@ -47,8 +47,8 @@ struct BuildingPlan {
     /// Высота пола основной комнаты: на ней стоят вещи (furnishRoom).
     i32 floorY = 0;
 
-    void level(i32 x0, i32 z0, i32 x1, i32 z1, i32 y) {
-        ops.push_back({ PlanOp::Kind::Level, { x0, y, z0 }, { x1, y, z1 }, 0 });
+    void level(i32 x0, i32 z0, i32 x1, i32 z1, i32 y, u16 under = 0) {
+        ops.push_back({ PlanOp::Kind::Level, { x0, y, z0 }, { x1, y, z1 }, under });
     }
     void fill(const glm::ivec3& lo, const glm::ivec3& hi, u16 block) {
         ops.push_back({ PlanOp::Kind::Fill, lo, hi, block });
@@ -96,10 +96,14 @@ HouseShape houseShape(Household role, u64 key, const VillageMaterials& kit);
 /// облик — от роли хозяина и ключа дома (houseShape). Каменный цоколь
 /// фундамента, стены и угловые стойки уклада, окна, кровля со свесом,
 /// фонарь под потолком (docs/VILLAGE_STYLE_GUIDE.md, §2).
-BuildingPlan housePlan(const TerrainGenerator& terrain, i32 wx, i32 wz, i32 w, i32 d, u32 rng,
+BuildingPlan housePlan(const FeatureContext& ctx, i32 wx, i32 wz, i32 w, i32 d, u32 rng,
                        Facing face, const HouseShape& shape);
 
+/// Пол дома на участке: земля после рек в его середине. Одна на план
+/// дома и раскладку деревни, которая по нему выбирает место.
+i32 houseFloorY(const FeatureContext& ctx, i32 wx, i32 wz, i32 w, i32 d);
+
 /// Положить в чанк свою часть плана.
-void stampPlan(Chunk& c, const TerrainGenerator& terrain, const BuildingPlan& plan);
+void stampPlan(Chunk& c, const FeatureContext& ctx, const BuildingPlan& plan);
 
 } // namespace world

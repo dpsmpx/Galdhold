@@ -5,6 +5,9 @@
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.
 // ============================================================
 #include "tests_common.h"
+#include <functional>
+#include <unordered_map>
+#include <unordered_set>
 
 // ------------------------------------------------------------
 // Генерация ландшафта поверх шума
@@ -4985,12 +4988,13 @@ void testBuildingPlan() {
     group("структуры: план строения — швы чанков, ключ, кровля");
     world::blocks();
     const world::TerrainGenerator gen(4242);
+    const world::FeatureContext fc{ &gen, 4242 };
     const world::VillageMaterials kit = world::villageMaterialsOf(world::VillageStyle(0));
     // Угол участка — у стыка четырёх чанков (x = 32, z = 64).
     const i32 wx = 28, wz = 61, w = 9, d = 7;
     const world::HouseShape shape = world::houseShape(world::Household::Farmer, 0x51u, kit);
-    const world::BuildingPlan a = world::housePlan(gen, wx, wz, w, d, 12345u, world::Facing::PosZ, shape);
-    const world::BuildingPlan b = world::housePlan(gen, wx, wz, w, d, 12345u, world::Facing::PosZ, shape);
+    const world::BuildingPlan a = world::housePlan(fc, wx, wz, w, d, 12345u, world::Facing::PosZ, shape);
+    const world::BuildingPlan b = world::housePlan(fc, wx, wz, w, d, 12345u, world::Facing::PosZ, shape);
     check(samePlan(a, b) && !a.ops.empty(), "тот же участок и ключ — тот же план");
 
     const auto whole = planBlocks(a, gen);
@@ -5004,7 +5008,7 @@ void testBuildingPlan() {
         for (i32 cx = cx0; cx <= cx1; ++cx) {
             auto c = std::make_unique<world::Chunk>();
             c->coord = { cx, 0, cz };
-            world::stampPlan(*c, gen, a);
+            world::stampPlan(*c, fc, a);
             for (const auto& [at, block] : whole) {
                 const auto [x, y, z] = at;
                 if ((i32)std::floor((f32)x / world::CHUNK_SIZE) != cx ||
@@ -5044,6 +5048,7 @@ void testHouseShapesByRole() {
     group("структуры: дом по роли — облик снаружи, различия по ключу");
     world::blocks();
     const world::TerrainGenerator gen(4242);
+    const world::FeatureContext fc{ &gen, 4242 };
     const world::VillageMaterials kit = world::villageMaterialsOf(world::VillageStyle(0));
     using world::Household;
     const i32 wx = 100, wz = 100, w = 7, d = 6;
@@ -5051,7 +5056,7 @@ void testHouseShapesByRole() {
     const u32 rng = 7u;
     const i32 doorA = 1 + (i32)(rng % (u32)(w - 2));     // как в housePlan
     auto planOf = [&](Household r, u64 key) {
-        return world::housePlan(gen, wx, wz, w, d, rng, face, world::houseShape(r, key, kit));
+        return world::housePlan(fc, wx, wz, w, d, rng, face, world::houseShape(r, key, kit));
     };
 
     // Различия по ключу — у каждой роли.
@@ -5196,6 +5201,50 @@ void testHouseShapesByRole() {
 }
 
 // ------------------------------------------------------------
+namespace {
+/// Дойти от клетки `from` (на ней стоят) до колодца `well` шагами
+/// игрока по мостовой: под ногами камень или настил `deck`, на уровне
+/// ног и головы — не твёрдое и не вода; шаг — к соседу по стороне,
+/// вверх или вниз не больше блока, вверх — с запасом над головой. Дошёл
+/// до колодца — за его оголовком в два блока уже улица. Поиск — в окне
+/// `reach` вокруг колодца.
+bool pavedWalkToWell(const std::function<u16(i32, i32, i32)>& blockAt, glm::ivec3 from,
+                     glm::ivec3 well, i32 reach, u16 deck) {
+    auto standable = [&](i32 x, i32 y, i32 z) {
+        if (std::abs(x - well.x) > reach || std::abs(z - well.z) > reach) return false;
+        if (y < 2 || y + 1 >= world::CHUNK_SIZE_Y) return false;
+        const u16 under = blockAt(x, y - 1, z);
+        if (under != world::STONE && under != deck) return false;
+        for (const i32 yy : { y, y + 1 }) {
+            const u16 b = blockAt(x, yy, z);
+            if (b == world::UNKNOWN || b == world::WATER || world::blocks().isSolid(b)) return false;
+        }
+        return true;
+    };
+    auto key = [](i32 x, i32 y, i32 z) {
+        return ((u64)(u32)(x & 0xFFFFF) << 28) | ((u64)(u32)(z & 0xFFFFF) << 8) | (u64)(u32)(y & 0xFF);
+    };
+    if (!standable(from.x, from.y, from.z)) return false;
+    std::unordered_set<u64> seen{ key(from.x, from.y, from.z) };
+    std::vector<glm::ivec3> todo{ from };
+    while (!todo.empty()) {
+        const glm::ivec3 q = todo.back();
+        todo.pop_back();
+        if (std::max(std::abs(q.x - well.x), std::abs(q.z - well.z)) <= 4) return true;
+        const i32 dx[4] = { 1, -1, 0, 0 }, dz[4] = { 0, 0, 1, -1 };
+        for (int k = 0; k < 4; ++k)
+            for (i32 dy = -1; dy <= 1; ++dy) {
+                const i32 nx = q.x + dx[k], ny = q.y + dy, nz = q.z + dz[k];
+                if (!standable(nx, ny, nz)) continue;
+                if (dy > 0 && world::blocks().isSolid(blockAt(q.x, q.y + 2, q.z))) continue;
+                if (!seen.insert(key(nx, ny, nz)).second) continue;
+                todo.push_back({ nx, ny, nz });
+            }
+    }
+    return false;
+}
+} // namespace
+
 void testVillageHousesAreBuildings() {
     group("деревня: дом построен, а не насыпан");
 
@@ -5479,69 +5528,36 @@ void testVillageHousesAreBuildings() {
         // И смотрят они НА ДЕРЕВНЮ. Раньше дверь всегда была в стене
         // -Z, и у половины домов вход выходил в поле.
         //
-        // Где у проёма «внутрь», подсказывает фонарь: он висит под
-        // коньком, то есть в середине дома. Фундамент для этого не
-        // годится — он выходит на блок за стену со ВСЕХ сторон.
-        // Наружу — туда, где кончается дом.
-        //
-        // Раньше внутреннюю сторону подсказывал ближайший фонарь, и
-        // уличный фонарь у дорожки сбивал определение. Дом кончается
-        // там, где кончается кровля: в двух шагах от проёма наружу
-        // её уже нет, а внутрь — есть.
-        auto underRoof = [&](i32 bx, i32 by, i32 bz) {
-            for (i32 y = by + 1; y < world::CHUNK_SIZE_Y; ++y)
-                if (blockAt(bx, y, bz) == kit.roof) return true;
-            return false;
-        };
-
-        int facingWell = 0, facingAway = 0, dropped = 0, zeroDot = 0;
+        // Двери — по раскладке (villagePlots), а не по косякам в
+        // вокселях: косяк бывает каменным (цоколь кузни, склада,
+        // караульни), проём — шириной в два-три блока (таверна, амбар),
+        // и поиск по косякам из стены уклада их не видел: проверялись
+        // восемь домов из одиннадцати. Воксели подтверждают, что проём
+        // на месте и в него можно войти.
+        int facingWell = 0, facingAway = 0, shut = 0, houses = 0;
         doorCells.clear();
-        for (i32 wx = site.center.x - VR; wx <= site.center.x + VR; ++wx)
-            for (i32 wz = site.center.z - VR; wz <= site.center.z + VR; ++wz)
-                for (i32 y = 1; y < world::CHUNK_SIZE_Y - 3; ++y) {
-                    if (blockAt(wx, y, wz) != world::AIR) continue;
-                    if (blockAt(wx, y + 1, wz) != world::AIR) continue;
-                    if (blockAt(wx, y - 1, wz) != world::STONE) continue;
-
-                    auto wall2 = [&](i32 bx, i32 by, i32 bz) {
-                        const u16 b = blockAt(bx, by, bz);
-                        return b == kit.wall || b == kit.post;
-                    };
-                    const bool jambX = wall2(wx-1, y, wz) && wall2(wx+1, y, wz);
-                    const bool jambZ = wall2(wx, y, wz-1) && wall2(wx, y, wz+1);
-                    if (!jambX && !jambZ) continue;
-                    if (blockAt(wx, y + 2, wz) == world::AIR) continue;   // без перемычки
-                    if (!underRoof(wx, y, wz)) continue;   // не изгородь
-
-                    // Ось поперёк стены и та её сторона, где дома нет.
-                    i32 nx = 0, nz = 0;
-                    if (jambX) {
-                        const bool outPos = !underRoof(wx, y, wz + 2);
-                        const bool outNeg = !underRoof(wx, y, wz - 2);
-                        if (outPos == outNeg) { ++dropped; continue; }
-                        nz = outPos ? 1 : -1;
-                    } else {
-                        const bool outPos = !underRoof(wx + 2, y, wz);
-                        const bool outNeg = !underRoof(wx - 2, y, wz);
-                        if (outPos == outNeg) { ++dropped; continue; }
-                        nx = outPos ? 1 : -1;
-                    }
-
-                    const i32 dot = nx * (site.center.x - wx)
-                                  + nz * (site.center.z - wz);
-                    doorCells.push_back({ wx, y, wz });
-                    if (dot > 0) ++facingWell; else if (dot < 0) ++facingAway;
-                    else ++zeroDot;
-                }
+        world::VillagePlot plots[world::VILLAGE_PLOTS_MAX];
+        const u32 np = world::villagePlots(site, mgr.generator(), SEED, plots);
+        const world::FeatureContext fc{ &mgr.generator(), SEED };
+        for (u32 i = 0; i < np; ++i) {
+            const world::VillagePlot& p = plots[i];
+            if (!p.built) continue;
+            ++houses;
+            const i32 nx = p.face == world::Facing::NegX ? -1 : p.face == world::Facing::PosX ? 1 : 0;
+            const i32 nz = p.face == world::Facing::NegZ ? -1 : p.face == world::Facing::PosZ ? 1 : 0;
+            const i32 floorY = world::houseFloorY(fc, p.x, p.z, p.w, p.d);
+            // Проём — в стене, за клеткой перед дверью.
+            const i32 jx = p.doorX - nx, jz = p.doorZ - nz;
+            if (blockAt(jx, floorY, jz) != world::AIR || blockAt(jx, floorY + 1, jz) != world::AIR) ++shut;
+            const i32 dot = nx * (site.center.x - p.doorX) + nz * (site.center.z - p.doorZ);
+            if (dot > 0) ++facingWell; else ++facingAway;
+            doorCells.push_back({ p.doorX, floorY, p.doorZ });
+        }
         char dm[160];
-        std::snprintf(dm, sizeof(dm),
-                      "двери к колодцу %d, от него %d, неясных %d, поперёк %d",
-                      facingWell, facingAway, dropped, zeroDot);
-        check(facingWell > 0, dm);
-        std::snprintf(dm, sizeof(dm),
-                      "и таких — подавляющее большинство (к %d против %d)",
-                      facingWell, facingAway);
-        check(facingAway * 3 <= facingWell, dm);
+        std::snprintf(dm, sizeof(dm), "домов %d: двери к колодцу %d, от него и поперёк %d, проём закрыт %d",
+                      houses, facingWell, facingAway, shut);
+        check(houses > 0 && shut == 0, dm);
+        check(facingAway == 0, "дверь каждого дома смотрит в деревню — к улице и колодцу");
     }
 
     // ---- 4. Дом не заливает соломой изнутри ----
@@ -5636,47 +5652,8 @@ void testVillageHousesAreBuildings() {
         // путь идёт по улице, а не по прямой. Настил крыльца перед
         // дверью — тоже пол, а не трава (HouseShape::trim).
         const u16 deck = kit.roof == world::PLANK ? world::WOOD : world::PLANK;
-        const i32 W = 2 * VR + 1, YB = site.center.y - 32, YN = 64;
-        std::vector<u8> seenStep((usize)W * W * YN, 0);
-        auto standable = [&](i32 x, i32 y, i32 z) {
-            if (std::abs(x - site.center.x) > VR || std::abs(z - site.center.z) > VR) return false;
-            if (y - 1 < YB || y + 1 >= YB + YN) return false;
-            const u16 under = blockAt(x, y - 1, z);
-            if (under != world::STONE && under != deck) return false;
-            for (const i32 yy : { y, y + 1 }) {
-                const u16 b = blockAt(x, yy, z);
-                if (b == world::UNKNOWN || b == world::WATER || world::blocks().isSolid(b)) return false;
-            }
-            return true;
-        };
         auto reachesWell = [&](const glm::ivec3& from) {
-            std::fill(seenStep.begin(), seenStep.end(), 0);
-            auto idx = [&](i32 x, i32 y, i32 z) {
-                return ((usize)(x - site.center.x + VR) * W + (usize)(z - site.center.z + VR)) * YN +
-                       (usize)(y - YB);
-            };
-            std::vector<glm::ivec3> todo;
-            if (!standable(from.x, from.y, from.z)) return false;
-            seenStep[idx(from.x, from.y, from.z)] = 1;
-            todo.push_back(from);
-            while (!todo.empty()) {
-                const glm::ivec3 q = todo.back();
-                todo.pop_back();
-                if (std::max(std::abs(q.x - site.center.x), std::abs(q.z - site.center.z)) <= 4) return true;
-                const i32 dx[4] = { 1, -1, 0, 0 }, dz[4] = { 0, 0, 1, -1 };
-                for (int k = 0; k < 4; ++k)
-                    for (i32 dy = -1; dy <= 1; ++dy) {
-                        const i32 nx = q.x + dx[k], ny = q.y + dy, nz = q.z + dz[k];
-                        if (!standable(nx, ny, nz)) continue;
-                        // Шаг вверх — с запасом над головой.
-                        if (dy > 0 && world::blocks().isSolid(blockAt(q.x, q.y + 2, q.z))) continue;
-                        const usize id = idx(nx, ny, nz);
-                        if (seenStep[id]) continue;
-                        seenStep[id] = 1;
-                        todo.push_back({ nx, ny, nz });
-                    }
-            }
-            return false;
+            return pavedWalkToWell(blockAt, from, site.center, VR, deck);
         };
         int doorsWalked = 0, doorsLinked = 0;
         for (const auto& dpos : doorCells) {
@@ -6969,7 +6946,7 @@ void testHouseInteriors() {
         for (u32 i = 0; i < n; ++i) {
             const VillagePlot& p = plots[i];
             if (!p.built) continue;
-            const i32 floorY = gen.surfaceHeight(p.x + p.w / 2, p.z + p.d / 2);
+            const i32 floorY = houseFloorY(FeatureContext{ &gen, SEED }, p.x, p.z, p.w, p.d);
             PlacedProp pl[HOUSE_PROPS_MAX];
             const u32 np = furnishPlan(roomOf(p, floorY), houseRole(roster, owner[i]), cell.v.style,
                                        houseKey(SEED, cell.sx, cell.sz, i), pl);
@@ -7004,9 +6981,14 @@ void testVillageStreetsFollowTerrain() {
 
     constexpr u64 SEED = 0x71A6E;
     TerrainGenerator gen(SEED);
-    int villages = 0, plotsAll = 0, built = 0, badFace = 0, offStreet = 0, steep = 0, ledge = 0;
+    const FeatureContext fc{ &gen, SEED };
+    int villages = 0, plotsAll = 0, built = 0, badFace = 0, offStreet = 0;
     int onPlaza = 0, outside = 0, roadThrough = 0, fewStreets = 0, roadNotStreet = 0;
-    int bothSides = 0;
+    int bothSides = 0, hallsAll = 0, hallsBuilt = 0;
+    // По вокселям — у каждой десятой деревни: чанки строятся честно, как
+    // в игре, и смотрится то, что получилось, а не формула раскладки.
+    int sampled = 0, sampledHouses = 0, hanging = 0, dirtFace = 0, walked = 0, linked = 0;
+    std::vector<world::TerrainGenerator::Column> cols;
     for (i32 sz = -14; sz <= 14; ++sz)
         for (i32 sx = -14; sx <= 14; ++sx) {
             const VillageSite v = villageAt(sx, sz, SEED, &gen);
@@ -7017,7 +6999,13 @@ void testVillageStreetsFollowTerrain() {
             VillageStreet streets[VILLAGE_STREETS_MAX];
             const u32 ns = villageStreets(v, gen, SEED, streets);
             const i32 cx = v.center.x, cz = v.center.z;
-            const i32 wellY = gen.surfaceHeight(cx, cz);
+
+            // Общие постройки получают место первыми (villagePlots).
+            for (u32 i = 0; i < n; ++i)
+                if (isHall(hallAtPlot(v, n, i))) {
+                    ++hallsAll;
+                    hallsBuilt += plots[i].built;
+                }
 
             // Улиц не меньше трёх, и каждая дорога к соседу — улица.
             if (ns < 3) ++fewStreets;
@@ -7065,15 +7053,6 @@ void testVillageStreetsFollowTerrain() {
                     }
                 }
                 if (!onAxis) ++offStreet;
-                // Склон и уступ.
-                const i32 mid = gen.surfaceHeight(p.x + p.w / 2, p.z + p.d / 2);
-                const i32 corner[4] = {
-                    gen.surfaceHeight(p.x - 1, p.z - 1),   gen.surfaceHeight(p.x + p.w, p.z - 1),
-                    gen.surfaceHeight(p.x - 1, p.z + p.d), gen.surfaceHeight(p.x + p.w, p.z + p.d),
-                };
-                for (const i32 y : corner)
-                    if (std::abs(y - mid) > 3) { ++steep; break; }
-                if (std::abs(mid - wellY) > 12) ++ledge;
                 // Площадь у колодца пуста; дом — в следе деревни.
                 if (p.x + p.w >= cx - 7 && p.x - 1 <= cx + 7 && p.z + p.d >= cz - 7 && p.z - 1 <= cz + 7)
                     ++onPlaza;
@@ -7090,13 +7069,76 @@ void testVillageStreetsFollowTerrain() {
                 }
             }
             if (left > 0 && right > 0) ++bothSides;
+
+            if ((villages - 1) % 10 != 0) continue;
+            // ---- Воксели деревни ----
+            ++sampled;
+            std::unordered_map<u64, std::unique_ptr<Chunk>> chunks;
+            auto blockAt = [&](i32 x, i32 y, i32 z) -> u16 {
+                const i32 chx = (i32)std::floor((f32)x / (f32)CHUNK_SIZE);
+                const i32 chz = (i32)std::floor((f32)z / (f32)CHUNK_SIZE);
+                const u64 k = ((u64)(u32)chx << 32) | (u32)chz;
+                auto it = chunks.find(k);
+                if (it == chunks.end()) {
+                    auto ch = std::make_unique<Chunk>();
+                    ch->coord = { chx, 0, chz };
+                    computeChunkColumns(gen, chx, chz, cols);
+                    generateChunkVoxels(*ch, gen, cols.data(), SEED);
+                    it = chunks.emplace(k, std::move(ch)).first;
+                }
+                const i32 lx = x - chx * CHUNK_SIZE, lz = z - chz * CHUNK_SIZE;
+                if (!it->second->inBounds(lx, y, lz)) return AIR;
+                return it->second->at(lx, y, lz);
+            };
+            const VillageMaterials kit = villageMaterialsOf(v.style);
+            const u16 deck = kit.roof == PLANK ? WOOD : PLANK;
+            for (u32 i = 0; i < n; ++i) {
+                const VillagePlot& p = plots[i];
+                if (!p.built) continue;
+                ++sampledHouses;
+                const i32 floorY = houseFloorY(fc, p.x, p.z, p.w, p.d);
+                // Кайма фундамента: под ней не воздух (дом не висит над
+                // долиной), а её бок, открытый вниз к земле соседа, — там,
+                // где выше прежней земли (подсыпка), камень цоколя, а не
+                // земляная насыпь.
+                bool hangs = false, dirt = false;
+                for (i32 x = p.x - 1; x <= p.x + p.w; ++x)
+                    for (i32 z = p.z - 1; z <= p.z + p.d; ++z) {
+                        const bool rim = x == p.x - 1 || x == p.x + p.w || z == p.z - 1 || z == p.z + p.d;
+                        if (!rim) continue;
+                        const u16 below = blockAt(x, floorY - 2, z);
+                        if (below == AIR || below == WATER) hangs = true;
+                        const i32 ox = x < p.x ? -1 : x >= p.x + p.w ? 1 : 0;
+                        const i32 oz = z < p.z ? -1 : z >= p.z + p.d ? 1 : 0;
+                        for (const glm::ivec2 o : { glm::ivec2{ ox, 0 }, glm::ivec2{ 0, oz } }) {
+                            if (o == glm::ivec2{ 0, 0 }) continue;
+                            i32 yn = floorY + 4;
+                            while (yn > floorY - 24 && !blocks().isSolid(blockAt(x + o.x, yn, z + o.y))) --yn;
+                            const i32 was = fc.groundAt(-1, -1, x, z);
+                            for (i32 y = std::max(yn + 1, was); y <= floorY - 1; ++y) {
+                                const u16 b = blockAt(x, y, z);
+                                if (b == DIRT || b == GRASS) dirt = true;
+                            }
+                        }
+                    }
+                hanging += hangs;
+                dirtFace += dirt;
+                ++walked;
+                if (pavedWalkToWell(blockAt, { p.doorX, floorY, p.doorZ }, v.center, 56, deck)) ++linked;
+            }
         }
     std::snprintf(m, sizeof(m), "деревень %d: участков %d, с домом %d", villages, plotsAll, built);
     check(villages > 20, m);
     check(built * 10 >= plotsAll * 8, "дом нашёл место у улицы у восьми участков из десяти и больше");
     check(badFace == 0, "дверь каждого дома — к своей улице, дорожка от неё недлинная");
     check(offStreet == 0, "дорожка от двери выходит на ось улицы");
-    check(steep == 0 && ledge == 0, "дом не на круче (перепад до трёх блоков) и не на уступе (до двенадцати от колодца)");
+    std::snprintf(m, sizeof(m), "общие постройки с домом: %d из %d", hallsBuilt, hallsAll);
+    check(hallsBuilt * 50 >= hallsAll * 49, m);
+    std::snprintf(m, sizeof(m), "по вокселям %d деревень, %d домов: висят над пустотой %d, земля на боку цоколя %d",
+                  sampled, sampledHouses, hanging, dirtFace);
+    check(sampled >= 8 && hanging == 0 && dirtFace == 0, m);
+    std::snprintf(m, sizeof(m), "от двери до колодца по мостовой шагами в блок: %d домов из %d", linked, walked);
+    check(walked > 50 && linked == walked, m);
     check(onPlaza == 0 && outside == 0, "площадь у колодца пуста, дома — в следе деревни");
     check(roadThrough == 0, "дорога к соседу не проходит сквозь дом");
     check(fewStreets == 0 && roadNotStreet == 0, "улиц не меньше трёх, каждая дорога к соседу — улица");
