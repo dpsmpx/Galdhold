@@ -332,30 +332,6 @@ void testPresentationRuns() {
                 }
                 check(bad.empty(), ("глаз сценария — в воздухе, над ним два блока воздуха" +
                                     (bad.empty() ? std::string() : ":" + bad)).c_str());
-                // Карта площадок для разбора: высота верха твёрдого над
-                // рельефом генератора, 0 — голая земля, 1–9 — постройка,
-                // дерево, скала.
-                {
-                    world::VoxelReader rd(P.world());
-                    for (i32 z = -20; z <= 20; ++z) {
-                        std::string row;
-                        for (i32 x = 0; x <= 90; ++x) {
-                            const i32 g = P.world().generator().surfaceHeight(x, z);
-                            i32 top = g;
-                            for (i32 y = g + 12; y > g; --y)
-                                if (rd.isSolid(x, y, z)) { top = y; break; }
-                            const i32 h = top - g;
-                            row += h <= 0 ? '.' : (char)('0' + std::min(h, 9));
-                        }
-                        std::printf("    карта z %+3d: %s\n", z, row.c_str());
-                    }
-                    for (i32 z = -18; z <= -6; ++z) {
-                        std::string row;
-                        for (i32 x = 30; x <= 62; ++x)
-                            row += " " + std::to_string(P.world().generator().surfaceHeight(x, z));
-                        std::printf("    высота z %+3d, x 30..62:%s\n", z, row.c_str());
-                    }
-                }
             }
 
             check(inv && inv->hotbarSlot(present::SLOT_PICKAXE).itemId == items::ITEM_IRON_PICKAXE &&

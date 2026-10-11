@@ -88,8 +88,10 @@ void applyEdits(const Edits& e, const world::ChunkCoord& coord, world::Chunk& ch
 constexpr i32 ROCK_X0 = 14, ROCK_X1 = 18, ROCK_Z0 = 0, ROCK_Z1 = 3;
 /// Низ скалы: земля луга здесь на 49.
 constexpr i32 ROCK_BASE = 49;
-/// Стол предметов: x 40..52 по z = 4, столешница на высоте BENCH_Y.
-constexpr i32 BENCH_X0 = 40, BENCH_X1 = 52, BENCH_Z = 4, BENCH_Y = 51;
+/// Стол предметов: x 40..52 по z = -9, столешница на высоте BENCH_Y.
+/// Севернее деревни, на ровном лугу (земля на 49): с раскладкой
+/// деревни по улицам (3.2.5, шаг 4) на прежнем месте, z = 4, встал дом.
+constexpr i32 BENCH_X0 = 40, BENCH_X1 = 52, BENCH_Z = -9, BENCH_Y = 51;
 
 // ---- Куда автопилот ведёт героя (мировые X, Z) ----
 
@@ -100,7 +102,7 @@ constexpr glm::ivec3 MINE_BLOCK{ 16, ROCK_BASE + 2, ROCK_Z0 };
 /// Ремесло в поле — там, куда смотрит кадр «ремесло».
 constexpr glm::vec2 CRAFT_STAND{ 29.5f, -2.7f };
 /// У стола предметов — сбоку, чтобы не заслонять стол.
-constexpr glm::vec2 ITEMS_STAND{ 46.f, 2.f };
+constexpr glm::vec2 ITEMS_STAND{ 46.f, -11.f };
 /// Поединок: где ждёт герой и откуда приходит тварь.
 constexpr glm::vec2 DUEL_HERO{ 72.4f, 11.5f };
 constexpr glm::vec2 DUEL_FOE{ 84.f, 12.5f };

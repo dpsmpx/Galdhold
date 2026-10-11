@@ -84,10 +84,11 @@ const Shot SHOTS[] = {
       "here is the first pickaxe. 50 recipes, in the field and at stations.",
       "Crafting" },
 
-    // Вдоль стола: камера едет над столешницей мимо стопок.
+    // Вдоль стола: камера едет над столешницей мимо стопок, за столом —
+    // крайний дом деревни.
     { Beat::Items, 9.f,
-      { 41.f, 53.2f, 1.4f }, { 49.5f, 53.2f, 1.4f },
-      { 42.5f, 52.2f, 4.5f }, { 51.f, 52.2f, 4.5f },
+      { 41.f, 53.2f, -11.6f }, { 49.5f, 53.2f, -11.6f },
+      { 42.5f, 52.2f, -8.5f }, { 51.f, 52.2f, -8.5f },
       0.46f, 0.47f,  0.3f, 0.3f,  0.f, 0.f,  0.f, 0.f,
       "Every item is a model",
       "Tools, weapons, potions and food are made of small voxels. Loot "
