@@ -65,8 +65,18 @@ TerrainGenerator::Column TerrainGenerator::column(i32 x, i32 z) const {
         if (v > 100.f) v = 100.f + 22.f * (1.f - dmath::exp(-(v - 100.f) / 22.f));
         return std::clamp(v, 1.f, 124.f);
     };
-    h = ceilingOf(h);
-    col.heightRoute = ceilingOf(ls.route);
+    // Мягкое дно — так же, как потолок. Впадины рельефа уходили до
+    // первого блока, и дно глубокого моря лежало прямо на нижнем
+    // блоке мира. Ниже FLOOR_SOFT глубина сжимается экспонентой к
+    // SEA_FLOOR_MIN: дно и глубже, и мельче, но не на краю мира.
+    auto floorOf = [](f32 v) {
+        constexpr f32 FLOOR_SOFT = 12.f, FLOOR_MIN = (f32)SEA_FLOOR_MIN;
+        if (v < FLOOR_SOFT)
+            v = FLOOR_MIN + (FLOOR_SOFT - FLOOR_MIN) * dmath::exp(-(FLOOR_SOFT - v) / (FLOOR_SOFT - FLOOR_MIN));
+        return v;
+    };
+    h = ceilingOf(floorOf(h));
+    col.heightRoute = ceilingOf(floorOf(ls.route));
     // Суша для стока — всегда выше моря. Гидросеть решает, где море,
     // по настоящей высоте, а заливает впадины — по этой; узел суши у
     // берега с высотой стока ниже уровня моря получал тот же уровень

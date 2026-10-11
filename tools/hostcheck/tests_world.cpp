@@ -29,6 +29,28 @@ void testTerrain() {
     check(inRange, "высота поверхности в пределах мира");
     check(varies, "рельеф не плоский");
 
+    // Дно моря не ложится на нижний блок мира: впадины сжимаются к
+    // SEA_FLOOR_MIN. Смотрится и земля после рек (groundAt) — русло
+    // в море не прорезает дно глубже. Нескольких миров и широкой
+    // округи хватает, чтобы встретить открытый океан.
+    {
+        i32 lowest = 999, oceanCols = 0;
+        for (const u64 seed : { 0xC0FFEEull, 1ull, 712ull, 0x71A6Eull }) {
+            const world::TerrainGenerator g(seed);
+            const world::FeatureContext fc{ &g, seed };
+            for (i32 x = -3000; x <= 3000; x += 53)
+                for (i32 z = -3000; z <= 3000; z += 59) {
+                    const i32 h = std::min(g.surfaceHeight(x, z), fc.groundAt(-1, -1, x, z));
+                    lowest = std::min(lowest, h);
+                    oceanCols += h < world::TerrainGenerator::SEA_LEVEL - 8;
+                }
+        }
+        char om[160];
+        std::snprintf(om, sizeof(om), "дно глубже восьми блоков — в %d столбцах, самое низкое — %d (не ниже %d)",
+                      oceanCols, lowest, world::TerrainGenerator::SEA_FLOOR_MIN);
+        check(oceanCols > 0 && lowest >= world::TerrainGenerator::SEA_FLOOR_MIN, om);
+    }
+
     check(gen.surfaceHeight(42, -17) == gen.surfaceHeight(42, -17),
           "высота детерминирована");
 
