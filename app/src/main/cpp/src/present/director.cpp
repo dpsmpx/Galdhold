@@ -100,23 +100,29 @@ f32 arcAt(f32 s01) {
 /// Как высоко поднять середину перелёта от `a` к `b`, чтобы путь шёл
 /// над твёрдым — скалой, домом, холмом — с запасом FLIGHT_CLEAR.
 /// Путь — тот же, что в перелёте: смягчённый ход и дуга arcAt.
+///
+/// Препятствие — только твёрдое на высоте самого пути: кровля над
+/// ним не мешает, путь проходит под ней. Концы пути не смотрятся:
+/// это места, где камера стоит в кадре, и дуга у них почти нулевая —
+/// подъём ради кровли у самого конца вышел бы в десятки блоков.
 f32 clearLift(world::ChunkManager& world, const glm::vec3& a, const glm::vec3& b) {
     world::VoxelReader rd(world);
     f32 need = 0.f;
-    for (int k = 1; k < FLIGHT_PROBES; ++k) {
+    for (int k = 2; k <= FLIGHT_PROBES - 2; ++k) {
         const f32 s01 = (f32)k / (f32)FLIGHT_PROBES;
         const glm::vec3 p = glm::mix(a, b, smooth(s01));
         const i32 x = (i32)std::floor(p.x), z = (i32)std::floor(p.z);
         // Чанк не построен — мир считает его камнем; над ним не летим.
         if (!world.isReadyAt(x, z)) continue;
-        // Верх твёрдого над низом пути: сверху вниз, до пути.
-        const i32 y0 = (i32)std::floor(p.y - FLIGHT_CLEAR);
-        for (i32 y = y0 + (i32)FLIGHT_LIFT_MAX; y >= y0; --y)
-            if (rd.isSolid(x, y, z)) {
-                const f32 over = (f32)(y + 1) + FLIGHT_CLEAR - p.y;
-                need = std::max(need, over / std::max(arcAt(s01), 0.1f));
-                break;
-            }
+        // Есть ли твёрдое у пути; есть — до какого верха оно идёт.
+        i32 y = (i32)std::floor(p.y - FLIGHT_CLEAR);
+        const i32 y1 = (i32)std::floor(p.y + FLIGHT_CLEAR);
+        while (y <= y1 && !rd.isSolid(x, y, z)) ++y;
+        if (y > y1) continue;
+        const i32 cap = y + (i32)FLIGHT_LIFT_MAX;
+        while (y < cap && rd.isSolid(x, y + 1, z)) ++y;
+        const f32 over = (f32)(y + 1) + FLIGHT_CLEAR - p.y;
+        need = std::max(need, over / arcAt(s01));
     }
     return std::min(need, FLIGHT_LIFT_MAX);
 }
