@@ -182,8 +182,15 @@ void testPresentationEdits() {
                                           z - c.coord.z * world::CHUNK_SIZE)];
     };
     const auto rock  = build(0, 0, true);
-    const auto bench = build((i32)std::floor((f32)present::BENCH_X0 / (f32)world::CHUNK_SIZE),
-                             (i32)std::floor((f32)present::BENCH_Z / (f32)world::CHUNK_SIZE), true);
+    // Стол может лечь на два чанка: каждый столбец — из своего.
+    const i32 benchCz = (i32)std::floor((f32)present::BENCH_Z / (f32)world::CHUNK_SIZE);
+    const i32 benchCx0 = (i32)std::floor((f32)present::BENCH_X0 / (f32)world::CHUNK_SIZE);
+    const auto bench0 = build(benchCx0, benchCz, true);
+    const auto bench1 = build(benchCx0 + 1, benchCz, true);
+    auto benchAt = [&](i32 x, i32 y, i32 z) {
+        const i32 cx = (i32)std::floor((f32)x / (f32)world::CHUNK_SIZE);
+        return at(cx == benchCx0 ? *bench0 : *bench1, x, y, z);
+    };
     const auto plain = build(0, 0, false);
 
     // Скала с рудой: целая, стоит на земле, без пустоты снизу.
@@ -207,7 +214,7 @@ void testPresentationEdits() {
     // Стол предметов: столешница во всю длину.
     bool plank = true;
     for (i32 x = present::BENCH_X0; x <= present::BENCH_X1; ++x)
-        plank &= at(*bench, x, present::BENCH_Y, present::BENCH_Z) == world::PLANK;
+        plank &= benchAt(x, present::BENCH_Y, present::BENCH_Z) == world::PLANK;
     check(plank, "стол предметов собран из досок во всю длину");
 
     // Расчистка: ни одного ствола на площадке скалы.
@@ -442,22 +449,35 @@ void testPresentationRuns() {
             // ---- Предметы: выложены на стол броском из сумки ----
             P.go((u32)present::Beat::Items);
             arrive();
-            live(14.f);
+            f32 closest = 1e9f;
+            for (int k = 0; k < 30 * 14; ++k) {
+                step();
+                const glm::vec3 hp = P.hero().controller.state().position;
+                closest = std::min(closest, glm::length(glm::vec2(hp.x, hp.z) - present::ITEMS_STAND));
+            }
             u32 lying = 0, anywhere = 0;
+            std::string spots;
             {
                 auto& pool = reg.pool<items::ItemPickup>();
                 anywhere = (u32)pool.size();
                 for (usize i = 0; i < pool.size(); ++i) {
                     const ecs::Entity e = pool.entityAt((u32)i);
                     const auto* tf = reg.get<ecs::Transform>(e);
+                    if (tf && i < 4) {
+                        char one[48];
+                        std::snprintf(one, sizeof(one), " (%.0f %.0f %.0f)", (double)tf->position.x,
+                                      (double)tf->position.y, (double)tf->position.z);
+                        spots += one;
+                    }
                     if (tf && tf->position.x > present::BENCH_X0 - 6 && tf->position.x < present::BENCH_X1 + 6 &&
                         std::fabs(tf->position.z - present::BENCH_Z) < 6.f)
                         ++lying;
                 }
             }
             const glm::vec3 hp = P.hero().controller.state().position;
-            std::snprintf(m, sizeof(m), "у стола лежит предметов: %u (всего лежит %u; герой у (%.1f %.1f %.1f))",
-                          lying, anywhere, (double)hp.x, (double)hp.y, (double)hp.z);
+            std::snprintf(m, sizeof(m), "у стола лежит предметов: %u (всего %u:%s; герой у (%.1f %.1f %.1f), "
+                          "к месту у стола подходил на %.1f)",
+                          lying, anywhere, spots.c_str(), (double)hp.x, (double)hp.y, (double)hp.z, (double)closest);
             check(lying >= 3, m);
 
             // ---- Бой: тварь пришла сама, герой бьётся ----
