@@ -274,11 +274,13 @@ void testPresentationRuns() {
                 ++frames;
                 // Чанк не построен (дальность в проверке мала) — мир
                 // считает его камнем, а камера в воздухе.
+                const u16 b = P.world().getVoxel((i32)std::floor(e.x), (i32)std::floor(e.y), (i32)std::floor(e.z));
                 if (P.world().isReadyAt((i32)std::floor(e.x), (i32)std::floor(e.z)) &&
-                    world::blocks().isSolid(P.world().getVoxel(
-                        (i32)std::floor(e.x), (i32)std::floor(e.y), (i32)std::floor(e.z))) &&
-                    buried++ == 0)
+                    world::blocks().isSolid(b) && buried++ == 0) {
                     where(buriedAt, e);
+                    const usize n = std::strlen(buriedAt);
+                    std::snprintf(buriedAt + n, sizeof(buriedAt) - n, ", блок %u", (unsigned)b);
+                }
             };
             auto live = [&](f32 seconds) {
                 for (int i = 0; i < (int)(seconds * 30.f); ++i) step();

@@ -192,16 +192,21 @@ void Director::place(world::ChunkManager& world, ecs::Registry& reg, const Cast&
         want = at.at - lookS;
         const f32 len = glm::length(want);
         if (len > MAX_DRIFT) want *= MAX_DRIFT / len;
-        // Середина между бойцами на склоне уходит в землю: смотреть —
-        // на воздух над ней, иначе камере не от чего отступать.
-        world::VoxelReader rd(world);
-        for (int k = 0; k < 6; ++k) {
-            const glm::vec3 p = lookS + want;
-            if (!rd.isSolid((i32)std::floor(p.x), (i32)std::floor(p.y), (i32)std::floor(p.z))) break;
-            want.y += 1.f;
-        }
     }
     drift_ = fresh ? want : drift_ + (want - drift_) * follow(FOLLOW_RATE, dt);
+
+    // Взгляд — в воздух: середина между бойцами на склоне, путь
+    // вдогонку цели через столешницу или гребень уходят в твёрдое, а
+    // луч оттуда упирается сразу, и камере не от чего отступать.
+    // Подъём остаётся в сдвиге: на следующем кадре не съезжать обратно.
+    if (lively(sh.beat)) {
+        world::VoxelReader rd(world);
+        for (int k = 0; k < 8; ++k) {
+            const glm::vec3 p = lookS + drift_;
+            if (!rd.isSolid((i32)std::floor(p.x), (i32)std::floor(p.y), (i32)std::floor(p.z))) break;
+            drift_.y = std::floor(p.y) + 1.05f - lookS.y;
+        }
+    }
 
     // Цель шире кадра — отступить вдоль того же взгляда и подняться:
     // низкий отступ упёрся бы в первый же холм между камерой и целью.
