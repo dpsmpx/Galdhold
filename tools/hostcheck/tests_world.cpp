@@ -6859,7 +6859,16 @@ void testHouseInteriors() {
                 const auto t1 = std::chrono::steady_clock::now();
                 villagePlots(v, cold2, SEED ^ 0x5EEEull, plots);
                 const auto t2 = std::chrono::steady_clock::now();
-                v.seed ^= 0x1u;
+                // Другое зерно — с тем же числом участков: от числа
+                // зависит радиус кольца (общие постройки, 3.2.5, шаг 3),
+                // и с другим числом раскладка легла бы на непрогретое
+                // кольцо и снова платила бы за гидросеть.
+                const u32 nSame = villagePlotCount(v);
+                const auto seed0 = v.seed;
+                for (u32 t = 1; t < 64; ++t) {
+                    v.seed = seed0 ^ (t << 8);
+                    if (villagePlotCount(v) == nSame) break;
+                }
                 villagePlots(v, cold2, SEED ^ 0x5EEEull, plots);
                 const auto t3 = std::chrono::steady_clock::now();
                 msFirst += std::chrono::duration<f64, std::milli>(t2 - t1).count();

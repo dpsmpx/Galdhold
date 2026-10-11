@@ -1937,6 +1937,16 @@ void applySwampPools(Chunk& chunk, const FeatureContext& ctx) {
             if (wet) continue;
             if (top <= TerrainGenerator::SEA_LEVEL) continue;
             if (top >= CHUNK_SIZE_Y - 4) continue;
+            // Бочаги льются после построек и дорог, а земля здесь —
+            // до них: под домом, вставшим на клетку бочага, вода
+            // заливала пол и нижний ряд стен. Колонку, где постройка
+            // или дорога сменили землю или то, что на ней, бочаг
+            // обходит.
+            if (ctx.bare) {
+                const usize k = ((usize)lx * CHUNK_SIZE + lz) * 2;
+                if (chunk.at(lx, top - 1, lz) != ctx.bare[k] || chunk.at(lx, top, lz) != ctx.bare[k + 1])
+                    continue;
+            }
 
             // Бочаг в один-два блока глубиной. Глубже — это уже
             // озеро, и в него придётся плыть, а по болоту ходят.
@@ -2927,6 +2937,17 @@ void generateChunkVoxels(Chunk& chunk, const TerrainGenerator& terrain,
     fctx.ground = ground.data();
     fctx.wet = wet.data();
     fctx.near = nearW.data();
+    // Земля до построек — для бочагов: они льются позже и по ней
+    // узнают колонки, занятые домом или дорогой.
+    static thread_local std::array<u16, CHUNK_SIZE * CHUNK_SIZE * 2> bare;
+    for (i32 x = 0; x < CHUNK_SIZE; ++x)
+        for (i32 z = 0; z < CHUNK_SIZE; ++z) {
+            const usize k = (usize)x * CHUNK_SIZE + z;
+            const i32 g = ground[k];
+            bare[k * 2]     = (u32)(g - 1) < (u32)CHUNK_SIZE_Y ? chunk.at(x, g - 1, z) : AIR;
+            bare[k * 2 + 1] = (u32)g < (u32)CHUNK_SIZE_Y ? chunk.at(x, g, z) : AIR;
+        }
+    fctx.bare = bare.data();
     applyStructures(chunk, fctx);
     clk.lap(dbg::GenStructuresMs);
     // Дороги ПОСЛЕ построек: они идут от деревни к деревне, и
