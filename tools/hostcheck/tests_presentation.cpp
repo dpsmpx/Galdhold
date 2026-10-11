@@ -435,6 +435,44 @@ void testPresentationRuns() {
                           P.registry().pool<npc::NpcAI>().size(), npcsNeeded);
             check(P.registry().pool<mobs::MobAI>().size() == mobsNeeded &&
                   P.registry().pool<npc::NpcAI>().size() == npcsNeeded, m);
+            // Площадки сцены — постоянные точки, а дома деревни ролика
+            // ставит генератор по рельефу (world::villagePlots): новая
+            // раскладка однажды поставила дом прямо на круг жителей, и
+            // староста встал в стену, стражник — на крышу, гуляющие
+            // ходили сквозь стены. Каждого жителя и героя на всём ролике —
+            // мимо стен и комнат домов.
+            {
+                std::vector<world::VillagePlot> houses;
+                const auto& gen = P.world().generator();
+                for (i32 sz = -1; sz <= 1; ++sz)
+                    for (i32 sx = -1; sx <= 1; ++sx) {
+                        const world::VillageSite v = world::villageAt(sx, sz, present::SCENE_SEED, &gen);
+                        world::VillagePlot plots[world::VILLAGE_PLOTS_MAX];
+                        const u32 n = world::villagePlots(v, gen, present::SCENE_SEED, plots);
+                        for (u32 i = 0; i < n; ++i)
+                            if (plots[i].built) houses.push_back(plots[i]);
+                    }
+                int inside = 0;
+                f32 firstAt = -1.f;
+                std::vector<present::Actor> all;
+                for (f32 t = 0.f; t < present::totalDuration(); t += 0.25f) {
+                    P.scene().actors(t, all);
+                    for (const auto& a : all) {
+                        if (a.kind != present::ActorKind::Npc && a.kind != present::ActorKind::Hero) continue;
+                        const i32 ax = (i32)std::floor(a.pos.x), az = (i32)std::floor(a.pos.z);
+                        for (const auto& h : houses)
+                            if (ax >= h.x && ax < h.x + h.w && az >= h.z && az < h.z + h.d) {
+                                if (firstAt < 0.f) firstAt = t;
+                                ++inside;
+                                break;
+                            }
+                    }
+                }
+                std::snprintf(m, sizeof(m), "домов деревни ролика %zu; житель или герой в доме — %d раз (впервые на %.2f с)",
+                              houses.size(), inside, (double)firstAt);
+                check(!houses.empty() && inside == 0, m);
+            }
+
             glm::vec3 heroPos{ 0.f };
             for (const auto& x : acts) if (x.kind == present::ActorKind::Hero) heroPos = x.pos;
             const auto* tf = P.registry().get<ecs::Transform>(P.hero().entity());
