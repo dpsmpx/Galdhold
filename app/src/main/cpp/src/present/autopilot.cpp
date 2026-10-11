@@ -24,6 +24,12 @@ namespace {
 
 /// Ближе — уже на месте.
 constexpr f32 ARRIVE = 0.6f;
+/// Пришедший — на месте, пока не отошёл дальше этого: остановка с
+/// шага на пару ладоней сносит его вперёд, и без запаса он то стоял
+/// бы, то шёл, — ни смастерить, ни выложить.
+constexpr f32 ARRIVE_LEAVE = 1.2f;
+/// Ближе — сбавить шаг, как сбавляет игрок, подходя к месту.
+constexpr f32 SLOW_FROM = 2.f;
 /// Дальше — бегом.
 constexpr f32 SPRINT_FROM = 8.f;
 /// Столько стоять на месте, идя, — и прыгнуть: уступ или куст.
@@ -90,6 +96,7 @@ void Autopilot::equip(world::ChunkManager& world, ecs::Registry& reg, player::Pl
 void Autopilot::begin(Beat beat) {
     beat_ = beat;
     sprint_ = true;
+    arrived_ = false;
     crafted_ = false;
     laid_ = 0;
     torches_ = 0;
@@ -102,12 +109,14 @@ bool Autopilot::walkTo(world::ChunkManager& world, const player::Player& hero, g
     const glm::vec3 p = hero.controller.state().position;
     const glm::vec2 d{ goal.x - p.x, goal.y - p.z };
     const f32 dist = std::sqrt(d.x * d.x + d.y * d.y);
-    if (dist < ARRIVE) {
+    if (dist < (arrived_ ? ARRIVE_LEAVE : ARRIVE)) {
+        arrived_ = true;
         stuck_ = 0.f;
         lastPos_ = p;
         path_.clear();
         return true;
     }
+    arrived_ = false;
 
     // Путь — тем же поиском, что у жителей и тварей: прямая через дом
     // или куст упиралась бы в стену. Ищется заново, когда цель
@@ -156,7 +165,7 @@ bool Autopilot::walkTo(world::ChunkManager& world, const player::Player& hero, g
     const glm::vec2 t{ target.x - p.x, target.z - p.z };
     c.yaw = std::atan2(t.x, t.y);
     c.pitch = 0.f;
-    c.move = { 0.f, 1.f };
+    c.move = { 0.f, std::clamp(dist / SLOW_FROM, 0.35f, 1.f) };
     // Бегом — далеко и с запасом сил, как бегает игрок: выдохшийся
     // герой не поднял бы ни меча, ни кирки (удар стоит выносливости).
     if (dist > SPRINT_FROM && sprint_) {

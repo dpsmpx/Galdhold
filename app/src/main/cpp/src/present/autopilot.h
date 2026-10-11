@@ -96,6 +96,7 @@ private:
     glm::vec3 lastPos_{ 0.f };
     f32 stuck_ = 0.f;
     bool sprint_ = true;   ///< можно бежать (на поединок — нет)
+    bool arrived_ = false; ///< уже на месте (walkTo, ARRIVE_LEAVE)
 
     // Что уже сделано в этой задаче.
     bool crafted_ = false;
