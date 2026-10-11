@@ -5,6 +5,7 @@
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.
 // ============================================================
 #include "tests_common.h"
+#include <map>
 
 
 // ============================================================
@@ -342,6 +343,22 @@ void testPresentationRuns() {
                                     (bad.empty() ? std::string() : ":" + bad)).c_str());
             }
 
+            // Что прибыло и убыло в сумке героя с прошлого вопроса — для разбора.
+            std::map<u16, i32> bagWas;
+            auto bagDiff = [&]() {
+                std::map<u16, i32> now;
+                if (inv) for (const auto& sl : inv->slots) if (sl.itemId) now[sl.itemId] += (i32)sl.count;
+                std::string out;
+                for (const auto& [id, n] : now) {
+                    const i32 d = n - (bagWas.count(id) ? bagWas[id] : 0);
+                    if (d) out += " " + std::to_string(id) + (d > 0 ? "+" : "") + std::to_string(d);
+                }
+                for (const auto& [id, n] : bagWas)
+                    if (!now.count(id)) out += " " + std::to_string(id) + "-" + std::to_string(n);
+                bagWas = now;
+                return out;
+            };
+
             check(inv && inv->hotbarSlot(present::SLOT_PICKAXE).itemId == items::ITEM_IRON_PICKAXE &&
                       countOf(items::ITEM_TORCH) > 0,
                   "герой снаряжён, как игрок: кирка, факелы, сумка");
@@ -443,16 +460,16 @@ void testPresentationRuns() {
             arrive();
             f32 craftClosest = 1e9f;
             std::string trail;
+            (void)bagDiff();
             for (int k = 0; k < 30 * 12; ++k) {
                 step();
                 const glm::vec3 hp = P.hero().controller.state().position;
                 const f32 d = glm::length(glm::vec2(hp.x, hp.z) - present::CRAFT_STAND);
                 if (d < 0.6f && craftClosest >= 0.6f) trail += " пришёл на " + std::to_string(k / 30) + " с;";
                 craftClosest = std::min(craftClosest, d);
-                if (k % 60 == 0) {
-                    char one[40];
-                    std::snprintf(one, sizeof(one), " (%.0f %.0f)", (double)hp.x, (double)hp.z);
-                    trail += one;
+                if (k % 30 == 29) {
+                    const std::string d = bagDiff();
+                    if (!d.empty()) trail += " [" + std::to_string(k / 30) + " с:" + d + "]";
                 }
             }
             std::printf("    путь к ремеслу:%s\n", trail.c_str());
@@ -470,11 +487,18 @@ void testPresentationRuns() {
             P.go((u32)present::Beat::Items);
             arrive();
             f32 closest = 1e9f;
+            std::string layTrail;
+            (void)bagDiff();
             for (int k = 0; k < 30 * 14; ++k) {
                 step();
                 const glm::vec3 hp = P.hero().controller.state().position;
                 closest = std::min(closest, glm::length(glm::vec2(hp.x, hp.z) - present::ITEMS_STAND));
+                if (k % 30 == 29) {
+                    const std::string d = bagDiff();
+                    if (!d.empty()) layTrail += " [" + std::to_string(k / 30) + " с:" + d + "]";
+                }
             }
+            std::printf("    сумка у стола:%s\n", layTrail.c_str());
             u32 lying = 0, anywhere = 0;
             std::string spots;
             {
