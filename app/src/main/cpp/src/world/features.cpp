@@ -980,9 +980,17 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
     // соседу кладёт applyRoads — деревня только строится вдоль неё.
     for (i32 k = 0; k < streetCount; ++k)
         if (!streets[k].road) stampStreet(c, ctx, streets[k]);
-    for (i32 i = 0; i < plotCount; ++i)
-        if (plots[i].built)
-            stampPath(c, ctx, plots[i].doorX, plots[i].doorZ, plots[i].streetX, plots[i].streetZ);
+    // От двери — сперва два шага прямо: крыльцо и навес стоят на
+    // стойках по углам, и дорожка наискось от порога упиралась бы в
+    // стойку. Дальше — к улице.
+    for (i32 i = 0; i < plotCount; ++i) {
+        const VillagePlot& p = plots[i];
+        if (!p.built) continue;
+        const i32 ox = p.doorX + (p.face == Facing::NegX ? -2 : p.face == Facing::PosX ? 2 : 0);
+        const i32 oz = p.doorZ + (p.face == Facing::NegZ ? -2 : p.face == Facing::PosZ ? 2 : 0);
+        stampPath(c, ctx, p.doorX, p.doorZ, ox, oz);
+        stampPath(c, ctx, ox, oz, p.streetX, p.streetZ);
+    }
 
     // ---- Утварь ----
     //
