@@ -136,12 +136,18 @@ bool Autopilot::walkTo(world::ChunkManager& world, const player::Player& hero, g
             pathIndex_ = 1;
         }
     }
+    // Путь — по серединам блоков, а место бывает и на углу блока: у
+    // последней точки пути — к самому месту, иначе герой встал бы в
+    // середину блока рядом и ждал бы, не дойдя.
     glm::vec3 target{ goal.x, p.y, goal.y };
     while (pathIndex_ < path_.size()) {
         const glm::vec3 wp = glm::vec3(path_[pathIndex_]) + glm::vec3(0.5f, 0.f, 0.5f);
-        if (glm::length(glm::vec2(wp.x - p.x, wp.z - p.z)) < 0.5f && pathIndex_ + 1 < path_.size()) {
-            ++pathIndex_;
-            continue;
+        if (glm::length(glm::vec2(wp.x - p.x, wp.z - p.z)) < 0.5f) {
+            if (pathIndex_ + 1 < path_.size()) {
+                ++pathIndex_;
+                continue;
+            }
+            break;   // последняя точка пройдена — к самому месту
         }
         target = wp;
         break;
