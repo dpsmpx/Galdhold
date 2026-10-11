@@ -729,8 +729,12 @@ int main(int argc, char** argv) {
         return nb;
     };
 
-    // ---- презентация: сцена по готовому миру, блоки в момент t ----
-    present::Scene presentScene;
+    // ---- презентация: блоки мира ролика — для света факелов ----
+    //
+    // Актёров у сцены больше нет (DECISIONS Р22): твари, жители и герой
+    // живут в мире ролика сами. Кадр здесь — мир с площадками показа;
+    // кадр после прогрева живого мира — ROADMAP «Живая презентация»,
+    // шаг 4.
     auto worldVoxel = [&](i32 x, i32 y, i32 z) -> u16 {
         if (y < 0 || y >= world::CHUNK_SIZE_Y) return world::AIR;
         const i32 cx = (i32)std::floor((float)x / (float)world::CHUNK_SIZE);
@@ -739,27 +743,6 @@ int main(int argc, char** argv) {
         if (!c) return world::AIR;
         return c->voxels[world::chunkIndex(x - cx * world::CHUNK_SIZE, y, z - cz * world::CHUNK_SIZE)];
     };
-    const present::VoxelFn worldVoxelFn = worldVoxel;
-    auto worldGround = [&](i32 x, i32 z) -> i32 {
-        const i32 cx = (i32)std::floor((float)x / (float)world::CHUNK_SIZE);
-        const i32 cz = (i32)std::floor((float)z / (float)world::CHUNK_SIZE);
-        const world::Chunk* c = findChunk(cx, cz);
-        if (!c) return -1;
-        const i32 lx = x - cx * world::CHUNK_SIZE, lz = z - cz * world::CHUNK_SIZE;
-        const i32 surf = c->surfaceY[(usize)lx * world::CHUNK_SIZE + lz];
-        return present::groundIn(worldVoxelFn, surf, x, z);
-    };
-    if (presentMode) {
-        presentScene.init(worldGround);
-        for (const present::TimedVoxel& tv : presentScene.timed()) {
-            const i32 cx = (i32)std::floor((float)tv.pos.x / (float)world::CHUNK_SIZE);
-            const i32 cz = (i32)std::floor((float)tv.pos.z / (float)world::CHUNK_SIZE);
-            for (auto& ch : chunks)
-                if (ch->coord.x == cx && ch->coord.z == cz)
-                    ch->voxels[world::chunkIndex(tv.pos.x - cx * world::CHUNK_SIZE, tv.pos.y,
-                                                 tv.pos.z - cz * world::CHUNK_SIZE)] = tv.at(presentT);
-        }
-    }
 
     std::vector<world::Quad> quads;
     std::vector<render::VoxelVertex> verts;
@@ -942,12 +925,9 @@ int main(int argc, char** argv) {
                     (double)l.color.r, (double)l.color.g, (double)l.color.b);
     }
 
-    // Ролик: кто в кадре в момент t, и свет — факелы сцены и деревни
-    // и факел в руке героя, теми же правилами, что LightField в игре:
-    // ближние восемь.
-    std::vector<present::Actor> presentActors;
+    // Ролик: свет — факелы мира ролика, теми же правилами, что
+    // LightField в игре: ближние восемь.
     if (presentMode) {
-        presentScene.actors(presentT, presentActors);
         // Перебор — тот же, что у LightField::scan: коробка вокруг
         // глаза, а не весь мир. Лава в глубине в кадр не светит и в игре.
         std::vector<render::PointLight> ls;
@@ -962,16 +942,12 @@ int main(int argc, char** argv) {
                     const render::PointLight l = render::LightField::lightOfBlock(b, { x, y, z });
                     if (l.power > 0.f) ls.push_back(l);
                 }
-        for (const present::Actor& a : presentActors)
-            if (a.kind == present::ActorKind::Hero && a.held == items::ITEM_TORCH)
-                ls.push_back(render::LightField::heldLight(world::TORCH, a.pos));
         std::sort(ls.begin(), ls.end(), [&](const render::PointLight& p, const render::PointLight& q) {
             return glm::length(p.pos - eye) < glm::length(q.pos - eye);
         });
         const u32 nl = (u32)std::min<usize>(ls.size(), render::MAX_GPU_LIGHTS);
         cam.setLights(ls.data(), nl);
-        std::printf("vkcheck: презентация — светильников рядом %zu, в кадр %u, актёров %zu\n",
-                    ls.size(), nl, presentActors.size());
+        std::printf("vkcheck: презентация — светильников рядом %zu, в кадр %u\n", ls.size(), nl);
     }
 
     // Угол обзора и каскады теней — тем же расчётом, что в игре.
@@ -1129,83 +1105,8 @@ int main(int argc, char** argv) {
         render::ModelInstances inst;
         u32 n = 0;
         if (presentMode) {
-            // Актёры ролика — тем же путём, что их сущности в игре
-            // проходят через MobRenderer, NpcRenderer и ItemRenderer:
-            // оснастка, поза из шага и замаха, модель в руке.
-            constexpr float TAU = 6.2831853f;
-            auto holdIn = [&](u16 item, const entity::Rig& rig, const entity::Pose& pose,
-                              const glm::vec3& at, float yawA, float flash) {
-                if (item == items::ITEM_NONE) return;
-                const render::VoxelModel& m = items::itemModel(item);
-                if (m.cells.empty()) return;
-                render::placeHeld(set.addModel(m), m, entity::resolveGrip(rig, pose, at, yawA),
-                                  flash, inst, items::heldUpright(item));
-            };
-            for (const present::Actor& a : presentActors) {
-                anim::AnimState st;
-                st.time = presentT;
-                entity::Pose pose;
-                switch (a.kind) {
-                    case present::ActorKind::Hero: {
-                        const entity::Rig& rig = player::rig();
-                        set.addRig(rig);
-                        st.phase = a.walked / std::max(0.1f, rig.strideLength) * TAU;
-                        st.speedNorm = std::min(1.f, a.speed / 7.5f);
-                        st.attack = a.attack;
-                        st.attackShape = combat::weapons().get(a.weapon).shape;
-                        st.guard = a.guard;
-                        anim::poseFor(rig, pose, st);
-                        render::placeCreature(set, rig, pose, a.pos, a.yaw, 0.f, inst);
-                        const u16 item = a.weapon ? items::items().itemForWeapon(a.weapon) : a.held;
-                        holdIn(item, rig, pose, a.pos, a.yaw, 0.f);
-                        break;
-                    }
-                    case present::ActorKind::Npc: {
-                        const npc::NpcDef& def = npc::npcRegistry().get(a.type);
-                        const entity::Rig& rig = npc::rigFor(a.type, a.seed);
-                        set.addRig(rig);
-                        st.phase = a.walked / std::max(0.1f, rig.strideLength) * TAU;
-                        st.speedNorm = std::min(1.f, a.speed / std::max(0.1f, def.moveSpeed));
-                        st.attackShape = combat::weapons().get(def.weaponId).shape;
-                        anim::poseFor(rig, pose, st);
-                        render::placeCreature(set, rig, pose, a.pos, a.yaw, 0.f, inst);
-                        holdIn(items::items().itemForWeapon(def.weaponId), rig, pose, a.pos, a.yaw, 0.f);
-                        break;
-                    }
-                    case present::ActorKind::Mob: {
-                        const mobs::MobDef& def = mobs::mobRegistry().get(a.type);
-                        const entity::Rig& rig = mobs::rigFor(a.type);
-                        set.addRig(rig);
-                        st.phase = a.walked / std::max(0.1f, rig.strideLength) * TAU;
-                        st.speedNorm = std::min(1.f, a.speed / std::max(0.1f, def.chaseSpeed));
-                        combat::SwingState sw;
-                        sw.windupLeft = a.swingLeft; sw.windupTotal = a.swingTotal;
-                        sw.follow = a.swingFollow;
-                        st.attack = a.death > 0.f ? 0.f : sw.pose();
-                        st.attackShape = def.attackShape;
-                        st.death = a.death;
-                        anim::poseFor(rig, pose, st);
-                        render::placeCreature(set, rig, pose, a.pos, a.yaw, a.flash, inst);
-                        if (def.weaponId)
-                            holdIn(items::items().itemForWeapon(def.weaponId), rig, pose,
-                                   a.pos, a.yaw, a.flash);
-                        break;
-                    }
-                    case present::ActorKind::Pickup: {
-                        const render::VoxelModel& m = items::itemModel(a.type);
-                        if (m.cells.empty()) break;
-                        render::VoxelModelInstance one{};
-                        one.pos = a.pos + glm::vec3(0.f, 0.10f, 0.f);   // render::PICKUP_HOVER
-                        one.scale = 1.f;
-                        one.rot = orient::yawQuat(a.yaw + presentT * 0.9f);
-                        one.tintGpu = render::packInstanceColor(0xFFFFFFFFu);
-                        one.flash = 0.f;
-                        inst.push_back({ set.addModel(m), one });
-                        break;
-                    }
-                }
-                ++n;
-            }
+            // Твари, жители и герой ролика живут в его мире сами
+            // (DECISIONS Р22) — по таблице времени их больше не ставят.
         } else {
         entity::ShowcaseSlot slots[entity::SHOWCASE_MAX];
         n = entity::buildShowcase(slots, entity::SHOWCASE_MAX,
@@ -1360,15 +1261,6 @@ int main(int argc, char** argv) {
             if (b == world::AIR || world::blocks().get(b).isLiquid()) continue;
             outlineAt = { wx, wy, wz };
             break;
-        }
-    }
-    // Ролик: рамка на блоке, по которому бьёт герой, — с набитой долей.
-    if (presentMode) {
-        const present::MiningView mv = presentScene.mining(presentT);
-        if (mv.active) {
-            outlineGiven = true;
-            outlineAt = mv.block;
-            outlineMine = std::max(0.01f, mv.progress);
         }
     }
     if (outlineGiven) {

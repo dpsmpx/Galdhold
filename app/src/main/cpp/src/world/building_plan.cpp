@@ -139,7 +139,11 @@ HouseShape houseShape(Household role, u64 key, const VillageMaterials& kit) {
     return s;
 }
 
-BuildingPlan housePlan(const TerrainGenerator& terrain, i32 wx, i32 wz, i32 w, i32 d, u32 rng,
+i32 houseFloorY(const FeatureContext& ctx, i32 wx, i32 wz, i32 w, i32 d) {
+    return ctx.groundAt(-1, -1, wx + std::max(w, 4) / 2, wz + std::max(d, 4) / 2);
+}
+
+BuildingPlan housePlan(const FeatureContext& ctx, i32 wx, i32 wz, i32 w, i32 d, u32 rng,
                        Facing face, const HouseShape& sh)
 {
     BuildingPlan plan;
@@ -149,7 +153,10 @@ BuildingPlan housePlan(const TerrainGenerator& terrain, i32 wx, i32 wz, i32 w, i
     if (d < 4) d = 4;
 
     const i32 centerX = wx + w / 2, centerZ = wz + d / 2;
-    const i32 surf = terrain.surfaceHeight(centerX, centerZ);
+    // Земля — после рек (groundAt): долину, которую прорезала река,
+    // генератор рельефа не видит, и дом на её склоне висел бы над
+    // воздухом. Точечный запрос — тот же ответ у любого чанка.
+    const i32 surf = houseFloorY(ctx, wx, wz, w, d);
     plan.floorY = surf;
     const i32 H = std::max(sh.wallH, 3);
     const i32 top = surf + H - 1;       // верхний ряд стены
@@ -178,7 +185,7 @@ BuildingPlan housePlan(const TerrainGenerator& terrain, i32 wx, i32 wz, i32 w, i
     };
     auto levelBox = [&](i32 a0, i32 b0, i32 a1, i32 b1) {
         const glm::ivec2 p = at(a0, b0), q = at(a1, b1);
-        plan.level(std::min(p.x, q.x), std::min(p.y, q.y), std::max(p.x, q.x), std::max(p.y, q.y), surf);
+        plan.level(std::min(p.x, q.x), std::min(p.y, q.y), std::max(p.x, q.x), std::max(p.y, q.y), surf, STONE);
     };
 
     // Дверь — в стене, обращённой к центру деревни; место — то же, что у
@@ -187,19 +194,22 @@ BuildingPlan housePlan(const TerrainGenerator& terrain, i32 wx, i32 wz, i32 w, i
 
     // ---- Земля и фундамент ----
     //
-    // Перед домом с крыльцом, навесом или горном — ровная площадка;
-    // ровняется ДО фундамента: иначе земля легла бы на его камень.
-    plan.level(wx - 1, wz - 1, wx + w, wz + d, surf);
+    // Под домом с каймой земля ровняется по полу: высокое срезается, а
+    // низкое подсыпается КАМНЕМ до самой земли в каждом столбце —
+    // цоколь, а не земляная насыпь (docs/VILLAGE_STYLE_GUIDE.md, §3.2).
+    // Перед дверью — мощёная площадка в два ряда: дорожка от двери идёт
+    // по ней два шага прямо (stampVillage), и её не засыпает и не
+    // срезает выравнивание. Перед домом с крыльцом, навесом или горном
+    // ровная площадка — во всю их ширину. Ровняется ДО фундамента:
+    // иначе земля легла бы на его камень.
+    plan.level(wx - 1, wz - 1, wx + w, wz + d, surf, STONE);
     if (sh.porch || sh.awning || sh.forge) levelBox(0, -2, W - 1, -1);
+    {
+        const i32 a0 = std::max(0, door - 1), a1 = std::min(W - 1, door + 1);
+        levelBox(a0, -3, a1, -2);
+        box(a0, -3, a1, -2, surf - 1, surf - 1, STONE);
+    }
     plan.fill({ wx - 1, surf - 1, wz - 1 }, { wx + w, surf - 1, wz + d }, STONE);
-    // Склон: пол — по земле в середине (участки — villagePlots), и под
-    // низким краем ровнять пришлось бы насыпью. Там встаёт каменный
-    // цоколь до земли — тяжёлое внизу, как у стены.
-    i32 low = surf - 1;
-    for (const glm::ivec2 q : { glm::ivec2{ wx - 1, wz - 1 }, glm::ivec2{ wx + w, wz - 1 },
-                                glm::ivec2{ wx - 1, wz + d }, glm::ivec2{ wx + w, wz + d } })
-        low = std::min(low, terrain.surfaceHeight(q.x, q.y));
-    if (low < surf - 1) plan.fill({ wx - 1, low, wz - 1 }, { wx + w, surf - 2, wz + d }, STONE);
 
     // ---- Стены ----
     box(0, 0, W - 1, 0, surf, top, sh.wall);
@@ -379,7 +389,7 @@ BuildingPlan housePlan(const TerrainGenerator& terrain, i32 wx, i32 wz, i32 w, i
     return plan;
 }
 
-void stampPlan(Chunk& c, const TerrainGenerator& terrain, const BuildingPlan& plan) {
+void stampPlan(Chunk& c, const FeatureContext& ctx, const BuildingPlan& plan) {
     // Только своя часть: план обходится в пересечении с чанком, а
     // соседний чанк положит свою.
     const i32 bx0 = c.coord.x * CHUNK_SIZE, bx1 = bx0 + CHUNK_SIZE - 1;
@@ -393,9 +403,20 @@ void stampPlan(Chunk& c, const TerrainGenerator& terrain, const BuildingPlan& pl
                 const i32 y = op.lo.y;
                 for (i32 z = z0; z <= z1; ++z)
                     for (i32 x = x0; x <= x1; ++x) {
-                        const i32 sh = terrain.surfaceHeight(x, z);
+                        // Земля после рек — по карте своего чанка.
+                        const i32 sh = ctx.groundAt(x - bx0, z - bz0, x, z);
+                        const u16 under = op.block ? op.block : (u16)DIRT;
                         for (i32 yy = y; yy < sh; ++yy) putWorld(c, x, yy, z, AIR, true);
-                        for (i32 yy = sh; yy < y; ++yy) putWorld(c, x, yy, z, DIRT, true);
+                        for (i32 yy = sh; yy < y; ++yy) putWorld(c, x, yy, z, under, true);
+                        // Цоколь стоит на твёрдом: пещеру, подошедшую под
+                        // самую землю (их вырезают до построек), под ним
+                        // засыпают на несколько блоков вглубь — иначе дом
+                        // стоял бы на корке в блок над пустотой.
+                        if (op.block)
+                            for (i32 yy = std::max(1, y - 5); yy < std::min(sh, y); ++yy) {
+                                const u16 b = getWorld(c, x, yy, z);
+                                if (b == AIR || b == WATER) putWorld(c, x, yy, z, under, true);
+                            }
                     }
                 break;
             }
