@@ -17,6 +17,7 @@
 #include "../mobs/spawner.h"
 #include "../npc/npc_ai.h"
 #include "../npc/npc_spawner.h"
+#include "../progression/progression.h"
 #include "../player/player_command.h"
 #include "../player/screen_action.h"
 #include <algorithm>
@@ -196,6 +197,8 @@ void Presentation::tick(f32 dt) {
     combat::updateProjectiles(*world_, reg_, dt);
     combat::updateHitFx(reg_, dt);
     combat::tickStatuses(reg_, dt);
+    // Здоровье, выносливость и мана отрастают, как у игрока.
+    progression::tickProgression(reg_, dt);
     // Взгляд, фаза шага и походка — из скорости, тем же проходом, что
     // в игре.
     entity::advanceBodies(reg_, dt);
