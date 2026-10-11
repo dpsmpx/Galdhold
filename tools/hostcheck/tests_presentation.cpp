@@ -442,11 +442,20 @@ void testPresentationRuns() {
             P.go((u32)present::Beat::Crafting);
             arrive();
             f32 craftClosest = 1e9f;
+            std::string trail;
             for (int k = 0; k < 30 * 12; ++k) {
                 step();
                 const glm::vec3 hp = P.hero().controller.state().position;
-                craftClosest = std::min(craftClosest, glm::length(glm::vec2(hp.x, hp.z) - present::CRAFT_STAND));
+                const f32 d = glm::length(glm::vec2(hp.x, hp.z) - present::CRAFT_STAND);
+                if (d < 0.6f && craftClosest >= 0.6f) trail += " пришёл на " + std::to_string(k / 30) + " с;";
+                craftClosest = std::min(craftClosest, d);
+                if (k % 60 == 0) {
+                    char one[40];
+                    std::snprintf(one, sizeof(one), " (%.0f %.0f)", (double)hp.x, (double)hp.z);
+                    trail += one;
+                }
             }
+            std::printf("    путь к ремеслу:%s\n", trail.c_str());
             std::snprintf(m, sizeof(m), "кремнёвых кирок у героя: было %u, стало %u (к месту ремесла подходил на %.2f)",
                           flintBefore, countOf(items::ITEM_FLINT_PICKAXE), (double)craftClosest);
             check(countOf(items::ITEM_FLINT_PICKAXE) > flintBefore, m);
