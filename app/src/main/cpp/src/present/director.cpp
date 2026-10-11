@@ -152,7 +152,8 @@ void Director::place(world::ChunkManager& world, ecs::Registry& reg, const Cast&
     }
     drift_ = fresh ? want : drift_ + (want - drift_) * follow(FOLLOW_RATE, dt);
 
-    // Цель шире кадра — отступить вдоль того же взгляда.
+    // Цель шире кадра — отступить вдоль того же взгляда и подняться:
+    // низкий отступ упёрся бы в первый же холм между камерой и целью.
     const glm::vec3 off = eyeS - lookS;
     const f32 offLen = glm::length(off);
     f32 pull = 1.f;
@@ -161,7 +162,7 @@ void Director::place(world::ChunkManager& world, ecs::Registry& reg, const Cast&
     pull_ = fresh ? pull : pull_ + (pull - pull_) * follow(FOLLOW_RATE, dt);
 
     out.look = lookS + drift_;
-    out.eye  = out.look + off * pull_;
+    out.eye  = out.look + off * pull_ + glm::vec3(0.f, (pull_ - 1.f) * offLen * 0.5f, 0.f);
 
     // Стена между целью и камерой: камера встаёт ближе к цели, как
     // камера игрока, — сразу, а отходит назад плавно. Рисунки без

@@ -272,7 +272,10 @@ void testPresentationRuns() {
                 if (d > maxStep) { maxStep = d; where(stepAt, e); }
                 lastEye = e;
                 ++frames;
-                if (world::blocks().isSolid(P.world().getVoxel(
+                // Чанк не построен (дальность в проверке мала) — мир
+                // считает его камнем, а камера в воздухе.
+                if (P.world().isReadyAt((i32)std::floor(e.x), (i32)std::floor(e.z)) &&
+                    world::blocks().isSolid(P.world().getVoxel(
                         (i32)std::floor(e.x), (i32)std::floor(e.y), (i32)std::floor(e.z))) &&
                     buried++ == 0)
                     where(buriedAt, e);
@@ -432,12 +435,16 @@ void testPresentationRuns() {
                 step();
                 const ecs::Entity f = P.foe();
                 const auto* ftf = f.valid() && reg.alive(f) ? reg.get<ecs::Transform>(f) : nullptr;
-                if (P.now().transition || !ftf) continue;
+                // Бой — когда тварь дошла: пока она идёт издалека,
+                // камера отступает за ней, а не держит обоих сразу.
+                if (P.now().transition || !ftf ||
+                    glm::length(ftf->position - P.hero().controller.state().position) > 5.f)
+                    continue;
                 ++duelFrames;
                 duelSeen += inView(heroChest(), 35.f) && inView(ftf->position + glm::vec3(0.f, 1.1f, 0.f), 35.f);
             }
             std::snprintf(m, sizeof(m), "в поединке оба бойца в кадре: %u из %u кадров", duelSeen, duelFrames);
-            check(duelFrames == 0 || duelSeen * 10 >= duelFrames * 8, m);
+            check(duelFrames > 0 && duelSeen * 10 >= duelFrames * 9, m);
             const ecs::Entity foe = P.foe();
             bool hurtOrDead = false;
             if (foe.valid()) {
