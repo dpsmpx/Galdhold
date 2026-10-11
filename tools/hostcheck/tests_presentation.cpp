@@ -443,9 +443,10 @@ void testPresentationRuns() {
             P.go((u32)present::Beat::Items);
             arrive();
             live(14.f);
-            u32 lying = 0;
+            u32 lying = 0, anywhere = 0;
             {
                 auto& pool = reg.pool<items::ItemPickup>();
+                anywhere = (u32)pool.size();
                 for (usize i = 0; i < pool.size(); ++i) {
                     const ecs::Entity e = pool.entityAt((u32)i);
                     const auto* tf = reg.get<ecs::Transform>(e);
@@ -454,7 +455,9 @@ void testPresentationRuns() {
                         ++lying;
                 }
             }
-            std::snprintf(m, sizeof(m), "у стола лежит предметов: %u", lying);
+            const glm::vec3 hp = P.hero().controller.state().position;
+            std::snprintf(m, sizeof(m), "у стола лежит предметов: %u (всего лежит %u; герой у (%.1f %.1f %.1f))",
+                          lying, anywhere, (double)hp.x, (double)hp.y, (double)hp.z);
             check(lying >= 3, m);
 
             // ---- Бой: тварь пришла сама, герой бьётся ----

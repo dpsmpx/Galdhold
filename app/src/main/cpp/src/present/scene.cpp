@@ -77,7 +77,7 @@ Edits buildEdits() {
     // показывают.
     e.clearings.push_back({ 7, -9, 25, 7 });      // скала
     e.clearings.push_back({ 24, -7, 35, 4 });     // ремесло
-    e.clearings.push_back({ 37, -20, 57, -5 });   // стол предметов
+    e.clearings.push_back({ 27, -16, 45, -5 });   // стол предметов
     e.clearings.push_back({ 54, -16, 82, 6 });    // луг со стадом
     e.clearings.push_back({ 66, 5, 80, 17 });     // поединок
     return e;
