@@ -36,12 +36,18 @@ bool alive(ecs::Registry& reg, ecs::Entity e) {
     return !h || h->current > 0.f;
 }
 
+/// Живая цель: середина и сколько от неё до самого дальнего края.
+struct Focus {
+    glm::vec3 at{ 0.f };
+    f32 spread = 0.f;
+};
+
 /// Середина нескольких ближних к `place` из пула `Tag`, кого пропускает
 /// `keep`, не дальше FOCUS_REACH. Нет никого — нет и цели.
 template <class Tag, class Keep>
-bool crowd(ecs::Registry& reg, const glm::vec3& place, Keep keep, glm::vec3& out) {
-    glm::vec3 pos[CROWD];
-    f32 d2[CROWD];
+bool crowd(ecs::Registry& reg, const glm::vec3& place, Keep keep, Focus& out) {
+    glm::vec3 pos[CROWD]{};
+    f32 d2[CROWD]{};
     u32 n = 0;
     auto& pool = reg.pool<Tag>();
     for (usize i = 0; i < pool.size(); ++i) {
@@ -65,7 +71,10 @@ bool crowd(ecs::Registry& reg, const glm::vec3& place, Keep keep, glm::vec3& out
     if (n == 0) return false;
     glm::vec3 sum{ 0.f };
     for (u32 k = 0; k < n; ++k) sum += pos[k];
-    out = sum / (f32)n + glm::vec3(0.f, CHEST, 0.f);
+    const glm::vec3 mid = sum / (f32)n;
+    out.spread = 0.f;
+    for (u32 k = 0; k < n; ++k) out.spread = std::max(out.spread, glm::length(pos[k] - mid));
+    out.at = mid + glm::vec3(0.f, CHEST, 0.f);
     return true;
 }
 
@@ -82,8 +91,9 @@ bool lively(Beat b) {
 }
 
 /// Живая цель кадра рядом с местом сценария `place`.
-bool liveFocus(ecs::Registry& reg, const Cast& cast, Beat beat, const glm::vec3& place, glm::vec3& out) {
+bool liveFocus(ecs::Registry& reg, const Cast& cast, Beat beat, const glm::vec3& place, Focus& out) {
     const glm::vec3 hero = cast.hero + glm::vec3(0.f, CHEST, 0.f);
+    out.spread = 0.f;
     switch (beat) {
         case Beat::Village:
             // Жители у колодца — кто ближе к площади.
@@ -96,19 +106,22 @@ bool liveFocus(ecs::Registry& reg, const Cast& cast, Beat beat, const glm::vec3&
             }, out);
         case Beat::Mining: case Beat::Items: case Beat::Night:
             // Герой и то, над чем он работает: руда, стол, колодец.
-            out = glm::mix(place, hero, 0.5f);
+            out.at = glm::mix(place, hero, 0.5f);
             return true;
         case Beat::Crafting:
-            out = hero;
+            out.at = hero;
             return true;
         case Beat::Combat:
             // Оба бойца: пока твари нет — герой, который её ждёт.
             if (alive(reg, cast.foe))
                 if (const auto* tf = reg.get<ecs::Transform>(cast.foe)) {
-                    out = glm::mix(hero, tf->position + glm::vec3(0.f, CHEST, 0.f), 0.5f);
+                    const glm::vec3 foe = tf->position + glm::vec3(0.f, CHEST, 0.f);
+                    out.at = glm::mix(hero, foe, 0.5f);
+                    // Полрасстояния и тело бойца сверху: в кадре оба целиком.
+                    out.spread = 0.5f * glm::length(foe - hero) + 0.8f;
                     return true;
                 }
-            out = hero;
+            out.at = hero;
             return true;
         default:
             return false;
@@ -128,19 +141,27 @@ void Director::place(world::ChunkManager& world, ecs::Registry& reg, const Cast&
     // Сдвиг рисунка к цели: не дальше MAX_DRIFT, а цель за FOCUS_REACH
     // — не цель (герой ещё идёт сюда, стадо ушло за холм).
     glm::vec3 want{ 0.f };
-    glm::vec3 at{ 0.f };
+    Focus at;
     live_ = lively(sh.beat) && liveFocus(reg, cast, sh.beat, lookS, at) &&
-            glm::length(at - lookS) <= FOCUS_REACH;
+            glm::length(at.at - lookS) <= FOCUS_REACH;
     if (live_) {
-        focus_ = at;
-        want = at - lookS;
+        focus_ = at.at;
+        want = at.at - lookS;
         const f32 len = glm::length(want);
         if (len > MAX_DRIFT) want *= MAX_DRIFT / len;
     }
     drift_ = fresh ? want : drift_ + (want - drift_) * follow(FOLLOW_RATE, dt);
 
+    // Цель шире кадра — отступить вдоль того же взгляда.
+    const glm::vec3 off = eyeS - lookS;
+    const f32 offLen = glm::length(off);
+    f32 pull = 1.f;
+    if (live_ && at.spread > 0.f && offLen > 1e-3f)
+        pull = std::clamp((at.spread / std::tan(FRAME_HALF) + 1.f) / offLen, 1.f, MAX_PULL);
+    pull_ = fresh ? pull : pull_ + (pull - pull_) * follow(FOLLOW_RATE, dt);
+
     out.look = lookS + drift_;
-    out.eye  = eyeS + drift_;
+    out.eye  = out.look + off * pull_;
 
     // Стена между целью и камерой: камера встаёт ближе к цели, как
     // камера игрока, — сразу, а отходит назад плавно. Рисунки без

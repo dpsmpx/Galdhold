@@ -252,20 +252,30 @@ void testPresentationRuns() {
         check(loaded, "мир ролика построился, ролик пошёл");
         check(monotone, "полоса загрузки не пятится назад");
         if (loaded) {
-            char m[200];
+            char m[320];
             // Камера ролика — за каждым кадром: на сколько сдвинулась и
             // не стоит ли в твёрдом.
+            // Где случилось худшее — в сообщение: кадр, перелёт ли, место.
             f32 maxStep = 0.f;
             u32 buried = 0, frames = 0;
+            char stepAt[120] = "", buriedAt[120] = "";
             glm::vec3 lastEye = P.now().eye;
+            auto where = [&](char* out, const glm::vec3& e) {
+                std::snprintf(out, 120, "кадр %u%s %.1f с, (%.1f %.1f %.1f)", P.now().shot,
+                              P.now().transition ? " в перелёте" : "", (double)P.now().local,
+                              (double)e.x, (double)e.y, (double)e.z);
+            };
             auto step = [&]() {
                 P.update(1.f / 30.f);
                 const glm::vec3 e = P.now().eye;
-                maxStep = std::max(maxStep, glm::length(e - lastEye));
+                const f32 d = glm::length(e - lastEye);
+                if (d > maxStep) { maxStep = d; where(stepAt, e); }
                 lastEye = e;
                 ++frames;
-                buried += world::blocks().isSolid(P.world().getVoxel(
-                    (i32)std::floor(e.x), (i32)std::floor(e.y), (i32)std::floor(e.z)));
+                if (world::blocks().isSolid(P.world().getVoxel(
+                        (i32)std::floor(e.x), (i32)std::floor(e.y), (i32)std::floor(e.z))) &&
+                    buried++ == 0)
+                    where(buriedAt, e);
             };
             auto live = [&](f32 seconds) {
                 for (int i = 0; i < (int)(seconds * 30.f); ++i) step();
@@ -471,10 +481,11 @@ void testPresentationRuns() {
             }
 
             // Камера за весь показ: без скачков и не в толще земли.
-            std::snprintf(m, sizeof(m), "камера за %u кадров: самый длинный шаг %.2f блока, в твёрдом %u",
-                          frames, (double)maxStep, buried);
+            std::snprintf(m, sizeof(m), "камера за %u кадров: самый длинный шаг %.2f блока (%s)",
+                          frames, (double)maxStep, stepAt);
             check(maxStep < 2.5f, m);
-            check(buried == 0, "камера ни разу не стоит в твёрдом блоке");
+            std::snprintf(m, sizeof(m), "камера в твёрдом блоке: %u кадров (первый — %s)", buried, buriedAt);
+            check(buried == 0, m);
 
             // Мир идёт только вперёд: выбор этапа не перематывает его.
             const f32 clock = P.worldTime();

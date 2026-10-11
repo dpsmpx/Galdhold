@@ -146,7 +146,9 @@ void Presentation::updateLoading(f32 dt) {
     loading_ = false;
     loadProgress_ = 1.f;
     t_ = 0.f;
-    now_ = sample(0.f);
+    // Камера встаёт на место сразу: перелёт, если его позовут до
+    // первого кадра, начнётся отсюда.
+    frame(0.f);
 }
 
 void Presentation::next() {
