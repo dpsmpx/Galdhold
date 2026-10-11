@@ -716,17 +716,23 @@ void putOnGround(Chunk& c, const FeatureContext& ctx, i32 wx, i32 wz, u16 block)
     putWorld(c, wx, y, wz, block, true);
 }
 
-/// Дорожка от точки до точки — прямая, шириной в блок.
+/// Дорожка от точки до точки — прямая, шириной в блок. Наискось —
+/// лесенкой: где шаг идёт по диагонали, кладётся и угловой блок, иначе
+/// камни касались бы только углами и дорожка читалась бы пунктиром.
 void stampPath(Chunk& c, const FeatureContext& ctx,
                i32 x0, i32 z0, i32 x1, i32 z1)
 {
     const i32 dx = x1 - x0, dz = z1 - z0;
     const i32 steps = std::max(std::abs(dx), std::abs(dz));
     if (steps <= 0) return;
+    i32 px = x0, pz = z0;
     for (i32 i = 0; i <= steps; ++i) {
         const i32 x = x0 + dx * i / steps;
         const i32 z = z0 + dz * i / steps;
+        if (x != px && z != pz) putOnGround(c, ctx, x, pz, STONE);
         putOnGround(c, ctx, x, z, STONE);
+        px = x;
+        pz = z;
     }
 }
 
@@ -1004,8 +1010,9 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
         }
 
         // Фонарь — у дорожки от двери к улице, в двух шагах от двери и
-        // на шаг вбок: не вплотную к стене (под свесом кровли он стоял
-        // бы в тени собственного дома) и не на самой дорожке.
+        // на шаг вбок: не на самой дорожке и не под свесом кровли — ни
+        // своей, ни соседской (там он стоял бы в тени дома, ради
+        // которой его туда и не ставят), — и не на улице.
         //
         // Через один двор, чтобы деревня не превратилась в
         // иллюминацию.
@@ -1016,7 +1023,13 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
                 const bool alongX = std::abs(dx) >= std::abs(dz);
                 const i32 lx = p.doorX + dx * 2 / steps + (alongX ? 0 : 1);
                 const i32 lz = p.doorZ + dz * 2 / steps + (alongX ? 1 : 0);
-                if (!onRoad((f32)lx, (f32)lz, (f32)lx + 1.f, (f32)lz + 1.f, ROAD_CLEAR))
+                bool eaves = false;
+                for (i32 j = 0; j < plotCount && !eaves; ++j) {
+                    const VillagePlot& q = plots[j];
+                    eaves = q.built && lx >= q.x - 2 && lx <= q.x + q.w + 1 &&
+                            lz >= q.z - 2 && lz <= q.z + q.d + 1;
+                }
+                if (!eaves && !onRoad((f32)lx, (f32)lz, (f32)lx + 1.f, (f32)lz + 1.f, ROAD_CLEAR))
                     stampLampPost(c, ctx, lx, lz);
             }
         }
