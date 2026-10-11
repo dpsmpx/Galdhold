@@ -307,6 +307,43 @@ void testPresentationRuns() {
                 if (inv) for (const auto& s : inv->slots) if (s.itemId == item) n += s.count;
                 return n;
             };
+            // ---- Рисунок сценария — в воздухе настоящего мира ----
+            //
+            // Проверка сценария сверяет камеру с рельефом генератора; здесь
+            // — с миром целиком: дома деревни, скала, стол. Глаз в начале
+            // и в конце кадра не в твёрдом, и над ним два блока воздуха.
+            {
+                std::string bad;
+                for (u32 i = 0; i < present::shotCount(); ++i) {
+                    const present::Shot& sh = present::shots()[i];
+                    for (const glm::vec3& e : { sh.eyeA, sh.eyeB }) {
+                        const i32 x = (i32)std::floor(e.x), z = (i32)std::floor(e.z);
+                        if (!P.world().isReadyAt(x, z)) continue;
+                        for (i32 dy = 0; dy <= 2; ++dy) {
+                            const u16 b = P.world().getVoxel(x, (i32)std::floor(e.y) + dy, z);
+                            if (!world::blocks().isSolid(b)) continue;
+                            char one[96];
+                            std::snprintf(one, sizeof(one), " кадр %u (%.1f %.1f %.1f): блок %u на +%d;", i,
+                                          (double)e.x, (double)e.y, (double)e.z, (unsigned)b, dy);
+                            bad += one;
+                            break;
+                        }
+                    }
+                }
+                check(bad.empty(), ("глаз сценария — в воздухе, над ним два блока воздуха" +
+                                    (bad.empty() ? std::string() : ":" + bad)).c_str());
+                // Карта у стола (y 53–55): # — твёрдое. Для разбора.
+                for (i32 y = 53; y <= 55; ++y) {
+                    std::string row = "у стола y " + std::to_string(y) + ", x 36..52, z -2..5:";
+                    for (i32 z = -2; z <= 5; ++z) {
+                        row += " ";
+                        for (i32 x = 36; x <= 52; ++x)
+                            row += world::blocks().isSolid(P.world().getVoxel(x, y, z)) ? '#' : '.';
+                    }
+                    std::printf("    %s\n", row.c_str());
+                }
+            }
+
             check(inv && inv->hotbarSlot(present::SLOT_PICKAXE).itemId == items::ITEM_IRON_PICKAXE &&
                       countOf(items::ITEM_TORCH) > 0,
                   "герой снаряжён, как игрок: кирка, факелы, сумка");
