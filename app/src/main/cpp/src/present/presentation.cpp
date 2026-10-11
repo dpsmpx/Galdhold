@@ -214,6 +214,9 @@ void Presentation::steerHero(f32 dt) {
     const player::PlayerCommand& c = plan_.cmd;
 
     // Дальше — то же, что делает игра с командой игрока (Engine::act).
+    // Хеш стареет раз в такт, как в игре: без этого он перестроился бы
+    // один раз, когда твари ещё не было, и удар её не находил бы.
+    hash_.tick();
     hash_.ensureFresh(reg_);
     hero_.updateWithHash(*world_, &hash_, player::toInput(c), dt, c.yaw, c.pitch);
 
