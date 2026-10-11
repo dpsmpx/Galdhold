@@ -299,6 +299,38 @@ void testPresentationRuns() {
             check(framed, "рамка — на блоке, который герой бьёт");
             check(world::particles().liveCount() > 0 || oreAfter < oreBefore, "удары высекают крошку");
 
+            // ---- Деревня: жители рождены спавнером и живут сами ----
+            //
+            // Каждый житель — со своим ИИ: позиции меняет он, а не
+            // ролик; фаза шага растёт из скорости (entity::advanceBodies).
+            // Никто не стоит в стене: деревня ролика — та же, что в
+            // игре, и сквозь дома жители не ходят (находка П1 #179).
+            // Днём: ночью жители по распорядку спят дома.
+            P.go((u32)present::Beat::Village);
+            live(2.f);
+            auto& npcs = reg.pool<npc::NpcAI>();
+            std::vector<std::pair<ecs::Entity, glm::vec3>> was;
+            for (usize i = 0; i < npcs.size(); ++i) {
+                const ecs::Entity e = npcs.entityAt((u32)i);
+                if (const auto* tf = reg.get<ecs::Transform>(e)) was.push_back({ e, tf->position });
+            }
+            live(6.f);
+            u32 moved = 0, stepping = 0, inWall = 0;
+            for (const auto& [e, p0] : was) {
+                if (!reg.alive(e)) continue;
+                const auto* tf = reg.get<ecs::Transform>(e);
+                if (!tf) continue;
+                if (glm::length(tf->position - p0) > 0.5f) ++moved;
+                if (const auto* g = reg.get<ecs::Gait>(e)) stepping += g->phase != 0.f;
+                const glm::ivec3 c = glm::ivec3(glm::floor(tf->position + glm::vec3(0.f, 0.5f, 0.f)));
+                if (world::blocks().isSolid(P.world().getVoxel(c.x, c.y, c.z))) ++inWall;
+            }
+            std::snprintf(m, sizeof(m), "жителей %zu; сами сдвинулись %u, шагают %u, в стене %u",
+                          was.size(), moved, stepping, inWall);
+            check(!was.empty() && moved > 0 && stepping > 0, m);
+            check(inWall == 0, "ни один житель не стоит в стене дома");
+            check(reg.pool<mobs::MobAI>().size() > 0, "твари в мире ролика есть — их ставит спавнер");
+
             // ---- Ремесло: кирка по рецепту, тем же действием, что кнопкой ----
             const u32 flintBefore = countOf(items::ITEM_FLINT_PICKAXE);
             P.go((u32)present::Beat::Crafting);
@@ -351,37 +383,6 @@ void testPresentationRuns() {
             std::snprintf(m, sizeof(m), "у колодца поставлено факелов: %u", torches);
             check(torches >= 1, m);
             check(P.takeLightsChanged(), "и рендер узнаёт о них сразу, а не по таймеру");
-
-            // ---- Деревня: жители рождены спавнером и живут сами ----
-            //
-            // Каждый житель — со своим ИИ: позиции меняет он, а не
-            // ролик; фаза шага растёт из скорости (entity::advanceBodies).
-            // Никто не стоит в стене: деревня ролика — та же, что в
-            // игре, и сквозь дома жители не ходят (находка П1 #179).
-            P.go((u32)present::Beat::Village);
-            live(2.f);
-            auto& npcs = reg.pool<npc::NpcAI>();
-            std::vector<std::pair<ecs::Entity, glm::vec3>> was;
-            for (usize i = 0; i < npcs.size(); ++i) {
-                const ecs::Entity e = npcs.entityAt((u32)i);
-                if (const auto* tf = reg.get<ecs::Transform>(e)) was.push_back({ e, tf->position });
-            }
-            live(6.f);
-            u32 moved = 0, stepping = 0, inWall = 0;
-            for (const auto& [e, p0] : was) {
-                if (!reg.alive(e)) continue;
-                const auto* tf = reg.get<ecs::Transform>(e);
-                if (!tf) continue;
-                if (glm::length(tf->position - p0) > 0.5f) ++moved;
-                if (const auto* g = reg.get<ecs::Gait>(e)) stepping += g->phase != 0.f;
-                const glm::ivec3 c = glm::ivec3(glm::floor(tf->position + glm::vec3(0.f, 0.5f, 0.f)));
-                if (world::blocks().isSolid(P.world().getVoxel(c.x, c.y, c.z))) ++inWall;
-            }
-            std::snprintf(m, sizeof(m), "жителей %zu; сами сдвинулись %u, шагают %u, в стене %u",
-                          was.size(), moved, stepping, inWall);
-            check(!was.empty() && moved > 0 && stepping > 0, m);
-            check(inWall == 0, "ни один житель не стоит в стене дома");
-            check(reg.pool<mobs::MobAI>().size() > 0, "твари в мире ролика есть — их ставит спавнер");
 
             // «Далее»: следующий кадр, и сразу — без перелёта.
             P.go(2);

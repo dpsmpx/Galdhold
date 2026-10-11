@@ -327,7 +327,17 @@ void Autopilot::duel(world::ChunkManager& world, ecs::Registry& reg, player::Pla
     const glm::vec2 d{ tf->position.x - p.x, tf->position.z - p.z };
     const f32 dist = std::sqrt(d.x * d.x + d.y * d.y);
     if (dist > 2.2f) walkTo(world, hero, { tf->position.x, tf->position.z }, dt, out.cmd);
-    aimAt(hero, tf->position + glm::vec3(0.f, 1.f, 0.f), out.cmd);
+    // Взгляд — в середину тела твари из той точки, откуда идёт удар
+    // (на 1,3 над ступнями, combat::updateCombat): удар ищет цель
+    // конусом вдоль прицела, и прицел из точки камеры уводил бы его
+    // мимо.
+    {
+        const auto* col = reg.get<ecs::Collider>(foe_);
+        const glm::vec3 center = tf->position + glm::vec3(0.f, col ? col->halfExtents.y : 0.9f, 0.f);
+        const glm::vec3 d3 = center - (p + glm::vec3(0.f, 1.3f, 0.f));
+        out.cmd.yaw = std::atan2(d3.x, d3.z);
+        out.cmd.pitch = std::atan2(d3.y, std::sqrt(d3.x * d3.x + d3.z * d3.z));
+    }
     // Тварь замахнулась — закрыться; иначе — бить, когда достаёт.
     const auto* ai = reg.get<mobs::MobAI>(foe_);
     const bool threat = ai && ai->swing.windupLeft > 0.f && dist < 3.5f;
