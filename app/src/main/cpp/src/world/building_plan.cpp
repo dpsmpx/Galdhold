@@ -408,6 +408,15 @@ void stampPlan(Chunk& c, const FeatureContext& ctx, const BuildingPlan& plan) {
                         const u16 under = op.block ? op.block : (u16)DIRT;
                         for (i32 yy = y; yy < sh; ++yy) putWorld(c, x, yy, z, AIR, true);
                         for (i32 yy = sh; yy < y; ++yy) putWorld(c, x, yy, z, under, true);
+                        // Цоколь стоит на твёрдом: пещеру, подошедшую под
+                        // самую землю (их вырезают до построек), под ним
+                        // засыпают на несколько блоков вглубь — иначе дом
+                        // стоял бы на корке в блок над пустотой.
+                        if (op.block)
+                            for (i32 yy = std::max(1, y - 5); yy < std::min(sh, y); ++yy) {
+                                const u16 b = getWorld(c, x, yy, z);
+                                if (b == AIR || b == WATER) putWorld(c, x, yy, z, under, true);
+                            }
                     }
                 break;
             }

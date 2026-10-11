@@ -5549,15 +5549,17 @@ void testVillageHousesAreBuildings() {
             // Проём — в стене, за клеткой перед дверью.
             const i32 jx = p.doorX - nx, jz = p.doorZ - nz;
             if (blockAt(jx, floorY, jz) != world::AIR || blockAt(jx, floorY + 1, jz) != world::AIR) ++shut;
-            const i32 dot = nx * (site.center.x - p.doorX) + nz * (site.center.z - p.doorZ);
+            // Наружу из двери — к своей улице (точка выхода на неё), а не
+            // в поле. Улица идёт от колодца, так дверь смотрит в деревню.
+            const i32 dot = nx * (p.streetX - p.doorX) + nz * (p.streetZ - p.doorZ);
             if (dot > 0) ++facingWell; else ++facingAway;
             doorCells.push_back({ p.doorX, floorY, p.doorZ });
         }
         char dm[160];
-        std::snprintf(dm, sizeof(dm), "домов %d: двери к колодцу %d, от него и поперёк %d, проём закрыт %d",
+        std::snprintf(dm, sizeof(dm), "домов %d: двери к улице %d, от неё и поперёк %d, проём закрыт %d",
                       houses, facingWell, facingAway, shut);
         check(houses > 0 && shut == 0, dm);
-        check(facingAway == 0, "дверь каждого дома смотрит в деревню — к улице и колодцу");
+        check(facingAway == 0, "дверь каждого дома смотрит в деревню — к своей улице");
     }
 
     // ---- 4. Дом не заливает соломой изнутри ----
