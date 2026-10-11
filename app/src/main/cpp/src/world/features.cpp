@@ -1217,14 +1217,18 @@ void villageLayoutUncached(const VillageSite& v, const TerrainGenerator& terrain
             p.x = (i32)std::floor(c.x - hx + 0.5f);
             p.z = (i32)std::floor(c.y - hz + 0.5f);
 
-            // Дом стоит к улице лицом: дверь в той стене, что ближе к ней.
-            // У кольца дверь смотрела на колодец; улица идёт от колодца,
-            // и двери по-прежнему обращены к деревне, а не в поле.
+            // Дом стоит к улице лицом: дверь в той стене, что смотрит на
+            // неё. Улица наискось — к ней обращены две стены, и дверь — в
+            // той, что вдобавок смотрит к колодцу: иначе у дальних домов
+            // вход уходил вдоль улицы в поле.
             const glm::vec2 front = n * -f.side;
-            if (std::fabs(front.x) > std::fabs(front.y))
-                p.face = front.x < 0.f ? Facing::NegX : Facing::PosX;
-            else
-                p.face = front.y < 0.f ? Facing::NegZ : Facing::PosZ;
+            static constexpr Facing FACES[4] = { Facing::NegX, Facing::PosX, Facing::NegZ, Facing::PosZ };
+            static constexpr f32 AX[4][2] = { { -1.f, 0.f }, { 1.f, 0.f }, { 0.f, -1.f }, { 0.f, 1.f } };
+            f32 best = -1e9f;
+            for (u32 k = 0; k < 4; ++k) {
+                const f32 score = AX[k][0] * front.x + AX[k][1] * front.y - 0.6f * (AX[k][0] * u.x + AX[k][1] * u.y);
+                if (score > best) { best = score; p.face = FACES[k]; }
+            }
             const i32 dX = p.x + 1 + (i32)(rng % (u32)(p.w > 2 ? p.w - 2 : 1));
             const i32 dZ = p.z + 1 + (i32)((rng >> 8) % (u32)(p.d > 2 ? p.d - 2 : 1));
             switch (p.face) {
