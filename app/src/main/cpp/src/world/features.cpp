@@ -988,6 +988,11 @@ constexpr i32 STREET_AXIS_MAX = 96;
 /// Насколько улица-лесенка отходит от земли — подсыпкой или выемкой.
 /// Дальше — это уже не улица, а насыпь или траншея: там она кончается.
 constexpr i32 STREET_GRADE_MAX = 3;
+/// У колодца, пока улицы не разошлись (их полосы ложатся одна на
+/// другую), все они — на высоте колодца: ровная мощёная площадка, от
+/// которой каждая уходит своей лесенкой. Начни каждая от своей земли —
+/// на стыке легли бы ступени в два-три блока.
+constexpr i32 STREET_FLAT = 6;
 
 /// Раскладка деревни: участки и улицы — одна на всех, кто спрашивает.
 struct VillageLayout {
@@ -1346,7 +1351,8 @@ void villageLayoutUncached(const VillageSite& v, const TerrainGenerator& terrain
     // Улица лесенкой от колодца до клетки оси `k`: шаг по высоте не
     // больше блока, от земли — не дальше STREET_GRADE_MAX, без воды.
     // Иначе от дома на её дальнем конце до колодца не дойти. Ось
-    // меряется по требованию и запоминается; первая клетка — по земле.
+    // меряется по требованию и запоминается; до STREET_FLAT — на высоте
+    // колодца.
     struct Axis { i32 known = 0, okTo = STREET_FROM - 1; bool broken = false; };
     Axis axes[VILLAGE_STREETS_MAX];
     auto streetReach = [&](u32 w, i32 need) {
@@ -1358,7 +1364,8 @@ void villageLayoutUncached(const VillageSite& v, const TerrainGenerator& terrain
             bool wet = false;
             const glm::ivec2 q = streetCell(cx, cz, ways[w].dir, k);
             const i32 g = ground(q.x, q.y, &wet);
-            const i32 y = k == STREET_FROM ? g : std::clamp(g, out.axisY[w][k - 1] - 1, out.axisY[w][k - 1] + 1);
+            const i32 prev = k == STREET_FROM ? wellY : out.axisY[w][k - 1];
+            const i32 y = k <= STREET_FLAT ? wellY : std::clamp(g, prev - 1, prev + 1);
             if (wet || std::abs(y - g) > STREET_GRADE_MAX) { A.broken = true; break; }
             out.axisY[w][k] = (i16)y;
             A.okTo = k;
