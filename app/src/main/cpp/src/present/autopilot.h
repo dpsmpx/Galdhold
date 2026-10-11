@@ -95,6 +95,7 @@ private:
     f32 pathAge_ = 0.f;
     glm::vec3 lastPos_{ 0.f };
     f32 stuck_ = 0.f;
+    bool sprint_ = true;   ///< можно бежать (на поединок — нет)
 
     // Что уже сделано в этой задаче.
     bool crafted_ = false;

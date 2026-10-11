@@ -337,9 +337,11 @@ void testPresentationRuns() {
             check(hurtOrDead, "и герой бьётся с ней по-настоящему: она ранена или повержена");
 
             // ---- Ночь: факелы встали у колодца ----
+            // С кадра погоды: перед ночью герой идёт к колодцу через
+            // полдеревни, как идёт он в ролике.
             (void)P.takeLightsChanged();
-            P.go((u32)present::Beat::Night);
-            live(18.f);
+            P.go((u32)present::Beat::Weather);
+            live(28.f);
             u32 torches = 0;
             const glm::vec3 well = P.well();
             for (i32 dz = -10; dz <= 10; ++dz)

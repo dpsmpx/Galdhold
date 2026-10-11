@@ -89,6 +89,7 @@ void Autopilot::equip(world::ChunkManager& world, ecs::Registry& reg, player::Pl
 
 void Autopilot::begin(Beat beat) {
     beat_ = beat;
+    sprint_ = true;
     crafted_ = false;
     laid_ = 0;
     torches_ = 0;
@@ -150,7 +151,12 @@ bool Autopilot::walkTo(world::ChunkManager& world, const player::Player& hero, g
     c.yaw = std::atan2(t.x, t.y);
     c.pitch = 0.f;
     c.move = { 0.f, 1.f };
-    if (dist > SPRINT_FROM) c.held |= player::HOLD_SPRINT;
+    // Бегом — далеко и с запасом сил, как бегает игрок: выдохшийся
+    // герой не поднял бы ни меча, ни кирки (удар стоит выносливости).
+    if (dist > SPRINT_FROM && sprint_) {
+        const auto* st = hero.registryHandle() ? hero.registryHandle()->get<ecs::Stamina>(hero.entity()) : nullptr;
+        if (st && st->current > 0.5f * st->max) c.held |= player::HOLD_SPRINT;
+    }
     // Уступ на пути — прыжком, как прыгнул бы игрок.
     const bool stepUp = target.y > p.y + 0.5f && glm::length(t) < 1.6f;
     // Застрял — куст или край на пути: тоже прыжок, а там и новый путь.
@@ -308,6 +314,7 @@ void Autopilot::duel(world::ChunkManager& world, ecs::Registry& reg, player::Pla
         out.foeAt = glm::vec3(DUEL_FOE.x, 0.f, DUEL_FOE.y);
         foeCalled_ = true;
     }
+    sprint_ = false;   // к поединку — шагом: силы нужны на удары
     const bool alive = foe_.valid() && reg.alive(foe_) &&
                        !(reg.get<ecs::AIAgent>(foe_) && reg.get<ecs::AIAgent>(foe_)->state == ecs::AIAgent::Dead);
     if (!alive) {
