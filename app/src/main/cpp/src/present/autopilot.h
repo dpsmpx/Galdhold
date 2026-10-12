@@ -103,7 +103,8 @@ private:
     u32  laid_ = 0;
     u32  torches_ = 0;
     f32  timer_ = 0.f;
-    bool foeCalled_ = false;
+    u32  foes_ = 0;        ///< сколько тварей позвано на поединок
+    f32  calm_ = 0.f;      ///< сколько поединок без твари
     ecs::Entity foe_{};
 };
 

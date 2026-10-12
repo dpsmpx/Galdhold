@@ -38,6 +38,10 @@ constexpr f32 STUCK_JUMP = 0.45f;
 constexpr f32 REACH = 4.5f;
 /// Сколько факелов ставит герой у колодца за ночь.
 constexpr u32 NIGHT_TORCHES = 3;
+/// Сколько тварей за кадр поединка и сколько ждать следующую: одну
+/// герой одолевает за пару секунд, а поединок идёт весь кадр.
+constexpr u32 DUEL_FOES = 3;
+constexpr f32 DUEL_PAUSE = 1.5f;
 
 /// Кирка из кадра «ремесло» — её рецепт и ищется.
 constexpr u16 CRAFTED_TOOL = items::ITEM_FLINT_PICKAXE;
@@ -101,7 +105,8 @@ void Autopilot::begin(Beat beat) {
     laid_ = 0;
     torches_ = 0;
     timer_ = 0.f;
-    foeCalled_ = false;
+    foes_ = 0;
+    calm_ = 0.f;
 }
 
 bool Autopilot::walkTo(world::ChunkManager& world, const player::Player& hero, glm::vec2 goal, f32 dt,
@@ -325,18 +330,23 @@ void Autopilot::lay(player::Player& hero, f32 dt, PilotOutput& out) {
 void Autopilot::duel(world::ChunkManager& world, ecs::Registry& reg, player::Player& hero, f32 local, f32 dt,
                      PilotOutput& out) {
     select(hero, SLOT_SWORD, out);
-    // Позвать тварь, когда герой на месте: позванная загодя, она
-    // доставалась страже деревни, пока он шёл. Не дошёл к началу кадра —
-    // всё равно звать: бой нужен в кадре.
-    const glm::vec3 at = hero.controller.state().position;
-    const bool there = glm::length(glm::vec2(at.x, at.z) - DUEL_HERO) < 3.f;
-    if (!foeCalled_ && (there || local > 0.f)) {
-        out.callFoe = true;
-        out.foeAt = glm::vec3(DUEL_FOE.x, 0.f, DUEL_FOE.y);
-        foeCalled_ = true;
-    }
     const bool alive = foe_.valid() && reg.alive(foe_) &&
                        !(reg.get<ecs::AIAgent>(foe_) && reg.get<ecs::AIAgent>(foe_)->state == ecs::AIAgent::Dead);
+    // Позвать тварь, когда показ идёт и герой на месте: позванная
+    // загодя, она доставалась страже деревни, пока он шёл. Не дошёл за
+    // секунду показа — всё равно звать: бой нужен в кадре. Одолел —
+    // через паузу следующую.
+    if (!alive) {
+        calm_ += dt;
+        const glm::vec3 at = hero.controller.state().position;
+        const bool there = glm::length(glm::vec2(at.x, at.z) - DUEL_HERO) < 3.f;
+        if (local >= 0.f && (there || local > 1.f) && foes_ < DUEL_FOES && (foes_ == 0 || calm_ > DUEL_PAUSE)) {
+            out.callFoe = true;
+            out.foeAt = glm::vec3(DUEL_FOE.x, 0.f, DUEL_FOE.y);
+            ++foes_;
+            calm_ = 0.f;
+        }
+    }
     // К месту — бегом, как ко всякому месту; к твари — шагом: силы
     // нужны на удары.
     sprint_ = !alive;
