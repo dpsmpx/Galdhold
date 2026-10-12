@@ -1631,10 +1631,19 @@ struct Engine final : platform::App {
         if (world && render)
             for (const auto& c : world->loadedCoords()) render->forgetChunk(c);
 
-        // Мобы, жители, лут и снаряды принадлежали ТОМУ миру. Игрок
-        // переходит в новый со всем, что у него в карманах.
-        if (player && registry.alive(player->entity()))
-            registry.destroyAllExcept(player->entity());
+        // Мобы, жители, лут и снаряды принадлежали ТОМУ миру, а сумка,
+        // уровень, навыки, способности, задания и репутация — ТОМУ
+        // герою. Новый мир — новый участник, как при первом запуске
+        // (решение автора 12 октября 2026): «Первые пять минут» идут
+        // заново. Участник заводится ниже, в точке появления этого мира;
+        // загрузка сейва с другим зерном идёт этой же дорогой, и
+        // участник из сейва ложится уже на нового (saveMgr.apply).
+        // Дальность камеры — привычка руки, а не мира: она остаётся.
+        const bool hadPlayer = player != nullptr;
+        const f32  camDist   = hadPlayer ? player->thirdPersonDistance : 0.f;
+        registry.clear();
+        spatialHash.invalidate();   // держал дескрипторы только что убитых
+        firstStepsDone_ = false;
 
         worldSeed = seed;
         world = std::make_unique<world::ChunkManager>(
@@ -1682,8 +1691,13 @@ struct Engine final : platform::App {
         for (const world::MarkerBlock& b : startMarker.blocks)
             worldDelta.recordBlock(b.x, b.y, b.z, b.block, b.was);
         registry.setService<world::StartMarker>(&startMarker);
-        // Точка возвращения и счёт смертей — этого мира, не прошлого.
-        if (player) player->enterWorld(playerSpawn);
+        // Новый участник — тем же путём, что при первом запуске: точка
+        // возвращения, счёт смертей, сумка и всё остальное — с нуля.
+        if (hadPlayer) {
+            player = std::make_unique<player::Player>();
+            player->init(registry, playerSpawn);
+            player->thirdPersonDistance = camDist;
+        }
 
         // Погода у нового мира своя, и догоняется она сразу: плавный
         // переход от погоды ПРОШЛОГО мира не имел бы смысла.

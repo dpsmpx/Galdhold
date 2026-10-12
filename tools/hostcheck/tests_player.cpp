@@ -1321,75 +1321,97 @@ void testWellIsRespawnPoint() {
 
 
 // ------------------------------------------------------------
-// Новый мир — своя точка возвращения и свой счёт смертей (долг из
-// TODO.md, проверяющий 8 октября 2026): makeWorld переносит игрока
-// со всем, что у него в карманах, но колодец и смерти — прежнего
-// мира. Без enterWorld смерть во втором мире уносила к колодцу
-// первого, а пауза показывала его счёт рядом с нулевым временем.
+// Новый мир — новый участник (решение автора 12 октября 2026).
+//
+// makeWorld уносил героя в новый мир целиком: сумку, кошелёк, уровень,
+// способности, задания. «Первые пять минут» — оружие от стража,
+// способности по одной — во втором мире так не начинались, а задания
+// прошлого мира висели в журнале. Теперь мир уходит вместе со всеми
+// своими сущностями, и участник заводится заново тем же путём, что при
+// первом запуске (Player::init). Ниже — то же, что делает makeWorld,
+// и сверка его исходника.
 // ------------------------------------------------------------
-void testNewWorldOwnRespawn() {
-    group("новый мир: своя точка возвращения и свой счёт смертей");
+void testNewWorldNewParticipant() {
+    group("новый мир: новый участник, как при первом запуске");
 
     world::blocks();
     items::items();
-    jobs::gJobs.start(1);
+    ecs::Registry reg;
     {
-        world::ChunkManager world(0x5EC0DDull, 1);
-        ecs::Registry reg;
-        player::Player pl;
+        player::Player old;
         const glm::vec3 first{ 0.5f, 80.f, 0.5f };
-        pl.init(reg, first);
+        old.init(reg, first);
 
-        // Прожитое в первом мире: запомненный колодец, две смерти,
-        // добыча в сумке.
-        auto* rp = reg.get<ecs::Respawn>(pl.entity());
-        auto* dc = reg.get<ecs::DeathCount>(pl.entity());
-        auto* inv = pl.inventory();
-        check(rp && dc && inv, "у игрока есть точка возвращения, счёт смертей и сумка");
-        if (!rp || !dc || !inv) { jobs::gJobs.stop(); return; }
+        // Прожитое в первом мире: колодец, две смерти, добыча, монеты,
+        // уровень, задание в журнале — и тварь рядом.
+        auto* rp  = reg.get<ecs::Respawn>(old.entity());
+        auto* dc  = reg.get<ecs::DeathCount>(old.entity());
+        auto* inv = old.inventory();
+        auto* wal = old.wallet();
+        auto* prog = old.progression();
+        auto* log = reg.get<quests::QuestLog>(old.entity());
+        check(rp && dc && inv && wal && prog && log,
+              "у героя есть точка возвращения, счёт смертей, сумка, кошелёк, уровень и журнал");
+        if (!rp || !dc || !inv || !wal || !prog || !log) return;
         rp->point = glm::vec3(120.5f, 70.f, -40.5f);
         rp->set = true;
         dc->value = 2;
         inv->addItem(items::ITEM_FLINT_PICKAXE, 1);
-
-        const glm::vec3 spawn{ 300.5f, 90.f, 300.5f };
-        pl.enterWorld(spawn);
-        check(glm::length(pl.controller.state().position - spawn) < 1e-4f,
-              "игрок стоит в точке появления нового мира");
-        check(rp->set && glm::length(rp->point - spawn) < 1e-4f,
-              "точка возвращения — она же, а не колодец прежнего мира");
-        check(dc->value == 0, "счёт смертей нового мира — с нуля");
-        check(inv->countOf(items::ITEM_FLINT_PICKAXE) == 1,
-              "сумка переехала вместе с игроком");
-
-        // Смерть во втором мире возвращает к его точке появления.
-        pl.controller.setPosition(spawn + glm::vec3(30.f, 0.f, 30.f));
-        auto* hp = reg.get<ecs::Health>(pl.entity());
-        check(hp != nullptr, "здоровье есть");
-        if (hp) {
-            hp->current = 0.f;
-            bool back = false;
-            for (int i = 0; i < 60 * 6 && !back; ++i) {
-                pl.update(world, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
-                if (pl.justRespawned) back = true;
-            }
-            const glm::vec3 now = pl.controller.state().position;
-            char m[160];
-            std::snprintf(m, sizeof(m),
-                          "смерть во втором мире — к его точке появления (до неё %.2f м)",
-                          (double)glm::length(glm::vec2(now.x - spawn.x, now.z - spawn.z)));
-            check(back && glm::length(glm::vec2(now.x - spawn.x, now.z - spawn.z)) < 1.f, m);
-            check(dc->value == 1, "и считается уже в счёт нового мира");
-        }
+        wal->gold = 500;
+        prog->level = 7;
+        quests::Quest q{};
+        q.id = 1;
+        q.state = quests::QuestState::Active;
+        const ecs::Entity qe = reg.create();
+        reg.add(qe, q);
+        log->addActive(qe);
+        log->addHistory(q);
+        const ecs::Entity mob = reg.create();
+        reg.add(mob, ecs::Transform{});
+        reg.add(mob, ecs::EnemyTag{});
     }
-    jobs::gJobs.stop();
 
-    const std::string mc = readSource("app/src/main/cpp/src/main.cpp");
-    const size_t mw = mc.find("void makeWorld(u64 seed)");
-    const size_t ew = mc.find("player->enterWorld(playerSpawn)", mw);
+    // То же, что makeWorld: мир уходит со всеми сущностями, участник —
+    // заново в точке появления нового мира.
+    reg.clear();
+    const glm::vec3 spawn{ 300.5f, 90.f, 300.5f };
+    player::Player pl;
+    pl.init(reg, spawn);
+
+    check(reg.aliveCount() == 1 && reg.alive(pl.entity()),
+          "в новом мире — один новый участник, твари прошлого ушли");
+    check(reg.byStableId(reg.stableId(pl.entity())) == pl.entity(),
+          "устойчивый номер участника — снова его");
+    const auto* rp  = reg.get<ecs::Respawn>(pl.entity());
+    const auto* dc  = reg.get<ecs::DeathCount>(pl.entity());
+    const auto* log = reg.get<quests::QuestLog>(pl.entity());
+    check(glm::length(pl.controller.state().position - spawn) < 1e-4f,
+          "стоит в точке появления нового мира");
+    check(rp && glm::length(rp->point - spawn) < 1e-4f,
+          "точка возвращения — она, а не колодец прошлого мира");
+    check(dc && dc->value == 0, "счёт смертей — с нуля");
+    check(pl.inventory() && pl.inventory()->countOf(items::ITEM_FLINT_PICKAXE) == 0,
+          "сумка пуста — прошлой добычи нет");
+    check(pl.wallet() && pl.wallet()->gold == 0, "кошелёк пуст");
+    check(pl.progression() && pl.progression()->level == 1, "уровень первый");
+    check(log && log->activeQuests.empty() && log->history.empty(),
+          "заданий прошлого мира в журнале нет — ни идущих, ни сданных");
+
+    const std::string mc = stripComments(readSource("app/src/main/cpp/src/main.cpp"));
+    const size_t mw  = mc.find("void makeWorld(u64 seed)");
     const size_t end = mc.find("void createWorld(", mw);
-    check(mw != std::string::npos && ew != std::string::npos && ew < end,
-          "makeWorld переводит игрока в новый мир через enterWorld");
+    const std::string body = (mw != std::string::npos && end != std::string::npos)
+                                 ? mc.substr(mw, end - mw) : std::string();
+    check(!body.empty(), "makeWorld найден");
+    check(body.find("registry.clear()") != std::string::npos &&
+          body.find("destroyAllExcept") == std::string::npos,
+          "makeWorld уносит из прошлого мира все сущности, героя тоже");
+    const size_t made = body.find("player = std::make_unique<player::Player>()");
+    const size_t init = body.find("player->init(registry, playerSpawn)");
+    check(made != std::string::npos && init != std::string::npos && made < init,
+          "и заводит нового участника в точке появления");
+    check(body.find("firstStepsDone_ = false") != std::string::npos,
+          "первая цель выдаётся заново");
 }
 
 // ------------------------------------------------------------
