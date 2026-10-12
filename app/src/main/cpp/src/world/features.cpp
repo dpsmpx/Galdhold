@@ -1259,7 +1259,10 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
         const BuildingPlan house = housePlan(ctx, p.x, p.z, p.w, p.d, h + (u32)i * 31u,
                                              p.face, houseShape(role, key, plan.kit));
         stampPlan(c, ctx, house);
-        furnishRoom(c, roomOf(p, house.floorY), role, site.style, key);
+        // Каждая комната — своему назначению: у дома в два этажа внизу и
+        // наверху разное (BuildingPlan::rooms).
+        for (u32 r = 0; r < (u32)house.rooms.size(); ++r)
+            furnishRoom(c, house.rooms[r].room, role, site.style, roomKey(key, r), house.rooms[r].use);
     }
 }
 

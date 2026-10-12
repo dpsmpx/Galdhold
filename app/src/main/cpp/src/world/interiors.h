@@ -149,17 +149,34 @@ struct Room {
     i32 w = 0, d = 0;          ///< клеток пола по X и по Z, 2..ROOM_MAX
     i32 floorY = 0;            ///< высота, на которой стоят вещи
     i32 doorX = 0, doorZ = 0;  ///< клетка пола за дверью: всегда свободна
+    /// Второй проход: клетка у лестницы наверх. Тоже свободна, и от
+    /// двери к ней есть путь. Нет — `exit` ложно.
+    bool exit = false;
+    i32  exitX = 0, exitZ = 0;
+};
+
+/// Назначение комнаты в постройке.
+enum class RoomUse : u8 {
+    Whole,     ///< одна комната на всё — обстановка хозяина целиком
+    Day,       ///< нижняя, когда спят наверху: всё, кроме «где спать»
+    Bedroom,   ///< спальня наверху: кровать с сундуком, добор — книги, запасы
+    Lodging,   ///< комнаты постояльцев таверны: кровати
+    Loft,      ///< верх склада: запасы
 };
 
 /// Комната дома деревни на участке `p`: пол внутри стен, клетка за
 /// дверью (VillagePlot::doorX/doorZ — снаружи), пол на `floorY`.
 Room roomOf(const VillagePlot& p, i32 floorY);
 
-/// Обстановка комнаты: что и где. `key` — ключ постройки
-/// (content::buildingIdentity). Чистая функция: та же комната — та же
-/// обстановка у любого чанка, который её задевает.
+/// Обстановка комнаты: что и где. `key` — ключ комнаты (roomKey).
+/// Чистая функция: та же комната — та же обстановка у любого чанка,
+/// который её задевает.
 u32 furnishPlan(const Room& room, Household role, VillageStyle style, u64 key,
-                PlacedProp out[HOUSE_PROPS_MAX]);
+                PlacedProp out[HOUSE_PROPS_MAX], RoomUse use = RoomUse::Whole);
+
+/// Ключ комнаты `index` постройки с ключом `building`: у нижней — ключ
+/// постройки, у остальных — ребёнок его (content::ID_ROOM).
+u64 roomKey(u64 building, u32 index);
 
 /// Ключ дома на участке `plot` деревни в ячейке (sx, sz) —
 /// content::buildingIdentity: от него и состав обстановки, и места.
@@ -167,6 +184,7 @@ u64 houseKey(u64 worldSeed, i32 sx, i32 sz, u32 plot);
 
 /// Поставить обстановку в чанк — свою часть комнаты. Звать после стен
 /// постройки (stampPlan): комната уже пустая.
-void furnishRoom(Chunk& c, const Room& room, Household role, VillageStyle style, u64 key);
+void furnishRoom(Chunk& c, const Room& room, Household role, VillageStyle style, u64 key,
+                 RoomUse use = RoomUse::Whole);
 
 } // namespace world

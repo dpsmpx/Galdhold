@@ -42,10 +42,19 @@ struct PlanOp {
     u16        block = 0;
 };
 
+/// Комната постройки и её назначение: план отдаёт её обстановке
+/// (furnishRoom). Ключ комнаты — roomKey(ключ постройки, номер).
+struct PlanRoom {
+    Room    room;
+    RoomUse use = RoomUse::Whole;
+};
+
 struct BuildingPlan {
     std::vector<PlanOp> ops;
-    /// Высота пола основной комнаты: на ней стоят вещи (furnishRoom).
+    /// Высота пола нижней комнаты: на ней стоят вещи (furnishRoom).
     i32 floorY = 0;
+    /// Комнаты по порядку: нижняя — первой. У дома в одну комнату — одна.
+    std::vector<PlanRoom> rooms;
 
     void level(i32 x0, i32 z0, i32 x1, i32 z1, i32 y, u16 under = 0) {
         ops.push_back({ PlanOp::Kind::Level, { x0, y, z0 }, { x1, y, z1 }, under });
@@ -65,8 +74,8 @@ enum class RoofForm : u8 {
 };
 
 /// Что роль хозяина и ключ дома решают об облике: форма, высота,
-/// пристройки, проёмы, материалы. Комната внутри — та же, что у участка
-/// (roomOf): облик снаружи её не меняет.
+/// пристройки, проёмы, материалы, этажи. Дом в один этаж — одна
+/// комната, та же, что у участка (roomOf).
 struct HouseShape {
     i32      wallH = 4;            ///< стены, блоков
     RoofForm roofForm = RoofForm::Gable;
@@ -82,6 +91,12 @@ struct HouseShape {
     i32      frontWindows = 1;     ///< окон в передней стене
     bool     windows  = true;      ///< окна в стенах (у амбара — нет)
     bool     gableVent = false;    ///< слуховое окно во фронтоне
+    /// Второй этаж с лестницей — если участок позволяет (housePlan):
+    /// внутри не меньше четырёх клеток вдоль фасада и трёх вглубь.
+    bool     upperFloor = false;
+    bool     stairLeft  = false;   ///< лестница поднимается от левой стены
+    RoomUse  groundUse  = RoomUse::Whole;   ///< нижняя комната при двух этажах
+    RoomUse  upperUse   = RoomUse::Whole;   ///< верхняя комната
     u16      wall = 0, post = 0, roof = 0;
     u16      trim = 0;             ///< навесы, крыльцо, плоская кровля
     u16      stone = 0;            ///< цоколь, труба, парапет
@@ -95,7 +110,9 @@ HouseShape houseShape(Household role, u64 key, const VillageMaterials& kit);
 /// в стене `face`, место двери — от `rng` (как у участка, villagePlots),
 /// облик — от роли хозяина и ключа дома (houseShape). Каменный цоколь
 /// фундамента, стены и угловые стойки уклада, окна, кровля со свесом,
-/// фонарь под потолком (docs/VILLAGE_STYLE_GUIDE.md, §2).
+/// фонарь под потолком (docs/VILLAGE_STYLE_GUIDE.md, §2). Второй этаж —
+/// настил над нижним в три блока высотой и лестница вдоль задней стены
+/// (§2.8); комнаты — в BuildingPlan::rooms.
 BuildingPlan housePlan(const FeatureContext& ctx, i32 wx, i32 wz, i32 w, i32 d, u32 rng,
                        Facing face, const HouseShape& shape);
 

@@ -236,6 +236,7 @@ void testVillageStreetsFollowTerrain();
 void testStartMarker();
 void testBuildingPlan();
 void testHouseShapesByRole();
+void testTwoStoreyHouses();
 void testVillageHousesAreBuildings();
 void testVillagesDifferFromEachOther();
 void testBlockEconomy();
@@ -577,6 +578,7 @@ int main(int argc, char** argv) {
     RUN(testResidentKeyIsNeverZero);
     RUN(testBuildingPlan);
     RUN(testHouseShapesByRole);
+    RUN(testTwoStoreyHouses);
     RUN(testVillageHousesAreBuildings);
     RUN(testVillagesDifferFromEachOther);
     RUN(testBlockEconomy);

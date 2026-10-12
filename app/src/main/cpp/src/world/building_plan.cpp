@@ -9,6 +9,7 @@ STRICT_FP_BEGIN
 #include "building_plan.h"
 #include "block_types.h"
 #include "terrain.h"
+#include "../content/identity.h"
 #include <algorithm>
 
 namespace world {
@@ -27,7 +28,10 @@ HouseShape houseShape(Household role, u64 key, const VillageMaterials& kit) {
     // (docs/VILLAGE_STYLE_GUIDE.md, §1): кладка — материал уклада, и в
     // хлебной деревне её нет вовсе.
     s.stone = STONE;
-    auto bits = [key](u32 at, u32 n) { return (u32)((key >> at) & ((1u << n) - 1u)); };
+    // Свой поток решений по ключу постройки, как у обстановки
+    // (RAND_ID_INTERIOR): облик снаружи и вещи внутри не делят биты.
+    const u64 roll = content::aspectOf(key, content::RAND_ID_HOUSE_SHAPE);
+    auto bits = [roll](u32 at, u32 n) { return (u32)((roll >> at) & ((1u << n) - 1u)); };
     s.ridgeAlongLong = bits(0, 2) != 0;            // три дома из четырёх
     switch (role) {
         case Household::Elder:
@@ -39,6 +43,11 @@ HouseShape houseShape(Household role, u64 key, const VillageMaterials& kit) {
             s.chimney = 1;
             s.chimneyLeft = bits(4, 1) != 0;
             s.frontWindows = 2;
+            // Наверху — спальня, внизу — где принимают и пишут.
+            s.upperFloor = true;
+            s.stairLeft  = bits(9, 1) != 0;
+            s.groundUse  = RoomUse::Day;
+            s.upperUse   = RoomUse::Bedroom;
             break;
         case Household::Trader:
             // Лавка: навес во всю переднюю стену — под ним торгуют.
@@ -62,15 +71,19 @@ HouseShape houseShape(Household role, u64 key, const VillageMaterials& kit) {
             s.gableVent = bits(6, 1) != 0;
             break;
         case Household::Guard:
-            // Караульня: тяжёлый каменный низ в два ряда, плоская кровля
-            // с зубцами — с неё смотрят на округу.
-            s.plinthRows = 2;
+            // Караульня: тяжёлый каменный низ в два-три ряда, плоская
+            // кровля с зубцами — с неё смотрят на округу; у части —
+            // труба: на посту греются.
+            s.plinthRows = 2 + (i32)bits(7, 1);
             s.wallH = 4 + (i32)bits(5, 1);
             s.roofForm  = RoofForm::Flat;
+            s.chimney = (i32)bits(8, 1);
+            s.chimneyLeft = bits(4, 1) != 0;
             break;
         case Household::Woodcutter:
-            // Лесоруб: сруб из бревна, труба — дров у него вдоволь.
-            s.wall = WOOD;
+            // Лесоруб: сруб из бревна там, где стены дощатые, — дерева
+            // у него вдоволь; кладку уклада роль не меняет. Труба.
+            if (kit.wall == PLANK) s.wall = WOOD;
             s.roofForm = bits(2, 2) == 0 ? RoofForm::LeanTo : RoofForm::Gable;
             s.chimney = 1;
             s.chimneyLeft = bits(4, 1) != 0;
@@ -86,8 +99,10 @@ HouseShape houseShape(Household role, u64 key, const VillageMaterials& kit) {
             break;
         case Household::Store:
             // Амбар: высокий, ворота в три блока, окон нет — только
-            // слуховое во фронтоне.
+            // слуховое во фронтоне; двускат или вальма, у части — цоколь.
             s.wallH = 5 + (i32)bits(5, 1);
+            s.roofForm = bits(2, 2) == 0 ? RoofForm::Hip : RoofForm::Gable;
+            s.plinthRows = (i32)bits(7, 1);
             s.ridgeAlongLong = true;
             s.doorWidth = 3;
             s.windows = false;
@@ -107,6 +122,10 @@ HouseShape houseShape(Household role, u64 key, const VillageMaterials& kit) {
             s.chimney = 2;
             s.chimneyLeft = bits(4, 1) != 0;
             s.gableVent = bits(6, 1) != 0;
+            // Внизу — общий зал, наверху — комнаты для постояльцев.
+            s.upperFloor = true;
+            s.stairLeft  = bits(9, 1) != 0;
+            s.upperUse   = RoomUse::Lodging;
             break;
         case Household::Workshop:
             // Мастерская: широкие двери — заносить заготовки, навес во
@@ -130,6 +149,10 @@ HouseShape houseShape(Household role, u64 key, const VillageMaterials& kit) {
             s.windows = false;
             s.frontWindows = 0;
             s.gableVent = true;
+            // Наверху — второй ярус запасов.
+            s.upperFloor = true;
+            s.stairLeft  = bits(9, 1) != 0;
+            s.upperUse   = RoomUse::Loft;
             break;
         case Household::Farmer:
         default:
@@ -158,9 +181,6 @@ BuildingPlan housePlan(const FeatureContext& ctx, i32 wx, i32 wz, i32 w, i32 d, 
     // воздухом. Точечный запрос — тот же ответ у любого чанка.
     const i32 surf = houseFloorY(ctx, wx, wz, w, d);
     plan.floorY = surf;
-    const i32 H = std::max(sh.wallH, 3);
-    const i32 top = surf + H - 1;       // верхний ряд стены
-    const i32 y0  = surf + H;           // первый ряд кровли
 
     // ---- Фасад: свои оси ----
     //
@@ -169,6 +189,21 @@ BuildingPlan housePlan(const FeatureContext& ctx, i32 wx, i32 wz, i32 w, i32 d, 
     // навес и односкат пишутся один раз на все четыре стороны света.
     const bool alongX = (face == Facing::NegZ || face == Facing::PosZ);
     const i32 W = alongX ? w : d, D = alongX ? d : w;
+
+    // ---- Этажи ----
+    //
+    // Второй этаж — над нижним в три блока высотой (настил на surf + 3,
+    // пол наверху — surf + 4) и в три блока сам: стены в семь рядов.
+    // Лестница — три ступени вдоль задней стены и площадка на уровне
+    // настила; ей нужны четыре клетки вдоль фасада, а комнате перед ней
+    // — две вглубь. Участок теснее — дом в один этаж, как у всех.
+    const bool twoFloors = sh.upperFloor && W >= 6 && D >= 5;
+    constexpr i32 STOREY = 4;           // нижний этаж и настил над ним
+    const i32 H = std::max(twoFloors ? 2 * STOREY - 1 : sh.wallH, 3);
+    const i32 top = surf + H - 1;       // верхний ряд стены
+    const i32 y0  = surf + H;           // первый ряд кровли
+    // Навесы и крыльцо — у нижнего этажа, а не под кровлей второго.
+    const i32 frontTop = twoFloors ? surf + STOREY - 1 : top;
     auto at = [&](i32 a, i32 b) -> glm::ivec2 {
         switch (face) {
             case Facing::NegZ: return { wx + a,         wz + b };
@@ -230,6 +265,25 @@ BuildingPlan housePlan(const FeatureContext& ctx, i32 wx, i32 wz, i32 w, i32 d, 
     for (const i32 a : { 0, W - 1 })
         for (const i32 b : { 0, D - 1 }) box(a, b, a, b, postFrom, top, sh.post);
 
+    // ---- Второй этаж: настил и лестница ----
+    //
+    // Ступени — сплошные, из настила, по блоку вверх на клетку: шагнуть
+    // на блок вверх можно только прыжком, и над ступенями в настиле
+    // проём — иначе голова упрётся. Площадка — клетка настила за третьей
+    // ступенью; с неё — в верхнюю комнату. Клетка перед первой ступенью
+    // в нижней комнате — свободный проход (Room::exit).
+    const i32 stairDir = sh.stairLeft ? 1 : -1;
+    const i32 stairA0  = sh.stairLeft ? 1 : W - 2;
+    auto stepA = [&](i32 k) { return stairA0 + k * stairDir; };
+    if (twoFloors) {
+        const i32 deck = surf + STOREY - 1;
+        box(1, 1, W - 2, D - 2, deck, deck, sh.trim);
+        for (i32 k = 0; k < 3; ++k) {
+            box(stepA(k), D - 2, stepA(k), D - 2, surf, surf + k, sh.trim);
+            box(stepA(k), D - 2, stepA(k), D - 2, deck, deck, AIR);
+        }
+    }
+
     // ---- Проёмы ----
     {
         // Широкий проём сдвигается от угла, а не обрезается: ворота
@@ -240,17 +294,23 @@ BuildingPlan housePlan(const FeatureContext& ctx, i32 wx, i32 wz, i32 w, i32 d, 
         const i32 dh = sh.doorWidth >= 3 ? std::min(3, H - 1) : 2;    // ворота выше двери
         box(a0, 0, a1, 0, surf, surf + dh - 1, AIR);
     }
-    const i32 eye = surf + 2;
-    if (sh.windows) {
-        box(0, D / 2, 0, D / 2, eye, eye, GLASS);
-        box(W - 1, D / 2, W - 1, D / 2, eye, eye, GLASS);
-        box(W / 2, D - 1, W / 2, D - 1, eye, eye, GLASS);
-        if (sh.frontWindows == 1) box(W / 2, 0, W / 2, 0, eye, eye, GLASS);
-        if (sh.frontWindows >= 2) {
-            const i32 l = std::max(1, W / 3), r = std::min(W - 2, W - 1 - W / 3);
-            box(l, 0, l, 0, eye, eye, GLASS);
-            box(r, 0, r, 0, eye, eye, GLASS);
-        }
+    // Окна — на уровне глаз каждого этажа. Боковое окно у трубы не
+    // ставится: её камень лёг бы вплотную к стеклу.
+    i32 frontWin[2] = { -1, -1 };
+    if (sh.windows && sh.frontWindows == 1) frontWin[0] = W / 2;
+    if (sh.windows && sh.frontWindows >= 2) {
+        frontWin[0] = std::max(1, W / 3);
+        frontWin[1] = std::min(W - 2, W - 1 - W / 3);
+    }
+    const bool chimLeft = sh.chimney > 0 && sh.chimneyLeft, chimRight = sh.chimney > 0 && !sh.chimneyLeft;
+    for (i32 floor = 0; floor < (twoFloors ? 2 : 1) && sh.windows; ++floor) {
+        const i32 eye = surf + 2 + floor * STOREY;
+        if (!chimLeft)  box(0, D / 2, 0, D / 2, eye, eye, GLASS);
+        if (!chimRight) box(W - 1, D / 2, W - 1, D / 2, eye, eye, GLASS);
+        // Внизу у задней стены — лестница: окно за ступенью не видно.
+        if (!(twoFloors && floor == 0)) box(W / 2, D - 1, W / 2, D - 1, eye, eye, GLASS);
+        for (const i32 a : frontWin)
+            if (a >= 0) box(a, 0, a, 0, eye, eye, GLASS);
     }
 
     // ---- Кровля ----
@@ -352,30 +412,34 @@ BuildingPlan housePlan(const FeatureContext& ctx, i32 wx, i32 wz, i32 w, i32 d, 
         // Крыльцо: настил, две стойки, навес под свесом кровли.
         const i32 a0 = std::max(0, door - 2), a1 = std::min(W - 1, door + 2);
         box(a0, -2, a1, -1, surf - 1, surf - 1, sh.trim);
-        box(a0, -2, a0, -2, surf, top - 1, sh.post);
-        box(a1, -2, a1, -2, surf, top - 1, sh.post);
-        box(a0, -2, a1, -1, top, top, sh.trim);
+        box(a0, -2, a0, -2, surf, frontTop - 1, sh.post);
+        box(a1, -2, a1, -2, surf, frontTop - 1, sh.post);
+        box(a0, -2, a1, -1, frontTop, frontTop, sh.trim);
     }
     if (sh.awning) {
         // Навес лавки: во всю переднюю стену, на крайних стойках.
-        box(0, -2, 0, -2, surf, top - 1, sh.post);
-        box(W - 1, -2, W - 1, -2, surf, top - 1, sh.post);
-        box(0, -2, W - 1, -1, top, top, sh.trim);
+        box(0, -2, 0, -2, surf, frontTop - 1, sh.post);
+        box(W - 1, -2, W - 1, -2, surf, frontTop - 1, sh.post);
+        box(0, -2, W - 1, -1, frontTop, frontTop, sh.trim);
     }
     if (sh.forge) {
         // Горн под навесом — по ту сторону от двери.
         const bool right = door < W / 2;
         const i32 a0 = right ? std::max(door + 2, W / 2) : 0;
         const i32 a1 = right ? W - 1 : std::min(door - 2, W / 2 - 1);
-        if (a1 - a0 >= 1) {
+        // На узком фасаде горн — в клетку шириной: кузня без горна не
+        // кузня.
+        if (a1 >= a0) {
             box(a0, -2, a1, -1, surf - 1, surf - 1, sh.stone);
-            box(right ? a1 : a0, -2, right ? a1 : a0, -2, surf, top - 1, sh.post);
-            box(a0, -2, a1, -1, top, top, sh.trim);
+            box(right ? a1 : a0, -2, right ? a1 : a0, -2, surf, frontTop - 1, sh.post);
+            box(a0, -2, a1, -1, frontTop, frontTop, sh.trim);
         }
     }
     if (sh.canopy) {
-        // Козырёк над дверью — сразу над проёмом.
-        box(std::max(0, door - 1), -1, std::min(W - 1, door + 1), -1, surf + 2, surf + 2, sh.trim);
+        // Козырёк над дверью — сразу над проёмом, но не перед окном: оно
+        // на той же высоте.
+        for (i32 a = std::max(0, door - 1); a <= std::min(W - 1, door + 1); ++a)
+            if (a != frontWin[0] && a != frontWin[1]) box(a, -1, a, -1, surf + 2, surf + 2, sh.trim);
     }
     if (sh.chimney > 0) {
         // Труба — снаружи боковой стены, в задней половине, выше кровли.
@@ -384,8 +448,44 @@ BuildingPlan housePlan(const FeatureContext& ctx, i32 wx, i32 wz, i32 w, i32 d, 
         box(a, b0, a, b1, surf, roofTop + 1, sh.stone);
     }
 
-    // Фонарь под потолком. Раньше здесь лежала лужа ЛАВЫ.
+    // Фонарь под потолком каждого этажа. Раньше здесь лежала лужа ЛАВЫ.
     plan.put({ centerX, top, centerZ }, LANTERN);
+    if (twoFloors) plan.put({ centerX, surf + STOREY - 2, centerZ }, LANTERN);
+
+    // ---- Комнаты ----
+    //
+    // Прямоугольник пола в осях фасада — в мировые клетки. Дверь и
+    // второй проход — клетки пола внутри прямоугольника.
+    auto room = [&](i32 a0, i32 b0, i32 a1, i32 b1, i32 floorY, glm::ivec2 doorAB, RoomUse use,
+                    const glm::ivec2* exitAB) {
+        const glm::ivec2 p = at(a0, b0), q = at(a1, b1), dc = at(doorAB.x, doorAB.y);
+        PlanRoom r;
+        r.room.x = std::min(p.x, q.x);
+        r.room.z = std::min(p.y, q.y);
+        r.room.w = std::abs(p.x - q.x) + 1;
+        r.room.d = std::abs(p.y - q.y) + 1;
+        r.room.floorY = floorY;
+        r.room.doorX = dc.x;
+        r.room.doorZ = dc.y;
+        if (exitAB) {
+            const glm::ivec2 e = at(exitAB->x, exitAB->y);
+            r.room.exit = true;
+            r.room.exitX = e.x;
+            r.room.exitZ = e.y;
+        }
+        r.use = use;
+        plan.rooms.push_back(r);
+    };
+    if (!twoFloors) {
+        room(1, 1, W - 2, D - 2, surf, { door, 1 }, RoomUse::Whole, nullptr);
+    } else {
+        // Внизу — без ряда у задней стены: там лестница; клетка перед
+        // первой ступенью свободна. Наверху — тот же прямоугольник, вход —
+        // с площадки.
+        const glm::ivec2 foot{ stepA(0), D - 3 };
+        room(1, 1, W - 2, D - 3, surf, { door, 1 }, sh.groundUse, &foot);
+        room(1, 1, W - 2, D - 3, surf + STOREY, { stepA(3), D - 3 }, sh.upperUse, nullptr);
+    }
     return plan;
 }
 
