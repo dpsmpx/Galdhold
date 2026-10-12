@@ -225,7 +225,7 @@ crash::write ──► LogRing (2000 строк) ──► LogView (вкладк
 |---|---|
 | `core/debug_metrics.h/.cpp` | сборщик, окна, пороги, `Scope`; номера замеров движка |
 | `core/log_ring.h/.cpp` | кольцо последних строк журнала, фильтры, формат строки |
-| `core/clipboard` | `logClipboardText` — текст для «Copy logs» |
+| `core/clipboard` | `logClipboardText` — текст для «Copy logs»: первой строкой версия и сборка |
 | `platform/system_info.h/.cpp` | память и процессор ОС, сведения об устройстве, `SystemSampler` |
 | `platform/android/android_services` | `ActivityManager.MemoryInfo`, куча Java (JNI) |
 | `debug/game_metrics.h` | номера замеров игры: такт по системам, фазы генерации, сохранение |

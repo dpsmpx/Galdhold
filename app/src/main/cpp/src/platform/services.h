@@ -55,14 +55,15 @@ public:
     virtual DeviceInfo deviceInfo() const { return readDeviceInfo(); }
 };
 
-/// Положить в буфер обмена содержимое файла.
+/// Положить в буфер обмена файл журнала.
 ///
 /// Транзакция Binder ограничена примерно мегабайтом на весь процесс,
 /// а журнал длинной сессии перерастает его легко. Поэтому большой
 /// файл берётся не целиком: начало (там условия запуска — устройство,
 /// разрешение, режим показа) плюс хвост (там то, на чём всё
 /// кончилось), а между ними отметка о пропуске
-/// (sys::clipboardTextFromFile).
+/// (sys::clipboardTextFromFile). Первой строкой — версия и сборка
+/// (sys::logClipboardText).
 bool copyFileToClipboard(Services& services, const char* path);
 
 } // namespace platform

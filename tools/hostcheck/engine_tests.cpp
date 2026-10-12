@@ -1515,7 +1515,7 @@ void testCrashReportNamesBuild() {
         // перехватывают санитайзеры, и дальше идёт обработчик по
         // умолчанию).
         std::freopen("/dev/null", "w", stderr);
-        crash::init("CrashProbe", dir.c_str(), "abc1234-проба");
+        crash::init("CrashProbe", dir.c_str(), "abc1234-проба", "2026.10.12.7");
         crash::setEnabled(false);
         crash::step("проверочный этап падения");
         ::raise(SIGILL);
@@ -1536,12 +1536,43 @@ void testCrashReportNamesBuild() {
     const usize at = text.find("ПАДЕНИЕ");
     check(at != std::string::npos, "отчёт записан при выключенном журнале");
     const std::string rep = at != std::string::npos ? text.substr(at) : "";
-    check(rep.find("программа: CrashProbe, сборка: abc1234-проба") != std::string::npos,
-          "отчёт называет программу и коммит сборки");
+    check(rep.find("программа: CrashProbe, версия: 2026.10.12.7, сборка: abc1234-проба") !=
+              std::string::npos,
+          "отчёт называет программу, версию и коммит сборки");
     check(rep.find("последний этап запуска: проверочный этап падения") != std::string::npos,
           "и этап, на котором оборвалось");
     check(rep.find("стек вызовов:") != std::string::npos && rep.find("#00") != std::string::npos,
           "и стек");
+    std::remove(log.c_str());
+
+    // Журнал, включённый посреди игры (поручение автора 12 октября
+    // 2026): заголовок запуска с версией при выключенном журнале до
+    // файла не дошёл, и версию называет сама отметка «журнал включён».
+    const pid_t on = ::fork();
+    if (on == 0) {
+        std::freopen("/dev/null", "w", stderr);
+        crash::init("CrashProbe", dir.c_str(), "abc1234-проба", "2026.10.12.7");
+        crash::setEnabled(false);
+        crash::write('I', "до включения");
+        crash::setEnabled(true);
+        crash::write('I', "после включения");
+        ::_exit(0);
+    }
+    int onStatus = 0;
+    check(on > 0 && ::waitpid(on, &onStatus, 0) == on && WIFEXITED(onStatus),
+          "ребёнок с журналом, включённым посреди игры, вышел сам");
+    std::string body;
+    if (std::FILE* g = std::fopen(log.c_str(), "rb")) {
+        char buf[4096];
+        usize n = 0;
+        while ((n = std::fread(buf, 1, sizeof(buf), g)) > 0) body.append(buf, n);
+        std::fclose(g);
+    }
+    check(body.find("до включения") == std::string::npos && body.find("после включения") != std::string::npos,
+          "журнал пишет только после включения");
+    check(body.find("--- журнал включён: CrashProbe 2026.10.12.7, сборка abc1234-проба ---") !=
+              std::string::npos,
+          "отметка «журнал включён» называет версию и сборку");
     std::remove(log.c_str());
 }
 
@@ -1642,14 +1673,20 @@ void testLogRing() {
         // «Скопировать журнал»: файл важнее кольца — в нём весь запуск.
         const std::string path = "build/hostcheck/copylogs.log";
         std::remove(path.c_str());
+        // Первой строкой — версия и сборка: журнал в буфере читают уже
+        // без игры (поручение автора 12 октября 2026).
+        char who[160];
+        crash::identity(who, sizeof(who));
+        const std::string first = std::string(sys::LOG_IDENTITY_PREFIX) + who + "\n";
         const std::string fromRing = sys::logClipboardText(path.c_str(), v);
-        check(fromRing == full, "файла нет — копируются строки кольца");
+        check(fromRing == first + full, "файла нет — копируются строки кольца, первой — версия и сборка");
         const std::string body = "I: весь журнал из файла\n";
         if (std::FILE* f = std::fopen(path.c_str(), "wb")) {
             std::fwrite(body.data(), 1, body.size(), f);
             std::fclose(f);
         }
-        check(sys::logClipboardText(path.c_str(), v) == body, "файл есть — копируется файл");
+        check(sys::logClipboardText(path.c_str(), v) == first + body,
+              "файл есть — копируется файл, первой — версия и сборка");
         std::remove(path.c_str());
         check(sys::logClipboardText("", {}).empty(), "нет ни файла, ни строк — копировать нечего");
     }

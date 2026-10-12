@@ -4881,7 +4881,8 @@ Java_com_dpsmpx_galdhold_MainActivity_nativeWorldPicked(JNIEnv* env, jclass, jst
 extern "C" void android_main(android_app* app) {
     // Первым делом — журнал: всё, что случится раньше, увидеть нельзя.
     crash::init("Galdhold",
-                app->activity ? app->activity->internalDataPath : nullptr, BUILD_STAMP);
+                app->activity ? app->activity->internalDataPath : nullptr, BUILD_STAMP,
+                BUILD_VERSION);
 
     LOGI("================================================");
     LOGI(" Galdhold: android_main (Phase 1-15)");
@@ -4916,7 +4917,7 @@ static int runWithoutWindow(const std::vector<std::string>& assets,
                             const std::string& data, u32 frames, u32 loseDeviceAt) {
     sys::makeDir(data.c_str());   // есть — не беда
     platform::HeadlessPlatform platform(assets, data, 1280, 720);
-    crash::init("Galdhold", data.c_str(), BUILD_STAMP);
+    crash::init("Galdhold", data.c_str(), BUILD_STAMP, BUILD_VERSION);
     LOGI("Galdhold без окна: %u кадров, данные: %s", frames, data.c_str());
     content::registerAll(platform.assets);
 
@@ -4999,7 +5000,7 @@ int main(int argc, char** argv) {
             // Вторая копия: две писали бы одни настройки и сохранения
             // (Н15). Окна у неё нет — словами, на языке игрока, и выход.
             const std::string data = platform.services.dataDir();
-            crash::init("Galdhold", nullptr, BUILD_STAMP);   // журнал первой копии не трогаем
+            crash::init("Galdhold", nullptr, BUILD_STAMP, BUILD_VERSION);   // журнал первой копии не трогаем
             cfg::settings().load(data + "/settings.cfg");
             cfg::L().setLanguage(cfg::settingsConst().language);
             platform.services.showFatalError("Galdhold", cfg::T(cfg::StrKey::Start_AlreadyRunning));
@@ -5009,7 +5010,7 @@ int main(int argc, char** argv) {
         // Vulkan для окна нет — окна игры не будет. Каталог данных
         // уже известен: туда журнал, оттуда — язык игрока.
         const std::string data = platform.services.dataDir();
-        crash::init("Galdhold", data.c_str(), BUILD_STAMP);
+        crash::init("Galdhold", data.c_str(), BUILD_STAMP, BUILD_VERSION);
         LOGI(" Galdhold: компьютер (SDL3), сборка %s", crash::build());
         LOGE("Vulkan: недоступен — игра не запустится");
         cfg::settings().load(data + "/settings.cfg");
@@ -5021,7 +5022,7 @@ int main(int argc, char** argv) {
 
     // Журнал — в каталог данных, как на телефоне.
     const std::string data = platform.services.dataDir();
-    crash::init("Galdhold", data.c_str(), BUILD_STAMP);
+    crash::init("Galdhold", data.c_str(), BUILD_STAMP, BUILD_VERSION);
     LOGI("================================================");
     LOGI(" Galdhold: компьютер (SDL3)");
 #ifdef VOXEL_BUILD_SHA

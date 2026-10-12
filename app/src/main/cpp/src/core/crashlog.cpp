@@ -69,6 +69,7 @@ char gPath[512]       = {0};
 char gApp[48]         = "engine";
 char gFile[64]        = "engine.log";   ///< имя файла журнала: <имя>.log
 char gBuild[64]       = "неизвестна";   ///< коммит сборки — в каждый отчёт
+char gVersion[48]     = {0};            ///< версия приложения; пусто — нет
 char gLastStep[128]   = "(ни одного этапа)";
 
 void openFiles();
@@ -206,7 +207,11 @@ void writeReport(const char* cause, const void* where = nullptr) {
     char line[512];
     flushEarly();
     fileStr("\n================ ПАДЕНИЕ ================\n");
-    std::snprintf(line, sizeof(line), "программа: %s, сборка: %s\n", gApp, gBuild);
+    if (gVersion[0])
+        std::snprintf(line, sizeof(line), "программа: %s, версия: %s, сборка: %s\n",
+                      gApp, gVersion, gBuild);
+    else
+        std::snprintf(line, sizeof(line), "программа: %s, сборка: %s\n", gApp, gBuild);
     fileStr(line);
     fileStr(cause);
     if (where) {
@@ -307,7 +312,11 @@ void handler(int sig, siginfo_t* info, void* ctx) {
     // ровно то, что происходило перед падением.
     flushEarly();
     fileStr("\n================ ПАДЕНИЕ ================\n");
-    std::snprintf(line, sizeof(line), "программа: %s, сборка: %s\n", gApp, gBuild);
+    if (gVersion[0])
+        std::snprintf(line, sizeof(line), "программа: %s, версия: %s, сборка: %s\n",
+                      gApp, gVersion, gBuild);
+    else
+        std::snprintf(line, sizeof(line), "программа: %s, сборка: %s\n", gApp, gBuild);
     fileStr(line);
     std::snprintf(line, sizeof(line), "сигнал: %d — %s\n", sig, signalName(sig));
     fileStr(line);
@@ -369,8 +378,10 @@ void openFiles() {
 
 } // namespace
 
-void init(const char* appName, const char* internalDataPath, const char* build) {
+void init(const char* appName, const char* internalDataPath, const char* build,
+          const char* version) {
     if (build && *build) std::snprintf(gBuild, sizeof(gBuild), "%s", build);
+    if (version && *version) std::snprintf(gVersion, sizeof(gVersion), "%s", version);
     if (appName && *appName) {
         std::snprintf(gApp, sizeof(gApp), "%s", appName);
         size_t n = 0;
@@ -386,11 +397,13 @@ void init(const char* appName, const char* internalDataPath, const char* build) 
 
     installHandlers();
 
+    char who[160];
+    identity(who, sizeof(who));
     char head[640];
     const std::time_t t = std::time(nullptr);
     std::snprintf(head, sizeof(head),
-                  "\n======== %s: запуск, сборка %s, unix-время %lld ========\n",
-                  gApp, gBuild, (long long)t);
+                  "\n======== %s: запуск, unix-время %lld ========\n",
+                  who, (long long)t);
     rawStr(head);
 
     write('I', "журнал: %s", gPath[0] ? gPath : "(нет)");
@@ -424,6 +437,15 @@ void writeLine(char level, const char* fmt, va_list ap, bool direct) {
 } // namespace
 
 const char* build() { return gBuild; }
+const char* version() { return gVersion; }
+
+void identity(char* out, std::size_t size) {
+    if (!out || size == 0) return;
+    if (gVersion[0])
+        std::snprintf(out, size, "%s %s, сборка %s", gApp, gVersion, gBuild);
+    else
+        std::snprintf(out, size, "%s, сборка %s", gApp, gBuild);
+}
 
 void write(char level, const char* fmt, ...) {
     if (!gEnabled) return;
@@ -456,7 +478,11 @@ void setEnabled(bool on) {
     // тишина.
     if (on) {
         gEnabled = true;
-        write('I', "--- журнал включён ---");
+        // Журнал, включённый посреди игры, начинается здесь, а не с
+        // заголовка запуска, — и называет сборку сам.
+        char who[160];
+        identity(who, sizeof(who));
+        write('I', "--- журнал включён: %s ---", who);
     } else {
         writeFatal("--- журнал выключен настройкой; "
                    "отчёт о падении пишется по-прежнему ---");
