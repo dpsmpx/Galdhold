@@ -247,6 +247,9 @@ struct Engine final : platform::App {
     /// экран сменился (окно на другом мониторе, другой режим экрана) —
     /// посчитать заново.
     cfg::FramePacing                       pacing_{};
+    /// pacing_ уже настраивался в этом запуске (applyFrameRate): смена
+    /// синхронизации после этого — действие игрока.
+    bool                                   pacingKnown_ = false;
     f32                                    pacingRefreshHz_ = -1.f;
     /// Часы такта симуляции (DECISIONS Р7): физика, ИИ, бой и мир
     /// идут ровными тактами, кадр — как получится.
@@ -624,7 +627,17 @@ struct Engine final : platform::App {
                  p.vsync ? "включена" : "выключена", (double)pacingRefreshHz_,
                  pacingRefreshHz_ > 0.f ? "" : " (неизвестно, считаем 60)",
                  (double)p.targetFps, p.capFps ? ", программный предел" : ", держит экран");
+        // Игрок включил синхронизацию на частом экране — автонастройка
+        // будет держать его частоту ценой графики, и он должен это знать
+        // (решение автора 12 октября 2026, Р15). Первая настройка запуска
+        // — не включение: синхронизация была включена и раньше.
+        if (pacingKnown_ && ui && cfg::vsyncLowersGraphics(pacing_, p, cfg::settingsConst().graphics)) {
+            LOGI("Кадры: синхронизация на экране %.0f Гц — графика снизится ради частоты экрана",
+                 (double)pacingRefreshHz_);
+            ui->noteVsyncHighRate();
+        }
         pacing_ = p;
+        pacingKnown_ = true;
         vk.setVsync(p.vsync);
         pacer.setCap(p.capFps);
         window_.requestFrameRate(p.hintHz);

@@ -348,6 +348,12 @@ FramePacing framePacing(bool vsync, f32 refreshHz) {
     return p;
 }
 
+bool vsyncLowersGraphics(const FramePacing& before, const FramePacing& after,
+                         const GraphicsSettings& g) {
+    return after.vsync && !before.vsync && after.targetFps > VSYNC_OFF_MIN_FPS &&
+           g.autoTune && !g.heavyLoad;
+}
+
 u32 msaaSamples(AntiAliasing a) {
     switch (a) {
         case AntiAliasing::Msaa2: return 2;

@@ -125,6 +125,7 @@ enum class StrKey : u16 {
     Notif_GraphicsRaised,
     Gfx_FrameFloor,
     Notif_GraphicsFloor,
+    Notif_VsyncHighRate,
     Gfx_HeavyLoad,
     Gfx_HeavyLoadOn,
     Gfx_HeavyConfirm,

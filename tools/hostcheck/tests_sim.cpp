@@ -792,6 +792,61 @@ void testVsyncSetting() {
               "бюджет автонастройки — по цели кадра");
     }
 
+    // 4а. Синхронизация на экране чаще 60 Гц (решение автора 12 октября
+    //     2026, журнал Redmi Note 13: цель 120, автонастройка сняла всю
+    //     лестницу): правило то же, но игроку говорится, что графика
+    //     снизится ради частоты экрана, — когда он её включил, экран
+    //     чаще 60 Гц и автонастройка её будет держать.
+    {
+        using config::framePacing;
+        using config::vsyncLowersGraphics;
+        config::GraphicsSettings g;
+        g.autoTune = true;
+        g.heavyLoad = false;
+        check(vsyncLowersGraphics(framePacing(false, 120.f), framePacing(true, 120.f), g),
+              "включил синхронизацию на 120 Гц с автонастройкой — сказать");
+        check(vsyncLowersGraphics(framePacing(false, 90.f), framePacing(true, 90.f), g),
+              "и на 90 Гц");
+        check(!vsyncLowersGraphics(framePacing(false, 60.f), framePacing(true, 60.f), g),
+              "на 60 Гц цель та же, что без синхронизации, — молчать");
+        check(!vsyncLowersGraphics(framePacing(true, 120.f), framePacing(true, 144.f), g),
+              "синхронизация была и раньше (другой экран) — не включение");
+        check(!vsyncLowersGraphics(framePacing(true, 120.f), framePacing(false, 120.f), g),
+              "выключил — молчать");
+        config::GraphicsSettings manual = g;
+        manual.autoTune = false;
+        check(!vsyncLowersGraphics(framePacing(false, 120.f), framePacing(true, 120.f), manual),
+              "автонастройка выключена — графику не тронут, молчать");
+        config::GraphicsSettings heavy = g;
+        heavy.heavyLoad = true;
+        check(!vsyncLowersGraphics(framePacing(false, 120.f), framePacing(true, 120.f), heavy),
+              "тяжёлая нагрузка — автонастройка не действует, молчать");
+
+        const auto wasLanguage = config::L().language();
+        config::L().setLanguage(config::Language::Russian);
+        const std::string text = config::T(config::StrKey::Notif_VsyncHighRate);
+        check(text == "Синхронизация выше 60 Гц: графика снизится ради частоты экрана",
+              "слова игроку — короткие и по делу");
+        ui::UiSystem sys;
+        sys.noteVsyncHighRate();
+        check(!sys.notices().empty() && sys.notices().front().text == text &&
+                  sys.notices().front().priority == ui::theme::NotifyPriority::Normal,
+              "уведомление — не рядовое: игрок должен успеть прочесть");
+        config::L().setLanguage(wasLanguage);
+
+        const std::string mainSrc = stripComments(readSource("app/src/main/cpp/src/main.cpp"));
+        const usize at = mainSrc.find("void applyFrameRate()");
+        const usize end = at == std::string::npos ? at : mainSrc.find("\n    }\n", at);
+        const std::string body = at == std::string::npos || end == std::string::npos
+                                     ? std::string() : mainSrc.substr(at, end - at);
+        const usize ask = body.find("cfg::vsyncLowersGraphics(pacing_, p,");
+        const usize tell = body.find("ui->noteVsyncHighRate()");
+        const usize assign = body.find("pacing_ = p;");
+        check(ask != std::string::npos && tell != std::string::npos && assign != std::string::npos &&
+                  ask < assign && body.find("pacingKnown_ &&") != std::string::npos,
+              "игра спрашивает правило до смены pacing_ и не говорит при первой настройке запуска");
+    }
+
     // 5. Цепочка показа берёт режим из настройки, а не из зашитой
     //    константы; без синхронизации игра берёт MAILBOX — без разрывов
     //    кадра, IMMEDIATE — только запасной и для замера наибольшей частоты.

@@ -248,6 +248,15 @@ struct FramePacing {
 /// REFRESH_DEFAULT_HZ.
 FramePacing framePacing(bool vsync, f32 refreshHz);
 
+/// Сказать ли игроку, что графика будет снижена ради частоты экрана
+/// (решение автора 12 октября 2026, Р15): синхронизацию только что
+/// включили (`before` — без неё, `after` — с ней), цель выше
+/// VSYNC_OFF_MIN_FPS — экран чаще 60 Гц, — и автонастройка будет её
+/// держать (включена, тяжёлая нагрузка снята). На экране 120 Гц слабый
+/// телефон ради 120 кадров отдаёт всю лестницу.
+bool vsyncLowersGraphics(const FramePacing& before, const FramePacing& after,
+                         const GraphicsSettings& g);
+
 /// Сколько отсчётов MSAA просит сглаживание: 1, 2 или 4.
 u32  msaaSamples(AntiAliasing a);
 /// Нужен ли промежуточный кадр сцены (внутреннее разрешение, FXAA,

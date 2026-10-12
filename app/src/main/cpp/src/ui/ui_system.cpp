@@ -191,6 +191,12 @@ void UiSystem::noteAutoTune(i32 delta, f64 now) {
            theme::NotifyPriority::Low);
 }
 
+void UiSystem::noteVsyncHighRate() {
+    // Не рядовое: игрок сам щёлкнул переключатель и должен успеть
+    // прочесть, чем он заплатит (решение автора 12 октября 2026, Р15).
+    notify(cfg::T(StrKey::Notif_VsyncHighRate), theme::NotifyPriority::Normal);
+}
+
 void UiSystem::noteFrameFloor(f64 now) {
     if (now - floorNoticeAt_ < AUTOTUNE_NOTICE_GAP_S) return;
     floorNoticeAt_ = now;
