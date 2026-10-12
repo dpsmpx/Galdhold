@@ -107,6 +107,7 @@ void Autopilot::begin(Beat beat) {
     arrived_ = false;
     crafted_ = false;
     laid_ = 0;
+    spots_ = 0;
     torches_ = 0;
     timer_ = 0.f;
     foes_ = 0;
@@ -221,7 +222,7 @@ void Autopilot::think(world::ChunkManager& world, ecs::Registry& reg, player::Pl
     for (u32 k = 0; k < (u32)Beat::Count && !placeOf(task, well_, goal); ++k)
         task = (Beat)(((u32)task + 1) % (u32)Beat::Count);
     // У стола место идёт вдоль него вместе с рядом предметов (lay).
-    if (task == Beat::Items && beat == Beat::Items) goal.x += (f32)laid_ * LAY_STEP;
+    if (task == Beat::Items && beat == Beat::Items) goal.x += (f32)spots_ * LAY_STEP;
 
     // Поединок: с тварью, где бы она ни была, — не стоя на месте.
     if (task == Beat::Combat && beat == Beat::Combat) {
@@ -325,7 +326,7 @@ void Autopilot::lay(player::Player& hero, f32 dt, PilotOutput& out) {
     timer_ += dt;
     // Рядком вдоль стола: с каждым предметом — на шаг дальше, и камера,
     // проезжая вдоль стола, видит их по одному, а не кучей.
-    const glm::vec2 to{ ITEMS_STAND.x + (f32)laid_ * LAY_STEP - p.x, mid + side * LAY_REACH - p.z };
+    const glm::vec2 to{ ITEMS_STAND.x + (f32)spots_ * LAY_STEP - p.x, mid + side * LAY_REACH - p.z };
     const f32 off = glm::length(to);
     if (off > 0.2f) {
         // Шаг в осях взгляда: вправо (−cos, sin), вперёд (sin, cos).
@@ -336,16 +337,22 @@ void Autopilot::lay(player::Player& hero, f32 dt, PilotOutput& out) {
     }
     if (laid_ >= BENCH_COUNT || timer_ < 0.6f) return;
     timer_ = 0.f;
-    const u16 item = BENCH_ITEMS[laid_++];
-    if (countOf(*inv, item) == 0) inv->addItem(item, 1);   // подобрал в прошлом круге — снова в сумке
-    for (u32 i = 0; i < items::INV_TOTAL_SLOTS; ++i)
-        if (inv->at(i).itemId == item && (i < items::INV_HOTBAR_OFFSET)) {
-            player::ScreenAction a;
-            a.kind = player::ScreenActionKind::DropItem;
-            a.slot = i;
-            out.actions.push_back(a);
-            return;
-        }
+    // Следующий предмет, который есть в сумке, а не на поясе: орудия
+    // пояса герой из рук не бросает, и место у стола за ними не
+    // пропускается.
+    while (laid_ < BENCH_COUNT) {
+        const u16 item = BENCH_ITEMS[laid_++];
+        if (countOf(*inv, item) == 0) inv->addItem(item, 1);   // подобрал в прошлом круге — снова в сумке
+        for (u32 i = 0; i < items::INV_HOTBAR_OFFSET; ++i)
+            if (inv->at(i).itemId == item) {
+                player::ScreenAction a;
+                a.kind = player::ScreenActionKind::DropItem;
+                a.slot = i;
+                out.actions.push_back(a);
+                ++spots_;
+                return;
+            }
+    }
 }
 
 // ------------------------------------------------------------
