@@ -11,6 +11,7 @@ STRICT_FP_BEGIN
 #include "terrain.h"
 #include "../content/identity.h"
 #include <algorithm>
+#include <cstdlib>
 
 namespace world {
 using namespace feat_util;
