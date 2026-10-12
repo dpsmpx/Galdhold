@@ -299,6 +299,29 @@ bool hasLineOfSight(world::VoxelReader& rd,
         if (i < steps && !reg.isSolid(rd.at(x, y - 1, z))) return false;
         px = x; pz = z;
     }
+
+    // Тело — не точка и вдоль всего отрезка.
+    //
+    // Клетки, которые линия задевает центром, пропускали пологий отрезок
+    // мимо торца стены: от (14, 16) к (8, 15) линия идёт по свободным
+    // клеткам ряда z = 16, а плечо волка в полблока задевает угловой
+    // блок (13, 15). Зверь упирался в угол, путь просился заново и
+    // спрямлялся так же — «дошёл до конца стены и топчется». Поэтому
+    // отрезок между серединами клеток проходится шагом в четверть блока,
+    // и каждая клетка под телом шириной 2·bodyRadius обязана быть
+    // свободна.
+    const f32 r = std::max(0.f, mp.bodyRadius - 1e-3f);
+    const f32 len = std::sqrt((f32)(dx * dx + dz * dz));
+    const i32 samples = std::max(1, (i32)std::ceil(len / 0.25f));
+    for (i32 i = 1; i < samples; ++i) {
+        const f32 t = (f32)i / (f32)samples;
+        const f32 fx = (f32)a.x + 0.5f + (f32)dx * t;
+        const f32 fz = (f32)a.z + 0.5f + (f32)dz * t;
+        const i32 y = a.y + (i32)std::round(dy * t);
+        for (i32 cx = (i32)std::floor(fx - r); cx <= (i32)std::floor(fx + r); ++cx)
+            for (i32 cz = (i32)std::floor(fz - r); cz <= (i32)std::floor(fz + r); ++cz)
+                if (!columnClear(cx, y, cz)) return false;
+    }
     return true;
 }
 

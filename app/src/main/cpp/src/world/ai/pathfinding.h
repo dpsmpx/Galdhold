@@ -16,6 +16,9 @@ namespace world::ai {
 /// Исключения: allowFall=true — можно падать вниз на любую высоту.
 struct MoveParams {
     f32 bodyHeight   = 1.5f;
+    /// Полуширина тела: сглаживание пути (smoothPath) спрямляет только
+    /// там, где проходит тело этой ширины, а не точка.
+    f32 bodyRadius   = 0.35f;
     bool allowFall   = true;
     bool allowWater  = true;
     bool allowJump   = true;    // прыжок через 1 блок

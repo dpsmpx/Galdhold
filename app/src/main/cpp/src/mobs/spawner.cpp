@@ -223,6 +223,7 @@ ecs::Entity spawnMob(world::ChunkManager& world,
     MobAI ai;
     ai.homePos = at;
     ai.moveParams.bodyHeight  = def.bodyHeight;
+    ai.moveParams.bodyRadius  = def.bodyRadius;
     ai.moveParams.allowFall   = true;
     ai.moveParams.allowWater  = def.canSwim;
     ai.moveParams.allowJump   = true;
