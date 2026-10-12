@@ -8,6 +8,7 @@
 #include "content/identity.h"
 #include "content/random_streams.h"
 #include "settlement/situation.h"
+#include <unordered_set>
 
 // ------------------------------------------------------------
 // Деревня помнит.
@@ -2189,7 +2190,23 @@ void testCaravans() {
     //
     // У деревни убиты все земледельцы и вынесен хлеб. Одна — вымирает,
     // в регионе — соседи везут хлеб, и смертей от голода меньше.
+    //
+    // Жизни считаются по самим жителям деревни, где бы они ни были:
+    // в регионе голодный уходит к соседу (migrateDay) и жив там или в
+    // пути, а пришлые к ней — не её жители. Счёт по головам в самой
+    // деревне считал ушедшего погибшим.
     {
+        auto livesOf = [](const std::vector<settlement::Settlement>& all,
+                          const std::unordered_set<u64>& keys) {
+            u32 n = 0;
+            for (const settlement::Settlement& s : all) {
+                for (const settlement::Resident& res : s.residents)
+                    n += (res.alive && keys.count(res.key)) ? 1u : 0u;
+                for (const settlement::Migrant& m : s.leaving)
+                    n += (m.who.alive && keys.count(m.who.key)) ? 1u : 0u;
+            }
+            return n;
+        };
         i32 cases = 0, helped = 0, worse = 0;
         for (const R& r : regions) {
             auto v = regionOf(gen, r.rx, r.rz, SEED);
@@ -2197,6 +2214,8 @@ void testCaravans() {
                 if (v[i].links.empty()) continue;
                 auto region = v;
                 settlement::Settlement alone = v[i];
+                std::unordered_set<u64> own;
+                for (const settlement::Resident& res : v[i].residents) own.insert(res.key);
                 for (settlement::Settlement* s : { &region[i], &alone }) {
                     for (auto& res : s->residents)
                         if (res.job == settlement::Profession::Farmer) res.alive = false;
@@ -2205,8 +2224,9 @@ void testCaravans() {
                 settlement::advance(ptrs(region), 60.0 * DAY + 1.0);
                 settlement::advance(alone, 60.0 * DAY + 1.0);
                 ++cases;
-                if (region[i].alive() > alone.alive()) ++helped;
-                if (region[i].alive() < alone.alive()) ++worse;
+                const u32 inRegion = livesOf(region, own), byItself = livesOf({ alone }, own);
+                if (inRegion > byItself) ++helped;
+                if (inRegion < byItself) ++worse;
             }
         }
         char m[200];
