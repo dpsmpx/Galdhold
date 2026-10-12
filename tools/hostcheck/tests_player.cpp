@@ -340,6 +340,81 @@ void testCoinsGoToTheWallet() {
 }
 
 // ------------------------------------------------------------
+// Брошенное на стол ложится на стол.
+//
+// Пол засчитывался только при крутом падении (dir.y < -0.3): предмет,
+// брошенный от груди на стол в блок высотой, опускался на столешницу
+// полого, отскакивал от неё, как от стены, и скатывался под ноги
+// бросившему. Так и не ложились предметы на стол ролика (3.6.6).
+// ------------------------------------------------------------
+void testPickupLandsOnTable() {
+    group("предметы: брошенное на стол ложится на столешницу");
+
+    world::blocks();
+    items::items();
+    jobs::gJobs.start(2);
+    {
+        world::ChunkManager wd(0xC01A4ull, 1);
+        const i32 x0 = 0, z0 = 0;
+        bool ready = false;
+        for (int i = 0; i < 900 && !ready; ++i) {
+            wd.update(glm::vec3((f32)x0, 80.f, (f32)z0));
+            ready = wd.isReadyAt(x0, z0) && wd.isReadyAt(x0 + 3, z0) && wd.pendingJobs() == 0;
+            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        check(ready, "мир вокруг стола порождён");
+        if (ready) {
+            // Земля ровная на три блока, на ней — стол в блок высотой.
+            i32 top = world::CHUNK_SIZE_Y - 2;
+            while (top > 0 && !world::blocks().isSolid(wd.getVoxel(x0, top, z0))) --top;
+            for (i32 x = x0; x <= x0 + 3; ++x) {
+                for (i32 y = top + 1; y < top + 6; ++y) wd.setVoxel(x, y, z0, world::AIR);
+                wd.setVoxel(x, top, z0, world::STONE);
+            }
+            wd.setVoxel(x0 + 2, top + 1, z0, world::PLANK);
+
+            // Бросок от груди стоящего перед столом: на 1,2 над ступнями,
+            // вперёд и чуть вверх — как dropItemFromSlot при взгляде вровень.
+            ecs::Registry reg;
+            items::ItemStack st{};
+            st.itemId = items::ITEM_STICK;
+            st.count = 1;
+            const f32 feet = (f32)top + 1.f;
+            const ecs::Entity e = items::spawnPickup(reg, glm::vec3((f32)x0 + 1.3f, feet + 1.2f, (f32)z0 + 0.5f),
+                                                     st, glm::vec3(4.5f, 3.f, 0.f));
+            for (int i = 0; i < 180; ++i)
+                items::updatePickups(wd, reg, sim::one({ ecs::Entity{}, glm::vec3(1000.f, 0.f, 1000.f) }), 1.f / 60.f);
+            const auto* tf = reg.get<ecs::Transform>(e);
+            char m[160];
+            std::snprintf(m, sizeof(m), "предмет лежит в (%.2f %.2f %.2f), столешница — x %d..%d на высоте %.0f",
+                          tf ? (double)tf->position.x : 0.0, tf ? (double)tf->position.y : 0.0,
+                          tf ? (double)tf->position.z : 0.0, x0 + 2, x0 + 3, (double)(feet + 1.f));
+            check(tf && tf->position.x >= (f32)(x0 + 2) && tf->position.x <= (f32)(x0 + 3) &&
+                      std::fabs(tf->position.y - (feet + 1.f)) < 0.05f, m);
+
+            // Полого — вскользь над самой столешницей: шаг кадра почти
+            // горизонтален (dir.y ≈ −0.16). Прежнее «пол только при
+            // dir.y < −0.3» принимало столешницу за стену: предмет висел
+            // в сотой доле блока над ней, не ложась (onGround так и не
+            // наступал), со скоростью броска. Бросок выше этого не ловил —
+            // он приходит на столешницу круто (dir.y ≈ −0.96).
+            const ecs::Entity g = items::spawnPickup(reg, glm::vec3((f32)x0 + 2.05f, feet + 1.05f, (f32)z0 + 0.5f),
+                                                     st, glm::vec3(8.f, 0.f, 0.f));
+            for (int i = 0; i < 180; ++i)
+                items::updatePickups(wd, reg, sim::one({ ecs::Entity{}, glm::vec3(1000.f, 0.f, 1000.f) }), 1.f / 60.f);
+            const auto* tg = reg.get<ecs::Transform>(g);
+            const auto* pg = reg.get<items::ItemPickup>(g);
+            std::snprintf(m, sizeof(m), "вскользь — тоже лёг на столешницу: (%.2f %.2f %.2f), лежит %d",
+                          tg ? (double)tg->position.x : 0.0, tg ? (double)tg->position.y : 0.0,
+                          tg ? (double)tg->position.z : 0.0, pg && pg->onGround ? 1 : 0);
+            check(tg && pg && pg->onGround && tg->position.x >= (f32)(x0 + 2) &&
+                      tg->position.x <= (f32)(x0 + 3) && std::fabs(tg->position.y - (feet + 1.f)) < 0.05f, m);
+        }
+    }
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
 // Блоки не берутся из ниоткуда и не пропадают в никуда.
 //
 // Установка читала активную ячейку пояса и ничего из неё не списывала:

@@ -95,14 +95,17 @@ private:
     f32 pathAge_ = 0.f;
     glm::vec3 lastPos_{ 0.f };
     f32 stuck_ = 0.f;
-    bool sprint_ = true;   ///< можно бежать (на поединок — нет)
+    bool sprint_ = true;   ///< можно бежать (к твари поединка — нет)
+    bool arrived_ = false; ///< уже на месте (walkTo, ARRIVE_LEAVE)
 
     // Что уже сделано в этой задаче.
     bool crafted_ = false;
-    u32  laid_ = 0;
+    u32  laid_ = 0;        ///< сколько предметов стола перебрано
+    u32  spots_ = 0;       ///< сколько выложено: место у стола — по ним
     u32  torches_ = 0;
     f32  timer_ = 0.f;
-    bool foeCalled_ = false;
+    u32  foes_ = 0;        ///< сколько тварей позвано на поединок
+    f32  calm_ = 0.f;      ///< сколько поединок без твари
     ecs::Entity foe_{};
 };
 

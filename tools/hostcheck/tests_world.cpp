@@ -5092,21 +5092,23 @@ void testHouseShapesByRole() {
     }
     check(allVary, "у каждой роли два дома различаются планом");
 
-    // Общее для всех: комната внутри пуста, дверь проходима.
+    // Общее для всех: комнаты плана пусты, дверь проходима.
     bool roomsClear = true, doorsOpen = true;
     for (u32 r = 0; r < (u32)Household::Count; ++r)
         for (u64 k : { 0ull, 0x1234567ull, 0xDEADBEEFull }) {
             const world::BuildingPlan p = planOf((Household)r, k);
             const auto m = planBlocks(p, gen);
             const i32 f = p.floorY;
-            for (i32 z = wz + 1; z < wz + d - 1; ++z)
-                for (i32 x = wx + 1; x < wx + w - 1; ++x)
-                    for (i32 y = f; y < f + 2; ++y)
-                        if (blockOf(m, x, y, z) != world::AIR) roomsClear = false;
+            if (p.rooms.empty()) roomsClear = false;
+            for (const world::PlanRoom& pr : p.rooms)
+                for (i32 z = pr.room.z; z < pr.room.z + pr.room.d; ++z)
+                    for (i32 x = pr.room.x; x < pr.room.x + pr.room.w; ++x)
+                        for (i32 y = pr.room.floorY; y < pr.room.floorY + 2; ++y)
+                            if (blockOf(m, x, y, z) != world::AIR) roomsClear = false;
             for (i32 y = f; y < f + 2; ++y)
                 if (blockOf(m, wx + doorA, y, wz) != world::AIR) doorsOpen = false;
         }
-    check(roomsClear, "комната внутри стен пуста — обстановка встанет как прежде");
+    check(roomsClear, "комнаты плана пусты — обстановка встанет в каждую");
     check(doorsOpen, "дверь в два блока проходима у дома любой роли");
 
     auto count = [](const std::map<std::tuple<i32, i32, i32>, u16>& m, auto&& pred) {
@@ -5138,11 +5140,21 @@ void testHouseShapesByRole() {
                 if (blockOf(m, x, p.floorY, wz) == world::AIR) ++gap;
             return gap;
         };
+        // Высота стен — по плану, а не по облику: дом в два этажа выше
+        // своего wallH. Верх — угловая стойка у фасада.
+        auto wallTop = [&](Household r, u64 k) {
+            const auto mm = planBlocks(planOf(r, k), gen);
+            const u16 post = world::houseShape(r, k, kit).post;
+            i32 t = INT32_MIN;
+            for (const auto& [at, b] : mm)
+                if (b == post && std::get<0>(at) == wx && std::get<2>(at) == wz) t = std::max(t, std::get<1>(at));
+            return t;
+        };
         bool tavernTall = true, tavernDoor = true, storeOk = true, shopOk = true;
         for (u64 k : { 0ull, 0x1234567ull, 0xDEADBEEFull, 0x9E3779B97F4A7C15ull }) {
-            const world::HouseShape tv = world::houseShape(Household::Tavern, k, kit);
+            const i32 tv = wallTop(Household::Tavern, k);
             for (u32 r = 0; r < (u32)Household::Store; ++r)
-                if (world::houseShape((Household)r, k, kit).wallH >= tv.wallH) tavernTall = false;
+                if (wallTop((Household)r, k) > tv) tavernTall = false;
             const world::BuildingPlan pt = planOf(Household::Tavern, k);
             if (doorGap(pt, planBlocks(pt, gen)) != 2) tavernDoor = false;
 
@@ -5158,7 +5170,7 @@ void testHouseShapesByRole() {
             const world::BuildingPlan pm = planOf(Household::Workshop, k);
             if (!ws.awning || doorGap(pm, planBlocks(pm, gen)) != 2) shopOk = false;
         }
-        check(tavernTall && tavernDoor, "таверна: выше любого жилого дома, вход в два блока");
+        check(tavernTall && tavernDoor, "таверна: не ниже любого жилого дома, вход в два блока");
         check(storeOk, "склад: ворота в три блока, окон нет, каменный цоколь");
         check(shopOk, "мастерская: навес во всю стену, двери в два блока");
     }
@@ -5219,6 +5231,186 @@ void testHouseShapesByRole() {
             }
         }
         check(closed, "фронтоны двуската закрыты стеной");
+    }
+}
+
+// ------------------------------------------------------------
+// Комнаты и второй этаж (ROADMAP «Генераторы структур», шаг 5): у
+// старосты, таверны и склада на просторном участке — два этажа, лестница
+// вдоль задней стены, своя комната на каждом. От двери шагами игрока
+// (на блок вверх — над головой ещё блок) доходят до каждой комнаты, а в
+// комнатах плана — пол и воздух; на тесном участке дом в один этаж. На
+// все четыре стороны света и разные размеры участка.
+// ------------------------------------------------------------
+namespace {
+// Твёрдое ли: блок плана, а вне плана — рельеф.
+bool solidIn(const std::map<std::tuple<i32, i32, i32>, u16>& m, const world::TerrainGenerator& gen,
+             i32 x, i32 y, i32 z) {
+    const auto it = m.find({ x, y, z });
+    if (it != m.end()) return world::blocks().isSolid(it->second);
+    return y < gen.surfaceHeight(x, z);
+}
+// Можно ли стоять: под ногами твёрдое, тело — два блока воздуха.
+bool standIn(const std::map<std::tuple<i32, i32, i32>, u16>& m, const world::TerrainGenerator& gen,
+             i32 x, i32 y, i32 z) {
+    return solidIn(m, gen, x, y - 1, z) && !solidIn(m, gen, x, y, z) && !solidIn(m, gen, x, y + 1, z);
+}
+} // namespace
+
+void testTwoStoreyHouses() {
+    group("структуры: комнаты и второй этаж — лестница, проход к каждой комнате");
+    world::blocks();
+    const world::TerrainGenerator gen(4242);
+    const world::FeatureContext fc{ &gen, 4242 };
+    const world::VillageMaterials kit = world::villageMaterialsOf(world::VillageStyle(0));
+    using world::Household;
+
+    int houses = 0, twoFloor = 0, single = 0, badRooms = 0, unreachable = 0, badUse = 0;
+    int lanterns = 0;
+    std::string firstBad;
+    const Household roles[] = { Household::Elder, Household::Tavern, Household::Warehouse, Household::Farmer };
+    const world::Facing faces[] = { world::Facing::NegZ, world::Facing::PosZ, world::Facing::NegX,
+                                    world::Facing::PosX };
+    for (const Household role : roles)
+        for (const world::Facing face : faces)
+            for (i32 w = 5; w <= 10; ++w)
+                for (i32 d = 5; d <= 10; d += 2)
+                    for (u64 k : { 0x11ull, 0xABCDEFull }) {
+                        const i32 wx = 200 + w * 3, wz = -40 + d * 5;
+                        const u32 rng = 0x9E37u + (u32)(w * 31 + d);
+                        const world::HouseShape sh = world::houseShape(role, k, kit);
+                        const world::BuildingPlan p = world::housePlan(fc, wx, wz, w, d, rng, face, sh);
+                        const auto m = planBlocks(p, gen);
+                        ++houses;
+                        const bool alongX = face == world::Facing::NegZ || face == world::Facing::PosZ;
+                        const i32 W = alongX ? w : d, D = alongX ? d : w;
+                        const bool wantTwo = sh.upperFloor && W >= 6 && D >= 5;
+                        if (wantTwo != (p.rooms.size() == 2)) {
+                            ++badRooms;
+                            if (firstBad.empty()) firstBad = "этажей не столько, сколько позволяет участок";
+                            continue;
+                        }
+                        if (p.rooms.size() == 2) {
+                            ++twoFloor;
+                            if (p.rooms[1].room.floorY != p.floorY + 4 || p.rooms[0].use != sh.groundUse ||
+                                p.rooms[1].use != sh.upperUse || !p.rooms[0].room.exit)
+                                ++badUse;
+                        } else {
+                            ++single;
+                            if (p.rooms.size() != 1 || p.rooms[0].use != world::RoomUse::Whole) ++badUse;
+                        }
+                        // Фонарь на каждом этаже: над полом каждой комнаты,
+                        // ниже пола следующей.
+                        bool lit = true;
+                        for (usize r = 0; r < p.rooms.size(); ++r) {
+                            const i32 lo = p.rooms[r].room.floorY;
+                            const i32 hi = r + 1 < p.rooms.size() ? p.rooms[r + 1].room.floorY : INT32_MAX;
+                            bool any = false;
+                            for (const auto& [at, b] : m)
+                                any |= b == world::LANTERN && std::get<1>(at) >= lo && std::get<1>(at) < hi;
+                            lit &= any;
+                        }
+                        if (lit) ++lanterns;
+
+                        // В комнатах — пол и воздух в два блока.
+                        bool roomsOk = true;
+                        for (const world::PlanRoom& pr : p.rooms)
+                            for (i32 z = pr.room.z; z < pr.room.z + pr.room.d; ++z)
+                                for (i32 x = pr.room.x; x < pr.room.x + pr.room.w; ++x)
+                                    roomsOk = roomsOk && standIn(m, gen, x, pr.room.floorY, z);
+                        if (!roomsOk) {
+                            ++badRooms;
+                            if (firstBad.empty()) firstBad = "в комнате не встать";
+                            continue;
+                        }
+
+                        // Шагами от клетки за дверью: к соседу по стороне на
+                        // тот же уровень, на блок вверх (над головой — ещё
+                        // блок для прыжка) или вниз на 1..3.
+                        const world::Room& r0 = p.rooms[0].room;
+                        std::set<std::tuple<i32, i32, i32>> seen;
+                        std::vector<std::tuple<i32, i32, i32>> q{ { r0.doorX, r0.floorY, r0.doorZ } };
+                        seen.insert(q[0]);
+                        const i32 x0 = wx - 3, x1 = wx + w + 2, z0 = wz - 3, z1 = wz + d + 2;
+                        for (usize h = 0; h < q.size(); ++h) {
+                            const auto [x, y, z] = q[h];
+                            constexpr i32 SIDE[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+                            for (const auto& sd : SIDE) {
+                                const i32 nx = x + sd[0], nz = z + sd[1];
+                                if (nx < x0 || nx > x1 || nz < z0 || nz > z1) continue;
+                                auto tryAt = [&](i32 ny) {
+                                    if (!standIn(m, gen, nx, ny, nz)) return false;
+                                    const auto key = std::make_tuple(nx, ny, nz);
+                                    if (seen.insert(key).second) q.push_back(key);
+                                    return true;
+                                };
+                                if (tryAt(y)) continue;
+                                if (!solidIn(m, gen, x, y + 2, z) && tryAt(y + 1)) continue;
+                                if (solidIn(m, gen, nx, y, nz) || solidIn(m, gen, nx, y + 1, nz)) continue;
+                                for (i32 dn = 1; dn <= 3; ++dn)
+                                    if (tryAt(y - dn)) break;
+                            }
+                        }
+                        for (const world::PlanRoom& pr : p.rooms) {
+                            const bool door = seen.count({ pr.room.doorX, pr.room.floorY, pr.room.doorZ }) > 0;
+                            const bool exit = !pr.room.exit ||
+                                              seen.count({ pr.room.exitX, pr.room.floorY, pr.room.exitZ }) > 0;
+                            if (!door || !exit) {
+                                ++unreachable;
+                                if (firstBad.empty())
+                                    firstBad = std::string("не дойти до комнаты: ") + world::householdName(role);
+                                break;
+                            }
+                        }
+                    }
+    char m[220];
+    std::snprintf(m, sizeof(m), "домов %d: в два этажа %d, в один %d — у старосты, таверны и склада по участку",
+                  houses, twoFloor, single);
+    check(twoFloor > 50 && single > 50, m);
+    std::snprintf(m, sizeof(m), "в каждой комнате плана — пол и воздух (не так: %d; первое: %s)", badRooms,
+                  firstBad.empty() ? "нет" : firstBad.c_str());
+    check(badRooms == 0, m);
+    check(badUse == 0, "назначение комнат — по облику: внизу и наверху своё, у лестницы — второй проход");
+    std::snprintf(m, sizeof(m), "от двери шагами игрока — до каждой комнаты и к лестнице (не дошли: %d)",
+                  unreachable);
+    check(unreachable == 0, m);
+    check(lanterns == houses, "фонарь — на каждом этаже");
+
+    // Обстановка наверху: у старосты спальня — кровать там, внизу её
+    // нет, книги внизу; у таверны наверху постояльцы; у склада — запасы.
+    // На все четыре стороны света.
+    {
+        int elderOk = 0, tavernOk = 0, loftOk = 0, n = 0;
+        for (u64 k = 1; k <= 24; ++k) {
+            const u64 key = k * 0x9E3779B97F4A7C15ull;
+            const world::Facing face = faces[k % 4];
+            auto planOf = [&](Household role) {
+                return world::housePlan(fc, 300, 300, 8, 8, 0x51u, face, world::houseShape(role, key, kit));
+            };
+            auto countIn = [&](const world::BuildingPlan& p, u32 i, Household role, u16 block) {
+                world::PlacedProp out[world::HOUSE_PROPS_MAX];
+                const u32 np = world::furnishPlan(p.rooms[i].room, role, world::VillageStyle::Farmstead,
+                                                  world::roomKey(key, i), out, p.rooms[i].use);
+                u32 c = 0;
+                for (u32 j = 0; j < np; ++j) c += out[j].block == block;
+                return c;
+            };
+            const auto e = planOf(Household::Elder), t = planOf(Household::Tavern), s2 = planOf(Household::Warehouse);
+            if (e.rooms.size() != 2 || t.rooms.size() != 2 || s2.rooms.size() != 2) continue;
+            ++n;
+            elderOk += countIn(e, 0, Household::Elder, world::PROP_BED) == 0 &&
+                       countIn(e, 1, Household::Elder, world::PROP_BED) == 1 &&
+                       countIn(e, 0, Household::Elder, world::PROP_BOOKS) == 1;
+            tavernOk += countIn(t, 1, Household::Tavern, world::PROP_BED) >= 2 &&
+                        countIn(t, 0, Household::Tavern, world::PROP_BED) == 0;
+            loftOk += countIn(s2, 1, Household::Warehouse, world::PROP_CRATE) +
+                              countIn(s2, 1, Household::Warehouse, world::PROP_BARREL) >= 2 &&
+                      countIn(s2, 1, Household::Warehouse, world::PROP_BED) == 0;
+        }
+        std::snprintf(m, sizeof(m),
+                      "обставлен и верх (из %d): староста спит наверху %d, у таверны постояльцы %d, склад в два яруса %d",
+                      n, elderOk, tavernOk, loftOk);
+        check(n > 0 && elderOk == n && tavernOk == n && loftOk == n, m);
     }
 }
 
@@ -6553,107 +6745,128 @@ void testHouseInteriors() {
             const Household role = houseRole(roster, owner[i]);
             ++perRole[(u32)role];
             const u64 key = houseKey(SEED, cell.sx, cell.sz, i);
-            const i32 floorY = 64;
-            PlacedProp a[HOUSE_PROPS_MAX];
-            const u32 na = furnishPlan(roomOf(p, floorY), role, cell.v.style, key, a);
-            for (u32 k = 0; k < na; ++k)
-                if (exclusive(a[k].block) && a[k].block != signOf(role)) ++foreignSign;
-            maxProps = std::max(maxProps, na);
-            totalProps += na;
-            if (na > HOUSE_PROPS_MAX) ++tooMany;
-
-            // Сетка комнаты: что на полу, что над ним.
-            const i32 W = p.w - 2, D = p.d - 2, x0 = p.x + 1, z0 = p.z + 1;
-            u16 floor[8][8] = {}, top[8][8] = {};
-            bool clash = false, out = false;
-            u32 floorUsed = 0, mix = 0;
-            for (u32 k = 0; k < na; ++k) {
-                const i32 u = a[k].x - x0, v = a[k].z - z0;
-                if (u < 0 || v < 0 || u >= W || v >= D || (a[k].y != floorY && a[k].y != floorY + 1)) {
-                    out = true;
-                    continue;
-                }
-                u16& slot = a[k].y == floorY ? floor[u][v] : top[u][v];
-                if (slot != AIR) clash = true;
-                slot = a[k].block;
-                if (a[k].y == floorY) ++floorUsed;
-            }
-            // Состав — сколько вещей каждого вида, без порядка и мест.
+            // Комнаты — из плана дома, как у генератора (stampVillage): у
+            // дома в два этажа их две, у задней стороны — лестница
+            // (Room::open), у нижней — клетка перед ней (Room::exit).
+            const BuildingPlan house = housePlan(FeatureContext{ &gen, SEED }, p.x, p.z, p.w, p.d,
+                                                 cell.v.seed + i * 31u, p.face,
+                                                 houseShape(role, key, villageMaterialsOf(cell.v.style)));
+            bool bed = false, hallBed = false, sign = false;
+            u32 houseProps = 0, mix = 0;
             u32 count[PROP_COUNT] = {};
-            for (u32 k = 0; k < na; ++k)
-                if (isPropBlock(a[k].block)) ++count[a[k].block - PROP_TABLE];
-            for (u32 k = 0; k < PROP_COUNT; ++k) mix = mix * 7u + count[k];
-            if (out) ++outside;
-            if (clash) ++overlap;
+            for (u32 r = 0; r < (u32)house.rooms.size(); ++r) {
+                const Room& room = house.rooms[r].room;
+                const RoomUse use = house.rooms[r].use;
+                const i32 floorY = room.floorY;
+                PlacedProp a[HOUSE_PROPS_MAX];
+                const u32 na = furnishPlan(room, role, cell.v.style, roomKey(key, r), a, use);
+                for (u32 k = 0; k < na; ++k)
+                    if (exclusive(a[k].block) && a[k].block != signOf(role)) ++foreignSign;
+                houseProps += na;
+                if (na > HOUSE_PROPS_MAX) ++tooMany;
 
-            // Клетка за дверью: у стены с проёмом, напротив него.
-            const Room room = roomOf(p, floorY);
-            const i32 du = room.doorX - x0, dv = room.doorZ - z0;
-            const bool atDoor = (p.face == Facing::NegZ && dv == 0 && room.doorX == p.doorX) ||
-                                (p.face == Facing::PosZ && dv == D - 1 && room.doorX == p.doorX) ||
-                                (p.face == Facing::NegX && du == 0 && room.doorZ == p.doorZ) ||
-                                (p.face == Facing::PosX && du == W - 1 && room.doorZ == p.doorZ);
-            if (!atDoor || du < 0 || dv < 0 || du >= W || dv >= D) { ++doorBlocked; continue; }
-            if (floor[du][dv] != AIR) ++doorBlocked;
-
-            // Проход от двери: по пустому полу и мелочи — до соседа
-            // каждой мебели.
-            bool seen[8][8] = {};
-            std::vector<std::pair<i32, i32>> q{ { du, dv } };
-            seen[du][dv] = true;
-            constexpr i32 SIDE[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
-            for (usize h = 0; h < q.size(); ++h)
-                for (const auto& s : SIDE) {
-                    const i32 uu = q[h].first + s[0], vv = q[h].second + s[1];
-                    if (uu < 0 || vv < 0 || uu >= W || vv >= D || seen[uu][vv]) continue;
-                    if (blocks().get(floor[uu][vv]).isSolid) continue;
-                    seen[uu][vv] = true;
-                    q.push_back({ uu, vv });
-                }
-            bool reach = true;
-            for (i32 u = 0; u < W; ++u)
-                for (i32 v = 0; v < D; ++v) {
-                    if (!blocks().get(floor[u][v]).isSolid) continue;
-                    bool any = false;
-                    for (const auto& s : SIDE) {
-                        const i32 uu = u + s[0], vv = v + s[1];
-                        any |= uu >= 0 && vv >= 0 && uu < W && vv < D && seen[uu][vv];
+                // Сетка комнаты: что на полу, что над ним.
+                const i32 W = room.w, D = room.d, x0 = room.x, z0 = room.z;
+                u16 floor[8][8] = {}, top[8][8] = {};
+                bool clash = false, out = W > 8 || D > 8;
+                u32 floorUsed = 0;
+                for (u32 k = 0; k < na && !out; ++k) {
+                    const i32 u = a[k].x - x0, v = a[k].z - z0;
+                    if (u < 0 || v < 0 || u >= W || v >= D || (a[k].y != floorY && a[k].y != floorY + 1)) {
+                        out = true;
+                        continue;
                     }
-                    reach &= any;
+                    u16& slot = a[k].y == floorY ? floor[u][v] : top[u][v];
+                    if (slot != AIR) clash = true;
+                    slot = a[k].block;
+                    if (a[k].y == floorY) ++floorUsed;
                 }
-            if (!reach) ++unreachable;
+                for (u32 k = 0; k < na; ++k)
+                    if (isPropBlock(a[k].block)) ++count[a[k].block - PROP_TABLE];
+                if (out) { ++outside; continue; }
+                if (clash) ++overlap;
 
-            // Место — по каталогу: на столе, у стены, в углу, на полу.
-            for (u32 k = 0; k < na; ++k) {
-                const i32 u = a[k].x - x0, v = a[k].z - z0;
-                if (u < 0 || v < 0 || u >= W || v >= D) continue;
-                u8 here = 0;
-                if (a[k].y == floorY + 1) {
-                    if (floor[u][v] == PROP_TABLE) here |= PLACE_TABLE;
-                    else ++floating;
-                } else {
-                    const u32 walls = (u == 0) + (u == W - 1) + (v == 0) + (v == D - 1);
-                    here |= PLACE_FLOOR;
-                    if (walls > 0) here |= PLACE_WALL;
-                    if (walls > 1) here |= PLACE_CORNER;
-                }
-                if (!(props().get(a[k].block).places & here)) {
-                    ++badPlace;
-                    if (firstBad.empty()) firstBad = std::string(propKey(a[k].block)) + " у " + householdName(role);
-                }
-            }
+                // Клетка за дверью: у нижней — у стены с проёмом, напротив
+                // него; у каждой — свободна, как и клетка у лестницы.
+                const i32 du = room.doorX - x0, dv = room.doorZ - z0;
+                const bool atDoor = r > 0 ||
+                                    (p.face == Facing::NegZ && dv == 0 && room.doorX == p.doorX) ||
+                                    (p.face == Facing::PosZ && dv == D - 1 && room.doorX == p.doorX) ||
+                                    (p.face == Facing::NegX && du == 0 && room.doorZ == p.doorZ) ||
+                                    (p.face == Facing::PosX && du == W - 1 && room.doorZ == p.doorZ);
+                if (!atDoor || du < 0 || dv < 0 || du >= W || dv >= D) { ++doorBlocked; continue; }
+                if (floor[du][dv] != AIR) ++doorBlocked;
+                const i32 eu = room.exit ? room.exitX - x0 : du, ev = room.exit ? room.exitZ - z0 : dv;
+                if (eu < 0 || ev < 0 || eu >= W || ev >= D || floor[eu][ev] != AIR) { ++doorBlocked; continue; }
 
-            bool bed = false, sign = false;
-            for (u32 k = 0; k < na; ++k) {
-                bed |= a[k].block == PROP_BED;
-                sign |= a[k].block == signOf(role);
+                // Проход от двери: по пустому полу и мелочи — до соседа
+                // каждой мебели и до клетки у лестницы.
+                bool seen[8][8] = {};
+                std::vector<std::pair<i32, i32>> q{ { du, dv } };
+                seen[du][dv] = true;
+                constexpr i32 SIDE[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+                for (usize h = 0; h < q.size(); ++h)
+                    for (const auto& sd : SIDE) {
+                        const i32 uu = q[h].first + sd[0], vv = q[h].second + sd[1];
+                        if (uu < 0 || vv < 0 || uu >= W || vv >= D || seen[uu][vv]) continue;
+                        if (blocks().get(floor[uu][vv]).isSolid) continue;
+                        seen[uu][vv] = true;
+                        q.push_back({ uu, vv });
+                    }
+                bool reach = seen[eu][ev];
+                for (i32 u = 0; u < W; ++u)
+                    for (i32 v = 0; v < D; ++v) {
+                        if (!blocks().get(floor[u][v]).isSolid) continue;
+                        bool any = false;
+                        for (const auto& sd : SIDE) {
+                            const i32 uu = u + sd[0], vv = v + sd[1];
+                            any |= uu >= 0 && vv >= 0 && uu < W && vv < D && seen[uu][vv];
+                        }
+                        reach &= any;
+                    }
+                if (!reach) ++unreachable;
+
+                // Место — по каталогу: на столе, у стены, в углу, на полу.
+                // Сторона без стены (лестница) — не стена.
+                for (u32 k = 0; k < na; ++k) {
+                    const i32 u = a[k].x - x0, v = a[k].z - z0;
+                    u8 here = 0;
+                    if (a[k].y == floorY + 1) {
+                        if (floor[u][v] == PROP_TABLE) here |= PLACE_TABLE;
+                        else ++floating;
+                    } else {
+                        const u32 walls = (u == 0 && !(room.open & ROOM_OPEN_NEG_X)) +
+                                          (u == W - 1 && !(room.open & ROOM_OPEN_POS_X)) +
+                                          (v == 0 && !(room.open & ROOM_OPEN_NEG_Z)) +
+                                          (v == D - 1 && !(room.open & ROOM_OPEN_POS_Z));
+                        here |= PLACE_FLOOR;
+                        if (walls > 0) here |= PLACE_WALL;
+                        if (walls > 1) here |= PLACE_CORNER;
+                    }
+                    if (!(props().get(a[k].block).places & here)) {
+                        ++badPlace;
+                        if (firstBad.empty()) firstBad = std::string(propKey(a[k].block)) + " у " + householdName(role);
+                    }
+                }
+
+                for (u32 k = 0; k < na; ++k) {
+                    bed |= a[k].block == PROP_BED;
+                    // Постояльцы таверны спят наверху — это не жильё.
+                    hallBed |= a[k].block == PROP_BED && use != RoomUse::Lodging;
+                    sign |= a[k].block == signOf(role);
+                }
+                const bool storage = role == Household::Store || role == Household::Warehouse || use == RoomUse::Loft;
+                if (!storage && floorUsed > (u32)(W * D) / 2u) ++tooMany;
             }
-            if (role == Household::Store || isHall(role)) storeBed += bed ? 1 : 0;
+            maxProps = std::max(maxProps, houseProps);
+            totalProps += houseProps;
+            // Состав — сколько вещей каждого вида в доме, без порядка и мест.
+            for (u32 k = 0; k < PROP_COUNT; ++k) mix = mix * 7u + count[k];
+            if (role == Household::Store || isHall(role)) storeBed += hallBed ? 1 : 0;
             else if (!bed) ++noBed;
             if (!sign && noSign++ < 6)
-                std::printf("       без знака: %s, комната %dx%d, вещей %u\n", householdName(role), W, D, na);
-            if (role != Household::Store && role != Household::Warehouse && floorUsed > (u32)(W * D) / 2u)
-                ++tooMany;
+                std::printf("       без знака: %s, комнат %zu, вещей %u\n", householdName(role), house.rooms.size(),
+                            houseProps);
             auto& list = mixes[(u32)role];
             if (std::find(list.begin(), list.end(), mix) == list.end()) list.push_back(mix);
         }
@@ -6967,22 +7180,30 @@ void testHouseInteriors() {
         i32 owner[VILLAGE_PLOTS_MAX];
         houseOwners(cell.v, n, roster, owner);
         std::vector<world::TerrainGenerator::Column> cols;
+        const VillageMaterials kit = villageMaterialsOf(cell.v.style);
         for (u32 i = 0; i < n; ++i) {
             const VillagePlot& p = plots[i];
             if (!p.built) continue;
-            const i32 floorY = houseFloorY(FeatureContext{ &gen, SEED }, p.x, p.z, p.w, p.d);
-            PlacedProp pl[HOUSE_PROPS_MAX];
-            const u32 np = furnishPlan(roomOf(p, floorY), houseRole(roster, owner[i]), cell.v.style,
-                                       houseKey(SEED, cell.sx, cell.sz, i), pl);
-            for (u32 k = 0; k < np; ++k) {
-                ++planned;
-                const i32 chx = (i32)std::floor((f32)pl[k].x / (f32)CHUNK_SIZE);
-                const i32 chz = (i32)std::floor((f32)pl[k].z / (f32)CHUNK_SIZE);
-                auto ch = std::make_unique<Chunk>();
-                ch->coord = { chx, 0, chz };
-                world::computeChunkColumns(gen, chx, chz, cols);
-                world::generateChunkVoxels(*ch, gen, cols.data(), SEED);
-                if (ch->at(pl[k].x - chx * CHUNK_SIZE, pl[k].y, pl[k].z - chz * CHUNK_SIZE) == pl[k].block) ++found;
+            // Комнаты — из плана дома, как у генератора (stampVillage):
+            // у дома в два этажа их две, и обставлены они по-своему.
+            const Household role = houseRole(roster, owner[i]);
+            const u64 key = houseKey(SEED, cell.sx, cell.sz, i);
+            const BuildingPlan house = housePlan(FeatureContext{ &gen, SEED }, p.x, p.z, p.w, p.d,
+                                                 cell.v.seed + i * 31u, p.face, houseShape(role, key, kit));
+            for (u32 r = 0; r < (u32)house.rooms.size(); ++r) {
+                PlacedProp pl[HOUSE_PROPS_MAX];
+                const u32 np = furnishPlan(house.rooms[r].room, role, cell.v.style, roomKey(key, r), pl,
+                                           house.rooms[r].use);
+                for (u32 k = 0; k < np; ++k) {
+                    ++planned;
+                    const i32 chx = (i32)std::floor((f32)pl[k].x / (f32)CHUNK_SIZE);
+                    const i32 chz = (i32)std::floor((f32)pl[k].z / (f32)CHUNK_SIZE);
+                    auto ch = std::make_unique<Chunk>();
+                    ch->coord = { chx, 0, chz };
+                    world::computeChunkColumns(gen, chx, chz, cols);
+                    world::generateChunkVoxels(*ch, gen, cols.data(), SEED);
+                    if (ch->at(pl[k].x - chx * CHUNK_SIZE, pl[k].y, pl[k].z - chz * CHUNK_SIZE) == pl[k].block) ++found;
+                }
             }
         }
     }

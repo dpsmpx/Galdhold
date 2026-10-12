@@ -45,39 +45,38 @@ Edits buildEdits() {
             i32 top = ROCK_BASE + 2;
             if (edgeX) top = ROCK_BASE + 1;
             if (!edgeX && z >= ROCK_Z0 + 1 && z <= ROCK_Z1 - 1) top = ROCK_BASE + 3;
-            if (x == 16 && z == 2) top = ROCK_BASE + 4;
+            if (x == MINE_BLOCK.x && z == 2) top = ROCK_BASE + 4;
             if (edgeX && back) continue;   // скруглённые задние углы
             rock(x, z, top);
         }
     // Руда: железо на уровне груди (его и добывают), железо и золото
     // пониже и сбоку — чтобы жила читалась жилой, а не одним блоком.
     put(MINE_BLOCK.x, MINE_BLOCK.y, MINE_BLOCK.z, IRON_ORE);
-    put(15, ROCK_BASE + 1, ROCK_Z0, IRON_ORE);
-    put(17, ROCK_BASE + 1, ROCK_Z0, GOLD_ORE);
-    put(16, ROCK_BASE + 3, ROCK_Z0 + 1, IRON_ORE);
+    put(MINE_BLOCK.x - 1, ROCK_BASE + 1, ROCK_Z0, IRON_ORE);
+    put(MINE_BLOCK.x + 1, ROCK_BASE + 1, ROCK_Z0, GOLD_ORE);
+    put(MINE_BLOCK.x, ROCK_BASE + 3, ROCK_Z0 + 1, IRON_ORE);
     // Осыпь щебня у подножия: оттуда кремень.
-    for (const glm::ivec2 g2 : { glm::ivec2{ 13, 1 }, glm::ivec2{ 19, 2 }, glm::ivec2{ 13, 3 },
-                                 glm::ivec2{ 19, 0 } })
+    for (const glm::ivec2 g2 : { glm::ivec2{ ROCK_X0 - 1, 1 }, glm::ivec2{ ROCK_X1 + 1, 2 },
+                                 glm::ivec2{ ROCK_X0 - 1, 3 }, glm::ivec2{ ROCK_X1 + 1, 0 } })
         e.blocks.push_back({ g2.x, 0, g2.y, GRAVEL, Edit::Mode::Top });
 
     // ---- Стол предметов ----
     //
-    // Столешница из досок на ножках из бревна. Предметы на неё
-    // выкладывает герой — бросает из сумки, как игрок (autopilot.h).
-    for (i32 x = BENCH_X0; x <= BENCH_X1; ++x) {
-        put(x, BENCH_Y, BENCH_Z, PLANK);
-        if (x == BENCH_X0 || x == BENCH_X1 || x == (BENCH_X0 + BENCH_X1) / 2)
-            e.blocks.push_back({ x, BENCH_Y - 1, BENCH_Z, WOOD, Edit::Mode::FillTo });
-    }
+    // Низкий стол — доски прямо на земле. Предметы на него выкладывает
+    // герой — бросает из сумки, как игрок (autopilot.h); брошенное
+    // тормозит и в воздухе и летит от силы полтора блока, и столешницу
+    // выше груди оно не перелетело бы — билось бы о край и падало под
+    // ноги, откуда герой его и подбирал.
+    for (i32 x = BENCH_X0; x <= BENCH_X1; ++x) put(x, BENCH_Y, BENCH_Z, PLANK);
 
     // ---- Расчистки ----
     //
     // Площадки на лугу: дерево посреди стада или за спиной героя
     // закрывало бы кадр. Деревня и лес не расчищаются — их и
     // показывают.
-    e.clearings.push_back({ 7, -9, 25, 7 });      // скала
+    e.clearings.push_back({ -1, -9, 16, 7 });     // скала
     e.clearings.push_back({ 24, -7, 35, 4 });     // ремесло
-    e.clearings.push_back({ 37, -7, 57, 8 });     // стол предметов
+    e.clearings.push_back({ 27, -16, 45, -5 });   // стол предметов
     e.clearings.push_back({ 54, -16, 82, 6 });    // луг со стадом
     e.clearings.push_back({ 66, 5, 80, 17 });     // поединок
     return e;

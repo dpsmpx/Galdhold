@@ -125,6 +125,7 @@ ecs::Entity spawnNpc(world::ChunkManager& world,
     ai.homePos = spot;
     ai.state   = NpcAI::Idle;
     ai.moveParams.bodyHeight = def.bodyHeight;
+    ai.moveParams.bodyRadius = def.bodyRadius;
     ai.moveParams.allowJump  = true;
     ai.moveParams.allowFall  = true;
     ai.moveParams.allowWater = false;

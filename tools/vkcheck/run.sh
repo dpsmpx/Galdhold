@@ -43,7 +43,7 @@ glsl_find || { echo "vkcheck: $(glsl_hint)"; exit 1; }
 STAMP="$OUT/.built"
 FRESH=""
 if [ -z "${VKCHECK_REBUILD:-}" ] && [ -x "$OUT/vkcheck" ] && [ -f "$STAMP" ] &&
-   [ -z "$(find "$SRC" "$PROJ/tools/vkcheck" "$PROJ/app/src/main/cpp/shaders" \
+   [ -z "$(find "$SRC" "$PROJ/tools/vkcheck" "$PROJ/tools/presentstate" "$PROJ/app/src/main/cpp/shaders" \
                 "$PROJ/tools/hostcheck/include" -newer "$STAMP" -type f 2>/dev/null | head -1)" ]; then
     FRESH=1
 fi
@@ -72,25 +72,63 @@ for m in 0 1 2 3 4 5; do
 done
 
 echo "==> Сборка..."
-"$CXX" -std=c++20 -O1 -g \
-    -D__ANDROID__ -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL -DHOSTCHECK=1 \
-    -DVK_USE_PLATFORM_ANDROID_KHR \
-    -I "$SRC" -I "$PROJ/tools/hostcheck/include" -isystem "$TP/glm" \
-    -isystem "$TP/Vulkan-Headers/include" -isystem "$TP/entt/include" -isystem "$TP/tomlplusplus/include" \
-    -o "$OUT/vkcheck" \
-    "$PROJ/tools/vkcheck/vkcheck.cpp" \
-    "$SRC"/vk/{vk_buffer,vk_pipeline,vk_shader,vk_descriptors,vk_renderpass,vk_scene_target}.cpp \
-    "$SRC"/platform/dir_assets.cpp "$SRC"/data/toml.cpp \
-    "$SRC"/render/{mesh_builder,voxel_pipeline,voxel_model,flora_models,flora_batch,flora_catalog,creature_models,cube_mesh,precip_instances,shadow_map,shadow_cascades,composite,outline_mesh}.cpp \
-    "$SRC"/entity/{part_models,mob_rigs,beast_rig,humanoid_rig,showcase}.cpp \
-    "$SRC"/npc/{npc_rig,npc_def}.cpp "$SRC"/player/player_rig.cpp "$SRC"/mobs/mob_def.cpp \
-    "$SRC"/present/{scene,script}.cpp "$SRC"/combat/weapon.cpp \
-    "$SRC"/items/{item_def,item_models}.cpp "$SRC"/config/{localization,settings,graphics}.cpp "$SRC"/i18n/dictionary.cpp \
-    "$SRC"/world/{chunk,block,block_types,flora_kinds,terrain,biome,noise,features,building_plan,interiors,slice,hydrology,landform,flora,spawn,start_marker}.cpp \
-    "$SRC"/core/crashlog.cpp "$SRC"/core/debug_metrics.cpp "$SRC"/core/det_math.cpp "$SRC"/core/log_ring.cpp \
-    "$SRC"/core/shared_dir.cpp \
-    "$SRC"/core/file_io.cpp \
-    -lvulkan -ldl -lpthread
+# По объекту на исходник и параллельно, как quick.sh: одним вызовом
+# компилятора на все шесть десятков файлов любая правка стоила минут
+# десять в Termux. Объект устарел — новее его сам исходник или любой
+# заголовок из его списка зависимостей (-MMD).
+SRCS=(
+    "$PROJ/tools/vkcheck/vkcheck.cpp"
+    "$SRC"/vk/{vk_buffer,vk_pipeline,vk_shader,vk_descriptors,vk_renderpass,vk_scene_target}.cpp
+    "$SRC"/platform/dir_assets.cpp "$SRC"/data/toml.cpp
+    "$SRC"/render/{mesh_builder,voxel_pipeline,voxel_model,flora_models,flora_batch,flora_catalog,creature_models,cube_mesh,precip_instances,shadow_map,shadow_cascades,composite,outline_mesh}.cpp
+    "$SRC"/entity/{part_models,mob_rigs,beast_rig,humanoid_rig,showcase}.cpp
+    "$SRC"/npc/{npc_rig,npc_def}.cpp "$SRC"/player/player_rig.cpp "$SRC"/mobs/mob_def.cpp
+    "$SRC"/present/{scene,script}.cpp "$SRC"/combat/weapon.cpp
+    "$SRC"/items/{item_def,item_models}.cpp "$SRC"/config/{localization,settings,graphics}.cpp "$SRC"/i18n/dictionary.cpp
+    "$SRC"/world/{chunk,block,block_types,flora_kinds,terrain,biome,noise,features,building_plan,interiors,slice,hydrology,landform,flora,spawn,start_marker}.cpp
+    "$SRC"/core/crashlog.cpp "$SRC"/core/debug_metrics.cpp "$SRC"/core/det_math.cpp "$SRC"/core/log_ring.cpp
+    "$SRC"/core/shared_dir.cpp
+    "$SRC"/core/file_io.cpp
+)
+FLAGS=(-std=c++20 -O1 -g
+       -D__ANDROID__ -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL -DHOSTCHECK=1
+       -DVK_USE_PLATFORM_ANDROID_KHR
+       -I "$SRC" -I "$PROJ/tools/hostcheck/include" -isystem "$TP/glm"
+       -isystem "$TP/Vulkan-Headers/include" -isystem "$TP/entt/include" -isystem "$TP/tomlplusplus/include")
+OBJ_DIR="$OUT/obj"
+mkdir -p "$OBJ_DIR"
+[ -n "${VKCHECK_REBUILD:-}" ] && rm -f "$OBJ_DIR"/*.o "$OBJ_DIR"/*.d
+stale() {
+    local obj="$1" dep="${1%.o}.d" f
+    [ -f "$obj" ] && [ -f "$dep" ] || return 0
+    for f in $(sed -e 's/\\$//' -e 's/^[^:]*://' "$dep"); do
+        [ "$f" -nt "$obj" ] && return 0
+    done
+    return 1
+}
+JOBS="$(nproc 2>/dev/null || echo 4)"
+OBJS=()
+running=0
+built=0
+rm -f "$OBJ_DIR"/*.failed
+for src in "${SRCS[@]}"; do
+    obj="$OBJ_DIR/$(echo "${src#"$PROJ"/}" | tr '/' '_' | sed 's/\.cpp$/.o/')"
+    OBJS+=("$obj")
+    stale "$obj" || continue
+    built=$((built + 1))
+    ( "$CXX" "${FLAGS[@]}" -MMD -MF "${obj%.o}.d" -c -o "$obj" "$src" 2> "${obj%.o}.err" ||
+      { rm -f "$obj"; touch "${obj%.o}.failed"; } ) &
+    running=$((running + 1))
+    if [ "$running" -ge "$JOBS" ]; then wait -n || true; running=$((running - 1)); fi
+done
+wait
+for o in "${OBJS[@]}"; do [ -s "${o%.o}.err" ] && cat "${o%.o}.err"; done
+if ls "$OBJ_DIR"/*.failed >/dev/null 2>&1; then
+    echo "vkcheck: не собрались: $(ls "$OBJ_DIR"/*.failed | sed 's|.*/||; s|\.failed$|.cpp|' | tr '\n' ' ')"
+    exit 1
+fi
+echo "    пересобрано $built из ${#OBJS[@]} файлов (-j$JOBS)"
+"$CXX" "${FLAGS[@]}" -o "$OUT/vkcheck" "${OBJS[@]}" -lvulkan -ldl -lpthread
 touch "$STAMP"
 else
 echo "==> Сборка: без изменений, берём готовую"

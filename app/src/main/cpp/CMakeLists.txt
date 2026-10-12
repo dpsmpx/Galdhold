@@ -293,6 +293,8 @@ add_library(native-lib SHARED
     src/settlement/memory.cpp
 
     # Презентация: ролик по отдельному миру
+    src/present/autopilot.cpp
+    src/present/director.cpp
     src/present/presentation.cpp
     src/present/scene.cpp
     src/present/script.cpp

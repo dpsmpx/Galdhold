@@ -182,7 +182,15 @@ void testPresentationEdits() {
                                           z - c.coord.z * world::CHUNK_SIZE)];
     };
     const auto rock  = build(0, 0, true);
-    const auto bench = build(1, 0, true);
+    // Стол может лечь на два чанка: каждый столбец — из своего.
+    const i32 benchCz = (i32)std::floor((f32)present::BENCH_Z / (f32)world::CHUNK_SIZE);
+    const i32 benchCx0 = (i32)std::floor((f32)present::BENCH_X0 / (f32)world::CHUNK_SIZE);
+    const auto bench0 = build(benchCx0, benchCz, true);
+    const auto bench1 = build(benchCx0 + 1, benchCz, true);
+    auto benchAt = [&](i32 x, i32 y, i32 z) {
+        const i32 cx = (i32)std::floor((f32)x / (f32)world::CHUNK_SIZE);
+        return at(cx == benchCx0 ? *bench0 : *bench1, x, y, z);
+    };
     const auto plain = build(0, 0, false);
 
     // Скала с рудой: целая, стоит на земле, без пустоты снизу.
@@ -206,13 +214,13 @@ void testPresentationEdits() {
     // Стол предметов: столешница во всю длину.
     bool plank = true;
     for (i32 x = present::BENCH_X0; x <= present::BENCH_X1; ++x)
-        plank &= at(*bench, x, present::BENCH_Y, present::BENCH_Z) == world::PLANK;
+        plank &= benchAt(x, present::BENCH_Y, present::BENCH_Z) == world::PLANK;
     check(plank, "стол предметов собран из досок во всю длину");
 
     // Расчистка: ни одного ствола на площадке скалы.
     bool clear = true;
     for (i32 z = 0; z < 8; ++z)
-        for (i32 x = 7; x <= 25; ++x)
+        for (i32 x = 0; x <= 16; ++x)
             for (i32 y = 1; y < world::CHUNK_SIZE_Y; ++y) {
                 const u16 b = at(*rock, x, y, z);
                 clear &= b != world::TRUNK && b != world::CACTUS_CORE;
@@ -252,9 +260,53 @@ void testPresentationRuns() {
         check(loaded, "мир ролика построился, ролик пошёл");
         check(monotone, "полоса загрузки не пятится назад");
         if (loaded) {
-            char m[200];
+            char m[320];
+            // Камера ролика — за каждым кадром: на сколько сдвинулась и
+            // не стоит ли в твёрдом.
+            // Где случилось худшее — в сообщение: кадр, перелёт ли, место.
+            f32 maxStep = 0.f;
+            u32 buried = 0, frames = 0;
+            char stepAt[120] = "", buriedAt[120] = "";
+            glm::vec3 lastEye = P.now().eye;
+            auto where = [&](char* out, const glm::vec3& e) {
+                std::snprintf(out, 120, "кадр %u%s %.1f с, (%.1f %.1f %.1f)", P.now().shot,
+                              P.now().transition ? " в перелёте" : "", (double)P.now().local,
+                              (double)e.x, (double)e.y, (double)e.z);
+            };
+            auto step = [&]() {
+                P.update(1.f / 30.f);
+                const glm::vec3 e = P.now().eye;
+                const f32 d = glm::length(e - lastEye);
+                if (d > maxStep) { maxStep = d; where(stepAt, e); }
+                lastEye = e;
+                ++frames;
+                // Чанк не построен (дальность в проверке мала) — мир
+                // считает его камнем, а камера в воздухе.
+                const u16 b = P.world().getVoxel((i32)std::floor(e.x), (i32)std::floor(e.y), (i32)std::floor(e.z));
+                if (P.world().isReadyAt((i32)std::floor(e.x), (i32)std::floor(e.z)) &&
+                    world::blocks().isSolid(b) && buried++ == 0) {
+                    where(buriedAt, e);
+                    const usize n = std::strlen(buriedAt);
+                    std::snprintf(buriedAt + n, sizeof(buriedAt) - n, ", блок %u", (unsigned)b);
+                }
+            };
             auto live = [&](f32 seconds) {
-                for (int i = 0; i < (int)(seconds * 30.f); ++i) P.update(1.f / 30.f);
+                for (int i = 0; i < (int)(seconds * 30.f); ++i) step();
+            };
+            // Выбор этапа — перелёт: долететь до показа кадра.
+            auto arrive = [&]() {
+                for (int i = 0; i < 30 * 8 && P.now().transition; ++i) step();
+            };
+            // Видна ли точка: угол между взглядом камеры и ней.
+            auto inView = [&](const glm::vec3& at, f32 deg) {
+                const present::Sample& s = P.now();
+                const glm::vec3 a = glm::normalize(s.look - s.eye);
+                const glm::vec3 b = at - s.eye;
+                return glm::length(b) > 1e-3f &&
+                       glm::dot(a, glm::normalize(b)) >= std::cos(glm::radians(deg));
+            };
+            auto heroChest = [&]() {
+                return P.hero().controller.state().position + glm::vec3(0.f, 1.1f, 0.f);
             };
             auto& reg = P.registry();
             auto* inv = reg.get<items::Inventory>(P.hero().entity());
@@ -263,6 +315,33 @@ void testPresentationRuns() {
                 if (inv) for (const auto& s : inv->slots) if (s.itemId == item) n += s.count;
                 return n;
             };
+            // ---- Рисунок сценария — в воздухе настоящего мира ----
+            //
+            // Проверка сценария сверяет камеру с рельефом генератора; здесь
+            // — с миром целиком: дома деревни, скала, стол. Глаз в начале
+            // и в конце кадра не в твёрдом, и над ним два блока воздуха.
+            {
+                std::string bad;
+                for (u32 i = 0; i < present::shotCount(); ++i) {
+                    const present::Shot& sh = present::shots()[i];
+                    for (const glm::vec3& e : { sh.eyeA, sh.eyeB }) {
+                        const i32 x = (i32)std::floor(e.x), z = (i32)std::floor(e.z);
+                        if (!P.world().isReadyAt(x, z)) continue;
+                        for (i32 dy = 0; dy <= 2; ++dy) {
+                            const u16 b = P.world().getVoxel(x, (i32)std::floor(e.y) + dy, z);
+                            if (!world::blocks().isSolid(b)) continue;
+                            char one[96];
+                            std::snprintf(one, sizeof(one), " кадр %u (%.1f %.1f %.1f): блок %u на +%d;", i,
+                                          (double)e.x, (double)e.y, (double)e.z, (unsigned)b, dy);
+                            bad += one;
+                            break;
+                        }
+                    }
+                }
+                check(bad.empty(), ("глаз сценария — в воздухе, над ним два блока воздуха" +
+                                    (bad.empty() ? std::string() : ":" + bad)).c_str());
+            }
+
             check(inv && inv->hotbarSlot(present::SLOT_PICKAXE).itemId == items::ITEM_IRON_PICKAXE &&
                       countOf(items::ITEM_TORCH) > 0,
                   "герой снаряжён, как игрок: кирка, факелы, сумка");
@@ -283,14 +362,29 @@ void testPresentationRuns() {
             };
             const u32 oreBefore = rockOre();
             const u32 bagOre = countOf(items::ITEM_IRON_ORE) + countOf(items::ITEM_GOLD_ORE);
-            P.go((u32)present::Beat::Mining);
-            check(P.now().shot == (u32)present::Beat::Mining && !P.now().transition,
-                  "выбор этапа — сразу к началу выбранного кадра");
-            bool framed = false;
-            for (int i = 0; i < 30 * 12; ++i) {
-                P.update(1.f / 30.f);
-                framed |= P.target().hit;
+            {
+                const glm::vec3 eye = P.now().eye;
+                P.go((u32)present::Beat::Mining);
+                check(P.now().shot == (u32)present::Beat::Mining && P.now().transition,
+                      "выбор этапа — перелёт к выбранному кадру");
+                check(glm::length(P.now().eye - eye) < 1e-4f,
+                      "и камера начинает его оттуда, где стояла, без скачка");
             }
+            arrive();
+            check(!P.now().transition && P.now().shot == (u32)present::Beat::Mining,
+                  "камера долетела до кадра");
+            bool framed = false;
+            u32 heroSeen = 0, heroFrames = 0;
+            for (int i = 0; i < 30 * 12; ++i) {
+                step();
+                framed |= P.target().hit;
+                if (!P.now().transition) {
+                    ++heroFrames;
+                    heroSeen += inView(heroChest(), 30.f);
+                }
+            }
+            std::snprintf(m, sizeof(m), "у руды герой в кадре: %u из %u кадров", heroSeen, heroFrames);
+            check(heroFrames > 0 && heroSeen * 10 >= heroFrames * 9, m);
             const u32 oreAfter = rockOre();
             const u32 bagOreAfter = countOf(items::ITEM_IRON_ORE) + countOf(items::ITEM_GOLD_ORE);
             std::snprintf(m, sizeof(m), "руда на скале: было %u, стало %u; в сумке руды %u → %u",
@@ -307,6 +401,7 @@ void testPresentationRuns() {
             // игре, и сквозь дома жители не ходят (находка П1 #179).
             // Днём: ночью жители по распорядку спят дома.
             P.go((u32)present::Beat::Village);
+            arrive();
             live(2.f);
             auto& npcs = reg.pool<npc::NpcAI>();
             std::vector<std::pair<ecs::Entity, glm::vec3>> was;
@@ -329,36 +424,87 @@ void testPresentationRuns() {
                           was.size(), moved, stepping, inWall);
             check(!was.empty() && moved > 0 && stepping > 0, m);
             check(inWall == 0, "ни один житель не стоит в стене дома");
+            {
+                // Камера — на жителях: у кадра живая цель, и взгляд
+                // упирается в кого-то из них, а не в пустую площадь.
+                f32 nearest = 1e9f;
+                for (usize i = 0; i < npcs.size(); ++i)
+                    if (const auto* tf = reg.get<ecs::Transform>(npcs.entityAt((u32)i)))
+                        nearest = std::min(nearest, glm::length(tf->position - P.now().look));
+                std::snprintf(m, sizeof(m), "камера деревни — на жителях: живая цель %d, до ближнего %.1f",
+                              (int)P.director().live(), (double)nearest);
+                check(P.director().live() && nearest < 8.f, m);
+            }
             check(reg.pool<mobs::MobAI>().size() > 0, "твари в мире ролика есть — их ставит спавнер");
 
             // ---- Ремесло: кирка по рецепту, тем же действием, что кнопкой ----
             const u32 flintBefore = countOf(items::ITEM_FLINT_PICKAXE);
             P.go((u32)present::Beat::Crafting);
-            live(12.f);
-            std::snprintf(m, sizeof(m), "кремнёвых кирок у героя: было %u, стало %u",
-                          flintBefore, countOf(items::ITEM_FLINT_PICKAXE));
-            check(countOf(items::ITEM_FLINT_PICKAXE) > flintBefore, m);
+            arrive();
+            // Смастерённая кирка потом уходит на стол предметов: считается,
+            // сколько их было больше всего.
+            u32 flintPeak = flintBefore;
+            for (int k = 0; k < 30 * 12; ++k) {
+                step();
+                flintPeak = std::max(flintPeak, countOf(items::ITEM_FLINT_PICKAXE));
+            }
+            std::snprintf(m, sizeof(m), "кремнёвых кирок у героя: было %u, стало %u", flintBefore, flintPeak);
+            check(flintPeak > flintBefore, m);
 
             // ---- Предметы: выложены на стол броском из сумки ----
+            auto benchInBag = [&]() {
+                u32 n = 0;
+                for (u32 k = 0; k < present::BENCH_COUNT; ++k) n += countOf(present::BENCH_ITEMS[k]);
+                return n;
+            };
+            const u32 bagBefore = benchInBag();
             P.go((u32)present::Beat::Items);
+            arrive();
             live(14.f);
-            u32 lying = 0;
+            u32 lying = 0, anywhere = 0;
             {
                 auto& pool = reg.pool<items::ItemPickup>();
+                anywhere = (u32)pool.size();
                 for (usize i = 0; i < pool.size(); ++i) {
                     const ecs::Entity e = pool.entityAt((u32)i);
                     const auto* tf = reg.get<ecs::Transform>(e);
-                    if (tf && tf->position.x > present::BENCH_X0 - 6 && tf->position.x < present::BENCH_X1 + 6 &&
-                        std::fabs(tf->position.z - present::BENCH_Z) < 6.f)
+                    // На самой столешнице, а не под ногами у героя: брошенное
+                    // о край стола падало вниз, и прежний счёт «в шести
+                    // блоках от стола» засчитывал и его.
+                    if (tf && tf->position.x > present::BENCH_X0 - 0.2f &&
+                        tf->position.x < present::BENCH_X1 + 1.2f &&
+                        tf->position.z > present::BENCH_Z - 0.2f && tf->position.z < present::BENCH_Z + 1.2f &&
+                        tf->position.y > present::BENCH_Y + 0.8f)
                         ++lying;
                 }
             }
-            std::snprintf(m, sizeof(m), "у стола лежит предметов: %u", lying);
-            check(lying >= 3, m);
+            std::snprintf(m, sizeof(m), "на столе лежит предметов: %u (всего лежит %u; для стола в сумке было %u, стало %u)",
+                          lying, anywhere, bagBefore, benchInBag());
+            // У стола ложатся восемь (файл задачи, шаг 2); запас — один
+            // предмет, а не пять: иначе проверка пропустила бы стол, с
+            // которого скатилась половина.
+            check(lying >= 7, m);
 
             // ---- Бой: тварь пришла сама, герой бьётся ----
             P.go((u32)present::Beat::Combat);
-            live(16.f);
+            arrive();
+            u32 duelSeen = 0, duelFrames = 0;
+            for (int i = 0; i < 30 * 16; ++i) {
+                step();
+                const ecs::Entity f = P.foe();
+                const auto* ftf = f.valid() && reg.alive(f) ? reg.get<ecs::Transform>(f) : nullptr;
+                // Бой — когда тварь дошла: пока она идёт издалека,
+                // камера отступает за ней, а не держит обоих сразу.
+                if (P.now().transition || !ftf ||
+                    glm::length(ftf->position - P.hero().controller.state().position) > 5.f)
+                    continue;
+                ++duelFrames;
+                duelSeen += inView(heroChest(), 35.f) && inView(ftf->position + glm::vec3(0.f, 1.1f, 0.f), 35.f);
+            }
+            std::snprintf(m, sizeof(m), "в поединке оба бойца в кадре: %u из %u кадров", duelSeen, duelFrames);
+            // Не все: твари приходят одна за другой, и на подходе новой
+            // камера с полсекунды перестраивает кадр под двоих.
+            check(duelFrames > 0 && duelSeen * 100 >= duelFrames * 85, m);
             const ecs::Entity foe = P.foe();
             bool hurtOrDead = false;
             if (foe.valid()) {
@@ -373,6 +519,7 @@ void testPresentationRuns() {
             // полдеревни, как идёт он в ролике.
             (void)P.takeLightsChanged();
             P.go((u32)present::Beat::Weather);
+            arrive();
             live(28.f);
             u32 torches = 0;
             const glm::vec3 well = P.well();
@@ -384,10 +531,28 @@ void testPresentationRuns() {
             check(torches >= 1, m);
             check(P.takeLightsChanged(), "и рендер узнаёт о них сразу, а не по таймеру");
 
-            // «Далее»: следующий кадр, и сразу — без перелёта.
+            // «Далее»: перелёт к следующему кадру с того места, где
+            // камера стоит; в перелёте — к кадру за ним.
             P.go(2);
-            P.next();
-            check(P.now().shot == 3 && !P.now().transition, "«далее» — сразу следующий кадр");
+            arrive();
+            {
+                const glm::vec3 eye = P.now().eye;
+                P.next();
+                check(P.now().shot == 3 && P.now().transition && glm::length(P.now().eye - eye) < 1e-4f,
+                      "«далее» — перелёт к следующему кадру, без скачка");
+                live(1.f);
+                P.next();
+                check(P.now().shot == 4 && P.now().transition, "«далее» в перелёте — к кадру за ним");
+                arrive();
+                check(P.now().shot == 4 && !P.now().transition, "и камера долетает");
+            }
+
+            // Камера за весь показ: без скачков и не в толще земли.
+            std::snprintf(m, sizeof(m), "камера за %u кадров: самый длинный шаг %.2f блока (%s)",
+                          frames, (double)maxStep, stepAt);
+            check(maxStep < 1.6f, m);
+            std::snprintf(m, sizeof(m), "камера в твёрдом блоке: %u кадров (первый — %s)", buried, buriedAt);
+            check(buried == 0, m);
 
             // Мир идёт только вперёд: выбор этапа не перематывает его.
             const f32 clock = P.worldTime();

@@ -24,6 +24,12 @@ namespace {
 
 /// Ближе — уже на месте.
 constexpr f32 ARRIVE = 0.6f;
+/// Пришедший — на месте, пока не отошёл дальше этого: остановка с
+/// шага на пару ладоней сносит его вперёд, и без запаса он то стоял
+/// бы, то шёл, — ни смастерить, ни выложить.
+constexpr f32 ARRIVE_LEAVE = 1.2f;
+/// Ближе — сбавить шаг, как сбавляет игрок, подходя к месту.
+constexpr f32 SLOW_FROM = 2.f;
 /// Дальше — бегом.
 constexpr f32 SPRINT_FROM = 8.f;
 /// Столько стоять на месте, идя, — и прыгнуть: уступ или куст.
@@ -32,6 +38,14 @@ constexpr f32 STUCK_JUMP = 0.45f;
 constexpr f32 REACH = 4.5f;
 /// Сколько факелов ставит герой у колодца за ночь.
 constexpr u32 NIGHT_TORCHES = 3;
+/// Предметы на стол — рядком: шаг между ними и с какого расстояния от
+/// середины столешницы герой бросает (брошенное ложится на 1,4 дальше).
+constexpr f32 LAY_STEP = 0.8f;
+constexpr f32 LAY_REACH = 1.2f;
+/// Сколько тварей за кадр поединка и сколько ждать следующую: одну
+/// герой одолевает за пару секунд, а поединок идёт весь кадр.
+constexpr u32 DUEL_FOES = 3;
+constexpr f32 DUEL_PAUSE = 1.5f;
 
 /// Кирка из кадра «ремесло» — её рецепт и ищется.
 constexpr u16 CRAFTED_TOOL = items::ITEM_FLINT_PICKAXE;
@@ -90,11 +104,14 @@ void Autopilot::equip(world::ChunkManager& world, ecs::Registry& reg, player::Pl
 void Autopilot::begin(Beat beat) {
     beat_ = beat;
     sprint_ = true;
+    arrived_ = false;
     crafted_ = false;
     laid_ = 0;
+    spots_ = 0;
     torches_ = 0;
     timer_ = 0.f;
-    foeCalled_ = false;
+    foes_ = 0;
+    calm_ = 0.f;
 }
 
 bool Autopilot::walkTo(world::ChunkManager& world, const player::Player& hero, glm::vec2 goal, f32 dt,
@@ -102,12 +119,14 @@ bool Autopilot::walkTo(world::ChunkManager& world, const player::Player& hero, g
     const glm::vec3 p = hero.controller.state().position;
     const glm::vec2 d{ goal.x - p.x, goal.y - p.z };
     const f32 dist = std::sqrt(d.x * d.x + d.y * d.y);
-    if (dist < ARRIVE) {
+    if (dist < (arrived_ ? ARRIVE_LEAVE : ARRIVE)) {
+        arrived_ = true;
         stuck_ = 0.f;
         lastPos_ = p;
         path_.clear();
         return true;
     }
+    arrived_ = false;
 
     // Путь — тем же поиском, что у жителей и тварей: прямая через дом
     // или куст упиралась бы в стену. Ищется заново, когда цель
@@ -136,12 +155,18 @@ bool Autopilot::walkTo(world::ChunkManager& world, const player::Player& hero, g
             pathIndex_ = 1;
         }
     }
+    // Путь — по серединам блоков, а место бывает и на углу блока: у
+    // последней точки пути — к самому месту, иначе герой встал бы в
+    // середину блока рядом и ждал бы, не дойдя.
     glm::vec3 target{ goal.x, p.y, goal.y };
     while (pathIndex_ < path_.size()) {
         const glm::vec3 wp = glm::vec3(path_[pathIndex_]) + glm::vec3(0.5f, 0.f, 0.5f);
-        if (glm::length(glm::vec2(wp.x - p.x, wp.z - p.z)) < 0.5f && pathIndex_ + 1 < path_.size()) {
-            ++pathIndex_;
-            continue;
+        if (glm::length(glm::vec2(wp.x - p.x, wp.z - p.z)) < 0.5f) {
+            if (pathIndex_ + 1 < path_.size()) {
+                ++pathIndex_;
+                continue;
+            }
+            break;   // последняя точка пройдена — к самому месту
         }
         target = wp;
         break;
@@ -150,7 +175,7 @@ bool Autopilot::walkTo(world::ChunkManager& world, const player::Player& hero, g
     const glm::vec2 t{ target.x - p.x, target.z - p.z };
     c.yaw = std::atan2(t.x, t.y);
     c.pitch = 0.f;
-    c.move = { 0.f, 1.f };
+    c.move = { 0.f, std::clamp(dist / SLOW_FROM, 0.35f, 1.f) };
     // Бегом — далеко и с запасом сил, как бегает игрок: выдохшийся
     // герой не поднял бы ни меча, ни кирки (удар стоит выносливости).
     if (dist > SPRINT_FROM && sprint_) {
@@ -196,6 +221,8 @@ void Autopilot::think(world::ChunkManager& world, ecs::Registry& reg, player::Pl
     Beat task = beat;
     for (u32 k = 0; k < (u32)Beat::Count && !placeOf(task, well_, goal); ++k)
         task = (Beat)(((u32)task + 1) % (u32)Beat::Count);
+    // У стола место идёт вдоль него вместе с рядом предметов (lay).
+    if (task == Beat::Items && beat == Beat::Items) goal.x += (f32)spots_ * LAY_STEP;
 
     // Поединок: с тварью, где бы она ни была, — не стоя на месте.
     if (task == Beat::Combat && beat == Beat::Combat) {
@@ -285,20 +312,47 @@ void Autopilot::craft(player::Player& hero, f32 dt, PilotOutput& out) {
 void Autopilot::lay(player::Player& hero, f32 dt, PilotOutput& out) {
     auto* inv = hero.registryHandle() ? hero.registryHandle()->get<items::Inventory>(hero.entity()) : nullptr;
     if (!inv) return;
-    aimAt(hero, glm::vec3(ITEMS_STAND.x, (f32)BENCH_Y + 1.2f, (f32)BENCH_Z + 0.5f), out.cmd);
+    // Бросок — от груди, а прицел третьего лица — от камеры над головой:
+    // наведённый на стол сверху, он пускал брошенное вниз, в бок стола.
+    // Поэтому — взгляд вровень (прицел от третьего лица и так чуть
+    // приподнят), и вплотную к столу: брошенное тормозит и в воздухе и
+    // летит от силы полтора блока.
+    const glm::vec3 p = hero.controller.state().position;
+    const f32 mid = (f32)BENCH_Z + 0.5f;
+    const f32 side = p.z > mid ? 1.f : -1.f;
+    const f32 yaw = std::atan2(0.f, mid - p.z);
+    out.cmd.yaw = yaw;
+    out.cmd.pitch = 0.f;
     timer_ += dt;
+    // Рядком вдоль стола: с каждым предметом — на шаг дальше, и камера,
+    // проезжая вдоль стола, видит их по одному, а не кучей.
+    const glm::vec2 to{ ITEMS_STAND.x + (f32)spots_ * LAY_STEP - p.x, mid + side * LAY_REACH - p.z };
+    const f32 off = glm::length(to);
+    if (off > 0.2f) {
+        // Шаг в осях взгляда: вправо (−cos, sin), вперёд (sin, cos).
+        const f32 cy = std::cos(yaw), sy = std::sin(yaw);
+        const glm::vec2 m{ -to.x * cy + to.y * sy, to.x * sy + to.y * cy };
+        out.cmd.move = m / off * std::clamp(off * 1.5f, 0.3f, 0.6f);
+        return;
+    }
     if (laid_ >= BENCH_COUNT || timer_ < 0.6f) return;
     timer_ = 0.f;
-    const u16 item = BENCH_ITEMS[laid_++];
-    if (countOf(*inv, item) == 0) inv->addItem(item, 1);   // подобрал в прошлом круге — снова в сумке
-    for (u32 i = 0; i < items::INV_TOTAL_SLOTS; ++i)
-        if (inv->at(i).itemId == item && (i < items::INV_HOTBAR_OFFSET)) {
-            player::ScreenAction a;
-            a.kind = player::ScreenActionKind::DropItem;
-            a.slot = i;
-            out.actions.push_back(a);
-            return;
-        }
+    // Следующий предмет, который есть в сумке, а не на поясе: орудия
+    // пояса герой из рук не бросает, и место у стола за ними не
+    // пропускается.
+    while (laid_ < BENCH_COUNT) {
+        const u16 item = BENCH_ITEMS[laid_++];
+        if (countOf(*inv, item) == 0) inv->addItem(item, 1);   // подобрал в прошлом круге — снова в сумке
+        for (u32 i = 0; i < items::INV_HOTBAR_OFFSET; ++i)
+            if (inv->at(i).itemId == item) {
+                player::ScreenAction a;
+                a.kind = player::ScreenActionKind::DropItem;
+                a.slot = i;
+                out.actions.push_back(a);
+                ++spots_;
+                return;
+            }
+    }
 }
 
 // ------------------------------------------------------------
@@ -308,15 +362,26 @@ void Autopilot::lay(player::Player& hero, f32 dt, PilotOutput& out) {
 void Autopilot::duel(world::ChunkManager& world, ecs::Registry& reg, player::Player& hero, f32 local, f32 dt,
                      PilotOutput& out) {
     select(hero, SLOT_SWORD, out);
-    // Позвать тварь — заранее, ещё в перелёте камеры: ей идти к герою.
-    if (!foeCalled_ && local > -5.f) {
-        out.callFoe = true;
-        out.foeAt = glm::vec3(DUEL_FOE.x, 0.f, DUEL_FOE.y);
-        foeCalled_ = true;
-    }
-    sprint_ = false;   // к поединку — шагом: силы нужны на удары
     const bool alive = foe_.valid() && reg.alive(foe_) &&
                        !(reg.get<ecs::AIAgent>(foe_) && reg.get<ecs::AIAgent>(foe_)->state == ecs::AIAgent::Dead);
+    // Позвать тварь, когда показ идёт и герой на месте: позванная
+    // загодя, она доставалась страже деревни, пока он шёл. Не дошёл за
+    // секунду показа — всё равно звать: бой нужен в кадре. Одолел —
+    // через паузу следующую.
+    if (!alive) {
+        calm_ += dt;
+        const glm::vec3 at = hero.controller.state().position;
+        const bool there = glm::length(glm::vec2(at.x, at.z) - DUEL_HERO) < 3.f;
+        if (local >= 0.f && (there || local > 1.f) && foes_ < DUEL_FOES && (foes_ == 0 || calm_ > DUEL_PAUSE)) {
+            out.callFoe = true;
+            out.foeAt = glm::vec3(DUEL_FOE.x, 0.f, DUEL_FOE.y);
+            ++foes_;
+            calm_ = 0.f;
+        }
+    }
+    // К месту — бегом, как ко всякому месту; к твари — шагом: силы
+    // нужны на удары.
+    sprint_ = !alive;
     if (!alive) {
         walkTo(world, hero, DUEL_HERO, dt, out.cmd);
         return;

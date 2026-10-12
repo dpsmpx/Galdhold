@@ -97,7 +97,7 @@ void Presentation::update(f32 dt) {
     t_ += step;
     const f32 total = totalDuration();
     if (t_ >= total) t_ -= total;
-    now_ = sample(t_);
+    frame(step);
 
     // Сутки ролика — под кадр: сценарий переводит часы мира, а
     // жители и твари живут по ним, как в игре — ночью спят, в темноте
@@ -146,24 +146,36 @@ void Presentation::updateLoading(f32 dt) {
     loading_ = false;
     loadProgress_ = 1.f;
     t_ = 0.f;
-    now_ = sample(0.f);
+    // Камера встаёт на место сразу: перелёт, если его позовут до
+    // первого кадра, начнётся отсюда.
+    frame(0.f);
 }
 
 void Presentation::next() {
     if (loading_) return;
-    // Идёт переход — встаём туда, куда летели; идёт кадр — на
-    // следующий.
-    const u32 target = now_.transition ? now_.shot : (now_.shot + 1) % shotCount();
-    go(target);
+    // Идёт кадр или перелёт к нему — дальше на один: «Далее» в
+    // перелёте не останавливает камеру, а отправляет к следующему.
+    go((now_.shot + 1) % shotCount());
 }
 
 void Presentation::go(u32 shot) {
     if (loading_) return;
-    t_ = shotStart(shot % shotCount());
+    // Время сценария — в начало перелёта к кадру (на тысячную внутрь:
+    // сложение в shotStart не обязано попасть точно в конец прежнего
+    // показа): камера летит туда с того места, где стоит, а не встаёт
+    // скачком.
+    const u32 n = shotCount();
+    shot %= n;
+    t_ = shotStart(shot) - transitionAfter((shot + n - 1) % n) + 1e-3f;
+    if (t_ < 0.f) t_ += totalDuration();
+    director_.retarget();
+    frame(0.f);
+}
+
+void Presentation::frame(f32 dt) {
     now_ = sample(t_);
-    // Осколки прежнего места к новому отношения не имеют.
-    world::particles().reset();
-    precip_.reset();
+    const Cast cast{ hero_.controller.state().position, pilot_.foe() };
+    director_.frame(*world_, reg_, cast, dt, now_);
 }
 
 physics::RayHit Presentation::target() const {

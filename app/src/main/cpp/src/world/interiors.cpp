@@ -293,6 +293,35 @@ constexpr RolePlan ROLE_PLANS[] = {
 static_assert(sizeof(ROLE_PLANS) / sizeof(ROLE_PLANS[0]) == (usize)Household::Count,
               "по плану на каждого хозяина, в порядке Household");
 
+/// Комнаты многокомнатной постройки (RoomUse) — свои планы. Нижняя
+/// комната, когда спят наверху (Day), берёт план хозяина без «где
+/// спать» (planFor).
+constexpr RolePlan BEDROOM_PLAN = { { Group::Sleep }, 1, { Group::Study, Group::Pantry }, 2 };
+constexpr RolePlan LODGING_PLAN = { { Group::Sleep, Group::Sleep }, 2, { Group::Sleep, Group::Meal }, 2 };
+constexpr RolePlan LOFT_PLAN    = { { Group::Goods, Group::Pantry }, 2, { Group::Goods, Group::Pantry }, 2 };
+
+/// План комнаты по хозяину и назначению.
+RolePlan planFor(Household role, RoomUse use) {
+    const u32 r = (u32)role < (u32)Household::Count ? (u32)role : (u32)Household::Store;
+    switch (use) {
+        case RoomUse::Bedroom: return BEDROOM_PLAN;
+        case RoomUse::Lodging: return LODGING_PLAN;
+        case RoomUse::Loft:    return LOFT_PLAN;
+        case RoomUse::Day: {
+            // Кровать — наверху: внизу то, по чему видно хозяина, и
+            // остальное.
+            RolePlan p = ROLE_PLANS[r];
+            u8 n = 0;
+            for (u8 i = 0; i < p.nBase; ++i)
+                if (p.base[i] != Group::Sleep) p.base[n++] = p.base[i];
+            p.nBase = n;
+            return p;
+        }
+        case RoomUse::Whole:
+        default:               return ROLE_PLANS[r];
+    }
+}
+
 /// Уклад тянет к своему: хлебная деревня запасливее, в каменной больше
 /// читают, сторожевая ест за общим столом, в лесной всегда горит очаг.
 constexpr Group STYLE_FAVOURITE[] = {
@@ -306,6 +335,10 @@ constexpr i32 GRID = ROOM_MAX;
 struct Planner {
     i32 W = 0, D = 0;                 ///< клеток пола по X и Z
     i32 doorU = 0, doorV = 0;         ///< клетка за дверью: всегда свободна
+    /// Клетка у лестницы (Room::exit): тоже свободна, и к ней от двери
+    /// есть путь. Нет второго прохода — она же дверь.
+    i32 exitU = 0, exitV = 0;
+    u8  open = 0;                     ///< стороны без стены (Room::open)
     u16 cell[GRID][GRID] = {};        ///< что стоит на полу; AIR — пусто
     bool topped[GRID][GRID] = {};     ///< на столе уже что-то лежит
     PlacedProp* out = nullptr;
@@ -316,10 +349,13 @@ struct Planner {
 
     bool inside(i32 u, i32 v) const { return u >= 0 && v >= 0 && u < W && v < D; }
     bool freeAt(i32 u, i32 v) const {
-        return inside(u, v) && cell[u][v] == AIR && !(u == doorU && v == doorV);
+        return inside(u, v) && cell[u][v] == AIR && !(u == doorU && v == doorV) &&
+               !(u == exitU && v == exitV);
     }
+    /// Сколько стен у клетки: сторона без стены (Room::open) — не стена.
     u32 walls(i32 u, i32 v) const {
-        return (u == 0 ? 1u : 0u) + (u == W - 1 ? 1u : 0u) + (v == 0 ? 1u : 0u) + (v == D - 1 ? 1u : 0u);
+        return (u == 0 && !(open & ROOM_OPEN_NEG_X) ? 1u : 0u) + (u == W - 1 && !(open & ROOM_OPEN_POS_X) ? 1u : 0u) +
+               (v == 0 && !(open & ROOM_OPEN_NEG_Z) ? 1u : 0u) + (v == D - 1 && !(open & ROOM_OPEN_POS_Z) ? 1u : 0u);
     }
     /// Клетка у стены. Клетка за дверью — у стены с проёмом — в
     /// кандидаты не попадает вовсе (freeAt), а её соседи вдоль той же
@@ -345,6 +381,7 @@ struct Planner {
                 qu[tail] = a; qv[tail] = b; ++tail;
             }
         }
+        if (!seen[exitU][exitV]) return false;   // к лестнице не пройти
         for (i32 u = 0; u < W; ++u)
             for (i32 v = 0; v < D; ++v) {
                 if (!propIsFurniture(cell[u][v])) continue;
@@ -367,8 +404,11 @@ u32 candidates(const Planner& pl, Spot spot, u32 turn, i32 cu[], i32 cv[]) {
     u32 m = 0;
     i32 au[GRID * GRID], av[GRID * GRID];
     u32 k = 0;
-    auto add = [&](i32 u, i32 v) {
+    // Только у стены: клетки у стороны без стены (лестница) — не
+    // «у стены» и не угол, туда встают лишь «посреди».
+    auto add = [&](i32 u, i32 v, bool wallOnly = true) {
         if (!pl.freeAt(u, v)) return;
+        if (wallOnly && !pl.byWall(u, v)) return;
         for (u32 i = 0; i < m + k; ++i)
             if ((i < m ? cu[i] : au[i - m]) == u && (i < m ? cv[i] : av[i - m]) == v) return;
         au[k] = u; av[k] = v; ++k;
@@ -382,11 +422,12 @@ u32 candidates(const Planner& pl, Spot spot, u32 turn, i32 cu[], i32 cv[]) {
         k = 0;
     };
     if (spot == Spot::Corner) {
-        add(0, 0); add(pl.W - 1, 0); add(pl.W - 1, pl.D - 1); add(0, pl.D - 1);
+        for (const auto& c : { std::pair<i32, i32>{ 0, 0 }, { pl.W - 1, 0 }, { pl.W - 1, pl.D - 1 }, { 0, pl.D - 1 } })
+            if (pl.walls(c.first, c.second) >= 2) add(c.first, c.second);
         flush();
     } else if (spot == Spot::Center) {
         for (i32 v = 1; v < pl.D - 1; ++v)
-            for (i32 u = 1; u < pl.W - 1; ++u) add(u, v);
+            for (i32 u = 1; u < pl.W - 1; ++u) add(u, v, false);
         flush();
     }
     for (i32 u = 0; u < pl.W; ++u) add(u, 0);
@@ -492,7 +533,7 @@ Room roomOf(const VillagePlot& p, i32 floorY) {
 }
 
 u32 furnishPlan(const Room& room, Household role, VillageStyle style, u64 key,
-                PlacedProp out[HOUSE_PROPS_MAX]) {
+                PlacedProp out[HOUSE_PROPS_MAX], RoomUse use) {
     Planner pl;
     pl.W = room.w;
     pl.D = room.d;
@@ -504,13 +545,17 @@ u32 furnishPlan(const Room& room, Household role, VillageStyle style, u64 key,
     // Пол занят не больше чем наполовину: дом, а не склад, — кроме
     // амбара и склада, где и держат добро.
     const u32 cells = (u32)(pl.W * pl.D);
-    pl.floorMax = (role == Household::Store || role == Household::Warehouse) ? cells - 2u : cells / 2u;
+    const bool storage = role == Household::Store || role == Household::Warehouse || use == RoomUse::Loft;
+    pl.floorMax = storage ? cells - 2u : cells / 2u;
     pl.doorU = room.doorX - room.x;
     pl.doorV = room.doorZ - room.z;
     if (!pl.inside(pl.doorU, pl.doorV)) return 0;
+    pl.open = room.open;
+    pl.exitU = room.exit ? room.exitX - room.x : pl.doorU;
+    pl.exitV = room.exit ? room.exitZ - room.z : pl.doorV;
+    if (!pl.inside(pl.exitU, pl.exitV)) return 0;
 
-    const u32 r = (u32)role < (u32)Household::Count ? (u32)role : (u32)Household::Store;
-    const RolePlan& plan = ROLE_PLANS[r];
+    const RolePlan plan = planFor(role, use);
     u32 what = 0;
     for (u32 i = 0; i < plan.nBase; ++i) placeGroup(pl, plan.base[i], key, what++);
 
@@ -525,7 +570,7 @@ u32 furnishPlan(const Room& room, Household role, VillageStyle style, u64 key,
     bool favFirst = false;
     for (u32 i = 0; i < plan.nPool && !favFirst; ++i)
         if (plan.pool[i] == fav) { order[nOrder++] = fav; favFirst = true; }
-    const u32 shift = (u32)(roll >> 8) % plan.nPool;
+    const u32 shift = plan.nPool ? (u32)(roll >> 8) % plan.nPool : 0u;
     for (u32 i = 0; i < plan.nPool; ++i) {
         const Group g = plan.pool[(i + shift) % plan.nPool];
         if (!(favFirst && g == fav)) order[nOrder++] = g;
@@ -536,14 +581,18 @@ u32 furnishPlan(const Room& room, Household role, VillageStyle style, u64 key,
     return pl.n;
 }
 
+u64 roomKey(u64 building, u32 index) {
+    return index == 0 ? building : content::identityKey(building, content::ID_ROOM, index);
+}
+
 u64 houseKey(u64 worldSeed, i32 sx, i32 sz, u32 plot) {
     const u64 id = ((u64)(u32)sx << 32) | (u64)(u32)sz;   // settlement::settlementId
     return content::buildingIdentity(worldSeed, id, plot);
 }
 
-void furnishRoom(Chunk& c, const Room& room, Household role, VillageStyle style, u64 key) {
+void furnishRoom(Chunk& c, const Room& room, Household role, VillageStyle style, u64 key, RoomUse use) {
     PlacedProp props[HOUSE_PROPS_MAX];
-    const u32 n = furnishPlan(room, role, style, key, props);
+    const u32 n = furnishPlan(room, role, style, key, props, use);
     for (u32 i = 0; i < n; ++i) putWorld(c, props[i].x, props[i].y, props[i].z, props[i].block, true);
 }
 

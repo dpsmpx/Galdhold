@@ -65,8 +65,8 @@ const Shot SHOTS[] = {
 
     // Из-за плеча героя: руда перед ним, рамка набивает удары.
     { Beat::Mining, 9.5f,
-      { 13.4f, 52.4f, -3.0f }, { 13.9f, 52.2f, -2.4f },
-      { 16.3f, 51.3f, 0.0f }, { 16.4f, 51.2f, 0.1f },
+      { 5.4f, 52.4f, -3.0f }, { 5.9f, 52.2f, -2.4f },
+      { 8.3f, 51.3f, 0.0f }, { 8.4f, 51.2f, 0.1f },
       0.42f, 0.43f,  0.3f, 0.3f,  0.f, 0.f,  0.f, 0.f,
       "Mining takes time",
       "Fists take only loose ground; stone, ore and wood need a pickaxe "
@@ -84,10 +84,11 @@ const Shot SHOTS[] = {
       "here is the first pickaxe. 50 recipes, in the field and at stations.",
       "Crafting" },
 
-    // Вдоль стола: камера едет над столешницей мимо стопок.
+    // Вдоль стола, из-за него и сверху: герой бросает предметы к
+    // камере, за ним — деревня.
     { Beat::Items, 9.f,
-      { 41.f, 53.2f, 1.4f }, { 49.5f, 53.2f, 1.4f },
-      { 42.5f, 52.2f, 4.5f }, { 51.f, 52.2f, 4.5f },
+      { 31.f, 54.6f, -14.4f }, { 39.5f, 54.6f, -14.4f },
+      { 32.5f, 50.3f, -9.f }, { 41.f, 50.3f, -9.f },
       0.46f, 0.47f,  0.3f, 0.3f,  0.f, 0.f,  0.f, 0.f,
       "Every item is a model",
       "Tools, weapons, potions and food are made of small voxels. Loot "
@@ -164,15 +165,14 @@ glm::vec3 hermite(const glm::vec3& p0, const glm::vec3& v0,
     return p0 * h00 + v0 * (T * h10) + p1 * h01 + v1 * (T * h11);
 }
 
-/// Время суток — только вперёд, через полночь, если надо.
+} // namespace
+
 f32 dayForward(f32 a, f32 b, f32 u) {
     f32 d = b - a;
     if (d < 0.f) d += 1.f;
     const f32 v = a + d * u;
     return v - std::floor(v);
 }
-
-} // namespace
 
 const Shot* shots() { return SHOTS; }
 u32 shotCount() { return SHOT_COUNT; }

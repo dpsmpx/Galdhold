@@ -85,10 +85,9 @@ u32 pickupCopies(u16 count) {
     return count >= 16 ? 3u : (count >= 2 ? 2u : 1u);
 }
 
-bool ItemRenderer::init(vk::Context& ctx, const platform::Assets* mgr, VkDescriptorSetLayout descLayout) {
-    // Модели всех предметов — один раз, одним буфером. Номер модели —
-    // номер предмета; у пустых номеров меш пустой, и рисовать их нечем.
-    if (!models_.init(ctx, mgr, descLayout)) return false;
+std::vector<VoxelMesh> ItemRenderer::buildModels() {
+    // Номер модели — номер предмета; у пустых номеров меш пустой, и
+    // рисовать их нечем.
     std::vector<VoxelMesh> meshes(PAD_MODEL + 1);
     modelHeight_.assign(PAD_MODEL + 1, 0.f);
     meshes[PAD_MODEL] = meshVoxelModel(items::trampolinePadModel());
@@ -97,7 +96,13 @@ bool ItemRenderer::init(vk::Context& ctx, const platform::Assets* mgr, VkDescrip
         meshes[id] = meshVoxelModel(items::itemModel(id));
         modelHeight_[id] = meshes[id].boundsMax.y - meshes[id].boundsMin.y;
     }
-    if (!models_.setModels(ctx, meshes)) return false;
+    return meshes;
+}
+
+bool ItemRenderer::init(vk::Context& ctx, const platform::Assets* mgr, VkDescriptorSetLayout descLayout) {
+    // Модели всех предметов — один раз, одним буфером.
+    if (!models_.init(ctx, mgr, descLayout)) return false;
+    if (!models_.setModels(ctx, buildModels())) return false;
 
     LOGI("ItemRenderer готов");
     return true;

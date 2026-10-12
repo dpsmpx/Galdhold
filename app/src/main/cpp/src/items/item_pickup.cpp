@@ -147,8 +147,12 @@ void updatePickups(world::ChunkManager& world,
                 auto vhit = physics::raycastVoxels(world, tf->position, dir, stepLen);
                 if (vhit.hit) {
                     // Подошли к блоку. Определяем, это пол или стена.
-                    // Если направление вниз и блок ниже — приземляемся.
-                    if (dir.y < -0.3f && vhit.normal.y > 0.5f) {
+                    // Верхняя грань, на которую предмет опускается, — пол,
+                    // хоть круто, хоть полого: прежде пол засчитывался
+                    // только при крутом падении, и брошенное на стол
+                    // полого отскакивало от столешницы, как от стены, и
+                    // скатывалось на землю.
+                    if (dir.y < 0.f && vhit.normal.y > 0.5f) {
                         // Пол
                         tf->position = glm::vec3(tf->position.x,
                                                  (f32)(vhit.block.y + 1) + 0.001f,

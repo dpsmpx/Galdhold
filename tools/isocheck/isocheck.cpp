@@ -325,14 +325,29 @@ int main(int argc, char** argv) {
                 for (i32 cx = cr.x0; cx <= cr.x1; ++cx) {
                     auto ch = world->findChunk(cx, cz);
                     if (!ch) continue;
+                    // За краем чанка — «не знаю» (UNKNOWN): факел у края
+                    // висит на стене соседа, и его снимок видит, а здесь
+                    // соседей нет — такой не посчитается, и снимок не
+                    // покажет больше, чем стоит.
                     auto voxel = [&](i32 x, i32 y, i32 z) -> u16 {
+                        if ((u32)x >= (u32)world::CHUNK_SIZE || (u32)z >= (u32)world::CHUNK_SIZE)
+                            return world::UNKNOWN;
                         return (u32)y < (u32)world::CHUNK_SIZE_Y
                              ? ch->voxels[world::chunkIndex(x, y, z)] : world::AIR;
                     };
                     const glm::vec3 org{ (f32)(cx * world::CHUNK_SIZE), 0.f,
                                          (f32)(cz * world::CHUNK_SIZE) };
-                    for (const auto& f : ch->flora) {
-                        if (!world::floraStillStands(f, voxel)) continue;
+                    // Тем же отбором, что снимок (WorldSource::models):
+                    // модели блоков — станки и алтарь деревни, факелы — и
+                    // растения, которые стоят. Без моделей блоков деревня
+                    // с площадью станков в области давала «на снимке
+                    // больше, чем стоит».
+                    static thread_local std::vector<world::FloraInstance> placed;
+                    placed.clear();
+                    world::collectBlockModels(voxel, placed);
+                    for (const auto& f : ch->flora)
+                        if (world::floraStillStands(f, voxel)) placed.push_back(f);
+                    for (const auto& f : placed) {
                         const glm::vec3 b = render::FloraBatch::basePosition(org, f);
                         if (b.x >= (f32)A.x0 && b.x < (f32)A.x1() &&
                             b.z >= (f32)A.z0 && b.z < (f32)A.z1()) ++standing;

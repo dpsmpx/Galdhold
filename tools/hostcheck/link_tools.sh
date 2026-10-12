@@ -61,7 +61,7 @@ for TOOL in bench vkcheck isocheck worldmap; do
         exit 1
     fi
 done
-for TOOL in soak uishot; do
+for TOOL in soak uishot presentstate; do
     MAIN="$PROJ/tools/$TOOL/$TOOL.cpp"
     [ -f "$MAIN" ] || continue
     if ! "$CXX" "${FLAGS[@]}" -o "$DEST/$TOOL" "$MAIN" "$OBJ"/*.o \
@@ -71,4 +71,4 @@ for TOOL in soak uishot; do
         exit 1
     fi
 done
-echo "✓ bench, vkcheck, isocheck, worldmap, soak, uishot собираются"
+echo "✓ bench, vkcheck, isocheck, worldmap, soak, uishot, presentstate собираются"
