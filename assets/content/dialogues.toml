@@ -1,0 +1,231 @@
+# Диалоги Galdhold: что говорят жители и что им можно ответить.
+#
+# Имя раздела — ключ диалога; жители ссылаются на него полем dialogue
+# в npcs.toml. Разговор начинается с первого узла раздела. Реплики
+# пишутся по-английски, английский текст — ключ словаря перевода.
+#
+# Узел [[<ключ>.node]]:
+#   id*        номер узла внутри диалога, больше нуля и без повторов
+#   text*      реплика жителя
+#   choices    варианты ответа; узел без них заполняет код (задания
+#              старосты — npc::startDialogue)
+#
+# Вариант ответа:
+#   text*      что говорит игрок; %u в тексте заменит код (цена
+#              лечения — npc::HEAL_COST)
+#   action     что делает выбор: none | accept_quest | complete_quest |
+#              open_trade | open_craft | heal | end | reputation_check |
+#              gift_weapon | teach_parry (по умолчанию none)
+#   next       к какому узлу перейти; нет — разговор на этом узле
+#              заканчивается
+
+[villager]
+[[villager.node]]
+id = 1
+text = "Good day, traveller. The village is quiet today."
+choices = [
+    { text = "What is this place?", next = 2 },
+    { text = "Goodbye.", action = "end" },
+]
+
+[[villager.node]]
+id = 2
+text = "We are a small settlement. The Elder might have work for you."
+choices = [
+    { text = "I'll speak with the Elder.", action = "end" },
+    { text = "Understood.", action = "end" },
+]
+
+# Староста раздаёт задания: второй узел заполняется при начале
+# разговора тем, что он может предложить.
+[elder]
+[[elder.node]]
+id = 1
+text = "Welcome, adventurer. There is much to do."
+choices = [
+    { text = "What do you need?", next = 2 },
+    { text = "Farewell.", action = "end" },
+]
+
+[[elder.node]]
+id = 2
+text = "Here is what I have for you. Do you accept?"
+
+[trader]
+[[trader.node]]
+id = 1
+text = "Fine wares, friend. Interested?"
+choices = [
+    { text = "Show me your wares.", action = "open_trade" },
+    { text = "Just looking.", action = "end" },
+]
+
+[blacksmith]
+[[blacksmith.node]]
+id = 1
+text = "Steel and fire, that's all I need."
+choices = [
+    { text = "Can you craft for me?", action = "open_craft" },
+    { text = "Later.", action = "end" },
+]
+
+[guard]
+[[guard.node]]
+id = 1
+text = "Halt. State your business."
+choices = [
+    { text = "I mean no harm.", next = 2 },
+    { text = "None of yours.", action = "end" },
+]
+
+[[guard.node]]
+id = 2
+text = "Move along, then. Keep the peace."
+choices = [
+    { text = "Understood.", action = "end" },
+]
+
+# Цена лечения — одна константа на текст и на списание
+# (npc::HEAL_COST): раньше «50 gold» было написано в строке, а
+# списания не было вовсе — целитель лечил бесплатно и сколько угодно
+# раз. Подставляется она при показе, вместе с переводом (sayLine).
+[healer]
+[[healer.node]]
+id = 1
+text = "Wounds of body and mind. I can tend to both."
+choices = [
+    { text = "Heal me (%u gold).", action = "heal" },
+    { text = "Not now.", action = "end" },
+]
+
+# Что житель помнит (settlement/memory.h): реплика заменяет приветствие
+# его диалога (npc::startDialogue). Номер узла — вид воспоминания и
+# связь с тем, о ком оно (npc::memoryNode): 1 — убили друга, 2 — убили
+# соседа, 3 — убили кого-то из деревни, 4 — друг или сосед умер с
+# голоду, 5 — кто-то умер с голоду, 6 — пропал караван, 7 — друг ушёл к
+# соседям, 8 — люди уходят, 9 — сам пришёл недавно, 10 — пришли новые,
+# 11 — голод сейчас, 12 — опустело место его работы, 13 — опустело
+# место добычи. Вариантов ответа нет: их даёт диалог жителя.
+[memories]
+[[memories.node]]
+id = 1
+text = "They killed my friend. I keep looking at the road, as if they'll come back."
+
+[[memories.node]]
+id = 2
+text = "My neighbour was killed. The house next door stands dark now."
+
+[[memories.node]]
+id = 3
+text = "One of ours was killed not long ago. Keep your blade close."
+
+[[memories.node]]
+id = 4
+text = "Someone close to me starved to death. There wasn't enough for everyone."
+
+[[memories.node]]
+id = 5
+text = "Hunger took one of us. Nobody here has forgotten."
+
+[[memories.node]]
+id = 6
+text = "Our caravan never reached the neighbours. The roads are not safe."
+
+[[memories.node]]
+id = 7
+text = "My friend left for another village. There was no work for them here."
+
+[[memories.node]]
+id = 8
+text = "People are leaving. Some say there is more bread elsewhere."
+
+[[memories.node]]
+id = 9
+text = "I came here not long ago. Still getting used to the place."
+
+[[memories.node]]
+id = 10
+text = "We have new faces in the village. More hands, more mouths."
+
+[[memories.node]]
+id = 11
+text = "There isn't enough food. We share what we have."
+
+[[memories.node]]
+id = 12
+text = "The place I worked is empty now. I don't know what to do with my hands."
+
+[[memories.node]]
+id = 13
+text = "The old diggings are empty now. Some of us have nothing to do."
+
+# Что жителю видно в деревне сейчас (settlement::situationOf; ROADMAP,
+# «Уникальность мест и встреч», шаг 3): реплика заменяет приветствие,
+# если вспомнить о себе ему нечего (раздел memories). Номер узла —
+# npc::situationNode: 1 — звери у околицы, 2 — пролилась кровь, 3 —
+# опасные дороги, 4 — мало еды, 5 — не хватает товара, 6 — нет работы,
+# 7 — деревня растёт, 8 — пустеет, 9 — торговцу нечего продать.
+[situation]
+[[situation.node]]
+id = 1
+text = "Beasts prowl close to the village. Nobody goes far after dark."
+
+[[situation.node]]
+id = 2
+text = "Blood was spilled here. The guards keep watch at the edge of the village."
+
+[[situation.node]]
+id = 3
+text = "The roads are dangerous now. Caravans go missing."
+
+[[situation.node]]
+id = 4
+text = "Food is short. Every loaf counts."
+
+[[situation.node]]
+id = 5
+text = "We're short of what we need. The trader can't keep up."
+
+[[situation.node]]
+id = 6
+text = "There isn't enough work for everyone. Idle hands, empty purses."
+
+[[situation.node]]
+id = 7
+text = "The village is growing. More voices at the well every week."
+
+[[situation.node]]
+id = 8
+text = "There are fewer of us every month. Empty places at the well."
+
+[[situation.node]]
+id = 9
+text = "I have little to sell. We barely have enough ourselves."
+
+# Страж учит («Первые пять минут», решение автора 8 октября 2026): тому,
+# у кого нет защиты, он вместо обычного разговора отдаёт первое оружие —
+# с ним приходит защита (gift_weapon); тому, кто не умеет парировать,
+# предлагает урок (teach_parry). Узел урока — GUARD_LESSON_NODE
+# (npc/dialogue.h): с него начинается разговор, когда оружие уже отдано.
+[guard_gift]
+[[guard_gift.node]]
+id = 1
+text = "You stood your ground with bare hands. Take this blade, and keep it between you and the teeth."
+choices = [
+    { text = "Thank you.", action = "gift_weapon", next = 2 },
+]
+
+[[guard_gift.node]]
+id = 2
+text = "A blade is half of it. Raise your guard to take a blow. Want to learn the other half?"
+choices = [
+    { text = "Show me.", action = "teach_parry", next = 3 },
+    { text = "Another time.", action = "end" },
+]
+
+[[guard_gift.node]]
+id = 3
+text = "Don't hold the guard up and wait. Raise it the moment the blow lands: a blade turned at the last instant throws the attacker open."
+choices = [
+    { text = "I'll remember.", action = "end" },
+]

@@ -1,0 +1,143 @@
+# Профессии жителей Galdhold: чем житель кормит деревню.
+#
+# Роль жителя (content/npcs.toml) — что с ним может сделать игрок:
+# поговорить, поторговать, взять задание. Профессия — его место в
+# хозяйстве поселения (settlement/settlement.h). Кто какой профессии —
+# решает генератор поселения по укладу деревни; здесь — что профессия
+# значит для склада. Имя раздела — ключ профессии; список —
+# settlement::Profession в settlement/profession.h, и каждая описана
+# здесь ровно один раз.
+#
+# Поля (обязательные отмечены *):
+#   name*      английское имя, оно же ключ словаря перевода
+#   reserve*   запас на складе деревни на одного жителя этой профессии
+#              в начале мира: список { item = ключ предмета, count = штук }
+#   site       где работает: field | forest | mine | hunt; без поля
+#              (или none) — в мастерской, из склада
+#   inputs     что берёт со склада за рабочий день, тем же списком
+#   outputs    что приносит на склад за рабочий день
+#   deals      прилавок (trade::TradeInventory): ключи предметов, которые
+#              житель продаёт со склада деревни и скупает на него
+#   buys       что только скупает
+#   wares      товар на складе в начале мира: у каждого жителя этой
+#              профессии один из списка по весу —
+#              { item = ключ, count = штук, weight = вес }
+#
+# Работа — это перенос настоящих предметов (settlement::advance):
+# добыча берёт из места столько единиц, сколько приносит штук, и
+# встаёт, когда место пусто (рудник) или истощено (лес, дичь
+# восстанавливаются за день понемногу); переработка встаёт без входов;
+# любая работа встаёт, когда склад по всем её выходам полон. Без
+# outputs профессия склад не пополняет (старейшина, торговец, стража).
+#
+# Еда — предметы kind = "food": каждый живой житель съедает штуку в
+# сутки, того, чего на складе больше. Не хватает на всех несколько
+# суток подряд — кто-то умирает от голода.
+#
+# Торговля — тоже перенос настоящих предметов: прилавок не хранит ни
+# товара, ни денег. Продаётся то, что на складе сверх половины норм
+# запаса живых жителей (это деревня держит для себя); скупается, пока
+# на складе есть место и у деревни есть монеты (gold_coin на складе).
+# Цена — стоимость предмета (value в items.toml) с поправкой на
+# репутацию. Пополняется склад только работой и торговлей.
+#
+# Запас — это настоящие предметы из content/items.toml: их потом едят,
+# перерабатывают, продают и крадут. Хлеб у каждого — еда на несколько
+# дней; остальное — то, чем профессия занята.
+
+[elder]
+name    = "Elder"
+reserve = [
+    { item = "bread",     count = 3 },
+    { item = "gold_coin", count = 20 },
+]
+
+[trader]
+name    = "Trader"
+reserve = [
+    { item = "bread",     count = 3 },
+    { item = "gold_coin", count = 60 },
+    { item = "cloth",     count = 4 },
+]
+deals = [ "bread", "apple", "meat_raw", "leather", "iron_ingot", "wood", "stone",
+          "plank", "cloth", "potion_health_small", "potion_mana_small",
+          "iron_sword", "hunting_bow", "stone_pickaxe", "iron_pickaxe", "gold_ingot" ]
+buys  = [ "iron_ore" ]
+# Инструмент — чаще оружия: деревне нужнее кирка, чем меч.
+wares = [
+    { item = "iron_sword",          count = 1, weight = 18 },
+    { item = "hunting_bow",         count = 1, weight = 14 },
+    { item = "stone_pickaxe",       count = 1, weight = 18 },
+    { item = "iron_pickaxe",        count = 1, weight = 10 },
+    { item = "potion_health_small", count = 3, weight = 15 },
+    { item = "potion_mana_small",   count = 3, weight = 13 },
+    { item = "gold_ingot",          count = 2, weight = 12 },
+]
+
+[smith]
+name    = "Blacksmith"
+reserve = [
+    { item = "bread",      count = 3 },
+    { item = "iron_ore",   count = 6 },
+    { item = "iron_ingot", count = 3 },
+]
+inputs  = [ { item = "iron_ore", count = 2 } ]
+outputs = [ { item = "iron_ingot", count = 1 } ]
+deals   = [ "iron_ingot", "iron_ore", "stone", "wood" ]
+
+[healer]
+name    = "Healer"
+reserve = [
+    { item = "bread",               count = 3 },
+    { item = "potion_health_small", count = 3 },
+]
+# Настой из яблок: лекарство не берётся из воздуха.
+inputs  = [ { item = "apple", count = 2 } ]
+outputs = [ { item = "potion_health_small", count = 1 } ]
+
+[guard]
+name    = "Guard"
+reserve = [
+    { item = "bread", count = 3 },
+]
+
+[farmer]
+name    = "Farmer"
+reserve = [
+    { item = "bread", count = 6 },
+    { item = "apple", count = 4 },
+]
+site    = "field"
+# Земледелец кормит восьмерых: хлебная деревня живёт хлебом, остальные
+# держат земледельцев столько, чтобы не голодать (settlement::baseline).
+outputs = [ { item = "bread", count = 6 }, { item = "apple", count = 2 } ]
+
+[woodcutter]
+name    = "Woodcutter"
+reserve = [
+    { item = "bread", count = 3 },
+    { item = "wood",  count = 16 },
+    { item = "plank", count = 8 },
+]
+site    = "forest"
+outputs = [ { item = "wood", count = 4 } ]
+
+[miner]
+name    = "Miner"
+reserve = [
+    { item = "bread",    count = 3 },
+    { item = "stone",    count = 16 },
+    { item = "iron_ore", count = 4 },
+]
+site    = "mine"
+outputs = [ { item = "stone", count = 4 }, { item = "iron_ore", count = 2 } ]
+
+[hunter]
+name    = "Hunter"
+reserve = [
+    { item = "bread",    count = 3 },
+    { item = "meat_raw", count = 4 },
+    { item = "leather",  count = 3 },
+]
+site    = "hunt"
+outputs = [ { item = "meat_raw", count = 3 }, { item = "leather", count = 1 } ]

@@ -1,0 +1,385 @@
+# Мобы Galdhold: что это за твари.
+#
+# Где и когда они появляются — код (mobs/spawner.cpp), как выглядят —
+# оснастка (entity/mob_rigs.cpp). Здесь только то, что нужно игровой
+# логике: скорости, урон, размеры тела для физики. Имя раздела — ключ
+# вида; список видов — mobs::MobId в mobs/mob_def.h, и каждый вид
+# обязан быть описан здесь ровно один раз.
+#
+# Поля (обязательные отмечены *):
+#   name*            английское имя, оно же ключ словаря перевода
+#   category*        passive | hostile
+#   max_health*      здоровье
+#   walk_speed*      шаг, блоков в секунду
+#   chase_speed*     бег в погоне
+#   attack_damage    урон удара
+#   attack_range     досягаемость удара, блоков
+#   aggro_range      с какого расстояния замечает добычу
+#   windup           сколько длится замах, секунды (по умолчанию 0.35)
+#   attack_shape     каким движением бьёт: none | slash | chop | thrust |
+#                    stab | draw | cast | bite (по умолчанию bite)
+#   weapon           что держит в руке — имя оружия из реестра оружия
+#   body_radius*     полуширина тела
+#   body_height*     рост
+#   eye_height*      высота глаз
+#   hostile          нападает сам
+#   can_swim         плавает
+#   can_fly          летает
+#   day_active       водится и при свете дня
+#   xp               опыт за убийство
+#   boss             босс: не появляется обычным спавном
+#   phases           сколько фаз у боя босса (по умолчанию 1)
+#   enrage_mult      множитель урона и скорости на последней фазе (1.6)
+#   slam_radius      радиус удара по площади; 0 — нет такого удара
+#   slam_damage      его урон
+#   slam_windup_mult во сколько раз дольше его замах (2.2)
+#   poison_dps       яд удара: урон в секунду
+#   poison_time      и сколько секунд
+#   heal_amount      самолечение: сколько за раз
+#   heal_period      и как часто
+#   heal_below       ниже какой доли здоровья начинает лечиться (0.5)
+#   pack_min         сколько особей появляется вместе — от pack_min до
+#   pack_max         pack_max (не больше 4); по умолчанию 1 — одиночка.
+#                    Группа раздаёт роли (нападает, заходит сбоку, держит
+#                    дистанцию), и бьёт группа разом не больше чем
+#                    двумя — остальные ждут на кольце (mobs::GroupRole)
+#   archetypes       какие архетипы особей разрешены виду (раздел
+#                    [archetypes] ниже); особь берёт один по своему
+#                    ключу появления. Нет поля — все особи «steady»
+#
+# ---- Архетипы особей ----
+#
+# Две особи одного вида различаются не моделью, а поведением: одна
+# держит дистанцию и отходит раненой, другая бросается первой и бьётся
+# до конца, третья ждёт в засаде, четвёртая не уходит от своего места.
+# Архетип — поправки к поведению вида, а не второй вид (mobs::Archetype).
+# «steady» — без поправок, как вид вёл себя всегда; его не описывают.
+# Поля архетипа (все необязательные):
+#   aggro_mult     множитель дальности тревоги (0.3–2)
+#   flee_below     ниже какой доли здоровья отходит; 0 — до конца (0.30)
+#   keep_distance  подходит на столько блоков и выжидает hold_time
+#   hold_time      сколько секунд выжидает на дистанции (до 5)
+#   burst_mult     рывок: скорость первых полутора секунд погони (1–1.6)
+#   ambush         засада: не бродит, ждёт, пока добыча подойдёт
+#   leash          защищает место: дальше стольких блоков от дома не
+#                  гонится (0 или от 6)
+#   shy_range      мирное животное: бежит от того, кто ближе (до 16)
+#   approach_to    мирное животное: подходит посмотреть на столько
+#                  блоков (до 8)
+#
+# ---- Урон ----
+#
+# Числа урона подобраны против игрока первого уровня: полтораста
+# здоровья, шесть процентов защиты. Раньше волк кусал на четыре раз в
+# полторы секунды, а здоровье отрастало и посреди драки — стоящего
+# столбом игрока первый зверь убивал больше минуты, и бой не стоил
+# ничего. Теперь одиночный волк убивает за двадцать с небольшим секунд,
+# стая из трёх — за семь-восемь, разбойник — секунд за пятнадцать. Уйти
+# из-под замаха, закрыться, парировать и отступить — всё это снова
+# имеет цену.
+#
+# ---- Замах ----
+#
+# Главное число для ощущения боя. Удар приходит не в тот кадр, когда
+# истёк откат, а через windup после него — и всё это время его видно и
+# слышно. Нуля здесь нет ни у кого: мелкий зверь замахивается коротко,
+# тяжёлая тварь — долго, и по одной длительности видно, с кем имеешь
+# дело.
+
+[archetypes.wary]
+# Осторожный: замечает чуть позже, подходит и выжидает, раненым
+# отходит рано. С ним есть время подготовиться.
+aggro_mult    = 0.85
+flee_below    = 0.45
+keep_distance = 4.5
+hold_time     = 2.0
+
+[archetypes.reckless]
+# Отчаянный: замечает издалека, бросается рывком и бьётся до конца.
+aggro_mult = 1.2
+flee_below = 0.0
+burst_mult = 1.25
+
+[archetypes.ambusher]
+# Засадный: не бродит, подпускает близко и бросается.
+aggro_mult = 0.6
+ambush     = true
+burst_mult = 1.4
+flee_below = 0.2
+
+[archetypes.guardian]
+# Сторож места: бьётся до конца, но от дома далеко не гонится.
+aggro_mult = 1.1
+flee_below = 0.0
+leash      = 14.0
+
+[archetypes.timid]
+# Робкое животное: убегает от подошедшего.
+shy_range = 6.0
+
+[archetypes.curious]
+# Любопытное животное: подходит посмотреть.
+approach_to = 3.0
+
+[sheep]
+name        = "Sheep"
+archetypes  = ["steady", "timid", "curious"]
+category    = "passive"
+max_health  = 8
+walk_speed  = 1.6
+chase_speed = 2.2
+body_radius = 0.5
+body_height = 1.2
+eye_height  = 1.0
+can_swim    = true
+xp          = 12
+
+[cow]
+name        = "Cow"
+archetypes  = ["steady", "curious"]
+category    = "passive"
+max_health  = 12
+walk_speed  = 1.4
+chase_speed = 2.0
+body_radius = 0.55
+body_height = 1.35
+eye_height  = 1.15
+can_swim    = true
+xp          = 20
+
+[chicken]
+name        = "Chicken"
+archetypes  = ["steady", "timid"]
+category    = "passive"
+max_health  = 4
+walk_speed  = 1.8
+chase_speed = 2.4
+body_radius = 0.3
+body_height = 0.7
+eye_height  = 0.55
+xp          = 8
+
+[wolf]
+name          = "Wolf"
+archetypes  = ["steady", "wary", "reckless", "ambusher"]
+pack_min    = 1
+pack_max    = 3
+category      = "hostile"
+max_health    = 14
+walk_speed    = 2.5
+chase_speed   = 5.5
+attack_damage = 10
+attack_range  = 1.7
+aggro_range   = 14
+body_radius   = 0.5
+body_height   = 1.0
+eye_height    = 0.85
+hostile       = true
+can_swim      = true
+xp            = 40
+# Волк охотится и днём. Он зверь, а не нежить: прятаться от солнца ему
+# незачем.
+day_active    = true
+# Волк бьёт коротко: это его характер — успеть отойти можно, но только
+# если смотришь на него.
+windup        = 0.30
+attack_shape  = "bite"
+
+[skeleton]
+name          = "Skeleton"
+archetypes  = ["steady", "guardian", "reckless"]
+category      = "hostile"
+max_health    = 18
+walk_speed    = 1.8
+chase_speed   = 3.6
+attack_damage = 12
+attack_range  = 2.0
+aggro_range   = 16
+body_radius   = 0.35
+body_height   = 1.9
+eye_height    = 1.7
+hostile       = true
+xp            = 55
+windup        = 0.45
+attack_shape  = "slash"
+weapon        = "Iron Sword"
+
+[goblin]
+name          = "Goblin"
+archetypes  = ["steady", "wary", "ambusher", "reckless"]
+pack_min    = 1
+pack_max    = 3
+category      = "hostile"
+max_health    = 12
+walk_speed    = 2.4
+chase_speed   = 4.8
+attack_damage = 8
+attack_range  = 1.6
+aggro_range   = 12
+body_radius   = 0.4
+body_height   = 1.4
+eye_height    = 1.2
+hostile       = true
+can_swim      = true
+xp            = 35
+# Гоблин мельче и быстрее всех: замах едва заметен. Против него помогает
+# не уклонение, а то, чтобы не подпускать.
+windup        = 0.26
+attack_shape  = "stab"
+weapon        = "Iron Dagger"
+
+[slime]
+name          = "Slime"
+category      = "hostile"
+max_health    = 20
+walk_speed    = 0.9
+chase_speed   = 2.8
+attack_damage = 8
+attack_range  = 1.4
+aggro_range   = 10
+body_radius   = 0.6
+body_height   = 1.0
+eye_height    = 0.6
+hostile       = true
+can_swim      = true
+xp            = 50
+# Слизень собирается в комок и прыгает: долго и очень заметно.
+windup        = 0.55
+attack_shape  = "bite"
+
+# Ведьма. Не сильнее гоблина в лоб, и в этом весь смысл: её опасность в
+# том, что бой с ней НЕ КОНЧАЕТСЯ. Удар травит, а сама она залечивается —
+# переждать её, отбежав и отдышавшись, нельзя.
+[witch]
+name          = "Witch"
+archetypes  = ["steady", "wary", "guardian"]
+category      = "hostile"
+max_health    = 34
+walk_speed    = 1.5
+chase_speed   = 3.0
+attack_damage = 8
+attack_range  = 2.0
+aggro_range   = 14
+body_radius   = 0.32
+body_height   = 1.75
+eye_height    = 1.6
+hostile       = true
+can_swim      = true
+xp            = 55
+# Яд: вдвое больше урона, чем сам удар, но растянуто. Бежать от неё
+# бесполезно — отрава идёт следом.
+poison_dps    = 3.2
+poison_time   = 5
+# Лечится, когда ей плохо: раз в шесть секунд по восьмой части запаса.
+# Добивать надо быстро.
+heal_amount   = 8
+heal_period   = 6
+heal_below    = 0.6
+# Ведьма читает заклинание — самый длинный замах среди обычных тварей, и
+# единственная, от кого уклониться проще всего.
+windup        = 0.65
+attack_shape  = "cast"
+weapon        = "Frost Wand"
+
+# Кабан. Первый зверь, который опасен при свете. Медленнее волка на
+# разгоне, но здоровее и бьёт сильнее: волка переживают бегом, кабана —
+# только дракой или деревом.
+[boar]
+name          = "Boar"
+archetypes  = ["steady", "reckless", "guardian"]
+category      = "hostile"
+max_health    = 26
+walk_speed    = 1.9
+chase_speed   = 4.6
+attack_damage = 16
+attack_range  = 1.8
+aggro_range   = 11
+body_radius   = 0.55
+body_height   = 1.1
+eye_height    = 0.9
+hostile       = true
+can_swim      = true
+day_active    = true
+xp            = 60
+# Кабан разгоняется всем телом: тяжело и небыстро.
+windup        = 0.50
+attack_shape  = "bite"
+
+# Разбойник. Двуногий и с оружием: бьёт дальше зверя и быстрее его
+# думает. Водится у дорог — из-за него дорога и перестаёт быть простой
+# дорогой.
+[bandit]
+name          = "Bandit"
+archetypes  = ["steady", "wary", "ambusher", "guardian"]
+pack_min    = 1
+pack_max    = 2
+category      = "hostile"
+max_health    = 30
+walk_speed    = 2.2
+chase_speed   = 4.4
+attack_damage = 15
+attack_range  = 2.1
+aggro_range   = 16
+body_radius   = 0.35
+body_height   = 1.8
+eye_height    = 1.62
+hostile       = true
+can_swim      = true
+day_active    = true
+xp            = 90
+windup        = 0.38
+attack_shape  = "slash"
+weapon        = "Iron Sword"
+
+# Босс: Каменный Страж. Три фазы: обычные удары, затем добавляется удар
+# по площади, на последней трети здоровья — ускорение и усиленный урон.
+[boss_warden]
+name          = "Stone Warden"
+category      = "hostile"
+max_health    = 600
+walk_speed    = 1.6
+chase_speed   = 3.4
+attack_damage = 32
+attack_range  = 3.2
+aggro_range   = 26
+body_radius   = 1.3
+body_height   = 3.4
+eye_height    = 2.9
+hostile       = true
+xp            = 4000
+boss          = true
+phases        = 3
+enrage_mult   = 1.7
+slam_radius   = 5.0
+slam_damage   = 45
+# Страж бьёт каменной рукой сверху вниз. Замах вдвое длиннее волчьего,
+# и это не поблажка: под удар по площади (ещё вдвое дольше) надо успеть
+# выйти из круга в пять метров.
+windup        = 0.80
+attack_shape  = "chop"
+weapon        = "Iron Axe"
+
+# Босс: Полый Владыка. Две фазы: во второй резко ускоряется и бьёт
+# сериями. Удара по площади нет — берёт скоростью.
+[boss_hollow]
+name          = "Hollow Lord"
+category      = "hostile"
+max_health    = 420
+walk_speed    = 2.4
+chase_speed   = 5.2
+attack_damage = 26
+attack_range  = 2.4
+aggro_range   = 24
+body_radius   = 0.8
+body_height   = 2.6
+eye_height    = 2.3
+hostile       = true
+xp            = 2800
+boss          = true
+phases        = 2
+enrage_mult   = 2.0
+# Владыка берёт скоростью: замах вдвое короче, чем у Стража, и на
+# последней фазе укорачивается ещё.
+windup        = 0.42
+attack_shape  = "slash"
+weapon        = "Iron Sword"

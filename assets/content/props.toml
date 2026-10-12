@@ -1,0 +1,152 @@
+# Вещи интерьеров Galdhold: мебель, утварь, декор.
+#
+# Дома, руины и подземелья не должны быть пустыми коробками: вещи
+# рассказывают о месте — у кузнеца стойка с инструментом и бочка, у
+# знахаря пучки трав (ROADMAP, «Наполнение интерьеров»). Вещь стоит в
+# сетке мира блоком и рисуется своей воксельной моделью
+# (items::propModel), как станок, — без сущности и без хода в кадре.
+# Имя раздела — ключ вещи; список — world::PROP_* в
+# world/block_types.h, и каждая описана здесь ровно один раз.
+#
+# Поля вещи (все обязательные):
+#   name      английское имя, оно же ключ словаря перевода
+#   category  furniture — мебель, на которую встают и об которую
+#             спотыкаются; decor — мелочь, сквозь которую проходят.
+#             Столкновение задаёт блок вещи (world/block_types.cpp):
+#             мир по зерну один и тот же, загружено содержимое или нет
+#             (DECISIONS, Р2), — а здесь оно сверяется: мебель обязана
+#             быть твёрдой, мелочь — сквозной
+#   place     где может стоять: floor — на полу, wall — у стены (спиной
+#             к ней), table — на столе (в блоке над ним), corner — в углу
+#   meaning   о чём говорит: home, kitchen, forge, store, trade, books,
+#             magic, herbs, farm, hunt, guard, dungeon, ruin — по нему
+#             вещь находят задания и события (вещь-цель, след)
+#
+# Как вещи расставлены — правила генератора, а не этот файл
+# (world/interiors.cpp: группы «кровать и сундук», «стол со стулом и
+# посудой», «очаг и ведро» и другие — по назначению помещения и
+# профессии хозяина): генераторы — код (DECISIONS, Р8). Поле place —
+# где вещи стоять можно; что генератор ставит её только туда,
+# проверяют тесты.
+
+[table]
+name     = "Table"
+category = "furniture"
+place    = ["floor"]
+meaning  = ["home", "kitchen", "trade", "books"]
+
+[chair]
+name     = "Chair"
+category = "furniture"
+place    = ["floor"]
+meaning  = ["home", "kitchen"]
+
+[bench]
+name     = "Bench"
+category = "furniture"
+place    = ["floor", "wall"]
+meaning  = ["home", "guard", "kitchen"]
+
+[bed]
+name     = "Bed"
+category = "furniture"
+place    = ["floor", "wall"]
+meaning  = ["home"]
+
+[chest]
+name     = "Chest"
+category = "furniture"
+place    = ["floor", "wall", "corner"]
+meaning  = ["home", "store", "dungeon"]
+
+[shelf]
+name     = "Shelf"
+category = "furniture"
+place    = ["wall"]
+meaning  = ["kitchen", "books", "herbs", "store"]
+
+[barrel]
+name     = "Barrel"
+category = "furniture"
+place    = ["floor", "corner"]
+meaning  = ["store", "forge", "kitchen", "dungeon"]
+
+[crate]
+name     = "Crate"
+category = "furniture"
+place    = ["floor", "corner"]
+meaning  = ["store", "trade", "forge", "dungeon"]
+
+[sack]
+name     = "Sack"
+category = "decor"
+place    = ["floor", "corner"]
+meaning  = ["store", "farm", "trade"]
+
+[bucket]
+name     = "Bucket"
+category = "decor"
+place    = ["floor"]
+meaning  = ["kitchen", "farm"]
+
+[hearth]
+name     = "Hearth"
+category = "furniture"
+place    = ["wall", "corner"]
+meaning  = ["kitchen", "home"]
+
+[books]
+name     = "Books"
+category = "decor"
+place    = ["table"]
+meaning  = ["books", "magic"]
+
+[dishes]
+name     = "Dishes"
+category = "decor"
+place    = ["table"]
+meaning  = ["kitchen", "home"]
+
+[candle]
+name     = "Candle"
+category = "decor"
+place    = ["table", "floor"]
+meaning  = ["home", "books", "magic", "dungeon"]
+
+[herbs]
+name     = "Drying Herbs"
+category = "decor"
+place    = ["table", "floor"]
+meaning  = ["herbs", "magic"]
+
+[tool_rack]
+name     = "Tool Rack"
+category = "furniture"
+place    = ["wall"]
+meaning  = ["forge", "farm", "hunt"]
+
+# ---- Знаки ремёсел селян: по ним видно, чей дом ----
+
+[sheaf]
+name     = "Wheat Sheaf"
+category = "decor"
+place    = ["floor", "corner"]
+meaning  = ["farm"]
+
+[log_stack]
+name     = "Log Stack"
+category = "furniture"
+place    = ["wall", "corner"]
+meaning  = ["store", "home"]
+
+[ore_basket]
+name     = "Ore Basket"
+category = "furniture"
+place    = ["floor", "corner"]
+meaning  = ["store"]
+
+[pelts]
+name     = "Stretched Hide"
+category = "furniture"
+place    = ["wall"]
+meaning  = ["hunt"]

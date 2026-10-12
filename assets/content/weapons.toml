@@ -1,0 +1,256 @@
+# Оружие Galdhold: чем бьют игрок, жители и твари.
+#
+# Как оружие выглядит — модель предмета (items/item_models.cpp), как им
+# машут — оснастка по полю shape. Здесь только числа боя. Имя раздела —
+# ключ оружия; список — combat::WeaponId в combat/weapon.h, и каждое
+# оружие обязано быть описано здесь ровно один раз. На оружие ссылаются
+# по английскому имени (поле name): мобы и жители в mobs.toml и
+# npcs.toml.
+#
+# Поля (обязательные отмечены *):
+#   name*               английское имя, оно же ключ словаря перевода
+#   style*              melee | ranged | magic | aoe | buff | stream
+#   damage_type         physical | fire | frost | shock | poison | arcane
+#                       (по умолчанию physical)
+#   damage*             урон удара; у струи — в секунду
+#   reach*              досягаемость, метры (у ближнего — длина конуса)
+#   cone                полный угол конуса, радианы
+#   projectile_speed    скорость снаряда, м/с (дальнее и магия)
+#   projectile_gravity  тяготение снаряда, м/с² (0 у магии)
+#   mana                цена маной; у струи — за секунду
+#   stamina             цена выносливостью
+#   crit_chance         доля критических ударов, 0..1
+#   crit_mult           множитель критического (по умолчанию 1)
+#   knockback           отбрасывание, м/с
+#   windup              замах, секунды
+#   recovery            восстановление после удара, секунды
+#   shape*              каким движением бьют: none | slash | chop |
+#                       thrust | stab | draw | cast | bite
+#   guard               какую долю удара держит поднятая защита, 0..1
+#   thrown              летит само оружие (метательный нож)
+
+# Пустая рука бьёт по-настоящему. Игра начинается без оружия, и
+# «нет оружия» не может значить «нечем защититься от первого же
+# волка»: кулаком дерутся и безоружные жители.
+#
+# Слабо и коротко: втрое слабее меча и вдвое ближе копья. Кулаком
+# отбиваются, пока не сделали лучшего, а не живут им.
+[fists]
+name = "Fists"
+style = "melee"
+damage = 3.0
+reach = 1.7
+cone = 1.0
+stamina = 2.0
+crit_chance = 0.05
+crit_mult = 1.5
+knockback = 1.0
+windup = 0.12
+recovery = 0.3
+shape = "stab"
+# Голыми руками тоже закрываются — предплечьем. Немного, но
+# не ноль: иначе безоружный не мог бы ни блокировать, ни
+# отбивать.
+guard = 0.15
+
+[iron_sword]
+name = "Iron Sword"
+style = "melee"
+damage = 8.0
+reach = 2.4
+cone = 1.2
+stamina = 4.0
+crit_chance = 0.1
+crit_mult = 1.5
+knockback = 1.5
+windup = 0.14
+recovery = 0.32
+shape = "slash"
+# Меч держит удар лучше всех клинков: за него и берут.
+guard = 0.7
+
+[iron_axe]
+name = "Iron Axe"
+style = "melee"
+damage = 14.0
+reach = 2.2
+cone = 1.4
+stamina = 8.0
+crit_chance = 0.08
+crit_mult = 1.7
+knockback = 2.8
+windup = 0.24
+recovery = 0.55
+shape = "chop"
+# Топор тяжёл, но его не подставишь плашмя.
+guard = 0.55
+
+[iron_spear]
+name = "Iron Spear"
+style = "melee"
+damage = 11.0
+reach = 3.2
+cone = 0.5
+stamina = 5.0
+crit_chance = 0.09
+crit_mult = 1.6
+knockback = 2.0
+windup = 0.18
+recovery = 0.42
+shape = "thrust"
+# Древком отбиваются, но держит оно немного.
+guard = 0.45
+
+[iron_dagger]
+name = "Iron Dagger"
+style = "melee"
+damage = 5.0
+reach = 1.7
+cone = 1.0
+stamina = 3.0
+crit_chance = 0.25
+crit_mult = 2.0
+knockback = 0.8
+windup = 0.08
+recovery = 0.22
+shape = "stab"
+# Кинжалом закрыться нечем. Его игра — парирование,
+# а не блок: окно у всех одно, а вот держать удар он
+# не умеет.
+guard = 0.25
+
+[hunting_bow]
+name = "Hunting Bow"
+style = "ranged"
+damage = 10.0
+reach = 40.0
+projectile_speed = 38.0
+projectile_gravity = 9.8
+stamina = 4.0
+crit_chance = 0.15
+crit_mult = 1.8
+knockback = 1.0
+windup = 0.4
+recovery = 0.2
+shape = "draw"
+guard = 0.2
+
+[heavy_crossbow]
+name = "Heavy Crossbow"
+style = "ranged"
+damage = 22.0
+reach = 55.0
+projectile_speed = 60.0
+projectile_gravity = 4.5
+stamina = 8.0
+crit_chance = 0.2
+crit_mult = 2.0
+knockback = 2.5
+windup = 1.0
+recovery = 0.35
+shape = "draw"
+# Ложе арбалета — хоть какая-то доска перед лицом.
+guard = 0.3
+
+[throwing_knife]
+name = "Throwing Knife"
+style = "ranged"
+damage = 6.0
+reach = 25.0
+projectile_speed = 28.0
+projectile_gravity = 6.0
+stamina = 2.0
+crit_chance = 0.18
+crit_mult = 1.9
+knockback = 0.6
+windup = 0.1
+recovery = 0.15
+shape = "chop"
+guard = 0.15
+thrown = true
+
+[fire_staff]
+name = "Fire Staff"
+style = "magic"
+damage_type = "fire"
+damage = 12.0
+reach = 30.0
+projectile_speed = 22.0
+mana = 12.0
+crit_chance = 0.1
+crit_mult = 1.8
+knockback = 0.5
+windup = 0.35
+recovery = 0.35
+shape = "cast"
+# Посох длинный: им закрываются, как шестом.
+guard = 0.35
+
+[frost_wand]
+name = "Frost Wand"
+style = "aoe"
+damage_type = "frost"
+damage = 7.0
+reach = 6.5
+cone = 6.28318
+mana = 18.0
+crit_chance = 0.08
+crit_mult = 1.6
+knockback = 1.0
+windup = 0.5
+recovery = 0.6
+shape = "cast"
+guard = 0.3
+
+[arcane_bracelet]
+name = "Arcane Bracelet"
+style = "buff"
+damage_type = "arcane"
+damage = 0.0
+reach = 4.0
+cone = 6.28318
+mana = 25.0
+windup = 0.6
+recovery = 0.4
+shape = "cast"
+# Браслет не наносит урона вовсе — и держит лучше
+# всего в игре. Это и есть его роль: не оружие, а оберег,
+# и теперь у него она есть.
+guard = 0.75
+
+# Иглы не носят с собой и не куют: каждую лепит мана в момент
+# броска. Поэтому числа здесь — на ОДНУ иглу залпа, а цена — на
+# весь залп; сколько игл в залпе, решает ранг навыка
+# (spells.cpp). Бросок частый, игла лёгкая: это оружие темпа,
+# а не одного тяжёлого удара, как огненный посох.
+[ice_needles]
+name = "Ice Needles"
+style = "magic"
+damage_type = "frost"
+damage = 5.0
+reach = 40.0
+projectile_speed = 38.0
+mana = 7.0
+crit_chance = 0.12
+crit_mult = 1.6
+knockback = 0.2
+windup = 0.1
+recovery = 0.3
+shape = "cast"
+# Голая ладонь: закрываются ею чуть лучше, чем кулаком.
+guard = 0.2
+
+# Струя огня из ладони. manaCost здесь — ЗА СЕКУНДУ удержания,
+# baseDamage — урон в секунду по всем, кто в конусе; reach —
+# длина струи, coneAngle — её раствор. Поджигает и цель, и то,
+# во что упирается (world/fire.h).
+[flame]
+name = "Flame"
+style = "stream"
+damage_type = "fire"
+damage = 16.0
+reach = 5.5
+cone = 0.55
+mana = 14.0
+shape = "cast"
+guard = 0.2
