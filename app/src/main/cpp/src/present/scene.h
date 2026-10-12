@@ -84,8 +84,10 @@ void applyEdits(const Edits& e, const world::ChunkCoord& coord, world::Chunk& ch
 // сценария (script.cpp), и проверка сверяет, что камера смотрит на
 // то, что показывает.
 
-/// Скала с рудой: занимает x 14..18, z 0..3; грань к герою — z = 0.
-constexpr i32 ROCK_X0 = 14, ROCK_X1 = 18, ROCK_Z0 = 0, ROCK_Z1 = 3;
+/// Скала с рудой: занимает x 6..10, z 0..3; грань к герою — z = 0. В
+/// шести блоках от крайнего дома деревни (x 17..26): с раскладкой по
+/// улицам (3.2.5, шаг 4) на прежнем месте, x 14..18, скала ушла в дом.
+constexpr i32 ROCK_X0 = 6, ROCK_X1 = 10, ROCK_Z0 = 0, ROCK_Z1 = 3;
 /// Низ скалы: земля луга здесь на 49.
 constexpr i32 ROCK_BASE = 49;
 /// Стол предметов: x 30..42 по z = -10, доски на высоте BENCH_Y — прямо
@@ -97,9 +99,9 @@ constexpr i32 BENCH_X0 = 30, BENCH_X1 = 42, BENCH_Z = -10, BENCH_Y = 50;
 // ---- Куда автопилот ведёт героя (мировые X, Z) ----
 
 /// У скалы: в полутора блоках от грани с рудой.
-constexpr glm::vec2 MINE_STAND{ 16.5f, -1.6f };
+constexpr glm::vec2 MINE_STAND{ 8.5f, -1.6f };
 /// Руда на уровне груди — её бьют первой.
-constexpr glm::ivec3 MINE_BLOCK{ 16, ROCK_BASE + 2, ROCK_Z0 };
+constexpr glm::ivec3 MINE_BLOCK{ 8, ROCK_BASE + 2, ROCK_Z0 };
 /// Ремесло в поле — там, куда смотрит кадр «ремесло».
 constexpr glm::vec2 CRAFT_STAND{ 29.5f, -2.7f };
 /// У стола предметов — сбоку, чтобы не заслонять стол.

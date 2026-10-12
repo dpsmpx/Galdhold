@@ -220,7 +220,7 @@ void testPresentationEdits() {
     // Расчистка: ни одного ствола на площадке скалы.
     bool clear = true;
     for (i32 z = 0; z < 8; ++z)
-        for (i32 x = 7; x <= 25; ++x)
+        for (i32 x = 0; x <= 16; ++x)
             for (i32 y = 1; y < world::CHUNK_SIZE_Y; ++y) {
                 const u16 b = at(*rock, x, y, z);
                 clear &= b != world::TRUNK && b != world::CACTUS_CORE;

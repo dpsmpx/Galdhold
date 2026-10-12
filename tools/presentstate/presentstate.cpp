@@ -5,9 +5,12 @@
  * Мир ролика живёт тактом игры (DECISIONS Р22), и его кадр — не
  * функция времени сценария: жители разошлись, руда добыта, факелы
  * горят там, где их поставил герой. Инструмент строит
- * present::Presentation, как её строит игра, даёт миру прожить
- * `--warm` секунд, отправляет камеру к кадру `--shot` и ждёт, пока она
- * прилетит и пройдёт долю `--at` показа. Потом пишет файл
+ * present::Presentation, как её строит игра, и проигрывает ролик с
+ * начала подряд, как его видит зритель, до доли `--at` показа кадра
+ * `--shot`: герой к тому времени прошёл все места до него — добыл руду,
+ * пришёл на поединок, дошёл до колодца. С `--go` — быстрее: мир живёт
+ * `--warm` секунд, и камера летит к кадру сразу, как кнопкой выбора
+ * этапа, — но герой может и не успеть к своему месту. Потом пишет файл
  * (present_state.h): камеру и небо, блоки, которыми мир разошёлся с
  * генератором и правками сцены, и меши с экземплярами существ, героя
  * и лежащих предметов — их собирают рендеры игры.
@@ -15,9 +18,9 @@
  *   ./tools/presentstate/run.sh --shot 2 --at 0.5 --out build/present/village.bin
  *   ./tools/vkcheck/run.sh --present-state build/present/village.bin
  *
- * Ключи: --shot <кадр> (0..11), --at <доля показа 0..1>, --warm <с>
- * (сколько мир живёт до выбора кадра, по умолчанию 20), --view <чанков>
- * (дальность, по умолчанию 5), --out <файл>.
+ * Ключи: --shot <кадр> (0..11), --at <доля показа 0..1>, --go, --warm <с>
+ * (с --go: сколько мир живёт до выбора кадра, по умолчанию 20),
+ * --view <чанков> (дальность, по умолчанию 5), --out <файл>.
  */
 #include "present_state.h"
 #include "content/content.h"
@@ -62,6 +65,7 @@ void append(present_state::State& s, const std::vector<render::VoxelMesh>& meshe
 int main(int argc, char** argv) {
     u32 shot = 2;
     f32 at = 0.5f, warm = 20.f;
+    bool jump = false;
     i32 view = 5;
     std::string out = "build/present/state.bin";
     for (int i = 1; i < argc; ++i) {
@@ -70,6 +74,7 @@ int main(int argc, char** argv) {
         if      (a == "--shot") shot = (u32)std::max(0, std::atoi(next()));
         else if (a == "--at")   at = (f32)std::atof(next());
         else if (a == "--warm") warm = (f32)std::atof(next());
+        else if (a == "--go")   jump = true;
         else if (a == "--view") view = std::max(1, std::atoi(next()));
         else if (a == "--out")  out = next();
         else { std::printf("presentstate: неизвестный ключ %s\n", a.c_str()); return 2; }
@@ -95,11 +100,14 @@ int main(int argc, char** argv) {
         if (P.loading()) { std::printf("presentstate: мир ролика не построился\n"); rc = 1; }
 
         if (rc == 0) {
-            // ---- Мир живёт, потом камера летит к кадру ----
-            for (int i = 0; i < (int)(warm * 30.f); ++i) P.update(DT);
-            P.go(shot);
+            // ---- Ролик подряд — или мир живёт, и камера летит к кадру ----
+            if (jump) {
+                for (int i = 0; i < (int)(warm * 30.f); ++i) P.update(DT);
+                P.go(shot);
+            }
             const f32 hold = present::shots()[shot].hold;
-            for (int i = 0; i < 30 * 30; ++i) {
+            const int most = (int)((present::totalDuration() + 30.f) * 30.f);
+            for (int i = 0; i < most; ++i) {
                 const present::Sample& s = P.now();
                 if (!s.transition && s.shot == shot && s.local >= at * hold) break;
                 P.update(DT);

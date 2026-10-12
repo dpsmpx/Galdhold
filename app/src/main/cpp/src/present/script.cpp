@@ -65,8 +65,8 @@ const Shot SHOTS[] = {
 
     // Из-за плеча героя: руда перед ним, рамка набивает удары.
     { Beat::Mining, 9.5f,
-      { 13.4f, 52.4f, -3.0f }, { 13.9f, 52.2f, -2.4f },
-      { 16.3f, 51.3f, 0.0f }, { 16.4f, 51.2f, 0.1f },
+      { 5.4f, 52.4f, -3.0f }, { 5.9f, 52.2f, -2.4f },
+      { 8.3f, 51.3f, 0.0f }, { 8.4f, 51.2f, 0.1f },
       0.42f, 0.43f,  0.3f, 0.3f,  0.f, 0.f,  0.f, 0.f,
       "Mining takes time",
       "Fists take only loose ground; stone, ore and wood need a pickaxe "
@@ -84,11 +84,11 @@ const Shot SHOTS[] = {
       "here is the first pickaxe. 50 recipes, in the field and at stations.",
       "Crafting" },
 
-    // Вдоль стола: камера едет над столешницей мимо стопок, за столом
-    // — луг.
+    // Вдоль стола, из-за него и сверху: герой бросает предметы к
+    // камере, за ним — деревня.
     { Beat::Items, 9.f,
-      { 31.f, 53.2f, -6.4f }, { 39.5f, 53.2f, -6.4f },
-      { 32.5f, 52.2f, -9.5f }, { 41.f, 52.2f, -9.5f },
+      { 31.f, 54.6f, -14.4f }, { 39.5f, 54.6f, -14.4f },
+      { 32.5f, 51.f, -9.f }, { 41.f, 51.f, -9.f },
       0.46f, 0.47f,  0.3f, 0.3f,  0.f, 0.f,  0.f, 0.f,
       "Every item is a model",
       "Tools, weapons, potions and food are made of small voxels. Loot "
