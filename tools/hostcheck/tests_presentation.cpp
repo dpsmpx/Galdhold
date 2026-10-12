@@ -480,7 +480,10 @@ void testPresentationRuns() {
             }
             std::snprintf(m, sizeof(m), "на столе лежит предметов: %u (всего лежит %u; для стола в сумке было %u, стало %u)",
                           lying, anywhere, bagBefore, benchInBag());
-            check(lying >= 3, m);
+            // У стола ложатся восемь (файл задачи, шаг 2); запас — один
+            // предмет, а не пять: иначе проверка пропустила бы стол, с
+            // которого скатилась половина.
+            check(lying >= 7, m);
 
             // ---- Бой: тварь пришла сама, герой бьётся ----
             P.go((u32)present::Beat::Combat);
@@ -547,7 +550,7 @@ void testPresentationRuns() {
             // Камера за весь показ: без скачков и не в толще земли.
             std::snprintf(m, sizeof(m), "камера за %u кадров: самый длинный шаг %.2f блока (%s)",
                           frames, (double)maxStep, stepAt);
-            check(maxStep < 2.5f, m);
+            check(maxStep < 1.6f, m);
             std::snprintf(m, sizeof(m), "камера в твёрдом блоке: %u кадров (первый — %s)", buried, buriedAt);
             check(buried == 0, m);
 
