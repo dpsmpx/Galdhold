@@ -4481,25 +4481,43 @@ void testTreeDungeonIsClimbable() {
     world::ChunkManager mgr(SEED, 1);
     const auto& gen = mgr.generator();
 
-    // Ищем дерево-подземелье там же, где его ищет спавнер боссов.
-    world::DungeonSite site;
-    for (i32 r = 0; r < 24 && !site.exists; ++r)
-        for (i32 a = -r; a <= r && !site.exists; ++a)
-            for (i32 b = -r; b <= r && !site.exists; ++b) {
+    // Ищем деревья-подземелья там же, где их ищет спавнер боссов.
+    std::vector<world::DungeonSite> trees;
+    for (i32 r = 0; r < 24 && trees.size() < 6; ++r)
+        for (i32 a = -r; a <= r && trees.size() < 6; ++a)
+            for (i32 b = -r; b <= r && trees.size() < 6; ++b) {
                 if (std::max(std::abs(a), std::abs(b)) != r) continue;
-                site = world::treeDungeonAt(a, b, SEED, &gen);
+                const world::DungeonSite t = world::treeDungeonAt(a, b, SEED, &gen);
+                if (t.exists) trees.push_back(t);
             }
-    check(site.exists, "дерево-подземелье нашлось");
-    if (!site.exists) return;
+    check(!trees.empty(), "дерево-подземелье нашлось");
+    if (trees.empty()) return;
 
+    // У каждого дерева своё: высота зала — от облика дерева.
+    {
+        std::vector<i32> heights;
+        for (const auto& t : trees) {
+            const i32 h = t.center.y - gen.surfaceHeight(t.center.x, t.center.z);
+            if (std::find(heights.begin(), heights.end(), h) == heights.end()) heights.push_back(h);
+        }
+        char m[120];
+        std::snprintf(m, sizeof(m), "деревьев %zu, разных высот зала %zu", trees.size(), heights.size());
+        check(true, m);
+        check(trees.size() < 3 || heights.size() >= 3, "деревья не одинаковые: у каждого своя высота");
+    }
+
+    const world::DungeonSite site = trees.front();
     const i32 cx = site.center.x, cz = site.center.z;
     const i32 ground = gen.surfaceHeight(cx, cz);
 
     // ---- Строим все задетые чанки ----
+    //
+    // Дерево с ветвями и кроной — до 28 блоков от оси.
+    constexpr i32 REACH = 30;
     std::map<std::pair<i32, i32>, std::unique_ptr<world::Chunk>> chunks;
     std::vector<world::TerrainGenerator::Column> cols;
-    const i32 c0x = (cx - 14) >> 5, c1x = (cx + 14) >> 5;
-    const i32 c0z = (cz - 14) >> 5, c1z = (cz + 14) >> 5;
+    const i32 c0x = (cx - REACH) >> 5, c1x = (cx + REACH) >> 5;
+    const i32 c0z = (cz - REACH) >> 5, c1z = (cz + REACH) >> 5;
     for (i32 ccz = c0z; ccz <= c1z; ++ccz)
         for (i32 ccx = c0x; ccx <= c1x; ++ccx) {
             auto ch = std::make_unique<world::Chunk>();
@@ -4517,66 +4535,141 @@ void testTreeDungeonIsClimbable() {
         return it->second->voxels[world::chunkIndex(wx - ccx * 32, wy,
                                                    wz - ccz * 32)];
     };
+    auto solid = [&](i32 wx, i32 wy, i32 wz) { return world::blocks().isSolid(at(wx, wy, wz)); };
 
     // ---- Ствол есть, и он полый ----
-    check(at(cx + 6, ground + 10, cz) == world::WOOD, "стена ствола на месте");
-    check(at(cx, ground + 6, cz) == world::AIR ||
-          at(cx, ground + 6, cz) == world::LANTERN, "внутри пусто");
+    {
+        int wall = 0;
+        const i32 dir[4][2] = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } };
+        for (const auto& d : dir)
+            if (at(cx + d[0] * 7, ground + 12, cz + d[1] * 7) == world::WOOD) ++wall;
+        check(wall == 4, "стена ствола на месте со всех сторон");
+    }
+    check(at(cx, ground + 4, cz) == world::AIR, "внутри пусто");
 
     // ---- Вход ----
-    bool entrance = true;
-    for (i32 wx = cx + 1; wx <= cx + 7; ++wx)
-        for (i32 y = ground + 1; y <= ground + 2; ++y)
-            if (at(wx, y, cz) != world::AIR) entrance = false;
-    check(entrance, "вход прорезан насквозь через стену");
+    //
+    // Сторона входа у каждого дерева своя: проём ищем по четырём.
+    {
+        bool entrance = false;
+        const i32 dir[4][2] = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } };
+        for (const auto& d : dir) {
+            bool open = true;
+            for (i32 t = 1; t <= 13 && open; ++t)
+                for (i32 y = ground; y <= ground + 2; ++y)
+                    if (solid(cx + d[0] * t, y, cz + d[1] * t)) open = false;
+            if (open) entrance = true;
+        }
+        check(entrance, "вход прорезан насквозь через стену");
+    }
 
     // ---- Подъём ----
     //
-    // Клетка «на ней стоят»: блок твёрдый, два над ним пустые.
-    auto standable = [&](i32 dy) {
-        std::vector<std::pair<i32, i32>> out;
-        for (i32 dz = -6; dz <= 6; ++dz)
-            for (i32 dx = -6; dx <= 6; ++dx) {
-                const u16 b  = at(cx + dx, ground + dy,     cz + dz);
-                const u16 a1 = at(cx + dx, ground + dy + 1, cz + dz);
-                const u16 a2 = at(cx + dx, ground + dy + 2, cz + dz);
-                if (!world::blocks().isSolid(b)) continue;
-                if (a1 != world::AIR || a2 != world::AIR) continue;
-                out.push_back({ dx, dz });
-            }
-        return out;
+    // Обход клеток, где можно стоять (твёрдое под ногами, два свободных
+    // над ним), шагом на соседа по стороне вверх, вниз или вровень — с
+    // запасом над головой: тело — два блока, на подъём — три.
+    const i32 Y0 = ground - 2, Y1 = site.center.y + 10;
+    const i32 SX = 2 * REACH + 1, SY = Y1 - Y0 + 1;
+    auto stand = [&](i32 x, i32 y, i32 z) {
+        return solid(x, y - 1, z) && !solid(x, y, z) && !solid(x, y + 1, z);
+    };
+    auto walk = [&](bool lowOutside) {
+        std::vector<u8> seen((usize)SX * SX * SY, 0);
+        std::vector<glm::ivec3> q;
+        auto idx = [&](i32 x, i32 y, i32 z) {
+            return ((usize)(y - Y0) * SX + (usize)(z - cz + REACH)) * SX + (usize)(x - cx + REACH);
+        };
+        const glm::ivec3 start{ cx, ground, cz };
+        if (!stand(start.x, start.y, start.z)) return seen;
+        seen[idx(start.x, start.y, start.z)] = 1;
+        q.push_back(start);
+        for (usize head = 0; head < q.size(); ++head) {
+            const glm::ivec3 p = q[head];
+            const i32 dir[4][2] = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } };
+            for (const auto& d : dir)
+                for (i32 dy = -1; dy <= 1; ++dy) {
+                    const glm::ivec3 n{ p.x + d[0], p.y + dy, p.z + d[1] };
+                    if (std::abs(n.x - cx) > REACH || std::abs(n.z - cz) > REACH) continue;
+                    if (n.y <= Y0 || n.y + 2 > Y1) continue;
+                    // Снаружи у земли не ходим: выход на ветвь должен
+                    // начаться изнутри, а не с корней.
+                    if (!lowOutside) {
+                        const i32 ox = n.x - cx, oz = n.z - cz;
+                        if (ox * ox + oz * oz > 13 * 13 && n.y < ground + 12) continue;
+                    }
+                    if (seen[idx(n.x, n.y, n.z)] || !stand(n.x, n.y, n.z)) continue;
+                    if (dy > 0 && solid(p.x, p.y + 2, p.z)) continue;          // голова при подъёме
+                    if (dy < 0 && solid(n.x, n.y + 2, n.z)) continue;          // и при спуске
+                    seen[idx(n.x, n.y, n.z)] = 1;
+                    q.push_back(n);
+                }
+        }
+        return seen;
+    };
+    auto reached = [&](const std::vector<u8>& seen, i32 x, i32 y, i32 z) {
+        if (seen.empty() || y <= Y0 || y > Y1) return false;
+        return seen[((usize)(y - Y0) * SX + (usize)(z - cz + REACH)) * SX + (usize)(x - cx + REACH)] != 0;
     };
 
     const i32 topDy = site.center.y - 1 - ground;   // пол верхнего зала
     check(topDy > 30, "зал наверху, а не у земли");
+    check(stand(cx, ground, cz), "у подножия шахты есть пол");
 
-    i32 broken = -1;
-    for (i32 dy = 1; dy + 1 < topDy && broken < 0; ++dy) {
-        const auto here = standable(dy);
-        const auto next = standable(dy + 1);
-        bool linked = false;
-        for (const auto& a : here) {
-            for (const auto& b : next) {
-                const i32 m = std::abs(a.first - b.first) +
-                              std::abs(a.second - b.second);
-                if (m <= 1) { linked = true; break; }
+    const std::vector<u8> all = walk(true);
+    check(reached(all, cx, site.center.y, cz), "подъём непрерывен от земли до верхнего зала");
+    {
+        bool outside = false;
+        for (i32 z = cz - REACH; z <= cz + REACH && !outside; ++z)
+            for (i32 x = cx - REACH; x <= cx + REACH && !outside; ++x) {
+                const i32 ox = x - cx, oz = z - cz;
+                if (ox * ox + oz * oz < 16 * 16) continue;
+                for (i32 y = ground - 2; y <= ground + 2 && !outside; ++y)
+                    if (reached(all, x, y, z)) outside = true;
             }
-            if (linked) break;
-        }
-        if (!linked) broken = dy;
+        check(outside, "и из шахты выходят наружу через вход");
     }
-    if (broken >= 0)
-        std::printf("       подъём рвётся на высоте %d над землёй\n", broken);
-    check(broken < 0, "подъём непрерывен от земли до верхнего зала");
+    {
+        const std::vector<u8> inner = walk(false);
+        i32 best = -1;
+        for (i32 y = ground + 12; y <= Y1; ++y)
+            for (i32 z = cz - REACH; z <= cz + REACH; ++z)
+                for (i32 x = cx - REACH; x <= cx + REACH; ++x) {
+                    const i32 ox = x - cx, oz = z - cz;
+                    if (ox * ox + oz * oz >= 14 * 14 && reached(inner, x, y, z)) best = std::max(best, y - ground);
+                }
+        char m[120];
+        std::snprintf(m, sizeof(m), "с яруса на ветвь: выше всего снаружи ствола — %d над землёй", best);
+        check(true, m);
+        check(best >= 12, "с яруса окно выводит на ветвь");
+    }
+
+    // ---- Ширина ----
+    //
+    // На каждой высоте подъёма — две клетки шахты рядом, где можно
+    // стоять: подъём не уже двух блоков.
+    {
+        i32 narrow = -1;
+        for (i32 dy = 0; dy < topDy && narrow < 0; ++dy) {
+            bool pair = false;
+            for (i32 dz = -7; dz <= 7 && !pair; ++dz)
+                for (i32 dx = -7; dx <= 7 && !pair; ++dx) {
+                    if (dx * dx + dz * dz > 49) continue;
+                    if (!stand(cx + dx, ground + dy + 1, cz + dz)) continue;
+                    if (stand(cx + dx + 1, ground + dy + 1, cz + dz) ||
+                        stand(cx + dx, ground + dy + 1, cz + dz + 1)) pair = true;
+                }
+            if (!pair) narrow = dy;
+        }
+        if (narrow >= 0) std::printf("       подъём уже двух клеток на высоте %d над землёй\n", narrow);
+        check(narrow < 0, "подъём шириной не меньше двух клеток");
+    }
 
     // ---- Верхний зал ----
     check(at(cx, site.center.y, cz) == world::AIR ||
           at(cx, site.center.y, cz) == world::LANTERN,
           "в зале есть куда встать");
-    check(world::blocks().isSolid(at(cx, site.center.y - 1, cz)),
-          "и под ногами пол, а не пустота");
-    check(at(cx, site.center.y + 3, cz) == world::AIR,
-          "и потолок не на голове");
+    check(solid(cx, site.center.y - 1, cz), "и под ногами пол, а не пустота");
+    check(at(cx, site.center.y + 3, cz) == world::AIR, "и потолок не на голове");
 }
 
 // ------------------------------------------------------------

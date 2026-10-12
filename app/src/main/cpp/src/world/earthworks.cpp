@@ -108,6 +108,16 @@ SitePad sitePadUncached(i32 sx, i32 sz, u64 seed, const TerrainGenerator& terrai
         pad.center = { t.center.x, terrain.naturalSurfaceHeight(t.center.x, t.center.z), t.center.z };
         return pad;
     }
+    // Дерево-подземелье — площадка под стволом, корнями и входом: на
+    // склоне проём двери упирался бы в землю или обрывался.
+    const DungeonSite tree = treeDungeonAt(sx, sz, seed, nullptr);
+    if (tree.exists) {
+        const i32 y = terrain.naturalSurfaceHeight(tree.center.x, tree.center.z);
+        if (!treeDungeonGroundFits(y)) return pad;
+        pad.exists = true;
+        pad.center = { tree.center.x, y, tree.center.z };
+        return pad;
+    }
     // Сторожка входа в подземелье — там, где вход есть: без него
     // подземелье запечатано, и ровнять нечего.
     const DungeonSite d = dungeonAt(sx, sz, seed);
