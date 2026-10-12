@@ -72,6 +72,7 @@
 #include "render/iso_png.h"
 #include "ui/preview_atlas.h"
 #include "ui/control_icons.h"
+#include "ui/logo_icon.h"
 #include "render/iso_save.h"
 
 #include "player/player.h"
@@ -644,6 +645,21 @@ struct Engine final : platform::App {
         if (render) render->setTargetFps(p.targetFps);
     }
 
+    /// Значок окна и панели задач — монограмма из вектора логотипа,
+    /// нарисованная сейчас (решение автора 12 октября 2026): растра нет
+    /// ни в программе, ни в репозитории, `.ico` в ресурсах тоже. 32 —
+    /// обычный масштаб, крупнее — для высокой плотности.
+    void setWindowIcon() {
+        static constexpr i32 SIZES[] = { 32, 64, 128, 256 };
+        std::vector<u8> pix[std::size(SIZES)];
+        platform::Window::IconImage images[std::size(SIZES)];
+        for (usize i = 0; i < std::size(SIZES); ++i) {
+            ui::drawLogoIcon(SIZES[i], pix[i]);
+            images[i] = { pix[i].data(), SIZES[i], SIZES[i] };
+        }
+        window_.setIcon(images, (u32)std::size(SIZES));
+    }
+
     /// APP_CMD_INIT_WINDOW: окно появилось (платформа уже взяла его).
     void onWindowInit() override {
         // Окно вернулось после сворачивания — на то же устройство, в ту
@@ -671,6 +687,7 @@ struct Engine final : platform::App {
         if (services_.desktop() && !windowPlaced_) {
             window_.setWindowedSize(cfg::settingsConst().windowW, cfg::settingsConst().windowH);
             window_.setFullscreen(cfg::settingsConst().fullscreen);
+            setWindowIcon();
             windowPlaced_ = true;
         }
         // Выключатель журнала применяется ПЕРВЫМ после чтения: всё,

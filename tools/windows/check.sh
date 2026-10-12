@@ -41,7 +41,8 @@ $CXX -fuse-ld=lld -static -std=c++20 -O1 -g -femulated-tls -fno-exceptions -fno-
      "$SRC"/core/{file_io,crashlog,debug_metrics,det_math,log_ring,shared_dir,frame_pacer,job_system}.cpp \
      "$SRC"/config/{settings,graphics}.cpp \
      "$SRC"/save/{save_file,zlib_util}.cpp \
-     "$OUT"/obj/z_*.o -lpthread -lwinmm -o "$OUT/wincheck.exe"
+     "$SRC"/ui/logo_icon.cpp \
+     "$OUT"/obj/z_*.o -lpthread -lwinmm -lgdi32 -o "$OUT/wincheck.exe"
 
 echo "==> Под Wine..."
 cd "$OUT"

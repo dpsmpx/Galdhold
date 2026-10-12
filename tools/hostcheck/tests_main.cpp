@@ -302,6 +302,7 @@ void testHotbarCaptionNamesTheSelectedItem();
 void testCloudsAreNotOneColour();
 void testSkyObjectsAreCells();
 void testControlIconsReadAtAGlance();
+void testLogoIconFromVector();
 void testWorldKeepsItsSlot();
 void testFailedLoadKeepsOpenWorld();
 void testDesktopValidationOnRequest();
@@ -646,6 +647,7 @@ int main(int argc, char** argv) {
     RUN(testCloudsAreNotOneColour);
     RUN(testSkyObjectsAreCells);
     RUN(testControlIconsReadAtAGlance);
+    RUN(testLogoIconFromVector);
     RUN(testWorldKeepsItsSlot);
     RUN(testFailedLoadKeepsOpenWorld);
     RUN(testDesktopValidationOnRequest);

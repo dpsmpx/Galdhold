@@ -21,6 +21,7 @@
 #include "core/job_system.h"
 #include "config/settings.h"
 #include "save/save_file.h"
+#include "ui/logo_icon.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -190,6 +191,63 @@ int main(int argc, char** argv) {
               "воркер — ниже обычного (THREAD_PRIORITY_BELOW_NORMAL)");
         check(GetThreadPriority(GetCurrentThread()) == THREAD_PRIORITY_NORMAL,
               "поток, который их запустил, — обычный");
+    }
+
+    // Значок окна (решение автора 12 октября 2026): игра рисует его из
+    // вектора логотипа и отдаёт SDL, а SDL делает из пикселей значок
+    // Windows (CreateIconIndirect). Здесь — тот же путь без окна: наши
+    // пиксели Windows принимает как значок нужного размера, с альфой.
+    group("значок окна: из вектора логотипа в значок Windows");
+    for (int size : { 32, 64, 256 }) {
+        std::vector<u8> rgba;
+        ui::drawLogoIcon(size, rgba);
+        BITMAPV5HEADER bh = {};
+        bh.bV5Size = sizeof(bh);
+        bh.bV5Width = size;
+        bh.bV5Height = -size;   // строки сверху вниз
+        bh.bV5Planes = 1;
+        bh.bV5BitCount = 32;
+        bh.bV5Compression = BI_BITFIELDS;
+        bh.bV5RedMask = 0x00FF0000;
+        bh.bV5GreenMask = 0x0000FF00;
+        bh.bV5BlueMask = 0x000000FF;
+        bh.bV5AlphaMask = 0xFF000000;
+        void* bits = nullptr;
+        HDC dc = GetDC(nullptr);
+        HBITMAP color = CreateDIBSection(dc, (BITMAPINFO*)&bh, DIB_RGB_COLORS, &bits, nullptr, 0);
+        ReleaseDC(nullptr, dc);
+        HBITMAP mask = CreateBitmap(size, size, 1, 1, nullptr);
+        bool made = false, sized = false;
+        if (color && mask && bits && rgba.size() == (size_t)size * size * 4) {
+            u8* out = (u8*)bits;
+            for (size_t i = 0; i < (size_t)size * size; ++i) {
+                out[i * 4 + 0] = rgba[i * 4 + 2];
+                out[i * 4 + 1] = rgba[i * 4 + 1];
+                out[i * 4 + 2] = rgba[i * 4 + 0];
+                out[i * 4 + 3] = rgba[i * 4 + 3];
+            }
+            ICONINFO ii = {};
+            ii.fIcon = TRUE;
+            ii.hbmColor = color;
+            ii.hbmMask = mask;
+            if (HICON icon = CreateIconIndirect(&ii)) {
+                made = true;
+                ICONINFO got = {};
+                if (GetIconInfo(icon, &got)) {
+                    BITMAP bm = {};
+                    if (got.hbmColor && GetObject(got.hbmColor, sizeof(bm), &bm))
+                        sized = bm.bmWidth == size && bm.bmHeight == size;
+                    if (got.hbmColor) DeleteObject(got.hbmColor);
+                    if (got.hbmMask) DeleteObject(got.hbmMask);
+                }
+                DestroyIcon(icon);
+            }
+        }
+        if (color) DeleteObject(color);
+        if (mask) DeleteObject(mask);
+        char m[96];
+        std::snprintf(m, sizeof(m), "значок %dx%d — значок Windows того же размера", size, size);
+        check(made && sized, m);
     }
 
     return summary();

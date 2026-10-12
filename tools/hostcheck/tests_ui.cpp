@@ -7,6 +7,7 @@
 #include "tests_common.h"
 #include "controls/desktop_controls.h"
 #include "controls/bindings.h"
+#include "ui/logo_icon.h"
 
 // ------------------------------------------------------------
 // Переключатели настроек
@@ -10584,6 +10585,113 @@ void testHotbarCaptionNamesTheSelectedItem() {
 // Теперь на них пиксельные значки одного стиля с миром. Проверяется
 // то, что делает стиль стилем, — и то, что значок доходит до кадра.
 // ------------------------------------------------------------
+// Значок окна и панели задач на компьютере — из вектора логотипа,
+// нарисованный программой (решение автора 12 октября 2026): растра нет
+// ни в программе, ни в репозитории. Грани — те же, что в
+// docs/brand/galdhold_logo.svg: рисунок один.
+void testLogoIconFromVector() {
+    group("значок окна: монограмма из вектора логотипа, без растра");
+    char m[200];
+
+    // ---- Грани — как в векторе логотипа ----
+    const std::string svg = readSource("docs/brand/galdhold_logo.svg");
+    check(!svg.empty(), "вектор логотипа на месте");
+    u32 nf = 0, np = 0;
+    const ui::LogoFace* faces = ui::logoFaces(nf);
+    const f32* pts = ui::logoPoints(np);
+    auto attr = [](const std::string& tag, const char* name) {
+        const std::string key = std::string(" ") + name + "=\"";
+        const usize a = tag.find(key);
+        if (a == std::string::npos) return std::string();
+        const usize b = tag.find('"', a + key.size());
+        return tag.substr(a + key.size(), b - a - key.size());
+    };
+    u32 face = 0;
+    bool sameFaces = true;
+    for (usize at = svg.find("<polygon"); at != std::string::npos; at = svg.find("<polygon", at + 1), ++face) {
+        const std::string tag = svg.substr(at, svg.find("/>", at) - at);
+        if (face >= nf) { sameFaces = false; break; }
+        const ui::LogoFace& f = faces[face];
+        // Вершины.
+        std::vector<f32> v;
+        const std::string points = attr(tag, "points");
+        for (const char* c = points.c_str(); *c;) {
+            char* end = nullptr;
+            const f32 x = std::strtof(c, &end);
+            if (end == c) { ++c; continue; }
+            v.push_back(x);
+            c = end;
+        }
+        if (v.size() != 2 * (usize)f.count) { sameFaces = false; continue; }
+        for (u32 k = 0; k < 2 * f.count; ++k)
+            if (std::fabs(v[k] - pts[2 * f.first + k]) > 1e-3f) sameFaces = false;
+        // Градиент грани.
+        const std::string fill = attr(tag, "fill");
+        const std::string id = fill.size() > 6 ? fill.substr(5, fill.size() - 6) : std::string();
+        const usize g = svg.find("<linearGradient id=\"" + id + "\"");
+        if (g == std::string::npos) { sameFaces = false; continue; }
+        const std::string gt = svg.substr(g, svg.find("</linearGradient>", g) - g);
+        const f32 gx[4] = { std::strtof(attr(gt, "x1").c_str(), nullptr), std::strtof(attr(gt, "y1").c_str(), nullptr),
+                            std::strtof(attr(gt, "x2").c_str(), nullptr), std::strtof(attr(gt, "y2").c_str(), nullptr) };
+        if (std::fabs(gx[0] - f.x1) > 1e-3f || std::fabs(gx[1] - f.y1) > 1e-3f ||
+            std::fabs(gx[2] - f.x2) > 1e-3f || std::fabs(gx[3] - f.y2) > 1e-3f) sameFaces = false;
+        const usize s0 = gt.find("stop-color=\"#"), s1 = gt.find("stop-color=\"#", s0 + 1);
+        if (s0 == std::string::npos || s1 == std::string::npos) { sameFaces = false; continue; }
+        const u32 from = (u32)std::strtoul(gt.substr(s0 + 13, 6).c_str(), nullptr, 16);
+        const u32 to = (u32)std::strtoul(gt.substr(s1 + 13, 6).c_str(), nullptr, 16);
+        if (from != f.from || to != f.to) sameFaces = false;
+    }
+    std::snprintf(m, sizeof(m), "грани значка — грани вектора логотипа: %u из %u, вершины и градиенты те же", face, nf);
+    check(sameFaces && face == nf && nf > 0, m);
+
+    // ---- Картинка ----
+    for (i32 size : { 32, 64, 256 }) {
+        std::vector<u8> a, b;
+        ui::drawLogoIcon(size, a);
+        ui::drawLogoIcon(size, b);
+        const usize n = (usize)size * (usize)size;
+        if (a.size() != n * 4) {
+            std::snprintf(m, sizeof(m), "значок %d: размер картинки", size);
+            check(false, m);
+            continue;
+        }
+        auto px = [&](i32 x, i32 y) { return &a[((usize)y * (usize)size + (usize)x) * 4]; };
+        usize white = 0, dark = 0, grey = 0, opaque = 0;
+        for (usize i = 0; i < n; ++i) {
+            const u8* p = &a[i * 4];
+            if (p[3] < 255) continue;
+            ++opaque;
+            if (p[0] > 245 && p[1] > 245 && p[2] > 245) ++white;
+            else if (p[0] < 0x40 && p[1] < 0x50 && p[2] < 0x70) ++dark;          // G — тёмно-синяя
+            else if (std::abs(p[0] - p[2]) < 24 && p[0] > 0x40) ++grey;           // H — серая
+        }
+        const f32 mark = (f32)(dark + grey) / (f32)std::max<usize>(opaque, 1);
+        std::snprintf(m, sizeof(m), "значок %dx%d: углы прозрачны, поле белое, монограмма — %.0f%% поля, "
+                      "G тёмная (%zu), H серая (%zu)", size, size, (double)(mark * 100.f), dark, grey);
+        check(px(0, 0)[3] == 0 && px(size - 1, size - 1)[3] == 0 && px(size / 2, size / 2)[3] == 255 &&
+                  white > 0 && dark > 0 && grey > 0 && mark > 0.2f && mark < 0.7f, m);
+        std::snprintf(m, sizeof(m), "значок %dx%d рисуется одинаково", size, size);
+        check(a == b, m);
+    }
+
+    // ---- В игре и в окне ----
+    const std::string mainSrc = stripComments(readSource("app/src/main/cpp/src/main.cpp"));
+    const usize def = mainSrc.find("void setWindowIcon()");
+    check(def != std::string::npos && mainSrc.find("ui::drawLogoIcon(", def) != std::string::npos &&
+              mainSrc.find("window_.setIcon(", def) != std::string::npos,
+          "игра рисует значок из вектора и отдаёт окну");
+    const usize place = mainSrc.find("if (services_.desktop() && !windowPlaced_)");
+    check(place != std::string::npos && mainSrc.find("setWindowIcon();", place) < mainSrc.find("windowPlaced_ = true;", place),
+          "на компьютере — при первом окне запуска");
+    const std::string sdl = readSource("app/src/main/cpp/src/platform/sdl/sdl_platform.cpp");
+    check(sdl.find("SDL_SetWindowIcon(window_, base)") != std::string::npos &&
+              sdl.find("SDL_AddSurfaceAlternateImage(base, alt)") != std::string::npos,
+          "окно SDL ставит значок и крупные картинки к нему");
+    const std::string rc = readSource("tools/windows/version.rc.in");
+    check(!rc.empty() && rc.find("ICON") == std::string::npos && rc.find(".ico") == std::string::npos,
+          "в ресурсах программы Windows значка нет — только нарисованный");
+}
+
 void testControlIconsReadAtAGlance() {
     group("значки кнопок управления");
     constexpr u32 N = ui::CONTROL_ICON_PX;

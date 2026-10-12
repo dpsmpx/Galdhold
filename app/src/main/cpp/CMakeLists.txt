@@ -220,6 +220,7 @@ add_library(native-lib SHARED
 
     # Интерфейс
     src/ui/control_icons.cpp
+    src/ui/logo_icon.cpp
     src/ui/drag_drop.cpp
     src/ui/slider.cpp
     src/ui/game_atlas.cpp
