@@ -88,7 +88,7 @@ const Shot SHOTS[] = {
     // камере, за ним — деревня.
     { Beat::Items, 9.f,
       { 31.f, 54.6f, -14.4f }, { 39.5f, 54.6f, -14.4f },
-      { 32.5f, 51.f, -9.f }, { 41.f, 51.f, -9.f },
+      { 32.5f, 50.3f, -9.f }, { 41.f, 50.3f, -9.f },
       0.46f, 0.47f,  0.3f, 0.3f,  0.f, 0.f,  0.f, 0.f,
       "Every item is a model",
       "Tools, weapons, potions and food are made of small voxels. Loot "

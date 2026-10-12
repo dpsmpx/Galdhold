@@ -468,12 +468,17 @@ void testPresentationRuns() {
                 for (usize i = 0; i < pool.size(); ++i) {
                     const ecs::Entity e = pool.entityAt((u32)i);
                     const auto* tf = reg.get<ecs::Transform>(e);
-                    if (tf && tf->position.x > present::BENCH_X0 - 6 && tf->position.x < present::BENCH_X1 + 6 &&
-                        std::fabs(tf->position.z - present::BENCH_Z) < 6.f)
+                    // На самой столешнице, а не под ногами у героя: брошенное
+                    // о край стола падало вниз, и прежний счёт «в шести
+                    // блоках от стола» засчитывал и его.
+                    if (tf && tf->position.x > present::BENCH_X0 - 0.2f &&
+                        tf->position.x < present::BENCH_X1 + 1.2f &&
+                        tf->position.z > present::BENCH_Z - 0.2f && tf->position.z < present::BENCH_Z + 1.2f &&
+                        tf->position.y > present::BENCH_Y + 0.8f)
                         ++lying;
                 }
             }
-            std::snprintf(m, sizeof(m), "у стола лежит предметов: %u (всего лежит %u; для стола в сумке было %u, стало %u)",
+            std::snprintf(m, sizeof(m), "на столе лежит предметов: %u (всего лежит %u; для стола в сумке было %u, стало %u)",
                           lying, anywhere, bagBefore, benchInBag());
             check(lying >= 3, m);
 
