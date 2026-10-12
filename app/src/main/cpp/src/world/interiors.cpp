@@ -11,6 +11,7 @@ STRICT_FP_BEGIN
 #include "../content/identity.h"
 #include "../content/random_streams.h"
 #include "../sim/keyed_random.h"
+#include <utility>
 #include <vector>
 
 namespace world {
