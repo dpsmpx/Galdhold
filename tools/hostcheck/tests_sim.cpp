@@ -1248,7 +1248,10 @@ void testTickAndFrameInGame() {
                 check(t.find(s) != std::string::npos && p.find(s) == std::string::npos, m);
             }
             static const char* VIEW[] = {
-                "precip.update(", "world::particles().update(", "orient::advanceFacing",
+                // Взгляд, фаза шага и походка тел — общий для игры и
+                // мира ролика проход entity::advanceBodies (там и
+                // orient::advanceFacing).
+                "precip.update(", "world::particles().update(", "entity::advanceBodies",
                 "cam.tickShake(dt)", "audio::engine().update(", "ui->tickUi(dt)",
                 "touch.endFrame()", "world->update(",
             };
