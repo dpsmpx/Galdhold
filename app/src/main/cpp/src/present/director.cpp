@@ -1,6 +1,6 @@
 /**
  * @file director.cpp
- * @brief Презентация: камера ищет живое (DECISIONS Р22, задача 3.6.8).
+ * @brief Презентация: камера ищет живое (DECISIONS Р22, задача 3.6.6).
  */
 #include "director.h"
 #include "../world/chunk_manager.h"
