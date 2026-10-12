@@ -267,9 +267,9 @@ BuildingPlan housePlan(const FeatureContext& ctx, i32 wx, i32 wz, i32 w, i32 d, 
 
     // ---- Второй этаж: настил и лестница ----
     //
-    // Ступени — сплошные, из настила, по блоку вверх на клетку: шагнуть
-    // на блок вверх можно только прыжком, и над ступенями в настиле
-    // проём — иначе голова упрётся. Площадка — клетка настила за третьей
+    // Ступени — сплошные, из настила, по блоку вверх на клетку: на блок
+    // тело поднимается само (шаг вверх), а голова над ступенью уходит
+    // выше настила — над ступенями в нём проём, иначе она упрётся. Площадка — клетка настила за третьей
     // ступенью; с неё — в верхнюю комнату. Клетка перед первой ступенью
     // в нижней комнате — свободный проход (Room::exit).
     const i32 stairDir = sh.stairLeft ? 1 : -1;
@@ -307,8 +307,9 @@ BuildingPlan housePlan(const FeatureContext& ctx, i32 wx, i32 wz, i32 w, i32 d, 
         const i32 eye = surf + 2 + floor * STOREY;
         if (!chimLeft)  box(0, D / 2, 0, D / 2, eye, eye, GLASS);
         if (!chimRight) box(W - 1, D / 2, W - 1, D / 2, eye, eye, GLASS);
-        // Внизу у задней стены — лестница: окно за ступенью не видно.
-        if (!(twoFloors && floor == 0)) box(W / 2, D - 1, W / 2, D - 1, eye, eye, GLASS);
+        // Внизу у задней стены — лестница: окно на высоте третьей
+        // ступени заслонено ею, его нет.
+        if (!(twoFloors && floor == 0 && W / 2 == stepA(2))) box(W / 2, D - 1, W / 2, D - 1, eye, eye, GLASS);
         for (const i32 a : frontWin)
             if (a >= 0) box(a, 0, a, 0, eye, eye, GLASS);
     }
@@ -456,8 +457,17 @@ BuildingPlan housePlan(const FeatureContext& ctx, i32 wx, i32 wz, i32 w, i32 d, 
     //
     // Прямоугольник пола в осях фасада — в мировые клетки. Дверь и
     // второй проход — клетки пола внутри прямоугольника.
+    // Сторона комнаты к задней стене в мировых осях — у двухэтажного
+    // дома там лестница, а не стена (Room::open).
+    u8 backOpen = ROOM_OPEN_POS_Z;
+    switch (face) {
+        case Facing::NegZ: backOpen = ROOM_OPEN_POS_Z; break;
+        case Facing::PosZ: backOpen = ROOM_OPEN_NEG_Z; break;
+        case Facing::NegX: backOpen = ROOM_OPEN_POS_X; break;
+        default:           backOpen = ROOM_OPEN_NEG_X; break;
+    }
     auto room = [&](i32 a0, i32 b0, i32 a1, i32 b1, i32 floorY, glm::ivec2 doorAB, RoomUse use,
-                    const glm::ivec2* exitAB) {
+                    const glm::ivec2* exitAB, u8 open) {
         const glm::ivec2 p = at(a0, b0), q = at(a1, b1), dc = at(doorAB.x, doorAB.y);
         PlanRoom r;
         r.room.x = std::min(p.x, q.x);
@@ -473,18 +483,19 @@ BuildingPlan housePlan(const FeatureContext& ctx, i32 wx, i32 wz, i32 w, i32 d, 
             r.room.exitX = e.x;
             r.room.exitZ = e.y;
         }
+        r.room.open = open;
         r.use = use;
         plan.rooms.push_back(r);
     };
     if (!twoFloors) {
-        room(1, 1, W - 2, D - 2, surf, { door, 1 }, RoomUse::Whole, nullptr);
+        room(1, 1, W - 2, D - 2, surf, { door, 1 }, RoomUse::Whole, nullptr, 0);
     } else {
         // Внизу — без ряда у задней стены: там лестница; клетка перед
         // первой ступенью свободна. Наверху — тот же прямоугольник, вход —
         // с площадки.
         const glm::ivec2 foot{ stepA(0), D - 3 };
-        room(1, 1, W - 2, D - 3, surf, { door, 1 }, sh.groundUse, &foot);
-        room(1, 1, W - 2, D - 3, surf + STOREY, { stepA(3), D - 3 }, sh.upperUse, nullptr);
+        room(1, 1, W - 2, D - 3, surf, { door, 1 }, sh.groundUse, &foot, backOpen);
+        room(1, 1, W - 2, D - 3, surf + STOREY, { stepA(3), D - 3 }, sh.upperUse, nullptr, backOpen);
     }
     return plan;
 }

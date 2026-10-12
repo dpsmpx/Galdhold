@@ -295,7 +295,7 @@ static_assert(sizeof(ROLE_PLANS) / sizeof(ROLE_PLANS[0]) == (usize)Household::Co
 
 /// Комнаты многокомнатной постройки (RoomUse) — свои планы. Нижняя
 /// комната, когда спят наверху (Day), берёт план хозяина без «где
-/// спать» (useOf).
+/// спать» (planFor).
 constexpr RolePlan BEDROOM_PLAN = { { Group::Sleep }, 1, { Group::Study, Group::Pantry }, 2 };
 constexpr RolePlan LODGING_PLAN = { { Group::Sleep, Group::Sleep }, 2, { Group::Sleep, Group::Meal }, 2 };
 constexpr RolePlan LOFT_PLAN    = { { Group::Goods, Group::Pantry }, 2, { Group::Goods, Group::Pantry }, 2 };
@@ -338,6 +338,7 @@ struct Planner {
     /// Клетка у лестницы (Room::exit): тоже свободна, и к ней от двери
     /// есть путь. Нет второго прохода — она же дверь.
     i32 exitU = 0, exitV = 0;
+    u8  open = 0;                     ///< стороны без стены (Room::open)
     u16 cell[GRID][GRID] = {};        ///< что стоит на полу; AIR — пусто
     bool topped[GRID][GRID] = {};     ///< на столе уже что-то лежит
     PlacedProp* out = nullptr;
@@ -351,8 +352,10 @@ struct Planner {
         return inside(u, v) && cell[u][v] == AIR && !(u == doorU && v == doorV) &&
                !(u == exitU && v == exitV);
     }
+    /// Сколько стен у клетки: сторона без стены (Room::open) — не стена.
     u32 walls(i32 u, i32 v) const {
-        return (u == 0 ? 1u : 0u) + (u == W - 1 ? 1u : 0u) + (v == 0 ? 1u : 0u) + (v == D - 1 ? 1u : 0u);
+        return (u == 0 && !(open & ROOM_OPEN_NEG_X) ? 1u : 0u) + (u == W - 1 && !(open & ROOM_OPEN_POS_X) ? 1u : 0u) +
+               (v == 0 && !(open & ROOM_OPEN_NEG_Z) ? 1u : 0u) + (v == D - 1 && !(open & ROOM_OPEN_POS_Z) ? 1u : 0u);
     }
     /// Клетка у стены. Клетка за дверью — у стены с проёмом — в
     /// кандидаты не попадает вовсе (freeAt), а её соседи вдоль той же
@@ -401,8 +404,11 @@ u32 candidates(const Planner& pl, Spot spot, u32 turn, i32 cu[], i32 cv[]) {
     u32 m = 0;
     i32 au[GRID * GRID], av[GRID * GRID];
     u32 k = 0;
-    auto add = [&](i32 u, i32 v) {
+    // Только у стены: клетки у стороны без стены (лестница) — не
+    // «у стены» и не угол, туда встают лишь «посреди».
+    auto add = [&](i32 u, i32 v, bool wallOnly = true) {
         if (!pl.freeAt(u, v)) return;
+        if (wallOnly && !pl.byWall(u, v)) return;
         for (u32 i = 0; i < m + k; ++i)
             if ((i < m ? cu[i] : au[i - m]) == u && (i < m ? cv[i] : av[i - m]) == v) return;
         au[k] = u; av[k] = v; ++k;
@@ -416,11 +422,12 @@ u32 candidates(const Planner& pl, Spot spot, u32 turn, i32 cu[], i32 cv[]) {
         k = 0;
     };
     if (spot == Spot::Corner) {
-        add(0, 0); add(pl.W - 1, 0); add(pl.W - 1, pl.D - 1); add(0, pl.D - 1);
+        for (const auto& c : { std::pair<i32, i32>{ 0, 0 }, { pl.W - 1, 0 }, { pl.W - 1, pl.D - 1 }, { 0, pl.D - 1 } })
+            if (pl.walls(c.first, c.second) >= 2) add(c.first, c.second);
         flush();
     } else if (spot == Spot::Center) {
         for (i32 v = 1; v < pl.D - 1; ++v)
-            for (i32 u = 1; u < pl.W - 1; ++u) add(u, v);
+            for (i32 u = 1; u < pl.W - 1; ++u) add(u, v, false);
         flush();
     }
     for (i32 u = 0; u < pl.W; ++u) add(u, 0);
@@ -543,6 +550,7 @@ u32 furnishPlan(const Room& room, Household role, VillageStyle style, u64 key,
     pl.doorU = room.doorX - room.x;
     pl.doorV = room.doorZ - room.z;
     if (!pl.inside(pl.doorU, pl.doorV)) return 0;
+    pl.open = room.open;
     pl.exitU = room.exit ? room.exitX - room.x : pl.doorU;
     pl.exitV = room.exit ? room.exitZ - room.z : pl.doorV;
     if (!pl.inside(pl.exitU, pl.exitV)) return 0;

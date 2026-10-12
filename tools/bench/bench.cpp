@@ -23,6 +23,7 @@
 #include "audio/sound_registry.h"
 #include "platform/audio_output.h"
 #include "world/block_types.h"
+#include "world/building_plan.h"
 #include "world/chunk.h"
 #include "world/features.h"
 #include "world/flora.h"
@@ -177,14 +178,30 @@ int main(int argc, char** argv) {
             world::villageRoster(site, vx, vz, seed, roster);
             i32 owner[world::VILLAGE_PLOTS_MAX];
             world::houseOwners(site, n, roster, owner);
+            // Комнаты — из плана дома, как у генератора (stampVillage): у
+            // дома в два этажа их две. План строится до замера: меряется
+            // обстановка.
+            struct HouseRooms { world::Household role; u64 key; std::vector<world::PlanRoom> rooms; };
+            std::vector<HouseRooms> houses;
+            const world::FeatureContext fctx{ &gen, seed };
+            for (u32 i = 0; i < n; ++i) {
+                if (!plots[i].built) continue;
+                const world::Household role = world::houseRole(roster, owner[i]);
+                const u64 key = world::houseKey(seed, vx, vz, i);
+                const world::BuildingPlan plan = world::housePlan(
+                    fctx, plots[i].x, plots[i].z, plots[i].w, plots[i].d, site.seed + i * 31u, plots[i].face,
+                    world::houseShape(role, key, world::villageMaterialsOf(site.style)));
+                houses.push_back({ role, key, plan.rooms });
+            }
             u32 built = 0, props = 0;
             auto furnishAll = [&] {
                 built = 0; props = 0;
-                for (u32 i = 0; i < n; ++i) {
-                    if (!plots[i].built) continue;
-                    world::PlacedProp out[world::HOUSE_PROPS_MAX];
-                    props += world::furnishPlan(world::roomOf(plots[i], 64), world::houseRole(roster, owner[i]),
-                                                site.style, world::houseKey(seed, vx, vz, i), out);
+                for (const HouseRooms& h : houses) {
+                    for (u32 r = 0; r < (u32)h.rooms.size(); ++r) {
+                        world::PlacedProp out[world::HOUSE_PROPS_MAX];
+                        props += world::furnishPlan(h.rooms[r].room, h.role, site.style, world::roomKey(h.key, r), out,
+                                                    h.rooms[r].use);
+                    }
                     ++built;
                 }
             };
