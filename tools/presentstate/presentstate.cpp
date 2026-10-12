@@ -37,6 +37,7 @@
 #include "world/features.h"
 #include "world/terrain.h"
 #include "items/item_def.h"
+#include "ecs/registry.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -107,10 +108,18 @@ int main(int argc, char** argv) {
             }
             const f32 hold = present::shots()[shot].hold;
             const int most = (int)((present::totalDuration() + 30.f) * 30.f);
+            // Тварь поединка: когда пришла и до какой поры была в мире, —
+            // чтобы по кадру боя было видно, почему бойца в нём нет.
+            f32 foeFrom = -1.f, foeUntil = -1.f;
             for (int i = 0; i < most; ++i) {
                 const present::Sample& s = P.now();
                 if (!s.transition && s.shot == shot && s.local >= at * hold) break;
                 P.update(DT);
+                const ecs::Entity foe = P.foe();
+                if (foe.valid() && P.registry().alive(foe)) {
+                    if (foeFrom < 0.f) foeFrom = P.worldTime();
+                    foeUntil = P.worldTime();
+                }
             }
             // Меши чанков и прочие задачи — доделать, пока мир стоит.
             for (int i = 0; i < 2000 && P.world().pendingJobs() != 0; ++i)
@@ -178,6 +187,10 @@ int main(int argc, char** argv) {
             } else {
                 std::printf("presentstate: записан %s\n", out.c_str());
             }
+            const glm::vec3 h = P.hero().controller.state().position;
+            std::printf("presentstate: герой у (%.1f %.1f %.1f); ", (double)h.x, (double)h.y, (double)h.z);
+            if (foeFrom < 0.f) std::printf("твари поединка не было\n");
+            else std::printf("тварь поединка в мире с %.1f по %.1f с\n", (double)foeFrom, (double)foeUntil);
         }
     }
     jobs::gJobs.stop();
