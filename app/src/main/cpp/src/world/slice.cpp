@@ -7,6 +7,7 @@
 #include "../core/det_math.h"
 STRICT_FP_BEGIN
 #include "slice.h"
+#include "earthworks.h"
 #include "features.h"
 #include "terrain.h"
 #include <algorithm>
@@ -184,9 +185,17 @@ SliceSite firstFit(const std::vector<Candidate>& v, glm::ivec2 cell,
     for (const Candidate& k : v) {
         if (!fits(k.x, k.z)) continue;
         s.exists = true;
-        s.center = { k.x, gen.surfaceHeight(k.x, k.z), k.z };
+        s.center = { k.x, gen.naturalSurfaceHeight(k.x, k.z), k.z };
         return s;
     }
+    return s;
+}
+
+/// Деревня среза — на высоте своей площадки (earthworks.h): внутри
+/// следа земля ровно на ней, и колодец там же, где его ставит
+/// villageAt.
+SliceSite onPad(SliceSite s, const TerrainGenerator& gen) {
+    if (s.exists) s.center.y = villagePadFit(gen, s.center.x, s.center.z, 0).level;
     return s;
 }
 
@@ -194,11 +203,11 @@ SliceSite firstFit(const std::vector<Candidate>& v, glm::ivec2 cell,
 /// к краю. Иначе половина логова в воде, и звери стоят в озере.
 bool lairGroundFits(const TerrainGenerator& gen, i32 x, i32 z) {
     const i32 dry = TerrainGenerator::SEA_LEVEL + 2;
-    if (gen.surfaceHeight(x, z) < dry) return false;
+    if (gen.naturalSurfaceHeight(x, z) < dry) return false;
     static const i32 P[8][2] = { { 24, 0 }, { -24, 0 }, { 0, 24 }, { 0, -24 },
                                  { 17, 17 }, { 17, -17 }, { -17, 17 }, { -17, -17 } };
     i32 wet = 0;
-    for (const auto& p : P) wet += gen.surfaceHeight(x + p[0], z + p[1]) < dry ? 1 : 0;
+    for (const auto& p : P) wet += gen.naturalSurfaceHeight(x + p[0], z + p[1]) < dry ? 1 : 0;
     return wet <= 2;
 }
 
@@ -223,9 +232,9 @@ SliceSite siteIn(SliceRole r, glm::ivec2 cell, const Axes& x, const SlicePlan& p
         case SliceRole::StartVillage: {
             auto v = gridIn(cell, x.alongX, 32, 128, 32, 128, 16);
             orderByDistance(v, 0, 0, seed, 0x51C1);
-            return firstFit(v, cell, gen, [&](i32 cx, i32 cz) {
+            return onPad(firstFit(v, cell, gen, [&](i32 cx, i32 cz) {
                 return villageGroundFits(gen, cx, cz);
-            });
+            }), gen);
         }
 
         // ---- Соседняя деревня: в ячейке за стартовой, дорога прямая ----
@@ -235,9 +244,9 @@ SliceSite siteIn(SliceRole r, glm::ivec2 cell, const Axes& x, const SlicePlan& p
             auto v = gridIn(cell, x.alongX, 24, 200, 24, 200, 16);
             orderByDistance(v, start.x + x.a.x * SUPER_CHUNK_BLOCKS,
                             start.z + x.a.y * SUPER_CHUNK_BLOCKS, seed, 0x51C2);
-            return firstFit(v, cell, gen, [&](i32 cx, i32 cz) {
+            return onPad(firstFit(v, cell, gen, [&](i32 cx, i32 cz) {
                 return villageGroundFits(gen, cx, cz);
-            });
+            }), gen);
         }
 
         // ---- Башня: у дороги, на самом высоком ----
@@ -254,20 +263,21 @@ SliceSite siteIn(SliceRole r, glm::ivec2 cell, const Axes& x, const SlicePlan& p
             SliceSite best;
             best.cell = cell;
             i32 bestH = -1;
-            // Не в следе деревень: полуширина деревни 48, башни — 6, и
-            // ещё десять блоков, чтобы башня не встала вплотную к
-            // крайнему дому.
+            // Не у деревень: вне их площадки и пояса перехода
+            // (earthworks.h) — ориентир стоит на природной земле, по
+            // которой его и выбирают, а не на склоне, правленом под
+            // деревню.
             auto clearOf = [&](SliceRole q, i32 cx, i32 cz) {
                 const SliceSite& vs = placed(q);
                 if (!vs.exists) return true;
-                const i64 dx = cx - vs.center.x, dz = cz - vs.center.z;
-                return dx * dx + dz * dz >= 64LL * 64LL;
+                return std::max(std::abs(cx - vs.center.x), std::abs(cz - vs.center.z)) >=
+                       PAD_REACH + SITE_PAD_HALF;
             };
             for (const Candidate& k : v) {
                 if (!clearOf(SliceRole::StartVillage, k.x, k.z) ||
                     !clearOf(SliceRole::NextVillage, k.x, k.z)) continue;
                 if (!watchtowerGroundFits(gen, k.x, k.z)) continue;
-                const i32 h = gen.surfaceHeight(k.x, k.z);
+                const i32 h = gen.naturalSurfaceHeight(k.x, k.z);
                 if (h <= bestH) continue;
                 bestH = h;
                 best.exists = true;
@@ -282,9 +292,9 @@ SliceSite siteIn(SliceRole r, glm::ivec2 cell, const Axes& x, const SlicePlan& p
             orderByHash(v, seed, 0x51C4);
             return firstFit(v, cell, gen, [&](i32 cx, i32 cz) {
                 constexpr i32 DRY = TerrainGenerator::SEA_LEVEL + 2;
-                return treasureGroundFits(gen.surfaceHeight(cx, cz)) &&
-                       gen.surfaceHeight(cx + 7, cz) >= DRY && gen.surfaceHeight(cx - 7, cz) >= DRY &&
-                       gen.surfaceHeight(cx, cz + 7) >= DRY && gen.surfaceHeight(cx, cz - 7) >= DRY;
+                return treasureGroundFits(gen.naturalSurfaceHeight(cx, cz)) &&
+                       gen.naturalSurfaceHeight(cx + 7, cz) >= DRY && gen.naturalSurfaceHeight(cx - 7, cz) >= DRY &&
+                       gen.naturalSurfaceHeight(cx, cz + 7) >= DRY && gen.naturalSurfaceHeight(cx, cz - 7) >= DRY;
             });
         }
 

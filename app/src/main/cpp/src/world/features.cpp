@@ -7,6 +7,7 @@
 #include "../core/det_math.h"
 STRICT_FP_BEGIN
 #include "features.h"
+#include "earthworks.h"
 #include "interiors.h"
 #include "building_plan.h"
 #include "../debug/game_metrics.h"
@@ -1789,36 +1790,40 @@ glm::ivec2 dungeonEntrance(const glm::ivec3& hall, u32 seed) {
 /// Подход к двери (стена +X, проход z = −3…−2): за крыльцом земля
 /// не выше порога на два блока и не ниже на три — крыльцо поднимает
 /// на две ступени, а шагнуть можно на одну.
+///
+/// Эти правила места — по природной земле (earthworks.h): их
+/// спрашивает и срез у начала пути, пока раскладывает деревни, а
+/// правленая земля спрашивала бы о деревнях его самого.
 static bool approachFits(const TerrainGenerator& terrain, i32 x, i32 z, i32 g) {
     for (i32 ox = 6; ox <= 9; ++ox) {
-        const i32 h = terrain.surfaceHeight(x + ox, z - 3);
+        const i32 h = terrain.naturalSurfaceHeight(x + ox, z - 3);
         if (h > g + 2 || h < g - 3) return false;
     }
     return true;
 }
 
 bool dungeonEntranceFits(const TerrainGenerator& terrain, i32 x, i32 z) {
-    const i32 g = terrain.surfaceHeight(x, z);
+    const i32 g = terrain.naturalSurfaceHeight(x, z);
     if (g < TerrainGenerator::SEA_LEVEL + 2) return false;
     using dungeon::WALL_R;
     static const i32 C[4][2] = { { WALL_R, WALL_R }, { WALL_R, -WALL_R },
                                  { -WALL_R, WALL_R }, { -WALL_R, -WALL_R } };
     for (const auto& q : C) {
-        const i32 h = terrain.surfaceHeight(x + q[0], z + q[1]);
+        const i32 h = terrain.naturalSurfaceHeight(x + q[0], z + q[1]);
         if (h < TerrainGenerator::SEA_LEVEL + 2 || std::abs(h - g) > 3) return false;
     }
     return approachFits(terrain, x, z, g);
 }
 
 bool watchtowerGroundFits(const TerrainGenerator& terrain, i32 x, i32 z) {
-    const i32 g = terrain.surfaceHeight(x, z);
+    const i32 g = terrain.naturalSurfaceHeight(x, z);
     if (g < TerrainGenerator::SEA_LEVEL + 2) return false;
     if (g + WATCHTOWER_HEIGHT + 4 >= CHUNK_SIZE_Y) return false;
     using dungeon::WALL_R;
     static const i32 C[4][2] = { { WALL_R, WALL_R }, { WALL_R, -WALL_R },
                                  { -WALL_R, WALL_R }, { -WALL_R, -WALL_R } };
     for (const auto& q : C)
-        if (std::abs(terrain.surfaceHeight(x + q[0], z + q[1]) - g) > 2) return false;
+        if (std::abs(terrain.naturalSurfaceHeight(x + q[0], z + q[1]) - g) > 2) return false;
     return approachFits(terrain, x, z, g);
 }
 
@@ -2383,21 +2388,28 @@ VillageSite villageAtUncached(i32 superX, i32 superZ, u64 worldSeed,
     const i32 cx = (L.minBlock.x + L.maxBlock.x) / 2;
     const i32 cz = (L.minBlock.z + L.maxBlock.z) / 2;
 
-    // Деревня строится на суше (villageGroundFits).
-    if (terrain && !villageGroundFits(*terrain, cx, cz)) return site;
+    // Деревня строится на суше и не на круче (villagePadFit,
+    // earthworks.h): по природной земле — площадку под неё ровняет
+    // сама колонка рельефа, и та спрашивает деревню.
+    VillagePadFit pad;
+    if (terrain) {
+        pad = villagePadFit(*terrain, cx, cz, L.seed);
+        if (!pad.ok) return site;
+        std::copy(std::begin(pad.belt), std::end(pad.belt), std::begin(site.belt));
+    }
 
     site.exists = true;
     site.seed   = L.seed;
     site.style  = villageStyleOf(L.seed);
     // Колодец ставится ровно в середину раскладки — там же, где его
-    // рисует stampVillage, и на ту же высоту.
+    // рисует stampVillage, на высоту площадки: внутри следа деревни
+    // земля ровно на ней.
     //
     // Высота раньше отдавалась нулём, и спрашивающий не мог узнать,
     // где колодец стоит: точка возрождения по такому ответу ушла бы
     // под мир. Без генератора её не узнать, поэтому нуль остаётся
     // только когда его не передали.
-    const i32 wy = terrain ? terrain->surfaceHeight(cx, cz) : 0;
-    site.center = { cx, wy, cz };
+    site.center = { cx, terrain ? pad.level : 0, cz };
     return site;
 }
 
@@ -2406,20 +2418,10 @@ VillageSite villageAtUncached(i32 superX, i32 superZ, u64 worldSeed,
 // Раскладка структур смотрит только на хэш, поэтому деревни исправно
 // вырастали в океане: дома по колено в воде, дорожки на дне, жители
 // посреди моря. Проверяется не только центр — кольцо домов радиусом
-// до 36 не должно уходить под воду.
+// до 36 не должно уходить под воду, — а с 12 октября 2026 ещё и
+// крутизна: площадка не на круче и не на уступе (earthworks.h).
 bool villageGroundFits(const TerrainGenerator& terrain, i32 cx, i32 cz) {
-    const i32 minLand = TerrainGenerator::SEA_LEVEL + 2;
-    if (terrain.surfaceHeight(cx, cz) < minLand) return false;
-    static const i32 probe[8][2] = {
-        { 36, 0 }, { -36, 0 }, { 0, 36 }, { 0, -36 },
-        { 26, 26 }, { 26, -26 }, { -26, 26 }, { -26, -26 },
-    };
-    int wet = 0;
-    for (const auto& q : probe)
-        if (terrain.surfaceHeight(cx + q[0], cz + q[1]) < minLand) ++wet;
-    // Один мокрый край — берег, и это даже хорошо. Половина — деревня
-    // в море.
-    return wet <= 2;
+    return villagePadFit(terrain, cx, cz, 0).ok;
 }
 
 // ============================================================

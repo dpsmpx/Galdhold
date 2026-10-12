@@ -185,6 +185,7 @@ add_library(native-lib SHARED
     src/world/chunk_manager.cpp
     src/world/enchant_altar.cpp
     src/world/features.cpp
+    src/world/earthworks.cpp
     src/world/building_plan.cpp
     src/world/interiors.cpp
     src/world/slice.cpp

@@ -5,6 +5,7 @@
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.
 // ============================================================
 #include "tests_common.h"
+#include "world/earthworks.h"
 #include <functional>
 #include <unordered_map>
 #include <unordered_set>
@@ -7392,7 +7393,8 @@ void testVillageStreetsFollowTerrain() {
     check(hallsWithoutRoom == 0, m);
     std::snprintf(m, sizeof(m), "деревень, где рельеф не дал места больше чем одному дому: %d из %d",
                   emptyVillages, villages);
-    check(emptyVillages * 20 <= villages, m);
+    // Площадка ровная (earthworks.h): рельеф места дому не отнимает.
+    check(emptyVillages == 0, m);
     std::snprintf(m, sizeof(m), "по вокселям %d деревень, %d домов: висят над пустотой %d, земля на боку цоколя %d",
                   sampled, sampledHouses, hanging, dirtFace);
     check(sampled >= 8 && hanging == 0 && dirtFace == 0, m);
@@ -7403,6 +7405,129 @@ void testVillageStreetsFollowTerrain() {
     check(fewStreets == 0 && roadNotStreet == 0, "улиц не меньше трёх, каждая дорога к соседу — улица");
     std::snprintf(m, sizeof(m), "дома по обе стороны улиц — в %d деревнях из %d", bothSides, villages);
     check(bothSides * 10 >= villages * 9, m);
+}
+
+// Рельеф под деревней (правило автора 12 октября 2026, earthworks.h):
+// след ровный, без холмов; переход пологий — без отвеса и ступени, —
+// и сходит на прежнюю землю; деревня — не на круче и не на уступе.
+void testVillagePadFitsTheLand() {
+    group("деревня: ровная площадка и пологий переход к округе");
+    using namespace world;
+    char m[256];
+
+    int villages = 0, bumpy = 0, steep = 0, seamless = 0, offBelt = 0, onCliff = 0;
+    int worstStep = 0, worstExcess = 0, worstDrop = 0;
+    for (u64 seed : { 0x71A6EULL, 0x5150BULL }) {
+        TerrainGenerator gen(seed);
+        for (i32 sz = -10; sz <= 10; ++sz)
+            for (i32 sx = -10; sx <= 10; ++sx) {
+                const VillageSite v = villageAt(sx, sz, seed, &gen);
+                if (!v.exists) continue;
+                ++villages;
+                const i32 cx = v.center.x, cz = v.center.z, level = v.center.y;
+                // Площадка: каждая колонка следа — на её высоте.
+                bool bump = false;
+                i32 drop = 0;
+                // Шагом 2: холм шире двух блоков.
+                for (i32 dz = -(PAD_HALF - 2); dz <= PAD_HALF - 2; dz += 2)
+                    for (i32 dx = -(PAD_HALF - 2); dx <= PAD_HALF - 2; dx += 2) {
+                        const i32 inner = PAD_HALF - PAD_CORNER;
+                        const i32 ox = std::max(std::abs(dx) - inner, 0), oz = std::max(std::abs(dz) - inner, 0);
+                        if (ox * ox + oz * oz >= (PAD_CORNER - 1) * (PAD_CORNER - 1)) continue;
+                        if (gen.surfaceHeight(cx + dx, cz + dz) != level) bump = true;
+                        if (((dx | dz) & 3) == 0)
+                            drop = std::max(drop, std::abs(gen.naturalSurfaceHeight(cx + dx, cz + dz) - level));
+                    }
+                bumpy += bump;
+                worstDrop = std::max(worstDrop, drop);
+                // Природная земля следа — у площадки: не круча и не уступ.
+                // Место решают пробы шагом 8, здесь — шагом 4: между
+                // пробами земля может отойти чуть дальше, но не горой.
+                if (drop > PAD_DROP_MAX + 4) ++onCliff;
+                // Переход — лучами от колодца на восемь сторон и вдоль
+                // каждого шаг за шагом: правленая земля круче природной
+                // не больше чем на блок за шаг, а за поясом — прежняя.
+                bool tooSteep = false, belt = true;
+                for (i32 k = 0; k < 16; ++k) {
+                    const f32 a = (f32)k * 0.39269908f;
+                    const f32 ux = std::cos(a), uz = std::sin(a);
+                    i32 prevS = 0, prevN = 0;
+                    for (i32 r = 30; r <= PAD_REACH + 8; ++r) {
+                        const i32 x = cx + (i32)std::lround(ux * (f32)r);
+                        const i32 z = cz + (i32)std::lround(uz * (f32)r);
+                        const i32 s = gen.surfaceHeight(x, z), n = gen.naturalSurfaceHeight(x, z);
+                        if (r > 30) {
+                            const i32 step = std::abs(s - prevS), nat = std::abs(n - prevN);
+                            worstStep = std::max(worstStep, step);
+                            worstExcess = std::max(worstExcess, step - nat);
+                            if (step > std::max(nat, 1) + 1) tooSteep = true;
+                        }
+                        // За поясом — природная земля, если до колонки
+                        // не дотягивается соседняя деревня.
+                        if (r >= PAD_REACH + 2 && std::max(std::abs(x - cx), std::abs(z - cz)) >= PAD_REACH) {
+                            bool other = false;
+                            const i32 c0x = (i32)std::floor((f32)(x - PAD_REACH) / (f32)SUPER_CHUNK_BLOCKS);
+                            const i32 c0z = (i32)std::floor((f32)(z - PAD_REACH) / (f32)SUPER_CHUNK_BLOCKS);
+                            for (i32 qz = c0z; qz <= c0z + 1; ++qz)
+                                for (i32 qx = c0x; qx <= c0x + 1; ++qx) {
+                                    if (qx == sx && qz == sz) continue;
+                                    const VillageSite o = villageAt(qx, qz, seed, &gen);
+                                    if (o.exists && std::abs(x - o.center.x) < PAD_REACH &&
+                                        std::abs(z - o.center.z) < PAD_REACH) other = true;
+                                }
+                            if (!other && s != n) belt = false;
+                        }
+                        prevS = s;
+                        prevN = n;
+                    }
+                }
+                steep += tooSteep;
+                offBelt += !belt;
+            }
+        // Швы чанков: колонка — чистая функция места. Чанк, собранный
+        // целиком, и вопрос точкой из нового генератора в обратном
+        // порядке видят одну землю — у площадки и в поясе тоже.
+        {
+            const VillageSite v = [&] {
+                for (i32 s = 0; s < 16; ++s)
+                    for (i32 sx = -s; sx <= s; ++sx)
+                        for (i32 sz : { -s, s }) {
+                            const VillageSite w = villageAt(sx, sz, seed, &gen);
+                            if (w.exists) return w;
+                        }
+                return VillageSite{};
+            }();
+            if (v.exists) {
+                TerrainGenerator fresh(seed);
+                std::vector<TerrainGenerator::Column> cols;
+                bool same = true;
+                const i32 ch0x = (i32)std::floor((f32)(v.center.x - PAD_REACH) / (f32)CHUNK_SIZE);
+                const i32 chz = (i32)std::floor((f32)(v.center.z + PAD_HALF) / (f32)CHUNK_SIZE);
+                for (i32 chx = ch0x + 12; chx >= ch0x; --chx) {
+                    computeChunkColumns(gen, chx, chz, cols);
+                    for (i32 lz = CHUNK_SIZE - 1; lz >= 0; --lz)
+                        for (i32 lx = CHUNK_SIZE - 1; lx >= 0; --lx) {
+                            const i32 x = chx * CHUNK_SIZE + lx, z = chz * CHUNK_SIZE + lz;
+                            if (cols[(usize)lx * CHUNK_SIZE + lz].surface != fresh.surfaceHeight(x, z)) same = false;
+                        }
+                }
+                seamless += same;
+            }
+        }
+    }
+    std::snprintf(m, sizeof(m), "деревень %d; наибольший отход природной земли следа от площадки %d",
+                  villages, worstDrop);
+    check(villages > 40, m);
+    std::snprintf(m, sizeof(m), "холм или яма внутри следа деревни: %d из %d", bumpy, villages);
+    check(bumpy == 0, m);
+    std::snprintf(m, sizeof(m), "деревня на круче или уступе: %d из %d", onCliff, villages);
+    check(onCliff == 0, m);
+    std::snprintf(m, sizeof(m), "переход круче природы больше чем на блок за шаг: %d из %d "
+                  "(наибольший шаг %d, сверх природного %d)", steep, villages, worstStep, worstExcess);
+    check(steep == 0, m);
+    std::snprintf(m, sizeof(m), "за поясом — прежняя земля: отошла у %d из %d", offBelt, villages);
+    check(offBelt == 0, m);
+    check(seamless == 2, "чанк и вопрос точкой из нового генератора видят одну землю у деревни");
 }
 
 void testStartMarker() {

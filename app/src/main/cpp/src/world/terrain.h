@@ -55,11 +55,21 @@ public:
     /// как карьер, а не как гора. Снеговая линия — то, по чему
     /// вершину узнают издали.
     static constexpr i32 SNOW_LINE = 84;
+    /// Колонка мира — с рельефом под постройками (earthworks.h): так её
+    /// строит генерация чанка, и так её видят все, кто спрашивает
+    /// высоту.
     Column column(i32 x, i32 z) const;
+    /// Природная колонка — без правки под постройки. Её спрашивают
+    /// только решения о самих постройках и гидросеть: место и высота
+    /// площадки деревни считаются по природной земле, иначе вопрос о
+    /// деревне спрашивал бы рельеф, который от неё и зависит.
+    Column naturalColumn(i32 x, i32 z) const;
 
     /// Высота поверхности (мировые координаты).
     /// Внутри вызывает column(); если нужен ещё и климат — берите column().
     i32 surfaceHeight(i32 x, i32 z) const;
+    /// Природная высота поверхности (naturalColumn).
+    i32 naturalSurfaceHeight(i32 x, i32 z) const;
 
     /// Биом в точке.
     BiomeId biomeAt(i32 x, i32 z) const;
@@ -127,6 +137,8 @@ public:
     const SimplexNoise& floraNoise() const { return flora_; }
 
 private:
+    Column columnOf(i32 x, i32 z, bool shaped) const;
+
     mutable BiomeField biome_;
     LandformNoise landform_;
     SimplexNoise cavesA_;
