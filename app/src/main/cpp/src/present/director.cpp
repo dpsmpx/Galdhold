@@ -307,6 +307,18 @@ void Director::frame(world::ChunkManager& world, ecs::Registry& reg, const Cast&
         if (start) lift_ = lift;
         else if (lift > lift_) lift_ = std::min(lift, lift_ + FLIGHT_LIFT_GROW * dt);
         v.eye.y += lift_ * arcAt(s01);
+        // Концы пути подъём не смотрит (clearLift), и спуск к кадру мимо
+        // свеса кровли проходил сквозь солому. Камера в твёрдом — над
+        // ним: на блок-два, а не дугой в десятки.
+        {
+            world::VoxelReader rd(world);
+            for (int k = 0; k < 4; ++k) {
+                const i32 x = (i32)std::floor(v.eye.x), y = (i32)std::floor(v.eye.y),
+                          z = (i32)std::floor(v.eye.z);
+                if (!world.isReadyAt(x, z) || !rd.isSolid(x, y, z)) break;
+                v.eye.y = (f32)y + 1.05f;
+            }
+        }
 
         // Взгляд поворачивается углом по кратчайшей дуге, а не ведётся
         // точкой (script.cpp, переход).
