@@ -38,6 +38,10 @@ constexpr f32 STUCK_JUMP = 0.45f;
 constexpr f32 REACH = 4.5f;
 /// Сколько факелов ставит герой у колодца за ночь.
 constexpr u32 NIGHT_TORCHES = 3;
+/// Предметы на стол — рядком: шаг между ними и с какого расстояния от
+/// середины столешницы герой бросает (брошенное ложится на 1,4 дальше).
+constexpr f32 LAY_STEP = 0.8f;
+constexpr f32 LAY_REACH = 1.2f;
 /// Сколько тварей за кадр поединка и сколько ждать следующую: одну
 /// герой одолевает за пару секунд, а поединок идёт весь кадр.
 constexpr u32 DUEL_FOES = 3;
@@ -216,6 +220,8 @@ void Autopilot::think(world::ChunkManager& world, ecs::Registry& reg, player::Pl
     Beat task = beat;
     for (u32 k = 0; k < (u32)Beat::Count && !placeOf(task, well_, goal); ++k)
         task = (Beat)(((u32)task + 1) % (u32)Beat::Count);
+    // У стола место идёт вдоль него вместе с рядом предметов (lay).
+    if (task == Beat::Items && beat == Beat::Items) goal.x += (f32)laid_ * LAY_STEP;
 
     // Поединок: с тварью, где бы она ни была, — не стоя на месте.
     if (task == Beat::Combat && beat == Beat::Combat) {
@@ -311,13 +317,23 @@ void Autopilot::lay(player::Player& hero, f32 dt, PilotOutput& out) {
     // приподнят), и вплотную к столу: брошенное тормозит и в воздухе и
     // летит от силы полтора блока.
     const glm::vec3 p = hero.controller.state().position;
-    out.cmd.yaw = std::atan2(0.f, ((f32)BENCH_Z + 0.5f) - p.z);
+    const f32 mid = (f32)BENCH_Z + 0.5f;
+    const f32 side = p.z > mid ? 1.f : -1.f;
+    const f32 yaw = std::atan2(0.f, mid - p.z);
+    out.cmd.yaw = yaw;
     out.cmd.pitch = 0.f;
-    if (std::fabs(p.z - (f32)(BENCH_Z + 1)) > 0.8f) {
-        out.cmd.move = { 0.f, 0.35f };
+    timer_ += dt;
+    // Рядком вдоль стола: с каждым предметом — на шаг дальше, и камера,
+    // проезжая вдоль стола, видит их по одному, а не кучей.
+    const glm::vec2 to{ ITEMS_STAND.x + (f32)laid_ * LAY_STEP - p.x, mid + side * LAY_REACH - p.z };
+    const f32 off = glm::length(to);
+    if (off > 0.2f) {
+        // Шаг в осях взгляда: вправо (−cos, sin), вперёд (sin, cos).
+        const f32 cy = std::cos(yaw), sy = std::sin(yaw);
+        const glm::vec2 m{ -to.x * cy + to.y * sy, to.x * sy + to.y * cy };
+        out.cmd.move = m / off * std::clamp(off * 1.5f, 0.3f, 0.6f);
         return;
     }
-    timer_ += dt;
     if (laid_ >= BENCH_COUNT || timer_ < 0.6f) return;
     timer_ = 0.f;
     const u16 item = BENCH_ITEMS[laid_++];
