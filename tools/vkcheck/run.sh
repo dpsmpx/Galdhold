@@ -43,7 +43,7 @@ glsl_find || { echo "vkcheck: $(glsl_hint)"; exit 1; }
 STAMP="$OUT/.built"
 FRESH=""
 if [ -z "${VKCHECK_REBUILD:-}" ] && [ -x "$OUT/vkcheck" ] && [ -f "$STAMP" ] &&
-   [ -z "$(find "$SRC" "$PROJ/tools/vkcheck" "$PROJ/app/src/main/cpp/shaders" \
+   [ -z "$(find "$SRC" "$PROJ/tools/vkcheck" "$PROJ/tools/presentstate" "$PROJ/app/src/main/cpp/shaders" \
                 "$PROJ/tools/hostcheck/include" -newer "$STAMP" -type f 2>/dev/null | head -1)" ]; then
     FRESH=1
 fi

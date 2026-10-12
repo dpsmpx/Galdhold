@@ -64,6 +64,12 @@ public:
     bool init(vk::Context& ctx, const platform::Assets* mgr, VkDescriptorSetLayout descLayout);
     void destroy();
 
+    /// Меши всех предметов, номер меша — номер предмета, последним —
+    /// площадка батута (PAD_MODEL). Без видеокарты: init выгружает их,
+    /// а кадр живого мира ролика для vkcheck (tools/presentstate)
+    /// пишет их в файл.
+    std::vector<VoxelMesh> buildModels();
+
     /// alpha — доля между тактами симуляции (ecs/interpolation.h).
     void rebuild(ecs::Registry& reg, f32 timeSec = 0.f, f32 alpha = 1.f);
     void upload(vk::Context& ctx);

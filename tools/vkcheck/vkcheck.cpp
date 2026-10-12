@@ -49,6 +49,7 @@
 #include "present/scene.h"
 #include "core/orientation.h"
 #include "present/script.h"
+#include "../presentstate/present_state.h"
 #include "combat/weapon.h"
 #include "combat/swing.h"
 #include "entity/mob_rigs.h"
@@ -262,12 +263,19 @@ int main(int argc, char** argv) {
     config::GraphicsSettings gfx;
     gfx.shadows      = config::ShadowQuality::Off;
     gfx.antiAliasing = config::AntiAliasing::Off;
-    // Кадр презентации: мир ролика с правками сцены, актёры, камера,
-    // небо и погода — из сценария в момент t (present/script.h). Те
-    // же числа, что у игры, — ради них сценарий и сцена и живут без
-    // мира и видеокарты. --present <t> или --present-shot <кадр> <доля>.
+    // Кадр презентации: мир ролика с правками сцены, камера, небо и
+    // погода — из сценария в момент t (present/script.h). Те же числа,
+    // что у игры, — ради них сценарий и сцена и живут без мира и
+    // видеокарты. --present <t> или --present-shot <кадр> <доля>.
+    //
+    // --present-state <файл> — кадр прогретого живого мира ролика
+    // (DECISIONS Р22): его пишет tools/presentstate — камера и небо,
+    // блоки, которыми мир разошёлся с генератором (добытое, факелы), и
+    // существа, герой, лежащие предметы, собранные рендерами игры.
     bool  presentMode = false;
     float presentT = 0.f;
+    std::string presentStatePath;
+    present_state::State presentState;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto next = [&]() -> const char* { return (i + 1 < argc) ? argv[++i] : "0"; };
@@ -362,6 +370,7 @@ int main(int argc, char** argv) {
         else if (a == "--fov") gfx.fov = (float)atof(next());
         else if (a == "--precip-before-sky") precipBeforeSky = true;
         else if (a == "--present") { presentMode = true; presentT = (float)atof(next()); }
+        else if (a == "--present-state") { presentMode = true; presentStatePath = next(); }
         else if (a == "--present-shot") {
             presentMode = true;
             const u32 k = (u32)std::max(0, atoi(next()));
@@ -380,6 +389,26 @@ int main(int argc, char** argv) {
     if (presentMode) {
         presentS = present::sample(presentT);
         presentT = std::fmod(std::max(presentT, 0.f), present::totalDuration());
+        if (!presentStatePath.empty()) {
+            if (!present_state::read(presentStatePath, presentState)) {
+                std::printf("vkcheck: не прочитать кадр живого мира %s\n", presentStatePath.c_str());
+                return 2;
+            }
+            const present_state::State& st = presentState;
+            presentS = present::Sample{};
+            presentS.shot = st.shot;
+            presentS.local = st.local;
+            presentS.eye = { st.eye[0], st.eye[1], st.eye[2] };
+            presentS.yaw = st.yaw;
+            presentS.pitch = st.pitch;
+            presentS.timeOfDay = st.timeOfDay;
+            presentS.cloud = st.cloud;
+            presentS.rain = st.rain;
+            presentS.rainbow = st.rainbow;
+            std::printf("vkcheck: живой мир ролика — кадр %u, %.1f с показа; блоков иначе, чем у "
+                        "генератора, %zu; мешей %zu, экземпляров %zu\n",
+                        st.shot, (double)st.local, st.cells.size(), st.meshes.size(), st.instances.size());
+        }
         seed = present::SCENE_SEED;
         px = present::CENTER_X;
         pz = present::CENTER_Z;
@@ -718,6 +747,9 @@ int main(int argc, char** argv) {
     }
     for (const world::MarkerBlock& b : marker.blocks)
         if (u16* v = worldCell(b.x, b.y, b.z)) *v = b.block;
+    // Живой мир ролика: чем он разошёлся с генератором и сценой.
+    for (const present_state::Cell& c : presentState.cells)
+        if (u16* v = worldCell(c.x, c.y, c.z)) *v = c.block;
     // Соседи чанка — для моделей у края: факел висит и на стене
     // соседнего чанка (WorldSource::models читает соседей так же).
     auto neighborsOf = [&](const world::Chunk& c) {
@@ -731,10 +763,9 @@ int main(int argc, char** argv) {
 
     // ---- презентация: блоки мира ролика — для света факелов ----
     //
-    // Актёров у сцены больше нет (DECISIONS Р22): твари, жители и герой
-    // живут в мире ролика сами. Кадр здесь — мир с площадками показа;
-    // кадр после прогрева живого мира — ROADMAP «Живая презентация»,
-    // шаг 4.
+    // Актёров у сцены нет (DECISIONS Р22): твари, жители и герой живут
+    // в мире ролика сами. Без --present-state кадр — мир с площадками
+    // показа; с ним — прогретый живой мир (tools/presentstate).
     auto worldVoxel = [&](i32 x, i32 y, i32 z) -> u16 {
         if (y < 0 || y >= world::CHUNK_SIZE_Y) return world::AIR;
         const i32 cx = (i32)std::floor((float)x / (float)world::CHUNK_SIZE);
@@ -1106,7 +1137,9 @@ int main(int argc, char** argv) {
         u32 n = 0;
         if (presentMode) {
             // Твари, жители и герой ролика живут в его мире сами
-            // (DECISIONS Р22) — по таблице времени их больше не ставят.
+            // (DECISIONS Р22): их меши и позы собрали рендеры игры в
+            // прогретом мире (--present-state), а без него их нет.
+            inst = presentState.instances;
         } else {
         entity::ShowcaseSlot slots[entity::SHOWCASE_MAX];
         n = entity::buildShowcase(slots, entity::SHOWCASE_MAX,
@@ -1148,7 +1181,9 @@ int main(int argc, char** argv) {
         std::vector<render::VoxelModelVertex> cv;
         std::vector<u32> ci;
         usize quads = 0;
-        for (const auto& m : set.meshes()) {
+        const std::vector<render::VoxelMesh>& meshList =
+            presentState.meshes.empty() ? set.meshes() : presentState.meshes;
+        for (const auto& m : meshList) {
             cRanges.push_back({ (u32)ci.size(), (u32)m.indices.size(), (i32)cv.size() });
             cv.insert(cv.end(), m.vertices.begin(), m.vertices.end());
             ci.insert(ci.end(), m.indices.begin(), m.indices.end());
