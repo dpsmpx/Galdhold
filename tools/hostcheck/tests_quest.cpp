@@ -321,18 +321,28 @@ void testFirstStepsGiveAGoal() {
     // попасть в признак «выдано». Мутация, заменившая присваивание
     // на `true`, вызов оставляла — и грубая проверка на имя функции
     // её пропускала.
+    //
+    // Сброс признака (`= false`: новый мир — новый участник, makeWorld)
+    // — не выдача, его пропускаем; любое другое присваивание обязано
+    // брать итог выдачи.
     {
         const std::string src = readSource("app/src/main/cpp/src/main.cpp");
         if (!src.empty()) {
-            const usize at = src.find("firstStepsDone_ =");
-            check(at != std::string::npos, "игровой цикл помнит о первой цели");
-            if (at != std::string::npos) {
+            usize sets = 0, byOffer = 0, byValid = 0;
+            for (usize at = src.find("firstStepsDone_ ="); at != std::string::npos;
+                 at = src.find("firstStepsDone_ =", at + 1)) {
+                const usize rhs = src.find_first_not_of(" \t\n", at + 17);
+                if (rhs != std::string::npos && src.compare(rhs, 6, "false;") == 0) continue;
+                ++sets;
                 const std::string tail = src.substr(at, 220);
-                check(tail.find("offerFirstSteps") != std::string::npos,
-                      "и признак выставляется ИМЕННО по итогу выдачи");
-                check(tail.find(".valid()") != std::string::npos,
-                      "то есть по тому, выдалось ли задание на самом деле");
+                byOffer += tail.find("offerFirstSteps") != std::string::npos;
+                byValid += tail.find(".valid()") != std::string::npos;
             }
+            check(sets > 0, "игровой цикл помнит о первой цели");
+            check(sets > 0 && byOffer == sets,
+                  "и признак выставляется ИМЕННО по итогу выдачи");
+            check(sets > 0 && byValid == sets,
+                  "то есть по тому, выдалось ли задание на самом деле");
         }
     }
 
