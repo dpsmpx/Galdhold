@@ -2970,12 +2970,12 @@ void testStartVillageRaid() {
             check(lost.raidAlive(reg3) > 0, "вернулся — деревня снова в беде");
         }
 
-        // ---- 6. Одна пала, остальные ушли — отбито ----
+        // ---- 6. Одна пала, остальные ушли — не отбито ----
         //
         // Стража или участник убили одну тварь, остальных убрал
-        // деспавн. Временный выбор (TODO.md, «Решения, требующие
-        // автора»): отбито — иначе стаю можно звать снова и снова,
-        // убивая часть и давая остальным уйти.
+        // деспавн. Отбито — только когда пали все (решение автора
+        // 12 октября 2026): стая, которой дали уйти, не побеждена, и
+        // при новом подходе деревня снова в беде.
         {
             mobs::Spawner part;
             ecs::Registry reg4;
@@ -2990,8 +2990,10 @@ void testStartVillageRaid() {
                 check(!part.takeRaidEnded() && part.raidMobs().size() == pack.size() - 1,
                       "одна пала — нападение ещё идёт");
                 walkAway(part, reg4, pe4, pack);
-                check(part.raidMobs().empty() && part.takeRaidEnded() && part.raidHappened(seed),
-                      "одна пала, остальные ушли — отбито, ключ сгорел");
+                check(part.raidMobs().empty() && !part.takeRaidEnded() && !part.raidHappened(seed),
+                      "одна пала, остальные ушли — не отбито: страж не зовёт, ключ цел");
+                part.update(world, reg4, sim::one({ pe4, near }), day, seed, 0.6f);
+                check(part.raidAlive(reg4) > 0, "вернулся — деревня снова в беде");
             }
         }
     }

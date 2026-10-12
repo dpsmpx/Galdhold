@@ -485,25 +485,21 @@ void Spawner::watchRaid(ecs::Registry& reg) {
     // из реестра, не павши, ушёл: деспавн вдали от всех участников,
     // упал за мир. Ушедший нападения не отбивает.
     std::erase_if(raid_, [&](ecs::Entity e) {
-        if (!reg.alive(e)) return true;
+        if (!reg.alive(e)) { ++raidLeft_; return true; }
         const auto* h = reg.get<ecs::Health>(e);
         const auto* a = reg.get<ecs::AIAgent>(e);
-        const bool fell = (h && h->current <= 0.f) ||
-                          (a && a->state == ecs::AIAgent::Dead);
-        if (fell) ++raidFallen_;
-        return fell;
+        return (h && h->current <= 0.f) || (a && a->state == ecs::AIAgent::Dead);
     });
     if (!raid_.empty()) return;
-    if (raidFallen_ == 0) {
-        // Ушли все, никто не пал, — не отбито: ключ цел, и при
-        // следующем подходе деревня снова в беде.
-        LOGI("Деревня в беде: твари ушли, нападение не отбито");
+    if (raidLeft_ > 0) {
+        // Ушла хоть одна, не павши, — не отбито: ключ цел, и при
+        // следующем подходе деревня снова в беде, всей стаей. Отбито —
+        // только когда пали все (решение автора 12 октября 2026): иначе
+        // победой считалась бы стая, которой дали уйти.
+        LOGI("Деревня в беде: ушло тварей %u — нападение не отбито", raidLeft_);
+        raidLeft_ = 0;
         return;
     }
-    // Пал хоть один, а остальные ушли или пали, — отбито. Иначе стаю
-    // можно было бы звать снова и снова: убить двоих, дать третьему
-    // уйти (TODO.md, «Решения, требующие автора»).
-    raidFallen_ = 0;
     sprung_.push_back(raidSite_);
     raidEnded_ = true;
     LOGI("Деревня в беде: нападение отбито");
@@ -546,8 +542,8 @@ void Spawner::updateRaid(world::ChunkManager& world, ecs::Registry& reg,
         // Ключ сгорает, когда нападение отбито (watchRaid), а не здесь:
         // ушедшие не павшими твари его не отбивают, и сохранение посреди
         // нападения его не уносит.
-        raidSite_   = key;
-        raidFallen_ = 0;
+        raidSite_ = key;
+        raidLeft_ = 0;
         LOGI("Деревня в беде: у околицы (%d, %d) — тварей %u", bx, bz, n);
         return;
     }
@@ -564,7 +560,7 @@ void Spawner::setSprungKeys(std::vector<u64> keys) {
     keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
     sprung_ = std::move(keys);
     raid_.clear();
-    raidFallen_ = 0;
+    raidLeft_ = 0;
     raidEnded_  = false;
 }
 
