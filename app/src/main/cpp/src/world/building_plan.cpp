@@ -501,6 +501,74 @@ BuildingPlan housePlan(const FeatureContext& ctx, i32 wx, i32 wz, i32 w, i32 d, 
     return plan;
 }
 
+YardKit yardOf(Household role, VillageStyle style, u32 rng) {
+    YardKit k;
+    auto add = [&](YardItem item, i32 u, i32 v, bool alongX = true) {
+        if (k.count < 4) k.pieces[k.count++] = { item, u, v, alongX };
+    };
+    // Что во дворе — по ремеслу: дрова у того, кто топит и рубит, стог
+    // и грядка у того, кто растит, сушильня у охотника, коновязь у
+    // стражи и у таверны. Сторона ряда — по зерну двора, чтобы два
+    // двора одной роли не были копией друг друга.
+    const bool alt = (rng >> 3) & 1u;
+    switch (role) {
+        case Household::Farmer:
+            add(YardItem::Garden, 0, 0);
+            add(YardItem::Haystack, 3, 3);
+            break;
+        case Household::Woodcutter:
+            add(YardItem::Woodpile, 0, 0, true);
+            add(YardItem::Woodpile, 0, 2, true);
+            if (style == VillageStyle::Woodland) add(YardItem::Woodpile, 0, 4, true);
+            break;
+        case Household::Hunter:
+            add(YardItem::DryingRack, 1, 1, true);
+            if (style == VillageStyle::Woodland) add(YardItem::Woodpile, 0, 4, true);
+            break;
+        case Household::Healer:
+            add(YardItem::Garden, alt ? 2 : 0, 0);
+            if (style == VillageStyle::Farmstead) add(YardItem::Haystack, alt ? 0 : 3, 3);
+            break;
+        case Household::Smith:
+            // Горн — у входа (houseShape); во дворе — топливо для него.
+            add(YardItem::Woodpile, 0, 0, alt);
+            add(YardItem::Woodpile, alt ? 0 : 2, alt ? 2 : 0, alt);
+            break;
+        case Household::Guard:
+            add(YardItem::HitchingRail, 0, alt ? 4 : 0, true);
+            if (style == VillageStyle::Garrison) add(YardItem::HitchingRail, 0, alt ? 1 : 3, true);
+            break;
+        case Household::Elder:
+            // Огород за изгородью: изгородь — по краю двора, грядка —
+            // внутри неё.
+            add(YardItem::Fence, 0, 0);
+            add(YardItem::Garden, 1, 1);
+            break;
+        case Household::Trader:
+            add(YardItem::Woodpile, 0, 4, true);
+            k.sign = true;
+            break;
+        case Household::Store:
+        case Household::Warehouse:
+            add(YardItem::Haystack, 0, 0);
+            add(YardItem::Woodpile, alt ? 2 : 0, 4, true);
+            break;
+        case Household::Tavern:
+            add(YardItem::HitchingRail, 0, 0, true);
+            add(YardItem::Woodpile, 0, 4, true);
+            k.sign = true;
+            break;
+        case Household::Workshop:
+            add(YardItem::Woodpile, 0, 0, true);
+            add(YardItem::Woodpile, 0, 2, true);
+            break;
+        default:   // рудокоп: двор за изгородью
+            add(YardItem::Fence, 0, 0);
+            break;
+    }
+    return k;
+}
+
 VillageHouse villageHouse(const FeatureContext& ctx, const VillageSite& v, i32 sx, i32 sz,
                           const VillagePlot& plot, u32 index,
                           const std::vector<Household>& roster, const i32 owner[]) {

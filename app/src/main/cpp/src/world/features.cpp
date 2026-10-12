@@ -846,6 +846,36 @@ void stampGarden(Chunk& c, const FeatureContext& ctx, i32 wx, i32 wz, u32 rng) {
         }
 }
 
+/// Сушильня охотника: две стойки и жердь над ними — три в ряд.
+void stampDryingRack(Chunk& c, const FeatureContext& ctx, i32 wx, i32 wz, bool alongX) {
+    for (i32 i = 0; i < 3; ++i) {
+        const i32 x = wx + (alongX ? i : 0), z = wz + (alongX ? 0 : i);
+        const i32 base = ctx.terrain->surfaceHeight(x, z);
+        if (i != 1) for (i32 y = 0; y < 2; ++y) putWorld(c, x, base + y, z, WOOD, true);
+        putWorld(c, x, base + 2, z, PLANK, true);
+    }
+}
+
+/// Коновязь: две стойки по краям и перекладина между ними — четыре в
+/// ряд, перекладина на высоте пояса.
+void stampHitchingRail(Chunk& c, const FeatureContext& ctx, i32 wx, i32 wz, bool alongX) {
+    for (i32 i = 0; i < 4; ++i) {
+        const i32 x = wx + (alongX ? i : 0), z = wz + (alongX ? 0 : i);
+        const i32 base = ctx.terrain->surfaceHeight(x, z);
+        if (i == 0 || i == 3) putWorld(c, x, base, z, WOOD, true);
+        putWorld(c, x, base + 1, z, i == 0 || i == 3 ? WOOD : PLANK, true);
+    }
+}
+
+/// Вывеска: столб и доска на кронштейне в сторону (ax, az) — видно с
+/// улицы, что в доме лавка или таверна.
+void stampSignPost(Chunk& c, const FeatureContext& ctx, i32 wx, i32 wz, i32 ax, i32 az) {
+    const i32 base = ctx.terrain->surfaceHeight(wx, wz);
+    for (i32 y = 0; y < 3; ++y) putWorld(c, wx, base + y, wz, WOOD, true);
+    putWorld(c, wx + ax, base + 2, wz + az, PLANK, true);
+    putWorld(c, wx + ax, base + 1, wz + az, PLANK, true);
+}
+
 /// Фонарный столб.
 void stampLampPost(Chunk& c, const FeatureContext& ctx, i32 wx, i32 wz) {
     const i32 base = ctx.terrain->surfaceHeight(wx, wz);
@@ -1175,29 +1205,45 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
                   [&](i32 x, i32 z, i32 y) { stampGradedCell(c, ctx, x, z, y); });
     }
 
+    // Кто в каком доме живёт, решает то же правило, по которому
+    // поселение заводит жителей (world/interiors.h): по нему и двор, и
+    // обстановка — у кузнеца инструмент, у знахаря травы, у старосты
+    // книги, лишний дом — амбар.
+    const i32 sx = (i32)std::floor((f32)cx / (f32)structs::SUPER_BLOCKS);
+    const i32 sz = (i32)std::floor((f32)cz / (f32)structs::SUPER_BLOCKS);
+    static thread_local std::vector<Household> roster;
+    villageRoster(site, sx, sz, ctx.seed, roster);
+    i32 owner[VILLAGE_PLOTS_MAX];
+    houseOwners(site, (u32)plotCount, roster, owner);
+
     // ---- Утварь ----
     //
-    // У каждого двора своя: иначе шесть домов обставлены одинаково, и
-    // вариация сводится к размеру коробки.
+    // Двор — по хозяину и укладу (yardOf, 3.2.5 шаг 7): дрова у того,
+    // кто топит и рубит, грядка и стог у того, кто растит, сушильня у
+    // охотника, коновязь у стражи и таверны. Прежде утварь шла жребием,
+    // и по двору не было видно, чей он.
     for (i32 i = 0; i < plotCount; ++i) {
         if (!plots[i].built) continue;
         const VillagePlot& p = plots[i];
         const u32 rng = hashXZ(p.x, p.z, L.seed ^ 0x9D7u);
 
-        // Сторона двора, противоположная двери, — задняя: там и
-        // держат дрова, стог и грядку.
+        // Сторона двора, противоположная двери, — задняя.
         const glm::ivec2 back = yardCorner(p);
-        const i32 backX = back.x, backZ = back.y;
-
-        switch (rng % 4u) {
-            case 0: stampWoodpile(c, ctx, backX, backZ, (rng >> 3) & 1u); break;
-            case 1: stampHaystack(c, ctx, backX, backZ); break;
-            case 2: stampGarden(c, ctx, backX, backZ, rng >> 5); break;
-            default:
-                // Двор за изгородью.
-                stampFence(c, ctx, backX, backZ, backX + 4, backZ);
-                stampFence(c, ctx, backX, backZ, backX, backZ + 4);
-                break;
+        const YardKit yard = yardOf(houseRole(roster, owner[i]), site.style, rng);
+        for (u32 k = 0; k < yard.count; ++k) {
+            const YardPiece& y = yard.pieces[k];
+            const i32 wx = back.x + y.u, wz = back.y + y.v;
+            switch (y.item) {
+                case YardItem::Garden:       stampGarden(c, ctx, wx, wz, rng >> 5); break;
+                case YardItem::Haystack:     stampHaystack(c, ctx, wx, wz); break;
+                case YardItem::Woodpile:     stampWoodpile(c, ctx, wx, wz, y.alongX); break;
+                case YardItem::DryingRack:   stampDryingRack(c, ctx, wx, wz, y.alongX); break;
+                case YardItem::HitchingRail: stampHitchingRail(c, ctx, wx, wz, y.alongX); break;
+                case YardItem::Fence:
+                    stampFence(c, ctx, wx, wz, wx + 4, wz);
+                    stampFence(c, ctx, wx, wz, wx, wz + 4);
+                    break;
+            }
         }
 
         // Фонарь — у дорожки от двери к улице, сбоку от неё, первым
@@ -1208,45 +1254,49 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
         //
         // Через один двор, чтобы деревня не превратилась в
         // иллюминацию.
+        glm::ivec2 mine[48];
+        u32 nMine = 0;
+        forEachDoorPathCell(p, [&](i32 x, i32 z) {
+            if (nMine < 48) mine[nMine++] = { x, z };
+        });
+        auto freeSpot = [&](glm::ivec2 q) {
+            for (const glm::ivec2& w : walk)
+                if (w == q) return false;
+            for (i32 j = 0; j < plotCount; ++j) {
+                const VillagePlot& b = plots[j];
+                if (b.built && q.x >= b.x - 3 && q.x <= b.x + b.w + 2 && q.y >= b.z - 3 && q.y <= b.z + b.d + 2)
+                    return false;
+            }
+            return !onRoad((f32)q.x, (f32)q.y, (f32)q.x + 1.f, (f32)q.y + 1.f, ROAD_CLEAR);
+        };
+        static constexpr glm::ivec2 SIDES[4] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+        glm::ivec2 lamp{ INT32_MIN, INT32_MIN };
         if ((rng >> 7) & 1u) {
-            glm::ivec2 mine[48];
-            u32 nMine = 0;
-            forEachDoorPathCell(p, [&](i32 x, i32 z) {
-                if (nMine < 48) mine[nMine++] = { x, z };
-            });
-            auto freeSpot = [&](glm::ivec2 q) {
-                for (const glm::ivec2& w : walk)
-                    if (w == q) return false;
-                for (i32 j = 0; j < plotCount; ++j) {
-                    const VillagePlot& b = plots[j];
-                    if (b.built && q.x >= b.x - 3 && q.x <= b.x + b.w + 2 && q.y >= b.z - 3 && q.y <= b.z + b.d + 2)
-                        return false;
-                }
-                return !onRoad((f32)q.x, (f32)q.y, (f32)q.x + 1.f, (f32)q.y + 1.f, ROAD_CLEAR);
-            };
             bool lit = false;
             for (u32 k = DOOR_FLAT_CELLS + 1; k < nMine && !lit; ++k)
-                for (const glm::ivec2 side : { glm::ivec2{ 1, 0 }, glm::ivec2{ -1, 0 }, glm::ivec2{ 0, 1 }, glm::ivec2{ 0, -1 } })
+                for (const glm::ivec2 side : SIDES)
                     if (!lit && freeSpot(mine[k] + side)) {
-                        stampLampPost(c, ctx, mine[k].x + side.x, mine[k].y + side.y);
+                        lamp = mine[k] + side;
+                        stampLampPost(c, ctx, lamp.x, lamp.y);
                         lit = true;
                     }
+        }
+        // Вывеска лавки и таверны — у дорожки ближе к улице, чтобы её
+        // видел идущий мимо: столб сбоку от дорожки, доска — дальше от
+        // неё, над землёй, а не над проходом. Место фонаря занято.
+        if (yard.sign) {
+            bool hung = false;
+            for (u32 k = nMine; k-- > DOOR_FLAT_CELLS + 1 && !hung;)
+                for (const glm::ivec2 side : SIDES) {
+                    const glm::ivec2 post = mine[k] + side, board = post + side;
+                    if (hung || post == lamp || board == lamp || !freeSpot(post) || !freeSpot(board)) continue;
+                    stampSignPost(c, ctx, post.x, post.y, side.x, side.y);
+                    hung = true;
+                }
         }
     }
 
     // ---- Колодец и дома ----
-    //
-    // Дом обставляется по хозяину (world/interiors.h): кто в каком доме
-    // живёт, решает то же правило, по которому поселение заводит
-    // жителей, — у кузнеца инструмент, у знахаря травы, у старосты
-    // книги, лишний дом — амбар.
-    const i32 sx = (i32)std::floor((f32)cx / (f32)structs::SUPER_BLOCKS);
-    const i32 sz = (i32)std::floor((f32)cz / (f32)structs::SUPER_BLOCKS);
-    static thread_local std::vector<Household> roster;
-    villageRoster(site, sx, sz, ctx.seed, roster);
-    i32 owner[VILLAGE_PLOTS_MAX];
-    houseOwners(site, (u32)plotCount, roster, owner);
-
     stampWell(c, cx, cz, wy);
     stampCraftYard(c, ctx, cx, cz, h, onRoad);
     for (i32 i = 0; i < plotCount; ++i) {

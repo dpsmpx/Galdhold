@@ -239,6 +239,7 @@ void testBuildingPlan();
 void testHouseShapesByRole();
 void testTwoStoreyHouses();
 void testVillageHousesAreBuildings();
+void testYardsByRole();
 void testVillagesDifferFromEachOther();
 void testBlockEconomy();
 void testStartFromNothing();
@@ -583,6 +584,7 @@ int main(int argc, char** argv) {
     RUN(testHouseShapesByRole);
     RUN(testTwoStoreyHouses);
     RUN(testVillageHousesAreBuildings);
+    RUN(testYardsByRole);
     RUN(testVillagesDifferFromEachOther);
     RUN(testBlockEconomy);
     RUN(testStartFromNothing);

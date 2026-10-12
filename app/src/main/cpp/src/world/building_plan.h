@@ -129,6 +129,30 @@ VillageHouse villageHouse(const FeatureContext& ctx, const VillageSite& v, i32 s
                           const VillagePlot& plot, u32 index,
                           const std::vector<Household>& roster, const i32 owner[]);
 
+/// Утварь заднего двора и вывеска у дорожки — по хозяину и укладу
+/// (3.2.5, шаг 7; docs/VILLAGE_STYLE_GUIDE.md §3.3). Двор — пять на пять
+/// клеток от угла (yardCorner): u, v — клетка вещи от угла, вещи не
+/// налезают друг на друга и не выходят за двор.
+enum class YardItem : u8 {
+    Garden,        ///< грядка 3 × 3: вскопанная земля со всходами
+    Haystack,      ///< стог 2 × 2
+    Woodpile,      ///< поленница 3 в ряд, в два яруса
+    DryingRack,    ///< сушильня: две стойки и жердь, 3 в ряд
+    HitchingRail,  ///< коновязь: две стойки и перекладина, 4 в ряд
+    Fence,         ///< изгородь по двум сторонам двора
+};
+struct YardPiece {
+    YardItem item = YardItem::Fence;
+    i32      u = 0, v = 0;
+    bool     alongX = true;   ///< ряд вдоль X двора (иначе вдоль Z)
+};
+struct YardKit {
+    YardPiece pieces[4];
+    u32       count = 0;
+    bool      sign = false;   ///< вывеска у дорожки от двери: лавка, таверна
+};
+YardKit yardOf(Household role, VillageStyle style, u32 rng);
+
 /// Пол дома на участке: земля после рек в его середине. Одна на план
 /// дома и раскладку деревни, которая по нему выбирает место.
 i32 houseFloorY(const FeatureContext& ctx, i32 wx, i32 wz, i32 w, i32 d);

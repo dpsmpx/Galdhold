@@ -5470,6 +5470,143 @@ bool pavedWalkToWell(const std::function<u16(i32, i32, i32)>& blockAt, glm::ivec
 }
 } // namespace
 
+// Двор по хозяину и укладу (3.2.5, шаг 7): дрова у того, кто топит и
+// рубит, грядка и стог у того, кто растит, сушильня у охотника, коновязь
+// у стражи и таверны, вывеска у лавки и таверны. Прежде утварь шла
+// жребием, и по двору не было видно, чей он.
+void testYardsByRole() {
+    group("деревня: двор и наружные детали — по хозяину и укладу");
+    using namespace world;
+    char m[200];
+
+    // ---- Правило: что у кого, в своём дворе и без наложений ----
+    struct Want { Household role; YardItem item; };
+    const Want want[] = {
+        { Household::Farmer, YardItem::Garden },       { Household::Farmer, YardItem::Haystack },
+        { Household::Woodcutter, YardItem::Woodpile }, { Household::Hunter, YardItem::DryingRack },
+        { Household::Healer, YardItem::Garden },       { Household::Smith, YardItem::Woodpile },
+        { Household::Guard, YardItem::HitchingRail },  { Household::Elder, YardItem::Garden },
+        { Household::Store, YardItem::Haystack },      { Household::Tavern, YardItem::HitchingRail },
+        { Household::Workshop, YardItem::Woodpile },
+    };
+    auto footprint = [](const YardPiece& y, std::vector<glm::ivec2>& out) {
+        auto row = [&](i32 n) { for (i32 i = 0; i < n; ++i) out.push_back(y.alongX ? glm::ivec2{ y.u + i, y.v } : glm::ivec2{ y.u, y.v + i }); };
+        switch (y.item) {
+            case YardItem::Garden:   for (i32 a = 0; a < 3; ++a) for (i32 b = 0; b < 3; ++b) out.push_back({ y.u + a, y.v + b }); break;
+            case YardItem::Haystack: for (i32 a = 0; a < 2; ++a) for (i32 b = 0; b < 2; ++b) out.push_back({ y.u + a, y.v + b }); break;
+            case YardItem::Woodpile: case YardItem::DryingRack: row(3); break;
+            case YardItem::HitchingRail: row(4); break;
+            case YardItem::Fence:
+                for (i32 i = 0; i <= 4; ++i) { out.push_back({ y.u + i, y.v }); if (i) out.push_back({ y.u, y.v + i }); }
+                break;
+        }
+    };
+    bool fits = true, apart = true, found = true;
+    for (u32 r = 0; r < (u32)Household::Count; ++r)
+        for (u32 st = 0; st < 4; ++st)
+            for (u32 rng : { 0u, 8u, 0x1234u, 0xFFFFFFFFu }) {
+                const YardKit k = yardOf((Household)r, (VillageStyle)st, rng);
+                std::vector<glm::ivec2> cells;
+                for (u32 i = 0; i < k.count; ++i) footprint(k.pieces[i], cells);
+                for (const glm::ivec2& c : cells) if (c.x < 0 || c.y < 0 || c.x > 4 || c.y > 4) fits = false;
+                for (usize a = 0; a < cells.size(); ++a)
+                    for (usize b = a + 1; b < cells.size(); ++b) if (cells[a] == cells[b]) apart = false;
+            }
+    for (const Want& w : want)
+        for (u32 st = 0; st < 4; ++st) {
+            const YardKit k = yardOf(w.role, (VillageStyle)st, 0x55u);
+            bool has = false;
+            for (u32 i = 0; i < k.count; ++i) has = has || k.pieces[i].item == w.item;
+            if (!has) found = false;
+        }
+    check(fits, "утварь двора — в его пяти на пять клетках");
+    check(apart, "вещи двора не налезают друг на друга");
+    check(found, "у каждого хозяина — своё: грядка и стог, дрова, сушильня, коновязь");
+    check(yardOf(Household::Trader, VillageStyle::Farmstead, 1).sign &&
+              yardOf(Household::Tavern, VillageStyle::Garrison, 2).sign &&
+              !yardOf(Household::Farmer, VillageStyle::Farmstead, 3).sign,
+          "вывеска — у лавки и таверны, у прочих нет");
+
+    // ---- В мире: двор стоит там, где его ставит правило ----
+    blocks();
+    constexpr u64 SEED = 4242;
+    TerrainGenerator gen(SEED);
+    const FeatureContext fc{ &gen, SEED };
+    i32 yards = 0, matched = 0, racks = 0, rails = 0;
+    std::unordered_map<u64, std::unique_ptr<Chunk>> chunks;
+    std::vector<TerrainGenerator::Column> cols;
+    auto blockAt = [&](i32 x, i32 y, i32 z) -> u16 {
+        const i32 chx = (i32)std::floor((f32)x / (f32)CHUNK_SIZE);
+        const i32 chz = (i32)std::floor((f32)z / (f32)CHUNK_SIZE);
+        const u64 key = ((u64)(u32)chx << 32) | (u32)chz;
+        auto it = chunks.find(key);
+        if (it == chunks.end()) {
+            auto ch = std::make_unique<Chunk>();
+            ch->coord = { chx, 0, chz };
+            computeChunkColumns(gen, chx, chz, cols);
+            generateChunkVoxels(*ch, gen, cols.data(), SEED);
+            it = chunks.emplace(key, std::move(ch)).first;
+        }
+        const i32 lx = x - chx * CHUNK_SIZE, lz = z - chz * CHUNK_SIZE;
+        if (!it->second->inBounds(lx, y, lz)) return AIR;
+        return it->second->at(lx, y, lz);
+    };
+    for (i32 r = 0, villages = 0; r < 8 && villages < 3; ++r)
+        for (i32 sz = -r; sz <= r && villages < 3; ++sz)
+            for (i32 sx = -r; sx <= r && villages < 3; ++sx) {
+                if (std::max(std::abs(sx), std::abs(sz)) != r) continue;
+                const VillageSite v = villageAt(sx, sz, SEED, &gen);
+                if (!v.exists) continue;
+                ++villages;
+                VillagePlot plots[VILLAGE_PLOTS_MAX];
+                const u32 n = villagePlots(v, gen, SEED, plots);
+                std::vector<Household> roster;
+                villageRoster(v, sx, sz, SEED, roster);
+                i32 owner[VILLAGE_PLOTS_MAX];
+                houseOwners(v, n, roster, owner);
+                for (u32 i = 0; i < n; ++i) {
+                    const VillagePlot& p = plots[i];
+                    if (!p.built) continue;
+                    // Двор — за домом, угол — как у генератора (lotOf).
+                    const i32 bx = p.face == Facing::NegX ? p.x + p.w + 1 : p.face == Facing::PosX ? p.x - 3 : p.x;
+                    const i32 bz = p.face == Facing::NegZ ? p.z + p.d + 1 : p.face == Facing::PosZ ? p.z - 3 : p.z;
+                    const u32 rng = feat_util::hashXZ(p.x, p.z, v.seed ^ 0x9D7u);
+                    const YardKit k = yardOf(houseRole(roster, owner[i]), v.style, rng);
+                    if (k.count == 0) continue;
+                    ++yards;
+                    // Первая вещь двора — по своему признаку в вокселях.
+                    const YardPiece& y = k.pieces[0];
+                    const i32 wx = bx + y.u, wz = bz + y.v;
+                    const i32 g = gen.surfaceHeight(wx, wz);
+                    bool ok = false;
+                    switch (y.item) {
+                        case YardItem::Garden:
+                            for (i32 a = 0; a < 3 && !ok; ++a)
+                                for (i32 b = 0; b < 3 && !ok; ++b) {
+                                    const i32 gg = gen.surfaceHeight(wx + a, wz + b);
+                                    ok = blockAt(wx + a, gg - 1, wz + b) == DIRT && blockAt(wx + a, gg, wz + b) == LEAVES;
+                                }
+                            break;
+                        case YardItem::Haystack: ok = blockAt(wx, g, wz) == THATCH; break;
+                        case YardItem::Woodpile: ok = blockAt(wx, g, wz) == WOOD && blockAt(wx, g + 1, wz) == WOOD; break;
+                        case YardItem::DryingRack:
+                            ok = blockAt(wx, g + 1, wz) == WOOD && blockAt(wx, g + 2, wz) == PLANK;
+                            racks += ok;
+                            break;
+                        case YardItem::HitchingRail:
+                            ok = blockAt(wx, g, wz) == WOOD && blockAt(wx, g + 1, wz) == WOOD;
+                            rails += ok;
+                            break;
+                        case YardItem::Fence: ok = true; break;   // изгородь ставится не на всякой земле
+                    }
+                    matched += ok;
+                }
+            }
+    std::snprintf(m, sizeof(m), "дворов %d: первая вещь двора стоит в мире у %d (сушилен %d, коновязей %d)",
+                  yards, matched, racks, rails);
+    check(yards > 10 && matched * 10 >= yards * 9, m);
+}
+
 void testVillageHousesAreBuildings() {
     group("деревня: дом построен, а не насыпан");
 
