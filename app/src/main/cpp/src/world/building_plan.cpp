@@ -501,6 +501,19 @@ BuildingPlan housePlan(const FeatureContext& ctx, i32 wx, i32 wz, i32 w, i32 d, 
     return plan;
 }
 
+VillageHouse villageHouse(const FeatureContext& ctx, const VillageSite& v, i32 sx, i32 sz,
+                          const VillagePlot& plot, u32 index,
+                          const std::vector<Household>& roster, const i32 owner[]) {
+    VillageHouse h;
+    // Облик — по хозяину и ключу дома (houseShape): кузня, лавка,
+    // караульня и амбар видны снаружи, а не только с порога.
+    h.role = houseRole(roster, owner[index]);
+    h.key = houseKey(ctx.seed, sx, sz, index);
+    h.plan = housePlan(ctx, plot.x, plot.z, plot.w, plot.d, v.seed + index * 31u, plot.face,
+                       houseShape(h.role, h.key, villageMaterialsOf(v.style)));
+    return h;
+}
+
 void stampPlan(Chunk& c, const FeatureContext& ctx, const BuildingPlan& plan) {
     // Только своя часть: план обходится в пересечении с чанком, а
     // соседний чанк положит свою.

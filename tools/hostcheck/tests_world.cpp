@@ -5020,31 +5020,41 @@ void testBuildingPlan() {
     const world::BuildingPlan b = world::housePlan(fc, wx, wz, w, d, 12345u, world::Facing::PosZ, shape);
     check(samePlan(a, b) && !a.ops.empty(), "тот же участок и ключ — тот же план");
 
-    const auto whole = planBlocks(a, gen);
-    glm::ivec3 lo{ INT32_MAX }, hi{ INT32_MIN };
-    for (const world::PlanOp& op : a.ops) { lo = glm::min(lo, op.lo); hi = glm::max(hi, op.hi); }
-    const i32 cx0 = (i32)std::floor((f32)lo.x / world::CHUNK_SIZE), cx1 = (i32)std::floor((f32)hi.x / world::CHUNK_SIZE);
-    const i32 cz0 = (i32)std::floor((f32)lo.z / world::CHUNK_SIZE), cz1 = (i32)std::floor((f32)hi.z / world::CHUNK_SIZE);
-    check(cx1 > cx0 && cz1 > cz0, "дом задевает четыре чанка");
-    usize matched = 0, wrong = 0;
-    for (i32 cz = cz0; cz <= cz1; ++cz)
-        for (i32 cx = cx0; cx <= cx1; ++cx) {
-            auto c = std::make_unique<world::Chunk>();
-            c->coord = { cx, 0, cz };
-            world::stampPlan(*c, fc, a);
-            for (const auto& [at, block] : whole) {
-                const auto [x, y, z] = at;
-                if ((i32)std::floor((f32)x / world::CHUNK_SIZE) != cx ||
-                    (i32)std::floor((f32)z / world::CHUNK_SIZE) != cz) continue;
-                if (y < 0 || y >= world::CHUNK_SIZE_Y) continue;
-                ++matched;
-                if (world::feat_util::getWorld(*c, x, y, z) != block) ++wrong;
-            }
-        }
+    // Швы чанков — у дома в один этаж и в два (настил, лестница, проём
+    // над ней, верхние окна; проверяющий шага 5): каждый чанк кладёт
+    // свою часть того же целого.
     char m[160];
-    std::snprintf(m, sizeof(m), "каждый чанк кладёт свою часть того же целого: блоков %zu, расхождений %zu",
-                  matched, wrong);
-    check(matched > 500 && wrong == 0, m);
+    auto seams = [&](const world::BuildingPlan& plan, const char* what) {
+        const auto all = planBlocks(plan, gen);
+        glm::ivec3 lo{ INT32_MAX }, hi{ INT32_MIN };
+        for (const world::PlanOp& op : plan.ops) { lo = glm::min(lo, op.lo); hi = glm::max(hi, op.hi); }
+        const i32 cx0 = (i32)std::floor((f32)lo.x / world::CHUNK_SIZE), cx1 = (i32)std::floor((f32)hi.x / world::CHUNK_SIZE);
+        const i32 cz0 = (i32)std::floor((f32)lo.z / world::CHUNK_SIZE), cz1 = (i32)std::floor((f32)hi.z / world::CHUNK_SIZE);
+        usize matched = 0, wrong = 0;
+        for (i32 cz = cz0; cz <= cz1; ++cz)
+            for (i32 cx = cx0; cx <= cx1; ++cx) {
+                auto c = std::make_unique<world::Chunk>();
+                c->coord = { cx, 0, cz };
+                world::stampPlan(*c, fc, plan);
+                for (const auto& [at, block] : all) {
+                    const auto [x, y, z] = at;
+                    if ((i32)std::floor((f32)x / world::CHUNK_SIZE) != cx ||
+                        (i32)std::floor((f32)z / world::CHUNK_SIZE) != cz) continue;
+                    if (y < 0 || y >= world::CHUNK_SIZE_Y) continue;
+                    ++matched;
+                    if (world::feat_util::getWorld(*c, x, y, z) != block) ++wrong;
+                }
+            }
+        std::snprintf(m, sizeof(m), "%s: дом задевает четыре чанка, каждый кладёт свою часть того же "
+                      "целого — блоков %zu, расхождений %zu", what, matched, wrong);
+        check(cx1 > cx0 && cz1 > cz0 && matched > 500 && wrong == 0, m);
+    };
+    seams(a, "дом в один этаж");
+    const world::BuildingPlan two = world::housePlan(fc, wx, wz, w, d, 12345u, world::Facing::PosZ,
+                                                     world::houseShape(world::Household::Elder, 0x51u, kit));
+    check(two.rooms.size() == 2, "дом старосты на участке 9 × 7 — в два этажа");
+    seams(two, "дом в два этажа");
+    const auto whole = planBlocks(a, gen);
 
     // Кровля закрывает дом: над каждой клеткой внутри стен верхний блок
     // плана — кровля, а не воздух под открытым небом.
@@ -6661,6 +6671,26 @@ void testPropCatalog() {
 // дверь, к каждой мебели есть проход; место вещи — по каталогу;
 // число вещей ограничено; дома одного хозяина различаются составом.
 // ------------------------------------------------------------
+
+/// Комната во весь участок дома деревни — для проверок обстановки одной
+/// комнатой: пол внутри стен, клетка за дверью. У генератора комнаты —
+/// из плана дома (world::villageHouse); прежде это была world::roomOf,
+/// которую звали только проверки (проверяющий шага 5).
+static world::Room roomOfPlot(const world::VillagePlot& p, i32 floorY) {
+    world::Room r;
+    r.x = p.x + 1;
+    r.z = p.z + 1;
+    r.w = p.w - 2;
+    r.d = p.d - 2;
+    r.floorY = floorY;
+    switch (p.face) {
+        case world::Facing::NegZ: r.doorX = p.doorX;       r.doorZ = r.z;           break;
+        case world::Facing::PosZ: r.doorX = p.doorX;       r.doorZ = r.z + r.d - 1; break;
+        case world::Facing::NegX: r.doorX = r.x;           r.doorZ = p.doorZ;       break;
+        default:                  r.doorX = r.x + r.w - 1; r.doorZ = p.doorZ;       break;
+    }
+    return r;
+}
 void testHouseInteriors() {
     group("интерьеры: обстановка по хозяину, проход, места по каталогу, хозяин дома");
     using namespace world;
@@ -6743,15 +6773,15 @@ void testHouseInteriors() {
             const VillagePlot& p = plots[i];
             if (!p.built) continue;   // участок без дома: хозяин живёт, как без дома
             ++houses;
-            const Household role = houseRole(roster, owner[i]);
+            // Комнаты — из плана дома тем же правилом, что у генератора
+            // (villageHouse): у дома в два этажа их две, у задней стороны —
+            // лестница (Room::open), у нижней — клетка перед ней (Room::exit).
+            const VillageHouse vh = villageHouse(FeatureContext{ &gen, SEED }, cell.v, cell.sx, cell.sz,
+                                                 p, i, roster, owner);
+            const Household role = vh.role;
             ++perRole[(u32)role];
-            const u64 key = houseKey(SEED, cell.sx, cell.sz, i);
-            // Комнаты — из плана дома, как у генератора (stampVillage): у
-            // дома в два этажа их две, у задней стороны — лестница
-            // (Room::open), у нижней — клетка перед ней (Room::exit).
-            const BuildingPlan house = housePlan(FeatureContext{ &gen, SEED }, p.x, p.z, p.w, p.d,
-                                                 cell.v.seed + i * 31u, p.face,
-                                                 houseShape(role, key, villageMaterialsOf(cell.v.style)));
+            const u64 key = vh.key;
+            const BuildingPlan& house = vh.plan;
             bool bed = false, hallBed = false, sign = false;
             u32 houseProps = 0, mix = 0;
             u32 count[PROP_COUNT] = {};
@@ -6960,7 +6990,7 @@ void testHouseInteriors() {
         p.x = 0; p.z = 0; p.w = 8; p.d = 8; p.face = Facing::NegZ; p.doorX = 3; p.doorZ = -1;
         p.built = true;
         PlacedProp a[HOUSE_PROPS_MAX];
-        const u32 na = furnishPlan(roomOf(p, 64), Household::Store, VillageStyle::Farmstead, 77, a);
+        const u32 na = furnishPlan(roomOfPlot(p, 64), Household::Store, VillageStyle::Farmstead, 77, a);
         bool bed = false, goods = false;
         for (u32 k = 0; k < na; ++k) {
             bed |= a[k].block == PROP_BED;
@@ -6973,9 +7003,9 @@ void testHouseInteriors() {
         int hearthWood = 0, hearthFarm = 0;
         for (u64 key = 1; key <= 200; ++key) {
             PlacedProp b[HOUSE_PROPS_MAX];
-            const u32 nw = furnishPlan(roomOf(p, 64), Household::Hunter, VillageStyle::Woodland, key, b);
+            const u32 nw = furnishPlan(roomOfPlot(p, 64), Household::Hunter, VillageStyle::Woodland, key, b);
             for (u32 k = 0; k < nw; ++k) hearthWood += b[k].block == PROP_HEARTH;
-            const u32 nf = furnishPlan(roomOf(p, 64), Household::Hunter, VillageStyle::Farmstead, key, b);
+            const u32 nf = furnishPlan(roomOfPlot(p, 64), Household::Hunter, VillageStyle::Farmstead, key, b);
             for (u32 k = 0; k < nf; ++k) hearthFarm += b[k].block == PROP_HEARTH;
         }
         std::snprintf(m, sizeof(m), "уклад тянет к своему: очаг у охотника в лесной %d из 200, в хлебной %d",
@@ -6989,7 +7019,7 @@ void testHouseInteriors() {
             std::vector<u32> sets;
             for (u64 key = 1; key <= 64; ++key) {
                 PlacedProp b[HOUSE_PROPS_MAX];
-                const u32 nb = furnishPlan(roomOf(p, 64), (Household)r, VillageStyle::Stonemason, key, b);
+                const u32 nb = furnishPlan(roomOfPlot(p, 64), (Household)r, VillageStyle::Stonemason, key, b);
                 u32 count[PROP_COUNT] = {};
                 for (u32 k = 0; k < nb; ++k) ++count[b[k].block - PROP_TABLE];
                 u32 mix = 0;
@@ -7181,16 +7211,17 @@ void testHouseInteriors() {
         i32 owner[VILLAGE_PLOTS_MAX];
         houseOwners(cell.v, n, roster, owner);
         std::vector<world::TerrainGenerator::Column> cols;
-        const VillageMaterials kit = villageMaterialsOf(cell.v.style);
         for (u32 i = 0; i < n; ++i) {
             const VillagePlot& p = plots[i];
             if (!p.built) continue;
-            // Комнаты — из плана дома, как у генератора (stampVillage):
-            // у дома в два этажа их две, и обставлены они по-своему.
-            const Household role = houseRole(roster, owner[i]);
-            const u64 key = houseKey(SEED, cell.sx, cell.sz, i);
-            const BuildingPlan house = housePlan(FeatureContext{ &gen, SEED }, p.x, p.z, p.w, p.d,
-                                                 cell.v.seed + i * 31u, p.face, houseShape(role, key, kit));
+            // Комнаты — из плана дома тем же правилом, что у генератора
+            // (villageHouse): у дома в два этажа их две, и обставлены они
+            // по-своему.
+            const VillageHouse vh = villageHouse(FeatureContext{ &gen, SEED }, cell.v, cell.sx, cell.sz,
+                                                 p, i, roster, owner);
+            const Household role = vh.role;
+            const u64 key = vh.key;
+            const BuildingPlan& house = vh.plan;
             for (u32 r = 0; r < (u32)house.rooms.size(); ++r) {
                 PlacedProp pl[HOUSE_PROPS_MAX];
                 const u32 np = furnishPlan(house.rooms[r].room, role, cell.v.style, roomKey(key, r), pl,

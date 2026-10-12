@@ -75,7 +75,7 @@ enum class RoofForm : u8 {
 
 /// Что роль хозяина и ключ дома решают об облике: форма, высота,
 /// пристройки, проёмы, материалы, этажи. Дом в один этаж — одна
-/// комната, та же, что у участка (roomOf).
+/// комната во весь участок внутри стен.
 struct HouseShape {
     i32      wallH = 4;            ///< стены, блоков
     RoofForm roofForm = RoofForm::Gable;
@@ -115,6 +115,19 @@ HouseShape houseShape(Household role, u64 key, const VillageMaterials& kit);
 /// (§2.8); комнаты — в BuildingPlan::rooms.
 BuildingPlan housePlan(const FeatureContext& ctx, i32 wx, i32 wz, i32 w, i32 d, u32 rng,
                        Facing face, const HouseShape& shape);
+
+/// Дом деревни на участке `plot` раскладки (villagePlots): хозяин,
+/// ключ дома и план. Одно правило для генератора, проверок и замеров —
+/// прежде его повторяли четыре места. `roster`, `owner` — из
+/// villageRoster и houseOwners той же деревни; (sx, sz) — её ячейка.
+struct VillageHouse {
+    Household    role = Household::Farmer;
+    u64          key = 0;
+    BuildingPlan plan;
+};
+VillageHouse villageHouse(const FeatureContext& ctx, const VillageSite& v, i32 sx, i32 sz,
+                          const VillagePlot& plot, u32 index,
+                          const std::vector<Household>& roster, const i32 owner[]);
 
 /// Пол дома на участке: земля после рек в его середине. Одна на план
 /// дома и раскладку деревни, которая по нему выбирает место.

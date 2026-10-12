@@ -153,7 +153,7 @@ void houseOwners(const VillageSite& v, u32 n, const std::vector<Household>& rost
 // ============================================================
 //
 // Комната — сетка W x D клеток пола внутри стен (у домов деревни — от
-// 3 x 3 до 6 x 6, у комнаты вообще — до ROOM_MAX). Вещи ставятся группами — «где спать», «где есть»,
+// 4 x 2 до 8 x 8 по плану дома, у комнаты вообще — до ROOM_MAX). Вещи ставятся группами — «где спать», «где есть»,
 // «рабочее место» — и каждая группа ставится целиком или не ставится
 // вовсе: стол без стула для еды, стул без стола — россыпь, а не
 // обстановка. После группы — проверка прохода: от двери до каждой
@@ -266,8 +266,8 @@ static_assert(groupsValid(), "таблица групп интерьеров");
 
 /// Что в доме по хозяину: обязательные группы и из чего добрать.
 /// Обязательные ставятся по порядку: где спать, рабочее место — по
-/// ним видно, чей дом, — потом остальное; в тесной комнате 3 x 3 до
-/// стола у селянина может и не дойти.
+/// ним видно, чей дом, — потом остальное; в тесной комнате до стола у
+/// селянина может и не дойти.
 struct RolePlan {
     Group base[3];
     u8    nBase;
@@ -406,7 +406,8 @@ u32 candidates(const Planner& pl, Spot spot, u32 turn, i32 cu[], i32 cv[]) {
     i32 au[GRID * GRID], av[GRID * GRID];
     u32 k = 0;
     // Только у стены: клетки у стороны без стены (лестница) — не
-    // «у стены» и не угол, туда встают лишь «посреди».
+    // «у стены» и не угол, а в середину (внутренние клетки) не входят:
+    // туда не встаёт ничего — это проход вдоль лестницы.
     auto add = [&](i32 u, i32 v, bool wallOnly = true) {
         if (!pl.freeAt(u, v)) return;
         if (wallOnly && !pl.byWall(u, v)) return;
@@ -516,22 +517,6 @@ bool placeGroup(Planner& pl, Group g, u64 key, u32 what) {
 }
 
 } // namespace
-
-Room roomOf(const VillagePlot& p, i32 floorY) {
-    Room r;
-    r.x = p.x + 1;
-    r.z = p.z + 1;
-    r.w = p.w - 2;
-    r.d = p.d - 2;
-    r.floorY = floorY;
-    switch (p.face) {
-        case Facing::NegZ: r.doorX = p.doorX;       r.doorZ = r.z;           break;
-        case Facing::PosZ: r.doorX = p.doorX;       r.doorZ = r.z + r.d - 1; break;
-        case Facing::NegX: r.doorX = r.x;           r.doorZ = p.doorZ;       break;
-        default:           r.doorX = r.x + r.w - 1; r.doorZ = p.doorZ;       break;
-    }
-    return r;
-}
 
 u32 furnishPlan(const Room& room, Household role, VillageStyle style, u64 key,
                 PlacedProp out[HOUSE_PROPS_MAX], RoomUse use) {

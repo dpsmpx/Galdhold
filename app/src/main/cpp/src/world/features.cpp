@@ -1096,7 +1096,6 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
     const i32 wy = ctx.terrain->surfaceHeight(cx, cz);
 
     const u32 h = L.seed;
-    const VillagePlan plan = villagePlanFor(villageStyleOf(h));
 
     // Раскладка домов и улиц считается ОДИН раз и переиспользуется:
     // дорожки, утварь и сами дома обязаны знать одни и те же места. Её
@@ -1252,18 +1251,13 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
     stampCraftYard(c, ctx, cx, cz, h, onRoad);
     for (i32 i = 0; i < plotCount; ++i) {
         if (!plots[i].built) continue;
-        const VillagePlot& p = plots[i];
-        // Облик — по хозяину и ключу дома (houseShape): кузня, лавка,
-        // караульня и амбар видны снаружи, а не только с порога.
-        const Household role = houseRole(roster, owner[i]);
-        const u64 key = houseKey(ctx.seed, sx, sz, (u32)i);
-        const BuildingPlan house = housePlan(ctx, p.x, p.z, p.w, p.d, h + (u32)i * 31u,
-                                             p.face, houseShape(role, key, plan.kit));
-        stampPlan(c, ctx, house);
+        const VillageHouse house = villageHouse(ctx, site, sx, sz, plots[i], (u32)i, roster, owner);
+        stampPlan(c, ctx, house.plan);
         // Каждая комната — своему назначению: у дома в два этажа внизу и
         // наверху разное (BuildingPlan::rooms).
-        for (u32 r = 0; r < (u32)house.rooms.size(); ++r)
-            furnishRoom(c, house.rooms[r].room, role, site.style, roomKey(key, r), house.rooms[r].use);
+        for (u32 r = 0; r < (u32)house.plan.rooms.size(); ++r)
+            furnishRoom(c, house.plan.rooms[r].room, house.role, site.style, roomKey(house.key, r),
+                        house.plan.rooms[r].use);
     }
 }
 
