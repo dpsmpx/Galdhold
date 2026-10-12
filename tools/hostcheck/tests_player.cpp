@@ -391,6 +391,24 @@ void testPickupLandsOnTable() {
                           tf ? (double)tf->position.z : 0.0, x0 + 2, x0 + 3, (double)(feet + 1.f));
             check(tf && tf->position.x >= (f32)(x0 + 2) && tf->position.x <= (f32)(x0 + 3) &&
                       std::fabs(tf->position.y - (feet + 1.f)) < 0.05f, m);
+
+            // Полого — вскользь над самой столешницей: шаг кадра почти
+            // горизонтален (dir.y ≈ −0.16). Прежнее «пол только при
+            // dir.y < −0.3» принимало столешницу за стену: предмет висел
+            // в сотой доле блока над ней, не ложась (onGround так и не
+            // наступал), со скоростью броска. Бросок выше этого не ловил —
+            // он приходит на столешницу круто (dir.y ≈ −0.96).
+            const ecs::Entity g = items::spawnPickup(reg, glm::vec3((f32)x0 + 2.05f, feet + 1.05f, (f32)z0 + 0.5f),
+                                                     st, glm::vec3(8.f, 0.f, 0.f));
+            for (int i = 0; i < 180; ++i)
+                items::updatePickups(wd, reg, sim::one({ ecs::Entity{}, glm::vec3(1000.f, 0.f, 1000.f) }), 1.f / 60.f);
+            const auto* tg = reg.get<ecs::Transform>(g);
+            const auto* pg = reg.get<items::ItemPickup>(g);
+            std::snprintf(m, sizeof(m), "вскользь — тоже лёг на столешницу: (%.2f %.2f %.2f), лежит %d",
+                          tg ? (double)tg->position.x : 0.0, tg ? (double)tg->position.y : 0.0,
+                          tg ? (double)tg->position.z : 0.0, pg && pg->onGround ? 1 : 0);
+            check(tg && pg && pg->onGround && tg->position.x >= (f32)(x0 + 2) &&
+                      tg->position.x <= (f32)(x0 + 3) && std::fabs(tg->position.y - (feet + 1.f)) < 0.05f, m);
         }
     }
     jobs::gJobs.stop();
