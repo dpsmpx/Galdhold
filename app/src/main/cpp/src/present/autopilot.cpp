@@ -325,15 +325,21 @@ void Autopilot::lay(player::Player& hero, f32 dt, PilotOutput& out) {
 void Autopilot::duel(world::ChunkManager& world, ecs::Registry& reg, player::Player& hero, f32 local, f32 dt,
                      PilotOutput& out) {
     select(hero, SLOT_SWORD, out);
-    // Позвать тварь — заранее, ещё в перелёте камеры: ей идти к герою.
-    if (!foeCalled_ && local > -5.f) {
+    // Позвать тварь, когда герой на месте: позванная загодя, она
+    // доставалась страже деревни, пока он шёл. Не дошёл к началу кадра —
+    // всё равно звать: бой нужен в кадре.
+    const glm::vec3 at = hero.controller.state().position;
+    const bool there = glm::length(glm::vec2(at.x, at.z) - DUEL_HERO) < 3.f;
+    if (!foeCalled_ && (there || local > 0.f)) {
         out.callFoe = true;
         out.foeAt = glm::vec3(DUEL_FOE.x, 0.f, DUEL_FOE.y);
         foeCalled_ = true;
     }
-    sprint_ = false;   // к поединку — шагом: силы нужны на удары
     const bool alive = foe_.valid() && reg.alive(foe_) &&
                        !(reg.get<ecs::AIAgent>(foe_) && reg.get<ecs::AIAgent>(foe_)->state == ecs::AIAgent::Dead);
+    // К месту — бегом, как ко всякому месту; к твари — шагом: силы
+    // нужны на удары.
+    sprint_ = !alive;
     if (!alive) {
         walkTo(world, hero, DUEL_HERO, dt, out.cmd);
         return;
