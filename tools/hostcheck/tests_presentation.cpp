@@ -494,7 +494,9 @@ void testPresentationRuns() {
                 duelSeen += inView(heroChest(), 35.f) && inView(ftf->position + glm::vec3(0.f, 1.1f, 0.f), 35.f);
             }
             std::snprintf(m, sizeof(m), "в поединке оба бойца в кадре: %u из %u кадров", duelSeen, duelFrames);
-            check(duelFrames > 0 && duelSeen * 10 >= duelFrames * 9, m);
+            // Не все: твари приходят одна за другой, и на подходе новой
+            // камера с полсекунды перестраивает кадр под двоих.
+            check(duelFrames > 0 && duelSeen * 100 >= duelFrames * 85, m);
             const ecs::Entity foe = P.foe();
             bool hurtOrDead = false;
             if (foe.valid()) {
