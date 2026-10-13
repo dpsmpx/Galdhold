@@ -227,7 +227,8 @@ public:
     /// точке цели, без роста, покачивания, тряски и столкновения с
     /// миром — путь проложен заранее. Модель героя при этом видна:
     /// камера не в его глазах, а в стороне, как в третьем лице.
-    void setCinematic(bool on) { if (!debugCamera_) cinematic_ = on; }
+    /// Стрела после ролика и прибитой камеры — сразу на место (boom_).
+    void setCinematic(bool on) { if (!debugCamera_) { cinematic_ = on; boom_ = -1.f; } }
     bool cinematic() const     { return cinematic_; }
     /// Где стоит камера от третьего лица: метров от опорной точки вдоль
     /// взгляда (сглаженная стрела followTarget). Меньше нуля — не
@@ -283,6 +284,7 @@ public:
     /// поставить рост глаз позже, и сцена тихо разъезжается.
     void setDebugCamera(const glm::vec3& eye, f32 yaw, f32 pitch) {
         debugCamera_ = true;
+        boom_        = -1.f;
         position_    = eye;
         targetPos_   = eye;
         yaw_         = yaw;
@@ -305,10 +307,10 @@ public:
     /// при плавно идущем повороте — дёргалась (поручение автора 13
     /// октября 2026). `dt` — шаг кадра: стрела отходит от стены плавно.
     void followTarget(world::VoxelWorld& world, const glm::vec3& aimDir, f32 dt = 0.f) {
-        // Прибитую камеру не двигает никто; камера ролика стоит там, куда
-        // её поставили. Стрела после них — сразу на место.
-        if (debugCamera_) { boom_ = -1.f; return; }
-        if (cinematic_) { position_ = targetPos_; boom_ = -1.f; return; }
+        // Прибитую камеру не двигает никто.
+        if (debugCamera_) return;
+        // Камера ролика стоит там, куда её поставили.
+        if (cinematic_) { position_ = targetPos_; return; }
 
         /// Сглаженная цель (чуть выше ступней для третьего лица)
         glm::vec3 pivot = targetPos_ + glm::vec3(0, thirdOff_, 0);
