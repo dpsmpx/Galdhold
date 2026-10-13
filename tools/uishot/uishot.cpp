@@ -245,6 +245,8 @@ struct Opts {
     i32  spread = 0;
     /// Станок рядом — для экрана ремесла (0 — на ходу).
     int  station = 0;
+    /// Житель под прицелом: подсказка «Говорить» с этим именем.
+    std::string talk;
     /// Прокрутка списка ремесла, в пикселях: строка на полпути
     /// показывает, как список обрезается сверху и снизу.
     f32  scroll = 0.f;
@@ -483,6 +485,7 @@ int main(int argc, char** argv) {
         else if (k == "--shelf")  o.shelf = true;
         else if (k == "--spread") o.spread = std::atoi(next());
         else if (k == "--station") o.station = std::atoi(next());
+        else if (k == "--talk")   o.talk = next();
         else if (k == "--scroll") o.scroll = (f32)std::atof(next());
         else if (k == "--fill")   o.targetFill = (f32)std::atof(next());
         else if (k == "--ghost")  o.targetGhost = (f32)std::atof(next());
@@ -753,6 +756,7 @@ int main(int argc, char** argv) {
     }
     if (o.select >= 0) sys.selectedInvSlot = o.select;
     if (o.station > 0) sys.nearbyStation = (crafting::StationType)o.station;
+    if (!o.talk.empty()) sys.lookTalk = o.talk;
     if (o.shelf) {
         if (!reg.get<books::Library>(pl.entity())) reg.add(pl.entity(), books::Library{});
         reg.get<books::Library>(pl.entity())->add(books::BOOK_RECIPES);
@@ -949,6 +953,10 @@ int main(int argc, char** argv) {
     }
     if (o.scroll > 0.f && o.screen == ui::Screen::Settings) {
         sys.scrollSettingsTo(o.scroll);
+        sys.buildFrame(pl, wd, 60.f);
+    }
+    if (o.scroll > 0.f && o.screen == ui::Screen::InputBinds) {
+        sys.bindsScroll.offset = std::min(sys.bindsScroll.maxOffset, o.scroll);
         sys.buildFrame(pl, wd, 60.f);
     }
     if (o.scroll > 0.f && (o.screen == ui::Screen::Worlds || o.screen == ui::Screen::SaveLoad)) {
