@@ -5,6 +5,7 @@
 #include "mesh_builder.h"
 #include "../world/block.h"
 
+#include <algorithm>
 #include <vector>
 
 namespace render {
@@ -39,9 +40,10 @@ void emitQuad(const world::Quad& q, const world::BlockDef& def,
     const u32 rgba = def.faceColor(q.v0.face);
     const u8 cr = (u8)(rgba >> 24), cg = (u8)(rgba >> 16);
     const u8 cb = (u8)(rgba >>  8);
-    const bool waterTop = def.liquid == world::Liquid::Water && q.v0.face == 2;
-    // Top-water alpha is reused as an 8-bit flow payload. The fragment
-    // shader restores the real material alpha, so VoxelVertex stays 8 bytes.
+    const bool waterTop = def.liquid == world::Liquid::Water && q.v0.face == 2 && !forceOpaque;
+    // У верхней грани воды байты цвета везут своё (mesh_builder.h, бит
+    // 30): a — течение, r — толща под углом; цвет и прозрачность воды
+    // шейдер возвращает сам, и вершина остаётся в 8 байтах.
     const u8 ca = forceOpaque ? (u8)255
                               : (waterTop ? q.waterFlow : (u8)(rgba));
 
@@ -60,10 +62,13 @@ void emitQuad(const world::Quad& q, const world::BlockDef& def,
         const u8 c = w[i];
         const glm::vec3& p = corners[c];
         ao[i] = q.ao[c];
+        const u8 r = waterTop ? (u8)(std::min(q.waterDepth[c], world::WATER_DEPTH_MAX) *
+                                     WATER_DEPTH_STEP)
+                              : cr;
         verts.push_back({
             packVoxelPos((u32)p.x, (u32)p.y, (u32)p.z,
-                         q.v0.face, ao[i], q.sky[c], def.colorJitter),
-            cr, cg, cb, ca });
+                         q.v0.face, ao[i], q.sky[c], def.colorJitter, waterTop),
+            r, cg, cb, ca });
     }
 
     // Разрез квада по диагонали. Если затенение углов несимметрично,

@@ -780,6 +780,8 @@ int main(int argc, char** argv) {
     std::vector<render::VoxelVertex> verts;
     std::vector<u32> idx;
     usize totalQuads = 0;
+    // Толщу воды мешер считает для живой воды — как RenderSystem в игре.
+    world::setMeshWaterDepth(gfx.liveWater());
     // Статистика по ВСЕМ чанкам: то, что реально уходит на GPU.
     usize aoHist[4] = {}, skyHist[8] = {}, faceHist[8] = {}, vertTotal = 0;
     usize bySky[6][8] = {};

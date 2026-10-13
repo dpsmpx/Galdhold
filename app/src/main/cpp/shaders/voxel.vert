@@ -55,7 +55,8 @@ layout(location = 0) out vec4      vColor;
 layout(location = 1) out vec3      vWorldPos;
 layout(location = 2) out vec2      vShade;  // x — затенение углов, y — открытость неба
 // Биты 0..2 — индекс грани, 0..5; биты 3..4 — класс крапчатости,
-// 0..3 (см. world::BlockDef::colorJitter).
+// 0..3 (см. world::BlockDef::colorJitter); бит 5 — верхняя грань воды
+// (render::packVoxelPos, бит 30): байты её цвета везут толщу и течение.
 layout(location = 3) out flat uint vInfo;
 
 // Зерно крапчатости, свёрнутое в десять бит.
@@ -83,6 +84,7 @@ void main() {
     uint ao    = (inPacked >> 23) & 3u;
     uint sky   = (inPacked >> 25) & 7u;
     uint jit   = (inPacked >> 28) & 3u;
+    uint waterTop = (inPacked >> 30) & 1u;
 
     vec3 world = pc.chunkOrigin.xyz + local;
     gl_Position = cam.viewProj * vec4(world, 1.0);
@@ -90,7 +92,7 @@ void main() {
     vColor    = inColor;
     vWorldPos = world;
     vShade    = vec2(float(ao) * (1.0 / 3.0), float(sky) * (1.0 / 7.0));
-    vInfo     = face | (jit << 3);
+    vInfo     = face | (jit << 3) | (waterTop << 5);
     uint seed = uint(cam.wind.w);
     vSeed     = (seed ^ (seed / 1024u) ^ (seed / 1048576u)) & 1023u;
 }

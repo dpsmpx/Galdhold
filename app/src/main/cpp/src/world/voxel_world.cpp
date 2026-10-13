@@ -377,6 +377,17 @@ std::vector<MeshReady> VoxelWorld::pollMeshesReady(usize maxCount) {
     return out;
 }
 
+void VoxelWorld::remeshAll() {
+    std::vector<ChunkCoord> coords;
+    {
+        auto lk = mapShared();
+        coords.reserve(chunks_.size());
+        for (const auto& [coord, chunk] : chunks_)
+            if (chunk && chunk->generated.load(std::memory_order_acquire)) coords.push_back(coord);
+    }
+    for (const ChunkCoord& c : coords) enqueueMesh(c);
+}
+
 void VoxelWorld::requeueMesh(const std::shared_ptr<Chunk>& chunk) {
     if (!chunk) return;
     if (chunk->removed.load(std::memory_order_acquire)) return;

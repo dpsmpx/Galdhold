@@ -240,13 +240,21 @@ highp float pow64(highp float x) { return pow8(pow8(x)); }
 // без лишних выборок. Октава гаснет, когда её волна мельче двух
 // пикселей (footprint — блоков в пикселе), — иначе вдали рябь мерцает.
 
-// Случайное 0..1 у узла сетки — целым смешиванием: на любом GPU одно.
-highp float waterHash(highp ivec2 c) {
-    highp uint h = uint(c.x) * 0x8DA6B343u ^ uint(c.y) * 0xD8163841u;
-    h ^= h >> 13;
-    h *= 0x2C1B3C6Du;
-    h ^= h >> 16;
-    return float(h & 0xFFFFu) * (1.0 / 65535.0);
+// Случайное 0..1 у узла сетки. Те же правила, что у jitterHash: узел
+// сводится к 0..255 ещё во float, и ни одно промежуточное целое не
+// выходит за шестнадцать бит — на устройстве int бывает 16-битным.
+// Шум повторяется через 256 узлов: при частоте 1–3 волны на блок это
+// сотня блоков и больше, глазу на воде не видно.
+highp float waterHash(highp vec2 c) {
+    highp uint x = uint(mod(c.x, 256.0)) & 255u;
+    highp uint y = uint(mod(c.y, 256.0)) & 255u;
+    // 255 * (31 + 57) + 11 = 22451
+    highp uint h = x * 31u + y * 57u + 11u;
+    // 1023 * 61 + 13 = 62416
+    h = ((h & 1023u) ^ (h / 1024u)) * 61u + 13u;
+    // 1023 * 37 + 7 = 37858
+    h = ((h & 1023u) ^ ((h & 1023u) / 32u)) * 37u + 7u;
+    return float(h & 255u) * (1.0 / 255.0);
 }
 
 // Шум значений: x — значение 0..1, yz — его наклон по аргументу.
@@ -255,11 +263,10 @@ highp vec3 waterNoise(highp vec2 q) {
     highp vec2 f = q - i;
     highp vec2 u = f * f * (3.0 - 2.0 * f);
     highp vec2 du = 6.0 * f * (1.0 - f);
-    highp ivec2 c = ivec2(i);
-    highp float a = waterHash(c);
-    highp float b = waterHash(c + ivec2(1, 0));
-    highp float d = waterHash(c + ivec2(0, 1));
-    highp float e = waterHash(c + ivec2(1, 1));
+    highp float a = waterHash(i);
+    highp float b = waterHash(i + vec2(1.0, 0.0));
+    highp float d = waterHash(i + vec2(0.0, 1.0));
+    highp float e = waterHash(i + vec2(1.0, 1.0));
     highp float k1 = b - a, k2 = d - a, k3 = a - b - d + e;
     return vec3(a + k1 * u.x + k2 * u.y + k3 * u.x * u.y,
                 du * vec2(k1 + k3 * u.y, k2 + k3 * u.x));
@@ -520,10 +527,17 @@ void main() {
     float fade = clamp(1.0 - w * 2.5, 0.0, 1.0);        // клетка мельче пикселя
     float bevel = mix(1.0, mix(0.82, 1.0, edge), fade);
 
+    // Верхняя грань воды (мешер, бит 30 вершины): её цвет — WATER_RGB,
+    // а байты цвета вершины везут другое — r толщу воды под углом, a
+    // течение (render::VoxelVertex).
+    const vec3 WATER_RGB = vec3(58.0, 117.0, 188.0) / 255.0;
+    const float WATER_ALPHA = 160.0 / 255.0;
+    const bool waterTop = (vInfo & 32u) != 0u;
+
     // Цвет грани: материал, крапчатость его блока, освещённость грани
     // и фаска. От МЕСТА ФРАГМЕНТА по-прежнему не зависит ничего:
     // крапчатость меняется только от вокселя к вокселю.
-    vec3 base = clamp(vColor.rgb * blockTint(vWorldPos, N,
+    vec3 base = clamp((waterTop ? WATER_RGB : vColor.rgb) * blockTint(vWorldPos, N,
                                              (vInfo >> 3) & 3u, vSeed),
                       0.0, 1.0);
     vec3 albedo = toLinear(base) * (FACE_LIGHT[face] * bevel);
@@ -583,8 +597,9 @@ void main() {
     // ПОВЕРХНОСТЬ ВОДЫ
     //
     // Альфа верхней грани воды несёт 8 бит течения, их пишет мешер:
-    // биты 0..2 — направление, 3..5 — скорость, 6..7 — бурление.
-    // Прозрачность материала возвращается после освещения.
+    // биты 0..2 — направление, 3..5 — скорость, 6..7 — бурление;
+    // красный — толщу воды под углом грани, блоков × 25. Прозрачность
+    // материала возвращается после освещения.
     //
     // Полос по воде нет (решение автора 13 октября 2026, Р15): гладь с
     // бликом солнца и отражением неба. С «Живой водой» (тумблер
@@ -595,12 +610,14 @@ void main() {
     // отражение, а не цвет материала: правило о постоянном цвете блока
     // (шапка файла) держится. Без текстур и без работы процессора —
     // шум по мировым координатам и времени.
+    //
+    // С живой водой у неё ещё и толща (решение автора 13 октября
+    // 2026): чем длиннее путь взгляда сквозь воду до дна, тем меньше
+    // дна видно и тем больше синей толщи — на 1–2 блоках дно ясное, на
+    // 4–5 видно вполовину, к 10 пропадает. Путь — толща под гранью,
+    // делённая на крутизну взгляда: вкось дно прячется раньше.
     // ------------------------------------------------------------
-    const vec3 WATER_RGB = vec3(58.0, 117.0, 188.0) / 255.0;
-    const float WATER_ALPHA = 160.0 / 255.0;
-    const bool waterTop =
-        face == 2u &&
-        all(lessThan(abs(vColor.rgb - WATER_RGB), vec3(0.002)));
+    float waterAlpha = WATER_ALPHA;
     // Сколько мира в пикселе: мельче — рябь гаснет, иначе вдали вода
     // мерцала бы. Производная — вне ветвления по фрагменту.
     highp float footprint = length(fwidth(vWorldPos.xz));
@@ -615,10 +632,18 @@ void main() {
                 uint flowMeta = uint(clamp(vColor.a * 255.0 + 0.5, 0.0, 255.0));
                 highp float flow = float((flowMeta >> 3) & 7u) * (1.0 / 7.0);
                 highp float turb = float((flowMeta >> 6) & 3u) * (1.0 / 3.0);
-                LiveWater w = liveWater(vWorldPos.xz, int(flowMeta & 7u), flow, turb,
-                                        cam.wind.xy, cam.wind.z, footprint);
-                Nw = normalize(vec3(-w.slope.x, 1.0, -w.slope.y));
-                foam = w.foam;
+                LiveWater lw = liveWater(vWorldPos.xz, int(flowMeta & 7u), flow, turb,
+                                         cam.wind.xy, cam.wind.z, footprint);
+                Nw = normalize(vec3(-lw.slope.x, 1.0, -lw.slope.y));
+                foam = lw.foam;
+
+                // Толща: дно уходит, вода темнеет до своего глубокого цвета.
+                const vec3 DEEP_RGB = vec3(16.0, 50.0, 92.0) / 255.0;
+                highp float depth = vColor.r * (255.0 / 25.0);
+                highp float path = depth / max(V.y, 0.25);
+                float murk = smoothstep(0.0, 10.0, float(path));
+                lit = mix(lit, toLinear(DEEP_RGB) * (ambient + sun * 0.6 + torch), murk);
+                waterAlpha = mix(WATER_ALPHA, 1.0, murk);
             }
             highp vec3 H = normalize(V + cam.sunDir.xyz);
             highp float spec = pow64(max(dot(Nw, H), 0.0)) * sunUp * shadow;
@@ -656,7 +681,7 @@ void main() {
     highp float sunMix  = clamp(pow8(sunAmt) * 0.30 * above, 0.0, 1.0);
     vec3        fogColor = mix(skyLin, sunTint, float(sunMix));
 
-    const float outAlpha = waterTop ? WATER_ALPHA : vColor.a;
+    const float outAlpha = waterTop ? waterAlpha : vColor.a;
     outColor = vec4(clamp(brightness(toSrgb(mix(lit, fogColor, float(fogAmt)))),
                           0.0, 1.0), outAlpha);
 }
