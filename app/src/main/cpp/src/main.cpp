@@ -513,6 +513,8 @@ struct Engine final : platform::App {
     i32  navKey_ = controls::NAV_NONE;
     controls::MenuNavRepeat navRepeat_{};
     bool shiftHeld_ = false;
+    /// Левый Alt зажат: колесо двигает камеру, а не пояс.
+    bool altHeld_ = false;
 
     bool evJump_    = false;
     bool evBreak_   = false;
@@ -3916,7 +3918,9 @@ struct Engine final : platform::App {
                 saveWorld();
         }
         hasFocus = gained;
-        if (!gained) { releaseMouseButtons(); releaseHeldActions(); }
+        // Alt+Tab уводит окно раньше, чем Alt отпущен: отпускания оно уже
+        // не увидит, и колесо осталось бы на камере.
+        if (!gained) { releaseMouseButtons(); releaseHeldActions(); altHeld_ = false; }
         updateRunning();
     }
 
@@ -4024,10 +4028,17 @@ struct Engine final : platform::App {
         if (!ui) return;
         // В меню колесо листает список под курсором.
         if (ui->wheelScroll(dy)) return;
-        // Колесо в игре — по поясу, тем же действием, что касание ячейки.
+        // Колесо в игре — по поясу, тем же действием, что касание ячейки;
+        // с левым Alt — дальность камеры, как щипок на телефоне (решение
+        // автора 13 октября 2026), и она запоминается так же.
         if (!player || ui->atMainMenu || ui->screen != ui::Screen::Hud) return;
         const i32 steps = wheel_.take(dy);
         if (steps == 0) return;
+        if (altHeld_) {
+            player->wheelCamera(steps);
+            cfg::settings().cameraDistance = player->thirdPersonDistance;
+            return;
+        }
         const auto* inv = player->inventory();
         if (!inv) return;
         player::ScreenAction a;
@@ -4043,6 +4054,7 @@ struct Engine final : platform::App {
     bool onKeyboard(platform::KeyCode k, bool down) override {
         noteNonTouchInput();
         if (k == platform::KeyCode::LShift || k == platform::KeyCode::RShift) shiftHeld_ = down;
+        if (k == platform::KeyCode::LAlt) altHeld_ = down;
         // Экран «Клавиши и кнопки» ждёт клавишу — она его, вся, даже F11
         // и Esc: закреплённую он отклонит с подписью, Esc — отмена.
         if (ui && ui->bindCaptureActive()) {
@@ -4191,6 +4203,8 @@ struct Engine final : platform::App {
             case A::Inventory: if (down) toggleScreen(ui::Screen::Inventory); break;
             case A::Quests:    if (down) toggleScreen(ui::Screen::QuestLog);  break;
             case A::Pause:     if (down && ui) ui->togglePause();             break;
+            // Тем же переключателем, что экранная кнопка камеры.
+            case A::CameraView: touch.injectGamepadButton(btnCamera_, down);   break;
             default:
                 if (down && a >= A::Hotbar1 && a <= A::Hotbar9)
                     hotbarKey((u32)a - (u32)A::Hotbar1);

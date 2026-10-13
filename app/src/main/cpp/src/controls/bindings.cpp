@@ -46,6 +46,8 @@ constexpr ActionDef DEFS[ACTION_COUNT] = {
     { "inventory",    "Bag",          K::I,     false, P::PadA },
     { "quests",       "Quest log",    K::J,     false, P::PadA },
     { "pause",        "Pause",        K::P,     false, P::PadA },
+    // Первое или третье лицо сразу (решение автора 13 октября 2026).
+    { "camera_view",  "Camera view",  K::F5,    false, P::PadA },
     { "belt_1",       "Belt slot 1",  K::Num1,  false, P::PadA },
     { "belt_2",       "Belt slot 2",  K::Num2,  false, P::PadA },
     { "belt_3",       "Belt slot 3",  K::Num3,  false, P::PadA },

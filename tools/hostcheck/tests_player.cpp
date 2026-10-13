@@ -819,6 +819,29 @@ void testJoystickZoneAndPinch() {
               pl.thirdPersonDistance == player::Player::CAM_DIST_MIN,
               "отдаление от первого лица выводит в третье, на метр");
 
+        // Колесо с левым Alt (решение автора 13 октября 2026): щелчок от
+        // себя — ближе, к себе — дальше, в тех же пределах; сверх метра —
+        // первое лицо, щелчок к себе из него — третье на метр.
+        pl.cameraMode = player::CameraMode::ThirdPerson;
+        pl.thirdPersonDistance = 5.f;
+        pl.wheelCamera(1);
+        check(std::fabs(pl.thirdPersonDistance - 5.f / player::Player::WHEEL_ZOOM) < 1e-4f,
+              "щелчок колеса от себя — ближе");
+        pl.wheelCamera(-2);
+        check(std::fabs(pl.thirdPersonDistance - 5.f * player::Player::WHEEL_ZOOM) < 1e-3f,
+              "два щелчка к себе — дальше");
+        pl.wheelCamera(-40);
+        check(pl.thirdPersonDistance == player::Player::CAM_DIST_MAX, "колесом дальше десяти не отойти");
+        pl.wheelCamera(40);
+        check(pl.cameraMode == player::CameraMode::FirstPerson,
+              "колесом от себя до упора — вид от первого лица");
+        pl.wheelCamera(3);
+        check(pl.cameraMode == player::CameraMode::FirstPerson, "от первого лица ближе некуда");
+        pl.wheelCamera(-1);
+        check(pl.cameraMode == player::CameraMode::ThirdPerson &&
+              pl.thirdPersonDistance == player::Player::CAM_DIST_MIN,
+              "щелчок к себе от первого лица — третье лицо на метр");
+
         // Настройка хранит дальность и не даёт выйти из пределов.
         config::Settings st;
         st.cameraDistance = 25.f;

@@ -880,6 +880,25 @@ void Player::zoomCamera(f32 factor) {
     thirdPersonDistance = std::min(want, CAM_DIST_MAX);
 }
 
+void Player::wheelCamera(i32 steps) {
+    for (; steps > 0; --steps) {
+        if (cameraMode == CameraMode::FirstPerson) return;
+        if (thirdPersonDistance <= CAM_DIST_MIN) {
+            cameraMode = CameraMode::FirstPerson;
+            return;
+        }
+        thirdPersonDistance = std::max(thirdPersonDistance / WHEEL_ZOOM, CAM_DIST_MIN);
+    }
+    for (; steps < 0; ++steps) {
+        if (cameraMode == CameraMode::FirstPerson) {
+            cameraMode = CameraMode::ThirdPerson;
+            thirdPersonDistance = CAM_DIST_MIN;
+            continue;
+        }
+        thirdPersonDistance = std::min(thirdPersonDistance * WHEEL_ZOOM, CAM_DIST_MAX);
+    }
+}
+
 f32 crosshairRaiseAngle(f32 fovDeg) {
     const f32 half = std::clamp(fovDeg, 20.f, 150.f) * 0.5f * 0.01745329252f;
     return std::atan(CROSSHAIR_RAISE * std::tan(half));

@@ -6499,6 +6499,11 @@ void testInputBindings() {
           d.actionForKey(K::Space) == Ac::MoveForward && d.actionForPad(P::PadA) == Ac::Block,
           "одна клавиша у двух действий в файле — обмен, ни одно действие не теряет клавишу");
 
+    // Вид камеры — F5 (решение автора 13 октября 2026); Ctrl — рывок.
+    check(controls::Bindings::defaults().actionForKey(K::F5) == Ac::CameraView &&
+          controls::Bindings::defaults().actionForKey(K::LCtrl) == Ac::Dash,
+          "F5 — вид камеры, Ctrl — рывок");
+
     // У каждого действия — имя для файла и название для игрока.
     bool named = true;
     for (u32 i = 0; i < controls::ACTION_COUNT; ++i)

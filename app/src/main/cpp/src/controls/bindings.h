@@ -4,7 +4,8 @@
  *
  * Действия игры и их привязки: по умолчанию — те же клавиши, что были
  * зашиты в платформе (WASD, Space, F, E, Q, Z, C, R, Ctrl, Shift, P),
- * и те же кнопки геймпада. Игрок переназначает их на экране
+ * и те же кнопки геймпада; вид камеры — F5 (решение автора 13 октября
+ * 2026). Игрок переназначает их на экране
  * «Клавиши и кнопки»; в settings.cfg пишутся только отличия от
  * умолчаний (config::Settings::inputBinds).
  *
@@ -25,7 +26,7 @@ enum class Action : u8 {
     MoveForward, MoveBack, MoveLeft, MoveRight,
     LookUp, LookDown, LookLeft, LookRight,
     Jump, Attack, Block, Break, Place, Interact, UseItem, Dash, Sprint,
-    Inventory, Quests, Pause,
+    Inventory, Quests, Pause, CameraView,
     Hotbar1, Hotbar2, Hotbar3, Hotbar4, Hotbar5, Hotbar6, Hotbar7, Hotbar8, Hotbar9,
     Count
 };
