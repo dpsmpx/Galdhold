@@ -11,6 +11,11 @@
 
 namespace ui {
 
+namespace {
+/// Клетка сетки ремесла: значок вещи, которую можно сделать.
+constexpr f32 CRAFT_CELL_DP = 64.f;
+} // namespace
+
 // ============================================================
 // Crafting
 // ============================================================
@@ -41,172 +46,171 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
     if (auto* reg = player.registryHandle())
         ctx.hand = reg->get<combat::EquippedWeapon>(player.entity());
 
+    // В сетке — только то, что можно сделать прямо сейчас: материалы,
+    // станок рядом, уровень, инструмент — всё есть; починка — так же
+    // (решение автора 13 октября 2026). Что из чего делают — в книге
+    // рецептов (books/book.h), а не здесь.
     std::vector<crafting::AvailableRecipe> available;
     crafting::gatherAvailable(ctx, available);
+    available.erase(std::remove_if(available.begin(), available.end(),
+                                   [](const crafting::AvailableRecipe& a) {
+                                       return a.status != crafting::CraftStatus::Ok;
+                                   }),
+                    available.end());
     // У станка его рецепты — первыми: подошёл к наковальне — видишь,
-    // что на ней делают, а не тот же список, что на ходу
-    // (docs/audits/UI_UX_AUDIT_V1.md, И24). Порядок внутри — прежний.
+    // что на ней делают (docs/audits/UI_UX_AUDIT_V1.md, И24). Порядок
+    // внутри — прежний.
     if (nearbyStation != crafting::StationType::None)
         std::stable_partition(available.begin(), available.end(),
                               [this](const crafting::AvailableRecipe& a) {
                                   return a.recipe->station == nearbyStation;
                               });
 
-    // Починка — в том же списке, первыми строками: поношенное видно
+    // Починка — в той же сетке, первыми клетками: поношенное видно
     // сразу, как открыл ремесло, и отдельной вкладки искать не надо.
-    // Пустым списком починки не мешает: целое в нём не значится.
     std::vector<crafting::RepairOption> repairs;
     crafting::gatherRepairs(ctx, repairs);
+    repairs.erase(std::remove_if(repairs.begin(), repairs.end(),
+                                 [](const crafting::RepairOption& o) {
+                                     return o.status != crafting::CraftStatus::Ok;
+                                 }),
+                  repairs.end());
     const i32 nRep = (i32)repairs.size();
-
-    // Список слева, подробности справа — та самая форма, ради
-    // которой в раскладке есть paneLeft/paneRight/paneRow. Написаны
-    // они были давно и не звались ни одним экраном: ремесло считало
-    // своё место само, от постоянных 40 и 130 точек и доли ширины
-    // экрана. На 1280x720 первая строка ложилась на полосы
-    // ресурсов, правая панель накрывала кнопку закрытия, а список и
-    // панель заходили на пояс.
-    const Rect listArea = layout_.paneLeft();
-    const Rect pane     = layout_.paneRight();
-    const f32 rowH   = layout_.dp(theme::TOUCH_REGULAR_DP);
-    const f32 rowGap = layout_.dp(theme::SPACE_S_DP);
-    const f32 pad    = layout_.dp(theme::PANEL_PAD_DP);
-
     const i32 total = nRep + (i32)available.size();
 
-    // Окно прокрутки — вся область списка, а не целое число строк в
-    // ней: строки режутся по краю (UiContext::setClip), и в конце
-    // списка последняя встаёт к самому низу области.
-    craftScroll.setContentHeight((f32)total * (rowH + rowGap) - rowGap,
-                                 listArea.h);
+    // Выбор держится за вещью: сделали последнее — клетка ушла, и
+    // выбор не перескакивает на соседнюю.
+    auto pickOf = [&](i32 idx) -> u32 {
+        if (idx < 0 || idx >= total) return 0u;
+        if (idx < nRep) return CRAFT_PICK_REPAIR | (u32)(repairs[(usize)idx].slot + 2);
+        return (u32)available[(usize)(idx - nRep)].recipe->id;
+    };
+    if (craftPick_ != 0) {
+        selectedRecipeIdx = -1;
+        for (i32 i = 0; i < total; ++i)
+            if (pickOf(i) == craftPick_) { selectedRecipeIdx = i; break; }
+        if (selectedRecipeIdx < 0) craftPick_ = 0;
+    } else if (selectedRecipeIdx >= total) {
+        selectedRecipeIdx = -1;
+    }
 
-    // Список листается и пальцем, а не одними кнопками «вверх» и
-    // «вниз»: перетаскивание у Scroll написано с самого начала и не
-    // вызывалось отсюда ни разу.
+    // ---- Книга рецептов ----
+    //
+    // Есть она — открыть её можно и отсюда: на полке — сразу, в сумке —
+    // прочитать (и она уйдёт на полку).
+    craftBook_ = Rect{};
+    auto* reg = player.registryHandle();
+    const u16 bookItem = books::bookRegistry().get(books::BOOK_RECIPES).item;
+    const auto* lib = reg ? reg->get<books::Library>(player.entity()) : nullptr;
+    const bool onShelf = lib && lib->has(books::BOOK_RECIPES);
+    const i32 bagSlot = (!onShelf && bookItem) ? inv->findItem(bookItem) : -1;
+    const bool haveBook = onShelf || bagSlot >= 0;
+    auto openRecipes = [this, onShelf, bagSlot]() {
+        if (onShelf) { openBook(books::BOOK_RECIPES); return; }
+        if (bagSlot < 0) return;
+        player::ScreenAction a;
+        a.kind = player::ScreenActionKind::UseItem;
+        a.slot = (u32)bagSlot;
+        act(a);
+    };
+    if (haveBook) {
+        const Rect c = layout_.closeButton();
+        craftBook_ = { c.x - c.w - layout_.dp(theme::SPACE_S_DP), c.y, c.w, c.h };
+        drawButton(craftBook_, "", ButtonTone::Normal, true, openRecipes);
+        const f32 s = craftBook_.h * 0.72f;
+        itemIcon(ui_, bookItem, craftBook_.x + (craftBook_.w - s) * 0.5f,
+                 craftBook_.y + (craftBook_.h - s) * 0.5f, s, COL_WHITE);
+    }
+
+    // Сетка слева, подробности справа — список сменила сетка (поручение
+    // автора 13 октября 2026), правая панель осталась.
+    const Rect listArea = layout_.paneLeft();
+    const Rect pane     = layout_.paneRight();
+    const f32 pad = layout_.dp(theme::PANEL_PAD_DP);
+    const f32 gap = layout_.dp(theme::SPACE_S_DP);
+    const f32 want = layout_.dp(CRAFT_CELL_DP);
+    const u32 cols = (u32)std::max(1.f, std::floor((listArea.w + gap) / (want + gap)));
+    const f32 cell = (listArea.w - gap * (f32)(cols - 1)) / (f32)cols;
+    const u32 rows = ((u32)total + cols - 1u) / cols;
+    craftScroll.setContentHeight(rows ? (f32)rows * (cell + gap) - gap : 0.f, listArea.h);
+    // Сетка листается и пальцем: перетаскивание у Scroll.
     feedScrollDrag(craftScroll, listArea);
 
-    i32 start = (i32)(craftScroll.offset / (rowH + rowGap));
+    craftCells_.assign((usize)total, Rect{});
+    ui_.setClip(listArea);
+    for (i32 i = 0; i < total; ++i) {
+        const u32 c = (u32)i % cols, r = (u32)i / cols;
+        const Rect rr{ listArea.x + (f32)c * (cell + gap),
+                       listArea.y + (f32)r * (cell + gap) - craftScroll.offset, cell, cell };
+        craftCells_[(usize)i] = rr;
+        // На краях клетки видны частью; целиком невидимые — мимо.
+        if (rr.y >= listArea.y + listArea.h || rr.y + rr.h <= listArea.y) continue;
 
-    // Строка списка: значок, название, строка стоимости и причина,
-    // если сейчас нельзя.
-    //
-    // `station` — станок рецепта: его имя меткой справа в строке
-    // названия, акцентом — если игрок у этого станка. Без метки рецепты
-    // станков не отличались от ручных, и что даёт подход к станку,
-    // видно не было (И24).
-    auto drawRow = [&](const Rect& rr, i32 idx, u16 icon, const char* name,
-                       const char* costLine, crafting::CraftStatus status,
-                       crafting::StationType station = crafting::StationType::None) {
-        const bool canNow = (status == crafting::CraftStatus::Ok);
-        const bool isSel  = (selectedRecipeIdx == idx);
-
-        int ri = ui_.pushInteractiveRect(rr, [this, idx]() {
-            selectedRecipeIdx = idx;
+        const bool isSel = selectedRecipeIdx == i;
+        const u32 pick = pickOf(i);
+        const int ri = ui_.pushInteractiveRect(rr, [this, i, pick]() {
+            selectedRecipeIdx = i;
+            craftPick_ = pick;
         });
         const bool pressed = ui_.isInteractivePressed(ri);
+        const f32 cut = layout_.dp(theme::CHAMFER_CELL_DP);
+        ui_.cutRect(rr.x, rr.y, rr.w, rr.h, cut, pressed ? theme::Accent : theme::PanelRaised);
+        ui_.cutRectOutline(rr.x, rr.y, rr.w, rr.h, cut,
+                           layout_.dp(isSel ? theme::STROKE_SELECTED_DP : theme::STROKE_DP),
+                           isSel ? theme::Accent : theme::Stroke);
 
-        // Строка — плашкой темы, как любая кнопка: выбранная — рамкой
-        // акцента, недоступная — утоплена.
-        const UiColor bg = pressed ? theme::Accent
-                         : canNow ? theme::PanelRaised
-                         : withAlpha(theme::Panel, theme::ALPHA_DISABLED);
-        ui_.cutRect(rr.x, rr.y, rr.w, rr.h, layout_.dp(theme::CHAMFER_CELL_DP), bg);
-        if (!canNow && !pressed) hatchDisabled(rr, theme::CHAMFER_CELL_DP);
-        ui_.cutRectOutline(rr.x, rr.y, rr.w, rr.h, layout_.dp(theme::CHAMFER_CELL_DP),
-                        layout_.dp(isSel ? theme::STROKE_SELECTED_DP : theme::STROKE_DP),
-                        isSel ? theme::Accent : theme::Stroke);
-        const UiColor main = pressed ? theme::Ink
-                           : (canNow ? theme::TextPrimary : theme::TextDisabled);
-        const UiColor sub  = pressed ? theme::Ink : theme::TextSecondary;
+        const u16 icon = i < nRep ? repairs[(usize)i].itemId
+                                  : available[(usize)(i - nRep)].recipe->output.itemId;
+        const f32 is = cell * 0.66f;
+        itemIcon(ui_, icon, rr.x + (cell - is) * 0.5f, rr.y + (cell - is) * 0.5f, is, COL_WHITE);
 
-        // Значок того, что получится (или чинится), — слева во всю
-        // высоту строки.
-        const f32 iconS = rr.h - layout_.dp(theme::SPACE_XS_DP) * 2.f;
-        itemIcon(ui_, icon, rr.x + layout_.dp(theme::SPACE_XS_DP),
-                     rr.y + layout_.dp(theme::SPACE_XS_DP), iconS, COL_WHITE);
-        const f32 tx = rr.x + iconS + layout_.dp(theme::SPACE_M_DP);
-        f32 ty = rr.y + layout_.dp(theme::SPACE_XS_DP);
-        // Состав и причина отказа — то, что игрок обязан прочесть:
-        // не мельче Label (§9; docs/audits/UI_UX_AUDIT_V1.md, И10).
-        const f32 textW = rr.x + rr.w - tx - layout_.dp(theme::SPACE_S_DP);
-        f32 nameW = textW;
-        if (station != crafting::StationType::None) {
-            const char* tag = crafting::stationName(station);
-            const f32 tw = ui_.textWidth(tag, theme::TEXT_LABEL);
-            const bool here = station == nearbyStation;
-            ui_.text(tag, rr.x + rr.w - layout_.dp(theme::SPACE_S_DP) - tw, ty,
-                     theme::TEXT_LABEL, pressed ? theme::Ink
-                                       : here ? theme::Accent : theme::TextSecondary);
-            nameW = std::max(0.f, textW - tw - layout_.dp(theme::SPACE_M_DP));
-        }
-        ui_.text(name, tx, ty, ui_.fitScale(name, nameW, theme::TEXT_LABEL), main);
-        ty += ui_.textHeight(theme::TEXT_LABEL) + layout_.dp(theme::SPACE_XS_DP);
-        ui_.text(costLine, tx, ty, ui_.fitScale(costLine, textW, theme::TEXT_LABEL), sub);
-        ty += ui_.textHeight(theme::TEXT_LABEL)
-            + layout_.dp(theme::SPACE_XS_DP);
-        if (!canNow) {
-            // «Нужен станок» — с его именем: какой, иначе не узнать.
-            char whyBuf[96];
-            const char* why = crafting::statusString(status);
-            if (status == crafting::CraftStatus::MissingStation &&
-                station != crafting::StationType::None) {
-                std::snprintf(whyBuf, sizeof(whyBuf), cfg::tr("Requires station: %s"),
-                              crafting::stationName(station));
-                why = whyBuf;
-            }
-            ui_.text(why, tx, ty, ui_.fitScale(why, textW, theme::TEXT_LABEL),
-                     pressed ? theme::Ink : theme::Danger);
-        }
-    };
-
-    // Строки на краях видны частью: сверху — уезжающая под заголовок,
-    // снизу — въезжающая. Раньше обрезки не было, и верхняя ложилась
-    // на заголовок и полосы здоровья, а нижняя, не влезшая целиком,
-    // не рисовалась вовсе — под списком зияла дыра в строку.
-    ui_.setClip(listArea);
-    for (i32 i = 0; (start + i) < total; ++i) {
-        const i32 idx = start + i;
-
-        Rect rr = layout_.paneRow((u32)i);
-        rr.y -= (craftScroll.offset - (f32)start * (rowH + rowGap));
-        if (rr.y >= listArea.y + listArea.h) break;
-
-        if (idx < nRep) {
-            const auto& o = repairs[(usize)idx];
-            char name[96], cost[128];
-            std::snprintf(name, sizeof(name), cfg::tr("Repair: %s"),
-                          items::items().name(o.itemId));
+        const f32 inset = layout_.dp(theme::SPACE_XS_DP);
+        if (i < nRep) {
+            // Починка — полосой износа внизу клетки: что её ждёт, видно
+            // без подписи.
+            const auto& o = repairs[(usize)i];
             const u16 maxD = items::items().get(o.itemId).maxDurability;
-            const u32 pct = maxD ? (u32)(maxD - std::min(o.wear, maxD)) * 100u / maxD : 0u;
-            std::snprintf(cost, sizeof(cost), "%s x%u   %u%%",
-                          items::items().name(o.material), (unsigned)o.cost, (unsigned)pct);
-            drawRow(rr, idx, o.itemId, name, cost, o.status);
-            continue;
+            const f32 left = maxD ? (f32)(maxD - std::min(o.wear, maxD)) / (f32)maxD : 0.f;
+            const f32 bh = layout_.dp(3.f);
+            const f32 by = rr.y + rr.h - bh - inset;
+            ui_.rect(rr.x + inset, by, rr.w - inset * 2.f, bh, theme::Ink);
+            ui_.rect(rr.x + inset, by, (rr.w - inset * 2.f) * left, bh, theme::Danger);
+        } else {
+            // Сколько выйдет — в углу: из полена выходят четыре палки.
+            const auto& r = *available[(usize)(i - nRep)].recipe;
+            if (r.output.count > 1) {
+                char n[16];
+                std::snprintf(n, sizeof(n), "x%u", (unsigned)r.output.count);
+                const f32 nw = ui_.textWidth(n, theme::TEXT_CAPTION);
+                ui_.text(n, rr.x + rr.w - inset - nw,
+                         rr.y + rr.h - inset - ui_.textHeight(theme::TEXT_CAPTION),
+                         theme::TEXT_CAPTION, pressed ? theme::Ink : theme::TextPrimary);
+            }
+            // Рецепт станка, у которого стоишь, — уголком акцента.
+            if (r.station != crafting::StationType::None && r.station == nearbyStation)
+                ui_.rect(rr.x + inset, rr.y + inset, layout_.dp(6.f), layout_.dp(6.f),
+                         theme::Accent);
         }
-
-        const auto& ar = available[(usize)(idx - nRep)];
-        const auto& r = *ar.recipe;
-        char costLine[256] = {};
-        for (usize k = 0; k < r.inputs.size(); ++k) {
-            const auto& in = r.inputs[k];
-            char piece[64];
-            std::snprintf(piece, sizeof(piece), "%s x%u  ",
-                          items::items().name(in.itemId),
-                          (unsigned)in.count);
-            std::strncat(costLine, piece,
-                         sizeof(costLine) - std::strlen(costLine) - 1);
-        }
-        // Сколько выйдет — рядом с названием: «Палка» из полена — это
-        // четыре палки, и узнавать это по сумке после крафта поздно.
-        char outName[96];
-        if (r.output.count > 1)
-            std::snprintf(outName, sizeof(outName), "%s x%u",
-                          items::items().name(r.output.itemId), (unsigned)r.output.count);
-        else
-            std::snprintf(outName, sizeof(outName), "%s", items::items().name(r.output.itemId));
-        drawRow(rr, idx, r.output.itemId, outName, costLine, ar.status, r.station);
     }
     ui_.clearClip();
+
+    // Пусто — не «список пуст», а что делать: книга рецептов скажет,
+    // что из чего делают, и где её взять.
+    if (total == 0) {
+        const char* hint = haveBook
+            ? cfg::tr("Nothing to make right now. The Book of Recipes tells what is made of what.")
+            : cfg::tr("Nothing to make right now. The Book of Recipes tells what is made of what: "
+                      "the trader of the first village sells it.");
+        f32 y = listArea.y;
+        y += ui_.textWrapped(hint, listArea.x, y, listArea.w, theme::TEXT_BODY,
+                             theme::TextSecondary);
+        if (haveBook) {
+            y += layout_.dp(theme::SPACE_M_DP);
+            const Rect btn{ listArea.x, y, std::min(listArea.w, layout_.dp(320.f)),
+                            layout_.dp(theme::TOUCH_REGULAR_DP) };
+            drawButton(btn, cfg::tr("BOOK OF RECIPES"), ButtonTone::Primary, true, openRecipes);
+        }
+    }
 
     // Строка материала в правой панели: значок, имя, «нужно N, есть M».
     //
@@ -368,7 +372,7 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
                 drawButton(act, crafting::statusString(ar.status),
                            ButtonTone::Primary, false, nullptr);
             }
-        } else {
+        } else if (total > 0) {
             ui_.text(T(StrKey::Craft_Select), px, py, theme::TEXT_BODY,
                      theme::TextSecondary);
         }

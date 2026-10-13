@@ -778,7 +778,16 @@ public:
 
     // ---- Crafting ----
     crafting::StationType nearbyStation = crafting::StationType::None;
+    /// Выбранная клетка сетки ремесла: сперва починка, за ней рецепты.
+    /// Выбор держится за вещью (craftPick_), а не за номером: сделали
+    /// последнее — клетка ушла, и выбор не перескакивает на соседа.
     i32 selectedRecipeIdx = -1;
+    /// Сетка ремесла последнего кадра: клетка каждой вещи (на экране,
+    /// с прокруткой) и сколько их.
+    Rect craftCell(u32 i) const { return i < craftCells_.size() ? craftCells_[i] : Rect{}; }
+    u32  craftCellCount() const { return (u32)craftCells_.size(); }
+    /// Кнопка книги рецептов в последнем кадре ремесла; нулевая — книги нет.
+    Rect craftBookButton() const { return craftBook_; }
 
     /// ---- Trade ----
     TradeContext tradeCtx{};
@@ -1548,6 +1557,7 @@ public:
     void openCrafting(crafting::StationType st) {
         nearbyStation = st;
         selectedRecipeIdx = -1;
+        craftPick_ = 0;
         openScreen(Screen::Crafting);
     }
     void openTrade(u32 traderEntity) {
@@ -1946,6 +1956,12 @@ private:
         std::string chapter;       ///< заголовок главы — в шапку страницы
         std::vector<BookLine> lines;
     };
+    /// Что выбрано в сетке ремесла: 0 — ничего; рецепт — его номер;
+    /// починка — CRAFT_PICK_REPAIR | (ячейка + 2).
+    static constexpr u32 CRAFT_PICK_REPAIR = 0x80000000u;
+    u32 craftPick_ = 0;
+    std::vector<Rect> craftCells_;
+    Rect craftBook_{};
     books::Book openBook_;
     std::vector<BookPage> bookPages_;
     u32 bookSpread_ = 0;
