@@ -539,24 +539,25 @@ void UiSystem::drawHudHints() {
 // Подсказка взаимодействия
 // ============================================================
 //
-// Игра каждый кадр считает, стоит ли игрок у станка или алтаря
-// (main.cpp: detectNearbyStation, altarNearby). По этому признаку
-// даже переключалась музыка. А показать было нечем: подсказки не
-// существовало, openEnchant не вызывался ниоткуда, а ремесло и
-// торговля висели на диалоге, который не проходится. Три готовых
-// экрана были недостижимы из-за отсутствия одной кнопки.
+// Что под прицелом и в досягаемости — станок, алтарь или житель
+// (main.cpp: Player::lookTarget), — подсказка называет и открывает
+// касанием. Поиска по радиусу нет: взаимодействие — только с тем, на
+// что смотрят (решение автора 13 октября 2026).
 void UiSystem::drawInteractPrompt() {
     const bool station = nearbyStation != crafting::StationType::None;
     const bool altar   = nearbyAltar;
-    if (!station && !altar) return;
+    const bool talk    = !station && !altar && !lookTalk.empty();
+    if (!station && !altar && !talk) return;
 
-    // Станок ближе по смыслу: если рядом и то и другое, предлагаем его.
+    const char* verb = talk ? T(StrKey::Hud_Talk) : T(StrKey::Hud_Use);
     const char* what = station ? crafting::stationName(nearbyStation)
-                               : T(StrKey::Ench_Altar);
+                     : altar   ? T(StrKey::Ench_Altar)
+                               : lookTalk.c_str();
 
     const Rect r = layout_.interactPrompt();
-    const int idx = ui_.pushInteractiveRect(r, [this, station]() {
+    const int idx = ui_.pushInteractiveRect(r, [this, station, talk]() {
         if (station) openCrafting(nearbyStation);
+        else if (talk) { if (onInteract) onInteract(); }
         else if (nearbyAltar) openEnchant();
     });
     const bool pressed = ui_.isInteractivePressed(idx);
@@ -568,16 +569,17 @@ void UiSystem::drawInteractPrompt() {
                     pressed ? theme::AccentPressed : theme::Accent);
 
     const UiColor fg = pressed ? theme::Ink : theme::TextPrimary;
-    const f32 lw = ui_.textWidth(T(StrKey::Hud_Use), theme::TEXT_LABEL);
-    ui_.text(T(StrKey::Hud_Use), r.x + (r.w - lw) * 0.5f,
+    const f32 lw = ui_.textWidth(verb, theme::TEXT_LABEL);
+    ui_.text(verb, r.x + (r.w - lw) * 0.5f,
              r.y + layout_.dp(theme::SPACE_S_DP),
              theme::TEXT_LABEL, pressed ? theme::Ink : theme::Accent);
 
-    const f32 nw = ui_.textWidth(what, theme::TEXT_BODY);
+    const f32 ns = ui_.fitScale(what, r.w - layout_.dp(theme::SPACE_S_DP) * 2.f, theme::TEXT_BODY);
+    const f32 nw = ui_.textWidth(what, ns);
     ui_.text(what, r.x + (r.w - nw) * 0.5f,
              r.y + r.h - layout_.dp(theme::SPACE_S_DP)
-                 - ui_.textHeight(theme::TEXT_BODY),
-             theme::TEXT_BODY, fg);
+                 - ui_.textHeight(ns),
+             ns, fg);
 }
 
 void UiSystem::drawXpBar(player::Player& player) {

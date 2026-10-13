@@ -33,6 +33,8 @@ PAIRS = [
     ('src/render/flora_renderer.cpp',     'flora_shadow.vert'),
     # Тень существ и вещей: экземпляры как у voxmodel.vert.
     ('src/render/voxel_model_renderer.cpp', 'voxmodel_shadow.vert'),
+    # Обводка существа под прицелом: те же экземпляры.
+    ('src/render/voxel_model_renderer.cpp', 'voxmodel_outline.vert'),
 ]
 
 # Сколько компонентов несёт формат Vulkan.

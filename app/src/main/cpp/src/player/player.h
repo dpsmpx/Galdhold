@@ -255,6 +255,36 @@ public:
     /// или факел, — не дальше `reach` от точки прицела.
     physics::RayHit targetBlock(world::ChunkManager& world, f32 reach = TARGET_REACH) const;
     static constexpr f32 TARGET_REACH = 5.5f;
+
+    /// ---- Цель взгляда (решение автора 13 октября 2026) ----
+    ///
+    /// Что под прицелом: существо (житель, тварь) и блок — тем же лучом,
+    /// что у добычи (aimOrigin, aimDir). Считается тактом. По нему —
+    /// обводка существа, подсказка «использовать» и взаимодействие:
+    /// разговор, станок и алтарь только под прицелом, поиска по радиусу
+    /// вокруг игрока нет.
+    struct LookTarget {
+        ecs::Entity     entity{};       ///< существо под прицелом; невалидна — нет
+        f32             entityDist = 0.f;
+        physics::RayHit block{};        ///< блок под прицелом (TARGET_REACH)
+    };
+    const LookTarget& lookTarget() const { return look_; }
+    /// Дальше — существо под прицелом не обводится.
+    static constexpr f32 LOOK_RANGE = 24.f;
+    /// Говорить, открыть станок или алтарь — не дальше этого по лучу.
+    static constexpr f32 INTERACT_REACH = 4.f;
+    /// Пересчитать цель взгляда — после того, как тактом посчитан прицел.
+    void updateLook(world::ChunkManager& world);
+
+    /// Что открыть интерфейсу после взаимодействия: станок или алтарь
+    /// под прицелом. Симуляция отмечает, представление забирает
+    /// (takeUse) — как способности и тряску камеры.
+    enum class UseKind : u8 { None, Craft, Altar };
+    struct PendingUse {
+        UseKind kind = UseKind::None;
+        u8      station = 0;   ///< crafting::StationType у ремесла
+    };
+    PendingUse takeUse() { const PendingUse u = pendingUse_; pendingUse_ = {}; return u; }
     /// Цель добычи: ближайшее из блока и куста на луче прицела. Куст —
     /// модель без блока (ChunkManager::bushOnRay): его клетка, грань
     /// навстречу лучу и тип LEAVES, `bush` — что это куст. Одна цель на
@@ -298,6 +328,9 @@ public:
     /// том, что случилось в прошлой жизни.
     void resyncReputationBaseline();
 
+    /// Взаимодействие — с тем, что под прицелом и в досягаемости
+    /// (INTERACT_REACH): житель — разговор, станок — ремесло, алтарь —
+    /// зачарование (решение автора 13 октября 2026).
     void tryInteract(ecs::Registry& reg, world::ChunkManager& world);
 
     /// Применить предмет. Метательное бросается по направлению
@@ -573,6 +606,8 @@ private:
     ecs::Registry* reg_ = nullptr;
     ecs::Entity    entity_{};
     glm::vec3      aimDir_{0, 0, -1};
+    LookTarget     look_{};
+    PendingUse     pendingUse_{};
     glm::vec3      lookDir_{0, 0, -1};
     /// Сдвиг точки прицела от третьего лица вверх по камере: луч через
     /// поднятый прицел проходит над головой, на дальности камеры выше

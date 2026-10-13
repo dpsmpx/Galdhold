@@ -21,6 +21,8 @@
 #include "../items/throwable.h"
 #include "../quests/quest.h"
 #include "../npc/npc_ai.h"
+#include "../mobs/mob_ai.h"
+#include "../crafting/crafting.h"
 #include "../world/block_types.h"
 #include "../audio/audio_events.h"
 #include "../world/particles.h"
@@ -251,14 +253,86 @@ bool Player::dropItem(u32 slotIndex) {
 // ============================================================
 // tryInteract
 // ============================================================
+namespace {
+
+/// Луч против коробки (метод плит): расстояние входа или −1 — мимо.
+f32 rayBox(const glm::vec3& o, const glm::vec3& d, const glm::vec3& mn, const glm::vec3& mx) {
+    f32 t0 = 0.f, t1 = 1e30f;
+    for (int a = 0; a < 3; ++a) {
+        if (std::fabs(d[a]) < 1e-8f) {
+            if (o[a] < mn[a] || o[a] > mx[a]) return -1.f;
+            continue;
+        }
+        const f32 inv = 1.f / d[a];
+        f32 n = (mn[a] - o[a]) * inv, f = (mx[a] - o[a]) * inv;
+        if (n > f) std::swap(n, f);
+        t0 = std::max(t0, n);
+        t1 = std::min(t1, f);
+        if (t0 > t1) return -1.f;
+    }
+    return t0;
+}
+
+} // namespace
+
+void Player::updateLook(world::ChunkManager& world) {
+    look_ = LookTarget{};
+    if (!reg_ || dead) return;
+    look_.block = mineTarget(world);
+
+    // Существо — ближайшее, в которое упирается луч прицела, и не за
+    // стеной: дальше первого твёрдого блока на луче оно не цель.
+    const glm::vec3 o = aimOrigin(), d = aimDir_;
+    const physics::RayHit wall = physics::raycastVoxels(world, o, d, LOOK_RANGE);
+    f32 best = wall.hit ? wall.distance : LOOK_RANGE;
+    auto& cols = reg_->pool<ecs::Collider>();
+    for (usize i = 0; i < cols.size(); ++i) {
+        const ecs::Entity e = cols.entityAt((u32)i);
+        if (e == entity_) continue;
+        // Только существа: жители и твари, живые.
+        const auto* ai = reg_->get<npc::NpcAI>(e);
+        if (!ai && !reg_->get<mobs::MobTag>(e)) continue;
+        if (ai && ai->state == npc::NpcAI::Dead) continue;
+        if (const auto* hp = reg_->get<ecs::Health>(e); hp && hp->current <= 0.f) continue;
+        const auto* tf = reg_->get<ecs::Transform>(e);
+        if (!tf) continue;
+        const glm::vec3 h = cols.at((u32)i).halfExtents;
+        const glm::vec3 mn = tf->position - glm::vec3(h.x, 0.f, h.z);
+        const glm::vec3 mx = tf->position + glm::vec3(h.x, h.y * 2.f, h.z);
+        const f32 t = rayBox(o, d, mn, mx);
+        if (t < 0.f || t >= best) continue;
+        best = t;
+        look_.entity = e;
+        look_.entityDist = t;
+    }
+}
+
 void Player::tryInteract(ecs::Registry& reg, world::ChunkManager& world) {
     auto* dlg = reg.get<npc::ActiveDialogue>(entity_);
     if (!dlg) return;
     if (dlg->active) return;
 
-    glm::vec3 pos = controller.state().position;
-    ecs::Entity npcE = npc::findInteractableNpc(reg, pos, 3.5f);
-    if (!npcE.valid()) return;
+    // Только то, что под прицелом и в досягаемости: житель, станок,
+    // алтарь. Поиска по радиусу вокруг игрока больше нет (решение
+    // автора 13 октября 2026). Существо ближе блока — оно и цель.
+    const bool entityNear = look_.entity.valid() && look_.entityDist <= INTERACT_REACH &&
+                            (!look_.block.hit || look_.entityDist <= look_.block.distance);
+    if (!entityNear) {
+        if (look_.block.hit && look_.block.distance <= INTERACT_REACH) {
+            const auto st = crafting::stationOfBlock(look_.block.blockType);
+            if (st != crafting::StationType::None) {
+                pendingUse_ = { UseKind::Craft, (u8)st };
+                audio::events().uiClick();
+            } else if (look_.block.blockType == world::ENCHANT_ALTAR) {
+                pendingUse_ = { UseKind::Altar, 0 };
+                audio::events().uiClick();
+            }
+        }
+        return;
+    }
+    const ecs::Entity npcE = look_.entity;
+    const auto* nai = reg.get<npc::NpcAI>(npcE);
+    if (!nai || nai->state == npc::NpcAI::Dead) return;
 
     auto* tag = reg.get<npc::NpcTag>(npcE);
     if (!tag) return;
@@ -323,6 +397,7 @@ void Player::updateImpl(world::ChunkManager& world,
     watchArmor();
     if (dead) {
         controller.update(world, physics::MoveInput{}, dt);
+        look_ = LookTarget{};   // мёртвый никуда не смотрит
         return;
     }
 
@@ -579,6 +654,10 @@ void Player::updateImpl(world::ChunkManager& world,
                        : physics::cameraBoom(world, pivot, -lookDir_, thirdPersonDistance);
         aimLift_ = up * (boom * std::tan(raise));
     }
+
+    // Цель взгляда — тем же прицелом: обводка, подсказка и
+    // взаимодействие ниже по такту.
+    updateLook(world);
 
     // ---- Синхронизация ECS ----
     if (auto* tf = reg_->get<ecs::Transform>(entity_)) {

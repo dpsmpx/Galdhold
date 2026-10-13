@@ -60,6 +60,9 @@ public:
     /// Модели — для пересборки конвейера под проход сцены (MSAA).
     /// Дальность рисования (config::EntityDistance), до rebuild.
     void setDrawRange(const DrawRange& r) { range_ = r; }
+    /// Существо под прицелом игрока — обвести (VoxelModelRenderer::markOutline).
+    void setOutline(ecs::Entity e, OutlineKind kind) { outlined_ = e; outlineKind_ = kind; }
+    void renderOutline(vk::Context& ctx, VkDescriptorSet set) { models_.renderOutline(ctx, set); }
     VoxelModelRenderer& modelRenderer() { return models_; }
 
     /// Меш того, что вид держит в руке (MobDef::weaponId), или NONE.
@@ -70,6 +73,8 @@ public:
     /// рядом с человеком — один.
     static f32 heldScale(f32 bodyHeight);
 private:
+    ecs::Entity outlined_{};
+    OutlineKind outlineKind_ = OutlineKind::None;
     DrawRange          range_{};
     VoxelModelRenderer models_;
     CreatureModels     set_;

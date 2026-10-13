@@ -1089,7 +1089,7 @@ void testWorldSharesOneLightingModel() {
     const char* files[] = {
         "voxel.vert", "voxel.frag", "sky.frag",
         "mob.frag", "projectile.vert", "projectile.frag",
-        "outline.vert", "voxmodel.vert", "flora.vert",
+        "outline.vert", "voxmodel.vert", "flora.vert", "voxmodel_outline.vert",
     };
     std::string reference;
     const char* referenceName = nullptr;

@@ -777,6 +777,9 @@ public:
     Rect worldCardRect(u32 profile, u32 slot) const;
 
     // ---- Crafting ----
+    /// Станок: на HUD — под прицелом и в досягаемости (кладётся снаружи
+    /// раз в кадр, Player::lookTarget); в окне ремесла — тот, у которого
+    /// оно открыто (openCrafting).
     crafting::StationType nearbyStation = crafting::StationType::None;
     /// Выбранная клетка сетки ремесла: сперва починка, за ней рецепты.
     /// Выбор держится за вещью (craftPick_), а не за номером: сделали
@@ -815,9 +818,12 @@ public:
 
     /// ---- Enchant ----
     EnchantContext enchantCtx{};
-    /// Алтарь рядом (world::altarNearby) — кладётся снаружи раз в кадр,
-    /// как `nearbyStation`.
+    /// Алтарь под прицелом и в досягаемости (Player::lookTarget) —
+    /// кладётся снаружи раз в кадр, как `nearbyStation`.
     bool nearbyAltar = false;
+    /// Житель под прицелом и в досягаемости — его имя; пусто — никого.
+    /// Подсказка «Говорить» (решение автора 13 октября 2026).
+    std::string lookTalk;
 
     /// ---- Полоса цели ----
     ///
@@ -1547,6 +1553,9 @@ public:
     std::function<void()> onContinue;
     /// Пауза: сохранить мир, снять превью и выйти в главное меню.
     std::function<void()> onExitToMenu;
+    /// Нажать «взаимодействие» — касанием подсказки «Говорить» под
+    /// прицелом. Назначает игра; без игры (проверки) — не назначено.
+    std::function<void()> onInteract;
 
     void setDialogueActive(bool active) {
         if (active) screen = Screen::Dialogue;

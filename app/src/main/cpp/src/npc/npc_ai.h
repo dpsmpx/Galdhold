@@ -34,10 +34,4 @@ void updateNpcs(world::ChunkManager& world,
                 const world::DayCycle& day,
                 f32 dt);
 
-/// Найти ближайшего NPC, доступного для взаимодействия.
-/// Возвращает 0, если рядом нет никого.
-ecs::Entity findInteractableNpc(ecs::Registry& reg,
-                                const glm::vec3& playerPos,
-                                f32 maxDist);
-
 } // namespace npc

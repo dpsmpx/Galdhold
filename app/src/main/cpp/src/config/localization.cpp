@@ -333,6 +333,7 @@ static const char* EN[STR_KEY_COUNT] = {
     /* World_SelectToType */ "Select a field to type",
 
     /* Hud_Use */           "USE",
+    /* Hud_Talk */          "TALK",
     /* Ench_Altar */        "Enchant Altar",
 
     /* Notif_WorldCreated */  "World created",
@@ -726,6 +727,7 @@ static const char* RU[STR_KEY_COUNT] = {
     /* World_SelectToType */ "Выберите поле, чтобы набрать",
 
     /* Hud_Use */           "ИСПОЛЬЗОВАТЬ",
+    /* Hud_Talk */          "ГОВОРИТЬ",
     /* Ench_Altar */        "Алтарь зачарования",
 
     /* Notif_WorldCreated */  "Мир создан",

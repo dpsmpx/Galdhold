@@ -41,6 +41,12 @@ public:
     /// Рисовать ли игрока: в игре и в меню — да, в ролике и стенде его
     /// нет. Его модель идёт в поток двуногих вместе с жителями.
     void setShowPlayer(bool show) { showPlayer_ = show; }
+    /// Существо под прицелом игрока — обвести по силуэту; e невалидна
+    /// — никого (решение автора 13 октября 2026).
+    void setOutline(ecs::Entity e, OutlineKind kind) {
+        npc_.setOutline(e, kind);
+        mob_.setOutline(e, kind);
+    }
 
     /// Осадки и частицы на этот кадр. Зовутся ДО prepareFrame.
     void setPrecip(const BoxInstance* data, u32 count) { proj_.setPrecip(data, count); }

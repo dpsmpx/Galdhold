@@ -796,6 +796,9 @@ struct Engine final : platform::App {
         ui->onCopyLogs = [this]() { copyLogsToClipboard(); };
         ui->onContinue   = [this]() { enterGameFromMenu(); };
         ui->onExitToMenu = [this]() { exitToMenu(); };
+        // Подсказка «Говорить» под прицелом — то же нажатие, что кнопка
+        // взаимодействия: команда участника на такт (Р3).
+        ui->onInteract = [this]() { evInteract_ = true; };
         ui->onSave = [this]() { saveWorld(); };
         ui->onSaveRequested = [this](u32 p, u32 s) { doSave(p, s); };
         ui->onLoadRequested = [this](u32 p, u32 s) { doLoad(p, s); };
@@ -3570,6 +3573,17 @@ struct Engine final : platform::App {
         // (entity::advanceBodies; тот же проход — у мира ролика).
         entity::advanceBodies(registry, dt);
 
+        // Взаимодействие с тем, что под прицелом, такт отметил — экран
+        // открывает представление: станок — ремесло у него, алтарь —
+        // зачарование (Player::takeUse).
+        if (ui) {
+            const player::Player::PendingUse use = player->takeUse();
+            if (use.kind == player::Player::UseKind::Craft)
+                ui->openCrafting((crafting::StationType)use.station);
+            else if (use.kind == player::Player::UseKind::Altar)
+                ui->openEnchant();
+        }
+
         if (!uiBlockingInput) {
             // Phase 14: звук шагов
             if (player->controller.state().onGround) {
@@ -3604,13 +3618,26 @@ struct Engine final : platform::App {
                 else
                     ui->target = combat::FocusView{};
 
-                ui->nearbyStation = crafting::detectNearbyStation(
-                    *world, player->controller.state().position, 3.0f);
-
-                // Алтарь — блок деревни, и ищется он, как станок, по
-                // блокам рядом.
-                ui->nearbyAltar = world::altarNearby(
-                    *world, player->controller.state().position, 3.0f);
+                // Станок, алтарь и житель — только под прицелом и в
+                // досягаемости (Player::lookTarget): поиска по радиусу
+                // вокруг игрока нет (решение автора 13 октября 2026).
+                const player::Player::LookTarget& look = player->lookTarget();
+                const f32 reach = player::Player::INTERACT_REACH;
+                const bool beingNear = look.entity.valid() && look.entityDist <= reach &&
+                    (!look.block.hit || look.entityDist <= look.block.distance);
+                const bool blockNear = !beingNear && look.block.hit &&
+                                       look.block.distance <= reach;
+                ui->nearbyStation = blockNear ? crafting::stationOfBlock(look.block.blockType)
+                                              : crafting::StationType::None;
+                ui->nearbyAltar = blockNear && look.block.blockType == world::ENCHANT_ALTAR;
+                ui->lookTalk.clear();
+                if (beingNear) {
+                    const auto* tag = registry.get<npc::NpcTag>(look.entity);
+                    const auto* nai = registry.get<npc::NpcAI>(look.entity);
+                    if (tag && nai && nai->state != npc::NpcAI::Dead &&
+                        npc::npcRegistry().get(tag->id).name)
+                        ui->lookTalk = npc::npcRegistry().name(tag->id);
+                }
             }
         }
 
@@ -3867,7 +3894,22 @@ struct Engine final : platform::App {
             entityLayer_.setParticles(particleInstances.data(),
                                       (u32)particleInstances.size());
 
-            render->setOutline(render::aimOutline(*world, hit, player.get()));
+            // Существо под прицелом — обводкой по силуэту (решение
+            // автора 13 октября 2026): житель — цветом акцента, враг —
+            // красным, прочее — светлым. Оно ближе блока — рамки у
+            // блока за ним нет.
+            const player::Player::LookTarget& look = player->lookTarget();
+            render::OutlineKind kind = render::OutlineKind::None;
+            if (aiming && look.entity.valid())
+                kind = registry.get<npc::NpcTag>(look.entity) ? render::OutlineKind::Friend
+                     : registry.get<ecs::EnemyTag>(look.entity) ? render::OutlineKind::Enemy
+                     : render::OutlineKind::Neutral;
+            entityLayer_.setOutline(kind != render::OutlineKind::None ? look.entity : ecs::Entity{},
+                                    kind);
+            const bool beingFirst = kind != render::OutlineKind::None &&
+                                    (!hit.hit || look.entityDist < hit.distance);
+            render->setOutline(render::aimOutline(*world, beingFirst ? physics::RayHit{} : hit,
+                                                  player.get()));
             render::gameLights(player.get(), gameLights_);
             render->setTransientLights(gameLights_.data(), (u32)gameLights_.size());
             overlayPlayer_ = player.get();

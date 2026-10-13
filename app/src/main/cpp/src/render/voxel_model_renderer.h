@@ -92,6 +92,26 @@ inline vk::PipelineDesc voxModelPipelineDesc(VkRenderPass rp, VkDescriptorSetLay
     return d;
 }
 
+/// Обводка существа под прицелом (решение автора 13 октября 2026):
+/// «вывернутая оболочка» — те же меши, раздутые по нормали на несколько
+/// пикселей экрана, рисуются задними гранями ровным цветом поверх
+/// глубины модели, и снаружи силуэта остаётся контур. Какой цвет —
+/// вспышка экземпляра со знаком минус (OutlineKind): у обычного
+/// экземпляра она 0..1, и конвейер модели обводок не видит.
+enum class OutlineKind : u8 { None = 0, Friend = 1, Enemy = 2, Neutral = 3 };
+
+inline vk::PipelineDesc voxOutlinePipelineDesc(VkRenderPass rp, VkDescriptorSetLayout layout,
+                                               VkFormat depth)
+{
+    vk::PipelineDesc d = voxModelPipelineDesc(rp, layout, depth);
+    d.vertName   = "shaders/voxmodel_outline.vert.spv";
+    d.fragName   = "shaders/voxmodel_outline.frag.spv";
+    // Задние грани: передние раздутой оболочки закрыли бы саму модель.
+    d.cullMode   = VK_CULL_MODE_FRONT_BIT;
+    d.depthWrite = false;
+    return d;
+}
+
 /// Рисует сложные воксельные модели — сотни мелких вокселей каждая.
 ///
 /// Кубом-на-воксель такую модель рисовать нельзя: меч — полторы
@@ -127,7 +147,10 @@ public:
     u32  modelCount() const { return meshes_.count(); }
 
     /// Экземпляры кадра.
-    void begin() { pending_.clear(); }
+    void begin() { pending_.clear(); outlinePending_.clear(); }
+    /// Обвести экземпляры кадра с `from` до конца — существо под
+    /// прицелом: копии уходят в обводку цветом `kind`.
+    void markOutline(usize from, OutlineKind kind);
     void add(u32 model, const glm::vec3& pos, const glm::vec4& rot, f32 scale, u32 tintRgba);
     /// Экземпляры кадра, собранные снаружи (существа, предмет в руке).
     std::vector<std::pair<u32, VoxelModelInstance>>& pending() { return pending_; }
@@ -138,6 +161,11 @@ public:
 
     void upload(vk::Context& ctx);
     void render(vk::Context& ctx, VkDescriptorSet set);
+    /// Обводка — после всех моделей прохода: её задние грани прячет
+    /// глубина самой модели, и виден только контур.
+    void renderOutline(vk::Context& ctx, VkDescriptorSet set);
+    /// Сколько экземпляров обводки в этом кадре.
+    u32 outlineCount() const { return outlineCount_; }
     /// Тень: те же экземпляры кадра — в слой `cascade` карты теней
     /// (render/shadow_map.h, shadowModelDesc). Экземпляры выгружены в
     /// prepareFrame, до прохода теней, и годятся обоим проходам.
@@ -156,10 +184,12 @@ public:
 
     /// Конвейер — для пересборки под проход сцены (MSAA).
     vk::GraphicsPipeline& pipeline() { return pipeline_; }
+    vk::GraphicsPipeline& outlinePipeline() { return outlinePipeline_; }
 private:
     VkDevice             dev_ = VK_NULL_HANDLE;
     vk::ShaderCache      shaders_;
     vk::GraphicsPipeline pipeline_;
+    vk::GraphicsPipeline outlinePipeline_;
     MeshTable            meshes_;
     InstanceRing         instances_;
 
@@ -167,6 +197,12 @@ private:
     std::vector<VoxelModelInstance> sorted_;
     std::vector<Draw> draws_;
     u32 instanceCount_ = 0;
+    /// Обводка: свои экземпляры и вызовы — в том же буфере, за
+    /// обычными; в тень не идут.
+    std::vector<std::pair<u32, VoxelModelInstance>> outlinePending_;
+    std::vector<VoxelModelInstance> outlineSorted_;
+    std::vector<Draw> outlineDraws_;
+    u32 outlineCount_ = 0;
 };
 
 } // namespace render

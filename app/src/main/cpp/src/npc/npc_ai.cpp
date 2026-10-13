@@ -966,30 +966,4 @@ void updateNpcs(world::ChunkManager& world,
     for (ecs::Entity e : toRemove) reg.destroy(e);
 }
 
-ecs::Entity findInteractableNpc(ecs::Registry& reg,
-                                const glm::vec3& playerPos,
-                                f32 maxDist)
-{
-    ecs::Entity best{};
-    f32 bestD2 = maxDist * maxDist;
-
-    auto& pool = reg.pool<NpcAI>();
-    for (usize i = 0; i < pool.size(); ++i) {
-        ecs::Entity e = pool.entityAt((u32)i);
-        auto* ai = pool.get(e);
-        auto* tf = reg.get<Transform>(e);
-        if (!ai || !tf) continue;
-        if (ai->state == NpcAI::Dead) continue;
-
-        glm::vec3 d = tf->position - playerPos;
-        d.y = 0.f;
-        f32 d2 = glm::dot(d, d);
-        if (d2 < bestD2) {
-            bestD2 = d2;
-            best = e;
-        }
-    }
-    return best;
-}
-
 } // namespace npc

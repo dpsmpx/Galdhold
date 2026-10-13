@@ -46,7 +46,11 @@ bool smithNearby(ecs::Registry& reg, const glm::vec3& at) {
 /// спустя, и за этот такт можно отойти.
 crafting::StationType stationAt(ActionScene s, const glm::vec3& at,
                                 crafting::StationType claimed) {
-    const crafting::StationType here = crafting::detectNearbyStation(s.world, at, 3.f);
+    // Станок открывают взглядом с досягаемости (Player::INTERACT_REACH,
+    // по лучу от прицела); от ступней по горизонтали он не дальше её с
+    // полублоком запаса.
+    const crafting::StationType here =
+        crafting::detectNearbyStation(s.world, at, Player::INTERACT_REACH + 0.5f);
     if (here != crafting::StationType::None) return here;
     if (claimed == crafting::StationType::Anvil && smithNearby(s.reg, at))
         return crafting::StationType::Anvil;
@@ -150,8 +154,9 @@ ScreenOutcome perform(ActionScene s, Player& actor, const ScreenAction& a) {
     }
 
     case ScreenActionKind::Enchant:
-        // Как у станка: за такт от нажатия можно отойти от алтаря.
-        o.result = world::altarNearby(s.world, pos, 3.f)
+        // Как у станка: за такт от нажатия можно отойти от алтаря;
+        // открывают его взглядом с досягаемости.
+        o.result = world::altarNearby(s.world, pos, Player::INTERACT_REACH + 0.5f)
             ? (i32)world::applyEnchantment(s.reg, actor.entity(), (u16)a.recipe)
             : (i32)world::EnchantResult::NoAltar;
         break;

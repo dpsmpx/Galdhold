@@ -213,7 +213,7 @@ enum class StrKey : u16 {
     // --- Подсказка взаимодействия ---
     // Её не было вовсе, и это стоило игроку трёх экранов: близость
     // станка и алтаря считалась каждый кадр, а показать было нечем.
-    Hud_Use, Ench_Altar,
+    Hud_Use, Hud_Talk, Ench_Altar,
 
     // --- Уведомления про миры ---
     Notif_WorldCreated, Notif_WorldDeleted, World_SlotsFull, World_Replace,

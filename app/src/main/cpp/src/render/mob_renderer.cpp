@@ -108,12 +108,15 @@ void MobRenderer::rebuild(ecs::Registry& reg, f32 timeSec, f32 alpha) {
 
         // Вспышка при получении урона: четверть секунды к красному.
         const f32 flash = ai->damageFlash > 0.f ? ai->damageFlash / 0.25f : 0.f;
+        const usize first = out.size();
         placeCreature(set_, rig, pose, at, yaw, flash, out);
         if (const u32 wm = weaponMesh(tag->id); wm != CreatureModels::NONE) {
             const u16 item = items::items().itemForWeapon(def.weaponId);
             placeHeld(wm, items::itemModel(item), entity::resolveGrip(rig, pose, at, yaw),
                       flash, out, items::heldUpright(item), heldScale(def.bodyHeight));
         }
+        // Под прицелом — обвести (решение автора 13 октября 2026).
+        if (e == outlined_) models_.markOutline(first, outlineKind_);
     }
 }
 

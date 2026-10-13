@@ -55,8 +55,13 @@ public:
     /// Модели — для пересборки конвейера под проход сцены (MSAA).
     /// Дальность рисования (config::EntityDistance), до rebuild.
     void setDrawRange(const DrawRange& r) { range_ = r; }
+    /// Житель под прицелом игрока — обвести (VoxelModelRenderer::markOutline).
+    void setOutline(ecs::Entity e, OutlineKind kind) { outlined_ = e; outlineKind_ = kind; }
+    void renderOutline(vk::Context& ctx, VkDescriptorSet set) { models_.renderOutline(ctx, set); }
     VoxelModelRenderer& modelRenderer() { return models_; }
 private:
+    ecs::Entity outlined_{};
+    OutlineKind outlineKind_ = OutlineKind::None;
     /// Игрок — такой же двуногий; своего конвейера ему не нужно.
     void appendPlayer(ecs::Registry& reg, f32 timeSec, f32 alpha);
     /// Оружие в руке — у всякого, у кого оно есть.

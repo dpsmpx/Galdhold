@@ -143,8 +143,11 @@ void NpcRenderer::rebuild(ecs::Registry& reg, f32 timeSec, bool showPlayer, f32 
         const glm::vec3 root = at - glm::vec3(0.f, deathSink, 0.f);
 
         const f32 flash = ai->damageFlash > 0.f ? ai->damageFlash / 0.15f : 0.f;
+        const usize first = out.size();
         placeCreature(set_, rig, pose, root, yaw, flash, out);
         appendHeld(reg, e, rig, pose, root, yaw, flash);
+        // Под прицелом — обвести; метка над головой — нет.
+        if (e == outlined_) models_.markOutline(first, outlineKind_);
 
         // ---- Метка над головой ----
         //
