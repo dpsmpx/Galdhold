@@ -5091,6 +5091,36 @@ u16 blockOf(const std::map<std::tuple<i32, i32, i32>, u16>& m, i32 x, i32 y, i32
     const auto it = m.find({ x, y, z });
     return it == m.end() ? (u16)world::AIR : it->second;
 }
+// Каждый задетый чанк кладёт свою часть того же целого (stampPlan в
+// пустой чанк): сколько блоков сверено, сколько разошлось и сколько
+// чанков задето по X и Z.
+struct SeamCount { usize matched = 0, wrong = 0; i32 chunksX = 0, chunksZ = 0; };
+SeamCount planSeams(const world::BuildingPlan& plan, const world::TerrainGenerator& gen,
+                    const world::FeatureContext& fc) {
+    SeamCount n;
+    const auto all = planBlocks(plan, gen);
+    glm::ivec3 lo{ INT32_MAX }, hi{ INT32_MIN };
+    for (const world::PlanOp& op : plan.ops) { lo = glm::min(lo, op.lo); hi = glm::max(hi, op.hi); }
+    const i32 cx0 = (i32)std::floor((f32)lo.x / world::CHUNK_SIZE), cx1 = (i32)std::floor((f32)hi.x / world::CHUNK_SIZE);
+    const i32 cz0 = (i32)std::floor((f32)lo.z / world::CHUNK_SIZE), cz1 = (i32)std::floor((f32)hi.z / world::CHUNK_SIZE);
+    n.chunksX = cx1 - cx0 + 1;
+    n.chunksZ = cz1 - cz0 + 1;
+    for (i32 cz = cz0; cz <= cz1; ++cz)
+        for (i32 cx = cx0; cx <= cx1; ++cx) {
+            auto c = std::make_unique<world::Chunk>();
+            c->coord = { cx, 0, cz };
+            world::stampPlan(*c, fc, plan);
+            for (const auto& [at, block] : all) {
+                const auto [x, y, z] = at;
+                if ((i32)std::floor((f32)x / world::CHUNK_SIZE) != cx ||
+                    (i32)std::floor((f32)z / world::CHUNK_SIZE) != cz) continue;
+                if (y < 0 || y >= world::CHUNK_SIZE_Y) continue;
+                ++n.matched;
+                if (world::feat_util::getWorld(*c, x, y, z) != block) ++n.wrong;
+            }
+        }
+    return n;
+}
 bool samePlan(const world::BuildingPlan& a, const world::BuildingPlan& b) {
     if (a.ops.size() != b.ops.size() || a.floorY != b.floorY) return false;
     for (usize i = 0; i < a.ops.size(); ++i)
@@ -5118,29 +5148,10 @@ void testBuildingPlan() {
     // свою часть того же целого.
     char m[160];
     auto seams = [&](const world::BuildingPlan& plan, const char* what) {
-        const auto all = planBlocks(plan, gen);
-        glm::ivec3 lo{ INT32_MAX }, hi{ INT32_MIN };
-        for (const world::PlanOp& op : plan.ops) { lo = glm::min(lo, op.lo); hi = glm::max(hi, op.hi); }
-        const i32 cx0 = (i32)std::floor((f32)lo.x / world::CHUNK_SIZE), cx1 = (i32)std::floor((f32)hi.x / world::CHUNK_SIZE);
-        const i32 cz0 = (i32)std::floor((f32)lo.z / world::CHUNK_SIZE), cz1 = (i32)std::floor((f32)hi.z / world::CHUNK_SIZE);
-        usize matched = 0, wrong = 0;
-        for (i32 cz = cz0; cz <= cz1; ++cz)
-            for (i32 cx = cx0; cx <= cx1; ++cx) {
-                auto c = std::make_unique<world::Chunk>();
-                c->coord = { cx, 0, cz };
-                world::stampPlan(*c, fc, plan);
-                for (const auto& [at, block] : all) {
-                    const auto [x, y, z] = at;
-                    if ((i32)std::floor((f32)x / world::CHUNK_SIZE) != cx ||
-                        (i32)std::floor((f32)z / world::CHUNK_SIZE) != cz) continue;
-                    if (y < 0 || y >= world::CHUNK_SIZE_Y) continue;
-                    ++matched;
-                    if (world::feat_util::getWorld(*c, x, y, z) != block) ++wrong;
-                }
-            }
-        std::snprintf(m, sizeof(m), "%s: дом задевает четыре чанка, каждый кладёт свою часть того же "
-                      "целого — блоков %zu, расхождений %zu", what, matched, wrong);
-        check(cx1 > cx0 && cz1 > cz0 && matched > 500 && wrong == 0, m);
+        const SeamCount n = planSeams(plan, gen, fc);
+        std::snprintf(m, sizeof(m), "%s: дом задевает четыре чанка, каждый кладёт свою часть "
+                      "целого — блоков %zu, расхождений %zu", what, n.matched, n.wrong);
+        check(n.chunksX > 1 && n.chunksZ > 1 && n.matched > 500 && n.wrong == 0, m);
     };
     seams(a, "дом в один этаж");
     const world::BuildingPlan two = world::housePlan(fc, wx, wz, w, d, 12345u, world::Facing::PosZ,
@@ -5162,6 +5173,61 @@ void testBuildingPlan() {
             if (block != kit.roof) covered = false;
         }
     check(covered, "над каждой клеткой дома — кровля: скаты сошлись");
+}
+
+// ------------------------------------------------------------
+// Постройки вне деревни — планом (3.2.5, шаг 9): башня, руина, алтарь,
+// подземелье с колодцем и сторожкой. План — функция места и зерна; на
+// стыке чанков каждый кладёт свою часть того же целого.
+// ------------------------------------------------------------
+void testStructurePlans() {
+    group("структуры: башня, руина, алтарь и подземелье — планом");
+    world::blocks();
+    const world::TerrainGenerator gen(4242);
+    const world::FeatureContext fc{ &gen, 4242 };
+    char m[200];
+    // Середина — у стыка четырёх чанков (x = 32, z = 64).
+    const i32 cx = 32, cz = 64;
+    struct Case { const char* what; world::BuildingPlan a, b; };
+    Case cases[] = {
+        { "сторожевая башня", world::watchtowerPlan(gen, cx, cz), world::watchtowerPlan(gen, cx, cz) },
+        { "руина", world::ruinPlan(gen, cx, cz, 0x5EEDu), world::ruinPlan(gen, cx, cz, 0x5EEDu) },
+        { "алтарь", world::altarPlan(gen, cx, cz), world::altarPlan(gen, cx, cz) },
+        { "подземелье", world::dungeonPlan(gen, cx, cz, 0xD0u), world::dungeonPlan(gen, cx, cz, 0xD0u) },
+    };
+    for (const Case& c : cases) {
+        std::snprintf(m, sizeof(m), "%s: то же место и зерно — тот же план (%zu действий)", c.what,
+                      c.a.ops.size());
+        check(!c.a.ops.empty() && samePlan(c.a, c.b), m);
+        const SeamCount n = planSeams(c.a, gen, fc);
+        std::snprintf(m, sizeof(m), "%s: задето чанков %d × %d, каждый кладёт свою часть — "
+                      "блоков %zu, расхождений %zu", c.what, n.chunksX, n.chunksZ, n.matched, n.wrong);
+        check(n.chunksX > 1 && n.chunksZ > 1 && n.matched > 0 && n.wrong == 0, m);
+    }
+
+    // Башня: фонарь над площадкой, дверь у первой ступени, крыльцо —
+    // в следе постройки (halfOf: до него доходит чанк, где оно лежит).
+    {
+        const auto whole = planBlocks(cases[0].a, gen);
+        const i32 g = gen.surfaceHeight(cx, cz);
+        const i32 top = g + world::WATCHTOWER_HEIGHT - 1;
+        check(blockOf(whole, cx, top + 2, cz) == world::LANTERN, "у башни фонарь над площадкой");
+        bool door = true;
+        for (i32 y = g; y <= g + 2; ++y)
+            door &= blockOf(whole, cx + 4, y, cz - 3) == world::AIR &&
+                    blockOf(whole, cx + 4, y, cz - 2) == world::AIR;
+        check(door, "и дверь в три блока у первой ступени");
+        i32 reach = 0;
+        for (const world::PlanOp& op : cases[0].a.ops)
+            reach = std::max({ reach, std::abs(op.lo.x - cx), std::abs(op.hi.x - cx),
+                               std::abs(op.lo.z - cz), std::abs(op.hi.z - cz) });
+        std::snprintf(m, sizeof(m), "башня с крыльцом — до %d блоков от середины, след — %d", reach,
+                      world::WATCHTOWER_HALF);
+        check(reach <= world::WATCHTOWER_HALF, m);
+    }
+    // Руины разных зёрен — разные.
+    check(!samePlan(world::ruinPlan(gen, cx, cz, 1u), world::ruinPlan(gen, cx, cz, 2u)),
+          "руины разных зёрен различаются");
 }
 
 // ------------------------------------------------------------

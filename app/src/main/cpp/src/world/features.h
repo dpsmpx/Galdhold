@@ -369,6 +369,9 @@ bool dungeonEntranceFits(const TerrainGenerator& terrain, i32 x, i32 z);
 /// видно округу — место, по которому ищут дорогу, а не ещё одна
 /// постройка. Ставит её срез у начала пути (slice.h).
 constexpr i32 WATCHTOWER_HEIGHT = 30;
+/// Полуширина следа башни: стена ±4 и крыльцо до +7 по X (по нему лес
+/// обходит башню, а генератор чанка решает, задевает ли она чанк).
+constexpr i32 WATCHTOWER_HALF = 8;
 /// Встанет ли башня на этой земле: суша, ровная площадка 9x9, и
 /// фонарь не упрётся в потолок мира.
 bool watchtowerGroundFits(const TerrainGenerator& terrain, i32 x, i32 z);

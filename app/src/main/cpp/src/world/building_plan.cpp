@@ -614,10 +614,13 @@ void stampPlan(Chunk& c, const FeatureContext& ctx, const BuildingPlan& plan) {
                 break;
             }
             case PlanOp::Kind::Fill:
+            case PlanOp::Kind::FillAir: {
+                const bool over = op.kind == PlanOp::Kind::Fill;
                 for (i32 y = op.lo.y; y <= op.hi.y; ++y)
                     for (i32 z = z0; z <= z1; ++z)
-                        for (i32 x = x0; x <= x1; ++x) putWorld(c, x, y, z, op.block, true);
+                        for (i32 x = x0; x <= x1; ++x) putWorld(c, x, y, z, op.block, over);
                 break;
+            }
         }
     }
 }

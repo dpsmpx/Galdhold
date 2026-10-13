@@ -36,6 +36,9 @@ struct PlanOp {
         Level,
         /// Коробка lo..hi целиком одним блоком.
         Fill,
+        /// Коробка lo..hi одним блоком — только там, где воздух: пол
+        /// коридора подземелья под пещерой, а не поверх породы.
+        FillAir,
     };
     Kind       kind  = Kind::Fill;
     glm::ivec3 lo{ 0 }, hi{ 0 };
@@ -63,6 +66,17 @@ struct BuildingPlan {
         ops.push_back({ PlanOp::Kind::Fill, lo, hi, block });
     }
     void put(const glm::ivec3& at, u16 block) { fill(at, at, block); }
+    void fillAir(const glm::ivec3& lo, const glm::ivec3& hi, u16 block) {
+        ops.push_back({ PlanOp::Kind::FillAir, lo, hi, block });
+    }
+    /// Кольцо шириной в блок — стороны квадрата полуширины r вокруг
+    /// (cx, cz) на высотах y0..y1.
+    void ring(i32 cx, i32 cz, i32 r, i32 y0, i32 y1, u16 block) {
+        fill({ cx - r, y0, cz - r }, { cx + r, y1, cz - r }, block);
+        fill({ cx - r, y0, cz + r }, { cx + r, y1, cz + r }, block);
+        fill({ cx - r, y0, cz - r + 1 }, { cx - r, y1, cz + r - 1 }, block);
+        fill({ cx + r, y0, cz - r + 1 }, { cx + r, y1, cz + r - 1 }, block);
+    }
 };
 
 /// Форма кровли.
@@ -156,6 +170,17 @@ YardKit yardOf(Household role, VillageStyle style, u32 rng);
 /// Пол дома на участке: земля после рек в его середине. Одна на план
 /// дома и раскладку деревни, которая по нему выбирает место.
 i32 houseFloorY(const FeatureContext& ctx, i32 wx, i32 wz, i32 w, i32 d);
+
+/// Постройки вне деревни — тем же планом (3.2.5, шаг 9): сторожевая
+/// башня среза, руина, алтарь, подземелье с колодцем входа и сторожкой.
+/// Те же блоки, что прежде клали их штампы, — теперь данными, одной
+/// укладкой stampPlan. (cx, cz) — середина постройки (Layout), seed —
+/// её зерно. Замок и дерево-данж — своими штампами: их форма — функция
+/// клетки (castle::column, treedung::Shape), а не набор коробок.
+BuildingPlan watchtowerPlan(const TerrainGenerator& terrain, i32 cx, i32 cz);
+BuildingPlan ruinPlan(const TerrainGenerator& terrain, i32 cx, i32 cz, u32 seed);
+BuildingPlan altarPlan(const TerrainGenerator& terrain, i32 cx, i32 cz);
+BuildingPlan dungeonPlan(const TerrainGenerator& terrain, i32 cx, i32 cz, u32 seed);
 
 /// Положить в чанк свою часть плана.
 void stampPlan(Chunk& c, const FeatureContext& ctx, const BuildingPlan& plan);

@@ -236,6 +236,7 @@ void testVillageStreetsFollowTerrain();
 void testVillagePadFitsTheLand();
 void testStartMarker();
 void testBuildingPlan();
+void testStructurePlans();
 void testHouseShapesByRole();
 void testTwoStoreyHouses();
 void testVillageHousesAreBuildings();
@@ -582,6 +583,7 @@ int main(int argc, char** argv) {
     RUN(testDeadNpcStaysDead);
     RUN(testResidentKeyIsNeverZero);
     RUN(testBuildingPlan);
+    RUN(testStructurePlans);
     RUN(testHouseShapesByRole);
     RUN(testTwoStoreyHouses);
     RUN(testVillageHousesAreBuildings);
