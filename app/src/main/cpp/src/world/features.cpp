@@ -1860,7 +1860,7 @@ bool dungeonEntranceFits(const TerrainGenerator& terrain, i32 x, i32 z) {
         const i32 h = terrain.naturalSurfaceHeight(x + q[0], z + q[1]);
         if (h < TerrainGenerator::SEA_LEVEL + 2 || std::abs(h - g) > 3) return false;
     }
-    return approachFits(terrain, x, z, g);
+    return approachFits(terrain, x, z, g) && sitePadGroundFits(terrain, x, z, g);
 }
 
 bool watchtowerGroundFits(const TerrainGenerator& terrain, i32 x, i32 z) {
@@ -1872,7 +1872,7 @@ bool watchtowerGroundFits(const TerrainGenerator& terrain, i32 x, i32 z) {
                                  { -WALL_R, WALL_R }, { -WALL_R, -WALL_R } };
     for (const auto& q : C)
         if (std::abs(terrain.naturalSurfaceHeight(x + q[0], z + q[1]) - g) > 2) return false;
-    return approachFits(terrain, x, z, g);
+    return approachFits(terrain, x, z, g) && sitePadGroundFits(terrain, x, z, g);
 }
 
 WatchtowerSite watchtowerAt(i32 superX, i32 superZ, u64 worldSeed,
@@ -2098,7 +2098,7 @@ inline bool siteFits(const TerrainGenerator& terrain, i32 x, i32 z) {
         if (std::abs(terrain.naturalSurfaceHeight(x + d[0] * near, z + d[1] * near) - g) > 3) return false;
         if (std::abs(terrain.naturalSurfaceHeight(x + d[0] * far, z + d[1] * far) - g) > 6) return false;
     }
-    return true;
+    return sitePadGroundFits(terrain, x, z, g);
 }
 
 } // namespace treedung

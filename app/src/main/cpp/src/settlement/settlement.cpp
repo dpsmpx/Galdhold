@@ -818,7 +818,9 @@ glm::vec3 homeForNewcomer(const Settlement& t, u64 key) {
 ///   - в голод — к соседу по дороге, у которого еды на складе хватит
 ///     всем, идущим к нему и ему самому на MIGRANT_FOOD_DAYS суток, а из
 ///     таких — к тому, у кого её на душу больше; кто — решает ключ
-///     поселения и суток, старейшина не уходит; причина — голод;
+///     поселения и суток, старейшина не уходит, а добытчик еды (охотник,
+///     земледелец) — только когда других не осталось: уйди он первым,
+///     дома еды станет меньше, а не ртов; причина — голод;
 ///   - без работы — работник, чьё место (поле, лес, рудник, угодья)
 ///     опустело насовсем, к соседу, у которого такое место есть;
 ///     причина — опустевшее место.
@@ -888,18 +890,23 @@ bool migrateDay(const std::vector<Settlement*>& group, u64 day, std::vector<DayL
                 }
             }
             if (dest != group.size()) {
-                u32 movable = 0;
-                for (const Resident& r : s.residents)
-                    movable += (r.alive && r.job != Profession::Elder) ? 1u : 0u;
-                if (movable > 0) {
+                // Сперва — из тех, кто еды не добывает; нет таких — из
+                // добытчиков.
+                auto canGo = [&](const Resident& r, bool feeder) {
+                    return r.alive && r.job != Profession::Elder && (feeds(r.job) > 0) == feeder;
+                };
+                for (const bool feeder : { false, true }) {
+                    u32 movable = 0;
+                    for (const Resident& r : s.residents) movable += canGo(r, feeder) ? 1u : 0u;
+                    if (movable == 0) continue;
                     u32 pick = sim::belowOf(
                         sim::randomKey(s.worldSeed, content::RAND_MIGRATION, s.id, day), movable);
                     for (usize k = 0; k < s.residents.size(); ++k) {
-                        const Resident& r = s.residents[k];
-                        if (!r.alive || r.job == Profession::Elder || pick-- != 0) continue;
+                        if (!canGo(s.residents[k], feeder) || pick-- != 0) continue;
                         who = k;
                         break;
                     }
+                    break;
                 }
                 why = s.hunger;
             }

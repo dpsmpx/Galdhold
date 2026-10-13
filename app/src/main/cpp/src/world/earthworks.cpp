@@ -98,6 +98,25 @@ f32 sitePadHeight(const SitePad& p, i32 x, i32 z, f32 h) {
     return blend(out, (f32)SITE_PAD_BELT, (f32)p.center.y, h);
 }
 
+/// Точки пробы пояса площадки строения: 24 направления через 15°, на
+/// каждом — отступы 3, 6, 9 и 12 блоков от края. Одни на все площадки:
+/// считаются один раз.
+struct BeltProbes {
+    static constexpr i32 RAYS = 24, STEPS = SITE_PAD_BELT / 3;
+    glm::ivec2 at[RAYS * STEPS];
+    BeltProbes() {
+        for (i32 i = 0; i < RAYS; ++i) {
+            const glm::vec2 u = ray(i);
+            for (i32 k = 0; k < STEPS; ++k) {
+                const f32 out = (f32)(3 * (k + 1));
+                f32 r = 0.f;
+                while (padOutside(u.x * r, u.y * r, SITE_PAD_HALF, SITE_PAD_CORNER) < out) r += 0.5f;
+                at[i * STEPS + k] = { (i32)std::lround(u.x * r), (i32)std::lround(u.y * r) };
+            }
+        }
+    }
+};
+
 SitePad sitePadUncached(i32 sx, i32 sz, u64 seed, const TerrainGenerator& terrain) {
     SitePad pad;
     // Башня — только в срезе; её место срез выбрал по природной земле.
@@ -130,6 +149,14 @@ SitePad sitePadUncached(i32 sx, i32 sz, u64 seed, const TerrainGenerator& terrai
 }
 
 } // namespace
+
+bool sitePadGroundFits(const TerrainGenerator& terrain, i32 x, i32 z, i32 level) {
+    static const BeltProbes probes;
+    for (const glm::ivec2& o : probes.at)
+        if (std::abs(terrain.naturalSurfaceHeight(x + o.x, z + o.y) - level) > SITE_PAD_DROP_MAX)
+            return false;
+    return true;
+}
 
 VillagePadFit villagePadFit(const TerrainGenerator& terrain, i32 cx, i32 cz, u32 seed) {
     VillagePadFit fit;
