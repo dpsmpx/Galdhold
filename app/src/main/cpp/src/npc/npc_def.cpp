@@ -24,6 +24,8 @@ constexpr const char* KEYS[NPC_COUNT] = {
     "guard",
     "healer",
     "courier",
+    "innkeeper",
+    "craftsman",
 };
 static_assert(sizeof(KEYS) / sizeof(KEYS[0]) == NPC_COUNT, "у каждого вида — свой ключ");
 

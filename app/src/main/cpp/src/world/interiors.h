@@ -49,6 +49,12 @@ enum class Household : u8 {
     Woodcutter,
     Miner,
     Hunter,
+    // Хозяева общих построек (решение автора 13 октября 2026): живут в
+    // своей постройке, а не в доме — жилого участка им не дают.
+    /// Трактирщик — хозяин таверны: спит в комнате наверху.
+    Innkeeper,
+    /// Мастер — хозяин мастерской: спит в ней же.
+    Master,
     /// Дом без хозяина — амбар деревни: ящики, бочки, мешки.
     Store,
     // Общие постройки деревни (villageHalls): в них не живут — у них
@@ -71,13 +77,26 @@ const char* householdName(Household h);
 /// Селянин ли это (а не староста, торговец, кузнец, лекарь, страж).
 inline bool isSettler(Household h) { return h >= Household::Farmer && h <= Household::Hunter; }
 
+/// Хозяин ли это общей постройки (трактирщик, мастер): живёт в ней.
+inline bool isKeeper(Household h) { return h == Household::Innkeeper || h == Household::Master; }
+
+/// Чья общая постройка: таверна — трактирщика, мастерская — мастера;
+/// у склада хозяина нет (Household::Count).
+inline Household keeperOf(Household hall) {
+    return hall == Household::Tavern   ? Household::Innkeeper
+         : hall == Household::Workshop ? Household::Master
+                                       : Household::Count;
+}
+
 /// Ремесло селянина с рождения: доли по укладу деревни, бросок — по
 /// поселению (sx, sz) и номеру жителя.
 Household settlerCraft(VillageStyle style, u64 worldSeed, i32 sx, i32 sz, u32 index);
 
 /// Жители деревни в ячейке (sx, sz) по порядку: староста, торговцы,
-/// кузнецы, лекарь, стража, селяне. Номер в списке — номер жителя в
-/// базе поселения. Пусто — деревни нет.
+/// кузнецы, лекарь, стража, селяне, затем хозяева общих построек
+/// (трактирщик, мастер — где есть мастерская; в конце списка, чтобы
+/// номера прочих не сдвигались). Номер в списке — номер жителя в базе
+/// поселения. Пусто — деревни нет.
 void villageRoster(const VillageSite& v, i32 sx, i32 sz, u64 worldSeed,
                    std::vector<Household>& out);
 
@@ -109,6 +128,8 @@ Household hallAtPlot(const VillageSite& v, u32 n, u32 plot);
 /// по кругу с участка, выбранного зерном деревни: сперва староста,
 /// торговцы, кузнецы, лекарь и селяне (по порядку списка), потом
 /// стража; лишние участки — амбары, лишние жители — без участка.
+/// Хозяева общих построек жилого участка не получают: они живут в
+/// своей постройке (hallKeeperPlot).
 ///
 /// Раздаются участки, а не построенные дома: построен ли дом (вода,
 /// дорога, сосед — VillagePlot::built), знает только раскладка с
@@ -117,6 +138,12 @@ Household hallAtPlot(const VillageSite& v, u32 n, u32 plot);
 /// генератора на таком участке обставлять нечего.
 void houseOwners(const VillageSite& v, u32 n, const std::vector<Household>& roster,
                  i32 owner[VILLAGE_PLOTS_MAX]);
+
+/// Участок, на котором живёт хозяин общей постройки `keeper` (номер в
+/// `roster`): участок его таверны или мастерской; -1 — не хозяин или
+/// постройки нет. То же правило, что hallAtPlot, — без рельефа.
+i32 hallKeeperPlot(const VillageSite& v, u32 n, const std::vector<Household>& roster,
+                   u32 keeper);
 
 /// Что в доме по хозяину: роль хозяина, вид общей постройки или Store.
 inline Household houseRole(const std::vector<Household>& roster, i32 owner) {

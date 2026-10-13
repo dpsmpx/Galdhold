@@ -15,6 +15,7 @@
 #include "../trade/trade.h"
 #include "../books/book.h"
 #include "../world/slice.h"
+#include "../world/features.h"
 #include "../items/item_def.h"
 #include "../items/item_pickup.h"
 #include "../world/block_types.h"
@@ -158,6 +159,30 @@ bool generateVillageNpcs(world::ChunkManager& world,
 }
 
 namespace {
+
+/// Где стоит хозяин общей постройки (3.2.6): в ней, у входа изнутри.
+/// Участок — его таверна или мастерская (Resident::house); дома на
+/// участке нет (раскладка с рельефом его не построила) — false, и он
+/// живёт у своего места, как все. Высота — улицы у двери: settle
+/// поднимает до пола постройки.
+bool keeperSpot(const world::TerrainGenerator& terrain, const world::VillageSite& site,
+                u64 worldSeed, u8 house, glm::vec3& out) {
+    world::VillagePlot plots[world::VILLAGE_PLOTS_MAX];
+    const u32 n = world::villagePlots(site, terrain, worldSeed, plots);
+    if (house >= n || !plots[house].built) return false;
+    const world::VillagePlot& p = plots[house];
+    // Внутрь — от двери, через дверной проём: перед дверью снаружи
+    // (doorX, doorZ), дверь в стене, за ней пол.
+    i32 dx = 0, dz = 0;
+    switch (p.face) {
+        case world::Facing::NegZ: dz = 1;  break;
+        case world::Facing::PosZ: dz = -1; break;
+        case world::Facing::NegX: dx = 1;  break;
+        default:                  dx = -1; break;
+    }
+    out = { (f32)(p.doorX + 2 * dx) + 0.5f, (f32)p.streetY, (f32)(p.doorZ + 2 * dz) + 0.5f };
+    return true;
+}
 
 /// Посыльный на дороге.
 ///
@@ -350,7 +375,15 @@ void NpcSpawner::update(world::ChunkManager& world,
             for (const settlement::Resident& r : home->residents) {
                 // Убитого не воскрешаем, живого не удваиваем.
                 if (!r.alive || present.count(r.key)) continue;
-                const NpcSpec s{ r.npcType, r.home };
+                // Хозяин общей постройки — у себя: в таверне или
+                // мастерской, у входа изнутри (3.2.6). Там же он работает
+                // и спит (NpcAI::homePos).
+                glm::vec3 at = r.home;
+                if ((r.job == settlement::Profession::Innkeeper ||
+                     r.job == settlement::Profession::Master) &&
+                    r.house != settlement::NO_HOUSE)
+                    keeperSpot(world.generator(), home->site, worldSeed, r.house, at);
+                const NpcSpec s{ r.npcType, at };
                 const u64 key = r.key;
 
                 const NpcDef& def = npcRegistry().get(s.typeId);
@@ -378,7 +411,7 @@ void NpcSpawner::update(world::ChunkManager& world,
                     trade::setupCounter(shop, r.job, home->id);
                     // Книгу рецептов продаёт торговец первой деревни
                     // (решение автора 13 октября 2026, ROADMAP 3.3.7).
-                    if (def.role == NpcRole::Trader &&
+                    if (r.job == settlement::Profession::Trader &&
                         world::sliceRoleAt(sx, sz, worldSeed) == world::SliceRole::StartVillage)
                         trade::offerBook(shop, books::bookRegistry().get(books::BOOK_RECIPES).item);
                     reg.add(e, std::move(shop));

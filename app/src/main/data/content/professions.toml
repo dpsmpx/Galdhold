@@ -22,6 +22,8 @@
 #   wares      товар на складе в начале мира: у каждого жителя этой
 #              профессии один из списка по весу —
 #              { item = ключ, count = штук, weight = вес }
+#   evening_shift  работает и вечером — у себя, а не у колодца
+#              (true | false, по умолчанию false)
 #
 # Работа — это перенос настоящих предметов (settlement::advance):
 # добыча берёт из места столько единиц, сколько приносит штук, и
@@ -141,3 +143,39 @@ reserve = [
 ]
 site    = "hunt"
 outputs = [ { item = "meat_raw", count = 3 }, { item = "leather", count = 1 } ]
+
+# Хозяева общих построек (3.2.6, решение автора 13 октября 2026):
+# работают у себя — в таверне и в мастерской, из склада.
+
+# Трактир кормит из того, что на складе: сырое мясо — в жаркое.
+[innkeeper]
+name    = "Innkeeper"
+reserve = [
+    { item = "bread",       count = 4 },
+    { item = "meat_cooked", count = 4 },
+    { item = "gold_coin",   count = 10 },
+]
+inputs  = [ { item = "meat_raw", count = 2 } ]
+outputs = [ { item = "meat_cooked", count = 2 } ]
+deals   = [ "bread", "apple", "meat_cooked" ]
+# Вечером — в зале: в таверне как раз сидят, к колодцу он не ходит.
+evening_shift = true
+
+# Мастер делает орудия из дерева и камня, что несёт деревня: камень —
+# у каждой, железо — у кузнеца, а кузни в лесной деревне нет.
+[master]
+name    = "Craftsman"
+reserve = [
+    { item = "bread", count = 3 },
+    { item = "wood",  count = 6 },
+    { item = "stone", count = 6 },
+]
+inputs  = [ { item = "wood", count = 1 }, { item = "stone", count = 3 } ]
+outputs = [ { item = "stone_pickaxe", count = 1 } ]
+deals   = [ "stone_pickaxe", "stone_axe", "stone_shovel", "wooden_shovel", "plank", "wood" ]
+wares   = [
+    { item = "stone_axe",     count = 1, weight = 30 },
+    { item = "stone_shovel",  count = 1, weight = 30 },
+    { item = "wooden_shovel", count = 1, weight = 20 },
+    { item = "stone_pickaxe", count = 1, weight = 20 },
+]

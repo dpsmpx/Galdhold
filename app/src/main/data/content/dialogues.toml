@@ -69,6 +69,42 @@ choices = [
     { text = "Later.", action = "end" },
 ]
 
+# Трактирщик: товар — еда со склада; комнаты наверху — путникам.
+[innkeeper]
+[[innkeeper.node]]
+id = 1
+text = "Come in, sit by the fire. Hungry from the road?"
+choices = [
+    { text = "What do you have?", action = "open_trade" },
+    { text = "Is there a room?", next = 2 },
+    { text = "Another time.", action = "end" },
+]
+
+[[innkeeper.node]]
+id = 2
+text = "The rooms upstairs are for travellers. Mine is the last one by the stairs."
+choices = [
+    { text = "I'll remember.", action = "end" },
+]
+
+# Мастер: орудия из дерева и камня; железо — у кузнеца.
+[craftsman]
+[[craftsman.node]]
+id = 1
+text = "Tools wear out, and I make new ones. Need something for the work?"
+choices = [
+    { text = "Show me what you've made.", action = "open_trade" },
+    { text = "What do you make?", next = 2 },
+    { text = "Later.", action = "end" },
+]
+
+[[craftsman.node]]
+id = 2
+text = "Picks, axes, shovels — from the wood and stone the village brings me. Iron is the smith's work."
+choices = [
+    { text = "Good to know.", action = "end" },
+]
+
 [guard]
 [[guard.node]]
 id = 1

@@ -576,6 +576,10 @@ void updateNpcs(world::ChunkManager& world,
             if (settlements && tag->home && !def.defender) {
                 const bool fear = alarmed(tag->home) ||
                                   (part == Daypart::Evening && grieving(tag));
+                // Трактирщик вечером — в зале, у себя, а не на миру:
+                // в таверне как раз сидят (ProfessionDef::eveningShift).
+                const bool atWork = part == Daypart::Evening && !fear &&
+                                    settlements->eveningShift(tag->home, tag->persistKey);
                 if (part == Daypart::Sleep ||
                     (part == Daypart::Evening && fear))
                 {
@@ -587,7 +591,7 @@ void updateNpcs(world::ChunkManager& world,
                     ai->repathCooldown = 0.f;
                     break;
                 }
-                if (part == Daypart::Evening) {
+                if (part == Daypart::Evening && !atWork) {
                     ai->state = NpcAI::Rest;
                     ai->stateTime = 0.f;
                     ai->settled = false;
@@ -606,10 +610,13 @@ void updateNpcs(world::ChunkManager& world,
                 // дороге) — он дома: груз на склад.
                 settlements->deliver(tag->home, tag->persistKey);
                 glm::vec3 spot;
-                if (settlements->workOrder(tag->home, tag->persistKey, spot)) {
+                bool atHome = false;
+                if (settlements->workOrder(tag->home, tag->persistKey, spot, &atHome)) {
                     ai->state = NpcAI::Work;
                     ai->workPhase = NpcAI::ToSite;
-                    ai->workSpot = spot;
+                    // У себя — там, где стоит его сущность: хозяина
+                    // таверны и мастерской спавнер ставит в постройку.
+                    ai->workSpot = atHome ? ai->homePos : spot;
                     ai->stateTime = 0.f;
                     ai->repathCooldown = 0.f;
                     break;

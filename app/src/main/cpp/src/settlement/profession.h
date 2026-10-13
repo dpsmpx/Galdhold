@@ -28,6 +28,9 @@ enum class Profession : u8 {
     Woodcutter,
     Miner,
     Hunter,
+    /// Хозяева общих построек (3.2.6): трактир и мастерская.
+    Innkeeper,
+    Master,
     Count
 };
 
@@ -72,6 +75,9 @@ struct ProfessionDef {
         u32 weight = 0;
     };
     std::vector<Ware>  wares;
+    /// Работает и вечером — у себя, а не на миру у колодца: трактирщик в
+    /// зале, пока в таверне сидят (3.2.6).
+    bool               eveningShift = false;
 };
 
 /// Ключ профессии в файле контента.

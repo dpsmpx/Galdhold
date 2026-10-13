@@ -125,6 +125,35 @@ head_color   = "#DCBEA0"
 accent_color = "#78C8F0"
 dialogue     = "healer"
 
+# Хозяева общих построек (3.2.6): трактирщик в таверне, мастер в
+# мастерской. Оба торгуют со склада деревни — своим товаром (прилавок по
+# профессии, content/professions.toml).
+[innkeeper]
+name         = "Innkeeper"
+role         = "trader"
+faction      = "villagers"
+max_health   = 55
+move_speed   = 1.5
+body_radius  = 0.38
+body_height  = 1.78
+body_color   = "#7A4E2C"
+head_color   = "#D8B48C"
+accent_color = "#E8DCC0"
+dialogue     = "innkeeper"
+
+[craftsman]
+name         = "Craftsman"
+role         = "trader"
+faction      = "villagers"
+max_health   = 70
+move_speed   = 1.5
+body_radius  = 0.38
+body_height  = 1.80
+body_color   = "#5A6B4A"
+head_color   = "#C8AA82"
+accent_color = "#A0784A"
+dialogue     = "craftsman"
+
 # Посыльный ходит по дороге из деревни в деревню и потому быстрее
 # прочих: житель, бредущий со скоростью 1.8, преодолевал бы перегон в
 # двести пятьдесят блоков две с половиной минуты.

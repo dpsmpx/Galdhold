@@ -78,6 +78,8 @@ enum NpcTypeId : u16 {
     NPC_GUARD,
     NPC_HEALER,
     NPC_COURIER,
+    NPC_INNKEEPER,   ///< хозяин таверны (3.2.6)
+    NPC_CRAFTSMAN,   ///< мастер, хозяин мастерской (3.2.6)
     NPC_COUNT
 };
 

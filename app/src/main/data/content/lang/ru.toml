@@ -133,6 +133,8 @@
 "Guard" = "Стражник"
 "Healer" = "Целитель"
 "Courier" = "Посыльный"
+"Innkeeper" = "Трактирщик"
+"Craftsman" = "Мастер"
 
 # ---- Профессии (content/professions.toml) ----
 "Farmer" = "Земледелец"
@@ -452,6 +454,17 @@
 "Steel and fire, that's all I need." = "Сталь да огонь — больше ничего и не надо."
 "Can you craft for me?" = "Сделаешь кое-что?"
 "Later." = "Потом."
+
+"Come in, sit by the fire. Hungry from the road?" = "Заходи, садись к огню. С дороги, поди, есть хочется?"
+"What do you have?" = "Что у тебя есть?"
+"Is there a room?" = "Комната найдётся?"
+"The rooms upstairs are for travellers. Mine is the last one by the stairs." = "Комнаты наверху — для путников. Моя — последняя, у лестницы."
+
+"Tools wear out, and I make new ones. Need something for the work?" = "Инструмент тупится, а я делаю новый. Нужно что-нибудь для работы?"
+"Show me what you've made." = "Покажи, что сделал."
+"What do you make?" = "Что ты делаешь?"
+"Picks, axes, shovels — from the wood and stone the village brings me. Iron is the smith's work." = "Кирки, топоры, лопаты — из дерева и камня, что несёт деревня. Железо — это к кузнецу."
+"Good to know." = "Буду знать."
 
 "Halt. State your business." = "Стой. С чем пришёл?"
 "I mean no harm." = "Я без дурного."

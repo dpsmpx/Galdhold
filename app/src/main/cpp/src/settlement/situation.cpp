@@ -24,7 +24,9 @@ Livelihood livelihoodOf(Profession p) {
         case Profession::Hunter:     return Livelihood::Hunting;
         case Profession::Smith:
         case Profession::Healer:
-        case Profession::Trader:     return Livelihood::Crafts;
+        case Profession::Trader:
+        case Profession::Innkeeper:
+        case Profession::Master:     return Livelihood::Crafts;
         default:                     return Livelihood::Count;
     }
 }

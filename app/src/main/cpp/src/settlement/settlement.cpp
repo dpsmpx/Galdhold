@@ -114,6 +114,8 @@ u16 npcTypeOf(world::Household h) {
         case world::Household::Smith:  return npc::NPC_BLACKSMITH;
         case world::Household::Healer: return npc::NPC_HEALER;
         case world::Household::Guard:  return npc::NPC_GUARD;
+        case world::Household::Innkeeper: return npc::NPC_INNKEEPER;
+        case world::Household::Master:    return npc::NPC_CRAFTSMAN;
         default:                       return npc::NPC_VILLAGER;
     }
 }
@@ -128,6 +130,8 @@ Profession professionOf(world::Household h) {
         case world::Household::Woodcutter: return Profession::Woodcutter;
         case world::Household::Miner:      return Profession::Miner;
         case world::Household::Hunter:     return Profession::Hunter;
+        case world::Household::Innkeeper:  return Profession::Innkeeper;
+        case world::Household::Master:     return Profession::Master;
         default:                           return Profession::Farmer;
     }
 }
@@ -228,6 +232,12 @@ bool baseline(const world::TerrainGenerator& terrain, i32 sx, i32 sz, u64 worldS
     std::vector<u8> houseOf(roster.size(), NO_HOUSE);
     for (u32 i = 0; i < nPlots; ++i)
         if (owner[i] >= 0) houseOf[(usize)owner[i]] = (u8)i;
+    // Хозяин общей постройки живёт в ней (решение автора 13 октября
+    // 2026): его участок — участок таверны или мастерской.
+    for (u32 k = 0; k < (u32)roster.size(); ++k) {
+        const i32 plot = world::hallKeeperPlot(site, nPlots, roster, k);
+        if (plot >= 0) houseOf[k] = (u8)plot;
+    }
 
     // Места жителей — правила, по которым деревню заселял спавнер
     // (npc::generateVillageNpcs): теперь они живут здесь, а спавнер
@@ -1344,7 +1354,15 @@ bool Settlements::wellOf(SettlementId home, glm::vec3& out) const {
     return true;
 }
 
-bool Settlements::workOrder(SettlementId home, u64 residentKey, glm::vec3& spot) const {
+bool Settlements::eveningShift(SettlementId home, u64 residentKey) const {
+    auto it = built_.find(home);
+    if (it == built_.end()) return false;
+    const Resident* r = it->second.resident(residentKey);
+    return r && r->alive && professions().get(r->job).eveningShift;
+}
+
+bool Settlements::workOrder(SettlementId home, u64 residentKey, glm::vec3& spot,
+                            bool* atHome) const {
     auto it = built_.find(home);
     if (it == built_.end()) return false;
     const Settlement& s = it->second;
@@ -1357,6 +1375,7 @@ bool Settlements::workOrder(SettlementId home, u64 residentKey, glm::vec3& spot)
     if (d.outputs.empty()) return false;
     const Site* site = s.siteOf(d.site);
     spot = site ? site->at : r->home;
+    if (atHome) *atHome = site == nullptr;
     return true;
 }
 

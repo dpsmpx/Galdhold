@@ -28,6 +28,8 @@ const char* householdName(Household h) {
         case Household::Woodcutter: return "woodcutter";
         case Household::Miner:      return "miner";
         case Household::Hunter:     return "hunter";
+        case Household::Innkeeper:  return "innkeeper";
+        case Household::Master:     return "master";
         case Household::Store:      return "store";
         case Household::Tavern:     return "tavern";
         case Household::Workshop:   return "workshop";
@@ -89,6 +91,13 @@ void villageRoster(const VillageSite& v, i32 sx, i32 sz, u64 worldSeed,
     if (style == VillageStyle::Farmstead) villagers += 3;
     for (i32 i = 0; i < villagers; ++i)
         out.push_back(settlerCraft(style, worldSeed, sx, sz, (u32)out.size()));
+    // Хозяева общих построек — сверх прежних жителей и в конце списка
+    // (решение автора 13 октября 2026): у каждой таверны и мастерской
+    // свой хозяин, склад — общий.
+    Household halls[VILLAGE_HALLS_MAX];
+    const u32 nh = villageHalls(v, halls);
+    for (u32 i = 0; i < nh; ++i)
+        if (keeperOf(halls[i]) != Household::Count) out.push_back(keeperOf(halls[i]));
 }
 
 u32 villageHalls(const VillageSite& v, Household out[VILLAGE_HALLS_MAX]) {
@@ -137,7 +146,8 @@ void houseOwners(const VillageSite& v, u32 n, const std::vector<Household>& rost
     u32 q = 0;
     for (u32 pass = 0; pass < 2; ++pass)
         for (usize k = 0; k < roster.size() && q < VILLAGE_PLOTS_MAX; ++k)
-            if ((roster[k] == Household::Guard) == (pass == 1)) queue[q++] = (i32)k;
+            if (!isKeeper(roster[k]) && (roster[k] == Household::Guard) == (pass == 1))
+                queue[q++] = (i32)k;
     // Староста не всегда в доме «на востоке»: круг начинается с
     // участка по зерну деревни.
     const u32 start = (v.seed >> 3) % n;
@@ -146,6 +156,15 @@ void houseOwners(const VillageSite& v, u32 n, const std::vector<Household>& rost
         const u32 i = (start + j) % n;
         if (owner[i] == NO_OWNER && next < q) owner[i] = queue[next++];
     }
+}
+
+i32 hallKeeperPlot(const VillageSite& v, u32 n, const std::vector<Household>& roster,
+                   u32 keeper) {
+    if (keeper >= roster.size() || !isKeeper(roster[keeper])) return -1;
+    if (n > VILLAGE_PLOTS_MAX) n = VILLAGE_PLOTS_MAX;
+    for (u32 i = 0; i < n; ++i)
+        if (keeperOf(hallAtPlot(v, n, i)) == roster[keeper]) return (i32)i;
+    return -1;
 }
 
 // ============================================================
@@ -285,10 +304,16 @@ constexpr RolePlan ROLE_PLANS[] = {
     /* Woodcutter */ { { Group::Sleep, Group::WoodTools, Group::Meal }, 3, { Group::Hearth, Group::Pantry }, 2 },
     /* Miner      */ { { Group::Sleep, Group::MineTools, Group::Meal }, 3, { Group::Hearth, Group::Pantry }, 2 },
     /* Hunter     */ { { Group::Sleep, Group::HuntTools, Group::Meal }, 3, { Group::Hearth, Group::Pantry }, 2 },
+    // Хозяева общих построек живут в них и своего дома не получают
+    // (houseOwners); планы — на случай, если дом всё же их.
+    /* Innkeeper  */ { { Group::Sleep, Group::Feast }, 2, { Group::Hearth, Group::Pantry }, 2 },
+    /* Master     */ { { Group::Sleep, Group::Workbench }, 2, { Group::Meal, Group::Pantry }, 2 },
     /* Store      */ { { Group::Goods, Group::Pantry }, 2, { Group::Goods, Group::Pantry }, 2 },
-    // Общие постройки: кровати нет — в них не живут.
+    // Общие постройки. Трактирщик спит наверху, в комнате постояльцев
+    // (LODGING_PLAN); мастер — в самой мастерской, у верстака
+    // (решение автора 13 октября 2026). В складе не живут.
     /* Tavern     */ { { Group::Feast, Group::Hearth }, 2, { Group::Feast, Group::Pantry, Group::Meal }, 3 },
-    /* Workshop   */ { { Group::Workbench, Group::Goods }, 2, { Group::Pantry, Group::Hearth, Group::Meal }, 3 },
+    /* Workshop   */ { { Group::Workbench, Group::Sleep, Group::Goods }, 3, { Group::Pantry, Group::Hearth, Group::Meal }, 3 },
     /* Warehouse  */ { { Group::Goods, Group::Pantry, Group::Goods }, 3, { Group::Goods, Group::Pantry }, 2 },
 };
 static_assert(sizeof(ROLE_PLANS) / sizeof(ROLE_PLANS[0]) == (usize)Household::Count,
