@@ -7345,8 +7345,13 @@ void testHouseInteriors() {
     // Склад и таверна — в каждой деревне, мастерская — в каменной и
     // лесной всегда; у каждой общей постройки свой участок, жителей
     // туда не селят, и жилых участков не меньше, чем было до них.
+    // Хозяева (3.2.6, решение автора 13 октября 2026): у таверны —
+    // трактирщик, у мастерской — мастер, сверх прежних жителей и в
+    // конце списка; живут они в своей постройке, жилого участка не
+    // получают; у склада хозяина нет.
     {
         int noBasics = 0, noCraftShop = 0, hallClash = 0, settled = 0, fewerHomes = 0, hallsSeen = 0;
+        int keeperClash = 0, keeperHomed = 0, keeperOrder = 0, keepersSeen = 0;
         for (const Cell& cell : cells) {
             Household halls[VILLAGE_HALLS_MAX];
             const u32 nh = villageHalls(cell.v, halls);
@@ -7377,7 +7382,26 @@ void testHouseInteriors() {
             }
             hallsSeen += (int)hallPlots;
             if (hallPlots != nh) ++hallClash;
-            if (homes < std::min<u32>(n - nh, (u32)roster.size())) ++fewerHomes;
+            u32 residents = 0;
+            for (Household h : roster) residents += isKeeper(h) ? 0u : 1u;
+            if (homes < std::min<u32>(n - nh, residents)) ++fewerHomes;
+
+            // Хозяева: по одному на таверну и мастерскую, в конце списка,
+            // живут на участке своей постройки и только там.
+            u32 wantKeepers = 0;
+            for (u32 k = 0; k < nh; ++k) wantKeepers += keeperOf(halls[k]) != Household::Count ? 1u : 0u;
+            u32 keepers = 0;
+            bool tail = true;
+            for (usize k = 0; k < roster.size(); ++k) {
+                if (!isKeeper(roster[k])) { if (keepers > 0) tail = false; continue; }
+                ++keepers;
+                const i32 plot = hallKeeperPlot(cell.v, n, roster, (u32)k);
+                if (plot < 0 || keeperOf(hallAtPlot(cell.v, n, (u32)plot)) != roster[k]) ++keeperClash;
+                for (u32 i = 0; i < n; ++i) if (owner[i] == (i32)k) ++keeperHomed;
+            }
+            if (!tail) ++keeperOrder;
+            if (keepers != wantKeepers) ++keeperClash;
+            keepersSeen += (int)keepers;
         }
         check(noBasics == 0, "склад и таверна — в каждой деревне");
         check(noCraftShop == 0, "мастерская — в каждой каменной и лесной деревне");
@@ -7385,6 +7409,33 @@ void testHouseInteriors() {
         check(hallClash == 0 && hallsSeen > 0, m);
         check(settled == 0, "в общие постройки жителей не селят");
         check(fewerHomes == 0, "жилых участков — по-прежнему на всех, кому хватало");
+        std::snprintf(m, sizeof(m), "у таверны — трактирщик, у мастерской — мастер, у склада никого "
+                      "(хозяев %d)", keepersSeen);
+        check(keeperClash == 0 && keepersSeen > 0, m);
+        check(keeperHomed == 0, "хозяину жилого участка не дают: он живёт в своей постройке");
+        check(keeperOrder == 0, "хозяева — в конце списка: номера прежних жителей не сдвигаются");
+    }
+
+    // Мастер спит в мастерской, у верстака (3.2.6); трактирщик — наверху
+    // таверны, в комнате постояльцев (проверка комнат выше).
+    {
+        VillagePlot p;
+        p.x = 0; p.z = 0; p.w = 8; p.d = 8; p.face = Facing::NegZ; p.doorX = 3; p.doorZ = -1;
+        p.built = true;
+        int shopBeds = 0, shops = 0;
+        for (u64 key = 1; key <= 40; ++key) {
+            PlacedProp a[HOUSE_PROPS_MAX];
+            const u32 na = furnishPlan(roomOfPlot(p, 64), Household::Workshop, VillageStyle::Stonemason, key, a);
+            bool bed = false, bench = false;
+            for (u32 k = 0; k < na; ++k) {
+                bed |= a[k].block == PROP_BED;
+                bench |= a[k].block == PROP_TOOL_RACK;
+            }
+            shops += bench ? 1 : 0;
+            shopBeds += bed && bench ? 1 : 0;
+        }
+        std::snprintf(m, sizeof(m), "в мастерской — верстак и кровать мастера (%d из %d)", shopBeds, shops);
+        check(shops > 0 && shopBeds == shops, m);
     }
 
     // ---- Амбар и уклад: дом без хозяина, любимое уклада ----

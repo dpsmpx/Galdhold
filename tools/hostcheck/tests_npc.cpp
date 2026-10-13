@@ -403,6 +403,8 @@ void testGuardsDefendTheVillage() {
             { npc::NPC_VILLAGER,    false, "селянин" },
             { npc::NPC_TRADER,      false, "торговец" },
             { npc::NPC_QUEST_GIVER, false, "староста" },
+            { npc::NPC_INNKEEPER,   false, "трактирщик" },
+            { npc::NPC_CRAFTSMAN,   false, "мастер" },
         };
         for (const Case& c : cases) {
             const npc::NpcDef& d = npc::npcRegistry().get(c.id);

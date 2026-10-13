@@ -176,6 +176,7 @@ void testMigration();
 void testSettlementWork();
 void testNpcGoesToWork();
 void testVillagerRoutine();
+void testHallKeepers();
 void testSettlementCargo();
 void testResidentsMaterializeOnce();
 void testBlightForestAndCastles();
@@ -553,6 +554,7 @@ int main(int argc, char** argv) {
     RUN(testSettlementWork);
     RUN(testNpcGoesToWork);
     RUN(testVillagerRoutine);
+    RUN(testHallKeepers);
     RUN(testSettlementCargo);
     RUN(testResidentsMaterializeOnce);
     RUN(testBlightForestAndCastles);

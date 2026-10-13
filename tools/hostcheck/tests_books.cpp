@@ -156,9 +156,11 @@ void testBooks() {
               "прочитанная на полке — тоже есть, второй не продают");
     }
 
-    // Предлагает торговец стартовой деревни, и только он.
+    // Предлагает торговец стартовой деревни, и только он — по
+    // профессии, а не по роли: трактирщик и мастер тоже торгуют (3.2.6),
+    // но книги у них нет.
     const std::string sp = readSource("app/src/main/cpp/src/npc/npc_spawner.cpp");
-    check(sp.find("def.role == NpcRole::Trader &&") != std::string::npos &&
+    check(sp.find("r.job == settlement::Profession::Trader &&") != std::string::npos &&
               sp.find("world::sliceRoleAt(sx, sz, worldSeed) == world::SliceRole::StartVillage") !=
                   std::string::npos &&
               sp.find("trade::offerBook(shop,") != std::string::npos,

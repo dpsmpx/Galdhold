@@ -18,6 +18,10 @@ namespace world {
 using namespace feat_util;
 
 HouseShape houseShape(Household role, u64 key, const VillageMaterials& kit) {
+    // Своего дома у хозяев общих построек нет — они живут в постройке
+    // (3.2.6): их дом — её облик.
+    if (role == Household::Innkeeper)   role = Household::Tavern;
+    else if (role == Household::Master) role = Household::Workshop;
     HouseShape s;
     s.wall = kit.wall;
     s.post = kit.post;
