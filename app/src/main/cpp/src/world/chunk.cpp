@@ -383,9 +383,13 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
     // Толща воды под углами верхней грани воды: по 4 бита на угол.
     static thread_local std::vector<u16> depthMask;
     // Толща воды по колонкам слоя верхних граней, с рамкой в клетку:
-    // угол грани делит её с соседними колонками. -1 — ещё не считали.
+    // угол грани делит её с соседними колонками. -1 — ещё не считали,
+    // DEPTH_UNREAD — колонку не прочесть (сосед не загружен или он по
+    // диагонали): в среднее угла она не идёт.
     static thread_local std::vector<i8>  colDepth;
     constexpr i32 DEPTH_DIM = CHUNK_SIZE + 2;
+    constexpr i32 DEPTH_UNREAD = 127;
+    static_assert(DEPTH_UNREAD > WATER_DEPTH_MAX, "метка — не толща");
 
     const i32 maxDim = vol.dimY > vol.dimX ? vol.dimY : vol.dimX;
     const usize need = (usize)maxDim * maxDim;
@@ -413,7 +417,8 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
             bool anyFace = false;
             bool depthFresh = false;   // colDepth — от прежнего слоя
 
-            // Клеток воды подряд от (x, y, z) вниз, до WATER_DEPTH_MAX.
+            // Клеток воды подряд от (x, y, z) вниз, до WATER_DEPTH_MAX;
+            // колонка, которую не прочесть, — DEPTH_UNREAD.
             auto depthAt = [&](i32 x, i32 y, i32 z) -> i32 {
                 if (!depthFresh) {
                     std::fill(colDepth.begin(), colDepth.end(), (i8)-1);
@@ -421,8 +426,14 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
                 }
                 i8& d = colDepth[(usize)(z + 1) * DEPTH_DIM + (usize)(x + 1)];
                 if (d < 0) {
+                    // Соседа по диагонали у чанка нет: читался бы
+                    // воздух, и угол чанка в глубокой воде мельчал —
+                    // бледные пятна сеткой через чанк.
+                    const bool diag = (x < 0 || x >= CHUNK_SIZE) && (z < 0 || z >= CHUNK_SIZE);
+                    const u16 top = diag ? UNKNOWN : vol.at(x, y, z);
                     i32 n = 0;
-                    while (n < WATER_DEPTH_MAX && y - n >= 0) {
+                    if (top == UNKNOWN) n = DEPTH_UNREAD;
+                    else while (n < WATER_DEPTH_MAX && y - n >= 0) {
                         const u16 v = vol.at(x, y - n, z);
                         if (v == UNKNOWN || reg.get(v).liquid != Liquid::Water) break;
                         ++n;
@@ -431,11 +442,14 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
                 }
                 return d;
             };
-            // Угол (gx, gz) — среднее четырёх колонок вокруг него.
+            // Угол (gx, gz) — среднее прочитанных колонок из четырёх
+            // вокруг него (своя колонка грани прочитана всегда).
             auto cornerDepth = [&](i32 gx, i32 gz, i32 y) -> u32 {
-                const i32 s = depthAt(gx - 1, y, gz - 1) + depthAt(gx, y, gz - 1) +
-                              depthAt(gx - 1, y, gz) + depthAt(gx, y, gz);
-                return (u32)((s + 2) / 4);
+                i32 s = 0, n = 0;
+                for (const i32 d : { depthAt(gx - 1, y, gz - 1), depthAt(gx, y, gz - 1),
+                                     depthAt(gx - 1, y, gz), depthAt(gx, y, gz) })
+                    if (d != DEPTH_UNREAD) { s += d; ++n; }
+                return n ? (u32)((s + n / 2) / n) : 0u;
             };
 
             for (i32 iu = 0; iu < dimU; ++iu) {

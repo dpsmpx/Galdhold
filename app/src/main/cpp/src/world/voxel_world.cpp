@@ -377,7 +377,7 @@ std::vector<MeshReady> VoxelWorld::pollMeshesReady(usize maxCount) {
     return out;
 }
 
-void VoxelWorld::remeshAll() {
+void VoxelWorld::remeshAll(const glm::vec3& near) {
     std::vector<ChunkCoord> coords;
     {
         auto lk = mapShared();
@@ -385,6 +385,16 @@ void VoxelWorld::remeshAll() {
         for (const auto& [coord, chunk] : chunks_)
             if (chunk && chunk->generated.load(std::memory_order_acquire)) coords.push_back(coord);
     }
+    // Ближние — первыми: их видно, и новый меш нужен им раньше.
+    auto dist2 = [&](const ChunkCoord& c) {
+        const f32 dx = ((f32)c.x + 0.5f) * (f32)CHUNK_SIZE - near.x;
+        const f32 dz = ((f32)c.z + 0.5f) * (f32)CHUNK_SIZE - near.z;
+        return dx * dx + dz * dz;
+    };
+    std::sort(coords.begin(), coords.end(), [&](const ChunkCoord& a, const ChunkCoord& b) {
+        const f32 da = dist2(a), db = dist2(b);
+        return da != db ? da < db : (a.x != b.x ? a.x < b.x : a.z < b.z);
+    });
     for (const ChunkCoord& c : coords) enqueueMesh(c);
 }
 

@@ -111,6 +111,7 @@ struct CameraUbo {
     glm::vec4 shadowTexel;
     glm::vec4 shadowBias;
     glm::mat4 shadowMat[3];
+    glm::vec4 water;
 };
 
 u32 findMem(VkPhysicalDevice phys, u32 bits, VkMemoryPropertyFlags want) {
@@ -313,6 +314,9 @@ int runGpuBench(int argc, char** argv) {
         c.quality  = glm::vec4(2.f, 0.f, 2.f, 1.f);
         c.quality2 = glm::vec4(1.f, 0.f, 1.f, 0.f);
         for (glm::mat4& m : c.shadowMat) m = glm::mat4(1.f);
+        // Вода полигона (palette.toml, #3A78C8B0): на цену кадра цвет
+        // не влияет, но верх воды без него был бы прозрачным.
+        c.water = glm::vec4(58.f, 120.f, 200.f, 176.f) / 255.f;
         void* p = nullptr;
         VKOK(vkMapMemory(dev, uboMem, 0, sizeof(CameraUbo), 0, &p));
         std::memcpy(p, &c, sizeof(CameraUbo));

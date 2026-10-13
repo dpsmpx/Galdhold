@@ -41,6 +41,7 @@ layout(set = 0, binding = 0) uniform CameraUbo {
     vec4 shadowTexel;    // xyz — тексель каскада, блоков
     vec4 shadowBias;     // xyz — сдвиг глубины каскада
     mat4 shadowMat[3];   // мир -> карта теней каскада
+    vec4 water;          // rgb — цвет верхней грани воды (sRGB), a — её прозрачность
 } cam;
 
 // Позиции вершин локальны для чанка, мировые собираются здесь.

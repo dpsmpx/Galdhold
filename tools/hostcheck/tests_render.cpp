@@ -268,33 +268,31 @@ void testVoxelShading() {
     world::setMeshWaterDepth(true);
     world::buildGreedyMesh(*basin, nb, quads);
     const auto deepTops = waterTops(quads);
-    // Толща в углу (x, z) — среднее колонок x−1 и x; у края чанка без
-    // соседа колонка за краем не вода.
+    // Толща в углу (x, z) — среднее прочитанных колонок вокруг: у края
+    // чанка без соседа колонку за краем не прочесть, и в среднее она не
+    // идёт (иначе угол чанка мельчал бы, как берег).
     bool rises = true, capped = true, cornersExact = true;
     u8 deepest = 0;
     for (const auto& q : deepTops) {
         const i32 x0 = (i32)q.v0.pos.x, x1 = x0 + (i32)q.du.x;
         for (i32 i = 0; i < 4; ++i) {
             const i32 gx = (i == 0 || i == 3) ? x0 : x1;
-            auto col = [&](i32 x) {
-                if (x < 0 || x >= world::CHUNK_SIZE) return 0;
-                return std::min((i32)world::WATER_DEPTH_MAX, x / 2 + 1);
-            };
             const i32 z0 = (i32)q.v0.pos.z, z1 = z0 + (i32)q.dv.z;
             const i32 gz = (i == 0 || i == 1) ? z0 : z1;
-            auto colZ = [&](i32 x, i32 z) { return (z < 0 || z >= world::CHUNK_SIZE) ? 0 : col(x); };
-            const i32 sum = colZ(gx - 1, gz - 1) + colZ(gx, gz - 1) + colZ(gx - 1, gz) + colZ(gx, gz);
-            if (q.waterDepth[i] != (u8)((sum + 2) / 4)) cornersExact = false;
+            i32 sum = 0, read = 0;
+            for (const glm::ivec2 c : { glm::ivec2(gx - 1, gz - 1), glm::ivec2(gx, gz - 1),
+                                        glm::ivec2(gx - 1, gz), glm::ivec2(gx, gz) }) {
+                if (c.x < 0 || c.x >= world::CHUNK_SIZE || c.y < 0 || c.y >= world::CHUNK_SIZE) continue;
+                sum += std::min((i32)world::WATER_DEPTH_MAX, c.x / 2 + 1);
+                ++read;
+            }
+            if (read == 0 || q.waterDepth[i] != (u8)((sum + read / 2) / read)) cornersExact = false;
             if (q.waterDepth[i] > world::WATER_DEPTH_MAX) capped = false;
             deepest = std::max(deepest, q.waterDepth[i]);
         }
-        // У дальнего края чанка соседа нет — колонка за ним не вода, и
-        // последний угол мельчает, как у берега: «растёт» — до края.
-        if (x1 < world::CHUNK_SIZE &&
-            (q.waterDepth[1] < q.waterDepth[0] || q.waterDepth[2] < q.waterDepth[3]))
-            rises = false;
+        if (q.waterDepth[1] < q.waterDepth[0] || q.waterDepth[2] < q.waterDepth[3]) rises = false;
     }
-    check(cornersExact, "толща в углу — среднее четырёх колонок вокруг, берег — ноль");
+    check(cornersExact, "толща в углу — среднее прочитанных колонок вокруг, берег — ноль");
     check(rises && deepest == world::WATER_DEPTH_MAX && capped,
           "толща растёт вглубь и не выходит за WATER_DEPTH_MAX");
     check(deepTops.size() > flatTops.size() && deepTops.size() < 200,
@@ -313,22 +311,55 @@ void testVoxelShading() {
     }
     check(flagged && othersPlain, "бит верхней грани воды — у неё и только у неё");
     check(depthInRed, "толща — в красном байте, блоков × WATER_DEPTH_STEP");
+
+    // Глубокое озеро с соседями по сторонам: соседа по диагонали у
+    // чанка нет, и угол чанка не должен мельчать — иначе сверху сеткой
+    // через чанк видны бледные пятна.
+    {
+        auto deep = std::make_unique<world::Chunk>();
+        for (i32 x = 0; x < world::CHUNK_SIZE; ++x)
+            for (i32 z = 0; z < world::CHUNK_SIZE; ++z) {
+                deep->voxels[world::chunkIndex(x, 0, z)] = world::STONE;
+                for (i32 y = 1; y <= 14; ++y) deep->voxels[world::chunkIndex(x, y, z)] = world::WATER;
+                deep->waterFlowY[(usize)x * world::CHUNK_SIZE + (usize)z] = 15;
+                deep->waterFlow[(usize)x * world::CHUNK_SIZE + (usize)z] = 0;
+            }
+        world::ChunkNeighbors around;
+        around.nx = around.px = around.nz = around.pz = deep.get();
+        world::buildGreedyMesh(*deep, around, quads);
+        bool full = true;
+        usize tops = 0;
+        for (const auto& q : waterTops(quads)) {
+            ++tops;
+            for (u8 d : q.waterDepth) full = full && d == world::WATER_DEPTH_MAX;
+        }
+        check(tops > 0 && full, "глубокое озеро: углы чанка — во всю толщу, без пятен");
+    }
     world::setMeshWaterDepth(wasDepth);
 
-    // Шейдер знает цвет воды сам: он обязан совпадать с блоком, иначе
-    // верхняя грань разошлась бы с боками.
+    // Цвет верха воды шейдер берёт из буфера камеры, а туда он идёт из
+    // реестра: совпадает с блоком, иначе верхняя грань разошлась бы с
+    // боками. Своего цвета воды у шейдера движка нет (Р1).
+    {
+        const u32 c = world::blocks().get(world::WATER).faceColor(2);
+        const glm::vec4 want = glm::vec4((f32)((c >> 24) & 255u), (f32)((c >> 16) & 255u),
+                                         (f32)((c >> 8) & 255u), (f32)(c & 255u)) / 255.f;
+        render::CameraUbo u{};
+        render::defaultGraphicsUbo(u);
+        check(glm::length(u.water - want) < 1e-6f,
+              "цвет и прозрачность воды в буфере камеры — как у блока воды");
+    }
     const std::string vf = stripComments(readSource("app/src/main/cpp/shaders/voxel.frag"));
     if (!vf.empty()) {
-        const u32 c = world::blocks().get(world::WATER).faceColor(2);
-        char rgb[96], a[48], div[48], murk[64];
-        std::snprintf(rgb, sizeof rgb, "vec3(%u.0, %u.0, %u.0) / 255.0",
-                      (c >> 24) & 255u, (c >> 16) & 255u, (c >> 8) & 255u);
-        std::snprintf(a, sizeof a, "WATER_ALPHA = %u.0 / 255.0", c & 255u);
+        char div[48], murk[64];
         std::snprintf(div, sizeof div, "(255.0 / %u.0)", (u32)render::WATER_DEPTH_STEP);
         std::snprintf(murk, sizeof murk, "smoothstep(0.0, %u.0,", (u32)world::WATER_DEPTH_MAX);
-        check(vf.find(std::string("WATER_RGB = ") + rgb) != std::string::npos &&
-                  vf.find(a) != std::string::npos,
-              "цвет и прозрачность воды в шейдере — как у блока воды");
+        check(vf.find("cam.water.rgb") != std::string::npos &&
+                  vf.find("cam.water.a") != std::string::npos &&
+                  vf.find("58.0, 117.0, 188.0") == std::string::npos,
+              "шейдер берёт цвет и прозрачность воды из буфера камеры, своего нет");
+        check(vf.find("* step(0.0, float(V.y))") != std::string::npos,
+              "из-под воды толща не глушит поверхность");
         check(vf.find(div) != std::string::npos && vf.find(murk) != std::string::npos,
               "шейдер читает толщу тем же шагом и прячет дно к WATER_DEPTH_MAX");
         check(vf.find("(vInfo & 32u) != 0u") != std::string::npos,
@@ -336,7 +367,7 @@ void testVoxelShading() {
     }
     const std::string rs = readSource("app/src/main/cpp/src/render/render_system.cpp");
     check(rs.empty() || (rs.find("world::setMeshWaterDepth(g.liveWater());") != std::string::npos &&
-                         rs.find("world.remeshAll();") != std::string::npos),
+                         rs.find("world.remeshAll(camera_.position());") != std::string::npos),
           "живая вода включает толщу в мешере и перемешивает загруженное");
 }
 

@@ -91,7 +91,7 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
     // глубине): сменилась — меши заново.
     if (g.liveWater() != world::meshWaterDepth()) {
         world::setMeshWaterDepth(g.liveWater());
-        world.remeshAll();
+        world.remeshAll(camera_.position());
     }
 
     // Модели слоя — до теней: тень рисуется по этому кадру, а не по

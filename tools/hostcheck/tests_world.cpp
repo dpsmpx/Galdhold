@@ -143,15 +143,22 @@ void testLandformHierarchy() {
         check(same, "два генератора одного зерна совпадают до бита на всём мире");
         // Колонка с правкой под постройки — те же два генератора у
         // начала мира, где деревни и строения и стоят.
+        // Проверка не пустая, только если правка и правда попалась:
+        // считаются точки, где правленая земля отошла от природной.
         bool shapedSame = true;
+        u32 shaped = 0;
         for (i32 k = 0; k < 400; ++k) {
             const i32 x = (i32)(rnd() % 2001ull) - 1000;
             const i32 z = (i32)(rnd() % 2001ull) - 1000;
             const auto ca = a.column(x, z), cb = b.column(x, z);
             shapedSame = shapedSame && ca.surface == cb.surface && ca.heightF == cb.heightF &&
                          ca.climate.biome == cb.climate.biome;
+            if (ca.surface != a.naturalColumn(x, z).surface) ++shaped;
         }
-        check(shapedSame, "и с правкой под постройки — у начала мира");
+        char sm[128];
+        std::snprintf(sm, sizeof(sm), "и с правкой под постройки — у начала мира "
+                      "(правленых точек %u из 400)", shaped);
+        check(shapedSame && shaped > 0, sm);
         check(finite, "ни NaN, ни бесконечностей в высотах");
         check(inRange, "высота в пределах мира");
         check(routeOk, "суша для стока всегда выше моря");

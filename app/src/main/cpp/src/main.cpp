@@ -686,6 +686,10 @@ struct Engine final : platform::App {
         crash::step("чтение настроек");
         cfg::settings().load(settingsPath);
         cfg::L().setLanguage(cfg::settingsConst().language);
+        // Толща воды в мешере — с первого чанка, а не с первого кадра:
+        // иначе всё, что успело построиться, мешалось бы дважды
+        // (RenderSystem сверяет её с живой водой каждый кадр).
+        world::setMeshWaterDepth(cfg::settingsConst().graphics.liveWater());
         // Окно — каким его оставили: размер и полный экран (К5, W5). Один
         // раз за запуск: полная сборка заново (потеря устройства, окно, не
         // вернувшееся на прежнее устройство) окно с места не двигает.
