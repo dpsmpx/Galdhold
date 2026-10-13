@@ -3628,11 +3628,10 @@ struct Engine final : platform::App {
                 // досягаемости (Player::lookTarget): поиска по радиусу
                 // вокруг игрока нет (решение автора 13 октября 2026).
                 const player::Player::LookTarget& look = player->lookTarget();
-                const f32 reach = player::Player::INTERACT_REACH;
-                const bool beingNear = look.entity.valid() && look.entityDist <= reach &&
-                    (!look.block.hit || look.entityDist <= look.block.distance);
-                const bool blockNear = !beingNear && look.block.hit &&
-                                       look.block.distance <= reach;
+                using With = player::Player::InteractWith;
+                const With with = player::Player::interactWith(look);
+                const bool beingNear = with == With::Being;
+                const bool blockNear = with == With::Block;
                 ui->nearbyStation = blockNear ? crafting::stationOfBlock(look.block.blockType)
                                               : crafting::StationType::None;
                 ui->nearbyAltar = blockNear && look.block.blockType == world::ENCHANT_ALTAR;

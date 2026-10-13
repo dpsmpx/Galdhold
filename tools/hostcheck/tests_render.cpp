@@ -5270,6 +5270,74 @@ void testCreatureFlashReachesTheShader() {
 }
 
 // ------------------------------------------------------------
+// Обводка существа под прицелом (решение автора 13 октября 2026):
+// «вывернутая оболочка» — копии экземпляров цели, раздутые по нормали,
+// задними гранями ровным цветом поверх глубины модели. Кадром на
+// lavapipe её не снять без мира с жителем под прицелом — проверяется,
+// что каждое звено на месте и стоит в нужном порядке.
+// ------------------------------------------------------------
+void testCreatureOutline() {
+    group("обводка: существо под прицелом — по силуэту, цвет по тому, кто он");
+    constexpr usize NONE = std::string::npos;
+
+    // Шейдер: раздувает по нормали на пиксели экрана, цвет — по знаку
+    // вспышки; свой — ровно цветом акцента интерфейса.
+    const std::string vs = readSource("app/src/main/cpp/shaders/voxmodel_outline.vert");
+    check(!vs.empty() && vs.find("in vec3 inNormal") != NONE && vs.find("in float iFlash") != NONE &&
+          vs.find("OUTLINE_PX") != NONE && vs.find("cam.screenSize") != NONE,
+          "оболочка раздвигается по нормали на пиксели экрана, вид — по вспышке экземпляра");
+    check(vs.find("vec3(242.0, 179.0, 61.0)") != NONE &&
+          ui::theme::Accent == ui::rgba(242, 179, 61, 255),
+          "житель обведён ровно цветом акцента интерфейса");
+    check((u32)render::OutlineKind::Friend == 1 && (u32)render::OutlineKind::Enemy == 2 &&
+          (u32)render::OutlineKind::Neutral == 3 && vs.find("kind < 1.5") != NONE &&
+          vs.find("kind < 2.5") != NONE,
+          "вид обводки — та же нумерация в коде и в шейдере");
+    // Обычная модель вспышку зажимает в 0..1: отрицательная метка
+    // обводки ей не видна.
+    const std::string mv = readSource("app/src/main/cpp/shaders/voxmodel.vert");
+    check(mv.find("clamp(iFlash,0.0,1.0)") != NONE || mv.find("clamp(iFlash, 0.0, 1.0)") != NONE,
+          "модель без обводки отрицательной вспышки не видит");
+
+    // Конвейер: задние грани, глубину не пишет.
+    const std::string vh = readSource("app/src/main/cpp/src/render/voxel_model_renderer.h");
+    const usize od = vh.find("voxOutlinePipelineDesc(");
+    const std::string desc = od == NONE ? std::string() : vh.substr(od, vh.find("\n}\n", od) - od);
+    check(desc.find("VK_CULL_MODE_FRONT_BIT") != NONE && desc.find("depthWrite = false") != NONE &&
+          desc.find("voxmodel_outline.vert.spv") != NONE,
+          "оболочка — задними гранями и без записи глубины");
+
+    // Порядок: обводка — после моделей существ (их глубина прячет
+    // задние грани), конвейеры — в пересборке под MSAA.
+    const std::string el = readSource("app/src/main/cpp/src/render/entity_layer.cpp");
+    const usize npcAt = el.find("npc_.render(ctx, ds);"), mobAt = el.find("mob_.render(ctx, ds, frustum);");
+    const usize npcOl = el.find("npc_.renderOutline(ctx, ds);"), mobOl = el.find("mob_.renderOutline(ctx, ds);");
+    check(npcAt != NONE && mobAt != NONE && npcOl != NONE && mobOl != NONE &&
+          npcOl > npcAt && npcOl > mobAt && mobOl > npcAt && mobOl > mobAt,
+          "обводка рисуется после моделей жителей и тварей");
+    check(el.find("&mob_.modelRenderer().outlinePipeline()") != NONE &&
+          el.find("&npc_.modelRenderer().outlinePipeline()") != NONE,
+          "конвейеры обводки пересобираются вместе с проходом сцены");
+    // В тень обводка не идёт: тень — по обычным вызовам.
+    const std::string vc = readSource("app/src/main/cpp/src/render/voxel_model_renderer.cpp");
+    const usize sh = vc.find("::renderShadow(");
+    const std::string shadow = sh == NONE ? std::string() : vc.substr(sh, vc.find("\n}\n", sh) - sh);
+    check(!shadow.empty() && shadow.find("outlineDraws_") == NONE,
+          "в карту теней обводка не попадает");
+
+    // Кого обводить: житель — свой, враг — враг, прочее — нейтральное;
+    // существо ближе блока — рамки у блока за ним нет.
+    const std::string mc = readSource("app/src/main/cpp/src/main.cpp");
+    check(mc.find("registry.get<npc::NpcTag>(look.entity) ? render::OutlineKind::Friend") != NONE &&
+          mc.find("registry.get<ecs::EnemyTag>(look.entity) ? render::OutlineKind::Enemy") != NONE &&
+          mc.find(": render::OutlineKind::Neutral;") != NONE,
+          "житель — свой, враг — враг, прочие — нейтральные");
+    check(mc.find("entityLayer_.setOutline(") != NONE &&
+          mc.find("beingFirst ? physics::RayHit{} : hit") != NONE,
+          "существо под прицелом обводится, и рамки у блока за ним нет");
+}
+
+// ------------------------------------------------------------
 // Слой проверки Vulkan на компьютере игрока — только по просьбе
 // (WINDOWS_PRODUCT_AUDIT.md, Н7). Выбор — движковая
 // vk::wantValidation (проверка движка testValidationOnRequest); здесь —

@@ -3287,11 +3287,12 @@ void testInteractPromptUnlocksScreens() {
     check(body.find("openEnchant(") != NONE,
           "подсказка открывает зачарование");
 
-    // ---- 3. Она реагирует на близость, а не висит всегда ----
-    check(body.find("nearbyStation") != NONE && body.find("nearbyAltar") != NONE,
-          "подсказка смотрит на близость станка и алтаря");
-    check(body.find("if (!station && !altar) return;") != NONE,
-          "и не показывается, когда рядом ничего нет");
+    // ---- 3. Она реагирует на цель взгляда, а не висит всегда ----
+    check(body.find("nearbyStation") != NONE && body.find("nearbyAltar") != NONE &&
+          body.find("lookTalk") != NONE,
+          "подсказка смотрит на станок, алтарь и жителя под прицелом");
+    check(body.find("if (!station && !altar && !talk) return;") != NONE,
+          "и не показывается, когда под прицелом ничего нет");
 
     // ---- 4. Она нажимается ----
     check(body.find("pushInteractiveRect") != NONE,
@@ -3567,6 +3568,37 @@ void testPauseMenuIsGroupedAndComplete() {
         rig.sys.onBackPressed();
         rig.sys.nearbyAltar = false;
         check(rig.sys.screen == ui::Screen::Hud, "и закрывается в HUD");
+
+        // Житель под прицелом — «Говорить» и его имя; касание — то же
+        // нажатие взаимодействия, что кнопка (решение автора 13 октября
+        // 2026), экран не меняется: разговор открывает такт.
+        u32 talks = 0;
+        rig.sys.onInteract = [&]() { ++talks; };
+        rig.sys.lookTalk = "Мира";
+        {
+            std::vector<std::string> seen;
+            rig.sys.setTextSink(&seen);
+            rig.frame();
+            rig.sys.setTextSink(nullptr);
+            bool verb = false, name = false;
+            for (const auto& t : seen) {
+                verb |= t == config::T(config::StrKey::Hud_Talk);
+                name |= t == "Мира";
+            }
+            check(verb && name, "житель под прицелом — подсказка «Говорить» с его именем");
+        }
+        rig.tap([&] { return rig.sys.layout().interactPrompt(); });
+        check(talks == 1 && rig.sys.screen == ui::Screen::Hud,
+              "касание подсказки — нажатие взаимодействия, а не свой экран");
+        // Станок под прицелом — он, а не житель.
+        rig.sys.nearbyStation = crafting::StationType::Anvil;
+        rig.tap([&] { return rig.sys.layout().interactPrompt(); });
+        check(talks == 1 && rig.sys.screen == ui::Screen::Crafting,
+              "станок и житель сразу — подсказка про станок");
+        rig.sys.onBackPressed();
+        rig.sys.nearbyStation = crafting::StationType::None;
+        rig.sys.lookTalk.clear();
+        rig.sys.onInteract = nullptr;
 
         // Блок задания не ложится на кнопки HUD и пояс.
         rig.frame();
@@ -5872,6 +5904,50 @@ void testInputBindsScreen() {
               "защита на Y, Start закреплён; взаимодействие — на прежнюю кнопку защиты");
     }
 
+    // ---- Кнопка мыши: столбец между клавишей и геймпадом ----
+    {
+        using M = platform::MouseButton;
+        const u32 r = rowOf(rig.sys, Ac::Dash);
+        reveal(rig, r);
+        const ui::BindsLayout L = rig.sys.bindsLayout();
+        check(L.keyX + L.keyW <= L.mouseX + 0.5f && L.mouseX + L.mouseW <= L.padX + 0.5f &&
+              L.mouseW > 0.f, "столбец мыши — между клавишей и геймпадом");
+        rig.tap([&]() { return rig.sys.bindsLayout().mouseCell(r); });
+        const bool waiting = rig.sys.bindCaptureActive()
+                          && rig.sys.bindCaptureColumn() == ui::BindColumn::Mouse
+                          && rig.sys.bindCaptureAction() == Ac::Dash;
+        rig.sys.captureKey(K::Escape);
+        const bool cancelled = !rig.sys.bindCaptureActive();
+        rig.sys.startBindCapture(Ac::Dash, ui::BindColumn::Mouse);
+        rig.sys.captureKey(K::G);
+        const bool keyIgnored = rig.sys.bindCaptureActive() && bindsNow().key[(u32)Ac::Dash] == K::LCtrl;
+        rig.sys.captureMouse(M::X2);
+        const auto b = bindsNow();
+        check(waiting && cancelled && keyIgnored && !rig.sys.bindCaptureActive() &&
+              b.actionForMouse(M::X2) == Ac::Dash && b.key[(u32)Ac::Dash] == K::LCtrl,
+              "касание ячейки мыши «Рывок»: Esc — отмена, клавиша — мимо, Мышь 5 — встала");
+        std::vector<std::string> seen;
+        rig.sys.setTextSink(&seen);
+        rig.frame();
+        rig.sys.setTextSink(nullptr);
+        bool shown = false;
+        for (const auto& t : seen) shown |= t == config::T(config::StrKey::Mouse_X2);
+        check(shown, "в ячейке — подпись кнопки словарём");
+
+        // Взгляд — у самой мыши: ячейки-кнопки у него нет.
+        const u32 lr = rowOf(rig.sys, Ac::LookUp);
+        reveal(rig, lr);
+        rig.tap([&]() { return rig.sys.bindsLayout().mouseCell(lr); });
+        check(!rig.sys.bindCaptureActive(), "у взгляда кнопки мыши нет — ячейка не нажимается");
+
+        // Левая встаёт тоже: экран ждёт кнопку мыши — любая его.
+        rig.sys.startBindCapture(Ac::Interact, ui::BindColumn::Mouse);
+        rig.sys.captureMouse(M::Left);
+        const auto b2 = bindsNow();
+        check(b2.actionForMouse(M::Left) == Ac::Interact && !b2.hasMouse[(u32)Ac::Attack],
+              "левая — на взаимодействие; у удара кнопки мыши больше нет");
+    }
+
     // ---- «По умолчанию» — с вопросом ----
     {
         rig.tap([&]() { return rig.sys.bindsLayout().resetBtn; });
@@ -6541,6 +6617,61 @@ void testInputBindings() {
     check(distinct && d.actionForKey(K::W) == Ac::Jump &&
           d.actionForKey(K::Space) == Ac::MoveForward && d.actionForPad(P::PadA) == Ac::Block,
           "одна клавиша у двух действий в файле — обмен, ни одно действие не теряет клавишу");
+
+    // Кнопки мыши — у каждого действия своя, кроме взгляда (решение
+    // автора 13 октября 2026): левая — удар, правая — защита.
+    {
+        using M = platform::MouseButton;
+        controls::Bindings mb = controls::Bindings::defaults();
+        check(mb.actionForMouse(M::Left) == Ac::Attack && mb.actionForMouse(M::Right) == Ac::Block &&
+              mb.actionForMouse(M::Middle) == Ac::Count && mb.actionForMouse(M::X1) == Ac::Count &&
+              mb.actionForMouse(M::X2) == Ac::Count,
+              "мышь по умолчанию: левая — удар, правая — защита, прочие свободны");
+        check(!mb.bindMouse(Ac::LookUp, M::X1) && !mb.hasMouse[(u32)Ac::LookUp],
+              "взгляд — у самой мыши: на кнопку его не повесить");
+        check(mb.bindMouse(Ac::Dash, M::X1) && mb.actionForMouse(M::X1) == Ac::Dash,
+              "рывок — на боковую кнопку");
+        check(mb.bindMouse(Ac::Block, M::Left) && mb.actionForMouse(M::Left) == Ac::Block &&
+              mb.actionForMouse(M::Right) == Ac::Attack,
+              "занятая кнопка — обменом: удар на прежней кнопке защиты");
+        check(mb.bindMouse(Ac::Jump, M::Right) && mb.actionForMouse(M::Right) == Ac::Jump &&
+              !mb.hasMouse[(u32)Ac::Attack] && mb.key[(u32)Ac::Attack] == K::F,
+              "у прыжка кнопки не было — удар остаётся без мыши, клавиша у него своя");
+
+        config::Settings ms;
+        mb.storeTo(ms);
+        bool none = false;
+        for (const auto& kv : ms.inputBinds)
+            none |= kv.first == "bind_mouse_attack" && kv.second == "None";
+        check(ms.inputBinds.size() == 4 && none,
+              "в настройках — четыре отличия; снятая кнопка — «None»");
+        const std::string mpath = "build/hostcheck/binds_mouse.cfg";
+        ms.save(mpath);
+        config::Settings mr;
+        mr.load(mpath);
+        const controls::Bindings mback = controls::Bindings::from(mr);
+        bool msame = true;
+        for (u32 i = 0; i < controls::ACTION_COUNT; ++i)
+            msame &= mback.hasMouse[i] == mb.hasMouse[i] &&
+                     (!mb.hasMouse[i] || mback.mouse[i] == mb.mouse[i]);
+        check(msame, "кнопки мыши переживают settings.cfg");
+
+        config::Settings mj;
+        mj.inputBinds = { { "bind_mouse_look_up", "MouseLeft" }, { "bind_mouse_jump", "Zzz" },
+                          { "bind_mouse_dash", "Mouse5" } };
+        const controls::Bindings jm = controls::Bindings::from(mj);
+        check(!jm.hasMouse[(u32)Ac::LookUp] && !jm.hasMouse[(u32)Ac::Jump] &&
+              jm.actionForMouse(M::Left) == Ac::Attack && jm.actionForMouse(M::X2) == Ac::Dash,
+              "взгляд на кнопке и неизвестная кнопка из файла пропускаются");
+        bool labels = true;
+        for (M b : { M::Left, M::Right, M::Middle, M::X1, M::X2 }) {
+            M back = M::Left;
+            labels &= controls::mouseName(b) && controls::mouseByName(controls::mouseName(b), back) &&
+                      back == b && std::strlen(ui::mouseLabel(b)) > 0;
+        }
+        check(labels && std::string(ui::mouseLabel(M::Left)) == config::T(config::StrKey::Mouse_Left),
+              "у каждой кнопки — имя для файла и подпись словарём");
+    }
 
     // Вид камеры — F5 (решение автора 13 октября 2026); Ctrl — рывок.
     check(controls::Bindings::defaults().actionForKey(K::F5) == Ac::CameraView &&

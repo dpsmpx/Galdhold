@@ -273,6 +273,11 @@ public:
     static constexpr f32 LOOK_RANGE = 24.f;
     /// Говорить, открыть станок или алтарь — не дальше этого по лучу.
     static constexpr f32 INTERACT_REACH = 4.f;
+    /// Что из цели взгляда берёт взаимодействие: существо — в
+    /// досягаемости и не дальше блока под прицелом, иначе блок в
+    /// досягаемости. Одно правило для такта (tryInteract) и подсказки.
+    enum class InteractWith : u8 { None, Being, Block };
+    static InteractWith interactWith(const LookTarget& t, f32 reach = INTERACT_REACH);
     /// Пересчитать цель взгляда — после того, как тактом посчитан прицел.
     void updateLook(world::ChunkManager& world);
 

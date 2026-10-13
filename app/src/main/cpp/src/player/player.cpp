@@ -307,6 +307,14 @@ void Player::updateLook(world::ChunkManager& world) {
     }
 }
 
+Player::InteractWith Player::interactWith(const LookTarget& t, f32 reach) {
+    if (t.entity.valid() && t.entityDist <= reach &&
+        (!t.block.hit || t.entityDist <= t.block.distance))
+        return InteractWith::Being;
+    if (t.block.hit && t.block.distance <= reach) return InteractWith::Block;
+    return InteractWith::None;
+}
+
 void Player::tryInteract(ecs::Registry& reg, world::ChunkManager& world) {
     auto* dlg = reg.get<npc::ActiveDialogue>(entity_);
     if (!dlg) return;
@@ -315,21 +323,18 @@ void Player::tryInteract(ecs::Registry& reg, world::ChunkManager& world) {
     // Только то, что под прицелом и в досягаемости: житель, станок,
     // алтарь. Поиска по радиусу вокруг игрока больше нет (решение
     // автора 13 октября 2026). Существо ближе блока — оно и цель.
-    const bool entityNear = look_.entity.valid() && look_.entityDist <= INTERACT_REACH &&
-                            (!look_.block.hit || look_.entityDist <= look_.block.distance);
-    if (!entityNear) {
-        if (look_.block.hit && look_.block.distance <= INTERACT_REACH) {
-            const auto st = crafting::stationOfBlock(look_.block.blockType);
-            if (st != crafting::StationType::None) {
-                pendingUse_ = { UseKind::Craft, (u8)st };
-                audio::events().uiClick();
-            } else if (look_.block.blockType == world::ENCHANT_ALTAR) {
-                pendingUse_ = { UseKind::Altar, 0 };
-                audio::events().uiClick();
-            }
+    const InteractWith with = interactWith(look_);
+    if (with == InteractWith::Block) {
+        const auto st = crafting::stationOfBlock(look_.block.blockType);
+        if (st != crafting::StationType::None) {
+            pendingUse_ = { UseKind::Craft, (u8)st };
+            audio::events().uiClick();
+        } else if (look_.block.blockType == world::ENCHANT_ALTAR) {
+            pendingUse_ = { UseKind::Altar, 0 };
+            audio::events().uiClick();
         }
-        return;
     }
+    if (with != InteractWith::Being) return;
     const ecs::Entity npcE = look_.entity;
     const auto* nai = reg.get<npc::NpcAI>(npcE);
     if (!nai || nai->state == npc::NpcAI::Dead) return;

@@ -3228,6 +3228,124 @@ void testPlayerBuiltStations() {
 }
 
 // ------------------------------------------------------------
+// Взаимодействие — взглядом (решение автора 13 октября 2026).
+//
+// Говорить с жителем, открыть станок или алтарь — только с тем, что
+// под прицелом и в досягаемости: поиска по радиусу вокруг игрока
+// больше нет. Житель за спиной или за стеной — не собеседник, хотя
+// стоит в трёх шагах.
+// ------------------------------------------------------------
+void testInteractByGaze() {
+    group("взаимодействие: только под прицелом, стена закрывает, досягаемость 4 м");
+    world::blocks();
+    items::items();
+    using P = player::Player;
+    using With = P::InteractWith;
+    char m[200];
+
+    // ---- Правило: что из цели взгляда берёт взаимодействие ----
+    {
+        ecs::Registry r;
+        P::LookTarget t;
+        check(P::interactWith(t) == With::None, "под прицелом ничего — взаимодействовать не с чем");
+        t.entity = r.create();
+        t.entityDist = 3.f;
+        check(P::interactWith(t) == With::Being, "существо в трёх шагах — с ним");
+        t.block.hit = true;
+        t.block.distance = 2.f;
+        check(P::interactWith(t) == With::Block, "блок ближе существа — с блоком: оно за ним");
+        t.block.distance = 3.5f;
+        check(P::interactWith(t) == With::Being, "существо перед блоком — с существом");
+        t.entityDist = 4.5f;
+        t.block.distance = 5.f;
+        check(P::interactWith(t) == With::None, "и то и другое дальше 4 м — ни с чем");
+    }
+
+    jobs::gJobs.start(2);
+    {
+        world::ChunkManager wd(0x6A2E1ull, 1);
+        i32 F = 0;
+        const bool ok = flatArena(wd, F);
+        check(ok, "площадка построена");
+        if (ok) {
+            ecs::Registry reg;
+            P pl;
+            pl.init(reg, glm::vec3(4.5f, (f32)F, 4.5f));
+            pl.cameraMode = player::CameraMode::FirstPerson;
+            // Рыскание 0 — взгляд вдоль +Z; тангаж меньше нуля — вниз.
+            auto look = [&](f32 yaw, f32 pitch) {
+                for (int i = 0; i < 3; ++i)
+                    pl.update(wd, player::PlayerInput{}, 1.f / 60.f, yaw, pitch);
+                return pl.lookTarget();
+            };
+            auto talking = [&]() {
+                const npc::ActiveDialogue* d = pl.activeDialogue();
+                return d && d->active;
+            };
+
+            const ecs::Entity v = npc::spawnNpc(wd, reg, npc::NPC_VILLAGER,
+                                                glm::vec3(4.5f, (f32)F, 7.5f), 0);
+            check(v.valid(), "житель стоит в трёх шагах впереди");
+            if (v.valid()) {
+                P::LookTarget t = look(0.f, 0.f);
+                std::snprintf(m, sizeof(m), "житель под прицелом в %.2f м", (double)t.entityDist);
+                check(t.entity == v && t.entityDist <= P::INTERACT_REACH, m);
+                pl.tryInteract(reg, wd);
+                check(talking(), "кнопка взаимодействия — разговор с ним");
+                npc::endDialogue(reg, (u32)pl.entity());
+
+                t = look(1.5708f, 0.f);
+                pl.tryInteract(reg, wd);
+                check(!t.entity.valid() && !talking(),
+                      "отвернулся — житель в трёх шагах, но не под прицелом: разговора нет");
+
+                for (i32 y = F; y < F + 3; ++y) wd.setVoxel(4, y, 6, world::STONE);
+                t = look(0.f, 0.f);
+                pl.tryInteract(reg, wd);
+                check(!t.entity.valid() && !talking(),
+                      "стена между — жителя не видно и не заговорить");
+                for (i32 y = F; y < F + 3; ++y) wd.setVoxel(4, y, 6, world::AIR);
+
+                if (auto* tf = reg.get<ecs::Transform>(v)) tf->position.z = 10.5f;
+                t = look(0.f, 0.f);
+                pl.tryInteract(reg, wd);
+                std::snprintf(m, sizeof(m), "в шести шагах — под прицелом (%.2f м), но дальше "
+                              "досягаемости: разговора нет", (double)t.entityDist);
+                check(t.entity == v && t.entityDist > P::INTERACT_REACH && !talking(), m);
+                // Уходит в сторону — дальше станок и алтарь.
+                if (auto* tf = reg.get<ecs::Transform>(v)) tf->position.x = 20.5f;
+            }
+
+            // Станок и алтарь у пола: взгляд вниз упирается в них.
+            wd.setVoxel(4, F, 6, world::WORKBENCH);
+            look(0.f, -0.5f);
+            pl.tryInteract(reg, wd);
+            P::PendingUse use = pl.takeUse();
+            check(use.kind == P::UseKind::Craft &&
+                  use.station == (u8)crafting::StationType::Workbench,
+                  "верстак под прицелом — ремесло у него");
+            check(pl.takeUse().kind == P::UseKind::None, "отметка забрана — второй раз её нет");
+            wd.setVoxel(4, F, 6, world::ENCHANT_ALTAR);
+            look(0.f, -0.5f);
+            pl.tryInteract(reg, wd);
+            check(pl.takeUse().kind == P::UseKind::Altar, "алтарь под прицелом — зачарование");
+            look(1.5708f, -0.5f);
+            pl.tryInteract(reg, wd);
+            check(pl.takeUse().kind == P::UseKind::None, "отвернулся от алтаря — не открыть");
+            wd.setVoxel(4, F, 6, world::AIR);
+            wd.setVoxel(4, F, 9, world::WORKBENCH);
+            const P::LookTarget far = look(0.f, -0.25f);
+            pl.tryInteract(reg, wd);
+            std::snprintf(m, sizeof(m), "верстак в %.2f м — виден, но дальше досягаемости",
+                          (double)far.block.distance);
+            check(far.block.hit && far.block.distance > P::INTERACT_REACH &&
+                  pl.takeUse().kind == P::UseKind::None, m);
+        }
+    }
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
 // Броня и украшения.
 //
 // У сумки шесть ячеек экипировки, а надеть в них было нечего:
