@@ -344,7 +344,20 @@ static bool wanted(const char* name) {
         if (std::strstr(name, g_argv[i])) return true;
     return false;
 }
-#define RUN(f) do { if (wanted(#f)) f(); } while (0)
+// Долгая проверка называет себя: дольше LONG_TEST_SEC — строкой со
+// временем. Вывод сбрасывается после каждой группы: журнал прогона —
+// файл, и без сброса зависшую проверку не отличить от медленной, пока
+// не наберётся буфер (так прятался час в проверке погоды, 13 октября
+// 2026).
+static constexpr double LONG_TEST_SEC = 30.0;
+static void runTimed(const char* name, void (*test)()) {
+    const auto t0 = std::chrono::steady_clock::now();
+    test();
+    const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    if (s > LONG_TEST_SEC) std::printf("    (%s — %.0f с)\n", name, s);
+    std::fflush(stdout);
+}
+#define RUN(f) do { if (wanted(#f)) runTimed(#f, &f); } while (0)
 
 int main(int argc, char** argv) {
     g_argc = argc;

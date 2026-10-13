@@ -41,7 +41,8 @@ void testTerrain() {
             const world::FeatureContext fc{ &g, seed };
             for (i32 x = -3000; x <= 3000; x += 53)
                 for (i32 z = -3000; z <= 3000; z += 59) {
-                    const i32 h = std::min(g.surfaceHeight(x, z), fc.groundAt(-1, -1, x, z));
+                    // Дно моря — природа: площадки построек его не правят.
+                    const i32 h = std::min(g.naturalSurfaceHeight(x, z), fc.groundAt(-1, -1, x, z));
                     lowest = std::min(lowest, h);
                     oceanCols += h < world::TerrainGenerator::SEA_LEVEL - 8;
                 }
@@ -125,7 +126,11 @@ void testLandformHierarchy() {
         for (i32 k = 0; k < 3000; ++k) {
             const i32 x = (i32)(rnd() % 400001ull) - 200000;
             const i32 z = (i32)(rnd() % 400001ull) - 200000;
-            const auto ca = a.column(x, z), cb = b.column(x, z);
+            // Природная колонка: на всём мире — природа; правленая под
+            // постройки в случайной дальней точке строила бы гидросеть
+            // округи ради площадки деревни (earthworks.h). Её детерминизм
+            // — ниже, у начала мира.
+            const auto ca = a.naturalColumn(x, z), cb = b.naturalColumn(x, z);
             if (ca.surface != cb.surface || ca.heightF != cb.heightF ||
                 ca.heightRoute != cb.heightRoute || ca.landform != cb.landform ||
                 ca.climate.biome != cb.climate.biome) same = false;
@@ -136,6 +141,17 @@ void testLandformHierarchy() {
                 ca.heightRoute <= (f32)world::TerrainGenerator::SEA_LEVEL) routeOk = false;
         }
         check(same, "два генератора одного зерна совпадают до бита на всём мире");
+        // Колонка с правкой под постройки — те же два генератора у
+        // начала мира, где деревни и строения и стоят.
+        bool shapedSame = true;
+        for (i32 k = 0; k < 400; ++k) {
+            const i32 x = (i32)(rnd() % 2001ull) - 1000;
+            const i32 z = (i32)(rnd() % 2001ull) - 1000;
+            const auto ca = a.column(x, z), cb = b.column(x, z);
+            shapedSame = shapedSame && ca.surface == cb.surface && ca.heightF == cb.heightF &&
+                         ca.climate.biome == cb.climate.biome;
+        }
+        check(shapedSame, "и с правкой под постройки — у начала мира");
         check(finite, "ни NaN, ни бесконечностей в высотах");
         check(inRange, "высота в пределах мира");
         check(routeOk, "суша для стока всегда выше моря");
@@ -207,13 +223,17 @@ void testLandformHierarchy() {
     }
 
     // ---- 4. Разнообразие форм и областей ----
+    //
+    // По природной колонке: форма рельефа — природа, а правленая под
+    // постройки колонка в каждой из двухсот тысяч точек искала бы
+    // площадки построек округи с их гидросетью (earthworks.h).
     {
         world::TerrainGenerator gen(0xF0A3ull);
         u32 forms[(u32)world::Landform::Count] = {};
         u32 n = 0;
         for (i32 x = -24000; x <= 24000; x += 97)
             for (i32 z = -24000; z <= 24000; z += 101) {
-                ++forms[(u32)gen.column(x, z).landform];
+                ++forms[(u32)gen.naturalColumn(x, z).landform];
                 ++n;
             }
         std::string list;
@@ -239,7 +259,7 @@ void testLandformHierarchy() {
                 i32 lo = 999, hi = -999;
                 for (i32 x = 0; x < 256; x += 8)
                     for (i32 z = 0; z < 256; z += 8) {
-                        const i32 h = gen.surfaceHeight(wx + x, wz + z);
+                        const i32 h = gen.naturalSurfaceHeight(wx + x, wz + z);
                         if (h <= world::TerrainGenerator::SEA_LEVEL) continue;
                         lo = std::min(lo, h); hi = std::max(hi, h);
                     }
@@ -265,11 +285,12 @@ void testLandformHierarchy() {
             std::vector<f32> g;
             for (i32 x = cx - 12000; x <= cx + 12000; x += 53)
                 for (i32 z = cz - 12000; z <= cz + 12000; z += 59) {
-                    const auto c = gen.column(x, z);
+                    // Крутизна гор — природа: природная колонка (earthworks.h).
+                    const auto c = gen.naturalColumn(x, z);
                     if (c.landform != world::Landform::Mountains &&
                         c.landform != world::Landform::Peaks) continue;
-                    const f32 dx = gen.column(x + 2, z).heightF - gen.column(x - 2, z).heightF;
-                    const f32 dz = gen.column(x, z + 2).heightF - gen.column(x, z - 2).heightF;
+                    const f32 dx = gen.naturalColumn(x + 2, z).heightF - gen.naturalColumn(x - 2, z).heightF;
+                    const f32 dz = gen.naturalColumn(x, z + 2).heightF - gen.naturalColumn(x, z - 2).heightF;
                     g.push_back(std::sqrt(dx * dx + dz * dz) * 0.25f);
                 }
             std::sort(g.begin(), g.end());
@@ -3612,6 +3633,10 @@ void testRainAndSnowParticles() {
 // ------------------------------------------------------------
 void testMountainsAndVolcanoes() {
     group("горы и вулканы: хребты, снеговая линия, жерло");
+    // Обзоры по сотням тысяч колонок — по природной колонке
+    // (naturalColumn): горы, вулканы и биомы — природа, а правленая
+    // под постройки колонка в каждой точке искала бы площадки построек
+    // округи с их гидросетью — часы прогона (earthworks.h).
 
     world::blocks();
     constexpr u64 SEED = 0xC0FFEEull;
@@ -3630,7 +3655,7 @@ void testMountainsAndVolcanoes() {
         // климат выходит нулевым (см. проверку погоды).
         for (i32 x = -400000; x <= 400000; x += 2111)
             for (i32 z = -200000; z <= 200000; z += 2111) {
-                hist[(u32)gen.biomeAt(x, z)]++;
+                hist[(u32)gen.naturalColumn(x, z).climate.biome]++;
                 ++n;
             }
         char m[220];
@@ -3665,7 +3690,7 @@ void testMountainsAndVolcanoes() {
         i32 highest = 0, aboveSnow = 0, mountains = 0;
         for (i32 x = -60000; x <= 60000; x += 97)
             for (i32 z = -30000; z <= 30000; z += 97) {
-                const auto c = gen.column(x, z);
+                const auto c = gen.naturalColumn(x, z);
                 if (c.climate.biome != world::Mountains) continue;
                 ++mountains;
                 highest = std::max(highest, c.surface);
@@ -3690,7 +3715,7 @@ void testMountainsAndVolcanoes() {
         std::map<i32, i32> tops;
         for (i32 x = -60000; x <= 60000; x += 89)
             for (i32 z = -30000; z <= 30000; z += 89) {
-                const i32 h = gen.surfaceHeight(x, z);
+                const i32 h = gen.naturalSurfaceHeight(x, z);
                 if (h < 95) continue;
                 ++peaks;
                 tops[h]++;
@@ -3715,7 +3740,7 @@ void testMountainsAndVolcanoes() {
         i32 found = 0, ridgeLike = 0;
         for (i32 x = -60000; x <= 60000 && found < 40; x += 311)
             for (i32 z = -30000; z <= 30000 && found < 40; z += 311) {
-                const auto c = gen.column(x, z);
+                const auto c = gen.naturalColumn(x, z);
                 if (c.climate.biome != world::Mountains) continue;
                 if (c.surface < 80) continue;
                 ++found;
@@ -3728,7 +3753,7 @@ void testMountainsAndVolcanoes() {
                     static const i32 dz[4] = { 0, 1, 1,  1 };
                     i32 run = 0;
                     for (i32 k = 1; k <= 12; ++k) {
-                        const i32 h = gen.surfaceHeight(x + dx[a] * k * 20,
+                        const i32 h = gen.naturalSurfaceHeight(x + dx[a] * k * 20,
                                                         z + dz[a] * k * 20);
                         if (h < c.surface - 25) break;
                         ++run;
@@ -3761,7 +3786,7 @@ void testMountainsAndVolcanoes() {
         i32 vx = 0, vz = 0; bool haveV = false; i32 bestTop = -1;
         for (i32 x = -200000; x <= 200000; x += 211)
             for (i32 z = -100000; z <= 100000; z += 211) {
-                const auto c = gen.column(x, z);
+                const auto c = gen.naturalColumn(x, z);
                 if (c.climate.biome != world::Volcanic || c.lavaTop <= 0) continue;
                 if (c.lavaTop <= bestTop) continue;
                 bestTop = c.lavaTop; vx = x; vz = z; haveV = true;
@@ -3794,7 +3819,7 @@ void testMountainsAndVolcanoes() {
         i32 sx = 0, sz = 0; bool haveS = false;
         for (i32 x = -200000; x <= 200000 && !haveS; x += 211)
             for (i32 z = -100000; z <= 100000 && !haveS; z += 211) {
-                const auto c = gen.column(x, z);
+                const auto c = gen.naturalColumn(x, z);
                 if (c.climate.biome == world::Mountains &&
                     c.surface > world::TerrainGenerator::SNOW_LINE + 2) {
                     sx = x; sz = z; haveS = true;
@@ -4255,7 +4280,8 @@ void testBlightForestAndCastles() {
     for (i32 z = -2000; z <= 2000; z += 64)
         for (i32 x = -2000; x <= 2000; x += 64) {
             ++probes;
-            if (gen.biomeAt(x, z) != world::Blight) continue;
+            // Биом — по природной колонке: площадки построек его не решают.
+            if (gen.naturalColumn(x, z).climate.biome != world::Blight) continue;
             ++blight;
             if (bx == 0 && bz == 0) { bx = x; bz = z; }
         }
