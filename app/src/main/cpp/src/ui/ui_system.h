@@ -289,8 +289,9 @@ struct PresentationView {
 /// касания. Копия правил проверяла бы копию, а расходятся они молча —
 /// палец попадает мимо тумблера, и настройка не переключается.
 /// Экран «Клавиши и кнопки» (К5, W4): строка на действие — имя,
-/// клавиша, кнопка геймпада. Геометрия — отдельно от рисования, как у
-/// настроек: проверке нужна та же, по которой ловится касание.
+/// клавиша, кнопка мыши, кнопка геймпада. Геометрия — отдельно от
+/// рисования, как у настроек: проверке нужна та же, по которой ловится
+/// касание.
 struct BindsLayout {
     Rect resetBtn{0.f, 0.f, 0.f, 0.f};   ///< «По умолчанию» в строке заголовка
     Rect panel{0.f, 0.f, 0.f, 0.f};
@@ -298,13 +299,16 @@ struct BindsLayout {
     Rect view{0.f, 0.f, 0.f, 0.f};       ///< окно прокрутки строк
     Rect status{0.f, 0.f, 0.f, 0.f};     ///< «Нажмите клавишу», «Esc — отмена»
     f32  rowH = 0.f, rowGap = 0.f, scroll = 0.f;
-    /// Колонки: имя, клавиша (на телефоне её нет), кнопка геймпада.
-    f32  nameX = 0.f, nameW = 0.f, keyX = 0.f, keyW = 0.f, padX = 0.f, padW = 0.f;
+    /// Колонки: имя, клавиша и кнопка мыши (на телефоне их нет), кнопка
+    /// геймпада.
+    f32  nameX = 0.f, nameW = 0.f, keyX = 0.f, keyW = 0.f, mouseX = 0.f, mouseW = 0.f,
+         padX = 0.f, padW = 0.f;
     bool keys = true;
     Rect row(u32 i) const {
         return { view.x, view.y + (f32)i * (rowH + rowGap) - scroll, view.w, rowH };
     }
     Rect keyCell(u32 i) const { const Rect r = row(i); return { keyX, r.y, keyW, r.h }; }
+    Rect mouseCell(u32 i) const { const Rect r = row(i); return { mouseX, r.y, mouseW, r.h }; }
     Rect padCell(u32 i) const { const Rect r = row(i); return { padX, r.y, padW, r.h }; }
     bool shown(const Rect& r) const {
         return r.y < view.y + view.h && r.y + r.h > view.y;
@@ -320,6 +324,10 @@ std::string keyLabel(platform::KeyCode k);
 /// Подпись кнопки геймпада: A, B, X, Y, L1, R1, L2, R2, L3. Своими
 /// словами, без знаков производителей.
 const char* padLabel(platform::Key k);
+/// Подпись кнопки мыши словарём: ЛКМ, ПКМ, СКМ, Мышь 4, Мышь 5.
+const char* mouseLabel(platform::MouseButton b);
+/// Что ждёт экран «Клавиши и кнопки»: клавишу, кнопку мыши или геймпада.
+enum class BindColumn : u8 { Key, Mouse, Pad };
 
 struct SettingsLayout {
     Rect panel{0.f, 0.f, 0.f, 0.f};
@@ -686,19 +694,21 @@ public:
     bool hudButtonBox(u32 i, Rect& out) const;
 
     // ---- Клавиши и кнопки (К5, W4) ----
-    /// Ждёт ли экран клавишу (или кнопку геймпада) для действия.
+    /// Ждёт ли экран клавишу (кнопку мыши, геймпада) для действия.
     bool bindCaptureActive() const {
         return bindCapture_.active && screen == Screen::InputBinds;
     }
-    bool bindCaptureWantsPad() const { return bindCapture_.pad; }
+    BindColumn bindCaptureColumn() const { return bindCapture_.column; }
     controls::Action bindCaptureAction() const { return bindCapture_.action; }
     /// Начать ждать: следующая клавиша (кнопка) встанет на действие.
-    void startBindCapture(controls::Action a, bool pad);
+    void startBindCapture(controls::Action a, BindColumn column);
     /// Клавиша, пока экран ждёт: Esc — отмена, закреплённая — отказ с
     /// подписью. true — клавишу взял экран, игре она не идёт.
     bool captureKey(platform::KeyCode k);
     /// То же для кнопки геймпада: «Назад» — отмена, Start — отказ.
     bool capturePad(platform::Key k);
+    /// То же для кнопки мыши: встаёт любая, и левая тоже. Отмена — Esc.
+    bool captureMouse(platform::MouseButton b);
     /// Строки экрана — действия, которые на этом устройстве можно
     /// переназначить: на компьютере все, на телефоне — с кнопкой
     /// геймпада (клавиатуры там почти не бывает).
@@ -1729,7 +1739,7 @@ private:
     void paginateBook(f32 w, f32 h);
     struct BindCapture {
         bool active = false;
-        bool pad = false;
+        BindColumn column = BindColumn::Key;
         controls::Action action = controls::Action::Count;
         /// Сколько ещё показывать «эта занята игрой».
         f32 deniedT = 0.f;

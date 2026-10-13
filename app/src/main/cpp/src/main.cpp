@@ -494,10 +494,16 @@ struct Engine final : platform::App {
     /// Последний указатель — мышь, а не палец: только тогда курсор
     /// захватывается.
     bool mouseLast_ = false;
-    /// Какую кнопку держит левая кнопка мыши; 0 — никакую.
-    u32  mouseLeftBtn_ = 0;
-    /// Держит ли правая кнопка мыши защиту.
-    bool mouseRightHeld_ = false;
+    /// Что держит кнопка мыши: действие раскладки, а у удара — и
+    /// экранную кнопку, которую он нажал (удар или добыча — по месту).
+    /// Отпускание — туда же, куда нажатие, как бы ни сменилась раскладка
+    /// и цель под прицелом.
+    struct MouseHold {
+        controls::Action action = controls::Action::Count;
+        u32 btn = 0;
+    };
+    static constexpr u32 MOUSE_BUTTONS = (u32)platform::MouseButton::X2 + 1;
+    std::array<MouseHold, MOUSE_BUTTONS> mouseHold_{};
     controls::WheelSteps wheel_{};
 
     // ---- Клавиши и кнопки по раскладке игрока (К5, W4) ----
@@ -4044,42 +4050,54 @@ struct Engine final : platform::App {
         }
     }
 
+    // Кнопки мыши — по раскладке игрока (К5, W4): по умолчанию левая —
+    // удар, правая — защита.
     bool onMouseButton(platform::MouseButton b, bool down, f32, f32) override {
-        using platform::MouseButton;
+        using A = controls::Action;
         mouseLast_ = true;
         noteNonTouchInput();
-        if (b == MouseButton::Left) {
-            if (!down) {
-                // Отпускание — той кнопке, которую нажали.
-                if (!mouseLeftBtn_) return false;
-                touch.injectGamepadButton(mouseLeftBtn_, false);
-                mouseLeftBtn_ = 0;
-                return true;
-            }
-            // Свободный курсор — палец: им жмут интерфейс.
-            if (!window_.mouseCaptured()) return false;
-            // Цель добычи — и блок, и куст: по кусту левая кнопка ломает
-            // ветки, а не машет впустую.
+        if ((u32)b >= MOUSE_BUTTONS) return false;
+        // Экран «Клавиши и кнопки» ждёт кнопку мыши — она его, любая.
+        if (ui && ui->bindCaptureActive() && ui->bindCaptureColumn() == ui::BindColumn::Mouse) {
+            if (down) ui->captureMouse(b);
+            return true;
+        }
+        MouseHold& h = mouseHold_[(u32)b];
+        if (!down) {
+            if (h.action == A::Count) return false;
+            releaseMouseHold(h);
+            return true;
+        }
+        const A a = binds_.actionForMouse(b);
+        // Свободный курсор — палец: левой жмут интерфейс. Прочие кнопки
+        // в меню — только экраны: ими же экран и закрывают, как клавишей.
+        if (!window_.mouseCaptured()) {
+            if (b == platform::MouseButton::Left) return false;
+            if (a != A::Inventory && a != A::Quests && a != A::Pause) return false;
+        }
+        // В игре кнопка без действия тоже взята: левая иначе пришла бы
+        // касанием в середину экрана.
+        if (a == A::Count) return true;
+        h.action = a;
+        if (a == A::Attack) {
+            // Удар — по месту: по блоку под прицелом, когда бить некого,
+            // — добыча. Цель добычи — и блок, и куст: по кусту кнопка
+            // ломает ветки, а не машет впустую.
             const bool aimed = player && world && player->mineTarget(*world).hit;
-            mouseLeftBtn_ = controls::leftClickAction(enemyInReach(), aimed) ==
-                                    controls::LeftClick::Break
-                                ? btnBreak_ : btnAttack_;
-            touch.injectGamepadButton(mouseLeftBtn_, true);
-            return true;
+            h.btn = controls::leftClickAction(enemyInReach(), aimed) == controls::LeftClick::Break
+                  ? btnBreak_ : btnAttack_;
+            touch.injectGamepadButton(h.btn, true);
+        } else {
+            performAction(a, true);
         }
-        if (b == MouseButton::Right) {
-            if (!down) {
-                if (!mouseRightHeld_) return false;
-                touch.injectGamepadButton(btnBlock_, false);
-                mouseRightHeld_ = false;
-                return true;
-            }
-            if (!window_.mouseCaptured()) return false;
-            touch.injectGamepadButton(btnBlock_, true);
-            mouseRightHeld_ = true;
-            return true;
-        }
-        return false;
+        return true;
+    }
+
+    /// Отпустить то, что держит кнопка мыши.
+    void releaseMouseHold(MouseHold& h) {
+        if (h.btn) touch.injectGamepadButton(h.btn, false);
+        else if (h.action != controls::Action::Count) performAction(h.action, false);
+        h = MouseHold{};
     }
 
     void onMouseWheel(f32 dy) override {
@@ -4195,8 +4213,8 @@ struct Engine final : platform::App {
     /// Отпустить всё, что держит мышь: курсор отпущен (открылось меню),
     /// окно ушло из фокуса — кнопка, нажатая в игре, не должна залипнуть.
     void releaseMouseButtons() {
-        if (mouseLeftBtn_) { touch.injectGamepadButton(mouseLeftBtn_, false); mouseLeftBtn_ = 0; }
-        if (mouseRightHeld_) { touch.injectGamepadButton(btnBlock_, false); mouseRightHeld_ = false; }
+        for (MouseHold& h : mouseHold_)
+            if (h.action != controls::Action::Count) releaseMouseHold(h);
     }
 
     /// Захват курсора — по тому, что на экране (controls::wantsMouseCapture).
@@ -4208,7 +4226,7 @@ struct Engine final : platform::App {
         in.dead      = player && player->dead;
         in.touchLast = !mouseLast_;
         const bool want = hasFocus && controls::wantsMouseCapture(in);
-        if (!want && (mouseLeftBtn_ || mouseRightHeld_)) releaseMouseButtons();
+        if (!want) releaseMouseButtons();
         window_.setMouseCaptured(want);
         // Ввод текста — только пока есть поле: иначе система открывала
         // бы свой способ ввода на каждую клавишу игры.

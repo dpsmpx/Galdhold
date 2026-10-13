@@ -198,13 +198,15 @@ enum class StrKey : u16 {
     // --- Клавиши и кнопки (К5, W4) ---
     Binds_Title, Binds_Action, Binds_Key, Binds_Pad,
     Binds_PressKey, Binds_PressPad, Binds_CancelKey, Binds_CancelPad,
-    Binds_Reserved, Binds_ResetAsk,
+    Binds_Reserved, Binds_ResetAsk, Binds_Mouse, Binds_PressMouse,
     // Названия клавиш, у которых на клавише не буква и не цифра.
     // Надписи, напечатанные на самой клавише (Shift, Ctrl, Alt, Tab,
     // Enter, Del), остаются латиницей и на русском экране — решение
     // автора 3 октября 2026 (ROADMAP/Версия 1.md, раздел 2, «Языки»).
     Key_Space, Key_Backspace, Key_Delete, Key_Tab, Key_Enter,
     Key_LShift, Key_RShift, Key_LCtrl, Key_RCtrl, Key_LAlt, Key_RAlt,
+    // Кнопки мыши: левая, правая, средняя, боковые.
+    Mouse_Left, Mouse_Right, Mouse_Middle, Mouse_X1, Mouse_X2,
     // Подсказки кнопок в меню (К5, W6): «назад» — общее Back.
     Hint_Select, Hint_Tabs, Hint_Adjust,
     // Экранная клавиатура спрятана — как набрать имя мира.

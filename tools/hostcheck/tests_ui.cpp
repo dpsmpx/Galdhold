@@ -5812,7 +5812,8 @@ void testInputBindsScreen() {
         const u32 r = rowOf(rig.sys, Ac::Jump);
         reveal(rig, r);
         rig.tap([&]() { return rig.sys.bindsLayout().keyCell(r); });
-        const bool waiting = rig.sys.bindCaptureActive() && !rig.sys.bindCaptureWantsPad()
+        const bool waiting = rig.sys.bindCaptureActive()
+                          && rig.sys.bindCaptureColumn() == ui::BindColumn::Key
                           && rig.sys.bindCaptureAction() == Ac::Jump;
         rig.sys.captureKey(K::G);
         rig.frame();
@@ -5826,7 +5827,7 @@ void testInputBindsScreen() {
     {
         // Занятая клавиша — обменом.
         const K oldAttack = bindsNow().key[(u32)Ac::Attack];
-        rig.sys.startBindCapture(Ac::Attack, false);
+        rig.sys.startBindCapture(Ac::Attack, ui::BindColumn::Key);
         rig.sys.captureKey(K::W);
         const auto b = bindsNow();
         check(b.key[(u32)Ac::Attack] == K::W && b.key[(u32)Ac::MoveForward] == oldAttack,
@@ -5834,7 +5835,7 @@ void testInputBindsScreen() {
     }
     {
         // Закреплённая — отказ с подписью, Esc — отмена.
-        rig.sys.startBindCapture(Ac::Dash, false);
+        rig.sys.startBindCapture(Ac::Dash, ui::BindColumn::Key);
         rig.sys.captureKey(K::F3);
         std::vector<std::string> seen;
         rig.sys.setTextSink(&seen);
@@ -5848,7 +5849,7 @@ void testInputBindsScreen() {
         check(!rig.sys.bindCaptureActive() && bindsNow().key[(u32)Ac::Dash] == K::LCtrl
               && rig.sys.screen == ui::Screen::InputBinds,
               "Esc — отмена ожидания, экран остаётся, клавиша прежняя");
-        rig.sys.startBindCapture(Ac::Dash, false);
+        rig.sys.startBindCapture(Ac::Dash, ui::BindColumn::Key);
         rig.sys.onBackPressed();
         check(!rig.sys.bindCaptureActive() && rig.sys.screen == ui::Screen::InputBinds,
               "«назад» тоже отменяет ожидание, а не закрывает экран");
@@ -5859,7 +5860,8 @@ void testInputBindsScreen() {
         const u32 r = rowOf(rig.sys, Ac::Block);
         reveal(rig, r);
         rig.tap([&]() { return rig.sys.bindsLayout().padCell(r); });
-        const bool waiting = rig.sys.bindCaptureActive() && rig.sys.bindCaptureWantsPad();
+        const bool waiting = rig.sys.bindCaptureActive()
+                          && rig.sys.bindCaptureColumn() == ui::BindColumn::Pad;
         const P oldBlock = bindsNow().pad[(u32)Ac::Block];
         rig.sys.capturePad(P::Start);
         const bool refused = rig.sys.bindCaptureActive();
