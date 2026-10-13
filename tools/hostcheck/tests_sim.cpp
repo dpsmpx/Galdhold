@@ -664,15 +664,15 @@ void testDebugReport() {
 void testVsyncSetting() {
     group("настройки: вертикальная синхронизация доходит до цепочки");
 
-    // 1. По умолчанию синхронизация выключена: на экранах 60–120 Гц цель
-    //    — 60 кадров, автонастройка не снижает графику ради частоты,
-    //    которой игрок не просил.
+    // 1. По умолчанию синхронизация выключена: предела нет, а цель
+    //    автонастройки на экранах 60–120 Гц — 60 кадров: она не снижает
+    //    графику ради частоты, которой игрок не просил.
     {
         config::Settings s;
         check(!s.graphics.vsync, "по умолчанию синхронизация выключена");
         const config::FramePacing p = config::framePacing(s.graphics.vsync, 120.f);
-        check(!p.vsync && p.targetFps == 60.f && p.capFps == 60,
-              "экран 120 Гц без синхронизации — 60 кадров программным пределом");
+        check(!p.vsync && p.targetFps == 60.f && p.capFps == 0,
+              "экран 120 Гц без синхронизации — без предела, цель автонастройки 60");
     }
 
     // 2. Оба положения переживают запись и чтение.
@@ -747,8 +747,10 @@ void testVsyncSetting() {
 
     std::remove(path.c_str());
 
-    // 4. Цель кадра (решение автора 6 октября 2026): с синхронизацией —
-    //    частота экрана, без неё — половина её, но не ниже 60.
+    // 4. Цель кадра (решения автора 6 и 13 октября 2026): с
+    //    синхронизацией — частота экрана; без неё предела нет, цель
+    //    автонастройки — половина частоты экрана, но не ниже 60, а экран
+    //    просят о наибольшей частоте.
     {
         using config::framePacing;
         const config::FramePacing on = framePacing(true, 120.f);
@@ -757,13 +759,13 @@ void testVsyncSetting() {
         char m[160];
         struct Case { f32 hz, target; u32 cap; f32 hint; };
         const Case off[] = {
-            { 120.f,  60.f,  60,  60.f },
-            { 144.f,  72.f,  72,  72.f },
-            { 240.f, 120.f, 120, 120.f },
-            {  90.f,  60.f,  60,  60.f },
-            {  60.f,  60.f,  60,  60.f },
-            // Экран реже 60: цель всё равно 60, а просьба — не выше экрана.
-            {  50.f,  60.f,  60,  50.f },
+            { 120.f,  60.f, 0, 120.f },
+            { 144.f,  72.f, 0, 144.f },
+            { 240.f, 120.f, 0, 240.f },
+            {  90.f,  60.f, 0,  90.f },
+            {  60.f,  60.f, 0,  60.f },
+            // Экран реже 60: цель всё равно 60, а просьба — сам экран.
+            {  50.f,  60.f, 0,  50.f },
         };
         for (const Case& c : off) {
             const config::FramePacing p = framePacing(false, c.hz);
@@ -772,15 +774,13 @@ void testVsyncSetting() {
             check(!p.vsync && p.targetFps == c.target && p.capFps == c.cap && p.hintHz == c.hint, m);
         }
         const config::FramePacing ntsc = framePacing(false, 59.94f);
-        check(ntsc.targetFps == 60.f && ntsc.capFps == 60, "экран 59,94 Гц — те же 60");
-        const config::FramePacing odd = framePacing(false, 143.86f);
-        check(odd.capFps == 72, "предел — целым числом кадров: 143,86 Гц — 72");
+        check(ntsc.targetFps == 60.f && ntsc.capFps == 0, "экран 59,94 Гц — те же 60, без предела");
         // Платформа частоты не знает (окна без экрана) или прислала мусор.
         for (f32 hz : { 0.f, -1.f, std::numeric_limits<f32>::quiet_NaN(), 1e9f }) {
             const config::FramePacing a = framePacing(true, hz);
             const config::FramePacing b = framePacing(false, hz);
             if (!(a.targetFps == 60.f && a.hintHz == 0.f && b.targetFps == 60.f &&
-                  b.capFps == 60 && b.hintHz == 0.f)) {
+                  b.capFps == 0 && b.hintHz == 0.f)) {
                 std::snprintf(m, sizeof(m), "частота экрана %g — считается 60, экран не просим",
                               (double)hz);
                 check(false, m);

@@ -338,12 +338,13 @@ FramePacing framePacing(bool vsync, f32 refreshHz) {
         p.capFps = 0;
         p.hintHz = known ? screen : 0.f;
     } else {
-        // Половина частоты экрана, но не ниже 60. Экран просят о той же
-        // частоте: телефону незачем гнать экран 120 Гц ради 60 кадров.
-        // Просьба выше частоты экрана (60 при 50 Гц) экрану ни к чему.
+        // Предела нет: кадров столько, сколько выйдет (решение автора
+        // 13 октября 2026). Автонастройка держит половину частоты
+        // экрана, но не ниже 60; экран просят о наибольшей частоте —
+        // иначе лишние кадры он бы и не показал.
         p.targetFps = std::max(screen * 0.5f, VSYNC_OFF_MIN_FPS);
-        p.capFps = (u32)std::lround(p.targetFps);
-        p.hintHz = known ? std::min(p.targetFps, screen) : 0.f;
+        p.capFps = 0;
+        p.hintHz = known ? screen : 0.f;
     }
     return p;
 }
