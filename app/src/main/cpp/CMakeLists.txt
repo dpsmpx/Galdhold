@@ -225,6 +225,7 @@ add_library(native-lib SHARED
     src/ui/slider.cpp
     src/ui/game_atlas.cpp
     src/ui/ui_system.cpp
+    src/ui/ui_system_book.cpp
     src/ui/ui_system_button_layout.cpp
     src/ui/ui_system_craft.cpp
     src/ui/ui_system_hud.cpp
@@ -325,6 +326,9 @@ add_library(native-lib SHARED
 
     # Торговля
     src/trade/trade.cpp
+
+    # Книги: общий класс книг (книга рецептов — первая)
+    src/books/book.cpp
 
     # Звук игры: события, музыка, реестр звуков
     src/audio/audio_events.cpp

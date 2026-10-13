@@ -17,6 +17,7 @@
 #include "../progression/resource_regen.h"
 #include "../items/item_pickup.h"
 #include "../items/item_use.h"
+#include "../books/book.h"
 #include "../items/throwable.h"
 #include "../quests/quest.h"
 #include "../npc/npc_ai.h"
@@ -116,6 +117,9 @@ void Player::init(ecs::Registry& reg, const glm::vec3& spawnPos, u32 participant
     // Защита, парирование, финишер и рывок получают по ходу игры, а не
     // с начала (решение автора 8 октября 2026, «Первые пять минут»).
     reg.add(entity_, progression::Abilities{});
+    // Прочитанные книги — пусто: книгу рецептов покупают в стартовой
+    // деревне (ROADMAP 3.3.7).
+    reg.add(entity_, books::Library{});
 
     // Точка возвращения по умолчанию — там, где начали. Иначе первая
     // же смерть до ближайшего колодца уносила бы в нулевые координаты.

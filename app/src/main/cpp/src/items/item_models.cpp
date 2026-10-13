@@ -719,6 +719,40 @@ VoxelModel rune(u32 glow, bool ice) {
 }
 
 // ============================================================
+// Книги
+// ============================================================
+//
+// Книга рецептов — закрытая, плашмя: переплёт кожи, обрез страниц с
+// трёх сторон, на крышке — медные уголки и знак ремесла (молоток над
+// наковальней), чтобы её узнавали в сумке среди прочего.
+VoxelModel recipeBook() {
+    VoxelModel m = make(10, 4, 12, true);
+    m.iconYaw = 0.35f;
+    m.iconPitch = 1.0f;
+    B b{ m, 0xB00Cu };
+    const u32 leather = rgb(112, 64, 38), spine = rgb(84, 46, 28);
+    const u32 paper = rgb(232, 222, 196), brass = rgb(196, 150, 70);
+    // Переплёт: нижняя и верхняя крышки, корешок слева.
+    b.box(0, 0, 0, 9, 0, 11, leather, 0.06f);
+    b.box(0, 3, 0, 9, 3, 11, leather, 0.06f);
+    b.box(0, 1, 0, 0, 2, 11, spine, 0.05f);
+    // Страницы — между крышками, обрезом наружу с трёх сторон.
+    b.box(1, 1, 1, 9, 2, 10, paper, 0.03f);
+    for (i32 z = 1; z <= 10; z += 2) b.put(9, 1, z, shade(paper, 0.88f));
+    // Уголки крышки.
+    for (const i32 x : { 8, 9 }) { b.put(x, 3, 0, brass); b.put(x, 3, 11, brass); }
+    b.put(9, 3, 1, brass); b.put(9, 3, 10, brass);
+    // Знак: молоток над наковальней.
+    static const char* MARK[7] = {
+        ".###.", "..#..", "..#..", ".....", "#####", ".###.", "##.##",
+    };
+    for (i32 row = 0; row < 7; ++row)
+        for (i32 col = 0; col < 5; ++col)
+            if (MARK[row][col] == '#') b.put(3 + col, 3, 2 + row, brass);
+    return m;
+}
+
+// ============================================================
 // Метательное
 // ============================================================
 VoxelModel shuriken() {
@@ -1216,6 +1250,8 @@ bool buildModel(u16 id, VoxelModel& out) {
         case ITEM_MEAT_RAW:          out = meat(false);        return true;
         case ITEM_MEAT_COOKED:       out = meat(true);         return true;
         case ITEM_APPLE:             out = apple();            return true;
+
+        case ITEM_RECIPE_BOOK:       out = recipeBook();       return true;
 
         case ITEM_GOLD_COIN:         out = coins();            return true;
         default:

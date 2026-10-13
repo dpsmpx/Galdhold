@@ -16,6 +16,7 @@
 #include "loading_screen.h"
 #include "../player/player.h"
 #include "../player/screen_action.h"
+#include "../books/book.h"
 #include "../world/chunk_manager.h"
 #include "../save/save_slot.h"
 #include "../items/inventory.h"
@@ -80,6 +81,9 @@ enum class Screen {
     /// Клавиши и кнопки: переназначение (К5, W4). Открывается из
     /// настроек, вкладка «Управление».
     InputBinds,
+    /// Развёрнутая книга (books/book.h): из сумки — прочитать, из
+    /// паузы — перечитать.
+    Book,
 };
 
 /// Файл уведомлений сторонних лицензий в ассетах: сборка кладёт его из
@@ -187,6 +191,25 @@ struct PauseLayout {
     /// Разделы и статистика целиком; пусто — не влезли и листаются.
     /// По нему подложка обжимает паузу (drawMenuBackdrop).
     Rect block{0.f, 0.f, 0.f, 0.f};
+    /// Библиотека: прочитанные книги значками под разделами (решение
+    /// автора 13 октября 2026). Нет прочитанных — нет и группы.
+    Rect libraryTitle{0.f, 0.f, 0.f, 0.f};
+    std::vector<std::pair<books::BookId, Rect>> books;
+};
+
+/// Раскладка развёрнутой книги: переплёт, страницы и листание.
+///
+/// На широком экране — разворот из двух страниц, на узком — одна
+/// страница: строка книги уже двадцати знаков не читается.
+struct BookLayout {
+    Rect cover{0.f, 0.f, 0.f, 0.f};    ///< переплёт
+    Rect page[2]{};                    ///< левая и правая; правой нет — нулевая
+    bool twoPages = true;
+    /// Строка шапки (название книги, глава) и подвала (номер страницы).
+    f32  headH = 0.f, footH = 0.f;
+    f32  pad = 0.f;                    ///< поля страницы
+    Rect prev{0.f, 0.f, 0.f, 0.f};     ///< назад — в подвале левой страницы
+    Rect next{0.f, 0.f, 0.f, 0.f};     ///< вперёд — в подвале правой
 };
 
 /// Раскладка главного меню: левая панель с названием и кнопками,
@@ -856,7 +879,10 @@ public:
     void setWorldPreviewImage(VkImageView view, VkSampler sampler);
 
     /// Раскладки — ровно те, по которым экраны рисуют и ловят касания.
-    PauseLayout pauseLayout() const;
+    /// `shelf` — библиотека участника (books::Library::shelf): по ней
+    /// значки прочитанных книг.
+    PauseLayout pauseLayout(u32 shelf = 0) const;
+    BookLayout bookLayout() const;
     MainMenuLayout mainMenuLayout() const;
     PresentationLayout presentationLayout() const;
     /// Сетки сумки — ровно те, по которым она рисуется и ловит
@@ -1535,6 +1561,23 @@ public:
         enchantCtx.selectedIdx = -1;
         openScreen(Screen::Enchant);
     }
+    /// Открыть книгу на первом развороте. Собирается заново при каждом
+    /// открытии: язык и реестры могли смениться.
+    void openBook(books::BookId id) {
+        openBook_ = books::compose(id);
+        bookSpread_ = 0;
+        bookPagedW_ = -1.f;
+        openScreen(Screen::Book);
+    }
+    books::BookId openBookId() const { return openBook_.id; }
+    /// Разворот, на котором открыта книга, и сколько их — по раскладке
+    /// последнего кадра книги.
+    u32 bookSpread() const { return bookSpread_; }
+    u32 bookSpreadCount() const;
+    /// Страницы книги после раскладки последнего кадра: строки каждой.
+    u32 bookPageCount() const { return (u32)bookPages_.size(); }
+    /// Перелистнуть на `d` разворотов (назад — меньше нуля).
+    void turnBookPage(i32 d);
 
 private:
     const input::TouchInput* touch_ = nullptr;
@@ -1660,6 +1703,11 @@ private:
     void drawGenLayersScreen();
     void drawLegalScreen();
     void drawInputBindsScreen();
+    void drawBookScreen();
+    /// Разложить открытую книгу на страницы ширины `w` и высоты `h`
+    /// (поле текста страницы): каждая глава — с новой страницы, запись
+    /// не рвётся между страницами.
+    void paginateBook(f32 w, f32 h);
     struct BindCapture {
         bool active = false;
         bool pad = false;
@@ -1882,6 +1930,26 @@ private:
     /// Текст уведомлений (loadLegalNotices) и его строки после
     /// переноса. Переносится не каждый кадр, а когда меняются ширина,
     /// размер букв или язык: файл — почти сорок килобайт.
+    /// Открытая книга и её раскладка: страницы — строки из слов и
+    /// значков, на своих местах. Раскладывается заново, когда меняется
+    /// размер страницы или букв.
+    struct BookTok { std::string text; u16 icon = 0; };
+    struct BookLine {
+        std::vector<BookTok> toks;
+        f32 x = 0.f, y = 0.f;      ///< от левого верхнего угла поля текста
+        f32 scale = 0.f;
+        UiColor color = 0;
+        u16 bigIcon = 0;           ///< значок записи слева
+        f32 bigIconS = 0.f;
+    };
+    struct BookPage {
+        std::string chapter;       ///< заголовок главы — в шапку страницы
+        std::vector<BookLine> lines;
+    };
+    books::Book openBook_;
+    std::vector<BookPage> bookPages_;
+    u32 bookSpread_ = 0;
+    f32 bookPagedW_ = -1.f, bookPagedH_ = -1.f, bookPagedGlyph_ = -1.f;
     std::string legalNotices_;
     struct LegalLine { std::string text; f32 scale; UiColor color; };
     std::vector<LegalLine> legalLines_;

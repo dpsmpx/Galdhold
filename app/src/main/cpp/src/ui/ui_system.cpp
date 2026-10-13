@@ -344,6 +344,12 @@ void UiSystem::showOutcome(player::Player& actor, const player::ScreenOutcome& o
         } else if (r == items::UseResult::Broken) {
             audio::events().uiError();
             notify(cfg::tr("Broken — repair it first"), theme::NotifyPriority::Normal);
+        } else if (r == items::UseResult::Read) {
+            // Книга уже на полке: открыть её, а из паузы — перечитать.
+            audio::events().uiClick();
+            selectedInvSlot = -1;
+            notify(cfg::tr("The book is now in the pause menu"), theme::NotifyPriority::Normal);
+            openBook(books::bookRegistry().byItem(o.itemId));
         } else if (o.kind == K::TapHotbar) {
             audio::events().uiClick();
         }
@@ -515,6 +521,10 @@ void UiSystem::buildFrame(player::Player& player,
             break;
         case Screen::InputBinds:
             drawInputBindsScreen();
+            break;
+        case Screen::Book:
+            drawHud(player, world, fps);
+            drawBookScreen();
             break;
         case Screen::Debug:
             // Под окном — игра как есть, без HUD: окно его всё равно

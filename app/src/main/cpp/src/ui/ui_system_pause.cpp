@@ -59,7 +59,7 @@ config::StrKey groupTitleKey(MenuGroup g) {
 
 } // namespace
 
-PauseLayout UiSystem::pauseLayout() const {
+PauseLayout UiSystem::pauseLayout(u32 shelf) const {
     PauseLayout L;
     const Rect area = layout_.menuArea();
     L.area = area;
@@ -111,6 +111,21 @@ PauseLayout UiSystem::pauseLayout() const {
         }
         y += gap * 0.5f;
     }
+    // Библиотека — под разделами: значки прочитанных книг рядом, по
+    // ширине столбца.
+    if (shelf & books::LIBRARY_ALL) {
+        L.libraryTitle = { x0, y, colW, labelH };
+        y += labelH;
+        f32 x = x0;
+        for (u8 b = 1; b < books::BOOK_COUNT; ++b) {
+            if (!((shelf >> b) & 1u)) continue;
+            if (x + rowH > x0 + colW + 0.5f) { x = x0; y += rowH + gap; }
+            L.books.push_back({ (books::BookId)b, Rect{ x, y, rowH, rowH } });
+            x += rowH + gap;
+        }
+        y += rowH + gap;
+        y += gap * 0.5f;
+    }
     const f32 sectionsBottom = y - gap * 1.5f;
 
     f32 sy = L.columns ? area.y : sectionsBottom + gap * 2.f;
@@ -134,6 +149,8 @@ PauseLayout UiSystem::pauseLayout() const {
         auto down = [dy](Rect& r) { if (r.w > 0.f) r.y += dy; };
         for (Rect& r : L.groupTitle) down(r);
         for (Rect& r : L.entries)    down(r);
+        down(L.libraryTitle);
+        for (auto& b : L.books)      down(b.second);
         down(L.statsTitle);
         down(L.statsPanel);
         for (Rect& r : L.stats)      down(r);
@@ -182,7 +199,9 @@ void UiSystem::drawMenuBackdrop(const char* title, const Rect* fit) {
 
 void UiSystem::drawPauseMenu(player::Player& player) {
     // Первое, что должен сообщать экран, — что игра остановлена.
-    const PauseLayout L = pauseLayout();
+    auto* reg = player.registryHandle();
+    const auto* lib = reg ? reg->get<books::Library>(player.entity()) : nullptr;
+    const PauseLayout L = pauseLayout(lib ? lib->shelf : 0u);
     drawMenuBackdrop(T(StrKey::Menu_Pause), L.block.w > 0.f ? &L.block : nullptr);
 
     auto* tree = player.skillTree();
@@ -254,6 +273,21 @@ void UiSystem::drawPauseMenu(player::Player& player) {
         }
     }
 
+    // ---- Библиотека ----
+    //
+    // Прочитанная книга — значком: открыть и перечитать в любой момент.
+    if (const Rect r = shift(L.libraryTitle); r.w > 0.f && visible(r))
+        label(r, T(StrKey::Menu_GroupBooks));
+    for (const auto& [book, rect] : L.books) {
+        const Rect r = shift(rect);
+        if (!visible(r)) continue;
+        const books::BookId id = book;
+        drawButton(r, "", ButtonTone::Normal, true, [this, id]() { openBook(id); });
+        const f32 s = r.h * 0.72f;
+        itemIcon(ui_, books::bookRegistry().get(id).item,
+                 r.x + (r.w - s) * 0.5f, r.y + (r.h - s) * 0.5f, s, COL_WHITE);
+    }
+
     // ---- Статистика ----
     //
     // Три числа о мире, без украшений: сколько здесь прожито, сколько
@@ -266,7 +300,6 @@ void UiSystem::drawPauseMenu(player::Player& player) {
     ui_.cutRectOutline(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP),
                     layout_.dp(theme::STROKE_DP), theme::Stroke);
 
-    auto* reg = player.registryHandle();
     const auto* dc = reg ? reg->get<ecs::DeathCount>(player.entity()) : nullptr;
     const auto* sp = reg ? reg->get<quests::StoryProgress>(player.entity()) : nullptr;
     const u32 storyPct = pauseStoryPercent(sp ? sp->chapter : 0);

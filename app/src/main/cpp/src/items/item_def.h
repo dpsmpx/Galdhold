@@ -28,6 +28,7 @@ enum class ItemCategory : u8 {
     Currency,        // золото и подобное
     Throwable,       // бросается перед собой: батут, сюрикен
     Armor,           // надевается в ячейку экипировки: броня, кольцо, амулет
+    Book,            // читается: прочитанная уходит в библиотеку (books/book.h)
     Count
 };
 
@@ -284,6 +285,10 @@ enum ItemId : u16 {
     ITEM_MEAT_RAW   = 201,
     ITEM_MEAT_COOKED= 202,
     ITEM_APPLE      = 203,
+
+    // --- Книги (books/book.h) ---
+    /// Книга рецептов: продаёт торговец стартовой деревни (ROADMAP 3.3.7).
+    ITEM_RECIPE_BOOK = 220,
 
     // --- Валюта ---
     ITEM_GOLD_COIN  = 250,

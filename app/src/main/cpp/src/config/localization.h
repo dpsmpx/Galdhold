@@ -31,7 +31,7 @@ enum class StrKey : u16 {
     Menu_Crafting, Menu_Trade, Menu_Worlds,
     // Главное меню и выход в него; группы паузы.
     Menu_MainMenu, Menu_Play, Menu_GameTitle,
-    Menu_GroupCharacter, Menu_GroupWorld, Menu_GroupStats,
+    Menu_GroupCharacter, Menu_GroupWorld, Menu_GroupStats, Menu_GroupBooks,
     // Презентация: кнопка в главном меню и её экран.
     Menu_Presentation, Present_Loading, Present_Next, Present_Stages,
 

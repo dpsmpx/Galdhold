@@ -2902,7 +2902,7 @@ Free → Claimed → Active → Freeing → Free
 слот: части, манифест последним, и сверяет, что манифест ссылается
 ровно на приехавшее.
 
-Версию тел (`SAVE_VERSION`, `save/save_manager.h`, сейчас 20) ведёт
+Версию тел (`SAVE_VERSION`, `save/save_manager.h`, сейчас 22) ведёт
 игра; файл другой версии не читается.
 
 ### 12.2 Что сериализуется
@@ -2915,6 +2915,8 @@ Free → Claimed → Active → Freeing → Free
 - Reputation.
 - Inventory (42 слота + enchantment оружия).
 - Wallet (gold).
+- Abilities; Library — прочитанные книги (`books/book.h`, значками в
+  паузе).
 
 **Регионы:**
 - WorldDeltaStore — только изменённые блоки.

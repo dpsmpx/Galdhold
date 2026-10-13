@@ -7,6 +7,7 @@
 #include "item_pickup.h"
 #include "throwable.h"
 #include "item_def.h"
+#include "../books/book.h"
 #include "../combat/components.h"
 #include "../combat/weapon.h"
 #include "../progression/progression.h"
@@ -33,6 +34,7 @@ const char* useResultString(UseResult r) {
         case UseResult::Broken:         return "Broken";
         case UseResult::Unequipped:     return "Taken off";
         case UseResult::NoRoom:         return "Inventory full";
+        case UseResult::Read:           return "Read";
     }
     return "?";
 }
@@ -111,6 +113,7 @@ bool usableFromHand(u16 itemId) {
         case ItemCategory::Potion:
         case ItemCategory::Food:
         case ItemCategory::Throwable:
+        case ItemCategory::Book:
             return true;
         default:
             return false;
@@ -132,6 +135,17 @@ UseResult useItemFromSlot(ecs::Registry& reg,
     if (def.category == ItemCategory::Block) {
         // Блоки ставятся в мир, не «используются» через этот API.
         return UseResult::NotUsable;
+    }
+    // Книга: прочитанная уходит из сумки в библиотеку участника и
+    // открывается значком из паузы (решение автора 13 октября 2026) —
+    // слота не занимает.
+    if (def.category == ItemCategory::Book) {
+        const books::BookId b = books::bookRegistry().byItem(s.itemId);
+        if (b == books::BOOK_NONE) return UseResult::NotUsable;
+        if (!reg.get<books::Library>(playerEntity)) reg.add(playerEntity, books::Library{});
+        if (auto* lib = reg.get<books::Library>(playerEntity)) lib->add(b);
+        inv->removeFromSlot(slotIndex, 1);
+        return UseResult::Read;
     }
 
     // ---- Оружие ----

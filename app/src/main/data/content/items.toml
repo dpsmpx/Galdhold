@@ -10,7 +10,8 @@
 # Поля (обязательные отмечены *):
 #   name*               английское имя, оно же ключ словаря перевода
 #   kind*               block | weapon | tool | potion | material | food |
-#                       key | currency | throwable | armor
+#                       key | currency | throwable | armor | book (книга:
+#                       что в ней — content/books.toml)
 #   rarity              common | uncommon | rare | epic | legendary
 #                       (по умолчанию common)
 #   stack               сколько в одной ячейке (по умолчанию 1)
@@ -699,6 +700,19 @@ heal = 8.0
 stamina = 5.0
 
 # ============ Валюта ============
+
+# ============ Книги ============
+#
+# Читаются из сумки; прочитанная уходит в библиотеку и открывается
+# значком из паузы. Что внутри — content/books.toml.
+
+# Продаёт торговец стартовой деревни — не со склада и только тому, у
+# кого её нет (решение автора 13 октября 2026, ROADMAP 3.3.7).
+[recipe_book]
+name = "Book of Recipes"
+kind = "book"
+value = 15
+bound = true
 
 [gold_coin]
 name = "Gold"

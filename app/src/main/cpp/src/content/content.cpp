@@ -4,6 +4,7 @@
  */
 #include "content.h"
 #include "../audio/sound_registry.h"
+#include "../books/book.h"
 #include "../combat/weapon.h"
 #include "../config/localization.h"
 #include "../crafting/recipe.h"
@@ -35,6 +36,8 @@ bool registerAll(const platform::Assets& assets) {
     world::PropRegistry::load(assets, err);
     items::ItemRegistry::load(assets, err);
     crafting::RecipeRegistry::load(assets, err);
+    // Книги называют свой предмет ключом — после предметов и рецептов.
+    books::BookRegistry::load(assets, err);
     mobs::MobRegistry::load(assets, err);
     items::LootRegistry::load(assets, err);
     npc::NpcRegistry::load(assets, err);

@@ -102,6 +102,7 @@ constexpr ItemKey KEYS[] = {
     { ITEM_MEAT_RAW, "meat_raw" },
     { ITEM_MEAT_COOKED, "meat_cooked" },
     { ITEM_APPLE, "apple" },
+    { ITEM_RECIPE_BOOK, "recipe_book" },
     { ITEM_GOLD_COIN, "gold_coin" },
 };
 constexpr usize KEY_COUNT = sizeof(KEYS) / sizeof(KEYS[0]);
@@ -113,7 +114,7 @@ ItemDef readItem(data::Table& t, std::string& name, data::Errors& err) {
     d.category = (ItemCategory)t.choice(
         "kind",
         { "block", "weapon", "tool", "potion", "material", "food", "key", "currency",
-          "throwable", "armor" },
+          "throwable", "armor", "book" },
         (u32)ItemCategory::Material, err);
     if (!t.has("kind")) t.fail(err, "kind", "обязательное поле не задано");
     d.rarity = (ItemRarity)t.choice(

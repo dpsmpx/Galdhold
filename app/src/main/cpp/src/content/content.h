@@ -17,7 +17,8 @@ namespace content {
 /// (audio::registerSoundBank). Файлами TOML из ассетов (`content/…`,
 /// на Android — из APK, на компьютере — с диска) — то, что правится
 /// без компиляции: оружие (content/weapons.toml), предметы
-/// (content/items.toml), рецепты (content/recipes.toml), виды мобов
+/// (content/items.toml), рецепты (content/recipes.toml), книги
+/// (content/books.toml), виды мобов
 /// (content/mobs.toml), добыча с них (content/loot.toml), виды
 /// жителей (content/npcs.toml), их диалоги (content/dialogues.toml),
 /// главы сюжета (content/story.toml) и перевод всего этого

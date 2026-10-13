@@ -765,3 +765,13 @@
 "Belt slot 7" = "Пояс: ячейка 7"
 "Belt slot 8" = "Пояс: ячейка 8"
 "Belt slot 9" = "Пояс: ячейка 9"
+
+# ---- Книги (content/books.toml, books/book.h) ----
+"Book of Recipes" = "Книга рецептов"
+"How to read this book" = "Как читать эту книгу"
+"Each page names a thing you can make, what it is made of and where. It starts with what the hands find: a [item:stick] stick from a tree and a [item:flint] flint from gravel." = "На каждой странице — что можно сделать, из чего и где. Начинается всё с того, что находят руки: [item:stick] палка с дерева и [item:flint] кремень из щебня."
+"By hand you make what needs no table. A [item:workbench] workbench, an [item:anvil] anvil and an [item:alchemy_table] alchemy table open their own recipes when you stand next to them." = "На ходу делают то, чему не нужен стол. [item:workbench] Верстак, [item:anvil] наковальня и [item:alchemy_table] алхимический стол открывают свои рецепты, когда стоишь рядом с ними."
+"Some things also need a level, a tool or a skill: the page says which. The crafting window shows only what you can make right now — the rest is here." = "Кое-что требует ещё уровня, инструмента или навыка — страница скажет, чего. Окно ремесла показывает только то, что можно сделать прямо сейчас, — остальное здесь."
+"Made from: %s" = "Из чего: %s"
+"READ" = "ЧИТАТЬ"
+"The book is now in the pause menu" = "Книга — на полке в паузе"

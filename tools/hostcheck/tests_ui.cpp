@@ -3024,6 +3024,12 @@ void testUiThemeObeysItsOwnRules() {
             }
         }
         check(low == 0, "весь текст проходит порог контраста на всех фонах");
+        // Книга: чернила на бумаге — те же пороги.
+        check(wcagContrast(th::BookInk, th::BookPage) >= 4.5 &&
+              wcagContrast(th::BookInkAccent, th::BookPage) >= 4.5 &&
+              wcagContrast(th::BookInkSoft, th::BookPage) >= 3.0 &&
+              wcagContrast(th::BookInkSoft, th::BookPageShade) >= 3.0,
+              "книга: чернила на странице проходят порог контраста");
 
         // Иерархия обязана читаться: вторичный заметно тусклее
         // основного, недоступный — вторичного.
