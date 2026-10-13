@@ -517,6 +517,12 @@ void UiSystem::drawTradeScreen(player::Player& player) {
             const u32 stock = e.isBuyable
                 ? trade::available(*reg, (ecs::Entity)tradeCtx.traderEntity, e.itemId) : 0;
             if (stock == 0) continue;
+            // Книгу, которая уже есть, не предлагают вовсе: карточка
+            // «уже есть» была бы лишней строкой на каждый заход.
+            if (!e.fromStock) {
+                const books::BookId b = books::bookRegistry().byItem(e.itemId);
+                if (b != books::BOOK_NONE && books::owns(*reg, player.entity(), b)) continue;
+            }
 
             Rect rr{};
             const bool visible = place(shown, rr);

@@ -13,6 +13,8 @@
 #include "../sim/keyed_random.h"
 #include "../combat/components.h"
 #include "../trade/trade.h"
+#include "../books/book.h"
+#include "../world/slice.h"
 #include "../items/item_def.h"
 #include "../items/item_pickup.h"
 #include "../world/block_types.h"
@@ -374,6 +376,11 @@ void NpcSpawner::update(world::ChunkManager& world,
                 {
                     trade::TradeInventory shop;
                     trade::setupCounter(shop, r.job, home->id);
+                    // Книгу рецептов продаёт торговец первой деревни
+                    // (решение автора 13 октября 2026, ROADMAP 3.3.7).
+                    if (def.role == NpcRole::Trader &&
+                        world::sliceRoleAt(sx, sz, worldSeed) == world::SliceRole::StartVillage)
+                        trade::offerBook(shop, books::bookRegistry().get(books::BOOK_RECIPES).item);
                     reg.add(e, std::move(shop));
                 }
 
