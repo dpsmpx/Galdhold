@@ -313,6 +313,9 @@ public:
             if (boom_ < 0.f || dt <= 0.f || (wall && want <= boom_)) boom_ = want;
             else boom_ += (want - boom_) * (1.f - std::exp(-BOOM_EASE * dt));
             position_ = pivot - aimDir * boom_;
+            // Кадр без шага (меню, ролик) — и первый кадр игры после
+            // него встаёт сразу, а не выезжает из стрелы меню.
+            if (dt <= 0.f) boom_ = -1.f;
         }
 
         // Тряска кладётся ПОСЛЕ разрешения коллизии и намеренно мала
