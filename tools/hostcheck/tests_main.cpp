@@ -234,6 +234,7 @@ void testPropCatalog();
 void testHouseInteriors();
 void testVillageStreetsFollowTerrain();
 void testVillagePadFitsTheLand();
+void testSitePadsFitTheLand();
 void testStartMarker();
 void testBuildingPlan();
 void testStructurePlans();
@@ -520,6 +521,7 @@ int main(int argc, char** argv) {
     RUN(testHouseInteriors);
     RUN(testVillageStreetsFollowTerrain);
     RUN(testVillagePadFitsTheLand);
+    RUN(testSitePadsFitTheLand);
     RUN(testStartMarker);
     RUN(testSettlementTime);
     RUN(testSettlementEvents);

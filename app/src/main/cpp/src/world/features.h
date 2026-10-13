@@ -160,9 +160,22 @@ void dungeonCorridor(u32 seed, f32& dx, f32& dz, i32& length);
 /// @return центр — верхний зал, где и стоит босс
 DungeonSite treeDungeonAt(i32 superX, i32 superZ, u64 worldSeed,
                           const TerrainGenerator* terrain);
-/// Вырастет ли дерево-подземелье на земле этой высоты (у его оси):
-/// ниже — нет места корням, выше — крона упрётся в потолок мира.
-bool treeDungeonGroundFits(i32 ground);
+/// Вырастет ли дерево-подземелье с осью в (x, z): высота земли (ниже —
+/// нет места корням, выше — крона упрётся в потолок мира), суша и
+/// природная земля вокруг не круче, чем берёт его площадка с поясом
+/// (earthworks, SitePad). Судит природную землю.
+bool treeDungeonSiteFits(const TerrainGenerator& terrain, i32 x, i32 z);
+
+/// Облик дерева-подземелья по его зерну (DungeonSite::seed) — для
+/// проверок: пол зала и пандус-ветвь снаружи ствола с яруса на ярус
+/// (высоты над землёй; rampFrom == rampTo — пандуса нет) и углы его
+/// концов от оси, радианы (atan2(dz, dx)).
+struct TreeDungeonLayout {
+    i32 hallDy = 0;
+    i32 rampFrom = 0, rampTo = 0;
+    f32 rampAngleFrom = 0.f, rampAngleTo = 0.f;
+};
+TreeDungeonLayout treeDungeonLayout(u32 seed);
 
 /// Деревня в супер-чанке (sx, sz), если она там сгенерирована.
 ///

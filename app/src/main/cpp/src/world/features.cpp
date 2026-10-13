@@ -1947,6 +1947,11 @@ struct Shape {
     i32 tiers[TIERS_MAX] = {};            ///< ярусы — высота пола над землёй
     u32 nTiers = 0;
     i32 door = 0;                         ///< сторона входа: +X, +Z, −X, −Z
+    /// Пандус-ветвь снаружи ствола — с яруса rampFrom на ярус rampTo
+    /// (высоты над землёй; равны — пандуса нет): от окна на угле rampA
+    /// дугой на rampDelta радиан (знак — направление) к окну верхнего.
+    i32 rampFrom = 0, rampTo = 0;
+    f32 rampA = 0.f, rampDelta = 0.f;
     u32 seed = 0;
 };
 
@@ -1959,6 +1964,13 @@ inline f32 roll(u32 seed, i32 k) {
 inline glm::ivec2 doorDir(i32 door) {
     static const glm::ivec2 D[4] = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } };
     return D[door & 3];
+}
+
+/// Угол окна с яруса на высоте T на ветвь: там, где ступени ближе всего
+/// к середине между оборотами, — у проёма ни ступени на уровне ног.
+inline f32 balconyAngle(const Shape& s, i32 T) {
+    const i32 slot = ((T + s.turn / 2) % s.turn + s.turn) % s.turn;
+    return s.th0 + ((f32)slot + 0.5f) * TWO_PI / (f32)s.turn;
 }
 
 inline Shape shapeOf(u32 seed) {
@@ -1985,6 +1997,21 @@ inline Shape shapeOf(u32 seed) {
     for (i32 k = 0; s.nTiers < (u32)TIERS_MAX && at <= topDy - 6; ++k) {
         s.tiers[s.nTiers++] = at;
         at += 7 + std::min((i32)(roll(seed, 13 + k) * 5.f), 4);
+    }
+    // Пандус-ветвь — между двумя верхними ярусами, от окна к окну (у
+    // окна ступени внутри — на полоборота в стороне, balconyAngle). Дуга
+    // — та из двух, что короче, но не круче ступени на клетку у ствола:
+    // по 0,16 радиана на блок подъёма.
+    if (s.nTiers >= 2) {
+        s.rampFrom = s.tiers[s.nTiers - 2];
+        s.rampTo   = s.tiers[s.nTiers - 1];
+        s.rampA    = balconyAngle(s, s.rampFrom);
+        f32 ccw = balconyAngle(s, s.rampTo) - s.rampA;
+        while (ccw < 0.f) ccw += TWO_PI;
+        while (ccw >= TWO_PI) ccw -= TWO_PI;
+        const f32 cw = TWO_PI - ccw, least = 0.16f * (f32)(s.rampTo - s.rampFrom);
+        if (ccw >= least && (ccw <= cw || cw < least)) s.rampDelta = ccw;
+        else                                          s.rampDelta = -cw;
     }
     return s;
 }
@@ -2049,16 +2076,29 @@ inline bool floorHole(const Shape& s, i32 dy, i32 dx, i32 dz) {
     return false;
 }
 
-/// Угол окна с яруса на высоте T на ветвь: там, где ступени ближе всего
-/// к середине между оборотами, — у проёма ни ступени на уровне ног.
-inline f32 balconyAngle(const Shape& s, i32 T) {
-    const i32 slot = ((T + s.turn / 2) % s.turn + s.turn) % s.turn;
-    return s.th0 + ((f32)slot + 0.5f) * TWO_PI / (f32)s.turn;
-}
-
-/// Годится ли рельеф под дерево (treeDungeonGroundFits).
+/// Годится ли высота земли под дерево (часть siteFits).
 inline bool groundFits(i32 ground) {
     return ground >= 6 && ground <= CHUNK_SIZE_Y - HEIGHT_MAX - 16;
+}
+
+/// Встанет ли дерево здесь (treeDungeonSiteFits): высота, суша, и
+/// природная земля вокруг — такая, какую площадка с поясом берёт без
+/// отвеса (earthworks: ±SITE_PAD_HALF ровно, дальше пояс). Иначе ствол
+/// стоял бы на вырезанной полке, а проём двери упирался в склон.
+inline bool siteFits(const TerrainGenerator& terrain, i32 x, i32 z) {
+    const i32 g = terrain.naturalSurfaceHeight(x, z);
+    if (!groundFits(g) || g < TerrainGenerator::SEA_LEVEL + 2) return false;
+    static const i32 D[8][2] = { { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 },
+                                 { -1, 0 }, { -1, -1 }, { 0, -1 }, { 1, -1 } };
+    for (const auto& d : D) {
+        // Диагональ — те же блоки по прямой: шаг по ней длиннее в √2.
+        const bool diag = d[0] != 0 && d[1] != 0;
+        const i32 near = diag ? 7 : SITE_PAD_HALF;
+        const i32 far = diag ? 17 : SITE_PAD_HALF + SITE_PAD_BELT + 2;
+        if (std::abs(terrain.naturalSurfaceHeight(x + d[0] * near, z + d[1] * near) - g) > 3) return false;
+        if (std::abs(terrain.naturalSurfaceHeight(x + d[0] * far, z + d[1] * far) - g) > 6) return false;
+    }
+    return true;
 }
 
 } // namespace treedung
@@ -2068,8 +2108,8 @@ void stampTreeDungeon(Chunk& c, const FeatureContext& ctx, const structs::Layout
 
     const i32 cx = (L.minBlock.x + L.maxBlock.x) / 2;
     const i32 cz = (L.minBlock.z + L.maxBlock.z) / 2;
+    if (!siteFits(*ctx.terrain, cx, cz)) return;
     const i32 g = ctx.terrain->surfaceHeight(cx, cz);
-    if (!groundFits(g)) return;
     const Shape sh = shapeOf(L.seed);
     const i32 H = sh.height, topDy = topFloorDy(sh);
 
@@ -2088,9 +2128,14 @@ void stampTreeDungeon(Chunk& c, const FeatureContext& ctx, const structs::Layout
 
     // Шар древесины вне шахты и зала: у корней, наплывов и ветвей —
     // чтобы они не заросли их изнутри.
+    // Зал — внутри коры на ВСЕЙ своей высоте: кора выше поворачивается и
+    // сужается, и радиус по одному полу выводил воздух зала к небу.
     auto inHall = [&](i32 dy, i32 dx, i32 dz) {
         if (dy < topDy || dy >= H) return false;
-        const f32 rh = outerR(sh, topDy, angleOf(dx, dz)) - 1.f;
+        const f32 ang = angleOf(dx, dz);
+        f32 rh = outerR(sh, topDy, ang);
+        for (i32 y = topDy + 1; y <= H; ++y) rh = std::min(rh, outerR(sh, y, ang));
+        rh -= 1.f;
         return (f32)(dx * dx + dz * dz) <= rh * rh;
     };
     auto woodBall = [&](f32 px, f32 py, f32 pz, f32 r, bool over) {
@@ -2123,8 +2168,12 @@ void stampTreeDungeon(Chunk& c, const FeatureContext& ctx, const structs::Layout
         const f32 r0 = outerR(sh, 0, a) - 1.f;
         for (f32 t = 0.f; t <= len; t += 0.7f) {
             const f32 k = t / len, rr = r0 + t;
-            woodBall((f32)cx + 0.5f + rr * dmath::cos(a), (f32)g + 1.5f - k * 3.5f,
-                     (f32)cz + 0.5f + rr * dmath::sin(a), 1.6f - 0.8f * k, true);
+            const f32 px = (f32)cx + 0.5f + rr * dmath::cos(a), pz = (f32)cz + 0.5f + rr * dmath::sin(a);
+            // По земле: на спуске пояса корень ложится на склон, а не
+            // висит над ним.
+            const i32 land = ctx.terrain->surfaceHeight((i32)std::floor(px), (i32)std::floor(pz));
+            const f32 py = std::min((f32)g + 1.5f - k * 3.5f, (f32)land + 0.5f);
+            woodBall(px, py, pz, 1.6f - 0.8f * k, true);
         }
     }
 
@@ -2165,14 +2214,23 @@ void stampTreeDungeon(Chunk& c, const FeatureContext& ctx, const structs::Layout
     // Проём в три блока высотой и три шириной — от середины шахты
     // наружу, через всю стену, кору и раздачу, с полом из досок, где
     // земля ниже. Режется до лестницы: ступени у проёма — выше него.
+    // За стволом — дорожка ступенями по склону пояса, пока не сойдётся с
+    // землёй: шаг на блок вверх или вниз, без стенки у конца проёма.
     {
         const glm::ivec2 n{ -dd.y, dd.x };
-        for (i32 t = 0; t <= TRUNK_R + 1; ++t)
+        i32 floor = g;   // первый воздух дорожки
+        for (i32 t = 0; t <= TRUNK_R + 12; ++t) {
+            if (t > TRUNK_R + 1) {
+                const i32 land = ctx.terrain->surfaceHeight(cx + dd.x * t, cz + dd.y * t);
+                if (land == floor) break;
+                floor += land > floor ? 1 : -1;
+            }
             for (i32 w = -1; w <= 1; ++w) {
                 const i32 x = cx + dd.x * t + n.x * w, z = cz + dd.y * t + n.y * w;
-                for (i32 y = g; y <= g + 2; ++y) put(x, y, z, AIR, true);
-                put(x, g - 1, z, PLANK, false);
+                for (i32 y = floor; y <= floor + 2; ++y) put(x, y, z, AIR, true);
+                put(x, floor - 1, z, t > TRUNK_R + 1 ? DIRT : PLANK, t > TRUNK_R + 1);
             }
+        }
     }
 
     // ---- Ярусы ----
@@ -2355,14 +2413,68 @@ void stampTreeDungeon(Chunk& c, const FeatureContext& ctx, const structs::Layout
     // Крона над крышей зала — большая куща, свисающая через край ствола.
     foliage((f32)cx + 0.5f, (f32)(g + H) + 2.5f, (f32)cz + 0.5f, 9.f + roll(sh.seed, 190) * 1.5f, 1000,
             true);
+    // Под купинами — подстилка листвы по всей крыше ствола, верхний слой
+    // рваный: между купинами не светится голая крыша.
+    for (i32 wz = z0; wz <= z1; ++wz)
+        for (i32 wx = x0; wx <= x1; ++wx) {
+            const i32 dx = wx - cx, dz = wz - cz;
+            const f32 ro = outerR(sh, H, angleOf(dx, dz));
+            if ((f32)(dx * dx + dz * dz) > ro * ro) continue;
+            putWorld(c, wx, g + H + 1, wz, LEAVES, false);
+            if ((hashXYZ(wx, g + H + 2, wz, sh.seed ^ 0x1EAFu) & 3u) != 0u)
+                putWorld(c, wx, g + H + 2, wz, LEAVES, false);
+        }
+
+    // ---- Пандус-ветвь снаружи ----
+    //
+    // Второй путь наверх (шаг 8: «пандусы … по стенке и через ветви»):
+    // толстая ветвь обвивает ствол снаружи от окна яруса rampFrom к окну
+    // яруса rampTo, шириной в две клетки. Высота клетки — по её доле дуги,
+    // как ступени лестницы внутри: соседи по стороне — не больше чем на
+    // блок. Над пандусом — три блока воздуха: сквозь листву и ветви.
+    if (sh.rampTo > sh.rampFrom) {
+        const i32 RR = TRUNK_R + 2;
+        const i32 rx0 = std::max(cx - RR, bx0), rx1 = std::min(cx + RR, bx1);
+        const i32 rz0 = std::max(cz - RR, bz0), rz1 = std::min(cz + RR, bz1);
+        const i32 rise = sh.rampTo - sh.rampFrom;
+        const f32 span = std::fabs(sh.rampDelta);
+        for (i32 wz = rz0; wz <= rz1; ++wz)
+            for (i32 wx = rx0; wx <= rx1; ++wx) {
+                const i32 dx = wx - cx, dz = wz - cz;
+                const f32 ang = angleOf(dx, dz);
+                f32 f = sh.rampDelta > 0.f ? ang - sh.rampA : sh.rampA - ang;
+                while (f < 0.f) f += TWO_PI;
+                while (f >= TWO_PI) f -= TWO_PI;
+                if (f > span) continue;
+                const i32 k = sh.rampFrom + std::min(rise, (i32)(f / span * (f32)(rise + 1)));
+                const f32 ro = outerR(sh, k, ang);
+                const f32 r = std::sqrt((f32)(dx * dx + dz * dz));
+                if (r <= ro + 0.2f || r > ro + 2.3f) continue;
+                putWorld(c, wx, g + k - 1, wz, WOOD, true);
+                putWorld(c, wx, g + k, wz, WOOD, true);
+                for (i32 y = g + k + 1; y <= g + k + 3; ++y) {
+                    const f32 oy = outerR(sh, y - g, ang);
+                    if (r > oy) putWorld(c, wx, y, wz, AIR, true);
+                }
+            }
+    }
 
     // ---- Окна на ветви ----
     //
     // Проём в два блока шириной и три высотой через стену и кору над
     // полом яруса — после ветвей: древесину ветви в стене он вырезает,
     // а пандус снаружи остаётся. Шахту окно не трогает: лестница цела.
-    for (u32 i = 0; i < nBalconies; ++i) {
-        const f32 a = balconyAngle(sh, balconyT[i]);
+    // Окна — у ветвей-пандусов ярусов и у обоих концов пандуса-ветви.
+    struct Window { i32 T; f32 a; };
+    Window windows[BALCONIES_MAX + 2];
+    u32 nWindows = 0;
+    for (u32 i = 0; i < nBalconies; ++i) windows[nWindows++] = { balconyT[i], balconyAngle(sh, balconyT[i]) };
+    if (sh.rampTo > sh.rampFrom) {
+        windows[nWindows++] = { sh.rampFrom, sh.rampA };
+        windows[nWindows++] = { sh.rampTo, sh.rampA + sh.rampDelta };
+    }
+    for (u32 i = 0; i < nWindows; ++i) {
+        const f32 a = windows[i].a;
         const f32 ca = dmath::cos(a), sa = dmath::sin(a);
         for (i32 wz = z0; wz <= z1; ++wz)
             for (i32 wx = x0; wx <= x1; ++wx) {
@@ -2370,7 +2482,7 @@ void stampTreeDungeon(Chunk& c, const FeatureContext& ctx, const structs::Layout
                 const f32 along = (f32)dx * ca + (f32)dz * sa;
                 const f32 across = -(f32)dx * sa + (f32)dz * ca;
                 if (along <= 0.f || std::fabs(across) > 1.f) continue;
-                for (i32 y = g + balconyT[i] + 1; y <= g + balconyT[i] + 3; ++y) {
+                for (i32 y = g + windows[i].T + 1; y <= g + windows[i].T + 3; ++y) {
                     const i32 dy = y - g;
                     if (inShaft(sh, dy, dx, dz)) continue;
                     if ((f32)(dx * dx + dz * dz) > (outerR(sh, dy, angleOf(dx, dz)) + 0.5f) *
@@ -2634,7 +2746,20 @@ BuildingPlan dungeonPlan(const TerrainGenerator& terrain, i32 cx, i32 cz, u32 se
 // Публичный запрос подземелий: та же детерминированная раскладка,
 // что использует applyStructures, но без генерации вокселей.
 // ============================================================
-bool treeDungeonGroundFits(i32 ground) { return treedung::groundFits(ground); }
+bool treeDungeonSiteFits(const TerrainGenerator& terrain, i32 x, i32 z) {
+    return treedung::siteFits(terrain, x, z);
+}
+
+TreeDungeonLayout treeDungeonLayout(u32 seed) {
+    const treedung::Shape sh = treedung::shapeOf(seed);
+    TreeDungeonLayout l;
+    l.hallDy        = treedung::topFloorDy(sh);
+    l.rampFrom      = sh.rampFrom;
+    l.rampTo        = sh.rampTo;
+    l.rampAngleFrom = sh.rampA;
+    l.rampAngleTo   = sh.rampA + sh.rampDelta;
+    return l;
+}
 
 DungeonSite treeDungeonAt(i32 superX, i32 superZ, u64 worldSeed,
                           const TerrainGenerator* terrain)
@@ -2653,12 +2778,11 @@ DungeonSite treeDungeonAt(i32 superX, i32 superZ, u64 worldSeed,
         site.center = { cx, 0, cz };
         return site;
     }
-    const i32 ground = terrain->surfaceHeight(cx, cz);
-
     // Тот же отказ, что и в stampTreeDungeon: дерева здесь не выросло,
     // значит и зала нет. Две копии условия разошлись бы молча, поэтому
-    // условие — одно (treeDungeonGroundFits).
-    if (!treeDungeonGroundFits(ground)) return site;
+    // условие — одно (treeDungeonSiteFits).
+    if (!treeDungeonSiteFits(*terrain, cx, cz)) return site;
+    const i32 ground = terrain->surfaceHeight(cx, cz);
 
     site.exists = true;
     // Пол зала лежит блоком НИЖЕ отметки: стоят на нём, а не в нём.

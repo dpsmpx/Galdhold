@@ -112,8 +112,8 @@ SitePad sitePadUncached(i32 sx, i32 sz, u64 seed, const TerrainGenerator& terrai
     // склоне проём двери упирался бы в землю или обрывался.
     const DungeonSite tree = treeDungeonAt(sx, sz, seed, nullptr);
     if (tree.exists) {
+        if (!treeDungeonSiteFits(terrain, tree.center.x, tree.center.z)) return pad;
         const i32 y = terrain.naturalSurfaceHeight(tree.center.x, tree.center.z);
-        if (!treeDungeonGroundFits(y)) return pad;
         pad.exists = true;
         pad.center = { tree.center.x, y, tree.center.z };
         return pad;
