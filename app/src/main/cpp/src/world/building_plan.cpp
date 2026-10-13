@@ -12,6 +12,7 @@ STRICT_FP_BEGIN
 #include "../content/identity.h"
 #include <algorithm>
 #include <cstdlib>
+#include <vector>
 
 namespace world {
 using namespace feat_util;

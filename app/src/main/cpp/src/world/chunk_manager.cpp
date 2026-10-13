@@ -10,6 +10,7 @@ STRICT_FP_BEGIN
 #include "flora.h"
 #include "../debug/game_metrics.h"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <functional>
 #include <memory>

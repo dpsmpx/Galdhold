@@ -5,6 +5,7 @@
 #include "logo_icon.h"
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace ui {
 
