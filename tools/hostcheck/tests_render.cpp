@@ -5280,35 +5280,43 @@ void testCreatureOutline() {
     group("обводка: существо под прицелом — по силуэту, цвет по тому, кто он");
     constexpr usize NONE = std::string::npos;
 
-    // Шейдер: раздувает по нормали на пиксели экрана, цвет — по знаку
-    // вспышки; свой — ровно цветом акцента интерфейса.
+    // Шейдер движка: раздувает по нормали на пиксели экрана, цвет —
+    // множитель копии экземпляра; своих цветов игры в нём нет (Р1).
     const std::string vs = readSource("app/src/main/cpp/shaders/voxmodel_outline.vert");
-    check(!vs.empty() && vs.find("in vec3 inNormal") != NONE && vs.find("in float iFlash") != NONE &&
-          vs.find("OUTLINE_PX") != NONE && vs.find("cam.screenSize") != NONE,
-          "оболочка раздвигается по нормали на пиксели экрана, вид — по вспышке экземпляра");
-    check(vs.find("vec3(242.0, 179.0, 61.0)") != NONE &&
-          ui::theme::Accent == ui::rgba(242, 179, 61, 255),
-          "житель обведён ровно цветом акцента интерфейса");
-    check((u32)render::OutlineKind::Friend == 1 && (u32)render::OutlineKind::Enemy == 2 &&
-          (u32)render::OutlineKind::Neutral == 3 && vs.find("kind < 1.5") != NONE &&
-          vs.find("kind < 2.5") != NONE,
-          "вид обводки — та же нумерация в коде и в шейдере");
-    // Обычная модель вспышку зажимает в 0..1: отрицательная метка
-    // обводки ей не видна.
-    const std::string mv = readSource("app/src/main/cpp/shaders/voxmodel.vert");
-    check(mv.find("clamp(iFlash,0.0,1.0)") != NONE || mv.find("clamp(iFlash, 0.0, 1.0)") != NONE,
-          "модель без обводки отрицательной вспышки не видит");
-
-    // Конвейер: задние грани, глубину не пишет.
+    check(!vs.empty() && vs.find("in vec3 inNormal") != NONE && vs.find("in vec4 iTint") != NONE &&
+          vs.find("OUTLINE_PX") != NONE && vs.find("cam.screenSize") != NONE &&
+          vs.find("vColor = vec4(iTint.rgb, 1.0);") != NONE,
+          "оболочка раздвигается по нормали на пиксели экрана, цвет — множитель экземпляра");
+    check(vs.find("242.0") == NONE && vs.find("iFlash") == NONE,
+          "цветов игры и меток вида в шейдере движка нет");
     const std::string vh = readSource("app/src/main/cpp/src/render/voxel_model_renderer.h");
+    check(vh.find("OutlineKind") == NONE && vh.find("void markOutline(usize from, u32 rgba);") != NONE,
+          "движок обводит цветом, а кого и каким — решает игра");
+
+    // Кого каким цветом: житель — ровно цветом акцента интерфейса.
+    using OK = render::OutlineKind;
+    const u32 friendC = render::outlineColor(OK::Friend), enemyC = render::outlineColor(OK::Enemy),
+              neutralC = render::outlineColor(OK::Neutral);
+    check(friendC == ui::theme::Accent && enemyC != friendC && neutralC != friendC &&
+          neutralC != enemyC && (friendC & 0xFFu) == 0xFFu && (enemyC & 0xFFu) == 0xFFu &&
+          (neutralC & 0xFFu) == 0xFFu,
+          "житель — цветом акцента, враг и прочие — своими, все непрозрачные");
+
+    // Конвейер: задние грани и запись глубины — небо, что рисуется
+    // после существ, не закрашивает контур на пустом небе.
     const usize od = vh.find("voxOutlinePipelineDesc(");
     const std::string desc = od == NONE ? std::string() : vh.substr(od, vh.find("\n}\n", od) - od);
-    check(desc.find("VK_CULL_MODE_FRONT_BIT") != NONE && desc.find("depthWrite = false") != NONE &&
+    check(desc.find("VK_CULL_MODE_FRONT_BIT") != NONE && desc.find("depthWrite = true") != NONE &&
           desc.find("voxmodel_outline.vert.spv") != NONE,
-          "оболочка — задними гранями и без записи глубины");
+          "оболочка — задними гранями и пишет глубину: небо её не стирает");
+    const std::string rs = readSource("app/src/main/cpp/src/render/render_system.cpp");
+    const usize ents = rs.find("layer_->renderOpaque(ctx, ds, fr)"), sky = rs.find("skybox_.render(ctx, ds)");
+    check(ents != NONE && sky != NONE && ents < sky,
+          "небо — после существ: потому обводке и нужна глубина");
 
     // Порядок: обводка — после моделей существ (их глубина прячет
-    // задние грани), конвейеры — в пересборке под MSAA.
+    // задние грани), конвейеры — в пересборке под MSAA, и только у
+    // тех, кого обводят.
     const std::string el = readSource("app/src/main/cpp/src/render/entity_layer.cpp");
     const usize npcAt = el.find("npc_.render(ctx, ds);"), mobAt = el.find("mob_.render(ctx, ds, frustum);");
     const usize npcOl = el.find("npc_.renderOutline(ctx, ds);"), mobOl = el.find("mob_.renderOutline(ctx, ds);");
@@ -5318,6 +5326,13 @@ void testCreatureOutline() {
     check(el.find("&mob_.modelRenderer().outlinePipeline()") != NONE &&
           el.find("&npc_.modelRenderer().outlinePipeline()") != NONE,
           "конвейеры обводки пересобираются вместе с проходом сцены");
+    const std::string nr = readSource("app/src/main/cpp/src/render/npc_renderer.cpp");
+    const std::string mr = readSource("app/src/main/cpp/src/render/mob_renderer.cpp");
+    const std::string ir = readSource("app/src/main/cpp/src/render/item_renderer.cpp");
+    check(nr.find("models_.init(ctx, mgr, descLayout, /*outline=*/true)") != NONE &&
+          mr.find("models_.init(ctx, mgr, descLayout, /*outline=*/true)") != NONE &&
+          ir.find("/*outline=*/true") == NONE,
+          "конвейер обводки собирают только жители и твари");
     // В тень обводка не идёт: тень — по обычным вызовам.
     const std::string vc = readSource("app/src/main/cpp/src/render/voxel_model_renderer.cpp");
     const usize sh = vc.find("::renderShadow(");
@@ -5326,15 +5341,17 @@ void testCreatureOutline() {
           "в карту теней обводка не попадает");
 
     // Кого обводить: житель — свой, враг — враг, прочее — нейтральное;
-    // существо ближе блока — рамки у блока за ним нет.
+    // только если существо на луче первым (за кустом цель — куст), и
+    // тогда рамки у блока за ним нет.
     const std::string mc = readSource("app/src/main/cpp/src/main.cpp");
     check(mc.find("registry.get<npc::NpcTag>(look.entity) ? render::OutlineKind::Friend") != NONE &&
           mc.find("registry.get<ecs::EnemyTag>(look.entity) ? render::OutlineKind::Enemy") != NONE &&
           mc.find(": render::OutlineKind::Neutral;") != NONE,
           "житель — свой, враг — враг, прочие — нейтральные");
-    check(mc.find("entityLayer_.setOutline(") != NONE &&
+    check(mc.find("(!hit.hit || look.entityDist < hit.distance)") != NONE &&
+          mc.find("if (beingFirst)") != NONE &&
           mc.find("beingFirst ? physics::RayHit{} : hit") != NONE,
-          "существо под прицелом обводится, и рамки у блока за ним нет");
+          "обводится существо, первое на луче, и рамки у блока за ним нет");
 }
 
 // ------------------------------------------------------------

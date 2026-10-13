@@ -35,7 +35,7 @@ bool uploadStatic(vk::Context& ctx, vk::Buffer& dst, vk::BufferUsage usage,
 } // namespace
 
 bool VoxelModelRenderer::init(vk::Context& ctx, const platform::Assets* mgr,
-                              VkDescriptorSetLayout descLayout)
+                              VkDescriptorSetLayout descLayout, bool outline)
 {
     dev_ = ctx.device();
     instances_.init(dev_, ctx.physicalDevice());
@@ -44,8 +44,8 @@ bool VoxelModelRenderer::init(vk::Context& ctx, const platform::Assets* mgr,
     if (!pipeline_.create(dev_, shaders_,
                           voxModelPipelineDesc(ctx.renderPass(), descLayout, ctx.depthFormat())))
         return false;
-    // Обводка — необязательна: не собралась — существа рисуются без неё.
-    if (!outlinePipeline_.create(dev_, shaders_,
+    // Обводка — необязательна: не собралась — модели рисуются без неё.
+    if (outline && !outlinePipeline_.create(dev_, shaders_,
                                  voxOutlinePipelineDesc(ctx.renderPass(), descLayout,
                                                         ctx.depthFormat())))
         LOGW("VoxelModelRenderer: конвейер обводки не собран");
@@ -87,11 +87,12 @@ void VoxelModelRenderer::add(u32 model, const glm::vec3& pos, const glm::vec4& r
     pending_.push_back({ model, inst });
 }
 
-void VoxelModelRenderer::markOutline(usize from, OutlineKind kind) {
-    if (kind == OutlineKind::None) return;
+void VoxelModelRenderer::markOutline(usize from, u32 rgba) {
+    const u32 tint = packInstanceColor(rgba);
     for (usize i = from; i < pending_.size(); ++i) {
         auto copy = pending_[i];
-        copy.second.flash = -(f32)(u8)kind;
+        copy.second.tintGpu = tint;
+        copy.second.flash = 0.f;
         outlinePending_.push_back(copy);
     }
 }

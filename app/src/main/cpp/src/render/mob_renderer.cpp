@@ -40,7 +40,7 @@ f32 MobRenderer::heldScale(f32 bodyHeight) {
 
 bool MobRenderer::init(vk::Context& ctx, const platform::Assets* mgr, VkDescriptorSetLayout descLayout) {
     buildModels();
-    if (!models_.init(ctx, mgr, descLayout)) return false;
+    if (!models_.init(ctx, mgr, descLayout, /*outline=*/true)) return false;
     if (!models_.setModels(ctx, set_.meshes())) return false;
     LOGI("MobRenderer готов: мешей частей %zu", set_.meshes().size());
     return true;
@@ -116,7 +116,7 @@ void MobRenderer::rebuild(ecs::Registry& reg, f32 timeSec, f32 alpha) {
                       flash, out, items::heldUpright(item), heldScale(def.bodyHeight));
         }
         // Под прицелом — обвести (решение автора 13 октября 2026).
-        if (e == outlined_) models_.markOutline(first, outlineKind_);
+        if (e == outlined_) models_.markOutline(first, outlineColor_);
     }
 }
 

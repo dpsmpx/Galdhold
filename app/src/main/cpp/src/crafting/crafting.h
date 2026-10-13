@@ -120,10 +120,12 @@ void gatherRepairs(const CraftContext& ctx, std::vector<RepairOption>& out);
 CraftStatus repair(const CraftContext& ctx, i32 slot);
 
 /// Станок рядом: ближайший блок WORKBENCH, ANVIL или ALCHEMY_TABLE в
-/// радиусе. Станки деревни — те же блоки (их ставит генерация деревни),
-/// поэтому свой верстак работает так же, как деревенский.
+/// радиусе; `only` — только станок этого вида (None — любой). Станки
+/// деревни — те же блоки (их ставит генерация деревни), поэтому свой
+/// верстак работает так же, как деревенский.
 StationType detectNearbyStation(world::ChunkManager& world,
-                                const glm::vec3& pos, f32 radius);
+                                const glm::vec3& pos, f32 radius,
+                                StationType only = StationType::None);
 
 /// Какой станок этот блок (None — не станок).
 StationType stationOfBlock(u16 blockId);

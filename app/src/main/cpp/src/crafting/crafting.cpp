@@ -291,7 +291,7 @@ StationType stationOfBlock(u16 blockId) {
 }
 
 StationType detectNearbyStation(world::ChunkManager& world,
-                                const glm::vec3& pos, f32 radius)
+                                const glm::vec3& pos, f32 radius, StationType only)
 {
     StationType best = StationType::None;
     f32 bestD2 = radius * radius;
@@ -306,7 +306,7 @@ StationType detectNearbyStation(world::ChunkManager& world,
         for (i32 z = pz - r; z <= pz + r; ++z)
             for (i32 x = px - r; x <= px + r; ++x) {
                 const StationType t = stationOfBlock(rd.at(x, y, z));
-                if (t == StationType::None) continue;
+                if (t == StationType::None || (only != StationType::None && t != only)) continue;
                 // До ближней точки блока, а не до его середины: игрок
                 // стоит у края станка, и «в трёх шагах» — от края.
                 const f32 dx = std::clamp(pos.x, (f32)x, (f32)x + 1.f) - pos.x;

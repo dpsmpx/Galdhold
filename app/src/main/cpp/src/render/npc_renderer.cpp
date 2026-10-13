@@ -51,7 +51,7 @@ void NpcRenderer::buildModels() {
 
 bool NpcRenderer::init(vk::Context& ctx, const platform::Assets* mgr, VkDescriptorSetLayout descLayout) {
     buildModels();
-    if (!models_.init(ctx, mgr, descLayout)) return false;
+    if (!models_.init(ctx, mgr, descLayout, /*outline=*/true)) return false;
     if (!models_.setModels(ctx, set_.meshes())) return false;
     LOGI("NpcRenderer готов: мешей %zu", set_.meshes().size());
     return true;
@@ -147,7 +147,7 @@ void NpcRenderer::rebuild(ecs::Registry& reg, f32 timeSec, bool showPlayer, f32 
         placeCreature(set_, rig, pose, root, yaw, flash, out);
         appendHeld(reg, e, rig, pose, root, yaw, flash);
         // Под прицелом — обвести; метка над головой — нет.
-        if (e == outlined_) models_.markOutline(first, outlineKind_);
+        if (e == outlined_) models_.markOutline(first, outlineColor_);
 
         // ---- Метка над головой ----
         //

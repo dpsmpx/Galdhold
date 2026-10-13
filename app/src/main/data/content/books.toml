@@ -29,6 +29,6 @@ generator = "recipes"
 title = "How to read this book"
 text = [
     "Each page names a thing you can make, what it is made of and where. It starts with what the hands find: a [item:stick] stick from a tree and a [item:flint] flint from gravel.",
-    "By hand you make what needs no table. A [item:workbench] workbench, an [item:anvil] anvil and an [item:alchemy_table] alchemy table open their own recipes when you stand next to them.",
+    "By hand you make what needs no table. A [item:workbench] workbench, an [item:anvil] anvil and an [item:alchemy_table] alchemy table open their own recipes when you look at one up close and press interact.",
     "Some things also need a level, a tool or a skill: the page says which. The crafting window shows only what you can make right now — the rest is here.",
 ]

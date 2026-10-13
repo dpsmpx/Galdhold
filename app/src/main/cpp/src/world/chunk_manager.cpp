@@ -9,6 +9,7 @@ STRICT_FP_BEGIN
 #include "chunk_manager.h"
 #include "flora.h"
 #include "../debug/game_metrics.h"
+#include "../physics/raycast.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -51,19 +52,8 @@ bool ChunkManager::bushOnRay(const glm::vec3& origin, const glm::vec3& dir, f32 
                 const glm::vec3 lo{ (f32)(bx + f.lx) + 0.5f - half, (f32)f.y,
                                     (f32)(bz + f.lz) + 0.5f - half };
                 const glm::vec3 hi{ lo.x + 2.f * half, lo.y + height, lo.z + 2.f * half };
-                // Луч и коробка — по плитам.
-                f32 t0 = 0.f, t1 = dist;
-                for (i32 a = 0; a < 3 && t0 <= t1; ++a) {
-                    if (std::fabs(dir[a]) < 1e-6f) {
-                        if (origin[a] < lo[a] || origin[a] > hi[a]) t0 = t1 + 1.f;
-                        continue;
-                    }
-                    f32 ta = (lo[a] - origin[a]) / dir[a], tb = (hi[a] - origin[a]) / dir[a];
-                    if (ta > tb) std::swap(ta, tb);
-                    t0 = std::max(t0, ta);
-                    t1 = std::min(t1, tb);
-                }
-                if (t0 > t1) continue;
+                const f32 t0 = physics::rayBox(origin, dir, lo, hi, dist);
+                if (t0 < 0.f) continue;
                 // Вскопанное и застроенное место куст уже не держит.
                 const auto voxel = [&](i32 x, i32 y, i32 z) { return getVoxel(bx + x, y, bz + z); };
                 if (!floraStillStands(f, voxel)) continue;

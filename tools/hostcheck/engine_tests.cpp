@@ -36,6 +36,7 @@
 #include "platform/input.h"
 #include "platform/system_info.h"
 #include "platform/headless/headless_runner.h"
+#include "physics/raycast.h"
 #include "render/camera.h"
 #include "render/frame_budget.h"
 #include "render/iso_png.h"
@@ -1389,6 +1390,29 @@ i32 ulpDiff(f32 a, f32 b) {
     return std::abs(ia - ib);
 }
 } // namespace
+
+// ------------------------------------------------------------
+// Луч против коробки — одна функция движка: ею цель взгляда ищет
+// существо, а прицел — куст (раньше — две копии).
+// ------------------------------------------------------------
+void testRayBox() {
+    group("луч против коробки: вход, мимо, изнутри, предел");
+    const glm::vec3 lo{ 2.f, 0.f, -0.5f }, hi{ 3.f, 2.f, 0.5f };
+    const f32 t = physics::rayBox({ 0.f, 1.f, 0.f }, { 1.f, 0.f, 0.f }, lo, hi, 10.f);
+    check(std::fabs(t - 2.f) < 1e-5f, "луч вдоль оси входит в ближнюю грань");
+    check(physics::rayBox({ 0.f, 3.f, 0.f }, { 1.f, 0.f, 0.f }, lo, hi, 10.f) < 0.f,
+          "над коробкой, параллельно — мимо");
+    check(physics::rayBox({ 0.f, 1.f, 0.f }, { -1.f, 0.f, 0.f }, lo, hi, 10.f) < 0.f,
+          "коробка за спиной — мимо");
+    check(physics::rayBox({ 0.f, 1.f, 0.f }, { 1.f, 0.f, 0.f }, lo, hi, 1.5f) < 0.f,
+          "дальше предела — мимо");
+    check(physics::rayBox({ 2.5f, 1.f, 0.f }, { 0.f, 0.f, 1.f }, lo, hi, 10.f) == 0.f,
+          "начало внутри — ноль");
+    const glm::vec3 d = glm::normalize(glm::vec3(1.f, 0.5f, 0.f));
+    const f32 slant = physics::rayBox({ 0.f, 0.f, 0.f }, d, lo, hi, 10.f);
+    check(std::fabs(slant - glm::length(glm::vec3(2.f, 1.f, 0.f))) < 1e-4f,
+          "наискось — по длине луча, а не по оси");
+}
 
 void testDetMath() {
     group("один мир: своя математика генератора");
@@ -4759,6 +4783,7 @@ int main(int argc, char** argv) {
     RUN(testDebugThresholds);
     RUN(testLogRing);
     RUN(testDetMath);
+    RUN(testRayBox);
     RUN(testCrashReportNamesBuild);
     RUN(testSystemInfo);
     RUN(testUiTapSurvivesRedraw);

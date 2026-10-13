@@ -92,14 +92,11 @@ inline vk::PipelineDesc voxModelPipelineDesc(VkRenderPass rp, VkDescriptorSetLay
     return d;
 }
 
-/// Обводка существа под прицелом (решение автора 13 октября 2026):
-/// «вывернутая оболочка» — те же меши, раздутые по нормали на несколько
-/// пикселей экрана, рисуются задними гранями ровным цветом поверх
-/// глубины модели, и снаружи силуэта остаётся контур. Какой цвет —
-/// вспышка экземпляра со знаком минус (OutlineKind): у обычного
-/// экземпляра она 0..1, и конвейер модели обводок не видит.
-enum class OutlineKind : u8 { None = 0, Friend = 1, Enemy = 2, Neutral = 3 };
-
+/// Обводка модели: «вывернутая оболочка» — те же меши, раздутые по
+/// нормали на несколько пикселей экрана, рисуются задними гранями
+/// ровным цветом поверх глубины модели, и снаружи силуэта остаётся
+/// контур. Цвет — множитель копии экземпляра (markOutline): кого и
+/// каким цветом обводить, решает потребитель.
 inline vk::PipelineDesc voxOutlinePipelineDesc(VkRenderPass rp, VkDescriptorSetLayout layout,
                                                VkFormat depth)
 {
@@ -108,7 +105,10 @@ inline vk::PipelineDesc voxOutlinePipelineDesc(VkRenderPass rp, VkDescriptorSetL
     d.fragName   = "shaders/voxmodel_outline.frag.spv";
     // Задние грани: передние раздутой оболочки закрыли бы саму модель.
     d.cullMode   = VK_CULL_MODE_FRONT_BIT;
-    d.depthWrite = false;
+    // Глубину пишет: небо и всё, что рисуется после моделей, проверяет
+    // глубину, и контур на пустом небе иначе закрасило бы. Внутри
+    // силуэта задние грани и так за моделью — их глубина не проходит.
+    d.depthWrite = true;
     return d;
 }
 
@@ -137,7 +137,10 @@ struct DrawRange {
 
 class VoxelModelRenderer {
 public:
-    bool init(vk::Context& ctx, const platform::Assets* mgr, VkDescriptorSetLayout descLayout);
+    /// `outline` — собрать и конвейер обводки (markOutline): он нужен
+    /// только тому, чьи модели обводят.
+    bool init(vk::Context& ctx, const platform::Assets* mgr, VkDescriptorSetLayout descLayout,
+              bool outline = false);
     void destroy();
 
     /// Загрузить меши. Номер модели — индекс в массиве.
@@ -148,9 +151,9 @@ public:
 
     /// Экземпляры кадра.
     void begin() { pending_.clear(); outlinePending_.clear(); }
-    /// Обвести экземпляры кадра с `from` до конца — существо под
-    /// прицелом: копии уходят в обводку цветом `kind`.
-    void markOutline(usize from, OutlineKind kind);
+    /// Обвести экземпляры кадра с `from` до конца: копии уходят в
+    /// обводку цветом `rgba` (R в старшем байте, как у add).
+    void markOutline(usize from, u32 rgba);
     void add(u32 model, const glm::vec3& pos, const glm::vec4& rot, f32 scale, u32 tintRgba);
     /// Экземпляры кадра, собранные снаружи (существа, предмет в руке).
     std::vector<std::pair<u32, VoxelModelInstance>>& pending() { return pending_; }

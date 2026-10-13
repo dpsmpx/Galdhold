@@ -1,17 +1,18 @@
 #version 450
-// Обводка существа под прицелом (решение автора 13 октября 2026):
-// «вывернутая оболочка». Те же меши и экземпляры, что у voxmodel.vert;
-// вершина сдвигается наружу по нормали на OUTLINE_PX пикселей экрана —
-// толщина контура одна вблизи и вдали, — а конвейер рисует задние грани
-// ровным цветом поверх глубины модели (voxOutlinePipelineDesc). Цвет —
-// по вспышке экземпляра со знаком минус (render::OutlineKind).
+// Обводка модели: «вывернутая оболочка». Те же меши и экземпляры, что у
+// voxmodel.vert; вершина сдвигается наружу по нормали на OUTLINE_PX
+// пикселей экрана — толщина контура одна вблизи и вдали, — а конвейер
+// рисует задние грани ровным цветом поверх глубины модели
+// (voxOutlinePipelineDesc). Цвет — множитель копии экземпляра
+// (VoxelModelRenderer::markOutline): кого и каким цветом обводить,
+// решает потребитель.
 layout(location = 0) in vec3 inPos;       // вершина модели
 layout(location = 2) in vec3 inNormal;    // осевая нормаль грани
 
 layout(location = 3) in vec3 iPos;
 layout(location = 4) in float iScale;
 layout(location = 5) in vec4 iRot;        // кватернион (x, y, z, w)
-layout(location = 7) in float iFlash;     // −1 свой, −2 враг, −3 прочий
+layout(location = 6) in vec4 iTint;       // цвет обводки, u8x4 UNORM
 
 layout(set = 0, binding = 0) uniform CameraUbo {
     mat4 viewProj;
@@ -73,11 +74,6 @@ void main() {
     clip.xy += dir * (2.0 * OUTLINE_PX / max(cam.screenSize.xy, vec2(1.0))) * clip.w;
     gl_Position = clip;
 
-    // Свой — цветом акцента, враг — красным, прочий — светлым (sRGB,
-    // как у mob.frag на выходе).
-    float kind = -iFlash;
-    vec3 c = kind < 1.5 ? vec3(242.0, 179.0, 61.0)
-           : kind < 2.5 ? vec3(224.0, 74.0, 60.0)
-           :              vec3(232.0, 236.0, 242.0);
-    vColor = vec4(c / 255.0, 1.0);
+    // Ровный цвет копии, sRGB, как у voxmodel.frag на выходе.
+    vColor = vec4(iTint.rgb, 1.0);
 }

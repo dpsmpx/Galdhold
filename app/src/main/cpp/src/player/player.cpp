@@ -253,28 +253,6 @@ bool Player::dropItem(u32 slotIndex) {
 // ============================================================
 // tryInteract
 // ============================================================
-namespace {
-
-/// Луч против коробки (метод плит): расстояние входа или −1 — мимо.
-f32 rayBox(const glm::vec3& o, const glm::vec3& d, const glm::vec3& mn, const glm::vec3& mx) {
-    f32 t0 = 0.f, t1 = 1e30f;
-    for (int a = 0; a < 3; ++a) {
-        if (std::fabs(d[a]) < 1e-8f) {
-            if (o[a] < mn[a] || o[a] > mx[a]) return -1.f;
-            continue;
-        }
-        const f32 inv = 1.f / d[a];
-        f32 n = (mn[a] - o[a]) * inv, f = (mx[a] - o[a]) * inv;
-        if (n > f) std::swap(n, f);
-        t0 = std::max(t0, n);
-        t1 = std::min(t1, f);
-        if (t0 > t1) return -1.f;
-    }
-    return t0;
-}
-
-} // namespace
-
 void Player::updateLook(world::ChunkManager& world) {
     look_ = LookTarget{};
     if (!reg_ || dead) return;
@@ -299,7 +277,7 @@ void Player::updateLook(world::ChunkManager& world) {
         const glm::vec3 h = cols.at((u32)i).halfExtents;
         const glm::vec3 mn = tf->position - glm::vec3(h.x, 0.f, h.z);
         const glm::vec3 mx = tf->position + glm::vec3(h.x, h.y * 2.f, h.z);
-        const f32 t = rayBox(o, d, mn, mx);
+        const f32 t = physics::rayBox(o, d, mn, mx, best);
         if (t < 0.f || t >= best) continue;
         best = t;
         look_.entity = e;

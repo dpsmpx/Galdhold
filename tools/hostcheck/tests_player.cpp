@@ -3211,6 +3211,16 @@ void testPlayerBuiltStations() {
             wd.setVoxel(3, F, 3, world::ALCHEMY_TABLE);
             check(crafting::detectNearbyStation(wd, at, 3.f) == crafting::StationType::Alchemy,
                   "из двух станков — ближний");
+            // Экран открыт у того станка, на который смотрели: сверяют
+            // именно его, хоть другой и ближе (player/screen_action.cpp).
+            check(crafting::detectNearbyStation(wd, at, 3.f, crafting::StationType::Workbench) ==
+                      crafting::StationType::Workbench &&
+                  crafting::detectNearbyStation(wd, at, 3.f, crafting::StationType::Anvil) ==
+                      crafting::StationType::None,
+                  "заявленный станок находится и за ближним другим; которого нет — нет");
+            const std::string sa = readSource("app/src/main/cpp/src/player/screen_action.cpp");
+            check(sa.find("detectNearbyStation(s.world, at, reach, claimed) == claimed") != std::string::npos,
+                  "ремесло у станка сверяет заявленный станок, а не ближайший");
             check(crafting::detectNearbyStation(wd, at + glm::vec3(12.f, 0.f, 0.f), 3.f) ==
                   crafting::StationType::None, "отошёл — станка нет");
 

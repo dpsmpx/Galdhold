@@ -60,8 +60,9 @@ public:
     /// Модели — для пересборки конвейера под проход сцены (MSAA).
     /// Дальность рисования (config::EntityDistance), до rebuild.
     void setDrawRange(const DrawRange& r) { range_ = r; }
-    /// Существо под прицелом игрока — обвести (VoxelModelRenderer::markOutline).
-    void setOutline(ecs::Entity e, OutlineKind kind) { outlined_ = e; outlineKind_ = kind; }
+    /// Существо под прицелом игрока — обвести цветом `rgba`
+    /// (VoxelModelRenderer::markOutline); e невалидна — никого.
+    void setOutline(ecs::Entity e, u32 rgba) { outlined_ = e; outlineColor_ = rgba; }
     void renderOutline(vk::Context& ctx, VkDescriptorSet set) { models_.renderOutline(ctx, set); }
     VoxelModelRenderer& modelRenderer() { return models_; }
 
@@ -74,7 +75,7 @@ public:
     static f32 heldScale(f32 bodyHeight);
 private:
     ecs::Entity outlined_{};
-    OutlineKind outlineKind_ = OutlineKind::None;
+    u32         outlineColor_ = 0;
     DrawRange          range_{};
     VoxelModelRenderer models_;
     CreatureModels     set_;

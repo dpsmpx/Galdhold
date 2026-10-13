@@ -3901,18 +3901,19 @@ struct Engine final : platform::App {
 
             // Существо под прицелом — обводкой по силуэту (решение
             // автора 13 октября 2026): житель — цветом акцента, враг —
-            // красным, прочее — светлым. Оно ближе блока — рамки у
-            // блока за ним нет.
+            // красным, прочее — светлым (render::outlineColor). Только
+            // если оно на луче первым: за кустом или факелом цель —
+            // они, и взаимодействие уйдёт в них (Player::interactWith),
+            // а рамки у блока за существом нет.
             const player::Player::LookTarget& look = player->lookTarget();
+            const bool beingFirst = aiming && look.entity.valid() &&
+                                    (!hit.hit || look.entityDist < hit.distance);
             render::OutlineKind kind = render::OutlineKind::None;
-            if (aiming && look.entity.valid())
+            if (beingFirst)
                 kind = registry.get<npc::NpcTag>(look.entity) ? render::OutlineKind::Friend
                      : registry.get<ecs::EnemyTag>(look.entity) ? render::OutlineKind::Enemy
                      : render::OutlineKind::Neutral;
-            entityLayer_.setOutline(kind != render::OutlineKind::None ? look.entity : ecs::Entity{},
-                                    kind);
-            const bool beingFirst = kind != render::OutlineKind::None &&
-                                    (!hit.hit || look.entityDist < hit.distance);
+            entityLayer_.setOutline(look.entity, kind);
             render->setOutline(render::aimOutline(*world, beingFirst ? physics::RayHit{} : hit,
                                                   player.get()));
             render::gameLights(player.get(), gameLights_);

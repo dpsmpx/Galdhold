@@ -109,4 +109,22 @@ f32 cameraBoom(world::VoxelWorld& world, const glm::vec3& pivot,
     return hit.hit ? std::max(0.6f, hit.distance - 0.35f) : want;
 }
 
+f32 rayBox(const glm::vec3& origin, const glm::vec3& dir,
+           const glm::vec3& lo, const glm::vec3& hi, f32 maxDist) {
+    f32 t0 = 0.f, t1 = maxDist;
+    for (int a = 0; a < 3; ++a) {
+        if (std::fabs(dir[a]) < 1e-8f) {
+            if (origin[a] < lo[a] || origin[a] > hi[a]) return -1.f;
+            continue;
+        }
+        const f32 inv = 1.f / dir[a];
+        f32 n = (lo[a] - origin[a]) * inv, f = (hi[a] - origin[a]) * inv;
+        if (n > f) std::swap(n, f);
+        t0 = std::max(t0, n);
+        t1 = std::min(t1, f);
+        if (t0 > t1) return -1.f;
+    }
+    return t0;
+}
+
 } // namespace physics

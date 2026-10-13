@@ -119,6 +119,7 @@
 #include "render/camera.h"
 #include "render/lights.h"
 #include "render/mob_renderer.h"
+#include "render/entity_layer.h"
 #include "render/frame_budget.h"
 #include "render/shadow_cascades.h"
 #include "render/graphics_ubo.h"

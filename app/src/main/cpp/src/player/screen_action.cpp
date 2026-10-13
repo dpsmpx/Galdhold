@@ -27,7 +27,10 @@ namespace {
 /// Кузнец работает как переносная мастерская: у него открываются
 /// рецепты наковальни, даже если своей наковальни рядом нет.
 bool smithNearby(ecs::Registry& reg, const glm::vec3& at) {
-    constexpr f32 REACH = 4.f;
+    // С кузнецом заговаривают взглядом с досягаемости до его тела
+    // (Player::INTERACT_REACH); от ступней до его середины — с
+    // полублоком запаса, как у станка.
+    const f32 REACH = Player::INTERACT_REACH + 0.5f;
     auto& pool = reg.pool<npc::NpcTag>();
     for (usize i = 0; i < pool.size(); ++i) {
         const ecs::Entity e = pool.entityAt((u32)i);
@@ -49,12 +52,16 @@ crafting::StationType stationAt(ActionScene s, const glm::vec3& at,
     // Станок открывают взглядом с досягаемости (Player::INTERACT_REACH,
     // по лучу от прицела); от ступней по горизонтали он не дальше её с
     // полублоком запаса.
-    const crafting::StationType here =
-        crafting::detectNearbyStation(s.world, at, Player::INTERACT_REACH + 0.5f);
-    if (here != crafting::StationType::None) return here;
+    const f32 reach = Player::INTERACT_REACH + 0.5f;
+    // Экран открыт у того станка, на который смотрели. Рядом может
+    // стоять и другой, ближе (верстак бок о бок с наковальней), —
+    // сверяется именно заявленный, а не ближайший.
+    if (claimed != crafting::StationType::None &&
+        crafting::detectNearbyStation(s.world, at, reach, claimed) == claimed)
+        return claimed;
     if (claimed == crafting::StationType::Anvil && smithNearby(s.reg, at))
         return crafting::StationType::Anvil;
-    return crafting::StationType::None;
+    return crafting::detectNearbyStation(s.world, at, reach);
 }
 
 /// Перенос пальцем: положить сколько влезет, остальное снять с

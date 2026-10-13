@@ -9,10 +9,21 @@
 #include "../world/fire.h"
 #include "../world/flora_types.h"
 #include "../world/voxel_world.h"
+#include "../ui/ui_theme.h"
 #include <glm/glm.hpp>
 #include <vector>
 
 namespace render {
+
+u32 outlineColor(OutlineKind k) {
+    switch (k) {
+        case OutlineKind::Friend:  return ui::theme::Accent;
+        case OutlineKind::Enemy:   return ui::rgba(224, 74, 60, 255);
+        case OutlineKind::Neutral: return ui::rgba(232, 236, 242, 255);
+        case OutlineKind::None:    break;
+    }
+    return 0;
+}
 
 bool EntityLayer::init(vk::Context& ctx, const platform::Assets* assets,
                        VkDescriptorSetLayout layout) {

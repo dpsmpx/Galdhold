@@ -1956,9 +1956,6 @@ private:
     std::array<Rect, dbg::TAB_COUNT> debugTabRects_{};
     Rect debugCloseRect_{}, debugContentRect_{};
     std::vector<std::pair<std::string, Rect>> debugButtonRects_;
-    /// Текст уведомлений (loadLegalNotices) и его строки после
-    /// переноса. Переносится не каждый кадр, а когда меняются ширина,
-    /// размер букв или язык: файл — почти сорок килобайт.
     /// Открытая книга и её раскладка: страницы — строки из слов и
     /// значков, на своих местах. Раскладывается заново, когда меняется
     /// размер страницы или букв.
@@ -1986,6 +1983,9 @@ private:
     std::vector<BookPage> bookPages_;
     u32 bookSpread_ = 0;
     f32 bookPagedW_ = -1.f, bookPagedH_ = -1.f, bookPagedGlyph_ = -1.f;
+    /// Текст уведомлений (loadLegalNotices) и его строки после
+    /// переноса. Переносится не каждый кадр, а когда меняются ширина,
+    /// размер букв или язык: файл — почти сорок килобайт.
     std::string legalNotices_;
     struct LegalLine { std::string text; f32 scale; UiColor color; };
     std::vector<LegalLine> legalLines_;
