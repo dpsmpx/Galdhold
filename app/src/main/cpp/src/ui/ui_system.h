@@ -1947,6 +1947,7 @@ private:
     struct BookLine {
         std::vector<BookTok> toks;
         f32 x = 0.f, y = 0.f;      ///< от левого верхнего угла поля текста
+        f32 h = 0.f;               ///< шаг строки: со значком — выше
         f32 scale = 0.f;
         UiColor color = 0;
         u16 bigIcon = 0;           ///< значок записи слева

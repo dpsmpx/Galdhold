@@ -37,6 +37,7 @@
 #include "controls/desktop_controls.h"
 #include "npc/dialogue.h"
 #include "ecs/registry.h"
+#include "books/book.h"
 #include "config/settings.h"
 #include "config/localization.h"
 #include "present/script.h"
@@ -238,6 +239,10 @@ struct Opts {
     f32  mining = 0.f;
     /// Строки подобранного под столбцом ресурсов.
     bool pickups = false;
+    /// Книга рецептов на полке: значок в паузе и в заголовке ремесла.
+    bool shelf = false;
+    /// Разворот открытой книги (--screen book), с нуля.
+    i32  spread = 0;
     /// Станок рядом — для экрана ремесла (0 — на ходу).
     int  station = 0;
     /// Прокрутка списка ремесла, в пикселях: строка на полпути
@@ -462,6 +467,7 @@ int main(int argc, char** argv) {
             else if (v == "legal")      o.screen = ui::Screen::Legal;
             else if (v == "binds")      o.screen = ui::Screen::InputBinds;
             else if (v == "debug")      o.screen = ui::Screen::Debug;
+            else if (v == "book")       o.screen = ui::Screen::Book;
             else if (v == "loading")    o.loading = true;
             else { std::printf("uishot: неизвестный экран «%s»\n", v.c_str()); return 1; }
         }
@@ -474,6 +480,8 @@ int main(int argc, char** argv) {
         else if (k == "--select") o.select = std::atoi(next());
         else if (k == "--mining") o.mining = (f32)std::atof(next());
         else if (k == "--pickups") o.pickups = true;
+        else if (k == "--shelf")  o.shelf = true;
+        else if (k == "--spread") o.spread = std::atoi(next());
         else if (k == "--station") o.station = std::atoi(next());
         else if (k == "--scroll") o.scroll = (f32)std::atof(next());
         else if (k == "--fill")   o.targetFill = (f32)std::atof(next());
@@ -745,6 +753,13 @@ int main(int argc, char** argv) {
     }
     if (o.select >= 0) sys.selectedInvSlot = o.select;
     if (o.station > 0) sys.nearbyStation = (crafting::StationType)o.station;
+    if (o.shelf) {
+        if (!reg.get<books::Library>(pl.entity())) reg.add(pl.entity(), books::Library{});
+        reg.get<books::Library>(pl.entity())->add(books::BOOK_RECIPES);
+    }
+    // Книга — открыта на заданном развороте: раскладка страниц — по
+    // первому кадру, поэтому листают после него (см. ниже).
+    if (o.screen == ui::Screen::Book) sys.openBook(books::BOOK_RECIPES);
     // На экране ремесла выбрана первая строка: подробности справа
     // пустыми не снимешь.
     if (o.screen == ui::Screen::Crafting) sys.selectedRecipeIdx = 0;
@@ -926,6 +941,10 @@ int main(int argc, char** argv) {
     // список узнаёт, только нарисовавшись.
     if (o.scroll > 0.f && o.screen == ui::Screen::Crafting) {
         sys.scrollCraftingTo(o.scroll);
+        sys.buildFrame(pl, wd, 60.f);
+    }
+    if (o.spread > 0 && o.screen == ui::Screen::Book) {
+        sys.turnBookPage(o.spread);
         sys.buildFrame(pl, wd, 60.f);
     }
     if (o.scroll > 0.f && o.screen == ui::Screen::Settings) {

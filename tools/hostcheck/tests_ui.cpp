@@ -1125,40 +1125,62 @@ void testScrollFling() {
         check(r.final == 0.f, m);
     }
 
-    // ---- Настоящее касание: список ремесла ----
+    // ---- Настоящее касание: сетка ремесла ----
     //
-    // Тем путём, каким приходит палец: `routeTouch` и кадры UI.
+    // Тем путём, каким приходит палец: `routeTouch` и кадры UI. В сетке
+    // — только то, что можно сделать сейчас (решение автора 13 октября
+    // 2026), поэтому сумка — с запасом всего, что просят рецепты у
+    // наковальни и на ходу, и уровень — с запасом.
     {
         world::blocks();
         items::items();
         const config::Settings savedCfg = config::settingsConst();
         config::settings() = config::Settings{};
 
-        constexpr i32 W = 2400, H = 1080, DPI = 440;
+        constexpr i32 W = 1280, H = 720, DPI = 320;
         ecs::Registry reg;
         player::Player pl;
         pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
         world::ChunkManager wd(0x5150Bull, 1);
+        if (auto* prog = pl.progression()) prog->level = 20;
+        auto* inv = pl.inventory();
+        for (const crafting::Recipe& r : crafting::recipes().all()) {
+            if (r.station != crafting::StationType::None &&
+                r.station != crafting::StationType::Anvil) continue;
+            for (const crafting::RecipeIngredient& in : r.inputs)
+                if (inv->countOf(in.itemId) < 64) inv->addItem(in.itemId, 64);
+            if (r.tool != world::Tool::None) {
+                const u16 tool = items::simplestTool(r.tool, 3);
+                if (inv->countOf(tool) == 0) inv->addItem(tool, 1);
+            }
+        }
 
         ui::UiSystem sys;
         sys.setDensityDpi(DPI);
         sys.setScreenSize(W, H);
+        sys.openMotion = false;
         sys.openCrafting(crafting::StationType::Anvil);
         auto frame = [&]() { sys.tickUi(1.f / 60.f); sys.buildFrame(pl, wd, 60.f); };
         frame();
 
         const ui::HudLayout& L = sys.layout();
-        const f32 rowStep = L.dp(ui::theme::TOUCH_REGULAR_DP) + L.dp(ui::theme::SPACE_S_DP);
+        // Шаг ряда — от клетки первого ряда до клетки второго.
+        u32 cols = 1;
+        while (cols < sys.craftCellCount() &&
+               std::fabs(sys.craftCell(cols).y - sys.craftCell(0).y) < 0.5f) ++cols;
+        const f32 rowStep = cols < sys.craftCellCount()
+                          ? sys.craftCell(cols).y - sys.craftCell(0).y
+                          : L.dp(ui::theme::TOUCH_REGULAR_DP);
         const f32 max = sys.craftScrollMax();
-        std::snprintf(m, sizeof(m), "список ремесла длиннее окна (запас %.0f, строк %.1f)",
-                      (double)max, (double)(max / rowStep));
-        check(max > 6.f * rowStep, m);
+        std::snprintf(m, sizeof(m), "сетка ремесла длиннее окна (клеток %u, столбцов %u, запас %.1f ряда)",
+                      sys.craftCellCount(), cols, (double)(max / rowStep));
+        check(max > 2.5f * rowStep, m);
 
         const ui::Rect area = L.paneLeft();
         const f32 x = area.x + area.w * 0.5f;
 
-        // Палец ведёт список на две строки за полсекунды и отрывается
-        // на ходу — как листают, чтобы найти рецепт ниже.
+        // Палец ведёт сетку на ряд за полсекунды и отрывается на ходу —
+        // как листают, чтобы найти вещь ниже.
         auto swipe = [&](i32 id, f32 fromY, f32 dist, int frames) {
             sys.routeTouch(id, x, fromY, 0);
             frame();
@@ -1173,21 +1195,21 @@ void testScrollFling() {
         };
 
         const f32 y0 = area.y + area.h * 0.8f;
-        const f32 down = swipe(21, y0, -2.f * rowStep, 30);
+        const f32 down = swipe(21, y0, -1.f * rowStep, 30);
         std::snprintf(m, sizeof(m),
-                      "свайп на две строки: список ушёл на %.1f строки из %.1f",
+                      "свайп на ряд: сетка ушла на %.1f ряда из %.1f",
                       (double)(down / rowStep), (double)(max / rowStep));
-        check(down > 1.5f * rowStep, m);
-        check(down < 3.5f * rowStep, m);
-        check(down < max - rowStep, "середина списка достижима: до конца не уехал");
+        check(down > 0.6f * rowStep, m);
+        check(down < 2.0f * rowStep, m);
+        check(down < max - 0.3f * rowStep, "середина сетки достижима: до конца не уехала");
 
-        // И обратно: вверх на строку — не к самому началу.
+        // И обратно: вверх на полряда — не к самому началу.
         const f32 y1 = area.y + area.h * 0.3f;
-        const f32 up = swipe(22, y1, 1.f * rowStep, 30);
+        const f32 up = swipe(22, y1, 0.5f * rowStep, 30);
         std::snprintf(m, sizeof(m),
-                      "свайп обратно на строку: смещение %.1f строки (было %.1f)",
+                      "свайп обратно на полряда: смещение %.1f ряда (было %.1f)",
                       (double)(up / rowStep), (double)(down / rowStep));
-        check(up > 0.3f * rowStep && up < down - 0.3f * rowStep, m);
+        check(up > 0.1f * rowStep && up < down - 0.15f * rowStep, m);
 
         config::settings() = savedCfg;
     }
@@ -7019,16 +7041,24 @@ void testRoughEdgesSmoothed() {
                                                   s.find("Станок:") == 0;
         check(!stationLine, "у ручного рецепта строки станка нет");
 
+        // Рецепт станка в сетке — только у станка (в сетке лишь то, что
+        // можно сделать сейчас, решение автора 13 октября 2026), и там
+        // он первым, а справа сказано, какой станок нужен.
         if (firstStation > 0) {
-            rig.sys.selectedRecipeIdx = firstStation;
-            const auto away = seenOn(rig);
-            check(has(away, want), "у рецепта станка — какой станок нужен");
-
+            const crafting::Recipe& sr = all[(usize)firstStation];
+            auto* inv = rig.pl.inventory();
+            for (const auto& in : sr.inputs) inv->addItem(in.itemId, (u16)(in.count * 2));
+            if (sr.tool != world::Tool::None) inv->addItem(items::simplestTool(sr.tool, 3), 1);
+            if (auto* prog = rig.pl.progression()) prog->level = std::max<u32>(prog->level, sr.requiredLevel);
+            rig.sys.nearbyStation = crafting::StationType::None;
+            rig.sys.selectedRecipeIdx = -1;
+            rig.frame();
+            const u32 away = rig.sys.craftCellCount();
             rig.sys.nearbyStation = st;
             rig.sys.selectedRecipeIdx = 0;
             const auto at = seenOn(rig);
-            check(has(at, want), "у станка его рецепт — первым");
-            check(has(at, crafting::stationName(st)), "и строка рецепта помечена станком");
+            check(rig.sys.craftCellCount() > away, "у станка в сетке прибавились его рецепты");
+            check(has(at, want), "у станка его рецепт — первым, и справа — какой станок нужен");
         }
     }
 

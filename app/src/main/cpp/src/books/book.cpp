@@ -98,7 +98,9 @@ void appendRecipes(Book& b) {
             std::string from;
             for (const crafting::RecipeIngredient& in : r.inputs) {
                 if (!from.empty()) from += ", ";
-                from += std::to_string(in.count) + " " + iconName(in.itemId);
+                // «палка x2», как в окне ремесла: «2 палка» не согласуется.
+                from += iconName(in.itemId);
+                if (in.count > 1) from += " x" + std::to_string(in.count);
             }
             char line[192];
             std::snprintf(line, sizeof(line), config::tr("Made from: %s"), from.c_str());

@@ -293,6 +293,8 @@ void testQuestProgress();
 void testQuestRewardsReachThePlayer();
 void testInventoryInvariants();
 void testTrade();
+void testBooks();
+void testBookScreens();
 void testDialogueOpensScreens();
 void testAttacksAnnounceThemselves();
 void testWeaponsSwingDifferently();
@@ -654,6 +656,8 @@ int main(int argc, char** argv) {
     RUN(testQuestRewardsReachThePlayer);
     RUN(testInventoryInvariants);
     RUN(testTrade);
+    RUN(testBooks);
+    RUN(testBookScreens);
     RUN(testDialogueOpensScreens);
 
     RUN(testAttacksAnnounceThemselves);

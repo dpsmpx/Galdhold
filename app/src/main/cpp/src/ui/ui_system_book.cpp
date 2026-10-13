@@ -26,7 +26,7 @@ constexpr f32 BOOK_PAGE_MAX_ASPECT = 0.95f;   ///< ширина / высота
 /// Корешок между страницами.
 constexpr f32 BOOK_SPINE_DP = 10.f;
 /// Значок в строке — выше букв: предмет должно быть видно.
-constexpr f32 INLINE_ICON = 1.7f;         ///< × высоты букв
+constexpr f32 INLINE_ICON = 1.5f;         ///< × высоты букв
 /// Значок записи слева — в две с половиной строки.
 constexpr f32 ENTRY_ICON = 2.6f;          ///< × высоты букв заголовка
 
@@ -111,9 +111,13 @@ void UiSystem::paginateBook(f32 w, f32 h) {
         if (lines.back().empty()) lines.pop_back();
         return lines;
     };
-    auto stepOf = [&](f32 scale) {
-        return std::max(ui_.lineStep(scale),
-                        ui_.textHeight(scale) * INLINE_ICON + layout_.dp(2.f));
+    // Шаг строки: со значком — выше, под значок; без него — обычный,
+    // иначе книга теряла треть страницы на воздух.
+    auto stepOf = [&](f32 scale, const std::vector<BookTok>& toks) {
+        bool icon = false;
+        for (const BookTok& t : toks) icon = icon || t.icon != 0;
+        const f32 base = ui_.lineStep(scale);
+        return icon ? std::max(base, ui_.textHeight(scale) * INLINE_ICON + layout_.dp(2.f)) : base;
     };
 
     BookPage page;
@@ -131,38 +135,52 @@ void UiSystem::paginateBook(f32 w, f32 h) {
         page.chapter = ch.title;
         // Заголовок главы — крупно, цветом заголовков книги.
         for (auto& l : wrap(ch.title, w, theme::TEXT_TITLE)) {
-            page.lines.push_back({ std::move(l), 0.f, y, theme::TEXT_TITLE,
+            const f32 step = stepOf(theme::TEXT_TITLE, l);
+            page.lines.push_back({ std::move(l), 0.f, y, step, theme::TEXT_TITLE,
                                    theme::BookInkAccent, 0, 0.f });
-            y += stepOf(theme::TEXT_TITLE);
+            y += step;
         }
         y += blockGap;
 
         for (const books::Block& blk : ch.blocks) {
-            // Блок целиком: сначала разложить, потом решить, влезает ли.
-            std::vector<BookLine> lines;
-            f32 bh = 0.f;
+            // Абзац течёт со страницы на страницу по строкам: место под
+            // ним не пустеет.
             if (blk.kind == books::BlockKind::Text) {
                 for (auto& l : wrap(blk.text, w, theme::TEXT_BODY)) {
-                    lines.push_back({ std::move(l), 0.f, bh, theme::TEXT_BODY,
-                                      theme::BookInk, 0, 0.f });
-                    bh += stepOf(theme::TEXT_BODY);
+                    const f32 step = stepOf(theme::TEXT_BODY, l);
+                    if (y > 0.f && y + step > h) {
+                        const std::string chapter = page.chapter;
+                        flush();
+                        page.chapter = chapter;
+                    }
+                    page.lines.push_back({ std::move(l), 0.f, y, step, theme::TEXT_BODY,
+                                           theme::BookInk, 0, 0.f });
+                    y += step;
                 }
-            } else {
+                y += blockGap;
+                continue;
+            }
+            // Запись — целиком: значок и строки рядом с ним не рвутся.
+            std::vector<BookLine> lines;
+            f32 bh = 0.f;
+            {
                 const f32 iconS = ui_.textHeight(theme::TEXT_BODY) * ENTRY_ICON;
                 const f32 tx = iconS + layout_.dp(theme::SPACE_S_DP);
                 f32 ty = 0.f;
                 for (auto& l : wrap(blk.text, w - tx, theme::TEXT_BODY)) {
-                    lines.push_back({ std::move(l), tx, ty, theme::TEXT_BODY,
+                    const f32 step = stepOf(theme::TEXT_BODY, l);
+                    lines.push_back({ std::move(l), tx, ty, step, theme::TEXT_BODY,
                                       theme::BookInk, 0, 0.f });
-                    ty += stepOf(theme::TEXT_BODY);
+                    ty += step;
                 }
                 for (auto& l : wrap(blk.detail, w - tx, theme::TEXT_LABEL)) {
-                    lines.push_back({ std::move(l), tx, ty, theme::TEXT_LABEL,
+                    const f32 step = stepOf(theme::TEXT_LABEL, l);
+                    lines.push_back({ std::move(l), tx, ty, step, theme::TEXT_LABEL,
                                       theme::BookInkSoft, 0, 0.f });
-                    ty += stepOf(theme::TEXT_LABEL);
+                    ty += step;
                 }
-                if (lines.empty()) lines.push_back({ {}, tx, 0.f, theme::TEXT_BODY,
-                                                     theme::BookInk, 0, 0.f });
+                if (lines.empty()) lines.push_back({ {}, tx, 0.f, ui_.lineStep(theme::TEXT_BODY),
+                                                     theme::TEXT_BODY, theme::BookInk, 0, 0.f });
                 lines.front().bigIcon = blk.icon;
                 lines.front().bigIconS = iconS;
                 bh = std::max(ty, iconS);
@@ -258,9 +276,8 @@ void UiSystem::drawBookScreen() {
             for (const BookLine& l : bookPages_[pi].lines) {
                 const f32 th = ui_.textHeight(l.scale);
                 const f32 iconS = th * INLINE_ICON;
-                const f32 step = std::max(ui_.lineStep(l.scale), iconS + layout_.dp(2.f));
                 // Строка по середине своего шага: значок выше букв.
-                const f32 by = oy + l.y + (step - th) * 0.5f;
+                const f32 by = oy + l.y + (l.h - th) * 0.5f;
                 if (l.bigIcon)
                     itemIcon(ui_, l.bigIcon, ox, oy + l.y, l.bigIconS, COL_WHITE);
                 f32 x = ox + l.x;
