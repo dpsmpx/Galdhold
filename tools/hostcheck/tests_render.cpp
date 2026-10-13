@@ -288,7 +288,11 @@ void testVoxelShading() {
             if (q.waterDepth[i] > world::WATER_DEPTH_MAX) capped = false;
             deepest = std::max(deepest, q.waterDepth[i]);
         }
-        if (q.waterDepth[1] < q.waterDepth[0] || q.waterDepth[2] < q.waterDepth[3]) rises = false;
+        // У дальнего края чанка соседа нет — колонка за ним не вода, и
+        // последний угол мельчает, как у берега: «растёт» — до края.
+        if (x1 < world::CHUNK_SIZE &&
+            (q.waterDepth[1] < q.waterDepth[0] || q.waterDepth[2] < q.waterDepth[3]))
+            rises = false;
     }
     check(cornersExact, "толща в углу — среднее четырёх колонок вокруг, берег — ноль");
     check(rises && deepest == world::WATER_DEPTH_MAX && capped,
