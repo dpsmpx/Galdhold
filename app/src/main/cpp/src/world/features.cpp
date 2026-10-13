@@ -423,15 +423,16 @@ bool isHomeCell(i32 sx, i32 sz) {
 /// семьдесят. При прежних 56 дальние комнаты обрезались границей
 /// чанка, до которого генератор их не доносил.
 ///
-/// Дерево-подземелье — 28: ветвь кончается в двадцати двух блоках от
-/// оси, и шар листвы на её конце — ещё до пяти (stampTreeDungeon).
+/// Дерево-подземелье — 30: развилка ветви кончается не дальше двадцати
+/// трёх блоков от оси, и куща листвы на ней — ещё до пяти
+/// (stampTreeDungeon).
 /// Башня — 8: при прежних 6 нижняя ступень крыльца (+7 по X) не
 /// ложилась в чанк, чей край проходил между ними.
 i32 halfOf(Kind k) {
     switch (k) {
         case Village:     return 48;
         case Dungeon:     return 72;
-        case TreeDungeon: return 28;
+        case TreeDungeon: return 30;
         case Watchtower:  return WATCHTOWER_HALF;
         default:          return 12;
     }
@@ -1900,9 +1901,10 @@ void stampDungeon(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
 //
 // Исполинское дерево (3.2.5, шаг 8): ствол неровного сечения —
 // лопасти коры по кругу, которые медленно поворачиваются с высотой, —
-// с корнями, уходящими в землю, и наплывами; ветви от верхней половины
-// ствола вверх и в стороны, крона — из листвы на концах ветвей и шапки
-// над вершиной. Внутри — круглая шахта, ярусы разной высоты и лестница
+// с корнями, уходящими в землю, и наплывами; ветви от середины ствола
+// вверх и в стороны, с изгибом и развилкой; листва — неровные кущи из
+// сплюснутых лопастей на концах ветвей и кроной-кольцом над вершиной,
+// не шары. Внутри — круглая шахта, ярусы разной высоты и лестница
 // по стене шириной в две клетки, наверху — зал босса. С верхних ярусов
 // окна выводят на ветви: их верх — пандус наружу, в крону. У каждого
 // дерева всё своё — высота, толщина, кора, ярусы, крутизна лестницы,
@@ -2213,66 +2215,146 @@ void stampTreeDungeon(Chunk& c, const FeatureContext& ctx, const structs::Layout
 
     // ---- Ветви и крона ----
     //
-    // От верхней половины ствола — вверх и в стороны, к концу тоньше; на
-    // конце — шар листвы. Первые ветви растут от верхних ярусов, против
-    // окна: окно выводит на ветвь, и её верх — пологий пандус в крону.
-    // Шапка листвы — над вершиной. Листва не затирает древесину.
-    //
+    // Листва — не шары (автор, 13 октября 2026: «сделай ему листву не
+    // сферической»): куща — несколько сплюснутых лопастей своей величины
+    // и сдвига, крайние ниже — свисают; порог у каждой клетки свой, и
+    // край рваный. Листва не затирает древесину и не лезет в шахту и зал.
+    // ring — крона: средняя лопасть сверху и кольцо свисающих вокруг,
+    // чтобы вершина ствола была закрыта со всех сторон.
+    auto foliage = [&](f32 px, f32 py, f32 pz, f32 size, i32 salt, bool ring = false) {
+        struct Lobe { f32 x, y, z, r, ry; };
+        Lobe lobes[10];
+        const i32 n = ring ? 8 + std::min((i32)(roll(sh.seed, salt) * 3.f), 2)
+                           : 4 + std::min((i32)(roll(sh.seed, salt) * 6.f), 5);
+        for (i32 j = 0; j < n; ++j) {
+            f32 ang, d, r, y;
+            if (ring && j == 0) {
+                ang = 0.f; d = 0.f;
+                r = size * 0.45f;
+                y = py + size * 0.2f;
+            } else if (ring) {
+                // Кущи кольца — врозь и вразнобой по высоте: крона из
+                // отдельных купин, а не купол.
+                ang = ((f32)(j - 1) + (roll(sh.seed, salt + 1 + j) - 0.5f) * 0.6f) * TWO_PI / (f32)(n - 1);
+                d = size * (0.55f + 0.25f * roll(sh.seed, salt + 11 + j));
+                r = size * (0.3f + 0.15f * roll(sh.seed, salt + 21 + j));
+                y = py - size * (0.05f + 0.3f * roll(sh.seed, salt + 31 + j)) + ((j & 1) ? size * 0.15f : 0.f);
+            } else {
+                ang = roll(sh.seed, salt + 1 + j) * TWO_PI;
+                d = size * (0.2f + 0.5f * roll(sh.seed, salt + 11 + j));
+                r = size * (0.42f + 0.28f * roll(sh.seed, salt + 21 + j));
+                y = py + size * (roll(sh.seed, salt + 31 + j) - 0.35f) * 0.5f - d * 0.2f;
+            }
+            // Крона — полог: лопасти площе, чем у кущ на ветвях.
+            const f32 flat = ring ? 0.5f : 0.6f;
+            lobes[j] = { px + d * dmath::cos(ang), y, pz + d * dmath::sin(ang), r,
+                         r * (flat + 0.25f * roll(sh.seed, salt + 41 + j)) };
+        }
+        const i32 ext = (i32)std::ceil(size * 1.5f) + 1;
+        const i32 fx = (i32)std::floor(px), fy = (i32)std::floor(py), fz = (i32)std::floor(pz);
+        for (i32 y = fy - ext; y <= fy + ext; ++y)
+            for (i32 z = fz - ext; z <= fz + ext; ++z)
+                for (i32 x = fx - ext; x <= fx + ext; ++x) {
+                    if (!mine(x, z)) continue;
+                    const i32 dy = y - g;
+                    if (dy >= -1 && dy < H && inShaft(sh, dy, x - cx, z - cz)) continue;
+                    if (inHall(dy, x - cx, z - cz)) continue;
+                    f32 best = 1e9f;
+                    for (i32 j = 0; j < n; ++j) {
+                        const f32 qx = ((f32)x + 0.5f - lobes[j].x) / lobes[j].r;
+                        const f32 qy = ((f32)y + 0.5f - lobes[j].y) / lobes[j].ry;
+                        const f32 qz = ((f32)z + 0.5f - lobes[j].z) / lobes[j].r;
+                        best = std::min(best, qx * qx + qy * qy + qz * qz);
+                    }
+                    // Рваный край: середина кущи сплошная, у края клетка то
+                    // выступает, то пропадает.
+                    const f32 jit = (f32)(hashXYZ(x, y, z, sh.seed ^ (u32)salt) & 255u) / 255.f;
+                    if (best <= 0.78f + 0.45f * jit) putWorld(c, x, y, z, LEAVES, false);
+                }
+    };
+    // Палка древесины от точки к точке, тоньше к концу.
+    auto limb = [&](glm::vec3 from, glm::vec3 to, f32 r0, f32 r1) {
+        const f32 len = glm::length(to - from);
+        const i32 n = std::max(1, (i32)std::ceil(len / 0.5f));
+        for (i32 k = 0; k <= n; ++k) {
+            const f32 t = (f32)k / (f32)n;
+            const glm::vec3 q = from + (to - from) * t;
+            woodBall(q.x, q.y, q.z, r0 + (r1 - r0) * t, true);
+        }
+    };
+
     // Окна — с ярусов верхней половины, сверху вниз; нет таких — с
-    // верхнего яруса: выход на ветвь есть у каждого дерева.
+    // верхнего яруса: выход на ветвь есть у каждого дерева. Ветвь окна —
+    // прямой пологий пандус наружу (по нему ходят), прочие — с изгибом
+    // вверх и развилкой, на концах развилки — кущи, на середине — пучок.
     i32 balconyT[BALCONIES_MAX] = {};
     u32 nBalconies = 0;
     for (u32 ti = sh.nTiers; ti-- > 0 && nBalconies < BALCONIES_MAX;)
         if (sh.tiers[ti] * 2 >= H || nBalconies == 0) balconyT[nBalconies++] = sh.tiers[ti];
-    const i32 nBranches = std::max(5 + std::min((i32)(roll(sh.seed, 80) * 4.f), 3), (i32)nBalconies);
+    const i32 nBranches = std::max(7 + std::min((i32)(roll(sh.seed, 80) * 4.f), 3), (i32)nBalconies);
     for (i32 i = 0; i < nBranches; ++i) {
-        const bool balcony = (u32)i < nBalconies;
-        f32 a;
-        i32 dy0;
-        f32 rise;
-        if (balcony) {
+        const f32 leafSize = 2.6f + roll(sh.seed, 120 + i) * 1.0f;
+        if ((u32)i < nBalconies) {
             // Верх ветви у ствола — вровень с ярусом: центр на полтора
             // блока ниже его пола, толщина — полтора.
-            a = balconyAngle(sh, balconyT[i]);
-            dy0 = balconyT[i] - 1;
-            rise = 0.25f + roll(sh.seed, 110 + i) * 0.25f;
-        } else {
-            a = (f32)i * TWO_PI / (f32)nBranches + (roll(sh.seed, 81 + i) - 0.5f) * 0.8f;
-            dy0 = (i32)((0.55f + roll(sh.seed, 90 + i) * 0.35f) * (f32)H);
-            rise = 0.3f + roll(sh.seed, 110 + i) * 0.6f;
+            const f32 a = balconyAngle(sh, balconyT[i]);
+            const i32 dy0 = balconyT[i] - 1;
+            const f32 rise = 0.25f + roll(sh.seed, 110 + i) * 0.25f;
+            const f32 len = 9.f + roll(sh.seed, 100 + i) * 2.f;
+            const f32 r0 = outerR(sh, dy0, a) - 0.5f;
+            const glm::vec3 dir{ dmath::cos(a), 0.f, dmath::sin(a) };
+            const glm::vec3 base = glm::vec3((f32)cx + 0.5f, (f32)(g + dy0) + 0.5f, (f32)cz + 0.5f) +
+                                   dir * r0;
+            const glm::vec3 end = base + dir * len + glm::vec3(0.f, len * rise, 0.f);
+            limb(base, end, 1.5f, 0.8f);
+            // Куща — за концом пандуса и выше: выход на ветвь не закрывает.
+            const glm::vec3 crown = end + dir * 2.f;
+            foliage(crown.x, crown.y + 1.5f, crown.z, leafSize * 0.85f, 400 + i * 50);
+            continue;
         }
-        const f32 len = 8.f + roll(sh.seed, 100 + i) * 4.f;
+        f32 a = (f32)i * TWO_PI / (f32)nBranches + (roll(sh.seed, 81 + i) - 0.5f) * 0.8f;
+        // Не над пандусом окна: его куща закрыла бы выход на ветвь.
+        for (u32 b = 0; b < nBalconies; ++b) {
+            f32 da = a - balconyAngle(sh, balconyT[b]);
+            while (da > 3.1415927f) da -= TWO_PI;
+            while (da < -3.1415927f) da += TWO_PI;
+            if (std::fabs(da) < 0.6f) a += da >= 0.f ? 0.6f - da : -0.6f - da;
+        }
+        const i32 dy0 = (i32)((0.45f + roll(sh.seed, 90 + i) * 0.45f) * (f32)H);
+        const f32 rise = 0.25f + roll(sh.seed, 110 + i) * 0.45f;
+        const f32 bend = 0.02f + roll(sh.seed, 130 + i) * 0.04f;    // изгиб вверх к концу
+        const f32 len = 6.f + roll(sh.seed, 100 + i) * 2.5f;
         const f32 r0 = outerR(sh, dy0, a) - 0.5f;
-        f32 ex = 0.f, ey = 0.f, ez = 0.f;
-        for (f32 t = 0.f; t <= len; t += 0.6f) {
-            const f32 k = t / len, rr = r0 + t;
-            ex = (f32)cx + 0.5f + rr * dmath::cos(a);
-            ez = (f32)cz + 0.5f + rr * dmath::sin(a);
-            ey = (f32)(g + dy0) + 0.5f + t * rise;
-            woodBall(ex, ey, ez, 1.5f - 0.7f * k, true);
+        const glm::vec3 dir{ dmath::cos(a), 0.f, dmath::sin(a) };
+        const glm::vec3 base = glm::vec3((f32)cx + 0.5f, (f32)(g + dy0) + 0.5f, (f32)cz + 0.5f) +
+                               dir * r0;
+        auto along = [&](f32 t) { return base + dir * t + glm::vec3(0.f, t * rise + t * t * bend, 0.f); };
+        glm::vec3 prev = along(0.f);
+        for (i32 k = 1; k <= 4; ++k) {
+            const glm::vec3 q = along(len * (f32)k / 4.f);
+            limb(prev, q, 1.5f - 0.15f * (f32)(k - 1), 1.5f - 0.15f * (f32)k);
+            prev = q;
         }
-        const f32 leaf = 3.f + roll(sh.seed, 120 + i) * 1.5f;
-        const i32 li = (i32)std::ceil(leaf);
-        for (i32 y = (i32)ey - li; y <= (i32)ey + li; ++y)
-            for (i32 z = (i32)ez - li; z <= (i32)ez + li; ++z)
-                for (i32 x = (i32)ex - li; x <= (i32)ex + li; ++x) {
-                    const f32 ddx = (f32)x + 0.5f - ex, ddy = ((f32)y + 0.5f - ey) * 1.4f, ddz = (f32)z + 0.5f - ez;
-                    if (ddx * ddx + ddy * ddy + ddz * ddz <= leaf * leaf) put(x, y, z, LEAVES, false);
-                }
+        const glm::vec3 fork = prev;
+        // Пучок на середине — не у каждой ветви.
+        if (roll(sh.seed, 140 + i) < 0.6f) {
+            const glm::vec3 mid = along(len * 0.55f);
+            foliage(mid.x, mid.y + 1.2f, mid.z, 1.6f + roll(sh.seed, 150 + i) * 0.5f, 600 + i * 50);
+        }
+        // Развилка: два сука в стороны и выше, на каждом — куща.
+        for (i32 sgn = -1; sgn <= 1; sgn += 2) {
+            const f32 ta = a + (f32)sgn * (0.35f + 0.35f * roll(sh.seed, 160 + i * 2 + (sgn > 0)));
+            const f32 tl = 2.5f + roll(sh.seed, 170 + i * 2 + (sgn > 0)) * 1.5f;
+            const glm::vec3 tip = fork + glm::vec3(dmath::cos(ta), 0.f, dmath::sin(ta)) * tl +
+                                  glm::vec3(0.f, tl * (rise + 0.35f), 0.f);
+            limb(fork, tip, 0.9f, 0.55f);
+            foliage(tip.x, tip.y + 0.8f, tip.z, leafSize * (sgn > 0 ? 1.f : 0.85f),
+                    800 + i * 50 + (sgn > 0 ? 25 : 0));
+        }
     }
-    {
-        // Шапка — над крышей зала, не в нём.
-        const i32 cy = g + H + 3;
-        for (i32 wz = std::max(cz - 10, bz0); wz <= std::min(cz + 10, bz1); ++wz)
-            for (i32 wx = std::max(cx - 10, bx0); wx <= std::min(cx + 10, bx1); ++wx) {
-                const i32 dx = wx - cx, dz = wz - cz;
-                for (i32 y = g + H + 1; y <= cy + 4; ++y) {
-                    const i32 dyy = y - cy;
-                    if (dx * dx + dz * dz + dyy * dyy * 5 > 10 * 10) continue;
-                    putWorld(c, wx, y, wz, LEAVES, false);
-                }
-            }
-    }
+    // Крона над крышей зала — большая куща, свисающая через край ствола.
+    foliage((f32)cx + 0.5f, (f32)(g + H) + 2.5f, (f32)cz + 0.5f, 9.f + roll(sh.seed, 190) * 1.5f, 1000,
+            true);
 
     // ---- Окна на ветви ----
     //

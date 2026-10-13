@@ -4512,8 +4512,8 @@ void testTreeDungeonIsClimbable() {
 
     // ---- Строим все задетые чанки ----
     //
-    // Дерево с ветвями и кроной — до 28 блоков от оси.
-    constexpr i32 REACH = 30;
+    // Дерево с ветвями и кроной — до 30 блоков от оси (halfOf).
+    constexpr i32 REACH = 32;
     std::map<std::pair<i32, i32>, std::unique_ptr<world::Chunk>> chunks;
     std::vector<world::TerrainGenerator::Column> cols;
     const i32 c0x = (cx - REACH) >> 5, c1x = (cx + REACH) >> 5;
@@ -4648,7 +4648,8 @@ void testTreeDungeonIsClimbable() {
             for (i32 z = cz - REACH; z <= cz + REACH; ++z)
                 for (i32 x = cx - REACH; x <= cx + REACH; ++x) {
                     const i32 ox = x - cx, oz = z - cz;
-                    if (ox * ox + oz * oz >= 14 * 14 && reached(inner, x, y, z)) best = std::max(best, y - ground);
+                    // Снаружи ствола: он не шире 11 блоков от оси.
+                    if (ox * ox + oz * oz >= 12 * 12 && reached(inner, x, y, z)) best = std::max(best, y - ground);
                 }
         char m[120];
         std::snprintf(m, sizeof(m), "с яруса на ветвь: выше всего снаружи ствола — %d над землёй", best);
