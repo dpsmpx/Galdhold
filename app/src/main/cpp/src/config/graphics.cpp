@@ -56,7 +56,6 @@ struct LevelValues {
     i32               viewDistance;
     VegetationQuality vegetation;
     bool              vegetationAnim;
-    WaterQuality      water;
     SkyQuality        sky;
     ParticleQuality   particles;
     AoQuality         ao;
@@ -69,15 +68,15 @@ struct LevelValues {
 
 constexpr LevelValues LEVELS[(u32)QualityLevel::Count] = {
     // Low: всё, что дорого на слабом GPU, выключено или урезано.
-    { 70, 4, VegetationQuality::Low, false, WaterQuality::Low, SkyQuality::Low,
+    { 70, 4, VegetationQuality::Low, false, SkyQuality::Low,
       ParticleQuality::Low, AoQuality::Low, LightQuality::Low, ShadowQuality::Off,
       AntiAliasing::Off, EntityDistance::Short, ObjectDetail::Low },
     // Medium
-    { 85, 6, VegetationQuality::Medium, true, WaterQuality::Medium, SkyQuality::Medium,
+    { 85, 6, VegetationQuality::Medium, true, SkyQuality::Medium,
       ParticleQuality::Medium, AoQuality::High, LightQuality::High, ShadowQuality::Low,
       AntiAliasing::Fxaa, EntityDistance::Normal, ObjectDetail::High },
     // High
-    { 100, 7, VegetationQuality::High, true, WaterQuality::High, SkyQuality::High,
+    { 100, 7, VegetationQuality::High, true, SkyQuality::High,
       ParticleQuality::High, AoQuality::High, LightQuality::High, ShadowQuality::Medium,
       AntiAliasing::Msaa2, EntityDistance::Long, ObjectDetail::High },
 };
@@ -88,7 +87,6 @@ void GraphicsSettings::clamp() {
     preset       = clampEnum(preset);
     dynamicRes   = clampEnum(dynamicRes);
     vegetation   = clampEnum(vegetation);
-    water        = clampEnum(water);
     sky          = clampEnum(sky);
     particles    = clampEnum(particles);
     ao           = clampEnum(ao);
@@ -140,7 +138,6 @@ bool GraphicsSettings::isValid() const {
     if ((u8)preset >= (u8)GraphicsPreset::Count) return false;
     if ((u8)dynamicRes >= (u8)DynamicResolution::Count) return false;
     if ((u8)vegetation >= (u8)VegetationQuality::Count) return false;
-    if ((u8)water >= (u8)WaterQuality::Count) return false;
     if ((u8)sky >= (u8)SkyQuality::Count) return false;
     if ((u8)particles >= (u8)ParticleQuality::Count) return false;
     if ((u8)ao >= (u8)AoQuality::Count) return false;
@@ -171,7 +168,6 @@ void applyQualityLevel(GraphicsSettings& g, QualityLevel level) {
     g.viewDistance   = v.viewDistance;
     g.vegetation     = v.vegetation;
     g.vegetationAnim = v.vegetationAnim;
-    g.water          = v.water;
     g.sky            = v.sky;
     g.particles      = v.particles;
     g.ao             = v.ao;
@@ -195,7 +191,7 @@ bool matchesLevel(const GraphicsSettings& g, QualityLevel level) {
     const LevelValues& v = LEVELS[(u32)clampEnum(level)];
     return g.renderScale == v.renderScale && g.viewDistance == v.viewDistance &&
            g.vegetation == v.vegetation && g.vegetationAnim == v.vegetationAnim &&
-           g.water == v.water && g.sky == v.sky && g.particles == v.particles &&
+           g.sky == v.sky && g.particles == v.particles &&
            g.ao == v.ao && g.lights == v.lights && g.shadows == v.shadows &&
            g.antiAliasing == v.antiAliasing && g.entityDistance == v.entityDistance &&
            g.objectDetail == v.objectDetail;
@@ -219,7 +215,6 @@ constexpr TuneStep LADDER[] = {
     { TuneKnob::Vegetation,     (i32)VegetationQuality::Medium },
     { TuneKnob::Sky,            (i32)SkyQuality::Medium },
     { TuneKnob::AntiAliasing,   (i32)AntiAliasing::Fxaa },
-    { TuneKnob::Water,          (i32)WaterQuality::Medium },
     { TuneKnob::Shadows,        (i32)ShadowQuality::Low },
     { TuneKnob::RenderScale,    80 },
     { TuneKnob::EntityDistance, (i32)TUNE_MIN_ENTITY_DISTANCE },
@@ -234,7 +229,6 @@ constexpr TuneStep LADDER[] = {
     { TuneKnob::VegetationAnim, 0 },
     { TuneKnob::ViewDistance,   8 },
     { TuneKnob::Sky,            (i32)SkyQuality::Low },
-    { TuneKnob::Water,          (i32)WaterQuality::Low },
     { TuneKnob::RenderScale,    TUNE_MIN_RENDER_SCALE },
     { TuneKnob::AntiAliasing,   (i32)AntiAliasing::Off },
     { TuneKnob::ViewDistance,   TUNE_MIN_VIEW_DISTANCE },
@@ -251,7 +245,6 @@ i32 knobValue(const GraphicsSettings& g, TuneKnob k) {
         case TuneKnob::RenderScale:    return g.renderScale;
         case TuneKnob::Vegetation:     return (i32)g.vegetation;
         case TuneKnob::Sky:            return (i32)g.sky;
-        case TuneKnob::Water:          return (i32)g.water;
         case TuneKnob::EntityDistance: return (i32)g.entityDistance;
         case TuneKnob::ObjectDetail:   return (i32)g.objectDetail;
         case TuneKnob::Ao:             return (i32)g.ao;
@@ -270,7 +263,6 @@ void setKnob(GraphicsSettings& g, TuneKnob k, i32 v) {
         case TuneKnob::RenderScale:    g.renderScale    = v;                    break;
         case TuneKnob::Vegetation:     g.vegetation     = (VegetationQuality)v; break;
         case TuneKnob::Sky:            g.sky            = (SkyQuality)v;        break;
-        case TuneKnob::Water:          g.water          = (WaterQuality)v;      break;
         case TuneKnob::EntityDistance: g.entityDistance = (EntityDistance)v;    break;
         case TuneKnob::ObjectDetail:   g.objectDetail   = (ObjectDetail)v;      break;
         case TuneKnob::Ao:             g.ao             = (AoQuality)v;         break;
@@ -316,7 +308,7 @@ bool sameQuality(const GraphicsSettings& a, const GraphicsSettings& b) {
 const char* tuneKnobName(TuneKnob k) {
     static const char* const NAMES[] = {
         "anti_aliasing", "shadows", "particles", "render_scale", "vegetation", "sky",
-        "water", "entity_distance", "object_detail", "ambient_occlusion", "dynamic_lights",
+        "entity_distance", "object_detail", "ambient_occlusion", "dynamic_lights",
         "vegetation_animation", "view_distance",
     };
     static_assert(sizeof(NAMES) / sizeof(NAMES[0]) == (usize)TuneKnob::Count,
@@ -421,7 +413,6 @@ f32 shadowDistance(ShadowQuality q) {
 const char* toKey(GraphicsPreset v)    { return keyOf(v, PRESET_KEYS); }
 const char* toKey(DynamicResolution v) { return keyOf(v, DYNRES_KEYS); }
 const char* toKey(VegetationQuality v) { return keyOf(v, Q4_KEYS); }
-const char* toKey(WaterQuality v)      { return keyOf(v, Q3_KEYS); }
 const char* toKey(SkyQuality v)        { return keyOf(v, Q3_KEYS); }
 const char* toKey(ParticleQuality v)   { return keyOf(v, Q4_KEYS); }
 const char* toKey(AoQuality v)         { return keyOf(v, OLH_KEYS); }
@@ -434,7 +425,6 @@ const char* toKey(ObjectDetail v)      { return keyOf(v, DETAIL_KEYS); }
 bool fromKey(const char* s, GraphicsPreset& o)    { return parse(s, o, PRESET_KEYS); }
 bool fromKey(const char* s, DynamicResolution& o) { return parse(s, o, DYNRES_KEYS); }
 bool fromKey(const char* s, VegetationQuality& o) { return parse(s, o, Q4_KEYS); }
-bool fromKey(const char* s, WaterQuality& o)      { return parse(s, o, Q3_KEYS); }
 bool fromKey(const char* s, SkyQuality& o)        { return parse(s, o, Q3_KEYS); }
 bool fromKey(const char* s, ParticleQuality& o)   { return parse(s, o, Q4_KEYS); }
 bool fromKey(const char* s, AoQuality& o)         { return parse(s, o, OLH_KEYS); }

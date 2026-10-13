@@ -351,14 +351,14 @@ enum class GfxRow : u8 {
     // Основное
     Preset = 0, AutoTune, Fov, RenderScale, ViewDistance, Vsync, Brightness, DynamicRes,
     // Мир
-    Vegetation, VegetationAnim, Water, Sky, Particles,
+    Vegetation, VegetationAnim, Sky, Particles,
     // Свет и тени
     Ao, Lights, Shadows,
     // Изображение и объекты
     AntiAliasing, EntityDistance, ObjectDetail,
     // Тяжёлая нагрузка (ROADMAP 3.5.3): кнопка и строки под ней — они
     // видны, только пока кнопка включена (gfxRowShown)
-    HeavyLoad, HeavyFarView, HeavyFullDetail, HeavyWideWorld, HeavyVoice,
+    HeavyLoad, HeavyFarView, HeavyFullDetail, HeavyLiveWater, HeavyWideWorld, HeavyVoice,
     Count
 };
 constexpr u32 GFX_GROUPS = 5;

@@ -48,7 +48,7 @@ layout(set = 0, binding = 0) uniform CameraUbo {
     vec4 lightColor[8];  // rgb — цвет, линейный; w — яркость
 
     // Настройки графики (config/graphics.h), см. Camera::toUbo.
-    vec4 quality;        // x небо, y вода, z затенение углов (0..2), w яркость (1 — как есть)
+    vec4 quality;        // x небо, y живая вода (0/1), z затенение углов (0..2), w яркость (1 — как есть)
     vec4 quality2;       // x ветер в растениях, y каскадов тени, z выборок PCF, w 1/сторона карты
     vec4 shadowSplits;   // xyz — дальние границы каскадов, w — где тень начинает гаснуть
     vec4 shadowTexel;    // xyz — тексель каскада, блоков

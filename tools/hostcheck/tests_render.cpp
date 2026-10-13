@@ -1816,6 +1816,18 @@ void testGraphicsSettingsModel() {
         check(!s.wideWorld(), "тумблер выключен — обычный");
     }
 
+    // ---- 2д. «Живая вода» — только под кнопкой (решение автора 13 октября 2026) ----
+    {
+        GraphicsSettings g;
+        check(g.heavyLiveWater && !g.liveWater(), "кнопка выключена — вода гладкая");
+        g.heavyLoad = true;
+        check(g.liveWater(), "кнопка и тумблер — рябь и волны");
+        g.heavyLiveWater = false;
+        check(!g.liveWater(), "тумблер выключен — гладь");
+        applyQualityLevel(g, QualityLevel::High);
+        check(!g.heavyLiveWater, "пресет тумблер не трогает — он личный");
+    }
+
     // ---- 3. Пресеты ставят свои значения и честно дешевеют сверху вниз ----
     {
         GraphicsSettings lo, mid, hi;
@@ -1834,7 +1846,7 @@ void testGraphicsSettingsModel() {
               "каскадов теней не меньше на уровне выше");
         check((u8)lo.vegetation < (u8)mid.vegetation && (u8)mid.vegetation <= (u8)hi.vegetation,
               "растительность гуще на уровне выше");
-        check(hi.vegetation == VegetationQuality::High && hi.water == WaterQuality::High &&
+        check(hi.vegetation == VegetationQuality::High &&
               hi.sky == SkyQuality::High && hi.ao == AoQuality::High &&
               hi.lights == LightQuality::High && hi.particles == ParticleQuality::High,
               "High не хуже прежней картинки ни в чём");
@@ -1869,13 +1881,14 @@ void testGraphicsSettingsModel() {
         g.fov = 83.f; g.renderScale = 65; g.viewDistance = 11; g.vsync = true;
         g.brightness = 0.9f; g.dynamicRes = DynamicResolution::Balanced;
         g.vegetation = VegetationQuality::Low; g.vegetationAnim = false;
-        g.water = WaterQuality::Medium; g.sky = SkyQuality::Low;
+        g.sky = SkyQuality::Low;
         g.particles = ParticleQuality::Off; g.ao = AoQuality::Low;
         g.lights = LightQuality::Off; g.shadows = ShadowQuality::High;
         g.antiAliasing = AntiAliasing::Msaa4; g.entityDistance = EntityDistance::Short;
         g.objectDetail = ObjectDetail::Low; g.autoTune = false; g.tuneDepth = 3;
         g.viewDistanceLimit = 27; g.worldMemoryMb = 700;
-        g.heavyFarView = false; g.heavyFullDetail = false; s.heavyWideWorld = false;
+        g.heavyFarView = false; g.heavyFullDetail = false; g.heavyLiveWater = false;
+        s.heavyWideWorld = false;
         g.viewDistanceFarLimit = 41; g.worldMemoryFarMb = 1900;
         check(s.save(path), "настройки графики записаны");
         Settings back;
@@ -1885,14 +1898,14 @@ void testGraphicsSettingsModel() {
               b.renderScale == g.renderScale && b.viewDistance == g.viewDistance &&
               b.vsync == g.vsync && std::fabs(b.brightness - g.brightness) < 1e-3f &&
               b.dynamicRes == g.dynamicRes && b.vegetation == g.vegetation &&
-              b.vegetationAnim == g.vegetationAnim && b.water == g.water && b.sky == g.sky &&
+              b.vegetationAnim == g.vegetationAnim && b.sky == g.sky &&
               b.particles == g.particles && b.ao == g.ao && b.lights == g.lights &&
               b.shadows == g.shadows && b.antiAliasing == g.antiAliasing &&
               b.entityDistance == g.entityDistance && b.objectDetail == g.objectDetail &&
               b.autoTune == g.autoTune && b.tuneDepth == g.tuneDepth &&
               b.viewDistanceLimit == g.viewDistanceLimit &&
               b.worldMemoryMb == g.worldMemoryMb && b.heavyFarView == g.heavyFarView &&
-              b.heavyFullDetail == g.heavyFullDetail && !back.heavyWideWorld &&
+              b.heavyFullDetail == g.heavyFullDetail && !b.heavyLiveWater && !back.heavyWideWorld &&
               b.viewDistanceFarLimit == g.viewDistanceFarLimit &&
               b.worldMemoryFarMb == g.worldMemoryFarMb,
               "все параметры графики и итог замера пережили запись и чтение");
@@ -1916,13 +1929,13 @@ void testGraphicsSettingsModel() {
         // Неизвестное слово в значении — поле не меняется.
         std::FILE* f = std::fopen(path.c_str(), "wb");
         if (f) {
-            std::fputs("graphics_preset=custom\nshadows=ultra\nwater=medium\n", f);
+            std::fputs("graphics_preset=custom\nshadows=ultra\nsky=low\n", f);
             std::fclose(f);
         }
         Settings s;
         s.load(path);
         check(s.graphics.shadows == GraphicsSettings{}.shadows &&
-              s.graphics.water == WaterQuality::Medium,
+              s.graphics.sky == SkyQuality::Low,
               "неизвестное значение пропускается, соседнее читается");
     }
     {
@@ -1949,7 +1962,6 @@ void testGraphicsSettingsModel() {
         roundTrip(GraphicsPreset::Count, GraphicsPreset::Low);
         roundTrip(DynamicResolution::Count, DynamicResolution::Off);
         roundTrip(VegetationQuality::Count, VegetationQuality::Off);
-        roundTrip(WaterQuality::Count, WaterQuality::Low);
         roundTrip(SkyQuality::Count, SkyQuality::Low);
         roundTrip(ParticleQuality::Count, ParticleQuality::Off);
         roundTrip(AoQuality::Count, AoQuality::Off);
@@ -2134,17 +2146,21 @@ void testGraphicsSettingsEffects() {
     // ---- 5. Настройки — в буфер камеры ----
     {
         GraphicsSettings g;
-        g.sky = SkyQuality::Low; g.water = WaterQuality::Medium; g.ao = AoQuality::Off;
+        g.sky = SkyQuality::Low; g.ao = AoQuality::Off;
         g.brightness = 1.15f; g.vegetationAnim = false; g.shadows = ShadowQuality::Medium;
         render::CameraUbo u{};
         render::defaultGraphicsUbo(u);
-        check(u.quality == glm::vec4(2.f, 2.f, 2.f, 1.f) && u.quality2.y == 0.f,
-              "по умолчанию — полное качество и без теней");
+        check(u.quality == glm::vec4(2.f, 0.f, 2.f, 1.f) && u.quality2.y == 0.f,
+              "по умолчанию — полное качество, гладкая вода и без теней");
         render::ShadowSetup none;
         render::applyGraphicsUbo(u, g, none, 0);
-        check(u.quality.x == 0.f && u.quality.y == 1.f && u.quality.z == 0.f &&
+        check(u.quality.x == 0.f && u.quality.y == 0.f && u.quality.z == 0.f &&
               std::fabs(u.quality.w - 1.15f) < 1e-6f && u.quality2.x == 0.f,
-              "небо, вода, углы, яркость и ветер доходят до шейдеров");
+              "небо, углы, яркость и ветер доходят до шейдеров, вода без кнопки — гладь");
+        g.heavyLoad = true;
+        render::applyGraphicsUbo(u, g, none, 0);
+        check(u.quality.y == 1.f, "живая вода под кнопкой доходит до шейдера");
+        g.heavyLoad = false;
         check(u.quality2.y == 0.f, "без каскадов шейдер карту не читает");
         render::ShadowView v;
         v.eye = glm::vec3(0.f, 70.f, 0.f);
@@ -2209,7 +2225,7 @@ void testGraphicsSettingsEffects() {
         check(vf.find("sunShadow(") != std::string::npos && mf.find("sunShadow(") != std::string::npos,
               "тень солнца читают и ландшафт, и растения с существами");
         check(vf.find("cam.quality.z") != std::string::npos && vf.find("cam.quality.y") != std::string::npos,
-              "ландшафт читает затенение углов и качество воды");
+              "ландшафт читает затенение углов и живую воду");
         check(sf.find("int skyQ = int(cam.quality.x + 0.5);") != std::string::npos &&
               sf.find("int layers = skyQ >= 2 ? CLOUD_LAYERS : 1;") != std::string::npos,
               "небо: уровни и ярусы облаков по качеству");

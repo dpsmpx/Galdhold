@@ -972,13 +972,20 @@ if [ -f /usr/share/vulkan/icd.d/lvp_icd.json ] || [ -n "${VK_ICD_FILENAMES:-}" ]
     vkg skyhigh "${SKY_ARGS[@]}" || gfxFail "кадр с небом High не нарисовался"
     vkg skylow  "${SKY_ARGS[@]}" --sky-quality low --diff "$OUT/gfx_skyhigh.ppm" ||
         gfxFail "кадр с небом Low не нарисовался"
+    # Живая вода — тумблер тяжёлой нагрузки: на быстрой реке мира vkcheck
+    # рябь, струи и пена меняют воду; без него вода — гладь. Место —
+    # порог реки в мире 12648430: сдвинет генератор реку — найти новый.
+    WATER_ARGS=(--size 600 380 --pos 560 -905 --height 4 --yaw 2.2 --pitch -0.55 --time 0.35 --viewdist 3)
+    vkg watercalm "${WATER_ARGS[@]}" --live-water 0 || gfxFail "кадр с гладкой водой не нарисовался"
+    vkg waterlive "${WATER_ARGS[@]}" --live-water 1 --diff "$OUT/gfx_watercalm.ppm" ||
+        gfxFail "кадр с живой водой не нарисовался"
 
     SH_CHUNKS=$(grep -oE "проход теней — каскадов 2, чанков [0-9]+" "$OUT/vkgfx_shadows.log" | grep -oE "[0-9]+$")
     L0=$(gfxLuma base); LS=$(gfxLuma shadows); LA=$(gfxLuma aooff); LB=$(gfxLuma bright)
     echo "  vkcheck: яркость низа — без теней $L0, с тенями $LS, без углов $LA, яркость 1.2 — $LB"
     echo "  vkcheck: доля кадра — тени $(gfxDiff shadows 3), MSAA $(gfxDiff msaa 3)" \
          "(среднее $(gfxDiff msaa 4)), FXAA $(gfxDiff fxaa 3) (среднее $(gfxDiff fxaa 4))," \
-         "50% $(gfxDiff scale 3), небо Low $(gfxDiff skylow 3)"
+         "50% $(gfxDiff scale 3), небо Low $(gfxDiff skylow 3), живая вода $(gfxDiff waterlive 3)"
     [ -n "$SH_CHUNKS" ] && [ "$SH_CHUNKS" -gt 0 ] || gfxFail "тени Medium: два каскада и хоть один чанк в карте"
     awk -v a="$L0" -v b="$LS" 'BEGIN{exit !(b < a - 0.005)}' || gfxFail "тени не затемнили кадр ($L0 -> $LS)"
     # Затенение углов — тонкое: светлеют только углы и стыки, поэтому
@@ -997,7 +1004,10 @@ if [ -f /usr/share/vulkan/icd.d/lvp_icd.json ] || [ -n "${VK_ICD_FILENAMES:-}" ]
         gfxFail "разрешение 50%: сцена не 300x190 при кадре 600x380"
     awk -v d="$(gfxDiff scale 3)" 'BEGIN{exit !(d > 0.05)}' || gfxFail "разрешение 50% не изменило кадр"
     awk -v d="$(gfxDiff skylow 3)" 'BEGIN{exit !(d > 0.05)}' || gfxFail "небо Low не отличается от High"
-    echo "✓ Режимы графики: тени, MSAA, FXAA, разрешение, углы, яркость, небо"
+    grep -q "живая вода да" "$OUT/vkgfx_waterlive.log" && grep -q "живая вода нет" "$OUT/vkgfx_watercalm.log" ||
+        gfxFail "тумблер живой воды не дошёл до кадра"
+    awk -v d="$(gfxDiff waterlive 3)" 'BEGIN{exit !(d > 0.02)}' || gfxFail "живая вода не отличается от глади"
+    echo "✓ Режимы графики: тени, MSAA, FXAA, разрешение, углы, яркость, небо, живая вода"
 
     # ---- Третий кадр: НОЧЬ и факел ----
     #

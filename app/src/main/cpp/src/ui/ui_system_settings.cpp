@@ -189,11 +189,10 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
             StrKey::Gfx_RenderScale,       StrKey::Gfx_Vsync,
             StrKey::Gfx_Brightness,        StrKey::Gfx_DynamicRes,
             StrKey::Gfx_Vegetation,        StrKey::Gfx_VegetationAnim,
-            StrKey::Gfx_Water,             StrKey::Gfx_Sky,
-            StrKey::Gfx_Particles,         StrKey::Gfx_Ao,
-            StrKey::Gfx_Lights,            StrKey::Gfx_Shadows,
-            StrKey::Gfx_AntiAliasing,      StrKey::Gfx_EntityDistance,
-            StrKey::Gfx_ObjectDetail,
+            StrKey::Gfx_Sky,               StrKey::Gfx_Particles,
+            StrKey::Gfx_Ao,                StrKey::Gfx_Lights,
+            StrKey::Gfx_Shadows,           StrKey::Gfx_AntiAliasing,
+            StrKey::Gfx_EntityDistance,    StrKey::Gfx_ObjectDetail,
         };
         const f32 labelW = L.colW - layout_.dp(theme::SPACE_M_DP) * 2.f;
         f32 ls = theme::TEXT_BODY;

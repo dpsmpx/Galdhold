@@ -27,7 +27,6 @@ enum class QualityLevel : u8 { Low = 0, Medium, High, Count };
 
 enum class DynamicResolution : u8 { Off = 0, Balanced, Performance, Count };
 enum class VegetationQuality : u8 { Off = 0, Low, Medium, High, Count };
-enum class WaterQuality      : u8 { Low = 0, Medium, High, Count };
 enum class SkyQuality        : u8 { Low = 0, Medium, High, Count };
 enum class ParticleQuality   : u8 { Off = 0, Low, Medium, High, Count };
 enum class AoQuality         : u8 { Off = 0, Low, High, Count };
@@ -106,6 +105,11 @@ struct GraphicsSettings {
     /// «Без упрощения вдали»: растения и камни — полной моделью на любом
     /// расстоянии (ObjectDetail::Full поверх выбранной детализации).
     bool              heavyFullDetail = true;
+    /// «Живая вода»: рябь и волны по течению — у быстрой реки бегущие
+    /// струи и пена, у стоячей воды и моря лёгкая рябь от ветра
+    /// (решение автора 13 октября 2026, Р15). Без неё вода — гладь с
+    /// бликом солнца и отражением неба.
+    bool              heavyLiveWater = true;
     // «Шире живой мир» — симуляция игры, а не картинка: его тумблер —
     // в игровых настройках (cfg::Settings::heavyWideWorld).
 
@@ -116,7 +120,6 @@ struct GraphicsSettings {
     i32               viewDistance   = 7;                 ///< чанков
     VegetationQuality vegetation     = VegetationQuality::High;
     bool              vegetationAnim = true;
-    WaterQuality      water          = WaterQuality::High;
     SkyQuality        sky            = SkyQuality::High;
     ParticleQuality   particles      = ParticleQuality::High;
     AoQuality         ao             = AoQuality::High;
@@ -155,6 +158,8 @@ struct GraphicsSettings {
     ObjectDetail objectDetailNow() const {
         return heavyLoad && heavyFullDetail ? ObjectDetail::Full : objectDetail;
     }
+    /// Действует ли сейчас «Живая вода»: тумблер и кнопка.
+    bool liveWater() const { return heavyLoad && heavyLiveWater; }
     /// Предел ползунка дальности сейчас.
     i32 viewDistanceMax() const;
     /// Потолок памяти мира сейчас, МБ; 0 — по умолчанию мира.
@@ -174,7 +179,7 @@ struct GraphicsSettings {
 // и уточняется замером цены каждой настройки на устройствах.
 
 enum class TuneKnob : u8 {
-    AntiAliasing, Shadows, Particles, RenderScale, Vegetation, Sky, Water,
+    AntiAliasing, Shadows, Particles, RenderScale, Vegetation, Sky,
     EntityDistance, ObjectDetail, Ao, Lights, VegetationAnim, ViewDistance, Count
 };
 
@@ -283,7 +288,6 @@ f32  shadowDistance(ShadowQuality q);
 const char* toKey(GraphicsPreset v);
 const char* toKey(DynamicResolution v);
 const char* toKey(VegetationQuality v);
-const char* toKey(WaterQuality v);
 const char* toKey(SkyQuality v);
 const char* toKey(ParticleQuality v);
 const char* toKey(AoQuality v);
@@ -297,7 +301,6 @@ const char* toKey(ObjectDetail v);
 bool fromKey(const char* s, GraphicsPreset& out);
 bool fromKey(const char* s, DynamicResolution& out);
 bool fromKey(const char* s, VegetationQuality& out);
-bool fromKey(const char* s, WaterQuality& out);
 bool fromKey(const char* s, SkyQuality& out);
 bool fromKey(const char* s, ParticleQuality& out);
 bool fromKey(const char* s, AoQuality& out);

@@ -358,9 +358,10 @@ int main(int argc, char** argv) {
             const char* v = next();
             if (!config::fromKey(v, gfx.sky)) { std::printf("vkcheck: небо %s?\n", v); return 2; }
         }
-        else if (a == "--water-quality") {
-            const char* v = next();
-            if (!config::fromKey(v, gfx.water)) { std::printf("vkcheck: вода %s?\n", v); return 2; }
+        else if (a == "--live-water") {
+            // Живая вода — тумблер тяжёлой нагрузки: с ним и кнопка.
+            gfx.heavyLiveWater = atoi(next()) != 0;
+            gfx.heavyLoad = gfx.heavyLiveWater;
         }
         else if (a == "--ao") {
             const char* v = next();
@@ -599,13 +600,13 @@ int main(int argc, char** argv) {
         composite.bindScene(scene.colorView(), scene.sampler());
     }
     std::printf("vkcheck: графика — сцена %ux%u (%d%%) на кадре %dx%d, %s, отсчётов %u, "
-                "FXAA %d, тени %s (каскадов %u, карта %u), небо %s, вода %s, углы %s, "
+                "FXAA %d, тени %s (каскадов %u, карта %u), небо %s, живая вода %s, углы %s, "
                 "яркость %.2f, угол %.0f\n",
                 sceneExt.width, sceneExt.height, gfx.renderScale, W, H,
                 offscreen ? "своя картинка" : "прямо в кадр", sceneSamples,
                 gfx.antiAliasing == config::AntiAliasing::Fxaa ? 1 : 0,
                 config::toKey(gfx.shadows), shadowLayers, shadowLayers ? shadowSize : 0u,
-                config::toKey(gfx.sky), config::toKey(gfx.water), config::toKey(gfx.ao),
+                config::toKey(gfx.sky), gfx.liveWater() ? "да" : "нет", config::toKey(gfx.ao),
                 (double)gfx.brightness, (double)gfx.fov);
 
     vk::GraphicsPipeline opaquePipe, blendPipe;

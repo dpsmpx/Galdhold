@@ -299,8 +299,6 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
             toggleWidget(ui_, r, idx, &g.vegetationAnim, T(StrKey::Gfx_VegetationAnim));
         }
     }
-    cycle(GfxRow::Water, StrKey::Gfx_Water, lowMedHigh, 3, (u32)g.water,
-          [custom](u32 v) { cfg::settings().graphics.water = (cfg::WaterQuality)v; custom(); });
     cycle(GfxRow::Sky, StrKey::Gfx_Sky, lowMedHigh, 3, (u32)g.sky,
           [custom](u32 v) { cfg::settings().graphics.sky = (cfg::SkyQuality)v; custom(); });
     cycle(GfxRow::Particles, StrKey::Gfx_Particles, offLowMedHigh, 4, (u32)g.particles,
@@ -360,7 +358,7 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
     }
     // Под кнопкой — что она раскрывает: тумблер на каждую крайнюю
     // настройку. Личные, как сама кнопка; выключение кнопки их выбор не
-    // стирает (GraphicsSettings::heavyFarView, heavyFullDetail;
+    // стирает (GraphicsSettings::heavyFarView, heavyFullDetail, heavyLiveWater;
     // Settings::heavyWideWorld — симуляция, она в игровых настройках).
     {
         // Поле тумблера: картинка — в настройках графики, «Шире живой
@@ -371,6 +369,8 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
               [](cfg::Settings& s) -> bool& { return s.graphics.heavyFarView; } },
             { GfxRow::HeavyFullDetail, StrKey::Gfx_HeavyFullDetail,
               [](cfg::Settings& s) -> bool& { return s.graphics.heavyFullDetail; } },
+            { GfxRow::HeavyLiveWater,  StrKey::Gfx_HeavyLiveWater,
+              [](cfg::Settings& s) -> bool& { return s.graphics.heavyLiveWater; } },
             { GfxRow::HeavyWideWorld,  StrKey::Gfx_HeavyWideWorld,
               [](cfg::Settings& s) -> bool& { return s.heavyWideWorld; } },
         };

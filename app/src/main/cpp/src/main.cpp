@@ -4877,7 +4877,7 @@ struct Engine final : platform::App {
                 const auto& gs = render->graphicsState();
                 LOGI("графика: пресет %s%s | угол %.0f° | сцена %ux%u (%u%%) на экране %ux%u, "
                      "%s%s | сглаживание %s, отсчётов %u | тени %s: каскадов %u, карта %u, "
-                     "чанков %u, растений %u, существ и вещей %u | свет %u | растительность %s, вода %s, небо %s, "
+                     "чанков %u, растений %u, существ и вещей %u | свет %u | растительность %s, живая вода %s, небо %s, "
                      "частицы %s, углы %s, существа %s, детали %s | синхронизация %s, цель %.0f "
                      "кадров, ожидание предела %.1f мс | дальность %d | пересборок конвейеров %u",
                      cfg::toKey(g.preset),
@@ -4892,7 +4892,7 @@ struct Engine final : platform::App {
                      cfg::toKey(g.antiAliasing), gs.samples,
                      cfg::toKey(g.shadows), gs.shadowCascades, gs.shadowMapSize,
                      gs.shadowChunks, gs.shadowFlora, gs.shadowModels, gs.lights,
-                     cfg::toKey(g.vegetation), cfg::toKey(g.water), cfg::toKey(g.sky),
+                     cfg::toKey(g.vegetation), g.liveWater() ? "вкл" : "выкл", cfg::toKey(g.sky),
                      cfg::toKey(g.particles), cfg::toKey(g.ao),
                      cfg::toKey(g.entityDistance), cfg::toKey(g.objectDetailNow()),
                      g.vsync ? "вкл" : "выкл", (double)pacing_.targetFps, avg(dbg::PaceMs),

@@ -2,8 +2,8 @@
  * @file graphics_ubo.h
  * @brief Рендер: настройки графики — в буфер камеры (CameraUbo).
  *
- * Одно правило на игру и на tools/vkcheck: как уровень неба, воды,
- * затенения углов, яркость, ветер в растениях и каскады теней
+ * Одно правило на игру и на tools/vkcheck: как уровень неба, живая
+ * вода, затенение углов, яркость, ветер в растениях и каскады теней
  * превращаются в числа, которые читают шейдеры. Без этого инструмент
  * проверял бы свою раскладку полей, а не игровую.
  */
@@ -24,7 +24,7 @@ constexpr f32 SHADOW_BIAS_BLOCKS = 0.15f;
 inline void applyGraphicsUbo(CameraUbo& u, const config::GraphicsSettings& g,
                              const ShadowSetup& sh, u32 mapSize)
 {
-    u.quality = glm::vec4((f32)g.sky, (f32)g.water, (f32)g.ao, g.brightness);
+    u.quality = glm::vec4((f32)g.sky, g.liveWater() ? 1.f : 0.f, (f32)g.ao, g.brightness);
     const u32 n = std::min(sh.count, MAX_SHADOW_CASCADES);
     // Четыре выборки PCF — со среднего уровня: на Low карта мелкая, и
     // её край мягкий и так, а лишние три выборки на пиксель — лишние.

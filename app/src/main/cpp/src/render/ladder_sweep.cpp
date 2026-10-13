@@ -38,7 +38,6 @@ std::string stepText(const config::TuneStep& s) {
         case TuneKnob::Particles:      v = toKey((ParticleQuality)s.cap); break;
         case TuneKnob::Vegetation:     v = toKey((VegetationQuality)s.cap); break;
         case TuneKnob::Sky:            v = toKey((SkyQuality)s.cap); break;
-        case TuneKnob::Water:          v = toKey((WaterQuality)s.cap); break;
         case TuneKnob::EntityDistance: v = toKey((EntityDistance)s.cap); break;
         case TuneKnob::ObjectDetail:   v = toKey((ObjectDetail)s.cap); break;
         case TuneKnob::Ao:             v = toKey((AoQuality)s.cap); break;

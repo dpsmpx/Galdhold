@@ -4228,6 +4228,16 @@ void testHeavyLoadButton() {
         rig.tap([&] { return rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyFullDetail); });
         check(g.heavyFullDetail, "второе касание — снова включён");
     }
+    // «Живая вода» — тумблер: рябь и волны в шейдере воды.
+    {
+        check(g.heavyLiveWater && g.liveWater(), "«Живая вода» включена");
+        reveal(ui::GfxRow::HeavyLiveWater);
+        rig.tap([&] { return rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyLiveWater); });
+        check(!g.heavyLiveWater && !g.liveWater() && g.heavyLoad && !rig.sys.confirm.active,
+              "касание — выключена, без вопроса, вода гладкая");
+        rig.tap([&] { return rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyLiveWater); });
+        check(g.heavyLiveWater, "второе касание — снова включена");
+    }
     // «Шире живой мир» — тумблер.
     {
         check(config::settings().heavyWideWorld && config::settings().wideWorld(),
@@ -4262,7 +4272,8 @@ void testHeavyLoadButton() {
     rig.tap([&] { return rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyLoad); });
     check(!g.heavyLoad && !rig.sys.confirm.active, "выключение — сразу, без вопроса");
     check(g.heavyFarView && g.viewDistanceMax() == 20 && g.heavyFullDetail &&
-              g.objectDetailNow() == g.objectDetail && config::settings().heavyWideWorld &&
+              g.objectDetailNow() == g.objectDetail && g.heavyLiveWater && !g.liveWater() &&
+              config::settings().heavyWideWorld &&
               !config::settings().wideWorld(),
           "выключение кнопки — обычные пределы, выбор тумблеров цел");
 
@@ -4273,12 +4284,14 @@ void testHeavyLoadButton() {
         a.graphics.heavyLoad = true;
         a.graphics.heavyFarView = false;
         a.graphics.heavyFullDetail = false;
+        a.graphics.heavyLiveWater = false;
         a.heavyWideWorld = false;
         check(a.save(path), "настройки записаны");
         config::Settings b;
         check(b.load(path) && b.graphics.heavyLoad, "heavy_load прочитан обратно");
-        check(!b.graphics.heavyFarView && !b.graphics.heavyFullDetail && !b.heavyWideWorld,
-              "heavy_far_view, heavy_full_detail и heavy_wide_world прочитаны обратно");
+        check(!b.graphics.heavyFarView && !b.graphics.heavyFullDetail &&
+                  !b.graphics.heavyLiveWater && !b.heavyWideWorld,
+              "heavy_far_view, heavy_full_detail, heavy_live_water и heavy_wide_world прочитаны обратно");
         std::remove(path.c_str());
     }
 
