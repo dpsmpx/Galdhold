@@ -53,10 +53,13 @@ const Shot SHOTS[] = {
       "the trader sells, the guard protects. No two villagers look alike.",
       "Village" },
 
-    // Низко, на уровне травы: сосняк к северу от луга.
+    // Низко, на уровне травы: сосняк к северу от луга. Высоты здесь
+    // и у трёх кадров ниже — над площадкой деревни (earthworks.h):
+    // она подняла землю у луга и стола на блок, и вровень с ней
+    // поднят рисунок.
     { Beat::Flora, 8.5f,
-      { 46.f, 51.2f, -10.5f }, { 51.f, 51.0f, -11.5f },
-      { 47.5f, 51.6f, -21.f }, { 52.5f, 51.6f, -21.f },
+      { 46.f, 52.2f, -10.5f }, { 51.f, 52.0f, -11.5f },
+      { 47.5f, 52.6f, -21.f }, { 52.5f, 52.6f, -21.f },
       0.39f, 0.41f,  0.3f, 0.3f,  0.f, 0.f,  0.f, 0.f,
       "Plants smaller than a block",
       "Trees, bushes, grass and flowers are built from voxels four to "
@@ -65,8 +68,8 @@ const Shot SHOTS[] = {
 
     // Из-за плеча героя: руда перед ним, рамка набивает удары.
     { Beat::Mining, 9.5f,
-      { 5.4f, 52.4f, -3.0f }, { 5.9f, 52.2f, -2.4f },
-      { 8.3f, 51.3f, 0.0f }, { 8.4f, 51.2f, 0.1f },
+      { 5.4f, 53.4f, -3.0f }, { 5.9f, 53.2f, -2.4f },
+      { 8.3f, 52.3f, 0.0f }, { 8.4f, 52.2f, 0.1f },
       0.42f, 0.43f,  0.3f, 0.3f,  0.f, 0.f,  0.f, 0.f,
       "Mining takes time",
       "Fists take only loose ground; stone, ore and wood need a pickaxe "
@@ -76,8 +79,8 @@ const Shot SHOTS[] = {
     // Навстречу герою: материалы на земле перед камерой сходятся в
     // кирку, и она летит ему в руку.
     { Beat::Crafting, 9.f,
-      { 32.0f, 52.0f, 1.8f }, { 31.6f, 51.8f, 1.5f },
-      { 29.5f, 50.7f, -1.2f }, { 29.5f, 50.7f, -1.1f },
+      { 32.0f, 53.0f, 1.8f }, { 31.6f, 52.8f, 1.5f },
+      { 29.5f, 51.7f, -1.2f }, { 29.5f, 51.7f, -1.1f },
       0.44f, 0.45f,  0.3f, 0.3f,  0.f, 0.f,  0.f, 0.f,
       "Craft from what you gather",
       "No starting kit: sticks fall from leaves, flint from gravel - and "
@@ -85,10 +88,12 @@ const Shot SHOTS[] = {
       "Crafting" },
 
     // Вдоль стола, из-за него и сверху: герой бросает предметы к
-    // камере, за ним — деревня.
+    // камере, за ним — деревня. Панорама кончается до дома у стола
+    // (x 38…45): дальше взгляд упирался в его стену, и камеру
+    // выталкивало вверх скачком.
     { Beat::Items, 9.f,
-      { 31.f, 54.6f, -14.4f }, { 39.5f, 54.6f, -14.4f },
-      { 32.5f, 50.3f, -9.f }, { 41.f, 50.3f, -9.f },
+      { 31.f, 54.6f, -14.4f }, { 35.f, 54.6f, -14.4f },
+      { 32.5f, 51.3f, -9.f }, { 36.5f, 51.3f, -9.f },
       0.46f, 0.47f,  0.3f, 0.3f,  0.f, 0.f,  0.f, 0.f,
       "Every item is a model",
       "Tools, weapons, potions and food are made of small voxels. Loot "
