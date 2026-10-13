@@ -180,7 +180,7 @@ void Presentation::frame(f32 dt) {
 
 physics::RayHit Presentation::target() const {
     if (loading_ || !mining_) return physics::RayHit{};
-    return hero_.targetBlock(*world_);
+    return hero_.mineTarget(*world_);
 }
 
 // ------------------------------------------------------------

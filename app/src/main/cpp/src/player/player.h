@@ -249,6 +249,11 @@ public:
     /// или факел, — не дальше `reach` от точки прицела.
     physics::RayHit targetBlock(world::ChunkManager& world, f32 reach = TARGET_REACH) const;
     static constexpr f32 TARGET_REACH = 5.5f;
+    /// Цель добычи: ближайшее из блока и куста на луче прицела. Куст —
+    /// модель без блока (ChunkManager::bushOnRay): его клетка, грань
+    /// навстречу лучу и тип LEAVES, `bush` — что это куст. Одна цель на
+    /// добычу, рамку и выбор левой кнопки мыши.
+    physics::RayHit mineTarget(world::ChunkManager& world, bool* bush = nullptr) const;
     glm::vec3 aimDir() const { return aimDir_; }
     /// Куда смотрит камера. От первого лица — то же, что прицел; от
     /// третьего прицел выше взгляда на thirdPersonAimRaise.
@@ -491,8 +496,9 @@ private:
     /// Сломать блок `hit` тем, что выбрал plan, и уронить добычу.
     void harvest(world::ChunkManager& world, const physics::RayHit& hit,
                  const items::HarvestPlan& plan);
-    /// Обломать ветку с куста или дерева в клетке `cell` и уронить её.
-    void pullBranch(const glm::ivec3& cell, bool bush);
+    /// Обломать ветку с куста или дерева в клетке `cell` и уронить её у
+    /// грани удара `face`.
+    void pullBranch(const glm::ivec3& cell, const glm::ivec3& face, bool bush);
     /// Ключ случайной добычи с места `cell`: добытчик, такт и место.
     u64 harvestKey(const glm::ivec3& cell) const;
     /// Уронить добычу из середины `centre`; `felled` > 1 — с кроны.

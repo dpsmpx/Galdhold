@@ -4248,6 +4248,19 @@ void testBranchesByHand() {
               std::fabs(t - items::TREE_BRANCH_SECONDS) < 0.1f, m);
         check(mgr.getVoxel(bx, by, bz - 2) == world::TRUNK, "дерево стоит");
         check(pickups(items::ITEM_STICK) == 1, "и упала палка");
+        // Палка — у грани удара, а не в стволе: подбор её достаёт.
+        {
+            bool outside = true;
+            auto& pool = reg.pool<items::ItemPickup>();
+            for (usize i = 0; i < pool.size(); ++i) {
+                const ecs::Entity e = pool.entityAt((u32)i);
+                const auto* tf = reg.get<ecs::Transform>(e);
+                if (!tf) continue;
+                const glm::ivec3 c = glm::ivec3(glm::floor(tf->position));
+                if (mgr.getVoxel(c.x, c.y, c.z) == world::TRUNK) outside = false;
+            }
+            check(outside, "ветка падает у грани удара, а не внутри ствола");
+        }
         // Держат дальше — следующая ветка.
         ev = {};
         for (int i = 0; i < 60 * 3 && !ev.branch; ++i) ev = pl.mine(mgr, false, true, dt);

@@ -916,6 +916,31 @@ physics::RayHit Player::targetBlock(world::ChunkManager& world, f32 reach) const
                                   physics::RayMode::Pick);
 }
 
+physics::RayHit Player::mineTarget(world::ChunkManager& world, bool* bush) const {
+    physics::RayHit hit = targetBlock(world);
+    if (bush) *bush = false;
+    // Куст — модель без блока, луч по блокам его не видит. Ближе блока —
+    // цель он: с него обламывают ветки, и цель зовётся листвой — её звук
+    // и крошка.
+    glm::ivec3 cell{ 0 };
+    f32 dist = 0.f;
+    if (!world.bushOnRay(aimOrigin(), aimDir_, TARGET_REACH, cell, dist) ||
+        (hit.hit && dist >= hit.distance))
+        return hit;
+    hit.hit       = true;
+    hit.block     = cell;
+    hit.blockType = world::LEAVES;
+    hit.distance  = dist;
+    // Грань — навстречу лучу по его главной оси.
+    i32 axis = 0;
+    for (i32 a = 1; a < 3; ++a)
+        if (std::fabs(aimDir_[a]) > std::fabs(aimDir_[axis])) axis = a;
+    hit.normal = glm::ivec3(0);
+    hit.normal[axis] = aimDir_[axis] > 0.f ? -1 : 1;
+    if (bush) *bush = true;
+    return hit;
+}
+
 MineEvents Player::mine(world::ChunkManager& world, bool pressed, bool held, f32 dt) {
     MineEvents ev;
     mining.idle += dt;
@@ -933,26 +958,8 @@ MineEvents Player::mine(world::ChunkManager& world, bool pressed, bool held, f32
     }
     mining.holdTime += dt;
 
-    physics::RayHit hit = targetBlock(world);
-    // Куст — модель без блока, луч по блокам его не видит
-    // (ChunkManager::bushOnRay). Ближе блока — цель он: с него обламывают
-    // ветки, и цель зовётся листвой — её звук и крошка.
-    glm::ivec3 bushCell{ 0 };
-    f32 bushDist = 0.f;
-    const bool onBush = world.bushOnRay(aimOrigin(), aimDir_, TARGET_REACH, bushCell, bushDist) &&
-                        (!hit.hit || bushDist < hit.distance);
-    if (onBush) {
-        hit.hit       = true;
-        hit.block     = bushCell;
-        hit.blockType = world::LEAVES;
-        hit.distance  = bushDist;
-        // Грань — навстречу лучу по его главной оси.
-        i32 axis = 0;
-        for (i32 a = 1; a < 3; ++a)
-            if (std::fabs(aimDir_[a]) > std::fabs(aimDir_[axis])) axis = a;
-        hit.normal = glm::ivec3(0);
-        hit.normal[axis] = aimDir_[axis] > 0.f ? -1 : 1;
-    }
+    bool onBush = false;
+    const physics::RayHit hit = mineTarget(world, &onBush);
     if (!hit.hit) {
         mining.active = false;
         return ev;
@@ -966,10 +973,14 @@ MineEvents Player::mine(world::ChunkManager& world, bool pressed, bool held, f32
     if (hit.block != mining.block || hit.blockType != mining.blockType ||
         mining.idle > MINE_FORGET)
     {
+        // Удержание кнопки не прерывается: держат дальше после добытого
+        // блока или ветки — это не «короткое касание», и подсказка
+        // «держите кнопку» не к месту.
+        const f32 hold = mining.holdTime;
         mining = Mining{};
         mining.block     = hit.block;
         mining.blockType = hit.blockType;
-        mining.holdTime  = dt;
+        mining.holdTime  = hold;
     }
 
     auto* inv = reg_->get<items::Inventory>(entity_);
@@ -1012,7 +1023,7 @@ MineEvents Player::mine(world::ChunkManager& world, bool pressed, bool held, f32
 
     if (mining.progress >= 1.f || seconds <= MINE_INSTANT) {
         if (branch) {
-            pullBranch(hit.block, onBush);
+            pullBranch(hit.block, hit.normal, onBush);
             ev.branch    = true;
             ev.blockType = world::LEAVES;
         } else {
@@ -1053,10 +1064,12 @@ void Player::dropHarvest(const glm::vec3& centre, const std::vector<items::ItemS
     }
 }
 
-void Player::pullBranch(const glm::ivec3& cell, bool bush) {
+void Player::pullBranch(const glm::ivec3& cell, const glm::ivec3& face, bool bush) {
     std::vector<items::ItemStack> drops;
     items::branchDrops(bush, drops, harvestKey(cell));
-    dropHarvest(glm::vec3(cell) + glm::vec3(0.5f), drops, 1);
+    // Ветка падает у грани удара: из середины ствола — он стоит —
+    // подбор её не достал бы.
+    dropHarvest(glm::vec3(cell) + glm::vec3(0.5f) + glm::vec3(face) * 0.6f, drops, 1);
 }
 
 void Player::harvest(world::ChunkManager& world, const physics::RayHit& hit,

@@ -3842,7 +3842,7 @@ struct Engine final : platform::App {
             // и рамка обещала бы действие, которого нет.
             const bool aiming = !player->dead &&
                                 (!ui || (!ui->atMainMenu && ui->screen == ui::Screen::Hud));
-            const physics::RayHit hit = aiming ? player->targetBlock(*world)
+            const physics::RayHit hit = aiming ? player->mineTarget(*world)
                                                : physics::RayHit{};
             const render::ParticleBudget budget =
                 render::particleBudget(effectiveGraphics().particles);
@@ -4008,7 +4008,9 @@ struct Engine final : platform::App {
             }
             // Свободный курсор — палец: им жмут интерфейс.
             if (!window_.mouseCaptured()) return false;
-            const bool aimed = player && world && player->targetBlock(*world).hit;
+            // Цель добычи — и блок, и куст: по кусту левая кнопка ломает
+            // ветки, а не машет впустую.
+            const bool aimed = player && world && player->mineTarget(*world).hit;
             mouseLeftBtn_ = controls::leftClickAction(enemyInReach(), aimed) ==
                                     controls::LeftClick::Break
                                 ? btnBreak_ : btnAttack_;
