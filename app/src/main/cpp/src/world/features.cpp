@@ -2259,7 +2259,9 @@ void stampTreeDungeon(Chunk& c, const FeatureContext& ctx, const structs::Layout
             for (i32 y = fy; y < fy + TOP_ROOM; ++y) putWorld(c, wx, y, wz, AIR, true);
             if (!floorHole(sh, topDy - 1, dx, dz)) putWorld(c, wx, fy - 1, wz, PLANK, true);
         }
-    put(cx, fy + 1, cz, LANTERN, true);
+    // Фонарь — под потолком зала: на высоте головы посреди арены в
+    // него упирались и игрок, и босс.
+    put(cx, fy + TOP_ROOM - 1, cz, LANTERN, true);
 
     // ---- Лестница ----
     for (i32 wz = z0; wz <= z1; ++wz)
