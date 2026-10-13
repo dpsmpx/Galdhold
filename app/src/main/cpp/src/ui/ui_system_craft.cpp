@@ -4,6 +4,7 @@
  */
 #include "ui_system_internal.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>

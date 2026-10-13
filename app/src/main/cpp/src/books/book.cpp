@@ -12,7 +12,10 @@
 #include "../items/item_def.h"
 #include "../items/tools.h"
 #include <cstdio>
+#include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace books {
 
