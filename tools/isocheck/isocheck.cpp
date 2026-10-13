@@ -14,6 +14,8 @@
  *   ./tools/isocheck/run.sh
  *   ./tools/isocheck/run.sh --size 100 --view 2 --px 12
  *   ./tools/isocheck/run.sh --all-views --no-nature
+ *   ./tools/isocheck/run.sh --at village --size 120   # ближайшая деревня
+ *   ./tools/isocheck/run.sh --at tree --size 80       # дерево-подземелье
  *
  * Растения и мелкие природные вещи рисуются по умолчанию, тем же
  * путём, что в игре. --no-nature выключает их: такой снимок обязан
@@ -29,6 +31,7 @@
 #include "platform/dir_assets.h"
 #include "render/flora_models.h"
 #include "core/job_system.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstdarg>
 #include <cstring>
@@ -94,6 +97,10 @@ int main(int argc, char** argv) {
     // не построен, и тёплая — как при выходе из игры, когда чанки
     // вокруг игрока давно в памяти.
     bool worldPreview = false;
+    // Снимок места (ROADMAP «Генераторы структур и дерево-данж», шаг 10):
+    // середина области — ближайшая к началу мира деревня (колодец) или
+    // дерево-подземелье, по тем же запросам, что у игры.
+    const char* at = nullptr;
 
     for (int i = 1; i < argc; ++i) {
         auto next = [&](const char* d) { return i + 1 < argc ? argv[++i] : d; };
@@ -109,6 +116,37 @@ int main(int argc, char** argv) {
         }
         else if (!std::strcmp(argv[i], "--no-nature")) nature = false;
         else if (!std::strcmp(argv[i], "--world-preview")) worldPreview = true;
+        else if (!std::strcmp(argv[i], "--at")) at = next("");
+    }
+    if (at) {
+        const bool village = !std::strcmp(at, "village"), tree = !std::strcmp(at, "tree");
+        if (!village && !tree) {
+            std::printf("isocheck: --at — village или tree, а не «%s»\n", at);
+            return 1;
+        }
+        const world::TerrainGenerator gen(seed);
+        bool found = false;
+        for (i32 r = 0; r < 24 && !found; ++r)
+            for (i32 a = -r; a <= r && !found; ++a)
+                for (i32 b = -r; b <= r && !found; ++b) {
+                    if (std::max(std::abs(a), std::abs(b)) != r) continue;
+                    glm::ivec3 c{ 0 };
+                    if (village) {
+                        const world::VillageSite v = world::villageAt(a, b, seed, &gen);
+                        found = v.exists;
+                        c = v.center;
+                    } else {
+                        const world::DungeonSite t = world::treeDungeonAt(a, b, seed, &gen);
+                        found = t.exists;
+                        c = t.center;
+                    }
+                    if (found) { posX = (f32)c.x + 0.5f; posZ = (f32)c.z + 0.5f; }
+                }
+        if (!found) {
+            std::printf("isocheck: --at %s — в 24 ячейках от начала мира не нашлось\n", at);
+            return 1;
+        }
+        std::printf("isocheck: --at %s — середина (%.1f, %.1f)\n", at, (double)posX, (double)posZ);
     }
 
     int layerMsgs = 0;

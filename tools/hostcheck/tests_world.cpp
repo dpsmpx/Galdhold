@@ -4537,6 +4537,19 @@ void testTreeDungeonIsClimbable() {
     };
     auto solid = [&](i32 wx, i32 wy, i32 wz) { return world::blocks().isSolid(at(wx, wy, wz)); };
 
+    // ---- Тот же мир — то же дерево ----
+    //
+    // Чанк с осью дерева, построенный заново, — блок в блок прежний:
+    // облик — от зерна дерева, а не от того, кто и когда спрашивает.
+    {
+        auto again = std::make_unique<world::Chunk>();
+        again->coord = { cx >> 5, 0, cz >> 5 };
+        world::computeChunkColumns(gen, cx >> 5, cz >> 5, cols);
+        world::generateChunkVoxels(*again, gen, cols.data(), SEED);
+        const auto& first = chunks.at({ cx >> 5, cz >> 5 });
+        check(again->voxels == first->voxels, "чанк дерева, построенный заново, — тот же");
+    }
+
     // ---- Ствол есть, и он полый ----
     {
         int wall = 0;

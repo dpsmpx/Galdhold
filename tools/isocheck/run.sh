@@ -11,6 +11,8 @@
 #   ./tools/isocheck/run.sh
 #   ./tools/isocheck/run.sh --all-views --size 100 --px 12
 #   ./tools/isocheck/run.sh --all-views --no-nature   # голый ландшафт, как раньше
+#   ./tools/isocheck/run.sh --at village --size 120   # ближайшая деревня
+#   ./tools/isocheck/run.sh --at tree --size 80       # дерево-подземелье
 # ============================================================
 set -eu
 
