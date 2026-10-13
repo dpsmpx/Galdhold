@@ -15,9 +15,22 @@
 #include <string>
 #include <vector>
 
+namespace {
+
+/// Русский — на время проверки, после неё — прежний язык: проверки
+/// дальше ждут английский по умолчанию (бой ждал «Wolf», а получал
+/// «Волк»).
+struct RussianForTest {
+    config::Language was = config::L().language();
+    RussianForTest() { config::L().setLanguage(config::Language::Russian); }
+    ~RussianForTest() { config::L().setLanguage(was); }
+};
+
+} // namespace
+
 void testBooks() {
     group("книги: из файла и собранные кодом, библиотека, прилавок");
-    config::L().setLanguage(config::Language::Russian);
+    const RussianForTest ru;
     char m[192];
 
     // ---- 1. Книга рецептов описана файлом и знает свой предмет ----
@@ -154,7 +167,7 @@ void testBooks() {
 
 void testBookScreens() {
     group("книги на экране: разворот, полка в паузе, ремесло сеткой");
-    config::L().setLanguage(config::Language::Russian);
+    const RussianForTest ru;
     char m[192];
 
     auto seenOn = [](UiRig& rig) {
@@ -246,6 +259,9 @@ void testBookScreens() {
         inv->addItem(items::ITEM_WOOD, 12);
         inv->addItem(items::ITEM_STICK, 8);
         inv->addItem(items::ITEM_FLINT, 6);
+        // Лыко из листвы: без него кремнёвых не сделать, а без топора —
+        // палок и досок; иначе сделать сейчас нечего вовсе.
+        inv->addItem(items::ITEM_LEAVES, 4);
         rig.frame();
         crafting::CraftContext ctx{};
         ctx.inventory = inv;

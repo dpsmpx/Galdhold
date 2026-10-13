@@ -1130,14 +1130,18 @@ void testScrollFling() {
     // Тем путём, каким приходит палец: `routeTouch` и кадры UI. В сетке
     // — только то, что можно сделать сейчас (решение автора 13 октября
     // 2026), поэтому сумка — с запасом всего, что просят рецепты у
-    // наковальни и на ходу, и уровень — с запасом.
+    // наковальни и на ходу, и уровень — с запасом. Такая сетка на
+    // обычном экране влезает целиком; листается она там, где холст не
+    // влез (Р16): плотный экран и крупный масштаб интерфейса — клеток в
+    // ряду меньше, рядов на экране меньше.
     {
         world::blocks();
         items::items();
         const config::Settings savedCfg = config::settingsConst();
         config::settings() = config::Settings{};
+        config::settings().uiScale = 1.30f;
 
-        constexpr i32 W = 1280, H = 720, DPI = 320;
+        constexpr i32 W = 1280, H = 720, DPI = 480;
         ecs::Registry reg;
         player::Player pl;
         pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
@@ -7151,7 +7155,12 @@ void testRoughEdgesSmoothed() {
         check(firstStation > 0, "в реестре есть и ручные рецепты, и рецепты станков");
 
         UiRig rig(2400, 1080, 420);
-        if (auto* inv = rig.pl.inventory()) inv->addItem(items::ITEM_WOOD, 12);
+        // В сетке — только то, что можно сделать сейчас: брёвна и топор
+        // (палки и доски тешут им).
+        if (auto* inv = rig.pl.inventory()) {
+            inv->addItem(items::ITEM_WOOD, 12);
+            inv->addItem(items::simplestTool(world::Tool::Axe, 1), 1);
+        }
         rig.sys.screen = ui::Screen::Crafting;
         rig.sys.selectedRecipeIdx = 0;
         const auto hand = seenOn(rig);
