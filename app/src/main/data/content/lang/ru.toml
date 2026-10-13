@@ -612,6 +612,7 @@
 "Needs %s or better" = "Нужно: %s или лучше"
 "This can't be mined" = "Это не добыть"
 "Hold the button to mine" = "Держите кнопку, чтобы добыть блок"
+"Branches break off by hand; fell the trunk with an axe" = "Ветки ломают руками, а ствол рубят топором"
 "Inventory full" = "Сумка полна"
 "No space for output" = "Некуда положить готовое"
 # ---- Месяцы в списке сохранений ----

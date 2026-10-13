@@ -528,6 +528,8 @@ struct Engine final : platform::App {
 
     /// Подсказку «добывают удержанием» показывали: один раз за сессию.
     bool mineHoldHintShown_ = false;
+    /// Первая ветка рукой: сказать, что ствол валит топор.
+    bool branchHintShown_ = false;
     /// Подобранное за кадр — для строки «+3 Камень».
     std::vector<items::PickedUp> pickedUp_;
 
@@ -3504,6 +3506,12 @@ struct Engine final : platform::App {
             }
             // Ткнул и отпустил — блок не поддался. Добывают
             // удержанием, и сказать об этом надо один раз.
+            // Первая ветка — и слово, откуда берут остальное дерево.
+            if (me.branch && ui && !branchHintShown_) {
+                branchHintShown_ = true;
+                ui->notify(cfg::tr("Branches break off by hand; fell the trunk with an axe"),
+                           ui::theme::NotifyPriority::Normal);
+            }
             if (me.shortTap && ui && !mineHoldHintShown_) {
                 mineHoldHintShown_ = true;
                 ui->notify(cfg::tr("Hold the button to mine"),

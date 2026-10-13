@@ -247,6 +247,7 @@ void testHarvestRules();
 void testResourcesReachable();
 void testLeavesAreMaterial();
 void testMiningTakesTime();
+void testBranchesByHand();
 void testDurabilityAndRepair();
 void testPickupReadability();
 void testBlockOutline();
@@ -592,6 +593,7 @@ int main(int argc, char** argv) {
     RUN(testResourcesReachable);
     RUN(testLeavesAreMaterial);
     RUN(testMiningTakesTime);
+    RUN(testBranchesByHand);
     RUN(testDurabilityAndRepair);
     RUN(testPickupReadability);
     RUN(testBlockOutline);

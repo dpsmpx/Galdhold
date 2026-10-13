@@ -198,6 +198,10 @@ struct MineEvents {
     bool       broke    = false;   ///< блок добыт
     bool       refused  = false;   ///< нажали, но взять нечем
     bool       shortTap = false;   ///< ткнули и отпустили — надо держать
+    /// Обломана ветка — с куста или с дерева, которое нечем рубить
+    /// (решение автора 13 октября 2026); растение стоит. broke тоже
+    /// выставлен: звук и крошка — листвы.
+    bool       branch   = false;
     u16        needTool = 0;       ///< чего не хватает (ITEM_NONE — не берётся ничем)
     glm::ivec3 block{0};
     glm::ivec3 face{0};            ///< грань, по которой бьют (наружу)
@@ -243,7 +247,8 @@ public:
 
     /// Блок под прицелом: первый, который можно выбрать, — твёрдый
     /// или факел, — не дальше `reach` от точки прицела.
-    physics::RayHit targetBlock(world::ChunkManager& world, f32 reach = 5.5f) const;
+    physics::RayHit targetBlock(world::ChunkManager& world, f32 reach = TARGET_REACH) const;
+    static constexpr f32 TARGET_REACH = 5.5f;
     glm::vec3 aimDir() const { return aimDir_; }
     /// Куда смотрит камера. От первого лица — то же, что прицел; от
     /// третьего прицел выше взгляда на thirdPersonAimRaise.
@@ -486,6 +491,13 @@ private:
     /// Сломать блок `hit` тем, что выбрал plan, и уронить добычу.
     void harvest(world::ChunkManager& world, const physics::RayHit& hit,
                  const items::HarvestPlan& plan);
+    /// Обломать ветку с куста или дерева в клетке `cell` и уронить её.
+    void pullBranch(const glm::ivec3& cell, bool bush);
+    /// Ключ случайной добычи с места `cell`: добытчик, такт и место.
+    u64 harvestKey(const glm::ivec3& cell) const;
+    /// Уронить добычу из середины `centre`; `felled` > 1 — с кроны.
+    void dropHarvest(const glm::vec3& centre, const std::vector<items::ItemStack>& drops,
+                     u32 felled);
 
     /// Износить то, чем добыт блок или нанесён удар, и заметить
     /// поломку или близкий её край.

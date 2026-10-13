@@ -65,6 +65,14 @@ public:
     const TerrainGenerator& generator() const {
         return static_cast<const TerrainSource&>(source()).generator();
     }
+
+    /// Куст на луче (решение автора 13 октября 2026: ветки с куста —
+    /// рукой). Куст — модель без блока, и луч по блокам его не видит: он
+    /// ищется в записях растений загруженных чанков, по коробке модели.
+    /// Ближайший не дальше maxDist; cell — блок, в котором он стоит,
+    /// dist — до входа луча в коробку. `dir` — единичный.
+    bool bushOnRay(const glm::vec3& origin, const glm::vec3& dir, f32 maxDist,
+                   glm::ivec3& cell, f32& dist) const;
 };
 
 } // namespace world

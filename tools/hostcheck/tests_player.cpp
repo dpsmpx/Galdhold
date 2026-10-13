@@ -3956,9 +3956,12 @@ void testResourcesReachable() {
     char m[200];
 
     std::vector<bool> have(items::ITEM_MAX_DEFS, false);
-    // Природные блоки, которые есть в мире.
+    // Природные блоки, которые есть в мире. Листвы-блока среди них нет:
+    // крона дерева и куст — модели (world/flora_types.h); с них — ветки
+    // рукой (items::branchDrops, ниже). Пока листва числилась здесь,
+    // проверка не видела, что первой палки в мире не достать.
     const u16 natural[] = { world::DIRT, world::GRASS, world::DRY_GRASS, world::SAND,
-                            world::GRAVEL, world::SNOW, world::ICE, world::LEAVES,
+                            world::GRAVEL, world::SNOW, world::ICE,
                             world::TRUNK, world::STONE, world::IRON_ORE, world::GOLD_ORE,
                             world::CACTUS_CORE };
     // Мирные звери — кулаком.
@@ -3975,6 +3978,14 @@ void testResourcesReachable() {
     auto run = [&](bool stations) {
         for (bool grew = true; grew; ) {
             grew = false;
+            // Ветки рукой — с дерева и с куста (решение автора 13 октября 2026).
+            for (bool bush : { false, true })
+                for (int k = 0; k < 64; ++k) {
+                    std::vector<items::ItemStack> out;
+                    items::branchDrops(bush, out, (u64)k);
+                    for (const auto& st : out)
+                        if (!have[st.itemId]) { have[st.itemId] = true; grew = true; }
+                }
             for (u16 b : natural) {
                 if (!canHarvest(b)) continue;
                 for (int k = 0; k < 64; ++k) {
@@ -4157,6 +4168,166 @@ void testMiningTakesTime() {
         }
     }
     jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Ветки рукой (решение автора 13 октября 2026): с дерева, пока нечем
+// рубить, и с куста — палка и иногда листья, растение стоит. Палок
+// иначе было не достать: деревья и кусты — модели без блоков листвы.
+// ------------------------------------------------------------
+void testBranchesByHand() {
+    group("ветки: рукой с дерева и куста, ствол — топором");
+
+    world::blocks();
+    items::items();
+    char m[200];
+
+    // Что даёт ветка: палку всегда, листья — иногда.
+    {
+        u32 sticks = 0, leaves = 0, other = 0;
+        for (bool bush : { false, true })
+            for (u64 k = 0; k < 200; ++k) {
+                std::vector<items::ItemStack> out;
+                items::branchDrops(bush, out, k);
+                for (const auto& st : out) {
+                    if (st.itemId == items::ITEM_STICK) sticks += st.count;
+                    else if (st.itemId == items::ITEM_LEAVES) leaves += st.count;
+                    else ++other;
+                }
+            }
+        std::snprintf(m, sizeof(m), "400 веток: палок %u, листьев %u", sticks, leaves);
+        check(sticks == 400 && leaves > 100 && leaves < 300 && other == 0, m);
+    }
+
+    jobs::gJobs.start(2);
+    {
+        world::ChunkManager mgr(0x3171EULL, 2);
+        bool ready = false;
+        for (int i = 0; i < 500 && !ready; ++i) {
+            mgr.update({ 8.f, 70.f, 8.f });
+            ready = mgr.isReadyAt(8, 8);
+            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        check(ready, "чанк сгенерирован");
+        if (!ready) { jobs::gJobs.stop(); return; }
+
+        ecs::Registry reg;
+        player::Player pl;
+        const i32 surf = mgr.generator().surfaceHeight(8, 8);
+        pl.init(reg, glm::vec3(8.5f, (f32)surf + 4.f, 8.5f));
+        pl.cameraMode = player::CameraMode::FirstPerson;
+        const glm::vec3 eye = pl.aimOrigin();
+        const i32 bx = (i32)std::floor(eye.x), by = (i32)std::floor(eye.y),
+                  bz = (i32)std::floor(eye.z);
+        mgr.setVoxel(bx, by, bz - 1, world::AIR);
+        mgr.setVoxel(bx, by, bz - 2, world::TRUNK);
+
+        auto pickups = [&](u16 item) {
+            u32 n = 0;
+            auto& pool = reg.pool<items::ItemPickup>();
+            for (usize i = 0; i < pool.size(); ++i) {
+                const auto* p = pool.get(pool.entityAt((u32)i));
+                if (p && p->stack.itemId == item) n += p->stack.count;
+            }
+            return n;
+        };
+
+        // Пустыми руками по стволу: ветка, а дерево стоит.
+        const f32 dt = 1.f / 60.f;
+        player::MineEvents ev;
+        f32 t = 0.f;
+        bool refused = false;
+        for (int i = 0; i < 60 * 3 && !ev.branch; ++i) {
+            ev = pl.mine(mgr, i == 0, true, dt);
+            refused |= ev.refused;
+            t += dt;
+        }
+        std::snprintf(m, sizeof(m), "рукой по стволу — ветка за %.2f с (нужно %.2f)", (double)t,
+                      (double)items::TREE_BRANCH_SECONDS);
+        check(ev.branch && ev.broke && !refused &&
+              std::fabs(t - items::TREE_BRANCH_SECONDS) < 0.1f, m);
+        check(mgr.getVoxel(bx, by, bz - 2) == world::TRUNK, "дерево стоит");
+        check(pickups(items::ITEM_STICK) == 1, "и упала палка");
+        // Держат дальше — следующая ветка.
+        ev = {};
+        for (int i = 0; i < 60 * 3 && !ev.branch; ++i) ev = pl.mine(mgr, false, true, dt);
+        check(ev.branch && pickups(items::ITEM_STICK) == 2, "держат дальше — ещё ветка");
+        pl.mine(mgr, false, false, 5.f);
+
+        // С топором ствол валится, как и прежде.
+        pl.inventory()->addItem(items::ITEM_FLINT_HATCHET, 1);
+        ev = {};
+        for (int i = 0; i < 60 * 10 && !ev.broke; ++i) ev = pl.mine(mgr, i == 0, true, dt);
+        check(ev.broke && !ev.branch && mgr.getVoxel(bx, by, bz - 2) == world::AIR,
+              "с топором дерево валится");
+    }
+    jobs::gJobs.stop();
+
+    // Куст — модель без блока: луч по блокам его не видит, его находит
+    // ChunkManager::bushOnRay по записям растений.
+    {
+        constexpr u64 SEED = 0xB05B;
+        world::ChunkManager mgr(SEED, 1);
+        const auto& gen = mgr.generator();
+        std::vector<world::TerrainGenerator::Column> cols;
+        bool found = false;
+        glm::ivec3 bush{ 0 };
+        for (i32 r = 0; r < 12 && !found; ++r)
+            for (i32 cz = -r; cz <= r && !found; ++cz)
+                for (i32 cx = -r; cx <= r && !found; ++cx) {
+                    if (std::max(std::abs(cx), std::abs(cz)) != r) continue;
+                    auto ch = std::make_unique<world::Chunk>();
+                    ch->coord = { cx, 0, cz };
+                    world::computeChunkColumns(gen, cx, cz, cols);
+                    world::generateChunkVoxels(*ch, gen, cols.data(), SEED);
+                    // Куст без соседей в трёх блоках и не у края чанка:
+                    // луч к нему не заденет чужой.
+                    auto bushy = [](world::FloraKind k) {
+                        return k == world::FloraKind::Bush || k == world::FloraKind::DryBush;
+                    };
+                    for (const auto& f : ch->flora) {
+                        if (f.kind != world::FloraKind::Bush || f.lx < 4 || f.lx > 27 ||
+                            f.lz < 4 || f.lz > 27) continue;
+                        bool alone = true;
+                        for (const auto& o : ch->flora)
+                            if (&o != &f && bushy(o.kind) && std::abs((i32)o.lx - (i32)f.lx) <= 3 &&
+                                std::abs((i32)o.lz - (i32)f.lz) <= 3) alone = false;
+                        if (!alone) continue;
+                        bush = { cx * world::CHUNK_SIZE + f.lx, f.y, cz * world::CHUNK_SIZE + f.lz };
+                        found = true;
+                        break;
+                    }
+                }
+        check(found, "куст в мире нашёлся");
+        if (!found) return;
+
+        jobs::gJobs.start(2);
+        const glm::vec3 at{ (f32)bush.x + 0.5f, (f32)bush.y + 1.f, (f32)bush.z + 0.5f };
+        bool ready = false;
+        for (int i = 0; i < 800 && !ready; ++i) {
+            mgr.update(at);
+            ready = mgr.isReadyAt(bush.x, bush.z) && mgr.pendingJobs() == 0;
+            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        check(ready, "чанк куста загружен");
+        if (ready) {
+            const glm::vec3 from{ (f32)bush.x + 0.5f, (f32)bush.y + 0.5f, (f32)bush.z - 2.5f };
+            glm::ivec3 cell{ 0 };
+            f32 dist = 0.f;
+            const bool hit = mgr.bushOnRay(from, { 0.f, 0.f, 1.f }, 5.5f, cell, dist);
+            std::snprintf(m, sizeof(m), "луч на куст в (%d, %d, %d) — %s на %.2f", bush.x, bush.y,
+                          bush.z, hit ? "попал" : "мимо", (double)dist);
+            // Луч начат в 2,5 блока перед клеткой куста, а коробка куста
+            // (0,8 от середины клетки) выступает из клетки на 0,3: до неё 2,2.
+            check(hit && cell == bush && std::fabs(dist - 2.2f) < 0.05f, m);
+            check(!mgr.bushOnRay(from + glm::vec3(0.f, 2.f, 0.f), { 0.f, 0.f, 1.f }, 5.5f, cell, dist),
+                  "луч над кустом — мимо");
+            check(!mgr.bushOnRay(from, { 0.f, 0.f, -1.f }, 5.5f, cell, dist) ||
+                      cell != bush,
+                  "луч от куста — не в него");
+        }
+        jobs::gJobs.stop();
+    }
 }
 
 // ------------------------------------------------------------

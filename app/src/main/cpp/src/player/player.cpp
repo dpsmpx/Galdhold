@@ -933,7 +933,26 @@ MineEvents Player::mine(world::ChunkManager& world, bool pressed, bool held, f32
     }
     mining.holdTime += dt;
 
-    const physics::RayHit hit = targetBlock(world);
+    physics::RayHit hit = targetBlock(world);
+    // Куст — модель без блока, луч по блокам его не видит
+    // (ChunkManager::bushOnRay). Ближе блока — цель он: с него обламывают
+    // ветки, и цель зовётся листвой — её звук и крошка.
+    glm::ivec3 bushCell{ 0 };
+    f32 bushDist = 0.f;
+    const bool onBush = world.bushOnRay(aimOrigin(), aimDir_, TARGET_REACH, bushCell, bushDist) &&
+                        (!hit.hit || bushDist < hit.distance);
+    if (onBush) {
+        hit.hit       = true;
+        hit.block     = bushCell;
+        hit.blockType = world::LEAVES;
+        hit.distance  = bushDist;
+        // Грань — навстречу лучу по его главной оси.
+        i32 axis = 0;
+        for (i32 a = 1; a < 3; ++a)
+            if (std::fabs(aimDir_[a]) > std::fabs(aimDir_[axis])) axis = a;
+        hit.normal = glm::ivec3(0);
+        hit.normal[axis] = aimDir_[axis] > 0.f ? -1 : 1;
+    }
     if (!hit.hit) {
         mining.active = false;
         return ev;
@@ -955,10 +974,13 @@ MineEvents Player::mine(world::ChunkManager& world, bool pressed, bool held, f32
 
     auto* inv = reg_->get<items::Inventory>(entity_);
     const auto* hand = reg_->get<combat::EquippedWeapon>(entity_);
-    const items::HarvestPlan plan = inv
+    const items::HarvestPlan plan = inv && !onBush
         ? items::planHarvest(*inv, hand, hit.blockType)
         : items::HarvestPlan{};
-    if (!plan.possible) {
+    // Ветки рукой (решение автора 13 октября 2026): с куста и с дерева,
+    // которое нечем рубить. Растение стоит, ствол валит только топор.
+    const bool branch = onBush || (hit.blockType == world::TRUNK && !plan.possible);
+    if (!plan.possible && !branch) {
         // Нечем. Говорим об этом один раз — на нажатии, а не каждый
         // кадр удержания.
         mining.active   = false;
@@ -971,13 +993,16 @@ MineEvents Player::mine(world::ChunkManager& world, bool pressed, bool held, f32
         return ev;
     }
 
+    const f32 seconds = !branch ? plan.seconds
+                      : onBush   ? items::BUSH_BRANCH_SECONDS
+                                 : items::TREE_BRANCH_SECONDS;
     mining.active   = true;
     mining.idle     = 0.f;
-    mining.seconds  = plan.seconds;
-    mining.toolItem = plan.toolItem;
+    mining.seconds  = seconds;
+    mining.toolItem = branch ? items::ITEM_NONE : plan.toolItem;
     // Сменили инструмент посреди удара — набитая ДОЛЯ сохраняется,
     // остаток идёт уже с новой скоростью.
-    mining.progress += dt / std::max(plan.seconds, 1e-3f);
+    mining.progress += dt / std::max(seconds, 1e-3f);
 
     mining.hitTimer -= dt;
     if (mining.hitTimer <= 0.f) {
@@ -985,8 +1010,14 @@ MineEvents Player::mine(world::ChunkManager& world, bool pressed, bool held, f32
         mining.hitTimer = MINE_HIT_PERIOD;
     }
 
-    if (mining.progress >= 1.f || plan.seconds <= MINE_INSTANT) {
-        harvest(world, hit, plan);
+    if (mining.progress >= 1.f || seconds <= MINE_INSTANT) {
+        if (branch) {
+            pullBranch(hit.block, onBush);
+            ev.branch    = true;
+            ev.blockType = world::LEAVES;
+        } else {
+            harvest(world, hit, plan);
+        }
         ev.broke = true;
         ev.hit   = false;
         const f32 hold = mining.holdTime;
@@ -996,6 +1027,36 @@ MineEvents Player::mine(world::ChunkManager& world, bool pressed, bool held, f32
         mining.holdTime = hold;
     }
     return ev;
+}
+
+u64 Player::harvestKey(const glm::ivec3& cell) const {
+    // Ключ — добытчик, такт и место блока: одно и то же место в разные
+    // такты даёт разное, а один и тот же удар — одно и то же у всех.
+    const u64 where = ((u64)(u32)cell.x << 40) ^ ((u64)(u32)cell.y << 20) ^ (u64)(u32)cell.z;
+    return reg_ ? sim::randomKey(reg_->sim().seed, content::RAND_HARVEST,
+                                 reg_->stableId(entity_), reg_->sim().tick, where)
+                : where;
+}
+
+void Player::dropHarvest(const glm::vec3& centre, const std::vector<items::ItemStack>& drops,
+                         u32 felled) {
+    if (!reg_) return;
+    for (usize i = 0; i < drops.size(); ++i) {
+        // Каждая доля добычи — своим прыжком: горсть из трёх
+        // предметов, упавших в одну точку, читалась одним.
+        const f32 a = (f32)i * 2.39996f;
+        const f32 spread = i > 0 ? 0.9f : 0.f;
+        const glm::vec3 v{ std::cos(a) * spread, 2.2f, std::sin(a) * spread };
+        // Со срубленного дерева крона падает сверху, а не из пня.
+        const glm::vec3 at = centre + glm::vec3(0.f, i > 0 && felled > 1 ? 1.f : 0.f, 0.f);
+        items::spawnPickup(*reg_, at, drops[i], v);
+    }
+}
+
+void Player::pullBranch(const glm::ivec3& cell, bool bush) {
+    std::vector<items::ItemStack> drops;
+    items::branchDrops(bush, drops, harvestKey(cell));
+    dropHarvest(glm::vec3(cell) + glm::vec3(0.5f), drops, 1);
 }
 
 void Player::harvest(world::ChunkManager& world, const physics::RayHit& hit,
@@ -1010,27 +1071,8 @@ void Player::harvest(world::ChunkManager& world, const physics::RayHit& hit,
     // Подбирается она сама — лежащее рядом подтягивается к игроку
     // (items::updatePickups).
     std::vector<items::ItemStack> drops;
-    // Ключ — добытчик, такт и место блока: одно и то же место в разные
-    // такты даёт разное, а один и тот же удар — одно и то же у всех.
-    const u64 where = ((u64)(u32)hit.block.x << 40) ^ ((u64)(u32)hit.block.y << 20) ^
-                      (u64)(u32)hit.block.z;
-    const u64 key = reg_ ? sim::randomKey(reg_->sim().seed, content::RAND_HARVEST,
-                                          reg_->stableId(entity_), reg_->sim().tick, where)
-                         : where;
-    items::harvestDrops(hit.blockType, felled, drops, key);
-    const glm::vec3 centre{ (f32)hit.block.x + 0.5f,
-                            (f32)hit.block.y + 0.5f,
-                            (f32)hit.block.z + 0.5f };
-    for (usize i = 0; i < drops.size(); ++i) {
-        // Каждая доля добычи — своим прыжком: горсть из трёх
-        // предметов, упавших в одну точку, читалась одним.
-        const f32 a = (f32)i * 2.39996f;
-        const f32 spread = i > 0 ? 0.9f : 0.f;
-        const glm::vec3 v{ std::cos(a) * spread, 2.2f, std::sin(a) * spread };
-        // Со срубленного дерева крона падает сверху, а не из пня.
-        const glm::vec3 at = centre + glm::vec3(0.f, i > 0 && felled > 1 ? 1.f : 0.f, 0.f);
-        items::spawnPickup(*reg_, at, drops[i], v);
-    }
+    items::harvestDrops(hit.blockType, felled, drops, harvestKey(hit.block));
+    dropHarvest(glm::vec3(hit.block) + glm::vec3(0.5f), drops, felled);
 
     // Инструмент изнашивается блоком, который он взял. Рука — нет.
     if (plan.toolItem == items::ITEM_NONE) return;
