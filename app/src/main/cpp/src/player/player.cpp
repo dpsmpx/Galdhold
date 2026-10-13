@@ -550,7 +550,8 @@ void Player::updateImpl(world::ChunkManager& world,
     // От третьего лица прицел выше середины экрана (CROSSHAIR_RAISE):
     // луч прицела — луч камеры через него. Камера висит позади точки
     // на высоте thirdPersonHeight — на thirdPersonDistance, а у стены
-    // ближе (physics::cameraBoom, то же правило, что у камеры); луч
+    // ближе: там, где камера участника стоит (PlayerInput::cameraBoom),
+    // а не знаем — по physics::cameraBoom, тому же правилу; луч
     // через поднятый прицел повёрнут вверх на угол и на глубине игрока
     // проходит выше этой точки на дальность · tg(угла) — оттуда он и
     // начинается.
@@ -567,7 +568,11 @@ void Player::updateImpl(world::ChunkManager& world,
         aimDir_ = lookDir_ * std::cos(raise) + up * std::sin(raise);
         const glm::vec3 pivot = controller.state().position +
                                 glm::vec3(0.f, thirdPersonHeight, 0.f);
-        const f32 boom = physics::cameraBoom(world, pivot, -lookDir_, thirdPersonDistance);
+        // Стрела — там, где камера участника стоит на самом деле (она
+        // отходит от стены плавно); не знаем — по стене.
+        const f32 boom = input.cameraBoom >= 0.f
+                       ? input.cameraBoom
+                       : physics::cameraBoom(world, pivot, -lookDir_, thirdPersonDistance);
         aimLift_ = up * (boom * std::tan(raise));
     }
 

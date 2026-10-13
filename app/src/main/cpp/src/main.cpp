@@ -3250,6 +3250,9 @@ struct Engine final : platform::App {
         c.move  = touch.moveAxis();
         c.yaw   = cameraYawPitch.x;
         c.pitch = cameraYawPitch.y;
+        // Прицел поднимается по стреле, на которой камера стоит
+        // (PlayerCommand::cameraBoom).
+        c.cameraBoom = render ? render->camera().thirdPersonBoom() : -1.f;
         if (touch.isButtonHeld(btnJump_))   c.held |= player::HOLD_JUMP;
         if (touch.isButtonHeld(btnAttack_)) c.held |= player::HOLD_ATTACK;
         if (touch.isButtonHeld(btnBlock_))  c.held |= player::HOLD_BLOCK;

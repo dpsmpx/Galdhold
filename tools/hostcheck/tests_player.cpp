@@ -4860,6 +4860,44 @@ void testThirdPersonCrosshairRaised() {
             cam.followTarget(world, cam.forward(), frame);
             check(std::fabs(glm::length(cam.position() - pivot) - 5.5f) < 0.05f,
                   "из первого лица в третье — сразу на свою дальность");
+
+            // Приблизили колесом с 10 м до 3, а между ними стена: стрела
+            // ещё длиннее новой дальности, и луч обязан видеть стену и
+            // там — иначе камера на полсекунды въезжала в неё.
+            cam.setFirstPerson(true);
+            cam.followTarget(world, cam.forward(), frame);
+            cam.setFirstPerson(false);
+            cam.setThirdPersonDistance(10.f);
+            cam.followTarget(world, cam.forward(), frame);
+            const f32 far = glm::length(cam.position() - pivot);
+            const i32 wz6 = (i32)std::floor(pivot0.z - 6.f);
+            for (i32 y = (i32)pivot0.y - 4; y <= (i32)pivot0.y + 4; ++y)
+                for (i32 x = 6; x <= 10; ++x) world.setVoxel(x, y, wz6, world::STONE);
+            const f32 clear = physics::cameraBoom(world, pivot, -cam.forward(), 10.f);
+            cam.setThirdPersonDistance(3.f);
+            cam.followTarget(world, cam.forward(), frame);
+            const f32 zoomed = glm::length(cam.position() - pivot);
+            std::snprintf(m, sizeof(m), "приблизили 10 → 3 м при стене в %.2f м: камера %.2f → %.2f м",
+                          (double)clear, (double)far, (double)zoomed);
+            check(far > 9.9f && clear < 6.f && zoomed <= clear + 1e-3f, m);
+            for (i32 y = (i32)pivot0.y - 4; y <= (i32)pivot0.y + 4; ++y)
+                for (i32 x = 6; x <= 10; ++x) world.setVoxel(x, y, wz6, world::AIR);
+            cam.setThirdPersonDistance(pl.thirdPersonDistance);
+
+            // Прицел поднят по стреле, на которой камера стоит (команда
+            // участника), а не по той, что хотела бы быть.
+            player::PlayerInput in;
+            in.cameraBoom = 2.f;
+            pl.update(world, in, 1.f / 60.f, yaw, pitch);
+            // Игрок за такт сместился (падает): опорная точка — после него.
+            const glm::vec3 pivot2 = pl.controller.state().position +
+                                     glm::vec3(0.f, pl.thirdPersonHeight, 0.f);
+            const glm::vec3 at = pivot2 - pl.lookDir() * 2.f;
+            const glm::vec3 o2 = pl.aimOrigin() - at;
+            const f32 miss2 = glm::length(o2 - pl.aimDir() * glm::dot(o2, pl.aimDir()));
+            std::snprintf(m, sizeof(m), "камера на стреле 2 м: луч прицела мимо неё на %.4f м",
+                          (double)miss2);
+            check(miss2 < 1e-3f, m);
         }
         const std::string ch = readSource("app/src/main/cpp/src/render/camera.h");
         check(ch.find("physics::cameraBoom(") != std::string::npos,
@@ -4871,6 +4909,8 @@ void testThirdPersonCrosshairRaised() {
     const std::string mc = readSource("app/src/main/cpp/src/main.cpp");
     check(hud.find("player::CROSSHAIR_RAISE") != std::string::npos &&
           mc.find("crosshairRaiseAngle(cam.fov())") != std::string::npos &&
-          mc.find("followTarget(*world, cam.forward(), dt)") != std::string::npos,
-          "прицел рисуется поднятым; камера смотрит взглядом кадра, а не прицелом и не тактом");
+          mc.find("followTarget(*world, cam.forward(), dt)") != std::string::npos &&
+          mc.find("c.cameraBoom = render ? render->camera().thirdPersonBoom() : -1.f;") != std::string::npos,
+          "прицел рисуется поднятым; камера смотрит взглядом кадра, а не прицелом и не тактом; "
+          "стрела камеры — в команде участника");
 }

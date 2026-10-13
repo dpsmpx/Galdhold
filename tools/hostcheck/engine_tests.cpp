@@ -3854,6 +3854,8 @@ void testFixedStep() {
               "полтакта поворота — полпути по кратчайшей дуге");
         check(ecs::drawYaw(reg, e, fc, 1.f) == -3.0f && ecs::drawYaw(reg, e, fc, 0.f) == 3.0f,
               "доля 1 — поворот такта, доля 0 — прошлого");
+        reg.get<ecs::Transform>(e)->position.x += 50.f;
+        check(ecs::drawYaw(reg, e, fc, 0.5f) == -3.0f, "перенос — и поворот сразу новый");
     }
 }
 

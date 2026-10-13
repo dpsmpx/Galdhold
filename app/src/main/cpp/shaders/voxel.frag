@@ -251,10 +251,9 @@ highp float pow64(highp float x) { return pow8(pow8(x)); }
 highp float waterHash(highp vec2 c) {
     highp uint x = uint(mod(c.x, 256.0)) & 255u;
     highp uint y = uint(mod(c.y, 256.0)) & 255u;
-    // 255 * 61 + 13 = 15568
-    highp uint h = x * 61u + 13u;
+    // 255 * 61 + 13 = 15568; по модулю 256 — перестановка x (61 нечётно)
     // 255 + 255 * 37 = 9690
-    h = ((h & 255u) ^ (h / 256u)) + y * 37u;
+    highp uint h = ((x * 61u + 13u) & 255u) + y * 37u;
     // 1023 * 61 + 13 = 62416
     h = ((h & 1023u) ^ (h / 1024u)) * 61u + 13u;
     // 1023 * 37 + 7 = 37858

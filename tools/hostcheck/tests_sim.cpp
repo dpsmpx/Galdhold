@@ -1443,7 +1443,10 @@ void testCommands() {
         c.move = { 0.f, 1.f };
         c.held = player::HOLD_SPRINT | player::HOLD_ATTACK;
         c.pressed = player::PRESS_JUMP | player::PRESS_BLOCK;
+        c.cameraBoom = 2.5f;
         const player::PlayerInput in = player::toInput(c);
+        check(in.cameraBoom == 2.5f && player::toInput(player::PlayerCommand{}).cameraBoom < 0.f,
+              "стрела камеры участника доходит до прицела; не знаем — меньше нуля");
         check(in.moveAxis.y == 1.f && in.sprint && in.attackHeld && in.jumpPressed,
               "движение, бег, удержание удара и прыжок доходят до игрока");
         check(in.blockHeld && !in.attackPressed && !in.dashPressed,

@@ -70,11 +70,17 @@ inline glm::vec3 drawPosition(Registry& reg, Entity e, const Transform& tf, f32 
 
 /// Куда смотрит модель при доле alpha между тактами: от прошлого
 /// поворота к текущему по кратчайшей дуге — как доворачивает и
-/// orient::advanceFacing.
+/// orient::advanceFacing. Перенос (положение не сглаживается) — и
+/// поворот сразу новый.
 inline f32 drawYaw(Registry& reg, Entity e, const Facing& fc, f32 alpha) {
     if (alpha >= 1.f) return fc.yaw;
     const PrevPosition* pp = reg.get<PrevPosition>(e);
-    return pp ? pp->yaw + orient::angleDelta(pp->yaw, fc.yaw) * alpha : fc.yaw;
+    if (!pp) return fc.yaw;
+    if (const Transform* tf = reg.get<Transform>(e)) {
+        const glm::vec3 d = tf->position - pp->position;
+        if (glm::dot(d, d) > MAX_SMOOTHED_STEP * MAX_SMOOTHED_STEP) return fc.yaw;
+    }
+    return pp->yaw + orient::angleDelta(pp->yaw, fc.yaw) * alpha;
 }
 
 } // namespace ecs

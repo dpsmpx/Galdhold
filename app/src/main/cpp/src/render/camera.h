@@ -86,15 +86,6 @@ struct CameraUbo {
     glm::vec4 water;
 };
 
-/// Зерно крапчатости блоков в том виде, в каком его получает шейдер.
-///
-/// Мир задаётся 64-битным зерном, а в блок формы влезает float.
-/// Берём младшие 24 бита: ровно столько float держит целыми без
-/// потерь, и это же число приходит в шейдер обратно целым. Больше —
-/// и в UBO поехало бы не то значение, которое отсюда положили.
-///
-/// Правило одно на всех, кто строит CameraUbo: и игровой кадр, и
-/// изометрический снимок обязаны красить один мир одинаково.
 /// Цвет и прозрачность верхней грани воды — из реестра блоков, у
 /// первого блока с Liquid::Water: у игры и полигона вода своя, и
 /// шейдер движка её цвета не знает (Р1). Разной воды в одном мире пока
@@ -128,6 +119,15 @@ inline void defaultGraphicsUbo(CameraUbo& u) {
     for (glm::mat4& m : u.shadowMat) m = glm::mat4(1.f);
 }
 
+/// Зерно крапчатости блоков в том виде, в каком его получает шейдер.
+///
+/// Мир задаётся 64-битным зерном, а в блок формы влезает float.
+/// Берём младшие 24 бита: ровно столько float держит целыми без
+/// потерь, и это же число приходит в шейдер обратно целым. Больше —
+/// и в UBO поехало бы не то значение, которое отсюда положили.
+///
+/// Правило одно на всех, кто строит CameraUbo: и игровой кадр, и
+/// изометрический снимок обязаны красить один мир одинаково.
 inline f32 tintSeedOf(u64 worldSeed) {
     return (f32)(u32)(worldSeed & 0xFFFFFFull);
 }
@@ -229,6 +229,11 @@ public:
     /// камера не в его глазах, а в стороне, как в третьем лице.
     void setCinematic(bool on) { if (!debugCamera_) cinematic_ = on; }
     bool cinematic() const     { return cinematic_; }
+    /// Где стоит камера от третьего лица: метров от опорной точки вдоль
+    /// взгляда (сглаженная стрела followTarget). Меньше нуля — не
+    /// знаем (первое лицо, меню, ролик). По ней поднят прицел
+    /// (PlayerCommand::cameraBoom).
+    f32  thirdPersonBoom() const { return boom_; }
     void setHeadBob(f32 phase, f32 amount) {
         if (debugCamera_) return;
         bobPhase_ = phase; bobAmount_ = amount;
@@ -300,10 +305,10 @@ public:
     /// при плавно идущем повороте — дёргалась (поручение автора 13
     /// октября 2026). `dt` — шаг кадра: стрела отходит от стены плавно.
     void followTarget(world::VoxelWorld& world, const glm::vec3& aimDir, f32 dt = 0.f) {
-        // Прибитую камеру не двигает никто.
-        if (debugCamera_) return;
-        // Камера ролика стоит там, куда её поставили.
-        if (cinematic_) { position_ = targetPos_; return; }
+        // Прибитую камеру не двигает никто; камера ролика стоит там, куда
+        // её поставили. Стрела после них — сразу на место.
+        if (debugCamera_) { boom_ = -1.f; return; }
+        if (cinematic_) { position_ = targetPos_; boom_ = -1.f; return; }
 
         /// Сглаженная цель (чуть выше ступней для третьего лица)
         glm::vec3 pivot = targetPos_ + glm::vec3(0, thirdOff_, 0);
@@ -330,10 +335,17 @@ public:
             // и камера хлопала туда-сюда каждый кадр. Переключение вида
             // и первый кадр — сразу (F5 — мгновенно, решение автора 13
             // октября 2026).
-            const f32 want = physics::cameraBoom(world, pivot, -aimDir, thirdDist_);
-            const bool wall = want < thirdDist_ - 1e-3f;
-            if (boom_ < 0.f || dt <= 0.f || (wall && want <= boom_)) boom_ = want;
-            else boom_ += (want - boom_) * (1.f - std::exp(-BOOM_EASE * dt));
+            //
+            // Луч — до большей из длин: приблизили колесом, и стрела ещё
+            // длиннее новой дальности — стена на этом отрезке тоже стена.
+            const f32 reach = std::max(boom_, thirdDist_);
+            const f32 clear = physics::cameraBoom(world, pivot, -aimDir, reach);
+            const f32 want  = std::min(clear, thirdDist_);
+            if (boom_ < 0.f || dt <= 0.f) boom_ = want;
+            else {
+                boom_ = std::min(boom_, clear);
+                boom_ += (want - boom_) * (1.f - std::exp(-BOOM_EASE * dt));
+            }
             position_ = pivot - aimDir * boom_;
             // Кадр без шага (меню, ролик) — и первый кадр игры после
             // него встаёт сразу, а не выезжает из стрелы меню.

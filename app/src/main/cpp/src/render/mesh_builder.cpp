@@ -43,7 +43,7 @@ void emitQuad(const world::Quad& q, const world::BlockDef& def,
     const bool waterTop = def.liquid == world::Liquid::Water && q.v0.face == 2 && !forceOpaque;
     // У верхней грани воды байты цвета везут своё (mesh_builder.h, бит
     // 30): a — течение, r — толща под углом; цвет и прозрачность воды
-    // шейдер возвращает сам, и вершина остаётся в 8 байтах.
+    // шейдер берёт из CameraUbo::water, и вершина остаётся в 8 байтах.
     const u8 ca = forceOpaque ? (u8)255
                               : (waterTop ? q.waterFlow : (u8)(rgba));
 

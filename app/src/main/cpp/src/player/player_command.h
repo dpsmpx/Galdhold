@@ -44,6 +44,13 @@ struct PlayerCommand {
     /// и прицел.
     f32 yaw   = 0.f;
     f32 pitch = 0.f;
+    /// Где у участника стоит камера от третьего лица, метров от опорной
+    /// точки вдоль взгляда (render::Camera::thirdPersonBoom). Камера
+    /// отходит от стены плавно, и прицел, поднятый по стреле, обязан
+    /// подниматься по ЕЁ длине, а не по той, что хотела бы быть, — иначе
+    /// луч прицела шёл мимо камеры и рамка вставала не на тот блок.
+    /// Меньше нуля — не знаем (первое лицо, первый кадр).
+    f32 cameraBoom = -1.f;
     u16 held    = 0;   ///< CommandHold
     u16 pressed = 0;   ///< CommandPress
 
@@ -69,6 +76,7 @@ inline PlayerInput toInput(const PlayerCommand& c) {
     in.interactPressed = c.presses(PRESS_INTERACT);
     in.dashPressed     = c.presses(PRESS_DASH);
     in.blockHeld       = c.holds(HOLD_BLOCK) || c.presses(PRESS_BLOCK);
+    in.cameraBoom      = c.cameraBoom;
     return in;
 }
 
