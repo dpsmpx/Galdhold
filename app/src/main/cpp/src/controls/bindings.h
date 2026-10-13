@@ -9,8 +9,13 @@
  * «Клавиши и кнопки»; в settings.cfg пишутся только отличия от
  * умолчаний (config::Settings::inputBinds).
  *
+ * Кнопки мыши — у каждого действия своя рядом с клавишей (решение
+ * автора 13 октября 2026): по умолчанию левая — удар (по блоку под
+ * прицелом — добыча), правая — защита, как было зашито в W3.
+ *
  * Не переназначаются: Esc — «назад», F3 — окно отладки, F11 — полный
- * экран; стики и Start/Back геймпада.
+ * экран; стики и Start/Back геймпада; колесо мыши (пояс, списки, с
+ * левым Alt — дальность камеры).
  */
 #pragma once
 #include "../core/types.h"
@@ -51,11 +56,19 @@ bool padByName(const char* name, platform::Key& out);
 /// Клавиши, закреплённые за игрой: их не переназначить.
 bool reservedKey(platform::KeyCode k);
 
+/// Можно ли повесить действие на кнопку мыши: взгляд — у самой мыши.
+bool mouseBindable(Action a);
+/// Имя кнопки мыши в файле настроек: «MouseLeft», «Mouse4».
+const char* mouseName(platform::MouseButton b);
+bool mouseByName(const char* name, platform::MouseButton& out);
+
 /// Полная раскладка: клавиша и кнопка на каждое действие.
 struct Bindings {
     std::array<platform::KeyCode, ACTION_COUNT> key{};
     std::array<bool, ACTION_COUNT> hasPad{};
     std::array<platform::Key, ACTION_COUNT> pad{};
+    std::array<bool, ACTION_COUNT> hasMouse{};
+    std::array<platform::MouseButton, ACTION_COUNT> mouse{};
 
     /// Раскладка по умолчанию.
     static Bindings defaults();
@@ -68,6 +81,7 @@ struct Bindings {
     /// Какое действие на клавише / кнопке; Count — никакое.
     Action actionForKey(platform::KeyCode k) const;
     Action actionForPad(platform::Key k) const;
+    Action actionForMouse(platform::MouseButton b) const;
 
     /// Повесить действие на клавишу. Была она занята другим действием —
     /// тому достаётся прежняя клавиша этого: раскладка не теряет ни
@@ -75,6 +89,9 @@ struct Bindings {
     bool bindKey(Action a, platform::KeyCode k);
     /// То же для кнопки геймпада. false — действие или кнопка не те.
     bool bindPad(Action a, platform::Key k);
+    /// То же для кнопки мыши: занятая уходит обменом. false — действие
+    /// не то (взгляд).
+    bool bindMouse(Action a, platform::MouseButton b);
 };
 
 } // namespace controls
