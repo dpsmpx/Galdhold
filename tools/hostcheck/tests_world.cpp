@@ -3065,10 +3065,15 @@ void testWeatherCyclonesAndSeasons() {
         // виновата при этом выборка, а не мир. На шаге 5000 эта
         // проверка показывала мир без единой пустыни; на 2111 —
         // пустыни 1.2%, тундры 4.9%.
+        //
+        // Колонка — природная: климат мира на сотни тысяч блоков не
+        // зависит от построек, а правленая колонка в каждой точке
+        // строила бы гидросеть округи ради площадки деревни (earthworks)
+        // — семьдесят тысяч плиток, часы прогона.
         for (i32 px = -400000; px <= 400000; px += 2111)
         for (i32 pz = -200000; pz <= 200000; pz += 2111) {
-            const bool sn = world::WeatherField::snowsAt(gen, px, pz);
-            const auto col = gen.column(px, pz);
+            const auto col = gen.naturalColumn(px, pz);
+            const bool sn = world::WeatherField::snowsAt(col);
             const world::BiomeId b = col.climate.biome;
             ++total;
             if (sn) { ++snowy; tempSnowy += col.climate.temperature; }

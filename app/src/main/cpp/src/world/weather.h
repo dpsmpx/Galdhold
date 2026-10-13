@@ -117,6 +117,10 @@ public:
     /// решает, тундра он или тайга: два правила разошлись бы, и
     /// снег пошёл бы над зелёной травой.
     static bool snowsAt(const TerrainGenerator& terrain, i32 wx, i32 wz);
+    /// То же по готовой колонке: её климат и высота. Обзору климата
+    /// всего мира хватает природной колонки (naturalColumn) — без
+    /// правки под постройки, которой нужны деревни и гидросеть округи.
+    static bool snowsAt(const TerrainGenerator::Column& col);
 
 private:
     u64 seed_ = 0;

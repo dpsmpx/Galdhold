@@ -182,8 +182,10 @@ u32 WeatherField::cyclonesNear(f64 timeSec, i32 wx, i32 wz,
 }
 
 bool WeatherField::snowsAt(const TerrainGenerator& terrain, i32 wx, i32 wz) {
-    const TerrainGenerator::Column col = terrain.column(wx, wz);
+    return snowsAt(terrain.column(wx, wz));
+}
 
+bool WeatherField::snowsAt(const TerrainGenerator::Column& col) {
     // На вулкане снега не бывает. Вершина его высока, и поправка на
     // высоту делает её холодной по расчёту — а она раскалена.
     if (col.climate.biome == Volcanic) return false;
