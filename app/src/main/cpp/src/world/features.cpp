@@ -2092,6 +2092,9 @@ inline bool siteFits(const TerrainGenerator& terrain, i32 x, i32 z) {
                                  { -1, 0 }, { -1, -1 }, { 0, -1 }, { 1, -1 } };
     for (const auto& d : D) {
         // Диагональ — те же блоки по прямой: шаг по ней длиннее в √2.
+        // Строже общего правила пояса (sitePadGroundFits, ±8): у дерева
+        // корни и раздача ствола ложатся на природную землю у площадки,
+        // и дорожка от двери сходит ступенями — им нужен склон положе.
         const bool diag = d[0] != 0 && d[1] != 0;
         const i32 near = diag ? 7 : SITE_PAD_HALF;
         const i32 far = diag ? 17 : SITE_PAD_HALF + SITE_PAD_BELT + 2;

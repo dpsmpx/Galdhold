@@ -2603,6 +2603,14 @@ void testMigration() {
     {
         i32 cases = 0, moved = 0, saved = 0, worse = 0;
         bool once = true, flow = true, causes = true, arrivedAlive = true;
+        // В голод добытчик еды уходит, только когда других не осталось:
+        // уйди он первым, дома еды станет меньше, а не ртов (migrateDay).
+        auto feeder = [](settlement::Profession p) {
+            for (const auto& o : settlement::professions().get(p).outputs)
+                if (items::items().isFood(o.itemId)) return true;
+            return false;
+        };
+        i32 feedersLeft = 0, feedersFirst = 0, othersLeft = 0;
         for (const R& r : regions) {
             const auto base = regionOf(gen, r.rx, r.rz, SEED);
             for (usize i = 0; i < base.size() && cases < 12; ++i) {
@@ -2616,10 +2624,26 @@ void testMigration() {
                 const auto before = people(v);
                 u64 out = 0, in = 0;
                 for (i32 d = 1; d <= 40; ++d) {
+                    const usize journalWas = v[i].journal.size();
                     const auto reps = settlement::advance(ptrs(v), (f64)d * DAY + 1.0);
                     for (const auto& rp : reps) { out += rp.emigrated; in += rp.immigrated; }
                     const auto now = people(v);
                     once = once && now == before;   // те же ключи, по одному разу
+                    // Кто ушёл из голодной за эти сутки и кто остался дома.
+                    bool idleHome = false;
+                    for (const auto& res : v[i].residents)
+                        idleHome = idleHome || (res.alive && res.job != settlement::Profession::Elder &&
+                                                !feeder(res.job));
+                    for (usize k = journalWas; k < v[i].journal.size(); ++k) {
+                        const auto& e = v[i].journal[k];
+                        if (e.type != settlement::EventType::Left) continue;
+                        for (const auto& mg : v[i].leaving) {
+                            if (mg.who.key != e.target) continue;
+                            if (!feeder(mg.who.job)) { ++othersLeft; continue; }
+                            ++feedersLeft;
+                            if (idleHome) ++feedersFirst;
+                        }
+                    }
                 }
                 settlement::advance(alone, 40.0 * DAY + 1.0);
                 u64 transit = 0;
@@ -2666,6 +2690,9 @@ void testMigration() {
         check(flow, "ушло = пришло + в пути");
         check(causes, "уход — из-за голода своего поселения, приход — из-за ухода того же жителя");
         check(arrivedAlive, "пришедший — в жителях соседа, пришлым, или ушёл оттуда дальше своим уходом");
+        std::snprintf(m, sizeof(m), "в голод ушло не добывающих еду %d, добытчиков %d, из них при "
+                      "не добывающих дома — %d", othersLeft, feedersLeft, feedersFirst);
+        check(othersLeft > 0 && feedersFirst == 0, m);
     }
 
     // ---- 2. Без работы — к соседу, у которого место есть ----

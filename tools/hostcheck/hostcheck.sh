@@ -1211,7 +1211,7 @@ if [ -f /usr/share/vulkan/icd.d/lvp_icd.json ] || [ -n "${VK_ICD_FILENAMES:-}" ]
                 > "$OUT/game-ladder$1.log" 2>&1
         }
         ladderPassed() { grep -q "развёртка лестницы: каждая ступень не дороже предыдущей" "$OUT/game-ladder$1.log"; }
-        # Глубины из строк ПРОВАЛ: «… дороже предыдущей: 19 (water low)».
+        # Глубины из строк ПРОВАЛ: «… дороже предыдущей: 19 (sky low)».
         ladderBad() { grep -E "развёртка лестницы: ПРОВАЛ" "$OUT/game-ladder$1.log" | grep -oE "[0-9]+ \(" | grep -oE "[0-9]+" | sort -u; }
         ladderFail() {
             echo "✗ Лестница графики: $1"

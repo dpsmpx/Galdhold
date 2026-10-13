@@ -72,8 +72,8 @@ struct CameraUbo {
     glm::vec4 lightColor[8];
 
     /// Настройки графики (config/graphics.h) — заполняет
-    /// render::applyGraphicsUbo. Значения по умолчанию из toUbo — то,
-    /// как игра рисовала до раздела «Графика».
+    /// render::applyGraphicsUbo. Значения по умолчанию из toUbo —
+    /// defaultGraphicsUbo: полное небо и углы, вода без живой воды.
     glm::vec4 quality;       ///< x небо, y живая вода (0/1), z затенение углов (0..2), w яркость
     glm::vec4 quality2;      ///< x ветер в растениях, y каскадов тени, z PCF, w 1/сторона карты
     glm::vec4 shadowSplits;  ///< xyz — дальние границы каскадов, w — начало угасания
