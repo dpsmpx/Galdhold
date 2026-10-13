@@ -104,7 +104,7 @@ void NpcRenderer::rebuild(ecs::Registry& reg, f32 timeSec, bool showPlayer, f32 
         // мгновенный разворот на север, стоило NPC встать.
         glm::vec2 velXZ { vel->linear.x, vel->linear.z };
         const auto* fc = reg.get<ecs::Facing>(e);
-        const f32 yaw = fc ? fc->yaw : orient::yawFromDirection(velXZ.x, velXZ.y);
+        const f32 yaw = fc ? ecs::drawYaw(reg, e, *fc, alpha) : orient::yawFromDirection(velXZ.x, velXZ.y);
         const f32 speedNorm = glm::min(1.f, glm::length(velXZ) /
                                               std::max(0.1f, def.moveSpeed));
 
@@ -188,7 +188,7 @@ void NpcRenderer::appendPlayer(ecs::Registry& reg, f32 timeSec, f32 alpha) {
         const auto* ws = reg.get<combat::WeaponState>(e);
 
         const glm::vec2 velXZ { vel->linear.x, vel->linear.z };
-        const f32 yaw = fc ? fc->yaw : orient::yawFromDirection(velXZ.x, velXZ.y);
+        const f32 yaw = fc ? ecs::drawYaw(reg, e, *fc, alpha) : orient::yawFromDirection(velXZ.x, velXZ.y);
 
         // Нормируем по скорости бега: на спринте шаг обязан быть
         // шире, чем на шаге, — иначе обе скорости выглядят одинаково.

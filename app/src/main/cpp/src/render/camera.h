@@ -269,8 +269,15 @@ public:
     bool debugCamera() const { return debugCamera_; }
 
     /// Вычислить позицию камеры с учётом коллизии. Вызывается после
-    /// setTargetPosition.
-    void followTarget(world::VoxelWorld& world, const glm::vec3& aimDir) {
+    /// setTargetPosition и setYawPitch.
+    ///
+    /// `aimDir` — взгляд ЭТОГО кадра (forward()): поворот камеры идёт
+    /// каждым кадром, и стрела обязана смотреть туда же. Взгляд игрока
+    /// (Player::lookDir) считается тактом симуляции, 60 раз в секунду, и
+    /// на частом экране ПК камера вокруг героя переставлялась ступеньками
+    /// при плавно идущем повороте — дёргалась (поручение автора 13
+    /// октября 2026). `dt` — шаг кадра: стрела отходит от стены плавно.
+    void followTarget(world::VoxelWorld& world, const glm::vec3& aimDir, f32 dt = 0.f) {
         // Прибитую камеру не двигает никто.
         if (debugCamera_) return;
         // Камера ролика стоит там, куда её поставили.
@@ -290,10 +297,22 @@ public:
             position_ = targetPos_ + glm::vec3(0, firstEyeH_, 0)
                       + glm::vec3(0, bobY, 0)
                       + right() * bobX;
+            boom_ = -1.f;   // вернулись в третье лицо — сразу на место
         } else {
             // Третье лицо: за спиной на thirdDist_, а мешает стена —
             // ближе (physics::cameraBoom; по нему же поднят прицел).
-            position_ = pivot - aimDir * physics::cameraBoom(world, pivot, -aimDir, thirdDist_);
+            //
+            // К стене — сразу: она не должна влезть в кадр. От неё и к
+            // новой дальности колеса — плавно: луч стрелы, задевая на
+            // повороте рёбра блоков, давал длину то короче, то длиннее,
+            // и камера хлопала туда-сюда каждый кадр. Переключение вида
+            // и первый кадр — сразу (F5 — мгновенно, решение автора 13
+            // октября 2026).
+            const f32 want = physics::cameraBoom(world, pivot, -aimDir, thirdDist_);
+            const bool wall = want < thirdDist_ - 1e-3f;
+            if (boom_ < 0.f || dt <= 0.f || (wall && want <= boom_)) boom_ = want;
+            else boom_ += (want - boom_) * (1.f - std::exp(-BOOM_EASE * dt));
+            position_ = pivot - aimDir * boom_;
         }
 
         // Тряска кладётся ПОСЛЕ разрешения коллизии и намеренно мала
@@ -480,6 +499,12 @@ private:
 
     f32 shakeTrauma_ = 0.f;
     f32 shakeTime_   = 0.f;
+
+    /// Стрела третьего лица, метры: сглаженная длина (followTarget);
+    /// меньше нуля — ставить сразу. Скорость подхода — доля 1 − e^(−k·dt):
+    /// за полсекунды проходит ~95 % пути.
+    static constexpr f32 BOOM_EASE = 6.f;
+    f32 boom_ = -1.f;
     f32  firstEyeH_   = 1.62f;
     f32  thirdDist_   = 5.5f;
     f32  thirdOff_    = 1.10f;

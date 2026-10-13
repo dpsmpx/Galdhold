@@ -3842,6 +3842,18 @@ void testFixedStep() {
         check(reg.get<ecs::PrevPosition>(born) &&
               reg.get<ecs::PrevPosition>(born)->position.x == 5.f,
               "со следующего такта сглаживается и новорождённый");
+
+        // Поворот модели — тоже между тактами и по кратчайшей дуге:
+        // иначе на частом экране модель доворачивается ступеньками.
+        reg.add(e, ecs::Facing{ 3.0f, 3.0f, 8.f });
+        ecs::rememberPositions(reg);
+        reg.get<ecs::Facing>(e)->yaw = -3.0f;   // через ±pi, а не через ноль
+        const ecs::Facing& fc = *reg.get<ecs::Facing>(e);
+        const f32 half = ecs::drawYaw(reg, e, fc, 0.5f);
+        check(std::fabs(orient::angleDelta(half, 3.14159265f)) < 1e-4f,
+              "полтакта поворота — полпути по кратчайшей дуге");
+        check(ecs::drawYaw(reg, e, fc, 1.f) == -3.0f && ecs::drawYaw(reg, e, fc, 0.f) == 3.0f,
+              "доля 1 — поворот такта, доля 0 — прошлого");
     }
 }
 

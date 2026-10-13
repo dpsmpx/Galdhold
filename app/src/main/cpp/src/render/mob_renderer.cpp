@@ -71,7 +71,7 @@ void MobRenderer::rebuild(ecs::Registry& reg, f32 timeSec, f32 alpha) {
         // мгновенный разворот на север, стоило существу встать.
         const glm::vec2 velXZ { vel->linear.x, vel->linear.z };
         const auto* fc = reg.get<ecs::Facing>(e);
-        const f32 yaw = fc ? fc->yaw : orient::yawFromDirection(velXZ.x, velXZ.y);
+        const f32 yaw = fc ? ecs::drawYaw(reg, e, *fc, alpha) : orient::yawFromDirection(velXZ.x, velXZ.y);
 
         const f32 speedNorm = glm::min(1.f, glm::length(velXZ) / std::max(0.1f, def.chaseSpeed));
         const bool dying = (ai->deathTimer > 0.f);

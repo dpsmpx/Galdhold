@@ -3689,7 +3689,8 @@ struct Engine final : platform::App {
         // разойтись с текущим миром уже не может.
         cam.setWorldSeed(worldSeed);
 
-        cam.followTarget(*world, player->lookDir());
+        // Стрела смотрит взглядом этого кадра, а не такта (camera.h).
+        cam.followTarget(*world, cam.forward(), dt);
 
         // Phase 14: audio update
         {
