@@ -17,6 +17,10 @@ struct HitTarget {
     ecs::Entity entity{};
     glm::vec3   center{ 0.f };
     f32         distance = 0.f;
+    /// Радиус тела по горизонтали (meleeConeHits, sphereHits) — чтобы
+    /// своя зона удара, как у финишера, задевала край тела, а не только
+    /// середину.
+    f32         radius = 0.f;
 };
 
 bool losClear(world::ChunkManager& world,
