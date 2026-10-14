@@ -5494,11 +5494,96 @@ void testThirdPersonCrosshairRaised() {
         check(ch.find("physics::cameraBoom(") != std::string::npos,
               "камера встаёт по тому же правилу, по которому поднят прицел");
     }
+
+    // Взгляд почти отвесно вниз — под прицелом блок под ногами, и в
+    // прыжке блок встаёт в клетку под телом (автор, 13 октября 2026:
+    // блок себе под ноги было не поставить). Площадка — в воздухе над
+    // миром: луч видит только её.
+    {
+        const i32 fy = (i32)top + 10;
+        for (i32 z = 5; z <= 11; ++z)
+            for (i32 x = 5; x <= 11; ++x) world.setVoxel(x, fy, z, world::STONE);
+        const glm::vec3 stand{ 8.5f, (f32)fy + 1.f, 8.5f };
+        const f32 yaw = 0.7f;
+        for (const bool third : { true, false }) {
+            ecs::Registry reg;
+            player::Player pl;
+            pl.init(reg, stand);
+            pl.thirdPersonDistance = 5.5f;
+            pl.thirdPersonAimRaise = a70;
+            pl.cameraMode = third ? player::CameraMode::ThirdPerson : player::CameraMode::FirstPerson;
+            const char* who = third ? "от третьего лица" : "от первого лица";
+            char m[220];
+
+            if (third) {
+                // Выше AIM_DOWN_FROM подъём целый — и на экране тоже.
+                pl.update(world, player::PlayerInput{}, 1.f / 60.f, yaw, -1.0f);
+                const f32 full = std::acos(std::clamp(glm::dot(pl.lookDir(), pl.aimDir()), -1.f, 1.f));
+                const physics::RayHit ahead = pl.targetBlock(world);
+                std::snprintf(m, sizeof(m),
+                              "наклон −1,0: прицел выше взгляда на %.3f рад, на экране — %.3f; "
+                              "луч упал в (%d, %d, %d) — перед героем, не под ноги",
+                              (double)full, (double)pl.crosshairRaiseNow(),
+                              ahead.block.x, ahead.block.y, ahead.block.z);
+                check(std::fabs(full - a70) < 1e-3f &&
+                      std::fabs(pl.crosshairRaiseNow() - player::CROSSHAIR_RAISE) < 1e-5f &&
+                      ahead.hit && ahead.block != glm::ivec3(8, fy, 8), m);
+
+                // Посередине схода — подъём меньше, прицел ниже, и луч
+                // по-прежнему идёт из камеры через прицел.
+                const f32 mid = 0.5f * (player::AIM_DOWN_FROM + player::AIM_DOWN_FULL);
+                pl.update(world, player::PlayerInput{}, 1.f / 60.f, yaw, mid);
+                const f32 part = std::acos(std::clamp(glm::dot(pl.lookDir(), pl.aimDir()), -1.f, 1.f));
+                const glm::vec3 feet = pl.controller.state().position;
+                const glm::vec3 cam = feet + glm::vec3(0.f, pl.thirdPersonHeight, 0.f) -
+                                      pl.lookDir() * pl.thirdPersonDistance;
+                const glm::vec3 off = pl.aimOrigin() - cam;
+                const f32 miss = glm::length(off - pl.aimDir() * glm::dot(off, pl.aimDir()));
+                const f32 r = pl.crosshairRaiseNow();
+                std::snprintf(m, sizeof(m),
+                              "наклон %.3f: подъём %.3f из %.3f, прицел на экране %.3f из %.3f, "
+                              "луч мимо камеры на %.4f",
+                              (double)mid, (double)part, (double)a70, (double)r,
+                              (double)player::CROSSHAIR_RAISE, (double)miss);
+                check(part > 0.01f && part < a70 - 0.01f && miss < 1e-3f &&
+                      std::fabs(r - player::CROSSHAIR_RAISE * std::tan(part) / std::tan(a70)) < 1e-4f,
+                      m);
+            }
+
+            pl.update(world, player::PlayerInput{}, 1.f / 60.f, yaw, -1.5f);
+            const physics::RayHit under = pl.targetBlock(world);
+            std::snprintf(m, sizeof(m),
+                          "%s, взгляд вниз: под прицелом (%d, %d, %d) грань (%d, %d, %d) — "
+                          "ждали (8, %d, 8) сверху",
+                          who, under.block.x, under.block.y, under.block.z,
+                          under.normal.x, under.normal.y, under.normal.z, fy);
+            check(under.hit && under.block == glm::ivec3(8, fy, 8) &&
+                  under.normal == glm::ivec3(0, 1, 0), m);
+            if (third)
+                check(pl.crosshairRaiseNow() == 0.f &&
+                      glm::length(pl.aimDir() - pl.lookDir()) < 1e-5f,
+                      "от третьего лица отвесно вниз прицел — в середине экрана, луч — взгляд камеры");
+
+            std::snprintf(m, sizeof(m), "%s стоя блок под себя не встаёт — он задел бы тело", who);
+            check(!pl.tryPlaceBlock(world, world::STONE) &&
+                  world.getVoxel(8, fy + 1, 8) == world::AIR, m);
+
+            // В прыжке ноги выше клетки — блок встаёт в клетку под телом.
+            pl.controller.setPosition(stand + glm::vec3(0.f, 1.2f, 0.f));
+            pl.update(world, player::PlayerInput{}, 1.f / 60.f, yaw, -1.5f);
+            std::snprintf(m, sizeof(m), "%s в прыжке блок встал в клетку под телом", who);
+            check(pl.tryPlaceBlock(world, world::STONE) &&
+                  world.getVoxel(8, fy + 1, 8) == world::STONE, m);
+            world.setVoxel(8, fy + 1, 8, world::AIR);
+        }
+        for (i32 z = 5; z <= 11; ++z)
+            for (i32 x = 5; x <= 11; ++x) world.setVoxel(x, fy, z, world::AIR);
+    }
     jobs::gJobs.stop();
 
     const std::string hud = readSource("app/src/main/cpp/src/ui/ui_system_hud.cpp");
     const std::string mc = readSource("app/src/main/cpp/src/main.cpp");
-    check(hud.find("player::CROSSHAIR_RAISE") != std::string::npos &&
+    check(hud.find("player.crosshairRaiseNow()") != std::string::npos &&
           mc.find("crosshairRaiseAngle(cam.fov())") != std::string::npos &&
           mc.find("followTarget(*world, cam.forward(), dt)") != std::string::npos &&
           mc.find("c.cameraBoom = render ? render->camera().thirdPersonBoom() : -1.f;") != std::string::npos,

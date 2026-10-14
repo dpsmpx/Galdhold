@@ -636,15 +636,25 @@ void Player::updateImpl(world::ChunkManager& world,
     // через поднятый прицел повёрнут вверх на угол и на глубине игрока
     // проходит выше этой точки на дальность · tg(угла) — оттуда он и
     // начинается.
+    //
+    // Взгляд почти отвесно вниз — подъём сходит на нет (AIM_DOWN_FROM):
+    // поднятый луч из-за плеча падал перед героем, и блок под ноги было
+    // не взять и не поставить.
     const f32 cp = std::cos(cameraPitch);
     const f32 sp = std::sin(cameraPitch);
     lookDir_ = { cp * sy, sp, cp * cy };
     aimDir_ = lookDir_;
     aimLift_ = glm::vec3(0.f);
+    aimRaise_ = 0.f;
     if (cameraMode == CameraMode::ThirdPerson && thirdPersonAimRaise > 0.f) {
+        const f32 t = std::clamp((AIM_DOWN_FROM - cameraPitch) / (AIM_DOWN_FROM - AIM_DOWN_FULL),
+                                 0.f, 1.f);
+        const f32 down = t * t * (3.f - 2.f * t);
         // Вверх не дальше отвеса: луч, перевалившийся через зенит,
         // смотрел бы за спину.
-        const f32 raise = std::min(thirdPersonAimRaise, std::max(0.f, 1.55f - cameraPitch));
+        const f32 raise = std::min(thirdPersonAimRaise * (1.f - down),
+                                   std::max(0.f, 1.55f - cameraPitch));
+        aimRaise_ = raise;
         const glm::vec3 up{ -sp * sy, cp, -sp * cy };
         aimDir_ = lookDir_ * std::cos(raise) + up * std::sin(raise);
         const glm::vec3 pivot = controller.state().position +
@@ -994,6 +1004,13 @@ void Player::wheelCamera(i32 steps) {
 f32 crosshairRaiseAngle(f32 fovDeg) {
     const f32 half = std::clamp(fovDeg, 20.f, 150.f) * 0.5f * 0.01745329252f;
     return std::atan(CROSSHAIR_RAISE * std::tan(half));
+}
+
+f32 Player::crosshairRaiseNow() const {
+    if (cameraMode == CameraMode::FirstPerson) return 0.f;
+    if (thirdPersonAimRaise <= 0.f) return CROSSHAIR_RAISE;
+    // Смещение на экране — по тангенсу угла: tg(подъёма) = доля · tg(половины обзора).
+    return CROSSHAIR_RAISE * std::tan(aimRaise_) / std::tan(thirdPersonAimRaise);
 }
 
 glm::vec3 Player::aimOrigin() const {
