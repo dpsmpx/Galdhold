@@ -37,7 +37,8 @@ public:
     /// чанка и его соседей nb: модель у края опирается и на блок соседа
     /// (факел на стене соседнего чанка). Соседа может не быть — тогда
     /// его блоки неизвестны (sampleVoxel), а придёт он — чанк
-    /// перемешируется.
+    /// перемешируется. Записи с FLORA_GONE (сорвано, VoxelWorld::editFlora)
+    /// движок отбрасывает сам — после models().
     virtual void models(const Chunk& c, const ChunkNeighbors& nb,
                         std::vector<FloraInstance>& out) const {
         (void)c; (void)nb; (void)out;

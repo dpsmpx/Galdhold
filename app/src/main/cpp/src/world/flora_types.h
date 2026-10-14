@@ -175,6 +175,11 @@ u32 propQuarter(VoxelFn&& voxel, u16 block, i32 x, i32 y, i32 z) {
 
 /// Есть ли у вида ствол в сетке мира (рубится, держит столкновение).
 inline bool floraIsTree(FloraKind k) { return k <= FloraKind::Cactus; }
+/// Куст ли это: простой, сухой, ягодный — его срезают лезвием (ROADMAP
+/// 3.4.14). Вариант не важен; он в подписи — отбор луча (PlantWant).
+inline bool isBush(FloraKind kind, u8 = 0) {
+    return kind == FloraKind::Bush || kind == FloraKind::DryBush || kind == FloraKind::BerryBush;
+}
 
 
 /// Ступени размера дерева. Модель под каждую собирается заново тем же

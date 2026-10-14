@@ -40,10 +40,6 @@ bool plantBox(FloraKind kind, f32& half, f32& height) {
     }
 }
 
-bool isBush(FloraKind kind, u8) {
-    return kind == FloraKind::Bush || kind == FloraKind::DryBush || kind == FloraKind::BerryBush;
-}
-
 bool ChunkManager::plantOnRay(const glm::vec3& origin, const glm::vec3& dir, f32 maxDist,
                               PlantWant want, PlantHit& hit) const {
     const glm::vec3 end = origin + dir * maxDist;

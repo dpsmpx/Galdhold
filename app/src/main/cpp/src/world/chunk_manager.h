@@ -93,7 +93,5 @@ public:
 /// коробки нет: дерево (его берут по стволу) или мелочь, которую не
 /// трогают.
 bool plantBox(FloraKind kind, f32& half, f32& height);
-/// Куст ли это: простой, сухой, ягодный.
-bool isBush(FloraKind kind, u8 variant = 0);
 
 } // namespace world

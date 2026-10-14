@@ -4888,21 +4888,43 @@ void testFloraEdits() {
               "правка растения, которого нет, ушла при постройке");
 
         // Порча: колонка за краем чанка — чтение не верит такому файлу.
-        save::ByteWriter bad;
-        bad.varU32(1);
-        bad.writeI32(0);
-        bad.writeI32(0);
-        bad.varU32(0);
-        bad.varU32(1);
-        bad.writeU8(40);
-        bad.writeU8(7);
-        bad.writeU16(10);
-        bad.writeU8(1);
-        bad.writeU8(GONE);
-        bad.writeF64(5.0);
-        save::WorldDeltaStore broken;
-        save::ByteReader rd3(bad.data());
+        // Тот же файл с колонкой в чанке читается: отказ — из-за неё.
+        auto oneMod = [&](u8 lx) {
+            save::ByteWriter f;
+            f.varU32(1);
+            f.writeI32(0);
+            f.writeI32(0);
+            f.varU32(0);
+            f.varU32(1);
+            f.writeU8(lx);
+            f.writeU8(7);
+            f.writeU16(10);
+            f.writeU8(1);
+            f.writeU8(GONE);
+            f.writeF64(5.0);
+            return f;
+        };
+        const save::ByteWriter good = oneMod(4), bad = oneMod(40);
+        save::WorldDeltaStore fine, broken;
+        save::ByteReader rdGood(good.data()), rd3(bad.data());
+        check(fine.read(rdGood) && fine.totalFloraMods() == 1,
+              "тот же файл с колонкой в чанке читается");
         check(!broken.read(rd3), "правка за краем чанка — испорченный файл");
+
+        // Предел правок растений чанка — один при записи и чтении:
+        // лишняя не записывается, и записанное читается.
+        save::WorldDeltaStore full;
+        for (i32 y = 0; y < 4; ++y)
+            for (i32 z = 0; z < 32; ++z)
+                for (i32 x = 0; x < 32; ++x) full.recordFlora(x, y, z, 1, GONE, 0, 100.0);
+        full.recordFlora(0, 4, 0, 1, GONE, 0, 100.0);
+        check(full.totalFloraMods() == 4096, "правка сверх предела чанка не записана");
+        save::ByteWriter wrFull;
+        full.write(wrFull);
+        save::WorldDeltaStore fullBack;
+        save::ByteReader rdFull(wrFull.data());
+        check(fullBack.read(rdFull) && fullBack.totalFloraMods() == 4096,
+              "чанк с правками до предела читается");
     }
     jobs::gJobs.stop();
 }

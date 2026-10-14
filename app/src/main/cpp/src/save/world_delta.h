@@ -87,8 +87,8 @@ public:
     void recordFlora(i32 wx, i32 y, i32 wz, u8 kind, u8 variant, u8 oldVariant, f64 hold);
 
     /// Часы мира (world::DayCycle::worldSeconds): от них считается
-    /// срок новых правок растений. Ставит игра — при загрузке мира и
-    /// каждый кадр в regrow.
+    /// срок новых правок растений. В игре их ставит regrow — каждый
+    /// такт, до действий игрока; setClock зовут проверки.
     void setClock(f64 worldSeconds);
     f64  clock() const;
 

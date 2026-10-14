@@ -30,6 +30,10 @@ inline u32 linearIndex(i32 lx, i32 ly, i32 lz) {
 
 constexpr f64 NEVER = std::numeric_limits<f64>::infinity();
 
+/// Предел правок растений чанка — один при записи и чтении: правка
+/// сверх него не записывается, иначе сохранение не прочиталось бы.
+constexpr usize FLORA_MODS_MAX = (usize)CHUNK_SIZE * CHUNK_SIZE * 4;
+
 /// Правки растений одного места — по колонке, высоте и виду.
 inline bool sameSpot(const FloraMod& m, u8 lx, u8 lz, i16 y, u8 kind) {
     return m.lx == lx && m.lz == lz && m.y == y && m.kind == kind;
@@ -120,6 +124,11 @@ void WorldDeltaStore::recordFlora(i32 wx, i32 y, i32 wz, u8 kind, u8 variant, u8
     }
     // Первая правка места: до неё стояло сгенерированное.
     if (variant == oldVariant) return;
+    if (it != deltas_.end() && it->second.flora.size() >= FLORA_MODS_MAX) {
+        LOGW("WorldDelta: предел правок растений чанка (%zu) — правка не записана",
+             FLORA_MODS_MAX);
+        return;
+    }
 
     auto& d = it != deltas_.end() ? it->second : deltas_[key];
     d.coord = key;
@@ -358,7 +367,7 @@ bool WorldDeltaStore::readMore(ByteReader& r) {
 
         u32 floraCount = 0;
         if (!r.varU32v(floraCount)) return false;
-        if (floraCount > (u32)(CHUNK_SIZE * CHUNK_SIZE * 4)) {
+        if (floraCount > FLORA_MODS_MAX) {
             LOGE("WorldDelta: слишком много правок растений: %u", floraCount);
             return false;
         }

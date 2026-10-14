@@ -348,11 +348,15 @@ void placeFlora(Chunk& chunk, const FeatureContext& ctx) {
         // Часть подлеска — ягодный куст, где ягоды растут (вид — по
         // биому): тот же жребий места, своя соль, и прочие растения
         // мира от этого не сдвигаются.
+        // Земля, на которой ягодный куст не растёт, отдаёт место обычному
+        // кусту биома: место подлеска не пустеет от жребия ягод.
         Berry berry = Berry::Red;
+        const u16 ground = P.at(lx, y - 1, lz);
         const bool berries = berryOfBiome(col.climate.biome, berry) &&
-                             hash01(wx, wz, P.seed ^ 0xBE77Eull) < BERRY_SHARE;
+                             hash01(wx, wz, P.seed ^ 0xBE77Eull) < BERRY_SHARE &&
+                             floraGroundOk(FloraKind::BerryBush, ground);
         const FloraKind kind = berries ? FloraKind::BerryBush : pr.shrub;
-        if (!floraGroundOk(kind, P.at(lx, y - 1, lz)) || P.at(lx, y, lz) != AIR) return;
+        if (!floraGroundOk(kind, ground) || P.at(lx, y, lz) != AIR) return;
         if ((kind == FloraKind::Bush || kind == FloraKind::BerryBush) && P.at(lx, y + 1, lz) != AIR)
             return;
         const f32 scale = 0.75f + 0.5f * hash01(wx, wz, P.seed ^ 0x5CA2ull);

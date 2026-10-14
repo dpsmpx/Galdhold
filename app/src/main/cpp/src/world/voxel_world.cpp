@@ -293,6 +293,8 @@ void VoxelWorld::jobMesh(void* data) {
         static thread_local std::vector<FloraInstance> flora;
         flora.clear();
         mgr->source_->models(*c, nb, flora);
+        // Сорванное (editFlora) не рисуется, что бы ни вернул источник.
+        std::erase_if(flora, [](const FloraInstance& f) { return f.variant == FLORA_GONE; });
 
         std::lock_guard mlk(c->meshMutex);
 

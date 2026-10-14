@@ -52,9 +52,7 @@ bool plantPickable(FloraKind kind, u8 variant) {
     }
 }
 
-bool plantCuttable(FloraKind kind) {
-    return kind == FloraKind::Bush || kind == FloraKind::DryBush || kind == FloraKind::BerryBush;
-}
+bool plantCuttable(FloraKind kind) { return world::isBush(kind); }
 
 HarvestPlan planPlantCut(const Inventory& inv, const combat::EquippedWeapon* hand, FloraKind kind) {
     HarvestPlan plan;
