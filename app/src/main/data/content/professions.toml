@@ -96,6 +96,16 @@ reserve = [
 # Настой из яблок: лекарство не берётся из воздуха.
 inputs  = [ { item = "apple", count = 2 } ]
 outputs = [ { item = "potion_health_small", count = 1 } ]
+# Знахарь скупает и продаёт собранное (ROADMAP 3.4.14): цветы — сырьё
+# его отваров, повязки — его работа.
+deals   = [ "potion_health_small", "bandage", "flower_red", "flower_yellow",
+            "flower_white", "flower_violet" ]
+wares   = [
+    { item = "bandage",       count = 3, weight = 40 },
+    { item = "flower_red",    count = 3, weight = 20 },
+    { item = "flower_white",  count = 3, weight = 20 },
+    { item = "flower_violet", count = 2, weight = 20 },
+]
 
 [guard]
 name    = "Guard"
@@ -157,7 +167,14 @@ reserve = [
 ]
 inputs  = [ { item = "meat_raw", count = 2 } ]
 outputs = [ { item = "meat_cooked", count = 2 } ]
-deals   = [ "bread", "apple", "meat_cooked" ]
+# Ягоды — к столу: трактирщик скупает и продаёт собранное (ROADMAP
+# 3.4.14).
+deals   = [ "bread", "apple", "meat_cooked", "berry_red", "berry_blue", "berry_yellow" ]
+wares   = [
+    { item = "berry_red",    count = 4, weight = 40 },
+    { item = "berry_blue",   count = 4, weight = 30 },
+    { item = "berry_yellow", count = 4, weight = 30 },
+]
 # Вечером — в зале: в таверне как раз сидят, к колодцу он не ходит.
 evening_shift = true
 

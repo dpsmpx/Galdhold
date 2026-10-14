@@ -60,6 +60,7 @@ void writeQuest(ByteWriter& w, const quests::Quest& q) {
     w.writeU8((u8)q.tmpl.difficulty);
     w.writeU16(q.tmpl.targetMobId);
     w.writeU16(q.tmpl.targetBlockId);
+    w.writeU16(q.tmpl.targetItemId);
     w.writeI32(q.tmpl.targetLocation.x);
     w.writeI32(q.tmpl.targetLocation.y);
     w.writeI32(q.tmpl.targetLocation.z);
@@ -97,6 +98,7 @@ bool readQuest(ByteReader& r, quests::Quest& q) {
     q.tmpl.difficulty = (quests::QuestDifficulty)diffU;
     r.u16v(q.tmpl.targetMobId);
     r.u16v(q.tmpl.targetBlockId);
+    r.u16v(q.tmpl.targetItemId);
     r.i32v(q.tmpl.targetLocation.x);
     r.i32v(q.tmpl.targetLocation.y);
     r.i32v(q.tmpl.targetLocation.z);

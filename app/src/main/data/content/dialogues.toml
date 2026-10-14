@@ -131,6 +131,7 @@ id = 1
 text = "Wounds of body and mind. I can tend to both."
 choices = [
     { text = "Heal me (%u gold).", action = "heal" },
+    { text = "Show me your herbs.", action = "open_trade" },
     { text = "Not now.", action = "end" },
 ]
 

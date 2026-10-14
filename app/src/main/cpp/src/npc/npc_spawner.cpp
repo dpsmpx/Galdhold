@@ -404,8 +404,11 @@ void NpcSpawner::update(world::ChunkManager& world,
                 // Прилавок — вид на склад этой деревни (trade.h):
                 // своего запаса и кошелька у торговца нет, торгует он
                 // предметами и монетами поселения.
+                // Знахарю тоже: он скупает и продаёт собранное — цветы,
+                // повязки (ROADMAP 3.4.14).
                 if (def.role == NpcRole::Trader ||
-                    def.role == NpcRole::Blacksmith)
+                    def.role == NpcRole::Blacksmith ||
+                    def.role == NpcRole::Healer)
                 {
                     trade::TradeInventory shop;
                     trade::setupCounter(shop, r.job, home->id);

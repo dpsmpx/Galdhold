@@ -80,6 +80,9 @@ struct QuestTemplate {
     QuestDifficulty difficulty;
     u16             targetMobId    = 0;       // для Kill
     u16             targetBlockId  = 0;       // для Collect
+    /// Для Collect: предмет, который не блок, — собранное (ягоды,
+    /// цветы, волокно; ROADMAP 3.4.14). 0 — цель по targetBlockId.
+    u16             targetItemId   = 0;
     glm::ivec3      targetLocation {0};       // для Explore / Defend
     i32             targetRadius   = 0;
     i32             requiredCount  = 0;
@@ -207,6 +210,10 @@ std::string questDescription(const Quest& q);
 /// генераторе — всё, что за четырнадцатым блоком, называлось
 /// «materials».
 const char* blockTargetName(u16 blockId);
+
+/// Имя цели задания «принеси»: предмет, если цель — собранное
+/// (targetItemId), иначе блок (blockTargetName).
+const char* collectTargetName(const Quest& q);
 
 /// Утилиты
 const char* questTypeName(QuestType t);
