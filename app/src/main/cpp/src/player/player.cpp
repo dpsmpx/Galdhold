@@ -4,6 +4,7 @@
  */
 #include "player.h"
 #include "player_rig.h"
+#include "gesture.h"
 #include "../combat/projectile.h"
 #include "../ecs/components.h"
 #include "../content/stable_kinds.h"
@@ -56,6 +57,7 @@ void Player::init(ecs::Registry& reg, const glm::vec3& spawnPos, u32 participant
     reg.add(entity_, ecs::Facing{ 0.f, 0.f, 12.f });
     reg.add(entity_, ecs::Gait{ 0.f, rig().strideLength });
     reg.add(entity_, ecs::Locomotion{});
+    reg.add(entity_, Gesture{});
     reg.add(entity_, ecs::Health{100.f, 100.f, 1.f, 0.f});
     reg.add(entity_, ecs::Mana{80.f, 80.f, 3.f});
     reg.add(entity_, ecs::Stamina{100.f, 100.f, 10.f});
@@ -673,6 +675,8 @@ void Player::updateImpl(world::ChunkManager& world,
     }
 
     // ---- Interact ----
+    if (auto* g = reg_->get<Gesture>(entity_))
+        g->reach = std::max(0.f, g->reach - dt / GATHER_GESTURE_S);
     if (input.interactPressed && !dialogueOpen) {
         tryInteract(*reg_, world);
     }
@@ -1125,6 +1129,7 @@ MineEvents Player::mine(world::ChunkManager& world, bool pressed, bool held, f32
         } else if (branch) {
             pullBranch(hit.block, hit.normal, onBush);
             ev.branch    = true;
+            ev.fromBush  = onBush;
             ev.blockType = world::LEAVES;
         } else {
             harvest(world, hit, plan);
@@ -1190,6 +1195,7 @@ bool Player::pickPlant(world::ChunkManager& world) {
     const glm::vec3 at = glm::vec3(p.cell) + glm::vec3(0.5f, 0.3f, 0.5f);
     dropHarvest(at, drops, 1);
     gathered_ = { true, p.kind, at };
+    if (auto* g = reg_->get<Gesture>(entity_)) g->reach = 1.f;
     look_.hasPlant = false;
     return true;
 }

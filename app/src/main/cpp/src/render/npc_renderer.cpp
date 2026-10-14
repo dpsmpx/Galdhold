@@ -11,6 +11,7 @@
 #include "../core/orientation.h"
 #include "../entity/rig.h"
 #include "../npc/npc_rig.h"
+#include "../player/gesture.h"
 #include "../player/player_rig.h"
 #include "../combat/components.h"
 #include "../combat/guard.h"
@@ -220,6 +221,13 @@ void NpcRenderer::appendPlayer(ecs::Registry& reg, f32 timeSec, f32 alpha) {
         // движением с разными числами.
         if (const auto* eq = reg.get<combat::EquippedWeapon>(e))
             st.attackShape = combat::weapons().get(eq->weaponId).shape;
+        // Сорвал рукой — рука тянется вперёд и назад, тем же движением,
+        // что укол кинжалом, но без замаха (player::Gesture). Удар,
+        // если идёт, важнее.
+        if (const auto* g = reg.get<player::Gesture>(e); g && g->reach > 0.f && st.attack == 0.f) {
+            st.attack      = player::gestureArm(g->reach) * 0.8f;
+            st.attackShape = anim::AttackShape::Stab;
+        }
         // Поднятая защита видна на модели: в третьем лице это
         // единственное, по чему игрок понимает, что она и правда
         // поднята, — и единственное, по чему это видит тварь.
