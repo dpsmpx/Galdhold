@@ -40,13 +40,14 @@ bool ChunkManager::bushOnRay(const glm::vec3& origin, const glm::vec3& dir, f32 
     const i32 cz1 = (i32)std::floor((std::max(origin.z, end.z) + 1.f) / (f32)CHUNK_SIZE);
     bool found = false;
     dist = maxDist;
+    // Копия списка: варианты записей правит сбор (editFlora), а
+    // проверка ниже читает воксели и сама берёт замки чанков.
+    static thread_local std::vector<FloraInstance> flora;
     for (i32 cz = cz0; cz <= cz1; ++cz)
         for (i32 cx = cx0; cx <= cx1; ++cx) {
-            const std::shared_ptr<Chunk> c = findChunk(cx, cz);
-            // Список растений пишет генерация и больше не трогает.
-            if (!c || !c->generated.load(std::memory_order_acquire)) continue;
+            if (!floraOf({ cx, cz }, flora)) continue;
             const i32 bx = cx * CHUNK_SIZE, bz = cz * CHUNK_SIZE;
-            for (const FloraInstance& f : c->flora) {
+            for (const FloraInstance& f : flora) {
                 f32 half = 0.f, height = 0.f;
                 if (!box(f.kind, half, height)) continue;
                 const glm::vec3 lo{ (f32)(bx + f.lx) + 0.5f - half, (f32)f.y,

@@ -749,6 +749,57 @@ u16 VoxelWorld::setOneVoxel(i32 wx, i32 wy, i32 wz, u16 block) {
     return old;
 }
 
+bool VoxelWorld::setFloraVariant(i32 wx, i32 y, i32 wz, FloraKind kind, u8 variant, u8& old) {
+    if (y < 0 || y >= CHUNK_SIZE_Y) return false;
+    const i32 cx = wx >> 5, cz = wz >> 5;
+    const std::shared_ptr<Chunk> c = findChunk(cx, cz);
+    if (!c || !c->generated.load(std::memory_order_acquire)) return false;
+    const u8 lx = (u8)(wx - (cx << 5)), lz = (u8)(wz - (cz << 5));
+    bool found = false;
+    {
+        // Список растений читают задачи меширования — под тем же
+        // замком, что и воксели.
+        std::unique_lock lk(c->voxelMutex);
+        for (FloraInstance& f : c->flora) {
+            if (f.lx != lx || f.lz != lz || f.y != (i16)y || f.kind != kind) continue;
+            old = f.variant;
+            f.variant = variant;
+            found = true;
+            break;
+        }
+    }
+    if (!found) return false;
+    if (old != variant) {
+        c->version.fetch_add(1, std::memory_order_release);
+        enqueueMesh({ cx, cz });
+    }
+    return true;
+}
+
+bool VoxelWorld::editFlora(i32 wx, i32 y, i32 wz, FloraKind kind, u8 variant, f64 hold, u8* old) {
+    u8 was = 0;
+    if (!setFloraVariant(wx, y, wz, kind, variant, was)) return false;
+    if (old) *old = was;
+    if (was == variant) return true;
+    std::lock_guard lk(callbackMtx_);
+    if (floraModifyCb_) floraModifyCb_(wx, y, wz, kind, variant, was, hold);
+    return true;
+}
+
+bool VoxelWorld::restoreFlora(i32 wx, i32 y, i32 wz, FloraKind kind, u8 variant) {
+    u8 was = 0;
+    return setFloraVariant(wx, y, wz, kind, variant, was);
+}
+
+bool VoxelWorld::floraOf(ChunkCoord coord, std::vector<FloraInstance>& out) const {
+    out.clear();
+    const std::shared_ptr<Chunk> c = findChunk(coord.x, coord.z);
+    if (!c || !c->generated.load(std::memory_order_acquire)) return false;
+    std::shared_lock lk(c->voxelMutex);
+    out.assign(c->flora.begin(), c->flora.end());
+    return true;
+}
+
 // ============================================================
 // Курсор чтения вокселей: см. VoxelReader в заголовке.
 // ============================================================

@@ -303,6 +303,9 @@ struct Engine final : platform::App {
 
     save::SaveManager                      saveMgr;
     save::WorldDeltaStore                  worldDelta;
+    /// Отросшее за такт (WorldDeltaStore::regrow) — буфер, чтобы не
+    /// заводить вектор каждый такт.
+    std::vector<save::FloraRegrowth>       regrown_;
 
     // Phase 14/15: audio
     audio::MusicDirector                   musicDirector;
@@ -3084,6 +3087,13 @@ struct Engine final : platform::App {
 
         playtime.tick(dt);
         dayCycle.tick(dt);
+        // Сорванное и срезанное отрастает по часам мира (ROADMAP
+        // 3.4.14): хранилище отпускает правки с вышедшим сроком, и
+        // построенные чанки получают растение назад. Заодно у
+        // хранилища — часы для сроков новых правок этого такта.
+        worldDelta.regrow(dayCycle.worldSeconds(), regrown_);
+        for (const save::FloraRegrowth& r : regrown_)
+            world->restoreFlora(r.wx, r.y, r.wz, (world::FloraKind)r.kind, r.variant);
         weather.update(world->generator(),
                        player->controller.state().position,
                        dayCycle.worldSeconds(),

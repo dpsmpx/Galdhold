@@ -81,8 +81,8 @@ void pruneFlora(Chunk& chunk);
 template <class VoxelFn>
 void collectBlockModels(VoxelFn&& voxel, std::vector<FloraInstance>& out);
 
-/// Видно ли растение при текущих вокселях: цела ли земля под ним, не
-/// занято ли место, стоит ли ствол. voxel(x, y, z) — блок в локальных
+/// Видно ли растение при текущих вокселях: не сорвано ли оно, цела
+/// ли земля под ним, не занято ли место, стоит ли ствол. voxel(x, y, z) — блок в локальных
 /// координатах чанка (y — мировая высота).
 template <class VoxelFn>
 bool floraStillStands(const FloraInstance& f, VoxelFn&& voxel);
@@ -93,6 +93,8 @@ bool floraGroundOk(FloraKind k, u16 ground);
 
 template <class VoxelFn>
 bool floraStillStands(const FloraInstance& f, VoxelFn&& voxel) {
+    // Сорвано или срезано — до того, как отрастёт (VoxelWorld::editFlora).
+    if (f.variant == FLORA_GONE) return false;
     const i32 y = f.y;
     if (f.kind == FloraKind::Torch)
         return y >= 0 && y < CHUNK_SIZE_Y && voxel(f.lx, y, f.lz) == TORCH;

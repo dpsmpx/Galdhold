@@ -52,6 +52,7 @@
 #include "save/save_format.h"
 #include "save/save_slot.h"
 #include "save/world_catalog.h"
+#include "save/world_delta.h"
 #include "save/zlib_util.h"
 #include "sim/command_queue.h"
 #include "sim/entity_key.h"
@@ -4740,6 +4741,172 @@ static bool wanted(const char* name) {
 // ------------------------------------------------------------
 // Клавиши — по месту, с именами для файла настроек (К5, W3, W4).
 // ------------------------------------------------------------
+// ------------------------------------------------------------
+// Правки растений (ROADMAP 3.4.14, шаг 1)
+//
+// Растение в чанке — запись, а не блок. Сорванное и срезанное помнит
+// хранилище правок мира: по месту и виду, со сроком по часам мира.
+// Чанк, построенный заново (выгрузка, загрузка), получает правку при
+// генерации; правка, вернувшая растение к исходному, исчезает; срок
+// вышел — растение отрастает тем, каким было; запись и чтение
+// сохраняют всё, а исходный вариант узнаётся из самого мира.
+// ------------------------------------------------------------
+namespace {
+/// Ровное место и три растения в каждом чанке: виды 1, 2, 3 в
+/// колонках x = 4, 9, 14 (z = 7) на высоте 10, варианты 0, 2, 4.
+class FloraSource final : public world::WorldSource {
+public:
+    u64 seed() const override { return 11; }
+    void generate(world::Chunk& c) const override {
+        c.flora.clear();
+        for (u8 i = 0; i < 3; ++i) {
+            world::FloraInstance f;
+            f.lx = (u8)(4 + i * 5);
+            f.lz = 7;
+            f.y = 10;
+            f.kind = (world::FloraKind)(i + 1);
+            f.variant = (u8)(i * 2);
+            f.size = 0;
+            c.flora.push_back(f);
+        }
+    }
+    void models(const world::Chunk& c, const world::ChunkNeighbors&,
+                std::vector<world::FloraInstance>& out) const override {
+        for (const world::FloraInstance& f : c.flora)
+            if (f.variant != world::FLORA_GONE) out.push_back(f);
+    }
+    i32 surfaceHeight(i32, i32) const override { return 10; }
+    u16 boundaryBlock() const override { return 1; }
+};
+
+/// Вариант растения вида k в колонке (lx, 7) чанка (0, 0); −1 — чанк
+/// не построен, −2 — такой записи нет.
+i32 floraVariantAt(const world::VoxelWorld& w, i32 lx, world::FloraKind k) {
+    std::vector<world::FloraInstance> fl;
+    if (!w.floraOf({ 0, 0 }, fl)) return -1;
+    for (const world::FloraInstance& f : fl)
+        if (f.lx == lx && f.lz == 7 && f.kind == k) return f.variant;
+    return -2;
+}
+
+void settleWorld(const world::VoxelWorld& w) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (w.pendingJobs() > 0 && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+}
+} // namespace
+
+void testFloraEdits() {
+    group("мир и сохранение: правки растений");
+    using world::FloraKind;
+    const FloraKind K1 = (FloraKind)1, K2 = (FloraKind)2;
+    constexpr u8 GONE = world::FLORA_GONE;
+
+    jobs::gJobs.start(2);
+    {
+        world::VoxelWorld w(std::make_unique<FloraSource>(), 1);
+        save::WorldDeltaStore deltas;
+        deltas.attach(w);
+        w.getChunk(0, 0);
+        settleWorld(w);
+        check(floraVariantAt(w, 4, K1) == 0 && floraVariantAt(w, 9, K2) == 2,
+              "растения стоят, как их поставил источник");
+
+        deltas.setClock(100.0);
+        u8 old = 99;
+        check(w.editFlora(4, 10, 7, K1, GONE, 50.0, &old) && old == 0,
+              "сорвано: правка нашла запись и сказала, что там было");
+        check(!w.editFlora(4, 11, 7, K1, GONE, 50.0), "на другой высоте записи нет");
+        check(!w.editFlora(4, 10, 7, K2, GONE, 50.0), "и другого вида на этом месте нет");
+        check(!w.editFlora(40, 10, 7, K1, GONE, 50.0), "в непостроенном чанке правки нет");
+        check(w.editFlora(9, 10, 7, K2, 3, 20.0), "куст обобран: вариант сменился");
+        check(floraVariantAt(w, 4, K1) == GONE && floraVariantAt(w, 9, K2) == 3,
+              "в чанке — обе правки");
+        check(deltas.totalFloraMods() == 2 && deltas.chunkCount() == 1,
+              "хранилище помнит обе, в одном чанке");
+
+        // Вернули к исходному — правки больше нет; обобрали снова.
+        check(w.editFlora(9, 10, 7, K2, 2, 20.0) && deltas.totalFloraMods() == 1,
+              "вернули прежний вариант — правка ушла из хранилища");
+        check(w.editFlora(9, 10, 7, K2, 3, 20.0) && deltas.totalFloraMods() == 2,
+              "обобрали снова — правка вернулась");
+
+        // Запись и чтение: всё на месте, и запись та же после чтения.
+        save::ByteWriter wr;
+        deltas.write(wr);
+        save::WorldDeltaStore loaded;
+        save::ByteReader rd(wr.data());
+        check(loaded.read(rd) && loaded.totalFloraMods() == 2, "правки растений прочитаны");
+        save::ByteWriter wr2;
+        loaded.write(wr2);
+        check(wr2.data() == wr.data(), "и записываются так же, как до чтения");
+
+        // Мир с тем же источником: чанк строится уже с правками.
+        world::VoxelWorld w2(std::make_unique<FloraSource>(), 1);
+        loaded.attach(w2);
+        w2.getChunk(0, 0);
+        settleWorld(w2);
+        check(floraVariantAt(w2, 4, K1) == GONE && floraVariantAt(w2, 9, K2) == 3,
+              "чанк, построенный заново, получил правки при генерации");
+        check(floraVariantAt(w2, 14, (FloraKind)3) == 4, "нетронутое растение — как было");
+
+        // Сроки — от часов при правке (100): обобранный куст — к 120,
+        // сорванное — к 150.
+        std::vector<save::FloraRegrowth> due;
+        loaded.regrow(119.0, due);
+        check(due.empty() && loaded.totalFloraMods() == 2, "до срока ничего не отросло");
+        loaded.regrow(120.0, due);
+        check(due.size() == 1 && due[0].wx == 9 && due[0].y == 10 && due[0].wz == 7 &&
+              due[0].kind == 2 && due[0].variant == 2,
+              "к сроку куст отрастает тем вариантом, что был по генерации");
+        for (const save::FloraRegrowth& r : due)
+            w2.restoreFlora(r.wx, r.y, r.wz, (FloraKind)r.kind, r.variant);
+        check(floraVariantAt(w2, 9, K2) == 2 && loaded.totalFloraMods() == 1,
+              "в чанке куст снова с ягодами, правки нет");
+        loaded.regrow(1000.0, due);
+        check(due.size() == 1 && due[0].variant == 0, "сорванное отросло");
+        check(loaded.totalFloraMods() == 0 && loaded.chunkCount() == 0,
+              "хранилище пусто: отросшее в сохранение не пишется");
+
+        // Чанк из сохранения не строился — правка с вышедшим сроком
+        // просто забывается: он встанет из зерна.
+        save::WorldDeltaStore cold;
+        save::ByteReader rd2(wr.data());
+        check(cold.read(rd2), "сохранение прочитано ещё раз");
+        cold.regrow(1e6, due);
+        check(due.empty() && cold.totalFloraMods() == 0,
+              "правка непостроенного чанка с вышедшим сроком забыта без возврата");
+
+        // Правка растения, которого генератор здесь больше не ставит,
+        // забывается при постройке чанка.
+        save::WorldDeltaStore stray;
+        stray.recordFlora(20, 10, 7, 9, GONE, 0, 100.0);
+        auto chunk = std::make_unique<world::Chunk>();
+        FloraSource().generate(*chunk);
+        stray.applyTo({ 0, 0 }, *chunk);
+        check(stray.totalFloraMods() == 0 && stray.chunkCount() == 0,
+              "правка растения, которого нет, ушла при постройке");
+
+        // Порча: колонка за краем чанка — чтение не верит такому файлу.
+        save::ByteWriter bad;
+        bad.varU32(1);
+        bad.writeI32(0);
+        bad.writeI32(0);
+        bad.varU32(0);
+        bad.varU32(1);
+        bad.writeU8(40);
+        bad.writeU8(7);
+        bad.writeU16(10);
+        bad.writeU8(1);
+        bad.writeU8(GONE);
+        bad.writeF64(5.0);
+        save::WorldDeltaStore broken;
+        save::ByteReader rd3(bad.data());
+        check(!broken.read(rd3), "правка за краем чанка — испорченный файл");
+    }
+    jobs::gJobs.stop();
+}
+
 void testKeyCodeNames() {
     group("platform: имена клавиш");
     using platform::KeyCode;
@@ -4804,6 +4971,7 @@ int main(int argc, char** argv) {
     RUN(testSingleInstanceLock);
     RUN(testWorldWaitsRunningTask);
     RUN(testChunkPool);
+    RUN(testFloraEdits);
     RUN(testUiGeometry);
     RUN(testHeadlessPlatform);
     RUN(testFixedStep);
