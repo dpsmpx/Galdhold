@@ -4087,13 +4087,14 @@ struct Engine final : platform::App {
             if (down) ui->captureMouse(b);
             return true;
         }
+        // Нажатие — по раскладке, отпускание — то, что взяли при нажатии.
+        const controls::MouseHold step = controls::mouseStep(binds_, mouseHolds_, b, down);
         if (!down) {
-            const controls::MouseHold h = mouseHolds_.release(b);
-            if (!h.held()) return false;
-            releaseMouseHold(h);
+            if (!step.held()) return false;
+            releaseMouseHold(step);
             return true;
         }
-        const A a = binds_.actionForMouse(b);
+        const A a = step.action;
         // Свободный курсор — палец: левой жмут интерфейс. Прочие кнопки
         // в меню — только экраны: ими же экран и закрывают, как клавишей.
         if (!window_.mouseCaptured()) {
@@ -4970,7 +4971,7 @@ struct Engine final : platform::App {
                 LOGI("графика: пресет %s%s | угол %.0f° | сцена %ux%u (%u%%) на экране %ux%u, "
                      "%s%s | сглаживание %s, отсчётов %u | тени %s: каскадов %u, карта %u, "
                      "чанков %u, растений %u, существ и вещей %u | свет %u | растительность %s, живая вода %s, небо %s, "
-                     "частицы %s, углы %s, существа %s, детали %s | синхронизация %s, цель %.0f "
+                     "частицы %s, углы %s, существа %s, детали %s до %d м | синхронизация %s, цель %.0f "
                      "кадров, ожидание предела %.1f мс | дальность %d | пересборок конвейеров %u",
                      cfg::toKey(g.preset),
                      (std::string(g.autoTune ? ", автонастройка " + std::to_string(gs.tuneDepth) + "/" +
@@ -4986,7 +4987,7 @@ struct Engine final : platform::App {
                      gs.shadowChunks, gs.shadowFlora, gs.shadowModels, gs.lights,
                      cfg::toKey(g.vegetation), g.liveWater() ? "вкл" : "выкл", cfg::toKey(g.sky),
                      cfg::toKey(g.particles), cfg::toKey(g.ao),
-                     cfg::toKey(g.entityDistance), cfg::toKey(g.objectDetailNow()),
+                     cfg::toKey(g.entityDistance), cfg::toKey(g.objectDetailNow()), g.lodDistance,
                      g.vsync ? "вкл" : "выкл", (double)pacing_.targetFps, avg(dbg::PaceMs),
                      g.viewDistance, gs.pipelineRebuilds);
             }

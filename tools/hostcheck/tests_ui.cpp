@@ -6683,15 +6683,22 @@ void testInputBindings() {
     {
         using M = platform::MouseButton;
         controls::Bindings mb = controls::Bindings::defaults();
+        // Тот же путь, что у игры (controls::mouseStep): нажатие — по
+        // раскладке, отпускание — то, что взяли при нажатии.
         controls::MouseHolds holds;
-        holds.press(M::Right, mb.actionForMouse(M::Right));
-        check(holds.at(M::Right).held() && holds.at(M::Right).action == Ac::Block,
+        const controls::MouseHold down = controls::mouseStep(mb, holds, M::Right, true);
+        holds.press(M::Right, down.action);
+        check(down.action == Ac::Block && holds.at(M::Right).held() &&
+              holds.at(M::Right).action == Ac::Block,
               "правая держит защиту, пока нажата");
         mb.bindMouse(Ac::Jump, M::Right);
-        const controls::MouseHold r = holds.release(M::Right);
+        check(controls::mouseStep(mb, holds, M::Right, true).action == Ac::Jump,
+              "раскладку сменили: новое нажатие правой — уже прыжок");
+        const controls::MouseHold r = controls::mouseStep(mb, holds, M::Right, false);
         check(r.action == Ac::Block && r.btn == 0 && !holds.at(M::Right).held(),
               "сменили раскладку посреди удержания — отпускается защита, взятая при нажатии");
-        check(!holds.release(M::Right).held() && !holds.release(M::Middle).held(),
+        check(!controls::mouseStep(mb, holds, M::Right, false).held() &&
+              !controls::mouseStep(mb, holds, M::Middle, false).held(),
               "второе отпускание и кнопка без дела ничего не отпускают");
 
         holds.press(M::Left, Ac::Attack, 7u);
@@ -6713,7 +6720,8 @@ void testInputBindings() {
               "меню или потеря фокуса — отпускается всё, что держали, ничего не залипает");
 
         const std::string mc = readSource("app/src/main/cpp/src/main.cpp");
-        check(mc.find("mouseHolds_.release(b)") != std::string::npos &&
+        check(mc.find("controls::mouseStep(binds_, mouseHolds_, b, down)") != std::string::npos &&
+                  mc.find("binds_.actionForMouse(b)") == std::string::npos &&
                   mc.find("mouseHolds_.press(b,") != std::string::npos &&
                   mc.find("mouseHolds_.releaseAll(") != std::string::npos,
               "игра держит кнопки мыши этим учётом");

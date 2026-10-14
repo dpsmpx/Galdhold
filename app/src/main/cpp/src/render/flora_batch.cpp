@@ -37,11 +37,14 @@ FloraQuality floraQuality(config::VegetationQuality v, config::ObjectDetail d, i
     }
     // Где кончается полная детальность — ползунок «Полная детальность
     // до» (GraphicsSettings::lodDistance); при LOD_DISTANCE_BASE ступени
-    // стоят, где стояли. «Низко» — вдвое ближе, Full — без ступеней.
+    // стоят, где стояли. Full — без ступеней. «Низко» — прежняя близкая
+    // дальность: половина LOD_DISTANCE_BASE, не дальше ползунка. Её
+    // ставит и ступень лестницы автонастройки (Р15), и дальний ползунок
+    // не мешает стражу 30 кадров снять цену растений вдали.
     const f32 dist = (f32)std::clamp(lodDistance, config::LOD_DISTANCE_MIN,
                                      config::LOD_DISTANCE_MAX) /
                      (f32)config::LOD_DISTANCE_BASE;
-    q.lodScale = d == config::ObjectDetail::Low  ? 0.5f * dist
+    q.lodScale = d == config::ObjectDetail::Low  ? 0.5f * std::min(dist, 1.f)
                : d == config::ObjectDetail::Full ? FloraQuality::LOD_OFF
                                                  : dist;
     return q;

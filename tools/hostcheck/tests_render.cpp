@@ -5514,12 +5514,49 @@ void testLodDistanceSetting() {
                                          config::LOD_DISTANCE_DEFAULT).lodScale;
     check(std::fabs(far - (f32)config::LOD_DISTANCE_DEFAULT / (f32)config::LOD_DISTANCE_BASE) < 1e-5f,
           "ползунок отодвигает ступени пропорционально");
-    const f32 low = render::floraQuality(VegetationQuality::High, ObjectDetail::Low,
-                                         config::LOD_DISTANCE_DEFAULT).lodScale;
-    check(std::fabs(low - far * 0.5f) < 1e-5f, "«Низко» — вдвое ближе выбранного");
+    // «Низко» — прежняя близкая дальность при любом дальнем ползунке:
+    // её ставит и ступень лестницы автонастройки, и страж 30 кадров (Р15)
+    // снимает цену растений вдали, как до ползунка.
+    const f32 lowOld = render::floraQuality(VegetationQuality::High, ObjectDetail::Low,
+                                            config::LOD_DISTANCE_BASE).lodScale;
+    bool lowCapped = std::fabs(lowOld - 0.5f) < 1e-6f;
+    for (i32 d = config::LOD_DISTANCE_BASE; d <= config::LOD_DISTANCE_MAX; d += config::LOD_DISTANCE_STEP)
+        lowCapped = lowCapped && render::floraQuality(VegetationQuality::High, ObjectDetail::Low, d)
+                                     .lodScale <= lowOld + 1e-6f;
+    check(lowCapped, "«Низко» при дальнем ползунке — не дальше прежнего «Низко»");
+    const f32 lowNear = render::floraQuality(VegetationQuality::High, ObjectDetail::Low,
+                                             config::LOD_DISTANCE_MIN).lodScale;
+    check(std::fabs(lowNear - 0.5f * (f32)config::LOD_DISTANCE_MIN / (f32)config::LOD_DISTANCE_BASE) < 1e-6f,
+          "ближний ползунок «Низко» не отодвигает");
+    {
+        // Лестница автонастройки доходит до «Низко» и при 128 м.
+        config::GraphicsSettings chosen;
+        chosen.lodDistance = config::LOD_DISTANCE_MAX;
+        const auto ladder = config::tuneLadder(chosen);
+        const config::GraphicsSettings bottom = config::tuned(chosen, ladder, (u32)ladder.size());
+        const f32 sc = render::floraQuality(bottom.vegetation, bottom.objectDetailNow(),
+                                            bottom.lodDistance).lodScale;
+        check(bottom.lodDistance == config::LOD_DISTANCE_MAX && sc <= 0.5f + 1e-6f,
+              "на дне лестницы ползунок цел, а растения вдали — как прежнее «Низко»");
+    }
     check(render::floraQuality(VegetationQuality::High, ObjectDetail::Full,
                                config::LOD_DISTANCE_MIN).lodScale == render::FloraQuality::LOD_OFF,
           "без упрощения вдали ползунок не возвращает ступеней");
+
+    {
+        // Пресет и правка параметра пресета ползунок не трогают.
+        config::GraphicsSettings p;
+        p.lodDistance = 96;
+        bool kept = true;
+        for (const config::QualityLevel lv : { config::QualityLevel::Low, config::QualityLevel::Medium,
+                                               config::QualityLevel::High }) {
+            config::applyQualityLevel(p, lv);
+            kept = kept && p.lodDistance == 96;
+        }
+        config::markCustom(p);
+        kept = kept && p.lodDistance == 96;
+        check(kept, "пресеты и «Своё» ползунок не меняют — выбор игрока остаётся");
+    }
 
     config::GraphicsSettings g;
     g.lodDistance = 1000; g.clamp();

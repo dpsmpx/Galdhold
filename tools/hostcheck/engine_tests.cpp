@@ -4917,14 +4917,32 @@ void testFloraEdits() {
         for (i32 y = 0; y < 4; ++y)
             for (i32 z = 0; z < 32; ++z)
                 for (i32 x = 0; x < 32; ++x) full.recordFlora(x, y, z, 1, GONE, 0, 100.0);
-        full.recordFlora(0, 4, 0, 1, GONE, 0, 100.0);
-        check(full.totalFloraMods() == 4096, "правка сверх предела чанка не записана");
+        check(!full.recordFlora(0, 4, 0, 1, GONE, 0, 100.0) && full.totalFloraMods() == 4096,
+              "правка сверх предела чанка не записана — и хранилище об этом говорит");
         save::ByteWriter wrFull;
         full.write(wrFull);
         save::WorldDeltaStore fullBack;
         save::ByteReader rdFull(wrFull.data());
         check(fullBack.read(rdFull) && fullBack.totalFloraMods() == 4096,
               "чанк с правками до предела читается");
+
+        // Правку сверх предела мир отменяет: иначе после выгрузки чанка
+        // растение вернулось бы, а собранное осталось у игрока.
+        {
+            world::VoxelWorld w3(std::make_unique<FloraSource>(), 1);
+            save::WorldDeltaStore packed;
+            packed.attach(w3);
+            w3.getChunk(0, 0);
+            settleWorld(w3);
+            for (i32 y = 20; y < 24; ++y)
+                for (i32 z = 0; z < 32; ++z)
+                    for (i32 x = 0; x < 32; ++x) packed.recordFlora(x, y, z, 9, GONE, 0, 100.0);
+            check(floraVariantAt(w3, 4, K1) == 0 && packed.totalFloraMods() == 4096,
+                  "чанк построен, у хранилища — предел правок");
+            check(!w3.editFlora(4, 10, 7, K1, GONE, 50.0) && floraVariantAt(w3, 4, K1) == 0 &&
+                  packed.totalFloraMods() == 4096,
+                  "правка сверх предела отменена: растение стоит, правок не прибавилось");
+        }
     }
     jobs::gJobs.stop();
 }

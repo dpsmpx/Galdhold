@@ -783,8 +783,16 @@ bool VoxelWorld::editFlora(i32 wx, i32 y, i32 wz, FloraKind kind, u8 variant, f6
     if (!setFloraVariant(wx, y, wz, kind, variant, was)) return false;
     if (old) *old = was;
     if (was == variant) return true;
-    std::lock_guard lk(callbackMtx_);
-    if (floraModifyCb_) floraModifyCb_(wx, y, wz, kind, variant, was, hold);
+    bool kept = true;
+    {
+        std::lock_guard lk(callbackMtx_);
+        if (floraModifyCb_) kept = floraModifyCb_(wx, y, wz, kind, variant, was, hold);
+    }
+    if (!kept) {
+        u8 now = 0;
+        setFloraVariant(wx, y, wz, kind, was, now);
+        return false;
+    }
     return true;
 }
 

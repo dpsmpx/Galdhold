@@ -553,13 +553,16 @@ void updateMobs(world::ChunkManager& world,
             }
             case AIAgent::Chase: {
                 // Загонщик после укуса отскакивает: бежит от цели, пока
-                // не отойдёт на retreat блоков или не выйдет срок, — и
-                // снова в наскок. Бить его — пока он в укусе.
-                // Таран отходит так же — на разбег, дальше chargeMin.
+                // не отойдёт на retreat блоков от места укуса или не
+                // выйдет срок, — и снова в наскок. Бить его — пока он в
+                // укусе. Таран отходит так же — на разбег, дальше
+                // chargeMin от цели.
                 if (ai->rolePhase == RolePhase::Retreat) {
-                    const f32 backTo = style.role == CombatRole::Charger ? style.chargeMin + 1.f
-                                                                         : style.retreat;
-                    if (ai->roleTime > 0.f && distToPlayer < backTo) {
+                    glm::vec3 moved = pos - ai->roleAt; moved.y = 0.f;
+                    const bool backed = style.role == CombatRole::Charger
+                                      ? distToPlayer >= style.chargeMin + 1.f
+                                      : glm::length(moved) >= style.retreat;
+                    if (ai->roleTime > 0.f && !backed) {
                         glm::vec3 away = pos - targetPos; away.y = 0.f;
                         const f32 len = glm::length(away);
                         if (len > 0.05f) {
@@ -825,6 +828,7 @@ void updateMobs(world::ChunkManager& world,
                     if (style.role == CombatRole::Skirmisher) {
                         ai->rolePhase = RolePhase::Retreat;
                         ai->roleTime  = style.retreatTime;
+                        ai->roleAt    = pos;
                         agent->state  = AIAgent::Chase;
                         ai->stateTime = 0.f;
                         break;

@@ -2788,20 +2788,32 @@ void testMobRoles() {
         const std::string body = "category = \"hostile\"\nmax_health = 14\nwalk_speed = 2.5\n"
                                  "chase_speed = 5.5\nbody_radius = 0.5\nbody_height = 1.0\n"
                                  "eye_height = 0.85\n";
-        mem.text = "[wolf]\nname = \"Wolf\"\n" + body + "style = \"charger\"\n"
+        // Волк — таран с полем загонщика; гоблин — с неизвестной ролью;
+        // слизень — без роли; ведьма — загонщик с отскоком за пределом.
+        mem.text = "[wolf]\nname = \"Wolf\"\n" + body + "style = \"charger\"\nretreat = 3\n"
                    "[goblin]\nname = \"Goblin\"\n" + body + "style = \"knight\"\n"
-                   "[slime]\nname = \"Slime\"\n" + body;
+                   "[slime]\nname = \"Slime\"\n" + body +
+                   "[witch]\nname = \"Witch\"\n" + body + "style = \"skirmisher\"\nretreat = 10\n";
         data::Errors err;
         check(!mobs::MobRegistry::load(mem, err), "файл с неизвестной ролью не проходит");
-        bool unknown = false;
-        for (const std::string& e : err.list())
+        bool unknown = false, foreign = false, bounds = false;
+        for (const std::string& e : err.list()) {
             if (e.find("style") != std::string::npos && e.find("knight") != std::string::npos)
                 unknown = true;
+            if (e.find("retreat") != std::string::npos && e.find("поле роли skirmisher") != std::string::npos)
+                foreign = true;
+            if (e.find("retreat") != std::string::npos && e.find("от 1.5 до 6") != std::string::npos)
+                bounds = true;
+        }
         check(unknown, "неизвестная роль названа в ошибке");
+        check(foreign, "поле чужой роли — ошибка с именем роли, которой оно принадлежит");
+        check(bounds, "число роли за пределом — ошибка с пределами");
         check(mr.get(mobs::MOB_WOLF).style.role == CombatRole::Charger,
               "роль из файла — та, что записана");
         check(mr.get(mobs::MOB_SLIME).style.role == CombatRole::Plain,
               "без поля style — plain: прежнее поведение вида");
+        check(mr.get(mobs::MOB_WITCH).style.retreat == mobs::CombatStyle{}.retreat,
+              "число за пределом не принято — осталось умолчание");
 
         const platform::DirAssets gameData({ "app/src/main/data" });
         data::Errors again;
@@ -2876,44 +2888,42 @@ void testMobRoles() {
         body();
         mobs::MobRegistry::define(mob, keep, name);
     };
-    auto distOf = [](ecs::Registry& reg, ecs::Entity a, ecs::Entity b) {
-        glm::vec3 d = reg.get<ecs::Transform>(a)->position - reg.get<ecs::Transform>(b)->position;
-        d.y = 0.f;
-        return glm::length(d);
-    };
 
     // ---- 2. Волк — загонщик: укус и отскок ----
     {
         const mobs::MobDef& wolf = mr.get(mobs::MOB_WOLF);
         check(wolf.style.role == CombatRole::Skirmisher && wolf.style.retreat >= 3.f &&
               wolf.style.retreat <= 4.f, "волк — загонщик, отскок на 3–4 блока");
-        // После первого укуса — как далеко отошёл за срок отскока и
-        // сколько укусов за десять секунд.
-        struct Bites { f32 firstAt = -1.f; f32 farAfter = 0.f; u32 bites = 0; };
+        // После первого укуса — как далеко отошёл от места укуса за срок
+        // отскока и сколько укусов за десять секунд.
+        struct Bites { f32 firstAt = -1.f; f32 farAfter = 0.f; u32 bites = 0; glm::vec3 at{0.f}; };
         auto watch = [&](Bites& b) {
             f32 lastHp = 1000.f;
             return fight(mobs::MOB_WOLF, 3.f, 10.f,
                          [&](ecs::Registry& reg, ecs::Entity w, ecs::Entity dummy, f32 t) {
+                const glm::vec3 wp = reg.get<ecs::Transform>(w)->position;
                 const f32 hpNow = reg.get<ecs::Health>(dummy)->current;
                 if (hpNow < lastHp) {
                     ++b.bites;
-                    if (b.firstAt < 0.f) b.firstAt = t;
+                    if (b.firstAt < 0.f) { b.firstAt = t; b.at = wp; }
                 }
                 lastHp = hpNow;
-                if (b.firstAt >= 0.f && t > b.firstAt && t <= b.firstAt + wolf.style.retreatTime + 0.3f)
-                    b.farAfter = std::max(b.farAfter, distOf(reg, w, dummy));
+                if (b.firstAt >= 0.f && t > b.firstAt && t <= b.firstAt + wolf.style.retreatTime + 0.3f) {
+                    glm::vec3 d = wp - b.at; d.y = 0.f;
+                    b.farAfter = std::max(b.farAfter, glm::length(d));
+                }
             });
         };
         Bites role, plain;
         const bool ran = watch(role);
         withoutRole(mobs::MOB_WOLF, [&] { watch(plain); });
         std::snprintf(m, sizeof(m),
-                      "загонщик: первый укус на %.2f с, после него отошёл на %.2f блока; "
-                      "укусов за 10 с — %u (без роли: отошёл на %.2f, укусов %u)",
+                      "загонщик: первый укус на %.2f с, после него отскочил от места укуса на "
+                      "%.2f блока; укусов за 10 с — %u (без роли: на %.2f, укусов %u)",
                       (double)role.firstAt, (double)role.farAfter, role.bites,
                       (double)plain.farAfter, plain.bites);
-        check(ran && role.firstAt >= 0.f && role.farAfter >= wolf.style.retreat - 0.6f &&
-              plain.firstAt >= 0.f && plain.farAfter < wolf.attackRange + 0.6f, m);
+        check(ran && role.firstAt >= 0.f && role.farAfter >= wolf.style.retreat - 0.4f &&
+              plain.firstAt >= 0.f && plain.farAfter < 1.f, m);
         check(role.bites >= 3, "отскочив, волк возвращается: наскоки повторяются");
     }
 

@@ -91,9 +91,9 @@ void WorldDeltaStore::recordBlock(i32 wx, i32 wy, i32 wz, u16 newId, u16 oldId) 
 }
 
 
-void WorldDeltaStore::recordFlora(i32 wx, i32 y, i32 wz, u8 kind, u8 variant, u8 oldVariant,
+bool WorldDeltaStore::recordFlora(i32 wx, i32 y, i32 wz, u8 kind, u8 variant, u8 oldVariant,
                                   f64 hold) {
-    if (y < 0 || y >= CHUNK_SIZE_Y) return;
+    if (y < 0 || y >= CHUNK_SIZE_Y) return true;
     const i32 cx = wx >> 5, cz = wz >> 5;
     const u8 lx = (u8)(wx - (cx << 5)), lz = (u8)(wz - (cz << 5));
 
@@ -112,22 +112,22 @@ void WorldDeltaStore::recordFlora(i32 wx, i32 y, i32 wz, u8 kind, u8 variant, u8
                 fl[i] = fl.back();
                 fl.pop_back();
                 if (it->second.empty()) deltas_.erase(it);
-                return;
+                return true;
             }
             // Срок — от последней правки: обобранный куст срезали — он
             // отрастает как срезанный, с этой минуты.
             m.variant = variant;
             m.until = until;
             nextDue_ = std::min(nextDue_, until);
-            return;
+            return true;
         }
     }
     // Первая правка места: до неё стояло сгенерированное.
-    if (variant == oldVariant) return;
+    if (variant == oldVariant) return true;
     if (it != deltas_.end() && it->second.flora.size() >= FLORA_MODS_MAX) {
         LOGW("WorldDelta: предел правок растений чанка (%zu) — правка не записана",
              FLORA_MODS_MAX);
-        return;
+        return false;
     }
 
     auto& d = it != deltas_.end() ? it->second : deltas_[key];
@@ -140,6 +140,7 @@ void WorldDeltaStore::recordFlora(i32 wx, i32 y, i32 wz, u8 kind, u8 variant, u8
     m.origKnown = true;
     d.flora.push_back(m);
     nextDue_ = std::min(nextDue_, until);
+    return true;
 }
 
 void WorldDeltaStore::setClock(f64 worldSeconds) {
@@ -265,7 +266,7 @@ void WorldDeltaStore::attach(world::VoxelWorld& world) {
     world.setFloraModifyCallback([a](i32 wx, i32 y, i32 wz, world::FloraKind kind, u8 variant,
                                      u8 oldVariant, f64 hold) {
         std::lock_guard lk(a->m);
-        if (a->store) a->store->recordFlora(wx, y, wz, (u8)kind, variant, oldVariant, hold);
+        return !a->store || a->store->recordFlora(wx, y, wz, (u8)kind, variant, oldVariant, hold);
     });
     world.setChunkDeltaSource([a](world::ChunkCoord c, world::Chunk& chunk) {
         std::lock_guard lk(a->m);

@@ -142,4 +142,15 @@ private:
     std::array<MouseHold, BUTTONS> holds_{};
 };
 
+/// Что сделать по кнопке мыши в игре. Нажатие — действие по раскладке
+/// сейчас (Action::Count — кнопке ничего не назначено); его запоминают
+/// (MouseHolds::press). Отпускание — то, что кнопка держит с нажатия, и
+/// кнопка его больше не держит, даже если раскладку сменили, пока её
+/// держали: решает удержание, а не раскладка.
+inline MouseHold mouseStep(const Bindings& binds, MouseHolds& holds, platform::MouseButton b,
+                           bool down) {
+    if (down) return MouseHold{ binds.actionForMouse(b), 0 };
+    return holds.release(b);
+}
+
 } // namespace controls
