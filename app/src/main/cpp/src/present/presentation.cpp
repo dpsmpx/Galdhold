@@ -260,7 +260,11 @@ void Presentation::callFoe(const glm::vec3& at) {
     if (!world_->isReadyAt(x, z)) return;
     world::VoxelReader rd(*world_);
     const i32 y = rd.surfaceAt(x, z);
-    const ecs::Entity e = mobs::spawnMob(*world_, reg_, mobs::MOB_SKELETON, glm::vec3(at.x, (f32)y + 0.1f, at.z));
+    // Разбойник, а не скелет: скелет с ролей тварей (3.2.7) — лучник,
+    // держится вдали и отходит, и «закрывается на замах» из кадра
+    // пропадало бы; у разбойника замах вблизи и защита спереди
+    // (решение автора 14 октября 2026).
+    const ecs::Entity e = mobs::spawnMob(*world_, reg_, mobs::MOB_BANDIT, glm::vec3(at.x, (f32)y + 0.1f, at.z));
     pilot_.setFoe(e);
 }
 
