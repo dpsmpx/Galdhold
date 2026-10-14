@@ -4761,9 +4761,12 @@ void testGathering() {
                     world::computeChunkColumns(gen2, cx, cz, cols2);
                     world::generateChunkVoxels(*b, gen2, cols2.data(), seed);
                     ++compared;
+                    // Пустой список — без memcmp: data() у пустого может
+                    // быть нулём, а memcmp нуля не принимает (UBSan).
                     if (a->flora.size() != b->flora.size() ||
-                        std::memcmp(a->flora.data(), b->flora.data(),
-                                    a->flora.size() * sizeof(world::FloraInstance)) != 0) ++differ;
+                        (!a->flora.empty() &&
+                         std::memcmp(a->flora.data(), b->flora.data(),
+                                     a->flora.size() * sizeof(world::FloraInstance)) != 0)) ++differ;
                 }
                 for (const world::FloraInstance& f : a->flora) {
                     if (f.kind != FloraKind::BerryBush) continue;
