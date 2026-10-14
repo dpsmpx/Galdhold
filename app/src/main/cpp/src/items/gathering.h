@@ -11,10 +11,46 @@
  */
 #pragma once
 #include "tools.h"
+#include "loot_table.h"
 #include "../world/flora_types.h"
+#include <array>
 #include <vector>
 
+namespace platform { class Assets; }
+namespace data { class Errors; }
+
 namespace items {
+
+/// Числа собирательства — из content/gathering.toml (DECISIONS Р8):
+/// время на куст, сроки отрастания, что падает. Как растения берут —
+/// правило кода ниже. Пока файл не прочитан, числа — те же, что в нём,
+/// а падает — ничего: игра и проверки читают его при старте
+/// (content::registerAll).
+struct GatheringDef {
+    /// Сколько держать кнопку на куст лезвием первой ступени; лучшее
+    /// лезвие делит это на скорость своей ступени (toolSpeed).
+    f32 bladeSeconds = 3.0f;
+    /// Разброс срока отрастания — доля в обе стороны.
+    f32 regrowSpread = 0.1f;
+    /// Сроки отрастания, сутки мира.
+    f32 regrowBerries = 2.f, regrowBush = 5.f, regrowFlower = 3.f, regrowGrass = 3.f;
+    /// Ягоды по виду куста и цветок по цвету записи — предметы.
+    std::array<u16, (usize)world::Berry::Count> berry{};
+    std::array<u16, 4> flower{};
+    /// Что даёт сорванное и что падает со срезанного — по виду растения.
+    /// Вместо предмета — BERRIES (ягоды куста) и FLOWER (цветок его цвета).
+    std::array<LootTable, (usize)world::FloraKind::Count> pick, cut;
+
+    static constexpr u16 BERRIES = 0xFFF0;
+    static constexpr u16 FLOWER  = 0xFFF1;
+};
+const GatheringDef& gathering();
+
+/// Прочитать content/gathering.toml. Звать после предметов: файл
+/// называет их ключами. Растение, которое правило велит рвать или
+/// срезать, без своего раздела — ошибка файла, как и раздел у того,
+/// что не рвут и не срезают.
+bool loadGathering(const platform::Assets& assets, data::Errors& err);
 
 /// Можно ли сорвать растение рукой, кнопкой взаимодействия: ягоды с
 /// куста, пока они есть, цветок, трава и папоротник — на волокно.
@@ -29,12 +65,9 @@ bool plantPickable(world::FloraKind kind, u8 variant);
 /// как блок, камни и коряги не берут.
 bool plantCuttable(world::FloraKind kind);
 
-/// Сколько держать кнопку на куст лезвием первой ступени; лучшее лезвие
-/// делит это на скорость своей ступени (toolSpeed).
-constexpr f32 PLANT_BLADE_SECONDS = 3.0f;
-
-/// Чем и как долго срезать куст: выбранная ячейка пояса, если в ней
-/// лезвие; иначе самое быстрое лезвие из сумки, пояса и руки.
+/// Чем и как долго срезать куст (GatheringDef::bladeSeconds): выбранная
+/// ячейка пояса, если в ней лезвие; иначе самое быстрое лезвие из
+/// сумки, пояса и руки.
 /// Сломанное не в счёт. Короткий клинок режет как камень (вторая
 /// ступень). possible = false — лезвия нет или это не куст.
 HarvestPlan planPlantCut(const Inventory& inv, const combat::EquippedWeapon* hand,
@@ -55,10 +88,10 @@ void plantPickDrops(world::FloraKind kind, u8 variant, std::vector<ItemStack>& o
 u8 plantAfterPick(world::FloraKind kind, u8 variant);
 
 /// Через сколько секунд мира растение отрастает (решение автора 14
-/// октября 2026): ягоды на кусте — двое суток, сорванный цветок —
-/// трое, срезанный куст — пять; трава и папоротник — как цветок.
-/// Случай — по ключу места и такта сбора (DECISIONS Р7): ±10 %, и
-/// обобранная поляна отрастает не в одну минуту.
+/// октября 2026, числа — GatheringDef): ягоды на кусте — двое суток,
+/// сорванный цветок — трое, срезанный куст — пять; трава и папоротник
+/// — как цветок. Случай — по ключу места и такта сбора (DECISIONS Р7):
+/// ±10 %, и обобранная поляна отрастает не в одну минуту.
 f64 plantRegrowSeconds(world::FloraKind kind, bool cut, u64 key);
 
 /// Что главное даёт сорванное — для подсказки «Сорвать»: ягоды,

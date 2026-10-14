@@ -9,6 +9,7 @@
 #include "../config/localization.h"
 #include "../crafting/recipe.h"
 #include "../data/toml.h"
+#include "../items/gathering.h"
 #include "../items/item_def.h"
 #include "../items/loot_table.h"
 #include "../mobs/mob_def.h"
@@ -40,6 +41,8 @@ bool registerAll(const platform::Assets& assets) {
     books::BookRegistry::load(assets, err);
     mobs::MobRegistry::load(assets, err);
     items::LootRegistry::load(assets, err);
+    // Числа собирательства называют предметы ключами — после них.
+    items::loadGathering(assets, err);
     npc::NpcRegistry::load(assets, err);
     // Профессии ссылаются на предметы — после предметов.
     settlement::ProfessionRegistry::load(assets, err);

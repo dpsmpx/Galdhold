@@ -1,0 +1,95 @@
+# Собирательство Galdhold: числа правила (items/gathering.h, ROADMAP
+# 3.4.14, DECISIONS Р8).
+#
+# Как растения берут — правило кода: ягоды, цветы, траву и папоротник
+# рвут рукой кнопкой взаимодействия, куст срезают кнопкой добычи —
+# только лезвием, топором или коротким клинком (short_blade в
+# weapons.toml). Здесь — сколько: время, сроки отрастания и что падает.
+#
+# Поля (обязательные отмечены *):
+#   blade_seconds*  сколько держать кнопку на куст лезвием первой
+#                   ступени; лучшее лезвие делит это на скорость своей
+#                   ступени (items::toolSpeed)
+#   regrow_spread*  разброс срока отрастания — доля в обе стороны; срок
+#                   бросается по ключу места и такта сбора (DECISIONS Р7)
+#
+# [regrow] — через сколько суток мира растение отрастает:
+#   berries*   ягоды на обобранном кусте
+#   bush*      срезанный куст
+#   flower*    сорванный цветок
+#   grass*     сорванные трава и папоротник
+#
+# [berries] — ягоды по виду куста: red, blue, yellow — ключ предмета.
+# [flowers] — colors: цветок по цвету записи (красный, жёлтый, белый,
+#             лиловый) — четыре ключа предмета по порядку.
+#
+# [pick.<растение>] — что даёт сорванное рукой: berry_bush, flowers,
+#   grass, tall_grass, fern. [cut.<растение>] — что падает со
+#   срезанного: bush, dry_bush, berry_bush. Список drops — как в
+#   loot.toml: { item = ключ предмета, min, max, chance }; запись —
+#   свой бросок. Вместо ключа предмета: "berries" — ягоды этого куста
+#   (со срезанного — только пока они на нём), "flower" — цветок его
+#   цвета.
+
+blade_seconds = 3.0
+# Решение автора 14 октября 2026: разброс ±10 % оставить.
+regrow_spread = 0.1
+
+# Решение автора 14 октября 2026: ягоды — двое суток, цветок — трое,
+# срезанный куст — пять; трава — трое, как цветок.
+[regrow]
+berries = 2.0
+bush    = 5.0
+flower  = 3.0
+grass   = 3.0
+
+[berries]
+red    = "berry_red"
+blue   = "berry_blue"
+yellow = "berry_yellow"
+
+[flowers]
+colors = [ "flower_red", "flower_yellow", "flower_white", "flower_violet" ]
+
+# ---- Сорвать рукой ----
+
+# Горсть: две, а то и три-четыре.
+[pick.berry_bush]
+drops = [
+    { item = "berries", min = 2, max = 2 },
+    { item = "berries", chance = 0.6 },
+    { item = "berries", chance = 0.25 },
+]
+
+[pick.flowers]
+drops = [ { item = "flower" } ]
+
+[pick.grass]
+drops = [ { item = "fiber" } ]
+
+[pick.tall_grass]
+drops = [ { item = "fiber" }, { item = "fiber", chance = 0.5 } ]
+
+[pick.fern]
+drops = [ { item = "fiber", min = 2, max = 2 } ]
+
+# ---- Срезать лезвием ----
+
+[cut.bush]
+drops = [
+    { item = "stick",  min = 2, max = 2 },
+    { item = "leaves" },
+    { item = "leaves", chance = 0.5 },
+]
+
+[cut.dry_bush]
+drops = [ { item = "stick", min = 2, max = 2 }, { item = "stick", chance = 0.5 } ]
+
+# Срезанный с ягодами — и ягоды: не пропадать же им.
+[cut.berry_bush]
+drops = [
+    { item = "stick",   min = 2, max = 2 },
+    { item = "leaves" },
+    { item = "berries", min = 2, max = 2 },
+    { item = "berries", chance = 0.5 },
+]

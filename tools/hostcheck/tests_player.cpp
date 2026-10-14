@@ -4546,7 +4546,7 @@ void testGathering() {
         inv.addItem(items::ITEM_FLINT_HATCHET, 1);
         const items::HarvestPlan flint = items::planPlantCut(inv, hand(), FloraKind::Bush);
         check(flint.possible && flint.toolItem == items::ITEM_FLINT_HATCHET &&
-              std::fabs(flint.seconds - items::PLANT_BLADE_SECONDS / items::toolSpeed(1)) < 1e-4f,
+              std::fabs(flint.seconds - items::gathering().bladeSeconds / items::toolSpeed(1)) < 1e-4f,
               "кремнёвым топориком из сумки — срезается");
         items::ItemStack dg;
         dg.itemId = items::ITEM_IRON_DAGGER;
@@ -4618,6 +4618,66 @@ void testGathering() {
               items::plantPickItem(FloraKind::Fern, 0) == items::ITEM_FIBER &&
               items::plantPickItem(FloraKind::BerryBush, RED_PICKED) == items::ITEM_NONE,
               "подсказка «Сорвать» называет то, что получишь");
+    }
+
+    // ---- 2а. Числа — из content/gathering.toml (Р8): дошли до правила ----
+    {
+        struct Mem : platform::Assets {
+            std::string text;
+            bool read(const char* path, std::vector<u8>& out) const override {
+                (void)path;
+                out.assign(text.begin(), text.end());
+                return true;
+            }
+        } mem;
+        const std::string common =
+            "regrow_spread = 0.0\n"
+            "[regrow]\nberries = 4.0\nbush = 5.0\nflower = 3.0\ngrass = 3.0\n"
+            "[berries]\nred = \"berry_red\"\nblue = \"berry_blue\"\nyellow = \"berry_yellow\"\n"
+            "[flowers]\ncolors = [\"flower_red\", \"flower_yellow\", \"flower_white\", \"flower_violet\"]\n"
+            "[pick.berry_bush]\ndrops = [ { item = \"berries\", min = 5, max = 5 } ]\n"
+            "[pick.flowers]\ndrops = [ { item = \"flower\" } ]\n"
+            "[pick.tall_grass]\ndrops = [ { item = \"fiber\" } ]\n"
+            "[pick.fern]\ndrops = [ { item = \"fiber\" } ]\n"
+            "[cut.bush]\ndrops = [ { item = \"stick\" } ]\n"
+            "[cut.dry_bush]\ndrops = [ { item = \"stick\" } ]\n"
+            "[cut.berry_bush]\ndrops = [ { item = \"stick\" } ]\n";
+        mem.text = "blade_seconds = 6.0\n" + common +
+                   "[pick.grass]\ndrops = [ { item = \"fiber\", min = 3, max = 3 } ]\n";
+        data::Errors err;
+        check(items::loadGathering(mem, err), "файл с другими числами читается");
+        std::vector<items::ItemStack> out;
+        items::plantPickDrops(FloraKind::Grass, 0, out, 1);
+        const bool grass = out.size() == 1 && out[0].itemId == items::ITEM_FIBER && out[0].count == 3;
+        out.clear();
+        items::plantPickDrops(FloraKind::BerryBush, RED, out, 1);
+        const bool berries = out.size() == 1 && out[0].itemId == items::ITEM_BERRY_RED && out[0].count == 5;
+        const f64 D = (f64)world::DayCycle::DAY_LENGTH_SEC;
+        check(grass && berries && items::gathering().bladeSeconds == 6.f &&
+              items::plantRegrowSeconds(FloraKind::BerryBush, false, 77) == 4.0 * D,
+              "добыча, время на куст и срок отрастания — из файла");
+
+        // Ошибки файла названы, и прежние числа остаются.
+        mem.text = "blade_seconds = 2.0\n" + common +
+                   "[pick.grass]\ndrops = [ { item = \"berries\" } ]\n"
+                   "[pick.oak]\ndrops = [ { item = \"stick\" } ]\n";
+        data::Errors bad;
+        check(!items::loadGathering(mem, bad), "файл с ошибками не проходит");
+        bool sub = false, oak = false;
+        for (const std::string& e : bad.list()) {
+            sub = sub || e.find("berries") != std::string::npos;
+            oak = oak || e.find("oak") != std::string::npos;
+        }
+        check(sub && oak, "названы ягоды не к месту и растение, которого нет");
+        check(items::gathering().bladeSeconds == 6.f, "при ошибке остаются прежние числа");
+        mem.text = "blade_seconds = 2.0\n" + common;
+        data::Errors missing;
+        check(!items::loadGathering(mem, missing), "растение без раздела — ошибка: с травы ничего бы не падало");
+
+        const platform::DirAssets gameData({ "app/src/main/data" });
+        data::Errors again;
+        check(items::loadGathering(gameData, again) && items::gathering().bladeSeconds == 3.f,
+              "настоящий файл собирательства читается снова");
     }
 
     // ---- 3. Отрастание — по часам мира ----
