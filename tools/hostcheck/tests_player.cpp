@@ -4114,6 +4114,17 @@ void testResourcesReachable() {
                     for (const auto& st : out)
                         if (!have[st.itemId]) { have[st.itemId] = true; grew = true; }
                 }
+            // Собранное рукой — ягоды, цветы, волокно (ROADMAP 3.4.14).
+            for (int k = 0; k < 16; ++k) {
+                std::vector<items::ItemStack> out;
+                for (u8 b = 0; b < (u8)world::Berry::Count; ++b)
+                    items::plantPickDrops(world::FloraKind::BerryBush,
+                                          world::berryBushVariant((world::Berry)b, false), out, (u64)k);
+                for (u8 v = 0; v < 4; ++v) items::plantPickDrops(world::FloraKind::Flowers, v, out, (u64)k);
+                items::plantPickDrops(world::FloraKind::Grass, 0, out, (u64)k);
+                for (const auto& st : out)
+                    if (!have[st.itemId]) { have[st.itemId] = true; grew = true; }
+            }
             for (u16 b : natural) {
                 if (!canHarvest(b)) continue;
                 for (int k = 0; k < 64; ++k) {
@@ -4149,7 +4160,8 @@ void testResourcesReachable() {
                     (u16)items::ITEM_WOOD, (u16)items::ITEM_STONE,
                     (u16)items::ITEM_STONE_PICKAXE, (u16)items::ITEM_IRON_ORE,
                     (u16)items::ITEM_TORCH, (u16)items::ITEM_PLANK,
-                    (u16)items::ITEM_MEAT_COOKED }) {
+                    (u16)items::ITEM_MEAT_COOKED, (u16)items::ITEM_TWINE,
+                    (u16)items::ITEM_BANDAGE, (u16)items::ITEM_BERRY_BLUE }) {
         std::snprintf(m, sizeof(m), "в поле достижимо: %s", items::items().get(id).name);
         check(have[id], m);
     }
