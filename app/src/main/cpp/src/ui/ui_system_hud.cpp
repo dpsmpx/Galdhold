@@ -613,7 +613,7 @@ void UiSystem::drawXpBar(player::Player& player) {
     const f32 sc  = theme::TEXT_LABEL;
     const f32 lw  = ui_.textWidth(lv, sc);
     const f32 xw  = ui_.textWidth(xpText, sc);
-    const f32 y   = r.y + r.h + layout_.dp(theme::SPACE_XS_DP);
+    const f32 y   = layout_.xpLine().y;
     // Под меню строки нет: там справа сверху кнопка закрытия, а
     // слева — сжатый столбец HUD, и строке негде встать ни там, ни
     // там. Уровень и опыт видны на самом экране игры.
