@@ -224,6 +224,9 @@ struct Opts {
     ui::Screen screen = ui::Screen::Hud;
     int questCount = 1;          ///< сколько заданий положить в журнал
     int hurts = 0;               ///< сколько отметок урона показать
+    /// Значки состояний на HUD: огонь, замедление («клей»), оглушение,
+    /// яд — `--status fire,glue,stun,poison` (любые из них).
+    std::string status;
     bool items = false;           ///< сумка с одним предметом каждого вида
     /// Поношенные вещи: у инструментов и оружия износ от нуля до
     /// поломки — видно полосу прочности во всех её цветах.
@@ -444,6 +447,7 @@ int main(int argc, char** argv) {
             config::L().setLanguage(config::settings().language);
         }
         else if (k == "--hurts")  o.hurts = std::atoi(next());
+        else if (k == "--status") o.status = next();
         else if (k == "--screen") {
             const std::string v = next();
             if      (v == "hud")        o.screen = ui::Screen::Hud;
@@ -872,6 +876,17 @@ int main(int argc, char** argv) {
                 hm->marks[i].weight = 0.2f + 0.8f * (f32)i / (f32)o.hurts;
             }
         }
+    }
+
+    // Значки состояний — каждый со своим цветом и подписью в четыре
+    // буквы (UiSystem::drawStatusIcons).
+    if (!o.status.empty()) {
+        auto has = [&](const char* w) { return o.status.find(w) != std::string::npos; };
+        combat::StatusEffects& se = pl.statuses;
+        if (has("fire"))   se.burnTime = 5.f;
+        if (has("glue"))   { se.slowTime = 5.f; se.slowAmount = 0.4f; }
+        if (has("stun"))   se.stunTime = 2.f;
+        if (has("poison")) se.poisonTime = 5.f;
     }
 
     // Круглые кнопки — те же, что заводит Engine::setupButtons: из
