@@ -11,6 +11,7 @@
 #include "../sim/keyed_random.h"
 #include "../world/day_cycle.h"
 #include <algorithm>
+#include <array>
 #include <string>
 #include <utility>
 #include <vector>
