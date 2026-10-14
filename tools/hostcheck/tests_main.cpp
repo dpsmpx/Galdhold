@@ -230,6 +230,7 @@ void testResidentKeyIsNeverZero();
 void testIdentityKeys();
 void testMobArchetypes();
 void testMobGroups();
+void testMobRoles();
 void testSettlementSituation();
 void testResidentMemory();
 void testVisibleCircumstances();
@@ -521,6 +522,7 @@ int main(int argc, char** argv) {
     RUN(testBeastsHaveCharacter);
     RUN(testMobArchetypes);
     RUN(testMobGroups);
+    RUN(testMobRoles);
     RUN(testNpcsVaryBetweenIndividuals);
     RUN(testLocomotionStatesAndTransitions);
     RUN(testWellIsRespawnPoint);

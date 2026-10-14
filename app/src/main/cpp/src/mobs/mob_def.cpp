@@ -65,6 +65,19 @@ Archetype readArchetype(data::Table& t, data::Errors& err) {
     return a;
 }
 
+/// Стиль боя вида: `style` и поля его роли. Без поля — Plain, прежнее
+/// поведение.
+CombatStyle readStyle(data::Table& t, data::Errors& err) {
+    static_assert((u32)CombatRole::Count == 8, "ключи ролей — ниже, по порядку CombatRole");
+    CombatStyle s{};
+    s.role = (CombatRole)t.choice(
+        "style",
+        { COMBAT_ROLE_KEYS[0], COMBAT_ROLE_KEYS[1], COMBAT_ROLE_KEYS[2], COMBAT_ROLE_KEYS[3],
+          COMBAT_ROLE_KEYS[4], COMBAT_ROLE_KEYS[5], COMBAT_ROLE_KEYS[6], COMBAT_ROLE_KEYS[7] },
+        (u32)s.role, err);
+    return s;
+}
+
 /// Один вид: поля таблицы → MobDef. Умолчания — у самого MobDef.
 MobDef readMob(data::Table& t, std::string& name, data::Errors& err) {
     MobDef d{};
@@ -135,6 +148,8 @@ MobDef readMob(data::Table& t, std::string& name, data::Errors& err) {
         d.packMin = (u8)std::clamp<i64>(lo, 1, GROUP_MAX);
         d.packMax = (u8)std::clamp<i64>(hi, d.packMin, GROUP_MAX);
     }
+
+    d.style = readStyle(t, err);
 
     // Числа, которые не бывают нулём или меньше: тело без размера
     // проваливается сквозь мир, а тварь без здоровья умирает, не

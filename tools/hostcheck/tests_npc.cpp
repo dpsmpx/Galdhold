@@ -2763,6 +2763,64 @@ void testMobGroups() {
 }
 
 // ------------------------------------------------------------
+// Роли врагов среза (ROADMAP «Проработка роли существ», решение автора
+// 8 октября 2026): у каждого вида — своя дистанция, атака, видимая
+// подготовка и контрход. Роль — стиль боя данными (`style` в
+// mobs.toml) к тому же автомату; без поля — прежнее поведение.
+// ------------------------------------------------------------
+void testMobRoles() {
+    group("твари: роли видов в бою — стиль данными, у каждой роли свой контрход");
+
+    world::blocks();
+    items::items();
+    const mobs::MobRegistry& mr = mobs::mobRegistry();
+    using mobs::CombatRole;
+
+    // ---- 1. Стиль боя — данными ----
+    {
+        struct Mem : platform::Assets {
+            std::string text;
+            bool read(const char*, std::vector<u8>& out) const override {
+                out.assign(text.begin(), text.end());
+                return true;
+            }
+        } mem;
+        const std::string body = "category = \"hostile\"\nmax_health = 14\nwalk_speed = 2.5\n"
+                                 "chase_speed = 5.5\nbody_radius = 0.5\nbody_height = 1.0\n"
+                                 "eye_height = 0.85\n";
+        mem.text = "[wolf]\nname = \"Wolf\"\n" + body + "style = \"charger\"\n"
+                   "[goblin]\nname = \"Goblin\"\n" + body + "style = \"knight\"\n"
+                   "[slime]\nname = \"Slime\"\n" + body;
+        data::Errors err;
+        check(!mobs::MobRegistry::load(mem, err), "файл с неизвестной ролью не проходит");
+        bool unknown = false;
+        for (const std::string& e : err.list())
+            if (e.find("style") != std::string::npos && e.find("knight") != std::string::npos)
+                unknown = true;
+        check(unknown, "неизвестная роль названа в ошибке");
+        check(mr.get(mobs::MOB_WOLF).style.role == CombatRole::Charger,
+              "роль из файла — та, что записана");
+        check(mr.get(mobs::MOB_SLIME).style.role == CombatRole::Plain,
+              "без поля style — plain: прежнее поведение вида");
+
+        const platform::DirAssets gameData({ "app/src/main/data" });
+        data::Errors again;
+        const bool reloaded = mobs::MobRegistry::load(gameData, again);
+        check(reloaded, "настоящий файл тварей читается снова");
+        if (!reloaded) return;
+        bool keys = true;
+        for (u32 i = 0; i < (u32)CombatRole::Count; ++i)
+            for (u32 j = 0; j < i; ++j)
+                if (std::string(mobs::COMBAT_ROLE_KEYS[i]) == mobs::COMBAT_ROLE_KEYS[j]) keys = false;
+        check(keys && std::string(mobs::COMBAT_ROLE_KEYS[0]) == "plain",
+              "у каждой роли свой ключ, первая — plain");
+        check(mr.get(mobs::MOB_SHEEP).style.role == CombatRole::Plain &&
+              mr.get(mobs::MOB_BOSS_WARDEN).style.role == CombatRole::Plain,
+              "мирные и боссы — без роли среза");
+    }
+}
+
+// ------------------------------------------------------------
 // «Первые пять минут» (решение автора 8 октября 2026): страж отдаёт
 // первое оружие — с ним защита, — и учит парировать; стартовая деревня
 // при первом подходе — под нападением, один раз на мир.

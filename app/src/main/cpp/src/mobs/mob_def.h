@@ -91,6 +91,36 @@ GroupRole groupRoleFor(u64 groupIdentity, u32 member);
 /// Сколько секунд длится рывок погони (Archetype::burstMult).
 constexpr f32 ARCHETYPE_BURST_TIME = 1.5f;
 
+/// Роль вида в бою — стиль боя (ROADMAP «Проработка роли существ»,
+/// решение автора 8 октября 2026): своя дистанция, свой способ атаки,
+/// видимая подготовка и видимый контрход. Данные к тому же автомату
+/// (mob_ai.cpp) — второго ИИ нет; архетипы особей и роли в группе
+/// работают поверх стиля. Plain — без роли: вид ведёт себя как до ролей.
+enum class CombatRole : u8 {
+    Plain = 0,
+    Skirmisher,  ///< загонщик (волк): укус — и сразу отскок
+    Charger,     ///< таран (кабан): роет землю, бросок по прямой
+    Fencer,      ///< фехтовальщик (разбойник): защита спереди
+    Archer,      ///< лучник (скелет): держит дистанцию, стреляет
+    Stalker,     ///< со спины (гоблин): не нападает, пока на него смотрят
+    Sticky,      ///< вязкий (слизень): удар замедляет
+    Poisoner,    ///< отравительница (ведьма): яд, лечение с подготовкой
+    Count
+};
+
+/// Ключ роли в файле контента (`style = "..."`); порядок — как в
+/// CombatRole.
+constexpr const char* COMBAT_ROLE_KEYS[(u32)CombatRole::Count] = {
+    "plain", "skirmisher", "charger", "fencer", "archer", "stalker", "sticky", "poisoner",
+};
+
+/// Стиль боя вида: роль и её числа (content/mobs.toml, поле `style` и
+/// поля роли). Поле чужой роли в файле — ошибка: число, которое ни на
+/// что не влияет, вводило бы в заблуждение того, кто правит файл.
+struct CombatStyle {
+    CombatRole role = CombatRole::Plain;
+};
+
 struct MobDef {
     /// Английское имя, оно же ключ словаря перевода. Строку держит
     /// реестр: определения приходят из файла (content/mobs.toml).
@@ -198,6 +228,9 @@ struct MobDef {
     /// packMax, не больше GROUP_MAX. 1 — одиночка.
     u8       packMin = 1;
     u8       packMax = 1;
+
+    /// Роль вида в бою (CombatStyle). Без поля в файле — Plain.
+    CombatStyle style{};
 };
 
 enum MobId : u16 {
