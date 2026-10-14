@@ -52,6 +52,13 @@ const FloraProfile& floraProfile(BiomeId b);
 /// и болото. false — ягодных кустов здесь нет.
 bool berryOfBiome(BiomeId b, Berry& out);
 
+/// Какой подлесок встаёт на место: ягодный куст — где ягоды растут,
+/// жребий места (berryRoll, 0..1) выпал на долю ягодных и земля
+/// (ground — блок под ним) ягодному годится; иначе — куст биома
+/// (FloraProfile::shrub), и на чужой земле место не пустеет. berry —
+/// вид ягод ягодного.
+FloraKind understoryKind(BiomeId biome, u16 ground, f32 berryRoll, Berry& berry);
+
 /// Рощевость места 0..1: где лес собран в массив, где прогалина.
 /// Медленное поле — рощи в сотню-другую блоков, поляны между ними.
 f32 floraGrove(const TerrainGenerator& terrain, i32 wx, i32 wz);

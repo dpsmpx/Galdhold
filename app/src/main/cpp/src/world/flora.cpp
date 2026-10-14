@@ -187,6 +187,15 @@ struct Placer {
 
 const FloraProfile& floraProfile(BiomeId b) { return ROWS[b].p; }
 
+FloraKind understoryKind(BiomeId biome, u16 ground, f32 berryRoll, Berry& berry) {
+    // Земля, на которой ягодный куст не растёт, отдаёт место обычному
+    // кусту биома: место подлеска не пустеет от жребия ягод.
+    if (berryOfBiome(biome, berry) && berryRoll < BERRY_SHARE &&
+        floraGroundOk(FloraKind::BerryBush, ground))
+        return FloraKind::BerryBush;
+    return floraProfile(biome).shrub;
+}
+
 bool berryOfBiome(BiomeId b, Berry& out) {
     switch (b) {
         case Plains:
@@ -345,17 +354,14 @@ void placeFlora(Chunk& chunk, const FeatureContext& ctx) {
             return;
         if (P.wet(lx, lz) || P.slopeAt(lx, lz) >= 3) return;
         const i32 y = P.groundY(lx, lz);
-        // Часть подлеска — ягодный куст, где ягоды растут (вид — по
-        // биому): тот же жребий места, своя соль, и прочие растения
-        // мира от этого не сдвигаются.
-        // Земля, на которой ягодный куст не растёт, отдаёт место обычному
-        // кусту биома: место подлеска не пустеет от жребия ягод.
+        // Часть подлеска — ягодный куст (understoryKind): тот же жребий
+        // места, своя соль, и прочие растения мира от этого не
+        // сдвигаются.
         Berry berry = Berry::Red;
         const u16 ground = P.at(lx, y - 1, lz);
-        const bool berries = berryOfBiome(col.climate.biome, berry) &&
-                             hash01(wx, wz, P.seed ^ 0xBE77Eull) < BERRY_SHARE &&
-                             floraGroundOk(FloraKind::BerryBush, ground);
-        const FloraKind kind = berries ? FloraKind::BerryBush : pr.shrub;
+        const FloraKind kind = understoryKind(col.climate.biome, ground,
+                                              hash01(wx, wz, P.seed ^ 0xBE77Eull), berry);
+        const bool berries = kind == FloraKind::BerryBush;
         if (!floraGroundOk(kind, ground) || P.at(lx, y, lz) != AIR) return;
         if ((kind == FloraKind::Bush || kind == FloraKind::BerryBush) && P.at(lx, y + 1, lz) != AIR)
             return;

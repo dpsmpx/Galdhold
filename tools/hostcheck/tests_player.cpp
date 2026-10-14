@@ -4746,6 +4746,18 @@ void testGathering() {
                       differ, compared);
         check(differ == 0, m);
 
+        // Чужая земля: жребий ягод выпал, а ягодному кусту на песке не
+        // расти — место отдаётся кусту биома, а не пустеет.
+        Berry b = Berry::Red;
+        check(world::understoryKind(world::Savanna, world::SAND, 0.01f, b) == FloraKind::DryBush,
+              "степь, песок, жребий ягод выпал — встаёт сухой куст, место не пустеет");
+        check(world::understoryKind(world::Savanna, world::DRY_GRASS, 0.01f, b) ==
+                  FloraKind::BerryBush && b == Berry::Yellow,
+              "на сухой траве степи — ягодный куст с жёлтыми ягодами");
+        check(world::understoryKind(world::Forest, world::GRASS, 0.9f, b) == FloraKind::Bush &&
+                  world::understoryKind(world::Desert, world::SAND, 0.01f, b) == FloraKind::DryBush,
+              "жребий не выпал или ягод в краю нет — куст биома");
+
         // Куст с ягодами видно и издалека: ягоды есть на каждой ступени
         // детальности, а у обобранного их нет.
         bool visible = true;
