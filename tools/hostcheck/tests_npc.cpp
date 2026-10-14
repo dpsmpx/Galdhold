@@ -2199,6 +2199,38 @@ void testGaitPhaseFollowsDistance() {
         check(maxStride > minStride * 1.5f,
               "коротконогим и длинноногим шаг задан разный");
     }
+
+    // ---- 8. Пятится — шаг назад ----
+    // Лучник уходит от цели лицом к ней (ecs::Facing::faceSet): ноги
+    // ступают назад, а не шагают вперёд, скользя по земле (находка
+    // проверяющего PR #184).
+    {
+        ecs::Gait back{};
+        back.stride = 1000.f;
+        back.phase  = 1.f;
+        for (int i = 0; i < 60; ++i) anim::advanceGait(back, glm::vec3(0, 0, 2.f), 1.f / 60.f, true);
+        check(back.phase < 1.f && back.phase > 0.9f, "шаг назад — фаза назад, на тот же путь");
+        ecs::Gait wrap{};
+        wrap.stride = 1.6f;
+        anim::advanceGait(wrap, glm::vec3(0, 0, 2.f), 1.f / 60.f, true);
+        check(wrap.phase > 0.f && wrap.phase < 6.2832f, "и назад фаза остаётся в пределах оборота");
+
+        ecs::Registry reg;
+        const ecs::Entity e = reg.create();
+        ecs::Facing fc{};
+        fc.faceSet = true;
+        fc.faceYaw = 0.f;            // смотрит на +z — на цель
+        reg.add(e, fc);
+        ecs::Velocity v{};
+        v.linear = glm::vec3(0.f, 0.f, -2.f);   // идёт на -z — от неё
+        reg.add(e, v);
+        ecs::Gait g{};
+        g.stride = 1000.f;
+        g.phase  = 1.f;
+        reg.add(e, g);
+        for (int i = 0; i < 30; ++i) entity::advanceBodies(reg, 1.f / 60.f);
+        check(reg.get<ecs::Gait>(e)->phase < 1.f, "пятится лицом к цели — ноги ступают назад");
+    }
 }
 
 // ------------------------------------------------------------

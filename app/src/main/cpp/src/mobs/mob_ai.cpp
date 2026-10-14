@@ -245,7 +245,8 @@ constexpr i32 SAFE_DROP = 3;
 /// Край по ходу: в шаге впереди — обрыв глубже SAFE_DROP, вода или
 /// лава. Стена и ступень — не край: их берёт и обходит движение.
 /// Тварь уже в воде — края нет: выбираться ей куда угодно. Чанк не
-/// построен — край: туда не отходят.
+/// построен — стена: он читается твёрдым (граница мира,
+/// ChunkManager::boundaryBlock), туда не отходят и не падают.
 bool edgeAhead(world::VoxelReader& rd, const glm::vec3& pos, const glm::vec3& dir,
                const MobDef& def) {
     const auto& blocks = world::blocks();
@@ -836,8 +837,12 @@ void updateMobs(world::ChunkManager& world,
                         ai->rolePhase = RolePhase::None;
                         ai->repathCooldown = 0.f;
                     }
+                    // Край на линии броска — вода, обрыв — не разбегается:
+                    // бросок оборвался бы с первого шага, и он рыл бы
+                    // землю у берега без конца. Идёт к цели, как все, —
+                    // поиском пути (кабан плавает).
                     if (ai->attackCooldown <= 0.f && flat >= style.chargeMin &&
-                        flat <= style.chargeMax &&
+                        flat <= style.chargeMax && !edgeAhead(world, pos, to / flat, def) &&
                         hasLOS(world, pos + glm::vec3(0, def.eyeHeight, 0),
                                targetPos + glm::vec3(0, 1.f, 0))) {
                         ai->rolePhase = RolePhase::ChargePrep;
@@ -1154,8 +1159,18 @@ void updateMobs(world::ChunkManager& world,
                 // доводить его она обязана с места.
                 // Лучник уходит из выстрела, когда цель вышла из его
                 // дистанции или за укрытие.
+                // Слишком близко — уходит, только если есть куда: позади
+                // край — остаётся стрелять в упор, а не мечется между
+                // погоней и выстрелом каждый такт.
+                bool tooClose = false;
+                if (archer && distToPlayer < style.keepMin - 1.f) {
+                    glm::vec3 away = pos - targetPos; away.y = 0.f;
+                    const f32 len = glm::length(away);
+                    const glm::vec3 step = len > 0.05f ? safeStep(world, pos, away / len, def) : glm::vec3(0.f);
+                    tooClose = step.x != 0.f || step.z != 0.f;
+                }
                 const bool leave = archer
-                    ? (distToPlayer > style.keepMax + 2.f || distToPlayer < style.keepMin - 1.f || !sees ||
+                    ? (distToPlayer > style.keepMax + 2.f || tooClose || !sees ||
                        !nearHome(targetPos))
                     : distToPlayer > def.attackRange;
                 if (!ai->swing.busy() && leave) {

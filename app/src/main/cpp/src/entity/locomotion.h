@@ -298,18 +298,27 @@ inline void advanceLocomotion(LocoT& lo, f32 speedNorm, f32 verticalSpeed,
 ///
 /// При остановке фаза ЗАМИРАЕТ. Не сбрасывается: иначе существо
 /// дёргает ногой всякий раз, как встанет.
+///
+/// `backward` — тело идёт против того, куда смотрит модель (пятится
+/// лицом к цели, разворачивается на месте): фаза идёт назад, и ноги
+/// ступают назад, а не скользят шагом вперёд.
 template <class GaitT>
-inline void advanceGait(GaitT& g, const glm::vec3& velocity, f32 dt) {
+inline void advanceGait(GaitT& g, const glm::vec3& velocity, f32 dt, bool backward = false) {
     constexpr f32 TAU = 6.28318530718f;
     const f32 speed = std::sqrt(velocity.x * velocity.x +
                                 velocity.z * velocity.z);
     if (speed < 0.05f) return;
 
     const f32 stride = g.stride > 0.01f ? g.stride : 1.6f;
-    g.phase += (speed * dt) / stride * TAU;
+    const f32 step = (speed * dt) / stride * TAU;
+    g.phase += backward ? -step : step;
     // Держим фазу в разумных пределах: за час игры она иначе
     // вырастает настолько, что синус теряет точность.
     if (g.phase >= TAU) g.phase = std::fmod(g.phase, TAU);
+    if (g.phase < 0.f) {
+        g.phase = std::fmod(g.phase, TAU) + TAU;
+        if (g.phase >= TAU) g.phase = 0.f;
+    }
 }
 
 /// Правая рука бьющая: к её предплечью крепится оружие (см.

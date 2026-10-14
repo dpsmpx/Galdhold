@@ -489,8 +489,11 @@ void testPresentationRuns() {
             P.go((u32)present::Beat::Combat);
             arrive();
             u32 duelSeen = 0, duelFrames = 0;
+            bool guarded = false;
             for (int i = 0; i < 30 * 16; ++i) {
                 step();
+                if (const auto* g = reg.get<combat::GuardState>(P.hero().entity()); g && g->up)
+                    guarded = true;
                 const ecs::Entity f = P.foe();
                 const auto* ftf = f.valid() && reg.alive(f) ? reg.get<ecs::Transform>(f) : nullptr;
                 // Бой — когда тварь дошла: пока она идёт издалека,
@@ -513,6 +516,7 @@ void testPresentationRuns() {
             }
             check(foe.valid(), "на поединок пришла тварь — поставил спавнер тварей, ведёт её ИИ");
             check(hurtOrDead, "и герой бьётся с ней по-настоящему: она ранена или повержена");
+            check(guarded, "на замах разбойника герой закрывается: защита поднималась");
 
             // ---- Ночь: факелы встали у колодца ----
             // С кадра погоды: перед ночью герой идёт к колодцу через

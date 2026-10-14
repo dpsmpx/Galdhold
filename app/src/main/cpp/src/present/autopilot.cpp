@@ -94,6 +94,11 @@ void Autopilot::equip(world::ChunkManager& world, ecs::Registry& reg, player::Pl
     for (u32 i = 0; i < BENCH_COUNT; ++i) inv->addItem(BENCH_ITEMS[i], 1);
     if (const crafting::Recipe* r = craftRecipe())
         for (const crafting::RecipeIngredient& in : r->inputs) inv->addItem(in.itemId, in.count);
+    // Герой ролика — обученный боец: защита у него есть, иначе
+    // «закрывается на замах» в поединке не случилось бы — блок
+    // поднимается, только когда способность получена (Player::update).
+    if (auto* ab = reg.get<progression::Abilities>(hero.entity()))
+        ab->grant(progression::ABILITY_GUARD);
     // Меч — в руку, как касанием его ячейки на поясе.
     player::ScreenAction a;
     a.kind = player::ScreenActionKind::TapHotbar;
