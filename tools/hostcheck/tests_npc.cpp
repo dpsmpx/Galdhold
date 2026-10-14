@@ -3397,6 +3397,96 @@ void testMobRoles() {
               "замедление на экране — «КЛЕЙ», не «ЛЁД»");
     }
 
+    // ---- 8. Роли — вместе с архетипами и стаями; по ключам; цена такта ----
+    {
+        // Стая волков с архетипами: роль загонщика — у каждого, а бьют
+        // разом по-прежнему не больше двух.
+        ecs::Registry reg;
+        const ecs::Entity dummy = makeDummy(reg, dummyAt);
+        const u64 gid = content::creatureIdentity(SEED, 31);
+        const u32 n = mobs::spawnGroup(world, reg, mobs::MOB_WOLF, dummyAt + glm::vec3(6.f, 0.f, 0.f),
+                                       gid, mobs::GROUP_MAX, 99);
+        u32 retreats = 0, overTwo = 0, bites = 0;
+        f32 lastHp = 1000.f;
+        std::set<u8> archetypes;
+        auto& tags = reg.pool<mobs::MobTag>();
+        for (usize i = 0; i < tags.size(); ++i) archetypes.insert(tags.get(tags.entityAt((u32)i))->archetype);
+        for (int i = 0; i < 60 * 10; ++i) {
+            mobs::updateMobs(world, reg, sim::one({ dummy, dummyAt }), dt);
+            combat::tickStatuses(reg, dt);
+            u32 attacking = 0;
+            auto& ais = reg.pool<mobs::MobAI>();
+            for (usize k = 0; k < ais.size(); ++k) {
+                const ecs::Entity e = ais.entityAt((u32)k);
+                if (ais.get(e)->rolePhase == mobs::RolePhase::Retreat) ++retreats;
+                if (const auto* ag = reg.get<ecs::AIAgent>(e); ag && ag->state == ecs::AIAgent::Attack) ++attacking;
+            }
+            if (attacking > mobs::GROUP_MAX_ATTACKERS) ++overTwo;
+            const f32 hpNow = reg.get<ecs::Health>(dummy)->current;
+            if (hpNow < lastHp) ++bites;
+            lastHp = hpNow;
+        }
+        std::snprintf(m, sizeof(m), "стая из %u волков (архетипов %zu): укусов %u, тактов в отскоке %u, "
+                      "тактов, где бьют больше двух, — %u", n, archetypes.size(), bites, retreats, overTwo);
+        check(n >= 2 && bites >= 3 && retreats > 0 && overTwo * 20 < 600, m);
+    }
+    {
+        // По ключам: тот же бой дважды — те же места и то же здоровье до
+        // бита.
+        auto trace = [&](u16 mob, f32 dist) {
+            std::vector<f32> out;
+            fight(mob, dist, 4.f, [&](ecs::Registry& reg, ecs::Entity w, ecs::Entity dummy, f32) {
+                const glm::vec3 p = reg.get<ecs::Transform>(w)->position;
+                out.push_back(p.x); out.push_back(p.z);
+                out.push_back(reg.get<ecs::Health>(dummy)->current);
+            });
+            return out;
+        };
+        bool same = true;
+        for (const auto& [mob, dist] : std::initializer_list<std::pair<u16, f32>>{
+                 { mobs::MOB_WOLF, 3.f }, { mobs::MOB_BOAR, 7.f }, { mobs::MOB_BANDIT, 4.f },
+                 { mobs::MOB_SKELETON, 9.f }, { mobs::MOB_SLIME, 2.f }, { mobs::MOB_WITCH, 3.f } }) {
+            const auto a = trace(mob, dist), b = trace(mob, dist);
+            same = same && a == b && !a.empty();
+        }
+        check(same, "бой с каждой ролью повторяется до бита: случайность — по ключам");
+    }
+    {
+        // Цена такта: тридцать тварей всех ролей — с ролями и без них.
+        const u16 kinds[] = { mobs::MOB_WOLF, mobs::MOB_BOAR, mobs::MOB_BANDIT, mobs::MOB_SKELETON,
+                              mobs::MOB_GOBLIN, mobs::MOB_SLIME, mobs::MOB_WITCH };
+        auto tick = [&] {
+            ecs::Registry reg;
+            const ecs::Entity who = makeDummy(reg, dummyAt);
+            for (u32 i = 0; i < 30; ++i) {
+                const f32 ang = (f32)i * 0.209f;
+                mobs::spawnMob(world, reg, kinds[i % 7],
+                               dummyAt + glm::vec3(std::cos(ang) * 10.f, 0.f, std::sin(ang) * 10.f), 0);
+            }
+            const auto t0 = std::chrono::steady_clock::now();
+            for (int f = 0; f < 120; ++f) {
+                mobs::updateMobs(world, reg, sim::one({ who, dummyAt, glm::vec3(1.f, 0.f, 0.f) }), dt);
+                combat::updateProjectiles(world, reg, dt);
+            }
+            return std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        };
+        f64 roleMs = 1e9, plainMs = 1e9;
+        for (int r = 0; r < 3; ++r) roleMs = std::min(roleMs, tick());
+        std::vector<std::pair<u16, mobs::MobDef>> keep;
+        std::vector<std::string> names;
+        for (u16 k : kinds) { keep.push_back({ k, mr.get(k) }); names.push_back(mr.get(k).name); }
+        for (usize i = 0; i < keep.size(); ++i) {
+            mobs::MobDef plain = keep[i].second;
+            plain.style = {};
+            mobs::MobRegistry::define(keep[i].first, plain, names[i]);
+        }
+        for (int r = 0; r < 3; ++r) plainMs = std::min(plainMs, tick());
+        for (usize i = 0; i < keep.size(); ++i) mobs::MobRegistry::define(keep[i].first, keep[i].second, names[i]);
+        std::snprintf(m, sizeof(m), "120 тактов 30 тварей всех ролей: с ролями %.1f мс, без ролей %.1f мс",
+                      roleMs, plainMs);
+        check(roleMs < plainMs * 1.5 + 3.0, m);
+    }
+
     jobs::gJobs.stop();
 }
 
