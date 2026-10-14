@@ -114,6 +114,7 @@
 #include "npc/npc_ai.h"
 #include "npc/dialogue.h"
 
+#include "items/gathering.h"
 #include "items/item_pickup.h"
 #include "items/throwable.h"
 #include "items/item_use.h"
@@ -3543,6 +3544,12 @@ struct Engine final : platform::App {
                 ui->notify(cfg::tr("Hold the button to mine"),
                            ui::theme::NotifyPriority::Normal);
             }
+            // Сорвано рукой (Player::tryInteract): шорох листвы и
+            // горсть листочков там, где росло (ROADMAP 3.4.14).
+            if (const player::Player::Gathered g = player->takeGathered(); g.any) {
+                audio::events().blockBreak(world::LEAVES, g.at);
+                world::blockBreakBurst(glm::ivec3(glm::floor(g.at)), world::LEAVES);
+            }
         }
 
         // Износ: сломалось или вот-вот сломается. Предупреждение —
@@ -3646,6 +3653,11 @@ struct Engine final : platform::App {
                                               : crafting::StationType::None;
                 ui->nearbyAltar = blockNear && look.block.blockType == world::ENCHANT_ALTAR;
                 ui->lookTalk.clear();
+                ui->lookGather.clear();
+                if (with == With::Plant) {
+                    const u16 item = items::plantPickItem(look.plant.kind, look.plant.variant);
+                    if (item != items::ITEM_NONE) ui->lookGather = items::items().name(item);
+                }
                 if (beingNear) {
                     const auto* tag = registry.get<npc::NpcTag>(look.entity);
                     const auto* nai = registry.get<npc::NpcAI>(look.entity);

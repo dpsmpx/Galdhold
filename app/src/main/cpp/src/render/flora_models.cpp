@@ -416,13 +416,10 @@ VoxelModel cactus(Rng& r, u8 v, Grid vs) {
 
 VoxelModel bush(Rng& r, u8 v, Grid vs) {
     Sculpt s(0.85f, 1.1f, vs);
-    const u32 leafC = rgb(72, 128, 56), berry = rgb(196, 48, 48);
+    // Ягод на простом кусте нет: красные точки обещали бы сбор, а
+    // ягоды растут на своём кусте (berryBush, ROADMAP 3.4.14).
+    const u32 leafC = rgb(72, 128, 56);
     auto leaf = [&](const glm::vec3& p) {
-        if (v == 2) {
-            const u32 h = hash3((i32)std::floor(p.x / 0.125f), (i32)std::floor(p.y / 0.125f),
-                                (i32)std::floor(p.z / 0.125f), 53u);
-            if (h % 23u == 0u) return berry;
-        }
         return mottle(vs, shade(leafC, depthShade(p.y, 0.1f, 0.9f)), p, 47u, 0.07f, 0.25f);
     };
     const i32 n = 3 + (v & 1);
@@ -433,6 +430,51 @@ VoxelModel bush(Rng& r, u8 v, Grid vs) {
         s.ellipsoid({ std::cos(a) * d, r.range(0.35f, 0.55f), std::sin(a) * d },
                     { rad, rad * 0.85f, rad }, leaf);
     }
+    return std::move(s.m);
+}
+
+/// Ягодный куст: круглее и гуще простого, листва — в цвет края, где
+/// он растёт. Ягоды — гроздьями снаружи кроны, яркие на тёмной
+/// листве: куст с ягодами видно издалека (ROADMAP 3.4.14, шаг 5).
+/// Обобранный — тот же куст без ягод: форма берётся из зерна вида
+/// ягод, а не варианта, и не меняется, когда ягоды сорвали.
+VoxelModel berryBush(Rng&, u8 v, Grid vs) {
+    Sculpt s(0.85f, 1.05f, vs);
+    const world::Berry kind = world::berryOf(v);
+    const bool ripe = !world::berriesPicked(v);
+    static const u32 BERRY[(u32)world::Berry::Count] = {
+        rgb(214, 36, 52), rgb(58, 70, 168), rgb(240, 200, 44) };
+    static const u32 LEAF[(u32)world::Berry::Count] = {
+        rgb(58, 116, 50), rgb(46, 98, 66), rgb(96, 128, 54) };
+    const u32 leafC = LEAF[(u32)kind], berry = BERRY[(u32)kind];
+    Rng r{ 0xBE77B0u ^ ((u32)kind << 4) };
+    r.next();
+    auto leaf = [&](const glm::vec3& p) {
+        return mottle(vs, shade(leafC, depthShade(p.y, 0.1f, 0.85f)), p, 61u, 0.06f, 0.25f);
+    };
+    struct Lump { glm::vec3 c; f32 rad; };
+    std::array<Lump, 5> lumps{};
+    for (i32 i = 0; i < 5; ++i) {
+        const f32 a = (f32)i * TAU / 5.f + r.range(-0.4f, 0.4f);
+        const f32 d = i == 4 ? 0.f : r.range(0.2f, 0.32f);
+        const f32 rad = i == 4 ? 0.42f : r.range(0.3f, 0.38f);
+        lumps[(usize)i] = { { std::cos(a) * d, i == 4 ? 0.58f : r.range(0.36f, 0.5f),
+                              std::sin(a) * d }, rad };
+        s.ellipsoid(lumps[(usize)i].c, { rad, rad * 0.9f, rad }, leaf);
+    }
+    // Гроздья — по три на ком, по его внешней стороне и выше низа.
+    // Точки берутся всегда, у обобранного просто не ставятся: зерно
+    // одно и то же, и листва не меняется.
+    for (const Lump& l : lumps)
+        for (i32 j = 0; j < 3; ++j) {
+            const f32 a = r.range(0.f, TAU), up = r.range(-0.1f, 0.8f);
+            const glm::vec3 dir = glm::normalize(glm::vec3(std::cos(a), up, std::sin(a)));
+            const glm::vec3 at = l.c + dir * (l.rad * 0.95f);
+            if (!ripe) continue;
+            s.ellipsoid(at, glm::vec3(0.07f), [&](const glm::vec3& p) {
+                return p.y > at.y + 0.03f ? shade(berry, 1.15f) : berry;
+            });
+        }
     return std::move(s.m);
 }
 
@@ -725,6 +767,7 @@ VoxelModel buildFloraModel(FloraKind k, u8 variant, u32 lod, u8 sizeClass) {
         case FloraKind::Mushroom:  return mushroom(r, variant, vs);
         case FloraKind::Torch:     break;   // выше: модель предмета
         case FloraKind::Station:   break;
+        case FloraKind::BerryBush: return berryBush(r, variant, vs);
         case FloraKind::Count:     break;
     }
     return {};
@@ -772,7 +815,8 @@ f32 floraSway(FloraKind k) {
         case FloraKind::Reeds:     return 0.8f;
         case FloraKind::Fern:      return 0.6f;
         case FloraKind::DryBush:   return 0.4f;
-        case FloraKind::Bush:      return 0.25f;
+        case FloraKind::Bush:
+        case FloraKind::BerryBush: return 0.25f;
         case FloraKind::Palm:      return 0.08f;
         case FloraKind::Oak:
         case FloraKind::Birch:

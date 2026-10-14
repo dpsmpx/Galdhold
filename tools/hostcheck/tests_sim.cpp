@@ -1813,7 +1813,7 @@ void testContentFiles() {
     {
         const auto& R = crafting::recipes();
         const auto& sticks = R.get(1);
-        check(R.count() == 50 && sticks.id == 1 && std::string(sticks.name) == "Sticks" &&
+        check(R.count() == 56 && sticks.id == 1 && std::string(sticks.name) == "Sticks" &&
               sticks.output.itemId == items::ITEM_STICK && sticks.output.count == 4 &&
               sticks.tool == world::Tool::Axe && sticks.toolTier == 1 &&
               sticks.inputs.size() == 1 && sticks.inputs[0].itemId == items::ITEM_WOOD,

@@ -218,6 +218,14 @@ enum ItemId : u16 {
     /// Алтарь зачарования (world::ENCHANT_ALTAR). В руки не даётся —
     /// алтарь не ломается; предмет нужен его модели в мире.
     ITEM_ENCHANT_ALTAR= 26,
+    /// Собранное (ROADMAP 3.4.14): волокно — с травы и папоротника,
+    /// бечёвка — из него; цветы четырёх цветов — сырьё алхимии.
+    ITEM_FIBER         = 27,
+    ITEM_TWINE         = 28,
+    ITEM_FLOWER_RED    = 29,
+    ITEM_FLOWER_YELLOW = 30,
+    ITEM_FLOWER_WHITE  = 31,
+    ITEM_FLOWER_VIOLET = 32,
 
     // --- Инструменты ---
     //
@@ -279,12 +287,20 @@ enum ItemId : u16 {
     ITEM_ELIXIR_INTELLECT    = 107,
     ITEM_ELIXIR_ENDURANCE    = 108,
     ITEM_ELIXIR_OBLIVION     = 109,
+    /// Повязка из бечёвки и белого цветка — лечит понемногу.
+    ITEM_BANDAGE             = 110,
 
     // --- Еда ---
     ITEM_BREAD      = 200,
     ITEM_MEAT_RAW   = 201,
     ITEM_MEAT_COOKED= 202,
     ITEM_APPLE      = 203,
+    /// Ягоды с куста — три вида по биому (решение автора 14 октября
+    /// 2026): красные — лес и луг, синие — тайга и холодные склоны,
+    /// жёлтые — степь и болото.
+    ITEM_BERRY_RED    = 204,
+    ITEM_BERRY_BLUE   = 205,
+    ITEM_BERRY_YELLOW = 206,
 
     // --- Книги (books/book.h) ---
     /// Книга рецептов: продаёт торговец стартовой деревни (ROADMAP 3.3.7).

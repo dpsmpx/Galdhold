@@ -310,6 +310,7 @@ add_library(native-lib SHARED
 
     # Предметы и инвентарь
     src/items/currency.cpp
+    src/items/gathering.cpp
     src/items/inventory.cpp
     src/items/item_def.cpp
     src/items/tools.cpp

@@ -75,6 +75,9 @@ f32 understoryChance(const FloraProfile& p, f32 cover, f32 near) {
     const f32 edge = std::min(1.f, cover * (1.f - cover) * 4.f);
     return p.understory * (0.35f + 1.3f * edge + 0.5f * near);
 }
+/// Какая доля подлеска — ягодный куст там, где ягоды растут.
+constexpr f32 BERRY_SHARE = 0.22f;
+
 /// Под кроной трава реже: тень.
 f32 shadeOf(f32 cover) { return 1.f - 0.7f * std::min(1.f, cover * 1.8f); }
 f32 grassChance(const FloraProfile& p, f32 cover, f32 humidity) {
@@ -183,6 +186,19 @@ struct Placer {
 } // namespace
 
 const FloraProfile& floraProfile(BiomeId b) { return ROWS[b].p; }
+
+bool berryOfBiome(BiomeId b, Berry& out) {
+    switch (b) {
+        case Plains:
+        case Forest:    out = Berry::Red;    return true;
+        case Taiga:
+        case Tundra:
+        case Mountains: out = Berry::Blue;   return true;
+        case Savanna:
+        case Swamp:     out = Berry::Yellow; return true;
+        default:        return false;
+    }
+}
 
 bool floraGroundOk(FloraKind k, u16 g) {
     switch (k) {
@@ -329,11 +345,20 @@ void placeFlora(Chunk& chunk, const FeatureContext& ctx) {
             return;
         if (P.wet(lx, lz) || P.slopeAt(lx, lz) >= 3) return;
         const i32 y = P.groundY(lx, lz);
-        const FloraKind kind = pr.shrub;
+        // Часть подлеска — ягодный куст, где ягоды растут (вид — по
+        // биому): тот же жребий места, своя соль, и прочие растения
+        // мира от этого не сдвигаются.
+        Berry berry = Berry::Red;
+        const bool berries = berryOfBiome(col.climate.biome, berry) &&
+                             hash01(wx, wz, P.seed ^ 0xBE77Eull) < BERRY_SHARE;
+        const FloraKind kind = berries ? FloraKind::BerryBush : pr.shrub;
         if (!floraGroundOk(kind, P.at(lx, y - 1, lz)) || P.at(lx, y, lz) != AIR) return;
-        if (kind == FloraKind::Bush && P.at(lx, y + 1, lz) != AIR) return;
+        if ((kind == FloraKind::Bush || kind == FloraKind::BerryBush) && P.at(lx, y + 1, lz) != AIR)
+            return;
         const f32 scale = 0.75f + 0.5f * hash01(wx, wz, P.seed ^ 0x5CA2ull);
-        P.add(kind, lx, lz, y, h, scale, (u8)((h >> 20) % FLORA_VARIANTS[(u32)kind]));
+        const u8 variant = berries ? berryBushVariant(berry, false)
+                                   : (u8)((h >> 20) % FLORA_VARIANTS[(u32)kind]);
+        P.add(kind, lx, lz, y, h, scale, variant);
     });
 
     // ---- валежник: коряги, пни, грибы — в лесу ----

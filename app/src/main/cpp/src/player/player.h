@@ -208,6 +208,9 @@ struct MineEvents {
     /// (решение автора 13 октября 2026); растение стоит. broke тоже
     /// выставлен: звук и крошка — листвы.
     bool       branch   = false;
+    /// Куст срезан лезвием (ROADMAP 3.4.14): его нет, пока не отрастёт.
+    /// broke тоже выставлен.
+    bool       cut      = false;
     u16        needTool = 0;       ///< чего не хватает (ITEM_NONE — не берётся ничем)
     glm::ivec3 block{0};
     glm::ivec3 face{0};            ///< грань, по которой бьют (наружу)
@@ -267,16 +270,21 @@ public:
         ecs::Entity     entity{};       ///< существо под прицелом; невалидна — нет
         f32             entityDist = 0.f;
         physics::RayHit block{};        ///< блок под прицелом (TARGET_REACH)
+        /// Растение под прицелом, которое рвут рукой (items::plantPickable):
+        /// ягоды, цветок, трава, папоротник — в INTERACT_REACH.
+        bool            hasPlant = false;
+        world::ChunkManager::PlantHit plant{};
     };
     const LookTarget& lookTarget() const { return look_; }
     /// Дальше — существо под прицелом не обводится.
     static constexpr f32 LOOK_RANGE = 24.f;
     /// Говорить, открыть станок или алтарь — не дальше этого по лучу.
     static constexpr f32 INTERACT_REACH = 4.f;
-    /// Что из цели взгляда берёт взаимодействие: существо — в
-    /// досягаемости и не дальше блока под прицелом, иначе блок в
-    /// досягаемости. Одно правило для такта (tryInteract) и подсказки.
-    enum class InteractWith : u8 { None, Being, Block };
+    /// Что из цели взгляда берёт взаимодействие: ближайшее в
+    /// досягаемости из существа, растения, которое рвут рукой, и блока;
+    /// существо и растение — не дальше блока под прицелом. Одно правило
+    /// для такта (tryInteract) и подсказки.
+    enum class InteractWith : u8 { None, Being, Block, Plant };
     static InteractWith interactWith(const LookTarget& t, f32 reach = INTERACT_REACH);
     /// Пересчитать цель взгляда — после того, как тактом посчитан прицел.
     void updateLook(world::ChunkManager& world);
@@ -292,9 +300,11 @@ public:
     PendingUse takeUse() { const PendingUse u = pendingUse_; pendingUse_ = {}; return u; }
     /// Цель добычи: ближайшее из блока и куста на луче прицела. Куст —
     /// модель без блока (ChunkManager::bushOnRay): его клетка, грань
-    /// навстречу лучу и тип LEAVES, `bush` — что это куст. Одна цель на
-    /// добычу, рамку и выбор левой кнопки мыши.
-    physics::RayHit mineTarget(world::ChunkManager& world, bool* bush = nullptr) const;
+    /// навстречу лучу и тип LEAVES, `bush` — что это куст, `which` —
+    /// какой (вид и вариант). Одна цель на добычу, рамку и выбор левой
+    /// кнопки мыши.
+    physics::RayHit mineTarget(world::ChunkManager& world, bool* bush = nullptr,
+                               world::ChunkManager::PlantHit* which = nullptr) const;
     glm::vec3 aimDir() const { return aimDir_; }
     /// Куда смотрит камера. От первого лица — то же, что прицел; от
     /// третьего прицел выше взгляда на thirdPersonAimRaise.
@@ -335,8 +345,19 @@ public:
 
     /// Взаимодействие — с тем, что под прицелом и в досягаемости
     /// (INTERACT_REACH): житель — разговор, станок — ремесло, алтарь —
-    /// зачарование (решение автора 13 октября 2026).
+    /// зачарование (решение автора 13 октября 2026), растение — сорвать
+    /// (ROADMAP 3.4.14).
     void tryInteract(ecs::Registry& reg, world::ChunkManager& world);
+
+    /// Сорвано за такт (tryInteract): что за растение — для звука и
+    /// движения руки. Симуляция отмечает, представление забирает, как
+    /// takeUse. any = false — ничего.
+    struct Gathered {
+        bool              any = false;
+        world::FloraKind  kind{};
+        glm::vec3         at{ 0.f };
+    };
+    Gathered takeGathered() { const Gathered g = gathered_; gathered_ = {}; return g; }
 
     /// Применить предмет. Метательное бросается по направлению
     /// взгляда — для этого и нужен мир.
@@ -543,8 +564,19 @@ private:
     /// Обломать ветку с куста или дерева в клетке `cell` и уронить её у
     /// грани удара `face`.
     void pullBranch(const glm::ivec3& cell, const glm::ivec3& face, bool bush);
+    /// Срезать куст `bush` лезвием из plan: куста нет, пока не отрастёт,
+    /// добыча — на земле, лезвие изнашивается. false — куста уже нет.
+    bool cutBush(world::ChunkManager& world, const world::ChunkManager::PlantHit& bush,
+                 const items::HarvestPlan& plan);
+    /// Сорвать рукой растение под прицелом (look_.plant): ягоды, цветок,
+    /// траву. Растение переспрашивается у мира — цель взгляда могла
+    /// устареть. false — рвать уже нечего.
+    bool pickPlant(world::ChunkManager& world);
     /// Ключ случайной добычи с места `cell`: добытчик, такт и место.
     u64 harvestKey(const glm::ivec3& cell) const;
+    /// Ключ срока отрастания места `cell` (DECISIONS Р7): место и такт
+    /// сбора — не добытчик: растению всё равно, кто его сорвал.
+    u64 regrowKey(const glm::ivec3& cell) const;
     /// Уронить добычу из середины `centre`; `felled` > 1 — с кроны.
     void dropHarvest(const glm::vec3& centre, const std::vector<items::ItemStack>& drops,
                      u32 felled);
@@ -613,6 +645,7 @@ private:
     glm::vec3      aimDir_{0, 0, -1};
     LookTarget     look_{};
     PendingUse     pendingUse_{};
+    Gathered       gathered_{};
     glm::vec3      lookDir_{0, 0, -1};
     /// Сдвиг точки прицела от третьего лица вверх по камере: луч через
     /// поднятый прицел проходит над головой, на дальности камеры выше

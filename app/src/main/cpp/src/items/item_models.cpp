@@ -962,6 +962,94 @@ VoxelModel cloth() {
     return m;
 }
 
+// ============================================================
+// Собранное (ROADMAP 3.4.14)
+// ============================================================
+
+/// Волокно: пучок длинных стеблей, перехваченный посередине.
+VoxelModel fiberBundle() {
+    VoxelModel m = make(14, 3, 6, true);
+    B b{ m, 0xF1B3u };
+    const u32 green = rgb(132, 158, 82), pale = rgb(176, 184, 112), tie = rgb(110, 92, 58);
+    for (i32 z = 1; z < 5; ++z)
+        for (i32 x = 0; x < 14; ++x) {
+            // Стебли расходятся к концам: посередине пучок туже.
+            const bool end = x < 2 || x > 11;
+            if (end && (x + z) % 2 == 0) continue;
+            b.put(x, 0, z, (x + z) % 3 == 0 ? pale : green, 0.07f);
+            if (z > 1 && z < 4 && x > 2 && x < 11) b.put(x, 1, z, green, 0.07f);
+        }
+    b.box(6, 0, 0, 7, 2, 5, tie, 0.05f);
+    return m;
+}
+
+/// Бечёвка: моток, свитый из волокна, с хвостиком.
+VoxelModel twineCoil() {
+    VoxelModel m = make(9, 4, 9, false);
+    B b{ m, 0x7A1Eu };
+    const u32 rope = rgb(184, 152, 98), dark = rgb(146, 116, 70);
+    for (i32 y = 0; y < 3; ++y)
+        for (i32 z = 0; z < 9; ++z)
+            for (i32 x = 0; x < 9; ++x) {
+                const f32 dx = (f32)x + 0.5f - 4.5f, dz = (f32)z + 0.5f - 4.5f;
+                const f32 r = std::sqrt(dx * dx + dz * dz);
+                if (r > 4.4f || r < 1.6f) continue;
+                // Витки — косыми полосами.
+                b.put(x, y, z, ((i32)(r * 1.6f) + y) % 2 ? dark : rope, 0.05f);
+            }
+    b.box(7, 3, 4, 8, 3, 4, rope, 0.05f);
+    return m;
+}
+
+/// Сорванный цветок: стебель с листком и головка своего цвета.
+VoxelModel flowerItemModel(u32 petal) {
+    VoxelModel m = make(7, 12, 7, false);
+    B b{ m, petal ^ 0xF10Bu };
+    const u32 stem = rgb(80, 146, 60);
+    b.box(3, 0, 3, 3, 7, 3, stem, 0.05f);
+    b.box(4, 3, 3, 5, 3, 3, stem, 0.05f);                // листок
+    b.put(5, 4, 3, stem, 0.05f);
+    b.blob(3.5f, 9.5f, 3.5f, 3.2f, 1.6f, 3.2f, [&](i32 x, i32 y, i32 z) {
+        const bool heart = x == 3 && z == 3 && y >= 9;
+        return heart ? rgb(232, 196, 64) : jit(petal, x, y, z, b.seed, 0.07f);
+    });
+    return m;
+}
+
+/// Горсть ягод: кучка круглых ягод с парой листков.
+VoxelModel berryHandful(u32 berry) {
+    VoxelModel m = make(10, 5, 10, false);
+    B b{ m, berry ^ 0xBE77u };
+    const f32 spots[6][3] = { { 3.f, 1.5f, 3.f }, { 6.5f, 1.5f, 3.5f }, { 4.5f, 1.5f, 6.5f },
+                              { 7.f, 1.5f, 7.f }, { 2.5f, 1.5f, 6.5f }, { 5.f, 3.5f, 4.8f } };
+    for (const auto& sp : spots)
+        b.blob(sp[0], sp[1], sp[2], 1.6f, 1.6f, 1.6f, [&](i32 x, i32 y, i32 z) {
+            // Блик сверху — ягода круглая и сочная.
+            if ((f32)y > sp[1] + 0.4f && (f32)x < sp[0]) return mix(berry, 0xFFFFFFFFu, 0.35f);
+            return jit(berry, x, y, z, b.seed, 0.06f);
+        });
+    b.box(8, 0, 1, 9, 0, 2, rgb(70, 130, 56), 0.05f);
+    b.box(0, 0, 8, 1, 0, 9, rgb(70, 130, 56), 0.05f);
+    return m;
+}
+
+/// Повязка: скатка светлой ткани, перевязанная бечёвкой.
+VoxelModel bandageRoll() {
+    VoxelModel m = make(10, 6, 7, false);
+    B b{ m, 0xBA4Du };
+    const u32 linen = rgb(232, 226, 206), edge = rgb(206, 198, 176), cord = rgb(176, 142, 90);
+    for (i32 x = 1; x < 9; ++x)
+        for (i32 y = 0; y < 6; ++y)
+            for (i32 z = 0; z < 7; ++z) {
+                const f32 dy = (f32)y + 0.5f - 3.f, dz = (f32)z + 0.5f - 3.5f;
+                if (dy * dy + dz * dz > 8.f) continue;
+                b.put(x, y, z, (x == 1 || x == 8) ? edge : linen, 0.04f);
+            }
+    b.box(4, 0, 0, 5, 5, 0, cord, 0.04f);
+    b.box(4, 5, 0, 5, 5, 6, cord, 0.04f);
+    return m;
+}
+
 VoxelModel coins() {
     // Стопка монет и одна монета рядом: одна кучка читалась слитком.
     VoxelModel m = make(13, 5, 9, false);
@@ -1189,6 +1277,13 @@ bool buildModel(u16 id, VoxelModel& out) {
         case ITEM_STICK:             out = stick();            return true;
         case ITEM_LEAVES:            out = leafPile();         return true;
         case ITEM_FLINT:             out = flint();            return true;
+        case ITEM_FIBER:             out = fiberBundle();      return true;
+        case ITEM_TWINE:             out = twineCoil();        return true;
+        // Цвета — те же, что у цветов в мире (render/flora_models.cpp).
+        case ITEM_FLOWER_RED:        out = flowerItemModel(rgb(214, 58, 52));   return true;
+        case ITEM_FLOWER_YELLOW:     out = flowerItemModel(rgb(236, 200, 56));  return true;
+        case ITEM_FLOWER_WHITE:      out = flowerItemModel(rgb(236, 236, 228)); return true;
+        case ITEM_FLOWER_VIOLET:     out = flowerItemModel(rgb(138, 96, 196));  return true;
 
         case ITEM_FLINT_HATCHET:     out = hatchet(FLINT_HEAD, rgb(86, 122, 58), 10); return true;
         case ITEM_FLINT_PICKAXE:     out = pickaxe(FLINT_HEAD, rgb(86, 122, 58));     return true;
@@ -1250,6 +1345,11 @@ bool buildModel(u16 id, VoxelModel& out) {
         case ITEM_MEAT_RAW:          out = meat(false);        return true;
         case ITEM_MEAT_COOKED:       out = meat(true);         return true;
         case ITEM_APPLE:             out = apple();            return true;
+        // Цвета — те же, что у ягод на кусте (render/flora_models.cpp).
+        case ITEM_BERRY_RED:         out = berryHandful(rgb(214, 36, 52));  return true;
+        case ITEM_BERRY_BLUE:        out = berryHandful(rgb(58, 70, 168));  return true;
+        case ITEM_BERRY_YELLOW:      out = berryHandful(rgb(240, 200, 44)); return true;
+        case ITEM_BANDAGE:           out = bandageRoll();      return true;
 
         case ITEM_RECIPE_BOOK:       out = recipeBook();       return true;
 

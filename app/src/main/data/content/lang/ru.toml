@@ -43,6 +43,12 @@
 "Stick" = "Палка"
 "Flint" = "Кремень"
 "Plank" = "Доска"
+"Plant Fiber" = "Волокно"
+"Twine" = "Бечёвка"
+"Red Flower" = "Красный цветок"
+"Yellow Flower" = "Жёлтый цветок"
+"White Flower" = "Белый цветок"
+"Violet Flower" = "Лиловый цветок"
 
 # ---- Предметы: инструменты ----
 "Flint Hatchet" = "Кремнёвый топорик"
@@ -102,6 +108,10 @@
 "Raw Meat" = "Сырое мясо"
 "Cooked Meat" = "Жареное мясо"
 "Apple" = "Яблоко"
+"Red Berries" = "Красные ягоды"
+"Blue Berries" = "Синие ягоды"
+"Yellow Berries" = "Жёлтые ягоды"
+"Bandage" = "Повязка"
 "nothing" = "ничто"
 
 # ---- Редкость ----
@@ -178,6 +188,10 @@
 "Torches" = "Факелы"
 "Sticks" = "Палки"
 "Planks" = "Доски"
+"Woven Cloth" = "Ткань из бечёвки"
+"Red Flower Draught" = "Отвар красного цветка"
+"Violet Flower Draught" = "Отвар лилового цветка"
+"Yellow Flower Draught" = "Отвар жёлтого цветка"
 
 # ---- Вещи интерьеров (props.toml) ----
 "Table" = "Стол"
@@ -704,9 +718,9 @@
     Руками берётся только рыхлое; камню, руде и дереву нужны кирка или \
     топор нужной ступени. Инструмент изнашивается и чинится."""
 "Craft from what you gather" = "Ремесло из собранного"
-"No starting kit: sticks fall from leaves, flint from gravel - and here is the first pickaxe. 50 recipes, in the field and at stations." = """\
+"No starting kit: sticks fall from leaves, flint from gravel - and here is the first pickaxe. 56 recipes, in the field and at stations." = """\
     Стартового набора нет: палки падают с листвы, кремень — из щебня, \
-    и вот первая кирка. 50 рецептов — в поле и на станциях."""
+    и вот первая кирка. 56 рецептов — в поле и на станциях."""
 "Every item is a model" = "Каждый предмет — модель"
 "Tools, weapons, potions and food are made of small voxels. Loot hovers, sparkles with its rarity color and flies to the player." = """\
     Инструменты, оружие, зелья и еда собраны из мелких вокселей. \

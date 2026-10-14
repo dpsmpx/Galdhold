@@ -24,22 +24,35 @@ ChunkManager::ChunkManager(u64 seed, i32 viewDistance)
 
 ChunkManager::~ChunkManager() = default;
 
-bool ChunkManager::bushOnRay(const glm::vec3& origin, const glm::vec3& dir, f32 maxDist,
-                             glm::ivec3& cell, f32& dist) const {
-    // Коробка модели — по её лепке (render/flora_models.cpp, bush и
-    // dryBush): полуширина и высота от земли, в блоках.
-    auto box = [](FloraKind k, f32& half, f32& height) {
-        if (k == FloraKind::Bush)    { half = 0.8f;  height = 1.0f; return true; }
-        if (k == FloraKind::DryBush) { half = 0.65f; height = 0.9f; return true; }
-        return false;
-    };
+bool plantBox(FloraKind kind, f32& half, f32& height) {
+    // Мелочь стоит со сдвигом внутри своего блока, и коробка у неё —
+    // почти во весь блок: иначе сдвинутый к краю цветок луч пропускал
+    // бы.
+    switch (kind) {
+        case FloraKind::Bush:
+        case FloraKind::BerryBush: half = 0.8f;  height = 1.0f; return true;
+        case FloraKind::DryBush:   half = 0.65f; height = 0.9f; return true;
+        case FloraKind::Fern:      half = 0.6f;  height = 0.6f; return true;
+        case FloraKind::TallGrass: half = 0.4f;  height = 0.9f; return true;
+        case FloraKind::Grass:
+        case FloraKind::Flowers:   half = 0.4f;  height = 0.5f; return true;
+        default:                   return false;
+    }
+}
+
+bool isBush(FloraKind kind, u8) {
+    return kind == FloraKind::Bush || kind == FloraKind::DryBush || kind == FloraKind::BerryBush;
+}
+
+bool ChunkManager::plantOnRay(const glm::vec3& origin, const glm::vec3& dir, f32 maxDist,
+                              PlantWant want, PlantHit& hit) const {
     const glm::vec3 end = origin + dir * maxDist;
     const i32 cx0 = (i32)std::floor((std::min(origin.x, end.x) - 1.f) / (f32)CHUNK_SIZE);
     const i32 cx1 = (i32)std::floor((std::max(origin.x, end.x) + 1.f) / (f32)CHUNK_SIZE);
     const i32 cz0 = (i32)std::floor((std::min(origin.z, end.z) - 1.f) / (f32)CHUNK_SIZE);
     const i32 cz1 = (i32)std::floor((std::max(origin.z, end.z) + 1.f) / (f32)CHUNK_SIZE);
     bool found = false;
-    dist = maxDist;
+    f32 best = maxDist;
     // Копия списка: варианты записей правит сбор (editFlora), а
     // проверка ниже читает воксели и сама берёт замки чанков.
     static thread_local std::vector<FloraInstance> flora;
@@ -49,21 +62,34 @@ bool ChunkManager::bushOnRay(const glm::vec3& origin, const glm::vec3& dir, f32 
             const i32 bx = cx * CHUNK_SIZE, bz = cz * CHUNK_SIZE;
             for (const FloraInstance& f : flora) {
                 f32 half = 0.f, height = 0.f;
-                if (!box(f.kind, half, height)) continue;
+                if (!plantBox(f.kind, half, height) || !want(f.kind, f.variant)) continue;
                 const glm::vec3 lo{ (f32)(bx + f.lx) + 0.5f - half, (f32)f.y,
                                     (f32)(bz + f.lz) + 0.5f - half };
                 const glm::vec3 hi{ lo.x + 2.f * half, lo.y + height, lo.z + 2.f * half };
-                const f32 t0 = physics::rayBox(origin, dir, lo, hi, dist);
+                const f32 t0 = physics::rayBox(origin, dir, lo, hi, best);
                 if (t0 < 0.f) continue;
-                // Вскопанное и застроенное место куст уже не держит.
+                // Сорванное, вскопанное и застроенное место растение уже
+                // не держит.
                 const auto voxel = [&](i32 x, i32 y, i32 z) { return getVoxel(bx + x, y, bz + z); };
                 if (!floraStillStands(f, voxel)) continue;
                 found = true;
-                dist = t0;
-                cell = { bx + f.lx, f.y, bz + f.lz };
+                best = t0;
+                hit.cell = { bx + f.lx, f.y, bz + f.lz };
+                hit.dist = t0;
+                hit.kind = f.kind;
+                hit.variant = f.variant;
             }
         }
     return found;
+}
+
+bool ChunkManager::bushOnRay(const glm::vec3& origin, const glm::vec3& dir, f32 maxDist,
+                             glm::ivec3& cell, f32& dist) const {
+    PlantHit hit;
+    if (!plantOnRay(origin, dir, maxDist, &isBush, hit)) return false;
+    cell = hit.cell;
+    dist = hit.dist;
+    return true;
 }
 
 void TerrainSource::generate(Chunk& c) const {

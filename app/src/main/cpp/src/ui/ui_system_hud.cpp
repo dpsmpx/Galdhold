@@ -539,25 +539,28 @@ void UiSystem::drawHudHints() {
 // Подсказка взаимодействия
 // ============================================================
 //
-// Что под прицелом и в досягаемости — станок, алтарь или житель
-// (main.cpp: Player::lookTarget), — подсказка называет и открывает
-// касанием. Поиска по радиусу нет: взаимодействие — только с тем, на
-// что смотрят (решение автора 13 октября 2026).
+// Что под прицелом и в досягаемости — станок, алтарь, житель или
+// растение, которое рвут рукой (main.cpp: Player::lookTarget), —
+// подсказка называет и открывает касанием. Поиска по радиусу нет:
+// взаимодействие — только с тем, на что смотрят (решение автора
+// 13 октября 2026).
 void UiSystem::drawInteractPrompt() {
     const bool station = nearbyStation != crafting::StationType::None;
     const bool altar   = nearbyAltar;
     const bool talk    = !station && !altar && !lookTalk.empty();
-    if (!station && !altar && !talk) return;
+    const bool gather  = !station && !altar && !talk && !lookGather.empty();
+    if (!station && !altar && !talk && !gather) return;
 
-    const char* verb = talk ? T(StrKey::Hud_Talk) : T(StrKey::Hud_Use);
+    const char* verb = talk ? T(StrKey::Hud_Talk) : gather ? T(StrKey::Hud_Gather) : T(StrKey::Hud_Use);
     const char* what = station ? crafting::stationName(nearbyStation)
                      : altar   ? T(StrKey::Ench_Altar)
-                               : lookTalk.c_str();
+                     : talk    ? lookTalk.c_str()
+                               : lookGather.c_str();
 
     const Rect r = layout_.interactPrompt();
-    const int idx = ui_.pushInteractiveRect(r, [this, station, talk]() {
+    const int idx = ui_.pushInteractiveRect(r, [this, station, talk, gather]() {
         if (station) openCrafting(nearbyStation);
-        else if (talk) { if (onInteract) onInteract(); }
+        else if (talk || gather) { if (onInteract) onInteract(); }
         else if (nearbyAltar) openEnchant();
     });
     const bool pressed = ui_.isInteractivePressed(idx);

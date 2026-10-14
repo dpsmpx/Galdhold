@@ -47,6 +47,11 @@ struct FloraProfile {
 
 const FloraProfile& floraProfile(BiomeId b);
 
+/// Какие ягоды растут в биоме (решение автора 14 октября 2026):
+/// красные — лес и луг, синие — тайга, тундра и горы, жёлтые — степь
+/// и болото. false — ягодных кустов здесь нет.
+bool berryOfBiome(BiomeId b, Berry& out);
+
 /// Рощевость места 0..1: где лес собран в массив, где прогалина.
 /// Медленное поле — рощи в сотню-другую блоков, поляны между ними.
 f32 floraGrove(const TerrainGenerator& terrain, i32 wx, i32 wz);

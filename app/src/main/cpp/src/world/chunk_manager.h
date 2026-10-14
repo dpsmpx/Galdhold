@@ -66,13 +66,34 @@ public:
         return static_cast<const TerrainSource&>(source()).generator();
     }
 
+    /// Растение на луче. Растение — модель без блока, и луч по блокам
+    /// его не видит: оно ищется в записях растений загруженных чанков,
+    /// по коробке модели (plantBox), — то, что стоит при нынешних
+    /// вокселях и не сорвано. Ближайшее не дальше maxDist из тех, что
+    /// пропускает `want` (вид и вариант); `dir` — единичный.
+    struct PlantHit {
+        glm::ivec3 cell{ 0 };     ///< блок, в котором оно стоит
+        f32        dist = 0.f;    ///< до входа луча в коробку
+        FloraKind  kind{};
+        u8         variant = 0;
+    };
+    using PlantWant = bool (*)(FloraKind kind, u8 variant);
+    bool plantOnRay(const glm::vec3& origin, const glm::vec3& dir, f32 maxDist, PlantWant want,
+                    PlantHit& hit) const;
+
     /// Куст на луче (решение автора 13 октября 2026: ветки с куста —
-    /// рукой). Куст — модель без блока, и луч по блокам его не видит: он
-    /// ищется в записях растений загруженных чанков, по коробке модели.
-    /// Ближайший не дальше maxDist; cell — блок, в котором он стоит,
-    /// dist — до входа луча в коробку. `dir` — единичный.
+    /// рукой; ROADMAP 3.4.14: куст срезают лезвием) — plantOnRay по
+    /// кустам: простому, сухому и ягодному.
     bool bushOnRay(const glm::vec3& origin, const glm::vec3& dir, f32 maxDist,
                    glm::ivec3& cell, f32& dist) const;
 };
+
+/// Коробка модели растения для луча: полуширина и высота от земли, в
+/// блоках, — по лепке (render/flora_models.cpp). false — у вида
+/// коробки нет: дерево (его берут по стволу) или мелочь, которую не
+/// трогают.
+bool plantBox(FloraKind kind, f32& half, f32& height);
+/// Куст ли это: простой, сухой, ягодный.
+bool isBush(FloraKind kind, u8 variant = 0);
 
 } // namespace world

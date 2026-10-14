@@ -248,6 +248,46 @@ stack = 64
 value = 1
 icon = 26
 
+# ---- Собранное (ROADMAP 3.4.14, items/gathering.h) ----
+# Волокно — с травы и папоротника, срезанных рукой или клинком; из
+# него вьют бечёвку, а из бечёвки ткут ткань.
+[fiber]
+name = "Plant Fiber"
+kind = "material"
+stack = 64
+value = 1
+
+[twine]
+name = "Twine"
+kind = "material"
+stack = 64
+value = 2
+
+# Цветы — сырьё алхимии: по цвету — своё зелье.
+[flower_red]
+name = "Red Flower"
+kind = "material"
+stack = 32
+value = 2
+
+[flower_yellow]
+name = "Yellow Flower"
+kind = "material"
+stack = 32
+value = 2
+
+[flower_white]
+name = "White Flower"
+kind = "material"
+stack = 32
+value = 2
+
+[flower_violet]
+name = "Violet Flower"
+kind = "material"
+stack = 32
+value = 3
+
 # Щебень рассыпается кремнём (см. items::harvestDrops).
 [flint]
 name = "Flint"
@@ -568,6 +608,15 @@ value = 25
 icon = 30
 heal = 40.0
 
+# Повязка: бечёвка и белый цветок. Слабее зелья, но варить её не
+# нужно — вяжется на ходу.
+[bandage]
+name = "Bandage"
+kind = "potion"
+stack = 16
+value = 6
+heal = 15.0
+
 [potion_health_large]
 name = "Greater Health Potion"
 kind = "potion"
@@ -698,6 +747,32 @@ value = 3
 icon = 43
 heal = 8.0
 stamina = 5.0
+
+# Ягоды — горсть с куста (items/gathering.h). Мало лечат, зато
+# куст обирается снова через двое суток.
+[berry_red]
+name = "Red Berries"
+kind = "food"
+stack = 32
+value = 2
+heal = 5.0
+stamina = 4.0
+
+[berry_blue]
+name = "Blue Berries"
+kind = "food"
+stack = 32
+value = 2
+heal = 3.0
+stamina = 8.0
+
+[berry_yellow]
+name = "Yellow Berries"
+kind = "food"
+stack = 32
+value = 2
+heal = 6.0
+stamina = 2.0
 
 # ============ Книги ============
 #

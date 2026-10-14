@@ -341,6 +341,7 @@ static const char* EN[STR_KEY_COUNT] = {
 
     /* Hud_Use */           "USE",
     /* Hud_Talk */          "TALK",
+    /* Hud_Gather */        "GATHER",
     /* Ench_Altar */        "Enchant Altar",
 
     /* Notif_WorldCreated */  "World created",
@@ -742,6 +743,7 @@ static const char* RU[STR_KEY_COUNT] = {
 
     /* Hud_Use */           "ИСПОЛЬЗОВАТЬ",
     /* Hud_Talk */          "ГОВОРИТЬ",
+    /* Hud_Gather */        "СОРВАТЬ",
     /* Ench_Altar */        "Алтарь зачарования",
 
     /* Notif_WorldCreated */  "Мир создан",

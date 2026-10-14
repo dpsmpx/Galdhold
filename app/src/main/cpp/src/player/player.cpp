@@ -15,6 +15,7 @@
 #include "../combat/hit_detection.h"
 #include "../combat/spells.h"
 #include "../progression/resource_regen.h"
+#include "../items/gathering.h"
 #include "../items/item_pickup.h"
 #include "../items/item_use.h"
 #include "../books/book.h"
@@ -253,10 +254,16 @@ bool Player::dropItem(u32 slotIndex) {
 // ============================================================
 // tryInteract
 // ============================================================
+namespace {
+/// Отбор растений, которые рвут рукой, — для луча (plantOnRay).
+bool pickableWant(world::FloraKind kind, u8 variant) { return items::plantPickable(kind, variant); }
+} // namespace
+
 void Player::updateLook(world::ChunkManager& world) {
     look_ = LookTarget{};
     if (!reg_ || dead) return;
     look_.block = mineTarget(world);
+    look_.hasPlant = world.plantOnRay(aimOrigin(), aimDir_, INTERACT_REACH, &pickableWant, look_.plant);
 
     // Существо — ближайшее, в которое упирается луч прицела, и не за
     // стеной: дальше первого твёрдого блока на луче оно не цель.
@@ -286,9 +293,15 @@ void Player::updateLook(world::ChunkManager& world) {
 }
 
 Player::InteractWith Player::interactWith(const LookTarget& t, f32 reach) {
-    if (t.entity.valid() && t.entityDist <= reach &&
-        (!t.block.hit || t.entityDist <= t.block.distance))
-        return InteractWith::Being;
+    // Растение, которое рвут, само бывает целью добычи (ягодный куст):
+    // тогда блок под прицелом — оно же, на том же расстоянии.
+    constexpr f32 SAME = 1e-3f;
+    const bool being = t.entity.valid() && t.entityDist <= reach &&
+                       (!t.block.hit || t.entityDist <= t.block.distance);
+    const bool plant = t.hasPlant && t.plant.dist <= reach &&
+                       (!t.block.hit || t.plant.dist <= t.block.distance + SAME);
+    if (being && (!plant || t.entityDist <= t.plant.dist)) return InteractWith::Being;
+    if (plant) return InteractWith::Plant;
     if (t.block.hit && t.block.distance <= reach) return InteractWith::Block;
     return InteractWith::None;
 }
@@ -302,6 +315,10 @@ void Player::tryInteract(ecs::Registry& reg, world::ChunkManager& world) {
     // алтарь. Поиска по радиусу вокруг игрока больше нет (решение
     // автора 13 октября 2026). Существо ближе блока — оно и цель.
     const InteractWith with = interactWith(look_);
+    if (with == InteractWith::Plant) {
+        pickPlant(world);
+        return;
+    }
     if (with == InteractWith::Block) {
         const auto st = crafting::stationOfBlock(look_.block.blockType);
         if (st != crafting::StationType::None) {
@@ -987,21 +1004,22 @@ physics::RayHit Player::targetBlock(world::ChunkManager& world, f32 reach) const
                                   physics::RayMode::Pick);
 }
 
-physics::RayHit Player::mineTarget(world::ChunkManager& world, bool* bush) const {
+physics::RayHit Player::mineTarget(world::ChunkManager& world, bool* bush,
+                                   world::ChunkManager::PlantHit* which) const {
     physics::RayHit hit = targetBlock(world);
     if (bush) *bush = false;
     // Куст — модель без блока, луч по блокам его не видит. Ближе блока —
-    // цель он: с него обламывают ветки, и цель зовётся листвой — её звук
-    // и крошка.
-    glm::ivec3 cell{ 0 };
-    f32 dist = 0.f;
-    if (!world.bushOnRay(aimOrigin(), aimDir_, TARGET_REACH, cell, dist) ||
-        (hit.hit && dist >= hit.distance))
+    // цель он: с него обламывают ветки и его срезают, и цель зовётся
+    // листвой — её звук и крошка.
+    world::ChunkManager::PlantHit b;
+    if (!world.plantOnRay(aimOrigin(), aimDir_, TARGET_REACH, &world::isBush, b) ||
+        (hit.hit && b.dist >= hit.distance))
         return hit;
+    if (which) *which = b;
     hit.hit       = true;
-    hit.block     = cell;
+    hit.block     = b.cell;
     hit.blockType = world::LEAVES;
-    hit.distance  = dist;
+    hit.distance  = b.dist;
     // Грань — навстречу лучу по его главной оси.
     i32 axis = 0;
     for (i32 a = 1; a < 3; ++a)
@@ -1030,7 +1048,8 @@ MineEvents Player::mine(world::ChunkManager& world, bool pressed, bool held, f32
     mining.holdTime += dt;
 
     bool onBush = false;
-    const physics::RayHit hit = mineTarget(world, &onBush);
+    world::ChunkManager::PlantHit bush;
+    const physics::RayHit hit = mineTarget(world, &onBush, &bush);
     if (!hit.hit) {
         mining.active = false;
         return ev;
@@ -1059,10 +1078,16 @@ MineEvents Player::mine(world::ChunkManager& world, bool pressed, bool held, f32
     const items::HarvestPlan plan = inv && !onBush
         ? items::planHarvest(*inv, hand, hit.blockType)
         : items::HarvestPlan{};
-    // Ветки рукой (решение автора 13 октября 2026): с куста и с дерева,
-    // которое нечем рубить. Растение стоит, ствол валит только топор.
-    const bool branch = onBush || (hit.blockType == world::TRUNK && !plan.possible);
-    if (!plan.possible && !branch) {
+    // Куст срезают топором или коротким клинком (ROADMAP 3.4.14).
+    const items::HarvestPlan cut = inv && onBush
+        ? items::planPlantCut(*inv, hand, bush.kind)
+        : items::HarvestPlan{};
+    // Ветки рукой (решение автора 13 октября 2026): с куста, который
+    // нечем срезать, и с дерева, которое нечем рубить. Растение стоит,
+    // ствол валит только топор.
+    const bool cutting = onBush && cut.possible;
+    const bool branch = (onBush && !cutting) || (hit.blockType == world::TRUNK && !plan.possible);
+    if (!plan.possible && !branch && !cutting) {
         // Нечем. Говорим об этом один раз — на нажатии, а не каждый
         // кадр удержания.
         mining.active   = false;
@@ -1075,13 +1100,14 @@ MineEvents Player::mine(world::ChunkManager& world, bool pressed, bool held, f32
         return ev;
     }
 
-    const f32 seconds = !branch ? plan.seconds
-                      : onBush   ? items::BUSH_BRANCH_SECONDS
-                                 : items::TREE_BRANCH_SECONDS;
+    const f32 seconds = cutting ? cut.seconds
+                      : !branch ? plan.seconds
+                      : onBush  ? items::BUSH_BRANCH_SECONDS
+                                : items::TREE_BRANCH_SECONDS;
     mining.active   = true;
     mining.idle     = 0.f;
     mining.seconds  = seconds;
-    mining.toolItem = branch ? items::ITEM_NONE : plan.toolItem;
+    mining.toolItem = cutting ? cut.toolItem : branch ? items::ITEM_NONE : plan.toolItem;
     // Сменили инструмент посреди удара — набитая ДОЛЯ сохраняется,
     // остаток идёт уже с новой скоростью.
     mining.progress += dt / std::max(seconds, 1e-3f);
@@ -1093,7 +1119,10 @@ MineEvents Player::mine(world::ChunkManager& world, bool pressed, bool held, f32
     }
 
     if (mining.progress >= 1.f || seconds <= MINE_INSTANT) {
-        if (branch) {
+        if (cutting) {
+            ev.cut       = cutBush(world, bush, cut);
+            ev.blockType = world::LEAVES;
+        } else if (branch) {
             pullBranch(hit.block, hit.normal, onBush);
             ev.branch    = true;
             ev.blockType = world::LEAVES;
@@ -1118,6 +1147,51 @@ u64 Player::harvestKey(const glm::ivec3& cell) const {
     return reg_ ? sim::randomKey(reg_->sim().seed, content::RAND_HARVEST,
                                  reg_->stableId(entity_), reg_->sim().tick, where)
                 : where;
+}
+
+u64 Player::regrowKey(const glm::ivec3& cell) const {
+    const u64 where = ((u64)(u32)cell.x << 40) ^ ((u64)(u32)cell.y << 20) ^ (u64)(u32)cell.z;
+    return reg_ ? sim::randomKey(reg_->sim().seed, content::RAND_REGROW, where, reg_->sim().tick)
+                : where;
+}
+
+bool Player::cutBush(world::ChunkManager& world, const world::ChunkManager::PlantHit& bush,
+                     const items::HarvestPlan& plan) {
+    // Срезанный куст отрастает через пять суток мира (решение автора
+    // 14 октября 2026); до того его нет и в сохранении.
+    const f64 hold = items::plantRegrowSeconds(bush.kind, true, regrowKey(bush.cell));
+    u8 was = 0;
+    if (!world.editFlora(bush.cell.x, bush.cell.y, bush.cell.z, bush.kind, world::FLORA_GONE, hold,
+                         &was) || was == world::FLORA_GONE)
+        return false;
+    std::vector<items::ItemStack> drops;
+    items::plantCutDrops(bush.kind, was, drops, harvestKey(bush.cell));
+    dropHarvest(glm::vec3(bush.cell) + glm::vec3(0.5f, 0.4f, 0.5f), drops, 1);
+    if (plan.place == items::ToolPlace::Slot)         wearSlot(plan.slot, 1);
+    else if (plan.place == items::ToolPlace::Wielded) wearWeapon(1);
+    return true;
+}
+
+bool Player::pickPlant(world::ChunkManager& world) {
+    if (!look_.hasPlant) return false;
+    // Цель взгляда посчитана прошлым тактом: растение могли сорвать или
+    // оно отросло. Переспрашиваем — то же место, тот же вид.
+    world::ChunkManager::PlantHit p;
+    if (!world.plantOnRay(aimOrigin(), aimDir_, INTERACT_REACH, &pickableWant, p) ||
+        p.cell != look_.plant.cell || p.kind != look_.plant.kind)
+        return false;
+    const u8 after = items::plantAfterPick(p.kind, p.variant);
+    const f64 hold = items::plantRegrowSeconds(p.kind, false, regrowKey(p.cell));
+    u8 was = 0;
+    if (!world.editFlora(p.cell.x, p.cell.y, p.cell.z, p.kind, after, hold, &was) || was != p.variant)
+        return false;
+    std::vector<items::ItemStack> drops;
+    items::plantPickDrops(p.kind, p.variant, drops, harvestKey(p.cell));
+    const glm::vec3 at = glm::vec3(p.cell) + glm::vec3(0.5f, 0.3f, 0.5f);
+    dropHarvest(at, drops, 1);
+    gathered_ = { true, p.kind, at };
+    look_.hasPlant = false;
+    return true;
 }
 
 void Player::dropHarvest(const glm::vec3& centre, const std::vector<items::ItemStack>& drops,

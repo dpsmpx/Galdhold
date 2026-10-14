@@ -84,7 +84,7 @@ const Shot SHOTS[] = {
       0.44f, 0.45f,  0.3f, 0.3f,  0.f, 0.f,  0.f, 0.f,
       "Craft from what you gather",
       "No starting kit: sticks fall from leaves, flint from gravel - and "
-      "here is the first pickaxe. 50 recipes, in the field and at stations.",
+      "here is the first pickaxe. 56 recipes, in the field and at stations.",
       "Crafting" },
 
     // Вдоль стола, из-за него и сверху: герой бросает предметы к

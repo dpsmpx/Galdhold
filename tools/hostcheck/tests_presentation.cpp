@@ -156,8 +156,8 @@ void testPresentationScript() {
         config::settings() = saved;
         config::L().setLanguage(saved.language);
     }
-    std::snprintf(m, sizeof(m), "«50 рецептов» — столько и есть (%zu)", crafting::recipes().count());
-    check(crafting::recipes().count() == 50, m);
+    std::snprintf(m, sizeof(m), "«56 рецептов» — столько и есть (%zu)", crafting::recipes().count());
+    check(crafting::recipes().count() == 56, m);
     check((u32)mobs::MOB_COUNT - 1u == 12u, "«двенадцать видов существ» — столько и есть");
     check((u32)npc::NpcRole::Count == 7u, "«семь ролей» жителей — столько и есть");
 }
