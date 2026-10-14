@@ -109,6 +109,7 @@ enum class StrKey : u16 {
     Gfx_AntiAliasing,
     Gfx_EntityDistance,
     Gfx_ObjectDetail,
+    Gfx_LodDistance,
     Gfx_Low,
     Gfx_Medium,
     Gfx_High,

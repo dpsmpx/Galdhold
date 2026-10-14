@@ -75,7 +75,11 @@ struct FloraQuality {
 /// и мелочь, но НЕ деревья: у дерева в сетке мира есть ствол из
 /// невидимых твёрдых блоков, и дерево без модели было бы невидимой
 /// стеной, в которую упирается игрок.
-FloraQuality floraQuality(config::VegetationQuality v, config::ObjectDetail d);
+/// `lodDistance` — где кончается полная детальность, метров
+/// (GraphicsSettings::lodDistance); по умолчанию — прежнее расстояние,
+/// ступени — как были.
+FloraQuality floraQuality(config::VegetationQuality v, config::ObjectDetail d,
+                          i32 lodDistance = config::LOD_DISTANCE_BASE);
 
 /// Сборка кадра без видеокарты — отдельно, чтобы проверять.
 class FloraBatch {

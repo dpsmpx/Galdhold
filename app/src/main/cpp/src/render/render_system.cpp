@@ -85,7 +85,7 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
     applyGraphics(ctx, dt, !ready.empty());
     const config::GraphicsSettings& g = effective_;
 
-    floraRenderer_.setQuality(floraQuality(g.vegetation, g.objectDetailNow()));
+    floraRenderer_.setQuality(floraQuality(g.vegetation, g.objectDetailNow(), g.lodDistance));
     camera_.setFov(g.fov);
     // Толщу воды мешер считает только для живой воды (мутность по
     // глубине): сменилась — меши заново.

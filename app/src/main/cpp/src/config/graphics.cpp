@@ -104,6 +104,10 @@ void GraphicsSettings::clamp() {
     fov = std::clamp(fov, FOV_MIN, FOV_MAX);
     if (!(brightness == brightness)) brightness = 1.f;
     brightness = std::clamp(brightness, BRIGHTNESS_MIN, BRIGHTNESS_MAX);
+    // Детальность — по сетке шага ползунка.
+    lodDistance = std::clamp(lodDistance, LOD_DISTANCE_MIN, LOD_DISTANCE_MAX);
+    lodDistance = (lodDistance + LOD_DISTANCE_STEP / 2) / LOD_DISTANCE_STEP * LOD_DISTANCE_STEP;
+    lodDistance = std::clamp(lodDistance, LOD_DISTANCE_MIN, LOD_DISTANCE_MAX);
 
     // Внутреннее разрешение — только по сетке шага: 73% ничем не лучше
     // 75%, а сравнивать замеры по разным точкам сетки неудобно.
@@ -148,6 +152,8 @@ bool GraphicsSettings::isValid() const {
     if ((u8)objectDetail > (u8)ObjectDetail::High) return false;
     if (!(fov >= FOV_MIN && fov <= FOV_MAX)) return false;
     if (!(brightness >= BRIGHTNESS_MIN && brightness <= BRIGHTNESS_MAX)) return false;
+    if (lodDistance < LOD_DISTANCE_MIN || lodDistance > LOD_DISTANCE_MAX ||
+        lodDistance % LOD_DISTANCE_STEP != 0) return false;
     if (renderScale < RENDER_SCALE_MIN || renderScale > RENDER_SCALE_MAX) return false;
     if (renderScale % RENDER_SCALE_STEP != 0) return false;
     if (viewDistance < VIEW_DISTANCE_MIN || viewDistance > viewDistanceMax()) return false;

@@ -5491,3 +5491,55 @@ void testLogClipboardOnlyOnPhone() {
     check(m.find("ui->onCopyLogs = [this]() { copyLogsToClipboard(); };") != std::string::npos,
           "кнопка окна отладки кладёт журнал в буфер на любой платформе");
 }
+
+// ------------------------------------------------------------
+// «Полная детальность до» (поручение автора 14 октября 2026): где
+// кончается полная модель растений и камней — ползунком, с первого
+// запуска дальше прежних 22 м; «Детализация объектов» — множитель поверх.
+// ------------------------------------------------------------
+void testLodDistanceSetting() {
+    group("графика: «Полная детальность до» — ползунок, с первого запуска дальше");
+
+    const config::GraphicsSettings def{};
+    check(def.lodDistance == config::LOD_DISTANCE_DEFAULT &&
+          config::LOD_DISTANCE_DEFAULT > config::LOD_DISTANCE_BASE,
+          "с первого запуска полная детальность дальше прежней");
+    check(def.isValid(), "умолчания проходят проверку");
+
+    using config::VegetationQuality; using config::ObjectDetail;
+    const f32 base = render::floraQuality(VegetationQuality::High, ObjectDetail::High,
+                                          config::LOD_DISTANCE_BASE).lodScale;
+    check(std::fabs(base - 1.f) < 1e-6f, "при прежнем расстоянии ступени стоят, где стояли");
+    const f32 far = render::floraQuality(VegetationQuality::High, ObjectDetail::High,
+                                         config::LOD_DISTANCE_DEFAULT).lodScale;
+    check(std::fabs(far - (f32)config::LOD_DISTANCE_DEFAULT / (f32)config::LOD_DISTANCE_BASE) < 1e-5f,
+          "ползунок отодвигает ступени пропорционально");
+    const f32 low = render::floraQuality(VegetationQuality::High, ObjectDetail::Low,
+                                         config::LOD_DISTANCE_DEFAULT).lodScale;
+    check(std::fabs(low - far * 0.5f) < 1e-5f, "«Низко» — вдвое ближе выбранного");
+    check(render::floraQuality(VegetationQuality::High, ObjectDetail::Full,
+                               config::LOD_DISTANCE_MIN).lodScale == render::FloraQuality::LOD_OFF,
+          "без упрощения вдали ползунок не возвращает ступеней");
+
+    config::GraphicsSettings g;
+    g.lodDistance = 1000; g.clamp();
+    const bool hi = g.lodDistance == config::LOD_DISTANCE_MAX;
+    g.lodDistance = 3; g.clamp();
+    const bool lo = g.lodDistance == config::LOD_DISTANCE_MIN;
+    g.lodDistance = 49; g.clamp();
+    check(hi && lo && g.lodDistance % config::LOD_DISTANCE_STEP == 0 && g.isValid(),
+          "из файла — в пределах и по сетке шага");
+
+    config::Settings st;
+    st.graphics.lodDistance = 72;
+    const std::string path = "build/hostcheck/settings_lod.cfg";
+    check(st.save(path), "настройки записаны");
+    config::Settings back;
+    back.load(path);
+    check(back.graphics.lodDistance == 72, "расстояние пережило перезапуск");
+    std::remove(path.c_str());
+
+    const std::string rs = readSource("app/src/main/cpp/src/render/render_system.cpp");
+    check(rs.find("g.objectDetailNow(), g.lodDistance") != std::string::npos,
+          "кадр берёт ступени по ползунку");
+}

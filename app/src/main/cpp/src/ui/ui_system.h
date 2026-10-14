@@ -386,7 +386,7 @@ enum class GfxRow : u8 {
     // Свет и тени
     Ao, Lights, Shadows,
     // Изображение и объекты
-    AntiAliasing, EntityDistance, ObjectDetail,
+    AntiAliasing, EntityDistance, ObjectDetail, LodDistance,
     // Тяжёлая нагрузка (ROADMAP 3.5.3): кнопка и строки под ней — они
     // видны, только пока кнопка включена (gfxRowShown)
     HeavyLoad, HeavyFarView, HeavyFullDetail, HeavyLiveWater, HeavyWideWorld, HeavyVoice,

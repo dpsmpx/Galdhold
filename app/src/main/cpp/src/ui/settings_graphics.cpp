@@ -31,7 +31,7 @@ constexpr GfxGroup GROUPS[] = {
     { StrKey::Gfx_GroupGeneral,  GfxRow::Preset,       GfxRow::DynamicRes },
     { StrKey::Gfx_GroupWorld,    GfxRow::Vegetation,   GfxRow::Particles },
     { StrKey::Gfx_GroupLighting, GfxRow::Ao,           GfxRow::Shadows },
-    { StrKey::Gfx_GroupImage,    GfxRow::AntiAliasing, GfxRow::ObjectDetail },
+    { StrKey::Gfx_GroupImage,    GfxRow::AntiAliasing, GfxRow::LodDistance },
     // Последней: крайние настройки — не то, что меняют часто.
     { StrKey::Gfx_GroupHeavy,    GfxRow::HeavyLoad,    GfxRow::HeavyVoice },
 };
@@ -332,6 +332,18 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
         cycle(GfxRow::ObjectDetail, StrKey::Gfx_ObjectDetail, names, 2, (u32)g.objectDetail,
               [custom](u32 v) { cfg::settings().graphics.objectDetail = (cfg::ObjectDetail)v; custom(); });
     }
+    // Где кончается полная детальность растений и камней — в метрах
+    // (поручение автора 14 октября 2026). Личная, как угол обзора:
+    // пресет её не трогает и в «Своё» не переводит.
+    slider(GfxRow::LodDistance, StrKey::Gfx_LodDistance, (f32)g.lodDistance,
+           (f32)cfg::LOD_DISTANCE_MIN, (f32)cfg::LOD_DISTANCE_MAX, (f32)cfg::LOD_DISTANCE_STEP,
+           SliderUnit::Meters, 1.f, [personal](float v) {
+               auto& gg = cfg::settings().graphics;
+               const i32 nv = (i32)std::lround(v / (f32)cfg::LOD_DISTANCE_STEP) * cfg::LOD_DISTANCE_STEP;
+               if (nv == gg.lodDistance) return;
+               gg.lodDistance = nv;
+               personal();
+           });
 
     // ---- Тяжёлая нагрузка (ROADMAP 3.5.3, исключение Р15) ----
     //

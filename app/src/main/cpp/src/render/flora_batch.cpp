@@ -14,7 +14,7 @@ namespace render {
 using world::FloraClass;
 using world::FloraInstance;
 
-FloraQuality floraQuality(config::VegetationQuality v, config::ObjectDetail d) {
+FloraQuality floraQuality(config::VegetationQuality v, config::ObjectDetail d, i32 lodDistance) {
     using config::VegetationQuality;
     FloraQuality q;
     constexpr u32 MED = (u32)FloraClass::Medium, SMALL = (u32)FloraClass::Small;
@@ -35,9 +35,15 @@ FloraQuality floraQuality(config::VegetationQuality v, config::ObjectDetail d) {
             q.density[MED] = 0.f; q.density[SMALL] = 0.f;
             break;
     }
-    q.lodScale = d == config::ObjectDetail::Low  ? 0.5f
+    // Где кончается полная детальность — ползунок «Полная детальность
+    // до» (GraphicsSettings::lodDistance); при LOD_DISTANCE_BASE ступени
+    // стоят, где стояли. «Низко» — вдвое ближе, Full — без ступеней.
+    const f32 dist = (f32)std::clamp(lodDistance, config::LOD_DISTANCE_MIN,
+                                     config::LOD_DISTANCE_MAX) /
+                     (f32)config::LOD_DISTANCE_BASE;
+    q.lodScale = d == config::ObjectDetail::Low  ? 0.5f * dist
                : d == config::ObjectDetail::Full ? FloraQuality::LOD_OFF
-                                                 : 1.f;
+                                                 : dist;
     return q;
 }
 
