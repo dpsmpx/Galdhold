@@ -3031,6 +3031,94 @@ void testMobRoles() {
               "бросок защиту пробивает: урон целиком, защита упала, защитник оглушён");
     }
 
+    // ---- 4. Разбойник — фехтовальщик: защита спереди ----
+    {
+        const mobs::MobDef& bandit = mr.get(mobs::MOB_BANDIT);
+        check(bandit.style.role == CombatRole::Fencer, "разбойник — фехтовальщик");
+
+        // Бой с чучелом: защита поднята у цели и смотрит на неё; в
+        // замахе и guardOpen секунд после удара — опущена.
+        u32 up = 0, upSwinging = 0, upOpen = 0, open = 0, facing = 0;
+        bool stunDrops = false;
+        fight(mobs::MOB_BANDIT, 4.f, 6.f, [&](ecs::Registry& reg, ecs::Entity w, ecs::Entity dummy, f32 t) {
+            const auto* ai = reg.get<mobs::MobAI>(w);
+            const auto* g = reg.get<combat::GuardState>(w);
+            if (!ai || !g) return;
+            if (g->up) {
+                ++up;
+                if (ai->swing.busy()) ++upSwinging;
+                if (ai->roleTime > 0.f) ++upOpen;
+                glm::vec3 to = reg.get<ecs::Transform>(dummy)->position - reg.get<ecs::Transform>(w)->position;
+                to.y = 0.f;
+                if (glm::length(to) > 0.05f && glm::dot(g->facing, glm::normalize(to)) > 0.9f) ++facing;
+            } else if (ai->roleTime > 0.f) {
+                ++open;
+            }
+            // Отбили его удар — оглушён: защита падает.
+            if (t > 5.f && t < 5.02f) reg.get<combat::StatusEffects>(w)->stunTime = 1.f;
+            if (t > 5.05f && t < 5.07f) stunDrops = !g->up;
+        });
+        std::snprintf(m, sizeof(m),
+                      "фехтовальщик: защита поднята %u тактов (к цели — %u), в замахе — %u, "
+                      "в окне после удара — %u; окно открыто %u тактов",
+                      up, facing, upSwinging, upOpen, open);
+        check(up > 60 && facing == up && upSwinging == 0 && upOpen == 0 && open > 20, m);
+        check(stunDrops, "оглушённый (отбили его удар) защиту опускает");
+
+        // Защита держит спереди, сбоку и со спины — нет; серия ударов
+        // спереди и финишер её пробивают.
+        ecs::Registry reg;
+        const ecs::Entity b = mobs::spawnMob(world, reg, mobs::MOB_BANDIT, dummyAt, 0);
+        auto* g = b.valid() ? reg.get<combat::GuardState>(b) : nullptr;
+        auto* sta = b.valid() ? reg.get<ecs::Stamina>(b) : nullptr;
+        check(g && sta && !g->parryKnown && reg.get<combat::EquippedWeapon>(b),
+              "у фехтовальщика — защита, меч и выносливость; отбивать он не умеет");
+        if (g && sta) {
+            const glm::vec3 bp = reg.get<ecs::Transform>(b)->position;
+            auto attackerAt = [&](const glm::vec3& off) {
+                const ecs::Entity a = reg.create();
+                ecs::Transform tf; tf.position = bp + off; reg.add(a, tf);
+                return a;
+            };
+            const ecs::Entity front = attackerAt({ 2.f, 0.f, 0.f }), back = attackerAt({ -2.f, 0.f, 0.f }),
+                              side = attackerAt({ 0.f, 0.f, 2.f });
+            auto hit = [&](ecs::Entity from, bool breaks) {
+                g->tick(1.f / 60.f, true, glm::vec3(1.f, 0.f, 0.f));
+                combat::DamageInstance d;
+                d.amount = 8.f;
+                d.sourceEntity = (u32)from;
+                d.targetEntity = (u32)b;
+                d.breaksGuard = breaks;
+                const combat::GuardResult r = combat::resolveGuard(reg, b, d);
+                return std::pair<combat::GuardResult, f32>{ r, d.amount };
+            };
+            const auto [rf, af] = hit(front, false);
+            const auto [rb, ab] = hit(back, false);
+            const auto [rs, as] = hit(side, false);
+            check(rf == combat::GuardResult::Blocked && af < 8.f, "удар спереди защита принимает");
+            check(rb == combat::GuardResult::None && ab == 8.f && rs == combat::GuardResult::None && as == 8.f,
+                  "удар сбоку и со спины проходит целиком");
+            sta->current = sta->max;
+            u32 n = 0;
+            combat::GuardResult last = combat::GuardResult::Blocked;
+            while (n < 10 && last == combat::GuardResult::Blocked) { last = hit(front, false).first; ++n; }
+            std::snprintf(m, sizeof(m), "серия ударов спереди пробила защиту на %u-м", n);
+            check(last == combat::GuardResult::Broken && n >= 2 && n <= 6, m);
+            sta->current = sta->max;
+            check(hit(front, true).first == combat::GuardResult::Broken,
+                  "финишер (удар, который защита не держит) пробивает её сразу");
+        }
+        withoutRole(mobs::MOB_BANDIT, [&] {
+            ecs::Registry r2;
+            const ecs::Entity p = mobs::spawnMob(world, r2, mobs::MOB_BANDIT, dummyAt, 0);
+            check(p.valid() && !r2.get<combat::GuardState>(p),
+                  "разбойник без роли защиты не держит — сверка, что проверка может упасть");
+        });
+        const std::string pc = readSource("app/src/main/cpp/src/player/player.cpp");
+        check(pc.find("dd.breaksGuard  = true;") != std::string::npos,
+              "финишер игрока помечен ударом, который защита не держит");
+    }
+
     jobs::gJobs.stop();
 }
 

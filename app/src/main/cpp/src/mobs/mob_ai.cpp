@@ -7,6 +7,7 @@
 #include "../ecs/components.h"
 #include "../combat/components.h"
 #include "../combat/status_effects.h"
+#include "../combat/guard.h"
 #include "../progression/progression.h"
 #include "../items/item_pickup.h"
 #include "../items/loot_table.h"
@@ -439,6 +440,28 @@ void updateMobs(world::ChunkManager& world,
         if (stunned || agent->state != AIAgent::Chase) ai->rolePhase = RolePhase::None;
         const bool swingStruck = ai->swing.tick(dt);
 
+        // ---- Фехтовальщик: защита спереди ----
+        //
+        // Поднята в бою у цели, к цели лицом; опущена в замахе и
+        // guardOpen секунд после удара — окно для ответа — и у
+        // оглушённого (пробитого или отбитого). С поднятой защитой
+        // подходит медленнее, как и игрок. Выносливость, которой её
+        // держат, восстанавливает он сам: прогрессии у тварей нет.
+        if (style.role == CombatRole::Fencer) {
+            if (auto* g = reg.get<combat::GuardState>(e)) {
+                glm::vec3 toT = targetPos - pos; toT.y = 0.f;
+                const f32 len = glm::length(toT);
+                const bool want = (agent->state == AIAgent::Chase || agent->state == AIAgent::Attack) &&
+                                  !stunned && !ai->swing.busy() && ai->roleTime <= 0.f &&
+                                  distToPlayer < FENCER_GUARD_RANGE && len > 0.05f;
+                g->tick(dt, want, want ? toT / len : g->facing);
+                (void)g->takeResult();
+                if (g->up) speedMult *= combat::GUARD_SPEED_MULT;
+            }
+            if (auto* sta = reg.get<ecs::Stamina>(e))
+                sta->current = std::min(sta->max, sta->current + sta->regen * dt);
+        }
+
         if (stunned) {
             vel->linear.x *= std::exp(-8.f * dt);
             vel->linear.z *= std::exp(-8.f * dt);
@@ -824,6 +847,8 @@ void updateMobs(world::ChunkManager& world,
                     ai->attackCooldown = cooldown *
                                          (ai->swingIsSlam ? 1.6f : 1.f);
                     ai->swingIsSlam = false;
+                    // Фехтовальщик после удара открыт: защита опущена.
+                    if (style.role == CombatRole::Fencer) ai->roleTime = style.guardOpen;
                     // Загонщик: укус — и сразу отскок, попал он или нет.
                     if (style.role == CombatRole::Skirmisher) {
                         ai->rolePhase = RolePhase::Retreat;

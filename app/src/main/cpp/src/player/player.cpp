@@ -783,6 +783,9 @@ void Player::updateImpl(world::ChunkManager& world,
                     dd.criticalMult = wdef.critMult + d.critDamageBonus;
                     dd.sourceEntity = (u32)entity_;
                     dd.targetEntity = (u32)h.entity;
+                    // Добивание защиту не спрашивает — пробивает её
+                    // (фехтовальщик, 3.2.7).
+                    dd.breaksGuard  = true;
                     combat::applyDamage(*reg_, h.entity, dd);
 
                     if (auto* v = reg_->get<ecs::Velocity>(h.entity)) {

@@ -118,6 +118,12 @@ CombatStyle readStyle(data::Table& t, data::Errors& err) {
                                "от 0.2 до 2 секунд", err);
     s.chargeStun  = roleNumber(t, "charge_stun", R::Charger, r, s.chargeStun, 0.5f, 4.f,
                                "от 0.5 до 4 секунд", err);
+    s.guardStamina = roleNumber(t, "guard_stamina", R::Fencer, r, s.guardStamina, 20.f, 200.f,
+                                "от 20 до 200", err);
+    s.guardRegen   = roleNumber(t, "guard_regen", R::Fencer, r, s.guardRegen, 0.f, 40.f,
+                                "от 0 до 40 в секунду", err);
+    s.guardOpen    = roleNumber(t, "guard_open", R::Fencer, r, s.guardOpen, 0.2f, 2.f,
+                                "от 0.2 до 2 секунд", err);
     return s;
 }
 

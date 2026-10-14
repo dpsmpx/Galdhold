@@ -3,6 +3,7 @@
  * @brief Мобы: определения, конечный автомат ИИ, спавн, боссы.
  */
 #include "spawner.h"
+#include "../combat/guard.h"
 #include "../physics/creature_motion.h"
 #include "../entity/mob_rigs.h"
 #include "mob_def.h"
@@ -241,6 +242,19 @@ ecs::Entity spawnMob(world::ChunkManager& world,
     reg.add(e, cmb);
 
     reg.add(e, combat::StatusEffects{});
+
+    // Фехтовальщик держит защиту спереди — тем же компонентом, что
+    // игрок и стража; держит её меч вида (доля удара — из реестра
+    // оружия), а питает выносливость. Отбивать не умеет: парирование —
+    // ответ игрока, а не твари.
+    if (def.style.role == CombatRole::Fencer) {
+        combat::GuardState g;
+        g.parryKnown = false;
+        reg.add(e, g);
+        reg.add(e, combat::EquippedWeapon{ def.weaponId });
+        reg.add(e, ecs::Stamina{ def.style.guardStamina, def.style.guardStamina,
+                                 def.style.guardRegen });
+    }
 
     return e;
 }

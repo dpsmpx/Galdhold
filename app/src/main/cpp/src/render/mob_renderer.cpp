@@ -3,6 +3,7 @@
  * @brief Рендер: мобы воксельными моделями; общий формат коробок-инстансов.
  */
 #include "mob_renderer.h"
+#include "../combat/guard.h"
 #include "../mobs/mob_def.h"
 #include "../mobs/mob_ai.h"
 #include "../ecs/components.h"
@@ -101,6 +102,9 @@ void MobRenderer::rebuild(ecs::Registry& reg, f32 timeSec, f32 alpha) {
         // бросается, двуногий рубит.
         st.attack      = dying ? 0.f : ai->swing.pose();
         st.attackShape = def.attackShape;
+        // Поднятая защита фехтовальщика видна на модели: по ней игрок
+        // и понимает, что бить в лоб бесполезно (3.2.7).
+        if (const auto* g = reg.get<combat::GuardState>(e)) st.guard = g->pose;
         st.death     = dying ? ai->deathTimer : 0.f;
 
         entity::Pose pose;
