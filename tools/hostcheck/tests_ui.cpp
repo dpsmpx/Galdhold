@@ -4285,6 +4285,20 @@ void testHeavyLoadButton() {
     {
         check(g.heavyFullDetail && g.objectDetailNow() == config::ObjectDetail::Full,
               "«Без упрощения вдали» включён — детализация Full");
+        // Ползунку «Полная детальность до» при нём решать нечего: строка
+        // приглушённая, «везде», касание её не двигает.
+        reveal(ui::GfxRow::LodDistance);
+        const i32 lodBefore = g.lodDistance;
+        rig.tap([&] {
+            const ui::Rect r = rig.sys.graphicsRowRect((u32)ui::GfxRow::LodDistance);
+            return ui::Rect{ r.x + r.w * 0.9f, r.y, r.w * 0.1f, r.h };
+        });
+        std::vector<std::string> sink;
+        rig.sys.setTextSink(&sink);
+        rig.frame();
+        rig.sys.setTextSink(nullptr);
+        check(g.lodDistance == lodBefore && onScreen(sink, "везде"),
+              "ползунок «Полная детальность до» — «везде» и касаний не берёт");
         reveal(ui::GfxRow::HeavyFullDetail);
         rig.tap([&] { return rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyFullDetail); });
         check(!g.heavyFullDetail && g.objectDetailNow() == g.objectDetail,

@@ -110,6 +110,7 @@ enum class StrKey : u16 {
     Gfx_EntityDistance,
     Gfx_ObjectDetail,
     Gfx_LodDistance,
+    Gfx_LodEverywhere,   ///< ползунок «Полная детальность до» при «Без упрощения вдали»
     Gfx_Low,
     Gfx_Medium,
     Gfx_High,

@@ -334,16 +334,24 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
     }
     // Где кончается полная детальность растений и камней — в метрах
     // (поручение автора 14 октября 2026). Личная, как угол обзора:
-    // пресет её не трогает и в «Своё» не переводит.
-    slider(GfxRow::LodDistance, StrKey::Gfx_LodDistance, (f32)g.lodDistance,
-           (f32)cfg::LOD_DISTANCE_MIN, (f32)cfg::LOD_DISTANCE_MAX, (f32)cfg::LOD_DISTANCE_STEP,
-           SliderUnit::Meters, 1.f, [personal](float v) {
-               auto& gg = cfg::settings().graphics;
-               const i32 nv = (i32)std::lround(v / (f32)cfg::LOD_DISTANCE_STEP) * cfg::LOD_DISTANCE_STEP;
-               if (nv == gg.lodDistance) return;
-               gg.lodDistance = nv;
-               personal();
-           });
+    // пресет её не трогает и в «Своё» не переводит. При «Без упрощения
+    // вдали» полная детальность — везде, и ползунку решать нечего:
+    // строка приглушённая, с «везде» на месте числа, касаний не берёт
+    // (проверяющий, 14 октября 2026), а выбранное расстояние помнится.
+    if (g.heavyLoad && g.heavyFullDetail) {
+        const Rect r = G.rows[(u32)GfxRow::LodDistance];
+        if (shown(r)) laterWidget(ui_, r, T(StrKey::Gfx_LodDistance), T(StrKey::Gfx_LodEverywhere));
+    } else {
+        slider(GfxRow::LodDistance, StrKey::Gfx_LodDistance, (f32)g.lodDistance,
+               (f32)cfg::LOD_DISTANCE_MIN, (f32)cfg::LOD_DISTANCE_MAX, (f32)cfg::LOD_DISTANCE_STEP,
+               SliderUnit::Meters, 1.f, [personal](float v) {
+                   auto& gg = cfg::settings().graphics;
+                   const i32 nv = (i32)std::lround(v / (f32)cfg::LOD_DISTANCE_STEP) * cfg::LOD_DISTANCE_STEP;
+                   if (nv == gg.lodDistance) return;
+                   gg.lodDistance = nv;
+                   personal();
+               });
+    }
 
     // ---- Тяжёлая нагрузка (ROADMAP 3.5.3, исключение Р15) ----
     //
