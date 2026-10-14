@@ -118,12 +118,16 @@ CombatStyle readStyle(data::Table& t, data::Errors& err) {
                                "от 0.2 до 2 секунд", err);
     s.chargeStun  = roleNumber(t, "charge_stun", R::Charger, r, s.chargeStun, 0.5f, 4.f,
                                "от 0.5 до 4 секунд", err);
+    s.chargeOvershoot = roleNumber(t, "charge_overshoot", R::Charger, r, s.chargeOvershoot, 1.f, 8.f,
+                                   "от 1 до 8 блоков", err);
     s.guardStamina = roleNumber(t, "guard_stamina", R::Fencer, r, s.guardStamina, 20.f, 200.f,
                                 "от 20 до 200", err);
     s.guardRegen   = roleNumber(t, "guard_regen", R::Fencer, r, s.guardRegen, 0.f, 40.f,
                                 "от 0 до 40 в секунду", err);
     s.guardOpen    = roleNumber(t, "guard_open", R::Fencer, r, s.guardOpen, 0.2f, 2.f,
                                 "от 0.2 до 2 секунд", err);
+    s.guardRange   = roleNumber(t, "guard_range", R::Fencer, r, s.guardRange, 2.f, 12.f,
+                                "от 2 до 12 блоков", err);
     s.keepMin      = roleNumber(t, "keep_min", R::Archer, r, s.keepMin, 3.f, 10.f,
                                 "от 3 до 10 блоков", err);
     s.keepMax      = roleNumber(t, "keep_max", R::Archer, r, s.keepMax, 6.f, 20.f,
@@ -140,12 +144,16 @@ CombatStyle readStyle(data::Table& t, data::Errors& err) {
                                 "от 20 до 80 градусов", err);
     s.circle       = roleNumber(t, "circle", R::Stalker, r, s.circle, 3.f, 8.f,
                                 "от 3 до 8 блоков", err);
+    s.circleSpeed  = roleNumber(t, "circle_speed", R::Stalker, r, s.circleSpeed, 0.3f, 1.f,
+                                "от 0.3 до 1", err);
     s.slow         = roleNumber(t, "slow", R::Sticky, r, s.slow, 0.1f, 0.9f,
                                 "от 0.1 до 0.9", err);
     s.slowTime     = roleNumber(t, "slow_time", R::Sticky, r, s.slowTime, 0.5f, 6.f,
                                 "от 0.5 до 6 секунд", err);
     s.healPrep     = roleNumber(t, "heal_prep", R::Poisoner, r, s.healPrep, 0.3f, 3.f,
                                 "от 0.3 до 3 секунд", err);
+    s.healRetry    = roleNumber(t, "heal_retry", R::Poisoner, r, s.healRetry, 0.1f, 1.f,
+                                "от 0.1 до 1", err);
     return s;
 }
 

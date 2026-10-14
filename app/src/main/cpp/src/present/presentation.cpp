@@ -196,7 +196,7 @@ void Presentation::tick(f32 dt) {
     // где идёт кадр, даже если героя в нём нет. У места тела нет —
     // напасть там не на кого, но жители и твари вокруг него есть.
     participants_.clear();
-    participants_.push_back({ hero_.entity(), hero_.controller.state().position });
+    participants_.push_back({ hero_.entity(), hero_.controller.state().position, hero_.lookDir() });
     participants_.push_back({ ecs::Entity{}, now_.look });
     const sim::Participants who(participants_.data(), participants_.size());
 

@@ -25,7 +25,11 @@ void testMobsThreatenNewPlayer() {
 
     auto secondsToKill = [&](u16 id) {
         const mobs::MobDef& def = mobs::mobRegistry().get(id);
-        const f32 beat = mobs::MOB_ATTACK_COOLDOWN + def.windupTime;
+        // Такт удара: откат и замах; у лучника — пауза между выстрелами
+        // и натяжение лука (роль, 3.2.7).
+        const f32 beat = (def.style.role == mobs::CombatRole::Archer ? def.style.shotCooldown
+                                                                     : mobs::MOB_ATTACK_COOLDOWN) +
+                         def.windupTime;
         // Яд не складывается, а продлевается: за такт он успевает
         // отработать не дольше самого такта.
         const f32 hit  = def.attackDamage * (1.f - d.damageResistPhysical)
@@ -2872,6 +2876,7 @@ void testMobRoles() {
         for (int i = 0; i < (int)(secs / dt); ++i) {
             auto* dtf = reg.get<ecs::Transform>(dummy);
             mobs::updateMobs(world, reg, sim::one({ dummy, dtf->position }), dt);
+            combat::updateProjectiles(world, reg, dt);
             combat::tickStatuses(reg, dt);
             each(reg, w, dummy, (f32)i * dt);
         }
@@ -3127,19 +3132,21 @@ void testMobRoles() {
               "скелет — лучник, держит 6–12 блоков");
 
         struct Shots {
-            u32 arrows = 0, hits = 0, blocked = 0;
+            u32 arrows = 0, hits = 0, blocked = 0, afterWall = 0;
             f32 firstDrawAt = -1.f, firstArrowAt = -1.f, endDist = 0.f;
+            bool chased = false;
         };
         // Лучник в `dist` блоках от чучела; `guard` — чучело держит
-        // защиту к нему лицом; `wall` — стена между ними.
+        // защиту к нему лицом; `wall` — после первой стрелы между ними
+        // встаёт стена.
         auto shoot = [&](f32 dist, bool guard, bool wall, f32 secs) {
             Shots r;
             const i32 wx = (i32)std::floor(dummyAt.x) + 3;
+            bool walled = false;
             auto setWall = [&](u16 b) {
                 for (i32 z = (i32)dummyAt.z - 12; z <= (i32)dummyAt.z + 12; ++z)
                     for (i32 y = F; y < F + 4; ++y) world.setVoxel(wx, y, z, b);
             };
-            if (wall) setWall(world::STONE);
             ecs::Registry reg;
             const ecs::Entity dummy = makeDummy(reg, dummyAt);
             if (guard) {
@@ -3150,7 +3157,7 @@ void testMobRoles() {
             }
             const ecs::Entity a = mobs::spawnMob(world, reg, mobs::MOB_SKELETON,
                                                  dummyAt + glm::vec3(dist, 0.f, 0.f), 0);
-            if (!a.valid()) { if (wall) setWall(world::AIR); return r; }
+            if (!a.valid()) return r;
             f32 lastHp = 1000.f;
             usize lastPool = 0;
             for (int i = 0; i < (int)(secs / dt); ++i) {
@@ -3161,8 +3168,20 @@ void testMobRoles() {
                 const auto* ai = reg.get<mobs::MobAI>(a);
                 if (r.firstDrawAt < 0.f && ai && ai->swing.winding()) r.firstDrawAt = t;
                 const usize pool = reg.pool<combat::Projectile>().size();
-                if (pool > lastPool) { r.arrows += (u32)(pool - lastPool); if (r.firstArrowAt < 0.f) r.firstArrowAt = t; }
+                if (pool > lastPool) {
+                    r.arrows += (u32)(pool - lastPool);
+                    if (walled) r.afterWall += (u32)(pool - lastPool);
+                    if (r.firstArrowAt < 0.f) r.firstArrowAt = t;
+                }
                 lastPool = pool;
+                if (wall && !walled && r.arrows > 0 && pool == 0) {
+                    // Стрела долетела — стена встаёт между ними.
+                    setWall(world::STONE);
+                    walled = true;
+                }
+                if (walled)
+                    if (const auto* ag = reg.get<ecs::AIAgent>(a); ag && ag->state == ecs::AIAgent::Chase)
+                        r.chased = true;
                 const f32 hpNow = reg.get<ecs::Health>(dummy)->current;
                 if (hpNow < lastHp) ++r.hits;
                 lastHp = hpNow;
@@ -3171,7 +3190,7 @@ void testMobRoles() {
             }
             glm::vec3 d = reg.get<ecs::Transform>(a)->position - dummyAt; d.y = 0.f;
             r.endDist = glm::length(d);
-            if (wall) setWall(world::AIR);
+            if (walled) setWall(world::AIR);
             return r;
         };
 
@@ -3187,14 +3206,18 @@ void testMobRoles() {
                       (double)close.endDist);
         check(close.endDist >= st.keepMin - 1.f, m);
 
-        const Shots far = shoot(18.f, false, false, 6.f);
-        std::snprintf(m, sizeof(m), "лучник в 18 блоках: подошёл на %.1f, стрел %u",
+        // Дальше keep_max, но в пределах тревоги (aggro_range 16).
+        const Shots far = shoot(15.f, false, false, 6.f);
+        std::snprintf(m, sizeof(m), "лучник в 15 блоках: подошёл на %.1f, стрел %u",
                       (double)far.endDist, far.arrows);
         check(far.endDist <= st.keepMax + 1.f && far.arrows >= 1, m);
 
-        const Shots cover = shoot(9.f, false, true, 2.f);
-        std::snprintf(m, sizeof(m), "цель за стеной: стрел за 2 с — %u", cover.arrows);
-        check(cover.arrows == 0, m);
+        // Стрельба началась — и цель ушла за стену: стрел больше нет,
+        // лучник идёт в погоню, чтобы её увидеть.
+        const Shots cover = shoot(9.f, false, true, 3.f);
+        std::snprintf(m, sizeof(m), "цель за стеной: до стены стрел %u, после — %u, погоня — %s",
+                      cover.arrows - cover.afterWall, cover.afterWall, cover.chased ? "да" : "нет");
+        check(cover.arrows >= 1 && cover.afterWall == 0 && cover.chased, m);
 
         const Shots shield = shoot(9.f, true, false, 5.f);
         std::snprintf(m, sizeof(m), "защита к лучнику: стрел %u, принято защитой %u",
@@ -3233,6 +3256,8 @@ void testMobRoles() {
         };
         auto lookAway = [&](const glm::vec3& at) { return -watchHim(at); };
         struct Stalk { f32 hitAt = -1.f, closest = 1e9f, swept = 0.f; };
+        // swept — чистый угол обхода (со знаком): дрожание на месте его
+        // не набирает.
         auto stalk = [&](auto&& lookFn, f32 secs) {
             Stalk r;
             f32 lastHp = 1000.f, lastAng = 0.f;
@@ -3246,7 +3271,7 @@ void testMobRoles() {
                     f32 da = ang - lastAng;
                     if (da > 3.14159f) da -= 6.28318f;
                     if (da < -3.14159f) da += 6.28318f;
-                    r.swept += std::fabs(da);
+                    r.swept += da;
                 }
                 first = false;
                 lastAng = ang;
@@ -3260,7 +3285,8 @@ void testMobRoles() {
         std::snprintf(m, sizeof(m), "гоблин под взглядом 5 с: удар на %.2f с, ближе всего %.1f, "
                       "обошёл вокруг на %.2f рад", (double)watched.hitAt, (double)watched.closest,
                       (double)watched.swept);
-        check(watched.hitAt < 0.f && watched.closest > gob.attackRange + 0.5f && watched.swept > 0.5f, m);
+        check(watched.hitAt < 0.f && watched.closest > gob.attackRange + 0.5f &&
+              std::fabs(watched.swept) > 0.5f, m);
         const Stalk away = stalk(lookAway, 4.f);
         std::snprintf(m, sizeof(m), "отвернулись: гоблин ударил на %.2f с", (double)away.hitAt);
         check(away.hitAt >= 0.f, m);
@@ -3401,9 +3427,21 @@ void testMobRoles() {
     {
         // Стая волков с архетипами: роль загонщика — у каждого, а бьют
         // разом по-прежнему не больше двух.
+        // Ключ стаи, в которой архетипы разные.
+        u64 gid = 0;
+        for (u64 k = 31; k < 400 && gid == 0; ++k) {
+            ecs::Registry probe;
+            const u64 g = content::creatureIdentity(SEED, k);
+            mobs::spawnGroup(world, probe, mobs::MOB_WOLF, dummyAt + glm::vec3(6.f, 0.f, 0.f), g,
+                             mobs::GROUP_MAX, 99);
+            std::set<u8> kinds;
+            auto& pt = probe.pool<mobs::MobTag>();
+            for (usize i = 0; i < pt.size(); ++i) kinds.insert(pt.get(pt.entityAt((u32)i))->archetype);
+            if (kinds.size() >= 2) gid = g;
+        }
+        check(gid != 0, "стая с разными архетипами нашлась");
         ecs::Registry reg;
         const ecs::Entity dummy = makeDummy(reg, dummyAt);
-        const u64 gid = content::creatureIdentity(SEED, 31);
         const u32 n = mobs::spawnGroup(world, reg, mobs::MOB_WOLF, dummyAt + glm::vec3(6.f, 0.f, 0.f),
                                        gid, mobs::GROUP_MAX, 99);
         u32 retreats = 0, overTwo = 0, bites = 0;
@@ -3428,14 +3466,17 @@ void testMobRoles() {
         }
         std::snprintf(m, sizeof(m), "стая из %u волков (архетипов %zu): укусов %u, тактов в отскоке %u, "
                       "тактов, где бьют больше двух, — %u", n, archetypes.size(), bites, retreats, overTwo);
-        check(n >= 2 && bites >= 3 && retreats > 0 && overTwo * 20 < 600, m);
+        check(n >= 2 && archetypes.size() >= 2 && bites >= 3 && retreats > 0 && overTwo * 20 < 600, m);
     }
     {
         // По ключам: тот же бой дважды — те же места и то же здоровье до
         // бита.
         auto trace = [&](u16 mob, f32 dist) {
             std::vector<f32> out;
-            fight(mob, dist, 4.f, [&](ecs::Registry& reg, ecs::Entity w, ecs::Entity dummy, f32) {
+            fight(mob, dist, 4.f, [&](ecs::Registry& reg, ecs::Entity w, ecs::Entity dummy, f32 t) {
+                // Ведьма — раненой: в бою участвует и её лечение.
+                if (t == 0.f && mob == mobs::MOB_WITCH)
+                    reg.get<ecs::Health>(w)->current = reg.get<ecs::Health>(w)->max * 0.4f;
                 const glm::vec3 p = reg.get<ecs::Transform>(w)->position;
                 out.push_back(p.x); out.push_back(p.z);
                 out.push_back(reg.get<ecs::Health>(dummy)->current);
@@ -3445,7 +3486,8 @@ void testMobRoles() {
         bool same = true;
         for (const auto& [mob, dist] : std::initializer_list<std::pair<u16, f32>>{
                  { mobs::MOB_WOLF, 3.f }, { mobs::MOB_BOAR, 7.f }, { mobs::MOB_BANDIT, 4.f },
-                 { mobs::MOB_SKELETON, 9.f }, { mobs::MOB_SLIME, 2.f }, { mobs::MOB_WITCH, 3.f } }) {
+                 { mobs::MOB_SKELETON, 9.f }, { mobs::MOB_GOBLIN, 4.f }, { mobs::MOB_SLIME, 2.f },
+                 { mobs::MOB_WITCH, 3.f } }) {
             const auto a = trace(mob, dist), b = trace(mob, dist);
             same = same && a == b && !a.empty();
         }

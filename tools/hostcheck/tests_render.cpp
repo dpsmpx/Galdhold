@@ -5087,7 +5087,7 @@ void testCreaturesReachTheFrame() {
         u32 held = 0;
         for (const auto& [mesh, inst] : mr.frame())
             held += mesh == mr.weaponMesh(mobs::MOB_SKELETON) ? 1u : 0u;
-        std::snprintf(m, sizeof(m), "у скелета %u частей и меч: в кадре %zu моделей, мечей %u",
+        std::snprintf(m, sizeof(m), "у скелета %u частей и оружие: в кадре %zu моделей, оружия %u",
                       visible, mr.frame().size(), held);
         check(held == 1 && mr.frame().size() == visible + 1, m);
         reg.destroy(sk);

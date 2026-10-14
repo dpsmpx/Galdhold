@@ -214,13 +214,29 @@ void mobAttackPlayer(ecs::Registry& reg, ecs::Entity attacker,
 }
 
 /// Куда смотрит цель: у участника — его взгляд (ParticipantView::look),
-/// у прочих — поворот модели. Ноль — неизвестно.
+/// у прочих — куда идут (скорость такта). Поворот модели не годится: его
+/// двигает кадр, а не такт (Р3), и без рендера он стоит. Ноль —
+/// неизвестно.
 glm::vec3 lookOf(ecs::Registry& reg, sim::Participants who, ecs::Entity target) {
     for (const sim::ParticipantView& p : who)
         if (p.entity == target) return p.look;
-    if (const auto* fc = reg.get<ecs::Facing>(target))
-        return { std::sin(fc->yaw), 0.f, std::cos(fc->yaw) };
+    if (const auto* v = reg.get<ecs::Velocity>(target)) {
+        const glm::vec3 d{ v->linear.x, 0.f, v->linear.z };
+        if (glm::dot(d, d) > 0.04f) return glm::normalize(d);
+    }
     return glm::vec3(0.f);
+}
+
+/// Есть ли преграда выше шага на пути броска: твёрдое на середине роста
+/// прямо по ходу. Ступень, которую берут шагом, и стена, вдоль которой
+/// скользят, — не преграда.
+bool chargeBlocked(world::ChunkManager& world, const glm::vec3& pos, const glm::vec3& dir,
+                   const MobDef& def) {
+    const glm::vec3 p = pos + dir * (def.bodyRadius + 0.35f) +
+                        glm::vec3(0.f, std::max(def.bodyHeight * 0.6f, 1.1f), 0.f);
+    world::VoxelReader rd(world);
+    return world::blocks().isSolid(rd.at((i32)std::floor(p.x), (i32)std::floor(p.y),
+                                         (i32)std::floor(p.z)));
 }
 
 /// Выстрел лучника: стрела из-под глаз в середину цели, с поправкой
@@ -229,7 +245,7 @@ glm::vec3 lookOf(ecs::Registry& reg, sim::Participants who, ecs::Entity target) 
 void mobShoot(ecs::Registry& reg, ecs::Entity shooter, const MobDef& def,
               const glm::vec3& from, const glm::vec3& targetPos)
 {
-    constexpr f32 ARROW_GRAVITY = 9.8f;
+    constexpr f32 ARROW_GRAVITY = combat::PROJECTILE_GRAVITY;
     const glm::vec3 origin = from + glm::vec3(0.f, def.eyeHeight * 0.9f, 0.f);
     glm::vec3 aim = targetPos + glm::vec3(0.f, 1.0f, 0.f);
     const f32 dist = glm::length(aim - origin);
@@ -509,20 +525,14 @@ void updateMobs(world::ChunkManager& world,
         // оглушённого (пробитого или отбитого). С поднятой защитой
         // подходит медленнее, как и игрок. Выносливость, которой её
         // держат, восстанавливает он сам: прогрессии у тварей нет.
-        if (style.role == CombatRole::Fencer) {
-            if (auto* g = reg.get<combat::GuardState>(e)) {
-                glm::vec3 toT = targetPos - pos; toT.y = 0.f;
-                const f32 len = glm::length(toT);
-                const bool want = (agent->state == AIAgent::Chase || agent->state == AIAgent::Attack) &&
-                                  !stunned && !ai->swing.busy() && ai->roleTime <= 0.f &&
-                                  distToPlayer < FENCER_GUARD_RANGE && len > 0.05f;
-                g->tick(dt, want, want ? toT / len : g->facing);
-                (void)g->takeResult();
-                if (g->up) speedMult *= combat::GUARD_SPEED_MULT;
-            }
+        // Сама защита ставится после хода автомата (ниже): замах,
+        // начатый в этом такте, обязан её опустить в этом же такте.
+        combat::GuardState* fencerGuard = style.role == CombatRole::Fencer
+                                        ? reg.get<combat::GuardState>(e) : nullptr;
+        if (fencerGuard && fencerGuard->up) speedMult *= combat::GUARD_SPEED_MULT;
+        if (style.role == CombatRole::Fencer)
             if (auto* sta = reg.get<ecs::Stamina>(e))
                 sta->current = std::min(sta->max, sta->current + sta->regen * dt);
-        }
 
         if (stunned) {
             vel->linear.x *= std::exp(-8.f * dt);
@@ -547,7 +557,7 @@ void updateMobs(world::ChunkManager& world,
                 if (ai->healPrep > 0.f) {
                     if (mh->current < ai->healFrom - 0.01f) {
                         ai->healPrep = 0.f;
-                        ai->healCooldown = def.healPeriod * 0.5f;
+                        ai->healCooldown = def.healPeriod * style.healRetry;
                         audio::events().mobHurt(tf->position);
                     } else if ((ai->healPrep -= dt) <= 0.f) {
                         ai->healPrep = 0.f;
@@ -660,6 +670,18 @@ void updateMobs(world::ChunkManager& world,
                 break;
             }
             case AIAgent::Chase: {
+                // Привязь: защитник своего места дальше него не гонится —
+                // возвращается домой. Раньше ролей: архетип работает
+                // поверх роли, и ни отход, ни выстрел привязь не
+                // обходят.
+                if (!nearHome(pos) || !nearHome(targetPos)) {
+                    agent->state = AIAgent::Patrol;
+                    ai->wanderTarget = ai->homePos;
+                    ai->stateTime = 0.f;
+                    ai->target = ecs::Entity{};
+                    ai->targetCooldown = 2.f;
+                    break;
+                }
                 // Загонщик после укуса отскакивает: бежит от цели, пока
                 // не отойдёт на retreat блоков от места укуса или не
                 // выйдет срок, — и снова в наскок. Бить его — пока он в
@@ -736,7 +758,7 @@ void updateMobs(world::ChunkManager& world,
                         }
                         // Проскочил мимо или выдохся — тормозит и
                         // разворачивается.
-                        if (ai->roleTime <= 0.f || ahead < -1.f) {
+                        if (ai->roleTime <= 0.f || ahead < -style.chargeOvershoot) {
                             ai->rolePhase = RolePhase::ChargeTurn;
                             ai->roleTime  = style.chargeTurn;
                             ai->attackCooldown = std::max(ai->attackCooldown, style.chargeTurn);
@@ -773,17 +795,22 @@ void updateMobs(world::ChunkManager& world,
                 // взгляда в circle блоках от цели, уходя из-под него.
                 // Отвернулась — бросок.
                 if (style.role == CombatRole::Stalker && ai->watched &&
-                    distToPlayer < style.circle + 3.f) {
+                    distToPlayer < style.circle + STALKER_ENGAGE_MARGIN) {
                     glm::vec3 radial = pos - targetPos; radial.y = 0.f;
                     const f32 r = glm::length(radial);
                     radial = r > 0.05f ? radial / r : glm::vec3(1.f, 0.f, 0.f);
-                    glm::vec3 tangent{ -radial.z, 0.f, radial.x };
+                    const glm::vec3 tangent{ -radial.z, 0.f, radial.x };
                     glm::vec3 look = lookOf(reg, who, targetEntity); look.y = 0.f;
-                    if (glm::dot(tangent, look) > 0.f) tangent = -tangent;
+                    // Сторона — та, что уводит из-под взгляда; взгляд
+                    // прямо на нём — прежняя: иначе шум округления менял
+                    // бы сторону каждый такт.
+                    const f32 lean = glm::dot(tangent, look);
+                    if (std::fabs(lean) > 0.15f || ai->roleDir.x == 0.f)
+                        ai->roleDir.x = lean > 0.f ? -1.f : 1.f;
                     const f32 fix = std::clamp(style.circle - r, -1.f, 1.f);
-                    const glm::vec3 d = glm::normalize(tangent + radial * fix);
-                    vel->linear.x = d.x * def.chaseSpeed * 0.7f * speedMult;
-                    vel->linear.z = d.z * def.chaseSpeed * 0.7f * speedMult;
+                    const glm::vec3 d = glm::normalize(tangent * ai->roleDir.x + radial * fix);
+                    vel->linear.x = d.x * def.chaseSpeed * style.circleSpeed * speedMult;
+                    vel->linear.z = d.z * def.chaseSpeed * style.circleSpeed * speedMult;
                     break;
                 }
                 // Лучник: вплотную отходит; на своей дистанции и видя
@@ -827,16 +854,6 @@ void updateMobs(world::ChunkManager& world,
                         }
                         break;
                     }
-                }
-                // Привязь: защитник своего места дальше него не гонится —
-                // возвращается домой.
-                if (!nearHome(pos) || !nearHome(targetPos)) {
-                    agent->state = AIAgent::Patrol;
-                    ai->wanderTarget = ai->homePos;
-                    ai->stateTime = 0.f;
-                    ai->target = ecs::Entity{};
-                    ai->targetCooldown = 2.f;
-                    break;
                 }
                 if (distToPlayer < def.attackRange) {
                     agent->state = AIAgent::Attack;
@@ -1068,7 +1085,8 @@ void updateMobs(world::ChunkManager& world,
                 // Лучник уходит из выстрела, когда цель вышла из его
                 // дистанции или за укрытие.
                 const bool leave = archer
-                    ? (distToPlayer > style.keepMax + 2.f || distToPlayer < style.keepMin - 1.f || !sees)
+                    ? (distToPlayer > style.keepMax + 2.f || distToPlayer < style.keepMin - 1.f || !sees ||
+                       !nearHome(targetPos))
                     : distToPlayer > def.attackRange;
                 if (!ai->swing.busy() && leave) {
                     agent->state = AIAgent::Chase;
@@ -1080,6 +1098,13 @@ void updateMobs(world::ChunkManager& world,
                 break;
             }
             case AIAgent::Flee: {
+                // Готовит лечение и на бегу — стоит: подготовку видно,
+                // и ударом её можно сбить.
+                if (ai->healPrep > 0.f) {
+                    vel->linear.x *= std::exp(-8.f * dt);
+                    vel->linear.z *= std::exp(-8.f * dt);
+                    break;
+                }
                 glm::vec3 away = pos - targetPos; away.y = 0;
                 f32 d = glm::length(away);
                 if (d > 0.1f) away /= d;
@@ -1102,6 +1127,17 @@ void updateMobs(world::ChunkManager& world,
             }
         }
 
+        // ---- Фехтовальщик: защита — по состоянию после хода ----
+        if (fencerGuard) {
+            glm::vec3 toT = targetPos - pos; toT.y = 0.f;
+            const f32 len = glm::length(toT);
+            const bool want = (agent->state == AIAgent::Chase || agent->state == AIAgent::Attack) &&
+                              !stunned && !ai->swing.busy() && ai->roleTime <= 0.f &&
+                              distToPlayer < style.guardRange && len > 0.05f;
+            fencerGuard->tick(dt, want, want ? toT / len : fencerGuard->facing);
+            (void)fencerGuard->takeResult();
+        }
+
         // ---- Движение ----
         //
         // Тем же разрешением столкновений, каким ходит игрок:
@@ -1113,9 +1149,14 @@ void updateMobs(world::ChunkManager& world,
         physics::stepCreature(world, ai->motion, tf->position, vel->linear,
                               body, dt, wantsMove);
 
-        // Таран врезался в преграду — оглушён: окно для удара. Ступень
-        // в блок — не преграда, её он берёт с ходу.
-        if (ai->rolePhase == RolePhase::Charge && ai->motion.hitWall && !ai->motion.stepping) {
+        // Таран врезался в преграду — оглушён: окно для удара. И на
+        // торможении после броска, пока несётся быстрее бега. Преграда —
+        // твёрдое выше шага прямо по ходу (chargeBlocked): ступень он
+        // берёт с ходу, вдоль стены скользит.
+        const bool rushing = ai->rolePhase == RolePhase::Charge ||
+            (ai->rolePhase == RolePhase::ChargeTurn &&
+             vel->linear.x * vel->linear.x + vel->linear.z * vel->linear.z > def.chaseSpeed * def.chaseSpeed);
+        if (rushing && ai->motion.hitWall && chargeBlocked(world, tf->position, ai->roleDir, def)) {
             ai->rolePhase = RolePhase::None;
             if (se) se->stunTime = std::max(se->stunTime, style.chargeStun);
             vel->linear.x = vel->linear.z = 0.f;

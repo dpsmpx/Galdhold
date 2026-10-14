@@ -187,7 +187,7 @@ void updateProjectiles(world::ChunkManager& world,
         if (!proj || !tf || !vel) continue;
 
         if (proj->affectedByGravity) {
-            proj->velocity.y -= 9.8f * dt;
+            proj->velocity.y -= PROJECTILE_GRAVITY * dt;
             vel->linear = proj->velocity;
         }
 
