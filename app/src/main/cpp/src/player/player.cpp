@@ -769,18 +769,41 @@ void Player::updateImpl(world::ChunkManager& world,
             if (mult > 0.f) {
                 mult *= d.finisherDamageMult;
 
-                std::vector<combat::HitTarget> hits;
-                combat::sphereHits(world, *reg_, hash, attackOrigin,
-                                   5.5f,
-                                   combat::Faction::Player,
-                                   entity_,
-                                   hits);
-
+                // Форма — по оружию в руке (content/finishers.toml): разрез
+                // меча дугой перед собой, удар топора в землю перед
+                // собой, выпад копья полосой вдаль, тычок кинжала и
+                // кулака вплотную, у стрелкового и магического — всплеск
+                // вокруг. Вперёд — куда смотрит камера, по горизонтали;
+                // взгляд отвесный — куда повёрнута модель.
                 const combat::WeaponDef& wdef =
                     combat::weapons().get(equipped.weaponId);
+                const combat::FinisherDef& fd =
+                    combat::finisherDef(combat::finisherFormOf(wdef));
+                glm::vec3 fwd{ lookDir_.x, 0.f, lookDir_.z };
+                if (glm::length(fwd) < 0.1f) {
+                    const auto* fc = reg_->get<ecs::Facing>(entity_);
+                    const f32 yaw = fc ? fc->yaw : 0.f;
+                    fwd = { std::sin(yaw), 0.f, std::cos(yaw) };
+                }
+                fwd = glm::normalize(fwd);
+                const glm::vec3 center = combat::finisherCenter(fd, attackOrigin, fwd);
+
+                // Кандидаты — шаром, что заведомо накрывает зону формы;
+                // кого задело — решает сама форма, с краем тела.
+                std::vector<combat::HitTarget> nearby;
+                combat::sphereHits(world, *reg_, hash, attackOrigin,
+                                   fd.ahead + fd.reach + fd.width + 1.f,
+                                   combat::Faction::Player,
+                                   entity_,
+                                   nearby);
+                std::vector<combat::HitTarget> hits;
+                for (const auto& h : nearby)
+                    if (combat::finisherReaches(fd, attackOrigin, fwd, h.center, h.radius))
+                        hits.push_back(h);
+
                 for (const auto& h : hits) {
                     combat::DamageInstance dd{};
-                    dd.amount       = wdef.baseDamage * mult * d.meleeDamageMult;
+                    dd.amount       = wdef.baseDamage * mult * d.meleeDamageMult * fd.damage;
                     dd.type         = wdef.damageType;
                     dd.isCritical   = true;
                     dd.criticalMult = wdef.critMult + d.critDamageBonus;
@@ -792,20 +815,50 @@ void Player::updateImpl(world::ChunkManager& world,
                     combat::applyDamage(*reg_, h.entity, dd);
 
                     if (auto* v = reg_->get<ecs::Velocity>(h.entity)) {
-                        glm::vec3 kd = h.center - attackOrigin;
+                        // От места удара; у полосы выпада — вперёд.
+                        glm::vec3 kd = fd.width > 0.f ? fwd : h.center - center;
                         kd.y = 0.f;
-                        f32 l = glm::length(kd);
-                        if (l > 0.01f) kd /= l;
-                        v->linear += kd * 6.f;
-                        v->linear.y += 3.5f;
+                        const f32 l = glm::length(kd);
+                        kd = l > 0.01f ? kd / l : fwd;
+                        v->linear += kd * fd.push;
+                        v->linear.y += fd.lift;
                     }
                 }
-                combat::spawnHitFx(*reg_, attackOrigin,
-                                   0xFFCC00FF, 0.6f, 3.5f, 0.45f);
+
+                // Вспышки — по форме: полоса — вдоль взгляда, дуга — по
+                // сектору, иначе — шар в месте удара.
+                const u32 col = fd.color;
+                if (fd.width > 0.f) {
+                    for (i32 i = 1; i <= 4; ++i)
+                        combat::spawnHitFx(*reg_, attackOrigin + fwd * (fd.reach * (f32)i / 4.f),
+                                           col, 0.4f, 1.6f, 0.4f);
+                } else if (fd.arc < 360.f) {
+                    const f32 half = fd.arc * 0.5f * 0.01745329252f;
+                    const glm::vec3 side{ fwd.z, 0.f, -fwd.x };
+                    for (i32 i = 0; i <= 4; ++i) {
+                        const f32 a = -half + 2.f * half * (f32)i / 4.f;
+                        const glm::vec3 dir = fwd * std::cos(a) + side * std::sin(a);
+                        combat::spawnHitFx(*reg_, attackOrigin + dir * (fd.reach * 0.7f),
+                                           col, 0.4f, 1.8f, 0.4f);
+                    }
+                } else {
+                    combat::spawnHitFx(*reg_, center, col, 0.6f, fd.reach * 0.65f, 0.45f);
+                }
+                // Удар в землю — комья из-под места удара.
+                if (fd.ground) {
+                    world::VoxelReader rd(world);
+                    const glm::ivec3 cell{ (i32)std::floor(center.x),
+                                           (i32)std::floor(controller.state().position.y) - 1,
+                                           (i32)std::floor(center.z) };
+                    const u16 under = rd.at(cell.x, cell.y, cell.z);
+                    if (under != world::AIR && under != world::UNKNOWN &&
+                        world::blocks().isSolid(under))
+                        world::blockBreakBurst(cell, under);
+                }
                 lastAction.hitCount = (i32)hits.size();
                 // Добивание — самый сильный удар в игре, и кадр
-                // обязан это сказать.
-                cameraShake_ += 0.55f;
+                // обязан это сказать; сила — по форме.
+                cameraShake_ += fd.shake;
             }
         }
     }
