@@ -301,7 +301,9 @@ APK. Игра наследует от неё свою
   (`Table::finish`). toml++ включает одна единица трансляции —
   `data/toml.cpp`.
 - **Схемы — у игры.** Каждый реестр читает свою таблицу: оружие —
-  `content/weapons.toml` (`combat::WeaponRegistry::load`), предметы —
+  `content/weapons.toml` (`combat::WeaponRegistry::load`), формы
+  финишера по семействам оружия — `content/finishers.toml`
+  (`combat::loadFinishers`, читается после оружия), предметы —
   `content/items.toml` (`items::ItemRegistry::load`), рецепты —
   `content/recipes.toml` (`crafting::RecipeRegistry::load`, номер
   рецепта — его место в файле), книги — `content/books.toml`

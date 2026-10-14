@@ -773,19 +773,16 @@ void Player::updateImpl(world::ChunkManager& world,
                 // меча дугой перед собой, удар топора в землю перед
                 // собой, выпад копья полосой вдаль, тычок кинжала и
                 // кулака вплотную, у стрелкового и магического — всплеск
-                // вокруг. Вперёд — куда смотрит камера, по горизонтали;
-                // взгляд отвесный — куда повёрнута модель.
+                // вокруг. Вперёд — куда смотрит камера, по горизонтали:
+                // наклон камеры не дальше ±1,5 рад, и горизонтальная часть
+                // взгляда есть всегда. Поворот модели (ecs::Facing) не
+                // годится: его двигает кадр, а не такт.
                 const combat::WeaponDef& wdef =
                     combat::weapons().get(equipped.weaponId);
                 const combat::FinisherDef& fd =
                     combat::finisherDef(combat::finisherFormOf(wdef));
                 glm::vec3 fwd{ lookDir_.x, 0.f, lookDir_.z };
-                if (glm::length(fwd) < 0.1f) {
-                    const auto* fc = reg_->get<ecs::Facing>(entity_);
-                    const f32 yaw = fc ? fc->yaw : 0.f;
-                    fwd = { std::sin(yaw), 0.f, std::cos(yaw) };
-                }
-                fwd = glm::normalize(fwd);
+                fwd = glm::length(fwd) > 1e-4f ? glm::normalize(fwd) : glm::vec3(0.f, 0.f, 1.f);
                 const glm::vec3 center = combat::finisherCenter(fd, attackOrigin, fwd);
 
                 // Кандидаты — шаром, что заведомо накрывает зону формы;

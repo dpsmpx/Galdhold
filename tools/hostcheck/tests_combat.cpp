@@ -2799,6 +2799,9 @@ void testFinisherFormsByWeapon() {
             }
         } mem;
         const f32 lanceBefore = combat::finisherDef(FinisherForm::Lance).reach;
+        // Разрез в плохом файле — 4, в настоящем — 4,5: проверка
+        // «прежние числа» по нему отличит старую таблицу от плохой.
+        const f32 sweepBefore = combat::finisherDef(FinisherForm::Sweep).reach;
         mem.text = "[slash]\nreach = 4\ncolor = \"#FFFFFF\"\n"
                    "[chop]\nreach = 3\ncolor = \"#FFFFFF\"\n"
                    "[thrust]\nreach = 8\nwidth = 1\narc = 90\ncolor = \"#FFFFFF\"\n"
@@ -2815,7 +2818,9 @@ void testFinisherFormsByWeapon() {
         std::snprintf(m, sizeof(m), "файл без формы, с полосой в секторе и с чужой формой не проходит "
                       "(нет burst — %d, полоса — %d, чужая — %d)", noBurst, strip, unknown);
         check(!ok && noBurst && strip && unknown, m);
-        check(combat::finisherDef(FinisherForm::Lance).reach == lanceBefore, "при ошибке остаются прежние числа");
+        check(combat::finisherDef(FinisherForm::Lance).reach == lanceBefore &&
+              combat::finisherDef(FinisherForm::Sweep).reach == sweepBefore && sweepBefore != 4.f,
+              "при ошибке остаются прежние числа");
     }
 
     // ---- 5. В деле: копьё достаёт вдаль, кулак — только рядом ----
