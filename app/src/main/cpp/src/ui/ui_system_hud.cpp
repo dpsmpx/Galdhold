@@ -862,7 +862,8 @@ void UiSystem::drawStatusIcons(player::Player& player) {
     // квадрат значка — 24 пикселя, и пять букв даже пикселем шрифта
     // (29 пикселей) в него не входят. «FROST», «ОГОНЬ», «МОРОЗ» и
     // «ОГЛУШ» вылезали за рамку.
-    if (se.slowTime > 0.f)   icon(rgba(80, 160, 240, 220), cfg::tr("COLD"));
+    // Замедляет игрока удар слизня (3.2.7) — «клей», а не холод.
+    if (se.slowTime > 0.f)   icon(rgba(110, 170, 150, 220), cfg::tr("GLUE"));
     if (se.stunTime > 0.f)   icon(rgba(240, 220, 80, 220), cfg::tr("STUN"));
     if (se.poisonTime > 0.f) icon(rgba(120, 220, 80, 220), cfg::tr("POIS"));
 }

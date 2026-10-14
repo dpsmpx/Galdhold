@@ -3348,6 +3348,55 @@ void testMobRoles() {
         check(plain.prepAt < 0.f && plain.healedAt >= 0.f && plain.healedAt < 0.1f, m);
     }
 
+    // ---- 7. Подача: подготовку видно и слышно ----
+    {
+        // Поза: та же тварь в тот же миг — в подготовке и без неё —
+        // рисуется по-разному.
+        auto posesDiffer = [&](u16 mob, auto&& prepare) {
+            ecs::Registry reg;
+            const ecs::Entity w = mobs::spawnMob(world, reg, mob, dummyAt, 0);
+            if (!w.valid()) return false;
+            render::MobRenderer rr;
+            rr.buildModels();
+            rr.rebuild(reg, 1.f);
+            const auto calm = rr.frame();
+            prepare(*reg.get<mobs::MobAI>(w));
+            rr.rebuild(reg, 1.f);
+            const auto& prep = rr.frame();
+            if (calm.size() != prep.size()) return true;
+            for (usize i = 0; i < calm.size(); ++i)
+                if (glm::length(calm[i].second.pos - prep[i].second.pos) > 1e-4f ||
+                    glm::length(calm[i].second.rot - prep[i].second.rot) > 1e-4f) return true;
+            return false;
+        };
+        check(posesDiffer(mobs::MOB_BOAR, [](mobs::MobAI& ai) {
+                  ai.rolePhase = mobs::RolePhase::ChargePrep; ai.roleTime = 0.5f; }),
+              "кабан, роющий землю, стоит в своей позе");
+        check(posesDiffer(mobs::MOB_WITCH, [](mobs::MobAI& ai) { ai.healPrep = 0.5f; }),
+              "ведьма, готовящая лечение, стоит в своей позе");
+
+        // Роет землю — комья из-под ног ещё до броска.
+        world::particles().reset();
+        u32 atCharge = 0;
+        bool seen = false;
+        fight(mobs::MOB_BOAR, 7.f, 3.f, [&](ecs::Registry& reg, ecs::Entity w, ecs::Entity, f32) {
+            const auto* ai = reg.get<mobs::MobAI>(w);
+            if (!seen && ai && ai->rolePhase == mobs::RolePhase::Charge) {
+                seen = true;
+                atCharge = world::particles().liveCount();
+            }
+        });
+        std::snprintf(m, sizeof(m), "до броска из-под кабана вылетело %u комьев", atCharge);
+        check(seen && atCharge > 0, m);
+        world::particles().reset();
+
+        // Замедление игрока — свой знак: «клей», а не холод.
+        const std::string hud = readSource("app/src/main/cpp/src/ui/ui_system_hud.cpp");
+        const std::string ru = readSource("app/src/main/data/content/lang/ru.toml");
+        check(hud.find("cfg::tr(\"GLUE\")") != std::string::npos && ru.find("\"GLUE\" = \"КЛЕЙ\"") != std::string::npos,
+              "замедление на экране — «КЛЕЙ», не «ЛЁД»");
+    }
+
     jobs::gJobs.stop();
 }
 

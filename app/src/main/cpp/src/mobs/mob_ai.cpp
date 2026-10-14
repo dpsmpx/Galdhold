@@ -13,6 +13,7 @@
 #include "../items/item_pickup.h"
 #include "../items/loot_table.h"
 #include "../world/block_types.h"
+#include "../world/particles.h"
 #include "../audio/audio_events.h"
 #include "../core/log.h"
 #include "../sim/entity_key.h"
@@ -552,6 +553,9 @@ void updateMobs(world::ChunkManager& world,
                         ai->healPrep = 0.f;
                         mh->current = std::min(mh->max, mh->current + def.healAmount);
                         ai->healCooldown = def.healPeriod;
+                        // Лечение видно: зелёная вспышка на ней.
+                        combat::spawnHitFx(reg, tf->position + glm::vec3(0.f, def.bodyHeight * 0.6f, 0.f),
+                                           0x60FF90FF, 0.3f, 1.4f, 0.4f);
                     }
                 } else if (wants) {
                     ai->healPrep = style.healPrep;
@@ -694,6 +698,18 @@ void updateMobs(world::ChunkManager& world,
                         vel->linear.x *= std::exp(-10.f * dt);
                         vel->linear.z *= std::exp(-10.f * dt);
                         face(to);
+                        // Роет землю — комья из-под ног и шорох, четыре
+                        // раза в секунду: подготовку видно и слышно.
+                        const f32 before = ai->roleTime + dt;
+                        if (std::floor(before * 4.f) != std::floor(ai->roleTime * 4.f)) {
+                            const glm::ivec3 under{ (i32)std::floor(pos.x), (i32)std::floor(pos.y) - 1,
+                                                    (i32)std::floor(pos.z) };
+                            const u16 ground = world.getVoxel(under.x, under.y, under.z);
+                            if (ground != world::AIR) {
+                                world::blockBreakBurst(under, ground);
+                                audio::events().footstep(ground, pos);
+                            }
+                        }
                         if (ai->roleTime > 0.f) break;
                         ai->rolePhase = RolePhase::Charge;
                         ai->roleTime  = style.chargeTime;

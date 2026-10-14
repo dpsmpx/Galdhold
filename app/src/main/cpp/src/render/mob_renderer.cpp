@@ -105,6 +105,15 @@ void MobRenderer::rebuild(ecs::Registry& reg, f32 timeSec, f32 alpha) {
         // Поднятая защита фехтовальщика видна на модели: по ней игрок
         // и понимает, что бить в лоб бесполезно (3.2.7).
         if (const auto* g = reg.get<combat::GuardState>(e)) st.guard = g->pose;
+        // Подготовка роли видна на модели (3.2.7): таран роет землю —
+        // голова ходит вниз и назад, как перед ударом; отравительница
+        // готовит лечение — руки подняты, как в начале заклинания.
+        if (!dying && ai->rolePhase == mobs::RolePhase::ChargePrep)
+            st.attack = -0.55f - 0.4f * std::fabs(std::sin(timeSec * 9.f));
+        if (!dying && ai->healPrep > 0.f) {
+            st.attack      = -0.9f;
+            st.attackShape = anim::AttackShape::Cast;
+        }
         st.death     = dying ? ai->deathTimer : 0.f;
 
         entity::Pose pose;
