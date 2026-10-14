@@ -7146,10 +7146,13 @@ void testHouseInteriors() {
                b == PROP_LOG_STACK || b == PROP_ORE_BASKET || b == PROP_PELTS;
     };
     {
+        // Хозяева общих построек своего дома не получают (houseOwners):
+        // знак — у их постройки, а не у них.
         bool distinct = true;
         for (u32 a = 0; a < (u32)Household::Store; ++a)
             for (u32 b = a + 1; b < (u32)Household::Store; ++b)
-                distinct &= signOf((Household)a) != signOf((Household)b);
+                if (!isKeeper((Household)a) && !isKeeper((Household)b))
+                    distinct &= signOf((Household)a) != signOf((Household)b);
         check(distinct, "знаки хозяев попарно разные: кузнец, знахарь, староста и селяне каждого ремесла");
     }
 
@@ -7296,7 +7299,12 @@ void testHouseInteriors() {
             totalProps += houseProps;
             // Состав — сколько вещей каждого вида в доме, без порядка и мест.
             for (u32 k = 0; k < PROP_COUNT; ++k) mix = mix * 7u + count[k];
-            if (role == Household::Store || isHall(role)) storeBed += hallBed ? 1 : 0;
+            // Где спят (решение автора 13 октября 2026): в жилом доме —
+            // хозяин, в мастерской — мастер, у верстака; трактирщик —
+            // наверху таверны, с постояльцами, а в общем зале не спит
+            // никто; в амбаре и складе не живут.
+            if (role == Household::Store || role == Household::Warehouse) storeBed += bed ? 1 : 0;
+            else if (role == Household::Tavern) { storeBed += hallBed ? 1 : 0; if (!bed) ++noBed; }
             else if (!bed) ++noBed;
             if (!sign && noSign++ < 6)
                 std::printf("       без знака: %s, комнат %zu, вещей %u\n", householdName(role), house.rooms.size(),
@@ -7320,7 +7328,9 @@ void testHouseInteriors() {
                   firstBad.empty() ? "нет" : firstBad.c_str());
     check(badPlace == 0, m);
     check(tooMany == 0, "вещей не больше предела, пол занят не больше чем наполовину (кроме амбара и склада)");
-    check(noBed == 0 && storeBed == 0, "в каждом жилом доме есть где спать, в амбаре и общих постройках — нет");
+    std::snprintf(m, sizeof(m), "где спать — в каждом жилом доме, мастерской и наверху таверны (нет — %d); "
+                  "в зале таверны, амбаре и складе — нет (есть — %d)", noBed, storeBed);
+    check(noBed == 0 && storeBed == 0, m);
     std::snprintf(m, sizeof(m), "по обстановке видно хозяина: знак ремесла есть (без знака — %d)", noSign);
     check(noSign == 0, m);
     std::string roles;
@@ -7615,7 +7625,13 @@ void testHouseInteriors() {
                 const bool villager = r.npcType == npc::NPC_VILLAGER;
                 if (villager != isSettler(roster[k])) ++typeOff;
                 if (r.house != settlement::NO_HOUSE) {
-                    if (r.house >= n || owner[r.house] != (i32)k) ++mismatch;
+                    // Хозяин общей постройки живёт в ней (решение автора
+                    // 13 октября 2026): его участок — таверны или мастерской.
+                    if (isKeeper(roster[k])) {
+                        if ((i32)r.house != hallKeeperPlot(cell.v, n, roster, (u32)k)) ++mismatch;
+                    } else if (r.house >= n || owner[r.house] != (i32)k) {
+                        ++mismatch;
+                    }
                     // Хозяин дома своего ремесла не меняет: дом обставлен по нему.
                     const Household role = roster[k];
                     const bool jobOk =

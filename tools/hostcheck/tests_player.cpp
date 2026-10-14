@@ -5,6 +5,7 @@
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.
 // ============================================================
 #include "tests_common.h"
+#include "sim/keyed_random.h"
 
 // ------------------------------------------------------------
 // Смерть стоит.
@@ -4543,7 +4544,12 @@ void testGathering() {
         items::useItemFromSlot(reg, pl.entity(), items::INV_HOTBAR_OFFSET);
         check(!items::planPlantCut(inv, hand(), FloraKind::Bush).possible,
               "длинным мечом в руке — тоже нет");
-        inv.addItem(items::ITEM_FLINT_HATCHET, 1);
+        // В сумку, а не на пояс: лезвие в выбранной ячейке пояса берётся
+        // первым, и кинжал в руке тогда не соперник.
+        items::ItemStack fh;
+        fh.itemId = items::ITEM_FLINT_HATCHET;
+        fh.count = 1;
+        inv.putStack(0, fh);
         const items::HarvestPlan flint = items::planPlantCut(inv, hand(), FloraKind::Bush);
         check(flint.possible && flint.toolItem == items::ITEM_FLINT_HATCHET &&
               std::fabs(flint.seconds - items::gathering().bladeSeconds / items::toolSpeed(1)) < 1e-4f,
@@ -4713,16 +4719,21 @@ void testGathering() {
     // ---- 3. Отрастание — по часам мира ----
     {
         const f64 D = (f64)world::DayCycle::DAY_LENGTH_SEC;
+        // Ключ — перемешанный, как у игры (Player: regrowKey клетки):
+        // доля берётся из старших бит, и у ключей 0…99 подряд она одна.
+        // Края — с допуском на округление доли в f32.
+        const f64 eps = 1e-5 * D;
         bool inRange = true, same = true, varies = false;
-        const f64 first = items::plantRegrowSeconds(FloraKind::BerryBush, false, 0);
+        const f64 first = items::plantRegrowSeconds(FloraKind::BerryBush, false, sim::subKey(0x9A7Eull, 0));
         for (u64 k = 0; k < 100; ++k) {
-            const f64 b = items::plantRegrowSeconds(FloraKind::BerryBush, false, k);
-            const f64 f = items::plantRegrowSeconds(FloraKind::Flowers, false, k);
-            const f64 c = items::plantRegrowSeconds(FloraKind::BerryBush, true, k);
-            inRange = inRange && b >= 1.8 * D - 1e-6 && b <= 2.2 * D + 1e-6 &&
-                      f >= 2.7 * D - 1e-6 && f <= 3.3 * D + 1e-6 &&
-                      c >= 4.5 * D - 1e-6 && c <= 5.5 * D + 1e-6;
-            same = same && items::plantRegrowSeconds(FloraKind::BerryBush, false, k) == b;
+            const u64 key = sim::subKey(0x9A7Eull, k);
+            const f64 b = items::plantRegrowSeconds(FloraKind::BerryBush, false, key);
+            const f64 f = items::plantRegrowSeconds(FloraKind::Flowers, false, key);
+            const f64 c = items::plantRegrowSeconds(FloraKind::BerryBush, true, key);
+            inRange = inRange && b >= 1.8 * D - eps && b <= 2.2 * D + eps &&
+                      f >= 2.7 * D - eps && f <= 3.3 * D + eps &&
+                      c >= 4.5 * D - eps && c <= 5.5 * D + eps;
+            same = same && items::plantRegrowSeconds(FloraKind::BerryBush, false, key) == b;
             varies = varies || b != first;
         }
         check(inRange, "ягоды — двое суток, цветок — трое, срезанный куст — пять (±10 %)");
@@ -4916,10 +4927,18 @@ void testGathering() {
         pl.tryInteract(reg, mgr);
         check(pickups(berry) == got, "с обобранного второй раз ягод нет");
 
-        // В сумку: подбор тянет упавшее к игроку.
-        if (auto* tf = reg.get<ecs::Transform>(pl.entity()))
+        // В сумку: сорванное падает у растения, а прицел достаёт дальше,
+        // чем тянет подбор (MAGNET_RADIUS), — игрок шагает к кусту, и
+        // подбор тянет упавшее к нему.
+        if (auto* tf = reg.get<ecs::Transform>(pl.entity())) {
+            const glm::vec3 c = glm::vec3(bush) + glm::vec3(0.5f, 0.f, 0.5f);
+            glm::vec3 d = tf->position - c;
+            d.y = 0.f;
+            const glm::vec3 dir = glm::length(d) > 1e-3f ? glm::normalize(d) : glm::vec3(0.f, 0.f, -1.f);
+            const glm::vec3 near{ c.x + dir.x * 1.2f, tf->position.y, c.z + dir.z * 1.2f };
             for (int i = 0; i < 60 * 4; ++i)
-                items::updatePickups(mgr, reg, sim::one({ pl.entity(), tf->position }), 1.f / 60.f);
+                items::updatePickups(mgr, reg, sim::one({ pl.entity(), near }), 1.f / 60.f);
+        }
         std::snprintf(m, sizeof(m), "ягоды дошли до сумки (%u из %u)",
                       pl.inventory()->countOf(berry), got);
         check(pl.inventory()->countOf(berry) == got, m);

@@ -4330,6 +4330,10 @@ void testHallKeepers() {
     }
 
     // ---- Разговоры по роли и вид жителя ----
+    // Имя — по-русски на время проверки: дальше проверки ждут
+    // английский по умолчанию.
+    const config::Language was = config::L().language();
+    config::L().setLanguage(config::Language::Russian);
     bool talk = true;
     for (u16 id : { (u16)npc::NPC_INNKEEPER, (u16)npc::NPC_CRAFTSMAN }) {
         const npc::NpcDef& d = npc::npcRegistry().get(id);
@@ -4340,6 +4344,7 @@ void testHallKeepers() {
         talk = talk && d.role == npc::NpcRole::Trader && !d.defender && trade &&
                std::strcmp(config::tr(d.name), d.name) != 0;
     }
+    config::L().setLanguage(was);
     check(talk, "у трактирщика и мастера — свой разговор с торговлей и имя по-русски");
 
     // ---- Спавнер и ИИ: хозяин стоит в постройке, работает и вечером — там ----

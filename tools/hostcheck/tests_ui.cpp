@@ -3293,9 +3293,9 @@ void testInteractPromptUnlocksScreens() {
 
     // ---- 3. Она реагирует на цель взгляда, а не висит всегда ----
     check(body.find("nearbyStation") != NONE && body.find("nearbyAltar") != NONE &&
-          body.find("lookTalk") != NONE,
-          "подсказка смотрит на станок, алтарь и жителя под прицелом");
-    check(body.find("if (!station && !altar && !talk) return;") != NONE,
+          body.find("lookTalk") != NONE && body.find("lookGather") != NONE,
+          "подсказка смотрит на станок, алтарь, жителя и растение под прицелом");
+    check(body.find("if (!station && !altar && !talk && !gather) return;") != NONE,
           "и не показывается, когда под прицелом ничего нет");
 
     // ---- 4. Она нажимается ----
