@@ -100,6 +100,24 @@ CombatStyle readStyle(data::Table& t, data::Errors& err) {
                                "от 1.5 до 6 блоков", err);
     s.retreatTime = roleNumber(t, "retreat_time", R::Skirmisher, r, s.retreatTime, 0.2f, 3.f,
                                "от 0.2 до 3 секунд", err);
+    s.chargeMin   = roleNumber(t, "charge_min", R::Charger, r, s.chargeMin, 2.f, 8.f,
+                               "от 2 до 8 блоков", err);
+    s.chargeMax   = roleNumber(t, "charge_max", R::Charger, r, s.chargeMax, 4.f, 16.f,
+                               "от 4 до 16 блоков", err);
+    if (r == R::Charger && s.chargeMax < s.chargeMin + 1.f) {
+        t.fail(err, "charge_max", "не меньше charge_min + 1");
+        s.chargeMax = s.chargeMin + 1.f;
+    }
+    s.chargePrep  = roleNumber(t, "charge_prep", R::Charger, r, s.chargePrep, 0.3f, 2.f,
+                               "от 0.3 до 2 секунд", err);
+    s.chargeSpeed = roleNumber(t, "charge_speed", R::Charger, r, s.chargeSpeed, 6.f, 16.f,
+                               "от 6 до 16 блоков в секунду", err);
+    s.chargeTime  = roleNumber(t, "charge_time", R::Charger, r, s.chargeTime, 0.4f, 3.f,
+                               "от 0.4 до 3 секунд", err);
+    s.chargeTurn  = roleNumber(t, "charge_turn", R::Charger, r, s.chargeTurn, 0.2f, 2.f,
+                               "от 0.2 до 2 секунд", err);
+    s.chargeStun  = roleNumber(t, "charge_stun", R::Charger, r, s.chargeStun, 0.5f, 4.f,
+                               "от 0.5 до 4 секунд", err);
     return s;
 }
 

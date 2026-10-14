@@ -179,7 +179,8 @@ Prey findPrey(ecs::Registry& reg,
 /// ядовитая тварь не должна требовать второй ветки.
 void mobAttackPlayer(ecs::Registry& reg, ecs::Entity attacker,
                      ecs::Entity target, f32 damage,
-                     f32 poisonDps = 0.f, f32 poisonTime = 0.f)
+                     f32 poisonDps = 0.f, f32 poisonTime = 0.f,
+                     bool breaksGuard = false)
 {
     auto* h = reg.get<ecs::Health>(target);
     if (!h || h->current <= 0.f) return;
@@ -198,6 +199,7 @@ void mobAttackPlayer(ecs::Registry& reg, ecs::Entity attacker,
                                       : combat::DamageType::Physical;
     dmg.poisonDps  = poisonDps;
     dmg.poisonTime = poisonTime;
+    dmg.breaksGuard = breaksGuard;
     // Кто ударил — теперь известно. Ноль стоял здесь всегда, и
     // житель, которого грызёт волк, не мог узнать, кто его грызёт.
     dmg.sourceEntity = (u32)attacker;
@@ -432,6 +434,9 @@ void updateMobs(world::ChunkManager& world,
         // доводит тем более: иначе стан ничего не решал бы — тварь
         // замерла бы и всё равно ударила, когда замах дотикает.
         if (stunned || agent->state != AIAgent::Attack) ai->swing.cancel();
+        // Фаза роли живёт только в погоне: оглушённый, бегущий и
+        // забывший цель начинают её заново.
+        if (stunned || agent->state != AIAgent::Chase) ai->rolePhase = RolePhase::None;
         const bool swingStruck = ai->swing.tick(dt);
 
         if (stunned) {
@@ -550,8 +555,11 @@ void updateMobs(world::ChunkManager& world,
                 // Загонщик после укуса отскакивает: бежит от цели, пока
                 // не отойдёт на retreat блоков или не выйдет срок, — и
                 // снова в наскок. Бить его — пока он в укусе.
+                // Таран отходит так же — на разбег, дальше chargeMin.
                 if (ai->rolePhase == RolePhase::Retreat) {
-                    if (ai->roleTime > 0.f && distToPlayer < style.retreat) {
+                    const f32 backTo = style.role == CombatRole::Charger ? style.chargeMin + 1.f
+                                                                         : style.retreat;
+                    if (ai->roleTime > 0.f && distToPlayer < backTo) {
                         glm::vec3 away = pos - targetPos; away.y = 0.f;
                         const f32 len = glm::length(away);
                         if (len > 0.05f) {
@@ -563,6 +571,74 @@ void updateMobs(world::ChunkManager& world,
                     }
                     ai->rolePhase = RolePhase::None;
                     ai->repathCooldown = 0.f;
+                }
+                // Таран: с разбега — роет землю, бросается по прямой,
+                // промахнувшись, разворачивается; врезавшись в преграду,
+                // оглушён (после движения, ниже). Блок бросок не держит —
+                // ответ на него — уйти с линии.
+                if (style.role == CombatRole::Charger) {
+                    glm::vec3 to = targetPos - pos; to.y = 0.f;
+                    const f32 flat = glm::length(to);
+                    auto face = [&](const glm::vec3& d) {
+                        if (auto* fc = reg.get<ecs::Facing>(e); fc && d.x * d.x + d.z * d.z > 1e-4f)
+                            fc->moveYaw = std::atan2(d.x, d.z);
+                    };
+                    if (ai->rolePhase == RolePhase::ChargePrep) {
+                        vel->linear.x *= std::exp(-10.f * dt);
+                        vel->linear.z *= std::exp(-10.f * dt);
+                        face(to);
+                        if (ai->roleTime > 0.f) break;
+                        ai->rolePhase = RolePhase::Charge;
+                        ai->roleTime  = style.chargeTime;
+                        ai->roleDir   = flat > 0.05f ? to / flat : glm::vec3(0.f, 0.f, 1.f);
+                        audio::events().swingHeavy(tf->position);
+                        break;
+                    }
+                    if (ai->rolePhase == RolePhase::Charge) {
+                        vel->linear.x = ai->roleDir.x * style.chargeSpeed * speedMult;
+                        vel->linear.z = ai->roleDir.z * style.chargeSpeed * speedMult;
+                        face(ai->roleDir);
+                        // Попал — цель на линии броска, в досягаемости
+                        // и не дальше тела в сторону: шаг вбок уводит.
+                        const f32 ahead = glm::dot(to, ai->roleDir);
+                        const f32 side  = glm::length(to - ai->roleDir * ahead);
+                        if (ahead > -0.3f && ahead < def.attackRange &&
+                            side < def.bodyRadius + 0.5f) {
+                            mobAttackPlayer(reg, e, targetEntity, def.attackDamage,
+                                            0.f, 0.f, /*breaksGuard=*/true);
+                            ai->attackCooldown = MOB_ATTACK_COOLDOWN;
+                            ai->rolePhase = RolePhase::Retreat;
+                            ai->roleTime  = (style.chargeMin + 1.f) / std::max(1.f, def.chaseSpeed) * 1.5f;
+                            break;
+                        }
+                        // Проскочил мимо или выдохся — тормозит и
+                        // разворачивается.
+                        if (ai->roleTime <= 0.f || ahead < -1.f) {
+                            ai->rolePhase = RolePhase::ChargeTurn;
+                            ai->roleTime  = style.chargeTurn;
+                            ai->attackCooldown = std::max(ai->attackCooldown, style.chargeTurn);
+                        }
+                        break;
+                    }
+                    if (ai->rolePhase == RolePhase::ChargeTurn) {
+                        vel->linear.x *= std::exp(-3.f * dt);
+                        vel->linear.z *= std::exp(-3.f * dt);
+                        if (ai->roleTime > 0.f) break;
+                        ai->rolePhase = RolePhase::None;
+                        ai->repathCooldown = 0.f;
+                    }
+                    if (ai->attackCooldown <= 0.f && flat >= style.chargeMin &&
+                        flat <= style.chargeMax &&
+                        hasLOS(world, pos + glm::vec3(0, def.eyeHeight, 0),
+                               targetPos + glm::vec3(0, 1.f, 0))) {
+                        ai->rolePhase = RolePhase::ChargePrep;
+                        ai->roleTime  = style.chargePrep;
+                        audio::events().mobAttack(tf->position);
+                        vel->linear.x *= std::exp(-10.f * dt);
+                        vel->linear.z *= std::exp(-10.f * dt);
+                        face(to);
+                        break;
+                    }
                 }
                 // Группа: бить одну цель одновременно могут не больше
                 // GROUP_MAX_ATTACKERS; остальные — и тот, кто держит
@@ -833,6 +909,15 @@ void updateMobs(world::ChunkManager& world,
         const bool wantsMove = glm::dot(wish, wish) > 0.04f;
         physics::stepCreature(world, ai->motion, tf->position, vel->linear,
                               body, dt, wantsMove);
+
+        // Таран врезался в преграду — оглушён: окно для удара. Ступень
+        // в блок — не преграда, её он берёт с ходу.
+        if (ai->rolePhase == RolePhase::Charge && ai->motion.hitWall && !ai->motion.stepping) {
+            ai->rolePhase = RolePhase::None;
+            if (se) se->stunTime = std::max(se->stunTime, style.chargeStun);
+            vel->linear.x = vel->linear.z = 0.f;
+            audio::events().hitBlock(world::STONE, tf->position);
+        }
 
         // Упёрлись и не идём — прыжок. Ступенью берётся один блок,
         // прыжком — расщелина и забор в полтора. Без этого стая

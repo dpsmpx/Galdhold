@@ -2917,6 +2917,110 @@ void testMobRoles() {
         check(role.bites >= 3, "отскочив, волк возвращается: наскоки повторяются");
     }
 
+    // ---- 3. Кабан — таран: подготовка, бросок, разворот, оглушение ----
+    {
+        using mobs::RolePhase;
+        const mobs::MobDef& boar = mr.get(mobs::MOB_BOAR);
+        const mobs::CombatStyle& st = boar.style;
+        check(st.role == CombatRole::Charger && st.chargeMin >= 4.f && st.chargeMax <= 10.f,
+              "кабан — таран, бросок с 4–10 блоков");
+
+        struct Charge {
+            f32 prepFrom = -1.f, chargeFrom = -1.f, firstHit = -1.f, topSpeed = 0.f, stun = 0.f;
+            bool turned = false;
+        };
+        // Чучело в 7 блоках от кабана; в миг броска отходит вбок на
+        // `side` блоков (0 — стоит); `wall` — стена за чучелом на линии
+        // броска.
+        auto watch = [&](Charge& c, f32 side, bool wall) {
+            const i32 wx = (i32)std::floor(dummyAt.x) - 3;
+            auto setWall = [&](u16 b) {
+                for (i32 z = (i32)dummyAt.z - 4; z <= (i32)dummyAt.z + 4; ++z)
+                    for (i32 y = F; y < F + 3; ++y) world.setVoxel(wx, y, z, b);
+            };
+            if (wall) setWall(world::STONE);
+            f32 lastHp = 1000.f;
+            const bool ran = fight(mobs::MOB_BOAR, 7.f, 6.f,
+                                   [&](ecs::Registry& reg, ecs::Entity w, ecs::Entity dummy, f32 t) {
+                const auto* ai = reg.get<mobs::MobAI>(w);
+                if (!ai) return;
+                if (c.prepFrom < 0.f && ai->rolePhase == RolePhase::ChargePrep) c.prepFrom = t;
+                if (c.chargeFrom < 0.f && ai->rolePhase == RolePhase::Charge) {
+                    c.chargeFrom = t;
+                    if (side > 0.f) reg.get<ecs::Transform>(dummy)->position.z += side;
+                }
+                if (ai->rolePhase == RolePhase::ChargeTurn) c.turned = true;
+                const glm::vec3 v = reg.get<ecs::Velocity>(w)->linear;
+                c.topSpeed = std::max(c.topSpeed, std::sqrt(v.x * v.x + v.z * v.z));
+                const f32 hpNow = reg.get<ecs::Health>(dummy)->current;
+                if (hpNow < lastHp && c.firstHit < 0.f) c.firstHit = t;
+                lastHp = hpNow;
+                if (const auto* se = reg.get<combat::StatusEffects>(w)) c.stun = std::max(c.stun, se->stunTime);
+            });
+            if (wall) setWall(world::AIR);
+            return ran;
+        };
+
+        Charge stand, aside, wall, plain;
+        watch(stand, 0.f, false);
+        std::snprintf(m, sizeof(m),
+                      "таран стоящему: роет землю с %.2f с, бросок с %.2f с, скорость до %.1f, "
+                      "удар на %.2f с", (double)stand.prepFrom, (double)stand.chargeFrom,
+                      (double)stand.topSpeed, (double)stand.firstHit);
+        check(stand.prepFrom >= 0.f && stand.chargeFrom - stand.prepFrom >= st.chargePrep - 0.05f &&
+              stand.topSpeed > boar.chaseSpeed * 1.5f && stand.firstHit >= stand.chargeFrom &&
+              stand.firstHit <= stand.chargeFrom + st.chargeTime, m);
+
+        watch(aside, 2.5f, false);
+        std::snprintf(m, sizeof(m), "шаг вбок в миг броска: удар на %.2f с (бросок с %.2f), разворот — %s",
+                      (double)aside.firstHit, (double)aside.chargeFrom, aside.turned ? "да" : "нет");
+        check(aside.chargeFrom >= 0.f && aside.turned &&
+              (aside.firstHit < 0.f || aside.firstHit > aside.chargeFrom + st.chargeTime), m);
+
+        watch(wall, 2.5f, true);
+        std::snprintf(m, sizeof(m), "врезался в стену: оглушён до %.2f с (ждали %.1f)",
+                      (double)wall.stun, (double)st.chargeStun);
+        check(wall.stun >= st.chargeStun - 0.1f, m);
+
+        withoutRole(mobs::MOB_BOAR, [&] { watch(plain, 0.f, false); });
+        std::snprintf(m, sizeof(m), "кабан без роли: подготовки нет (%.2f), скорость до %.1f — "
+                      "сверка, что проверка таранa может упасть",
+                      (double)plain.prepFrom, (double)plain.topSpeed);
+        check(plain.prepFrom < 0.f && plain.topSpeed <= boar.chaseSpeed * 1.05f, m);
+
+        // Защита бросок не держит: тот же удар без пометки — принят.
+        ecs::Registry reg;
+        const ecs::Entity atk = reg.create();
+        { ecs::Transform tf; tf.position = { 0.f, 0.f, 2.f }; reg.add(atk, tf); }
+        auto defender = [&] {
+            const ecs::Entity d = reg.create();
+            ecs::Transform tf; reg.add(d, tf);
+            reg.add(d, ecs::Stamina{});
+            reg.add(d, combat::StatusEffects{});
+            combat::GuardState g;
+            g.up = true; g.raisedFor = 1.f; g.armed = false; g.facing = { 0.f, 0.f, 1.f };
+            reg.add(d, g);
+            return d;
+        };
+        auto hit = [&](ecs::Entity d, bool breaks) {
+            combat::DamageInstance dmg;
+            dmg.amount = boar.attackDamage;
+            dmg.sourceEntity = (u32)atk;
+            dmg.targetEntity = (u32)d;
+            dmg.breaksGuard = breaks;
+            const combat::GuardResult r = combat::resolveGuard(reg, d, dmg);
+            return std::pair<combat::GuardResult, f32>{ r, dmg.amount };
+        };
+        const ecs::Entity d1 = defender(), d2 = defender();
+        const auto [blocked, kept] = hit(d1, false);
+        const auto [broken, passed] = hit(d2, true);
+        check(blocked == combat::GuardResult::Blocked && kept < boar.attackDamage,
+              "обычный удар защита принимает");
+        check(broken == combat::GuardResult::Broken && passed == boar.attackDamage &&
+              reg.get<combat::StatusEffects>(d2)->stunTime > 0.f && !reg.get<combat::GuardState>(d2)->up,
+              "бросок защиту пробивает: урон целиком, защита упала, защитник оглушён");
+    }
+
     jobs::gJobs.stop();
 }
 

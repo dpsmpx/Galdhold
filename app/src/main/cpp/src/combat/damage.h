@@ -43,6 +43,12 @@ struct DamageInstance {
     f32 poisonDps    = 0.f;   // Poison: урон в секунду
     f32 poisonTime   = 0.f;
 
+    /// Удар, который защита не держит (бросок кабана): поднятая
+    /// спереди защита падает, защитник оглушён, урон проходит целиком —
+    /// как при пробитии (combat::resolveGuard). Ответ на такой удар —
+    /// уйти с его линии, а не закрыться.
+    bool breaksGuard = false;
+
     /// Для отладки/логов
     const char* sourceName = nullptr;
 };
