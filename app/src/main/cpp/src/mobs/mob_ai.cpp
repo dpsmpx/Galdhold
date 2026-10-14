@@ -182,7 +182,8 @@ Prey findPrey(ecs::Registry& reg,
 void mobAttackPlayer(ecs::Registry& reg, ecs::Entity attacker,
                      ecs::Entity target, f32 damage,
                      f32 poisonDps = 0.f, f32 poisonTime = 0.f,
-                     bool breaksGuard = false)
+                     bool breaksGuard = false,
+                     f32 slowAmount = 0.f, f32 slowTime = 0.f)
 {
     auto* h = reg.get<ecs::Health>(target);
     if (!h || h->current <= 0.f) return;
@@ -202,11 +203,23 @@ void mobAttackPlayer(ecs::Registry& reg, ecs::Entity attacker,
     dmg.poisonDps  = poisonDps;
     dmg.poisonTime = poisonTime;
     dmg.breaksGuard = breaksGuard;
+    dmg.slowAmount   = slowAmount;
+    dmg.slowDuration = slowTime;
     // Кто ударил — теперь известно. Ноль стоял здесь всегда, и
     // житель, которого грызёт волк, не мог узнать, кто его грызёт.
     dmg.sourceEntity = (u32)attacker;
     dmg.targetEntity = (u32)target;
     combat::applyDamage(reg, target, dmg);
+}
+
+/// Куда смотрит цель: у участника — его взгляд (ParticipantView::look),
+/// у прочих — поворот модели. Ноль — неизвестно.
+glm::vec3 lookOf(ecs::Registry& reg, sim::Participants who, ecs::Entity target) {
+    for (const sim::ParticipantView& p : who)
+        if (p.entity == target) return p.look;
+    if (const auto* fc = reg.get<ecs::Facing>(target))
+        return { std::sin(fc->yaw), 0.f, std::cos(fc->yaw) };
+    return glm::vec3(0.f);
 }
 
 /// Выстрел лучника: стрела из-под глаз в середину цели, с поправкой
@@ -451,6 +464,18 @@ void updateMobs(world::ChunkManager& world,
         }
         const f32 distToPlayer = glm::length(targetPos - pos);
 
+        // Гоблин (stalker): стережёт ли цель его взглядом — он в конусе
+        // её взгляда. Не знаем, куда она смотрит, — не стережёт.
+        ai->watched = false;
+        if (style.role == CombatRole::Stalker && targetEntity.valid()) {
+            glm::vec3 look = lookOf(reg, who, targetEntity); look.y = 0.f;
+            glm::vec3 toMe = pos - targetPos; toMe.y = 0.f;
+            const f32 ll = glm::length(look), lm = glm::length(toMe);
+            if (ll > 1e-3f && lm > 1e-3f)
+                ai->watched = glm::dot(look / ll, toMe / lm) >
+                              std::cos(style.watchAngle * 0.01745329252f);
+        }
+
         // Отход раненого — по порогу архетипа: осторожный уходит рано,
         // отчаянный (0) не уходит вовсе.
         const bool wantFlee = isHostile &&
@@ -511,9 +536,29 @@ void updateMobs(world::ChunkManager& world,
         if (def.healPeriod > 0.f && def.healAmount > 0.f) {
             ai->healCooldown -= dt;
             auto* mh = reg.get<ecs::Health>(e);
-            if (mh && mh->current > 0.f && ai->healCooldown <= 0.f &&
-                mh->current < mh->max * def.healBelow)
-            {
+            const bool wants = mh && mh->current > 0.f && ai->healCooldown <= 0.f &&
+                               mh->current < mh->max * def.healBelow;
+            if (style.role == CombatRole::Poisoner && mh) {
+                // Отравительница лечится не сразу: стоит и готовит
+                // лечение healPrep секунд — это видно и слышно; удар в
+                // это время его сбивает, и следующая попытка — через
+                // полсрока.
+                if (ai->healPrep > 0.f) {
+                    if (mh->current < ai->healFrom - 0.01f) {
+                        ai->healPrep = 0.f;
+                        ai->healCooldown = def.healPeriod * 0.5f;
+                        audio::events().mobHurt(tf->position);
+                    } else if ((ai->healPrep -= dt) <= 0.f) {
+                        ai->healPrep = 0.f;
+                        mh->current = std::min(mh->max, mh->current + def.healAmount);
+                        ai->healCooldown = def.healPeriod;
+                    }
+                } else if (wants) {
+                    ai->healPrep = style.healPrep;
+                    ai->healFrom = mh->current;
+                    audio::events().spellCast(tf->position, (u8)combat::DamageType::Poison);
+                }
+            } else if (wants) {
                 mh->current = std::min(mh->max, mh->current + def.healAmount);
                 ai->healCooldown = def.healPeriod;
             }
@@ -702,6 +747,29 @@ void updateMobs(world::ChunkManager& world,
                         break;
                     }
                 }
+                // Готовит лечение — стоит лицом к цели.
+                if (ai->healPrep > 0.f) {
+                    vel->linear.x *= std::exp(-8.f * dt);
+                    vel->linear.z *= std::exp(-8.f * dt);
+                    break;
+                }
+                // Гоблин под взглядом не нападает: кружит на краю
+                // взгляда в circle блоках от цели, уходя из-под него.
+                // Отвернулась — бросок.
+                if (style.role == CombatRole::Stalker && ai->watched &&
+                    distToPlayer < style.circle + 3.f) {
+                    glm::vec3 radial = pos - targetPos; radial.y = 0.f;
+                    const f32 r = glm::length(radial);
+                    radial = r > 0.05f ? radial / r : glm::vec3(1.f, 0.f, 0.f);
+                    glm::vec3 tangent{ -radial.z, 0.f, radial.x };
+                    glm::vec3 look = lookOf(reg, who, targetEntity); look.y = 0.f;
+                    if (glm::dot(tangent, look) > 0.f) tangent = -tangent;
+                    const f32 fix = std::clamp(style.circle - r, -1.f, 1.f);
+                    const glm::vec3 d = glm::normalize(tangent + radial * fix);
+                    vel->linear.x = d.x * def.chaseSpeed * 0.7f * speedMult;
+                    vel->linear.z = d.z * def.chaseSpeed * 0.7f * speedMult;
+                    break;
+                }
                 // Лучник: вплотную отходит; на своей дистанции и видя
                 // цель — натягивает лук (Attack); дальше или за
                 // укрытием — подходит, как все.
@@ -882,6 +950,17 @@ void updateMobs(world::ChunkManager& world,
                 // удара, и тварь бьёт воздух. Раньше урон приходил в
                 // тот же кадр, когда истекал откат, — отойти было
                 // физически не от чего.
+                // Готовит лечение — замаха нет.
+                if (ai->healPrep > 0.f) {
+                    ai->swing.cancel();
+                    break;
+                }
+                // Гоблин под взглядом замах не начинает — назад, кружить.
+                if (style.role == CombatRole::Stalker && ai->watched && !ai->swing.busy()) {
+                    agent->state = AIAgent::Chase;
+                    ai->stateTime = 0.f;
+                    break;
+                }
                 const bool archer = style.role == CombatRole::Archer;
                 // Видит ли лучник цель — нужно только ему.
                 const bool sees = archer &&
@@ -901,9 +980,12 @@ void updateMobs(world::ChunkManager& world,
                             mobAttackPlayer(reg, e, targetEntity,
                                             def.slamDamage * dmgMult);
                         } else {
+                            const bool sticky = style.role == CombatRole::Sticky;
                             mobAttackPlayer(reg, e, targetEntity,
                                             def.attackDamage * dmgMult,
-                                            def.poisonDps, def.poisonTime);
+                                            def.poisonDps, def.poisonTime, false,
+                                            sticky ? style.slow : 0.f,
+                                            sticky ? style.slowTime : 0.f);
                         }
                     } else {
                         // Промах слышно: свист вхолостую — это и есть

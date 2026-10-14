@@ -24,6 +24,10 @@ struct ParticipantView {
     /// него сейчас нет: мир вокруг него живёт, а напасть не на кого.
     ecs::Entity entity{};
     glm::vec3   position{ 0.f };
+    /// Куда смотрит участник (взгляд камеры). Нулевой — неизвестно:
+    /// тот, кто смотрит, не знает, кто у него за спиной (гоблин, роль
+    /// stalker, нападает, только пока на него не смотрят).
+    glm::vec3   look{ 0.f };
 };
 
 using Participants = std::span<const ParticipantView>;

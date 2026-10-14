@@ -3208,6 +3208,146 @@ void testMobRoles() {
         check(plain.arrows == 0, m);
     }
 
+    // ---- 6. Гоблин, слизень, ведьма ----
+    // Бой одной твари с чучелом, которое смотрит туда, куда велит `look`
+    // (участник со взглядом, sim::ParticipantView::look).
+    auto fightLooking = [&](u16 mob, f32 dist, f32 secs, auto&& lookAt, auto&& each) {
+        ecs::Registry reg;
+        const ecs::Entity dummy = makeDummy(reg, dummyAt);
+        const ecs::Entity w = mobs::spawnMob(world, reg, mob, dummyAt + glm::vec3(dist, 0.f, 0.f), 0);
+        if (!w.valid()) return false;
+        for (int i = 0; i < (int)(secs / dt); ++i) {
+            const glm::vec3 look = lookAt(reg.get<ecs::Transform>(w)->position);
+            mobs::updateMobs(world, reg, sim::one({ dummy, dummyAt, look }), dt);
+            combat::tickStatuses(reg, dt);
+            each(reg, w, dummy, (f32)i * dt);
+        }
+        return true;
+    };
+    {
+        const mobs::MobDef& gob = mr.get(mobs::MOB_GOBLIN);
+        check(gob.style.role == CombatRole::Stalker, "гоблин — нападает со спины");
+        auto watchHim = [&](const glm::vec3& at) {
+            glm::vec3 d = at - dummyAt; d.y = 0.f;
+            return glm::length(d) > 1e-3f ? glm::normalize(d) : glm::vec3(1.f, 0.f, 0.f);
+        };
+        auto lookAway = [&](const glm::vec3& at) { return -watchHim(at); };
+        struct Stalk { f32 hitAt = -1.f, closest = 1e9f, swept = 0.f; };
+        auto stalk = [&](auto&& lookFn, f32 secs) {
+            Stalk r;
+            f32 lastHp = 1000.f, lastAng = 0.f;
+            bool first = true;
+            fightLooking(mobs::MOB_GOBLIN, 4.f, secs, lookFn,
+                         [&](ecs::Registry& reg, ecs::Entity w, ecs::Entity dummy, f32 t) {
+                glm::vec3 d = reg.get<ecs::Transform>(w)->position - dummyAt; d.y = 0.f;
+                r.closest = std::min(r.closest, glm::length(d));
+                const f32 ang = std::atan2(d.x, d.z);
+                if (!first) {
+                    f32 da = ang - lastAng;
+                    if (da > 3.14159f) da -= 6.28318f;
+                    if (da < -3.14159f) da += 6.28318f;
+                    r.swept += std::fabs(da);
+                }
+                first = false;
+                lastAng = ang;
+                const f32 hpNow = reg.get<ecs::Health>(dummy)->current;
+                if (hpNow < lastHp && r.hitAt < 0.f) r.hitAt = t;
+                lastHp = hpNow;
+            });
+            return r;
+        };
+        const Stalk watched = stalk(watchHim, 5.f);
+        std::snprintf(m, sizeof(m), "гоблин под взглядом 5 с: удар на %.2f с, ближе всего %.1f, "
+                      "обошёл вокруг на %.2f рад", (double)watched.hitAt, (double)watched.closest,
+                      (double)watched.swept);
+        check(watched.hitAt < 0.f && watched.closest > gob.attackRange + 0.5f && watched.swept > 0.5f, m);
+        const Stalk away = stalk(lookAway, 4.f);
+        std::snprintf(m, sizeof(m), "отвернулись: гоблин ударил на %.2f с", (double)away.hitAt);
+        check(away.hitAt >= 0.f, m);
+        Stalk plain;
+        withoutRole(mobs::MOB_GOBLIN, [&] { plain = stalk(watchHim, 5.f); });
+        std::snprintf(m, sizeof(m), "гоблин без роли под взглядом бьёт на %.2f с — сверка",
+                      (double)plain.hitAt);
+        check(plain.hitAt >= 0.f, m);
+    }
+    {
+        const mobs::MobDef& sl = mr.get(mobs::MOB_SLIME);
+        check(sl.style.role == CombatRole::Sticky, "слизень — вязкий");
+        auto slowed = [&] {
+            f32 most = 0.f, amount = 0.f;
+            fight(mobs::MOB_SLIME, 2.f, 4.f, [&](ecs::Registry& reg, ecs::Entity, ecs::Entity dummy, f32) {
+                const auto* se = reg.get<combat::StatusEffects>(dummy);
+                if (se && se->slowTime > most) { most = se->slowTime; amount = se->slowAmount; }
+            });
+            return std::pair<f32, f32>{ most, amount };
+        };
+        const auto [time, amount] = slowed();
+        std::snprintf(m, sizeof(m), "удар слизня: замедление %.2f на %.1f с", (double)amount, (double)time);
+        check(time >= sl.style.slowTime - 0.1f && std::fabs(amount - sl.style.slow) < 1e-3f, m);
+        std::pair<f32, f32> plain{ 0.f, 0.f };
+        withoutRole(mobs::MOB_SLIME, [&] { plain = slowed(); });
+        check(plain.first == 0.f, "слизень без роли не замедляет — сверка");
+
+        // Игрока замедление и правда замедляет.
+        auto walk = [&](bool slow) {
+            ecs::Registry reg;
+            player::Player pl;
+            pl.init(reg, dummyAt);
+            pl.cameraMode = player::CameraMode::FirstPerson;
+            if (slow)
+                if (auto* se = reg.get<combat::StatusEffects>(pl.entity())) { se->slowTime = 10.f; se->slowAmount = 0.5f; }
+            player::PlayerInput in;
+            in.moveAxis = { 0.f, 1.f };
+            for (int i = 0; i < 60; ++i) pl.update(world, in, dt, 0.f, 0.f);
+            glm::vec3 d = pl.controller.state().position - dummyAt; d.y = 0.f;
+            return glm::length(d);
+        };
+        const f32 fast = walk(false), slow = walk(true);
+        std::snprintf(m, sizeof(m), "игрок за секунду: обычно %.2f блока, замедленный %.2f", (double)fast, (double)slow);
+        check(fast > 2.f && slow < fast * 0.7f, m);
+    }
+    {
+        const mobs::MobDef& wi = mr.get(mobs::MOB_WITCH);
+        check(wi.style.role == CombatRole::Poisoner && wi.healPeriod > 0.f, "ведьма — отравительница, лечится");
+        // Ведьма при 40 % здоровья: когда лечение готовится и когда
+        // приходит; `hitAt` — секунда, на которой её бьют (< 0 — не бьют).
+        struct Heal { f32 prepAt = -1.f, healedAt = -1.f; };
+        auto heal = [&](f32 hitAt) {
+            Heal r;
+            f32 lastHp = 0.f;
+            bool hit = false;
+            fight(mobs::MOB_WITCH, 6.f, 4.f, [&](ecs::Registry& reg, ecs::Entity w, ecs::Entity dummy, f32 t) {
+                auto* hp = reg.get<ecs::Health>(w);
+                const auto* ai = reg.get<mobs::MobAI>(w);
+                if (t == 0.f) { hp->current = hp->max * 0.4f; lastHp = hp->current; return; }
+                if (r.prepAt < 0.f && ai->healPrep > 0.f) r.prepAt = t;
+                if (hitAt >= 0.f && !hit && r.prepAt >= 0.f && t >= r.prepAt + hitAt) {
+                    combat::DamageInstance d;
+                    d.amount = 2.f;
+                    d.sourceEntity = (u32)dummy;
+                    combat::applyDamage(reg, w, d);
+                    hit = true;
+                }
+                if (hp->current > lastHp + 0.5f && r.healedAt < 0.f) r.healedAt = t;
+                lastHp = hp->current;
+            });
+            return r;
+        };
+        const Heal calm = heal(-1.f);
+        std::snprintf(m, sizeof(m), "ведьма: готовит лечение с %.2f с, лечится на %.2f с (подготовка %.1f)",
+                      (double)calm.prepAt, (double)calm.healedAt, (double)wi.style.healPrep);
+        check(calm.prepAt >= 0.f && calm.healedAt >= calm.prepAt + wi.style.healPrep - 0.05f, m);
+        const Heal knocked = heal(0.4f);
+        std::snprintf(m, sizeof(m), "удар во время подготовки: лечение на %.2f с — сбито",
+                      (double)knocked.healedAt);
+        check(knocked.prepAt >= 0.f && knocked.healedAt < 0.f, m);
+        Heal plain;
+        withoutRole(mobs::MOB_WITCH, [&] { plain = heal(-1.f); });
+        std::snprintf(m, sizeof(m), "ведьма без роли лечится сразу (на %.2f с), подготовки нет — сверка",
+                      (double)plain.healedAt);
+        check(plain.prepAt < 0.f && plain.healedAt >= 0.f && plain.healedAt < 0.1f, m);
+    }
+
     jobs::gJobs.stop();
 }
 

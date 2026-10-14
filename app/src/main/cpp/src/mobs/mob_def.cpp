@@ -136,6 +136,16 @@ CombatStyle readStyle(data::Table& t, data::Errors& err) {
                                 "от 10 до 40 блоков в секунду", err);
     s.shotCooldown = roleNumber(t, "shot_cooldown", R::Archer, r, s.shotCooldown, 0.5f, 5.f,
                                 "от 0.5 до 5 секунд", err);
+    s.watchAngle   = roleNumber(t, "watch_angle", R::Stalker, r, s.watchAngle, 20.f, 80.f,
+                                "от 20 до 80 градусов", err);
+    s.circle       = roleNumber(t, "circle", R::Stalker, r, s.circle, 3.f, 8.f,
+                                "от 3 до 8 блоков", err);
+    s.slow         = roleNumber(t, "slow", R::Sticky, r, s.slow, 0.1f, 0.9f,
+                                "от 0.1 до 0.9", err);
+    s.slowTime     = roleNumber(t, "slow_time", R::Sticky, r, s.slowTime, 0.5f, 6.f,
+                                "от 0.5 до 6 секунд", err);
+    s.healPrep     = roleNumber(t, "heal_prep", R::Poisoner, r, s.healPrep, 0.3f, 3.f,
+                                "от 0.3 до 3 секунд", err);
     return s;
 }
 

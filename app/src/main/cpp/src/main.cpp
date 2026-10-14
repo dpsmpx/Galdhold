@@ -3254,7 +3254,8 @@ struct Engine final : platform::App {
         participants_.clear();
         participantCenters_.clear();
         if (!player) return;
-        participants_.push_back({ player->entity(), player->controller.state().position });
+        participants_.push_back({ player->entity(), player->controller.state().position,
+                                  player->lookDir() });
         for (const sim::ParticipantView& p : participants_)
             participantCenters_.push_back(p.position);
     }

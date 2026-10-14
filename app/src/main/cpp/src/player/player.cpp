@@ -475,6 +475,9 @@ void Player::updateImpl(world::ChunkManager& world,
     // блока: держать его можно сколько угодно, но пока держишь — не
     // убежишь и не догонишь.
     if (guarding) wish *= combat::GUARD_SPEED_MULT;
+    // Замедление (удар слизня): идёт медленнее, пока оно действует, —
+    // тем же статусом, что замедляет тварей.
+    if (seNow && seNow->slowTime > 0.f) wish *= std::clamp(1.f - seNow->slowAmount, 0.1f, 1.f);
 
     // ---- Оглушение ----
     //
