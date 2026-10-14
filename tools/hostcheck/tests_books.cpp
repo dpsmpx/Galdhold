@@ -156,15 +156,79 @@ void testBooks() {
               "прочитанная на полке — тоже есть, второй не продают");
     }
 
-    // Предлагает торговец стартовой деревни, и только он — по
-    // профессии, а не по роли: трактирщик и мастер тоже торгуют (3.2.6),
-    // но книги у них нет.
-    const std::string sp = readSource("app/src/main/cpp/src/npc/npc_spawner.cpp");
-    check(sp.find("r.job == settlement::Profession::Trader &&") != std::string::npos &&
-              sp.find("world::sliceRoleAt(sx, sz, worldSeed) == world::SliceRole::StartVillage") !=
-                  std::string::npos &&
-              sp.find("trade::offerBook(shop,") != std::string::npos,
-          "книгу рецептов выкладывает торговец стартовой деревни");
+    // ---- 6. В мире: книгу выкладывает торговец стартовой деревни, и только он ----
+    //
+    // По профессии, а не по роли: трактирщик, мастер, кузнец и знахарь
+    // тоже торгуют (3.2.6, 3.4.14), но книги у них нет; у торговца
+    // соседней деревни — тоже нет. Проверяется тем, что выставил спавнер
+    // жителей в построенном мире, а не текстом исходника (находка
+    // проверяющего PR #184).
+    {
+        u64 seed = 0;
+        world::SliceSite start{}, next{};
+        for (u64 s = 1; s < 400 && !seed; ++s) {
+            const world::SlicePlan& plan = world::slicePlan(s);
+            const world::SliceSite& a = plan.at(world::SliceRole::StartVillage);
+            const world::SliceSite& b = plan.at(world::SliceRole::NextVillage);
+            if (!a.exists || !b.exists) continue;
+            world::TerrainGenerator gen(s);
+            settlement::Settlements towns;
+            const settlement::Settlement* ta = towns.at(gen, a.cell.x, a.cell.y, s);
+            const settlement::Settlement* tb = towns.at(gen, b.cell.x, b.cell.y, s);
+            if (ta && tb && ta->count(settlement::Profession::Trader) > 0 &&
+                tb->count(settlement::Profession::Trader) > 0) {
+                seed = s; start = a; next = b;
+            }
+        }
+        check(seed != 0, "нашёлся мир, где торговцы есть в стартовой и в соседней деревне");
+        if (!seed) return;
+
+        // Кто из выставленных спавнером жителей продаёт книгу: торговцы и
+        // прочие прилавки — отдельно.
+        struct Seen { u32 traders = 0, tradersWithBook = 0, othersWithBook = 0, counters = 0; };
+        auto visit = [&](const world::SliceSite& v) {
+            Seen out;
+            world::ChunkManager mgr(seed, 3);
+            const glm::vec3 at{ (f32)v.center.x + 0.5f, (f32)v.center.y, (f32)v.center.z + 0.5f };
+            bool ready = false;
+            for (int i = 0; i < 3000 && !ready; ++i) {
+                mgr.update(at);
+                ready = mgr.isReadyAt(v.center.x, v.center.z) && mgr.pendingJobs() == 0;
+                if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            if (!ready) return out;
+            ecs::Registry reg;
+            npc::NpcSpawner ns;
+            for (int i = 0; i < 40; ++i) ns.update(mgr, reg, sim::one({ ecs::Entity{}, at }), seed, 0.5f);
+            auto& pool = reg.pool<trade::TradeInventory>();
+            for (usize i = 0; i < pool.size(); ++i) {
+                const ecs::Entity e = pool.entityAt((u32)i);
+                const auto* shop = pool.get(e);
+                const auto* tag = reg.get<npc::NpcTag>(e);
+                if (!shop || !tag) continue;
+                ++out.counters;
+                const bool book = shop->find(items::ITEM_RECIPE_BOOK) != nullptr;
+                if (tag->id == npc::NPC_TRADER) {
+                    ++out.traders;
+                    if (book) ++out.tradersWithBook;
+                } else if (book) {
+                    ++out.othersWithBook;
+                }
+            }
+            return out;
+        };
+        jobs::gJobs.start(2);
+        const Seen a = visit(start);
+        const Seen b = visit(next);
+        jobs::gJobs.stop();
+        std::snprintf(m, sizeof(m),
+                      "стартовая: прилавков %u, торговцев %u, с книгой %u, прочих с книгой %u; "
+                      "соседняя: торговцев %u, с книгой %u, прочих с книгой %u",
+                      a.counters, a.traders, a.tradersWithBook, a.othersWithBook,
+                      b.traders, b.tradersWithBook, b.othersWithBook);
+        check(a.traders > 0 && a.tradersWithBook == a.traders && a.othersWithBook == 0 &&
+              b.traders > 0 && b.tradersWithBook == 0 && b.othersWithBook == 0, m);
+    }
 }
 
 void testBookScreens() {

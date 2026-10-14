@@ -6677,6 +6677,48 @@ void testInputBindings() {
               "у каждой кнопки — имя для файла и подпись словарём");
     }
 
+    // Удержание кнопок мыши (находка проверяющего PR #184): отпускается
+    // ровно то, что кнопка взяла при нажатии, — даже если раскладку
+    // сменили, пока её держали; пустая кнопка ничего не отпускает.
+    {
+        using M = platform::MouseButton;
+        controls::Bindings mb = controls::Bindings::defaults();
+        controls::MouseHolds holds;
+        holds.press(M::Right, mb.actionForMouse(M::Right));
+        check(holds.at(M::Right).held() && holds.at(M::Right).action == Ac::Block,
+              "правая держит защиту, пока нажата");
+        mb.bindMouse(Ac::Jump, M::Right);
+        const controls::MouseHold r = holds.release(M::Right);
+        check(r.action == Ac::Block && r.btn == 0 && !holds.at(M::Right).held(),
+              "сменили раскладку посреди удержания — отпускается защита, взятая при нажатии");
+        check(!holds.release(M::Right).held() && !holds.release(M::Middle).held(),
+              "второе отпускание и кнопка без дела ничего не отпускают");
+
+        holds.press(M::Left, Ac::Attack, 7u);
+        const controls::MouseHold l = holds.release(M::Left);
+        check(l.action == Ac::Attack && l.btn == 7u,
+              "удар держит экранную кнопку — её и отпускают");
+
+        holds.press(M::X1, Ac::Dash);
+        holds.press(M::Middle, Ac::Jump);
+        u32 released = 0;
+        bool right = true;
+        holds.releaseAll([&](const controls::MouseHold& h) {
+            ++released;
+            right &= h.action == Ac::Dash || h.action == Ac::Jump;
+        });
+        bool none = true;
+        for (M b : { M::Left, M::Right, M::Middle, M::X1, M::X2 }) none &= !holds.at(b).held();
+        check(released == 2 && right && none,
+              "меню или потеря фокуса — отпускается всё, что держали, ничего не залипает");
+
+        const std::string mc = readSource("app/src/main/cpp/src/main.cpp");
+        check(mc.find("mouseHolds_.release(b)") != std::string::npos &&
+                  mc.find("mouseHolds_.press(b,") != std::string::npos &&
+                  mc.find("mouseHolds_.releaseAll(") != std::string::npos,
+              "игра держит кнопки мыши этим учётом");
+    }
+
     // Вид камеры — F5 (решение автора 13 октября 2026); Ctrl — рывок.
     check(controls::Bindings::defaults().actionForKey(K::F5) == Ac::CameraView &&
           controls::Bindings::defaults().actionForKey(K::LCtrl) == Ac::Dash,

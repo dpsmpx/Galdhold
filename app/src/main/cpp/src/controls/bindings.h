@@ -94,4 +94,52 @@ struct Bindings {
     bool bindMouse(Action a, platform::MouseButton b);
 };
 
+/// Что держит кнопка мыши: действие, взятое при нажатии, и экранная
+/// кнопка, если оно идёт через неё (удар — ударом или добычей по месту);
+/// 0 — действием (Engine::performAction).
+struct MouseHold {
+    Action action = Action::Count;
+    u32    btn    = 0;
+    bool held() const { return action != Action::Count; }
+};
+
+/// Удержание кнопок мыши (К5, W4). Отпускается ровно то, что кнопка
+/// взяла при нажатии, — даже если раскладку сменили, пока её держали:
+/// иначе защита, взятая правой, «отпускала» бы уже прыжок, а сама
+/// оставалась поднятой. Кнопка, которая ничего не взяла, ничего и не
+/// отпускает.
+class MouseHolds {
+public:
+    static constexpr u32 BUTTONS = (u32)platform::MouseButton::X2 + 1;
+    /// Нажали: запомнить, что держит кнопка.
+    void press(platform::MouseButton b, Action a, u32 btn = 0) {
+        if ((u32)b < BUTTONS) holds_[(u32)b] = MouseHold{ a, btn };
+    }
+    /// Отпустили: что отпустить; кнопка его больше не держит. Не держала
+    /// ничего — пустое.
+    MouseHold release(platform::MouseButton b) {
+        if ((u32)b >= BUTTONS) return {};
+        const MouseHold h = holds_[(u32)b];
+        holds_[(u32)b] = MouseHold{};
+        return h;
+    }
+    const MouseHold& at(platform::MouseButton b) const {
+        static const MouseHold none{};
+        return (u32)b < BUTTONS ? holds_[(u32)b] : none;
+    }
+    /// Отпустить всё разом (меню, потеря фокуса): f(MouseHold) на каждую
+    /// державшую кнопку.
+    template <class F> void releaseAll(F&& f) {
+        for (MouseHold& h : holds_) {
+            if (!h.held()) continue;
+            const MouseHold x = h;
+            h = MouseHold{};
+            f(x);
+        }
+    }
+
+private:
+    std::array<MouseHold, BUTTONS> holds_{};
+};
+
 } // namespace controls

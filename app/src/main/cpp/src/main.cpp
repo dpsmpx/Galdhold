@@ -502,12 +502,7 @@ struct Engine final : platform::App {
     /// экранную кнопку, которую он нажал (удар или добыча — по месту).
     /// Отпускание — туда же, куда нажатие, как бы ни сменилась раскладка
     /// и цель под прицелом.
-    struct MouseHold {
-        controls::Action action = controls::Action::Count;
-        u32 btn = 0;
-    };
-    static constexpr u32 MOUSE_BUTTONS = (u32)platform::MouseButton::X2 + 1;
-    std::array<MouseHold, MOUSE_BUTTONS> mouseHold_{};
+    controls::MouseHolds mouseHolds_;
     controls::WheelSteps wheel_{};
 
     // ---- Клавиши и кнопки по раскладке игрока (К5, W4) ----
@@ -4086,15 +4081,15 @@ struct Engine final : platform::App {
         using A = controls::Action;
         mouseLast_ = true;
         noteNonTouchInput();
-        if ((u32)b >= MOUSE_BUTTONS) return false;
+        if ((u32)b >= controls::MouseHolds::BUTTONS) return false;
         // Экран «Клавиши и кнопки» ждёт кнопку мыши — она его, любая.
         if (ui && ui->bindCaptureActive() && ui->bindCaptureColumn() == ui::BindColumn::Mouse) {
             if (down) ui->captureMouse(b);
             return true;
         }
-        MouseHold& h = mouseHold_[(u32)b];
         if (!down) {
-            if (h.action == A::Count) return false;
+            const controls::MouseHold h = mouseHolds_.release(b);
+            if (!h.held()) return false;
             releaseMouseHold(h);
             return true;
         }
@@ -4108,26 +4103,26 @@ struct Engine final : platform::App {
         // В игре кнопка без действия тоже взята: левая иначе пришла бы
         // касанием в середину экрана.
         if (a == A::Count) return true;
-        h.action = a;
         if (a == A::Attack) {
             // Удар — по месту: по блоку под прицелом, когда бить некого,
             // — добыча. Цель добычи — и блок, и куст: по кусту кнопка
             // ломает ветки, а не машет впустую.
             const bool aimed = player && world && player->mineTarget(*world).hit;
-            h.btn = controls::leftClickAction(enemyInReach(), aimed) == controls::LeftClick::Break
-                  ? btnBreak_ : btnAttack_;
-            touch.injectGamepadButton(h.btn, true);
+            const u32 btn = controls::leftClickAction(enemyInReach(), aimed) == controls::LeftClick::Break
+                          ? btnBreak_ : btnAttack_;
+            mouseHolds_.press(b, a, btn);
+            touch.injectGamepadButton(btn, true);
         } else {
+            mouseHolds_.press(b, a);
             performAction(a, true);
         }
         return true;
     }
 
     /// Отпустить то, что держит кнопка мыши.
-    void releaseMouseHold(MouseHold& h) {
+    void releaseMouseHold(const controls::MouseHold& h) {
         if (h.btn) touch.injectGamepadButton(h.btn, false);
-        else if (h.action != controls::Action::Count) performAction(h.action, false);
-        h = MouseHold{};
+        else if (h.held()) performAction(h.action, false);
     }
 
     void onMouseWheel(f32 dy) override {
@@ -4243,8 +4238,7 @@ struct Engine final : platform::App {
     /// Отпустить всё, что держит мышь: курсор отпущен (открылось меню),
     /// окно ушло из фокуса — кнопка, нажатая в игре, не должна залипнуть.
     void releaseMouseButtons() {
-        for (MouseHold& h : mouseHold_)
-            if (h.action != controls::Action::Count) releaseMouseHold(h);
+        mouseHolds_.releaseAll([this](const controls::MouseHold& h) { releaseMouseHold(h); });
     }
 
     /// Захват курсора — по тому, что на экране (controls::wantsMouseCapture).
