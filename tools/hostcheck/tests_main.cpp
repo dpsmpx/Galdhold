@@ -320,6 +320,7 @@ void testSecondCopySaysSo();
 void testLogClipboardOnlyOnPhone();
 void testPlayerBuiltStations();
 void testInteractByGaze();
+void testGathering();
 void testArmorAndAccessories();
 void testGenLayers();
 void testCreatureShadows();
@@ -687,6 +688,7 @@ int main(int argc, char** argv) {
     RUN(testLogClipboardOnlyOnPhone);
     RUN(testPlayerBuiltStations);
     RUN(testInteractByGaze);
+    RUN(testGathering);
     RUN(testArmorAndAccessories);
     RUN(testGenLayers);
     RUN(testCreatureShadows);

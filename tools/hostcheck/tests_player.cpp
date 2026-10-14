@@ -4424,7 +4424,8 @@ void testBranchesByHand() {
                     // Куст без соседей в трёх блоках и не у края чанка:
                     // луч к нему не заденет чужой.
                     auto bushy = [](world::FloraKind k) {
-                        return k == world::FloraKind::Bush || k == world::FloraKind::DryBush;
+                        return k == world::FloraKind::Bush || k == world::FloraKind::DryBush ||
+                               k == world::FloraKind::BerryBush;
                     };
                     for (const auto& f : ch->flora) {
                         if (f.kind != world::FloraKind::Bush || f.lx < 4 || f.lx > 27 ||
@@ -4469,6 +4470,456 @@ void testBranchesByHand() {
         }
         jobs::gJobs.stop();
     }
+}
+
+// ------------------------------------------------------------
+// Собирательство (ROADMAP 3.4.14).
+//
+// Что чем берётся: ягоды, цветы и траву рвут рукой, куст срезают
+// топором или коротким клинком, длинным мечом — нет. Что падает и
+// каким растение становится. Отрастание — по часам мира, срок — по
+// ключу места. Ягодные кусты в мире — по биому и одинаково у двух
+// генераторов того же мира. Настоящий игрок у настоящего куста:
+// сорвал — ягоды в сумке, срезал — куст исчез; мир это помнит и
+// после перестройки чанка, и после сохранения, а к сроку куст
+// отрастает с ягодами. Собранное идёт в рецепты, к торговцам и в
+// поручения старосты.
+// ------------------------------------------------------------
+void testGathering() {
+    group("собирательство: что чем, отрастание, память мира, сумка и рецепты");
+
+    world::blocks();
+    items::items();
+    crafting::recipes();
+    using world::Berry;
+    using world::FloraKind;
+    char m[240];
+    const u8 RED        = world::berryBushVariant(Berry::Red, false);
+    const u8 RED_PICKED = world::berryBushVariant(Berry::Red, true);
+
+    // ---- 1. Что чем берётся ----
+    check(items::plantPickable(FloraKind::BerryBush, RED) &&
+          !items::plantPickable(FloraKind::BerryBush, RED_PICKED),
+          "ягоды рвут рукой, пока они на кусте");
+    check(items::plantPickable(FloraKind::Flowers, 2) && items::plantPickable(FloraKind::Grass, 0) &&
+          items::plantPickable(FloraKind::TallGrass, 1) && items::plantPickable(FloraKind::Fern, 0),
+          "цветок, трава и папоротник — тоже рукой");
+    check(!items::plantPickable(FloraKind::Bush, 0) && !items::plantPickable(FloraKind::Oak, 0) &&
+          !items::plantPickable(FloraKind::Flowers, world::FLORA_GONE),
+          "простой куст, дерево и сорванное — нет");
+    check(items::plantCuttable(FloraKind::Bush) && items::plantCuttable(FloraKind::DryBush) &&
+          items::plantCuttable(FloraKind::BerryBush) && !items::plantCuttable(FloraKind::Grass) &&
+          !items::plantCuttable(FloraKind::Oak),
+          "срезают только кусты");
+    {
+        const u16 dagger = items::items().get(items::ITEM_IRON_DAGGER).payload.weaponId;
+        const u16 sword  = items::items().get(items::ITEM_IRON_SWORD).payload.weaponId;
+        check(combat::weapons().get(dagger).shortBlade && !combat::weapons().get(sword).shortBlade,
+              "короткий клинок — у кинжала; у длинного меча — нет");
+
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+        items::Inventory& inv = *pl.inventory();
+        auto hand = [&]() { return reg.get<combat::EquippedWeapon>(pl.entity()); };
+        check(!items::planPlantCut(inv, hand(), FloraKind::BerryBush).possible,
+              "голыми руками куст не срезать — только ветка");
+        items::ItemStack sw;
+        sw.itemId = items::ITEM_IRON_SWORD;
+        sw.count = 1;
+        inv.putStack(items::INV_HOTBAR_OFFSET, sw);
+        items::useItemFromSlot(reg, pl.entity(), items::INV_HOTBAR_OFFSET);
+        check(!items::planPlantCut(inv, hand(), FloraKind::Bush).possible,
+              "длинным мечом в руке — тоже нет");
+        inv.addItem(items::ITEM_FLINT_HATCHET, 1);
+        const items::HarvestPlan flint = items::planPlantCut(inv, hand(), FloraKind::Bush);
+        check(flint.possible && flint.toolItem == items::ITEM_FLINT_HATCHET &&
+              std::fabs(flint.seconds - items::PLANT_BLADE_SECONDS / items::toolSpeed(1)) < 1e-4f,
+              "кремнёвым топориком из сумки — срезается");
+        items::ItemStack dg;
+        dg.itemId = items::ITEM_IRON_DAGGER;
+        dg.count = 1;
+        inv.putStack(items::INV_HOTBAR_OFFSET + 1, dg);
+        check(items::useItemFromSlot(reg, pl.entity(), items::INV_HOTBAR_OFFSET + 1) ==
+                  items::UseResult::Equipped, "кинжал в руке");
+        const items::HarvestPlan dag = items::planPlantCut(inv, hand(), FloraKind::BerryBush);
+        std::snprintf(m, sizeof(m), "кинжал режет быстрее кремня (%.2f с против %.2f)",
+                      (double)dag.seconds, (double)flint.seconds);
+        check(dag.possible && dag.place == items::ToolPlace::Wielded && dag.seconds < flint.seconds, m);
+        check(!items::planPlantCut(inv, hand(), FloraKind::Grass).possible,
+              "траву не срезают — её рвут");
+    }
+
+    // ---- 2. Что падает и каким растение становится ----
+    {
+        auto count = [](const std::vector<items::ItemStack>& v, u16 id) {
+            u32 n = 0;
+            for (const auto& s : v) if (s.itemId == id) n += s.count;
+            return n;
+        };
+        u32 lo = 99, hi = 0, wrong = 0;
+        for (u64 k = 0; k < 200; ++k) {
+            std::vector<items::ItemStack> out;
+            items::plantPickDrops(FloraKind::BerryBush, world::berryBushVariant(Berry::Blue, false), out,
+                                  k);
+            const u32 n = count(out, items::ITEM_BERRY_BLUE);
+            if (n == 0 || out.size() != 1) ++wrong;
+            lo = std::min(lo, n);
+            hi = std::max(hi, n);
+        }
+        std::snprintf(m, sizeof(m), "горсть синих ягод — от %u до %u, чужого нет", lo, hi);
+        check(wrong == 0 && lo == 2 && hi == 4, m);
+        std::vector<items::ItemStack> out;
+        items::plantPickDrops(FloraKind::BerryBush, RED_PICKED, out, 1);
+        check(out.empty(), "с обобранного — ничего");
+        const u16 COLOR[4] = { items::ITEM_FLOWER_RED, items::ITEM_FLOWER_YELLOW,
+                               items::ITEM_FLOWER_WHITE, items::ITEM_FLOWER_VIOLET };
+        bool colors = true;
+        for (u8 v = 0; v < 4; ++v) {
+            out.clear();
+            items::plantPickDrops(FloraKind::Flowers, v, out, 7);
+            colors = colors && out.size() == 1 && out[0].itemId == COLOR[v] && out[0].count == 1;
+        }
+        check(colors, "цветок — своего цвета: красный, жёлтый, белый, лиловый");
+        out.clear();
+        items::plantPickDrops(FloraKind::Grass, 0, out, 3);
+        bool fiber = count(out, items::ITEM_FIBER) == 1;
+        out.clear();
+        items::plantPickDrops(FloraKind::Fern, 0, out, 3);
+        fiber = fiber && count(out, items::ITEM_FIBER) == 2;
+        check(fiber, "трава и папоротник — волокно");
+        out.clear();
+        items::plantCutDrops(FloraKind::BerryBush, world::berryBushVariant(Berry::Yellow, false), out, 5);
+        check(count(out, items::ITEM_STICK) == 2 && count(out, items::ITEM_LEAVES) == 1 &&
+              count(out, items::ITEM_BERRY_YELLOW) >= 2,
+              "срезанный ягодный куст — палки, листья и его ягоды");
+        out.clear();
+        items::plantCutDrops(FloraKind::BerryBush, world::berryBushVariant(Berry::Yellow, true), out, 5);
+        check(count(out, items::ITEM_BERRY_YELLOW) == 0 && count(out, items::ITEM_STICK) == 2,
+              "обобранный — без ягод");
+        check(items::plantAfterPick(FloraKind::BerryBush, RED) == RED_PICKED &&
+              items::plantAfterPick(FloraKind::Flowers, 1) == world::FLORA_GONE &&
+              items::plantAfterPick(FloraKind::Grass, 0) == world::FLORA_GONE,
+              "сорвали ягоды — куст обобран; цветок и трава — исчезают");
+        check(items::plantPickItem(FloraKind::BerryBush, world::berryBushVariant(Berry::Yellow, false)) ==
+                  items::ITEM_BERRY_YELLOW &&
+              items::plantPickItem(FloraKind::Fern, 0) == items::ITEM_FIBER &&
+              items::plantPickItem(FloraKind::BerryBush, RED_PICKED) == items::ITEM_NONE,
+              "подсказка «Сорвать» называет то, что получишь");
+    }
+
+    // ---- 3. Отрастание — по часам мира ----
+    {
+        const f64 D = (f64)world::DayCycle::DAY_LENGTH_SEC;
+        bool inRange = true, same = true, varies = false;
+        const f64 first = items::plantRegrowSeconds(FloraKind::BerryBush, false, 0);
+        for (u64 k = 0; k < 100; ++k) {
+            const f64 b = items::plantRegrowSeconds(FloraKind::BerryBush, false, k);
+            const f64 f = items::plantRegrowSeconds(FloraKind::Flowers, false, k);
+            const f64 c = items::plantRegrowSeconds(FloraKind::BerryBush, true, k);
+            inRange = inRange && b >= 1.8 * D - 1e-6 && b <= 2.2 * D + 1e-6 &&
+                      f >= 2.7 * D - 1e-6 && f <= 3.3 * D + 1e-6 &&
+                      c >= 4.5 * D - 1e-6 && c <= 5.5 * D + 1e-6;
+            same = same && items::plantRegrowSeconds(FloraKind::BerryBush, false, k) == b;
+            varies = varies || b != first;
+        }
+        check(inRange, "ягоды — двое суток, цветок — трое, срезанный куст — пять (±10 %)");
+        check(same && varies, "срок — по ключу: тот же ключ — тот же срок, разные места — разные");
+    }
+
+    // ---- 4. Ягодные кусты в мире: по биому, одинаково у двух генераторов ----
+    {
+        u32 bushes = 0, wrongBerry = 0, picked = 0, differ = 0, compared = 0;
+        std::array<u32, (u32)Berry::Count> kinds{};
+        std::vector<world::TerrainGenerator::Column> cols, cols2;
+        for (u64 seed : { 1ull, 777ull }) {
+            world::TerrainGenerator gen(seed), gen2(seed);
+            for (i32 i = 0; i < 30; ++i) {
+                const i32 cx = -400 + (i % 6) * 131 + (i32)(seed % 11);
+                const i32 cz = -300 + (i / 6) * 149 - (i32)(seed % 5);
+                auto a = std::make_unique<world::Chunk>();
+                a->coord = { cx, 0, cz };
+                world::computeChunkColumns(gen, cx, cz, cols);
+                world::generateChunkVoxels(*a, gen, cols.data(), seed);
+                if (i < 6) {
+                    // Второй генератор того же мира — тот же список.
+                    auto b = std::make_unique<world::Chunk>();
+                    b->coord = { cx, 0, cz };
+                    world::computeChunkColumns(gen2, cx, cz, cols2);
+                    world::generateChunkVoxels(*b, gen2, cols2.data(), seed);
+                    ++compared;
+                    if (a->flora.size() != b->flora.size() ||
+                        std::memcmp(a->flora.data(), b->flora.data(),
+                                    a->flora.size() * sizeof(world::FloraInstance)) != 0) ++differ;
+                }
+                for (const world::FloraInstance& f : a->flora) {
+                    if (f.kind != FloraKind::BerryBush) continue;
+                    ++bushes;
+                    ++kinds[(u32)world::berryOf(f.variant)];
+                    Berry want = Berry::Red;
+                    const world::BiomeId biome =
+                        cols[(usize)f.lx * world::CHUNK_SIZE + f.lz].climate.biome;
+                    if (!world::berryOfBiome(biome, want) || world::berryOf(f.variant) != want)
+                        ++wrongBerry;
+                    if (world::berriesPicked(f.variant)) ++picked;
+                }
+            }
+        }
+        std::snprintf(m, sizeof(m), "ягодных кустов %u (красных %u, синих %u, жёлтых %u)", bushes,
+                      kinds[0], kinds[1], kinds[2]);
+        check(bushes > 0, m);
+        check(wrongBerry == 0, "ягоды на кусте — те, что растут в его биоме");
+        check(picked == 0, "генератор ставит куст с ягодами, а не обобранный");
+        std::snprintf(m, sizeof(m), "два генератора того же мира ставят то же (%u из %u разошлись)",
+                      differ, compared);
+        check(differ == 0, m);
+
+        // Куст с ягодами видно и издалека: ягоды есть на каждой ступени
+        // детальности, а у обобранного их нет.
+        bool visible = true;
+        for (u32 lod = 0; lod < render::FLORA_LODS; ++lod) {
+            const render::VoxelModel ripe = render::buildFloraModel(FloraKind::BerryBush, RED, lod);
+            const render::VoxelModel bare = render::buildFloraModel(FloraKind::BerryBush, RED_PICKED, lod);
+            std::set<u32> leafColors(bare.cells.begin(), bare.cells.end());
+            bool extra = false;
+            for (u32 c : ripe.cells) extra = extra || (c != 0u && !leafColors.count(c));
+            visible = visible && extra;
+        }
+        check(visible, "ягоды на кусте видны на всех ступенях детальности, у обобранного — нет");
+    }
+
+    // ---- 5. Настоящий игрок у настоящего куста; мир помнит ----
+    constexpr u64 SEED = 0xBE77B;
+    glm::ivec3 bush{ 0 };
+    u8 ripeVariant = 0;
+    bool found = false;
+    {
+        world::TerrainGenerator gen(SEED);
+        std::vector<world::TerrainGenerator::Column> cols;
+        for (i32 r = 0; r < 14 && !found; ++r)
+            for (i32 cz = -r; cz <= r && !found; ++cz)
+                for (i32 cx = -r; cx <= r && !found; ++cx) {
+                    if (std::max(std::abs(cx), std::abs(cz)) != r) continue;
+                    auto ch = std::make_unique<world::Chunk>();
+                    ch->coord = { cx, 0, cz };
+                    world::computeChunkColumns(gen, cx, cz, cols);
+                    world::generateChunkVoxels(*ch, gen, cols.data(), SEED);
+                    for (const auto& f : ch->flora) {
+                        if (f.kind != FloraKind::BerryBush || f.lx < 4 || f.lx > 27 || f.lz < 6 ||
+                            f.lz > 27) continue;
+                        bush = { cx * world::CHUNK_SIZE + f.lx, f.y, cz * world::CHUNK_SIZE + f.lz };
+                        ripeVariant = f.variant;
+                        found = true;
+                        break;
+                    }
+                }
+    }
+    check(found, "ягодный куст в мире нашёлся");
+    if (!found) return;
+
+    jobs::gJobs.start(2);
+    {
+        world::ChunkManager mgr(SEED, 1);
+        save::WorldDeltaStore deltas;
+        deltas.attach(mgr);
+        deltas.setClock(1000.0);
+        const world::ChunkCoord cc{ bush.x >> 5, bush.z >> 5 };
+        auto waitChunk = [&](world::ChunkManager& w) {
+            const glm::vec3 at{ (f32)bush.x + 0.5f, (f32)bush.y + 1.f, (f32)bush.z + 0.5f };
+            bool ready = false;
+            for (int i = 0; i < 900 && !ready; ++i) {
+                w.update(at);
+                ready = w.isReadyAt(bush.x, bush.z) && w.pendingJobs() == 0;
+                if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            return ready;
+        };
+        auto variantIn = [&](const world::ChunkManager& w) -> i32 {
+            std::vector<world::FloraInstance> fl;
+            if (!w.floraOf(cc, fl)) return -1;
+            for (const auto& f : fl)
+                if (f.kind == FloraKind::BerryBush && f.lx == (bush.x & 31) && f.lz == (bush.z & 31) &&
+                    f.y == bush.y) return f.variant;
+            return -2;
+        };
+        check(waitChunk(mgr), "чанк куста загружен");
+        check(variantIn(mgr) == ripeVariant, "куст стоит с ягодами");
+
+        // Траншея к кусту с юга: игрок стоит на блок ниже, взгляд —
+        // по горизонтали в середину куста; мелочь на пути уходит
+        // вместе с землёй.
+        for (i32 z = bush.z - 3; z <= bush.z - 1; ++z) {
+            mgr.setVoxel(bush.x, bush.y - 2, z, world::STONE);
+            for (i32 y = bush.y - 1; y <= bush.y + 2; ++y) mgr.setVoxel(bush.x, y, z, world::AIR);
+        }
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3((f32)bush.x + 0.5f, (f32)bush.y - 1.f, (f32)bush.z - 2.5f));
+        pl.cameraMode = player::CameraMode::FirstPerson;
+        auto look = [&]() {
+            for (int i = 0; i < 3; ++i) pl.update(mgr, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+            return pl.lookTarget();
+        };
+        auto pickups = [&](u16 item) {
+            u32 n = 0;
+            auto& pool = reg.pool<items::ItemPickup>();
+            for (usize i = 0; i < pool.size(); ++i) {
+                const auto* p = pool.get(pool.entityAt((u32)i));
+                if (p && p->stack.itemId == item) n += p->stack.count;
+            }
+            return n;
+        };
+        const u16 berry = items::berryItem(world::berryOf(ripeVariant));
+
+        player::Player::LookTarget t = look();
+        std::snprintf(m, sizeof(m), "ягодный куст под прицелом (%s, %.2f м)",
+                      t.hasPlant ? "есть" : "нет", (double)t.plant.dist);
+        check(t.hasPlant && t.plant.cell == bush && t.plant.kind == FloraKind::BerryBush, m);
+        check(player::Player::interactWith(t) == player::Player::InteractWith::Plant,
+              "взаимодействие — с ним: сорвать");
+        pl.tryInteract(reg, mgr);
+        const u32 got = pickups(berry);
+        std::snprintf(m, sizeof(m), "сорвал — у куста %u ягод его вида", got);
+        check(got >= 2 && got <= 4, m);
+        check(variantIn(mgr) == world::berryBushVariant(world::berryOf(ripeVariant), true),
+              "куст обобран");
+        const player::Player::Gathered g = pl.takeGathered();
+        const auto* gest = reg.get<player::Gesture>(pl.entity());
+        check(g.any && g.kind == FloraKind::BerryBush && gest && gest->reach > 0.9f,
+              "сбор отмечен для звука, рука тянется");
+        check(deltas.totalFloraMods() == 1, "правка в хранилище мира");
+        look();
+        pl.tryInteract(reg, mgr);
+        check(pickups(berry) == got, "с обобранного второй раз ягод нет");
+
+        // В сумку: подбор тянет упавшее к игроку.
+        if (auto* tf = reg.get<ecs::Transform>(pl.entity()))
+            for (int i = 0; i < 60 * 4; ++i)
+                items::updatePickups(mgr, reg, sim::one({ pl.entity(), tf->position }), 1.f / 60.f);
+        std::snprintf(m, sizeof(m), "ягоды дошли до сумки (%u из %u)",
+                      pl.inventory()->countOf(berry), got);
+        check(pl.inventory()->countOf(berry) == got, m);
+
+        // Срезать кинжалом: куста нет, палки — на земле, кинжал изношен.
+        items::ItemStack dg;
+        dg.itemId = items::ITEM_IRON_DAGGER;
+        dg.count = 1;
+        pl.inventory()->putStack(items::INV_HOTBAR_OFFSET + 2, dg);
+        items::useItemFromSlot(reg, pl.entity(), items::INV_HOTBAR_OFFSET + 2);
+        look();
+        player::MineEvents ev;
+        for (int i = 0; i < 60 * 5 && !ev.cut; ++i) ev = pl.mine(mgr, i == 0, true, 1.f / 60.f);
+        check(ev.cut && ev.broke && !ev.branch, "кинжалом куст срезан, а не обломана ветка");
+        check(variantIn(mgr) == world::FLORA_GONE, "куста нет");
+        check(pickups(items::ITEM_STICK) == 2 && pickups(berry) == 0,
+              "упали палки, ягод нет — куст был обобран");
+        const auto* eq = reg.get<combat::EquippedWeapon>(pl.entity());
+        check(eq && eq->wear == 1, "кинжал износился на один");
+        check(deltas.totalFloraMods() == 1, "в хранилище — та же правка, теперь «срезан»");
+
+        // Чанк перестроен из зерна и правок — куста по-прежнему нет.
+        mgr.regenerateLoaded();
+        check(waitChunk(mgr) && variantIn(mgr) == world::FLORA_GONE,
+              "после перестройки чанка срезанный куст не вернулся");
+
+        // Сохранение и загрузка в новый мир того же зерна.
+        save::ByteWriter w;
+        deltas.write(w);
+        save::WorldDeltaStore loaded;
+        save::ByteReader r(w.data());
+        check(loaded.read(r), "правки прочитаны");
+        world::ChunkManager mgr2(SEED, 1);
+        loaded.attach(mgr2);
+        check(waitChunk(mgr2) && variantIn(mgr2) == world::FLORA_GONE,
+              "после сохранения и загрузки куста нет");
+
+        // Отрастание: к пяти суткам (±10 %) — куст снова с ягодами.
+        const f64 D = (f64)world::DayCycle::DAY_LENGTH_SEC;
+        std::vector<save::FloraRegrowth> due;
+        loaded.regrow(1000.0 + 4.4 * D, due);
+        check(due.empty() && variantIn(mgr2) == world::FLORA_GONE, "четыре с лишним дня — ещё нет");
+        loaded.regrow(1000.0 + 5.6 * D, due);
+        for (const save::FloraRegrowth& rg : due)
+            mgr2.restoreFlora(rg.wx, rg.y, rg.wz, (FloraKind)rg.kind, rg.variant);
+        check(due.size() == 1 && variantIn(mgr2) == ripeVariant && loaded.totalFloraMods() == 0,
+              "через пять суток куст вырос заново — с ягодами, правки нет");
+
+        // ---- 6. Собранное — в рецептах, у торговцев и в поручениях ----
+        {
+            const crafting::Recipe* twine = nullptr;
+            for (const auto* rc : crafting::recipes().findByOutput(items::ITEM_TWINE)) twine = rc;
+            check(twine && twine->inputs.size() == 1 && twine->inputs[0].itemId == items::ITEM_FIBER,
+                  "бечёвку вьют из волокна");
+            ecs::Registry creg;
+            player::Player cp;
+            cp.init(creg, glm::vec3(0.f, 64.f, 0.f));
+            cp.inventory()->addItem(items::ITEM_FIBER, 3);
+            crafting::CraftContext ctx{};
+            ctx.inventory = cp.inventory();
+            check(twine && crafting::craft(ctx, *twine) == crafting::CraftStatus::Ok &&
+                  cp.inventory()->countOf(items::ITEM_TWINE) == 1 &&
+                  cp.inventory()->countOf(items::ITEM_FIBER) == 0,
+                  "из трёх волокон — бечёвка, на ходу");
+            bool bandage = false, flowerPotion = false, cloth = false;
+            for (const auto* rc : crafting::recipes().findByOutput(items::ITEM_BANDAGE))
+                for (const auto& in : rc->inputs) bandage |= in.itemId == items::ITEM_FLOWER_WHITE;
+            for (const auto* rc : crafting::recipes().findByOutput(items::ITEM_POTION_HEALTH_SMALL))
+                for (const auto& in : rc->inputs)
+                    flowerPotion |= in.itemId == items::ITEM_FLOWER_RED &&
+                                    rc->station == crafting::StationType::Alchemy;
+            for (const auto* rc : crafting::recipes().findByOutput(items::ITEM_CLOTH))
+                for (const auto& in : rc->inputs) cloth |= in.itemId == items::ITEM_TWINE;
+            check(bandage && flowerPotion && cloth,
+                  "повязка — с белым цветком, зелье — из красного у алхимика, ткань — из бечёвки");
+            check(items::items().isFood(items::ITEM_BERRY_RED) &&
+                  items::items().get(items::ITEM_BERRY_RED).restoreHealth > 0.f,
+                  "ягоды — еда");
+
+            auto deals = [](settlement::Profession p, u16 item) {
+                const auto& d = settlement::professions().get(p).deals;
+                return std::find(d.begin(), d.end(), item) != d.end();
+            };
+            check(deals(settlement::Profession::Innkeeper, items::ITEM_BERRY_BLUE) &&
+                  deals(settlement::Profession::Healer, items::ITEM_FLOWER_VIOLET) &&
+                  deals(settlement::Profession::Healer, items::ITEM_BANDAGE),
+                  "трактирщик торгует ягодами, знахарь — цветами и повязками");
+
+            // Поручения старосты: собранное — в малых, и цель считается
+            // по сумке, как у блоков.
+            quests::QuestGenOptions opts{};
+            opts.giverPos = bush;
+            opts.playerLevel = 1;
+            opts.allowKill = false;
+            opts.allowExplore = false;
+            opts.allowCollect = true;
+            opts.allowGather = true;
+            u32 gather = 0, heavy = 0;
+            ecs::Entity sample{};
+            for (u64 sd = 1; sd <= 60; ++sd) {
+                opts.seed = sd * 7919ull;
+                const ecs::Entity qe = quests::generateQuest(reg, mgr, opts);
+                const auto* q = reg.get<quests::Quest>(qe);
+                if (!q || q->tmpl.targetItemId == items::ITEM_NONE) continue;
+                ++gather;
+                if (q->tmpl.difficulty > quests::QuestDifficulty::Easy) ++heavy;
+                if (!sample.valid()) sample = qe;
+            }
+            std::snprintf(m, sizeof(m), "староста просит собранное (%u из 60), только в малых", gather);
+            check(gather > 0 && heavy == 0, m);
+            if (auto* q = reg.get<quests::Quest>(sample)) {
+                check(quests::questTitle(*q).find(items::items().name(q->tmpl.targetItemId)) !=
+                          std::string::npos,
+                      "в названии — что собрать");
+                q->state = quests::QuestState::Active;
+                if (auto* log = pl.questLog()) log->activeQuests.push_back(sample);
+                pl.inventory()->addItem(q->tmpl.targetItemId, (u16)q->tmpl.requiredCount);
+                quests::syncCarriedProgress(reg, (u32)pl.entity());
+                check(q->state == quests::QuestState::Completed,
+                      "собранное в сумке — поручение выполнено");
+            }
+        }
+    }
+    jobs::gJobs.stop();
 }
 
 // ------------------------------------------------------------
