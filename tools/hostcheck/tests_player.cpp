@@ -5262,9 +5262,21 @@ void testAbilitiesAreEarned() {
               "шкала впервые полна — финишер получен");
 
         // Финишер тратит Резонанс самого участника: шкала пуста, второе
-        // нажатие ничего не делает.
+        // нажатие ничего не делает. И пробивает защиту — по делу, а не
+        // по тексту исходника: перед участником разбойник, защита
+        // поднята к нему.
+        const glm::vec3 me = pl.controller.state().position;
+        const ecs::Entity bandit = mobs::spawnMob(world, reg, mobs::MOB_BANDIT, me + glm::vec3(1.5f, 0.f, 0.f), 0);
+        if (auto* bg = bandit.valid() ? reg.get<combat::GuardState>(bandit) : nullptr)
+            bg->tick(1.f / 60.f, true, glm::vec3(-1.f, 0.f, 0.f));
+        const auto* bgBefore = bandit.valid() ? reg.get<combat::GuardState>(bandit) : nullptr;
+        check(bgBefore && bgBefore->up, "разбойник перед участником держит защиту");
         step(fin, 1);
         check(!rs->finisherReady && rs->value <= 0.f, "финишер потратил шкалу");
+        const auto* bgAfter = bandit.valid() ? reg.get<combat::GuardState>(bandit) : nullptr;
+        check(bgAfter && !bgAfter->up && bgAfter->pending == combat::GuardResult::Broken,
+              "финишер пробивает поднятую защиту сразу — удар, который она не держит");
+        if (bandit.valid()) reg.destroy(bandit);
         const f32 cd = rs->finisherCooldown;
         step(fin, 1);
         check(!rs->finisherReady && rs->finisherCooldown <= cd,

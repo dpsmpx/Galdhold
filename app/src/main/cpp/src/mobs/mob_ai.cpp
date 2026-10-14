@@ -239,6 +239,50 @@ bool chargeBlocked(world::ChunkManager& world, const glm::vec3& pos, const glm::
                                          (i32)std::floor(p.z)));
 }
 
+/// Сколько блоков твари падать не страшно; глубже — обрыв.
+constexpr i32 SAFE_DROP = 3;
+
+/// Край по ходу: в шаге впереди — обрыв глубже SAFE_DROP, вода или
+/// лава. Стена и ступень — не край: их берёт и обходит движение.
+/// Тварь уже в воде — края нет: выбираться ей куда угодно. Чанк не
+/// построен — край: туда не отходят.
+bool edgeAhead(world::VoxelReader& rd, const glm::vec3& pos, const glm::vec3& dir,
+               const MobDef& def) {
+    const auto& blocks = world::blocks();
+    const i32 feet = (i32)std::floor(pos.y + 0.01f);
+    if (blocks.get(rd.at((i32)std::floor(pos.x), feet, (i32)std::floor(pos.z))).isLiquid())
+        return false;
+    const glm::vec3 p = pos + dir * (def.bodyRadius + 0.6f);
+    const i32 x = (i32)std::floor(p.x), z = (i32)std::floor(p.z);
+    for (i32 y = feet + 1; y >= feet - 1 - SAFE_DROP; --y) {
+        const world::BlockDef& b = blocks.get(rd.at(x, y, z));
+        if (b.isLiquid()) return true;
+        if (b.isSolid) return false;
+    }
+    return true;
+}
+
+bool edgeAhead(world::ChunkManager& world, const glm::vec3& pos, const glm::vec3& dir,
+               const MobDef& def) {
+    world::VoxelReader rd(world);
+    return edgeAhead(rd, pos, dir, def);
+}
+
+/// Куда отходить, не сорвавшись: прямо по dir, а там край (edgeAhead) —
+/// под 45°, потом под 90° в одну и в другую сторону. Некуда — нуль:
+/// стоит у края, а не прыгает с него. Без поиска пути: отход — на
+/// несколько шагов, путь ради них не ищут.
+glm::vec3 safeStep(world::ChunkManager& world, const glm::vec3& pos, const glm::vec3& dir,
+                   const MobDef& def) {
+    constexpr f32 DIAG = 0.70710678f;
+    const glm::vec3 side{ -dir.z, 0.f, dir.x };
+    const glm::vec3 tries[] = { dir, (dir + side) * DIAG, (dir - side) * DIAG, side, -side };
+    world::VoxelReader rd(world);
+    for (const glm::vec3& d : tries)
+        if (!edgeAhead(rd, pos, d, def)) return d;
+    return glm::vec3(0.f);
+}
+
 /// Выстрел лучника: стрела из-под глаз в середину цели, с поправкой
 /// на падение — та же тяжесть, что у стрел игрока (combat::Projectile).
 /// Стрела — снаряд враждебной стороны: её принимает защита цели.
@@ -336,6 +380,9 @@ void updateMobs(world::ChunkManager& world,
         auto* se = reg.get<combat::StatusEffects>(e);
 
         if (!ai || !tf || !vel || !hp || !tag || !agent) continue;
+        // Пятиться лицом к цели — решение этого такта: ставит его ход
+        // ниже, если пятится.
+        if (auto* fc = reg.get<ecs::Facing>(e)) fc->faceSet = false;
 
         const MobDef& def = mobRegistry().get(tag->id);
         if (tag->id == MOB_NONE) continue;
@@ -696,7 +743,9 @@ void updateMobs(world::ChunkManager& world,
                         glm::vec3 away = pos - targetPos; away.y = 0.f;
                         const f32 len = glm::length(away);
                         if (len > 0.05f) {
-                            away /= len;
+                            // Не за край: обрыв, вода — в сторону или
+                            // стоит (safeStep).
+                            away = safeStep(world, pos, away / len, def);
                             vel->linear.x = away.x * def.chaseSpeed * speedMult;
                             vel->linear.z = away.z * def.chaseSpeed * speedMult;
                         }
@@ -756,6 +805,16 @@ void updateMobs(world::ChunkManager& world,
                             ai->roleTime  = (style.chargeMin + 1.f) / std::max(1.f, def.chaseSpeed) * 1.5f;
                             break;
                         }
+                        // Край по ходу — обрыв, вода — встаёт как
+                        // вкопанный и разворачивается: с разбега в
+                        // пропасть не прыгает.
+                        if (edgeAhead(world, pos, ai->roleDir, def)) {
+                            vel->linear.x = vel->linear.z = 0.f;
+                            ai->rolePhase = RolePhase::ChargeTurn;
+                            ai->roleTime  = style.chargeTurn;
+                            ai->attackCooldown = std::max(ai->attackCooldown, style.chargeTurn);
+                            break;
+                        }
                         // Проскочил мимо или выдохся — тормозит и
                         // разворачивается.
                         if (ai->roleTime <= 0.f || ahead < -style.chargeOvershoot) {
@@ -768,6 +827,11 @@ void updateMobs(world::ChunkManager& world,
                     if (ai->rolePhase == RolePhase::ChargeTurn) {
                         vel->linear.x *= std::exp(-3.f * dt);
                         vel->linear.z *= std::exp(-3.f * dt);
+                        // И на торможении не съезжает за край.
+                        const glm::vec3 slide{ vel->linear.x, 0.f, vel->linear.z };
+                        const f32 sl = glm::length(slide);
+                        if (sl > 0.05f && edgeAhead(world, pos, slide / sl, def))
+                            vel->linear.x = vel->linear.z = 0.f;
                         if (ai->roleTime > 0.f) break;
                         ai->rolePhase = RolePhase::None;
                         ai->repathCooldown = 0.f;
@@ -813,17 +877,23 @@ void updateMobs(world::ChunkManager& world,
                     vel->linear.z = d.z * def.chaseSpeed * style.circleSpeed * speedMult;
                     break;
                 }
-                // Лучник: вплотную отходит; на своей дистанции и видя
+                // Лучник: вплотную пятится; на своей дистанции и видя
                 // цель — натягивает лук (Attack); дальше или за
-                // укрытием — подходит, как все.
+                // укрытием — подходит, как все. Пятиться некуда — позади
+                // край — стреляет в упор.
                 if (style.role == CombatRole::Archer) {
-                    if (distToPlayer < style.keepMin) {
-                        glm::vec3 away = pos - targetPos; away.y = 0.f;
-                        const f32 len = glm::length(away);
-                        if (len > 0.05f) {
-                            away /= len;
-                            vel->linear.x = away.x * def.walkSpeed * speedMult;
-                            vel->linear.z = away.z * def.walkSpeed * speedMult;
+                    glm::vec3 away = pos - targetPos; away.y = 0.f;
+                    const f32 len = glm::length(away);
+                    const glm::vec3 step = distToPlayer < style.keepMin && len > 0.05f
+                                         ? safeStep(world, pos, away / len, def)
+                                         : glm::vec3(0.f);
+                    if (step.x != 0.f || step.z != 0.f) {
+                        vel->linear.x = step.x * def.walkSpeed * speedMult;
+                        vel->linear.z = step.z * def.walkSpeed * speedMult;
+                        // Лицом к цели, а не спиной к ней: лук — на неё.
+                        if (auto* fc = reg.get<ecs::Facing>(e)) {
+                            fc->faceSet = true;
+                            fc->faceYaw = std::atan2(-away.x, -away.z);
                         }
                         break;
                     }
@@ -1107,7 +1177,7 @@ void updateMobs(world::ChunkManager& world,
                 }
                 glm::vec3 away = pos - targetPos; away.y = 0;
                 f32 d = glm::length(away);
-                if (d > 0.1f) away /= d;
+                if (d > 0.1f) away = safeStep(world, pos, away / d, def);
                 vel->linear.x = away.x * def.chaseSpeed * speedMult;
                 vel->linear.z = away.z * def.chaseSpeed * speedMult;
 

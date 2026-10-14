@@ -88,6 +88,8 @@ constexpr f32 MOVE_EPSILON = 0.05f;
 /// Правила (docs/ENTITY_VISUAL_ARCHITECTURE.md, 6.2):
 ///   * направление движения берётся из скорости, но только когда она
 ///     значима; иначе сохраняется прежнее;
+///   * пятится (faceSet) — не из скорости, а куда велено: лицом к
+///     цели, спиной по ходу;
 ///   * yaw ДОГОНЯЕТ направление движения с ограниченной угловой
 ///     скоростью, по кратчайшей дуге;
 ///   * при остановке yaw не меняется: существо остаётся смотреть
@@ -95,7 +97,9 @@ constexpr f32 MOVE_EPSILON = 0.05f;
 template <class FacingT>
 inline void advanceFacing(FacingT& f, const glm::vec3& velocity, f32 dt) {
     const f32 speedSq = velocity.x * velocity.x + velocity.z * velocity.z;
-    if (speedSq > MOVE_EPSILON * MOVE_EPSILON)
+    if (f.faceSet)
+        f.moveYaw = f.faceYaw;
+    else if (speedSq > MOVE_EPSILON * MOVE_EPSILON)
         f.moveYaw = yawFromDirection(velocity.x, velocity.z);
 
     f.yaw = turnToward(f.yaw, f.moveYaw, f.turnRate, dt);

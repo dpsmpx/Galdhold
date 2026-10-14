@@ -1979,6 +1979,20 @@ void testFacingTurnsSmoothly() {
         check(std::fabs(f.yaw) < 1e-4f,
               "скорость ниже порога значимости направление не меняет");
     }
+
+    // ---- 5. Пятится: смотрит куда велено, а не по ходу ----
+    {
+        ecs::Facing f{};
+        f.faceSet = true;
+        f.faceYaw = -PI * 0.5f;           // на запад, к цели
+        const glm::vec3 east{ 3.f, 0.f, 0.f };
+        for (int i = 0; i < 200; ++i) orient::advanceFacing(f, east, 1.f / 60.f);
+        check(std::fabs(f.yaw + PI * 0.5f) < 1e-3f,
+              "идёт на восток, а смотрит на запад — пятится лицом к цели");
+        f.faceSet = false;
+        for (int i = 0; i < 200; ++i) orient::advanceFacing(f, east, 1.f / 60.f);
+        check(std::fabs(f.yaw - PI * 0.5f) < 1e-3f, "сняли — снова смотрит по ходу");
+    }
 }
 
 // ------------------------------------------------------------

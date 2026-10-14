@@ -3119,9 +3119,8 @@ void testMobRoles() {
             check(p.valid() && !r2.get<combat::GuardState>(p),
                   "разбойник без роли защиты не держит — сверка, что проверка может упасть");
         });
-        const std::string pc = readSource("app/src/main/cpp/src/player/player.cpp");
-        check(pc.find("dd.breaksGuard  = true;") != std::string::npos,
-              "финишер игрока помечен ударом, который защита не держит");
+        // Что финишер игрока пробивает защиту — по делу, нажатием, в
+        // testAbilitiesAreEarned (tests_player.cpp).
     }
 
     // ---- 5. Скелет — лучник: дистанция, натяжение, стрела ----
@@ -3527,6 +3526,89 @@ void testMobRoles() {
         std::snprintf(m, sizeof(m), "120 тактов 30 тварей всех ролей: с ролями %.1f мс, без ролей %.1f мс",
                       roleMs, plainMs);
         check(roleMs < plainMs * 1.5 + 3.0, m);
+    }
+
+    // ---- 9. Отход и бросок — не за край: обрыв и вода (долг 3.2.7) ----
+    // Последним: ямы портят площадку. Яма — от столбца x0 по ходу dirX
+    // на всю ширину: десять блоков вниз (глубже mobs SAFE_DROP) или
+    // вода вровень с полом.
+    {
+        auto pit = [&](i32 x0, i32 dirX, u16 fill) {
+            for (i32 z = -30; z <= 30; ++z)
+                for (i32 k = 0; k < 14; ++k) {
+                    const i32 x = x0 + k * dirX;
+                    for (i32 y = F - 10; y < F; ++y) world.setVoxel(x, y, z, fill);
+                    world.setVoxel(x, F - 11, z, world::STONE);
+                }
+        };
+        // Самое низкое место твари за бой и самое дальнее по x.
+        struct Edge { f32 lowY = 1e9f, farX = -1e9f, nearX = 1e9f; u32 backing = 0, faced = 0; };
+        auto track = [&](Edge& r, const glm::vec3& p) {
+            r.lowY = std::min(r.lowY, p.y);
+            r.farX = std::max(r.farX, p.x);
+            r.nearX = std::min(r.nearX, p.x);
+        };
+
+        // Волк: укусил — отскакивает к +x, а там с 13-го столбца обрыв.
+        pit(13, 1, world::AIR);
+        Edge wolf;
+        u32 retreatTicks = 0;
+        const bool wolfRan = fight(mobs::MOB_WOLF, 3.f, 6.f,
+                                   [&](ecs::Registry& reg, ecs::Entity w, ecs::Entity, f32) {
+            track(wolf, reg.get<ecs::Transform>(w)->position);
+            if (reg.get<mobs::MobAI>(w)->rolePhase == mobs::RolePhase::Retreat) ++retreatTicks;
+        });
+        std::snprintf(m, sizeof(m), "волк отскакивает к обрыву: тактов отскока %u, ниже пола на %.2f, "
+                      "дальше всего — x %.2f (край — 13)", retreatTicks, (double)(F - wolf.lowY),
+                      (double)wolf.farX);
+        check(wolfRan && retreatTicks > 10 && wolf.lowY > (f32)F - 0.5f && wolf.farX < 13.f, m);
+
+        // Лучник вплотную пятится к +x, а там вода; пятится лицом к цели.
+        // Поворот модели — как в представлении (entity::advanceBodies).
+        pit(13, 1, world::WATER);
+        Edge skel;
+        constexpr u32 TURN_TICKS = 15;
+        const bool skelRan = fight(mobs::MOB_SKELETON, 2.5f, 4.f,
+                                   [&](ecs::Registry& reg, ecs::Entity a, ecs::Entity dummy, f32) {
+            const glm::vec3 p = reg.get<ecs::Transform>(a)->position;
+            track(skel, p);
+            auto* fc = reg.get<ecs::Facing>(a);
+            const glm::vec3 v = reg.get<ecs::Velocity>(a)->linear;
+            if (!fc) return;
+            orient::advanceFacing(*fc, v, dt);
+            glm::vec3 to = reg.get<ecs::Transform>(dummy)->position - p; to.y = 0.f;
+            const f32 sp = std::sqrt(v.x * v.x + v.z * v.z);
+            // Первые такты отхода модель ещё доворачивается — не в счёт.
+            if (sp > 0.5f && glm::dot(glm::vec3(v.x, 0.f, v.z), to) < -0.3f * sp * glm::length(to) &&
+                ++skel.backing > TURN_TICKS &&
+                std::fabs(orient::angleDelta(fc->yaw, std::atan2(to.x, to.z))) < 0.35f)
+                ++skel.faced;
+        });
+        std::snprintf(m, sizeof(m), "лучник пятится к воде: тактов отхода %u, из них лицом к цели %u; "
+                      "ниже пола на %.2f, дальше всего — x %.2f (вода — с 13)", skel.backing, skel.faced,
+                      (double)(F - skel.lowY), (double)skel.farX);
+        check(skelRan && skel.backing > TURN_TICKS + 20 && skel.faced * 10 >= (skel.backing - TURN_TICKS) * 7 &&
+                  skel.lowY > (f32)F - 0.5f && skel.farX < 13.f, m);
+        pit(13, 1, world::AIR);
+        for (i32 z = -30; z <= 30; ++z)
+            for (i32 x = 13; x < 27; ++x) world.setVoxel(x, F - 1, z, world::STONE);
+
+        // Кабан: цель уходит с линии броска, он проскакивает — а за ней,
+        // с 5-го столбца к −x, обрыв.
+        pit(5, -1, world::AIR);
+        Edge boar;
+        bool stepped = false;
+        const bool boarRan = fight(mobs::MOB_BOAR, 7.f, 5.f,
+                                   [&](ecs::Registry& reg, ecs::Entity w, ecs::Entity dummy, f32) {
+            track(boar, reg.get<ecs::Transform>(w)->position);
+            if (!stepped && reg.get<mobs::MobAI>(w)->rolePhase == mobs::RolePhase::Charge) {
+                reg.get<ecs::Transform>(dummy)->position.z += 3.f;
+                stepped = true;
+            }
+        });
+        std::snprintf(m, sizeof(m), "кабан проскакивает к обрыву: ниже пола на %.2f, ближе всего к "
+                      "краю — x %.2f (край — 6)", (double)(F - boar.lowY), (double)boar.nearX);
+        check(boarRan && stepped && boar.lowY > (f32)F - 0.5f && boar.nearX > 6.f, m);
     }
 
     jobs::gJobs.stop();
