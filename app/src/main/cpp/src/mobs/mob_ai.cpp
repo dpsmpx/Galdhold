@@ -286,7 +286,9 @@ void updateMobs(world::ChunkManager& world,
         if (ai->damageFlash > 0.f) ai->damageFlash = std::max(0.f, ai->damageFlash - dt);
         if (ai->attackCooldown > 0.f) ai->attackCooldown -= dt;
         if (ai->repathCooldown > 0.f) ai->repathCooldown -= dt;
+        if (ai->roleTime > 0.f) ai->roleTime -= dt;
         ai->stateTime += dt;
+        const CombatStyle& style = def.style;
 
         glm::vec3 pos = tf->position;
         const physics::CreatureBody body = bodyOf(def);
@@ -545,6 +547,23 @@ void updateMobs(world::ChunkManager& world,
                 break;
             }
             case AIAgent::Chase: {
+                // Загонщик после укуса отскакивает: бежит от цели, пока
+                // не отойдёт на retreat блоков или не выйдет срок, — и
+                // снова в наскок. Бить его — пока он в укусе.
+                if (ai->rolePhase == RolePhase::Retreat) {
+                    if (ai->roleTime > 0.f && distToPlayer < style.retreat) {
+                        glm::vec3 away = pos - targetPos; away.y = 0.f;
+                        const f32 len = glm::length(away);
+                        if (len > 0.05f) {
+                            away /= len;
+                            vel->linear.x = away.x * def.chaseSpeed * speedMult;
+                            vel->linear.z = away.z * def.chaseSpeed * speedMult;
+                        }
+                        break;
+                    }
+                    ai->rolePhase = RolePhase::None;
+                    ai->repathCooldown = 0.f;
+                }
                 // Группа: бить одну цель одновременно могут не больше
                 // GROUP_MAX_ATTACKERS; остальные — и тот, кто держит
                 // дистанцию, пока бьются другие, — ждут на кольце.
@@ -726,6 +745,14 @@ void updateMobs(world::ChunkManager& world,
                     ai->attackCooldown = cooldown *
                                          (ai->swingIsSlam ? 1.6f : 1.f);
                     ai->swingIsSlam = false;
+                    // Загонщик: укус — и сразу отскок, попал он или нет.
+                    if (style.role == CombatRole::Skirmisher) {
+                        ai->rolePhase = RolePhase::Retreat;
+                        ai->roleTime  = style.retreatTime;
+                        agent->state  = AIAgent::Chase;
+                        ai->stateTime = 0.f;
+                        break;
+                    }
                 }
 
                 // ---- Начало замаха ----

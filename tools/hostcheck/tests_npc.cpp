@@ -2818,6 +2818,106 @@ void testMobRoles() {
               mr.get(mobs::MOB_BOSS_WARDEN).style.role == CombatRole::Plain,
               "мирные и боссы — без роли среза");
     }
+
+    // ---- Площадка: ровный камень, чучело-цель ----
+    jobs::gJobs.start(2);
+    constexpr u64 SEED = 0xB0A7u;
+    world::ChunkManager world(SEED, 2);
+    bool ready = false;
+    for (int i = 0; i < 900 && !ready; ++i) {
+        world.update({ 8.f, 70.f, 8.f });
+        ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(ready, "мир для боёв построен");
+    if (!ready) { jobs::gJobs.stop(); return; }
+    const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+    for (i32 z = -40; z <= 40; ++z)
+        for (i32 x = -40; x <= 40; ++x) {
+            world.setVoxel(x, F - 1, z, world::STONE);
+            for (i32 y = F; y < F + 6; ++y) world.setVoxel(x, y, z, world::AIR);
+        }
+    auto makeDummy = [&](ecs::Registry& reg, const glm::vec3& at) {
+        const ecs::Entity e = reg.create();
+        ecs::Transform tf; tf.position = at;        reg.add(e, tf);
+        ecs::Velocity  v{};                          reg.add(e, v);
+        ecs::Health    h; h.max = 1000.f; h.current = 1000.f; reg.add(e, h);
+        reg.add(e, ecs::PlayerTag{});
+        reg.add(e, combat::StatusEffects{});
+        reg.add(e, combat::Combatant{});
+        return e;
+    };
+    const glm::vec3 dummyAt{ 8.5f, (f32)F, 8.5f };
+    const f32 dt = 1.f / 60.f;
+    char m[260];
+
+    // Бой одной твари с неподвижным чучелом: `each` — каждый такт.
+    auto fight = [&](u16 mob, f32 dist, f32 secs, auto&& each) {
+        ecs::Registry reg;
+        const ecs::Entity dummy = makeDummy(reg, dummyAt);
+        const ecs::Entity w = mobs::spawnMob(world, reg, mob, dummyAt + glm::vec3(dist, 0.f, 0.f), 0);
+        if (!w.valid()) return false;
+        for (int i = 0; i < (int)(secs / dt); ++i) {
+            auto* dtf = reg.get<ecs::Transform>(dummy);
+            mobs::updateMobs(world, reg, sim::one({ dummy, dtf->position }), dt);
+            combat::tickStatuses(reg, dt);
+            each(reg, w, dummy, (f32)i * dt);
+        }
+        return true;
+    };
+    // Тот же вид без роли — сверка: без роли поведение прежнее, значит,
+    // проверка роли может упасть.
+    auto withoutRole = [&](u16 mob, auto&& body) {
+        const mobs::MobDef keep = mr.get(mob);
+        const std::string name = keep.name;
+        mobs::MobDef plain = keep;
+        plain.style = {};
+        mobs::MobRegistry::define(mob, plain, name);
+        body();
+        mobs::MobRegistry::define(mob, keep, name);
+    };
+    auto distOf = [](ecs::Registry& reg, ecs::Entity a, ecs::Entity b) {
+        glm::vec3 d = reg.get<ecs::Transform>(a)->position - reg.get<ecs::Transform>(b)->position;
+        d.y = 0.f;
+        return glm::length(d);
+    };
+
+    // ---- 2. Волк — загонщик: укус и отскок ----
+    {
+        const mobs::MobDef& wolf = mr.get(mobs::MOB_WOLF);
+        check(wolf.style.role == CombatRole::Skirmisher && wolf.style.retreat >= 3.f &&
+              wolf.style.retreat <= 4.f, "волк — загонщик, отскок на 3–4 блока");
+        // После первого укуса — как далеко отошёл за срок отскока и
+        // сколько укусов за десять секунд.
+        struct Bites { f32 firstAt = -1.f; f32 farAfter = 0.f; u32 bites = 0; };
+        auto watch = [&](Bites& b) {
+            f32 lastHp = 1000.f;
+            return fight(mobs::MOB_WOLF, 3.f, 10.f,
+                         [&](ecs::Registry& reg, ecs::Entity w, ecs::Entity dummy, f32 t) {
+                const f32 hpNow = reg.get<ecs::Health>(dummy)->current;
+                if (hpNow < lastHp) {
+                    ++b.bites;
+                    if (b.firstAt < 0.f) b.firstAt = t;
+                }
+                lastHp = hpNow;
+                if (b.firstAt >= 0.f && t > b.firstAt && t <= b.firstAt + wolf.style.retreatTime + 0.3f)
+                    b.farAfter = std::max(b.farAfter, distOf(reg, w, dummy));
+            });
+        };
+        Bites role, plain;
+        const bool ran = watch(role);
+        withoutRole(mobs::MOB_WOLF, [&] { watch(plain); });
+        std::snprintf(m, sizeof(m),
+                      "загонщик: первый укус на %.2f с, после него отошёл на %.2f блока; "
+                      "укусов за 10 с — %u (без роли: отошёл на %.2f, укусов %u)",
+                      (double)role.firstAt, (double)role.farAfter, role.bites,
+                      (double)plain.farAfter, plain.bites);
+        check(ran && role.firstAt >= 0.f && role.farAfter >= wolf.style.retreat - 0.6f &&
+              plain.firstAt >= 0.f && plain.farAfter < wolf.attackRange + 0.6f, m);
+        check(role.bites >= 3, "отскочив, волк возвращается: наскоки повторяются");
+    }
+
+    jobs::gJobs.stop();
 }
 
 // ------------------------------------------------------------

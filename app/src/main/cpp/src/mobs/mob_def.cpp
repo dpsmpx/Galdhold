@@ -65,6 +65,25 @@ Archetype readArchetype(data::Table& t, data::Errors& err) {
     return a;
 }
 
+/// Число роли: у своей роли — в пределах [lo, hi]; у чужой — ошибка:
+/// число, которое ни на что не влияет, вводило бы в заблуждение того,
+/// кто правит файл.
+f32 roleNumber(data::Table& t, const char* key, CombatRole own, CombatRole role, f32 def,
+               f32 lo, f32 hi, const char* range, data::Errors& err) {
+    if (!t.has(key)) return def;
+    const f32 v = t.number(key, def, err);
+    if (role != own) {
+        t.fail(err, key, std::string("поле роли ") + COMBAT_ROLE_KEYS[(u32)own] +
+                         ", а у вида роль " + COMBAT_ROLE_KEYS[(u32)role]);
+        return def;
+    }
+    if (v < lo || v > hi) {
+        t.fail(err, key, range);
+        return def;
+    }
+    return v;
+}
+
 /// Стиль боя вида: `style` и поля его роли. Без поля — Plain, прежнее
 /// поведение.
 CombatStyle readStyle(data::Table& t, data::Errors& err) {
@@ -75,6 +94,12 @@ CombatStyle readStyle(data::Table& t, data::Errors& err) {
         { COMBAT_ROLE_KEYS[0], COMBAT_ROLE_KEYS[1], COMBAT_ROLE_KEYS[2], COMBAT_ROLE_KEYS[3],
           COMBAT_ROLE_KEYS[4], COMBAT_ROLE_KEYS[5], COMBAT_ROLE_KEYS[6], COMBAT_ROLE_KEYS[7] },
         (u32)s.role, err);
+    const CombatRole r = s.role;
+    using R = CombatRole;
+    s.retreat     = roleNumber(t, "retreat", R::Skirmisher, r, s.retreat, 1.5f, 6.f,
+                               "от 1.5 до 6 блоков", err);
+    s.retreatTime = roleNumber(t, "retreat_time", R::Skirmisher, r, s.retreatTime, 0.2f, 3.f,
+                               "от 0.2 до 3 секунд", err);
     return s;
 }
 

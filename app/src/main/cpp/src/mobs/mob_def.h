@@ -119,6 +119,13 @@ constexpr const char* COMBAT_ROLE_KEYS[(u32)CombatRole::Count] = {
 /// что не влияет, вводило бы в заблуждение того, кто правит файл.
 struct CombatStyle {
     CombatRole role = CombatRole::Plain;
+
+    // ---- Загонщик (skirmisher) ----
+    /// Укус — и сразу отскок: на сколько блоков от цели отходит после
+    /// удара (попал он или нет) и сколько секунд на это даёт себе.
+    /// Потом снова сближается — следующий наскок.
+    f32 retreat     = 3.5f;
+    f32 retreatTime = 0.9f;
 };
 
 struct MobDef {
