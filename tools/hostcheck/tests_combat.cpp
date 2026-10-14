@@ -2724,3 +2724,155 @@ void testGuardBlocksParriesAndBreaks() {
               "а держащий защиту — идёт медленнее");
     }
 }
+
+// ------------------------------------------------------------
+// Финишер — своя форма у семейства оружия (ROADMAP «Резонанс — главная
+// механика», раздел 9; версия 1 — не меньше трёх форм): меч режет
+// дугой, топор бьёт в точку перед собой, копьё — прямым выбросом,
+// кинжал и кулак — коротким всплеском; числа — content/finishers.toml.
+// ------------------------------------------------------------
+void testFinisherFormsByWeapon() {
+    group("Резонанс: у финишера своя форма по семейству оружия");
+
+    using combat::FinisherForm;
+    char m[260];
+
+    // ---- 1. Форма — по оружию ----
+    auto formOf = [](u16 id) { return combat::finisherFormOf(combat::weapons().get(id)); };
+    check(formOf(combat::WEAPON_IRON_SWORD) == FinisherForm::Sweep &&
+          formOf(combat::WEAPON_IRON_AXE) == FinisherForm::Smash &&
+          formOf(combat::WEAPON_IRON_SPEAR) == FinisherForm::Lance &&
+          formOf(combat::WEAPON_IRON_DAGGER) == FinisherForm::Flurry &&
+          formOf(combat::WEAPON_NONE) == FinisherForm::Flurry,
+          "меч — разрез, топор — удар сверху, копьё — выпад, кинжал и кулак — всплеск");
+    check(formOf(combat::WEAPON_HUNTING_BOW) == FinisherForm::Burst &&
+          formOf(combat::WEAPON_FIRE_STAFF) == FinisherForm::Burst &&
+          formOf(combat::WEAPON_THROWING_KNIFE) == FinisherForm::Burst,
+          "лук, посох и метательное — всплеск вокруг");
+
+    // ---- 2. Числа — из файла ----
+    const platform::DirAssets gameData({ "app/src/main/data" });
+    {
+        data::Errors err;
+        check(combat::loadFinishers(gameData, err), "content/finishers.toml читается");
+        bool all = true;
+        for (u32 f = 0; f < (u32)FinisherForm::Count; ++f)
+            all = all && combat::finisherDef((FinisherForm)f).reach > 0.f;
+        check(all, "у каждой формы — своя зона");
+    }
+
+    // ---- 3. Зоны: кого задевает каждая форма ----
+    // Герой в начале координат, бьёт с высоты груди лицом к +z; цель —
+    // середина тела твари в полблока радиусом.
+    {
+        const glm::vec3 o{ 0.f, 1.3f, 0.f }, fwd{ 0.f, 0.f, 1.f };
+        constexpr f32 R = 0.4f;
+        auto at = [&](FinisherForm f, f32 x, f32 z) {
+            return combat::finisherReaches(combat::finisherDef(f), o, fwd, glm::vec3(x, 0.9f, z), R);
+        };
+        check(at(FinisherForm::Sweep, 2.5f, 2.5f) && at(FinisherForm::Sweep, 3.f, 0.f) &&
+              !at(FinisherForm::Sweep, 0.f, -3.f) && !at(FinisherForm::Sweep, 0.f, 6.f),
+              "меч: дуга перед собой и по бокам, за спиной и вдали — нет");
+        check(at(FinisherForm::Lance, 0.f, 7.f) && !at(FinisherForm::Lance, 2.5f, 1.f) &&
+              !at(FinisherForm::Lance, 0.f, -2.f),
+              "копьё: в семи блоках по взгляду — да, в шаге сбоку и сзади — нет");
+        check(at(FinisherForm::Smash, 0.f, 4.f) && at(FinisherForm::Smash, 2.5f, 2.f) &&
+              !at(FinisherForm::Smash, 0.f, -2.f),
+              "топор: вокруг точки удара перед собой — да, за спиной — нет");
+        check(at(FinisherForm::Flurry, 1.5f, -1.f) && !at(FinisherForm::Flurry, 0.f, 3.5f),
+              "кинжал: вплотную с любой стороны — да, в трёх с половиной — нет");
+        check(at(FinisherForm::Burst, 0.f, -5.f), "всплеск: вокруг на пять блоков, и за спиной");
+        // Формы и правда разные: дальше всех вперёд — копьё, шире всех
+        // по бокам вблизи — меч, только рядом — кинжал.
+        check(!at(FinisherForm::Sweep, 0.f, 7.f) && !at(FinisherForm::Smash, 0.f, 7.f) &&
+              !at(FinisherForm::Flurry, 0.f, 7.f) && !at(FinisherForm::Burst, 0.f, 7.f),
+              "в семи блоках впереди достаёт только копьё");
+    }
+
+    // ---- 4. Ошибки файла ----
+    {
+        struct Mem : platform::Assets {
+            std::string text;
+            bool read(const char*, std::vector<u8>& out) const override {
+                out.assign(text.begin(), text.end());
+                return true;
+            }
+        } mem;
+        const f32 lanceBefore = combat::finisherDef(FinisherForm::Lance).reach;
+        mem.text = "[slash]\nreach = 4\ncolor = \"#FFFFFF\"\n"
+                   "[chop]\nreach = 3\ncolor = \"#FFFFFF\"\n"
+                   "[thrust]\nreach = 8\nwidth = 1\narc = 90\ncolor = \"#FFFFFF\"\n"
+                   "[stab]\nreach = 2\ncolor = \"#FFFFFF\"\n"
+                   "[whirl]\nreach = 2\ncolor = \"#FFFFFF\"\n";
+        data::Errors err;
+        const bool ok = combat::loadFinishers(mem, err);
+        bool noBurst = false, strip = false, unknown = false;
+        for (const std::string& e : err.list()) {
+            if (e.find("burst") != std::string::npos) noBurst = true;
+            if (e.find("width") != std::string::npos) strip = true;
+            if (e.find("whirl") != std::string::npos) unknown = true;
+        }
+        std::snprintf(m, sizeof(m), "файл без формы, с полосой в секторе и с чужой формой не проходит "
+                      "(нет burst — %d, полоса — %d, чужая — %d)", noBurst, strip, unknown);
+        check(!ok && noBurst && strip && unknown, m);
+        check(combat::finisherDef(FinisherForm::Lance).reach == lanceBefore, "при ошибке остаются прежние числа");
+    }
+
+    // ---- 5. В деле: копьё достаёт вдаль, кулак — только рядом ----
+    jobs::gJobs.start(2);
+    {
+        world::ChunkManager world(0xF1A5, 2);
+        bool ready = false;
+        for (int i = 0; i < 600 && !ready; ++i) {
+            world.update({ 8.f, 70.f, 8.f });
+            ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
+            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        check(ready, "мир построен");
+        if (ready) {
+            const i32 surf = world.generator().surfaceHeight(8, 8) + 4;
+            for (i32 z = -8; z <= 24; ++z)
+                for (i32 x = -4; x <= 14; ++x) {
+                    world.setVoxel(x, surf - 1, z, world::STONE);
+                    for (i32 y = surf; y < surf + 4; ++y) world.setVoxel(x, y, z, world::AIR);
+                }
+            // Удар финишера оружием `weapon`: герой в (4.5, 4.5) лицом к
+            // +z, твари — в точках `spots` (смещения от героя); какие
+            // задеты.
+            auto strike = [&](u16 weapon, std::initializer_list<glm::vec2> spots) {
+                std::vector<bool> hurt;
+                ecs::Registry reg;
+                player::Player pl;
+                const glm::vec3 me{ 4.5f, (f32)surf, 4.5f };
+                pl.init(reg, me);
+                auto* ab = reg.get<progression::Abilities>(pl.entity());
+                auto* eq = reg.get<combat::EquippedWeapon>(pl.entity());
+                auto* rs = reg.get<combat::ResonanceState>(pl.entity());
+                if (!ab || !eq || !rs) return hurt;
+                ab->grant(progression::ABILITY_FINISHER);
+                eq->weaponId = weapon;
+                for (int i = 0; i < 60; ++i) pl.update(world, {}, 1.f / 60.f, 0.f, 0.f);
+                std::vector<ecs::Entity> beasts;
+                for (const glm::vec2& s : spots)
+                    beasts.push_back(mobs::spawnMob(world, reg, mobs::MOB_WOLF,
+                                                  pl.controller.state().position + glm::vec3(s.x, 0.f, s.y), 0));
+                for (int i = 0; i < 12 && !rs->finisherReady; ++i) rs->onHit(false);
+                player::PlayerInput fin; fin.finisherInput = true;
+                pl.update(world, fin, 1.f / 60.f, 0.f, 0.f);
+                for (ecs::Entity e : beasts) {
+                    const auto* hp = e.valid() ? reg.get<ecs::Health>(e) : nullptr;
+                    hurt.push_back(hp && hp->current < hp->max);
+                }
+                return hurt;
+            };
+            const auto spear = strike(combat::WEAPON_IRON_SPEAR, { { 0.f, 7.f }, { 3.f, 1.f } });
+            const auto fist  = strike(combat::WEAPON_NONE, { { 0.f, -1.5f }, { 0.f, 4.f } });
+            std::snprintf(m, sizeof(m), "копьё: в 7 блоках впереди задет — %d, в 3 сбоку — %d; кулак: "
+                          "сзади вплотную — %d, в 4 впереди — %d",
+                          spear.size() > 0 && spear[0], spear.size() > 1 && spear[1],
+                          fist.size() > 0 && fist[0], fist.size() > 1 && fist[1]);
+            check(spear.size() == 2 && spear[0] && !spear[1] && fist.size() == 2 && fist[0] && !fist[1], m);
+        }
+    }
+    jobs::gJobs.stop();
+}

@@ -304,6 +304,7 @@ void testAttacksAnnounceThemselves();
 void testWeaponsSwingDifferently();
 void testHitsHaveWeight();
 void testGuardBlocksParriesAndBreaks();
+void testFinisherFormsByWeapon();
 void testHitsLeaveAMark();
 void testYouCanSeeWhoYouFight();
 void testHudWasFinallyLookedAt();
@@ -674,6 +675,7 @@ int main(int argc, char** argv) {
     RUN(testWeaponsSwingDifferently);
     RUN(testHitsHaveWeight);
     RUN(testGuardBlocksParriesAndBreaks);
+    RUN(testFinisherFormsByWeapon);
     RUN(testHitsLeaveAMark);
     RUN(testYouCanSeeWhoYouFight);
     RUN(testHudWasFinallyLookedAt);

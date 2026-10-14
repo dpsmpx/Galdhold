@@ -4,9 +4,15 @@
  */
 #pragma once
 #include "../core/types.h"
+#include <glm/glm.hpp>
 #include <algorithm>
 
+namespace platform { class Assets; }
+namespace data { class Errors; }
+
 namespace combat {
+
+struct WeaponDef;
 
 constexpr i32 RESONANCE_MAX_STACKS  = 5;
 constexpr f32 RESONANCE_MAX         = 100.f;
@@ -68,5 +74,50 @@ struct ResonanceState {
         return inStack / perStack;
     }
 };
+
+/// Форма финишера — по семейству оружия (ROADMAP «Резонанс — главная
+/// механика», раздел 9: у каждого оружия свой характер высвобождения).
+/// Семейство — форма удара оружия (`shape` в weapons.toml): разрез
+/// меча, удар топора сверху, выпад копья, тычок кинжала и кулака; у
+/// стрелкового и магического — всплеск вокруг.
+enum class FinisherForm : u8 { Burst = 0, Sweep, Smash, Lance, Flurry, Count };
+
+/// Числа формы — content/finishers.toml (DECISIONS Р8). Зона удара —
+/// шар радиуса reach с центром в ahead блоках перед героем; arc —
+/// сектор перед ним, градусы (360 — во все стороны); width > 0 —
+/// вместо шара полоса вдоль взгляда длиной reach и полушириной width.
+struct FinisherDef {
+    f32  ahead  = 0.f;
+    f32  reach  = 0.f;
+    f32  arc    = 360.f;
+    f32  width  = 0.f;
+    f32  damage = 1.f;     ///< множитель урона формы
+    f32  push   = 0.f;     ///< толчок от места удара (у полосы — вперёд)
+    f32  lift   = 0.f;     ///< толчок вверх
+    f32  shake  = 0.f;     ///< толчок камеры
+    bool ground = false;   ///< бьёт в землю: комья из-под места удара
+    u32  color  = 0xFFFFFFFFu;
+};
+
+/// Форма финишера оружия: по стилю (не ближний бой — всплеск) и форме
+/// удара.
+FinisherForm finisherFormOf(const WeaponDef& w);
+const FinisherDef& finisherDef(FinisherForm f);
+
+/// Прочитать content/finishers.toml: у каждой формы — свой раздел. При
+/// ошибке остаются прежние числа (до первого чтения — нули: финишер
+/// никого не задевает).
+bool loadFinishers(const platform::Assets& assets, data::Errors& err);
+
+/// Задета ли формой цель с центром `target` и радиусом `targetR`: бьют
+/// из `origin`, лицом по `forward` (по горизонтали, единичный).
+bool finisherReaches(const FinisherDef& d, const glm::vec3& origin, const glm::vec3& forward,
+                     const glm::vec3& target, f32 targetR);
+
+/// Откуда форма бьёт: середина зоны — для толчка и вспышки.
+inline glm::vec3 finisherCenter(const FinisherDef& d, const glm::vec3& origin,
+                                const glm::vec3& forward) {
+    return origin + forward * d.ahead;
+}
 
 } // namespace combat

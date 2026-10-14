@@ -16,7 +16,8 @@ namespace content {
 /// растений и их модели (render::registerFloraContent), звуки
 /// (audio::registerSoundBank). Файлами TOML из ассетов (`content/…`,
 /// на Android — из APK, на компьютере — с диска) — то, что правится
-/// без компиляции: оружие (content/weapons.toml), вещи интерьеров
+/// без компиляции: оружие (content/weapons.toml) и формы финишера
+/// по нему (content/finishers.toml), вещи интерьеров
 /// (content/props.toml), предметы (content/items.toml), рецепты
 /// (content/recipes.toml), книги (content/books.toml), виды мобов
 /// (content/mobs.toml), добыча с них (content/loot.toml),

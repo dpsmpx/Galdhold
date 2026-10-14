@@ -5,6 +5,7 @@
 #include "content.h"
 #include "../audio/sound_registry.h"
 #include "../books/book.h"
+#include "../combat/resonance.h"
 #include "../combat/weapon.h"
 #include "../config/localization.h"
 #include "../crafting/recipe.h"
@@ -33,6 +34,7 @@ bool registerAll(const platform::Assets& assets) {
     // Оружие — первым: предметы, мобы и жители ссылаются на него по
     // имени; предметы — до всего, что ссылается на них по ключу.
     combat::WeaponRegistry::load(assets, err);
+    combat::loadFinishers(assets, err);
     // Вещи интерьеров сверяются с блоками — после них.
     world::PropRegistry::load(assets, err);
     items::ItemRegistry::load(assets, err);

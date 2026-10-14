@@ -3,7 +3,13 @@
  * @brief Бой: урон, оружие, зачарования, система «Резонанс», статусы.
  */
 #include "resonance.h"
+#include "weapon.h"
+#include "../core/log.h"
+#include "../data/toml.h"
 #include <algorithm>
+#include <array>
+#include <cmath>
+#include <utility>
 
 namespace combat {
 
@@ -88,6 +94,96 @@ f32 ResonanceState::consumeFinisher() {
     comboCounter = 0;
 
     return mult;
+}
+
+// ============================================================
+// Формы финишера
+// ============================================================
+namespace {
+
+std::array<FinisherDef, (usize)FinisherForm::Count>& mutableFinishers() {
+    static std::array<FinisherDef, (usize)FinisherForm::Count> defs{};
+    return defs;
+}
+
+/// Разделы файла — по формам, в порядке FinisherForm.
+constexpr const char* FORM_KEYS[(usize)FinisherForm::Count] = { "burst", "slash", "chop", "thrust",
+                                                               "stab" };
+
+} // namespace
+
+FinisherForm finisherFormOf(const WeaponDef& w) {
+    if (w.style != AttackStyle::Melee) return FinisherForm::Burst;
+    switch (w.shape) {
+        case anim::AttackShape::Slash:  return FinisherForm::Sweep;
+        case anim::AttackShape::Chop:   return FinisherForm::Smash;
+        case anim::AttackShape::Thrust: return FinisherForm::Lance;
+        case anim::AttackShape::Stab:   return FinisherForm::Flurry;
+        default:                        return FinisherForm::Burst;
+    }
+}
+
+const FinisherDef& finisherDef(FinisherForm f) {
+    const usize i = (usize)f < (usize)FinisherForm::Count ? (usize)f : 0;
+    return mutableFinishers()[i];
+}
+
+bool loadFinishers(const platform::Assets& assets, data::Errors& err) {
+    const usize before = err.count();
+    data::Document doc;
+    if (!doc.load(assets, "content/finishers.toml", err)) return false;
+    data::Table root = doc.root();
+
+    std::array<FinisherDef, (usize)FinisherForm::Count> defs{};
+    for (usize i = 0; i < defs.size(); ++i) {
+        data::Table t = root.table(FORM_KEYS[i], err);
+        if (!t.valid()) continue;
+        FinisherDef& d = defs[i];
+        d.ahead  = t.number("ahead", 0.f, err);
+        d.reach  = t.number("reach", err);
+        d.arc    = t.number("arc", 360.f, err);
+        d.width  = t.number("width", 0.f, err);
+        d.damage = t.number("damage", 1.f, err);
+        d.push   = t.number("push", 0.f, err);
+        d.lift   = t.number("lift", 0.f, err);
+        d.shake  = t.number("shake", 0.f, err);
+        d.ground = t.boolean("ground", false, err);
+        d.color  = t.color("color", err);
+        if (!(d.reach > 0.f && d.reach <= 12.f)) t.fail(err, "reach", "дальность — больше 0 и не больше 12");
+        if (!(d.ahead >= 0.f && d.ahead <= d.reach)) t.fail(err, "ahead", "от 0 до reach");
+        if (!(d.arc >= 30.f && d.arc <= 360.f)) t.fail(err, "arc", "сектор — от 30 до 360 градусов");
+        if (!(d.width >= 0.f && d.width <= 3.f)) t.fail(err, "width", "полуширина — от 0 до 3");
+        if (d.width > 0.f && (d.arc < 360.f || d.ahead > 0.f))
+            t.fail(err, "width", "полоса — вдоль взгляда от героя: без arc и ahead");
+        if (!(d.damage > 0.f && d.damage <= 3.f)) t.fail(err, "damage", "множитель — больше 0 и не больше 3");
+        if (!(d.push >= 0.f && d.lift >= 0.f && d.shake >= 0.f && d.shake <= 1.5f))
+            t.fail(err, "push", "толчки — не меньше нуля, камера — не больше 1,5");
+        t.finish(err);
+    }
+    root.finish(err);
+
+    const bool ok = err.count() == before;
+    if (ok) mutableFinishers() = defs;
+    LOGI("Финишеры: из %s%s", doc.name().c_str(), ok ? "" : " — с ошибками, прежние числа");
+    return ok;
+}
+
+bool finisherReaches(const FinisherDef& d, const glm::vec3& origin, const glm::vec3& forward,
+                     const glm::vec3& target, f32 targetR) {
+    const glm::vec3 rel = target - origin;
+    if (d.width > 0.f) {
+        // Полоса вдоль взгляда: от героя вперёд на reach.
+        const f32 along = glm::dot(rel, forward);
+        if (along < -targetR || along > d.reach + targetR) return false;
+        return glm::length(rel - forward * along) <= d.width + targetR;
+    }
+    if (glm::length(target - finisherCenter(d, origin, forward)) > d.reach + targetR) return false;
+    if (d.arc >= 360.f) return true;
+    // Сектор перед героем; кто вплотную — задет с любой стороны.
+    glm::vec3 flat{ rel.x, 0.f, rel.z };
+    const f32 len = glm::length(flat);
+    if (len <= targetR + 0.5f) return true;
+    return glm::dot(flat / len, forward) >= std::cos(d.arc * 0.5f * 0.01745329252f);
 }
 
 } // namespace combat
