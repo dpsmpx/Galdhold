@@ -42,41 +42,51 @@ bool plantBox(FloraKind kind, f32& half, f32& height) {
 
 bool ChunkManager::plantOnRay(const glm::vec3& origin, const glm::vec3& dir, f32 maxDist,
                               PlantWant want, PlantHit& hit) const {
+    // Зовётся каждый такт (цель добычи, подсказка «Сорвать»), а в
+    // чанке сотни записей: список не копируется. Под замком чанка —
+    // только коробки; стоит ли растение (воксели, свои замки) — после,
+    // у тех немногих, что задел луч, от ближнего.
+    dbg::Scope scope(dbg::PlantRayMs);
     const glm::vec3 end = origin + dir * maxDist;
     const i32 cx0 = (i32)std::floor((std::min(origin.x, end.x) - 1.f) / (f32)CHUNK_SIZE);
     const i32 cx1 = (i32)std::floor((std::max(origin.x, end.x) + 1.f) / (f32)CHUNK_SIZE);
     const i32 cz0 = (i32)std::floor((std::min(origin.z, end.z) - 1.f) / (f32)CHUNK_SIZE);
     const i32 cz1 = (i32)std::floor((std::max(origin.z, end.z) + 1.f) / (f32)CHUNK_SIZE);
-    bool found = false;
-    f32 best = maxDist;
-    // Копия списка: варианты записей правит сбор (editFlora), а
-    // проверка ниже читает воксели и сама берёт замки чанков.
-    static thread_local std::vector<FloraInstance> flora;
+    struct Candidate {
+        f32            t;
+        FloraInstance  f;
+        i32            bx, bz;
+    };
+    static thread_local std::vector<Candidate> cands;
+    cands.clear();
     for (i32 cz = cz0; cz <= cz1; ++cz)
         for (i32 cx = cx0; cx <= cx1; ++cx) {
-            if (!floraOf({ cx, cz }, flora)) continue;
             const i32 bx = cx * CHUNK_SIZE, bz = cz * CHUNK_SIZE;
-            for (const FloraInstance& f : flora) {
+            forEachFlora({ cx, cz }, [&](const FloraInstance& f) {
                 f32 half = 0.f, height = 0.f;
-                if (!plantBox(f.kind, half, height) || !want(f.kind, f.variant)) continue;
+                if (!plantBox(f.kind, half, height) || !want(f.kind, f.variant)) return;
                 const glm::vec3 lo{ (f32)(bx + f.lx) + 0.5f - half, (f32)f.y,
                                     (f32)(bz + f.lz) + 0.5f - half };
                 const glm::vec3 hi{ lo.x + 2.f * half, lo.y + height, lo.z + 2.f * half };
-                const f32 t0 = physics::rayBox(origin, dir, lo, hi, best);
-                if (t0 < 0.f) continue;
-                // Сорванное, вскопанное и застроенное место растение уже
-                // не держит.
-                const auto voxel = [&](i32 x, i32 y, i32 z) { return getVoxel(bx + x, y, bz + z); };
-                if (!floraStillStands(f, voxel)) continue;
-                found = true;
-                best = t0;
-                hit.cell = { bx + f.lx, f.y, bz + f.lz };
-                hit.dist = t0;
-                hit.kind = f.kind;
-                hit.variant = f.variant;
-            }
+                const f32 t0 = physics::rayBox(origin, dir, lo, hi, maxDist);
+                if (t0 >= 0.f) cands.push_back({ t0, f, bx, bz });
+            });
         }
-    return found;
+    // Равные — в порядке обхода: тот же ответ на том же мире.
+    std::stable_sort(cands.begin(), cands.end(),
+                     [](const Candidate& a, const Candidate& b) { return a.t < b.t; });
+    for (const Candidate& c : cands) {
+        // Сорванное, вскопанное и застроенное место растение уже не
+        // держит.
+        const auto voxel = [&](i32 x, i32 y, i32 z) { return getVoxel(c.bx + x, y, c.bz + z); };
+        if (!floraStillStands(c.f, voxel)) continue;
+        hit.cell    = { c.bx + c.f.lx, c.f.y, c.bz + c.f.lz };
+        hit.dist    = c.t;
+        hit.kind    = c.f.kind;
+        hit.variant = c.f.variant;
+        return true;
+    }
+    return false;
 }
 
 bool ChunkManager::bushOnRay(const glm::vec3& origin, const glm::vec3& dir, f32 maxDist,

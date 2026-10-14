@@ -612,6 +612,7 @@ Page gameplay(const Inputs& in) {
     tk.rows.push_back(row("Combat", fmtStream(s[SimCombatMs], true)));
     tk.rows.push_back(row("Progress+quests", fmtStream(s[SimProgressMs], true)));
     tk.rows.push_back(row("World+weather", fmtStream(s[SimWorldMs], true)));
+    tk.rows.push_back(row("Plant ray (per call)", fmtStream(s[PlantRayMs], true)));
     tk.rows.push_back(row("Save", fmtEvent(s[SaveMs], in.now, " ms")));
     p.sections.push_back(std::move(tk));
 

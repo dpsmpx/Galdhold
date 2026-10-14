@@ -299,6 +299,20 @@ public:
     /// меширования. false — чанк не построен.
     bool floraOf(ChunkCoord coord, std::vector<FloraInstance>& out) const;
 
+    /// То же без копии: fn(const FloraInstance&) — по каждой записи
+    /// построенного чанка, под разделяемым замком его вокселей. В fn
+    /// нельзя трогать воксели и замки мира — замок держится. Нужен
+    /// тому, кто спрашивает каждый такт и берёт из сотен записей
+    /// единицы (луч взгляда). false — чанк не построен.
+    template <class Fn>
+    bool forEachFlora(ChunkCoord coord, Fn&& fn) const {
+        const std::shared_ptr<Chunk> c = findChunk(coord.x, coord.z);
+        if (!c || !c->generated.load(std::memory_order_acquire)) return false;
+        std::shared_lock lk(c->voxelMutex);
+        for (const FloraInstance& f : c->flora) fn(f);
+        return true;
+    }
+
     void setFloraModifyCallback(FloraModifyCallback cb) {
         std::lock_guard lk(callbackMtx_);
         floraModifyCb_ = std::move(cb);
