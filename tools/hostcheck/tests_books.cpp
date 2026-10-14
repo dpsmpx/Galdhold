@@ -31,7 +31,7 @@ struct RussianForTest {
 void testBooks() {
     group("книги: из файла и собранные кодом, библиотека, прилавок");
     const RussianForTest ru;
-    char m[192];
+    char m[320];
 
     // ---- 1. Книга рецептов описана файлом и знает свой предмет ----
     const books::BookDef& def = books::bookRegistry().get(books::BOOK_RECIPES);
