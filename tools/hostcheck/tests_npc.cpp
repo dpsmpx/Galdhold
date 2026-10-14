@@ -2866,6 +2866,14 @@ void testMobRoles() {
     const glm::vec3 dummyAt{ 8.5f, (f32)F, 8.5f };
     const f32 dt = 1.f / 60.f;
     char m[260];
+    // Чучело — не участник: 0,15 с неуязвимости после пропущенного
+    // удара участнику снимает восстановление (progression::
+    // tickProgression), а у чучела его нет. Снимаем сами, каждый такт,
+    // как игра, — иначе засчитывался бы только первый укус.
+    auto restDummy = [&](ecs::Registry& reg, ecs::Entity d) {
+        if (auto* h = reg.get<ecs::Health>(d); h && h->invulnTime > 0.f)
+            h->invulnTime = std::max(0.f, h->invulnTime - dt);
+    };
 
     // Бой одной твари с неподвижным чучелом: `each` — каждый такт.
     auto fight = [&](u16 mob, f32 dist, f32 secs, auto&& each) {
@@ -2878,6 +2886,7 @@ void testMobRoles() {
             mobs::updateMobs(world, reg, sim::one({ dummy, dtf->position }), dt);
             combat::updateProjectiles(world, reg, dt);
             combat::tickStatuses(reg, dt);
+            restDummy(reg, dummy);
             each(reg, w, dummy, (f32)i * dt);
         }
         return true;
@@ -3164,6 +3173,7 @@ void testMobRoles() {
                 mobs::updateMobs(world, reg, sim::one({ dummy, dummyAt }), dt);
                 combat::updateProjectiles(world, reg, dt);
                 combat::tickStatuses(reg, dt);
+                restDummy(reg, dummy);
                 const auto* ai = reg.get<mobs::MobAI>(a);
                 if (r.firstDrawAt < 0.f && ai && ai->swing.winding()) r.firstDrawAt = t;
                 const usize pool = reg.pool<combat::Projectile>().size();
@@ -3242,6 +3252,7 @@ void testMobRoles() {
             const glm::vec3 look = lookAt(reg.get<ecs::Transform>(w)->position);
             mobs::updateMobs(world, reg, sim::one({ dummy, dummyAt, look }), dt);
             combat::tickStatuses(reg, dt);
+            restDummy(reg, dummy);
             each(reg, w, dummy, (f32)i * dt);
         }
         return true;
@@ -3451,6 +3462,7 @@ void testMobRoles() {
         for (int i = 0; i < 60 * 10; ++i) {
             mobs::updateMobs(world, reg, sim::one({ dummy, dummyAt }), dt);
             combat::tickStatuses(reg, dt);
+            restDummy(reg, dummy);
             u32 attacking = 0;
             auto& ais = reg.pool<mobs::MobAI>();
             for (usize k = 0; k < ais.size(); ++k) {
