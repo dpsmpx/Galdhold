@@ -124,6 +124,18 @@ CombatStyle readStyle(data::Table& t, data::Errors& err) {
                                 "от 0 до 40 в секунду", err);
     s.guardOpen    = roleNumber(t, "guard_open", R::Fencer, r, s.guardOpen, 0.2f, 2.f,
                                 "от 0.2 до 2 секунд", err);
+    s.keepMin      = roleNumber(t, "keep_min", R::Archer, r, s.keepMin, 3.f, 10.f,
+                                "от 3 до 10 блоков", err);
+    s.keepMax      = roleNumber(t, "keep_max", R::Archer, r, s.keepMax, 6.f, 20.f,
+                                "от 6 до 20 блоков", err);
+    if (r == R::Archer && s.keepMax < s.keepMin + 2.f) {
+        t.fail(err, "keep_max", "не меньше keep_min + 2");
+        s.keepMax = s.keepMin + 2.f;
+    }
+    s.shotSpeed    = roleNumber(t, "shot_speed", R::Archer, r, s.shotSpeed, 10.f, 40.f,
+                                "от 10 до 40 блоков в секунду", err);
+    s.shotCooldown = roleNumber(t, "shot_cooldown", R::Archer, r, s.shotCooldown, 0.5f, 5.f,
+                                "от 0.5 до 5 секунд", err);
     return s;
 }
 

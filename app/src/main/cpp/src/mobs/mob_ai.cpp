@@ -8,6 +8,7 @@
 #include "../combat/components.h"
 #include "../combat/status_effects.h"
 #include "../combat/guard.h"
+#include "../combat/projectile.h"
 #include "../progression/progression.h"
 #include "../items/item_pickup.h"
 #include "../items/loot_table.h"
@@ -206,6 +207,41 @@ void mobAttackPlayer(ecs::Registry& reg, ecs::Entity attacker,
     dmg.sourceEntity = (u32)attacker;
     dmg.targetEntity = (u32)target;
     combat::applyDamage(reg, target, dmg);
+}
+
+/// Выстрел лучника: стрела из-под глаз в середину цели, с поправкой
+/// на падение — та же тяжесть, что у стрел игрока (combat::Projectile).
+/// Стрела — снаряд враждебной стороны: её принимает защита цели.
+void mobShoot(ecs::Registry& reg, ecs::Entity shooter, const MobDef& def,
+              const glm::vec3& from, const glm::vec3& targetPos)
+{
+    constexpr f32 ARROW_GRAVITY = 9.8f;
+    const glm::vec3 origin = from + glm::vec3(0.f, def.eyeHeight * 0.9f, 0.f);
+    glm::vec3 aim = targetPos + glm::vec3(0.f, 1.0f, 0.f);
+    const f32 dist = glm::length(aim - origin);
+    const f32 t = dist / std::max(1.f, def.style.shotSpeed);
+    aim.y += 0.5f * ARROW_GRAVITY * t * t;
+    glm::vec3 dir = aim - origin;
+    const f32 len = glm::length(dir);
+    if (len < 1e-3f) return;
+    dir /= len;
+
+    combat::ProjectileSpawnParams p;
+    p.weaponId     = def.weaponId;
+    p.origin       = origin + dir * 0.6f;
+    p.direction    = dir;
+    p.ownerEntity  = (u32)shooter;
+    p.ownerFaction = combat::Faction::Hostile;
+    p.damage.amount       = def.attackDamage;
+    p.damage.type         = combat::DamageType::Physical;
+    p.damage.sourceEntity = (u32)shooter;
+    p.speed       = def.style.shotSpeed;
+    p.gravity     = ARROW_GRAVITY;
+    p.lifeTime    = 3.f;
+    p.colorRGBA   = 0xC0A080FF;
+    p.scale       = 0.15f;
+    combat::spawnProjectile(reg, p);
+    audio::events().arrowShoot(origin);
 }
 
 } // namespace
@@ -666,6 +702,30 @@ void updateMobs(world::ChunkManager& world,
                         break;
                     }
                 }
+                // Лучник: вплотную отходит; на своей дистанции и видя
+                // цель — натягивает лук (Attack); дальше или за
+                // укрытием — подходит, как все.
+                if (style.role == CombatRole::Archer) {
+                    if (distToPlayer < style.keepMin) {
+                        glm::vec3 away = pos - targetPos; away.y = 0.f;
+                        const f32 len = glm::length(away);
+                        if (len > 0.05f) {
+                            away /= len;
+                            vel->linear.x = away.x * def.walkSpeed * speedMult;
+                            vel->linear.z = away.z * def.walkSpeed * speedMult;
+                        }
+                        break;
+                    }
+                    if (distToPlayer <= style.keepMax &&
+                        hasLOS(world, pos + glm::vec3(0, def.eyeHeight, 0),
+                               targetPos + glm::vec3(0, 1.f, 0))) {
+                        vel->linear.x *= std::exp(-8.f * dt);
+                        vel->linear.z *= std::exp(-8.f * dt);
+                        agent->state = AIAgent::Attack;
+                        ai->stateTime = 0.f;
+                        break;
+                    }
+                }
                 // Группа: бить одну цель одновременно могут не больше
                 // GROUP_MAX_ATTACKERS; остальные — и тот, кто держит
                 // дистанцию, пока бьются другие, — ждут на кольце.
@@ -822,7 +882,17 @@ void updateMobs(world::ChunkManager& world,
                 // удара, и тварь бьёт воздух. Раньше урон приходил в
                 // тот же кадр, когда истекал откат, — отойти было
                 // физически не от чего.
-                if (swingStruck) {
+                const bool archer = style.role == CombatRole::Archer;
+                // Видит ли лучник цель — нужно только ему.
+                const bool sees = archer &&
+                    hasLOS(world, pos + glm::vec3(0, def.eyeHeight, 0),
+                           targetPos + glm::vec3(0, 1.f, 0));
+                if (swingStruck && archer) {
+                    // Лук натянут — стрела, если цель видна; за
+                    // укрытием — тетиву отпускает вхолостую.
+                    if (sees) mobShoot(reg, e, def, pos, targetPos);
+                    ai->attackCooldown = style.shotCooldown;
+                } else if (swingStruck) {
                     const f32 reach = ai->swingIsSlam
                                     ? def.slamRadius
                                     : def.attackRange + 0.4f;
@@ -870,9 +940,10 @@ void updateMobs(world::ChunkManager& world,
                     // достаёшь, незачем: теперь промах означает, что
                     // цель УШЛА из-под удара, а не что тварь машет в
                     // пустоту от нечего делать.
-                    const f32 reach = slam ? def.slamRadius
-                                           : def.attackRange + 0.4f;
-                    if (distToPlayer < reach) {
+                    const f32 reach = slam   ? def.slamRadius
+                                    : archer ? style.keepMax + 2.f
+                                             : def.attackRange + 0.4f;
+                    if (distToPlayer < reach && (!archer || sees)) {
                         ai->swingIsSlam = slam;
                         if (slam) {
                             ai->slamCounter = 0;
@@ -896,7 +967,12 @@ void updateMobs(world::ChunkManager& world,
                 // догонять, а не стоять до истечения полутора секунд.
                 // Пока замах идёт, тварь стои́т: удар начат, и
                 // доводить его она обязана с места.
-                if (!ai->swing.busy() && distToPlayer > def.attackRange) {
+                // Лучник уходит из выстрела, когда цель вышла из его
+                // дистанции или за укрытие.
+                const bool leave = archer
+                    ? (distToPlayer > style.keepMax + 2.f || distToPlayer < style.keepMin - 1.f || !sees)
+                    : distToPlayer > def.attackRange;
+                if (!ai->swing.busy() && leave) {
                     agent->state = AIAgent::Chase;
                     ai->stateTime = 0.f;
                     ai->repathCooldown = 0.f;

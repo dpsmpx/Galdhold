@@ -3119,6 +3119,95 @@ void testMobRoles() {
               "финишер игрока помечен ударом, который защита не держит");
     }
 
+    // ---- 5. Скелет — лучник: дистанция, натяжение, стрела ----
+    {
+        const mobs::MobDef& skel = mr.get(mobs::MOB_SKELETON);
+        const mobs::CombatStyle& st = skel.style;
+        check(st.role == CombatRole::Archer && st.keepMin >= 6.f && st.keepMax <= 12.f,
+              "скелет — лучник, держит 6–12 блоков");
+
+        struct Shots {
+            u32 arrows = 0, hits = 0, blocked = 0;
+            f32 firstDrawAt = -1.f, firstArrowAt = -1.f, endDist = 0.f;
+        };
+        // Лучник в `dist` блоках от чучела; `guard` — чучело держит
+        // защиту к нему лицом; `wall` — стена между ними.
+        auto shoot = [&](f32 dist, bool guard, bool wall, f32 secs) {
+            Shots r;
+            const i32 wx = (i32)std::floor(dummyAt.x) + 3;
+            auto setWall = [&](u16 b) {
+                for (i32 z = (i32)dummyAt.z - 12; z <= (i32)dummyAt.z + 12; ++z)
+                    for (i32 y = F; y < F + 4; ++y) world.setVoxel(wx, y, z, b);
+            };
+            if (wall) setWall(world::STONE);
+            ecs::Registry reg;
+            const ecs::Entity dummy = makeDummy(reg, dummyAt);
+            if (guard) {
+                combat::GuardState g;
+                g.up = true; g.raisedFor = 1.f; g.facing = { 1.f, 0.f, 0.f }; g.parryKnown = false;
+                reg.add(dummy, g);
+                reg.add(dummy, ecs::Stamina{ 1000.f, 1000.f, 0.f });
+            }
+            const ecs::Entity a = mobs::spawnMob(world, reg, mobs::MOB_SKELETON,
+                                                 dummyAt + glm::vec3(dist, 0.f, 0.f), 0);
+            if (!a.valid()) { if (wall) setWall(world::AIR); return r; }
+            f32 lastHp = 1000.f;
+            usize lastPool = 0;
+            for (int i = 0; i < (int)(secs / dt); ++i) {
+                const f32 t = (f32)i * dt;
+                mobs::updateMobs(world, reg, sim::one({ dummy, dummyAt }), dt);
+                combat::updateProjectiles(world, reg, dt);
+                combat::tickStatuses(reg, dt);
+                const auto* ai = reg.get<mobs::MobAI>(a);
+                if (r.firstDrawAt < 0.f && ai && ai->swing.winding()) r.firstDrawAt = t;
+                const usize pool = reg.pool<combat::Projectile>().size();
+                if (pool > lastPool) { r.arrows += (u32)(pool - lastPool); if (r.firstArrowAt < 0.f) r.firstArrowAt = t; }
+                lastPool = pool;
+                const f32 hpNow = reg.get<ecs::Health>(dummy)->current;
+                if (hpNow < lastHp) ++r.hits;
+                lastHp = hpNow;
+                if (auto* g = reg.get<combat::GuardState>(dummy))
+                    if (g->takeResult() == combat::GuardResult::Blocked) ++r.blocked;
+            }
+            glm::vec3 d = reg.get<ecs::Transform>(a)->position - dummyAt; d.y = 0.f;
+            r.endDist = glm::length(d);
+            if (wall) setWall(world::AIR);
+            return r;
+        };
+
+        const Shots open = shoot(9.f, false, false, 5.f);
+        std::snprintf(m, sizeof(m), "лучник в 9 блоках: натягивает с %.2f с, первая стрела на %.2f с, "
+                      "стрел %u, попаданий %u", (double)open.firstDrawAt, (double)open.firstArrowAt,
+                      open.arrows, open.hits);
+        check(open.firstDrawAt >= 0.f && open.firstArrowAt >= open.firstDrawAt + skel.windupTime - 0.05f &&
+              open.arrows >= 2 && open.hits >= 1, m);
+
+        const Shots close = shoot(2.5f, false, false, 4.f);
+        std::snprintf(m, sizeof(m), "лучник вплотную (2,5 блока): за 4 с отошёл на %.1f блока",
+                      (double)close.endDist);
+        check(close.endDist >= st.keepMin - 1.f, m);
+
+        const Shots far = shoot(18.f, false, false, 6.f);
+        std::snprintf(m, sizeof(m), "лучник в 18 блоках: подошёл на %.1f, стрел %u",
+                      (double)far.endDist, far.arrows);
+        check(far.endDist <= st.keepMax + 1.f && far.arrows >= 1, m);
+
+        const Shots cover = shoot(9.f, false, true, 2.f);
+        std::snprintf(m, sizeof(m), "цель за стеной: стрел за 2 с — %u", cover.arrows);
+        check(cover.arrows == 0, m);
+
+        const Shots shield = shoot(9.f, true, false, 5.f);
+        std::snprintf(m, sizeof(m), "защита к лучнику: стрел %u, принято защитой %u",
+                      shield.arrows, shield.blocked);
+        check(shield.arrows >= 1 && shield.blocked >= 1, m);
+
+        Shots plain;
+        withoutRole(mobs::MOB_SKELETON, [&] { plain = shoot(9.f, false, false, 3.f); });
+        std::snprintf(m, sizeof(m), "скелет без роли: стрел %u — сверка, что проверка может упасть",
+                      plain.arrows);
+        check(plain.arrows == 0, m);
+    }
+
     jobs::gJobs.stop();
 }
 
