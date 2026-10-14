@@ -65,7 +65,9 @@ LootTable readDrops(data::Table& t, FloraKind kind, data::Errors& err) {
             le.itemId = GatheringDef::FLOWER;
         } else {
             le.itemId = itemByKey(item);
-            if (le.itemId == ITEM_NONE)
+            // Нет поля item — о нём уже сказал разбор записи: второй раз
+            // не повторяем.
+            if (le.itemId == ITEM_NONE && !item.empty())
                 e.fail(err, "item", "«" + item + "» — такого предмета нет (или подстановка не к месту)");
         }
         table.entries.push_back(le);
@@ -83,12 +85,13 @@ u16 substitute(u16 itemId, u8 variant) {
     return itemId;
 }
 
-/// Обязательное число больше нуля: нет поля — одна ошибка, «нет поля»,
-/// а не две.
+/// Обязательное число больше нуля. Одна ошибка на поле: нет поля или
+/// не число — о том уже сказал разбор, «больше нуля» второй раз не
+/// повторяем.
 f32 positive(data::Table& t, const char* key, const char* what, data::Errors& err) {
-    const bool has = t.has(key);
+    const usize before = err.count();
     const f32 v = t.number(key, err);
-    if (has && !(v > 0.f)) t.fail(err, key, what);
+    if (err.count() == before && !(v > 0.f)) t.fail(err, key, what);
     return v;
 }
 

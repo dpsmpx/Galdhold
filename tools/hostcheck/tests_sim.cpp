@@ -1877,6 +1877,27 @@ void testContentFiles() {
         }
         check(mob && chance, "названы чужой вид и невозможный шанс");
 
+        // Запись добычи: отрицательный min — ошибка на min (в u16 он стал
+        // бы 65535 и прошёл бы); max сверх предела стопки — на max; без
+        // max — ровно min; у каждой ошибки — одно сообщение.
+        mem.text = "[wolf]\ndrops = [ { item = \"bone\", min = -2 }, { item = \"bone\", min = 2, max = 70000 },"
+                   " { item = \"bone\", min = 3 } ]\n";
+        data::Errors cerr;
+        check(!items::LootRegistry::load(mem, cerr), "добыча с плохими числами не проходит");
+        u32 minErr = 0, maxErr = 0, other = 0;
+        for (const std::string& e : cerr.list()) {
+            if (e.find("[wolf.drops 1] min") != std::string::npos) ++minErr;
+            else if (e.find("[wolf.drops 2] max") != std::string::npos) ++maxErr;
+            else ++other;
+        }
+        char m[160];
+        std::snprintf(m, sizeof(m), "ошибки записи добычи: на min — %u, на max — %u, прочих — %u",
+                      minErr, maxErr, other);
+        check(minErr == 1 && maxErr == 1 && other == 0, m);
+        const items::LootTable& wl = items::loot().get(mobs::MOB_WOLF);
+        check(wl.entries.size() == 3 && wl.entries[2].minCount == 3 && wl.entries[2].maxCount == 3,
+              "без max — ровно min");
+
         const platform::DirAssets gameData({ "app/src/main/data" });
         data::Errors again;
         check(crafting::RecipeRegistry::load(gameData, again) &&

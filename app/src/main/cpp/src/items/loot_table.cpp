@@ -51,8 +51,12 @@ LootEntry readLootEntry(data::Table& e, std::string& item, data::Errors& err) {
     const i64 hi = e.integer("max", lo, err);
     le.chance      = e.number("chance", 1.f, err);
     le.rarityBonus = e.number("rarity_bonus", 0.f, err);
-    if (lo < 1 || hi < lo || hi > 0xFFFF)
-        e.fail(err, "max", "сколько — от min до max, и хотя бы одна штука");
+    // Плохое число называется своим полем: min меньше одной штуки — на
+    // min, max меньше min или больше предела стопки — на max.
+    if (lo < 1)
+        e.fail(err, "min", "хотя бы одна штука");
+    else if (hi < lo || hi > 0xFFFF)
+        e.fail(err, "max", "от min до 65535");
     else
         le.minCount = (u16)lo, le.maxCount = (u16)hi;
     if (!(le.chance > 0.f && le.chance <= 1.f))

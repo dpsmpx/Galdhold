@@ -4656,20 +4656,23 @@ void testGathering() {
             "[cut.bush]\ndrops = [ { item = \"stick\" } ]\n"
             "[cut.dry_bush]\ndrops = [ { item = \"stick\" } ]\n"
             "[cut.berry_bush]\ndrops = [ { item = \"stick\" } ]\n";
+        // Первая запись травы — палки, а не волокно, как в игре: подсказка
+        // «Сорвать» обязана взять её из файла.
         mem.text = "blade_seconds = 6.0\n" + common +
-                   "[pick.grass]\ndrops = [ { item = \"fiber\", min = 3, max = 3 } ]\n";
+                   "[pick.grass]\ndrops = [ { item = \"stick\", min = 3, max = 3 } ]\n";
         data::Errors err;
         check(items::loadGathering(mem, err), "файл с другими числами читается");
         std::vector<items::ItemStack> out;
         items::plantPickDrops(FloraKind::Grass, 0, out, 1);
-        const bool grass = out.size() == 1 && out[0].itemId == items::ITEM_FIBER && out[0].count == 3;
+        const bool grass = out.size() == 1 && out[0].itemId == items::ITEM_STICK && out[0].count == 3 &&
+                           items::plantPickItem(FloraKind::Grass, 0) == items::ITEM_STICK;
         out.clear();
         items::plantPickDrops(FloraKind::BerryBush, RED, out, 1);
         const bool berries = out.size() == 1 && out[0].itemId == items::ITEM_BERRY_RED && out[0].count == 5;
         const f64 D = (f64)world::DayCycle::DAY_LENGTH_SEC;
         check(grass && berries && items::gathering().bladeSeconds == 6.f &&
               items::plantRegrowSeconds(FloraKind::BerryBush, false, 77) == 4.0 * D,
-              "добыча, время на куст и срок отрастания — из файла");
+              "добыча, подсказка «Сорвать», время на куст и срок отрастания — из файла");
 
         // Ошибки файла названы, и прежние числа остаются.
         mem.text = "blade_seconds = 2.0\n" + common +
@@ -4687,6 +4690,19 @@ void testGathering() {
         mem.text = "blade_seconds = 2.0\n" + common;
         data::Errors missing;
         check(!items::loadGathering(mem, missing), "растение без раздела — ошибка: с травы ничего бы не падало");
+
+        // Одна ошибка — одно сообщение: запись без item и время не числом.
+        mem.text = "blade_seconds = \"долго\"\n" + common +
+                   "[pick.grass]\ndrops = [ { min = 2 } ]\n";
+        data::Errors once;
+        check(!items::loadGathering(mem, once), "файл без item и с временем не числом не проходит");
+        u32 itemMsgs = 0, bladeMsgs = 0;
+        for (const std::string& e : once.list()) {
+            if (e.find("item") != std::string::npos) ++itemMsgs;
+            if (e.find("blade_seconds") != std::string::npos) ++bladeMsgs;
+        }
+        std::snprintf(m, sizeof(m), "сообщений о нехватке item — %u, о blade_seconds — %u", itemMsgs, bladeMsgs);
+        check(itemMsgs == 1 && bladeMsgs == 1, m);
 
         const platform::DirAssets gameData({ "app/src/main/data" });
         data::Errors again;
