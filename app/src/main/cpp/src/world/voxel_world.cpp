@@ -803,11 +803,7 @@ bool VoxelWorld::restoreFlora(i32 wx, i32 y, i32 wz, FloraKind kind, u8 variant)
 
 bool VoxelWorld::floraOf(ChunkCoord coord, std::vector<FloraInstance>& out) const {
     out.clear();
-    const std::shared_ptr<Chunk> c = findChunk(coord.x, coord.z);
-    if (!c || !c->generated.load(std::memory_order_acquire)) return false;
-    std::shared_lock lk(c->voxelMutex);
-    out.assign(c->flora.begin(), c->flora.end());
-    return true;
+    return forEachFlora(coord, [&](const FloraInstance& f) { out.push_back(f); });
 }
 
 // ============================================================

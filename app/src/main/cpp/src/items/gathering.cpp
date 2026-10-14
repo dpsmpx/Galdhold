@@ -21,15 +21,8 @@ using world::FloraKind;
 
 namespace {
 
-GatheringDef makeDefault() {
-    GatheringDef d;
-    d.berry  = { ITEM_BERRY_RED, ITEM_BERRY_BLUE, ITEM_BERRY_YELLOW };
-    d.flower = { ITEM_FLOWER_RED, ITEM_FLOWER_YELLOW, ITEM_FLOWER_WHITE, ITEM_FLOWER_VIOLET };
-    return d;
-}
-
 GatheringDef& mutableGathering() {
-    static GatheringDef d = makeDefault();
+    static GatheringDef d;
     return d;
 }
 
@@ -63,8 +56,8 @@ bool pickableKind(FloraKind k) {
 LootTable readDrops(data::Table& t, FloraKind kind, data::Errors& err) {
     LootTable table;
     for (data::Table& e : t.tables("drops", err)) {
-        LootEntry le;
-        const std::string item = e.string("item", err);
+        std::string item;
+        LootEntry le = readLootEntry(e, item, err);
         if (item == "berries" && kind == FloraKind::BerryBush) {
             le.itemId = GatheringDef::BERRIES;
         } else if (item == "flower" && kind == FloraKind::Flowers) {
@@ -74,19 +67,28 @@ LootTable readDrops(data::Table& t, FloraKind kind, data::Errors& err) {
             if (le.itemId == ITEM_NONE)
                 e.fail(err, "item", "«" + item + "» — такого предмета нет (или подстановка не к месту)");
         }
-        le.minCount = (u16)e.integer("min", 1, err);
-        le.maxCount = (u16)e.integer("max", (i64)le.minCount, err);
-        le.chance   = e.number("chance", 1.f, err);
-        if (le.minCount < 1 || le.maxCount < le.minCount)
-            e.fail(err, "max", "сколько — от min до max, и хотя бы одна штука");
-        if (le.chance <= 0.f || le.chance > 1.f)
-            e.fail(err, "chance", "вероятность — больше 0 и не больше 1");
-        e.finish(err);
         table.entries.push_back(le);
     }
     t.finish(err);
     if (table.entries.empty()) t.fail(err, "drops", "растение без добычи");
     return table;
+}
+
+/// Предмет записи с подстановкой: ягоды куста, цветок его цвета.
+u16 substitute(u16 itemId, u8 variant) {
+    const GatheringDef& d = gathering();
+    if (itemId == GatheringDef::BERRIES) return d.berry[(usize)world::berryOf(variant)];
+    if (itemId == GatheringDef::FLOWER) return d.flower[variant & 3u];
+    return itemId;
+}
+
+/// Обязательное число больше нуля: нет поля — одна ошибка, «нет поля»,
+/// а не две.
+f32 positive(data::Table& t, const char* key, const char* what, data::Errors& err) {
+    const bool has = t.has(key);
+    const f32 v = t.number(key, err);
+    if (has && !(v > 0.f)) t.fail(err, key, what);
+    return v;
 }
 
 /// Бросить таблицу растения и подставить ягоды и цветок; одинаковое —
@@ -96,14 +98,9 @@ void rollPlant(const LootTable& t, u8 variant, bool berriesOn, std::vector<ItemS
     static thread_local std::vector<ItemStack> rolled;
     rolled.clear();
     t.roll(rolled, 1.f, key);
-    const GatheringDef& d = gathering();
     for (ItemStack s : rolled) {
-        if (s.itemId == GatheringDef::BERRIES) {
-            if (!berriesOn) continue;
-            s.itemId = d.berry[(usize)world::berryOf(variant)];
-        } else if (s.itemId == GatheringDef::FLOWER) {
-            s.itemId = d.flower[variant & 3u];
-        }
+        if (s.itemId == GatheringDef::BERRIES && !berriesOn) continue;
+        s.itemId = substitute(s.itemId, variant);
         if (s.itemId == ITEM_NONE || s.count == 0) continue;
         auto same = std::find_if(out.begin(), out.end(),
                                  [&](const ItemStack& o) { return o.itemId == s.itemId && !o.wears(); });
@@ -137,25 +134,20 @@ bool loadGathering(const platform::Assets& assets, data::Errors& err) {
     if (!doc.load(assets, "content/gathering.toml", err)) return false;
     data::Table root = doc.root();
 
-    GatheringDef d = makeDefault();
-    d.bladeSeconds = root.number("blade_seconds", err);
+    GatheringDef d;
+    d.bladeSeconds = positive(root, "blade_seconds", "время — больше нуля", err);
+    const bool hasSpread = root.has("regrow_spread");
     d.regrowSpread = root.number("regrow_spread", err);
-    if (!(d.bladeSeconds > 0.f)) root.fail(err, "blade_seconds", "время — больше нуля");
-    if (!(d.regrowSpread >= 0.f && d.regrowSpread < 0.5f))
+    if (hasSpread && !(d.regrowSpread >= 0.f && d.regrowSpread < 0.5f))
         root.fail(err, "regrow_spread", "разброс — от 0 до 0,5");
 
     data::Table rg = root.table("regrow", err);
     if (rg.valid()) {
-        d.regrowBerries = rg.number("berries", err);
-        d.regrowBush    = rg.number("bush", err);
-        d.regrowFlower  = rg.number("flower", err);
-        d.regrowGrass   = rg.number("grass", err);
-        const std::pair<const char*, f32> days[] = { { "berries", d.regrowBerries },
-                                                     { "bush", d.regrowBush },
-                                                     { "flower", d.regrowFlower },
-                                                     { "grass", d.regrowGrass } };
-        for (const auto& [k, v] : days)
-            if (!(v > 0.f)) rg.fail(err, k, "срок — больше нуля");
+        constexpr const char* DAYS = "срок — больше нуля";
+        d.regrowBerries = positive(rg, "berries", DAYS, err);
+        d.regrowBush    = positive(rg, "bush", DAYS, err);
+        d.regrowFlower  = positive(rg, "flower", DAYS, err);
+        d.regrowGrass   = positive(rg, "grass", DAYS, err);
         rg.finish(err);
     }
 
@@ -188,13 +180,15 @@ bool loadGathering(const platform::Assets& assets, data::Errors& err) {
         if (!g.valid()) continue;
         std::array<bool, (usize)FloraKind::Count> seen{};
         for (const std::string& k : g.keys()) {
+            // Сначала — прочесть: иначе finish добавил бы к ошибке ниже
+            // вторую, «такого поля схема не знает».
+            data::Table t = g.table(k, err);
             FloraKind kind{};
             if (!plantByKey(k, kind)) { g.fail(err, k, "такого растения нет"); continue; }
             if (picking ? !pickableKind(kind) : !plantCuttable(kind)) {
                 g.fail(err, k, picking ? "это растение рукой не рвут" : "это растение не срезают");
                 continue;
             }
-            data::Table t = g.table(k, err);
             if (!t.valid()) continue;
             (picking ? d.pick : d.cut)[(usize)kind] = readDrops(t, kind, err);
             seen[(usize)kind] = true;
@@ -282,9 +276,10 @@ f64 plantRegrowSeconds(FloraKind kind, bool cut, u64 key) {
 
 u16 plantPickItem(FloraKind kind, u8 variant) {
     if (!plantPickable(kind, variant)) return ITEM_NONE;
-    if (kind == FloraKind::BerryBush) return berryItem(world::berryOf(variant));
-    if (kind == FloraKind::Flowers) return flowerItem(variant);
-    return ITEM_FIBER;
+    // Первая запись раздела — главное, что даёт сорванное: подсказка
+    // не расходится с тем, что выпадет.
+    const LootTable& t = gathering().pick[(usize)kind];
+    return t.entries.empty() ? ITEM_NONE : substitute(t.entries.front().itemId, variant);
 }
 
 u16 berryItem(world::Berry b) {

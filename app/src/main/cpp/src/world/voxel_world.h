@@ -294,9 +294,9 @@ public:
     bool editFlora(i32 wx, i32 y, i32 wz, FloraKind kind, u8 variant, f64 hold, u8* old = nullptr);
     bool restoreFlora(i32 wx, i32 y, i32 wz, FloraKind kind, u8 variant);
 
-    /// Растения построенного чанка — копия, снятая под замком вокселей:
-    /// записи правит editFlora из потока игры, а читают их и задачи
-    /// меширования. false — чанк не построен.
+    /// Растения построенного чанка — копия, снятая под замком вокселей
+    /// (forEachFlora): записи правит editFlora из потока игры, а читают
+    /// их и задачи меширования. false — чанк не построен.
     bool floraOf(ChunkCoord coord, std::vector<FloraInstance>& out) const;
 
     /// То же без копии: fn(const FloraInstance&) — по каждой записи

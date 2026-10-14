@@ -4618,6 +4618,20 @@ void testGathering() {
               items::plantPickItem(FloraKind::Fern, 0) == items::ITEM_FIBER &&
               items::plantPickItem(FloraKind::BerryBush, RED_PICKED) == items::ITEM_NONE,
               "подсказка «Сорвать» называет то, что получишь");
+        // Подсказка — из того же файла, что добыча: что бы ни стояло в
+        // разделе pick, она называет то, что и правда выпадает.
+        bool hintDrops = true;
+        const std::pair<FloraKind, u8> picked[] = {
+            { FloraKind::BerryBush, RED }, { FloraKind::BerryBush, world::berryBushVariant(Berry::Blue, false) },
+            { FloraKind::Flowers, 0 }, { FloraKind::Flowers, 3 }, { FloraKind::Grass, 0 },
+            { FloraKind::TallGrass, 0 }, { FloraKind::Fern, 0 } };
+        for (const auto& [kind, variant] : picked) {
+            const u16 hint = items::plantPickItem(kind, variant);
+            out.clear();
+            for (u64 k = 0; k < 8; ++k) items::plantPickDrops(kind, variant, out, k);
+            hintDrops = hintDrops && hint != items::ITEM_NONE && count(out, hint) > 0;
+        }
+        check(hintDrops, "подсказка «Сорвать» — среди того, что сорванное даёт");
     }
 
     // ---- 2а. Числа — из content/gathering.toml (Р8): дошли до правила ----
@@ -4749,7 +4763,8 @@ void testGathering() {
         // Чужая земля: жребий ягод выпал, а ягодному кусту на песке не
         // расти — место отдаётся кусту биома, а не пустеет.
         Berry b = Berry::Red;
-        check(world::understoryKind(world::Savanna, world::SAND, 0.01f, b) == FloraKind::DryBush,
+        check(world::understoryKind(world::Savanna, world::SAND, 0.01f, b) == FloraKind::DryBush &&
+                  world::floraGroundOk(FloraKind::DryBush, world::SAND),
               "степь, песок, жребий ягод выпал — встаёт сухой куст, место не пустеет");
         check(world::understoryKind(world::Savanna, world::DRY_GRASS, 0.01f, b) ==
                   FloraKind::BerryBush && b == Berry::Yellow,
@@ -4757,6 +4772,15 @@ void testGathering() {
         check(world::understoryKind(world::Forest, world::GRASS, 0.9f, b) == FloraKind::Bush &&
                   world::understoryKind(world::Desert, world::SAND, 0.01f, b) == FloraKind::DryBush,
               "жребий не выпал или ягод в краю нет — куст биома");
+        // Генератор и правда спрашивает её: иначе проверка функции
+        // прошла бы и без него.
+        {
+            const std::string fl = stripComments(readSource("app/src/main/cpp/src/world/flora.cpp"));
+            const usize from = fl.find("void placeFlora(");
+            const usize to   = from == std::string::npos ? from : fl.find("\n}\n", from);
+            const usize call = from == std::string::npos ? from : fl.find("understoryKind(", from);
+            check(call != std::string::npos && call < to, "подлесок генератора выбирает understoryKind");
+        }
 
         // Куст с ягодами видно и издалека: ягоды есть на каждой ступени
         // детальности, а у обобранного их нет.

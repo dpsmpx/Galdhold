@@ -63,6 +63,8 @@ bool ChunkManager::plantOnRay(const glm::vec3& origin, const glm::vec3& dir, f32
         for (i32 cx = cx0; cx <= cx1; ++cx) {
             const i32 bx = cx * CHUNK_SIZE, bz = cz * CHUNK_SIZE;
             forEachFlora({ cx, cz }, [&](const FloraInstance& f) {
+                // Сорванного нет и для луча: не в кандидаты.
+                if (f.variant == FLORA_GONE) return;
                 f32 half = 0.f, height = 0.f;
                 if (!plantBox(f.kind, half, height) || !want(f.kind, f.variant)) return;
                 const glm::vec3 lo{ (f32)(bx + f.lx) + 0.5f - half, (f32)f.y,

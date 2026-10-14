@@ -42,6 +42,25 @@ void LootTable::roll(std::vector<ItemStack>& out, f32 chanceModifier, u64 key) c
     }
 }
 
+LootEntry readLootEntry(data::Table& e, std::string& item, data::Errors& err) {
+    LootEntry le;
+    item = e.string("item", err);
+    // Сначала — как есть, без приведения: отрицательное в u16 стало бы
+    // 65535 и прошло бы проверку.
+    const i64 lo = e.integer("min", 1, err);
+    const i64 hi = e.integer("max", lo, err);
+    le.chance      = e.number("chance", 1.f, err);
+    le.rarityBonus = e.number("rarity_bonus", 0.f, err);
+    if (lo < 1 || hi < lo || hi > 0xFFFF)
+        e.fail(err, "max", "сколько — от min до max, и хотя бы одна штука");
+    else
+        le.minCount = (u16)lo, le.maxCount = (u16)hi;
+    if (!(le.chance > 0.f && le.chance <= 1.f))
+        e.fail(err, "chance", "вероятность — больше 0 и не больше 1");
+    e.finish(err);
+    return le;
+}
+
 LootRegistry& LootRegistry::mutableInstance() {
     static LootRegistry r;
     return r;
@@ -74,20 +93,11 @@ bool LootRegistry::load(const platform::Assets& assets, data::Errors& err) {
         if (!t.valid()) continue;
         LootTable table;
         for (data::Table& e : t.tables("drops", err)) {
-            LootEntry le;
-            const std::string item = e.string("item", err);
-            le.itemId      = itemByKey(item);
+            std::string item;
+            LootEntry le = readLootEntry(e, item, err);
+            le.itemId    = itemByKey(item);
             if (le.itemId == ITEM_NONE && !item.empty())
                 e.fail(err, "item", "«" + item + "» — такого предмета нет");
-            le.minCount    = (u16)e.integer("min", 1, err);
-            le.maxCount    = (u16)e.integer("max", 1, err);
-            le.chance      = e.number("chance", 1.f, err);
-            le.rarityBonus = e.number("rarity_bonus", 0.f, err);
-            if (le.minCount < 1 || le.maxCount < le.minCount)
-                e.fail(err, "max", "сколько — от min до max, и хотя бы одна штука");
-            if (le.chance <= 0.f || le.chance > 1.f)
-                e.fail(err, "chance", "вероятность — больше 0 и не больше 1");
-            e.finish(err);
             table.entries.push_back(le);
         }
         t.finish(err);
