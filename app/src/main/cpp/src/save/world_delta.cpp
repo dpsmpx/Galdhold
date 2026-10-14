@@ -148,11 +148,6 @@ void WorldDeltaStore::setClock(f64 worldSeconds) {
     clock_ = worldSeconds;
 }
 
-f64 WorldDeltaStore::clock() const {
-    std::lock_guard lk(mtx_);
-    return clock_;
-}
-
 void WorldDeltaStore::updateNextDue() {
     nextDue_ = NEVER;
     for (const auto& [_, d] : deltas_)
