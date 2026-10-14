@@ -3654,6 +3654,51 @@ void testMobRoles() {
         std::snprintf(m, sizeof(m), "кабан проскакивает к обрыву: ниже пола на %.2f, ближе всего к "
                       "краю — x %.2f (край — 6)", (double)(F - boar.lowY), (double)boar.nearX);
         check(boarRan && stepped && boar.lowY > (f32)F - 0.5f && boar.nearX > 6.f, m);
+
+        // Кабан проскочил цель на charge_overshoot и тормозит — а на пути
+        // торможения, с 3-го столбца к −x, обрыв. Бросок кончается раньше
+        // края (на 5,5), съезжает он уже в развороте: стоять обязан и там.
+        for (i32 z = -30; z <= 30; ++z) {
+            world.setVoxel(5, F - 1, z, world::STONE);
+            world.setVoxel(4, F - 1, z, world::STONE);
+        }
+        Edge slid;
+        bool aside = false, turned = false;
+        const bool slidRan = fight(mobs::MOB_BOAR, 7.f, 5.f,
+                                   [&](ecs::Registry& reg, ecs::Entity w, ecs::Entity dummy, f32) {
+            track(slid, reg.get<ecs::Transform>(w)->position);
+            const auto phase = reg.get<mobs::MobAI>(w)->rolePhase;
+            if (!aside && phase == mobs::RolePhase::Charge) {
+                reg.get<ecs::Transform>(dummy)->position.z += 3.f;
+                aside = true;
+            }
+            if (phase == mobs::RolePhase::ChargeTurn) turned = true;
+        });
+        std::snprintf(m, sizeof(m), "кабан тормозит к обрыву после проскока: разворот — %s, ниже пола на "
+                      "%.2f, ближе всего к краю — x %.2f (край — 4)", turned ? "да" : "нет",
+                      (double)(F - slid.lowY), (double)slid.nearX);
+        check(slidRan && aside && turned && slid.lowY > (f32)F - 0.5f && slid.nearX > 4.f, m);
+
+        // Раненый волк бежит от цели к +x, а там с 14-го столбца обрыв:
+        // бегство сворачивает вдоль края (safeStep), а не прыгает с него.
+        pit(14, 1, world::AIR);
+        Edge fled;
+        bool fleeing = false;
+        const bool fledRan = fight(mobs::MOB_WOLF, 3.f, 5.f,
+                                   [&](ecs::Registry& reg, ecs::Entity w, ecs::Entity, f32 t) {
+            auto* hp = reg.get<ecs::Health>(w);
+            if (t == 0.f) hp->current = hp->max * 0.2f;
+            if (reg.get<ecs::AIAgent>(w)->state == ecs::AIAgent::Flee) fleeing = true;
+            // Вдоль ямы (она — от z −30 до 30): обогнув её конец, волк
+            // идёт по твёрдому, и дальше x 14 там можно.
+            const glm::vec3 wp = reg.get<ecs::Transform>(w)->position;
+            fled.lowY = std::min(fled.lowY, wp.y);
+            if (std::fabs(wp.z - dummyAt.z) < 20.f) fled.farX = std::max(fled.farX, wp.x);
+        });
+        std::snprintf(m, sizeof(m), "раненый волк бежит к обрыву: бегство — %s, ниже пола на %.2f, "
+                      "дальше всего вдоль ямы — x %.2f (край — 14)", fleeing ? "да" : "нет",
+                      (double)(F - fled.lowY), (double)fled.farX);
+        check(fledRan && fleeing && fled.lowY > (f32)F - 0.5f && fled.farX < 14.f, m);
     }
 
     jobs::gJobs.stop();
