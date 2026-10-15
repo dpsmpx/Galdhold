@@ -848,15 +848,20 @@ void testLairHoldsOneBeast() {
     // ---- 3а. «Шире живой мир» (тяжёлая нагрузка, ROADMAP 3.5.3) ----
     //
     // Тварь в сотне блоков от участника: в обычном круге (64) уходит,
-    // в широком (128) живёт. Пределы шире — во столько же раз.
+    // в широком (128) живёт. Общий предел — под большую площадь, а
+    // густота на чанк та же: баланс от настроек не зависит (Р23).
     {
         check(!spawner.wide() && spawner.spawnRadius() == 40.f && spawner.despawnRadius() == 64.f &&
                   spawner.maxMobsTotal() == 60,
               "по умолчанию — обычный круг и предел");
+        const u32 capField = spawner.perChunkCap(false), capLair = spawner.perChunkCap(true);
         spawner.setWide(true);
         check(spawner.spawnRadius() == 80.f && spawner.despawnRadius() == 128.f &&
                   spawner.maxMobsTotal() == 240,
               "шире — круг вдвое, предел под вчетверо большую площадь");
+        check(spawner.perChunkCap(false) == capField && spawner.perChunkCap(true) == capLair &&
+                  capField == 3 && capLair == 6,
+              "густота на чанк с тумблером та же: в поле 3, в логове 6 (Р23)");
         ecs::Entity probe{};
         glm::vec3 at{ 0.f };
         {

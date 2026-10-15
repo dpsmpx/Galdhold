@@ -105,15 +105,21 @@ public:
     ///
     /// Круг, в котором твари появляются и живут, — в WIDE_SCALE раз
     /// шире; общий предел — под во столько же раз большую в квадрате
-    /// площадь, густота на чанк — в WIDE_SCALE раз. Решения те же и по
-    /// тем же ключам (DECISIONS.md, раздел 4): шире — только круг и
-    /// пределы. Выключил — лишние уходят обычным деспавном.
+    /// площадь. Густота на чанк — та же: баланс от настроек не зависит
+    /// (DECISIONS.md, Р23), и тварей рядом с игроком столько же, сколько
+    /// без тумблера. Решения те же и по тем же ключам (раздел 4).
+    /// Выключил — лишние уходят обычным деспавном.
     static constexpr u32 WIDE_SCALE = content::WIDE_WORLD_SCALE;
     void setWide(bool on) { wide_ = on; }
     bool wide() const     { return wide_; }
     f32 spawnRadius() const   { return SPAWN_RADIUS * (wide_ ? (f32)WIDE_SCALE : 1.f); }
     f32 despawnRadius() const { return DESPAWN_RADIUS * (wide_ ? (f32)WIDE_SCALE : 1.f); }
     u32 maxMobsTotal() const  { return MAX_MOBS_TOTAL * (wide_ ? WIDE_SCALE * WIDE_SCALE : 1u); }
+    /// Предел тварей на чанк (в логове и Чёрном лесу — свой): от
+    /// настроек не зависит (DECISIONS.md, Р23).
+    static constexpr u32 perChunkCap(bool lair) {
+        return lair ? MAX_MOBS_PER_LAIR_CHUNK : MAX_MOBS_PER_CHUNK;
+    }
 
     /// ---- Боссы ----
     ///
@@ -190,9 +196,6 @@ private:
                   DESPAWN_RADIUS * WIDE_SCALE < (f32)(COUNT_FORGET_CHUNKS * world::CHUNK_SIZE),
                   "шире живой мир — в пределах выбора чанка и счёта по чанкам");
     bool wide_ = false;
-    u32 perChunkCap(bool lair) const {
-        return (lair ? MAX_MOBS_PER_LAIR_CHUNK : MAX_MOBS_PER_CHUNK) * (wide_ ? WIDE_SCALE : 1u);
-    }
 
     /// ---- Засады ----
     ///
