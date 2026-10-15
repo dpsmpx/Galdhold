@@ -3003,6 +3003,11 @@ struct Engine final : platform::App {
             const auto act = dlg->pendingAction;
             dlg->pendingAction = npc::DialogueAction::None;
             if (act == npc::DialogueAction::OpenTrade) {
+                // Прилавок — с личным запасом жителя (3.2.9): он
+                // меняется, поэтому собирается при каждом открытии.
+                const ecs::Entity who = (ecs::Entity)dlg->npcEntity;
+                if (const auto* tag = registry.get<npc::NpcTag>(who))
+                    trade::prepareCounter(registry, who, tag->home, tag->persistKey);
                 ui->openTrade(dlg->npcEntity);
             } else if (act == npc::DialogueAction::OpenCraft) {
                 // Кузнец работает как переносная мастерская: свой

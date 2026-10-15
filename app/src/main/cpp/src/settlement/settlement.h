@@ -60,6 +60,12 @@ constexpr RegionId regionOf(SettlementId id) {
 /// Житель без участка: стража и селяне, кому участка не хватило, пришлые.
 constexpr u8 NO_HOUSE = 0xFF;
 
+/// Список предметов по возрастанию (склад, груз, личный запас):
+/// прибавить, сложив одинаковые; взять, сколько есть, — строк с нулём не
+/// остаётся.
+void addStock(std::vector<Stock>& stock, u16 itemId, u32 count);
+void takeStock(std::vector<Stock>& stock, u16 itemId, u32 count);
+
 /// Житель — запись, а не сущность.
 struct Resident {
     /// Постоянный ключ особи, npc::npcPersistentKey(sx, sz, номер). Тот
@@ -239,6 +245,7 @@ struct Settlement {
     void put(u16 itemId, u32 count);
     u32  take(u16 itemId, u32 count);
     const Resident* resident(u64 key) const;
+    Resident*       resident(u64 key);
     Site*       siteOf(SiteKind k);
     const Site* siteOf(SiteKind k) const;
 };

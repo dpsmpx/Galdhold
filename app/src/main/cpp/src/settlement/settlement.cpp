@@ -29,6 +29,23 @@ STRICT_FP_BEGIN
 
 namespace settlement {
 
+void addStock(std::vector<Stock>& stock, u16 itemId, u32 count) {
+    if (itemId == 0 || count == 0) return;
+    auto it = std::lower_bound(stock.begin(), stock.end(), itemId,
+                               [](const Stock& s, u16 id) { return s.itemId < id; });
+    if (it != stock.end() && it->itemId == itemId) it->count += count;
+    else stock.insert(it, Stock{ itemId, count });
+}
+
+void takeStock(std::vector<Stock>& stock, u16 itemId, u32 count) {
+    for (auto it = stock.begin(); it != stock.end(); ++it) {
+        if (it->itemId != itemId) continue;
+        it->count -= std::min(it->count, count);
+        if (it->count == 0) stock.erase(it);
+        return;
+    }
+}
+
 u32 Settlement::alive() const {
     u32 n = 0;
     for (const Resident& r : residents) n += r.alive ? 1u : 0u;
@@ -48,6 +65,11 @@ u32 Settlement::stockOf(u16 itemId) const {
 
 const Resident* Settlement::resident(u64 key) const {
     for (const Resident& r : residents) if (r.key == key) return &r;
+    return nullptr;
+}
+
+Resident* Settlement::resident(u64 key) {
+    for (Resident& r : residents) if (r.key == key) return &r;
     return nullptr;
 }
 
@@ -135,14 +157,6 @@ Profession professionOf(world::Household h) {
         case world::Household::Master:     return Profession::Master;
         default:                           return Profession::Farmer;
     }
-}
-
-void addStock(std::vector<Stock>& stock, u16 itemId, u32 count) {
-    if (itemId == 0 || count == 0) return;
-    auto it = std::lower_bound(stock.begin(), stock.end(), itemId,
-                               [](const Stock& s, u16 id) { return s.itemId < id; });
-    if (it != stock.end() && it->itemId == itemId) it->count += count;
-    else stock.insert(it, Stock{ itemId, count });
 }
 
 /// Места добычи по укладу: поле, лес, рудник, угодья. Запас и прибавка
@@ -488,16 +502,6 @@ void merge(Report& r, const DayLog& d, u64 times) {
     r.earned += d.earned * times;
     r.emigrated  += d.emigrated * times;
     r.immigrated += d.immigrated * times;
-}
-
-/// Взять со склада; строк с нулём не оставлять.
-void takeStock(std::vector<Stock>& stock, u16 itemId, u32 count) {
-    for (auto it = stock.begin(); it != stock.end(); ++it) {
-        if (it->itemId != itemId) continue;
-        it->count -= std::min(it->count, count);
-        if (it->count == 0) stock.erase(it);
-        return;
-    }
 }
 
 /// Всё, от чего зависят следующие сутки. Два равных состояния дальше

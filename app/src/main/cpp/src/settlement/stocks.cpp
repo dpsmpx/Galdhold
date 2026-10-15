@@ -4,6 +4,7 @@
  *        (content/stocks.toml, ROADMAP 3.2.9).
  */
 #include "stocks.h"
+#include "settlement.h"
 #include "../content/random_streams.h"
 #include "../core/log.h"
 #include "../data/toml.h"
@@ -205,13 +206,7 @@ void startingOwn(Profession job, u64 worldSeed, u64 residentKey, u32 wealth,
     const StockRules& r = stockRules();
     // Сложить одинаковые и держать по возрастанию предмета: запас
     // сравнивают целиком (догон, сохранение).
-    auto add = [&](u16 itemId, u32 count) {
-        if (itemId == 0 || count == 0) return;
-        auto it = std::lower_bound(out.begin(), out.end(), itemId,
-                                   [](const Stock& s, u16 id) { return s.itemId < id; });
-        if (it != out.end() && it->itemId == itemId) it->count += count;
-        else out.insert(it, Stock{ itemId, count });
-    };
+    auto add = [&](u16 itemId, u32 count) { addStock(out, itemId, count); };
     auto key = [&](u64 what) {
         return sim::randomKey(worldSeed, content::RAND_PERSONAL_STOCK, residentKey, 0, what);
     };

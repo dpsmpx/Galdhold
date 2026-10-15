@@ -25,6 +25,7 @@ id = 1
 text = "Good day, traveller. The village is quiet today."
 choices = [
     { text = "What is this place?", next = 2 },
+    { text = "Anything to sell?", action = "open_trade" },
     { text = "Goodbye.", action = "end" },
 ]
 
@@ -44,6 +45,7 @@ id = 1
 text = "Welcome, adventurer. There is much to do."
 choices = [
     { text = "What do you need?", next = 2 },
+    { text = "Anything to sell?", action = "open_trade" },
     { text = "Farewell.", action = "end" },
 ]
 
@@ -118,6 +120,7 @@ choices = [
 id = 2
 text = "Move along, then. Keep the peace."
 choices = [
+    { text = "Anything to sell?", action = "open_trade" },
     { text = "Understood.", action = "end" },
 ]
 
