@@ -36,9 +36,22 @@ LavaRules& mutableLava() {
     return r;
 }
 
+WebRules& mutableWeb() {
+    static WebRules r;
+    return r;
+}
+
+/// Тело задевает блок `block` ногами или серединой.
+bool bodyTouches(world::ChunkManager& world, const glm::vec3& feet, f32 halfHeight, u16 block) {
+    const i32 x = (i32)std::floor(feet.x), z = (i32)std::floor(feet.z);
+    return world.getVoxel(x, (i32)std::floor(feet.y + 0.05f), z) == block ||
+           world.getVoxel(x, (i32)std::floor(feet.y + halfHeight), z) == block;
+}
+
 } // namespace
 
 const LavaRules& lavaRules() { return mutableLava(); }
+const WebRules& webRules() { return mutableWeb(); }
 
 bool loadHazards(const platform::Assets& assets, data::Errors& err) {
     const usize before = err.count();
@@ -60,10 +73,19 @@ bool loadHazards(const platform::Assets& assets, data::Errors& err) {
         if (!(r.burnDps >= 0.f))  lava.fail(err, "burn_dps", "не меньше нуля");
         lava.finish(err);
     }
+    WebRules w;
+    data::Table web = root.table("cobweb", err);
+    if (web.valid()) {
+        w.slow = web.number("slow", err);
+        w.hold = web.number("hold", err);
+        if (!(w.slow > 0.f && w.slow <= 0.9f)) web.fail(err, "slow", "от 0 до 0.9: паутина вязкая, но не стена");
+        if (!(w.hold >= 0.f && w.hold <= 5.f)) web.fail(err, "hold", "от 0 до 5 секунд");
+        web.finish(err);
+    }
     root.finish(err);
 
     const bool ok = err.count() == before;
-    if (ok) mutableLava() = r;
+    if (ok) mutableLava() = r, mutableWeb() = w;
     LOGI("Hazards: из %s — лава %.0f за %.1f с, горение %.0f/с на %.1f с%s",
          doc.name().c_str(), lavaRules().damage, lavaRules().interval,
          lavaRules().burnDps, lavaRules().burnTime, ok ? "" : ", с ошибками — прежние числа");
@@ -71,9 +93,30 @@ bool loadHazards(const platform::Assets& assets, data::Errors& err) {
 }
 
 bool bodyInLava(world::ChunkManager& world, const glm::vec3& feet, f32 halfHeight) {
-    const i32 x = (i32)std::floor(feet.x), z = (i32)std::floor(feet.z);
-    return world.getVoxel(x, (i32)std::floor(feet.y + 0.05f), z) == world::LAVA ||
-           world.getVoxel(x, (i32)std::floor(feet.y + halfHeight), z) == world::LAVA;
+    return bodyTouches(world, feet, halfHeight, world::LAVA);
+}
+
+u32 slowInWebs(world::ChunkManager& world, ecs::Registry& reg) {
+    const WebRules& r = webRules();
+    if (r.slow <= 0.f) return 0;
+    u32 stuck = 0;
+    auto& pool = reg.pool<combat::StatusEffects>();
+    for (usize i = 0; i < pool.size(); ++i) {
+        const ecs::Entity e = pool.entityAt((u32)i);
+        auto* se = pool.get(e);
+        const auto* tf = reg.get<ecs::Transform>(e);
+        const auto* hp = reg.get<ecs::Health>(e);
+        if (!se || !tf || !hp || hp->current <= 0.f) continue;
+        const auto* col = reg.get<ecs::Collider>(e);
+        if (!bodyTouches(world, tf->position, col ? col->halfExtents.y : 0.9f, world::PROP_COBWEB))
+            continue;
+        // Такт статусов гасит замедление к концу срока; паутина ставит
+        // его заново каждый такт, пока тело в ней, — и ещё `hold` после.
+        se->slowTime   = std::max(se->slowTime, r.hold);
+        se->slowAmount = std::max(se->slowAmount, r.slow);
+        ++stuck;
+    }
+    return stuck;
 }
 
 u32 burnInLava(world::ChunkManager& world, ecs::Registry& reg, f32 dt) {

@@ -237,6 +237,7 @@ void testSettlementSituation();
 void testResidentMemory();
 void testVisibleCircumstances();
 void testPropCatalog();
+void testDungeonBlocks();
 void testHouseInteriors();
 void testVillageStreetsFollowTerrain();
 void testVillagePadFitsTheLand();
@@ -544,6 +545,7 @@ int main(int argc, char** argv) {
     RUN(testResidentMemory);
     RUN(testVisibleCircumstances);
     RUN(testPropCatalog);
+    RUN(testDungeonBlocks);
     RUN(testHouseInteriors);
     RUN(testVillageStreetsFollowTerrain);
     RUN(testVillagePadFitsTheLand);

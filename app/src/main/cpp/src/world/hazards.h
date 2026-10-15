@@ -127,4 +127,21 @@ bool bodyInLava(world::ChunkManager& world, const glm::vec3& feet, f32 halfHeigh
 /// @return сколько тел обожжено за этот такт
 u32 burnInLava(world::ChunkManager& world, ecs::Registry& reg, f32 dt);
 
+/// ---- Паутина ----
+///
+/// Паутина подземелья (world::PROP_COBWEB) сквозная, но в ней вязнут:
+/// тело, задевшее её ногами или серединой, замедлено на `slow` долю
+/// скорости, пока не выпутается, и ещё `hold` секунд после. Замедление
+/// — общий статус (StatusEffects::slowTime, slowAmount): его читают и
+/// герой, и твари. Числа — content/hazards.toml.
+struct WebRules {
+    f32 slow = 0.f;    ///< доля скорости, которую отнимает паутина, 0..0.9
+    f32 hold = 0.5f;   ///< сколько секунд держит после того, как вышел
+};
+const WebRules& webRules();
+
+/// Такт паутины: каждое живое тело со статусами в паутине — замедлено.
+/// @return сколько тел в паутине
+u32 slowInWebs(world::ChunkManager& world, ecs::Registry& reg);
+
 } // namespace hazards

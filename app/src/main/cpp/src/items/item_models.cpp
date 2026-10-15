@@ -1800,6 +1800,133 @@ VoxelModel propPelts() {
     return m;
 }
 
+// ---- Подземелье (ROADMAP 3.2.10) ----
+
+/// Решётка: прутья во всю высоту блока и две поперечины, плоскостью
+/// посреди блока — ряд решёток читается сплошной решёткой, а не
+/// забором из отдельных клеток. Плоскость — вдоль ряда
+/// (world::propQuarter). Ржавчина — пятнами по ключу вокселя.
+VoxelModel propIronBars() {
+    VoxelModel m = make(32, 32, 4, false);
+    B b{ m, 0xBA25u };
+    const u32 iron = rgb(78, 82, 92), band = rgb(96, 100, 110), rust = rgb(122, 84, 60);
+    for (i32 x : { 1, 7, 13, 19, 25, 30 })
+        for (i32 y = 0; y < 32; ++y) {
+            const u32 c = ((x * 7 + y * 13) % 23 == 0) ? rust : iron;
+            b.box(x, y, 1, x + 1 > 31 ? 31 : x + 1, y, 2, c, 0.04f);
+        }
+    for (i32 y : { 3, 27 }) b.box(0, y, 0, 31, y + 1, 3, band, 0.04f);
+    return m;
+}
+
+/// Цепи на стене: кольцо в кладке, звенья вниз, кандалы на конце.
+/// Звенья чередуются плашмя и ребром — так цепь и читается цепью, а не
+/// прутом.
+VoxelModel propChain() {
+    VoxelModel m = make(20, 30, 6, false);
+    B b{ m, 0xC4A2u };
+    const u32 iron = rgb(92, 94, 104), dark = rgb(64, 66, 74);
+    b.box(6, 26, 0, 13, 29, 1, dark);                        // скоба в стене
+    for (i32 side : { 0, 1 }) {
+        const i32 x = side ? 13 : 5;
+        for (i32 k = 0; k < 6; ++k) {
+            const i32 y = 24 - k * 3 - side * 2;
+            if (k % 2 == 0) {                                 // плашмя
+                b.box(x, y - 2, 1, x + 2, y - 2, 3, iron);
+                b.box(x, y, 1, x + 2, y, 3, iron);
+                b.box(x, y - 1, 1, x, y - 1, 3, iron);
+                b.box(x + 2, y - 1, 1, x + 2, y - 1, 3, iron);
+            } else {                                          // ребром
+                b.box(x + 1, y - 2, 1, x + 1, y, 1, iron);
+                b.box(x + 1, y - 2, 3, x + 1, y, 3, iron);
+                b.box(x + 1, y - 2, 2, x + 1, y - 2, 2, iron);
+                b.box(x + 1, y, 2, x + 1, y, 2, iron);
+            }
+        }
+        // Кандалы: разомкнутое кольцо.
+        const i32 y0 = side ? 2 : 4;
+        b.box(x - 1, y0, 1, x + 3, y0, 5, dark);
+        b.box(x - 1, y0 + 3, 1, x + 3, y0 + 3, 5, dark);
+        b.box(x - 1, y0, 1, x - 1, y0 + 3, 5, dark);
+        b.box(x + 3, y0, 5, x + 3, y0 + 3, 5, dark);
+    }
+    return m;
+}
+
+/// Паутина под сводом: нити веером от стены (−Z) к потолку и кольца
+/// поперёк — редкие воксели, сквозь которые видно ход.
+VoxelModel propCobweb() {
+    VoxelModel m = make(32, 32, 32, false);
+    B b{ m, 0xC0B3u };
+    const u32 silk = rgb(222, 222, 226), old = rgb(186, 184, 178);
+    // Плоскость паутины — от стены на высоте 12 до потолка в 20
+    // вокселях от неё: z = (y − 12) · 20 / 19.
+    for (i32 y = 12; y < 32; ++y) {
+        const i32 z = (y - 12) * 20 / 19;
+        for (i32 x = 0; x < 32; ++x) {
+            const i32 dx = x - 16, dy = 31 - y;
+            const bool ray = dx == 0 || dx == dy || dx == -dy || dx * 2 == dy || -dx * 2 == dy ||
+                             dx == dy * 2 || -dx == dy * 2;
+            const i32 r2 = dx * dx + dy * dy;
+            const bool ring = r2 / 30 != (r2 + 2 * std::abs(dx) + 2) / 30 && (x + y) % 3 != 0;
+            if (ray || ring) b.put(x, y, z, ((x + y) % 5) ? silk : old);
+        }
+    }
+    return m;
+}
+
+/// Кости на полу: две длинные крест-накрест, третья поодаль, рёбра
+/// дугой и череп у края.
+VoxelModel propBones() {
+    VoxelModel m = make(26, 8, 26, false);
+    B b{ m, 0xB0E5u };
+    const u32 bone = rgb(222, 212, 186), old = rgb(190, 178, 150), dark = rgb(70, 62, 54);
+    auto longBone = [&](i32 x0, i32 z0, i32 dx, i32 dz, i32 len) {
+        for (i32 k = 0; k < len; ++k) b.box(x0 + dx * k, 0, z0 + dz * k, x0 + dx * k + 1, 1, z0 + dz * k + 1, bone);
+        b.box(x0 - 1, 0, z0 - 1, x0 + 2, 2, z0 + 2, old);
+        const i32 x1 = x0 + dx * (len - 1), z1 = z0 + dz * (len - 1);
+        b.box(x1 - 1, 0, z1 - 1, x1 + 2, 2, z1 + 2, old);
+    };
+    longBone(3, 3, 1, 1, 15);
+    longBone(18, 4, -1, 1, 13);
+    longBone(4, 21, 1, 0, 11);
+    // Рёбра дугой.
+    for (i32 k = 0; k < 4; ++k) {
+        const i32 z = 13 + k * 2;
+        b.box(16, 0, z, 22, 0, z, old);
+        b.box(16, 1, z, 16, 2, z, old);
+        b.box(22, 1, z, 22, 2, z, old);
+    }
+    // Череп: округлый свод, глазницы, челюсть.
+    b.blob(7.f, 3.5f, 14.f, 3.5f, 3.5f, 3.f, [&](i32, i32, i32) { return bone; });
+    b.box(5, 3, 11, 5, 4, 11, dark);
+    b.box(8, 3, 11, 8, 4, 11, dark);
+    b.box(5, 0, 11, 8, 1, 11, old);
+    return m;
+}
+
+/// Гроб: тёмные доски, у изголовья (−Z) шире, чем в ногах; крышка
+/// чуть сдвинута — внутри темно; железные полосы поперёк.
+VoxelModel propCoffin() {
+    VoxelModel m = make(24, 14, 32, false);
+    B b{ m, 0xC0FFu };
+    const u32 wood = rgb(98, 70, 50), lid = rgb(78, 56, 40), iron = rgb(70, 72, 80);
+    const u32 dark = rgb(26, 22, 20);
+    for (i32 z = 0; z < 32; ++z) {
+        // Ширина: от 24 у изголовья до 16 в ногах.
+        const i32 half = 12 - (z > 8 ? (z - 8) / 6 : 0);
+        const i32 x0 = 12 - half, x1 = 11 + half;
+        b.box(x0, 0, z, x1, 9, z, wood);
+        if (z > 0 && z < 31) b.box(x0 + 1, 2, z, x1 - 1, 9, z, dark);
+        // Крышка сдвинута на две клетки в сторону.
+        const i32 lx0 = std::min(23, x0 + 2), lx1 = std::min(23, x1 + 2);
+        if (z >= 2) b.box(lx0, 10, z, lx1, 12, z, lid);
+    }
+    for (i32 z : { 6, 16, 26 }) b.box(0, 13, z, 23, 13, z, iron);
+    for (i32 z = 1; z < 31; z += 5) b.box(0, 4, z, 23, 4, z, shade(wood, 0.82f));
+    return m;
+}
+
 /// Модель в мире ставится серединой сетки в середину блока. Вещь у
 /// стены — полка, стойка, очаг, сундук — получает сетку во всю
 /// глубину блока, а сама стоит у её края −Z: середина сетки — в
@@ -1839,6 +1966,11 @@ struct PropModels {
         m[PROP_LOG_STACK - PROP_TABLE]  = toWall(propLogStack());
         m[PROP_ORE_BASKET - PROP_TABLE] = propOreBasket();
         m[PROP_PELTS - PROP_TABLE]      = toWall(propPelts());
+        m[PROP_IRON_BARS - PROP_TABLE]  = propIronBars();
+        m[PROP_CHAIN - PROP_TABLE]      = toWall(propChain());
+        m[PROP_COBWEB - PROP_TABLE]     = propCobweb();
+        m[PROP_BONES - PROP_TABLE]      = propBones();
+        m[PROP_COFFIN - PROP_TABLE]     = propCoffin();
     }
 };
 

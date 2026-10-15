@@ -1056,7 +1056,7 @@ void testTreeSpells() {
 // «где лечь узелку» и «последняя опора»: в лаве можно было стоять
 // сколько угодно.
 void testLavaBurns() {
-    group("лава жжёт: ожог раз в срок, горение после, предмет сгорает");
+    group("лава жжёт: ожог раз в срок, горение после, предмет сгорает; паутина держит");
 
     world::blocks();
     items::items();
@@ -1164,6 +1164,20 @@ void testLavaBurns() {
         check(reg.alive(bag) && reg.get<items::ItemPickup>(bag) != nullptr,
               "узелок павшего героя ждёт — его лава не трогает");
         if (reg.alive(bag)) reg.destroy(bag);
+    }
+
+    // ---- 5. Паутина: сквозная, но в ней вязнут ----
+    {
+        const hazards::WebRules& w = hazards::webRules();
+        std::snprintf(m, sizeof(m), "паутина отнимает %.0f%% скорости", (double)(w.slow * 100.f));
+        check(w.slow > 0.f && w.slow <= 0.9f, m);
+        world.setVoxel(cell.x, cell.y, cell.z, world::PROP_COBWEB);
+        se->slowTime = 0.f;
+        se->slowAmount = 0.f;
+        check(hazards::slowInWebs(world, reg) == 1, "вошёл в паутину — вяз");
+        check(se->slowTime > 0.f && se->slowAmount >= w.slow * 0.99f, "замедлен на долю паутины");
+        world.setVoxel(cell.x, cell.y, cell.z, world::AIR);
+        check(hazards::slowInWebs(world, reg) == 0, "вне паутины — не держит");
     }
 
     world.setVoxel(cell.x, cell.y, cell.z, world::AIR);

@@ -112,6 +112,24 @@ enum BlockId : u16 {
     PROP_LOG_STACK,    ///< поленья у стены — лесоруб
     PROP_ORE_BASKET,   ///< корзина с рудой — рудокоп
     PROP_PELTS,        ///< шкура на распорке — охотник
+    // Подземелье (ROADMAP 3.2.10): темница, склеп, запустение.
+    PROP_IRON_BARS,    ///< решётка: твёрдая, сквозь неё видно
+    PROP_CHAIN,        ///< цепи с кандалами на стене
+    PROP_COBWEB,       ///< паутина: сквозная, вязнут в ней (hazards::slowInWebs)
+    PROP_BONES,        ///< кости на полу
+    PROP_COFFIN,       ///< гроб
+
+    // ---- Подземелье (ROADMAP 3.2.10) ----
+    //
+    // Слово автора 15 октября 2026: подземелье — «красивым, страшным и
+    // опасным, а не просто нагромождением коробок из камней». Своя
+    // кладка, а не STONE: стена хода иначе неотличима от породы, в
+    // которую упирается, — та же причина, что у BRICK.
+    DUNGEON_BRICK,     ///< тёмная кладка ходов и залов
+    MOSSY_BRICK,       ///< та же кладка в сырости и мху
+    /// Застывшая лава: след победы над хозяином подземелья — лава его
+    /// зала остывает (ROADMAP 3.2.10, шаг 8).
+    BASALT,
 
     /// Количество заданных ID. Служит верхней границей для таблиц,
     /// индексируемых блоком (атлас текстур, block→item).
@@ -132,20 +150,21 @@ inline bool isStationBlock(u16 b) {
 }
 
 /// Последняя вещь интерьера: вещи — PROP_TABLE..PROP_LAST подряд.
-constexpr u16 PROP_LAST = PROP_PELTS;
+constexpr u16 PROP_LAST = PROP_COFFIN;
 /// Вещь интерьера (PROP_TABLE..PROP_LAST).
 constexpr bool isPropBlock(u16 b) { return b >= PROP_TABLE && b <= PROP_LAST; }
 /// Сколько вещей интерьеров.
 constexpr u16 PROP_COUNT = PROP_LAST - PROP_TABLE + 1;
 
 /// Мебель — твёрдая, во весь блок; мелочь (мешок, ведро, книги,
-/// посуда, свеча, травы, сноп) — сквозная. Одно правило на блок
+/// посуда, свеча, травы, сноп, цепи, паутина, кости) — сквозная. Одно правило на блок
 /// (registerBlockTypes) и генератор интерьеров (world/interiors.h):
 /// генератору реестр блоков может быть и не заполнен — worldhash его
 /// не заполняет, — а мир от этого зависеть не должен.
 constexpr bool propIsFurniture(u16 b) {
     return isPropBlock(b) && b != PROP_SACK && b != PROP_BUCKET && b != PROP_BOOKS &&
-           b != PROP_DISHES && b != PROP_CANDLE && b != PROP_HERBS && b != PROP_SHEAF;
+           b != PROP_DISHES && b != PROP_CANDLE && b != PROP_HERBS && b != PROP_SHEAF &&
+           b != PROP_CHAIN && b != PROP_COBWEB && b != PROP_BONES;
 }
 
 /// Блок, который рисуется моделью предмета во весь блок: станки,

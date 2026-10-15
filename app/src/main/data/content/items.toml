@@ -46,14 +46,15 @@
 # Ставятся в мир. Станки носят по одному-два, стоят они как собранный
 # инструмент.
 
-# Очаг интерьера — сложен из камня, им и разбирается.
+# Очаг интерьера — сложен из камня, им и разбирается; застывшая лава
+# подземелья (ROADMAP 3.2.10) колется камнем.
 [stone]
 name = "Stone"
 kind = "block"
 stack = 64
 value = 1
 block = "stone"
-also_from = ["prop_hearth"]
+also_from = ["prop_hearth", "basalt"]
 
 [dirt]
 name = "Dirt"
@@ -87,7 +88,8 @@ stack = 64
 value = 2
 block = "wood"
 also_from = ["trunk", "prop_table", "prop_chair", "prop_bench", "prop_bed", "prop_chest",
-             "prop_shelf", "prop_barrel", "prop_crate", "prop_tool_rack", "prop_log_stack"]
+             "prop_shelf", "prop_barrel", "prop_crate", "prop_tool_rack", "prop_log_stack",
+             "prop_coffin"]
 
 # Листья — материал, а не блок: крона в руки не идёт (решение автора,
 # 3 октября 2026). С листвы и срубленного дерева падают листья и палки
@@ -138,12 +140,14 @@ value = 2
 block = "cactus"
 also_from = ["cactus_core"]
 
+# Кладка подземелья (ROADMAP 3.2.10) разбирается тем же кирпичом.
 [brick]
 name = "Brick"
 kind = "block"
 stack = 64
 value = 3
 block = "brick"
+also_from = ["dungeon_brick", "mossy_brick"]
 
 # Факел. Стопка большая: в пещеру их берут пачками.
 [torch]
@@ -195,6 +199,7 @@ block = "enchant_altar"
 
 # ============ Материалы ============
 
+# Решётка подземелья — кованое железо: сломанная, отдаёт слиток.
 [iron_ingot]
 name = "Iron Ingot"
 kind = "material"
@@ -202,6 +207,7 @@ rarity = "uncommon"
 stack = 64
 value = 25
 icon = 20
+also_from = ["prop_iron_bars"]
 
 [gold_ingot]
 name = "Gold Ingot"
@@ -224,6 +230,7 @@ kind = "material"
 stack = 64
 value = 5
 icon = 23
+also_from = ["prop_bones"]
 
 [cloth]
 name = "Cloth"
@@ -257,11 +264,13 @@ kind = "material"
 stack = 64
 value = 1
 
+# Сорванная паутина скатывается в нить.
 [twine]
 name = "Twine"
 kind = "material"
 stack = 64
 value = 2
+also_from = ["prop_cobweb"]
 
 # Цветы — сырьё алхимии: по цвету — своё зелье.
 [flower_red]

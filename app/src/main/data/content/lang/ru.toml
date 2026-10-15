@@ -214,6 +214,11 @@
 "Log Stack" = "Поленья"
 "Ore Basket" = "Корзина с рудой"
 "Stretched Hide" = "Шкура на распорке"
+"Iron Bars" = "Решётка"
+"Chains" = "Цепи"
+"Cobweb" = "Паутина"
+"Bones" = "Кости"
+"Coffin" = "Гроб"
 
 # ---- Память жителя (dialogues.toml, раздел memories) ----
 "They killed my friend. I keep looking at the road, as if they'll come back." = "Убили моего друга. Всё смотрю на дорогу, будто он вернётся."

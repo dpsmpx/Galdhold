@@ -6880,6 +6880,97 @@ void testGenLayers() {
 // говорит. Столкновение — у блока: мир один, загружено содержимое или
 // нет; каталог с ним сверяется.
 // ------------------------------------------------------------
+// ------------------------------------------------------------
+// Блоки подземелья (ROADMAP 3.2.10, шаг 2): своя кладка, решётка,
+// цепи, паутина, кости, гроб и застывшая лава — каждый с именем,
+// цветом по правилу светлоты, добычей и моделью.
+void testDungeonBlocks() {
+    group("блоки подземелья: кладка, решётка, паутина, кости, гроб, застывшая лава");
+    using namespace world;
+    char m[200];
+    blocks();
+    items::items();
+
+    auto lum = [](BlockColor c) {
+        const u32 r = (c >> 24) & 255u, g = (c >> 16) & 255u, b = (c >> 8) & 255u;
+        return (r * 3u + g * 6u + b) / 10u;
+    };
+
+    // ---- Ключи и реестр ----
+    const u16 all[] = { DUNGEON_BRICK, MOSSY_BRICK, BASALT, PROP_IRON_BARS, PROP_CHAIN,
+                        PROP_COBWEB, PROP_BONES, PROP_COFFIN };
+    for (u16 b : all) {
+        std::snprintf(m, sizeof(m), "«%s» — ключ туда и обратно, имя есть", blockKey(b));
+        check(blockByKey(blockKey(b)) == b && blocks().get(b).name && blocks().get(b).name[0], m);
+    }
+    check(isPropBlock(PROP_IRON_BARS) && isPropBlock(PROP_COFFIN) && !isPropBlock(DUNGEON_BRICK),
+          "решётка, цепи, паутина, кости и гроб — вещи; кладка — блок");
+    check(blocks().get(PROP_IRON_BARS).isSolid && blocks().get(PROP_COFFIN).isSolid,
+          "решётка и гроб твёрдые: сквозь решётку не пройти");
+    check(!blocks().get(PROP_CHAIN).isSolid && !blocks().get(PROP_COBWEB).isSolid &&
+          !blocks().get(PROP_BONES).isSolid, "цепи, паутина и кости — сквозные");
+
+    // ---- Светлота: кладка подземелья — не скала и не деревенский кирпич ----
+    {
+        const u32 dark = lum(blocks().get(DUNGEON_BRICK).colorSide);
+        std::snprintf(m, sizeof(m), "тёмная кладка %u: темнее камня %u и кирпича %u, светлее коренной %u",
+                      dark, lum(blocks().get(STONE).colorSide), lum(blocks().get(BRICK).colorSide),
+                      lum(blocks().get(BEDROCK).colorSide));
+        check(dark + 20 < lum(blocks().get(STONE).colorSide) &&
+              dark + 20 < lum(blocks().get(BRICK).colorSide) &&
+              dark > lum(blocks().get(BEDROCK).colorSide) + 10, m);
+        check(lum(blocks().get(BASALT).colorSide) < dark,
+              "застывшая лава темнее кладки — видно, что это не стена");
+    }
+
+    // ---- На чём рождаются ----
+    check(blocks().get(DUNGEON_BRICK).footing == Footing::Built &&
+          blocks().get(MOSSY_BRICK).footing == Footing::Built,
+          "на кладке подземелья рождаются только под сводом");
+    check(blocks().get(BASALT).footing == Footing::Ground, "застывшая лава — земля");
+
+    // ---- Добыча: не из воздуха и не в воздух ----
+    {
+        const items::ItemRegistry& ir = items::items();
+        check(ir.blockToItem(DUNGEON_BRICK) == items::ITEM_BRICK &&
+              ir.blockToItem(MOSSY_BRICK) == items::ITEM_BRICK, "кладка разбирается кирпичом");
+        check(ir.blockToItem(BASALT) == items::ITEM_STONE, "застывшая лава колется камнем");
+        check(ir.blockToItem(PROP_IRON_BARS) == items::ITEM_IRON_INGOT, "решётка — железным слитком");
+        check(ir.blockToItem(PROP_BONES) == items::ITEM_BONE, "кости — костью");
+        check(ir.blockToItem(PROP_COFFIN) == items::ITEM_WOOD, "гроб — деревом");
+        check(ir.blockToItem(PROP_COBWEB) != items::ITEM_NONE, "паутина скатывается в нить");
+        check(items::harvestSeconds(PROP_IRON_BARS, items::ITEM_NONE) < 0.f &&
+              items::harvestSeconds(PROP_IRON_BARS, items::ITEM_FLINT_PICKAXE) < 0.f &&
+              items::harvestSeconds(PROP_IRON_BARS, items::ITEM_STONE_PICKAXE) > 0.f,
+              "решётку не взять рукой и кремнём, каменной киркой — можно");
+        check(items::harvestSeconds(PROP_COBWEB, items::ITEM_NONE) >= 0.f, "паутину рвут рукой");
+    }
+
+    // ---- Модели ----
+    for (u16 b = PROP_IRON_BARS; b <= PROP_COFFIN; ++b) {
+        std::snprintf(m, sizeof(m), "у «%s» есть модель", blockKey(b));
+        const auto& cells = items::propModel(b).cells;
+        check(std::any_of(cells.begin(), cells.end(), [](u32 c) { return c != 0u; }), m);
+    }
+
+    // ---- Решётка — плоскостью вдоль ряда ----
+    {
+        // Ряд вдоль X между стенами, ряд вдоль Z и одиночная.
+        auto alongX = [](i32 x, i32, i32 z) -> u16 {
+            if (z != 0) return AIR;
+            return x == -1 || x == 3 ? STONE : (x >= 0 && x <= 2 ? PROP_IRON_BARS : AIR);
+        };
+        auto alongZ = [](i32 x, i32, i32 z) -> u16 {
+            if (x != 0) return AIR;
+            return z == -1 || z == 3 ? STONE : (z >= 0 && z <= 2 ? PROP_IRON_BARS : AIR);
+        };
+        check(propQuarter(alongX, PROP_IRON_BARS, 1, 0, 0) == 0 &&
+              propQuarter(alongX, PROP_IRON_BARS, 0, 0, 0) == 0, "ряд вдоль X — решётка вдоль X");
+        check(propQuarter(alongZ, PROP_IRON_BARS, 0, 0, 1) == 1 &&
+              propQuarter(alongZ, PROP_IRON_BARS, 0, 0, 2) == 1, "ряд вдоль Z — решётка вдоль Z");
+    }
+}
+
 void testPropCatalog() {
     group("вещи интерьеров: каталог props.toml, модель, поворот, добыча");
     using namespace world;
