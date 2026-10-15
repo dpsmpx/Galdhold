@@ -228,6 +228,7 @@ struct Opts {
     /// яд — `--status fire,glue,stun,poison` (любые из них).
     std::string status;
     bool items = false;           ///< сумка с одним предметом каждого вида
+    std::string give;             ///< --give ключ,ключ: эти предметы — в сумку с первой ячейки
     /// Поношенные вещи: у инструментов и оружия износ от нуля до
     /// поломки — видно полосу прочности во всех её цветах.
     bool worn = false;
@@ -482,6 +483,7 @@ int main(int argc, char** argv) {
         else if (k == "--boot-save") o.bootSave = true;
         else if (k == "--target") o.target = true;
         else if (k == "--items")  o.items = true;
+        else if (k == "--give")   o.give = next();
         else if (k == "--worn")   o.worn = true;
         else if (k == "--armor")  o.armor = true;
         else if (k == "--select") o.select = std::atoi(next());
@@ -721,6 +723,26 @@ int main(int argc, char** argv) {
                 const auto& d = items::items().get(id);
                 if (!d.name) continue;
                 inv->addItem(id, d.maxStack > 1 ? (u16)std::min<u32>(d.maxStack, 12u) : (u16)1);
+            }
+        }
+    }
+
+    // Названные предметы — с первой ячейки: снимок нового предмета, до
+    // которого --items по номерам не доходит.
+    if (!o.give.empty()) {
+        if (auto* inv = pl.inventory()) {
+            u32 slot = 0;
+            usize from = 0;
+            while (from <= o.give.size() && slot < items::INV_MAIN_SLOTS) {
+                const usize comma = o.give.find(',', from);
+                const std::string key = o.give.substr(from, comma == std::string::npos ? std::string::npos : comma - from);
+                if (const u16 id = items::itemByKey(key)) {
+                    inv->at(slot).itemId = id;
+                    inv->at(slot).count  = 1;
+                    ++slot;
+                }
+                if (comma == std::string::npos) break;
+                from = comma + 1;
             }
         }
     }

@@ -201,6 +201,7 @@ void testHollowEncounter();
 void testBossProfiles();
 void testHollowBell();
 void testStoryItems();
+void testSettingIsWhole();
 void testDungeonGarrison();
 void testSpawnsStandOnGround();
 void testStepsSoundLikeStepsAndRainLikeRain();
@@ -598,6 +599,7 @@ int main(int argc, char** argv) {
     RUN(testBossProfiles);
     RUN(testHollowBell);
     RUN(testStoryItems);
+    RUN(testSettingIsWhole);
     RUN(testDungeonGarrison);
     RUN(testSpawnsStandOnGround);
     RUN(testStepsSoundLikeStepsAndRainLikeRain);

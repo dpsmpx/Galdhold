@@ -506,6 +506,74 @@ void testStoryItems() {
 }
 
 // ------------------------------------------------------------
+// Сеттинг среза — единый (С4; ROADMAP «Переработка сеттинга игры»):
+// выбивавшиеся образы заменены своими — печать вихря, железный дротик,
+// чародейский наруч, магия грозы, — и в данных и переводах прежних нет.
+void testSettingIsWhole() {
+    group("сеттинг: печать вихря, дротик, наруч и молния вместо чужеродного");
+    char m[200];
+    items::items();
+    combat::weapons();
+
+    const auto& ru = config::contentTranslations(config::Language::Russian);
+    auto translated = [&](const char* en) {
+        for (const config::ContentPair& pr : ru)
+            if (pr.en == en && !pr.tr.empty()) return true;
+        return false;
+    };
+    struct Renamed { u16 id; const char* key; const char* name; };
+    const Renamed list[] = {
+        { items::ITEM_GUST_SEAL,     "gust_seal",     "Gust Seal" },
+        { items::ITEM_IRON_DART,     "iron_dart",     "Iron Dart" },
+        { items::ITEM_ARCANE_BRACER, "arcane_bracer", "Arcane Bracer" },
+    };
+    for (const Renamed& r : list) {
+        const items::ItemDef& d = items::items().get(r.id);
+        std::snprintf(m, sizeof(m), "«%s»: ключ, имя, перевод и рецепт", r.name);
+        check(items::itemByKey(r.key) == r.id && d.name && std::strcmp(d.name, r.name) == 0 &&
+              translated(r.name) && !crafting::recipes().findByOutput(r.id).empty(), m);
+    }
+    check(items::items().get(items::ITEM_GUST_SEAL).throwKind == items::ThrowKind::GustSeal &&
+          items::items().get(items::ITEM_IRON_DART).throwKind == items::ThrowKind::Dart,
+          "печать ложится и подбрасывает, дротик летит — механика прежняя");
+    check(std::strcmp(combat::weapons().get(combat::WEAPON_ARCANE_BRACER).name, "Arcane Bracer") == 0 &&
+          translated("Lightning") && translated("Lightning I"),
+          "оружие наруча и зачарование грозы названы по-новому и переведены");
+
+    // Прежних образов нет ни в данных, ни в переводах, ни в строках
+    // интерфейса.
+    const char* files[] = {
+        "app/src/main/data/content/books.toml",      "app/src/main/data/content/bosses.toml",
+        "app/src/main/data/content/dialogues.toml",  "app/src/main/data/content/finishers.toml",
+        "app/src/main/data/content/gathering.toml",  "app/src/main/data/content/hazards.toml",
+        "app/src/main/data/content/items.toml",      "app/src/main/data/content/loot.toml",
+        "app/src/main/data/content/mobs.toml",       "app/src/main/data/content/npcs.toml",
+        "app/src/main/data/content/professions.toml", "app/src/main/data/content/props.toml",
+        "app/src/main/data/content/recipes.toml",    "app/src/main/data/content/stocks.toml",
+        "app/src/main/data/content/story.toml",      "app/src/main/data/content/weapons.toml",
+        "app/src/main/data/content/lang/ru.toml",    "app/src/main/cpp/src/config/localization.cpp",
+    };
+    const char* gone[] = { "trampoline", "shuriken", "bracelet", "shock",
+                           "батут", "Батут", "сюрикен", "Сюрикен", "браслет", "Браслет" };
+    u32 read = 0, found = 0;
+    std::string where;
+    for (const char* f : files) {
+        std::string text = readSource(f);
+        if (text.empty()) continue;
+        ++read;
+        for (char& c : text) c = (char)std::tolower((unsigned char)c);   // ASCII; русские — оба регистра
+        for (const char* g : gone)
+            if (text.find(g) != std::string::npos) {
+                ++found;
+                if (where.size() < 120) where += std::string(f).substr(std::string(f).rfind('/') + 1) + ":" + g + " ";
+            }
+    }
+    std::snprintf(m, sizeof(m), "файлов прочитано %u из %zu; прежних образов %u %s", read,
+                  sizeof(files) / sizeof(files[0]), found, where.c_str());
+    check(read == sizeof(files) / sizeof(files[0]) && found == 0, m);
+}
+
+// ------------------------------------------------------------
 // Профиль встречи с боссом (ROADMAP 3.2.10, шаг 6 «Уникальности мест и
 // встреч»): из двух боссов — много разных боёв, по ключу места и беде
 // ближней деревни; тот же мир — тот же бой.
