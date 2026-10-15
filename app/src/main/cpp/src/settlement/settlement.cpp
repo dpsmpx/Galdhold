@@ -671,8 +671,9 @@ void liveDay(Settlement& s, u64 day, DayLog& log, std::vector<Event>& events) {
             ++mouths;
             continue;
         }
+        // Итог суток — по складу (принесено и съедено со склада): своё
+        // ест сам житель, склад этого не видит.
         --mine->count;
-        addFlow(log.items, mine->itemId, 0, 1);
         r.own.erase(std::remove_if(r.own.begin(), r.own.end(),
                                    [](const Stock& st) { return st.count == 0; }),
                     r.own.end());

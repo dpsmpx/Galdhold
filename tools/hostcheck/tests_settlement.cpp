@@ -781,12 +781,19 @@ void testSettlementState() {
         const auto& [sx, sz] = cells[0];
         settlement::Settlement st;
         settlement::baseline(gen, sx, sz, SEED, st);
+        // Нормы всех жителей и перекос уклада — множителем достатка
+        // деревни (3.2.9, testStartingStocks).
         u32 wantBread = 0;
         for (const auto& r : st.residents)
             for (const auto& s : settlement::professions().get(r.job).reserve)
                 if (s.itemId == items::ITEM_BREAD) wantBread += s.count;
-        check(wantBread > 0 && st.stockOf(items::ITEM_BREAD) == wantBread,
-              "хлеба на складе — сумма норм всех жителей");
+        std::vector<settlement::Stock> extras;
+        settlement::startingExtras(st.site.style, SEED, st.id, extras);
+        for (const auto& s : extras)
+            if (s.itemId == items::ITEM_BREAD) wantBread += s.count;
+        check(wantBread > 0 && st.stockOf(items::ITEM_BREAD) ==
+                                   settlement::scaledCount(wantBread, settlement::wealthOf(SEED, st.id)),
+              "хлеба на складе — сумма норм всех жителей и уклада, множителем достатка");
         bool real = true;
         for (const auto& s : st.stock) real = real && s.itemId > 0 && s.itemId < items::ITEM_COUNT;
         check(real, "на складе только настоящие предметы");
@@ -1125,7 +1132,9 @@ void testSettlementTime() {
         settlement::Settlement s = base(cells[0].first, cells[0].second);
         killAll(s, Profession::Farmer);
         killAll(s, Profession::Hunter);
+        // Еды нет совсем: ни на складе, ни в личных запасах (3.2.9).
         s.stock.clear();
+        for (auto& res : s.residents) res.own.clear();
         const u32 people = s.alive();
         settlement::Settlement twin = s;
 
@@ -1365,7 +1374,9 @@ void testSettlementEvents() {
                 lastFeeder = settlement::eventId(SEED, s->id, EventType::ResidentKilled,
                                                  settlement::dayOf(store.time()), r.key);
             }
+        // Еды нет совсем: ни на складе, ни в личных запасах (3.2.9).
         s->stock.clear();
+        for (auto& res : s->residents) res.own.clear();
         store.setTime(12.0 * DAY + 1.0);
         store.at(gen, lonely.first, lonely.second, SEED);
         check(s->links.empty(), "деревня без дорог к соседям нашлась");
@@ -3510,12 +3521,19 @@ void testSettlementCargo() {
 
     // ---- Убили по дороге — груз отдаётся на землю, склад его не видит ----
     check(store.pickUp(s->id, farmers[1]->key), "второй отработал");
+    // На землю — груз и личный запас вместе (3.2.9).
+    const std::vector<settlement::Stock> ownBefore = farmers[1]->own;
+    u32 ownCount = 0;
+    for (const auto& g : ownBefore) ownCount += g.count;
     const std::vector<settlement::Stock> dropped = store.dropCarried(s->id, farmers[1]->key);
     u32 got = 0;
     for (const auto& g : dropped) got += g.count;
-    check(got == 8 && farmers[1]->carrying.empty() && !store.deliver(s->id, farmers[1]->key),
-          "груз убитого — на землю, у жителя его больше нет, сдавать нечего");
+    check(got == 8 + ownCount && farmers[1]->carrying.empty() && farmers[1]->own.empty() &&
+              !store.deliver(s->id, farmers[1]->key),
+          "груз и личный запас убитого — на землю, у жителя их больше нет, сдавать нечего");
+    // Сравнить только груз: личный запас — как был, ест он его так же.
     settlement::Settlement c = *s;
+    c.resident(farmers[1]->key)->own = ownBefore;
     settlement::advance(c, 4.0 * DAY + 1.0);
     check(c.stockOf(BREAD) + 6 == a.stockOf(BREAD),
           "и полночь его не возвращает: хлеб второго — на земле, а не на складе");
@@ -3601,8 +3619,10 @@ void testResidentsMaterializeOnce() {
     const u64 wkey = worker->key;
     check(spawner.settlements().pickUp(homeId, wkey) && !worker->carrying.empty(),
           "работник отработал, груз в руках");
+    // На землю — груз и личный запас (3.2.9).
     std::map<u16, u32> cargo;
     for (const auto& g : worker->carrying) cargo[g.itemId] += g.count;
+    for (const auto& g : worker->own) cargo[g.itemId] += g.count;
     const usize pickups0 = reg.pool<items::ItemPickup>().size();
     if (const ecs::Entity e = entityOf(wkey); e.valid()) {
         if (auto* hp = reg.get<ecs::Health>(e)) hp->current = 0.f;
@@ -3614,8 +3634,9 @@ void testResidentsMaterializeOnce() {
     for (usize i = 0; i < picks.size(); ++i)
         if (const auto* p = picks.get(picks.entityAt((u32)i))) onGround[p->stack.itemId] += p->stack.count;
     check(picks.size() > pickups0 && onGround == cargo,
-          "груз убитого лежит на земле — ровно то, что он нёс");
-    check(worker->carrying.empty() && !worker->alive, "у мёртвого в записи груза нет");
+          "груз и личный запас убитого лежат на земле — ровно то, что было при нём");
+    check(worker->carrying.empty() && worker->own.empty() && !worker->alive,
+          "у мёртвого в записи ни груза, ни запаса");
     pump(5);
     std::map<u16, u32> again;
     for (usize i = 0; i < picks.size(); ++i)
@@ -3734,6 +3755,7 @@ void testSettlementSituation() {
 
     // ---- 1. База: тот же мир — та же ситуация; деревни различаются ----
     bool same = true, fedAtStart = true, steady = true, calm = true;
+    u32 poor = 0, poorShort = 0;
     std::set<u8> livelihoods;
     usize beasts = 0;
     for (const auto& [sx, sz] : cells) {
@@ -3745,7 +3767,12 @@ void testSettlementSituation() {
         if (sa.livelihood != sb.livelihood || sa.need != sb.need || sa.needItem != sb.needItem ||
             sa.threat != sb.threat || sa.trend != sb.trend) same = false;
         livelihoods.insert((u8)sa.livelihood);
-        if (sa.need == settlement::Need::Food) fedAtStart = false;
+        // Начальный склад — множителем достатка (3.2.9): у деревни не
+        // беднее нормы нужды в еде нет; бедная начинает ниже нормы.
+        const bool isPoor = settlement::wealthOf(SEED, a.id) < 100;
+        if (sa.need == settlement::Need::Food && !isPoor) fedAtStart = false;
+        poor += isPoor ? 1u : 0u;
+        poorShort += (isPoor && sa.need == settlement::Need::Food) ? 1u : 0u;
         if (sa.trend != settlement::Trend::Steady) steady = false;
         if (sa.threat == settlement::Threat::Beasts) ++beasts;
         else if (sa.threat != settlement::Threat::None) calm = false;
@@ -3754,7 +3781,11 @@ void testSettlementSituation() {
                 livelihoods.size(), beasts, cells.size());
     check(same, "тот же мир в другом сеансе — та же ситуация у каждой деревни");
     check(livelihoods.size() >= 3, "деревни округи живут разным: не меньше трёх опор хозяйства");
-    check(fedAtStart, "в начале мира деревня сыта: склад по нормам — нужды в еде нет");
+    check(fedAtStart, "в начале мира деревня не беднее нормы сыта: нужды в еде нет");
+    char m[160];
+    std::snprintf(m, sizeof(m), "бедная деревня начинает ниже нормы: нужда в еде у %u из %u бедных", poorShort,
+                  poor);
+    check(poor == 0 || poorShort > 0, m);
     check(steady && calm, "в начале мира никто не уходит и никого не убивали");
     check(beasts > 0 && beasts < cells.size(), "логово рядом — у части деревень, а не у всех");
 
