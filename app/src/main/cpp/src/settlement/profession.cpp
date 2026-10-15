@@ -109,6 +109,7 @@ bool ProfessionRegistry::load(const platform::Assets& assets, data::Errors& err)
         r.names_[id] = t.string("name", err);
         if (!t.has("reserve")) t.fail(err, "reserve", "обязательное поле не задано");
         d.reserve = stockList(t, "reserve", err);
+        d.personal = stockList(t, "personal", err);
         d.site = (SiteKind)t.choice("site", { "none", "field", "forest", "mine", "hunt" },
                                     (u32)SiteKind::None, err);
         d.inputs  = stockList(t, "inputs", err);

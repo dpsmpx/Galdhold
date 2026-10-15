@@ -21,6 +21,17 @@
 #     min*, max*    сколько особых товаров у деревни — от и до
 #     goods*        из чего выбирать, разные по весу:
 #                   { item = ключ, count = штук, weight = вес }
+#
+# Личный запас жителя (Resident::own): еда, вещи по ремеслу (personal в
+# content/professions.toml), монеты и иногда личная вещь — всё, кроме
+# вещи, множителем достатка его деревни. Житель ест своё раньше склада,
+# уносит при переселении, продаёт игроку, убитый роняет.
+#   [personal]
+#     food*            еда: { item = ключ, count = штук }
+#     coins_min*, coins_max*   монет — от и до, ключом жителя
+#     trinket_percent* у скольких жителей из ста есть личная вещь
+#     trinkets*        какая, по весу: { item = ключ, count = штук,
+#                      weight = вес }
 
 [wealth]
 min_percent = 50
@@ -76,4 +87,22 @@ goods = [
     { item = "gold_ring",           count = 1, weight = 3 },
     { item = "bone_amulet",         count = 1, weight = 3 },
     { item = "elixir_strength",     count = 1, weight = 2 },
+]
+
+[personal]
+food = [
+    { item = "bread", count = 2 },
+    { item = "apple", count = 1 },
+]
+coins_min = 2
+coins_max = 12
+trinket_percent = 15
+trinkets = [
+    { item = "gold_ring",           count = 1, weight = 10 },
+    { item = "bone_amulet",         count = 1, weight = 10 },
+    { item = "potion_health_small", count = 1, weight = 25 },
+    { item = "flower_red",          count = 1, weight = 20 },
+    { item = "flower_violet",       count = 1, weight = 15 },
+    { item = "throwing_knife",      count = 1, weight = 10 },
+    { item = "potion_stamina",      count = 1, weight = 10 },
 ]

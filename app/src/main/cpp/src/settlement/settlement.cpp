@@ -375,6 +375,8 @@ bool baseline(const world::TerrainGenerator& terrain, i32 sx, i32 sz, u64 worldS
         addStock(out.stock, s.itemId, n);
         out.capacity.push_back(Stock{ s.itemId, std::max({ STORE_MIN, s.count * 3u, n }) });
     }
+    // Личный запас каждого жителя — по его ключу и тому же достатку.
+    for (Resident& r : out.residents) startingOwn(r.job, worldSeed, r.key, wealth, r.own);
 
     out.worldSeed = worldSeed;
     out.sites = sitesOf(terrain, site, worldSeed, out.id);
@@ -524,12 +526,18 @@ struct State {
     /// Переселенцы в пути: кто, куда, сколько суток осталось.
     struct Walk { u64 key; SettlementId to; u64 left; };
     std::vector<Walk> walking;
+    /// Личные запасы жителей по порядку (3.2.9): житель ест своё раньше
+    /// склада, и пока запас тает, сутки не повторяются.
+    std::vector<std::vector<Stock>> owned;
 
     bool operator==(const State& o) const {
         if (hungerDays != o.hungerDays || alive != o.alive || people != o.people ||
             sites != o.sites || !sameStock(stock, o.stock) ||
-            caravans.size() != o.caravans.size() || walking.size() != o.walking.size())
+            caravans.size() != o.caravans.size() || walking.size() != o.walking.size() ||
+            owned.size() != o.owned.size())
             return false;
+        for (usize i = 0; i < owned.size(); ++i)
+            if (!sameStock(owned[i], o.owned[i])) return false;
         for (usize i = 0; i < caravans.size(); ++i)
             if (caravans[i].to != o.caravans[i].to || caravans[i].left != o.caravans[i].left ||
                 !sameStock(caravans[i].cargo, o.caravans[i].cargo)) return false;
@@ -554,6 +562,7 @@ State stateOf(const Settlement& s, u64 day) {
         st.caravans.push_back({ c.to, c.arrives > day ? c.arrives - day : 0, c.cargo });
     for (const Migrant& m : s.leaving)
         st.walking.push_back({ m.who.key, m.to, m.arrives > day ? m.arrives - day : 0 });
+    for (const Resident& r : s.residents) st.owned.push_back(r.own);
     return st;
 }
 
@@ -1144,6 +1153,8 @@ void restore(Settlement& s, const Deviation& d) {
         for (Resident& r : s.residents) if (r.key == key) r.workedFor = day;
     for (const auto& [key, goods] : d.carried)
         for (Resident& r : s.residents) if (r.key == key) r.carrying = goods;
+    for (const auto& [key, goods] : d.owned)
+        for (Resident& r : s.residents) if (r.key == key && !r.newcomer) r.own = goods;
     s.outgoing = d.outgoing;
     s.touched = true;
 }
@@ -1165,6 +1176,7 @@ Deviation deviationOf(const Settlement& s) {
     for (const Resident& r : s.residents) {
         if (r.workedFor >= open) d.worked.push_back({ r.key, r.workedFor });
         if (!r.carrying.empty()) d.carried.push_back({ r.key, r.carrying });
+        if (!r.newcomer) d.owned.push_back({ r.key, r.own });
     }
     d.outgoing = s.outgoing;
     d.departed = s.departed;
@@ -1558,6 +1570,20 @@ std::vector<SettlementId> Settlements::saved() const {
 
 namespace {
 
+/// Список предметов: число и по паре «предмет, штук»; по возрастанию
+/// предмета, одинаковые — сложены.
+bool readStockList(save::ByteReader& rd, std::vector<Stock>& out) {
+    u32 k = 0;
+    if (!rd.varU32v(k) || k > MAX_STOCK) return false;
+    out.clear();
+    for (u32 g = 0; g < k; ++g) {
+        Stock st;
+        if (!rd.u16v(st.itemId) || !rd.varU32v(st.count)) return false;
+        addStock(out, st.itemId, st.count);
+    }
+    return true;
+}
+
 /// Житель целиком — пришлый и переселенец в пути: в базе поселения
 /// его нет. Груз и отметка работы у них пусты (сняты при переходе).
 void writeResident(save::ByteWriter& w, const Resident& r) {
@@ -1570,6 +1596,9 @@ void writeResident(save::ByteWriter& w, const Resident& r) {
     w.writeU8((u8)((r.alive ? 1u : 0u) | (r.newcomer ? 2u : 0u)));
     // Дом — у переселенца в пути: вернётся — в прежний.
     w.writeU8(r.house);
+    // Личный запас — с собой (3.2.9).
+    w.varU32((u32)r.own.size());
+    for (const Stock& s : r.own) { w.writeU16(s.itemId); w.varU32(s.count); }
 }
 
 bool readResident(save::ByteReader& rd, Resident& r) {
@@ -1581,7 +1610,7 @@ bool readResident(save::ByteReader& rd, Resident& r) {
     r.job = (Profession)job;
     r.alive = (flags & 1u) != 0;
     r.newcomer = (flags & 2u) != 0;
-    return true;
+    return readStockList(rd, r.own);
 }
 
 } // namespace
@@ -1629,6 +1658,12 @@ void Settlements::write(save::ByteWriter& w, const std::vector<SettlementId>& id
         for (const auto& [key, day] : d.worked) { w.writeU64(key); w.varU64(day); }
         w.varU32((u32)d.carried.size());
         for (const auto& [key, goods] : d.carried) {
+            w.writeU64(key);
+            w.varU32((u32)goods.size());
+            for (const Stock& g : goods) { w.writeU16(g.itemId); w.varU32(g.count); }
+        }
+        w.varU32((u32)d.owned.size());
+        for (const auto& [key, goods] : d.owned) {
             w.writeU64(key);
             w.varU32((u32)goods.size());
             for (const Stock& g : goods) { w.writeU16(g.itemId); w.varU32(g.count); }
@@ -1710,6 +1745,10 @@ bool Settlements::readMore(save::ByteReader& r) {
                 addStock(goods, st.itemId, st.count);
             }
         }
+        if (!r.varU32v(m) || m > MAX_WORKED) return false;
+        d.owned.resize(m);
+        for (auto& [key, goods] : d.owned)
+            if (!r.u64v(key) || !readStockList(r, goods)) return false;
         if (!r.varU32v(m) || m > MAX_CARAVANS) return false;
         d.outgoing.resize(m);
         for (Caravan& c : d.outgoing) {

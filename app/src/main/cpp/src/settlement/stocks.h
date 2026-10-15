@@ -36,6 +36,14 @@ struct StockRules {
     u32 specialMin = 0;
     u32 specialMax = 0;
     std::vector<SpecialGood> special;
+
+    /// Личный запас жителя (Resident::own): еда, монеты — множителем
+    /// достатка деревни; личная вещь — у trinketPercent жителей из ста.
+    std::vector<Stock>       personalFood;
+    u32                      coinsMin = 0;
+    u32                      coinsMax = 0;
+    u32                      trinketPercent = 0;
+    std::vector<SpecialGood> trinkets;
 };
 
 const StockRules& stockRules();
@@ -54,5 +62,11 @@ u32 scaledCount(u32 count, u32 pct);
 /// перекос уклада и особые товары по зерну, в `out`.
 void startingExtras(world::VillageStyle style, u64 worldSeed, u64 settlementId,
                     std::vector<Stock>& out);
+
+/// Личный запас жителя в начале мира: еда, вещи ремесла
+/// (ProfessionDef::personal) и монеты — множителем достатка `wealth`,
+/// личная вещь — по ключу жителя. По возрастанию предмета.
+void startingOwn(Profession job, u64 worldSeed, u64 residentKey, u32 wealth,
+                 std::vector<Stock>& out);
 
 } // namespace settlement

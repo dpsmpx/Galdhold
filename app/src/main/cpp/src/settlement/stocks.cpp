@@ -31,6 +31,47 @@ StockRules& mutableRules() {
     return r;
 }
 
+/// Список `[{ item, count, weight }]`: предметы — только существующие и
+/// каждый один раз, штук и веса — хотя бы по одному.
+std::vector<SpecialGood> goodsList(data::Table& t, const char* key, data::Errors& err) {
+    std::vector<SpecialGood> out;
+    for (data::Table& e : t.tables(key, err)) {
+        SpecialGood g;
+        const std::string item = e.string("item", err);
+        g.itemId = items::itemByKey(item);
+        if (g.itemId == items::ITEM_NONE && e.has("item"))
+            e.fail(err, "item", "«" + item + "» — такого предмета нет");
+        const i64 n = e.integer("count", err);
+        const i64 wt = e.integer("weight", err);
+        if (n < 1) e.fail(err, "count", "хотя бы одна штука");
+        if (wt < 1) e.fail(err, "weight", "вес — хотя бы единица");
+        for (const SpecialGood& o : out)
+            if (o.itemId == g.itemId && g.itemId != items::ITEM_NONE)
+                e.fail(err, "item", "«" + item + "» в списке уже есть");
+        e.finish(err);
+        g.count  = (u32)std::max<i64>(0, n);
+        g.weight = (u32)std::max<i64>(0, wt);
+        if (g.itemId != items::ITEM_NONE && g.count > 0 && g.weight > 0) out.push_back(g);
+    }
+    return out;
+}
+
+/// Один из списка по весу; `taken` — уже выбранные, их не берём.
+/// Нечего брать — размер списка.
+usize pickByWeight(const std::vector<SpecialGood>& list, const std::vector<bool>& taken, u64 key) {
+    u32 total = 0;
+    for (usize i = 0; i < list.size(); ++i)
+        if (!taken[i]) total += list[i].weight;
+    if (total == 0) return list.size();
+    u32 roll = sim::belowOf(key, total);
+    for (usize i = 0; i < list.size(); ++i) {
+        if (taken[i]) continue;
+        if (roll < list[i].weight) return i;
+        roll -= list[i].weight;
+    }
+    return list.size();
+}
+
 /// Ключ поселения для потока: поселение — «кто», номер выбора — «что».
 u64 settlementKey(u64 worldSeed, content::RandomStream stream, u64 settlementId, u64 what) {
     return sim::randomKey(worldSeed, stream, settlementId, 0, what);
@@ -82,24 +123,7 @@ bool loadStockRules(const platform::Assets& assets, data::Errors& err) {
     if (sp.valid()) {
         const i64 lo = sp.integer("min", err);
         const i64 hi = sp.integer("max", err);
-        for (data::Table& e : sp.tables("goods", err)) {
-            SpecialGood g;
-            const std::string item = e.string("item", err);
-            g.itemId = items::itemByKey(item);
-            if (g.itemId == items::ITEM_NONE && e.has("item"))
-                e.fail(err, "item", "«" + item + "» — такого предмета нет");
-            const i64 n = e.integer("count", err);
-            const i64 wt = e.integer("weight", err);
-            if (n < 1) e.fail(err, "count", "хотя бы одна штука");
-            if (wt < 1) e.fail(err, "weight", "вес — хотя бы единица");
-            for (const SpecialGood& o : r.special)
-                if (o.itemId == g.itemId && g.itemId != items::ITEM_NONE)
-                    e.fail(err, "item", "«" + item + "» в списке уже есть");
-            e.finish(err);
-            g.count  = (u32)std::max<i64>(0, n);
-            g.weight = (u32)std::max<i64>(0, wt);
-            if (g.itemId != items::ITEM_NONE && g.count > 0 && g.weight > 0) r.special.push_back(g);
-        }
+        r.special = goodsList(sp, "goods", err);
         if (lo < 0)
             sp.fail(err, "min", "не меньше нуля");
         else if (hi < lo || (u64)hi > r.special.size())
@@ -107,6 +131,25 @@ bool loadStockRules(const platform::Assets& assets, data::Errors& err) {
         else
             r.specialMin = (u32)lo, r.specialMax = (u32)hi;
         sp.finish(err);
+    }
+
+    data::Table pe = root.table("personal", err);
+    if (pe.valid()) {
+        if (!pe.has("food")) pe.fail(err, "food", "обязательное поле не задано");
+        r.personalFood = stockList(pe, "food", err);
+        const i64 lo = pe.integer("coins_min", err);
+        const i64 hi = pe.integer("coins_max", err);
+        if (lo < 0)
+            pe.fail(err, "coins_min", "не меньше нуля");
+        else if (hi < lo || hi > 10000)
+            pe.fail(err, "coins_max", "от coins_min до 10000");
+        else
+            r.coinsMin = (u32)lo, r.coinsMax = (u32)hi;
+        const i64 pct = pe.integer("trinket_percent", err);
+        if (pct < 0 || pct > 100) pe.fail(err, "trinket_percent", "от 0 до 100");
+        else r.trinketPercent = (u32)pct;
+        r.trinkets = goodsList(pe, "trinkets", err);
+        pe.finish(err);
     }
     root.finish(err);
 
@@ -149,20 +192,39 @@ void startingExtras(world::VillageStyle style, u64 worldSeed, u64 settlementId,
                   sim::belowOf(settlementKey(worldSeed, content::RAND_SPECIAL_GOODS, settlementId, 0), span);
     std::vector<bool> taken(r.special.size(), false);
     for (u32 k = 0; k < n; ++k) {
-        u32 total = 0;
-        for (usize i = 0; i < r.special.size(); ++i)
-            if (!taken[i]) total += r.special[i].weight;
-        if (total == 0) break;
-        u32 roll = sim::belowOf(settlementKey(worldSeed, content::RAND_SPECIAL_GOODS, settlementId, k + 1), total);
-        for (usize i = 0; i < r.special.size(); ++i) {
-            if (taken[i]) continue;
-            if (roll < r.special[i].weight) {
-                taken[i] = true;
-                out.push_back(Stock{ r.special[i].itemId, r.special[i].count });
-                break;
-            }
-            roll -= r.special[i].weight;
-        }
+        const usize i = pickByWeight(
+            r.special, taken, settlementKey(worldSeed, content::RAND_SPECIAL_GOODS, settlementId, k + 1));
+        if (i == r.special.size()) break;
+        taken[i] = true;
+        out.push_back(Stock{ r.special[i].itemId, r.special[i].count });
+    }
+}
+
+void startingOwn(Profession job, u64 worldSeed, u64 residentKey, u32 wealth,
+                 std::vector<Stock>& out) {
+    const StockRules& r = stockRules();
+    // Сложить одинаковые и держать по возрастанию предмета: запас
+    // сравнивают целиком (догон, сохранение).
+    auto add = [&](u16 itemId, u32 count) {
+        if (itemId == 0 || count == 0) return;
+        auto it = std::lower_bound(out.begin(), out.end(), itemId,
+                                   [](const Stock& s, u16 id) { return s.itemId < id; });
+        if (it != out.end() && it->itemId == itemId) it->count += count;
+        else out.insert(it, Stock{ itemId, count });
+    };
+    auto key = [&](u64 what) {
+        return sim::randomKey(worldSeed, content::RAND_PERSONAL_STOCK, residentKey, 0, what);
+    };
+    for (const Stock& s : r.personalFood) add(s.itemId, scaledCount(s.count, wealth));
+    for (const Stock& s : professions().get(job).personal) add(s.itemId, scaledCount(s.count, wealth));
+    if (r.coinsMax > 0) {
+        const u32 coins = r.coinsMin + sim::belowOf(key(0), r.coinsMax - r.coinsMin + 1);
+        add(items::ITEM_GOLD_COIN, scaledCount(coins, wealth));
+    }
+    if (!r.trinkets.empty() && sim::belowOf(key(1), 100) < r.trinketPercent) {
+        const std::vector<bool> none(r.trinkets.size(), false);
+        const usize i = pickByWeight(r.trinkets, none, key(2));
+        if (i < r.trinkets.size()) add(r.trinkets[i].itemId, r.trinkets[i].count);
     }
 }
 
