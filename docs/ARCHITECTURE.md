@@ -1514,7 +1514,9 @@ Idle → Windup → Active → Recovery → Idle.
   `content::RAND_BOSS_ROCKS`). Фаза меняется по здоровью в любом
   состоянии, рёв на смене фазы — стоя. Колонны босс знает по
   раскладке подземелья (`world::dungeonLayout`); `BossFight` ставит
-  `Spawner::updateBosses`.
+  `Spawner::updateBosses`. Кто хозяин зала — `mobs::bossForDungeon`:
+  в подземелье среза (`world::DungeonSite::slice`) — всегда Полый
+  Владыка, иначе — по зерну места; то же правило у главы 5 сюжета.
 - **Профиль встречи** (`mobs/boss_profile.h`, `content/bosses.toml`;
   шаг 6 «Уникальности мест и встреч») — как начинается бой (`wait` —
   стережёт середину зала, `sleep` — спит до шума: подошли ближе

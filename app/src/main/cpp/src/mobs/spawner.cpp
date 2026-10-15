@@ -434,7 +434,7 @@ void Spawner::updateBosses(world::ChunkManager& world, ecs::Registry& reg,
         if (world.getVoxel(site.center.x, site.center.y - 1, site.center.z)
             == world::AIR) continue;
 
-        const u16 bossId = bossForDungeon(site.seed);
+        const u16 bossId = bossForDungeon(site.seed, site.slice);
         if (const ecs::Entity boss = spawnMob(world, reg, bossId, pos); boss.valid()) {
             BossFight bf;
             bf.hall     = { site.center.x, site.center.z };

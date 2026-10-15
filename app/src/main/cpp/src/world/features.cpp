@@ -2770,6 +2770,8 @@ DungeonSite dungeonAt(i32 superX, i32 superZ, u64 worldSeed) {
 
     site.exists = true;
     site.seed   = L.seed;
+    site.slice  = inSliceArea(superX, superZ)
+               && slicePlan(worldSeed).roleOf(superX, superZ) == SliceRole::Dungeon;
     // Зал босса — пол раскладки подземелья (dungeonLayout).
     const i32 y0 = dungeonFloorY(L.seed);
     site.center = {

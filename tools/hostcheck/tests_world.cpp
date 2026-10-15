@@ -973,7 +973,7 @@ void testSliceAroundStartVillage() {
         // логова, босс подземелья и ночные твари земли среза.
         std::set<u16> hostile;
         if (l.exists) { hostile.insert(lairMob(l.kind)); lairKinds.insert(lairMob(l.kind)); }
-        if (d.exists) hostile.insert(mobs::bossForDungeon(d.seed));
+        if (d.exists) hostile.insert(mobs::bossForDungeon(d.seed, d.slice));
         for (const auto* s2 : { &sv, &nv, &tw, &ru })
             for (u32 r = 0; r < 64; ++r) {
                 const u16 id = mobs::mobIdForBiome(gen.biomeAt(s2->center.x, s2->center.z), true,
@@ -1142,14 +1142,36 @@ void testSliceAroundStartVillage() {
         const quests::Quest* q5 = next();
         const auto d = world::dungeonAt(p.at(SliceRole::Dungeon).cell.x,
                                         p.at(SliceRole::Dungeon).cell.y, seed);
-        ok &= q5 && q5->tmpl.targetLocation == d.center &&
-              q5->tmpl.targetMobId == mobs::bossForDungeon(d.seed) && q5->tmpl.requiredCount == 1 &&
+        // Глава 5 ведёт к Полому Владыке в любом мире (ROADMAP 3.2.10,
+        // шаг 9): подземелье среза помечено, и босс по пометке тот же.
+        ok &= q5 && d.slice && q5->tmpl.targetLocation == d.center &&
+              q5->tmpl.targetMobId == mobs::bossForDungeon(d.seed, d.slice) &&
+              q5->tmpl.targetMobId == mobs::MOB_BOSS_HOLLOW && q5->tmpl.requiredCount == 1 &&
               mobs::mobRegistry().get(q5->tmpl.targetMobId).isBoss;
         if (ok) ++chains;
     }
     std::snprintf(m, sizeof(m), "главы 1–5 от стартовой деревни: соседи, башня, клад под руиной, "
-                  "логово, босс подземелья — по срезу в %d мирах из 3", chains);
+                  "логово, Полый Владыка в подземелье среза — по срезу в %d мирах из 3", chains);
     check(chains == 3, m);
+
+    // Вне среза хозяин — по зерну, как был: пометки среза там нет, и
+    // встречаются оба (шаг 9 не делает Владыкой каждого).
+    {
+        std::set<u16> outside;
+        i32 marked = 0, found = 0;
+        for (i32 sz = -12; sz <= 12; ++sz)
+            for (i32 sx = -12; sx <= 12; ++sx) {
+                if (world::inSliceArea(sx, sz)) continue;
+                const auto d = world::dungeonAt(sx, sz, 0xD00Du);
+                if (!d.exists) continue;
+                ++found;
+                marked += d.slice;
+                outside.insert(mobs::bossForDungeon(d.seed, d.slice));
+            }
+        std::snprintf(m, sizeof(m), "вне среза: подземелий %d, помечено срезом %d, видов хозяев %zu",
+                      found, marked, outside.size());
+        check(found > 0 && marked == 0 && outside.size() == 2, m);
+    }
 
     // ---- 5. Побеждённого босса глава не заказывает ----
     {

@@ -358,7 +358,7 @@ enum MobId : u16 {
 
     // Боссы подземелий: спавнятся генератором структур, не спавнером.
     MOB_BOSS_WARDEN,     ///< Каменный Страж — три фазы, удар по площади
-    MOB_BOSS_HOLLOW,     ///< Полый Владыка — две фазы, быстрые серии
+    MOB_BOSS_HOLLOW,     ///< Полый Владыка — три фазы, серии, таран, обвал
 
     MOB_COUNT
 };
@@ -366,8 +366,12 @@ enum MobId : u16 {
 /// Какой босс стоит в подземелье с этим зерном. Одно правило на тех,
 /// кто его ставит (Spawner::updateBosses), и на тех, кто за ним
 /// посылает (сюжет, quests/story.cpp): разойдись они — глава звала бы
-/// убить Стража туда, где ждёт Владыка.
-inline u16 bossForDungeon(u32 siteSeed) {
+/// убить Стража туда, где ждёт Владыка. В подземелье среза
+/// (world::DungeonSite::slice) — всегда Полый Владыка: его встреча
+/// сделана под зал с колоннами (ROADMAP 3.2.10), и глава 5 ведёт к
+/// нему в каждом мире.
+inline u16 bossForDungeon(u32 siteSeed, bool slice) {
+    if (slice) return MOB_BOSS_HOLLOW;
     return (siteSeed & 1u) ? MOB_BOSS_WARDEN : MOB_BOSS_HOLLOW;
 }
 
