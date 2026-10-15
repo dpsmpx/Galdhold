@@ -648,8 +648,31 @@ void liveDay(Settlement& s, u64 day, DayLog& log, std::vector<Event>& events) {
         log.skippedWork = true;   // не обычные сутки: в цикл их не взять
     }
 
-    // ---- Еда: штука в сутки на живого, того, чего больше ----
-    const u32 mouths = s.alive();
+    // ---- Еда: штука в сутки на живого ----
+    //
+    // Сперва — своё (3.2.9): у кого в личном запасе есть еда, ест её,
+    // того, чего у него больше; у кого нет — со склада, того, чего
+    // больше на складе.
+    std::vector<bool> fromStore(s.residents.size(), false);
+    u32 mouths = 0;
+    for (usize k = 0; k < s.residents.size(); ++k) {
+        Resident& r = s.residents[k];
+        if (!r.alive) continue;
+        Stock* mine = nullptr;
+        for (Stock& st : r.own)
+            if (st.count > 0 && items::items().isFood(st.itemId) && (!mine || st.count > mine->count))
+                mine = &st;
+        if (!mine) {
+            fromStore[k] = true;
+            ++mouths;
+            continue;
+        }
+        --mine->count;
+        addFlow(log.items, mine->itemId, 0, 1);
+        r.own.erase(std::remove_if(r.own.begin(), r.own.end(),
+                                   [](const Stock& st) { return st.count == 0; }),
+                    r.own.end());
+    }
     u32 eaten = 0;
     while (eaten < mouths) {
         Stock* best = nullptr;
@@ -678,15 +701,19 @@ void liveDay(Settlement& s, u64 day, DayLog& log, std::vector<Event>& events) {
         ++s.hungerDays;
         if (s.hungerDays % STARVE_DAYS == 0) {
             // Кто — по ключу поселения и дня: тот же мир — та же смерть.
-            // Сперва из пришлых: чужая беда своих не губит (XXVIII,
-            // п. 12) — приняли их, пока еды хватало на всех.
+            // Только из тех, кому своей еды не хватило (ели со склада),
+            // и сперва из пришлых: чужая беда своих не губит — приняли
+            // их, пока еды хватало на всех (решение автора 15 октября
+            // 2026).
             u32 newcomers = 0;
-            for (const Resident& r : s.residents) newcomers += (r.alive && r.newcomer) ? 1u : 0u;
+            for (usize k = 0; k < s.residents.size(); ++k)
+                newcomers += (fromStore[k] && s.residents[k].newcomer) ? 1u : 0u;
             const bool guests = newcomers > 0;
             u32 pick = sim::belowOf(
                 sim::randomKey(s.worldSeed, content::RAND_STARVATION, s.id, day), guests ? newcomers : mouths);
-            for (Resident& r : s.residents) {
-                if (!r.alive || (guests && !r.newcomer) || pick-- != 0) continue;
+            for (usize k = 0; k < s.residents.size(); ++k) {
+                Resident& r = s.residents[k];
+                if (!fromStore[k] || (guests && !r.newcomer) || pick-- != 0) continue;
                 r.alive = false;
                 const EventId e = record(s, EventType::Starved, day, 0, r.key, s.hunger, events);
                 if (feeds(r.job) > 0) s.lastLoss = e;
@@ -896,6 +923,7 @@ bool migrateDay(const std::vector<Settlement*>& group, u64 day, std::vector<DayL
                 r.house = NO_HOUSE;              // в чужой деревне дома нет
                 r.newcomer = true;
             }
+            // Груз с работы остался дома; личный запас (3.2.9) — с ним.
             r.workedFor = 0;
             r.carrying.clear();
             const u64 key = r.key;
@@ -1456,7 +1484,10 @@ std::vector<Stock> Settlements::dropCarried(SettlementId home, u64 residentKey) 
     if (it == built_.end()) return out;
     for (Resident& r : it->second.residents) {
         if (r.key != residentKey) continue;
+        // Груз и личный запас (3.2.9) — одной кучей на землю.
         out.swap(r.carrying);
+        for (const Stock& s : r.own) addStock(out, s.itemId, s.count);
+        r.own.clear();
         if (!out.empty()) it->second.touched = true;
         break;
     }
