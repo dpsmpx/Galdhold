@@ -26,7 +26,7 @@ enum class ItemCategory : u8 {
     Food,            // восстанавливает HP/SP
     Key,             // открывает что-то
     Currency,        // золото и подобное
-    Throwable,       // бросается перед собой: батут, сюрикен
+    Throwable,       // бросается перед собой: печать вихря, дротик
     Armor,           // надевается в ячейку экипировки: броня, кольцо, амулет
     Book,            // читается: прочитанная уходит в библиотеку (books/book.h)
     Count
@@ -86,8 +86,8 @@ enum class ItemRarity : u8 {
 /// Что происходит, когда предмет бросают.
 enum class ThrowKind : u8 {
     None = 0,
-    Trampoline,   ///< ложится площадкой и подбрасывает наступившего
-    Shuriken,     ///< летит настильно и бьёт того, в кого попал
+    GustSeal,   ///< ложится печатью и подбрасывает наступившего порывом
+    Dart,       ///< летит остриём вперёд и бьёт того, в кого попал
 };
 
 /// Какой атрибут поднимает эликсир на время своего действия.
@@ -252,8 +252,8 @@ enum ItemId : u16 {
     ITEM_IRON_SHOVEL    = 77,
 
     // --- Метательное ---
-    ITEM_TRAMPOLINE   = 150,
-    ITEM_SHURIKEN     = 151,
+    ITEM_GUST_SEAL      = 150,
+    ITEM_IRON_DART      = 151,
 
     // --- Экипировка ---
     //
@@ -294,7 +294,7 @@ enum ItemId : u16 {
     ITEM_THROWING_KNIFE = 56,
     ITEM_FIRE_STAFF     = 57,
     ITEM_FROST_WAND     = 58,
-    ITEM_ARCANE_BRACELET= 59,
+    ITEM_ARCANE_BRACER  = 59,
 
     // --- Зелья ---
     ITEM_POTION_HEALTH_SMALL = 100,

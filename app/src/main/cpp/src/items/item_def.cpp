@@ -70,8 +70,8 @@ constexpr ItemKey KEYS[] = {
     { ITEM_STONE_SHOVEL, "stone_shovel" },
     { ITEM_IRON_PICKAXE, "iron_pickaxe" },
     { ITEM_IRON_SHOVEL, "iron_shovel" },
-    { ITEM_TRAMPOLINE, "trampoline" },
-    { ITEM_SHURIKEN, "shuriken" },
+    { ITEM_GUST_SEAL, "gust_seal" },
+    { ITEM_IRON_DART, "iron_dart" },
     { ITEM_IRON_SWORD, "iron_sword" },
     { ITEM_IRON_AXE, "iron_axe" },
     { ITEM_IRON_SPEAR, "iron_spear" },
@@ -81,7 +81,7 @@ constexpr ItemKey KEYS[] = {
     { ITEM_THROWING_KNIFE, "throwing_knife" },
     { ITEM_FIRE_STAFF, "fire_staff" },
     { ITEM_FROST_WAND, "frost_wand" },
-    { ITEM_ARCANE_BRACELET, "arcane_bracelet" },
+    { ITEM_ARCANE_BRACER, "arcane_bracer" },
     { ITEM_LEATHER_CAP, "leather_cap" },
     { ITEM_LEATHER_TUNIC, "leather_tunic" },
     { ITEM_LEATHER_PANTS, "leather_pants" },
@@ -193,7 +193,7 @@ ItemDef readItem(data::Table& t, std::string& name, data::Errors& err) {
         (u32)BuffAttr::None, err);
     d.buffAmount     = (i32)t.integer("buff_amount", 0, err);
     d.effectDuration = t.number("duration", 0.f, err);
-    d.throwKind = (ThrowKind)t.choice("throw", { "none", "trampoline", "shuriken" },
+    d.throwKind = (ThrowKind)t.choice("throw", { "none", "gust_seal", "dart" },
                                       (u32)ThrowKind::None, err);
     if ((d.category == ItemCategory::Throwable) != (d.throwKind != ThrowKind::None))
         t.fail(err, "throw", "что выйдет из брошенного, говорит метательное, и только оно");

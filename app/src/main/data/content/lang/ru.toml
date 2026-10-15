@@ -72,8 +72,8 @@
 
 # ---- Предметы: метательное и оружие ----
 "Fists" = "Кулаки"
-"Trampoline" = "Батут"
-"Shuriken" = "Сюрикен"
+"Gust Seal" = "Печать вихря"
+"Iron Dart" = "Железный дротик"
 "Iron Sword" = "Железный меч"
 "Iron Axe" = "Железный топор"
 "Iron Spear" = "Железное копьё"
@@ -83,7 +83,7 @@
 "Throwing Knife" = "Метательный нож"
 "Fire Staff" = "Огненный посох"
 "Frost Wand" = "Морозная палочка"
-"Arcane Bracelet" = "Чародейский браслет"
+"Arcane Bracer" = "Чародейский наруч"
 # Заклинания Древа: одно имя у навыка и у заклинания в руке.
 "Ice Needles" = "Ледяные иглы"
 "Flame" = "Пламя"
@@ -178,7 +178,7 @@
 # ---- Зачарования ----
 "Fire" = "Огонь"
 "Frost" = "Мороз"
-"Shock" = "Разряд"
+"Lightning" = "Разряд"
 "Poison" = "Яд"
 "Vampiric" = "Вампиризм"
 "Sharpness" = "Острота"
@@ -685,9 +685,9 @@
 "Frost I" = "Мороз I"
 "Frost II" = "Мороз II"
 "Frost III" = "Мороз III"
-"Shock I" = "Разряд I"
-"Shock II" = "Разряд II"
-"Shock III" = "Разряд III"
+"Lightning I" = "Разряд I"
+"Lightning II" = "Разряд II"
+"Lightning III" = "Разряд III"
 "Poison I" = "Яд I"
 "Poison II" = "Яд II"
 "Sharpness I" = "Острота I"

@@ -189,7 +189,7 @@ RepairRule repairRuleFor(u16 itemId) {
         case ITEM_HEAVY_CROSSBOW:  return { ITEM_IRON_INGOT,  2, StationType::Workbench };
         case ITEM_FIRE_STAFF:      return { ITEM_GOLD_INGOT,  2, StationType::Anvil };
         case ITEM_FROST_WAND:      return { ITEM_GOLD_INGOT,  2, StationType::Anvil };
-        case ITEM_ARCANE_BRACELET: return { ITEM_GOLD_INGOT,  3, StationType::Anvil };
+        case ITEM_ARCANE_BRACER: return { ITEM_GOLD_INGOT,  3, StationType::Anvil };
         // Броня: кожу латают кожей на верстаке, железо — у наковальни.
         case ITEM_LEATHER_CAP:     return { ITEM_LEATHER,     1, StationType::Workbench };
         case ITEM_LEATHER_TUNIC:   return { ITEM_LEATHER,     3, StationType::Workbench };

@@ -224,7 +224,7 @@ void serializePlayer(ByteWriter& w, ecs::Registry& reg, ecs::Entity player) {
         w.writeF32(cmb->resistance.physical);
         w.writeF32(cmb->resistance.fire);
         w.writeF32(cmb->resistance.frost);
-        w.writeF32(cmb->resistance.shock);
+        w.writeF32(cmb->resistance.lightning);
         w.writeF32(cmb->resistance.poison);
         w.writeF32(cmb->resistance.arcane);
     } else w.writeU8(0);
@@ -472,7 +472,7 @@ bool deserializePlayer(ByteReader& r, ecs::Registry& reg, ecs::Entity player) {
                 r.f32v(cmb->resistance.physical);
                 r.f32v(cmb->resistance.fire);
                 r.f32v(cmb->resistance.frost);
-                r.f32v(cmb->resistance.shock);
+                r.f32v(cmb->resistance.lightning);
                 r.f32v(cmb->resistance.poison);
                 r.f32v(cmb->resistance.arcane);
             }

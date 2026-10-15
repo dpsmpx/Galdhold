@@ -94,7 +94,7 @@ enum WeaponId : u16 {
     WEAPON_THROWING_KNIFE,
     WEAPON_FIRE_STAFF,
     WEAPON_FROST_WAND,
-    WEAPON_ARCANE_BRACELET,
+    WEAPON_ARCANE_BRACER,
     /// Заклинания Древа. Предмета-оружия у них нет: их держат в
     /// руке рунами, которые навык кладёт в сумку, а бьют они
     /// маной — см. combat/spells.h.

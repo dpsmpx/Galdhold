@@ -13,7 +13,7 @@ enum class DamageType : u8 {
     Physical = 0,
     Fire,
     Frost,
-    Shock,
+    Lightning,   ///< магия грозы: урон и оглушение
     Poison,
     Arcane,
     Count
@@ -39,7 +39,7 @@ struct DamageInstance {
     f32 burnDps      = 0.f;
     f32 slowAmount   = 0.f;   // Frost: 0..1, замедление
     f32 slowDuration = 0.f;
-    f32 stunDuration = 0.f;   // Shock: полная остановка
+    f32 stunDuration = 0.f;   // Lightning: полная остановка
     f32 poisonDps    = 0.f;   // Poison: урон в секунду
     f32 poisonTime   = 0.f;
 
@@ -58,7 +58,7 @@ struct DamageResistance {
     f32 physical = 0.f;
     f32 fire     = 0.f;
     f32 frost    = 0.f;
-    f32 shock    = 0.f;
+    f32 lightning = 0.f;
     f32 poison   = 0.f;
     f32 arcane   = 0.f;
 
@@ -67,7 +67,7 @@ struct DamageResistance {
             case DamageType::Physical: return physical;
             case DamageType::Fire:     return fire;
             case DamageType::Frost:    return frost;
-            case DamageType::Shock:    return shock;
+            case DamageType::Lightning: return lightning;
             case DamageType::Poison:   return poison;
             case DamageType::Arcane:   return arcane;
             default:                   return 0.f;

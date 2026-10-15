@@ -1134,15 +1134,15 @@ void testLairHoldsOneBeast() {
 }
 
 // ------------------------------------------------------------
-void testShurikenFliesAndHits() {
-    group("сюрикен: летит настильно и бьёт");
+void testDartFliesAndHits() {
+    group("железный дротик: летит настильно и бьёт");
 
     world::blocks();
     items::items();
 
-    check(items::items().get(items::ITEM_SHURIKEN).category ==
-          items::ItemCategory::Throwable, "сюрикен — метательный предмет");
-    check(items::items().get(items::ITEM_SHURIKEN).maxStack >= 16,
+    check(items::items().get(items::ITEM_IRON_DART).category ==
+          items::ItemCategory::Throwable, "дротик — метательный предмет");
+    check(items::items().get(items::ITEM_IRON_DART).maxStack >= 16,
           "и носится большой стопкой");
 
     // Мир настоящий: снаряд на каждом шаге проверяет вокселя, и в
@@ -1169,13 +1169,13 @@ void testShurikenFliesAndHits() {
     check(inv != nullptr, "инвентарь есть");
     if (!inv) { jobs::gJobs.stop(); return; }
     auto& slot = inv->activeSlot();
-    slot.itemId = items::ITEM_SHURIKEN;
+    slot.itemId = items::ITEM_IRON_DART;
     slot.count  = 5;
 
     // ---- Бросок ----
     const items::UseResult r = pl.useItem(
         world, items::INV_HOTBAR_OFFSET + inv->activeHotbar);
-    check(r == items::UseResult::Consumed, "сюрикен брошен");
+    check(r == items::UseResult::Consumed, "дротик брошен");
     check(inv->activeSlot().count == 4, "и списан из стопки");
     check(reg.pool<combat::Projectile>().size() == 1,
           "в мире появился ровно один снаряд");
@@ -1187,7 +1187,7 @@ void testShurikenFliesAndHits() {
         if (p) {
             check(!p->affectedByGravity, "летит настильно");
             check(p->ownerEntity == (u32)me, "и помнит, кто бросил");
-            check(std::fabs(p->damage.amount - items::SHURIKEN_DAMAGE) < 0.01f,
+            check(std::fabs(p->damage.amount - items::DART_DAMAGE) < 0.01f,
                   "урон — свой собственный, не от оружия в руках");
         }
     }
@@ -1216,7 +1216,7 @@ void testShurikenFliesAndHits() {
     check(hp != nullptr, "цель на месте");
     if (hp) {
         std::printf("       здоровья у цели осталось %.1f\n", (double)hp->current);
-        check(hp->current < 100.f, "сюрикен долетел и ударил");
+        check(hp->current < 100.f, "дротик долетел и ударил");
     }
     check(reg.pool<combat::Projectile>().size() == 0,
           "и на этом снаряд кончился");
@@ -2975,8 +2975,8 @@ void testGuardBlocksParriesAndBreaks() {
         auto frac = [](u16 id) { return combat::weapons().get(id).guardFraction; };
         check(frac(combat::WEAPON_IRON_SWORD) > frac(combat::WEAPON_IRON_DAGGER),
               "мечом закрываются лучше, чем кинжалом");
-        check(frac(combat::WEAPON_ARCANE_BRACELET) > frac(combat::WEAPON_IRON_SWORD),
-              "тайный браслет — оберег: держит лучше любого клинка");
+        check(frac(combat::WEAPON_ARCANE_BRACER) > frac(combat::WEAPON_IRON_SWORD),
+              "чародейский наруч — оберег: держит лучше любого клинка");
         check(frac(combat::WEAPON_NONE) > 0.f,
               "и голыми руками что-то держат");
         u32 unset = 0;

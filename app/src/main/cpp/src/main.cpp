@@ -3236,7 +3236,7 @@ struct Engine final : platform::App {
         if (ui)
             for (const auto& pk : pickedUp_)
                 if (pk.by == self) ui->notePickup(pk.itemId, pk.count);
-        items::updateTrampolines(registry, dt);
+        items::updateGustSeals(registry, dt);
         lap(dbg::SimItemsMs);
 
         combat::updateProjectiles(*world, registry, dt);

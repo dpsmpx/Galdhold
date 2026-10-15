@@ -25,7 +25,7 @@ constexpr const char* KEYS[WEAPON_COUNT] = {
     "throwing_knife",
     "fire_staff",
     "frost_wand",
-    "arcane_bracelet",
+    "arcane_bracer",
     "ice_needles",
     "flame",
     "hunter_knife",
@@ -39,7 +39,7 @@ WeaponDef readWeapon(data::Table& t, std::string& name, data::Errors& err) {
         "style", { "melee", "ranged", "magic", "aoe", "buff", "stream" }, 0, err);
     if (!t.has("style")) t.fail(err, "style", "обязательное поле не задано");
     d.damageType = (DamageType)t.choice(
-        "damage_type", { "physical", "fire", "frost", "shock", "poison", "arcane" }, 0, err);
+        "damage_type", { "physical", "fire", "frost", "lightning", "poison", "arcane" }, 0, err);
     d.baseDamage        = t.number("damage", err);
     d.reach             = t.number("reach", err);
     d.coneAngle         = t.number("cone", 0.f, err);

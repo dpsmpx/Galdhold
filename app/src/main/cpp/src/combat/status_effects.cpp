@@ -206,7 +206,7 @@ f32 applyDamage(ecs::Registry& reg, ecs::Entity target, const DamageInstance& dm
     if (targetDerived.damageResistMagic > 0.f) {
         effective.fire   = std::min(0.80f, effective.fire   + targetDerived.damageResistMagic);
         effective.frost  = std::min(0.80f, effective.frost  + targetDerived.damageResistMagic);
-        effective.shock  = std::min(0.80f, effective.shock  + targetDerived.damageResistMagic);
+        effective.lightning = std::min(0.80f, effective.lightning + targetDerived.damageResistMagic);
         effective.arcane = std::min(0.80f, effective.arcane + targetDerived.damageResistMagic);
     }
 
@@ -271,7 +271,7 @@ f32 applyDamage(ecs::Registry& reg, ecs::Entity target, const DamageInstance& dm
             switch (incoming.type) {
                 case DamageType::Fire:   color = 0xFF8040FF; break;
                 case DamageType::Frost:  color = 0x80D0FFFF; break;
-                case DamageType::Shock:  color = 0xFFFF60FF; break;
+                case DamageType::Lightning:  color = 0xFFFF60FF; break;
                 case DamageType::Poison: color = 0x80FF80FF; break;
                 case DamageType::Arcane: color = 0xC080FFFF; break;
                 default:                 color = 0xFFFFFFC0; break;

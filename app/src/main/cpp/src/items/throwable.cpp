@@ -32,15 +32,15 @@ bool standable(u16 block) {
 
 } // namespace
 
-ecs::Entity throwTrampoline(ecs::Registry& reg,
-                            world::ChunkManager& world,
-                            const glm::vec3& origin,
-                            const glm::vec3& dir)
+ecs::Entity throwGustSeal(ecs::Registry& reg,
+                          world::ChunkManager& world,
+                          const glm::vec3& origin,
+                          const glm::vec3& dir)
 {
     glm::vec3 land = origin + dir * THROW_RANGE;
 
     // Во что-то упёрлись — падаем чуть НЕ доходя: иначе точка падения
-    // оказывается внутри стены, и батут ложится в камень.
+    // оказывается внутри стены, и печать ложится в камень.
     const physics::RayHit hit =
         physics::raycastVoxels(world, origin, dir, THROW_RANGE);
     if (hit.hit) land = origin + dir * std::max(0.f, hit.distance - 0.3f);
@@ -63,15 +63,15 @@ ecs::Entity throwTrampoline(ecs::Registry& reg,
     ecs::Transform tf;
     tf.position = { (f32)bx + 0.5f, (f32)ground, (f32)bz + 0.5f };
     reg.add(e, tf);
-    reg.add(e, Trampoline{});
+    reg.add(e, GustSeal{});
     reg.add(e, ecs::Kind{ ecs::EntityKind::Item });
     return e;
 }
 
-ecs::Entity throwShuriken(ecs::Registry& reg,
-                          ecs::Entity thrower,
-                          const glm::vec3& origin,
-                          const glm::vec3& dir)
+ecs::Entity throwDart(ecs::Registry& reg,
+                      ecs::Entity thrower,
+                      const glm::vec3& origin,
+                      const glm::vec3& dir)
 {
     combat::ProjectileSpawnParams p{};
     p.origin       = origin + dir * 0.5f;
@@ -79,26 +79,26 @@ ecs::Entity throwShuriken(ecs::Registry& reg,
     p.ownerEntity  = (u32)thrower;
     p.ownerFaction = combat::Faction::of(reg, thrower);
 
-    p.damage.amount       = SHURIKEN_DAMAGE;
+    p.damage.amount       = DART_DAMAGE;
     p.damage.type         = combat::DamageType::Physical;
     p.damage.sourceEntity = (u32)thrower;
 
-    p.speed     = SHURIKEN_SPEED;
+    p.speed     = DART_SPEED;
     p.gravity   = 0.f;     // настильно: дуга только мешала бы прицелу
     p.lifeTime  = 2.0f;    // и далеко не летит: это ближний бросок
     p.colorRGBA = 0xC8CED6FFu;
     p.scale     = 0.12f;
     p.isSpell   = false;
-    p.itemId    = ITEM_SHURIKEN;     // в полёте — модель самого сюрикена
+    p.itemId    = ITEM_IRON_DART;    // в полёте — модель самого дротика
 
-    // Бросок слышно. Отдельного звука у сюрикена нет, а выстрел из
+    // Бросок слышно. Отдельного звука у дротика нет, а выстрел из
     // лука — ровно то же событие: что-то маленькое ушло по воздуху.
     audio::events().arrowShoot(origin);
     return combat::spawnProjectile(reg, p);
 }
 
-void updateTrampolines(ecs::Registry& reg, f32 dt) {
-    auto& pool = reg.pool<Trampoline>();
+void updateGustSeals(ecs::Registry& reg, f32 dt) {
+    auto& pool = reg.pool<GustSeal>();
     std::vector<ecs::Entity> gone;
 
     for (usize i = 0; i < pool.size(); ++i) {
@@ -112,13 +112,13 @@ void updateTrampolines(ecs::Registry& reg, f32 dt) {
     for (ecs::Entity e : gone) reg.destroy(e);
 }
 
-f32 trampolineBounceAt(ecs::Registry& reg,
-                       const glm::vec3& feet,
-                       f32 verticalVelocity)
+f32 gustSealLiftAt(ecs::Registry& reg,
+                   const glm::vec3& feet,
+                   f32 verticalVelocity)
 {
     if (verticalVelocity > 0.5f) return 0.f;
 
-    auto& pool = reg.pool<Trampoline>();
+    auto& pool = reg.pool<GustSeal>();
     for (usize i = 0; i < pool.size(); ++i) {
         const ecs::Entity e = pool.entityAt((u32)i);
         auto* t  = pool.get(e);
@@ -130,10 +130,10 @@ f32 trampolineBounceAt(ecs::Registry& reg,
         const f32 dz = feet.z - tf->position.z;
         if (std::fabs(dx) > t->radius || std::fabs(dz) > t->radius) continue;
 
-        // По высоте окно намеренно широкое: игрок приходит на батут на
-        // скорости, и за кадр ступни успевают уйти ниже площадки.
+        // По высоте окно намеренно широкое: игрок приходит на печать на
+        // скорости, и за кадр ступни успевают уйти ниже диска.
         const f32 dy = feet.y - tf->position.y;
-        if (dy < -0.6f || dy > TRAMPOLINE_PAD_H + 0.5f) continue;
+        if (dy < -0.6f || dy > GUST_SEAL_H + 0.5f) continue;
 
         t->cooldown = 0.3f;
         return t->bounce;

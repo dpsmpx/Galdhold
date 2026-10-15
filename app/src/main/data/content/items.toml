@@ -39,7 +39,7 @@
 #                       agility | intelligence | endurance — и на сколько
 #   duration            сколько секунд держится действие
 #   throw               kind = throwable: что выйдет из брошенного —
-#                       trampoline | shuriken
+#                       gust_seal | dart
 #   bound               привязан к навыку: не выбросить и не продать
 #   forgets_attributes  выпитый возвращает вложенные очки атрибутов
 #   craft_level         уровень, с которого предмет можно сделать
@@ -379,24 +379,28 @@ durability = 400
 
 # ============ Метательное ============
 
-[trampoline]
-name = "Trampoline"
+# Печать вихря: каменный диск с вырезанной руной ветра. Брошенная,
+# ложится на землю, и наступившего подбрасывает порыв — им
+# перепрыгивают тварь и разгоняются (ROADMAP «Переработка сеттинга
+# игры», §3.1).
+[gust_seal]
+name = "Gust Seal"
 kind = "throwable"
 rarity = "uncommon"
 stack = 8
 value = 35
 icon = 40
-throw = "trampoline"
+throw = "gust_seal"
 
-# Стопка большая: сюрикен — расходник, и бегать за десятком штук в
+# Стопка большая: дротик — расходник, и бегать за десятком штук в
 # сумку игрок не должен.
-[shuriken]
-name = "Shuriken"
+[iron_dart]
+name = "Iron Dart"
 kind = "throwable"
 stack = 32
 value = 6
 icon = 41
-throw = "shuriken"
+throw = "dart"
 
 # ============ Оружие ============
 #
@@ -475,12 +479,12 @@ value = 150
 weapon = "Frost Wand"
 durability = 180
 
-[arcane_bracelet]
-name = "Arcane Bracelet"
+[arcane_bracer]
+name = "Arcane Bracer"
 kind = "weapon"
 rarity = "epic"
 value = 200
-weapon = "Arcane Bracelet"
+weapon = "Arcane Bracer"
 durability = 200
 
 # ============ Экипировка ============

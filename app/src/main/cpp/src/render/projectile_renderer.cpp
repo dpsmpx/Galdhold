@@ -104,12 +104,13 @@ void projectilePose(const combat::Projectile& p, const glm::vec3& at, u32 mesh,
     rot = orient::dirQuat(p.velocity);
     if (mesh >= PROJ_MESH_ITEMS) {
         // Предмет лежит клинком вдоль +X: четверть оборота к +Z, и он
-        // вертится — нож через голову, сюрикен плашмя.
+        // вертится — нож через голову, дротик вокруг своей оси,
+        // остриём вперёд.
         rot = orient::qmul(rot, orient::axisQuat(glm::vec3(0.f, 1.f, 0.f), -1.5707963f));
         const f32 spin = p.lifeRemaining * 18.f;
         const bool knife = combat::weapons().get(p.weaponId).thrown;
         rot = orient::qmul(rot, orient::axisQuat(knife ? glm::vec3(0.f, 0.f, 1.f)
-                                                       : glm::vec3(0.f, 1.f, 0.f), spin));
+                                                       : glm::vec3(1.f, 0.f, 0.f), spin));
     }
     pos = at - orient::qrot(rot, glm::vec3(0.f, modelHeight * 0.5f, 0.f));
 }
