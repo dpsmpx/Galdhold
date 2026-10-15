@@ -231,6 +231,12 @@ MobDef readMob(data::Table& t, std::string& name, data::Errors& err) {
     d.rockWarn   = t.number("rock_warn", d.rockWarn, err);
     d.rockDamage = t.number("rock_damage", d.rockDamage, err);
     d.rockRadius = t.number("rock_radius", d.rockRadius, err);
+    d.pillarStun = t.number("pillar_stun", d.pillarStun, err);
+    d.roarPhase  = t.number("roar_phase", d.roarPhase, err);
+    d.roarWake   = t.number("roar_wake", d.roarWake, err);
+    if (d.pillarStun < 0.f || d.pillarStun > 3.f) t.fail(err, "pillar_stun", "от 0 до 3 секунд");
+    if (d.roarPhase < 0.f || d.roarPhase > 3.f) t.fail(err, "roar_phase", "от 0 до 3 секунд");
+    if (d.roarWake < 0.f || d.roarWake > 3.f) t.fail(err, "roar_wake", "от 0 до 3 секунд");
     if (d.rockPhase > 0) {
         if (d.rockWarn < 0.6f || d.rockWarn > 3.f)
             t.fail(err, "rock_warn", "от 0.6 до 3 секунд: метку должно быть видно до удара");

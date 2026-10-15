@@ -5218,6 +5218,17 @@ std::map<std::tuple<i32, i32, i32>, u16> planBlocks(const world::BuildingPlan& p
                     const i32 sh = gen.surfaceHeight(x, z);
                     for (i32 y = op.lo.y; y < sh; ++y) whole[{ x, y, z }] = world::AIR;
                     for (i32 y = sh; y < op.lo.y; ++y) whole[{ x, y, z }] = world::DIRT;
+                } else if (op.kind == world::PlanOp::Kind::FillAir) {
+                    // Только в воздух — как stampPlan (put без перезаписи).
+                    for (i32 y = op.lo.y; y <= op.hi.y; ++y) {
+                        const auto it = whole.find({ x, y, z });
+                        if (it == whole.end() || it->second == world::AIR) whole[{ x, y, z }] = op.block;
+                    }
+                } else if (op.kind == world::PlanOp::Kind::Masonry) {
+                    // Кладка: какие клетки другим блоком — по их месту.
+                    for (i32 y = op.lo.y; y <= op.hi.y; ++y)
+                        whole[{ x, y, z }] = world::feat_util::hashXYZ(x, y, z, op.salt) % 100u < op.altPct
+                                               ? op.alt : op.block;
                 } else {
                     for (i32 y = op.lo.y; y <= op.hi.y; ++y) whole[{ x, y, z }] = op.block;
                 }

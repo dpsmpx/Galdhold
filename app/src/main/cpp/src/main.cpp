@@ -97,6 +97,7 @@
 #include "world/world_spec.h"
 #include "save/save_export.h"
 #include "mobs/mob_ai.h"
+#include "mobs/boss_profile.h"
 
 #include "combat/projectile.h"
 #include "combat/status_effects.h"
@@ -2889,7 +2890,8 @@ struct Engine final : platform::App {
             if (!agent || !tf || !hp || hp->current <= 0.f) continue;
             if (agent->state != ecs::AIAgent::Chase && agent->state != ecs::AIAgent::Attack) continue;
             const glm::vec3 d = tf->position - ppos;
-            if (glm::dot(d, d) < 28.f * 28.f) return true;
+            const f32 r = mobs::bossMusicRadius();
+            if (glm::dot(d, d) < r * r) return true;
         }
         return false;
     }

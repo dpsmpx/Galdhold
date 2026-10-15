@@ -29,12 +29,18 @@ BossWrath& mutableWrath() {
     return w;
 }
 
+f32& mutableMusicRadius() {
+    static f32 r = 28.f;
+    return r;
+}
+
 constexpr const char* START_KEYS[(u32)BossStart::Count] = { "wait", "sleep", "prowl" };
 
 } // namespace
 
 const std::vector<BossProfile>& bossProfiles() { return mutableProfiles(); }
 const BossWrath& bossWrath() { return mutableWrath(); }
+f32 bossMusicRadius() { return mutableMusicRadius(); }
 
 const char* bossStartName(BossStart s) {
     return (u32)s < (u32)BossStart::Count ? START_KEYS[(u32)s] : "?";
@@ -90,12 +96,20 @@ bool loadBossProfiles(const platform::Assets& assets, data::Errors& err) {
         wr.seriesBonus = (u8)std::clamp<i64>(sb, 0, 2);
         w.finish(err);
     }
+    f32 musicRadius = mutableMusicRadius();
+    data::Table mu = root.table("music", err);
+    if (mu.valid()) {
+        musicRadius = mu.number("radius", err);
+        if (musicRadius < 8.f || musicRadius > 64.f) mu.fail(err, "radius", "от 8 до 64 блоков");
+        mu.finish(err);
+    }
     root.finish(err);
 
     const bool ok = err.count() == before;
     if (ok) {
         mutableProfiles() = std::move(list);
         mutableWrath() = wr;
+        mutableMusicRadius() = musicRadius;
     }
     LOGI("BossProfiles: из %s — профилей %zu%s", doc.name().c_str(), bossProfiles().size(),
          ok ? "" : ", с ошибками — прежние");

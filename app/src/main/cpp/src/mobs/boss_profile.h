@@ -56,6 +56,9 @@ struct BossWrath {
 
 const std::vector<BossProfile>& bossProfiles();
 const BossWrath& bossWrath();
+/// Музыка боя с хозяином зала (audio::SOUND_MUSIC_BOSS) звучит, пока
+/// он гонится или бьёт ближе стольких блоков от героя ([music]).
+f32 bossMusicRadius();
 
 /// Читает content/bosses.toml (после mobs.toml: помощник — вид по
 /// ключу). При ошибке прежние профили остаются.

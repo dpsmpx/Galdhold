@@ -77,6 +77,11 @@ constexpr u32 DUNGEON_CACHES_MAX  = 2;
 constexpr i32 DUNGEON_HALL_HALF   = 7;    ///< полуширина пола: 15 × 15
 constexpr i32 DUNGEON_HALL_HEIGHT = 10;   ///< воздух от пола до свода
 constexpr i32 DUNGEON_PATH_HEIGHT = 4;
+/// Кольцо зала — между колоннами (±3…4 от середины) и канавами лавы
+/// (±7): по нему хозяин обходит зал, на нём встают его помощники.
+constexpr i32 DUNGEON_HALL_RING   = 5;
+/// Клеток в канавах лавы зала: две стены, без углов.
+constexpr u32 DUNGEON_TRENCH_CELLS = 2 * (2 * DUNGEON_HALL_HALF - 1);
 
 struct DungeonLayout {
     i32        floorY = 0;      ///< пол ходов, комнат и зала: на нём стоят
@@ -87,23 +92,23 @@ struct DungeonLayout {
     i32        gateSide = 1;
     /// Колонны зала: угол 2 × 2 с меньшими X, Z.
     u32        pillarCount = 0;
-    glm::ivec2 pillars[DUNGEON_PILLARS_MAX];
+    glm::ivec2 pillars[DUNGEON_PILLARS_MAX]{};
     /// Обрушенная колонна: где лежит её щебень (pillarCount < 4).
     bool       rubble = false;
     glm::ivec2 rubbleAt{ 0 };
     glm::ivec2 entrance{ 0 };   ///< середина площадки под колодцем входа
     /// Комнаты: сперва по ходу от зала к колодцу, потом тупики ветвей.
     u32        roomCount = 0;
-    DungeonRoom rooms[DUNGEON_ROOMS_MAX];
+    DungeonRoom rooms[DUNGEON_ROOMS_MAX]{};
     u32        pathCount = 0;
-    DungeonPath paths[DUNGEON_PATHS_MAX];
+    DungeonPath paths[DUNGEON_PATHS_MAX]{};
     /// Ловушки — на полу коридора за два шага до проёма комнаты и зала
     /// со стороны колодца и посреди хода ветви.
     u32        trapCount = 0;
-    glm::ivec3 traps[DUNGEON_TRAPS_MAX];
+    glm::ivec3 traps[DUNGEON_TRAPS_MAX]{};
     /// Тайники в тупиках ветвей — середина пола.
     u32        cacheCount = 0;
-    glm::ivec3 caches[DUNGEON_CACHES_MAX];
+    glm::ivec3 caches[DUNGEON_CACHES_MAX]{};
 };
 
 /// Раскладка подземелья с залом в (cx, cz) и зерном `seed`.
@@ -111,6 +116,12 @@ DungeonLayout dungeonLayout(i32 cx, i32 cz, u32 seed);
 
 /// Высота пола подземелья по его зерну: глубина 10–17.
 inline i32 dungeonFloorY(u32 seed) { return 10 + (i32)(seed % 8u); }
+
+/// Клетки канав лавы зала (лава — на высоте floorY − 1): вдоль двух
+/// стен, параллельных входу, без углов. Одна раскладка канав у
+/// генератора, у остывания лавы после победы (mobs::Spawner) и у
+/// проверок. @return сколько клеток записано в `out`
+u32 dungeonHallTrench(const DungeonLayout& L, glm::ivec2 out[DUNGEON_TRENCH_CELLS]);
 
 /// Внутри ли клетка (x, y, z) пустоты подземелья: зала, комнаты,
 /// коридора. Колонны и стены — не пустота.

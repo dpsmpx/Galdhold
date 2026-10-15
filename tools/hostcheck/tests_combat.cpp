@@ -267,6 +267,80 @@ void testHollowEncounter() {
 // ------------------------------------------------------------
 // Предмет с историей от хозяина зала (ROADMAP 3.2.10, Q8: «один — от
 // босса», связан с Резонансом): колокольчик Полого Владыки.
+// ------------------------------------------------------------
+// Гарнизон комнат подземелья (ROADMAP 3.2.10, шаг 4; находка
+// проверяющего #186): встаёт, когда участник рядом, — не раньше, чем
+// твари доживут до встречи; ушёл участник — гарнизон уходит деспавном и
+// встаёт снова, когда тот вернётся.
+void testDungeonGarrison() {
+    group("гарнизон комнат подземелья: рядом — встаёт, ушёл — вернётся");
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+    char m[200];
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+    constexpr u64 SEED = 0x4011Cull;
+    world::ChunkManager mgr(SEED, 3);
+    world::DungeonSite site;
+    for (i32 r = 0; r < 12 && !site.exists; ++r)
+        for (i32 a = -r; a <= r && !site.exists; ++a)
+            for (i32 b = -r; b <= r && !site.exists; ++b)
+                if (std::max(std::abs(a), std::abs(b)) == r) site = world::dungeonAt(a, b, SEED);
+    check(site.exists, "подземелье нашлось");
+    if (!site.exists) { jobs::gJobs.stop(); return; }
+    const world::DungeonLayout L = world::dungeonLayout(site.center.x, site.center.z, site.seed);
+    const world::DungeonRoom* room = nullptr;
+    for (u32 i = 0; i < L.roomCount && !room; ++i)
+        if (L.rooms[i].use != world::DungeonRoomUse::Cache) room = &L.rooms[i];
+    check(room != nullptr, "в нём есть комната с гарнизоном");
+    if (!room) { jobs::gJobs.stop(); return; }
+    const glm::vec3 mid{ (f32)room->c.x + 0.5f, (f32)L.floorY, (f32)room->c.y + 0.5f };
+    bool ready = false;
+    for (i32 i = 0; i < 900 && !ready; ++i) {
+        mgr.update(mid);
+        ready = mgr.isReadyAt(room->c.x, room->c.y) && mgr.pendingJobs() == 0;
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(ready, "комната построена");
+    if (!ready) { jobs::gJobs.stop(); return; }
+
+    // Твари в комнате: в её прямоугольнике и по высоте её пустоты —
+    // обычный спавн ставит на поверхность, не сюда.
+    auto inRoom = [&](ecs::Registry& reg) {
+        u32 n = 0;
+        auto& pool = reg.pool<mobs::MobTag>();
+        for (usize i = 0; i < pool.size(); ++i) {
+            const auto* tf = reg.get<ecs::Transform>(pool.entityAt((u32)i));
+            if (!tf) continue;
+            const glm::vec3 q = tf->position;
+            n += std::fabs(q.x - mid.x) <= (f32)room->hx + 1.f && std::fabs(q.z - mid.z) <= (f32)room->hz + 1.f &&
+                 q.y >= (f32)L.floorY - 0.5f && q.y <= (f32)(L.floorY + room->height);
+        }
+        return n;
+    };
+    ecs::Registry reg;
+    mobs::Spawner sp;
+    world::DayCycle day;
+    day.reset(0.5f, 0);
+    auto run = [&](const glm::vec3& at, f32 seconds) {
+        for (f32 t = 0.f; t < seconds; t += 0.5f)
+            sp.update(mgr, nextTick(reg), sim::one({ ecs::Entity{}, at }), day, SEED, 0.5f);
+    };
+    const glm::vec3 far = mid + glm::vec3(80.f, 0.f, 0.f);
+    run(far, 3.f);
+    const u32 early = inRoom(reg);
+    run(mid, 3.f);
+    const u32 placed = inRoom(reg);
+    run(mid + glm::vec3(300.f, 0.f, 0.f), 4.f);
+    const u32 gone = inRoom(reg);
+    run(mid, 3.f);
+    const u32 again = inRoom(reg);
+    std::snprintf(m, sizeof(m), "в 80 блоках — %u, в комнате — %u, ушёл — %u, вернулся — %u",
+                  early, placed, gone, again);
+    check(early == 0 && placed > 0 && gone == 0 && again == placed, m);
+    jobs::gJobs.stop();
+}
+
 void testHollowBell() {
     group("колокольчик Полого Владыки: амулет с историей, Резонанс держится дольше");
     char m[200];

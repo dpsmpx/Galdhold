@@ -112,22 +112,45 @@ bool onStripe(const DungeonLayout& L, i32 x, i32 z) {
     return false;
 }
 
+/// Клетка — на оси какого-нибудь отрезка хода: по ней идут, и ни
+/// лавы, ни щебня на ней нет. Ход, прошедший через комнату не по её
+/// середине (излом у стены), иначе шёл бы вдоль канавы или сквозь
+/// горку обвала.
+bool onAxis(const DungeonLayout& L, i32 x, i32 z) {
+    for (u32 i = 0; i < L.pathCount; ++i) {
+        const DungeonPath& q = L.paths[i];
+        if (inRect(x, z, std::min(q.a.x, q.b.x), std::min(q.a.y, q.b.y),
+                   std::max(q.a.x, q.b.x), std::max(q.a.y, q.b.y)))
+            return true;
+    }
+    return false;
+}
+
 /// Клетка пола — канава лавы комнаты.
 bool lavaFloor(const DungeonLayout& L, i32 x, i32 z) {
+    if (onAxis(L, x, z)) return false;
     for (u32 i = 0; i < L.roomCount; ++i) {
         const DungeonRoom& r = L.rooms[i];
         if (!r.lava) continue;
         const glm::ivec2 d{ x - r.c.x, z - r.c.y };
         const i32 t = d.x * r.in.x + d.y * r.in.y;
         const i32 s = r.in.x != 0 ? d.y : d.x;
-        if ((t == 2 || t == 3) && s != 0 && std::abs(s) <= (r.in.x != 0 ? r.hz : r.hx) &&
-            std::abs(r.in.x != 0 ? d.y : d.x) <= (r.in.x != 0 ? r.hz : r.hx))
+        if ((t == 2 || t == 3) && s != 0 && std::abs(s) <= (r.in.x != 0 ? r.hz : r.hx))
             return true;
     }
     return false;
 }
 
 } // namespace
+
+u32 dungeonHallTrench(const DungeonLayout& L, glm::ivec2 out[DUNGEON_TRENCH_CELLS]) {
+    u32 n = 0;
+    for (i32 s : { -1, 1 })
+        for (i32 t = -DUNGEON_HALL_HALF + 1; t <= DUNGEON_HALL_HALF - 1; ++t)
+            out[n++] = L.gateAlongX ? glm::ivec2{ L.hall.x + t, L.hall.y + s * DUNGEON_HALL_HALF }
+                                    : glm::ivec2{ L.hall.x + s * DUNGEON_HALL_HALF, L.hall.y + t };
+    return n;
+}
 
 const char* dungeonRoomUseName(DungeonRoomUse u) {
     switch (u) {
@@ -388,12 +411,12 @@ void dungeonBlocks(BuildingPlan& p, const DungeonLayout& L, u32 seed) {
     }
     // Канавы лавы — вдоль стен, параллельных входу: ворота в них не
     // упираются, а бой у стены опасен.
-    for (i32 s : { -1, 1 }) {
-        for (i32 t = -DUNGEON_HALL_HALF + 1; t <= DUNGEON_HALL_HALF - 1; ++t) {
-            const glm::ivec2 c = L.gateAlongX ? glm::ivec2{ H.x + t, H.y + s * DUNGEON_HALL_HALF }
-                                              : glm::ivec2{ H.x + s * DUNGEON_HALL_HALF, H.y + t };
-            p.put({ c.x, y0 - 1, c.y }, LAVA);
-            p.put({ c.x, y0 - 2, c.y }, STONE);
+    {
+        glm::ivec2 trench[DUNGEON_TRENCH_CELLS];
+        const u32 n = dungeonHallTrench(L, trench);
+        for (u32 i = 0; i < n; ++i) {
+            p.put({ trench[i].x, y0 - 1, trench[i].y }, LAVA);
+            p.put({ trench[i].x, y0 - 2, trench[i].y }, STONE);
         }
     }
     // Решётка над воротами: зубья в верхнем ряду проёма, под ними
@@ -414,6 +437,8 @@ void dungeonBlocks(BuildingPlan& p, const DungeonLayout& L, u32 seed) {
             for (i32 s = -halfAcross; s <= halfAcross; ++s) {
                 if (s == 0) continue;   // мост — клетка на оси хода
                 const glm::ivec2 c = r.c + r.in * t + across * s;
+                // Мост и там, где канаву пересекает другой ход.
+                if (onAxis(L, c.x, c.y)) continue;
                 p.put({ c.x, y0 - 1, c.y }, LAVA);
                 p.put({ c.x, y0 - 2, c.y }, STONE);
             }
@@ -423,22 +448,27 @@ void dungeonBlocks(BuildingPlan& p, const DungeonLayout& L, u32 seed) {
     for (u32 i = 0; i < L.roomCount; ++i) {
         const DungeonRoom& r = L.rooms[i];
         if (r.use != DungeonRoomUse::Collapsed) continue;
+        // Щебень — не на полосе хода: ход, прошедший комнату у стены,
+        // иначе упирался бы в горку.
+        auto rubble = [&](i32 x, i32 y, i32 z, u16 b) {
+            if (!onStripe(L, x, z)) p.put({ x, y, z }, b);
+        };
         for (i32 sx : { -1, 1 })
             for (i32 sz : { -1, 1 }) {
                 const i32 x = r.c.x + sx * (r.hx - 1), z = r.c.y + sz * (r.hz - 1);
-                p.fill({ std::min(x, x + sx), y0, std::min(z, z + sz) },
-                       { std::max(x, x + sx), y0, std::max(z, z + sz) }, GRAVEL);
+                for (i32 dz = 0; dz <= 1; ++dz)
+                    for (i32 dx = 0; dx <= 1; ++dx) rubble(x + sx * dx, y0, z + sz * dz, GRAVEL);
                 if (roll(seed, 80 + i * 4 + (u32)(sx + 1) + (u32)(sz + 1) / 2, 2))
-                    p.put({ x + sx, y0 + 1, z + sz }, STONE);
+                    rubble(x + sx, y0 + 1, z + sz, STONE);
             }
         // Свод просел в одном углу: щель вверх, под ней — горка.
         const i32 qx = roll(seed, 90 + i, 2) ? 1 : -1, qz = roll(seed, 91 + i, 2) ? 1 : -1;
         const i32 x = r.c.x + qx * (r.hx - 1), z = r.c.y + qz * (r.hz - 1);
         p.fill({ std::min(x, x - qx), y0 + r.height, std::min(z, z - qz) },
                { std::max(x, x - qx), y0 + r.height + 1, std::max(z, z - qz) }, AIR);
-        p.fill({ std::min(x, x - qx), y0, std::min(z, z - qz) },
-               { std::max(x, x - qx), y0, std::max(z, z - qz) }, GRAVEL);
-        p.put({ x, y0 + 1, z }, STONE);
+        for (i32 dz = 0; dz <= 1; ++dz)
+            for (i32 dx = 0; dx <= 1; ++dx) rubble(x - qx * dx, y0, z - qz * dz, GRAVEL);
+        rubble(x, y0 + 1, z, STONE);
     }
 
     // ---- 6. Крепь ходов: стойки и перекладина через шесть шагов ----
@@ -623,7 +653,8 @@ void dungeonFurnish(BuildingPlan& p, const DungeonLayout& L, u32 seed) {
                 // Под обвалом — те, кого он застал.
                 place(at(0, ha), PROP_BONES);
                 place(at(-1, -ha), PROP_BONES);
-                place(at(hi, ha), PROP_COBWEB);
+                // Паутина — под сводом над горкой угла, а не на щебне.
+                hang(at(hi, ha), y0 + r.height - 1, PROP_COBWEB);
                 break;
             case DungeonRoomUse::Cache:
                 // Тайник: сундук у задней стены, кости того, кто не

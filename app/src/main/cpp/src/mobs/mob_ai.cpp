@@ -327,7 +327,7 @@ void tickBossFight(ecs::Registry& reg, sim::Participants who, ecs::Entity e, Mob
     const u8 phase = bossPhaseFor(hp.current / def.maxHealth, def.phaseCount);
     if (phase > ai.bossPhase) {
         ai.bossPhase = phase;
-        ai.phaseRoarTimer = 1.2f;
+        ai.phaseRoarTimer = def.roarPhase;
         ai.swing.cancel();
         LOGI("Босс %s переходит в фазу %u", def.name, (u32)phase + 1);
         // Со второй фазы — помощники профиля (их ставит Spawner).
@@ -384,7 +384,9 @@ void tickBossFight(ecs::Registry& reg, sim::Participants who, ecs::Entity e, Mob
         audio::events().blockBreak(world::STONE, r.at);
     }
 
-    if (def.rockPhase == 0 || ai.bossPhase + 1 < def.rockPhase || !target.valid()) return;
+    // Обвал — из свода зала подземелья (bf.layout): во дворе замка и в
+    // дереве Владыка, выпавший по зерну, камней с неба не зовёт.
+    if (!bf.layout || def.rockPhase == 0 || ai.bossPhase + 1 < def.rockPhase || !target.valid()) return;
     // Цель — в зале: обвал — часть этого боя, а не погони по ходам.
     const f32 reach = (f32)world::DUNGEON_HALL_HALF + 1.f;
     if (std::fabs(targetPos.x - ((f32)bf.hall.x + 0.5f)) > reach ||
@@ -672,7 +674,7 @@ void updateMobs(world::ChunkManager& world,
         if (bf && bf->asleep) {
             if ((nearest && distToPlayer < bf->wakeRange) || hp->current < hp->max) {
                 bf->asleep = false;
-                ai->phaseRoarTimer = 1.5f;
+                ai->phaseRoarTimer = def.roarWake;
                 audio::events().mobAttack(tf->position);
                 LOGI("Босс %s проснулся", def.name);
             } else {
@@ -798,7 +800,8 @@ void updateMobs(world::ChunkManager& world,
                     ai->wanderTarget = ai->homePos +
                         glm::vec3(std::cos(a) * r, 0, std::sin(a) * r);
                     if (bf) {
-                        constexpr i32 RING[4][2] = { { 5, 5 }, { -5, 5 }, { -5, -5 }, { 5, -5 } };
+                        constexpr i32 R = world::DUNGEON_HALL_RING;
+                        constexpr i32 RING[4][2] = { { R, R }, { -R, R }, { -R, -R }, { R, -R } };
                         const auto& c = RING[bf->prowlStep++ % 4u];
                         ai->wanderTarget = { (f32)(bf->hall.x + c[0]) + 0.5f, (f32)bf->floorY,
                                              (f32)(bf->hall.y + c[1]) + 0.5f };
@@ -1441,7 +1444,7 @@ void updateMobs(world::ChunkManager& world,
             // Хозяин зала, врезавшийся в колонну, её рушит — и сам
             // оглушён дольше: колонн всё меньше, бой меняется.
             if (bf && breakPillar(world, *bf, tf->position + ai->roleDir * (def.bodyRadius + 0.7f)) && se)
-                se->stunTime += 0.6f;
+                se->stunTime += def.pillarStun;
         }
 
         // Упёрлись и не идём — прыжок. Ступенью берётся один блок,
