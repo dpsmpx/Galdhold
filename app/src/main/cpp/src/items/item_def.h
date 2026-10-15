@@ -42,6 +42,8 @@ enum class EquipSlot : u8 {
     Feet,
     Ring,
     Amulet,
+    /// Пояс: то, что висит на нём, — фонарь смотрителя (ROADMAP 3.2.11).
+    Belt,
 };
 
 /// Что даёт надетое. Складывается по всем ячейкам экипировки и
@@ -161,6 +163,10 @@ struct ItemDef {
     /// Экипировка (категория Armor): куда надевается и что даёт.
     EquipSlot  equipSlot = EquipSlot::None;
     EquipBonus equip{};
+    /// Надетое светит, как этот блок (world::blocks — цвет и сила его
+    /// огня, render::LightField::wornLight); 0 — не светит. Фонарь
+    /// смотрителя (ROADMAP 3.2.11).
+    u16        lightBlock = 0;
 
     /// Требования для крафта
     u16 requiredCraftLevel = 0;
@@ -267,6 +273,12 @@ enum ItemId : u16 {
     /// Колокольчик Полого Владыки — предмет с историей, только с него
     /// (ROADMAP 3.2.10, Q8: «один — от босса»).
     ITEM_HOLLOW_BELL      = 180,
+    /// Фонарь смотрителя — из клада под руиной среза; висит на поясе и
+    /// светит (ROADMAP 3.2.11).
+    ITEM_KEEPER_LANTERN   = 181,
+    /// Нож пропавшего охотника — у логова среза; бьёт из засады втрое
+    /// (ROADMAP 3.2.11).
+    ITEM_HUNTER_KNIFE     = 182,
 
     // --- Руны заклинаний Древа ---
     ITEM_RUNE_ICE_NEEDLES = 160,

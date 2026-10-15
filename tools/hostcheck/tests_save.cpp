@@ -1909,7 +1909,7 @@ void testSaveRoundTrip() {
                 a.enchant.id != b.enchant.id || a.enchant.level != b.enchant.level)
                 allSame = false;
         }
-        check(allSame, "все 42 слота совпадают до последнего поля");
+        check(allSame, "все 43 слота совпадают до последнего поля");
     }
 
     auto* wal2 = reg2.get<items::Wallet>(player2);

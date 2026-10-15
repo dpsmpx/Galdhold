@@ -604,6 +604,47 @@ VoxelModel hollowBell() {
     return m;
 }
 
+/// Фонарь смотрителя (ROADMAP 3.2.11): кованая клетка на четырёх
+/// стойках, внутри — тёплое стекло, сверху — колпак и кольцо, за
+/// которое его вешают на пояс. Старое железо — пятнами ржавчины.
+VoxelModel keeperLantern() {
+    VoxelModel m = make(8, 13, 8, false);
+    B b{ m, 0x1A47u };
+    const u32 iron = rgb(64, 62, 66), rust = rgb(112, 76, 54);
+    const u32 glass = rgb(255, 196, 104), core = rgb(255, 232, 170);
+    b.box(1, 0, 1, 6, 1, 6, iron, 0.04f);                        // поддон
+    b.box(2, 2, 2, 5, 8, 5, glass, 0.03f);                       // стекло
+    b.box(3, 4, 3, 4, 6, 4, core);                                // огонь
+    for (i32 x : { 1, 6 })
+        for (i32 z : { 1, 6 }) b.box(x, 2, z, x, 9, z, iron, 0.04f);  // стойки
+    b.box(1, 9, 1, 6, 9, 6, iron, 0.04f);                        // колпак
+    b.box(2, 10, 2, 5, 10, 5, iron, 0.04f);
+    b.put(1, 5, 6, rust); b.put(6, 7, 1, rust); b.put(3, 9, 6, rust);
+    b.box(3, 11, 3, 4, 12, 4, iron);                              // кольцо
+    b.erase(3, 11, 3); b.erase(4, 11, 4);
+    return m;
+}
+
+/// Нож пропавшего охотника (ROADMAP 3.2.11): рукоять из рога в
+/// кожаной обмотке, клинок с выщербиной у острия — им много резали.
+VoxelModel hunterKnife() {
+    VoxelModel m = make(12, 2, 5, true);
+    B b{ m, 0x4E1Fu };
+    const u32 horn = rgb(196, 178, 140), wrap = rgb(92, 60, 36);
+    b.box(0, 0, 1, 0, 1, 3, shade(horn, 0.8f), 0.05f);           // торец рога
+    for (i32 x = 1; x <= 3; ++x)
+        b.box(x, 0, 2, x, 1, 2, x == 2 ? wrap : horn, 0.05f);    // рукоять
+    b.box(4, 0, 1, 4, 1, 3, IRON_DARK, 0.04f);                   // упор
+    for (i32 x = 5; x <= 9; ++x) {
+        b.put(x, 0, 2, shade(STEEL, 0.88f), 0.04f);
+        b.put(x, 0, 3, STEEL_EDGE, 0.03f);                        // лезвие
+        if (x < 8) b.put(x, 0, 1, shade(STEEL, 0.78f), 0.03f);    // обух
+    }
+    b.erase(8, 0, 3);                                              // выщербина
+    b.put(10, 0, 2, STEEL_EDGE);                                  // остриё
+    return m;
+}
+
 // ============================================================
 // Инструменты: рукоять вдоль X, рабочая часть на конце
 // ============================================================
@@ -1353,6 +1394,8 @@ bool buildModel(u16 id, VoxelModel& out) {
         case ITEM_GOLD_RING:         out = ring();                   return true;
         case ITEM_BONE_AMULET:       out = amulet();                 return true;
         case ITEM_HOLLOW_BELL:       out = hollowBell();             return true;
+        case ITEM_KEEPER_LANTERN:    out = keeperLantern();          return true;
+        case ITEM_HUNTER_KNIFE:      out = hunterKnife();            return true;
 
         case ITEM_RUNE_ICE_NEEDLES:  out = rune(rgb(150, 230, 255), true);  return true;
         case ITEM_RUNE_FLAME:        out = rune(rgb(255, 130, 40), false);  return true;

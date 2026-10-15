@@ -28,6 +28,7 @@ constexpr const char* KEYS[WEAPON_COUNT] = {
     "arcane_bracelet",
     "ice_needles",
     "flame",
+    "hunter_knife",
 };
 static_assert(sizeof(KEYS) / sizeof(KEYS[0]) == WEAPON_COUNT, "у каждого оружия — свой ключ");
 
@@ -57,6 +58,9 @@ WeaponDef readWeapon(data::Table& t, std::string& name, data::Errors& err) {
     d.guardFraction     = t.number("guard", 0.f, err);
     d.thrown            = t.boolean("thrown", false, err);
     d.shortBlade        = t.boolean("short_blade", false, err);
+    d.ambushMult        = t.number("ambush", 1.f, err);
+    if (d.ambushMult < 1.f || d.ambushMult > 5.f)
+        t.fail(err, "ambush", "от 1 до 5: из засады — не слабее обычного");
 
     if (d.baseDamage < 0.f) t.fail(err, "damage", "урон не бывает отрицательным");
     if (d.reach <= 0.f)     t.fail(err, "reach", "должно быть больше нуля");

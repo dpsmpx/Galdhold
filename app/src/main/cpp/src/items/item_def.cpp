@@ -93,6 +93,8 @@ constexpr ItemKey KEYS[] = {
     { ITEM_GOLD_RING, "gold_ring" },
     { ITEM_BONE_AMULET, "bone_amulet" },
     { ITEM_HOLLOW_BELL, "hollow_bell" },
+    { ITEM_KEEPER_LANTERN, "keeper_lantern" },
+    { ITEM_HUNTER_KNIFE, "hunter_knife" },
     { ITEM_RUNE_ICE_NEEDLES, "rune_ice_needles" },
     { ITEM_RUNE_FLAME, "rune_flame" },
     { ITEM_POTION_HEALTH_SMALL, "potion_health_small" },
@@ -161,7 +163,7 @@ ItemDef readItem(data::Table& t, std::string& name, data::Errors& err) {
     d.maxDurability = (u16)t.integer("durability", 0, err);
 
     d.equipSlot = (EquipSlot)t.choice(
-        "slot", { "none", "head", "chest", "legs", "feet", "ring", "amulet" },
+        "slot", { "none", "head", "chest", "legs", "feet", "ring", "amulet", "belt" },
         (u32)EquipSlot::None, err);
     if ((d.category == ItemCategory::Armor) != (d.equipSlot != EquipSlot::None))
         t.fail(err, "slot", "место на теле есть у экипировки, и только у неё");
@@ -174,6 +176,14 @@ ItemDef readItem(data::Table& t, std::string& name, data::Errors& err) {
     d.equip.resonanceHold = t.number("resonance_hold", 0.f, err);
     if (d.equip.resonanceHold < 0.f || d.equip.resonanceHold > 10.f)
         t.fail(err, "resonance_hold", "от 0 до 10 секунд");
+    if (t.has("light")) {
+        const std::string lb = t.string("light", err);
+        d.lightBlock = world::blockByKey(lb);
+        if (d.lightBlock == world::AIR || !world::blocks().get(d.lightBlock).emitsLight)
+            t.fail(err, "light", "«" + lb + "» — не светящийся блок");
+        if (d.equipSlot == EquipSlot::None)
+            t.fail(err, "light", "светит надетое — нужно место на теле (slot)");
+    }
 
     d.restoreHealth  = t.number("heal", 0.f, err);
     d.restoreMana    = t.number("mana", 0.f, err);

@@ -169,6 +169,12 @@ void gameLights(const player::Player* player, std::vector<PointLight>& out) {
     if (player)
         out.push_back(LightField::heldLight(player->selectedBlock(),
                                             player->controller.state().position));
+    // Фонарь на поясе (ROADMAP 3.2.11): надетое, что светит, — у
+    // бедра; сломанное не светит, как и не защищает.
+    if (player)
+        if (const items::Inventory* inv = const_cast<player::Player*>(player)->inventory())
+            if (const u16 lb = inv->wornLightBlock())
+                out.push_back(LightField::wornLight(lb, player->controller.state().position));
     for (const world::FireGlow& fg : world::fires().glows()) {
         if (fg.power <= 0.f) continue;
         PointLight l;

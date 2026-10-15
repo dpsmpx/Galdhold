@@ -26,7 +26,10 @@
 #   durability          сколько работы выдерживает до поломки; нет —
 #                       не изнашивается
 #   slot                kind = armor: head | chest | legs | feet | ring |
-#                       amulet
+#                       amulet | belt
+#   light               надетое светит, как этот блок (ключ блока)
+#   resonance_hold      Резонанс держится дольше до затухания, секунды
+#   story               история предмета — строки карточки через \n
 #   physical, magic     защита надетого — доля снимаемого урона
 #   crit, dodge         прибавка к шансу крита и уворота
 #   max_health          прибавка к запасу здоровья
@@ -593,6 +596,29 @@ value = 320
 slot = "amulet"
 resonance_hold = 3.0
 story = "A cracked iron bell the Hollow Lord\nwore on a chain. It still hums\nafter every blow, and the echo\nwill not fade."
+
+# Предметы с историей среза (ROADMAP 3.2.11; ответы автора 15 октября
+# 2026). Фонарь — из клада под руиной среза, на поясе светит, как
+# фонарь деревни: в подземелье и ночью факелы не нужны.
+[keeper_lantern]
+name = "Keeper's Lantern"
+kind = "armor"
+rarity = "rare"
+value = 180
+slot = "belt"
+light = "lantern"
+story = "The last keeper of the old post\nlit it every night. The post fell,\nyet the lantern still burns\nwithout a drop of oil."
+
+# Нож пропавшего охотника — у логова среза, на его останках. По зверю,
+# который ещё не заметил, бьёт втрое (weapons.toml, ambush).
+[hunter_knife]
+name = "Hunter's Knife"
+kind = "weapon"
+rarity = "rare"
+value = 140
+weapon = "Hunter's Knife"
+durability = 400
+story = "A village hunter went after the\nbeasts of the den and never came\nback. His knife waited for him\nby the bones."
 
 # ============ Руны заклинаний ============
 #

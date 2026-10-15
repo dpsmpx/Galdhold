@@ -124,6 +124,20 @@ public:
     /// Во сколько раз несомый слабее вкопанного.
     static constexpr f32 HAND_DIM    = 0.85f;
 
+    /// Огонь на поясе (items::ItemDef::lightBlock — фонарь смотрителя,
+    /// ROADMAP 3.2.11): тот же блок, что светит, но висит у бедра и
+    /// прикрыт стеклом — ниже и слабее несомого в руке. Руки при этом
+    /// свободны: в одной — оружие, в другой — щит или заклинание.
+    static PointLight wornLight(u16 block, const glm::vec3& feet) {
+        PointLight l = lightOfBlock(block, glm::ivec3(0));
+        if (l.power <= 0.f) return l;
+        l.pos = feet + glm::vec3(0.f, BELT_HEIGHT, 0.f);
+        l.power *= BELT_DIM;
+        return l;
+    }
+    static constexpr f32 BELT_HEIGHT = 0.95f;
+    static constexpr f32 BELT_DIM    = 0.75f;
+
 private:
     std::vector<PointLight> blocks_;
     std::vector<PointLight> transient_;
