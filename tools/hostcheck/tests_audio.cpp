@@ -105,6 +105,19 @@ void testBiomeAndVillageMusic() {
         check(audio::MusicDirector::trackFor(ctx) == audio::SOUND_MUSIC_DUNGEON,
               "под землёй важнее и деревни, и биома");
 
+        // Бой с хозяином подземелья (ROADMAP 3.2.10) — свой трек, и он
+        // важнее самого подземелья.
+        ctx.bossFight = true;
+        check(audio::MusicDirector::trackFor(ctx) == audio::SOUND_MUSIC_BOSS,
+              "бой с хозяином зала играет свой трек");
+        ctx.bossFight = false;
+        const audio::Sound& boss = reg.get(audio::SOUND_MUSIC_BOSS);
+        f32 bossPeak = 0.f;
+        for (f32 v : boss.samples) bossPeak = std::max(bossPeak, std::fabs(v));
+        std::snprintf(m, sizeof(m), "трек босса: %.1f с, пик %.2f, по кругу %d",
+                      (double)boss.duration(), (double)bossPeak, boss.looping);
+        check(boss.duration() >= 10.f && boss.looping && bossPeak > 0.1f && bossPeak <= 0.999f, m);
+
         ctx.underground = false;
         ctx.inVillage = false;
         ctx.biome = 0xFFFFFFFFu;

@@ -14,6 +14,7 @@ SoundId MusicDirector::trackFor(const MusicContext& ctx) {
     // Деревня важнее биома: внутри неё биом никуда не делся, но
     // слышать полагается деревню. Подземелье важнее обоих — там не
     // видно ни того, ни другого.
+    if (ctx.bossFight)   return SOUND_MUSIC_BOSS;
     if (ctx.underground) return SOUND_MUSIC_DUNGEON;
     if (ctx.inVillage)   return musicForVillage(ctx.villageStyle);
     return musicForBiome(ctx.biome);
@@ -71,6 +72,9 @@ void MusicDirector::update(f32 dt, const MusicContext& ctx) {
         if (ctx.underground)             target = std::max(target, 0.3f);
         if (ctx.inVillage)               target = std::min(target, 0.1f);
     }
+    // Бой с хозяином зала звучит своим треком места — боевой слой его
+    // не перекрывает.
+    if (ctx.bossFight) target = 0.f;
     targetTension_ = std::clamp(target, 0.f, 1.f);
 
     const f32 rate = (targetTension_ > tension_) ? (1.f / ATTACK_TIME)
@@ -90,7 +94,12 @@ void MusicDirector::update(f32 dt, const MusicContext& ctx) {
     PlaceSlot& prev = place_[1 - cur_];
 
     const bool first = (cur.id == SOUND_NONE);
-    if (want != cur.id && (first || pendingTime_ >= PLACE_HOLD_SEC)) {
+    // Бой с боссом начинается сразу: выдержка — от дрожи на границе
+    // биомов, а у порога зала дрожать нечему. Кончился — подземелье
+    // возвращается через три секунды, а не через шесть.
+    const f32 hold = want == SOUND_MUSIC_BOSS ? 0.f
+                   : cur.id == SOUND_MUSIC_BOSS ? 3.f : PLACE_HOLD_SEC;
+    if (want != cur.id && (first || pendingTime_ >= hold)) {
         // Предыдущий слот освобождаем: два перехода подряд не
         // складываются в три одновременно звучащих трека.
         if (prev.voice.valid()) engine_->stop(prev.voice, 0.5f);

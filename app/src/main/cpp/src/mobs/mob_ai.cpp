@@ -958,6 +958,14 @@ void updateMobs(world::ChunkManager& world,
                         vel->linear.x = ai->roleDir.x * style.chargeSpeed * speedMult;
                         vel->linear.z = ai->roleDir.z * style.chargeSpeed * speedMult;
                         face(ai->roleDir);
+                        // Пыль из-под ног на бросок — шесть горстей в
+                        // секунду: тарана видно и сбоку, и со спины.
+                        if (std::floor((ai->roleTime + dt) * 6.f) != std::floor(ai->roleTime * 6.f)) {
+                            const glm::ivec3 under{ (i32)std::floor(pos.x), (i32)std::floor(pos.y) - 1,
+                                                    (i32)std::floor(pos.z) };
+                            const u16 ground = world.getVoxel(under.x, under.y, under.z);
+                            if (ground != world::AIR) world::blockBreakBurst(under, ground);
+                        }
                         // Попал — цель на линии броска, в досягаемости
                         // и не дальше тела в сторону: шаг вбок уводит.
                         const f32 ahead = glm::dot(to, ai->roleDir);

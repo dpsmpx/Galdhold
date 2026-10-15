@@ -571,6 +571,7 @@ struct Engine final : platform::App {
     glm::vec3 lastFinitePlayerPos_{ 0.f };
     bool      haveFinitePlayerPos_ = false;
     i32  cachedHostiles_   = 0;
+    bool cachedBossFight_ = false;
     bool cachedUnderground_= false;
 
     /// Последний известный размер окна. В нём приходят касания и в
@@ -2873,6 +2874,26 @@ struct Engine final : platform::App {
         return count;
     }
 
+    /// Идёт ли бой с хозяином подземелья (ROADMAP 3.2.10): босс рядом
+    /// гонится или бьёт. Своя музыка — у встречи, а не у каждой драки.
+    bool bossFightNearby() const {
+        if (!player) return false;
+        const glm::vec3 ppos = player->controller.state().position;
+        auto& reg = const_cast<ecs::Registry&>(registry);
+        auto& pool = reg.pool<mobs::BossFight>();
+        for (usize i = 0; i < pool.size(); ++i) {
+            const ecs::Entity e = pool.entityAt((u32)i);
+            const auto* agent = reg.get<ecs::AIAgent>(e);
+            const auto* tf = reg.get<ecs::Transform>(e);
+            const auto* hp = reg.get<ecs::Health>(e);
+            if (!agent || !tf || !hp || hp->current <= 0.f) continue;
+            if (agent->state != ecs::AIAgent::Chase && agent->state != ecs::AIAgent::Attack) continue;
+            const glm::vec3 d = tf->position - ppos;
+            if (glm::dot(d, d) < 28.f * 28.f) return true;
+        }
+        return false;
+    }
+
     /// Под землёй ли игрок: есть ли над головой непрозрачное
     /// перекрытие. Определяет выбор музыкального трека.
     bool isUnderground(const glm::vec3& pos) const {
@@ -3813,6 +3834,7 @@ struct Engine final : platform::App {
             if (ambienceTimer_ >= 0.25f) {
                 ambienceTimer_ = 0.f;
                 cachedHostiles_    = hostilesNearby();
+                cachedBossFight_   = bossFightNearby();
                 cachedUnderground_ = isUnderground(player->controller.state().position);
                 if (world) {
                     const auto pp = player->controller.state().position;
@@ -3836,6 +3858,7 @@ struct Engine final : platform::App {
             // кадр их считать незачем.
             musicCtx.biome = cachedBiome_;
             musicCtx.underground = cachedUnderground_;
+            musicCtx.bossFight = cachedBossFight_;
 
             if (auto* hp = registry.get<ecs::Health>(player->entity()))
                 musicCtx.playerHealthPct = hp->max > 0.f ? hp->current / hp->max : 1.f;
