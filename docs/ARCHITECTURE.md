@@ -1544,6 +1544,23 @@ Idle → Windup → Active → Recovery → Idle.
   соседних (`Settlements::bossSlain`), жители её помнят
   (`MemoryKind::BossSlain`) и говорят (узел памяти 14 в
   `dialogues.toml`).
+- **Предметы с историей среза** (ROADMAP 3.2.11) — два, оба без новой
+  системы. Фонарь смотрителя (`keeper_lantern`) — в кладе под руиной
+  среза и только там (`hazards::TreasureKeeper`); надевается на пояс
+  (`EquipSlot::Belt`, третья ячейка украшений) и светит, пока надет:
+  поле `light` в `items.toml` — ключ блока, которым светит
+  (`ItemDef::lightBlock`, `Inventory::wornLightBlock`), источник —
+  `render::LightField::wornLight` у пояса, слабее того же светильника
+  в руке (`heldLight`). Нож пропавшего охотника (`hunter_knife`) лежит
+  на костях посреди логова среза — событием, как клад: кости
+  (`PROP_BONES`) и нож ставятся, когда участник подходит на
+  `REMAINS_SIGHT` блоков, один раз на мир (ключ — в списке вскрытых
+  кладов), нож ждёт и сохраняется. Удар им по твари, которая героя ещё
+  не заметила (ИИ в `Idle` или `Patrol`), — `ambush` раз сильнее
+  (`WeaponDef::ambushMult`, `weapons.toml`; виден как крит,
+  `CombatAction::didAmbush`). Житель стартовой деревни среза, пока нож
+  у героя, вместо приветствия вспоминает охотника
+  (`npc::keepsakeNode`, раздел `keepsakes` в `dialogues.toml`).
 
 ### 5.2.1 Дуга удара
 
@@ -3210,7 +3227,8 @@ Free → Claimed → Active → Freeing → Free
 - EquippedWeapon, Combatant, Resonance.
 - QuestLog (active + history).
 - Reputation.
-- Inventory (42 слота + enchantment оружия).
+- Inventory (43 слота: сумка, пояс быстрых предметов, броня, кольцо,
+  амулет и ячейка «пояс» под фонарь; + enchantment оружия).
 - Wallet (gold).
 - Abilities; Library — прочитанные книги (`books/book.h`, значками в
   паузе).

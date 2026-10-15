@@ -629,6 +629,18 @@ void UiSystem::drawItemDetails(player::Player& player, const Rect& cell, const R
         add(cfg::tr("Mana +%.1f/s"),        e.manaRegen);
         add(cfg::tr("Resonance holds +%.0f s"), e.resonanceHold);
         if (n > 0) lines.push_back({ line, theme::TEXT_LABEL, theme::TextPrimary });
+        // Фонарь смотрителя (ROADMAP 3.2.11): чем он особенный, видно
+        // в карточке, а не только в темноте.
+        if (def.lightBlock) lines.push_back({ cfg::tr("Glows while worn"), theme::TEXT_LABEL, theme::TextPrimary });
+    }
+    // Удар из засады (нож охотника, ROADMAP 3.2.11) — числом, как броня.
+    if (def.category == items::ItemCategory::Weapon) {
+        const f32 ambush = combat::weapons().get(def.payload.weaponId).ambushMult;
+        if (ambush > 1.f) {
+            char line[96];
+            std::snprintf(line, sizeof(line), cfg::tr("Strike from hiding: damage x%.0f"), (double)ambush);
+            lines.push_back({ line, theme::TEXT_LABEL, theme::TextPrimary });
+        }
     }
     // История предмета — строками, как записана (предметы с историей,
     // ROADMAP 3.2.10): длинная строка растянула бы карточку на весь экран.

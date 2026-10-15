@@ -748,7 +748,8 @@ int main(int argc, char** argv) {
         if (auto* inv = pl.inventory()) {
             const u16 worn[] = { items::ITEM_IRON_HELMET, items::ITEM_LEATHER_TUNIC,
                                  items::ITEM_IRON_GREAVES, items::ITEM_LEATHER_BOOTS,
-                                 items::ITEM_GOLD_RING, items::ITEM_BONE_AMULET };
+                                 items::ITEM_GOLD_RING, items::ITEM_BONE_AMULET,
+                                 items::ITEM_KEEPER_LANTERN };
             for (u16 id : worn) {
                 items::ItemStack& st = inv->at(items::equipSlotIndex(items::items().get(id).equipSlot));
                 st.itemId = id;
