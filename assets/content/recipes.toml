@@ -434,3 +434,51 @@ name = "Elixir of Oblivion"
 station = "alchemy"
 inputs = { deep_heart = 1, gold_ingot = 2, leaves = 4 }
 output = "elixir_oblivion"
+
+# ============ Собранное (ROADMAP 3.4.14) ============
+#
+# Растения мира идут в дело: волокно — в бечёвку и ткань, цветы — в
+# зелья, бечёвка с белым цветком — в повязку. Раздел — в конце файла:
+# номер рецепта — его место, и прежние номера не сдвигаются.
+
+# Бечёвку вьют на ходу — из волокна с травы и папоротника.
+[[recipe]]
+name = "Twine"
+inputs = { fiber = 3 }
+output = "twine"
+
+# Ткань без кожи: бечёвку ткут на верстаке.
+[[recipe]]
+name = "Woven Cloth"
+station = "workbench"
+inputs = { twine = 3 }
+output = "cloth"
+
+# Повязка — на ходу: варить её не нужно.
+[[recipe]]
+name = "Bandage"
+inputs = { twine = 1, flower_white = 1 }
+output = "bandage"
+count = 2
+
+# Цветочные отвары — второй путь к тем же склянкам: красный цветок —
+# здоровье, лиловый с белым — мана, жёлтый с жёлтыми ягодами — сила
+# ног.
+[[recipe]]
+name = "Red Flower Draught"
+station = "alchemy"
+inputs = { flower_red = 3 }
+output = "potion_health_small"
+
+[[recipe]]
+name = "Violet Flower Draught"
+station = "alchemy"
+inputs = { flower_violet = 2, flower_white = 1 }
+output = "potion_mana_small"
+
+[[recipe]]
+name = "Yellow Flower Draught"
+station = "alchemy"
+level = 2
+inputs = { flower_yellow = 2, berry_yellow = 2 }
+output = "potion_stamina"

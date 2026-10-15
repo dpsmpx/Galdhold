@@ -12,6 +12,9 @@
 #   name*      английское имя, оно же ключ словаря перевода
 #   reserve*   запас на складе деревни на одного жителя этой профессии
 #              в начале мира: список { item = ключ предмета, count = штук }
+#   personal   личный запас жителя этой профессии по ремеслу — тем же
+#              списком; еда, монеты и личные вещи — content/stocks.toml,
+#              всё — множителем достатка деревни (ROADMAP 3.2.9)
 #   site       где работает: field | forest | mine | hunt; без поля
 #              (или none) — в мастерской, из склада
 #   inputs     что берёт со склада за рабочий день, тем же списком
@@ -22,6 +25,8 @@
 #   wares      товар на складе в начале мира: у каждого жителя этой
 #              профессии один из списка по весу —
 #              { item = ключ, count = штук, weight = вес }
+#   evening_shift  работает и вечером — у себя, а не у колодца
+#              (true | false, по умолчанию false)
 #
 # Работа — это перенос настоящих предметов (settlement::advance):
 # добыча берёт из места столько единиц, сколько приносит штук, и
@@ -51,6 +56,7 @@ reserve = [
     { item = "bread",     count = 3 },
     { item = "gold_coin", count = 20 },
 ]
+personal = [ { item = "cloth", count = 1 } ]
 
 [trader]
 name    = "Trader"
@@ -59,6 +65,7 @@ reserve = [
     { item = "gold_coin", count = 60 },
     { item = "cloth",     count = 4 },
 ]
+personal = [ { item = "cloth", count = 2 }, { item = "leather", count = 1 } ]
 deals = [ "bread", "apple", "meat_raw", "leather", "iron_ingot", "wood", "stone",
           "plank", "cloth", "potion_health_small", "potion_mana_small",
           "iron_sword", "hunting_bow", "stone_pickaxe", "iron_pickaxe", "gold_ingot" ]
@@ -81,6 +88,7 @@ reserve = [
     { item = "iron_ore",   count = 6 },
     { item = "iron_ingot", count = 3 },
 ]
+personal = [ { item = "iron_ingot", count = 1 }, { item = "iron_ore", count = 2 } ]
 inputs  = [ { item = "iron_ore", count = 2 } ]
 outputs = [ { item = "iron_ingot", count = 1 } ]
 deals   = [ "iron_ingot", "iron_ore", "stone", "wood" ]
@@ -91,15 +99,27 @@ reserve = [
     { item = "bread",               count = 3 },
     { item = "potion_health_small", count = 3 },
 ]
+personal = [ { item = "bandage", count = 2 }, { item = "flower_white", count = 2 } ]
 # Настой из яблок: лекарство не берётся из воздуха.
 inputs  = [ { item = "apple", count = 2 } ]
 outputs = [ { item = "potion_health_small", count = 1 } ]
+# Знахарь скупает и продаёт собранное (ROADMAP 3.4.14): цветы — сырьё
+# его отваров, повязки — его работа.
+deals   = [ "potion_health_small", "bandage", "flower_red", "flower_yellow",
+            "flower_white", "flower_violet" ]
+wares   = [
+    { item = "bandage",       count = 3, weight = 40 },
+    { item = "flower_red",    count = 3, weight = 20 },
+    { item = "flower_white",  count = 3, weight = 20 },
+    { item = "flower_violet", count = 2, weight = 20 },
+]
 
 [guard]
 name    = "Guard"
 reserve = [
     { item = "bread", count = 3 },
 ]
+personal = [ { item = "bandage", count = 1 } ]
 
 [farmer]
 name    = "Farmer"
@@ -107,6 +127,7 @@ reserve = [
     { item = "bread", count = 6 },
     { item = "apple", count = 4 },
 ]
+personal = [ { item = "apple", count = 2 } ]
 site    = "field"
 # Земледелец кормит восьмерых: хлебная деревня живёт хлебом, остальные
 # держат земледельцев столько, чтобы не голодать (settlement::baseline).
@@ -119,6 +140,7 @@ reserve = [
     { item = "wood",  count = 16 },
     { item = "plank", count = 8 },
 ]
+personal = [ { item = "wood", count = 4 }, { item = "stick", count = 4 } ]
 site    = "forest"
 outputs = [ { item = "wood", count = 4 } ]
 
@@ -129,6 +151,7 @@ reserve = [
     { item = "stone",    count = 16 },
     { item = "iron_ore", count = 4 },
 ]
+personal = [ { item = "stone", count = 4 }, { item = "iron_ore", count = 1 } ]
 site    = "mine"
 outputs = [ { item = "stone", count = 4 }, { item = "iron_ore", count = 2 } ]
 
@@ -139,5 +162,51 @@ reserve = [
     { item = "meat_raw", count = 4 },
     { item = "leather",  count = 3 },
 ]
+personal = [ { item = "leather", count = 1 }, { item = "meat_raw", count = 2 } ]
 site    = "hunt"
 outputs = [ { item = "meat_raw", count = 3 }, { item = "leather", count = 1 } ]
+
+# Хозяева общих построек (3.2.6, решение автора 13 октября 2026):
+# работают у себя — в таверне и в мастерской, из склада.
+
+# Трактир кормит из того, что на складе: сырое мясо — в жаркое.
+[innkeeper]
+name    = "Innkeeper"
+reserve = [
+    { item = "bread",       count = 4 },
+    { item = "meat_cooked", count = 4 },
+    { item = "gold_coin",   count = 10 },
+]
+personal = [ { item = "meat_cooked", count = 2 } ]
+inputs  = [ { item = "meat_raw", count = 2 } ]
+outputs = [ { item = "meat_cooked", count = 2 } ]
+# Ягоды — к столу: трактирщик скупает и продаёт собранное (ROADMAP
+# 3.4.14).
+deals   = [ "bread", "apple", "meat_cooked", "berry_red", "berry_blue", "berry_yellow" ]
+wares   = [
+    { item = "berry_red",    count = 4, weight = 40 },
+    { item = "berry_blue",   count = 4, weight = 30 },
+    { item = "berry_yellow", count = 4, weight = 30 },
+]
+# Вечером — в зале: в таверне как раз сидят, к колодцу он не ходит.
+evening_shift = true
+
+# Мастер делает орудия из дерева и камня, что несёт деревня: камень —
+# у каждой, железо — у кузнеца, а кузни в лесной деревне нет.
+[master]
+name    = "Craftsman"
+reserve = [
+    { item = "bread", count = 3 },
+    { item = "wood",  count = 6 },
+    { item = "stone", count = 6 },
+]
+personal = [ { item = "plank", count = 4 }, { item = "twine", count = 2 } ]
+inputs  = [ { item = "wood", count = 1 }, { item = "stone", count = 3 } ]
+outputs = [ { item = "stone_pickaxe", count = 1 } ]
+deals   = [ "stone_pickaxe", "stone_axe", "stone_shovel", "wooden_shovel", "plank", "wood" ]
+wares   = [
+    { item = "stone_axe",     count = 1, weight = 30 },
+    { item = "stone_shovel",  count = 1, weight = 30 },
+    { item = "wooden_shovel", count = 1, weight = 20 },
+    { item = "stone_pickaxe", count = 1, weight = 20 },
+]
